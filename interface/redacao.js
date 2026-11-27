@@ -127,7 +127,7 @@
       if (!a.evidencias.length) lista.append(element('li', t('Nenhuma evidência vinculada a esta afirmação.'), 'small quadro-vazio'));
       suporte.append(lista);
       // "Ligar outra evidência" (P47): o seletor comum abre no painel da afirmação, com "Voltar à afirmação"; ligar substitui os vínculos da afirmação pelos de agora mais o novo.
-      if (Q.seletorEvidencia && Q.buscaEvidencias && (!window.Sessao?.pode || window.Sessao.pode('redacao-vincular'))) {
+      if (Q.seletorEvidencia && Q.buscaEvidencias && Q.capaz('redacao-vincular')) {
         const ligar = Q.linkBotao('+ ' + t('Ligar outra evidência'), 'redacao-ligar'), retornoLigar = element('p', '', 'small'); retornoLigar.setAttribute('role', 'alert');
         // modo local: o nome de quem liga (o servidor o exige sem conta)
         const autorC = Q.formularios?.campoAutor?.() || null;

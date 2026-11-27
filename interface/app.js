@@ -521,6 +521,8 @@ const CAPACIDADE_DA_AREA = {inicio: '', nova: 'cadastrar', configuracoes: '', do
 window.Sessao = (() => {
   const SO_PERGUNTA = /^(codex-|conta-|rascunhos-|sessao-sair$)/;
   let dados = null, suspensa = false;
+  // as capacidades só são conhecidas quando /api/sessao responde (no modo local não há sessão a esperar); antes disso, `pode` vale o papel e quem decide a tela deve esperar
+  let resolvida = document.body.dataset.modo === 'local';
   const papel = () => document.body.dataset.papel || '';
   const conhecidas = () => Array.isArray(dados?.capacidades);
   const pode = operacao => (conhecidas() ? dados.capacidades.includes(operacao) : papel() !== 'convidado' || SO_PERGUNTA.test(operacao));
@@ -561,11 +563,11 @@ window.Sessao = (() => {
         recusada(await resposta?.json?.().catch(() => null));
         return null;
       }).catch(() => null)
-      .then(resultado => { dados = resultado; aplicar(); window.dispatchEvent(new Event('sessao-pronta')); return resultado; });
+      .then(resultado => { dados = resultado; resolvida = true; aplicar(); window.dispatchEvent(new Event('sessao-pronta')); return resultado; });
   // A área pedida que o papel não alcança vira a Visão geral, também quando a pessoa a pede depois da carga.
   registrarGanchoArea({forcar: nome => (areaPermitida(nome) || papel() === 'convidado' ? nome : 'inicio')});
   document.addEventListener('DOMContentLoaded', aplicar);
-  return {pronta, pode, areaPermitida, aplicar, suspender, recusada, dados: () => dados};
+  return {pronta, pode, areaPermitida, aplicar, suspender, recusada, dados: () => dados, resolvida: () => resolvida};
 })();
 
 // --- Nova apuração (W01; docs/design/componentes.md#nova-apuracao) ------------------------------------------------------------------------------
