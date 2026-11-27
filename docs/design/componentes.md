@@ -1284,6 +1284,48 @@ Quando o acervo tem mais de um processo sobre a mesma matéria, a análise procu
 ---
 
 
+<a id="uso-onda4"></a>
+
+## Uso e confiança na Onda 4: vocabulário, sigilo, custo, editor, dossiê e primeiro uso
+
+> **Derivado, 27/11/2026, a pedido do Maestro (Onda 4, itens 3, 4, 7, 8, 9 e 10).** Parte do plano de lançamento (PROD-03, PROD-04, PROD-08, PROD-10, PROD-11 e CUS-02 do diagnóstico) e da decisão do dono D4 (a), de 20/11. Não há prancha. A aparência sai dos componentes acima, com os tokens de sempre, nos dois temas, medida em 1440 e 375 px (P11.1). Os textos vêm em português e inglês; o inglês entra em `interface/i18n_en.js`, com a chave no texto português exato. Os exemplos usam só dados sintéticos. O Lume faz a tela e a Viga, o servidor. Se o dono quiser outro desenho, vale o dele.
+
+<a id="vocabulario"></a>
+
+### Vocabulário: o que substitui "codex" (item 10, PROD-11)
+
+O texto da tela já não diz "Codex". O nome interno ainda aparece em quatro lugares que a pessoa vê: o endereço da área, o parâmetro da conversa no endereço, o destino do convidado depois de entrar e uma mensagem do recibo de cadastro. O vocabulário da Mesa é este, e nenhum texto novo usa outro:
+
+| Coisa | Na tela (pt) | Na tela (en) | Nunca na tela |
+|---|---|---|---|
+| A área de perguntas | "Perguntar" no menu; "Conversa com os documentos" no título | "Ask"; "Conversation with the documents" | "Codex", "agente", "chat" |
+| A sequência de perguntas e complementos sobre uma versão dos documentos | "conversa" | "conversation" | "sessão", "thread" |
+| O que a IA faz para responder uma pergunta (as seis etapas sobre a versão congelada) | "análise" ("Análise {id}") | "analysis" | "rodada", "execução", "turno" |
+| Os documentos congelados para a análise | "versão dos documentos" | "document version" | "corpus", "snapshot" |
+| O caso | "apuração" | "investigation" | "caso" em texto novo. Textos antigos com "caso" ("Conversas deste caso") ficam fora deste item |
+
+**Onde muda e o que fica no lugar:**
+
+| Lugar (achado com `grep -rn codex interface/ scripts/`) | Hoje | Passa a ser | Quem faz |
+|---|---|---|---|
+| Endereço da área: `interface/experiencia.js:81` (`routeFor`), `interface/app.js:486`, `:498`, `:874`, e a passagem para a área em `codex.js:662`, `continuidade.js:504`, `desktop.js:416`, `:470`, `formularios.js:585`, `piloto.js:31`, `:34`, `quadros.js:41` | `/?area=codex` | `/?area=conversa` | Lume |
+| Link "02" do caminho na página inicial: `interface/index.html:90` | `href="/?area=codex"`, `data-mesa-area="codex"` | `href="/?area=conversa"`, `data-mesa-area="conversa"` | Lume |
+| Parâmetro da conversa no endereço: `interface/experiencia.js:5` (`routeIds`) e `:85` | `&codex-conversa=ID` | `&conversa=ID` | Lume |
+| Destino do convidado depois de entrar: `scripts/autorizacao.py:286`, documentado em `docs/CONTRATOS_ENTREGA.md:93` | `/?area=codex[&caso=X]` | `/?area=conversa[&caso=X]` | Viga |
+| Mensagem do recibo quando falta o leitor de PDF: `scripts/extrair_pdf.py:184` | "pypdf indisponivel neste Python; instalar as dependencias de requirements.txt ou usar o runtime do Codex." | "A leitura de PDF não está disponível neste servidor. Peça a quem administra a Mesa para instalar as dependências de `requirements.txt`." / "PDF reading is not available on this server. Ask whoever runs the Mesa to install the dependencies in `requirements.txt`." | Viga (texto), Lume (inglês) |
+
+**Endereços antigos continuam abrindo.** `?area=codex` abre a área Conversa e `&codex-conversa=ID` abre a conversa, do mesmo jeito que `?area=cadastro` já abre Documentos (`interface/app.js:472`). Depois de abrir, a barra de endereço passa a mostrar o endereço novo, sem criar entrada nova no histórico (`replaceState`). Favoritos, convites e links colados em notas antigas não quebram.
+
+**O que não muda,** porque a pessoa não vê ou porque mudar quebraria o que está guardado:
+
+- os identificadores do HTML e do CSS (`#area-codex`, `#codex-form`, `#codex-fontes` e os demais), o arquivo `interface/codex.js` e as chaves do navegador;
+- as rotas `/api/codex-*` e os nomes das operações na matriz de permissões (`scripts/autorizacao.py`, `scripts/rotas_contas.py:33`);
+- os arquivos dentro de cada análise (`saidas/codex_execucao.json`, `saidas/codex_fluxo_estado.json`) e os módulos `scripts/codex_apuracao.py` e `scripts/fluxo_codex.py`. As análises antigas ficam como foram congeladas. Quando a exportação (item 7) incluir esses arquivos, a lista de arquivos da exportação os chama de "Registro da análise" / "Analysis record" e "Estado das etapas" / "Stage status", com o nome do arquivo ao lado.
+
+**Fora de `interface/`, para a Documentação:** "Perguntar ao Codex" e `?area=codex` nos guias (`docs/INTERFACE_PESQUISA.md:21` e o que mais o `grep -rn "Codex\|area=codex" docs/` achar, exceto onde o texto fala do agente de chat Codex, que é outra coisa: o modo de operação pelo agente, do `AGENTS.md`).
+
+---
+
 <a id="contas"></a>
 
 ## Contas: Minha conta, Equipe e convite (Onda 2)
