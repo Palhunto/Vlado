@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import copy
+import hashlib
 from datetime import datetime, timezone
 import json
 import os
@@ -164,7 +165,10 @@ def conferir_evidencia(root, caso, rodada, evidence, sources=None, *, registrar=
                       sort_keys=True, ensure_ascii=False))
     if key not in checked:
         checked[key] = _conferir_evidencia(root, caso, rodada, run, evidence, sources, registrar)
-    return copy.deepcopy(checked[key])
+    # A shallow copy: the callers inside a request (validar, evidencias._resolver_ia) only need the check to pass and
+    # drop the result; the one that reads the context (indice_achados, 'Ver contexto') uses registrar=True and never
+    # comes here. A deep copy of the whole page per evidence cost 2.8 s on the corpus 5x.
+    return dict(checked[key])
 
 
 def _conferir_evidencia(root, caso, rodada, run, evidence, sources, registrar):
@@ -258,8 +262,22 @@ def _prefix(old, new, name):
         raise ValueError(f'Histórico alterado/removido: {name}. Acrescentar eventos/versões.')
 
 
-def validar(root, caso, rodada, data, anterior=None):
-    validar_esquema(data)
+# Contents of registros.json whose schema passed, by SHA-256. validar_esquema depends only on the content, and the
+# hash is computed again from the file on every load (P52: conferir sempre), so the key is the content itself:
+# bytes that differ have another key and are checked in full. The rest of validar (sources, index, links, history)
+# runs every time. It cost 1 s per request on the corpus 5x.
+_ESQUEMAS_CONFERIDOS: set = set()
+MAXIMO_ESQUEMAS = 2000
+
+
+def validar(root, caso, rodada, data, anterior=None, *, conteudo_sha256=None):
+    """``conteudo_sha256``: only from ``carregar``, the hash just computed from the file ``data`` was read from."""
+    if conteudo_sha256 is None or conteudo_sha256 not in _ESQUEMAS_CONFERIDOS:
+        validar_esquema(data)
+        if conteudo_sha256 is not None:
+            if len(_ESQUEMAS_CONFERIDOS) >= MAXIMO_ESQUEMAS:
+                _ESQUEMAS_CONFERIDOS.clear()
+            _ESQUEMAS_CONFERIDOS.add(conteudo_sha256)
     run = caminho_rodada(root, caso, rodada)
     if data['caso_id'] != caso or data['rodada'] != rodada or data['snapshot_sha256'] != sha256(run / 'snapshot.json'):
         raise ValueError('Conjunto pertence a outro caso/rodada/snapshot.')
@@ -409,8 +427,13 @@ def carregar(root, caso, rodada, revisao, _seen=None):
     seen.add(revisao)
     folder = dentro(base(run), f'revisoes/{revisao}')
     manifest = ler_json(dentro(folder, 'manifesto.json'))
-    path = _arquivo(folder, 'registros.json', manifest['registros_sha256'])
-    data = ler_json(path)
+    # One read: the hash and the JSON come from the same bytes, so the content whose schema is kept by its hash
+    # (validar, conteudo_sha256) is exactly the content parsed here.
+    path = dentro(folder, 'registros.json')
+    conteudo = path.read_bytes() if path.is_file() else None
+    if conteudo is None or hashlib.sha256(conteudo).hexdigest() != manifest['registros_sha256']:
+        raise ValueError('Fonte/artefato indisponível ou hash divergente: registros.json')
+    data = json.loads(conteudo.decode('utf-8-sig'))
     if data.get('revisao') != revisao or manifest.get('revisao') != revisao or manifest.get('caso_id') != caso or manifest.get('rodada') != rodada:
         raise ValueError('Manifesto de revisão divergente.')
     previous = data['anterior']
@@ -419,7 +442,7 @@ def carregar(root, caso, rodada, revisao, _seen=None):
         old, old_manifest = carregar(root, caso, rodada, previous['revisao'], seen)
         if old_manifest['registros_sha256'] != previous['registros_sha256']:
             raise ValueError('Vínculo com revisão anterior divergente.')
-    validar(root, caso, rodada, data, old)
+    validar(root, caso, rodada, data, old, conteudo_sha256=manifest['registros_sha256'])
     if manifest.get('artefatos') != data['artefatos'] or manifest.get('snapshot_sha256') != data['snapshot_sha256'] or manifest.get('anterior') != previous or manifest.get('esquema') != 1:
         raise ValueError('Manifesto e registros divergentes.')
     return data, manifest

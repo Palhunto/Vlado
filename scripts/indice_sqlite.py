@@ -14,7 +14,8 @@ import uuid
 
 import unicodedata
 
-from comum import dentro, escrever_json, ler_json, memo, sha256, pasta_preparacao
+from comum import ao_sair, dentro, escrever_json, ler_json, memo, sha256, pasta_preparacao
+from contextlib import contextmanager
 from comum import documentos_e_capturas  # no network code: keeps the portable banco.py copy working
 
 # Copies of the working-copy markers, so banco.py + indice_sqlite.py + comum.py stay a
@@ -659,13 +660,32 @@ def pesquisar(root, caso, rodada, consulta, *, modo='comum', documentos=None,
     return _salvar_log(run, result)
 
 
+@contextmanager
+def _conexao(run: Path, caso, rodada, geracao):
+    """``_abrir`` for a reading; inside a server request (comum.pedido) one read-only connection per round and
+    generation, opened and checked once and closed when the request ends (an evidencia-buscar re-checks hundreds of
+    evidences of the same index: one connection, metadata check and JSON parse each cost 1.6 s on the corpus 5x)."""
+    abertas = memo('indice_conexoes')
+    if abertas is None:
+        con, manifest = _abrir(run, caso, rodada, geracao)
+        with closing(con):
+            yield con, manifest
+        return
+    key = (os.fspath(run), caso, rodada, geracao)
+    if key not in abertas:
+        con, manifest = _abrir(run, caso, rodada, geracao)
+        abertas[key] = (con, manifest)
+        ao_sair(con.close)
+    con, manifest = abertas[key]
+    yield con, dict(manifest)
+
+
 def ler_passagem(root, caso, rodada, referencia, *, geracao='v1', registrar=True):
     """The passage of ``referencia`` and its whole unit. A reading (the person's, ``banco.py``'s or the model's tool)
     goes to the raw query record of the round; ``registrar=False`` is only for the internal re-check of an evidence
     already recorded (``registros_achados.conferir_evidencia``): it writes nothing and spends no ceiling."""
     run = caminho_rodada(root, caso, rodada)
-    con, manifest = _abrir(run, caso, rodada, geracao)
-    with closing(con):
+    with _conexao(run, caso, rodada, geracao) as (con, manifest):
         row = con.execute(SELECT_TRECHO + ' WHERE t.referencia=?', (referencia,)).fetchone()
         if not row:
             raise ValueError('Referencia nao encontrada nesta geracao/caso/rodada.')

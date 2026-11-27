@@ -48,11 +48,22 @@ def pedido():
     if _PEDIDO.get() is not None:
         yield
         return
-    token = _PEDIDO.set({})
+    scope = {}
+    token = _PEDIDO.set(scope)
     try:
         yield
     finally:
         _PEDIDO.reset(token)
+        for fechar in scope.get('ao_sair', ()):  # e.g. the request's SQLite connections (indice_sqlite)
+            try:
+                fechar()
+            except Exception:  # noqa: BLE001 - closing must not hide the request's own outcome
+                pass
+
+
+def ao_sair(fechar):
+    """Call ``fechar`` when the current request ends (inside ``pedido`` only)."""
+    _PEDIDO.get().setdefault('ao_sair', []).append(fechar)
 
 
 def em_pedido() -> bool:

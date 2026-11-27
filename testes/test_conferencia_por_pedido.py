@@ -179,5 +179,52 @@ class ConferenciaPorPedidoTest(unittest.TestCase):
                     comum.dentro(self.root, ruim)
 
 
+    def test_uma_conexao_do_indice_por_rodada_e_fechada_ao_fim_do_pedido(self):
+        import sqlite3
+        abertas = []
+        original = sqlite3.connect
+
+        def conectar(*args, **kwargs):
+            con = original(*args, **kwargs)
+            abertas.append(con)
+            return con
+        with patch('indice_sqlite.sqlite3.connect', side_effect=conectar):
+            self.buscar()
+        self.assertEqual(len(abertas), 1)  # one round, one index: one connection for every evidence
+        with self.assertRaises(sqlite3.ProgrammingError):
+            abertas[0].execute('SELECT 1')  # closed when the request ended
+        # Outside a request each reading opens and closes its own, as before.
+        abertas.clear()
+        with patch('indice_sqlite.sqlite3.connect', side_effect=conectar):
+            carregar(self.root, 'alpha', 'R001', 'r2')
+        self.assertGreater(len(abertas), 1)
+
+    def test_esquema_guardado_pelo_conteudo_e_o_resto_conferido_sempre(self):
+        import registros_achados
+        registros_achados._ESQUEMAS_CONFERIDOS.clear()  # the fixture's content repeats across tests
+        chamadas = []
+        original = registros_achados.validar_esquema
+        with patch('registros_achados.validar_esquema', side_effect=lambda *a: chamadas.append(1) or original(*a)):
+            self.carregar_num_pedido()
+            primeiro = len(chamadas)
+            self.carregar_num_pedido()
+        self.assertTrue(primeiro)
+        self.assertEqual(len(chamadas), primeiro)  # same bytes: the schema is not checked again
+        # The rest of the validation still runs: a source changed is refused although the schema was kept.
+        with self.fonte.open('ab') as stream:
+            stream.write(b' ')
+        with self.assertRaisesRegex(ValueError, 'hash divergente'):
+            self.carregar_num_pedido()
+
+    def test_registros_lidos_uma_vez_hash_e_json_dos_mesmos_bytes(self):
+        registros = self.run_dir / 'saidas/achados/revisoes/r2/registros.json'
+        conteudo = registros.read_bytes()
+        registros.write_bytes(conteudo.replace(b'"revisao"', b'"revisao" ', 1))  # same JSON, other bytes
+        with self.assertRaisesRegex(ValueError, 'hash divergente: registros.json'):
+            self.carregar_num_pedido()
+        registros.write_bytes(conteudo)
+        self.carregar_num_pedido()
+
+
 if __name__ == '__main__':
     unittest.main()
