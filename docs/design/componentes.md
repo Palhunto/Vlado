@@ -1326,6 +1326,66 @@ O texto da tela já não diz "Codex". O nome interno ainda aparece em quatro lug
 
 ---
 
+<a id="aviso-sigilo"></a>
+
+### Aviso de sigilo no cadastro (item 9, PROD-03, D4 a)
+
+O Vlado não guarda sigilo de fonte no lançamento (D4, opção a). O aviso diz isso antes do primeiro envio e fica no rodapé do cadastro depois. Ele não promete o que a Mesa não faz: não fala em cifra, anonimização nem "dados protegidos". Os fatos vêm de `docs/DADOS_NA_INFERENCIA.md`; se o código mudar o que vai ao provedor, o texto muda junto.
+
+**Onde aparece.**
+
+| Lugar | Quando | Forma |
+|---|---|---|
+| [Documentos](#documentos) e passo 2 da [Nova apuração](#nova-apuracao), acima da área de envio | a pessoa ainda não confirmou o aviso nesta apuração | aviso forte, com confirmação (abaixo) |
+| Rodapé de Documentos, abaixo da lista (ou da área de envio, se a apuração estiver vazia) | sempre, para quem pode enviar documentos | linha curta e link para o detalhe |
+| Entrar e convite | já existem ([entrar](#entrar), rodapé; [aceitar convite](#aceitar-convite), aviso de teste) | ficam como estão |
+
+**Aviso forte, antes do primeiro envio.** Bloco nas cores de aviso, como o de [limite atingido](#estados): fundo `--theme-warning-bg`, borda 1 px `--theme-warning-line`, raio 12, preenchimento 16 20, coluna com intervalo de 10, até 720 px. Sinal "!" e título em `--theme-warning`; o resto em `--theme-text`. Não é erro: nada de cor de perigo.
+
+- **Título** (16/600): "Use só documentos públicos" / "Use public documents only"
+- **Texto** (16): "O Vlado está em teste e não guarda sigilo de fonte. Quando alguém faz uma pergunta, partes dos documentos vão ao provedor de IA ({provedor}) para análise. Não envie material vazado, sob segredo de justiça ou que identifique uma fonte protegida." / "Vlado is in testing and does not protect source confidentiality. When someone asks a question, parts of the documents are sent to the AI provider ({provedor}) for analysis. Do not upload leaked material, documents under court seal or anything that identifies a protected source."
+- **Três grupos**, cada um com rubrica 14/600 e lista em 14, intervalo de 4:
+  - "Vai ao provedor, só quando alguém pergunta" / "Sent to the provider, only when someone asks":
+    - "a pergunta e os complementos" / "the question and follow-ups";
+    - "trechos do texto extraído que a IA pede para ler; numa apuração longa, pode ser boa parte do acervo" / "passages of the extracted text the AI asks to read; in a long investigation this can be much of the collection";
+    - "imagens de páginas, quando a IA precisa ver uma tabela, uma digitalização ou uma assinatura, e imagens avulsas inteiras" / "page images, when the AI needs to see a table, a scan or a signature, and standalone images in full";
+    - "os nomes dos arquivos: renomeie antes de enviar se o nome revelar o assunto" / "file names: rename files before uploading if the name reveals the subject";
+    - "as observações e diligências que você escolher levar à pergunta" / "the notes and follow-up tasks you choose to include in the question".
+  - "Não vai" / "Not sent":
+    - "nada no cadastro, na leitura por OCR e na busca, que são feitos no servidor da Mesa" / "nothing during upload, OCR or search, which run on the Mesa server";
+    - "as notas do Caderno" / "Notebook notes";
+    - "documentos de outras apurações" / "documents from other investigations";
+    - "contas, senhas e chaves de API" / "accounts, passwords and API keys".
+  - "Onde ficam os originais" / "Where the originals are kept":
+    - "no servidor da Mesa, na pasta desta apuração, sem cifra; quem administra o servidor tem acesso, e eles entram nas cópias de segurança" / "on the Mesa server, in this investigation's folder, unencrypted; whoever runs the server can access them, and they are included in backups";
+    - "o que vai ao provedor fica guardado lá pelas regras da conta do provedor, não do Vlado" / "what is sent to the provider is kept under the provider account's rules, not Vlado's".
+- **Confirmação:** caixa de seleção de 20 px (`accent-color: --theme-accent`, como no [Caderno](#caderno)), rótulo em 16: "Confirmo que os documentos desta apuração são públicos ou sintéticos." / "I confirm that the documents in this investigation are public or synthetic."
+
+**A pessoa confirma.** Sem a caixa marcada, a área de envio fica desabilitada: borda e texto em `--theme-muted`, `aria-disabled="true"`, e no lugar de "Arraste arquivos para cá" vem "Confirme acima que os documentos são públicos ou sintéticos para enviar." / "Confirm above that the documents are public or synthetic to upload." Quem clica na área desabilitada recebe a mesma frase num `role="status"`, e o foco não pula para a caixa.
+
+- Vale **por pessoa e por apuração**. Quem confirmou numa apuração não confirma de novo nela. Outra pessoa da equipe, ou outra apuração, pede a sua confirmação. Os lotes seguintes não pedem de novo.
+- Marcada a caixa e aceito o primeiro lote, o aviso forte sai e fica só o rodapé. Antes do envio, a caixa marcada não grava nada: na Nova apuração, nada é criado antes do primeiro envio, e sair desmarca.
+- O servidor guarda a confirmação com o primeiro lote da pessoa: conta, data e hora, e a versão do texto do aviso (`aviso_sigilo`, começando em `1`). Se a versão mudar, o aviso forte volta para todos, com o texto novo. A tela não guarda a confirmação no navegador.
+- A natureza do lote ("Documentos públicos" ou "Materiais sintéticos", do passo 1 e do envio) continua como hoje. Ela diz o que o lote é; a confirmação diz que a pessoa leu o aviso.
+
+**Rodapé do cadastro.** Em 14 `--theme-muted`, filete superior 1 px `--theme-line`, preenchimento 12 0: "Só documentos públicos. Ao perguntar, trechos, imagens de páginas e nomes de arquivo vão ao provedor de IA." / "Public documents only. When you ask a question, passages, page images and file names are sent to the AI provider." Ao lado, o `summary` de um `<details>` com cara de [link](#link), "O que vai e o que não vai" / "What is and isn't sent", que abre logo abaixo os três grupos do aviso forte, sem a caixa. No celular, o link vai para a linha de baixo.
+
+**{provedor}.** O nome exibido do provedor configurado ("Anthropic" ou "OpenAI"), o mesmo que a Mesa já mostra no estado da conexão. Sem ele, "ao provedor de IA para análise" / "to the AI provider for analysis", sem parênteses.
+
+| Estado | Aparência | Origem |
+|---|---|---|
+| Padrão | aviso forte acima da área de envio até a confirmação; depois, só o rodapé | derivado (D4 a) |
+| Foco | anel na caixa de seleção e no `summary` do rodapé | regra geral |
+| Ocupado | não se aplica: a confirmação vai com o lote e segue o envio por arquivo | — |
+| Erro | o servidor recusa o lote sem a confirmação (`aviso_sigilo_pendente`, 400): o aviso forte volta com a caixa desmarcada e, acima dela, "Confirme o aviso para enviar estes documentos. Nada foi cadastrado." / "Confirm the notice to upload these documents. Nothing was registered." em `--theme-danger` | W11, regra 4 |
+| Desabilitado | a área de envio, até a confirmação | derivado |
+| Vazio | não se aplica | — |
+| Sem poder enviar | convidado e quem não cadastra documentos não veem o aviso nem o rodapé, porque não há área de envio | derivado |
+
+**Para a Viga.** O cadastro pela Mesa aceita o lote só com a confirmação da pessoa naquela apuração e grava conta, data e hora e versão do aviso. O estado da apuração diz à tela se a pessoa já confirmou e qual é a versão atual. O cadastro pela linha de comando (`scripts/cadastrar_documentos.py`) não muda: é o modo do agente de chat, que segue o `AGENTS.md`.
+
+---
+
 <a id="contas"></a>
 
 ## Contas: Minha conta, Equipe e convite (Onda 2)
