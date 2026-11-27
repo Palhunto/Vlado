@@ -226,5 +226,70 @@ class ConferenciaPorPedidoTest(unittest.TestCase):
         self.carregar_num_pedido()
 
 
+    def test_esquema_alterado_com_o_servidor_aberto_confere_tudo_de_novo(self):
+        """N1 da Coruja sobre 7ea0851: a chave do esquema guardado leva também o hash do ACHADOS.schema.json."""
+        import registros_achados
+        registros_achados._ESQUEMAS_CONFERIDOS.clear()
+        self.carregar_num_pedido()
+        outro = self.root / 'ACHADOS.schema.json'
+        outro.write_bytes(registros_achados.SCHEMA.read_bytes() + b'\n')  # same schema, other bytes
+        chamadas = []
+        original = registros_achados.validar_esquema
+        with patch('registros_achados.SCHEMA', outro), \
+                patch('registros_achados.validar_esquema', side_effect=lambda *a: chamadas.append(1) or original(*a)):
+            self.carregar_num_pedido()
+            self.assertTrue(chamadas)
+            antes = len(chamadas)
+            self.carregar_num_pedido()
+            self.assertEqual(len(chamadas), antes)  # kept again, now under the new schema's hash
+
+    def test_nenhum_chamador_muda_o_resultado_guardado(self):
+        """N2 da Coruja sobre 7ea0851: o resultado guardado de conferir_evidencia volta em cópia rasa. O contrato
+        (quem o recebe dentro do pedido não o muda) é conferido aqui, pelos fluxos que o usam: ao fim de cada um, cada
+        resultado guardado é igual ao que foi calculado. Um chamador novo que mude o contexto falha este teste."""
+        import copy as copia
+        import comparacao_processos  # noqa: F401  (imported so its flows below are the real ones)
+        import hipoteses
+        import registros_achados
+        calculados = {}
+        original = registros_achados._conferir_evidencia
+
+        def calcular(*args):
+            result = original(*args)
+            calculados[id(result)] = (result, copia.deepcopy(result))
+            return result
+        r2 = carregar(self.root, 'alpha', 'R001', 'r2')[1]['registros_sha256']
+        ref = {'tipo': 'ia', 'caso_id': 'alpha', 'rodada': 'R001', 'revisao': 'r2', 'registros_sha256': r2,
+               'evidencia_id': 'E001'}
+        hipotese = {'caso': 'alpha', 'requisicao_id': 'a' * 32, 'autor': 'Ana Lima', 'enunciado': 'Hipótese sintética.',
+                    'evidencias': [{'referencia': ref, 'achado_id': 'A001', 'papel': 'suporte', 'suporte': 'sustentado',
+                                    'natureza': 'alegacao_atribuida', 'justificativa': 'Vínculo sintético.'}]}
+        fluxos = [lambda: seletor_evidencia.buscar(self.root, 'alpha', dict(PEDIDO)),
+                  lambda: hipoteses.salvar(self.root, dict(hipotese)),
+                  lambda: hipoteses.quadro(self.root, 'alpha'),
+                  lambda: rotas_evidencia.executar(self.root, 'comparar-evidencias',
+                                                    {'caso': 'alpha', 'a': ref, 'b': {**ref, 'evidencia_id': 'E002'}}),
+                  lambda: carregar(self.root, 'alpha', 'R001', 'r2')]
+        with patch('registros_achados._conferir_evidencia', side_effect=calcular):
+            for fluxo in fluxos:
+                calculados.clear()
+                with comum.pedido():
+                    fluxo()
+                    guardados = comum.memo('evidencias_conferidas')
+                    self.assertTrue(guardados)
+                    for valor in guardados.values():
+                        guardado, intacto = calculados[id(valor)]
+                        self.assertEqual(guardado, intacto)
+        # The test itself catches a caller that changes the context it received.
+        with patch('registros_achados._conferir_evidencia', side_effect=calcular), comum.pedido():
+            calculados.clear()
+            item = carregar(self.root, 'alpha', 'R001', 'r2')[0]['evidencias'][0]
+            recebido = registros_achados.conferir_evidencia(self.root, 'alpha', 'R001', item)
+            recebido['contexto'][0]['texto'] = 'mudado por um chamador'
+            valor = next(v for v in comum.memo('evidencias_conferidas').values() if v['evidencia']['id'] == item['id'])
+            guardado, intacto = calculados[id(valor)]
+            self.assertNotEqual(guardado, intacto)
+
+
 if __name__ == '__main__':
     unittest.main()
