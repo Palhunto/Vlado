@@ -1512,7 +1512,7 @@ Um PDF para editor e advogado lerem sem abrir a Mesa: cada afirmação do texto 
    - O estado, com sinal e palavra: "✓ Revisada por pessoa: Ana Lima, 26/11/2026, 14h40" / "✓ Reviewed by a person: Ana Lima, 26/11/2026, 14:40"; "Suportada pelos documentos, sem revisão humana" / "Supported by the documents, no human review"; "◐ Suporte parcial" / "◐ Partly supported"; "○ Sem suporte" / "○ Unsupported". Pedido de ajuste aberto ([fluxo do editor](#fluxo-editor)): "! Ajuste pedido por Ana Lima: «observação»".
    - Os sinais automáticos, se houver, com o nome da tela: "! Quantificador mais forte que a fonte", e a nota "sinal automático sobre o texto, para conferência humana" / "automatic signal on the text, for human review".
    - Cada evidência, numa caixa com filete:
-     - papel e natureza: "Suporte · documentado", "Contradição · alegação atribuída", "Contexto · inferência";
+     - papel e natureza, com os rótulos da tela: "Suporte · Declaração documental", "Contradição · Alegação atribuída", "Contexto · Inferência", "Suporte · Pendência";
      - documento: nome, identificador e versão; página do PDF e localizador ("página 4 · linhas 12 a 18"; DOCX: "parágrafo P0031"; XLSX: "Aba1!B7");
      - o trecho literal entre aspas, sem corte no meio de palavra; trecho longo vai inteiro;
      - "SHA-256 do original:" e o hash inteiro, em fonte monoespaçada, quebrando em grupos de 8;
@@ -1535,6 +1535,73 @@ Um PDF para editor e advogado lerem sem abrir a Mesa: cada afirmação do texto 
 | Vazio | não se aplica | — |
 
 **Para a Viga.** Uma rota de exportação do dossiê por nota (`caso`, `id`, versão do texto), com a mesma permissão do `caderno-exportar`. A conferência já traz quase tudo. Falta juntar, por evidência, a origem da página (`texto_nativo` ou `ocr`, com motor e versões, do manifesto) e, por afirmação, a marca "alterado por pessoa" do [registro do vínculo](#registro-vinculo). Cada geração vira um evento da nota (conta, data e hora, versão do texto e SHA-256 do PDF gerado), que a tela lê para o "Último:".
+
+---
+
+<a id="primeiro-uso"></a>
+
+### Primeiro uso: apuração de exemplo, tour e ajuda no contexto (item 8, PROD-10, W10 regra 7)
+
+Hoje o primeiro acesso cai numa Mesa vazia, e o terceiro passo é colar uma chave de API (PROD-09). O W10 manda o primeiro acesso terminar "numa apuração de exemplo com dados fictícios e um tour que pode ser pulado" (exceção declarada em [contas](#contas-excecoes)). O plano pede que a demonstração mostre o diferencial: o estado de cada afirmação, o "não localizado" e o dossiê. São três peças: a apuração de exemplo, o tour e a ajuda no contexto.
+
+**1. A apuração de exemplo.**
+
+- **O que é:** uma apuração pronta, com os documentos fictícios de `scripts/dados_sinteticos.py` (o contrato com texto, o contrato digitalizado lido por OCR e o aditivo), uma análise já feita, achados revisados pela IA, um achado conferido no original, os quadros com uma sugestão da IA aberta, uma diligência e o texto da matéria com afirmações nos quatro sinais (com fonte, exagero, sem fonte, revisada) e uma lacuna na resposta. Tudo vem de um pacote fixo e versionado: nenhuma chamada ao provedor, nenhum custo.
+- **De quem é:** uma por pessoa, criada no primeiro acesso e visível só para ela. Assim o que a pessoa faz no exemplo não muda o exemplo dos colegas. Ela pode conferir, marcar, editar e perguntar como numa apuração de verdade.
+- **Nome e marca:** "Exemplo: Estrada do Campo Verde" / "Example: Estrada do Campo Verde", com a pílula "Exemplo" / "Example" (fundo `--theme-soft`, texto `--theme-text` 14/600, raio pílula) ao lado do nome em todo lugar em que ele aparece: seletor de apuração, Visão geral, cabeçalho da apuração e exportações. Na primeira página do dossiê e dos PDFs do exemplo: "Exemplo com documentos fictícios." / "Example with fictitious documents."
+- **Perguntar no exemplo** chama a IA de verdade, sobre documentos fictícios, e conta na cota como qualquer pergunta: a [estimativa](#custo-pergunta) aparece como sempre. A análise pronta e o resto da apuração não custam nada.
+- **Limites:** o exemplo não conta no limite de documentos da redação (PROD-05) nem aparece na atividade da equipe. A área de envio do exemplo fica sem uso: "O exemplo não recebe documentos. Para os seus, crie uma apuração." / "The example does not accept documents. To use your own, create an investigation." com "Nova apuração" (para quem pode criar).
+- **Tirar e trazer de volta:** "Remover o exemplo" / "Remove the example" no menu da apuração, sem a lixeira: a ação pede o [diálogo](#dialogo) simples "Remover a apuração de exemplo?" / "Remove the example investigation?", com "Você pode criá-la de novo em Ajuda." / "You can create it again from Help." e a ação "Remover" / "Remove". Em Ajuda, "Recriar a apuração de exemplo" / "Recreate the example investigation" monta uma nova, do zero.
+
+**2. O tour.**
+
+- **Quando:** depois do primeiro acesso (fim do aceite do convite, W10), já dentro da apuração de exemplo. Uma vez por pessoa. Quem pula não vê de novo; "Ver o tour de novo" / "Take the tour again" fica em Ajuda.
+- **Forma:** um balão ancorado ao elemento de cada passo, até 360 px, fundo `--theme-surface`, borda 1 px `--theme-line`, raio 12, preenchimento 16 20, sombra do cartão, seta de 8 px para o elemento. O elemento ganha o contorno de seleção (2 px `--theme-accent`, afastado 3 px); o resto da página não escurece. No celular, o balão vira uma folha no pé da tela, de largura cheia, e a página rola até o elemento.
+- **Dentro do balão:** "Passo 2 de 6" / "Step 2 of 6" em 14 `--theme-muted`; título 16/600; texto em 16, até três linhas; no pé, "Pular tour" / "Skip tour" ([link](#link)) à esquerda, e "Anterior" / "Back" (secundário) e "Próximo" / "Next" (principal) à direita. No último passo, "Próximo" vira "Terminar" / "Finish".
+- **Teclado e leitor de tela:** o balão é `role="dialog"` não modal, com `aria-labelledby` no título; o foco vai para o título a cada passo. Esc pula o tour. O tour nunca prende o foco, e a página continua usável.
+- **Os seis passos** (cada um abre a área certa antes de mostrar o balão):
+
+| Passo | Elemento | Título (pt / en) | Texto (pt / en) |
+|---|---|---|---|
+| 1 | nome da apuração, com a pílula "Exemplo" | "Uma apuração de exemplo" / "An example investigation" | "Os documentos são fictícios. Explore à vontade: nada aqui é real, e a análise pronta não custa nada." / "The documents are fictitious. Explore freely: nothing here is real, and the ready-made analysis costs nothing." |
+| 2 | linha do contrato digitalizado em Documentos | "Cada documento diz como foi lido" / "Each document shows how it was read" | "Este foi lido por OCR, no servidor da Mesa. O OCR pode trocar números: confira no original." / "This one was read by OCR, on the Mesa server. OCR can get numbers wrong: check the original." |
+| 3 | o primeiro [selo de fonte](#selo-fonte) da resposta | "Cada número leva a fonte" / "Every number carries its source" | "Clique na fonte para abrir o original na página citada. Quando os documentos não dizem algo, a resposta diz que não localizou." / "Click the source to open the original at the cited page. When the documents do not say something, the answer says it was not found." |
+| 4 | o achado conferido em Conferir | "A IA sugere, você confere" / "The AI suggests, you check" | "Só a conferência de uma pessoa no original vira “conferido”. A revisão da IA ajuda, mas não substitui." / "Only a person checking the original makes it “checked”. The AI's review helps, but does not replace that." |
+| 5 | a legenda dos sinais no texto da matéria, no Caderno | "Cada afirmação mostra a sua prova" / "Every claim shows its evidence" | "Com fonte, exagero, sem fonte ou revisada: o sinal de cada frase diz o que os documentos sustentam." / "Sourced, overstated, unsourced or reviewed: each sentence's mark tells you what the documents support." |
+| 6 | "Exportar", na nota do texto | "O dossiê de verificação" / "The verification dossier" | "Exporte cada afirmação com documento, página, trecho e hash do original, num PDF para o editor e o advogado." / "Export every claim with document, page, passage and the original's hash, in a PDF for your editor and lawyer." |
+
+- **Depois do último passo:** um cartão no lugar de [Seu próximo passo](#proximo-passo), na Visão geral: "Pronto para a sua apuração?" / "Ready for your own investigation?" com "Nova apuração" / "New investigation" (principal, para quem pode criar) e "Continuar no exemplo" / "Stay in the example" (secundário). Para quem não cria apuração (editor e leitor): "Quando alguém incluir você numa apuração, ela aparece aqui." / "When someone adds you to an investigation, it shows up here."
+- **O tour não depende da chave de IA.** Nenhum passo pergunta à IA. A chave da redação continua com o dono, em Configurações (D2).
+
+**3. A ajuda no contexto.**
+
+- **Botão "?":** 24 × 24 px de desenho, alvo de 44 × 44, círculo com borda 1 px `--theme-input-line`, "?" 14/600 `--theme-muted`; `aria-label` "Ajuda: {conceito}" / "Help: {concept}", `aria-expanded`. Fica logo depois do rótulo do conceito, nunca dentro do texto da resposta.
+- **Balão:** o do tour, menor (até 320 px, sem passo nem setas de navegação), com o texto em 14 e, quando houver página no guia, o [link](#link) "Saiba mais" / "Learn more". Abre com clique ou Enter; fecha com Esc, com outro clique no "?" ou ao clicar fora, e devolve o foco ao "?". Passar o mouse não abre.
+- **Onde e o quê:**
+
+| Conceito | Onde | Texto (pt / en) |
+|---|---|---|
+| Análise | lista de análises e painel "O que já foi feito" | "O trabalho da IA para responder uma pergunta: seis etapas sobre uma versão congelada dos documentos. Fica guardada como foi feita." / "The AI's work to answer a question: six stages over a frozen version of the documents. It is kept exactly as it was made." |
+| Versão dos documentos | linha da versão na conversa | "Os documentos como estavam quando a pergunta foi feita. Documentos novos entram numa versão nova; as análises antigas não mudam." / "The documents as they were when the question was asked. New documents go into a new version; earlier analyses do not change." |
+| Lida por OCR | estado de leitura em Documentos | "O texto desta página foi reconhecido a partir da imagem, no servidor da Mesa. Pode trocar letras e números: confira no original." / "The text on this page was recognised from the image, on the Mesa server. It can get letters and numbers wrong: check the original." |
+| Natureza | painel do achado e cartão do vínculo | "Declaração documental: o documento afirma. Alegação atribuída: o documento diz que alguém afirma. Inferência: conclusão tirada dos documentos, que eles não dizem com essas palavras. Pendência: o que ainda falta confirmar." / "Documentary statement: the document states it. Attributed claim: the document says someone states it. Inference: a conclusion drawn from the documents that they do not state in those words. Pending: what still needs to be confirmed." |
+| Suporte | painel do achado e cartão do vínculo | "Quanto o trecho sustenta o que se afirma: sustentado, suporte parcial, não sustentado ou ilegível. “Não revisado” quer dizer que ninguém, nem a IA, avaliou ainda." / "How far the passage supports what is claimed: supported, partial support, not supported or illegible. “Not reviewed” means no one, not even the AI, has assessed it yet." |
+| Revisão da IA | rubrica "Revisão da IA" no achado | "Uma segunda etapa da IA confere se cada achado tem apoio nos documentos. Não é revisão humana nem independente." / "A second AI stage checks whether each finding is backed by the documents. It is neither human nor independent review." |
+| Conferido no original | [selo](#selo) da conferência humana | "Uma pessoa abriu o original na página e confirmou que o trecho diz o que o achado diz. Só pessoas conferem." / "A person opened the original at the page and confirmed the passage says what the finding says. Only people check." |
+| Sinais do texto | legenda dos sinais no Caderno | "Regras fixas que comparam a frase com o trecho da fonte: número diferente, quantificador mais forte, causa sem suporte e certeza onde a fonte só atribui. Não julgam a reportagem." / "Fixed rules that compare the sentence with the source passage: different number, stronger quantifier, unsupported cause and certainty where the source only attributes. They do not judge the story." |
+
+- **Menu "Ajuda" / "Help":** item no grupo de Idioma, Tema e Sair (barra lateral e gaveta), com "Ver o tour de novo", "Recriar a apuração de exemplo", "O que vai ao provedor de IA" / "What is sent to the AI provider" (abre o detalhe do [aviso de sigilo](#aviso-sigilo)) e "Guia do jornalista" / "Journalist's guide" (a página que a Documentação escreve na Onda 5; até lá, o item não aparece).
+
+| Estado | Aparência | Origem |
+|---|---|---|
+| Padrão | exemplo, tour e "?" como acima | W10, regra 7 |
+| Foco | anel no "?", nos botões do balão e no título do passo | regra geral |
+| Ocupado | criando o exemplo no primeiro acesso: esqueleto da Visão geral e "Preparando a apuração de exemplo…" / "Preparing the example investigation…" | W11, regra 2 |
+| Erro | o exemplo não pôde ser criado: a Visão geral comum, com o aviso "A apuração de exemplo não ficou pronta. Tente de novo em Ajuda." / "The example investigation was not set up. Try again from Help." O tour não começa | W11, regra 4 |
+| Desabilitado | não se aplica | — |
+| Vazio | sem exemplo (removido) e sem apuração: o vazio da Visão geral, com "Nova apuração" e "Recriar a apuração de exemplo" | W11, regra 1 |
+
+**Para a Viga.** Um pacote fixo do exemplo (documentos de `dados_sinteticos.py` com os recibos, a análise pronta com achados e revisão, quadros, diligência e texto da matéria), versionado e semeado sem chamar modelo; a criação por pessoa no primeiro acesso, marcada como exemplo, fora do limite de documentos e da atividade; a recriação; e, por conta, o estado do tour (`visto`, `pulado` ou nada), guardado no servidor para valer em qualquer aparelho. A pergunta feita no exemplo segue o caminho de sempre e conta na cota.
 
 ---
 
