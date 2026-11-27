@@ -104,7 +104,7 @@ window.Quadros.processos = (() => {
     // Ações.
     const acoes = element('div', undefined, 'processo-acoes');
     const abrir = botao(t('Abrir o achado para conferir'), ''); abrir.addEventListener('click', () => Q.irPara('achados')());
-    const podeEditar = !window.Sessao?.pode || window.Sessao.pode('hipoteses-criar');
+    const podeEditar = Q.capaz('hipoteses-criar');
     const criar = botao(t('Criar hipótese com esta comparação')); criar.disabled = !podeEditar;
     if (!podeEditar) { const razao = element('p', t(PODE_EDITAR), 'small processo-razao'); razao.id = `processo-razao-${raiz.dataset.achado}`; criar.setAttribute('aria-describedby', razao.id); acoes.append(razao); }
     criar.addEventListener('click', () => ctx.criarHipotese?.(c));

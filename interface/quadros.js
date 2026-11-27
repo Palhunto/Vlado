@@ -128,6 +128,7 @@ window.Quadros = (() => {
   const aberta = () => !$('area-quadros').hidden;
   window.addEventListener('quadros-abrir', () => selecionar(ativa, true));
   window.addEventListener('mesa-contexto-alterado', () => { for (const r of abas) r.carregado = null; if (aberta()) selecionar(ativa); });
+  window.addEventListener('sessao-pronta', () => { for (const r of abas) r.carregado = null; if (aberta()) selecionar(ativa, true); });
 
   // Common opening of a board: availability, chosen case, loading state, stale answers dropped.
   function quadro(chave, carregar) {
@@ -208,6 +209,9 @@ window.Quadros = (() => {
     painel.__lateral = api_;
     return api_;
   }
+  // Capacidade para mostrar "Criar", "Editar" e as ações das sugestões: com a sessão ainda a caminho (/api/sessao atrasado), quem não sabe ainda não vê o botão (o servidor
+  // recusaria a um leitor); ao chegar, os quadros abertos recarregam. Sem Sessao (testes) ou sem a marca `resolvida`, vale o que `pode` diz.
+  const capaz = operacao => { const S = window.Sessao; if (!S?.pode) return true; if (S.resolvida && !S.resolvida()) return false; return S.pode(operacao); };
   // Autor no modo local (o padrão de diligencias.js): sem conta, o servidor exige o nome de quem grava (até 120 caracteres) em toda gravação dos quadros, das tabelas
   // e das decisões sobre sugestões; com conta, vale a conta e a tela não tem o campo. A Mesa lembra o último nome usado neste navegador.
   const AUTOR_CHAVE = 'vlado:autor-dos-quadros';
@@ -393,7 +397,7 @@ window.Quadros = (() => {
     selo.append(element('span', t(texto || SUPORTE_IA[suporte] || `IA · ${suporte}`), 'badge-origin'));
     return selo;
   }
-  return {autoria, t, dado, botao, estado, irPara, perguntar, evidencia, abrirOriginal, disponivel, registrarAba, selecionar, quadro, SUPORTE, NATUREZA, caso, icone, CAMINHOS, seloSugestao, seloIA, linkBotao, seletorEvidencia, buscaEvidencias, quando, montarQuadro};
+  return {capaz, autoria, t, dado, botao, estado, irPara, perguntar, evidencia, abrirOriginal, disponivel, registrarAba, selecionar, quadro, SUPORTE, NATUREZA, caso, icone, CAMINHOS, seloSugestao, seloIA, linkBotao, seletorEvidencia, buscaEvidencias, quando, montarQuadro};
 })();
 
 // Hypotheses: three columns per hypothesis; the declared situation is a person's, never the board's.
@@ -644,7 +648,9 @@ window.Quadros = (() => {
     const ctx = Q.sugestoes ? Q.sugestoes.contexto(casoId, 'tempo', Q.formularios?.podeCriar('linha-tempo') ? {corrigir: sug => Q.formularios.abrirNoPainel({tipo: 'acontecimento', abaId: 'tempo', casoId, sugestao: sug, ...comTipos()})} : {}) : null;
     const vazioSemFiltro = !entradas.length && !escolhidos;
     const novo = vazioSemFiltro ? null : Q.formularios?.botaoNovo('acontecimento', 'tempo', casoId, comTipos);
-    const primeiro = vazioSemFiltro && Q.formularios?.temAnalise(casoId) ? Q.formularios.botaoNovo('acontecimento', 'tempo', casoId, comTipos, 'Adicionar acontecimento') : null;
+    const comFontes = vazioSemFiltro && Q.formularios ? await Q.formularios.temFontes(casoId) : false;
+    if (!vigente()) return;
+    const primeiro = comFontes ? Q.formularios.botaoNovo('acontecimento', 'tempo', casoId, comTipos, 'Adicionar acontecimento') : null;
     const abrirSugestao = (sug, origem) => painel.__lateral.abrir([Q.sugestoes.painel(sug, ctx)], {origem});
     const conta = element('p', undefined, 'small quadro-conta');
     conta.append(t(reais === 1 ? '{n} acontecimento' : '{n} acontecimentos', {n: reais}));

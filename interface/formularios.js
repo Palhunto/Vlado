@@ -15,8 +15,8 @@ window.Quadros.formularios = (() => {
   const MAX_VINCULOS = 100;
   const rotulo = (lista, chave) => (lista.find(([k]) => k === chave) || [])[1] || chave || '';
   let contador = 0; const novoId = prefixo => `${prefixo}-${++contador}`;
-  const podeCriar = quadro => !window.Sessao?.pode || window.Sessao.pode(`${quadro}-criar`) || window.Sessao.pode(`${quadro}-atualizar`);
-  const podeAtualizar = quadro => !window.Sessao?.pode || window.Sessao.pode(`${quadro}-atualizar`);
+  const podeCriar = quadro => Q.capaz(`${quadro}-criar`) || Q.capaz(`${quadro}-atualizar`);
+  const podeAtualizar = quadro => Q.capaz(`${quadro}-atualizar`);
   const requisicao = () => Q.sugestoes.requisicao();
   const diaHora = iso => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : t('{dia}, às {hora}', {dia: `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`, hora: `${d.getHours()}h${String(d.getMinutes()).padStart(2, '0')}`}); };
 
@@ -536,7 +536,7 @@ window.Quadros.formularios = (() => {
   // (entrevista, pedido de informação ou pedido via LAI), criada por diligencias-criar com o texto como ação. Numa lacuna registrada de hipótese, a diligência fica
   // ligada a ela (diligencia_id, por hipoteses-atualizar); a lacuna automática e a comparação pendente não têm onde guardar o vínculo, então só criam a diligência.
   const CONTATOS = [['entrevista', 'Entrevista'], ['pedido_informacao', 'Pedido de informação'], ['pedido_lai', 'Pedido via LAI']];
-  const podeDiligencia = () => !window.Sessao?.pode || window.Sessao.pode('diligencias-criar');
+  const podeDiligencia = () => Q.capaz('diligencias-criar');
   // Uma lacuna gera um pedido: o que já virou diligência neste navegador fica lembrado (caso, hipótese e texto da lacuna), para o botão virar "Ver pedido" também depois de o
   // quadro recarregar (a lacuna automática e a comparação pendente não guardam vínculo no servidor). `ligada: false` é o pedido criado cujo vínculo com a lacuna ainda não saiu.
   const PEDIDOS_CHAVE = 'vlado:pedidos-criados';
@@ -804,6 +804,11 @@ window.Quadros.formularios = (() => {
   }
   // A apuração tem análise (rodada com achados publicados)? Acontecimento e ligação só se criam com evidência, que vem dessas análises.
   const temAnalise = casoId => (typeof cases !== 'undefined' ? cases : []).find(c => c.id === casoId)?.rodadas?.length > 0;
+  // Há de onde ligar evidência? Uma análise com achados OU registros no caderno (o seletor busca nos dois): uma apuração só com fontes do caderno também cria acontecimento.
+  async function temFontes(casoId) {
+    if (temAnalise(casoId)) return true;
+    try { return ((await api('caderno-listar', {caso: casoId, texto: '', limite: 1, deslocamento: 0})).total || 0) > 0; } catch (_) { return false; }
+  }
   // "+ Nova ..." no topo do quadro e "Editar" em cada item só para quem pode mudar o quadro (o servidor continua sendo a barreira).
   // `rotulo`: o texto do botão no estado vazio do quadro ("Criar a primeira hipótese"), sem o "+"; sem ele, "+ Nova hipótese".
   const botaoNovo = (tipo, abaId, casoId, extra = () => ({}), rotulo = '') => {
@@ -831,5 +836,5 @@ window.Quadros.formularios = (() => {
     }
     return {enunciado: '', situacao: 'em_aberto', lacunas: [], vinculos};
   }
-  return {campoAutor, abrir, abrirNoPainel, hipoteseDaComparacao, virarPedido, temAnalise, botaoNovo, botaoEditar, podeCriar, podeAtualizar, corrigirCelula, numeroDoTexto, QUADROS, campo, segmentado, cartaoVinculo, vinculoDeItem, vinculoDeResultado, vinculoDeSugestao, normalizaData, mostraData, confirmarApagar, algumaMarca, marca};
+  return {campoAutor, abrir, abrirNoPainel, hipoteseDaComparacao, virarPedido, temAnalise, temFontes, botaoNovo, botaoEditar, podeCriar, podeAtualizar, corrigirCelula, numeroDoTexto, QUADROS, campo, segmentado, cartaoVinculo, vinculoDeItem, vinculoDeResultado, vinculoDeSugestao, normalizaData, mostraData, confirmarApagar, algumaMarca, marca};
 })();

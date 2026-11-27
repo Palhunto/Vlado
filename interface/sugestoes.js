@@ -12,7 +12,7 @@ window.Quadros.sugestoes = (() => {
   const vazio = {sugestoes: [], abertas: [], descartadas: [], erro: null};
 
   // Sem a lista de capacidades (servidor antigo, teste), a Mesa deixa o servidor decidir.
-  const pode = sug => !window.Sessao?.pode || window.Sessao.pode(CAPACIDADE[sug.tipo]);
+  const pode = sug => Q.capaz(CAPACIDADE[sug.tipo]);
 
   // Lista as sugestões de um quadro. Falha ou servidor sem a rota: o quadro abre como sempre, sem sugestões.
   // Quem decidiu cada item que nasceu de sugestão (decisao.item_id das confirmadas e corrigidas), por quadro: o painel do item mostra "Confirmado por …" (componentes.md#sugestao-ia).
@@ -207,7 +207,7 @@ window.Quadros.sugestoes = (() => {
       texto.append(dado('span', proposta(sug)));
       if (sug.descartada_antes) texto.append(element('span', t('já descartada em {dia}', {dia: dia(sug.descartada_antes.em_utc)}), 'small sugestao-nota'));
       const restaurar = botao(t('Restaurar')); restaurar.setAttribute('aria-label', `${t('Restaurar')}: ${proposta(sug)}`);
-      if (window.Sessao?.pode && !pode(sug)) restaurar.disabled = true;
+      if (!pode(sug)) restaurar.disabled = true;
       const erro = element('p', undefined, 'small sugestao-erro'); erro.setAttribute('role', 'alert'); erro.hidden = true;
       restaurar.addEventListener('click', async () => {
         if (autorC && !autorC.conferir()) return;
