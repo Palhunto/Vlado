@@ -1486,6 +1486,58 @@ O servidor aceita observação vazia; a tela pede o texto nas duas últimas porq
 
 ---
 
+<a id="dossie"></a>
+
+### Dossiê de verificação em PDF (item 7, PROD-08)
+
+Um PDF para editor e advogado lerem sem abrir a Mesa: cada afirmação do texto da matéria com o documento, a página, o trecho, o hash do original e a origem do texto (do próprio arquivo ou OCR). Serve de material de defesa diante de notificação ou processo. Não é parecer jurídico nem atestado de verdade, e diz isso na capa. Os dados já existem na conferência do texto (`conferencia()`, `scripts/conferencia_redacao.py:486`: afirmações, vínculos conferidos, sinais, estado e revisão humana) e no manifesto de cada documento (origem por página, motor e versão do OCR). O PDF sai do exportador que o caderno já usa (`scripts/exportar_apuracao.py`, com as fontes da própria Mesa embutidas).
+
+**Onde se pede.**
+
+- Caderno, na nota do texto da matéria: "Exportar" (secundário, já previsto no topo do [caderno](#caderno)) abre uma lista com "Texto (Markdown, PDF ou DOCX)" / "Text (Markdown, PDF or DOCX)" e "Dossiê de verificação (PDF)" / "Verification dossier (PDF)".
+- "Exportar apuração", no cabeçalho da apuração ([cabeçalhos](#cabecalhos)): o dossiê aparece como uma das partes, uma linha por nota que tem afirmações.
+- Abaixo da opção, em 14 `--theme-muted`: "Versão 3 do texto · 24 afirmações, 6 sem revisão humana" / "Text version 3 · 24 claims, 6 without human review". Se já houver dossiê gerado: "Último: 26/11, 16h20, por Ana Lima" / "Latest: 26/11, 16:20, by Ana Lima".
+- Pode pedir quem exporta o caderno (`caderno-exportar`: dono, editor, repórter e leitor). Afirmações sem revisão humana não impedem o dossiê: entram marcadas como tal.
+
+**O que o PDF traz.** A4 retrato, margens de 20 mm, texto em preto sobre branco e cinza só em filetes, para imprimir e copiar sem perder nada. Nenhum estado depende de cor: cada um tem sinal e palavra. Cabeçalho de toda página: "Dossiê de verificação · {título} · versão 3"; rodapé: "Página 3 de 12 · gerado em 26/11/2026, 16h20 (horário de Brasília)". Os rótulos saem no idioma da tela de quem gerou; os textos da matéria e das fontes ficam como estão.
+
+1. **Capa.**
+   - "Dossiê de verificação" / "Verification dossier", o título da matéria, a apuração, a versão do texto e o SHA-256 dela (`sha256` do registro).
+   - Quem gerou, quando, e a versão do Vlado.
+   - O resumo por estado: "24 afirmações: 18 revisadas por pessoa, 3 suportadas pelos documentos, 2 com suporte parcial, 1 sem suporte." / "24 claims: 18 reviewed by a person, 3 supported by the documents, 2 partly supported, 1 unsupported."
+   - O aviso, em caixa com filete: "Este dossiê mostra, para cada afirmação do texto, os documentos e os trechos ligados a ela na Mesa. Não é parecer jurídico. A revisão feita pela IA não é independente nem humana: só a marca com nome de pessoa indica que alguém da redação conferiu. Texto lido por OCR é reconhecimento automático e pode ter erros: confira no original." / "This dossier shows, for each claim in the text, the documents and passages linked to it in the Mesa. It is not legal advice. The AI's review is neither independent nor human: only a mark with a person's name means someone in the newsroom checked it. Text read by OCR is automatic recognition and may contain errors: check the original."
+   - "Como conferir um original" / "How to check an original": "Calcule o SHA-256 do arquivo e compare com o hash listado. Se forem iguais, o arquivo é o mesmo que a Mesa guardou." / "Compute the file's SHA-256 and compare it with the listed hash. If they match, the file is the one the Mesa stored."
+2. **Uma seção por afirmação, na ordem do texto,** separadas por filete:
+   - "Afirmação 7" / "Claim 7" (12/600) e a frase em serifa 12, recuada, entre aspas.
+   - O estado, com sinal e palavra: "✓ Revisada por pessoa: Ana Lima, 26/11/2026, 14h40" / "✓ Reviewed by a person: Ana Lima, 26/11/2026, 14:40"; "Suportada pelos documentos, sem revisão humana" / "Supported by the documents, no human review"; "◐ Suporte parcial" / "◐ Partly supported"; "○ Sem suporte" / "○ Unsupported". Pedido de ajuste aberto ([fluxo do editor](#fluxo-editor)): "! Ajuste pedido por Ana Lima: «observação»".
+   - Os sinais automáticos, se houver, com o nome da tela: "! Quantificador mais forte que a fonte", e a nota "sinal automático sobre o texto, para conferência humana" / "automatic signal on the text, for human review".
+   - Cada evidência, numa caixa com filete:
+     - papel e natureza: "Suporte · documentado", "Contradição · alegação atribuída", "Contexto · inferência";
+     - documento: nome, identificador e versão; página do PDF e localizador ("página 4 · linhas 12 a 18"; DOCX: "parágrafo P0031"; XLSX: "Aba1!B7");
+     - o trecho literal entre aspas, sem corte no meio de palavra; trecho longo vai inteiro;
+     - "SHA-256 do original:" e o hash inteiro, em fonte monoespaçada, quebrando em grupos de 8;
+     - origem do texto da página: "Texto do próprio arquivo" / "Text from the file itself" ou "OCR: Tesseract 5.3.0 via OCRmyPDF 16.1. Confira no original." / "OCR: Tesseract 5.3.0 via OCRmyPDF 16.1. Check the original.", com o motor e as versões que o manifesto registrou para aquela página;
+     - de onde vem o suporte: "Da revisão da IA: sustentado" / "From the AI review: supported", ou "Alterado por pessoa: Ana Lima mudou de “sustentado” para “parcial” em 26/11" / "Changed by a person: …" ([alterado por pessoa](#alterado-por-pessoa)); fonte do caderno: "Escolhido por pessoa" / "Chosen by a person";
+     - captura web, quando a fonte é uma: endereço completo, data e hora do acesso e hash da captura.
+   - Evidência que não se resolve mais (análise apagada, documento substituído) continua listada: "Evidência indisponível: a análise de origem foi apagada em 20/11." / "Evidence unavailable: the source analysis was deleted on 20/11." Ela não some do dossiê.
+3. **Anexo A, documentos citados:** tabela com identificador, nome, versão, páginas, data do cadastro, SHA-256 e a origem resumida ("14 páginas do arquivo, 2 por OCR"). Só os citados; o acervo inteiro fica na exportação da apuração.
+4. **Anexo B, como o dossiê foi feito:** as análises de onde vêm as evidências (identificador, data, modelo informado e versão dos documentos), a frase "Cada análise trabalha sobre uma versão congelada dos documentos; a geração da IA é guardada antes de qualquer revisão." / "Each analysis works on a frozen version of the documents; the AI output is stored before any review." e o histórico de versões do texto (versão, autor, data).
+
+**O que o dossiê não traz:** os originais (vão na exportação da apuração), as notas do caderno fora do texto da matéria, as conversas e os custos.
+
+| Estado | Aparência | Origem |
+|---|---|---|
+| Padrão | a opção com a linha de resumo | derivado |
+| Foco | anel na opção | regra geral |
+| Ocupado | a opção vira "Montando o dossiê…" / "Building the dossier…", em estado ocupado; o resto da tela continua usável | W11, regra 2 |
+| Erro | "Não foi possível montar o dossiê. O texto e as evidências não mudaram. Tente de novo." / "The dossier could not be built. The text and evidence were not changed. Try again." com "Tentar de novo" e "Detalhes" | W11, regra 4 |
+| Desabilitado | nota sem afirmações: a opção indisponível com "O texto ainda não tem afirmações a conferir." / "The text has no claims to check yet." | derivado |
+| Vazio | não se aplica | — |
+
+**Para a Viga.** Uma rota de exportação do dossiê por nota (`caso`, `id`, versão do texto), com a mesma permissão do `caderno-exportar`. A conferência já traz quase tudo. Falta juntar, por evidência, a origem da página (`texto_nativo` ou `ocr`, com motor e versões, do manifesto) e, por afirmação, a marca "alterado por pessoa" do [registro do vínculo](#registro-vinculo). Cada geração vira um evento da nota (conta, data e hora, versão do texto e SHA-256 do PDF gerado), que a tela lê para o "Último:".
+
+---
+
 <a id="contas"></a>
 
 ## Contas: Minha conta, Equipe e convite (Onda 2)
