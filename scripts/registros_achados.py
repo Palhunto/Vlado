@@ -265,19 +265,25 @@ def _prefix(old, new, name):
 # Contents of registros.json whose schema passed, by SHA-256. validar_esquema depends only on the content, and the
 # hash is computed again from the file on every load (P52: conferir sempre), so the key is the content itself:
 # bytes that differ have another key and are checked in full. The rest of validar (sources, index, links, history)
-# runs every time. It cost 1 s per request on the corpus 5x.
+# runs every time. It cost 1 s per request on the corpus 5x. The key also carries the SHA-256 of the schema
+# (ACHADOS.schema.json) the check used, read once per validation: a schema changed with the server open checks
+# everything again (N1 of the Coruja on 7ea0851).
 _ESQUEMAS_CONFERIDOS: set = set()
 MAXIMO_ESQUEMAS = 2000
 
 
 def validar(root, caso, rodada, data, anterior=None, *, conteudo_sha256=None):
     """``conteudo_sha256``: only from ``carregar``, the hash just computed from the file ``data`` was read from."""
-    if conteudo_sha256 is None or conteudo_sha256 not in _ESQUEMAS_CONFERIDOS:
+    if conteudo_sha256 is None:
         validar_esquema(data)
-        if conteudo_sha256 is not None:
+    else:
+        bruto = SCHEMA.read_bytes()  # the same bytes give the key and the schema checked against
+        chave = (hashlib.sha256(bruto).hexdigest(), conteudo_sha256)
+        if chave not in _ESQUEMAS_CONFERIDOS:
+            validar_esquema(data, json.loads(bruto.decode('utf-8-sig')))
             if len(_ESQUEMAS_CONFERIDOS) >= MAXIMO_ESQUEMAS:
                 _ESQUEMAS_CONFERIDOS.clear()
-            _ESQUEMAS_CONFERIDOS.add(conteudo_sha256)
+            _ESQUEMAS_CONFERIDOS.add(chave)
     run = caminho_rodada(root, caso, rodada)
     if data['caso_id'] != caso or data['rodada'] != rodada or data['snapshot_sha256'] != sha256(run / 'snapshot.json'):
         raise ValueError('Conjunto pertence a outro caso/rodada/snapshot.')
