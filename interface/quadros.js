@@ -211,7 +211,14 @@ window.Quadros = (() => {
   }
   // Capacidade para mostrar "Criar", "Editar" e as ações das sugestões: com a sessão ainda a caminho (/api/sessao atrasado), quem não sabe ainda não vê o botão (o servidor
   // recusaria a um leitor); ao chegar, os quadros abertos recarregam. Sem Sessao (testes) ou sem a marca `resolvida`, vale o que `pode` diz.
-  const capaz = operacao => { const S = window.Sessao; if (!S?.pode) return true; if (S.resolvida && !S.resolvida()) return false; return S.pode(operacao); };
+  // Sem as capacidades (sessão recusada ou sem rede: dados nulos), `pode` volta ao papel, que só nega ao convidado: o leitor também não escreve nesse caso; quem edita
+  // segue com a ação e o servidor decide.
+  const capaz = operacao => {
+    const S = window.Sessao; if (!S?.pode) return true;
+    if (S.resolvida && !S.resolvida()) return false;
+    if (S.dados && !Array.isArray(S.dados()?.capacidades) && document.body.dataset.papel === 'leitor') return false;
+    return S.pode(operacao);
+  };
   // Autor no modo local (o padrão de diligencias.js): sem conta, o servidor exige o nome de quem grava (até 120 caracteres) em toda gravação dos quadros, das tabelas
   // e das decisões sobre sugestões; com conta, vale a conta e a tela não tem o campo. A Mesa lembra o último nome usado neste navegador.
   const AUTOR_CHAVE = 'vlado:autor-dos-quadros';

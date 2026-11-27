@@ -77,3 +77,31 @@ test('N2: com análise, o caderno nem é consultado', async () => {
   assert.deepEqual(acoes(m.$('quadros-tempo')), ['Adicionar acontecimento', 'Fazer uma pergunta']);
   assert.ok(!chamadas.includes('caderno-listar'));
 });
+
+// B1 da Coruja sobre e4fe007: com /api/sessao recusado (500 ou rede), a Sessao real marca resolvida com dados nulos e `pode` volta ao papel, que só nega ao convidado.
+async function comSessaoRecusada(papel) {
+  const m = criarMesa({modo: 'piloto', papel, scripts: [...PILHA, 'quadros.js', 'sugestoes.js', 'formularios.js', 'analise.js', 'indicador_salvamento.js'], desktop: true,
+    catalogo: [{id: 'alpha', titulo: 'Alfa', rodadas: [{id: 'R001', geracoes: ['g1']}]}],
+    api: operacao => VAZIOS[operacao] ?? {},
+    preparar: janela => {
+      const original = janela.fetch;
+      janela.fetch = async (rota, opcoes) => {
+        if (String(rota) === '/api/sessao') return {ok: false, status: 500, json: async () => ({erro: 'Falha do servidor.'})};
+        if (String(rota) === '/api/integracao') return {ok: true, json: async () => ({quadros_evidencia: true})};
+        return original(rota, opcoes);
+      };
+    }});
+  m.avaliar('window.contextoCaso = () => "alpha";');
+  await espera(m);
+  assert.equal(m.avaliar('window.Sessao.resolvida()'), true, 'a sessão recusada conta como resolvida');
+  assert.equal(m.avaliar('window.Sessao.dados()'), null, 'sem capacidades');
+  return m;
+}
+test('B1 (cena C): sessão recusada e papel de leitor: o quadro vazio não oferece criar', async () => {
+  const m = await comSessaoRecusada('leitor'); await abrirAba(m, 'hipoteses');
+  assert.deepEqual(acoes(m.$('quadros-hipoteses')), ['Fazer uma pergunta']);
+});
+test('B1 (cena D): sessão recusada e papel de dono: a ação de criar segue (o servidor decide)', async () => {
+  const m = await comSessaoRecusada('dono'); await abrirAba(m, 'hipoteses');
+  assert.deepEqual(acoes(m.$('quadros-hipoteses')), ['Criar a primeira hipótese', 'Fazer uma pergunta']);
+});
