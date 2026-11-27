@@ -1488,53 +1488,121 @@ O servidor aceita observação vazia; a tela pede o texto nas duas últimas porq
 
 <a id="dossie"></a>
 
-### Dossiê de verificação em PDF (item 7, PROD-08)
+### Dossiê de verificação (item 7, PROD-08, requisitos R-DOS-1 a 11 da Lupa)
 
-Um PDF para editor e advogado lerem sem abrir a Mesa: cada afirmação do texto da matéria com o documento, a página, o trecho, o hash do original e a origem do texto (do próprio arquivo ou OCR). Serve de material de defesa diante de notificação ou processo. Não é parecer jurídico nem atestado de verdade, e diz isso na capa. Os dados já existem na conferência do texto (`conferencia()`, `scripts/conferencia_redacao.py:486`: afirmações, vínculos conferidos, sinais, estado e revisão humana) e no manifesto de cada documento (origem por página, motor e versão do OCR). O PDF sai do exportador que o caderno já usa (`scripts/exportar_apuracao.py`, com as fontes da própria Mesa embutidas).
+O dossiê responde a três perguntas de quem defende a matéria diante de notificação ou processo: de onde veio cada afirmação, se a prova é a mesma que o jornal recebeu e se o jornal foi diligente antes de publicar, inclusive ouvindo o outro lado (STF, Tema 995; ADIs 6.792 e 7.055). Os requisitos são os da Lupa (`07-dossie-verificacao.md`, Onda 4); esta seção diz como eles aparecem na tela e no PDF. O dossiê não é parecer jurídico. Ele sai em segundos, do estado salvo, sem chamar a IA (R-DOS-10), porque na ação de direito de resposta o veículo tem 24 horas para explicar a recusa (Lei 13.188, art. 6º).
 
-**Onde se pede.**
+**Duas versões, dos mesmos dados (R-DOS-7).**
 
-- Caderno, na nota do texto da matéria: "Exportar" (secundário, já previsto no topo do [caderno](#caderno)) abre uma lista com "Texto (Markdown, PDF ou DOCX)" / "Text (Markdown, PDF or DOCX)" e "Dossiê de verificação (PDF)" / "Verification dossier (PDF)".
-- "Exportar apuração", no cabeçalho da apuração ([cabeçalhos](#cabecalhos)): o dossiê aparece como uma das partes, uma linha por nota que tem afirmações.
-- Abaixo da opção, em 14 `--theme-muted`: "Versão 3 do texto · 24 afirmações, 6 sem revisão humana" / "Text version 3 · 24 claims, 6 without human review". Se já houver dossiê gerado: "Último: 26/11, 16h20, por Ana Lima" / "Latest: 26/11, 16:20, by Ana Lima".
-- Pode pedir quem exporta o caderno (`caderno-exportar`: dono, editor, repórter e leitor). Afirmações sem revisão humana não impedem o dossiê: entram marcadas como tal.
+| Versão | Para quem | O que leva a mais | Quem gera | Quando pode |
+|---|---|---|---|---|
+| "Interno" / "Internal" | editor e advogado | os pedidos de ajuste do editor, as justificativas com o texto inteiro, o hash dos documentos de fonte protegida; no pacote, as saídas da IA e os registros das análises | quem exporta o caderno (`caderno-exportar`) | sempre que a nota tiver afirmações; antes da publicação registrada, sai marcado "Antes da publicação" |
+| "Para entrega" / "For delivery" | notificante, juízo ou terceiros | o anexo E, com cada tarja | editor e dono | com a publicação registrada e sem afirmação bloqueante (abaixo) |
 
-**O que o PDF traz.** A4 retrato, margens de 20 mm, texto em preto sobre branco e cinza só em filetes, para imprimir e copiar sem perder nada. Nenhum estado depende de cor: cada um tem sinal e palavra. Cabeçalho de toda página: "Dossiê de verificação · {título} · versão 3"; rodapé: "Página 3 de 12 · gerado em 26/11/2026, 16h20 (horário de Brasília)". Os rótulos saem no idioma da tela de quem gerou; os textos da matéria e das fontes ficam como estão.
+**O que a nota do texto precisa ter.** Cada afirmação tem campos obrigatórios. A que não os tem aparece no dossiê como "Incompleta" / "Incomplete", com o que falta, e nunca some. Na nota do texto, ao lado do contador "3 a revisar" do [fluxo do editor](#fluxo-editor), uma pílula "5 incompletas para o dossiê" / "5 incomplete for the dossier" abre a lista. No painel da afirmação, abaixo de "Evidência ligada", entram quatro blocos novos:
+
+- **Tipo de enunciado (R-DOS-3)**, lista obrigatória: "Fato documentado" / "Documented fact", "Alegação atribuída" / "Attributed claim" (com "Quem disse" / "Who said it"), "Inferência da reportagem" / "Reporting inference", "Cálculo" / "Calculation" (com fórmula, operandos ligados a evidências e unidade) e "Opinião ou análise" / "Opinion or analysis". Opinião não precisa de documento, mas precisa estar marcada. A natureza de cada evidência (Declaração documental, Alegação atribuída, Inferência, Pendência) continua como está: ela diz a força da prova; o tipo diz o que a frase publicada é.
+- **Outro lado (R-DOS-5)**: "Outro lado" / "Other side", com os contatos ligados a esta afirmação. Cada contato: quem foi procurado, data e hora, canal, prazo dado, resposta (literal ou "resumo" / "summary", marcado), "Sem resposta até {data}" / "No reply by {date}" e como a resposta entrou na matéria. O contato é registrado uma vez em [Pedidos e prazos](#pedidos-e-prazos), como pedido do tipo "Outro lado" / "Other side", e ligado a quantas afirmações couber: a mesma pessoa costuma responder a várias. Sem contato: "Sem registro de busca do outro lado." / "No record of seeking the other side." e "Ligar um contato" / "Link a contact".
+- **Conferência do OCR (R-DOS-6)**: no cartão de cada evidência cujo trecho veio de página lida por OCR, o botão secundário "Conferi este trecho no original" / "I checked this passage against the original", que vira "Conferido no original por Ana Lima em 26/11" / "Checked against the original by Ana Lima on 26/11". Sem conferência, o dossiê diz "OCR não conferido" / "OCR not checked".
+- **Justificativa sem documento**, só para editor e dono, quando o estado é "sem suporte documental": lista com "Fonte protegida" / "Protected source", "Fato notório" / "Common knowledge", "Opinião" / "Opinion" e "Entrevista gravada sob guarda" / "Recorded interview in safekeeping", e o motivo em texto, até 500.
+
+Na nota do texto, o botão secundário "Registrar a publicação" / "Record publication" (R-DOS-2) pede o texto final colado, a URL e a data e hora em que saiu. O Vlado liga cada afirmação ao trecho publicado; a que não aparecer no texto publicado sai do dossiê e fica no caso. No cadastro, cada lote ganha o campo "Origem" / "Source" (R-DOS-1): "Download (URL)", "Resposta de LAI (protocolo)" / "FOI response (reference)", "Remetente institucional" / "Institutional sender" ou "Entregue por fonte protegida" / "Delivered by a protected source".
+
+**Onde se pede.** "Exportar", na nota do texto ([caderno](#caderno)), e "Exportar apuração" ([cabeçalhos](#cabecalhos)) abrem "Dossiê de verificação" / "Verification dossier" num [diálogo](#dialogo):
+
+1. As duas versões em botões de opção, com a linha de resumo em 14 `--theme-muted`: "Versão 3 do texto · publicado em 25/11 · 24 afirmações, 5 incompletas" / "Text version 3 · published on 25/11 · 24 claims, 5 incomplete" e, se houver, "Último: interno, 26/11, 16h20, por Ana Lima" / "Latest: internal, 26/11, 16:20, by Ana Lima".
+2. Na de entrega:
+   - "Para quem vai" / "Recipient", obrigatório (R-DOS-11);
+   - **bloqueio:** enquanto houver afirmação publicada sem suporte documental e sem justificativa, o "Gerar" fica desabilitado, com "2 afirmações sem suporte e sem justificativa impedem a entrega." / "2 claims without support or justification block delivery." e a lista, cada uma com "Justificar" / "Justify";
+   - **fonte protegida:** uma linha por afirmação apoiada em documento de fonte protegida, com a caixa "Incluir o hash na entrega" / "Include the hash in the delivery", desmarcada. Marcar é decisão do editor, por afirmação, e entra no anexo E. A imagem e o arquivo desse documento nunca vão;
+   - **tarjas:** "Tarjas automáticas: 3 CPFs, 1 endereço." / "Automatic redactions: 3 CPF numbers, 1 address." com "Revisar as tarjas" / "Review redactions", em que o editor pode desfazer cada uma, com motivo.
+3. "Gerar" / "Generate" (principal). Pronto: "Baixar PDF" / "Download PDF" e "Baixar pacote (ZIP)" / "Download package (ZIP)", e o SHA-256 do PDF e do pacote em fonte monoespaçada.
+
+**O que o PDF traz.** A4 retrato, margens de 20 mm, texto preto sobre branco, cinza só em filetes. Nenhum estado depende de cor: cada um tem sinal e palavra. O recorte do original sai nas cores do original. Cabeçalho de toda página: "Dossiê de verificação · interno · versão 2 · {título}" / "Verification dossier · internal · version 2 · {title}"; a de entrega diz "para entrega" / "for delivery". Rodapé: "Página 3 de 12 · gerado em 27/11/2026, 19h20 UTC (16h20 em Brasília)" / "Page 3 of 12 · generated on 27/11/2026, 19:20 UTC (16:20 Brasília time)". Toda data e hora sai em UTC e no horário local. Rótulos no idioma de quem gerou; textos da matéria e das fontes como estão.
 
 1. **Capa.**
-   - "Dossiê de verificação" / "Verification dossier", o título da matéria, a apuração, a versão do texto e o SHA-256 dela (`sha256` do registro).
-   - Quem gerou, quando, e a versão do Vlado.
-   - O resumo por estado: "24 afirmações: 18 revisadas por pessoa, 3 suportadas pelos documentos, 2 com suporte parcial, 1 sem suporte." / "24 claims: 18 reviewed by a person, 3 supported by the documents, 2 partly supported, 1 unsupported."
-   - O aviso, em caixa com filete: "Este dossiê mostra, para cada afirmação do texto, os documentos e os trechos ligados a ela na Mesa. Não é parecer jurídico. A revisão feita pela IA não é independente nem humana: só a marca com nome de pessoa indica que alguém da redação conferiu. Texto lido por OCR é reconhecimento automático e pode ter erros: confira no original." / "This dossier shows, for each claim in the text, the documents and passages linked to it in the Mesa. It is not legal advice. The AI's review is neither independent nor human: only a mark with a person's name means someone in the newsroom checked it. Text read by OCR is automatic recognition and may contain errors: check the original."
-   - "Como conferir um original" / "How to check an original": "Calcule o SHA-256 do arquivo e compare com o hash listado. Se forem iguais, o arquivo é o mesmo que a Mesa guardou." / "Compute the file's SHA-256 and compare it with the listed hash. If they match, the file is the one the Mesa stored."
-2. **Uma seção por afirmação, na ordem do texto,** separadas por filete:
-   - "Afirmação 7" / "Claim 7" (12/600) e a frase em serifa 12, recuada, entre aspas.
-   - O estado, com sinal e palavra: "✓ Revisada por pessoa: Ana Lima, 26/11/2026, 14h40" / "✓ Reviewed by a person: Ana Lima, 26/11/2026, 14:40"; "Suportada pelos documentos, sem revisão humana" / "Supported by the documents, no human review"; "◐ Suporte parcial" / "◐ Partly supported"; "○ Sem suporte" / "○ Unsupported". Pedido de ajuste aberto ([fluxo do editor](#fluxo-editor)): "! Ajuste pedido por Ana Lima: «observação»".
-   - Os sinais automáticos, se houver, com o nome da tela: "! Quantificador mais forte que a fonte", e a nota "sinal automático sobre o texto, para conferência humana" / "automatic signal on the text, for human review".
+   - Identificação: título, veículo e autores informados, URL, data e hora da publicação e SHA-256 do texto publicado; apuração, análises usadas com o `snapshot_sha256` de cada uma e a versão dos documentos; versão do Vlado e dos prompts; modelo "como informado no registro da análise" / "as recorded in the analysis"; versão e número do dossiê; responsável editorial e quem gerou. Antes da publicação registrada: "Antes da publicação: texto da versão 3 na Mesa, não o publicado." / "Before publication: text version 3 in the Mesa, not the published text."
+   - Resumo da apuração: a pergunta, os documentos (quantos, de que tipo, de que origem), as páginas lidas e as conferidas em imagem, as afirmações por estado e as buscas do outro lado com as respostas: "24 afirmações: 17 sustentadas, 3 com suporte parcial, 2 sem suporte documental, 2 apoiadas em fonte protegida. Outro lado: 4 procurados, 3 responderam." / "24 claims: 17 supported, 3 partly supported, 2 without documentary support, 2 resting on a protected source. Other side: 4 contacted, 3 replied."
+   - Declarações fixas, em caixa com filete, sempre presentes:
+     - "O hash SHA-256 prova que o arquivo não mudou desde o recebimento no Vlado, na data indicada. Não prova que o documento é autêntico, quem o produziu nem que ele existia antes dessa data." / "The SHA-256 hash proves the file has not changed since Vlado received it, on the date shown. It does not prove the document is authentic, who produced it, or that it existed before that date."
+     - "As datas e horas são registradas pelo servidor do Vlado. Não há, nesta versão, carimbo do tempo de terceiro." / "Dates and times are recorded by the Vlado server. This version has no third-party timestamp."
+     - "Páginas marcadas como OCR foram lidas por reconhecimento automático, sujeito a erro. A imagem do original acompanha cada trecho citado." / "Pages marked as OCR were read by automatic recognition, which can make mistakes. An image of the original accompanies every quoted passage."
+     - "A revisão feita por inteligência artificial não é humana nem independente. A conferência por pessoa está marcada em cada afirmação." / "Review by artificial intelligence is neither human nor independent. Checking by a person is marked on each claim."
+     - "A ausência de um dado nas buscas não prova que ele não exista no acervo ou fora dele." / "Not finding something in the searches does not prove it is absent from the collection or elsewhere."
+     - Com votos no acervo: "Votos, relatórios e pareceres citados exprimem a posição de quem os assina. Só a decisão colegiada é decisão." / "Votes, reports and opinions cited express the position of whoever signed them. Only the collective ruling is a decision."
+     - "Este dossiê não é parecer jurídico." / "This dossier is not legal advice."
+2. **Uma seção por afirmação publicada, na ordem do texto,** separada por filete:
+   - "AF-transporte-escolar-07" (12/600, o identificador estável, igual em todas as versões) e o trecho publicado em serifa 12, recuado, entre aspas, com "parágrafo 4" / "paragraph 4".
+   - Tipo de enunciado e estado, com sinal e palavra: "✓ Sustentada" / "✓ Supported", "◐ Suporte parcial" / "◐ Partly supported", "○ Sem suporte documental" / "○ No documentary support", "◆ Apoiada em fonte protegida" / "◆ Rests on a protected source". Na linha de baixo, quem decidiu, sempre separando pessoa de IA: "Conferida por pessoa: Ana Lima, 26/11/2026, 17h40 UTC (14h40 em Brasília)" / "Checked by a person: …" ou "Só revisão da IA, sem conferência humana" / "AI review only, not checked by a person". Sem suporte, com a justificativa: "Justificativa do editor: fato notório" / "Editor's justification: common knowledge".
+   - "Incompleta: falta o registro do outro lado." / "Incomplete: no record of the other side.", uma linha por campo que falta.
    - Cada evidência, numa caixa com filete:
-     - papel e natureza, com os rótulos da tela: "Suporte · Declaração documental", "Contradição · Alegação atribuída", "Contexto · Inferência", "Suporte · Pendência";
-     - documento: nome, identificador e versão; página do PDF e localizador ("página 4 · linhas 12 a 18"; DOCX: "parágrafo P0031"; XLSX: "Aba1!B7");
-     - o trecho literal entre aspas, sem corte no meio de palavra; trecho longo vai inteiro;
-     - "SHA-256 do original:" e o hash inteiro, em fonte monoespaçada, quebrando em grupos de 8;
-     - origem do texto da página: "Texto do próprio arquivo" / "Text from the file itself" ou "OCR: Tesseract 5.3.0 via OCRmyPDF 16.1. Confira no original." / "OCR: Tesseract 5.3.0 via OCRmyPDF 16.1. Check the original.", com o motor e as versões que o manifesto registrou para aquela página;
-     - de onde vem o suporte: "Da revisão da IA: sustentado" / "From the AI review: supported", ou "Alterado por pessoa: Ana Lima mudou de “sustentado” para “parcial” em 26/11" / "Changed by a person: …" ([alterado por pessoa](#alterado-por-pessoa)); fonte do caderno: "Escolhido por pessoa" / "Chosen by a person";
-     - captura web, quando a fonte é uma: endereço completo, data e hora do acesso e hash da captura.
-   - Evidência que não se resolve mais (análise apagada, documento substituído) continua listada: "Evidência indisponível: a análise de origem foi apagada em 20/11." / "Evidence unavailable: the source analysis was deleted on 20/11." Ela não some do dossiê.
-3. **Anexo A, documentos citados:** tabela com identificador, nome, versão, páginas, data do cadastro, SHA-256 e a origem resumida ("14 páginas do arquivo, 2 por OCR"). Só os citados; o acervo inteiro fica na exportação da apuração.
-4. **Anexo B, como o dossiê foi feito:** as análises de onde vêm as evidências (identificador, data, modelo informado e versão dos documentos), a frase "Cada análise trabalha sobre uma versão congelada dos documentos; a geração da IA é guardada antes de qualquer revisão." / "Each analysis works on a frozen version of the documents; the AI output is stored before any review." e o histórico de versões do texto (versão, autor, data).
+     - documento: identificador, nome legível, natureza e órgão emissor; força da evidência pela natureza ("Declaração documental", "Alegação atribuída", "Inferência", "Pendência");
+     - localizador: página do PDF, página impressa se for outra, e linhas, parágrafo (P0031), célula (T01 L02 C03) ou aba (Aba1!B7);
+     - **trecho e original lado a lado:** à esquerda, o trecho literal entre aspas, com corte sinalizado por [...]; à direita, o recorte da página original na área do trecho, com filete de 1 pt em volta da área citada (R-DOS-4). Recorte mais largo que meia coluna (tabela, página inteira) vai abaixo do trecho, na largura toda;
+     - origem do texto da página: "Texto do próprio arquivo" / "Text from the file itself" ou "OCR: Tesseract 5.3.0 via OCRmyPDF 16.1 · conferido no original por Ana Lima em 26/11" / "… · checked against the original by Ana Lima on 26/11", ou "… · OCR não conferido";
+     - "SHA-256 do original:" e "SHA-256 do derivado:", inteiros, em monoespaçada, em grupos de 8;
+     - origem do documento: "Baixado de {URL} em 12/11/2026, 13h05 UTC", "Resposta de LAI, protocolo 0001234, de 10/11/2026", "Enviado por {órgão}" ou "Entregue por fonte protegida, sob guarda do responsável editorial"; sem registro: "Origem não registrada" / "Source not recorded";
+     - "Recebido no Vlado em 12/11/2026, 14h02 UTC, lote L003" / "Received by Vlado on …, batch L003";
+     - captura web, quando houver: URL pedida e final, data e hora do acesso, status HTTP e os dois hashes, com "A captura não substitui ata notarial (CPC, art. 384)." / "The capture does not replace a notarial record (CPC, art. 384).";
+     - de onde vem o suporte: "Da revisão da IA: sustentado", "Alterado por pessoa: …" ([alterado por pessoa](#alterado-por-pessoa)) ou "Escolhido por pessoa".
+   - Cálculo, quando o tipo for esse: fórmula, operandos com localizador, unidade, resultado e quem conferiu.
+   - "O que os documentos trazem contra" / "What the documents show against it": as evidências de papel "Contradição", ou "Nada encontrado nas buscas {termos}. A ausência na busca não prova ausência." / "Nothing found in the searches {terms}. Absence from the search does not prove absence."
+   - "Outro lado" / "Other side": cada contato com quem, quando, canal, prazo, resposta e uso na matéria, ou "Sem registro de busca do outro lado."
+   - Atribuição, quando alegação atribuída: quem disse, onde e se a pessoa é identificada na matéria.
+   - Histórico: as versões da afirmação no Vlado (autor, data, motivo) e as correções publicadas depois, com data e hora e o que mudou.
+   - Limitações: as do achado e as automáticas ("OCR não conferido", "documento só em imagem", "valor lido de tabela").
+   - Só no interno: o pedido de ajuste aberto do [fluxo do editor](#fluxo-editor) ("! Ajuste pedido por Ana Lima: «…»").
+   - Evidência que não se resolve mais continua listada: "Evidência indisponível: a análise de origem foi apagada em 20/11." / "Evidence unavailable: the source analysis was deleted on 20/11."
+3. **Anexos.**
+   - **A, documentos citados:** identificador, nome legível, natureza, órgão, origem, recebimento, os dois hashes e as páginas (total, por OCR, sem texto, conferidas em imagem).
+   - **B, capturas web:** os campos da captura e a nota da ata notarial.
+   - **C, pedidos de LAI e contatos de outro lado:** protocolo ou contato, órgão, datas, prazos (item 6), respostas e recursos.
+   - **D, como conferir:** "Calcule o SHA-256 de cada arquivo e compare com o hash listado." / "Compute each file's SHA-256 and compare it with the listed hash.", com `certutil -hashfile <arquivo> SHA256` (Windows) e `sha256sum <arquivo>` (Linux e macOS), o hash do pacote e a lista dos arquivos dele.
+   - **E, tarjas (só na de entrega):** o que foi tirado e por qual regra, sem revelar o conteúdo, e cada tarja desfeita pelo editor, com motivo.
 
-**O que o dossiê não traz:** os originais (vão na exportação da apuração), as notas do caderno fora do texto da matéria, as conversas e os custos.
+**O pacote (R-DOS-8).** ZIP com o PDF, um JSON com os mesmos campos, os originais que a versão permite, os derivados e um arquivo de hashes.
+
+**O que não vai.**
+
+- **Em nenhuma versão:**
+  - a identidade da fonte protegida e o que leva a ela: nome, contato, cargo, canal, datas de encontro, o `nome_recebido` do arquivo e os metadados do PDF. Por isso o documento de fonte protegida sai como "Documento de fonte protegida D007", com natureza e órgão, e o original dele nunca entra em pacote nenhum, nem no interno, porque o arquivo carrega os metadados;
+  - chaves, tokens, caminhos internos (`segredos/`, `acesso/`, `.env`) e identificadores de outros casos ou redações;
+  - dados pessoais que não sustentam a afirmação (CPF, endereço, telefone, saúde, menores), tarjados também no recorte do original;
+  - afirmações que não foram publicadas.
+- **Só no interno:** notas e comentários, saídas da IA, prompts e registros de busca (no pacote, não no PDF), e dados operacionais do repórter. Na de entrega, só o identificador e os hashes de cada análise.
+- **Na de entrega, para documento de fonte protegida:** nem imagem nem arquivo, e o hash só quando o editor marcar. A afirmação diz "apoiada em documento de fonte protegida, sob guarda do responsável editorial" / "rests on a document from a protected source, kept by the editor in charge".
 
 | Estado | Aparência | Origem |
 |---|---|---|
-| Padrão | a opção com a linha de resumo | derivado |
-| Foco | anel na opção | regra geral |
-| Ocupado | a opção vira "Montando o dossiê…" / "Building the dossier…", em estado ocupado; o resto da tela continua usável | W11, regra 2 |
-| Erro | "Não foi possível montar o dossiê. O texto e as evidências não mudaram. Tente de novo." / "The dossier could not be built. The text and evidence were not changed. Try again." com "Tentar de novo" e "Detalhes" | W11, regra 4 |
-| Desabilitado | nota sem afirmações: a opção indisponível com "O texto ainda não tem afirmações a conferir." / "The text has no claims to check yet." | derivado |
+| Padrão | o diálogo com as duas versões e as linhas de resumo | R-DOS-7 |
+| Foco | anel nas opções, nas caixas e em "Justificar" | regra geral |
+| Ocupado | "Montando o dossiê…" / "Building the dossier…" no botão, em estado ocupado; o resto do diálogo fica desabilitado | W11, regra 2 |
+| Erro | um original não bate com o hash do cadastro: "O dossiê não foi gerado: o original de D004 não é mais o arquivo recebido. Avise o dono da redação." / "The dossier was not generated: the original of D004 is no longer the file that was received. Tell the newsroom owner." (R-DOS-4). Outra falha: "Não foi possível montar o dossiê. Nada foi alterado. Tente de novo." / "The dossier could not be built. Nothing was changed. Try again." com "Tentar de novo" e "Detalhes" | W11, regra 4 |
+| Desabilitado | entrega com bloqueio, como acima; entrega sem publicação registrada: "Registre a publicação para gerar a versão de entrega." / "Record publication to generate the delivery version."; nota sem afirmações: "O texto ainda não tem afirmações a conferir." / "The text has no claims to check yet." | R-DOS-2, R-DOS-7 |
 | Vazio | não se aplica | — |
 
-**Para a Viga.** Uma rota de exportação do dossiê por nota (`caso`, `id`, versão do texto), com a mesma permissão do `caderno-exportar`. A conferência já traz quase tudo. Falta juntar, por evidência, a origem da página (`texto_nativo` ou `ocr`, com motor e versões, do manifesto) e, por afirmação, a marca "alterado por pessoa" do [registro do vínculo](#registro-vinculo). Cada geração vira um evento da nota (conta, data e hora, versão do texto e SHA-256 do PDF gerado), que a tela lê para o "Último:".
+**Marcado, sem decisão.**
+
+- **R-DOS-9, carimbo do tempo de terceiro** (RFC 3161 ou ICP-Brasil) sobre o hash do pacote: decisão do dono, com custo. Até lá, vale a declaração "Não há, nesta versão, carimbo do tempo de terceiro."; se ele vier, a frase muda e o anexo D ganha o carimbo.
+- **Fonte protegida e a D4 (a).** O [aviso de sigilo](#aviso-sigilo) pede só documentos públicos e diz para não enviar o que identifique uma fonte protegida. As regras de fonte protegida acima continuam no dossiê, para documento público entregue por fonte e para afirmação apoiada em entrevista, mas a origem "Entregue por fonte protegida" conversa mal com o aviso. O Maestro e o dono dizem se ela fica no lançamento.
+
+**Para a Viga.** As lacunas do Vlado que a Lupa apontou viram trabalho de servidor. Enquanto faltarem, a tela mostra o campo como vazio ("Origem não registrada", "Sem registro de busca do outro lado", "OCR não conferido"), nunca inventado:
+
+- `origem_informada` é `null` no manifesto, e a procedência fica só em `procedencia_downloads.tsv` (R-DOS-1);
+- o texto publicado não é guardado (R-DOS-2);
+- a conferência de OCR é por documento, não por trecho (R-DOS-6);
+- o outro lado não é estruturado, fica dentro da diligência genérica (R-DOS-5).
+
+Também falta:
+
+- o tipo "opinião ou análise" (R-DOS-3);
+- o recorte renderizado do original guardado, com o hash conferido antes (R-DOS-4);
+- as duas versões com regras de tarja declarativas e o bloqueio (R-DOS-7);
+- o pacote com JSON e hashes (R-DOS-8);
+- a geração sem chamar a IA (R-DOS-10);
+- um evento por geração, com conta, data e hora, versão, destinatário e o SHA-256 do PDF e do pacote, sem sobrescrever as anteriores (R-DOS-11).
+
+Os testes são os da seção 8 da Lupa.
 
 ---
 
@@ -1546,7 +1614,7 @@ Hoje o primeiro acesso cai numa Mesa vazia, e o terceiro passo é colar uma chav
 
 **1. A apuração de exemplo.**
 
-- **O que é:** uma apuração pronta, com os documentos fictícios de `scripts/dados_sinteticos.py` (o contrato com texto, o contrato digitalizado lido por OCR e o aditivo), uma análise já feita, achados revisados pela IA, um achado conferido no original, os quadros com uma sugestão da IA aberta, uma diligência e o texto da matéria com afirmações nos quatro sinais (com fonte, exagero, sem fonte, revisada) e uma lacuna na resposta. Tudo vem de um pacote fixo e versionado: nenhuma chamada ao provedor, nenhum custo.
+- **O que é:** uma apuração pronta, com os documentos fictícios de `scripts/dados_sinteticos.py` (o contrato com texto, o contrato digitalizado lido por OCR e o aditivo), uma análise já feita, achados revisados pela IA, um achado conferido no original, os quadros com uma sugestão da IA aberta, uma diligência, um contato de outro lado com resposta, o texto da matéria com afirmações nos quatro sinais (com fonte, exagero, sem fonte, revisada), uma publicação registrada fictícia, para o [dossiê](#dossie) sair com afirmações completas e incompletas, e uma lacuna na resposta. Tudo vem de um pacote fixo e versionado: nenhuma chamada ao provedor, nenhum custo.
 - **De quem é:** uma por pessoa, criada no primeiro acesso e visível só para ela. Assim o que a pessoa faz no exemplo não muda o exemplo dos colegas. Ela pode conferir, marcar, editar e perguntar como numa apuração de verdade.
 - **Nome e marca:** "Exemplo: Estrada do Campo Verde" / "Example: Estrada do Campo Verde", com a pílula "Exemplo" / "Example" (fundo `--theme-soft`, texto `--theme-text` 14/600, raio pílula) ao lado do nome em todo lugar em que ele aparece: seletor de apuração, Visão geral, cabeçalho da apuração e exportações. Na primeira página do dossiê e dos PDFs do exemplo: "Exemplo com documentos fictícios." / "Example with fictitious documents."
 - **Perguntar no exemplo** chama a IA de verdade, sobre documentos fictícios, e conta na cota como qualquer pergunta: a [estimativa](#custo-pergunta) aparece como sempre. A análise pronta e o resto da apuração não custam nada.
@@ -1568,7 +1636,7 @@ Hoje o primeiro acesso cai numa Mesa vazia, e o terceiro passo é colar uma chav
 | 3 | o primeiro [selo de fonte](#selo-fonte) da resposta | "Cada número leva a fonte" / "Every number carries its source" | "Clique na fonte para abrir o original na página citada. Quando os documentos não dizem algo, a resposta diz que não localizou." / "Click the source to open the original at the cited page. When the documents do not say something, the answer says it was not found." |
 | 4 | o achado conferido em Conferir | "A IA sugere, você confere" / "The AI suggests, you check" | "Só a conferência de uma pessoa no original vira “conferido”. A revisão da IA ajuda, mas não substitui." / "Only a person checking the original makes it “checked”. The AI's review helps, but does not replace that." |
 | 5 | a legenda dos sinais no texto da matéria, no Caderno | "Cada afirmação mostra a sua prova" / "Every claim shows its evidence" | "Com fonte, exagero, sem fonte ou revisada: o sinal de cada frase diz o que os documentos sustentam." / "Sourced, overstated, unsourced or reviewed: each sentence's mark tells you what the documents support." |
-| 6 | "Exportar", na nota do texto | "O dossiê de verificação" / "The verification dossier" | "Exporte cada afirmação com documento, página, trecho e hash do original, num PDF para o editor e o advogado." / "Export every claim with document, page, passage and the original's hash, in a PDF for your editor and lawyer." |
+| 6 | "Exportar", na nota do texto | "O dossiê de verificação" / "The verification dossier" | "Exporte cada afirmação com documento, página, trecho, imagem do original, hash e o outro lado, num PDF para o editor e o advogado." / "Export every claim with document, page, passage, an image of the original, its hash and the other side, in a PDF for your editor and lawyer." |
 
 - **Depois do último passo:** um cartão no lugar de [Seu próximo passo](#proximo-passo), na Visão geral: "Pronto para a sua apuração?" / "Ready for your own investigation?" com "Nova apuração" / "New investigation" (principal, para quem pode criar) e "Continuar no exemplo" / "Stay in the example" (secundário). Para quem não cria apuração (editor e leitor): "Quando alguém incluir você numa apuração, ela aparece aqui." / "When someone adds you to an investigation, it shows up here."
 - **O tour não depende da chave de IA.** Nenhum passo pergunta à IA. A chave da redação continua com o dono, em Configurações (D2).
