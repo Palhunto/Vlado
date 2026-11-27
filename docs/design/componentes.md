@@ -1435,6 +1435,57 @@ Quem vê o valor: quem fez a pergunta e quem vê a conversa veem o custo daquela
 
 ---
 
+<a id="fluxo-editor"></a>
+
+### Fluxo do editor: conferir e comentar sem administrar (item 3, PROD-04)
+
+O papel já existe (contrato de contas, 2.4; `testes/fixtures/capacidades_por_papel.json`). O editor vê as apurações em que foi incluído, lê tudo, pergunta, confere achados, escreve no caderno, nos quadros e nas diligências e **marca afirmação do texto como revisada**, o que o repórter não faz (decisão 7, P27: quem apurou não revisa a própria matéria). Ele não cria apuração, não envia documentos, não inclui pessoas, não manda nada para a lixeira e não administra a redação. Este item desenha o caminho dele pela Mesa: o que muda em cada tela e como o comentário dele chega ao repórter. Nos exemplos, Ana Lima é a editora e Rui Castro, o repórter.
+
+**Uma divergência para o Maestro e o dono.** O W04 diz que o editor "vê e comenta sem alterar o texto: sem 'Escrever', sem 'Reescrever a frase'" ([caderno](#caderno), estado "Editor"). O contrato dá ao editor `redacao-criar`, `redacao-nova-versao` e `redacao-vincular`. Proposta do Design: vale o W04 no texto da matéria, porque a separação entre quem escreve e quem revisa é o que dá valor à revisão. A tela do editor não mostra "Escrever", "Reescrever a frase" nem "Nova versão" na nota do texto da matéria; a matriz não muda, e o editor continua escrevendo nas outras notas do caderno. Até o dono decidir, vale o W04.
+
+**Comentar é a revisão com observação.** O comentário do editor não é um recurso novo: é a revisão humana que a conferência do texto já grava (`redacao-revisar`, com `decisao` e `observacao_revisao` de até 500 caracteres, `scripts/conferencia_redacao.py:401`). As três decisões ficam com nomes de redação na tela:
+
+| Decisão (`decisao`) | Botão (pt / en) | Observação | O que o repórter vê |
+|---|---|---|---|
+| `conferida_no_original` | "Marcar como revisada por mim" / "Mark as reviewed by me" (principal) | opcional | o sinal "revisada" e "Ana Lima marcou como revisada hoje, às 14h40" / "Ana Lima marked this as reviewed today at 14:40" |
+| `precisa_de_ajuste` | "Pedir ajuste" / "Request a change" (secundário) | **obrigatória na tela**: "Diga o que ajustar" / "Say what to change", até 500 | o bloco de pedido, abaixo |
+| `sem_suporte_suficiente` | "Sem suporte suficiente" / "Not enough support" (secundário) | **obrigatória na tela**: "Diga o que falta" / "Say what is missing", até 500 | o bloco de pedido, abaixo |
+
+O servidor aceita observação vazia; a tela pede o texto nas duas últimas porque um pedido sem motivo não ajuda quem vai corrigir. Erro junto ao campo: "Falta o motivo. Diga ao repórter o que ajustar." / "The reason is missing. Tell the reporter what to change."
+
+**Bloco de pedido**, no painel da afirmação, acima de "Evidência ligada": fundo `--theme-warning-bg`, borda 1 px `--theme-warning-line`, raio 12, preenchimento 12 14, intervalo de 6. Título 14/600 `--theme-warning` com o sinal "!": "! Ana Lima pediu ajuste" / "! Ana Lima requested a change" ou "! Ana Lima: sem suporte suficiente" / "! Ana Lima: not enough support". Abaixo, a observação entre aspas em 16 `--theme-text` e, em 14 `--theme-muted`, a data ("hoje, às 15h02" / "today at 15:02"). A afirmação no texto ganha o sinal de exagero ("! ajuste pedido" / "! change requested"), com traço e texto, nunca só cor (W04). O pedido sai quando o editor marca a afirmação como revisada, na versão nova do texto.
+
+**Tela por tela.**
+
+| Tela | O que o editor vê | O que pode fazer | O que não aparece |
+|---|---|---|---|
+| Visão geral | as apurações em que foi incluído; [Seu próximo passo](#proximo-passo) aponta a revisão: "3 afirmações esperam a sua revisão em Transporte escolar." / "3 claims are waiting for your review in Transporte escolar." com "Revisar o texto" / "Review the text"; o cartão de contagem "A revisar" / "To review" | abrir a apuração, revisar, perguntar | "Nova apuração" e "Adicionar documentos" |
+| Documentos | o acervo, a busca e os originais | buscar, abrir original, comparar | a área de envio, o [aviso de sigilo](#aviso-sigilo), "Ler com OCR" e "Preparar PDFs" |
+| Perguntar | as conversas da equipe na apuração | perguntar e complementar, com o [custo](#custo-pergunta) na cota dele | "Encerrar Mesa" e a configuração da IA |
+| Conferir (achados) | os achados e a revisão da IA | conferir no original, registrar observação | — |
+| Quadros | os quadros | criar, editar, confirmar e descartar sugestões, como o repórter | — |
+| Caderno, nota do texto da matéria | abre no modo "Conferir afirmações", com a fila "A revisar (3)" / "To review (3)" no topo do texto | navegar pela fila ("Próxima a revisar" / "Next to review"), abrir o original, ligar outra evidência, as três decisões | "Escrever", "Reescrever a frase" e "Nova versão" (W04; ver a divergência acima) |
+| Caderno, outras notas | as notas | escrever e editar | — |
+| Pedidos e prazos | as diligências | criar, atualizar, responder | — |
+| Barra lateral e Minha conta | as áreas de sempre, a cota dele | a própria conta, o segundo fator (obrigatório para editor no `piloto`, P27) | Equipe, Configurações da redação e lixeira |
+
+**A fila "A revisar".** Afirmações da versão atual sem revisão humana, mais as que pediram ajuste e já têm versão nova, na ordem do texto. Na nota, um contador em pílula ao lado do título: "3 a revisar" / "3 to review". "Próxima a revisar" seleciona a seguinte e leva o foco a ela; na última, "Nada mais a revisar nesta versão." / "Nothing left to review in this version." em `role="status"`. Uma afirmação revisada por outra pessoa sai da fila do editor.
+
+**O lado do repórter.** Na Visão geral de quem escreveu a nota, o próximo passo passa a ser "Ana Lima pediu ajuste em 2 afirmações de Transporte escolar." / "Ana Lima requested changes to 2 claims in Transporte escolar." com "Ver os pedidos" / "See the requests", que abre a nota com a primeira afirmação pedida selecionada. O repórter ajusta pela "Nova versão", como hoje (fase 10). Ele não responde no bloco: a resposta é o texto novo, e o editor revisa de novo.
+
+| Estado | Aparência | Origem |
+|---|---|---|
+| Padrão | tabela acima | contrato de contas, 2.4; W04 |
+| Foco | anel em cada decisão; "Próxima a revisar" leva o foco à afirmação | regra geral |
+| Ocupado | a decisão escolhida vira "Registrando…" / "Saving…"; as outras ficam desabilitadas | W11, regra 2 |
+| Erro | o texto mudou enquanto o editor revisava (a recusa por `anterior_sha256`): "O texto mudou desde que você abriu. Confira a versão nova antes de revisar." / "The text changed since you opened it. Check the new version before reviewing." com "Abrir a versão nova" / "Open the new version"; a observação digitada fica no campo | W11, regra 4 |
+| Desabilitado | repórter: as três decisões não aparecem; no lugar, "A revisão é de um editor ou do dono da redação." / "Review is done by an editor or the newsroom owner." em 14 `--theme-muted` | contrato de contas, decisão 7 |
+| Vazio | fila vazia: "Nenhuma afirmação a revisar nesta versão." / "No claims to review in this version." | W11, regra 1 |
+
+**Para a Viga.** A tela precisa saber, por apuração, quantas afirmações da versão atual esperam revisão e quantas têm pedido de ajuste aberto, para a Visão geral do editor e do repórter. Hoje isso só sai abrindo cada nota. O pedido "aberto" é a última revisão `precisa_de_ajuste` ou `sem_suporte_suficiente` de uma afirmação sem revisão `conferida_no_original` depois dela.
+
+---
+
 <a id="contas"></a>
 
 ## Contas: Minha conta, Equipe e convite (Onda 2)
