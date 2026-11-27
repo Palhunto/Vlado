@@ -1386,6 +1386,55 @@ O Vlado não guarda sigilo de fonte no lançamento (D4, opção a). O aviso diz 
 
 ---
 
+<a id="custo-pergunta"></a>
+
+### Custo da pergunta em reais (item 4, CUS-02, W03 regra 3)
+
+Hoje a tela mostra tokens ("Uso da API · etapa: entrada 1200, saída 300, cache 0 tokens", `interface/codex.js:521`) e nenhum valor antes de enviar. O servidor já converte cada chamada para reais (`scripts/custo.py`, câmbio e preços em `precos_modelos.json`) e manda o valor no evento `uso` (`custo_brl`, `scripts/codex_apuracao.py:1277`). A regra do W03 é: estimativa antes, gasto durante, valor depois, sempre em reais. O cartão da cota ([barra lateral](#barra-lateral); no celular, o cabeçalho) continua sendo o único lugar do saldo. O custo da pergunta fica junto do compositor e da resposta, e a cota se atualiza sozinha ao fim de cada chamada.
+
+**Formato.** Reais no formato brasileiro nos dois idiomas, com a função `reais()` de `interface/conta.js:77`: "R$ 1,32". A cobrança é em reais, então o inglês também diz "R$ 1,32". Faixa com o símbolo uma vez só: "R$ 0,90 a 1,40" / "R$ 0,90 to 1,40". Valor abaixo de um centavo: "menos de R$ 0,01" / "less than R$ 0,01". Os tokens saem da lista de atividades e ficam em "Detalhes técnicos", dentro do registro da análise.
+
+**1. Antes de enviar: a estimativa, no compositor.** Linha abaixo do campo, em 14 `--theme-muted`, já prevista no [compositor](#compositor): "Custo estimado: R$ 0,90 a 1,40 · trechos vão ao provedor de IA" / "Estimated cost: R$ 0,90 to 1,40 · passages are sent to the AI provider". No desktop, a mesma linha fica abaixo da área de texto do formulário da pergunta (`#codex-form`). A estimativa aparece quando a área de pergunta abre, sem esperar o texto, e não muda enquanto a pessoa digita.
+
+| Caso | Texto (pt / en) |
+|---|---|
+| Pergunta nova, com histórico | "Custo estimado: R$ 0,90 a 1,40 · trechos vão ao provedor de IA" / "Estimated cost: R$ 0,90 to 1,40 · passages are sent to the AI provider" |
+| Complemento numa conversa | "Custo estimado do complemento: R$ 0,40 a 0,80 · …" / "Estimated cost of the follow-up: R$ 0,40 to 0,80 · …" |
+| Sem histórico suficiente | "Custo estimado: R$ 0,90 a 1,40, pelos preços do modelo (ainda sem perguntas para comparar) · …" / "Estimated cost: R$ 0,90 to 1,40, from the model's prices (no earlier questions to compare yet) · …" |
+| A faixa passa do saldo, mas o mínimo cabe | a linha vira aviso, 14/600 `--theme-warning` com o sinal "!": "! Custo estimado: R$ 0,90 a 1,40, mais do que resta na sua cota. A análise pode parar no meio." / "! Estimated cost: R$ 0,90 to 1,40, more than is left in your quota. The analysis may stop partway." "Enviar" continua disponível |
+| O saldo não cobre o mínimo | o servidor já recusa antes de começar: bloco "[Limite atingido](#estados)" acima do compositor, com campo e "Enviar" desabilitados, como no [compositor](#compositor) |
+| Chave própria da redação | "Custo estimado: R$ 0,90 a 1,40, pago pela chave da redação · …" / "Estimated cost: R$ 0,90 to 1,40, paid with the newsroom's key · …" (a cota da pessoa continua valendo, P40 b) |
+| Sem estimativa (servidor não respondeu, ou modo sem custo) | a linha fica só com "Trechos vão ao provedor de IA" / "Passages are sent to the AI provider". Nunca "R$ 0,00" |
+
+A estimativa não promete: é uma faixa, e o texto diz "estimado". A análise para quando o gasto passa de um teto, como já faz o servidor, e o que já foi feito fica guardado.
+
+**2. Durante: o gasto até agora, no bloco de progresso.** Junto das seis etapas e do "Parar" ([resposta no celular](#resposta-celular), estado ocupado), em 14 `--theme-muted`, alinhado à direita da etapa no desktop e abaixo dela no celular: "Gasto até agora: R$ 0,48" / "Spent so far: R$ 0,48". Atualiza a cada evento `uso`, somando `custo_brl`. Não é região viva: o leitor de tela ouve a etapa, não cada centavo.
+
+**3. Depois: o valor da análise.** Na linha de execução da resposta, já prevista: "Leu 12 documentos em 1 min 48 s · R$ 1,32" / "Read 12 documents in 1 min 48 s · R$ 1,32". O mesmo valor vai:
+
+- à lista de análises e ao painel "O que já foi feito e o que falta", depois da data, no formato que a lista já usa: "· R$ 1,32";
+- ao cartão da cota, que se atualiza ao fim da análise sem recarregar a página;
+- quando a análise parou por teto, por erro ou por "Parar": "Parou na etapa 4 de 6 · R$ 0,95 até aqui" / "Stopped at stage 4 of 6 · R$ 0,95 so far".
+
+Quem vê o valor: quem fez a pergunta e quem vê a conversa veem o custo daquela análise, porque ele é parte do registro da apuração. O saldo continua só no cartão da cota de cada pessoa, e a frase de teto atingido na conversa nunca leva número (`estouro`, `scripts/custo.py`).
+
+| Estado | Aparência | Origem |
+|---|---|---|
+| Padrão | estimativa no compositor, gasto no progresso, valor na linha de execução | W03, regra 3 |
+| Foco | não se aplica: as linhas de custo são texto, sem controle | — |
+| Ocupado | antes da estimativa chegar, a linha mostra só "Trechos vão ao provedor de IA", sem esqueleto | derivado |
+| Erro | sem valor gravado para uma análise antiga: a linha de execução fica sem o valor, sem "R$ 0,00" | derivado |
+| Desabilitado | cota esgotada: "Limite atingido" acima do compositor, como hoje | W11, regra 7 |
+| Vazio | análise antiga sem custo registrado: sem valor | derivado |
+
+**Para a Viga.** A tela precisa de três coisas que o servidor ainda não manda:
+
+- **A estimativa,** numa rota de leitura da apuração (ou no estado da conversa): `{minimo_brl, maximo_brl, base}`, com `base` em `historico` ou `precos`, e o tipo (`pergunta` ou `complemento`). Proposta de cálculo: com três ou mais análises concluídas do mesmo tipo e do mesmo modelo nesta apuração, a faixa vai do percentil 25 ao 75 do custo das últimas 20. Sem isso, a faixa sai dos preços do modelo, entre `estimativa_minima_tokens` e um novo `estimativa_tipica_tokens` em `precos_modelos.json`, medido no ensaio (`docs/VERIFICACAO.md`). Só conta o histórico da própria apuração, para não expor o gasto de outra redação.
+- **O valor da análise,** no registro dela (`custo_micro_brl` já está em `ctx['meta']`), lido pela lista de análises e pelo painel de retomada.
+- **O saldo da pessoa** junto da estimativa, só para decidir o aviso "pode parar no meio". A tela não mostra esse número fora do cartão da cota.
+
+---
+
 <a id="contas"></a>
 
 ## Contas: Minha conta, Equipe e convite (Onda 2)
