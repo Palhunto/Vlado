@@ -1119,6 +1119,8 @@ window.VLADO_I18N_EN = {
     "Recriar a apuração de exemplo?": "Recreate the example investigation?",
     "Uma nova apuração de exemplo é montada do zero. O que você fez na atual não volta.": "A new example investigation is built from scratch. What you did in the current one does not come back.",
     "Recriar": "Recreate",
+    "Cada documento mostra como foi lido: pelo texto do próprio arquivo, por OCR ou sem leitura. Abra o original para conferir.": "Each document shows how it was read: from the file's own text, by OCR or not read at all. Open the original to check.",
+    "Este não teve o texto lido, e a Mesa avisa quando isso acontece. Abra o original para conferir o que ele diz.": "This one had no text read, and the Mesa tells you when that happens. Open the original to check what it says.",
     "Ajuda: {conceito}": "Help: {conceito}",
     "Sinais do texto": "Text marks",
     "Saiba mais": "Learn more",

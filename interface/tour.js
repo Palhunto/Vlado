@@ -9,29 +9,45 @@ window.Tour = (() => {
   const $ = id => document.getElementById(id);
   const no = (tag, classe, texto) => { const n = document.createElement(tag); if (classe) n.className = classe; if (texto !== undefined) n.textContent = texto; return n; };
   const rid = () => window.crypto.randomUUID().replace(/-/g, '').slice(0, 32);
-  let espera_maxima = 2500; const PASSO_DA_ESPERA = 60;
+  let espera_maxima = 8000; const PASSO_DA_ESPERA = 60;
   const areaAtual = () => (typeof currentArea === 'string' ? currentArea : '');
   const celular = () => !!window.matchMedia?.('(max-width:719px)').matches;
 
   // O que cada passo mostra. `area` é a área da Mesa a abrir antes; `ancoras` são os seletores, na ordem, do elemento a destacar (data-tour é o contrato estável; os demais são o que a tela
   // tem hoje). `preparar` leva a tela ao ponto certo quando só abrir a área não basta.
-  const quadros = async aba => {
-    window.showArea?.('quadros'); await esperar(() => document.querySelector('#quadros-abas [role=tab]'));
-    const botao = [...document.querySelectorAll('#quadros-abas [role=tab]')].find(b => aba.test(b.textContent));
-    if (botao && botao.getAttribute('aria-selected') !== 'true') botao.click();
+  // Quadros > Conferência do texto > o texto da matéria aberto (a legenda dos sinais, as frases e o botão do dossiê só existem com o texto aberto)
+  const textoAberto = async () => {
+    window.showArea?.('quadros'); const aba = await esperar(() => $('quadros-aba-redacao')); if (!aba) return;
+    if (aba.getAttribute('aria-selected') !== 'true') aba.click();
+    const dentro = await esperar(() => document.querySelector('.redacao-cabeca') || document.querySelector('.redacao-textos button'));
+    if (dentro && !document.querySelector('.redacao-cabeca')) { dentro.click(); await esperar(() => document.querySelector('.redacao-cabeca')); }
+  };
+  // Perguntar > a conversa semeada do exemplo aberta (a análise pronta, com as citações da resposta)
+  const conversaDoExemplo = async () => {
+    const id = estadoDoExemplo()?.conversa, seletor = await esperar(() => $('codex-conversa'));
+    if (!id || !seletor) return;
+    await esperar(() => [...seletor.options].some(o => o.value === id));
+    if (seletor.value !== id && [...seletor.options].some(o => o.value === id)) { seletor.value = id; seletor.dispatchEvent(new Event('change', {bubbles: true})); }
   };
   const PASSOS = [
     {area: null, ancoras: ['[data-tour="exemplo"]', '#contexto-exemplo', '#contexto-caso'], titulo: 'Uma apuração de exemplo',
      texto: 'Os documentos são fictícios. Explore à vontade: nada aqui é real, e a análise pronta não custa nada.'},
-    {area: 'documentos', ancoras: ['[data-tour="documento-ocr"]', '.docs-lista tr[data-leitura="sem-texto"]', '.docs-lista tr[data-leitura="sem-leitura"]', '.docs-lista tr[data-leitura="ocr"]', '.docs-lista tbody tr'],
-     titulo: 'Cada documento diz como foi lido', texto: 'Este foi lido por OCR, no servidor da Mesa. O OCR pode trocar números: confira no original.'},
-    {area: 'codex', ancoras: ['[data-tour="selo-fonte"]', '#area-codex .codex-fonte', '#area-codex .selo-fonte', '#area-codex h2'], titulo: 'Cada número leva a fonte',
+    // O texto do passo 2 segue o estado REAL do documento (N1 da Coruja): só diz "lido por OCR" de um documento que o OCR leu; o do exemplo, sem o OCR instalado, aparece como "Sem texto lido".
+    {area: 'documentos', ancoras: ['[data-tour="documento-ocr"]', '.docs-lista tr[data-leitura="sem-texto"]', '.docs-lista tr[data-leitura="sem-leitura"]', '.docs-lista tr[data-leitura="ocr"]'], reserva: ['.docs-lista tbody tr', '#area-documentos h2'],
+     titulo: 'Cada documento diz como foi lido', texto: 'Cada documento mostra como foi lido: pelo texto do próprio arquivo, por OCR ou sem leitura. Abra o original para conferir.',
+     textoDoAlvo: alvo => {
+       const leitura = alvo?.dataset?.leitura;
+       if (leitura === 'ocr') return 'Este foi lido por OCR, no servidor da Mesa. O OCR pode trocar números: confira no original.';
+       if (leitura === 'sem-texto' || leitura === 'sem-leitura') return 'Este não teve o texto lido, e a Mesa avisa quando isso acontece. Abra o original para conferir o que ele diz.';
+       return null;
+     }},
+    {area: 'codex', preparar: conversaDoExemplo, ancoras: ['[data-tour="selo-fonte"]', '#area-codex .source-citation'], reserva: ['#area-codex h2'], titulo: 'Cada número leva a fonte',
      texto: 'Clique na fonte para abrir o original na página citada. Quando os documentos não dizem algo, a resposta diz que não localizou.'},
-    {area: 'achados', ancoras: ['[data-tour="achado-conferido"]', '#area-achados [data-estado="conferida_no_original"]', '#area-achados h2'], titulo: 'A IA sugere, você confere',
+    {area: 'achados', ancoras: ['[data-tour="achado-conferido"]', '#area-achados .human-review-badge.human-conferida_no_original'], reserva: ['#area-achados h2'], titulo: 'A IA sugere, você confere',
      texto: 'Só a conferência de uma pessoa no original vira “conferido”. A revisão da IA ajuda, mas não substitui.'},
-    {area: 'quadros', preparar: () => quadros(/conferência do texto|texto da matéria|redação/i), ancoras: ['[data-tour="legenda-sinais"]', '.redacao-legenda'], titulo: 'Cada afirmação mostra a sua prova',
+    {area: 'quadros', preparar: textoAberto, ancoras: ['[data-tour="legenda-sinais"]', '.redacao-legenda'], reserva: ['#area-quadros h2'], titulo: 'Cada afirmação mostra a sua prova',
      texto: 'Com fonte, exagero, sem fonte ou revisada: o sinal de cada frase diz o que os documentos sustentam.', convite: true},
-    {area: 'quadros', preparar: () => quadros(/conferência do texto|texto da matéria|redação/i), ancoras: ['[data-tour="exportar"]', '#redacao-exportar', '.redacao-cabeca'], titulo: 'O dossiê de verificação',
+    {area: 'quadros', preparar: textoAberto, ancoras: ['[data-tour="exportar"]'], reserva: ['.redacao-cabeca', '#area-quadros h2'], titulo: 'O dossiê de verificação',
      texto: 'Exporte cada afirmação com documento, página, trecho e hash do original, num PDF para o editor e o advogado.'},
   ];
 
@@ -64,12 +80,13 @@ window.Tour = (() => {
     limpar();
     if (p.area && areaAtual() !== p.area && typeof window.showArea === 'function') window.showArea(p.area);
     try { await p.preparar?.(); } catch { /* sem o preparo o balão cai no pé, sem seta */ }
-    const alvo = await esperar(() => achar(p.ancoras), p.ancoras.length ? espera_maxima : 0);
+    // Espera o elemento certo (a conversa e os achados carregam do servidor) e só então cai no de reserva (o título da área): o balão nunca fica sem lugar, mas também não se contenta cedo demais
+    const alvo = (await esperar(() => achar(p.ancoras), p.ancoras.length ? espera_maxima : 0)) || achar(p.reserva || []);
     if (rodada !== s.sequencia || !s.ativo) return;   // a pessoa já foi para outro passo, ou saiu
     s.alvo = alvo; alvo?.classList.add('tour-alvo'); alvo?.scrollIntoView?.({block: 'center', behavior: 'auto'});
     const balao = no('div', 'tour-balao'); balao.setAttribute('role', 'dialog'); balao.setAttribute('aria-modal', 'false'); s.balao = balao; balao.dataset.passo = String(s.passo + 1);
     const titulo = no('h3', 'tour-titulo', t(p.titulo)); titulo.id = 'tour-titulo'; titulo.tabIndex = -1; balao.setAttribute('aria-labelledby', titulo.id);
-    const corpo = no('p', 'tour-texto', t(p.texto));
+    const corpo = no('p', 'tour-texto', t((p.textoDoAlvo && p.textoDoAlvo(alvo)) || p.texto));
     balao.append(no('span', 'tour-seta'), no('p', 'tour-passo small', t('Passo {n} de {total}', {n: s.passo + 1, total: PASSOS.length})), titulo, corpo);
     // O convite do passo 5 (decisão do Maestro): só quem pode revisar vê a frase para revisar, achada pela identidade do convite, não pelo texto dela.
     const convite = estadoDoExemplo()?.convite_a_revisar, pode = (estadoDoExemplo()?.capacidades || []).includes('redacao-revisar');
@@ -91,10 +108,15 @@ window.Tour = (() => {
     await gravar(estado);
     window.dispatchEvent(new CustomEvent('tour-terminado', {detail: estado}));
   }
-  function teclas(ev) { if (ev.key === 'Escape' && s.ativo && !document.querySelector('dialog[open]')) { ev.preventDefault(); terminar('pulado'); } }
+  // Esc pula o tour, mas só quando é o Esc do tour: com um diálogo aberto, o menu Ajuda ou um balão de ajuda aberto, o Esc é deles (R1 da Coruja)
+  const escDeOutro = () => !!document.querySelector('dialog[open]') || !!document.getElementById('mesa-ajuda-menu') || !!window.Ajuda?.aberto?.();
+  function teclas(ev) { if (ev.key === 'Escape' && s.ativo && !ev.defaultPrevented && !escDeOutro()) { ev.preventDefault(); terminar('pulado'); } }
   function iniciar() {
     if (s.ativo) return false;
     if (estadoDoExemplo()?.estado !== 'pronto') return false;   // o tour é dentro do exemplo; sem ele (erro, removido) não começa
+    // O tour é DENTRO do exemplo (R2 da Coruja): com o exemplo pronto e a pessoa em outra apuração (a aba foi fechada durante o "Preparando", por exemplo), ele a leva ao exemplo primeiro.
+    const caso = estadoDoExemplo().caso;
+    if (caso && window.contextoCaso?.() !== caso) window.definirContextoCaso?.(caso, {force: true});
     s.ativo = true; document.addEventListener('keydown', teclas, true); mostrar(0);
     return true;
   }

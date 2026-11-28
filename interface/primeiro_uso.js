@@ -13,7 +13,8 @@ window.PrimeiroUso = (() => {
   const exemplo = () => s.estado?.exemplo || null;
   const casoDoExemplo = () => (exemplo()?.estado === 'pronto' ? exemplo().caso : null);
   const doCatalogo = id => window.Catalogo?.caso?.(id) || null;
-  const ehExemplo = id => !!id && (doCatalogo(id)?.exemplo === true);
+  // Exemplo é o caso do estado do servidor (exemplo.caso) OU o que o catálogo marca com exemplo: true; a tela não confia só no catálogo (B1 da Coruja: ele pode vir sem a marca)
+  const ehExemplo = id => !!id && (id === casoDoExemplo() || doCatalogo(id)?.exemplo === true);
   const aviso = () => $('primeiro-uso-aviso');
 
   // ---------- O estado e a criação no primeiro acesso ----------

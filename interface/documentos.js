@@ -88,6 +88,7 @@
     for (const doc of docs) {
       const estado = leitura(doc);
       const linha = no('tr'); linha.dataset.leitura = estado.chave;
+      if (['ocr', 'sem-texto', 'sem-leitura'].includes(estado.chave)) linha.dataset.tour = 'documento-ocr';   // o passo 2 do tour aponta para o primeiro documento que não veio do texto do arquivo
       const colNome = no('td', 'docs-nome'), colPaginas = no('td', 'docs-paginas'), colLeitura = no('td'), colAcao = no('td', 'docs-acao');
       const titulo = no('span', 'docs-titulo', nomeDe(doc)); titulo.setAttribute('translate', 'no');
       colNome.append(titulo, tecnicos(doc, inventario));

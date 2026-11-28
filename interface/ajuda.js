@@ -44,7 +44,8 @@ window.Ajuda = (() => {
     b.addEventListener('click', ev => { ev.stopPropagation(); abrir(b, conceito); });
     return b;
   }
-  document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && aberto) { ev.stopPropagation(); fechar(); } }, true);
+  // Esc com o balão aberto só o fecha: nada mais reage a esse Esc (o tour, por exemplo, não pula)
+  document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && aberto) { ev.stopImmediatePropagation(); ev.preventDefault(); fechar(); } }, true);
   document.addEventListener('click', ev => { if (aberto && !ev.target.closest?.('.ajuda-balao, .ajuda-botao')) fechar(false); });
   window.addEventListener('vlado-idioma', () => fechar(false));
   return {botao, fechar, conceitos: Object.keys(CONCEITOS), aberto: () => !!aberto};

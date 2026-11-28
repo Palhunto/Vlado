@@ -416,6 +416,7 @@ function humanReviewBadge(item) {
   const state = item.revisao_humana?.estado || 'pendente';
   const badge = element('span', undefined, `human-review-badge human-${state}`);
   if (state === 'conferida_no_original') {
+    badge.dataset.tour = 'achado-conferido';   // o passo 4 do tour aponta para o primeiro achado conferido
     const mark = element('span', '✓'); mark.setAttribute('aria-hidden', 'true'); badge.append(mark, ' ');
   }
   if (state === 'sem_suporte_suficiente') badge.append(sinalSvg('sem-suporte'), ' ');

@@ -404,7 +404,7 @@
       // The citation opens the cited page itself; the side card stays open for context.
       const page = Leitura.pagina(hit);
       const chip = element('button', page ? `p. ${page}` : Leitura.localizador(hit), 'source-citation');
-      chip.type = 'button'; chip.setAttribute('translate', 'yes');
+      chip.type = 'button'; chip.setAttribute('translate', 'yes'); chip.dataset.tour = 'selo-fonte';   // o passo 3 do tour aponta para o primeiro
       const label = `${Leitura.rotuloOriginal(page)}: ${Leitura.nome(hit)}`;
       chip.setAttribute('aria-label', label); chip.title = label;
       chip.addEventListener('click', () => {

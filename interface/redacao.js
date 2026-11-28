@@ -65,7 +65,7 @@
       return corpo;
     }
     function legenda() {
-      const lista = element('ul', undefined, 'redacao-legenda small');
+      const lista = element('ul', undefined, 'redacao-legenda small'); lista.dataset.tour = 'legenda-sinais';   // o passo 5 do tour
       lista.setAttribute('aria-label', t('Legenda dos estados'));
       for (const [estado, rotulo] of Object.entries(ESTADOS)) {
         const item = element('li', undefined, `estado-${estado}`); item.append(element('span', t(rotulo))); lista.append(item);
