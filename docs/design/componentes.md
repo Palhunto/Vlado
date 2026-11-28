@@ -898,8 +898,362 @@ Pranchas: `aprovacao/quadros/proposta-pedidos-e-prazos-*`. Área própria da bar
 | Estado | Aparência | Origem |
 |---|---|---|
 | Vazio | "Nenhuma pergunta preparada ainda", o que a área guarda (pedidos de LAI, entrevistas e pedidos de informação, com prazo) e "Preparar pergunta" | derivado (W11, regra 1) |
-| Prazo vencido | selo de erro "✕ venceu em 2 de dezembro" (`--theme-danger`) e a ação "Registrar recurso" | derivado; o cálculo do prazo e o recurso são da Onda 4 (PROD-07) |
+| Prazo vencido | selo de erro "✕ venceu em 2 de dezembro" (`--theme-danger`) e a ação "Registrar recurso". No pedido via LAI, valem os textos de [Pedido via LAI](#lai-prazos) | derivado; o cálculo do prazo e o recurso estão em [Pedido via LAI](#lai-prazos) (Onda 4, PROD-07) |
 | Contador da barra | "n vence" quando há prazo em até 5 dias; some quando não há | derivado |
+
+<a id="lai-prazos"></a>
+
+#### Pedido via LAI: protocolo, prazos, recursos e avisos (item 6, PROD-07, requisitos R-LAI-1 a 12 da Lupa)
+
+Os requisitos são os da Lupa (`06-lai-prazos.md`, Onda 4). Esta seção diz como eles aparecem em Pedidos e prazos. O servidor é do Prumo e tem seis rotas:
+
+- `lai-perfis`: os perfis por ente, versionados; só o Executivo federal está habilitado;
+- `lai-calcular`: a prévia, sem gravar;
+- `lai-criar`: grava o protocolo;
+- `lai-listar`: devolve os cartões;
+- `lai-detalhe`: devolve a linha do tempo;
+- `lai-evento`: grava cada registro novo, que é imutável.
+
+**Três regras valem para toda a seção:**
+
+1. **A tela não calcula data.** Ela mostra o que `lai-calcular` e `lai-detalhe` devolvem, e cada data calculada vem com a norma ao lado. Data sem norma não aparece.
+2. **O Vlado avisa e não age.** Ele não protocola, não envia e não manda e-mail nem mensagem. Os avisos ficam só na tela: no cartão, na barra lateral, no pedido aberto e em Diligências (`docs/DILIGENCIAS.md`).
+3. **O Vlado descreve o registro e não julga o órgão.** Nenhum texto desta seção diz "descumpriu", "ilícito", "ilegal", "irregular", "infração" ou "atrasou". "Reclamação por omissão" aparece só como o nome do instrumento. O prazo vencido tem uma forma única:
+   - "O prazo de {etapa}, previsto em {norma}, venceu em {data} sem {resposta|decisão} registrada." / "The {stage} deadline, set by {rule}, passed on {date} with no {reply|decision} recorded."
+   - A palavra "registrada" fica sempre: o Vlado sabe o que foi registrado, não o que o órgão fez.
+
+**Datas e horas.**
+- O dia da semana vem sempre junto da data: "segunda, 28/12/2026" / "Monday 28/12/2026". Nos dois idiomas, a data fica em dia, mês e ano.
+- A hora vem com o fuso: "04/12/2026, 20h10 (Brasília)" / "04/12/2026, 20:10 (Brasília time)".
+- O servidor guarda a hora em UTC com o deslocamento. A tela mostra a hora do fuso informado.
+
+**Os exemplos** desta seção são fictícios:
+- o pedido foi registrado na sexta, 04/12/2026, às 20h10, pelo Fala.BR, à "Secretaria Nacional de Transporte Escolar";
+- o protocolo é 00000.000123/2026-01;
+- quem registra é Ana Lima;
+- "hoje" é 23/12/2026.
+
+Os cálculos repetem os casos de borda da Lupa (4.3).
+
+<a id="lai-protocolo"></a>
+
+**Registrar o protocolo (R-LAI-1, R-LAI-2, 4.2).**
+
+A tela é o formulário "Registrar protocolo" / "Record filing".
+
+Onde ele aparece:
+- no cartão de um "Pedido via LAI" ainda não protocolado, como ação principal no lugar de "Registrar resposta recebida";
+- em "Nova pergunta", quando o tipo escolhido é "Pedido via LAI", como segundo passo, depois do texto.
+
+A moldura é a dos [formulários dos quadros](#formularios-quadros):
+- em 1440, um painel de 360 px à direita, no lugar de "Lacunas que pedem contato";
+- abaixo de 1024 e em 375, uma camada de tela cheia (P12.3), com "‹ Voltar" e o pé fixo (UX-19).
+
+| Campo | Texto (pt / en) e regra |
+|---|---|
+| Esfera | botões de opção, obrigatório: "Federal", "Estadual" / "State", "Distrital" / "Federal District", "Municipal" |
+| Poder | lista, obrigatório: "Executivo" / "Executive", "Legislativo" / "Legislative", "Judiciário" / "Judiciary", "Ministério Público" / "Public Prosecution", "Tribunal de contas" / "Audit court" |
+| Ente | não aparece em Federal ("União"). Em Estadual e Distrital, lista das UFs. Em Municipal, a UF e o município, numa caixa de combinação com busca |
+| Órgão | texto, obrigatório, até 300: "Órgão ou entidade" / "Agency or body", com o apoio "Como aparece no sistema em que você pediu" / "As it appears in the system you filed with" |
+| Perfil de prazos | não é campo: é a linha que `lai-perfis` devolve para esfera, poder e ente. Com perfil, um cartão de fundo `--theme-reading`, raio 8 e preenchimento 12: "Perfil: Executivo federal · versão de 27/11/2026" / "Profile: Federal Executive · version of 27/11/2026"; em 14 `--theme-muted`, "Lei 12.527/2011, Decreto 7.724/2012 e Lei 9.784/1999 (subsidiária)" / "…(subsidiary)"; e "Ver as regras" / "See the rules" ([link](#link)), que abre a tabela de instâncias do perfil com a norma, o artigo, a URL e a data de conferência de cada campo. Sem perfil: o [regulamento não cadastrado](#lai-sem-perfil) |
+| Data do protocolo | campo de data, obrigatório: "Data do registro" / "Filing date" |
+| Hora | campo de hora, obrigatório: "Hora do registro" / "Filing time", com o apoio "Está no comprovante. Muda a contagem: no Executivo federal, pedido depois das 19h conta como do dia útil seguinte." / "It is on the receipt. It changes the count: in the Federal Executive, a request after 7 pm counts as filed on the next working day." |
+| Fuso | lista, obrigatório. Vem marcado o fuso do navegador, se for um dos quatro: "Brasília (UTC−3)", "Amazonas, Mato Grosso, Mato Grosso do Sul, Rondônia e Roraima (UTC−4)", "Acre e oeste do Amazonas (UTC−5)", "Fernando de Noronha (UTC−2)". Em inglês, "Brasília time (UTC−3)" e os mesmos nomes de lugar |
+| Número | texto, opcional, até 100: "Número do protocolo (NUP ou equivalente)" / "Filing number (NUP or equivalent)". Sem número, a linha do tempo diz "sem número registrado" / "no number recorded" |
+| Canal | lista, obrigatório: "Fala.BR", "Sistema do estado ou do município" / "State or city system", "E-mail", "Presencial" / "In person", "Outro" / "Other" (com texto) |
+| Comprovante | opcional: "Anexar o comprovante" / "Attach the receipt". O arquivo entra pelo cadastro de documentos de sempre, com recibo, e com a origem "Resposta de LAI (protocolo)" do [dossiê](#dossie) (R-DOS-1) |
+| Identidade preservada | caixa de seleção: "Pedi identidade preservada" / "I asked for my identity to be protected", com "Só registro: não muda o prazo." / "Record only: it does not change the deadline." em 14 `--theme-muted` |
+
+**Prévia ao vivo.** Com data, hora, fuso e perfil preenchidos, o formulário chama `lai-calcular` e mostra o resultado acima do pé, num cartão `--theme-reading` com `aria-live="polite"`:
+
+- "Data-base: segunda, 07/12/2026. O registro de sexta, 04/12, às 20h10, foi depois das 19h e conta como do dia útil seguinte." / "Base date: Monday 07/12/2026. The filing on Friday 04/12 at 20:10 was after 7 pm and counts as filed on the next working day."
+- "A resposta vence na segunda, 28/12/2026. 27/12 é domingo, e o prazo passa ao dia útil seguinte (Lei 9.784, art. 66 § 1º)." / "The reply is due on Monday 28/12/2026. 27/12 is a Sunday, so the deadline moves to the next working day (Law 9,784, art. 66 § 1)."
+- "Com prorrogação: quarta, 06/01/2027 (LAI, art. 11 § 2º)." / "If extended: Wednesday 06/01/2027 (FOI Law, art. 11 § 2)."
+
+**Hora de corte em outro fuso** (4.3). Quando o fuso informado não é o do sistema que recebeu o pedido, entra uma linha a mais, em `--theme-warning`, com o ícone `sinal-parcial`. Pelo perfil federal, o sistema é o Fala.BR, no horário de Brasília. Exemplo de um pedido feito às 18h30 em Cuiabá:
+
+- pt: "18h30 em Cuiabá são 19h30 em Brasília. O corte das 19h segue o horário de Brasília, e o pedido conta como do dia útil seguinte. A CGU não publica o fuso do corte. O Vlado supõe o de Brasília."
+- en: "6:30 pm in Cuiabá is 7:30 pm in Brasília. The 7 pm cut-off follows Brasília time, so the request counts as filed on the next working day. CGU does not publish the cut-off time zone; Vlado assumes Brasília."
+
+**De onde vem a regra das 19h.** Ao lado dela, em "Ver as regras", fica: "Regra da CGU em material de capacitação, não em norma (F4)." / "CGU rule from training material, not from a regulation (F4)."
+
+**Pé.** "Cancelar" (secundário) e "Registrar protocolo" (principal). Ao salvar, `lai-criar` grava o protocolo como primeiro evento. O foco vai ao título do pedido aberto, e um `role="status"` anuncia: "Protocolo registrado. A resposta vence na segunda, 28/12/2026." / "Filing recorded. The reply is due on Monday 28/12/2026."
+
+<a id="lai-linha-do-tempo"></a>
+
+**O pedido aberto e a linha do tempo (R-LAI-3, R-LAI-10).**
+
+Quem abre um "Pedido via LAI" protocolado na lista vai a uma página dentro da área (`#pedidos/{id}`). No topo fica "‹ Pedidos e prazos" ([link](#link)), que volta à lista e devolve o foco ao cartão.
+
+| Parte | Medida e texto |
+|---|---|
+| Cabeçalho | o selo neutro "Pedido via LAI" e, à direita, a situação em 14 `--theme-muted` ("Aguardando resposta" / "Awaiting reply"). Abaixo: o órgão em serifa 22/600; a pergunta em 16, até três linhas, com "Mostrar tudo" / "Show all"; e, em 14 `--theme-muted`, "Protocolo 00000.000123/2026-01 · Fala.BR · registrado por Ana Lima" / "Filing 00000.000123/2026-01 · Fala.BR · recorded by Ana Lima" |
+| Próximo prazo | cartão logo abaixo, com fundo `--theme-surface`, borda 1 px `--theme-line`, raio 12 e preenchimento 16 20. Rubrica 14/600 maiúsculas `--theme-muted`: "PRÓXIMO PRAZO" / "NEXT DEADLINE". A data em serifa 22/600: "segunda, 28/12/2026". Depois, a etapa e a contagem em 16: "Resposta do órgão · faltam 5 dias" / "Agency reply · 5 days left". A norma em 14 `--theme-muted`: "20 dias corridos desde 07/12 (LAI, art. 11 § 1º)" / "20 calendar days from 07/12 (FOI Law, art. 11 § 1)". A segunda data, sempre visível (R-LAI-3): "Com prorrogação: quarta, 06/01/2027 (LAI, art. 11 § 2º)". Com aviso, o cartão ganha o filete esquerdo de 4 px na cor do aviso ([abaixo](#lai-avisos)) |
+| Ação | "Registrar evento" / "Record event" (principal). Em 1440, à direita do título "Linha do tempo"; em 375, de largura cheia e 48 px, abaixo do cartão do próximo prazo |
+| Linha do tempo | título 18/600 "Linha do tempo" / "Timeline". É uma lista ordenada (`<ol>`) em ordem de data, com o registrado e o calculado na mesma coluna. Entre o passado e o futuro vai a linha "Hoje, quarta, 23/12/2026" / "Today, Wednesday 23/12/2026", em 14/600 `--theme-accent` sobre filete de 1 px `--theme-accent` |
+| Coluna da direita, 1440 | 360 px, intervalo de 16, com "Perfil de prazos" (o mesmo cartão do formulário) e "Dias sem expediente" ([abaixo](#lai-dias-sem-expediente)). Em 375, os dois cartões descem para depois da linha do tempo |
+
+**Os dois tipos de linha.** Nenhum dos dois se distingue só pela forma: cada linha diz o que é em palavra.
+
+| Linha | Marco (32 px, à esquerda, filete vertical de 2 px `--theme-line` entre marcos) | Conteúdo |
+|---|---|---|
+| Evento registrado | cheio: fundo `--theme-soft` e borda 1 px `--theme-line`, com o ícone de 18 px em `--theme-text` (`evento-pedido` para protocolo, recurso e reclamação; `documento` para resposta e decisão; `data` para prorrogação, suspensão e dia sem expediente) | título 16/600 ("Protocolo registrado" / "Filing recorded"); quando aconteceu, em 16 ("sexta, 04/12/2026, 20h10 (Brasília)"); quem registrou e quando, em 14 `--theme-muted` ("Registrado por Ana Lima em 04/12/2026, 20h12" / "Recorded by Ana Lima on 04/12/2026 at 20:12"); os anexos com o [selo de fonte](#selo-fonte); e, à direita, o menu "Mais ações" com "Corrigir este registro" / "Correct this record" |
+| Prazo calculado | vazado: borda 2 px na cor do estado e fundo `--theme-background`, com o ícone `data` de 18 px na mesma cor | rubrica 14/600 maiúsculas `--theme-muted` "PRAZO CALCULADO" / "CALCULATED DEADLINE"; a etapa em 16/600 ("Vence a resposta" / "Reply due"); a data em 16; a norma em 14 `--theme-muted`; o estado em sinal e palavra, na tabela abaixo; e "Como foi contado" / "How it was counted" (um `<details>` fechado) |
+
+**Estados do prazo calculado.** O texto vale para a linha e para o cartão do próximo prazo.
+
+| Estado | Cor do marco e do texto | Texto (pt / en) |
+|---|---|---|
+| Futuro | `--theme-muted` | "faltam 12 dias" / "12 days left" |
+| Até 5 dias | `--theme-warning` | "! faltam 5 dias" / "! 5 days left"; "! vence amanhã" / "! due tomorrow"; "! vence hoje" / "! due today" |
+| Vencido sem registro | `--theme-danger`, com `sinal-sem-suporte` | a forma única da regra 3: "O prazo de resposta, previsto na LAI, art. 11 § 1º, venceu em 28/12/2026 sem resposta registrada." |
+| Atendido | `--theme-accent`, com ✓ | "✓ Resposta registrada em 22/12/2026, 6 dias antes do vencimento" / "✓ Reply recorded on 22/12/2026, 6 days before the deadline". Depois do vencimento: "Resposta registrada em 30/12/2026, 2 dias depois do vencimento de 28/12" / "Reply recorded on 30/12/2026, 2 days after the 28/12 deadline", em `--theme-muted`, sem ✓ e sem adjetivo |
+| Pendente | `--theme-muted`, com `sinal-parcial` | "○ Pendente da data de ciência" / "○ Waiting for the date you were notified" ([ciência ausente](#lai-ciencia)) |
+| Sem data calculável | `--theme-muted` | o texto da instância (CMRI, [abaixo](#lai-recursos)) |
+| Sem cálculo | `--theme-muted` | "Sem cálculo: regulamento não cadastrado" / "Not calculated: regulation not on file" |
+
+**"Como foi contado".** Ao abrir, aparece a contagem em quatro linhas de 14, no exemplo da resposta:
+
+1. "Registro: sexta, 04/12/2026, 20h10 (Brasília), depois das 19h." / "Filed: Friday 04/12/2026, 20:10 (Brasília time), after 7 pm."
+2. "Data-base: segunda, 07/12. A contagem começa no dia seguinte, 08/12 (Lei 9.784, art. 66)." / "Base date: Monday 07/12. The count starts the next day, 08/12 (Law 9,784, art. 66)."
+3. "20 dias corridos: domingo, 27/12. Os feriados no meio do prazo contam." / "20 calendar days: Sunday 27/12. Holidays within the period count."
+4. "27/12 é domingo e passa a segunda, 28/12 (art. 66 § 1º)." / "27/12 is a Sunday, so it moves to Monday 28/12 (art. 66 § 1)."
+
+Embaixo, sempre, em 14 `--theme-muted`, vem a frase: "Considerados os feriados nacionais da tabela do Vlado e os dias que alguém confirmou neste pedido." / "Counted with the national holidays in Vlado's table and the days someone confirmed for this request." Ao lado fica "Este dia não tem expediente?" / "No office hours on this day?" ([link](#link)), que abre a confirmação de dia sem expediente com a data já preenchida.
+
+**Registrar evento.** O botão abre um menu com os eventos de R-LAI-10. Cada evento abre o seu formulário na mesma moldura do protocolo.
+
+- **Disponíveis:**
+  - "Resposta recebida" / "Reply received";
+  - "Prorrogação comunicada" / "Extension notified";
+  - "Recurso apresentado" / "Appeal filed";
+  - "Reclamação apresentada" / "Complaint filed";
+  - "Decisão recebida" / "Decision received";
+  - "Reencaminhado a outro órgão" / "Forwarded to another agency";
+  - "Cumprimento" / "Compliance";
+  - "Suspensão de prazo" / "Deadline suspension".
+- **Fora de hora:** o evento indisponível aparece desabilitado, com a razão em 14 `--theme-muted`. Exemplo: "Disponível depois da decisão da 1ª instância ou do vencimento dela, em 04/01/2027." / "Available after the first-instance decision or its deadline, on 04/01/2027." (R-LAI-5).
+- **Campos comuns a todos:**
+  - quando aconteceu, com data, hora e fuso;
+  - número, quando houver;
+  - anexos, pelo cadastro de documentos;
+  - observação, até 1.000.
+- **Ao salvar:** o foco vai à linha nova, e um `role="status"` diz o novo próximo prazo.
+
+**Formulários com campos próprios:**
+- **Resposta e decisão.** O tipo é um grupo de opções obrigatório:
+  - "Concedida" / "Granted";
+  - "Parcial" / "Partial";
+  - "Negada" / "Denied", com "Motivo alegado" / "Stated reason" numa lista: "Sigilo" / "Secrecy", "Pedido genérico" / "Generic request", "Desproporcional" / "Disproportionate", "Trabalho adicional" / "Additional work", "Dado pessoal" / "Personal data", "Outro" / "Other";
+  - "Não possui a informação" / "Does not hold the information";
+  - "Reencaminhada" / "Forwarded".
+
+  Depois vem a data de ciência ([abaixo](#lai-ciencia)). Por fim vêm os anexos. A resposta e a negativa entram como fonte do caderno, com hash e data de recebimento (R-LAI-12), pelo mesmo caminho de "Anexar resposta" de Diligências.
+
+  Em "Concedida", aparece em 14 `--theme-muted`: "Se a resposta não atende ao que foi pedido, registre como parcial: a parcial abre a janela de recurso." / "If the reply does not meet the request, record it as partial: a partial reply opens the appeal window."
+- **Prorrogação.** Pede a data da comunicação e a pergunta "Veio justificativa?" / "Was a justification given?", com "Sim" e "Não".
+- **Reencaminhamento.** Pede o novo órgão e a data em que ele recebeu o pedido. Ao salvar, nasce um pedido novo, ligado ao original, e essa data é o D0 dele (4.3). Cada uma das duas linhas do tempo mostra a outra:
+  - no original: "Reencaminhado a {órgão} em {data}" / "Forwarded to {agency} on {date}", com "Abrir o pedido em {órgão}" / "Open the request at {agency}";
+  - no novo: "Veio do pedido 00000.000123/2026-01" / "Came from request 00000.000123/2026-01".
+- **Suspensão.** Pede início, fim (opcional) e a fonte obrigatória, com a norma e o link. O apoio diz: "Prazos só se suspendem por norma excepcional ou força maior (Lei 9.784, art. 67). O Vlado recalcula a partir daqui." / "Deadlines are only suspended by an exceptional rule or force majeure (Law 9,784, art. 67). Vlado recalculates from here."
+- **Cumprimento.** Pede a data e o que foi entregue. Encerra o pedido: a situação vira "Encerrado" / "Closed", e os prazos futuros saem da linha do tempo.
+
+**Corrigir um registro.** O evento não se edita (R-LAI-10). "Corrigir este registro" abre o mesmo formulário, preenchido, com "Motivo da correção" / "Reason for the correction" obrigatório, até 500. Ao salvar:
+- entra um evento "Correção" / "Correction", que mostra o que mudou ("Hora: 20h10 → 18h10" / "Time: 20:10 → 18:10") e o motivo;
+- o evento original fica onde estava, inteiro, com a linha "Substituído pela correção de 05/12/2026, 10h02, de Ana Lima" / "Replaced by Ana Lima's correction of 05/12/2026 at 10:02", em 14 `--theme-muted`, e um link para ela;
+- o cálculo passa a usar a correção, e o `role="status"` diz o que mudou no prazo: "O vencimento passou de 28/12 para 24/12/2026." / "The deadline moved from 28/12 to 24/12/2026."
+
+**Perfil que mudou depois do protocolo** (4.3). O cálculo fica preso à versão vigente no protocolo. No cartão do perfil, entra a linha: "Calculado pela versão de 27/11/2026, vigente no protocolo. Há uma versão nova, de 15/03/2027." / "Calculated with the 27/11/2026 version, in force at filing. A newer version exists, of 15/03/2027." Ao lado, "Ver o que mudou" / "See what changed". O Vlado não recalcula sozinho.
+
+<a id="lai-avisos"></a>
+
+**Avisos (R-LAI-4, R-LAI-6, R-LAI-7, R-LAI-9).**
+
+Onde cada aviso aparece:
+- no cartão da lista, como selo de prazo (substitui o "! vence em 5 dias" de hoje pelos textos abaixo);
+- no pedido aberto, como aviso em linha da Mesa acima do cartão do próximo prazo (`.notice`, `role="status"`);
+- na lista de Diligências.
+
+O contador da barra continua "n vence". Ele conta os prazos e as janelas que terminam em até 5 dias. A pílula foi medida para "1 vence" (P15.7), e por isso os vencidos ficam fora dele. Eles sobem para o topo da lista, com o selo de erro.
+
+A lista fica nesta ordem:
+1. vencidos;
+2. os de prazo mais próximo;
+3. os sem prazo;
+4. os encerrados.
+
+| Quando | Cor | Texto (pt / en) |
+|---|---|---|
+| 5 dias antes da resposta | aviso | "! A resposta vence em 5 dias, na segunda, 28/12/2026." / "! The reply is due in 5 days, on Monday 28/12/2026." |
+| 1 dia antes | aviso | "! A resposta vence amanhã, segunda, 28/12/2026." / "! The reply is due tomorrow, Monday 28/12/2026." |
+| No dia | aviso | "! A resposta vence hoje." / "! The reply is due today." |
+| Vencida sem registro (federal) | erro | "O prazo de resposta, previsto na LAI, art. 11 § 1º, venceu em 28/12/2026 sem resposta registrada." / "The reply deadline, set by the FOI Law, art. 11 § 1, passed on 28/12/2026 with no reply recorded." Na linha de baixo, a instância que cabe pelo perfil: "Pelo perfil, cabe a reclamação a partir de 06/01/2027 (Dec. 7.724, art. 22)." / "Under this profile, a complaint can be filed from 06/01/2027 (Decree 7,724, art. 22)." |
+| Vencida com prorrogação | erro | "O prazo de resposta com prorrogação, previsto na LAI, art. 11 § 2º, venceu em 06/01/2027 sem resposta registrada." / "The extended reply deadline, set by the FOI Law, art. 11 § 2, passed on 06/01/2027 with no reply recorded." |
+| Prorrogação depois do 20º dia (R-LAI-4) | aviso | "A prorrogação foi registrada como comunicada em 29/12/2026, depois do prazo inicial de 28/12 (Dec. 7.724, art. 16)." / "The extension was recorded as notified on 29/12/2026, after the initial deadline of 28/12 (Decree 7,724, art. 16)." Na linha do tempo, os dois prazos ficam. O inicial aparece como vencido. O prorrogado leva a rubrica "PRAZO ALEGADO PELO ÓRGÃO" / "DEADLINE CLAIMED BY THE AGENCY". O Vlado não decide qual vale |
+| Prorrogação sem justificativa (R-LAI-4) | aviso | "Sem justificativa registrada: a LAI exige justificativa expressa (art. 11 § 2º)." / "No justification recorded: the FOI Law requires an express justification (art. 11 § 2)." |
+| Janela da reclamação aberta (R-LAI-6) | aviso | "A janela da reclamação abriu hoje, e a resposta não está registrada. Vai até segunda, 18/01/2027 (Dec. 7.724, art. 22)." / "The complaint window opened today and no reply is recorded. It runs until Monday 18/01/2027 (Decree 7,724, art. 22)." |
+| Janela de recurso aberta | neutro | "Recurso de 1ª instância: até segunda, 04/01/2027. Faltam 12 dias." / "First-instance appeal: until Monday 04/01/2027. 12 days left." |
+| Penúltimo dia da janela | aviso | "! O recurso de 1ª instância fecha amanhã, segunda, 04/01/2027." / "! The first-instance appeal closes tomorrow, Monday 04/01/2027." |
+| Último dia da janela | aviso | "! Hoje é o último dia para o recurso de 1ª instância." / "! Today is the last day for the first-instance appeal." |
+| Janela perdida | erro | "A janela do recurso de 1ª instância, prevista no Dec. 7.724, art. 21, fechou em 04/01/2027 sem recurso registrado. A CGU orienta refazer o pedido." / "The first-instance appeal window, set by Decree 7,724, art. 21, closed on 04/01/2027 with no appeal recorded. CGU advises filing the request again." Ação: "Refazer o pedido" / "File the request again" (secundário), que duplica o texto num pedido novo, ligado ao antigo |
+| Decisão fora do prazo | erro | "O prazo de decisão da 1ª instância, previsto no Dec. 7.724, art. 21, venceu em 04/01/2027 sem decisão registrada." / "The first-instance decision deadline, set by Decree 7,724, art. 21, passed on 04/01/2027 with no decision recorded." O pedido continua aguardando, e a instância seguinte fica disponível |
+
+As cores seguem a Mesa:
+- **aviso:** texto `--theme-warning` sobre `--theme-warning-bg`, borda `--theme-warning-line`, com "!";
+- **erro:** `--theme-danger`, com `sinal-sem-suporte`;
+- **neutro:** 14 `--theme-muted`.
+
+Nenhum aviso depende só da cor. Nenhum tem "Desfazer" (P12.7).
+
+<a id="lai-sem-perfil"></a>
+
+**Regulamento não cadastrado (R-LAI-1, 4.3).** Vale para toda combinação de esfera, poder e ente sem perfil habilitado. Hoje, isso é tudo o que não for o Executivo federal. No lugar do cartão do perfil, entra um cartão no padrão "Limite atingido" de [estados](#estados): fundo `--theme-warning-bg`, borda 1 px `--theme-warning-line` e título com "!" em `--theme-warning`. Não é erro.
+
+- **Título:** "! Regulamento não cadastrado" / "! Regulation not on file".
+- **Texto:** "O Vlado ainda não tem os prazos de {ente} conferidos na norma. Por isso, não calcula recurso nem reclamação para este pedido." / "Vlado does not yet have {entity}'s deadlines checked against the regulation, so it does not calculate appeals or complaints for this request."
+- **Linha fixa, em 14 `--theme-muted`:** "Pela LAI, art. 11, a resposta é de até 20 dias, prorrogáveis por mais 10. O início da contagem e os recursos dependem do regulamento de {ente} (LAI, art. 45)." / "Under the FOI Law, art. 11, the reply is due within 20 days, extendable by 10. When the count starts and how appeals work depend on {entity}'s regulation (FOI Law, art. 45)." O Vlado não dá data.
+- **Legislativo, Judiciário, Ministério Público e tribunal de contas:** o texto troca por "Cada poder regula os recursos no seu âmbito (LAI, art. 18), e o Vlado não tem perfil padrão para {poder}." / "Each branch regulates appeals within its own sphere (FOI Law, art. 18), and Vlado has no default profile for {branch}."
+- **Duas ações:**
+  - "Informar os prazos do regulamento" / "Enter the regulation's deadlines" (secundário);
+  - "Registrar sem prazos" / "Record without deadlines" ([link](#link)).
+
+  O formulário pode ser salvo das duas formas.
+
+**Informar os prazos do regulamento** abre, dentro do formulário, um bloco com:
+- "Norma" / "Regulation", com nome, artigo e link obrigatórios;
+- "Prazo de resposta (dias)" / "Reply deadline (days)";
+- "Prorrogação (dias)" / "Extension (days)";
+- "Tipo de dia" / "Day type", com "Corridos" / "Calendar" e "Úteis" / "Working";
+- "Início da contagem" / "When the count starts", com "Dia seguinte ao registro" / "Day after filing" e "Primeiro dia útil seguinte" / "First working day after";
+- as instâncias: cada uma com nome, dias para recorrer e dias para decidir, e "+ Instância" / "+ Instance" para acrescentar outra.
+
+Com o bloco preenchido, o Vlado calcula pelo que a pessoa informou. Cada data calculada leva a marca "pelos prazos que Ana Lima informou, não conferidos pelo Vlado" / "using the deadlines Ana Lima entered, not checked by Vlado", em 14 `--theme-muted`. É a P45 aplicada aos prazos: nada sem conferência aparece como conferido.
+
+**Registrar sem prazos.** A linha do tempo guarda os eventos. Os prazos aparecem como "Sem cálculo: regulamento não cadastrado".
+
+**Para o Prumo.** O perfil informado no pedido precisa de um campo em `lai-criar` e em `lai-calcular`. Enquanto o servidor não o tiver, vale só "Registrar sem prazos", como exceção declarada, e o bloco não aparece.
+
+<a id="lai-ciencia"></a>
+
+**Ciência ausente (R-LAI-5, 4.2, 4.3).** Nos formulários de resposta e de decisão, o campo "Data em que você tomou ciência" / "Date you were notified" é opcional e vem vazio. A data nunca vem copiada da resposta.
+
+- **Apoio:** "A janela de recurso corre desde a ciência. Por e-mail, é o dia em que a mensagem chegou." / "The appeal window runs from notification. By email, it is the day the message arrived."
+- **Atalho:** "Mesma data da resposta" / "Same as the reply date" ([link](#link)). A data entra só quando a pessoa escolhe o atalho.
+
+Sem a data, o Vlado não estima nada:
+
+- Na linha do tempo, a janela aparece como prazo calculado no estado pendente: "○ Recurso de 1ª instância: pendente da data de ciência" / "○ First-instance appeal: waiting for the date you were notified".
+- Abaixo vem "Sem essa data, o Vlado não calcula nem avisa a janela." / "Without this date, Vlado neither calculates nor warns about the window.", com "Informar a data de ciência" / "Enter the notification date" (secundário).
+- Informar a data é um evento novo, com autor. Não é edição da resposta.
+- No cartão da lista, o selo é "○ falta a data de ciência" / "○ notification date missing", em `--theme-warning`, porque a janela pode estar correndo.
+- O pedido com ciência ausente entra no contador da barra enquanto não houver data.
+
+<a id="lai-dias-sem-expediente"></a>
+
+**Dias sem expediente que a pessoa confirma (4.2).**
+
+O Vlado traz os feriados nacionais numa tabela por ano, com a fonte. Os outros dias sem expediente ele não sabe e não supõe:
+- os feriados estaduais e municipais;
+- os pontos facultativos;
+- os dias de expediente encerrado mais cedo (Lei 9.784, art. 66 § 1º).
+
+Esses dias, uma pessoa confirma.
+
+O cartão "Dias sem expediente" / "Days without office hours" fica na coluna da direita do pedido aberto, ou no fim da página em 375:
+
+- **Primeira linha:** "Feriados nacionais de 2026 e 2027: tabela do Vlado" / "National holidays for 2026 and 2027: Vlado's table", com "Ver a lista" / "See the list" e a fonte em 14 `--theme-muted`.
+- **Dias confirmados neste pedido:** um por linha, com data, tipo e fonte, e "Confirmado por Ana Lima em 23/12/2026" / "Confirmed by Ana Lima on 23/12/2026". Por exemplo: "quinta, 24/12/2026 · expediente encerrado às 14h · aviso no site do órgão" / "Thursday 24/12/2026 · office closed at 2 pm · notice on the agency's website".
+- **Sem nenhum dia confirmado:** "Nenhum dia confirmado. O Vlado só conta os feriados nacionais." / "No days confirmed. Vlado only counts national holidays."
+- **Ação:** "Confirmar um dia sem expediente" / "Confirm a day without office hours" (secundário).
+
+A confirmação abre um formulário curto:
+
+| Campo | Texto (pt / en) e regra |
+|---|---|
+| Data | obrigatório |
+| Tipo | obrigatório: "Feriado estadual" / "State holiday", "Feriado municipal" / "City holiday", "Ponto facultativo" / "Optional day off", "Expediente encerrado mais cedo" / "Office closed early" (com a hora), "Outro" / "Other" |
+| De onde vem | obrigatório, até 500: "Fonte: norma, portaria ou aviso do órgão, com link se houver" / "Source: regulation, ordinance or agency notice, with a link if any" |
+
+Os três campos são obrigatórios.
+
+Ao salvar, entra o evento "Dia sem expediente confirmado" / "Day without office hours confirmed" na linha do tempo, e o Vlado recalcula. Se mudar algum prazo, o evento diz qual. Por exemplo, com 28/12 confirmado como ponto facultativo: "O vencimento da resposta passou de segunda, 28/12, para terça, 29/12/2026." / "The reply deadline moved from Monday 28/12 to Tuesday 29/12/2026." O mesmo texto vai no `role="status"`.
+
+Tirar um dia é outro evento, "Confirmação retirada" / "Confirmation withdrawn", com motivo obrigatório. A confirmação vale só para este pedido.
+
+<a id="lai-recursos"></a>
+
+**Recurso e reclamação (R-LAI-5, R-LAI-6, R-LAI-7, R-LAI-8, R-LAI-11).** As instâncias vêm do perfil, com o nome e a norma de cada uma. A tela não escreve "1ª instância" nem "CGU" por conta própria. No perfil de Mato Grosso, por exemplo, o recurso vai direto à CGE, sem instância hierárquica, e a tela mostra só o que o perfil traz.
+
+**A janela.**
+- Registrada a resposta parcial, negada, "não possui" ou vencida, com a ciência, a linha do tempo ganha a janela da instância seguinte, como prazo calculado.
+- O título traz a instância e o destino: "Recurso de 1ª instância · ao superior hierárquico de quem decidiu" / "First-instance appeal · to the superior of whoever decided".
+- Abaixo vem o prazo, com a norma: "Até segunda, 04/01/2027: 10 dias desde a ciência, em 22/12. 01/01 é feriado nacional, e o prazo passa ao dia útil seguinte (Dec. 7.724, art. 21)." / "Until Monday 04/01/2027: 10 days from notification on 22/12. 01/01 is a national holiday, so the deadline moves to the next working day (Decree 7,724, art. 21)."
+- As ações são "Preparar o recurso" / "Prepare the appeal" (secundário) e "Registrar recurso apresentado" / "Record appeal filed" ([link](#link) 600). A principal da página continua a ser "Registrar evento".
+
+**Registrado o recurso.** Entra o prazo de decisão: "A decisão vence em 5 dias da apresentação: segunda, 04/01/2027 (Dec. 7.724, art. 21)." / "The decision is due 5 days after filing: Monday 04/01/2027 (Decree 7,724, art. 21)." A instância seguinte só aparece no menu depois da decisão registrada ou do vencimento sem decisão.
+
+**CGU: o prazo legal ao lado da prática (R-LAI-7).** A linha da decisão tem duas colunas iguais em 1440, com intervalo de 16, e fica em coluna em 375:
+
+| Coluna | Texto |
+|---|---|
+| Esquerda | o prazo calculado: "Prazo legal: 5 dias, até {data} (Dec. 7.724, art. 23)." / "Legal deadline: 5 days, until {date} (Decree 7,724, art. 23)." |
+| Direita | 14 `--theme-muted`, com filete esquerdo de 2 px `--theme-line`: "A CGU declara até 60 dias corridos para decidir. Por essa prática, até {data}. Fonte: Transparência Brasil, maio de 2024, relato de segunda mão." / "CGU states it takes up to 60 calendar days to decide. On that basis, by {date}. Source: Transparência Brasil, May 2024, second-hand account." |
+
+O aviso de vencimento usa o prazo legal, com a forma única. A frase da direita vai junto, na linha de baixo.
+
+**CMRI sem data (R-LAI-8).**
+- A linha mostra: "Decisão da CMRI: sem data calculável. Pela norma, até a 3ª reunião ordinária depois da autuação, com reuniões mensais: cerca de três meses (Dec. 7.724, arts. 48 e 50)." / "CMRI decision: no date can be calculated. By regulation, by the 3rd ordinary meeting after the case is opened, with monthly meetings: about three months (Decree 7,724, arts. 48 and 50)."
+- A ação é "Informar a data de autuação" / "Enter the date the case was opened" (secundário).
+- Com a data informada (autuação em 10/03/2027, no exemplo), a linha diz "por volta de junho de 2027, sem data exata" / "around June 2027, no exact date". Não há aviso de vencimento.
+
+**Reclamação por omissão (R-LAI-6), só no perfil federal.**
+- Sem resposta registrada, a linha do tempo mostra a janela desde o protocolo, como prazo futuro: "Reclamação por omissão: de quarta, 06/01, a segunda, 18/01/2027 · à autoridade de monitoramento do órgão (Dec. 7.724, art. 22; LAI, art. 40)." / "Complaint for lack of reply: from Wednesday 06/01 to Monday 18/01/2027 · to the agency's monitoring authority (Decree 7,724, art. 22; FOI Law, art. 40)."
+- Registrada a resposta antes da abertura, a janela sai da linha do tempo.
+- Registrada a reclamação, entra a decisão em 5 dias.
+- A decisão registrada como "Infrutífera" / "Unsuccessful", ou vencida sem decisão, abre o recurso à CGU (Dec. 7.724, art. 23).
+
+**Preparar o recurso (R-LAI-11).**
+- Abre numa camada de tela cheia, em 1440 e em 375, porque é texto longo.
+- O título é "Recurso de 1ª instância" e, abaixo, o órgão.
+- É um modelo de cinco partes, sem chamar a IA. Por isso não leva marca de sugestão da IA.
+
+As cinco partes, cada uma com o rótulo em 14/600 maiúsculas `--theme-muted` e uma área de texto:
+
+1. "PEDIDO ORIGINAL" / "ORIGINAL REQUEST": preenchido com o texto do pedido.
+2. "RESPOSTA RECEBIDA" / "REPLY RECEIVED": a data e o tipo, com o [selo de fonte](#selo-fonte) da resposta.
+3. "O QUE FALTA" / "WHAT IS MISSING": vazio. Em 14 `--theme-muted`: "A CGU orienta mostrar o que foi pedido e o que falta. O recurso não deve trazer assunto novo: pergunta nova pede pedido novo." / "CGU advises showing what was requested and what is missing. An appeal must not raise a new subject: a new question needs a new request." Ao lado vai "Fazer um pedido novo" / "File a new request" ([link](#link)), que cria um pedido ligado a este.
+4. "POR QUE A NEGATIVA NÃO SE SUSTENTA" / "WHY THE REFUSAL DOES NOT HOLD": vazio, com um lembrete conforme o motivo alegado:
+   - pedido genérico, desproporcional ou trabalho adicional: "O órgão deve indicar onde estão os dados (Dec. 7.724, art. 13, parágrafo único)." / "The agency must say where the data is (Decree 7,724, art. 13, sole paragraph).";
+   - sigilo: "A negativa deve trazer o fundamento, a autoridade que classificou e o código de indexação (Dec. 7.724, art. 19 § 1º). A parte não sigilosa deve ser entregue (LAI, art. 7º § 2º)." / "The refusal must state the legal basis, the classifying authority and the index code (Decree 7,724, art. 19 § 1). The non-secret part must be provided (FOI Law, art. 7 § 2).";
+   - qualquer negativa: "Você tem direito ao inteiro teor da negativa (LAI, art. 14)." / "You are entitled to the full text of the refusal (FOI Law, art. 14)."
+5. "NORMA CITADA" / "RULES CITED": preenchido pelo perfil ("Lei 12.527/2011, art. 15; Decreto 7.724/2012, art. 21"), editável.
+
+No pé da camada:
+- uma nota em 14 `--theme-muted`: "Confira no modelo da WikiLAI ou da Transparência Brasil antes de protocolar. O Vlado não protocola." / "Check against the WikiLAI or Transparência Brasil template before filing. Vlado does not file.";
+- "Fechar" / "Close" (secundário);
+- "Exportar texto do recurso" / "Export appeal text" (principal), que gera o `.md`, como "Exportar texto do pedido" já faz.
+
+O rascunho segue as regras de [continuidade](#rascunho-duas-abas). O texto exportado vai ao órgão e sai só em português. Ele não traz a pauta interna, os motivos nem as evidências.
+
+**Texto do pedido exportado (R-LAI-11).** A frase fixa de `scripts/entrevistas.py:377` sai. Entra o texto do perfil, também só em português: "O prazo de resposta é de até 20 dias, prorrogável por mais 10 mediante justificativa expressa, da qual serei cientificado (Lei 12.527/2011, art. 11, §§ 1º e 2º; Decreto 7.724/2012, arts. 15 e 16)." O pedido não traz motivo, porque o órgão não pode exigi-lo (LAI, art. 10 § 3º). Num ente sem perfil, só a primeira oração, com "Lei 12.527/2011, art. 11".
+
+**Estados.**
+
+| Estado | Aparência | Origem |
+|---|---|---|
+| Padrão | o pedido aberto, com o próximo prazo e a linha do tempo | R-LAI-3 e R-LAI-10 |
+| Foco | anel em cada ação, em "Como foi contado" e em cada linha da linha do tempo que tem menu. O aviso em linha nunca tira o foco | regra geral |
+| Ocupado | a prévia mostra "Calculando…" / "Calculating…" com `aria-busy` e o pé continua habilitado. Ao salvar, a ação aparece no gerúndio ("Registrando…" / "Recording…") e as outras ficam desabilitadas | W11, regra 2 |
+| Erro | `lai-calcular` falhou: "Não deu para calcular os prazos agora. O protocolo pode ser registrado, e o cálculo volta ao abrir o pedido." / "Deadlines could not be calculated right now. The filing can still be recorded, and the calculation returns when the request is opened." Recusa ao salvar: o texto do servidor, acima das ações, com `role="alert"`, e os campos preservados | W11, regra 4 |
+| Desabilitado | o evento fora de hora no menu, com a razão (R-LAI-5) | derivado |
+| Vazio | pedido sem protocolo: no lugar da linha do tempo, "Este pedido ainda não foi protocolado. Registre o protocolo para o Vlado calcular os prazos." / "This request has not been filed yet. Record the filing so Vlado can calculate the deadlines.", com "Registrar protocolo" (principal) | derivado (W11, regra 1) |
+
+**Fica de fora neste corte**, como pede a Lupa:
+- o recurso de desclassificação (LAI, art. 17);
+- os perfis de SP, MT e do município de São Paulo, até a consolidação ser conferida;
+- e-mail e lembrete fora da tela;
+- consulta à web para descobrir prazos;
+- confirmar um dia sem expediente para todos os pedidos ao mesmo órgão. A confirmação vale por pedido.
 
 <a id="documentos"></a>
 
@@ -2350,7 +2704,7 @@ Nota do wireframe: "Muda o que existe hoje: o manifesto guarda um único domíni
 
 ## O que ainda falta desenhar
 
-Pela regra 1 do contrato, nada disto é construído antes de o Design desenhar e o dono aprovar: os formulários de resposta e de recurso dos pedidos de LAI, com o cálculo do prazo (PROD-07); fontes e capturas de site dentro da apuração; lixeira; configuração da organização; página pública; versões de celular das demais telas de desktop (e, no sentido inverso, o Entrar em desktop); faixa de 720 a 1023 px; tema escuro das telas do canvas fora as três de desktop; sem aviso com "Desfazer" por ora (P12.7). Desenhados na fase 3 e aprovados pelo dono em 21/11/2026: diálogo de confirmação, escuro de conferir achado, visão geral e design system, tablet de 1024 px e celular de 390 px de conferir achado e visão geral ([Telas derivadas](#telas-derivadas)). O conjunto de ícones (parte E) está na seção [Conjunto de ícones do Vlado](#conjunto-de-icones), com cinco ícones derivados, aprovados pelo dono em 21/11/2026. Aprovados também em 21/11/2026, em [Áreas sem tela final](#telas-aprovadas): caderno, hipóteses, tabelas, comparador, mapa e linha do tempo no celular, Pedidos e prazos e Documentos. Têm só a captura da Mesa de hoje, sem desenho: Perguntar no desktop (há o W03), Diligências, Apurações e lixeira, e Configurações. Minha conta, Equipe e Configurações (W08 e W09) têm especificação sem prancha em [Contas](#contas), de 22/11/2026. Sugestão da IA nos quadros, formulários de criar e editar dos quatro quadros, o seletor comum de evidência e a comparação entre processos têm especificação sem prancha em [Quadros na Onda 4](#quadros-onda4), de 27/11/2026. Ainda falta, ali, o que depende do servidor: o formato do candidato no `MESA.md` e os campos estruturados da comparação entre processos (Viga). Da fase 10 (P47), falta desenhar a nova versão do texto, o rascunho e a confirmação da reabertura; o seletor já está desenhado.
+Pela regra 1 do contrato, nada disto é construído antes de o Design desenhar e o dono aprovar: fontes e capturas de site dentro da apuração; lixeira; configuração da organização; página pública; versões de celular das demais telas de desktop (e, no sentido inverso, o Entrar em desktop); faixa de 720 a 1023 px; tema escuro das telas do canvas fora as três de desktop; sem aviso com "Desfazer" por ora (P12.7). Desenhados na fase 3 e aprovados pelo dono em 21/11/2026: diálogo de confirmação, escuro de conferir achado, visão geral e design system, tablet de 1024 px e celular de 390 px de conferir achado e visão geral ([Telas derivadas](#telas-derivadas)). O conjunto de ícones (parte E) está na seção [Conjunto de ícones do Vlado](#conjunto-de-icones), com cinco ícones derivados, aprovados pelo dono em 21/11/2026. Aprovados também em 21/11/2026, em [Áreas sem tela final](#telas-aprovadas): caderno, hipóteses, tabelas, comparador, mapa e linha do tempo no celular, Pedidos e prazos e Documentos. Têm só a captura da Mesa de hoje, sem desenho: Perguntar no desktop (há o W03), Diligências, Apurações e lixeira, e Configurações. Minha conta, Equipe e Configurações (W08 e W09) têm especificação sem prancha em [Contas](#contas), de 22/11/2026. Sugestão da IA nos quadros, formulários de criar e editar dos quatro quadros, o seletor comum de evidência e a comparação entre processos têm especificação sem prancha em [Quadros na Onda 4](#quadros-onda4), de 27/11/2026. Os formulários de protocolo, resposta e recurso dos pedidos de LAI, com o cálculo do prazo (PROD-07), têm especificação sem prancha em [Pedido via LAI](#lai-prazos), de 27/11/2026; falta, no servidor, o perfil informado no pedido (Prumo). Ainda falta, ali, o que depende do servidor: o formato do candidato no `MESA.md` e os campos estruturados da comparação entre processos (Viga). Da fase 10 (P47), falta desenhar a nova versão do texto, o rascunho e a confirmação da reabertura; o seletor já está desenhado.
 
 ## Decisões do dono (21/11/2026)
 
