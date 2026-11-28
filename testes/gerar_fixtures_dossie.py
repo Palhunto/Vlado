@@ -9,13 +9,16 @@ from pathlib import Path
 import re
 import sys
 import unittest
+from unittest.mock import patch
 import uuid
 
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / 'scripts'))
 sys.path.insert(0, str(RAIZ / 'testes'))
 import caderno
+import dossie
 import dossies
+import ocr_conferido
 import origens
 import rotas_dossie
 from test_dossie import Base, CONTA, QUANDO, TEXTO
@@ -43,8 +46,8 @@ def gravar(nome, dados):
 
 
 class Gerar(Base):
-    def rota(self, operacao, dados=None):
-        return rotas_dossie.executar(self.root, operacao, {'caso': 'alpha', **(dados or {})}, CONTA, None)
+    def rota(self, operacao, dados=None, conta=CONTA):
+        return rotas_dossie.executar(self.root, operacao, {'caso': 'alpha', **(dados or {})}, conta, None)
 
     def rid(self):
         return {'requisicao_id': uuid.uuid4().hex, 'autor': 'Ana Lima'}
@@ -140,6 +143,32 @@ class Gerar(Base):
         gravar('origem_corrigida', self.rota('origem-registrar', {**self.rid(), 'id': remetente['id'], 'anterior_sha256': remetente['sha256'], 'tipo': 'remetente_institucional',
                                                                    'remetente': 'Gabinete do Secretário'}))
         self.recusa('erro_origem_ja_registrada', lambda: self.rota('origem-registrar', {**base(d1), 'tipo': 'fonte_protegida'}))
+
+    def test_gerar_ocr(self):
+        """O corpus sintético não tem PDF: o documento ganha 3 páginas, a 2 lida por OCR (como test_ocr_conferido), e o item pendente do resumo ganha a página e o trecho."""
+        trecho = 'Valor do aditivo: R$ 1.234,56 (um mil duzentos e trinta e quatro reais).'
+        motor = {'motor': 'ocrmypdf', 'versoes': {'tesseract': '5.3.0', 'ocrmypdf': '16.1'}}
+        original = ocr_conferido._documento
+
+        def com_paginas(root, case, documento_id, sha):
+            doc = dict(original(root, case, documento_id, sha))
+            doc['paginas_pdf'] = 3
+            doc['extracao_pdf'] = {'paginas_origem': {'1': 'texto_nativo', '2': 'ocr', '3': 'texto_nativo'}, 'paginas_ocr': [2], 'ocr_motor': motor}
+            return doc
+        doc = caderno.documentos(self.root, 'alpha')['documentos'][0]
+        corpo = {**self.rid(), 'documento_id': doc['documento_id'], 'documento_sha256': doc['sha256'], 'pagina_pdf': 2, 'trecho': trecho}
+        with patch.object(ocr_conferido, '_documento', com_paginas), patch.object(dossie, '_origem_da_pagina', lambda d, p: ('ocr', motor)):
+            resumo = self.rota('dossie-resumo', {'texto_id': self.record['id']})
+            for item in resumo['textos'][0]['ocr_pendentes']:
+                item['pagina_pdf'], item['trecho'] = 2, trecho
+            gravar('resumo_ocr_pendente', resumo)
+            gravar('ocr_listar_vazia', self.rota('ocr-listar'))
+            gravar('ocr_conferida', self.rota('ocr-conferir', corpo))
+            gravar('ocr_listar_conferida', self.rota('ocr-listar'))
+            self.recusa('erro_ocr_repetido', lambda: self.rota('ocr-conferir', {**corpo, **self.rid()}))
+            local = {**self.rid(), 'documento_id': doc['documento_id'], 'documento_sha256': doc['sha256'], 'pagina_pdf': 2, 'trecho': 'Outro trecho lido por OCR na mesma página.'}
+            gravar('ocr_conferida_local', self.rota('ocr-conferir', {**local, 'autor': 'Ana Lima'}, conta=None))
+            self.recusa('erro_ocr_local_sem_nome', lambda: self.rota('ocr-conferir', {**local, **self.rid(), 'trecho': 'Mais um trecho.', 'autor': ''}, conta=None))
 
 
 if __name__ == '__main__':

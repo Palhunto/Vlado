@@ -173,6 +173,12 @@ window.VLADO_I18N_EN_DOSSIE = {
     "Sugestão do registro de downloads: baixado de {url} em {quando}. Confirme para registrar; a sugestão sozinha não é registro.": "Suggestion from the download log: downloaded from {url} on {quando}. Confirm to record it; the suggestion alone is not a record.",
     "Confirmar o download": "Confirm the download",
     "Registrar a origem": "Record the source",
+    // OCR check (dossie_ocr.js)
+    "Conferido no original por {quem} em {data}": "Checked against the original by {quem} on {data}",
+    "(autor declarado)": "(declared author)",
+    "OCR não conferido": "OCR not checked",
+    "Conferi este trecho no original": "I checked this passage against the original",
+    "Informe o seu nome.": "Enter your name.",
     // The internal version (dossie_gerar.js)
     "Interno": "Internal",
     "Para editor e advogado: leva os pedidos de ajuste e as justificativas por inteiro.": "For the editor and the lawyer: includes the adjustment requests and the full justifications.",
@@ -201,6 +207,8 @@ window.VLADO_I18N_EN_DOSSIE = {
   padroes: [],
   // Server errors by stable code (scripts/erros.py); {name} takes `parametros`.
   erros: {
+    ocr_ja_conferido: "This passage was already checked against the original.",
+    ocr_autor_invalido: "Author of the check: enter valid text, up to 120 characters.",
     origem_ja_registrada: "This document already has its source recorded: correct its record instead of creating another.",
     origem_nada_mudou: "Nothing changed in the source.",
     origem_incompleta: "Incomplete source: a required field is missing.",

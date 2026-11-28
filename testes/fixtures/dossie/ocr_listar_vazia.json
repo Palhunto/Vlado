@@ -1,0 +1,15 @@
+{
+ "caso": "alpha",
+ "conferencias": [],
+ "divergentes": [],
+ "documentos": [
+  {
+   "documento_id": "D002",
+   "paginas": 1,
+   "paginas_ocr": [],
+   "sha256": "59be5d5fcfff9756bb58c04ef3a981e106565d58b6c2acb2ff1aabbe37112724",
+   "trechos_conferidos": 0
+  }
+ ],
+ "total": 0
+}

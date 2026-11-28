@@ -1,0 +1,36 @@
+{
+ "caso": "alpha",
+ "conferencias": [
+  {
+   "conferido_em_utc": "2026-11-29T15:00:00+00:00",
+   "conferido_por": "Ana Lima",
+   "documento_id": "D001",
+   "id": "V1e3d519820f246ee857dd0287710aaa2",
+   "observacao": null,
+   "ocr_motor": {
+    "motor": "ocrmypdf",
+    "versoes": {
+     "ocrmypdf": "16.1",
+     "tesseract": "5.3.0"
+    }
+   },
+   "origem_autoria": "humana_autenticada_pela_conta_da_mesa",
+   "origem_da_pagina": "ocr",
+   "pagina_pdf": 2,
+   "sha256": "e91e2b183d758663d051b2c909eb76d0cbff425e01b8883bb5841455a63fd3fb",
+   "trecho": "Valor do aditivo: R$ 1.234,56 (um mil duzentos e trinta e quatro reais).",
+   "trecho_sha256": "8e100d67ed3defd58eb46759c2c16e58af5615426f3b0d1d8e47054f5a4dc211"
+  }
+ ],
+ "divergentes": [],
+ "documentos": [
+  {
+   "documento_id": "D002",
+   "paginas": 1,
+   "paginas_ocr": [],
+   "sha256": "59be5d5fcfff9756bb58c04ef3a981e106565d58b6c2acb2ff1aabbe37112724",
+   "trechos_conferidos": 0
+  }
+ ],
+ "total": 1
+}
