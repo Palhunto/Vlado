@@ -33,6 +33,7 @@ import revisao_humana
 import continuidade
 import caderno
 import diligencias
+import fonte_protegida
 import limites
 
 ACTIVE = {'preparando', 'executando', 'cancelando', 'publicando'}
@@ -607,13 +608,14 @@ class Conversas:
             result[round_id] = cache[round_id]
         return result
 
-    @staticmethod
-    def _apresentacao(manifest):
-        return {'titulo': manifest.get('titulo'), 'corpus_id': manifest['corpus_id'],
-                'documentos': [{k: d.get(k) for k in ('id', 'nome_recebido', 'arquivo', 'paginas_pdf', 'extracao_pdf')}
-                              for d in manifest['documentos']],
-                'capturas_web': [{k: c.get(k) for k in ('id', 'url_final', 'acessado_em_utc', 'sha256')}
-                                 for c in manifest.get('capturas_web', [])]}
+    def _apresentacao(self, manifest):
+        """O acervo que a conversa mostra e que vai ao modelo: documento de fonte protegida sem o nome recebido nem o nome do arquivo."""
+        acervo = {'titulo': manifest.get('titulo'), 'corpus_id': manifest['corpus_id'],
+                  'documentos': [{k: d.get(k) for k in ('id', 'nome_recebido', 'arquivo', 'paginas_pdf', 'extracao_pdf')}
+                                 for d in manifest['documentos']],
+                  'capturas_web': [{k: c.get(k) for k in ('id', 'url_final', 'acessado_em_utc', 'sha256')}
+                                   for c in manifest.get('capturas_web', [])]}
+        return fonte_protegida.ocultar(self.root, manifest.get('caso_id'), acervo)
 
     def observacoes(self, data):
         """Preview validated feedback and resolve its original conversation, if any."""
@@ -624,9 +626,11 @@ class Conversas:
                                                data.get('geracao_achados'), data.get('selecoes'))
             manifest, _ = _entradas(dentro(self.root, f'execucoes/{case}/{run}'), case, run)
             documents = {d['id']: d for d in manifest['documentos']}
+            protegidos = fonte_protegida.protegidos(self.root, case)
             for item in bundle['observacoes']:
                 for evidence in item['fontes']:
-                    evidence['nome_documento'] = documents[evidence['documento_id']].get('nome_recebido')
+                    evidence['nome_documento'] = fonte_protegida.nome_publico(
+                        self.root, case, evidence['documento_id'], documents[evidence['documento_id']].get('nome_recebido'), protegidos_do_caso=protegidos)
             owners = [m for m in self.listar(case)['conversas'] if run in m.get('rodadas', [])]
             if len(owners) > 1:
                 raise ValueError('Rodada vinculada a mais de uma conversa; verifique os registros.')
@@ -909,8 +913,8 @@ class Conversas:
             if followups:
                 diligencias.validar_destino(followups, manifest)
                 receipt = run / 'saidas/diligencias_recebidas.json'
-                escrever_json(receipt, {**followups, 'rodada_destino': run_id, 'conversa': identifier,
-                    'recebido_em_utc': agora()}, exclusivo=True)
+                escrever_json(receipt, fonte_protegida.ocultar_campos_de_nome(self.root, case, {**followups, 'rodada_destino': run_id, 'conversa': identifier,
+                    'recebido_em_utc': agora()}), exclusivo=True)
                 meta['diligencias_recebidas'] = {'arquivo': str(receipt.relative_to(self.root)),
                     'sha256': sha256(receipt), 'quantidade': len(followups['diligencias'])}
                 evento('diligencias_recebidas', {**followups, **meta['diligencias_recebidas']})
@@ -918,14 +922,14 @@ class Conversas:
             if notebook:
                 caderno.validar_destino(notebook, manifest)
                 receipt = run / 'saidas/caderno_recebido.json'
-                escrever_json(receipt, {**notebook, 'rodada_destino': run_id, 'conversa': identifier,
-                    'recebido_em_utc': agora()}, exclusivo=True)
+                escrever_json(receipt, fonte_protegida.ocultar_campos_de_nome(self.root, case, {**notebook, 'rodada_destino': run_id, 'conversa': identifier,
+                    'recebido_em_utc': agora()}), exclusivo=True)
                 meta['caderno_recebido'] = {'arquivo': str(receipt.relative_to(self.root)),
                     'sha256': sha256(receipt), 'quantidade': len(notebook['registros'])}
                 evento('contribuicoes_caderno', {**notebook, **meta['caderno_recebido']})
             if evolution:
                 receipt = run / 'saidas/continuidade_entrada.json'
-                escrever_json(receipt, {**evolution, 'rodada_destino': run_id}, exclusivo=True)
+                escrever_json(receipt, fonte_protegida.ocultar_campos_de_nome(self.root, case, {**evolution, 'rodada_destino': run_id}), exclusivo=True)
                 meta['corpus_id'] = manifest['corpus_id']
                 meta['rodada_corpus'] = run_id
                 meta['continuidade_corpus'] = {'arquivo': str(receipt.relative_to(self.root)),
@@ -942,8 +946,8 @@ class Conversas:
                                 or evidence['original_sha256'] != doc['sha256']):
                             raise ValueError('Fonte das observações fora do corpus congelado da conversa.')
                 receipt = run / 'saidas/observacoes_humanas_recebidas.json'
-                escrever_json(receipt, {**feedback, 'rodada_destino': run_id,
-                    'recebidas_em_utc': agora(), 'conversa': identifier}, exclusivo=True)
+                escrever_json(receipt, fonte_protegida.ocultar_campos_de_nome(self.root, case, {**feedback, 'rodada_destino': run_id,
+                    'recebidas_em_utc': agora(), 'conversa': identifier}), exclusivo=True)
                 meta['observacoes_humanas'] = {'arquivo': str(receipt.relative_to(self.root)),
                     'sha256': sha256(receipt), 'quantidade': len(feedback['observacoes']),
                     'rodada_origem': feedback['rodada_origem'], 'revisao_origem': feedback['revisao_origem']}
@@ -1695,7 +1699,8 @@ class Conversas:
         manifest = self.contexts[identifier].get('manifest', {})
         document = next((d for d in documentos_e_capturas(manifest) if d['id'] == hit['documento_id']), None)
         if document:
-            hit['nome_documento'] = document.get('nome_recebido') or Path(document['arquivo']).name
+            hit['nome_documento'] = fonte_protegida.nome_publico(
+                self.root, manifest.get('caso_id'), document['id'], document.get('nome_recebido') or Path(document['arquivo']).name)
         self.contexts[identifier]['references'][hit['referencia']] = hit
         if self.contexts[identifier].get('pipeline'):
             self.contexts[identifier]['pipeline'].observed('leitura', hit['referencia'])

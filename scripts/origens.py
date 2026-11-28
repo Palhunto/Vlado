@@ -32,6 +32,13 @@ PADROES = {'documento_id': None, 'documento_sha256': None, 'tipo': None, **dict.
 LIMITE_TSV = 2 * 1024 * 1024
 
 
+def nome_publico(root, case, documento_id, nome=None, *, protegidos_do_caso=None):
+    """O nome a mostrar de um documento: «Documento de fonte protegida D001» se ele é protegido, senão ``nome``. A regra única está em
+    ``fonte_protegida``; ela existe aqui para quem já importa ``origens``."""
+    import fonte_protegida
+    return fonte_protegida.nome_publico(root, case, documento_id, nome, protegidos_do_caso=protegidos_do_caso)
+
+
 def _documento(root, case, documento_id, sha):
     for doc in caderno.documentos(root, case)['documentos']:
         if doc['documento_id'] == documento_id and doc['sha256'] == sha:

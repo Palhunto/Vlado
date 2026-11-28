@@ -28,7 +28,7 @@ import unicodedata
 
 import caderno
 import comparador
-from comum import ler_json
+from comum import escrever_json, ler_json
 import evidencias as ev
 import lixeira
 from revisao_humana import ESTADOS as ESTADOS_REVISAO_HUMANA
@@ -573,7 +573,9 @@ def _sem_cr(data):
 def criar(root, data, conta=None):
     """``{caso, requisicao_id, autor, observacao?, titulo, texto}`` → registro com as afirmações da versão 1."""
     _campos(data, {'titulo', 'texto'})
-    return _conferir_revisoes(COLECAO.salvar(root, _sem_cr(data), 'criar', conta))
+    registro = COLECAO.salvar(root, _sem_cr(data), 'criar', conta)
+    _registrar_ordem(root, data.get('caso'), registro['id'])
+    return _conferir_revisoes(registro)
 
 
 def nova_versao(root, data, conta=None):
@@ -767,16 +769,41 @@ def conferencia(root, case, identifier):
                      'julgam a reportagem. Só uma conta autenticada registra revisão humana; a IA não revisa.'}
 
 
-def _ordem_do_texto(root, case, identifier) -> int:
-    """A posição do texto entre os da apuração (1 = o primeiro registrado), para o identificador estável das afirmações.
+ARQUIVO_DA_ORDEM = '_ordem.json'
 
-    A ordem sai do momento gravado no primeiro registro de cada texto, lido **sem validar** o histórico (e, se nem esse se lê, da data da
-    pasta): um texto ilegível continua ocupando o seu lugar, e o número dos outros não muda com o estado de leitura de nenhum deles. O
-    identificador é a promessa do dossiê: "AF-<apuração>-<nº>" tem de ser o mesmo em todas as versões e em todas as gerações."""
+
+def _indice_da_ordem(root, case) -> list[str]:
+    """Os textos da apuração na ordem em que foram criados, como a criação os anotou (vazio nas apurações de antes do índice)."""
+    caminho = COLECAO.pasta(root, case) / ARQUIVO_DA_ORDEM
+    try:
+        itens = ler_json(caminho) if caminho.is_file() else []
+    except (OSError, ValueError):
+        return []
+    return [i for i in itens if isinstance(i, str) and re.fullmatch(ID_TEXTO, i)] if isinstance(itens, list) else []
+
+
+def _registrar_ordem(root, case, identifier) -> None:
+    """Anota o texto no fim da ordem de criação (uma vez só). O número do texto passa a não depender de ler nem de ordenar nada do disco."""
     pasta = COLECAO.pasta(root, case)
+    with ev._trava(pasta, 'ordem dos textos da redação'):
+        itens = _indice_da_ordem(root, case)
+        if identifier not in itens:
+            escrever_json(pasta / ARQUIVO_DA_ORDEM, [*itens, identifier])
+
+
+def _ordem_do_texto(root, case, identifier) -> int:
+    """A posição do texto entre os da apuração (1 = o primeiro criado), para o identificador estável das afirmações.
+
+    A criação anota o texto num índice de ordem (``_ordem.json``): o número vem dali, sem ler nem validar texto nenhum, de modo que um texto
+    ilegível continua ocupando o seu lugar e nunca renumera os outros. Os textos de antes do índice vêm primeiro, na ordem do momento gravado
+    no primeiro registro, lido **sem validar** o histórico; o legado cujo primeiro registro não se lê **não se numera** (``ValueError``) e conta
+    depois dos outros do legado: a data da pasta, que muda a cada evento, nunca decide. O identificador é a promessa do dossiê:
+    "AF-<apuração>-<nº>" tem de ser o mesmo em todas as versões e em todas as gerações."""
+    pasta = COLECAO.pasta(root, case)
+    indice = _indice_da_ordem(root, case)
     chaves = []
     for caminho in sorted(pasta.glob(COLECAO.prefixo + '*')) if pasta.is_dir() else []:
-        if not caminho.is_dir() or not re.fullmatch(ID_TEXTO, caminho.name):
+        if not caminho.is_dir() or not re.fullmatch(ID_TEXTO, caminho.name) or caminho.name in indice:
             continue
         momento = None
         primeiros = sorted(caminho.glob('*.json'))
@@ -786,11 +813,14 @@ def _ordem_do_texto(root, case, identifier) -> int:
                 momento = bruto if isinstance(bruto, str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}T[\d:.+\-Z]+', bruto) else None
             except (OSError, ValueError, AttributeError):
                 momento = None
-        if momento is None:  # o primeiro registro não se lê: vale a data da pasta
-            momento = datetime.fromtimestamp(caminho.stat().st_mtime, timezone.utc).isoformat()
+        if momento is None:  # o primeiro registro não se lê: nada estável diz onde ele estava; não se numera
+            if caminho.name == identifier:
+                raise ValueError('Texto ilegível: sem o primeiro registro não se numeram as afirmações dele.')
+            momento = '~'
         chaves.append((momento, caminho.name))
     chaves.sort()
-    return 1 + next((n for n, (_, ident) in enumerate(chaves) if ident == identifier), 0)
+    ordem = [ident for _, ident in chaves] + indice
+    return 1 + (ordem.index(identifier) if identifier in ordem else 0)
 
 
 def _identificadores(case, ordem, history) -> dict:

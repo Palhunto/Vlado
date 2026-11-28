@@ -38,6 +38,7 @@ import correio
 import rotas_achados
 import rotas_caderno
 import rotas_conversa
+import fonte_protegida
 import rotas_dossie
 import rotas_downloads
 import rotas_equipe
@@ -134,6 +135,12 @@ registro_acesso.permitir_operacoes((*OPERACOES_API, *OPERACOES_PUBLICAS))  # SEG
 
 
 def executar(root, operation, data, conta=None, originais_abertos=None, casos=None, restrito=False):
+    """A resposta da operação, sem o nome recebido nem o nome do arquivo de documento de fonte protegida (``fonte_protegida``): em nenhum papel."""
+    resposta = _executar(root, operation, data, conta, originais_abertos, casos, restrito)
+    return fonte_protegida.ocultar(root, data.get('caso') if isinstance(data, dict) else None, resposta)
+
+
+def _executar(root, operation, data, conta=None, originais_abertos=None, casos=None, restrito=False):
     """`conta` is the authenticated account ({'id', 'nome'}); None in local mode.
 
     `casos` is the account's reach (None only in the local mode, where the single operator reaches everything):
@@ -928,6 +935,7 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
                 self._enviar_original(operation, data, conteudo, principal)
             else:
                 result = autorizacao.filtrar(self.server.root, self.server.modo, principal, operation, result)
+                result = fonte_protegida.ocultar(self.server.root, data.get('caso') if isinstance(data, dict) else None, result)
                 estado = 400 if result.get('estado') == 'erro_consulta' else 200
                 if operation in EXPORTACOES_EM_JSON and estado == 200:
                     self._auditar_download('ok')  # recorded before answering: the answer is the delivery

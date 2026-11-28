@@ -28,15 +28,46 @@ PADROES = {'texto_id': None, 'chave': None, 'tipo': None, 'origem': None, 'termo
 
 _VIA = r'(?:Rua|R\.|Avenida|Av\.|Travessa|Tv\.|Alameda|Pra[çc]a|Rodovia|Estrada)'
 _CEP = r'\d{5}-?\d{3}'
+# Códigos de área (DDD) que existem: o que fica de fora (20, 23, 25, 26, 29, 30, 36, 39, 40, 50, 52 a 60, 70, 72, 76, 78, 80, 90 e 00 a 10) não é telefone.
+_DDDS = {11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 24, 27, 28, 31, 32, 33, 34, 35, 37, 38, 41, 42, 43, 44, 45, 46, 47, 48, 49, 51, 53, 54, 55,
+         61, 62, 63, 64, 65, 66, 67, 68, 69, 71, 73, 74, 75, 77, 79, 81, 82, 83, 84, 85, 86, 87, 88, 89, 91, 92, 93, 94, 95, 96, 97, 98, 99}
+
+
+def _digitos(literal: str) -> str:
+    return re.sub(r'\D', '', literal)
+
+
+def _cpf_com_dv(literal: str) -> bool:
+    return _cpf_valido(_digitos(literal))
+
+
+def _celular_em_digitos(literal: str) -> bool:
+    """11 dígitos com DDD que existe e o 9 do celular na frente do número (com ou sem o 55 do país)."""
+    d = _digitos(literal)
+    d = d[2:] if len(d) == 13 and d.startswith('55') else d
+    return len(d) == 11 and int(d[:2]) in _DDDS and d[2] == '9'
+
+
+def _fixo_sem_parenteses(literal: str) -> bool:
+    """DDD que existe e número que não começa como ano (19xx e 20xx: «processo 12 2021-2022» não é telefone)."""
+    d = _digitos(literal)
+    return len(d) == 10 and int(d[:2]) in _DDDS and d[2:4] not in ('19', '20')
+
+
+# (tipo, padrão, conferência extra do que o padrão achou). A ordem decide o empate (o CPF antes do telefone de 11 dígitos).
 _DETECTORES = [
-    ('endereco', re.compile(rf'(?<!\w){_VIA}\s[^\n]{{0,110}}?(?<!\d){_CEP}(?!\d)', re.I)),
-    ('endereco', re.compile(r'(?<![\d-])\d{5}-\d{3}(?![\d-])')),
-    ('email', re.compile(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+')),
-    ('telefone', re.compile(r'(?<![\w-])(?:\+55\s?)?\(\d{2}\)\s?9?\d{4}-?\d{4}(?!\d)')),
-    ('telefone', re.compile(r'(?<![\w-])(?:\+55\s?)?\d{2}\s9\d{4}-\d{4}(?!\d)')),
-    ('telefone', re.compile(r'(?<![\w-])9\d{4}-\d{4}(?!\d)')),
-    ('cpf', re.compile(r'(?<![\w.-])\d{3}\.\d{3}\.\d{3}-\d{2}(?![\w-])')),
-    ('cpf', re.compile(r'(?<![\w.-])\d{11}(?![\w-])')),
+    ('endereco', re.compile(rf'(?<!\w){_VIA}\s[^\n]{{0,110}}?(?<!\d){_CEP}(?!\d)', re.I), None),
+    ('endereco', re.compile(r'(?<![\w-])CEP:?\s*\d{5}-?\d{3}(?![\d-])', re.I), None),
+    ('endereco', re.compile(r'(?<![\d-])\d{5}-\d{3}(?![\d-])'), None),
+    ('email', re.compile(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+'), None),
+    ('cpf', re.compile(r'(?<![\w.-])\d{3}\.\d{3}\.\d{3}-\d{2}(?![\w-])'), None),
+    ('cpf', re.compile(r'(?<![\w.-])\d{3} \d{3} \d{3} \d{2}(?![\w-])'), _cpf_com_dv),
+    ('cpf', re.compile(r'(?<![\w.-])\d{11}(?![\w-])'), _cpf_com_dv),
+    ('telefone', re.compile(r'(?<![\w-])(?:\+55\s?)?\(\d{2}\)\s?9?\d{4}-?\d{4}(?!\d)'), None),
+    ('telefone', re.compile(r'(?<![\w-])(?:\+55\s?)?\d{2}\s9\d{4}-\d{4}(?!\d)'), None),
+    ('telefone', re.compile(r'(?<![\w-])9\d{4}-\d{4}(?!\d)'), None),
+    ('telefone', re.compile(r'(?<![\w+-])\d{2} [2-5]\d{3}-\d{4}(?!\d)'), _fixo_sem_parenteses),
+    ('telefone', re.compile(r'(?<![\w+-])(?:\+?55)?\d{11}(?![\w-])'), _celular_em_digitos),
 ]
 
 
@@ -83,10 +114,9 @@ def _varrer(valor, caminho=()):
 def _achados(texto: str):
     """Os trechos objetivos do texto: ``[(início, fim, tipo)]`` sem sobreposição (vence o que começa antes e, empatando, o mais longo)."""
     brutos = []
-    for tipo, padrao in _DETECTORES:
+    for tipo, padrao, confere in _DETECTORES:
         for m in padrao.finditer(texto):
-            literal = m.group(0)
-            if tipo == 'cpf' and len(literal) == 11 and not _cpf_valido(literal):
+            if confere is not None and not confere(m.group(0)):
                 continue
             brutos.append((m.start(), m.end(), tipo))
     brutos.sort(key=lambda x: (x[0], -(x[1] - x[0])))

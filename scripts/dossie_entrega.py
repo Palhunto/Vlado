@@ -19,6 +19,7 @@ from copy import deepcopy
 
 import dossie_tarjas
 
+ORIGEM_DO_PROTEGIDO = {'tipo': 'fonte_protegida', 'rotulo': 'Fonte protegida'}  # o que a entrega diz da origem de um documento protegido: nada mais
 DECLARACAO_DAS_TARJAS = ('Esta versão foi tarjada para entrega (anexo E): saem sozinhos só CPF, telefone, e-mail e endereço com CEP; qualquer outro dado '
                          'pessoal só foi tarjado se o editor o marcou. As tarjas valem para o texto deste dossiê, não para dentro dos arquivos originais.')
 DECLARACAO_SEM_IMAGEM = ('Páginas marcadas como OCR foram lidas por reconhecimento automático, sujeito a erro. Esta versão não traz a imagem do original: '
@@ -59,8 +60,10 @@ def preparar(modelo: dict, decisoes: list[dict], hash_de_fonte_protegida=(), inc
             if not _protegida(e):
                 continue
             e['documento']['orgao_emissor'] = None
+            e['documento']['natureza_do_documento'] = None
             e['recebido_no_vlado'] = None
             e['captura_web'] = None
+            e['origem_do_documento'] = ORIGEM_DO_PROTEGIDO  # quem registrou a origem, quando e o hash do registro levariam à fonte
             if a['identificador'] in liberados:
                 documentos_com_hash.add(e['documento_id'])
             else:
@@ -68,6 +71,8 @@ def preparar(modelo: dict, decisoes: list[dict], hash_de_fonte_protegida=(), inc
     for d in saida['anexos']['documentos']:
         if d['rotulo']:
             d['orgao'] = None
+            d['natureza'] = None
+            d['origem'] = ORIGEM_DO_PROTEGIDO
             d['recebido_no_vlado'] = None
             if d['documento_id'] not in documentos_com_hash:
                 d['hash_do_original'] = d['hash_do_derivado'] = None

@@ -227,7 +227,8 @@ def _evidencia(e, est, recortes, entrega=False):
     d = e['documento']
     nome = d['rotulo'] or f'{d["id"]} · {d["nome"]}'
     cabeca = [Paragraph(f'<b>{_p(nome)}</b>', est['caixa']),
-              Paragraph(_p(f'Natureza do documento: {d["natureza_do_documento"] or "não informada"} · órgão: {d["orgao_emissor"] or "não informado"}'), est['pequeno']),
+              Paragraph(_p(f'Natureza e órgão: {OMITIDO.lower()}' if entrega and d['rotulo'] else
+                           f'Natureza do documento: {d["natureza_do_documento"] or "não informada"} · órgão: {d["orgao_emissor"] or "não informado"}'), est['pequeno']),
               Paragraph(_p(f'Força da evidência: {e["forca"] or "não classificada"} · papel: {e["papel"]}'), est['pequeno']),
               Paragraph(_p(f'Localizador: {(e["localizador"] or {}).get("legivel")}'), est['pequeno']), *_vinculo(e, est)]
     chave = chave_do_recorte(e['documento_id'], (e['localizador'] or {}).get('pagina_pdf'), e['trecho'])
@@ -407,7 +408,8 @@ def _anexos(modelo, est):
         nome = d['rotulo'] or f'{d["documento_id"]} · {d["nome"]}'
         origem = d['origem']
         itens.append(Paragraph(f'<b>{_p(nome)}</b>', est['caixa']))
-        itens.append(Paragraph(_p(f'Natureza: {d["natureza"] or "não informada"} · órgão: {d["orgao"] or "não informado"} · origem: {origem["rotulo"] if origem else "não registrada"} · '
+        itens.append(Paragraph(_p((f'Natureza, órgão e recebimento: {OMITIDO.lower()} · origem: {origem["rotulo"]} · ' if d['rotulo'] and d['natureza'] is None and d['origem'] == {'tipo': 'fonte_protegida', 'rotulo': 'Fonte protegida'} else
+                                  f'Natureza: {d["natureza"] or "não informada"} · órgão: {d["orgao"] or "não informado"} · origem: {origem["rotulo"] if origem else "não registrada"} · ') +
                                   f'recebido: {data_hora(d["recebido_no_vlado"]["recebido_em_utc"]) if d["recebido_no_vlado"] else "não registrado"} · páginas: {d["paginas"] if d["paginas"] is not None else "—"} '
                                   f'(OCR: {d["paginas_ocr"]}, conferidas: {d["paginas_conferidas"]})'), est['pequeno']))
         itens.append(Paragraph(_p('SHA-256 do original: ' + hash_em_grupos(d['hash_do_original'])), est['mono']) if d['hash_do_original'] else

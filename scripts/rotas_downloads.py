@@ -23,6 +23,7 @@ import apuracao
 import caderno
 import diligencias
 import dossies
+import fonte_protegida
 import exportar_apuracao
 import rotas_dossie
 import rotas_tabelas
@@ -42,7 +43,7 @@ class RotasDownloads:
         """Always answers with the file (exceptions go to the caller's error responses)."""
         if operation == 'apuracao-exportar':
             with self.server.cadastro_lock:
-                state = apuracao.listar(self.server.root, data.get('caso'))
+                state = fonte_protegida.ocultar(self.server.root, data.get('caso'), apuracao.listar(self.server.root, data.get('caso')))
             content, mime = exportar_apuracao.exportar(state, data.get('formato'))
             self._send(200, content, mime, {'Content-Disposition': f'attachment; filename="caderno.{data["formato"]}"'})
         elif operation == rotas_tabelas.EXPORTAR:

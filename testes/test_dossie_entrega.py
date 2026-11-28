@@ -51,8 +51,23 @@ class TarjasTest(unittest.TestCase):
         self.assertEqual(self.achados('Escreva a Ana.Souza@exemplo.com.br.'), [('Ana.Souza@exemplo.com.br', 'email')])
         self.assertEqual(self.achados('Mora na Rua das Flores, 123, Centro, 01310-100 São Paulo.'),
                          [('Rua das Flores, 123, Centro, 01310-100', 'endereco')])
-        self.assertEqual(self.achados('CEP 01310-100.'), [('01310-100', 'endereco')])
+        self.assertEqual(self.achados('CEP 01310-100.'), [('CEP 01310-100', 'endereco')])
         self.assertEqual(self.achados('A rua das Flores é bonita.'), [], 'endereço sem CEP não sai sozinho: é o editor quem marca')
+
+    def test_cpf_com_espacos_telefone_fixo_celular_em_digitos_e_cep_com_rotulo(self):
+        """Coruja (R1 do D5): o que o primeiro conjunto de padrões perdia."""
+        self.assertEqual(self.achados('CPF 529 982 247 25.'), [('529 982 247 25', 'cpf')])
+        for telefone in ('11 3333-4444', '11987654321', '+55 11 98765-4321', '5511987654321'):
+            with self.subTest(telefone=telefone):
+                self.assertEqual(self.achados(f'Ligue {telefone}.'), [(telefone, 'telefone')])
+        self.assertEqual(self.achados('CEP 01310100.'), [('CEP 01310100', 'endereco')])
+        self.assertEqual(self.achados('CEP: 01310-100.'), [('CEP: 01310-100', 'endereco')])
+
+    def test_numero_de_processo_valor_e_ano_nao_viram_tarja(self):
+        for texto in ('processo 546810/2021', 'R$ 1.533,33', 'entre 2021-2022', 'processo 12 2021-2022', 'protocolo 1234567890', 'número 20240012345',
+                      'CNPJ 12.345.678/0001-95', 'foram 123 456 789 01 itens', 'ligação 20 3333-4444', 'R$ 98.765.432,10', 'lote 01310100'):
+            with self.subTest(texto=texto):
+                self.assertEqual(self.achados(texto), [], texto)
 
     def test_a_chave_do_cpf_e_do_telefone_ignora_a_formatacao_e_a_do_email_a_caixa(self):
         self.assertEqual(dossie_tarjas.chave_de('cpf', '529.982.247-25'), dossie_tarjas.chave_de('cpf', '52998224725'))
@@ -258,6 +273,28 @@ class FonteProtegidaTest(Entrega):
         self.assertFalse([n for n in z.namelist() if n.startswith(('originais/D001', 'derivados/D001'))])
         j = json.loads(z.read('dossie.json'))
         self.assertEqual([n['motivo'] for n in j['pacote']['nao_incluidos']], ['fonte_protegida'])
+
+    def test_varredura_dos_bytes_da_entrega_nao_acha_quem_registrou_a_origem_nem_o_hash_do_registro_nem_a_natureza(self):
+        """Coruja (B1 do D5): a origem de um documento protegido levaria à fonte (quem registrou, quando, o registro); a entrega só diz o tipo."""
+        registrada = origens.COLECAO.listar(self.root, 'alpha')[0]
+        self.assertEqual(registrada['historico'][0]['autor'], 'Ana Lima')
+        origem = origens.por_documento(self.root, 'alpha')['D001']
+        g = self.entrega()
+        z = self.zip_da(g)
+        partes = {nome: z.read(nome) for nome in z.namelist()}
+        partes['dossie.pdf (texto)'] = texto_do_pdf(partes['dossie.pdf']).encode('utf-8')
+        j = json.loads(partes['dossie.json'])
+        for e in self.protegida(j):
+            self.assertEqual(e['origem_do_documento'], {'tipo': 'fonte_protegida', 'rotulo': 'Fonte protegida'})
+            self.assertIsNone(e['documento']['natureza_do_documento'])
+        anexo = next(d for d in j['anexos']['documentos'] if d['documento_id'] == 'D001')
+        self.assertEqual((anexo['origem'], anexo['natureza']), ({'tipo': 'fonte_protegida', 'rotulo': 'Fonte protegida'}, None))
+        proibidos = [origem['id'], origem['sha256'], origem['registrada_em_utc'], origem['atualizada_em_utc'], self.doc['sha256'],
+                     self.doc['nome_recebido'], 'sinteticos', 'registrada_por', 'atualizada_por']
+        for nome, conteudo in partes.items():
+            for proibido in proibidos:
+                self.assertNotIn(proibido.encode('utf-8'), conteudo, f'{nome} traz {proibido[:24]}')
+        self.assertIn(b'Natureza e', partes['dossie.pdf (texto)'].replace(b'\n', b' '))
 
     def test_o_pdf_da_entrega_diz_omitido_e_nao_traz_o_hash_nem_o_nome(self):
         z = self.zip_da(self.entrega())
