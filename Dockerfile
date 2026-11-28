@@ -94,6 +94,7 @@ COPY scripts/acesso.py \
      scripts/entrevistas.py \
      scripts/erros.py \
      scripts/evidencias.py \
+     scripts/exemplo.py \
      scripts/exportar_apuracao.py \
      scripts/extrair_office.py \
      scripts/extrair_pdf.py \

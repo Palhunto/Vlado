@@ -294,6 +294,29 @@ def conta_publica(principal: dict) -> dict:
     return {'id': principal.get('conta'), **{k: principal.get(k) for k in ('nome', 'email', 'login', 'papel', 'casos')}}
 
 
+# Item 8 (first use; Maestro's decision B(a)): in the own example investigation, checked by the example mark on the
+# server (exemplo.marca), the person acts as responsible in any role; nothing the page sends makes a case an example.
+# What would take the example away from its owner is refused there, and it accepts no documents.
+# The dono's column on the case's own operations: redacao-revisar (the story text's fourth mark) is the dono's and
+# the editor's; the dono-only case operations that remain (caso-responsavel, fontes-web-capturar) are refused below.
+PAPEL_NO_EXEMPLO = 'dono'
+RECUSADAS_NO_EXEMPLO = frozenset({'caso-incluir', 'caso-retirar', 'caso-responsavel', 'excluir', 'restaurar',
+                                  'fontes-web-capturar'})
+DOCUMENTOS_NO_EXEMPLO = frozenset({'cadastrar', 'preparar-pdfs', 'codex-documentos-cadastrar'})
+SEM_DOCUMENTOS = 'O exemplo não recebe documentos. Para os seus, crie uma apuração.'
+
+
+def exemplo_da_conta(root: Path, caso, conta) -> bool:
+    """Whether ``caso`` is the example investigation of ``conta``: the mark on the server (exemplo.marca) says so,
+    and the accounts store has it with the origin 'exemplo' (acesso.registrar_exemplo)."""
+    if not isinstance(caso, str) or not isinstance(conta, str):
+        return False
+    import exemplo
+    marca = exemplo.marca(root, caso)
+    posse = acesso.posse(root, caso) if marca else None
+    return bool(marca) and marca.get('conta') == conta and bool(posse) and posse.get('origem') == acesso.ORIGEM_EXEMPLO
+
+
 def _proibida(mensagem: str = PROIBIDA, codigo: str = 'operacao_proibida', motivo: str = 'papel') -> Recusa:
     return Recusa(403, {'estado': 'proibido', 'erro': mensagem, 'codigo': codigo}, codigo, motivo)
 
@@ -390,7 +413,17 @@ def conferir(root: Path, modo: str, principal: dict, operacao: str, dados: dict)
     regra = _REGRAS.get(_variante(operacao, dados))
     if regra is None:
         raise Recusa(404, {'erro': 'Operação não encontrada.'}, 'operacao_inexistente', 'inexistente')
-    celula = regra.celulas[papel]
+    alvo = dados.get('caso') if 'caso' in regra.resolvedor or 'lote' in regra.resolvedor else None
+    if alvo is None and 'conversa' in regra.resolvedor and _pede_conversa(operacao, dados):
+        alvo = (_conversa(root, dados.get('conversa')) or {}).get('caso')
+    no_exemplo = papel != 'convidado' and isinstance(alvo, str) and alvo in casos and exemplo_da_conta(root, alvo, conta)
+    if no_exemplo:
+        if operacao in DOCUMENTOS_NO_EXEMPLO:
+            raise Recusa(400, {'erro': SEM_DOCUMENTOS, 'codigo': 'exemplo_sem_documentos'}, 'exemplo_sem_documentos', 'papel')
+        if operacao in RECUSADAS_NO_EXEMPLO:
+            raise _proibida()
+        responde.add(alvo)
+    celula = regra.celulas[PAPEL_NO_EXEMPLO if no_exemplo else papel]
     if celula == NEGADO:
         raise _proibida()
     recusa = _recusa_do_modo(root, modo, papel, operacao)  # o papel passa, e o modo não
