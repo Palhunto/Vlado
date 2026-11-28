@@ -13,6 +13,7 @@
     const titulo = no('p', undefined, 'dossie-geracao-titulo');
     titulo.append(no('strong', t('Dossiê número {n}', {n: geracao.numero})), ' · ', dataHoraCurta(geracao.gerado_em_utc), ' · ', t('por {quem}', {quem: geracao.gerado_por || '—'}));
     caixa.append(titulo);
+    if (geracao.destinatario) caixa.append(no('p', t('Para: {quem}', {quem: geracao.destinatario}), 'small'));
     if (geracao.antes_da_publicacao) caixa.append(no('p', t('Antes da publicação'), 'small dossie-nota'));
     if (geracao.retirada) {
       caixa.append(aviso(t('Retirada: um documento citado virou fonte protegida depois desta geração. O pacote, o JSON e o PDF não são mais entregues; gere o dossiê de novo.')));
