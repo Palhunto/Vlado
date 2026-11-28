@@ -109,6 +109,7 @@ COPY scripts/acesso.py \
      scripts/limites.py \
      scripts/linha_tempo.py \
      scripts/lixeira.py \
+     scripts/mapa_paginas.py \
      scripts/mapa_relacoes.py \
      scripts/nova_rodada.py \
      scripts/ocr.py \

@@ -25,46 +25,98 @@ MINIMO_ALFANUMERICOS_NATIVO = 10
 MAXIMO_ALFANUMERICOS_RODAPE = 400
 FAIXA_CABECALHO_RODAPE = 0.15
 GANHO_MINIMO_OCR = 50
+# Version of the PDF extraction rules, kept in each extraction (extracao_pdf.versao_extrator). A PDF extracted
+# without it (before this mark) or with an older one is extracted again by --preparar-pdfs, in a new corpus
+# version (R14 of the Lupa). Raise it whenever a rule changes what a page reads.
+VERSAO_EXTRATOR = '2'
+# R14 and R7 of the Lupa: the page map of a round (mapa_paginas). An image inside a page with body text is
+# "a conferir" when the images drawn in the body band cover at least this share of the page; an image over
+# IMAGEM_DE_FUNDO of the page is the page itself (a scan under its text layer) and does not count.
+IMAGEM_NO_CORPO_MINIMA = 0.05
+IMAGEM_DE_FUNDO = 0.9
 
 
 def _alfanumericos(texto: str) -> int:
     return sum(1 for c in texto if c.isalnum())
 
 
+def _medir_pagina(pymupdf, pagina):
+    """(fração da página coberta por imagens, há palavra no corpo, fração coberta por imagens no corpo sem as de
+    fundo). As caixas onde cada imagem é desenhada são recortadas à página; o corpo é a página sem as faixas de
+    cabeçalho e rodapé, e a palavra conta pelo centro."""
+    area = abs(pagina.rect)
+    topo = pagina.rect.y0 + pagina.rect.height * FAIXA_CABECALHO_RODAPE
+    base = pagina.rect.y1 - pagina.rect.height * FAIXA_CABECALHO_RODAPE
+    faixa = pymupdf.Rect(pagina.rect.x0, topo, pagina.rect.x1, base)
+    coberta = no_corpo = 0.0
+    for info in pagina.get_image_info():
+        caixa = pymupdf.Rect(info['bbox']) & pagina.rect
+        if caixa.is_empty:
+            continue
+        coberta += abs(caixa)
+        if area and abs(caixa) / area >= IMAGEM_DE_FUNDO:
+            continue
+        dentro_do_corpo = caixa & faixa
+        if not dentro_do_corpo.is_empty:
+            no_corpo += abs(dentro_do_corpo)
+    corpo = any(topo < (palavra[1] + palavra[3]) / 2 < base and _alfanumericos(palavra[4])
+                for palavra in pagina.get_text('words'))
+    if not area:
+        return 0.0, corpo, 0.0
+    return min(1.0, coberta / area), corpo, min(1.0, no_corpo / area)
+
+
+def _abrir_pymupdf(source: Path):
+    import pymupdf
+    documento = pymupdf.open(str(source))
+    if documento.needs_pass and not documento.authenticate(''):
+        documento.close()
+        raise ValueError('PDF protegido por senha.')
+    return pymupdf, documento
+
+
 def imagem_e_corpo(source: Path, paginas) -> dict:
-    """{página: (fração da área coberta por imagens, há texto nativo no corpo)}, pelo PyMuPDF: as caixas onde cada
-    imagem é desenhada, recortadas à página, e as palavras cujo centro fica fora das faixas de cabeçalho e rodapé.
+    """{página: (fração da área coberta por imagens, há texto nativo no corpo)}, pelo PyMuPDF (``_medir_pagina``).
     Sem PyMuPDF ou com o PDF ilegível para ele, {}: vale só o mínimo de texto nativo."""
     paginas = sorted(set(paginas))
     if not paginas:
         return {}
     try:
-        import pymupdf
-        documento = pymupdf.open(str(source))
+        pymupdf, documento = _abrir_pymupdf(source)
     except Exception:  # noqa: BLE001 - optional: the extraction goes on with the native-text rule only
         return {}
     result = {}
     try:
-        if documento.needs_pass and not documento.authenticate(''):
-            return {}
         for numero in paginas:
-            pagina = documento[numero - 1]
-            area = abs(pagina.rect)
-            coberta = 0.0
-            for info in pagina.get_image_info():
-                caixa = pymupdf.Rect(info['bbox']) & pagina.rect
-                if not caixa.is_empty:
-                    coberta += abs(caixa)
-            topo = pagina.rect.y0 + pagina.rect.height * FAIXA_CABECALHO_RODAPE
-            base = pagina.rect.y1 - pagina.rect.height * FAIXA_CABECALHO_RODAPE
-            corpo = any(topo < (palavra[1] + palavra[3]) / 2 < base and _alfanumericos(palavra[4])
-                        for palavra in pagina.get_text('words'))
-            result[numero] = (min(1.0, coberta / area) if area else 0.0, corpo)
+            fracao, corpo, _ = _medir_pagina(pymupdf, documento[numero - 1])
+            result[numero] = (fracao, corpo)
     except Exception:  # noqa: BLE001
         return {}
     finally:
         documento.close()
     return result
+
+
+def mapa_pdf(source: Path) -> dict:
+    """Mapa de todas as páginas (R14 e R7): {"paginas": {"<n>": {"corpo": bool, "imagem_no_corpo": fração}}}.
+    Roda só no processo isolado da extração (SEG-01; ``fila_extracao.Fila.mapear_paginas``). ValueError com o
+    motivo quando o PDF não pode ser medido."""
+    try:
+        pymupdf, documento = _abrir_pymupdf(source)
+    except ValueError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - reported as the reason the pages were not mapped
+        raise ValueError(f'PDF ilegível para o mapa de páginas ({type(exc).__name__}).') from exc
+    try:
+        paginas = {}
+        for numero, pagina in enumerate(documento, 1):
+            _, corpo, no_corpo = _medir_pagina(pymupdf, pagina)
+            paginas[str(numero)] = {'corpo': corpo, 'imagem_no_corpo': round(no_corpo, 4)}
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError(f'PDF ilegível para o mapa de páginas ({type(exc).__name__}).') from exc
+    finally:
+        documento.close()
+    return {'paginas': paginas}
 
 
 def _tentar_ocr(source: Path, candidatas: list, result: dict) -> dict:
@@ -159,7 +211,8 @@ def extrair_pdf(source: Path, identifier: str, target: Path, *, ocr_ativo: bool 
               'paginas_texto_nativo': [], 'paginas_ocr': [],
               'paginas_sem_texto': [], 'paginas_com_erro': [], 'ocr': False, 'ocr_tentado': False,
               'ocr_motor': None, 'protegido': False, 'paginas_origem': {},
-              'conferencia_humana': 'nao_realizada', 'metodo': None}
+              'conferencia_humana': 'nao_realizada', 'metodo': None,
+              'versao_extrator': VERSAO_EXTRATOR}
     # Catch PDF/dependency errors only. Do not disguise a failed write as a readable original.
     try:
         import pypdf

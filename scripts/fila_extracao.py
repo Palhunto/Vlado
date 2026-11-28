@@ -131,6 +131,12 @@ def configuracao(modo='local', **valores) -> dict:
     return config
 
 
+def trabalhador_disponivel() -> bool:
+    """Whether a ``trabalhador_extracao`` process can start here: not in a frozen executable (the Windows desk),
+    whose ``sys.executable`` is not a Python that runs the script."""
+    return not getattr(sys, 'frozen', False) and TRABALHADOR.is_file()
+
+
 def _abrir_trabalhador():
     """Start one ``trabalhador_extracao`` (own process group on POSIX, no window on Windows)."""
     if os.name == 'nt':
@@ -160,6 +166,86 @@ def _matar_processo(proc, posix=None):
         proc.kill()
     except (OSError, ProcessLookupError):
         pass
+
+
+def mapear_paginas(pdf, prazo=None) -> dict:
+    """Page map of one PDF for a round (R14 and R7 of the Lupa; ``extrair_pdf.mapa_pdf``), always in a new isolated
+    extraction process (SEG-01), in the local mode and in the command line too: the PDF is untrusted input. Only
+    where that process cannot start (the frozen Windows desk, whose executable is not Python) is it measured in
+    this process. The answer is checked by its receiver (``mapa_paginas``). ValueError with the reason."""
+    if not trabalhador_disponivel():
+        import extrair_pdf
+        return extrair_pdf.mapa_pdf(Path(pdf))
+    prazo = configuracao()['tempo_leitura_visual'] if prazo is None else prazo
+    mensagem = _em_processo(
+        {'mapear': {'pdf': str(pdf)}}, prazo, 'mapa',
+        lambda cpu: (f'O mapa de páginas de um documento não terminou em {_duracao(prazo)} de relógio '
+                     f'({cpu:.0f} s de CPU recebidos): o servidor está ocupado.'),
+        'As páginas do documento não puderam ser mapeadas.', ' As páginas deste documento não foram mapeadas.',
+        'do mapa de páginas')
+    return mensagem['mapa']
+
+
+def _em_processo(pedido, prazo, esperado, ocupado, padrao, depois, rotulo) -> dict:
+    """One request to a new ``trabalhador_extracao`` (SEG-01), below normal priority, and the first message of
+    type ``esperado``. Its own CPU cap stops a heavy file; ``prazo`` (clock seconds) only keeps a busy server
+    that gives the process no CPU from holding the caller for ever, and ``ocupado(cpu)`` says so."""
+    proc = _abrir_trabalhador()
+    linhas = queue.Queue()
+
+    def ler():
+        try:
+            for linha in proc.stdout:
+                linhas.put(linha)
+        except (OSError, ValueError):
+            pass
+        finally:
+            linhas.put(None)
+    threading.Thread(target=ler, daemon=True, name='vlado_leitura_visual').start()
+    cpu = 0.0
+    try:
+        try:
+            proc.stdin.write(json.dumps(pedido, ensure_ascii=False) + '\n')
+            proc.stdin.close()
+        except (OSError, ValueError):
+            pass  # the process ended at once: its exit code says why, below
+        limite = time.monotonic() + prazo
+        while True:
+            restante = limite - time.monotonic()
+            if restante <= 0:
+                raise ValueError(ocupado(cpu))
+            try:
+                linha = linhas.get(timeout=restante)
+            except queue.Empty:
+                continue
+            if linha is None:
+                break
+            try:
+                mensagem = json.loads(linha)
+            except ValueError:
+                continue
+            if not isinstance(mensagem, dict):
+                continue
+            if mensagem.get('tipo') == 'cpu' and isinstance(mensagem.get('cpu_s'), (int, float)):
+                cpu = float(mensagem['cpu_s'])
+            elif mensagem.get('tipo') == esperado:
+                return mensagem
+            elif mensagem.get('tipo') in ('erro', 'limite'):
+                raise ValueError(mensagem.get('mensagem') or padrao)
+        proc.wait(30)
+        raise ValueError(motivo_da_saida(proc.returncode) + depois)
+    finally:
+        if proc.poll() is None:
+            _matar_processo(proc)
+            try:
+                proc.wait(ESPERA_MORTE)
+            except subprocess.TimeoutExpired:  # never hide the refusal (or the answer) being returned
+                log.warning('O processo %s (pid %s) não terminou %s s depois de morto.',
+                            rotulo, proc.pid, ESPERA_MORTE)
+        if proc.poll() is not None:
+            # Only once the process ended: with it alive, the reader thread blocked on its output holds the
+            # file's lock, and closing would wait for ever (the daemon thread and the file go with the process).
+            proc.stdout.close()
 
 
 def motivo_da_saida(codigo) -> str:
@@ -586,62 +672,15 @@ class Fila:
         if self.config['modo'] != 'processos':
             return tetos_extracao.renderizar_png(Path(pdf), int(numero))
         prazo = self.config['tempo_leitura_visual'] if prazo is None else prazo
-        proc = _abrir_trabalhador()
-        linhas = queue.Queue()
+        mensagem = _em_processo(
+            {'renderizar': {'pdf': str(pdf), 'pagina': int(numero)}}, prazo, 'imagem',
+            lambda cpu: mensagem_leitura_visual_ocupada(prazo, cpu, self.config['tetos']['cpu_leitura_visual_s']),
+            'A página não pôde ser lida como imagem.', ' Consulte o original na interface.', 'da leitura visual')
+        return base64.b64decode(mensagem['png'])
 
-        def ler():
-            try:
-                for linha in proc.stdout:
-                    linhas.put(linha)
-            except (OSError, ValueError):
-                pass
-            finally:
-                linhas.put(None)
-        threading.Thread(target=ler, daemon=True, name='vlado_leitura_visual').start()
-        cpu = 0.0
-        try:
-            try:
-                proc.stdin.write(json.dumps({'renderizar': {'pdf': str(pdf), 'pagina': int(numero)}},
-                                            ensure_ascii=False) + '\n')
-                proc.stdin.close()
-            except (OSError, ValueError):
-                pass  # the process ended at once: its exit code says why, below
-            limite = time.monotonic() + prazo
-            while True:
-                restante = limite - time.monotonic()
-                if restante <= 0:
-                    raise ValueError(mensagem_leitura_visual_ocupada(
-                        prazo, cpu, self.config['tetos']['cpu_leitura_visual_s']))
-                try:
-                    linha = linhas.get(timeout=restante)
-                except queue.Empty:
-                    continue
-                if linha is None:
-                    break
-                try:
-                    mensagem = json.loads(linha)
-                except ValueError:
-                    continue
-                if mensagem.get('tipo') == 'cpu' and isinstance(mensagem.get('cpu_s'), (int, float)):
-                    cpu = float(mensagem['cpu_s'])
-                elif mensagem.get('tipo') == 'imagem':
-                    return base64.b64decode(mensagem['png'])
-                elif mensagem.get('tipo') in ('erro', 'limite'):
-                    raise ValueError(mensagem.get('mensagem') or 'A página não pôde ser lida como imagem.')
-            proc.wait(30)
-            raise ValueError(motivo_da_saida(proc.returncode) + ' Consulte o original na interface.')
-        finally:
-            if proc.poll() is None:
-                _matar_processo(proc)
-                try:
-                    proc.wait(ESPERA_MORTE)
-                except subprocess.TimeoutExpired:  # never hide the refusal (or the image) being returned
-                    log.warning('O processo da leitura visual (pid %s) não terminou %s s depois de morto.',
-                                proc.pid, ESPERA_MORTE)
-            if proc.poll() is not None:
-                # Only once the process ended: with it alive, the reader thread blocked on its output holds the
-                # file's lock, and closing would wait for ever (the daemon thread and the file go with the process).
-                proc.stdout.close()
+    def mapear_paginas(self, pdf, prazo=None) -> dict:
+        """``mapear_paginas`` with this queue's clock limit (``VLADO_LEITURA_VISUAL_TEMPO_MAXIMO``)."""
+        return mapear_paginas(pdf, self.config['tempo_leitura_visual'] if prazo is None else prazo)
 
     # ciclo de vida -------------------------------------------------------------------------------
     def iniciar(self):

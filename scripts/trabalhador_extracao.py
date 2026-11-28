@@ -5,10 +5,12 @@ saída padrão (uma linha JSON por mensagem) e termina. Nada de um arquivo passa
 
     entrada  {"tarefa": {...}, "base": "<pasta do lote>", "paralelo": 2}
              {"renderizar": {"pdf": "<caminho>", "pagina": 3}}   (página como imagem, para o modelo)
+             {"mapear": {"pdf": "<caminho>"}}                     (mapa de páginas da rodada: R14 e R7)
     saída    {"tipo": "limites", "aplicado": {...}}               (o que o sistema aceitou, na partida)
              {"tipo": "progresso", "fase": "texto|orientacao|reconhecimento|paginas", "feitas": N, "total": M}
              {"tipo": "resultado", "resultado": {...}, "derivado": "derivados/3/....md" | null, "teto"?: "..."}
              {"tipo": "imagem", "png": "<base64>"}
+             {"tipo": "mapa", "mapa": {"paginas": {"1": {"corpo": true, "imagem_no_corpo": 0.0}}}}
              {"tipo": "limite", "mensagem": "..."}                (teto de CPU: o processo termina em seguida)
              {"tipo": "erro", "mensagem": "..."}
 
@@ -424,6 +426,15 @@ def _responder(pedido, enviar):
         else:
             enviar({'tipo': 'imagem', 'png': base64.b64encode(png).decode('ascii')})
         return
+    if 'mapear' in pedido:
+        import extrair_pdf
+        try:
+            mapa = extrair_pdf.mapa_pdf(Path(pedido['mapear']['pdf']))
+        except ValueError as exc:
+            enviar({'tipo': 'erro', 'mensagem': str(exc)[:1000]})
+        else:
+            enviar({'tipo': 'mapa', 'mapa': mapa})
+        return
     import cadastrar_documentos
 
     def progresso(fase, feitas, total):
@@ -461,6 +472,9 @@ def main():
         if 'renderizar' in pedido:
             limite = config['cpu_leitura_visual_s']
             vigiar_cpu(config, enviar, limite, mensagem_cpu_leitura_visual(limite))
+            bater(enviar)
+        elif 'mapear' in pedido:
+            vigiar_cpu(config, enviar)  # the cap of one file: the map reads every page, without rendering any
             bater(enviar)
         else:
             vigiar_cpu(config, enviar)

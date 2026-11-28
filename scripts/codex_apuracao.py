@@ -25,7 +25,8 @@ from inferencia_api import CHAVES, ErroIA, ServidorAPI, seguro
 from fontes_web import documentos_e_capturas
 import tetos_extracao
 from indice_sqlite import _entradas, construir_snapshot, cobertura, ler_passagem, pesquisar
-from nova_rodada import _criar_rodada, preparar_pasta_rodada
+import mapa_paginas
+from nova_rodada import _criar_rodada, mapear_paginas, preparar_pasta_rodada
 from fluxo_codex import Fluxo, ETAPAS
 import instrucoes_mesa
 import lixeira
@@ -342,6 +343,8 @@ class Conversas:
         self.root = Path(root).resolve()
         # PDF page as an image for the model; the Mesa sets its queue's isolated renderer (SEG-01).
         self.renderizar_pagina = None
+        # The page map of a new round (R14 and R7): measured in an isolated extraction process (SEG-01).
+        self.mapear_paginas = mapear_paginas
         self.folder = dentro(self.root, 'conversas')
         self.factory = factory
         self.rpc = None
@@ -862,6 +865,10 @@ class Conversas:
         if (trava_cadastro.ler_dono(self.root) or {}).get('estado') == 'ocupada':
             self._event(identifier, 'aviso', {'mensagem': 'Aguardando o fim de um cadastro em andamento '
                                                           'para congelar a pergunta.'})
+        # The page measures of the case's PDFs, reused by hash or measured now, before the cadastro lock: inside
+        # it only what changed meanwhile is measured (R14 and R7).
+        nova = bool(ctx.get('continuidade')) or not (meta['rodadas'] or meta.get('rodada_base'))
+        mapas = mapa_paginas.preparar(self.root, case, self.mapear_paginas) if nova else None
         # Lock order: Conversas.lock is never taken inside the cadastro lock (management and the
         # trash hold it while they wait for the cadastro lock). This freeze's events and the
         # conversation save therefore go out right after the cadastro lock is released.
@@ -879,13 +886,15 @@ class Conversas:
                 manifest_path = dentro(self.root, f'casos/{case}/manifesto.json')
                 if sha256(manifest_path) != evolution['manifesto_novo_sha256']:
                     raise ValueError('O corpus mudou antes do congelamento. Confira a nova versão novamente.')
-                run = _criar_rodada(self.root, run_id, question, caso=case, indice=True)
+                run = _criar_rodada(self.root, run_id, question, caso=case, indice=True,
+                                    mapear=self.mapear_paginas, mapas=mapas)
             elif not meta['rodadas'] and not meta.get('rodada_base'):
                 # Revalidate registration and frozen manifest before any inference.
                 inv = inventario(self.root, case)
                 if inv['corpus_id'] != meta['corpus_id']:
                     raise ValueError('Corpus mudou antes do congelamento. Abra uma nova conversa.')
-                run = _criar_rodada(self.root, run_id, question, caso=case, indice=True)
+                run = _criar_rodada(self.root, run_id, question, caso=case, indice=True,
+                                    mapear=self.mapear_paginas, mapas=mapas)
             else:
                 base_run = meta.get('rodada_corpus') or (meta['rodadas'][0] if meta['rodadas'] else meta['rodada_base'])
                 source = dentro(self.root, f'execucoes/{case}/{base_run}')
