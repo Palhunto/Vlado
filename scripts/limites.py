@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import sqlite3
 import threading
 
 from cadastrar_documentos import _atomico
@@ -66,8 +67,9 @@ def documentos_por_apuracao(root: Path, caso=None) -> dict:
     if caso:
         try:
             import acesso  # adiado: o módulo de contas importa este
-            posse = acesso.posse(Path(root), caso)
-        except Exception:  # noqa: BLE001 - sem contas (modo local) não há redação: vale o da instalação
+            # Só consulta se o banco de contas existe: abrir um banco que não existe o cria, e uma leitura pura não grava nada.
+            posse = acesso.posse(Path(root), caso) if (Path(root) / 'acesso' / 'contas.sqlite').is_file() else None
+        except (ImportError, OSError, ValueError, sqlite3.Error):  # sem o banco de contas (modo local) não há redação: vale o da instalação
             posse = None
         organizacao = (posse or {}).get('organizacao')
         if organizacao and organizacao in valores['documentos_por_apuracao_por_organizacao']:

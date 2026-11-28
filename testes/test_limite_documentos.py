@@ -7,6 +7,7 @@ sem rede.
 import base64
 import json
 from pathlib import Path
+import shutil
 import sys
 import unittest
 from unittest.mock import patch
@@ -41,6 +42,7 @@ class Base(unittest.TestCase):
         env, _ = Ambiente.copia_completa()
         self.addCleanup(env.cleanup)
         self.root = env.root
+        shutil.rmtree(self.root / 'acesso', ignore_errors=True)  # sem contas: consultar o limite não pode criar o banco
         self.manifesto = self.root / 'casos/alpha/manifesto.json'
         self.total = len(json.loads(self.manifesto.read_text(encoding='utf-8'))['documentos'])
 
@@ -52,7 +54,12 @@ class FuncaoUnicaTest(Base):
         self.assertEqual(limites.documentos_por_apuracao(self.root), {'limite': 200, 'de_onde': 'padrao'})
         self.assertEqual(limites.PADROES['documentos_por_apuracao'], 200)
 
+    def com_banco_de_contas(self):
+        (self.root / 'acesso').mkdir(exist_ok=True)
+        (self.root / 'acesso' / 'contas.sqlite').write_bytes(b'')  # só a existência conta: a posse vem do acesso.posse simulado
+
     def test_a_ordem_organizacao_instalacao_chave_antiga_padrao(self):
+        self.com_banco_de_contas()
         base = {'tokens_por_consulta': 3_000_000, 'tokens_por_dia': 30_000_000}
         com_config(self.root, maximo_documentos_inicial=20, limites=base)
         self.assertEqual(limites.documentos_por_apuracao(self.root, 'alpha'), {'limite': 20, 'de_onde': 'instalacao'}, 'a chave antiga ainda vale')
@@ -64,7 +71,7 @@ class FuncaoUnicaTest(Base):
             self.assertEqual(limites.documentos_por_apuracao(self.root), {'limite': 50, 'de_onde': 'instalacao'}, 'sem apuração só vale o da instalação')
         with patch('acesso.posse', return_value={'organizacao': 'redacao-b'}):
             self.assertEqual(limites.documentos_por_apuracao(self.root, 'alpha')['de_onde'], 'instalacao', 'outra redação não leva o ajuste')
-        with patch('acesso.posse', side_effect=RuntimeError('sem contas')):
+        with patch('acesso.posse', side_effect=OSError('sem banco de contas')):
             self.assertEqual(limites.documentos_por_apuracao(self.root, 'alpha')['limite'], 50)
 
     def test_a_configuracao_invalida_e_recusada(self):
@@ -75,6 +82,16 @@ class FuncaoUnicaTest(Base):
                 com_config(self.root, limites=ruim)
                 with self.assertRaises(ValueError):
                     limites.documentos_por_apuracao(self.root, 'alpha')
+
+
+class LeituraPuraTest(Base):
+    def test_consultar_o_limite_e_o_inventario_nao_criam_o_banco_de_contas(self):
+        """Achado ao rodar test_leituras_puras: ``acesso.posse`` abre (e cria) o banco; uma leitura pura não grava nada."""
+        antes = sorted(p.relative_to(self.root).as_posix() for p in self.root.rglob('*'))
+        limites.documentos_por_apuracao(self.root, 'alpha')
+        interface_pesquisa.executar(self.root, 'inventario', {'caso': 'alpha'})
+        self.assertEqual(sorted(p.relative_to(self.root).as_posix() for p in self.root.rglob('*')), antes)
+        self.assertFalse((self.root / 'acesso').exists())
 
 
 class CadastroTest(Base):
@@ -99,6 +116,8 @@ class CadastroTest(Base):
             self.assertEqual(erros.codigo_de(mensagem), ('limite_de_documentos', {'usados': 18, 'limite': 20, 'faltam': 3}), origem)
 
     def test_o_ajuste_da_organizacao_libera_o_lote_e_o_documento_repetido_nao_conta(self):
+        (self.root / 'acesso').mkdir(exist_ok=True)
+        (self.root / 'acesso' / 'contas.sqlite').write_bytes(b'')
         com_config(self.root, limites={'documentos_por_apuracao': self.total, 'documentos_por_apuracao_por_organizacao': {'redacao-a': self.total + 5}})
         with patch('acesso.posse', return_value={'organizacao': 'redacao-a'}):
             rotas_documentos.receber_documentos(self.root, envio())
