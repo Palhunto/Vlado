@@ -138,6 +138,33 @@ async function proximo(page) { await page.click('.tour-balao button:has-text("Pr
       await page.keyboard.press('Escape'); await page.waitForSelector('.tour-balao', {state: 'detached'});
       await page.waitForFunction(() => window.PrimeiroUso.estado().tour === 'pulado', null, {timeout: LIMITE});   // o servidor gravou pulado
 
+      // 9. As ligações do dossiê (Prumo) contra o servidor real, no exemplo: a barra da publicação, a pílula das incompletas com «Ir para a afirmação», o campo «Origem» no cartão do documento e o
+      // botão do OCR no cartão da evidência. Só no desktop (a tela é a mesma em 375 px; o teste dos passos já a percorreu).
+      if (desktop) {
+        await page.evaluate(() => window.showArea('quadros'));
+        await page.click('#quadros-aba-redacao'); await page.waitForSelector('.redacao-textos button', {timeout: LIMITE}); await page.click('.redacao-textos button');
+        await page.waitForSelector('.redacao-cabeca', {timeout: LIMITE});
+        await page.waitForSelector('.redacao-publicacao button', {timeout: LIMITE});
+        assert.match(await texto(page, '.redacao-publicacao'), /Registrar a publicação/);
+        await page.waitForSelector('.redacao-dossie-pilula .dossie-pilula', {timeout: LIMITE});
+        assert.match(await texto(page, '.redacao-dossie-pilula'), /incompletas? para o dossiê/);
+        await capturar(page, 'dossie-nota', rotuloTela, tema);
+        await page.click('.redacao-dossie-pilula .dossie-pilula'); await page.waitForSelector('dialog[open] .dossie-vinculo', {timeout: LIMITE});
+        await page.click('dialog[open] .dossie-vinculo button:has-text("Ir para a afirmação")');
+        await page.waitForSelector('dialog[open]', {state: 'detached', timeout: LIMITE});
+        await page.waitForSelector('.redacao-afirmacao[aria-pressed="true"]', {timeout: LIMITE});
+        // O cartão de cada evidência tem o espaço do OCR; o texto do exemplo só cita D001 e D003 (texto nativo, nenhuma página de OCR), e por isso o servidor não manda
+        // ocr_pendentes e o botão «Conferi este trecho no original» corretamente não aparece. Com OCR a ligação é a do teste dossie_ligacoes.cjs.
+        await page.click('.redacao-afirmacao');   // a primeira frase, a do valor do contrato, tem evidência
+        await page.waitForSelector('.quadro-evidencia .redacao-ocr', {state: 'attached', timeout: LIMITE});
+        assert.equal(await page.locator('.redacao-ocr .dossie-ocr').count(), 0, 'sem página de OCR, sem o botão');
+        await capturar(page, 'dossie-ocr', rotuloTela, tema);
+        await page.evaluate(() => window.showArea('documentos'));
+        await page.waitForSelector('.docs-lista .docs-origem .dossie-origem', {timeout: LIMITE});
+        assert.match(await texto(page, '.docs-lista .docs-origem .dossie-origem'), /Origem/);
+        await capturar(page, 'dossie-origem', rotuloTela, tema);
+      }
+
       assert.deepEqual(erros, [], `sem erro de script na página (${marca})`);
       resultado[marca] = 'ok';
       await ctx.close();

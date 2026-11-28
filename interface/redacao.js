@@ -68,6 +68,15 @@
     // identificador igual (redacao-conferir traz `identificador` por afirmação); só a nota que está na tela responde, e o ouvinte é um só, para não somar a cada recarga.
     let irParaAfirmacao = null;
     window.addEventListener('dossie-ir-afirmacao', ev => { try { irParaAfirmacao?.(ev.detail || {}); } catch { /* o dossiê não depende de a frase ser achada */ } });
+    // «Conferi este trecho no original» (Prumo; dossie_ocr.js) no cartão de cada evidência: o servidor diz (dossie-resumo, ocr_pendentes) se a página veio de OCR e ninguém conferiu; o módulo devolve o
+    // botão, a marca «Conferido no original por…» ou null (e então nada entra). Chega depois da rede; null ou gancho que lança não quebra o painel.
+    function ocrDoCartao(casoId, textoId, cartao, vinculo) {
+      const ev = vinculo.evidencia; if (!window.Dossie?.botaoOcr || !ev) return;
+      const loc = ev.localizador || vinculo.localizador || {}, documento = ev.documento || {};
+      const evidencia = {documento_id: vinculo.documento_id || documento.documento_id || documento.id, pagina_pdf: loc.pagina_pdf, trecho: ev.trecho, documento_sha256: vinculo.original_sha256 || documento.original_sha256 || documento.sha256 || ev.documento_sha256};
+      const lugar = element('div', undefined, 'redacao-ocr'); cartao.append(lugar);
+      Promise.resolve().then(() => window.Dossie.botaoOcr({caso: casoId, evidencia, textoId})).then(caixa => { if (caixa && lugar.isConnected !== false) lugar.append(caixa); }).catch(() => {});
+    }
     function legenda() {
       const lista = element('ul', undefined, 'redacao-legenda small'); lista.dataset.tour = 'legenda-sinais';   // o passo 5 do tour
       lista.setAttribute('aria-label', t('Legenda dos estados'));
@@ -272,7 +281,7 @@
       const suporte = element('section', undefined, 'redacao-suporte');
       suporte.append(element('h5', t('Evidências vinculadas ({n})', {n: a.evidencias.length})));
       const lista = element('ul', undefined, 'quadro-lista');
-      for (const v of a.evidencias) lista.append(Q.evidencia(casoId, v));
+      for (const v of a.evidencias) { const cartao = Q.evidencia(casoId, v); lista.append(cartao); ocrDoCartao(casoId, visao.id, cartao, v); }
       if (!a.evidencias.length) lista.append(element('li', t('Nenhuma evidência vinculada a esta afirmação.'), 'small quadro-vazio'));
       suporte.append(lista);
       // "Ligar outra evidência" (P47): o seletor comum abre no painel da afirmação, com "Voltar à afirmação"; ligar substitui os vínculos da afirmação pelos de agora mais o novo.

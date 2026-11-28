@@ -19,7 +19,8 @@ test('index.html e as rotas servem dossie.js, dossie_gerar.js, dossie.css (depoi
   assert.ok(html.indexOf('/dossie_publicacao.js') > html.indexOf('/dossie_gerar.js'), 'a publicação depois do gerar');
   assert.ok(html.indexOf('/dossie_entrega.js') > html.indexOf('/dossie_publicacao.js'), 'a entrega depois da publicação');
   assert.ok(html.indexOf('/dossie_origem.js') > html.indexOf('/dossie_entrega.js'), 'a origem depois da entrega');
-  for (const rota of ['/dossie.js', '/dossie_gerar.js', '/dossie_publicacao.js', '/dossie_entrega.js', '/dossie_origem.js', '/dossie.css', '/dossie_en.js']) assert.ok(rotas.includes(`'${rota}'`), rota);
+  assert.ok(html.indexOf('/dossie_ocr.js') > html.indexOf('/dossie_origem.js'), 'o OCR depois da origem');
+  for (const rota of ['/dossie.js', '/dossie_gerar.js', '/dossie_publicacao.js', '/dossie_entrega.js', '/dossie_origem.js', '/dossie_ocr.js', '/dossie.css', '/dossie_en.js']) assert.ok(rotas.includes(`'${rota}'`), rota);
 });
 
 test('Caderno: o botão "Dossiê de verificação" abre Dossie.abrir com a apuração (sem textoId) e o próprio botão como gatilho; só com apuração escolhida', async () => {
@@ -152,4 +153,35 @@ test('«Origem» marcada como fonte protegida: a Mesa relê o inventário (o nom
   assert.equal(lidas(), antes, 'download ou outra apuração: não relê');
   mesa.janela.dispatchEvent(new Evento('dossie-origem-mudou', {detail: {caso: 'alfa', documentoId: 'D001', tipo: 'fonte_protegida'}})); await mesa.esperar(12);
   assert.equal(lidas(), antes + 1, 'fonte protegida: relê o inventário'); assert.deepEqual(mesa.erros, []);
+});
+
+
+test('«Conferi este trecho no original»: o gancho recebe caso, textoId e a evidência (documento, página, trecho); o botão entra no cartão; null ou gancho que lança não quebra o painel', async () => {
+  const EV = {documento: {documento_id: 'D002', original_sha256: 'c'.repeat(64), nome: 'medicao.pdf'}, trecho: 'Valor medido: 12.', localizador: {pagina_pdf: 1, legivel: 'p. 1'}};
+  const comEvidencia = {...VISAO, afirmacoes: [{...VISAO.afirmacoes[0], evidencias: [{referencia: 'R1', documento_id: 'D002', estado: 'disponivel', suporte: 'suportado', natureza: 'declaracao_documental', papel: 'suporte', evidencia: EV, localizador: EV.localizador}]}]};
+  const abrir = async gancho => {
+    const mesa = criarMesa({modo: 'piloto', desktop: true, scripts: ['i18n_en.js', 'i18n.js', 'leitura.js', 'app.js', 'redacao.js'], armazenamento: {},
+      api: op => ({'redacao-listar': {caso: 'alfa', textos: [{id: VISAO.id, titulo: VISAO.titulo, versao: 1, resumo: VISAO.resumo}], divergentes: []}, 'redacao-conferir': structuredClone(comEvidencia)}[op] || {}),
+      preparar: janela => {
+        const doc = janela.document, abas = [], el = (tag, t, c) => { const n = doc.createElement(tag); if (t !== undefined) n.textContent = t; if (c) n.className = c; return n; };
+        janela.Quadros = {t: (x, v) => janela.I18N ? janela.I18N.t(x, v) : x, dado: (tag, t, c) => el(tag, t, c), botao: (r, c = 'secondary') => { const b = el('button', r, c); b.type = 'button'; return b; },
+          estado: (alvo, tipo, t) => { const p = el('p', t, 'quadro-estado'); alvo.replaceChildren(p); return p; }, evidencia: () => el('li', 'evidência', 'quadro-evidencia'),
+          quadro: (chave, carregar) => async (painel, caso) => { await carregar(painel, caso, () => true); }, registrarAba: r => abas.push(r), capaz: () => true};
+        janela.abas = abas; if (gancho) janela.Dossie = {botaoOcr: gancho(janela)};
+      }});
+    await mesa.esperar(8);
+    const painel = mesa.doc.createElement('div'); mesa.doc.body.append(painel);
+    await mesa.janela.abas.find(a => a.id === 'redacao').carregar(painel, 'alfa'); await mesa.esperar(4);
+    painel.querySelector('.redacao-textos button').click(); await mesa.esperar(8);
+    painel.querySelector('.redacao-afirmacao').click(); await mesa.esperar(8);
+    return {mesa, painel};
+  };
+  const recebidos = [];
+  const f = await abrir(janela => async a => { recebidos.push(a); const b = janela.document.createElement('button'); b.className = 'dossie-ocr-botao'; b.textContent = 'Conferi este trecho no original'; return b; });
+  assert.equal(recebidos.length, 1); assert.equal(recebidos[0].caso, 'alfa'); assert.equal(recebidos[0].textoId, VISAO.id);
+  assert.deepEqual(JSON.parse(JSON.stringify(recebidos[0].evidencia)), {documento_id: 'D002', pagina_pdf: 1, trecho: 'Valor medido: 12.', documento_sha256: 'c'.repeat(64)});
+  assert.ok(f.painel.querySelector('.quadro-evidencia .redacao-ocr .dossie-ocr-botao'), 'o botão no cartão da evidência');
+  const nulo = await abrir(() => async () => null); assert.equal(nulo.painel.querySelector('.redacao-ocr').children.length, 0);
+  const quebra = await abrir(() => () => { throw new Error('x'); });
+  assert.ok(quebra.painel.querySelector('.quadro-evidencia'), 'o painel da afirmação abriu'); assert.deepEqual(quebra.mesa.erros, []);
 });
