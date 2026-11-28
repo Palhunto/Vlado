@@ -153,7 +153,7 @@ test('«Origem» marcada como fonte protegida: a Mesa relê o inventário (o nom
   mesa.janela.dispatchEvent(new Evento('dossie-origem-mudou', {detail: {caso: 'beta', documentoId: 'D001', tipo: 'fonte_protegida'}})); await mesa.esperar(8);
   assert.equal(lidas(), antes, 'download ou outra apuração: não relê');
   mesa.janela.dispatchEvent(new Evento('dossie-origem-mudou', {detail: {caso: 'alfa', documentoId: 'D001', tipo: 'fonte_protegida'}})); await mesa.esperar(12);
-  assert.equal(lidas(), antes + 1, 'fonte protegida: relê o inventário'); assert.deepEqual(mesa.erros, []);
+  assert.ok(lidas() >= antes + 1, 'fonte protegida: relê o inventário (a lista de Documentos e a de Perguntar)'); assert.deepEqual(mesa.erros, []);
 });
 
 
@@ -232,4 +232,21 @@ test('«Outro lado» em Pedidos e prazos: o cartão do pedido do tipo outro_lado
   assert.ok(m.doc.querySelector('[data-diligencia="Dolado"] .diligencia-outro-lado .dossie-outro-lado')); assert.equal(m.doc.querySelector('[data-diligencia="Dentrevista"] .diligencia-outro-lado'), null);
   const quebra = await montar(mesa => { mesa.janela.Dossie = {registroOutroLado: () => { throw new Error('x'); }}; });
   assert.equal(quebra.doc.querySelectorAll('.diligence-entry').length, 2, 'os dois cartões abriram'); assert.deepEqual(quebra.erros, []);
+});
+
+
+test('Perguntar: marcar um documento como fonte protegida redesenha a lista de documentos com o nome público, sem recarregar; outra origem ou outra apuração não relê (B2 da Coruja)', async () => {
+  let inv = {caso_id: 'alfa', titulo: 'Pauta Alfa', corpus_id: 'c1', total_documentos: 1, documentos: [{id: 'D001', nome_recebido: 'tabela.csv', sha256: 'a'.repeat(64), bytes: 10}]};
+  const mesa = criarMesa({papel: 'admin', modo: 'piloto', desktop: true, catalogo: [{id: 'alfa', titulo: 'Pauta Alfa', rodadas: []}], url: 'http://127.0.0.1:8765/?area=codex&caso=alfa',
+    api: op => ({inventario: structuredClone(inv), 'codex-listar': {conversas: []}}[op] || {})});
+  await mesa.esperar(16);
+  assert.match(mesa.$('codex-inventario').textContent, /tabela/, 'antes: o nome do arquivo'); assert.match(mesa.$('codex-inventario').textContent, /tabela\.csv/, 'e o nome recebido nos detalhes técnicos');
+  inv = {...inv, documentos: [{id: 'D001', titulo_documento: 'Documento de fonte protegida D001', sha256: 'a'.repeat(64), bytes: 10, protegido_por_fonte: true}]};
+  const lidas = () => mesa.chamadas.filter(c => c.operacao === 'inventario').length, antes = lidas();
+  mesa.janela.dispatchEvent(new Evento('dossie-origem-mudou', {detail: {caso: 'alfa', documentoId: 'D001', tipo: 'download'}}));
+  mesa.janela.dispatchEvent(new Evento('dossie-origem-mudou', {detail: {caso: 'beta', documentoId: 'D001', tipo: 'fonte_protegida'}})); await mesa.esperar(8);
+  assert.equal(lidas(), antes, 'outra origem ou outra apuração: não relê'); assert.match(mesa.$('codex-inventario').textContent, /tabela\.csv/);
+  mesa.janela.dispatchEvent(new Evento('dossie-origem-mudou', {detail: {caso: 'alfa', documentoId: 'D001', tipo: 'fonte_protegida'}})); await mesa.esperar(12);
+  assert.equal(lidas(), antes + 1); const texto = mesa.$('codex-inventario').textContent;
+  assert.match(texto, /Documento de fonte protegida D001/, 'o nome público'); assert.doesNotMatch(texto, /tabela\.csv|tabela/, 'o nome recebido some da lista e dos detalhes técnicos'); assert.deepEqual(mesa.erros, []);
 });
