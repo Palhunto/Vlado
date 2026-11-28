@@ -58,38 +58,57 @@ def _eventos_da_pasta(folder, identifier):
     return sorted(dentro(folder, identifier).glob('*.json'))
 
 
-def _pedido_da_origem(root, case, folder, origem):
-    """The id of the request that already comes from ``origem`` and was not cancelled, or None. Reads the first
-    event of each follow-up (the origin never changes) and the whole record only of a match."""
+class PedidoDaOrigemExiste(ValueError):
+    """Reabrir um pedido cancelado cuja origem já deu outro pedido vivo (``pedido_da_origem_existe``, 400): o erro nomeia o
+    outro, para a tela oferecer "Ver pedido" dele."""
+
+    def __init__(self, pedido):
+        super().__init__(f'Já existe outro pedido para esta origem ({pedido}); abra-o em vez de reabrir este. Nada foi alterado.')
+        self.pedido = pedido
+
+
+def _com_origem(root, case, folder, nome):
+    """A diligência ``nome`` lida pela leitura conferida (``detalhe``: cadeia de eventos, origem, respostas) se ela tem
+    origem, ou ``None``. Um registro cujo primeiro evento não se lê também passa por ``detalhe``, que recusa com o motivo de
+    sempre: um registro quebrado nunca faz a origem parecer livre (nem esconde o pedido do quadro)."""
+    eventos = _eventos_da_pasta(folder, nome)
+    try:
+        origem = ler_json(eventos[0])['diligencia'].get('vem_de') if eventos else None
+    except (OSError, ValueError, KeyError, AttributeError):
+        origem = True
+    if not origem:
+        return None
+    return detalhe(root, case, nome)
+
+
+def _pedido_da_origem(root, case, folder, origem, exceto=None):
+    """The id of the request that already comes from ``origem`` and was not cancelled, or None (``exceto``: not that one,
+    for the one being reopened). Reads the first event of each follow-up (the origin never changes) and the whole record,
+    checked, of the ones that carry an origin."""
     for path in sorted(folder.glob('G*')) if folder.exists() else []:
-        if not re.fullmatch(ID, path.name) or not path.is_dir():
+        if not re.fullmatch(ID, path.name) or not path.is_dir() or path.name == exceto:
             continue
-        eventos = _eventos_da_pasta(folder, path.name)
-        try:
-            primeiro = ler_json(eventos[0])['diligencia'].get('vem_de') if eventos else None
-        except (OSError, ValueError, KeyError, AttributeError):
-            continue  # the record is checked whole wherever it is read; here it only does not match
-        if primeiro == origem and detalhe(root, case, path.name)['diligencia']['estado'] != 'cancelada':
+        item = _com_origem(root, case, folder, path.name)
+        if item and item['diligencia'].get('vem_de') == origem and item['diligencia']['estado'] != 'cancelada':
             return path.name
     return None
 
 
 def pedidos_por_origem(root, case):
     """``diligencias-listar`` with ``origens: true``: the requests that carry an origin, light (id, state, origin),
-    for the board to show "Ver pedido". A cancelled one is listed too (its state says so): the board ignores it."""
+    for the board to show "Ver pedido". A cancelled one is listed too (its state says so): the board ignores it. Each one
+    goes through the same checked reading as ``detalhe`` (``_com_origem``), as ``listar`` does: a record whose chain
+    diverges is refused, never listed as if it were sound."""
     folder = _pasta(root, case)
     pedidos = []
     for path in sorted(folder.glob('G*')) if folder.exists() else []:
         if not re.fullmatch(ID, path.name) or not path.is_dir():
             continue
-        eventos = _eventos_da_pasta(folder, path.name)
-        try:
-            primeiro, ultimo = ler_json(eventos[0])['diligencia'], ler_json(eventos[-1])['diligencia']
-        except (OSError, ValueError, KeyError, IndexError, AttributeError):
-            continue
-        if primeiro.get('vem_de') and ultimo.get('estado') in ESTADOS:
-            pedidos.append({'id': path.name, 'estado': ultimo['estado'], 'vem_de': primeiro['vem_de'],
-                            'atualizada_em_utc': ultimo.get('atualizada_em_utc')})
+        item = _com_origem(root, case, folder, path.name)
+        if item:
+            estado = item['diligencia']
+            pedidos.append({'id': path.name, 'estado': estado['estado'], 'vem_de': estado['vem_de'],
+                            'atualizada_em_utc': estado.get('atualizada_em_utc')})
     pedidos.sort(key=lambda p: (p['atualizada_em_utc'] or '', p['id']), reverse=True)
     return {'caso': case, 'pedidos': pedidos, 'total': len(pedidos)}
 
@@ -292,6 +311,13 @@ def salvar(root, data, operation='criar', conta=None):
             state['respostas'].append({'origem': origin, 'origem_id': oid, 'documentos': selected,
                 'observacao': note, 'autor': author, 'origem_autoria': who['origem_autoria'], 'recebida_em_utc': datetime.now(timezone.utc).isoformat()})
             state['estado'] = 'resposta_recebida'
+        if (operation != 'criar' and current['diligencia']['estado'] == 'cancelada' and state['estado'] != 'cancelada'
+                and state.get('vem_de')):
+            # Tirar de "cancelada" (por atualizar ou por responder) devolve a origem a este pedido: se outro nasceu da mesma
+            # origem enquanto ele estava cancelado, os dois não podem ficar vivos (B1 da Coruja).
+            outro = _pedido_da_origem(root, case, folder, state['vem_de'], exceto=identifier)
+            if outro:
+                raise PedidoDaOrigemExiste(outro)
         state['atualizada_em_utc'] = datetime.now(timezone.utc).isoformat()
         event = {'esquema': 1, 'caso_id': case, 'id': identifier, 'sequencia': len(current['historico']) + 1 if current else 1,
             'anterior_sha256': current['sha256'] if current else None, 'operacao': operation,

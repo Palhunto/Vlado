@@ -13,6 +13,7 @@ import uuid
 import test_caderno as notebook_fixture
 import caderno
 import diligencias
+import erros
 import hipoteses
 import rotas_caderno
 
@@ -142,6 +143,90 @@ class PedidoPorOrigemTest(unittest.TestCase):
         self.assertIn('historico', inteira['resultados'][0])
         # Outra apuração não vê estes pedidos.
         self.assertEqual(rotas_caderno.executar(self.root, 'diligencias-listar', {'caso': 'beta', 'origens': True}, ANA)['total'], 0)
+
+    def atualizar(self, item, estado, **mudancas):
+        return diligencias.salvar(self.root, {
+            'caso': 'alpha', 'diligencia_id': item['id'], 'anterior_sha256': item['sha256'], 'requisicao_id': uuid.uuid4().hex,
+            'autor': 'Editora A', 'acao': item['diligencia']['acao'], 'responsavel': 'Repórter B', 'prazo': None,
+            'estado': estado, 'observacao': 'Mudança de estado.', **mudancas}, 'atualizar', ANA)
+
+    def test_reabrir_o_cancelado_com_outro_pedido_vivo_da_mesma_origem_e_recusado(self):
+        """B1 da Coruja: cancelar A, criar B da mesma lacuna e reabrir A deixava dois pedidos vivos para uma origem."""
+        a = self.criar(self.lacuna(), ANA)
+        cancelado = self.atualizar(a, 'cancelada')
+        b = self.criar(self.lacuna(), BIA)
+        self.assertEqual((b['existente'], b['id'] != a['id']), (False, True))
+        with self.assertRaises(diligencias.PedidoDaOrigemExiste) as erro:
+            self.atualizar(cancelado, 'em_andamento')
+        self.assertEqual(erro.exception.pedido, b['id'], 'o erro nomeia o outro, para a tela oferecer "Ver pedido"')
+        self.assertEqual(erros.codigo_de(str(erro.exception), erro.exception), ('pedido_da_origem_existe', {'pedido': b['id']}))
+        atual = diligencias.detalhe(self.root, 'alpha', a['id'])
+        self.assertEqual((atual['diligencia']['estado'], len(atual['historico']), atual['sha256']),
+                         ('cancelada', 2, cancelado['sha256']), 'nada foi gravado')
+        vivos = [p['id'] for p in diligencias.pedidos_por_origem(self.root, 'alpha')['pedidos'] if p['estado'] != 'cancelada']
+        self.assertEqual(vivos, [b['id']])
+        # Cancelar o B libera a origem: agora o A reabre, e é ele o pedido da origem.
+        self.atualizar(b, 'cancelada')
+        reaberto = self.atualizar(cancelado, 'em_andamento')
+        self.assertEqual(reaberto['diligencia']['estado'], 'em_andamento')
+        de_novo = self.criar(self.lacuna(), ANA)
+        self.assertEqual((de_novo['existente'], de_novo['id']), (True, a['id']))
+
+    def test_reabrir_o_cancelado_sem_outro_pedido_segue_normal_e_so_a_saida_de_cancelada_confere(self):
+        a = self.criar(self.lacuna(), ANA)
+        cancelado = self.atualizar(a, 'cancelada')
+        self.assertEqual(self.atualizar(cancelado, 'aguardando_resposta')['diligencia']['estado'], 'aguardando_resposta')
+        # Um pedido cancelado fica cancelado ao ser atualizado sem sair de cancelada, mesmo com outro vivo ao lado.
+        outra = self.criar(self.lacuna('Outra.'), ANA)
+        c = self.atualizar(outra, 'cancelada')
+        d = self.criar(self.lacuna('Outra.'), BIA)
+        de_novo = self.atualizar(c, 'cancelada', observacao='Segue cancelado.')
+        self.assertEqual((de_novo['diligencia']['estado'], d['existente']), ('cancelada', False))
+        # Pedido sem origem: cancelar e reabrir como sempre.
+        livre = self.pedido(None)
+        del livre['vem_de']
+        sem = diligencias.salvar(self.root, livre, 'criar', ANA)
+        reaberto = self.atualizar(self.atualizar(sem, 'cancelada'), 'a_solicitar')
+        self.assertEqual(reaberto['diligencia']['estado'], 'a_solicitar')
+
+    def test_registrar_resposta_tambem_nao_reabre_o_cancelado_com_outro_vivo(self):
+        from cadastrar_documentos import cadastrar
+        a = self.criar(self.lacuna(), ANA)
+        cancelado = self.atualizar(a, 'cancelada')
+        b = self.criar(self.lacuna(), BIA)
+        fonte = self.root / 'retorno_origem.txt'
+        fonte.write_text('Contrato adicional. Valor total 246.', encoding='utf-8')
+        cadastrar(self.root, 'alpha', [fonte], natureza='sinteticos')
+        docs = caderno.documentos(self.root, 'alpha')
+        doc = docs['documentos'][-1]
+        resposta = {'caso': 'alpha', 'diligencia_id': a['id'], 'anterior_sha256': cancelado['sha256'], 'requisicao_id': uuid.uuid4().hex,
+                    'autor': 'Editora C', 'observacao': 'Resposta recebida.', 'origem_id': docs['origem_id'],
+                    'documentos': [{'documento_id': doc['documento_id'], 'sha256': doc['sha256']}]}
+        with self.assertRaises(diligencias.PedidoDaOrigemExiste) as erro:
+            diligencias.salvar(self.root, resposta, 'responder', ANA)
+        self.assertEqual(erro.exception.pedido, b['id'])
+        self.assertEqual(diligencias.detalhe(self.root, 'alpha', a['id'])['diligencia']['estado'], 'cancelada')
+
+    def test_a_lista_leve_passa_pela_leitura_conferida_e_recusa_a_cadeia_que_diverge(self):
+        """N1 da Coruja: a lista de origens não conferia a cadeia de eventos; agora recusa, como a listagem inteira."""
+        a = self.criar(self.lacuna(), ANA)
+        self.atualizar(a, 'em_andamento')
+        self.assertEqual(diligencias.pedidos_por_origem(self.root, 'alpha')['total'], 1)
+        primeiro = sorted((self.root / 'casos/alpha/diligencias' / a['id']).glob('*.json'))[0]
+        primeiro.write_text(primeiro.read_text(encoding='utf-8') + '\n', encoding='utf-8')  # a cadeia já não confere
+        with self.assertRaisesRegex(ValueError, 'Histórico da diligência divergente'):
+            diligencias.pedidos_por_origem(self.root, 'alpha')
+        with self.assertRaisesRegex(ValueError, 'Histórico da diligência divergente'):
+            self.criar(self.lacuna('Qualquer outra.'), BIA)  # um registro quebrado nunca faz a origem parecer livre
+        with self.assertRaisesRegex(ValueError, 'Histórico da diligência divergente'):
+            diligencias.listar(self.root, 'alpha')
+
+    def test_registro_sem_primeiro_evento_legivel_nao_some_da_lista_leve(self):
+        a = self.criar(self.lacuna(), ANA)
+        primeiro = sorted((self.root / 'casos/alpha/diligencias' / a['id']).glob('*.json'))[0]
+        primeiro.write_text('{quebrado', encoding='utf-8')
+        with self.assertRaises((ValueError, OSError)):
+            diligencias.pedidos_por_origem(self.root, 'alpha')
 
     def test_dois_cliques_ao_mesmo_tempo_dao_um_pedido_so(self):
         resultados, erros = [], []
