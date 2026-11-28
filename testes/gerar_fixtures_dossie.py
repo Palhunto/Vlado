@@ -199,6 +199,29 @@ class Gerar(Base):
         self.recusa('erro_outro_lado_nada_mudou', lambda: self.rota('outro-lado-registrar', {**self.rid(), 'id': c1['id'], 'anterior_sha256': c1['sha256'], 'canal': 'email'}))
         gravar('outro_lado_ligado', self.rota('outro-lado-registrar', {**self.rid(), 'id': c1['id'], 'anterior_sha256': c1['sha256'], 'afirmacoes': ['AF-alpha-01', 'AF-alpha-02', 'AF-alpha-03']}))
 
+    def test_gerar_cena_das_tarjas_na_tela_da_entrega(self):
+        """A AF apoiada em fonte protegida tem um nome e um telefone: o editor marca o nome e desfaz a tarja do telefone, e o resumo muda."""
+        frase = 'Fulana de Tal atendeu pelo telefone (11) 98765-4321.'
+        outro = self.criar(frase + ' A obra parou em abril.', titulo='Cena das tarjas')
+        outro = self.vincular(outro, 0, [self.link(self.ia('E001'))])
+        documento = caderno.documentos(self.root, 'alpha')['documentos'][0]
+        origens.registrar(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'documento_id': documento['documento_id'],
+                                      'documento_sha256': documento['sha256'], 'tipo': 'fonte_protegida'}, CONTA)
+        self.record = outro
+        self.classificar(0)
+        self.classificar(1)
+        self.justificar(1)
+        self.rota('publicacao-registrar', {**self.rid(), 'texto_id': outro['id'], 'titulo': 'Cena das tarjas', 'veiculo': 'Jornal da Vila', 'autores': ['Rita Souza'],
+                                          'url': 'https://jornal.example/cena', 'publicado_em': QUANDO, 'texto': frase + ' A obra parou em abril.'})
+        gravar('cena_resumo_antes', self.rota('dossie-resumo', {'texto_id': outro['id']}))
+        antes = self.rota('dossie-tarjas', {'texto_id': outro['id']})
+        gravar('cena_tarjas_antes', antes)
+        gravar('cena_tarja_marcar', self.rota('dossie-tarja', {**self.rid(), 'texto_id': outro['id'], 'acao': 'marcar', 'termo': 'Fulana de Tal'}))
+        gravar('cena_tarja_reverter', self.rota('dossie-tarja', {**self.rid(), 'texto_id': outro['id'], 'acao': 'reverter', 'chave': antes['automaticas'][0]['chave'],
+                                                                  'motivo': 'É o telefone da assessoria, público.'}))
+        gravar('cena_tarjas_depois', self.rota('dossie-tarjas', {'texto_id': outro['id']}))
+        gravar('cena_resumo_depois', self.rota('dossie-resumo', {'texto_id': outro['id']}))
+
 
 if __name__ == '__main__':
     unittest.main(argv=['x', 'Gerar'], exit=False)

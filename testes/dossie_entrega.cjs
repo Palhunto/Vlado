@@ -180,3 +180,51 @@ test('as listas da entrega mostram o trecho como sai na entrega (tarjado), nunca
   assert.match(texto(db.querySelector('.dossie-avisos')), /AF-alpha-03 «Ligue para \[tarja: marcada pelo editor\]\.» Justificar$/);
   assert.ok(!texto(d).includes('undefined') && !texto(db).includes('undefined'));
 });
+
+test('a cena da Coruja: o editor marca o nome e desfaz a tarja do telefone no mesmo diálogo, e as duas listas da entrega acompanham o que o PDF traria', async () => {
+  const CENA = Object.fromEntries(['cena_resumo_antes', 'cena_resumo_depois', 'cena_tarjas_antes', 'cena_tarjas_depois', 'cena_tarja_marcar', 'cena_tarja_reverter'].map(n => [n, ler(n)]));
+  const id = CENA.cena_resumo_antes.textos[0].texto_id, af = CENA.cena_resumo_antes.textos[0].apoiadas_em_fonte_protegida[0].identificador;
+  const so = CENA.cena_resumo_antes.textos[0].apoiadas_em_fonte_protegida[0].trecho_na_entrega;
+  assert.equal(so, 'Fulana de Tal atendeu pelo telefone [tarja: telefone].', 'antes: o nome em claro e o telefone tarjado');
+  const ESTAGIOS = [CENA.cena_resumo_antes];
+  // depois de marcar o nome: o nome tarjado e o telefone ainda tarjado (o que o servidor dá nesse ponto); depois de desfazer a do telefone: o da fixture real
+  const meio = JSON.parse(JSON.stringify(CENA.cena_resumo_antes)); meio.textos[0].apoiadas_em_fonte_protegida[0].trecho_na_entrega = '[tarja: marcada pelo editor] atendeu pelo telefone [tarja: telefone].';
+  ESTAGIOS.push(meio, CENA.cena_resumo_depois);
+  let acoes = 0;
+  const m = montar({respostas: {'dossie-resumo': () => ESTAGIOS[Math.min(acoes, 2)], 'dossie-geracoes': FX.geracoes_vazia, 'dossie-entregas': {geracoes: [], total: 0, divergentes: []},
+    'dossie-tarjas': () => (acoes >= 2 ? CENA.cena_tarjas_depois : CENA.cena_tarjas_antes), 'dossie-tarja': dados => { acoes++; return dados.acao === 'marcar' ? CENA.cena_tarja_marcar : CENA.cena_tarja_reverter; }}});
+  m.janela.Dossie.abrir({caso: 'alfa', textoId: id}); await m.esperar(14);
+  const d = m.janela.document.querySelector('.dossie-dialogo');
+  const radio = [...d.querySelectorAll('input[name="dossie-versao"]')].find(r => r.value === 'entrega'); radio.checked = true; radio.dispatchEvent(new m.janela.Event('change')); await m.esperar(14);
+  const linhas = () => [...[...d.querySelectorAll('fieldset')].find(f => texto(f.querySelector('legend')) === 'Fonte protegida').querySelectorAll('.dossie-opcao')];
+  assert.equal(texto(linhas()[0]), `${af} · «${so}» Incluir o hash na entrega`);
+  linhas()[0].querySelector('input').checked = true;   // a escolha do hash não se perde quando a lista se redesenha
+  por(d, 'Revisar as tarjas').click(); await m.esperar(8);
+  // 1) marcar o nome
+  const termo = campoPor(d, 'Marcar um termo para tarjar'); digitar(m, termo, 'Fulana de Tal'); por(d, 'Marcar').click(); await m.esperar(14);
+  assert.equal(m.de('dossie-resumo').length, 2, 'o aoMudar relê o dossie-resumo');
+  assert.equal(texto(linhas()[0]), `${af} · «[tarja: marcada pelo editor] atendeu pelo telefone [tarja: telefone].» Incluir o hash na entrega`);
+  // 2) desfazer a tarja do telefone, com o motivo
+  const item = [...d.querySelectorAll('.dossie-revisao .dossie-tarja')].find(x => /Número de telefone/.test(texto(x)));
+  por(item, 'Desfazer…').click(); digitar(m, campoPor(item, 'Motivo de desfazer'), 'É o telefone da assessoria, público.'); por(item, 'Desfazer a tarja').click(); await m.esperar(14);
+  assert.equal(m.de('dossie-resumo').length, 3);
+  const depois = CENA.cena_resumo_depois.textos[0].apoiadas_em_fonte_protegida[0].trecho_na_entrega;
+  assert.equal(depois, '[tarja: marcada pelo editor] atendeu pelo telefone (11) 98765-4321.', 'depois: o nome tarjado e o telefone em claro, como o PDF');
+  assert.equal(texto(linhas()[0]), `${af} · «${depois}» Incluir o hash na entrega`);
+  assert.equal(linhas().length, 1, 'uma linha só: a lista foi redesenhada, não acrescentada');
+  assert.equal(linhas()[0].querySelector('input').checked, true, 'o hash marcado continua marcado');
+  assert.equal(texto(d.querySelector('.dossie-tarjas-resumo')), 'Nenhuma tarja automática. Marcada por você: 1 termo.');
+  assert.deepEqual(m.erros, []);
+});
+
+test('o bloqueio também se redesenha quando as tarjas mudam', async () => {
+  const antes = JSON.parse(JSON.stringify(FX.resumo_entrega_bloqueada)), depois = JSON.parse(JSON.stringify(FX.resumo_entrega_bloqueada));
+  antes.textos[0].bloqueios_da_entrega[0].trecho_na_entrega = 'Ligue para Maria.'; depois.textos[0].bloqueios_da_entrega[0].trecho_na_entrega = 'Ligue para [tarja: marcada pelo editor].';
+  let acoes = 0;
+  const m = iniciar({resumo: antes, extras: {'dossie-resumo': () => (acoes ? depois : antes), 'dossie-tarja': () => { acoes++; return FX.tarja_marcar; }}}); const d = await paraEntrega(m);
+  assert.match(texto(d.querySelector('.dossie-bloqueios')), /AF-alpha-03 «Ligue para Maria\.» Justificar$/);
+  por(d, 'Revisar as tarjas').click(); await m.esperar(8);
+  digitar(m, campoPor(d, 'Marcar um termo para tarjar'), 'Maria'); por(d, 'Marcar').click(); await m.esperar(14);
+  assert.match(texto(d.querySelector('.dossie-bloqueios')), /AF-alpha-03 «Ligue para \[tarja: marcada pelo editor\]\.» Justificar$/);
+  assert.equal(d.querySelectorAll('.dossie-bloqueios .dossie-vinculo').length, 1);
+});

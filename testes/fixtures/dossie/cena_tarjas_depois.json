@@ -1,0 +1,45 @@
+{
+ "automaticas": [
+  {
+   "chave": "be313ef8d70a4f5ab4b13e98d1031ada9d8735cc55f421c1e7ab25b24600310a",
+   "decidida_por": "Ana Lima",
+   "exemplo": "(11) 98765-4321",
+   "motivo": "É o telefone da assessoria, público.",
+   "ocorrencias": 3,
+   "onde": [
+    "AF-alpha-T2-01"
+   ],
+   "rotulo": "telefone",
+   "situacao": "revertida",
+   "tipo": "telefone"
+  }
+ ],
+ "aviso": "Saem sozinhos só CPF, telefone, e-mail e endereço com CEP. O que mais identifica alguém, o editor marca aqui.",
+ "caso": "alpha",
+ "do_editor": [
+  {
+   "atualizado_em_utc": "2026-11-29T15:00:00+00:00",
+   "chave": "47667d2c76331025defd29215c8b252ba43bff47cde3a5d3b68f88041cd5adcf",
+   "em_utc": "2026-11-29T15:00:00+00:00",
+   "id": "Wfb5e4ecf602b44f8b8077e4a47d8222a",
+   "motivo": null,
+   "origem": "editor",
+   "origem_autoria": "humana_autenticada_pela_conta_da_mesa",
+   "por": "Ana Lima",
+   "rotulo": "marcada pelo editor",
+   "sha256": "6c4dd2eb75e336d7883440ca13d45ff27566e62a3a3356d4ca4c314270f06434",
+   "situacao": "tarjada",
+   "termo": "Fulana de Tal",
+   "texto_id": "C9fb10776a61547cba3ee14469ba6ddaa",
+   "tipo": "editor"
+  }
+ ],
+ "texto_id": "C9fb10776a61547cba3ee14469ba6ddaa",
+ "tipos_automaticos": [
+  "cpf",
+  "telefone",
+  "email",
+  "endereco"
+ ],
+ "total": 2
+}
