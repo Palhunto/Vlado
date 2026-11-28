@@ -63,6 +63,10 @@ window.Quadros = (() => {
     finally { gatilho.disabled = false; }
   }
 
+  // O selo de suporte: o rótulo ("Avaliação: ") é um nó à parte, para a coluna estreita mostrar só "Suporte parcial · Alegação atribuída" em texto (nunca a pílula quebrada).
+  function selo(rotulo, valor, classe) {
+    const s = element('span', undefined, classe); s.append(element('span', t(rotulo), 'quadro-selo-rotulo'), valor); return s;
+  }
   // One saved link (CONTRATO §3.2, with `estado`/`evidencia` from conferir_vinculos).
   function evidencia(casoId, vinculo, tag = 'li') {
     const item = element(tag, undefined, 'quadro-evidencia');
@@ -79,7 +83,7 @@ window.Quadros = (() => {
     // The seal is the assessment of this link, also in the "contradicts" column: say so. Quando o suporte vem só da revisão da IA (sugestão
     // ainda não confirmada, ou `suporte_so_da_ia` do servidor), a marca é a pílula da P20a, "IA · sustentado", e nunca o selo da avaliação humana.
     selos.append(vinculo.suporte_so_da_ia === true ? seloIA(vinculo.suporte)
-      : element('span', t('Avaliação: {s}', {s: t(SUPORTE[vinculo.suporte] || vinculo.suporte).toLowerCase()}), `quadro-selo suporte-${vinculo.suporte}`),
+      : selo('Avaliação: ', t(SUPORTE[vinculo.suporte] || vinculo.suporte).toLowerCase(), `quadro-selo suporte-${vinculo.suporte}`),
       element('span', t(NATUREZA[vinculo.natureza] || vinculo.natureza), 'quadro-selo'));
     item.append(selos);
     if (vinculo.justificativa) item.append(dado('p', vinculo.justificativa, 'quadro-justificativa'));
@@ -188,7 +192,7 @@ window.Quadros = (() => {
     };
     const mostrar = nos => {
       const topo = element('div', undefined, 'quadro-lateral-topo');
-      const voltar = linkBotao('‹ ' + t('Voltar'), 'quadro-lateral-voltar');
+      const voltar = botao('‹ ' + t('Voltar'), 'secondary quadro-lateral-voltar');
       voltar.addEventListener('click', () => api_.voltar());
       topo.append(voltar);
       lateral.replaceChildren(topo, ...nos); lateral.hidden = false; grade.classList.add('tem-lateral');
@@ -242,7 +246,7 @@ window.Quadros = (() => {
     const raiz = element('section', undefined, 'seletor-evidencia');
     const titulo = element('h3', t('Ligar evidência'), 'seletor-titulo'); titulo.tabIndex = -1;
     raiz.setAttribute('aria-label', t('Ligar evidência'));
-    const voltar = linkBotao(`‹ ${t(opcoes.rotuloVoltar || 'Voltar ao formulário')}`, 'seletor-voltar');
+    const voltar = botao(`‹ ${t(opcoes.rotuloVoltar || 'Voltar ao formulário')}`, 'secondary seletor-voltar');
     voltar.addEventListener('click', () => opcoes.aoVoltar?.());
     const rotuloBusca = element('label', t('Buscar nos achados e no caderno'), 'seletor-rotulo');
     const busca = element('input', undefined, 'seletor-busca'); busca.type = 'search'; busca.autocomplete = 'off'; busca.id = 'seletor-busca';

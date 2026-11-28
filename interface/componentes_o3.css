@@ -630,3 +630,24 @@ button[aria-disabled="true"]{cursor:progress}
 .quadro-lateral .form-segmentado{display:flex;width:100%}
 .quadro-lateral .form-segmento{flex:1 1 auto;padding:0 var(--espaco-2)}
 @media (max-width:1023px){.quadro-lateral .sugestao-acoes{position:sticky;bottom:0;padding:var(--espaco-3) 0;background:var(--theme-surface)}}
+
+/* Ajustes do Traço sobre as capturas do passo 1 (B3, B5, B7, B9, B14) */
+/* B3: o botão da lacuna, aberto ou com o mouse em cima, mantém o desenho de fechado (cores de aviso); só ganha aria-expanded */
+.lacuna-virar-botao:hover,.lacuna-virar-botao[aria-expanded=true]{background:var(--theme-warning-bg);color:var(--theme-warning);border-color:var(--theme-warning)}
+/* B5 (UX-19): o campo com foco rola para cima do pé fixo, e o pé é o fim do painel, sem conteúdo aparecendo embaixo dele */
+.form-quadro :is(input,select,textarea,button,summary),.form-celula :is(input,select,textarea,button),.lacuna-virar-form :is(input,select,textarea,button){scroll-margin-bottom:96px}
+.quadro-lateral:has(.form-quadro){padding-bottom:0}
+.form-quadro{padding-bottom:0}
+/* B7: Editar fica na base de "+ Nova tabela", na mesma linha */
+.quadro-acoes{align-items:flex-end}
+.quadro-acoes>.quadro-editar{margin:0}
+/* B9: a pílula do selo nunca quebra; na coluna estreita, as duas viram uma linha de texto em 14 --theme-muted */
+.quadro-selo{white-space:nowrap}
+.quadro-coluna{container-type:inline-size;container-name:coluna}
+@container coluna (max-width:260px){
+  .quadro-selos{display:block;font-size:var(--text-md);color:var(--theme-muted)}
+  .quadro-selos .quadro-selo{display:inline;border:0;padding:0;font-weight:400;white-space:normal}
+  .quadro-selos .quadro-selo-rotulo{display:none}
+  .quadro-selos .quadro-selo+.quadro-selo::before{content:' · '}
+  .quadro-selos .quadro-selo:first-letter{text-transform:uppercase}
+}
