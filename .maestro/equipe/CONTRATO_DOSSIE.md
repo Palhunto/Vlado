@@ -60,6 +60,19 @@ Registro à parte, por trecho, com histórico imutável; o manifesto congelado n
 
 **`ocr-listar`** (`{caso}`): `conferencias[]` (`id`, `documento_id`, `pagina_pdf`, `trecho`, `trecho_sha256`, `origem_da_pagina`, `ocr_motor`, `observacao`, `conferido_por`, `conferido_em_utc`), `total`, `documentos[]` (só os PDFs: `documento_id`, `sha256`, `paginas`, `paginas_ocr`, `trechos_conferidos`) e `divergentes[]`.
 
+## D1(e) O outro lado, estruturado (R-DOS-5): `scripts/outro_lado.py`
+
+O contato é uma **diligência do tipo `outro_lado`** (nova entrada de `tipo` nas diligências: `diligencias-criar` com `tipo: "outro_lado"` e `destinatario` = quem foi procurado; aparece em "Pedidos e prazos" com responsável, prazo e estado). Ao lado dela fica o registro estruturado, com histórico imutável. O contato é registrado uma vez e ligado a quantas afirmações couber, pelo identificador estável `AF-…` (que sobrevive às versões do texto).
+
+| Operação | Papéis | O que faz |
+|---|---|---|
+| `outro-lado-listar` | dono, editor, repórter, leitor | os contatos da apuração (ou só os ligados a uma afirmação) |
+| `outro-lado-registrar` | dono, editor, repórter | registra o contato de uma diligência `outro_lado`, ou corrige o registro |
+
+**`outro-lado-registrar`**: criar `{caso, requisicao_id, autor?, diligencia_id, canal, canal_outro?, contatado_em: {data, hora, fuso}, afirmacoes?: ["AF-…"], resposta?: {forma: "literal"|"resumo", texto, recebida_em}, sem_resposta_ate?: data, uso_na_materia?}`; corrigir `{caso, requisicao_id, autor?, id, anterior_sha256, …só os campos que mudam}` (o `diligencia_id` não muda; o histórico guarda a versão anterior). Um registro por diligência; a diligência tem de ser do tipo `outro_lado`. `canal`: `email`, `telefone`, `mensagem`, `presencial`, `oficio`, `formulario`, `outro` (este com `canal_outro`). `resposta` e `sem_resposta_ate` não convivem; `uso_na_materia` ("se e como a resposta entrou na matéria", até 1000) só vale com a resposta. `afirmacoes` aceita os identificadores dos textos da apuração, inclusive os de frases retiradas ou reescritas (o número nunca se reaproveita).
+
+**Resposta**: `id`, `sha256`, `diligencia_id`, `contato` {`quem`, `prazo`, `responsavel`, `estado`, `acao`, `disponivel`} (da diligência), `canal`, `canal_outro`, `contatado_em` {…, `utc`}, `resposta`, `sem_resposta_ate`, `uso_na_materia`, `afirmacoes[]`, `situacao` (`respondeu` | `sem_resposta` | `aguardando`), `registrada_por`, `registrada_em_utc`, `atualizada_por`, `atualizada_em_utc`, `versoes`. **`outro-lado-listar`** (`{caso, afirmacao?}`): `contatos[]`, `total`, `canais[]`, `por_situacao` e `divergentes[]`. Afirmação sem contato ligado: "Sem registro de busca do outro lado." (é o que o dossiê diz; o campo é obrigatório e o vazio aparece, nunca some).
+
 ## Ainda por vir (ordem combinada)
 
-D1(e) outro lado estruturado, como tipo novo de diligência (R-DOS-5); D2 o modelo do dossiê e `dossie-resumo`; D3 JSON, pacote e registro de cada geração (R-DOS-8, R-DOS-11); D4 o PDF (R-DOS-4, R-DOS-10); D5 as duas versões, as tarjas automáticas (CPF, telefone, e-mail, endereço com CEP), o bloqueio da entrega e as regras de fonte protegida (R-DOS-7). Carimbo de tempo de terceiro (R-DOS-9) fica fora do lançamento: o PDF diz "não há carimbo de terceiro".
+D2 o modelo do dossiê e `dossie-resumo`; D3 JSON, pacote e registro de cada geração (R-DOS-8, R-DOS-11); D4 o PDF (R-DOS-4, R-DOS-10); D5 as duas versões, as tarjas automáticas (CPF, telefone, e-mail, endereço com CEP), o bloqueio da entrega e as regras de fonte protegida (R-DOS-7). Carimbo de tempo de terceiro (R-DOS-9) fica fora do lançamento: o PDF diz "não há carimbo de terceiro".

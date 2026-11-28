@@ -789,6 +789,18 @@ def _com_hora(item, history):
     return {**item, 'marca': {**item['marca'], 'em_utc': history[item['marca']['sequencia'] - 1]['em_utc']}}
 
 
+def identificadores_da_apuracao(root, case) -> dict:
+    """``{AF-…: id do texto}`` de todas as afirmações dos textos legíveis da apuração, as retiradas e reescritas incluídas (o número
+    nunca se reaproveita): para ligar um registro ao identificador estável da afirmação."""
+    saida = {}
+    for item in listar(root, case):
+        if item['divergente'] or not item['historico']:
+            continue
+        for af in _identificadores(case, _ordem_do_texto(root, case, item['id']), item['historico']).values():
+            saida[af] = item['id']
+    return saida
+
+
 def contagens(root, case):
     """``redacao-pendencias``: por apuração, quantas afirmações da versão atual esperam revisão humana e quantas têm pedido de ajuste
     aberto, para a Visão geral do editor ("3 afirmações esperam a sua revisão") e do repórter ("pediu ajuste em 2 afirmações"). Lê só o
