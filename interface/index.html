@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="/tokens.css?v=__V:tokens.css__">
   <link rel="stylesheet" href="/style.css?v=__V:style.css__">
   <link rel="stylesheet" href="/componentes_o3.css?v=__V:componentes_o3.css__">
+  <link rel="stylesheet" href="/dossie.css?v=__V:dossie.css__">
   <link rel="stylesheet" href="/caderno.css?v=__V:caderno.css__">
   <link rel="preload" href="/fonts/SourceSans3-latin.woff2?v=__V:SourceSans3-latin.woff2__" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/SourceSerif4-latin.woff2?v=__V:SourceSerif4-latin.woff2__" as="font" type="font/woff2" crossorigin>
@@ -37,6 +38,8 @@
   <script src="/lai_pedido.js?v=__V:lai_pedido.js__" defer></script>
   <script src="/lai_eventos.js?v=__V:lai_eventos.js__" defer></script>
   <script src="/lai_recurso.js?v=__V:lai_recurso.js__" defer></script>
+  <script src="/dossie.js?v=__V:dossie.js__" defer></script>
+  <script src="/dossie_gerar.js?v=__V:dossie_gerar.js__" defer></script>
   <script src="/diligencias.js?v=__V:diligencias.js__" defer></script>
   <script src="/quadros.js?v=__V:quadros.js__" defer></script>
   <script src="/sugestoes.js?v=__V:sugestoes.js__" defer></script>
@@ -158,7 +161,7 @@
     <section id="area-apuracao" aria-labelledby="apuracao-titulo" hidden>
       <h2 id="apuracao-titulo" class="sr-only">Caderno editável</h2>
       <div class="notebook-toolbar">
-        <div class="actions"><button id="apuracao-nova" data-requer="apuracao-nota-salvar" type="button" disabled>Nova nota</button><button id="apuracao-inserir" data-requer="apuracao-nota-inserir" type="button" class="secondary" aria-expanded="false" aria-controls="apuracao-inserir-ajuda" disabled>Inserir trecho com fonte</button><label>Formato de exportação<select id="apuracao-formato"><option value="md">Markdown</option><option value="pdf">PDF</option><option value="docx">DOCX editável</option></select></label><button id="apuracao-exportar" type="button" class="secondary" disabled>Exportar</button><button id="apuracao-atualizar" type="button" class="secondary">Reabrir notas salvas</button></div>
+        <div class="actions"><button id="apuracao-nova" data-requer="apuracao-nota-salvar" type="button" disabled>Nova nota</button><button id="apuracao-inserir" data-requer="apuracao-nota-inserir" type="button" class="secondary" aria-expanded="false" aria-controls="apuracao-inserir-ajuda" disabled>Inserir trecho com fonte</button><label>Formato de exportação<select id="apuracao-formato"><option value="md">Markdown</option><option value="pdf">PDF</option><option value="docx">DOCX editável</option></select></label><button id="apuracao-exportar" type="button" class="secondary" disabled>Exportar</button><button id="apuracao-dossie" type="button" class="secondary" data-requer="dossie-resumo" disabled>Dossiê de verificação</button><button id="apuracao-atualizar" type="button" class="secondary">Reabrir notas salvas</button></div>
       </div>
       <div class="filters"><label>Apuração selecionada<select id="apuracao-caso"><option value="">Selecione uma apuração</option></select></label></div>
       <div id="apuracao-inserir-ajuda" class="notice notebook-insert-help" hidden><p>Selecione um trecho em Pesquisar documentos ou em Achados da IA e use Inserir em nota. O trecho entra na nota aberta com a fonte.</p><div class="actions"><button id="apuracao-ir-documentos" type="button" class="secondary">Pesquisar documentos</button><button id="apuracao-ir-achados" type="button" class="secondary">Achados da IA</button></div></div>

@@ -440,8 +440,11 @@
       const voltar = Q.botao(t('Todos os textos')); voltar.addEventListener('click', () => lista(painel, casoId));
       const novaVersao = podeNovaVersao() ? Q.botao(t('Nova versão do texto')) : null;
       novaVersao?.addEventListener('click', () => { painel.replaceChildren(formNovaVersao(painel, casoId, visao)); painel.querySelector('textarea')?.focus(); });
+      // O dossiê de verificação desta nota (Prumo; dossie.js): a versão interna completa e, depois, a de entrega. Só com o módulo e a capacidade; o data-tour é onde o tour para no passo 6.
+      const dossie = window.Dossie && capaz('dossie-resumo') ? Q.botao(t('Dossiê de verificação')) : null;
+      if (dossie) { dossie.dataset.tour = 'exportar'; dossie.addEventListener('click', () => window.Dossie.abrir({caso: casoId, textoId: visao.id, gatilho: dossie})); }
       const r = visao.resumo.por_estado;
-      cabeca.append(voltar, ...(novaVersao ? [novaVersao] : []), Q.dado('h3', visao.titulo), element('p', [t('Versão {versao}', {versao: visao.versao}),
+      cabeca.append(voltar, ...(novaVersao ? [novaVersao] : []), ...(dossie ? [dossie] : []), Q.dado('h3', visao.titulo), element('p', [t('Versão {versao}', {versao: visao.versao}),
         contagem(visao.resumo.total, '{n} afirmação', '{n} afirmações'), t('{n} sem suporte', {n: r.sem_suporte}),
         contagem(r.suporte_parcial, '{n} parcial', '{n} parciais'), contagem(r.suportada, '{n} suportada', '{n} suportadas'),
         contagem(r.revisada_por_humano, '{n} revisada por pessoa', '{n} revisadas por pessoa')].join(' · '), 'small redacao-resumo'));
