@@ -230,9 +230,12 @@
       const alvo = document.getElementById('documentos-origens'); if (!alvo) return;
       alvo.replaceChildren(); alvo.hidden = s.n === 0; if (!s.n) return;
       const aviso = no('p', 'notice docs-origens-aviso', ''); aviso.setAttribute('role', 'status');
-      aviso.append(window.Estados.sinal('parcial'), t(s.n === 1 ? 'Há um registro de origem com problema; o documento fica protegido até alguém conferir.' : 'Há {n} registros de origem com problema; os documentos ficam protegidos até alguém conferir.', {n: s.n}));
+      // Regra da união (Prumo c09ee7a): qualquer divergência protege TODOS os documentos (origens_divergentes_sem_documento vem true); um servidor mais antigo ainda marca só o documento do registro.
+      const texto = s.semDocumento
+        ? (s.n === 1 ? 'Há um registro de origem com problema; todos os documentos desta apuração ficam protegidos até alguém conferir.' : 'Há {n} registros de origem com problema; todos os documentos desta apuração ficam protegidos até alguém conferir.')
+        : (s.n === 1 ? 'Há um registro de origem com problema; o documento fica protegido até alguém conferir.' : 'Há {n} registros de origem com problema; os documentos ficam protegidos até alguém conferir.');
+      aviso.append(window.Estados.sinal('parcial'), t(texto, {n: s.n}));
       alvo.append(aviso);
-      if (s.semDocumento) alvo.append(no('p', 'small docs-origens-todos', t('Não se sabe de qual documento era o registro: todos os documentos desta apuração ficam protegidos.')));
     }
     return {
       definir(inventario) {

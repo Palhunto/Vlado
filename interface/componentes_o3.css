@@ -835,5 +835,5 @@ button[aria-disabled="true"]{cursor:progress}
 /* A proteção falha fechada (documentos.js; CONTRATO_DOSSIE): o aviso de registro de origem com problema e a marca no documento, sempre com sinal e palavra. */
 .docs-origens{display:flex;flex-direction:column;gap:4px;margin:8px 0}
 .docs-origens p{margin:0}
-.docs-origens-todos,.docs-protegido{color:var(--theme-muted)}
+.docs-protegido{color:var(--theme-muted)}
 .docs-protegido{display:block}

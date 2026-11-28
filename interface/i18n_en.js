@@ -1107,7 +1107,8 @@ window.VLADO_I18N_EN = {
     // A proteção falha fechada (documentos.js; CONTRATO_DOSSIE)
     "Há um registro de origem com problema; o documento fica protegido até alguém conferir.": "There is a source record with a problem; the document stays protected until someone checks it.",
     "Há {n} registros de origem com problema; os documentos ficam protegidos até alguém conferir.": "There are {n} source records with a problem; the documents stay protected until someone checks them.",
-    "Não se sabe de qual documento era o registro: todos os documentos desta apuração ficam protegidos.": "It is not known which document the record belonged to: all documents in this investigation stay protected.",
+    "Há um registro de origem com problema; todos os documentos desta apuração ficam protegidos até alguém conferir.": "There is a source record with a problem; all documents in this investigation stay protected until someone checks it.",
+    "Há {n} registros de origem com problema; todos os documentos desta apuração ficam protegidos até alguém conferir.": "There are {n} source records with a problem; all documents in this investigation stay protected until someone checks them.",
     "Protegido até alguém conferir o registro de origem": "Protected until someone checks the source record",
     // O limite de documentos por apuração (documentos.js; PROD-05)
     "{usados} de {limite} documentos": "{usados} of {limite} documents",
