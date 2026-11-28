@@ -1,0 +1,451 @@
+{
+ "avisos": [
+  {
+   "codigo": "portaria_do_ano_pendente",
+   "data": null,
+   "dias": null,
+   "instancia": null,
+   "nivel": "info",
+   "texto": "A portaria anual do MGI de 2027 ainda não foi publicada (conferido em 27/11/2026). Constam os feriados de data fixa em lei; a Sexta-Feira da Paixão consta porque a administração federal a observou como feriado nacional na portaria de 2026, e deve ser conferida quando a portaria de 2027 sair."
+  },
+  {
+   "codigo": "pontos_facultativos_ausentes",
+   "data": null,
+   "dias": null,
+   "instancia": null,
+   "nivel": "atencao",
+   "texto": "A portaria dos pontos facultativos federais de 2027 não está cadastrada: o prazo não os considera. Confirme os dias sem expediente do órgão."
+  }
+ ],
+ "cadeia": {
+  "avisos": [
+   {
+    "ano": 2027,
+    "codigo": "portaria_do_ano_pendente",
+    "nivel": "info",
+    "texto": "A portaria anual do MGI de 2027 ainda não foi publicada (conferido em 27/11/2026). Constam os feriados de data fixa em lei; a Sexta-Feira da Paixão consta porque a administração federal a observou como feriado nacional na portaria de 2026, e deve ser conferida quando a portaria de 2027 sair."
+   },
+   {
+    "ano": 2027,
+    "codigo": "pontos_facultativos_ausentes",
+    "nivel": "atencao",
+    "texto": "A portaria dos pontos facultativos federais de 2027 não está cadastrada: o prazo não os considera. Confirme os dias sem expediente do órgão."
+   }
+  ],
+  "d0": "2026-12-04",
+  "estado": "a_abrir",
+  "etapas": [
+   {
+    "d0": "2026-12-04",
+    "estado": "aguardando",
+    "id": "resposta",
+    "motivo_da_data_base": null,
+    "movido": false,
+    "nome": "Resposta do órgão",
+    "vencimento_inicial": {
+     "ajustado": true,
+     "bruta": "2026-12-24",
+     "data": "2026-12-29",
+     "dias": 20,
+     "motivo_do_ajuste": "ponto_facultativo",
+     "nome_do_dia": "Véspera do Natal",
+     "norma": "Lei 12.527/2011; Decreto 7.724/2012 (art. 11, § 1º; art. 15, § 1º)"
+    },
+    "vencimento_prorrogado": {
+     "ajustado": true,
+     "bruta": "2027-01-03",
+     "data": "2027-01-04",
+     "dias": 30,
+     "estado": "se_houver_prorrogacao",
+     "motivo_do_ajuste": "fim_de_semana",
+     "nome_do_dia": null,
+     "norma": "Lei 12.527/2011 (art. 11, § 2º)"
+    }
+   },
+   {
+    "abre": "2027-01-03",
+    "abre_util": "2027-01-04",
+    "estado": "a_abrir",
+    "fecha": "2027-01-13",
+    "id": "reclamacao",
+    "nome": "Reclamação por omissão (autoridade de monitoramento (LAI, art. 40))",
+    "norma": "Decreto 7.724/2012 (art. 22)"
+   }
+  ]
+ },
+ "caso": "alpha",
+ "conta_no_contador": false,
+ "dias_sem_expediente": [
+  {
+   "confirmado_em_utc": "2026-11-28T10:33:17+00:00",
+   "confirmado_por": "Ana Lima",
+   "dados": {
+    "data": "2026-12-28",
+    "fonte": "Aviso no site do órgão",
+    "tipo_de_dia": "ponto_facultativo"
+   },
+   "retirado_por": null,
+   "sequencia": 3,
+   "tipo": "dia_sem_expediente"
+  }
+ ],
+ "diligencia_id": "Gb50adfecace847f1a591fcc480b16060",
+ "ente": {
+  "esfera": "federal",
+  "poder": "executivo"
+ },
+ "eventos_disponiveis": [
+  {
+   "disponivel": true,
+   "razao": null,
+   "tipo": "resposta"
+  },
+  {
+   "disponivel": true,
+   "razao": null,
+   "tipo": "prorrogacao"
+  },
+  {
+   "abre": "2027-01-03",
+   "disponivel": true,
+   "razao": null,
+   "tipo": "reclamacao"
+  },
+  {
+   "a_partir_de": null,
+   "anterior": null,
+   "disponivel": false,
+   "instancia": "primeira",
+   "razao": "depois_da_resposta",
+   "tipo": "recurso"
+  },
+  {
+   "disponivel": false,
+   "instancia": "primeira",
+   "razao": "sem_recurso_apresentado",
+   "tipo": "decisao"
+  },
+  {
+   "a_partir_de": null,
+   "anterior": "primeira",
+   "disponivel": false,
+   "instancia": "segunda",
+   "razao": "depois_da_decisao_da_instancia_anterior",
+   "tipo": "recurso"
+  },
+  {
+   "disponivel": false,
+   "instancia": "segunda",
+   "razao": "sem_recurso_apresentado",
+   "tipo": "decisao"
+  },
+  {
+   "a_partir_de": null,
+   "anterior": "segunda",
+   "disponivel": false,
+   "instancia": "cgu",
+   "razao": "depois_da_decisao_da_instancia_anterior",
+   "tipo": "recurso"
+  },
+  {
+   "disponivel": false,
+   "instancia": "cgu",
+   "razao": "sem_recurso_apresentado",
+   "tipo": "decisao"
+  },
+  {
+   "a_partir_de": null,
+   "anterior": "cgu",
+   "disponivel": false,
+   "instancia": "cmri",
+   "razao": "depois_da_decisao_da_instancia_anterior",
+   "tipo": "recurso"
+  },
+  {
+   "disponivel": false,
+   "instancia": "cmri",
+   "razao": "sem_recurso_apresentado",
+   "tipo": "decisao"
+  },
+  {
+   "disponivel": false,
+   "instancia": "reclamacao",
+   "razao": "sem_reclamacao_apresentada",
+   "tipo": "decisao"
+  },
+  {
+   "disponivel": true,
+   "razao": null,
+   "tipo": "reencaminhamento"
+  },
+  {
+   "disponivel": true,
+   "razao": null,
+   "tipo": "cumprimento"
+  },
+  {
+   "disponivel": true,
+   "razao": null,
+   "tipo": "suspensao"
+  },
+  {
+   "disponivel": true,
+   "razao": null,
+   "tipo": "ciencia"
+  },
+  {
+   "disponivel": true,
+   "razao": null,
+   "tipo": "dia_sem_expediente"
+  },
+  {
+   "disponivel": true,
+   "razao": null,
+   "tipo": "dia_com_expediente"
+  },
+  {
+   "disponivel": true,
+   "razao": null,
+   "tipo": "correcao"
+  }
+ ],
+ "hoje": "2026-12-23",
+ "id": "L5a8f2b8af23743e183028a698b0e98bb",
+ "identidade_preservada": false,
+ "linha_do_tempo": [
+  {
+   "dados": {
+    "canal": "falabr",
+    "data": "2026-12-04",
+    "diligencia_id": "Gb50adfecace847f1a591fcc480b16060",
+    "esfera": "federal",
+    "fuso": "America/Sao_Paulo",
+    "hora": "20:10",
+    "identidade_preservada": false,
+    "numero": "00000.000123/2026-01",
+    "orgao": "Secretaria Nacional de Transporte Escolar",
+    "perfil": {
+     "id": "federal-executivo",
+     "sha256": "808f9a55db7ffa86cf0e44622c23044914fe3918adfd8f02ff7bdf8a7f3a2c7a",
+     "versao": "2026-11-27.1"
+    },
+    "poder": "executivo"
+   },
+   "dados_efetivos": {
+    "canal": "falabr",
+    "data": "2026-12-04",
+    "diligencia_id": "Gb50adfecace847f1a591fcc480b16060",
+    "esfera": "federal",
+    "fuso": "America/Sao_Paulo",
+    "hora": "18:10",
+    "identidade_preservada": false,
+    "numero": "00000.000123/2026-01",
+    "orgao": "Secretaria Nacional de Transporte Escolar",
+    "perfil": {
+     "id": "federal-executivo",
+     "sha256": "808f9a55db7ffa86cf0e44622c23044914fe3918adfd8f02ff7bdf8a7f3a2c7a",
+     "versao": "2026-11-27.1"
+    },
+    "poder": "executivo"
+   },
+   "natureza": "registrado",
+   "observacao": "",
+   "quando": {
+    "data": "2026-12-04",
+    "fuso": "America/Sao_Paulo",
+    "hora": "18:10"
+   },
+   "registrado_em_utc": "2026-11-28T10:33:17+00:00",
+   "registrado_por": "Ana Lima",
+   "retirado_por": null,
+   "sequencia": 1,
+   "substituido_por": {
+    "autor": "Ana Lima",
+    "em_utc": "2026-11-28T10:33:17+00:00",
+    "sequencia": 2
+   },
+   "tipo": "protocolo"
+  },
+  {
+   "dados": {
+    "corrige": 1,
+    "dados": {
+     "canal": "falabr",
+     "data": "2026-12-04",
+     "fuso": "America/Sao_Paulo",
+     "hora": "18:10",
+     "identidade_preservada": false,
+     "numero": "00000.000123/2026-01",
+     "orgao": "Secretaria Nacional de Transporte Escolar"
+    },
+    "motivo": "Hora conferida no comprovante"
+   },
+   "dados_efetivos": {
+    "corrige": 1,
+    "dados": {
+     "canal": "falabr",
+     "data": "2026-12-04",
+     "fuso": "America/Sao_Paulo",
+     "hora": "18:10",
+     "identidade_preservada": false,
+     "numero": "00000.000123/2026-01",
+     "orgao": "Secretaria Nacional de Transporte Escolar"
+    },
+    "motivo": "Hora conferida no comprovante"
+   },
+   "mudancas": [
+    {
+     "campo": "hora",
+     "de": "20:10",
+     "para": "18:10"
+    }
+   ],
+   "natureza": "registrado",
+   "observacao": "",
+   "quando": null,
+   "registrado_em_utc": "2026-11-28T10:33:17+00:00",
+   "registrado_por": "Ana Lima",
+   "retirado_por": null,
+   "sequencia": 2,
+   "substituido_por": null,
+   "tipo": "correcao"
+  },
+  {
+   "dados": {
+    "data": "2026-12-28",
+    "fonte": "Aviso no site do órgão",
+    "tipo_de_dia": "ponto_facultativo"
+   },
+   "dados_efetivos": {
+    "data": "2026-12-28",
+    "fonte": "Aviso no site do órgão",
+    "tipo_de_dia": "ponto_facultativo"
+   },
+   "natureza": "registrado",
+   "observacao": "",
+   "quando": null,
+   "registrado_em_utc": "2026-11-28T10:33:17+00:00",
+   "registrado_por": "Ana Lima",
+   "retirado_por": null,
+   "sequencia": 3,
+   "substituido_por": null,
+   "tipo": "dia_sem_expediente"
+  }
+ ],
+ "mudancas_de_prazo": [
+  {
+   "de": "2026-12-28",
+   "para": "2026-12-29",
+   "prazo": "resposta.inicial"
+  }
+ ],
+ "orgao": "Secretaria Nacional de Transporte Escolar",
+ "perfil": {
+  "conferido": true,
+  "id": "federal-executivo",
+  "informado_por": null,
+  "sha256": "808f9a55db7ffa86cf0e44622c23044914fe3918adfd8f02ff7bdf8a7f3a2c7a",
+  "versao": "2026-11-27.1",
+  "versao_nova": null
+ },
+ "pode_duplicar": false,
+ "prazos_calculados": [
+  {
+   "como_contado": {
+    "ajustado": true,
+    "bruta": "2026-12-24",
+    "data_base": "2026-12-04",
+    "dias": 20,
+    "motivo_da_data_base": null,
+    "motivo_do_ajuste": "ponto_facultativo",
+    "movido": false,
+    "nome_do_dia": "Véspera do Natal",
+    "registro": {
+     "data": "2026-12-04",
+     "fuso": "America/Sao_Paulo",
+     "hora": "18:10"
+    },
+    "vencimento": "2026-12-29"
+   },
+   "data": "2026-12-29",
+   "dias": 6,
+   "estado": "futuro",
+   "etapa": "resposta",
+   "natureza": "calculado",
+   "nome": "Resposta do órgão",
+   "norma": "Lei 12.527/2011; Decreto 7.724/2012 (art. 11, § 1º; art. 15, § 1º)",
+   "prorrogacao": null,
+   "vencimento_inicial": {
+    "ajustado": true,
+    "bruta": "2026-12-24",
+    "data": "2026-12-29",
+    "dias": 20,
+    "motivo_do_ajuste": "ponto_facultativo",
+    "nome_do_dia": "Véspera do Natal",
+    "norma": "Lei 12.527/2011; Decreto 7.724/2012 (art. 11, § 1º; art. 15, § 1º)"
+   },
+   "vencimento_prorrogado": {
+    "ajustado": true,
+    "bruta": "2027-01-03",
+    "data": "2027-01-04",
+    "dias": 30,
+    "estado": "se_houver_prorrogacao",
+    "motivo_do_ajuste": "fim_de_semana",
+    "nome_do_dia": null,
+    "norma": "Lei 12.527/2011 (art. 11, § 2º)"
+   }
+  },
+  {
+   "abre": "2027-01-03",
+   "abre_util": "2027-01-04",
+   "data": "2027-01-13",
+   "dias": 21,
+   "estado": "futuro",
+   "etapa": "reclamacao",
+   "fecha": "2027-01-13",
+   "natureza": "calculado",
+   "nome": "Reclamação por omissão (autoridade de monitoramento (LAI, art. 40))",
+   "norma": "Decreto 7.724/2012 (art. 22)",
+   "situacao": "a_abrir"
+  }
+ ],
+ "protocolo": {
+  "canal": "falabr",
+  "canal_outro": null,
+  "data": "2026-12-04",
+  "fuso": "America/Sao_Paulo",
+  "hora": "18:10",
+  "numero": "00000.000123/2026-01"
+ },
+ "proximo_prazo": {
+  "data": "2026-12-29",
+  "dias": 6,
+  "estado": "futuro",
+  "etapa": "resposta",
+  "nome": "Resposta do órgão",
+  "norma": "Lei 12.527/2011; Decreto 7.724/2012 (art. 11, § 1º; art. 15, § 1º)",
+  "segunda_data": {
+   "data": "2027-01-04",
+   "norma": "Lei 12.527/2011 (art. 11, § 2º)",
+   "rotulo": "com_prorrogacao"
+  },
+  "tipo_do_prazo": null
+ },
+ "refaz": null,
+ "refeito_por": [],
+ "registrado_em_utc": "2026-11-28T10:33:17+00:00",
+ "registrado_por": "Ana Lima",
+ "selo": "em_dia",
+ "sem_calculo": false,
+ "sha256": "8ac570e7f059841949a6a313b9c3a5b909a1dea2c7bde552b70f380341209b02",
+ "situacao": "aguardando_resposta",
+ "tabela_de_feriados": {
+  "anos": [
+   2026,
+   2027
+  ]
+ },
+ "veio_de": null,
+ "vencido": false,
+ "versao_nova_do_perfil": null
+}

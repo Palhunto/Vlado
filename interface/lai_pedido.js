@@ -15,6 +15,8 @@ window.LaiPedido = (() => {
   const TITULO = {protocolo: 'Protocolo registrado', prorrogacao: 'Prorrogação comunicada', resposta: 'Resposta recebida', reclamacao: 'Reclamação apresentada', recurso: 'Recurso apresentado',
     decisao: 'Decisão recebida', reencaminhamento: 'Reencaminhado', cumprimento: 'Cumprimento', suspensao: 'Suspensão de prazo', ciencia: 'Ciência registrada', dia_sem_expediente: 'Dia sem expediente confirmado',
     dia_com_expediente: 'Dia com expediente confirmado', dia_sem_expediente_retirado: 'Confirmação retirada', correcao: 'Correção'};
+  const CAMPO_CORRIGIDO = {hora: 'Hora', data: 'Data', fuso: 'Fuso', orgao: 'Órgão', numero: 'Número', ciencia_em: 'Ciência', comunicada_em: 'Comunicação', apresentada_em: 'Data', apresentado_em: 'Data',
+    recebido_em: 'Recebimento', em: 'Data', inicio: 'Início', fim: 'Fim', resposta: 'Tipo da resposta', motivo: 'Motivo alegado', resultado: 'Resultado', novo_orgao: 'Novo órgão', entregue: 'Entregue', justificativa: 'Justificativa'};
   const ICONE = {protocolo: 'evento-pedido', recurso: 'evento-pedido', reclamacao: 'evento-pedido', resposta: 'documento', decisao: 'documento'};
 
   // A hora em que o registro foi gravado (UTC no servidor), no horário de Brasília: só exibição
@@ -33,7 +35,8 @@ window.LaiPedido = (() => {
 
   // ---------- A linha do tempo ----------
   function descreverEvento(ev, ctx) {
-    const d = ev.dados_efetivos || ev.dados || {}, linhas = [];
+    // o registro substituído fica inteiro, como foi dado; os outros valem pelo que a correção deixou (dados_efetivos)
+    const d = (ev.substituido_por ? ev.dados : ev.dados_efetivos || ev.dados) || {}, linhas = [];
     let titulo = t(TITULO[ev.tipo] || ev.tipo), quando = '';
     switch (ev.tipo) {
       case 'protocolo': quando = quandoCompleto(d.data, d.hora, d.fuso); break;
@@ -50,7 +53,12 @@ window.LaiPedido = (() => {
       case 'ciencia': quando = quandoCompleto(d.ciencia_em); break;
       case 'dia_sem_expediente': quando = quandoCompleto(d.data); linhas.push(t(TIPO_DE_DIA[d.tipo_de_dia] || d.tipo_de_dia || '') + (d.hora ? ` · ${horaBr(d.hora)}` : '')); if (d.fonte) linhas.push(String(d.fonte.texto || d.fonte)); break;
       case 'dia_com_expediente': quando = quandoCompleto(d.data); break;
-      case 'correcao': linhas.push(`${t('Motivo da correção')}: ${d.motivo || ev.dados?.motivo || ''}`); break;
+      case 'correcao': {
+        // o que mudou ("Hora: 20h10 → 18h10") e o motivo; o registro original segue onde estava, inteiro
+        const mostra = (k, valor) => valor === undefined || valor === null || valor === '' ? t('(vazio)') : /hora$/.test(k) ? horaBr(valor) : /(^data$|_em$)/.test(k) ? dataBr(valor) : String(valor);
+        for (const m of ev.mudancas || []) linhas.push(`${t(CAMPO_CORRIGIDO[m.campo] || m.campo)}: ${mostra(m.campo, m.de)} → ${mostra(m.campo, m.para)}`);
+        linhas.push(`${t('Motivo da correção')}: ${ev.dados?.motivo || ''}`); break;
+      }
       default: break;
     }
     if (ev.observacao) linhas.push(ev.observacao);
@@ -66,8 +74,11 @@ window.LaiPedido = (() => {
     for (const l of d.linhas) corpo.append(no('p', l, 'small'));
     corpo.append(no('p', `${t('Registrado por {nome} em {quando}', {nome: ev.registrado_por || '', quando: gravadoEm(ev.registrado_em_utc)})}`, 'small lai-quem'));
     if (ev.tipo === 'protocolo' && !(ev.dados_efetivos || ev.dados).numero) corpo.append(no('p', t('sem número registrado'), 'small'));
-    if (ev.substituido_por) corpo.append(no('p', t('Substituído pela correção do registro {n}', {n: ev.substituido_por}), 'small lai-substituido'));
-    if (ev.retirado_por) corpo.append(no('p', t('Retirado por {nome}', {nome: ev.retirado_por}), 'small'));
+    if (ev.substituido_por) {
+      const s = no('p', undefined, 'small lai-substituido'); s.append(t('Substituído pela correção de {quando}, de {nome}', {quando: gravadoEm(ev.substituido_por.em_utc), nome: ev.substituido_por.autor}), ' ',
+        link(t('Ver a correção'), () => { const alvo = document.querySelector(`.lai-evento[data-sequencia="${ev.substituido_por.sequencia}"]`); if (alvo) { alvo.tabIndex = -1; alvo.focus(); } })); corpo.append(s);
+    }
+    if (ev.retirado_por) corpo.append(no('p', t('Retirado por {nome}', {nome: ev.retirado_por.autor || ev.retirado_por}), 'small'));
     li.append(marco, corpo); ctx.aoLinhaRegistrada?.(li, ev, corpo);
     return li;
   }
@@ -211,5 +222,11 @@ window.LaiPedido = (() => {
     return c;
   }
 
-  return {abrir, descreverEvento, estadoDoPrazo, gravadoEm, quandoCompleto, nomeDaInstancia, RESPOSTA, MOTIVO, TIPO_DE_DIA, RESULTADO, TITULO};
+  // "o prazo de X mudou de A para B": o servidor diz qual prazo (etapa.campo) e as duas datas; a tela só dá nome a eles
+  function nomeDoPrazoMudado(codigo, perfil) {
+    const [etapa, campo] = String(codigo).split('.');
+    const base = etapa === 'resposta' ? t('resposta') : etapa === 'reclamacao' ? t('reclamação') : nomeDaInstancia(etapa, perfil);
+    return campo === 'prorrogado' ? t('{base} com prorrogação', {base}) : campo === 'abre' ? t('abertura de {base}', {base}) : campo === 'fecha' ? t('fim do prazo de {base}', {base}) : campo === 'decisao' ? t('decisão de {base}', {base}) : base;
+  }
+  return {abrir, nomeDoPrazoMudado, descreverEvento, estadoDoPrazo, gravadoEm, quandoCompleto, nomeDaInstancia, RESPOSTA, MOTIVO, TIPO_DE_DIA, RESULTADO, TITULO};
 })();

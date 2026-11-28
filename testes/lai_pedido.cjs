@@ -73,7 +73,7 @@ test('a linha do tempo mistura o registrado e o calculado em ordem de data, com 
   assert.deepEqual(itens.map(li => li.className.split(' ')[0]), ['lai-evento', 'lai-hoje', 'lai-prazo', 'lai-prazo']);
   assert.equal(texto(itens[1]), 'Hoje, quarta, 23/12/2026');
   const proto = texto(itens[0]);
-  assert.match(proto, /^Protocolo registrado sexta, 04\/12\/2026, 20h10 \(Brasília\)/); assert.match(proto, /Registrado por Ana Lima em \d{2}\/\d{2}\/\d{4} às \d{2}h\d{2}$/);
+  assert.match(proto, /^Protocolo registrado sexta, 04\/12\/2026, 20h10 \(Brasília\)/); assert.match(proto, /Registrado por Ana Lima em \d{2}\/\d{2}\/\d{4} às \d{2}h\d{2}( Mais ações Corrigir este registro)?$/);
   const resposta = texto(itens[2]);
   assert.match(resposta, /^PRAZO CALCULADO Resposta do órgão segunda, 28\/12\/2026 Lei 12\.527\/2011; Decreto 7\.724\/2012/);
   assert.match(resposta, /! faltam 5 dias/); assert.match(resposta, /Com prorrogação: quarta, 06\/01\/2027/);

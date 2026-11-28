@@ -41,6 +41,12 @@ class Gerar(Base):
         gravar('evento_resposta_negada', negada)
         gravar('pedido_negado', self.rota('lai-detalhe', {'caso': CASO, 'id': criado['id']}))
         gravar('texto_recurso', self.rota('lai-texto-recurso', {'caso': CASO, 'id': criado['id']}))
+        # a hora do protocolo corrigida (a contagem muda: o prazo prorrogado passa de 06/01 para 04/01)
+        corrigivel = self.rota('lai-criar', self.protocolo())
+        gravar('evento_correcao_hora', self.evento(corrigivel, 'correcao', {'corrige': 1, 'motivo': 'Hora conferida no comprovante', 'dados': {'hora': '18:10'}}))
+        gravar('pedido_corrigido', self.rota('lai-detalhe', {'caso': CASO, 'id': corrigivel['id']}))
+        gravar('evento_dia_sem_expediente', self.evento(self.rota('lai-detalhe', {'caso': CASO, 'id': corrigivel['id']}), 'dia_sem_expediente',
+                                                        {'data': '2026-12-28', 'tipo_de_dia': 'ponto_facultativo', 'fonte': 'Aviso no site do órgão'}))
         outro = self.rota('lai-criar', self.protocolo(data='2026-10-01', hora='10:00'))
         gravar('pedido_antigo_detalhe', self.rota('lai-detalhe', {'caso': CASO, 'id': outro['id']}))
         try:

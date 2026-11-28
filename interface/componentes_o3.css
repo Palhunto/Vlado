@@ -771,3 +771,13 @@ button[aria-disabled="true"]{cursor:progress}
 .lai-hoje::after{content:"";flex:1;border-top:1px solid var(--theme-accent)}
 .lai-lado{display:flex;flex-direction:column;gap:16px}
 .lai-dias,.lai-contado{font-size:14px}
+
+/* Pedido via LAI, registrar evento (lai_eventos.js): o botão principal e o menu com os eventos; o fora de hora fica desabilitado e diz a razão. Em 375 o botão ocupa a largura toda, com 48 px. */
+.lai-acoes{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start}
+.lai-menu-caixa{display:flex;flex-direction:column;gap:8px}
+.lai-menu{list-style:none;margin:0;padding:8px;border:1px solid var(--theme-line);border-radius:12px;background:var(--theme-surface);display:flex;flex-direction:column;gap:6px}
+.lai-menu-item{display:flex;flex-direction:column;gap:2px}
+.lai-menu-item>button{text-align:left}
+.lai-mais{font-size:14px}
+.lai-substituido{color:var(--theme-muted)}
+@media (max-width:1023px){.lai-acoes{flex-direction:column}.lai-menu-caixa>button{width:100%;min-height:48px}}
