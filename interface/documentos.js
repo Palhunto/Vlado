@@ -218,6 +218,44 @@
     };
   })();
   window.addEventListener('provedor-conhecido', () => sigilo.redesenhar());
+  // ---------- OCR das imagens avulsas (PROD-06; contrato do Prumo, CONTRATO_PRODUTO_ONDA4) ----------
+  // A caixa "Ler o texto das imagens (OCR)": desmarcada por padrão, com o aviso do próprio OCR embaixo; o inventário da apuração diz se o OCR existe neste computador (ocr_imagens:
+  // {disponivel, motivo, aviso}). Sem Tesseract a caixa vem DESLIGADA, com o motivo. O envio leva `ocr_imagens` como booleano estrito, e só quando o servidor anunciou o campo (um servidor
+  // sem ele recusaria o campo desconhecido). A caixa marcada não grava nada: sair da apuração a desmarca. O texto lido é reconhecimento automático, sujeito a erros.
+  const ocr = (() => {
+    const s = {presente: false, disponivel: false, motivo: null, aviso: '', marcada: false, caso: null};
+    function desenhar() {
+      const alvo = document.getElementById('documentos-ocr'); if (!alvo) return;
+      alvo.replaceChildren(); alvo.hidden = !s.presente;
+      if (!s.presente) return;
+      const rotulo = no('label', 'docs-ocr-caixa'), caixa = document.createElement('input'); caixa.type = 'checkbox'; caixa.id = 'documentos-ocr-caixa';
+      caixa.checked = s.disponivel && s.marcada; caixa.disabled = !s.disponivel;
+      caixa.addEventListener('change', () => { s.marcada = caixa.checked; });
+      rotulo.append(caixa, no('span', '', t('Ler o texto das imagens (OCR)')));
+      const motivo = () => {
+        const m = /^O OCR de imagens não está disponível neste computador(?: \((.+?)\))?\. As imagens serão guardadas, mas o texto delas não será lido\.$/.exec(s.motivo || '');
+        return m ? (m[1] ? t('O OCR de imagens não está disponível neste computador ({detalhe}). As imagens serão guardadas, mas o texto delas não será lido.', {detalhe: m[1]})
+          : t('O OCR de imagens não está disponível neste computador. As imagens serão guardadas, mas o texto delas não será lido.')) : t(s.motivo || 'O OCR de imagens não está disponível neste computador.');
+      };
+      const nota = no('p', 'small docs-ocr-aviso', s.disponivel ? t(s.aviso || '') : motivo()); nota.id = 'documentos-ocr-nota';
+      caixa.setAttribute('aria-describedby', nota.id);
+      alvo.append(rotulo, nota);
+      if (!s.disponivel && s.aviso) alvo.append(no('p', 'small docs-ocr-aviso', t(s.aviso)));
+    }
+    return {
+      // `inventario`: a resposta do servidor; sem `ocr_imagens` (servidor mais antigo, ou sem apuração) a caixa não aparece e nada é enviado
+      definir(inventario, caso) {
+        const o = inventario?.ocr_imagens, presente = !!o && typeof o === 'object' && typeof o.disponivel === 'boolean';
+        if ((caso || '') !== (s.caso || '')) s.marcada = false;
+        s.caso = caso || ''; s.presente = presente; s.disponivel = presente && o.disponivel === true; s.motivo = presente ? o.motivo || null : null; s.aviso = presente ? String(o.aviso || '') : '';
+        desenhar();
+      },
+      // booleano estrito para o corpo do envio, ou undefined quando o servidor não anunciou o campo
+      valor: () => (s.presente ? s.disponivel && s.marcada : undefined),
+      estado: () => ({...s}), redesenhar: desenhar,
+    };
+  })();
+
 
   // Área de envio (W02): arrastar ou escolher. No celular, o botão principal "Escolher arquivos". `aoEscolher(File[])` recebe os arquivos.
   function zona(alvo, {aoEscolher}) {
@@ -270,12 +308,12 @@
       if (!window.Envio || !(await window.Envio.disponivel())) { await aoIndisponivel?.(arquivos); return null; }   // a trava só solta quando o envio em JSON termina
       // Sem "natureza": o servidor usa a que a apuração já tem.
       // `escopo` é da Nova apuração (novo: true, sem caso: o servidor escolhe o identificador); sem ele, o envio vai à apuração escolhida.
-      const versao = sigilo.versaoParaEnviar(escopo?.novo ? undefined : caso);
-      const resultado = await window.Envio.enviar({escopo: {...(escopo || {novo: false, caso}), ...(versao ? {aviso_sigilo: versao} : {})}, arquivos, alvo, alvoRecibo, aoCriar, aoTerminar});
+      const versao = sigilo.versaoParaEnviar(escopo?.novo ? undefined : caso), lerImagens = escopo?.novo ? undefined : ocr.valor();
+      const resultado = await window.Envio.enviar({escopo: {...(escopo || {novo: false, caso}), ...(versao ? {aviso_sigilo: versao} : {}), ...(lerImagens !== undefined ? {ocr_imagens: lerImagens} : {})}, arquivos, alvo, alvoRecibo, aoCriar, aoTerminar});
       if (resultado.recebidos) { window.Envio.renderRecibo(alvoRecibo, resultado); await aoConcluir?.(resultado); }
       return resultado;
     } finally { ocupado = false; }
   }
 
-  window.Documentos = {zona, lista, leitura, enviar, sigilo, ocupado: () => ocupado};
+  window.Documentos = {zona, lista, leitura, enviar, sigilo, ocr, ocupado: () => ocupado};
 })();
