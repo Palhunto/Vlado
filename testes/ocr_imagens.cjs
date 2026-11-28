@@ -103,3 +103,23 @@ test('em inglês a caixa, o motivo e o recibo saem em inglês', async () => {
   const d = mesa.doc.createElement('div'); mesa.janela.Envio.renderRecibo(d, {recebidos: 4, novos: 4, duplicados: 0, caso_id: 'alfa', corpus_id: 'c1', arquivos: [{}, {}, {}, {}], ocr_imagens_resumo: {solicitado: true, imagens: 4, extraido: 2, sem_texto: 1, pendente: 1, erro: 0, sem_ocr: 0, aviso: AVISO}});
   assert.equal(texto(d.querySelector('.docs-ocr-recibo')), '2 images read, 1 with no text, 1 pending (no Tesseract)');
 });
+
+test('N1 do Prumo (ecf3f7c): o motivo de o OCR não estar disponível se traduz pelo CÓDIGO, em português e em inglês, sem o texto do ambiente; sem código (servidor mais antigo) fica o motivo do servidor', async () => {
+  const casos = [
+    [{motivo_codigo: 'tesseract_ausente'}, /^O OCR de imagens não está disponível neste computador: o Tesseract não foi encontrado\. As imagens serão guardadas/, /^Image OCR is not available on this computer: Tesseract was not found\. The images will be kept/],
+    [{motivo_codigo: 'idioma_ausente', idiomas_ausentes: ['por']}, /falta o idioma português do Tesseract/, /the Tesseract language Portuguese is missing/],
+    [{motivo_codigo: 'idioma_ausente', idiomas_ausentes: ['por', 'xyz']}, /falta o idioma português, xyz do Tesseract/, /language Portuguese, xyz is missing/],
+    [{motivo_codigo: 'ocr_desligado'}, /^O OCR de imagens está desligado nesta instalação\./, /^Image OCR is turned off in this installation\./],
+    [{motivo_codigo: 'sem_motor'}, /o motor de leitura não está pronto/, /the reading engine is not ready/],
+    [{motivo_codigo: 'nao_verificado'}, /ainda não foi verificado neste computador/, /has not been checked on this computer yet/],
+  ];
+  for (const [campos, pt, en] of casos) {
+    const ambiente = 'C:\\Users\\Palha\\AppData\\Local\\Tesseract-OCR\\tesseract.exe não respondeu';   // o texto do ambiente que o motivo em português do servidor traz
+    const ocr = {disponivel: false, motivo: `O OCR de imagens não está disponível neste computador (${ambiente}). As imagens serão guardadas, mas o texto delas não será lido.`, aviso: AVISO, ...campos};
+    const a = abrir({ocr}); await a.esperar(14); const b = abrir({ocr, idioma: 'en'}); await b.esperar(14);
+    assert.match(texto(a.$('documentos-ocr-nota')), pt, JSON.stringify(campos)); assert.match(texto(b.$('documentos-ocr-nota')), en, JSON.stringify(campos));
+    for (const m of [a, b]) { assert.doesNotMatch(texto(m.$('documentos-ocr')), /Tesseract-OCR|AppData|respondeu/, 'o texto do ambiente não aparece'); assert.equal(caixa(m).disabled, true); }
+  }
+  const disponivel = abrir({ocr: {disponivel: true, motivo: null, motivo_codigo: null, idiomas_ausentes: [], aviso: AVISO}}); await disponivel.esperar(14);
+  assert.equal(caixa(disponivel).disabled, false); assert.doesNotMatch(texto(disponivel.$('documentos-ocr')), /não está disponível/);
+});

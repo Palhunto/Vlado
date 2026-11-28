@@ -223,7 +223,20 @@
   // {disponivel, motivo, aviso}). Sem Tesseract a caixa vem DESLIGADA, com o motivo. O envio leva `ocr_imagens` como booleano estrito, e só quando o servidor anunciou o campo (um servidor
   // sem ele recusaria o campo desconhecido). A caixa marcada não grava nada: sair da apuração a desmarca. O texto lido é reconhecimento automático, sujeito a erros.
   const ocr = (() => {
-    const s = {presente: false, disponivel: false, motivo: null, aviso: '', marcada: false, caso: null};
+    const s = {presente: false, disponivel: false, motivo: null, codigo: null, ausentes: [], aviso: '', marcada: false, caso: null};
+    // O motivo de o OCR não estar disponível vem com um CÓDIGO (motivo_codigo): a tela o traduz, porque o texto em português do servidor traz o do ambiente e sairia meio traduzido em inglês.
+    const IDIOMAS = {por: 'português', eng: 'inglês', spa: 'espanhol', fra: 'francês'};
+    const motivoPorCodigo = () => {
+      switch (s.codigo) {
+        case 'tesseract_ausente': return t('O OCR de imagens não está disponível neste computador: o Tesseract não foi encontrado. As imagens serão guardadas, mas o texto delas não será lido.');
+        case 'idioma_ausente': return t('O OCR de imagens não está disponível neste computador: falta o idioma {idiomas} do Tesseract. As imagens serão guardadas, mas o texto delas não será lido.',
+          {idiomas: (s.ausentes.length ? s.ausentes : ['por']).map(i => (IDIOMAS[i] ? t(IDIOMAS[i]) : i)).join(', ')});
+        case 'ocr_desligado': return t('O OCR de imagens está desligado nesta instalação. As imagens serão guardadas, mas o texto delas não será lido.');
+        case 'sem_motor': return t('O OCR de imagens não está disponível neste computador: o motor de leitura não está pronto. As imagens serão guardadas, mas o texto delas não será lido.');
+        case 'nao_verificado': return t('O OCR de imagens ainda não foi verificado neste computador. As imagens serão guardadas, mas o texto delas não será lido.');
+        default: return null;
+      }
+    };
     function desenhar() {
       const alvo = document.getElementById('documentos-ocr'); if (!alvo) return;
       alvo.replaceChildren(); alvo.hidden = !s.presente;
@@ -237,7 +250,7 @@
         return m ? (m[1] ? t('O OCR de imagens não está disponível neste computador ({detalhe}). As imagens serão guardadas, mas o texto delas não será lido.', {detalhe: m[1]})
           : t('O OCR de imagens não está disponível neste computador. As imagens serão guardadas, mas o texto delas não será lido.')) : t(s.motivo || 'O OCR de imagens não está disponível neste computador.');
       };
-      const nota = no('p', 'small docs-ocr-aviso', s.disponivel ? t(s.aviso || '') : motivo()); nota.id = 'documentos-ocr-nota';
+      const nota = no('p', 'small docs-ocr-aviso', s.disponivel ? t(s.aviso || '') : (motivoPorCodigo() || motivo())); nota.id = 'documentos-ocr-nota';
       caixa.setAttribute('aria-describedby', nota.id);
       alvo.append(rotulo, nota);
       if (!s.disponivel && s.aviso) alvo.append(no('p', 'small docs-ocr-aviso', t(s.aviso)));
@@ -247,7 +260,8 @@
       definir(inventario, caso) {
         const o = inventario?.ocr_imagens, presente = !!o && typeof o === 'object' && typeof o.disponivel === 'boolean';
         if ((caso || '') !== (s.caso || '')) s.marcada = false;
-        s.caso = caso || ''; s.presente = presente; s.disponivel = presente && o.disponivel === true; s.motivo = presente ? o.motivo || null : null; s.aviso = presente ? String(o.aviso || '') : '';
+        s.caso = caso || ''; s.presente = presente; s.disponivel = presente && o.disponivel === true; s.motivo = presente ? o.motivo || null : null; s.codigo = presente && !s.disponivel ? o.motivo_codigo || null : null;
+        s.ausentes = presente && Array.isArray(o.idiomas_ausentes) ? o.idiomas_ausentes.filter(i => typeof i === 'string') : []; s.aviso = presente ? String(o.aviso || '') : '';
         desenhar();
       },
       // booleano estrito para o corpo do envio, ou undefined quando o servidor não anunciou o campo
