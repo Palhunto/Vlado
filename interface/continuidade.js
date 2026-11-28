@@ -349,7 +349,7 @@ window.Rascunhos = (() => {
     $('continuidade-fechar').disabled=busy; $('continuidade-atualizar').disabled=busy;
     $('continuidade-usar').disabled=busy||!preview;
     // sem a confirmação do aviso de sigilo nesta apuração o cadastro fica desabilitado (a frase diz como liberar)
-    const bloqueada=!!window.Documentos?.sigilo?.bloqueada();
+    const bloqueada=!!scope&&!!window.Documentos?.sigilo?.bloqueada(scope.caso);
     $('continuidade-cadastrar').disabled=busy||bloqueada;
     $('continuidade-sigilo-bloqueio').hidden=!bloqueada;$('continuidade-sigilo-bloqueio').textContent=bloqueada?window.Documentos.sigilo.frase():'';
   }
@@ -379,13 +379,14 @@ window.Rascunhos = (() => {
     $('continuidade-recibo').hidden=true; $('continuidade-recibo').replaceChildren();
     $('continuidade-status').textContent='O cadastro registra os arquivos antes da próxima pergunta; não inicia a análise.';
     // o mesmo aviso de sigilo de Documentos, ligado à apuração desta conversa: forte e com a caixa até a pessoa confirmar nela
-    window.Documentos?.sigilo?.registrarAlvo($('continuidade-aviso'),'continuidade-sigilo-caixa');
+    window.Documentos?.sigilo?.registrarAlvo($('continuidade-aviso'),'continuidade-sigilo-caixa',scope.caso);
     fail(); controls(); dialog.showModal();
     window.Documentos?.sigilo?.garantir(scope.caso).then(()=>controls());
   });
   $('continuidade-fechar').addEventListener('click',()=>{if(!busy)dialog.close();});
   dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
-  dialog.addEventListener('close',()=>{++sequence;scope=null;preview=null;});
+  // fechar a retomada solta o aviso dela: o estado da apuração da conversa não fica na página (a Mesa segue com o da apuração que mostra)
+  dialog.addEventListener('close',()=>{++sequence;scope=null;preview=null;window.Documentos?.sigilo?.soltarAlvo($('continuidade-aviso'));});
   $('continuidade-atualizar').addEventListener('click',async()=>{
     if(busy||!scope)return;busy=true;controls();fail();
     try{await refresh();$('continuidade-status').textContent='Confira a versão antes de usá-la na próxima pergunta.';}
@@ -393,13 +394,14 @@ window.Rascunhos = (() => {
   });
   $('continuidade-cadastro').addEventListener('submit',async event=>{
     event.preventDefault();if(busy||!scope)return;
+    const caso=scope.caso;   // a apuração desta conversa: fechar o diálogo no meio do envio não muda de quem é a recusa
     const files=[...$('continuidade-arquivos').files]; if(!files.length)return;
     if(files.reduce((n,f)=>n+f.size,0)>50*1024*1024){fail('O lote excede 50 MB. Divida os arquivos em lotes menores.');return;}
     busy=true;preview=null;controls();fail();$('continuidade-previa').hidden=true;
     $('continuidade-status').textContent='Cadastrando os arquivos e conferindo o recibo…';
     try{
       const arquivos=await Promise.all(files.map(encodeFile));
-      const versaoSigilo=window.Documentos?.sigilo?.versaoParaEnviar();
+      const versaoSigilo=window.Documentos?.sigilo?.versaoParaEnviar(caso);
       const result=await api('codex-documentos-cadastrar',{...scope,arquivos,natureza:$('continuidade-natureza').value,...(versaoSigilo?{aviso_sigilo:versaoSigilo}:{})});
       if(result.recebidos!==files.length||result.arquivos.length!==files.length)throw new Error('Recibo incompleto; confira o cadastro antes de continuar.');
       const receipt=$('continuidade-recibo');receipt.replaceChildren(element('h3','Recibo do lote'),
@@ -413,7 +415,7 @@ window.Rascunhos = (() => {
       try{await refresh();}catch(error){fail(error.message);}
     }catch(error){
       // o servidor recusou por falta da confirmação: o aviso forte volta com a caixa desmarcada e o foco nela
-      if(error.result?.codigo==='aviso_sigilo_pendente'){window.Documentos?.sigilo?.recusado(error.result.parametros?.versao);fail('Confirme o aviso para enviar estes documentos. Nada foi cadastrado.');$('continuidade-status').textContent='';}
+      if(error.result?.codigo==='aviso_sigilo_pendente'){window.Documentos?.sigilo?.recusado(error.result.parametros?.versao,caso);fail('Confirme o aviso para enviar estes documentos. Nada foi cadastrado.');$('continuidade-status').textContent='';}
       else{fail(error.message);$('continuidade-status').textContent='O recebimento não foi confirmado nesta tela. Confira os documentos cadastrados; reenvios identificam duplicatas.';}
     }
     finally{busy=false;controls();}
