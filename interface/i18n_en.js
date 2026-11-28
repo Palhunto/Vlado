@@ -1070,6 +1070,15 @@ window.VLADO_I18N_EN = {
     "Não há tabela de feriados nacionais de {ano}; confira os dias sem expediente do prazo.": "There is no table of national holidays for {ano}; check the days without office hours in the deadline.",
     "A hora foi informada em {a} ({ua}) e a contagem vale no fuso do sistema que recebeu o pedido ({b}, {ub}): no horário do sistema o registro foi às {hora} de {data}.": "The time was entered in {a} ({ua}) and the count uses the time zone of the system that received the request ({b}, {ub}): in the system’s time the filing was at {hora} on {data}.",
     "Os prazos estão suspensos desde {desde}, sem data de fim registrada. O Vlado recalcula quando a suspensão terminar.": "Deadlines have been suspended since {desde}, with no end date recorded. Vlado recalculates when the suspension ends.",
+    // O limite de documentos por apuração (documentos.js; PROD-05)
+    "{usados} de {limite} documentos": "{usados} of {limite} documents",
+    "definido para a sua redação": "set for your newsroom",
+    "definido nesta instalação": "set in this installation",
+    "o padrão da instalação": "the installation default",
+    "Limite de documentos atingido: um documento novo não é aceito (reenviar um já cadastrado vale). Divida o trabalho em outra apuração ou peça ao operador para ampliar o limite.": "Document limit reached: a new document is not accepted (re-sending one already registered is fine). Split the work into another investigation or ask the operator to raise the limit.",
+    "Resta 1 vaga para documentos novos.": "1 slot left for new documents.",
+    "Restam {n} vagas para documentos novos.": "{n} slots left for new documents.",
+    "A análise de uma apuração maior custa mais: mais documentos, mais leitura da IA.": "Analyzing a larger investigation costs more: more documents, more AI reading.",
     // OCR das imagens avulsas no envio (documentos.js, envio.js; PROD-06)
     "O OCR de imagens não está disponível neste computador: o Tesseract não foi encontrado. As imagens serão guardadas, mas o texto delas não será lido.": "Image OCR is not available on this computer: Tesseract was not found. The images will be kept, but their text will not be read.",
     "O OCR de imagens não está disponível neste computador: falta o idioma {idiomas} do Tesseract. As imagens serão guardadas, mas o texto delas não será lido.": "Image OCR is not available on this computer: the Tesseract language {idiomas} is missing. The images will be kept, but their text will not be read.",

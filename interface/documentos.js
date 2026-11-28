@@ -218,6 +218,42 @@
     };
   })();
   window.addEventListener('provedor-conhecido', () => sigilo.redesenhar());
+  // ---------- O limite de documentos por apuração (PROD-05; contrato do Prumo) ----------
+  // O inventário traz limite_de_documentos: {usados, limite, restante, de_onde: organizacao|instalacao|padrao}. A tela diz "18 de 200 documentos" ao lado do envio, avisa quando resta pouco e,
+  // sem vaga, que um documento NOVO não é aceito (reenviar um já cadastrado não pede vaga). Mais documentos, mais leitura da IA: a análise de uma apuração maior custa mais.
+  const limite = (() => {
+    const s = {presente: false, usados: 0, limite: 0, restante: 0, deOnde: ''};
+    const DE_ONDE = {organizacao: 'definido para a sua redação', instalacao: 'definido nesta instalação', padrao: 'o padrão da instalação'};
+    const pouco = () => s.restante <= Math.max(5, Math.ceil(s.limite * 0.1));
+    function desenhar() {
+      const alvo = document.getElementById('documentos-limite'); if (!alvo) return;
+      alvo.replaceChildren(); alvo.hidden = !s.presente; if (!s.presente) return;
+      alvo.classList.toggle('docs-limite-aviso', s.restante === 0 || pouco());
+      const linha = no('p', 'docs-limite-linha', ''), contador = no('strong', '', t('{usados} de {limite} documentos', {usados: s.usados, limite: s.limite})); contador.id = 'documentos-limite-contador';
+      linha.append(contador);
+      if (DE_ONDE[s.deOnde]) linha.append(no('span', 'small docs-limite-origem', ` · ${t(DE_ONDE[s.deOnde])}`));
+      alvo.append(linha);
+      if (s.restante === 0) {
+        const aviso = no('p', 'notice docs-limite-cheio', ''); aviso.setAttribute('role', 'status');
+        aviso.append(window.Estados.sinal('parcial'), t('Limite de documentos atingido: um documento novo não é aceito (reenviar um já cadastrado vale). Divida o trabalho em outra apuração ou peça ao operador para ampliar o limite.'));
+        alvo.append(aviso);
+      } else if (pouco()) {
+        const aviso = no('p', 'notice docs-limite-pouco', ''); aviso.setAttribute('role', 'status');
+        aviso.append(window.Estados.sinal('parcial'), s.restante === 1 ? t('Resta 1 vaga para documentos novos.') : t('Restam {n} vagas para documentos novos.', {n: s.restante}));
+        alvo.append(aviso);
+      }
+      alvo.append(no('p', 'small docs-limite-custo', t('A análise de uma apuração maior custa mais: mais documentos, mais leitura da IA.')));
+    }
+    return {
+      definir(inventario) {
+        const l = inventario?.limite_de_documentos, bom = !!l && [l.usados, l.limite, l.restante].every(n => Number.isInteger(n) && n >= 0);
+        s.presente = bom; if (bom) Object.assign(s, {usados: l.usados, limite: l.limite, restante: l.restante, deOnde: l.de_onde || ''});
+        desenhar();
+      },
+      estado: () => ({...s}), redesenhar: desenhar,
+    };
+  })();
+
   // ---------- OCR das imagens avulsas (PROD-06; contrato do Prumo, CONTRATO_PRODUTO_ONDA4) ----------
   // A caixa "Ler o texto das imagens (OCR)": desmarcada por padrão, com o aviso do próprio OCR embaixo; o inventário da apuração diz se o OCR existe neste computador (ocr_imagens:
   // {disponivel, motivo, aviso}). Sem Tesseract a caixa vem DESLIGADA, com o motivo. O envio leva `ocr_imagens` como booleano estrito, e só quando o servidor anunciou o campo (um servidor
@@ -329,5 +365,5 @@
     } finally { ocupado = false; }
   }
 
-  window.Documentos = {zona, lista, leitura, enviar, sigilo, ocr, ocupado: () => ocupado};
+  window.Documentos = {zona, lista, leitura, enviar, sigilo, ocr, limite, ocupado: () => ocupado};
 })();
