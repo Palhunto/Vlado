@@ -1567,6 +1567,17 @@ def nomes_publicos(root: Path, ids, organizacao: str) -> dict:
     return {c['id']: _nome_para_mostrar(c) for c in linhas if c['organizacao'] == organizacao}
 
 
+def conta_existe(root: Path, cid) -> bool:
+    """Whether ``cid`` is an account that still exists: not an unknown id, and not one that was removed (the row of a
+    removed account stays, with only its id: ``_eh_conta`` alone would still say yes). For who records something
+    of an account after a wait, so that nothing of a removed account is written back."""
+    if not isinstance(cid, str) or not ID_CONTA.fullmatch(cid):
+        return False
+    with _bd(root) as tx:
+        linha = tx.um('SELECT excluida_em FROM contas WHERE id = ?', cid)
+    return bool(linha) and not linha['excluida_em']
+
+
 def nome_publico(root: Path, cid, organizacao: str) -> str | None:
     """One id of `nomes_publicos`."""
     return nomes_publicos(root, [cid], organizacao).get(cid)

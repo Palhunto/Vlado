@@ -13,6 +13,11 @@ sem a confirmação gravada e sem ``"aviso_sigilo": <versão do aviso>`` no pedi
 lote da pessoa é aceito, em ``casos/.aviso_sigilo/<caso>.json``: fora da pasta do caso, que ainda não existe no lote
 que cria a apuração. Vale por pessoa e por apuração; se ``VERSAO_AVISO`` mudar, volta a ser pedida a todos. O cadastro
 pela linha de comando (``cadastrar_documentos``) não passa por aqui e não muda.
+Limites aceitos do aviso, de propósito: (N1) a trava da gravação é de thread, de uma Mesa só; duas Mesas sobre a mesma
+pasta não se coordenam aqui (o compose sobe um processo só). (N3) a confirmação é gravada quando o lote é aceito na
+fila, não quando é publicado: um lote que falha depois na extração deixa a confirmação, que a pessoa de fato deu. Uma
+conta removida no meio do envio não volta ao registro (``_gravar_confirmacao`` confere que ela existe, sob a trava).
+A captura de página web (``fontes_web``) não pede o aviso: são páginas públicas por natureza, dentro da D4 (a).
 ``catalogo`` lê só metadados e nomes de pastas, sem abrir documentos de casos inativos. Ela corre
 dentro da trava em ``analises`` e ``gerenciar-listar``, e fora dela em ``GET /api/catalogo`` e na
 gestão de contas (``contas-criar`` e ``contas-atualizar`` conferem os casos escolhidos).
@@ -28,6 +33,7 @@ import tempfile
 import threading
 import uuid
 
+import acesso
 from comum import dentro, ler_json
 from cadastrar_documentos import _atomico, _bytes, cadastrar
 import lixeira
@@ -101,12 +107,17 @@ def estado_do_aviso(root: Path, caso, conta) -> dict:
             'confirmado_em_utc': feita.get('confirmado_em_utc') if confirmado else None}
 
 
-def _gravar_confirmacao(root: Path, caso: str, conta) -> None:
-    """Idempotente: quem já confirmou esta versão mantém a data da primeira vez."""
+def _gravar_confirmacao(root: Path, caso: str, conta, *, conta_deve_existir: bool = False) -> None:
+    """Idempotente: quem já confirmou esta versão mantém a data da primeira vez. Com ``conta_deve_existir`` (os modos
+    com contas), não grava a de uma conta que já não existe: o lote chega depois de a conta ser removida
+    (``equipe-remover`` ou ``conta-excluir``, que apagam as confirmações dela sob esta mesma trava) e a confirmação
+    não pode voltar ao registro (B1 da Coruja)."""
     quem = _conta_do_aviso(conta)
     arquivo = _arquivo_do_aviso(root, caso)
     arquivo.parent.mkdir(parents=True, exist_ok=True)
     with _TRAVA_AVISOS:
+        if conta_deve_existir and not acesso.conta_existe(root, quem):
+            return
         contas = _confirmacoes(root, caso)
         atual = contas.get(quem)
         if isinstance(atual, dict) and atual.get('versao') == VERSAO_AVISO:
@@ -251,11 +262,11 @@ def receber_documentos(root, data, fila=None, fluxo=None, conta=None):
         with tempfile.TemporaryDirectory(prefix='envio_documental_') as folder:
             recibo = cadastrar(root, case, gravar(folder), **opcoes)
         if gravar_aviso:
-            _gravar_confirmacao(root, case, conta)
+            _gravar_confirmacao(root, case, conta, conta_deve_existir=conta is not None)
         return recibo
     lote = fila.receber(case, gravar, **opcoes)
     if gravar_aviso:  # the first batch of this person was accepted: the confirmation goes with it
-        _gravar_confirmacao(root, case, conta)
+        _gravar_confirmacao(root, case, conta, conta_deve_existir=conta is not None)
     if data.get('assincrono'):
         return {'estado': 'enfileirado', **fila.consultar(lote=lote)}
     return fila.aguardar(lote)

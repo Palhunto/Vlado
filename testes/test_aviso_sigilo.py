@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import acesso
 import cenario_redacoes as cenario
 from interface_pesquisa import Servidor
 from modelo_pasta import copiar
@@ -198,6 +199,39 @@ class AvisoDeSigiloContasTest(cenario.DuasRedacoes):
             self.assertEqual(list(restante['contas']), ['def456'])
             self.assertFalse((raiz / 'casos/.aviso_sigilo/dois.json').exists())
             self.assertEqual(rotas_documentos.apagar_confirmacoes_da_conta(raiz, 'abc123'), 0)
+
+    def test_conta_removida_com_o_primeiro_lote_em_voo_nao_volta_ao_registro(self):
+        """B1 da Coruja: a conta é removida depois de o lote ser aceito na fila e antes de a confirmação ser gravada
+        (o servidor real, com o lote em fluxo). A remoção apaga as confirmações dela; a gravação que chega depois não
+        pode trazê-la de volta."""
+        cid = self.conta('Vera Voo', 'vera.voo', 'reporter', ('gama',), self.a)
+        sessao = self._entrar('vera.voo')
+        original = self.server.fila.receber
+
+        def receber_e_remover(*args, **kwargs):
+            lote = original(*args, **kwargs)  # o lote já foi aceito na fila...
+            acesso.remover(self.root, cid, self.ids['dono'], self.a, cenario.SENHA)  # ...a conta é removida...
+            rotas_documentos.apagar_confirmacoes_da_conta(self.root, cid)  # ...como a rota faz...
+            return lote  # ...e só então a confirmação seria gravada
+        with patch.object(self.server.fila, 'receber', receber_e_remover):
+            ok = self.post(sessao, 'cadastrar', {'caso': 'gama', 'natureza': 'sinteticos', 'aviso_sigilo': 1,
+                                                 'arquivos': [arquivo('voo.txt', 'Texto sintético do lote em voo.\n')]})
+        self.assertEqual(ok[0], 200, ok[2][:300])  # o lote já aceito segue o seu caminho
+        registro = self.registro('gama')
+        self.assertTrue(registro is None or cid not in registro['contas'], 'a conta removida não volta ao registro')
+        self.assertFalse(acesso.conta_existe(self.root, cid))
+
+    def test_conta_que_existe_continua_gravando_e_a_funcao_distingue_removida_de_desconhecida(self):
+        cid = self.conta('Caio Conta', 'caio.conta', 'reporter', ('gama',), self.a)
+        self.assertTrue(acesso.conta_existe(self.root, cid))
+        rotas_documentos._gravar_confirmacao(self.root, 'gama', cid, conta_deve_existir=True)
+        self.assertIn(cid, self.registro('gama')['contas'])
+        for desconhecida in ('naoexiste1234', '', None, 7, 'MAIUSCULA'):
+            self.assertFalse(acesso.conta_existe(self.root, desconhecida), desconhecida)
+        rotas_documentos._gravar_confirmacao(self.root, 'gama', 'naoexiste1234', conta_deve_existir=True)
+        self.assertNotIn('naoexiste1234', self.registro('gama')['contas'])
+        acesso.remover(self.root, cid, self.ids['dono'], self.a, cenario.SENHA)
+        self.assertFalse(acesso.conta_existe(self.root, cid), 'a linha da conta removida fica, mas ela não existe mais')
 
 
 class AvisoDeSigiloLocalTest(unittest.TestCase):
