@@ -113,6 +113,9 @@ def _normalizar(root, case, data, atual, identificador):
     else:
         if 'tipo' not in data or set(data) - {'tipo', *CAMPOS_DADOS}:
             raise ValueError('Campos inválidos na correção da origem.')
+        if atual['tipo'] == 'fonte_protegida' and data['tipo'] != 'fonte_protegida':
+            # A marca nunca sai (a proteção é a união de todos os registros): aceitar a correção a mostraria como feita sem efeito nenhum.
+            raise ValueError('A proteção de fonte não se retira nesta versão.')
         dados = _dados(root, case, data['tipo'], {k: v for k, v in data.items() if k in CAMPOS_DADOS})
         state = {**{k: atual[k] for k in ('documento_id', 'documento_sha256')}, 'tipo': data['tipo'], **dados}
         if {k: state[k] for k in PADROES} == {k: atual[k] for k in PADROES}:
@@ -133,8 +136,17 @@ def _visao(record):
 
 
 def por_documento(root, case) -> dict:
-    """``{documento_id: registro da origem}`` das origens legíveis da apuração (para o dossiê)."""
-    return {i['estado']['documento_id']: _visao(i) for i in COLECAO.listar(root, case) if not i['divergente']}
+    """``{documento_id: registro da origem}`` das origens legíveis da apuração (para mostrar a origem de cada documento). Com mais de um registro legível para
+    o mesmo documento (criados durante uma divergência e depois restaurados), vale o de **fonte protegida**, se houver; senão o mais novo. Nunca "o mais
+    velho" nem "o primeiro". Quem protege usa ``fonte_protegida.protegidos`` (a união dos registros), não este dicionário."""
+    saida = {}
+    for item in COLECAO.listar(root, case):  # do mais novo para o mais velho
+        if item['divergente']:
+            continue
+        doc = item['estado']['documento_id']
+        if doc not in saida or (item['estado']['tipo'] == 'fonte_protegida' and saida[doc]['tipo'] != 'fonte_protegida'):
+            saida[doc] = _visao(item)
+    return saida
 
 
 def sugestoes_de_download(root, case) -> dict:

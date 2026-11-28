@@ -26,6 +26,7 @@ import dossie_pacote
 import dossie_pdf
 import dossie_tarjas
 import evidencias as ev
+import fonte_protegida
 import origens
 
 PADROES = {'texto_id': None, 'versao_do_dossie': None, 'numero': None, 'destinatario': None, 'publicacao_id': None, 'texto_publicado_sha256': None,
@@ -81,7 +82,7 @@ MOTIVO_DA_RETIRADA = ('Um documento citado nesta geração passou a ser fonte pr
 
 
 def _protegidos(root, case) -> frozenset:
-    return frozenset(i for i, o in origens.por_documento(root, case).items() if o['tipo'] == 'fonte_protegida')
+    return fonte_protegida.protegidos(root, case)
 
 
 def _visao(record, protegidos=frozenset()):
@@ -245,7 +246,7 @@ def planejar_recortes(root, case, modelo) -> list[dict]:
     ``LIMITE_DE_RECORTES``). O original é conferido contra o hash (``caderno._original``); o de fonte protegida não tem recorte. Só lê: serve à
     geração e ao pedido feito antes dela, fora da trava. A chave do cache leva o hash do original, a página e o trecho."""
     origem, _ = caderno.contexto(root, case)
-    protegidos = {i for i, o in origens.por_documento(root, case).items() if o['tipo'] == 'fonte_protegida'}
+    protegidos = set(fonte_protegida.protegidos(root, case))
     pedidos, vistos, lidos = [], set(), {}
     for a in modelo['afirmacoes']:
         for e in a['evidencias']:
@@ -425,7 +426,7 @@ def _gerar(root, data, conta, versao, destinatario, agora, pdf_da_geracao, recor
         return detalhe(root, case, identificador)  # a mesma tentativa: devolve a geração que ela fez
     quem = caderno.autoria(conta, data.get('autor'), 'Autor da geração')
     modelo = dossie.montar(root, case, texto_id, conferir_hashes=True, agora=agora)
-    protegidos = {i for i, o in origens.por_documento(root, case).items() if o['tipo'] == 'fonte_protegida'}
+    protegidos = set(fonte_protegida.protegidos(root, case))
     citados = {e['documento_id'] for a in modelo['afirmacoes'] for e in a['evidencias'] if e.get('disponivel')}
     if versao == 'entrega':
         motivos = dossie_entrega.bloqueios(modelo)

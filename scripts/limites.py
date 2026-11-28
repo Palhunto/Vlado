@@ -51,6 +51,8 @@ def ler(root: Path) -> dict:
         if chave == 'documentos_por_apuracao_por_organizacao':
             if (not isinstance(valor, dict) or not all(isinstance(o, str) and o and type(n) is int and n >= 1 for o, n in valor.items())):
                 raise ValueError('limites.documentos_por_apuracao_por_organizacao deve ser um objeto {"id da redação": inteiro positivo}.')
+        elif chave == 'documentos_por_apuracao' and (type(valor) is not int or valor < 1):  # sem null: não há "sem limite" de documentos, só o padrão
+            raise ValueError('limites.documentos_por_apuracao deve ser um inteiro positivo.')
         elif valor is not None and (type(valor) is not int or valor < 1):
             raise ValueError(f'limites.{chave} deve ser um inteiro positivo ou null.')
     return resultado

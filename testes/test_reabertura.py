@@ -117,8 +117,9 @@ class ConfirmacaoTest(Fixo):
             with self.subTest(token=ruim), self.assertRaisesRegex(ValueError, 'Reabertura pendente'):
                 self.nova(TEXTO_V2, confirmar_reabertura=ruim)
         for invalido in (1, 0, True, -1, 1.0, None, '1', 'abc', 'A' * 64, 'a' * 63):
-            with self.subTest(invalido=invalido), self.assertRaisesRegex(ValueError, 'Confirmação da reabertura inválida'):
+            with self.subTest(invalido=invalido), self.assertRaisesRegex(ValueError, 'Confirmação da reabertura inválida') as capturado:
                 self.nova(TEXTO_V2, confirmar_reabertura=invalido)
+            self.assertEqual(erros.codigo_de(str(capturado.exception)), ('confirmacao_invalida', {}), 'um código estável para a tela traduzir')
         self.assertEqual(self.historico(), antes)
         self.assertEqual(self.previa(TEXTO_V2)['revisoes_afetadas'], 1, 'o número continua na resposta, para a tela mostrar')
 
