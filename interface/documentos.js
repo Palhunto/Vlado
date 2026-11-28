@@ -126,6 +126,10 @@
     const outros = new Map();
     const estadoDe = caso => (!caso || caso === s.caso) ? s : (outros.get(caso) || {versao: null, confirmado: false, em: null, marcada: false, erro: false, caso});
     const ouvintes = [], extras = [];
+    // A versão do aviso para a Nova apuração (sem apuração, não há inventário): a da sessão (/api/sessao, hospedado) ou, no modo local, que não tem sessão, a que o servidor anuncia em
+    // /api/integracao (`aviso_sigilo: {versao}`, pública e igual nos dois modos). Servidor que não a anuncia: nada aparece e nada é enviado, como antes.
+    let versaoAnunciada = null;
+    const versaoDaSessao = () => { const v = window.Sessao?.dados?.()?.aviso_sigilo?.versao; return Number.isInteger(v) ? v : null; };
     const pode = () => document.body.dataset.papel !== 'convidado' && (!window.Sessao?.pode || window.Sessao.pode('cadastrar'));
     const provedor = () => window.provedorExibido || '';
     const bloqueada = caso => { const e = estadoDe(caso); return !!e.versao && pode() && !e.confirmado && !e.marcada; };
@@ -181,13 +185,16 @@
     return {
       // `estado`: {versao, confirmado, confirmado_em_utc} do inventário; sem ele (Nova apuração), só a versão de /api/sessao e nada confirmado
       definir(estado, caso) {
-        const novo = estado?.versao ? estado : (window.Sessao?.dados?.()?.aviso_sigilo?.versao ? {versao: window.Sessao.dados().aviso_sigilo.versao, confirmado: false, confirmado_em_utc: null} : null);
+        const daConta = versaoDaSessao() ?? versaoAnunciada;
+        const novo = estado?.versao ? estado : (daConta ? {versao: daConta, confirmado: false, confirmado_em_utc: null} : null);
         const outroCaso = (caso || '') !== (s.caso || '') || (novo?.versao || null) !== s.versao;
         s.caso = caso || ''; s.versao = novo?.versao || null; s.confirmado = !!novo?.confirmado; s.em = novo?.confirmado_em_utc || null;
         if (outroCaso) { s.marcada = false; s.erro = false; }   // a caixa marcada não grava nada e sair a desmarca
         desenhar(); avisar();
       },
       redesenhar: desenhar,
+      // O servidor anunciou a versão do aviso (/api/integracao): quem está na Nova apuração passa a vê-la já, sem esperar uma recusa
+      anunciada(versao) { if (!Number.isInteger(versao)) return; versaoAnunciada = versao; if (!s.caso) this.definir(null, ''); },
       // O servidor recusou o lote (aviso_sigilo_pendente): o aviso forte volta, com a caixa desmarcada e o erro acima dela
       recusado(versao, caso) {
         // a recusa é da apuração que recebeu o lote: o estado dela (o da página, ou o próprio dela se for outra) volta ao aviso forte; o das outras não muda
@@ -225,6 +232,8 @@
   window.addEventListener('provedor-conhecido', () => sigilo.redesenhar());
   // A sessão chega DEPOIS de a Mesa desenhar a Nova apuração: sem apuração, o estado do aviso nasceu sem a versão (a de /api/sessao) e só `provedor-conhecido` o redesenhava, sem relê-la. Quando a
   // sessão chega, a Nova apuração relê a versão: a caixa fica à vista e a área de envio bloqueada desde o primeiro momento, e não só depois de o servidor recusar um envio.
+  // No modo local não há sessão: a versão do aviso vem de /api/integracao, que a página já lê. Uma só leitura; falha ou servidor sem o campo deixam tudo como estava.
+  try { Promise.resolve(window.fetch('/api/integracao', {headers: {Accept: 'application/json'}, credentials: 'same-origin'})).then(r => (r?.ok ? r.json() : null)).then(j => sigilo.anunciada(j?.aviso_sigilo?.versao)).catch(() => {}); } catch (_) { /* sem rede: o aviso vem da sessão ou da recusa */ }
   const aoChegarASessao = () => { if (!sigilo.estado().caso) sigilo.definir(null, ''); else sigilo.redesenhar(); };
   window.addEventListener('sessao-pronta', aoChegarASessao);
   if (window.Sessao?.resolvida?.()) aoChegarASessao();
