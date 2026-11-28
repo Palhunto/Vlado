@@ -154,12 +154,15 @@
       return caixa;
     }
     // A justificativa de uma afirmação sem documento é do editor e do dono (redacao-justificar): fonte protegida, fato notório, opinião ou entrevista sob guarda, com o motivo
-    function blocoJustificativa(casoId, visao, a, recarregar) {
+    function blocoJustificativa(casoId, visao, a, recarregar, semSuporte = true) {
       const caixa = element('section', undefined, 'redacao-justificativa');
       caixa.append(element('h5', t('Justificativa sem documento')));
       const atual = a.justificativa;
       if (atual) { caixa.append(element('p', nomeDe(TIPOS_JUSTIFICATIVA, atual.tipo), 'redacao-enunciado-tipo'), Q.dado('p', atual.motivo, 'small'), element('p', quemEQuando(atual.marca), 'small')); }
       else caixa.append(element('p', t('Sem suporte documental e sem justificativa: isto impede a versão de entrega do dossiê.'), 'notice redacao-falta'));
+      // Uma justificativa de antes de o documento ser ligado: a afirmação tem suporte documental agora, e o formulário não abre (trocar o tipo aqui registraria uma justificativa que já não se aplica);
+      // fica o aviso e a ação de retirá-la
+      if (!semSuporte) caixa.append(element('p', t('Esta justificativa ficou de antes de o documento ser ligado: a afirmação tem suporte documental agora. Você pode retirá-la.'), 'notice redacao-justificativa-antiga'));
       if (!comConta() || !capaz('redacao-justificar')) return caixa;
       const form = element('form', undefined, 'redacao-form'); form.noValidate = true;
       const tipo = opcoes(Object.fromEntries(TIPOS_JUSTIFICATIVA), 'Escolha o tipo da justificativa'); tipo.value = atual?.tipo || '';
@@ -180,8 +183,8 @@
         enviarCom({tipo: tipo.value, motivo: motivo.value.trim()}, enviar, t(atual ? 'Alterar a justificativa' : 'Registrar a justificativa'));
       });
       form.append(rotulado('Tipo da justificativa', tipo), rotulado('Motivo', motivo), ...(autorC ? [autorC] : []), erro, enviar);
-      if (atual) { const retirar = Q.botao(t('Retirar a justificativa')); retirar.addEventListener('click', () => enviarCom(null, retirar, t('Retirar a justificativa'))); form.append(retirar); }
-      caixa.append(form);
+      if (atual) { const retirar = Q.botao(t('Retirar a justificativa')); retirar.addEventListener('click', () => enviarCom(null, retirar, t('Retirar a justificativa'))); (semSuporte ? form : caixa).append(retirar); }
+      if (semSuporte) caixa.append(form);
       return caixa;
     }
     function formRevisao(casoId, visao, a, recarregar) {
@@ -293,9 +296,9 @@
         suporte.append(...(autorC ? [autorC] : []), ligar, retornoLigar);
       }
       // o dossiê: o tipo de enunciado em toda afirmação e, sem documento, a justificativa (R-DOS-3)
-      const semDocumento = a.estado === 'sem_suporte' || a.estado_automatico === 'sem_suporte' || !!a.justificativa;
+      const semSuporte = a.estado === 'sem_suporte' || a.estado_automatico === 'sem_suporte', semDocumento = semSuporte || !!a.justificativa;
       painel.append(...(a.pedido_aberto ? [blocoDoPedido(a.pedido_aberto)] : []), sinais, suporte, blocoEnunciado(casoId, visao, a, recarregar),
-        ...(semDocumento ? [blocoJustificativa(casoId, visao, a, recarregar)] : []), formRevisao(casoId, visao, a, recarregar));
+        ...(semDocumento ? [blocoJustificativa(casoId, visao, a, recarregar, semSuporte)] : []), formRevisao(casoId, visao, a, recarregar));
       return painel;
     }
     function conferencia(painel, casoId, visao, focoInicial) {

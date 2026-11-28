@@ -438,6 +438,28 @@ test('a justificativa sem documento é do editor: aparece só na afirmação sem
   assert.equal(g.chamadas('redacao-justificar')[0].dados.justificativa, null, 'retirar manda null');
 });
 
+test('B1 da Coruja: a justificativa de antes de o documento ser ligado, numa afirmação que já tem suporte documental, mostra só o aviso e "Retirar a justificativa"; o formulário não abre e nada se registra por troca de tipo', async () => {
+  const v = SEM_TIPO(); v.afirmacoes[0].estado = 'suportada'; v.afirmacoes[0].estado_automatico = 'suportada';   // com documento ligado agora
+  v.afirmacoes[0].justificativa = {tipo: 'fonte_protegida', motivo: 'Fonte pediu anonimato.', marca: {autor: 'Ana Lima', origem_autoria: 'conta', sequencia: 2, em_utc: '2026-11-20T15:02:00+00:00'}};
+  const f = await abrir({modo: 'piloto', respostas: {'redacao-conferir': v}, capacidades: EDITOR}); const painel = await f.conferir();
+  painel.querySelectorAll('.redacao-afirmacao')[0].click(); await f.mesa.esperar(2);
+  const bloco = painel.querySelector('.redacao-justificativa'); assert.ok(bloco, 'a justificativa que existe continua à vista');
+  assert.match(bloco.textContent, /Fonte protegida/); assert.match(bloco.textContent, /Fonte pediu anonimato\./);
+  assert.match(bloco.querySelector('.redacao-justificativa-antiga').textContent, /Esta justificativa ficou de antes de o documento ser ligado: a afirmação tem suporte documental agora\. Você pode retirá-la\./);
+  assert.equal(bloco.querySelector('form'), null, 'o formulário não abre'); assert.equal(bloco.querySelector('select'), null); assert.equal(bloco.querySelector('textarea'), null);
+  assert.deepEqual([...bloco.querySelectorAll('button')].map(b => b.textContent), ['Retirar a justificativa']);
+  assert.equal(f.chamadas('redacao-justificar').length, 0, 'abrir o painel não registra nada');
+  bloco.querySelector('button').click(); await f.mesa.esperar(8);
+  const [c] = f.chamadas('redacao-justificar'); assert.equal(c.dados.justificativa, null, 'só retirar'); assert.equal(c.dados.afirmacao_id, v.afirmacoes[0].id);
+  // sem suporte o formulário abre, como antes; sem justificativa e com suporte, o bloco nem aparece
+  const sem = await abrir({modo: 'piloto', respostas: {'redacao-conferir': SEM_TIPO()}, capacidades: EDITOR}); const p2 = await sem.conferir();
+  p2.querySelectorAll('.redacao-afirmacao')[1].click(); await sem.mesa.esperar(2); assert.ok(p2.querySelector('.redacao-justificativa form')); assert.equal(p2.querySelector('.redacao-justificativa-antiga'), null);
+  p2.querySelectorAll('.redacao-afirmacao')[0].click(); await sem.mesa.esperar(2); assert.equal(p2.querySelector('.redacao-justificativa'), null);
+  const leitor = await abrir({modo: 'piloto', respostas: {'redacao-conferir': v}, capacidades: ['redacao-pendencias']}); const p3 = await leitor.conferir();
+  p3.querySelectorAll('.redacao-afirmacao')[0].click(); await leitor.mesa.esperar(2);
+  assert.equal(p3.querySelectorAll('.redacao-justificativa button').length, 0, 'quem não justifica só lê');
+});
+
 test('quem não é editor nem dono vê a justificativa, mas não o formulário; o repórter não justifica e o editor não classifica', async () => {
   const f = await abrir({modo: 'piloto', respostas: {'redacao-conferir': SEM_TIPO()}, capacidades: REPORTER});
   const painel = await f.conferir(); painel.querySelectorAll('.redacao-afirmacao')[1].click(); await f.mesa.esperar(2);

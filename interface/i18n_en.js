@@ -982,6 +982,7 @@ window.VLADO_I18N_EN = {
     "Parou · {valor} até aqui": "Stopped · {valor} so far",
     "Custo desta análise: {valor}": "Cost of this analysis: {valor}",
     // Dossiê: tipo de enunciado e justificativa (redacao.js, item 7, R-DOS-3)
+    "Esta justificativa ficou de antes de o documento ser ligado: a afirmação tem suporte documental agora. Você pode retirá-la.": "This justification is from before the document was linked: the claim has documentary support now. You can remove it.",
     "Tipo de enunciado": "Statement type",
     "Fato documentado": "Documented fact",
     "Inferência da reportagem": "Reporting inference",
