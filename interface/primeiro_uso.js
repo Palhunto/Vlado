@@ -92,6 +92,24 @@ window.PrimeiroUso = (() => {
     }
   }
 
+  // ---------- O cartão depois do último passo ----------
+  // Só logo depois de "Terminar" (visto): "Pronto para a sua apuração?" com "Nova apuração" (quem pode criar) e "Continuar no exemplo"; quem não cria (editor e leitor) lê que a apuração aparece aqui
+  // quando alguém o incluir. Quem pulou não vê o cartão. Ele não guarda estado: some ao escolher e não volta a cada carregamento.
+  function cartaoFinal() {
+    const alvo = $('primeiro-uso-cartao'); if (!alvo) return;
+    alvo.replaceChildren(); alvo.hidden = false;
+    const pode = window.Sessao?.pode?.('cadastrar') !== false;
+    const titulo = no('h2', '', t('Pronto para a sua apuração?')); titulo.id = 'primeiro-uso-cartao-titulo'; alvo.setAttribute('aria-labelledby', titulo.id);
+    alvo.append(titulo);
+    if (pode) {
+      const acoes = no('div', 'actions'), nova = no('button', '', t('Nova apuração')), ficar = no('button', 'secondary', t('Continuar no exemplo'));
+      nova.type = ficar.type = 'button';
+      nova.addEventListener('click', () => { fecharCartao(); $('ver-nova')?.click(); }); ficar.addEventListener('click', () => { fecharCartao(); });
+      acoes.append(nova, ficar); alvo.append(acoes);
+    } else alvo.append(no('p', '', t('Quando alguém incluir você numa apuração, ela aparece aqui.')));
+  }
+  function fecharCartao() { const alvo = $('primeiro-uso-cartao'); if (alvo) { alvo.replaceChildren(); alvo.hidden = true; } }
+
   // ---------- O menu Ajuda ----------
   function fecharMenu(devolverFoco = true) {
     const menu = $('mesa-ajuda-menu'); if (menu) menu.remove();
@@ -129,11 +147,12 @@ window.PrimeiroUso = (() => {
   function ligar() {
     $('mesa-ajuda')?.addEventListener('click', abrirMenu);
     document.addEventListener('click', ev => { if (s.menuAberto && !ev.target.closest?.('#mesa-ajuda-menu, #mesa-ajuda')) fecharMenu(false); });
+    window.addEventListener('tour-terminado', ev => { if (ev.detail === 'visto') { window.showArea?.('inicio'); cartaoFinal(); } });
     window.addEventListener('mesa-contexto-alterado', marcarContexto);
     window.addEventListener('catalogo-carregado', marcarContexto);
     window.addEventListener('vlado-idioma', () => { desenhar(); if (s.menuAberto) fecharMenu(false); });
     carregar();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ligar); else ligar();
-  return {carregar, criar, recriar, remover, reiniciarTour, estado: () => s.estado, casoDoExemplo, ehExemplo, redesenhar: desenhar, abrirMenu};
+  return {carregar, criar, recriar, remover, reiniciarTour, estado: () => s.estado, casoDoExemplo, ehExemplo, redesenhar: desenhar, abrirMenu, cartaoFinal};
 })();

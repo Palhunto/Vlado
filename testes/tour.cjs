@@ -114,3 +114,18 @@ test('"Ver o tour de novo" em Ajuda reinicia no servidor e o tour recomeça no p
   [...f.mesa.doc.querySelectorAll('#mesa-ajuda-menu [role=menuitem]')].find(b => texto(b) === 'Ver o tour de novo').click(); await espera(f, 200);
   assert.equal(f.chamadas('primeiro-uso-tour')[0].dados.estado, 'reiniciar'); assert.ok(balao(f)); assert.match(texto(balao(f)), /Passo 1 de 6/);
 });
+
+test('depois de "Terminar": o cartão "Pronto para a sua apuração?" com Nova apuração e Continuar no exemplo; quem pulou não o vê; sem permissão de criar, a frase de espera', async () => {
+  const f = await abrir(); await espera(f, 200);
+  for (let i = 0; i < 5; i++) { botao(f, 'Próximo').click(); await espera(f, 250); }
+  botao(f, 'Terminar').click(); await espera(f, 250);
+  const cartao = f.mesa.$('primeiro-uso-cartao'); assert.equal(cartao.hidden, false); assert.match(texto(cartao), /Pronto para a sua apuração\?/);
+  const rotulos = [...cartao.querySelectorAll('button')].map(texto); assert.deepEqual(rotulos, ['Nova apuração', 'Continuar no exemplo']);
+  [...cartao.querySelectorAll('button')][1].click(); assert.equal(cartao.hidden, true, 'continuar no exemplo fecha o cartão');
+  const pulou = await abrir(); await espera(pulou, 200); botao(pulou, 'Pular tour').click(); await espera(pulou, 200); assert.equal(pulou.mesa.$('primeiro-uso-cartao').hidden, true);
+  const en = await abrir({idioma: 'en'}); await espera(en, 200); for (let i = 0; i < 5; i++) { botao(en, 'Next').click(); await espera(en, 250); }
+  botao(en, 'Finish').click(); await espera(en, 250); assert.match(texto(en.mesa.$('primeiro-uso-cartao')), /Ready for your own investigation\?/);
+  assert.deepEqual([...en.mesa.$('primeiro-uso-cartao').querySelectorAll('button')].map(texto), ['New investigation', 'Stay in the example']);
+  const leitor = await abrir(); leitor.mesa.janela.Sessao.pode = op => op !== 'cadastrar'; leitor.mesa.janela.PrimeiroUso.cartaoFinal();
+  assert.match(texto(leitor.mesa.$('primeiro-uso-cartao')), /Quando alguém incluir você numa apuração, ela aparece aqui\./); assert.equal(leitor.mesa.$('primeiro-uso-cartao').querySelectorAll('button').length, 0);
+});
