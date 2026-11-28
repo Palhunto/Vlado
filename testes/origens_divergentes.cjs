@@ -50,3 +50,13 @@ test('na lista, o documento com origem_divergente (ou todos, se o registro é se
   const todos = monta(mesa, {origens_divergentes: [{id: 'O1', erro: ERRO, documento_id: null}], origens_divergentes_sem_documento: true});
   assert.deepEqual(todos.map(l => !!l.querySelector('.docs-protegido')), [true, true]);
 });
+
+test('N1 da Coruja: o role=status do aviso só entra quando o estado muda, não a cada atualização do inventário nem a cada troca de idioma', async () => {
+  const uniao = n => ({origens_divergentes: Array.from({length: n}, (_, i) => ({id: 'O' + i, erro: ERRO, documento_id: null})), origens_divergentes_sem_documento: true});
+  const mesa = abrir(uniao(1)); await mesa.esperar(14);
+  const aviso = () => mesa.$('documentos-origens').querySelector('.docs-origens-aviso'), O = mesa.janela.Documentos.origens;
+  assert.equal(aviso().getAttribute('role'), 'status', 'a primeira vez anuncia');
+  O.definir(inventario(uniao(1))); assert.equal(aviso().getAttribute('role'), null, 'o mesmo estado, de novo: não repete'); O.redesenhar(); assert.equal(aviso().getAttribute('role'), null, 'nem ao redesenhar');
+  O.definir(inventario(uniao(2))); assert.equal(aviso().getAttribute('role'), 'status', 'o estado mudou: anuncia');
+  O.definir(null); assert.equal(mesa.$('documentos-origens').hidden, true); O.definir(inventario(uniao(2))); assert.equal(aviso().getAttribute('role'), 'status', 'voltou depois de sumir (outra apuração): anuncia');
+});

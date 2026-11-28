@@ -222,7 +222,7 @@
           } catch (erro) {
             for (const x of botoes) x.disabled = false; b.textContent = t([['conferida_no_original', 'Marcar como revisada por mim'], ['precisa_de_ajuste', 'Pedir ajuste'], ['sem_suporte_suficiente', 'Sem suporte suficiente']].find(r => r[0] === decisao)[1]);
             // o texto mudou enquanto o editor revisava (a recusa por anterior_sha256): a observação digitada fica e a versão nova se abre a pedido
-            if (['registro_mudou', 'conflito'].includes(erro.result?.codigo) || /mudou|versão/i.test(erro.message || '')) {
+            if (['registro_mudou', 'conflito'].includes(erro.result?.codigo)) {
               observacaoGuardada = {afirmacao: a.id, texto: obs.value};
               aviso(retorno, t('O texto mudou desde que você abriu. Confira a versão nova antes de revisar.'), true);
               const abrirNova = element('button', t('Abrir a versão nova'), 'secondary'); abrirNova.type = 'button';

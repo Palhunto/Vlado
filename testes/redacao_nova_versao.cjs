@@ -36,10 +36,11 @@ function quadrosFalso(janela, capacidades) {
   };
   janela.abas = abas;
 }
-async function abrir({capacidades = REPORTER, idioma = 'pt', modo = 'piloto', previa = PREVIA, gravar = null, rascunhos = false, versao = null} = {}) {
+async function abrir({capacidades = REPORTER, idioma = 'pt', modo = 'piloto', previa = PREVIA, gravar = null, rascunhos = false, versao = null, revisar = null} = {}) {
   const api = async (op, dados) => {
     if (op === 'redacao-listar') return {caso: 'alfa', textos: [{id: VISAO.id, titulo: VISAO.titulo, versao: 1, resumo: VISAO.resumo}], divergentes: []};
     if (op === 'redacao-conferir') return versao ? versao() : structuredClone(VISAO);
+    if (op === 'redacao-revisar' && revisar) throw revisar;
     if (op === 'redacao-nova-versao-previa') return typeof previa === 'function' ? previa(dados) : structuredClone(previa);
     if (op === 'redacao-nova-versao') { if (gravar) return gravar(dados); return structuredClone(NOVA); }
     return {};
@@ -191,4 +192,19 @@ test('confirmacao_invalida (Prumo 5481a92): a prévia é pedida de novo com uma 
   assert.equal(f.chamadas('redacao-nova-versao-previa').length, 2); assert.match(texto(f.painel), /A confirmação não vale para este texto\. Revise o que muda de novo antes de enviar\./); assert.doesNotMatch(texto(f.painel), /confirmar_reabertura|token/);
   const en = await abrir({idioma: 'en'});
   assert.equal(en.mesa.janela.I18N.erro({estado: 'erro', codigo: 'confirmacao_invalida', erro: 'Confirmação da reabertura inválida: envie o token que a prévia devolveu em confirmar_reabertura.'}), 'The confirmation is not valid for this text. Review what changes again before sending.');
+});
+
+test('R1 da Coruja: na revisão do editor só o CÓDIGO decide o conflito; "Nada mudou na revisão desta afirmação." não vira "O texto mudou desde que você abriu"', async () => {
+  const casos = [
+    [new Error('Nada mudou na revisão desta afirmação.'), false],
+    [Object.assign(new Error('O registro mudou; recarregue.'), {result: {estado: 'erro', codigo: 'registro_mudou', erro: 'O registro mudou; recarregue.'}}), true]];
+  for (const [falha, conflito] of casos) {
+    const f = await abrir({capacidades: EDITOR, revisar: falha});
+    f.painel.querySelector('.redacao-afirmacao').click(); await f.mesa.esperar(4);
+    botao(f.painel, 'Marcar como revisada por mim').click(); await espera(f);
+    assert.equal(f.chamadas('redacao-revisar').length, 1, 'a revisão foi tentada');
+    const t = texto(f.painel.querySelector('.redacao-revisao'));
+    assert.equal(/O texto mudou desde que você abriu/.test(t), conflito, t);
+    if (!conflito) assert.match(t, /Nada mudou na revisão desta afirmação\./);
+  }
 });
