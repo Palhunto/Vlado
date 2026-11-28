@@ -18,6 +18,7 @@ import exemplo  # noqa: E402
 import extrair_pdf  # noqa: E402
 from fixture_achados import Ambiente  # noqa: E402
 from registros_achados import carregar  # noqa: E402
+from comum import sha256  # noqa: E402
 import sugestoes_quadros  # noqa: E402
 
 
@@ -128,6 +129,43 @@ class MontagemTest(unittest.TestCase):
                 revisao_humana.salvar_do_exemplo(self.root, self.caso, 'R001', 'r3_sintese', **pedido)
         finally:
             marca.write_bytes(guardada)
+
+    def test_conversa_concluida_da_analise_pronta(self):
+        """Lume's request: the ready analysis as a finished conversation, listed, with the question, the sources and the
+        published answer, each citation opening the original; no cost."""
+        import re
+        from codex_apuracao import Conversas
+        from test_codex_integracao import FakeServer
+        manager = Conversas(self.root, FakeServer)
+        self.addCleanup(manager.close)
+        item, = manager.listar(self.caso)['conversas']
+        self.assertEqual((item['id'], item['estado'], item['rodadas'], item['custos'], item['retomavel']),
+                         (self.info['conversa'], 'concluido', ['R001'], {}, False))
+        eventos = manager.eventos(item['id'])['eventos']
+        self.assertEqual([e['seq'] for e in eventos], list(range(1, len(eventos) + 1)))
+        tipos = [e['tipo'] for e in eventos]
+        self.assertEqual((tipos[0], tipos[-2], tipos[-1]), ('pergunta', 'resposta', 'estado'))
+        resposta = eventos[-2]['dados']
+        self.assertTrue(resposta['publicada'] and resposta['fase'] == 'final_answer')
+        fontes = {e['dados']['referencia']: e['dados'] for e in eventos if e['tipo'] == 'fonte'}
+        citadas = set(re.findall(r'\[fonte:([^\]\n]+)\]', resposta['texto']))
+        self.assertTrue(citadas and citadas <= set(fontes))
+        for referencia in citadas:
+            caminho = manager.fonte(item['id'], referencia)
+            self.assertEqual(sha256(caminho), fontes[referencia]['original_sha256'])
+        self.assertNotIn('uso', tipos)
+        execucao = json.loads((self.root / f'execucoes/{self.caso}/R001/saidas/codex_execucao.json').read_text(encoding='utf-8'))
+        self.assertEqual((execucao['estado'], execucao['publicacao_achados']['revisao']), ('concluido', 'r3_sintese'))
+
+    def test_marca_traz_a_conversa_e_o_convite(self):
+        import conferencia_redacao
+        marca = exemplo.marca(self.root, self.caso)
+        self.assertEqual(marca['conversa'], self.info['conversa'])
+        registro, = conferencia_redacao.COLECAO.listar(self.root, self.caso)
+        convite = marca['convite_a_revisar']
+        self.assertEqual(convite['redacao_id'], registro['id'])
+        afirmacao = next(a for a in registro['estado']['afirmacoes'] if a['id'] == convite['afirmacao_id'])
+        self.assertEqual(afirmacao['texto'].strip(), 'O novo valor global é de R$ 10.937.500,00.')
 
     def test_sem_custo_e_sem_ocr_inventado(self):
         run = self.root / f'execucoes/{self.caso}/R001'

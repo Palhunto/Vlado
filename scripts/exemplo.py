@@ -21,6 +21,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import re
 import tempfile
 import uuid
 
@@ -119,6 +120,12 @@ def _cadastrar(root: Path, caso: str, dados: dict) -> None:
             cadastro.publicar(root, plano, trabalho, resultados, ligar=False)
 
 
+def referencia_da_conversa(caso, nativa) -> str:
+    """The conversation-scoped reference of an index passage, as the Mesa gives it (codex_apuracao, acao=buscar)."""
+    import hashlib
+    return hashlib.sha256(f'{caso}/R001/sqlite/{nativa}'.encode()).hexdigest()
+
+
 def _evidencia(root, caso, identificador, valor, documento_id):
     """An indexed evidence of the example's round, by the literal search of its passage (as fluxo_codex.evidence)."""
     from indice_sqlite import pesquisar
@@ -198,7 +205,7 @@ def _achados(root: Path, caso: str, conteudo: dict) -> dict:
     sintese = deepcopy(revisao)
     sintese.update(revisao='r3_sintese', anterior={'revisao': 'r2_revisao', 'registros_sha256': recibo['manifesto']['registros_sha256']})
     sintese['procedencia'].append(_procedencia('sintese'))
-    referencias = {e['id']: e['indice']['referencia'] for e in sintese['evidencias']}
+    referencias = {e['id']: referencia_da_conversa(caso, e['indice']['referencia']) for e in sintese['evidencias']}
     texto = '\n'.join(conteudo['briefing'])
     for eid, referencia in referencias.items():
         texto = texto.replace('{' + eid + '}', referencia)
@@ -213,7 +220,8 @@ def _achados(root: Path, caso: str, conteudo: dict) -> dict:
     sugestoes_quadros.gravar(run, sintese, [conteudo['sugestao']], VERSAO_MESA)  # before publishing, as the Mesa does
     recibo = publicar(root, caso, 'R001', sintese)
     construir(root, caso, 'R001', 'r3_sintese', 'g1')
-    return {'registros_sha256': recibo['manifesto']['registros_sha256'], 'dados': sintese}
+    return {'registros_sha256': recibo['manifesto']['registros_sha256'], 'dados': sintese,
+            'briefing_sha256': sha256(run / 'saidas/08_briefing.md'), 'briefing': texto + '\n'}
 
 
 def _diligencia(root, caso, conteudo, publicado, conta=None):
@@ -267,6 +275,63 @@ def _texto_da_materia(root, caso, conteudo, publicado):
     return registro
 
 
+def _conversa(root, caso, conta, conteudo, publicado) -> str:
+    """The finished conversation of the ready analysis (Lume's request): the question, the sources read (one 'fonte' per
+    cited passage, taken from the index without spending the reading ceiling) and the published answer, as a Mesa run
+    leaves them; and the round's execution record, which the continuity and the cost history read. Nothing billed:
+    no usage event and no cost per round."""
+    import codex_apuracao
+    from indice_sqlite import ler_passagem
+    agora = datetime.now(timezone.utc).isoformat()
+    run = root / 'execucoes' / caso / 'R001'
+    manifesto = ler_json(run / f'entradas/casos/{caso}/manifesto.json')
+    nomes = {d['id']: d.get('nome_recebido') for d in manifesto['documentos']}
+    identificador = uuid.uuid4().hex
+    situacao = codex_apuracao.montar_situacao('concluido')
+    meta = {'id': identificador, 'caso': caso, 'titulo': conteudo['pergunta'][:120], 'corpus_id': manifesto['corpus_id'],
+            'criada_em_utc': agora, 'estado': 'concluido', 'situacao': situacao, 'thread_id': None, 'rodadas': ['R001'],
+            'turn_id': None, 'modelo': None, 'dono': None, 'politica': 'read-only; on-request; sem web/conectores/shell',
+            'conta': None, 'pergunta_atual': conteudo['pergunta'], 'rodada_pergunta': 'R001', 'rodada': 'R001',
+            'retomadas': 0, 'exemplo': True}
+    if isinstance(conta, str) and re.fullmatch(r'[0-9a-f]{16}', conta):
+        meta['criada_por'] = conta
+    eventos = [('pergunta', {'texto': conteudo['pergunta']}),
+               ('escopo', {'caso': caso, 'rodada': 'R001', 'corpus_id': manifesto['corpus_id'], 'modelo': None,
+                           'instrucoes': None})]
+    lidas = []
+    for evidencia in publicado['dados']['evidencias']:
+        indice = evidencia['indice']
+        passagem = dict(ler_passagem(root, caso, 'R001', indice['referencia'], registrar=False)['passagem'])
+        passagem.update(referencia=referencia_da_conversa(caso, indice['referencia']), referencia_sqlite=indice['referencia'],
+                        rodada='R001', caso_id=caso, geracao='v1', indice_id=indice['indice_id'],
+                        banco_sha256=indice['banco_sha256'], nome_documento=nomes.get(passagem.get('documento_id')))
+        eventos.append(('fonte', passagem))
+        lidas.append(passagem)
+    publicacao = {'caso': caso, 'rodada': 'R001', 'revisao': 'r3_sintese', 'geracao': 'g1',
+                  'achados': len(publicado['dados']['achados']), 'estado': 'verificado',
+                  'registros_sha256': publicado['registros_sha256']}
+    eventos += [('publicacao', publicacao),
+                ('resposta', {'item': 'publicada-R001', 'texto': publicado['briefing'], 'fase': 'final_answer',
+                              'rodada': 'R001', 'publicada': True, 'sha256': publicado['briefing_sha256'],
+                              'arquivo': f'execucoes/{caso}/R001/saidas/08_briefing.md'}),
+                ('estado', {'estado': 'concluido', 'situacao': 'concluido', 'mensagem': situacao['mensagem'],
+                            'causa': None, 'retomavel': False})]
+    pasta = root / 'conversas' / identificador
+    pasta.mkdir(parents=True)
+    escrever_json(pasta / 'conversa.json', meta, exclusivo=True)
+    linhas = [json.dumps({'seq': n, 'em_utc': agora, 'tipo': tipo, 'dados': dados}, ensure_ascii=False)
+              for n, (tipo, dados) in enumerate(eventos, 1)]
+    (pasta / 'eventos.jsonl').write_bytes(('\n'.join(linhas) + '\n').encode('utf-8'))
+    codex_apuracao.indexar_conversa(root, caso, identificador)
+    escrever_json(run / 'saidas' / 'codex_execucao.json',
+                  {**meta, 'finalizada_em_utc': agora, 'referencias_lidas': lidas, 'etapas_sem_registro': [],
+                   'referencias_pendentes': [], 'publicacao_achados': publicacao, 'etapas_validadas': {},
+                   'comparativo': None, 'uso_tokens': {}, 'modelos_informados': [], 'conferencia_humana': 'nao_realizada',
+                   'revisao_ia_independente': False,
+                   'contaminacao_conhecida': 'apuração de exemplo montada de um pacote fixo, sem modelo'}, exclusivo=True)
+    return identificador
+
+
 def montar(root: Path, conta: str, *, caso: str | None = None, mapear=None, pasta: Path = PACOTE) -> dict:
     """Seed the example of ``conta`` in ``root``: documents, round, findings, suggestion and follow-up, with its mark.
     No model and no network. Returns {caso, versao_pacote}. ValueError with the reason."""
@@ -283,8 +348,14 @@ def montar(root: Path, conta: str, *, caso: str | None = None, mapear=None, past
     publicado = _achados(root, caso, conteudo)
     _conferencia(root, caso, conteudo, publicado)
     _diligencia(root, caso, conteudo, publicado)
-    _texto_da_materia(root, caso, conteudo, publicado)
-    return {'caso': caso, 'versao_pacote': dados['versao']}
+    registro = _texto_da_materia(root, caso, conteudo, publicado)
+    conversa = _conversa(root, caso, conta, conteudo, publicado)
+    convite = next(f['texto'] for f in conteudo['texto_materia']['frases'] if f.get('convite_a_revisar'))
+    afirmacao = next(a['id'] for a in registro['estado']['afirmacoes'] if a['texto'].strip() == convite)
+    marcado = {**marca(root, caso), 'conversa': conversa,
+               'convite_a_revisar': {'redacao_id': registro['id'], 'afirmacao_id': afirmacao}}
+    escrever_json(root / 'casos' / caso / MARCA, marcado)
+    return {'caso': caso, 'versao_pacote': dados['versao'], 'conversa': conversa}
 
 
 def apagar_arquivos(root: Path, caso: str, *, quem: str, gerenciador=None) -> None:
