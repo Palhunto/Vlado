@@ -14,6 +14,8 @@ import unittest
 import uuid
 import zipfile
 
+from pypdf import PdfReader
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import caderno
@@ -156,6 +158,47 @@ class RespostaCorrigidaNoDossieTest(Fixo):
         self.assertIn(limpo('Resposta anterior de'), texto)
         self.assertIn(limpo('“Negamos qualquer irregularidade.”'), texto)
         self.assertIn(limpo('A secretaria reconhece o atraso no repasse.'), texto)
+
+
+class DossieDoExemploTest(Fixo):
+    """CONTRATO_PRIMEIRO_USO, 5 (condição 3 do Maestro): o dossiê do exemplo diz que os documentos são fictícios e a conferência semeada aparece como fictícia."""
+    MARCA = {'estado': 'conferida_no_original', 'por': 'Revisora fictícia do exemplo', 'em_utc': '2026-11-20T10:00:00+00:00', 'origem': 'pacote_de_exemplo'}
+
+    def com_conferencia(self, marca):
+        from unittest.mock import patch
+        import vinculo_ia
+        original = vinculo_ia.leitura
+        return patch.object(vinculo_ia, 'leitura', side_effect=lambda *a, **k: {**original(*a, **k), 'conferencia_humana': marca})
+
+    def test_caso_com_a_marca_do_exemplo_sai_com_o_aviso_na_primeira_pagina(self):
+        self.assertEqual((self.modelo()['cabecalho']['exemplo'], self.modelo()['cabecalho']['aviso_do_exemplo']), (False, None))
+        self.assertNotIn('documentos fictícios', texto_do_pdf(dossies_pdf(self)))
+        (self.root / 'casos/alpha/exemplo.json').write_text(json.dumps({'marca': 'pacote_de_exemplo'}), encoding='utf-8')
+        m = self.modelo()
+        self.assertEqual((m['cabecalho']['exemplo'], m['cabecalho']['aviso_do_exemplo']), (True, 'Exemplo com documentos fictícios.'))
+        primeira_pagina = PdfReader(io.BytesIO(dossies_pdf(self))).pages[0].extract_text()
+        self.assertIn('Exemplo com documentos fictícios.', primeira_pagina)
+
+    def test_a_conferencia_semeada_aparece_como_ficticia_nunca_como_pessoa_real(self):
+        import dossie as modulo
+        ficticia = modulo._conferencia_do_achado({'conferencia_humana': self.MARCA})
+        self.assertEqual((ficticia['ficticia'], ficticia['rotulo']), (True, 'Revisora fictícia do exemplo (conferência fictícia)'))
+        real = modulo._conferencia_do_achado({'conferencia_humana': {**self.MARCA, 'por': 'Ana Lima', 'origem': 'conta_autenticada_da_mesa'}})
+        self.assertEqual((real['ficticia'], real['rotulo']), (False, 'Ana Lima'))
+        self.assertIsNone(modulo._conferencia_do_achado({'conferencia_humana': None}))
+        self.assertIsNone(modulo._conferencia_do_achado({}))
+
+    def test_o_dossie_reconhece_o_exemplo_tambem_pela_origem_da_marca_e_o_pdf_traz_a_linha_da_conferencia(self):
+        with self.com_conferencia(self.MARCA):
+            m = self.modelo()
+            self.assertTrue(m['cabecalho']['exemplo'], 'sem exemplo.json, só pela origem da marca')
+            texto = limpo(texto_do_pdf(dossies_pdf(self)))
+        self.assertIn(limpo('Exemplo com documentos fictícios.'), texto)
+        self.assertIn(limpo('Achado conferido no original por Revisora fictícia do exemplo (conferência fictícia) em'), texto)
+        with self.com_conferencia({**self.MARCA, 'por': 'Ana Lima', 'origem': 'conta_autenticada_da_mesa'}):
+            m = self.modelo()
+            self.assertFalse(m['cabecalho']['exemplo'])
+            self.assertNotIn('fictícia', limpo(texto_do_pdf(dossies_pdf(self))))
 
 
 def dossies_pdf(caso):

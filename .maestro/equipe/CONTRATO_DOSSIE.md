@@ -79,6 +79,8 @@ O contato é uma **diligência do tipo `outro_lado`** (nova entrada de `tipo` na
 
 **Atualização do D1(e): a resposta do outro lado não se apaga.** Uma resposta registrada não some: a correção `{resposta: null}` é recusada («Uma resposta registrada não se apaga»). Corrigir a resposta **acrescenta**: `resposta` é a vigente e `respostas[]` (em `outro-lado-listar`, `outro-lado-registrar` e no dossiê) traz todas, na ordem, cada uma com `forma`, `texto`, `recebida_em`, `registrada_por`, `registrada_em_utc` e `vigente`; no PDF a anterior aparece como «Resposta anterior de X (…): “texto”». As datas não podem ser anteriores ao dia do contato: a data da resposta e o «sem resposta até» (o mesmo dia vale).
 
+**O dossiê do exemplo** (CONTRATO_PRIMEIRO_USO, 5, condição 3). O dossiê reconhece o exemplo pelo `casos/<caso>/exemplo.json` (a marca do servidor; o catálogo leva `exemplo: true`) ou pela origem `pacote_de_exemplo` na conferência do achado: `cabecalho.exemplo` e `cabecalho.aviso_do_exemplo` ("Exemplo com documentos fictícios.", que o PDF põe numa caixa **na primeira página**). Cada evidência da IA traz `conferencia_do_achado` {estado, por, em_utc, origem, ficticia, rotulo}: a conferência semeada sai como «Revisora fictícia do exemplo (conferência fictícia)», nunca como pessoa real; o PDF diz «Achado conferido no original por … em …». A tela separa pela origem, não pelo nome.
+
 ## D2 O modelo do dossiê e o resumo (R-DOS-4, R-DOS-10): `scripts/dossie.py`
 
 `dossie.montar(root, caso, texto_id, conferir_hashes=False)` monta, do estado salvo e sem chamar a IA, o modelo da **versão interna** de onde saem o JSON, o PDF e o pacote (D3 e D4). Nesta entrega a tela usa só o resumo:

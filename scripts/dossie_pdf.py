@@ -303,6 +303,9 @@ def _evidencia(e, est, recortes, entrega=False):
     if e.get('a_ia_disse'):
         ia = e['a_ia_disse']
         base.append(Paragraph(_p(f'A IA disse: suporte «{ia["suporte"]}», natureza «{ia["natureza"]}»'), est['pequeno']))
+    conferencia = e.get('conferencia_do_achado')
+    if conferencia:
+        base.append(Paragraph(_p(f'Achado conferido no original por {conferencia["rotulo"]} em {data_hora(conferencia["em_utc"])}'), est['pequeno']))
     for alt in e.get('alterado_por') or []:
         base.append(Paragraph(_p(f'Alterado por {alt["por"]} em {data_hora(alt["em_utc"])}: {alt["campo"]} de «{alt["de"]}» para «{alt["para"]}»'), est['pequeno']))
     return _caixa([*cabeca, Spacer(1, 3), lado, Spacer(1, 3), *base])
@@ -390,6 +393,9 @@ def _capa(modelo, est):
     pub = c['publicacao']
     itens = [Paragraph('Dossiê de verificação', est['h1']),
              Paragraph(_p(f'{_rotulo_da_versao(modelo).capitalize()} · versão {_numero(modelo)} · {c["titulo"]}'), est['h2'])]
+    if c.get('exemplo'):
+        itens.append(_caixa([Paragraph(f'<b>{_p(c["aviso_do_exemplo"])}</b>', est['caixa'])]))
+        itens.append(Spacer(1, 4))
     if c['antes_da_publicacao']:
         itens.append(_caixa([Paragraph(_p(c['aviso_antes_da_publicacao']), est['caixa'])]))
         itens.append(Spacer(1, 4))

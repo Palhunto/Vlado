@@ -59,6 +59,8 @@ def _origem_da_pagina(doc: dict, pagina) -> tuple[str, dict | None]:
     return ocr_conferido._origem_da_pagina(doc, pagina)
 
 
+ORIGEM_DO_EXEMPLO = 'pacote_de_exemplo'  # a marca que o servidor grava, só no caso de exemplo (CONTRATO_PRIMEIRO_USO, 5)
+AVISO_DO_EXEMPLO = 'Exemplo com documentos fictícios.'
 ORIGENS_DO_SUPORTE = {'ia_aceita': 'Da IA, aceito por {por}', 'ia_alterada': 'Da IA, alterado por {por}', 'pessoa': 'Escolhido por {por}',
                       'nao_registrado': 'Origem do vínculo não registrada (vínculo anterior ao registro)'}
 
@@ -102,6 +104,26 @@ def _origem_do_suporte(vinculo: dict, ligacao: dict | None) -> dict:
                              for campo, a in sorted(alteracoes.items())]}
 
 
+def _conferencia_do_achado(vinculo: dict) -> dict | None:
+    """A conferência humana do achado da IA no original (a marca da revisão dos achados), ou ``None``. A do pacote de exemplo é fictícia e o dossiê a
+    chama assim, nunca como pessoa real: «Revisora fictícia do exemplo (conferência fictícia)»; a tela separa pela origem, não pelo nome."""
+    marca = vinculo.get('conferencia_humana')
+    if not isinstance(marca, dict) or not marca.get('em_utc'):
+        return None
+    ficticia = marca.get('origem') == ORIGEM_DO_EXEMPLO
+    por = marca.get('por') or 'pessoa não identificada'
+    return {'estado': marca.get('estado'), 'por': por, 'em_utc': marca['em_utc'], 'origem': marca.get('origem'), 'ficticia': ficticia,
+            'rotulo': f'{por} (conferência fictícia)' if ficticia else por}
+
+
+def _caso_de_exemplo(root, case) -> bool:
+    """O caso tem a marca do exemplo (``casos/<caso>/exemplo.json``, gravada pelo servidor ao montar o exemplo)."""
+    try:
+        return dentro(root, f'casos/{case}/exemplo.json').is_file()
+    except ValueError:
+        return False
+
+
 def _evidencia(root, case, vinculo: dict, contexto: dict, claim_id=None) -> dict:
     """Uma evidência ligada à afirmação, com tudo o que o dossiê mostra dela. A que não se resolve mais continua listada, com o motivo."""
     docs, recebimentos, origens_por_doc = contexto['documentos'], contexto['recebimentos'], contexto['origens']
@@ -134,7 +156,7 @@ def _evidencia(root, case, vinculo: dict, contexto: dict, claim_id=None) -> dict
             'origem_do_documento': origem, 'recebido_no_vlado': recebimentos.get(vinculo['documento_id']),
             'captura_web': contexto['capturas'].get(vinculo['documento_id']),
             **_origem_do_suporte(vinculo, (contexto.get('ligacoes') or {}).get((claim_id, *ev.identidade(vinculo)))),
-            'alterado_por_pessoa': bool(vinculo.get('alteracoes'))}
+            'alterado_por_pessoa': bool(vinculo.get('alteracoes')), 'conferencia_do_achado': _conferencia_do_achado(vinculo)}
 
 
 def _estado_do_suporte(claim: dict, evidencias: list[dict], justificativa) -> tuple[str, dict, dict]:
@@ -262,6 +284,7 @@ def montar(root, case, texto_id, *, conferir_hashes=False, agora: datetime | Non
     if conferir_hashes:
         verificar_originais(root, case, citados)
     por_estado = {e: sum(1 for a in afirmacoes if a['estado_do_suporte'] == e) for e in ESTADOS}
+    exemplo = _caso_de_exemplo(root, case) or any((e.get('conferencia_do_achado') or {}).get('ficticia') for a in afirmacoes for e in a['evidencias'])
     contatos = {c['id']: c for a in afirmacoes for c in a['outro_lado']['contatos']}
     paginas = [(a_e['documento_id'], (a_e['localizador'] or {}).get('pagina_pdf')) for a in afirmacoes for a_e in a['evidencias'] if a_e.get('disponivel')]
     ocr_conferidos = {(a_e['documento_id'], (a_e['localizador'] or {}).get('pagina_pdf')) for a in afirmacoes for a_e in a['evidencias']
@@ -269,6 +292,7 @@ def montar(root, case, texto_id, *, conferir_hashes=False, agora: datetime | Non
     return {
         'esquema': 1, 'versao': 'interno', 'caso': case, 'texto_id': texto_id,
         'cabecalho': {
+            'exemplo': exemplo, 'aviso_do_exemplo': AVISO_DO_EXEMPLO if exemplo else None,
             'titulo': visao['titulo'], 'versao_do_texto_na_mesa': visao['versao'], 'corpus_id': origem['corpus_id'],
             'manifesto_sha256': origem['manifesto_sha256'], 'snapshot_sha256': origem.get('snapshot_sha256'),
             'rodadas_usadas': _rodadas(afirmacoes_do_texto),
