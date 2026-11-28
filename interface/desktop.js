@@ -398,6 +398,7 @@
       card.dataset.esgotada=String(spent);card.hidden=false;
     }catch(_){card.hidden=true;$('mesa-cota-cabecalho').hidden=true;}
   }
+  window.mostrarAcervo=()=>{if($('documentos-aba').value!=='acervo')chooseTab('acervo');};   // o aviso de sigilo e a área de envio moram no acervo
   window.recarregarAcervo=force=>loadInventory(force);window.definirEstadoAcervo=mensagem=>text('mesa-acervo-status',mensagem);
   window.atualizarCotaBarra=force=>loadQuota(force);   // codex.js chama ao terminar cada pergunta
   loadQuota(true);

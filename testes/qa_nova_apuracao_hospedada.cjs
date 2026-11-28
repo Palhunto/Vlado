@@ -35,6 +35,8 @@ const {chromium} = require(path.join(__dirname, '..', '.ferramentas', 'node', 'n
     await Promise.all([page.waitForURL(url => url.pathname === '/' || url.pathname === '/index.html'), page.click('#entrar-enviar')]);
     await page.waitForSelector('#inicio-nova', {timeout: 20000});
     const titulo = `Obra da escola ${Date.now()}`;
+    // a aba "Pesquisar no conteúdo" fica ativa de antes: o passo 2 tem de abrir no acervo, onde estão o aviso de sigilo e a área de envio
+    await page.evaluate(() => { window.showArea('documentos'); document.getElementById('mesa-aba-pesquisa').click(); window.showArea('inicio'); });
     await page.evaluate(() => document.getElementById('inicio-nova').click());
     await page.waitForSelector('#area-nova:not([hidden])');
     await page.fill('#nova-nome', titulo);
@@ -47,6 +49,16 @@ const {chromium} = require(path.join(__dirname, '..', '.ferramentas', 'node', 'n
         titulo: document.getElementById('area-titulo').textContent.trim(), etapa: document.querySelector('#nova-etapas-2 [aria-current="step"]')?.textContent.trim() || ''};
     });
     assert.equal((await cabecalho()).subtitulo, titulo, 'no passo 2 o subtítulo é o nome digitado');
+    // Item 9 (Sonda): no passo 2, ANTES de qualquer envio, a caixa do aviso de sigilo está à vista e a área de envio bloqueada (a versão vem de /api/sessao, que chega depois do primeiro desenho)
+    await page.waitForSelector('#mesa-acervo:not([hidden])', {timeout: 20000});
+    await page.waitForSelector('#docs-sigilo-caixa', {state: 'visible', timeout: 20000});
+    assert.equal(await page.getAttribute('#documentos-zona', 'aria-disabled'), 'true', 'a área de envio começa bloqueada');
+    assert.equal(await page.isChecked('#docs-sigilo-caixa'), false, 'a caixa começa desmarcada');
+    await page.setInputFiles('#documentos-zona input[type="file"]', arquivo);
+    await page.waitForTimeout(800);
+    assert.equal(await page.evaluate(() => /^apuracao_[0-9a-f]{32}$/.test(window.contextoCaso?.() || '')), false, 'bloqueada: o arquivo escolhido não cria a apuração nem é enviado');
+    await page.check('#docs-sigilo-caixa');
+    assert.equal(await page.getAttribute('#documentos-zona', 'aria-disabled'), null, 'com a caixa marcada a área libera');
     // observa o cabeçalho durante todo o envio: em nenhum momento o seletor ou o subtítulo podem mostrar o identificador cru ou "Nenhuma apuração selecionada"
     await page.evaluate(() => {
       window.__cabecalhos = [];

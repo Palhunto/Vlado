@@ -193,6 +193,8 @@
         // a recusa é da apuração que recebeu o lote: o estado dela (o da página, ou o próprio dela se for outra) volta ao aviso forte; o das outras não muda
         const e = (!caso || caso === s.caso) ? s : (outros.get(caso) || outros.set(caso, {versao: null, confirmado: false, em: null, marcada: false, erro: false, caso}).get(caso));
         if (versao) e.versao = versao; e.confirmado = false; e.marcada = false; e.erro = true; desenhar(); avisar();
+        // o aviso e a área de envio moram no acervo: com a aba "Pesquisar no conteúdo" aberta, a caixa existiria dentro de um painel escondido; volta à aba do acervo
+        if (document.getElementById('docs-sigilo-caixa')?.closest('[hidden]')) window.mostrarAcervo?.();
         // o foco vai à caixa que está à vista (a da página ou a da retomada da conversa)
         for (const id of ['docs-sigilo-caixa', ...extras.map(e => e.idCaixa)]) { const c = document.getElementById(id); if (c && c.offsetParent !== null && !c.closest('[hidden]')) { c.focus(); break; } }
       },
@@ -221,6 +223,11 @@
     };
   })();
   window.addEventListener('provedor-conhecido', () => sigilo.redesenhar());
+  // A sessão chega DEPOIS de a Mesa desenhar a Nova apuração: sem apuração, o estado do aviso nasceu sem a versão (a de /api/sessao) e só `provedor-conhecido` o redesenhava, sem relê-la. Quando a
+  // sessão chega, a Nova apuração relê a versão: a caixa fica à vista e a área de envio bloqueada desde o primeiro momento, e não só depois de o servidor recusar um envio.
+  const aoChegarASessao = () => { if (!sigilo.estado().caso) sigilo.definir(null, ''); else sigilo.redesenhar(); };
+  window.addEventListener('sessao-pronta', aoChegarASessao);
+  if (window.Sessao?.resolvida?.()) aoChegarASessao();
   // ---------- A proteção falha fechada (CONTRATO_DOSSIE; Prumo 74c82c2) ----------
   // Um registro de origem de fonte protegida divergente ou ilegível NÃO tira a proteção: o documento fica protegido até alguém conferir (e, se não se sabe de qual era, todos). O inventário
   // traz origens_divergentes[] ({id, erro, documento_id|null}), origens_divergentes_sem_documento e, em cada documento, origem_divergente. A tela avisa; o texto do erro (do ambiente) não aparece.

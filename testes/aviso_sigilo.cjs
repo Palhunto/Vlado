@@ -135,3 +135,27 @@ test('em inglês o aviso e a frase da área desabilitada estão traduzidos', asy
   assert.match(forte, /I confirm that the documents in this investigation are public or synthetic\./);
   assert.match(texto(mesa.$('documentos-zona')), /Confirm above that the documents are public or synthetic to upload\./);
 });
+
+
+test('Nova apuração, sessão chegando DEPOIS do primeiro desenho: o evento sessao-pronta relê a versão; a caixa fica à vista e a área bloqueada antes de qualquer envio (Sonda, item 9)', async () => {
+  const mesa = abrir({aviso: null}); await mesa.esperar(14);
+  mesa.avaliar("window.definirContextoCaso('', {force: true});"); await mesa.esperar(8);
+  assert.equal(mesa.$('documentos-aviso').children.length, 0, 'sem a sessão ainda não há versão');
+  mesa.avaliar("window.Sessao.dados = () => ({aviso_sigilo: {versao: 1}}); window.dispatchEvent(new Event('sessao-pronta'));"); await mesa.esperar(8);
+  assert.ok(mesa.$('documentos-aviso').querySelector('.docs-sigilo'), 'a caixa à vista');
+  assert.equal(mesa.$('docs-sigilo-caixa').checked, false);
+  assert.equal(mesa.$('documentos-zona').getAttribute('aria-disabled'), 'true', 'a área de envio bloqueada'); assert.match(texto(mesa.$('documentos-zona')), /Confirme acima que os documentos são públicos/);
+  marcar(mesa, true); assert.equal(mesa.$('documentos-zona').getAttribute('aria-disabled'), null, 'marcada, libera');
+  mesa.avaliar("window.dispatchEvent(new Event('sessao-pronta'));"); await mesa.esperar(8);
+  assert.equal(mesa.$('docs-sigilo-caixa').checked, true, 'uma segunda sessao-pronta não desmarca a caixa');
+  assert.deepEqual(mesa.erros, []);
+});
+
+test('a recusa (aviso_sigilo_pendente) com a aba "Pesquisar no conteúdo" ativa volta à aba do acervo, onde a caixa e a área de envio estão à vista', async () => {
+  const mesa = abrir({aviso: {versao: 1, confirmado: true, confirmado_em_utc: '2026-11-20T10:00:00Z'}}); await mesa.esperar(14);
+  mesa.$('mesa-aba-pesquisa').click(); await mesa.esperar(6);
+  assert.equal(mesa.$('mesa-acervo').hidden, true, 'a pesquisa está aberta e o acervo escondido');
+  mesa.avaliar("window.Documentos.sigilo.recusado(2);"); await mesa.esperar(8);
+  assert.equal(mesa.$('mesa-acervo').hidden, false, 'a recusa leva ao acervo'); assert.ok(mesa.$('docs-sigilo-caixa'), 'a caixa existe'); assert.equal(mesa.$('docs-sigilo-caixa').closest('[hidden]'), null, 'e está à vista');
+  assert.equal(mesa.$('mesa-aba-acervo').getAttribute('aria-pressed'), 'true');
+});
