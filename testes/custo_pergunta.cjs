@@ -146,10 +146,13 @@ test('R1 da Coruja: uma chamada real abaixo de um centavo (0.000660) aparece com
   assert.ok(atividades.every(l => /· menos de R\$ 0,01$/.test(l)), atividades.join(' | '));
   assert.doesNotMatch(f.mesa.$('codex-atividades').textContent, /R\$ 0,00/);
   assert.equal(f.mesa.$('codex-execucao-gasto').textContent, 'Gasto até agora: menos de R$ 0,01', 'a soma de valores pequenos também não vira R$ 0,00');
-  for (const est of [{minimo_brl: '0.00', maximo_brl: '0.00', abaixo_de_um_centavo: true}, {minimo_brl: '0.000660', maximo_brl: '0.000660'}]) {
+  for (const est of [{minimo_brl: '0.00', maximo_brl: '0.00', minimo_abaixo_de_um_centavo: true, maximo_abaixo_de_um_centavo: true}, {minimo_brl: '0.000660', maximo_brl: '0.000660'}]) {
     const g = await abrir({estimativa: () => EST({estimativa: est})}); assert.equal(linha(g).textContent, 'Custo estimado: menos de R$ 0,01 · trechos vão ao provedor de IA');
   }
-  const en = await abrir({idioma: 'en', estimativa: () => EST({estimativa: {minimo_brl: '0.00', maximo_brl: '0.00', abaixo_de_um_centavo: true}})});
+  // N1 da Coruja (Viga, 5222f4c): a estimativa marca cada ponta; só o mínimo abaixo de um centavo dá "menos de R$ 0,01 a 1,40"
+  const pontaBaixa = await abrir({estimativa: () => EST({estimativa: {minimo_brl: '0.00', maximo_brl: '1.40', minimo_abaixo_de_um_centavo: true, maximo_abaixo_de_um_centavo: false}})});
+  assert.equal(linha(pontaBaixa).textContent, 'Custo estimado: menos de R$ 0,01 a 1,40 · trechos vão ao provedor de IA');
+  const en = await abrir({idioma: 'en', estimativa: () => EST({estimativa: {minimo_brl: '0.00', maximo_brl: '0.00', minimo_abaixo_de_um_centavo: true, maximo_abaixo_de_um_centavo: true}})});
   assert.equal(linha(en).textContent, 'Estimated cost: less than R$ 0,01 · passages are sent to the AI provider', 'o real fica no formato brasileiro nos dois idiomas');
   assert.deepEqual(f.mesa.erros, []);
 });

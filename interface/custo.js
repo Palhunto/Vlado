@@ -14,11 +14,13 @@ window.Custo = (() => {
   const menosDeUmCentavo = (v, abaixo) => abaixo === true || (numero(v) !== null && numero(v) > 0 && numero(v) < 0.01);
   const valor = (v, abaixo = false) => v === undefined || v === null || v === '' ? '' : menosDeUmCentavo(v, abaixo) ? t('menos de R$ 0,01') : reais(v);
   // Faixa com o símbolo uma vez só: "R$ 0,90 a 1,40" / "R$ 0,90 to 1,40"; mínimo igual ao máximo: um valor só
-  const faixa = (min, max, abaixo = false) => {
+  // A estimativa marca cada ponta (minimo_abaixo_de_um_centavo, maximo_abaixo_de_um_centavo): com o máximo abaixo de um centavo a faixa toda é "menos de R$ 0,01"; só o mínimo, "menos de R$ 0,01 a 1,40"
+  const faixa = (min, max, abaixoMin = false, abaixoMax = false) => {
     const a = numero(min), b = numero(max);
     if (a === null || b === null) return '';
-    if (a === b) return abaixo || b < 0.01 ? t('menos de R$ 0,01') : reais(b);
-    return t('{min} a {max}', {min: valor(a, abaixo && a < 0.01), max: abaixo || b < 0.01 ? t('menos de R$ 0,01') : formato(b)});
+    if (abaixoMax === true || b < 0.01) return t('menos de R$ 0,01');
+    if (a === b) return reais(b);
+    return t('{min} a {max}', {min: abaixoMin === true || a < 0.01 ? t('menos de R$ 0,01') : reais(a), max: formato(b)});
   };
 
   const LINHA = 'Trechos vão ao provedor de IA';
@@ -41,7 +43,7 @@ window.Custo = (() => {
     if (bloqueado !== limite) { bloqueado = limite; avisarMudanca(); }
     el.className = 'small custo-linha';
     if (!e || !faixa(e.minimo_brl, e.maximo_brl)) { el.textContent = t(LINHA); return; }
-    const f = faixa(e.minimo_brl, e.maximo_brl, e.abaixo_de_um_centavo === true), partes = [];
+    const f = faixa(e.minimo_brl, e.maximo_brl, e.minimo_abaixo_de_um_centavo === true, e.maximo_abaixo_de_um_centavo === true), partes = [];
     if (aviso?.codigo === 'pode_parar_no_meio') {
       el.className = 'small custo-linha custo-aviso';
       el.textContent = `${t('! Custo estimado: {faixa}, mais do que resta na sua cota. A análise pode parar no meio.', {faixa: f})}`;
