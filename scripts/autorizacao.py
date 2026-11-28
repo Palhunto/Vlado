@@ -182,7 +182,7 @@ _linhas(MATRIZ, 'caso', 'E', 'sim|sim|—|—|—', 'redacao-revisar redacao-jus
 _linhas(MATRIZ, 'caso', 'L', LEITURA, 'lai-perfis lai-calcular lai-listar lai-detalhe lai-texto-recurso')
 _linhas(MATRIZ, 'caso', 'E', MESA, 'lai-criar lai-evento lai-duplicar')
 # Dossiê de verificação: a matéria como foi publicada (R-DOS-2). Resolvem pela apuração; registrar e corrigir são de quem trabalha.
-_linhas(MATRIZ, 'caso', 'L', LEITURA, 'publicacao-listar publicacao-ver origem-listar ocr-listar outro-lado-listar')
+_linhas(MATRIZ, 'caso', 'L', LEITURA, 'publicacao-listar publicacao-ver origem-listar ocr-listar outro-lado-listar dossie-resumo')
 _linhas(MATRIZ, 'caso', 'E', MESA, 'publicacao-registrar publicacao-corrigir ocr-conferir outro-lado-registrar')
 # A origem de um documento é metadado de quem cadastra documentos (dono e repórter); o editor não envia documentos.
 _linhas(MATRIZ, 'caso', 'E', 'sim|—|sim|—|—', 'origem-registrar')
