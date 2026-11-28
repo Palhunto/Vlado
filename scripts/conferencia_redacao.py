@@ -103,7 +103,7 @@ def _texto_integral(value, field, maximum):
 
 def _fim_valido(text, end):
     """Um ponto final encerra frase, salvo abreviação conhecida ou inicial de nome ("J. Silva")."""
-    punct = text[:end].rstrip('"\'”»)]')
+    punct = text[max(0, end - 80):end].rstrip('"\'”»)]')  # só o fim importa: copiar o texto inteiro a cada frase é quadrático
     if not punct.endswith('.') or punct.endswith('..'):
         return True  # "!", "?", "…" e reticências encerram a frase
     match = re.search(r'(\w+)\.$', punct)

@@ -9,6 +9,7 @@ sobrescreve. A captura da página publicada só vale a pedido do jornalista (``A
 """
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime, timezone
 import difflib
 import hashlib
@@ -22,8 +23,9 @@ import lai
 PADROES = {'texto_id': None, 'titulo': None, 'veiculo': None, 'autores': [], 'url': None, 'publicado_em': None, 'texto': None,
            'texto_sha256': None, 'versao_mesa': None, 'vinculos': [], 'fora_da_publicacao': [], 'correcoes': []}
 CAMPOS_REGISTRO = {'texto_id', 'titulo', 'veiculo', 'autores', 'url', 'publicado_em', 'texto'}
-CAMPOS_CORRECAO = {'em', 'o_que_mudou', 'afirmacoes', 'texto'}
+CAMPOS_CORRECAO = {'em', 'o_que_mudou', 'afirmacoes', 'texto', 'versao_mesa'}
 SEMELHANCA_PUBLICADA = 0.85  # abaixo disso a frase publicada não é a afirmação da Mesa: o repórter confere à mão
+PARES_EM_COMUM = 0.55  # corte barato antes do cálculo caro da semelhança (veja ``ligar_afirmacoes``)
 LIMITE_AUTORES = 10
 LIMITE_CORRECOES = 100
 
@@ -62,8 +64,13 @@ def _paragrafo_de(spans, posicao: int):
 
 
 def ligar_afirmacoes(texto: str, afirmacoes: list[dict], identificadores: dict) -> tuple[list[dict], list[dict]]:
-    """Cada afirmação da Mesa ligada ao trecho do texto publicado: idêntica (mesma frase, sem contar acento, caixa e espaços) ou
-    alterada (parecida, a partir de ``SEMELHANCA_PUBLICADA``, que a pessoa confere); sem par, vai para ``fora_da_publicacao``."""
+    """Cada afirmação da Mesa ligada ao trecho do texto publicado: idêntica (mesma frase, sem contar acento, caixa e espaços) ou alterada
+    (parecida, a partir de ``SEMELHANCA_PUBLICADA``, que a pessoa confere); sem par, vai para ``fora_da_publicacao``.
+
+    A ligação das alteradas é **global**: todas as afirmações sem frase idêntica são comparadas com todos os trechos que sobraram de uma vez, e
+    os pares valem do mais parecido para o menos, cada afirmação e cada trecho no máximo uma vez. Uma afirmação não toma o trecho que é mais
+    parecido com outra (R$ 10 mi em 2019 não leva o trecho de R$ 12 mi em 2020 que a afirmação publicada ocupa); o empate vai para a afirmação
+    que vem antes na Mesa."""
     segmentos = redacao.dividir(texto)
     spans = _paragrafos(texto)
     usados, achados = set(), {}
@@ -76,23 +83,42 @@ def ligar_afirmacoes(texto: str, afirmacoes: list[dict], identificadores: dict) 
                 usados.add(n)
                 achados[claim['id']] = (n, 'identica', 1.0)
                 break
-    for claim in afirmacoes:
+    restantes = [n for n in range(len(segmentos)) if n not in usados]
+    normais = {n: redacao._normal(segmentos[n]['texto']) for n in restantes}  # cada texto é normalizado uma vez, não uma por par
+    letras = {n: Counter(normais[n]) for n in restantes}
+    pares_de_letras = {n: Counter(zip(normais[n], normais[n][1:])) for n in restantes}
+    pares = []
+    comparador = difflib.SequenceMatcher(None, autojunk=False)
+    for ordem, claim in enumerate(afirmacoes):
         if claim['id'] in achados:
             continue
-        melhor, nota = None, SEMELHANCA_PUBLICADA
         base = redacao._normal(claim['texto'])
-        for n, segmento in enumerate(segmentos):
-            if n in usados:
+        comparador.set_seq2(base)  # o que se calcula da afirmação serve a todos os trechos
+        letras_base, pares_base = Counter(base), Counter(zip(base, base[1:]))
+        for n in restantes:
+            # Os limites superiores do ``ratio`` (o tamanho e as letras em comum) descartam quase todos os pares antes do cálculo caro.
+            soma = len(base) + len(normais[n])
+            if not soma or 2 * min(len(base), len(normais[n])) < SEMELHANCA_PUBLICADA * soma:
                 continue
-            comparador = difflib.SequenceMatcher(None, base, redacao._normal(segmento['texto']))
-            if comparador.real_quick_ratio() < nota or comparador.quick_ratio() < nota:
+            menor, maior = (letras_base, letras[n]) if len(letras_base) <= len(letras[n]) else (letras[n], letras_base)
+            if 2 * sum(min(v, maior.get(k, 0)) for k, v in menor.items()) < SEMELHANCA_PUBLICADA * soma:
                 continue
+            # Uma razão de 0,85 deixa ao menos ~70% dos pares de letras vizinhas em comum (cada diferença quebra no máximo um par): o corte
+            # em 55% só descarta o que não chega lá, com folga.
+            menor, maior = (pares_base, pares_de_letras[n]) if len(pares_base) <= len(pares_de_letras[n]) else (pares_de_letras[n], pares_base)
+            if 2 * sum(min(v, maior.get(k, 0)) for k, v in menor.items()) < PARES_EM_COMUM * (soma - 2):
+                continue
+            comparador.set_seq1(normais[n])
             razao = comparador.ratio()
-            if razao >= nota:
-                melhor, nota = n, razao
-        if melhor is not None:
-            usados.add(melhor)
-            achados[claim['id']] = (melhor, 'alterada', round(nota, 3))
+            if razao >= SEMELHANCA_PUBLICADA:
+                pares.append((-razao, ordem, n))
+    ocupadas = set()
+    for menos_razao, ordem, n in sorted(pares):
+        claim = afirmacoes[ordem]
+        if claim['id'] in achados or n in ocupadas:
+            continue
+        ocupadas.add(n)
+        achados[claim['id']] = (n, 'alterada', round(-menos_razao, 3))
     vinculos, fora = [], []
     for claim in afirmacoes:
         if claim['id'] in achados:
@@ -136,11 +162,18 @@ def _regras(state):
         ev.texto(correcao['o_que_mudou'], 'O que mudou', 1000)
 
 
-def _afirmacoes_da_versao(root, case, texto_id):
-    """As afirmações do texto da Mesa, na última versão e com os identificadores estáveis (``AF-<apuração>-<nº>``)."""
+def _afirmacoes_da_versao(root, case, texto_id, versao=None):
+    """As afirmações do texto da Mesa e os identificadores estáveis (``AF-<apuração>-<nº>``): as da última versão ou, com ``versao``, as dessa
+    versão do texto (a última revisão dela). A correção publicada se liga a elas, não às da Mesa de hoje, que pode ter outro texto."""
     registro = redacao.detalhe(root, case, texto_id)
     ordem = redacao._ordem_do_texto(root, case, texto_id)
-    return registro['estado'], redacao._identificadores(case, ordem, registro['historico'])
+    identificadores = redacao._identificadores(case, ordem, registro['historico'])
+    if versao is None or versao == registro['estado']['versao']:
+        return registro['estado'], identificadores
+    do_texto = [e['estado'] for e in registro['historico'] if e['estado']['versao'] == versao]
+    if not do_texto:
+        raise ValueError(f'O texto da Mesa não tem a versão {versao}.')
+    return do_texto[-1], identificadores
 
 
 def _ja_publicado(root, case, texto_id, exceto=None):
@@ -169,7 +202,8 @@ def _normalizar(root, case, data, atual, identificador):
         return state
     from copy import deepcopy
     state = deepcopy({k: atual[k] for k in PADROES})
-    if set(data) not in ({'correcoes'}, {'correcoes', 'texto'}) or not isinstance(data['correcoes'], list) or len(data['correcoes']) != 1:
+    if (not {'correcoes'} <= set(data) <= {'correcoes', 'texto', 'versao_mesa'} or not isinstance(data['correcoes'], list) or len(data['correcoes']) != 1
+            or 'versao_mesa' in data and 'texto' not in data):
         raise ValueError('Campos inválidos na correção publicada.')
     item = data['correcoes'][0]
     if not isinstance(item, dict) or set(item) - {'em', 'o_que_mudou', 'afirmacoes'} or not {'em', 'o_que_mudou'} <= set(item):
@@ -187,10 +221,13 @@ def _normalizar(root, case, data, atual, identificador):
     state['correcoes'].append({'em': _quando(item['em'], 'Correção'), 'o_que_mudou': ev.texto(item['o_que_mudou'], 'O que mudou', 1000),
                                'afirmacoes': sorted(afetadas), 'texto_sha256': _hash_do_texto(texto_novo) if texto_novo else None})
     if texto_novo:
-        estado_texto, identificadores = _afirmacoes_da_versao(root, case, state['texto_id'])
-        da_versao = [c for c in estado_texto['afirmacoes']]
-        state['texto'], state['texto_sha256'] = texto_novo, _hash_do_texto(texto_novo)
-        state['vinculos'], state['fora_da_publicacao'] = ligar_afirmacoes(texto_novo, da_versao, identificadores)
+        # Religa contra a versão da Mesa que foi publicada (``versao_mesa``), não contra a de hoje; só a pessoa muda a versão, dizendo qual.
+        versao = data.get('versao_mesa', state['versao_mesa'])
+        if type(versao) is not int or versao < 1:
+            raise ValueError('Versão do texto da Mesa inválida.')
+        estado_texto, identificadores = _afirmacoes_da_versao(root, case, state['texto_id'], versao)
+        state['texto'], state['texto_sha256'], state['versao_mesa'] = texto_novo, _hash_do_texto(texto_novo), versao
+        state['vinculos'], state['fora_da_publicacao'] = ligar_afirmacoes(texto_novo, list(estado_texto['afirmacoes']), identificadores)
     _regras(state)
     return state
 
@@ -249,10 +286,13 @@ def registrar(root, data, conta=None):
 
 
 def corrigir(root, data, conta=None):
-    """``{…, id, anterior_sha256, em: {data, hora, fuso}, o_que_mudou, afirmacoes?, texto?}``: uma correção publicada depois."""
+    """``{…, id, anterior_sha256, em: {data, hora, fuso}, o_que_mudou, afirmacoes?, texto?, versao_mesa?}``: uma correção publicada depois. Com
+    ``texto``, as afirmações se religam à versão da Mesa que foi publicada; ``versao_mesa`` (só com ``texto``) diz que o texto corrigido é de
+    outra versão da Mesa, e fica registrada."""
     _campos(data, {'id', 'anterior_sha256', *CAMPOS_CORRECAO})
     corpo = {k: v for k, v in data.items() if k not in CAMPOS_CORRECAO}
     corpo['correcoes'] = [{k: data[k] for k in ('em', 'o_que_mudou', 'afirmacoes') if k in data}]
-    if 'texto' in data:
-        corpo['texto'] = data['texto']
+    for campo in ('texto', 'versao_mesa'):
+        if campo in data:
+            corpo[campo] = data[campo]
     return COLECAO.salvar(root, corpo, 'atualizar', conta)

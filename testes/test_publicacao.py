@@ -4,8 +4,10 @@ O texto final, a URL, o veículo, os autores e a data e hora da publicação fic
 texto da Mesa é ligada ao trecho publicado (idêntica, alterada ou fora da publicação). A correção publicada depois é um registro novo.
 Sem modelo e sem rede.
 """
+import difflib
 import hashlib
 from pathlib import Path
+import random
 import sys
 import unittest
 import uuid
@@ -123,6 +125,64 @@ class RegistroTest(Base):
         self.assertEqual((v['versao_mesa'], len(v['vinculos'])), (1, 3), 'o registro continua ligado às afirmações da versão em que foi feito')
 
 
+class LigacaoGlobalTest(Base):
+    """B1 (Coruja): a ligação das frases alteradas é global, não afirmação por afirmação."""
+    PUBLICADO_DA_CENA = 'Título da matéria.\n\nA obra custou R$ 12 milhões em 2020 segundo o contrato firmado.'
+    MESA_DA_CENA = 'A obra custou R$ 10 milhões em 2019 segundo o contrato. A obra custou R$ 12 milhões em 2020 segundo o contrato.'
+
+    def test_a_afirmacao_parecida_nao_toma_o_trecho_de_outra_mais_parecida(self):
+        texto = self.criar(self.MESA_DA_CENA)
+        primeira, segunda = texto['estado']['afirmacoes']
+        trecho = 'A obra custou R$ 12 milhões em 2020 segundo o contrato firmado.'
+        razao = lambda x: difflib.SequenceMatcher(None, redacao._normal(trecho), redacao._normal(x)).ratio()
+        self.assertGreaterEqual(razao(primeira['texto']), publicacao.SEMELHANCA_PUBLICADA, 'a primeira também chega ao limite')
+        self.assertGreater(razao(segunda['texto']), razao(primeira['texto']), 'mas a segunda é a mais parecida')
+        v = self.ver(self.registrar(texto_id=texto['id'], texto=self.PUBLICADO_DA_CENA))
+        self.assertEqual([(x['afirmacao_id'], x['estado'], x['trecho']) for x in v['vinculos']], [(segunda['id'], 'alterada', trecho)])
+        self.assertEqual([x['afirmacao_id'] for x in v['fora_da_publicacao']], [primeira['id']])
+        self.assertEqual((v['afirmacoes_ligadas'], v['afirmacoes_fora_da_publicacao']), (1, 1))
+
+    def test_cada_trecho_serve_a_uma_afirmacao_so_e_a_primeira_na_mesa_leva_a_identica(self):
+        mesa = 'A obra custou R$ 12 milhões em 2020 segundo o contrato firmado.'
+        afirmacoes = [{'id': 'A1', 'texto': mesa, 'texto_sha256': redacao._digest(mesa)}, {'id': 'A2', 'texto': mesa, 'texto_sha256': redacao._digest(mesa)}]
+        vinculos, fora = publicacao.ligar_afirmacoes(mesa, afirmacoes, {'A1': 'AF-1', 'A2': 'AF-2'})
+        self.assertEqual([(v['afirmacao_id'], v['estado']) for v in vinculos], [('A1', 'identica')])
+        self.assertEqual([f['afirmacao_id'] for f in fora], ['A2'])
+
+    def test_o_resultado_e_o_da_atribuicao_global_sem_atalho_numa_massa_de_frases(self):
+        """Os cortes baratos antes do cálculo da semelhança não mudam o resultado: compara com a mesma regra, sem corte nenhum."""
+        sorteio = random.Random(11)
+        palavras = 'obra contrato prefeitura valor milhões empresa licitação pagamento município órgão relatório auditoria aditivo processo'.split()
+        frases = [' '.join(sorteio.choice(palavras) for _ in range(sorteio.randint(7, 12))).capitalize() + f' em {sorteio.randint(2015, 2024)}.' for _ in range(70)]
+        publicado = '\n'.join(frases)
+        mesa = []
+        for i, f in enumerate(frases[:60]):
+            texto = f if i % 3 == 0 else f.replace(' em 20', ' em 19', 1) if i % 3 == 1 else ' '.join(sorteio.choice(palavras) for _ in range(9)) + '.'
+            mesa.append({'id': f'A{i:03d}', 'texto': texto, 'texto_sha256': redacao._digest(texto)})
+        identificadores = {a['id']: f'AF-{a["id"]}' for a in mesa}
+        vinculos, fora = publicacao.ligar_afirmacoes(publicado, mesa, identificadores)
+        segmentos = redacao.dividir(publicado)
+        usados, esperado = set(), {}
+        for a in mesa:
+            n = next((n for n, s in enumerate(segmentos) if n not in usados and redacao._digest(s['texto']) == a['texto_sha256']), None)
+            if n is not None:
+                usados.add(n)
+                esperado[a['id']] = (n, 'identica')
+        pares = sorted((-r, ordem, n) for ordem, a in enumerate(mesa) if a['id'] not in esperado for n, s in enumerate(segmentos) if n not in usados
+                       for r in [difflib.SequenceMatcher(None, redacao._normal(s['texto']), redacao._normal(a['texto'])).ratio()]
+                       if r >= publicacao.SEMELHANCA_PUBLICADA)
+        ocupados = set()
+        for _, ordem, n in pares:
+            if mesa[ordem]['id'] not in esperado and n not in ocupados:
+                ocupados.add(n)
+                esperado[mesa[ordem]['id']] = (n, 'alterada')
+        obtido = {v['afirmacao_id']: (next(n for n, s in enumerate(segmentos) if s['inicio'] == v['inicio']), v['estado']) for v in vinculos}
+        self.assertEqual(obtido, esperado)
+        self.assertEqual({f['afirmacao_id'] for f in fora}, {a['id'] for a in mesa} - set(esperado))
+        self.assertGreater(sum(1 for e in esperado.values() if e[1] == 'alterada'), 5, 'a massa de teste tem frases alteradas')
+        self.assertEqual(len({v['inicio'] for v in vinculos}), len(vinculos), 'nenhum trecho serve a duas afirmações')
+
+
 class CorrecaoTest(Base):
     def corrigir(self, registro, **extra):
         return publicacao.corrigir(self.root, self.base(id=registro['id'], anterior_sha256=registro['sha256'],
@@ -152,6 +212,38 @@ class CorrecaoTest(Base):
         self.assertEqual((terceira['estado'], terceira['trecho']), ('alterada', 'A obra parou em abril.'))
         antigo = publicacao.COLECAO.detalhe(self.root, 'alpha', registro['id'])['historico'][0]['estado']
         self.assertEqual(antigo['texto'], PUBLICADO, 'o texto publicado antes da correção continua no histórico')
+
+    def test_a_correcao_com_texto_religa_contra_a_versao_da_mesa_que_foi_publicada_e_nao_a_de_hoje(self):
+        """B2 (Coruja): a Mesa foi para a versão 2 depois da publicação; a correção não pode trocar as afirmações publicadas pelas da versão 2."""
+        registro = self.registrar()
+        ids_v1 = {c['id'] for c in self.texto['estado']['afirmacoes']}
+        v2 = redacao.nova_versao(self.root, self.base(id=self.texto['id'], anterior_sha256=self.texto['sha256'],
+                                                      texto='A fonte declara valor 12. O valor foi pago em 2022. A obra parou em março. Surgiu uma frase nova.'))
+        ids_v2 = {c['id'] for c in v2['estado']['afirmacoes']}
+        self.assertTrue(ids_v2 - ids_v1, 'a versão 2 tem afirmações que a 1 nunca teve')
+        v = self.ver(self.corrigir(registro, texto=PUBLICADO.replace('março', 'abril')))
+        self.assertEqual(v['versao_mesa'], 1)
+        self.assertEqual({x['afirmacao_id'] for x in v['vinculos']} | {x['afirmacao_id'] for x in v['fora_da_publicacao']}, ids_v1)
+        self.assertFalse({x['afirmacao_id'] for x in v['fora_da_publicacao']} & (ids_v2 - ids_v1), 'nada da versão 2 entra como "fora"')
+        self.assertEqual(len(v['vinculos']), 3, 'as três afirmações publicadas continuam ligadas')
+        self.assertEqual(v['texto_da_mesa'], {'versao_atual': 2, 'mudou_desde_o_registro': True})
+
+    def test_a_versao_nova_da_mesa_so_vale_quando_a_pessoa_a_registra_e_existe(self):
+        registro = self.registrar()
+        v2 = redacao.nova_versao(self.root, self.base(id=self.texto['id'], anterior_sha256=self.texto['sha256'],
+                                                      texto='A fonte declara valor 12. O valor foi pago em 2022. A obra parou em março.'))
+        corrigido = self.corrigir(registro, texto=PUBLICADO.replace('2021', '2022'), versao_mesa=2)
+        v = self.ver(corrigido)
+        self.assertEqual(v['versao_mesa'], 2)
+        self.assertEqual({x['afirmacao_id'] for x in v['vinculos']} | {x['afirmacao_id'] for x in v['fora_da_publicacao']}, {c['id'] for c in v2['estado']['afirmacoes']})
+        historico = publicacao.COLECAO.detalhe(self.root, 'alpha', registro['id'])['historico']
+        self.assertEqual([e['estado']['versao_mesa'] for e in historico], [1, 2], 'a troca de versão fica no histórico')
+        for extra, trecho in (({'texto': PUBLICADO.replace('março', 'abril'), 'versao_mesa': 9}, 'não tem a versão 9'),
+                              ({'texto': PUBLICADO.replace('março', 'abril'), 'versao_mesa': 0}, 'Versão do texto'),
+                              ({'texto': PUBLICADO.replace('março', 'abril'), 'versao_mesa': '1'}, 'Versão do texto'),
+                              ({'versao_mesa': 1}, 'Campos inválidos')):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, trecho):
+                self.corrigir(corrigido, **extra)
 
     def test_correcao_mal_formada_e_recusada(self):
         registro = self.registrar()
