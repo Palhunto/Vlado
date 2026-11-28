@@ -778,7 +778,10 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
                              # CONF-03 and UX-05: the batch streamed as application/vnd.vlado.lote, and GET
                              # /api/fila by case for whoever sees the case; a page reads these before using them.
                              'envio_fluxo': True, 'fila_por_caso': True,
-                             'extracao_pdf': self.server.ambiente['extracao_pdf']})
+                             'extracao_pdf': self.server.ambiente['extracao_pdf'],
+                             # The version of the notice of secrecy, before the first batch, in both modes (the local one has no /api/sessao): only the
+                             # number, nothing of any account (who confirmed it comes with `inventario`).
+                             'aviso_sigilo': {'versao': rotas_documentos.VERSAO_AVISO}})
             return
         if path == '/api/fila':
             self._estado_da_fila()
