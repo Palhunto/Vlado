@@ -77,6 +77,24 @@ def pdf(caminho, paginas):
 PAGINAS = ('texto', 'so_rodape', 'texto_com_quadro', 'digitalizada', 'texto_com_logo')
 
 
+def pdf_com_timbre(caminho):
+    """R1 of the Coruja on 6ce883a: pages 1 to 3 carry the same picture in the body (a letterhead banner drawn below
+    the header band, embedded again on each page, as the TCE-MT pieces do); page 2 also has a small table of its own
+    (6% of the page, like Paranaíta D012 p. 13)."""
+    import pymupdf
+    documento = pymupdf.open()
+    banner = _png(400, 60)
+    for numero in (1, 2, 3):
+        pagina = documento.new_page(width=480, height=640)
+        pagina.insert_textbox(pymupdf.Rect(40, 200, 440, 400), TEXTO * 2, fontsize=10, fontname='helv')
+        pagina.insert_image(pymupdf.Rect(40, 100, 440, 160), stream=banner, keep_proportion=False)
+        if numero == 2:
+            pagina.insert_image(pymupdf.Rect(140, 420, 340, 512), stream=_png(200, 92), keep_proportion=False)
+    documento.save(str(caminho))
+    documento.close()
+    return caminho
+
+
 @unittest.skipUnless(HAS_FITZ, 'Requer PyMuPDF')
 class MedidasDoPdfTest(unittest.TestCase):
     def setUp(self):
@@ -93,6 +111,15 @@ class MedidasDoPdfTest(unittest.TestCase):
         self.assertAlmostEqual(paginas['3']['imagem_no_corpo'], 300 * 200 / (480 * 640), places=3)
         self.assertEqual(paginas['4']['imagem_no_corpo'], 0.0)  # the page's own scan does not count
         self.assertLess(paginas['5']['imagem_no_corpo'], extrair_pdf.IMAGEM_NO_CORPO_MINIMA)  # a header logo
+
+    def test_imagem_repetida_no_documento_nao_conta(self):
+        """R1 of the Coruja: the repeated banner does not count; the table of its own does, at 6% of the page."""
+        paginas = extrair_pdf.mapa_pdf(pdf_com_timbre(self.pdf.with_name('timbre.pdf')))['paginas']
+        self.assertEqual([paginas[n]['imagem_no_corpo'] for n in ('1', '3')], [0.0, 0.0])
+        self.assertAlmostEqual(paginas['2']['imagem_no_corpo'], 200 * 92 / (480 * 640), places=3)
+        self.assertGreaterEqual(paginas['2']['imagem_no_corpo'], extrair_pdf.IMAGEM_NO_CORPO_MINIMA)
+        # The L7 (OCR of footer-only pages) still sees every image, repeated or not.
+        self.assertGreater(extrair_pdf.imagem_e_corpo(self.pdf.with_name('timbre.pdf'), [1])[1][0], 0)
 
     def test_no_processo_isolado_da_extracao(self):
         """SEG-01: the map comes from a new trabalhador_extracao, with the same answer as in this process."""

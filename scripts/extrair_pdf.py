@@ -40,30 +40,31 @@ def _alfanumericos(texto: str) -> int:
     return sum(1 for c in texto if c.isalnum())
 
 
-def _medir_pagina(pymupdf, pagina):
-    """(fração da página coberta por imagens, há palavra no corpo, fração coberta por imagens no corpo sem as de
-    fundo). As caixas onde cada imagem é desenhada são recortadas à página; o corpo é a página sem as faixas de
-    cabeçalho e rodapé, e a palavra conta pelo centro."""
+def _medir_pagina(pymupdf, pagina, com_chaves=False):
+    """(fração da página coberta por imagens, há palavra no corpo, [(chave da imagem, fração da página que ela cobre
+    no corpo)] sem as de fundo). As caixas onde cada imagem é desenhada são recortadas à página; o corpo é a página
+    sem as faixas de cabeçalho e rodapé, e a palavra conta pelo centro. A chave (``com_chaves``) é o hash da imagem
+    (o mesmo xref tem o mesmo hash, e a mesma imagem embutida de novo também) ou, sem ele, o xref."""
     area = abs(pagina.rect)
     topo = pagina.rect.y0 + pagina.rect.height * FAIXA_CABECALHO_RODAPE
     base = pagina.rect.y1 - pagina.rect.height * FAIXA_CABECALHO_RODAPE
     faixa = pymupdf.Rect(pagina.rect.x0, topo, pagina.rect.x1, base)
-    coberta = no_corpo = 0.0
-    for info in pagina.get_image_info():
+    coberta, no_corpo = 0.0, []
+    for info in (pagina.get_image_info(hashes=True, xrefs=True) if com_chaves else pagina.get_image_info()):
         caixa = pymupdf.Rect(info['bbox']) & pagina.rect
         if caixa.is_empty:
             continue
         coberta += abs(caixa)
-        if area and abs(caixa) / area >= IMAGEM_DE_FUNDO:
+        if not area or abs(caixa) / area >= IMAGEM_DE_FUNDO:
             continue
         dentro_do_corpo = caixa & faixa
         if not dentro_do_corpo.is_empty:
-            no_corpo += abs(dentro_do_corpo)
+            chave = (('hash', bytes(info['digest']).hex()) if info.get('digest') else ('xref', info.get('xref'))
+                     ) if com_chaves else None
+            no_corpo.append((chave, abs(dentro_do_corpo) / area))
     corpo = any(topo < (palavra[1] + palavra[3]) / 2 < base and _alfanumericos(palavra[4])
                 for palavra in pagina.get_text('words'))
-    if not area:
-        return 0.0, corpo, 0.0
-    return min(1.0, coberta / area), corpo, min(1.0, no_corpo / area)
+    return (min(1.0, coberta / area) if area else 0.0), corpo, no_corpo
 
 
 def _abrir_pymupdf(source: Path):
@@ -89,7 +90,7 @@ def imagem_e_corpo(source: Path, paginas) -> dict:
     try:
         for numero in paginas:
             fracao, corpo, _ = _medir_pagina(pymupdf, documento[numero - 1])
-            result[numero] = (fracao, corpo)
+            result[numero] = (fracao, corpo)  # the L7 keeps every image, repeated or not
     except Exception:  # noqa: BLE001
         return {}
     finally:
@@ -108,10 +109,18 @@ def mapa_pdf(source: Path) -> dict:
     except Exception as exc:  # noqa: BLE001 - reported as the reason the pages were not mapped
         raise ValueError(f'PDF ilegível para o mapa de páginas ({type(exc).__name__}).') from exc
     try:
+        medidas = [_medir_pagina(pymupdf, pagina, com_chaves=True)[1:] for pagina in documento]
+        # R1 of the Coruja on 6ce883a: an image drawn on more than one page of the same document (letterhead, seal,
+        # logo, a repeated figure) is part of the layout, not a picture to check: it does not count. Without this,
+        # the TCE-MT letterhead marked 126 pages of the Sinfra corpus.
+        paginas_por_chave = {}
+        for numero, (_, imagens) in enumerate(medidas, 1):
+            for chave, _ in imagens:
+                paginas_por_chave.setdefault(chave, set()).add(numero)
         paginas = {}
-        for numero, pagina in enumerate(documento, 1):
-            _, corpo, no_corpo = _medir_pagina(pymupdf, pagina)
-            paginas[str(numero)] = {'corpo': corpo, 'imagem_no_corpo': round(no_corpo, 4)}
+        for numero, (corpo, imagens) in enumerate(medidas, 1):
+            unicas = sum(fracao for chave, fracao in imagens if len(paginas_por_chave[chave]) == 1)
+            paginas[str(numero)] = {'corpo': corpo, 'imagem_no_corpo': round(min(1.0, unicas), 4)}
     except Exception as exc:  # noqa: BLE001
         raise ValueError(f'PDF ilegível para o mapa de páginas ({type(exc).__name__}).') from exc
     finally:

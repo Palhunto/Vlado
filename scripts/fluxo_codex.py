@@ -52,10 +52,13 @@ def buscas_da_rodada(run) -> dict:
     return resultado
 
 
-def conferir_buscas_da_pendencia(achado_id, buscas, registro, lidas):
+def conferir_buscas_da_pendencia(achado_id, buscas, registro, lidas, usadas=frozenset()):
     """R1: ``buscas`` of a review with acao=pendencia. Each search is one this round ran (the same literal query);
     the first RESULTADOS_POR_CONSULTA results it returned are classified once each, nothing else; a relevant one was
-    read in this round. ValueError with what to fix."""
+    read in this round (``lidas``); ``ja_usado`` only for a reference read in this round or linked to an evidence
+    published in it (``usadas``; B1 of the Coruja on 2af58d5: without it, "already used" waived the reading).
+    Known limit of judgement: an ``irrelevante`` result needs no reading, so a model may still dismiss one unread;
+    the rule only makes the dismissal explicit and recorded. ValueError with what to fix, naming the references."""
     prefixo = f'{achado_id} (acao=pendencia): '
     if not isinstance(buscas, list) or len(buscas) > MAXIMO_CONSULTAS_POR_PENDENCIA:
         raise ValueError(prefixo + 'informe buscas, uma lista de até '
@@ -82,11 +85,18 @@ def conferir_buscas_da_pendencia(achado_id, buscas, registro, lidas):
         faltam = [r for r in esperadas if r not in classes]
         sobram = [r for r in classes if r not in esperadas]
         if faltam or sobram:
+            # R1 of the Coruja on 2af58d5: name them, so the second attempt can fix exactly those.
             raise ValueError(prefixo + f'a consulta "{consulta[:80]}" devolveu {len(registro[consulta])} resultado(s); '
                              f'classifique os {len(esperadas)} primeiros, na ordem devolvida, e só eles'
-                             + (f' (faltam {len(faltam)})' if faltam else '')
-                             + (f' ({len(sobram)} referência(s) que ela não devolveu entre os primeiros)' if sobram else '')
+                             + (f'. Faltam: {", ".join(faltam)}' if faltam else '')
+                             + (f'. Não estão entre os primeiros que ela devolveu: {", ".join(sobram[:RESULTADOS_POR_CONSULTA])}'
+                                if sobram else '')
                              + '.')
+        sem_uso = [r for r, c in classes.items() if c == 'ja_usado' and r not in lidas and r not in usadas]
+        if sem_uso:
+            raise ValueError(prefixo + f'{len(sem_uso)} resultado(s) da consulta "{consulta[:80]}" marcado(s) como '
+                             'ja_usado sem leitura nesta rodada nem evidência publicada que o use: '
+                             + ', '.join(sem_uso) + '. Leia (acao=ler) ou classifique de outro modo.')
         nao_lidas = [r for r, c in classes.items() if c == 'relevante' and r not in lidas]
         if nao_lidas:
             raise ValueError(prefixo + f'{len(nao_lidas)} resultado(s) relevante(s) da consulta "{consulta[:80]}" sem '
@@ -379,7 +389,7 @@ class Fluxo:
                 if isinstance(item, dict) and item.get('acao') == 'pendencia':
                     registro = buscas_da_rodada(self.run) if registro is None else registro
                     conferir_buscas_da_pendencia(item.get('achado_id'), item.get('buscas'), registro,
-                                                 self.references)
+                                                 self.references, set(self.evidence_refs.values()))
         if (not isinstance(reviews, list) or len(reviews) != len(claims)
                 or {r.get('achado_id') for r in reviews} != set(claims)):
             raise ValueError('Inclua exatamente uma revisão para cada achado publicado.')

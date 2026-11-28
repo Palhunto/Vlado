@@ -28,7 +28,7 @@ from pathlib import Path
 
 from comum import dentro, escrever_json, ler_json, sha256
 
-ESQUEMA = 1
+ESQUEMA = 2  # 2: an image repeated on other pages of the document does not count (R1 of the Coruja on 6ce883a)
 ARQUIVO = 'entradas/mapa_paginas.json'
 RODADAS_CONSULTADAS = 5  # previous rounds of the case whose measures may be reused
 _PAGINA = re.compile(r'^## ([A-Za-z0-9_-]+) - pagina PDF ([1-9][0-9]*)$')

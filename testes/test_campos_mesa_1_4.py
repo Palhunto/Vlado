@@ -122,7 +122,7 @@ class CamposDaMesa14Test(unittest.TestCase):
             ({'buscas': [{'consulta': 'Alfabeto', 'resultados': self.classificadas('ja_usado', len(self.devolvidas) - 1)}]},
              'classifique os'),
             ({'buscas': [{'consulta': 'Alfabeto', 'resultados': self.classificadas() + [
-                {'referencia': 'f' * 64, 'classe': 'irrelevante'}]}]}, 'que ela não devolveu'),
+                {'referencia': 'f' * 64, 'classe': 'irrelevante'}]}]}, 'Não estão entre os primeiros que ela devolveu'),
             ({'buscas': [{'consulta': 'Alfabeto', 'resultados': self.classificadas('talvez')}]}, 'cada resultado é'),
             ({'buscas': [{'consulta': 'Alfabeto'}]}, 'cada busca é'),
         )
@@ -147,11 +147,33 @@ class CamposDaMesa14Test(unittest.TestCase):
         self.guardar_revisao(self.revisao(buscas=[]))
         self.ate_o_fim()
 
+    def test_ja_usado_sem_leitura_nem_evidencia_recusa(self):
+        """B1 of the Coruja on 2af58d5: "already used" does not waive the reading."""
+        registro = {'contrato 77/2019': ['a' * 64, 'b' * 64, 'c' * 64]}
+        resultados = [{'referencia': r, 'classe': 'ja_usado'} for r in registro['contrato 77/2019']]
+        busca = [{'consulta': 'contrato 77/2019', 'resultados': resultados}]
+        with self.assertRaisesRegex(ValueError, 'ja_usado sem leitura nesta rodada nem evidência publicada que o use: '
+                                    + 'a' * 64 + ', ' + 'b' * 64 + ', ' + 'c' * 64):
+            fluxo_codex.conferir_buscas_da_pendencia('A002', busca, registro, {}, set())
+        fluxo_codex.conferir_buscas_da_pendencia('A002', busca, registro, {'a' * 64: {}}, {'b' * 64, 'c' * 64})
+        # Known limit of judgement (in the docstring): an irrelevant result needs no reading.
+        fluxo_codex.conferir_buscas_da_pendencia('A002', [{'consulta': 'contrato 77/2019', 'resultados': [
+            {'referencia': r, 'classe': 'irrelevante'} for r in registro['contrato 77/2019']]}], registro, {}, set())
+
+    def test_a_recusa_nomeia_as_que_faltam_e_as_que_sobram(self):
+        registro = {'q': ['a' * 64, 'b' * 64]}
+        with self.assertRaisesRegex(ValueError, 'Faltam: ' + 'b' * 64):
+            fluxo_codex.conferir_buscas_da_pendencia('A001', [{'consulta': 'q', 'resultados': [
+                {'referencia': 'a' * 64, 'classe': 'irrelevante'}]}], registro, {})
+        with self.assertRaisesRegex(ValueError, 'Não estão entre os primeiros que ela devolveu: ' + 'f' * 64):
+            fluxo_codex.conferir_buscas_da_pendencia('A001', [{'consulta': 'q', 'resultados': [
+                {'referencia': r, 'classe': 'irrelevante'} for r in ('a' * 64, 'b' * 64, 'f' * 64)]}], registro, {})
+
     def test_teto_de_resultados_por_consulta(self):
         registro = {'q': [f'{n:064x}' for n in range(25)]}
         primeiros = [{'referencia': r, 'classe': 'irrelevante'} for r in registro['q'][:20]]
         fluxo_codex.conferir_buscas_da_pendencia('A001', [{'consulta': 'q', 'resultados': primeiros}], registro, {})
-        with self.assertRaisesRegex(ValueError, 'que ela não devolveu entre os primeiros'):
+        with self.assertRaisesRegex(ValueError, 'Não estão entre os primeiros que ela devolveu: ' + registro['q'][20]):
             fluxo_codex.conferir_buscas_da_pendencia('A001', [{'consulta': 'q', 'resultados': primeiros + [
                 {'referencia': registro['q'][20], 'classe': 'irrelevante'}]}], registro, {})
         with self.assertRaisesRegex(ValueError, 'até 10 consultas'):
@@ -210,7 +232,10 @@ class DesfechoSemSujeitoTest(unittest.TestCase):
         for frase in ('O relator propõe que os débitos sejam afastados.', 'O voto conclui: as multas foram mantidas.',
                       'Irregularidade mantida pela relatora, segundo o voto.', 'Os relatores propuseram votos; nos votos, '
                       'os débitos são afastados.', 'O que o tribunal concluiu: não há decisão do Pleno; há votos de relator.',
-                      'Os afastamentos de servidores constam do processo.'):
+                      'Os afastamentos de servidores constam do processo.',
+                      'A defesa pede que os débitos sejam afastados.', 'O MPC opinou que a multa fosse mantida.',
+                      'A empresa sustenta que a irregularidade foi sanada.', 'A Secex recomenda que sejam mantidas.',
+                      'Os responsáveis alegaram que o dano foi afastado.', 'A defesa requereu que fosse afastada.'):
             with self.subTest(frase=frase):
                 self.assertEqual(self.tipos(frase), [])
 
@@ -221,6 +246,12 @@ class DesfechoSemSujeitoTest(unittest.TestCase):
     def test_limite_conhecido_da_oracao_com_e(self):
         """Lexical rule: a clause joined by "e" to one with a subject passes (known limit, in the docstring)."""
         self.assertEqual(self.tipos('O relator propõe a multa e os débitos foram afastados.'), [])
+
+    def test_limites_conhecidos_da_voz_ativa_e_do_fato_de_pessoal(self):
+        """N2 of the Coruja: the active voice passes. A personnel fact with the same participle is refused: telling it
+        from an outcome would take a fragile rule (both in the docstring)."""
+        self.assertEqual(self.tipos('O Pleno manteve a multa.'), [])
+        self.assertEqual(self.tipos('O servidor foi afastado do cargo.'), [('desfecho_sem_sujeito', 'afastado')])
 
 
 class VersaoTest(unittest.TestCase):

@@ -19,8 +19,12 @@ e com os trechos das evidências deles. A síntese é recusada, com o motivo de 
   mantido, sanado, condenado e as flexões) sem relator, voto ou propõe na mesma oração. É a falha "os débitos foram
   afastados" quando só o relator propôs afastá-los. Oração aqui é o trecho da frase entre pontos e vírgulas (os
   dois-pontos não separam: "O voto conclui: as multas foram mantidas" tem sujeito); vale em todo o briefing, também
-  na lista e nas lacunas, porque o tom é risco jurídico onde quer que esteja. Limite conhecido: a oração ligada por
-  "e" a outra que tem sujeito passa ("o relator propõe a multa e os débitos foram afastados").
+  na lista e nas lacunas, porque o tom é risco jurídico onde quer que esteja. O pedido ou a opinião de uma parte
+  também têm sujeito (N1 da Coruja sobre a9ad523): pede, requer, opina, sustenta, alega e recomenda, em qualquer
+  pessoa e tempo comum, na mesma oração. Limites conhecidos, nos testes: a oração ligada por "e" a outra que tem
+  sujeito passa ("o relator propõe a multa e os débitos foram afastados"); a voz ativa passa ("o Pleno manteve a
+  multa", N2 da Coruja), porque a regra olha o particípio; e um fato de pessoal com o mesmo particípio é recusado
+  ("o servidor foi afastado do cargo"), porque separá-lo do desfecho exigiria uma regra frágil.
 
 Número sempre precisa de achado, em qualquer seção e também numa frase negativa: "não houve licitação para o
 contrato de R$ 5 milhões" afirma o valor do contrato (B2 da Coruja à L5). Só o quantificador forte fica livre numa
@@ -76,7 +80,11 @@ _MULTIPLICADORES = (('trilh', 10 ** 12), ('trillion', 10 ** 12), ('bilh', 10 ** 
 # R12: outcome participles and who may be their subject when the corpus has no collegiate decision.
 _RE_DESFECHO = re.compile(r'\b(?:afastad|mantid|sanad|condenad)(?:o|a|os|as)\b')
 _RE_SUJEITO = re.compile(r'\b(?:relator|relatora|relatores|relatoras|relatoria|voto|votos|propoe|propoem|propos|'
-                         r'propor|propondo)\b')
+                         r'propor|propondo|'
+                         # N1 of the Coruja on a9ad523: a party's request or opinion has its subject too.
+                         r'pede|pedem|pediu|pediram|requer|requerem|requereu|requereram|opina|opinam|opinou|'
+                         r'opinaram|sustenta|sustentam|sustentou|sustentaram|alega|alegam|alegou|alegaram|'
+                         r'recomenda|recomendam|recomendou|recomendaram)\b')
 _RE_ORACAO = re.compile(r';')
 _DEPOIS = re.compile(r'\s*(trilh\w*|bilh\w*|milh\w*|mil\b|thousand|million|billion|trillion|bi\b|mi\b|tri\b)', re.I)
 
