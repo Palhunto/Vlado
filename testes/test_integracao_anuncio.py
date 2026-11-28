@@ -65,6 +65,13 @@ class IntegracaoAnuncioTest(unittest.TestCase):
                 self.assertTrue(operacoes, area)
                 self.assertIs(integracao.get(area), True, f'{area} tem rota e precisa ser anunciada')
 
+    def test_o_aviso_de_sigilo_anuncia_so_a_versao_antes_do_primeiro_envio(self):
+        """A tela do modo local (sem /api/sessao) sabe a versão do aviso antes de qualquer envio; nada de conta."""
+        import rotas_documentos
+        status, integracao = self.pedir('GET', '/api/integracao')
+        self.assertEqual(status, 200)
+        self.assertEqual(integracao['aviso_sigilo'], {'versao': rotas_documentos.VERSAO_AVISO})
+
     def test_operacoes_anunciadas_existem_na_mesa(self):
         # Pedido vazio: a rota existe e responde com erro de pedido, nunca "operação desconhecida".
         for area, operacoes in AREAS.items():
