@@ -84,12 +84,6 @@ def _origem_do_limite(limite: dict) -> str:
     return {'organizacao': 'definido para a sua redação', 'instalacao': 'definido nesta instalação', 'padrao': 'o padrão da instalação'}[limite['de_onde']]
 
 
-def recusa_de_total(limite: dict, total: int) -> str:
-    """A mesma recusa, quando só se sabe quantos documentos a apuração teria (a conferência final da publicação do lote)."""
-    return (f'Lote não cadastrado: a apuração ficaria com {total} documentos e o limite é de {limite["limite"]} ({_origem_do_limite(limite)}). '
-            'Nenhum arquivo deste lote foi confirmado. Divida o lote ou peça ao operador para ampliar o limite.')
-
-
 def recusa_de_documentos(limite: dict, usados: int, novos: int) -> str:
     """A mensagem de um lote que passa do limite, com a conta: quantos a apuração tem, quantos o lote traz, quantas vagas faltam e quem ajusta."""
     falta = usados + novos - limite['limite']

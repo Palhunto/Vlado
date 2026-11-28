@@ -522,7 +522,7 @@ def publicar(root, plano, trabalho, resultados, *, ligar=False):
     import limites  # adiado: limites importa este módulo
     limite = limites.documentos_por_apuracao(root, manifest.get('caso_id'))
     if len(manifest['documentos']) > len(previous['documentos']) and len(manifest['documentos']) > limite['limite']:  # só o que cresce pede vaga
-        raise ValueError(limites.recusa_de_total(limite, len(manifest['documentos'])))
+        raise ValueError(limites.recusa_de_documentos(limite, len(previous['documentos']), len(manifest['documentos']) - len(previous['documentos'])))
     with pasta_preparacao(root / 'casos', '.lote_') as temp:
         work = Path(temp) / 'lote'
         work.mkdir()

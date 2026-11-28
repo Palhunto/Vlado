@@ -89,6 +89,14 @@ class CadastroTest(Base):
         self.assertIn('Nenhum arquivo deste lote foi confirmado', mensagem)
         self.assertIn('peça ao operador para ampliar o limite', mensagem)
         self.assertEqual(self.manifesto.read_bytes(), antes)
+        import erros
+        self.assertEqual(erros.codigo_de(mensagem), ('limite_de_documentos', {'usados': self.total, 'limite': self.total, 'faltam': 1}))
+
+    def test_a_recusa_tem_um_codigo_para_traduzir_com_os_parametros_em_qualquer_origem(self):
+        import erros
+        for origem in ('organizacao', 'instalacao', 'padrao'):
+            mensagem = limites.recusa_de_documentos({'limite': 20, 'de_onde': origem}, 18, 5)
+            self.assertEqual(erros.codigo_de(mensagem), ('limite_de_documentos', {'usados': 18, 'limite': 20, 'faltam': 3}), origem)
 
     def test_o_ajuste_da_organizacao_libera_o_lote_e_o_documento_repetido_nao_conta(self):
         com_config(self.root, limites={'documentos_por_apuracao': self.total, 'documentos_por_apuracao_por_organizacao': {'redacao-a': self.total + 5}})
