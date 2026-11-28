@@ -975,11 +975,13 @@ def _emitir_ativacao(tx: _Tx, cid: str, horas: int, motivo: str, momento: dateti
 
 
 def _sem_responsabilidade(tx: _Tx, cid: str, casos=None) -> None:
-    """The cases this account answers for are left without one (the dono names another)."""
+    """The cases this account answers for are left without one (the dono names another). Never the person's own
+    example investigation: its owner answers for it in any role (B1 of the Coruja on 66daa76; B(a))."""
     if casos is None:
-        tx.ex('UPDATE casos SET responsavel = NULL WHERE responsavel = ?', cid)
+        tx.ex('UPDATE casos SET responsavel = NULL WHERE responsavel = ? AND origem != ?', cid, ORIGEM_EXEMPLO)
     for caso in casos or ():
-        tx.ex('UPDATE casos SET responsavel = NULL WHERE responsavel = ? AND caso = ?', cid, caso)
+        tx.ex('UPDATE casos SET responsavel = NULL WHERE responsavel = ? AND caso = ? AND origem != ?',
+              cid, caso, ORIGEM_EXEMPLO)
 
 
 def _definir_participacoes(tx: _Tx, conta, casos: list[str], por: str, momento: datetime) -> None:
@@ -987,7 +989,9 @@ def _definir_participacoes(tx: _Tx, conta, casos: list[str], por: str, momento: 
     account) may name a case nobody owns yet: it gets the ownership of this newsroom, like `caso-atribuir`."""
     cid, org, terminal = conta['id'], conta['organizacao'], not _eh_conta(tx, por)
     for caso in casos:
-        posse_ = tx.um('SELECT organizacao, apagada_em FROM casos WHERE caso = ?', caso)
+        posse_ = tx.um('SELECT organizacao, apagada_em, origem, criado_por FROM casos WHERE caso = ?', caso)
+        if posse_ is not None and posse_['origem'] == ORIGEM_EXEMPLO and posse_['criado_por'] != cid:
+            raise ValueError(CASOS_INEXISTENTES)  # another person's example is reached by nobody else
         if posse_ is None:
             if not terminal:
                 raise ValueError(CASOS_INEXISTENTES)
@@ -995,7 +999,9 @@ def _definir_participacoes(tx: _Tx, conta, casos: list[str], por: str, momento: 
                   caso, org, _iso(momento), 'operador')
         elif posse_['organizacao'] != org or posse_['apagada_em']:
             raise ValueError(CASOS_INEXISTENTES)
-    atuais = {linha['caso'] for linha in tx.todos('SELECT caso FROM participacoes WHERE conta = ?', cid)}
+    atuais = {linha['caso'] for linha in tx.todos(  # the own example is not a participation the dono edits
+        'SELECT p.caso FROM participacoes p JOIN casos c ON c.caso = p.caso WHERE p.conta = ? AND c.origem != ?',
+        cid, ORIGEM_EXEMPLO)}
     for caso in atuais - set(casos):
         tx.ex('DELETE FROM participacoes WHERE conta = ? AND caso = ?', cid, caso)
     _sem_responsabilidade(tx, cid, atuais - set(casos))
@@ -1155,7 +1161,7 @@ def exemplos_da_conta(root: Path, cid) -> list[str]:
     if not isinstance(cid, str) or not ID_CONTA.fullmatch(cid):
         return []
     with _bd(root) as tx:
-        return [l['caso'] for l in tx.todos('SELECT caso FROM casos WHERE origem = ? AND responsavel = ?'
+        return [l['caso'] for l in tx.todos('SELECT caso FROM casos WHERE origem = ? AND criado_por = ?'
                                             ' AND apagada_em IS NULL ORDER BY caso', ORIGEM_EXEMPLO, cid)]
 
 
@@ -1242,6 +1248,15 @@ def _caso_da_redacao(tx: _Tx, caso, organizacao: str):
     return linha
 
 
+SO_DA_DONA = 'A apuração de exemplo é só de quem a recebeu: ninguém é incluído nela, e o responsável não muda.'
+
+
+def _nao_exemplo(linha) -> None:
+    """B2 of the Coruja on 66daa76: only the owner sees her example; nobody is included and the responsible stays."""
+    if linha['origem'] == ORIGEM_EXEMPLO:
+        raise ValueError(SO_DA_DONA)
+
+
 def participantes(root: Path, caso, organizacao: str) -> dict:
     """Who is in a case of this newsroom. Names of colleagues only; nothing of the case itself."""
     with _bd(root) as tx:
@@ -1255,7 +1270,7 @@ def participantes(root: Path, caso, organizacao: str) -> dict:
 
 def incluir_participante(root: Path, caso, cid, por: str, organizacao: str) -> dict:
     with _bd(root, escrever=True) as tx:
-        _caso_da_redacao(tx, caso, organizacao)
+        _nao_exemplo(_caso_da_redacao(tx, caso, organizacao))
         conta = _conta(tx, cid, organizacao)  # an account of another newsroom reads as unknown
         if not tx.um('SELECT 1 FROM participacoes WHERE caso = ? AND conta = ?', caso, cid):
             momento = agora()
@@ -1279,7 +1294,7 @@ def retirar_participante(root: Path, caso, cid, por: str, organizacao: str) -> d
 
 def definir_responsavel(root: Path, caso, cid, por: str, organizacao: str) -> dict:
     with _bd(root, escrever=True) as tx:
-        _caso_da_redacao(tx, caso, organizacao)
+        _nao_exemplo(_caso_da_redacao(tx, caso, organizacao))
         conta = _conta(tx, cid, organizacao)
         if conta['papel'] not in RESPONSAVEIS or not conta['ativa']:
             raise ValueError('O responsável por uma apuração precisa ser dono ou repórter ativo da redação.')
@@ -1548,7 +1563,7 @@ def _sem_exemplos(tx: _Tx, casos) -> list[str]:
 def _apagar_exemplos(tx: _Tx, cid: str, momento: datetime) -> list[str]:
     """The person's example investigations end with the account (item 8, C(a)): nobody reaches them from now on, and
     the caller deletes their files after the transaction (exemplo.apagar_arquivos). They never pass to the dono."""
-    casos = [l['caso'] for l in tx.todos('SELECT caso FROM casos WHERE origem = ? AND responsavel = ? AND apagada_em IS NULL',
+    casos = [l['caso'] for l in tx.todos('SELECT caso FROM casos WHERE origem = ? AND criado_por = ? AND apagada_em IS NULL',
                                          ORIGEM_EXEMPLO, cid)]
     for caso in casos:
         tx.ex('DELETE FROM participacoes WHERE caso = ?', caso)

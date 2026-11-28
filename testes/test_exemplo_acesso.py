@@ -57,6 +57,38 @@ class AlcanceDoExemploTest(DuasRedacoes):
         self.assertNotIn(EXEMPLO, acesso.alcance(self.root, self.dono_a)[0])
         self.assertIsNone(acesso.posse(self.root, EXEMPLO)['responsavel'])
 
+    def test_desativar_ou_mudar_o_papel_nao_tira_a_dona_do_exemplo(self):
+        """B1 of the Coruja on 66daa76: the owner keeps answering for her example, and it still ends with the account."""
+        exemplo_rep = 'exemplo_' + 'e' * 32
+        acesso.registrar_exemplo(self.root, exemplo_rep, self.rep_a)
+        with self.gravar_direto() as tx:
+            acesso._sem_responsabilidade(tx, self.rep_a)  # what deactivating or changing the role does
+            acesso._definir_participacoes(tx, acesso._conta(tx, self.rep_a), ['caso_a'], self.dono_a, acesso.agora())
+        self.assertEqual(acesso.posse(self.root, exemplo_rep)['responsavel'], self.rep_a)
+        self.assertEqual(acesso.exemplos_da_conta(self.root, self.rep_a), [exemplo_rep])
+        self.assertIn(exemplo_rep, acesso.alcance(self.root, self.rep_a)[1])
+        apagados = []
+        with patch.object(exemplo, 'apagar_arquivos', lambda root, caso, **_: apagados.append(caso)):
+            acesso.remover(self.root, self.rep_a, self.dono_a, self.a, senha=SENHA)
+        self.assertEqual(apagados, [exemplo_rep])
+        self.assertIsNotNone(acesso.posse(self.root, exemplo_rep)['apagada_em'])
+
+    def test_ninguem_e_incluido_no_exemplo_nem_o_responsavel_muda(self):
+        """B2 of the Coruja on 66daa76: a reporter who owns an example cannot bring a colleague into it."""
+        exemplo_rep = 'exemplo_' + 'f' * 32
+        acesso.registrar_exemplo(self.root, exemplo_rep, self.rep_a)
+        colega = self.pessoa('Colega A', 'colega.a', 'reporter', self.a)
+        with self.assertRaisesRegex(ValueError, 'só de quem a recebeu'):
+            acesso.incluir_participante(self.root, exemplo_rep, colega, self.rep_a, self.a)
+        with self.assertRaisesRegex(ValueError, 'só de quem a recebeu'):
+            acesso.definir_responsavel(self.root, exemplo_rep, colega, self.dono_a, self.a)
+        with self.gravar_direto() as tx, self.assertRaises(ValueError):
+            acesso._definir_participacoes(tx, acesso._conta(tx, colega), [exemplo_rep], self.dono_a, acesso.agora())
+        self.assertNotIn(exemplo_rep, acesso.alcance(self.root, colega)[0])
+
+    def gravar_direto(self):
+        return acesso._bd(self.root, escrever=True)
+
     def test_excluir_a_propria_conta_tambem_apaga_o_exemplo(self):
         apagados = []
         with patch.object(exemplo, 'apagar_arquivos', lambda root, caso, **_: apagados.append(caso)):
