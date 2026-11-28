@@ -27,6 +27,8 @@ def executar(root, operation, data, conta):
         return apuracao.alterar(root, operation, data, conta)
     if operation.startswith('diligencias-'):
         if operation == 'diligencias-listar':
+            if data.get('origens') is True:  # the light list of the requests with an origin (see diligencias.py)
+                return diligencias.pedidos_por_origem(root, data.get('caso'))
             return diligencias.listar(root, data.get('caso'), estado=data.get('estado', ''),
                 responsavel=data.get('responsavel', ''), texto=data.get('texto', ''))
         if operation in ('diligencias-criar', 'diligencias-atualizar', 'diligencias-responder'):

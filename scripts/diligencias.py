@@ -1,4 +1,12 @@
-"""Human-managed follow-ups with immutable origin, event history and response sources."""
+"""Human-managed follow-ups with immutable origin, event history and response sources.
+
+``vem_de`` (optional, set when the follow-up is created, never changed): where a request that has no home of its own
+in a board comes from, so that the same origin never gives two requests, whoever asks, from whichever browser or tab:
+``{"tipo": "lacuna", "hipotese_id", "texto"}`` (a gap of a hypothesis, the automatic ones included) or
+``{"tipo": "comparacao", "chave"}`` (a comparison between processes still to be checked; the key is the screen's).
+Creating again from the same origin answers the request that exists (``existente: true``, nothing written), unless
+that one was cancelled: a cancelled request frees the origin. ``pedidos_por_origem`` lists them without reading
+every follow-up whole, for the board to show "Ver pedido" from the server."""
 from copy import deepcopy
 from datetime import date, datetime, timezone
 import re
@@ -28,6 +36,62 @@ def _contato(data):
         raise ValueError('Pergunta de origem da diligência inválida.')
     return {'tipo': data['tipo'], 'destinatario': caderno._texto(data.get('destinatario'), 'Destinatário', 200),
             'pergunta_id': question}
+
+
+def _vem_de(root, case, value, *, existe=True):
+    """The origin of a request in its canonical shape, or ValueError. ``existe``: the hypothesis must be in the case
+    (not asked again when an old record is read back)."""
+    if isinstance(value, dict) and value.get('tipo') == 'lacuna' and set(value) == {'tipo', 'hipotese_id', 'texto'}:
+        hipotese = value['hipotese_id']
+        if not isinstance(hipotese, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,80}', hipotese):
+            raise ValueError('Origem do pedido inválida: hipótese.')
+        if existe:
+            import hipoteses  # hipoteses imports this module
+            hipoteses.detalhe(root, case, hipotese)
+        return {'tipo': 'lacuna', 'hipotese_id': hipotese, 'texto': caderno._texto(value['texto'], 'Lacuna', 1000)}
+    if isinstance(value, dict) and value.get('tipo') == 'comparacao' and set(value) == {'tipo', 'chave'}:
+        return {'tipo': 'comparacao', 'chave': caderno._texto(value['chave'], 'Comparação', 400)}
+    raise ValueError('Origem do pedido inválida.')
+
+
+def _eventos_da_pasta(folder, identifier):
+    return sorted(dentro(folder, identifier).glob('*.json'))
+
+
+def _pedido_da_origem(root, case, folder, origem):
+    """The id of the request that already comes from ``origem`` and was not cancelled, or None. Reads the first
+    event of each follow-up (the origin never changes) and the whole record only of a match."""
+    for path in sorted(folder.glob('G*')) if folder.exists() else []:
+        if not re.fullmatch(ID, path.name) or not path.is_dir():
+            continue
+        eventos = _eventos_da_pasta(folder, path.name)
+        try:
+            primeiro = ler_json(eventos[0])['diligencia'].get('vem_de') if eventos else None
+        except (OSError, ValueError, KeyError, AttributeError):
+            continue  # the record is checked whole wherever it is read; here it only does not match
+        if primeiro == origem and detalhe(root, case, path.name)['diligencia']['estado'] != 'cancelada':
+            return path.name
+    return None
+
+
+def pedidos_por_origem(root, case):
+    """``diligencias-listar`` with ``origens: true``: the requests that carry an origin, light (id, state, origin),
+    for the board to show "Ver pedido". A cancelled one is listed too (its state says so): the board ignores it."""
+    folder = _pasta(root, case)
+    pedidos = []
+    for path in sorted(folder.glob('G*')) if folder.exists() else []:
+        if not re.fullmatch(ID, path.name) or not path.is_dir():
+            continue
+        eventos = _eventos_da_pasta(folder, path.name)
+        try:
+            primeiro, ultimo = ler_json(eventos[0])['diligencia'], ler_json(eventos[-1])['diligencia']
+        except (OSError, ValueError, KeyError, IndexError, AttributeError):
+            continue
+        if primeiro.get('vem_de') and ultimo.get('estado') in ESTADOS:
+            pedidos.append({'id': path.name, 'estado': ultimo['estado'], 'vem_de': primeiro['vem_de'],
+                            'atualizada_em_utc': ultimo.get('atualizada_em_utc')})
+    pedidos.sort(key=lambda p: (p['atualizada_em_utc'] or '', p['id']), reverse=True)
+    return {'caso': case, 'pedidos': pedidos, 'total': len(pedidos)}
 
 
 def _pasta(root, case):
@@ -99,6 +163,9 @@ def detalhe(root, case, identifier):
         if (contact and _contato(contact) != contact
                 or state and contact != {k: state[k] for k in CAMPOS_CONTATO if k in state}):
             raise ValueError('Estado ou origem da diligência inválidos.')
+        if ('vem_de' in current and current['vem_de'] != _vem_de(root, case, current['vem_de'], existe=False)
+                or state and current.get('vem_de') != state.get('vem_de')):
+            raise ValueError('Estado ou origem da diligência inválidos.')
         events.append(event); previous = sha256(path); state = current
     identity = state['origem']['identidade']
     origin = _origem(root, case, None if identity == {'tipo': 'livre'} else identity)
@@ -162,7 +229,7 @@ def itens_da_conta(root, conta, casos):
 
 def salvar(root, data, operation='criar', conta=None):
     fields = {'caso', 'requisicao_id', 'autor', 'observacao'}
-    fields |= ({'origem', 'acao', 'responsavel', 'prazo', *CAMPOS_CONTATO} if operation == 'criar'
+    fields |= ({'origem', 'acao', 'responsavel', 'prazo', 'vem_de', *CAMPOS_CONTATO} if operation == 'criar'
                else {'diligencia_id', 'anterior_sha256'})
     fields |= {'acao', 'responsavel', 'prazo', 'estado'} if operation == 'atualizar' else set()
     fields |= {'origem_id', 'documentos'} if operation == 'responder' else set()
@@ -175,6 +242,7 @@ def salvar(root, data, operation='criar', conta=None):
     identifier = 'G' + rid if operation == 'criar' else data.get('diligencia_id')
     if not isinstance(identifier, str) or not re.fullmatch(ID, identifier):
         raise ValueError('Diligência inválida.')
+    vem = _vem_de(root, case, data['vem_de']) if data.get('vem_de') is not None else None
     who = caderno.autoria(conta, data.get('autor'), 'Autor da atualização')
     author = who['autor']
     note = caderno._texto(data.get('observacao', ''), 'Observação', 5000, vazio=operation == 'criar')
@@ -191,11 +259,14 @@ def salvar(root, data, operation='criar', conta=None):
         if operation == 'criar':
             if current:
                 raise ValueError('Diligência já existe.')
+            anterior = _pedido_da_origem(root, case, folder, vem) if vem else None
+            if anterior:  # the same origin: the request that exists, whoever asks (nothing is written)
+                return {**detalhe(root, case, anterior), 'existente': True}
             state = {'origem': _origem(root, case, data.get('origem')), 'estado': 'a_solicitar',
                 'origem_autoria': who['origem_autoria'], 'respostas': [],
                 'acao': caderno._texto(data.get('acao'), 'Ação', 1000),
                 'responsavel': caderno._texto(data.get('responsavel'), 'Responsável', 120),
-                'prazo': _prazo(data.get('prazo')), **_contato(data)}
+                'prazo': _prazo(data.get('prazo')), **_contato(data), **({'vem_de': vem} if vem else {})}
         else:
             if not current or data.get('anterior_sha256') != current['sha256']:
                 raise ValueError('A diligência mudou. Atualize antes de salvar; seu formulário foi preservado.')
@@ -235,7 +306,8 @@ def salvar(root, data, operation='criar', conta=None):
             else:
                 staged_folder = staging / identifier; staged_folder.mkdir()
                 staged.rename(staged_folder / filename); staged_folder.rename(records)
-        return detalhe(root, case, identifier)
+        criada = detalhe(root, case, identifier)
+        return {**criada, 'existente': False} if vem else criada
 
 
 def selecionar(root, case, choices):
