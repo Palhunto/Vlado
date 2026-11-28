@@ -148,7 +148,7 @@ class ContinuarDocumentosTest(unittest.TestCase):
             h={'Content-Type':'application/json','Origin':server.origin,'X-Session-Token':server.token};h.update(headers or {})
             con.request('POST','/api/'+op,json.dumps(data),h)
             response=con.getresponse();status=response.status;body=json.loads(response.read());con.close();return status,body
-        data={'caso':'alpha','conversa':self.chat,'natureza':'sinteticos','arquivos':[
+        data={'caso':'alpha','conversa':self.chat,'aviso_sigilo':1,'natureza':'sinteticos','arquivos':[
             {'nome':'assessoria.txt','base64':base64.b64encode(b'Contrato adicional. Valor total 246.\n'+b'x'*40000).decode()}]*2}
         scope={'caso':'alpha','conversa':self.chat}
         for op in ('codex-documentos-cadastrar','codex-corpus-previa'):

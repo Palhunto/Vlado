@@ -7,6 +7,17 @@ trava (``fila_extracao``). Sem fila (chamada direta), o lote vai para uma pasta 
 para ``cadastrar_documentos.cadastrar``, que extrai no próprio processo, também fora da trava.
 Por padrão a resposta é o recibo, como sempre; com ``"assincrono": true`` volta na hora com o
 estado do lote na fila (``fila_extracao.consultar``), para acompanhar por ``GET /api/fila``.
+**Aviso de sigilo** (item 9, PROD-03, D4 a). A Mesa só aceita o lote de quem confirmou o aviso nesta apuração:
+sem a confirmação gravada e sem ``"aviso_sigilo": <versão do aviso>`` no pedido, a recusa é 400 com o código
+``aviso_sigilo_pendente`` e nada é cadastrado. A confirmação (conta, data e hora, versão) é gravada quando o primeiro
+lote da pessoa é aceito, em ``casos/.aviso_sigilo/<caso>.json``: fora da pasta do caso, que ainda não existe no lote
+que cria a apuração. Vale por pessoa e por apuração; se ``VERSAO_AVISO`` mudar, volta a ser pedida a todos. O cadastro
+pela linha de comando (``cadastrar_documentos``) não passa por aqui e não muda.
+Limites aceitos do aviso, de propósito: (N1) a trava da gravação é de thread, de uma Mesa só; duas Mesas sobre a mesma
+pasta não se coordenam aqui (o compose sobe um processo só). (N3) a confirmação é gravada quando o lote é aceito na
+fila, não quando é publicado: um lote que falha depois na extração deixa a confirmação, que a pessoa de fato deu. Uma
+conta removida no meio do envio não volta ao registro (``_gravar_confirmacao`` confere que ela existe, sob a trava).
+A captura de página web (``fontes_web``) não pede o aviso: são páginas públicas por natureza, dentro da D4 (a).
 ``catalogo`` lê só metadados e nomes de pastas, sem abrir documentos de casos inativos. Ela corre
 dentro da trava em ``analises`` e ``gerenciar-listar``, e fora dela em ``GET /api/catalogo`` e na
 gestão de contas (``contas-criar`` e ``contas-atualizar`` conferem os casos escolhidos).
@@ -14,14 +25,17 @@ gestão de contas (``contas-criar`` e ``contas-atualizar`` conferem os casos esc
 from __future__ import annotations
 
 import base64
+from datetime import datetime, timezone
 from pathlib import Path
 from pathlib import PureWindowsPath
 import re
 import tempfile
+import threading
 import uuid
 
+import acesso
 from comum import dentro, ler_json
-from cadastrar_documentos import cadastrar
+from cadastrar_documentos import _atomico, _bytes, cadastrar
 import lixeira
 from indice_sqlite import ID_CASO, ID_RODADA, ID_GERACAO
 
@@ -35,6 +49,120 @@ EM_FLUXO = ('cadastrar', 'codex-documentos-cadastrar')
 LIMITE_MANIFESTO = 64 * 1024
 BLOCO = 1024 * 1024
 LIMITE_DRENO = 1024 * 1024  # a refused upload's rest, read before closing (else a reset on Windows)
+
+
+# O texto do aviso que a tela mostra tem uma versão; ela sobe com qualquer mudança do que o texto afirma.
+VERSAO_AVISO = 1
+PASTA_AVISOS = 'casos/.aviso_sigilo'
+CONTA_LOCAL = 'local'  # modo local, sem contas: um único operador
+_CONTA = re.compile(r'[a-z0-9]{1,64}')
+_APURACAO = re.compile(ID_CASO)
+# Só a Mesa escreve a confirmação: uma trava de thread basta. A trava de arquivo entre processos (``trava_arquivo``)
+# espera de 1 em 1 s no Windows quando há disputa, e dez primeiros lotes simultâneos a pagariam em segundos.
+_TRAVA_AVISOS = threading.Lock()
+
+
+class AvisoPendente(ValueError):
+    """O lote veio sem a confirmação do aviso de sigilo (``aviso_sigilo_pendente``, 400)."""
+
+    def __init__(self):
+        super().__init__(f'Confirme o aviso de sigilo (versão {VERSAO_AVISO}) para enviar estes documentos. '
+                         'Nada foi cadastrado.')
+
+
+def _conta_do_aviso(conta) -> str:
+    """O id da conta que confirma; ``None`` (modo local) é o operador."""
+    if isinstance(conta, dict):
+        conta = conta.get('id')
+    conta = CONTA_LOCAL if conta is None else conta
+    if not isinstance(conta, str) or not _CONTA.fullmatch(conta):
+        raise ValueError('Conta inválida para a confirmação do aviso.')
+    return conta
+
+
+def _arquivo_do_aviso(root: Path, caso: str) -> Path:
+    """Resolve só a pasta, nunca o arquivo: ele é trocado por ``os.replace`` a cada gravação e, no Windows, resolvê-lo
+    nesse instante devolve outra forma do caminho e o ``dentro`` o toma por fora do projeto (envios simultâneos).
+    O nome vem de ``ID_CASO``, sem separador nem ponto duplo."""
+    if not (isinstance(caso, str) and _APURACAO.fullmatch(caso)):
+        raise ValueError('Identificador de apuração inválido.')
+    return dentro(root, PASTA_AVISOS) / f'{caso}.json'
+
+
+def _confirmacoes(root: Path, caso: str) -> dict:
+    try:
+        registro = ler_json(_arquivo_do_aviso(root, caso))
+    except (OSError, ValueError):
+        return {}
+    contas = registro.get('contas') if isinstance(registro, dict) else None
+    return contas if isinstance(contas, dict) else {}
+
+
+def estado_do_aviso(root: Path, caso, conta) -> dict:
+    """O que a tela precisa saber: a versão atual do aviso e se esta conta já o confirmou nesta apuração."""
+    quem = _conta_do_aviso(conta)
+    feita = (_confirmacoes(root, caso).get(quem) if isinstance(caso, str) and _APURACAO.fullmatch(caso) else None)
+    confirmado = isinstance(feita, dict) and feita.get('versao') == VERSAO_AVISO
+    return {'versao': VERSAO_AVISO, 'confirmado': confirmado,
+            'confirmado_em_utc': feita.get('confirmado_em_utc') if confirmado else None}
+
+
+def _gravar_confirmacao(root: Path, caso: str, conta, *, conta_deve_existir: bool = False) -> None:
+    """Idempotente: quem já confirmou esta versão mantém a data da primeira vez. Com ``conta_deve_existir`` (os modos
+    com contas), não grava a de uma conta que já não existe: o lote chega depois de a conta ser removida
+    (``equipe-remover`` ou ``conta-excluir``, que apagam as confirmações dela sob esta mesma trava) e a confirmação
+    não pode voltar ao registro (B1 da Coruja)."""
+    quem = _conta_do_aviso(conta)
+    arquivo = _arquivo_do_aviso(root, caso)
+    arquivo.parent.mkdir(parents=True, exist_ok=True)
+    with _TRAVA_AVISOS:
+        if conta_deve_existir and not acesso.conta_existe(root, quem):
+            return
+        contas = _confirmacoes(root, caso)
+        atual = contas.get(quem)
+        if isinstance(atual, dict) and atual.get('versao') == VERSAO_AVISO:
+            return
+        contas[quem] = {'versao': VERSAO_AVISO,
+                        'confirmado_em_utc': datetime.now(timezone.utc).isoformat(timespec='seconds')}
+        _atomico(arquivo, _bytes({'formato': 1, 'caso': caso, 'contas': contas}))
+
+
+def apagar_confirmacoes_da_conta(root: Path, conta) -> int:
+    """A conta foi excluída: tira a confirmação dela de toda apuração (``conta-excluir`` e ``equipe-remover``).
+    Devolve em quantas apurações havia uma. Um arquivo que ficar sem nenhuma confirmação é apagado."""
+    quem = _conta_do_aviso(conta)
+    pasta = dentro(root, PASTA_AVISOS)
+    if not pasta.is_dir():
+        return 0
+    apuracoes = 0
+    with _TRAVA_AVISOS:
+        for arquivo in sorted(pasta.glob('*.json')):
+            try:
+                registro = ler_json(arquivo)
+            except (OSError, ValueError):
+                continue
+            contas = registro.get('contas') if isinstance(registro, dict) else None
+            if not isinstance(contas, dict) or quem not in contas:
+                continue
+            del contas[quem]
+            apuracoes += 1
+            if contas:
+                _atomico(arquivo, _bytes({**registro, 'contas': contas}))
+            else:
+                arquivo.unlink()
+    return apuracoes
+
+
+def _conferir_aviso(root: Path, caso, data, conta) -> bool:
+    """Se o lote exige gravar a confirmação (a pessoa ainda não a tinha); recusa o que veio sem ela."""
+    if not (isinstance(caso, str) and _APURACAO.fullmatch(caso)):
+        return False  # id inválido: o cadastro recusa pelo próprio motivo
+    if estado_do_aviso(root, caso, conta)['confirmado']:
+        return False
+    confirmada = data.get('aviso_sigilo')
+    if type(confirmada) is int and confirmada == VERSAO_AVISO:
+        return True
+    raise AvisoPendente()
 
 
 def ler_manifesto(rfile, tamanho):
@@ -75,9 +203,10 @@ def _nome(item):
     return name
 
 
-def receber_documentos(root, data, fila=None, fluxo=None):
+def receber_documentos(root, data, fila=None, fluxo=None, conta=None):
     """An upload: the files as base64 in the JSON (``data['arquivos']``) or, with ``fluxo``, streamed
-    after the manifest line (see TIPO_LOTE)."""
+    after the manifest line (see TIPO_LOTE). ``conta`` is who confirms the notice of secrecy (see the module
+    docstring); ``None`` is the operator of the local mode."""
     files = data.get('arquivos')
     if not isinstance(files, list) or not 1 <= len(files) <= 100:
         raise ValueError('Envie de 1 a 100 arquivos por lote, até 50 MB no total.')
@@ -124,14 +253,20 @@ def receber_documentos(root, data, fila=None, fluxo=None):
     case = data.get('caso')
     if data.get('novo') and not case:
         case = 'apuracao_' + uuid.uuid4().hex
+    gravar_aviso = _conferir_aviso(root, case, data, conta)  # refused before any byte of content is read
     # Nature omitted (or null) for an existing case: the case's own, decided when the batch is published.
     opcoes = {'titulo': data.get('titulo'), 'natureza': data.get('natureza'),
               'novo': data.get('novo', False), 'modo_fontes': data.get('modo_fontes'),
               'dominio_permitido': data.get('dominio_permitido')}
     if fila is None:
         with tempfile.TemporaryDirectory(prefix='envio_documental_') as folder:
-            return cadastrar(root, case, gravar(folder), **opcoes)
+            recibo = cadastrar(root, case, gravar(folder), **opcoes)
+        if gravar_aviso:
+            _gravar_confirmacao(root, case, conta, conta_deve_existir=conta is not None)
+        return recibo
     lote = fila.receber(case, gravar, **opcoes)
+    if gravar_aviso:  # the first batch of this person was accepted: the confirmation goes with it
+        _gravar_confirmacao(root, case, conta, conta_deve_existir=conta is not None)
     if data.get('assincrono'):
         return {'estado': 'enfileirado', **fila.consultar(lote=lote)}
     return fila.aguardar(lote)

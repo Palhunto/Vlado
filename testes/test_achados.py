@@ -119,6 +119,10 @@ class AchadosTest(unittest.TestCase):
 
     def test_pdf_ilegivel_nao_publica_localizador_visual(self):
         data=self.fx.dados()
+        # Publishing is one request (registros_achados.publicar): the page count kept by the content hash, from an earlier test
+        # with the same synthetic PDF, would answer for pypdf; a PDF that does not open is never kept.
+        import registros_achados
+        registros_achados._PAGINAS_PDF.clear()
         with patch('pypdf.PdfReader',side_effect=RuntimeError('PDF sintético ilegível')):
             with self.assertRaisesRegex(ValueError,'não validável'):
                 publicar(self.root,'alpha','R001',data)

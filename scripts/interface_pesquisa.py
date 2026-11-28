@@ -27,7 +27,7 @@ import time
 from urllib.parse import parse_qs, urlsplit
 import webbrowser
 
-from comum import ROOT, dentro, ler_json, sha256
+from comum import ROOT, dentro, ler_json, pedido, sha256
 from cadastrar_documentos import inventario, preparar_pdfs
 from ambiente import diagnostico
 import fontes_web
@@ -63,7 +63,7 @@ from rotas_contas import (RotasContas, avisar_bloqueio_do_fator, OPERACOES_CONVI
                           COOKIE_PILOTO, CONTA_PROPRIA)
 from rotas_conversa import RotasConversa, RESPONDIDO, CAMPOS_INTERNOS_CONVERSA, _sem_internos  # noqa: F401
 import rotas_documentos
-from rotas_documentos import MAX_UPLOAD, catalogo, receber_documentos  # noqa: F401
+from rotas_documentos import MAX_UPLOAD, catalogo, estado_do_aviso, receber_documentos  # noqa: F401
 from rotas_downloads import RotasDownloads
 import rotas_estaticas
 from rotas_estaticas import ASSETS, RotasEstaticas  # noqa: F401
@@ -114,6 +114,13 @@ MENSAGEM_POR_IP = 'Muitas requisições ao mesmo tempo deste endereço. Aguarde 
 # Case data answered by ``executar`` (frozen analyses, intake, search index).
 CONSULTA_OPERACOES = ('analises', 'buscar', 'ler', 'cobertura', 'original', 'cadastrar', 'inventario', 'preparar-pdfs')
 # Answered by the extraction queue in do_POST, outside cadastro_lock (executar still serves direct calls).
+# Pure reads (Maestro, 27/11): they write nothing (testes/test_leituras_puras.py runs each one and compares the
+# whole data folder) and share cadastro_lock (trava_cadastro.TravaDaMesa), waiting only for a write in course; a
+# slow read of a large case no longer holds the Mesa of every newsroom. Any other operation keeps the lock alone.
+LEITURAS_PURAS = frozenset({
+    *rotas_evidencia.LEITURA, *rotas_tabelas.LEITURA, 'diligencias-listar',
+    'entrevistas-listar', 'entrevistas-detalhe', 'entrevistas-lacunas', 'redacao-listar',
+    'continuidade-resumo'})  # this one is served in rotas_gestao, with the same shared lock
 CADASTRO_NA_FILA = ('cadastrar', 'preparar-pdfs')
 ROTAS_GET_COM_PARAMETROS = ('/api/catalogo', '/api/fila', '/api/cota')  # each one calls the gate where it is served
 # Every POST operation behind a session; anything else is 404 before the body is parsed.
@@ -173,9 +180,10 @@ def executar(root, operation, data, conta=None, originais_abertos=None, casos=No
         # Unconfirmed drafts per account, case and screen; guests (casos is a list) keep only the question.
         return rascunhos.executar(root, operation, data, conta, casos, convidado=restrito)
     if operation == 'cadastrar':
-        return receber_documentos(root, data)
+        return receber_documentos(root, data, conta=conta)
     if operation == 'inventario':
-        return inventario(root, data.get('caso'))
+        # The notice of secrecy: its current version and whether this account confirmed it in this case.
+        return {**inventario(root, data.get('caso')), 'aviso_sigilo': estado_do_aviso(root, data.get('caso'), conta)}
     if operation in fontes_web.OPERACOES:
         # Network access only for cases created in the "documentos + web" mode, on their single domain.
         return fontes_web.rota(root, operation, data)
@@ -344,7 +352,7 @@ class Servidor(ThreadingHTTPServer):
         self.root = Path(root).resolve()
         self.token = secrets.token_urlsafe(32)
         self.ambiente = diagnostico()
-        self.cadastro_lock = threading.Lock()
+        self.cadastro_lock = trava_cadastro.TravaDaMesa()
         self.conversas = Conversas(self.root)
         # Originals opened per page session and frozen revision (memory only; a restart asks to reopen).
         self._originais = OrderedDict()
@@ -871,7 +879,7 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
                 result = fontes_web.rota(self.server.root, operation, data, trava=self.server.cadastro_lock)
             elif operation in CADASTRO_NA_FILA:
                 # Through the extraction queue: no lock is held while files are read (CONF-02).
-                result = self._cadastro_na_fila(operation, data)
+                result = self._cadastro_na_fila(operation, data, principal)
             elif operation in rotas_gestao.OPERACOES:
                 result = self._gestao(operation, data, principal, concedido)
             elif operation in rotas_equipe.OPERACOES or operation in CONTA_PROPRIA:
@@ -889,12 +897,19 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
                          if self.server.com_contas else None)
                 abertos = (self.server.originais_abertos(self._chave_originais(principal, data))
                            if operation == 'achados-revisao-salvar' else None)
-                with self.server.cadastro_lock:
-                    result = executar(self.server.root, operation, data, conta, abertos, casos=principal['casos'],
-                                      restrito=concedido.restrito)
-                    if operation in rotas_downloads.ORIGINAIS_PASSAGEM:
-                        # Read where it was validated; the slow part (sending) runs after the lock.
-                        conteudo = self._ler_original(operation, data, result)
+                if operation in LEITURAS_PURAS:
+                    # Pure reads share the lock and wait only for a write in course (TravaDaMesa); each is one
+                    # request for the integrity checks (comum.pedido).
+                    with self.server.cadastro_lock.leitura(), pedido():
+                        result = executar(self.server.root, operation, data, conta, abertos,
+                                          casos=principal['casos'], restrito=concedido.restrito)
+                else:
+                    with self.server.cadastro_lock:
+                        result = executar(self.server.root, operation, data, conta, abertos, casos=principal['casos'],
+                                          restrito=concedido.restrito)
+                        if operation in rotas_downloads.ORIGINAIS_PASSAGEM:
+                            # Read where it was validated; the slow part (sending) runs after the lock.
+                            conteudo = self._ler_original(operation, data, result)
             if operation in rotas_downloads.ORIGINAIS_PASSAGEM:
                 self._enviar_original(operation, data, conteudo, principal)
             else:
@@ -937,10 +952,11 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
         else:
             self._json(recusa.status, recusa.corpo)
 
-    def _cadastro_na_fila(self, operation, data):
+    def _cadastro_na_fila(self, operation, data, principal):
         """Upload or PDF preparation through `server.fila`: the receipt, or the queue state if asynchronous."""
         if operation == 'cadastrar':
-            return receber_documentos(self.server.root, data, fila=self.server.fila, fluxo=self.__dict__.get('_fluxo'))
+            return receber_documentos(self.server.root, data, fila=self.server.fila, fluxo=self.__dict__.get('_fluxo'),
+                                      conta=principal['conta'])
         if not diagnostico()['extracao_pdf']['disponivel']:
             raise ValueError('O extrator de PDF não está disponível nesta instância. Encerre a Mesa e abra pelo iniciador atualizado.')
         if type(data.get('assincrono', False)) is not bool:

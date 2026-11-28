@@ -26,6 +26,7 @@ import proxies_confiaveis
 import rascunhos
 import registro_acesso
 import rotas_conversa
+import rotas_documentos
 import rotas_equipe
 
 # What the legacy guest profile may call: the guest column of the matrix (`autorizacao.MATRIZ`) is exactly
@@ -145,6 +146,7 @@ def conta_propria(root, operation, data, principal, ip=None, origem=None, marca=
                        json.dumps(dados, ensure_ascii=False, indent=2).encode('utf-8'))
     if operation == 'conta-excluir':  # the own account, for good (contract, 8.4; 4b-3): the handler clears the cookies
         acesso.excluir_conta(root, conta, data.get('nome'), data.get('senha'), ip)
+        _esquecer_avisos(root, conta)
         return {'estado': 'conta_excluida'}
     if operation == 'conta-termos-aceitar':
         return {'estado': 'termos_aceitos', 'termos': acesso.aceitar_termos(root, conta, data.get('versao'), termos, ip)}
@@ -176,6 +178,15 @@ MODULOS_DE_ITENS = ('apuracao', 'caderno', 'revisao_humana', 'conferencia_redaca
                     'evidencias', 'sugestoes_quadros')
 _CAMPOS_DO_ITEM = ('tipo', 'caso', 'criado_em', 'id')
 MAX_ITENS_CRIADOS = 20000
+
+
+def _esquecer_avisos(root, conta) -> None:
+    """The account is gone: so are its confirmations of the notice of secrecy. A failure here never undoes the
+    deletion (the account no longer exists); the server's log says it, the file is left for the operator."""
+    try:
+        rotas_documentos.apagar_confirmacoes_da_conta(root, conta)
+    except (OSError, ValueError) as exc:
+        _parte_falhou('aviso_sigilo', exc)
 
 
 def _parte_falhou(parte: str, exc: BaseException) -> None:
@@ -464,7 +475,8 @@ class RotasContas:
                          'pendencias': list(principal.get('pendencias') or []),
                          'capacidades': autorizacao.capacidades(self.server.root, self.server.modo, principal),
                          'csrf': principal['csrf'], 'ambiente': self._ambiente_publico(),
-                         'modo': self.server.modo, 'expira_em': principal.get('expira_em')})
+                         'modo': self.server.modo, 'expira_em': principal.get('expira_em'),
+                         'aviso_sigilo': {'versao': rotas_documentos.VERSAO_AVISO}})
 
     def _sair(self):
         acesso.encerrar(self.server.root, self._sessao_piloto()[1])
