@@ -104,7 +104,7 @@ def _texto(valor, campo, maximo, *, vazio=False):
 
 
 def _data_opcional(valor, campo):
-    return None if valor in (None, '') else lai._data(valor, campo).isoformat()
+    return None if valor in (None, '') else lai._data_informada(valor, campo).isoformat()
 
 
 def _hora_fuso(d: dict, quem: str, *, hora_obrigatoria=False) -> dict:
@@ -125,7 +125,7 @@ def _hora_fuso(d: dict, quem: str, *, hora_obrigatoria=False) -> dict:
 def _ocorrido(valor):
     if not isinstance(valor, dict) or set(valor) - {'data', 'hora', 'fuso'}:
         raise ValueError('Quando aconteceu: informe data, hora e fuso.')
-    saida = {'data': lai._data(valor.get('data'), 'Quando aconteceu').isoformat()}
+    saida = {'data': lai._data_informada(valor.get('data'), 'Quando aconteceu').isoformat()}
     saida.update(_hora_fuso(valor, 'Quando aconteceu'))
     return saida
 
@@ -180,7 +180,7 @@ def _protocolo(root, case, d, *, autor, conta_existente=None):
     """O evento de protocolo (e o que o pedido guarda do ente): esfera, poder, órgão, data, hora e fuso, canal, identidade."""
     saida = _ente(d)
     saida['orgao'] = _texto(d.get('orgao'), 'Órgão ou entidade', 300)
-    saida['data'] = lai._data(d.get('data'), 'Data do registro').isoformat()
+    saida['data'] = lai._data_informada(d.get('data'), 'Data do registro').isoformat()
     if d.get('hora') in (None, ''):
         raise ValueError('Hora do registro: informe a hora do comprovante (HH:MM).')
     if d.get('fuso') in (None, ''):
@@ -230,7 +230,7 @@ def _dados_de_cada_tipo(root, case, tipo, d, perfil, autor):
         justificativa = d.get('justificativa')
         if type(justificativa) is not bool:
             raise ValueError('Prorrogação: informe se veio justificativa.')
-        return {'comunicada_em': lai._data(d.get('comunicada_em'), 'Comunicação da prorrogação').isoformat(), 'justificativa': justificativa}
+        return {'comunicada_em': lai._data_informada(d.get('comunicada_em'), 'Comunicação da prorrogação').isoformat(), 'justificativa': justificativa}
     if tipo == 'resposta':
         if d.get('resposta') not in lai.RESPOSTAS or d['resposta'] == 'sem_resposta':
             raise ValueError('Resposta: escolha concedida, parcial, negada, não possui ou reencaminhada.')
@@ -243,7 +243,7 @@ def _dados_de_cada_tipo(root, case, tipo, d, perfil, autor):
             raise ValueError('O motivo alegado vale só para a resposta negada.')
         return saida
     if tipo == 'reclamacao':
-        return {'apresentada_em': lai._data(d.get('apresentada_em'), 'Reclamação').isoformat(), **_hora_fuso(d, 'Reclamação')}
+        return {'apresentada_em': lai._data_informada(d.get('apresentada_em'), 'Reclamação').isoformat(), **_hora_fuso(d, 'Reclamação')}
     if tipo in ('recurso', 'decisao'):
         instancias = [i['id'] for i in perfil['instancias']] if perfil else None
         quem = d.get('instancia')
@@ -253,36 +253,47 @@ def _dados_de_cada_tipo(root, case, tipo, d, perfil, autor):
         if perfil is None:
             raise ValueError('Sem perfil de prazos não há instância para registrar: registre só a linha do tempo.')
         if tipo == 'recurso':
-            return {'instancia': quem, 'apresentado_em': lai._data(d.get('apresentado_em'), 'Recurso').isoformat(),
+            return {'instancia': quem, 'apresentado_em': lai._data_informada(d.get('apresentado_em'), 'Recurso').isoformat(),
                     **_hora_fuso(d, 'Recurso'), 'recebido_em': _data_opcional(d.get('recebido_em'), 'Recebimento do recurso'),
                     'autuada_em': _data_opcional(d.get('autuada_em'), 'Autuação')}
-        resultado = RESULTADO_DA_RESPOSTA.get(d.get('resultado'), d.get('resultado'))
+        pedido_do_resultado = d.get('resultado') if isinstance(d.get('resultado'), str) else None
+        resultado = RESULTADO_DA_RESPOSTA.get(pedido_do_resultado, pedido_do_resultado)
         if resultado not in lai.RESULTADOS:
             raise ValueError('Decisão: escolha o resultado.')
         return {'instancia': quem, 'resultado': resultado, 'ciencia_em': _data_opcional(d.get('ciencia_em'), 'Data de ciência')}
     if tipo == 'reencaminhamento':
         return {'novo_orgao': _texto(d.get('novo_orgao'), 'Novo órgão', 300),
-                'recebido_em': lai._data(d.get('recebido_em'), 'Recebimento pelo novo órgão').isoformat(),
+                'recebido_em': lai._data_informada(d.get('recebido_em'), 'Recebimento pelo novo órgão').isoformat(),
                 **_hora_fuso(d, 'Recebimento pelo novo órgão')}
     if tipo == 'cumprimento':
-        return {'em': lai._data(d.get('em'), 'Cumprimento').isoformat(), 'entregue': _texto(d.get('entregue'), 'O que foi entregue', 1000)}
+        return {'em': lai._data_informada(d.get('em'), 'Cumprimento').isoformat(), 'entregue': _texto(d.get('entregue'), 'O que foi entregue', 1000)}
     if tipo == 'suspensao':
         fonte = d.get('fonte')
-        if not isinstance(fonte, dict) or set(fonte) - {'norma', 'artigo', 'url'}:
-            raise ValueError('Suspensão: a fonte pede a norma e o endereço.')
-        url = _texto(fonte.get('url'), 'Endereço da norma', 500)
-        if not url.startswith('https://'):
-            raise ValueError('Endereço da norma: use um endereço que comece com https://.')
-        inicio = lai._data(d.get('inicio'), 'Início da suspensão')
+        if not isinstance(fonte, dict) or set(fonte) - {'norma', 'artigo', 'url', 'anexo'}:
+            raise ValueError('Suspensão: a fonte pede a norma e o endereço, ou a norma e um anexo cadastrado (um ofício, por exemplo).')
+        if fonte.get('url') is None and fonte.get('anexo') is None:
+            raise ValueError('Suspensão: informe o endereço da norma ou o anexo cadastrado que a traz (um ofício sem endereço entra como anexo).')
+        url = None
+        if fonte.get('url') is not None:
+            url = _texto(fonte['url'], 'Endereço da norma', 500)
+            if not url.startswith('https://'):
+                raise ValueError('Endereço da norma: use um endereço que comece com https://.')
+        anexo = None
+        if fonte.get('anexo') is not None:
+            if not isinstance(fonte['anexo'], dict):
+                raise ValueError('Anexo da suspensão inválido: aponte um documento já cadastrado nesta apuração.')
+            anexo = _anexos(root, case, [fonte['anexo']])[0]  # o original existe e o hash confere
+        inicio = lai._data_informada(d.get('inicio'), 'Início da suspensão')
         fim = _data_opcional(d.get('fim'), 'Fim da suspensão')
         if fim and lai._data(fim) < inicio:
             raise ValueError('O fim da suspensão não pode vir antes do início.')
         return {'inicio': inicio.isoformat(), 'fim': fim, 'fonte': {
-            'norma': _texto(fonte.get('norma'), 'Norma', 300), 'artigo': _texto(fonte.get('artigo', 'não informado'), 'Artigo', 200), 'url': url}}
+            'norma': _texto(fonte.get('norma'), 'Norma', 300), 'artigo': _texto(fonte.get('artigo', 'não informado'), 'Artigo', 200),
+            **({'url': url} if url else {}), **({'anexo': anexo} if anexo else {})}}
     if tipo == 'dia_sem_expediente':
         if d.get('tipo_de_dia') not in TIPOS_DE_DIA:
             raise ValueError('Escolha o tipo de dia sem expediente.')
-        saida = {'data': lai._data(d.get('data'), 'Dia sem expediente').isoformat(), 'tipo_de_dia': d['tipo_de_dia'],
+        saida = {'data': lai._data_informada(d.get('data'), 'Dia sem expediente').isoformat(), 'tipo_de_dia': d['tipo_de_dia'],
                  'fonte': _texto(d.get('fonte'), 'De onde vem', 500)}
         if d['tipo_de_dia'] == 'expediente_encerrado_cedo':
             lai._hora(d.get('hora'), 'Hora em que o expediente encerrou')
@@ -291,7 +302,7 @@ def _dados_de_cada_tipo(root, case, tipo, d, perfil, autor):
             raise ValueError('A hora vale só para o expediente encerrado mais cedo.')
         return saida
     if tipo == 'dia_com_expediente':
-        return {'data': lai._data(d.get('data'), 'Dia com expediente').isoformat(), 'fonte': _texto(d.get('fonte'), 'De onde vem', 500)}
+        return {'data': lai._data_informada(d.get('data'), 'Dia com expediente').isoformat(), 'fonte': _texto(d.get('fonte'), 'De onde vem', 500)}
     raise ValueError('Tipo de evento de LAI desconhecido.')
 
 
@@ -456,6 +467,9 @@ def _itens_calculados(cadeia: dict, hoje: date, protocolo: dict) -> list[dict]:
             if etapa['estado'] in ('pendente_de_data_de_ciencia', 'disponivel_por_vencimento'):
                 itens.append({**base, 'estado': 'pendente', 'pendente': etapa.get('pendente'), 'texto': etapa.get('texto')})
                 continue
+            if etapa['estado'] in ('prazo_suspenso', 'prazo_sem_data'):  # a janela não tem data: suspensão sem fim, ou depois do último ano
+                itens.append({**base, 'estado': 'sem_data', 'abre': etapa['abre'], 'tipo_do_prazo': 'janela_de_recurso', 'texto': etapa.get('texto')})
+                continue
             janela = {**base, 'abre': etapa['abre'], 'fecha': etapa['fecha'], 'data': etapa['fecha'], 'tipo_do_prazo': 'janela_de_recurso'}
             if etapa['estado'] in ('aberta', 'a_abrir'):
                 janela.update(estado='futuro' if etapa['estado'] == 'a_abrir' else _estado_do_prazo(_dias_ate(etapa['fecha'], hoje)),
@@ -503,7 +517,7 @@ def _situacao(cadeia: dict | None, perfil, encerrado: bool) -> str:
         return 'encerrado'
     if perfil is None:
         return 'sem_calculo'
-    if cadeia is None or cadeia['estado'] in ('pendente', 'suspenso'):
+    if cadeia is None or cadeia['estado'] in ('pendente', 'suspenso', 'sem_data'):
         return cadeia['estado'] if cadeia else 'sem_calculo'
     etapas = cadeia['etapas']
     # Em recurso: há uma instância na cadeia, ou a reclamação já foi apresentada. A janela da reclamação que ainda vai abrir (ou está
@@ -611,6 +625,11 @@ def _mudancas(evento, eventos):
 
 def _visao(root, case, identificador, hoje: date, *, resumida=False):
     eventos, ultimo = _ler_cadeia(root, case, identificador)
+    return _visao_dos_eventos(eventos, ultimo, hoje, resumida=resumida)
+
+
+def _visao_dos_eventos(eventos, ultimo, hoje: date, *, resumida=False):
+    """A visão do pedido a partir dos eventos, lidos do disco ou em memória (para conferir um registro antes de gravá-lo)."""
     efetivos = _efetivos(eventos)
     protocolo = efetivos[0]['efetivos']
     original = efetivos[0]['dados']
@@ -672,7 +691,12 @@ def detalhe(root, case, identificador, hoje: date | None = None) -> dict:
     """``lai-detalhe``: o pedido com a linha do tempo (registrado e calculado), o próximo prazo, os avisos e o menu de eventos."""
     hoje = hoje or _hoje()
     identificador = _identificador(identificador)
-    visao = _visao(root, case, identificador, hoje)
+    eventos, ultimo = _ler_cadeia(root, case, identificador)
+    return _detalhe_dos_eventos(root, case, identificador, eventos, ultimo, hoje)
+
+
+def _detalhe_dos_eventos(root, case, identificador, eventos, ultimo, hoje: date) -> dict:
+    visao = _visao_dos_eventos(eventos, ultimo, hoje)
     registrados, calculados = _linha_do_tempo(visao['eventos'], visao['efetivos'], visao['itens'])
     cartao = _cartao(identificador, visao, hoje)
     marca = _marca(visao['perfil'])
@@ -701,24 +725,59 @@ def listar(root, case, hoje: date | None = None) -> dict:
     nomes = [p.name for p in sorted(folder.glob('L*')) if re.fullmatch(ID, p.name) and p.is_dir()] if folder.is_dir() else []
     if len(nomes) > LIMITE_PEDIDOS:
         raise ValueError(f'Esta apuração tem mais de {LIMITE_PEDIDOS} pedidos de LAI; arquive os antigos.')
-    cartoes = [_cartao(nome, _visao(root, case, nome, hoje, resumida=True), hoje) for nome in nomes]
+    cartoes, ilegiveis = [], []
+    for nome in nomes:
+        try:
+            cartoes.append(_cartao(nome, _visao(root, case, nome, hoje, resumida=True), hoje))
+        except (ValueError, KeyError, TypeError, IndexError, AttributeError, OverflowError):
+            # Um registro que não se lê (disco alterado, evento que o motor não calcula) aparece como ilegível, sem o texto da exceção, e não
+            # derruba a lista dos outros pedidos.
+            ilegiveis.append({'id': nome, 'ilegivel': True, 'erro': 'ilegivel', 'situacao': 'ilegivel', 'selo': 'ilegivel', 'orgao': None,
+                              'diligencia_id': None, 'proximo_prazo': None, 'avisos': [], 'conta_no_contador': False, 'vencido': False,
+                              'pode_duplicar': False,
+                              'aviso': 'Este pedido não pôde ser lido: o registro no disco não confere. Avise o dono da redação.'})
 
     def ordem(c):
         grupo = 0 if c['vencido'] and c['situacao'] != 'encerrado' else (3 if c['situacao'] == 'encerrado' else (
             1 if c['proximo_prazo'] and c['proximo_prazo'].get('estado') != 'vencido_sem_registro' else 2))
         return (grupo, (c['proximo_prazo'] or {}).get('data') or '9999-12-31', c['id'])
     cartoes.sort(key=ordem)
-    return {'caso': case, 'hoje': hoje.isoformat(), 'pedidos': cartoes, 'total': len(cartoes),
-            'resumo': {'vencem': sum(1 for c in cartoes if c['conta_no_contador']), 'vencidos': sum(1 for c in cartoes if c['vencido'] and c['situacao'] != 'encerrado')}}
+    return {'caso': case, 'hoje': hoje.isoformat(), 'pedidos': [*cartoes, *ilegiveis], 'total': len(cartoes) + len(ilegiveis),
+            'resumo': {'vencem': sum(1 for c in cartoes if c['conta_no_contador']),
+                       'vencidos': sum(1 for c in cartoes if c['vencido'] and c['situacao'] != 'encerrado'), 'ilegiveis': len(ilegiveis)}}
 
 
 # --------------------------------------------------------------------------------------------------------- gravação
 
-def _gravar(root, case, identificador, folder, sequencia, anterior, rid, solicitacao, quem, tipo, dados, observacao, primeiro=False):
-    evento = {'esquema': 1, 'caso_id': case, 'id': identificador, 'sequencia': sequencia, 'anterior_sha256': anterior,
+def _gravar(root, case, identificador, folder, sequencia, anterior, rid, solicitacao, quem, tipo, dados, observacao, primeiro=False,
+            *, eventos_antes=(), hoje: date | None = None):
+    """Monta o registro, confere que o pedido continua legível com ele (``_conferir_leitura``) e só então o escreve."""
+    evento = _montar_evento(case, identificador, sequencia, anterior, rid, solicitacao, quem, tipo, dados, observacao)
+    _conferir_leitura(root, case, identificador, eventos_antes, evento, hoje or _hoje())
+    _escrever(folder, identificador, evento, primeiro=primeiro)
+
+
+def _conferir_leitura(root, case, identificador, eventos_antes, evento, hoje: date) -> None:
+    """Calcula o pedido com o registro novo **em memória**, antes de gravar: se a leitura do pedido levantaria erro (um prazo que o motor
+    não calcula, um dado que não fecha), o registro é recusado e nada vai para o disco. Gravar primeiro deixava o pedido, e a lista da
+    apuração, sem leitura para sempre."""
+    try:
+        _detalhe_dos_eventos(root, case, identificador, [*eventos_antes, evento], None, hoje)
+    except ValueError:
+        raise
+    except (KeyError, TypeError, IndexError, AttributeError, OverflowError, ZeroDivisionError) as exc:
+        raise ValueError('Este registro deixaria o pedido sem leitura. Nada foi gravado; confira as datas.') from exc
+
+
+def _montar_evento(case, identificador, sequencia, anterior, rid, solicitacao, quem, tipo, dados, observacao) -> dict:
+    return {'esquema': 1, 'caso_id': case, 'id': identificador, 'sequencia': sequencia, 'anterior_sha256': anterior,
               'requisicao_id': rid, 'solicitacao_sha256': solicitacao, 'autor': quem['autor'], 'origem_autoria': quem['origem_autoria'],
               **({'conta_id': quem['conta_id']} if 'conta_id' in quem else {}), 'em_utc': _agora(), 'tipo': tipo, 'dados': dados,
               'observacao': observacao}
+
+
+def _escrever(folder, identificador, evento: dict, *, primeiro=False) -> None:
+    sequencia, rid = evento['sequencia'], evento['requisicao_id']
     registros = dentro(folder, identificador)
     with pasta_preparacao(folder, '.preparacao_') as staging:
         preparado = staging / 'evento.json'
@@ -776,16 +835,34 @@ def criar(root, data, conta=None, hoje: date | None = None, *, veio_de=None) -> 
     solicitacao = caderno._hash(caderno.com_conta({'operacao': 'lai-criar', **data}, caderno.conta_valida(conta)))
     identificador = 'L' + rid
     with caderno._trava(folder):
-        existente = _pedido_da_diligencia(folder, dados['diligencia_id'])
-        if existente and existente != identificador:
-            return {**detalhe(root, case, existente, hoje), 'existente': True}
-        if dentro(folder, identificador).exists():
-            eventos, _ = _ler_cadeia(root, case, identificador)
-            if _ja_registrado(eventos, rid, solicitacao):
-                return {**detalhe(root, case, identificador, hoje), 'existente': False}
-            raise ValueError('Pedido de LAI já existe.')
-        _gravar(root, case, identificador, folder, 1, None, rid, solicitacao, quem, 'protocolo', dados, observacao, primeiro=True)
+        return _criar_sob_a_trava(root, case, folder, identificador, rid, solicitacao, quem, dados, observacao, hoje)
+
+
+def _criar_sob_a_trava(root, case, folder, identificador, rid, solicitacao, quem, dados, observacao, hoje) -> dict:
+    """O miolo de ``criar``, para quem já tem a trava da pasta (o reencaminhamento a tem): o mesmo cartão devolve o pedido que existe, o
+    reenvio devolve o que já nasceu, e o 201º pedido é recusado aqui, não só na lista."""
+    existente = _pedido_da_diligencia(folder, dados['diligencia_id'])
+    if existente and existente != identificador:
+        return {**detalhe(root, case, existente, hoje), 'existente': True}
+    if dentro(folder, identificador).exists():
+        eventos, _ = _ler_cadeia(root, case, identificador)
+        if _ja_registrado(eventos, rid, solicitacao):
+            return {**detalhe(root, case, identificador, hoje), 'existente': False}
+        raise ValueError('Pedido de LAI já existe.')
+    refaz = dados.get('refaz')
+    if refaz:  # um pedido perdido tem um só pedido novo, mesmo que a diligência do primeiro tenha sido cancelada
+        outros = [x for x in _refeito_por(root, case, refaz['pedido']) if x != identificador]
+        if outros:
+            raise ValueError(f'Este pedido já foi refeito pelo pedido {outros[0]}. Abra-o em vez de registrar outro.')
+    _conferir_limite_de_pedidos(folder)
+    _gravar(root, case, identificador, folder, 1, None, rid, solicitacao, quem, 'protocolo', dados, observacao, primeiro=True, hoje=hoje)
     return {**detalhe(root, case, identificador, hoje), 'existente': False}
+
+
+def _conferir_limite_de_pedidos(folder) -> None:
+    existentes = [p for p in folder.glob('L*') if re.fullmatch(ID, p.name) and p.is_dir()] if folder.is_dir() else []
+    if len(existentes) >= LIMITE_PEDIDOS:
+        raise ValueError(f'Esta apuração já tem {LIMITE_PEDIDOS} pedidos de LAI, o limite da lista; arquive os antigos antes de registrar outro.')
 
 
 def _validar_alvo(eventos, alvo, tipos, mensagem):
@@ -829,16 +906,22 @@ def evento(root, data, conta=None, hoje: date | None = None) -> dict:
         dados = _dados_de_marca(tipo, data.get('dados'), eventos)
     else:
         dados = _dados(root, case, tipo, data.get('dados'), perfil, quem['autor'])
-    if tipo == 'resposta' and dados.get('fonte'):
-        dados['fonte'] = _registrar_fonte(root, case, antes, dados, rid, conta, quem)
-    if tipo == 'reencaminhamento':
-        novo_pedido = _reencaminhar(root, case, identificador, antes, dados, rid, conta, quem, hoje)
-        dados['novo_pedido'] = novo_pedido
     with caderno._trava(folder):
         eventos_agora, ultimo_agora = _ler_cadeia(root, case, identificador)
         if ultimo_agora != ultimo:
             raise ValueError('O pedido mudou. Atualize antes de registrar; seu formulário foi preservado.')
-        _gravar(root, case, identificador, folder, len(eventos_agora) + 1, ultimo, rid, solicitacao, quem, tipo, dados, observacao)
+        # Nada se cria antes de a conferência de conflito passar: sem isso, "O pedido mudou" deixava a diligência e o pedido novos órfãos.
+        if tipo == 'reencaminhamento':
+            dados['novo_pedido'] = {'id': 'L' + _derivado(rid, 'pedido'), 'diligencia_id': 'G' + _derivado(rid, 'diligencia')}
+        pronto = _montar_evento(case, identificador, len(eventos_agora) + 1, ultimo, rid, solicitacao, quem, tipo, dados, observacao)
+        _conferir_leitura(root, case, identificador, eventos_agora, pronto, hoje)  # recusa sem gravar nem criar nada
+        if tipo == 'resposta' and dados.get('fonte'):
+            dados['fonte'] = _registrar_fonte(root, case, antes, dados, rid, conta, quem)  # `pronto` guarda a mesma referência
+        if tipo == 'reencaminhamento':
+            novo_pedido = _reencaminhar(root, case, folder, identificador, antes, dados, rid, conta, quem, hoje)
+            if novo_pedido != dados['novo_pedido']:
+                raise ValueError('O pedido novo do reencaminhamento não nasceu como esperado. Nada foi registrado.')
+        _escrever(folder, identificador, pronto)
     depois = detalhe(root, case, identificador, hoje)
     mudancas = _comparar(antes['cadeia'], depois['cadeia'])
     return {**depois, 'mudancas_de_prazo': mudancas, **({'novo_pedido': novo_pedido} if novo_pedido else {})}
@@ -904,6 +987,14 @@ def _refeito_por(root, case, identificador) -> list[str]:
     return achados
 
 
+def _pedido_que_refaz(root, case, identificador):
+    """O pedido novo que já refaz este, com a diligência dele (``{pedido, diligencia_id}``), ou ``None``."""
+    for novo in _refeito_por(root, case, identificador):
+        eventos, _ = _ler_cadeia(root, case, novo)
+        return {'pedido': novo, 'diligencia_id': eventos[0]['dados']['diligencia_id']}
+    return None
+
+
 def duplicar(root, data, conta=None, hoje: date | None = None) -> dict:
     """``lai-duplicar``: refaz um pedido perdido (o prazo de recurso passou; a CGU orienta refazer o pedido). Cria a diligência do pedido
     novo, ligada ao antigo; o protocolo do novo se registra depois, com ``lai-criar`` e o ``diligencia_id`` devolvido. O mesmo pedido
@@ -912,7 +1003,7 @@ def duplicar(root, data, conta=None, hoje: date | None = None) -> dict:
     if not isinstance(data, dict) or set(data) - CAMPOS_DA_DUPLICACAO:
         raise ValueError('Campos inválidos na duplicação do pedido de LAI.')
     case = data.get('caso')
-    _pasta(root, case)
+    folder = _pasta(root, case)
     identificador = _identificador(data.get('id'))
     rid = data.get('requisicao_id')
     if not isinstance(rid, str) or not re.fullmatch(r'[a-f0-9]{32}', rid):
@@ -925,14 +1016,21 @@ def duplicar(root, data, conta=None, hoje: date | None = None) -> dict:
     original = visao['original']
     antiga = diligencias.detalhe(root, case, original['diligencia_id'])['diligencia']
     numero = original.get('numero')
-    nova = diligencias.salvar(root, {
-        'caso': case, 'requisicao_id': rid, 'autor': quem['autor'], 'origem': None, 'acao': antiga['acao'],
-        'responsavel': antiga['responsavel'], 'prazo': None, 'tipo': 'pedido_lai', 'destinatario': antiga.get('destinatario'),
-        'vem_de': {'tipo': 'pedido_lai', 'pedido': identificador},
-        'observacao': _texto(data.get('observacao', ''), 'Observação', 1000, vazio=True)
-        or f'Refaz o pedido {numero or identificador}, que perdeu o prazo de recurso.'}, 'criar', conta)
+    observacao = (_texto(data.get('observacao', ''), 'Observação', 1000, vazio=True)
+                  or f'Refaz o pedido {numero or identificador}, que perdeu o prazo de recurso.')
+    with caderno._trava(folder):  # duas janelas pedindo juntas dão um só pedido novo
+        ja = _pedido_que_refaz(root, case, identificador)
+        if ja:  # o que já refaz volta, mesmo que a diligência dele tenha sido cancelada: o pedido perdido tem um só pedido novo
+            detalhe_da_diligencia = diligencias.detalhe(root, case, ja['diligencia_id'])
+            nova = {**detalhe_da_diligencia, 'existente': True}
+        else:
+            nova = diligencias.salvar(root, {
+                'caso': case, 'requisicao_id': rid, 'autor': quem['autor'], 'origem': None, 'acao': antiga['acao'],
+                'responsavel': antiga['responsavel'], 'prazo': None, 'tipo': 'pedido_lai', 'destinatario': antiga.get('destinatario'),
+                'vem_de': {'tipo': 'pedido_lai', 'pedido': identificador}, 'observacao': observacao}, 'criar', conta, confiavel=True)
     protocolo = visao['protocolo']
     return {'caso': case, 'pedido': identificador, 'diligencia_id': nova['id'], 'existente': bool(nova.get('existente')),
+            'pedido_novo': ja['pedido'] if ja else None, 'diligencia_cancelada': nova['diligencia']['estado'] == 'cancelada',
             'acao': nova['diligencia']['acao'], 'destinatario': nova['diligencia'].get('destinatario'),
             'responsavel': nova['diligencia']['responsavel'],
             'rascunho_do_protocolo': {**{k: protocolo[k] for k in ('esfera', 'poder', 'uf', 'municipio') if k in protocolo},
@@ -987,7 +1085,7 @@ def _dados_de_marca(tipo, d, eventos):
         if not isinstance(d, dict) or set(d) != {'alvo', 'ciencia_em'}:
             raise ValueError('Ciência: informe o registro e a data.')
         _validar_alvo(eventos, d['alvo'], ('resposta', 'decisao'), 'A data de ciência vale para uma resposta ou uma decisão registrada.')
-        return {'alvo': d['alvo'], 'ciencia_em': lai._data(d['ciencia_em'], 'Data de ciência').isoformat()}
+        return {'alvo': d['alvo'], 'ciencia_em': lai._data_informada(d['ciencia_em'], 'Data de ciência').isoformat()}
     if not isinstance(d, dict) or set(d) != {'alvo', 'motivo'}:
         raise ValueError('Confirmação retirada: informe o registro e o motivo.')
     alvo = _validar_alvo(eventos, d['alvo'], ('dia_sem_expediente', 'dia_com_expediente', 'suspensao'),
@@ -1014,7 +1112,7 @@ def _dados_da_correcao(root, case, d, eventos, perfil, autor):
 
 def _protocolo_sem_ligacao(d):
     """A correção do protocolo revalida os campos que ela pode mudar, com as mesmas regras da criação."""
-    saida = {'orgao': _texto(d.get('orgao'), 'Órgão ou entidade', 300), 'data': lai._data(d.get('data'), 'Data do registro').isoformat()}
+    saida = {'orgao': _texto(d.get('orgao'), 'Órgão ou entidade', 300), 'data': lai._data_informada(d.get('data'), 'Data do registro').isoformat()}
     if d.get('hora') in (None, '') or d.get('fuso') in (None, ''):
         raise ValueError('Hora do registro e fuso são obrigatórios.')
     saida.update(_hora_fuso(d, 'Hora do registro'))
@@ -1031,26 +1129,49 @@ def _protocolo_sem_ligacao(d):
     return saida
 
 
-def _reencaminhar(root, case, original_id, antes, dados, rid, conta, quem, hoje):
-    """O reencaminhamento cria o pedido novo (com a sua diligência), ligado ao original, e devolve a identidade dele. O reenvio da
-    mesma tentativa encontra o que já nasceu: os identificadores saem do da requisição."""
+def _reencaminhar(root, case, folder, original_id, antes, dados, rid, conta, quem, hoje):
+    """O reencaminhamento cria o pedido novo (com a sua diligência), ligado ao original, e devolve a identidade dele. Roda sob a trava da
+    pasta e depois de o registro do original ter sido conferido. O reenvio da mesma tentativa encontra o que já nasceu: os identificadores
+    saem do da requisição. Se o pedido novo falha depois de a diligência nascer, a diligência é cancelada: nada fica órfão."""
     protocolo = antes['protocolo']
+    _conferir_limite_de_pedidos(folder)  # antes de criar a diligência
     diligencia_original = diligencias.detalhe(root, case, antes['original']['diligencia_id'])['diligencia']
     nova_diligencia = _derivado(rid, 'diligencia')
     nova = diligencias.salvar(root, {
         'caso': case, 'requisicao_id': nova_diligencia, 'autor': quem['autor'], 'origem': None, 'acao': diligencia_original['acao'],
         'responsavel': diligencia_original['responsavel'], 'prazo': None, 'tipo': 'pedido_lai', 'destinatario': dados['novo_orgao'],
         'observacao': f'Reencaminhado por {protocolo["orgao"]}.'}, 'criar', conta)
-    pedido = {'caso': case, 'requisicao_id': _derivado(rid, 'pedido'), 'autor': quem['autor'], 'diligencia_id': nova['id'],
-              **{k: protocolo[k] for k in ('esfera', 'poder', 'uf', 'municipio') if k in protocolo},
-              'orgao': dados['novo_orgao'], 'data': dados['recebido_em'], 'hora': dados.get('hora') or '00:00',
-              'fuso': dados.get('fuso') or protocolo.get('fuso') or lai.FUSO_PADRAO, 'canal': protocolo['canal'],
-              **({'canal_outro': protocolo['canal_outro']} if protocolo.get('canal_outro') else {}),
-              'identidade_preservada': protocolo.get('identidade_preservada', False),
-              'observacao': f'Reencaminhado por {protocolo["orgao"]}.'}
-    if antes['original'].get('prazos_informados') and not antes['original'].get('perfil'):
-        pedido['prazos_informados'] = antes['original']['prazos_informados']
-    sem_hora = dados.get('hora') is None
-    criado = criar(root, pedido, conta, hoje, veio_de={'pedido': original_id, 'orgao': protocolo['orgao'],
-                                                        'numero': protocolo.get('numero'), 'sem_hora': sem_hora})
+    try:
+        pedido = {'caso': case, 'requisicao_id': _derivado(rid, 'pedido'), 'autor': quem['autor'], 'diligencia_id': nova['id'],
+                  **{k: protocolo[k] for k in ('esfera', 'poder', 'uf', 'municipio') if k in protocolo},
+                  'orgao': dados['novo_orgao'], 'data': dados['recebido_em'], 'hora': dados.get('hora') or '00:00',
+                  'fuso': dados.get('fuso') or protocolo.get('fuso') or lai.FUSO_PADRAO, 'canal': protocolo['canal'],
+                  **({'canal_outro': protocolo['canal_outro']} if protocolo.get('canal_outro') else {}),
+                  'identidade_preservada': protocolo.get('identidade_preservada', False),
+                  'observacao': f'Reencaminhado por {protocolo["orgao"]}.'}
+        if antes['original'].get('prazos_informados') and not antes['original'].get('perfil'):
+            pedido['prazos_informados'] = antes['original']['prazos_informados']
+        campos = {k: v for k, v in pedido.items() if k not in ('caso', 'requisicao_id', 'autor', 'observacao')}
+        dados_do_pedido = _dados(root, case, 'protocolo', campos, None, quem['autor'])
+        dados_do_pedido['veio_de'] = {'pedido': original_id, 'orgao': protocolo['orgao'], 'numero': protocolo.get('numero'),
+                                      'sem_hora': dados.get('hora') is None}
+        solicitacao = caderno._hash(caderno.com_conta({'operacao': 'lai-criar', **pedido}, caderno.conta_valida(conta)))
+        criado = _criar_sob_a_trava(root, case, folder, 'L' + pedido['requisicao_id'], pedido['requisicao_id'], solicitacao, quem,
+                                    dados_do_pedido, pedido['observacao'], hoje)
+    except Exception:
+        _cancelar_diligencia(root, case, nova, conta, quem, rid)
+        raise
     return {'id': criado['id'], 'diligencia_id': nova['id']}
+
+
+def _cancelar_diligencia(root, case, diligencia, conta, quem, rid) -> None:
+    """Desfaz o que o reencaminhamento criou quando ele não termina: a diligência fica cancelada, com o motivo (o melhor que se pode fazer:
+    uma diligência não se apaga). Uma falha aqui não esconde a que veio antes."""
+    try:
+        estado = diligencia['diligencia']
+        diligencias.salvar(root, {
+            'caso': case, 'requisicao_id': _derivado(rid, 'cancela'), 'autor': quem['autor'], 'diligencia_id': diligencia['id'],
+            'anterior_sha256': diligencia['sha256'], 'acao': estado['acao'], 'responsavel': estado['responsavel'], 'prazo': None,
+            'estado': 'cancelada', 'observacao': 'Cancelada: o reencaminhamento não foi registrado.'}, 'atualizar', conta)
+    except Exception:  # noqa: BLE001
+        pass

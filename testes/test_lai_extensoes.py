@@ -297,8 +297,14 @@ class SuspensaoSemFonteETetoDeAnoTest(unittest.TestCase):
             lai.fim_do_prazo(FEDERAL, calendario(FEDERAL), '9999-12-30', 20)
         r = lai.calcular(FEDERAL, calendario(FEDERAL), {'data': '2100-06-30', 'hora': '10:00'})  # perto do teto ainda calcula
         self.assertEqual(r['estado'], 'calculado')
-        with self.assertRaises(lai.ErroLai):  # e o prazo que passaria do teto é erro de dado, nunca OverflowError
-            lai.calcular(FEDERAL, calendario(FEDERAL), {'data': '2100-12-31', 'hora': '10:00'})
+        sem_data = lai.calcular(FEDERAL, calendario(FEDERAL), {'data': '2100-12-31', 'hora': '10:00'})  # o prazo que passa do teto não tem data
+        self.assertEqual(sem_data['estado'], 'sem_data')
+        self.assertIn('depois de 2100', sem_data['texto'])
+        eventos = [{'tipo': 'protocolo', 'data': '2100-12-31', 'hora': '10:00'}]
+        cadeia = lai.avaliar(FEDERAL, calendario(FEDERAL), eventos, '2100-12-31')['cadeias'][0]
+        self.assertEqual((cadeia['estado'], cadeia['etapas'], [a['codigo'] for a in cadeia['avisos']]), ('sem_data', [], ['prazo_fora_da_tabela']))
+        with self.assertRaises(lai.ErroLai):  # e a data informada fora do intervalo segue sendo erro de formulário, nunca OverflowError
+            lai.calcular(FEDERAL, calendario(FEDERAL), {'data': '2101-01-01', 'hora': '10:00'})
 
     def test_o_ente_que_nao_e_um_dicionario_e_recusado(self):
         for ruim in (None, 'Assembleia', ['estadual'], 7):

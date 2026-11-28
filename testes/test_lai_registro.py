@@ -151,9 +151,10 @@ class HistoricoImutavelTest(Base):
         self.assertEqual(segundo['sequencia'], 2)
         self.assertEqual(len(segundo['anterior_sha256']), 64)
         arquivos[0].write_text(arquivos[0].read_text(encoding='utf-8') + '\n', encoding='utf-8')
-        for chamada in (lambda: reg.detalhe(self.root, 'alpha', p['id'], HOJE), lambda: reg.listar(self.root, 'alpha', HOJE)):
-            with self.assertRaisesRegex(ValueError, 'Histórico do pedido de LAI divergente'):
-                chamada()
+        with self.assertRaisesRegex(ValueError, 'Histórico do pedido de LAI divergente'):
+            reg.detalhe(self.root, 'alpha', p['id'], HOJE)
+        lista = reg.listar(self.root, 'alpha', HOJE)  # a lista não cai: o pedido adulterado aparece como ilegível
+        self.assertEqual([(c['id'], c['ilegivel']) for c in lista['pedidos']], [(p['id'], True)])
 
     def test_o_evento_com_a_tentativa_repetida_devolve_o_que_ela_gravou(self):
         p = self.criar()
@@ -597,6 +598,221 @@ class PerfilDoPedidoTest(Base):
             self.erro(reg.detalhe, 'não confere', self.root, 'alpha', p['id'], HOJE)
 
 
+class BarraDaCorujaTest(Base):
+    """B1, R1, R2 e N1 da Coruja sobre a entrega B: o registro é calculado em memória antes de gravar, a lista isola o pedido ilegível,
+    o limite de pedidos vale na criação, o reencaminhamento não deixa órfãos, e o que não é texto não vira erro cru."""
+
+    def arquivos(self, pedido):
+        return sorted((self.root / 'casos/alpha/lai' / pedido['id']).glob('*.json'))
+
+    def test_o_registro_que_o_motor_nao_calcula_e_recusado_sem_gravar_e_a_lista_segue_viva(self):
+        """A cena: um registro cuja leitura levantaria erro. Antes ele ia para o disco e o pedido, qualquer correção e a lista da apuração
+        davam 400 para sempre; agora a recusa vem antes e nada é gravado."""
+        outro = self.criar()
+        p = self.criar(diligencia=self.diligencia())
+        antes = [a.name for a in self.arquivos(p)]
+        original = lai.avaliar
+
+        def avaliar_que_falha(perfil, cal, eventos, hoje):
+            if any(e['tipo'] == 'cumprimento' for e in eventos):
+                raise lai.ErroLai('O motor não calcula este pedido.')
+            return original(perfil, cal, eventos, hoje)
+
+        with patch.object(lai, 'avaliar', avaliar_que_falha):
+            self.erro(self.evento, 'não calcula', p, 'cumprimento', {'em': '2026-12-20', 'entregue': 'tudo'})
+        self.assertEqual([a.name for a in self.arquivos(p)], antes, 'nada foi gravado')
+        self.assertEqual(reg.detalhe(self.root, 'alpha', p['id'], HOJE)['sha256'], p['sha256'])
+        self.assertEqual(len(self.evento(p, 'resposta', {'resposta': 'concedida', 'ciencia_em': '2026-12-20'})['linha_do_tempo']), 2)
+        lista = reg.listar(self.root, 'alpha', HOJE)
+        self.assertEqual((lista['total'], lista['resumo']['ilegiveis']), (2, 0))
+        self.assertEqual({c['id'] for c in lista['pedidos']}, {outro['id'], p['id']})
+
+    def test_o_registro_que_estoura_a_conta_vira_erro_de_formulario_sem_gravar(self):
+        p = self.criar()
+        antes = [a.name for a in self.arquivos(p)]
+        original = lai.avaliar
+
+        def avaliar_que_estoura(perfil, cal, eventos, hoje):
+            if len(eventos) >= 2:  # só com o registro novo
+                raise OverflowError('date value out of range')
+            return original(perfil, cal, eventos, hoje)
+
+        with patch.object(lai, 'avaliar', avaliar_que_estoura):
+            self.erro(self.evento, 'sem leitura', p, 'resposta', {'resposta': 'concedida', 'ciencia_em': '2026-12-20'})
+        self.assertEqual([a.name for a in self.arquivos(p)], antes)
+
+    def test_a_data_de_2100_nao_estraga_o_pedido_o_prazo_fica_sem_data(self):
+        """31/12/2100 é aceito como data informada; o prazo que passa de 2100 não tem data (a tabela de feriados não chega lá) e o pedido
+        continua legível, para a leitura, a correção e a lista."""
+        p = self.criar()
+        com_resposta = self.evento(p, 'resposta', {'resposta': 'negada', 'motivo': 'sigilo', 'ciencia_em': '2100-12-31'})
+        janela = next(e for e in com_resposta['cadeia']['etapas'] if e['id'] == 'primeira')
+        self.assertEqual(janela['estado'], 'prazo_sem_data')
+        self.assertIn('depois de 2100', janela['texto'])
+        self.assertIn('prazo_fora_da_tabela', [a['codigo'] for a in com_resposta['avisos']])
+        lido = reg.detalhe(self.root, 'alpha', p['id'], HOJE)
+        self.assertEqual(len(lido['linha_do_tempo']), 2)
+        corrigido = self.evento(com_resposta, 'correcao', {'corrige': 2, 'motivo': 'A ciência foi em 2027.',
+                                                           'dados': {'resposta': 'negada', 'motivo': 'sigilo', 'ciencia_em': '2027-01-10'}})
+        self.assertNotEqual(next(e for e in corrigido['cadeia']['etapas'] if e['id'] == 'primeira')['estado'], 'prazo_sem_data')
+        self.assertEqual(reg.listar(self.root, 'alpha', HOJE)['resumo']['ilegiveis'], 0)
+
+    def test_a_reclamacao_em_2100_fica_sem_data_de_decisao_e_nao_derruba_a_leitura(self):
+        p = self.criar()
+        p = self.evento(p, 'reclamacao', {'apresentada_em': '2100-12-31'})
+        reclamacao = next(e for e in p['cadeia']['etapas'] if e['id'] == 'reclamacao')
+        self.assertEqual(reclamacao['estado'], 'apresentada')
+        self.assertNotIn('decisao_vence', reclamacao)
+        self.assertEqual(reg.listar(self.root, 'alpha', HOJE)['total'], 1)
+
+    def test_o_protocolo_em_2100_tambem_nao_estraga_a_lista(self):
+        p = self.criar(data='2100-12-31', hora='10:00')
+        self.assertEqual((p['situacao'], p['cadeia']['estado']), ('sem_data', 'sem_data'))
+        self.assertIn('prazo_fora_da_tabela', [a['codigo'] for a in p['avisos']])
+        self.assertEqual(reg.listar(self.root, 'alpha', HOJE)['total'], 1)
+
+    def test_o_motor_diz_sem_data_na_previa_do_protocolo(self):
+        r = lai.calcular(lai.carregar_perfil('federal-executivo'), lai.montar_calendario(lai.carregar_perfil('federal-executivo'),
+                                                                                         lai.carregar_feriados()),
+                         {'data': '2100-12-31', 'hora': '10:00'})
+        self.assertEqual(r['estado'], 'sem_data')
+        self.assertIn('depois de 2100', r['texto'])
+
+    def test_a_lista_isola_o_pedido_ilegivel_e_nao_diz_o_caminho(self):
+        bom, ruim = self.criar(), self.criar(diligencia=self.diligencia())
+        ruim = self.evento(ruim, 'resposta', {'resposta': 'concedida', 'ciencia_em': '2026-12-20'})  # com dois registros a adulteração do primeiro aparece
+        arquivo = self.arquivos(ruim)[0]
+        arquivo.write_text(arquivo.read_text(encoding='utf-8') + '\n', encoding='utf-8')
+        lista = reg.listar(self.root, 'alpha', HOJE)
+        self.assertEqual((lista['total'], lista['resumo']['ilegiveis']), (2, 1))
+        card = next(c for c in lista['pedidos'] if c['id'] == ruim['id'])
+        self.assertEqual((card['ilegivel'], card['selo'], card['situacao'], card['erro'], card['conta_no_contador']), (True, 'ilegivel', 'ilegivel', 'ilegivel', False))
+        self.assertNotIn(str(self.root), str(lista))
+        self.assertEqual(next(c for c in lista['pedidos'] if c['id'] == bom['id']).get('ilegivel'), None)
+        self.assertEqual(lista['pedidos'][-1]['id'], ruim['id'], 'o ilegível vai para o fim')
+
+    def test_o_limite_de_pedidos_vale_na_criacao_e_a_lista_nunca_passa_dele(self):
+        with patch.object(reg, 'LIMITE_PEDIDOS', 2):
+            self.criar()
+            self.criar(diligencia=self.diligencia())
+            self.erro(self.criar, 'já tem 2 pedidos', diligencia=self.diligencia())
+            self.assertEqual(reg.listar(self.root, 'alpha', HOJE)['total'], 2)
+            self.assertEqual(len(list((self.root / 'casos/alpha/lai').glob('L*'))), 2)
+
+    def test_reencaminhar_com_o_pedido_mudado_nao_deixa_diligencia_nem_pedido_orfaos(self):
+        hoje = date(2026, 3, 16)
+        p = self.criar(data='2026-03-02', hora='10:00', hoje=hoje)
+        p = self.evento(p, 'resposta', {'resposta': 'reencaminhada', 'ciencia_em': '2026-03-10'}, hoje=hoje)
+        corpo = {'caso': 'alpha', 'id': p['id'], 'requisicao_id': rid(), 'anterior_sha256': p['sha256'], 'autor': 'Ana Lima',
+                 'tipo': 'reencaminhamento', 'dados': {'novo_orgao': 'Ministério da Fazenda', 'recebido_em': '2026-03-13'}}
+        diligencias_antes = {d['id'] for d in diligencias.listar(self.root, 'alpha')['resultados']}
+        pedidos_antes = {a.name for a in (self.root / 'casos/alpha/lai').glob('L*')}
+        original = reg._ler_cadeia
+
+        def cadeia_que_mudou_na_trava(root, case, identificador):
+            eventos, ultimo = original(root, case, identificador)
+            if (self.root / 'casos/alpha/lai/.trava').exists():  # a leitura sob a trava: outra janela registrou antes
+                return eventos, 'f' * 64
+            return eventos, ultimo
+
+        with patch.object(reg, '_ler_cadeia', cadeia_que_mudou_na_trava):
+            self.erro(reg.evento, 'O pedido mudou', self.root, corpo, ANA, hoje)
+        self.assertEqual({d['id'] for d in diligencias.listar(self.root, 'alpha')['resultados']}, diligencias_antes)
+        self.assertEqual({a.name for a in (self.root / 'casos/alpha/lai').glob('L*')}, pedidos_antes)
+        self.assertEqual(len(self.arquivos(p)), 2)
+
+    def test_se_o_pedido_novo_falha_a_diligencia_que_nasceu_fica_cancelada(self):
+        hoje = date(2026, 3, 16)
+        p = self.criar(data='2026-03-02', hora='10:00', hoje=hoje)
+        p = self.evento(p, 'resposta', {'resposta': 'reencaminhada', 'ciencia_em': '2026-03-10'}, hoje=hoje)
+        rq = rid()
+        corpo = {'caso': 'alpha', 'id': p['id'], 'requisicao_id': rq, 'anterior_sha256': p['sha256'], 'autor': 'Ana Lima',
+                 'tipo': 'reencaminhamento', 'dados': {'novo_orgao': 'Ministério da Fazenda', 'recebido_em': '2026-03-13'}}
+        with patch.object(reg, '_criar_sob_a_trava', side_effect=ValueError('falhou no meio')):
+            self.erro(reg.evento, 'falhou no meio', self.root, corpo, ANA, hoje)
+        self.assertEqual(len(self.arquivos(p)), 2, 'o registro do original não foi gravado')
+        nova = diligencias.detalhe(self.root, 'alpha', 'G' + reg._derivado(rq, 'diligencia'))['diligencia']
+        self.assertEqual(nova['estado'], 'cancelada')
+
+    def test_o_reencaminhamento_com_o_limite_cheio_e_recusado_antes_de_criar_a_diligencia(self):
+        hoje = date(2026, 3, 16)
+        p = self.criar(data='2026-03-02', hora='10:00', hoje=hoje)
+        p = self.evento(p, 'resposta', {'resposta': 'reencaminhada', 'ciencia_em': '2026-03-10'}, hoje=hoje)
+        antes = {d['id'] for d in diligencias.listar(self.root, 'alpha')['resultados']}
+        corpo = {'caso': 'alpha', 'id': p['id'], 'requisicao_id': rid(), 'anterior_sha256': p['sha256'], 'autor': 'Ana Lima',
+                 'tipo': 'reencaminhamento', 'dados': {'novo_orgao': 'Ministério da Fazenda', 'recebido_em': '2026-03-13'}}
+        with patch.object(reg, 'LIMITE_PEDIDOS', 1):
+            self.erro(reg.evento, 'já tem 1 pedidos', self.root, corpo, ANA, hoje)
+        self.assertEqual({d['id'] for d in diligencias.listar(self.root, 'alpha')['resultados']}, antes)
+        self.assertEqual(len(self.arquivos(p)), 2)
+
+    def test_fuso_e_resultado_que_nao_sao_texto_viram_erro_de_formulario_e_nao_typeerror(self):
+        for fuso in (['America/Sao_Paulo'], {'a': 1}, 3, True):
+            with self.subTest(fuso=fuso):
+                self.erro(self.criar, '(?i)fuso', fuso=fuso)
+        p = self.criar()
+        self.erro(self.evento, '(?i)fuso', p, 'reclamacao', {'apresentada_em': '2026-12-20', 'hora': '10:00', 'fuso': ['x']})
+        with self.assertRaisesRegex(lai.ErroLai, '(?i)fuso'):
+            lai.calcular(lai.carregar_perfil('federal-executivo'), lai.montar_calendario(lai.carregar_perfil('federal-executivo'),
+                                                                                         lai.carregar_feriados()),
+                         {'data': '2026-12-04', 'hora': '10:00', 'fuso': ['x']})
+        for resultado in (['provido'], {'a': 1}):
+            with self.subTest(resultado=resultado):
+                self.erro(self.evento, '(?i)resultado', p, 'decisao', {'instancia': 'primeira', 'resultado': resultado})
+
+    def test_prazos_informados_com_lista_no_lugar_de_texto_sao_recusados_sem_typeerror(self):
+        informados = {'norma': {'nome': 'R', 'artigo': 'a', 'url': 'https://exemplo.leg.br/r'}, 'resposta_dias': 15, 'tipo_dia': ['uteis'],
+                      'inicio': 'dia_seguinte', 'instancias': [{'nome': 'Mesa', 'recorrer_dias': 10}]}
+        with self.assertRaisesRegex(lai.ErroLai, 'tipo de dia'):
+            lai.perfil_informado(informados, {'esfera': 'estadual', 'poder': 'legislativo', 'nome': 'X'}, 'Ana', '2026-12-10')
+        with self.assertRaisesRegex(lai.ErroLai, 'início da contagem'):
+            lai.perfil_informado({**informados, 'tipo_dia': 'uteis', 'inicio': ['dia_seguinte']},
+                                 {'esfera': 'estadual', 'poder': 'legislativo', 'nome': 'X'}, 'Ana', '2026-12-10')
+
+
+class SuspensaoComAnexoTest(Base):
+    """A fonte da suspensão aceita também um anexo cadastrado (um ofício sem URL), além de norma com endereço."""
+
+    def doc(self):
+        return caderno.documentos(self.root, 'alpha')['documentos'][0]
+
+    def test_oficio_sem_url_entra_como_anexo_cadastrado(self):
+        p = self.criar()
+        doc = self.doc()
+        fonte = {'norma': 'Ofício circular 12/2026', 'artigo': 'item 3', 'anexo': {'documento_id': doc['documento_id'], 'sha256': doc['sha256']}}
+        com = self.evento(p, 'suspensao', {'inicio': '2026-12-10', 'fim': '2026-12-15', 'fonte': fonte})
+        salva = com['linha_do_tempo'][1]['dados']['fonte']
+        self.assertNotIn('url', salva)
+        self.assertEqual((salva['anexo']['documento_id'], salva['anexo']['sha256']), (doc['documento_id'], doc['sha256']))
+        self.assertTrue(salva['anexo']['nome_recebido'])
+        self.assertTrue(com['mudancas_de_prazo'], 'a suspensão com anexo vale e recalcula o prazo')
+
+    def test_endereco_e_anexo_juntos_valem_e_sem_nenhum_dos_dois_e_recusado(self):
+        p = self.criar()
+        doc = self.doc()
+        anexo = {'documento_id': doc['documento_id'], 'sha256': doc['sha256']}
+        ambos = self.evento(p, 'suspensao', {'inicio': '2026-12-10', 'fim': '2026-12-12',
+                                             'fonte': {'norma': 'Portaria', 'url': 'https://exemplo.gov.br/p', 'anexo': anexo}})
+        self.assertEqual(set(ambos['linha_do_tempo'][1]['dados']['fonte']), {'norma', 'artigo', 'url', 'anexo'})
+        for ruim in ({'norma': 'Portaria'}, {'norma': 'Portaria', 'anexo': {'documento_id': 'D999', 'sha256': doc['sha256']}},
+                     {'norma': 'Portaria', 'anexo': {'documento_id': doc['documento_id'], 'sha256': 'a' * 64}},
+                     {'norma': 'Portaria', 'anexo': 'texto'}, {'norma': 'Portaria', 'anexo': {'documento_id': doc['documento_id']}},
+                     {'norma': 'Portaria', 'url': 'http://inseguro'}):
+            with self.subTest(fonte=str(ruim)[:60]), self.assertRaises(ValueError):
+                self.evento(ambos, 'suspensao', {'inicio': '2026-12-20', 'fonte': ruim})
+
+    def test_o_motor_aceita_a_fonte_com_anexo_e_recusa_sem_nenhum_dos_dois(self):
+        perfil = lai.carregar_perfil('federal-executivo')
+        feriados = lai.carregar_feriados()
+        anexo = {'documento_id': 'D001', 'sha256': 'a' * 64, 'nome_recebido': 'oficio.pdf'}
+        cal = lai.montar_calendario(perfil, feriados, suspensoes=[{'inicio': '2026-03-05', 'fim': '2026-03-10', 'fonte': {'norma': 'Ofício', 'anexo': anexo}}])
+        self.assertEqual(cal.suspensoes[0][2]['anexo'], anexo)
+        for ruim in ({'norma': 'Ofício'}, {'norma': 'Ofício', 'anexo': {'documento_id': 'D001'}}, {'norma': 'Ofício', 'anexo': 'x'},
+                     {'norma': 'Ofício', 'anexo': {**anexo, 'extra': 1}}):
+            with self.subTest(fonte=str(ruim)[:60]), self.assertRaises(lai.ErroLai):
+                lai.montar_calendario(perfil, feriados, suspensoes=[{'inicio': '2026-03-05', 'fonte': ruim}])
+
+
 class AnexosTest(Base):
     def test_anexos_sao_documentos_ja_cadastrados_e_conferidos(self):
         p = self.criar()
@@ -628,7 +844,7 @@ class ListaEContadorTest(Base):
         ordem = [c['id'] for c in lista['pedidos']]
         self.assertEqual(ordem, [vencido['id'], vence['id'], longe['id'], sem_calculo['id'], encerrado['id']])
         self.assertEqual([c['selo'] for c in lista['pedidos']], ['vencido', 'vence', 'em_dia', 'sem_calculo', 'encerrado'])
-        self.assertEqual(lista['resumo'], {'vencem': 1, 'vencidos': 1}, 'os vencidos ficam fora do contador "n vence"')
+        self.assertEqual(lista['resumo'], {'vencem': 1, 'vencidos': 1, 'ilegiveis': 0}, 'os vencidos ficam fora do contador "n vence"')
         self.assertEqual(lista['total'], 5)
         vencido_card = lista['pedidos'][0]
         self.assertEqual(vencido_card['proximo_prazo']['estado'], 'vencido_sem_registro')
@@ -643,7 +859,7 @@ class ListaEContadorTest(Base):
 
     def test_apuracao_sem_pedidos_e_vazia(self):
         self.assertEqual(reg.listar(self.root, 'alpha', HOJE)['pedidos'], [])
-        self.assertEqual(reg.listar(self.root, 'alpha', HOJE)['resumo'], {'vencem': 0, 'vencidos': 0})
+        self.assertEqual(reg.listar(self.root, 'alpha', HOJE)['resumo'], {'vencem': 0, 'vencidos': 0, 'ilegiveis': 0})
 
     def test_a_lista_so_traz_os_pedidos_da_apuracao(self):
         self.criar()

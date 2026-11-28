@@ -227,11 +227,11 @@ def _lai(root, caso):
     ``pendencias`` with the area of the follow-ups, where the requests live. A broken record is reported with a fixed code."""
     try:
         lista = lai_registro.listar(root, caso)
-        vencem, vencidos = lista['resumo']['vencem'], lista['resumo']['vencidos']
-        return {'quadro': 'lai', 'pendentes': vencem + vencidos, 'vencem': vencem, 'vencidos': vencidos, 'total': lista['total'],
-                'area': AREAS['lai'], 'erro': None}
+        vencem, vencidos, ilegiveis = lista['resumo']['vencem'], lista['resumo']['vencidos'], lista['resumo'].get('ilegiveis', 0)
+        return {'quadro': 'lai', 'pendentes': vencem + vencidos, 'vencem': vencem, 'vencidos': vencidos, 'ilegiveis': ilegiveis,
+                'total': lista['total'], 'area': AREAS['lai'], 'erro': None}
     except (ValueError, OSError, KeyError, TypeError):
-        return {'quadro': 'lai', 'pendentes': None, 'vencem': None, 'vencidos': None, 'total': None, 'area': AREAS['lai'],
+        return {'quadro': 'lai', 'pendentes': None, 'vencem': None, 'vencidos': None, 'ilegiveis': None, 'total': None, 'area': AREAS['lai'],
                 'erro': 'ilegivel'}
 
 
@@ -268,8 +268,8 @@ def resumo_caso(root, caso, conta=None, conversas=None):
     pendencias += [{'tipo': 'conversa', 'id': c['id'], 'motivo': 'retomavel', 'area': c['area']} for c in interrupted]
     pendencias += [{'tipo': 'quadro', 'id': b['quadro'], 'motivo': 'erro' if b['erro'] else 'pendentes', 'area': b['area']}
                    for b in boards if b['erro'] or b['pendentes']]
-    if pedidos_lai['erro'] or pedidos_lai['pendentes']:
-        pendencias.append({'tipo': 'lai', 'id': 'pedidos', 'area': AREAS['lai'], 'motivo': 'erro' if pedidos_lai['erro'] else (
+    if pedidos_lai['erro'] or pedidos_lai['pendentes'] or pedidos_lai['ilegiveis']:
+        pendencias.append({'tipo': 'lai', 'id': 'pedidos', 'area': AREAS['lai'], 'motivo': 'erro' if (pedidos_lai['erro'] or pedidos_lai['ilegiveis']) else (
             'vencidos' if pedidos_lai['vencidos'] else 'vencem')})
     pendencias += [{'tipo': 'rascunho', 'id': d['tela'], 'motivo': 'aberto', 'area': d['area']} for d in drafts]
     return {'esquema': 1, 'caso': caso, 'titulo': docs['titulo'],

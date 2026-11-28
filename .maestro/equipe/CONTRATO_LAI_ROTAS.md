@@ -52,6 +52,18 @@ Datas em `AAAA-MM-DD` entre 2000 e 2100 (fora disso é erro de formulário), hor
 - **Dia do Servidor**: 30/10/2026 (Portaria MGI 8.821/2026, DOU de 27/10/2026), fonte oficial na tabela.
 - **Reclamação por omissão**: `abre` é o 30º dia; quando cai em dia sem expediente `abre_util` traz o primeiro dia útil dali (a tela mostra "a partir de 04/01"); o fecho não muda.
 
+## Barra da Coruja sobre a B (o que a tela passa a ver)
+
+- **O registro é calculado antes de gravar.** Um registro que deixaria o pedido sem leitura é recusado com 400 e nada vai para o disco ("Este registro deixaria o pedido sem leitura. Nada foi gravado; confira as datas."). Vale para o protocolo, para cada evento e para a correção.
+- **Prazo depois de 2100 não tem data.** 31/12/2100 é aceito como data informada; o prazo que passa de 2100 (o último ano que o Vlado calcula) fica sem data: `cadeia.estado` e `situacao` valem `sem_data` quando é a resposta; uma janela de recurso vira `estado: "prazo_sem_data"` (item `estado: "sem_data"`, sem `fecha`); a prorrogação traz `prorrogado_sem_data: {fora_da_tabela: true}`; aviso `prazo_fora_da_tabela`. `lai-calcular` devolve `estado: "sem_data"` com `texto`. A tela mostra "sem data" com o texto, nunca uma data inventada.
+- **Pedido ilegível não derruba a lista.** `lai-listar` traz o pedido que não se lê como cartão `ilegivel: true` (`selo` e `situacao` `ilegivel`, `erro: "ilegivel"`, `aviso`), no fim da lista, e `resumo.ilegiveis` conta quantos. `lai-detalhe` desse pedido segue dando 400.
+- **Limite de 200 pedidos por apuração** vale na criação (e no reencaminhamento): o 201º é recusado com "Esta apuração já tem 200 pedidos…".
+- **Reencaminhar não deixa órfão.** A diligência e o pedido novos só nascem depois de a conferência de conflito ("O pedido mudou") e da leitura passarem, sob a trava; se o pedido novo falhar, a diligência fica cancelada.
+- **Fuso, resultado e tipo de dia que não são texto** voltam como erro de formulário, não como erro cru.
+- **Fonte da suspensão**: `{norma, artigo?, url?, anexo?}` com a norma e pelo menos um de `url` (https) ou `anexo` (`{documento_id, sha256}`, documento já cadastrado na apuração; um ofício sem endereço entra assim). Os dois juntos valem.
+- **Barra da Coruja sobre a C.** `lai-duplicar` devolve o que já refaz o pedido perdido (`existente: true`, `pedido_novo`, `diligencia_cancelada`): um pedido perdido tem um só pedido novo, mesmo que a diligência do primeiro tenha sido cancelada. O protocolo recusa um segundo `refaz` para o mesmo pedido. `diligencias-criar` deixa de aceitar `vem_de` de pedido de LAI (só a duplicação cria essa origem). O registro do caderno e a resposta da diligência da fonte da resposta só nascem depois de a conferência de conflito passar. Nos fundamentos do recurso, o art. 13, I e II, do decreto aparece como "regra citada pela negativa" (`papel_da_norma`), e o texto é o argumento da pessoa, não algo que a norma garanta.
+- `continuidade-resumo`, na chave `lai`, ganha `ilegiveis` e a pendência `lai` com motivo `erro` quando há pedido ilegível.
+
 ## Para a tela não fazer
 
 Não calcular prazo nem feriado no navegador; não afirmar que o órgão descumpriu a lei (o texto dos avisos já diz "o prazo de X, previsto em Y, venceu sem resposta registrada"); não esconder `norma`/`artigo`/`url` ("Ver as regras" mostra); não tratar `selo`/`situacao` como texto livre: são códigos.

@@ -358,6 +358,127 @@ class PedidoPerdidoTest(Entrega):
                 rotas_lai.executar(self.root, 'lai-duplicar', {'caso': 'alpha', 'id': pedido['id'], 'requisicao_id': rid(), 'tipo': 'x'}, ANA, None)
 
 
+class BarraDaCTest(Entrega):
+    """B1, R1, R2 e N1 da Coruja sobre a entrega C."""
+
+    def perdido(self):
+        pedido = self.protocolo(data='2026-03-02', hora='10:00')
+        return self.evento(pedido, 'resposta', {'resposta': 'negada', 'motivo': 'sigilo', 'ciencia_em': '2026-03-05'}, date(2026, 3, 6))
+
+    def duplicar(self, pedido, **extra):
+        return reg.duplicar(self.root, {'caso': 'alpha', 'id': pedido['id'], 'requisicao_id': rid(), 'autor': 'Ana Lima', **extra}, ANA, date(2026, 4, 10))
+
+    def cancelar(self, diligencia_id):
+        atual = diligencias.detalhe(self.root, 'alpha', diligencia_id)
+        estado = atual['diligencia']
+        diligencias.salvar(self.root, {'caso': 'alpha', 'requisicao_id': rid(), 'autor': 'Ana Lima', 'diligencia_id': diligencia_id,
+                                       'anterior_sha256': atual['sha256'], 'acao': estado['acao'], 'responsavel': estado['responsavel'],
+                                       'prazo': None, 'estado': 'cancelada', 'observacao': 'Cancelada.'}, 'atualizar', ANA)
+
+    def test_cancelar_a_diligencia_do_pedido_novo_nao_libera_um_segundo_pedido_novo(self):
+        """A cena da Coruja: duplicar, registrar o protocolo do novo 1, cancelar a diligência dele, duplicar de novo. O pedido perdido
+        continua com um só pedido novo: o segundo duplicar devolve o que já refaz."""
+        antigo = self.perdido()
+        primeira = self.duplicar(antigo)
+        novo1 = self.protocolo(primeira['diligencia_id'], date(2026, 4, 10), data='2026-04-10', hora='10:00', numero='00000.000999/2026-02')
+        self.cancelar(primeira['diligencia_id'])
+        segunda = self.duplicar(antigo)
+        self.assertEqual((segunda['existente'], segunda['pedido_novo'], segunda['diligencia_id'], segunda['diligencia_cancelada']),
+                         (True, novo1['id'], primeira['diligencia_id'], True))
+        self.assertEqual(reg.detalhe(self.root, 'alpha', antigo['id'], date(2026, 4, 10))['refeito_por'], [novo1['id']])
+        self.assertEqual(len([d for d in diligencias.listar(self.root, 'alpha')['resultados'] if d['diligencia'].get('vem_de')]), 1,
+                         'nenhuma diligência de origem nova nasceu')
+
+    def test_o_primeiro_duplicar_sem_protocolo_ainda_devolve_a_mesma_diligencia(self):
+        antigo = self.perdido()
+        primeira, segunda = self.duplicar(antigo), self.duplicar(antigo)
+        self.assertEqual((segunda['existente'], segunda['diligencia_id'], segunda['pedido_novo']), (True, primeira['diligencia_id'], None))
+
+    def test_o_protocolo_recusa_um_segundo_refaz_do_mesmo_pedido(self):
+        """Mesmo que uma diligência de origem apareça por outro caminho (aqui, criada à mão pelo código confiável), o protocolo não
+        nasce com um segundo ``refaz`` para o mesmo pedido."""
+        antigo = self.perdido()
+        primeira = self.duplicar(antigo)
+        self.protocolo(primeira['diligencia_id'], date(2026, 4, 10), data='2026-04-10', hora='10:00')
+        self.cancelar(primeira['diligencia_id'])
+        outra = diligencias.salvar(self.root, {
+            'caso': 'alpha', 'requisicao_id': rid(), 'autor': 'Ana Lima', 'origem': None, 'acao': 'Refaz de novo', 'responsavel': 'Ana Lima',
+            'prazo': None, 'tipo': 'pedido_lai', 'destinatario': ORGAO, 'vem_de': {'tipo': 'pedido_lai', 'pedido': antigo['id']}}, 'criar', ANA,
+            confiavel=True)
+        with self.assertRaisesRegex(ValueError, 'já foi refeito pelo pedido L'):
+            self.protocolo(outra['id'], date(2026, 4, 10), data='2026-04-11', hora='10:00')
+        self.assertEqual(len(reg.detalhe(self.root, 'alpha', antigo['id'], date(2026, 4, 10))['refeito_por']), 1)
+
+    def test_a_rota_das_diligencias_nao_cria_origem_de_pedido_de_lai(self):
+        """R1: ``diligencias-criar`` com ``vem_de`` de pedido de LAI vivo contornava o "só se perdeu o prazo"."""
+        vivo = self.protocolo()
+        corpo = {'caso': 'alpha', 'requisicao_id': rid(), 'autor': 'Ana Lima', 'origem': None, 'acao': 'Refazer', 'responsavel': 'Ana Lima',
+                 'prazo': None, 'tipo': 'pedido_lai', 'destinatario': ORGAO, 'vem_de': {'tipo': 'pedido_lai', 'pedido': vivo['id']}}
+        with self.assertRaisesRegex(ValueError, 'só se refaz pela duplicação'):
+            diligencias.salvar(self.root, corpo, 'criar', ANA)
+        import rotas_caderno
+        with self.assertRaisesRegex(ValueError, 'só se refaz pela duplicação'):
+            rotas_caderno.executar(self.root, 'diligencias-criar', corpo, ANA)
+        self.assertEqual([d for d in diligencias.listar(self.root, 'alpha')['resultados'] if d['diligencia'].get('vem_de')], [])
+
+    def test_a_diligencia_de_origem_gravada_continua_legivel(self):
+        antigo = self.perdido()
+        nova = self.duplicar(antigo)
+        lida = diligencias.detalhe(self.root, 'alpha', nova['diligencia_id'])['diligencia']
+        self.assertEqual(lida['vem_de'], {'tipo': 'pedido_lai', 'pedido': antigo['id']})
+        self.assertTrue(diligencias.listar(self.root, 'alpha')['resultados'])
+
+    def test_a_fonte_da_resposta_nao_cria_o_registro_do_caderno_se_o_pedido_mudou(self):
+        """R2: o registro do caderno e a resposta da diligência só nascem depois de a conferência de conflito passar, sob a trava."""
+        pedido = self.protocolo()
+        corpo = {'caso': 'alpha', 'id': pedido['id'], 'requisicao_id': rid(), 'anterior_sha256': pedido['sha256'], 'autor': 'Ana Lima',
+                 'tipo': 'resposta', 'dados': {'resposta': 'negada', 'motivo': 'sigilo', 'ciencia_em': '2026-12-07', 'fonte': self.resposta()}}
+        notas_antes = sorted(p.name for p in (self.root / 'casos/alpha/caderno').rglob('*.json')) if (self.root / 'casos/alpha/caderno').exists() else []
+        original = reg._ler_cadeia
+
+        def cadeia_que_mudou_na_trava(root, case, identificador):
+            eventos, ultimo = original(root, case, identificador)
+            return (eventos, 'f' * 64) if (self.root / 'casos/alpha/lai/.trava').exists() else (eventos, ultimo)
+
+        with patch.object(reg, '_ler_cadeia', cadeia_que_mudou_na_trava):
+            with self.assertRaisesRegex(ValueError, 'O pedido mudou'):
+                reg.evento(self.root, corpo, ANA, HOJE)
+        notas_depois = sorted(p.name for p in (self.root / 'casos/alpha/caderno').rglob('*.json')) if (self.root / 'casos/alpha/caderno').exists() else []
+        self.assertEqual(notas_depois, notas_antes, 'nada foi criado no caderno')
+        self.assertEqual(diligencias.detalhe(self.root, 'alpha', self.diligencia)['diligencia']['estado'], 'a_solicitar')
+
+    def test_o_fundamento_do_generico_e_do_desproporcional_nao_atribui_a_norma_o_que_ela_nao_diz(self):
+        """N1: o art. 13, I e II, é a regra que a negativa invoca; o texto é o argumento da pessoa, não algo que a norma garanta."""
+        for motivo, artigo in (('pedido_generico', 'art. 13, I'), ('desproporcional', 'art. 13, II')):
+            with self.subTest(motivo=motivo):
+                md = reg.texto_recurso(self.root, {'caso': 'alpha', 'id': self.negada_nova(motivo)['id']}, HOJE)['markdown']
+                self.assertIn(f'regra citada pela negativa: Decreto 7.724/2012 ({artigo})', md)
+                self.assertIn('motivo de recusa que o decreto prevê', md)
+                self.assertNotIn('em vez de negar', md)
+                self.assertNotIn('Pede-se que o órgão', md)
+        sigilo = reg.texto_recurso(self.root, {'caso': 'alpha', 'id': self.negada_nova('sigilo')['id']}, HOJE)['markdown']
+        self.assertIn('Pede-se que o órgão informe o fundamento legal', sigilo)
+        self.assertNotIn('regra citada pela negativa', sigilo, 'onde a norma sustenta o pedido, o texto segue como estava')
+
+    def negada_nova(self, motivo):
+        diligencia = self.pergunta(self.lacuna(origem_lacuna='registrada'), tipo='pedido_lai', destinatario=ORGAO + ' ' + motivo)['estado']['diligencia_id']
+        pedido = self.protocolo(diligencia)
+        return self.evento(pedido, 'resposta', {'resposta': 'negada', 'motivo': motivo, 'ciencia_em': '2026-12-07'})
+
+    def test_o_papel_da_norma_e_conferido_no_carregamento(self):
+        import json
+        import tempfile
+        argumentos = lai_texto.carregar_argumentos()
+        for motivo in ('pedido_generico', 'desproporcional'):
+            self.assertEqual(argumentos['perfis']['federal-executivo']['motivos'][motivo]['fundamentos'][0]['papel_da_norma'], 'regra_citada_pela_negativa')
+        ruim = json.loads(json.dumps(argumentos))
+        ruim['perfis']['federal-executivo']['motivos']['sigilo']['fundamentos'][0]['papel_da_norma'] = 'garante_tudo'
+        with tempfile.TemporaryDirectory() as pasta:
+            (Path(pasta) / 'argumentos.json').write_text(json.dumps(ruim), encoding='utf-8')
+            with self.assertRaisesRegex(lai.ErroLai, 'papel da norma'):
+                lai_texto.carregar_argumentos(pasta)
+
+
 class PontoNaRetomadaTest(Entrega):
     def resumo(self, hoje):
         with patch.object(lai, 'hoje_no_sistema', return_value=hoje):
@@ -392,7 +513,8 @@ class PontoNaRetomadaTest(Entrega):
         arquivo = next((self.root / 'casos/alpha/lai' / pedido['id']).glob('*.json'))
         arquivo.write_text('{"quebrado": ', encoding='utf-8')
         r = self.resumo(HOJE)
-        self.assertEqual((r['lai']['erro'], r['lai']['pendentes']), ('ilegivel', None))
+        # A lista isola o pedido ilegível (não derruba): a retomada o conta à parte e o põe como pendência de erro.
+        self.assertEqual((r['lai']['erro'], r['lai']['pendentes'], r['lai']['ilegiveis'], r['lai']['total']), (None, 0, 1, 1))
         self.assertIn(('lai', 'pedidos', 'erro'), [(p['tipo'], p['id'], p['motivo']) for p in r['pendencias']])
         self.assertNotIn(str(self.root), str(r['lai']))
 

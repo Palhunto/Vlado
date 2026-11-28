@@ -48,20 +48,34 @@ RESULTADOS = ('provido', 'parcial', 'negado', 'nao_conhecido', 'infrutifera')
 TIPOS_DE_EVENTO = ('protocolo', 'prorrogacao', 'resposta', 'reclamacao', 'recurso', 'decisao', 'reencaminhamento', 'cumprimento')
 ID_PERFIL = re.compile(r'[a-z0-9][a-z0-9-]{0,59}')
 VERSAO_PERFIL = re.compile(r'\d{4}-\d{2}-\d{2}(\.\d{1,3})?')
-# Nenhuma data de LAI vem de fora deste intervalo: sem teto, 9999-12-30 estoura a conta (OverflowError) numa rota.
+# Nenhuma data que a pessoa informa vem de fora deste intervalo: sem teto, 9999-12-30 estoura a conta (OverflowError) numa rota.
+# O que o motor calcula a partir dela pode passar de 2100 (um prazo de 20 dias em 31/12/2100): isso não é erro, é "sem data" (a
+# tabela de feriados não vai tão longe). ``ANO_CALCULADO`` só impede que uma conta estoure; nenhum prazo chega perto dele.
 ANO_MINIMO, ANO_MAXIMO = 2000, 2100
+ANO_CALCULADO = 2200
 
 
 class ErroLai(ValueError):
     """Entrada ou dado de LAI inválido."""
 
 
-class PrazoSuspenso(ErroLai):
+class PrazoSemData(ErroLai):
+    """O prazo não tem data calculável: o Vlado diz e não estima."""
+
+
+class PrazoSuspenso(PrazoSemData):
     """O prazo atravessa o início de uma suspensão sem data de fim: não tem data até ela terminar."""
 
     def __init__(self, inicio: date, fonte=None):
         super().__init__('Há uma suspensão de prazo sem data de fim: o prazo não tem data até ela terminar.')
         self.inicio, self.fonte = inicio, fonte
+
+
+class PrazoForaDaTabela(PrazoSemData):
+    """O prazo termina depois do último ano que o Vlado calcula: a tabela de feriados não chega lá."""
+
+    def __init__(self):
+        super().__init__(f'O prazo termina depois de {ANO_MAXIMO}, o último ano que o Vlado calcula: sem data.')
 
 
 class SemPerfil(ErroLai):
@@ -85,7 +99,15 @@ def _data(valor, campo='data') -> date:
             achada = date.fromisoformat(valor)
         except ValueError as exc:
             raise ErroLai(f'{campo}: informe uma data válida (AAAA-MM-DD).') from exc
-    if not ANO_MINIMO <= achada.year <= ANO_MAXIMO:
+    if not ANO_MINIMO <= achada.year <= ANO_CALCULADO:
+        raise ErroLai(f'{campo}: informe uma data entre {ANO_MINIMO} e {ANO_MAXIMO}.')
+    return achada
+
+
+def _data_informada(valor, campo='data') -> date:
+    """Uma data que a pessoa informa: de ``ANO_MINIMO`` a ``ANO_MAXIMO``. As datas que o motor calcula passam por ``_data``."""
+    achada = _data(valor, campo)
+    if achada.year > ANO_MAXIMO:
         raise ErroLai(f'{campo}: informe uma data entre {ANO_MINIMO} e {ANO_MAXIMO}.')
     return achada
 
@@ -101,6 +123,8 @@ def _hora(valor, campo='hora') -> time:
 
 def _fuso(nome) -> timezone:
     """Um fuso da lista (``America/Sao_Paulo``...) ou um deslocamento (``-03:00``)."""
+    if not isinstance(nome, str):
+        raise ErroLai('Fuso horário inválido: informe o nome do fuso, em texto.')
     if nome in FUSOS:
         return timezone(timedelta(hours=FUSOS[nome]), nome)
     if isinstance(nome, str) and (achado := re.fullmatch(r'([+-])(\d{2}):(\d{2})', nome)):
@@ -367,6 +391,24 @@ class Calendario:
         return avisos
 
 
+def _fonte_da_suspensao(fonte) -> bool:
+    """A fonte de uma suspensão: a norma e, de onde ela vem, um endereço https, um anexo (documento já cadastrado na apuração, com o
+    hash) ou os dois. Ofício e portaria sem endereço entram como anexo."""
+    if not isinstance(fonte, dict) or set(fonte) - {'norma', 'artigo', 'url', 'anexo'}:
+        return False
+    if not isinstance(fonte.get('norma'), str) or not fonte['norma'].strip() or not isinstance(fonte.get('artigo', ''), str):
+        return False
+    url, anexo = fonte.get('url'), fonte.get('anexo')
+    if url is None and anexo is None:
+        return False
+    if url is not None and (not isinstance(url, str) or not url.startswith('https://')):
+        return False
+    if anexo is not None and (not isinstance(anexo, dict) or set(anexo) - {'documento_id', 'sha256', 'nome_recebido'}
+                              or not isinstance(anexo.get('documento_id'), str) or not isinstance(anexo.get('sha256'), str)):
+        return False
+    return True
+
+
 def montar_calendario(perfil: dict, feriados: dict, extras=(), desmarcados=(), suspensoes=()) -> Calendario:
     """O calendário de um pedido. ``extras``: dias sem expediente que a pessoa confirma (``{"data", "nome"}``).
     ``desmarcados``: datas de ponto facultativo em que o órgão teve expediente (a pessoa desmarca). ``suspensoes``: períodos
@@ -380,7 +422,7 @@ def montar_calendario(perfil: dict, feriados: dict, extras=(), desmarcados=(), s
             pendentes[int(ano)] = bloco['aviso']
     usa = perfil['contagem']['calendario'].get('pontos_facultativos') == 'federal'
     facultativos, anos_facultativos = {}, set()
-    retirados = {_data(d, 'desmarcado') for d in desmarcados}
+    retirados = {_data_informada(d, 'desmarcado') for d in desmarcados}
     if usa:
         for ano, bloco in (feriados.get('pontos_facultativos_federais') or {}).items():
             anos_facultativos.add(int(ano))
@@ -392,20 +434,19 @@ def montar_calendario(perfil: dict, feriados: dict, extras=(), desmarcados=(), s
     for item in extras:
         if not isinstance(item, dict) or not isinstance(item.get('nome'), str) or not item['nome'].strip():
             raise ErroLai('Dia sem expediente: informe a data e o nome.')
-        informados[_data(item.get('data'), 'Dia sem expediente')] = item['nome'].strip()
+        informados[_data_informada(item.get('data'), 'Dia sem expediente')] = item['nome'].strip()
     periodos = []
     for item in suspensoes:
         if not isinstance(item, dict):
             raise ErroLai('Suspensão de prazo inválida.')
-        inicio = _data(item.get('inicio'), 'Início da suspensão')
-        fim = _data(item['fim'], 'Fim da suspensão') if item.get('fim') else None
+        inicio = _data_informada(item.get('inicio'), 'Início da suspensão')
+        fim = _data_informada(item['fim'], 'Fim da suspensão') if item.get('fim') else None
         if fim is not None and fim < inicio:
             raise ErroLai('O fim da suspensão não pode vir antes do início.')
         fonte = item.get('fonte')
-        if (not isinstance(fonte, dict) or set(fonte) - {'norma', 'artigo', 'url'}
-                or not all(isinstance(fonte.get(c), str) and fonte[c].strip() for c in ('norma', 'url'))
-                or not fonte['url'].startswith('https://') or not isinstance(fonte.get('artigo', ''), str)):
-            raise ErroLai('Suspensão de prazo: a fonte pede a norma e o endereço (https); sem ela o Vlado não suspende a contagem.')
+        if not _fonte_da_suspensao(fonte):
+            raise ErroLai('Suspensão de prazo: a fonte pede a norma e o endereço (https) ou um anexo cadastrado (um ofício, por exemplo); '
+                          'sem ela o Vlado não suspende a contagem.')
         periodos.append((inicio, fim, fonte))
     return Calendario(nacionais, facultativos, informados, anos_nacionais, anos_facultativos, usa, pendentes, sorted(
         periodos, key=lambda p: p[0]), perfil['contagem']['calendario'].get('parciais'))
@@ -429,7 +470,7 @@ def data_base(perfil, cal, protocolo, *, exigir_hora=True) -> dict:
     útil. ``protocolo``: ``{"data", "hora", "fuso"}``. Sem a hora, onde o perfil tem corte, o resultado é ``pendente``."""
     dados = perfil['contagem']['data_base']
     corte = dados.get('corte')
-    registro = _data(protocolo.get('data'), 'Data do protocolo')
+    registro = _data_informada(protocolo.get('data'), 'Data do protocolo')
     avisos = []
     hora = protocolo.get('hora')
     if corte and not hora and exigir_hora:
@@ -477,6 +518,8 @@ def fim_do_prazo(perfil, cal, base, dias: int) -> dict:
     """O dia em que vence um prazo de ``dias`` dias contado de ``base`` (corridos, ou úteis se o perfil assim disser), com o
     ajuste para o próximo dia útil quando o vencimento cai em dia sem expediente. Os dias suspensos não contam."""
     base = _data(base)
+    if base.year > ANO_MAXIMO:
+        raise PrazoForaDaTabela()
     contagem = perfil['contagem']
     saltados = 0
     if contagem['tipo_dia'] == 'corrido' and not cal.suspensoes:
@@ -500,6 +543,8 @@ def fim_do_prazo(perfil, cal, base, dias: int) -> dict:
         bruta = dia
     final = bruta if contagem['tipo_dia'] == 'util' else (
         _proximo_dia_do_vencimento(cal, bruta) if contagem['vencimento_sem_expediente']['regra'] == 'proximo_dia_util' else bruta)
+    if final.year > ANO_MAXIMO:
+        raise PrazoForaDaTabela()
     pulou = final != bruta and any(cal.suspenso(bruta + timedelta(days=n)) for n in range((final - bruta).days))
     return {'data': final.isoformat(), 'bruta': bruta.isoformat(), 'dias': dias, 'ajustado': final != bruta,
             'motivo_do_ajuste': cal.motivo(bruta) if final != bruta else None,
@@ -516,6 +561,13 @@ def calcular(perfil, cal, protocolo) -> dict:
     if base['estado'] == 'pendente':
         return {'estado': 'pendente', 'perfil': _id_do_perfil(perfil), 'falta': base['falta'], 'texto': base['texto']}
     d0 = _data(base['d0'])
+    try:
+        return _prazos_do_protocolo(perfil, cal, base, d0)
+    except PrazoSemData as exc:  # o prazo passa do último ano que o Vlado calcula: diz e não estima
+        return {'estado': 'sem_data', 'perfil': _id_do_perfil(perfil), 'd0': base['d0'], 'texto': str(exc), 'avisos': list(base['avisos'])}
+
+
+def _prazos_do_protocolo(perfil, cal, base, d0) -> dict:
     resposta = perfil['resposta']
     inicial = fim_do_prazo(perfil, cal, d0, resposta['prazo']['dias'])
     saida = {'estado': 'calculado', 'perfil': _id_do_perfil(perfil), 'd0': base['d0'], 'movido': base['movido'],
@@ -580,11 +632,12 @@ def perfil_informado(dados, ente: dict, informado_por: str, em) -> dict:
     url = _texto_curto(norma['url'], 'Endereço da norma', 500)
     if not url.startswith('https://'):
         raise ErroLai('Endereço da norma: use um endereço que comece com https://.')
-    em = _data(em, 'Data da informação').isoformat()
+    em = _data_informada(em, 'Data da informação').isoformat()
     fonte_informada = {'norma': _texto_curto(norma['nome'], 'Nome da norma', 300), 'artigo': _texto_curto(norma['artigo'], 'Artigo', 200),
                        'url': url, 'informada_em': em}  # a data de quando a pessoa informou; o Vlado não conferiu nada
-    tipo = {'corridos': 'corrido', 'uteis': 'util'}.get(dados.get('tipo_dia'))
-    inicio = {'dia_seguinte': 'dia_seguinte', 'primeiro_dia_util_seguinte': 'primeiro_dia_util_subsequente'}.get(dados.get('inicio'))
+    tipo = {'corridos': 'corrido', 'uteis': 'util'}.get(dados.get('tipo_dia') if isinstance(dados.get('tipo_dia'), str) else None)
+    inicio = {'dia_seguinte': 'dia_seguinte', 'primeiro_dia_util_seguinte': 'primeiro_dia_util_subsequente'}.get(
+        dados.get('inicio') if isinstance(dados.get('inicio'), str) else None)
     if not tipo or not inicio:
         raise ErroLai('Prazos informados: escolha o tipo de dia e o início da contagem.')
     instancias_pedidas = dados.get('instancias')
@@ -703,14 +756,18 @@ def _aviso_suspenso(inicio: date, fonte, hoje: date) -> dict:
     return {'codigo': 'prazos_suspensos', 'nivel': 'atencao', 'data': inicio.isoformat(), 'texto': texto}
 
 
-def _registrar_suspensao(avisos: list, exc: PrazoSuspenso, hoje: date) -> None:
-    if not any(a['codigo'] == 'prazos_suspensos' for a in avisos):
-        avisos.append(_aviso_suspenso(exc.inicio, exc.fonte, hoje))
+def _registrar_suspensao(avisos: list, exc: PrazoSemData, hoje: date) -> None:
+    """O aviso de um prazo sem data, uma vez: pela suspensão sem fim ou por passar do último ano que se calcula."""
+    if isinstance(exc, PrazoSuspenso):
+        if not any(a['codigo'] == 'prazos_suspensos' for a in avisos):
+            avisos.append(_aviso_suspenso(exc.inicio, exc.fonte, hoje))
+    elif not any(a['codigo'] == 'prazo_fora_da_tabela' for a in avisos):
+        avisos.append({'codigo': 'prazo_fora_da_tabela', 'nivel': 'atencao', 'data': None, 'texto': str(exc)})
 
 
 # O que não depende do prazo informado pela pessoa: fuso, tabelas de feriados que faltam e a suspensão.
 SEM_MARCA_DE_INFORMADO = ('fuso_diferente', 'fuso_anterior_a_2019', 'feriados_nacionais_ausentes', 'portaria_do_ano_pendente',
-                          'pontos_facultativos_ausentes', 'prazos_suspensos')
+                          'pontos_facultativos_ausentes', 'prazos_suspensos', 'prazo_fora_da_tabela')
 
 
 def _marcar_informado(perfil, avisos: list) -> list:
@@ -741,11 +798,14 @@ def _cadeia(perfil, cal, inicio, eventos, hoje, *, primeira, reencaminhada_a=Non
     avisos, datas = list(base['avisos']), [d0]
     etapas = []
 
+    sem_data = []  # por que um prazo ficou sem data: a suspensão sem fim ou o último ano que se calcula
+
     def fim(origem, dias_):
-        """O vencimento, ou ``None`` se o prazo atravessa o início de uma suspensão sem fim (e o aviso entra)."""
+        """O vencimento, ou ``None`` se o prazo não tem data (suspensão sem fim, ou depois do último ano; o aviso entra)."""
         try:
             return fim_do_prazo(perfil, cal, origem, dias_)
-        except PrazoSuspenso as exc:
+        except PrazoSemData as exc:
+            sem_data.append(exc)
             _registrar_suspensao(avisos, exc, hoje)
             return None
 
@@ -753,9 +813,11 @@ def _cadeia(perfil, cal, inicio, eventos, hoje, *, primeira, reencaminhada_a=Non
     resposta_cfg = perfil['resposta']
     dias = resposta_cfg['prazo']['dias']
     inicial = fim(d0, dias)
-    if inicial is None:  # a resposta atravessa o início da suspensão: nada adiante tem data
-        return {'estado': 'suspenso', 'd0': base['d0'], 'etapas': [], 'avisos': _marcar_informado(perfil, avisos),
-                'suspensao': {'inicio': cal.suspensao_em_aberto()[0].isoformat()}}
+    if inicial is None:  # a resposta não tem data: nada adiante tem
+        if isinstance(sem_data[0], PrazoSuspenso):
+            return {'estado': 'suspenso', 'd0': base['d0'], 'etapas': [], 'avisos': _marcar_informado(perfil, avisos),
+                    'suspensao': {'inicio': cal.suspensao_em_aberto()[0].isoformat()}}
+        return {'estado': 'sem_data', 'd0': base['d0'], 'etapas': [], 'avisos': _marcar_informado(perfil, avisos)}
     etapa = {'id': 'resposta', 'nome': 'Resposta do órgão', 'd0': base['d0'], 'movido': base['movido'], 'motivo_da_data_base': base['motivo'],
              'vencimento_inicial': {**inicial, 'norma': _norma(resposta_cfg['prazo']['fonte'])}}
     efetivo = _data(inicial['data'])
@@ -768,7 +830,8 @@ def _cadeia(perfil, cal, inicio, eventos, hoje, *, primeira, reencaminhada_a=Non
                                                'estado': 'alegado' if prorrogacao else 'se_houver_prorrogacao'}
             datas.append(_data(prorrogado['data']))
         else:
-            etapa['prorrogado_sem_data'] = {'suspensa_desde': cal.suspensao_em_aberto()[0].isoformat()}
+            etapa['prorrogado_sem_data'] = ({'suspensa_desde': cal.suspensao_em_aberto()[0].isoformat()} if isinstance(sem_data[-1], PrazoSuspenso)
+                                            else {'fora_da_tabela': True})
     if prorrogacao and 'vencimento_prorrogado' in etapa:
         conferencia = conferir_prorrogacao(perfil, cal, d0, prorrogacao)
         etapa['prorrogacao'] = {'comunicada_em': prorrogacao.get('comunicada_em'), 'justificativa': bool(prorrogacao.get('justificativa')),
@@ -903,10 +966,11 @@ def _instancia(perfil, cal, inst, gatilho, eventos, hoje, datas, avisos):
     abre = ciencia
     try:
         fecha = _data(fim_do_prazo(perfil, cal, ciencia, inst['recorrer']['dias'])['data'])
-    except PrazoSuspenso as exc:  # a janela atravessa o início da suspensão: sem data até ela terminar
+    except PrazoSemData as exc:  # a janela atravessa o início da suspensão, ou passa do último ano: sem data
         _registrar_suspensao(avisos, exc, hoje)
-        etapa.update(estado='prazo_suspenso', abre=abre.isoformat(), pendente=[], texto=(
-            f'O prazo para recorrer passa do início da suspensão ({_br(exc.inicio)}), que não tem data de fim: sem data até ela terminar.'))
+        etapa.update(estado='prazo_suspenso' if isinstance(exc, PrazoSuspenso) else 'prazo_sem_data', abre=abre.isoformat(), pendente=[],
+                     texto=(f'O prazo para recorrer passa do início da suspensão ({_br(exc.inicio)}), que não tem data de fim: sem data até '
+                            'ela terminar.' if isinstance(exc, PrazoSuspenso) else str(exc)))
         datas.append(abre)
         return etapa, None
     datas += [abre, fecha]
@@ -951,7 +1015,7 @@ def _instancia(perfil, cal, inst, gatilho, eventos, hoje, datas, avisos):
             base_conta = _data(recurso['recebido_em'], 'Recebimento do recurso')
         try:
             vence = fim_do_prazo(perfil, cal, base_conta, inst['decidir']['dias'])
-        except PrazoSuspenso as exc:  # o prazo da decisão atravessa o início da suspensão: sem data
+        except PrazoSemData as exc:  # o prazo da decisão atravessa o início da suspensão, ou passa do último ano: sem data
             _registrar_suspensao(avisos, exc, hoje)
             vence = None
         if vence:

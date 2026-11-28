@@ -39,7 +39,7 @@ def _contato(data):
             'pergunta_id': question}
 
 
-def _vem_de(root, case, value, *, existe=True):
+def _vem_de(root, case, value, *, existe=True, interno=False):
     """The origin of a request in its canonical shape, or ValueError. ``existe``: the hypothesis must be in the case
     (not asked again when an old record is read back)."""
     if isinstance(value, dict) and value.get('tipo') == 'lacuna' and set(value) == {'tipo', 'hipotese_id', 'texto'}:
@@ -53,7 +53,11 @@ def _vem_de(root, case, value, *, existe=True):
     if isinstance(value, dict) and value.get('tipo') == 'comparacao' and set(value) == {'tipo', 'chave'}:
         return {'tipo': 'comparacao', 'chave': caderno._texto(value['chave'], 'Comparação', 400)}
     if isinstance(value, dict) and value.get('tipo') == 'pedido_lai' and set(value) == {'tipo', 'pedido'}:
-        # O pedido de LAI que este refaz (duplicado de um pedido perdido): a existência é conferida por quem duplica (lai_registro).
+        # O pedido de LAI que este refaz (duplicado de um pedido perdido). Só a duplicação (lai_registro.duplicar, que confere que o pedido
+        # perdeu o prazo e que ainda não foi refeito) cria uma origem assim; quem cria pela rota das diligências é recusado. Ler uma
+        # diligência já gravada (``existe=False``) segue valendo.
+        if existe and not interno:
+            raise ValueError('Origem do pedido inválida: um pedido de LAI só se refaz pela duplicação do pedido que perdeu o prazo.')
         if not isinstance(value['pedido'], str) or not re.fullmatch(r'L[a-f0-9]{32}', value['pedido']):
             raise ValueError('Origem do pedido inválida: pedido de LAI.')
         return {'tipo': 'pedido_lai', 'pedido': value['pedido']}
@@ -252,7 +256,7 @@ def itens_da_conta(root, conta, casos):
     return itens
 
 
-def salvar(root, data, operation='criar', conta=None):
+def salvar(root, data, operation='criar', conta=None, *, confiavel=False):
     fields = {'caso', 'requisicao_id', 'autor', 'observacao'}
     fields |= ({'origem', 'acao', 'responsavel', 'prazo', 'vem_de', *CAMPOS_CONTATO} if operation == 'criar'
                else {'diligencia_id', 'anterior_sha256'})
@@ -267,7 +271,7 @@ def salvar(root, data, operation='criar', conta=None):
     identifier = 'G' + rid if operation == 'criar' else data.get('diligencia_id')
     if not isinstance(identifier, str) or not re.fullmatch(ID, identifier):
         raise ValueError('Diligência inválida.')
-    vem = _vem_de(root, case, data['vem_de']) if data.get('vem_de') is not None else None
+    vem = _vem_de(root, case, data['vem_de'], interno=confiavel) if data.get('vem_de') is not None else None
     who = caderno.autoria(conta, data.get('autor'), 'Autor da atualização')
     author = who['autor']
     note = caderno._texto(data.get('observacao', ''), 'Observação', 5000, vazio=operation == 'criar')

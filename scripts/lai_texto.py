@@ -21,6 +21,9 @@ ASSUNTO_NOVO = ('O recurso não deve abordar um novo assunto: se o que você que
 ROTULO_DA_RESPOSTA = {'concedida': 'Concedida', 'parcial': 'Concedida em parte', 'negada': 'Negada', 'nao_possui': 'O órgão diz não possuir a informação',
                       'reencaminhada': 'Reencaminhada a outro órgão', 'sem_resposta': 'Sem resposta'}
 LIMITE_PERGUNTAS = 50
+# O que a norma citada faz no fundamento: sustenta o pedido (o órgão tem o dever que o texto pede) ou é a regra que a negativa invoca (a
+# norma prevê o motivo da recusa, e o texto é o argumento da pessoa, não algo que a norma garanta).
+PAPEIS_DA_NORMA = ('sustenta_o_pedido', 'regra_citada_pela_negativa')
 
 
 def _fonte_do_argumento(fonte, onde):
@@ -43,6 +46,8 @@ def carregar_argumentos(base=None) -> dict:
             for fundamento in item['fundamentos']:
                 if not isinstance(fundamento, dict) or not isinstance(fundamento.get('pedido'), str) or not fundamento['pedido'].strip():
                     raise lai.ErroLai(f'Fundamento sem texto: {perfil}/{motivo}.')
+                if fundamento.get('papel_da_norma', 'sustenta_o_pedido') not in PAPEIS_DA_NORMA:
+                    raise lai.ErroLai(f'Fundamento com papel da norma inválido: {perfil}/{motivo}.')
                 _fonte_do_argumento(fundamento.get('fonte'), f'fundamento de {perfil}/{motivo}')
     return dados
 
@@ -138,7 +143,8 @@ def recurso(perfil, instancia_id, contexto: dict, argumentos: dict | None = None
         citadas.append(('Prazo de resposta', perfil['resposta']['prazo']['fonte']))
     elif item and item['fundamentos']:
         for fundamento in item['fundamentos']:
-            fundamentos += [f'- {fundamento["pedido"]} ({lai._norma(fundamento["fonte"])})']
+            invocada = fundamento.get('papel_da_norma') == 'regra_citada_pela_negativa'
+            fundamentos += [f'- {fundamento["pedido"]} ({"regra citada pela negativa: " if invocada else ""}{lai._norma(fundamento["fonte"])})']
             citadas.append(('Fundamento', fundamento['fonte']))
     else:
         fundamentos += ['[Explique por que a informação pode ser entregue e cite a norma que sustenta o seu pedido. '
