@@ -246,7 +246,10 @@ class DesfechoSemSujeitoTest(unittest.TestCase):
                                ('Os responsáveis alegaram boa-fé, e as multas que foram mantidas somam pouco.',
                                 'mantidas'),
                                ('A defesa alegou boa-fé, mas os débitos que foram afastados voltaram.', 'afastados'),
-                               ('O MPC opinou que a multa fosse reduzida, mas a sanção foi mantida.', 'mantida')):
+                               ('O MPC opinou que a multa fosse reduzida, mas a sanção foi mantida.', 'mantida'),
+                               # The rest of that R1: "e" without comma opening a new predicate.
+                               ('Tenuta, Zenildo e Nilton alegaram que a revisão de preços não lhes cabia e foram '
+                                'afastados.', 'afastados')):
             with self.subTest(frase=frase):
                 self.assertEqual(self.tipos(frase), [('desfecho_sem_sujeito', palavra)])
 
@@ -257,7 +260,8 @@ class DesfechoSemSujeitoTest(unittest.TestCase):
                       'Os afastamentos de servidores constam do processo.',
                       'A defesa pede que os débitos sejam afastados.', 'O MPC opinou que a multa fosse mantida.',
                       'A empresa sustenta que a irregularidade foi sanada.', 'A Secex recomenda que sejam mantidas.',
-                      'Os responsáveis alegaram que o dano foi afastado.', 'A defesa requereu que fosse afastada.'):
+                      'Os responsáveis alegaram que o dano foi afastado.', 'A defesa requereu que fosse afastada.',
+                      'A defesa pede que os débitos sejam revistos e afastados.'):
             with self.subTest(frase=frase):
                 self.assertEqual(self.tipos(frase), [])
 

@@ -89,7 +89,10 @@ _RE_PARTE = re.compile(r'\b(?:pede|pedem|pediu|pediram|requer|requerem|requereu|
                        r'recomenda|recomendam|recomendou|recomendaram)\b')
 _RE_QUE = re.compile(r'\bque\b')
 # Where another clause starts inside a sentence: the party's "que" must come before it, and the cover ends there.
-_RE_OUTRA_ORACAO = re.compile(r', (?:e|mas)\b')
+# Also an "e" without comma that starts a new predicate with an auxiliary ("... e foram afastados"): the rest of the
+# R1 of the Coruja on ad45ea0. A participle joined by "e" alone ("que sejam revistos e afastados") stays covered.
+_RE_OUTRA_ORACAO = re.compile(r', (?:e|mas)\b| e (?=(?:foi|foram|sao|seria|seriam|sera|serao|ficou|ficaram|'
+                              r'teve|tiveram)\b)')
 _RE_ORACAO = re.compile(r';')
 _DEPOIS = re.compile(r'\s*(trilh\w*|bilh\w*|milh\w*|mil\b|thousand|million|billion|trillion|bi\b|mi\b|tri\b)', re.I)
 
