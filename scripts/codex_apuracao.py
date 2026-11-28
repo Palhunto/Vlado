@@ -559,6 +559,7 @@ class Conversas:
     def __init__(self, root, factory=ServidorAPI):
         self.root = Path(root).resolve()
         self.ritmo = travas_conversa.Ritmo()  # item 13, camada b: as perguntas aceitas de cada conta na janela
+        self.travas = travas_conversa.Pendentes()  # item 13, T2: as travas do "Enviar mesmo assim"
         # PDF page as an image for the model; the Mesa sets its queue's isolated renderer (SEG-01).
         self.renderizar_pagina = None
         # The page map of a new round (R14 and R7): measured in an isolated extraction process (SEG-01).
@@ -1084,10 +1085,54 @@ class Conversas:
             self.ritmo.devolver(quem, vaga)  # N1: a pergunta recusada depois da reserva não ocupa a janela
             raise
 
+    def _escopo(self, question, data, conta, dono, redacao, estado):
+        """Item 13, camada c: the scope classifier before the round freezes, or the "Enviar mesmo assim" (T2) with the
+        ``trava_id``. Returns (trava, registro): ``trava`` is the answer in place of the round (None when the question goes
+        on); ``registro`` goes to the conversation and the round. The classifier's call is billed like any other (cota and
+        the day's tokens); when it fails, the question does not pass."""
+        quem = travas_conversa.quem_pergunta(conta, dono)
+        sinal = travas_conversa.sinal_da_porta(question)
+        if data.get('trava_id') is not None:
+            trava = self.travas.consumir(data['trava_id'], quem, question)
+            travas_conversa.registrar(self.root, camada=trava['camada'], categoria=trava['categoria'], conta=conta or dono,
+                                      organizacao=redacao, trava_id=trava['id'], enviada_mesmo_assim=True)
+            return None, {'sinal_da_porta': sinal, 'enviada_apos_trava': {'id': trava['id'], 'categoria': trava['categoria']}}
+        try:
+            classificado = self._start().call('scope/classify', {'pergunta': question, 'sinal': sinal,
+                                                                  'redacao': self._redacao_da_chave(conta)})
+            categoria = travas_conversa.ler_categoria(classificado.get('categoria'))
+        except Exception as exc:  # noqa: BLE001 - any failure of the classifier keeps the question out
+            log.warning('Classificador de escopo falhou: %s', type(exc).__name__)
+            raise ValueError(travas_conversa.CLASSIFICADOR_FALHOU) from exc
+        uso = classificado.get('uso') or {}
+        gasto = custo.custo_da_chamada(self.root, classificado.get('modelo') or 'classificador', uso)
+        chave_propria = bool(estado.get('chave_propria'))
+        custo.somar_gasto(self.root, conta, gasto['micro_brl'], custo.chaves_orcamento(conta, self.root),
+                          chave_propria=chave_propria)
+        try:
+            limites.somar_dia(self.root, custo.tokens_totais(uso), custo.organizacao(self.root, conta),
+                              instalacao=not chave_propria)
+        except (ValueError, OSError):
+            log.warning('Tokens do classificador não somados ao dia.')
+        registro = {'sinal_da_porta': sinal, 'classificador': {'modelo': classificado.get('modelo'), 'categoria': categoria,
+                                                               'custo_brl': gasto['brl'], 'tokens': gasto['tokens']}}
+        if categoria == 'apuracao':
+            return None, registro
+        trava_id = self.travas.criar(quem, question, categoria, 'c')
+        travas_conversa.registrar(self.root, camada='c', categoria=categoria, conta=conta or dono, organizacao=redacao,
+                                  trava_id=trava_id)
+        publico = custo.valor_publico(gasto['micro_brl'])
+        resposta = travas_conversa.resposta_da_trava(trava_id, categoria, 'c', publico['custo_brl'])
+        resposta['trava']['abaixo_de_um_centavo'] = publico['abaixo_de_um_centavo']
+        return resposta, registro
+
     def _perguntar(self, data, dono, conta, ve_gasto_da_redacao, question, case, redacao):
         lixeira.conferir_disponivel(self.root, case, conversa=data.get('conversa'))
         estado = self._antes_de_executar(conta, dono is not None, ve_gasto_da_redacao)
         chaves = custo.chaves_orcamento(conta, self.root)  # whose budgets, read once for this execution
+        trava, escopo = self._escopo(question, data, conta, dono, redacao, estado)
+        if trava is not None:
+            return trava  # the question does not open a conversation nor change the one it complements
         identifier = data.get('conversa')
         with self.lock:
             lixeira.conferir_disponivel(self.root, case, conversa=identifier)
@@ -1169,6 +1214,7 @@ class Conversas:
             ctx['busy'] = True
             ctx['cancel'] = False
             ctx['meta']['conta'] = conta  # whose quota this execution spends (CUS-01)
+            ctx['meta']['escopo'] = escopo  # item 13: the classifier's verdict, or the "Enviar mesmo assim"
             ctx['orcamento'] = chaves
             ctx['redacao_da_chave'] = self._redacao_da_chave(conta)  # whose own key the turns may use (piloto)
             ctx['modelo_cobrado'] = estado.get('modelo')
@@ -1288,6 +1334,10 @@ class Conversas:
                     construir_snapshot(run, case, run_id)
                 run = destination
             manifest, _ = _entradas(run, case, run_id)
+            if meta.get('escopo'):  # item 13: the classifier's model, category and cost go to the round's record
+                registro_rodada = ler_json(run / 'registro.json')
+                registro_rodada['escopo'] = meta['escopo']
+                escrever_json(run / 'registro.json', registro_rodada)
             followups = ctx.get('diligencias')
             if followups:
                 diligencias.validar_destino(followups, manifest)

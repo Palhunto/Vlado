@@ -387,7 +387,7 @@ class ServidorAPI:
         handlers = {'account/read': self._conta, 'model/list': self._catalogo,
                     'config/read': lambda p: {'config': {}}, 'thread/start': self._iniciar,
                     'thread/resume': self._retomar, 'turn/start': self._turno,
-                    'turn/interrupt': self._interromper}
+                    'turn/interrupt': self._interromper, 'scope/classify': self._classificar}
         if method not in handlers:
             raise ErroIA(f'Método não suportado pela integração de API: {method}')
         return handlers[method](params)
@@ -413,6 +413,25 @@ class ServidorAPI:
                 answer.put_nowait({'error': {'message': 'Servidor encerrado.'}})
             except queue.Full:
                 pass
+
+    # -- the conversation locks: scope classifier (item 13, camada c) -------
+    def _classificar(self, params):
+        """One short call with the provider's cheapest model (custo.modelo_mais_barato), no tools, no reasoning, the
+        question delimited as data (travas_conversa). {categoria, modelo, uso}; ErroIA or ValueError when it fails: the
+        question does not pass."""
+        import custo
+        import travas_conversa
+        inferencia = ler_inferencia(self.root)
+        modelo = custo.modelo_mais_barato(self.root, inferencia.provedor)
+        chave, _ = self._chave_e_origem(inferencia.provedor, params.get('redacao'))
+        if not chave:
+            raise ErroIA('Chave de API ausente.', codigo='autenticacao')
+        provedor = self.criar_provedor(Inferencia(inferencia.provedor, modelo, 64), chave)
+        resposta = provedor.classificar(
+            modelo=modelo, instrucoes=travas_conversa.INSTRUCOES_DO_CLASSIFICADOR,
+            texto=travas_conversa.texto_do_classificador(params['pergunta'], params.get('sinal') is True), max_tokens=64)
+        return {'categoria': travas_conversa.ler_categoria(resposta.texto), 'modelo': resposta.modelo or modelo,
+                'uso': resposta.uso}
 
     # -- account and catalog ------------------------------------------------
     def _chave(self, provedor, redacao=None):

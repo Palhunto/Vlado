@@ -88,6 +88,10 @@ class AgenteSintetico:
         self.achado_do_historico = []  # whether the hit came from the history, per call that needed it
         self.lock = threading.Lock()
 
+    def classificar(self, *, modelo, instrucoes, texto, max_tokens):
+        """The scope classifier of the conversation locks (item 13): the synthetic run is always an investigation."""
+        return Resposta('apuracao', (), {}, modelo)
+
     def gerar(self, *, modelo, instrucoes, historico, ferramentas, max_tokens, ao_texto, cancelado):
         etapa, passo = turno(historico)
         with self.lock:

@@ -104,17 +104,23 @@ class LinhaDeBaseTest(unittest.TestCase):
     def test_o_esperado_gravado_fecha_consigo_mesmo(self):
         for nome, perfil in base.PERFIS.items():
             esperado = ler_json(base.ESPERADO)[nome]
-            self.assertEqual({e: v['chamadas'] for e, v in esperado['etapas'].items()},
+            # Item 13, camada c: the scope classifier, when the product has it, is one call before the round, out of the
+            # roteiro, in the cheapest model, with a short answer.
+            classificador = [c['numero'] for c in esperado['chamadas'] if c['etapa'] == 'classificador']
+            self.assertEqual({e: v['chamadas'] for e, v in esperado['etapas'].items() if e != 'classificador'},
                              {e: len(c) for e, c in perfil['etapas'].items()})
+            self.assertEqual(esperado['etapas'].get('classificador', {}).get('chamadas', 0), len(classificador))
             self.assertEqual([c['numero'] for c in esperado['chamadas']], list(range(1, esperado['total']['chamadas'] + 1)))
             for c in esperado['chamadas']:
                 estavel, novo = (sum(c['partes'][n].values()) for n in ('estavel', 'novo'))
                 self.assertEqual((estavel + novo, estavel), (c['caracteres'], c['prefixo_estavel']))
-                self.assertEqual((c['modelo'], c['max_tokens']), ('claude-sonnet-5-5', 16000))
+                self.assertEqual((c['modelo'], c['max_tokens']),
+                                 ('claude-haiku-5-5', 64) if c['numero'] in classificador else ('claude-sonnet-5-5', 16000))
 
     def test_o_prefixo_so_quebra_onde_uma_imagem_sai_do_contexto(self):
         for nome in base.PERFIS:
-            chamadas = self.medido[nome]['chamadas']
+            # the scope classifier (item 13, camada c) is a request of its own, before the round: no prefix to keep
+            chamadas = [c for c in self.medido[nome]['chamadas'] if c['etapa'] != 'classificador']
             for a, b in zip(chamadas, chamadas[1:]):
                 imagens = [sum(len(g) for g in c['imagens'].values()) for c in (a, b)]
                 saiu = imagens[1] < imagens[0] + len([x for x in base.PERFIS[nome]['etapas'][a['etapa']][self.passo(chamadas, a)]['acoes']

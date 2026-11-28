@@ -221,6 +221,12 @@ class ConversaNaRedacaoTest(redacoes.Redacoes, unittest.TestCase):
     def setUp(self):
         redacoes.PerguntaNaRedacaoTest.setUp(self)
         self.manager.chave_da_redacao = True  # what the server sets in the piloto mode
+        # These tests add up the turns' spend exactly; the scope classifier (item 13) answers here with no usage.
+        from unittest import mock
+        import test_codex_integracao as integracao
+        sem_uso = mock.patch.object(integracao.FakeServer, 'uso_escopo', {})
+        sem_uso.start()
+        self.addCleanup(sem_uso.stop)
     pergunta = redacoes.PerguntaNaRedacaoTest.pergunta
     estourar = redacoes.PerguntaNaRedacaoTest.estourar
 

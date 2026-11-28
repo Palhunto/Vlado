@@ -145,6 +145,11 @@ class LimitesConversaTest(unittest.TestCase):
         integracao.CodexIntegrationTest.setUp(self)
         config = json.loads((self.root / 'configuracao.json').read_text(encoding='utf-8'))
         escrever_json(self.root / 'configuracao.json', {**config, 'limites': {'tokens_por_consulta': 100, 'tokens_por_dia': 1000}})
+        # These tests count the turns' tokens exactly; the scope classifier (item 13) answers here with no usage.
+        from unittest import mock
+        sem_uso = mock.patch.object(integracao.FakeServer, 'uso_escopo', {})
+        sem_uso.start()
+        self.addCleanup(sem_uso.stop)
 
     start = integracao.CodexIntegrationTest.start
 

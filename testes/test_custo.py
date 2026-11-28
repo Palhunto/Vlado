@@ -570,6 +570,11 @@ class PerguntaTest(unittest.TestCase):
     def setUp(self):
         integracao.CodexIntegrationTest.setUp(self)
         self.config = ler_json(self.root / 'configuracao.json')
+        # These tests add up the cost of each call of the turns, to the micro-real: the scope classifier (item 13), billed
+        # like any call and tested in test_travas_conversa, answers here with no usage.
+        sem_custo = mock.patch.object(integracao.FakeServer, 'uso_escopo', {})
+        sem_custo.start()
+        self.addCleanup(sem_custo.stop)
 
     def orcamento(self, **valores):
         escrever_json(self.root / 'configuracao.json', {**self.config, 'orcamento': valores})

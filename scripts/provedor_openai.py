@@ -238,6 +238,16 @@ class ProvedorOpenAI:
                          uso_estimado=estimativa_da_chamada(pedido, recebido) if comecou else None)
         return self._resposta(final)
 
+    def classificar(self, *, modelo, instrucoes, texto, max_tokens):
+        """The scope classifier (item 13): one short call, no tools, not stored, with the request shape of ``gerar``."""
+        try:
+            final = self.cliente.responses.create(model=modelo, instructions=instrucoes,
+                                                  input=[{'role': 'user', 'content': texto}],
+                                                  max_output_tokens=max(max_tokens, 256), store=False)
+        except Exception as exc:
+            raise mapear_erro(exc) from exc
+        return self._resposta(final)
+
     @staticmethod
     def _resposta(final):
         textos, chamadas, opaco = [], [], []

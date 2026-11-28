@@ -108,6 +108,22 @@ class ProvedorAnthropic:
             raise erro from exc
         return self._resposta(final, interrompido)
 
+    def classificar(self, *, modelo, instrucoes, texto, max_tokens):
+        """The scope classifier (item 13): one short non-streamed call, no tools. Thinking off where the model accepts it
+        (Claude Haiku 5.5, at effort low; claude-api skill, shared/models.md); a refusal is a failure, never a category."""
+        pedido = {'model': modelo, 'max_tokens': max_tokens, 'system': instrucoes,
+                  'messages': [{'role': 'user', 'content': texto}], 'output_config': {'effort': 'low'}}
+        if modelo.startswith('claude-haiku-5'):
+            pedido['thinking'] = {'type': 'disabled'}
+        try:
+            final = self.cliente.messages.create(**pedido)
+        except Exception as exc:
+            raise mapear_erro(exc) from exc
+        if final.stop_reason == 'refusal':
+            raise ErroIA('O provedor recusou conferir a pergunta.', codigo='recusa')
+        texto = ''.join(b.text for b in final.content if getattr(b, 'type', None) == 'text')
+        return Resposta(texto, (), uso_da_resposta(final.usage), final.model)
+
     @staticmethod
     def _resposta(final, interrompido):
         texto = ''.join(b.text for b in final.content if getattr(b, 'type', None) == 'text')
