@@ -55,10 +55,11 @@ class RotasLaiTest(Base):
 
     # --- lista branca e despacho ----------------------------------------------------------------
 
-    def test_as_seis_operacoes_e_a_ordem_de_leitura_e_escrita(self):
-        self.assertEqual(rotas_lai.OPERACOES, ('lai-perfis', 'lai-calcular', 'lai-listar', 'lai-detalhe', 'lai-criar', 'lai-evento'))
-        self.assertEqual(rotas_lai.LEITURA, ('lai-perfis', 'lai-calcular', 'lai-listar', 'lai-detalhe'))
-        self.assertEqual(rotas_lai.SALVAR, ('lai-criar', 'lai-evento'))
+    def test_as_oito_operacoes_e_a_ordem_de_leitura_e_escrita(self):
+        self.assertEqual(rotas_lai.OPERACOES, ('lai-perfis', 'lai-calcular', 'lai-listar', 'lai-detalhe', 'lai-texto-recurso',
+                                               'lai-criar', 'lai-evento', 'lai-duplicar'))
+        self.assertEqual(rotas_lai.LEITURA, ('lai-perfis', 'lai-calcular', 'lai-listar', 'lai-detalhe', 'lai-texto-recurso'))
+        self.assertEqual(rotas_lai.SALVAR, ('lai-criar', 'lai-evento', 'lai-duplicar'))
 
     def test_campo_fora_da_lista_branca_e_recusado_em_cada_rota(self):
         for operacao, dados in (('lai-perfis', {'caso': CASO, 'extra': 1}),

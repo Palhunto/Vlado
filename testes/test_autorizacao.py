@@ -62,7 +62,8 @@ SO_ADMIN = (
     # Case resume summary (scripts/continuidade.py): admin only; guests keep only the question draft.
     'continuidade-resumo',
     # LAI requests (scripts/rotas_lai.py): admin only.
-    'lai-perfis', 'lai-calcular', 'lai-listar', 'lai-detalhe', 'lai-criar', 'lai-evento')
+    'lai-perfis', 'lai-calcular', 'lai-listar', 'lai-detalhe', 'lai-criar', 'lai-evento',
+    'lai-texto-recurso', 'lai-duplicar')
 
 
 class Http(unittest.TestCase):

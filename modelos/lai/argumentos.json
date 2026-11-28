@@ -1,0 +1,53 @@
+{
+  "formato": 1,
+  "descricao": "Fundamentos que o rascunho do recurso sugere para cada motivo de negativa, por perfil de prazos. O Vlado não decide se a negativa se sustenta: cada fundamento é um pedido ao órgão, com a norma, o artigo e o endereço, para a pessoa revisar. Motivo sem fundamento conferido leva só o lembrete para a pessoa escrever o dela.",
+  "origem_da_conferencia": "Pesquisa da Lupa (revisora editorial, por IA, não parecer jurídico) sobre os textos do Planalto, em 27/11/2026; a Coruja confere antes de entrar em uso.",
+  "perfis": {
+    "federal-executivo": {
+      "motivos": {
+        "sigilo": {
+          "rotulo": "Sigilo",
+          "fundamentos": [
+            {
+              "pedido": "Pede-se que o órgão informe o fundamento legal da classificação, a autoridade classificadora e o código de indexação do documento ou da informação negada.",
+              "fonte": {"norma": "Decreto 7.724/2012", "artigo": "art. 19, § 1º", "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm", "conferida_em": "2026-11-27"}
+            },
+            {
+              "pedido": "Pede-se que seja entregue a parte da informação que não é sigilosa, com a tarja ou a ocultação apenas da parte protegida.",
+              "fonte": {"norma": "Lei 12.527/2011", "artigo": "art. 7º, § 2º", "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2011/lei/l12527.htm", "conferida_em": "2026-11-27"}
+            }
+          ]
+        },
+        "pedido_generico": {
+          "rotulo": "Pedido genérico",
+          "fundamentos": [
+            {
+              "pedido": "O órgão negou o pedido por considerá-lo genérico. Explique abaixo por que ele é específico (órgão, período, tipo de documento ou de dado) e peça que, se faltar algum dado, o órgão diga qual, em vez de negar.",
+              "fonte": {"norma": "Decreto 7.724/2012", "artigo": "art. 13, I", "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm", "conferida_em": "2026-11-27"}
+            }
+          ]
+        },
+        "desproporcional": {
+          "rotulo": "Pedido desproporcional ou desarrazoado",
+          "fundamentos": [
+            {
+              "pedido": "O órgão negou o pedido por considerá-lo desproporcional ou desarrazoado. Explique abaixo o que é possível entregar de forma proporcional (um recorte de período, uma amostra, um formato mais simples) e peça essa entrega.",
+              "fonte": {"norma": "Decreto 7.724/2012", "artigo": "art. 13, II", "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm", "conferida_em": "2026-11-27"}
+            }
+          ]
+        },
+        "trabalho_adicional": {
+          "rotulo": "Trabalho adicional de análise, interpretação ou consolidação",
+          "fundamentos": [
+            {
+              "pedido": "O órgão negou o pedido por exigir trabalho adicional. Pede-se que, caso tenha conhecimento, o órgão indique o local onde se encontram as informações a partir das quais o requerente poderá fazer a interpretação, a consolidação ou o tratamento dos dados.",
+              "fonte": {"norma": "Decreto 7.724/2012", "artigo": "art. 13, III e parágrafo único", "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm", "conferida_em": "2026-11-27"}
+            }
+          ]
+        },
+        "dado_pessoal": {"rotulo": "Dado pessoal", "fundamentos": []},
+        "outro": {"rotulo": "Outro motivo", "fundamentos": []}
+      }
+    }
+  }
+}

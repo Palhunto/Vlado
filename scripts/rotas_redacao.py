@@ -28,7 +28,7 @@ _ENTREVISTAS = {'entrevistas-preparar': entrevistas.preparar, 'entrevistas-edita
                 'entrevistas-responder': entrevistas.responder}
 _CAMPOS = {'redacao-listar': {'caso'}, 'redacao-conferir': {'caso', 'id'}, 'redacao-dividir': {'caso', 'texto'},
            'entrevistas-lacunas': {'caso'}, 'entrevistas-listar': {'caso'}, 'entrevistas-detalhe': {'caso', 'id'},
-           'entrevistas-exportar': {'caso', 'ids', 'formato'}}
+           'entrevistas-exportar': {'caso', 'ids', 'formato', 'ente'}}
 
 
 def executar(root, operation, data, conta=None, casos=None):
@@ -55,7 +55,7 @@ def executar(root, operation, data, conta=None, casos=None):
     if operation == 'entrevistas-detalhe':
         return entrevistas.detalhe(root, case, data.get('id'))
     if operation == 'entrevistas-exportar':
-        return entrevistas.exportar(root, case, data.get('ids'), data.get('formato', 'pauta'))
+        return entrevistas.exportar(root, case, data.get('ids'), data.get('formato', 'pauta'), data.get('ente'))
     text = data.get('texto')
     if not isinstance(text, str) or len(text) > redacao.LIMITE_TEXTO:
         raise ValueError('Texto da reportagem: informe texto válido.')

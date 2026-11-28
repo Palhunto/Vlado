@@ -5,6 +5,9 @@ apuração (``caso``), como manda a matriz: leitura para quem lê (dono, editor,
 editor e repórter). Aqui ficam só a lista branca dos campos de cada pedido e o despacho; as regras estão em ``lai.py`` (o motor de
 prazos, puro) e em ``lai_registro.py`` (o pedido e a linha do tempo).
 
+``lai-texto-recurso`` devolve o rascunho do recurso (do perfil conferido do pedido, para a pessoa revisar) e ``lai-duplicar`` refaz um
+pedido que perdeu o prazo de recurso, ligado ao antigo.
+
 ``lai-perfis`` e ``lai-calcular`` recebem o ``caso`` só para a autorização e **não leem nem gravam nada em ``casos/``**: o primeiro
 devolve os perfis conferidos e a tabela de feriados (dados do projeto, em ``modelos/lai/``) e o segundo calcula uma prévia com o que
 o formulário já tem, sem gravar. O Vlado calcula e avisa; nada é protocolado nem enviado. Sem chamada de modelo e sem rede.
@@ -17,8 +20,8 @@ import lai_registro
 import lixeira
 from rotas_evidencia import _caso
 
-LEITURA = ('lai-perfis', 'lai-calcular', 'lai-listar', 'lai-detalhe')
-SALVAR = ('lai-criar', 'lai-evento')
+LEITURA = ('lai-perfis', 'lai-calcular', 'lai-listar', 'lai-detalhe', 'lai-texto-recurso')
+SALVAR = ('lai-criar', 'lai-evento', 'lai-duplicar')
 OPERACOES = LEITURA + SALVAR
 # Os poderes que não têm perfil padrão (LAI, art. 18): cada um regula os recursos no seu âmbito.
 SEM_PERFIL_PADRAO = ('legislativo', 'judiciario', 'ministerio_publico', 'tribunal_de_contas')
@@ -28,6 +31,7 @@ _CAMPOS = {
     'lai-calcular': {'caso', 'esfera', 'poder', 'uf', 'municipio', 'orgao', 'data', 'hora', 'fuso', 'prazos_informados', 'autor'},
     'lai-listar': {'caso'},
     'lai-detalhe': {'caso', 'id'},
+    'lai-texto-recurso': lai_registro.CAMPOS_DO_TEXTO,
 }
 
 
@@ -149,6 +153,10 @@ def _executar(root, operation, data, conta=None, casos=None):
     if operation == 'lai-detalhe':
         _campos(operation, data)
         return lai_registro.detalhe(root, case, data.get('id'))
+    if operation == 'lai-texto-recurso':
+        return lai_registro.texto_recurso(root, data)
     if operation == 'lai-criar':
         return lai_registro.criar(root, data, conta)
+    if operation == 'lai-duplicar':
+        return lai_registro.duplicar(root, data, conta)
     return lai_registro.evento(root, data, conta)

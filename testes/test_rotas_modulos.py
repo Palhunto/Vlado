@@ -63,17 +63,18 @@ OPERACOES = {
     'mapa-entidade-detalhe',  # the Edit form of an entity (identifiers unmasked)
     'comparar-processos',  # L9
     'lai-perfis', 'lai-calcular', 'lai-listar', 'lai-detalhe', 'lai-criar', 'lai-evento',  # LAI requests (entrega B)
+    'lai-texto-recurso', 'lai-duplicar',  # LAI appeal draft and redoing a lost request (entrega C)
 }
 
 
 class RotasModulosTest(unittest.TestCase):
-    def test_lista_branca_tem_as_152_operacoes(self):
+    def test_lista_branca_tem_as_154_operacoes(self):
         # The 114 of before without the six `contas-*`, withdrawn with the invitation by e-mail (P30), plus the four
         # `caso-*` (contrato de contas, 5.6), fourteen `conta-*` (5.4) and twelve `equipe-*` (5.5), plus
         # `evidencia-buscar`, the five `sugestoes-*`, `mapa-entidade-detalhe` and `comparar-processos` (Onda 4), plus
-        # the six `lai-*` (LAI requests).
-        self.assertEqual(len(OPERACOES), 152)
-        self.assertEqual(len(interface_pesquisa.OPERACOES_API), 152, 'operação repetida na lista branca')
+        # the six `lai-*` (LAI requests) and the two of the entrega C (`lai-texto-recurso`, `lai-duplicar`).
+        self.assertEqual(len(OPERACOES), 154)
+        self.assertEqual(len(interface_pesquisa.OPERACOES_API), 154, 'operação repetida na lista branca')
         self.assertFalse([o for o in interface_pesquisa.OPERACOES_API if o.startswith('contas-')])
         self.assertEqual(set(interface_pesquisa.OPERACOES_API), OPERACOES)
 

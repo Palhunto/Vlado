@@ -455,10 +455,10 @@ Resolvedor `caso` em todas.
 | `entrevistas-exportar` | B | sim | sim | sim | sim | — |
 | `redacao-criar`, `redacao-nova-versao`, `redacao-vincular`, `entrevistas-preparar`, `entrevistas-editar`, `entrevistas-responder` | E | sim | sim | sim | — | — |
 | `redacao-revisar` | E | sim | sim | — | — | — |
-| `lai-perfis`, `lai-calcular`, `lai-listar`, `lai-detalhe` | L | sim | sim | sim | sim | — |
-| `lai-criar`, `lai-evento` | E | sim | sim | sim | — | — |
+| `lai-perfis`, `lai-calcular`, `lai-listar`, `lai-detalhe`, `lai-texto-recurso` | L | sim | sim | sim | sim | — |
+| `lai-criar`, `lai-evento`, `lai-duplicar` | E | sim | sim | sim | — | — |
 
-Pedidos via LAI (`rotas_lai.py`): as seis resolvem pelo `caso`. `lai-perfis` e `lai-calcular` recebem o `caso` só para a autorização e não leem nem gravam nada em `casos/`; devolvem os perfis de prazos conferidos e a prévia do cálculo. O Vlado calcula e avisa, não protocola nem envia nada.
+Pedidos via LAI (`rotas_lai.py`): as oito resolvem pelo `caso` (`lai-texto-recurso` só lê; `lai-duplicar` grava como `lai-criar`). `lai-perfis` e `lai-calcular` recebem o `caso` só para a autorização e não leem nem gravam nada em `casos/`; devolvem os perfis de prazos conferidos e a prévia do cálculo. O Vlado calcula e avisa, não protocola nem envia nada.
 
 ### 5.13 Rascunhos e retomada
 

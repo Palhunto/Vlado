@@ -173,8 +173,8 @@ _linhas(MATRIZ, 'caso', 'E', MESA, 'redacao-criar redacao-nova-versao redacao-vi
                                    'entrevistas-editar entrevistas-responder')
 _linhas(MATRIZ, 'caso', 'E', 'sim|sim|—|—|—', 'redacao-revisar')
 # Pedidos via LAI (também na 5.12): as seis resolvem pela apuração. Perfis e prévia do cálculo não leem nem gravam em casos/.
-_linhas(MATRIZ, 'caso', 'L', LEITURA, 'lai-perfis lai-calcular lai-listar lai-detalhe')
-_linhas(MATRIZ, 'caso', 'E', MESA, 'lai-criar lai-evento')
+_linhas(MATRIZ, 'caso', 'L', LEITURA, 'lai-perfis lai-calcular lai-listar lai-detalhe lai-texto-recurso')
+_linhas(MATRIZ, 'caso', 'E', MESA, 'lai-criar lai-evento lai-duplicar')
 # 5.13 Rascunhos e retomada.
 _linhas(MATRIZ, 'caso', 'E', TODOS, 'rascunhos-salvar rascunhos-ler rascunhos-listar rascunhos-descartar')
 _linhas(MATRIZ, 'caso', 'L', MESA, 'continuidade-resumo')

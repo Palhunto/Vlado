@@ -3,7 +3,8 @@
 ``vem_de`` (optional, set when the follow-up is created, never changed): where a request that has no home of its own
 in a board comes from, so that the same origin never gives two requests, whoever asks, from whichever browser or tab:
 ``{"tipo": "lacuna", "hipotese_id", "texto"}`` (a gap of a hypothesis, the automatic ones included) or
-``{"tipo": "comparacao", "chave"}`` (a comparison between processes still to be checked; the key is the screen's).
+``{"tipo": "comparacao", "chave"}`` (a comparison between processes still to be checked; the key is the screen's) or
+``{"tipo": "pedido_lai", "pedido"}`` (the LAI request that a duplicate redoes; the same lost request never gives two).
 Creating again from the same origin answers the request that exists (``existente: true``, nothing written), unless
 that one was cancelled: a cancelled request frees the origin. ``pedidos_por_origem`` lists them without reading
 every follow-up whole, for the board to show "Ver pedido" from the server."""
@@ -51,6 +52,11 @@ def _vem_de(root, case, value, *, existe=True):
         return {'tipo': 'lacuna', 'hipotese_id': hipotese, 'texto': caderno._texto(value['texto'], 'Lacuna', 1000)}
     if isinstance(value, dict) and value.get('tipo') == 'comparacao' and set(value) == {'tipo', 'chave'}:
         return {'tipo': 'comparacao', 'chave': caderno._texto(value['chave'], 'Comparação', 400)}
+    if isinstance(value, dict) and value.get('tipo') == 'pedido_lai' and set(value) == {'tipo', 'pedido'}:
+        # O pedido de LAI que este refaz (duplicado de um pedido perdido): a existência é conferida por quem duplica (lai_registro).
+        if not isinstance(value['pedido'], str) or not re.fullmatch(r'L[a-f0-9]{32}', value['pedido']):
+            raise ValueError('Origem do pedido inválida: pedido de LAI.')
+        return {'tipo': 'pedido_lai', 'pedido': value['pedido']}
     raise ValueError('Origem do pedido inválida.')
 
 

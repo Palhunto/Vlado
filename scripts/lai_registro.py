@@ -49,7 +49,7 @@ CAMPOS = {
     'protocolo': {'esfera', 'poder', 'uf', 'municipio', 'orgao', 'data', 'hora', 'fuso', 'canal', 'canal_outro',
                   'identidade_preservada', 'prazos_informados', 'diligencia_id'},
     'prorrogacao': {'comunicada_em', 'justificativa'},
-    'resposta': {'resposta', 'motivo', 'ciencia_em'},
+    'resposta': {'resposta', 'motivo', 'ciencia_em', 'fonte'},
     'reclamacao': {'apresentada_em', 'hora', 'fuso'},
     'recurso': {'instancia', 'apresentado_em', 'hora', 'fuso', 'recebido_em', 'autuada_em'},
     'decisao': {'instancia', 'resultado', 'ciencia_em'},
@@ -67,6 +67,10 @@ TIPOS = tuple(CAMPOS)
 CORRIGE_NO_PROTOCOLO = {'orgao', 'data', 'hora', 'fuso', 'numero', 'canal', 'canal_outro', 'identidade_preservada'}
 CAMPOS_DA_CRIACAO = {'caso', 'requisicao_id', 'autor', 'observacao', *COMUNS, *CAMPOS['protocolo']}
 CAMPOS_DO_EVENTO = {'caso', 'id', 'requisicao_id', 'anterior_sha256', 'autor', 'observacao', 'tipo', 'dados'}
+CAMPOS_DA_DUPLICACAO = {'caso', 'id', 'requisicao_id', 'autor', 'observacao'}
+CAMPOS_DO_TEXTO = {'caso', 'id', 'instancia'}
+# A fonte da resposta (R-LAI-12): o trecho do documento recebido que entra no caderno, com os campos de ``caderno.salvar``.
+CAMPOS_DA_FONTE = {'origem_id', 'documento_id', 'documento_sha256', 'pagina_pdf', 'localizador', 'trecho', 'transcricao_manual', 'titulo', 'anotacao'}
 
 
 def _hoje() -> date:
@@ -200,6 +204,10 @@ def _protocolo(root, case, d, *, autor, conta_existente=None):
     if pedido.get('tipo') != 'pedido_lai':
         raise ValueError('O protocolo registra um pedido do tipo "Pedido via LAI".')
     saida['diligencia_id'] = diligencia
+    refaz = (pedido.get('vem_de') or {}).get('pedido') if (pedido.get('vem_de') or {}).get('tipo') == 'pedido_lai' else None
+    if refaz:  # o pedido novo, ligado ao antigo (duplicado de um pedido perdido)
+        antigo, _ = _ler_cadeia(root, case, refaz)
+        saida['refaz'] = {'pedido': refaz, 'orgao': antigo[0]['dados'].get('orgao'), 'numero': antigo[0]['dados'].get('numero')}
     resumo = _perfil_do_ente(_ente(d))
     informados = d.get('prazos_informados')
     if resumo:
@@ -287,11 +295,18 @@ def _dados_de_cada_tipo(root, case, tipo, d, perfil, autor):
     raise ValueError('Tipo de evento de LAI desconhecido.')
 
 
-def _dados(root, case, tipo, d, perfil, autor):
-    """Os dados de um evento, na forma que se grava: só os campos do tipo, mais os comuns (número, quando aconteceu, anexos)."""
+def _dados(root, case, tipo, d, perfil, autor, *, com_fonte=True):
+    """Os dados de um evento, na forma que se grava: só os campos do tipo, mais os comuns (número, quando aconteceu, anexos).
+    ``com_fonte``: a fonte da resposta (o trecho que entra no caderno) só vem com o registro; a correção não a traz."""
     if tipo not in TIPOS or not isinstance(d, dict) or set(d) - (CAMPOS[tipo] | COMUNS):
         raise ValueError('Campos inválidos no evento de LAI.')
     saida = _dados_de_cada_tipo(root, case, tipo, d, perfil, autor)
+    if tipo == 'resposta' and d.get('fonte') is not None:
+        if not com_fonte:
+            raise ValueError('A fonte da resposta entra com o registro da resposta; para trocá-la, registre a resposta de novo.')
+        if not isinstance(d['fonte'], dict) or set(d['fonte']) - CAMPOS_DA_FONTE:
+            raise ValueError('Fonte da resposta: campos inválidos.')
+        saida['fonte'] = dict(d['fonte'])
     if d.get('numero') not in (None, ''):
         saida['numero'] = _texto(d['numero'], 'Número', 100)
     if d.get('ocorrido_em') is not None:
@@ -348,6 +363,8 @@ def _efetivos(eventos: list[dict]) -> list[dict]:
             alvo = por_sequencia[evento['dados']['corrige']]
             novos = evento['dados']['dados']
             alvo['efetivos'] = {**alvo['dados'], **novos} if alvo['tipo'] == 'protocolo' else deepcopy(novos)
+            if 'fonte' in alvo['dados'] and 'fonte' not in alvo['efetivos']:  # o registro no caderno continua valendo
+                alvo['efetivos']['fonte'] = deepcopy(alvo['dados']['fonte'])
             alvo['substituido_por'] = {'sequencia': evento['sequencia'], 'autor': evento['autor'], 'em_utc': evento['em_utc']}
         elif evento['tipo'] == 'ciencia':
             por_sequencia[evento['dados']['alvo']]['efetivos']['ciencia_em'] = evento['dados']['ciencia_em']
@@ -383,7 +400,7 @@ def _eventos_do_motor(efetivos, veio_de) -> list[dict]:
         elif tipo == 'reencaminhamento':  # a resposta do original foi reencaminhar: o pedido novo corre o seu próprio prazo
             saida.append({'tipo': 'resposta', 'resposta': 'reencaminhada', 'ciencia_em': None})
         elif tipo in ('prorrogacao', 'resposta', 'reclamacao', 'recurso', 'decisao', 'cumprimento'):
-            saida.append({'tipo': tipo, **{k: v for k, v in d.items() if k not in ('numero', 'ocorrido_em', 'anexos', 'motivo', 'entregue')}})
+            saida.append({'tipo': tipo, **{k: v for k, v in d.items() if k not in ('numero', 'ocorrido_em', 'anexos', 'motivo', 'entregue', 'fonte')}})
     return saida
 
 
@@ -623,7 +640,7 @@ def _cabecalho(identificador, visao):
                           for k in ('data', 'hora', 'fuso', 'numero', 'canal', 'canal_outro')},
             'identidade_preservada': p.get('identidade_preservada', False),
             'registrado_por': primeiro['autor'], 'registrado_em_utc': primeiro['em_utc'],
-            'veio_de': original.get('veio_de')}
+            'veio_de': original.get('veio_de'), 'refaz': original.get('refaz')}
 
 
 def _cartao(identificador, visao, hoje):
@@ -647,7 +664,8 @@ def _cartao(identificador, visao, hoje):
     return {**_cabecalho(identificador, visao), 'situacao': situacao, 'selo': selo, 'proximo_prazo': proximo,
             'perfil': _marca(visao['perfil']), 'versao_nova_do_perfil': visao['versao_nova'],
             'avisos': [{k: a.get(k) for k in ('codigo', 'nivel', 'texto', 'data', 'dias', 'instancia')} for a in visao['avisos']],
-            'conta_no_contador': bool(not visao['encerrado'] and (selo == 'vence' or selo == 'falta_ciencia')), 'vencido': vencido}
+            'conta_no_contador': bool(not visao['encerrado'] and (selo == 'vence' or selo == 'falta_ciencia')), 'vencido': vencido,
+            'pode_duplicar': _pode_duplicar(visao)}
 
 
 def detalhe(root, case, identificador, hoje: date | None = None) -> dict:
@@ -663,6 +681,7 @@ def detalhe(root, case, identificador, hoje: date | None = None) -> dict:
             'sem_calculo': visao['perfil'] is None, 'linha_do_tempo': registrados, 'prazos_calculados': calculados,
             'eventos_disponiveis': _eventos_disponiveis(visao['perfil'], visao['cadeia'], visao['efetivos'], hoje, visao['encerrado']),
             'dias_sem_expediente': _dias_sem_expediente(visao['efetivos']), 'cadeia': visao['cadeia'],
+            'refeito_por': _refeito_por(root, case, identificador),
             'tabela_de_feriados': {'anos': sorted(int(a) for a in lai.carregar_feriados()['nacionais'])}}
 
 
@@ -810,6 +829,8 @@ def evento(root, data, conta=None, hoje: date | None = None) -> dict:
         dados = _dados_de_marca(tipo, data.get('dados'), eventos)
     else:
         dados = _dados(root, case, tipo, data.get('dados'), perfil, quem['autor'])
+    if tipo == 'resposta' and dados.get('fonte'):
+        dados['fonte'] = _registrar_fonte(root, case, antes, dados, rid, conta, quem)
     if tipo == 'reencaminhamento':
         novo_pedido = _reencaminhar(root, case, identificador, antes, dados, rid, conta, quem, hoje)
         dados['novo_pedido'] = novo_pedido
@@ -821,6 +842,137 @@ def evento(root, data, conta=None, hoje: date | None = None) -> dict:
     depois = detalhe(root, case, identificador, hoje)
     mudancas = _comparar(antes['cadeia'], depois['cadeia'])
     return {**depois, 'mudancas_de_prazo': mudancas, **({'novo_pedido': novo_pedido} if novo_pedido else {})}
+
+
+def _registrar_fonte(root, case, antes, dados, rid, conta, quem) -> dict:
+    """R-LAI-12: o trecho da resposta (ou da negativa) vira registro do caderno, citável pelo contrato do Core como referência
+    ``humana``, e o documento entra como resposta da diligência do pedido. O registro leva o hash do caderno e a data em que a resposta
+    foi recebida (a ciência, se a pessoa a informou; senão o dia em que foi quando aconteceu, ou o do registro). Repetir o registro repete
+    as mesmas etapas (identidades derivadas), sem duplicar."""
+    payload = dados['fonte']
+    negativa = dados['resposta'] in ('negada', 'nao_possui')
+    orgao = antes['protocolo'].get('orgao') or 'órgão'
+    nota = caderno.salvar(root, {
+        'caso': case, 'requisicao_id': _derivado(rid, 'caderno'), 'autor': quem['autor'], 'tipo': 'trecho',
+        'titulo': payload.get('titulo') or f'{"Negativa" if negativa else "Resposta"} de {orgao}'[:200],
+        'anotacao': payload.get('anotacao', ''),
+        **{k: payload[k] for k in CAMPOS_DA_FONTE - {'titulo', 'anotacao'} if k in payload}}, conta)
+    recebida = dados.get('ciencia_em') or (dados.get('ocorrido_em') or {}).get('data') or _agora()[:10]
+    diligencia = diligencias.detalhe(root, case, antes['original']['diligencia_id'])
+    passo = _derivado(rid, 'diligencia_resposta')
+    if diligencia['diligencia']['estado'] != 'cancelada' and not any(e['requisicao_id'] == passo for e in diligencia['historico']):
+        diligencias.salvar(root, {
+            'caso': case, 'requisicao_id': passo, 'autor': quem['autor'], 'observacao': f'Resposta do pedido de LAI {antes["original"].get("numero") or ""}'.strip(),
+            'diligencia_id': diligencia['id'], 'anterior_sha256': diligencia['sha256'], 'origem_id': payload.get('origem_id'),
+            'documentos': [{'documento_id': payload.get('documento_id'), 'sha256': payload.get('documento_sha256')}]}, 'responder', conta)
+    return {'tipo': 'humana', 'registro_id': nota['registro']['id'], 'sha256': nota['sha256'], 'recebida_em': recebida,
+            'documento': {'documento_id': payload.get('documento_id'), 'sha256': payload.get('documento_sha256')}}
+
+
+def perfil_da_diligencia(root, case, diligencia_id):
+    """O perfil de prazos do pedido registrado para a diligência, ou ``None`` (sem pedido, sem perfil ou registro ilegível)."""
+    try:
+        folder = _pasta(root, case)
+        identificador = _pedido_da_diligencia(folder, diligencia_id) if isinstance(diligencia_id, str) else None
+        if identificador is None:
+            return None
+        eventos, _ = _ler_cadeia(root, case, identificador)
+        return _perfil_do_pedido(eventos[0]['dados'])
+    except ValueError:
+        return None
+
+
+def _pode_duplicar(visao) -> bool:
+    """Só se refaz um pedido que perdeu a janela de recurso (ou de reclamação) e ainda não foi cumprido."""
+    cadeia = visao['cadeia']
+    return bool(cadeia and not visao['encerrado'] and any(e['estado'] == 'perdida' for e in cadeia['etapas']))
+
+
+def _refeito_por(root, case, identificador) -> list[str]:
+    """Os pedidos novos que refazem este (o primeiro evento de cada um guarda a ligação)."""
+    folder = _pasta(root, case)
+    achados = []
+    for caminho in sorted(folder.glob('L*')) if folder.exists() else []:
+        if caminho.name == identificador or not re.fullmatch(ID, caminho.name) or not caminho.is_dir():
+            continue
+        primeiros = sorted(caminho.glob('*.json'))
+        try:
+            if primeiros and (ler_json(primeiros[0])['dados'].get('refaz') or {}).get('pedido') == identificador:
+                achados.append(caminho.name)
+        except (OSError, ValueError, KeyError, AttributeError):
+            continue
+    return achados
+
+
+def duplicar(root, data, conta=None, hoje: date | None = None) -> dict:
+    """``lai-duplicar``: refaz um pedido perdido (o prazo de recurso passou; a CGU orienta refazer o pedido). Cria a diligência do pedido
+    novo, ligada ao antigo; o protocolo do novo se registra depois, com ``lai-criar`` e o ``diligencia_id`` devolvido. O mesmo pedido
+    perdido dá um só pedido novo, de quem quer que peça (o que já existe volta com ``existente``)."""
+    hoje = hoje or _hoje()
+    if not isinstance(data, dict) or set(data) - CAMPOS_DA_DUPLICACAO:
+        raise ValueError('Campos inválidos na duplicação do pedido de LAI.')
+    case = data.get('caso')
+    _pasta(root, case)
+    identificador = _identificador(data.get('id'))
+    rid = data.get('requisicao_id')
+    if not isinstance(rid, str) or not re.fullmatch(r'[a-f0-9]{32}', rid):
+        raise ValueError('Identidade de salvamento inválida.')
+    quem = caderno.autoria(conta, data.get('autor'), 'Autor do registro')
+    visao = _visao(root, case, identificador, hoje)
+    if not _pode_duplicar(visao):
+        raise ValueError('Só se refaz um pedido que perdeu o prazo de recurso. Este ainda tem prazo: recorra, ou faça um pedido novo '
+                         'se o assunto for outro.')
+    original = visao['original']
+    antiga = diligencias.detalhe(root, case, original['diligencia_id'])['diligencia']
+    numero = original.get('numero')
+    nova = diligencias.salvar(root, {
+        'caso': case, 'requisicao_id': rid, 'autor': quem['autor'], 'origem': None, 'acao': antiga['acao'],
+        'responsavel': antiga['responsavel'], 'prazo': None, 'tipo': 'pedido_lai', 'destinatario': antiga.get('destinatario'),
+        'vem_de': {'tipo': 'pedido_lai', 'pedido': identificador},
+        'observacao': _texto(data.get('observacao', ''), 'Observação', 1000, vazio=True)
+        or f'Refaz o pedido {numero or identificador}, que perdeu o prazo de recurso.'}, 'criar', conta)
+    protocolo = visao['protocolo']
+    return {'caso': case, 'pedido': identificador, 'diligencia_id': nova['id'], 'existente': bool(nova.get('existente')),
+            'acao': nova['diligencia']['acao'], 'destinatario': nova['diligencia'].get('destinatario'),
+            'responsavel': nova['diligencia']['responsavel'],
+            'rascunho_do_protocolo': {**{k: protocolo[k] for k in ('esfera', 'poder', 'uf', 'municipio') if k in protocolo},
+                                      'orgao': protocolo.get('orgao'), 'canal': protocolo.get('canal'),
+                                      **({'canal_outro': protocolo['canal_outro']} if protocolo.get('canal_outro') else {}),
+                                      'identidade_preservada': protocolo.get('identidade_preservada', False)},
+            'proximo_passo': 'Registre o protocolo do pedido novo (lai-criar) com este diligencia_id.'}
+
+
+def texto_recurso(root, data, hoje: date | None = None) -> dict:
+    """``lai-texto-recurso``: o rascunho do recurso (R-LAI-11), do perfil conferido do pedido, com as perguntas do pedido original,
+    a resposta registrada e os fundamentos que o motivo da negativa pede. Não grava nada; é um rascunho a revisar."""
+    import entrevistas  # entrevistas importa este módulo pelo texto do pedido: a leitura entra aqui, na hora
+    import lai_texto
+    hoje = hoje or _hoje()
+    if not isinstance(data, dict) or set(data) - CAMPOS_DO_TEXTO:
+        raise ValueError('Campos inválidos no texto do recurso.')
+    case = data.get('caso')
+    identificador = _identificador(data.get('id'))
+    visao = _visao(root, case, identificador, hoje)
+    perfil = visao['perfil']
+    if perfil is None or not perfil['conferido']:
+        raise ValueError('Sem perfil de prazos conferido para este ente o Vlado não sugere o texto do recurso: use o modelo da WikiLAI ou '
+                         'da Transparência Brasil e registre só a linha do tempo.')
+    etapas = {e['id']: e for e in (visao['cadeia'] or {}).get('etapas', [])}
+    instancia = data.get('instancia')
+    if instancia is None:
+        abertas = [e['id'] for e in etapas.values() if e['id'] != 'resposta' and e['id'] != 'reclamacao' and e['estado'] in (
+            'aberta', 'a_abrir', 'perdida', 'pendente_de_data_de_ciencia', 'disponivel_por_vencimento')]
+        instancia = abertas[0] if abertas else perfil['instancias'][0]['id']
+    perguntas = [q['estado']['pergunta'] for q in entrevistas.COLECAO.listar(root, case) if not q['divergente']
+                 and q['estado'].get('diligencia_id') == visao['original']['diligencia_id']]
+    resposta = next((e for e in reversed(visao['efetivos']) if e['tipo'] == 'resposta' and e['efetivos'].get('resposta') != 'sem_resposta'), None)
+    contexto = {'orgao': visao['protocolo'].get('orgao'), 'numero': visao['protocolo'].get('numero'),
+                'data_protocolo': visao['protocolo'].get('data'), 'perguntas': perguntas, 'janela': etapas.get(instancia),
+                'resposta': None if resposta is None else {
+                    'tipo': resposta['efetivos']['resposta'], 'motivo': resposta['efetivos'].get('motivo'),
+                    'ciencia_em': resposta['efetivos'].get('ciencia_em'), 'fonte': resposta['efetivos'].get('fonte')}}
+    texto = lai_texto.recurso(perfil, instancia, contexto)
+    return {'caso': case, 'id': identificador, **texto, 'nome_arquivo': f'recurso_{case}_{hoje.isoformat()}.md'}
 
 
 def _comparar(antes, depois):
@@ -857,7 +1009,7 @@ def _dados_da_correcao(root, case, d, eventos, perfil, autor):
         pedido = {**alvo['dados'], **novos}
         checado = _protocolo_sem_ligacao(pedido)
         return {'corrige': d['corrige'], 'motivo': motivo, 'dados': {k: checado[k] for k in CORRIGE_NO_PROTOCOLO if k in checado}}
-    return {'corrige': d['corrige'], 'motivo': motivo, 'dados': _dados(root, case, alvo['tipo'], d['dados'], perfil, autor)}
+    return {'corrige': d['corrige'], 'motivo': motivo, 'dados': _dados(root, case, alvo['tipo'], d['dados'], perfil, autor, com_fonte=False)}
 
 
 def _protocolo_sem_ligacao(d):
