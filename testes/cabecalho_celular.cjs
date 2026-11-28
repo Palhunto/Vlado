@@ -21,9 +21,9 @@ const ids = no => [...no.children].map(filho => filho.id);
 test('no celular Configurações abre a gaveta, antes de idioma, Sair e tema, e sai do cabeçalho', async () => {
   const mesa = await abrir({desktop: false, cota: conta('18.40', '50.00')});
   const gaveta = mesa.doc.querySelector('.mesa-drawer-controls');
-  assert.deepEqual(ids(gaveta), ['mesa-configuracoes', 'mesa-idioma', 'mesa-sair', 'mesa-tema']);
+  assert.deepEqual(ids(gaveta), ['mesa-ajuda', 'mesa-configuracoes', 'mesa-idioma', 'mesa-sair', 'mesa-tema']);
   const cabecalho = mesa.doc.querySelector('.app-header');
-  for (const id of ['mesa-configuracoes', 'mesa-idioma', 'mesa-sair', 'mesa-tema']) assert.ok(!ids(cabecalho).includes(id), `${id} fora do cabeçalho`);
+  for (const id of ['mesa-ajuda', 'mesa-configuracoes', 'mesa-idioma', 'mesa-sair', 'mesa-tema']) assert.ok(!ids(cabecalho).includes(id), `${id} fora do cabeçalho`);
   assert.equal(mesa.$('mesa-configuracoes').getAttribute('data-requer'), 'ia-config', 'continua dependendo da capacidade');
 });
 

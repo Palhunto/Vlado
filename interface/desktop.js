@@ -208,8 +208,8 @@
   const phone = matchMedia('(max-width:719px)');
   const header = document.querySelector('.app-header');
   // In the drawer Configurações comes first; in the header it keeps its place between language and sign-out.
-  const inDrawer = ['mesa-configuracoes','mesa-idioma','mesa-sair','mesa-tema'].map(id => $(id));
-  const inHeader = ['mesa-idioma','mesa-configuracoes','mesa-sair','mesa-tema'].map(id => $(id));
+  const inDrawer = ['mesa-ajuda','mesa-configuracoes','mesa-idioma','mesa-sair','mesa-tema'].map(id => $(id));
+  const inHeader = ['mesa-ajuda','mesa-idioma','mesa-configuracoes','mesa-sair','mesa-tema'].map(id => $(id));
   const drawer = element('div', undefined, 'mesa-drawer-controls');
   function place() {
     if (phone.matches) { drawer.append(...inDrawer); $('mesa-sidebar').querySelector('.areas').after(drawer); }

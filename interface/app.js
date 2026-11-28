@@ -2,6 +2,8 @@
 const $ = id => document.getElementById(id);
 const token = document.querySelector('meta[name="session-token"]').content;
 let cases = [], catalogLoaded = false, epoch = 0, searchSequence = 0, lastQuery = null, lastResult = null;
+// O catálogo para quem precisa só de ler um caso (a pílula "Exemplo" do primeiro uso lê `exemplo: true`); quem decide o que é exemplo é o servidor.
+window.Catalogo = {caso: id => cases.find(c => c.id === id) || null, lista: () => cases};
 const selection = () => ({caso: $('caso').value, rodada: $('rodada').value, geracao: $('geracao').value});
 const element = (tag, text, className) => {
   const node = document.createElement(tag);
