@@ -733,3 +733,41 @@ button[aria-disabled="true"]{cursor:progress}
 .lai-informar{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--theme-line);border-radius:8px}
 .lai-instancia{display:flex;flex-direction:column;gap:6px;border:1px solid var(--theme-line);border-radius:8px;padding:8px}
 .lai-aviso{display:flex;gap:6px}
+
+/* Pedido via LAI, o pedido aberto (lai_pedido.js; componentes.md#lai-linha-do-tempo): cabeçalho, próximo prazo, linha do tempo e coluna do perfil. Em 1440 a coluna da direita tem 360 px; abaixo de 1024 ela desce para depois da linha do tempo. */
+.lai-pedido{display:flex;flex-direction:column;gap:16px}
+.lai-voltar{align-self:flex-start}
+.lai-cabecalho{display:flex;flex-direction:column;gap:8px}
+.lai-orgao{margin:0;font-family:var(--fonte-serifa,Georgia,serif);font-size:22px;font-weight:600}
+.lai-orgao:focus{outline:none}
+.lai-pergunta{margin:0}
+.lai-pergunta.is-recolhida{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.lai-selo-neutro{color:var(--theme-muted)}
+.lai-avisos{display:flex;flex-direction:column;gap:8px}
+.lai-proximo{padding:16px 20px;border:1px solid var(--theme-line);border-radius:12px;background:var(--theme-surface);display:flex;flex-direction:column;gap:6px}
+.lai-proximo-aviso{border-left:4px solid var(--theme-warning-line)}
+.lai-proximo-erro{border-left:4px solid var(--theme-danger-line)}
+.lai-proximo p{margin:0}
+.lai-rubrica{margin:0;font-size:14px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--theme-muted)}
+.lai-data-grande{font-family:var(--fonte-serifa,Georgia,serif);font-size:22px;font-weight:600}
+.lai-grade{display:grid;grid-template-columns:1fr;gap:16px}
+@media (min-width:1024px){.lai-grade{grid-template-columns:1fr 360px}}
+.lai-tl-titulo,.lai-lado-titulo{margin:0 0 8px;font-size:18px;font-weight:600}
+.lai-linha-do-tempo{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}
+.lai-evento,.lai-prazo{display:grid;grid-template-columns:32px 1fr;gap:12px}
+.lai-marco{width:32px;height:32px;border-radius:50%;box-sizing:border-box}
+.lai-marco-cheio{background:var(--theme-soft);border:1px solid var(--theme-line)}
+.lai-marco-vazado{background:var(--theme-background);border:2px solid var(--theme-muted)}
+.lai-marco-aviso{border-color:var(--theme-warning)}
+.lai-marco-erro{border-color:var(--theme-danger)}
+.lai-marco-ok{border-color:var(--theme-accent)}
+.lai-evento-corpo{display:flex;flex-direction:column;gap:4px}
+.lai-evento-corpo p,.lai-evento-titulo{margin:0}
+.lai-evento-titulo{font-size:16px;font-weight:600}
+.lai-estado-aviso{color:var(--theme-warning);font-weight:600}
+.lai-estado-erro{color:var(--theme-danger);font-weight:600}
+.lai-estado-ok{color:var(--theme-accent);font-weight:600}
+.lai-hoje{display:flex;align-items:center;gap:12px;color:var(--theme-accent);font-weight:600;font-size:14px}
+.lai-hoje::after{content:"";flex:1;border-top:1px solid var(--theme-accent)}
+.lai-lado{display:flex;flex-direction:column;gap:16px}
+.lai-dias,.lai-contado{font-size:14px}
