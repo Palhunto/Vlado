@@ -120,6 +120,7 @@ test('depois de "Terminar": o cartão "Pronto para a sua apuração?" com Nova a
   const f = await abrir(); await espera(f, 200);
   for (let i = 0; i < 5; i++) { botao(f, 'Próximo').click(); await espera(f, 250); }
   botao(f, 'Terminar').click(); await espera(f, 250);
+  assert.equal(f.mesa.janela.PrimeiroUso.estado().tour, 'visto', 'o estado da tela acompanha o que o tour gravou');
   const cartao = f.mesa.$('primeiro-uso-cartao'); assert.equal(cartao.hidden, false); assert.match(texto(cartao), /Pronto para a sua apuração\?/);
   const rotulos = [...cartao.querySelectorAll('button')].map(texto); assert.deepEqual(rotulos, ['Nova apuração', 'Continuar no exemplo']);
   [...cartao.querySelectorAll('button')][1].click(); assert.equal(cartao.hidden, true, 'continuar no exemplo fecha o cartão');

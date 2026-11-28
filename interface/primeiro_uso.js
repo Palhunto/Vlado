@@ -175,7 +175,8 @@ window.PrimeiroUso = (() => {
   function ligar() {
     $('mesa-ajuda')?.addEventListener('click', abrirMenu);
     document.addEventListener('click', ev => { if (s.menuAberto && !ev.target.closest?.('#mesa-ajuda-menu, #mesa-ajuda')) fecharMenu(false); });
-    window.addEventListener('tour-terminado', ev => { if (ev.detail === 'visto') { window.showArea?.('inicio'); cartaoFinal(); } });
+    // O tour grava visto/pulado no servidor; o estado daqui acompanha, para ninguém ler "nunca visto" depois de terminar.
+    window.addEventListener('tour-terminado', ev => { if (s.estado && (ev.detail === 'visto' || ev.detail === 'pulado')) s.estado.tour = ev.detail; if (ev.detail === 'visto') { window.showArea?.('inicio'); cartaoFinal(); } });
     window.addEventListener('mesa-contexto-alterado', marcarContexto);
     window.addEventListener('catalogo-carregado', marcarContexto);
     window.addEventListener('vlado-idioma', () => { desenhar(); if (s.menuAberto) fecharMenu(false); });
