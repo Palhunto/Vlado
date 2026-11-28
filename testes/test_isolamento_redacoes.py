@@ -137,7 +137,7 @@ class TravessiaTest(cenario.DuasRedacoes):
                          'rascunhos-listar', 'codex-listar', 'codex-perguntar', 'evidencia-buscar',
                          'sugestoes-listar', 'sugestoes-descartar', 'mapa-entidade-detalhe',
                          'comparar-processos', 'lai-perfis', 'lai-calcular', 'lai-listar', 'lai-detalhe',
-                         'lai-criar', 'lai-evento', 'lai-texto-recurso', 'lai-duplicar', 'redacao-pendencias'):
+                         'lai-criar', 'lai-evento', 'lai-texto-recurso', 'lai-duplicar', 'redacao-pendencias', 'redacao-justificar'):  # as do editor; as que ele não alcança dão 403 antes
             for causa, caso in causas.items():
                 with self.subTest(operacao=operacao, causa=causa):
                     resposta = self.post('editor', operacao, {'caso': caso, 'pergunta': 'x'} if operacao == 'codex-perguntar'
@@ -280,6 +280,29 @@ class TravessiaTest(cenario.DuasRedacoes):
             self.assertEqual((contagem[0], contagem[1]['pedidos_abertos'], contagem[1]['a_revisar']), (200, 1, 0), quem)
             self.sem_sentinela(contagem[2], quem)
         self.assertEqual(self.post('convidado', 'redacao-pendencias', {'caso': 'alpha'})[0], 403)
+
+    def test_o_tipo_de_enunciado_e_do_repórter_e_a_justificativa_e_do_editor_pela_sessao(self):
+        """Dossiê (R-DOS-3): quem escreve classifica a frase; quem revisa justifica a que não tem documento. O inverso é 403."""
+        criado = self.post('reporter', 'redacao-criar', {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'titulo': 'Texto',
+                                                         'texto': 'O valor foi pago em 2021.'})
+        self.assertEqual(criado[0], 200, criado[2][:300])
+        base = {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'id': criado[1]['id'], 'anterior_sha256': criado[1]['sha256'],
+                'afirmacao_id': criado[1]['afirmacoes'][0]['id']}
+        classificar = {**base, 'tipo': 'opiniao'}
+        justificar = {**base, 'justificativa': {'tipo': 'fato_notorio', 'motivo': 'Notório.'}}
+        antes = self.retrato()
+        for quem in ('editor', 'leitor', 'convidado'):
+            self.assertEqual(self.post(quem, 'redacao-classificar', classificar)[0], 403, quem)
+        for quem in ('reporter', 'leitor', 'convidado'):
+            self.assertEqual(self.post(quem, 'redacao-justificar', justificar)[0], 403, quem)
+        self.assertEqual(self.retrato(), antes, 'uma recusa mexeu nos dados')
+        feito = self.post('reporter', 'redacao-classificar', classificar)
+        self.assertEqual(feito[0], 200, feito[2][:300])
+        self.assertEqual(feito[1]['afirmacoes'][0]['enunciado']['marca']['autor'], 'Rita Reporter')
+        justificado = self.post('editor', 'redacao-justificar', {**justificar, 'requisicao_id': uuid.uuid4().hex, 'anterior_sha256': feito[1]['sha256']})
+        self.assertEqual(justificado[0], 200, justificado[2][:300])
+        self.assertEqual(justificado[1]['afirmacoes'][0]['justificativa']['marca']['autor'], 'Edu Editor')
+        self.assertRegex(justificado[1]['afirmacoes'][0]['identificador'], r'^AF-alpha-(T\d+-)?01$')  # outros testes da classe já criaram textos em alpha
 
     # --- criação, lixeira, suspensão -------------------------------------------------------------
 

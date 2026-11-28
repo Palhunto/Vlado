@@ -454,8 +454,8 @@ Resolvedor `caso` em todas.
 | `redacao-listar`, `redacao-pendencias`, `redacao-conferir`, `redacao-dividir`, `entrevistas-lacunas`, `entrevistas-listar`, `entrevistas-detalhe` | L | sim | sim | sim | sim | — |
 | `entrevistas-exportar` | B | sim | sim | sim | sim | — |
 | `entrevistas-preparar`, `entrevistas-editar`, `entrevistas-responder` | E | sim | sim | sim | — | — |
-| `redacao-criar`, `redacao-nova-versao`, `redacao-vincular` | E | sim | — | sim | — | — |
-| `redacao-revisar` | E | sim | sim | — | — | — |
+| `redacao-criar`, `redacao-nova-versao`, `redacao-vincular`, `redacao-classificar` | E | sim | — | sim | — | — |
+| `redacao-revisar`, `redacao-justificar` | E | sim | sim | — | — | — |
 | `lai-perfis`, `lai-calcular`, `lai-listar`, `lai-detalhe`, `lai-texto-recurso` | L | sim | sim | sim | sim | — |
 | `lai-criar`, `lai-evento`, `lai-duplicar` | E | sim | sim | sim | — | — |
 
@@ -464,6 +464,8 @@ Pedidos via LAI (`rotas_lai.py`): as oito resolvem pelo `caso` (`lai-texto-recur
 **O editor só comenta o texto da matéria (P54, fluxo do editor).** `redacao-criar`, `redacao-nova-versao` e `redacao-vincular` são do dono e do repórter; o editor lê a conferência e registra a revisão humana (`redacao-revisar`: "marcar como revisada", "pedir ajuste", "sem suporte suficiente", com observação de até 500 caracteres), e quem escreve não revisa. Nas outras notas do caderno o editor continua escrevendo. Como o editor não liga evidência pelo texto, "ligar outra evidência" da tela do editor fica de fora até haver decisão contrária.
 
 `redacao-pendencias` (L, só `caso`) dá a contagem por apuração, sem abrir nenhuma fonte: `a_revisar` (afirmações da versão atual sem revisão humana: a fila do editor), `pedidos_abertos` (afirmações cuja última revisão, na cadeia de `anterior_id`, é `precisa_de_ajuste` ou `sem_suporte_suficiente`; só o editor fecha, revisando de novo, e uma nova versão do texto não fecha) e `textos[]` com as mesmas contagens por texto. `redacao-conferir` traz em cada afirmação `pedido_aberto` (`decisao`, `observacao`, `responsavel`, `conta_id`, `versao`, `em_utc`) e em `resumo` as duas contagens; `redacao-listar` as traz no `resumo` de cada texto.
+
+**Dossiê de verificação, o que cada afirmação diz de si (R-DOS-3).** `redacao-classificar` (dono e repórter) registra o tipo de enunciado da frase publicada: `fato_documentado`, `alegacao_atribuida` (com `atribuicao`: `quem`, `onde?`, `identificada_na_materia`), `inferencia`, `calculo` (com `calculo`: `formula`, `operandos[]` {`rotulo`, `valor`, `localizador?`}, `unidade`, `resultado`) ou `opiniao`; atribuição e cálculo só valem no tipo deles. `redacao-justificar` (dono e editor) registra a justificativa de uma afirmação sem documento (`fonte_protegida`, `fato_notorio`, `opiniao`, `entrevista_gravada_sob_guarda`, com `motivo` obrigatório de até 500; `justificativa: null` a retira). Cada uma guarda quem decidiu e quando (`marca`); `redacao-conferir` traz em cada afirmação `identificador` (`AF-<apuração>-<nº>`, igual em todas as versões; o segundo texto da apuração leva `T2`), `enunciado`, `justificativa` e `faltam_no_enunciado`, e no `resumo` `sem_tipo_de_enunciado`. Frase alterada numa nova versão perde o tipo e a justificativa (volta a faltar); a idêntica os mantém.
 
 ### 5.13 Rascunhos e retomada
 

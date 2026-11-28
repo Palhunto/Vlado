@@ -53,7 +53,7 @@ SO_ADMIN = (
     'tabelas-atualizar', 'tabelas-corrigir', 'tabelas-exportar',
     # Claim-by-claim review of the story text (scripts/rotas_redacao.py): admin only.
     'redacao-listar', 'redacao-pendencias', 'redacao-conferir', 'redacao-dividir', 'redacao-criar', 'redacao-nova-versao',
-    'redacao-vincular', 'redacao-revisar',
+    'redacao-vincular', 'redacao-revisar', 'redacao-classificar', 'redacao-justificar',
     # Interviews and information requests (scripts/rotas_redacao.py): admin only.
     'entrevistas-lacunas', 'entrevistas-listar', 'entrevistas-detalhe', 'entrevistas-exportar',
     'entrevistas-preparar', 'entrevistas-editar', 'entrevistas-responder',

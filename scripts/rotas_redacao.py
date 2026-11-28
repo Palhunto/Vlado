@@ -14,7 +14,7 @@ import entrevistas
 LEITURA = ('redacao-listar', 'redacao-pendencias', 'redacao-conferir', 'redacao-dividir',
            'entrevistas-lacunas', 'entrevistas-listar', 'entrevistas-detalhe', 'entrevistas-exportar')
 # Pedidos que gravam um evento; o texto chega inteiro, então o servidor aceita corpo de até 128 KB.
-SALVAR = ('redacao-criar', 'redacao-nova-versao', 'redacao-vincular', 'redacao-revisar',
+SALVAR = ('redacao-criar', 'redacao-nova-versao', 'redacao-vincular', 'redacao-revisar', 'redacao-classificar', 'redacao-justificar',
           'entrevistas-preparar', 'entrevistas-editar', 'entrevistas-responder')
 OPERACOES = LEITURA + SALVAR
 # Pedidos que levam o texto inteiro da reportagem (até redacao.LIMITE_TEXTO caracteres). Em UTF-8 um caractere
@@ -23,7 +23,8 @@ OPERACOES = LEITURA + SALVAR
 TEXTO = ('redacao-criar', 'redacao-nova-versao', 'redacao-dividir')
 LIMITE_CORPO_TEXTO = 512 * 1024
 _REDACAO = {'redacao-criar': redacao.criar, 'redacao-nova-versao': redacao.nova_versao,
-            'redacao-vincular': redacao.vincular, 'redacao-revisar': redacao.revisar}
+            'redacao-vincular': redacao.vincular, 'redacao-revisar': redacao.revisar,
+            'redacao-classificar': redacao.classificar, 'redacao-justificar': redacao.justificar}
 _ENTREVISTAS = {'entrevistas-preparar': entrevistas.preparar, 'entrevistas-editar': entrevistas.editar,
                 'entrevistas-responder': entrevistas.responder}
 _CAMPOS = {'redacao-listar': {'caso'}, 'redacao-pendencias': {'caso'}, 'redacao-conferir': {'caso', 'id'}, 'redacao-dividir': {'caso', 'texto'},

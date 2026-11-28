@@ -46,6 +46,18 @@ CAMPOS_AFIRMACAO = {'id', 'texto', 'texto_sha256', 'inicio', 'fim', 'tipo', 'evi
 CAMPOS_REVISAO = {'decisao', 'observacao', 'conta_id', 'responsavel', 'sequencia', 'texto_sha256'}
 CAMPOS_PEDIDO_REVISAO = {'afirmacao_id', 'decisao', 'observacao', 'conta_id', 'responsavel', 'sequencia'}
 CAMPOS_EVENTO_REVISAO = {'afirmacao_id', 'decisao', 'conta_id', 'sequencia'}
+# Dossiê de verificação (R-DOS-3): o que a frase publicada é, e a justificativa de uma afirmação sem documento. Vão num campo opcional
+# da afirmação (``dossie``): o texto e as revisões que já existem seguem válidos sem ele.
+TIPOS_ENUNCIADO = ('fato_documentado', 'alegacao_atribuida', 'inferencia', 'calculo', 'opiniao')
+TIPOS_JUSTIFICATIVA = ('fonte_protegida', 'fato_notorio', 'opiniao', 'entrevista_gravada_sob_guarda')
+CAMPOS_DOSSIE = {'enunciado', 'justificativa'}
+CAMPOS_PEDIDO_ENUNCIADO = {'tipo', 'atribuicao', 'calculo'}
+CAMPOS_PEDIDO_JUSTIFICATIVA = {'tipo', 'motivo'}
+CAMPOS_ATRIBUICAO = {'quem', 'onde', 'identificada_na_materia'}
+CAMPOS_CALCULO = {'formula', 'operandos', 'unidade', 'resultado'}
+CAMPOS_OPERANDO = {'rotulo', 'valor', 'localizador'}
+CAMPOS_MARCA = {'autor', 'origem_autoria', 'sequencia', 'conta_id'}
+LIMITE_OPERANDOS = 20
 
 # Abreviações que não encerram frase (comparadas sem acento e em minúsculas).
 _ABREVIACOES = {'sr', 'sra', 'srs', 'sras', 'dr', 'dra', 'drs', 'dras', 'prof', 'profa', 'av', 'art', 'arts',
@@ -217,6 +229,100 @@ def _pedidos_abertos(history, state) -> dict:
     return abertos
 
 
+def _atribuicao(valor):
+    if (not isinstance(valor, dict) or set(valor) - CAMPOS_ATRIBUICAO or not {'quem', 'identificada_na_materia'} <= set(valor)
+            or type(valor['identificada_na_materia']) is not bool):
+        raise ValueError('Alegação atribuída: informe quem disse, onde (opcional) e se a pessoa é identificada na matéria.')
+    return {'quem': ev.texto(valor['quem'], 'Quem disse', 200), 'onde': ev.texto(valor.get('onde', ''), 'Onde foi dito', 300, vazio=True),
+            'identificada_na_materia': valor['identificada_na_materia']}
+
+
+def _calculo(valor):
+    if (not isinstance(valor, dict) or set(valor) != CAMPOS_CALCULO or not isinstance(valor['operandos'], list)
+            or not 1 <= len(valor['operandos']) <= LIMITE_OPERANDOS):
+        raise ValueError(f'Cálculo: informe a fórmula, de 1 a {LIMITE_OPERANDOS} operandos, a unidade e o resultado.')
+    operandos = []
+    for operando in valor['operandos']:
+        if not isinstance(operando, dict) or set(operando) - CAMPOS_OPERANDO or not {'rotulo', 'valor'} <= set(operando):
+            raise ValueError('Operando do cálculo inválido: informe o rótulo, o valor e, se houver, o localizador.')
+        operandos.append({'rotulo': ev.texto(operando['rotulo'], 'Rótulo do operando', 100),
+                          'valor': ev.texto(operando['valor'], 'Valor do operando', 100),
+                          'localizador': ev.texto(operando.get('localizador', ''), 'Localizador do operando', 200, vazio=True)})
+    return {'formula': ev.texto(valor['formula'], 'Fórmula', 500), 'operandos': operandos,
+            'unidade': ev.texto(valor['unidade'], 'Unidade', 40), 'resultado': ev.texto(valor['resultado'], 'Resultado', 100)}
+
+
+def _marca(quem, sequencia):
+    return {'autor': quem['autor'], 'origem_autoria': quem['origem_autoria'], 'sequencia': sequencia,
+            **({'conta_id': quem['conta_id']} if 'conta_id' in quem else {})}
+
+
+def _dossie_valido(dossie):
+    """Forma salva do campo ``dossie`` de uma afirmação (reaplicada a cada evento lido)."""
+    if not isinstance(dossie, dict) or set(dossie) != CAMPOS_DOSSIE:
+        raise ValueError('Dossiê da afirmação preservado inválido.')
+    for nome in CAMPOS_DOSSIE:
+        item = dossie[nome]
+        if item is None:
+            continue
+        marca = item.get('marca') if isinstance(item, dict) else None
+        if (not isinstance(marca, dict) or not {'autor', 'origem_autoria', 'sequencia'} <= set(marca) or set(marca) - CAMPOS_MARCA
+                or marca['origem_autoria'] not in caderno.ORIGENS_AUTORIA or type(marca['sequencia']) is not int or marca['sequencia'] < 1
+                or not isinstance(marca['autor'], str) or ('conta_id' in marca and not isinstance(marca['conta_id'], str))):
+            raise ValueError('Dossiê da afirmação preservado inválido (autoria).')
+    enunciado, justificativa = dossie['enunciado'], dossie['justificativa']
+    if enunciado is not None:
+        if set(enunciado) != CAMPOS_PEDIDO_ENUNCIADO | {'marca'} or enunciado['tipo'] not in TIPOS_ENUNCIADO:
+            raise ValueError('Tipo de enunciado preservado inválido.')
+        if (enunciado['tipo'] == 'alegacao_atribuida') != (enunciado['atribuicao'] is not None):
+            raise ValueError('Tipo de enunciado preservado inválido (atribuição).')
+        if (enunciado['tipo'] == 'calculo') != (enunciado['calculo'] is not None):
+            raise ValueError('Tipo de enunciado preservado inválido (cálculo).')
+        if enunciado['atribuicao'] is not None:
+            _atribuicao(enunciado['atribuicao'])
+        if enunciado['calculo'] is not None:
+            _calculo(enunciado['calculo'])
+    if justificativa is not None:
+        if set(justificativa) != CAMPOS_PEDIDO_JUSTIFICATIVA | {'marca'} or justificativa['tipo'] not in TIPOS_JUSTIFICATIVA:
+            raise ValueError('Justificativa preservada inválida.')
+        ev.texto(justificativa['motivo'], 'Motivo da justificativa', 500)
+
+
+def _aplicar_dossie(claim, pedido):
+    """``pedido``: ``{enunciado: {tipo, atribuicao?, calculo?, marca}}`` ou ``{justificativa: {tipo, motivo, marca} | None}``.
+    Mudar o enunciado não mexe na justificativa, e o contrário."""
+    if not isinstance(pedido, dict) or len(pedido) != 1 or set(pedido) - CAMPOS_DOSSIE:
+        raise ValueError('Dossiê da afirmação: envie o tipo de enunciado ou a justificativa.')
+    atual = claim.get('dossie') or {'enunciado': None, 'justificativa': None}
+    nome, valor = next(iter(pedido.items()))
+    if nome == 'enunciado':
+        if not isinstance(valor, dict) or set(valor) != CAMPOS_PEDIDO_ENUNCIADO | {'marca'}:
+            raise ValueError('Tipo de enunciado inválido.')
+        tipo = valor['tipo']
+        if tipo not in TIPOS_ENUNCIADO:
+            raise ValueError('Escolha o tipo de enunciado: fato documentado, alegação atribuída, inferência, cálculo ou opinião.')
+        if tipo == 'alegacao_atribuida':
+            novo = {'tipo': tipo, 'atribuicao': _atribuicao(valor['atribuicao']), 'calculo': None}
+        elif tipo == 'calculo':
+            novo = {'tipo': tipo, 'atribuicao': None, 'calculo': _calculo(valor['calculo'])}
+        else:
+            if valor['atribuicao'] is not None or valor['calculo'] is not None:
+                raise ValueError('A atribuição vale só para a alegação atribuída, e o cálculo só para o cálculo.')
+            novo = {'tipo': tipo, 'atribuicao': None, 'calculo': None}
+    else:
+        if valor is None:
+            novo = None
+        else:
+            if not isinstance(valor, dict) or set(valor) != CAMPOS_PEDIDO_JUSTIFICATIVA | {'marca'} or valor['tipo'] not in TIPOS_JUSTIFICATIVA:
+                raise ValueError('Justificativa: escolha fonte protegida, fato notório, opinião ou entrevista gravada sob guarda, com o motivo.')
+            novo = {'tipo': valor['tipo'], 'motivo': ev.texto(valor['motivo'], 'Motivo da justificativa', 500)}
+    anterior = atual[nome]
+    sem_marca = lambda item: None if item is None else {k: v for k, v in item.items() if k != 'marca'}
+    if sem_marca(anterior) == novo:
+        raise ValueError('Nada mudou nesta afirmação.' if novo is not None else 'Esta afirmação não tem justificativa para retirar.')
+    claim['dossie'] = {**atual, nome: None if novo is None else {**novo, 'marca': valor['marca']}}
+
+
 def _afirmacao(state, identifier):
     found = None
     if isinstance(identifier, str) and re.fullmatch(ID_AFIRMACAO, identifier):
@@ -270,6 +376,10 @@ def _normalizar(root, case, data, atual, identificador):
             raise ValueError('Nada mudou no texto: envie uma nova versão ou outro título.')
     elif keys == {'afirmacoes'}:
         patch = data['afirmacoes']
+        if isinstance(patch, list) and len(patch) == 1 and isinstance(patch[0], dict) and set(patch[0]) == {'id', 'dossie'}:
+            _aplicar_dossie(_afirmacao(state, patch[0]['id']), patch[0]['dossie'])  # tipo de enunciado ou justificativa
+            _regras(state)
+            return state
         if (not isinstance(patch, list) or len(patch) != 1 or not isinstance(patch[0], dict)
                 or set(patch[0]) != {'id', 'evidencias'}):
             raise ValueError('Vínculos da afirmação inválidos.')
@@ -299,8 +409,11 @@ def _regras(state):
         raise ValueError(f'O texto tem mais de {LIMITE_AFIRMACOES} afirmações; divida a conferência em partes.')
     seen = set()
     for claim in claims:
-        if not isinstance(claim, dict) or set(claim) != CAMPOS_AFIRMACAO or not re.fullmatch(ID_AFIRMACAO, str(claim['id'])):
+        if (not isinstance(claim, dict) or set(claim) not in (CAMPOS_AFIRMACAO, CAMPOS_AFIRMACAO | {'dossie'})
+                or not re.fullmatch(ID_AFIRMACAO, str(claim['id']))):
             raise ValueError('Afirmação preservada inválida.')
+        if 'dossie' in claim:
+            _dossie_valido(claim['dossie'])
         if claim['id'] in seen:
             raise ValueError('Afirmação repetida no texto.')
         seen.add(claim['id'])
@@ -451,6 +564,39 @@ def revisar(root, data, conta=None):
     return _salvar(root, body, account)
 
 
+def _marcar_acao(root, data, conta, campo, pedido):
+    """Corpo de uma ação de dossiê sobre uma afirmação: a autoria e a sequência do evento entram no registro (como na revisão)."""
+    current = detalhe(root, data.get('caso'), data.get('id'))
+    quem = caderno.autoria(conta, data.get('autor'), 'Autoria humana')
+    done = next((e['sequencia'] for e in current['historico'] if e['requisicao_id'] == data.get('requisicao_id')), None)
+    sequence = done if done is not None else len(current['historico']) + 1
+    body = {k: v for k, v in data.items() if k not in ('afirmacao_id', 'tipo', 'atribuicao', 'calculo', 'motivo', 'justificativa')}
+    body['afirmacoes'] = [{'id': data.get('afirmacao_id'), 'dossie': {campo: pedido(_marca(quem, sequence))}}]
+    return body
+
+
+def classificar(root, data, conta=None):
+    """``{…, id, anterior_sha256, afirmacao_id, tipo, atribuicao?, calculo?}``: o que a frase publicada é (R-DOS-3). ``tipo``:
+    fato_documentado, alegacao_atribuida (com ``atribuicao``: quem, onde, identificada_na_materia), inferencia, calculo (com
+    ``calculo``: fórmula, operandos, unidade, resultado) ou opiniao. Opinião não precisa de documento, mas precisa estar marcada."""
+    _campos(data, {'id', 'anterior_sha256', 'afirmacao_id', 'tipo', 'atribuicao', 'calculo'})
+    body = _marcar_acao(root, data, conta, 'enunciado', lambda marca: {
+        'tipo': data.get('tipo'), 'atribuicao': data.get('atribuicao'), 'calculo': data.get('calculo'), 'marca': marca})
+    return _salvar(root, body, conta)
+
+
+def justificar(root, data, conta=None):
+    """``{…, id, anterior_sha256, afirmacao_id, justificativa}``: a justificativa de uma afirmação sem documento, que libera a versão
+    de entrega do dossiê: ``{tipo: fonte_protegida|fato_notorio|opiniao|entrevista_gravada_sob_guarda, motivo}``; ``null`` a retira."""
+    _campos(data, {'id', 'anterior_sha256', 'afirmacao_id', 'justificativa'})
+    justificativa = data.get('justificativa')
+    if justificativa is not None and (not isinstance(justificativa, dict) or set(justificativa) != CAMPOS_PEDIDO_JUSTIFICATIVA):
+        raise ValueError('Justificativa: escolha fonte protegida, fato notório, opinião ou entrevista gravada sob guarda, com o motivo.')
+    body = _marcar_acao(root, data, conta, 'justificativa', lambda marca: None if justificativa is None else {
+        'tipo': justificativa.get('tipo'), 'motivo': justificativa.get('motivo'), 'marca': marca})
+    return _salvar(root, body, conta)
+
+
 def _salvar(root, data, conta):
     return _conferir_revisoes(COLECAO.salvar(root, data, 'atualizar', conta))
 
@@ -522,6 +668,7 @@ def conferencia(root, case, identifier):
     state, history, cache = record['estado'], record['historico'], {}
     claims, counts = [], dict.fromkeys(ESTADOS, 0)
     pedidos = _pedidos_abertos(history, state)
+    identificadores = _identificadores(case, _ordem_do_texto(root, case, record['id']), history)
     for claim in state['afirmacoes']:
         links = ev.conferir_vinculos(root, case, claim['evidencias'], cache)
         support = [x for x in links if x['estado'] == 'conferida' and x['papel'] == 'suporte']
@@ -534,7 +681,11 @@ def conferencia(root, case, identifier):
             review = {**claim['revisao_humana'], 'em_utc': event['em_utc'], 'origem_autoria': event['origem_autoria']}
         status = 'revisada_por_humano' if review else automatic
         counts[status] += 1
-        claims.append({**claim, 'evidencias': links, 'sinais': signals, 'estado_automatico': automatic,
+        dossie = claim.get('dossie') or {'enunciado': None, 'justificativa': None}
+        claims.append({**{k: v for k, v in claim.items() if k != 'dossie'}, 'evidencias': links,
+                       'identificador': identificadores[claim['id']], 'enunciado': _com_hora(dossie['enunciado'], history),
+                       'justificativa': _com_hora(dossie['justificativa'], history),
+                       'faltam_no_enunciado': [] if dossie['enunciado'] else ['tipo_de_enunciado'], 'sinais': signals, 'estado_automatico': automatic,
                        'estado': status, 'revisao_humana': review, 'pedido_aberto': pedidos.get(claim['id']),
                        'indisponiveis': sum(1 for x in links if x['estado'] != 'conferida')})
     versions = []
@@ -548,10 +699,40 @@ def conferencia(root, case, identifier):
                        'com_sinais': sum(1 for c in claims if c['sinais']),
                        'reabertas': sum(1 for c in claims if c['reaberta']),
                        # A fila "A revisar" do editor e os pedidos de ajuste que esperam o repórter (fluxo do editor).
-                       'a_revisar': sum(1 for c in claims if not c['revisao_humana']), 'pedidos_abertos': len(pedidos)},
+                       'a_revisar': sum(1 for c in claims if not c['revisao_humana']), 'pedidos_abertos': len(pedidos),
+                       'sem_tipo_de_enunciado': sum(1 for c in claims if c['faltam_no_enunciado'])},
             'versoes': versions,
             'aviso': 'Sinais de exagero são regras fixas sobre o texto extraído, para conferência humana; não '
                      'julgam a reportagem. Só uma conta autenticada registra revisão humana; a IA não revisa.'}
+
+
+def _ordem_do_texto(root, case, identifier) -> int:
+    """A posição do texto entre os da apuração (1 = o primeiro registrado), para o identificador estável das afirmações."""
+    textos = sorted(((i['historico'][0]['em_utc'], i['id']) for i in listar(root, case) if not i['divergente'] and i['historico']))
+    return 1 + next((n for n, (_, ident) in enumerate(textos) if ident == identifier), 0)
+
+
+def _identificadores(case, ordem, history) -> dict:
+    """``AF-<apuração>-<nº>`` de cada afirmação do texto, igual em todas as versões: o número nasce na primeira vez em que a afirmação
+    aparece e passa à que a reabre (``anterior_id``). Sai do histórico salvo, sem contador guardado. O primeiro texto da apuração não
+    leva o número do texto; os seguintes levam (``AF-<apuração>-T2-07``), para os identificadores não se repetirem."""
+    numeros, proximo = {}, 1
+    for event in history:
+        for claim in event['estado']['afirmacoes']:
+            if claim['id'] in numeros:
+                continue
+            herdado = numeros.get(claim.get('anterior_id'))
+            if herdado is None:
+                herdado, proximo = proximo, proximo + 1
+            numeros[claim['id']] = herdado
+    prefixo = f'AF-{case}-' if ordem == 1 else f'AF-{case}-T{ordem}-'
+    return {identificador: f'{prefixo}{numero:02d}' for identificador, numero in numeros.items()}
+
+
+def _com_hora(item, history):
+    if item is None:
+        return None
+    return {**item, 'marca': {**item['marca'], 'em_utc': history[item['marca']['sequencia'] - 1]['em_utc']}}
 
 
 def contagens(root, case):

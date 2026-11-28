@@ -172,8 +172,9 @@ _linhas(MATRIZ, 'caso', 'B', LEITURA, 'entrevistas-exportar')
 _linhas(MATRIZ, 'caso', 'E', MESA, 'entrevistas-preparar entrevistas-editar entrevistas-responder')
 # O editor só comenta o texto da matéria (P54, fluxo do editor): quem escreve e quem revisa são pessoas diferentes. Escrever, nova versão
 # e ligar evidência são do dono e do repórter; a revisão humana é do dono e do editor.
-_linhas(MATRIZ, 'caso', 'E', 'sim|—|sim|—|—', 'redacao-criar redacao-nova-versao redacao-vincular')
-_linhas(MATRIZ, 'caso', 'E', 'sim|sim|—|—|—', 'redacao-revisar')
+_linhas(MATRIZ, 'caso', 'E', 'sim|—|sim|—|—', 'redacao-criar redacao-nova-versao redacao-vincular redacao-classificar')
+# A justificativa de uma afirmação sem documento (dossiê) é de quem revisa, não de quem escreveu.
+_linhas(MATRIZ, 'caso', 'E', 'sim|sim|—|—|—', 'redacao-revisar redacao-justificar')
 # Pedidos via LAI (também na 5.12): as seis resolvem pela apuração. Perfis e prévia do cálculo não leem nem gravam em casos/.
 _linhas(MATRIZ, 'caso', 'L', LEITURA, 'lai-perfis lai-calcular lai-listar lai-detalhe lai-texto-recurso')
 _linhas(MATRIZ, 'caso', 'E', MESA, 'lai-criar lai-evento lai-duplicar')
