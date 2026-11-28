@@ -99,6 +99,9 @@ class CodigosDoDossieTest(unittest.TestCase):
             'A proteção de fonte não se retira nesta versão.': ('protecao_nao_se_retira', {}),
             'Este texto já tem a publicação registrada: registre a correção publicada em vez de uma publicação nova.': ('publicacao_ja_registrada', {}),
             'O texto corrigido é igual ao publicado.': ('publicacao_correcao_igual', {}),
+            'Este documento já tem a origem registrada: corrija o registro dele em vez de criar outro.': ('origem_ja_registrada', {}),
+            'Nada mudou na origem.': ('origem_nada_mudou', {}),
+            'Origem incompleta: falta baixado_em.': ('origem_incompleta', {}),
         }
         for mensagem, esperado in casos.items():
             with self.subTest(mensagem=mensagem[:50]):

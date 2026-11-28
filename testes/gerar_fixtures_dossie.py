@@ -121,6 +121,26 @@ class Gerar(Base):
         self.recusa('erro_publicacao_correcao_igual', lambda: self.rota('publicacao-corrigir', {**self.rid(), 'id': publicada['id'], 'anterior_sha256': corrigida['sha256'],
                                                                                                 'em': {'data': '2026-11-27', 'hora': '10:00', 'fuso': 'America/Sao_Paulo'}, 'o_que_mudou': 'Igual.', 'texto': TEXTO}))
 
+    def test_gerar_origens(self):
+        documentos = caderno.documentos(self.root, 'alpha')['documentos']
+        d1, d2, d3 = documentos[0], documentos[1], documentos[2]
+        gravar('origem_listar_vazia', self.rota('origem-listar'))
+        (self.root / 'casos/alpha/procedencia_downloads.tsv').write_text(
+            'pauta' + chr(9) + 'arquivo' + chr(9) + 'url' + chr(9) + 'baixado_em_utc' + chr(9) + 'bytes' + chr(9) + 'sha256' + chr(10)
+            + chr(9).join(['p', 'a.pdf', 'https://tce.example/doc/9', '2026-11-25T03:45:27Z', '10', d1['sha256']]) + chr(10), encoding='utf-8')
+        gravar('origem_listar_sugestao', self.rota('origem-listar'))
+        base = lambda d: {**self.rid(), 'documento_id': d['documento_id'], 'documento_sha256': d['sha256']}
+        gravar('origem_download', self.rota('origem-registrar', {**base(d1), 'tipo': 'download', 'url': 'https://tce.example/doc/9',
+                                                                    'baixado_em': {'data': '2026-11-25', 'hora': '00:45', 'fuso': 'America/Sao_Paulo'}}))
+        gravar('origem_resposta_lai', self.rota('origem-registrar', {**base(d2), 'tipo': 'resposta_lai', 'protocolo': '00000.000123/2026-01', 'respondido_em': '2026-11-10'}))
+        self.recusa('erro_origem_campo_obrigatorio', lambda: self.rota('origem-registrar', {**base(d3), 'tipo': 'download', 'url': 'https://x.example'}))
+        remetente = self.rota('origem-registrar', {**base(d3), 'tipo': 'remetente_institucional', 'remetente': 'Secretaria de Obras', 'recebido_em': '2026-11-11'})
+        gravar('origem_remetente', remetente)
+        gravar('origem_listar_registradas', self.rota('origem-listar'))
+        gravar('origem_corrigida', self.rota('origem-registrar', {**self.rid(), 'id': remetente['id'], 'anterior_sha256': remetente['sha256'], 'tipo': 'remetente_institucional',
+                                                                   'remetente': 'Gabinete do Secretário'}))
+        self.recusa('erro_origem_ja_registrada', lambda: self.rota('origem-registrar', {**base(d1), 'tipo': 'fonte_protegida'}))
+
 
 if __name__ == '__main__':
     unittest.main(argv=['x', 'Gerar'], exit=False)

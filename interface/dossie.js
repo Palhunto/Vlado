@@ -33,6 +33,8 @@ window.Dossie = (() => {
     const [h, m] = String(q.hora || '').split(':'), nome = NOME_DO_FUSO[q.fuso];
     return `${dataBr(q.data)}${q.hora ? `, ${horaBr(h, m)}` : ''}${nome ? ` (${nome()})` : ''}`;
   };
+  // O instante em UTC como {data, hora, fuso} de Brasília (o que as rotas pedem quando a pessoa confirma uma data que o servidor só tem em UTC)
+  const emBrasilia = iso => { const p = partesDe(iso); return p ? {data: `${p.year}-${p.month}-${p.day}`, hora: `${p.hour}:${p.minute}`, fuso: FUSO} : null; };
   const dataHoraCurta = iso => { const p = partesDe(iso); return p ? `${p.day}/${p.month}, ${horaBr(p.hour, p.minute)}` : ''; };
   const dataHoraCompleta = iso => { const p = partesDe(iso); return p ? `${p.day}/${p.month}/${p.year}, ${horaBr(p.hour, p.minute)}` : ''; };
 
@@ -258,6 +260,6 @@ window.Dossie = (() => {
     } catch (_) { return null; }
   }
 
-  return {t, ingles, rid, modoLocal, pode, no, botao, link, aviso, plural, hash8, linhaDeHash, campoAutor, falhaDe, faltaDe, FALTAS, FUSOS, entrada, area, lista, campo, dialogo, dataBr, dataCurta, dataHoraCurta, dataHoraCompleta, quandoDe, horaBr,
+  return {t, ingles, rid, modoLocal, pode, no, botao, link, aviso, plural, hash8, linhaDeHash, campoAutor, falhaDe, faltaDe, FALTAS, FUSOS, entrada, area, lista, campo, dialogo, dataBr, dataCurta, dataHoraCurta, dataHoraCompleta, quandoDe, horaBr, emBrasilia,
     resumo, geracoes, entregas, baixar, mudou, registrarVersao, abrir, abrirIncompletas, pilula, linhaDeResumo, versoes};
 })();
