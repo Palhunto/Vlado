@@ -183,7 +183,7 @@ window.LaiPedido = (() => {
     const avisos = (pedido.avisos || []).filter(a => a.nivel !== 'info' || a.codigo.startsWith('resposta') || a.codigo.startsWith('janela') || a.codigo.startsWith('prazo'));
     const caixaAvisos = no('div', undefined, 'lai-avisos'); caixaAvisos.setAttribute('role', 'status');
     // o aviso que traz uma data calculada leva a marca do prazo informado (o do servidor já a traz no fim do texto; sem repetir)
-    for (const a of pedido.avisos || []) caixaAvisos.append(aviso(a.data || a.informado_pela_pessoa ? comMarca(a.texto, marcaDe(pedido)) : a.texto, a.nivel === 'info' ? 'info' : a.nivel === 'vencido' || a.nivel === 'erro' ? 'vencido' : 'atencao'));
+    for (const a of pedido.avisos || []) caixaAvisos.append(aviso(L.textoDoAviso(a, pedido.perfil?.informado_por || ''), a.nivel === 'info' ? 'info' : a.nivel === 'vencido' || a.nivel === 'erro' ? 'vencido' : 'atencao'));
     if (avisos) raiz.append(caixaAvisos);
 
     // próximo prazo (segunda data sempre visível, R-LAI-3)
