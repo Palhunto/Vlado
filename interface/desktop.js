@@ -477,6 +477,8 @@
   window.addEventListener('mesa-rota-alterada',sync);
   window.addEventListener('catalogo-carregado',()=>{home();sync();});
   window.addEventListener('acervo-alterado',()=>{loadedCase=null;if(['inicio','documentos'].includes(active()))loadInventory(true);});
+  // Marcar um documento como fonte protegida (campo «Origem», dossie_origem.js) tira o nome do arquivo de toda a Mesa: a lista de documentos é relida para já não mostrá-lo.
+  window.addEventListener('dossie-origem-mudou',ev=>{if(ev.detail?.tipo==='fonte_protegida'&&ev.detail.caso===current()&&['inicio','documentos'].includes(active()))loadInventory(true);});
   $('contexto-caso').addEventListener('change',()=>{loadedCase=null;loadInventory();});
   const preview=$('apuracao-previa'),previewHeading=preview.previousElementSibling;
   const previewDetails=element('details',undefined,'mesa-note-preview');

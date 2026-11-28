@@ -457,11 +457,11 @@
       if (window.Dossie?.botaoPublicacao) {
         const lugar = element('div', undefined, 'redacao-publicacao'); cabeca.append(lugar);
         const aoMudar = async () => { try { recarregar(await api('redacao-conferir', {caso: casoId, id: visao.id})); } catch { /* a conferência fica como está */ } };
-        Promise.resolve(window.Dossie.botaoPublicacao({caso: casoId, textoId: visao.id, titulo: visao.titulo, aoMudar})).then(barra => { if (barra && lugar.isConnected !== false) lugar.append(barra); }).catch(() => {});
+        Promise.resolve().then(() => window.Dossie.botaoPublicacao({caso: casoId, textoId: visao.id, titulo: visao.titulo, aoMudar})).then(barra => { if (barra && lugar.isConnected !== false) lugar.append(barra); }).catch(() => {});
       }
       // A pílula "5 incompletas para o dossiê" (Prumo; dossie.js), ao lado do contador "a revisar" (ou sozinha, para quem não revisa); null sem incompletas ou sem a capacidade dossie-resumo.
       const lugarPilula = element('span', undefined, 'redacao-dossie-pilula'); let pilulaColocada = false;
-      if (window.Dossie?.pilula) Promise.resolve(window.Dossie.pilula({caso: casoId, textoId: visao.id})).then(botao => { if (botao && lugarPilula.isConnected !== false) lugarPilula.append(botao); }).catch(() => {});
+      if (window.Dossie?.pilula) Promise.resolve().then(() => window.Dossie.pilula({caso: casoId, textoId: visao.id})).then(botao => { if (botao && lugarPilula.isConnected !== false) lugarPilula.append(botao); }).catch(() => {});
       // A fila "A revisar" (só de quem revisa): as afirmações da versão atual que ainda não foram conferidas por uma pessoa, na ordem do texto, e "Próxima a revisar"
       const ordem = [...visao.afirmacoes].sort((x, y) => x.inicio - y.inicio);
       const fila = ordem.filter(a => !a.revisao_humana || a.revisao_humana.decisao !== 'conferida_no_original');

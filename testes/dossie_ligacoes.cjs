@@ -18,7 +18,8 @@ test('index.html e as rotas servem dossie.js, dossie_gerar.js, dossie.css (depoi
   assert.doesNotMatch(html, /dossie_en\.js/, 'dossie_en.js não é <script>');
   assert.ok(html.indexOf('/dossie_publicacao.js') > html.indexOf('/dossie_gerar.js'), 'a publicação depois do gerar');
   assert.ok(html.indexOf('/dossie_entrega.js') > html.indexOf('/dossie_publicacao.js'), 'a entrega depois da publicação');
-  for (const rota of ['/dossie.js', '/dossie_gerar.js', '/dossie_publicacao.js', '/dossie_entrega.js', '/dossie.css', '/dossie_en.js']) assert.ok(rotas.includes(`'${rota}'`), rota);
+  assert.ok(html.indexOf('/dossie_origem.js') > html.indexOf('/dossie_entrega.js'), 'a origem depois da entrega');
+  for (const rota of ['/dossie.js', '/dossie_gerar.js', '/dossie_publicacao.js', '/dossie_entrega.js', '/dossie_origem.js', '/dossie.css', '/dossie_en.js']) assert.ok(rotas.includes(`'${rota}'`), rota);
 });
 
 test('Caderno: o botão "Dossiê de verificação" abre Dossie.abrir com a apuração (sem textoId) e o próprio botão como gatilho; só com apuração escolhida', async () => {
@@ -86,6 +87,7 @@ test('a barra da publicação: o gancho recebe caso, textoId, título e aoMudar;
   const nula = await conferencia(['redacao-conferir'], true, janela => { janela.Dossie.botaoPublicacao = async () => null; }); await nula.mesa.esperar(8);
   assert.equal(nula.painel.querySelector('.redacao-publicacao').children.length, 0, 'null: nada anexado'); assert.deepEqual(nula.mesa.erros, []);
   const quebra = await conferencia(['redacao-conferir'], true, janela => { janela.Dossie.botaoPublicacao = () => { throw new Error('x'); }; }); await quebra.mesa.esperar(8);
+  assert.ok(quebra.painel.querySelector('.redacao-cabeca'), 'a nota abriu mesmo com o gancho lançando'); assert.deepEqual(quebra.mesa.erros, []);
 });
 
 
@@ -100,6 +102,7 @@ test('a pílula das incompletas: o gancho recebe caso e textoId; fica ao lado do
   const nula = await conferencia(['redacao-conferir'], true, janela => { janela.Dossie.pilula = async () => null; }); await nula.mesa.esperar(8);
   assert.equal(nula.painel.querySelector('.redacao-dossie-pilula').children.length, 0); assert.deepEqual(nula.mesa.erros, []);
   const quebra = await conferencia(['redacao-conferir'], true, janela => { janela.Dossie.pilula = () => { throw new Error('x'); }; }); await quebra.mesa.esperar(8);
+  assert.ok(quebra.painel.querySelector('.redacao-cabeca'), 'a nota abriu mesmo com o gancho lançando'); assert.deepEqual(quebra.mesa.erros, []);
 });
 
 test('«Ir para a afirmação» (evento dossie-ir-afirmacao): a nota aberta escolhe a frase de identificador igual; outro texto ou identificador desconhecido não faz nada; sem o evento do dossiê nada quebra', async () => {
@@ -115,4 +118,38 @@ test('«Ir para a afirmação» (evento dossie-ir-afirmacao): a nota aberta esco
   // recarregar a nota não soma ouvintes: um evento, uma escolha (a segunda conferência substitui a primeira)
   const outra = await conferencia(['redacao-conferir', 'dossie-resumo']); outra.mesa.janela.dispatchEvent(new Evento('dossie-ir-afirmacao', {detail: {caso: 'alfa', identificador: 'AF-alfa-01'}})); await outra.mesa.esperar(8);
   assert.deepEqual(outra.mesa.erros, []);
+});
+
+
+test('o campo «Origem» no cartão do documento: o gancho recebe caso e documento; o campo entra na célula do nome; null não anexa; um gancho que lança não quebra a tabela', async () => {
+  const INV = {caso_id: 'alfa', documentos: [{id: 'D001', nome_recebido: 'contrato.pdf', sha256: 'a'.repeat(64), bytes: 10, extracao_pdf: {paginas_pdf: 1, paginas_sem_texto: [], paginas_ocr: [], paginas_com_erro: []}},
+    {id: 'D002', nome_recebido: 'carta.pdf', sha256: 'b'.repeat(64), bytes: 10, extracao_pdf: {paginas_pdf: 1, paginas_sem_texto: [], paginas_ocr: [], paginas_com_erro: []}}]};
+  const desenhar = async gancho => {
+    const mesa = criarMesa({modo: 'piloto', desktop: true, armazenamento: {}, preparar: janela => { if (gancho) janela.Dossie = {campoOrigem: gancho(janela)}; }});
+    await mesa.esperar(8);
+    const alvo = mesa.doc.createElement('div'); mesa.doc.body.append(alvo); mesa.janela.Documentos.lista(alvo, INV, {}); await mesa.esperar(8);
+    return {mesa, alvo};
+  };
+  const recebidos = [];
+  const f = await desenhar(janela => async argumentos => { recebidos.push(argumentos); if (argumentos.documento.id === 'D002') return null; const p = janela.document.createElement('p'); p.className = 'dossie-origem'; p.textContent = 'Origem não registrada'; return p; });
+  assert.deepEqual(recebidos.map(r => [r.caso, r.documento.id]), [['alfa', 'D001'], ['alfa', 'D002']]);
+  const linhas = [...f.alvo.querySelectorAll('tbody tr')];
+  assert.ok(linhas[0].querySelector('.docs-nome .docs-origem .dossie-origem'), 'o campo no cartão do D001'); assert.equal(linhas[1].querySelector('.dossie-origem'), null, 'null: nada anexado ao D002');
+  const quebra = await desenhar(() => () => { throw new Error('x'); });
+  assert.equal(quebra.alvo.querySelectorAll('tbody tr').length, 2, 'a tabela segue inteira'); assert.deepEqual(quebra.mesa.erros, []);
+  const sem = await desenhar(null); assert.equal(sem.alvo.querySelectorAll('tbody tr').length, 2); assert.equal(sem.alvo.querySelector('.docs-origem'), null, 'sem o módulo, nada');
+});
+
+
+test('«Origem» marcada como fonte protegida: a Mesa relê o inventário (o nome do arquivo some); outra origem ou outra apuração não relê', async () => {
+  const INV = {caso_id: 'alfa', titulo: 'Pauta Alfa', corpus_id: 'c1', total_documentos: 1, documentos: [{id: 'D001', nome_recebido: 'contrato.pdf', sha256: 'a'.repeat(64), bytes: 10}]};
+  const mesa = criarMesa({papel: 'admin', modo: 'piloto', desktop: true, catalogo: [{id: 'alfa', titulo: 'Pauta Alfa', rodadas: []}], url: 'http://127.0.0.1:8765/?area=documentos&caso=alfa',
+    api: op => ({inventario: INV, 'codex-listar': {conversas: []}}[op] || {})});
+  await mesa.esperar(12);
+  const lidas = () => mesa.chamadas.filter(c => c.operacao === 'inventario').length, antes = lidas();
+  mesa.janela.dispatchEvent(new Evento('dossie-origem-mudou', {detail: {caso: 'alfa', documentoId: 'D001', tipo: 'download'}})); await mesa.esperar(8);
+  mesa.janela.dispatchEvent(new Evento('dossie-origem-mudou', {detail: {caso: 'beta', documentoId: 'D001', tipo: 'fonte_protegida'}})); await mesa.esperar(8);
+  assert.equal(lidas(), antes, 'download ou outra apuração: não relê');
+  mesa.janela.dispatchEvent(new Evento('dossie-origem-mudou', {detail: {caso: 'alfa', documentoId: 'D001', tipo: 'fonte_protegida'}})); await mesa.esperar(12);
+  assert.equal(lidas(), antes + 1, 'fonte protegida: relê o inventário'); assert.deepEqual(mesa.erros, []);
 });
