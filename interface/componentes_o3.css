@@ -825,3 +825,9 @@ button[aria-disabled="true"]{cursor:progress}
 .docs-limite{display:flex;flex-direction:column;gap:4px;margin:8px 0}
 .docs-limite p{margin:0}
 .docs-limite-origem,.docs-limite-custo{color:var(--theme-muted)}
+
+/* A nova versão do texto (redacao.js, PROD-02): a prévia do que muda, os grupos (reabertas, removidas, novas) e a confirmação, sempre com palavra além da cor. */
+.redacao-previa{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.redacao-previa h4,.redacao-previa p{margin:0}
+.redacao-previa-resumo,.redacao-previa-pedido{color:var(--theme-muted)}
+.redacao-previa-acoes{display:flex;gap:8px;flex-wrap:wrap}
