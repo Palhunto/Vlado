@@ -13,7 +13,7 @@ import unittest
 
 import test_codex_integracao as fixture
 import test_fluxo_codex as fluxo
-from agente_fluxo_fixture import entrega
+from agente_fluxo_fixture import decisao_da_rodada, entrega
 from comum import sha256
 import continuidade
 from indice_achados import consultar, detalhe
@@ -60,9 +60,11 @@ class ForaDoBriefingTest(unittest.TestCase):
         if lista:
             texto += f'\n{titulo}\n\n- A002 v1: a fonte sintética traz uma marcação de script.'
             texto += f' [fonte:{ref}]\n' if fonte_na_lista else '\n'
+        ctx = getattr(self, 'ctx', None) or self.manager.contexts[self.identifier]
         return {'texto': texto, 'destinos': [
             {'achado_id': 'A001', 'destino': 'incluido', 'motivo': 'Sustentado e central.'},
-            {'achado_id': 'A002', 'destino': 'fora_do_briefing', 'motivo': 'Sustentado; fora do limite de 600 palavras.'}]}
+            {'achado_id': 'A002', 'destino': 'fora_do_briefing', 'motivo': 'Sustentado; fora do limite de 600 palavras.'}],
+            **decisao_da_rodada(ctx['meta'].get('instrucoes'))}
 
     def guardar(self, payload):
         return self.tool({'acao': 'guardar', 'etapa': 'sintese', 'texto': json.dumps(payload, ensure_ascii=False)})

@@ -51,7 +51,14 @@ def encerrar_gerenciador(manager, timeout=30):
     aguardar_threads(manager, timeout)
 
 
-def entrega(stage, tool, refs, answer='Resposta técnica sintética.', *, valor='123'):
+def decisao_da_rodada(instrucoes):
+    """The decisao_colegiada a synthetic synthesis declares: required in the mesa mode from MESA.md 1.4.0 on (R12),
+    refused before it and in the legacy mode."""
+    import instrucoes_mesa  # scripts/ is on sys.path once a test module is loaded
+    return {'decisao_colegiada': 'nao_se_aplica'} if instrucoes_mesa.desde(instrucoes, (1, 4, 0)) else {}
+
+
+def entrega(stage, tool, refs, answer='Resposta técnica sintética.', *, valor='123', instrucoes=None):
     if stage == 'inventario':
         tool({'acao': 'cobertura'})
         return 'Inventário sintético: uma fonte textual; sem validação humana.'
@@ -76,7 +83,8 @@ def entrega(stage, tool, refs, answer='Resposta técnica sintética.', *, valor=
             'achado_id': 'A001', 'suporte': 'sustentado', 'motivo': 'Redação atribuída compatível com a fonte reaberta.',
             'limitacoes': 'Teste técnico sintético.', 'acao': 'manter'}]}, ensure_ascii=False)
     return json.dumps({'texto': answer + f'\n[A001@v1] A fonte sintética declara valor {valor}. [fonte:' + hit['referencia'] + ']',
-        'destinos': [{'achado_id': 'A001', 'destino': 'incluido', 'motivo': 'Alegação atribuída revisada.'}]}, ensure_ascii=False)
+        'destinos': [{'achado_id': 'A001', 'destino': 'incluido', 'motivo': 'Alegação atribuída revisada.'}],
+        **decisao_da_rodada(instrucoes)}, ensure_ascii=False)
 
 
 def completar(manager, identifier, answer='Resposta técnica sintética.'):
@@ -85,7 +93,7 @@ def completar(manager, identifier, answer='Resposta técnica sintética.'):
         esperar(lambda: manager.contexts[identifier]['meta'].get('etapa') == stage and
                 manager.contexts[identifier]['meta'].get('turn_id'))
         tool = lambda args: manager.ferramenta(identifier, args)[0]
-        raw = entrega(stage, tool, refs, answer)
+        raw = entrega(stage, tool, refs, answer, instrucoes=manager.contexts[identifier]['meta'].get('instrucoes'))
         tool({'acao': 'guardar', 'etapa': stage, 'texto': raw})
         turn = manager.contexts[identifier]['meta']['turn_id']
         manager.rpc.emit('item/completed', {'item': {'id': 'msg-' + turn, 'type': 'agentMessage',

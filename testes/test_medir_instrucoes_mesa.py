@@ -65,7 +65,7 @@ class MesaNoManifesto(unittest.TestCase):
 
     def test_ligado_pelo_manifesto_1_5_0(self):
         manifesto = ler_json(RAIZ / 'prompts' / 'manifesto_prompts.json')
-        self.assertEqual(manifesto['versao'], '1.5.0')
+        self.assertEqual(manifesto['versao'], VERSAO_PROMPTS)
         self.assertEqual(manifesto['mesa'], {'arquivo': 'prompts/MESA.md', 'versao': VERSAO_MESA, 'sha256': sha256(MESA)})
         conferir_prompts(RAIZ)
         # O FLUXO_COMPLETO (do agente de chat) continua montado só dos módulos 00 a 06.

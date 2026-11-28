@@ -15,7 +15,13 @@ Registrar em `03_buscas.md` as consultas realmente executadas, ferramenta utiliz
 - "Cobertura": cada documento candidato do plano, lido ou com a exclusão justificada. Antes de declarar algo fora do corpus ou não localizado, cruzar as listas de anexos e as referências das próprias peças com a cobertura e dizer onde procurou.
 - "Contraverificação": para cada conclusão ou fundamento central, as buscas feitas pelo que o contraria (ônus da prova, normas do próprio emissor, contradições internas da peça, origem dos dados), registradas também quando não acharam nada. A evidência contrária entra com papel `contradicao`.
 
-Quando o corpus tiver mais de um processo ou procedimento sobre a mesma matéria, procurar se o mesmo documento, parecer ou fundamento aparece em mais de um deles e comparar os desfechos. Um mesmo fundamento com desfechos diferentes é registrado como cruzamento, com os dois lados, a chave que os liga (identificador, data, emissor, versão) e o que muda entre os processos; a diferença de desfecho não prova irregularidade. Se uma ferramenta não puder ler um formato, registrar o impedimento e tentar um derivado autorizado ou pedir a entrada necessária.
+Quando o corpus tiver mais de um processo ou procedimento sobre a mesma matéria, procurar se o mesmo documento, parecer ou fundamento aparece em mais de um deles e comparar os desfechos. Um mesmo fundamento com desfechos diferentes é registrado como cruzamento, com os dois lados, a chave que os liga (identificador, data, emissor, versão) e o que muda entre os processos; a diferença de desfecho não prova irregularidade.
+
+Quando uma passagem reproduz um ato (parecer, decisão, nota técnica), ler a página inteira de onde sai o trecho e registrar o que o ato decidiu e quando, além do motivo que ele dá; o achado que se apoia nele diz isso na redação. Um ato que autoriza ou admite o que a pergunta questiona é fundamento do porquê, não só fonte de motivo.
+
+Numa página de `paginas_sem_corpo` ou de `paginas_imagem_a_conferir` da cobertura, ou quando o texto anuncia um quadro, uma tabela ou uma figura (por exemplo, uma linha terminada em ":" seguida de linhas vazias ou de "Fonte:"), conferir no original a imagem dessa página e da seguinte, onde o quadro pode continuar, antes de declarar um valor ausente, ilegível ou fora do corpus.
+
+Se uma ferramenta não puder ler um formato, registrar o impedimento e tentar um derivado autorizado ou pedir a entrada necessária.
 
 Salvar a geração inicial em `04_evidencias_brutas.md`. Para cada passagem: ID E001 etc.; documento; página/campo/linhas observáveis; trecho curto literal; atribuição; contexto; relação com a pergunta; limitação de leitura. Não alterar silenciosamente uma transcrição de OCR. Quando houver divergência visual, registrar a leitura observada e a origem da diferença.
 

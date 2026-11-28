@@ -23,6 +23,7 @@ PADROES: tuple[tuple[str, str], ...] = (
     ('caso_nao_liberado', r'^Apuração não liberada para (este convite|esta conta)'),
     ('caso_inexistente', r'^Caso inexistente; não cadastrar em outro caso automaticamente\.'),
     ('campos_nao_permitidos', r'^Convidados enviam somente'),
+    ('exemplo_sem_documentos', r'^O exemplo não recebe documentos'),
     ('convite_invalido', r'^Convite inválido'),
     ('cota_diaria_esgotada', r'^Limite diário de (?P<cota>\d+) pergunta'),
     ('limite_tokens_dia', r'^Limite diário de (tokens|uso) da instalação'),

@@ -174,14 +174,14 @@ class ModoDoCasoTest(_Base):
             antes = self.manifesto_bytes(caso)
             with self.subTest(caso=caso, modo=modo):
                 with self.assertRaises(ValueError) as ctx:
-                    rotas_documentos.receber_documentos(self.root, {'caso': caso, 'novo': False, 'arquivos': [arquivo],
+                    rotas_documentos.receber_documentos(self.root, {'caso': caso, 'novo': False, 'aviso_sigilo': 1, 'arquivos': [arquivo],
                                                                    'modo_fontes': modo, 'dominio_permitido': dominio})
                 self.assertEqual(erros.codigo_de(str(ctx.exception))[0], 'fontes_web_modo_na_criacao')
                 self.assertEqual(self.manifesto_bytes(caso), antes, 'o manifesto não ganha versão nova')
         self.assertEqual(self.manifesto('web')['fontes_web']['modo'], 'documentos_web')
         self.assertEqual(self.manifesto('doc')['fontes_web'], {'modo': 'somente_documental', 'dominio_permitido': None})
         # sem os campos de modo, o mesmo lote entra, e o modo do caso segue o da criação
-        resposta = rotas_documentos.receber_documentos(self.root, {'caso': 'web', 'novo': False, 'arquivos': [arquivo]})
+        resposta = rotas_documentos.receber_documentos(self.root, {'caso': 'web', 'novo': False, 'aviso_sigilo': 1, 'arquivos': [arquivo]})
         self.assertEqual(self.manifesto('web')['fontes_web']['dominio_permitido'], 'exemplo.gov.br', resposta)
 
     def test_dominio_permitido_precisa_ser_um_nome_de_site(self):

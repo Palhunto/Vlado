@@ -17,7 +17,7 @@ import test_codex_integracao as fixture  # módulos, para não recoletar os Test
 import test_fluxo_codex as fluxo
 from agente_fluxo_fixture import aguardar_fim, completar, encerrar_gerenciador
 from codex_apuracao import Conversas
-from comum import VERSAO_MESA, escrever_json, sha256
+from comum import VERSAO_MESA, VERSAO_PROMPTS, escrever_json, sha256
 from fluxo_codex import Fluxo
 import instrucoes_mesa
 from modelo_pasta import copiar
@@ -216,7 +216,7 @@ class ConversaNosDoisModosTest(unittest.TestCase):
         completar(self.manager, identifier)
         meta = self.manager.contexts[identifier]['meta']
         self.assertEqual(meta['estado'], 'concluido', meta.get('situacao'))
-        esperado = {'modo': 'mesa', 'versao': VERSAO_MESA, 'sha256': sha256(MESA), 'versao_prompts': '1.5.0'}
+        esperado = {'modo': 'mesa', 'versao': VERSAO_MESA, 'sha256': sha256(MESA), 'versao_prompts': VERSAO_PROMPTS}
         self.assertEqual(meta['instrucoes'], esperado)
         self.assertEqual(self.escopos(identifier)[-1]['instrucoes'], esperado)
         sintese = [p['input'][0]['text'] for m, p in self.manager.rpc.calls if m == 'turn/start'][-1]

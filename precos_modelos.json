@@ -15,6 +15,7 @@
     "mensal_organizacao_brl": 500.0,
     "mensal_instalacao_brl": null,
     "estimativa_minima_tokens": {"entrada": 60000, "saida": 8000},
+    "estimativa_tipica_tokens": {"entrada": 600000, "fracao_cache": 0.9, "saida": 8000, "origem": "Medido antes do MESA.md, a recalibrar no ensaio da Onda 5: docs/VERIFICACAO.md l. 20 (519.624 de entrada, 470.727 em cache, 6.138 de saída), l. 35 (388.175, 357.466 em cache, 4.877) e l. 51 (586.448, 535.790 em cache, 5.599). O alto da faixa da estimativa pelos preços (CONTRATO_CUSTO_ONDA4, seção 6); com 3 análises da apuração, vale o histórico dela."},
     "execucoes_simultaneas_por_conta": 2,
     "execucoes_simultaneas_por_organizacao": null,
     "execucoes_simultaneas": 4,
