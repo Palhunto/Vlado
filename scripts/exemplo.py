@@ -363,9 +363,9 @@ def montar(root: Path, conta: str, *, caso: str | None = None, mapear=None, past
 
 def apagar_arquivos(root: Path, caso: str, *, quem: str, gerenciador=None) -> None:
     """Delete an example investigation for good (item 8: "Remover o exemplo", and the account's deletion), through the
-    usual definitive deletion (lixeira and apagamento), without the visible trash. Only a case with the example mark:
-    a real case never goes this way. ValueError otherwise."""
-    if marca(root, caso) is None:
+    usual definitive deletion (lixeira and apagamento), without the visible trash. Only a case with an example's id and
+    the example mark: a real case never goes this way. ValueError otherwise."""
+    if not id_de_exemplo(caso) or marca(root, caso) is None:
         raise ValueError('Só a apuração de exemplo é apagada por aqui.')
     import apagamento
     import cadastrar_documentos as cadastro
@@ -445,15 +445,41 @@ def marcar_no_catalogo(root: Path, caso: str) -> None:
         cadastro._atomico(caminho, cadastro._bytes(catalogo))
 
 
-def caso_da_conta(root: Path, conta: str, com_contas: bool):
-    """The current example of ``conta``: from the accounts store, or (local mode) the case whose mark names it."""
+def id_de_exemplo(caso) -> bool:
+    """The id ``novo_id`` makes: ``exemplo_`` and 32 hex digits."""
+    return isinstance(caso, str) and re.fullmatch(r'exemplo_[0-9a-f]{32}', caso) is not None
+
+
+def do_exemplo_da_conta(root: Path, caso, conta: str, com_contas: bool) -> bool:
+    """``caso`` is the example of ``conta``, by three things that must agree (R1 of the Coruja on 3b8abdc): the id format,
+    the mark on disk naming the account, and the register — with accounts, ``acesso.posse`` with origin ``exemplo`` and
+    ``criado_por`` = the account; in local mode (no accounts store), the catalog entry ``exemplo: true``, written only by
+    ``marcar_no_catalogo``. A copied or restored mark on a real case answers False."""
+    if not id_de_exemplo(caso):
+        return False
+    valor = marca(root, caso)
+    if not valor or valor.get('conta') != conta:
+        return False
     if com_contas:
         import acesso
-        casos = acesso.exemplos_da_conta(root, conta)
+        posse = acesso.posse(root, caso)
+        return bool(posse) and posse.get('origem') == acesso.ORIGEM_EXEMPLO and posse.get('criado_por') == conta
+    try:
+        catalogo = ler_json(Path(root) / 'casos' / 'catalogo.json')
+    except (OSError, ValueError):
+        return False
+    return any(e.get('id') == caso and e.get('exemplo') is True for e in catalogo.get('casos', []))
+
+
+def caso_da_conta(root: Path, conta: str, com_contas: bool):
+    """The current example of ``conta``: from the accounts store, or (local mode) the example case whose mark names it;
+    each one confirmed by ``do_exemplo_da_conta``."""
+    if com_contas:
+        import acesso
+        casos = [c for c in acesso.exemplos_da_conta(root, conta) if do_exemplo_da_conta(root, c, conta, True)]
         return casos[0] if casos else None
     pasta = Path(root) / 'casos'
-    for caminho in sorted(pasta.glob(f'*/{MARCA}')) if pasta.is_dir() else []:
-        valor = marca(root, caminho.parent.name)
-        if valor and valor.get('conta') == conta:
+    for caminho in sorted(pasta.glob(f'exemplo_*/{MARCA}')) if pasta.is_dir() else []:
+        if do_exemplo_da_conta(root, caminho.parent.name, conta, False):
             return caminho.parent.name
     return None

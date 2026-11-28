@@ -342,10 +342,9 @@ def exemplo_da_conta(root: Path, caso, conta) -> bool:
     if not isinstance(caso, str) or not isinstance(conta, str):
         return False
     import exemplo
-    marca = exemplo.marca(root, caso)
-    posse = acesso.posse(root, caso) if marca else None
-    return (bool(marca) and marca.get('conta') == conta and bool(posse) and posse.get('origem') == acesso.ORIGEM_EXEMPLO
-            and posse.get('criado_por') == conta)  # N2 of the Coruja on be9f66d: the mark crossed with criado_por
+    # One rule with the first-use routes: the id format, the mark, and the register's origin and criado_por (N2 of the
+    # Coruja on be9f66d, R1 on 3b8abdc).
+    return exemplo.do_exemplo_da_conta(root, caso, conta, True)
 
 
 def _proibida(mensagem: str = PROIBIDA, codigo: str = 'operacao_proibida', motivo: str = 'papel') -> Recusa:

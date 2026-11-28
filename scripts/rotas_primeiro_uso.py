@@ -136,7 +136,7 @@ def executar(root, modo, principal, operation, data, *, com_contas, gerenciador=
         atual = exemplo.caso_da_conta(root, conta, com_contas)
         if operation == 'exemplo-remover':
             caso = data.get('caso')
-            if not isinstance(caso, str) or caso != atual or not autorizacao_da_dona(root, caso, conta):
+            if not isinstance(caso, str) or caso != atual or not autorizacao_da_dona(root, caso, conta, com_contas):
                 raise autorizacao._proibida()
             _remover(root, conta, com_contas, caso, quem, gerenciador)
         elif operation == 'exemplo-criar':
@@ -150,6 +150,6 @@ def executar(root, modo, principal, operation, data, *, com_contas, gerenciador=
     return estado(root, modo, principal, com_contas)
 
 
-def autorizacao_da_dona(root, caso, conta) -> bool:
-    marca = exemplo.marca(root, caso)
-    return bool(marca) and marca.get('conta') == conta
+def autorizacao_da_dona(root, caso, conta, com_contas) -> bool:
+    """Only the owner removes, and only a real example (R1 of the Coruja on 3b8abdc): id, mark and register agree."""
+    return exemplo.do_exemplo_da_conta(root, caso, conta, com_contas)

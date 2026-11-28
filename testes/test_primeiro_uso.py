@@ -99,6 +99,30 @@ class PrimeiroUsoTest(DuasRedacoes):
         pronto = self.chamar('leitora.a', 'exemplo-recriar', {'requisicao_id': pedido()})['exemplo']
         self.assertEqual(pronto['estado'], 'pronto')
 
+    def test_dossie_do_exemplo_so_para_a_dona_e_com_a_marca_ficticia(self):
+        """Pendência (2) do item 8: nenhuma outra conta, nem o dono da redação, chega ao dossiê do exemplo; o da dona diz que é exemplo
+        e chama a conferência de fictícia (condições 2 e 3 do Maestro)."""
+        import dossie
+        import revisao_humana
+        import rotas_dossie
+        pronto = self.chamar('leitora.a', 'exemplo-criar', {'requisicao_id': pedido()})['exemplo']
+        caso, texto = pronto['caso'], pronto['convite_a_revisar']['redacao_id']
+        for login in ('dona.a', 'rep.a', 'dono.b'):
+            for operacao in rotas_dossie.OPERACOES:
+                with self.subTest(login=login, operacao=operacao):
+                    with self.assertRaises(autorizacao.Recusa):
+                        autorizacao.conferir(self.root, MODO, self.principal(login), operacao, {'caso': caso, 'texto_id': texto})
+        autorizacao.conferir(self.root, MODO, self.principal('leitora.a'), 'dossie-resumo', {'caso': caso, 'texto_id': texto})
+        modelo = dossie.montar(self.root, caso, texto)
+        self.assertIs(modelo['cabecalho']['exemplo'], True)
+        self.assertEqual(modelo['cabecalho']['aviso_do_exemplo'], 'Exemplo com documentos fictícios.')
+        marcas = [e['conferencia_do_achado'] for a in modelo['afirmacoes'] for e in a['evidencias'] if e.get('conferencia_do_achado')]
+        self.assertTrue(marcas)
+        for marca in marcas:
+            self.assertIs(marca['ficticia'], True)
+            self.assertEqual(marca['por'], revisao_humana.PESSOA_DO_EXEMPLO)
+            self.assertIn('(conferência fictícia)', marca['rotulo'])
+
     def test_o_convidado_legado_nao_tem_primeiro_uso(self):
         self.pessoa('Convidada', 'convidada.a', 'convidado', self.a, casos=['caso_a'])
         with self.assertRaises(autorizacao.Recusa):
@@ -115,6 +139,34 @@ class PrimeiroUsoLocalTest(unittest.TestCase):
         self.assertEqual(exemplo.marca(env.root, estado['exemplo']['caso'])['conta'], 'local')
         self.assertIn('redacao-revisar', estado['exemplo']['capacidades'])
         self.assertNotIn('cadastrar', estado['exemplo']['capacidades'])
+
+    def test_marca_copiada_num_caso_real_nunca_o_apaga(self):
+        """R1 da Coruja sobre 3b8abdc: um exemplo.json de conta 'local' copiado para um caso real não o torna exemplo, e o exemplo-remover
+        não o apaga. Só valem o id exemplo_ + 32 hex, a marca e o registro (no modo local, a entrada exemplo: true do catálogo)."""
+        import shutil
+        env = Ambiente()
+        self.addCleanup(env.cleanup)
+        principal = {'papel': 'dono', 'conta': None, 'casos': None}
+
+        def chamar(operacao, dados):
+            return rotas.executar(env.root, 'local', principal, operacao, dados, com_contas=False)
+        caso = chamar('exemplo-criar', {'requisicao_id': pedido()})['exemplo']['caso']
+        shutil.copyfile(env.root / 'casos' / caso / exemplo.MARCA, env.root / 'casos/alpha' / exemplo.MARCA)
+        falso = 'exemplo_' + 'd' * 32  # the right format, a copied mark, but not in the catalog
+        (env.root / 'casos' / falso).mkdir()
+        shutil.copyfile(env.root / 'casos' / caso / exemplo.MARCA, env.root / 'casos' / falso / exemplo.MARCA)
+        self.assertFalse(exemplo.do_exemplo_da_conta(env.root, 'alpha', 'local', False))
+        self.assertFalse(exemplo.do_exemplo_da_conta(env.root, falso, 'local', False))
+        with self.assertRaises(ValueError):
+            exemplo.apagar_arquivos(env.root, 'alpha', quem='teste')
+        chamar('exemplo-remover', {'caso': caso, 'requisicao_id': pedido()})
+        self.assertEqual(chamar('primeiro-uso-estado', {})['exemplo'], {'estado': 'removido'})  # alpha is not taken as the example
+        for alvo in ('alpha', falso):
+            with self.subTest(alvo=alvo):
+                with self.assertRaises(autorizacao.Recusa):
+                    chamar('exemplo-remover', {'caso': alvo, 'requisicao_id': pedido()})
+        self.assertTrue((env.root / 'casos/alpha/manifesto.json').is_file(), 'o caso real continua')
+        self.assertTrue((env.root / 'casos' / falso).is_dir())
 
 
 if __name__ == '__main__':

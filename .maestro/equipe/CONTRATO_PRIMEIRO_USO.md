@@ -60,7 +60,7 @@ O estado fica no servidor, por conta (`ajustes/primeiro_uso.json`), e vale em qu
 
 ## 3. Criar, remover e recriar
 
-- `exemplo-criar` `{"requisicao_id"}`: cria o exemplo, se a pessoa não tiver um, e devolve o estado da seção 1 com `pronto`. Repetir com o mesmo `requisicao_id` devolve o mesmo resultado. É pedida no primeiro acesso, quando o estado é `ausente`; nenhum `GET` cria nada.
+- `exemplo-criar` `{"requisicao_id"}`: cria o exemplo, se a pessoa não tiver um, e devolve o estado da seção 1 com `pronto`. Repetir com o mesmo `requisicao_id` devolve o mesmo resultado. O estado guarda só o último `requisicao_id`: depois de um `exemplo-remover`, a idempotência daquele pedido acaba, e repetir o mesmo `exemplo-criar` monta um exemplo novo. É pedida no primeiro acesso, quando o estado é `ausente`; nenhum `GET` cria nada.
 - `exemplo-remover` `{"caso", "requisicao_id"}`: apaga o exemplo de vez, sem lixeira, depois do diálogo "Remover a apuração de exemplo?". Só a dona pode pedir; para outra pessoa, ou para um caso real, a resposta é `operacao_proibida` (403). O estado passa a `removido`.
 - `exemplo-recriar` `{"requisicao_id"}`: remove o exemplo atual, se houver, e monta um novo, do zero, com outro `caso`. Os registros do anterior não voltam.
 
