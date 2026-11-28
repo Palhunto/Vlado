@@ -46,3 +46,11 @@
 .dossie-estado-ok{color:var(--theme-accent);font-weight:600}
 .dossie-publicacao-barra{display:flex;flex-wrap:wrap;align-items:center;gap:var(--espaco-2)}
 @media (max-width:640px){.dossie-duas{grid-template-columns:1fr}}
+
+/* A versão de entrega, as tarjas e a pílula das incompletas (dossie_entrega.js, dossie.js) */
+.dossie-tarjas,.dossie-revisao{display:flex;flex-direction:column;gap:var(--espaco-3)}
+.dossie-tarja{display:flex;flex-direction:column;gap:var(--espaco-2);padding:var(--espaco-3);border:1px solid var(--theme-line);border-radius:var(--raio-cartao);list-style:none}
+.dossie-tarja-desfeita{border-left:4px solid var(--theme-warning)}
+.dossie-tarja-cima{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--espaco-2)}
+.dossie-faltas{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--espaco-1)}
+.dossie-pilula{border-radius:var(--raio-pilula)}

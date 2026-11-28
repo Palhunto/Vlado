@@ -60,7 +60,7 @@ window.Dossie = (() => {
     let guardado = '';
     try { guardado = window.localStorage?.getItem('vlado-autor') || ''; } catch (_) { guardado = ''; }
     entrada.value = guardado;
-    caixa.append(no('span', obrigatorio ? t('Seu nome') : t('Seu nome (opcional)')), entrada);
+    caixa.append(no('span', obrigatorio ? t('Seu nome') : t('Seu nome (opcional)'), 'dossie-rotulo'), entrada);
     caixa.hidden = !modoLocal();
     entrada.addEventListener('change', () => { try { window.localStorage?.setItem('vlado-autor', entrada.value.trim()); } catch (_) { /* sem armazenamento, segue */ } });
     return {elemento: caixa, entrada, valor: () => (modoLocal() ? entrada.value.trim() : ''), falta: () => obrigatorio && modoLocal() && !entrada.value.trim()};
@@ -204,6 +204,60 @@ window.Dossie = (() => {
   }
   let sequencia = 0;
 
+  // ---------- A pílula «5 incompletas para o dossiê» e a lista ----------
+  // `Dossie.abrirIncompletas({caso, textoId, gatilho})`: cada afirmação incompleta com o que falta e, se bloqueia a entrega, o aviso. «Ir para a afirmação» dispara o evento
+  // `dossie-ir-afirmacao` com {caso, textoId, identificador} (a nota do texto rola até ela) e fecha a lista.
+  function abrirIncompletas({caso, textoId, gatilho} = {}) {
+    caso = caso || window.contextoCaso?.();
+    if (!caso || !textoId) return Promise.resolve(false);
+    return dialogo(t('Afirmações incompletas para o dossiê'), async ctx => {
+      const corpo = ctx.corpo, fechar = botao(t('Fechar'), 'secondary', () => ctx.fechar(false));
+      ctx.estado(t('Carregando o dossiê…'));
+      let texto;
+      try { texto = (await resumo(caso, textoId)).textos?.[0]; } catch (erro) { ctx.estado(''); corpo.replaceChildren(aviso(falhaDe(erro), 'erro'), fechar); return; }
+      ctx.estado('');
+      const lista = texto?.incompletas || [];
+      if (!lista.length) { corpo.replaceChildren(aviso(t('Nenhuma afirmação incompleta.'), 'info'), fechar); return; }
+      corpo.append(no('p', t('Uma afirmação incompleta sai no dossiê com o que falta, e nunca some.'), 'small dossie-nota'));
+      const ul = no('ul', undefined, 'dossie-vinculos');
+      for (const item of lista) {
+        const li = no('li', undefined, 'dossie-vinculo');
+        li.append(no('strong', item.identificador, 'dossie-id'), no('span', `«${item.trecho}»`, 'dossie-trecho'));
+        const faltas = no('ul', undefined, 'dossie-faltas');
+        (item.faltam || []).forEach((codigo, i) => faltas.append(no('li', `○ ${faltaDe(codigo, (item.faltam_rotulos || [])[i])}`)));
+        li.append(faltas);
+        if (item.bloqueia_a_entrega) li.append(no('p', t('! Bloqueia a entrega'), 'dossie-estado-aviso'));
+        li.append(botao(t('Ir para a afirmação'), 'secondary', () => {
+          window.dispatchEvent(new CustomEvent('dossie-ir-afirmacao', {detail: {caso, textoId, identificador: item.identificador}}));
+          ctx.fechar(true);
+        }));
+        ul.append(li);
+      }
+      corpo.replaceChildren(corpo.firstChild, ul, fechar);
+    }, {gatilho});
+  }
+  // `await Dossie.pilula({caso, textoId})`: o botão «5 incompletas para o dossiê»; nulo se não há nenhuma, ou sem a capacidade dossie-resumo. Nunca lança.
+  async function pilula({caso, textoId} = {}) {
+    try {
+      caso = caso || window.contextoCaso?.();
+      if (!caso || !textoId || !pode('dossie-resumo')) return null;
+      const quantas = async () => ((await resumo(caso, textoId)).textos?.[0]?.resumo?.incompletas) || 0;
+      const n0 = await quantas();
+      if (!n0) return null;
+      const rotulo = n => plural(n, '{n} incompleta para o dossiê', '{n} incompletas para o dossiê');
+      const b = botao(rotulo(n0), 'secondary dossie-pilula', () => abrirIncompletas({caso, textoId, gatilho: b}));
+      let vista = false;
+      const ligada = () => (typeof b.isConnected === 'boolean' ? b.isConnected : document.body.contains(b));
+      const recarregar = async evento => {
+        if (ligada()) vista = true; else if (vista) { window.removeEventListener('dossie-mudou', recarregar); return; }
+        if (evento.detail?.textoId !== textoId) return;
+        try { const n = await quantas(); b.textContent = rotulo(n); b.hidden = n === 0; } catch (_) { /* fica como estava */ }
+      };
+      window.addEventListener('dossie-mudou', recarregar);
+      return b;
+    } catch (_) { return null; }
+  }
+
   return {t, ingles, rid, modoLocal, pode, no, botao, link, aviso, plural, hash8, linhaDeHash, campoAutor, falhaDe, faltaDe, FALTAS, FUSOS, entrada, area, lista, campo, dialogo, dataBr, dataCurta, dataHoraCurta, dataHoraCompleta, quandoDe, horaBr,
-    resumo, geracoes, entregas, baixar, mudou, registrarVersao, abrir, linhaDeResumo, versoes};
+    resumo, geracoes, entregas, baixar, mudou, registrarVersao, abrir, abrirIncompletas, pilula, linhaDeResumo, versoes};
 })();
