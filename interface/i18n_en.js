@@ -2818,6 +2818,7 @@ window.VLADO_I18N_EN = {
     exportacao_formato_invalido: "Invalid export format: use padrao or excel_br.",
     revisao_humana_sem_conta: "Human review requires an authenticated Mesa account; the AI and local mode do not record reviews.",
     afirmacao_inexistente: "Claim not found in this version of the text.",
+    justificativa_com_suporte_documental: "The editor’s justification applies only to a claim without documentary support: this claim has a linked document. Remove the existing justification, if there is one.",
     afirmacao_sem_suporte_vinculado: "This claim has no linked supporting evidence. Record an adjustment or insufficient support, as you judge.",
     redacao_sem_alteracao: "Nothing changed; send a new version, other links or another decision.",
     redacao_texto_invalido: "Story text: enter valid text.",
