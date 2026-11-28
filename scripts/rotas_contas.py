@@ -146,6 +146,7 @@ def conta_propria(root, operation, data, principal, ip=None, origem=None, marca=
                        json.dumps(dados, ensure_ascii=False, indent=2).encode('utf-8'))
     if operation == 'conta-excluir':  # the own account, for good (contract, 8.4; 4b-3): the handler clears the cookies
         acesso.excluir_conta(root, conta, data.get('nome'), data.get('senha'), ip)
+        _esquecer_avisos(root, conta)
         return {'estado': 'conta_excluida'}
     if operation == 'conta-termos-aceitar':
         return {'estado': 'termos_aceitos', 'termos': acesso.aceitar_termos(root, conta, data.get('versao'), termos, ip)}
@@ -177,6 +178,15 @@ MODULOS_DE_ITENS = ('apuracao', 'caderno', 'revisao_humana', 'conferencia_redaca
                     'evidencias', 'sugestoes_quadros')
 _CAMPOS_DO_ITEM = ('tipo', 'caso', 'criado_em', 'id')
 MAX_ITENS_CRIADOS = 20000
+
+
+def _esquecer_avisos(root, conta) -> None:
+    """The account is gone: so are its confirmations of the notice of secrecy. A failure here never undoes the
+    deletion (the account no longer exists); the server's log says it, the file is left for the operator."""
+    try:
+        rotas_documentos.apagar_confirmacoes_da_conta(root, conta)
+    except (OSError, ValueError) as exc:
+        _parte_falhou('aviso_sigilo', exc)
 
 
 def _parte_falhou(parte: str, exc: BaseException) -> None:

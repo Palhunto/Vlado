@@ -139,7 +139,9 @@ def _escopo(root: Path, item: dict) -> dict:
     metas = _conversas_do_caso(root, caso)
     raizes, conversas, rodadas, preservadas = [], [], [], []
     if tipo == 'caso':
-        raizes += [f'casos/{caso}', f'execucoes/{caso}']
+        # The confirmations of the notice of secrecy live outside the case folder (rotas_documentos.PASTA_AVISOS):
+        # the batch that creates a case confirms it before its folder exists.
+        raizes += [f'casos/{caso}', f'casos/.aviso_sigilo/{caso}.json', f'execucoes/{caso}']
         conversas = [m['id'] for m in metas]
     elif tipo == 'conversa':
         conversa = item['conversa']

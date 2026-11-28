@@ -161,6 +161,26 @@ class ApagamentoTest(unittest.TestCase):
         self.assertNotIn(subitem['id'], ids)
         self.assertEqual(outra['caso'], 'beta')
 
+    def test_apagar_o_caso_leva_a_confirmacao_do_aviso_de_sigilo_e_so_a_dele(self):
+        # Guardada fora da pasta do caso (o lote que cria a apuração confirma antes de a pasta existir).
+        import rotas_documentos
+        rotas_documentos._gravar_confirmacao(self.root, 'alpha', 'abc123')
+        rotas_documentos._gravar_confirmacao(self.root, 'beta', 'abc123')
+        item = self.lixo('caso')
+        alc = apagamento.alcance(self.root, item['id'])
+        self.assertIn('casos/.aviso_sigilo/alpha.json', alc['raizes'])
+        self.assertNotIn('casos/.aviso_sigilo/beta.json', alc['raizes'])
+        self.assertIn('casos/.aviso_sigilo/alpha.json', alc['_entradas'])
+        self.assertEqual(apagamento.apagar(self.root, item['id'], alc['confirmacao'], quem='gestor')['estado'], 'apagado')
+        self.assertFalse((self.root / 'casos/.aviso_sigilo/alpha.json').exists())
+        self.assertTrue((self.root / 'casos/.aviso_sigilo/beta.json').exists())
+
+    def test_apagar_o_caso_sem_confirmacao_gravada_segue_igual(self):
+        item = self.lixo('caso')
+        alc = apagamento.alcance(self.root, item['id'])
+        self.assertNotIn('casos/.aviso_sigilo/alpha.json', alc['_entradas'])
+        self.assertEqual(apagamento.apagar(self.root, item['id'], alc['confirmacao'], quem='gestor')['estado'], 'apagado')
+
     def test_apagar_conversa_remove_pasta_e_rodadas_sem_afetar_o_caso(self):
         item = self.lixo('conversa', conversa=CHAT, rodadas=['R001'])
         ger = Gerenciador()

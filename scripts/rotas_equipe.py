@@ -23,9 +23,12 @@ o papel de quem chama.
 """
 from __future__ import annotations
 
+import sys
+
 import acesso
 import correio
 import custo
+import rotas_documentos
 
 OPERACOES_CASO = ('caso-participantes', 'caso-incluir', 'caso-retirar', 'caso-responsavel')
 OPERACOES_EQUIPE = ('equipe-listar', 'equipe-papel', 'equipe-desativar', 'equipe-reativar', 'equipe-remover',
@@ -188,6 +191,11 @@ def executar(root, operation, data, principal, ip=None, parar=None, gasto_da_red
         registro = acesso.desativar(root, alvo, por=quem, organizacao=redacao, confirmar=True, senha=data.get('senha'), ip=ip)
     else:
         registro = acesso.remover(root, alvo, quem, redacao, data.get('senha'), ip)
+        try:  # the same effect as `conta-excluir`: the confirmations of the notice of secrecy go too
+            rotas_documentos.apagar_confirmacoes_da_conta(root, alvo)
+        except (OSError, ValueError) as exc:
+            print(f'Remoção de conta: as confirmações do aviso de sigilo ficaram ({type(exc).__name__}).',
+                  file=sys.stderr, flush=True)
     if parar is not None:
         parar(registro['id'], ())
     return {'conta': registro}

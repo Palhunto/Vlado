@@ -116,6 +116,32 @@ def _gravar_confirmacao(root: Path, caso: str, conta) -> None:
         _atomico(arquivo, _bytes({'formato': 1, 'caso': caso, 'contas': contas}))
 
 
+def apagar_confirmacoes_da_conta(root: Path, conta) -> int:
+    """A conta foi excluída: tira a confirmação dela de toda apuração (``conta-excluir`` e ``equipe-remover``).
+    Devolve em quantas apurações havia uma. Um arquivo que ficar sem nenhuma confirmação é apagado."""
+    quem = _conta_do_aviso(conta)
+    pasta = dentro(root, PASTA_AVISOS)
+    if not pasta.is_dir():
+        return 0
+    apuracoes = 0
+    with _TRAVA_AVISOS:
+        for arquivo in sorted(pasta.glob('*.json')):
+            try:
+                registro = ler_json(arquivo)
+            except (OSError, ValueError):
+                continue
+            contas = registro.get('contas') if isinstance(registro, dict) else None
+            if not isinstance(contas, dict) or quem not in contas:
+                continue
+            del contas[quem]
+            apuracoes += 1
+            if contas:
+                _atomico(arquivo, _bytes({**registro, 'contas': contas}))
+            else:
+                arquivo.unlink()
+    return apuracoes
+
+
 def _conferir_aviso(root: Path, caso, data, conta) -> bool:
     """Se o lote exige gravar a confirmação (a pessoa ainda não a tinha); recusa o que veio sem ela."""
     if not (isinstance(caso, str) and _APURACAO.fullmatch(caso)):

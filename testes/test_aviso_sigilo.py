@@ -154,6 +154,52 @@ class AvisoDeSigiloContasTest(cenario.DuasRedacoes):
             self.assertEqual((recusa[0], recusa[1].get('codigo')), (403, 'operacao_proibida'), quem)
 
 
+    def pessoa_que_confirmou(self, nome, login):
+        """Uma conta nova da redação Alfa que confirma o aviso em gama e em delta, ao lado da de Rita e de Rui."""
+        cid = self.conta(nome, login, 'reporter', ('gama', 'delta'), self.a)
+        sessao = self._entrar(login)
+        for caso in ('gama', 'delta'):
+            ok = self.post(sessao, 'cadastrar', {'caso': caso, 'natureza': 'sinteticos', 'aviso_sigilo': 1,
+                                                 'arquivos': [arquivo(f'{login}-{caso}.txt', f'Texto sintético de {login}.\n')]})
+            self.assertEqual(ok[0], 200, ok[2][:300])
+        for caso in ('gama', 'delta'):
+            self.assertIn(cid, self.registro(caso)['contas'])
+        return cid, sessao
+
+    def test_excluir_a_propria_conta_apaga_as_confirmacoes_dela_e_so_dela(self):
+        cid, sessao = self.pessoa_que_confirmou('Tadeu Temporário', 'tadeu.temporario')
+        outros = {caso: sorted(c for c in self.registro(caso)['contas'] if c != cid) for caso in ('gama', 'delta')}
+        status, corpo, bruto = self.post(sessao, 'conta-excluir', {'nome': 'Tadeu Temporário', 'senha': cenario.SENHA})
+        self.assertEqual((status, corpo.get('estado')), (200, 'conta_excluida'), bruto[:200])
+        for caso in ('gama', 'delta'):
+            registro = self.registro(caso)
+            if outros[caso]:
+                self.assertEqual(sorted(registro['contas']), outros[caso], 'as das outras pessoas ficam')
+            else:
+                self.assertIsNone(registro, 'sem nenhuma confirmação o arquivo sai')
+
+    def test_remover_a_conta_pela_equipe_apaga_as_confirmacoes_dela(self):
+        cid, _ = self.pessoa_que_confirmou('Ulisses Removido', 'ulisses.removido')
+        status, corpo, bruto = self.post('dono', 'equipe-remover', {'conta': cid, 'senha': cenario.SENHA})
+        self.assertEqual(status, 200, bruto[:200])
+        for caso in ('gama', 'delta'):
+            registro = self.registro(caso)
+            self.assertTrue(registro is None or cid not in registro['contas'], caso)
+
+    def test_a_funcao_nao_toca_nas_confirmacoes_de_outras_contas_nem_falha_sem_pasta(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            raiz = Path(pasta)
+            self.assertEqual(rotas_documentos.apagar_confirmacoes_da_conta(raiz, 'abc123'), 0)  # nenhuma pasta
+            rotas_documentos._gravar_confirmacao(raiz, 'um', 'abc123')
+            rotas_documentos._gravar_confirmacao(raiz, 'um', 'def456')
+            rotas_documentos._gravar_confirmacao(raiz, 'dois', 'abc123')
+            self.assertEqual(rotas_documentos.apagar_confirmacoes_da_conta(raiz, 'abc123'), 2)
+            restante = json.loads((raiz / 'casos/.aviso_sigilo/um.json').read_text(encoding='utf-8'))
+            self.assertEqual(list(restante['contas']), ['def456'])
+            self.assertFalse((raiz / 'casos/.aviso_sigilo/dois.json').exists())
+            self.assertEqual(rotas_documentos.apagar_confirmacoes_da_conta(raiz, 'abc123'), 0)
+
+
 class AvisoDeSigiloLocalTest(unittest.TestCase):
     """No modo local, o operador é uma pessoa só: confirma uma vez por apuração."""
 
