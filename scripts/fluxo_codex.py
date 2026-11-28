@@ -20,9 +20,93 @@ import continuidade as evolucao
 # R12 of the Lupa (MESA.md 1.4.0 on): whether the corpus has the collegiate decision the question is about.
 DECISOES_COLEGIADAS = ('ha', 'nao_ha', 'nao_se_aplica')
 
+# R1 of the Lupa (MESA.md 1.4.0 on): a pending finding classifies the results of the searches behind it.
+CLASSES_DE_RESULTADO = ('relevante', 'irrelevante', 'ja_usado')
+RESULTADOS_POR_CONSULTA = 20
+MAXIMO_CONSULTAS_POR_PENDENCIA = 10
+ECO_MAXIMO = 120  # characters of a reference echoed in a refusal (N1 of the Coruja on b9aa30a: it may be invented)
+
+
+def _eco(referencias):
+    return ', '.join(str(r)[:ECO_MAXIMO] for r in referencias)
+
 ETAPAS = ('inventario', 'plano', 'busca', 'geracao_inicial', 'revisao', 'sintese')
 NATUREZAS = ('declaracao_documental', 'alegacao_atribuida', 'inferencia', 'pendencia')
 SUPORTES = ('sustentado', 'parcial', 'nao_sustentado', 'ilegivel')
+
+
+def buscas_da_rodada(run) -> dict:
+    """{consulta literal: [referências, na ordem em que as buscas desta rodada as devolveram]}, das chamadas
+    gravadas (saidas/codex_ferramenta_N.json). A mesma consulta repetida (outra página, outro filtro) soma os
+    resultados, sem repetir referência."""
+    resultado = {}
+    for caminho in sorted((run / 'saidas').glob('codex_ferramenta_*.json')):
+        try:
+            registro = ler_json(caminho)
+        except (OSError, ValueError):
+            continue
+        argumentos = registro.get('argumentos') or {}
+        consulta = argumentos.get('consulta')
+        if registro.get('acao') != 'buscar' or not isinstance(consulta, str):
+            continue
+        vistas = resultado.setdefault(consulta, [])
+        for hit in (registro.get('resultado') or {}).get('resultados') or []:
+            referencia = hit.get('referencia')
+            if isinstance(referencia, str) and referencia not in vistas:
+                vistas.append(referencia)
+    return resultado
+
+
+def conferir_buscas_da_pendencia(achado_id, buscas, registro, lidas, usadas=frozenset()):
+    """R1: ``buscas`` of a review with acao=pendencia. Each search is one this round ran (the same literal query);
+    the first RESULTADOS_POR_CONSULTA results it returned are classified once each, nothing else; a relevant one was
+    read in this round (``lidas``); ``ja_usado`` only for a reference read in this round or linked to an evidence
+    published in it (``usadas``; B1 of the Coruja on 2af58d5: without it, "already used" waived the reading).
+    Known limit of judgement: an ``irrelevante`` result needs no reading, so a model may still dismiss one unread;
+    the rule only makes the dismissal explicit and recorded. ValueError with what to fix, naming the references."""
+    prefixo = f'{achado_id} (acao=pendencia): '
+    if not isinstance(buscas, list) or len(buscas) > MAXIMO_CONSULTAS_POR_PENDENCIA:
+        raise ValueError(prefixo + 'informe buscas, uma lista de até '
+                         f'{MAXIMO_CONSULTAS_POR_PENDENCIA} consultas (buscas=[] só quando a pendência não vem de uma '
+                         'busca, dito no motivo).')
+    for busca in buscas:
+        if not isinstance(busca, dict) or set(busca) != {'consulta', 'resultados'} or not isinstance(
+                busca['consulta'], str) or not isinstance(busca['resultados'], list):
+            raise ValueError(prefixo + 'cada busca é {"consulta": "...", "resultados": [{"referencia": "...", '
+                             '"classe": "relevante|irrelevante|ja_usado"}]}.')
+        consulta = busca['consulta']
+        if consulta not in registro:
+            raise ValueError(prefixo + f'a consulta "{consulta[:80]}" não foi feita nesta rodada; use a consulta '
+                             'literal de uma busca feita (acao=buscar).')
+        esperadas = registro[consulta][:RESULTADOS_POR_CONSULTA]
+        classes = {}
+        for item in busca['resultados']:
+            if not isinstance(item, dict) or set(item) != {'referencia', 'classe'} or item['classe'] not in CLASSES_DE_RESULTADO:
+                raise ValueError(prefixo + 'cada resultado é {"referencia": "...", "classe": '
+                                 '"relevante|irrelevante|ja_usado"}.')
+            if item['referencia'] in classes:
+                raise ValueError(prefixo + f'a consulta "{consulta[:80]}" classifica a mesma referência duas vezes.')
+            classes[item['referencia']] = item['classe']
+        faltam = [r for r in esperadas if r not in classes]
+        sobram = [r for r in classes if r not in esperadas]
+        if faltam or sobram:
+            # R1 of the Coruja on 2af58d5: name them, so the second attempt can fix exactly those.
+            raise ValueError(prefixo + f'a consulta "{consulta[:80]}" devolveu {len(registro[consulta])} resultado(s); '
+                             f'classifique os {len(esperadas)} primeiros, na ordem devolvida, e só eles'
+                             + (f'. Faltam: {_eco(faltam)}' if faltam else '')
+                             + (f'. Não estão entre os primeiros que ela devolveu: {_eco(sobram[:RESULTADOS_POR_CONSULTA])}'
+                                if sobram else '')
+                             + '.')
+        sem_uso = [r for r, c in classes.items() if c == 'ja_usado' and r not in lidas and r not in usadas]
+        if sem_uso:
+            raise ValueError(prefixo + f'{len(sem_uso)} resultado(s) da consulta "{consulta[:80]}" marcado(s) como '
+                             'ja_usado sem leitura nesta rodada nem evidência publicada que o use: '
+                             + _eco(sem_uso) + '. Leia (acao=ler) ou classifique de outro modo.')
+        nao_lidas = [r for r, c in classes.items() if c == 'relevante' and r not in lidas]
+        if nao_lidas:
+            raise ValueError(prefixo + f'{len(nao_lidas)} resultado(s) relevante(s) da consulta "{consulta[:80]}" sem '
+                             'leitura nesta rodada: leia (acao=ler) antes de manter a pendência; se trouxer o dado, '
+                             'corrija o achado.')
 
 
 def texto(value, label):
@@ -303,6 +387,14 @@ class Fluxo:
             comparacao_processos.estrutura(comparisons)
         reviews = payload.get('revisoes')
         claims = {c['id']: c for c in data['achados']}
+        # R1 (MESA.md 1.4.0 on): before anything is published, as the rest of the review's shape.
+        if instrucoes_mesa.desde(self.instrucoes, (1, 4, 0)) and isinstance(reviews, list):
+            registro = None
+            for item in reviews:
+                if isinstance(item, dict) and item.get('acao') == 'pendencia':
+                    registro = buscas_da_rodada(self.run) if registro is None else registro
+                    conferir_buscas_da_pendencia(item.get('achado_id'), item.get('buscas'), registro,
+                                                 self.references, set(self.evidence_refs.values()))
         if (not isinstance(reviews, list) or len(reviews) != len(claims)
                 or {r.get('achado_id') for r in reviews} != set(claims)):
             raise ValueError('Inclua exatamente uma revisão para cada achado publicado.')
@@ -413,8 +505,9 @@ class Fluxo:
         # Only for rounds frozen with the 1.5.0 prompts or later (R3): a legacy round, resumed or not, goes without it.
         if conferencia_briefing.aplica(self.instrucoes):
             question = self.run / '00_pergunta_original.md'
-            checked = conferencia_briefing.conferir(content, data, self.evidence_refs,
-                                                    question.read_text(encoding='utf-8') if question.is_file() else '')
+            checked = conferencia_briefing.conferir(
+                content, data, self.evidence_refs, question.read_text(encoding='utf-8') if question.is_file() else '',
+                payload.get('decisao_colegiada') if instrucoes_mesa.desde(self.instrucoes, (1, 4, 0)) else None)
             self.artifact('conferencia_briefing', json.dumps({'briefing_sha256': artifact['sha256'], **checked},
                                                              ensure_ascii=False, indent=2), 'json')
             if checked['recusas']:
@@ -456,8 +549,8 @@ class Fluxo:
                     raise ValueError('Entrega estruturada deve ser objeto JSON.')
                 extra = sugestoes_quadros.aplica(self.instrucoes)
                 # B1 of the Coruja on cc01b7a: MESA.md 1.4.0 asks for decisao_colegiada at the top of the synthesis.
-                # It is checked here and kept with the delivery (codex_tentativa_*); the briefing check uses it
-                # from the next commit on.
+                # It is required, checked here, kept with the delivery (codex_tentativa_*) and used by the briefing
+                # check (R12).
                 r12 = instrucoes_mesa.desde(self.instrucoes, (1, 4, 0))
                 allowed = {'geracao_inicial': {'texto', 'achados'},
                            'revisao': {'texto', 'revisoes'} | ({'comparacoes'} if extra else set()),
@@ -467,6 +560,11 @@ class Fluxo:
                     raise ValueError('Campos não autorizados na entrega estruturada: ' + ', '.join(sorted(payload.keys() - allowed)))
                 if 'decisao_colegiada' in payload and payload['decisao_colegiada'] not in DECISOES_COLEGIADAS:
                     raise ValueError('decisao_colegiada: use ha, nao_ha ou nao_se_aplica.')
+                if stage == 'sintese' and r12 and 'decisao_colegiada' not in payload:
+                    # Owner's decision through the Maestro (b): required, so no synthesis skips the R12 check.
+                    raise ValueError('Informe decisao_colegiada na síntese: ha (o corpus traz a decisão do colegiado '
+                                     'sobre o que a pergunta questiona), nao_ha (só votos, pareceres ou propostas) ou '
+                                     'nao_se_aplica (a pergunta não trata de uma decisão).')
                 content = texto(payload.get('texto'), 'Texto da etapa')
                 artifact = self.artifact(stage, content)
                 {'geracao_inicial': self.generation, 'revisao': self.review, 'sintese': self.synthesis}[stage](payload)

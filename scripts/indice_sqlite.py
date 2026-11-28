@@ -544,6 +544,14 @@ def cobertura(root, caso, rodada, geracao='v1'):
     with closing(con):
         result = _base(manifest, 'cobertura')
         result['cobertura'] = _cobertura(con)
+    try:
+        import mapa_paginas
+    except ImportError:  # the portable banco.py copy, without the page map module: the coverage of before
+        mapa_paginas = None
+    if mapa_paginas is not None:
+        # R14 and R7: pages without body text and images to check, from the round's frozen map (rounds frozen
+        # before it have none and keep the coverage of before).
+        result['cobertura'] = mapa_paginas.na_cobertura(result['cobertura'], mapa_paginas.ler(run))
     return _salvar_log(run, result)
 
 

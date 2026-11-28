@@ -10,6 +10,7 @@ from comum import (ROOT, arquivos_do_corpus, arquivos_do_cadastro, carregar_corp
                    escrever_json, sha256, VERSAO_PROMPTS, pasta_preparacao)
 from cadastrar_documentos import _trava
 from fontes_web import arquivos_web, modo_do_caso
+import mapa_paginas
 
 
 @contextmanager
@@ -25,12 +26,24 @@ def preparar_pasta_rodada(destino: Path):
         work.rename(destino)
 
 
-def criar_rodada(root: Path, identifier: str, question: str, *, tipo='piloto', modelo=None, indice=None, caso=None):
+def mapear_paginas(pdf):
+    """The default page measurer (R14 and R7): a new isolated extraction process (SEG-01)."""
+    import fila_extracao
+    return fila_extracao.mapear_paginas(pdf)
+
+
+def criar_rodada(root: Path, identifier: str, question: str, *, tipo='piloto', modelo=None, indice=None, caso=None,
+                 mapear=None):
+    mapear = mapear or mapear_paginas
+    # The page measures go before the cadastro lock; what changes meanwhile is measured when freezing.
+    previas = mapa_paginas.preparar(root, caso, mapear) if caso is not None else None
     with _trava(root):
-        return _criar_rodada(root, identifier, question, tipo=tipo, modelo=modelo, indice=indice, caso=caso)
+        return _criar_rodada(root, identifier, question, tipo=tipo, modelo=modelo, indice=indice, caso=caso,
+                             mapear=mapear, mapas=previas)
 
 
-def _criar_rodada(root: Path, identifier: str, question: str, *, tipo='piloto', modelo=None, indice=None, caso=None):
+def _criar_rodada(root: Path, identifier: str, question: str, *, tipo='piloto', modelo=None, indice=None, caso=None,
+                  mapear=None, mapas=None):
     if not re.fullmatch(r'R[0-9]{3,6}', identifier):
         raise ValueError('Usar ID de R001 a R999999, com pelo menos tres digitos.')
     if not question.strip():
@@ -92,6 +105,9 @@ def _criar_rodada(root: Path, identifier: str, question: str, *, tipo='piloto', 
             # Explicit UI selection is frozen without changing the global active case.
             escrever_json(inputs / 'configuracao.json', config)
             next(x for x in frozen if x['arquivo'] == 'entradas/configuracao.json')['sha256'] = sha256(inputs / 'configuracao.json')
+        if mapa_paginas._pdfs(manifest):
+            # R14 and R7: the page map, frozen with the inputs (a follow-up round copies it with them).
+            frozen.append(mapa_paginas.montar(work, manifest, frozen, root, case_id, mapear or mapear_paginas, mapas))
         (work / '00_pergunta_original.md').write_text(question, encoding='utf-8')
         frozen.append({'arquivo':'00_pergunta_original.md', 'sha256':sha256(work / '00_pergunta_original.md')})
         (work / 'saidas').mkdir()
@@ -125,8 +141,15 @@ def main():
     parser.add_argument('--sem-indice', action='store_true', help='Congelar sem SQLite; registrar motivo no inventario.')
     args = parser.parse_args()
     question = Path(args.pergunta_arquivo).read_text(encoding='utf-8-sig')
-    print(criar_rodada(ROOT, args.id, question, tipo=args.tipo, modelo=args.modelo,
-                       indice=False if args.sem_indice else None))
+    run = criar_rodada(ROOT, args.id, question, tipo=args.tipo, modelo=args.modelo,
+                       indice=False if args.sem_indice else None)
+    print(run)
+    mapa = mapa_paginas.ler(run)
+    if mapa and mapa.get('aviso_extrator'):
+        print(f"Aviso: {mapa['aviso_extrator']}")
+    for documento in (mapa or {}).get('documentos', []):
+        if documento['mapa_paginas'] != 'mapeado':
+            print(f"Aviso: {documento['documento_id']} sem mapa de páginas: {documento['motivo_mapa']}")
 
 
 if __name__ == '__main__':

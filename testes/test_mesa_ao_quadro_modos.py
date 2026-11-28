@@ -14,7 +14,7 @@ import threading
 import unittest
 
 import test_mesa_ao_quadro as mq  # módulo, para não recoletar os TestCases dele
-from agente_fluxo_fixture import aguardar_fim, esperar
+from agente_fluxo_fixture import aguardar_fim, decisao_da_rodada, esperar
 from codex_apuracao import ACTIVE, Conversas
 from interface_pesquisa import Servidor
 from modelo_pasta import copiar
@@ -66,8 +66,8 @@ class MesaNoModoMesaTest(mq.Mesa, mq.QuadrosPelaMesa, unittest.TestCase):
                     '- A001 v1: o contrato 041/2025 declara valor global de R$ 8.750.000,00, assinatura em 3 de '
                     f'março de 2025 e a Construtora Horizonte Azul como contratada. [fonte:{referencia}]\n')
         tool({'acao': 'guardar', 'etapa': 'sintese', 'texto': json.dumps({'texto': briefing, 'destinos': [
-            {'achado_id': 'A001', 'destino': 'fora_do_briefing', 'motivo': 'Sustentado; fora do texto principal.'}]},
-            ensure_ascii=False)})
+            {'achado_id': 'A001', 'destino': 'fora_do_briefing', 'motivo': 'Sustentado; fora do texto principal.'}],
+            **decisao_da_rodada(meta().get('instrucoes'))}, ensure_ascii=False)})
         turno = meta()['turn_id']
         cls.gerenciador.rpc.emit('item/completed', {'item': {'id': 'msg-' + turno, 'type': 'agentMessage',
                                  'phase': 'final_answer', 'text': 'Etapa sintética entregue.'}})

@@ -24,7 +24,7 @@ from comum import ROOT, arquivos_do_corpus, dentro, escrever_json, ler_json, sha
 from criar_caso import EXTENSOES
 import ocr
 from extrair_office import EXTENSOES as EXTENSOES_OFFICE, EXTENSOES_MACRO, extrair_office, formato_office
-from extrair_pdf import extrair_pdf
+from extrair_pdf import VERSAO_EXTRATOR as VERSAO_EXTRATOR_PDF, extrair_pdf
 from lixeira import conferir_disponivel
 import fontes_web as fontes_web_mod
 import trava_cadastro
@@ -158,9 +158,19 @@ def _precisa_reprocessar_ocr(info):
     return falhou or (bool(info.get('paginas_sem_texto')) and not info.get('ocr_tentado'))
 
 
-def _resumo_pdfs(pdfs, processed):
+def _extrator_antigo(info):
+    """R14: a readable PDF extracted before the version mark or by an older one; ``--preparar-pdfs`` extracts it
+    again, in a new corpus version (new batch, new manifest), and the rounds keep the copies they froze."""
+    return bool(info) and info.get('estado') != 'erro' and info.get('versao_extrator') != VERSAO_EXTRATOR_PDF
+
+
+def _refazer_pdf(operacao, info):
+    return operacao == 'preparacao_pdfs_cadastrados' and (_precisa_reprocessar_ocr(info) or _extrator_antigo(info))
+
+
+def _resumo_pdfs(pdfs, processed, por_versao=0):
     infos = [d['extracao_pdf'] for d in pdfs.values()]
-    return {'pdfs': len(pdfs), 'processados_agora': processed,
+    return {'pdfs': len(pdfs), 'processados_agora': processed, 'refeitos_por_versao_extrator': por_versao,
             **{state: sum(i['estado'] == state for i in infos) for state in ('extraido', 'parcial', 'sem_texto', 'erro')},
             'paginas_texto_nativo': sum(len(i['paginas_texto_nativo']) if 'paginas_texto_nativo' in i
                                         else i.get('paginas_com_texto', 0) for i in infos),
@@ -228,7 +238,7 @@ def _precisa_extrair(tipo, doc, operacao, ocr_imagens):
         # A repeated successful/empty/partial extraction is not silently replaced.
         # Re-sending an errored PDF explicitly permits another attempt in a new batch.
         existing = doc.get('extracao_pdf') if doc else None
-        reprocess = operacao == 'preparacao_pdfs_cadastrados' and _precisa_reprocessar_ocr(existing)
+        reprocess = _refazer_pdf(operacao, existing)
         return not (existing and existing['estado'] != 'erro' and not reprocess)
     if tipo == 'office':
         # Same rule as PDF: a readable result is kept; re-sending a refused/failed file retries it.
@@ -521,12 +531,14 @@ def publicar(root, plano, trabalho, resultados, *, ligar=False):
             _trazer(Path(trabalho) / item['copia'], target, ligar)
             if sha256(target) != doc['sha256']:
                 raise ValueError('Lote não cadastrado: cópia divergente; nenhum arquivo confirmado.')
-        processed = 0
+        processed = por_versao = 0
         for identifier, doc in pdfs.items():
             existing = doc.get('extracao_pdf')
-            reprocess = operacao == 'preparacao_pdfs_cadastrados' and _precisa_reprocessar_ocr(existing)
+            reprocess = _refazer_pdf(operacao, existing)
             if existing and existing['estado'] != 'erro' and not reprocess:
                 continue
+            if reprocess and not _precisa_reprocessar_ocr(existing):
+                por_versao += 1
             doc['extracao_pdf'], texto = _extracao(fontes.get(identifier), resultados, trabalho, 'pdf', '.pdf', identifier)
             doc['paginas_pdf'] = doc['extracao_pdf']['paginas_pdf']
             if texto is not None:
@@ -535,7 +547,8 @@ def publicar(root, plano, trabalho, resultados, *, ligar=False):
                 _substituir_derivado(doc, {'arquivo': f'{prefix}/derivados/{target.name}', 'sha256': sha256(target),
                                            'tipo': 'texto_extraido_pdf', 'origem_sha256': doc['sha256'],
                                            'metodo': doc['extracao_pdf']['metodo'],
-                                           'paginas_origem': doc['extracao_pdf']['paginas_origem']})
+                                           'paginas_origem': doc['extracao_pdf']['paginas_origem'],
+                                           'versao_extrator': doc['extracao_pdf'].get('versao_extrator')})
             processed += 1
         office_processed = 0
         for identifier, doc in offices.items():
@@ -595,7 +608,7 @@ def publicar(root, plano, trabalho, resultados, *, ligar=False):
             elif doc['id'] in images and doc.get('ocr_imagem'):
                 item['ocr_imagem'] = deepcopy(doc['ocr_imagem'])
                 item['derivados'] = deepcopy(doc['derivados'])
-        summary = _resumo_pdfs(pdfs, processed)
+        summary = _resumo_pdfs(pdfs, processed, por_versao)
         receipt = {'lote_id': batch, 'caso_id': caso, 'corpus_id': manifest['corpus_id'],
                    'operacao': operacao, 'recebido_em_utc': datetime.now(timezone.utc).isoformat(),
                    'recebidos': len(receipts), 'novos': len(incoming),
