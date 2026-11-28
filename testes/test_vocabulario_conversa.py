@@ -24,10 +24,19 @@ class VocabularioConversaTest(unittest.TestCase):
         self.assertEqual(autorizacao.destino_inicial({'papel': 'leitor', 'casos': ['a b&c']}), '/?area=conversa&caso=a%20b%26c')
 
     def test_mensagem_do_leitor_de_pdf_ausente_fala_a_lingua_da_pessoa(self):
-        with patch.dict(sys.modules, {'pypdf': None}):
-            fonte = Path(extrair_pdf.__file__).read_text(encoding='utf-8')
-        self.assertNotIn('Codex', fonte.split('def ', 1)[0] + fonte, 'a mensagem não manda ninguém ao runtime do Codex')
-        self.assertIn('A leitura de PDF não está disponível neste servidor. Peça a quem administra a Mesa para instalar as dependências de `requirements.txt`.', fonte)
+        """O caminho de verdade: extrair_pdf sem o pypdf (ImportError) devolve a mensagem que a pessoa lê no recibo, sem "Codex" nem nome de módulo."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as pasta:
+            origem = Path(pasta) / 'sem_leitor.pdf'
+            origem.write_bytes(b'%PDF-1.4 bytes sinteticos so para exercitar a dependencia ausente')
+            destino = Path(pasta) / 'derivados'     # a pasta dos derivados nasce na extração
+            with patch.dict(sys.modules, {'pypdf': None}):    # import pypdf -> ImportError
+                resultado = extrair_pdf.extrair_pdf(origem, 'D001', destino)
+        mensagem = resultado['mensagem']
+        self.assertEqual(mensagem, 'A leitura de PDF não está disponível neste servidor. Peça a quem administra a Mesa para instalar as dependências de `requirements.txt`.')
+        for palavra in ('Codex', 'codex', 'pypdf', 'runtime', 'Python'):
+            self.assertNotIn(palavra, mensagem, palavra)
+        self.assertEqual(resultado.get('paginas_pdf'), None)
 
 
 if __name__ == '__main__':

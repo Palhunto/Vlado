@@ -69,8 +69,20 @@ test('convidado: entra pelo endereço novo (o do servidor, /?area=conversa) e fi
   assert.equal(rota(mesa).get('area'), 'conversa');
 });
 
-test('o texto da tela não diz "codex" (o nome interno fica nos identificadores)', async () => {
-  const mesa = await abrir('?area=conversa&caso=alfa');
-  const visivel = [...mesa.doc.querySelectorAll('h1,h2,h3,h4,p,label,button,a,summary,legend,option')].map(no => no.textContent).join(' ');
-  assert.doesNotMatch(visivel, /codex/i);
+test('o texto da tela não diz "codex": nem no texto visível, nem no que a leitura de tela e o mouse mostram (aria-label, title, placeholder, alt), nem nos links', async () => {
+  for (const url of ['?area=conversa&caso=alfa', '?area=documentos&caso=alfa', '?area=inicio']) {
+    const mesa = await abrir(url);
+    const nos = [...mesa.doc.querySelectorAll('*')];
+    const texto = nos.filter(no => !['SCRIPT', 'STYLE', 'TEMPLATE'].includes(no.tagName)).map(no => [...(no.childNodes || [])].filter(n => n.nodeType === 3).map(n => n.textContent).join(' ')).join(' ');
+    assert.doesNotMatch(texto, /codex/i, `${url}: texto visível`);
+    const atributos = nos.flatMap(no => ['aria-label', 'title', 'placeholder', 'alt', 'aria-description', 'data-nome'].map(a => no.getAttribute?.(a) || '')).join(' ');
+    assert.doesNotMatch(atributos, /codex/i, `${url}: atributos que a pessoa lê`);
+    const links = nos.filter(no => no.tagName === 'A').map(no => no.getAttribute('href') || '').join(' ');
+    assert.doesNotMatch(links, /area=codex|codex-conversa/, `${url}: endereços dos links`);
+    // as opções do seletor de conversas, os rótulos de botão e o título da página também
+    assert.doesNotMatch(String(mesa.doc.title || ''), /codex/i, `${url}: título`);
+  }
+  const ingles = await abrir('?area=conversa&caso=alfa', {idioma: 'en'});
+  const emIngles = [...ingles.doc.querySelectorAll('h1,h2,h3,h4,p,label,button,a,summary,legend,option')].map(no => no.textContent).join(' ');
+  assert.doesNotMatch(emIngles, /codex/i, 'em inglês também');
 });
