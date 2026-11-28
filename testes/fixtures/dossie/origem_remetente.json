@@ -1,13 +1,13 @@
 {
  "atualizada_em_utc": "2026-11-29T15:00:00+00:00",
  "atualizada_por": "Ana Lima",
- "id": "Ofb8f5f4122a14394964758393b1ba432",
+ "id": "O9564f38bda2244b69f505297d3a215a1",
  "recebido_em": "2026-11-11",
  "registrada_em_utc": "2026-11-29T15:00:00+00:00",
  "registrada_por": "Ana Lima",
  "remetente": "Secretaria de Obras",
  "rotulo": "Remetente institucional",
- "sha256": "5c69c0e88347c769b54b4ee8fdc909f3c0862a59e10578b135333b5aac7d89dd",
+ "sha256": "4865479b4baed2430981d07cb0962d6a57de0f7873b61fa550e6bd56833f4ed6",
  "tipo": "remetente_institucional",
  "versoes": 1
 }

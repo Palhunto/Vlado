@@ -14,14 +14,14 @@
       "D001"
      ],
      "identificador": "AF-alpha-01",
-     "trecho": "A fonte declara valor 12."
+     "trecho_na_entrega": "A fonte declara valor 12."
     },
     {
      "documentos": [
       "D001"
      ],
      "identificador": "AF-alpha-02",
-     "trecho": "O valor foi pago em 2021."
+     "trecho_na_entrega": "O valor foi pago em 2021."
     }
    ],
    "bloqueios_da_entrega": [],
@@ -36,7 +36,8 @@
       "falta o registro do outro lado"
      ],
      "identificador": "AF-alpha-01",
-     "trecho": "A fonte declara valor 12."
+     "trecho": "A fonte declara valor 12.",
+     "trecho_na_entrega": "A fonte declara valor 12."
     },
     {
      "bloqueia_a_entrega": false,
@@ -47,7 +48,8 @@
       "falta o registro do outro lado"
      ],
      "identificador": "AF-alpha-02",
-     "trecho": "O valor foi pago em 2021."
+     "trecho": "O valor foi pago em 2021.",
+     "trecho_na_entrega": "O valor foi pago em 2021."
     },
     {
      "bloqueia_a_entrega": false,
@@ -58,7 +60,8 @@
       "falta o registro do outro lado"
      ],
      "identificador": "AF-alpha-03",
-     "trecho": "A obra parou em março."
+     "trecho": "A obra parou em março.",
+     "trecho_na_entrega": "A obra parou em março."
     }
    ],
    "motivo_da_entrega_bloqueada": null,
@@ -90,7 +93,7 @@
      "sustentada": 0
     }
    },
-   "texto_id": "C11addf8de21046cc899b7b9594b453e3",
+   "texto_id": "C58b722c4ca554118a1cc7d57d1ea7481",
    "titulo": "Reportagem sintética",
    "versao_do_texto": 1
   }

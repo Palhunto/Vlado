@@ -20,8 +20,8 @@
   "quem": "Assessoria da Prefeitura de Vila Serena",
   "responsavel": "Ana Lima"
  },
- "diligencia_id": "Gf7d8590f5d0a4d89a04a934d4b894a19",
- "id": "Yd71d0f70669d4dfca6f819c51c964e4d",
+ "diligencia_id": "G42dbe8d299fa4a47bb65358de21d1d3d",
+ "id": "Ydb78111bd77b429887c1fd6b4d391def",
  "registrada_em_utc": "2026-11-29T15:00:00+00:00",
  "registrada_por": "Ana Lima",
  "resposta": {
@@ -40,7 +40,7 @@
   }
  ],
  "sem_resposta_ate": null,
- "sha256": "38902a49a9c055a166312ff812d5e9869300ed3f273c09cc5fd46fa921547dfd",
+ "sha256": "f1c95959550b9f427224a75330c856bcacb9c4157ca65ddcf7b670825b3821a7",
  "situacao": "respondeu",
  "uso_na_materia": null,
  "versoes": 2
