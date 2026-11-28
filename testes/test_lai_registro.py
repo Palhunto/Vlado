@@ -469,6 +469,24 @@ class DiasSemExpedienteTest(Base):
         self.assertEqual(retirada['situacao'], 'aguardando_resposta')
 
 
+    def test_suspensao_futura_sem_fim_nao_esconde_o_prazo_que_termina_antes_dela(self):
+        """N1 da Coruja: a resposta vence em 14/12 e a suspensão sem fim começa em 25/12; o prazo de 14/12 aparece, hoje antes ou
+        depois do início, e só a janela da reclamação, que passa de 25/12, fica sem data."""
+        fonte = {'norma': 'Medida Provisória de exemplo', 'artigo': 'art. 6º', 'url': 'https://exemplo.gov.br/mp'}
+        p = self.criar(data='2026-11-20', hora='10:00', hoje=date(2026, 12, 8))
+        aberta = self.evento(p, 'suspensao', {'inicio': '2026-12-25', 'fonte': fonte}, hoje=date(2026, 12, 8))
+        self.assertEqual((aberta['situacao'], aberta['proximo_prazo']['data'], aberta['proximo_prazo']['etapa']),
+                         ('aguardando_resposta', '2026-12-14', 'resposta'))
+        self.assertEqual([i['etapa'] for i in aberta['prazos_calculados']], ['resposta'])
+        recl = next(e for e in aberta['eventos_disponiveis'] if e['tipo'] == 'reclamacao')
+        self.assertEqual((recl['disponivel'], recl['razao']), (False, 'janela_sem_data_por_suspensao'))
+        self.assertIn('serão suspensos a partir de 25/12/2026', next(a for a in aberta['avisos'] if a['codigo'] == 'prazos_suspensos')['texto'])
+        depois = reg.detalhe(self.root, 'alpha', p['id'], date(2027, 1, 15))
+        resposta = depois['prazos_calculados'][0]
+        self.assertEqual((resposta['data'], resposta['estado']), ('2026-12-14', 'vencido_sem_registro'))
+        self.assertEqual(reg.listar(self.root, 'alpha', date(2027, 1, 15))['pedidos'][0]['id'], p['id'])
+
+
 class ReencaminhamentoTest(Base):
     def test_reencaminhar_cria_o_pedido_novo_ligado_ao_original_com_o_d0_do_recebimento(self):
         hoje = date(2026, 3, 16)

@@ -3,6 +3,7 @@
 Prazos que a pessoa informa quando o ente não tem perfil (nunca conferidos pelo Vlado), prazos em dias úteis, suspensão de
 prazo com a fonte, e o pedido reencaminhado que nasce com o D0 do recebimento. O motor de ``test_lai.py`` não muda. Sem I/O.
 """
+from copy import deepcopy
 from datetime import date
 from pathlib import Path
 import sys
@@ -41,7 +42,7 @@ class PerfilInformadoTest(unittest.TestCase):
         self.assertEqual([i['id'] for i in p['instancias']], ['instancia-1', 'instancia-2'])
         # Cada prazo leva a fonte que a pessoa deu, com a data em que ela informou.
         self.assertEqual(p['resposta']['prazo']['fonte'], {'norma': 'Resolução 12/2020 da Assembleia', 'artigo': 'arts. 5º a 9º',
-                                                            'url': 'https://exemplo.leg.br/res12', 'conferida_em': '2026-12-10'})
+                                                            'url': 'https://exemplo.leg.br/res12', 'informada_em': '2026-12-10'})
         self.assertEqual(lai.validar_perfil(p), p)
 
     def test_o_calculo_pelo_perfil_informado_leva_a_marca_de_nao_conferido(self):
@@ -196,6 +197,164 @@ class PedidoReencaminhadoTest(unittest.TestCase):
         cal = lai.montar_calendario(FEDERAL, FERIADOS)
         pendente = lai.avaliar(FEDERAL, cal, [{'tipo': 'protocolo', 'data': '2026-03-13'}], '2026-03-16')['cadeias'][0]
         self.assertEqual((pendente['estado'], pendente['falta']), ('pendente', ['hora_do_protocolo']))
+
+
+class SuspensaoPorEtapaTest(unittest.TestCase):
+    """N1 e N2 da Coruja: o corte da suspensão sem fim é por etapa, comparando o prazo com o INÍCIO dela (não com hoje), e o ajuste
+    para dia útil também pula dia suspenso."""
+    FONTE = {'norma': 'Medida Provisória de exemplo', 'url': 'https://exemplo.gov.br/mp'}
+    PROTOCOLO = [{'tipo': 'protocolo', 'data': '2026-11-20', 'hora': '10:00', 'fuso': 'America/Sao_Paulo'}]
+
+    def avaliar(self, hoje, inicio='2026-12-25', fim=None):
+        cal = lai.montar_calendario(FEDERAL, FERIADOS, suspensoes=[{'inicio': inicio, 'fim': fim, 'fonte': self.FONTE}])
+        return lai.avaliar(FEDERAL, cal, self.PROTOCOLO, hoje)['cadeias'][0]
+
+    def test_o_prazo_que_termina_antes_do_inicio_da_suspensao_sai_normal_com_hoje_antes_do_inicio(self):
+        cadeia = self.avaliar('2026-12-08')  # a suspensão começa em 25/12 e ainda não começou
+        resposta = cadeia['etapas'][0]
+        self.assertEqual((cadeia['estado'], resposta['estado'], resposta['vencimento_inicial']['data'], resposta['vencimento_prorrogado']['data']),
+                         ('aguardando', 'aguardando', '2026-12-14', '2026-12-23'))
+        aviso = next(a for a in cadeia['avisos'] if a['codigo'] == 'prazos_suspensos')
+        self.assertEqual(aviso['data'], '2026-12-25')
+        self.assertIn('serão suspensos a partir de 25/12/2026', aviso['texto'])
+        self.assertIn('Medida Provisória de exemplo', aviso['texto'])
+
+    def test_o_prazo_que_termina_antes_do_inicio_continua_vencido_com_hoje_dentro_da_suspensao(self):
+        cadeia = self.avaliar('2027-01-15')  # um prazo vencido em 14/12 continua vencido em 15/01
+        resposta = cadeia['etapas'][0]
+        self.assertEqual((cadeia['estado'], resposta['vencimento_inicial']['data']), ('vencida_sem_resposta_registrada', '2026-12-14'))
+        self.assertIn('resposta_vencida', [a['codigo'] for a in cadeia['avisos']])
+        self.assertIn('estão suspensos desde 25/12/2026', next(a for a in cadeia['avisos'] if a['codigo'] == 'prazos_suspensos')['texto'])
+
+    def test_so_fica_sem_data_a_etapa_que_atravessa_o_inicio(self):
+        for hoje in ('2026-12-08', '2027-01-15'):
+            with self.subTest(hoje=hoje):
+                cadeia = self.avaliar(hoje)
+                self.assertEqual([e['id'] for e in cadeia['etapas']], ['resposta'], 'a janela da reclamação (23/12 a 04/01) passa de 25/12')
+        antes = lai.avaliar(FEDERAL, lai.montar_calendario(FEDERAL, FERIADOS), self.PROTOCOLO, '2026-12-08')['cadeias'][0]
+        self.assertEqual([e['id'] for e in antes['etapas']], ['resposta', 'reclamacao'], 'sem suspensão a janela existe')
+
+    def test_a_resposta_que_atravessa_o_inicio_deixa_a_cadeia_sem_data_e_avisa(self):
+        for hoje in ('2026-12-01', '2026-12-20'):
+            with self.subTest(hoje=hoje):
+                cadeia = self.avaliar(hoje, inicio='2026-12-10')
+                self.assertEqual((cadeia['estado'], cadeia['etapas']), ('suspenso', []))
+                self.assertEqual(cadeia['suspensao'], {'inicio': '2026-12-10'})
+                self.assertEqual([a['codigo'] for a in cadeia['avisos']], ['prazos_suspensos'])
+
+    def test_a_suspensao_que_termina_nao_esconde_nada(self):
+        cadeia = self.avaliar('2026-12-08', fim='2026-12-27')
+        self.assertEqual([e['id'] for e in cadeia['etapas']], ['resposta', 'reclamacao'])
+
+    def test_o_ajuste_para_dia_util_pula_o_dia_suspenso(self):
+        """Contados 20 dias de 15/11, o bruto cai no sábado 05/12; segunda 07 a sexta 11 estão suspensas: o vencimento é 14/12."""
+        cal = lai.montar_calendario(FEDERAL, FERIADOS, suspensoes=[{'inicio': '2026-12-07', 'fim': '2026-12-11', 'fonte': self.FONTE}])
+        r = lai.fim_do_prazo(FEDERAL, cal, '2026-11-15', 20)
+        self.assertEqual((r['bruta'], r['data'], r['ajustado'], r['motivo_do_ajuste'], r['ajustado_por_suspensao']),
+                         ('2026-12-05', '2026-12-14', True, 'fim_de_semana', True))
+        sem = lai.fim_do_prazo(FEDERAL, lai.montar_calendario(FEDERAL, FERIADOS), '2026-11-15', 20)
+        self.assertEqual((sem['data'], 'ajustado_por_suspensao' in sem), ('2026-12-07', False))
+
+    def test_o_ajuste_que_cai_dentro_de_suspensao_sem_fim_nao_tem_data(self):
+        cal = lai.montar_calendario(FEDERAL, FERIADOS, suspensoes=[{'inicio': '2026-12-07', 'fonte': self.FONTE}])
+        with self.assertRaisesRegex(lai.PrazoSuspenso, 'sem data de fim'):
+            lai.fim_do_prazo(FEDERAL, cal, '2026-11-15', 20)
+
+    def test_a_prorrogacao_que_atravessa_a_suspensao_fica_sem_data_e_a_resposta_nao_vence_sem_aviso(self):
+        eventos = [*self.PROTOCOLO, {'tipo': 'prorrogacao', 'comunicada_em': '2026-12-10', 'justificativa': True}]
+        cal = lai.montar_calendario(FEDERAL, FERIADOS, suspensoes=[{'inicio': '2026-12-20', 'fonte': self.FONTE}])
+        cadeia = lai.avaliar(FEDERAL, cal, eventos, '2027-01-15')['cadeias'][0]
+        resposta = cadeia['etapas'][0]
+        self.assertEqual(resposta['vencimento_inicial']['data'], '2026-12-14')
+        self.assertNotIn('vencimento_prorrogado', resposta)
+        self.assertEqual(resposta['prorrogado_sem_data'], {'suspensa_desde': '2026-12-20'})
+        self.assertEqual(resposta['estado'], 'aguardando', 'sem data para comparar, não se diz que venceu')
+        self.assertNotIn('resposta_vencida', [a['codigo'] for a in cadeia['avisos']])
+
+
+class SuspensaoSemFonteETetoDeAnoTest(unittest.TestCase):
+    def test_suspensao_sem_fonte_ou_com_fonte_incompleta_e_recusada(self):
+        for fonte in (None, {}, 'norma', {'norma': 'MP'}, {'url': 'https://exemplo.gov.br/mp'},
+                      {'norma': 'MP', 'url': 'http://exemplo.gov.br/mp'}, {'norma': ' ', 'url': 'https://exemplo.gov.br/mp'},
+                      {'norma': 'MP', 'url': 'https://exemplo.gov.br/mp', 'extra': 'x'}):
+            with self.subTest(fonte=fonte), self.assertRaisesRegex(lai.ErroLai, 'fonte'):
+                lai.montar_calendario(FEDERAL, FERIADOS, suspensoes=[{'inicio': '2026-03-05', 'fim': '2026-03-10', 'fonte': fonte}])
+        with self.assertRaisesRegex(lai.ErroLai, 'fonte'):
+            lai.montar_calendario(FEDERAL, FERIADOS, suspensoes=[{'inicio': '2026-03-05', 'fim': '2026-03-10'}])
+        valida = {'norma': 'MP', 'artigo': 'art. 1º', 'url': 'https://exemplo.gov.br/mp'}
+        self.assertEqual(lai.montar_calendario(FEDERAL, FERIADOS, suspensoes=[{'inicio': '2026-03-05', 'fonte': valida}]).suspensoes[0][2], valida)
+
+    def test_ha_teto_de_ano_e_a_data_absurda_vira_erro_de_formulario_e_nao_overflow(self):
+        for ruim in ('9999-12-30', '9999-12-31', '2101-01-01', '1999-12-31', '0001-01-01'):
+            with self.subTest(data=ruim):
+                with self.assertRaisesRegex(lai.ErroLai, 'entre 2000 e 2100'):
+                    lai.calcular(FEDERAL, calendario(FEDERAL), {'data': ruim, 'hora': '10:00'})
+        with self.assertRaisesRegex(lai.ErroLai, 'entre 2000 e 2100'):
+            lai.montar_calendario(FEDERAL, FERIADOS, suspensoes=[{'inicio': '2026-03-05', 'fim': '9999-12-31', 'fonte': SuspensaoPorEtapaTest.FONTE}])
+        with self.assertRaisesRegex(lai.ErroLai, 'entre 2000 e 2100'):
+            lai.perfil_informado(informados(), ENTE, 'Ana Lima', '9999-01-01')
+        with self.assertRaises(lai.ErroLai):
+            lai.fim_do_prazo(FEDERAL, calendario(FEDERAL), '9999-12-30', 20)
+        r = lai.calcular(FEDERAL, calendario(FEDERAL), {'data': '2100-06-30', 'hora': '10:00'})  # perto do teto ainda calcula
+        self.assertEqual(r['estado'], 'calculado')
+        with self.assertRaises(lai.ErroLai):  # e o prazo que passaria do teto é erro de dado, nunca OverflowError
+            lai.calcular(FEDERAL, calendario(FEDERAL), {'data': '2100-12-31', 'hora': '10:00'})
+
+    def test_o_ente_que_nao_e_um_dicionario_e_recusado(self):
+        for ruim in (None, 'Assembleia', ['estadual'], 7):
+            with self.subTest(ente=ruim), self.assertRaisesRegex(lai.ErroLai, 'ente'):
+                lai.perfil_informado(informados(), ruim, 'Ana Lima', '2026-12-10')
+
+
+class PrazoInformadoPelaPessoaTest(unittest.TestCase):
+    """N5 e N6 da Coruja: o aviso diz que o prazo é o que a pessoa informou, e o perfil informado não leva data de conferência."""
+    PROTOCOLO = [{'tipo': 'protocolo', 'data': '2026-03-02', 'hora': '10:00'}]
+
+    def avisos(self, p, hoje):
+        return lai.avaliar(p, calendario(p), self.PROTOCOLO, hoje)['cadeias'][0]['avisos']
+
+    def test_cada_aviso_de_prazo_diz_que_o_prazo_foi_informado_pela_pessoa(self):
+        p = perfil()
+        for hoje, codigo in (('2026-03-23', 'resposta_vence'), ('2026-04-10', 'resposta_vencida')):
+            with self.subTest(codigo=codigo):
+                aviso = next(a for a in self.avisos(p, hoje) if a['codigo'] == codigo)
+                self.assertEqual(aviso['informado_pela_pessoa'], 'Ana Lima')
+                self.assertTrue(aviso['texto'].endswith('(Pelos prazos que Ana Lima informou, não conferidos pelo Vlado.)'), aviso['texto'])
+                self.assertEqual(aviso['texto'].count('Pelos prazos que'), 1, 'a marca entra uma vez só')
+
+    def test_o_prazo_de_perfil_conferido_nao_leva_a_marca(self):
+        for aviso in self.avisos(FEDERAL, '2026-03-22') + self.avisos(FEDERAL, '2026-05-01'):
+            self.assertNotIn('informado_pela_pessoa', aviso)
+            self.assertNotIn('Pelos prazos que', aviso['texto'])
+
+    def test_os_avisos_de_fuso_e_de_calendario_nao_levam_a_marca(self):
+        p = perfil()
+        eventos = [{'tipo': 'protocolo', 'data': '2018-03-02', 'hora': '10:00'}]
+        avisos = lai.avaliar(p, calendario(p), eventos, '2018-03-05')['cadeias'][0]['avisos']
+        codigos = [a['codigo'] for a in avisos]
+        self.assertIn('fuso_anterior_a_2019', codigos)
+        self.assertIn('feriados_nacionais_ausentes', codigos)
+        self.assertTrue(all('informado_pela_pessoa' not in a for a in avisos), codigos)
+
+    def test_o_perfil_informado_leva_a_data_de_quando_informou_e_nunca_conferida_em(self):
+        p = perfil()
+        fontes = [p['resposta']['prazo']['fonte'], p['contagem']['vencimento_sem_expediente']['fonte'],
+                  *(i['recorrer']['fonte'] for i in p['instancias'])]
+        for fonte in fontes:
+            self.assertEqual(fonte['informada_em'], '2026-12-10')
+            self.assertNotIn('conferida_em', fonte)
+        self.assertIsNone(p['conferido_em'])
+
+    def test_a_validacao_nao_deixa_conferida_em_num_perfil_informado_nem_informada_em_num_conferido(self):
+        informado = perfil()
+        informado['resposta']['prazo']['fonte'] = {**informado['resposta']['prazo']['fonte'], 'conferida_em': '2026-12-10'}
+        with self.assertRaisesRegex(lai.ErroLai, 'não leva data de conferência'):
+            lai.validar_perfil(informado)
+        conferido = deepcopy(FEDERAL)
+        fonte = conferido['resposta']['prazo']['fonte']
+        conferido['resposta']['prazo']['fonte'] = {**{k: v for k, v in fonte.items() if k != 'conferida_em'}, 'informada_em': '2026-11-27'}
+        with self.assertRaisesRegex(lai.ErroLai, 'conferida_em'):
+            lai.validar_perfil(conferido)
 
 
 if __name__ == '__main__':

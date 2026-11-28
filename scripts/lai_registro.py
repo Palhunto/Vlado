@@ -529,8 +529,10 @@ def _eventos_disponiveis(perfil, cadeia, efetivos, hoje, encerrado):
          fechado or ('resposta_ja_registrada' if teve_resposta else 'prorrogacao_ja_registrada' if teve_prorrogacao else None))
     etapas = {e['id']: e for e in (cadeia or {}).get('etapas', [])}
     recl = etapas.get('reclamacao')
+    suspensa = bool(perfil and perfil.get('omissao') and any(a['codigo'] == 'prazos_suspensos' for a in (cadeia or {}).get('avisos', [])))
+    razao_sem_janela = 'janela_sem_data_por_suspensao' if suspensa else 'sem_omissao_no_perfil'
     item('reclamacao', bool(recl) and recl['estado'] in ('aberta', 'a_abrir', 'perdida') and not encerrado and not any(
-        e['tipo'] == 'reclamacao' for e in efetivos), fechado or (None if recl else 'sem_omissao_no_perfil'),
+        e['tipo'] == 'reclamacao' for e in efetivos), fechado or (None if recl else razao_sem_janela),
          **({'abre': recl['abre']} if recl else {}))
     if perfil:
         for inst in perfil['instancias']:
