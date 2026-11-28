@@ -2888,6 +2888,8 @@ window.VLADO_I18N_EN = {
     caso_inexistente: "This investigation does not exist; documents are never added to another investigation automatically.",
     campos_nao_permitidos: "Guests can only send the question and the conversation.",
     exemplo_sem_documentos: "The example does not accept documents. To use your own, create an investigation.",
+    ritmo_de_perguntas: "You sent {limite} questions in {minutos} minutes, this account's limit. Nothing was charged and the conversations stay open. Send this question in a few minutes.",
+    complementos_demais: "This conversation reached {limite} follow-ups, the limit per conversation. Nothing was charged. Open a new conversation to continue the investigation.",
     convite_invalido: "Invalid, expired or revoked invitation.",
     cota_diaria_esgotada: "Daily limit of {cota} question(s) reached. Try again tomorrow.",
     cota_mensal_conta: "Your monthly quota is used up. You used R$ {usado} of R$ {teto}. Documents, review and the notebook keep working.",

@@ -46,6 +46,7 @@ import rotas_evidencia
 import rotas_gestao
 import rotas_lai
 import rotas_primeiro_uso
+import rotas_travas
 import rotas_redacao
 import rotas_tabelas
 import rascunhos
@@ -132,7 +133,7 @@ OPERACOES_API = (*rotas_conversa.OPERACOES, *apuracao.OPERACOES, *apuracao.OPERA
                  *DILIGENCIAS_OPERACOES, *rotas_evidencia.OPERACOES, *rotas_tabelas.OPERACOES, *rotas_redacao.OPERACOES,
                  *rotas_lai.OPERACOES, *rotas_dossie.OPERACOES, *rascunhos.OPERACOES, *fontes_web.OPERACOES, *rotas_gestao.OPERACOES, 'sessao-sair',
                  *rotas_achados.OPERACOES, *CONSULTA_OPERACOES, *rotas_equipe.OPERACOES, *CONTA_PROPRIA,
-                 *rotas_primeiro_uso.OPERACOES)
+                 *rotas_primeiro_uso.OPERACOES, *rotas_travas.OPERACOES)
 registro_acesso.permitir_operacoes((*OPERACOES_API, *OPERACOES_PUBLICAS))  # SEG-02: o registro só aceita nomes que existem
 
 
@@ -935,6 +936,8 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
                 result = self._cadastro_na_fila(operation, data, principal)
             elif operation in rotas_gestao.OPERACOES:
                 result = self._gestao(operation, data, principal, concedido)
+            elif operation in rotas_travas.OPERACOES:  # item 13, T5 (Viga, with the Maestro's consent)
+                result = rotas_travas.executar(self.server.root, principal, operation, data)
             elif operation in rotas_primeiro_uso.OPERACOES:  # item 8 (Viga, with the Maestro's consent)
                 result = rotas_primeiro_uso.executar(self.server.root, self.server.modo, principal, operation, data,
                                                      com_contas=self.server.com_contas, gerenciador=self.server.conversas)

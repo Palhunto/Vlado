@@ -111,6 +111,8 @@ _linhas(MATRIZ, 'nenhum', 'B', TODOS, 'conta-exportar')
 _linhas(MATRIZ, 'nenhum', 'L', LEITURA, 'primeiro-uso-estado')
 _linhas(MATRIZ, 'nenhum', 'A', LEITURA, 'primeiro-uso-tour')
 _linhas(MATRIZ, 'nenhum', 'E', LEITURA, 'exemplo-criar exemplo-recriar')
+# Item 13 (T5; Maestro's consent): the newsroom owner reads the stopped-question counts of the own newsroom only.
+_linhas(MATRIZ, 'nenhum', 'L', 'sim|—|—|—|—', 'travas-contagem')
 _linhas(MATRIZ, 'nenhum', 'A', TODOS, 'conta-excluir')
 _linhas(MATRIZ, 'nenhum', 'E', TODOS, 'conta-atualizar')
 # 5.5 A redação.

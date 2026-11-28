@@ -29,7 +29,9 @@ class LimitesTest(unittest.TestCase):
     def test_padroes_e_validacao(self):
         escrever_json(self.root / 'configuracao.json', {})
         padroes = {'tokens_por_consulta': 3_000_000, 'tokens_por_dia': 30_000_000, 'tokens_por_dia_por_organizacao': None,
-                   'documentos_por_apuracao': 200, 'documentos_por_apuracao_por_organizacao': {}}  # PROD-05: os documentos por apuração moram aqui também
+                   'documentos_por_apuracao': 200, 'documentos_por_apuracao_por_organizacao': {},  # PROD-05: os documentos por apuração moram aqui também
+                   # Item 13, camada b: o ritmo por conta e o teto de complementos por conversa.
+                   'perguntas_por_janela': 6, 'janela_de_perguntas_segundos': 300, 'complementos_por_conversa': 40}
         self.assertEqual(limites.ler(self.root), padroes)
         self.configurar({'tokens_por_consulta': None, 'tokens_por_dia': 500, 'tokens_por_dia_por_organizacao': 100})
         self.assertEqual(limites.ler(self.root), {**padroes, 'tokens_por_consulta': None, 'tokens_por_dia': 500, 'tokens_por_dia_por_organizacao': 100})

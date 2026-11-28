@@ -29,6 +29,7 @@ import tetos_extracao
 from indice_sqlite import _entradas, construir_snapshot, cobertura, ler_passagem, pesquisar
 import mapa_paginas
 import nova_rodada
+import travas_conversa
 from nova_rodada import _criar_rodada, mapear_paginas, preparar_pasta_rodada
 from fluxo_codex import Fluxo, ETAPAS
 import instrucoes_mesa
@@ -557,6 +558,7 @@ class _LoteNaFila(Exception):
 class Conversas:
     def __init__(self, root, factory=ServidorAPI):
         self.root = Path(root).resolve()
+        self.ritmo = travas_conversa.Ritmo()  # item 13, camada b: as perguntas aceitas de cada conta na janela
         # PDF page as an image for the model; the Mesa sets its queue's isolated renderer (SEG-01).
         self.renderizar_pagina = None
         # The page map of a new round (R14 and R7): measured in an isolated extraction process (SEG-01).
@@ -1070,8 +1072,11 @@ class Conversas:
         the direct refusal carry the newsroom's numbers (accounts contract, 4.5). What a ceiling reached in the middle
         says goes to the conversation and never carries a number."""
         question, case = data.get('pergunta'), data.get('caso')
-        if not isinstance(question, str) or not 1 <= len(question.strip()) <= 16000:
-            raise ValueError('Informe uma pergunta de até 16000 caracteres.')
+        # Item 13, camada b: o tamanho e o ritmo por conta, antes de gastar qualquer coisa (o evento não leva o texto).
+        quem = travas_conversa.quem_pergunta(conta, dono)
+        redacao = custo.chaves_orcamento(conta, self.root)['organizacao']
+        travas_conversa.conferir_tamanho(self.root, question, conta=conta or dono, organizacao=redacao)
+        self.ritmo.conferir(self.root, quem, conta=conta or dono, organizacao=redacao)
         lixeira.conferir_disponivel(self.root, case, conversa=data.get('conversa'))
         estado = self._antes_de_executar(conta, dono is not None, ve_gasto_da_redacao)
         chaves = custo.chaves_orcamento(conta, self.root)  # whose budgets, read once for this execution
@@ -1094,6 +1099,8 @@ class Conversas:
                 ctx = self._conferir_dono(identifier, dono)
                 if ctx['meta']['caso'] != case:
                     raise ValueError('Conversa pertence a outro caso; abra uma nova conversa.')
+                # Item 13, camada b: o teto de complementos por conversa.
+                travas_conversa.conferir_complementos(self.root, ctx['meta'], conta=conta or dono, organizacao=redacao)
                 primeira = not ctx['meta']['rodadas'] and not ctx['meta'].get('rodada_base')
             else:
                 primeira = not feedback
@@ -1171,6 +1178,7 @@ class Conversas:
                 self._fechar(identifier)  # registration lock, and a power loss then left a 'danificada' with no way out
             self._event(identifier, 'pergunta', {'texto': question})
             self._event(identifier, 'estado', {'estado': 'preparando'})
+        self.ritmo.anotar(quem)  # só a pergunta aceita consome a janela do ritmo
         worker = threading.Thread(target=self._run, args=(identifier, question), daemon=True)
         self.workers.append(worker)
         worker.start()

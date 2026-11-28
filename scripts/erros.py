@@ -24,6 +24,8 @@ PADROES: tuple[tuple[str, str], ...] = (
     ('caso_inexistente', r'^Caso inexistente; não cadastrar em outro caso automaticamente\.'),
     ('campos_nao_permitidos', r'^Convidados enviam somente'),
     ('exemplo_sem_documentos', r'^O exemplo não recebe documentos'),
+    ('ritmo_de_perguntas', r'^Você enviou (?P<limite>\d+) perguntas em (?P<minutos>\d+) minutos'),
+    ('complementos_demais', r'^Esta conversa chegou a (?P<limite>\d+) complementos'),
     ('convite_invalido', r'^Convite inválido'),
     ('cota_diaria_esgotada', r'^Limite diário de (?P<cota>\d+) pergunta'),
     ('limite_tokens_dia', r'^Limite diário de (tokens|uso) da instalação'),

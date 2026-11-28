@@ -25,7 +25,10 @@ log = logging.getLogger('vlado.limites')
 PADROES = {'tokens_por_consulta': 3_000_000, 'tokens_por_dia': 30_000_000, 'tokens_por_dia_por_organizacao': None,
            # Documentos por apuração (PROD-05): o padrão da instalação e, redação por redação, o que o operador ajusta ({"<id da redação>": n}). O dono da
            # redação não aumenta o próprio limite: o ajuste é do operador, em configuracao.json.
-           'documentos_por_apuracao': 200, 'documentos_por_apuracao_por_organizacao': {}}
+           'documentos_por_apuracao': 200, 'documentos_por_apuracao_por_organizacao': {},
+           # Travas da conversa, camada b (item 13): o ritmo por conta (perguntas aceitas na janela) e o teto de
+           # complementos por conversa. O operador ajusta em configuracao.json ("limites").
+           'perguntas_por_janela': 6, 'janela_de_perguntas_segundos': 300, 'complementos_por_conversa': 40}
 PADRAO_DE_DOCUMENTOS = 200
 # Bytes of the canonical JSON of a draft's fields, per draft and summed over every open draft of a case.
 RASCUNHOS = {'bytes_por_rascunho': 1024 * 1024, 'bytes_rascunhos_por_caso': 16 * 1024 * 1024,
