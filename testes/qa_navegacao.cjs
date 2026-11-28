@@ -1,4 +1,5 @@
 'use strict';
+const assert = require('node:assert/strict');
 // Caminhos dos roteiros Playwright pela barra lateral VISÍVEL da Mesa (a estrutura do canvas, Onda 3, fase 3).
 // Cadastro, "Apurações e lixeira" e "Nova apuração" saíram da barra (ficam ocultos no DOM): clicar nos ids ocultos
 // (#ver-gerenciar, #mesa-nova) não funciona mais. Quando a barra mudar de novo, só este arquivo muda.
@@ -39,53 +40,40 @@ async function criarApuracao(pagina, {nome, natureza = 'publicos', fontes = 'som
   await pagina.locator('#area-documentos:not([hidden])').waitFor();
 }
 
-// Aviso de sigilo (item 9): enquanto a pessoa não confirma, a área de envio fica desabilitada e o lote não sai. Marca a caixa como a pessoa faria.
-// Espera o estado do aviso chegar (a caixa, ou o rodapé que fica depois da confirmação). Sem nenhum dos dois, o servidor não tem o aviso, ou a tela ainda
-// não o conhece, e não há o que marcar. `idCaixa` é a caixa da área de envio ('docs-sigilo-caixa') ou a da retomada da conversa ('continuidade-sigilo-caixa').
-// Devolve true se marcou agora.
-async function confirmarAviso(pagina, idCaixa = 'docs-sigilo-caixa', {timeout = 8000} = {}) {
+// Aviso de sigilo (item 9): enquanto a pessoa não confirma, a caixa do aviso está à vista e a área de envio bloqueada ANTES de qualquer envio (nos dois modos; Lume
+// 21916a1 e 6d2e40b). Este passo exige isso e só então marca a caixa, como a pessoa faria: se a caixa não aparece, ou aparece sem bloquear a área, o roteiro falha, em vez de
+// enviar e deixar o servidor recusar. A recusa do servidor (aviso_sigilo_pendente) tem teste próprio: test_recusa_sigilo_navegador.
+// `idCaixa` é a da área de envio ('docs-sigilo-caixa') ou a da retomada da conversa ('continuidade-sigilo-caixa'). Espera o estado do aviso chegar: a caixa, ou o rodapé que
+// fica depois da confirmação (apuração já confirmada: não há o que marcar). Sem nenhum dos dois, o aviso não veio e o roteiro falha. Devolve true se marcou agora.
+async function confirmarAviso(pagina, idCaixa = 'docs-sigilo-caixa', {timeout = 20000} = {}) {
   const caixa = pagina.locator(`#${idCaixa}`);
-  const rodape = idCaixa === 'docs-sigilo-caixa' ? ', #documentos-sigilo-rodape .docs-sigilo-rodape' : '';
-  try { await pagina.locator(`#${idCaixa}${rodape}`).first().waitFor({state: 'attached', timeout}); } catch { return false; }
-  if (!(await caixa.count()) || !(await caixa.isVisible()) || await caixa.isChecked()) return false;
+  const retomada = idCaixa !== 'docs-sigilo-caixa';
+  const rodape = retomada ? '' : ', #documentos-sigilo-rodape .docs-sigilo-rodape';
+  await pagina.locator(`#${idCaixa}${rodape}`).first().waitFor({state: 'attached', timeout});   // se o aviso nunca vem, o erro é o do Playwright
+  if (!(await caixa.count())) return false;   // rodapé: já confirmado nesta apuração
+  await caixa.waitFor({state: 'visible', timeout});
+  if (await caixa.isChecked()) return false;
+  if (retomada) {
+    assert.equal(await pagina.locator('#continuidade-sigilo-bloqueio').isVisible(), true, 'antes de confirmar o aviso, a retomada diz como liberar');
+    assert.equal(await pagina.locator('#continuidade-cadastrar').isDisabled(), true, 'antes de confirmar o aviso, o cadastro da retomada está bloqueado');
+  } else {
+    assert.equal(await pagina.getAttribute('#documentos-zona', 'aria-disabled'), 'true', 'antes de confirmar o aviso, a área de envio está bloqueada');
+  }
   await caixa.check();
+  if (!retomada) assert.equal(await pagina.getAttribute('#documentos-zona', 'aria-disabled'), null, 'com a caixa marcada a área de envio libera');
   return true;
 }
 
-// O primeiro lote de uma apuração nova (passo 2 da Nova apuração), como a pessoa o envia: marca a caixa se o aviso já está na tela; se a tela ainda não
-// o trouxe (no modo hospedado a Nova apuração pode abrir antes de a sessão dizer a versão do aviso), o servidor recusa o lote (aviso_sigilo_pendente), o aviso
-// aparece com o erro, a pessoa marca a caixa e envia de novo. Devolve 'confirmado antes', 'recusado e reenviado' ou 'sem aviso'.
-async function enviarPrimeiroLote(pagina, arquivos, {timeout = 60000} = {}) {
-  const marcou = await confirmarAviso(pagina, 'docs-sigilo-caixa', {timeout: 3000});
-  await pagina.setInputFiles('#documentos-zona input[type=file]', arquivos);
-  if (marcou) return 'confirmado antes';
-  const criada = () => pagina.waitForFunction(() => /^apuracao_[0-9a-f]{32}$/.test(window.contextoCaso?.() || ''), null, {timeout});
-  const recusa = pagina.locator('.docs-sigilo-erro:not([hidden])');
-  const desfecho = await Promise.race([criada().then(() => 'criada', () => 'tempo'), recusa.waitFor({timeout}).then(() => 'recusa', () => 'tempo')]);
-  if (desfecho !== 'recusa') return 'sem aviso';
-  await pagina.check('#docs-sigilo-caixa');
-  await pagina.setInputFiles('#documentos-zona input[type=file]', arquivos);
-  return 'recusado e reenviado';
-}
-
-// Envia arquivos pela área de envio de Documentos e espera o recibo do lote (novo, se já havia um de um lote anterior). Antes, confirma o aviso de sigilo como a
-// pessoa faria; se a tela ainda não o trouxe e o servidor recusa o lote (aviso_sigilo_pendente), marca a caixa que aparece com o erro e envia de novo.
+// Envia arquivos pela área de envio de Documentos (confirmando antes o aviso de sigilo, como acima) e espera o recibo do lote (novo, se já havia um de um lote anterior).
 async function enviarArquivos(pagina, arquivos, {timeout = 60000} = {}) {
   const recibo = pagina.locator('#documentos-recibo');
   const antes = await recibo.evaluate(el => el.hidden ? '' : el.textContent).catch(() => '');
-  await confirmarAviso(pagina, 'docs-sigilo-caixa', {timeout: 3000});
+  await confirmarAviso(pagina);
   await pagina.setInputFiles('#documentos-zona input[type=file]', arquivos);
-  const recebido = () => pagina.waitForFunction(textoAntes => {
+  await pagina.waitForFunction(textoAntes => {
     const el = document.getElementById('documentos-recibo');
     return el && !el.hidden && el.textContent.includes('Recibo do lote') && el.textContent !== textoAntes;
   }, antes, {timeout});
-  const recusa = pagina.locator('.docs-sigilo-erro:not([hidden])');
-  const desfecho = await Promise.race([recebido().then(() => 'recibo', () => 'tempo'), recusa.waitFor({timeout}).then(() => 'recusa', () => 'tempo')]);
-  if (desfecho === 'recusa') {
-    await pagina.check('#docs-sigilo-caixa');
-    await pagina.setInputFiles('#documentos-zona input[type=file]', arquivos);
-    await recebido();
-  } else if (desfecho === 'tempo') await recebido();   // repete a espera só para lançar o erro de sempre
 }
 
 // Diálogo de confirmação próprio da Mesa (Dialogo.confirmar, UX-16): substitui o confirm() do navegador, então page.once('dialog') não o alcança.
@@ -104,4 +92,4 @@ async function dialogoCancelar(pagina) {
   await caixa.waitFor({state: 'hidden'});
 }
 
-module.exports = {irParaDocumentos, irParaGerenciar, irParaNovaApuracao, criarApuracao, confirmarAviso, enviarPrimeiroLote, enviarArquivos, dialogoConfirmar, dialogoCancelar};
+module.exports = {irParaDocumentos, irParaGerenciar, irParaNovaApuracao, criarApuracao, confirmarAviso, enviarArquivos, dialogoConfirmar, dialogoCancelar};

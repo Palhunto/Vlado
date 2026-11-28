@@ -24,7 +24,7 @@ const [origin,output,chrome,chat]=process.argv.slice(2);
     await page.locator(`#codex-conversa option[value="${chat}"]`).waitFor({state:'attached'});await page.selectOption('#codex-conversa',chat);
     await page.locator('#codex-status').filter({hasText:'Execução concluída'}).waitFor();
     await open();
-    await confirmarAviso(page,'continuidade-sigilo-caixa',{timeout:5000});   // o aviso de sigilo da retomada: sem a caixa marcada o cadastro fica desabilitado
+    await confirmarAviso(page,'continuidade-sigilo-caixa');   // o aviso de sigilo da retomada: sem a caixa marcada o cadastro fica desabilitado
     await page.setInputFiles('#continuidade-arquivos',{name:'assessoria.txt',mimeType:'text/plain',buffer:Buffer.from('Contrato adicional. Valor total 246. <script>window.CONTINUIDADE_INJETADA=true</script>')});
     await page.selectOption('#continuidade-natureza','sinteticos');await page.click('#continuidade-cadastrar');await prepared();
     assert.match(await page.locator('#continuidade-recibo').innerText(),/1 recebidos · 1 novos · 0 duplicados/);
