@@ -1288,7 +1288,7 @@ Quando o acervo tem mais de um processo sobre a mesma matéria, a análise procu
 
 ## Uso e confiança na Onda 4: vocabulário, sigilo, custo, editor, dossiê e primeiro uso
 
-> **Derivado, 27/11/2026, a pedido do Maestro (Onda 4, itens 3, 4, 7, 8, 9 e 10).** Parte do plano de lançamento (PROD-03, PROD-04, PROD-08, PROD-10, PROD-11 e CUS-02 do diagnóstico) e da decisão do dono D4 (a), de 20/11. Não há prancha. A aparência sai dos componentes acima, com os tokens de sempre, nos dois temas, medida em 1440 e 375 px (P11.1). Os textos vêm em português e inglês; o inglês entra em `interface/i18n_en.js`, com a chave no texto português exato. Os exemplos usam só dados sintéticos. O Lume faz a tela e a Viga, o servidor. Se o dono quiser outro desenho, vale o dele.
+> **Derivado, 27/11/2026, a pedido do Maestro (Onda 4, itens 3, 4, 7, 8, 9 e 10; depois, o A5 do salvamento, QUAL-06).** Parte do plano de lançamento (PROD-03, PROD-04, PROD-08, PROD-10, PROD-11 e CUS-02 do diagnóstico) e da decisão do dono D4 (a), de 20/11. Não há prancha. A aparência sai dos componentes acima, com os tokens de sempre, nos dois temas, medida em 1440 e 375 px (P11.1). Os textos vêm em português e inglês; o inglês entra em `interface/i18n_en.js`, com a chave no texto português exato. Os exemplos usam só dados sintéticos. O Lume faz a tela e a Viga, o servidor. Se o dono quiser outro desenho, vale o dele.
 
 <a id="vocabulario"></a>
 
@@ -1670,6 +1670,58 @@ Hoje o primeiro acesso cai numa Mesa vazia, e o terceiro passo é colar uma chav
 | Vazio | sem exemplo (removido) e sem apuração: o vazio da Visão geral, com "Nova apuração" e "Recriar a apuração de exemplo" | W11, regra 1 |
 
 **Para a Viga.** Um pacote fixo do exemplo (documentos de `dados_sinteticos.py` com os recibos, a análise pronta com achados e revisão, quadros, diligência e texto da matéria), versionado e semeado sem chamar modelo; a criação por pessoa no primeiro acesso, marcada como exemplo, fora do limite de documentos e da atividade; a recriação; e, por conta, o estado do tour (`visto`, `pulado` ou nada), guardado no servidor para valer em qualquer aparelho. A pergunta feita no exemplo segue o caminho de sempre e conta na cota.
+
+<a id="rascunho-duas-abas"></a>
+
+### Rascunho aberto em duas abas sem rede (QUAL-06, A5 do salvamento)
+
+Hoje o rascunho da pergunta e dos formulários dos painéis vai primeiro para o navegador e depois para o servidor (`interface/continuidade.js`). As abas da mesma apuração usam a mesma cópia no navegador. Com rede, o servidor percebe quando outra aba gravou antes (`rascunho_conflito`), e a tela pergunta qual versão manter. Sem rede, nada percebe: a última aba que digitou sobrescreve a cópia da outra e, quando a rede volta, uma versão some sem aviso. O desenho tem três partes. Nada se perde enquanto a pessoa não escolhe. Ela fica sabendo na hora, e não só quando a rede volta. E escolhe com as duas versões à vista.
+
+**1. Ao perceber a outra aba, sem rede.** Cada aba passa a guardar a própria cópia, e nenhuma sobrescreve a outra. Na primeira vez em que a outra aba grava o mesmo rascunho, as duas abas mostram, acima do campo, o aviso em linha da Mesa (`.notice`: fundo `--theme-warning-bg`, filete esquerdo `--theme-notice-line`, texto `--theme-warning`, `role="status"`), sem ação e sem tirar o foco de quem digita:
+
+- "Este rascunho também está aberto em outra aba. Sem conexão, cada aba guarda a sua cópia. Quando a conexão voltar, você escolhe qual fica." / "This draft is also open in another tab. While offline, each tab keeps its own copy. When the connection is back, you choose which one stays."
+
+O indicador de salvamento continua "Sem conexão — rascunho salvo neste navegador" / "Offline — draft saved in this browser". A pessoa continua digitando nas duas abas.
+
+**2. Quando a rede volta.** Se as duas cópias forem iguais, nada aparece, e a tela salva como sempre. Se forem diferentes, o envio fica parado, e o aviso vira o bloco de escolha no mesmo lugar, nas duas abas. É o bloco do conflito com o servidor de hoje, com três ações e as duas versões à vista:
+
+| Parte | Medida e texto (pt / en) |
+|---|---|
+| Título | 16/600 `--theme-warning`, com o sinal "!": "! Este rascunho mudou em duas abas enquanto você estava sem conexão." / "! This draft changed in two tabs while you were offline." |
+| Texto | 16 `--theme-text`: "Nada foi apagado. Escolha o que fica." / "Nothing was deleted. Choose what stays." |
+| As duas versões | 1440: dois cartões lado a lado, intervalo de 16; 375: um abaixo do outro, intervalo de 12. Cartão: fundo `--theme-surface`, borda 1 px `--theme-line`, raio 8, preenchimento 12, intervalo de 8. Rubrica 14/600 maiúsculas `--theme-muted`: "DESTA ABA" / "THIS TAB" e "DA OUTRA ABA" / "OTHER TAB". Abaixo, em 14 `--theme-muted`: "Editado às 14h32" / "Edited at 14:32", com ", mais recente" / ", most recent" no mais novo (texto, nunca só cor). O texto em 16, até seis linhas, com "Mostrar tudo" / "Show all" ([link](#link)). Num formulário de vários campos, aparecem só os campos que diferem, cada um com o rótulo em 14/600. Cópia vazia: "(vazio)" / "(empty)" em 14 `--theme-muted`. A outra aba já fechada: "DA OUTRA ABA (FECHADA)" / "OTHER TAB (CLOSED)" |
+| Ações | numa linha, intervalo de 8, com quebra; em 375, em coluna, largura cheia, 48 px. "Manter a desta aba" / "Keep this tab's" (principal), "Usar a da outra aba" / "Use the other tab's" (secundário) e "Manter as duas" / "Keep both" (secundário) |
+| Nota do pé | 14 `--theme-muted`: "Enquanto você não escolhe, esta aba não salva no servidor." / "Until you choose, this tab does not save to the server." |
+
+**O que cada ação faz.**
+
+| Ação | Resultado | Foco e anúncio |
+|---|---|---|
+| Manter a desta aba | O texto desta aba fica no campo e vai ao servidor. A cópia da outra aba é descartada. | foco no campo; `role="status"`: "Rascunho desta aba mantido e salvo." / "This tab's draft was kept and saved." |
+| Usar a da outra aba | O campo recebe o texto da outra aba, que vai ao servidor. A cópia desta aba é descartada. | foco no campo; "Rascunho da outra aba aplicado e salvo." / "The other tab's draft was applied and saved." |
+| Manter as duas | Os campos de texto ficam com o texto desta aba, uma linha "— Da outra aba, editado às 14h35 —" / "— From the other tab, edited at 14:35 —" e, abaixo, o texto da outra. A pessoa apaga o que sobrar. Num campo de escolha (lista, data, opção), fica o valor desta aba, e abaixo do campo, em 14 `--theme-muted`: "Na outra aba: Data de pagamento" / "In the other tab: Payment date". Esse aviso some quando a pessoa muda o campo ou salva. | foco no começo do texto juntado; "As duas versões ficaram no campo. Apague o que não quiser." / "Both versions are in the field. Delete what you do not want." |
+
+Com uma das cópias vazia, "Manter as duas" não aparece, porque daria no mesmo que manter a outra. Quando uma aba escolhe, a escolha vale para as duas. A outra aba fecha o bloco, mostra o resultado no campo e anuncia "O rascunho foi resolvido na outra aba às 14h40." / "The draft was resolved in the other tab at 14:40." Se o servidor já tiver uma terceira versão, de outro aparelho, vale o conflito de hoje (`rascunho_conflito`), depois desta escolha.
+
+**Três abas ou mais.** O bloco compara esta aba com a cópia mais recente entre as outras. As demais aparecem numa linha em 14 `--theme-muted`: "Há mais 1 versão, de outra aba, editada às 14h20." / "There is 1 more version, from another tab, edited at 14:20." Cada escolha resolve um par, e o bloco volta com o próximo par até sobrar uma versão.
+
+| Estado | Aparência | Origem |
+|---|---|---|
+| Padrão | o aviso sem rede (parte 1) ou o bloco de escolha (parte 2) | derivado (A5) |
+| Foco | anel nas ações e em "Mostrar tudo"; o aviso da parte 1 nunca tira o foco do campo | regra geral |
+| Ocupado | a ação escolhida no gerúndio ("Salvando…" / "Saving…"), as outras duas desabilitadas até a resposta | W11, regra 2 |
+| Erro | a rede caiu de novo antes de salvar: o bloco fica, com "Ainda sem conexão. A sua escolha vale quando a conexão voltar." / "Still offline. Your choice applies when the connection is back." em 14 `--theme-warning`. Recusa do servidor: o texto do código, como hoje | W11, regra 4 |
+| Desabilitado | não se aplica | — |
+| Vazio | uma cópia vazia: "(vazio)" no cartão e sem "Manter as duas" | derivado |
+
+**Para quem implementa.** É trabalho da interface, em `interface/continuidade.js`, sem servidor novo:
+
+- um identificador por aba, em `sessionStorage`;
+- a cópia local por rascunho e por aba, com a hora da última edição;
+- o ouvinte do evento `storage`, que mostra o aviso da parte 1 e leva a escolha de uma aba à outra;
+- a comparação ao voltar a rede, antes do primeiro envio.
+
+As regras de hoje continuam: chave, senha ou token não entram no rascunho, e o texto das notas fica fora do `localStorage`. As cópias de uma aba fechada são apagadas depois da escolha, ou junto com o rascunho quando ele é enviado ou descartado.
 
 ---
 
