@@ -511,7 +511,7 @@ window.Quadros.formularios = (() => {
       erroGeral.hidden = true; valor.erro(''); just.erro('');
       if (autorC && !autorC.conferir()) return;
       let novo;
-      if (coluna.tipo === 'data') { novo = normalizaData(texto) || null; if (novo && !/^\d{4}(-\d{2}(-\d{2})?)?$/.test(novo)) { valor.erro('Use ano, mês e ano ou dia completo: 2025, 03/2025 ou 03/03/2025.'); valor.controle.focus(); return; } }
+      if (coluna.tipo === 'data') { novo = normalizaData(texto) || null; if (novo && !/^\d{4}(-\d{2}(-\d{2})?)?$/.test(novo)) { valor.erro('Data inválida. Use 2025, 03/2025 ou 03/03/2025, como o documento traz.'); valor.controle.focus(); return; } }
       else if (numerica) { const n = numeroDoTexto(texto); if (n.erro) { valor.erro(n.erro); valor.controle.focus(); return; } novo = n.valor ?? null; }
       else novo = texto.trim() || null;
       const novaFonte = fonteTexto === '' ? null : Number(fonteTexto), antes = celula.valor ?? null, fonteAntes = celula.fonte ?? null;
@@ -525,7 +525,8 @@ window.Quadros.formularios = (() => {
         await aoSalvar?.();
       } catch (falha) {
         ocupado = false; salvar.textContent = t('Salvar correção'); salvar.disabled = cancelar.disabled = false; raiz.removeAttribute('aria-busy');
-        erroGeral.textContent = `${t('Não deu para salvar:')} ${falha.message}`; erroGeral.hidden = false;
+        // o servidor recusou: o motivo vem acima das ações (role=alert) e a célula segue como estava
+        erroGeral.textContent = t('Não deu para salvar a correção: {motivo}. O valor anterior continua.', {motivo: String(falha.message || '').replace(/[.\s]+$/, '')}); erroGeral.hidden = false;
       }
     });
     raiz.append(h, valor, fonte, just, ...(autorC ? [autorC] : []), erroGeral, pe);

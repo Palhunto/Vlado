@@ -1379,6 +1379,9 @@ window.VLADO_I18N_EN = {
     "Clique em Ligar à lacuna para tentar de novo; o pedido não será criado outra vez.": "Click Link to the gap to try again; the request will not be created twice.",
     // Onda 4: vocabulário (item 10)
     "A leitura de PDF não está disponível neste servidor. Peça a quem administra a Mesa para instalar as dependências de `requirements.txt`.": "PDF reading is not available on this server. Ask whoever runs the Mesa to install the dependencies in `requirements.txt`.",
+    // Traço: A3
+    "Data inválida. Use 2025, 03/2025 ou 03/03/2025, como o documento traz.": "Invalid date. Use 2025, 03/2025 or 03/03/2025, as the document has it.",
+    "Não deu para salvar a correção: {motivo}. O valor anterior continua.": "The correction was not saved: {motivo}. The previous value stays.",
     // Fase 06 — quadros de evidência (interface/quadros.js)
     "Hipóteses e acontecimentos registrados por pessoas a partir das evidências desta apuração. Cada evidência abre o original conferido; os quadros organizam e apontam lacunas, sem avaliar veracidade.": "Hypotheses and events recorded by people from this investigation’s evidence. Each piece of evidence opens the checked original; the boards organise and point out gaps, without judging truth.",
     "Hipóteses": "Hypotheses",
