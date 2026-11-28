@@ -165,3 +165,18 @@ test('a pílula se atualiza quando o dossiê muda e some quando não há mais in
   n = 0; m.janela.dispatchEvent(new m.janela.CustomEvent('dossie-mudou', {detail: {caso: 'alfa', textoId: TEXTO}})); await m.esperar(8);
   assert.equal(b.hidden, true);
 });
+
+test('as listas da entrega mostram o trecho como sai na entrega (tarjado), nunca o cru (B1 da Coruja)', async () => {
+  const r = JSON.parse(JSON.stringify(FX.resumo_fonte_protegida));
+  const t = r.textos[0];
+  t.apoiadas_em_fonte_protegida[0].trecho_na_entrega = 'Fulana (CPF [tarja: CPF]) recebeu o contrato.';
+  delete t.apoiadas_em_fonte_protegida[0].trecho;
+  const bloqueado = JSON.parse(JSON.stringify(FX.resumo_entrega_bloqueada)); bloqueado.textos[0].bloqueios_da_entrega[0].trecho_na_entrega = 'Ligue para [tarja: marcada pelo editor].';
+  assert.equal('trecho' in bloqueado.textos[0].bloqueios_da_entrega[0], false, 'o servidor não manda o trecho cru nas listas da entrega');
+  const m = iniciar({resumo: r}); const d = await paraEntrega(m);
+  const protegida = [...d.querySelectorAll('fieldset')].find(f => texto(f.querySelector('legend')) === 'Fonte protegida');
+  assert.match(texto(protegida.querySelector('.dossie-opcao')), /^AF-alpha-01 · «Fulana \(CPF \[tarja: CPF\]\) recebeu o contrato\.» Incluir o hash na entrega$/);
+  const b = iniciar({resumo: bloqueado}); const db = await paraEntrega(b);
+  assert.match(texto(db.querySelector('.dossie-avisos')), /AF-alpha-03 «Ligue para \[tarja: marcada pelo editor\]\.» Justificar$/);
+  assert.ok(!texto(d).includes('undefined') && !texto(db).includes('undefined'));
+});

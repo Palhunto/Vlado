@@ -18,6 +18,8 @@ import re
 
 import caderno
 import conferencia_redacao as redacao
+import dossie_entrega
+import dossie_tarjas
 import evidencias as ev
 import fonte_protegida
 from comum import dentro, ler_json
@@ -238,6 +240,7 @@ def _contexto(root, case, manifesto, *, com_documentos=True) -> dict:
     docs = {d['id']: d for d in manifesto['documentos']}
     capturas = {c['id']: {'url_solicitada': c.get('url_solicitada'), 'url_final': c.get('url_final'), 'acessado_em_utc': c.get('acessado_em_utc'),
                           'status_http': c.get('status_http'), 'sha256': c.get('sha256'), 'sha256_do_registro': c.get('registro_sha256'),
+                          'dominio': c.get('dominio_permitido'), 'versao_dos_sites': c.get('versao_dos_sites'),   # o site da lista em que foi feita e a versão da lista (P63)
                           'nota': 'A captura não substitui ata notarial (CPC, art. 384).'} for c in manifesto.get('capturas_web') or []}
     return {'documentos': docs, 'recebimentos': _recebimentos(root, case, manifesto), 'origens': origens.por_documento(root, case),
             'protegidos': fonte_protegida.protegidos(root, case),
@@ -387,7 +390,12 @@ def resumo(root, case, texto_id=None) -> dict:
         if texto_id is not None and texto['id'] != texto_id:
             continue
         modelo = montar(root, case, texto['id'])
+        # O que a entrega mostra de cada afirmação: o trecho com as tarjas já aplicadas, pela mesma função que faz o JSON e o PDF da entrega. A tela da entrega usa
+        # este campo e nunca o trecho cru (o CPF e o nome que o editor marcou não aparecem numa lista de entrega).
+        entrega = dossie_entrega.preparar(modelo, dossie_tarjas.decisoes(root, case, texto['id']))
+        na_entrega = {a['identificador']: (a['trecho_publicado'] or {}).get('texto') or a['frase_da_mesa'] for a in entrega['afirmacoes']}
         incompletas = [{'identificador': a['identificador'], 'trecho': (a['trecho_publicado'] or {}).get('texto') or a['frase_da_mesa'],
+                        'trecho_na_entrega': na_entrega[a['identificador']],
                         'faltam': a['faltam'], 'faltam_rotulos': a['faltam_rotulos'], 'bloqueia_a_entrega': a['bloqueia_a_entrega']}
                        for a in modelo['afirmacoes'] if not a['completa']]
         pub = modelo['cabecalho']['publicacao']
@@ -397,13 +405,13 @@ def resumo(root, case, texto_id=None) -> dict:
                           'pagina_pdf': (e.get('localizador') or {}).get('pagina_pdf'), 'trecho': e.get('trecho')}
                          for a in modelo['afirmacoes'] for e in a['evidencias']
                          if e.get('disponivel') and e['papel'] != 'contexto' and e['texto_da_pagina']['status'] == 'nao_conferido']
-        apoiadas = [{'identificador': a['identificador'], 'trecho': (a['trecho_publicado'] or {}).get('texto') or a['frase_da_mesa'],
+        apoiadas = [{'identificador': a['identificador'], 'trecho_na_entrega': na_entrega[a['identificador']],
                      'documentos': sorted({e['documento_id'] for e in a['evidencias'] if e.get('disponivel') and e['papel'] == 'suporte' and e['documento']['rotulo']})}
                     for a in modelo['afirmacoes'] if a['estado_do_suporte'] == 'apoiada_em_fonte_protegida']
         linhas.append({'texto_id': texto['id'], 'titulo': texto['titulo'], 'ocr_pendentes': ocr_pendentes, 'apoiadas_em_fonte_protegida': apoiadas,
                         'versao_do_texto': texto['versao'], 'publicacao_registrada': pub is not None,
                        'publicado_em': pub and pub['publicado_em'], 'resumo': modelo['resumo'], 'incompletas': incompletas,
-                       'bloqueios_da_entrega': [i for i in incompletas if i['bloqueia_a_entrega']],
+                       'bloqueios_da_entrega': [{k: v for k, v in i.items() if k != 'trecho'} for i in incompletas if i['bloqueia_a_entrega']],   # lista de entrega: só o trecho tarjado
                        'entrega_liberada': pub is not None and not any(i['bloqueia_a_entrega'] for i in incompletas) and modelo['resumo']['afirmacoes'] > 0,
                        'motivo_da_entrega_bloqueada': (None if pub is not None and modelo['resumo']['afirmacoes'] > 0 and not any(i['bloqueia_a_entrega'] for i in incompletas)
                                                        else 'Registre a publicação para gerar a versão de entrega.' if pub is None

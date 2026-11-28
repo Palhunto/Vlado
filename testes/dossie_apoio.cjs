@@ -26,7 +26,8 @@ function montar({respostas = {}, idioma = 'pt', modo = 'conta', pode = null, cas
     if (operacao === 'codex-status') return {autenticado: true, provedor: 'anthropic', modelo: 'modelo-teste'};
     const r = respostas[operacao];
     if (r instanceof Error) throw r;
-    return typeof r === 'function' ? r(dados, chamadas.filter(c => c.operacao === operacao).length) : (r ?? {});
+    const resposta = typeof r === 'function' ? r(dados, chamadas.filter(c => c.operacao === operacao).length) : (r ?? {});
+    return resposta && typeof resposta.then !== 'function' ? JSON.parse(JSON.stringify(resposta)) : resposta;   // uma cópia: a tela mexe nas listas que recebe e a fixture não pode mudar entre testes
   }});
   // O dicionário em inglês dos módulos do dossiê entra no principal (no produto, quem junta é o i18n.js; sem sobrescrever chave que já exista).
   if (fs.existsSync(path.join(__dirname, '..', 'interface', 'dossie_en.js'))) {

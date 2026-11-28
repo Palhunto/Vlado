@@ -21,8 +21,8 @@
   "quem": "Secretário de Obras",
   "responsavel": "Ana Lima"
  },
- "diligencia_id": "G2f5a4c0820dd493ca03f9b024910511e",
- "id": "Y890b8eed796a4565bddadf79f5cb3289",
+ "diligencia_id": "Ga0afee83a5cf4c1f96ab8ed0a37b627f",
+ "id": "Y2d6f6c8d74d1473f905d66a1c44033c2",
  "registrada_em_utc": "2026-11-29T15:00:00+00:00",
  "registrada_por": "Ana Lima",
  "resposta": {
@@ -41,7 +41,7 @@
   }
  ],
  "sem_resposta_ate": null,
- "sha256": "f385eea98a636e25933e2d43192faebf2a6cfe03ccf5abb3a6f0a64855610d2b",
+ "sha256": "329a4c0dac2243b844559662f82de213da089e4e6e59df8ca8d580b4785bd8eb",
  "situacao": "respondeu",
  "uso_na_materia": "Citada no segundo parágrafo.",
  "versoes": 1

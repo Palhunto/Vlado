@@ -226,6 +226,13 @@ def _nome(item):
     return name
 
 
+def _sites_do_pedido(data):
+    sites, dominio = data.get('sites'), data.get('dominio_permitido')
+    if sites is not None and dominio:
+        raise ValueError('Informe o domínio permitido ou a lista de sites, não os dois.')
+    return sites if sites is not None else dominio
+
+
 def receber_documentos(root, data, fila=None, fluxo=None, conta=None):
     """An upload: the files as base64 in the JSON (``data['arquivos']``) or, with ``fluxo``, streamed
     after the manifest line (see TIPO_LOTE). ``conta`` is who confirms the notice of secrecy (see the module
@@ -282,7 +289,8 @@ def receber_documentos(root, data, fila=None, fluxo=None, conta=None):
     # Nature omitted (or null) for an existing case: the case's own, decided when the batch is published.
     opcoes = {'titulo': data.get('titulo'), 'natureza': data.get('natureza'),
               'novo': data.get('novo', False), 'modo_fontes': data.get('modo_fontes'),
-              'dominio_permitido': data.get('dominio_permitido'),
+              # the sites of the "documents + web" mode: one domain (old form) or the list `sites` ({dominio, apelido?}); never both
+              'dominio_permitido': _sites_do_pedido(data),
               # OCR das imagens avulsas só a pedido (padrão desligado): roda na extração, no trabalhador isolado (SEG-01), como o do PDF.
               'ocr_imagens': data.get('ocr_imagens', False)}
     if fila is None:

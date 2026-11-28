@@ -107,7 +107,7 @@
       avisos.append(aviso(plural(bloqueios.length, '{n} afirmação sem suporte e sem justificativa impede a entrega.', '{n} afirmações sem suporte e sem justificativa impedem a entrega.')));
       const ul = no('ul', undefined, 'dossie-vinculos');
       for (const b of bloqueios) {
-        const li = no('li', undefined, 'dossie-vinculo'); li.append(no('strong', b.identificador, 'dossie-id'), no('span', `«${b.trecho}»`, 'dossie-trecho'));
+        const li = no('li', undefined, 'dossie-vinculo'); li.append(no('strong', b.identificador, 'dossie-id'), no('span', `«${b.trecho_na_entrega}»`, 'dossie-trecho'));
         li.append(botao(t('Justificar'), 'secondary', () => {
           window.dispatchEvent(new CustomEvent('dossie-ir-afirmacao', {detail: {caso, textoId: texto.texto_id, identificador: b.identificador, justificar: true}}));
           c.fechar(false);
@@ -128,7 +128,7 @@
       caixaProtegida.append(no('p', t('Estas afirmações se apoiam em documento de fonte protegida. A imagem e o arquivo desse documento nunca vão. O hash só vai se você marcar.'), 'small dossie-nota'));
       for (const a of apoiadas) {
         const r = no('label', undefined, 'dossie-opcao'); const x = entrada('checkbox'); x.value = a.identificador; marcas.push(x);
-        const t2 = no('span', undefined, 'dossie-opcao-texto'); t2.append(no('span', `${a.identificador} · «${a.trecho}»`), no('span', t('Incluir o hash na entrega'), 'small'));
+        const t2 = no('span', undefined, 'dossie-opcao-texto'); t2.append(no('span', `${a.identificador} · «${a.trecho_na_entrega}»`), no('span', t('Incluir o hash na entrega'), 'small'));
         r.append(x, t2); caixaProtegida.append(r);
       }
     }
