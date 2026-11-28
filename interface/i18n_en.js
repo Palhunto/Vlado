@@ -1382,6 +1382,11 @@ window.VLADO_I18N_EN = {
     // Traço: A3
     "Data inválida. Use 2025, 03/2025 ou 03/03/2025, como o documento traz.": "Invalid date. Use 2025, 03/2025 or 03/03/2025, as the document has it.",
     "Não deu para salvar a correção: {motivo}. O valor anterior continua.": "The correction was not saved: {motivo}. The previous value stays.",
+    // Traço: tabela (B1, B10 a B12)
+    "Histórico desta célula ({n})": "History of this cell ({n})",
+    "em {dia}, às {hora}.": "on {dia} at {hora}.",
+    "Valor anterior:": "Previous value:",
+    "A tabela rola para o lado dentro da caixa.": "The table scrolls sideways inside the box.",
     // Fase 06 — quadros de evidência (interface/quadros.js)
     "Hipóteses e acontecimentos registrados por pessoas a partir das evidências desta apuração. Cada evidência abre o original conferido; os quadros organizam e apontam lacunas, sem avaliar veracidade.": "Hypotheses and events recorded by people from this investigation’s evidence. Each piece of evidence opens the checked original; the boards organise and point out gaps, without judging truth.",
     "Hipóteses": "Hypotheses",

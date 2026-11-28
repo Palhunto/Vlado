@@ -120,7 +120,15 @@
   const ESTADO_CELULA = {extraido: 'com fonte', corrigido_manual: 'corrigida manualmente', pendente: 'pendente'};
   const unidadeColuna = c => [c.moeda, c.unidade].filter(Boolean).join(' ');
   // Values stay as recorded; only numeric columns are shown in pt-BR notation (the stored text does not change).
-  const valorCelula = (coluna, valor) => ['numero', 'monetario'].includes(coluna?.tipo) ? formatarNumero(valor) : String(valor);
+  const ingles = () => window.I18N?.idioma?.() === 'en';
+  // Data parcial como o documento traz (AAAA, MM/AAAA ou DD/MM/AAAA); o que está guardado continua em ISO
+  const dataNaTela = valor => { const [a, m, d] = String(valor).split('-'); return d ? `${d}/${m}/${a}` : m ? `${m}/${a}` : a; };
+  const numeroNaTela = valor => { const n = formatarNumero(valor); return ingles() ? n.replace(/[.,]/g, x => (x === '.' ? ',' : '.')) : n; };
+  const valorCelula = (coluna, valor) => coluna?.tipo === 'data' ? dataNaTela(valor) : ['numero', 'monetario'].includes(coluna?.tipo) ? formatarNumero(valor) : String(valor);
+  // O valor no painel da célula: monetário com a moeda na frente ("R$ 153.333,33"), número com a unidade atrás
+  const valorComUnidade = (coluna, valor) => coluna?.tipo === 'monetario' ? `${coluna.moeda === 'BRL' ? 'R$' : coluna.moeda} ${numeroNaTela(valor)}${coluna.unidade ? ' ' + coluna.unidade : ''}`
+    : coluna?.tipo === 'numero' ? `${numeroNaTela(valor)} ${coluna.unidade}` : valorCelula(coluna, valor);
+  const quandoNaTela = iso => { const d = new Date(iso); const p = n => String(n).padStart(2, '0'); return Number.isNaN(d.getTime()) ? {dia: '', hora: ''} : {dia: `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()}`, hora: `${p(d.getHours())}${ingles() ? ':' : 'h'}${p(d.getMinutes())}`}; };
   // The calculation is rebuilt from its cell values (the same terms as tabelas_apuracao._termo), so only
   // values get pt-BR notation; any other number in the text (an ID such as E1234, a count, the divisor)
   // stays as recorded. Counting and unexpected shapes show the Core's expression unchanged.
@@ -134,19 +142,23 @@
   }
   function detalheCelula(saida, linha, coluna, celula, ctx = {}) {
     if (saida.dataset.editando) return;
-    saida.replaceChildren(element('p', t('Célula {linha} · {coluna}', {linha, coluna: coluna.nome}), 'eyebrow'));
-    saida.append(dado('p', celula.valor === null ? t('(vazia)') : `${valorCelula(coluna, celula.valor)}${unidadeColuna(coluna) ? ' ' + unidadeColuna(coluna) : ''}`, 'tabela-valor'),
+    const c = celula.ultima_correcao;
+    // B11: a rubrica em 14/600 maiúsculas muted, na fonte da Mesa ("CÉLULA L0001 · VALOR")
+    saida.replaceChildren(element('p', t('Célula {linha} · {coluna}', {linha, coluna: coluna.nome}), 'tabela-rubrica'));
+    saida.append(dado('p', celula.valor === null ? t('(vazia)') : valorComUnidade(coluna, celula.valor), c ? 'tabela-valor tabela-valor-corrigido' : 'tabela-valor'),
+      ...(c && c.valor_anterior !== null && c.valor_anterior !== undefined ? [dado('p', valorComUnidade(coluna, c.valor_anterior), 'tabela-valor-anterior')] : []),
       element('p', t('Estado: {estado}', {estado: t(ESTADO_CELULA[celula.estado] || celula.estado)}), 'small'));
     if (celula.fonte === null) saida.append(element('p', t('Sem fonte vinculada.'), 'notice'));
     else saida.append(dado('p', t('Fonte: {fonte}', {fonte: celula.fonte_legivel || ''}), 'small'),
       element('p', celula.fonte_conferida ? t('Fonte conferida no original.') : t('Fonte indisponível: confira o original antes de usar.'), celula.fonte_conferida ? 'small' : 'notice'));
-    const c = celula.ultima_correcao;
     if (c) {
-      // Author and previous value are data: they keep their own language (translate="no").
+      // B10 (P15.3/W06): o histórico da célula, sem segundos; autor e valor anterior são dados e guardam a própria língua (translate="no")
+      const q = quandoNaTela(c.em_utc);
+      const historico = element('section', undefined, 'tabela-historico'); historico.append(element('h5', t('Histórico desta célula ({n})', {n: 1})));
       const linha = element('p', `${t('Corrigida por')} `, 'small');
-      linha.append(dado('span', c.autor), ` ${t('em {quando}. Valor anterior:', {quando: new Date(c.em_utc).toLocaleString('pt-BR')})} `,
-        c.valor_anterior === null || c.valor_anterior === undefined ? element('span', t('(vazio)')) : dado('span', valorCelula(coluna, c.valor_anterior)), '.');
-      saida.append(linha, dado('p', t('Justificativa: {j}', {j: c.justificativa}), 'small'));
+      linha.append(dado('span', c.autor), ` ${t('em {dia}, às {hora}.', {dia: q.dia, hora: q.hora})} ${t('Valor anterior:')} `,
+        c.valor_anterior === null || c.valor_anterior === undefined ? element('span', t('(vazio)')) : dado('span', valorComUnidade(coluna, c.valor_anterior)), '.');
+      historico.append(linha, dado('p', t('Justificativa: {j}', {j: c.justificativa}), 'small')); saida.append(historico);
     }
     // Corrigir a célula: só para quem pode mudar a tabela; o painel fica travado enquanto o formulário está aberto.
     if (ctx.tabela && Q.formularios?.podeAtualizar('tabelas')) {
@@ -175,8 +187,12 @@
       tabela.colunas.forEach((coluna, j) => {
         const cel = linha.celulas[coluna.id], td = element('td', undefined, `tabela-celula estado-${cel.estado}`);
         td.tabIndex = (i === 0 && j === 0) ? 0 : -1; td.dataset.linha = linha.id; td.dataset.coluna = coluna.id;
+        if (cel.estado === 'corrigido_manual') {
+          // o ícone sinal-corrigido de 16 px em aviso vai antes do valor; o texto "corrigida manualmente" fica só para o leitor de tela
+          td.append(Q.icone('sinal-corrigido', 'icone-vlado tabela-sinal-corrigido'), element('span', `${t(ESTADO_CELULA[cel.estado])}: `, 'sr-only'));
+        }
         td.append(dado('span', cel.valor === null ? '—' : valorCelula(coluna, cel.valor)));
-        if (cel.estado !== 'extraido') td.append(element('span', ` (${t(ESTADO_CELULA[cel.estado])})`, 'tabela-marca'));
+        if (cel.estado === 'pendente') td.append(element('span', ` (${t(ESTADO_CELULA[cel.estado])})`, 'tabela-marca'));
         const mostrar = () => detalheCelula(saida, linha.id, coluna, cel, {...ctx, tabela});
         td.addEventListener('focus', mostrar); td.addEventListener('mouseenter', mostrar); td.addEventListener('click', () => td.focus());
         td.addEventListener('keydown', evento => {
@@ -191,6 +207,8 @@
       corpo.append(tr);
     });
     tab.append(corpo); wrap.append(tab);
+    // B1: no celular a tabela rola para o lado dentro da caixa (largura interna de 560 px), e o aviso diz isso
+    wrap.prepend(element('p', t('A tabela rola para o lado dentro da caixa.'), 'small tabela-aviso-rolagem'));
     return {wrap, celulas};
   }
   function painelCalculo(tabela, celulas) {
