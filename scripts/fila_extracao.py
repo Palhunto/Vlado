@@ -186,6 +186,37 @@ def mapear_paginas(pdf, prazo=None) -> dict:
     return mensagem['mapa']
 
 
+SEM_RECORTE = 'O recorte do original não está disponível neste ambiente.'
+
+
+def recortar_pagina(pdf, pagina, trecho, prazo=None, margem_pt=12, escala=2.0) -> dict:
+    """Crop of a PDF page around a quoted passage for the dossier (D4 of the Prumo; ``tetos_extracao.recortar_png``):
+    {"png": bytes, "achou", "retangulo", "pagina_largura", "pagina_altura"}. Always in a new isolated extraction
+    process (SEG-01), with the visual reading's CPU cap. No in-process fallback: where the process cannot start (the
+    frozen Windows desk), ValueError(SEM_RECORTE), and the dossier goes without the image. ValueError with the
+    reason otherwise."""
+    if not trabalhador_disponivel():
+        raise ValueError(SEM_RECORTE)
+    prazo = configuracao()['tempo_leitura_visual'] if prazo is None else prazo
+    mensagem = _em_processo(
+        {'recortar': {'pdf': str(pdf), 'pagina': pagina, 'trecho': trecho, 'margem_pt': margem_pt, 'escala': escala}},
+        prazo, 'recorte',
+        lambda cpu: (f'O recorte do original não terminou em {_duracao(prazo)} de relógio ({cpu:.0f} s de CPU '
+                     'recebidos): o servidor está ocupado.'),
+        'O recorte do original não pôde ser feito.', ' O dossiê sai sem a imagem deste trecho.', 'do recorte')
+    try:
+        png = base64.b64decode(mensagem['png'], validate=True)
+        retangulo = [float(v) for v in mensagem['retangulo']]
+        resposta = {'png': png, 'achou': mensagem['achou'] is True, 'retangulo': retangulo,
+                    'pagina_largura': float(mensagem['pagina_largura']),
+                    'pagina_altura': float(mensagem['pagina_altura'])}
+    except (KeyError, TypeError, ValueError) as exc:  # the process read an untrusted PDF: check what it says
+        raise ValueError('O recorte do original veio malformado. O dossiê sai sem a imagem deste trecho.') from exc
+    if len(retangulo) != 4 or not png.startswith(b'\x89PNG'):
+        raise ValueError('O recorte do original veio malformado. O dossiê sai sem a imagem deste trecho.')
+    return resposta
+
+
 def _em_processo(pedido, prazo, esperado, ocupado, padrao, depois, rotulo) -> dict:
     """One request to a new ``trabalhador_extracao`` (SEG-01), below normal priority, and the first message of
     type ``esperado``. Its own CPU cap stops a heavy file; ``prazo`` (clock seconds) only keeps a busy server
@@ -677,6 +708,11 @@ class Fila:
             lambda cpu: mensagem_leitura_visual_ocupada(prazo, cpu, self.config['tetos']['cpu_leitura_visual_s']),
             'A página não pôde ser lida como imagem.', ' Consulte o original na interface.', 'da leitura visual')
         return base64.b64decode(mensagem['png'])
+
+    def recortar_pagina(self, pdf, pagina, trecho, prazo=None, margem_pt=12, escala=2.0) -> dict:
+        """``recortar_pagina`` with this queue's clock limit (``VLADO_LEITURA_VISUAL_TEMPO_MAXIMO``)."""
+        return recortar_pagina(pdf, pagina, trecho, self.config['tempo_leitura_visual'] if prazo is None else prazo,
+                               margem_pt, escala)
 
     def mapear_paginas(self, pdf, prazo=None) -> dict:
         """``mapear_paginas`` with this queue's clock limit (``VLADO_LEITURA_VISUAL_TEMPO_MAXIMO``)."""

@@ -18,7 +18,7 @@ import custo
 import diligencias
 from rotas_documentos import receber_documentos
 
-OPERACOES = ('codex-status', 'codex-listar',
+OPERACOES = ('codex-status', 'codex-listar', 'codex-estimativa',
              'codex-perguntar', 'codex-retomar', 'codex-eventos', 'codex-cancelar', 'codex-original',
              'codex-desligar', 'codex-observacoes', 'codex-corpus-previa', 'codex-documentos-cadastrar', 'codex-caderno-previa', 'codex-diligencias-previa')
 CAMPOS_INTERNOS_CONVERSA = frozenset({'dono', 'conta', 'thread_id', 'turn_id', 'politica'})
@@ -75,6 +75,10 @@ class RotasConversa:
             result = manager.status()
         elif operation == 'codex-listar':
             result = manager.listar(data.get('caso'), dono=dono)
+        elif operation == 'codex-estimativa':
+            # CONTRATO_CUSTO_ONDA4, section 1 (Viga, with the Maestro's consent): only this case's costs are read.
+            result = manager.estimativa(data, dono=dono, conta=conta, convidado=dono is not None,
+                                        ve_redacao=ve_gasto_da_redacao)
         elif operation == 'codex-perguntar':
             try:
                 result = manager.perguntar(data, dono=dono, conta=conta, ve_gasto_da_redacao=ve_gasto_da_redacao)

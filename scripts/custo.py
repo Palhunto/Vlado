@@ -84,6 +84,7 @@ ESCRITA = re.compile(r'cache_escrita_\d+[mh]')
 CHAVES_ORCAMENTO = ('mensal_por_conta_brl', 'mensal_organizacao_brl', 'mensal_instalacao_brl',
                     'estimativa_minima_tokens', 'execucoes_simultaneas_por_conta',
                     'execucoes_simultaneas_por_organizacao', 'execucoes_simultaneas', 'modelos_permitidos')
+OPCIONAIS_ORCAMENTO = ('estimativa_tipica_tokens',)  # the high end of the estimate by prices
 # Ledger key of the local mode and of the installation's first newsroom (it inherited the installation's spend).
 ORGANIZACAO = 'instalacao'
 CONTA_LOCAL = 'local'  # the single operator of the local mode
@@ -161,14 +162,14 @@ def ler_orcamento(root) -> dict:
     """``orcamento`` of configuracao.json over the table's ``orcamento_padrao``, validated."""
     padrao = tabela_precos(root).get('orcamento_padrao')
     padrao = {k: v for k, v in padrao.items() if k != 'provisorio'} if isinstance(padrao, dict) else None
-    if padrao is None or set(padrao) != set(CHAVES_ORCAMENTO):
+    if padrao is None or set(padrao) - set(OPCIONAIS_ORCAMENTO) != set(CHAVES_ORCAMENTO):
         raise ValueError(f'{TABELA}: "orcamento_padrao" deve ter ' + ', '.join(CHAVES_ORCAMENTO) + '.')
     try:
         config = ler_json(Path(root) / 'configuracao.json')
     except (OSError, ValueError) as exc:
         raise ValueError('configuracao.json ilegível; não foi possível ler o orçamento.') from exc
     valores = (config or {}).get('orcamento', {}) if isinstance(config, dict) else None
-    aceitas = (*CHAVES_ORCAMENTO, 'cambio_brl_por_usd')
+    aceitas = (*CHAVES_ORCAMENTO, *OPCIONAIS_ORCAMENTO, 'cambio_brl_por_usd')
     if not isinstance(valores, dict) or set(valores) - set(aceitas):
         raise ValueError('"orcamento" em configuracao.json aceita só ' + ', '.join(aceitas) + '.')
     resultado = {'cambio_brl_por_usd': None, **padrao, **valores}
@@ -188,6 +189,14 @@ def ler_orcamento(root) -> dict:
     for chave, valor in estimativa.items():
         if type(valor) is not int or valor < 0:
             raise ValueError('orcamento.estimativa_minima_tokens: valores inteiros não negativos.')
+    tipica = resultado.get('estimativa_tipica_tokens')
+    if tipica is not None:
+        if not isinstance(tipica, dict) or not {'entrada', 'fracao_cache', 'saida'} <= set(tipica) <= {
+                'entrada', 'fracao_cache', 'saida', 'origem'}:
+            raise ValueError('orcamento.estimativa_tipica_tokens deve ter "entrada", "fracao_cache" e "saida".')
+        if any(type(tipica[k]) is not int or tipica[k] < 0 for k in ('entrada', 'saida')) or type(
+                tipica['fracao_cache']) not in (int, float) or not 0 <= tipica['fracao_cache'] <= 1:
+            raise ValueError('orcamento.estimativa_tipica_tokens: tokens inteiros não negativos e fracao_cache de 0 a 1.')
     permitidos = resultado['modelos_permitidos']
     if not isinstance(permitidos, list) or not permitidos or not all(isinstance(m, str) and m for m in permitidos):
         raise ValueError('orcamento.modelos_permitidos deve ser uma lista não vazia de nomes de modelo.')
@@ -336,6 +345,133 @@ def estimativa_minima_brl(root, modelo) -> Decimal:
         valor = preco_maximo(tabela)  # an unpriced model is counted at the highest prices
     uso = {'entrada': estimativa['entrada'], 'saida': estimativa['saida']}
     return custo_usd(uso, valor) * cambio(root)
+
+
+# --- estimativa do custo da pergunta (item 4; .maestro/equipe/CONTRATO_CUSTO_ONDA4.md) ---------------------------
+
+HISTORICO_MINIMO = 3  # finished analyses of the same kind and model in this case before the history counts
+HISTORICO_MAXIMO = 20  # the latest ones that enter the percentiles
+UM_CENTAVO = 10_000  # micro-reais
+
+
+def em_reais(micro) -> str:
+    """Reais with two places and a point, as /api/cota (the screen formats with reais())."""
+    return str((Decimal(micro) / MICRO).quantize(Decimal('0.01'), ROUND_HALF_UP))
+
+
+def valor_publico(micro) -> dict:
+    """``custo_brl`` and, for a real cost under one cent, ``abaixo_de_um_centavo`` (never "0.00" for no data)."""
+    return {'custo_brl': em_reais(micro), 'abaixo_de_um_centavo': 0 < micro < UM_CENTAVO}
+
+
+def faixa_por_precos(root, modelo):
+    """(minimum, maximum) in reais from the model's prices: the minimum estimate (uncached, as the refusal before
+    starting) and the typical one (``estimativa_tipica_tokens``, with its cached share at the cache-read price).
+    An unpriced model is counted at the highest prices of the table."""
+    orcamento, tabela = ler_orcamento(root), tabela_precos(root)
+    valor = preco(root, modelo, tabela)[1] or preco_maximo(tabela)
+    taxa = cambio(root, tabela)
+    minima = orcamento['estimativa_minima_tokens']
+    minimo = custo_usd({'entrada': minima['entrada'], 'saida': minima['saida']}, valor) * taxa
+    tipica = orcamento.get('estimativa_tipica_tokens')
+    if not tipica:
+        return minimo, minimo
+    cache = int(Decimal(tipica['entrada']) * Decimal(str(tipica['fracao_cache'])))
+    maximo = custo_usd({'entrada_sem_cache': tipica['entrada'] - cache, 'cache_leitura': cache,
+                        'saida': tipica['saida']}, valor) * taxa
+    return minimo, max(minimo, maximo)
+
+
+def custo_da_rodada(run: Path):
+    """(micro-reais, models) of a round, from its per-call records (``saidas/api_uso_N.json``); (0, set()) without
+    any priced call. Reads only the cost and the model of each call."""
+    micro, modelos = 0, set()
+    for caminho in sorted((Path(run) / 'saidas').glob('api_uso_*.json')):
+        try:
+            registro = ler_json(caminho)
+        except (OSError, ValueError):
+            continue
+        gasto_da_chamada = (registro.get('custo') or {}).get('micro_brl') if isinstance(registro, dict) else None
+        if type(gasto_da_chamada) is int and gasto_da_chamada >= 0:
+            micro += gasto_da_chamada
+            if isinstance(registro.get('modelo'), str) and registro['modelo']:
+                modelos.add(registro['modelo'])
+    return micro, modelos
+
+
+def historico_do_caso(root, caso, tipo, modelo, rodadas=None) -> list:
+    """Costs (micro-reais) of the latest finished analyses of ``caso`` of the same kind (``pergunta`` or
+    ``complemento``) and the same model, newest first, at most HISTORICO_MAXIMO. Only this case's rounds count:
+    never another case's or another newsroom's (accounts contract; Maestro's condition). ``rodadas``: when given,
+    only those rounds (those of the conversations the asker sees; B1 of the Coruja on 9cbfcea). A round whose
+    per-call records were not written (``api_uso_N.json``) has no cost here and is left out (N2 of the Coruja)."""
+    if not isinstance(caso, str) or not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,63}', caso):
+        raise ValueError('Selecione um caso.')
+    pasta = Path(root) / 'execucoes' / caso
+    if not pasta.is_dir():
+        return []
+    permitidas, rodadas = rodadas, sorted((p for p in pasta.iterdir() if re.fullmatch(r'R[0-9]{3,6}', p.name)),
+                                          key=lambda p: int(p.name[1:]), reverse=True)
+    custos = []
+    for run in rodadas:
+        if permitidas is not None and run.name not in permitidas:
+            continue
+        try:
+            execucao = ler_json(run / 'saidas' / 'codex_execucao.json')
+            registro = ler_json(run / 'registro.json')
+        except (OSError, ValueError):
+            continue
+        if not isinstance(execucao, dict) or execucao.get('estado') != 'concluido' or not isinstance(registro, dict):
+            continue
+        if ('complemento' if registro.get('complemento_de') else 'pergunta') != tipo:
+            continue
+        micro, modelos = custo_da_rodada(run)
+        if micro and modelos == {modelo}:
+            custos.append(micro)
+            if len(custos) == HISTORICO_MAXIMO:
+                break
+    return custos
+
+
+def percentil(valores, fracao) -> Decimal:
+    """Percentile with linear interpolation between the closest ranks."""
+    ordenados = sorted(Decimal(v) for v in valores)
+    posicao = (len(ordenados) - 1) * Decimal(str(fracao))
+    baixo = int(posicao)
+    alto = min(baixo + 1, len(ordenados) - 1)
+    return ordenados[baixo] + (ordenados[alto] - ordenados[baixo]) * (posicao - baixo)
+
+
+def estimar(root, caso, tipo, modelo, rodadas=None) -> dict:
+    """The estimate of the contract (section 1) without ``chave``: base, minimum and maximum in reais.
+    ``rodadas``: the rounds the history may use (``historico_do_caso``); None, all of this case's."""
+    if tipo not in ('pergunta', 'complemento'):
+        raise ValueError('Tipo de estimativa: pergunta ou complemento.')
+    custos = historico_do_caso(root, caso, tipo, modelo, rodadas)
+    if len(custos) >= HISTORICO_MINIMO:
+        minimo, maximo = percentil(custos, 0.25) / MICRO, percentil(custos, 0.75) / MICRO
+        base, comparadas = 'historico', len(custos)
+    else:
+        minimo, maximo = faixa_por_precos(root, modelo)
+        base, comparadas = 'precos', None
+    return {'tipo': tipo, 'base': base, 'minimo': minimo, 'maximo': maximo, 'analises_comparadas': comparadas,
+            'modelo': modelo}
+
+
+def aviso_da_estimativa(root, conta, minimo, maximo, *, convidado, ve_redacao, chave_propria=False):
+    """None, ``pode_parar_no_meio`` (the maximum passes what is left, the minimum fits) or ``limite_atingido``
+    (the minimum does not fit: the same rule and sentence ``conferir_antes`` refuses with). Read only: the month's
+    ledger is not written. No number but the ones the refusal itself may carry (accounts contract, 4.5)."""
+    chaves = chaves_orcamento(conta, root)
+    totais = gasto(root, conta, chaves)
+    batido = _teto_batido(root, conta, totais, minimo, convidado=convidado, ve_redacao=ve_redacao,
+                          chave_propria=chave_propria)
+    if batido:
+        return {'codigo': 'limite_atingido', 'causa': batido[0], 'mensagem': batido[1]}
+    if _teto_batido(root, conta, totais, maximo, convidado=convidado, ve_redacao=ve_redacao,
+                    chave_propria=chave_propria):
+        return {'codigo': 'pode_parar_no_meio'}
+    return None
 
 
 # --- gasto do mês -------------------------------------------------------------------------------

@@ -41,7 +41,7 @@ OPERACOES = {
     'conta-exportar', 'conta-excluir',
     'caderno-documentos', 'caderno-exportar', 'caderno-listar', 'caderno-original', 'caderno-salvar',
     'cobertura', 'codex-caderno-previa', 'codex-cancelar', 'codex-corpus-previa', 'codex-desligar',
-    'codex-diligencias-previa', 'codex-documentos-cadastrar', 'codex-eventos', 'codex-listar',
+    'codex-diligencias-previa', 'codex-documentos-cadastrar', 'codex-estimativa', 'codex-eventos', 'codex-listar',
     'codex-observacoes', 'codex-original', 'codex-perguntar', 'codex-retomar', 'codex-status',
     'comparar-documentos', 'comparar-evidencias', 'continuidade-resumo', 'diligencias-atualizar',
     'diligencias-criar', 'diligencias-listar', 'diligencias-original', 'diligencias-responder',
@@ -65,12 +65,12 @@ OPERACOES = {
 
 
 class RotasModulosTest(unittest.TestCase):
-    def test_lista_branca_tem_as_146_operacoes(self):
+    def test_lista_branca_tem_as_147_operacoes(self):
         # The 114 of before without the six `contas-*`, withdrawn with the invitation by e-mail (P30), plus the four
         # `caso-*` (contrato de contas, 5.6), fourteen `conta-*` (5.4) and twelve `equipe-*` (5.5), plus
         # `evidencia-buscar`, the five `sugestoes-*`, `mapa-entidade-detalhe` and `comparar-processos` (Onda 4).
-        self.assertEqual(len(OPERACOES), 146)
-        self.assertEqual(len(interface_pesquisa.OPERACOES_API), 146, 'operação repetida na lista branca')
+        self.assertEqual(len(OPERACOES), 147)
+        self.assertEqual(len(interface_pesquisa.OPERACOES_API), 147, 'operação repetida na lista branca')
         self.assertFalse([o for o in interface_pesquisa.OPERACOES_API if o.startswith('contas-')])
         self.assertEqual(set(interface_pesquisa.OPERACOES_API), OPERACOES)
 

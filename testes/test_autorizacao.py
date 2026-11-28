@@ -304,7 +304,8 @@ class PapeisTest(Http):
         # Beyond the conversation itself, the only guest operations are the drafts.
         extras = set(interface_pesquisa.OPERACOES_CONVIDADO) - {
             'codex-status', 'codex-listar', 'codex-perguntar', 'codex-eventos', 'codex-cancelar', 'codex-retomar',
-            'codex-original', 'sessao-sair'}
+            'codex-original', 'sessao-sair',
+            'codex-estimativa'}  # CONTRATO_CUSTO_ONDA4: the estimate of the next question, the guest included
         self.assertEqual(extras, set(rascunhos.OPERACOES))
         status, body = self.post(self.ana, 'rascunhos-salvar', {'caso': 'alpha', 'tela': 'pergunta', 'versao': 0,
                                                                 'conteudo': {'texto': 'Pergunta em preparo.'}})

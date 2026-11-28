@@ -241,7 +241,12 @@ class DesfechoSemSujeitoTest(unittest.TestCase):
                                # B1 of the Coruja on b9aa30a: the Sinfra R002 sentence the Lupa pointed out.
                                ('Tenuta, Zenildo e Nilton alegaram que a revisão de preços não lhes cabia ou seguiu '
                                 'pareceres, e foram afastados.', 'afastados'),
-                               ('A defesa alegou boa-fé e os débitos foram afastados.', 'afastados')):
+                               ('A defesa alegou boa-fé e os débitos foram afastados.', 'afastados'),
+                               # R1 of the Coruja on ad45ea0: a relative "que" of another clause opens no cover.
+                               ('Os responsáveis alegaram boa-fé, e as multas que foram mantidas somam pouco.',
+                                'mantidas'),
+                               ('A defesa alegou boa-fé, mas os débitos que foram afastados voltaram.', 'afastados'),
+                               ('O MPC opinou que a multa fosse reduzida, mas a sanção foi mantida.', 'mantida')):
             with self.subTest(frase=frase):
                 self.assertEqual(self.tipos(frase), [('desfecho_sem_sujeito', palavra)])
 

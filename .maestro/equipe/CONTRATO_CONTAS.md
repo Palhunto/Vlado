@@ -392,6 +392,7 @@ Resolvedor `caso` em todas.
 | Operação | Resolvedor | Tipo | D | E | R | L | C | Observação |
 |---|---|---|---|---|---|---|---|---|
 | `codex-listar` | `caso` | L | sim | sim | sim | sim | autor | Convidado recebe só as próprias conversas. |
+| `codex-estimativa` | `caso` | L | sim | sim | sim | sim | sim | Faixa do custo da próxima pergunta (`CONTRATO_CUSTO_ONDA4.md`, seção 1). Lê só os custos das rodadas desta apuração, nunca texto nem conversa de outra pessoa; a `conversa`, se vier, só para saber se é complemento (o convidado, só a própria). |
 | `codex-perguntar`, conversa nova | `caso` | IA | sim | sim | sim | sim | sim | Leitor e convidado enviam só `caso` e `pergunta`. A conversa deles nasce com autor restrito. |
 | `codex-perguntar`, com `conversa` | `caso` e `conversa` | IA | equipe | equipe | equipe | autor | autor | Leitor e convidado enviam só `caso`, `pergunta` e `conversa`. |
 | `codex-retomar` | `conversa` | IA | equipe | equipe | equipe | autor | autor | Retomar gasta a cota de quem retoma. |

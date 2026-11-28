@@ -188,6 +188,10 @@ def _rodada_atual(root, caso):
     da_mesa = publicada == 'r3_sintese' and mesa == 'concluido'
     resumo = {'id': current, 'total_rodadas': len(names), 'etapas': list(etapas), 'aceitas': accepted,
               'estado_legivel': legible, 'revisao_publicada': publicada, 'estado_da_mesa': mesa}
+    import custo  # the value of the round (CONTRATO_CUSTO_ONDA4, section 3): only the cost of its calls is read
+    micro, _ = custo.custo_da_rodada(run)
+    if micro:  # in both returns below: finished outside or by the Mesa, or still open
+        resumo.update(custo.valor_publico(micro))
     if fora or da_mesa:
         return {**resumo, 'etapa_concluida': ETAPAS[-1] if fora else (accepted[-1] if accepted else ETAPAS[-1]),
                 'proxima_etapa': None, 'concluida': True, 'feita_fora_da_mesa': fora}
@@ -243,7 +247,9 @@ def resumo_caso(root, caso, conta=None, conversas=None):
               _quadro('tabelas', lambda: _tabelas(root, caso))]
     drafts = [{'tela': d['tela'], 'versao': d['versao'], 'atualizado_em_utc': d['atualizado_em_utc'],
                'area': _area_rascunho(d['tela'])} for d in rascunhos.listar(root, caso, conta)['rascunhos']]
-    interrupted = [{'id': c['id'], 'titulo': c.get('titulo'), 'rodada': c.get('rodada'), 'area': AREAS['conversa']}
+    interrupted = [{'id': c['id'], 'titulo': c.get('titulo'), 'rodada': c.get('rodada'), 'area': AREAS['conversa'],
+                    **{k: v for k, v in ((c.get('custos') or {}).get(c.get('rodada')) or {}).items()
+                       if k in ('custo_brl', 'abaixo_de_um_centavo')}}
                    for c in (conversas or []) if c.get('retomavel')]
     pendencias = [{'tipo': 'documento', 'id': d['id'], 'motivo': d['motivo'], 'area': AREAS['documento']}
                   for d in pending_docs]

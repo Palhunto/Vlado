@@ -91,6 +91,30 @@ CAUSAS_ERRO = {
 }
 
 
+# CONTRATO_CUSTO_ONDA4, section 3: how a round ended, for its value ("Parou na etapa 4 de 6 · R$ 0,95 até aqui").
+ESTADO_DO_CUSTO = {'concluido': 'concluido', 'cancelado': 'interrompido', 'interrompido': 'interrompido',
+                   'sem_cota': 'teto'}
+
+
+def custos_publicos(meta) -> dict:
+    """{rodada: {custo_brl, abaixo_de_um_centavo, estado[, etapa, etapas]}} of the finished rounds with a recorded
+    value; a round in course or without any priced call is left out (the screen shows no value)."""
+    resultado = {}
+    for rodada, dados in sorted((meta.get('custo_por_rodada') or {}).items()):
+        if not isinstance(dados, dict) or not dados.get('micro'):
+            continue
+        estado = dados.get('estado')
+        if estado is None and rodada == meta.get('rodada') and meta.get('estado') not in ACTIVE:
+            estado = ESTADO_DO_CUSTO.get(meta.get('estado'), 'erro')  # a restart cut it without the end being recorded
+        if estado is None:
+            continue
+        item = {**custo.valor_publico(dados['micro']), 'estado': estado}
+        if estado != 'concluido':
+            item.update(etapa=dados.get('etapa'), etapas=dados.get('etapas'))
+        resultado[rodada] = item
+    return resultado
+
+
 def montar_situacao(codigo, mensagem=None, causa=None):
     return {'codigo': codigo, 'mensagem': mensagem or MENSAGENS_SITUACAO[codigo],
             'causa': causa, 'em_utc': datetime.now(timezone.utc).isoformat()}
@@ -489,6 +513,58 @@ class Conversas:
             ctx['events'].append(event)
             self.condition.notify_all()
 
+    def estimativa(self, data, dono=None, conta=None, convidado=False, ve_redacao=False):
+        """``codex-estimativa`` (CONTRATO_CUSTO_ONDA4, section 1): the range in reais of the next question or
+        follow-up of ``caso``, from this case's own finished analyses or from the model's prices, and the quota
+        warning of who asks. Reads only costs of this case's rounds; the conversation, if given, only for its kind
+        (a guest only its own, as in ``listar``)."""
+        if not isinstance(data, dict) or set(data) - {'caso', 'conversa'}:
+            raise ValueError('Campos inválidos na estimativa de custo.')
+        caso, identificador = data.get('caso'), data.get('conversa')
+        if not isinstance(caso, str) or not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,63}', caso):
+            raise ValueError('Selecione um caso.')
+        lixeira.conferir_disponivel(self.root, caso)
+        tipo, modelo_da_conversa = 'pergunta', None
+        if identificador:
+            meta = self._conferir_dono(identificador, dono, None)['meta']
+            if meta.get('caso') != caso:
+                raise ValueError('Conversa indisponível para este acesso.')
+            tipo = 'complemento' if meta.get('rodadas') else 'pergunta'
+            modelo_da_conversa = meta.get('modelo')  # a follow-up keeps its conversation's model, as retomar does
+        sem = lambda motivo: {'estimativa': None, 'motivo': motivo, 'aviso': None}  # noqa: E731
+        try:
+            estado = self.status(self._redacao_da_chave(conta))
+        except Exception:  # noqa: BLE001 - no estimate when the inference server does not answer
+            return sem('sem_modelo_configurado')
+        modelo = modelo_da_conversa if tipo == 'complemento' and modelo_da_conversa else estado.get('modelo')
+        if not estado.get('autenticado') or not isinstance(modelo, str) or not modelo:
+            return sem('sem_modelo_configurado')
+        # B1 of the Coruja on 9cbfcea (Maestro's decision, by CONTRATO_CUSTO_ONDA4 section 0: the value of an analysis
+        # is seen by whoever sees the conversation): the history uses exactly the rounds of the conversations the asker
+        # sees in ``codex-listar``, chosen by ``listar`` itself. The team and the reader see the whole case; a guest
+        # (``dono``), only the own conversations. Otherwise the p25-p75 range would give away a colleague's exact cost.
+        rodadas = None if dono is None else {r for c in self.listar(caso, dono=dono)['conversas']
+                                             for r in c.get('rodadas') or [] if isinstance(r, str)}
+        try:
+            faixa = custo.estimar(self.root, caso, tipo, modelo, rodadas)
+        except (OSError, ValueError):
+            return sem('precos_ilegiveis')
+        chave_propria = bool(estado.get('chave_propria'))
+        try:
+            aviso = custo.aviso_da_estimativa(self.root, conta, faixa['minimo'], faixa['maximo'], convidado=convidado,
+                                              ve_redacao=ve_redacao, chave_propria=chave_propria)
+        except (OSError, ValueError):
+            aviso = None  # an unreadable ledger is refused when asking, with its own message
+        minimo, maximo = (custo.valor_publico(int(v * custo.MICRO)) for v in (faixa['minimo'], faixa['maximo']))
+        return {'estimativa': {'tipo': faixa['tipo'], 'base': faixa['base'],
+                               'minimo_brl': minimo['custo_brl'], 'maximo_brl': maximo['custo_brl'],
+                               # N1 of the Coruja: a bound under one cent says so (never a bare "0.00")
+                               'minimo_abaixo_de_um_centavo': minimo['abaixo_de_um_centavo'],
+                               'maximo_abaixo_de_um_centavo': maximo['abaixo_de_um_centavo'],
+                               'analises_comparadas': faixa['analises_comparadas'], 'modelo': modelo,
+                               'chave': 'redacao' if chave_propria else 'servico'},
+                'aviso': aviso}
+
     def listar(self, caso, dono=None):
         if not isinstance(caso, str) or not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,63}', caso):
             raise ValueError('Selecione um caso.')
@@ -507,7 +583,8 @@ class Conversas:
                         'O backend foi reiniciado durante a execução. O que já foi concluído foi preservado; '
                         'você pode tentar novamente.', 'reinicio')}
                 item.update(situacao=situacao_de(meta), retomavel=retomavel(meta),
-                            pergunta=meta.get('pergunta_atual'), rodada=meta.get('rodada'))
+                            pergunta=meta.get('pergunta_atual'), rodada=meta.get('rodada'),
+                            custos=custos_publicos(meta))
                 if dono is not None:  # SEG-06: guests never read the raw exception text
                     item['situacao'] = situacao_para_convidado(item['situacao'])
                 result.append(item)
@@ -571,6 +648,11 @@ class Conversas:
             batch = ctx['events'][after:after + 100]
             conversa = {**ctx['meta'], 'situacao': situacao_de(ctx['meta']), 'retomavel': retomavel(ctx['meta']),
                         'progresso': self._progresso(ctx['meta'])}
+            conversa.pop('custo_por_rodada', None)
+            da_rodada = (ctx['meta'].get('custo_por_rodada') or {}).get(ctx['meta'].get('rodada'))
+            if da_rodada and da_rodada.get('micro'):
+                valor = custo.valor_publico(da_rodada['micro'])
+                conversa.update(custo_rodada_brl=valor['custo_brl'], abaixo_de_um_centavo=valor['abaixo_de_um_centavo'])
             if dono is not None:  # SEG-06: guests never read the raw exception text
                 conversa['situacao'] = situacao_para_convidado(conversa['situacao'])
                 batch = [evento_para_convidado(evento) for evento in batch]
@@ -1271,6 +1353,10 @@ class Conversas:
             if gasto:
                 registro['custo'] = gasto
                 ctx['meta']['custo_micro_brl'] = ctx['meta'].get('custo_micro_brl', 0) + gasto['micro_brl']
+                rodada = ctx['meta'].get('rodada')
+                if rodada:  # the value of each analysis (CONTRATO_CUSTO_ONDA4, section 3)
+                    da_rodada = ctx['meta'].setdefault('custo_por_rodada', {}).setdefault(rodada, {'micro': 0})
+                    da_rodada['micro'] += gasto['micro_brl']
             total = dict(totais)
             falha = None
             if ctx.get('run'):
@@ -1375,6 +1461,12 @@ class Conversas:
             ctx['meta']['turn_id'] = None
             situacao = self._situacao_final(ctx, status)
             ctx['meta']['situacao'] = situacao
+            da_rodada = (ctx['meta'].get('custo_por_rodada') or {}).get(ctx['meta'].get('rodada'))
+            if da_rodada is not None:
+                etapas = list(pipeline.etapas) if pipeline else list(ETAPAS)
+                etapa = ctx['meta'].get('etapa')
+                da_rodada.update(estado=ESTADO_DO_CUSTO.get(status, 'erro'), etapas=len(etapas),
+                                 etapa=etapas.index(etapa) + 1 if etapa in etapas else None)
             self._save(identifier)
             self._event(identifier, 'estado', {'estado': status, 'situacao': situacao['codigo'],
                         'mensagem': situacao['mensagem'], 'causa': situacao['causa'],
