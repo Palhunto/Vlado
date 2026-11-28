@@ -33,6 +33,15 @@ class PacoteTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'divergente: documentos/aditivo_01_sintetico.pdf'):
                 exemplo.pacote(copia)
 
+    def test_ocr_fora_do_pacote_json_e_recusado(self):
+        """N1 of the Coruja on fd1a1b9: an OCR reading not listed in pacote.json is never read."""
+        with tempfile.TemporaryDirectory() as pasta:
+            copia = Path(pasta) / 'pacote'
+            shutil.copytree(exemplo.PACOTE, copia)
+            (copia / 'ocr_medicao.json').write_text('{"linhas": [["texto inventado"]]}', encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'ocr_medicao.json fora do pacote.json'):
+                exemplo.pacote(copia)
+
     def test_id_novo_a_cada_exemplo(self):
         primeiro, segundo = exemplo.novo_id(), exemplo.novo_id()
         self.assertNotEqual(primeiro, segundo)

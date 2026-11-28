@@ -40,8 +40,13 @@ def pacote(pasta: Path = PACOTE) -> dict:
         caminho = pasta / relativo
         if not caminho.is_file() or sha256(caminho) != esperado:
             raise ValueError(f'Pacote do exemplo divergente: {relativo}.')
+    conteudo = ler_json(pasta / 'conteudo.json')
+    # N1 of the Coruja on fd1a1b9: a frozen OCR reading counts only when listed, with its hash checked above.
+    for documento in conteudo['documentos']:
+        if documento.get('ocr') and (pasta / documento['ocr']).exists() and documento['ocr'] not in descricao['arquivos']:
+            raise ValueError(f'Pacote do exemplo divergente: {documento["ocr"]} fora do pacote.json.')
     return {'versao': descricao['versao'], 'sha256': sha256(pasta / 'pacote.json'), 'pasta': pasta,
-            'conteudo': ler_json(pasta / 'conteudo.json')}
+            'conteudo': conteudo, 'arquivos': frozenset(descricao['arquivos'])}
 
 
 def novo_id() -> str:
@@ -102,8 +107,8 @@ def _cadastrar(root: Path, caso: str, dados: dict) -> None:
                 continue
             tarefa = cadastro.tarefa(root, plano, item, trabalho)
             destino, copia = Path(tarefa['destino']), trabalho / item['copia']
-            congelada = pasta / documento['ocr'] if documento.get('ocr') else None
-            if congelada is not None and congelada.is_file():
+            congelada = pasta / documento['ocr'] if documento.get('ocr') in dados['arquivos'] else None
+            if congelada is not None:
                 resultado = _resultado_ocr(copia, tarefa['identificador'], destino, ler_json(congelada))
             else:
                 destino.parent.mkdir(parents=True, exist_ok=True)
