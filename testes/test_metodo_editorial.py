@@ -67,6 +67,10 @@ METODO = [
     ('R1', '20 primeiros resultados que ', '04_REVISAR_SUPORTE.md', 'formato:revisao'),
     ('R1', 'na ordem devolvida (todos, se forem menos)', '04_REVISAR_SUPORTE.md', 'formato:revisao'),
     ('R14', 'também num corpus antigo', '01_DESCREVER_CORPUS.md', 'formato:inventario'),
+    ('R14', 'páginas de cada, na ordem; passando de 10, escrev', '01_DESCREVER_CORPUS.md', 'formato:inventario'),
+    ('R14', '"e mais N". A lista curta é só do relatório: o mapa inteiro continua na cobertura, e a regra de abrir a '
+     'imagem antes de declarar um valor ausente vale para qualquer página dele.', '01_DESCREVER_CORPUS.md',
+     'formato:inventario'),
     ('R1', 'Quando o resultado anuncia um quadro, uma tabela ou uma figura, conf', '04_REVISAR_SUPORTE.md',
      'formato:revisao'),
     ('R14', '`paginas_sem_corpo` (sem palavra no corpo, só cabeçalho e rodapé: o conteúdo pode estar numa imagem que o '
