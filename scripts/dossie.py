@@ -291,7 +291,7 @@ DECLARACOES_FIXAS = [
     {'codigo': 'hash', 'texto': 'O hash SHA-256 prova que o arquivo não mudou desde o recebimento no Vlado, na data indicada. Não prova que o documento é '
                                 'autêntico, quem o produziu nem que ele existia antes dessa data.'},
     {'codigo': 'relogio', 'texto': 'As datas e horas são registradas pelo servidor do Vlado. Não há, nesta versão, carimbo do tempo de terceiro.'},
-    {'codigo': 'ocr', 'texto': 'Páginas marcadas como OCR foram lidas por reconhecimento automático, sujeito a erro. A imagem do original acompanha cada trecho citado.'},
+    {'codigo': 'ocr', 'texto': 'Páginas marcadas como OCR foram lidas por reconhecimento automático, sujeito a erro.'},
     {'codigo': 'ia', 'texto': 'A revisão feita por inteligência artificial não é humana nem independente. A conferência por pessoa está marcada em cada afirmação.'},
     {'codigo': 'ausencia', 'texto': 'A ausência de um dado nas buscas não prova que ele não exista no acervo ou fora dele.'},
     {'codigo': 'nao_e_parecer', 'texto': 'Este dossiê não é parecer jurídico.'}]

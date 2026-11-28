@@ -1,6 +1,6 @@
 """O PDF do dossiê de verificação (D4; R-DOS-4, R-DOS-10).
 
-Escreve, com o reportlab (que só escreve), o PDF legível do modelo de ``dossie.montar``: A4 retrato, margens de 20 mm, texto preto sobre
+Escreve, com o reportlab (que só escreve) e a fonte DejaVu embutida (``modelos/fontes``: a citação tem de ser literal), o PDF legível do modelo de ``dossie.montar``: A4 retrato, margens de 20 mm, texto preto sobre
 branco, cinza só em filetes, nenhum estado só por cor (cada um tem sinal e palavra). Cabeçalho de toda página, rodapé com "Página X de Y" e a hora
 em UTC e em Brasília. Capa com a identificação, o resumo e as declarações fixas; uma seção por afirmação publicada, na ordem do texto, com o
 trecho, o estado, as evidências (cada uma com o trecho citado ao lado do **recorte do original**), o outro lado, o histórico e as limitações; e os
@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import io
+from pathlib import Path
 import re
 from xml.sax.saxutils import escape
 
@@ -23,6 +24,8 @@ from reportlab.lib.enums import TA_LEFT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas as pdfcanvas
 from reportlab.platypus import (BaseDocTemplate, Frame, Image, KeepTogether, PageBreak, PageTemplate, Paragraph, Spacer, Table,
                                 TableStyle)
@@ -34,9 +37,56 @@ LIMITE_DO_RECORTE_PX = 4_000_000
 INDISPONIVEL = 'Imagem do original indisponível neste ambiente.'
 
 
+FONTES = Path(__file__).resolve().parents[1] / 'modelos' / 'fontes'
+_ARQUIVOS_DAS_FONTES = {'DejaVu': 'DejaVuSans.ttf', 'DejaVu-Bold': 'DejaVuSans-Bold.ttf', 'DejaVu-Oblique': 'DejaVuSans-Oblique.ttf',
+                        'DejaVu-BoldOblique': 'DejaVuSans-BoldOblique.ttf', 'DejaVuMono': 'DejaVuSansMono.ttf'}
+_cobertura: set | None = None
+
+
+def _registrar_fontes() -> set:
+    """Registra a DejaVu (uma vez) e devolve os caracteres que as três fontes de texto têm: o que está fora delas não se desenha."""
+    global _cobertura
+    if _cobertura is None:
+        for nome, arquivo in _ARQUIVOS_DAS_FONTES.items():
+            if nome not in pdfmetrics.getRegisteredFontNames():
+                pdfmetrics.registerFont(TTFont(nome, str(FONTES / arquivo)))
+        pdfmetrics.registerFontFamily('DejaVu', normal='DejaVu', bold='DejaVu-Bold', italic='DejaVu-Oblique', boldItalic='DejaVu-BoldOblique')
+        faces = [pdfmetrics.getFont(n).face.charToGlyph for n in ('DejaVu', 'DejaVu-Bold', 'DejaVu-Oblique')]
+        _cobertura = {c for c in faces[0] if all(c in f for f in faces[1:])}
+    return _cobertura
+
+
 def seguro(valor) -> str:
-    """Texto para as fontes padrão do PDF (Latin-1/cp1252): o que elas não têm vira "?", nunca um quadrado nem um erro."""
-    return str(valor if valor is not None else '').encode('cp1252', errors='replace').decode('cp1252')
+    """O texto como a fonte o desenha: o caractere que a fonte tem sai como é (a citação é literal); o que nenhuma fonte tem sai como
+    ``‹U+XXXX›``, nunca como "?". Controles (menos a quebra de linha e a tabulação) viram espaço."""
+    cobertura = _registrar_fontes()
+    saida = []
+    for c in str(valor if valor is not None else ''):
+        if ord(c) in cobertura or c in '\n\t':
+            saida.append(c)
+        elif ord(c) < 32 or 0x7F <= ord(c) < 0xA0 or c == '\u00ad':
+            saida.append(' ')
+        else:
+            saida.append(f'‹U+{ord(c):04X}›')
+    return ''.join(saida)
+
+
+def sem_glifo(modelo) -> set:
+    """Os caracteres de texto do modelo que a fonte do PDF não tem (e que o PDF mostra como ``‹U+XXXX›``)."""
+    cobertura = _registrar_fontes()
+    achados = set()
+
+    def varrer(v):
+        if isinstance(v, str):
+            achados.update(c for c in v if ord(c) not in cobertura and c not in '\n\t' and not (ord(c) < 32 or 0x7F <= ord(c) < 0xA0 or c == '\u00ad'))
+        elif isinstance(v, dict):
+            for x in v.values():
+                varrer(x)
+        elif isinstance(v, list):
+            for x in v:
+                varrer(x)
+    varrer(modelo)
+    return achados
 
 
 def _p(texto) -> str:
@@ -64,15 +114,15 @@ def _estilos():
     base = getSampleStyleSheet()
     mk = lambda nome, pai='Normal', **k: ParagraphStyle(nome, parent=base[pai], **k)
     return {
-        'corpo': mk('corpo', fontName='Helvetica', fontSize=9.5, leading=12.5, alignment=TA_LEFT),
-        'pequeno': mk('pequeno', fontName='Helvetica', fontSize=8, leading=10.5, textColor=colors.HexColor('#444444')),
-        'h1': mk('h1', 'Heading1', fontName='Helvetica-Bold', fontSize=17, leading=21, spaceAfter=6),
-        'h2': mk('h2', 'Heading2', fontName='Helvetica-Bold', fontSize=12.5, leading=16, spaceBefore=8, spaceAfter=4),
-        'h3': mk('h3', 'Heading3', fontName='Helvetica-Bold', fontSize=10, leading=13, spaceBefore=4, spaceAfter=2),
-        'trecho': mk('trecho', fontName='Times-Italic', fontSize=12, leading=15, leftIndent=10 * mm, rightIndent=4 * mm, spaceBefore=3, spaceAfter=4),
-        'citado': mk('citado', fontName='Times-Italic', fontSize=10, leading=12.5),
-        'mono': mk('mono', fontName='Courier', fontSize=7.6, leading=9.4),
-        'caixa': mk('caixa', fontName='Helvetica', fontSize=9, leading=11.5),
+        'corpo': mk('corpo', fontName='DejaVu', fontSize=8.8, leading=12, alignment=TA_LEFT),
+        'pequeno': mk('pequeno', fontName='DejaVu', fontSize=7.5, leading=10, textColor=colors.HexColor('#444444')),
+        'h1': mk('h1', 'Heading1', fontName='DejaVu-Bold', fontSize=17, leading=21, spaceAfter=6),
+        'h2': mk('h2', 'Heading2', fontName='DejaVu-Bold', fontSize=12.5, leading=16, spaceBefore=8, spaceAfter=4),
+        'h3': mk('h3', 'Heading3', fontName='DejaVu-Bold', fontSize=10, leading=13, spaceBefore=4, spaceAfter=2),
+        'trecho': mk('trecho', fontName='DejaVu-Oblique', fontSize=10.5, leading=14, leftIndent=10 * mm, rightIndent=4 * mm, spaceBefore=3, spaceAfter=4),
+        'citado': mk('citado', fontName='DejaVu-Oblique', fontSize=9, leading=12),
+        'mono': mk('mono', fontName='DejaVuMono', fontSize=7, leading=9),
+        'caixa': mk('caixa', fontName='DejaVu', fontSize=8.5, leading=11),
     }
 
 
@@ -96,7 +146,7 @@ class _Numerado(pdfcanvas.Canvas):
         super().save()
 
     def _rodape(self, total):
-        self.setFont('Helvetica', 7.5)
+        self.setFont('DejaVu', 7.5)
         self.setFillColor(colors.HexColor('#444444'))
         self.drawString(20 * mm, 11 * mm, seguro(f'Página {self._pageNumber} de {total}'))
         self.drawRightString(A4[0] - 20 * mm, 11 * mm, seguro(f'gerado em {self._gerado}'))
@@ -115,7 +165,7 @@ def _cabecalho(modelo):
 
     def desenhar(canvas, doc):
         canvas.saveState()
-        canvas.setFont('Helvetica', 7.5)
+        canvas.setFont('DejaVu', 7.5)
         canvas.setFillColor(colors.HexColor('#444444'))
         canvas.drawString(20 * mm, A4[1] - 12 * mm, seguro(texto)[:130])
         canvas.setStrokeColor(colors.HexColor('#BBBBBB'))
@@ -155,18 +205,25 @@ def chave_do_recorte(documento_id, pagina, trecho) -> tuple:
     return (documento_id, pagina, ' '.join(str(trecho or '').split()))
 
 
+def _vinculo(e, est):
+    """O que o vínculo diz da evidência: o suporte que ela dá, o estado dele e a justificativa de quem a ligou."""
+    return [Paragraph(_p(f'Suporte: {e.get("suporte") or "não informado"} · estado do vínculo: {e.get("estado") or "não informado"}'), est['pequeno']),
+            Paragraph(_p(f'Justificativa do vínculo: {e.get("justificativa") or "não registrada"}'), est['pequeno'])]
+
+
 def _evidencia(e, est, recortes):
     """Uma evidência numa caixa com filete: documento, força, localizador, trecho e recorte lado a lado, origem do texto da página, hashes, origem,
     recebimento, captura web e de onde vem o suporte. A que não se resolve mais continua listada, com o motivo."""
     if not e.get('disponivel'):
         return _caixa([Paragraph(f'<b>Evidência indisponível:</b> {_p(e.get("erro"))}', est['caixa']),
-                       Paragraph(_p(f'Papel: {e.get("papel")} · documento {e.get("documento_id")}'), est['pequeno'])])
+                       Paragraph(_p(f'Papel: {e.get("papel")} · documento {e.get("documento_id")}'), est['pequeno']),
+                       *_vinculo(e, est)])
     d = e['documento']
     nome = d['rotulo'] or f'{d["id"]} · {d["nome"]}'
     cabeca = [Paragraph(f'<b>{_p(nome)}</b>', est['caixa']),
               Paragraph(_p(f'Natureza do documento: {d["natureza_do_documento"] or "não informada"} · órgão: {d["orgao_emissor"] or "não informado"}'), est['pequeno']),
               Paragraph(_p(f'Força da evidência: {e["forca"] or "não classificada"} · papel: {e["papel"]}'), est['pequeno']),
-              Paragraph(_p(f'Localizador: {(e["localizador"] or {}).get("legivel")}'), est['pequeno'])]
+              Paragraph(_p(f'Localizador: {(e["localizador"] or {}).get("legivel")}'), est['pequeno']), *_vinculo(e, est)]
     chave = chave_do_recorte(e['documento_id'], (e['localizador'] or {}).get('pagina_pdf'), e['trecho'])
     png = recortes.get(chave)
     esquerda = [Paragraph(f'“{_p(e["trecho"])}”', est['citado'])]
@@ -232,6 +289,7 @@ def _afirmacao(a, i, total, est, recortes, publicado):
         partes.append(Paragraph(_p(f'Justificativa do editor: {j["tipo"].replace("_", " ")} — {j["motivo"]}'), est['pequeno']))
     for rotulo in a['faltam_rotulos']:
         partes.append(Paragraph(f'<b>Incompleta:</b> {_p(rotulo)}.', est['corpo']))
+    partes.append(Paragraph(_p('Bloqueia a entrega: ' + ('sim, sem suporte documental e sem justificativa' if a['bloqueia_a_entrega'] else 'não')), est['corpo']))
     if enunciado and enunciado.get('atribuicao'):
         at = enunciado['atribuicao']
         partes.append(Paragraph(_p(f'Atribuição: {at["quem"]}' + (f', {at["onde"]}' if at['onde'] else '') + f'; identificada na matéria: {"sim" if at["identificada_na_materia"] else "não"}'), est['corpo']))
@@ -308,9 +366,13 @@ def _capa(modelo, est):
     pe = r['por_estado']
     itens.append(Paragraph(_p(f'{r["afirmacoes"]} afirmações: {pe["sustentada"]} sustentadas, {pe["parcial"]} com suporte parcial, '
                               f'{pe["sem_suporte_documental"]} sem suporte documental, {pe["apoiada_em_fonte_protegida"]} apoiadas em fonte protegida. '
-                              f'Incompletas: {r["incompletas"]}. Outro lado: {r["outro_lado"]["procurados"]} procurados, {r["outro_lado"]["responderam"]} responderam.'), est['corpo']))
+                              f'Incompletas: {r["incompletas"]}. Bloqueiam a entrega: {r["bloqueiam_a_entrega"]}. Outro lado: {r["outro_lado"]["procurados"]} procurados, {r["outro_lado"]["responderam"]} responderam.'), est['corpo']))
     itens.append(Paragraph(_p(f'Documentos usados: {r["documentos_usados"]} · páginas citadas: {r["paginas_citadas"]} · páginas conferidas no original: '
                               f'{r["paginas_conferidas_no_original"]}' + (f' · afirmações fora da publicação: {r["fora_da_publicacao"]}' if r['fora_da_publicacao'] else '')), est['corpo']))
+    faltando = sem_glifo(modelo)
+    if faltando:
+        itens.append(Paragraph(_p('Caracteres que a fonte deste PDF não tem aparecem como ‹U+XXXX› (' + ', '.join(f'U+{ord(c):04X}' for c in sorted(faltando)[:12]) +
+                                  '): o dossie.json do pacote traz o texto literal.'), est['pequeno']))
     itens += [Spacer(1, 6), Paragraph('Declarações fixas', est['h2'])]
     itens.append(_caixa([Paragraph(_p(d['texto']), est['caixa']) for d in modelo['declaracoes_fixas']]))
     return itens
@@ -346,8 +408,8 @@ def _anexos(modelo, est):
         itens.append(Paragraph('Nenhum contato do outro lado nem pedido de LAI registrados.', est['pequeno']))
     itens.append(Paragraph('Anexo D · Como conferir', est['h2']))
     itens += [Paragraph('Calcule o SHA-256 de cada arquivo e compare com o hash listado.', est['corpo']),
-              Paragraph('Windows: <font name="Courier">certutil -hashfile &lt;arquivo&gt; SHA256</font>', est['corpo']),
-              Paragraph('Linux e macOS: <font name="Courier">sha256sum &lt;arquivo&gt;</font>', est['corpo']),
+              Paragraph('Windows: <font name="DejaVuMono">certutil -hashfile &lt;arquivo&gt; SHA256</font>', est['corpo']),
+              Paragraph('Linux e macOS: <font name="DejaVuMono">sha256sum &lt;arquivo&gt;</font>', est['corpo']),
               Paragraph('O pacote traz um hashes.txt com o hash de cada arquivo; o hash do próprio pacote (.zip) não pode estar dentro dele e vem no registro da geração, fora do pacote.', est['pequeno'])]
     arquivos = (modelo.get('pacote') or {}).get('arquivos') or []
     for f in arquivos:

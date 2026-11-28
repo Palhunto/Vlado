@@ -92,15 +92,30 @@ class PdfTest(Modelo):
         for sinal, palavra in (('[+]', 'Sustentada'), ('[±]', 'Suporte parcial'), ('[–]', 'Sem suporte documental')):
             self.assertIn(f'{sinal} {palavra}', texto)
 
-    def test_o_pdf_e_o_json_trazem_os_mesmos_campos(self):
-        """R-DOS-10: o PDF e o JSON saem dos mesmos dados; tudo o que o modelo diz de cada afirmação aparece no PDF."""
+    def test_o_pdf_traz_o_que_o_json_diz_de_cada_afirmacao_e_de_cada_evidencia(self):
+        """R-DOS-10, sem circularidade: a lista dos campos está escrita aqui e é comparada com o texto extraído do PDF gerado."""
         self.classificar(0)
         modelo = json.loads(json.dumps(self.modelo()))
+        modelo['afirmacoes'][0]['bloqueia_a_entrega'] = True
+        modelo['afirmacoes'][0]['evidencias'][0]['justificativa'] = 'Planilha do órgão, aba 2.'
+        modelo['resumo']['bloqueiam_a_entrega'] = 1
         pdf = limpo(texto_do_pdf(dossie_pdf.gerar_pdf(modelo)))
-        for campo in dossie_pdf.campos_do_pdf(modelo):
-            self.assertIn(limpo(dossie_pdf.seguro(campo)), pdf, campo)
-        self.assertGreater(len(dossie_pdf.campos_do_pdf(modelo)), 12)
-
+        esperado = []
+        for a in modelo['afirmacoes']:
+            esperado += [a['identificador'], a['rotulo_do_estado'], (a['trecho_publicado'] or {}).get('texto') or a['frase_da_mesa'],
+                         'Bloqueia a entrega: ' + ('sim, sem suporte documental e sem justificativa' if a['bloqueia_a_entrega'] else 'não')]
+            esperado += [f'Incompleta: {x}.' for x in a['faltam_rotulos']]
+            for e in a['evidencias']:
+                esperado += [f'Suporte: {e["suporte"]} · estado do vínculo: {e["estado"]}',
+                             'Justificativa do vínculo: ' + (e['justificativa'] or 'não registrada')]
+                if e['disponivel']:
+                    esperado += [e['trecho'], e['hash_do_original'], e['documento']['nome'] or e['documento']['rotulo'],
+                                 f'Localizador: {e["localizador"]["legivel"]}', f'Força da evidência: {e["forca"] or "não classificada"} · papel: {e["papel"]}']
+        esperado += [f'Bloqueiam a entrega: {modelo["resumo"]["bloqueiam_a_entrega"]}', f'{modelo["resumo"]["afirmacoes"]} afirmações']
+        for texto in esperado:
+            self.assertIn(limpo(texto), pdf, texto)
+        self.assertIn('Justificativa do vínculo: Planilha do órgão, aba 2.', texto_do_pdf(dossie_pdf.gerar_pdf(modelo)))
+        self.assertGreater(len(esperado), 25)
     def test_o_hash_do_original_sai_inteiro_em_grupos_de_oito(self):
         modelo = self.modelo()
         e = modelo['afirmacoes'][0]['evidencias'][0]
@@ -120,13 +135,33 @@ class PdfTest(Modelo):
         self.assertEqual(dossie_pdf.data_hora('2026-11-26T17:40:00Z'), '26/11/2026, 17h40 UTC (14h40 em Brasília)')
         self.assertEqual(dossie_pdf.data_hora(None), 'não registrado')
 
-    def test_caractere_que_a_fonte_padrao_nao_tem_nao_derruba_o_pdf(self):
+    def test_a_citacao_sai_literal_com_acento_cirilico_e_grego_e_o_que_nenhuma_fonte_tem_vira_codigo_e_nao_interrogacao(self):
         modelo = self.modelo()
         modelo['afirmacoes'][0]['trecho_publicado'] = None
-        modelo['afirmacoes'][0]['frase_da_mesa'] = 'Фраза 😀 com <b>marcação</b> & símbolos “aspas”.'
+        modelo['afirmacoes'][0]['frase_da_mesa'] = 'Фраза Ωμέγα ção — “aspas” ‰ <b>marcação</b> & 😀 e 𠀀.'
         pdf = dossie_pdf.gerar_pdf(modelo)
-        self.assertIn('marcação', texto_do_pdf(pdf))
+        texto = limpo(texto_do_pdf(pdf))
+        for literal in ('Фраза', 'Ωμέγα', 'ção', '—', '“aspas”', '‰', '<b>marcação</b>', '&'):
+            self.assertIn(limpo(literal), texto, literal)
+        self.assertIn('‹U+20000›', texto_do_pdf(pdf))
+        self.assertIn('Caracteres que a fonte deste PDF não tem', texto_do_pdf(pdf))
+        self.assertEqual(dossie_pdf.sem_glifo(modelo), {chr(0x20000)})
+        self.assertEqual(dossie_pdf.sem_glifo(self.modelo()), set())
 
+    def test_a_fonte_e_embutida_e_o_pdf_nao_usa_as_fontes_padrao(self):
+        leitor = PdfReader(io.BytesIO(dossie_pdf.gerar_pdf(self.modelo())))
+        fontes = set()
+        for pagina in leitor.pages:
+            for ref in (pagina['/Resources'].get('/Font') or {}).values():
+                fonte = ref.get_object()
+                descendente = fonte['/DescendantFonts'][0].get_object() if '/DescendantFonts' in fonte else fonte
+                if '/FontDescriptor' not in descendente:
+                    continue  # a fonte padrão que o reportlab declara em toda página, sem desenhar nada com ela
+                self.assertIn('/FontFile2', descendente['/FontDescriptor'].get_object(), 'a fonte está embutida')
+                fontes.add(str(fonte['/BaseFont']).split('+')[-1])
+        self.assertTrue(fontes and all(f.startswith('DejaVu') for f in fontes), fontes)
+        for arquivo in ('LICENSE-DejaVu.txt', 'README.md', 'DejaVuSans.ttf'):
+            self.assertTrue((dossie_pdf.FONTES / arquivo).is_file(), arquivo)
     def test_a_afirmacao_incompleta_aparece_com_o_que_falta(self):
         texto = limpo(texto_do_pdf(dossie_pdf.gerar_pdf(self.modelo())))
         self.assertIn(limpo('Incompleta: falta o tipo de enunciado.'), texto)
@@ -229,6 +264,37 @@ class RecorteTest(Modelo):
         self.assertLessEqual(len(chamadas), dossies.LIMITE_DE_RECORTES)
 
 
+class DeclaracaoDoOcrTest(Modelo):
+    def test_a_conta_das_imagens_sai_do_pacote_e_diz_por_que_as_outras_faltam(self):
+        self.assertEqual(dossies.declaracao_do_ocr({'total': 0, 'com_imagem': 0, 'sem_pdf': 0, 'fonte_protegida': 0, 'sem_o_recorte': 0}),
+                         'Páginas marcadas como OCR foram lidas por reconhecimento automático, sujeito a erro. Nenhum trecho de documento é citado neste dossiê.')
+        texto = dossies.declaracao_do_ocr({'total': 9, 'com_imagem': 4, 'sem_pdf': 2, 'fonte_protegida': 1, 'sem_o_recorte': 2})
+        self.assertIn('Imagem do original: 4 de 9 trechos citados.', texto)
+        self.assertIn('2 de documento que não é PDF; 1 de fonte protegida (nunca têm imagem); 2 porque o recorte do original não estava disponível', texto)
+        self.assertIn('Todos trazem a imagem do original.', dossies.declaracao_do_ocr({'total': 3, 'com_imagem': 3, 'sem_pdf': 0, 'fonte_protegida': 0, 'sem_o_recorte': 0}))
+        self.assertNotIn('acompanha cada trecho', json.dumps(dossie.DECLARACOES_FIXAS))
+
+    def test_contar_imagens_separa_formato_fonte_protegida_e_ambiente(self):
+        modelo = self.com_pagina(self.modelo())
+        e = modelo['afirmacoes'][0]['evidencias'][0]
+        total = sum(1 for a in modelo['afirmacoes'] for x in a['evidencias'] if x.get('disponivel') and x.get('trecho'))
+        sem = dossies.contar_imagens(modelo, {})
+        self.assertEqual((sem['total'], sem['sem_o_recorte'], sem['com_imagem']), (total, total, 0), 'PDF sem recorte: ambiente')
+        com = dossies.contar_imagens(modelo, {dossie_pdf.chave_do_recorte(e['documento_id'], 2, e['trecho']): png()})
+        self.assertGreaterEqual(com['com_imagem'], 1)
+        self.assertEqual(sum(com[k] for k in ('com_imagem', 'sem_pdf', 'fonte_protegida', 'sem_o_recorte')), total)
+        e['documento']['rotulo'] = 'Documento de fonte protegida D001'
+        self.assertGreaterEqual(dossies.contar_imagens(modelo, {})['fonte_protegida'], 1)
+
+    def test_o_dossie_gerado_diz_zero_de_n_e_por_que_e_o_pdf_diz_o_mesmo_que_o_json(self):
+        g = dossies.gerar_interno(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'texto_id': self.record['id']}, CONTA, AGORA)
+        z = zipfile.ZipFile(io.BytesIO(dossies.arquivo(self.root, 'alpha', g['id'], 'pacote')[0]))
+        declaracao = next(d['texto'] for d in json.loads(z.read('dossie.json'))['declaracoes_fixas'] if d['codigo'] == 'ocr')
+        self.assertRegex(declaracao, r'Imagem do original: 0 de \d+ trechos citados\. Sem imagem: \d+ de documento que não é PDF')
+        self.assertNotIn('acompanha cada trecho', declaracao)
+        self.assertIn(limpo(declaracao), limpo(texto_do_pdf(z.read('dossie.pdf'))))
+
+
 class GeracaoComPdfTest(Modelo):
     def test_a_geracao_traz_o_pdf_no_pacote_no_registro_e_no_hashes(self):
         g = dossies.gerar_interno(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'texto_id': self.record['id']}, CONTA, AGORA,
@@ -249,10 +315,15 @@ class GeracaoComPdfTest(Modelo):
                                   recortador=None)
         z = zipfile.ZipFile(io.BytesIO(dossies.arquivo(self.root, 'alpha', g['id'], 'pacote')[0]))
         modelo, pdf = json.loads(z.read('dossie.json')), limpo(texto_do_pdf(z.read('dossie.pdf')))
-        for campo in dossie_pdf.campos_do_pdf(modelo):
-            self.assertIn(limpo(dossie_pdf.seguro(campo)), pdf, campo)
-        self.assertIn(limpo('Gerado por'), pdf)
-
+        for a in modelo['afirmacoes']:
+            for texto in (a['identificador'], a['rotulo_do_estado'], a['frase_da_mesa'] if not a['trecho_publicado'] else a['trecho_publicado']['texto']):
+                self.assertIn(limpo(texto), pdf, texto)
+            for e in a['evidencias']:
+                self.assertIn(limpo(e['trecho']), pdf)
+                self.assertIn(limpo(e['hash_do_original']), pdf)
+        for d in modelo['declaracoes_fixas']:
+            self.assertIn(limpo(d['texto']), pdf, d['codigo'])
+        self.assertIn(limpo(modelo['geracao']['gerado_por']), pdf)
     def test_o_recortador_padrao_e_o_do_processo_isolado_e_a_mesa_nao_abre_pdf(self):
         """SEG-01: nenhum módulo do dossiê importa o PyMuPDF; o recorte vem de ``fila_extracao.recortar_pagina`` (processo isolado)."""
         for nome in ('dossie.py', 'dossies.py', 'dossie_pdf.py', 'dossie_pacote.py', 'rotas_dossie.py'):

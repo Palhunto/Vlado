@@ -215,6 +215,38 @@ def obter_recortes(root, case, modelo, recortador) -> tuple[dict, list[dict]]:
     return recortes, metadados
 
 
+def contar_imagens(modelo, recortes) -> dict:
+    """Dos trechos citados no dossiê, quantos têm a imagem do original e por que os outros não têm: ``{total, com_imagem, sem_pdf, fonte_protegida,
+    sem_o_recorte}``. Calculado do próprio pacote (do que o recortador devolveu), nunca da intenção."""
+    c = {'total': 0, 'com_imagem': 0, 'sem_pdf': 0, 'fonte_protegida': 0, 'sem_o_recorte': 0}
+    for a in modelo['afirmacoes']:
+        for e in a['evidencias']:
+            if not e.get('disponivel') or not e.get('trecho'):
+                continue
+            c['total'] += 1
+            pagina = (e.get('localizador') or {}).get('pagina_pdf')
+            if e['documento']['rotulo']:
+                c['fonte_protegida'] += 1
+            elif not isinstance(pagina, int) or not isinstance(e['documento'].get('paginas'), int):
+                c['sem_pdf'] += 1
+            elif dossie_pdf.chave_do_recorte(e['documento_id'], pagina, e['trecho']) in recortes:
+                c['com_imagem'] += 1
+            else:
+                c['sem_o_recorte'] += 1
+    return c
+
+
+def declaracao_do_ocr(c: dict) -> str:
+    """A declaração fixa do OCR, com a conta das imagens do original que este dossiê traz (e o porquê das que faltam)."""
+    texto = 'Páginas marcadas como OCR foram lidas por reconhecimento automático, sujeito a erro. '
+    if not c['total']:
+        return texto + 'Nenhum trecho de documento é citado neste dossiê.'
+    texto += f'Imagem do original: {c["com_imagem"]} de {c["total"]} trechos citados.'
+    motivos = [m for m in (f'{c["sem_pdf"]} de documento que não é PDF', f'{c["fonte_protegida"]} de fonte protegida (nunca têm imagem)',
+                           f'{c["sem_o_recorte"]} porque o recorte do original não estava disponível neste ambiente') if not m.startswith('0 ')]
+    return texto + (' Sem imagem: ' + '; '.join(motivos) + '.' if motivos else ' Todos trazem a imagem do original.')
+
+
 def gerar_interno(root, data, conta=None, agora: datetime | None = None, pdf=None, recortador='padrao') -> dict:
     """``dossie-gerar-interno``: ``{caso, requisicao_id, autor?, texto_id}``. Repetir a mesma tentativa devolve a geração que ela fez."""
     if not isinstance(data, dict) or set(data) - {'caso', 'requisicao_id', 'autor', 'texto_id'}:
@@ -253,7 +285,9 @@ def _gerar(root, data, conta, versao, destinatario, agora, pdf_da_geracao, recor
             r: _ia_da_rodada(root, case, r.split('/')[0]) for r in modelo['cabecalho']['rodadas_usadas']}
         # Nada mudou desde a última geração do mesmo texto: devolve a que existe, sem gravar outra. O conteúdo é o do modelo sem o que é só desta
         # geração (o identificador, o número, quem e quando).
-        conteudo_sha256 = dossie_pacote.sha256_de(dossie_pacote.json_do_dossie({k: v for k, v in modelo.items() if k not in ('geracao', 'gerado_em_utc')}))
+        efetivo = _recortador_padrao() if recortador == 'padrao' else recortador
+        conteudo_sha256 = dossie_pacote.sha256_de(dossie_pacote.json_do_dossie(
+            {**{k: v for k, v in modelo.items() if k not in ('geracao', 'gerado_em_utc')}, 'com_recortador': efetivo is not None}))
         protegidos_hoje = _protegidos(root, case)
         igual = next((i for i in sorted(existentes, key=lambda x: x['historico'][0]['em_utc'], reverse=True)
                       if i['estado']['conteudo_sha256'] == conteudo_sha256 and i['estado']['destinatario'] == destinatario
@@ -261,8 +295,10 @@ def _gerar(root, data, conta, versao, destinatario, agora, pdf_da_geracao, recor
         if igual is not None:
             return detalhe(root, case, igual['id'])
         recortes, metadados_dos_recortes = ({}, []) if pdf_da_geracao is not None else obter_recortes(
-            root, case, modelo, _recortador_padrao() if recortador == 'padrao' else recortador)
+            root, case, modelo, efetivo)
         modelo['pacote']['recortes'] = metadados_dos_recortes
+        modelo['declaracoes_fixas'] = [{**d, 'texto': declaracao_do_ocr(contar_imagens(modelo, recortes))} if d['codigo'] == 'ocr' else d
+                                       for d in modelo['declaracoes_fixas']]
         json_bytes = dossie_pacote.json_do_dossie(modelo)
         pdf_bytes = (pdf_da_geracao(modelo) if callable(pdf_da_geracao) else pdf_da_geracao) if pdf_da_geracao is not None else dossie_pdf.gerar_pdf(modelo, recortes)
         pacote, arquivos = dossie_pacote.montar_pacote(json_bytes, pdf_bytes, incluidos)
