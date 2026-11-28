@@ -728,6 +728,7 @@ window.NovaApuracao = (() => {
     if (enviando) return;   // com o envio no ar não se volta ao passo 1
     fluxo = 'passo1'; etapa = 1; delete document.body.dataset.nova;
     $('nova-aviso').hidden = true; mostrarRecomecar(false);
+    if (!valores) window.Documentos?.sigilo?.reiniciar?.();   // uma Nova apuração do zero pede a sua própria confirmação do aviso de sigilo; voltar do passo 2 ao 1 (com valores) mantém a caixa
     preencher(valores);
     limpar();
     showArea('nova');

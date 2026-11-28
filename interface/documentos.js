@@ -202,6 +202,8 @@
         desenhar(); avisar();
       },
       redesenhar: desenhar,
+      // Uma Nova apuração que começa do zero: a caixa marcada da anterior (abandonada) não vale para esta. `definir` só desmarca ao mudar de apuração ou de versão, e aqui ambas são as mesmas.
+      reiniciar() { s.marcada = false; s.erro = false; desenhar(); avisar(); },
       // O servidor anunciou a versão do aviso (/api/integracao): quem está na Nova apuração passa a vê-la já, sem esperar uma recusa
       anunciada(versao) { if (!Number.isInteger(versao)) return; versaoAnunciada = versao; if (!s.caso) this.definir(null, ''); },
       // O servidor recusou o lote (aviso_sigilo_pendente): o aviso forte volta, com a caixa desmarcada e o erro acima dela
