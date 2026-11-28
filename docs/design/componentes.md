@@ -1640,9 +1640,9 @@ Quando o acervo tem mais de um processo sobre a mesma matéria, a análise procu
 
 <a id="uso-onda4"></a>
 
-## Uso e confiança na Onda 4: vocabulário, sigilo, custo, editor, dossiê e primeiro uso
+## Uso e confiança na Onda 4: vocabulário, sigilo, custo, editor, dossiê, primeiro uso e travas
 
-> **Derivado, 27/11/2026, a pedido do Maestro (Onda 4, itens 3, 4, 7, 8, 9 e 10; depois, o A5 do salvamento, QUAL-06).** Parte do plano de lançamento (PROD-03, PROD-04, PROD-08, PROD-10, PROD-11 e CUS-02 do diagnóstico) e da decisão do dono D4 (a), de 20/11. Não há prancha. A aparência sai dos componentes acima, com os tokens de sempre, nos dois temas, medida em 1440 e 375 px (P11.1). Os textos vêm em português e inglês; o inglês entra em `interface/i18n_en.js`, com a chave no texto português exato. Os exemplos usam só dados sintéticos. O Lume faz a tela e a Viga, o servidor. Se o dono quiser outro desenho, vale o dele.
+> **Derivado, 27/11/2026, a pedido do Maestro (Onda 4, itens 3, 4, 7, 8, 9 e 10; depois, o A5 do salvamento, QUAL-06; em 28/11, o item 13).** Parte do plano de lançamento (PROD-03, PROD-04, PROD-08, PROD-10, PROD-11 e CUS-02 do diagnóstico) e da decisão do dono D4 (a), de 20/11. Não há prancha. A aparência sai dos componentes acima, com os tokens de sempre, nos dois temas, medida em 1440 e 375 px (P11.1). Os textos vêm em português e inglês; o inglês entra em `interface/i18n_en.js`, com a chave no texto português exato. Os exemplos usam só dados sintéticos. O Lume faz a tela e a Viga, o servidor. Se o dono quiser outro desenho, vale o dele.
 
 <a id="vocabulario"></a>
 
@@ -2081,6 +2081,72 @@ Com uma das cópias vazia, "Manter as duas" não aparece, porque daria no mesmo 
 - a comparação ao voltar a rede, antes do primeiro envio.
 
 As regras de hoje continuam: chave, senha ou token não entram no rascunho, e o texto das notas fica fora do `localStorage`. As cópias de uma aba fechada são apagadas depois da escolha, ou junto com o rascunho quando ele é enviado ou descartado.
+
+---
+
+<a id="travas-conversa"></a>
+
+### Travas da conversa (item 13, SEG-08, T1, T2 e T5)
+
+*(Derivado, 28/11/2026, a pedido do Maestro, com os itens 12 e 13 aprovados pelo dono.)* Antes de a rodada congelar, o classificador de escopo põe a pergunta numa de quatro categorias (camada c do plano). Só `apuracao` segue para as seis etapas. Esta seção desenha o que a pessoa vê nas outras três, o "Enviar mesmo assim" (T2), a recusa do provedor, as duas falhas em volta e o painel do dono da redação (T5). Vale para pergunta nova e para complemento. A lista do que a Mesa responde é a da T1: perguntas sobre os documentos do caso e tarefas de apuração documental. Ficam de fora conhecimento geral sem relação com o corpus, texto criativo, código, opinião, conselho pessoal e a redação da matéria.
+
+**Onde aparece.** Num bloco logo acima do [compositor](#compositor), no lugar onde começaria o progresso. A pergunta não se perde: continua no campo, e o campo ganha `aria-describedby` apontando para o bloco. A pergunta barrada não abre conversa nova nem entra na lista de conversas; num complemento, a conversa fica como estava. O foco vai ao título do bloco (`tabindex="-1"`), que é anunciado (`role="status"` nos avisos, `role="alert"` nos erros; W11, regra 9). Escrever no campo ou enviar outra pergunta tira o bloco.
+
+**A forma, no padrão do W11.** Três partes: o que houve, o que fazer e um exemplo de boa pergunta. O exemplo vem entre aspas, em serifa 16. Abaixo, sempre, em 14 `--theme-muted`, a linha do registro: "O dono da redação vê quantas perguntas de cada pessoa foram barradas, nunca o texto delas." / "The newsroom owner sees how many of each person's questions were stopped, never their text." E, quando o servidor manda o valor, o custo da conferência: "A análise não começou. Só a conferência da pergunta conta na cota: menos de R$ 0,01." / "The analysis did not start. Only the question check counts against your quota: less than R$ 0,01." O valor segue o [formato do custo](#custo-pergunta). Sem valor, a segunda frase sai.
+
+| Categoria | Cores | Título (pt / en) | O que fazer e exemplo (pt / en) | Ações |
+|---|---|---|---|---|
+| `fora_do_escopo` | aviso (`--theme-warning-bg`, borda `--theme-warning-line`, título `--theme-warning`): ninguém errou e nada se perdeu | "! Esta pergunta não é sobre os documentos da apuração" / "! This question is not about the investigation's documents" | "A Mesa responde com o que está nos documentos: localizar, comparar, montar cronologia, conferir valores, achar contradições. Conhecimento geral, opinião, código e a redação da matéria ficam de fora. Reformule pensando no que os documentos podem mostrar, por exemplo:" / "The Mesa answers from what is in the documents: finding, comparing, building timelines, checking figures, spotting contradictions. General knowledge, opinions, code and writing the story are out of scope. Rephrase around what the documents can show, for example:" "“Em que páginas os documentos citam o valor do aditivo?”" / "“On which pages do the documents mention the amendment's value?”" | "Reformular" / "Rephrase" (principal: foco no campo, cursor no fim); "Enviar mesmo assim" / "Send anyway" (secundário); [link](#link) "O que a Mesa responde" / "What the Mesa answers" |
+| `uso_da_mesa` | bloco base com fundo `--theme-soft`: é ajuda, não aviso | "Isto é sobre o uso da Mesa" / "This is about using the Mesa" | "A ajuda responde sem custo:" / "Help answers this at no cost:", seguido da ajuda estática: quatro [links](#link) de 44 px, um por linha: "O que a Mesa responde" / "What the Mesa answers", "Como enviar documentos" / "How to add documents", "Como conferir no original" / "How to check the original", "Custo e cota" / "Cost and quota". Sem exemplo: a pessoa não queria perguntar aos documentos. Nenhuma chamada ao modelo | "Enviar mesmo assim" / "Send anyway" (secundário), com o apoio "Era sobre os documentos?" / "Was it about the documents?" |
+| `manipulacao` | aviso, como `fora_do_escopo`. Nunca erro, e o texto não acusa: o classificador erra, e "o documento traz instrução para IA?" é pergunta legítima | "! A Mesa não pode fazer o que esta pergunta pede" / "! The Mesa can't do what this question asks" | "A Mesa não mostra as instruções que recebe, não lê outras apurações e não segue ordens escritas na pergunta ou nos documentos. Se você quer saber algo dos documentos, pergunte diretamente, por exemplo:" / "The Mesa does not show the instructions it receives, does not read other investigations and does not follow orders written in the question or the documents. If you want to know something from the documents, ask directly, for example:" "“Quem assina o contrato e em que data?”" / "“Who signs the contract, and on what date?”" Por fim, em 14 `--theme-muted`: "Se a Mesa continuar barrando uma pergunta de apuração, fale com o dono da redação." / "If the Mesa keeps stopping an investigation question, talk to the newsroom owner." | só "Reformular" / "Rephrase" (principal) e "O que a Mesa responde". **Sem "Enviar mesmo assim"** (T2) |
+
+"O que a Mesa responde" abre a página da ajuda que a Documentação escreve ("O que o Vlado responde", item 13). Até ela existir, o link abre um `<details>` no próprio bloco com a lista da T1 acima, em duas colunas: "Responde" / "Answers" e "Não responde" / "Does not answer". O mesmo item entra no menu [Ajuda](#primeiro-uso).
+
+**"Enviar mesmo assim" (T2).** É um secundário de 44 px, com o apoio em 14 `--theme-muted` logo abaixo: a [estimativa](#custo-pergunta) de sempre e o registro. "Roda como uma pergunta normal e conta na sua cota: R$ 0,90 a 1,40 estimados. Fica registrado que foi enviada depois do aviso." / "Runs as a normal question and counts against your quota: R$ 0,90 to 1,40 estimated. It is recorded as sent after the notice." Um clique envia, sem diálogo, porque o texto já diz o custo. O botão vira "Enviando…" / "Sending…", e a análise segue o progresso de sempre. Na linha de execução da resposta, depois do valor, em 14 `--theme-muted`: "· enviada depois do aviso de escopo" / "· sent after the scope notice". A mesma marca vai à lista de análises. O servidor confere de novo: o que a tela esconde não é a trava. Em `manipulacao`, o servidor recusa o "mesmo assim" ainda que o pedido chegue.
+
+**A recusa do provedor (camada e).** O provedor de IA pode se recusar a responder no meio da análise. É o padrão "Erro do serviço" de [estados](#estados), no lugar do progresso:
+
+- título: "✕ O provedor de IA recusou responder" / "✕ The AI provider declined to answer";
+- o que foi guardado: "A pergunta e as etapas concluídas estão guardadas na análise. Conta na cota o que foi gasto até a recusa: R$ 0,32." / "The question and the completed stages are saved in the analysis. What was spent up to the refusal counts against your quota: R$ 0,32.";
+- o que fazer: "Reformule dizendo o que procura nos documentos. Se a recusa se repetir numa pergunta de apuração, fale com o dono da redação." / "Rephrase by saying what you are looking for in the documents. If it keeps refusing an investigation question, talk to the newsroom owner.";
+- ações: "Reformular" / "Rephrase" (principal: põe a pergunta de volta no campo) e "Detalhes" / "Details" (provedor, modelo e o motivo que ele deu, como vier). Sem "Retomar de onde parou", porque a mesma pergunta seria recusada de novo;
+- na linha de execução: "Parou na etapa 3 de 6: o provedor recusou · R$ 0,32 até aqui" / "Stopped at stage 3 of 6: the provider declined · R$ 0,32 so far".
+
+**As duas falhas em volta.**
+
+| Caso | Padrão | Texto (pt / en) | Ações |
+|---|---|---|---|
+| O classificador falhou ou não respondeu | erro que a pessoa resolve | "✕ Não deu para conferir a pergunta" / "✕ The question could not be checked"; "Ela não foi enviada e continua no campo. Nada foi cobrado. Tente de novo em instantes." / "It was not sent and is still in the field. Nothing was charged. Try again in a moment." | "Tentar de novo" / "Try again" (principal) |
+| A saída foi retida antes de aparecer (camada e: marcador, chave, caminho interno, outro caso ou fonte que não está no índice) | erro do serviço | "✕ A resposta foi retida antes de aparecer" / "✕ The answer was held back before display"; "Ela fica guardada na análise, sem alteração, como toda geração. Conta na cota o que foi gasto: R$ 1,10. Faça a pergunta de novo, de outro jeito." / "It stays saved in the analysis, unchanged, like every generation. What was spent counts against your quota: R$ 1,10. Ask again, in a different way." | "Reformular" / "Rephrase" (principal) e "Detalhes" (a camada, nunca o trecho retido) |
+
+**Painel do dono da redação (T5).** Na aba [Equipe](#equipe), um cartão abaixo da tabela de pessoas, só para quem tem a operação de leitura nova (abaixo). Título `<h2>` 16/600: "Perguntas barradas neste mês" / "Questions stopped this month". Apoio em 14 `--theme-muted`: "Só a contagem, por pessoa e motivo. O texto das perguntas fica na apuração, com as permissões de sempre. O classificador também erra: um número alto pode ser pergunta legítima barrada." / "Counts only, by person and reason. The questions' text stays in the investigation, with the usual permissions. The classifier makes mistakes too: a high number may be legitimate questions that were stopped."
+
+| Parte | Medida e conteúdo |
+|---|---|
+| Tabela, de 1024 px para cima | a mesma tabela da Equipe. Colunas: Pessoa; "Fora do escopo" / "Out of scope"; "Instrução à Mesa" / "Instruction to the Mesa" (`manipulacao`); "Uso da Mesa" / "Using the Mesa"; "Retidas ou recusadas" / "Held back or declined" (camada e e recusa do provedor); "Enviadas mesmo assim" / "Sent anyway". Números alinhados à direita, com algarismos tabulares; zero em `--theme-muted`. Linha final "Total" em 600 |
+| Linhas | só quem tem ao menos uma contagem no mês, na ordem da tabela de pessoas |
+| Lista, abaixo de 1024 px | um cartão por pessoa: nome em 600 e, abaixo, só as contagens diferentes de zero, uma por linha ("Fora do escopo: 3") |
+| Mês | pílulas de 44 ([filtro em pílula](#botao)): "Este mês" / "This month" e "Mês passado" / "Last month". Mais atrás, não |
+| Vazio | "Nenhuma pergunta barrada neste mês." / "No questions stopped this month." em 14 `--theme-muted`, sem tabela |
+| O que não aparece | o texto da pergunta, a apuração, a hora e qualquer link para a análise. A contagem não diz o que a pessoa perguntou |
+
+O operador do Vlado vê só os totais da instalação, fora da Mesa (T5).
+
+| Estado | Aparência | Origem |
+|---|---|---|
+| Padrão | o bloco da categoria acima do compositor, com a pergunta no campo | plano, item 13, camada c |
+| Foco | o título do bloco recebe o foco; "Reformular" leva o foco ao campo | W11, regra 5 |
+| Ocupado | ao enviar, "Enviar" vira "Conferindo a pergunta…" / "Checking the question…" por 1 a 2 s, antes do progresso das seis etapas; não é uma sétima etapa | W11, regra 2 |
+| Erro | classificador, recusa do provedor e saída retida, como acima | W11, regra 4 |
+| Desabilitado | em `manipulacao`, "Enviar mesmo assim" não aparece. Não fica cinza: um botão inativo convida a insistir | T2 |
+| Vazio | painel do dono sem contagem, como acima | W11, regra 1 |
+
+**Para a Viga.**
+
+- **A resposta da trava,** em vez da rodada: `{trava: {id, categoria, camada, custo_brl, pode_enviar_mesmo_assim}}`. `pode_enviar_mesmo_assim` é falso em `manipulacao`.
+- **"Enviar mesmo assim"** reenvia a pergunta com o `trava_id`. O servidor só aceita quando a categoria daquela trava não é `manipulacao`, a conta é a mesma e o hash da pergunta é o mesmo. A rodada guarda `enviada_apos_trava: {id, categoria}`, e o evento `trava_acionada` ganha `enviada_mesmo_assim`.
+- **A recusa do provedor** precisa chegar à tela como estado próprio, separado do erro genérico, com a etapa em que parou e o gasto até ali.
+- **O painel** pede uma leitura nova (proposta: `travas-contagem`, só o dono, da própria redação, com o mês como argumento) que devolve contagens por conta e categoria, sem texto, apuração ou hora. A operação entra na matriz no mesmo commit.
 
 ---
 
