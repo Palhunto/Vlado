@@ -8,11 +8,13 @@ arquivo trocado no disco não é entregue como se fosse o gerado. Gera sem model
 """
 from __future__ import annotations
 
+from collections import OrderedDict
 from datetime import datetime, timezone
 import hashlib
 import json
 import re
 import shutil
+import threading
 
 import caderno
 import comum
@@ -177,52 +179,145 @@ def _recortador_padrao():
     return getattr(fila_extracao, 'recortar_pagina', None)
 
 
-def obter_recortes(root, case, modelo, recortador) -> tuple[dict, list[dict]]:
-    """O recorte do original de cada evidência citada com página de PDF, pelo ``recortador(pdf, pagina, trecho)`` (que roda no processo isolado e
-    devolve ``{png, achou, retangulo, …}``). O original é conferido contra o hash antes (``caderno._original``). O de fonte protegida não tem
-    imagem. Onde o recortador falta ou o processo isolado não sobe, a evidência sai sem a imagem e o PDF o diz. Devolve ``(png por chave, metadados)``."""
-    if recortador is None:
-        return {}, []
+_CACHE_DE_RECORTES: 'OrderedDict[tuple, object]' = OrderedDict()
+_BYTES_DO_CACHE = [0]
+LIMITE_DO_CACHE = 64 * 1024 * 1024  # bytes de PNG guardados entre o pedido fora da trava e a geração dentro dela
+_TRAVA_DO_CACHE = threading.Lock()
+INDISPONIVEL_NO_AMBIENTE = 'não está disponível'
+
+
+def _tamanho_da_resposta(resposta) -> int:
+    return len(resposta.get('png') or b'') if isinstance(resposta, dict) else 0
+
+
+def _guardar(chave, resposta):
+    """Guarda a resposta do recortador (ou a recusa dele, que também vale: não se pede de novo dentro da trava), do mais novo para o mais velho."""
+    with _TRAVA_DO_CACHE:
+        antigo = _CACHE_DE_RECORTES.pop(chave, None)
+        _BYTES_DO_CACHE[0] -= _tamanho_da_resposta(antigo)
+        _CACHE_DE_RECORTES[chave] = resposta
+        _BYTES_DO_CACHE[0] += _tamanho_da_resposta(resposta)
+        while _BYTES_DO_CACHE[0] > LIMITE_DO_CACHE and len(_CACHE_DE_RECORTES) > 1:
+            _, velho = _CACHE_DE_RECORTES.popitem(last=False)
+            _BYTES_DO_CACHE[0] -= _tamanho_da_resposta(velho)
+
+
+def _do_cache(chave, retirar=False):
+    with _TRAVA_DO_CACHE:
+        if chave in _CACHE_DE_RECORTES:
+            if retirar:  # a geração consome o que o pedido fora da trava deixou: não fica resposta velha guardada
+                resposta = _CACHE_DE_RECORTES.pop(chave)
+                _BYTES_DO_CACHE[0] -= _tamanho_da_resposta(resposta)
+                return True, resposta
+            _CACHE_DE_RECORTES.move_to_end(chave)
+            return True, _CACHE_DE_RECORTES[chave]
+    return False, None
+
+
+def _chave_do_cache(recortador, pedido):
+    """A chave leva o próprio recortador: a resposta de um não serve a outro (o do servidor é sempre o mesmo objeto; os dos testes, não)."""
+    return (recortador, *pedido['cache'])
+
+
+def planejar_recortes(root, case, modelo) -> list[dict]:
+    """Os recortes que o dossiê pede: ``[{chave, cache, documento_id, pagina, trecho, caminho}]`` (um por trecho citado com página de PDF, até
+    ``LIMITE_DE_RECORTES``). O original é conferido contra o hash (``caderno._original``); o de fonte protegida não tem recorte. Só lê: serve à
+    geração e ao pedido feito antes dela, fora da trava. A chave do cache leva o hash do original, a página e o trecho."""
     origem, _ = caderno.contexto(root, case)
     protegidos = {i for i, o in origens.por_documento(root, case).items() if o['tipo'] == 'fonte_protegida'}
-    recortes, metadados, tentados, cache, parar = {}, [], set(), {}, False
+    pedidos, vistos, lidos = [], set(), {}
     for a in modelo['afirmacoes']:
-        if parar:
-            break
         for e in a['evidencias']:
             pagina = (e.get('localizador') or {}).get('pagina_pdf') if e.get('disponivel') else None
             if not isinstance(pagina, int) or not isinstance((e['documento'] or {}).get('paginas'), int) or e['documento_id'] in protegidos:
                 continue
             chave = dossie_pdf.chave_do_recorte(e['documento_id'], pagina, e['trecho'])
-            if chave in tentados:
+            if chave in vistos:
                 continue
-            tentados.add(chave)
-            if len(tentados) > LIMITE_DE_RECORTES:
-                parar = True
-                break
+            vistos.add(chave)
+            if len(vistos) > LIMITE_DE_RECORTES:
+                return pedidos
             doc = next((d for d in origem['manifesto']['documentos'] if d['id'] == e['documento_id']), None)
             if doc is None:
                 continue
-            caminho = caderno._original(root, origem, e['documento_id'], doc['sha256'], cache)[0]
+            caminho = caderno._original(root, origem, e['documento_id'], doc['sha256'], lidos)[0]
+            pedidos.append({'chave': chave, 'cache': (doc['sha256'], pagina, chave[2]), 'documento_id': e['documento_id'], 'pagina': pagina,
+                            'trecho': e['trecho'], 'caminho': caminho})
+    return pedidos
+
+
+def aquecer_recortes(pedidos, recortador) -> int:
+    """Pede ao recortador (que roda no processo isolado, cerca de meio segundo por recorte) o que ainda não está no cache, e guarda. **Não toma
+    trava nenhuma**: o servidor o chama entre a leitura que planeja e a escrita que gera, para que o tempo do recorte não segure a Mesa de ninguém.
+    Para no primeiro "não está disponível". Devolve quantos recortes novos pediu."""
+    if recortador is None:
+        return 0
+    pedidos_feitos = 0
+    for pedido in pedidos:
+        chave = _chave_do_cache(recortador, pedido)
+        if _do_cache(chave)[0]:
+            continue
+        try:
+            resposta = recortador(pedido['caminho'], pedido['pagina'], pedido['trecho'])
+        except ValueError as exc:
+            _guardar(chave, exc)
+            pedidos_feitos += 1
+            if INDISPONIVEL_NO_AMBIENTE in str(exc):
+                break
+            continue
+        _guardar(chave, resposta)
+        pedidos_feitos += 1
+    return pedidos_feitos
+
+
+def _imagem_valida(resposta) -> bool:
+    """A resposta do recortador que vira imagem no dossiê: PNG em bytes **e o trecho inteiro achado** (``achou`` verdadeiro, ``achado == "trecho"``).
+    Com ``achado`` ``"so_inicio"`` (só as primeiras palavras casaram) ou ``"nenhum"`` o PNG é a página inteira: não mostra o que se cita, e a
+    evidência sai sem imagem."""
+    if not isinstance(resposta, dict) or not isinstance(resposta.get('png'), bytes) or not resposta['png']:
+        return False
+    return resposta.get('achou') is True and resposta.get('achado', 'trecho') == 'trecho'
+
+
+def _sha_do_trecho(trecho_normalizado) -> str:
+    return dossie_pacote.sha256_de(trecho_normalizado.encode('utf-8'))
+
+
+def obter_recortes(root, case, modelo, recortador) -> tuple[dict, list[dict]]:
+    """O recorte do original de cada evidência citada com página de PDF, pelo ``recortador(pdf, pagina, trecho)`` (processo isolado: SEG-01). Usa o
+    que o servidor já pediu fora da trava (``aquecer_recortes``) e só chama o recortador para o que faltar (fora do servidor, nos testes e na linha
+    de comando). Onde o recortador falta ou o processo isolado não sobe, a evidência sai sem a imagem e o PDF o diz. Devolve ``(png por chave,
+    metadados)``; o recorte que não achou o trecho inteiro entra nos metadados com ``motivo`` (``so_inicio`` ou ``nenhum``) e sem imagem."""
+    if recortador is None:
+        return {}, []
+    recortes, metadados = {}, []
+    for pedido in planejar_recortes(root, case, modelo):
+        achado, resposta = _do_cache(_chave_do_cache(recortador, pedido), retirar=True)
+        if not achado:
             try:
-                resposta = recortador(caminho, pagina, e['trecho'])
+                resposta = recortador(pedido['caminho'], pedido['pagina'], pedido['trecho'])
             except ValueError as exc:
-                if 'não está disponível' in str(exc):  # o processo isolado não sobe aqui: não adianta tentar as outras
-                    parar = True
-                    break
-                continue
-            png = resposta.get('png') if isinstance(resposta, dict) else None
-            if isinstance(png, bytes) and png:
-                recortes[chave] = png
-                metadados.append({'documento_id': e['documento_id'], 'pagina_pdf': pagina, 'achou': bool(resposta.get('achou')),
-                                  'retangulo': resposta.get('retangulo'), 'png_sha256': dossie_pacote.sha256_de(png)})
+                resposta = exc
+        if isinstance(resposta, ValueError):
+            if INDISPONIVEL_NO_AMBIENTE in str(resposta):  # o processo isolado não sobe aqui: não adianta tentar as outras
+                break
+            continue
+        base = {'documento_id': pedido['documento_id'], 'pagina_pdf': pedido['pagina'], 'trecho_sha256': _sha_do_trecho(pedido['chave'][2])}
+        if _imagem_valida(resposta):
+            recortes[pedido['chave']] = resposta['png']
+            metadados.append({**base, 'achou': bool(resposta.get('achou')), 'retangulo': resposta.get('retangulo'),
+                              'png_sha256': dossie_pacote.sha256_de(resposta['png'])})
+        elif isinstance(resposta, dict) and resposta.get('png'):
+            motivo = resposta.get('achado') if resposta.get('achado') in ('so_inicio', 'nenhum') else 'nenhum'
+            metadados.append({**base, 'achou': False, 'retangulo': None, 'png_sha256': None, 'motivo': motivo})
     return recortes, metadados
 
 
-def contar_imagens(modelo, recortes) -> dict:
+def contar_imagens(modelo, recortes, metadados=()) -> dict:
     """Dos trechos citados no dossiê, quantos têm a imagem do original e por que os outros não têm: ``{total, com_imagem, sem_pdf, fonte_protegida,
     sem_o_recorte}``. Calculado do próprio pacote (do que o recortador devolveu), nunca da intenção."""
-    c = {'total': 0, 'com_imagem': 0, 'sem_pdf': 0, 'fonte_protegida': 0, 'sem_o_recorte': 0}
+    c = {'total': 0, 'com_imagem': 0, 'sem_pdf': 0, 'fonte_protegida': 0, 'so_o_inicio': 0, 'nao_achado': 0, 'sem_o_recorte': 0}
+    motivos = {(m['documento_id'], m['pagina_pdf'], m['trecho_sha256']): m.get('motivo') for m in metadados if m.get('motivo')}
     for a in modelo['afirmacoes']:
         for e in a['evidencias']:
             if not e.get('disponivel') or not e.get('trecho'):
@@ -235,6 +330,10 @@ def contar_imagens(modelo, recortes) -> dict:
                 c['sem_pdf'] += 1
             elif dossie_pdf.chave_do_recorte(e['documento_id'], pagina, e['trecho']) in recortes:
                 c['com_imagem'] += 1
+            elif motivos.get((e['documento_id'], pagina, _sha_do_trecho(' '.join(str(e['trecho']).split())))) == 'so_inicio':
+                c['so_o_inicio'] += 1
+            elif motivos.get((e['documento_id'], pagina, _sha_do_trecho(' '.join(str(e['trecho']).split())))) == 'nenhum':
+                c['nao_achado'] += 1
             else:
                 c['sem_o_recorte'] += 1
     return c
@@ -247,6 +346,8 @@ def declaracao_do_ocr(c: dict) -> str:
         return texto + 'Nenhum trecho de documento é citado neste dossiê.'
     texto += f'Imagem do original: {c["com_imagem"]} de {c["total"]} trechos citados.'
     motivos = [m for m in (f'{c["sem_pdf"]} de documento que não é PDF', f'{c["fonte_protegida"]} de fonte protegida (nunca têm imagem)',
+                           f'{c.get("so_o_inicio", 0)} em que só o início do trecho foi achado na página',
+                           f'{c.get("nao_achado", 0)} em que o trecho não foi achado na página',
                            f'{c["sem_o_recorte"]} porque o recorte do original não estava disponível neste ambiente') if not m.startswith('0 ')]
     return texto + (' Sem imagem: ' + '; '.join(motivos) + '.' if motivos else ' Todos trazem a imagem do original.')
 
@@ -331,7 +432,7 @@ def _gerar(root, data, conta, versao, destinatario, agora, pdf_da_geracao, recor
             root, case, modelo, efetivo)
         modelo['pacote']['recortes'] = metadados_dos_recortes
         if versao != 'entrega':  # a entrega não traz imagem nenhuma e diz isso na própria declaração (dossie_entrega)
-            modelo['declaracoes_fixas'] = [{**d, 'texto': declaracao_do_ocr(contar_imagens(modelo, recortes))} if d['codigo'] == 'ocr' else d
+            modelo['declaracoes_fixas'] = [{**d, 'texto': declaracao_do_ocr(contar_imagens(modelo, recortes, metadados_dos_recortes))} if d['codigo'] == 'ocr' else d
                                            for d in modelo['declaracoes_fixas']]
         json_bytes = dossie_pacote.json_do_dossie(modelo)
         pdf_bytes = (pdf_da_geracao(modelo) if callable(pdf_da_geracao) else pdf_da_geracao) if pdf_da_geracao is not None else dossie_pdf.gerar_pdf(modelo, recortes)

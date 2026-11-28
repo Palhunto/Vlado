@@ -265,6 +265,69 @@ class RecorteTest(Modelo):
         self.assertGreaterEqual(len(meta), 1)
         self.assertFalse(any('valor 12' in k[2] for k in recortes))
 
+    def test_so_o_trecho_inteiro_achado_vira_imagem_o_resto_sai_sem_imagem_com_o_motivo(self):
+        """Viga/000cc18: ``achado`` é "trecho" (achou verdadeiro), "so_inicio" ou "nenhum" (achou falso, PNG da página inteira): só o primeiro prova o trecho."""
+        modelo = self.com_pagina(self.modelo())
+        modelo['afirmacoes'] = modelo['afirmacoes'][:1]
+        base = modelo['afirmacoes'][0]['evidencias'][0]
+        modelo['afirmacoes'][0]['evidencias'] = [{**base, 'trecho': 'Trecho inteiro.'}, {**base, 'trecho': 'Trecho do começo.'}, {**base, 'trecho': 'Trecho que sumiu.'}]
+        respostas = {'Trecho inteiro.': (True, 'trecho'), 'Trecho do começo.': (False, 'so_inicio'), 'Trecho que sumiu.': (False, 'nenhum')}
+
+        def recortador(pdf, pagina, trecho, **kw):
+            achou, achado = respostas[trecho]
+            return {'png': png(), 'achou': achou, 'achado': achado, 'retangulo': [0, 0, 595, 842], 'pagina_largura': 595, 'pagina_altura': 842}
+
+        recortes, meta = dossies.obter_recortes(self.root, 'alpha', modelo, recortador)
+        self.assertEqual([k[2] for k in recortes], ['Trecho inteiro.'])
+        self.assertEqual([(m['achou'], m.get('motivo'), m['png_sha256'] is None) for m in meta], [(True, None, False), (False, 'so_inicio', True), (False, 'nenhum', True)])
+        c = dossies.contar_imagens(modelo, recortes, meta)
+        self.assertEqual((c['com_imagem'], c['so_o_inicio'], c['nao_achado'], c['sem_o_recorte'], c['total']), (1, 1, 1, 0, 3))
+        texto = dossies.declaracao_do_ocr(c)
+        self.assertIn('Imagem do original: 1 de 3 trechos citados.', texto)
+        self.assertIn('1 em que só o início do trecho foi achado na página; 1 em que o trecho não foi achado na página', texto)
+
+    def test_o_servidor_pede_os_recortes_antes_e_a_geracao_os_acha_prontos_sem_chamar_o_recortador(self):
+        modelo = self.com_pagina(self.modelo())
+        chamadas = []
+
+        def recortador(pdf, pagina, trecho, **kw):
+            chamadas.append(trecho)
+            return {'png': png(), 'achou': True, 'achado': 'trecho', 'retangulo': [0, 0, 1, 1]}
+
+        pedidos = dossies.planejar_recortes(self.root, 'alpha', modelo)
+        self.assertTrue(pedidos)
+        self.assertTrue(all(set(p) == {'chave', 'cache', 'documento_id', 'pagina', 'trecho', 'caminho'} for p in pedidos))
+        self.assertEqual(dossies.aquecer_recortes(pedidos, recortador), len(pedidos))
+        pedidas = list(chamadas)
+        self.assertEqual(dossies.aquecer_recortes(pedidos, recortador), 0, 'o que já está pronto não se pede de novo')
+        recortes, meta = dossies.obter_recortes(self.root, 'alpha', modelo, recortador)
+        self.assertEqual(chamadas, pedidas, 'a geração não chamou o recortador: usou o que estava pronto')
+        self.assertEqual(len(recortes), len(pedidos))
+        dossies.obter_recortes(self.root, 'alpha', modelo, recortador)
+        self.assertEqual(len(chamadas), 2 * len(pedidas), 'a geração consome o que estava pronto: a seguinte pede de novo')
+
+    def test_o_recortador_que_nao_sobe_vale_para_o_pedido_adiantado_e_nao_se_tenta_dentro_da_trava(self):
+        modelo = self.com_pagina(self.modelo())
+        chamadas = []
+
+        def indisponivel(*a, **k):
+            chamadas.append(a)
+            raise ValueError('O recorte do original não está disponível neste ambiente.')
+
+        pedidos = dossies.planejar_recortes(self.root, 'alpha', modelo)
+        dossies.aquecer_recortes(pedidos, indisponivel)
+        antes = len(chamadas)
+        self.assertEqual(dossies.obter_recortes(self.root, 'alpha', modelo, indisponivel), ({}, []))
+        self.assertEqual(len(chamadas), antes, 'a recusa já estava guardada')
+
+    def test_planejar_recortes_da_rota_so_le_e_e_vazio_sem_recortador_ou_com_pedido_errado(self):
+        from unittest.mock import patch
+        self.assertEqual(rotas_dossie.planejar_recortes(self.root, {'caso': 'alpha', 'texto_id': self.record['id']}), [], 'sem o recortador do servidor')
+        with patch.object(dossies, '_recortador_padrao', return_value=lambda *a, **k: None):
+            self.assertEqual(rotas_dossie.planejar_recortes(self.root, {'caso': 'alpha', 'texto_id': 'x'}), [], 'o pedido errado é da operação, depois')
+            self.assertEqual(rotas_dossie.planejar_recortes(self.root, 'nao-e-dict'), [])
+            self.assertIsInstance(rotas_dossie.planejar_recortes(self.root, {'caso': 'alpha', 'texto_id': self.record['id']}), list)
+
     def test_documento_de_fonte_protegida_nunca_tem_recorte(self):
         import caderno
         doc = caderno.documentos(self.root, 'alpha')['documentos'][0]

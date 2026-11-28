@@ -30,6 +30,24 @@ _CAMPOS = {'publicacao-listar': {'caso'}, 'publicacao-ver': {'caso', 'id'}, 'ori
 _SALVAR = {'publicacao-registrar': publicacao.registrar, 'publicacao-corrigir': publicacao.corrigir}
 
 
+def planejar_recortes(root, data, casos=None) -> list[dict]:
+    """Os recortes do original que ``dossie-gerar-interno`` vai pedir ao processo isolado, planejados do estado salvo (**só lê**: o servidor a chama
+    sob a trava compartilhada e a solta antes de pedir). Vazio onde não há recortador (a Mesa congelada do Windows) ou se o pedido está errado: a
+    própria operação, depois, diz o que há de errado."""
+    try:
+        if dossies._recortador_padrao() is None or not isinstance(data, dict):
+            return []
+        case = _caso(root, data.get('caso'), casos)
+        return dossies.planejar_recortes(root, case, dossie.montar(root, case, data.get('texto_id')))
+    except ValueError:
+        return []
+
+
+def aquecer_recortes(pedidos) -> int:
+    """Pede os recortes ao processo isolado (cerca de meio segundo cada) **sem trava nenhuma**; a geração, depois, os encontra prontos e só grava."""
+    return dossies.aquecer_recortes(pedidos, dossies._recortador_padrao())
+
+
 def executar(root, operation, data, conta=None, casos=None):
     """Despacha uma operação. ``casos`` é None para o operador do modo local (todas as apurações)."""
     if operation not in OPERACOES or not isinstance(data, dict):

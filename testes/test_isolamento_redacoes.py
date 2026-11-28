@@ -329,6 +329,33 @@ class TravessiaTest(cenario.DuasRedacoes):
         self.assertEqual(self.post('reporter', 'dossie-baixar', {**pedido, 'arquivo': '../../segredo'})[0], 400)
         self.assertEqual(self.post('reporter', 'dossie-baixar', {**pedido, 'extra': 1})[0], 400)
 
+    def test_os_recortes_do_dossie_sao_pedidos_sem_nenhuma_trava_e_a_geracao_so_grava_dentro_dela(self):
+        """O recorte leva cerca de meio segundo cada, no processo isolado: nem a trava exclusiva nem a compartilhada podem estar presas enquanto ele roda."""
+        from unittest.mock import patch
+        import dossies
+        import rotas_dossie
+        criado = self.post('reporter', 'redacao-criar', {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'titulo': 'Texto dos recortes',
+                                                         'texto': 'O valor foi pago em 2021.'})
+        self.assertEqual(criado[0], 200, criado[2][:300])
+        estados = []
+        trava = self.server.cadastro_lock
+
+        def recortador(pdf, pagina, trecho, **kw):
+            estados.append(('recorte', trava.locked(), trava._leitores))
+            return {'png': b'\x89PNG', 'achou': True, 'achado': 'trecho', 'retangulo': [0, 0, 1, 1]}
+
+        pedido = {'chave': ('D001', 1, 'x'), 'cache': ('a' * 64, 1, 'x'), 'documento_id': 'D001', 'pagina': 1, 'trecho': 'x', 'caminho': Path('/nao/lido')}
+
+        def planejar(*a, **k):
+            estados.append(('planejar', trava.locked(), trava._leitores))
+            return [pedido]
+
+        with patch.object(dossies, '_recortador_padrao', return_value=recortador), patch.object(rotas_dossie, 'planejar_recortes', side_effect=planejar):
+            gerado = self.post('reporter', 'dossie-gerar-interno', {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'texto_id': criado[1]['id']})
+        self.assertEqual(gerado[0], 200, gerado[2][:300])
+        self.assertEqual(estados, [('planejar', False, 1), ('recorte', False, 0)],
+                         'o plano é uma leitura sob a trava compartilhada; o recorte, sem trava nenhuma')
+
     def test_a_versao_de_entrega_e_so_do_dono_e_do_editor_pela_sessao_e_nao_cruza_de_redacao(self):
         """D5 (R-DOS-7): quem gera, vê as tarjas e baixa a entrega é o dono ou o editor; o repórter e o leitor não a alcançam, nem a lista."""
         texto = 'O valor foi pago em 2021.'

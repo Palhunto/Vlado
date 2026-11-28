@@ -912,6 +912,12 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
                         result = executar(self.server.root, operation, data, conta, abertos,
                                           casos=principal['casos'], restrito=concedido.restrito)
                 else:
+                    if operation == 'dossie-gerar-interno':
+                        # Os recortes do original levam cerca de meio segundo cada, no processo isolado: planeja sob a trava compartilhada, pede sem
+                        # trava nenhuma e só então toma a trava exclusiva para gravar (a geração acha os recortes prontos).
+                        with self.server.cadastro_lock.leitura(), pedido():
+                            pedidos_de_recorte = rotas_dossie.planejar_recortes(self.server.root, data, casos=principal['casos'])
+                        rotas_dossie.aquecer_recortes(pedidos_de_recorte)
                     with self.server.cadastro_lock:
                         result = executar(self.server.root, operation, data, conta, abertos, casos=principal['casos'],
                                           restrito=concedido.restrito)
