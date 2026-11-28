@@ -77,6 +77,49 @@ class MontagemTest(unittest.TestCase):
         self.assertEqual(lista['total'], 1)
         self.assertIn('extrato de pagamentos', json.dumps(lista['resultados'][0], ensure_ascii=False))
 
+    def test_achado_conferido_pela_pessoa_ficticia(self):
+        import revisao_humana
+        from comum import ler_json
+        pasta = self.root / f'execucoes/{self.caso}/R001/saidas/revisao_humana/r3_sintese/eventos'
+        evento, = [ler_json(p) for p in pasta.glob('*.json')]
+        self.assertEqual((evento['achado_id'], evento['estado'], evento['origem'], evento['responsavel']),
+                         ('A001', 'conferida_no_original', revisao_humana.ORIGEM_EXEMPLO, 'Revisora fictícia do exemplo'))
+        self.assertNotIn('conta_id', evento)
+
+    def test_texto_da_materia_com_tres_sinais_e_um_convite(self):
+        import conferencia_redacao
+        registro, = conferencia_redacao.COLECAO.listar(self.root, self.caso)
+        visao = conferencia_redacao.conferencia(self.root, self.caso, registro['id'])
+        estados = [a['estado'] for a in visao['afirmacoes']]
+        self.assertEqual(estados, ['suportada', 'suporte_parcial', 'sem_suporte', 'suportada'])
+        self.assertNotIn('revisada_por_humano', estados)  # the fourth signal is the person's to make
+
+    def test_a_origem_do_exemplo_nunca_vale_fora_dele(self):
+        """Maestro's condition 1: the pacote_de_exemplo origin is accepted only through exemplo.py, in a case with the
+        example mark checked on the server; no route takes it, and a history that carries it in a real case is refused."""
+        import revisao_humana
+        import rotas_achados
+        _, manifesto = carregar(self.root, self.caso, 'R001', 'r3_sintese')
+        pedido = dict(achado_id='A002', achado_versao=1, registros_sha256=manifesto['registros_sha256'],
+                      estado='conferida_no_original')
+        with self.assertRaisesRegex(ValueError, 'só vale na apuração de exemplo'):
+            revisao_humana.salvar_do_exemplo(self.root, 'alpha', 'R001', 'r3_sintese', **pedido)
+        with self.assertRaisesRegex(ValueError, 'origem da conferência é do servidor'):
+            rotas_achados.executar(self.root, 'achados-revisao-salvar',
+                                   {'revisao': 'r3_sintese', 'origem': revisao_humana.ORIGEM_EXEMPLO, **pedido},
+                                   {'id': 'conta-sintetica', 'nome': 'Pessoa'}, self.caso, 'R001', None)
+        marca = self.root / f'casos/{self.caso}/exemplo.json'
+        guardada = marca.read_bytes()
+        marca.unlink()  # the same history, now in a case without the mark: the fictitious mark does not load
+        try:
+            run = self.root / f'execucoes/{self.caso}/R001'
+            with self.assertRaisesRegex(ValueError, 'Histórico de revisão humana inválido'):
+                revisao_humana._historico(run, 'r3_sintese', manifesto['registros_sha256'])
+            with self.assertRaisesRegex(ValueError, 'só vale na apuração de exemplo'):
+                revisao_humana.salvar_do_exemplo(self.root, self.caso, 'R001', 'r3_sintese', **pedido)
+        finally:
+            marca.write_bytes(guardada)
+
     def test_sem_custo_e_sem_ocr_inventado(self):
         run = self.root / f'execucoes/{self.caso}/R001'
         self.assertEqual(list((run / 'saidas').glob('api_uso_*.json')), [])

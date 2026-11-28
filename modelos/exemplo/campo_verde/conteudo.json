@@ -56,6 +56,7 @@
   ],
   "sugestao": {"chave": "C1", "tipo": "organizacao", "achado_id": "A001", "evidencias": ["E001"],
                "campos": {"nome": "Construtora Horizonte Azul Ltda.", "variantes": ["Construtora Horizonte Azul"]}},
+  "conferencia": {"achado_id": "A001", "observacao": "Conferido no original: página 1 do contrato fictício."},
   "diligencia": {"achado_id": "A004", "acao": "Pedir à Secretaria de Obras de Vila Serena o extrato de pagamentos do Contrato 041/2025.",
                  "responsavel": "Pessoa da apuração", "prazo": null},
   "texto_materia": {
@@ -64,7 +65,7 @@
       {"texto": "O contrato da Estrada do Campo Verde vale R$ 8.750.000,00.", "sinal": "com_fonte", "evidencia": "E001"},
       {"texto": "O aditivo acrescentou R$ 3.000.000,00 ao contrato.", "sinal": "exagero", "evidencia": "E002"},
       {"texto": "A obra está atrasada desde o início.", "sinal": "sem_fonte", "evidencia": null},
-      {"texto": "O novo valor global é de R$ 10.937.500,00.", "sinal": "revisada", "evidencia": "E003"}
+      {"texto": "O novo valor global é de R$ 10.937.500,00.", "sinal": "com_fonte", "evidencia": "E003", "convite_a_revisar": true}
     ]
   }
 }

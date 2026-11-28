@@ -13,7 +13,12 @@ from registros_achados import carregar, recibo, trava
 
 ORIGEM_DECLARADA = 'declaracao_do_usuario_na_interface'
 ORIGEM_CONTA = 'conta_autenticada_da_mesa'
-ORIGENS = (ORIGEM_DECLARADA, ORIGEM_CONTA)
+# Item 8 (primeiro uso), with the Maestro's consent: the mark seeded in the example investigation, by a declaredly
+# fictitious person. Only exemplo.py writes it (salvar_do_exemplo), only in a case with the example mark checked on the
+# server; a history that carries it in a real case is refused (P45 holds: no real person is claimed).
+ORIGEM_EXEMPLO = 'pacote_de_exemplo'
+PESSOA_DO_EXEMPLO = 'Revisora fictícia do exemplo'
+ORIGENS = (ORIGEM_DECLARADA, ORIGEM_CONTA, ORIGEM_EXEMPLO)
 ESTADOS = ('pendente', 'conferida_no_original', 'precisa_de_ajuste', 'sem_suporte_suficiente')
 
 
@@ -52,6 +57,8 @@ def _historico(run, revision, origin):
                 or not isinstance(item.get('em_utc'), str)
                 or item.get('origem') not in ORIGENS
                 or (item['origem'] == ORIGEM_CONTA and not isinstance(item.get('responsavel'), str))
+                or (item['origem'] == ORIGEM_EXEMPLO and (item.get('responsavel') != PESSOA_DO_EXEMPLO
+                                                         or not _do_exemplo(run)))
                 or not re.fullmatch(r'[a-f0-9]{32}', str(item.get('evento_id', '')))):
             raise ValueError('Histórico de revisão humana inválido; marcações não foram carregadas.')
         events.append(item)
@@ -194,9 +201,24 @@ def selecionar(root, caso, rodada, revisao, geracao, selecoes):
         return result
 
 
+def _do_exemplo(run) -> bool:
+    """Whether the round's case carries the example mark, checked on the server (exemplo.marca)."""
+    import exemplo
+    return exemplo.marca(run.parent.parent.parent, run.parent.name) is not None
+
+
+def salvar_do_exemplo(root, caso, rodada, revisao, *, achado_id, achado_versao, registros_sha256, estado,
+                      observacao=''):
+    """The seeded mark of the example investigation (exemplo.py only), by the fictitious person. ValueError in a
+    case without the example mark."""
+    return salvar(root, caso, rodada, revisao, achado_id=achado_id, achado_versao=achado_versao,
+                  registros_sha256=registros_sha256, estado=estado, observacao=observacao, _do_pacote=True)
+
+
 def salvar(root, caso, rodada, revisao, *, achado_id, achado_versao, registros_sha256,
-           estado, observacao='', anterior=None, conta=None, originais_abertos=None):
-    """`originais_abertos`: evidence ids whose original this session opened (HTTP); None skips the check."""
+           estado, observacao='', anterior=None, conta=None, originais_abertos=None, _do_pacote=False):
+    """`originais_abertos`: evidence ids whose original this session opened (HTTP); None skips the check.
+    `_do_pacote`: only through salvar_do_exemplo (never a route): the fictitious person of the example."""
     if estado not in ESTADOS or not isinstance(estado, str):
         raise ValueError('Escolha um dos quatro estados de conferência.')
     if (not isinstance(observacao, str) or len(observacao) > 500
@@ -208,6 +230,8 @@ def salvar(root, caso, rodada, revisao, *, achado_id, achado_versao, registros_s
         raise ValueError('Identidade da marcação anterior inválida.')
     conta = caderno.conta_valida(conta)
     run = caminho_rodada(root, caso, rodada)
+    if _do_pacote and (conta is not None or not _do_exemplo(run)):
+        raise ValueError('A marca do exemplo só vale na apuração de exemplo.')
     with trava(run):
         data, origin = carregar(root, caso, rodada, revisao)
         if registros_sha256 != origin['registros_sha256']:
@@ -235,8 +259,10 @@ def salvar(root, caso, rodada, revisao, *, achado_id, achado_versao, registros_s
                 'registros_sha256': origin['registros_sha256'], 'snapshot_sha256': data['snapshot_sha256'],
                 'achado_id': achado_id, 'achado_versao': achado_versao,
                 'estado': estado, 'observacao': observation,
-                'em_utc': datetime.now(timezone.utc).isoformat(), 'responsavel': conta['nome'] if conta else None,
-                'origem': ORIGEM_CONTA if conta else ORIGEM_DECLARADA, 'anterior_sha256': previous_hash}
+                'em_utc': datetime.now(timezone.utc).isoformat(),
+                'responsavel': PESSOA_DO_EXEMPLO if _do_pacote else conta['nome'] if conta else None,
+                'origem': ORIGEM_EXEMPLO if _do_pacote else ORIGEM_CONTA if conta else ORIGEM_DECLARADA,
+                'anterior_sha256': previous_hash}
         if conta:
             item['conta_id'] = conta['id']
         folder = _pasta(run, revisao)

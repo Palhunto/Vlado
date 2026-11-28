@@ -222,6 +222,46 @@ def _diligencia(root, caso, conteudo, publicado, conta=None):
                        'criar', conta=conta)
 
 
+def _conferencia(root, caso, conteudo, publicado):
+    """The finding checked in the original, by the declaredly fictitious person of the example (Maestro's decision:
+    origin pacote_de_exemplo, only here and only in a case with the example mark)."""
+    import revisao_humana
+    item = conteudo['conferencia']
+    revisao_humana.salvar_do_exemplo(root, caso, 'R001', 'r3_sintese', achado_id=item['achado_id'], achado_versao=1,
+                                     registros_sha256=publicado['registros_sha256'], estado='conferida_no_original',
+                                     observacao=item['observacao'])
+
+
+def _texto_da_materia(root, caso, conteudo, publicado):
+    """The story text with three seeded signals (com fonte, exagero, sem fonte). The fourth, revisada, appears when
+    the person reviews a sentence: only people review, and the authorship core is not touched (Maestro's decision).
+    The text is declared by the example, never by a person (``autor``)."""
+    import conferencia_redacao
+    materia = conteudo['texto_materia']
+    registro = conferencia_redacao.criar(root, {'caso': caso, 'requisicao_id': uuid.uuid4().hex, 'autor': AUTOR,
+                                                'titulo': materia['titulo'],
+                                                'texto': ' '.join(f['texto'] for f in materia['frases'])})
+    evidencias = {e['id']: e for e in publicado['dados']['evidencias']}
+    vinculos = {v['evidencia_id']: v for v in publicado['dados']['vinculos']}
+    afirmacoes = registro['estado']['afirmacoes']
+    for frase in materia['frases']:
+        if not frase.get('evidencia'):
+            continue
+        afirmacao = next(a for a in afirmacoes if a['texto'].strip() == frase['texto'])
+        evidencia = evidencias[frase['evidencia']]
+        natureza = next(a['versoes'][-1]['natureza'] for a in publicado['dados']['achados']
+                        if a['id'] == vinculos[evidencia['id']]['achado_id'])
+        registro = conferencia_redacao.vincular(root, {
+            'caso': caso, 'requisicao_id': uuid.uuid4().hex, 'autor': AUTOR, 'id': registro['id'],
+            'anterior_sha256': registro['sha256'], 'afirmacao_id': afirmacao['id'],
+            'evidencias': [{'referencia': {'tipo': 'ia', 'caso_id': caso, 'rodada': 'R001', 'revisao': 'r3_sintese',
+                                           'registros_sha256': publicado['registros_sha256'],
+                                           'evidencia_id': evidencia['id']},
+                            'papel': 'suporte', 'suporte': 'sustentado', 'natureza': natureza,
+                            'justificativa': 'Trecho do documento fictício da apuração de exemplo.'}]})
+    return registro
+
+
 def montar(root: Path, conta: str, *, caso: str | None = None, mapear=None, pasta: Path = PACOTE) -> dict:
     """Seed the example of ``conta`` in ``root``: documents, round, findings, suggestion and follow-up, with its mark.
     No model and no network. Returns {caso, versao_pacote}. ValueError with the reason."""
@@ -236,5 +276,7 @@ def montar(root: Path, conta: str, *, caso: str | None = None, mapear=None, past
                   exclusivo=True)
     criar_rodada(root, 'R001', conteudo['pergunta'], caso=caso, mapear=mapear)
     publicado = _achados(root, caso, conteudo)
+    _conferencia(root, caso, conteudo, publicado)
     _diligencia(root, caso, conteudo, publicado)
+    _texto_da_materia(root, caso, conteudo, publicado)
     return {'caso': caso, 'versao_pacote': dados['versao']}
