@@ -301,6 +301,115 @@
         ...(semDocumento ? [blocoJustificativa(casoId, visao, a, recarregar, semSuporte)] : []), formRevisao(casoId, visao, a, recarregar));
       return painel;
     }
+
+    // --- A nova versão do texto (PROD-02, fase 10, P47; contrato do Prumo, CONTRATO_PRODUTO_ONDA4) -------------------------------------------------------------------------------
+    // Só quem grava versão nova (o dono e o repórter: redacao-nova-versao) a vê; o editor e o leitor recebem 403 da prévia e da gravação, e a tela nem as oferece. O texto parte do atual
+    // (pré-preenchido), o rascunho fica no servidor (rascunhos-*, tela `redacao-texto/<id>`, com o anterior_sha256 em que começou), e antes de gravar a prévia (redacao-nova-versao-previa) mostra
+    // o que acontece com cada frase SEM gravar: as reabertas, as removidas, as novas. Se a versão apaga a revisão humana de alguma afirmação, só a confirmação da pessoa manda confirmar_reabertura.
+    const podeNovaVersao = () => capaz('redacao-nova-versao');
+    function listaDaPrevia(titulo, itens, render, aberta = true) {
+      if (!itens?.length) return null;
+      const d = element('details', undefined, 'redacao-previa-grupo'); d.open = aberta;
+      d.append(element('summary', `${titulo} (${itens.length})`));
+      const ul = element('ul', undefined, 'quadro-lista'); for (const i of itens) ul.append(render(i)); d.append(ul);
+      return d;
+    }
+    const perda = r => r ? t('Perde a revisão humana: {decisao}, de {nome}, em {quando}.', {decisao: t(DECISOES[r.decisao] || r.decisao), nome: r.por || '', quando: quando(r.em_utc)}) : t('Sem revisão humana a perder.');
+    function previaDaVersao(p, aoVoltar, aoEnviar) {
+      const caixa = element('section', undefined, 'redacao-previa');
+      caixa.append(element('h4', t('O que muda com esta versão')));
+      caixa.append(element('p', t('Versão {de} → versão {para}: {ficam} ficam, {reabertas} reabertas, {novas} novas, {removidas} removidas.', {de: p.versao_atual, para: p.versao_nova,
+        ficam: (p.ficam || []).length, reabertas: (p.reabertas || []).length, novas: (p.novas || []).length, removidas: (p.removidas || []).length}), 'small redacao-previa-resumo'));
+      const g = [
+        listaDaPrevia(t('Reabertas'), p.reabertas, r => { const li = element('li'); li.append(element('strong', r.identificador || ''), ' ', Q.dado('span', `“${r.frase_anterior}” → “${r.frase_nova}”`), element('br'), element('span', perda(r.perde_a_revisao), 'small'));
+          if (r.vinculos_que_seguem) li.append(element('br'), element('span', t(r.vinculos_que_seguem === 1 ? '1 vínculo segue.' : '{n} vínculos seguem.', {n: r.vinculos_que_seguem}), 'small'));
+          if (r.pedido_de_ajuste_aberto) li.append(element('br'), element('span', t('! Há um pedido de ajuste aberto nesta afirmação.'), 'small redacao-previa-pedido')); return li; }),
+        listaDaPrevia(t('Removidas'), p.removidas, r => { const li = element('li'); li.append(element('strong', r.identificador || ''), ' ', Q.dado('span', `“${r.frase}”`), element('br'), element('span', perda(r.perde_a_revisao), 'small'));
+          if (r.perde_os_vinculos) li.append(element('br'), element('span', t(r.perde_os_vinculos === 1 ? '1 vínculo sai com a frase.' : '{n} vínculos saem com a frase.', {n: r.perde_os_vinculos}), 'small'));
+          if (r.pedido_de_ajuste_aberto) li.append(element('br'), element('span', t('! O pedido de ajuste aberto se perde junto com a frase.'), 'small redacao-previa-pedido')); return li; }),
+        listaDaPrevia(t('Novas'), p.novas, r => Q.dado('li', `“${r.frase}”`)),
+        listaDaPrevia(t('Ficam como estão'), p.ficam, r => Q.dado('li', `${r.identificador || ''} “${r.frase}”`), false),
+      ].filter(Boolean);
+      caixa.append(...g);
+      const afetadas = p.revisoes_afetadas || 0, confirma = !!p.precisa_confirmar;
+      if (confirma) caixa.append(element('p', t(afetadas === 1 ? 'Esta versão apaga a revisão humana de 1 afirmação. Confirme para continuar.' : 'Esta versão apaga a revisão humana de {n} afirmações. Confirme para continuar.', {n: afetadas}), 'notice redacao-previa-confirmar'));
+      else if (!p.texto_mudou) caixa.append(element('p', t('Só o título mudou: nenhuma afirmação é afetada.'), 'small'));
+      const acoes = element('div', undefined, 'actions redacao-previa-acoes');
+      const voltar = Q.botao(t('Voltar a editar')); voltar.addEventListener('click', aoVoltar);
+      const enviar = Q.botao(t(confirma ? 'Confirmar e enviar a nova versão' : 'Enviar a nova versão'), ''); enviar.dataset.confirma = String(confirma);
+      // o token que a prévia mandou confirmar (64 hexadecimais, ligado ao texto, ao título e às revisões de agora) vai de volta exatamente como veio; a tela não o calcula
+      enviar.addEventListener('click', () => aoEnviar(confirma && p.confirmar_reabertura ? p.confirmar_reabertura : undefined, enviar));
+      acoes.append(voltar, enviar); caixa.append(acoes);
+      return caixa;
+    }
+    function formNovaVersao(painel, casoId, visao) {
+      const form = element('form', undefined, 'redacao-form redacao-nova-versao'); form.noValidate = true;
+      const titulo = element('input'); titulo.maxLength = 300; titulo.value = visao.titulo || '';
+      const texto = element('textarea'); texto.rows = 14; texto.maxLength = 50000; texto.value = visao.texto || '';
+      const autor = element('input'); autor.maxLength = 120;
+      const aviso2 = element('p', '', 'small'), erro = element('p', '', 'form-erro'); erro.setAttribute('role', 'alert'); erro.hidden = true;
+      const campoTexto = rotulado('Texto da reportagem', texto), area = element('div'); area.setAttribute('aria-live', 'polite');
+      const revisar = Q.botao(t('Revisar o que muda'), ''), cancelar = Q.botao(t('Cancelar'));
+      const acoes = element('div', undefined, 'actions'); acoes.append(cancelar, revisar);
+      form.append(element('h4', t('Nova versão do texto')), element('p', t('O texto parte da versão atual. Antes de gravar você vê o que acontece com cada frase.'), 'small'), rotulado('Título', titulo), campoTexto);
+      if (!comConta()) { autor.required = true; form.append(rotulado('Seu nome', autor)); }
+      form.append(aviso2, erro, acoes, area);
+      // o rascunho fica no servidor (e no navegador), com o sha256 do registro em que começou; se o texto mudou desde então, a pessoa é avisada antes de enviar
+      let base = visao.sha256, controle = null;
+      if (window.Rascunhos?.registrar) {
+        controle = window.Rascunhos.registrar({origem: form, ancora: campoTexto, alvo: () => ({caso: casoId, tela: `redacao-texto/${visao.id}`}),
+          ler: () => ({anterior_sha256: base, texto: texto.value, titulo: titulo.value}),
+          aplicar: c => {
+            descartarPrevia(); if (typeof c.titulo === 'string') titulo.value = c.titulo; if (typeof c.texto === 'string') texto.value = c.texto;
+            if (c.anterior_sha256 && c.anterior_sha256 !== visao.sha256) aviso(aviso2, t('O texto mudou desde o seu rascunho. Confira a versão atual antes de enviar.'), true);
+          }});
+        controle.abrir();
+      }
+      // A prévia vale para ESTE texto: enquanto está aberta, o texto e o título ficam só leitura e o envio manda exatamente o texto da prévia (B1 da Coruja). Editar descarta a prévia e pede outra.
+      let congelado = null;
+      const travar = ligado => { texto.readOnly = ligado; titulo.readOnly = ligado; texto.setAttribute('aria-readonly', String(ligado)); titulo.setAttribute('aria-readonly', String(ligado)); };
+      const descartarPrevia = () => { if (!congelado) return; congelado = null; travar(false); area.replaceChildren(); erro.hidden = true; revisar.disabled = false; };
+      const voltarAoTexto = () => { descartarPrevia(); area.replaceChildren(); erro.hidden = true; revisar.disabled = false; texto.focus(); };
+      for (const campo of [texto, titulo]) campo.addEventListener('input', descartarPrevia);
+      const nomeDeAutor = () => (comConta() ? '' : autor.value);
+      async function pedirPrevia(motivo) {
+        erro.hidden = true;
+        if (!texto.value.trim()) { aviso(erro, t('O texto não pode ficar vazio.'), true); erro.hidden = false; texto.focus(); return; }
+        if (!comConta() && !autor.value.trim()) { aviso(erro, t('Escreva o seu nome.'), true); erro.hidden = false; autor.focus(); return; }
+        revisar.disabled = true; area.replaceChildren(element('p', t('Calculando o que muda…'), 'small'));
+        try {
+          const enviado = {texto: texto.value, titulo: titulo.value};
+          // o título entra no token: se vai no envio, vai também na prévia
+          const p = await api('redacao-nova-versao-previa', {caso: casoId, id: visao.id, texto: enviado.texto, ...(enviado.titulo !== visao.titulo ? {titulo: enviado.titulo} : {})});
+          congelado = {...enviado, p}; travar(true);
+          area.replaceChildren(previaDaVersao(p, voltarAoTexto, enviar)); if (typeof motivo === 'string') { aviso(erro, motivo, true); erro.hidden = false; }
+          area.querySelector('h4')?.setAttribute('tabindex', '-1'); area.querySelector('h4')?.focus();
+        } catch (e) { area.replaceChildren(); aviso(erro, e.message, true); erro.hidden = false; revisar.disabled = false; }
+      }
+      async function enviar(confirmar, botao) {
+        if (!congelado || texto.value !== congelado.texto || titulo.value !== congelado.titulo) { descartarPrevia(); aviso(erro, t('O texto mudou depois da prévia. Revise o que muda de novo antes de enviar.'), true); erro.hidden = false; return; }
+        const previa = congelado;
+        botao.disabled = true; const rotulo = botao.textContent; botao.textContent = t('Registrando…');
+        try {
+          const nova = await api('redacao-nova-versao', {caso: casoId, requisicao_id: rid(), autor: nomeDeAutor(), id: visao.id, anterior_sha256: visao.sha256, texto: previa.texto, ...(previa.titulo !== visao.titulo ? {titulo: previa.titulo} : {}),
+            ...(confirmar !== undefined ? {confirmar_reabertura: confirmar} : {})});
+          controle?.concluir(); conferencia(painel, casoId, nova); Q.sugestoes?.anunciar?.(t('Nova versão registrada.'));
+        } catch (e) {
+          botao.disabled = false; botao.textContent = rotulo;
+          if (e.result?.codigo === 'reabertura_pendente') {
+            // a revisão mudou no meio do caminho: a lista de novo, com o que vale agora
+            const n = Number.isInteger(e.result?.parametros?.afetadas) ? e.result.parametros.afetadas : null;
+            descartarPrevia(); texto.readOnly = false; titulo.readOnly = false;
+            await pedirPrevia(n === null ? t('A revisão mudou desde a prévia. Confira a lista abaixo e confirme de novo. Nada foi gravado.')
+              : t(n === 1 ? 'A revisão mudou desde a prévia: esta versão apaga a revisão de 1 afirmação. Confira a lista abaixo e confirme de novo. Nada foi gravado.'
+                : 'A revisão mudou desde a prévia: esta versão apaga a revisão de {n} afirmações. Confira a lista abaixo e confirme de novo. Nada foi gravado.', {n}));
+          } else { aviso(erro, e.message, true); erro.hidden = false; }
+        }
+      }
+      revisar.addEventListener('click', () => pedirPrevia()); cancelar.addEventListener('click', () => { controle?.soltar(); conferencia(painel, casoId, visao); });
+      form.addEventListener('submit', ev => ev.preventDefault());
+      return form;
+    }
     function conferencia(painel, casoId, visao, focoInicial) {
       const lado = element('div', undefined, 'redacao-detalhe');
       const vazio = element('p', t('Escolha uma afirmação no texto para ver o suporte e os sinais.'), 'small redacao-dica');
@@ -316,8 +425,10 @@
       };
       const cabeca = element('header', undefined, 'redacao-cabeca');
       const voltar = Q.botao(t('Todos os textos')); voltar.addEventListener('click', () => lista(painel, casoId));
+      const novaVersao = podeNovaVersao() ? Q.botao(t('Nova versão do texto')) : null;
+      novaVersao?.addEventListener('click', () => { painel.replaceChildren(formNovaVersao(painel, casoId, visao)); painel.querySelector('textarea')?.focus(); });
       const r = visao.resumo.por_estado;
-      cabeca.append(voltar, Q.dado('h3', visao.titulo), element('p', [t('Versão {versao}', {versao: visao.versao}),
+      cabeca.append(voltar, ...(novaVersao ? [novaVersao] : []), Q.dado('h3', visao.titulo), element('p', [t('Versão {versao}', {versao: visao.versao}),
         contagem(visao.resumo.total, '{n} afirmação', '{n} afirmações'), t('{n} sem suporte', {n: r.sem_suporte}),
         contagem(r.suporte_parcial, '{n} parcial', '{n} parciais'), contagem(r.suportada, '{n} suportada', '{n} suportadas'),
         contagem(r.revisada_por_humano, '{n} revisada por pessoa', '{n} revisadas por pessoa')].join(' · '), 'small redacao-resumo'));
