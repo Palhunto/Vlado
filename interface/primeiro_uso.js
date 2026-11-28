@@ -25,6 +25,7 @@ window.PrimeiroUso = (() => {
     // Só se cria sozinho quando a pessoa ainda não tem exemplo (ausente): removido é escolha dela, e erro pede "Tente de novo em Ajuda".
     if (exemplo()?.estado === 'ausente') await criar({primeiroAcesso: true});
     desenhar(); window.dispatchEvent(new Event('primeiro-uso-estado'));
+    window.Tour?.iniciarSeNovo?.(s.estado);   // tour nunca visto e exemplo pronto: começa já dentro do exemplo
     return s.estado;
   }
   async function criar({primeiroAcesso = false, recriar = false} = {}) {
