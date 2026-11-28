@@ -60,7 +60,7 @@ const RESUMO = {esquema: 1, caso: 'alfa', titulo: 'Pauta Alfa',
   pendencias: [], aviso: 'Resumo dos registros da apuração; não confere conteúdo nem substitui a leitura dos originais.'};
 
 async function abrir({rascunhos = servidorRascunhos(), local = memoria(), semRede = () => false,
-  area = 'codex', resumo = RESUMO, papel = 'admin', modo = 'local', sessao = {}, integracao = {continuidade_resumo: true}, idioma = 'pt'} = {}) {
+  area = 'codex', resumo = RESUMO, papel = 'admin', modo = 'local', sessao = {}, integracao = {continuidade_resumo: true}, idioma = 'pt', armazenamentoSessao = null} = {}) {
   const relogio = [], envios = [];
   const mesa = criarMesa({catalogo: [ALFA], url: `http://127.0.0.1:8765/?area=${area}&caso=alfa`, papel, modo, idioma,
     api: (op, dados) => {
@@ -77,6 +77,7 @@ async function abrir({rascunhos = servidorRascunhos(), local = memoria(), semRed
     },
     preparar: janela => {
       janela.localStorage = local.paraJanela ? local.paraJanela(janela) : local;
+      if (armazenamentoSessao) janela.sessionStorage = armazenamentoSessao;
       // Only the draft pause (>= 1 s) is held; the test runs it with avancar().
       janela.setTimeout = (funcao, ms, ...args) => {
         if ((ms || 0) < 1000) return setTimeout(funcao, ms, ...args);
@@ -726,6 +727,54 @@ test('A5 em inglês: o aviso, o bloco, as ações e o anúncio', async () => {
   assert.match(rascunhoPergunta(b), /^Text B\n\n— From the other tab, edited at \d{2}:\d{2} —\nText A$/);
   assert.equal(texto2(anuncio(b)), 'Still offline. Your choice applies when the connection is back.');
   assert.match(texto2(anuncio(a)), /^The draft was resolved in the other tab at \d{2}:\d{2}\.$/);
+});
+
+// B1 da Coruja sobre 97eca53: o navegador copia o sessionStorage quando a pessoa duplica a aba. O id da aba vivia ali; com o mesmo `vlado:aba` nas duas janelas e sem rede, a cópia de
+// uma era trocada pela da outra e nenhuma avisava (e, se a outra fechasse antes de a rede voltar, o texto dela sumia sem escolha). Agora cada carga da página tem o seu id.
+const copiasPorAba = local => [...local.dados.keys()].filter(k => k.startsWith(PREFIXO + 'pergunta#') && !k.endsWith('#resolvido'));
+
+test('B1: a aba duplicada (sessionStorage copiado, mesmo vlado:aba) tem o seu id: duas cópias, as duas avisam, e o texto da que fecha antes da rede voltar não some', async () => {
+  const offline = {valor: true}, local = memoria(), rascunhos = servidorRascunhos();
+  const sessaoA = memoria({'vlado:aba': 'aba-copiada'}), sessaoB = memoria({'vlado:aba': 'aba-copiada'});   // o navegador copia o sessionStorage ao duplicar
+  const a = await abrir({local, rascunhos, semRede: () => offline.valor, armazenamentoSessao: sessaoA}), b = await abrir({local, rascunhos, semRede: () => offline.valor, armazenamentoSessao: sessaoB});
+  await a.escrever('Texto de A'); await a.avancar();
+  await b.escrever('Texto de B');
+  const copias = copiasPorAba(local);
+  assert.equal(copias.length, 2, 'uma cópia por aba, não uma só');
+  assert.ok(copias.every(k => !k.endsWith('#aba-copiada')), 'o id da aba não vem do sessionStorage copiado');
+  assert.notEqual(sessaoA.getItem('vlado:aba'), sessaoB.getItem('vlado:aba'), 'cada janela guarda o seu id para a próxima carga');
+  assert.deepEqual(copias.map(k => JSON.parse(local.getItem(k)).conteudo.pergunta).sort(), ['Texto de A', 'Texto de B']);
+  for (const aba of [a, b]) { assert.equal(aviso(aba).hidden, false, 'as duas abas avisam'); assert.equal(rascunhoPergunta(aba), aba === a ? 'Texto de A' : 'Texto de B'); }
+  // B fecha antes de a rede voltar: o texto dela fica guardado e A o mostra como "da outra aba (fechada)"
+  b.mesa.janela.dispatchEvent(new Evento('pagehide')); await b.mesa.esperar(6);
+  await a.escrever('Texto de A, mais'); await a.avancar();
+  assert.equal(a.oferta().hidden, false); assert.match(texto2(a.oferta()), /DA OUTRA ABA \(FECHADA\)Editado às \d{2}h\d{2}Texto de B/);
+  assert.deepEqual([a.mesa.erros, b.mesa.erros], [[], []]);
+});
+
+test('B1: três janelas com o mesmo sessionStorage copiado guardam três cópias', async () => {
+  const local = memoria(), sessao = () => memoria({'vlado:aba': 'aba-copiada'});
+  const a = await abrir({local, armazenamentoSessao: sessao()}), b = await abrir({local, armazenamentoSessao: sessao()}), c = await abrir({local, armazenamentoSessao: sessao()});
+  for (const [aba, texto] of [[a, 'A'], [b, 'B'], [c, 'C']]) await aba.escrever(`Texto ${texto}`);
+  assert.equal(copiasPorAba(local).length, 3, 'três janelas, três cópias');
+});
+
+test('recarregar a aba: o sessionStorage guarda só o id da carga anterior, e a cópia que a aba deixou sem enviar volta, mesmo com outra aba tendo escrito depois', async () => {
+  const offline = {valor: true}, local = memoria(), rascunhos = servidorRascunhos(), sessaoA = memoria();
+  const a = await abrir({local, rascunhos, semRede: () => offline.valor, armazenamentoSessao: sessaoA}), b = await abrir({local, rascunhos, semRede: () => offline.valor});
+  const idDaCarga = sessaoA.getItem('vlado:aba'); assert.ok(idDaCarga, 'a carga deixa o seu id para a próxima');
+  await a.escrever('Texto de A'); await a.avancar();
+  await new Promise(r => setTimeout(r, 5));
+  await b.escrever('Texto de B');                                   // a cópia compartilhada agora é a de B
+  assert.equal(JSON.parse(local.getItem(PREFIXO + 'pergunta')).conteudo.pergunta, 'Texto de B');
+  a.mesa.janela.dispatchEvent(new Evento('pagehide')); await a.mesa.esperar(6);
+  const recarregada = await abrir({local, rascunhos, semRede: () => offline.valor, armazenamentoSessao: sessaoA});   // a mesma aba, outra carga: o sessionStorage é o dela
+  assert.notEqual(sessaoA.getItem('vlado:aba'), idDaCarga, 'id novo a cada carga');
+  assert.equal(recarregada.oferta().hidden, false, 'oferece o que a aba deixou');
+  assert.match(texto2(recarregada.oferta()), /Há um rascunho de \d{2}:\d{2} que não foi enviado\. Restaurar\?/);
+  recarregada.botao('Restaurar rascunho').click(); await recarregada.mesa.esperar(8);
+  assert.equal(rascunhoPergunta(recarregada), 'Texto de A', 'o texto dela, não o da outra aba');
+  assert.equal(copiasPorAba(local).filter(k => k.endsWith(`#${idDaCarga}`)).length, 0, 'a cópia da carga anterior foi consumida');
 });
 
 test('A5: enviar a pergunta apaga as cópias de todas as abas junto com o rascunho', async () => {

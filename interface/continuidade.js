@@ -65,10 +65,12 @@ window.Rascunhos = (() => {
   const area = () => { try { return window.localStorage || null; } catch { return null; } };
   const chave = alvo => conta() ? `${PREFIXO}${conta()}:${alvo.caso}:${alvo.tela}` : null;
   // Two tabs on the same draft (docs/design/componentes.md#rascunho-duas-abas): each tab keeps its OWN copy (`<chave>#<aba>`), besides the shared one that restoring reads, so
-  // the last tab to type never overwrites the other's. `ABA` is the tab's id (sessionStorage, so a reload keeps it; without it, one per page load).
-  const ABA = (() => {
-    const novo = () => Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
-    try { let id = window.sessionStorage?.getItem('vlado:aba'); if (!id) { id = novo(); window.sessionStorage?.setItem('vlado:aba', id); } return id; } catch { return novo(); }
+  // the last tab to type never overwrites the other's. `ABA` is a NEW id on every page load: the browser copies sessionStorage when a tab is duplicated, so an id kept there would be the
+  // same in both windows, and with no network their copies would be one (B's replaced by A's, no tab warned). sessionStorage keeps only the id of the PREVIOUS load, ABA_ANTERIOR,
+  // so a reload can recover the tab's own unsent copy (`carregar`); a duplicated tab finds there the id of a tab that is still alive, and takes only copies marked closed.
+  const ABA = Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
+  const ABA_ANTERIOR = (() => {
+    try { const guardada = window.sessionStorage?.getItem('vlado:aba') || null; window.sessionStorage?.setItem('vlado:aba', ABA); return guardada && guardada !== ABA ? guardada : null; } catch { return null; }
   })();
   const RESOLVIDO = 'resolvido';   // `<chave>#resolvido`: the choice one tab made, for the other to follow
   const plano = valor => valor === null || ['string', 'number', 'boolean'].includes(typeof valor);
@@ -186,7 +188,7 @@ window.Rascunhos = (() => {
     // avisam; ao voltar a rede, se as cópias diferem, o envio para e a pessoa escolhe com as duas versões à vista. A escolha de uma aba vale para a outra.
     const idHora = iso => { const d = new Date(iso || ''); if (Number.isNaN(d.getTime())) return '--:--'; const h = String(d.getHours()).padStart(2, '0'), m = String(d.getMinutes()).padStart(2, '0'); return window.I18N?.idioma?.() === 'en' ? `${h}:${m}` : `${h}h${m}`; };
     const chaveAba = (a, aba = ABA) => { const n = a && chave(a); return n ? `${n}#${aba}` : null; };
-    const lerPropria = a => { try { const n = chaveAba(a); return n ? JSON.parse(area()?.getItem(n) || 'null') : null; } catch { return null; } };
+    const lerPropria = (a, aba = ABA) => { try { const n = chaveAba(a, aba); return n ? JSON.parse(area()?.getItem(n) || 'null') : null; } catch { return null; } };
     function gravarPropria(a, dados) { const n = chaveAba(a); if (encerrado || !n) return; try { area()?.setItem(n, JSON.stringify({...dados, aba: ABA})); } catch { /* Full or blocked. */ } }
     function lerOutras(a) {
       const saida = [];
@@ -449,7 +451,13 @@ window.Rascunhos = (() => {
       if (servidor?.conteudo && !servidor.descartado && valido(servidor.conteudo)) candidatos.push({conteudo: servidor.conteudo, em: servidor.atualizado_em_utc || ''});
       // The local copy counts while unsent, or when the server could not answer.
       if (local && (local.pendente || !servidor) && !(servidor?.descartado && local.versao < servidor.versao)) candidatos.push({conteudo: local.conteudo, em: local.em});
-      candidatos.sort((a, b) => (Date.parse(b.em) || 0) - (Date.parse(a.em) || 0));
+      // A reload of this tab: its own unsent copy of the previous load (marked closed when the page left) comes first, even if another tab wrote the shared copy after it
+      const anterior = ABA_ANTERIOR ? lerPropria(atual, ABA_ANTERIOR) : null;
+      if (anterior?.pendente && anterior.fechada && valido(anterior.conteudo) && typeof anterior.em === 'string') {
+        candidatos.push({conteudo: anterior.conteudo, em: anterior.em, propria: true});
+        try { area()?.removeItem(chaveAba(atual, ABA_ANTERIOR)); } catch { /* Nothing kept. */ }
+      }
+      candidatos.sort((a, b) => (b.propria ? 1 : 0) - (a.propria ? 1 : 0) || (Date.parse(b.em) || 0) - (Date.parse(a.em) || 0));
       const melhor = candidatos.find(c => !vazio(c.conteudo) && compativel(c.conteudo));
       if (servidor?.descartado && !local?.pendente) removerLocal(atual);
       if (semRede) mostrar(SEM_REDE);
