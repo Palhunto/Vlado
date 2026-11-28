@@ -432,6 +432,21 @@ test('rodada da Mesa que caiu depois de publicar a síntese: a pendência é reg
   assert.match(enFora.mesa.doc.querySelector('.mesa-resume-done').textContent, /Analysis R002 was done outside the Mesa\./);
 });
 
+test('comparação pendente depois da síntese: é uma etapa a fazer, não "ainda não foi registrada"', async () => {
+  const comparacao = {...RESUMO, rodada: {...RESUMO.rodada, etapas: [...RESUMO.rodada.etapas, 'comparacao'], aceitas: RESUMO.rodada.etapas, etapa_concluida: 'sintese', proxima_etapa: 'comparacao', concluida: false,
+    revisao_publicada: 'r3_sintese', feita_fora_da_mesa: false, estado_da_mesa: 'executando'}};
+  const t = await abrir({area: 'inicio', resumo: comparacao}); await t.mesa.esperar(10);
+  const links = [...t.mesa.doc.querySelector('.mesa-resume-pending').querySelectorAll('a')].map(a => a.textContent);
+  assert.ok(links.includes('Análise R002: próxima etapa «comparação»'), JSON.stringify(links));
+  assert.doesNotMatch(links.join('|'), /ainda não foi registrada/);
+});
+
+test('cada aba gera os seus ids: duas abas nunca mandam o mesmo requisicao_id', async () => {
+  const a = await abrir(), b = await abrir();
+  const ids = [a, b].flatMap(aba => [aba.mesa.janela.crypto.randomUUID(), aba.mesa.janela.crypto.randomUUID()]);
+  assert.equal(new Set(ids).size, 4, ids.join(' '));
+});
+
 test('resumo sem pendências e falha do servidor têm mensagens próprias', async () => {
   const vazio = {...RESUMO, documentos: {cadastrados: 1, pendentes: []}, rodada: null, conversas_interrompidas: [],
     quadros: [], rascunhos: []};

@@ -706,8 +706,9 @@ window.Continuidade = (() => {
     const itens = [];
     for (const d of dados.documentos.pendentes) itens.push(ligacao(t(MOTIVOS[d.motivo] || 'Documento com limitação: {nome}', {nome: d.nome}), 'documentos'));
     const r = dados.rodada;
-    // a síntese da Mesa saiu (revisão publicada), mas a etapa não foi registrada nem a rodada fechada: a pendência é registrar, não refazer
-    if (r && !r.concluida) itens.push(ligacao(r.estado_legivel && r.revisao_publicada ? t('Análise {id}: a síntese foi publicada, mas a etapa «{etapa}» ainda não foi registrada.', {id: r.id, etapa: etapa(r.proxima_etapa)})
+    // a síntese da Mesa saiu (revisão publicada), mas a etapa não foi registrada nem a rodada fechada: a pendência é registrar, não refazer. Só vale para a síntese:
+    // com a comparação pendente depois dela (rodada de continuidade) a síntese já está registrada e o que falta é uma etapa a fazer, que o texto de sempre diz
+    if (r && !r.concluida) itens.push(ligacao(r.estado_legivel && r.revisao_publicada && r.proxima_etapa === 'sintese' ? t('Análise {id}: a síntese foi publicada, mas a etapa «{etapa}» ainda não foi registrada.', {id: r.id, etapa: etapa(r.proxima_etapa)})
       : r.estado_legivel ? t('Análise {id}: próxima etapa «{etapa}»', {id: r.id, etapa: etapa(r.proxima_etapa)})
       : t('Análise {id}: não foi possível ler o progresso.', {id: r.id}), 'conversa'));
     for (const c of dados.conversas_interrompidas) itens.push(ligacao(t('Conversa interrompida, pronta para retomar: {titulo}', {titulo: c.titulo || c.id}), c.area));

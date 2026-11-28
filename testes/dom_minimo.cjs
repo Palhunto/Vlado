@@ -406,6 +406,7 @@ const PILHA = ['i18n_en.js', 'i18n.js', 'leitura.js', 'dialogo.js', 'estados.js'
   'editor_notas.js', 'apuracao.js', 'lai.js', 'lai_pedido.js', 'lai_eventos.js', 'lai_recurso.js', 'diligencias.js', 'codex.js', 'configuracao_ia.js', 'piloto.js', 'gerenciar.js',
   'experiencia.js', 'desktop.js'];
 
+let janelasCriadas = 0;
 function criarMesa({url = 'http://127.0.0.1:8765/', papel = 'admin', modo = 'local', idioma = 'pt', desktop = true,
   catalogo = [], api = () => ({}), scripts = PILHA, armazenamento = {}, html, preparar = () => {}} = {}) {
   const doc = new Documento();
@@ -433,7 +434,8 @@ function criarMesa({url = 'http://127.0.0.1:8765/', papel = 'admin', modo = 'loc
     },
     location: localizacao,
     navigator: {clipboard: {writeText: async () => {}}},
-    crypto: {randomUUID: () => '00000000-0000-4000-8000-000000000000'},
+    // cada janela gera os seus próprios ids (duas abas nunca mandam o mesmo requisicao_id); dentro da janela a sequência é previsível
+    crypto: {randomUUID: (() => { const aba = ++janelasCriadas; let n = 0; return () => `${String(aba).padStart(8, '0')}-0000-4000-8000-${String(++n).padStart(12, '0')}`; })()},
     confirm: () => true, alert: () => {}, scrollTo: () => {},
     requestAnimationFrame: funcao => setTimeout(funcao, 0),
     getComputedStyle: () => ({getPropertyValue: () => ''}),
