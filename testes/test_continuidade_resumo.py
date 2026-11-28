@@ -8,6 +8,7 @@ caso na lixeira, isolamento entre contas e apurações e a recusa da rota para c
 import http.client
 import json
 from pathlib import Path
+import shutil
 import sys
 import threading
 import unittest
@@ -79,6 +80,57 @@ class ResumoCasoTest(unittest.TestCase):
         estado.write_text('{quebrado', encoding='utf-8')
         rodada = continuidade.resumo_caso(self.root, 'alpha')['rodada']
         self.assertEqual((rodada['estado_legivel'], rodada['aceitas']), (False, []))
+
+    def publicar_revisao(self, nome):
+        """Uma revisão publicada na rodada (basta o manifesto: a publicação é uma troca atômica de pasta)."""
+        pasta = self.root / 'execucoes/alpha/R001/saidas/achados/revisoes' / nome
+        pasta.mkdir(parents=True)
+        escrever_json(pasta / 'manifesto.json', {'revisao': nome})
+        self.addCleanup(shutil.rmtree, pasta, ignore_errors=True)
+
+    def test_rodada_do_agente_de_chat_com_o_briefing_publicado_esta_concluida_fora_da_mesa(self):
+        # O caso relatado: revisão r3_briefing publicada e nenhuma etapa aceita no estado da Mesa.
+        self.publicar_revisao('r3_briefing')
+        resumo = continuidade.resumo_caso(self.root, 'alpha')
+        rodada = resumo['rodada']
+        self.assertEqual((rodada['aceitas'], rodada['concluida'], rodada['proxima_etapa'], rodada['etapa_concluida']),
+                         ([], True, None, ETAPAS[-1]))
+        self.assertEqual((rodada['feita_fora_da_mesa'], rodada['revisao_publicada']), (True, 'r3_briefing'))
+        self.assertNotIn('rodada', [p['tipo'] for p in resumo['pendencias']], 'nenhuma etapa pendente que não existe')
+
+    def test_etapas_da_mesa_ate_a_revisao_e_o_briefing_do_agente_publicado_estao_concluidas(self):
+        estado = self.root / 'execucoes/alpha/R001/saidas/codex_fluxo_estado.json'
+        estado.parent.mkdir(parents=True, exist_ok=True)
+        escrever_json(estado, {'etapas': {e: {} for e in ETAPAS[:5]}})  # a Mesa foi até a revisão
+        self.assertEqual(continuidade.resumo_caso(self.root, 'alpha')['rodada']['proxima_etapa'], ETAPAS[5])
+        self.publicar_revisao('r3_briefing')  # e o agente publicou o briefing
+        rodada = continuidade.resumo_caso(self.root, 'alpha')['rodada']
+        self.assertEqual((rodada['concluida'], rodada['proxima_etapa'], rodada['feita_fora_da_mesa']), (True, None, True))
+        self.assertEqual(len(rodada['aceitas']), 5, 'as etapas aceitas seguem como a Mesa as registrou')
+
+    def test_rodada_inteira_na_mesa_nao_e_rotulada_fora_dela(self):
+        estado = self.root / 'execucoes/alpha/R001/saidas/codex_fluxo_estado.json'
+        estado.parent.mkdir(parents=True, exist_ok=True)
+        escrever_json(estado, {'etapas': {e: {} for e in ETAPAS}})
+        self.publicar_revisao('r3_sintese')
+        rodada = continuidade.resumo_caso(self.root, 'alpha')['rodada']
+        self.assertEqual((rodada['concluida'], rodada['feita_fora_da_mesa'], rodada['revisao_publicada']),
+                         (True, False, 'r3_sintese'))
+
+    def test_revisao_intermediaria_publicada_nao_conclui_a_rodada(self):
+        for nome in ('r1_busca', 'r2_revisao'):
+            self.publicar_revisao(nome)
+        rodada = continuidade.resumo_caso(self.root, 'alpha')['rodada']
+        self.assertEqual((rodada['concluida'], rodada['proxima_etapa'], rodada['feita_fora_da_mesa'], rodada['revisao_publicada']),
+                         (False, ETAPAS[0], False, None))
+
+    def test_estado_ilegivel_com_o_briefing_publicado_continua_concluida(self):
+        estado = self.root / 'execucoes/alpha/R001/saidas/codex_fluxo_estado.json'
+        estado.parent.mkdir(parents=True, exist_ok=True)
+        estado.write_text('{quebrado', encoding='utf-8')
+        self.publicar_revisao('r3_briefing')
+        rodada = continuidade.resumo_caso(self.root, 'alpha')['rodada']
+        self.assertEqual((rodada['estado_legivel'], rodada['concluida'], rodada['proxima_etapa']), (False, True, None))
 
     def test_rascunhos_da_conta_sem_texto_e_isolados(self):
         rascunhos.salvar(self.root, 'alpha', ANA, 'pergunta', 0, {'pergunta': SEGREDO_DO_RASCUNHO})

@@ -23,6 +23,10 @@ TIPOS = ('mantida', 'alterada', 'pendencia_respondida', 'nova', 'nao_retomada')
 # Resume summary: the only fields a request may carry.
 CAMPOS_RESUMO = {'caso'}
 DILIGENCIAS_ENCERRADAS = ('concluida', 'cancelada')
+# The revisions that end the flow: the synthesis the Mesa publishes (``r3_sintese``) and the briefing the chat agent
+# publishes with ``achados.py construir`` (``r3_briefing``, prompts/05_SINTETIZAR.md). A round of the chat-agent mode
+# has no accepted stages in the Mesa's state file (or only the first ones), yet it is finished.
+REVISOES_FINAIS = ('r3_sintese', 'r3_briefing')
 # Mesa area that opens each pending item (interface/app.js `areaNames`).
 AREAS = {'documento': 'documentos', 'rodada': 'codex', 'conversa': 'codex', 'rascunho': 'codex',
          'hipoteses': 'apuracao', 'diligencias': 'diligencias', 'tabelas': 'apuracao'}
@@ -134,6 +138,14 @@ def _documento_pendente(doc):
     return None
 
 
+def _publicada(root, caso, rodada, revisao):
+    """Whether the revision is published in the round (its manifest is there; a publication is one atomic rename)."""
+    try:
+        return dentro(root, f'execucoes/{caso}/{rodada}/saidas/achados/revisoes/{revisao}/manifesto.json').is_file()
+    except (OSError, ValueError):
+        return False
+
+
 def _rodada_atual(root, caso):
     """Latest round of the case outside the trash, with the stages accepted so far (no content read)."""
     from fluxo_codex import ETAPAS  # fluxo_codex imports this module: resolve at call time
@@ -153,9 +165,15 @@ def _rodada_atual(root, caso):
     except (OSError, ValueError):
         legible = False
     pending = [e for e in ETAPAS if e not in accepted]
+    # A published final revision settles it, whatever the state file says: no stage is told pending that is not.
+    publicada = next((r for r in REVISOES_FINAIS if _publicada(root, caso, current, r)), None)
+    if publicada:
+        return {'id': current, 'total_rodadas': len(names), 'etapas': list(ETAPAS), 'aceitas': accepted,
+                'etapa_concluida': ETAPAS[-1], 'proxima_etapa': None, 'concluida': True, 'estado_legivel': legible,
+                'revisao_publicada': publicada, 'feita_fora_da_mesa': ETAPAS[-1] not in accepted}
     return {'id': current, 'total_rodadas': len(names), 'etapas': list(ETAPAS), 'aceitas': accepted,
             'etapa_concluida': accepted[-1] if accepted else None, 'proxima_etapa': pending[0] if pending else None,
-            'concluida': not pending, 'estado_legivel': legible}
+            'concluida': not pending, 'estado_legivel': legible, 'revisao_publicada': None, 'feita_fora_da_mesa': False}
 
 
 def _quadro(nome, contar):
