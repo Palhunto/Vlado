@@ -1377,6 +1377,19 @@ window.VLADO_I18N_EN = {
     "Esta lacuna mudou, já foi ligada a um pedido ou foi apagada desde que o quadro abriu. Atualize o quadro e tente de novo; nenhum pedido foi criado.": "This gap changed, was already linked to a request, or was deleted since the board opened. Refresh the board and try again; no request was created.",
     "O pedido foi criado, mas a lacuna mudou ou já estava ligada a outro pedido; ele continua em Pedidos e prazos.": "The request was created, but the gap changed or was already linked to another request; it remains in Requests and deadlines.",
     "Clique em Ligar à lacuna para tentar de novo; o pedido não será criado outra vez.": "Click Link to the gap to try again; the request will not be created twice.",
+    // Onda 4: vocabulário (item 10)
+    "A leitura de PDF não está disponível neste servidor. Peça a quem administra a Mesa para instalar as dependências de `requirements.txt`.": "PDF reading is not available on this server. Ask whoever runs the Mesa to install the dependencies in `requirements.txt`.",
+    // Traço: A3
+    "Data inválida. Use 2025, 03/2025 ou 03/03/2025, como o documento traz.": "Invalid date. Use 2025, 03/2025 or 03/03/2025, as the document has it.",
+    "Não deu para salvar a correção: {motivo}. O valor anterior continua.": "The correction was not saved: {motivo}. The previous value stays.",
+    // Traço: tabela (B1, B10 a B12)
+    "Histórico desta célula ({n})": "History of this cell ({n})",
+    "em {dia}, às {hora}.": "on {dia} at {hora}.",
+    "Valor anterior:": "Previous value:",
+    "A tabela rola para o lado dentro da caixa.": "The table scrolls sideways inside the box.",
+    // Traço: B13
+    "Hipóteses, acontecimentos, tabelas e ligações a partir das evidências desta apuração. O que a IA sugere fica marcado até uma pessoa confirmar. Cada evidência abre o original; os quadros organizam e apontam lacunas, sem avaliar veracidade.": "Hypotheses, events, tables and links built from this investigation's evidence. What the AI suggests stays marked until a person confirms it. Every piece of evidence opens the original; the boards organise and point out gaps, without judging truth.",
+    "Ligações a partir de evidências; não indicam culpa nem causalidade. A linha fica contínua só com evidência de suporte sustentada, de natureza declaração documental ou alegação atribuída. Sugestões da IA ficam tracejadas até uma pessoa confirmar.": "Links built from evidence; they do not imply guilt or causation. A line is solid only with sustained supporting evidence that is a documentary statement or an attributed claim. AI suggestions stay dashed until a person confirms them.",
     // Fase 06 — quadros de evidência (interface/quadros.js)
     "Hipóteses e acontecimentos registrados por pessoas a partir das evidências desta apuração. Cada evidência abre o original conferido; os quadros organizam e apontam lacunas, sem avaliar veracidade.": "Hypotheses and events recorded by people from this investigation’s evidence. Each piece of evidence opens the checked original; the boards organise and point out gaps, without judging truth.",
     "Hipóteses": "Hypotheses",

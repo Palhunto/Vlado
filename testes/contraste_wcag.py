@@ -535,8 +535,8 @@ def medir_tudo(args) -> dict:
                 esperada = rv.VARIANTES[tela][0] if tela in rv.VARIANTES else tela
                 if esperada != rv.TELA_ENTRAR:
                     ativa = pagina.evaluate("new URL(location.href).searchParams.get('area') || 'inicio'")
-                    if ativa != esperada:
-                        problemas.append(f'{nome}: a Mesa abriu a área {ativa!r}, não {esperada!r}')
+                    if ativa != rv.area_na_barra(esperada):
+                        problemas.append(f'{nome}: a Mesa abriu a área {ativa!r}, não {rv.area_na_barra(esperada)!r}')
                 if tela in rv.VARIANTES:
                     aba = pagina.get_by_role('tab', name=rv.VARIANTES[tela][1], exact=True)
                     aba.click()

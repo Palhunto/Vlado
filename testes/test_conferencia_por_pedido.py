@@ -246,7 +246,8 @@ class ConferenciaPorPedidoTest(unittest.TestCase):
     def test_nenhum_chamador_muda_o_resultado_guardado(self):
         """N2 da Coruja sobre 7ea0851: o resultado guardado de conferir_evidencia volta em cópia rasa. O contrato
         (quem o recebe dentro do pedido não o muda) é conferido aqui, pelos fluxos que o usam: ao fim de cada um, cada
-        resultado guardado é igual ao que foi calculado. Um chamador novo que mude o contexto falha este teste."""
+        resultado guardado é igual ao que foi calculado. Cobre só estes cinco fluxos: um chamador novo que receba o resultado
+        guardado precisa entrar na lista para ser conferido."""
         import copy as copia
         import comparacao_processos  # noqa: F401  (imported so its flows below are the real ones)
         import hipoteses
@@ -289,6 +290,27 @@ class ConferenciaPorPedidoTest(unittest.TestCase):
             valor = next(v for v in comum.memo('evidencias_conferidas').values() if v['evidencia']['id'] == item['id'])
             guardado, intacto = calculados[id(valor)]
             self.assertNotEqual(guardado, intacto)
+
+
+    def test_fonte_alterada_durante_a_publicacao_e_recusada_na_validacao_depois_de_gravar(self):
+        """B1 da Coruja sobre 67cbbbc: o espião altera a fonte textual de uma evidência entre a primeira validação e a
+        segunda (a que roda depois de gravar a revisão). A publicação tem de recusar e não deixar revisão nova."""
+        import copy as copia
+        import registros_achados
+        data, manifest = carregar(self.root, 'alpha', 'R001', 'r2')
+        nova = copia.deepcopy(data)
+        nova.update(revisao='r3', anterior={'revisao': 'r2', 'registros_sha256': manifest['registros_sha256']})
+        original = registros_achados.escrever_json
+
+        def espiao(path, value, exclusivo=False):
+            original(path, value, exclusivo)
+            if Path(path).name == 'manifesto.json' and '.publicacao_' in str(path):
+                with self.fonte.open('ab') as stream:  # after the first validation, before the second
+                    stream.write(b' ')
+        with patch('registros_achados.escrever_json', side_effect=espiao):
+            with self.assertRaisesRegex(ValueError, 'hash divergente'):
+                registros_achados.publicar(self.root, 'alpha', 'R001', nova)
+        self.assertFalse((self.run_dir / 'saidas/achados/revisoes/r3').exists())
 
 
 if __name__ == '__main__':

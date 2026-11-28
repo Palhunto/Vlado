@@ -90,7 +90,7 @@ test('voltar retorna à área anterior', async () => {
   await voltar(mesa);
   assert.equal(visivel(mesa, 'area-codex'), true);
   assert.equal(visivel(mesa, 'area-achados'), false);
-  assert.equal(new URL(mesa.janela.location.href).searchParams.get('area'), 'codex');
+  assert.equal(new URL(mesa.janela.location.href).searchParams.get('area'), 'conversa');
 });
 
 test('menu: voltar fecha a navegação; escolher uma área não deixa entrada extra', async () => {

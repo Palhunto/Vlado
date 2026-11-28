@@ -502,7 +502,7 @@ window.Quadros.formularios = (() => {
     const just = campo('Justificativa', area('', v => { justificativa = v; if (v.trim()) just.erro(''); }, 2), {maximo: 2000, ajuda: 'Obrigatória ao mudar um valor ou uma fonte que já existiam. O valor anterior fica guardado.'});
     const autorC = campoAutor();
     const erroGeral = element('p', undefined, 'form-erro form-erro-geral'); erroGeral.setAttribute('role', 'alert'); erroGeral.hidden = true;
-    const pe = element('div', undefined, 'form-pe'), cancelar = botao(t('Cancelar')), salvar = botao(t('Salvar correção'));
+    const pe = element('div', undefined, 'form-pe'), cancelar = botao(t('Cancelar')), salvar = botao(t('Salvar correção'), '');
     pe.append(cancelar, salvar);
     cancelar.addEventListener('click', () => { if (!ocupado) aoCancelar?.(); });
     raiz.addEventListener('submit', ev => ev.preventDefault());
@@ -511,7 +511,7 @@ window.Quadros.formularios = (() => {
       erroGeral.hidden = true; valor.erro(''); just.erro('');
       if (autorC && !autorC.conferir()) return;
       let novo;
-      if (coluna.tipo === 'data') { novo = normalizaData(texto) || null; if (novo && !/^\d{4}(-\d{2}(-\d{2})?)?$/.test(novo)) { valor.erro('Use ano, mês e ano ou dia completo: 2025, 03/2025 ou 03/03/2025.'); valor.controle.focus(); return; } }
+      if (coluna.tipo === 'data') { novo = normalizaData(texto) || null; if (novo && !/^\d{4}(-\d{2}(-\d{2})?)?$/.test(novo)) { valor.erro('Data inválida. Use 2025, 03/2025 ou 03/03/2025, como o documento traz.'); valor.controle.focus(); return; } }
       else if (numerica) { const n = numeroDoTexto(texto); if (n.erro) { valor.erro(n.erro); valor.controle.focus(); return; } novo = n.valor ?? null; }
       else novo = texto.trim() || null;
       const novaFonte = fonteTexto === '' ? null : Number(fonteTexto), antes = celula.valor ?? null, fonteAntes = celula.fonte ?? null;
@@ -525,7 +525,8 @@ window.Quadros.formularios = (() => {
         await aoSalvar?.();
       } catch (falha) {
         ocupado = false; salvar.textContent = t('Salvar correção'); salvar.disabled = cancelar.disabled = false; raiz.removeAttribute('aria-busy');
-        erroGeral.textContent = `${t('Não deu para salvar:')} ${falha.message}`; erroGeral.hidden = false;
+        // o servidor recusou: o motivo vem acima das ações (role=alert) e a célula segue como estava
+        erroGeral.textContent = t('Não deu para salvar a correção: {motivo}. O valor anterior continua.', {motivo: String(falha.message || '').replace(/[.\s]+$/, '')}); erroGeral.hidden = false;
       }
     });
     raiz.append(h, valor, fonte, just, ...(autorC ? [autorC] : []), erroGeral, pe);
@@ -555,7 +556,8 @@ window.Quadros.formularios = (() => {
     const jaVirou = () => !!criada && criada.ligada !== false;
     const verPedido = () => { abrirB.textContent = t('Ver pedido'); abrirB.setAttribute('aria-expanded', 'false'); abrirB.removeAttribute('aria-expanded'); if (form) form.hidden = true; };
     // o formulário só existe depois de aberto: nenhum campo escondido (nem o Autor) fica na tela antes disso
-    let form = null;
+    let form = null, camada = null;      // `camada`: o painel do quadro, quando o formulário está nele (abaixo de 1024 px)
+    const fecharForm = () => { if (camada) { const c = camada; camada = null; c.voltar(); } else if (form) form.hidden = true; abrirB.setAttribute('aria-expanded', 'false'); };
     if (jaVirou()) abrirB.textContent = t('Ver pedido');
     function montarForm() {
     form = element('form', undefined, 'lacuna-virar-form'); form.hidden = true; form.noValidate = true;
@@ -568,12 +570,12 @@ window.Quadros.formularios = (() => {
     const prz = campo('Prazo (opcional)', dia);
     const nome = campoAutor();
     const geral = element('p', undefined, 'form-erro lacuna-virar-erro'); geral.setAttribute('role', 'alert'); geral.hidden = true;
-    const pe = element('div', undefined, 'form-pe'), cancelar = botao(t('Cancelar')), enviar = botao(t('Virar pedido'));
+    const pe = element('div', undefined, 'form-pe'), cancelar = botao(t('Cancelar')), enviar = botao(t('Virar pedido'), '');
     pe.append(cancelar, enviar);
     const contato = [dest, resp, prz, ...(nome ? [nome] : [])];
     function mostrar() { for (const c of contato) c.hidden = destino === 'ia' || !!criada; enviar.textContent = t(destino === 'ia' ? 'Abrir em Perguntar' : criada ? 'Ligar à lacuna' : 'Virar pedido'); }
     form.append(tipo, ...contato, geral, pe); mostrar();
-    cancelar.addEventListener('click', () => { form.hidden = true; abrirB.setAttribute('aria-expanded', 'false'); abrirB.focus(); });
+    cancelar.addEventListener('click', () => { fecharForm(); abrirB.focus(); });
     form.addEventListener('submit', ev => ev.preventDefault());
     enviar.addEventListener('click', async () => {
       if (ocupado) return;
@@ -582,7 +584,7 @@ window.Quadros.formularios = (() => {
         // a pergunta vai ao campo de Perguntar (o texto que já estava lá fica); a pessoa revisa e envia
         const alvo = document.getElementById('codex-pergunta');
         const previo = alvo?.value.trim() || '';
-        window.areaMesa?.ir('codex');
+        window.areaMesa?.ir('conversa');
         // Perguntar recarrega o rascunho da apuração ao abrir (e pode zerar o campo um instante depois): a pergunta é posta já e conferida de novo logo em seguida
         const colocar = () => { if (alvo && !alvo.value.includes(texto)) { alvo.value = previo ? `${previo}\n\n${texto}` : texto; alvo.dispatchEvent(new Event('input', {bubbles: true})); } };
         colocar(); alvo?.focus?.(); setTimeout(colocar, 400);
@@ -630,7 +632,7 @@ window.Quadros.formularios = (() => {
           criada = {id: criada.id, ligada: true}; lembrarPedido(chave, criada);
         }
         if (nome) Q.autoria.lembrar(nome.autor());
-        form.hidden = true; estado.textContent = t('Pedido criado. Ele aparece em Pedidos e prazos.'); verPedido();
+        fecharForm(); estado.textContent = t('Pedido criado. Ele aparece em Pedidos e prazos.'); verPedido();
         Q.sugestoes.anunciar(t('Pedido criado. Ele aparece em Pedidos e prazos.'));
         await aoCriar?.();
       } catch (erro) {
@@ -641,6 +643,17 @@ window.Quadros.formularios = (() => {
     }
     abrirB.addEventListener('click', () => {
       if (jaVirou()) { window.areaMesa?.ir('diligencias'); return; }     // uma lacuna gera um pedido: depois de criado, o botão leva a ele
+      // B4 (Traço): abaixo de 1024 px (e em 375) o formulário abre como camada de tela cheia, no painel do quadro, com Cancelar e Virar pedido no pé; não dentro da coluna estreita
+      const painelDoQuadro = raiz.closest('.quadros-painel')?.__lateral;
+      if (painelDoQuadro && window.matchMedia?.('(max-width:1023px)').matches) {
+        if (!form) montarForm();
+        const conteudo = element('div', undefined, 'lacuna-virar-camada');
+        const titulo = element('h3', t('Virar pergunta ou pedido'), 'form-titulo'); titulo.tabIndex = -1;
+        conteudo.append(titulo, dado('p', texto, 'lacuna-virar-texto'), form); form.hidden = false;
+        camada = painelDoQuadro; abrirB.setAttribute('aria-expanded', 'true');
+        painelDoQuadro.abrir([conteudo], {origem: abrirB}); form.querySelector('select')?.focus();
+        return;
+      }
       if (!form) { montarForm(); raiz.insertBefore(form, estado); form.hidden = false; abrirB.setAttribute('aria-expanded', 'true'); form.querySelector('select')?.focus(); return; }
       form.hidden = !form.hidden; abrirB.setAttribute('aria-expanded', String(!form.hidden)); if (!form.hidden) form.querySelector('select')?.focus();
     });
@@ -701,13 +714,13 @@ window.Quadros.formularios = (() => {
     function desenhar() {
       const corpo = corpoAtual = def.construir(ctx);
       const raiz = element('form', undefined, 'form-quadro'); raiz.noValidate = true; raiz.setAttribute('aria-labelledby', 'form-quadro-titulo');
-      const voltar = linkBotao('‹ ' + t('Voltar'), 'form-voltar'); voltar.addEventListener('click', () => cancelar());
+      const voltar = botao('‹ ' + t('Voltar'), 'secondary form-voltar'); voltar.addEventListener('click', () => cancelar());
       const h = element('h3', titulo, 'form-titulo'); h.id = 'form-quadro-titulo'; h.tabIndex = -1;
       const erroGeral = element('p', undefined, 'form-erro form-erro-geral'); erroGeral.setAttribute('role', 'alert'); erroGeral.hidden = true;
       // modo local: o nome de quem grava (obrigatório); o que foi digitado sobrevive aos redesenhos do formulário
       const autorC = campoAutor(autorDigitado); if (autorC) autorC.controle.addEventListener('input', () => { autorDigitado = autorC.controle.value; });
       const pe = element('div', undefined, 'form-pe');
-      const cancelarB = botao(t('Cancelar')), salvar = botao(t('Salvar'));
+      const cancelarB = botao(t('Cancelar')), salvar = botao(t('Salvar'), '');
       if (item && def.retirada) { const retirar = botao(t('Retirar…'), 'form-retirar'); retirar.addEventListener('click', () => pedirRetirada(raiz, pe, retirar, autorC)); pe.append(retirar); }
       pe.append(cancelarB, salvar);
       cancelarB.addEventListener('click', () => cancelar());
@@ -818,7 +831,7 @@ window.Quadros.formularios = (() => {
   };
   const botaoEditar = (tipo, abaId, casoId, itemId, nomeItem, extra = () => ({})) => {
     const def = QUADROS[tipo]; if (!podeAtualizar(def.prefixo)) return null;
-    const b = botao(t('Editar'), 'quadro-editar'); b.setAttribute('aria-label', `${t('Editar')}: ${nomeItem}`);
+    const b = botao(t('Editar'), 'secondary quadro-editar'); b.setAttribute('aria-label', `${t('Editar')}: ${nomeItem}`);
     b.addEventListener('click', () => abrirNoPainel({tipo, abaId, casoId, itemId, gatilho: b, ...extra()})); return b;
   };
   // Hipótese a partir de uma comparação entre processos (componentes.md#comparar-processos): enunciado em branco, situação "em aberto" e as evidências dos dois lados

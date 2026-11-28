@@ -28,7 +28,7 @@ test('convidado com uma apuração entra com ela selecionada no cabeçalho e na 
   assert.equal(mesa.$('contexto-caso').value, 'alfa');
   assert.equal(mesa.$('codex-caso').value, 'alfa');
   assert.equal(rota(mesa).get('caso'), 'alfa');
-  assert.equal(rota(mesa).get('area'), 'codex');
+  assert.equal(rota(mesa).get('area'), 'conversa');
 });
 
 test('convidado com várias apurações respeita ?caso= do convite, mesmo sem área', async () => {
@@ -36,7 +36,7 @@ test('convidado com várias apurações respeita ?caso= do convite, mesmo sem á
   assert.equal(comArea.janela.contextoCaso(), 'beta');
   const semArea = await abrir({papel: 'convidado', url: 'http://127.0.0.1:8765/?caso=beta', catalogo: [ALFA, BETA]});
   assert.equal(semArea.janela.contextoCaso(), 'beta');
-  assert.equal(rota(semArea).get('area'), 'codex');
+  assert.equal(rota(semArea).get('area'), 'conversa');
   const semEscolha = await abrir({papel: 'convidado', url: 'http://127.0.0.1:8765/?area=codex', catalogo: [ALFA, BETA]});
   assert.equal(semEscolha.janela.contextoCaso(), '');
 });
@@ -61,7 +61,7 @@ for (const desktop of [false, true]) {
     assert.equal(mesa.$('mesa-etapas').hidden, true);
     // Navigation to any other area keeps the guest on the conversation.
     mesa.janela.showArea('gerenciar');
-    assert.equal(rota(mesa).get('area'), 'codex');
+    assert.equal(rota(mesa).get('area'), 'conversa');
     assert.equal(mesa.$('area-gerenciar').hidden, true);
     assert.equal(mesa.$('area-codex').hidden, false);
   });

@@ -354,7 +354,14 @@ let findingEpoch = 0, findingSequence = 0, findingCatalog = null, findingQuery =
 let selectedFindingId = null, briefingSequence = 0, citationSequence = 0, findingCatalogSequence = 0;
 let versionCollapsed = false, versionKey = '';
 const stepNames = {r1:'Análise inicial', r2:'Revisão do suporte', r3_sintese:'Síntese'};
-const namedByRoute = id => Boolean(window.restaurandoRota?.()) && new URL(location.href).searchParams.has(id);
+// O que a pessoa vê no endereço (item 10; componentes.md#vocabulario): a área de perguntas é `conversa`, e o parâmetro da conversa é `conversa`. Por dentro continuam `codex`, #area-codex e
+// #codex-conversa. Os endereços antigos (?area=codex, &codex-conversa=ID) abrem do mesmo jeito, e a barra passa a mostrar o novo (replaceState).
+const NOMES_NA_ROTA = {codex: 'conversa', 'codex-conversa': 'conversa'};
+const nomeNaRota = interno => NOMES_NA_ROTA[interno] || interno;
+const areaDaRota = valor => (valor === 'conversa' ? 'codex' : valor);
+const parametroDaRota = (params, id) => params.get(nomeNaRota(id)) ?? params.get(id);
+const temParametroDaRota = (params, id) => params.has(nomeNaRota(id)) || params.has(id);
+const namedByRoute = id => Boolean(window.restaurandoRota?.()) && temParametroDaRota(new URL(location.href).searchParams, id);
 function latestOption(id, allowed = () => true) {
   return [...$(id).options].map(option => option.value).filter(value => value && allowed(value))
     .sort((a, b) => a.localeCompare(b, undefined, {numeric:true})).at(-1) || '';
@@ -469,7 +476,7 @@ function registrarGanchoArea({antes, forcar, depois}) {
   if (depois) ganchosArea.depois.push(depois);
 }
 function showArea(pedida) {
-  let nome = pedida === 'cadastro' ? 'documentos' : pedida;   // endereços antigos (?area=cadastro) abrem Documentos
+  let nome = pedida === 'cadastro' ? 'documentos' : areaDaRota(pedida);   // endereços antigos (?area=cadastro) abrem Documentos; `conversa` é a área de perguntas (codex por dentro)
   for (const gancho of ganchosArea.antes) nome = gancho(nome);
   for (const gancho of ganchosArea.forcar) nome = gancho(nome);
   mostrarAreaBase(nome);
