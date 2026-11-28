@@ -245,3 +245,20 @@ test('textos da tela têm tradução para o inglês', async () => {
     assert.ok(textos[chave], `tradução de “${chave}”`);
   }
 });
+
+// Core nº 10 (QUAL-06): a fonte da data avaliada como "não sustentado" aparece no cartão do acontecimento, com sinal e texto; as outras avaliações não ganham o aviso.
+test('Core nº 10: acontecimento cuja data tem suporte não sustentado mostra o aviso no cartão, e os outros não', async () => {
+  const comSuporte = (id, suporte) => ({...entrada(id, 'fato', '2021-03-12', 'dia'), fonte_da_data: {...evidencia(REF_IA, `Trecho de ${id}`), suporte}});
+  const linha = {...LINHA, total: 4, entradas: [comSuporte('T1', 'nao_sustentado'), comSuporte('T2', 'nao_revisado'), comSuporte('T3', 'sustentado'), {...entrada('T4', 'fato', '2021-04-01', 'dia'), fonte_da_data: null}]};
+  const m = mesa({api: (operacao) => operacao === 'linha-tempo-listar' ? linha : operacao === 'hipoteses-quadro' ? QUADRO : {}});
+  await abrir(m);
+  m.$('quadros-aba-tempo').click(); await m.esperar(8);
+  const eventos = [...m.$('quadros-tempo').querySelectorAll('.tempo-evento')];
+  assert.equal(eventos.length, 4);
+  const avisos = eventos.map(e => e.querySelector('.tempo-suporte'));
+  assert.ok(avisos[0], 'não sustentado: aviso no cartão');
+  assert.match(avisos[0].textContent, /^! Suporte da data não sustentado: o trecho ligado foi avaliado como não sustentado\. Confira a fonte\.$/);
+  assert.equal(avisos[0].querySelector('[aria-hidden="true"]').textContent, '!', 'o sinal não é lido; o texto diz tudo');
+  assert.deepEqual(avisos.slice(1), [null, null, null], 'não revisado, sustentado e sem fonte não ganham o aviso (o sem fonte tem o seu)');
+  assert.deepEqual(m.erros, []);
+});

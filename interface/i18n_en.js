@@ -1366,6 +1366,7 @@ window.VLADO_I18N_EN = {
     "Escreva o seu nome.": "Write your name.",
     "Criando…": "Creating…",
     "Pedido criado. Ele aparece em Pedidos e prazos.": "Request created. It appears in Requests and deadlines.",
+    "Suporte da data não sustentado: o trecho ligado foi avaliado como não sustentado. Confira a fonte.": "Date support not sustained: the linked passage was assessed as not sustained. Check the source.",
     "Esta lacuna já tinha um pedido; nada foi criado. Ele aparece em Pedidos e prazos.": "This gap already had a request; nothing was created. It appears in Requests and deadlines.",
     "O pedido foi criado, mas não ficou ligado a esta lacuna:": "The request was created, but it was not linked to this gap:",
     "Não deu para criar o pedido:": "Could not create the request:",
