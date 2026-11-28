@@ -225,7 +225,7 @@ def teto_imagem_arquivo(caminho: Path, config=None):
 # --- página como imagem (leitura visual da apuração) ---------------------------------------------
 
 ESCALA_RECORTE = (0.5, 4.0)  # zoom of a crop of the original (the dossier, D4 of the Prumo)
-PALAVRAS_DO_INICIO = 12  # a quote not found whole is looked up by its first words
+PALAVRAS_DO_INICIO = 12  # a quote not found whole is looked up by its first words, only to say so (never as proof)
 
 
 def _pagina_dentro_dos_tetos(pdf: Path, numero: int, config) -> None:
@@ -252,9 +252,11 @@ def _pagina_dentro_dos_tetos(pdf: Path, numero: int, config) -> None:
 def recortar_png(pdf: Path, numero: int, trecho: str, margem_pt=12, escala=2.0, config=None, lado=LADO_VISUAL) -> dict:
     """Crop of one PDF page around a quoted passage, for the dossier (D4 of the Prumo), within the pixel caps.
 
-    The quote, its spaces normalized, is looked up with PyMuPDF (``search_for``); not found whole, by its first
-    PALAVRAS_DO_INICIO words; not found at all, the crop is the whole page (``achou`` False). The rectangle is the
-    union of the hits plus ``margem_pt``, limited to the page; the longest side of the PNG has at most ``lado``
+    The quote, its spaces normalized, is looked up whole with PyMuPDF (``search_for``): only then ``achou`` is True
+    (``achado`` "trecho") and the crop is the union of the hits plus ``margem_pt``, limited to the page. Otherwise the
+    crop is the whole page and ``achou`` False: ``achado`` "so_inicio" when only the first PALAVRAS_DO_INICIO words
+    match (R1 of the Coruja on 9324c6f: a quote of R$ 5 million on a page with R$ 1 and 9 million that start alike
+    must not come back as its proof), "nenhum" when not even they do; the longest side of the PNG has at most ``lado``
     pixels (the scale goes down to fit). Runs only in the isolated extraction process (SEG-01). ValueError with the
     reason."""
     if type(numero) is not int or numero < 1:
@@ -278,8 +280,9 @@ def recortar_png(pdf: Path, numero: int, trecho: str, margem_pt=12, escala=2.0, 
         normalizado = ' '.join(trecho.split())
         achados = pagina.search_for(normalizado)
         palavras = normalizado.split()
-        if not achados and len(palavras) > PALAVRAS_DO_INICIO:
-            achados = pagina.search_for(' '.join(palavras[:PALAVRAS_DO_INICIO]))
+        achado = 'trecho' if achados else 'nenhum'
+        if not achados and len(palavras) > PALAVRAS_DO_INICIO and pagina.search_for(' '.join(palavras[:PALAVRAS_DO_INICIO])):
+            achado = 'so_inicio'  # said, never cropped as the passage
         if achados:
             retangulo = pymupdf.Rect(achados[0])
             for caixa in achados[1:]:
@@ -291,7 +294,7 @@ def recortar_png(pdf: Path, numero: int, trecho: str, margem_pt=12, escala=2.0, 
         maior = max(retangulo.width, retangulo.height) or 1
         zoom = min(float(escala), lado / maior)
         png = pagina.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), clip=retangulo).tobytes('png')
-        return {'png': png, 'achou': bool(achados),
+        return {'png': png, 'achou': bool(achados), 'achado': achado,
                 'retangulo': [round(v, 2) for v in (retangulo.x0, retangulo.y0, retangulo.x1, retangulo.y1)],
                 'pagina_largura': round(pagina.rect.width, 2), 'pagina_altura': round(pagina.rect.height, 2)}
 

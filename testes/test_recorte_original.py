@@ -60,8 +60,27 @@ class RecorteTest(unittest.TestCase):
 
     def test_sem_o_trecho_a_pagina_inteira(self):
         recorte = tetos.recortar_png(self.pdf, 1, 'Frase que nao esta na pagina.')
-        self.assertFalse(recorte['achou'])
+        self.assertEqual((recorte['achou'], recorte['achado']), (False, 'nenhum'))
         self.assertEqual(recorte['retangulo'], [0, 0, 480, 640])
+
+    def test_so_o_inicio_nao_e_prova_do_trecho(self):
+        """R1 of the Coruja on 9324c6f: a quote of R$ 5 million on a page with R$ 1 and 9 million that start alike."""
+        import pymupdf
+        caminho = self.pdf.with_name('valores.pdf')
+        documento = pymupdf.open()
+        pagina = documento.new_page(width=480, height=640)
+        comeco = 'Conforme o termo aditivo numero sete assinado em marco do ano passado o valor passa a'
+        pagina.insert_textbox(pymupdf.Rect(40, 100, 440, 160), comeco + ' R$ 1 milhao.', fontsize=10, fontname='helv')
+        pagina.insert_textbox(pymupdf.Rect(40, 400, 440, 460), comeco + ' R$ 9 milhoes.', fontsize=10, fontname='helv')
+        documento.save(str(caminho))
+        documento.close()
+        recorte = tetos.recortar_png(caminho, 1, comeco + ' R$ 5 milhoes.')
+        self.assertEqual((recorte['achou'], recorte['achado'], recorte['retangulo']), (False, 'so_inicio', [0, 0, 480, 640]))
+        inteiro = tetos.recortar_png(caminho, 1, comeco + ' R$ 9 milhoes.')
+        self.assertEqual((inteiro['achou'], inteiro['achado']), (True, 'trecho'))
+        self.assertGreater(inteiro['retangulo'][1], 380)  # the R$ 9 million paragraph, not the first one
+        isolado = fila_extracao.recortar_pagina(caminho, 1, comeco + ' R$ 5 milhoes.', prazo=120)
+        self.assertEqual((isolado['achou'], isolado['achado']), (False, 'so_inicio'))
 
     def test_margem_limitada_a_pagina_e_teto_de_pixels(self):
         recorte = tetos.recortar_png(self.pdf, 1, 'Cabecalho sintetico', margem_pt=144, escala=4.0)
@@ -104,7 +123,9 @@ class RecorteTest(unittest.TestCase):
                          {'tipo': 'recorte', 'png': base64.b64encode(b'GIF89a').decode(), 'achou': True,
                           'retangulo': [0, 0, 1, 1], 'pagina_largura': 1, 'pagina_altura': 1},
                          {'tipo': 'recorte', 'png': base64.b64encode(b'\x89PNG').decode(), 'achou': True,
-                          'retangulo': [0, 0], 'pagina_largura': 1, 'pagina_altura': 1}):
+                          'retangulo': [0, 0], 'pagina_largura': 1, 'pagina_altura': 1},
+                         {'tipo': 'recorte', 'png': base64.b64encode(b'\x89PNG').decode(), 'achou': True,
+                          'achado': 'so_inicio', 'retangulo': [0, 0, 1, 1], 'pagina_largura': 1, 'pagina_altura': 1}):
             with self.subTest(resposta=str(resposta)[:50]), \
                     patch.object(fila_extracao, '_em_processo', return_value=resposta), \
                     self.assertRaisesRegex(ValueError, 'malformado'):
