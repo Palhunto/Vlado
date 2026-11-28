@@ -572,9 +572,11 @@ class Conversas:
             if dono is not None:  # SEG-06: guests never read the raw exception text
                 conversa['situacao'] = situacao_para_convidado(conversa['situacao'])
                 batch = [evento_para_convidado(evento) for evento in batch]
-            return {'conversa': conversa, 'eventos': batch,
-                    'acervos': self._acervos(ctx),
-                    'cursor': batch[-1]['seq'] if batch else after}
+            # Os eventos guardados (a fonte com o nome do documento, a resposta do modelo) foram gravados antes de o documento virar fonte protegida:
+            # o pedido não traz o caso (só a conversa), então o caso vem da própria conversa. Em qualquer papel, convidado inclusive.
+            resposta = {'conversa': conversa, 'eventos': batch, 'acervos': self._acervos(ctx), 'cursor': batch[-1]['seq'] if batch else after}
+            caso = ctx['meta'].get('caso')
+        return fonte_protegida.ocultar(self.root, caso, resposta)  # fora da trava da conversa: ler a lista de origens não segura quem escreve
 
     def _progresso(self, meta):
         """Stages accepted so far for the conversation's current question (read from the round's checkpoint)."""

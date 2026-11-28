@@ -12,6 +12,7 @@ from collections import OrderedDict
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 import re
 import shutil
 import threading
@@ -186,6 +187,24 @@ _TRAVA_DO_CACHE = threading.Lock()
 INDISPONIVEL_NO_AMBIENTE = 'não está disponível'
 
 
+def _simultaneos() -> int:
+    """Quantos recortes correm ao mesmo tempo, em toda a Mesa (``VLADO_RECORTES_SIMULTANEOS``, de 1 a 8; padrão 2): cada um sobe um processo isolado novo,
+    e doze gerações ao mesmo tempo, sem teto, davam doze processos de uma vez."""
+    try:
+        return min(8, max(1, int(os.environ.get('VLADO_RECORTES_SIMULTANEOS') or 2)))
+    except ValueError:
+        return 2
+
+
+_VAGAS_DE_RECORTE = threading.BoundedSemaphore(_simultaneos())
+
+
+def _recortar(recortador, caminho, pagina, trecho):
+    """Uma chamada ao recortador, esperando vaga: o teto vale para todas as gerações juntas, não por geração."""
+    with _VAGAS_DE_RECORTE:
+        return recortador(caminho, pagina, trecho)
+
+
 def _tamanho_da_resposta(resposta) -> int:
     return len(resposta.get('png') or b'') if isinstance(resposta, dict) else 0
 
@@ -258,7 +277,7 @@ def aquecer_recortes(pedidos, recortador) -> int:
         if _do_cache(chave)[0]:
             continue
         try:
-            resposta = recortador(pedido['caminho'], pedido['pagina'], pedido['trecho'])
+            resposta = _recortar(recortador, pedido['caminho'], pedido['pagina'], pedido['trecho'])
         except ValueError as exc:
             _guardar(chave, exc)
             pedidos_feitos += 1
@@ -295,7 +314,7 @@ def obter_recortes(root, case, modelo, recortador) -> tuple[dict, list[dict]]:
         achado, resposta = _do_cache(_chave_do_cache(recortador, pedido), retirar=True)
         if not achado:
             try:
-                resposta = recortador(pedido['caminho'], pedido['pagina'], pedido['trecho'])
+                resposta = _recortar(recortador, pedido['caminho'], pedido['pagina'], pedido['trecho'])
             except ValueError as exc:
                 resposta = exc
         if isinstance(resposta, ValueError):

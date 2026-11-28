@@ -321,6 +321,47 @@ class RecorteTest(Modelo):
         dossies.obter_recortes(self.root, 'alpha', modelo, recortador)
         self.assertEqual(len(chamadas), 2 * len(pedidas), 'a geração consome o que estava pronto: a seguinte pede de novo')
 
+    def test_doze_geracoes_ao_mesmo_tempo_nao_passam_do_teto_de_recortes_simultaneos(self):
+        """Coruja (B1 do f20f78f): cada recorte sobe um processo isolado; sem teto, doze gerações davam doze de uma vez."""
+        import threading
+        import time
+        from unittest.mock import patch
+        em_curso, maximo, trava = [0], [0], threading.Lock()
+
+        def recortador(pdf, pagina, trecho, **kw):
+            with trava:
+                em_curso[0] += 1
+                maximo[0] = max(maximo[0], em_curso[0])
+            time.sleep(0.03)
+            with trava:
+                em_curso[0] -= 1
+            return {'png': png(), 'achou': True, 'achado': 'trecho', 'retangulo': [0, 0, 1, 1]}
+
+        def geracao(n):
+            pedidos = [{'chave': ('D001', 1, f'{n}-{i}'), 'cache': (f'{n:02d}' * 32, 1, f'{n}-{i}'), 'documento_id': 'D001', 'pagina': 1, 'trecho': f'{n}-{i}',
+                        'caminho': Path('/nao/lido')} for i in range(3)]
+            dossies.aquecer_recortes(pedidos, recortador)
+
+        with patch.object(dossies, '_VAGAS_DE_RECORTE', threading.BoundedSemaphore(2)):
+            fios = [threading.Thread(target=geracao, args=(n,)) for n in range(12)]
+            for fio in fios:
+                fio.start()
+            for fio in fios:
+                fio.join(30)
+        self.assertFalse(any(f.is_alive() for f in fios))
+        self.assertEqual(em_curso[0], 0)
+        self.assertGreaterEqual(maximo[0], 1)
+        self.assertLessEqual(maximo[0], 2, 'nunca mais de duas chamadas ao mesmo tempo')
+
+    def test_o_teto_de_recortes_simultaneos_vem_da_configuracao_com_limites(self):
+        from unittest.mock import patch
+        for valor, esperado in ((None, 2), ('', 2), ('4', 4), ('0', 1), ('99', 8), ('x', 2)):
+            with self.subTest(valor=valor), patch.dict('os.environ', {'VLADO_RECORTES_SIMULTANEOS': valor} if valor is not None else {}, clear=False):
+                if valor is None:
+                    import os
+                    os.environ.pop('VLADO_RECORTES_SIMULTANEOS', None)
+                self.assertEqual(dossies._simultaneos(), esperado)
+
     def test_o_recortador_que_nao_sobe_vale_para_o_pedido_adiantado_e_nao_se_tenta_dentro_da_trava(self):
         modelo = self.com_pagina(self.modelo())
         chamadas = []

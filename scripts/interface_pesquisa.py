@@ -137,7 +137,15 @@ registro_acesso.permitir_operacoes((*OPERACOES_API, *OPERACOES_PUBLICAS))  # SEG
 def executar(root, operation, data, conta=None, originais_abertos=None, casos=None, restrito=False):
     """A resposta da operação, sem o nome recebido nem o nome do arquivo de documento de fonte protegida (``fonte_protegida``): em nenhum papel."""
     resposta = _executar(root, operation, data, conta, originais_abertos, casos, restrito)
-    return fonte_protegida.ocultar(root, data.get('caso') if isinstance(data, dict) else None, resposta)
+    return fonte_protegida.ocultar(root, _caso_da_resposta(data, resposta), resposta)
+
+
+def _caso_da_resposta(data, resposta):
+    """A apuração de uma resposta: a do pedido ou, nas operações da conversa (que mandam só a conversa), a da própria conversa."""
+    caso = data.get('caso') if isinstance(data, dict) else None
+    if not caso and isinstance(resposta, dict) and isinstance(resposta.get('conversa'), dict):
+        caso = resposta['conversa'].get('caso')
+    return caso
 
 
 def _executar(root, operation, data, conta=None, originais_abertos=None, casos=None, restrito=False):
@@ -935,7 +943,7 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
                 self._enviar_original(operation, data, conteudo, principal)
             else:
                 result = autorizacao.filtrar(self.server.root, self.server.modo, principal, operation, result)
-                result = fonte_protegida.ocultar(self.server.root, data.get('caso') if isinstance(data, dict) else None, result)
+                result = fonte_protegida.ocultar(self.server.root, _caso_da_resposta(data, result), result)
                 estado = 400 if result.get('estado') == 'erro_consulta' else 200
                 if operation in EXPORTACOES_EM_JSON and estado == 200:
                     self._auditar_download('ok')  # recorded before answering: the answer is the delivery
