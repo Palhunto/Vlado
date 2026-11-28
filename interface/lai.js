@@ -133,6 +133,54 @@ window.Lai = (() => {
     return caixa;
   }
 
+  // Os avisos do servidor vêm em português (texto pronto). Em inglês a tela os traduz pelo CÓDIGO do aviso, como os erros: cada modelo casa com o texto do servidor, tira os valores e monta a frase;
+  // o que não casa fica como o servidor mandou, inteiro (nunca meio traduzido).
+  const AVISOS = [
+    ['resposta_vence', /^O prazo de (\d+) dias para a resposta, previsto em (.+), vence hoje \((\d{2}\/\d{2}\/\d{4})\)\.$/, 'O prazo de {dias} dias para a resposta, previsto em {norma}, vence hoje ({data}).', ['dias', 'norma', 'data']],
+    ['resposta_vence', /^O prazo de (\d+) dias para a resposta, previsto em (.+), vence em 1 dia \((\d{2}\/\d{2}\/\d{4})\)\.$/, 'O prazo de {dias} dias para a resposta, previsto em {norma}, vence em 1 dia ({data}).', ['dias', 'norma', 'data']],
+    ['resposta_vence', /^O prazo de (\d+) dias para a resposta, previsto em (.+), vence em (\d+) dias \((\d{2}\/\d{2}\/\d{4})\)\.$/, 'O prazo de {dias} dias para a resposta, previsto em {norma}, vence em {n} dias ({data}).', ['dias', 'norma', 'n', 'data']],
+    ['resposta_vencida', /^Vencido sem resposta registrada: o prazo de (\d+) dias, previsto em (.+?), venceu em (\d{2}\/\d{2}\/\d{4})\. Cabível: reclamação por omissão, à (.+?), de (\d{2}\/\d{2}\/\d{4}) a (\d{2}\/\d{2}\/\d{4}), prevista em (.+)\.$/, 'Vencido sem resposta registrada: o prazo de {dias} dias, previsto em {norma}, venceu em {data}. Cabível: reclamação por omissão, à {autoridade}, de {de} a {ate}, prevista em {norma2}.', ['dias', 'norma', 'data', 'autoridade', 'de', 'ate', 'norma2']],
+    ['resposta_vencida', /^Vencido sem resposta registrada: o prazo de (\d+) dias, previsto em (.+?), venceu em (\d{2}\/\d{2}\/\d{4})\. Cabível: reclamação por omissão, à (.+?), a partir de (\d{2}\/\d{2}\/\d{4}); o fim da janela atravessa a suspensão e fica sem data até ela terminar\.$/, 'Vencido sem resposta registrada: o prazo de {dias} dias, previsto em {norma}, venceu em {data}. Cabível: reclamação por omissão, à {autoridade}, a partir de {de}; o fim da janela atravessa a suspensão e fica sem data até ela terminar.', ['dias', 'norma', 'data', 'autoridade', 'de']],
+    ['resposta_vencida', /^Vencido sem resposta registrada: o prazo de (\d+) dias, previsto em (.+?), venceu em (\d{2}\/\d{2}\/\d{4})\. O perfil deste ente não prevê reclamação por omissão: consulte o regulamento\.$/, 'Vencido sem resposta registrada: o prazo de {dias} dias, previsto em {norma}, venceu em {data}. O perfil deste ente não prevê reclamação por omissão: consulte o regulamento.', ['dias', 'norma', 'data']],
+    ['janela_reclamacao_aberta', /^A reclamação por omissão está aberta até (\d{2}\/\d{2}\/\d{4}), conforme (.+); a resposta ainda não está registrada\.$/, 'A reclamação por omissão está aberta até {data}, conforme {norma}; a resposta ainda não está registrada.', ['data', 'norma']],
+    ['janela_reclamacao_perdida', /^A janela da reclamação por omissão, de (\d{2}\/\d{2}\/\d{4}) a (\d{2}\/\d{2}\/\d{4}), prevista em (.+), terminou sem reclamação registrada\.$/, 'A janela da reclamação por omissão, de {de} a {ate}, prevista em {norma}, terminou sem reclamação registrada.', ['de', 'ate', 'norma']],
+    ['janela_recurso_aberta', /^A janela para o recurso a (.+) está aberta até (\d{2}\/\d{2}\/\d{4}) \(último dia\) conforme (.+)\.$/, 'A janela para o recurso a {instancia} está aberta até {data} (último dia) conforme {norma}.', ['instancia', 'data', 'norma']],
+    ['janela_recurso_aberta', /^A janela para o recurso a (.+) está aberta até (\d{2}\/\d{2}\/\d{4}) \(restam 1 dia\) conforme (.+)\.$/, 'A janela para o recurso a {instancia} está aberta até {data} (restam 1 dia) conforme {norma}.', ['instancia', 'data', 'norma']],
+    ['janela_recurso_aberta', /^A janela para o recurso a (.+) está aberta até (\d{2}\/\d{2}\/\d{4}) \(restam (\d+) dias\) conforme (.+)\.$/, 'A janela para o recurso a {instancia} está aberta até {data} (restam {n} dias) conforme {norma}.', ['instancia', 'data', 'n', 'norma']],
+    ['janela_recurso_perdida', /^Prazo de recurso perdido; consulte o regulamento do ente\.$/, 'Prazo de recurso perdido; consulte o regulamento do ente.', []],
+    ['decisao_vencida', /^O prazo de (\d+) dias para a decisão \((.+?)\), previsto em (.+), venceu em (\d{2}\/\d{2}\/\d{4}) sem decisão registrada\.$/, 'O prazo de {dias} dias para a decisão ({instancia}), previsto em {norma}, venceu em {data} sem decisão registrada.', ['dias', 'instancia', 'norma', 'data']],
+    ['reclamacao_decisao_vencida', /^O prazo de (\d+) dias para decidir a reclamação, previsto em (.+), venceu em (\d{2}\/\d{2}\/\d{4}) sem decisão registrada\.$/, 'O prazo de {dias} dias para decidir a reclamação, previsto em {norma}, venceu em {data} sem decisão registrada.', ['dias', 'norma', 'data']],
+    ['reclamacao_fora_da_janela', /^A reclamação foi apresentada em (\d{2}\/\d{2}\/\d{4}), fora da janela de (\d{2}\/\d{2}\/\d{4}) a (\d{2}\/\d{2}\/\d{4}), prevista em (.+)\.$/, 'A reclamação foi apresentada em {data}, fora da janela de {de} a {ate}, prevista em {norma}.', ['data', 'de', 'ate', 'norma']],
+    ['recurso_fora_da_janela', /^O recurso a (.+?) consta como apresentado em (\d{2}\/\d{2}\/\d{4}), fora da janela de (\d{2}\/\d{2}\/\d{4}) a (\d{2}\/\d{2}\/\d{4}), prevista em (.+)\. O Vlado não decide se vale\.$/, 'O recurso a {instancia} consta como apresentado em {data}, fora da janela de {de} a {ate}, prevista em {norma}. O Vlado não decide se vale.', ['instancia', 'data', 'de', 'ate', 'norma']],
+    ['prorrogacao_depois_do_prazo', /^A prorrogação foi comunicada em (\d{2}\/\d{2}\/\d{4}), depois do prazo inicial de (\d+) dias \(vencido em (\d{2}\/\d{2}\/\d{4})\), previsto em (.+)\. O vencimento original aparece como vencido e o prorrogado como alegado; o Vlado não decide qual vale\.$/, 'A prorrogação foi comunicada em {data}, depois do prazo inicial de {dias} dias (vencido em {vencido}), previsto em {norma}. O vencimento original aparece como vencido e o prorrogado como alegado; o Vlado não decide qual vale.', ['data', 'dias', 'vencido', 'norma']],
+    ['prorrogacao_sem_justificativa', /^Não há justificativa registrada para a prorrogação; a norma exige justificativa expressa, prevista em (.+)\.$/, 'Não há justificativa registrada para a prorrogação; a norma exige justificativa expressa, prevista em {norma}.', ['norma']],
+    ['prazos_suspensos', /^Os prazos estão suspensos desde (\d{2}\/\d{2}\/\d{4}), sem data de fim registrada(?: \((.+?)\))?\. O Vlado recalcula quando a suspensão terminar\.$/, 'Os prazos estão suspensos desde {desde}, sem data de fim registrada ({norma}). O Vlado recalcula quando a suspensão terminar.', ['desde', 'norma']],
+    ['portaria_do_ano_pendente', /^A portaria anual do MGI de (\d{4}) ainda não foi publicada \(conferido em (\d{2}\/\d{2}\/\d{4})\)\. Constam os feriados de data fixa em lei; a Sexta-Feira da Paixão consta porque a administração federal a observou como feriado nacional na portaria de (\d{4}), e deve ser conferida quando a portaria de (\d{4}) sair\.$/, 'A portaria anual do MGI de {ano} ainda não foi publicada (conferido em {data}). Constam os feriados de data fixa em lei; a Sexta-Feira da Paixão consta porque a administração federal a observou como feriado nacional na portaria de {anterior}, e deve ser conferida quando a portaria de {ano2} sair.', ['ano', 'data', 'anterior', 'ano2']],
+    ['pontos_facultativos_ausentes', /^A portaria dos pontos facultativos federais de (\d{4}) não está cadastrada: o prazo não os considera\. Confirme os dias sem expediente do órgão\.$/, 'A portaria dos pontos facultativos federais de {ano} não está cadastrada: o prazo não os considera. Confirme os dias sem expediente do órgão.', ['ano']],
+    ['feriados_nacionais_ausentes', /^Não há tabela de feriados nacionais de (\d{4}); confira os dias sem expediente do prazo\.$/, 'Não há tabela de feriados nacionais de {ano}; confira os dias sem expediente do prazo.', ['ano']],
+    ['fuso_diferente', /^A hora foi informada em (.+?) \((.+?)\) e a contagem vale no fuso do sistema que recebeu o pedido \((.+?), (.+?)\): no horário do sistema o registro foi às (\d{2}:\d{2}) de (\d{2}\/\d{2}\/\d{4})\.$/, 'A hora foi informada em {a} ({ua}) e a contagem vale no fuso do sistema que recebeu o pedido ({b}, {ub}): no horário do sistema o registro foi às {hora} de {data}.', ['a', 'ua', 'b', 'ub', 'hora', 'data']],
+  ];
+  const MARCA_PT = /\s*\(Pelos prazos que (.+?) informou, não conferidos pelo Vlado\.\)\s*$/;
+  function traduzirAviso(codigo, texto) {
+    if (!ingles()) return texto;
+    for (const [cod, rx, chave, nomes] of AVISOS) {
+      if (cod !== codigo) continue;
+      const m = rx.exec(texto); if (!m) continue;
+      const vars = {}; nomes.forEach((n, i) => { vars[n] = m[i + 1] === undefined ? '' : m[i + 1]; });
+      if (codigo === 'prazos_suspensos' && !vars.norma) return t('Os prazos estão suspensos desde {desde}, sem data de fim registrada. O Vlado recalcula quando a suspensão terminar.', vars);
+      return t(chave, vars);
+    }
+    return texto;
+  }
+  // O texto de um aviso do servidor na língua da tela, com UMA marca de prazo informado (a da tela, na língua dela): o servidor põe a dele em português no fim do texto dos avisos de prazo calculado
+  // com prazos informados; ela sai e entra a da tela, só nos avisos que o servidor marcou
+  function textoDoAviso(a, informadoPor = '') {
+    const bruto = String(a.texto || ''), m = MARCA_PT.exec(bruto), quem = (m && m[1]) || a.informado_pela_pessoa || '';
+    const base = traduzirAviso(a.codigo, bruto.replace(MARCA_PT, ''));
+    const marcado = !!m || !!a.informado_pela_pessoa;
+    return marcado && (quem || informadoPor) ? `${base} ${t('(Pelos prazos que {nome} informou, não conferidos pelo Vlado.)', {nome: quem || informadoPor})}` : base;
+  }
+
   // Uma linha de data calculada: sempre com a norma ao lado (data sem norma não aparece)
   const MOTIVO_DO_AJUSTE = {fim_de_semana: 'é {dia}', feriado_nacional: 'é feriado nacional ({nome})', ponto_facultativo: 'é ponto facultativo ({nome})', dia_informado: 'foi confirmado como dia sem expediente ({nome})'};
   function explicarAjuste(prazo) {
@@ -155,7 +203,7 @@ window.Lai = (() => {
     const o = c.reclamacao_por_omissao;
     if (o) linhas.push(`${t('Reclamação por omissão: de {de} a {ate}', {de: diaSemana(o.abre_util || o.abre), ate: diaSemana(o.fecha.data)})} · ${o.autoridade} (${o.norma})${marca}`);
     for (const l of linhas) caixa.append(no('p', l));
-    for (const a of c.avisos || []) caixa.append(aviso(a.texto, a.nivel));
+    for (const a of c.avisos || []) caixa.append(aviso(textoDoAviso(a, informadoPor || ''), a.nivel));
     return caixa;
   }
 
@@ -317,5 +365,5 @@ window.Lai = (() => {
   }
 
   return {t, ingles, rid, pode, diaSemana, semanaCurta, dataBr, horaBr, dataHoraFuso, perfis, listar, disponivel, cartao, seloDoPrazo, registrarProtocolo, anunciar, aviso, link, botao, rotulo, lista, campoTexto, no,
-    ESFERAS, PODERES, CANAIS, UFS, FUSOS, nomeDoPoder, previa, cartaoDoPerfil};
+    ESFERAS, PODERES, CANAIS, UFS, FUSOS, nomeDoPoder, previa, cartaoDoPerfil, textoDoAviso};
 })();

@@ -164,3 +164,43 @@ test('B1 da Coruja: com prazos informados pela pessoa (perfil conferido: false),
   assert.equal(texto(pe.querySelector('.lai-contado .lai-marca-informado')), MARCA_EN);
   assert.deepEqual([m.erros, en.erros], [[], []]);
 });
+
+test('N1 da Coruja: em inglês os avisos do servidor saem traduzidos pelo código, e o pedido de prazos informados leva UMA marca (a da tela, em inglês), não a do servidor em português mais a da tela', async () => {
+  const informado = FX.pedido_informado, antigo = ler('pedido_antigo_detalhe'), MARCA_EN = '(Using the deadlines Ana Lima entered, not checked by Vlado.)';
+  const abrirEn = async (detalhe, lista) => { const m = montar({detalhe, lista, idioma: 'en', diligenciaId: detalhe.diligencia_id}); m.janela.dispatchEvent(new Evento('diligencias-abrir')); await espera(m);
+    por(m.janela.document.querySelector(`[data-diligencia="${detalhe.diligencia_id}"]`), 'Open request').click(); await espera(m); return {m, p: m.janela.document.querySelector('.lai-pedido')}; };
+  const lista = (d) => ({...FX.lista, pedidos: [{...FX.lista.pedidos[0], id: d.id, diligencia_id: d.diligencia_id, perfil: d.perfil, proximo_prazo: d.proximo_prazo}]});
+  const {m, p} = await abrirEn(informado, lista(informado));
+  const avisos = texto(p.querySelector('.lai-avisos'));
+  assert.match(avisos, /The 20-day deadline for the reply, set by Resolução 12\/2020 \(art\. 5º\), is due in 1 day \(24\/12\/2026\)\. \(Using the deadlines Ana Lima entered, not checked by Vlado\.\)/);
+  assert.equal((avisos.match(/not checked by Vlado/g) || []).length, 1, 'uma marca só'); assert.doesNotMatch(avisos, /não conferidos pelo Vlado|Pelos prazos que/, 'a marca em português do servidor sai');
+  assert.match(avisos, /The MGI annual ordinance for 2027 has not been published yet \(checked on 27\/11\/2026\)\./);
+  const federal = await abrirEn(FX.pedido_aguardando, lista(FX.pedido_aguardando)); const af = texto(federal.p.querySelector('.lai-avisos'));
+  assert.match(af, /The ordinance on federal optional days off for 2027 is not on file: the deadline does not take them into account\. Confirm the agency’s days without office hours\./);
+  assert.doesNotMatch(avisos + af, /portaria|prazo não os considera/, 'os avisos de calendário também saem em inglês');
+  assert.equal(texto(p.querySelector('.lai-proximo .lai-marca-informado')), MARCA_EN);
+  const velho = await abrirEn(antigo, lista(antigo)); const a2 = texto(velho.p.querySelector('.lai-avisos'));
+  assert.match(a2, /Passed with no reply recorded: the 20-day deadline, set by Lei 12\.527\/2011; Decreto 7\.724\/2012 \(art\. 11, § 1º; art\. 15, § 1º\), passed on 21\/10\/2026\. Applicable: complaint for lack of reply, to the autoridade de monitoramento \(LAI, art\. 40\), from 31\/10\/2026 to 10\/11\/2026, set by Decreto 7\.724\/2012 \(art\. 22\)\./);
+  assert.match(a2, /The complaint window for lack of reply, from 31\/10\/2026 to 10\/11\/2026, set by Decreto 7\.724\/2012 \(art\. 22\), ended with no complaint recorded\./);
+  assert.doesNotMatch(a2, /Vencido sem resposta|terminou sem reclamação/, 'o pedido de perfil conferido também');
+  assert.equal(a2.includes('Using the deadlines'), false, 'e sem marca');
+  // em português o texto do servidor segue como está, com a marca dele uma vez só
+  const pt = montar({detalhe: informado, lista: lista(informado), diligenciaId: informado.diligencia_id}); pt.janela.dispatchEvent(new Evento('diligencias-abrir')); await espera(pt);
+  por(pt.janela.document.querySelector(`[data-diligencia="${informado.diligencia_id}"]`), 'Abrir pedido').click(); await espera(pt);
+  const apt = texto(pt.janela.document.querySelector('.lai-avisos')); assert.match(apt, /vence em 1 dia \(24\/12\/2026\)\. \(Pelos prazos que Ana Lima informou, não conferidos pelo Vlado\.\)/); assert.equal((apt.match(/não conferidos pelo Vlado/g) || []).length, 1);
+  // o aviso que o servidor não reconhece ao traduzir fica como veio, inteiro
+  assert.equal(m.janela.Lai.textoDoAviso({codigo: 'um_codigo_novo', texto: 'Texto novo do servidor.'}), 'Texto novo do servidor.');
+  assert.deepEqual([m.erros, velho.m.erros, pt.erros], [[], [], []]);
+});
+
+test('N1 da Coruja: "restam 1 dia" e "falta 1 dia" saem no singular em inglês ("1 day left"), e o plural segue plural', async () => {
+  const m = montar({idioma: 'en'}); await abrirPedido(m, 'Open request');
+  const L = m.janela.Lai, P = m.janela.LaiPedido;
+  const aviso = n => L.textoDoAviso({codigo: 'janela_recurso_aberta', texto: `A janela para o recurso a Superior hierárquico de quem decidiu está aberta até 04/01/2027 (${n === 1 ? 'restam 1 dia' : `restam ${n} dias`}) conforme Decreto 7.724/2012 (art. 21, caput).`});
+  assert.equal(aviso(1), 'The window for the appeal to Superior hierárquico de quem decidiu is open until 04/01/2027 (1 day left) under Decreto 7.724/2012 (art. 21, caput).');
+  assert.match(aviso(12), /\(12 days left\)/); assert.doesNotMatch(aviso(1), /1 days/);
+  assert.equal(P.estadoDoPrazo({estado: 'futuro', etapa: 'primeira', dias: 1}).texto, '1 day left'); assert.equal(P.estadoDoPrazo({estado: 'futuro', etapa: 'primeira', dias: 12}).texto, '12 days left');
+  assert.doesNotMatch(L.seloDoPrazo({selo: 'em_dia', proximo_prazo: {dias: 1, data: '2027-01-04'}}).textContent, /1 days/);
+  const pt = montar(); await abrirPedido(pt);
+  assert.equal(pt.janela.LaiPedido.estadoDoPrazo({estado: 'futuro', etapa: 'primeira', dias: 1}).texto, 'falta 1 dia'); assert.equal(pt.janela.LaiPedido.estadoDoPrazo({estado: 'futuro', etapa: 'primeira', dias: 5}).texto, 'faltam 5 dias');
+});
