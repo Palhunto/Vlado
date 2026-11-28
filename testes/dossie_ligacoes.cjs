@@ -20,7 +20,8 @@ test('index.html e as rotas servem dossie.js, dossie_gerar.js, dossie.css (depoi
   assert.ok(html.indexOf('/dossie_entrega.js') > html.indexOf('/dossie_publicacao.js'), 'a entrega depois da publicação');
   assert.ok(html.indexOf('/dossie_origem.js') > html.indexOf('/dossie_entrega.js'), 'a origem depois da entrega');
   assert.ok(html.indexOf('/dossie_ocr.js') > html.indexOf('/dossie_origem.js'), 'o OCR depois da origem');
-  for (const rota of ['/dossie.js', '/dossie_gerar.js', '/dossie_publicacao.js', '/dossie_entrega.js', '/dossie_origem.js', '/dossie_ocr.js', '/dossie.css', '/dossie_en.js']) assert.ok(rotas.includes(`'${rota}'`), rota);
+  assert.ok(html.indexOf('/dossie_outro_lado.js') > html.indexOf('/dossie_ocr.js'), 'o outro lado depois do OCR');
+  for (const rota of ['/dossie.js', '/dossie_gerar.js', '/dossie_publicacao.js', '/dossie_entrega.js', '/dossie_origem.js', '/dossie_ocr.js', '/dossie_outro_lado.js', '/dossie.css', '/dossie_en.js']) assert.ok(rotas.includes(`'${rota}'`), rota);
 });
 
 test('Caderno: o botão "Dossiê de verificação" abre Dossie.abrir com a apuração (sem textoId) e o próprio botão como gatilho; só com apuração escolhida', async () => {
@@ -184,4 +185,51 @@ test('«Conferi este trecho no original»: o gancho recebe caso, textoId e a evi
   const nulo = await abrir(() => async () => null); assert.equal(nulo.painel.querySelector('.redacao-ocr').children.length, 0);
   const quebra = await abrir(() => () => { throw new Error('x'); });
   assert.ok(quebra.painel.querySelector('.quadro-evidencia'), 'o painel da afirmação abriu'); assert.deepEqual(quebra.mesa.erros, []);
+});
+
+
+test('«Outro lado» na afirmação: o gancho recebe o caso e o identificador AF-…; o bloco entra no painel abaixo do tipo de enunciado; null ou gancho que lança não quebra o painel', async () => {
+  const comEvidencia = {...VISAO};
+  const abrir = async gancho => {
+    const mesa = criarMesa({modo: 'piloto', desktop: true, scripts: ['i18n_en.js', 'i18n.js', 'leitura.js', 'app.js', 'redacao.js'], armazenamento: {},
+      api: op => ({'redacao-listar': {caso: 'alfa', textos: [{id: VISAO.id, titulo: VISAO.titulo, versao: 1, resumo: VISAO.resumo}], divergentes: []}, 'redacao-conferir': structuredClone(comEvidencia)}[op] || {}),
+      preparar: janela => {
+        const doc = janela.document, abas = [], el = (tag, t, c) => { const n = doc.createElement(tag); if (t !== undefined) n.textContent = t; if (c) n.className = c; return n; };
+        janela.Quadros = {t: (x, v) => janela.I18N ? janela.I18N.t(x, v) : x, dado: (tag, t, c) => el(tag, t, c), botao: (r, c = 'secondary') => { const b = el('button', r, c); b.type = 'button'; return b; },
+          estado: (alvo, tipo, t) => { const p = el('p', t, 'quadro-estado'); alvo.replaceChildren(p); return p; }, evidencia: () => el('li', 'evidência', 'quadro-evidencia'),
+          quadro: (chave, carregar) => async (painel, caso) => { await carregar(painel, caso, () => true); }, registrarAba: r => abas.push(r), capaz: () => true};
+        janela.abas = abas; if (gancho) janela.Dossie = {blocoOutroLado: gancho(janela)};
+      }});
+    await mesa.esperar(8);
+    const painel = mesa.doc.createElement('div'); mesa.doc.body.append(painel);
+    await mesa.janela.abas.find(a => a.id === 'redacao').carregar(painel, 'alfa'); await mesa.esperar(4);
+    painel.querySelector('.redacao-textos button').click(); await mesa.esperar(8);
+    painel.querySelector('.redacao-afirmacao').click(); await mesa.esperar(8);
+    return {mesa, painel};
+  };
+  const recebidos = [];
+  const f = await abrir(janela => async a => { recebidos.push(JSON.parse(JSON.stringify(a))); const s = janela.document.createElement('section'); s.className = 'dossie-outro-lado'; return s; });
+  assert.deepEqual(recebidos, [{caso: 'alfa', afirmacao: {identificador: 'AF-alfa-01'}}]);
+  assert.ok(f.painel.querySelector('.redacao-outro-lado .dossie-outro-lado'), 'o bloco no painel da afirmação');
+  const nulo = await abrir(() => async () => null); assert.equal(nulo.painel.querySelector('.redacao-outro-lado').children.length, 0);
+  const quebra = await abrir(() => () => { throw new Error('x'); }); assert.ok(quebra.painel.querySelector('.redacao-outro-lado'), 'o painel abriu'); assert.deepEqual(quebra.mesa.erros, []);
+});
+
+test('«Outro lado» em Pedidos e prazos: o cartão do pedido do tipo outro_lado recebe o registro do contato; outro tipo não; gancho que lança não quebra o cartão', async () => {
+  const pedido = (id, tipo) => ({id, caso: 'alfa', sha256: 'e'.repeat(64), diligencia: {acao: 'Procurar a Secretaria', responsavel: 'Ana Lima', prazo: null, estado: 'em_andamento', tipo, destinatario: 'Secretaria de Obras',
+    origem: {redacao: 'Lacuna.', identidade: {tipo: 'livre'}}, respostas: []}, historico: []});
+  const montar = async gancho => {
+    const mesa = criarMesa({modo: 'conta', catalogo: [{id: 'alfa', titulo: 'Alfa', rodadas: []}], api: op => ({'codex-listar': {conversas: []}, inventario: {caso_id: 'alfa', corpus_id: 'c1', documentos: [], total_documentos: 0},
+      'diligencias-listar': {resultados: [pedido('Dolado', 'outro_lado'), pedido('Dentrevista', 'entrevista')], total: 2}}[op] || {})});
+    mesa.avaliar('window.contextoCaso = () => "alfa";');
+    if (gancho) gancho(mesa);
+    mesa.janela.dispatchEvent(new Evento('diligencias-abrir')); await mesa.esperar(14);
+    return mesa;
+  };
+  const recebidos = [];
+  const m = await montar(mesa => { mesa.janela.Dossie = {registroOutroLado: async a => { recebidos.push(JSON.parse(JSON.stringify(a))); const d = mesa.janela.document.createElement('div'); d.className = 'dossie-outro-lado'; return d; }}; });
+  assert.deepEqual(recebidos, [{caso: 'alfa', diligencia: {id: 'Dolado', destinatario: 'Secretaria de Obras'}}]);
+  assert.ok(m.doc.querySelector('[data-diligencia="Dolado"] .diligencia-outro-lado .dossie-outro-lado')); assert.equal(m.doc.querySelector('[data-diligencia="Dentrevista"] .diligencia-outro-lado'), null);
+  const quebra = await montar(mesa => { mesa.janela.Dossie = {registroOutroLado: () => { throw new Error('x'); }}; });
+  assert.equal(quebra.doc.querySelectorAll('.diligence-entry').length, 2, 'os dois cartões abriram'); assert.deepEqual(quebra.erros, []);
 });

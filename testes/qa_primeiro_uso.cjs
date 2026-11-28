@@ -158,6 +158,10 @@ async function proximo(page) { await page.click('.tour-balao button:has-text("Pr
         await page.click('.redacao-afirmacao');   // a primeira frase, a do valor do contrato, tem evidência
         await page.waitForSelector('.quadro-evidencia .redacao-ocr', {state: 'attached', timeout: LIMITE});
         assert.equal(await page.locator('.redacao-ocr .dossie-ocr').count(), 0, 'sem página de OCR, sem o botão');
+        // «Outro lado»: o exemplo não traz contato; o bloco diz que não há registro e oferece «Ligar um contato»
+        await page.waitForSelector('.redacao-outro-lado .dossie-outro-lado', {timeout: LIMITE});
+        assert.match(await texto(page, '.redacao-outro-lado'), /Sem registro de busca do outro lado\./);
+        await capturar(page, 'dossie-outro-lado', rotuloTela, tema);
         await capturar(page, 'dossie-ocr', rotuloTela, tema);
         await page.evaluate(() => window.showArea('documentos'));
         await page.waitForSelector('.docs-lista .docs-origem .dossie-origem', {timeout: LIMITE});

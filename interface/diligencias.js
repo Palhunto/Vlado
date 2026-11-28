@@ -73,6 +73,8 @@
       element('p',`Pendência: ${state.origem.redacao}`),element('p',`Origem: ${state.origem.identidade.tipo==='livre'?'ação livre':state.origem.identidade.tipo==='ia'?'achado da IA':'contribuição humana · '+state.origem.autor}`,'small'),
       element('p',`Estado: ${pretty(state.estado)}`,'support-badge'),element('p',`Responsável declarado: ${state.responsavel}${state.prazo?' · '+deadline(state.prazo,state.estado):''}`));
     if(state.tipo==='pedido_lai'&&window.Lai)card.append(window.Lai.cartao(item,lai,{aoMudar:()=>search()}));
+    // O registro do contato de um pedido «Outro lado» (Prumo; dossie_outro_lado.js): quem foi procurado, quando, o canal e a resposta, ou «Registrar o contato». Chega depois da rede; null ou gancho que lança não quebra o cartão.
+    if(state.tipo==='outro_lado'&&window.Dossie?.registroOutroLado){const lugar=element('div',undefined,'diligencia-outro-lado');card.append(lugar);Promise.resolve().then(()=>window.Dossie.registroOutroLado({caso:item.caso,diligencia:{id:item.id,destinatario:state.destinatario}})).then(registro=>{if(registro&&lugar.isConnected!==false)lugar.append(registro);}).catch(()=>{});}
     const actions=element('div',undefined,'actions');
     for(const [label,handler]of [['Assumir / atualizar',()=>openUpdate(item)],['Anexar resposta',()=>openResponse(item)],['Retomar esta questão',()=>resume(item)]]){
       const button=element('button',label,'secondary');button.type='button';button.addEventListener('click',handler);actions.append(button);

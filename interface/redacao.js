@@ -313,7 +313,11 @@
       }
       // o dossiê: o tipo de enunciado em toda afirmação e, sem documento, a justificativa (R-DOS-3)
       const semSuporte = a.estado === 'sem_suporte' || a.estado_automatico === 'sem_suporte', semDocumento = semSuporte || !!a.justificativa;
-      painel.append(...(a.pedido_aberto ? [blocoDoPedido(a.pedido_aberto)] : []), sinais, suporte, blocoEnunciado(casoId, visao, a, recarregar),
+      // O bloco «Outro lado» (Prumo; dossie_outro_lado.js): os contatos ligados a esta afirmação (pelo identificador AF-…), «Ligar um contato» e «Sem registro de busca do outro lado.». Chega depois da rede;
+      // null (sem a capacidade) ou gancho que lança não anexa nada nem quebra o painel.
+      const lugarOutroLado = element('div', undefined, 'redacao-outro-lado');
+      if (window.Dossie?.blocoOutroLado && a.identificador) Promise.resolve().then(() => window.Dossie.blocoOutroLado({caso: casoId, afirmacao: {identificador: a.identificador}})).then(bloco => { if (bloco && lugarOutroLado.isConnected !== false) lugarOutroLado.append(bloco); }).catch(() => {});
+      painel.append(...(a.pedido_aberto ? [blocoDoPedido(a.pedido_aberto)] : []), sinais, suporte, blocoEnunciado(casoId, visao, a, recarregar), lugarOutroLado,
         ...(semDocumento ? [blocoJustificativa(casoId, visao, a, recarregar, semSuporte)] : []), formRevisao(casoId, visao, a, recarregar));
       return painel;
     }

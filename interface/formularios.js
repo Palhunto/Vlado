@@ -536,7 +536,7 @@ window.Quadros.formularios = (() => {
   // "Virar pergunta ou pedido" (componentes.md, ação de lacuna): o que falta vira uma pergunta à IA (abre Perguntar com o texto) ou uma diligência de contato
   // (entrevista, pedido de informação ou pedido via LAI), criada por diligencias-criar com o texto como ação. Numa lacuna registrada de hipótese, a diligência fica
   // ligada a ela (diligencia_id, por hipoteses-atualizar); a lacuna automática e a comparação pendente não têm onde guardar o vínculo, então só criam a diligência.
-  const CONTATOS = [['entrevista', 'Entrevista'], ['pedido_informacao', 'Pedido de informação'], ['pedido_lai', 'Pedido via LAI']];
+  const CONTATOS = [['entrevista', 'Entrevista'], ['pedido_informacao', 'Pedido de informação'], ['pedido_lai', 'Pedido via LAI'], ['outro_lado', 'Outro lado']];
   const podeDiligencia = () => Q.capaz('diligencias-criar');
   // Uma lacuna gera um pedido, e quem diz o que já virou pedido é o servidor: o pedido guarda de onde veio (`vem_de`: a lacuna de uma hipótese, a automática incluída, ou a comparação
   // pendente) e `diligencias-listar` com `origens: true` devolve os que têm origem. Assim "Ver pedido" vale em outro navegador, outra aba ou para outra pessoa, e criar de novo da
