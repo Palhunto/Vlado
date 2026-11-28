@@ -110,6 +110,115 @@
     return docs;
   }
 
+
+  // ---------- Aviso de sigilo (item 9, PROD-03, D4 a; componentes.md#aviso-sigilo) ----------
+  // O Vlado não guarda sigilo de fonte no lançamento. O aviso forte vem antes do primeiro envio da pessoa NESSA apuração, com a caixa de confirmação; sem a caixa marcada
+  // a área de envio fica desabilitada. Depois do primeiro lote aceito o servidor guarda a confirmação (conta, data, versão) e só fica o rodapé. A tela não guarda nada
+  // no navegador: o estado vem do inventário (aviso_sigilo) e, na Nova apuração, de /api/sessao. O envio leva `aviso_sigilo: <versão>` quando a pessoa confirmou.
+  // Servidor sem o aviso (sem a versão em lugar nenhum): nada disso aparece e nada é enviado.
+  const sigilo = (() => {
+    // O estado do aviso é por apuração. `s` é o da apuração que a página mostra (Documentos); a retomada da conversa pode ser de outra, e então tem o estado dela em `outros`,
+    // sem tocar o da página: quem envia a uma apuração lê o estado DAQUELA (`versaoParaEnviar(caso)`), nunca o de outra (o aviso de alfa não vale para beta, nem o contrário).
+    const s = {versao: null, confirmado: false, em: null, marcada: false, erro: false, caso: null};
+    const outros = new Map();
+    const estadoDe = caso => (!caso || caso === s.caso) ? s : (outros.get(caso) || {versao: null, confirmado: false, em: null, marcada: false, erro: false, caso});
+    const ouvintes = [], extras = [];
+    const pode = () => document.body.dataset.papel !== 'convidado' && (!window.Sessao?.pode || window.Sessao.pode('cadastrar'));
+    const provedor = () => window.provedorExibido || '';
+    const bloqueada = caso => { const e = estadoDe(caso); return !!e.versao && pode() && !e.confirmado && !e.marcada; };
+    const versaoParaEnviar = caso => { const e = estadoDe(caso); return e.versao && (e.confirmado || e.marcada) ? e.versao : undefined; };
+    const fala = (pt, vars) => t(pt, vars);
+    // Os três grupos do aviso (o que vai ao provedor, o que não vai e onde ficam os originais): servem ao aviso forte e ao detalhe do rodapé.
+    function grupos() {
+      const raiz = no('div', 'docs-sigilo-grupos');
+      for (const [rubrica, itens] of [
+        ['Vai ao provedor, só quando alguém pergunta', ['a pergunta e os complementos',
+          'trechos do texto extraído que a IA pede para ler; numa apuração longa, pode ser boa parte do acervo',
+          'imagens de páginas, quando a IA precisa ver uma tabela, uma digitalização ou uma assinatura, e imagens avulsas inteiras',
+          'os nomes dos arquivos: renomeie antes de enviar se o nome revelar o assunto',
+          'as observações e diligências que você escolher levar à pergunta']],
+        ['Não vai', ['nada no cadastro, na leitura por OCR e na busca, que são feitos no servidor da Mesa', 'as notas do Caderno', 'documentos de outras apurações', 'contas, senhas e chaves de API']],
+        ['Onde ficam os originais', ['no servidor da Mesa, na pasta desta apuração, sem cifra; quem administra o servidor tem acesso, e eles entram nas cópias de segurança',
+          'o que vai ao provedor fica guardado lá pelas regras da conta do provedor, não do Vlado']]]) {
+        const grupo = no('section', 'docs-sigilo-grupo'); grupo.append(no('h4', '', fala(rubrica)));
+        const lista = no('ul'); for (const item of itens) lista.append(no('li', '', fala(item))); grupo.append(lista); raiz.append(grupo);
+      }
+      return raiz;
+    }
+    function forte(idCaixa = 'docs-sigilo-caixa', e = s) {
+      const bloco = no('section', 'estado-bloco estado-aviso docs-sigilo'); bloco.dataset.estado = 'sigilo';
+      const titulo = no('p', 'estado-titulo'); titulo.id = `${idCaixa}-titulo`; bloco.setAttribute('aria-labelledby', titulo.id);
+      const sinal = no('span', 'estado-sinal-texto', '!'); sinal.setAttribute('aria-hidden', 'true');
+      titulo.append(sinal, no('span', '', fala('Use só documentos públicos')));
+      const nome = provedor();
+      const texto = no('p', 'estado-texto', fala(nome ? 'O Vlado está em teste e não guarda sigilo de fonte. Quando alguém faz uma pergunta, partes dos documentos vão ao provedor de IA ({provedor}) para análise. Não envie material vazado, sob segredo de justiça ou que identifique uma fonte protegida.'
+        : 'O Vlado está em teste e não guarda sigilo de fonte. Quando alguém faz uma pergunta, partes dos documentos vão ao provedor de IA para análise. Não envie material vazado, sob segredo de justiça ou que identifique uma fonte protegida.', {provedor: nome}));
+      const erro = no('p', 'docs-sigilo-erro', fala('Confirme o aviso para enviar estes documentos. Nada foi cadastrado.')); erro.setAttribute('role', 'alert'); erro.hidden = !e.erro;
+      const rotulo = no('label', 'docs-sigilo-confirma'); const caixa = document.createElement('input'); caixa.type = 'checkbox'; caixa.checked = e.marcada; caixa.id = idCaixa;
+      caixa.addEventListener('change', () => { e.marcada = caixa.checked; if (e.marcada) e.erro = false; erro.hidden = !e.erro; avisar(); });
+      rotulo.append(caixa, no('span', '', fala('Confirmo que os documentos desta apuração são públicos ou sintéticos.')));
+      bloco.append(titulo, texto, grupos(), erro, rotulo);
+      return bloco;
+    }
+    function rodape() {
+      const raiz = no('div', 'docs-sigilo-rodape');
+      raiz.append(no('p', 'small docs-sigilo-linha', fala('Só documentos públicos. Ao perguntar, trechos, imagens de páginas e nomes de arquivo vão ao provedor de IA.')));
+      const detalhe = no('details', 'docs-sigilo-detalhe'); detalhe.append(no('summary', 'link-resumo', fala('O que vai e o que não vai')), grupos()); raiz.append(detalhe);
+      return raiz;
+    }
+    function desenhar() {
+      const alvoForte = document.getElementById('documentos-aviso'), alvoRodape = document.getElementById('documentos-sigilo-rodape');
+      const ativo = !!s.versao && pode();
+      if (alvoForte) { alvoForte.replaceChildren(); if (ativo && !s.confirmado) alvoForte.append(forte()); }
+      // outros lugares que enviam arquivos (a retomada da conversa) mostram o mesmo aviso forte, com a mesma confirmação
+      for (const x of extras) { x.alvo.replaceChildren(); const e = estadoDe(x.caso); if (x.caso !== null && !!e.versao && pode() && !e.confirmado) x.alvo.append(forte(x.idCaixa, e)); }
+      if (alvoRodape) { alvoRodape.replaceChildren(); if (ativo) alvoRodape.append(rodape()); }
+    }
+    function avisar() { for (const f of ouvintes) f(); }
+    return {
+      // `estado`: {versao, confirmado, confirmado_em_utc} do inventário; sem ele (Nova apuração), só a versão de /api/sessao e nada confirmado
+      definir(estado, caso) {
+        const novo = estado?.versao ? estado : (window.Sessao?.dados?.()?.aviso_sigilo?.versao ? {versao: window.Sessao.dados().aviso_sigilo.versao, confirmado: false, confirmado_em_utc: null} : null);
+        const outroCaso = (caso || '') !== (s.caso || '') || (novo?.versao || null) !== s.versao;
+        s.caso = caso || ''; s.versao = novo?.versao || null; s.confirmado = !!novo?.confirmado; s.em = novo?.confirmado_em_utc || null;
+        if (outroCaso) { s.marcada = false; s.erro = false; }   // a caixa marcada não grava nada e sair a desmarca
+        desenhar(); avisar();
+      },
+      redesenhar: desenhar,
+      // O servidor recusou o lote (aviso_sigilo_pendente): o aviso forte volta, com a caixa desmarcada e o erro acima dela
+      recusado(versao, caso) {
+        // a recusa é da apuração que recebeu o lote: o estado dela (o da página, ou o próprio dela se for outra) volta ao aviso forte; o das outras não muda
+        const e = (!caso || caso === s.caso) ? s : (outros.get(caso) || outros.set(caso, {versao: null, confirmado: false, em: null, marcada: false, erro: false, caso}).get(caso));
+        if (versao) e.versao = versao; e.confirmado = false; e.marcada = false; e.erro = true; desenhar(); avisar();
+        // o foco vai à caixa que está à vista (a da página ou a da retomada da conversa)
+        for (const id of ['docs-sigilo-caixa', ...extras.map(e => e.idCaixa)]) { const c = document.getElementById(id); if (c && c.offsetParent !== null && !c.closest('[hidden]')) { c.focus(); break; } }
+      },
+      // O aviso forte também aparece em `alvo` (a retomada da conversa), com o estado da apuração `caso` dela; a caixa tem o próprio id. `soltarAlvo` o tira e esquece o que não era
+      // da página: a caixa marcada não grava nada, e fechar a retomada deixa a página como estava.
+      registrarAlvo(alvo, idCaixa, caso) {
+        let x = extras.find(e => e.alvo === alvo); if (!x) extras.push(x = {alvo, idCaixa, caso: null});
+        if (x.caso && x.caso !== caso && x.caso !== s.caso) outros.delete(x.caso);
+        x.caso = caso || null; desenhar();
+      },
+      soltarAlvo(alvo) { const x = extras.find(e => e.alvo === alvo); if (!x) return; if (x.caso && x.caso !== s.caso) outros.delete(x.caso); x.caso = null; desenhar(); avisar(); },
+      // O estado confirmado da apuração, lido do servidor (inventário), sem mexer no que a página mostra: quem envia de outro lugar não depende da caixa marcada nesta carga
+      async consultar(caso) { const r = await api('inventario', {caso}); return r.aviso_sigilo || null; },
+      // Garante que o estado do aviso é o da apuração `caso` (a retomada da conversa pode ser de outra que a página mostra)
+      // Se é a da página, o estado é o dela; se é outra, vira o estado próprio dessa apuração, e o da página não muda.
+      async garantir(caso) {
+        if (caso === s.caso && s.versao) return;
+        let lido = null; try { lido = await this.consultar(caso); } catch (_) { /* sem o estado, o servidor decide e a recusa traz o aviso */ return; }
+        if (caso === s.caso || !s.caso && !caso) { this.definir(lido, caso); return; }
+        if (!outros.has(caso)) outros.set(caso, {versao: null, confirmado: false, em: null, marcada: false, erro: false, caso});
+        const o = outros.get(caso); o.versao = lido?.versao || null; o.confirmado = !!lido?.confirmado; o.em = lido?.confirmado_em_utc || null;
+        desenhar(); avisar();
+      },
+      bloqueada, versaoParaEnviar, pode, aoMudar: f => { ouvintes.push(f); }, estado: () => ({...s}),
+      frase: () => fala('Confirme acima que os documentos são públicos ou sintéticos para enviar.'),
+    };
+  })();
+  window.addEventListener('provedor-conhecido', () => sigilo.redesenhar());
+
   // Área de envio (W02): arrastar ou escolher. No celular, o botão principal "Escolher arquivos". `aoEscolher(File[])` recebe os arquivos.
   function zona(alvo, {aoEscolher}) {
     const entrada = document.createElement('input');
@@ -120,13 +229,24 @@
     const celular = no('button', 'docs-escolher-celular', t('Escolher arquivos')); celular.type = 'button';
     const formatos = no('p', 'docs-formatos', t('PDF, DOCX, XLSX, CSV, TXT e imagens · até 50 MB por arquivo'));
     alvo.classList.add('docs-zona');
-    alvo.replaceChildren(chamada, celular, formatos, entrada);
-    const abrirSeletor = () => entrada.click();
+    const bloqueio = no('p', 'docs-zona-bloqueio', ''); bloqueio.setAttribute('role', 'status'); bloqueio.hidden = true;
+    alvo.replaceChildren(chamada, celular, formatos, bloqueio, entrada);
+    // Até a confirmação do aviso de sigilo a área fica desabilitada (borda e texto muted, aria-disabled) e, no lugar de "Arraste arquivos para cá", vem a frase que diz como liberar;
+    // quem clica nela a recebe num role=status, e o foco não pula para a caixa.
+    const atualizarBloqueio = () => {
+      const fechada = sigilo.bloqueada();
+      alvo.classList.toggle('docs-zona-bloqueada', fechada); if (fechada) alvo.setAttribute('aria-disabled', 'true'); else alvo.removeAttribute('aria-disabled');
+      for (const b of [escolher, celular]) { if (fechada) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled'); }
+      chamada.hidden = fechada; bloqueio.hidden = !fechada; bloqueio.textContent = fechada ? sigilo.frase() : '';
+    };
+    sigilo.aoMudar(atualizarBloqueio); atualizarBloqueio();
+    const livre = () => { if (!sigilo.bloqueada()) return true; bloqueio.hidden = false; bloqueio.textContent = ''; bloqueio.textContent = sigilo.frase(); return false; };
+    const abrirSeletor = () => { if (livre()) entrada.click(); };
     escolher.addEventListener('click', abrirSeletor); celular.addEventListener('click', abrirSeletor);
     entrada.addEventListener('change', () => {
       const arquivos = Array.from(entrada.files || []);
       entrada.value = '';
-      if (arquivos.length) aoEscolher(arquivos);
+      if (arquivos.length && livre()) aoEscolher(arquivos);
     });
     let dentro = 0;
     const ativa = valor => alvo.classList.toggle('docs-zona-ativa', valor);
@@ -136,7 +256,7 @@
     alvo.addEventListener('drop', evento => {
       evento.preventDefault(); dentro = 0; ativa(false);
       const arquivos = Array.from(evento.dataTransfer?.files || []);
-      if (arquivos.length) aoEscolher(arquivos);
+      if (arquivos.length && livre()) aoEscolher(arquivos);
     });
     return {escolher: abrirSeletor};
   }
@@ -150,11 +270,12 @@
       if (!window.Envio || !(await window.Envio.disponivel())) { await aoIndisponivel?.(arquivos); return null; }   // a trava só solta quando o envio em JSON termina
       // Sem "natureza": o servidor usa a que a apuração já tem.
       // `escopo` é da Nova apuração (novo: true, sem caso: o servidor escolhe o identificador); sem ele, o envio vai à apuração escolhida.
-      const resultado = await window.Envio.enviar({escopo: escopo || {novo: false, caso}, arquivos, alvo, alvoRecibo, aoCriar, aoTerminar});
+      const versao = sigilo.versaoParaEnviar(escopo?.novo ? undefined : caso);
+      const resultado = await window.Envio.enviar({escopo: {...(escopo || {novo: false, caso}), ...(versao ? {aviso_sigilo: versao} : {})}, arquivos, alvo, alvoRecibo, aoCriar, aoTerminar});
       if (resultado.recebidos) { window.Envio.renderRecibo(alvoRecibo, resultado); await aoConcluir?.(resultado); }
       return resultado;
     } finally { ocupado = false; }
   }
 
-  window.Documentos = {zona, lista, leitura, enviar, ocupado: () => ocupado};
+  window.Documentos = {zona, lista, leitura, enviar, sigilo, ocupado: () => ocupado};
 })();

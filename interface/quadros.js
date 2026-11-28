@@ -184,8 +184,9 @@ window.Quadros = (() => {
     principal.append(...corpo);
     const lateral = element('aside', undefined, 'quadro-lateral'); lateral.hidden = true; lateral.setAttribute('aria-label', t('Painel do quadro'));
     grade.append(principal, lateral); painel.replaceChildren(grade);
-    let pilha = [], gatilho = null;
+    let pilha = [], gatilho = null, aoFecharCb = null;
     const fechar = () => {
+      const cb = aoFecharCb; aoFecharCb = null; if (cb) cb();
       lateral.hidden = true; lateral.replaceChildren(); pilha = []; grade.classList.remove('tem-lateral'); principal.inert = false; principal.removeAttribute('inert');
       if (gatilho && document.contains(gatilho)) gatilho.focus?.();
       gatilho = null;
@@ -195,13 +196,19 @@ window.Quadros = (() => {
       const voltar = botao('‹ ' + t('Voltar'), 'secondary quadro-lateral-voltar');
       voltar.addEventListener('click', () => api_.voltar());
       topo.append(voltar);
-      lateral.replaceChildren(topo, ...nos); lateral.hidden = false; grade.classList.add('tem-lateral');
+      lateral.replaceChildren(topo, ...nos); lateral.hidden = false; grade.classList.add('tem-lateral'); ajustar();
       if (celularLargo()) principal.inert = true; else principal.inert = false;
     };
+    // Altura do painel a partir do topo real dele: com a página rolada perto do começo do quadro o painel ainda está mais abaixo que a margem de 16 px, e `100vh` passaria o pé da tela
+    const ajustar = () => { if (lateral.hidden) return; lateral.style.setProperty('--lateral-topo', `${Math.max(16, Math.round(lateral.getBoundingClientRect().top))}px`); };
+    if (painel.__ajusteLateral) { window.removeEventListener('scroll', painel.__ajusteLateral); window.removeEventListener('resize', painel.__ajusteLateral); }
+    painel.__ajusteLateral = ajustar; window.addEventListener('scroll', ajustar, {passive: true}); window.addEventListener('resize', ajustar);
     const api_ = {
       lateral,
       // `empilhar`: guarda o que está aberto (a sugestão) para "Cancelar" voltar a ela intacta.
-      abrir(nos, {empilhar = false, origem = null} = {}) {
+      abrir(nos, {empilhar = false, origem = null, aoFechar = null} = {}) {
+        const anterior = aoFecharCb; aoFecharCb = null; if (anterior && !empilhar) anterior();
+        aoFecharCb = aoFechar;
         if (empilhar && !lateral.hidden) pilha.push([...lateral.childNodes].slice(1));
         else { pilha = []; if (origem) gatilho = origem; }
         mostrar(nos);
@@ -415,6 +422,8 @@ window.Quadros = (() => {
 (() => {
   const Q = window.Quadros, {t} = Q;
   const COLUNAS = [['sustentam', 'Sustenta', 'sustenta'], ['contrariam', 'Contraria', 'contraria'], ['faltam', 'Falta', 'falta']];
+  // O mesmo rótulo do filtro de Pedidos e prazos (nunca o código cru do servidor)
+  const ESTADO_DILIGENCIA = {a_solicitar: 'A solicitar', em_andamento: 'Em andamento', aguardando_resposta: 'Aguardando resposta', resposta_recebida: 'Resposta recebida', concluida: 'Concluída', cancelada: 'Cancelada'};
   function coluna(casoId, h, [campo, titulo, classe]) {
     const secao = element('section', undefined, `quadro-coluna coluna-${classe}`);
     const cabeca = element('h4', t(titulo));
@@ -428,7 +437,11 @@ window.Quadros = (() => {
         const li = element('li', undefined, 'quadro-lacuna');
         li.append(lacuna.origem === 'automatica' ? element('p', t(lacuna.descricao)) : Q.dado('p', lacuna.descricao),
           element('p', lacuna.origem === 'automatica' ? t('Lacuna apontada pelo quadro') : t('Lacuna registrada por pessoa'), 'small'));
-        if (lacuna.diligencia_id) li.append(element('p', t('Diligência ligada: {estado}', {estado: lacuna.diligencia_estado || t('sem estado')}), 'small'));
+        if (lacuna.diligencia_id) {
+          li.append(element('p', t('Diligência ligada: {estado}', {estado: lacuna.diligencia_estado ? t(ESTADO_DILIGENCIA[lacuna.diligencia_estado] || lacuna.diligencia_estado) : t('sem estado')}), 'small'));
+          // a lacuna que já virou pedido leva ao pedido, no mesmo botão de aviso do "Virar pergunta ou pedido" (uma lacuna gera um pedido)
+          const ver = Q.botao(t('Ver pedido'), 'lacuna-virar-botao'); ver.addEventListener('click', () => window.areaMesa?.ir('diligencias')); li.append(ver);
+        }
         else { const virar = Q.formularios?.virarPedido({casoId, texto: lacuna.descricao, hipoteseId: lacuna.origem === 'automatica' ? null : h.id, origemId: h.id, aoCriar: () => Q.selecionar('hipoteses', true)}); if (virar) li.append(virar); }
         lista.append(li);
       }

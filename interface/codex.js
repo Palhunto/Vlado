@@ -279,6 +279,7 @@
     try {
       const data = await api('codex-status', {});
       const provider = {anthropic:'Anthropic', openai:'OpenAI'}[data.provedor] || data.provedor || 'API';
+      if (data.provedor && window.provedorExibido !== provider) { window.provedorExibido = provider; window.dispatchEvent(new Event('provedor-conhecido')); }
       $('codex-conta').textContent = data.autenticado
         ? `Conectado à API · ${provider} · ${data.modelo || 'modelo não informado'}`
         : 'Chave de API ausente no servidor';

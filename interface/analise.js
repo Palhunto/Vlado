@@ -124,7 +124,7 @@
   // Data parcial como o documento traz (AAAA, MM/AAAA ou DD/MM/AAAA); o que está guardado continua em ISO
   const dataNaTela = valor => { const [a, m, d] = String(valor).split('-'); return d ? `${d}/${m}/${a}` : m ? `${m}/${a}` : a; };
   const numeroNaTela = valor => { const n = formatarNumero(valor); return ingles() ? n.replace(/[.,]/g, x => (x === '.' ? ',' : '.')) : n; };
-  const valorCelula = (coluna, valor) => coluna?.tipo === 'data' ? dataNaTela(valor) : ['numero', 'monetario'].includes(coluna?.tipo) ? formatarNumero(valor) : String(valor);
+  const valorCelula = (coluna, valor) => coluna?.tipo === 'data' ? dataNaTela(valor) : ['numero', 'monetario'].includes(coluna?.tipo) ? numeroNaTela(valor) : String(valor);
   // O valor no painel da célula: monetário com a moeda na frente ("R$ 153.333,33"), número com a unidade atrás
   const valorComUnidade = (coluna, valor) => coluna?.tipo === 'monetario' ? `${coluna.moeda === 'BRL' ? 'R$' : coluna.moeda} ${numeroNaTela(valor)}${coluna.unidade ? ' ' + coluna.unidade : ''}`
     : coluna?.tipo === 'numero' ? `${numeroNaTela(valor)} ${coluna.unidade}` : valorCelula(coluna, valor);
@@ -173,7 +173,7 @@
       saida.append(corrigir);
     }
   }
-  function grade(tabela, saida, ctx = {}) {
+  function grade(tabela, saida, ctx = {selecao: {}}) {
     const wrap = element('div', undefined, 'tabela-rolagem');
     const tab = element('table', undefined, 'tabela-conferivel');
     const legenda = dado('caption', tabela.titulo); tab.append(legenda);
@@ -194,7 +194,11 @@
         td.append(dado('span', cel.valor === null ? '—' : valorCelula(coluna, cel.valor)));
         if (cel.estado === 'pendente') td.append(element('span', ` (${t(ESTADO_CELULA[cel.estado])})`, 'tabela-marca'));
         const mostrar = () => detalheCelula(saida, linha.id, coluna, cel, {...ctx, tabela});
-        td.addEventListener('focus', mostrar); td.addEventListener('mouseenter', mostrar); td.addEventListener('click', () => td.focus());
+        // A célula escolhida (foco ou clique) fica selecionada: passar o mouse por outra não troca o painel por baixo de quem está nele (a correção cairia na célula errada)
+        td.mostrarPainel = mostrar;
+        td.addEventListener('focus', () => { ctx.selecao.atual = {id: tabela.id, linha: linha.id, coluna: coluna.id}; mostrar(); });
+        td.addEventListener('mouseenter', () => { if (ctx.selecao.atual?.id !== tabela.id) mostrar(); });
+        td.addEventListener('click', () => td.focus());
         td.addEventListener('keydown', evento => {
           const passo = {ArrowRight: [0, 1], ArrowLeft: [0, -1], ArrowDown: [1, 0], ArrowUp: [-1, 0]}[evento.key];
           if (!passo) return;
@@ -257,7 +261,8 @@
     const area = element('div', undefined, 'tabela-area');
     // duas escolhas seguidas com o servidor lento: só a última resposta é pintada
     let pedidoAbrir = 0;
-    async function abrir() {
+    const selecao = {atual: null};   // a célula escolhida (tabela, linha e coluna); depois de salvar uma correção o foco volta a ela
+    async function abrir({focarSelecao = false} = {}) {
       const pedido = ++pedidoAbrir;
       Q.estado(area, 'carregando', t('Carregando…'));
       try {
@@ -265,7 +270,7 @@
         if (pedido !== pedidoAbrir || !vigente()) return;
         const fonte = element('aside', undefined, 'tabela-fonte'); fonte.setAttribute('aria-live', 'polite'); fonte.id = 'tabela-fonte';
         fonte.append(element('p', t('Leve o foco a uma célula para ver a fonte, o estado e a última correção.'), 'small'));
-        const {wrap, celulas} = grade(tabela, fonte, {casoId, recarregar: abrir});
+        const {wrap, celulas} = grade(tabela, fonte, {casoId, selecao, recarregar: () => abrir({focarSelecao: true})});
         const n = tabela.celulas_por_estado || {};
         const contar = (q, um, varios) => t(q === 1 ? um : varios, {n: q});
         area.replaceChildren(element('p', [contar(n.extraido || 0, '{n} com fonte', '{n} com fonte'), contar(n.corrigido_manual || 0, '{n} corrigida', '{n} corrigidas'),
@@ -273,6 +278,10 @@
           element('p', t('Use as setas para andar pelas células.'), 'small'), element('div', undefined, 'tabela-layout'));
         area.lastChild.append(wrap, fonte);
         area.append(painelCalculo(tabela, celulas), element('p', t(tabela.aviso || ''), 'small quadro-aviso'));
+        if (focarSelecao && selecao.atual?.id === tabela.id) {
+          const alvo = celulas.flat().find(td => td.dataset.linha === selecao.atual.linha && td.dataset.coluna === selecao.atual.coluna);
+          if (alvo) { for (const td of celulas.flat()) td.tabIndex = -1; alvo.tabIndex = 0; alvo.focus(); alvo.mostrarPainel?.(); }   // o painel mostra a célula, com ou sem o evento de foco
+        }
       } catch (erro) { if (pedido === pedidoAbrir && vigente()) Q.estado(area, 'erro', erro.message); }
     }
     if (Q.tabelaEscolhida && lista.tabelas.some(tb => tb.id === Q.tabelaEscolhida)) escolha.value = Q.tabelaEscolhida;

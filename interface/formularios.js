@@ -557,7 +557,7 @@ window.Quadros.formularios = (() => {
     const verPedido = () => { abrirB.textContent = t('Ver pedido'); abrirB.setAttribute('aria-expanded', 'false'); abrirB.removeAttribute('aria-expanded'); if (form) form.hidden = true; };
     // o formulário só existe depois de aberto: nenhum campo escondido (nem o Autor) fica na tela antes disso
     let form = null, camada = null;      // `camada`: o painel do quadro, quando o formulário está nele (abaixo de 1024 px)
-    const fecharForm = () => { if (camada) { const c = camada; camada = null; c.voltar(); } else if (form) form.hidden = true; abrirB.setAttribute('aria-expanded', 'false'); };
+    const fecharForm = () => { if (camada) { const c = camada; camada = null; c.voltar(); } else if (form) form.hidden = true; abrirB.setAttribute('aria-expanded', 'false'); };   // c.voltar() também chama o aoFechar da camada
     if (jaVirou()) abrirB.textContent = t('Ver pedido');
     function montarForm() {
     form = element('form', undefined, 'lacuna-virar-form'); form.hidden = true; form.noValidate = true;
@@ -651,7 +651,7 @@ window.Quadros.formularios = (() => {
         const titulo = element('h3', t('Virar pergunta ou pedido'), 'form-titulo'); titulo.tabIndex = -1;
         conteudo.append(titulo, dado('p', texto, 'lacuna-virar-texto'), form); form.hidden = false;
         camada = painelDoQuadro; abrirB.setAttribute('aria-expanded', 'true');
-        painelDoQuadro.abrir([conteudo], {origem: abrirB}); form.querySelector('select')?.focus();
+        painelDoQuadro.abrir([conteudo], {origem: abrirB, aoFechar: () => { camada = null; abrirB.setAttribute('aria-expanded', 'false'); }}); form.querySelector('select')?.focus();
         return;
       }
       if (!form) { montarForm(); raiz.insertBefore(form, estado); form.hidden = false; abrirB.setAttribute('aria-expanded', 'true'); form.querySelector('select')?.focus(); return; }

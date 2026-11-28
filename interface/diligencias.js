@@ -139,7 +139,16 @@
     event.preventDefault();if(busy||!response)return;const files=[...$('diligencias-arquivos').files];if(!files.length)return;
     if(files.reduce((n,f)=>n+f.size,0)>50*1024*1024){fail('diligencias-resposta-erro','O lote excede 50 MB. Divida-o antes de cadastrar.');return;}
     busy=true;controls();fail('diligencias-resposta-erro');
-    try{const arquivos=await Promise.all(files.map(encodeFile));const result=await api('cadastrar',{caso:response.item.caso,arquivos,natureza:$('diligencias-natureza').value});
+    try{
+      // O envio de arquivos da resposta também precisa do aviso de sigilo confirmado NESTA apuração. O estado vem do servidor (o inventário da apuração da diligência), nunca da
+      // caixa marcada nesta carga da página: sem a confirmação gravada, a tela manda confirmar em Documentos em vez de enviar.
+      let versao;
+      if(window.Documentos?.sigilo){
+        let aviso=null;try{aviso=await window.Documentos.sigilo.consultar(response.item.caso);}catch(_){/* sem o estado, o servidor decide */}
+        if(aviso?.versao&&!aviso.confirmado){fail('diligencias-resposta-erro','Confirme o aviso de sigilo em Documentos para enviar arquivos. Nada foi cadastrado.');return;}
+        versao=aviso?.versao||undefined;
+      }
+      const arquivos=await Promise.all(files.map(encodeFile));const result=await api('cadastrar',{caso:response.item.caso,arquivos,natureza:$('diligencias-natureza').value,...(versao?{aviso_sigilo:versao}:{})});
       const receipt=$('diligencias-recibo');receipt.replaceChildren(element('h3','Recibo do cadastro'),element('p',`${result.recebidos} recebidos · ${result.novos} novos · ${result.duplicados} duplicados.`));
       for(const file of result.arquivos){receipt.append(element('p',`${file.nome_recebido} · ${file.estado}`));if(file.extracao_pdf)receipt.append(element('p',`${file.extracao_pdf.paginas_com_texto} de ${file.extracao_pdf.paginas_pdf??'?'} páginas com texto · ${file.extracao_pdf.estado}`,'small'));}
       receipt.append(Leitura.tecnicos(element('pre',JSON.stringify(result,null,2),'raw-briefing')));receipt.hidden=false;
