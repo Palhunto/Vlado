@@ -83,6 +83,107 @@
       caixa.append(element('p', quando(p.em_utc), 'small'));
       return caixa;
     }
+
+    // --- Dossiê (item 7, R-DOS-3; componentes.md#dossie): o que a frase publicada é e, sem documento, a justificativa do editor ----------------------------------------------
+    const TIPOS_ENUNCIADO = [['fato_documentado', 'Fato documentado'], ['alegacao_atribuida', 'Alegação atribuída'], ['inferencia', 'Inferência da reportagem'], ['calculo', 'Cálculo'], ['opiniao', 'Opinião ou análise']];
+    const TIPOS_JUSTIFICATIVA = [['fonte_protegida', 'Fonte protegida'], ['fato_notorio', 'Fato notório'], ['opiniao', 'Opinião'], ['entrevista_gravada_sob_guarda', 'Entrevista gravada sob guarda']];
+    const nomeDe = (lista, id) => t((lista.find(x => x[0] === id) || [])[1] || id || '');
+    const quemEQuando = marca => marca ? t('Registrado por {nome} em {quando}', {nome: marca.autor || '', quando: marca.em_utc ? quando(marca.em_utc) : ''}) : '';
+    // O tipo de enunciado é do repórter e do dono (redacao-classificar): a lista é obrigatória, e o que cada tipo pede aparece só nele
+    function blocoEnunciado(casoId, visao, a, recarregar) {
+      const caixa = element('section', undefined, 'redacao-enunciado');
+      caixa.append(element('h5', t('Tipo de enunciado')));
+      const atual = a.enunciado;
+      if (atual) {
+        caixa.append(element('p', nomeDe(TIPOS_ENUNCIADO, atual.tipo), 'redacao-enunciado-tipo'));
+        if (atual.atribuicao) caixa.append(Q.dado('p', `${t('Quem disse')}: ${atual.atribuicao.quem}${atual.atribuicao.onde ? ` · ${atual.atribuicao.onde}` : ''} · ${atual.atribuicao.identificada_na_materia ? t('identificada na matéria') : t('não identificada na matéria')}`, 'small'));
+        if (atual.calculo) {
+          const c = atual.calculo; caixa.append(Q.dado('p', `${c.formula} = ${c.resultado} ${c.unidade}`, 'small'));
+          const ul = element('ul', undefined, 'quadro-lista'); for (const o of c.operandos) ul.append(Q.dado('li', `${o.rotulo}: ${o.valor}${o.localizador ? ` (${o.localizador})` : ''}`, 'small')); caixa.append(ul);
+        }
+        caixa.append(element('p', quemEQuando(atual.marca), 'small'));
+      } else caixa.append(element('p', t('Falta o tipo de enunciado: o dossiê mostra esta afirmação como incompleta.'), 'notice redacao-falta'));
+      if (!comConta()) return caixa;
+      if (!capaz('redacao-classificar')) { if (!atual) caixa.append(element('p', t('O tipo de enunciado é registrado por quem escreveu a matéria.'), 'small')); return caixa; }
+      const form = element('form', undefined, 'redacao-form redacao-enunciado-form'); form.noValidate = true;
+      const v = {tipo: atual?.tipo || '', quem: atual?.atribuicao?.quem || '', onde: atual?.atribuicao?.onde || '', identificada: atual?.atribuicao?.identificada_na_materia === true,
+        formula: atual?.calculo?.formula || '', unidade: atual?.calculo?.unidade || '', resultado: atual?.calculo?.resultado || '', operandos: atual?.calculo ? atual.calculo.operandos.map(o => ({...o})) : [{rotulo: '', valor: '', localizador: ''}]};
+      const grupo = element('fieldset', undefined, 'redacao-tipos'); grupo.append(element('legend', t('Tipo de enunciado'), 'small'));
+      const atribuicao = element('div', undefined, 'redacao-atribuicao'), calculo = element('div', undefined, 'redacao-calculo');
+      const mostrar = () => { atribuicao.hidden = v.tipo !== 'alegacao_atribuida'; calculo.hidden = v.tipo !== 'calculo'; };
+      for (const [id, nome] of TIPOS_ENUNCIADO) {
+        const l = element('label', undefined, 'lai-opcao'), r = element('input'); r.type = 'radio'; r.name = `tipo-${a.id}`; r.value = id; r.setAttribute('value', id); r.checked = v.tipo === id;
+        r.addEventListener('change', () => { v.tipo = id; mostrar(); }); l.append(r, element('span', t(nome))); grupo.append(l);
+      }
+      const campo = (rotulo, chave, maximo, alvo = v, tipo = 'text') => { const i = element('input'); i.type = tipo; i.maxLength = maximo; i.value = alvo[chave] || ''; i.addEventListener('input', () => { alvo[chave] = i.value; }); return rotulado(rotulo, i); };
+      const identificada = element('input'); identificada.type = 'checkbox'; identificada.checked = v.identificada; identificada.addEventListener('change', () => { v.identificada = identificada.checked; });
+      const rotuloIdent = element('label', undefined, 'lai-opcao'); rotuloIdent.append(identificada, element('span', t('A pessoa é identificada na matéria')));
+      atribuicao.append(campo('Quem disse', 'quem', 200), campo('Onde foi dito (opcional)', 'onde', 300), rotuloIdent);
+      const operandos = element('div', undefined, 'redacao-operandos');
+      const desenharOperandos = () => {
+        operandos.replaceChildren();
+        v.operandos.forEach((o, i) => {
+          const bloco = element('fieldset', undefined, 'redacao-operando'); bloco.append(element('legend', `${t('Operando')} ${i + 1}`, 'small'));
+          bloco.append(campo('Rótulo do operando', 'rotulo', 100, o), campo('Valor do operando', 'valor', 100, o), campo('Localizador (opcional)', 'localizador', 200, o));
+          if (v.operandos.length > 1) { const tirar = Q.botao(t('Tirar o operando')); tirar.addEventListener('click', () => { v.operandos.splice(i, 1); desenharOperandos(); }); bloco.append(tirar); }
+          operandos.append(bloco);
+        });
+        if (v.operandos.length < 20) { const mais = Q.botao(`+ ${t('Operando')}`); mais.addEventListener('click', () => { v.operandos.push({rotulo: '', valor: '', localizador: ''}); desenharOperandos(); }); operandos.append(mais); }
+      };
+      desenharOperandos();
+      calculo.append(campo('Fórmula', 'formula', 500), operandos, campo('Unidade', 'unidade', 40), campo('Resultado', 'resultado', 100));
+      mostrar();
+      const autorC = Q.formularios?.campoAutor?.() || null;
+      const erro = element('p', '', 'form-erro'); erro.setAttribute('role', 'alert'); erro.hidden = true;
+      const enviar = element('button', t(atual ? 'Alterar o tipo' : 'Registrar o tipo')); enviar.type = 'submit';
+      form.addEventListener('submit', async ev => {
+        ev.preventDefault(); erro.hidden = true;
+        if (!v.tipo) { erro.textContent = t('Escolha o tipo de enunciado.'); erro.hidden = false; return; }
+        if (autorC && !autorC.conferir()) return;
+        const corpo = {caso: casoId, requisicao_id: rid(), autor: autorC ? autorC.autor() : '', id: visao.id, anterior_sha256: visao.sha256, afirmacao_id: a.id, tipo: v.tipo};
+        if (v.tipo === 'alegacao_atribuida') corpo.atribuicao = {quem: v.quem, ...(v.onde.trim() ? {onde: v.onde} : {}), identificada_na_materia: v.identificada};
+        if (v.tipo === 'calculo') corpo.calculo = {formula: v.formula, operandos: v.operandos.map(o => ({rotulo: o.rotulo, valor: o.valor, ...(o.localizador ? {localizador: o.localizador} : {})})), unidade: v.unidade, resultado: v.resultado};
+        enviar.disabled = true; enviar.textContent = t('Registrando…');
+        try { const nova = await api('redacao-classificar', corpo); recarregar(nova, a.id); Q.sugestoes?.anunciar?.(t('Tipo de enunciado registrado.')); }
+        catch (e2) { erro.textContent = e2.message; erro.hidden = false; enviar.disabled = false; enviar.textContent = t(atual ? 'Alterar o tipo' : 'Registrar o tipo'); }
+      });
+      form.append(grupo, atribuicao, calculo, ...(autorC ? [autorC] : []), erro, enviar);
+      const abrir = Q.botao(t(atual ? 'Alterar o tipo' : 'Escolher o tipo')); abrir.setAttribute('aria-expanded', String(!atual)); form.hidden = !!atual;
+      abrir.addEventListener('click', () => { form.hidden = !form.hidden; abrir.setAttribute('aria-expanded', String(!form.hidden)); });
+      caixa.append(...(atual ? [abrir] : []), form);
+      return caixa;
+    }
+    // A justificativa de uma afirmação sem documento é do editor e do dono (redacao-justificar): fonte protegida, fato notório, opinião ou entrevista sob guarda, com o motivo
+    function blocoJustificativa(casoId, visao, a, recarregar) {
+      const caixa = element('section', undefined, 'redacao-justificativa');
+      caixa.append(element('h5', t('Justificativa sem documento')));
+      const atual = a.justificativa;
+      if (atual) { caixa.append(element('p', nomeDe(TIPOS_JUSTIFICATIVA, atual.tipo), 'redacao-enunciado-tipo'), Q.dado('p', atual.motivo, 'small'), element('p', quemEQuando(atual.marca), 'small')); }
+      else caixa.append(element('p', t('Sem suporte documental e sem justificativa: isto impede a versão de entrega do dossiê.'), 'notice redacao-falta'));
+      if (!comConta() || !capaz('redacao-justificar')) return caixa;
+      const form = element('form', undefined, 'redacao-form'); form.noValidate = true;
+      const tipo = opcoes(Object.fromEntries(TIPOS_JUSTIFICATIVA), 'Escolha o tipo da justificativa'); tipo.value = atual?.tipo || '';
+      const motivo = element('textarea'); motivo.maxLength = 500; motivo.rows = 3; motivo.value = atual?.motivo || '';
+      const autorC = Q.formularios?.campoAutor?.() || null;
+      const erro = element('p', '', 'form-erro'); erro.setAttribute('role', 'alert'); erro.hidden = true;
+      const enviar = element('button', t(atual ? 'Alterar a justificativa' : 'Registrar a justificativa')); enviar.type = 'submit';
+      const enviarCom = async (justificativa, botao, rotuloVolta) => {
+        erro.hidden = true; if (autorC && !autorC.conferir()) return;
+        botao.disabled = true; botao.textContent = t('Registrando…');
+        try { const nova = await api('redacao-justificar', {caso: casoId, requisicao_id: rid(), autor: autorC ? autorC.autor() : '', id: visao.id, anterior_sha256: visao.sha256, afirmacao_id: a.id, justificativa}); recarregar(nova, a.id); Q.sugestoes?.anunciar?.(t('Justificativa registrada.')); }
+        catch (e2) { erro.textContent = e2.message; erro.hidden = false; botao.disabled = false; botao.textContent = rotuloVolta; }
+      };
+      form.addEventListener('submit', ev => {
+        ev.preventDefault();
+        if (!tipo.value) { erro.textContent = t('Escolha o tipo da justificativa.'); erro.hidden = false; return; }
+        if (!motivo.value.trim()) { erro.textContent = t('Falta o motivo. Diga por que a afirmação não tem documento.'); erro.hidden = false; motivo.focus(); return; }
+        enviarCom({tipo: tipo.value, motivo: motivo.value.trim()}, enviar, t(atual ? 'Alterar a justificativa' : 'Registrar a justificativa'));
+      });
+      form.append(rotulado('Tipo da justificativa', tipo), rotulado('Motivo', motivo), ...(autorC ? [autorC] : []), erro, enviar);
+      if (atual) { const retirar = Q.botao(t('Retirar a justificativa')); retirar.addEventListener('click', () => enviarCom(null, retirar, t('Retirar a justificativa'))); form.append(retirar); }
+      caixa.append(form);
+      return caixa;
+    }
     function formRevisao(casoId, visao, a, recarregar) {
       const caixa = element('div', undefined, 'redacao-revisao');
       if (a.revisao_humana) {
@@ -191,7 +292,10 @@
         });
         suporte.append(...(autorC ? [autorC] : []), ligar, retornoLigar);
       }
-      painel.append(...(a.pedido_aberto ? [blocoDoPedido(a.pedido_aberto)] : []), sinais, suporte, formRevisao(casoId, visao, a, recarregar));
+      // o dossiê: o tipo de enunciado em toda afirmação e, sem documento, a justificativa (R-DOS-3)
+      const semDocumento = a.estado === 'sem_suporte' || a.estado_automatico === 'sem_suporte' || !!a.justificativa;
+      painel.append(...(a.pedido_aberto ? [blocoDoPedido(a.pedido_aberto)] : []), sinais, suporte, blocoEnunciado(casoId, visao, a, recarregar),
+        ...(semDocumento ? [blocoJustificativa(casoId, visao, a, recarregar)] : []), formRevisao(casoId, visao, a, recarregar));
       return painel;
     }
     function conferencia(painel, casoId, visao, focoInicial) {
@@ -243,6 +347,8 @@
         for (const p of visao.pedidos_sem_frase) sem.append(blocoDoPedido(p, p.frase_origem));
         extras.push(sem);
       }
+      const semTipo = visao.afirmacoes.filter(a => (a.faltam_no_enunciado || []).includes('tipo_de_enunciado')).length;
+      if (semTipo) extras.push(element('p', t(semTipo === 1 ? '{n} afirmação sem tipo de enunciado' : '{n} afirmações sem tipo de enunciado', {n: semTipo}), 'redacao-fila-contador redacao-sem-tipo'));
       const grade = element('div', undefined, 'redacao-grade');
       grade.append(textoMarcado(visao, escolher), lado);
       painel.replaceChildren(cabeca, ...extras, element('p', t(visao.aviso), 'small quadro-aviso'), legenda(), grade);

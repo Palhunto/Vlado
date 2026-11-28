@@ -806,3 +806,12 @@ button[aria-disabled="true"]{cursor:progress}
 .custo-linha{margin:4px 0 8px;color:var(--theme-muted)}
 .custo-aviso{color:var(--theme-warning);font-weight:600}
 #codex-execucao-gasto,#codex-custo-final{color:var(--theme-muted)}
+
+/* Dossiê, tipo de enunciado e justificativa (redacao.js; componentes.md#dossie, R-DOS-3): no painel da afirmação, abaixo da evidência ligada; o que falta aparece como aviso, nunca some. */
+.redacao-enunciado,.redacao-justificativa{display:flex;flex-direction:column;gap:8px;margin:12px 0}
+.redacao-enunciado h5,.redacao-justificativa h5{margin:0}
+.redacao-enunciado-tipo{margin:0;font-weight:600}
+.redacao-falta{margin:0}
+.redacao-tipos{display:flex;flex-direction:column;gap:6px;border:0;padding:0;margin:0}
+.redacao-operando{display:flex;flex-direction:column;gap:6px;border:1px solid var(--theme-line);border-radius:8px;padding:8px;margin:0 0 8px}
+.redacao-sem-tipo{display:inline-block;margin:4px 0}

@@ -349,6 +349,117 @@ test('M5: o resumo concorda em número, em português e em inglês', async () =>
   assert.match(lacunaEn, /1 piece of evidence prompts this gap/);
 });
 
+// Dossiê (item 7, R-DOS-3): o tipo de enunciado de cada afirmação (repórter e dono) e a justificativa de quem não tem documento (editor e dono). Servidor: 0bddaea (redacao-classificar, redacao-justificar).
+const SEM_TIPO = () => {
+  const v = structuredClone(VISAO);
+  for (const a of v.afirmacoes) Object.assign(a, {identificador: 'AF-alfa-0' + (v.afirmacoes.indexOf(a) + 1), enunciado: null, justificativa: null, faltam_no_enunciado: ['tipo_de_enunciado']});
+  v.afirmacoes[1].estado = 'sem_suporte'; v.afirmacoes[1].estado_automatico = 'sem_suporte';
+  v.resumo.sem_tipo_de_enunciado = 2;
+  return v;
+};
+const REPORTER = ['redacao-criar', 'redacao-classificar', 'redacao-vincular', 'redacao-pendencias'], EDITOR = ['redacao-revisar', 'redacao-justificar', 'redacao-pendencias'];
+const radio = (painel, id) => painel.querySelector(`.redacao-tipos input[value="${id}"]`);
+const marcar = no => { no.checked = true; no.dispatchEvent(new (no.ownerDocument.defaultView.Event)('change', {bubbles: true})); };
+const digitar = (no, v) => { no.value = v; no.dispatchEvent(new (no.ownerDocument.defaultView.Event)('input', {bubbles: true})); };
+
+test('dossiê: a afirmação sem tipo de enunciado aparece como incompleta (aviso no painel e contagem acima do texto) para quem lê', async () => {
+  const f = await abrir({modo: 'piloto', respostas: {'redacao-conferir': SEM_TIPO()}, capacidades: ['redacao-pendencias']});
+  const painel = await f.conferir();
+  assert.equal(painel.querySelector('.redacao-sem-tipo').textContent, '2 afirmações sem tipo de enunciado');
+  painel.querySelector('.redacao-afirmacao').click(); await f.mesa.esperar(2);
+  const bloco = painel.querySelector('.redacao-enunciado');
+  assert.match(bloco.textContent, /Falta o tipo de enunciado: o dossiê mostra esta afirmação como incompleta\./);
+  assert.match(bloco.textContent, /O tipo de enunciado é registrado por quem escreveu a matéria\./); assert.equal(bloco.querySelector('form'), null, 'o leitor e o editor não classificam');
+});
+
+test('o repórter registra o tipo: a lista é obrigatória e o que cada tipo pede aparece só nele; grava por redacao-classificar', async () => {
+  const f = await abrir({modo: 'piloto', respostas: {'redacao-conferir': SEM_TIPO()}, capacidades: REPORTER});
+  const painel = await f.conferir(); painel.querySelector('.redacao-afirmacao').click(); await f.mesa.esperar(2);
+  const form = painel.querySelector('.redacao-enunciado-form'); assert.equal(form.hidden, false, 'sem tipo, o formulário já está aberto');
+  assert.deepEqual([...form.querySelectorAll('.redacao-tipos label')].map(l => l.textContent), ['Fato documentado', 'Alegação atribuída', 'Inferência da reportagem', 'Cálculo', 'Opinião ou análise']);
+  assert.equal(form.querySelectorAll('.redacao-tipos input:checked').length, 0, 'nada pré-marcado');
+  assert.equal(form.querySelector('.redacao-atribuicao').hidden, true); assert.equal(form.querySelector('.redacao-calculo').hidden, true);
+  form.requestSubmit(); await f.mesa.esperar(4);
+  assert.equal(f.chamadas('redacao-classificar').length, 0); assert.equal(form.querySelector('.form-erro').textContent, 'Escolha o tipo de enunciado.');
+  marcar(radio(painel, 'fato_documentado')); form.requestSubmit(); await f.mesa.esperar(8);
+  const [c] = f.chamadas('redacao-classificar');
+  assert.match(c.dados.requisicao_id, /^[0-9a-f]{32}$/); delete c.dados.requisicao_id;
+  assert.deepEqual(c.dados, {caso: 'alfa', autor: '', id: VISAO.id, anterior_sha256: VISAO.sha256, afirmacao_id: VISAO.afirmacoes[0].id, tipo: 'fato_documentado'});
+});
+
+test('alegação atribuída pede quem disse e se a pessoa é identificada; cálculo pede fórmula, operandos, unidade e resultado', async () => {
+  const f = await abrir({modo: 'piloto', respostas: {'redacao-conferir': SEM_TIPO()}, capacidades: REPORTER});
+  const painel = await f.conferir(); painel.querySelector('.redacao-afirmacao').click(); await f.mesa.esperar(2);
+  const form = painel.querySelector('.redacao-enunciado-form');
+  marcar(radio(painel, 'alegacao_atribuida')); assert.equal(form.querySelector('.redacao-atribuicao').hidden, false); assert.equal(form.querySelector('.redacao-calculo').hidden, true);
+  const [quem, onde] = form.querySelectorAll('.redacao-atribuicao input[type="text"]'); digitar(quem, 'Secretário de Obras'); digitar(onde, 'Audiência de 12/11');
+  form.querySelector('.redacao-atribuicao input[type="checkbox"]').checked = true; form.querySelector('.redacao-atribuicao input[type="checkbox"]').dispatchEvent(new (f.mesa.janela.Event)('change'));
+  form.requestSubmit(); await f.mesa.esperar(8);
+  assert.deepEqual(f.chamadas('redacao-classificar')[0].dados.atribuicao, {quem: 'Secretário de Obras', onde: 'Audiência de 12/11', identificada_na_materia: true});
+  const g = await abrir({modo: 'piloto', respostas: {'redacao-conferir': SEM_TIPO()}, capacidades: REPORTER});
+  const p2 = await g.conferir(); p2.querySelector('.redacao-afirmacao').click(); await g.mesa.esperar(2);
+  const f2 = p2.querySelector('.redacao-enunciado-form'); marcar(radio(p2, 'calculo')); assert.equal(f2.querySelector('.redacao-calculo').hidden, false);
+  const campos = [...f2.querySelectorAll('.redacao-calculo input[type="text"]')];   // fórmula, rótulo, valor, localizador, unidade, resultado
+  digitar(campos[0], 'pago / contratado'); digitar(campos[1], 'Pago'); digitar(campos[2], '12'); digitar(campos[4], '%'); digitar(campos[5], '80');
+  f2.requestSubmit(); await g.mesa.esperar(8);
+  assert.deepEqual(g.chamadas('redacao-classificar')[0].dados.calculo, {formula: 'pago / contratado', operandos: [{rotulo: 'Pago', valor: '12'}], unidade: '%', resultado: '80'});
+});
+
+test('o tipo já registrado aparece com quem registrou; "Alterar o tipo" abre o formulário preenchido', async () => {
+  const v = SEM_TIPO(); v.afirmacoes[0].enunciado = {tipo: 'alegacao_atribuida', atribuicao: {quem: 'Secretário', onde: 'Audiência', identificada_na_materia: false}, calculo: null, marca: {autor: 'Rui Castro', origem_autoria: 'conta', sequencia: 1, em_utc: '2026-11-20T12:00:00+00:00'}};
+  v.afirmacoes[0].faltam_no_enunciado = [];
+  const f = await abrir({modo: 'piloto', respostas: {'redacao-conferir': v}, capacidades: REPORTER});
+  const painel = await f.conferir(); painel.querySelector('.redacao-afirmacao').click(); await f.mesa.esperar(2);
+  const bloco = painel.querySelector('.redacao-enunciado');
+  assert.match(bloco.textContent, /Alegação atribuída/); assert.match(bloco.textContent, /Quem disse: Secretário · Audiência · não identificada na matéria/); assert.match(bloco.textContent, /Registrado por Rui Castro em /);
+  assert.doesNotMatch(bloco.textContent, /Falta o tipo/); const form = bloco.querySelector('form'); assert.equal(form.hidden, true);
+  [...bloco.querySelectorAll('button')].find(b => b.textContent === 'Alterar o tipo').click();
+  assert.equal(form.hidden, false); assert.equal(radio(painel, 'alegacao_atribuida').checked, true); assert.equal(form.querySelector('.redacao-atribuicao input[type="text"]').value, 'Secretário');
+  assert.equal(painel.querySelector('.redacao-sem-tipo').textContent, '1 afirmação sem tipo de enunciado');
+});
+
+test('a justificativa sem documento é do editor: aparece só na afirmação sem suporte, exige tipo e motivo, grava por redacao-justificar e pode ser retirada', async () => {
+  const f = await abrir({modo: 'piloto', respostas: {'redacao-conferir': SEM_TIPO()}, capacidades: EDITOR});
+  const painel = await f.conferir();
+  painel.querySelectorAll('.redacao-afirmacao')[0].click(); await f.mesa.esperar(2); assert.equal(painel.querySelector('.redacao-justificativa'), null, 'só a afirmação sem suporte documental');
+  painel.querySelectorAll('.redacao-afirmacao')[1].click(); await f.mesa.esperar(2);
+  const bloco = painel.querySelector('.redacao-justificativa'); assert.match(bloco.textContent, /Sem suporte documental e sem justificativa: isto impede a versão de entrega do dossiê\./);
+  const form = bloco.querySelector('form'), tipo = form.querySelector('select'), motivo = form.querySelector('textarea');
+  assert.deepEqual([...tipo.options].map(o => o.textContent), ['Escolha o tipo da justificativa', 'Fonte protegida', 'Fato notório', 'Opinião', 'Entrevista gravada sob guarda']);
+  form.requestSubmit(); await f.mesa.esperar(4); assert.equal(form.querySelector('.form-erro').textContent, 'Escolha o tipo da justificativa.');
+  tipo.value = 'fato_notorio'; form.requestSubmit(); await f.mesa.esperar(4); assert.match(form.querySelector('.form-erro').textContent, /Falta o motivo\./); assert.equal(f.chamadas('redacao-justificar').length, 0);
+  motivo.value = 'Dado público e amplamente divulgado.'; form.requestSubmit(); await f.mesa.esperar(8);
+  const [c] = f.chamadas('redacao-justificar'); assert.deepEqual(c.dados.justificativa, {tipo: 'fato_notorio', motivo: 'Dado público e amplamente divulgado.'}); assert.equal(c.dados.afirmacao_id, VISAO.afirmacoes[1].id);
+  const com = SEM_TIPO(); com.afirmacoes[1].justificativa = {tipo: 'fonte_protegida', motivo: 'Fonte pediu anonimato.', marca: {autor: 'Ana Lima', origem_autoria: 'conta', sequencia: 2, em_utc: '2026-11-20T15:02:00+00:00'}};
+  const g = await abrir({modo: 'piloto', respostas: {'redacao-conferir': com}, capacidades: EDITOR}); const p2 = await g.conferir();
+  p2.querySelectorAll('.redacao-afirmacao')[1].click(); await g.mesa.esperar(2);
+  const b2 = p2.querySelector('.redacao-justificativa'); assert.match(b2.textContent, /Fonte protegida/); assert.match(b2.textContent, /Fonte pediu anonimato\./); assert.doesNotMatch(b2.textContent, /impede a versão de entrega/);
+  [...b2.querySelectorAll('button')].find(b => b.textContent === 'Retirar a justificativa').click(); await g.mesa.esperar(8);
+  assert.equal(g.chamadas('redacao-justificar')[0].dados.justificativa, null, 'retirar manda null');
+});
+
+test('quem não é editor nem dono vê a justificativa, mas não o formulário; o repórter não justifica e o editor não classifica', async () => {
+  const f = await abrir({modo: 'piloto', respostas: {'redacao-conferir': SEM_TIPO()}, capacidades: REPORTER});
+  const painel = await f.conferir(); painel.querySelectorAll('.redacao-afirmacao')[1].click(); await f.mesa.esperar(2);
+  assert.equal(painel.querySelector('.redacao-justificativa').querySelector('form'), null, 'o repórter não justifica');
+  assert.ok(painel.querySelector('.redacao-enunciado-form'), 'mas classifica');
+  const e = await abrir({modo: 'piloto', respostas: {'redacao-conferir': SEM_TIPO()}, capacidades: EDITOR}); const p2 = await e.conferir(); p2.querySelectorAll('.redacao-afirmacao')[1].click(); await e.mesa.esperar(2);
+  assert.equal(p2.querySelector('.redacao-enunciado-form'), null, 'o editor não classifica'); assert.ok(p2.querySelector('.redacao-justificativa form'));
+  const local = await abrir({modo: 'local', respostas: {'redacao-conferir': SEM_TIPO()}}); const p3 = await local.conferir(); p3.querySelector('.redacao-afirmacao').click(); await local.mesa.esperar(2);
+  assert.equal(p3.querySelector('.redacao-enunciado-form'), null, 'o modo local não registra');
+});
+
+test('em inglês o tipo de enunciado, a justificativa e as mensagens saem em inglês', async () => {
+  const f = await abrir({modo: 'piloto', idioma: 'en', respostas: {'redacao-conferir': SEM_TIPO()}, capacidades: [...REPORTER, ...EDITOR]});
+  const painel = await f.conferir();
+  assert.equal(painel.querySelector('.redacao-sem-tipo').textContent, '2 claims without a statement type');
+  painel.querySelectorAll('.redacao-afirmacao')[1].click(); await f.mesa.esperar(2);
+  assert.deepEqual([...painel.querySelectorAll('.redacao-tipos label')].map(l => l.textContent), ['Documented fact', 'Attributed claim', 'Reporting inference', 'Calculation', 'Opinion or analysis']);
+  assert.match(painel.querySelector('.redacao-enunciado').textContent, /The statement type is missing: the dossier shows this claim as incomplete\./);
+  assert.match(painel.querySelector('.redacao-justificativa').textContent, /No documentary support and no justification: this blocks the delivery version of the dossier\./);
+  assert.deepEqual([...painel.querySelector('.redacao-justificativa select').options].map(o => o.textContent), ['Choose the justification type', 'Protected source', 'Common knowledge', 'Opinion', 'Recorded interview in safekeeping']);
+});
+
 test('em inglês as duas telas aparecem traduzidas', async () => {
   const f = await abrir({idioma: 'en', modo: 'piloto'});
   assert.deepEqual(f.mesa.janela.abas.map(a => a.rotulo), ['Claim review', 'Interviews and requests']);
