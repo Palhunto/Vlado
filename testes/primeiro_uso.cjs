@@ -94,3 +94,33 @@ test('a área de envio do exemplo: "O exemplo não recebe documentos. Para os se
   assert.match(texto(en.mesa.$('documentos-exemplo')), /The example does not accept documents\. To use your own, create an investigation\./); assert.equal(texto(en.mesa.$('contexto-exemplo')), 'Example');
   const real = abrir({estado: pronto(), url: 'http://127.0.0.1:8765/?area=documentos&caso=alfa'}); await espera(real); assert.equal(real.mesa.$('documentos-exemplo').hidden, true);
 });
+
+
+test('exemplo em segundo plano: exemplo-criar responde "montando", a tela segue em "Preparando…", consulta o estado até "pronto" e só então entra no exemplo e inicia o tour', async () => {
+  const f = abrir({estado: {tour: null, exemplo: {estado: 'ausente'}}, casos: [REAL],
+    criar: (op, dados, corrente) => { corrente.estado = {tour: null, exemplo: {estado: 'montando'}}; return structuredClone(corrente.estado); }});
+  f.mesa.janela.PrimeiroUso.configurar({intervalo: 20, limite: 5000});
+  await f.mesa.esperar(8); await new Promise(r => setTimeout(r, 60));
+  assert.equal(f.chamadas('exemplo-criar').length, 1); assert.equal(f.mesa.$('primeiro-uso-aviso').hidden, false); assert.match(texto(f.mesa.$('primeiro-uso-aviso')), /Preparando a apuração de exemplo…/);
+  assert.ok(f.chamadas('primeiro-uso-estado').length >= 2, 'consultou de novo');
+  assert.notEqual(f.mesa.janela.contextoCaso(), EXEMPLO.id, 'ainda montando: não entrou no exemplo');
+  f.corrente.estado = pronto({tour: null}); f.trocar([REAL, EXEMPLO]); await espera(f); await espera(f);
+  assert.equal(f.chamadas('exemplo-criar').length, 1, 'não cria outro'); assert.equal(f.mesa.$('primeiro-uso-aviso').hidden, true);
+  assert.equal(f.mesa.janela.contextoCaso(), EXEMPLO.id); assert.deepEqual(f.mesa.erros, []);
+});
+
+test('exemplo em segundo plano: a consulta termina em "erro" (mostra "não ficou pronta") e, depois do limite, também; o menu Ajuda não oferece nada enquanto monta', async () => {
+  const erro = abrir({estado: {tour: null, exemplo: {estado: 'ausente'}}, casos: [REAL],
+    criar: (op, dados, corrente) => { corrente.estado = {tour: null, exemplo: {estado: 'montando'}}; return structuredClone(corrente.estado); }});
+  erro.mesa.janela.PrimeiroUso.configurar({intervalo: 20, limite: 5000});
+  await erro.mesa.esperar(8); await new Promise(r => setTimeout(r, 50)); erro.corrente.estado = {tour: null, exemplo: {estado: 'erro', motivo: 'x'}}; await espera(erro); await espera(erro);
+  assert.match(texto(erro.mesa.$('primeiro-uso-aviso')), /A apuração de exemplo não ficou pronta\. Tente de novo em Ajuda\./); assert.equal(erro.chamadas('exemplo-criar').length, 1);
+  const demora = abrir({estado: {tour: null, exemplo: {estado: 'montando'}}, casos: [REAL]});
+  demora.mesa.janela.PrimeiroUso.configurar({intervalo: 15, limite: 120});
+  await demora.mesa.esperar(8); await new Promise(r => setTimeout(r, 40));
+  assert.equal(demora.chamadas('exemplo-criar').length, 0, 'já montando: só espera, não cria outro');
+  demora.mesa.$('mesa-ajuda').click(); await demora.mesa.esperar(8);
+  assert.deepEqual([...demora.mesa.doc.querySelectorAll('#mesa-ajuda-menu [role=menuitem]')], [], 'sem itens enquanto monta (o servidor recusa remover)'); demora.mesa.$('mesa-ajuda').click();
+  await new Promise(r => setTimeout(r, 250)); await demora.mesa.esperar(8);
+  assert.match(texto(demora.mesa.$('primeiro-uso-aviso')), /não ficou pronta/); assert.deepEqual(demora.mesa.erros, []);
+});

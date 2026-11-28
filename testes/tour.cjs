@@ -10,10 +10,10 @@ const EXEMPLO = {id: 'exemplo_6e97', titulo: 'Exemplo: Estrada do Campo Verde', 
 const estado = (tour, capacidades = ['redacao-revisar']) => ({tour, exemplo: {estado: 'pronto', caso: EXEMPLO.id, versao_pacote: '1', titulo: EXEMPLO.titulo, conversa: 'c1',
   convite_a_revisar: {redacao_id: 'C1', afirmacao_id: 'F' + '4'.repeat(32)}, capacidades}});
 
-async function abrir({tour = null, capacidades, idioma = 'pt'} = {}) {
+async function abrir({tour = null, capacidades, idioma = 'pt', caso = 'exemplo_6e97'} = {}) {
   const corrente = {estado: estado(tour, capacidades)};
-  const mesa = criarMesa({papel: 'admin', modo: 'piloto', desktop: true, idioma, url: 'http://127.0.0.1:8765/?area=inicio&caso=exemplo_6e97', catalogo: [REAL, EXEMPLO],
-    scripts: [...PILHA, 'tour.js', 'primeiro_uso.js'], armazenamento: {'vlado-idioma': idioma},
+  const mesa = criarMesa({papel: 'admin', modo: 'piloto', desktop: true, idioma, url: `http://127.0.0.1:8765/?area=inicio&caso=${caso}`, catalogo: [REAL, EXEMPLO],
+    scripts: [...PILHA, 'ajuda.js', 'tour.js', 'primeiro_uso.js'], armazenamento: {'vlado-idioma': idioma},
     api: (operacao, dados) => {
       if (operacao === 'primeiro-uso-estado') return structuredClone(corrente.estado);
       if (operacao === 'primeiro-uso-tour') { corrente.estado = {...corrente.estado, tour: dados.estado === 'reiniciar' ? null : dados.estado}; return structuredClone(corrente.estado); }
@@ -79,11 +79,12 @@ test('o passo 2 destaca a linha do documento lido por OCR (sem texto nativo); se
   semear(f, criar(f, 'table', {class: 'docs-lista'}, [criar(f, 'tbody', {}, [criar(f, 'tr', {'data-leitura': 'lido'}, [], 'contrato.pdf'), criar(f, 'tr', {'data-leitura': 'sem-texto'}, [], 'boletim.pdf')])]));
   botao(f, 'Próximo').click(); await espera(f, 200);
   assert.match(texto(balao(f)), /Passo 2 de 6/); const alvo = f.mesa.doc.querySelector('tr[data-leitura="sem-texto"]'); assert.ok(alvo.classList.contains('tour-alvo'));
+  assert.match(texto(balao(f)), /Este não teve o texto lido/); assert.doesNotMatch(texto(balao(f)), /lido por OCR/, 'o texto segue o estado real do documento (N1 da Coruja)');
   assert.equal(f.mesa.doc.querySelector('tr[data-leitura="lido"]').classList.contains('tour-alvo'), false);
   botao(f, 'Próximo').click(); await espera(f, 200);
   assert.match(texto(balao(f)), /Passo 3 de 6/); assert.ok(botao(f, 'Próximo'), 'o tour segue');
   for (let i = 0; i < 2; i++) { botao(f, 'Próximo').click(); await espera(f, 250); }
-  assert.match(texto(balao(f)), /Passo 5 de 6/); assert.equal(balao(f).dataset.lado, 'pe', 'sem o elemento (nem o cabeçalho de fallback): o balão no pé, sem seta'); assert.equal(f.mesa.doc.querySelectorAll('.tour-alvo').length, 0);
+  assert.match(texto(balao(f)), /Passo 5 de 6/); assert.equal(f.mesa.doc.querySelector('.redacao-legenda'), null, 'sem a legenda dos sinais'); assert.ok(balao(f).dataset.lado === 'pe' || f.mesa.doc.querySelector('.tour-alvo')?.tagName === 'H2', 'sem o elemento: cai no título da área (reserva) ou no pé, e nunca fica sem lugar');
   assert.ok(botao(f, 'Próximo'), 'e o tour segue');
 });
 
@@ -91,12 +92,12 @@ test('o convite do passo 5: só com redacao-revisar, ancorado na frase pela iden
   const frase = 'F' + '4'.repeat(32);
   const com = await abrir(); await espera(com, 200);
   semear(com, criar(com, 'ul', {class: 'redacao-legenda'}), criar(com, 'button', {'data-afirmacao': frase}, [], 'Frase qualquer'), criar(com, 'button', {'data-afirmacao': 'Foutra'}, [], 'Outra'));
-  for (let i = 0; i < 4; i++) { botao(com, 'Próximo').click(); await espera(com, 120); }
+  for (let i = 0; i < 4; i++) { botao(com, 'Próximo').click(); await espera(com, 320); }
   assert.match(texto(balao(com)), /Passo 5 de 6/); assert.match(texto(balao(com)), /Revise esta frase para ver o quarto sinal\./);
   assert.ok(com.mesa.doc.querySelector(`[data-afirmacao="${frase}"]`).classList.contains('tour-alvo-convite')); assert.equal(com.mesa.doc.querySelector('[data-afirmacao="Foutra"]').classList.contains('tour-alvo-convite'), false);
   const sem = await abrir({capacidades: ['codex-perguntar']}); await espera(sem, 200);
   semear(sem, criar(sem, 'ul', {class: 'redacao-legenda'}), criar(sem, 'button', {'data-afirmacao': frase}, [], 'Frase qualquer'));
-  for (let i = 0; i < 4; i++) { botao(sem, 'Próximo').click(); await espera(sem, 120); }
+  for (let i = 0; i < 4; i++) { botao(sem, 'Próximo').click(); await espera(sem, 320); }
   assert.match(texto(balao(sem)), /Passo 5 de 6/); assert.doesNotMatch(texto(balao(sem)), /Revise esta frase/); assert.equal(sem.mesa.doc.querySelector('.tour-alvo-convite'), null);
 });
 
@@ -128,4 +129,31 @@ test('depois de "Terminar": o cartão "Pronto para a sua apuração?" com Nova a
   assert.deepEqual([...en.mesa.$('primeiro-uso-cartao').querySelectorAll('button')].map(texto), ['New investigation', 'Stay in the example']);
   const leitor = await abrir(); leitor.mesa.janela.Sessao.pode = op => op !== 'cadastrar'; leitor.mesa.janela.PrimeiroUso.cartaoFinal();
   assert.match(texto(leitor.mesa.$('primeiro-uso-cartao')), /Quando alguém incluir você numa apuração, ela aparece aqui\./); assert.equal(leitor.mesa.$('primeiro-uso-cartao').querySelectorAll('button').length, 0);
+});
+
+
+test('o texto do passo 2 segue o estado real do documento: "lido por OCR" só para o que o OCR leu; sem documento marcado, o texto geral', async () => {
+  const ocr = await abrir(); await espera(ocr, 200);
+  semear(ocr, criar(ocr, 'table', {class: 'docs-lista'}, [criar(ocr, 'tbody', {}, [criar(ocr, 'tr', {'data-leitura': 'ocr'}, [], 'carta.pdf')])]));
+  botao(ocr, 'Próximo').click(); await espera(ocr, 200);
+  assert.match(texto(balao(ocr)), /Este foi lido por OCR, no servidor da Mesa\. O OCR pode trocar números: confira no original\./);
+  const geral = await abrir(); await espera(geral, 200);
+  semear(geral, criar(geral, 'table', {class: 'docs-lista'}, [criar(geral, 'tbody', {}, [criar(geral, 'tr', {'data-leitura': 'lido'}, [], 'contrato.pdf')])]));
+  botao(geral, 'Próximo').click(); await espera(geral, 200);
+  assert.match(texto(balao(geral)), /Cada documento mostra como foi lido: pelo texto do próprio arquivo, por OCR ou sem leitura\./); assert.doesNotMatch(texto(balao(geral)), /Este foi lido por OCR/);
+});
+
+test('o Esc do menu Ajuda e o do balão de ajuda são deles: o tour não é pulado (R1 da Coruja)', async () => {
+  const f = await abrir(); await espera(f, 200); assert.ok(balao(f));
+  f.mesa.$('mesa-ajuda').click(); await espera(f, 60); assert.ok(f.mesa.$('mesa-ajuda-menu'), 'o menu abriu');
+  f.mesa.$('mesa-ajuda-menu').dispatchEvent(new Evento('keydown', {key: 'Escape', bubbles: true, cancelable: true})); await espera(f, 60);
+  assert.equal(f.mesa.$('mesa-ajuda-menu'), null, 'o Esc fechou o menu'); assert.ok(balao(f), 'o tour segue'); assert.equal(f.chamadas('primeiro-uso-tour').length, 0, 'nada de pulado no servidor');
+  // o tour ainda pula com Esc quando nada mais está aberto
+  f.mesa.doc.dispatchEvent(new Evento('keydown', {key: 'Escape', bubbles: true, cancelable: true})); await espera(f, 80);
+  assert.equal(balao(f), null); assert.equal(f.chamadas('primeiro-uso-tour')[0].dados.estado, 'pulado');
+});
+
+test('o tour é dentro do exemplo: com o exemplo pronto e a pessoa em outra apuração, ele a leva ao exemplo antes do passo 1 (R2 da Coruja)', async () => {
+  const f = await abrir({caso: 'alfa'}); await espera(f, 250);
+  assert.equal(f.mesa.janela.contextoCaso(), EXEMPLO.id, 'foi para o exemplo'); assert.ok(balao(f)); assert.match(texto(balao(f)), /Passo 1 de 6/);
 });

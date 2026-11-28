@@ -8,10 +8,14 @@ window.PrimeiroUso = (() => {
   const $ = id => document.getElementById(id);
   const no = (tag, classe, texto) => { const n = document.createElement(tag); if (classe) n.className = classe; if (texto !== undefined) n.textContent = texto; return n; };
   const rid = () => window.crypto.randomUUID().replace(/-/g, '').slice(0, 32);
-  const s = {estado: null, criando: false, falhou: false, menuAberto: false};
+  const s = {estado: null, criando: false, falhou: false, menuAberto: false, consulta: 0};
+  // A montagem do exemplo é em segundo plano (contrato da Viga, 28/11): `exemplo-criar`/`-recriar` respondem `montando` na hora e a tela consulta `primeiro-uso-estado` (a cada 1 s, por até 2 minutos)
+  // até `pronto` ou `erro`. `configurar` existe para os testes.
+  let intervalo = 1000, limite = 120000;
   const ativo = () => !window.Sessao?.pode || window.Sessao.pode('primeiro-uso-estado');
   const exemplo = () => s.estado?.exemplo || null;
   const casoDoExemplo = () => (exemplo()?.estado === 'pronto' ? exemplo().caso : null);
+  const montando = () => exemplo()?.estado === 'montando';
   const doCatalogo = id => window.Catalogo?.caso?.(id) || null;
   // Exemplo é o caso do estado do servidor (exemplo.caso) OU o que o catálogo marca com exemplo: true; a tela não confia só no catálogo (B1 da Coruja: ele pode vir sem a marca)
   const ehExemplo = id => !!id && (id === casoDoExemplo() || doCatalogo(id)?.exemplo === true);
@@ -24,7 +28,9 @@ window.PrimeiroUso = (() => {
     if (!ativo()) { desenhar(); return null; }
     try { s.estado = await api('primeiro-uso-estado', {}); } catch { s.estado = null; desenhar(); return null; }
     // Só se cria sozinho quando a pessoa ainda não tem exemplo (ausente): removido é escolha dela, e erro pede "Tente de novo em Ajuda".
+    // Montando (outra aba, ou esta página recarregada no meio): não cria outro, só espera ficar pronto.
     if (exemplo()?.estado === 'ausente') await criar({primeiroAcesso: true});
+    else if (montando()) await aguardar({primeiroAcesso: true});
     desenhar(); window.dispatchEvent(new Event('primeiro-uso-estado'));
     window.Tour?.iniciarSeNovo?.(s.estado);   // tour nunca visto e exemplo pronto: começa já dentro do exemplo
     return s.estado;
@@ -33,11 +39,31 @@ window.PrimeiroUso = (() => {
     s.criando = true; s.falhou = false; desenhar();
     try {
       s.estado = await api(recriar ? 'exemplo-recriar' : 'exemplo-criar', {requisicao_id: rid()});
-      await recarregarCatalogo();
-      if (casoDoExemplo() && (primeiroAcesso || recriar) && typeof window.definirContextoCaso === 'function') window.definirContextoCaso(casoDoExemplo(), {force: true});
+      if (montando()) await consultar();
+      await concluir({primeiroAcesso, recriar});
     } catch { s.falhou = true; }
     s.criando = false; desenhar(); window.dispatchEvent(new Event('primeiro-uso-estado'));
-    return !s.falhou;
+    return !s.falhou && exemplo()?.estado !== 'erro';
+  }
+  // Espera uma montagem que outra aba (ou esta página, antes de recarregar) começou.
+  async function aguardar({primeiroAcesso = false} = {}) {
+    s.criando = true; s.falhou = false; desenhar();
+    try { await consultar(); await concluir({primeiroAcesso}); } catch { s.falhou = true; }
+    s.criando = false; desenhar(); window.dispatchEvent(new Event('primeiro-uso-estado'));
+  }
+  // Consulta o estado até sair de `montando`; passou o limite (ou a consulta falhou), a montagem "não ficou pronta" e a pessoa tenta de novo em Ajuda. Uma consulta nova cancela a anterior.
+  async function consultar() {
+    const minha = ++s.consulta, inicio = Date.now();
+    while (montando()) {
+      if (Date.now() - inicio >= limite) throw new Error('exemplo_demorou');
+      await new Promise(r => setTimeout(r, intervalo));
+      if (minha !== s.consulta) return;   // outra consulta assumiu
+      s.estado = await api('primeiro-uso-estado', {});
+    }
+  }
+  async function concluir({primeiroAcesso = false, recriar = false} = {}) {
+    await recarregarCatalogo();
+    if (casoDoExemplo() && (primeiroAcesso || recriar) && typeof window.definirContextoCaso === 'function') window.definirContextoCaso(casoDoExemplo(), {force: true});
   }
   async function remover() {
     const caso = casoDoExemplo(); if (!caso) return false;
@@ -120,6 +146,7 @@ window.PrimeiroUso = (() => {
   function itens() {
     const lista = [];
     const est = exemplo()?.estado;
+    if (est === 'montando') return lista;   // ainda sendo montado: nada a recriar nem a remover (o servidor recusa)
     if (est === 'pronto') lista.push([t('Ver o tour de novo'), reiniciarTour]);
     if (est && est !== 'pronto') lista.push([t('Recriar a apuração de exemplo'), recriar]);
     if (est === 'pronto') { lista.push([t('Recriar a apuração de exemplo'), recriar]); lista.push([t('Remover a apuração de exemplo'), remover]); }
@@ -130,7 +157,7 @@ window.PrimeiroUso = (() => {
     const botao = $('mesa-ajuda'); if (!botao) return;
     const menu = no('div', 'mesa-ajuda-menu'); menu.id = 'mesa-ajuda-menu'; menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', t('Ajuda'));
     const lista = itens();
-    if (!lista.length) menu.append(no('p', 'small', t('Nada por aqui ainda.')));
+    if (!lista.length) menu.append(no('p', 'small', t(montando() || s.criando ? 'Preparando a apuração de exemplo…' : 'Nada por aqui ainda.')));
     for (const [rotulo, acao] of lista) {
       const item = no('button', 'mesa-ajuda-item', rotulo); item.type = 'button'; item.setAttribute('role', 'menuitem');
       item.addEventListener('click', async () => { fecharMenu(false); await acao(); });
@@ -155,5 +182,5 @@ window.PrimeiroUso = (() => {
     carregar();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ligar); else ligar();
-  return {carregar, criar, recriar, remover, reiniciarTour, estado: () => s.estado, casoDoExemplo, ehExemplo, redesenhar: desenhar, abrirMenu, cartaoFinal};
+  return {configurar: o => { if (Number.isFinite(o?.intervalo)) intervalo = o.intervalo; if (Number.isFinite(o?.limite)) limite = o.limite; }, carregar, criar, recriar, remover, reiniciarTour, estado: () => s.estado, casoDoExemplo, ehExemplo, redesenhar: desenhar, abrirMenu, cartaoFinal};
 })();
