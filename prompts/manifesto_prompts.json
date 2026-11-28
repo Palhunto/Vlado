@@ -1,5 +1,5 @@
 {
-  "versao": "1.5.0",
+  "versao": "1.6.0",
   "modulos": [
     {
       "arquivo": "prompts/00_REGRAS.md",
@@ -7,7 +7,7 @@
     },
     {
       "arquivo": "prompts/01_DESCREVER_CORPUS.md",
-      "sha256": "f8ee481cd3c7b461bb200e0556e707d5e05ded532bc81da106e9fa18d4a2bc9a"
+      "sha256": "a21a69b0cbe6bbb3a28d082c35d90a963f25fd87c12fe8fedce97a0860f12900"
     },
     {
       "arquivo": "prompts/02_PLANEJAR.md",
@@ -15,15 +15,15 @@
     },
     {
       "arquivo": "prompts/03_BUSCAR_E_CRUZAR.md",
-      "sha256": "8b06db671e540ca20d844a3842703957d48b0eab124bf15d58ba36da6bb5e7fe"
+      "sha256": "58c1b75616865c702591f45fbbdfb267945e6d0519276587dff911c998e6fb68"
     },
     {
       "arquivo": "prompts/04_REVISAR_SUPORTE.md",
-      "sha256": "d54dd93207ce66b5b115e548f657fd28a6925464f298928da24fc09cb99367f8"
+      "sha256": "1f6af8bee0bfb11a088db30de85d7c07f17c415b905c342f07034f86e249c63f"
     },
     {
       "arquivo": "prompts/05_SINTETIZAR.md",
-      "sha256": "626f0d6b5f0452bf3cb309cd984427501dab8a0124aa4656355e73347ea46f53"
+      "sha256": "6d60ca422c6ddcd2db92a2673f2843533abb3c71303129d4aa09d8ee15d91f9f"
     },
     {
       "arquivo": "prompts/06_INCORPORAR_REVISAO_HUMANA.md",
@@ -32,11 +32,11 @@
   ],
   "fluxo_completo": {
     "arquivo": "prompts/FLUXO_COMPLETO.md",
-    "sha256": "b817e3c48ad4597876e602762c7e3d83b88fba3fd906d41d0a95864d883b49f9"
+    "sha256": "3f58f9aad60a153efcebf1792c5fad5a7ea0cde5c8140e49f52bef57460540a1"
   },
   "mesa": {
     "arquivo": "prompts/MESA.md",
-    "versao": "1.3.0",
-    "sha256": "c4349f1c718110642f999f7b0e0689d89f9d91dce5ef99a076d0d276fdea34bb"
+    "versao": "1.4.0",
+    "sha256": "15ea7dc8ba1adfffed72d368597707f0b24b2054d0325e7e6705492ec7eab37f"
   }
 }

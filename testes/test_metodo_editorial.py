@@ -3,7 +3,11 @@ montados no FLUXO_COMPLETO.md).
 
 L1 a L6 são as recomendações da auditoria editorial (núcleo fixo da síntese, contraverificação, cobertura, números,
 resposta a cada parte conferida contra os achados, diligências); L8 é a premissa da pergunta; L9, a comparação
-entre processos do mesmo caso. Os textos são genéricos: nenhum fato de caso entra nos prompts.
+entre processos do mesmo caso. Desde a MESA.md 1.4.0 e os prompts 1.6.0, vêm as recomendações da Lupa sobre a R002:
+R13 (o ato reproduzido diz o que decidiu e quando), R4 (o que o corpus traz contra, na resposta), R12 (voto não é
+decisão), R7 (a imagem anunciada é aberta, e a página seguinte também), R1 (a pendência classifica os resultados
+da busca) e R14 (as páginas sem palavra no corpo vão ao inventário). Os textos são genéricos: nenhum fato de caso
+entra nos prompts.
 """
 from pathlib import Path
 import sys
@@ -48,6 +52,28 @@ METODO = [
     ('L9', 'o mesmo documento, parecer ou fundamento aparece em mais de um deles e compar', '03_BUSCAR_E_CRUZAR.md', 'formato:busca'),
     ('L9', 'a diferença de desfecho não prova irregularidade', '03_BUSCAR_E_CRUZAR.md', 'formato:busca'),
     ('L9', 'Numa comparação entre processos, conf', '04_REVISAR_SUPORTE.md', 'formato:revisao'),
+    ('R13', 'o que o ato decidiu e quando, além do motivo que ele dá', '03_BUSCAR_E_CRUZAR.md', 'formato:busca'),
+    ('R13', 'é fundamento do porquê, não só fonte de motivo', '03_BUSCAR_E_CRUZAR.md', 'formato:busca'),
+    ('R13', 'na página inteira que a redação traz o que o ato decidiu e quando', '04_REVISAR_SUPORTE.md', 'formato:revisao'),
+    ('R13', 'o ato do corpus que autoriza ou admite o que a pergunta questiona entra aqui', '05_SINTETIZAR.md',
+     'formato:sintese'),
+    ('R4', '"o que o corpus traz contra", com fonte, ou "nada localizado"', '05_SINTETIZAR.md', 'formato:sintese'),
+    ('R12', 'não há decisão do Pleno no corpus; há votos de relator', '05_SINTETIZAR.md', 'formato:sintese'),
+    ('R12', '("o relator propõe", "o voto conclui"), nunca "foi afastado" ou "foi mantido" sem sujeito',
+     '05_SINTETIZAR.md', 'formato:sintese'),
+    ('R7', 'uma linha terminada em ":" seguida de linhas vazias ou de "Fonte:"', '03_BUSCAR_E_CRUZAR.md', 'formato:busca'),
+    ('R7', 'dessa página e da seguinte, onde o quadro pode continuar, antes de declarar um valor ausente, ilegível ou '
+     'fora do corpus', '03_BUSCAR_E_CRUZAR.md', 'formato:busca'),
+    ('R1', '20 primeiros resultados que ', '04_REVISAR_SUPORTE.md', 'formato:revisao'),
+    ('R1', 'na ordem devolvida (todos, se forem menos)', '04_REVISAR_SUPORTE.md', 'formato:revisao'),
+    ('R14', 'também num corpus antigo', '01_DESCREVER_CORPUS.md', 'formato:inventario'),
+    ('R1', 'Quando o resultado anuncia um quadro, uma tabela ou uma figura, conf', '04_REVISAR_SUPORTE.md',
+     'formato:revisao'),
+    ('R14', '`paginas_sem_corpo` (sem palavra no corpo, só cabeçalho e rodapé: o conteúdo pode estar numa imagem que o '
+     'texto não traz)', '01_DESCREVER_CORPUS.md', 'formato:inventario'),
+    ('R14', '`paginas_imagem_a_conferir` (imagem dentro de página de texto, ou quadro, tabela ou figura anunciados no '
+     'texto)', '01_DESCREVER_CORPUS.md', 'formato:inventario'),
+    ('R14', 'que as páginas não foram mapeadas', '01_DESCREVER_CORPUS.md', 'formato:inventario'),
 ]
 
 
@@ -63,6 +89,15 @@ class MesmoMetodoNosDoisCaminhosTest(unittest.TestCase):
     def test_a_premissa_vem_antes_da_resposta(self):
         for texto in (ler('05_SINTETIZAR.md'), mesa('formato:sintese')):
             self.assertLess(texto.index('"Premissa da pergunta"'), texto.index('"Resposta direta"'))
+
+    def test_campos_novos_da_mesa(self):
+        """Na Mesa, a R12 e a R1 têm campo próprio, que o backend confere (o agente de chat as registra no relatório)."""
+        sintese, revisao = mesa('formato:sintese'), mesa('formato:revisao')
+        self.assertIn('"decisao_colegiada":"ha|nao_ha|nao_se_aplica"', sintese)
+        self.assertNotIn('o backend recusa a oração', sintese)  # N2: announced with the check itself (commit 2)
+        self.assertIn('Toda revisão com acao=pendencia traz "buscas":[{"consulta":', revisao)
+        self.assertIn('"classe":"relevante|irrelevante|ja_usado"', revisao)
+        self.assertIn('como relevante, irrelevante ou já usado cada um dos 20 primeiros', ler('04_REVISAR_SUPORTE.md'))
 
     def test_o_05_tambem_lista_o_sustentado_que_nao_coube(self):
         texto = ler('05_SINTETIZAR.md')
