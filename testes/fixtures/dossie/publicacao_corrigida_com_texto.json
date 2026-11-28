@@ -26,7 +26,7 @@
   }
  ],
  "fora_da_publicacao": [],
- "id": "Uf308a95ff9154b56bda9871be1524613",
+ "id": "U26497fbbfedd49f6abb243048500ff43",
  "publicado_em": {
   "data": "2026-11-25",
   "fuso": "America/Sao_Paulo",
@@ -35,13 +35,13 @@
  },
  "registrada_em_utc": "2026-11-29T15:00:00+00:00",
  "registrada_por": "Ana Lima",
- "sha256": "9d7b15d2b51fd961faf29509020ad3fcfdd72d5f31b5e969e50e2e7889c7981a",
+ "sha256": "9c75d3d2576ab1216e287680c8fb8d8b5b1816aeb852c8bc3b6765d9c2281616",
  "texto": "A fonte declara valor 12. O valor foi pago em 2021. A obra parou em março.",
  "texto_da_mesa": {
   "mudou_desde_o_registro": false,
   "versao_atual": 1
  },
- "texto_id": "C1270b9879f73417a8d762ee0167bdf0a",
+ "texto_id": "C670d9c2b237b446e920e1b0d94efe3c8",
  "texto_sha256": "e3cc587dc6cd60007905beaee8b5536ec258a74ee9722db24e5e62660e7b39ff",
  "titulo": "A obra parada",
  "url": "https://jornal.example/obra-parada",
@@ -49,7 +49,7 @@
  "versao_mesa": 1,
  "vinculos": [
   {
-   "afirmacao_id": "Fb1f49034971bd5c86b19f27d9e3d4b58",
+   "afirmacao_id": "F0b11f466aeaf5789bfc9681a46d460b6",
    "estado": "identica",
    "fim": 25,
    "identificador": "AF-alpha-01",
@@ -59,7 +59,7 @@
    "trecho": "A fonte declara valor 12."
   },
   {
-   "afirmacao_id": "F4ae5999a65aceccac7091e1e7e91fcdb",
+   "afirmacao_id": "Fffbed27f723b1926787864d13bc056f2",
    "estado": "identica",
    "fim": 51,
    "identificador": "AF-alpha-02",
@@ -69,7 +69,7 @@
    "trecho": "O valor foi pago em 2021."
   },
   {
-   "afirmacao_id": "F0b404ac483b0e48a557170cd0b57ff50",
+   "afirmacao_id": "F3a5c9129f7ed6c3a09122a042eddaff0",
    "estado": "identica",
    "fim": 74,
    "identificador": "AF-alpha-03",

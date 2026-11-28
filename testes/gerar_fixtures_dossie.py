@@ -16,6 +16,7 @@ RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / 'scripts'))
 sys.path.insert(0, str(RAIZ / 'testes'))
 import caderno
+import diligencias
 import dossie
 import dossies
 import ocr_conferido
@@ -169,6 +170,34 @@ class Gerar(Base):
             local = {**self.rid(), 'documento_id': doc['documento_id'], 'documento_sha256': doc['sha256'], 'pagina_pdf': 2, 'trecho': 'Outro trecho lido por OCR na mesma página.'}
             gravar('ocr_conferida_local', self.rota('ocr-conferir', {**local, 'autor': 'Ana Lima'}, conta=None))
             self.recusa('erro_ocr_local_sem_nome', lambda: self.rota('ocr-conferir', {**local, **self.rid(), 'trecho': 'Mais um trecho.', 'autor': ''}, conta=None))
+
+    def diligencia(self, destinatario, acao):
+        return diligencias.salvar(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'Ana Lima', 'origem': None, 'acao': acao, 'responsavel': 'Ana Lima',
+                                              'prazo': '2026-11-24', 'tipo': 'outro_lado', 'destinatario': destinatario}, 'criar', CONTA)
+
+    def test_gerar_outro_lado(self):
+        quando = {'data': '2026-11-20', 'hora': '10:00', 'fuso': 'America/Sao_Paulo'}
+        d1 = self.diligencia('Secretário de Obras', 'Ouvir o secretário sobre o valor do contrato')
+        d2 = self.diligencia('Assessoria da Prefeitura de Vila Serena', 'Ouvir a prefeitura sobre a obra parada')
+        d3 = self.diligencia('Câmara Municipal', 'Ouvir a Câmara')
+        gravar('outro_lado_listar_vazio', self.rota('outro-lado-listar'))
+        gravar('outro_lado_listar_af01_vazio', self.rota('outro-lado-listar', {'afirmacao': 'AF-alpha-01'}))
+        gravar('diligencias_outro_lado', diligencias.listar(self.root, 'alpha'))  # o que diligencias-listar devolve: a tela filtra as do tipo outro_lado
+        c1 = self.rota('outro-lado-registrar', {**self.rid(), 'diligencia_id': d1['id'], 'canal': 'email', 'contatado_em': quando, 'afirmacoes': ['AF-alpha-01', 'AF-alpha-02'],
+                                                  'resposta': {'forma': 'literal', 'texto': 'O valor do contrato foi de R$ 12 mil, conforme o aditivo.', 'recebida_em': '2026-11-22'},
+                                                  'uso_na_materia': 'Citada no segundo parágrafo.'})
+        gravar('outro_lado_registrado', c1)
+        c2 = self.rota('outro-lado-registrar', {**self.rid(), 'diligencia_id': d2['id'], 'canal': 'telefone', 'contatado_em': quando, 'afirmacoes': ['AF-alpha-03'], 'sem_resposta_ate': '2026-11-24'})
+        gravar('outro_lado_sem_resposta', c2)
+        gravar('outro_lado_listar', self.rota('outro-lado-listar'))
+        gravar('outro_lado_listar_af01', self.rota('outro-lado-listar', {'afirmacao': 'AF-alpha-01'}))
+        gravar('outro_lado_listar_af02', self.rota('outro-lado-listar', {'afirmacao': 'AF-alpha-02'}))
+        gravar('outro_lado_corrigido_resposta', self.rota('outro-lado-registrar', {**self.rid(), 'id': c2['id'], 'anterior_sha256': c2['sha256'],
+                                                  'resposta': {'forma': 'resumo', 'texto': 'A assessoria disse que a obra aguarda licitação.', 'recebida_em': '2026-11-25'}, 'sem_resposta_ate': None}))
+        self.recusa('erro_outro_lado_resposta_antes_do_contato', lambda: self.rota('outro-lado-registrar', {**self.rid(), 'diligencia_id': d3['id'], 'canal': 'oficio', 'contatado_em': quando,
+                                                  'resposta': {'forma': 'literal', 'texto': 'x', 'recebida_em': '2026-11-10'}}))
+        self.recusa('erro_outro_lado_nada_mudou', lambda: self.rota('outro-lado-registrar', {**self.rid(), 'id': c1['id'], 'anterior_sha256': c1['sha256'], 'canal': 'email'}))
+        gravar('outro_lado_ligado', self.rota('outro-lado-registrar', {**self.rid(), 'id': c1['id'], 'anterior_sha256': c1['sha256'], 'afirmacoes': ['AF-alpha-01', 'AF-alpha-02', 'AF-alpha-03']}))
 
 
 if __name__ == '__main__':

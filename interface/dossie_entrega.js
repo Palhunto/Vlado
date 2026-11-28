@@ -18,7 +18,7 @@
       default: return `${n} ${tipo}`;
     }
   }
-  const rotuloDoTipo = tipo => ({cpf: t('CPF'), telefone: t('Telefone'), email: t('E-mail'), endereco: t('Endereço com CEP')})[tipo] || tipo;
+  const rotuloDoTipo = tipo => ({cpf: t('CPF'), telefone: t('Número de telefone'), email: t('E-mail'), endereco: t('Endereço com CEP')})[tipo] || tipo;
   const ondeDe = onde => (onde || []).map(x => (x === 'cabeçalho' ? t('cabeçalho') : x === 'anexos' ? t('anexos') : x)).join(', ');
 
   function resumoDasTarjas(tarjas) {

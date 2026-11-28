@@ -1,0 +1,49 @@
+{
+ "afirmacoes": [
+  "AF-alpha-01",
+  "AF-alpha-02",
+  "AF-alpha-03"
+ ],
+ "atualizada_em_utc": "2026-11-29T15:00:00+00:00",
+ "atualizada_por": "Ana Lima",
+ "canal": "email",
+ "canal_outro": null,
+ "contatado_em": {
+  "data": "2026-11-20",
+  "fuso": "America/Sao_Paulo",
+  "hora": "10:00",
+  "utc": "2026-11-20T13:00:00+00:00"
+ },
+ "contato": {
+  "acao": "Ouvir o secretário sobre o valor do contrato",
+  "disponivel": true,
+  "estado": "a_solicitar",
+  "prazo": "2026-11-24",
+  "quem": "Secretário de Obras",
+  "responsavel": "Ana Lima"
+ },
+ "diligencia_id": "G2f5a4c0820dd493ca03f9b024910511e",
+ "id": "Y890b8eed796a4565bddadf79f5cb3289",
+ "registrada_em_utc": "2026-11-29T15:00:00+00:00",
+ "registrada_por": "Ana Lima",
+ "resposta": {
+  "forma": "literal",
+  "recebida_em": "2026-11-22",
+  "texto": "O valor do contrato foi de R$ 12 mil, conforme o aditivo."
+ },
+ "respostas": [
+  {
+   "forma": "literal",
+   "recebida_em": "2026-11-22",
+   "registrada_em_utc": "2026-11-29T15:00:00+00:00",
+   "registrada_por": "Ana Lima",
+   "texto": "O valor do contrato foi de R$ 12 mil, conforme o aditivo.",
+   "vigente": true
+  }
+ ],
+ "sem_resposta_ate": null,
+ "sha256": "82f62a85f0187e0fb9a93bb063a8220b000c45fdf91eec78cdf3b415a65183df",
+ "situacao": "respondeu",
+ "uso_na_materia": "Citada no segundo parágrafo.",
+ "versoes": 2
+}

@@ -95,7 +95,7 @@ test('«Revisar as tarjas»: o que foi achado, onde, desfazer com motivo, voltar
   const revisao = d.querySelector('.dossie-revisao');
   assert.match(texto(revisao), /Saem sozinhos só CPF, telefone, e-mail e endereço com CEP\. O que mais identifica alguém, você marca aqui\./);
   const item = revisao.querySelector('.dossie-tarja');
-  assert.match(texto(item), /^Telefone \(11\) 98765-4321 4 vez\(es\) · AF-alpha-01, anexos ✓ Tarjada/);
+  assert.match(texto(item), /^Número de telefone \(11\) 98765-4321 4 vez\(es\) · AF-alpha-01, anexos ✓ Tarjada/);
   assert.equal(item.querySelector('.dossie-hash').getAttribute('translate'), 'no');
   por(item, 'Desfazer…').click();
   por(item, 'Desfazer a tarja').click(); await m.esperar(4);
