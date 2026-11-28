@@ -196,9 +196,33 @@ def _caixa(elementos):
     return t
 
 
+LARGURA_MAXIMA_DO_RECORTE_PX = 900  # a imagem ocupa menos de metade da largura da página: mais pixels só pesam no PDF e na trava
+
+
+def reduzir_recorte(png: bytes) -> bytes:
+    """O recorte com no máximo ``LARGURA_MAXIMA_DO_RECORTE_PX`` de largura (a imagem de um recorte chega a 2000 px), em PNG, para embutir no PDF. O
+    que já cabe volta como veio. O recorte que não abre volta como veio: quem embute o recusa."""
+    from PIL import Image as Pillow, ImageChops
+    try:
+        with Pillow.open(io.BytesIO(png)) as imagem:
+            if imagem.width <= LARGURA_MAXIMA_DO_RECORTE_PX:
+                return png
+            alto = max(1, round(imagem.height * LARGURA_MAXIMA_DO_RECORTE_PX / imagem.width))
+            reduzida = imagem.convert('RGB').resize((LARGURA_MAXIMA_DO_RECORTE_PX, alto), Pillow.LANCZOS)
+        r, g, azul = reduzida.split()
+        if max(ImageChops.difference(r, g).getextrema()[1], ImageChops.difference(r, azul).getextrema()[1]) <= 10:
+            reduzida = reduzida.convert('L')  # escaneado em tons de cinza: um canal só, um terço dos bytes
+        saida = io.BytesIO()
+        reduzida.save(saida, 'PNG', compress_level=6)
+        return saida.getvalue()
+    except (OSError, ValueError):
+        return png
+
+
 def _imagem(png: bytes, largura_max: float):
     """A imagem do recorte, na largura que cabe, sem passar de meia página de altura."""
     from reportlab.lib.utils import ImageReader
+    png = reduzir_recorte(png)
     leitor = ImageReader(io.BytesIO(png))
     larg, alt = leitor.getSize()
     if larg * alt > LIMITE_DO_RECORTE_PX:

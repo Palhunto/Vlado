@@ -209,6 +209,21 @@ class RecorteTest(Modelo):
         com = PdfReader(io.BytesIO(dossie_pdf.gerar_pdf(modelo, {chave: png()})))
         self.assertGreaterEqual(sum(len(p.images) for p in com.pages), 1)
 
+    def test_o_recorte_e_reduzido_a_900_px_de_largura_antes_de_embutir_e_o_que_ja_cabe_nao_muda(self):
+        grande = png(tamanho=(2000, 1500))
+        reduzido = dossie_pdf.reduzir_recorte(grande)
+        self.assertEqual(Image.open(io.BytesIO(reduzido)).size, (900, 675), 'a proporção se mantém')
+        pequeno = png(tamanho=(400, 120))
+        self.assertEqual(dossie_pdf.reduzir_recorte(pequeno), pequeno)
+        self.assertEqual(dossie_pdf.reduzir_recorte(b'nao e imagem'), b'nao e imagem')
+        modelo = self.com_pagina(self.modelo())
+        e = modelo['afirmacoes'][0]['evidencias'][0]
+        chave = dossie_pdf.chave_do_recorte(e['documento_id'], 2, e['trecho'])
+        leitor = PdfReader(io.BytesIO(dossie_pdf.gerar_pdf(modelo, {chave: grande})))
+        imagens = [i for pagina in leitor.pages for i in pagina.images]
+        self.assertTrue(imagens)
+        self.assertLessEqual(max(Image.open(io.BytesIO(i.data)).width for i in imagens), 900)
+
     def test_a_chave_do_recorte_ignora_espacos(self):
         self.assertEqual(dossie_pdf.chave_do_recorte('D1', 2, ' a  b\n c '), dossie_pdf.chave_do_recorte('D1', 2, 'a b c'))
         self.assertNotEqual(dossie_pdf.chave_do_recorte('D1', 2, 'a'), dossie_pdf.chave_do_recorte('D1', 3, 'a'))
