@@ -37,12 +37,26 @@ class NodeAusenteTest(unittest.TestCase):
 
     def test_sem_node_reprova_no_ci(self):
         with patch.dict(os.environ, {'VLADO_EXIGIR_NODE': '1'}), patch.object(auxiliar_node.shutil, 'which', return_value=None):
-            with self.assertRaisesRegex(AssertionError, 'VLADO_EXIGIR_NODE=1'):
-                auxiliar_node.localizar_node(self._modelo())
+            try:
+                with self.assertRaisesRegex(AssertionError, 'VLADO_EXIGIR_NODE=1'):
+                    auxiliar_node.localizar_node(self._modelo())
+            except unittest.SkipTest:
+                # sem o ramo VLADO_EXIGIR_NODE o SkipTest escaparia do assertRaises e a suíte ficaria verde sem Node
+                self.fail('com VLADO_EXIGIR_NODE=1 e sem Node, localizar_node pulou em vez de reprovar')
 
     def test_com_node_devolve_o_caminho(self):
         with patch.object(auxiliar_node.shutil, 'which', return_value='/usr/bin/node'):
             self.assertEqual(auxiliar_node.localizar_node(self._modelo()), '/usr/bin/node')
+
+    # Formas que tomam o Node como presente sem conferir: assertIsNotNone/assertIsNot/assertNotEqual/assertTrue com `node`
+    # (ou `shutil.which('node')`) e o `assert node` simples. A guarda é por texto: acha estas grafias, não todas as possíveis.
+    ASSUME_NODE = re.compile(
+        r"assertIsNotNone\(\s*node\s*[,)]"
+        r"|assertIsNot\(\s*node\s*,\s*None"
+        r"|assertNotEqual\(\s*node\s*,\s*None"
+        r"|assertTrue\(\s*node\s*[,)]"
+        r"|assertTrue\(\s*shutil\.which\(\s*['\"]node['\"]\s*\)\s*[,)]"
+        r"|^\s*assert\s+node", re.MULTILINE)
 
     def test_o_ci_exige_node_e_nenhum_teste_o_assume_presente(self):
         fluxo = (RAIZ / '.github/workflows/testes.yml').read_text(encoding='utf-8')
@@ -50,8 +64,15 @@ class NodeAusenteTest(unittest.TestCase):
         for arquivo in sorted((RAIZ / 'testes').glob('test_*.py')):
             if arquivo.name == Path(__file__).name:
                 continue
-            self.assertIsNone(re.search(r'assertIsNotNone\(\s*node\s*[,)]', arquivo.read_text(encoding='utf-8')),
-                              f'{arquivo.name}: use localizar_node (pula sem Node, reprova no CI), não assertIsNotNone(node)')
+            achado = self.ASSUME_NODE.search(arquivo.read_text(encoding='utf-8'))
+            self.assertIsNone(achado, f'{arquivo.name}: use localizar_node (pula sem Node, reprova no CI), não {achado and achado.group(0).strip()}')
+
+    def test_a_guarda_reconhece_as_formas_equivalentes(self):
+        for texto in ('self.assertIsNotNone(node)', 'self.assertIsNot(node, None)', 'self.assertNotEqual(node, None)',
+                      'self.assertTrue(node)', "self.assertTrue(shutil.which('node'))", '        assert node'):
+            with self.subTest(texto=texto):
+                self.assertIsNotNone(self.ASSUME_NODE.search(texto))
+        self.assertIsNone(self.ASSUME_NODE.search('node = auxiliar_node.localizar_node(self)'))
 
 
 class NumeroDeAtoNaoEDataTest(unittest.TestCase):
