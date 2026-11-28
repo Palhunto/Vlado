@@ -113,6 +113,9 @@ def _normalizar(root, case, data, atual, identificador):
     else:
         if 'tipo' not in data or set(data) - {'tipo', *CAMPOS_DADOS}:
             raise ValueError('Campos inválidos na correção da origem.')
+        if atual['tipo'] == 'fonte_protegida' and data['tipo'] != 'fonte_protegida':
+            # A marca nunca sai (a proteção é a união de todos os registros): aceitar a correção a mostraria como feita sem efeito nenhum.
+            raise ValueError('A proteção de fonte não se retira nesta versão.')
         dados = _dados(root, case, data['tipo'], {k: v for k, v in data.items() if k in CAMPOS_DADOS})
         state = {**{k: atual[k] for k in ('documento_id', 'documento_sha256')}, 'tipo': data['tipo'], **dados}
         if {k: state[k] for k in PADROES} == {k: atual[k] for k in PADROES}:

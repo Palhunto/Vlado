@@ -198,10 +198,13 @@ class UniaoDeRegistrosTest(Base):
         return origens.registrar(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'documento_id': documento,
                                              'documento_sha256': self.doc[documento]['sha256'], 'tipo': tipo, **extra}, CONTA)
 
-    def corrigir(self, registro):
-        """Um segundo evento no mesmo registro (o encadeamento passa a depender do primeiro)."""
+    def registrar_download(self, documento='D001'):
+        return self.registrar(documento, tipo='download', url='https://exemplo.gov.br/arquivo', baixado_em={'data': '2026-11-20', 'hora': '09:00', 'fuso': 'America/Sao_Paulo'})
+
+    def proteger(self, registro):
+        """Um segundo evento no mesmo registro (o encadeamento passa a depender do primeiro): a origem, que era um download, passa a ser fonte protegida."""
         return origens.registrar(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'id': registro['id'],
-                                             'anterior_sha256': registro['sha256'], 'tipo': 'remetente_institucional', 'remetente': 'Órgão X'}, CONTA)
+                                             'anterior_sha256': registro['sha256'], 'tipo': 'fonte_protegida'}, CONTA)
 
     def eventos(self, registro):
         return sorted((origens.COLECAO.pasta(self.root, 'alpha') / registro['id']).glob('*.json'))
@@ -219,7 +222,7 @@ class UniaoDeRegistrosTest(Base):
             self.assertNotIn(self.arquivo, texto, f'{onde}: {operacao}')
 
     def test_b1_o_primeiro_evento_adulterado_para_outro_documento_nao_desprotege_o_d001(self):
-        registro = self.corrigir(self.registrar())
+        registro = self.proteger(self.registrar_download())
         primeiro = self.eventos(registro)[0]
         primeiro.write_text(primeiro.read_text(encoding='utf-8').replace('"documento_id": "D001"', '"documento_id": "D002"'), encoding='utf-8')
         self.assertTrue(origens.COLECAO.listar(self.root, 'alpha')[0]['divergente'])
@@ -251,9 +254,57 @@ class UniaoDeRegistrosTest(Base):
         self.assertEqual(origens.por_documento(self.root, 'alpha')['D001']['tipo'], 'fonte_protegida')
         self.sem_nome('B2 inverso')
 
-    def test_a_marca_em_qualquer_evento_da_historia_vale_mesmo_depois_de_corrigida(self):
-        self.corrigir(self.registrar())  # a origem passou a "remetente institucional": a marca antiga não some
+    def test_r3_a_correcao_de_fonte_protegida_para_outra_origem_e_recusada_com_codigo_estavel(self):
+        """Coruja (R3): a marca nunca sai; aceitar a correção a mostraria como feita, sem efeito nenhum."""
+        import erros
+        registro = self.registrar()
+        antes = len(self.eventos(registro))
+        for tipo, extra in (('remetente_institucional', {'remetente': 'Órgão X'}),
+                            ('download', {'url': 'https://exemplo.gov.br/arquivo', 'baixado_em': {'data': '2026-11-20', 'hora': '09:00', 'fuso': 'America/Sao_Paulo'}}),
+                            ('resposta_lai', {'protocolo': '123', 'respondido_em': '2026-11-20'})):
+            with self.subTest(tipo=tipo), self.assertRaisesRegex(ValueError, 'A proteção de fonte não se retira nesta versão.') as capturado:
+                origens.registrar(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'id': registro['id'],
+                                              'anterior_sha256': registro['sha256'], 'tipo': tipo, **extra}, CONTA)
+            self.assertEqual(erros.codigo_de(str(capturado.exception)), ('protecao_nao_se_retira', {}))
+        self.assertEqual(len(self.eventos(registro)), antes, 'nada foi gravado')
         self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset({'D001'}))
+        # o caminho contrário continua valendo: uma origem comum passa a ser protegida
+        comum = self.proteger(self.registrar_download('D002'))
+        self.assertEqual(origens.detalhe(self.root, 'alpha', comum['id'])['tipo'], 'fonte_protegida')
+        self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset({'D001', 'D002'}))
+
+    def test_r1_a_pasta_dos_registros_virada_arquivo_protege_todos(self):
+        import shutil
+        self.registrar()
+        pasta = origens.COLECAO.pasta(self.root, 'alpha')
+        shutil.rmtree(pasta)
+        pasta.write_text('{}', encoding='utf-8')  # quadros/origens virou arquivo
+        self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset(self.todos))
+        inventario = interface_pesquisa.executar(self.root, 'inventario', {'caso': 'alpha'})
+        self.assertNotIn(self.nome, json.dumps(inventario, ensure_ascii=False), 'o nome não aparece no inventário')
+        self.assertTrue(inventario['origens_divergentes_sem_documento'])
+        pasta.unlink()
+        pasta.parent.rename(pasta.parent.with_name('quadros_original'))
+        pasta.parent.write_text('{}', encoding='utf-8')  # e a pasta de cima (quadros) virou arquivo
+        self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset(self.todos))
+        self.assertNotIn(self.nome, json.dumps(interface_pesquisa.executar(self.root, 'inventario', {'caso': 'alpha'}), ensure_ascii=False))
+
+    def test_r2_ds_store_e_desktop_ini_nao_acendem_o_aviso_mas_qualquer_outra_coisa_sim(self):
+        registro = self.registrar()
+        pasta = origens.COLECAO.pasta(self.root, 'alpha')
+        for nome in ('.DS_Store', 'desktop.ini'):
+            (pasta / nome).write_bytes(b'x')
+            (pasta / registro['id'] / nome).write_bytes(b'x')
+        self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset({'D001'}), 'os dois nomes de arquivo, nos dois níveis, são ignorados')
+        inventario = interface_pesquisa.executar(self.root, 'inventario', {'caso': 'alpha'})
+        self.assertEqual((inventario['origens_divergentes'], inventario['origens_divergentes_sem_documento']), ([], False))
+        for estranho in ('notas.txt', 'Thumbs.db'):
+            (pasta / estranho).write_bytes(b'x')
+            self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset(self.todos), estranho)
+            (pasta / estranho).unlink()
+        (pasta / '.DS_Store').unlink()
+        (pasta / '.DS_Store').mkdir()  # uma PASTA com esse nome não é o arquivo do sistema: protege todos
+        self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset(self.todos))
 
     def test_r1_pasta_com_sufixo_maiusculas_ou_arquivo_no_lugar_de_pasta_protege_todos(self):
         import shutil

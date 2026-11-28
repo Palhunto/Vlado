@@ -24,6 +24,7 @@ def rotulo(documento_id) -> str:
     return ROTULO.format(documento_id)
 
 
+ARQUIVOS_DO_SISTEMA = frozenset({'.DS_Store', 'desktop.ini'})  # só estes dois nomes de arquivo; qualquer outro, e qualquer pasta, não se atribui
 _EVENTO = re.compile(r'\d{8}_[a-f0-9]{32}\.json')
 
 
@@ -40,6 +41,9 @@ def _varrer_origens(root, case) -> dict:
         import origens  # adiado: origens importa o caderno, que usa este módulo
         pasta = origens.COLECAO.pasta(root, case)
         padrao_id, tipos = origens.COLECAO.id, set(origens.TIPOS)
+        for caminho in (pasta, pasta.parent):  # quadros/origens (ou quadros) virado arquivo: o caminho existe e não é pasta, e nada se atribui
+            if caminho.exists() and not caminho.is_dir():
+                raise OSError('A pasta dos registros de origem virou arquivo.')
         entradas = sorted(pasta.iterdir()) if pasta.is_dir() else []
         divergentes = {i['id']: i.get('erro') for i in origens.COLECAO.listar(root, case) if i.get('divergente')}
     except (ValueError, OSError, KeyError, TypeError):
@@ -48,6 +52,8 @@ def _varrer_origens(root, case) -> dict:
     for entrada in entradas:
         if entrada.name.startswith('.preparacao_'):
             continue  # a preparação de uma gravação em curso (``pasta_preparacao``): ainda não é registro
+        if entrada.is_file() and entrada.name in ARQUIVOS_DO_SISTEMA:
+            continue  # o que o sistema de arquivos deixa para trás: não é registro nem o esconde (só estes dois nomes, e só arquivo, nunca pasta)
         if not entrada.is_dir() or not re.fullmatch(padrao_id, entrada.name):
             saida['todos'] = True
             saida['registros'].append({'id': entrada.name, 'erro': 'Registro de origem fora do padrão: não se atribui a nenhum documento.', 'documento_id': None})
@@ -58,6 +64,8 @@ def _varrer_origens(root, case) -> dict:
         except OSError:
             arquivos, certo = [], False
         for arquivo in arquivos:
+            if arquivo.is_file() and arquivo.name in ARQUIVOS_DO_SISTEMA:
+                continue
             if arquivo.is_dir() or not _EVENTO.fullmatch(arquivo.name):
                 certo = False
                 continue
