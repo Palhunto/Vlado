@@ -24,6 +24,11 @@ DECISOES_COLEGIADAS = ('ha', 'nao_ha', 'nao_se_aplica')
 CLASSES_DE_RESULTADO = ('relevante', 'irrelevante', 'ja_usado')
 RESULTADOS_POR_CONSULTA = 20
 MAXIMO_CONSULTAS_POR_PENDENCIA = 10
+ECO_MAXIMO = 120  # characters of a reference echoed in a refusal (N1 of the Coruja on b9aa30a: it may be invented)
+
+
+def _eco(referencias):
+    return ', '.join(str(r)[:ECO_MAXIMO] for r in referencias)
 
 ETAPAS = ('inventario', 'plano', 'busca', 'geracao_inicial', 'revisao', 'sintese')
 NATUREZAS = ('declaracao_documental', 'alegacao_atribuida', 'inferencia', 'pendencia')
@@ -88,15 +93,15 @@ def conferir_buscas_da_pendencia(achado_id, buscas, registro, lidas, usadas=froz
             # R1 of the Coruja on 2af58d5: name them, so the second attempt can fix exactly those.
             raise ValueError(prefixo + f'a consulta "{consulta[:80]}" devolveu {len(registro[consulta])} resultado(s); '
                              f'classifique os {len(esperadas)} primeiros, na ordem devolvida, e só eles'
-                             + (f'. Faltam: {", ".join(faltam)}' if faltam else '')
-                             + (f'. Não estão entre os primeiros que ela devolveu: {", ".join(sobram[:RESULTADOS_POR_CONSULTA])}'
+                             + (f'. Faltam: {_eco(faltam)}' if faltam else '')
+                             + (f'. Não estão entre os primeiros que ela devolveu: {_eco(sobram[:RESULTADOS_POR_CONSULTA])}'
                                 if sobram else '')
                              + '.')
         sem_uso = [r for r, c in classes.items() if c == 'ja_usado' and r not in lidas and r not in usadas]
         if sem_uso:
             raise ValueError(prefixo + f'{len(sem_uso)} resultado(s) da consulta "{consulta[:80]}" marcado(s) como '
                              'ja_usado sem leitura nesta rodada nem evidência publicada que o use: '
-                             + ', '.join(sem_uso) + '. Leia (acao=ler) ou classifique de outro modo.')
+                             + _eco(sem_uso) + '. Leia (acao=ler) ou classifique de outro modo.')
         nao_lidas = [r for r, c in classes.items() if c == 'relevante' and r not in lidas]
         if nao_lidas:
             raise ValueError(prefixo + f'{len(nao_lidas)} resultado(s) relevante(s) da consulta "{consulta[:80]}" sem '

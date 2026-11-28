@@ -169,6 +169,19 @@ class CamposDaMesa14Test(unittest.TestCase):
             fluxo_codex.conferir_buscas_da_pendencia('A001', [{'consulta': 'q', 'resultados': [
                 {'referencia': r, 'classe': 'irrelevante'} for r in ('a' * 64, 'b' * 64, 'f' * 64)]}], registro, {})
 
+    def test_a_recusa_corta_a_referencia_inventada(self):
+        """N1 of the Coruja on b9aa30a: an invented reference is echoed up to 120 characters."""
+        inventada = 'x' * 5000
+        with self.assertRaises(ValueError) as recusa:
+            fluxo_codex.conferir_buscas_da_pendencia('A001', [{'consulta': 'q', 'resultados': [
+                {'referencia': inventada, 'classe': 'ja_usado'}]}], {'q': [inventada]}, {}, set())
+        self.assertIn('x' * 120 + '.', str(recusa.exception))
+        self.assertNotIn('x' * 121, str(recusa.exception))
+        with self.assertRaises(ValueError) as recusa:
+            fluxo_codex.conferir_buscas_da_pendencia('A001', [{'consulta': 'q', 'resultados': [
+                {'referencia': inventada, 'classe': 'irrelevante'}]}], {'q': []}, {})
+        self.assertNotIn('x' * 121, str(recusa.exception))
+
     def test_teto_de_resultados_por_consulta(self):
         registro = {'q': [f'{n:064x}' for n in range(25)]}
         primeiros = [{'referencia': r, 'classe': 'irrelevante'} for r in registro['q'][:20]]
@@ -224,7 +237,11 @@ class DesfechoSemSujeitoTest(unittest.TestCase):
         for frase, palavra in (('Os débitos foram afastados.', 'afastados'), ('A multa foi mantida.', 'mantida'),
                                ('As falhas foram sanadas no prazo.', 'sanadas'), ('Dano: a empresa foi condenada.', 'condenada'),
                                ('O relator propõe a multa; os débitos foram afastados.', 'afastados'),
-                               ('A irregularidade foi mantida [A001@v1].', 'mantida')):
+                               ('A irregularidade foi mantida [A001@v1].', 'mantida'),
+                               # B1 of the Coruja on b9aa30a: the Sinfra R002 sentence the Lupa pointed out.
+                               ('Tenuta, Zenildo e Nilton alegaram que a revisão de preços não lhes cabia ou seguiu '
+                                'pareceres, e foram afastados.', 'afastados'),
+                               ('A defesa alegou boa-fé e os débitos foram afastados.', 'afastados')):
             with self.subTest(frase=frase):
                 self.assertEqual(self.tipos(frase), [('desfecho_sem_sujeito', palavra)])
 

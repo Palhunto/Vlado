@@ -20,8 +20,9 @@ e com os trechos das evidências deles. A síntese é recusada, com o motivo de 
   afastados" quando só o relator propôs afastá-los. Oração aqui é o trecho da frase entre pontos e vírgulas (os
   dois-pontos não separam: "O voto conclui: as multas foram mantidas" tem sujeito); vale em todo o briefing, também
   na lista e nas lacunas, porque o tom é risco jurídico onde quer que esteja. O pedido ou a opinião de uma parte
-  também têm sujeito (N1 da Coruja sobre a9ad523): pede, requer, opina, sustenta, alega e recomenda, em qualquer
-  pessoa e tempo comum, na mesma oração. Limites conhecidos, nos testes: a oração ligada por "e" a outra que tem
+  (pede, requer, opina, sustenta, alega e recomenda, nas formas comuns) cobre só o particípio da completiva "que ..."
+  dele, até um ", e" que abre outra oração (N1 da Coruja sobre a9ad523, estreitada pelo B1 dela sobre b9aa30a):
+  "a defesa pede que sejam afastados" passa, e "alegaram que [...], e foram afastados" é recusada. Limites conhecidos, nos testes: a oração ligada por "e" a outra que tem
   sujeito passa ("o relator propõe a multa e os débitos foram afastados"); a voz ativa passa ("o Pleno manteve a
   multa", N2 da Coruja), porque a regra olha o particípio; e um fato de pessoal com o mesmo particípio é recusado
   ("o servidor foi afastado do cargo"), porque separá-lo do desfecho exigiria uma regra frágil.
@@ -80,11 +81,13 @@ _MULTIPLICADORES = (('trilh', 10 ** 12), ('trillion', 10 ** 12), ('bilh', 10 ** 
 # R12: outcome participles and who may be their subject when the corpus has no collegiate decision.
 _RE_DESFECHO = re.compile(r'\b(?:afastad|mantid|sanad|condenad)(?:o|a|os|as)\b')
 _RE_SUJEITO = re.compile(r'\b(?:relator|relatora|relatores|relatoras|relatoria|voto|votos|propoe|propoem|propos|'
-                         r'propor|propondo|'
-                         # N1 of the Coruja on a9ad523: a party's request or opinion has its subject too.
-                         r'pede|pedem|pediu|pediram|requer|requerem|requereu|requereram|opina|opinam|opinou|'
-                         r'opinaram|sustenta|sustentam|sustentou|sustentaram|alega|alegam|alegou|alegaram|'
-                         r'recomenda|recomendam|recomendou|recomendaram)\b')
+                         r'propor|propondo)\b')
+# N1 of the Coruja on a9ad523, narrowed by her B1 on b9aa30a: a party's request or opinion covers only the participle
+# inside its own "que ..." clause, up to a ", e" that opens another one.
+_RE_PARTE = re.compile(r'\b(?:pede|pedem|pediu|pediram|requer|requerem|requereu|requereram|opina|opinam|opinou|'
+                       r'opinaram|sustenta|sustentam|sustentou|sustentaram|alega|alegam|alegou|alegaram|'
+                       r'recomenda|recomendam|recomendou|recomendaram)\b')
+_RE_QUE = re.compile(r'\bque\b')
 _RE_ORACAO = re.compile(r';')
 _DEPOIS = re.compile(r'\s*(trilh\w*|bilh\w*|milh\w*|mil\b|thousand|million|billion|trillion|bi\b|mi\b|tri\b)', re.I)
 
@@ -191,11 +194,20 @@ def aplica(instrucoes):
 
 
 def desfechos_sem_sujeito(frase):
-    """R12: the outcome participles of ``frase`` in a clause without relator, voto or propõe."""
+    """R12: the outcome participles of ``frase`` in a clause without relator, voto or propõe, and outside the
+    "que ..." clause of a party's request or opinion (up to a ", e")."""
     achados = []
     for oracao in _RE_ORACAO.split(_plano(_sem_marcas(frase))):
-        if not _RE_SUJEITO.search(oracao):
-            achados += [m.group(0) for m in _RE_DESFECHO.finditer(oracao)]
+        if _RE_SUJEITO.search(oracao):
+            continue
+        cobertos = []
+        for verbo in _RE_PARTE.finditer(oracao):
+            que = _RE_QUE.search(oracao, verbo.end())
+            if que:
+                fim = oracao.find(', e ', que.end())
+                cobertos.append((que.end(), len(oracao) if fim < 0 else fim))
+        achados += [m.group(0) for m in _RE_DESFECHO.finditer(oracao)
+                    if not any(inicio <= m.start() < fim for inicio, fim in cobertos)]
     return achados
 
 
