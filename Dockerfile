@@ -106,6 +106,9 @@ COPY scripts/acesso.py \
      scripts/inferencia_api.py \
      scripts/instrucoes_mesa.py \
      scripts/interface_pesquisa.py \
+     scripts/lai.py \
+     scripts/lai_registro.py \
+     scripts/lai_texto.py \
      scripts/limites.py \
      scripts/linha_tempo.py \
      scripts/lixeira.py \
@@ -130,6 +133,7 @@ COPY scripts/acesso.py \
      scripts/rotas_estaticas.py \
      scripts/rotas_evidencia.py \
      scripts/rotas_gestao.py \
+     scripts/rotas_lai.py \
      scripts/rotas_redacao.py \
      scripts/rotas_tabelas.py \
      scripts/segredos.py \
