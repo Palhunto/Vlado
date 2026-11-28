@@ -55,7 +55,7 @@ class ResumoCasoTest(unittest.TestCase):
         self.assertEqual(resumo['documentos']['cadastrados'], 3)
         pendentes = resumo['documentos']['pendentes']
         self.assertEqual([d['nome'] for d in pendentes], ['visual.pdf'], 'o PDF em branco não tem texto extraível')
-        self.assertIn(pendentes[0]['motivo'], ('paginas_sem_texto', 'falha_extracao', 'sem_extracao'))
+        self.assertEqual(pendentes[0]['motivo'], 'paginas_sem_texto', 'A12(b): PDF sem camada de texto; falha de extração ou ausência dela seriam outro defeito')
         rodada = resumo['rodada']
         self.assertEqual((rodada['id'], rodada['concluida'], rodada['etapa_concluida'], rodada['proxima_etapa']),
                          ('R001', False, None, ETAPAS[0]))
@@ -128,11 +128,18 @@ class ResumoCasoTest(unittest.TestCase):
         self.assertEqual(chamadas, [], 'as conversas só são listadas depois de validar o pedido')
         self.assertEqual(continuidade.executar_resumo(self.root, {'caso': 'alpha'}, listar_conversas=listar)['caso'], 'alpha')
         self.assertEqual(chamadas, ['alpha'])
-        with patch.object(lixeira, 'excluido', side_effect=lambda root, caso, **kw: caso == 'beta'):
-            with self.assertRaises(ValueError):
-                continuidade.executar_resumo(self.root, {'caso': 'beta'})
-            with self.assertRaises(ValueError):
-                continuidade.resumo_caso(self.root, 'beta')
+        # A12(a): a recusa vem da lixeira de verdade (registro em disco), não de qualquer ValueError, e só vale para a apuração apagada.
+        item = lixeira.adicionar(self.root, 'caso', 'beta', 'Beta')
+        try:
+            for chamada in (lambda: continuidade.executar_resumo(self.root, {'caso': 'beta'}),
+                            lambda: continuidade.resumo_caso(self.root, 'beta')):
+                with self.assertRaisesRegex(ValueError, 'está na lixeira') as ctx:
+                    chamada()
+                self.assertIn('Restaure', str(ctx.exception), 'a mensagem diz o que fazer')
+            self.assertEqual(continuidade.resumo_caso(self.root, 'alpha')['caso'], 'alpha', 'a outra apuração segue disponível')
+        finally:
+            lixeira.restaurar(self.root, item['id'])
+        self.assertEqual(continuidade.resumo_caso(self.root, 'beta')['caso'], 'beta', 'restaurada, a apuração volta')
 
 
 class ResumoRotaTest(unittest.TestCase):
@@ -193,6 +200,31 @@ class ResumoContasTest(autorizacao.Http):
         status, body = self.post(self.admin, 'continuidade-resumo', {'caso': 'alpha'})
         self.assertEqual(status, 200, body)
         self.assertEqual(body['rascunhos'], [], 'a editora não vê o rascunho da Ana')
+
+    def test_dois_administradores_tem_rascunhos_e_resumos_isolados_por_conta(self):
+        """A12(c): no modo hospedado duas contas de administração não se enxergam: salvar, ler, resumir e descartar são por conta."""
+        segunda = self.entrar_nova('Editora Dois', 'editora2')
+        pedido = lambda texto, versao=0: {'caso': 'alpha', 'tela': 'pergunta', 'versao': versao, 'conteudo': {'pergunta': texto}}
+        self.assertEqual(self.post(self.admin, 'rascunhos-salvar', pedido('Pergunta da primeira editora'))[0], 200)
+        status, body = self.post(segunda, 'rascunhos-salvar', pedido('Pergunta da segunda editora'))
+        self.assertEqual((status, body['versao']), (200, 1), 'a segunda começa do zero: o rascunho da primeira não é dela')
+        lidos = {nome: self.post(sessao, 'rascunhos-ler', {'caso': 'alpha', 'tela': 'pergunta'})[1]['conteudo']
+                 for nome, sessao in (('primeira', self.admin), ('segunda', segunda))}
+        self.assertEqual(lidos, {'primeira': {'pergunta': 'Pergunta da primeira editora'}, 'segunda': {'pergunta': 'Pergunta da segunda editora'}})
+        for sessao, outro in ((self.admin, 'segunda editora'), (segunda, 'primeira editora')):
+            status, resumo = self.post(sessao, 'continuidade-resumo', {'caso': 'alpha'})
+            self.assertEqual(status, 200, resumo)
+            self.assertEqual([r['tela'] for r in resumo['rascunhos']], ['pergunta'], 'cada uma vê só o próprio rascunho')
+            self.assertNotIn(outro, json.dumps(resumo, ensure_ascii=False).lower(), 'e nunca o texto de ninguém')
+        self.assertEqual(self.post(self.admin, 'rascunhos-descartar', {'caso': 'alpha', 'tela': 'pergunta', 'versao': 1})[0], 200)
+        status, resumo = self.post(segunda, 'continuidade-resumo', {'caso': 'alpha'})
+        self.assertEqual([r['tela'] for r in resumo['rascunhos']], ['pergunta'], 'descartar o da primeira não toca o da segunda')
+        status, resumo = self.post(self.admin, 'continuidade-resumo', {'caso': 'alpha'})
+        self.assertEqual(resumo['rascunhos'], [])
+
+    def entrar_nova(self, nome, login):
+        self.conta(nome, login, papel='admin')
+        return self.entrar(login)
 
 
 if __name__ == '__main__':

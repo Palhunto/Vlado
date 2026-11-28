@@ -82,7 +82,9 @@ async function abrir({rascunhos = servidorRascunhos(), local = memoria(), semRed
           envios.push({op: String(rota).slice(5), dados: JSON.parse(opcoes.body), keepalive: !!opcoes.keepalive});
           if (semRede()) throw new TypeError('Failed to fetch');
         }
-        return original(rota, opcoes);
+        // Like a real fetch, a request given a `signal` ends with AbortError when the signal aborts.
+        const interrompido = opcoes.signal ? new Promise((_, falha) => opcoes.signal.addEventListener('abort', () => falha(Object.assign(new Error('The operation was aborted.'), {name: 'AbortError'})))) : null;
+        return interrompido ? Promise.race([original(rota, opcoes), interrompido]) : original(rota, opcoes);
       };
     }});
   await mesa.esperar(16);
@@ -451,3 +453,134 @@ test('convidado não pede o resumo de retomada', async () => {
   await t.mesa.esperar(10);
   assert.ok(!t.mesa.chamadas.some(c => c.operacao === 'continuidade-resumo'));
 });
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Pendências herdadas da fase 05 (QUAL-06; lista em .maestro/playbooks/Working/salvamento-pendencias.md, inventário em qual06-inventario.md).
+// Os testes comuns travam o que já funciona. Os marcados com `todo` reproduzem uma pendência ABERTA: falham hoje sem derrubar a suíte e,
+// quando a correção entrar, passam; aí se tira o `todo`. Um `todo` que passa sem correção avisa que a pendência fechou.
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+// Servidor de rascunhos que SEGURA as gravações (uma gravação "em voo") até o teste soltá-las: `liberar` entrega, `recusar` falha.
+function segurar(rascunhos) {
+  const base = rascunhos.responder, pendentes = [];
+  rascunhos.segurando = false;
+  rascunhos.responder = (op, dados) => {
+    if (op !== 'rascunhos-salvar' || !rascunhos.segurando) return base(op, dados);
+    return new Promise((ok, falha) => pendentes.push({
+      liberar: () => { try { ok(base(op, dados)); } catch (erro) { falha(erro); } },
+      recusar: mensagem => falha(new Error(mensagem))}));
+  };
+  return pendentes;
+}
+const tamanho = envio => Buffer.byteLength(JSON.stringify(envio.dados));
+
+test('A3: enviar a pergunta com a gravação em voo descarta, ao chegar, o rascunho que ela criou', async () => {
+  const rascunhos = servidorRascunhos(), pendentes = segurar(rascunhos);
+  const t = await abrir({rascunhos});
+  await t.escrever('Primeira versão');
+  await t.avancar();
+  rascunhos.segurando = true;
+  await t.escrever('Segunda versão');
+  await t.avancar();
+  assert.equal(pendentes.length, 1, 'a segunda gravação está em voo');
+  t.mesa.$('codex-form').requestSubmit();
+  await t.mesa.esperar(16);
+  assert.ok(t.mesa.chamadas.some(c => c.operacao === 'codex-perguntar'));
+  rascunhos.segurando = false;
+  pendentes[0].liberar();
+  await t.mesa.esperar(16);
+  assert.equal(rascunhos.telas.get('pergunta').descartado, true, 'a pergunta já enviada não fica aberta no servidor');
+  assert.equal(t.local.getItem(PREFIXO + 'pergunta'), null);
+});
+
+test('A3 (aberta): se a gravação em voo FALHA depois do envio da pergunta, o rascunho anterior fica descartado',
+  {todo: 'A3: concluir() com gravação em voo só marca `concluidos`; se ela falha, ninguém descarta o rascunho já salvo (Lume, interface/continuidade.js)'}, async () => {
+    const rascunhos = servidorRascunhos(), pendentes = segurar(rascunhos);
+    const t = await abrir({rascunhos});
+    await t.escrever('Primeira versão');
+    await t.avancar();
+    rascunhos.segurando = true;
+    await t.escrever('Segunda versão');
+    await t.avancar();
+    t.mesa.$('codex-form').requestSubmit();
+    await t.mesa.esperar(16);
+    pendentes[0].recusar('O servidor não respondeu.');
+    await t.mesa.esperar(16);
+    assert.equal(rascunhos.telas.get('pergunta').descartado, true, 'o rascunho da pergunta já enviada seria oferecido de novo');
+  });
+
+test('A5 (aberta): duas abas sem rede não se sobrescrevem em silêncio na cópia deste navegador',
+  {todo: 'A5: a chave de localStorage é a mesma e não há aviso de conflito local nem ouvinte de `storage` (Lume, interface/continuidade.js)'}, async () => {
+    const local = memoria();
+    const a = await abrir({local, semRede: () => true}), b = await abrir({local, semRede: () => true});
+    await a.escrever('Texto da aba A');
+    await b.escrever('Texto da aba B');
+    await a.escrever('Texto da aba A, mais');
+    const avisadas = [a, b].filter(aba => !aba.oferta().hidden);
+    assert.ok(avisadas.length > 0, 'a cópia da aba B foi trocada pela da A sem que nenhuma das duas avisasse');
+  });
+
+test('A6 (aberta): pagehide durante uma gravação em voo reenvia o texto novo com keepalive ao fim do voo',
+  {todo: 'A6: o reenvio depois do voo sai por setTimeout (agendar), sem keepalive; a página já se foi (Lume, interface/continuidade.js)'}, async () => {
+    const rascunhos = servidorRascunhos(), pendentes = segurar(rascunhos);
+    const t = await abrir({rascunhos});
+    rascunhos.segurando = true;
+    await t.escrever('Primeira versão');
+    await t.avancar();
+    assert.equal(pendentes.length, 1);
+    await t.escrever('Segunda versão');
+    t.mesa.janela.dispatchEvent(new Evento('pagehide'));
+    await t.mesa.esperar(10);
+    rascunhos.segurando = false;
+    pendentes[0].liberar();
+    await t.mesa.esperar(20);
+    const reenviado = t.salvamentos().find(e => e.dados.conteudo.pergunta === 'Segunda versão');
+    assert.ok(reenviado && reenviado.keepalive, 'o texto novo precisa sair na hora, com keepalive, e não esperar a pausa de 1,2 s');
+  });
+
+test('A7: o limite de keepalive conta bytes, não caracteres', async () => {
+  const t = await abrir();
+  await t.escrever('é'.repeat(35000));  // 35 mil caracteres, 70 mil bytes em UTF-8
+  t.mesa.janela.dispatchEvent(new Evento('pagehide'));
+  await t.mesa.esperar(10);
+  assert.equal(t.salvamentos().length, 1);
+  assert.equal(t.salvamentos()[0].keepalive, false, 'acima de ~60 KB o pedido vai sem keepalive (o navegador recusaria)');
+  const b = await abrir();
+  await b.escrever('é'.repeat(20000));  // 40 mil bytes: cabe
+  b.mesa.janela.dispatchEvent(new Evento('pagehide'));
+  await b.mesa.esperar(10);
+  assert.equal(b.salvamentos()[0].keepalive, true);
+});
+
+test('A7 (aberta): a cota de keepalive é da página, não de cada controle',
+  {todo: 'A7: cada controle mede só o próprio corpo contra 60 KB; dois rascunhos grandes no pagehide passam de 64 KB juntos (Lume, interface/continuidade.js)'}, async () => {
+    const t = await abrir();
+    await t.escrever('a'.repeat(36000));
+    const dialogo = t.mesa.$('diligencias-dialogo');
+    dialogo.showModal();
+    t.mesa.$('diligencias-acao').dispatchEvent(new Evento('focusin', {bubbles: true}));
+    await t.mesa.esperar(6);
+    t.mesa.$('diligencias-acao').value = 'b'.repeat(36000);
+    t.mesa.$('diligencias-acao').dispatchEvent(new Evento('input', {bubbles: true}));
+    await t.mesa.esperar(6);
+    t.mesa.janela.dispatchEvent(new Evento('pagehide'));
+    await t.mesa.esperar(10);
+    const mantidos = t.salvamentos().filter(e => e.keepalive);
+    assert.ok(mantidos.length >= 1, 'o teste precisa de ao menos um envio com keepalive');
+    assert.ok(mantidos.reduce((soma, e) => soma + tamanho(e), 0) <= 65536, 'a soma dos corpos keepalive em curso passa dos 64 KB da página');
+  });
+
+test('N3 (aberta): o envio com keepalive que o servidor nunca responde acaba por prazo, com estado de erro',
+  {todo: 'N3: pedir() com keepalive não tem AbortController; a gravação fica em voo para sempre e as seguintes só marcam `denovo` (Lume, interface/continuidade.js)'}, async () => {
+    const rascunhos = servidorRascunhos();
+    segurar(rascunhos);  // nunca solta
+    const t = await abrir({rascunhos});
+    rascunhos.segurando = true;
+    await t.escrever('Texto que o servidor não responde');
+    t.mesa.janela.dispatchEvent(new Evento('pagehide'));
+    await t.mesa.esperar(10);
+    assert.equal(t.estado().textContent, 'Salvando…');
+    for (const item of t.relogio.splice(0)) item.funcao(...item.args);  // passa o tempo: todos os prazos vencem
+    await t.mesa.esperar(20);
+    assert.notEqual(t.estado().textContent, 'Salvando…', 'sem prazo, o aviso de "Salvando…" não sai e nada mais é enviado');
+  });
