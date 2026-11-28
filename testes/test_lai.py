@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import lai
 
 FEDERAL = lai.carregar_perfil('federal-executivo')
+VERSAO = FEDERAL['versao']
 FERIADOS = lai.carregar_feriados()
 
 
@@ -149,7 +150,7 @@ class CalendarioTest(unittest.TestCase):
                                                           '2026-10-12', '2026-11-02', '2026-11-15', '2026-11-20', '2026-12-25'])
         facultativos = FERIADOS['pontos_facultativos_federais']['2026']['dias']
         self.assertEqual([d['data'] for d in facultativos], ['2026-02-16', '2026-02-17', '2026-02-18', '2026-04-20', '2026-06-04',
-                                                             '2026-06-05', '2026-10-28', '2026-12-24', '2026-12-31'])
+                                                             '2026-06-05', '2026-10-30', '2026-12-24', '2026-12-31'])
         parciais = {d['data']: d['parcial'] for d in facultativos if d['parcial']}
         self.assertEqual(parciais, {'2026-02-18': 'ponto facultativo até as 14 horas', '2026-12-24': 'ponto facultativo após as 13 horas',
                                     '2026-12-31': 'ponto facultativo após as 13 horas'})
@@ -231,6 +232,88 @@ class CalendarioTest(unittest.TestCase):
     def test_a_sexta_feira_da_paixao_de_2027_vem_marcada_a_conferir(self):
         paixao = next(d for d in FERIADOS['nacionais']['2027']['dias'] if d['nome'] == 'Paixão de Cristo')
         self.assertEqual((paixao['data'], paixao['a_conferir']), ('2027-03-26', True))
+
+
+class PortariaAlteradoraEDiasParciaisTest(unittest.TestCase):
+    """B1 da Coruja sobre 92fa102: a Portaria MGI 8.821/2026 passou o ponto facultativo do Dia do Servidor para 30/10; a Quarta-Feira de
+    Cinzas abre às 14h e tem expediente (art. 66, § 1º), por padrão, num campo do perfil; a Lei 9.093 entra pelo caput do art. 2º."""
+
+    def test_o_dia_do_servidor_e_30_de_outubro_pela_portaria_8821(self):
+        cal = calendario()
+        self.assertIsNone(cal.motivo(date(2026, 10, 28)), 'quarta-feira, 28/10, voltou a ser dia útil')
+        self.assertEqual((cal.motivo(date(2026, 10, 30)), cal.nome(date(2026, 10, 30))),
+                         ('ponto_facultativo', 'Dia do Servidor Público federal (transferido de 28/10)'))
+        bloco = FERIADOS['pontos_facultativos_federais']['2026']
+        alteracao = bloco['alteracoes'][0]
+        self.assertEqual((alteracao['norma'], alteracao['publicada_em']), ('Portaria MGI nº 8.821, de 26 de outubro de 2026', '2026-10-27'))
+        self.assertIn('30/10', alteracao['o_que'])
+        dia = next(d for d in bloco['dias'] if d['data'] == '2026-10-30')
+        self.assertEqual(dia['alterado_por'], alteracao['norma'])
+        self.assertNotIn('2026-10-28', [d['data'] for d in bloco['dias']])
+
+    def test_os_dois_casos_da_coruja_para_o_vencimento(self):
+        cal = calendario()
+        # D0 em 08/10 (quinta): 20 dias vão a 28/10 (quarta, dia útil), e não a 29/10 como com o ponto facultativo em 28/10.
+        r = lai.calcular(FEDERAL, cal, {'data': '2026-10-08', 'hora': '10:00'})
+        self.assertEqual((r['d0'], r['resposta']['inicial']['data'], r['resposta']['inicial']['ajustado']), ('2026-10-08', '2026-10-28', False))
+        # D0 em 30/09 (quarta): 30 dias vão a 30/10 (ponto facultativo), depois o fim de semana e Finados (02/11): 03/11.
+        r = lai.calcular(FEDERAL, cal, {'data': '2026-09-30', 'hora': '10:00'})
+        prorrogado = r['resposta']['prorrogado']
+        self.assertEqual((r['d0'], prorrogado['bruta'], prorrogado['data'], prorrogado['motivo_do_ajuste'], prorrogado['nome_do_dia']),
+                         ('2026-09-30', '2026-10-30', '2026-11-03', 'ponto_facultativo', 'Dia do Servidor Público federal (transferido de 28/10)'))
+
+    def test_quarta_feira_de_cinzas_tem_expediente_por_padrao_com_uma_nota(self):
+        cal = calendario()
+        parciais = FEDERAL['contagem']['calendario']['parciais']
+        self.assertEqual((parciais['abre_depois'], parciais['fecha_cedo']), ('com_expediente', 'sem_expediente'))
+        self.assertIsNone(cal.motivo(date(2026, 2, 18)))
+        self.assertEqual(cal.motivo(date(2026, 2, 16)), 'ponto_facultativo', 'segunda e terça de Carnaval seguem sem expediente')
+        self.assertEqual(cal.motivo(date(2026, 2, 17)), 'ponto_facultativo')
+        r = lai.calcular(FEDERAL, cal, {'data': '2026-01-29', 'hora': '10:00'})  # 20 dias: 18/02
+        inicial = r['resposta']['inicial']
+        self.assertEqual((inicial['bruta'], inicial['data'], inicial['ajustado']), ('2026-02-18', '2026-02-18', False))
+        self.assertIn('Quarta-Feira de Cinzas', inicial['nota_do_dia'])
+        self.assertIn('conta o dia como de expediente', inicial['nota_do_dia'])
+        self.assertIn('confirme o dia como sem expediente', inicial['nota_do_dia'])
+        self.assertNotIn('nota_do_dia', lai.calcular(FEDERAL, cal, {'data': '2026-03-02', 'hora': '10:00'})['resposta']['inicial'])
+
+    def test_a_pessoa_marca_a_quarta_feira_de_cinzas_como_sem_expediente_se_o_orgao_fechou(self):
+        cal = calendario(extras=[{'data': '2026-02-18', 'nome': 'Órgão fechado'}])
+        self.assertEqual(cal.motivo(date(2026, 2, 18)), 'dia_informado')
+        self.assertIsNone(cal.nota(date(2026, 2, 18)))
+        inicial = lai.calcular(FEDERAL, cal, {'data': '2026-01-29', 'hora': '10:00'})['resposta']['inicial']
+        self.assertEqual((inicial['data'], inicial['motivo_do_ajuste'], 'nota_do_dia' in inicial), ('2026-02-19', 'dia_informado', False))
+
+    def test_o_dono_troca_a_regra_no_campo_do_perfil(self):
+        contrario = deepcopy(FEDERAL)
+        contrario['contagem']['calendario']['parciais']['abre_depois'] = 'sem_expediente'
+        cal = lai.montar_calendario(contrario, FERIADOS)
+        self.assertEqual(cal.motivo(date(2026, 2, 18)), 'ponto_facultativo')
+        inicial = lai.calcular(contrario, cal, {'data': '2026-01-29', 'hora': '10:00'})['resposta']['inicial']
+        self.assertEqual((inicial['data'], inicial['motivo_do_ajuste'], 'nota_do_dia' in inicial), ('2026-02-19', 'ponto_facultativo', False))
+        self.assertNotEqual(lai.hash_do_perfil(contrario), lai.hash_do_perfil(FEDERAL))
+        sem_campo = deepcopy(FEDERAL)
+        del sem_campo['contagem']['calendario']['parciais']  # sem o campo, todo dia parcial é dia sem expediente, como antes
+        self.assertEqual(lai.montar_calendario(sem_campo, FERIADOS).motivo(date(2026, 2, 18)), 'ponto_facultativo')
+
+    def test_24_e_31_de_dezembro_seguem_sem_expediente(self):
+        cal = calendario()
+        self.assertEqual((cal.motivo(date(2026, 12, 24)), cal.motivo(date(2026, 12, 31))), ('ponto_facultativo', 'ponto_facultativo'))
+        # D0 em 11/12: o 20º dia é 31/12; depois vêm o feriado de 1º/01 e o fim de semana: 04/01/2027.
+        inicial = lai.calcular(FEDERAL, cal, {'data': '2026-12-11', 'hora': '10:00'})['resposta']['inicial']
+        self.assertEqual((inicial['bruta'], inicial['data'], inicial['nome_do_dia']), ('2026-12-31', '2027-01-04', 'Véspera do Ano Novo'))
+
+    def test_o_campo_do_perfil_so_aceita_os_dois_valores(self):
+        for ruim in ({'abre_depois': 'talvez'}, {'fecha_cedo': 1}, {'inventado': 'com_expediente'}, 'x'):
+            perfil = deepcopy(FEDERAL)
+            perfil['contagem']['calendario']['parciais'] = ruim
+            with self.subTest(ruim=ruim), self.assertRaises(lai.ErroLai):
+                lai.validar_perfil(perfil)
+
+    def test_a_lei_9093_entra_pelo_caput_do_art_2o(self):
+        paixao = next(d for d in FERIADOS['nacionais']['2026']['dias'] if d['nome'] == 'Paixão de Cristo')
+        self.assertIn('art. 2º, caput', paixao['base'])
+        self.assertNotIn('parágrafo único', paixao['base'])
 
 
 class ProrrogacaoTest(unittest.TestCase):
@@ -565,15 +648,15 @@ class VersaoDoPerfilTest(unittest.TestCase):
         nova = deepcopy(FEDERAL)
         nova['versao'] = '2027-02-01'
         nova['resposta']['prazo']['dias'] = 25  # só para a diferença aparecer
-        (destino / '2026-11-27.json').write_text(json.dumps(antiga, ensure_ascii=False), encoding='utf-8')
+        (destino / f'{VERSAO}.json').write_text(json.dumps(antiga, ensure_ascii=False), encoding='utf-8')
         (destino / '2027-02-01.json').write_text(json.dumps(nova, ensure_ascii=False), encoding='utf-8')
         return Path(pasta.name), antiga, nova
 
     def test_o_pedido_fica_preso_a_versao_do_protocolo_e_mostra_que_ha_versao_nova(self):
         base, antiga, nova = self.base_com_duas_versoes()
         self.assertEqual(lai.carregar_perfil('federal-executivo', base=base)['versao'], '2027-02-01', 'sem versão pedida, a mais nova')
-        preso = lai.carregar_perfil('federal-executivo', '2026-11-27', base=base)
-        self.assertEqual(preso['versao'], '2026-11-27')
+        preso = lai.carregar_perfil('federal-executivo', VERSAO, base=base)
+        self.assertEqual(preso['versao'], VERSAO)
         self.assertEqual(lai.versao_mais_nova(preso, base=base), '2027-02-01')
         self.assertIsNone(lai.versao_mais_nova(nova, base=base))
         antes = lai.calcular(preso, calendario(), {'data': '2026-12-10', 'hora': '10:00'})
@@ -590,12 +673,12 @@ class VersaoDoPerfilTest(unittest.TestCase):
         destino.mkdir(parents=True)
         rascunho = deepcopy(FEDERAL)
         rascunho.update(id='estado-x', conferido=False)
-        (destino / '2026-11-27.json').write_text(json.dumps(rascunho, ensure_ascii=False), encoding='utf-8')
+        (destino / f'{VERSAO}.json').write_text(json.dumps(rascunho, ensure_ascii=False), encoding='utf-8')
         self.assertEqual(lai.listar_perfis(Path(pasta.name)), [])
         with self.assertRaises(lai.SemPerfil):
             lai.carregar_perfil('estado-x', base=pasta.name)
         with self.assertRaises(lai.SemPerfil):
-            lai.carregar_perfil('estado-x', '2026-11-27', base=pasta.name)
+            lai.carregar_perfil('estado-x', VERSAO, base=pasta.name)
 
     def test_versao_inexistente_ou_malformada_e_sem_perfil(self):
         for versao in ('2020-01-01', '../x', 'hoje', 7):

@@ -167,6 +167,13 @@ def validar_perfil(perfil) -> dict:
         raise ErroLai('Perfil inválido: vencimento em dia sem expediente.')
     _fonte(vencimento.get('fonte'), 'vencimento em dia sem expediente')
     calendario = contagem.get('calendario')
+    parciais = calendario.get('parciais') if isinstance(calendario, dict) else None
+    if parciais is not None:
+        if (not isinstance(parciais, dict) or set(parciais) - {'abre_depois', 'fecha_cedo', 'nota', 'fonte'}
+                or any(parciais.get(k, 'sem_expediente') not in ('com_expediente', 'sem_expediente') for k in ('abre_depois', 'fecha_cedo'))):
+            raise ErroLai('Perfil inválido: o que fazer com os dias de expediente parcial (com_expediente ou sem_expediente).')
+        if parciais.get('fonte') is not None:
+            _fonte(parciais['fonte'], 'dias de expediente parcial')
     if not isinstance(calendario, dict) or calendario.get('pontos_facultativos') not in (None, 'federal'):
         raise ErroLai('Perfil inválido: calendário.')
     resposta = perfil.get('resposta')
@@ -264,8 +271,10 @@ class Calendario:
     """Os dias sem expediente: fim de semana, feriado nacional, ponto facultativo federal (quando o perfil o aplica) e os
     dias que a pessoa confirmou. ``motivo(d)`` diz por quê, ou ``None`` se o dia é útil."""
 
-    def __init__(self, nacionais, facultativos, extras, anos_nacionais, anos_facultativos, usa_facultativos, pendentes, suspensoes=()):
+    def __init__(self, nacionais, facultativos, extras, anos_nacionais, anos_facultativos, usa_facultativos, pendentes, suspensoes=(),
+                 parciais=None):
         self.nacionais, self.facultativos, self.extras = nacionais, facultativos, extras
+        self.parciais = parciais or {}  # o que o perfil faz com os dias de expediente parcial (abre_depois, fecha_cedo)
         self.anos_nacionais, self.anos_facultativos = anos_nacionais, anos_facultativos
         self.usa_facultativos, self.pendentes = usa_facultativos, pendentes
         self.suspensoes = tuple(suspensoes)  # (início, fim ou None, fonte): os dias suspensos não contam no prazo
@@ -285,8 +294,21 @@ class Calendario:
         if d in self.nacionais:
             return 'feriado_nacional'
         if self.usa_facultativos and d in self.facultativos:
-            return 'ponto_facultativo'
+            return None if self._com_expediente(d) else 'ponto_facultativo'
         return None
+
+    def _com_expediente(self, d: date) -> bool:
+        """Dia de expediente parcial que o perfil conta como dia com expediente (o órgão abre depois, às 14h, e fecha na hora normal)."""
+        tipo = self.facultativos[d].get('parcial_tipo')
+        return bool(tipo) and self.parciais.get(tipo) == 'com_expediente'
+
+    def nota(self, d: date) -> str | None:
+        """A nota de um dia que o Vlado conta como de expediente mesmo sendo ponto facultativo parcial; a pessoa confirma o contrário."""
+        if d in self.extras or not (self.usa_facultativos and d in self.facultativos and self._com_expediente(d)):
+            return None
+        dia = self.facultativos[d]
+        return (f'{dia["nome"]} ({dia["parcial"]}): o órgão abre depois e fecha na hora normal, então o Vlado conta o dia como de expediente '
+                '(Lei 9.784, art. 66, § 1º). Se o órgão ficou fechado, confirme o dia como sem expediente.')
 
     def util(self, d: date) -> bool:
         return self.motivo(d) is None
@@ -340,7 +362,8 @@ def montar_calendario(perfil: dict, feriados: dict, extras=(), desmarcados=(), s
             anos_facultativos.add(int(ano))
             for dia in bloco['dias']:
                 if _data(dia['data']) not in retirados:
-                    facultativos[_data(dia['data'])] = {'nome': dia['nome'], 'parcial': dia.get('parcial')}
+                    facultativos[_data(dia['data'])] = {'nome': dia['nome'], 'parcial': dia.get('parcial'),
+                                                        'parcial_tipo': dia.get('parcial_tipo')}
     informados = {}
     for item in extras:
         if not isinstance(item, dict) or not isinstance(item.get('nome'), str) or not item['nome'].strip():
@@ -356,7 +379,7 @@ def montar_calendario(perfil: dict, feriados: dict, extras=(), desmarcados=(), s
             raise ErroLai('O fim da suspensão não pode vir antes do início.')
         periodos.append((inicio, fim, item.get('fonte')))
     return Calendario(nacionais, facultativos, informados, anos_nacionais, anos_facultativos, usa, pendentes, sorted(
-        periodos, key=lambda p: p[0]))
+        periodos, key=lambda p: p[0]), perfil['contagem']['calendario'].get('parciais'))
 
 
 # -------------------------------------------------------------------------------------------------------------- normas
@@ -439,6 +462,7 @@ def fim_do_prazo(perfil, cal, base, dias: int) -> dict:
     return {'data': final.isoformat(), 'bruta': bruta.isoformat(), 'dias': dias, 'ajustado': final != bruta,
             'motivo_do_ajuste': cal.motivo(bruta) if final != bruta else None,
             'nome_do_dia': cal.nome(bruta) if final != bruta else None,
+            **({'nota_do_dia': cal.nota(bruta)} if cal.nota(bruta) else {}),
             **({'dias_suspensos': saltados} if saltados else {})}
 
 

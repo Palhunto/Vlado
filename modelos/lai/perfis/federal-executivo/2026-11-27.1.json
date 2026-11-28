@@ -1,7 +1,7 @@
 {
   "formato": 1,
   "id": "federal-executivo",
-  "versao": "2026-11-27",
+  "versao": "2026-11-27.1",
   "conferido": true,
   "conferido_em": "2026-11-27",
   "origem_da_conferencia": "Requisitos R-LAI da Lupa (pesquisa por IA; não é parecer jurídico) sobre o texto do Planalto lido em 27/11/2026. A regra do corte das 19h vem de material de capacitação da CGU, não de norma.",
@@ -27,7 +27,16 @@
       "fonte": {"norma": "Lei 9.784/1999", "artigo": "art. 66, § 1º", "url": "https://www.planalto.gov.br/ccivil_03/leis/l9784.htm", "conferida_em": "2026-11-27"}
     },
     "inicio_fonte": {"norma": "Decreto 7.724/2012; Lei 9.784/1999", "artigo": "art. 11, § 2º; art. 66, caput", "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm", "conferida_em": "2026-11-27"},
-    "calendario": {"feriados_nacionais": true, "pontos_facultativos": "federal"}
+    "calendario": {
+      "feriados_nacionais": true,
+      "pontos_facultativos": "federal",
+      "parciais": {
+        "abre_depois": "com_expediente",
+        "fecha_cedo": "sem_expediente",
+        "nota": "Dia que abre depois (Quarta-Feira de Cinzas: ponto facultativo até as 14 horas): o órgão abre às 14h e fecha na hora normal, então tem expediente (Lei 9.784, art. 66, § 1º), salvo se a pessoa confirmar que fechou. Dia que fecha cedo (24/12 e 31/12, após as 13 horas): o expediente é encerrado antes da hora normal, então não tem. Trocar um valor aqui muda o cálculo de todos os pedidos novos, com uma versão nova do perfil.",
+        "fonte": {"norma": "Lei 9.784/1999", "artigo": "art. 66, § 1º", "url": "https://www.planalto.gov.br/ccivil_03/leis/l9784.htm", "conferida_em": "2026-11-27"}
+      }
+    }
   },
   "resposta": {
     "prazo": {"dias": 20, "fonte": {"norma": "Lei 12.527/2011; Decreto 7.724/2012", "artigo": "art. 11, § 1º; art. 15, § 1º", "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2011/lei/l12527.htm", "conferida_em": "2026-11-27"}},
