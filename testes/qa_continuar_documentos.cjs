@@ -2,6 +2,7 @@ const {chromium}=require('playwright');
 const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const path=require('node:path');
+const {confirmarAviso}=require('./qa_navegacao.cjs');
 const [origin,output,chrome,chat]=process.argv.slice(2);
 (async()=>{
   await fs.mkdir(output,{recursive:true});
@@ -19,10 +20,11 @@ const [origin,output,chrome,chat]=process.argv.slice(2);
       await page.reload();assert.equal(await page.evaluate(()=>typeof window.continuarComCaderno),'function',`Scripts após recarga ${n+1}`);
     }
     await page.click('#ver-codex');
-    await page.locator('#codex-caso option[value="alpha"]').waitFor({state:'attached'});await page.selectOption('#codex-caso','alpha');
+    await page.locator('#contexto-caso option[value="alpha"]').waitFor({state:'attached'});await page.selectOption('#contexto-caso','alpha');
     await page.locator(`#codex-conversa option[value="${chat}"]`).waitFor({state:'attached'});await page.selectOption('#codex-conversa',chat);
     await page.locator('#codex-status').filter({hasText:'Execução concluída'}).waitFor();
     await open();
+    await confirmarAviso(page,'continuidade-sigilo-caixa',{timeout:5000});   // o aviso de sigilo da retomada: sem a caixa marcada o cadastro fica desabilitado
     await page.setInputFiles('#continuidade-arquivos',{name:'assessoria.txt',mimeType:'text/plain',buffer:Buffer.from('Contrato adicional. Valor total 246. <script>window.CONTINUIDADE_INJETADA=true</script>')});
     await page.selectOption('#continuidade-natureza','sinteticos');await page.click('#continuidade-cadastrar');await prepared();
     assert.match(await page.locator('#continuidade-recibo').innerText(),/1 recebidos · 1 novos · 0 duplicados/);
@@ -64,7 +66,7 @@ const [origin,output,chrome,chat]=process.argv.slice(2);
     assert.match(await page.locator('#achados-inspecao').innerText(),/Pendente/);
     checks.push('Achado alterado abre fontes da nova rodada e começa Pendente; conferência antiga não é herdada. Desktop e celular sem transbordamento.');
     await page.reload();await page.click('#ver-codex');
-    await page.locator('#codex-caso option[value="alpha"]').waitFor({state:'attached'});await page.selectOption('#codex-caso','alpha');
+    await page.locator('#contexto-caso option[value="alpha"]').waitFor({state:'attached'});await page.selectOption('#contexto-caso','alpha');
     await page.locator(`#codex-conversa option[value="${chat}"]`).waitFor({state:'attached'});await page.selectOption('#codex-conversa',chat);
     await page.locator('.corpus-comparison').waitFor();assert.equal(await page.locator('.codex-round').count(),2);
     checks.push('Histórico e comparativo persistem após recarga, mantendo as duas rodadas na mesma conversa.');

@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const {enviarPrimeiroLote} = require('./qa_navegacao.cjs');
 
 if (!process.argv[2]) process.exit(0);
 const porta = process.argv[2], pastaCapturas = process.argv[3];
@@ -78,7 +79,7 @@ const TELAS = [['375', {width: 375, height: 812}], ['1440', {width: 1440, height
       await page.waitForSelector('#area-documentos:not([hidden])');
 
       // o primeiro envio cria a apuração: o servidor escolhe o id e a tela vira a Documentos comum
-      await page.setInputFiles('#documentos-zona input[type="file"]', arquivo);
+      console.log('primeiro lote:', await enviarPrimeiroLote(page, arquivo));   // o aviso de sigilo pede a confirmação antes do primeiro envio
       await page.waitForFunction(() => /^apuracao_[0-9a-f]{32}$/.test(window.contextoCaso?.() || ''), null, {timeout: 60000});
       const caso = await page.evaluate(() => window.contextoCaso());
       await page.waitForSelector('#documentos-envio .envio-arquivo', {timeout: 30000});

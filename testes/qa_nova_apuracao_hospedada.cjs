@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const {enviarPrimeiroLote} = require('./qa_navegacao.cjs');
 
 if (!process.argv[2]) process.exit(0);
 const args = JSON.parse(process.argv[2]);
@@ -53,7 +54,7 @@ const {chromium} = require(path.join(__dirname, '..', '.ferramentas', 'node', 'n
       new MutationObserver(registrar).observe(document.getElementById('area-descricao'), {childList: true, characterData: true, subtree: true});
       new MutationObserver(registrar).observe(document.getElementById('contexto-caso'), {childList: true, attributes: true, subtree: true});
     });
-    await page.setInputFiles('#documentos-zona input[type="file"]', arquivo);
+    console.log('primeiro lote:', await enviarPrimeiroLote(page, arquivo));   // o aviso de sigilo pede a confirmação antes do primeiro envio
     await page.waitForFunction(() => /^apuracao_[0-9a-f]{32}$/.test(window.contextoCaso?.() || ''), null, {timeout: 60000});
     await page.waitForFunction(() => document.querySelector('#nova-etapas-2 [aria-current="step"]')?.textContent.includes('3'), null, {timeout: 120000});
     await page.waitForTimeout(1500);
