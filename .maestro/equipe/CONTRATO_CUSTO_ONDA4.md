@@ -40,7 +40,7 @@ Capacidade: a mesma linha de leitura de `codex-listar` (`caso`, L), e o convidad
 - `tipo`: `pergunta` ou `complemento`.
 - `base`: `historico` ou `precos`.
   - **historico**: há pelo menos 3 análises **concluídas** desta apuração, do mesmo tipo e do mesmo modelo. A faixa vai do percentil 25 ao 75 do custo das últimas 20, com interpolação linear. `analises_comparadas` diz quantas entraram (de 3 a 20).
-  - **precos**: sem histórico suficiente. A faixa vai do custo de `estimativa_minima_tokens` ao de `estimativa_tipica_tokens` (novo, em `precos_modelos.json`), aos preços sem cache do modelo; modelo sem preço é contado pelo preço mais alto da tabela, como hoje. `analises_comparadas` é `null`. Texto do Traço: "pelos preços do modelo (ainda sem perguntas para comparar)".
+  - **precos**: sem histórico suficiente. A faixa vai do custo de `estimativa_minima_tokens` (aos preços sem cache, como a recusa de hoje) ao de `estimativa_tipica_tokens` (novo, em `precos_modelos.json`, com a fração da entrada em cache ao preço de leitura de cache); modelo sem preço é contado pelo preço mais alto da tabela, como hoje. `analises_comparadas` é `null`. Texto do Traço: "pelos preços do modelo (ainda sem perguntas para comparar)".
 - `minimo_brl` ≤ `maximo_brl`. **Iguais**, a tela mostra um valor só: "Custo estimado: R$ 1,32".
 - `modelo`: o que a próxima pergunta vai usar, o mesmo que `codex-perguntar` escolhe.
 - `chave`: `redacao` quando a chave própria da redação paga (só no piloto, P3c), ou `servico`. Com `redacao`, a tela usa "pago pela chave da redação". A cota da pessoa continua valendo (P40 b).
@@ -104,6 +104,17 @@ O cartão da cota se atualiza ao fim de cada análise pedindo `GET /api/cota` de
 
 Nenhum código de erro novo para a tela: `limite_cota_*` já existem. Os `motivo` da seção 1 não vão a `erros.py`, porque não são mostrados.
 
-## 6. O que fica para o dono
+## 6. A estimativa típica (base `precos`)
 
-- **`estimativa_tipica_tokens`** (o alto da faixa por preços) precisa de um ensaio medido (`docs/VERIFICACAO.md`), e a Viga não faz chamada paga. Até lá, o valor provisório é `{"entrada": 600000, "saida": 40000}`: no Sonnet 5.5, a faixa por preços fica de R$ 1,10 a R$ 8,80, ao câmbio de 5,50. O valor é marcado como provisório em `precos_modelos.json`. Ele só vale até a apuração ter 3 análises do mesmo tipo e modelo; depois manda o histórico.
+`estimativa_tipica_tokens` em `precos_modelos.json`: `{"entrada": 600000, "fracao_cache": 0.9, "saida": 8000}`, com a
+marca "medido antes do MESA.md, a recalibrar no ensaio da Onda 5". Vem da medição real em `docs/VERIFICACAO.md`:
+
+- l. 20: 519.624 tokens de entrada (470.727 em cache) e 6.138 de saída, cerca de US$ 0,25;
+- l. 35: 388.175 de entrada (357.466 em cache) e 4.877 de saída, cerca de US$ 0,18;
+- l. 51: 586.448 de entrada (535.790 em cache) e 5.599 de saída, cerca de US$ 0,25.
+
+O alto da faixa toma a maior entrada medida, arredondada para cima, com cerca de 90% em cache, e a saída perto de 8 mil.
+No Sonnet 5.5, ao câmbio de 5,50, a faixa por preços vai de R$ 1,10 (60 mil de entrada sem cache e 8 mil de saída, o
+mínimo de hoje) a R$ 1,40 (60 mil sem cache, 540 mil de leitura de cache e 8 mil de saída). As medições são de antes do
+MESA.md, que cortou 85,6% da parte fixa, então o custo real hoje deve ser menor. Isso vale até a apuração ter 3 análises
+do mesmo tipo e do mesmo modelo; daí em diante manda o histórico dela (p25 a p75).
