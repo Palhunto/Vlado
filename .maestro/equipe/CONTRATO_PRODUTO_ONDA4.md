@@ -27,3 +27,15 @@ Para a tela (Lume) e para o Frontend. Cada entrega acrescenta uma seção.
 **Convenção do rascunho da nova versão** (sem código): a tela `rascunhos-salvar` com `tela: "redacao-texto/<id do texto>"` e, dentro de `conteudo`, o `anterior_sha256` do registro em que o rascunho começou (e o `texto`, o `titulo`). Ao reabrir o rascunho, compare esse `anterior_sha256` com o `sha256` atual do registro: se mudou, avise «o texto mudou desde o seu rascunho» antes de enviar (o servidor já recusa o envio com o `anterior_sha256` velho, com a mensagem de conflito). O rascunho cabe até 1 MB (o texto vai a 50 mil caracteres).
 
 **Código novo para o i18n**: `reabertura_pendente` (`afetadas`).
+
+## PROD-05 O limite de documentos por apuração
+
+**Onde se conta**: por **apuração** (não por redação), numa função única, `limites.documentos_por_apuracao(root, caso)` → `{limite, de_onde}`, que o cadastro (na entrada do lote e na publicação), a análise (`Corpus excede o limite configurado`) e a criação do caso leem; antes eram cinco leituras do mesmo número. Conta **só o documento novo** (pelo hash): reenviar um arquivo já cadastrado não pede vaga.
+
+**O padrão** subiu de 20 para **200** (`limites.documentos_por_apuracao` em `configuracao.json`; o `maximo_documentos_inicial` antigo, se um arquivo ainda o tiver, continua valendo e já saiu do arquivo do projeto). **O operador ajusta por redação**, sem tela de dono (o dono não aumenta o próprio limite): em `configuracao.json`, `limites.documentos_por_apuracao_por_organizacao: {"<id da redação>": 500}`. Ordem: o da redação dona da apuração (`de_onde: "organizacao"`), o da instalação (`"instalacao"`), o padrão (`"padrao"`). Um valor inválido (zero, texto, objeto malformado) é recusado com a mensagem da configuração.
+
+**No limite**: o lote **inteiro** é recusado antes de qualquer arquivo ser confirmado, com a conta: «Lote não cadastrado: a apuração tem 18 de 20 documentos (definido nesta instalação); este lote traz 5 novo(s) e faltam 3 vaga(s). Nenhum arquivo deste lote foi confirmado. Divida o lote ou peça ao operador para ampliar o limite.» (400, sem código novo; o texto muda só nos números e em «definido para a sua redação» / «definido nesta instalação» / «o padrão da instalação»).
+
+**Para a tela (Lume)**: `inventario` ganhou **`limite_de_documentos`**: `{usados, limite, restante, de_onde}`. Mostre «18 de 200 documentos» no envio e avise quando `restante` for pequeno; com `restante: 0` o envio de documentos novos vai ser recusado. **O custo visível**: mais documentos, mais leitura da IA; a estimativa em reais do `CONTRATO_CUSTO_ONDA4` já cresce com o acervo, e a tela pode dizer «a análise de uma apuração maior custa mais» ao lado do contador.
+
+**Não muda**: o limite de 100 arquivos e 50 MB por lote; MATRIZ e papéis.

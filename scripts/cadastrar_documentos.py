@@ -67,6 +67,13 @@ def _bytes(value):
     return (json.dumps(value, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
 
 
+def _limite_de_documentos(root, caso, usados) -> dict:
+    """``{usados, limite, restante, de_onde}`` para a tela mostrar "18 de 200" e quem ajusta (``organizacao``, ``instalacao`` ou ``padrao``)."""
+    import limites  # adiado: limites importa este módulo
+    limite = limites.documentos_por_apuracao(root, caso)
+    return {'usados': usados, 'limite': limite['limite'], 'restante': max(0, limite['limite'] - usados), 'de_onde': limite['de_onde']}
+
+
 def inventario(root, caso):
     if not isinstance(caso, str) or not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,63}', caso):
         raise ValueError('Identificador de caso inválido.')
@@ -77,6 +84,7 @@ def inventario(root, caso):
     list(arquivos_do_corpus(root, manifest))
     return {'caso_id': caso, 'titulo': manifest['titulo'], 'corpus_id': manifest['corpus_id'],
             'total_documentos': len(manifest['documentos']),
+            'limite_de_documentos': _limite_de_documentos(root, caso, len(manifest['documentos'])),
             'documentos': [{'id': d['id'], 'nome_recebido': d.get('nome_recebido', Path(d['arquivo']).name),
                             'arquivo': d['arquivo'], 'sha256': d['sha256'], 'bytes': d.get('bytes'),
                             'derivados': len(d.get('derivados', [])),
@@ -316,9 +324,11 @@ def planejar(root, caso, sources, *, titulo=None, natureza='nao_informada', novo
                       'extrair': primeira and _precisa_extrair(tipo, doc, operacao, ocr_imagens),
                       'leitura': doc['arquivo'] if doc else None, 'copia': None,
                       'provisorio': 'PROVISORIO' + uuid.uuid4().hex.upper()})
-    maximum = ler_json(root / 'configuracao.json')['maximo_documentos_inicial']
-    if len(known) + sum(item['novo'] for item in itens) > maximum:
-        raise ValueError(f'Lote não cadastrado: ultrapassaria o limite de {maximum} documentos. Nenhum arquivo deste lote foi confirmado.')
+    import limites  # adiado: limites importa este módulo
+    limite = limites.documentos_por_apuracao(root, caso)
+    novos = sum(item['novo'] for item in itens)
+    if novos and len(known) + novos > limite['limite']:  # só o documento novo conta: repetir um arquivo já cadastrado não pede vaga
+        raise ValueError(limites.recusa_de_documentos(limite, len(known), novos))
     return {'esquema': 1, 'lote': uuid.uuid4().hex, 'caso': caso, 'novo': bool(novo),
             'titulo': titulo, 'natureza': natureza, 'operacao': operacao, 'ocr_imagens': bool(ocr_imagens),
             'fontes_web': fontes_web, 'recebido_em_utc': datetime.now(timezone.utc).isoformat(),
@@ -509,9 +519,10 @@ def publicar(root, plano, trabalho, resultados, *, ligar=False):
             offices[doc['id']] = doc
         elif item['tipo'] == 'imagem':
             images[doc['id']] = doc
-    maximum = ler_json(root / 'configuracao.json')['maximo_documentos_inicial']
-    if len(manifest['documentos']) > maximum:
-        raise ValueError(f'Lote não cadastrado: ultrapassaria o limite de {maximum} documentos. Nenhum arquivo deste lote foi confirmado.')
+    import limites  # adiado: limites importa este módulo
+    limite = limites.documentos_por_apuracao(root, manifest.get('caso_id'))
+    if len(manifest['documentos']) > len(previous['documentos']) and len(manifest['documentos']) > limite['limite']:  # só o que cresce pede vaga
+        raise ValueError(limites.recusa_de_total(limite, len(manifest['documentos'])))
     with pasta_preparacao(root / 'casos', '.lote_') as temp:
         work = Path(temp) / 'lote'
         work.mkdir()

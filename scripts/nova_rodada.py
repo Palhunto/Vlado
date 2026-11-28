@@ -54,7 +54,8 @@ def _criar_rodada(root: Path, identifier: str, question: str, *, tipo='piloto', 
         manifest = ler_json(manifest_path)
         if manifest.get('caso_id') != caso or not manifest.get('documentos'):
             raise ValueError('Manifesto vazio ou de outro caso.')
-        if len(manifest['documentos']) > config['maximo_documentos_inicial']:
+        import limites
+        if len(manifest['documentos']) > limites.documentos_por_apuracao(root, caso)['limite']:
             raise ValueError('Corpus excede o limite configurado.')
     usar_indice = config.get('indice_sqlite', False) if indice is None else indice
     protocol = manifest.get('protocolo', {})
