@@ -98,6 +98,20 @@ def _confirmacoes(root: Path, caso: str) -> dict:
     return contas if isinstance(contas, dict) else {}
 
 
+def ocr_de_imagens() -> dict:
+    """Se o OCR de imagens avulsas pode rodar neste computador, para a caixa do envio vir desligada e com explicação onde ele não há: ``{disponivel,
+    motivo, aviso}``. O aviso é o do próprio OCR (texto automático, sujeito a erro). Só olha o ambiente: não processa nada."""
+    import ocr
+    try:
+        estado = ocr.diagnostico()
+        disponivel = bool(estado.get('disponivel'))
+        motivo = None if disponivel else ('O OCR de imagens não está disponível neste computador (' + (estado.get('motivo') or 'o Tesseract não foi encontrado').rstrip('.') +
+                                          '). As imagens serão guardadas, mas o texto delas não será lido.')
+    except Exception:  # noqa: BLE001 - a sonda nunca derruba a tela do envio
+        disponivel, motivo = False, 'Não foi possível verificar o OCR neste computador. As imagens serão guardadas, mas o texto delas pode não ser lido.'
+    return {'disponivel': disponivel, 'motivo': motivo, 'aviso': ocr.AVISO_OCR_IMAGEM}
+
+
 def estado_do_aviso(root: Path, caso, conta) -> dict:
     """O que a tela precisa saber: a versão atual do aviso e se esta conta já o confirmou nesta apuração."""
     quem = _conta_do_aviso(conta)
@@ -214,6 +228,8 @@ def receber_documentos(root, data, fila=None, fluxo=None, conta=None):
         raise ValueError('Indicação de novo caso inválida.')
     if type(data.get('assincrono', False)) is not bool:
         raise ValueError('Indicação de envio assíncrono inválida.')
+    if type(data.get('ocr_imagens', False)) is not bool:
+        raise ValueError('Indicação de OCR de imagens inválida: marque ou desmarque a caixa.')
     if fluxo is not None:  # everything checked before the first byte of content is read
         for item in files:
             _nome(item)
@@ -257,7 +273,9 @@ def receber_documentos(root, data, fila=None, fluxo=None, conta=None):
     # Nature omitted (or null) for an existing case: the case's own, decided when the batch is published.
     opcoes = {'titulo': data.get('titulo'), 'natureza': data.get('natureza'),
               'novo': data.get('novo', False), 'modo_fontes': data.get('modo_fontes'),
-              'dominio_permitido': data.get('dominio_permitido')}
+              'dominio_permitido': data.get('dominio_permitido'),
+              # OCR das imagens avulsas só a pedido (padrão desligado): roda na extração, no trabalhador isolado (SEG-01), como o do PDF.
+              'ocr_imagens': data.get('ocr_imagens', False)}
     if fila is None:
         with tempfile.TemporaryDirectory(prefix='envio_documental_') as folder:
             recibo = cadastrar(root, case, gravar(folder), **opcoes)

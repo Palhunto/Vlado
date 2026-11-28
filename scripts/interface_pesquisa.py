@@ -66,7 +66,7 @@ from rotas_contas import (RotasContas, avisar_bloqueio_do_fator, OPERACOES_CONVI
                           COOKIE_PILOTO, CONTA_PROPRIA)
 from rotas_conversa import RotasConversa, RESPONDIDO, CAMPOS_INTERNOS_CONVERSA, _sem_internos  # noqa: F401
 import rotas_documentos
-from rotas_documentos import MAX_UPLOAD, catalogo, estado_do_aviso, receber_documentos  # noqa: F401
+from rotas_documentos import MAX_UPLOAD, catalogo, estado_do_aviso, ocr_de_imagens, receber_documentos  # noqa: F401
 from rotas_downloads import RotasDownloads
 import rotas_estaticas
 from rotas_estaticas import ASSETS, RotasEstaticas  # noqa: F401
@@ -206,7 +206,7 @@ def _executar(root, operation, data, conta=None, originais_abertos=None, casos=N
         return receber_documentos(root, data, conta=conta)
     if operation == 'inventario':
         # The notice of secrecy: its current version and whether this account confirmed it in this case.
-        return {**inventario(root, data.get('caso')), 'aviso_sigilo': estado_do_aviso(root, data.get('caso'), conta)}
+        return {**inventario(root, data.get('caso')), 'aviso_sigilo': estado_do_aviso(root, data.get('caso'), conta), 'ocr_imagens': ocr_de_imagens()}
     if operation in fontes_web.OPERACOES:
         # Network access only for cases created in the "documentos + web" mode, on their single domain.
         return fontes_web.rota(root, operation, data)
