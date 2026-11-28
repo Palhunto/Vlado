@@ -1,0 +1,52 @@
+{
+ "afirmacoes": 3,
+ "antes_da_publicacao": false,
+ "arquivos": [
+  {
+   "bytes": 824,
+   "caminho": "COMO_CONFERIR.txt",
+   "sha256": "1e0fac0c37d38146b5f0f8b8aa3d67ad8e3ef3bbde3c500705389aeffdeeb976"
+  },
+  {
+   "bytes": 17314,
+   "caminho": "dossie.json",
+   "sha256": "517f174245baf5c2b81283d388d66fc05190777ae036b4a2e77eb72a2c4147a2"
+  },
+  {
+   "bytes": 95755,
+   "caminho": "dossie.pdf",
+   "sha256": "b8553a4a123ae3a3d835ef671c02bd7e44ac57f3dd618f9c60d29d7248a6de61"
+  },
+  {
+   "bytes": 239,
+   "caminho": "hashes.txt",
+   "sha256": "1bbbc3f6a11d5da06e91938718d900cd4e3b0b04e93450225d3652f25047c87b"
+  }
+ ],
+ "arquivos_para_baixar": [
+  "pacote",
+  "json",
+  "pdf"
+ ],
+ "bloqueiam_a_entrega": 0,
+ "conteudo_sha256": "dd34c8a897cd745068cffc16f6a815a6386a9a24b565bbb5b30f26337d85794b",
+ "destinatario": "Marina Costa, advogada",
+ "documentos_expostos": [],
+ "gerado_em_utc": "2026-11-29T15:00:00+00:00",
+ "gerado_por": "Ana Lima",
+ "id": "Z0b6139efc460407bafbc0dc476649d13",
+ "incompletas": 3,
+ "json_sha256": "517f174245baf5c2b81283d388d66fc05190777ae036b4a2e77eb72a2c4147a2",
+ "motivo_da_retirada": null,
+ "numero": 1,
+ "pacote_bytes": 92262,
+ "pacote_sha256": "6446a90e21a84580fb84fdec33210d18dc00cf5ed372d19c3d2cf292cf4bfb4f",
+ "pdf_sha256": "b8553a4a123ae3a3d835ef671c02bd7e44ac57f3dd618f9c60d29d7248a6de61",
+ "publicacao_id": "U9841b54b216343bc8d4df9587edb784d",
+ "recortes_nao_prontos": 0,
+ "retirada": false,
+ "sha256": "d8e7ee36b1bd80efb07a8e05fdb7bb9582728f59a1c88c51b94a9c514f2cb887",
+ "texto_id": "C2fe775e109d7481eb918f991f5a65b01",
+ "texto_publicado_sha256": "e3cc587dc6cd60007905beaee8b5536ec258a74ee9722db24e5e62660e7b39ff",
+ "versao_do_dossie": "entrega"
+}

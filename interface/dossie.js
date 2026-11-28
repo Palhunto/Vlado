@@ -1,0 +1,182 @@
+'use strict';
+// Dossiê de verificação (Onda 4, item 7, PROD-08; docs/design/componentes.md#dossie; contrato do servidor: .maestro/equipe/CONTRATO_DOSSIE.md; divisão com o Frontend: DIVISAO_TELA_DOSSIE.md).
+// Este arquivo: o núcleo `window.Dossie` (pedaços comuns, datas, papéis, download) e o diálogo «Dossiê de verificação» (`Dossie.abrir`): o resumo do texto, as duas versões e o painel de cada uma.
+// Os painéis são de outros módulos, que se registram aqui (`Dossie.registrarVersao`): dossie_gerar.js (interno) e dossie_entrega.js (para entrega).
+// Três regras valem para tudo aqui: a tela não calcula nada do dossiê (mostra o que as rotas devolvem; o servidor monta o dossiê sem chamar a IA); o campo que falta aparece como vazio
+// ("Origem não registrada", "Sem registro de busca do outro lado"), nunca inventado; nenhum gancho lança: devolve nulo ou um estado de erro dentro do próprio elemento.
+window.Dossie = (() => {
+  const t = (texto, vars) => window.I18N ? window.I18N.t(texto, vars)
+    : Object.entries(vars || {}).reduce((fim, [nome, valor]) => fim.split(`{${nome}}`).join(String(valor)), texto);
+  const ingles = () => window.I18N?.idioma?.() === 'en';
+  const rid = () => window.crypto.randomUUID().replace(/-/g, '').slice(0, 32);
+  const modoLocal = () => document.body?.dataset?.modo === 'local';
+  const pode = operacao => !window.Sessao?.pode || window.Sessao.pode(operacao);
+  const no = (tag, texto, classe) => { const n = document.createElement(tag); if (texto !== undefined && texto !== null) n.textContent = texto; if (classe) n.className = classe; return n; };
+
+  // ---------- Datas: só exibição (a hora é do servidor; a tela só a mostra em Brasília) ----------
+  const FUSO = 'America/Sao_Paulo';
+  const partesDe = iso => {
+    const data = new Date(iso);
+    if (!iso || Number.isNaN(data.getTime())) return null;
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {timeZone: FUSO, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'})
+      .formatToParts(data).filter(x => x.type !== 'literal').map(x => [x.type, x.value]));
+    return p;
+  };
+  const dataCurta = iso => { const p = partesDe(iso); return p ? `${p.day}/${p.month}` : ''; };
+  const dataBr = iso => { const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : String(iso || ''); };
+  const horaBr = (h, m) => ingles() ? `${h}:${m}` : `${h}h${m}`;
+  // "26/11, 16h20" / "26/11, 16:20" (Brasília)
+  const dataHoraCurta = iso => { const p = partesDe(iso); return p ? `${p.day}/${p.month}, ${horaBr(p.hour, p.minute)}` : ''; };
+  const dataHoraCompleta = iso => { const p = partesDe(iso); return p ? `${p.day}/${p.month}/${p.year}, ${horaBr(p.hour, p.minute)}` : ''; };
+
+  // ---------- Pedaços comuns ----------
+  const botao = (rotulo, classe, aoClicar) => { const b = no('button', rotulo, classe || ''); b.type = 'button'; if (aoClicar) b.addEventListener('click', aoClicar); return b; };
+  const link = (rotulo, aoClicar) => botao(rotulo, 'link-botao', aoClicar);
+  // atenção: "!" em aviso; erro: "✕" (cor nunca é o único sinal); informativo: nota discreta
+  const aviso = (texto, nivel = 'atencao') => {
+    const erro = nivel === 'erro', forte = erro || nivel === 'atencao';
+    const p = no('p', undefined, forte ? `notice dossie-aviso${erro ? ' dossie-aviso-erro' : ''}` : 'small dossie-nota');
+    if (erro) p.setAttribute('role', 'alert');
+    if (forte) { const sinal = no('span', erro ? '✕' : '!', 'estado-sinal-texto'); sinal.setAttribute('aria-hidden', 'true'); p.append(sinal, ' '); }
+    p.append(no('span', texto));
+    return p;
+  };
+  const plural = (n, um, varios) => t(n === 1 ? um : varios, {n});
+  // O hash em grupos de 8, em fonte monoespaçada; é dado, não texto da interface (translate="no").
+  const hash8 = valor => { const c = no('code', String(valor || '').replace(/(.{8})(?=.)/g, '$1 '), 'dossie-hash'); c.setAttribute('translate', 'no'); return c; };
+  const linhaDeHash = (rotulo, valor) => { const p = no('p', undefined, 'dossie-linha-hash'); p.append(no('span', rotulo, 'small'), ' ', hash8(valor)); return p; };
+
+  // O campo «Seu nome»: só no modo local (sem contas), onde quem age é o nome declarado; com conta, o servidor usa o nome da conta.
+  function campoAutor({obrigatorio = false} = {}) {
+    const caixa = no('label', undefined, 'dossie-campo');
+    const entrada = no('input'); entrada.type = 'text'; entrada.maxLength = 120; entrada.autocomplete = 'name';
+    let guardado = '';
+    try { guardado = window.localStorage?.getItem('vlado-autor') || ''; } catch (_) { guardado = ''; }
+    entrada.value = guardado;
+    caixa.append(no('span', obrigatorio ? t('Seu nome') : t('Seu nome (opcional)')), entrada);
+    caixa.hidden = !modoLocal();
+    entrada.addEventListener('change', () => { try { window.localStorage?.setItem('vlado-autor', entrada.value.trim()); } catch (_) { /* sem armazenamento, segue */ } });
+    return {elemento: caixa, entrada, valor: () => (modoLocal() ? entrada.value.trim() : ''), falta: () => obrigatorio && modoLocal() && !entrada.value.trim()};
+  }
+
+  // A frase de uma falha, na língua da tela: o servidor traz `erro` e, quando conhece, o `codigo`; sem conexão, a de sempre.
+  const falhaDe = erro => {
+    if (erro?.rede) return t('Sem conexão com o servidor.');
+    return erro?.message || t('Não foi possível completar a operação.');
+  };
+
+  // O que falta em cada afirmação, por código (o rótulo do servidor vem em português; o código é estável).
+  const FALTAS = {
+    tipo_de_enunciado: 'Falta o tipo de enunciado.', outro_lado: 'Falta o registro do outro lado.', ocr_nao_conferido: 'OCR não conferido.',
+    justificativa: 'Sem suporte documental e sem justificativa.',
+  };
+  const faltaDe = (codigo, rotuloDoServidor) => FALTAS[codigo] ? t(FALTAS[codigo]) : (rotuloDoServidor || codigo);
+
+  // ---------- Rotas ----------
+  const resumo = (caso, textoId) => api('dossie-resumo', textoId ? {caso, texto_id: textoId} : {caso});
+  const geracoes = (caso, textoId) => api('dossie-geracoes', {caso, texto_id: textoId});
+  const entregas = (caso, textoId) => api('dossie-entregas', {caso, texto_id: textoId});
+  const mudou = (caso, textoId) => window.dispatchEvent(new CustomEvent('dossie-mudou', {detail: {caso, textoId}}));
+  // Baixa uma geração: o arquivo vem da rota de download (o servidor confere o hash do arquivo contra o do registro); o nome dado ao arquivo é da tela.
+  const EXTENSAO = {pacote: 'zip', json: 'json', pdf: 'pdf'};
+  async function baixar({caso, geracao, arquivo}) {
+    const operacao = geracao.versao_do_dossie === 'entrega' ? 'dossie-baixar-entrega' : 'dossie-baixar';
+    const blob = await api(operacao, {caso, id: geracao.id, arquivo}, true);
+    const nome = `dossie-${geracao.versao_do_dossie === 'entrega' ? 'entrega' : 'interno'}-${caso}-${geracao.numero}.${EXTENSAO[arquivo] || arquivo}`;
+    download(blob, nome);
+  }
+
+  // ---------- As versões (cada painel é de um módulo) ----------
+  const versoes = new Map();
+  const registrarVersao = (id, definicao) => { versoes.set(id, definicao); };
+
+  // A linha de resumo do texto: "Versão 3 do texto · publicado em 25/11 · 24 afirmações, 5 incompletas"
+  function linhaDeResumo(texto) {
+    const r = texto.resumo || {};
+    const publicado = texto.publicacao_registrada && texto.publicado_em
+      ? t('publicado em {data}', {data: dataCurta(texto.publicado_em.utc) || dataBr(texto.publicado_em.data)}) : t('sem publicação registrada');
+    return [t('Versão {n} do texto', {n: texto.versao_do_texto}), publicado,
+      `${plural(r.afirmacoes || 0, '{n} afirmação', '{n} afirmações')}, ${plural(r.incompletas || 0, '{n} incompleta', '{n} incompletas')}`].join(' · ');
+  }
+  // "Último: interno, 26/11, 16h20, por Ana Lima"
+  function linhaDoUltimo(lista) {
+    const ultima = [...lista].filter(g => !g.retirada).sort((a, b) => String(b.gerado_em_utc).localeCompare(String(a.gerado_em_utc)))[0];
+    if (!ultima) return '';
+    return t('Último: {versao}, {quando}, por {quem}', {versao: ultima.versao_do_dossie === 'entrega' ? t('para entrega') : t('interno'), quando: dataHoraCurta(ultima.gerado_em_utc), quem: ultima.gerado_por || '—'});
+  }
+
+  async function carregar(caso, textoId) {
+    const dados = await resumo(caso, textoId);
+    const texto = (dados.textos || [])[0];
+    return {dados, texto};
+  }
+
+  // O diálogo: `Dossie.abrir({caso, textoId, gatilho})`. Sem `textoId`, a pessoa escolhe o texto (se houver mais de um). Devolve quando o diálogo fecha; nunca lança.
+  function abrir({caso, textoId, gatilho} = {}) {
+    caso = caso || window.contextoCaso?.();
+    if (!caso || !window.Dialogo?.confirmar) return Promise.resolve(false);
+    return window.Dialogo.confirmar({variante: 'simples', titulo: t('Dossiê de verificação'), semAcoes: true, gatilho, preparar: ctx => montar(ctx, {caso, textoId})}).catch(() => false);
+  }
+
+  async function montar(ctx, {caso, textoId}) {
+    const corpo = ctx.corpo;
+    corpo.classList.add('dossie-dialogo');
+    ctx.estado(t('Carregando o dossiê…'));
+    let dados;
+    try { dados = await resumo(caso, textoId); } catch (erro) { ctx.estado(''); corpo.replaceChildren(aviso(falhaDe(erro), 'erro'), botao(t('Fechar'), 'secondary', () => ctx.fechar(false))); return; }
+    ctx.estado('');
+    const textos = dados.textos || [];
+    const fechar = botao(t('Fechar'), 'secondary dossie-fechar', () => ctx.fechar(true));
+    if (!textos.length) { corpo.replaceChildren(aviso(t('Esta apuração ainda não tem texto da matéria.'), 'info'), fechar); return; }
+    const cabecalho = no('div'), tela = no('div', undefined, 'dossie-tela');
+    let escolhido = textoId ? textos.find(x => x.texto_id === textoId) || textos[0] : textos[0];
+    if (textos.length > 1 && !textoId) {
+      const lista = no('select'); lista.setAttribute('aria-label', t('Texto da matéria'));
+      for (const x of textos) lista.append(Object.assign(no('option', x.titulo || x.texto_id), {value: x.texto_id}));
+      lista.value = escolhido.texto_id;
+      lista.addEventListener('change', () => { escolhido = textos.find(x => x.texto_id === lista.value); desenhar(); });
+      const rotulo = no('label', undefined, 'dossie-campo'); rotulo.append(no('span', t('Texto da matéria')), lista); cabecalho.append(rotulo);
+    }
+    corpo.replaceChildren(cabecalho, tela, no('div', undefined, 'dossie-rodape'));
+    corpo.lastChild.append(fechar);
+    let ocupado = false, versaoAtual = 'interno';
+
+    async function desenhar() {
+      const texto = escolhido, versaoDoDesenho = ++sequencia;
+      tela.replaceChildren(no('p', t('Carregando o dossiê…'), 'small'));
+      let lista = [], entregaveis = [];
+      try { lista = (await geracoes(caso, texto.texto_id)).geracoes || []; } catch (_) { lista = []; }
+      if (pode('dossie-entregas')) { try { entregaveis = (await entregas(caso, texto.texto_id)).geracoes || []; } catch (_) { entregaveis = []; } }
+      if (versaoDoDesenho !== sequencia) return;
+      const resumoDoTexto = no('p', linhaDeResumo(texto), 'dossie-resumo');
+      const ultimo = linhaDoUltimo([...lista, ...entregaveis]);
+      const dois = [...versoes.entries()].filter(([id]) => id !== 'entrega' || pode('dossie-entregas'));
+      const grupo = no('fieldset', undefined, 'dossie-versoes'); grupo.append(no('legend', t('Versão')));
+      const painel = no('div', undefined, 'dossie-painel');
+      if (!dois.some(([id]) => id === versaoAtual)) versaoAtual = dois[0]?.[0] || 'interno';
+      const pintar = async () => {
+        painel.replaceChildren();
+        const definicao = versoes.get(versaoAtual);
+        if (!definicao) return;
+        const contexto = {caso, texto, geracoes: versaoAtual === 'entrega' ? entregaveis : lista, fechar: ctx.fechar, rid, pode, aoOcupar: valor => { ocupado = valor; tela.setAttribute('aria-busy', String(valor));
+          for (const c of tela.querySelectorAll('input[name="dossie-versao"],select')) c.disabled = valor; },
+          aoMudar: async () => { mudou(caso, texto.texto_id); const novo = await resumo(caso, texto.texto_id).catch(() => null); if (novo?.textos?.[0]) { Object.assign(texto, novo.textos[0]); resumoDoTexto.textContent = linhaDeResumo(texto); } }};
+        try { painel.append(await definicao.montar(contexto)); } catch (erro) { painel.append(aviso(falhaDe(erro), 'erro')); }
+      };
+      for (const [id, definicao] of dois) {
+        const r = no('label', undefined, 'dossie-opcao'); const entrada = no('input'); entrada.type = 'radio'; entrada.name = 'dossie-versao'; entrada.value = id; entrada.checked = id === versaoAtual;
+        entrada.addEventListener('change', () => { if (ocupado || !entrada.checked) return; versaoAtual = id; pintar(); });
+        const texto2 = no('span', undefined, 'dossie-opcao-texto'); texto2.append(no('strong', definicao.rotulo()), no('span', definicao.para(), 'small'));
+        r.append(entrada, texto2); grupo.append(r);
+      }
+      const topo = [resumoDoTexto]; if (ultimo) topo.push(no('p', ultimo, 'small dossie-ultimo'));
+      tela.replaceChildren(...topo, grupo, painel);
+      await pintar();
+    }
+    await desenhar();
+  }
+  let sequencia = 0;
+
+  return {t, ingles, rid, modoLocal, pode, no, botao, link, aviso, plural, hash8, linhaDeHash, campoAutor, falhaDe, faltaDe, FALTAS, dataBr, dataCurta, dataHoraCurta, dataHoraCompleta,
+    resumo, geracoes, entregas, baixar, mudou, registrarVersao, abrir, linhaDeResumo, versoes};
+})();

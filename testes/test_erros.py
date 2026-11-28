@@ -84,5 +84,24 @@ class CodigosTest(unittest.TestCase):
         self.assertTrue(all(n.replace('_', '').isalnum() and n == n.lower() for n in nomes))
 
 
+class CodigosDoDossieTest(unittest.TestCase):
+    def test_gerar_entregar_e_tarjar_tem_codigo_para_a_tela_traduzir(self):
+        casos = {
+            'O dossiê não foi gerado: o original de D004 não é mais o arquivo recebido. Avise o dono da redação.': ('dossie_original_mudou', {'documento': 'D004'}),
+            'Este texto já tem 50 gerações do dossiê, o limite. Use a mais recente, ou peça ao dono da redação para arquivar a apuração.': ('dossie_limite_de_geracoes', {'limite': 50}),
+            'O arquivo desta geração mudou ou não está acessível: gere o dossiê de novo. Nada foi entregue.': ('dossie_arquivo_mudou', {}),
+            'Um documento citado nesta geração passou a ser fonte protegida depois dela. O pacote, o JSON e o PDF não são mais entregues: gere o dossiê de novo.': ('dossie_geracao_retirada', {}),
+            'A versão de entrega não foi gerada. Registre a publicação para gerar a versão de entrega.': ('dossie_entrega_nao_gerada', {}),
+            'Para quem vai: informe texto válido, até 200 caracteres.': ('dossie_destinatario_invalido', {}),
+            'Diga o motivo de desfazer a tarja.': ('tarja_motivo_obrigatorio', {}),
+            'Informe o termo a tarjar, com 3 a 200 caracteres.': ('tarja_termo_invalido', {'minimo': 3, 'maximo': 200}),
+            'Este termo já está tarjado.': ('tarja_termo_repetido', {}),
+            'A proteção de fonte não se retira nesta versão.': ('protecao_nao_se_retira', {}),
+        }
+        for mensagem, esperado in casos.items():
+            with self.subTest(mensagem=mensagem[:50]):
+                self.assertEqual(erros.codigo_de(mensagem), esperado)
+
+
 if __name__ == '__main__':
     unittest.main()

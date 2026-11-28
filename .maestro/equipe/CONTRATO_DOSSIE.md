@@ -163,3 +163,12 @@ A **entrega** é o dossiê que vai a quem não é da redação (um advogado, um 
 
 **Ficou de fora, por decisão**: o carimbo de tempo de terceiro (R-DOS-9; o PDF diz «Não há, nesta versão, carimbo do tempo de terceiro»); a tarja **dentro** dos arquivos originais e a imagem do original na entrega (tarjar imagem de PDF é outro trabalho; por ora a entrega não a traz); o nome de pessoa tarjado sozinho.
 
+## A tela do dossiê (Produto): o que a tela pede além das rotas acima (`dossie-resumo`)
+
+Para a tela saber onde cabem o botão do OCR e a lista da entrega sem refazer o modelo, cada item de `textos[]` de `dossie-resumo` traz mais dois campos:
+
+- **`ocr_pendentes[]`**: uma linha por evidência (não de contexto) cuja página veio de OCR e ninguém conferiu o trecho: `identificador` (da afirmação), `documento_id`, `documento_sha256`, `pagina_pdf`, `trecho`. É o que o botão «Conferi este trecho no original» manda a `ocr-conferir` (`documento_id`, `documento_sha256`, `pagina_pdf`, `trecho`). Conferido, a linha some.
+- **`apoiadas_em_fonte_protegida[]`**: as afirmações cujo suporte é documento de fonte protegida (`identificador`, `trecho`, `documentos[]`): a lista «Incluir o hash na entrega» (`hash_de_fonte_protegida` de `dossie-gerar-entrega`).
+
+Códigos de erro novos (`scripts/erros.py`; a tela traduz pelo código): `dossie_original_mudou` (`documento`), `dossie_limite_de_geracoes` (`limite`), `dossie_arquivo_mudou`, `dossie_geracao_retirada`, `dossie_entrega_nao_gerada`, `dossie_destinatario_invalido`, `tarja_motivo_obrigatorio`, `tarja_termo_invalido` (`minimo`, `maximo`), `tarja_termo_repetido`. As fixtures das respostas reais estão em `testes/fixtures/dossie/` (geradas por `testes/gerar_fixtures_dossie.py`).
+

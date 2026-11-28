@@ -391,7 +391,17 @@ def resumo(root, case, texto_id=None) -> dict:
                         'faltam': a['faltam'], 'faltam_rotulos': a['faltam_rotulos'], 'bloqueia_a_entrega': a['bloqueia_a_entrega']}
                        for a in modelo['afirmacoes'] if not a['completa']]
         pub = modelo['cabecalho']['publicacao']
-        linhas.append({'texto_id': texto['id'], 'titulo': texto['titulo'], 'versao_do_texto': texto['versao'], 'publicacao_registrada': pub is not None,
+        # Para a tela: onde cabe «Conferi este trecho no original» (a página veio de OCR e ninguém conferiu) e quais afirmações a entrega diz apoiadas em documento
+        # de fonte protegida (o editor marca, por afirmação, se o hash entra).
+        ocr_pendentes = [{'identificador': a['identificador'], 'documento_id': e['documento_id'], 'documento_sha256': e['hash_do_original'],
+                          'pagina_pdf': (e.get('localizador') or {}).get('pagina_pdf'), 'trecho': e.get('trecho')}
+                         for a in modelo['afirmacoes'] for e in a['evidencias']
+                         if e.get('disponivel') and e['papel'] != 'contexto' and e['texto_da_pagina']['status'] == 'nao_conferido']
+        apoiadas = [{'identificador': a['identificador'], 'trecho': (a['trecho_publicado'] or {}).get('texto') or a['frase_da_mesa'],
+                     'documentos': sorted({e['documento_id'] for e in a['evidencias'] if e.get('disponivel') and e['papel'] == 'suporte' and e['documento']['rotulo']})}
+                    for a in modelo['afirmacoes'] if a['estado_do_suporte'] == 'apoiada_em_fonte_protegida']
+        linhas.append({'texto_id': texto['id'], 'titulo': texto['titulo'], 'ocr_pendentes': ocr_pendentes, 'apoiadas_em_fonte_protegida': apoiadas,
+                        'versao_do_texto': texto['versao'], 'publicacao_registrada': pub is not None,
                        'publicado_em': pub and pub['publicado_em'], 'resumo': modelo['resumo'], 'incompletas': incompletas,
                        'bloqueios_da_entrega': [i for i in incompletas if i['bloqueia_a_entrega']],
                        'entrega_liberada': pub is not None and not any(i['bloqueia_a_entrega'] for i in incompletas) and modelo['resumo']['afirmacoes'] > 0,

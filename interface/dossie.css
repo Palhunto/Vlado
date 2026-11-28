@@ -1,0 +1,30 @@
+/* Dossiê de verificação (dossie*.js; docs/design/componentes.md#dossie): o diálogo com as duas versões, o painel de cada uma, as gerações e os downloads.
+   Só tokens de tokens.css, sem cor própria e sem valor de reserva em var(). */
+.dossie-dialogo,.dossie-tela,.dossie-painel,.dossie-interno,.dossie-entrega,.dossie-avisos,.dossie-falha{display:flex;flex-direction:column;gap:var(--espaco-3)}
+.dossie-dialogo p,.dossie-tela p,.dossie-painel p{margin:0}
+.dossie-resumo{color:var(--theme-muted);font-size:var(--text-md)}
+.dossie-ultimo{color:var(--theme-muted)}
+.dossie-nota{color:var(--theme-muted)}
+.dossie-aviso{display:flex;gap:var(--espaco-1);margin-top:0}
+.dossie-aviso-erro{color:var(--theme-danger);background:var(--theme-danger-bg);border-color:var(--theme-danger-line)}
+.dossie-versoes{display:flex;flex-direction:column;gap:var(--espaco-2);margin:0;padding:var(--espaco-3);border:1px solid var(--theme-line);border-radius:var(--raio-cartao)}
+.dossie-versoes legend{padding:0 var(--espaco-1);font-weight:600}
+.dossie-opcao{display:flex;align-items:flex-start;gap:var(--espaco-2);min-height:44px}
+.dossie-opcao input{margin-top:var(--espaco-1)}
+.dossie-opcao-texto{display:flex;flex-direction:column;gap:var(--espaco-1)}
+.dossie-painel{padding-top:var(--espaco-1)}
+.dossie-acoes{display:flex;flex-wrap:wrap;gap:var(--espaco-2);align-items:center}
+.dossie-campo{display:flex;flex-direction:column;gap:var(--espaco-1)}
+.dossie-campo input,.dossie-campo select,.dossie-campo textarea{min-height:44px}
+.dossie-estado{display:flex;flex-direction:column;gap:var(--espaco-2)}
+.dossie-geracoes{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--espaco-2)}
+.dossie-geracao{display:flex;flex-direction:column;gap:var(--espaco-2);padding:var(--espaco-3);border:1px solid var(--theme-line);border-radius:var(--raio-cartao);background:var(--theme-surface)}
+.dossie-geracao-nova{border-left:4px solid var(--theme-accent)}
+.dossie-geracao-titulo{display:flex;flex-wrap:wrap;gap:var(--espaco-1)}
+.dossie-subtitulo{margin:0;font-size:var(--text-md);font-weight:600}
+.dossie-linha-hash{display:flex;flex-direction:column;gap:var(--espaco-1)}
+.dossie-hash{font-family:var(--fonte-mono);font-size:var(--text-md);overflow-wrap:anywhere;word-break:break-all}
+.dossie-detalhes{color:var(--theme-muted)}
+.dossie-rodape{display:flex;justify-content:flex-end;gap:var(--espaco-2);margin-top:var(--espaco-2)}
+.dossie-tela[aria-busy="true"]{opacity:.85}
+@media (max-width:640px){.dossie-acoes button,.dossie-rodape button{width:100%;min-height:48px}}
