@@ -6,11 +6,14 @@ saída padrão (uma linha JSON por mensagem) e termina. Nada de um arquivo passa
     entrada  {"tarefa": {...}, "base": "<pasta do lote>", "paralelo": 2}
              {"renderizar": {"pdf": "<caminho>", "pagina": 3}}   (página como imagem, para o modelo)
              {"mapear": {"pdf": "<caminho>"}}                     (mapa de páginas da rodada: R14 e R7)
+             {"recortar": {"pdf", "pagina", "trecho", "margem_pt", "escala"}}   (recorte do original, dossiê)
     saída    {"tipo": "limites", "aplicado": {...}}               (o que o sistema aceitou, na partida)
              {"tipo": "progresso", "fase": "texto|orientacao|reconhecimento|paginas", "feitas": N, "total": M}
              {"tipo": "resultado", "resultado": {...}, "derivado": "derivados/3/....md" | null, "teto"?: "..."}
              {"tipo": "imagem", "png": "<base64>"}
              {"tipo": "mapa", "mapa": {"paginas": {"1": {"corpo": true, "imagem_no_corpo": 0.0}}}}
+             {"tipo": "recorte", "png": "<base64>", "achou": bool, "retangulo": [x0, y0, x1, y1],
+              "pagina_largura": pt, "pagina_altura": pt}
              {"tipo": "limite", "mensagem": "..."}                (teto de CPU: o processo termina em seguida)
              {"tipo": "erro", "mensagem": "..."}
 
@@ -426,6 +429,16 @@ def _responder(pedido, enviar):
         else:
             enviar({'tipo': 'imagem', 'png': base64.b64encode(png).decode('ascii')})
         return
+    if 'recortar' in pedido:
+        alvo = pedido['recortar']
+        try:
+            recorte = tetos.recortar_png(Path(alvo['pdf']), alvo.get('pagina'), alvo.get('trecho'),
+                                         alvo.get('margem_pt', 12), alvo.get('escala', 2.0))
+        except ValueError as exc:
+            enviar({'tipo': 'erro', 'mensagem': str(exc)[:1000]})
+        else:
+            enviar({'tipo': 'recorte', **recorte, 'png': base64.b64encode(recorte['png']).decode('ascii')})
+        return
     if 'mapear' in pedido:
         import extrair_pdf
         try:
@@ -469,7 +482,7 @@ def main():
         if pedido.get('tipo') == 'sair':
             break
         # The CPU cap starts with the request, before anything of the file is read: a page image has its own.
-        if 'renderizar' in pedido:
+        if 'renderizar' in pedido or 'recortar' in pedido:  # a crop renders one page, like the visual reading
             limite = config['cpu_leitura_visual_s']
             vigiar_cpu(config, enviar, limite, mensagem_cpu_leitura_visual(limite))
             bater(enviar)

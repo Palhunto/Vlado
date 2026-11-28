@@ -224,6 +224,78 @@ def teto_imagem_arquivo(caminho: Path, config=None):
 
 # --- página como imagem (leitura visual da apuração) ---------------------------------------------
 
+ESCALA_RECORTE = (0.5, 4.0)  # zoom of a crop of the original (the dossier, D4 of the Prumo)
+PALAVRAS_DO_INICIO = 12  # a quote not found whole is looked up by its first words
+
+
+def _pagina_dentro_dos_tetos(pdf: Path, numero: int, config) -> None:
+    """The page and its declared images are checked before anything is rendered. ValueError with the reason."""
+    try:
+        import pypdf
+        reader = pypdf.PdfReader(str(pdf))
+        if reader.is_encrypted and not reader.decrypt(''):
+            raise ValueError('PDF protegido por senha.')
+        declaradas = paginas_declaradas(reader)
+        if declaradas is not None and numero > declaradas:
+            raise ValueError('Página fora do PDF.')
+        if numero > len(reader.pages):
+            raise ValueError('Página fora do PDF.')
+        mensagem = teto_pagina(reader.pages[numero - 1], numero, config)
+    except ValueError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError(f'PDF ilegível para o recorte: {type(exc).__name__}.') from exc
+    if mensagem:
+        raise ValueError(mensagem.replace(' A página não foi enviada ao OCR.', '') + ' Consulte o original na interface.')
+
+
+def recortar_png(pdf: Path, numero: int, trecho: str, margem_pt=12, escala=2.0, config=None, lado=LADO_VISUAL) -> dict:
+    """Crop of one PDF page around a quoted passage, for the dossier (D4 of the Prumo), within the pixel caps.
+
+    The quote, its spaces normalized, is looked up with PyMuPDF (``search_for``); not found whole, by its first
+    PALAVRAS_DO_INICIO words; not found at all, the crop is the whole page (``achou`` False). The rectangle is the
+    union of the hits plus ``margem_pt``, limited to the page; the longest side of the PNG has at most ``lado``
+    pixels (the scale goes down to fit). Runs only in the isolated extraction process (SEG-01). ValueError with the
+    reason."""
+    if type(numero) is not int or numero < 1:
+        raise ValueError('Página inválida para o recorte.')
+    if not isinstance(trecho, str) or not trecho.strip() or len(trecho) > 20000:
+        raise ValueError('Trecho vazio ou longo demais para o recorte.')
+    if type(escala) not in (int, float) or not ESCALA_RECORTE[0] <= escala <= ESCALA_RECORTE[1]:
+        raise ValueError(f'Escala do recorte de {ESCALA_RECORTE[0]} a {ESCALA_RECORTE[1]}.')
+    if type(margem_pt) not in (int, float) or not 0 <= margem_pt <= 144:
+        raise ValueError('Margem do recorte de 0 a 144 pontos.')
+    config = config or configuracao()
+    _pagina_dentro_dos_tetos(pdf, numero, config)
+    try:
+        import pymupdf
+    except ImportError as exc:
+        raise ValueError('O recorte do original exige PyMuPDF.') from exc
+    with pymupdf.open(str(pdf)) as documento:
+        if numero > len(documento):
+            raise ValueError('Página fora do PDF.')
+        pagina = documento[numero - 1]
+        normalizado = ' '.join(trecho.split())
+        achados = pagina.search_for(normalizado)
+        palavras = normalizado.split()
+        if not achados and len(palavras) > PALAVRAS_DO_INICIO:
+            achados = pagina.search_for(' '.join(palavras[:PALAVRAS_DO_INICIO]))
+        if achados:
+            retangulo = pymupdf.Rect(achados[0])
+            for caixa in achados[1:]:
+                retangulo |= caixa
+            retangulo = pymupdf.Rect(retangulo.x0 - margem_pt, retangulo.y0 - margem_pt,
+                                     retangulo.x1 + margem_pt, retangulo.y1 + margem_pt) & pagina.rect
+        else:
+            retangulo = pymupdf.Rect(pagina.rect)
+        maior = max(retangulo.width, retangulo.height) or 1
+        zoom = min(float(escala), lado / maior)
+        png = pagina.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), clip=retangulo).tobytes('png')
+        return {'png': png, 'achou': bool(achados),
+                'retangulo': [round(v, 2) for v in (retangulo.x0, retangulo.y0, retangulo.x1, retangulo.y1)],
+                'pagina_largura': round(pagina.rect.width, 2), 'pagina_altura': round(pagina.rect.height, 2)}
+
+
 def renderizar_png(pdf: Path, numero: int, config=None, lado=LADO_VISUAL) -> bytes:
     """PNG of one PDF page for the model's visual reading, within the pixel caps.
 
