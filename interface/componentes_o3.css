@@ -820,3 +820,8 @@ button[aria-disabled="true"]{cursor:progress}
 .docs-ocr{display:flex;flex-direction:column;gap:4px;margin:8px 0}
 .docs-ocr-caixa{display:inline-flex;align-items:center;gap:8px;font-weight:600}
 .docs-ocr-aviso{margin:0;color:var(--theme-muted)}
+
+/* O limite de documentos por apuração (documentos.js; PROD-05): o contador ao lado do envio, o aviso de pouca vaga e o de limite atingido, sempre com sinal e palavra. */
+.docs-limite{display:flex;flex-direction:column;gap:4px;margin:8px 0}
+.docs-limite p{margin:0}
+.docs-limite-origem,.docs-limite-custo{color:var(--theme-muted)}
