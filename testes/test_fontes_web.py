@@ -161,6 +161,29 @@ class ModoDoCasoTest(_Base):
                                modo_fontes='documentos_web', dominio_permitido='127.0.0.1')
         self.assertEqual(self.manifesto()['fontes_web']['modo'], 'somente_documental')
 
+    def test_a_rota_de_cadastro_nao_troca_o_modo_de_um_caso_existente_em_nenhum_sentido(self):
+        """QUAL-06: trocar o modo depois da criação (com versão nova do manifesto) foi adiado de propósito; hoje a rota recusa e não toca o manifesto."""
+        import base64
+        import erros
+        import rotas_documentos
+        arquivo = {'nome': 'nota.txt', 'base64': base64.b64encode('Nota sintética.'.encode()).decode()}
+        casos = {'web': ('somente_documental', None), 'doc': ('documentos_web', 'exemplo.gov.br')}
+        self.criar_web('exemplo.gov.br')
+        self.criar('doc')
+        for caso, (modo, dominio) in casos.items():
+            antes = self.manifesto_bytes(caso)
+            with self.subTest(caso=caso, modo=modo):
+                with self.assertRaises(ValueError) as ctx:
+                    rotas_documentos.receber_documentos(self.root, {'caso': caso, 'novo': False, 'aviso_sigilo': 1, 'arquivos': [arquivo],
+                                                                   'modo_fontes': modo, 'dominio_permitido': dominio})
+                self.assertEqual(erros.codigo_de(str(ctx.exception))[0], 'fontes_web_modo_na_criacao')
+                self.assertEqual(self.manifesto_bytes(caso), antes, 'o manifesto não ganha versão nova')
+        self.assertEqual(self.manifesto('web')['fontes_web']['modo'], 'documentos_web')
+        self.assertEqual(self.manifesto('doc')['fontes_web'], {'modo': 'somente_documental', 'dominio_permitido': None})
+        # sem os campos de modo, o mesmo lote entra, e o modo do caso segue o da criação
+        resposta = rotas_documentos.receber_documentos(self.root, {'caso': 'web', 'novo': False, 'aviso_sigilo': 1, 'arquivos': [arquivo]})
+        self.assertEqual(self.manifesto('web')['fontes_web']['dominio_permitido'], 'exemplo.gov.br', resposta)
+
     def test_dominio_permitido_precisa_ser_um_nome_de_site(self):
         for invalid in ('', 'http://exemplo.gov.br', 'exemplo.gov.br/pagina', '*.exemplo.gov.br',
                         'exemplo.gov.br:8080', '-x.gov.br', 'a..b'):

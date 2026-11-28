@@ -286,7 +286,7 @@ def destino_inicial(conta: dict) -> str:
         return '/'
     from urllib.parse import quote
     casos = conta.get('casos') or []
-    return '/?area=codex' + (f'&caso={quote(casos[0], safe="")}' if len(casos) == 1 else '')
+    return '/?area=conversa' + (f'&caso={quote(casos[0], safe="")}' if len(casos) == 1 else '')
 
 
 def conta_publica(principal: dict) -> dict:

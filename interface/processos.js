@@ -16,6 +16,8 @@ window.Quadros.processos = (() => {
   ];
   const igual = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
   const pendentes = lista => lista.filter(c => c.pendente).length;
+  // data na tela como o documento traz (20/03/2024, 03/2024, 2024); o valor guardado continua em ISO
+  const dataNaTela = valor => { if (!valor) return ''; const [a, m, d] = String(valor).split('-'); return /^\d{4}(-\d{2}(-\d{2})?)?$/.test(String(valor)) ? (d ? `${d}/${m}/${a}` : m ? `${m}/${a}` : a) : String(valor); };
 
   function evidenciaDoLado(casoId, ev, rotulo) {
     const bloco = element('div', undefined, 'processo-evidencia');
@@ -43,8 +45,9 @@ window.Quadros.processos = (() => {
     const [A, B] = c.lados;
     const linhas = [['Questão decidida', A.questao, B.questao], ['Fase', A.fase, B.fase], ['Desfecho', A.desfecho, B.desfecho]];
     const tab = element('table', undefined, 'processo-muda'); tab.append(element('caption', t('O que muda'), 'sr-only'));
+    // o cabeçalho (Processo A, Processo B, Comparação) vai dentro do thead; ia parar dentro da caption, que só o leitor de tela vê
     const cab = element('tr'); for (const h of ['', 'Processo A', 'Processo B', 'Comparação']) { const th = element('th', h ? t(h) : '', ''); th.setAttribute('scope', 'col'); cab.append(th); }
-    tab.append(element('thead')); tab.firstChild.append(cab);
+    const cabeca = element('thead'); cabeca.append(cab); tab.append(cabeca);
     const corpo = element('tbody');
     for (const [rotulo, a, b] of linhas) {
       const tr = element('tr'); const th = element('th', t(rotulo)); th.setAttribute('scope', 'row');
@@ -70,7 +73,7 @@ window.Quadros.processos = (() => {
     const fund = element('section', undefined, 'processo-fundamento');
     fund.append(element('p', t('Fundamento comum'), 'processo-rubrica'), dado('h4', `${c.chave?.identificador || ''}${c.chave?.emissor ? ` · ${c.chave.emissor}` : ''}`, 'processo-fundamento-titulo'));
     const dl = element('dl', undefined, 'processo-chave');
-    for (const [rot, val] of [['Identificador', c.chave?.identificador], ['Data', c.chave?.data], ['Emissor', c.chave?.emissor], ['Versão', c.chave?.versao]]) dl.append(element('dt', t(rot)), dado('dd', val || '—'));
+    for (const [rot, val] of [['Identificador', c.chave?.identificador], ['Data', dataNaTela(c.chave?.data)], ['Emissor', c.chave?.emissor], ['Versão', c.chave?.versao]]) dl.append(element('dt', t(rot)), dado('dd', val || '—'));
     fund.append(dl);
     const identidade = element('p', undefined, 'processo-identidade');
     if (c.mesmo_arquivo) { const sinal = element('span', '='); sinal.setAttribute('aria-hidden', 'true'); identidade.append(sinal, ' ', element('span', t('Mesmo arquivo nos dois processos (mesmo hash)'))); identidade.classList.add('is-igual'); }
@@ -97,12 +100,14 @@ window.Quadros.processos = (() => {
     if (c.pendente) {
       raiz.classList.add('is-pendente');
       const aviso = element('p', `! ${t('Comparação pendente: falta conferir que o fundamento e os desfechos são comparáveis.')}`, 'processo-pendente'); aviso.setAttribute('role', 'status'); raiz.append(aviso);
+      // ação de lacuna: a comparação pendente vira pergunta ou pedido (a diligência não guarda vínculo com a comparação; o texto diz de qual se trata)
+      const virar = Q.formularios?.virarPedido({casoId, texto: `${t('Conferir se o fundamento e os desfechos são comparáveis')}: ${c.chave?.identificador || ''}${c.chave?.emissor ? ` · ${c.chave.emissor}` : ''} (${A.processo} e ${B.processo})`, origemId: `comparacao|${c.achado?.id || ''}|${A.processo}|${B.processo}`}); if (virar) raiz.append(virar);
     }
     raiz.append(element('p', t('A diferença de desfecho não prova irregularidade.'), 'processo-pe'));
     // Ações.
     const acoes = element('div', undefined, 'processo-acoes');
     const abrir = botao(t('Abrir o achado para conferir'), ''); abrir.addEventListener('click', () => Q.irPara('achados')());
-    const podeEditar = !window.Sessao?.pode || window.Sessao.pode('hipoteses-criar');
+    const podeEditar = Q.capaz('hipoteses-criar');
     const criar = botao(t('Criar hipótese com esta comparação')); criar.disabled = !podeEditar;
     if (!podeEditar) { const razao = element('p', t(PODE_EDITAR), 'small processo-razao'); razao.id = `processo-razao-${raiz.dataset.achado}`; criar.setAttribute('aria-describedby', razao.id); acoes.append(razao); }
     criar.addEventListener('click', () => ctx.criarHipotese?.(c));

@@ -38,7 +38,7 @@ window.Quadros = (() => {
   }
   // Empty states lead somewhere that exists: another area of the desk.
   const irPara = area => () => window.areaMesa?.ir(area);
-  const perguntar = () => ({rotulo: t('Fazer uma pergunta'), aoClicar: irPara('codex')});
+  const perguntar = () => ({rotulo: t('Fazer uma pergunta'), aoClicar: irPara('conversa')});
 
   // The server announces each board in /api/integracao; an older server keeps the screen honest.
   let integracao = null;
@@ -55,12 +55,18 @@ window.Quadros = (() => {
       const blob = ref.tipo === 'ia'
         ? await api('achados-original', {caso: casoId, rodada: ref.rodada, revisao: ref.revisao, evidencia_id: ref.evidencia_id}, true)
         : await api('caderno-original', {caso: casoId, registro_id: ref.registro_id, sha256: ref.sha256, fonte_indice: ref.fonte}, true);
+      // o original pedido numa apuração não abre por cima de outra: se a pessoa trocou enquanto o servidor respondia, a resposta é descartada
+      const atual = window.contextoCaso?.(); if (atual && atual !== casoId) return;
       const loc = ev.localizador || vinculo.localizador || {};
       await window.abrirOriginal(blob, ev.documento?.nome || 'original', loc.pagina_pdf || 1, ev.trecho || '');
     } catch (erro) { retorno.textContent = erro.message; }
     finally { gatilho.disabled = false; }
   }
 
+  // O selo de suporte: o rótulo ("Avaliação: ") é um nó à parte, para a coluna estreita mostrar só "Suporte parcial · Alegação atribuída" em texto (nunca a pílula quebrada).
+  function selo(rotulo, valor, classe) {
+    const s = element('span', undefined, classe); s.append(element('span', t(rotulo), 'quadro-selo-rotulo'), valor); return s;
+  }
   // One saved link (CONTRATO §3.2, with `estado`/`evidencia` from conferir_vinculos).
   function evidencia(casoId, vinculo, tag = 'li') {
     const item = element(tag, undefined, 'quadro-evidencia');
@@ -77,7 +83,7 @@ window.Quadros = (() => {
     // The seal is the assessment of this link, also in the "contradicts" column: say so. Quando o suporte vem só da revisão da IA (sugestão
     // ainda não confirmada, ou `suporte_so_da_ia` do servidor), a marca é a pílula da P20a, "IA · sustentado", e nunca o selo da avaliação humana.
     selos.append(vinculo.suporte_so_da_ia === true ? seloIA(vinculo.suporte)
-      : element('span', t('Avaliação: {s}', {s: t(SUPORTE[vinculo.suporte] || vinculo.suporte).toLowerCase()}), `quadro-selo suporte-${vinculo.suporte}`),
+      : selo('Avaliação: ', t(SUPORTE[vinculo.suporte] || vinculo.suporte).toLowerCase(), `quadro-selo suporte-${vinculo.suporte}`),
       element('span', t(NATUREZA[vinculo.natureza] || vinculo.natureza), 'quadro-selo'));
     item.append(selos);
     if (vinculo.justificativa) item.append(dado('p', vinculo.justificativa, 'quadro-justificativa'));
@@ -126,6 +132,7 @@ window.Quadros = (() => {
   const aberta = () => !$('area-quadros').hidden;
   window.addEventListener('quadros-abrir', () => selecionar(ativa, true));
   window.addEventListener('mesa-contexto-alterado', () => { for (const r of abas) r.carregado = null; if (aberta()) selecionar(ativa); });
+  window.addEventListener('sessao-pronta', () => { for (const r of abas) r.carregado = null; if (aberta()) selecionar(ativa, true); });
 
   // Common opening of a board: availability, chosen case, loading state, stale answers dropped.
   function quadro(chave, carregar) {
@@ -177,24 +184,31 @@ window.Quadros = (() => {
     principal.append(...corpo);
     const lateral = element('aside', undefined, 'quadro-lateral'); lateral.hidden = true; lateral.setAttribute('aria-label', t('Painel do quadro'));
     grade.append(principal, lateral); painel.replaceChildren(grade);
-    let pilha = [], gatilho = null;
+    let pilha = [], gatilho = null, aoFecharCb = null;
     const fechar = () => {
+      const cb = aoFecharCb; aoFecharCb = null; if (cb) cb();
       lateral.hidden = true; lateral.replaceChildren(); pilha = []; grade.classList.remove('tem-lateral'); principal.inert = false; principal.removeAttribute('inert');
       if (gatilho && document.contains(gatilho)) gatilho.focus?.();
       gatilho = null;
     };
     const mostrar = nos => {
       const topo = element('div', undefined, 'quadro-lateral-topo');
-      const voltar = linkBotao('‹ ' + t('Voltar'), 'quadro-lateral-voltar');
+      const voltar = botao('‹ ' + t('Voltar'), 'secondary quadro-lateral-voltar');
       voltar.addEventListener('click', () => api_.voltar());
       topo.append(voltar);
-      lateral.replaceChildren(topo, ...nos); lateral.hidden = false; grade.classList.add('tem-lateral');
+      lateral.replaceChildren(topo, ...nos); lateral.hidden = false; grade.classList.add('tem-lateral'); ajustar();
       if (celularLargo()) principal.inert = true; else principal.inert = false;
     };
+    // Altura do painel a partir do topo real dele: com a página rolada perto do começo do quadro o painel ainda está mais abaixo que a margem de 16 px, e `100vh` passaria o pé da tela
+    const ajustar = () => { if (lateral.hidden) return; lateral.style.setProperty('--lateral-topo', `${Math.max(16, Math.round(lateral.getBoundingClientRect().top))}px`); };
+    if (painel.__ajusteLateral) { window.removeEventListener('scroll', painel.__ajusteLateral); window.removeEventListener('resize', painel.__ajusteLateral); }
+    painel.__ajusteLateral = ajustar; window.addEventListener('scroll', ajustar, {passive: true}); window.addEventListener('resize', ajustar);
     const api_ = {
       lateral,
       // `empilhar`: guarda o que está aberto (a sugestão) para "Cancelar" voltar a ela intacta.
-      abrir(nos, {empilhar = false, origem = null} = {}) {
+      abrir(nos, {empilhar = false, origem = null, aoFechar = null} = {}) {
+        const anterior = aoFecharCb; aoFecharCb = null; if (anterior && !empilhar) anterior();
+        aoFecharCb = aoFechar;
         if (empilhar && !lateral.hidden) pilha.push([...lateral.childNodes].slice(1));
         else { pilha = []; if (origem) gatilho = origem; }
         mostrar(nos);
@@ -206,6 +220,24 @@ window.Quadros = (() => {
     painel.__lateral = api_;
     return api_;
   }
+  // Capacidade para mostrar "Criar", "Editar" e as ações das sugestões: com a sessão ainda a caminho (/api/sessao atrasado), quem não sabe ainda não vê o botão (o servidor
+  // recusaria a um leitor); ao chegar, os quadros abertos recarregam. Sem Sessao (testes) ou sem a marca `resolvida`, vale o que `pode` diz.
+  // Sem as capacidades (sessão recusada ou sem rede: dados nulos), `pode` volta ao papel, que só nega ao convidado: o leitor também não escreve nesse caso; quem edita
+  // segue com a ação e o servidor decide.
+  const capaz = operacao => {
+    const S = window.Sessao; if (!S?.pode) return true;
+    if (S.resolvida && !S.resolvida()) return false;
+    if (S.dados && !Array.isArray(S.dados()?.capacidades) && document.body.dataset.papel === 'leitor') return false;
+    return S.pode(operacao);
+  };
+  // Autor no modo local (o padrão de diligencias.js): sem conta, o servidor exige o nome de quem grava (até 120 caracteres) em toda gravação dos quadros, das tabelas
+  // e das decisões sobre sugestões; com conta, vale a conta e a tela não tem o campo. A Mesa lembra o último nome usado neste navegador.
+  const AUTOR_CHAVE = 'vlado:autor-dos-quadros';
+  const autoria = {
+    local: () => document.body?.dataset?.modo === 'local',
+    lembrado() { try { return localStorage.getItem(AUTOR_CHAVE) || ''; } catch (_) { return ''; } },
+    lembrar(nome) { try { if (nome) localStorage.setItem(AUTOR_CHAVE, nome); } catch (_) { /* sem armazenamento: o nome só vale nesta tela */ } },
+  };
   // Botão com aparência de link (componentes.md#link): texto --theme-accent, 44 px de altura.
   const linkBotao = (rotulo, classe = '') => botao(rotulo, `link-botao ${classe}`.trim());
 
@@ -221,7 +253,7 @@ window.Quadros = (() => {
     const raiz = element('section', undefined, 'seletor-evidencia');
     const titulo = element('h3', t('Ligar evidência'), 'seletor-titulo'); titulo.tabIndex = -1;
     raiz.setAttribute('aria-label', t('Ligar evidência'));
-    const voltar = linkBotao(`‹ ${t(opcoes.rotuloVoltar || 'Voltar ao formulário')}`, 'seletor-voltar');
+    const voltar = botao(`‹ ${t(opcoes.rotuloVoltar || 'Voltar ao formulário')}`, 'secondary seletor-voltar');
     voltar.addEventListener('click', () => opcoes.aoVoltar?.());
     const rotuloBusca = element('label', t('Buscar nos achados e no caderno'), 'seletor-rotulo');
     const busca = element('input', undefined, 'seletor-busca'); busca.type = 'search'; busca.autocomplete = 'off'; busca.id = 'seletor-busca';
@@ -383,13 +415,15 @@ window.Quadros = (() => {
     selo.append(element('span', t(texto || SUPORTE_IA[suporte] || `IA · ${suporte}`), 'badge-origin'));
     return selo;
   }
-  return {t, dado, botao, estado, irPara, perguntar, evidencia, abrirOriginal, disponivel, registrarAba, selecionar, quadro, SUPORTE, NATUREZA, caso, icone, CAMINHOS, seloSugestao, seloIA, linkBotao, seletorEvidencia, buscaEvidencias, quando, montarQuadro};
+  return {capaz, autoria, t, dado, botao, estado, irPara, perguntar, evidencia, abrirOriginal, disponivel, registrarAba, selecionar, quadro, SUPORTE, NATUREZA, caso, icone, CAMINHOS, seloSugestao, seloIA, linkBotao, seletorEvidencia, buscaEvidencias, quando, montarQuadro};
 })();
 
 // Hypotheses: three columns per hypothesis; the declared situation is a person's, never the board's.
 (() => {
   const Q = window.Quadros, {t} = Q;
   const COLUNAS = [['sustentam', 'Sustenta', 'sustenta'], ['contrariam', 'Contraria', 'contraria'], ['faltam', 'Falta', 'falta']];
+  // O mesmo rótulo do filtro de Pedidos e prazos (nunca o código cru do servidor)
+  const ESTADO_DILIGENCIA = {a_solicitar: 'A solicitar', em_andamento: 'Em andamento', aguardando_resposta: 'Aguardando resposta', resposta_recebida: 'Resposta recebida', concluida: 'Concluída', cancelada: 'Cancelada'};
   function coluna(casoId, h, [campo, titulo, classe]) {
     const secao = element('section', undefined, `quadro-coluna coluna-${classe}`);
     const cabeca = element('h4', t(titulo));
@@ -403,7 +437,12 @@ window.Quadros = (() => {
         const li = element('li', undefined, 'quadro-lacuna');
         li.append(lacuna.origem === 'automatica' ? element('p', t(lacuna.descricao)) : Q.dado('p', lacuna.descricao),
           element('p', lacuna.origem === 'automatica' ? t('Lacuna apontada pelo quadro') : t('Lacuna registrada por pessoa'), 'small'));
-        if (lacuna.diligencia_id) li.append(element('p', t('Diligência ligada: {estado}', {estado: lacuna.diligencia_estado || t('sem estado')}), 'small'));
+        if (lacuna.diligencia_id) {
+          li.append(element('p', t('Diligência ligada: {estado}', {estado: lacuna.diligencia_estado ? t(ESTADO_DILIGENCIA[lacuna.diligencia_estado] || lacuna.diligencia_estado) : t('sem estado')}), 'small'));
+          // a lacuna que já virou pedido leva ao pedido, no mesmo botão de aviso do "Virar pergunta ou pedido" (uma lacuna gera um pedido)
+          const ver = Q.botao(t('Ver pedido'), 'lacuna-virar-botao'); ver.addEventListener('click', () => window.areaMesa?.ir('diligencias')); li.append(ver);
+        }
+        else { const virar = Q.formularios?.virarPedido({casoId, texto: lacuna.descricao, hipoteseId: lacuna.origem === 'automatica' ? null : h.id, origemId: h.id, aoCriar: () => Q.selecionar('hipoteses', true)}); if (virar) li.append(virar); }
         lista.append(li);
       }
     } else for (const vinculo of itens) lista.append(Q.evidencia(casoId, vinculo));
@@ -425,6 +464,7 @@ window.Quadros = (() => {
       : element('span', h.condicao === 'com_evidencia' ? t('Com evidência conferida') : t('Pendente de evidência conferida'), `quadro-condicao condicao-${h.condicao}`);
     meta.append(element('span', t('Situação declarada: {situacao}', {situacao: t({em_aberto: 'Em aberto', sustentada: 'Sustentada', contrariada: 'Contrariada', inconclusiva: 'Inconclusiva', descartada: 'Descartada'}[h.situacao] || h.situacao)})), condicao);
     cartao.append(titulo, meta);
+    const origem = Q.sugestoes?.nota('hipoteses', h.id); if (origem) cartao.append(origem);
     const editar = Q.formularios?.botaoEditar('hipotese', 'hipoteses', casoId, h.id, h.enunciado); if (editar) cartao.append(editar);
     if (h.situacao_sem_base) cartao.append(element('p', t('A situação declarada perdeu a evidência que a fundamentava. Confira antes de usar.'), 'notice'));
     const grade = element('div', undefined, 'quadro-colunas');
@@ -450,7 +490,12 @@ window.Quadros = (() => {
     const dados = await api('hipoteses-quadro', {caso: casoId});
     const S = Q.sugestoes ? await Q.sugestoes.listar(casoId, 'hipoteses') : {abertas: [], descartadas: []};
     if (!vigente()) return;
-    if (!dados.hipoteses?.length && !S.abertas.length && !S.descartadas.length) { Q.estado(painel, 'vazio', t('Uma hipótese é uma afirmação que os documentos podem sustentar ou contrariar.'), {titulo: t('Nenhuma hipótese ainda'), acao: Q.perguntar()}); return; }
+    if (!dados.hipoteses?.length && !S.abertas.length && !S.descartadas.length) {
+      // quadro vazio: criar a primeira hipótese (principal, quando a pessoa pode criar) e fazer uma pergunta; o formulário abre no painel do quadro
+      const primeira = Q.formularios?.botaoNovo('hipotese', 'hipoteses', casoId, undefined, 'Criar a primeira hipótese');
+      const vazio = element('div'); Q.estado(vazio, 'vazio', t('Uma hipótese é uma afirmação que os documentos podem sustentar ou contrariar.'), {titulo: t('Nenhuma hipótese ainda'), acao: primeira ? [{no: primeira}, {...Q.perguntar(), secundaria: true}] : Q.perguntar()});
+      Q.montarQuadro(painel, [vazio]); return;
+    }
     const novo = Q.formularios?.botaoNovo('hipotese', 'hipoteses', casoId);
     const corpo = [...(novo ? [novo] : []), element('p', t(dados.aviso || ''), 'small quadro-aviso')];
     // Sugestões da IA: grupo próprio entre a hipótese em aberto e as fechadas (componentes.md#sugestao-ia). Nunca entram na contagem de hipóteses.
@@ -554,6 +599,7 @@ window.Quadros = (() => {
       const selo = Q.seloSugestao(); selo.setAttribute('aria-hidden', 'true'); texto.append(noCartao, selo);
     } else texto.append(noCartao);
     texto.append(titulo, element('p', t(e.data.rotulo || e.data.tipo), 'small tempo-tipo'));
+    const origem = e.sugestao ? null : Q.sugestoes?.nota('linha_tempo', e.evento_id); if (origem) texto.append(origem);
     const editar = e.sugestao ? null : Q.formularios?.botaoEditar('acontecimento', 'tempo', casoId, e.evento_id, e.descricao, () => ({tiposData: tipos})); if (editar) texto.append(editar);
     if (e.data.observacao) texto.append(Q.dado('p', e.data.observacao, 'small'));
     if (e.divergente) texto.append(element('p', t('Há datas divergentes do mesmo tipo neste evento. O quadro não escolhe uma: confira as fontes.'), 'notice'));
@@ -624,14 +670,18 @@ window.Quadros = (() => {
     const entradas = juntar(dados.entradas || [], S.abertas), reais = (dados.entradas || []).length;
     const comTipos = () => ({tiposData: tipos});
     const ctx = Q.sugestoes ? Q.sugestoes.contexto(casoId, 'tempo', Q.formularios?.podeCriar('linha-tempo') ? {corrigir: sug => Q.formularios.abrirNoPainel({tipo: 'acontecimento', abaId: 'tempo', casoId, sugestao: sug, ...comTipos()})} : {}) : null;
-    const novo = Q.formularios?.botaoNovo('acontecimento', 'tempo', casoId, comTipos);
+    const vazioSemFiltro = !entradas.length && !escolhidos;
+    const novo = vazioSemFiltro ? null : Q.formularios?.botaoNovo('acontecimento', 'tempo', casoId, comTipos);
+    const comFontes = vazioSemFiltro && Q.formularios ? await Q.formularios.temFontes(casoId) : false;
+    if (!vigente()) return;
+    const primeiro = comFontes ? Q.formularios.botaoNovo('acontecimento', 'tempo', casoId, comTipos, 'Adicionar acontecimento') : null;
     const abrirSugestao = (sug, origem) => painel.__lateral.abrir([Q.sugestoes.painel(sug, ctx)], {origem});
     const conta = element('p', undefined, 'small quadro-conta');
     conta.append(t(reais === 1 ? '{n} acontecimento' : '{n} acontecimentos', {n: reais}));
     if (S.abertas.length) conta.append(element('span', Q.sugestoes.contagemTexto(S.abertas.length), 'quadro-conta-sugestoes'));
     const corpo = [...(novo ? [novo] : []), filtro(painel, casoId, carregar), comoLer(S.abertas.length > 0), element('p', t(dados.aviso || ''), 'small quadro-aviso'), conta];
     if (!entradas.length) corpo.push(escolhidos ? Q.estado(element('div'), 'vazio', t('Nenhum acontecimento tem os tipos de data escolhidos.'), {titulo: t('Nenhum acontecimento com esses tipos de data'), acao: {rotulo: t('Mostrar tudo'), aoClicar: () => { escolhidos = null; carregar(painel, casoId); }}})
-      : Q.estado(element('div'), 'vazio', t('A linha do tempo reúne os acontecimentos datados que os documentos registram.'), {titulo: t('Nenhum acontecimento com data ainda'), acao: Q.perguntar()}));
+      : Q.estado(element('div'), 'vazio', t('A linha do tempo reúne os acontecimentos datados que os documentos registram.'), {titulo: t('Nenhum acontecimento com data ainda'), acao: primeiro ? [{no: primeiro}, {...Q.perguntar(), secundaria: true}] : Q.perguntar()}));
     else {
       const linha = element('div', undefined, 'tempo-linha');
       linha.setAttribute('role', 'group'); linha.setAttribute('aria-label', t('Linha do tempo: {n} eventos', {n: reais}));

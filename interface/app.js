@@ -354,7 +354,14 @@ let findingEpoch = 0, findingSequence = 0, findingCatalog = null, findingQuery =
 let selectedFindingId = null, briefingSequence = 0, citationSequence = 0, findingCatalogSequence = 0;
 let versionCollapsed = false, versionKey = '';
 const stepNames = {r1:'Análise inicial', r2:'Revisão do suporte', r3_sintese:'Síntese'};
-const namedByRoute = id => Boolean(window.restaurandoRota?.()) && new URL(location.href).searchParams.has(id);
+// O que a pessoa vê no endereço (item 10; componentes.md#vocabulario): a área de perguntas é `conversa`, e o parâmetro da conversa é `conversa`. Por dentro continuam `codex`, #area-codex e
+// #codex-conversa. Os endereços antigos (?area=codex, &codex-conversa=ID) abrem do mesmo jeito, e a barra passa a mostrar o novo (replaceState).
+const NOMES_NA_ROTA = {codex: 'conversa', 'codex-conversa': 'conversa'};
+const nomeNaRota = interno => NOMES_NA_ROTA[interno] || interno;
+const areaDaRota = valor => (valor === 'conversa' ? 'codex' : valor);
+const parametroDaRota = (params, id) => params.get(nomeNaRota(id)) ?? params.get(id);
+const temParametroDaRota = (params, id) => params.has(nomeNaRota(id)) || params.has(id);
+const namedByRoute = id => Boolean(window.restaurandoRota?.()) && temParametroDaRota(new URL(location.href).searchParams, id);
 function latestOption(id, allowed = () => true) {
   return [...$(id).options].map(option => option.value).filter(value => value && allowed(value))
     .sort((a, b) => a.localeCompare(b, undefined, {numeric:true})).at(-1) || '';
@@ -469,7 +476,7 @@ function registrarGanchoArea({antes, forcar, depois}) {
   if (depois) ganchosArea.depois.push(depois);
 }
 function showArea(pedida) {
-  let nome = pedida === 'cadastro' ? 'documentos' : pedida;   // endereços antigos (?area=cadastro) abrem Documentos
+  let nome = pedida === 'cadastro' ? 'documentos' : areaDaRota(pedida);   // endereços antigos (?area=cadastro) abrem Documentos; `conversa` é a área de perguntas (codex por dentro)
   for (const gancho of ganchosArea.antes) nome = gancho(nome);
   for (const gancho of ganchosArea.forcar) nome = gancho(nome);
   mostrarAreaBase(nome);
@@ -521,6 +528,8 @@ const CAPACIDADE_DA_AREA = {inicio: '', nova: 'cadastrar', configuracoes: '', do
 window.Sessao = (() => {
   const SO_PERGUNTA = /^(codex-|conta-|rascunhos-|sessao-sair$)/;
   let dados = null, suspensa = false;
+  // as capacidades só são conhecidas quando /api/sessao responde (no modo local não há sessão a esperar); antes disso, `pode` vale o papel e quem decide a tela deve esperar
+  let resolvida = document.body.dataset.modo === 'local';
   const papel = () => document.body.dataset.papel || '';
   const conhecidas = () => Array.isArray(dados?.capacidades);
   const pode = operacao => (conhecidas() ? dados.capacidades.includes(operacao) : papel() !== 'convidado' || SO_PERGUNTA.test(operacao));
@@ -561,11 +570,11 @@ window.Sessao = (() => {
         recusada(await resposta?.json?.().catch(() => null));
         return null;
       }).catch(() => null)
-      .then(resultado => { dados = resultado; aplicar(); window.dispatchEvent(new Event('sessao-pronta')); return resultado; });
+      .then(resultado => { dados = resultado; resolvida = true; aplicar(); window.dispatchEvent(new Event('sessao-pronta')); return resultado; });
   // A área pedida que o papel não alcança vira a Visão geral, também quando a pessoa a pede depois da carga.
   registrarGanchoArea({forcar: nome => (areaPermitida(nome) || papel() === 'convidado' ? nome : 'inicio')});
   document.addEventListener('DOMContentLoaded', aplicar);
-  return {pronta, pode, areaPermitida, aplicar, suspender, recusada, dados: () => dados};
+  return {pronta, pode, areaPermitida, aplicar, suspender, recusada, dados: () => dados, resolvida: () => resolvida};
 })();
 
 // --- Nova apuração (W01; docs/design/componentes.md#nova-apuracao) ------------------------------------------------------------------------------
@@ -632,11 +641,13 @@ window.EnvioJson = (() => {
     window.definirEstadoAcervo?.(`Enviando e cadastrando ${arquivos.length} arquivo(s)…`);
     try {
       const lote = await Promise.all(arquivos.map(encodeFile));
-      const resultado = await api('cadastrar', {...escopo, arquivos: lote});
+      const versaoSigilo = window.Documentos?.sigilo?.versaoParaEnviar();
+      const resultado = await api('cadastrar', {...escopo, ...(versaoSigilo ? {aviso_sigilo: versaoSigilo} : {}), arquivos: lote});
       if (resultado.recebidos !== arquivos.length || resultado.arquivos.length !== arquivos.length) throw new Error('Recibo incompleto. Confira o inventário antes de considerar o lote confirmado.');
       return resultado;
     } catch (falha) {
       const incerto = !!escopo.novo && !escopo.caso && (falha.rede === true || [500, 502, 504].includes(falha.status));
+      if (falha.result?.codigo === 'aviso_sigilo_pendente') window.Documentos?.sigilo?.recusado(falha.result.parametros?.versao);   // o aviso forte volta, com a caixa desmarcada
       if (incerto) { const aviso = window.I18N ? window.I18N.t(AVISO_INCERTO) : AVISO_INCERTO; window.definirEstadoAcervo?.(aviso); aoIncerto?.(aviso); }
       else window.definirEstadoAcervo?.(falha.message);
       return null;

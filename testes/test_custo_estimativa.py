@@ -140,6 +140,22 @@ class AvisoTest(Base):
             self.aviso(10)
 
 
+class RodadaAtualTest(Base):
+    """Merge with the integration (d3fccfd): both returns of continuidade._rodada_atual carry the round's value, the
+    round finished outside the Mesa (the chat agent's r3_briefing) and the one still open."""
+
+    def test_os_dois_retornos_levam_o_custo(self):
+        rodada(self.root, 'alpha', 1, '1.32')
+        with patch.object(continuidade, '_publicada', lambda root, caso, rodada, revisao: revisao == 'r3_briefing'):
+            fora = continuidade._rodada_atual(self.root, 'alpha')
+        self.assertTrue(fora['feita_fora_da_mesa'] and fora['concluida'])
+        self.assertEqual((fora['custo_brl'], fora['abaixo_de_um_centavo']), ('1.32', False))
+        with patch.object(continuidade, '_publicada', lambda *args: False):
+            aberta = continuidade._rodada_atual(self.root, 'alpha')
+        self.assertFalse(aberta['concluida'])
+        self.assertEqual(aberta['custo_brl'], '1.32')
+
+
 class EstimativaNaMesaTest(unittest.TestCase):
     """Conversas.estimativa, the list's values per round and the running spend in the events."""
 

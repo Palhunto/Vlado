@@ -15,8 +15,8 @@ window.Quadros.formularios = (() => {
   const MAX_VINCULOS = 100;
   const rotulo = (lista, chave) => (lista.find(([k]) => k === chave) || [])[1] || chave || '';
   let contador = 0; const novoId = prefixo => `${prefixo}-${++contador}`;
-  const podeCriar = quadro => !window.Sessao?.pode || window.Sessao.pode(`${quadro}-criar`) || window.Sessao.pode(`${quadro}-atualizar`);
-  const podeAtualizar = quadro => !window.Sessao?.pode || window.Sessao.pode(`${quadro}-atualizar`);
+  const podeCriar = quadro => Q.capaz(`${quadro}-criar`) || Q.capaz(`${quadro}-atualizar`);
+  const podeAtualizar = quadro => Q.capaz(`${quadro}-atualizar`);
   const requisicao = () => Q.sugestoes.requisicao();
   const diaHora = iso => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : t('{dia}, às {hora}', {dia: `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`, hora: `${d.getHours()}h${String(d.getMinutes()).padStart(2, '0')}`}); };
 
@@ -77,6 +77,17 @@ window.Quadros.formularios = (() => {
     desenhar();
     return raiz;
   }
+
+  // Campo "Autor" do modo local: obrigatório, até 120 caracteres, começa pelo último nome usado. Fora do modo local não existe (devolve null) e vale a conta.
+  function campoAutor(inicial = null) {
+    if (!Q.autoria.local()) return null;
+    const c = campo('Autor', texto1(inicial ?? Q.autoria.lembrado(), () => c.erro('')), {maximo: 120, ajuda: 'Seu nome, como aparece no registro.'});
+    c.controle.maxLength = 120;
+    c.autor = () => c.controle.value.trim();
+    c.conferir = () => { if (c.autor()) return true; c.erro('Escreva o seu nome.'); c.controle.focus(); return false; };
+    return c;
+  }
+  const comAutor = c => (c ? {autor: c.autor()} : {});
 
   // ---------- Vínculos ----------
   // Forma comum do vínculo no formulário: o que se envia (referencia, achado_id, papel, suporte, natureza, justificativa) e o que só se mostra (vista).
@@ -187,7 +198,9 @@ window.Quadros.formularios = (() => {
         caixa.append(voltar);
       }
     }
-    const just = campo('Justificativa', area(v.justificativa, valor => { v.justificativa = valor; ctx.mudou(); }, 2), {maximo: 2000});
+    const just = campo('Justificativa', area(v.justificativa, valor => { v.justificativa = valor; if (valor.trim()) just.erro(''); ctx.mudou(); }, 2), {maximo: 2000});
+    // o envio confere cada cartão e aponta o que falta (campo com erro e foco), em vez de deixar o servidor recusar sem dizer qual
+    v.vista.campos = {justificativa: just, natureza: campoNat};
     raiz.append(campoPapel, campoSup, campoNat);
     if (v.vista.ia) {
       const linhaIA = element('p', undefined, 'small vinculo-ia'); linhaIA.append(t('Da revisão da IA:') + ' ', Q.seloIA(v.vista.ia.suporte), ' ', element('span', t(rotulo(NATUREZAS, v.vista.ia.natureza)).toLowerCase()));
@@ -351,6 +364,337 @@ window.Quadros.formularios = (() => {
       }};
   }
 
+  // Tabela (componentes.md#formularios-quadros, "Tabela"): título, descrição, colunas e linhas novas, cada célula com valor e fonte (uma evidência de suporte ligada).
+  // A tabela só acrescenta: colunas já registradas só mudam de nome, linhas já registradas voltam como estão (corrigir uma célula é no painel "Célula selecionada").
+  const TIPOS_COLUNA = [['texto', 'Texto'], ['data', 'Data'], ['monetario', 'Monetário'], ['numero', 'Número']];
+  const MAX_COLUNAS = 30, MAX_LINHAS = 500, MAX_CELULAS = 5000;
+  const semAcento = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  function idDaColuna(nome, usados) {
+    let base = semAcento(nome).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 36) || 'coluna';
+    if (!/^[a-z]/.test(base)) base = `c_${base}`;
+    let id = base, n = 2; while (usados.has(id)) id = `${base.slice(0, 36)}_${n++}`;
+    return id;
+  }
+  // Número como a pessoa escreve, no formato brasileiro: o ponto separa milhares e a vírgula, os decimais. "1.500" é 1500, "8.750.000" é 8750000, "1.500,25" é 1500.25,
+  // "0,5" é 0.5 e "12" é 12 (o texto do servidor tem ponto decimal e nenhum milhar). Ponto que não é milhar ("1.5", "8.75") é ambíguo: a tela recusa e pede a vírgula,
+  // em vez de adivinhar, porque um valor em reais lido errado muda a conta. Devolve {vazio}, {valor} ou {erro: mensagem}.
+  const NUMERO_INVALIDO = 'Escreva só o número, com vírgula decimal: 8.750.000,00.';
+  const NUMERO_AMBIGUO = 'O ponto separa milhares (8.750 é oito mil setecentos e cinquenta). Para decimais, use vírgula: 8,75.';
+  function numeroDoTexto(texto) {
+    const bruto = String(texto || '').trim().replace(/\s/g, '');
+    if (!bruto) return {vazio: true};
+    const negativo = bruto.startsWith('-'), v = negativo ? bruto.slice(1) : bruto;
+    const [inteiro, decimal, resto] = v.split(',');
+    if (resto !== undefined || (decimal !== undefined && !/^\d{1,12}$/.test(decimal))) return {erro: NUMERO_INVALIDO};
+    let digitos;
+    if (/^\d+$/.test(inteiro)) digitos = inteiro;
+    else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(inteiro)) digitos = inteiro.replace(/\./g, '');
+    else return {erro: /^[\d.]+$/.test(inteiro) ? NUMERO_AMBIGUO : NUMERO_INVALIDO};
+    if (digitos.length > 30) return {erro: NUMERO_INVALIDO};
+    return {valor: `${negativo ? '-' : ''}${digitos}${decimal !== undefined ? `.${decimal}` : ''}`};
+  }
+  const rotuloColuna = c => { const g = [c.moeda, c.unidade].filter(Boolean).join(' '); return g ? `${c.nome} (${g})` : c.nome; };
+  function formTabela(ctx) {
+    const e = ctx.estado, nos = [];
+    const titulo = campo('Título da tabela', texto1(e.titulo, v => { e.titulo = v; ctx.mudou(); }, 300), {maximo: 300});
+    const descricao = campo('Descrição', area(e.descricao, v => { e.descricao = v; ctx.mudou(); }, 2), {maximo: 2000});
+    const fontes = e.vinculos.filter(v => v.papel === 'suporte');
+    const nomeFonte = v => `${v.vista.nome ? v.vista.nome + ', ' : ''}${v.vista.legivel}`.trim() || t('a evidência');
+    // Colunas
+    const colunas = element('div', undefined, 'form-colunas'); colunas.append(element('p', t('Colunas'), 'form-rotulo'));
+    const camposColuna = [];
+    e.colunas.forEach((c, i) => {
+      const bloco = element('div', undefined, 'form-coluna');
+      const nome = campo('Nome da coluna', texto1(c.nome, v => { c.nome = v; ctx.mudou(); }, 120), {maximo: 120});
+      const partes = [nome];
+      let moeda = null, unidade = null;
+      if (c.fixa) partes.push(element('p', [t(rotulo(TIPOS_COLUNA, c.tipo)), ...[c.moeda, c.unidade].filter(Boolean)].join(' · ') + ' · ' + t('já registrada: só o nome muda'), 'small form-ajuda'));
+      else {
+        partes.push(campo('Tipo', selecao(TIPOS_COLUNA, c.tipo, v => { c.tipo = v; if (v === 'monetario' && !c.moeda) c.moeda = 'BRL'; if (v === 'texto' || v === 'data') c.unidade = ''; ctx.mudou(); ctx.redesenhar(); })));
+        if (c.tipo === 'monetario') { moeda = campo('Moeda', texto1(c.moeda, v => { c.moeda = v.toUpperCase(); ctx.mudou(); }, 3), {ajuda: 'Código de três letras: BRL, USD, EUR'}); partes.push(moeda); }
+        if (c.tipo === 'monetario' || c.tipo === 'numero') {
+          unidade = campo(c.tipo === 'numero' ? 'Unidade' : 'Escala (opcional)', texto1(c.unidade, v => { c.unidade = v; ctx.mudou(); }, 30), {maximo: 30, ajuda: c.tipo === 'numero' ? 'kg, km, %, pessoas…' : 'mil, milhões, como a fonte declara'});
+          partes.push(unidade);
+        }
+        const remover = linkBotao(t('Remover'), 'form-remover'); remover.setAttribute('aria-label', `${t('Remover')}: ${c.nome || t('Nome da coluna')}`);
+        remover.addEventListener('click', () => { e.colunas.splice(i, 1); for (const l of e.linhas) delete l.celulas[c.chave]; ctx.mudou(); ctx.redesenhar(); });
+        partes.push(remover);
+      }
+      bloco.append(...partes); colunas.append(bloco); camposColuna.push({c, nome, moeda, unidade});
+    });
+    const maisColuna = linkBotao('+ ' + t('Coluna'), 'form-mais'); maisColuna.disabled = e.colunas.length >= MAX_COLUNAS;
+    maisColuna.addEventListener('click', () => { e.colunas.push({id: null, chave: novoId('coluna'), nome: '', tipo: 'texto', moeda: '', unidade: '', fixa: false}); ctx.mudou(); ctx.redesenhar(); });
+    colunas.append(maisColuna);
+    // Linhas: as já registradas só contam; as novas têm uma célula por coluna, com valor e fonte.
+    const linhas = element('div', undefined, 'form-linhas'); linhas.append(element('p', t('Linhas'), 'form-rotulo'));
+    const registradas = e.linhas.filter(l => l.fixa).length;
+    if (registradas) linhas.append(element('p', t(registradas === 1 ? '{n} linha já registrada. Para corrigir uma célula, escolha-a na tabela: o painel “Célula selecionada” guarda o valor anterior e a justificativa.' : '{n} linhas já registradas. Para corrigir uma célula, escolha-a na tabela: o painel “Célula selecionada” guarda o valor anterior e a justificativa.', {n: registradas}), 'small form-ajuda'));
+    const camposCelula = [];
+    e.linhas.forEach((l, i) => {
+      if (l.fixa) return;
+      const bloco = element('fieldset', undefined, 'form-linha-nova'); bloco.append(element('legend', t('Linha nova {n}', {n: i + 1}), 'form-rotulo'));
+      for (const c of e.colunas) {
+        const cel = l.celulas[c.chave] ||= {texto: '', fonteVinculo: null};
+        const dica = c.tipo === 'data' ? 'Ano, mês e ano ou dia completo: 2025, 03/2025 ou 03/03/2025' : c.tipo === 'texto' ? '' : 'Com vírgula decimal, como no documento: 8.750.000,00';
+        const valor = campo(rotuloColuna(c) || 'Valor', texto1(cel.texto, v => { cel.texto = v; ctx.mudou(); }, c.tipo === 'texto' ? 2000 : 0), {ajuda: dica, maximo: c.tipo === 'texto' ? 2000 : 0});
+        if (c.tipo === 'monetario' || c.tipo === 'numero') valor.controle.setAttribute('inputmode', 'decimal');
+        const opcoes = fontes.map(v => [String(e.vinculos.indexOf(v)), nomeFonte(v)]);
+        const fonte = campo(`${t('Fonte da célula')}: ${rotuloColuna(c) || t('Valor')}`, selecao(opcoes, cel.fonteVinculo && fontes.includes(cel.fonteVinculo) ? String(e.vinculos.indexOf(cel.fonteVinculo)) : '', v => { cel.fonteVinculo = v === '' ? null : e.vinculos[Number(v)]; ctx.mudou(); }, 'Sem fonte (○ a conferir)'));
+        bloco.append(valor, fonte); camposCelula.push({l, c, cel, valor, fonte});
+      }
+      const remover = linkBotao(t('Remover'), 'form-remover'); remover.setAttribute('aria-label', `${t('Remover')}: ${t('Linha nova {n}', {n: i + 1})}`);
+      remover.addEventListener('click', () => { e.linhas.splice(i, 1); ctx.mudou(); ctx.redesenhar(); });
+      bloco.append(remover); linhas.append(bloco);
+    });
+    const maisLinha = linkBotao('+ ' + t('Adicionar linha'), 'form-mais'); maisLinha.disabled = !e.colunas.length || e.linhas.length >= MAX_LINHAS || (e.linhas.length + 1) * e.colunas.length > MAX_CELULAS;
+    maisLinha.addEventListener('click', () => { e.linhas.push({id: null, fixa: false, celulas: {}}); ctx.mudou(); ctx.redesenhar(); });
+    linhas.append(maisLinha);
+    const nota = element('p', t('Célula sem fonte nasce “○ a conferir”. A tabela só acrescenta: linhas e colunas já registradas não se apagam.'), 'small form-ajuda');
+    nos.push(titulo, descricao, colunas, linhas, nota);
+    const indice = v => v ? e.vinculos.indexOf(v) : null;
+    return {nos, coletar: () => {
+      const usados = new Set(e.colunas.filter(c => c.fixa).map(c => c.id));
+      for (const c of e.colunas) if (!c.fixa) { c.id = idDaColuna(c.nome, usados); usados.add(c.id); }
+      const antigas = e.colunas.filter(c => c.fixa);
+      const valorNovo = (c, cel) => c.tipo === 'data' ? (normalizaData(cel.texto) || null) : c.tipo === 'texto' ? (cel.texto.trim() || null) : (numeroDoTexto(cel.texto).valor ?? null);
+      return {titulo: e.titulo.trim(), descricao: e.descricao.trim(),
+        colunas: e.colunas.map(c => c.fixa ? {id: c.id, nome: c.nome.trim(), tipo: c.tipo, moeda: c.moeda || null, unidade: c.unidade || null}
+          : {id: c.id, nome: c.nome.trim(), tipo: c.tipo, moeda: c.tipo === 'monetario' ? (c.moeda || '').trim() || null : null, unidade: (c.tipo === 'numero' || c.tipo === 'monetario') ? ((c.unidade || '').trim() || null) : null}),
+        linhas: e.linhas.map(l => l.fixa
+          ? {id: l.id, celulas: Object.fromEntries(antigas.map(c => [c.id, {valor: l.celulas[c.chave].valor, fonte: indice(l.celulas[c.chave].fonteVinculo), estado: l.celulas[c.chave].estado}]))}
+          : {celulas: Object.fromEntries(e.colunas.map(c => { const cel = l.celulas[c.chave] || {texto: '', fonteVinculo: null}; return [c.id, {valor: valorNovo(c, cel), fonte: indice(cel.fonteVinculo)}]; }))}),
+        evidencias: e.vinculos.map(camposDoVinculo)};
+    }, validar: () => {
+      const falhas = [];
+      titulo.erro(e.titulo.trim() ? '' : 'Escreva o título da tabela.'); if (!e.titulo.trim()) falhas.push('Escreva o título da tabela.');
+      if (!e.colunas.length) falhas.push('Registre ao menos uma coluna.');
+      for (const {c, nome, moeda, unidade} of camposColuna) {
+        nome.erro(c.nome.trim() ? '' : 'Escreva o nome da coluna.'); if (!c.nome.trim()) falhas.push('Escreva o nome da coluna.');
+        if (moeda) { const ok = /^[A-Z]{3}$/.test((c.moeda || '').trim()); moeda.erro(ok ? '' : 'A moeda leva três letras maiúsculas: BRL, USD, EUR.'); if (!ok) falhas.push('Moeda inválida.'); }
+        if (unidade && c.tipo === 'numero') { const ok = !!(c.unidade || '').trim(); unidade.erro(ok ? '' : 'Número exige a unidade: kg, km, %, pessoas…'); if (!ok) falhas.push('Falta a unidade.'); }
+      }
+      for (const {c, cel, valor} of camposCelula) {
+        let msg = '';
+        if (c.tipo === 'data') msg = !cel.texto.trim() || /^\d{4}(-\d{2}(-\d{2})?)?$/.test(normalizaData(cel.texto)) ? '' : 'Use ano, mês e ano ou dia completo: 2025, 03/2025 ou 03/03/2025.';
+        else if (c.tipo !== 'texto') msg = numeroDoTexto(cel.texto).erro || '';
+        valor.erro(msg); if (msg) falhas.push(msg);
+      }
+      // uma célula só tem como fonte uma evidência de suporte ligada a esta tabela
+      for (const l of e.linhas) for (const c of e.colunas) { const f = l.celulas[c.chave]?.fonteVinculo; if (f && (!e.vinculos.includes(f) || f.papel !== 'suporte')) falhas.push('Uma célula usa como fonte uma evidência que não é de suporte. Troque o papel da evidência ou a fonte da célula.'); }
+      if (e.linhas.length * e.colunas.length > MAX_CELULAS) falhas.push('Tabela grande demais: até 500 linhas e 5.000 células.');
+      return falhas[0] || '';
+    }, vinculoEmUso: v => e.linhas.some(l => Object.values(l.celulas).some(cel => cel.fonteVinculo === v))};
+  }
+
+  // Corrigir uma célula (componentes.md#formularios-quadros, "Tabela"; P15.3): novo valor e/ou nova fonte, com justificativa obrigatória quando muda o que já existia;
+  // o servidor guarda o valor anterior (tabelas-corrigir). Vive no painel "Célula selecionada", não no formulário da tabela.
+  function corrigirCelula({tabela, linha, coluna, celula, casoId, aoSalvar, aoCancelar}) {
+    const raiz = element('form', undefined, 'form-celula'); raiz.noValidate = true;
+    const h = element('h4', t('Corrigir a célula'), 'form-titulo'); h.tabIndex = -1;
+    const numerica = ['numero', 'monetario'].includes(coluna.tipo);
+    const atual = celula.valor === null || celula.valor === undefined ? '' : coluna.tipo === 'data' ? mostraData(celula.valor) : numerica ? String(celula.valor).replace('.', ',') : String(celula.valor);
+    let texto = atual, fonteTexto = celula.fonte === null || celula.fonte === undefined ? '' : String(celula.fonte), justificativa = '', ocupado = false;
+    const valor = campo(t('Novo valor: {coluna}', {coluna: rotuloColuna(coluna)}), texto1(texto, v => { texto = v; }, coluna.tipo === 'texto' ? 2000 : 0), {ajuda: coluna.tipo === 'data' ? 'Ano, mês e ano ou dia completo: 2025, 03/2025 ou 03/03/2025' : numerica ? 'Com vírgula decimal, como no documento: 8.750.000,00' : '', maximo: coluna.tipo === 'texto' ? 2000 : 0});
+    if (numerica) valor.controle.setAttribute('inputmode', 'decimal');
+    const opcoes = (tabela.evidencias || []).map((ev, i) => [String(i), ev]).filter(([i, ev]) => i === fonteTexto || (ev.papel === 'suporte' && ev.estado === 'conferida'))
+      .map(([i, ev]) => [i, `${ev.evidencia?.documento?.nome ? ev.evidencia.documento.nome + ', ' : ''}${ev.localizador?.legivel || ev.evidencia?.localizador?.legivel || ''}`.trim() || t('a evidência')]);
+    const fonte = campo('Fonte da célula', selecao(opcoes, fonteTexto, v => { fonteTexto = v; }, 'Sem fonte (○ a conferir)'));
+    const just = campo('Justificativa', area('', v => { justificativa = v; if (v.trim()) just.erro(''); }, 2), {maximo: 2000, ajuda: 'Obrigatória ao mudar um valor ou uma fonte que já existiam. O valor anterior fica guardado.'});
+    const autorC = campoAutor();
+    const erroGeral = element('p', undefined, 'form-erro form-erro-geral'); erroGeral.setAttribute('role', 'alert'); erroGeral.hidden = true;
+    const pe = element('div', undefined, 'form-pe'), cancelar = botao(t('Cancelar')), salvar = botao(t('Salvar correção'), '');
+    pe.append(cancelar, salvar);
+    cancelar.addEventListener('click', () => { if (!ocupado) aoCancelar?.(); });
+    raiz.addEventListener('submit', ev => ev.preventDefault());
+    salvar.addEventListener('click', async () => {
+      if (ocupado) return;
+      erroGeral.hidden = true; valor.erro(''); just.erro('');
+      if (autorC && !autorC.conferir()) return;
+      let novo;
+      if (coluna.tipo === 'data') { novo = normalizaData(texto) || null; if (novo && !/^\d{4}(-\d{2}(-\d{2})?)?$/.test(novo)) { valor.erro('Data inválida. Use 2025, 03/2025 ou 03/03/2025, como o documento traz.'); valor.controle.focus(); return; } }
+      else if (numerica) { const n = numeroDoTexto(texto); if (n.erro) { valor.erro(n.erro); valor.controle.focus(); return; } novo = n.valor ?? null; }
+      else novo = texto.trim() || null;
+      const novaFonte = fonteTexto === '' ? null : Number(fonteTexto), antes = celula.valor ?? null, fonteAntes = celula.fonte ?? null;
+      if (novo === antes && novaFonte === fonteAntes) { erroGeral.textContent = t('Mude o valor ou a fonte para corrigir a célula.'); erroGeral.hidden = false; valor.controle.focus(); return; }
+      // mudar o que já existia é correção e pede justificativa; preencher o que faltava, não
+      if (((antes !== null && novo !== antes) || (fonteAntes !== null && novaFonte !== fonteAntes)) && !justificativa.trim()) { just.erro('Escreva a justificativa da correção.'); just.controle.focus(); return; }
+      ocupado = true; salvar.textContent = t('Salvando…'); salvar.disabled = cancelar.disabled = true; raiz.setAttribute('aria-busy', 'true');
+      try {
+        await api('tabelas-corrigir', {caso: casoId, requisicao_id: requisicao(), id: tabela.id, anterior_sha256: tabela.sha256, correcoes: [{linha, coluna: coluna.id, valor: novo, fonte: novaFonte, justificativa: justificativa.trim()}], ...comAutor(autorC)});
+        if (autorC) Q.autoria.lembrar(autorC.autor());
+        await aoSalvar?.();
+      } catch (falha) {
+        ocupado = false; salvar.textContent = t('Salvar correção'); salvar.disabled = cancelar.disabled = false; raiz.removeAttribute('aria-busy');
+        // o servidor recusou: o motivo vem acima das ações (role=alert) e a célula segue como estava
+        erroGeral.textContent = t('Não deu para salvar a correção: {motivo}. O valor anterior continua.', {motivo: String(falha.message || '').replace(/[.\s]+$/, '')}); erroGeral.hidden = false;
+      }
+    });
+    raiz.append(h, valor, fonte, just, ...(autorC ? [autorC] : []), erroGeral, pe);
+    return raiz;
+  }
+
+  // "Virar pergunta ou pedido" (componentes.md, ação de lacuna): o que falta vira uma pergunta à IA (abre Perguntar com o texto) ou uma diligência de contato
+  // (entrevista, pedido de informação ou pedido via LAI), criada por diligencias-criar com o texto como ação. Numa lacuna registrada de hipótese, a diligência fica
+  // ligada a ela (diligencia_id, por hipoteses-atualizar); a lacuna automática e a comparação pendente não têm onde guardar o vínculo, então só criam a diligência.
+  const CONTATOS = [['entrevista', 'Entrevista'], ['pedido_informacao', 'Pedido de informação'], ['pedido_lai', 'Pedido via LAI']];
+  const podeDiligencia = () => Q.capaz('diligencias-criar');
+  // Uma lacuna gera um pedido, e quem diz o que já virou pedido é o servidor: o pedido guarda de onde veio (`vem_de`: a lacuna de uma hipótese, a automática incluída, ou a comparação
+  // pendente) e `diligencias-listar` com `origens: true` devolve os que têm origem. Assim "Ver pedido" vale em outro navegador, outra aba ou para outra pessoa, e criar de novo da
+  // mesma origem devolve o pedido que existe (`existente: true`). Um pedido cancelado libera a origem. O que se cria nesta tela entra na lista daqui já, sem esperar a releitura.
+  const PEDIDOS_VALIDADE_MS = 3000;
+  const pedidosDoCaso = new Map();    // caso -> {lista, promessa, quando}
+  const origemDe = (casoId, texto, hipoteseId, origemId) => {
+    const base = origemId || hipoteseId || '';
+    if (String(base).startsWith('comparacao|')) return {tipo: 'comparacao', chave: String(base).slice(0, 400)};
+    return base ? {tipo: 'lacuna', hipotese_id: base, texto: String(texto).slice(0, 1000)} : null;
+  };
+  const mesmaOrigem = (a, b) => !!a && !!b && a.tipo === b.tipo && (a.tipo === 'comparacao' ? a.chave === b.chave : a.hipotese_id === b.hipotese_id && String(a.texto).trim() === String(b.texto).trim());
+  function pedidosDaOrigem(casoId, {renovar = false} = {}) {
+    if (!Q.capaz('diligencias-listar')) return Promise.resolve(pedidosDoCaso.get(casoId)?.lista || []);
+    const antiga = pedidosDoCaso.get(casoId);
+    if (antiga && !renovar && Date.now() - antiga.quando < PEDIDOS_VALIDADE_MS) return antiga.promessa;
+    const entrada = {lista: antiga?.lista || [], quando: Date.now(), promessa: null};
+    entrada.promessa = api('diligencias-listar', {caso: casoId, origens: true}).then(r => { entrada.lista = Array.isArray(r?.pedidos) ? r.pedidos : entrada.lista; return entrada.lista; }, () => entrada.lista);
+    pedidosDoCaso.set(casoId, entrada);
+    return entrada.promessa;
+  }
+  const lembrarPedido = (casoId, vem, id) => {
+    let entrada = pedidosDoCaso.get(casoId);
+    if (!entrada) { entrada = {lista: [], quando: Date.now(), promessa: Promise.resolve([])}; pedidosDoCaso.set(casoId, entrada); }
+    if (vem && !entrada.lista.some(p => p.id === id)) entrada.lista = [...entrada.lista, {id, estado: 'a_solicitar', vem_de: vem}];
+  };
+  const pedidoVivoDe = (lista, vem) => (lista || []).find(p => p.estado !== 'cancelada' && mesmaOrigem(p.vem_de, vem)) || null;
+  // `hipoteseId` liga a diligência à lacuna registrada (hipoteses-atualizar); `origemId` é de onde a lacuna vem (a hipótese, mesmo na lacuna automática que não guarda vínculo;
+  // a comparação pendente) e entra na origem do pedido (`vem_de`): o mesmo texto automático ('Nenhuma evidência de suporte conferida.') se repete em várias hipóteses.
+  function virarPedido({casoId, texto, hipoteseId = null, origemId = null, aoCriar = null}) {
+    const raiz = element('div', undefined, 'lacuna-virar');
+    const abrirB = botao(t('Virar pergunta ou pedido'), 'lacuna-virar-botao'); abrirB.setAttribute('aria-expanded', 'false');
+    const estado = element('p', '', 'small lacuna-virar-estado'); estado.setAttribute('role', 'status');
+    const vem = origemDe(casoId, texto, hipoteseId, origemId);
+    let criada = pedidoVivoDe(pedidosDoCaso.get(casoId)?.lista, vem);       // {id, ...}: o pedido que esta lacuna já gerou (o que o servidor já listou)
+    if (criada) criada = {id: criada.id, ligada: !hipoteseId};
+    let mostrarForm = null;
+    let rid = requisicao(), ridLigar = requisicao(), ultimoConteudo = '';   // estáveis entre cliques: o mesmo pedido, a mesma tentativa
+    const jaVirou = () => !!criada && criada.ligada !== false;
+    const verPedido = () => { abrirB.textContent = t('Ver pedido'); abrirB.setAttribute('aria-expanded', 'false'); abrirB.removeAttribute('aria-expanded'); if (form) form.hidden = true; };
+    // o formulário só existe depois de aberto: nenhum campo escondido (nem o Autor) fica na tela antes disso
+    let form = null, camada = null;      // `camada`: o painel do quadro, quando o formulário está nele (abaixo de 1024 px)
+    const fecharForm = () => { if (camada) { const c = camada; camada = null; c.voltar(); } else if (form) form.hidden = true; abrirB.setAttribute('aria-expanded', 'false'); };   // c.voltar() também chama o aoFechar da camada
+    if (jaVirou()) abrirB.textContent = t('Ver pedido');
+    else if (vem && !criada) {
+      // o servidor diz se esta origem já tem pedido (de outra pessoa, de outra aba, de antes): o botão passa a "Ver pedido" quando a lista chega
+      pedidosDaOrigem(casoId).then(lista => {
+        const achado = !criada && pedidoVivoDe(lista, vem);
+        if (!achado) return;
+        criada = {id: achado.id, ligada: !hipoteseId};
+        if (jaVirou()) verPedido(); else mostrarForm?.();
+      });
+    }
+    function montarForm() {
+    form = element('form', undefined, 'lacuna-virar-form'); form.hidden = true; form.noValidate = true;
+    const opcoes = [['ia', 'Pergunta à IA'], ...(podeDiligencia() ? CONTATOS : [])];
+    let destino = 'ia', destinatario = '', responsavel = '', prazo = '', ocupado = false;
+    const tipo = campo('Virar em', selecao(opcoes, destino, v => { destino = v; mostrar(); }));
+    const dest = campo('Destinatário', texto1('', v => { destinatario = v; }, 200), {maximo: 200, ajuda: 'Quem recebe: pessoa, órgão ou empresa.'});
+    const resp = campo('Responsável pelo contato', texto1('', v => { responsavel = v; }, 120), {maximo: 120});
+    const dia = element('input'); dia.type = 'date'; dia.addEventListener('input', () => { prazo = dia.value; });
+    const prz = campo('Prazo (opcional)', dia);
+    const nome = campoAutor();
+    const geral = element('p', undefined, 'form-erro lacuna-virar-erro'); geral.setAttribute('role', 'alert'); geral.hidden = true;
+    const pe = element('div', undefined, 'form-pe'), cancelar = botao(t('Cancelar')), enviar = botao(t('Virar pedido'), '');
+    pe.append(cancelar, enviar);
+    const contato = [dest, resp, prz, ...(nome ? [nome] : [])];
+    function mostrar() { for (const c of contato) c.hidden = destino === 'ia' || !!criada; enviar.textContent = t(destino === 'ia' ? 'Abrir em Perguntar' : criada ? 'Ligar à lacuna' : 'Virar pedido'); }
+    mostrarForm = mostrar;
+    form.append(tipo, ...contato, geral, pe); mostrar();
+    cancelar.addEventListener('click', () => { fecharForm(); abrirB.focus(); });
+    form.addEventListener('submit', ev => ev.preventDefault());
+    enviar.addEventListener('click', async () => {
+      if (ocupado) return;
+      geral.hidden = true; for (const c of [dest, resp, nome].filter(Boolean)) c.erro('');
+      if (destino === 'ia') {
+        // a pergunta vai ao campo de Perguntar (o texto que já estava lá fica); a pessoa revisa e envia
+        const alvo = document.getElementById('codex-pergunta');
+        const previo = alvo?.value.trim() || '';
+        window.areaMesa?.ir('conversa');
+        // Perguntar recarrega o rascunho da apuração ao abrir (e pode zerar o campo um instante depois): a pergunta é posta já e conferida de novo logo em seguida
+        const colocar = () => { if (alvo && !alvo.value.includes(texto)) { alvo.value = previo ? `${previo}\n\n${texto}` : texto; alvo.dispatchEvent(new Event('input', {bubbles: true})); } };
+        colocar(); alvo?.focus?.(); setTimeout(colocar, 400);
+        return;
+      }
+      let falha = null;
+      if (!criada) {
+        if (!destinatario.trim()) { dest.erro('Escreva o destinatário.'); falha ||= dest; }
+        if (!responsavel.trim()) { resp.erro('Escreva quem fica responsável.'); falha ||= resp; }
+      }
+      if (nome && !nome.autor()) { nome.erro('Escreva o seu nome.'); falha ||= nome; }
+      if (falha) { falha.controle.focus(); return; }
+      ocupado = true; enviar.disabled = cancelar.disabled = true; enviar.textContent = t('Criando…'); form.setAttribute('aria-busy', 'true');
+      let existente = false;      // o servidor devolveu o pedido que já existia para esta origem: nada foi criado
+      // a lacuna registrada: confere no servidor que ela ainda existe, sem vínculo, ANTES de criar o pedido (ela pode ter mudado, sido ligada ou apagada desde que o quadro abriu)
+      const acharLacuna = detalhe => (detalhe.estado.lacunas || []).findIndex(l => l.descricao === texto && !l.diligencia_id);
+      try {
+        if (hipoteseId && !criada) {
+          const antes = await api('hipoteses-detalhe', {caso: casoId, id: hipoteseId});
+          if (acharLacuna(antes) < 0) {
+            geral.textContent = t('Esta lacuna mudou, já foi ligada a um pedido ou foi apagada desde que o quadro abriu. Atualize o quadro e tente de novo; nenhum pedido foi criado.'); geral.hidden = false;
+            return;
+          }
+        }
+        if (!criada) {
+          // outro conteúdo é outra tentativa; o mesmo conteúdo reenviado é a mesma (o servidor devolve o pedido já criado, sem duplicar)
+          const conteudo = JSON.stringify([destino, destinatario.trim(), responsavel.trim(), prazo, nome?.autor() || '']);
+          if (conteudo !== ultimoConteudo) { rid = requisicao(); ultimoConteudo = conteudo; }
+          const feita = await api('diligencias-criar', {caso: casoId, requisicao_id: rid, ...comAutor(nome), origem: null, acao: String(texto).slice(0, 1000),
+            responsavel: responsavel.trim(), prazo: prazo || null, tipo: destino, destinatario: destinatario.trim(), ...(vem ? {vem_de: vem} : {})});
+          criada = {id: feita.id, ligada: !hipoteseId}; lembrarPedido(casoId, vem, feita.id); existente = !!feita.existente;
+        }
+        if (hipoteseId && criada.ligada === false) {
+          const detalhe = await api('hipoteses-detalhe', {caso: casoId, id: hipoteseId});
+          const lacunas = (detalhe.estado.lacunas || []).map(l => ({descricao: l.descricao, diligencia_id: l.diligencia_id || null}));
+          const i = acharLacuna(detalhe);
+          if (i < 0) {
+            // o pedido existe; a lacuna é que mudou ou já foi ligada: nada a repetir, e o botão passa a levar ao pedido
+            criada = {id: criada.id, ligada: true};
+            geral.textContent = t('O pedido foi criado, mas a lacuna mudou ou já estava ligada a outro pedido; ele continua em Pedidos e prazos.'); geral.hidden = false;
+            verPedido(); mostrar();
+            return;
+          }
+          lacunas[i].diligencia_id = criada.id;
+          await api('hipoteses-atualizar', {caso: casoId, id: hipoteseId, anterior_sha256: detalhe.sha256, requisicao_id: ridLigar, ...comAutor(nome), lacunas});
+          criada = {id: criada.id, ligada: true};
+        }
+        if (nome) Q.autoria.lembrar(nome.autor());
+        const aviso = t(existente ? 'Esta lacuna já tinha um pedido; nada foi criado. Ele aparece em Pedidos e prazos.' : 'Pedido criado. Ele aparece em Pedidos e prazos.');
+        fecharForm(); estado.textContent = aviso; verPedido();
+        Q.sugestoes.anunciar(aviso);
+        await aoCriar?.();
+      } catch (erro) {
+        geral.textContent = criada ? `${t('O pedido foi criado, mas não ficou ligado a esta lacuna:')} ${erro.message} ${t('Clique em Ligar à lacuna para tentar de novo; o pedido não será criado outra vez.')}` : `${t('Não deu para criar o pedido:')} ${erro.message}`; geral.hidden = false;
+        if (criada) estado.textContent = '';
+      } finally { ocupado = false; enviar.disabled = cancelar.disabled = false; form.removeAttribute('aria-busy'); mostrar(); }
+    });
+    }
+    abrirB.addEventListener('click', () => {
+      if (jaVirou()) { window.areaMesa?.ir('diligencias'); return; }     // uma lacuna gera um pedido: depois de criado, o botão leva a ele
+      // B4 (Traço): abaixo de 1024 px (e em 375) o formulário abre como camada de tela cheia, no painel do quadro, com Cancelar e Virar pedido no pé; não dentro da coluna estreita
+      const painelDoQuadro = raiz.closest('.quadros-painel')?.__lateral;
+      if (painelDoQuadro && window.matchMedia?.('(max-width:1023px)').matches) {
+        if (!form) montarForm();
+        const conteudo = element('div', undefined, 'lacuna-virar-camada');
+        const titulo = element('h3', t('Virar pergunta ou pedido'), 'form-titulo'); titulo.tabIndex = -1;
+        conteudo.append(titulo, dado('p', texto, 'lacuna-virar-texto'), form); form.hidden = false;
+        camada = painelDoQuadro; abrirB.setAttribute('aria-expanded', 'true');
+        painelDoQuadro.abrir([conteudo], {origem: abrirB, aoFechar: () => { camada = null; abrirB.setAttribute('aria-expanded', 'false'); }}); form.querySelector('select')?.focus();
+        return;
+      }
+      if (!form) { montarForm(); raiz.insertBefore(form, estado); form.hidden = false; abrirB.setAttribute('aria-expanded', 'true'); form.querySelector('select')?.focus(); return; }
+      form.hidden = !form.hidden; abrirB.setAttribute('aria-expanded', String(!form.hidden)); if (!form.hidden) form.querySelector('select')?.focus();
+    });
+    raiz.append(abrirB, estado);
+    return raiz;
+  }
+
   const QUADROS = {
     hipotese: {prefixo: 'hipoteses', operacaoDetalhe: 'hipoteses-detalhe', construir: formHipotese, detalhe: (c, id) => api('hipoteses-detalhe', {caso: c, id}), rotuloNovo: 'Nova hipótese', rotuloEditar: 'Editar hipótese', vazio: () => ({enunciado: '', situacao: 'em_aberto', lacunas: [], vinculos: []}),
       deDetalhe: d => ({enunciado: d.estado.enunciado, situacao: d.estado.situacao, lacunas: (d.estado.lacunas || []).map(l => ({valor: l.descricao, diligencia_id: l.diligencia_id})), vinculos: (d.evidencias || []).map(vinculoDeItem)}),
@@ -366,6 +710,11 @@ window.Quadros.formularios = (() => {
     ligacao: {prefixo: 'mapa-relacao', operacaoDetalhe: 'mapa-relacao-detalhe', construir: formLigacao, detalhe: async (c, id) => { const m = await api('mapa-ver', {caso: c}); const r = m.relacoes.find(x => x.id === id); if (!r) throw new Error(t('A ligação não existe mais.')); return {id: r.id, sha256: r.sha256, estado: r, evidencias: r.evidencias}; }, rotuloNovo: 'Nova ligação', rotuloEditar: 'Editar ligação', retirada: {de: 'do mapa', nome: e => e.tipo}, vazio: () => ({origem: '', destino: '', tipo: '', descricao: '', vinculos: []}),
       deDetalhe: d => ({origem: d.estado.origem, destino: d.estado.destino, tipo: d.estado.tipo, descricao: d.estado.descricao || '', vinculos: (d.evidencias || []).map(vinculoDeItem)}),
       deSugestao: s => ({origem: s.campos.origem || '', destino: s.campos.destino || '', tipo: s.campos.tipo, descricao: s.campos.descricao || '', vinculos: (s.evidencias || []).map((_, i) => vinculoDeSugestao(s, i))})},
+    tabela: {prefixo: 'tabelas', operacaoDetalhe: 'tabelas-detalhe', construir: formTabela, detalhe: async (c, id) => { const d = await api('tabelas-detalhe', {caso: c, id}); return {...d, estado: {titulo: d.titulo, descricao: d.descricao, colunas: d.colunas, linhas: d.linhas}}; }, rotuloNovo: 'Nova tabela', rotuloEditar: 'Editar tabela', retirada: {de: 'das tabelas', nome: e => e.titulo},
+      vazio: () => ({titulo: '', descricao: '', colunas: [{id: null, chave: novoId('coluna'), nome: '', tipo: 'texto', moeda: '', unidade: '', fixa: false}], linhas: [], vinculos: []}),
+      deDetalhe: d => { const vinculos = (d.evidencias || []).map(vinculoDeItem); return {titulo: d.titulo, descricao: d.descricao || '', vinculos,
+        colunas: d.colunas.map(c => ({id: c.id, chave: c.id, nome: c.nome, tipo: c.tipo, moeda: c.moeda || '', unidade: c.unidade || '', fixa: true})),
+        linhas: d.linhas.map(l => ({id: l.id, fixa: true, celulas: Object.fromEntries(Object.entries(l.celulas).map(([k, x]) => [k, {valor: x.valor, estado: x.estado, fonteVinculo: x.fonte === null || x.fonte === undefined ? null : vinculos[x.fonte] || null}]))}))}; }},
   };
 
   // Abre o formulário no `host`. `item` (detalhe do servidor, com estado, sha256 e evidencias) edita; `sugestao` corrige uma sugestão da IA; sem os dois, cria.
@@ -374,17 +723,17 @@ window.Quadros.formularios = (() => {
     const def = QUADROS[opcoes.tipo], {casoId, host, item = null, sugestao = null} = opcoes;
     const estado = item ? def.deDetalhe(item) : sugestao ? def.deSugestao(sugestao) : (opcoes.inicial || def.vazio());
     const inicial = JSON.stringify(serializar(estado));
-    let sujo = false, ocupado = false, seletor = null;
+    let sujo = false, ocupado = false, seletor = null, corpoAtual = null, autorDigitado = null;
     const titulo = sugestao ? t('Corrigir sugestão da IA') : t(item ? def.rotuloEditar : def.rotuloNovo);
     const mudou = () => { sujo = JSON.stringify(serializar(estado)) !== inicial; };
     // O estado guarda objetos (vínculos); o instantâneo só compara o que a pessoa vê.
     function serializar(x) { return JSON.parse(JSON.stringify(x, (k, v) => (k === 'vista' || k === 'fonteVinculo' ? undefined : v))); }
     const ctx = {estado, casoId, mudou, entidades: opcoes.entidades, tiposData: opcoes.tiposData, edicao: !!item};
-    ctx.removerVinculo = v => { const i = estado.vinculos.indexOf(v); if (i >= 0) estado.vinculos.splice(i, 1); for (const d of estado.datas || []) if (d.fonteVinculo === v) d.fonteVinculo = null; for (const d of estado.identificadores || []) if (d.fonteVinculo === v) d.fonteVinculo = null; mudou(); desenhar(); host.querySelector('.form-ligar')?.focus(); };
+    ctx.removerVinculo = v => { if (corpoAtual?.vinculoEmUso?.(v)) { const g = host.querySelector('.form-erro-geral'); if (g) { g.textContent = t('Esta evidência é a fonte de uma célula. Troque a fonte da célula antes de desligá-la.'); g.hidden = false; } return; } const i = estado.vinculos.indexOf(v); if (i >= 0) estado.vinculos.splice(i, 1); for (const d of estado.datas || []) if (d.fonteVinculo === v) d.fonteVinculo = null; for (const d of estado.identificadores || []) if (d.fonteVinculo === v) d.fonteVinculo = null; mudou(); desenhar(); host.querySelector('.form-ligar')?.focus(); };
     ctx.redesenhar = () => desenhar();
     ctx.abrirSeletor = () => {
       const lim = () => ({atingido: estado.vinculos.length >= MAX_VINCULOS, razao: 'Este item já tem 100 evidências, o limite.'});
-      const itemRef = item ? {quadro: {hipotese: 'hipoteses', acontecimento: 'linha_tempo', entidade: 'entidades', ligacao: 'relacoes'}[opcoes.tipo], id: item.id} : null;
+      const quadroDoItem = {hipotese: 'hipoteses', acontecimento: 'linha_tempo', entidade: 'entidades', ligacao: 'relacoes'}[opcoes.tipo], itemRef = item && quadroDoItem ? {quadro: quadroDoItem, id: item.id} : null;
       seletor = Q.seletorEvidencia({buscar: Q.buscaEvidencias(casoId, itemRef), limite: lim, rotuloVoltar: 'Voltar ao formulário', aoVoltar: () => { seletor = null; desenhar(); host.querySelector('.form-ligar')?.focus(); },
         aoAbrirOriginal: (r, gatilho, retorno) => Q.abrirOriginal(casoId, vinculoDeResultado(r).vista.original, gatilho, retorno),
         aoLigar: r => {
@@ -397,42 +746,60 @@ window.Quadros.formularios = (() => {
       host.replaceChildren(seletor); seletor.foco();
     };
     function desenhar() {
-      const corpo = def.construir(ctx);
+      const corpo = corpoAtual = def.construir(ctx);
       const raiz = element('form', undefined, 'form-quadro'); raiz.noValidate = true; raiz.setAttribute('aria-labelledby', 'form-quadro-titulo');
-      const voltar = linkBotao('‹ ' + t('Voltar'), 'form-voltar'); voltar.addEventListener('click', () => cancelar());
+      const voltar = botao('‹ ' + t('Voltar'), 'secondary form-voltar'); voltar.addEventListener('click', () => cancelar());
       const h = element('h3', titulo, 'form-titulo'); h.id = 'form-quadro-titulo'; h.tabIndex = -1;
       const erroGeral = element('p', undefined, 'form-erro form-erro-geral'); erroGeral.setAttribute('role', 'alert'); erroGeral.hidden = true;
+      // modo local: o nome de quem grava (obrigatório); o que foi digitado sobrevive aos redesenhos do formulário
+      const autorC = campoAutor(autorDigitado); if (autorC) autorC.controle.addEventListener('input', () => { autorDigitado = autorC.controle.value; });
       const pe = element('div', undefined, 'form-pe');
-      const cancelarB = botao(t('Cancelar')), salvar = botao(t('Salvar'));
-      if (item && def.retirada) { const retirar = botao(t('Retirar…'), 'form-retirar'); retirar.addEventListener('click', () => pedirRetirada(raiz, pe, retirar)); pe.append(retirar); }
+      const cancelarB = botao(t('Cancelar')), salvar = botao(t('Salvar'), '');
+      if (item && def.retirada) { const retirar = botao(t('Retirar…'), 'form-retirar'); retirar.addEventListener('click', () => pedirRetirada(raiz, pe, retirar, autorC)); pe.append(retirar); }
       pe.append(cancelarB, salvar);
       cancelarB.addEventListener('click', () => cancelar());
-      raiz.append(voltar, h, ...corpo.nos, secaoEvidencias({...ctx, abrirSeletor: ctx.abrirSeletor, removerVinculo: ctx.removerVinculo}), erroGeral, pe);
+      raiz.append(voltar, h, ...corpo.nos, secaoEvidencias({...ctx, abrirSeletor: ctx.abrirSeletor, removerVinculo: ctx.removerVinculo}), ...(autorC ? [autorC] : []), erroGeral, pe);
       raiz.addEventListener('submit', ev => ev.preventDefault());
       salvar.addEventListener('click', async () => {
         if (ocupado) return;
         erroGeral.hidden = true;
         const falha = corpo.validar();
-        const semNatureza = estado.vinculos.find(v => !v.natureza);
-        if (!falha && semNatureza) { erroGeral.textContent = t('Falta a natureza. Escolha o que a fonte é: declaração documental, alegação atribuída, inferência ou pendência.'); erroGeral.hidden = false; return; }
+        const onde = v => `${v.vista.nome ? v.vista.nome + ', ' : ''}${v.vista.legivel}`.trim() || t('a evidência');
+        const semNatureza = estado.vinculos.find(v => !v.natureza), semJustificativa = estado.vinculos.find(v => !String(v.justificativa || '').trim());
+        if (!falha && semNatureza) {
+          erroGeral.textContent = `${t('Falta a natureza. Escolha o que a fonte é: declaração documental, alegação atribuída, inferência ou pendência.')} (${onde(semNatureza)})`; erroGeral.hidden = false;
+          semNatureza.vista.campos?.natureza.erro('Escolha a natureza.'); semNatureza.vista.campos?.natureza.controle.focus(); return;
+        }
+        if (!falha && semJustificativa) {
+          erroGeral.textContent = t('Falta a justificativa de {onde}. Escreva por que esta evidência entra neste item.', {onde: onde(semJustificativa)}); erroGeral.hidden = false;
+          semJustificativa.vista.campos?.justificativa.erro('Escreva a justificativa.'); semJustificativa.vista.campos?.justificativa.controle.focus(); return;
+        }
         if (falha) { erroGeral.textContent = t(falha); erroGeral.hidden = false; raiz.querySelector('[aria-invalid="true"]')?.focus(); return; }
+        if (autorC && !autorC.conferir()) { erroGeral.textContent = t('Escreva o seu nome em Autor para salvar.'); erroGeral.hidden = false; return; }
         ocupado = true; salvar.textContent = t('Salvando…'); salvar.disabled = cancelarB.disabled = true; raiz.setAttribute('aria-busy', 'true');
         try {
           const campos = corpo.coletar();
           let resposta;
-          if (sugestao) resposta = await api('sugestoes-corrigir', {caso: casoId, id: sugestao.id, requisicao_id: requisicao(), campos});
-          else if (item) resposta = await api(`${def.prefixo}-atualizar`, {caso: casoId, id: item.id, anterior_sha256: item.sha256, requisicao_id: requisicao(), ...campos});
-          else resposta = await api(`${def.prefixo}-criar`, {caso: casoId, requisicao_id: requisicao(), ...campos});
+          if (sugestao) resposta = await api('sugestoes-corrigir', {caso: casoId, id: sugestao.id, requisicao_id: requisicao(), ...comAutor(autorC), campos});
+          else if (item) resposta = await api(`${def.prefixo}-atualizar`, {caso: casoId, id: item.id, anterior_sha256: item.sha256, requisicao_id: requisicao(), ...comAutor(autorC), ...campos});
+          else resposta = await api(`${def.prefixo}-criar`, {caso: casoId, requisicao_id: requisicao(), ...comAutor(autorC), ...campos});
+          if (autorC) Q.autoria.lembrar(autorC.autor());
           sujo = false; await opcoes.aoSalvar?.(resposta);
         } catch (falhaServidor) {
           ocupado = false; salvar.textContent = t('Salvar'); salvar.disabled = cancelarB.disabled = false; raiz.removeAttribute('aria-busy');
           erroGeral.textContent = `${t('Não deu para salvar:')} ${falhaServidor.message}`; erroGeral.hidden = false;
+          // vinculo_sem_justificativa traz a posição do cartão no pedido (a ordem de estado.vinculos): a tela aponta o campo e leva o foco até ele.
+          const r = falhaServidor.result;
+          if (r?.codigo === 'vinculo_sem_justificativa') {
+            const alvo = estado.vinculos[Number(r.parametros?.posicao) - 1]?.vista.campos?.justificativa;
+            if (alvo) { alvo.erro('Revise a justificativa: vazia ou longa demais.'); alvo.controle.focus(); }
+          }
         }
       });
       host.replaceChildren(raiz);
     }
     // Retirar (componentes.md#formularios-quadros, "Retirar"): o item sai da vista e fica no registro, com o motivo, que é obrigatório. A ação só se habilita com o motivo.
-    function pedirRetirada(raiz, pe, gatilho) {
+    function pedirRetirada(raiz, pe, gatilho, autorC = null) {
       raiz.querySelector('.form-retirada')?.remove();
       const bloco = element('section', undefined, 'form-retirada'); bloco.setAttribute('role', 'group');
       const nome = def.retirada.nome(item.estado), h = element('h4'); h.append(t('Retirar “'), dado('span', nome), t('” {de}?', {de: t(def.retirada.de)})); h.id = novoId('retirar'); bloco.setAttribute('aria-labelledby', h.id);
@@ -443,9 +810,11 @@ window.Quadros.formularios = (() => {
       cancelarR.addEventListener('click', () => { bloco.remove(); gatilho.focus?.(); });
       confirmar.addEventListener('click', async () => {
         const texto = motivo.controle.value.trim(); if (!texto) return;
+        if (autorC && !autorC.conferir()) { erro.textContent = t('Escreva o seu nome em Autor para salvar.'); erro.hidden = false; return; }
         ocupadoRet = true; confirmar.disabled = cancelarR.disabled = true; confirmar.textContent = t('Retirando…'); erro.hidden = true;
         try {
-          const resposta = await api(`${def.prefixo}-atualizar`, {caso: casoId, id: item.id, anterior_sha256: item.sha256, requisicao_id: requisicao(), retirado: true, motivo_retirada: texto});
+          const resposta = await api(`${def.prefixo}-atualizar`, {caso: casoId, id: item.id, anterior_sha256: item.sha256, requisicao_id: requisicao(), retirado: true, motivo_retirada: texto, ...comAutor(autorC)});
+          if (autorC) Q.autoria.lembrar(autorC.autor());
           sujo = false; await opcoes.aoSalvar?.(resposta, {retirado: true});
         } catch (falha) { ocupadoRet = false; confirmar.textContent = t('Retirar'); cancelarR.disabled = false; confirmar.disabled = false; erro.textContent = `${t('Não deu para retirar:')} ${falha.message}`; erro.hidden = false; }
       });
@@ -471,22 +840,32 @@ window.Quadros.formularios = (() => {
       catch (erro) { Q.sugestoes.anunciar(`${t('Não deu para abrir:')} ${erro.message}`); return null; }
     }
     if (!tiposData && tipo === 'acontecimento') { try { tiposData = (await api('linha-tempo-listar', {caso: casoId})).tipos_data || {}; } catch (_) { tiposData = {}; } }
+    // a resposta de uma apuração que já não é a selecionada não abre formulário no painel da outra
+    const atual = window.contextoCaso?.(); if (atual && atual !== casoId) return null;
     // O formulário abre no painel da direita (em 1440) ou na camada de tela cheia (abaixo de 1024 px); o quadro continua à vista. Aberto a partir de uma sugestão,
     // "Cancelar" volta à sugestão intacta; senão, fecha o painel e devolve o foco a quem abriu.
     if (L) L.abrir([host], {empilhar: !!sugestao, origem: gatilho}); else painel.replaceChildren(host);
     const voltar = async () => { if (L) L.voltar(); else { await Q.selecionar(abaId, true); (gatilho && document.contains(gatilho) ? gatilho : painel.querySelector('h3,h4'))?.focus?.(); } };
     return abrir({tipo, casoId, host, item, sugestao, entidades, tiposData, inicial, aoCancelar: voltar,
-      aoSalvar: async (_, extra = {}) => { await Q.selecionar(abaId, true); Q.sugestoes.anunciar(t(extra.retirado ? 'Retirado. O item fica no registro, com o motivo.' : sugestao ? 'Sugestão corrigida e confirmada.' : item ? 'Alterações salvas.' : 'Salvo.')); painel.querySelector('h3,h4')?.focus?.(); }});
+      aoSalvar: async (resposta, extra = {}) => { if (tipo === 'tabela') Q.tabelaEscolhida = itemId || resposta?.id || null; await Q.selecionar(abaId, true); Q.sugestoes.anunciar(t(extra.retirado ? 'Retirado. O item fica no registro, com o motivo.' : sugestao ? 'Sugestão corrigida e confirmada.' : item ? 'Alterações salvas.' : 'Salvo.')); painel.querySelector('h3,h4')?.focus?.(); }});
+  }
+  // A apuração tem análise (rodada com achados publicados)? Acontecimento e ligação só se criam com evidência, que vem dessas análises.
+  const temAnalise = casoId => (typeof cases !== 'undefined' ? cases : []).find(c => c.id === casoId)?.rodadas?.length > 0;
+  // Há de onde ligar evidência? Uma análise com achados OU registros no caderno (o seletor busca nos dois): uma apuração só com fontes do caderno também cria acontecimento.
+  async function temFontes(casoId) {
+    if (temAnalise(casoId)) return true;
+    try { return ((await api('caderno-listar', {caso: casoId, texto: '', limite: 1, deslocamento: 0})).total || 0) > 0; } catch (_) { return false; }
   }
   // "+ Nova ..." no topo do quadro e "Editar" em cada item só para quem pode mudar o quadro (o servidor continua sendo a barreira).
-  const botaoNovo = (tipo, abaId, casoId, extra = () => ({})) => {
+  // `rotulo`: o texto do botão no estado vazio do quadro ("Criar a primeira hipótese"), sem o "+"; sem ele, "+ Nova hipótese".
+  const botaoNovo = (tipo, abaId, casoId, extra = () => ({}), rotulo = '') => {
     const def = QUADROS[tipo]; if (!podeCriar(def.prefixo)) return null;
-    const b = botao('+ ' + t(def.rotuloNovo), 'quadro-novo'); b.dataset.tipo = tipo;
+    const b = botao(rotulo ? t(rotulo) : '+ ' + t(def.rotuloNovo), 'quadro-novo'); b.dataset.tipo = tipo;
     b.addEventListener('click', () => abrirNoPainel({tipo, abaId, casoId, gatilho: b, ...extra()})); return b;
   };
   const botaoEditar = (tipo, abaId, casoId, itemId, nomeItem, extra = () => ({})) => {
     const def = QUADROS[tipo]; if (!podeAtualizar(def.prefixo)) return null;
-    const b = botao(t('Editar'), 'quadro-editar'); b.setAttribute('aria-label', `${t('Editar')}: ${nomeItem}`);
+    const b = botao(t('Editar'), 'secondary quadro-editar'); b.setAttribute('aria-label', `${t('Editar')}: ${nomeItem}`);
     b.addEventListener('click', () => abrirNoPainel({tipo, abaId, casoId, itemId, gatilho: b, ...extra()})); return b;
   };
   // Hipótese a partir de uma comparação entre processos (componentes.md#comparar-processos): enunciado em branco, situação "em aberto" e as evidências dos dois lados
@@ -498,11 +877,11 @@ window.Quadros.formularios = (() => {
       const chave = JSON.stringify(ev.referencia); if (vistos.has(chave)) continue; vistos.add(chave);
       const p = ev.preenchimento || null, achadoId = ev.achado_id || c.achado?.id || null, ia = ev.revisao_ia ? {...ev.revisao_ia, achado_id: achadoId} : null;
       // sem preenchimento (servidor antigo) o vínculo nasce "não revisado" e a pessoa preenche; com ele, vale o valor do servidor, e "Voltar ao da IA" também.
-      vinculos.push(vinculoDeItem({referencia: ev.referencia, achado_id: achadoId, papel: p?.papel || 'suporte', suporte: p?.suporte || 'nao_revisado', natureza: p?.natureza || '', justificativa: '', estado: ev.estado,
+      vinculos.push(vinculoDeItem({referencia: ev.referencia, achado_id: achadoId, papel: p?.papel || 'suporte', suporte: p?.suporte || 'nao_revisado', natureza: p?.natureza || '', justificativa: ev.justificativa_ia || '', estado: ev.estado,
         evidencia: {documento: ev.documento, trecho: ev.trecho, localizador: ev.localizador}, localizador: ev.localizador, revisao_ia: ia, conferencia_humana: ev.conferencia_humana, destino_atual: p?.destino || c.achado?.destino,
         preenchimento_ia: p}));
     }
     return {enunciado: '', situacao: 'em_aberto', lacunas: [], vinculos};
   }
-  return {abrir, abrirNoPainel, hipoteseDaComparacao, botaoNovo, botaoEditar, podeCriar, QUADROS, campo, segmentado, cartaoVinculo, vinculoDeItem, vinculoDeResultado, vinculoDeSugestao, normalizaData, mostraData, confirmarApagar, algumaMarca, marca};
+  return {campoAutor, abrir, abrirNoPainel, hipoteseDaComparacao, virarPedido, temAnalise, temFontes, botaoNovo, botaoEditar, podeCriar, podeAtualizar, corrigirCelula, numeroDoTexto, QUADROS, campo, segmentado, cartaoVinculo, vinculoDeItem, vinculoDeResultado, vinculoDeSugestao, normalizaData, mostraData, confirmarApagar, algumaMarca, marca};
 })();

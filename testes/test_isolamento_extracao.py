@@ -630,13 +630,13 @@ class MesaComArquivosHostisTest(base_fila.Base):
         with mock.patch.dict(os.environ, {'VLADO_EXTRACAO_TETO_CPU_S': '30'}):
             mesa = Mesa(self, self.root, '--extracao', 'processos')
         arquivos = [{'nome': c.name, 'base64': base64.b64encode(c.read_bytes()).decode('ascii')} for c in hostis]
-        status, recibo = mesa.post('cadastrar', {'caso': 'alpha', 'natureza': 'sinteticos', 'arquivos': arquivos}, prazo=180)
+        status, recibo = mesa.post('cadastrar', {'caso': 'alpha', 'aviso_sigilo': 1, 'natureza': 'sinteticos', 'arquivos': arquivos}, prazo=180)
         self.assertEqual((status, recibo.get('novos')), (200, 3), recibo)
         estados = {a['nome']: a['estado'] for a in mesa.fila()[0]['arquivos']}
         self.assertEqual(estados, {'mentira.pdf': 'falha', 'embutida.pdf': 'pronto', 'gigante.pdf': 'pronto'})
         self.assertEqual(mesa.saude(), 200)
         texto = base64.b64encode(b'Documento sintetico depois do lote hostil.').decode('ascii')
-        status, recibo = mesa.post('cadastrar', {'caso': 'alpha', 'natureza': 'sinteticos',
+        status, recibo = mesa.post('cadastrar', {'caso': 'alpha', 'aviso_sigilo': 1, 'natureza': 'sinteticos',
                                                  'arquivos': [{'nome': 'depois.txt', 'base64': texto}]})
         self.assertEqual((status, recibo.get('novos')), (200, 1), recibo)
         self.assertEqual(ler_json(self.root / 'casos/alpha/manifesto.json')['corpus_id'], 'alpha_v3')

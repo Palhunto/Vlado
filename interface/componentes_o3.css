@@ -476,7 +476,7 @@ button[aria-disabled="true"]{cursor:progress}
 .sugestao-descartada-texto{display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere}
 .quadro-conta{margin:0 0 var(--espaco-3);color:var(--theme-muted)}
 /* O nó da sugestão cabe nos 80 px do nó: nome em uma linha e o selo compacto. */
-.mapa-no.is-sugestao .mapa-nome{-webkit-line-clamp:1}
+.mapa-no.is-sugestao .mapa-nome{-webkit-line-clamp:2}
 .mapa-no.is-sugestao .selo-sugestao{padding:0 var(--espaco-2);line-height:1.4}
 .mapa-no.is-sugestao{cursor:pointer}
 .mapa-no.is-sugestao:focus,.mapa-no.is-sugestao:focus-visible{outline:none}
@@ -496,6 +496,7 @@ button[aria-disabled="true"]{cursor:progress}
 .quadro-acoes{display:flex;flex-wrap:wrap;gap:var(--espaco-2);margin:0 0 var(--espaco-3)}
 .quadro-novo{align-self:flex-start;margin:0 0 var(--espaco-3)}
 .quadro-acoes>.quadro-novo{margin:0}
+.estado-acoes>.quadro-novo{margin:0;align-self:auto}
 .quadro-editar{margin:var(--espaco-2) 0 0}
 .form-quadro{display:flex;flex-direction:column;gap:var(--espaco-4);max-width:720px;scroll-padding-bottom:96px}
 .form-quadro>*{margin:0}
@@ -519,6 +520,17 @@ button[aria-disabled="true"]{cursor:progress}
 .form-linha,.form-data,.form-identificador{display:flex;flex-direction:column;gap:var(--espaco-2);padding:var(--espaco-3);border:1px solid var(--theme-line);border-radius:var(--raio-cartao)}
 .form-linha{padding:0;border:0}
 .form-remover{align-self:flex-start}
+/* Tabela: colunas e linhas novas, cada célula com valor e fonte; correção da célula no painel dela. */
+.form-colunas,.form-linhas{display:flex;flex-direction:column;gap:var(--espaco-3)}
+.form-coluna,.form-linha-nova{display:flex;flex-direction:column;gap:var(--espaco-2);min-width:0;margin:0;padding:var(--espaco-3);border:1px solid var(--theme-line);border-radius:var(--raio-cartao)}
+.form-linha-nova>legend{padding:0 var(--espaco-1)}
+.form-celula{display:flex;flex-direction:column;gap:var(--espaco-3);margin-top:var(--espaco-3)}
+.tabela-corrigir{align-self:flex-start;margin-top:var(--espaco-2)}
+/* Ação de lacuna: botão de contorno nas cores de aviso (componentes.md, ação de lacuna). */
+.lacuna-virar{display:flex;flex-direction:column;gap:var(--espaco-2);margin-top:var(--espaco-2)}
+.lacuna-virar-botao{align-self:flex-start;min-height:44px;padding:0 var(--espaco-3);background:var(--theme-surface);color:var(--theme-warning);border:1px solid var(--theme-warning);border-radius:var(--raio-controle)}
+.lacuna-virar-form{display:flex;flex-direction:column;gap:var(--espaco-3);padding:var(--espaco-3);border:1px solid var(--theme-line);border-radius:var(--raio-cartao)}
+.lacuna-virar-form[hidden],.lacuna-virar-form .form-campo[hidden]{display:none}
 .form-mais,.form-ligar{align-self:flex-start;min-height:44px}
 .link-botao:disabled{color:var(--theme-disabled-text);text-decoration:none;cursor:default}
 .form-pe{position:sticky;bottom:0;z-index:1;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--espaco-2);padding:var(--espaco-3) 0;background:var(--theme-surface);border-top:1px solid var(--theme-line)}
@@ -609,7 +621,7 @@ button[aria-disabled="true"]{cursor:progress}
 .quadro-lateral .form-quadro,.quadro-lateral .sugestao-painel,.quadro-lateral .seletor-evidencia{max-width:none}
 @media (min-width:1024px){
   .quadro-grade.tem-lateral{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:var(--espaco-6);align-items:start}
-  .quadro-lateral{position:sticky;top:var(--espaco-4);width:360px;max-height:calc(100vh - 2 * var(--espaco-4));overflow:auto;padding:28px 24px;border-left:1px solid var(--theme-line)}
+  .quadro-lateral{position:sticky;top:var(--espaco-4);width:360px;max-height:calc(100dvh - var(--lateral-topo,16px) - var(--espaco-4));overflow:auto;padding:28px 24px;border-left:1px solid var(--theme-line)}
 }
 @media (max-width:1023px){
   .quadro-lateral:not([hidden]){position:fixed;inset:0;z-index:var(--camada-sobreposicao);overflow:auto;padding:var(--espaco-4);scroll-padding-bottom:96px}
@@ -618,3 +630,68 @@ button[aria-disabled="true"]{cursor:progress}
 .quadro-lateral .form-segmentado{display:flex;width:100%}
 .quadro-lateral .form-segmento{flex:1 1 auto;padding:0 var(--espaco-2)}
 @media (max-width:1023px){.quadro-lateral .sugestao-acoes{position:sticky;bottom:0;padding:var(--espaco-3) 0;background:var(--theme-surface)}}
+
+/* Ajustes do Traço sobre as capturas do passo 1 (B3, B5, B7, B9, B14) */
+/* B3: o botão da lacuna, aberto ou com o mouse em cima, mantém o desenho de fechado (cores de aviso); só ganha aria-expanded */
+.lacuna-virar-botao:hover,.lacuna-virar-botao[aria-expanded=true]{background:var(--theme-warning-bg);color:var(--theme-warning);border-color:var(--theme-warning)}
+/* B5 (UX-19): o campo com foco rola para cima do pé fixo, e o pé é o fim do painel, sem conteúdo aparecendo embaixo dele */
+.form-quadro :is(input,select,textarea,button,summary),.form-celula :is(input,select,textarea,button),.lacuna-virar-form :is(input,select,textarea,button){scroll-margin-bottom:96px}
+.quadro-lateral:has(.form-quadro){padding-bottom:0}
+.form-quadro{padding-bottom:0}
+/* B7: Editar fica na base de "+ Nova tabela", na mesma linha */
+.quadro-acoes{align-items:flex-end}
+.quadro-acoes>.quadro-editar{margin:0}
+/* B9: a pílula do selo nunca quebra; na coluna estreita, as duas viram uma linha de texto em 14 --theme-muted */
+.quadro-selo{white-space:nowrap}
+.quadro-coluna{container-type:inline-size;container-name:coluna}
+@container coluna (max-width:260px){
+  /* só a avaliação em pílulas (sem o selo da IA): o selo da IA e a natureza seguem pílulas inteiras, que descem de linha */
+  .quadro-selos:not(:has(.support-badge)){display:block;font-size:var(--text-md);color:var(--theme-muted)}
+  .quadro-selos:not(:has(.support-badge)) .quadro-selo{display:inline-block;border:0;padding:0;font-weight:400;white-space:normal}
+  .quadro-selos:not(:has(.support-badge)) .quadro-selo-rotulo{display:none}
+  .quadro-selos:not(:has(.support-badge)) .quadro-selo+.quadro-selo::before{content:' · '}
+  .quadro-selos:not(:has(.support-badge)) .quadro-selo:first-letter{text-transform:uppercase}
+}
+
+/* B2 (Traço): "O que muda": a coluna Comparação na largura do conteúdo, sem quebrar no meio da palavra; A e B dividem o resto. Com a área do conteúdo abaixo de 640 px
+   (painel aberto), a tabela vira a forma de 375: três cartões, um por linha. */
+.processo-muda-caixa{container-type:inline-size;container-name:muda}
+.processo-muda th,.processo-muda td{overflow-wrap:normal;word-break:normal}
+.processo-muda td.processo-comparacao{white-space:nowrap;width:1%}
+.processo-muda th:last-child{white-space:nowrap}
+@container muda (max-width:640px){
+  .processo-muda{display:none}
+  .processo-muda-cartoes{display:flex;flex-direction:column;gap:var(--espaco-3)}
+  .processo-muda-cartao{padding:var(--espaco-3);border:1px solid var(--theme-line);border-radius:var(--raio-cartao)}
+  .processo-muda-cartao h5{margin:0 0 var(--espaco-2);font-size:var(--text-base)}
+}
+.lacuna-virar-camada{display:flex;flex-direction:column;gap:var(--espaco-4)}
+.lacuna-virar-camada>*{margin:0}
+.lacuna-virar-camada .lacuna-virar-form{border:0;padding:0}
+
+/* Aviso de sigilo (item 9; componentes.md#aviso-sigilo): bloco nas cores de aviso, até 720 px; área de envio desabilitada até a confirmação; rodapé em 14 muted */
+.docs-sigilo{max-width:720px;margin:0 0 var(--espaco-4);gap:10px}
+.docs-sigilo .estado-titulo{font-size:var(--text-base);font-weight:600}
+.docs-sigilo-grupos{display:flex;flex-direction:column;gap:var(--espaco-3)}
+.docs-sigilo-grupo h4{margin:0 0 var(--espaco-1);font-size:var(--text-md);font-weight:600}
+.docs-sigilo-grupo ul{margin:0;padding-left:var(--espaco-5);display:flex;flex-direction:column;gap:var(--espaco-1);font-size:var(--text-md)}
+.docs-sigilo-erro{margin:0;color:var(--theme-danger);font-size:var(--text-md)}
+.docs-sigilo-erro[hidden]{display:none}
+.docs-sigilo-confirma{display:flex;align-items:flex-start;gap:var(--espaco-2);min-height:44px;font-size:var(--text-base);font-weight:400}
+.docs-sigilo-confirma input{width:20px;height:20px;min-height:0;margin:2px 0 0;accent-color:var(--theme-accent)}
+.docs-zona-bloqueada{border-color:var(--theme-muted);color:var(--theme-muted)}
+.docs-zona-bloqueada button{color:var(--theme-muted);cursor:default}
+.docs-zona-bloqueio{color:var(--theme-muted)}
+.docs-zona-bloqueio[hidden]{display:none}
+.docs-sigilo-rodape{margin-top:var(--espaco-4);padding:var(--espaco-3) 0;border-top:1px solid var(--theme-line);color:var(--theme-muted);font-size:var(--text-md)}
+.docs-sigilo-rodape p{margin:0;display:inline}
+.docs-sigilo-detalhe{display:inline-block;margin-left:var(--espaco-2)}
+.docs-sigilo-detalhe summary{display:inline;color:var(--theme-accent);font-weight:600;text-decoration:underline}
+.docs-sigilo-detalhe[open]{display:block;margin:var(--espaco-2) 0 0}
+@media (max-width:719px){.docs-sigilo-detalhe{display:block;margin:var(--espaco-1) 0 0}}
+
+/* Rodada 2 do Traço (passo 1): o botão nunca quebra e, sem espaço lado a lado, o principal vai sozinho em largura cheia na linha de baixo; Voltar ao da IA à esquerda; pílulas inteiras que descem */
+.form-pe>button{white-space:nowrap;flex:0 0 auto}
+.form-pe>button:last-child:not(.form-retirar){flex:1 1 auto}
+.vinculo-voltar{align-self:flex-start;text-align:left;justify-content:flex-start}
+.quadro-selos .support-badge,.quadro-selos .quadro-selo{white-space:nowrap}

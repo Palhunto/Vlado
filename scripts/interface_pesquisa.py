@@ -63,7 +63,7 @@ from rotas_contas import (RotasContas, avisar_bloqueio_do_fator, OPERACOES_CONVI
                           COOKIE_PILOTO, CONTA_PROPRIA)
 from rotas_conversa import RotasConversa, RESPONDIDO, CAMPOS_INTERNOS_CONVERSA, _sem_internos  # noqa: F401
 import rotas_documentos
-from rotas_documentos import MAX_UPLOAD, catalogo, receber_documentos  # noqa: F401
+from rotas_documentos import MAX_UPLOAD, catalogo, estado_do_aviso, receber_documentos  # noqa: F401
 from rotas_downloads import RotasDownloads
 import rotas_estaticas
 from rotas_estaticas import ASSETS, RotasEstaticas  # noqa: F401
@@ -180,9 +180,10 @@ def executar(root, operation, data, conta=None, originais_abertos=None, casos=No
         # Unconfirmed drafts per account, case and screen; guests (casos is a list) keep only the question.
         return rascunhos.executar(root, operation, data, conta, casos, convidado=restrito)
     if operation == 'cadastrar':
-        return receber_documentos(root, data)
+        return receber_documentos(root, data, conta=conta)
     if operation == 'inventario':
-        return inventario(root, data.get('caso'))
+        # The notice of secrecy: its current version and whether this account confirmed it in this case.
+        return {**inventario(root, data.get('caso')), 'aviso_sigilo': estado_do_aviso(root, data.get('caso'), conta)}
     if operation in fontes_web.OPERACOES:
         # Network access only for cases created in the "documentos + web" mode, on their single domain.
         return fontes_web.rota(root, operation, data)
@@ -878,7 +879,7 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
                 result = fontes_web.rota(self.server.root, operation, data, trava=self.server.cadastro_lock)
             elif operation in CADASTRO_NA_FILA:
                 # Through the extraction queue: no lock is held while files are read (CONF-02).
-                result = self._cadastro_na_fila(operation, data)
+                result = self._cadastro_na_fila(operation, data, principal)
             elif operation in rotas_gestao.OPERACOES:
                 result = self._gestao(operation, data, principal, concedido)
             elif operation in rotas_equipe.OPERACOES or operation in CONTA_PROPRIA:
@@ -951,10 +952,11 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
         else:
             self._json(recusa.status, recusa.corpo)
 
-    def _cadastro_na_fila(self, operation, data):
+    def _cadastro_na_fila(self, operation, data, principal):
         """Upload or PDF preparation through `server.fila`: the receipt, or the queue state if asynchronous."""
         if operation == 'cadastrar':
-            return receber_documentos(self.server.root, data, fila=self.server.fila, fluxo=self.__dict__.get('_fluxo'))
+            return receber_documentos(self.server.root, data, fila=self.server.fila, fluxo=self.__dict__.get('_fluxo'),
+                                      conta=principal['conta'])
         if not diagnostico()['extracao_pdf']['disponivel']:
             raise ValueError('O extrator de PDF não está disponível nesta instância. Encerre a Mesa e abra pelo iniciador atualizado.')
         if type(data.get('assincrono', False)) is not bool:

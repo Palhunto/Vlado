@@ -90,7 +90,7 @@ O modo local (127.0.0.1, operador único, sem login) permanece como está para u
 - Recusa por papel: `403 {"estado": "proibido", "codigo": ...}` mantém códigos específicos já traduzidos pela interface (`operacao_proibida`, `caso_nao_liberado`, `campos_nao_permitidos`, `servico_nao_encerravel`) em vez de um único `proibido`.
 - Convidado chamando `codex-eventos|cancelar|original|retomar` em conversa alheia **ou** de caso retirado recebe `400 {"codigo": "conversa_indisponivel"}` (não revela se a conversa existe). A checagem fica em `Conversas._conferir_dono(id, dono, casos)`.
 - Endpoint extra sem sessão: `POST /api/ativacao-consultar {token}` → `{login, nome}` (o formulário mostra o login). Erros de ativação: `400 ativacao_invalida` (link inválido, usado, vencido ou conta desativada) e `400 senha_invalida`.
-- `POST /api/entrar` devolve também `destino` (`/` para admin; `/?area=codex[&caso=X]` para convidado). O limite por IP responde `429 {"codigo": "bloqueado"}` (mesma resposta do bloqueio por login). Corpo máximo 4 KB.
+- `POST /api/entrar` devolve também `destino` (`/` para admin; `/?area=conversa[&caso=X]` para convidado). O limite por IP responde `429 {"codigo": "bloqueado"}` (mesma resposta do bloqueio por login). Corpo máximo 4 KB.
 - `/convite/*` responde `410` com página bilíngue explicando que o acesso agora é por conta (sem cookie).
 - `/api/integracao` passa a exigir sessão no modo hospedado.
 - `contas-listar` → `{contas, eventos}` (últimos 50 eventos, sem segredos). `contas-criar {nome, login, papel, casos?, cota_diaria?, horas?}` e `contas-recuperar {id, horas?}` → `{conta, link}`; `contas-atualizar {id, nome?, papel?, casos?, cota_diaria?}`; `contas-desativar|reativar {id}` → `{conta}`. Casos precisam existir no catálogo.

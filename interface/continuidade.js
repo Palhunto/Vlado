@@ -348,7 +348,12 @@ window.Rascunhos = (() => {
     for(const control of $('continuidade-cadastro').elements) control.disabled=busy;
     $('continuidade-fechar').disabled=busy; $('continuidade-atualizar').disabled=busy;
     $('continuidade-usar').disabled=busy||!preview;
+    // sem a confirmação do aviso de sigilo nesta apuração o cadastro fica desabilitado (a frase diz como liberar)
+    const bloqueada=!!scope&&!!window.Documentos?.sigilo?.bloqueada(scope.caso);
+    $('continuidade-cadastrar').disabled=busy||bloqueada;
+    $('continuidade-sigilo-bloqueio').hidden=!bloqueada;$('continuidade-sigilo-bloqueio').textContent=bloqueada?window.Documentos.sigilo.frase():'';
   }
+  window.Documentos?.sigilo?.aoMudar(()=>controls());
   window.mostrarCorpusNovo=(target,data)=>{
     target.replaceChildren(element('p',`${Leitura.quantidade(data.documentos_novos.length,'documento novo','documentos novos')} · ${data.total_documentos} no total.`));
     const list=element('ul',undefined,'document-list');
@@ -373,11 +378,15 @@ window.Rascunhos = (() => {
     $('continuidade-cadastro').reset(); $('continuidade-previa').hidden=true;
     $('continuidade-recibo').hidden=true; $('continuidade-recibo').replaceChildren();
     $('continuidade-status').textContent='O cadastro registra os arquivos antes da próxima pergunta; não inicia a análise.';
+    // o mesmo aviso de sigilo de Documentos, ligado à apuração desta conversa: forte e com a caixa até a pessoa confirmar nela
+    window.Documentos?.sigilo?.registrarAlvo($('continuidade-aviso'),'continuidade-sigilo-caixa',scope.caso);
     fail(); controls(); dialog.showModal();
+    window.Documentos?.sigilo?.garantir(scope.caso).then(()=>controls());
   });
   $('continuidade-fechar').addEventListener('click',()=>{if(!busy)dialog.close();});
   dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
-  dialog.addEventListener('close',()=>{++sequence;scope=null;preview=null;});
+  // fechar a retomada solta o aviso dela: o estado da apuração da conversa não fica na página (a Mesa segue com o da apuração que mostra)
+  dialog.addEventListener('close',()=>{++sequence;scope=null;preview=null;window.Documentos?.sigilo?.soltarAlvo($('continuidade-aviso'));});
   $('continuidade-atualizar').addEventListener('click',async()=>{
     if(busy||!scope)return;busy=true;controls();fail();
     try{await refresh();$('continuidade-status').textContent='Confira a versão antes de usá-la na próxima pergunta.';}
@@ -385,13 +394,15 @@ window.Rascunhos = (() => {
   });
   $('continuidade-cadastro').addEventListener('submit',async event=>{
     event.preventDefault();if(busy||!scope)return;
+    const caso=scope.caso;   // a apuração desta conversa: fechar o diálogo no meio do envio não muda de quem é a recusa
     const files=[...$('continuidade-arquivos').files]; if(!files.length)return;
     if(files.reduce((n,f)=>n+f.size,0)>50*1024*1024){fail('O lote excede 50 MB. Divida os arquivos em lotes menores.');return;}
     busy=true;preview=null;controls();fail();$('continuidade-previa').hidden=true;
     $('continuidade-status').textContent='Cadastrando os arquivos e conferindo o recibo…';
     try{
       const arquivos=await Promise.all(files.map(encodeFile));
-      const result=await api('codex-documentos-cadastrar',{...scope,arquivos,natureza:$('continuidade-natureza').value});
+      const versaoSigilo=window.Documentos?.sigilo?.versaoParaEnviar(caso);
+      const result=await api('codex-documentos-cadastrar',{...scope,arquivos,natureza:$('continuidade-natureza').value,...(versaoSigilo?{aviso_sigilo:versaoSigilo}:{})});
       if(result.recebidos!==files.length||result.arquivos.length!==files.length)throw new Error('Recibo incompleto; confira o cadastro antes de continuar.');
       const receipt=$('continuidade-recibo');receipt.replaceChildren(element('h3','Recibo do lote'),
         element('p',`${result.recebidos} recebidos · ${result.novos} novos · ${result.duplicados} duplicados.`));
@@ -402,7 +413,11 @@ window.Rascunhos = (() => {
       receipt.append(Leitura.tecnicos(element('pre',JSON.stringify(result,null,2),'raw-briefing')));receipt.hidden=false;
       $('continuidade-arquivos').value='';$('continuidade-status').textContent='Lote cadastrado. A conversa ainda não mudou de versão.';
       try{await refresh();}catch(error){fail(error.message);}
-    }catch(error){fail(error.message);$('continuidade-status').textContent='O recebimento não foi confirmado nesta tela. Confira os documentos cadastrados; reenvios identificam duplicatas.';}
+    }catch(error){
+      // o servidor recusou por falta da confirmação: o aviso forte volta com a caixa desmarcada e o foco nela
+      if(error.result?.codigo==='aviso_sigilo_pendente'){window.Documentos?.sigilo?.recusado(error.result.parametros?.versao,caso);fail('Confirme o aviso para enviar estes documentos. Nada foi cadastrado.');$('continuidade-status').textContent='';}
+      else{fail(error.message);$('continuidade-status').textContent='O recebimento não foi confirmado nesta tela. Confira os documentos cadastrados; reenvios identificam duplicatas.';}
+    }
     finally{busy=false;controls();}
   });
   $('continuidade-usar').addEventListener('click',()=>{
@@ -459,7 +474,7 @@ window.Continuidade = (() => {
   const t = (texto, vars) => window.I18N ? window.I18N.t(texto, vars)
     : Object.entries(vars || {}).reduce((fim, [nome, valor]) => fim.split(`{${nome}}`).join(String(valor)), texto);
   const ETAPAS = {inventario: 'inventário', plano: 'plano', busca: 'busca', geracao_inicial: 'geração inicial',
-    revisao: 'revisão', sintese: 'síntese'};
+    revisao: 'revisão', sintese: 'síntese', comparacao: 'comparação'};
   const MOTIVOS = {sem_extracao: 'PDF sem extração textual registrada: {nome}', protegido: 'PDF protegido por senha: {nome}',
     falha_extracao: 'Falha na extração do texto: {nome}', paginas_com_erro: 'Páginas com falha de extração: {nome}',
     paginas_sem_texto: 'Páginas sem texto extraível: {nome}'};
@@ -481,7 +496,7 @@ window.Continuidade = (() => {
   function ligacao(texto, area) {
     const item = element('li'), link = element('a', texto);
     link.href = window.enderecoAreaMesa ? window.enderecoAreaMesa(area) : `?area=${encodeURIComponent(area)}`;
-    link.dataset.area = area;
+    link.dataset.area = typeof areaDaRota === 'function' ? areaDaRota(area) : area;   // o nome interno (codex), ainda que o endereço diga conversa
     link.addEventListener('click', evento => {
       if (evento.ctrlKey || evento.metaKey || evento.shiftKey || evento.altKey || evento.button) return;
       evento.preventDefault(); showArea(area);
@@ -491,7 +506,9 @@ window.Continuidade = (() => {
   function concluidos(dados) {
     const itens = [Leitura.quantidade(dados.documentos.cadastrados, 'documento cadastrado', 'documentos cadastrados')];
     const r = dados.rodada;
-    if (r && r.concluida) itens.push(t('Análise {id} concluída: todas as etapas aceitas.', {id: r.id}));
+    // uma revisão final publicada fora da Mesa (rodada do agente de chat) encerra a análise sem etapas aceitas: diz de onde veio, em vez de «concluída até a etapa …»
+    if (r && r.concluida && r.feita_fora_da_mesa) itens.push(t('Análise {id} feita fora da Mesa.', {id: r.id}));
+    else if (r && r.concluida) itens.push(t('Análise {id} concluída: todas as etapas aceitas.', {id: r.id}));
     else if (r && r.etapa_concluida) itens.push(t('Análise {id}: concluída até a etapa «{etapa}».', {id: r.id, etapa: etapa(r.etapa_concluida)}));
     for (const q of dados.quadros) if (!q.erro && q.total && !q.pendentes) itens.push(t({hipoteses: 'Hipóteses sem pendência: {n}', diligencias: 'Diligências encerradas: {n}', tabelas: 'Tabelas sem célula pendente: {n}'}[q.quadro], {n: q.total}));
     return itens;
@@ -500,8 +517,10 @@ window.Continuidade = (() => {
     const itens = [];
     for (const d of dados.documentos.pendentes) itens.push(ligacao(t(MOTIVOS[d.motivo] || 'Documento com limitação: {nome}', {nome: d.nome}), 'documentos'));
     const r = dados.rodada;
-    if (r && !r.concluida) itens.push(ligacao(r.estado_legivel ? t('Análise {id}: próxima etapa «{etapa}»', {id: r.id, etapa: etapa(r.proxima_etapa)})
-      : t('Análise {id}: não foi possível ler o progresso.', {id: r.id}), 'codex'));
+    // a síntese da Mesa saiu (revisão publicada), mas a etapa não foi registrada nem a rodada fechada: a pendência é registrar, não refazer
+    if (r && !r.concluida) itens.push(ligacao(r.estado_legivel && r.revisao_publicada ? t('Análise {id}: a síntese foi publicada, mas a etapa «{etapa}» ainda não foi registrada.', {id: r.id, etapa: etapa(r.proxima_etapa)})
+      : r.estado_legivel ? t('Análise {id}: próxima etapa «{etapa}»', {id: r.id, etapa: etapa(r.proxima_etapa)})
+      : t('Análise {id}: não foi possível ler o progresso.', {id: r.id}), 'conversa'));
     for (const c of dados.conversas_interrompidas) itens.push(ligacao(t('Conversa interrompida, pronta para retomar: {titulo}', {titulo: c.titulo || c.id}), c.area));
     for (const q of dados.quadros) {
       const [texto, erro] = QUADROS[q.quadro] || ['{n}', ''];

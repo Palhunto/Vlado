@@ -5,9 +5,11 @@ Cobre documentos cadastrados e pendentes, rodada e etapa concluída, quadros com
 rascunhos abertos da própria conta (sem o texto), conversas interrompidas, recusa de campos,
 caso na lixeira, isolamento entre contas e apurações e a recusa da rota para convidados.
 """
+import hashlib
 import http.client
 import json
 from pathlib import Path
+import shutil
 import sys
 import threading
 import unittest
@@ -55,7 +57,7 @@ class ResumoCasoTest(unittest.TestCase):
         self.assertEqual(resumo['documentos']['cadastrados'], 3)
         pendentes = resumo['documentos']['pendentes']
         self.assertEqual([d['nome'] for d in pendentes], ['visual.pdf'], 'o PDF em branco não tem texto extraível')
-        self.assertIn(pendentes[0]['motivo'], ('paginas_sem_texto', 'falha_extracao', 'sem_extracao'))
+        self.assertEqual(pendentes[0]['motivo'], 'paginas_sem_texto', 'A12(b): PDF sem camada de texto; falha de extração ou ausência dela seriam outro defeito')
         rodada = resumo['rodada']
         self.assertEqual((rodada['id'], rodada['concluida'], rodada['etapa_concluida'], rodada['proxima_etapa']),
                          ('R001', False, None, ETAPAS[0]))
@@ -79,6 +81,123 @@ class ResumoCasoTest(unittest.TestCase):
         estado.write_text('{quebrado', encoding='utf-8')
         rodada = continuidade.resumo_caso(self.root, 'alpha')['rodada']
         self.assertEqual((rodada['estado_legivel'], rodada['aceitas']), (False, []))
+
+    def publicar_revisao(self, nome, *, registros=True):
+        """Uma revisão publicada na rodada: o manifesto da revisão e o registros.json de que ele guarda o hash (a publicação
+        é uma troca atômica de pasta; o resumo não valida as evidências, só que a pasta é uma publicação inteira)."""
+        pasta = self.root / 'execucoes/alpha/R001/saidas/achados/revisoes' / nome
+        pasta.mkdir(parents=True)
+        conteudo = json.dumps({'revisao': nome}).encode('utf-8')
+        if registros:
+            (pasta / 'registros.json').write_bytes(conteudo)
+        escrever_json(pasta / 'manifesto.json', {'revisao': nome, 'caso_id': 'alpha', 'rodada': 'R001',
+                                                 'registros_sha256': hashlib.sha256(conteudo).hexdigest()})
+        self.addCleanup(shutil.rmtree, pasta, ignore_errors=True)
+
+    def estado_da_mesa(self, estado=None, aceitas=(), etapa=None):
+        """O arquivo de estado da Mesa (``codex_fluxo_estado.json``), com o estado e as etapas aceitas."""
+        arquivo = self.root / 'execucoes/alpha/R001/saidas/codex_fluxo_estado.json'
+        arquivo.parent.mkdir(parents=True, exist_ok=True)
+        escrever_json(arquivo, {'esquema': 1, 'estado': estado, 'etapa': etapa, 'etapas': {e: {} for e in aceitas}})
+        return arquivo
+
+    def test_rodada_do_agente_de_chat_com_o_briefing_publicado_esta_concluida_fora_da_mesa(self):
+        # O caso relatado: revisão r3_briefing publicada e nenhuma etapa aceita no estado da Mesa.
+        self.publicar_revisao('r3_briefing')
+        resumo = continuidade.resumo_caso(self.root, 'alpha')
+        rodada = resumo['rodada']
+        self.assertEqual((rodada['aceitas'], rodada['concluida'], rodada['proxima_etapa'], rodada['etapa_concluida']),
+                         ([], True, None, ETAPAS[-1]))
+        self.assertEqual((rodada['feita_fora_da_mesa'], rodada['revisao_publicada']), (True, 'r3_briefing'))
+        self.assertNotIn('rodada', [p['tipo'] for p in resumo['pendencias']], 'nenhuma etapa pendente que não existe')
+
+    def test_a_mesa_ate_a_revisao_cancelada_e_o_briefing_do_agente_publicado_estao_concluidos(self):
+        # O modo agente de chat depois da Mesa (MesaDoAgenteDeChatTest): a Mesa foi até a revisão e foi cancelada; o agente
+        # publicou o r3_briefing, que a Mesa nunca publica. O estado da Mesa não é o da queda de uma síntese.
+        self.estado_da_mesa('cancelado', ETAPAS[:5], 'revisao')
+        self.assertEqual(continuidade.resumo_caso(self.root, 'alpha')['rodada']['proxima_etapa'], ETAPAS[5])
+        self.publicar_revisao('r3_briefing')
+        rodada = continuidade.resumo_caso(self.root, 'alpha')['rodada']
+        self.assertEqual((rodada['concluida'], rodada['proxima_etapa'], rodada['feita_fora_da_mesa']), (True, None, True))
+        self.assertEqual(len(rodada['aceitas']), 5, 'as etapas aceitas seguem como a Mesa as registrou')
+
+    def test_rodada_inteira_na_mesa_nao_e_rotulada_fora_dela(self):
+        self.estado_da_mesa('concluido', ETAPAS, 'sintese')
+        self.publicar_revisao('r3_sintese')
+        rodada = continuidade.resumo_caso(self.root, 'alpha')['rodada']
+        self.assertEqual((rodada['concluida'], rodada['feita_fora_da_mesa'], rodada['revisao_publicada'], rodada['estado_da_mesa']),
+                         (True, False, 'r3_sintese', 'concluido'))
+
+    def test_mesa_que_caiu_entre_publicar_a_sintese_e_o_checkpoint_mantem_a_proxima_etapa(self):
+        """B1 da Coruja: 5 etapas aceitas, a síntese em execução e a r3_sintese já publicada (fluxo_codex publica antes de
+        registrar a etapa e de finalizar). Não é rodada fora da Mesa: a síntese e o finalize que faltam não podem sumir."""
+        self.estado_da_mesa('executando', ETAPAS[:5], 'sintese')
+        self.publicar_revisao('r3_sintese')
+        resumo = continuidade.resumo_caso(self.root, 'alpha')
+        rodada = resumo['rodada']
+        self.assertEqual((rodada['concluida'], rodada['feita_fora_da_mesa'], rodada['proxima_etapa']), (False, False, ETAPAS[5]))
+        self.assertEqual((rodada['revisao_publicada'], rodada['estado_da_mesa']), ('r3_sintese', 'executando'))
+        self.assertIn(('rodada', ETAPAS[5]), [(p['tipo'], p['motivo']) for p in resumo['pendencias']])
+
+    def test_a_mesa_interrompida_com_a_sintese_publicada_tambem_mantem_a_proxima_etapa(self):
+        for estado in ('interrompido', 'falha', 'cancelado'):
+            with self.subTest(estado=estado):
+                self.estado_da_mesa(estado, ETAPAS[:5], 'sintese')
+                if not (self.root / 'execucoes/alpha/R001/saidas/achados/revisoes/r3_sintese').exists():
+                    self.publicar_revisao('r3_sintese')
+                rodada = continuidade.resumo_caso(self.root, 'alpha')['rodada']
+                self.assertEqual((rodada['concluida'], rodada['proxima_etapa']), (False, ETAPAS[5]))
+
+    def test_sintese_publicada_sem_estado_da_mesa_ou_com_ele_ilegivel_esta_fora_da_mesa(self):
+        self.publicar_revisao('r3_sintese')
+        rodada = continuidade.resumo_caso(self.root, 'alpha')['rodada']
+        self.assertEqual((rodada['concluida'], rodada['feita_fora_da_mesa'], rodada['proxima_etapa']), (True, True, None))
+        estado = self.estado_da_mesa('executando', ETAPAS[:2], 'busca')
+        estado.write_text('{quebrado', encoding='utf-8')
+        rodada = continuidade.resumo_caso(self.root, 'alpha')['rodada']
+        self.assertEqual((rodada['estado_legivel'], rodada['concluida'], rodada['feita_fora_da_mesa']), (False, True, True))
+
+    def test_a_comparacao_depois_da_sintese_entra_no_resumo(self):
+        """N1 da Coruja: numa rodada de continuidade a comparação vem depois da síntese e nunca entrava no resumo."""
+        self.estado_da_mesa('executando', ETAPAS, 'comparacao')
+        rodada = continuidade.resumo_caso(self.root, 'alpha')['rodada']
+        self.assertEqual((rodada['etapas'][-1], rodada['concluida'], rodada['proxima_etapa'], rodada['etapa_concluida']),
+                         ('comparacao', False, 'comparacao', ETAPAS[-1]))
+        self.estado_da_mesa('concluido', (*ETAPAS, 'comparacao'), 'comparacao')
+        self.publicar_revisao('r3_sintese')
+        rodada = continuidade.resumo_caso(self.root, 'alpha')['rodada']
+        self.assertEqual((rodada['concluida'], rodada['feita_fora_da_mesa'], rodada['etapa_concluida']), (True, False, 'comparacao'))
+        self.estado_da_mesa('executando', ETAPAS, 'sintese')  # sem comparação no estado: as seis etapas de sempre
+        self.assertEqual(continuidade.resumo_caso(self.root, 'alpha')['rodada']['etapas'], list(ETAPAS))
+
+    def test_pasta_de_revisao_sem_o_registros_ou_com_o_hash_errado_nao_e_publicacao(self):
+        """N2 da Coruja: só a existência do manifesto não basta; o manifesto precisa nomear a revisão e o hash dos registros."""
+        self.publicar_revisao('r3_briefing', registros=False)  # o manifesto sem o registros.json
+        rodada = continuidade.resumo_caso(self.root, 'alpha')['rodada']
+        self.assertEqual((rodada['concluida'], rodada['proxima_etapa'], rodada['revisao_publicada']), (False, ETAPAS[0], None))
+        pasta = self.root / 'execucoes/alpha/R001/saidas/achados/revisoes/r3_briefing'
+        (pasta / 'registros.json').write_text('{"revisao": "outro"}', encoding='utf-8')  # com o hash errado
+        self.assertFalse(continuidade.resumo_caso(self.root, 'alpha')['rodada']['concluida'])
+        (pasta / 'registros.json').write_text(json.dumps({'revisao': 'r3_briefing'}), encoding='utf-8')  # o que o manifesto guarda
+        self.assertTrue(continuidade.resumo_caso(self.root, 'alpha')['rodada']['concluida'])
+        manifesto = json.loads((pasta / 'manifesto.json').read_text(encoding='utf-8'))
+        escrever_json(pasta / 'manifesto.json', {**manifesto, 'rodada': 'R999'})  # de outra rodada
+        self.assertFalse(continuidade.resumo_caso(self.root, 'alpha')['rodada']['concluida'])
+
+    def test_revisao_intermediaria_publicada_nao_conclui_a_rodada(self):
+        for nome in ('r1_busca', 'r2_revisao'):
+            self.publicar_revisao(nome)
+        rodada = continuidade.resumo_caso(self.root, 'alpha')['rodada']
+        self.assertEqual((rodada['concluida'], rodada['proxima_etapa'], rodada['feita_fora_da_mesa'], rodada['revisao_publicada']),
+                         (False, ETAPAS[0], False, None))
+
+    def test_estado_ilegivel_com_o_briefing_publicado_continua_concluida(self):
+        estado = self.root / 'execucoes/alpha/R001/saidas/codex_fluxo_estado.json'
+        estado.parent.mkdir(parents=True, exist_ok=True)
+        estado.write_text('{quebrado', encoding='utf-8')
+        self.publicar_revisao('r3_briefing')
+        rodada = continuidade.resumo_caso(self.root, 'alpha')['rodada']
+        self.assertEqual((rodada['estado_legivel'], rodada['concluida'], rodada['proxima_etapa']), (False, True, None))
 
     def test_rascunhos_da_conta_sem_texto_e_isolados(self):
         rascunhos.salvar(self.root, 'alpha', ANA, 'pergunta', 0, {'pergunta': SEGREDO_DO_RASCUNHO})
@@ -128,11 +247,18 @@ class ResumoCasoTest(unittest.TestCase):
         self.assertEqual(chamadas, [], 'as conversas só são listadas depois de validar o pedido')
         self.assertEqual(continuidade.executar_resumo(self.root, {'caso': 'alpha'}, listar_conversas=listar)['caso'], 'alpha')
         self.assertEqual(chamadas, ['alpha'])
-        with patch.object(lixeira, 'excluido', side_effect=lambda root, caso, **kw: caso == 'beta'):
-            with self.assertRaises(ValueError):
-                continuidade.executar_resumo(self.root, {'caso': 'beta'})
-            with self.assertRaises(ValueError):
-                continuidade.resumo_caso(self.root, 'beta')
+        # A12(a): a recusa vem da lixeira de verdade (registro em disco), não de qualquer ValueError, e só vale para a apuração apagada.
+        item = lixeira.adicionar(self.root, 'caso', 'beta', 'Beta')
+        try:
+            for chamada in (lambda: continuidade.executar_resumo(self.root, {'caso': 'beta'}),
+                            lambda: continuidade.resumo_caso(self.root, 'beta')):
+                with self.assertRaisesRegex(ValueError, 'está na lixeira') as ctx:
+                    chamada()
+                self.assertIn('Restaure', str(ctx.exception), 'a mensagem diz o que fazer')
+            self.assertEqual(continuidade.resumo_caso(self.root, 'alpha')['caso'], 'alpha', 'a outra apuração segue disponível')
+        finally:
+            lixeira.restaurar(self.root, item['id'])
+        self.assertEqual(continuidade.resumo_caso(self.root, 'beta')['caso'], 'beta', 'restaurada, a apuração volta')
 
 
 class ResumoRotaTest(unittest.TestCase):
@@ -193,6 +319,31 @@ class ResumoContasTest(autorizacao.Http):
         status, body = self.post(self.admin, 'continuidade-resumo', {'caso': 'alpha'})
         self.assertEqual(status, 200, body)
         self.assertEqual(body['rascunhos'], [], 'a editora não vê o rascunho da Ana')
+
+    def test_dois_administradores_tem_rascunhos_e_resumos_isolados_por_conta(self):
+        """A12(c): no modo hospedado duas contas de administração não se enxergam: salvar, ler, resumir e descartar são por conta."""
+        segunda = self.entrar_nova('Editora Dois', 'editora2')
+        pedido = lambda texto, versao=0: {'caso': 'alpha', 'tela': 'pergunta', 'versao': versao, 'conteudo': {'pergunta': texto}}
+        self.assertEqual(self.post(self.admin, 'rascunhos-salvar', pedido('Pergunta da primeira editora'))[0], 200)
+        status, body = self.post(segunda, 'rascunhos-salvar', pedido('Pergunta da segunda editora'))
+        self.assertEqual((status, body['versao']), (200, 1), 'a segunda começa do zero: o rascunho da primeira não é dela')
+        lidos = {nome: self.post(sessao, 'rascunhos-ler', {'caso': 'alpha', 'tela': 'pergunta'})[1]['conteudo']
+                 for nome, sessao in (('primeira', self.admin), ('segunda', segunda))}
+        self.assertEqual(lidos, {'primeira': {'pergunta': 'Pergunta da primeira editora'}, 'segunda': {'pergunta': 'Pergunta da segunda editora'}})
+        for sessao, outro in ((self.admin, 'segunda editora'), (segunda, 'primeira editora')):
+            status, resumo = self.post(sessao, 'continuidade-resumo', {'caso': 'alpha'})
+            self.assertEqual(status, 200, resumo)
+            self.assertEqual([r['tela'] for r in resumo['rascunhos']], ['pergunta'], 'cada uma vê só o próprio rascunho')
+            self.assertNotIn(outro, json.dumps(resumo, ensure_ascii=False).lower(), 'e nunca o texto de ninguém')
+        self.assertEqual(self.post(self.admin, 'rascunhos-descartar', {'caso': 'alpha', 'tela': 'pergunta', 'versao': 1})[0], 200)
+        status, resumo = self.post(segunda, 'continuidade-resumo', {'caso': 'alpha'})
+        self.assertEqual([r['tela'] for r in resumo['rascunhos']], ['pergunta'], 'descartar o da primeira não toca o da segunda')
+        status, resumo = self.post(self.admin, 'continuidade-resumo', {'caso': 'alpha'})
+        self.assertEqual(resumo['rascunhos'], [])
+
+    def entrar_nova(self, nome, login):
+        self.conta(nome, login, papel='admin')
+        return self.entrar(login)
 
 
 if __name__ == '__main__':

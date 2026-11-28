@@ -243,7 +243,7 @@ def extrair_pdf(source: Path, identifier: str, target: Path, *, ocr_ativo: bool 
             raise ValueError('PDF sem paginas; texto nao extraido.')
         result['paginas_pdf'] = count
     except ImportError:
-        result['mensagem'] = 'pypdf indisponivel neste Python; instalar as dependencias de requirements.txt ou usar o runtime do Codex.'
+        result['mensagem'] = 'A leitura de PDF não está disponível neste servidor. Peça a quem administra a Mesa para instalar as dependências de `requirements.txt`.'
         return result
     except Exception as exc:
         result['mensagem'] = f'{type(exc).__name__}: {str(exc)[:1000]}'

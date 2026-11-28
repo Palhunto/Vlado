@@ -1,0 +1,77 @@
+{
+  "formato": 1,
+  "descricao": "Dias sem expediente que o Vlado conhece. Nacionais por ano e, à parte, os pontos facultativos federais da portaria anual do MGI, aplicados só por perfis que os pedem (o federal). Estaduais, municipais, expediente encerrado cedo e dia em que o órgão teve expediente a pessoa confirma, por pedido (Lei 9.784/1999, art. 66, § 1º: o que conta é dia sem expediente, não só feriado). Ano sem tabela: o cálculo avisa e não adivinha.",
+  "nacionais": {
+    "2026": {
+      "portaria": {
+        "norma": "Portaria MGI nº 11.460, de 29 de dezembro de 2025",
+        "artigo": "art. 1º, incisos I, V, VII, VIII, XI, XII, XIV, XV, XVI e XVIII",
+        "url": "https://www.in.gov.br/web/dou/-/portaria-mgi-n-11.460-de-29-de-dezembro-de-2025-678388627",
+        "publicada_em": "2025-12-30",
+        "conferida_em": "2026-11-27"
+      },
+      "dias": [
+        {"data": "2026-01-01", "nome": "Confraternização Universal", "base": "Lei 662/1949, art. 1º"},
+        {"data": "2026-04-03", "nome": "Paixão de Cristo", "base": "Portaria MGI 11.460/2025, art. 1º, V (a Lei 9.093/1995, art. 2º, caput, trata a Sexta-Feira da Paixão como feriado religioso)"},
+        {"data": "2026-04-21", "nome": "Tiradentes", "base": "Lei 662/1949, art. 1º, com a redação da Lei 10.607/2002"},
+        {"data": "2026-05-01", "nome": "Dia Mundial do Trabalho", "base": "Lei 662/1949, art. 1º"},
+        {"data": "2026-09-07", "nome": "Independência do Brasil", "base": "Lei 662/1949, art. 1º"},
+        {"data": "2026-10-12", "nome": "Nossa Senhora Aparecida", "base": "Lei 6.802/1980, art. 1º"},
+        {"data": "2026-11-02", "nome": "Finados", "base": "Lei 662/1949, art. 1º, com a redação da Lei 10.607/2002"},
+        {"data": "2026-11-15", "nome": "Proclamação da República", "base": "Lei 662/1949, art. 1º"},
+        {"data": "2026-11-20", "nome": "Dia Nacional de Zumbi e da Consciência Negra", "base": "Lei 14.759/2023"},
+        {"data": "2026-12-25", "nome": "Natal", "base": "Lei 662/1949, art. 1º"}
+      ]
+    },
+    "2027": {
+      "portaria": null,
+      "aviso": "A portaria anual do MGI de 2027 ainda não foi publicada (conferido em 27/11/2026). Constam os feriados de data fixa em lei; a Sexta-Feira da Paixão consta porque a administração federal a observou como feriado nacional na portaria de 2026, e deve ser conferida quando a portaria de 2027 sair.",
+      "dias": [
+        {"data": "2027-01-01", "nome": "Confraternização Universal", "base": "Lei 662/1949, art. 1º"},
+        {"data": "2027-03-26", "nome": "Paixão de Cristo", "base": "Prática da portaria anual do MGI (2026: Portaria 11.460/2025, art. 1º, V); a conferir na portaria de 2027", "a_conferir": true},
+        {"data": "2027-04-21", "nome": "Tiradentes", "base": "Lei 662/1949, art. 1º, com a redação da Lei 10.607/2002"},
+        {"data": "2027-05-01", "nome": "Dia Mundial do Trabalho", "base": "Lei 662/1949, art. 1º"},
+        {"data": "2027-09-07", "nome": "Independência do Brasil", "base": "Lei 662/1949, art. 1º"},
+        {"data": "2027-10-12", "nome": "Nossa Senhora Aparecida", "base": "Lei 6.802/1980, art. 1º"},
+        {"data": "2027-11-02", "nome": "Finados", "base": "Lei 662/1949, art. 1º, com a redação da Lei 10.607/2002"},
+        {"data": "2027-11-15", "nome": "Proclamação da República", "base": "Lei 662/1949, art. 1º"},
+        {"data": "2027-11-20", "nome": "Dia Nacional de Zumbi e da Consciência Negra", "base": "Lei 14.759/2023"},
+        {"data": "2027-12-25", "nome": "Natal", "base": "Lei 662/1949, art. 1º"}
+      ]
+    }
+  },
+  "pontos_facultativos_federais": {
+    "2026": {
+      "portaria": {
+        "norma": "Portaria MGI nº 11.460, de 29 de dezembro de 2025",
+        "artigo": "art. 1º, incisos II, III, IV, VI, IX, X, XIII (alterado pela Portaria MGI 8.821/2026), XVII e XIX",
+        "url": "https://www.in.gov.br/web/dou/-/portaria-mgi-n-11.460-de-29-de-dezembro-de-2025-678388627",
+        "publicada_em": "2025-12-30",
+        "conferida_em": "2026-11-27"
+      },
+      "dias": [
+        {"data": "2026-02-16", "nome": "Carnaval", "parcial": null},
+        {"data": "2026-02-17", "nome": "Carnaval", "parcial": null},
+        {"data": "2026-02-18", "nome": "Quarta-Feira de Cinzas", "parcial": "ponto facultativo até as 14 horas", "parcial_tipo": "abre_depois"},
+        {"data": "2026-04-20", "nome": "Ponto facultativo", "parcial": null},
+        {"data": "2026-06-04", "nome": "Corpus Christi", "parcial": null},
+        {"data": "2026-06-05", "nome": "Ponto facultativo", "parcial": null},
+        {"data": "2026-10-30", "nome": "Dia do Servidor Público federal (transferido de 28/10)", "parcial": null,
+         "alterado_por": "Portaria MGI nº 8.821, de 26 de outubro de 2026"},
+        {"data": "2026-12-24", "nome": "Véspera do Natal", "parcial": "ponto facultativo após as 13 horas", "parcial_tipo": "fecha_cedo"},
+        {"data": "2026-12-31", "nome": "Véspera do Ano Novo", "parcial": "ponto facultativo após as 13 horas", "parcial_tipo": "fecha_cedo"}
+      ],
+      "alteracoes": [
+        {
+          "norma": "Portaria MGI nº 8.821, de 26 de outubro de 2026",
+          "publicada_em": "2026-10-27",
+          "o_que": "transferiu o ponto facultativo do Dia do Servidor Público federal de quarta-feira, 28/10, para sexta-feira, 30/10",
+          "url": "https://blogs.correiobraziliense.com.br/servidor/governo-transfere-feriado-do-dia-do-servidor-para-30-de-outubro/",
+          "url_e_secundaria": true,
+          "conferida_em": "2026-11-27",
+          "nota": "A mudança foi lida em reportagem; o texto no DOU de 27/10/2026 é o que vale e deve ser conferido na revisão."
+        }
+      ]
+    }
+  }
+}

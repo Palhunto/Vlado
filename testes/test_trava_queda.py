@@ -39,7 +39,7 @@ def esperar(condicao, prazo=30, mensagem='condição não atingida'):
 
 
 def lote(nome='novo.txt', texto='Documento novo sintético para o teste de queda.'):
-    return {'caso': 'alpha', 'natureza': 'sinteticos',
+    return {'caso': 'alpha', 'aviso_sigilo': 1, 'natureza': 'sinteticos',
             'arquivos': [{'nome': nome, 'base64': base64.b64encode(texto.encode('utf-8')).decode('ascii')}]}
 
 

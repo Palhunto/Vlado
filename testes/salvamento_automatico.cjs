@@ -43,7 +43,8 @@ function servidorRascunhos(inicial = {}) {
 const RESUMO = {esquema: 1, caso: 'alfa', titulo: 'Pauta Alfa',
   documentos: {cadastrados: 3, pendentes: [{id: 'D002', nome: 'visual.pdf', motivo: 'paginas_sem_texto'}]},
   rodada: {id: 'R002', total_rodadas: 2, etapas: ['inventario', 'plano', 'busca', 'geracao_inicial', 'revisao', 'sintese'],
-    aceitas: ['inventario', 'plano'], etapa_concluida: 'plano', proxima_etapa: 'busca', concluida: false, estado_legivel: true},
+    aceitas: ['inventario', 'plano'], etapa_concluida: 'plano', proxima_etapa: 'busca', concluida: false, estado_legivel: true,
+    revisao_publicada: null, feita_fora_da_mesa: false, estado_da_mesa: 'executando'},
   conversas_interrompidas: [{id: 'c'.repeat(32), titulo: 'Contratos da merenda', rodada: 'R002', area: 'codex'}],
   quadros: [{quadro: 'hipoteses', pendentes: 2, total: 3, area: 'apuracao', erro: null},
     {quadro: 'diligencias', pendentes: 0, total: 1, area: 'diligencias', erro: null},
@@ -52,9 +53,9 @@ const RESUMO = {esquema: 1, caso: 'alfa', titulo: 'Pauta Alfa',
   pendencias: [], aviso: 'Resumo dos registros da apuração; não confere conteúdo nem substitui a leitura dos originais.'};
 
 async function abrir({rascunhos = servidorRascunhos(), local = memoria(), semRede = () => false,
-  area = 'codex', resumo = RESUMO, papel = 'admin', modo = 'local', sessao = {}, integracao = {continuidade_resumo: true}} = {}) {
+  area = 'codex', resumo = RESUMO, papel = 'admin', modo = 'local', sessao = {}, integracao = {continuidade_resumo: true}, idioma = 'pt'} = {}) {
   const relogio = [], envios = [];
-  const mesa = criarMesa({catalogo: [ALFA], url: `http://127.0.0.1:8765/?area=${area}&caso=alfa`, papel, modo,
+  const mesa = criarMesa({catalogo: [ALFA], url: `http://127.0.0.1:8765/?area=${area}&caso=alfa`, papel, modo, idioma,
     api: (op, dados) => {
       if (op === 'sessao') return sessao;
       if (op === 'continuidade-resumo') { if (resumo instanceof Error) throw resumo; return resumo; }
@@ -82,7 +83,9 @@ async function abrir({rascunhos = servidorRascunhos(), local = memoria(), semRed
           envios.push({op: String(rota).slice(5), dados: JSON.parse(opcoes.body), keepalive: !!opcoes.keepalive});
           if (semRede()) throw new TypeError('Failed to fetch');
         }
-        return original(rota, opcoes);
+        // Like a real fetch, a request given a `signal` ends with AbortError when the signal aborts.
+        const interrompido = opcoes.signal ? new Promise((_, falha) => opcoes.signal.addEventListener('abort', () => falha(Object.assign(new Error('The operation was aborted.'), {name: 'AbortError'})))) : null;
+        return interrompido ? Promise.race([original(rota, opcoes), interrompido]) : original(rota, opcoes);
       };
     }});
   await mesa.esperar(16);
@@ -395,6 +398,33 @@ test('entrada do caso mostra concluído e pendente com links para cada pendênci
   assert.equal(t.mesa.$('area-documentos').hidden, false, 'o link abre a área da pendência');
 });
 
+// A rodada feita pelo agente de chat tem a revisão publicada e nenhuma etapa aceita pela Mesa (continuidade.py, REVISOES_FINAIS): a tela diz de onde veio, não «concluída até a etapa».
+test('rodada feita fora da Mesa: "feita fora da Mesa" em Concluído, sem etapa pendente', async () => {
+  const fora = {...RESUMO, rodada: {...RESUMO.rodada, aceitas: [], etapa_concluida: 'sintese', proxima_etapa: null, concluida: true, revisao_publicada: 'r3_briefing', feita_fora_da_mesa: true, estado_da_mesa: null}};
+  const t = await abrir({area: 'inicio', resumo: fora}); await t.mesa.esperar(10);
+  const feito = t.mesa.doc.querySelector('.mesa-resume-done').textContent, falta = t.mesa.doc.querySelector('.mesa-resume-pending').textContent;
+  assert.match(feito, /Análise R002 feita fora da Mesa\./);
+  assert.doesNotMatch(feito, /concluída até a etapa|todas as etapas aceitas/);
+  assert.doesNotMatch(falta, /Análise R002/, 'nenhuma etapa pendente que não existe');
+  const mesa = {...RESUMO, rodada: {...RESUMO.rodada, aceitas: RESUMO.rodada.etapas, etapa_concluida: 'sintese', proxima_etapa: null, concluida: true, revisao_publicada: 'r3_sintese', feita_fora_da_mesa: false, estado_da_mesa: 'concluido'}};
+  const dela = await abrir({area: 'inicio', resumo: mesa}); await dela.mesa.esperar(10);
+  assert.match(dela.mesa.doc.querySelector('.mesa-resume-done').textContent, /Análise R002 concluída: todas as etapas aceitas\./);
+  assert.doesNotMatch(dela.mesa.doc.querySelector('.mesa-resume-done').textContent, /fora da Mesa/);
+});
+
+test('rodada da Mesa que caiu depois de publicar a síntese: a pendência é registrar a etapa, e em inglês também', async () => {
+  const caiu = {...RESUMO, rodada: {...RESUMO.rodada, aceitas: ['inventario', 'plano', 'busca', 'geracao_inicial', 'revisao'], etapa_concluida: 'revisao', proxima_etapa: 'sintese', concluida: false, revisao_publicada: 'r3_sintese', feita_fora_da_mesa: false, estado_da_mesa: 'executando'}};
+  const t = await abrir({area: 'inicio', resumo: caiu}); await t.mesa.esperar(10);
+  const links = [...t.mesa.doc.querySelector('.mesa-resume-pending').querySelectorAll('a')].map(a => a.textContent);
+  assert.ok(links.includes('Análise R002: a síntese foi publicada, mas a etapa «síntese» ainda não foi registrada.'), JSON.stringify(links));
+  assert.doesNotMatch(links.join('|'), /próxima etapa/);
+  const en = await abrir({area: 'inicio', resumo: caiu, idioma: 'en'}); await en.mesa.esperar(10);
+  assert.match(en.mesa.doc.querySelector('.mesa-resume-pending').textContent, /Analysis R002: the synthesis was published, but the “synthesis” stage has not been recorded yet\./);
+  const fora = {...RESUMO, rodada: {...RESUMO.rodada, aceitas: [], etapa_concluida: 'sintese', proxima_etapa: null, concluida: true, revisao_publicada: 'r3_briefing', feita_fora_da_mesa: true}};
+  const enFora = await abrir({area: 'inicio', resumo: fora, idioma: 'en'}); await enFora.mesa.esperar(10);
+  assert.match(enFora.mesa.doc.querySelector('.mesa-resume-done').textContent, /Analysis R002 was done outside the Mesa\./);
+});
+
 test('resumo sem pendências e falha do servidor têm mensagens próprias', async () => {
   const vazio = {...RESUMO, documentos: {cadastrados: 1, pendentes: []}, rodada: null, conversas_interrompidas: [],
     quadros: [], rascunhos: []};
@@ -451,3 +481,134 @@ test('convidado não pede o resumo de retomada', async () => {
   await t.mesa.esperar(10);
   assert.ok(!t.mesa.chamadas.some(c => c.operacao === 'continuidade-resumo'));
 });
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Pendências herdadas da fase 05 (QUAL-06; lista em .maestro/playbooks/Working/salvamento-pendencias.md, inventário em qual06-inventario.md).
+// Os testes comuns travam o que já funciona. Os marcados com `todo` reproduzem uma pendência ABERTA: falham hoje sem derrubar a suíte e,
+// quando a correção entrar, passam; aí se tira o `todo`. Um `todo` que passa sem correção avisa que a pendência fechou.
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+// Servidor de rascunhos que SEGURA as gravações (uma gravação "em voo") até o teste soltá-las: `liberar` entrega, `recusar` falha.
+function segurar(rascunhos) {
+  const base = rascunhos.responder, pendentes = [];
+  rascunhos.segurando = false;
+  rascunhos.responder = (op, dados) => {
+    if (op !== 'rascunhos-salvar' || !rascunhos.segurando) return base(op, dados);
+    return new Promise((ok, falha) => pendentes.push({
+      liberar: () => { try { ok(base(op, dados)); } catch (erro) { falha(erro); } },
+      recusar: mensagem => falha(new Error(mensagem))}));
+  };
+  return pendentes;
+}
+const tamanho = envio => Buffer.byteLength(JSON.stringify(envio.dados));
+
+test('A3: enviar a pergunta com a gravação em voo descarta, ao chegar, o rascunho que ela criou', async () => {
+  const rascunhos = servidorRascunhos(), pendentes = segurar(rascunhos);
+  const t = await abrir({rascunhos});
+  await t.escrever('Primeira versão');
+  await t.avancar();
+  rascunhos.segurando = true;
+  await t.escrever('Segunda versão');
+  await t.avancar();
+  assert.equal(pendentes.length, 1, 'a segunda gravação está em voo');
+  t.mesa.$('codex-form').requestSubmit();
+  await t.mesa.esperar(16);
+  assert.ok(t.mesa.chamadas.some(c => c.operacao === 'codex-perguntar'));
+  rascunhos.segurando = false;
+  pendentes[0].liberar();
+  await t.mesa.esperar(16);
+  assert.equal(rascunhos.telas.get('pergunta').descartado, true, 'a pergunta já enviada não fica aberta no servidor');
+  assert.equal(t.local.getItem(PREFIXO + 'pergunta'), null);
+});
+
+test('A3 (aberta): se a gravação em voo FALHA depois do envio da pergunta, o rascunho anterior fica descartado',
+  {todo: 'A3: concluir() com gravação em voo só marca `concluidos`; se ela falha, ninguém descarta o rascunho já salvo (Lume, interface/continuidade.js)'}, async () => {
+    const rascunhos = servidorRascunhos(), pendentes = segurar(rascunhos);
+    const t = await abrir({rascunhos});
+    await t.escrever('Primeira versão');
+    await t.avancar();
+    rascunhos.segurando = true;
+    await t.escrever('Segunda versão');
+    await t.avancar();
+    t.mesa.$('codex-form').requestSubmit();
+    await t.mesa.esperar(16);
+    pendentes[0].recusar('O servidor não respondeu.');
+    await t.mesa.esperar(16);
+    assert.equal(rascunhos.telas.get('pergunta').descartado, true, 'o rascunho da pergunta já enviada seria oferecido de novo');
+  });
+
+test('A5 (aberta): duas abas sem rede não se sobrescrevem em silêncio na cópia deste navegador',
+  {todo: 'A5: a chave de localStorage é a mesma e não há aviso de conflito local nem ouvinte de `storage` (Lume, interface/continuidade.js)'}, async () => {
+    const local = memoria();
+    const a = await abrir({local, semRede: () => true}), b = await abrir({local, semRede: () => true});
+    await a.escrever('Texto da aba A');
+    await b.escrever('Texto da aba B');
+    await a.escrever('Texto da aba A, mais');
+    const avisadas = [a, b].filter(aba => !aba.oferta().hidden);
+    assert.ok(avisadas.length > 0, 'a cópia da aba B foi trocada pela da A sem que nenhuma das duas avisasse');
+  });
+
+test('A6 (aberta): pagehide durante uma gravação em voo reenvia o texto novo com keepalive ao fim do voo',
+  {todo: 'A6: o reenvio depois do voo sai por setTimeout (agendar), sem keepalive; a página já se foi (Lume, interface/continuidade.js)'}, async () => {
+    const rascunhos = servidorRascunhos(), pendentes = segurar(rascunhos);
+    const t = await abrir({rascunhos});
+    rascunhos.segurando = true;
+    await t.escrever('Primeira versão');
+    await t.avancar();
+    assert.equal(pendentes.length, 1);
+    await t.escrever('Segunda versão');
+    t.mesa.janela.dispatchEvent(new Evento('pagehide'));
+    await t.mesa.esperar(10);
+    rascunhos.segurando = false;
+    pendentes[0].liberar();
+    await t.mesa.esperar(20);
+    const reenviado = t.salvamentos().find(e => e.dados.conteudo.pergunta === 'Segunda versão');
+    assert.ok(reenviado && reenviado.keepalive, 'o texto novo precisa sair na hora, com keepalive, e não esperar a pausa de 1,2 s');
+  });
+
+test('A7: o limite de keepalive conta bytes, não caracteres', async () => {
+  const t = await abrir();
+  await t.escrever('é'.repeat(35000));  // 35 mil caracteres, 70 mil bytes em UTF-8
+  t.mesa.janela.dispatchEvent(new Evento('pagehide'));
+  await t.mesa.esperar(10);
+  assert.equal(t.salvamentos().length, 1);
+  assert.equal(t.salvamentos()[0].keepalive, false, 'acima de ~60 KB o pedido vai sem keepalive (o navegador recusaria)');
+  const b = await abrir();
+  await b.escrever('é'.repeat(20000));  // 40 mil bytes: cabe
+  b.mesa.janela.dispatchEvent(new Evento('pagehide'));
+  await b.mesa.esperar(10);
+  assert.equal(b.salvamentos()[0].keepalive, true);
+});
+
+test('A7 (aberta): a cota de keepalive é da página, não de cada controle',
+  {todo: 'A7: cada controle mede só o próprio corpo contra 60 KB; dois rascunhos grandes no pagehide passam de 64 KB juntos (Lume, interface/continuidade.js)'}, async () => {
+    const t = await abrir();
+    await t.escrever('a'.repeat(36000));
+    const dialogo = t.mesa.$('diligencias-dialogo');
+    dialogo.showModal();
+    t.mesa.$('diligencias-acao').dispatchEvent(new Evento('focusin', {bubbles: true}));
+    await t.mesa.esperar(6);
+    t.mesa.$('diligencias-acao').value = 'b'.repeat(36000);
+    t.mesa.$('diligencias-acao').dispatchEvent(new Evento('input', {bubbles: true}));
+    await t.mesa.esperar(6);
+    t.mesa.janela.dispatchEvent(new Evento('pagehide'));
+    await t.mesa.esperar(10);
+    const mantidos = t.salvamentos().filter(e => e.keepalive);
+    assert.ok(mantidos.length >= 1, 'o teste precisa de ao menos um envio com keepalive');
+    assert.ok(mantidos.reduce((soma, e) => soma + tamanho(e), 0) <= 65536, 'a soma dos corpos keepalive em curso passa dos 64 KB da página');
+  });
+
+test('N3 (aberta): o envio com keepalive que o servidor nunca responde acaba por prazo, com estado de erro',
+  {todo: 'N3: pedir() com keepalive não tem AbortController; a gravação fica em voo para sempre e as seguintes só marcam `denovo` (Lume, interface/continuidade.js)'}, async () => {
+    const rascunhos = servidorRascunhos();
+    segurar(rascunhos);  // nunca solta
+    const t = await abrir({rascunhos});
+    rascunhos.segurando = true;
+    await t.escrever('Texto que o servidor não responde');
+    t.mesa.janela.dispatchEvent(new Evento('pagehide'));
+    await t.mesa.esperar(10);
+    assert.equal(t.estado().textContent, 'Salvando…');
+    for (const item of t.relogio.splice(0)) item.funcao(...item.args);  // passa o tempo: todos os prazos vencem
+    await t.mesa.esperar(20);
+    assert.notEqual(t.estado().textContent, 'Salvando…', 'sem prazo, o aviso de "Salvando…" não sai e nada mais é enviado');
+  });

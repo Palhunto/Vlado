@@ -120,7 +120,15 @@
   const ESTADO_CELULA = {extraido: 'com fonte', corrigido_manual: 'corrigida manualmente', pendente: 'pendente'};
   const unidadeColuna = c => [c.moeda, c.unidade].filter(Boolean).join(' ');
   // Values stay as recorded; only numeric columns are shown in pt-BR notation (the stored text does not change).
-  const valorCelula = (coluna, valor) => ['numero', 'monetario'].includes(coluna?.tipo) ? formatarNumero(valor) : String(valor);
+  const ingles = () => window.I18N?.idioma?.() === 'en';
+  // Data parcial como o documento traz (AAAA, MM/AAAA ou DD/MM/AAAA); o que está guardado continua em ISO
+  const dataNaTela = valor => { const [a, m, d] = String(valor).split('-'); return d ? `${d}/${m}/${a}` : m ? `${m}/${a}` : a; };
+  const numeroNaTela = valor => { const n = formatarNumero(valor); return ingles() ? n.replace(/[.,]/g, x => (x === '.' ? ',' : '.')) : n; };
+  const valorCelula = (coluna, valor) => coluna?.tipo === 'data' ? dataNaTela(valor) : ['numero', 'monetario'].includes(coluna?.tipo) ? numeroNaTela(valor) : String(valor);
+  // O valor no painel da célula: monetário com a moeda na frente ("R$ 153.333,33"), número com a unidade atrás
+  const valorComUnidade = (coluna, valor) => coluna?.tipo === 'monetario' ? `${coluna.moeda === 'BRL' ? 'R$' : coluna.moeda} ${numeroNaTela(valor)}${coluna.unidade ? ' ' + coluna.unidade : ''}`
+    : coluna?.tipo === 'numero' ? `${numeroNaTela(valor)} ${coluna.unidade}` : valorCelula(coluna, valor);
+  const quandoNaTela = iso => { const d = new Date(iso); const p = n => String(n).padStart(2, '0'); return Number.isNaN(d.getTime()) ? {dia: '', hora: ''} : {dia: `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()}`, hora: `${p(d.getHours())}${ingles() ? ':' : 'h'}${p(d.getMinutes())}`}; };
   // The calculation is rebuilt from its cell values (the same terms as tabelas_apuracao._termo), so only
   // values get pt-BR notation; any other number in the text (an ID such as E1234, a count, the divisor)
   // stays as recorded. Counting and unexpected shapes show the Core's expression unchanged.
@@ -132,23 +140,40 @@
     if (!expressao) return {expressao: String(calc.expressao), resultado: String(calc.resultado)};
     return {expressao, resultado: formatarNumero(calc.resultado)};
   }
-  function detalheCelula(saida, linha, coluna, celula) {
-    saida.replaceChildren(element('p', t('Célula {linha} · {coluna}', {linha, coluna: coluna.nome}), 'eyebrow'));
-    saida.append(dado('p', celula.valor === null ? t('(vazia)') : `${valorCelula(coluna, celula.valor)}${unidadeColuna(coluna) ? ' ' + unidadeColuna(coluna) : ''}`, 'tabela-valor'),
+  function detalheCelula(saida, linha, coluna, celula, ctx = {}) {
+    if (saida.dataset.editando) return;
+    const c = celula.ultima_correcao;
+    // B11: a rubrica em 14/600 maiúsculas muted, na fonte da Mesa ("CÉLULA L0001 · VALOR")
+    saida.replaceChildren(element('p', t('Célula {linha} · {coluna}', {linha, coluna: coluna.nome}), 'tabela-rubrica'));
+    saida.append(dado('p', celula.valor === null ? t('(vazia)') : valorComUnidade(coluna, celula.valor), c ? 'tabela-valor tabela-valor-corrigido' : 'tabela-valor'),
+      ...(c && c.valor_anterior !== null && c.valor_anterior !== undefined ? [dado('p', valorComUnidade(coluna, c.valor_anterior), 'tabela-valor-anterior')] : []),
       element('p', t('Estado: {estado}', {estado: t(ESTADO_CELULA[celula.estado] || celula.estado)}), 'small'));
     if (celula.fonte === null) saida.append(element('p', t('Sem fonte vinculada.'), 'notice'));
     else saida.append(dado('p', t('Fonte: {fonte}', {fonte: celula.fonte_legivel || ''}), 'small'),
       element('p', celula.fonte_conferida ? t('Fonte conferida no original.') : t('Fonte indisponível: confira o original antes de usar.'), celula.fonte_conferida ? 'small' : 'notice'));
-    const c = celula.ultima_correcao;
     if (c) {
-      // Author and previous value are data: they keep their own language (translate="no").
+      // B10 (P15.3/W06): o histórico da célula, sem segundos; autor e valor anterior são dados e guardam a própria língua (translate="no")
+      const q = quandoNaTela(c.em_utc);
+      const historico = element('section', undefined, 'tabela-historico'); historico.append(element('h5', t('Histórico desta célula ({n})', {n: 1})));
       const linha = element('p', `${t('Corrigida por')} `, 'small');
-      linha.append(dado('span', c.autor), ` ${t('em {quando}. Valor anterior:', {quando: new Date(c.em_utc).toLocaleString('pt-BR')})} `,
-        c.valor_anterior === null || c.valor_anterior === undefined ? element('span', t('(vazio)')) : dado('span', valorCelula(coluna, c.valor_anterior)), '.');
-      saida.append(linha, dado('p', t('Justificativa: {j}', {j: c.justificativa}), 'small'));
+      linha.append(dado('span', c.autor), ` ${t('em {dia}, às {hora}.', {dia: q.dia, hora: q.hora})} ${t('Valor anterior:')} `,
+        c.valor_anterior === null || c.valor_anterior === undefined ? element('span', t('(vazio)')) : dado('span', valorComUnidade(coluna, c.valor_anterior)), '.');
+      historico.append(linha, dado('p', t('Justificativa: {j}', {j: c.justificativa}), 'small')); saida.append(historico);
+    }
+    // Corrigir a célula: só para quem pode mudar a tabela; o painel fica travado enquanto o formulário está aberto.
+    if (ctx.tabela && Q.formularios?.podeAtualizar('tabelas')) {
+      const corrigir = botao(t('Corrigir esta célula'), 'tabela-corrigir'); corrigir.setAttribute('aria-label', `${t('Corrigir esta célula')}: ${linha} · ${coluna.nome}`);
+      corrigir.addEventListener('click', () => {
+        saida.dataset.editando = '1';
+        const fechar = () => { delete saida.dataset.editando; detalheCelula(saida, linha, coluna, celula, ctx); saida.querySelector('.tabela-corrigir')?.focus(); };
+        const form = Q.formularios.corrigirCelula({tabela: ctx.tabela, linha, coluna, celula, casoId: ctx.casoId, aoCancelar: fechar,
+          aoSalvar: async () => { delete saida.dataset.editando; Q.sugestoes?.anunciar(t('Correção salva. O valor anterior fica guardado.')); await ctx.recarregar?.(); }});
+        saida.replaceChildren(form); form.querySelector('.form-titulo')?.focus();
+      });
+      saida.append(corrigir);
     }
   }
-  function grade(tabela, saida) {
+  function grade(tabela, saida, ctx = {selecao: {}}) {
     const wrap = element('div', undefined, 'tabela-rolagem');
     const tab = element('table', undefined, 'tabela-conferivel');
     const legenda = dado('caption', tabela.titulo); tab.append(legenda);
@@ -162,10 +187,18 @@
       tabela.colunas.forEach((coluna, j) => {
         const cel = linha.celulas[coluna.id], td = element('td', undefined, `tabela-celula estado-${cel.estado}`);
         td.tabIndex = (i === 0 && j === 0) ? 0 : -1; td.dataset.linha = linha.id; td.dataset.coluna = coluna.id;
+        if (cel.estado === 'corrigido_manual') {
+          // o ícone sinal-corrigido de 16 px em aviso vai antes do valor; o texto "corrigida manualmente" fica só para o leitor de tela
+          td.append(Q.icone('sinal-corrigido', 'icone-vlado tabela-sinal-corrigido'), element('span', `${t(ESTADO_CELULA[cel.estado])}: `, 'sr-only'));
+        }
         td.append(dado('span', cel.valor === null ? '—' : valorCelula(coluna, cel.valor)));
-        if (cel.estado !== 'extraido') td.append(element('span', ` (${t(ESTADO_CELULA[cel.estado])})`, 'tabela-marca'));
-        const mostrar = () => detalheCelula(saida, linha.id, coluna, cel);
-        td.addEventListener('focus', mostrar); td.addEventListener('mouseenter', mostrar); td.addEventListener('click', () => td.focus());
+        if (cel.estado === 'pendente') td.append(element('span', ` (${t(ESTADO_CELULA[cel.estado])})`, 'tabela-marca'));
+        const mostrar = () => detalheCelula(saida, linha.id, coluna, cel, {...ctx, tabela});
+        // A célula escolhida (foco ou clique) fica selecionada: passar o mouse por outra não troca o painel por baixo de quem está nele (a correção cairia na célula errada)
+        td.mostrarPainel = mostrar;
+        td.addEventListener('focus', () => { ctx.selecao.atual = {id: tabela.id, linha: linha.id, coluna: coluna.id}; mostrar(); });
+        td.addEventListener('mouseenter', () => { if (ctx.selecao.atual?.id !== tabela.id) mostrar(); });
+        td.addEventListener('click', () => td.focus());
         td.addEventListener('keydown', evento => {
           const passo = {ArrowRight: [0, 1], ArrowLeft: [0, -1], ArrowDown: [1, 0], ArrowUp: [-1, 0]}[evento.key];
           if (!passo) return;
@@ -178,6 +211,8 @@
       corpo.append(tr);
     });
     tab.append(corpo); wrap.append(tab);
+    // B1: no celular a tabela rola para o lado dentro da caixa (largura interna de 560 px), e o aviso diz isso
+    wrap.prepend(element('p', t('A tabela rola para o lado dentro da caixa.'), 'small tabela-aviso-rolagem'));
     return {wrap, celulas};
   }
   function painelCalculo(tabela, celulas) {
@@ -215,17 +250,27 @@
   Q.registrarAba({id: 'tabelas', rotulo: t('Tabelas'), carregar: Q.quadro('tabelas_apuracao', async (painel, casoId, vigente) => {
     const lista = await api('tabelas-listar', {caso: casoId});
     if (!vigente()) return;
-    if (!lista.tabelas.length) { Q.estado(painel, 'vazio', t('Uma tabela conferível reúne números tirados dos documentos, cada um com a sua fonte.'), {titulo: t('Nenhuma tabela ainda'), acao: Q.perguntar()}); return; }
+    const nova = Q.formularios?.botaoNovo('tabela', 'tabelas', casoId);
+    if (!lista.tabelas.length) {
+      const primeira = Q.formularios?.botaoNovo('tabela', 'tabelas', casoId, undefined, 'Criar a primeira tabela');
+      const vazio = element('div'); Q.estado(vazio, 'vazio', t('Uma tabela conferível reúne números tirados dos documentos, cada um com a sua fonte.'), {titulo: t('Nenhuma tabela ainda'), acao: primeira ? [{no: primeira}, {...Q.perguntar(), secundaria: true}] : Q.perguntar()});
+      Q.montarQuadro(painel, [vazio]); return;
+    }
     const escolha = element('select'); escolha.id = 'tabelas-escolha';
     escolha.replaceChildren(...lista.tabelas.map(tb => { const o = new Option(`${tb.titulo} · ${t('{n} linhas', {n: tb.total_linhas})}`, tb.id); o.setAttribute('translate', 'no'); return o; }));
     const area = element('div', undefined, 'tabela-area');
-    async function abrir() {
+    // duas escolhas seguidas com o servidor lento: só a última resposta é pintada
+    let pedidoAbrir = 0;
+    const selecao = {atual: null};   // a célula escolhida (tabela, linha e coluna); depois de salvar uma correção o foco volta a ela
+    async function abrir({focarSelecao = false} = {}) {
+      const pedido = ++pedidoAbrir;
       Q.estado(area, 'carregando', t('Carregando…'));
       try {
         const tabela = await api('tabelas-detalhe', {caso: casoId, id: escolha.value});
+        if (pedido !== pedidoAbrir || !vigente()) return;
         const fonte = element('aside', undefined, 'tabela-fonte'); fonte.setAttribute('aria-live', 'polite'); fonte.id = 'tabela-fonte';
         fonte.append(element('p', t('Leve o foco a uma célula para ver a fonte, o estado e a última correção.'), 'small'));
-        const {wrap, celulas} = grade(tabela, fonte);
+        const {wrap, celulas} = grade(tabela, fonte, {casoId, selecao, recarregar: () => abrir({focarSelecao: true})});
         const n = tabela.celulas_por_estado || {};
         const contar = (q, um, varios) => t(q === 1 ? um : varios, {n: q});
         area.replaceChildren(element('p', [contar(n.extraido || 0, '{n} com fonte', '{n} com fonte'), contar(n.corrigido_manual || 0, '{n} corrigida', '{n} corrigidas'),
@@ -233,10 +278,19 @@
           element('p', t('Use as setas para andar pelas células.'), 'small'), element('div', undefined, 'tabela-layout'));
         area.lastChild.append(wrap, fonte);
         area.append(painelCalculo(tabela, celulas), element('p', t(tabela.aviso || ''), 'small quadro-aviso'));
-      } catch (erro) { Q.estado(area, 'erro', erro.message); }
+        if (focarSelecao && selecao.atual?.id === tabela.id) {
+          const alvo = celulas.flat().find(td => td.dataset.linha === selecao.atual.linha && td.dataset.coluna === selecao.atual.coluna);
+          if (alvo) { for (const td of celulas.flat()) td.tabIndex = -1; alvo.tabIndex = 0; alvo.focus(); alvo.mostrarPainel?.(); }   // o painel mostra a célula, com ou sem o evento de foco
+        }
+      } catch (erro) { if (pedido === pedidoAbrir && vigente()) Q.estado(area, 'erro', erro.message); }
     }
-    escolha.addEventListener('change', abrir);
-    painel.replaceChildren(campo(t('Tabela'), escolha), area);
+    if (Q.tabelaEscolhida && lista.tabelas.some(tb => tb.id === Q.tabelaEscolhida)) escolha.value = Q.tabelaEscolhida;
+    Q.tabelaEscolhida = null;
+    const editar = element('div', undefined, 'quadro-acoes'); if (nova) editar.append(nova);
+    const editarAtual = () => { editar.querySelector('.quadro-editar')?.remove(); const b = Q.formularios?.botaoEditar('tabela', 'tabelas', casoId, escolha.value, escolha.selectedOptions?.[0]?.textContent || ''); if (b) editar.append(b); };
+    escolha.addEventListener('change', () => { editarAtual(); abrir(); });
+    editarAtual();
+    Q.montarQuadro(painel, [campo(t('Tabela'), escolha), ...(editar.children.length ? [editar] : []), area]);
     await abrir();
   })});
 
@@ -263,6 +317,7 @@
     saida.replaceChildren(dado('h4', `${nomes[r.origem]} — ${r.tipo} — ${nomes[r.destino]}`),
       element('p', t('Situação: {s}', {s: t(SIT_RELACAO[r.situacao] || r.situacao)}), 'small'));
     if (r.descricao) saida.append(dado('p', r.descricao, 'small'));
+    const origem = Q.sugestoes?.nota('mapa', r.id); if (origem) saida.append(origem);
     // Suporte só da IA (componentes.md#suporte-so-da-ia): "✓ n evidências conferidas no original" fica para o que uma pessoa conferiu; o suporte que veio só da revisão
     // da IA vai na pílula da P20a ("IA · n evidências sustentadas"), sem a cor nem o sinal da conferência humana. Havendo as duas coisas, as duas pílulas.
     const evs = r.evidencias || [], conferidas = evs.filter(v => v.conferencia_humana?.estado === 'conferida_no_original').length;
@@ -551,6 +606,7 @@
       const li = element('li', undefined, `mapa-entidade ${e.tipo}`);
       li.append(dado('h4', e.nome), element('p', `${e.tipo === 'organizacao' ? t('Organização') : t('Pessoa')} · ${t({com_evidencia: 'Com evidência', evidencia_indisponivel: 'Evidência indisponível', sem_evidencia: 'Sem evidência'}[e.situacao] || e.situacao)}`, 'small'));
       if (e.identificadores?.length) li.append(dado('p', e.identificadores.map(i => `${i.tipo.toUpperCase()} ${i.valor_exibicao}`).join(' · '), 'small'));
+      const origem = e.sugestao ? null : Q.sugestoes?.nota('mapa', e.id); if (origem) li.append(origem);
       const ligacoes = mapa.relacoes.filter(r => r.origem === e.id || r.destino === e.id);
       const sub = element('ul', undefined, 'mapa-ligacoes');
       for (const r of ligacoes) {
@@ -602,7 +658,12 @@
     const mapa = await api('mapa-ver', {caso: casoId});
     const S = Q.sugestoes ? await Q.sugestoes.listar(casoId, 'mapa') : {abertas: [], descartadas: []};
     if (!vigente()) return;
-    if (!mapa.entidades.length && !S.abertas.length && !S.descartadas.length) { Q.estado(painel, 'vazio', t('O mapa mostra as pessoas e organizações que os documentos citam e como elas se ligam.'), {titulo: t('Nenhuma ligação ainda'), acao: Q.perguntar()}); return; }
+    if (!mapa.entidades.length && !S.abertas.length && !S.descartadas.length) {
+      // mapa vazio: criar a primeira entidade (uma ligação precisa de duas) e fazer uma pergunta; o formulário abre no painel do quadro
+      const primeira = Q.formularios?.botaoNovo('entidade', 'mapa', casoId, undefined, 'Criar a primeira entidade');
+      const vazio = element('div'); Q.estado(vazio, 'vazio', t('O mapa mostra as pessoas e organizações que os documentos citam e como elas se ligam.'), {titulo: t('Nenhuma ligação ainda'), acao: primeira ? [{no: primeira}, {...Q.perguntar(), secundaria: true}] : Q.perguntar()});
+      Q.montarQuadro(painel, [vazio]); return;
+    }
     const visual_ = comSugestoes(mapa, S.abertas);
     const nomes = Object.fromEntries(visual_.entidades.map(e => [e.id, e.nome]));
     const saida = element('section', undefined, 'mapa-detalhe'); saida.tabIndex = -1; saida.setAttribute('aria-live', 'polite');

@@ -279,6 +279,7 @@
     try {
       const data = await api('codex-status', {});
       const provider = {anthropic:'Anthropic', openai:'OpenAI'}[data.provedor] || data.provedor || 'API';
+      if (data.provedor && window.provedorExibido !== provider) { window.provedorExibido = provider; window.dispatchEvent(new Event('provedor-conhecido')); }
       $('codex-conta').textContent = data.autenticado
         ? `Conectado à API · ${provider} · ${data.modelo || 'modelo não informado'}`
         : 'Chave de API ausente no servidor';
@@ -428,8 +429,10 @@
   }
   async function openOriginal(hit, trigger) {
     trigger.disabled = true;
+    const caso = $('codex-caso').value;
     try {
       const blob = await api('codex-original', {conversa:sourceChats.get(hit.referencia), referencia:hit.referencia}, true);
+      if ($('codex-caso').value !== caso) return;   // a apuração mudou enquanto o original vinha
       await window.abrirOriginal(blob, hit.original.split('/').pop(), Leitura.pagina(hit), hit.trecho);
     } catch (error) { fail(error.message); }
     finally { trigger.disabled = false; }
@@ -657,7 +660,7 @@
       pendingCorpus = preview.corpus_novo || corpusDraft; corpusPreview();
       notebookPreview();
       diligencePreview();
-      feedbackPreview(); showArea('codex'); heading();
+      feedbackPreview(); showArea('conversa'); heading();
       $('codex-acervo').open = false;
       $('codex-pergunta').value = $('codex-pergunta').value || (kind==='diligencias'?'Retome a questão da diligência selecionada. Confira as respostas documentais, explique o que esclarecem e quais pendências permanecem.':kind==='caderno'?'Considere as contribuições humanas selecionadas no caderno. Reabra os originais, examine os cruzamentos e distinga o que as fontes sustentam das interpretações dos autores.':'Reexamine os achados selecionados considerando estas observações. Confira as fontes e explique as correções ou divergências que permanecerem.');
       saveDraft();

@@ -39,7 +39,7 @@
   let findingControls = null, findingFormNodes = null;
   let findingSearchPosition = null;
   let appliedDesktop = null;
-  const activeArea = () => window.enderecoAreaMesa().searchParams.get('area');
+  const activeArea = () => areaDaRota(window.enderecoAreaMesa().searchParams.get('area'));
   function navigationState() {
     if (!desktop.matches) return;
     const area = activeArea();
@@ -245,7 +245,7 @@
   const scopePanel=$('selecao-acervo');
   const svg=name=>{const s=document.createElementNS('http://www.w3.org/2000/svg','svg');s.setAttribute('viewBox','0 0 24 24');s.setAttribute('aria-hidden','true');s.classList.add('mesa-icon');const p=document.createElementNS(s.namespaceURI,'path');p.setAttribute('d',icons[name]||icons.documentos);s.append(p);return s;};
   const text=(id,value)=>{if($(id).textContent!==value)$(id).textContent=value;};
-  const active=()=>new URL(location.href).searchParams.get('area')||'inicio';
+  const active=()=>areaDaRota(new URL(location.href).searchParams.get('area')||'inicio');
   const current=()=>window.contextoCaso?.()||'';
   const navigate=name=>showArea(name);
   // Drawer (below 1280 px, docs/design/componentes.md#tablet): while it is open everything behind it is inert and Tab cycles inside it.
@@ -338,11 +338,12 @@
     $('mesa-atualizar-acervo').disabled=loading;
     $('mesa-filtrar-documento').value='';$('mesa-filtrar-leitura').value='todos';documentTable();home();
     window.PreparoDePdf.atualizar(null);window.FontesWeb?.mostrar(null);
+    window.Documentos.sigilo.definir(null,caseId);   // sem apuração (Nova apuração) vale a versão de /api/sessao; com ela, o inventário diz se a pessoa já confirmou
     if(!caseId){text('mesa-acervo-status','Selecione a apuração no topo da mesa.');text('mesa-versao','Documentos, achados e fontes');return;}
     text('mesa-acervo-status','Conferindo os documentos cadastrados…');text('mesa-versao','Conferindo acervo…');
     try{
       const result=await api('inventario',{caso:caseId});if(ticket!==sequence||caseId!==current())return;
-      inventory=result;documentTable();home();window.PreparoDePdf.atualizar(result);window.FontesWeb?.mostrar(result);window.barraMesa.definir('documentos',result.total_documentos?String(result.total_documentos):'');text('mesa-versao',`Versão dos documentos: ${result.corpus_id}`);text('mesa-acervo-status','Os originais estão preservados; a extração não substitui a conferência.');
+      inventory=result;window.Documentos.sigilo.definir(result.aviso_sigilo,caseId);documentTable();home();window.PreparoDePdf.atualizar(result);window.FontesWeb?.mostrar(result);window.barraMesa.definir('documentos',result.total_documentos?String(result.total_documentos):'');text('mesa-versao',`Versão dos documentos: ${result.corpus_id}`);text('mesa-acervo-status','Os originais estão preservados; a extração não substitui a conferência.');
     }catch(error){if(ticket===sequence){$('mesa-acervo-erro').textContent=error.message;$('mesa-acervo-erro').hidden=false;text('mesa-acervo-status','A conferência do acervo falhou. Isso não equivale a um acervo vazio.');text('mesa-versao','Acervo indisponível');}}
     finally{if(ticket===sequence){loading=false;$('mesa-atualizar-acervo').disabled=false;}}
   }

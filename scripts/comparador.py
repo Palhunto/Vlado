@@ -29,6 +29,26 @@ DATAS_PARCIAIS = [
     (re.compile(r'\b(' + _MES + r')\s+de\s+(\d{4})\b', re.I), lambda m: (m[2], MESES[m[1].casefold()])),
     (re.compile(r'(?<![\d/.])(\d{1,2})/(\d{4})\b'), lambda m: (m[2], m[1])),
 ]
+# Número de documento não é data: "Ofício 12/2021", "Lei 8/1993" e "Processo nº 5/2022" são NÚMERO/ANO de um ato, não mês e
+# ano. O MM/AAAA só vale como data parcial quando o que vem antes dele não o apresenta como número de um ato: tipo de ato
+# (lista fechada, com adjetivos de lista fechada) e, opcionalmente, "nº"; ou o próprio "nº"/"número". "Pago em 03/2024",
+# "Contrato firmado em 03/2024" e "Contrato de 03/2024" seguem lidos como data (uma palavra livre no meio desfaz o laço).
+_ATOS = ('ofício|oficio|lei|decreto|decreto-lei|processo|portaria|resolução|resolucao|instrução normativa|instrucao normativa|'
+         'medida provisória|medida provisoria|contrato|edital|parecer|despacho|pregão|pregao|acórdão|acordao|ata|convênio|'
+         'convenio|termo|emenda|projeto de lei|requerimento|memorando|circular|nota técnica|nota tecnica|inquérito|inquerito|'
+         'protocolo|licitação|licitacao|concorrência|concorrencia|dispensa|ordem de serviço|ordem de servico|empenho|'
+         'nota fiscal|súmula|sumula|mandado|petição|peticao|apelação|apelacao|recurso|ação|acao|auto|boletim|'
+         'ofic|proc|pl|pec|mpv|adi|adpf')
+_ADJETIVOS = ('municipal|estadual|federal|distrital|complementar|ordinária|ordinaria|delegada|conjunta|circular|normativa|'
+              'interna|sei|eletrônico|eletronico|administrativo|judicial|criminal|licitatório|licitatorio|'
+              'provisória|provisoria|especial|extraordinário|extraordinario')
+# Depois de um tipo de ato, "no" também é o número ("Portaria no 3/2022"); sozinho, "no" é a preposição ("Pago no 03/2024") e não
+# conta: sozinho só valem "nº", "n°", "n.º", "n.o", "n." e "número".
+_NUMERO = r'(?:n\.?\s?[ºo°]\.?|número|numero|n\.)'
+_NUMERO_SOZINHO = r'(?:n\.\s?[ºo°]\.?|n[º°]\.?|número|numero|n\.)'
+NUMERO_DE_ATO = re.compile(
+    r'(?:\b(?:' + _ATOS + r')\.?(?:\s+(?:' + _ADJETIVOS + r'))*\s*(?:' + _NUMERO + r')?|\b' + _NUMERO_SOZINHO + r')\s*$', re.I)
+PARCIAL_NUMERICA = DATAS_PARCIAIS[1][0]
 # Lista fechada de unidades: grafia → (unidade canônica, dimensão). Sem conversão automática.
 UNIDADES = {
     'mg': ('mg', 'massa'), 'g': ('g', 'massa'), 'grama': ('g', 'massa'), 'gramas': ('g', 'massa'),
@@ -99,6 +119,9 @@ def marcas(text):
     for pattern, parts in DATAS_PARCIAIS:
         for m in pattern.finditer(text):
             if not _livre(taken, m.start(), m.end()):
+                continue
+            if pattern is PARCIAL_NUMERICA and NUMERO_DE_ATO.search(text[max(0, m.start() - 40):m.start()]):
+                taken.append(range(m.start(), m.end()))  # número de ato: nem data parcial, nem dois valores soltos
                 continue
             year, month = parts(m)
             value = f'{int(year):04d}-{int(month):02d}'

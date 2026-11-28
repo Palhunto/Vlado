@@ -309,7 +309,7 @@ class InterfaceTest(unittest.TestCase):
 
     def upload(self, **kwargs):
         return {'caso': 'gamma', 'novo': True, 'titulo': 'Caso de cadastro sintético',
-                'natureza': 'sinteticos', 'arquivos': [
+                'natureza': 'sinteticos', 'aviso_sigilo': 1, 'arquivos': [
                     {'nome': 'doc.txt', 'base64': base64.b64encode(b'Texto sintetico recebido.').decode()}], **kwargs}
 
     def test_upload_persiste_antes_da_pergunta_e_inventario_acumula_lotes(self):
