@@ -136,7 +136,7 @@ PADROES: tuple[tuple[str, str], ...] = (
     ('afirmacao_inexistente', r'^Afirmação não encontrada nesta versão do texto'),
     ('afirmacao_sem_suporte_vinculado', r'^Esta afirmação não tem evidência de suporte vinculada'),
     ('limite_de_documentos', r'^Lote não cadastrado: a apuração tem (?P<usados>\d{1,6}) de (?P<limite>\d{1,6}) documentos \(.{1,60}\); este lote traz \d{1,6} novo\(s\) e faltam (?P<faltam>\d{1,6}) vaga'),
-    ('reabertura_pendente', r'^Reabertura pendente: esta versão apaga a revisão de (?P<afetadas>\d{1,4}) afirmação'),
+    ('reabertura_pendente', r'^Reabertura pendente: esta versão apaga a revisão de (?P<afetadas>\d{1,4}) afirmação.{1,300}confirmar_reabertura = (?P<token>[a-f0-9]{64})'),
     ('justificativa_com_suporte_documental', r'^A justificativa do editor vale só para afirmação sem suporte documental'),
     ('redacao_sem_alteracao', r'^Nada mudou (no texto|nos vínculos desta afirmação|na revisão desta afirmação)'),
     ('redacao_texto_invalido', r'^Texto da reportagem: informe texto válido'),

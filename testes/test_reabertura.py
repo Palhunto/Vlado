@@ -31,6 +31,10 @@ class Fixo(Base):
     def nova(self, texto, **extra):
         return redacao.nova_versao(self.root, self.base(id=self.record['id'], anterior_sha256=self.record['sha256'], texto=texto, **extra), CONTA)
 
+    def token(self, texto, **extra):
+        corpo = {'caso': 'alpha', 'id': self.record['id'], 'texto': texto, **extra}
+        return rotas_redacao.executar(self.root, 'redacao-nova-versao-previa', corpo, CONTA)['confirmar_reabertura']
+
     def historico(self):
         return len(redacao.detalhe(self.root, 'alpha', self.record['id'])['historico'])
 
@@ -56,7 +60,8 @@ class PreviaTest(Fixo):
         self.assertEqual([x['frase'] for x in p['novas']], ['Surgiu um fato novo no caso.'])
         (removida,) = p['removidas']
         self.assertEqual((removida['identificador'], removida['frase'], removida['perde_a_revisao']), ('AF-alpha-03', 'A obra parou em março.', None))
-        self.assertEqual((p['revisoes_afetadas'], p['precisa_confirmar'], p['confirmar_reabertura']), (1, True, 1))
+        self.assertEqual((p['revisoes_afetadas'], p['precisa_confirmar']), (1, True))
+        self.assertRegex(p['confirmar_reabertura'], '^[a-f0-9]{64}$')
 
     def test_a_frase_removida_diz_que_perde_os_vinculos_e_a_reaberta_os_mantem(self):
         """Coruja (N1 de ccd4ca7): sair do texto leva os vínculos da frase; reabrir não."""
@@ -78,6 +83,14 @@ class PreviaTest(Fixo):
                          (True, 'precisa_de_ajuste', 'Falta a fonte.'))
         self.assertEqual(p['revisoes_afetadas'], 1)
 
+    def test_a_rota_aceita_o_titulo_na_previa_e_ele_entra_no_token(self):
+        corpo = {'caso': 'alpha', 'id': self.record['id'], 'texto': TEXTO_V2}
+        sem = rotas_redacao.executar(self.root, 'redacao-nova-versao-previa', corpo, CONTA)
+        com = rotas_redacao.executar(self.root, 'redacao-nova-versao-previa', {**corpo, 'titulo': 'Título novo'}, CONTA)
+        self.assertNotEqual(sem['confirmar_reabertura'], com['confirmar_reabertura'])
+        with self.assertRaisesRegex(ValueError, 'Título do texto'):
+            rotas_redacao.executar(self.root, 'redacao-nova-versao-previa', {**corpo, 'titulo': ''}, CONTA)
+
     def test_a_previa_so_le_e_a_rota_aceita_so_os_campos_da_lista_e_o_texto_valido(self):
         antes = self.historico()
         self.previa(TEXTO_V2)
@@ -93,22 +106,61 @@ class ConfirmacaoTest(Fixo):
         antes = self.historico()
         with self.assertRaisesRegex(ValueError, 'Reabertura pendente') as capturado:
             self.nova(TEXTO_V2)
-        self.assertEqual(erros.codigo_de(str(capturado.exception)), ('reabertura_pendente', {'afetadas': 1}))
-        self.assertIn('confirmar_reabertura = 1', str(capturado.exception))
+        token = self.token(TEXTO_V2)
+        self.assertEqual(erros.codigo_de(str(capturado.exception)), ('reabertura_pendente', {'afetadas': 1, 'token': token}))
+        self.assertIn(f'confirmar_reabertura = {token}', str(capturado.exception))
         self.assertEqual(self.historico(), antes)
 
-    def test_a_confirmacao_tem_de_ser_exatamente_o_numero_de_revisoes_afetadas(self):
+    def test_a_confirmacao_tem_de_ser_exatamente_o_token_da_previa(self):
         antes = self.historico()
-        for numero in (0, 2, 5):
-            with self.subTest(numero=numero), self.assertRaisesRegex(ValueError, 'Reabertura pendente'):
-                self.nova(TEXTO_V2, confirmar_reabertura=numero)
-        for numero in ('1', True, -1, 1.0, None):
-            with self.subTest(numero=numero), self.assertRaisesRegex(ValueError, 'Confirmação da reabertura inválida'):
-                self.nova(TEXTO_V2, confirmar_reabertura=numero)
+        for ruim in ('0' * 64, 'a' * 64, 'f' * 64):
+            with self.subTest(token=ruim), self.assertRaisesRegex(ValueError, 'Reabertura pendente'):
+                self.nova(TEXTO_V2, confirmar_reabertura=ruim)
+        for invalido in (1, 0, True, -1, 1.0, None, '1', 'abc', 'A' * 64, 'a' * 63):
+            with self.subTest(invalido=invalido), self.assertRaisesRegex(ValueError, 'Confirmação da reabertura inválida'):
+                self.nova(TEXTO_V2, confirmar_reabertura=invalido)
         self.assertEqual(self.historico(), antes)
+        self.assertEqual(self.previa(TEXTO_V2)['revisoes_afetadas'], 1, 'o número continua na resposta, para a tela mostrar')
+
+    def test_a_cena_da_coruja_previa_edicao_do_texto_envio_com_o_token_antigo_e_recusado_com_o_token_novo(self):
+        """Coruja (N3 da tela da nova versão): a prévia velha confirmava um conjunto diferente do que ela mostrou."""
+        previa = self.previa(TEXTO_V2)
+        antigo = previa['confirmar_reabertura']
+        self.assertRegex(antigo, '^[a-f0-9]{64}$')
+        editado = TEXTO_V2.replace('valor 12 milhões', 'valor 15 milhões')  # a pessoa mexe no texto depois de ver a prévia
+        antes = self.historico()
+        with self.assertRaisesRegex(ValueError, 'Reabertura pendente') as capturado:
+            self.nova(editado, confirmar_reabertura=antigo)
+        novo = erros.codigo_de(str(capturado.exception))[1]['token']
+        self.assertNotEqual(novo, antigo, 'qualquer mudança no texto muda o token')
+        self.assertEqual(novo, self.token(editado))
+        self.assertEqual(self.historico(), antes, 'nada foi gravado')
+        gravada = self.nova(editado, confirmar_reabertura=novo)
+        self.assertEqual(redacao.detalhe(self.root, 'alpha', gravada['id'])['estado']['texto'], editado)
+
+    def test_o_titulo_e_o_conjunto_de_revisoes_tambem_entram_no_token(self):
+        base = self.token(TEXTO_V2)
+        self.assertNotEqual(self.token(TEXTO_V2, titulo='Outro título'), base, 'o título enviado entra no token')
+        self.assertEqual(self.token(TEXTO_V2, titulo=self.record['estado']['titulo']), base, 'o título atual é o padrão')
+        with self.assertRaisesRegex(ValueError, 'Reabertura pendente'):
+            self.nova(TEXTO_V2, titulo='Outro título', confirmar_reabertura=base)
+        # a revisão que se apaga mudou depois da prévia: outro conjunto, outro token
+        self.record = redacao.revisar(self.root, self.base(id=self.record['id'], anterior_sha256=self.record['sha256'],
+                                                           afirmacao_id=self.record['estado']['afirmacoes'][2]['id'], decisao='precisa_de_ajuste',
+                                                           observacao_revisao='Falta a fonte.'), EDITORA)
+        novo = self.token(TEXTO_V2)
+        self.assertNotEqual(novo, base)
+        self.assertEqual(self.previa(TEXTO_V2)['revisoes_afetadas'], 2)
+        with self.assertRaisesRegex(ValueError, 'Reabertura pendente'):
+            self.nova(TEXTO_V2, confirmar_reabertura=base)
+        self.nova(TEXTO_V2, confirmar_reabertura=novo)
+
+    def test_sem_revisao_afetada_nao_ha_token_nem_confirmacao(self):
+        p = self.previa('A fonte declara valor 12. O valor foi pago em 2021. A obra parou em abril de 2022.')
+        self.assertEqual((p['precisa_confirmar'], p['confirmar_reabertura'], p['revisoes_afetadas']), (False, None, 0))
 
     def test_confirmando_a_nova_versao_grava_reabre_a_afirmacao_e_apaga_so_a_revisao_dela(self):
-        nova = self.nova(TEXTO_V2, confirmar_reabertura=1)
+        nova = self.nova(TEXTO_V2, confirmar_reabertura=self.token(TEXTO_V2))
         visao = redacao.conferencia(self.root, 'alpha', nova['id'])
         self.assertEqual(visao['versao'], 2)
         primeira = next(a for a in visao['afirmacoes'] if a['identificador'] == 'AF-alpha-01')
@@ -123,12 +175,12 @@ class ConfirmacaoTest(Fixo):
         self.assertEqual(redacao.detalhe(self.root, 'alpha', trocado['id'])['estado']['titulo'], 'Outro título')
 
     def test_a_confirmacao_nao_e_gravada_no_registro_nem_vale_para_outro_pedido(self):
-        nova = self.nova(TEXTO_V2, confirmar_reabertura=1)
+        nova = self.nova(TEXTO_V2, confirmar_reabertura=self.token(TEXTO_V2))
         for evento in redacao.detalhe(self.root, 'alpha', nova['id'])['historico']:
             self.assertNotIn('confirmar_reabertura', evento['estado'])
         self.record = nova
         with self.assertRaisesRegex(ValueError, 'Nada mudou no texto'):
-            self.nova(TEXTO_V2, confirmar_reabertura=1)
+            self.nova(TEXTO_V2, confirmar_reabertura='a' * 64)
 
 
 def reconciliar_completo(identificador, versao, texto, anteriores):
@@ -266,7 +318,7 @@ class UmaContaSoTest(Fixo):
         from unittest.mock import patch
         with patch.object(redacao, '_reconciliar', wraps=redacao._reconciliar) as conta:
             self.previa(TEXTO_V2)
-            self.nova(TEXTO_V2, confirmar_reabertura=1)
+            self.nova(TEXTO_V2, confirmar_reabertura=self.token(TEXTO_V2))
         self.assertEqual(conta.call_count, 1, 'a gravação reaproveita a conta da prévia')
 
     def test_o_que_mudou_entre_a_previa_e_a_gravacao_refaz_a_conta(self):
@@ -277,7 +329,7 @@ class UmaContaSoTest(Fixo):
                                                            afirmacao_id=self.record['estado']['afirmacoes'][1]['id'], decisao='precisa_de_ajuste',
                                                            observacao_revisao='Falta a fonte.'), EDITORA)
         with patch.object(redacao, '_reconciliar', wraps=redacao._reconciliar) as conta:
-            self.nova(TEXTO_V2, confirmar_reabertura=1)
+            self.nova(TEXTO_V2, confirmar_reabertura=self.token(TEXTO_V2))
         self.assertEqual(conta.call_count, 1, 'o estado mudou: conta de novo')
         visao = redacao.conferencia(self.root, 'alpha', self.record['id'])
         segunda = next(a for a in visao['afirmacoes'] if a['identificador'] == 'AF-alpha-02')
