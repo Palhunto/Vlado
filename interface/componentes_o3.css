@@ -695,3 +695,17 @@ button[aria-disabled="true"]{cursor:progress}
 .form-pe>button:last-child:not(.form-retirar){flex:1 1 auto}
 .vinculo-voltar{align-self:flex-start;text-align:left;justify-content:flex-start}
 .quadro-selos .support-badge,.quadro-selos .quadro-selo{white-space:nowrap}
+
+/* A5 (QUAL-06; componentes.md#rascunho-duas-abas): o aviso de outra aba e o bloco de escolha entre as duas versões do rascunho. As duas versões ficam lado a lado a partir de 1024 px
+   e uma abaixo da outra no celular; as ações quebram em linha e, no celular, ocupam a largura toda com 48 px. */
+.rascunho-bloco-titulo{display:flex;gap:var(--espaco-2,8px);margin:0 0 6px;font-weight:600;color:var(--theme-warning)}
+.rascunho-bloco-copias{display:grid;grid-template-columns:1fr;gap:12px;margin:8px 0}
+.rascunho-bloco-copia{padding:12px;border:1px solid var(--theme-line);border-radius:8px;background:var(--theme-surface);display:flex;flex-direction:column;gap:8px}
+.rascunho-bloco-copia h4{margin:0;font-weight:600;letter-spacing:.04em;color:var(--theme-muted)}
+.rascunho-bloco-copia p{margin:0}
+.rascunho-copia-rotulo{font-weight:600}
+.rascunho-copia-vazio{color:var(--theme-muted)}
+.rascunho-bloco-acoes{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.rascunho-nota-outra,.rascunho-anuncio{color:var(--theme-muted)}
+@media (min-width:1024px){.rascunho-bloco-copias{grid-template-columns:1fr 1fr;gap:16px}}
+@media (max-width:1023px){.rascunho-bloco-acoes{flex-direction:column}.rascunho-bloco-acoes>button{width:100%;min-height:48px}}

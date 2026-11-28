@@ -64,6 +64,13 @@ window.Rascunhos = (() => {
   }
   const area = () => { try { return window.localStorage || null; } catch { return null; } };
   const chave = alvo => conta() ? `${PREFIXO}${conta()}:${alvo.caso}:${alvo.tela}` : null;
+  // Two tabs on the same draft (docs/design/componentes.md#rascunho-duas-abas): each tab keeps its OWN copy (`<chave>#<aba>`), besides the shared one that restoring reads, so
+  // the last tab to type never overwrites the other's. `ABA` is the tab's id (sessionStorage, so a reload keeps it; without it, one per page load).
+  const ABA = (() => {
+    const novo = () => Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
+    try { let id = window.sessionStorage?.getItem('vlado:aba'); if (!id) { id = novo(); window.sessionStorage?.setItem('vlado:aba', id); } return id; } catch { return novo(); }
+  })();
+  const RESOLVIDO = 'resolvido';   // `<chave>#resolvido`: the choice one tab made, for the other to follow
   const plano = valor => valor === null || ['string', 'number', 'boolean'].includes(typeof valor);
   function valido(conteudo) {
     return !!conteudo && typeof conteudo === 'object' && !Array.isArray(conteudo)
@@ -87,7 +94,21 @@ window.Rascunhos = (() => {
     if (encerrado || !nome) return;
     try { area()?.setItem(nome, JSON.stringify(dados)); } catch { /* Full or blocked: the server copy goes on. */ }
   }
-  function removerLocal(alvo) { const nome = chave(alvo); if (!nome) return; try { area()?.removeItem(nome); } catch { /* Nothing kept. */ } }
+  // This draft's copies of the tabs (`<chave>#<aba>`, and the settled choice): they go with the draft when it is sent or discarded.
+  function chavesDeCopias(alvo) {
+    const base = alvo && chave(alvo), armazenamento = area(), nomes = [];
+    if (!base || !armazenamento) return nomes;
+    for (let i = 0; i < armazenamento.length; i++) { const nome = armazenamento.key(i); if (nome?.startsWith(`${base}#`)) nomes.push(nome); }
+    return nomes;
+  }
+  // `todas: false` (the field was emptied here): only this tab's copy and the shared one go; another tab's unsent copy stays for the choice.
+  function removerLocal(alvo, todas = true) {
+    const nome = chave(alvo); if (!nome) return;
+    try {
+      for (const copia of chavesDeCopias(alvo)) if (todas || copia === `${nome}#${ABA}`) area()?.removeItem(copia);
+      area()?.removeItem(nome);
+    } catch { /* Nothing kept. */ }
+  }
   function hora(iso) {
     const data = new Date(iso);
     return Number.isNaN(data.getTime()) ? '' : `${String(data.getHours()).padStart(2, '0')}:${String(data.getMinutes()).padStart(2, '0')}`;
@@ -127,10 +148,15 @@ window.Rascunhos = (() => {
     const estado = element('p', '', 'small rascunho-estado');
     estado.setAttribute('role', 'status'); estado.setAttribute('aria-live', 'polite'); estado.hidden = true;
     const oferta = element('div', undefined, 'rascunho-oferta notice'); oferta.hidden = true;
-    ancora.after(estado, oferta);
+    // The notice of the other tab (never takes the focus) and the live line for what a choice did.
+    const aviso = element('p', '', 'rascunho-aviso-abas notice'); aviso.setAttribute('role', 'status'); aviso.hidden = true;
+    const anuncio = element('p', '', 'small rascunho-anuncio'); anuncio.setAttribute('role', 'status'); anuncio.hidden = true;
+    ancora.after(estado, aviso, oferta, anuncio);
     let controle = null, atual = null, versao = 0, timer = null, emVoo = null, denovo = false, decidir = false, sequencia = 0, semRede = false, abrindo = null;
     // `despedida`: what leaving the page asked to send while a save was still in flight; it goes with keepalive the moment that save ends (a timer would not survive the page).
     let despedida = null;
+    // A5: when this tab opened the target (copies older than that are the restore's business), the notes "Na outra aba: …" under fields, and whether the notice was shown.
+    let abertoEm = Date.now(), avisou = false, notas = [], bloco = false;
     // `ultimo`: the fields last read for the current target. Leaving a target sends this, not
     // ler(), because the caller may already have put another target's text in the field.
     // `alheio`: the server holds a draft of another item of this screen; closing does not discard it.
@@ -144,7 +170,7 @@ window.Rascunhos = (() => {
       if (tipo === 'salvo' && vars?.hora) ultimaHora = vars.hora;
       if (controle) { situacoes.set(controle, tipo); notificar(); }
     }
-    function fecharOferta() { decidir = false; oferta.hidden = true; oferta.replaceChildren(); }
+    function fecharOferta() { decidir = false; bloco = false; oferta.hidden = true; oferta.replaceChildren(); }
     function perguntar(texto, vars, opcoes) {
       decidir = true; oferta.replaceChildren(element('p', preencher(texto, vars)));
       const acoes = element('div', undefined, 'actions');
@@ -155,6 +181,139 @@ window.Rascunhos = (() => {
       }
       oferta.append(acoes); oferta.hidden = false;
     }
+
+    // ---- A5: a mesma tela aberta em duas abas (docs/design/componentes.md#rascunho-duas-abas). Cada aba tem a própria cópia; sem rede e com a outra aba editando, as duas
+    // avisam; ao voltar a rede, se as cópias diferem, o envio para e a pessoa escolhe com as duas versões à vista. A escolha de uma aba vale para a outra.
+    const idHora = iso => { const d = new Date(iso || ''); if (Number.isNaN(d.getTime())) return '--:--'; const h = String(d.getHours()).padStart(2, '0'), m = String(d.getMinutes()).padStart(2, '0'); return window.I18N?.idioma?.() === 'en' ? `${h}:${m}` : `${h}h${m}`; };
+    const chaveAba = (a, aba = ABA) => { const n = a && chave(a); return n ? `${n}#${aba}` : null; };
+    const lerPropria = a => { try { const n = chaveAba(a); return n ? JSON.parse(area()?.getItem(n) || 'null') : null; } catch { return null; } };
+    function gravarPropria(a, dados) { const n = chaveAba(a); if (encerrado || !n) return; try { area()?.setItem(n, JSON.stringify({...dados, aba: ABA})); } catch { /* Full or blocked. */ } }
+    function lerOutras(a) {
+      const saida = [];
+      for (const nome of chavesDeCopias(a)) {
+        const aba = nome.slice(chave(a).length + 1);
+        if (aba === ABA || aba === RESOLVIDO) continue;
+        try { const d = JSON.parse(area().getItem(nome)); if (d && valido(d.conteudo) && typeof d.em === 'string') saida.push({...d, aba}); } catch { /* A broken copy is not a version. */ }
+      }
+      return saida.sort((x, y) => (Date.parse(y.em) || 0) - (Date.parse(x.em) || 0));
+    }
+    // The other tabs' copies still unsent, edited after this tab opened the target (older ones are the restore's business), that differ from what is in this tab.
+    function outrasDivergentes() {
+      if (!atual) return [];
+      const meu = ler();
+      return lerOutras(atual).filter(o => o.pendente && (Date.parse(o.em) || 0) >= abertoEm && !igual(o.conteudo, meu));
+    }
+    const campoDe = nome => document.getElementById(nome.replace(/_/g, '-'));
+    function rotuloDe(nome) {
+      const el = campoDe(nome), rotulo = el && (document.querySelector(`label[for="${el.id}"]`) || null);
+      return (rotulo?.textContent || el?.getAttribute?.('aria-label') || nome.replace(/_/g, ' ')).trim();
+    }
+    function anunciar(texto, vars) { anuncio.textContent = texto ? preencher(texto, vars) : ''; anuncio.hidden = !texto; }
+    function limparNotas() { for (const n of notas) n.remove?.(); notas = []; }
+    function focarCampo(inicio = false) {
+      const campo = origem.matches?.('textarea,input,select') ? origem : origem.querySelector?.('textarea,input:not([type=hidden]):not([type=file]),select');
+      campo?.focus?.(); if (inicio) campo?.setSelectionRange?.(0, 0);
+    }
+    function desenharBloco() {
+      const outras = outrasDivergentes();
+      if (!outras.length) { fecharOferta(); return; }
+      const outra = outras[0], meu = ler(), minha = lerPropria(atual), meuEm = minha?.em || new Date().toISOString();
+      const nova = (Date.parse(outra.em) || 0) > (Date.parse(meuEm) || 0) ? 'outra' : 'minha';
+      bloco = true; decidir = true; aviso.hidden = true; oferta.replaceChildren();
+      const titulo = element('p', undefined, 'rascunho-bloco-titulo'), sinal = element('span', '!', 'estado-sinal-texto'); sinal.setAttribute('aria-hidden', 'true');
+      titulo.append(sinal, ' ', element('span', preencher('Este rascunho mudou em duas abas enquanto você estava sem conexão.')));
+      const diferem = Object.keys({...meu, ...outra.conteudo}).filter(k => k !== 'contexto' && (meu[k] ?? '') !== (outra.conteudo[k] ?? ''));
+      const copias = element('div', undefined, 'rascunho-bloco-copias');
+      const cartao = (rubrica, conteudo, em, recente) => {
+        const c = element('section', undefined, 'rascunho-bloco-copia');
+        c.append(element('h4', preencher(rubrica), 'small'), element('p', preencher(recente ? 'Editado às {hora}, mais recente' : 'Editado às {hora}', {hora: idHora(em)}), 'small'));
+        for (const k of diferem) {
+          if (diferem.length > 1) c.append(element('p', rotuloDe(k), 'small rascunho-copia-rotulo'));
+          const v = conteudo[k], sem = v === undefined || v === null || v === '' || v === false;
+          const p = element('p', sem ? preencher('(vazio)') : String(v), sem ? 'small rascunho-copia-vazio' : 'rascunho-copia-texto is-recolhido');
+          if (!sem) { p.style.whiteSpace = 'pre-wrap'; p.style.maxHeight = '9em'; p.style.overflow = 'hidden'; }
+          c.append(p);
+          if (!sem && (String(v).split('\n').length > 6 || String(v).length > 400)) {
+            const mais = element('button', preencher('Mostrar tudo'), 'link-botao'); mais.type = 'button'; mais.setAttribute('aria-expanded', 'false');
+            mais.addEventListener('click', () => { const aberto = mais.getAttribute('aria-expanded') === 'true'; mais.setAttribute('aria-expanded', String(!aberto)); mais.textContent = preencher(aberto ? 'Mostrar tudo' : 'Mostrar menos'); p.style.maxHeight = aberto ? '9em' : 'none'; p.classList.toggle('is-recolhido', aberto); });
+            c.append(mais);
+          }
+        }
+        return c;
+      };
+      copias.append(cartao('DESTA ABA', meu, meuEm, nova === 'minha'), cartao(outra.fechada ? 'DA OUTRA ABA (FECHADA)' : 'DA OUTRA ABA', outra.conteudo, outra.em, nova === 'outra'));
+      const acoes = element('div', undefined, 'actions rascunho-bloco-acoes');
+      const botao = (rotulo, modo, classe) => { const b = element('button', preencher(rotulo), classe); b.type = 'button'; b.dataset.escolha = modo; b.addEventListener('click', () => escolher(modo, outra, b)); acoes.append(b); };
+      botao('Manter a desta aba', 'minha', ''); botao('Usar a da outra aba', 'outra', 'secondary');
+      if (!vazio(meu) && !vazio(outra.conteudo)) botao('Manter as duas', 'juntas', 'secondary');
+      oferta.append(titulo, element('p', preencher('Nada foi apagado. Escolha o que fica.')), copias);
+      if (outras.length > 1) oferta.append(element('p', preencher(outras.length === 2 ? 'Há mais {n} versão, de outra aba, editada às {hora}.' : 'Há mais {n} versões, de outras abas, a mais recente editada às {hora}.', {n: outras.length - 1, hora: idHora(outras[1].em)}), 'small'));
+      oferta.append(acoes, element('p', preencher('Enquanto você não escolhe, esta aba não salva no servidor.'), 'small'));
+      oferta.hidden = false;
+    }
+    // "Manter as duas": nos campos de texto, o desta aba, uma linha com a hora da outra e o texto dela; nos campos de escolha, fica o desta aba e uma nota diz o da outra.
+    function juntar(meu, outra) {
+      const novo = {...meu}, notasNovas = [];
+      for (const k of Object.keys({...meu, ...outra.conteudo})) {
+        if (k === 'contexto') continue;
+        const a = meu[k] ?? '', b = outra.conteudo[k] ?? '';
+        if (a === b) continue;
+        // sem o campo na página (a pergunta tem controle próprio), texto é texto
+        const el = campoDe(k), texto = !el || el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && ['text', 'search', 'url', 'email', ''].includes(el.type || 'text'));
+        if (texto && typeof a === 'string' && typeof b === 'string') novo[k] = !a ? b : !b ? a : `${a}\n\n${preencher('— Da outra aba, editado às {hora} —', {hora: idHora(outra.em)})}\n${b}`;
+        else if (el) notasNovas.push([el, b]);
+      }
+      return {novo, notasNovas};
+    }
+    async function escolher(modo, outra, clicado) {
+      for (const b of oferta.querySelectorAll('button')) b.disabled = true;
+      if (clicado) clicado.textContent = preencher('Salvando…');
+      const meu = ler(), agora = new Date().toISOString();
+      let final = meu, texto = 'Rascunho desta aba mantido e salvo.', pendentesDeNota = [];
+      parar(); bloco = false; fecharOferta();
+      if (modo === 'outra') { aplicar(outra.conteudo); final = ler(); texto = 'Rascunho da outra aba aplicado e salvo.'; }
+      else if (modo === 'juntas') { const junto = juntar(meu, outra); aplicar(junto.novo); final = ler(); pendentesDeNota = junto.notasNovas; texto = 'As duas versões ficaram no campo. Apague o que não quiser.'; }
+      limparNotas();
+      for (const [el, valor] of pendentesDeNota) {
+        const rotulo = el.tagName === 'SELECT' ? ([...el.options].find(o => o.value === valor)?.textContent || valor) : (valor === true ? '✓' : valor === false ? '—' : valor);
+        const nota = element('p', preencher('Na outra aba: {valor}', {valor: String(rotulo)}), 'small rascunho-nota-outra'); el.after(nota); notas.push(nota);
+        el.addEventListener('input', () => nota.remove(), {once: true});
+      }
+      ultimo = final;
+      gravarLocal(atual, {conteudo: final, versao, em: agora, pendente: true}); gravarPropria(atual, {conteudo: final, em: agora, pendente: true, semRede});
+      // a outra aba segue a escolha e a cópia dela sai; em três abas ou mais, cada escolha resolve um par
+      try {
+        area()?.setItem(`${chave(atual)}#${RESOLVIDO}`, JSON.stringify({aba: ABA, para: outra.aba, em: agora, conteudo: final}));
+        area()?.removeItem(chaveAba(atual, outra.aba));
+      } catch { /* Without storage there is no copy to settle. */ }
+      anunciar(texto); focarCampo(modo === 'juntas'); parar();
+      await enviar();
+      if (semRede && !bloco) anunciar('Ainda sem conexão. A sua escolha vale quando a conexão voltar.');
+    }
+    // The other tab chose: follow it (its text is the draft now), say so, and go on to the next pair if there is one.
+    function resolvidaPelaOutra(bruto) {
+      let r = null; try { r = JSON.parse(bruto || 'null'); } catch { /* Not a choice. */ }
+      if (!r || r.para !== ABA || !atual) { if (bloco) desenharBloco(); return; }
+      parar(); bloco = false; fecharOferta(); aviso.hidden = true; avisou = false; limparNotas();
+      aplicar(r.conteudo || {}); parar(); ultimo = ler();
+      gravarLocal(atual, {conteudo: ultimo, versao, em: r.em, pendente: false}); gravarPropria(atual, {conteudo: ultimo, em: r.em, pendente: false, semRede});
+      anunciar('O rascunho foi resolvido na outra aba às {hora}.', {hora: idHora(r.em)});
+      if (outrasDivergentes().length) desenharBloco();
+    }
+    // `storage` only reaches the OTHER tabs: another tab wrote (or removed) a copy of this very draft.
+    function outraAba(e) {
+      if (encerrado || !atual) return;
+      const base = chave(atual);
+      if (!base || typeof e.key !== 'string' || !e.key.startsWith(`${base}#`)) return;
+      if (e.key === `${base}#${RESOLVIDO}`) { resolvidaPelaOutra(e.newValue); return; }
+      if (bloco) { desenharBloco(); return; }
+      const outras = outrasDivergentes();
+      if (avisou && !outras.length) { avisou = false; aviso.hidden = true; return; }
+      if (decidir || avisou || !outras.length) return;
+      if (semRede || outras.some(o => o.semRede)) { avisou = true; aviso.textContent = preencher('Este rascunho também está aberto em outra aba. Sem conexão, cada aba guarda a sua cópia. Quando a conexão voltar, você escolhe qual fica.'); aviso.hidden = false; }
+    }
+    // The page is leaving: the copy of this tab says it is closed (the other tab shows "DA OUTRA ABA (FECHADA)").
+    function fechou() { const p = atual && lerPropria(atual); if (p) gravarPropria(atual, {...p, fechada: true}); }
     function parar() { clearTimeout(timer); timer = null; }
     function agendar() { parar(); timer = setTimeout(() => { timer = null; enviar(); }, PAUSA); }
     // Copy in this browser at once, then the server after the pause. While a restore or conflict
@@ -165,21 +324,26 @@ window.Rascunhos = (() => {
       if (!alvoAgora) return;
       // First keystroke on a target not opened yet: open it (may offer a draft), then save.
       if (!mesmo(alvoAgora)) { abrir().then(() => { if (mesmo(alvoAgora) && !decidir) mudou(); }); return; }
-      if (decidir) { mostrar('Escolha acima qual rascunho manter para continuar salvando.'); return; }
+      if (decidir) { mostrar('Escolha acima qual rascunho manter para continuar salvando.'); if (bloco) desenharBloco(); return; }   // o bloco mostra o que está no campo agora
       const conteudo = ler();
       if (temChave(conteudo)) { parar(); removerLocal(atual); ultimo = null; mostrar(SEM_CHAVE); return; }
-      ultimo = conteudo; alheio = false;
-      gravarLocal(atual, {conteudo, versao, em: new Date().toISOString(), pendente: true});
+      ultimo = conteudo; alheio = false; anuncio.hidden = true;
+      const agora = new Date().toISOString();
+      gravarLocal(atual, {conteudo, versao, em: agora, pendente: true});
+      gravarPropria(atual, {conteudo, em: agora, pendente: true, semRede});
+      if (avisou && !outrasDivergentes().length) { avisou = false; aviso.hidden = true; }   // as cópias ficaram iguais: nada a escolher
       agendar();
     }
     async function enviar(manter = false, fixo = null) {
       // The version comes from the server read in abrir(): never save before it answers.
       if (abrindo && !manter) await abrindo;
       if (encerrado || decidir || !atual) return;
+      // Back from being offline with another tab holding a different unsent copy: nothing goes to the server until the person chooses.
+      if (!manter && semRede && !emVoo && outrasDivergentes().length) { parar(); desenharBloco(); return; }
       if (emVoo) { denovo = true; if (manter && fixo) despedida = fixo; return emVoo; }
       const alvoEnvio = atual, conteudo = fixo || ler(), versaoAntes = versao;
       if (temChave(conteudo)) return;
-      if (vazio(conteudo)) { removerLocal(alvoEnvio); if (versao) await descartarServidor(alvoEnvio, ultimo); mostrar(''); return; }
+      if (vazio(conteudo)) { removerLocal(alvoEnvio, false); if (versao) await descartarServidor(alvoEnvio, ultimo); mostrar(''); return; }
       mostrar('Salvando…');
       emVoo = (async () => {
         try {
@@ -194,6 +358,9 @@ window.Rascunhos = (() => {
           versao = resultado.versao; semRede = false;
           const local = lerLocal(alvoEnvio);
           if (local) gravarLocal(alvoEnvio, {...local, versao, pendente: !igual(local.conteudo, conteudo)});
+          const propria = lerPropria(alvoEnvio);
+          if (propria) gravarPropria(alvoEnvio, {...propria, pendente: !igual(propria.conteudo, conteudo), semRede: false});
+          limparNotas();
           mostrar('Salvo às {hora}', {hora: hora(resultado.atualizado_em_utc || new Date().toISOString())});
         } catch (erro) {
           if (!mesmo(alvoEnvio)) {
@@ -201,7 +368,7 @@ window.Rascunhos = (() => {
             if (concluidos.has(nomeAlvo(alvoEnvio))) { concluidos.delete(nomeAlvo(alvoEnvio)); descartarServidor(alvoEnvio, conteudo, versaoAntes).catch(() => {}); }
             return;
           }
-          if (erro.rede) { semRede = true; mostrar(SEM_REDE); return; }
+          if (erro.rede) { semRede = true; const propria = lerPropria(alvoEnvio); if (propria) gravarPropria(alvoEnvio, {...propria, semRede: true}); mostrar(SEM_REDE); return; }
           const resposta = erro.result || {};
           if (resposta.codigo === 'rascunho_conflito' && resposta.atual) { conflito(resposta.atual, conteudo); return; }
           if (resposta.codigo === 'rascunho_com_chave') { removerLocal(alvoEnvio); mostrar(SEM_CHAVE); return; }
@@ -262,6 +429,7 @@ window.Rascunhos = (() => {
       if (novo && mesmo(novo)) return abrindo || Promise.resolve();
       despedir(); fecharOferta(); mostrar('');
       atual = novo ? {caso: novo.caso, tela: novo.tela} : null; versao = 0; semRede = false; ultimo = null; alheio = false; despedida = null;
+      abertoEm = Date.now(); avisou = false; aviso.hidden = true; anunciar(''); limparNotas();
       const pedido = ++sequencia;
       if (!atual || encerrado) { abrindo = null; return Promise.resolve(); }
       const promessa = carregar(novo, pedido).finally(() => { if (pedido === sequencia) abrindo = null; });
@@ -297,7 +465,7 @@ window.Rascunhos = (() => {
     }
     // The text was sent or saved for real: the draft is no longer needed.
     function concluir() {
-      parar(); fecharOferta(); mostrar('');
+      parar(); fecharOferta(); mostrar(''); aviso.hidden = true; avisou = false; anunciar(''); limparNotas();
       if (!atual) return;
       const feito = atual;
       if (!alheio) {
@@ -308,10 +476,10 @@ window.Rascunhos = (() => {
       atual = null; versao = 0; abrindo = null; ultimo = null; alheio = false; despedida = null; ++sequencia;
     }
     // Forget the target without discarding (the next abrir() reads it again).
-    function soltar() { despedir(); parar(); fecharOferta(); mostrar(''); atual = null; versao = 0; ultimo = null; alheio = false; despedida = null; ++sequencia; }
+    function soltar() { despedir(); parar(); fecharOferta(); mostrar(''); aviso.hidden = true; avisou = false; limparNotas(); atual = null; versao = 0; ultimo = null; alheio = false; despedida = null; ++sequencia; }
     origem.addEventListener('input', mudou);
     origem.addEventListener('change', mudou);
-    controle = {abrir, concluir, soltar, enviar, despedir, parar, estado: () => ({alvo: atual, versao, pendente: !!timer, semRede, decidir})};
+    controle = {abrir, concluir, soltar, enviar, despedir, parar, outraAba, fechou, estado: () => ({alvo: atual, versao, pendente: !!timer, semRede, decidir})};
     controles.add(controle);
     return controle;
   }
@@ -338,7 +506,8 @@ window.Rascunhos = (() => {
     }
   }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') for (const c of controles) c.despedir(); });
-  window.addEventListener('pagehide', () => { for (const c of controles) c.despedir(); });
+  window.addEventListener('pagehide', () => { for (const c of controles) { c.despedir(); c.fechou(); } });
+  window.addEventListener('storage', evento => { for (const c of controles) c.outraAba(evento); });
   window.addEventListener('online', () => { for (const c of controles) if (c.estado().semRede) c.enviar(); });
   // Sign-out: stop saving and leave nothing of these drafts in this browser.
   function limparTudo() {

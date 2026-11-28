@@ -11,9 +11,16 @@ const ALFA = {id: 'alfa', titulo: 'Pauta Alfa', rodadas: [{id: 'R002', geracoes:
 const PREFIXO = 'vlado:rascunho-tela:local:alfa:';
 
 function memoria(inicial = {}) {
-  const dados = new Map(Object.entries(inicial));
-  return {dados, getItem: k => dados.get(k) ?? null, setItem: (k, v) => dados.set(k, String(v)), removeItem: k => dados.delete(k),
+  const dados = new Map(Object.entries(inicial)), janelas = [];
+  const base = {dados, getItem: k => dados.get(k) ?? null, setItem: (k, v) => dados.set(k, String(v)), removeItem: k => dados.delete(k),
     key: i => [...dados.keys()][i] ?? null, get length() { return dados.size; }};
+  // Como o navegador: uma mudança feita por uma janela chega às OUTRAS como evento `storage` (key, newValue), nunca à própria.
+  base.paraJanela = janela => {
+    janelas.push(janela);
+    const avisar = (k, novo) => { for (const outra of janelas) if (outra !== janela) outra.dispatchEvent(new Evento('storage', {key: k, newValue: novo})); };
+    return {getItem: base.getItem, key: base.key, get length() { return dados.size; }, setItem: (k, v) => { dados.set(k, String(v)); avisar(k, String(v)); }, removeItem: k => { const havia = dados.delete(k); if (havia) avisar(k, null); }};
+  };
+  return base;
 }
 
 // In-memory server with the same version rule as scripts/rascunhos.py.
@@ -69,7 +76,7 @@ async function abrir({rascunhos = servidorRascunhos(), local = memoria(), semRed
       return {};
     },
     preparar: janela => {
-      janela.localStorage = local;
+      janela.localStorage = local.paraJanela ? local.paraJanela(janela) : local;
       // Only the draft pause (>= 1 s) is held; the test runs it with avancar().
       janela.setTimeout = (funcao, ms, ...args) => {
         if ((ms || 0) < 1000) return setTimeout(funcao, ms, ...args);
@@ -486,7 +493,7 @@ test('convidado não pede o resumo de retomada', async () => {
 // Pendências herdadas da fase 05 (QUAL-06; lista em .maestro/playbooks/Working/salvamento-pendencias.md, inventário em qual06-inventario.md).
 // Os testes comuns travam o que já funciona. Os marcados com `todo` reproduzem uma pendência ABERTA: falham hoje sem derrubar a suíte e,
 // quando a correção entrar, passam; aí se tira o `todo`. Um `todo` que passa sem correção avisa que a pendência fechou.
-// Hoje só o A5 segue aberto (espera o Traço); A3, A6, A7 e N3 fecharam em continuidade.js e seus testes valem sem `todo`.
+// Nenhum `todo` resta: A3, A5, A6, A7 e N3 fecharam em continuidade.js e seus testes valem sem `todo`.
 // ---------------------------------------------------------------------------------------------------------------------------------
 
 // Servidor de rascunhos que SEGURA as gravações (uma gravação "em voo") até o teste soltá-las: `liberar` entrega, `recusar` falha.
@@ -537,16 +544,183 @@ test('A3 (fechada): se a gravação em voo FALHA depois do envio da pergunta, o 
     assert.equal(rascunhos.telas.get('pergunta').descartado, true, 'o rascunho da pergunta já enviada seria oferecido de novo');
   });
 
-test('A5 (aberta): duas abas sem rede não se sobrescrevem em silêncio na cópia deste navegador',
-  {todo: 'A5: a chave de localStorage é a mesma e não há aviso de conflito local nem ouvinte de `storage` (Lume, interface/continuidade.js)'}, async () => {
-    const local = memoria();
-    const a = await abrir({local, semRede: () => true}), b = await abrir({local, semRede: () => true});
-    await a.escrever('Texto da aba A');
-    await b.escrever('Texto da aba B');
-    await a.escrever('Texto da aba A, mais');
-    const avisadas = [a, b].filter(aba => !aba.oferta().hidden);
-    assert.ok(avisadas.length > 0, 'a cópia da aba B foi trocada pela da A sem que nenhuma das duas avisasse');
-  });
+// A5 (QUAL-06; docs/design/componentes.md#rascunho-duas-abas): a mesma tela aberta em duas abas sem rede. Cada aba guarda a própria cópia (a última a digitar não
+// sobrescreve a outra), as duas avisam, e ao voltar a rede, com cópias diferentes, o envio para e a pessoa escolhe com as duas versões à vista; a escolha vale para as duas.
+// O navegador só avisa as OUTRAS abas de uma mudança no localStorage (evento `storage`): `memoria().paraJanela` faz o mesmo entre as janelas deste teste.
+const texto2 = no => no.textContent.replace(/\s+/g, ' ').trim();
+async function duasAbas({offline = {valor: true}, rascunhos = servidorRascunhos(), local = memoria()} = {}) {
+  const a = await abrir({local, rascunhos, semRede: () => offline.valor}), b = await abrir({local, rascunhos, semRede: () => offline.valor});
+  return {a, b, local, rascunhos, offline};
+}
+const aviso = aba => aba.mesa.doc.querySelector('.rascunho-aviso-abas');
+const anuncio = aba => aba.mesa.doc.querySelector('.rascunho-anuncio');
+const acao = (aba, escolha) => [...aba.oferta().querySelectorAll('button')].find(x => x.dataset.escolha === escolha);
+const rascunhoPergunta = aba => aba.mesa.$('codex-pergunta').value;
+// A escreve e falha ao enviar; B escreve; as duas passam pelo segundo envio sem rede: o bloco de escolha aparece nas duas.
+async function chegarAoBloco({a, b}) {
+  await a.escrever('Texto da aba A'); await a.avancar();
+  await b.escrever('Texto da aba B'); await b.avancar();
+  await a.escrever('Texto da aba A, mais'); await a.avancar();
+  await b.avancar();
+}
+
+test('A5: duas abas sem rede não se sobrescrevem: cada uma guarda a sua cópia e as duas avisam, sem tirar o foco', async () => {
+  const t = await duasAbas();
+  await t.a.escrever('Texto da aba A'); await t.a.avancar();
+  await t.b.escrever('Texto da aba B');
+  const copias = [...t.local.dados.keys()].filter(k => k.startsWith(PREFIXO + 'pergunta#'));
+  assert.equal(copias.length, 2, 'uma cópia por aba, além da compartilhada');
+  assert.deepEqual(copias.map(k => JSON.parse(t.local.getItem(k)).conteudo.pergunta).sort(), ['Texto da aba A', 'Texto da aba B']);
+  for (const aba of [t.a, t.b]) {
+    assert.equal(aviso(aba).hidden, false, 'as duas abas avisam');
+    assert.equal(aviso(aba).getAttribute('role'), 'status');
+    assert.equal(texto2(aviso(aba)), 'Este rascunho também está aberto em outra aba. Sem conexão, cada aba guarda a sua cópia. Quando a conexão voltar, você escolhe qual fica.');
+  }
+  assert.equal(t.a.oferta().hidden, true, 'o aviso não é o bloco de escolha: sem ação');
+  assert.equal(rascunhoPergunta(t.a), 'Texto da aba A'); assert.equal(rascunhoPergunta(t.b), 'Texto da aba B', 'cada aba segue com o seu texto');
+  assert.deepEqual([t.a.mesa.erros, t.b.mesa.erros], [[], []]);
+});
+
+test('A5: com cópias iguais ou sem a outra aba editando nada aparece', async () => {
+  const t = await duasAbas();
+  await t.a.escrever('Mesmo texto'); await t.a.avancar();
+  await t.b.escrever('Mesmo texto'); await t.b.avancar();
+  assert.equal(aviso(t.a).hidden, true); assert.equal(aviso(t.b).hidden, true);
+  await t.a.avancar(); await t.b.avancar();
+  assert.equal(t.a.oferta().hidden, true); assert.equal(t.b.oferta().hidden, true);
+  const sozinha = await abrir({semRede: () => true});
+  await sozinha.escrever('Só eu'); await sozinha.avancar();
+  assert.equal(aviso(sozinha).hidden, true);
+});
+
+test('A5: ao voltar a rede com cópias diferentes o envio para e o bloco mostra as duas versões, com três ações', async () => {
+  const t = await duasAbas(); await chegarAoBloco(t);
+  for (const [aba, minha, outra] of [[t.a, 'Texto da aba A, mais', 'Texto da aba B'], [t.b, 'Texto da aba B', 'Texto da aba A, mais']]) {
+    assert.equal(aba.oferta().hidden, false, 'o bloco de escolha nas duas abas');
+    const bloco = texto2(aba.oferta());
+    assert.match(bloco, /^! Este rascunho mudou em duas abas enquanto você estava sem conexão\.Nada foi apagado\. Escolha o que fica\./);
+    assert.match(bloco, /DESTA ABAEditado às \d{2}h\d{2}/); assert.match(bloco, /DA OUTRA ABAEditado às \d{2}h\d{2}/);
+    assert.match(bloco, /mais recente/, 'o mais novo diz em texto');
+    assert.ok(bloco.includes(minha) && bloco.includes(outra), 'as duas versões à vista');
+    assert.deepEqual([...aba.oferta().querySelectorAll('button')].map(b => texto2(b)), ['Manter a desta aba', 'Usar a da outra aba', 'Manter as duas']);
+    assert.match(bloco, /Enquanto você não escolhe, esta aba não salva no servidor\.$/);
+    assert.equal(aviso(aba).hidden, true, 'o aviso vira o bloco');
+    assert.equal(aba.estado().textContent === '', false);
+  }
+  assert.equal(t.rascunhos.telas.size, 0, 'nada foi ao servidor enquanto a pessoa não escolheu');
+  t.a.mesa.$('codex-pergunta').dispatchEvent(new Evento('input', {bubbles: true}));
+  await t.a.mesa.esperar(6);
+  assert.match(texto2(t.a.estado()), /Escolha acima qual rascunho manter para continuar salvando\./);
+});
+
+test('A5: "Usar a da outra aba": esta aba recebe o texto da outra, salva, e a outra aba segue a escolha', async () => {
+  const t = await duasAbas(); await chegarAoBloco(t);
+  t.offline.valor = false;
+  acao(t.a, 'outra').click(); await t.a.mesa.esperar(20);
+  assert.equal(rascunhoPergunta(t.a), 'Texto da aba B');
+  assert.equal(t.a.oferta().hidden, true);
+  assert.equal(texto2(anuncio(t.a)), 'Rascunho da outra aba aplicado e salvo.');
+  assert.equal(t.rascunhos.telas.get('pergunta').conteudo.pergunta, 'Texto da aba B', 'foi ao servidor');
+  assert.equal(t.b.oferta().hidden, true, 'a outra aba fechou o bloco');
+  assert.equal(rascunhoPergunta(t.b), 'Texto da aba B');
+  assert.match(texto2(anuncio(t.b)), /^O rascunho foi resolvido na outra aba às \d{2}h\d{2}\.$/);
+  assert.equal([...t.local.dados.keys()].filter(k => k.includes('#') && !k.endsWith('#resolvido')).length, 1, 'a cópia da outra aba saiu; fica a desta');
+  assert.deepEqual([t.a.mesa.erros, t.b.mesa.erros], [[], []]);
+});
+
+test('A5: "Manter a desta aba": o texto desta aba fica e vai ao servidor; a outra aba recebe o mesmo', async () => {
+  const t = await duasAbas(); await chegarAoBloco(t);
+  t.offline.valor = false;
+  acao(t.a, 'minha').click(); await t.a.mesa.esperar(20);
+  assert.equal(rascunhoPergunta(t.a), 'Texto da aba A, mais');
+  assert.equal(texto2(anuncio(t.a)), 'Rascunho desta aba mantido e salvo.');
+  assert.equal(t.rascunhos.telas.get('pergunta').conteudo.pergunta, 'Texto da aba A, mais');
+  assert.equal(rascunhoPergunta(t.b), 'Texto da aba A, mais'); assert.equal(t.b.oferta().hidden, true);
+});
+
+test('A5: "Manter as duas": o texto desta aba, a linha com a hora da outra e o texto dela', async () => {
+  const t = await duasAbas(); await chegarAoBloco(t);
+  t.offline.valor = false;
+  acao(t.a, 'juntas').click(); await t.a.mesa.esperar(20);
+  assert.match(rascunhoPergunta(t.a), /^Texto da aba A, mais\n\n— Da outra aba, editado às \d{2}h\d{2} —\nTexto da aba B$/);
+  assert.equal(texto2(anuncio(t.a)), 'As duas versões ficaram no campo. Apague o que não quiser.');
+  assert.equal(rascunhoPergunta(t.b), rascunhoPergunta(t.a), 'a outra aba fica com o mesmo texto');
+  assert.equal(t.rascunhos.telas.get('pergunta').conteudo.pergunta, rascunhoPergunta(t.a));
+});
+
+test('A5: ainda sem conexão depois da escolha: a escolha fica guardada e a tela diz que vale quando a conexão voltar', async () => {
+  const t = await duasAbas(); await chegarAoBloco(t);
+  acao(t.a, 'outra').click(); await t.a.mesa.esperar(20);
+  assert.equal(texto2(anuncio(t.a)), 'Ainda sem conexão. A sua escolha vale quando a conexão voltar.');
+  assert.equal(rascunhoPergunta(t.a), 'Texto da aba B');
+  assert.equal(t.rascunhos.telas.size, 0);
+  t.offline.valor = false; t.a.mesa.janela.dispatchEvent(new Evento('online')); await t.a.mesa.esperar(20);
+  assert.equal(t.rascunhos.telas.get('pergunta').conteudo.pergunta, 'Texto da aba B', 'quando a conexão volta, a escolha vai');
+});
+
+test('A5: esvaziar o campo nesta aba não apaga a cópia da outra; a cópia vazia diz "(vazio)" e não oferece "Manter as duas"', async () => {
+  const t = await duasAbas();
+  await t.a.escrever('Texto da aba A'); await t.a.avancar();
+  await t.b.escrever('Texto da aba B'); await t.b.avancar();
+  assert.equal(t.b.oferta().hidden, false, 'sem rede e com a outra aba diferente, o bloco já está à vista');
+  await t.b.escrever('');
+  assert.ok([...t.local.dados.keys()].some(k => k.includes('#') && JSON.parse(t.local.getItem(k)).conteudo.pergunta === 'Texto da aba A'), 'a cópia da aba A segue guardada');
+  assert.equal(t.b.oferta().hidden, false, 'a outra aba tem texto que esta não tem: a pessoa escolhe');
+  assert.match(texto2(t.b.oferta()), /DESTA ABA.*\(vazio\).*DA OUTRA ABA.*Texto da aba A/);
+  assert.deepEqual([...t.b.oferta().querySelectorAll('button')].map(b => texto2(b)), ['Manter a desta aba', 'Usar a da outra aba']);
+});
+
+test('A5: a outra aba já fechada aparece como "DA OUTRA ABA (FECHADA)"', async () => {
+  const t = await duasAbas();
+  await t.b.escrever('Texto da aba B'); await t.b.avancar();
+  await t.a.escrever('Texto da aba A'); await t.a.avancar();
+  t.b.mesa.janela.dispatchEvent(new Evento('pagehide')); await t.b.mesa.esperar(10);
+  await t.a.avancar();
+  assert.match(texto2(t.a.oferta()), /DA OUTRA ABA \(FECHADA\)Editado às/);
+});
+
+test('A5: três abas: o bloco compara com a cópia mais recente, avisa das demais e cada escolha resolve um par', async () => {
+  const offline = {valor: true}, local = memoria(), rascunhos = servidorRascunhos();
+  const a = await abrir({local, rascunhos, semRede: () => offline.valor}), b = await abrir({local, rascunhos, semRede: () => offline.valor}), c = await abrir({local, rascunhos, semRede: () => offline.valor});
+  await a.escrever('Texto A'); await a.avancar();
+  await b.escrever('Texto B'); await b.avancar();
+  await new Promise(r => setTimeout(r, 5));
+  await c.escrever('Texto C'); await c.avancar();
+  await a.escrever('Texto A'); await a.avancar();
+  assert.equal(a.oferta().hidden, false);
+  assert.match(texto2(a.oferta()), /Há mais 1 versão, de outra aba, editada às \d{2}h\d{2}\./);
+  offline.valor = false;
+  acao(a, 'minha').click(); await a.mesa.esperar(20);
+  assert.equal(rascunhoPergunta(a), 'Texto A');
+  assert.equal(a.oferta().hidden, false, 'o bloco volta com o próximo par');
+  assert.doesNotMatch(texto2(a.oferta()), /Há mais/);
+});
+
+test('A5 em inglês: o aviso, o bloco, as ações e o anúncio', async () => {
+  const local = memoria(), rascunhos = servidorRascunhos(), offline = {valor: true};
+  const a = await abrir({local, rascunhos, idioma: 'en', semRede: () => offline.valor}), b = await abrir({local, rascunhos, idioma: 'en', semRede: () => offline.valor});
+  await a.escrever('Text A'); await a.avancar();
+  await b.escrever('Text B');
+  assert.equal(texto2(aviso(a)), 'This draft is also open in another tab. While offline, each tab keeps its own copy. When the connection is back, you choose which one stays.');
+  await b.avancar();
+  const bloco = texto2(b.oferta());
+  assert.match(bloco, /^! This draft changed in two tabs while you were offline\.Nothing was deleted\. Choose what stays\.THIS TAB/);
+  assert.match(bloco, /OTHER TABEdited at \d{2}:\d{2}/); assert.match(bloco, /Until you choose, this tab does not save to the server\.$/);
+  assert.deepEqual([...b.oferta().querySelectorAll('button')].map(x => texto2(x)), ['Keep this tab’s', 'Use the other tab’s', 'Keep both']);
+  acao(b, 'juntas').click(); await b.mesa.esperar(20);
+  assert.match(rascunhoPergunta(b), /^Text B\n\n— From the other tab, edited at \d{2}:\d{2} —\nText A$/);
+  assert.equal(texto2(anuncio(b)), 'Still offline. Your choice applies when the connection is back.');
+  assert.match(texto2(anuncio(a)), /^The draft was resolved in the other tab at \d{2}:\d{2}\.$/);
+});
+
+test('A5: enviar a pergunta apaga as cópias de todas as abas junto com o rascunho', async () => {
+  const t = await duasAbas({offline: {valor: false}});
+  await t.a.escrever('Pergunta que vai'); await t.a.avancar();
+  await t.b.escrever('Outro texto');
+  assert.ok([...t.local.dados.keys()].some(k => k.includes('#')));
+  t.a.mesa.$('codex-form').requestSubmit(); await t.a.mesa.esperar(20);
+  assert.equal([...t.local.dados.keys()].filter(k => k.startsWith(PREFIXO + 'pergunta')).length, 0, 'nada fica no navegador');
+});
 
 test('A6 (fechada): pagehide durante uma gravação em voo reenvia o texto novo com keepalive ao fim do voo', async () => {
     const rascunhos = servidorRascunhos(), pendentes = segurar(rascunhos);
