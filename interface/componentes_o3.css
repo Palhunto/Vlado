@@ -801,3 +801,8 @@ button[aria-disabled="true"]{cursor:progress}
 .redacao-decisoes{display:flex;flex-wrap:wrap;gap:8px}
 .redacao-so-editor{color:var(--theme-muted)}
 @media (max-width:1023px){.redacao-decisoes{flex-direction:column}.redacao-decisoes>button{width:100%;min-height:48px}}
+
+/* O custo da pergunta em reais (custo.js; componentes.md#custo-pergunta): a linha da estimativa abaixo do campo, em 14 muted; o aviso de cota vira linha de aviso com "!". */
+.custo-linha{margin:4px 0 8px;color:var(--theme-muted)}
+.custo-aviso{color:var(--theme-warning);font-weight:600}
+#codex-execucao-gasto,#codex-custo-final{color:var(--theme-muted)}

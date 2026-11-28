@@ -1,0 +1,96 @@
+'use strict';
+// O custo da pergunta em reais, antes, durante e depois (Onda 4, item 4, CUS-02; docs/design/componentes.md#custo-pergunta; contrato: CONTRATO_CUSTO_ONDA4, Viga).
+// Antes: a estimativa abaixo do campo (codex-estimativa); durante: o gasto até agora no bloco de execução; depois: o valor da análise e, se parou, "Parou na etapa N de M".
+// Valores em reais chegam como texto decimal com ponto e duas casas ("1.32") e saem no formato brasileiro nos dois idiomas ("R$ 1,32"). Nunca "R$ 0,00" por falta de dado:
+// sem valor, a tela não mostra número. O saldo nunca aparece aqui: ele fica só no cartão da cota.
+window.Custo = (() => {
+  const t = (texto, vars) => window.I18N ? window.I18N.t(texto, vars)
+    : Object.entries(vars || {}).reduce((fim, [nome, valor]) => fim.split(`{${nome}}`).join(String(valor)), texto);
+  const numero = valor => { const n = Number(valor); return Number.isFinite(n) ? n : null; };
+  const formato = n => new Intl.NumberFormat('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2}).format(n);
+  const reais = valor => { const n = numero(valor); return n === null ? '' : `R$ ${formato(n)}`; };
+  // Valor real abaixo de um centavo: "menos de R$ 0,01" (o servidor manda "0.00" com abaixo_de_um_centavo: true)
+  const valor = (v, abaixo = false) => v === undefined || v === null || v === '' ? '' : abaixo ? t('menos de R$ 0,01') : reais(v);
+  // Faixa com o símbolo uma vez só: "R$ 0,90 a 1,40" / "R$ 0,90 to 1,40"; mínimo igual ao máximo: um valor só
+  const faixa = (min, max) => {
+    const a = numero(min), b = numero(max);
+    if (a === null || b === null) return '';
+    if (a === b) return b < 0.01 ? t('menos de R$ 0,01') : reais(b);
+    return t('{min} a {max}', {min: reais(a), max: formato(b)});
+  };
+
+  const LINHA = 'Trechos vão ao provedor de IA';
+  let ultima = '', bloqueado = false, pedido = 0;
+  const linha = () => document.getElementById('codex-custo');
+  const caixaDoLimite = () => document.getElementById('codex-custo-limite');
+  const capaz = () => !window.Sessao?.pode || window.Sessao.pode('codex-estimativa');
+  const avisarMudanca = () => { try { window.dispatchEvent(new Event('custo-mudou')); } catch (_) { /* sem evento */ } };
+
+  // A linha da estimativa, por caso (a tabela do Traço): histórico ou preços, pergunta ou complemento, chave da redação, aviso de cota
+  function desenhar(r) {
+    const el = linha(), caixa = caixaDoLimite(); if (!el) return;
+    const e = r?.estimativa, aviso = r?.aviso;
+    const limite = aviso?.codigo === 'limite_atingido';
+    if (caixa) { caixa.hidden = !limite; caixa.replaceChildren(); }
+    if (limite && caixa) {
+      const titulo = element('p', undefined, 'estado-titulo'), sinal = element('span', '!', 'estado-sinal-texto'); sinal.setAttribute('aria-hidden', 'true'); titulo.append(sinal, element('span', t('Limite atingido')));
+      caixa.append(titulo, element('p', aviso.mensagem || '', 'estado-texto'));
+    }
+    if (bloqueado !== limite) { bloqueado = limite; avisarMudanca(); }
+    el.className = 'small custo-linha';
+    if (!e || !faixa(e.minimo_brl, e.maximo_brl)) { el.textContent = t(LINHA); return; }
+    const f = faixa(e.minimo_brl, e.maximo_brl), partes = [];
+    if (aviso?.codigo === 'pode_parar_no_meio') {
+      el.className = 'small custo-linha custo-aviso';
+      el.textContent = `${t('! Custo estimado: {faixa}, mais do que resta na sua cota. A análise pode parar no meio.', {faixa: f})}`;
+      return;
+    }
+    const rotulo = e.tipo === 'complemento' ? t('Custo estimado do complemento: {faixa}', {faixa: f}) : t('Custo estimado: {faixa}', {faixa: f});
+    if (e.base === 'precos') partes.push(t('pelos preços do modelo (ainda sem perguntas para comparar)'));
+    if (e.chave === 'redacao') partes.push(t('pago pela chave da redação'));
+    el.textContent = `${rotulo}${partes.length ? `, ${partes.join(', ')}` : ''} · ${t('trechos vão ao provedor de IA')}`;
+  }
+
+  // Pede uma vez quando a área de pergunta abre e de novo quando a conversa muda (a resposta não depende do texto digitado). Erro da rota é o mesmo que sem estimativa.
+  async function atualizar(caso, conversa, forcar = false) {
+    const chave = `${caso || ''}|${conversa || ''}`;
+    if (!caso || !linha()) return;
+    if (!forcar && chave === ultima) return;
+    ultima = chave; const minha = ++pedido;
+    if (!capaz()) { desenhar(null); return; }
+    let r = null;
+    try { r = await api('codex-estimativa', {caso, ...(conversa ? {conversa} : {})}); } catch (_) { r = null; }
+    if (minha !== pedido) return;
+    desenhar(r);
+  }
+
+  // Durante: o gasto até agora. O servidor manda a soma da rodada em curso na conversa (custo_rodada_brl); sem ela, soma o custo_brl de cada evento de uso. Não é região viva.
+  let somado = null;
+  const gasto = () => document.getElementById('codex-execucao-gasto');
+  function somarUso(v) { const n = numero(v); if (n === null) return; somado = (somado || 0) + n; }
+  function zerarSoma() { somado = null; }
+  // Com a análise em curso: "Gasto até agora"; parada (Parar, teto ou erro): "Parou na etapa N de M · R$ X até aqui"
+  function mostrarGasto(run, ativo, custos) {
+    const el = gasto(); if (!el) return;
+    const dado = run && run.custo_rodada_brl !== undefined && run.custo_rodada_brl !== null ? run.custo_rodada_brl : somado;
+    const texto = ativo && dado !== null && dado !== undefined ? valor(typeof dado === 'number' ? dado.toFixed(2) : dado, run?.abaixo_de_um_centavo) : '';
+    const parada = !ativo ? parou(doRodada(custos, run?.rodada)) : '';
+    el.textContent = texto ? t('Gasto até agora: {valor}', {valor: texto}) : parada; el.hidden = !(texto || parada);
+  }
+
+  // Depois: o valor de cada análise. `custos` é {rodada: {custo_brl, estado, etapa?, etapas?, abaixo_de_um_centavo?}} (codex-listar); a rodada sem valor não aparece e a tela não inventa um.
+  const doRodada = (custos, rodada) => (custos && rodada && custos[rodada]) || null;
+  function parou(c) {
+    if (!c || c.estado === 'concluido' || valor(c.custo_brl, c.abaixo_de_um_centavo) === '') return '';
+    return c.etapa && c.etapas ? t('Parou na etapa {n} de {m} · {valor} até aqui', {n: c.etapa, m: c.etapas, valor: valor(c.custo_brl, c.abaixo_de_um_centavo)})
+      : t('Parou · {valor} até aqui', {valor: valor(c.custo_brl, c.abaixo_de_um_centavo)});
+  }
+  function mostrarFinal(run, custos, ativo) {
+    const el = document.getElementById('codex-custo-final'); if (!el) return;
+    const c = doRodada(custos, run?.rodada), v = c ? valor(c.custo_brl, c.abaixo_de_um_centavo) : run?.custo_rodada_brl !== undefined && run?.custo_rodada_brl !== null ? valor(run.custo_rodada_brl, run.abaixo_de_um_centavo) : '';
+    const concluida = !ativo && (c ? c.estado === 'concluido' : run?.estado === 'concluido');
+    el.textContent = concluida && v ? t('Custo desta análise: {valor}', {valor: v}) : ''; el.hidden = !(concluida && v);
+  }
+
+  return {atualizar, bloqueado: () => bloqueado, desenhar, somarUso, zerarSoma, mostrarGasto, mostrarFinal, doRodada, parou, valor, faixa, reais};
+})();

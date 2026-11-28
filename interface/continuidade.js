@@ -700,13 +700,16 @@ window.Continuidade = (() => {
     });
     item.append(link); return item;
   }
+  // O valor da análise depois da data ("· R$ 1,32"): só quando o servidor tem o valor gravado; nunca "R$ 0,00" por falta de dado
+  const valorDe = item => (item && window.Custo ? window.Custo.valor(item.custo_brl, item.abaixo_de_um_centavo) : '');
+  const comValor = (texto, item) => { const v = valorDe(item); return v ? `${texto} · ${v}` : texto; };
   function concluidos(dados) {
     const itens = [Leitura.quantidade(dados.documentos.cadastrados, 'documento cadastrado', 'documentos cadastrados')];
     const r = dados.rodada;
     // uma revisão final publicada fora da Mesa (rodada do agente de chat) encerra a análise sem etapas aceitas: diz de onde veio, em vez de «concluída até a etapa …»
-    if (r && r.concluida && r.feita_fora_da_mesa) itens.push(t('Análise {id} feita fora da Mesa.', {id: r.id}));
-    else if (r && r.concluida) itens.push(t('Análise {id} concluída: todas as etapas aceitas.', {id: r.id}));
-    else if (r && r.etapa_concluida) itens.push(t('Análise {id}: concluída até a etapa «{etapa}».', {id: r.id, etapa: etapa(r.etapa_concluida)}));
+    if (r && r.concluida && r.feita_fora_da_mesa) itens.push(comValor(t('Análise {id} feita fora da Mesa.', {id: r.id}), r));
+    else if (r && r.concluida) itens.push(comValor(t('Análise {id} concluída: todas as etapas aceitas.', {id: r.id}), r));
+    else if (r && r.etapa_concluida) itens.push(comValor(t('Análise {id}: concluída até a etapa «{etapa}».', {id: r.id, etapa: etapa(r.etapa_concluida)}), r));
     for (const q of dados.quadros) if (!q.erro && q.total && !q.pendentes) itens.push(t({hipoteses: 'Hipóteses sem pendência: {n}', diligencias: 'Diligências encerradas: {n}', tabelas: 'Tabelas sem célula pendente: {n}'}[q.quadro], {n: q.total}));
     return itens;
   }
@@ -719,7 +722,7 @@ window.Continuidade = (() => {
     if (r && !r.concluida) itens.push(ligacao(r.estado_legivel && r.revisao_publicada && r.proxima_etapa === 'sintese' ? t('Análise {id}: a síntese foi publicada, mas a etapa «{etapa}» ainda não foi registrada.', {id: r.id, etapa: etapa(r.proxima_etapa)})
       : r.estado_legivel ? t('Análise {id}: próxima etapa «{etapa}»', {id: r.id, etapa: etapa(r.proxima_etapa)})
       : t('Análise {id}: não foi possível ler o progresso.', {id: r.id}), 'conversa'));
-    for (const c of dados.conversas_interrompidas) itens.push(ligacao(t('Conversa interrompida, pronta para retomar: {titulo}', {titulo: c.titulo || c.id}), c.area));
+    for (const c of dados.conversas_interrompidas) itens.push(ligacao(comValor(t('Conversa interrompida, pronta para retomar: {titulo}', {titulo: c.titulo || c.id}), c), c.area));
     for (const q of dados.quadros) {
       const [texto, erro] = QUADROS[q.quadro] || ['{n}', ''];
       if (q.erro) itens.push(ligacao(t(erro), q.area)); else if (q.pendentes) itens.push(ligacao(t(texto, {n: q.pendentes}), q.area));
