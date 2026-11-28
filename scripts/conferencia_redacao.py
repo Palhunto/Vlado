@@ -668,11 +668,22 @@ def _revisao_perdida(claim, historico):
     return {'decisao': revisao['decisao'], 'por': revisao.get('responsavel'), 'em_utc': evento['em_utc'], 'observacao': revisao.get('observacao') or None}
 
 
-def previa_nova_versao(root, case, texto_id, texto) -> dict:
+def token_da_reabertura(texto_id, versao_atual, revisoes, texto, titulo) -> str:
+    """A confirmação da reabertura: o hash do conjunto **ordenado** das revisões que a nova versão apaga (cada uma pelo id da afirmação e a sequência do
+    evento da revisão), mais o texto e o título que vão ser gravados. A prévia o devolve; a gravação o recalcula sobre o que de fato vai gravar e exige
+    igualdade: uma prévia velha (outro texto, outro título, outras revisões) nunca confirma o que não mostrou."""
+    corpo = json.dumps({'texto_id': texto_id, 'versao': versao_atual, 'revisoes': sorted(revisoes),
+                        'texto_sha256': hashlib.sha256(texto.encode('utf-8')).hexdigest(),
+                        'titulo_sha256': hashlib.sha256(titulo.encode('utf-8')).hexdigest()}, sort_keys=True)
+    return hashlib.sha256(corpo.encode('utf-8')).hexdigest()
+
+
+def previa_nova_versao(root, case, texto_id, texto, titulo=None) -> dict:
     """``redacao-nova-versao-previa``: o que acontece com cada afirmação se este texto virar a próxima versão, sem gravar nada: as que **ficam**
     (iguais: mantêm vínculos e revisão), as **reabertas** (alteradas: os vínculos seguem, a revisão humana não vale para o texto novo), as
-    **novas** e as **removidas** (a revisão delas se perde, e o pedido de ajuste aberto também, porque a frase sai). ``revisoes_afetadas`` é o número
-    que a tela pede para a pessoa confirmar (``confirmar_reabertura``)."""
+    **novas** e as **removidas** (a revisão delas se perde, e o pedido de ajuste aberto também, porque a frase sai). ``revisoes_afetadas`` é o número a
+    mostrar; ``confirmar_reabertura`` é o **token** a mandar de volta para confirmar (``None`` se nenhuma revisão se perde): vale só para este texto, este
+    título e este conjunto de revisões. ``titulo``: o que vai ser gravado (o atual, se omitido)."""
     record = detalhe(root, case, texto_id)
     atual = record['estado']
     historico = record['historico']
@@ -681,7 +692,8 @@ def previa_nova_versao(root, case, texto_id, texto) -> dict:
     pedidos, _ = _pedidos_abertos(historico, atual)
     antigas = {a['id']: a for a in atual['afirmacoes']}
     novas = _reconciliar_uma_vez(texto_id, atual['versao'] + 1, novo_texto, atual['afirmacoes']) if novo_texto != atual['texto'] else deepcopy(atual['afirmacoes'])
-    ficam, reabertas, inseridas, ids_novos = [], [], [], set()
+    ficam, reabertas, inseridas, ids_novos, revisoes = [], [], [], set(), []
+    titulo_final = atual['titulo'] if titulo is None else ev.texto(titulo, 'Título do texto', 300)
     for n in novas:
         ids_novos.add(n['id'])
         if n['id'] in antigas:
@@ -689,6 +701,8 @@ def previa_nova_versao(root, case, texto_id, texto) -> dict:
         elif n.get('anterior_id') in antigas:
             velha = antigas[n['anterior_id']]
             ids_novos.add(n['anterior_id'])
+            if velha.get('revisao_humana'):
+                revisoes.append(f'{velha["id"]}#{velha["revisao_humana"]["sequencia"]}')
             reabertas.append({'identificador': identificadores[velha['id']], 'frase_anterior': velha['texto'], 'frase_nova': n['texto'],
                               'perde_a_revisao': _revisao_perdida(velha, historico), 'vinculos_que_seguem': len(velha['evidencias']),
                               'pedido_de_ajuste_aberto': velha['id'] in pedidos})
@@ -697,10 +711,12 @@ def previa_nova_versao(root, case, texto_id, texto) -> dict:
     removidas = [{'identificador': identificadores[a['id']], 'frase': a['texto'], 'perde_a_revisao': _revisao_perdida(a, historico),
                   'perde_os_vinculos': len(a['evidencias']),  # a frase sai do texto e leva os vínculos com ela (a reaberta os mantém)
                   'pedido_de_ajuste_aberto': a['id'] in pedidos} for i, a in antigas.items() if i not in ids_novos]
+    revisoes += [f'{a["id"]}#{a["revisao_humana"]["sequencia"]}' for i, a in antigas.items() if i not in ids_novos and a.get('revisao_humana')]
     afetadas = sum(1 for x in (*reabertas, *removidas) if x['perde_a_revisao'])
     return {'caso': case, 'id': texto_id, 'versao_atual': atual['versao'], 'versao_nova': atual['versao'] + (1 if novo_texto != atual['texto'] else 0),
             'texto_mudou': novo_texto != atual['texto'], 'ficam': ficam, 'reabertas': reabertas, 'novas': inseridas, 'removidas': removidas,
-            'revisoes_afetadas': afetadas, 'precisa_confirmar': afetadas > 0, 'confirmar_reabertura': afetadas}
+            'revisoes_afetadas': afetadas, 'precisa_confirmar': afetadas > 0,
+            'confirmar_reabertura': token_da_reabertura(texto_id, atual['versao'], revisoes, novo_texto, titulo_final.strip()) if afetadas else None}
 
 
 def nova_versao(root, data, conta=None):
@@ -709,15 +725,17 @@ def nova_versao(root, data, conta=None):
     revisões afetadas (a ``redacao-nova-versao-previa`` o diz): do contrário, ``reabertura_pendente``, e nada é gravado."""
     _campos(data, {'id', 'anterior_sha256', 'titulo', 'texto', 'confirmar_reabertura'})
     confirmada = data.get('confirmar_reabertura')
-    if 'confirmar_reabertura' in data and (type(confirmada) is not int or confirmada < 0):
-        raise ValueError('Confirmação da reabertura inválida: envie o número de revisões afetadas.')
+    if 'confirmar_reabertura' in data and (not isinstance(confirmada, str) or not re.fullmatch(r'[a-f0-9]{64}', confirmada)):
+        raise ValueError('Confirmação da reabertura inválida: envie o token que a prévia devolveu.')
     corpo = {k: v for k, v in _sem_cr(data).items() if k != 'confirmar_reabertura'}
     if isinstance(corpo.get('texto'), str):
-        previa = previa_nova_versao(root, data.get('caso'), data.get('id'), corpo['texto'])
-        if previa['precisa_confirmar'] and confirmada != previa['revisoes_afetadas']:
+        # A conta é feita sobre o que de fato vai ser gravado (o texto e o título deste pedido, o estado de agora): o token da prévia só serve se nada
+        # disso mudou desde que a pessoa a viu.
+        previa = previa_nova_versao(root, data.get('caso'), data.get('id'), corpo['texto'], corpo.get('titulo'))
+        if previa['precisa_confirmar'] and confirmada != previa['confirmar_reabertura']:
             raise ValueError(f'Reabertura pendente: esta versão apaga a revisão de {previa["revisoes_afetadas"]} afirmação(ões) já revisada(s) '
                              f'(as reabertas e as que saem do texto). Confira a lista e confirme enviando confirmar_reabertura = '
-                             f'{previa["revisoes_afetadas"]}. Nada foi gravado.')
+                             f'{previa["confirmar_reabertura"]}. Nada foi gravado.')
     return _salvar(root, corpo, conta)
 
 

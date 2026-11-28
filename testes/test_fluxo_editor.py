@@ -26,7 +26,8 @@ def nova_versao_confirmada(root, data, conta=None):
     """A nova versão que o repórter confirma depois de ver a prévia: manda ``confirmar_reabertura`` com o número de revisões que ela apaga (este arquivo
     testa o fluxo do pedido de ajuste, não a confirmação, que está em ``test_reabertura``)."""
     if isinstance(data.get('texto'), str):
-        data = {**data, 'confirmar_reabertura': redacao.previa_nova_versao(root, data['caso'], data['id'], data['texto'])['revisoes_afetadas']}
+        token = redacao.previa_nova_versao(root, data['caso'], data['id'], data['texto'], data.get('titulo'))['confirmar_reabertura']
+        data = {**data, **({'confirmar_reabertura': token} if token else {})}
     return redacao.nova_versao(root, data, conta)
 
 

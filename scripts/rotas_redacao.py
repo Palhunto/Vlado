@@ -28,7 +28,7 @@ _REDACAO = {'redacao-criar': redacao.criar, 'redacao-nova-versao': redacao.nova_
 _ENTREVISTAS = {'entrevistas-preparar': entrevistas.preparar, 'entrevistas-editar': entrevistas.editar,
                 'entrevistas-responder': entrevistas.responder}
 _CAMPOS = {'redacao-listar': {'caso'}, 'redacao-pendencias': {'caso'}, 'redacao-conferir': {'caso', 'id'}, 'redacao-dividir': {'caso', 'texto'},
-           'redacao-nova-versao-previa': {'caso', 'id', 'texto'},
+           'redacao-nova-versao-previa': {'caso', 'id', 'texto', 'titulo'},
            'entrevistas-lacunas': {'caso'}, 'entrevistas-listar': {'caso'}, 'entrevistas-detalhe': {'caso', 'id'},
            'entrevistas-exportar': {'caso', 'ids', 'formato', 'ente'}}
 
@@ -55,7 +55,7 @@ def executar(root, operation, data, conta=None, casos=None):
     if operation == 'redacao-nova-versao-previa':
         if not isinstance(data.get('texto'), str):
             raise ValueError('Texto da reportagem: informe texto válido.')
-        return redacao.previa_nova_versao(root, case, data.get('id'), data['texto'])
+        return redacao.previa_nova_versao(root, case, data.get('id'), data['texto'], data.get('titulo'))
     if operation == 'entrevistas-lacunas':
         return entrevistas.lacunas(root, case)
     if operation == 'entrevistas-listar':
