@@ -225,15 +225,16 @@
   // Um registro de origem de fonte protegida divergente ou ilegível NÃO tira a proteção: o documento fica protegido até alguém conferir (e, se não se sabe de qual era, todos). O inventário
   // traz origens_divergentes[] ({id, erro, documento_id|null}), origens_divergentes_sem_documento e, em cada documento, origem_divergente. A tela avisa; o texto do erro (do ambiente) não aparece.
   const origens = (() => {
-    const s = {n: 0, semDocumento: false};
+    const s = {n: 0, semDocumento: false, marcados: false};   // marcados: todos os documentos vieram com origem_divergente, mesmo sem a lista (a pasta das origens virou arquivo)
     let anunciado = '';   // o estado já anunciado: o role=status só entra quando o estado muda, não a cada atualização do inventário nem a cada troca de idioma
     function desenhar() {
       const alvo = document.getElementById('documentos-origens'); if (!alvo) return;
-      alvo.replaceChildren(); alvo.hidden = s.n === 0; if (!s.n) { anunciado = ''; return; }
+      const aviso0 = s.n > 0 || s.marcados;
+      alvo.replaceChildren(); alvo.hidden = !aviso0; if (!aviso0) { anunciado = ''; return; }
       const aviso = no('p', 'notice docs-origens-aviso', '');
-      const estado = `${s.n}|${s.semDocumento}`; if (estado !== anunciado) { aviso.setAttribute('role', 'status'); anunciado = estado; }
+      const estado = `${s.n}|${s.semDocumento}|${s.marcados}`; if (estado !== anunciado) { aviso.setAttribute('role', 'status'); anunciado = estado; }
       // Regra da união (Prumo c09ee7a): qualquer divergência protege TODOS os documentos (origens_divergentes_sem_documento vem true); um servidor mais antigo ainda marca só o documento do registro.
-      const texto = s.semDocumento
+      const texto = !s.n ? 'Há um problema nos registros de origem; todos os documentos desta apuração ficam protegidos até alguém conferir.' : s.semDocumento
         ? (s.n === 1 ? 'Há um registro de origem com problema; todos os documentos desta apuração ficam protegidos até alguém conferir.' : 'Há {n} registros de origem com problema; todos os documentos desta apuração ficam protegidos até alguém conferir.')
         : (s.n === 1 ? 'Há um registro de origem com problema; o documento fica protegido até alguém conferir.' : 'Há {n} registros de origem com problema; os documentos ficam protegidos até alguém conferir.');
       aviso.append(window.Estados.sinal('parcial'), t(texto, {n: s.n}));
@@ -242,7 +243,8 @@
     return {
       definir(inventario) {
         const l = Array.isArray(inventario?.origens_divergentes) ? inventario.origens_divergentes : [];
-        s.n = l.length; s.semDocumento = s.n > 0 && inventario.origens_divergentes_sem_documento === true; desenhar();
+        const docs = Array.isArray(inventario?.documentos) ? inventario.documentos : [];
+        s.n = l.length; s.semDocumento = s.n > 0 && inventario.origens_divergentes_sem_documento === true; s.marcados = docs.length > 0 && docs.every(d => d?.origem_divergente === true); desenhar();
       },
       estado: () => ({...s}), redesenhar: desenhar,
     };

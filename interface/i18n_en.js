@@ -1105,6 +1105,7 @@ window.VLADO_I18N_EN = {
     "A hora foi informada em {a} ({ua}) e a contagem vale no fuso do sistema que recebeu o pedido ({b}, {ub}): no horário do sistema o registro foi às {hora} de {data}.": "The time was entered in {a} ({ua}) and the count uses the time zone of the system that received the request ({b}, {ub}): in the system’s time the filing was at {hora} on {data}.",
     "Os prazos estão suspensos desde {desde}, sem data de fim registrada. O Vlado recalcula quando a suspensão terminar.": "Deadlines have been suspended since {desde}, with no end date recorded. Vlado recalculates when the suspension ends.",
     // A proteção falha fechada (documentos.js; CONTRATO_DOSSIE)
+    "Há um problema nos registros de origem; todos os documentos desta apuração ficam protegidos até alguém conferir.": "There is a problem with the source records; all documents in this investigation stay protected until someone checks.",
     "Há um registro de origem com problema; o documento fica protegido até alguém conferir.": "There is a source record with a problem; the document stays protected until someone checks it.",
     "Há {n} registros de origem com problema; os documentos ficam protegidos até alguém conferir.": "There are {n} source records with a problem; the documents stay protected until someone checks them.",
     "Há um registro de origem com problema; todos os documentos desta apuração ficam protegidos até alguém conferir.": "There is a source record with a problem; all documents in this investigation stay protected until someone checks it.",
@@ -2899,7 +2900,8 @@ window.VLADO_I18N_EN = {
      limite_de_documentos: "Batch not registered: the investigation has {usados} of {limite} documents, and this batch needs {faltam} more slot(s) than are free. No file in this batch was confirmed. Split the batch or ask the operator to raise the limit.",
       reabertura_pendente: "Reopening pending: this version erases the review of {afetadas} claim(s). Confirm it before sending. Nothing was saved.",
        confirmacao_invalida: "The confirmation is not valid for this text. Review what changes again before sending.",
- afirmacao_sem_suporte_vinculado: "This claim has no linked supporting evidence. Record an adjustment or insufficient support, as you judge.",
+        protecao_nao_se_retira: "Source protection cannot be removed in this version.",
+afirmacao_sem_suporte_vinculado: "This claim has no linked supporting evidence. Record an adjustment or insufficient support, as you judge.",
     redacao_sem_alteracao: "Nothing changed; send a new version, other links or another decision.",
     redacao_texto_invalido: "Story text: enter valid text.",
     redacao_afirmacoes_demais: "The text has more than {limite} claims; split the review into parts.",
