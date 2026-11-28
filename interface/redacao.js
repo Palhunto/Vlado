@@ -325,6 +325,7 @@
           if (r.vinculos_que_seguem) li.append(element('br'), element('span', t(r.vinculos_que_seguem === 1 ? '1 vínculo segue.' : '{n} vínculos seguem.', {n: r.vinculos_que_seguem}), 'small'));
           if (r.pedido_de_ajuste_aberto) li.append(element('br'), element('span', t('! Há um pedido de ajuste aberto nesta afirmação.'), 'small redacao-previa-pedido')); return li; }),
         listaDaPrevia(t('Removidas'), p.removidas, r => { const li = element('li'); li.append(element('strong', r.identificador || ''), ' ', Q.dado('span', `“${r.frase}”`), element('br'), element('span', perda(r.perde_a_revisao), 'small'));
+          if (r.perde_os_vinculos) li.append(element('br'), element('span', t(r.perde_os_vinculos === 1 ? '1 vínculo sai com a frase.' : '{n} vínculos saem com a frase.', {n: r.perde_os_vinculos}), 'small'));
           if (r.pedido_de_ajuste_aberto) li.append(element('br'), element('span', t('! O pedido de ajuste aberto se perde junto com a frase.'), 'small redacao-previa-pedido')); return li; }),
         listaDaPrevia(t('Novas'), p.novas, r => Q.dado('li', `“${r.frase}”`)),
         listaDaPrevia(t('Ficam como estão'), p.ficam, r => Q.dado('li', `${r.identificador || ''} “${r.frase}”`), false),
@@ -336,7 +337,8 @@
       const acoes = element('div', undefined, 'actions redacao-previa-acoes');
       const voltar = Q.botao(t('Voltar a editar')); voltar.addEventListener('click', aoVoltar);
       const enviar = Q.botao(t(confirma ? 'Confirmar e enviar a nova versão' : 'Enviar a nova versão'), ''); enviar.dataset.confirma = String(confirma);
-      enviar.addEventListener('click', () => aoEnviar(confirma ? afetadas : undefined, enviar));
+      // o token que a prévia mandou confirmar (64 hexadecimais, ligado ao texto, ao título e às revisões de agora) vai de volta exatamente como veio; a tela não o calcula
+      enviar.addEventListener('click', () => aoEnviar(confirma && p.confirmar_reabertura ? p.confirmar_reabertura : undefined, enviar));
       acoes.append(voltar, enviar); caixa.append(acoes);
       return caixa;
     }
@@ -358,12 +360,17 @@
         controle = window.Rascunhos.registrar({origem: form, ancora: campoTexto, alvo: () => ({caso: casoId, tela: `redacao-texto/${visao.id}`}),
           ler: () => ({anterior_sha256: base, texto: texto.value, titulo: titulo.value}),
           aplicar: c => {
-            if (typeof c.titulo === 'string') titulo.value = c.titulo; if (typeof c.texto === 'string') texto.value = c.texto;
+            descartarPrevia(); if (typeof c.titulo === 'string') titulo.value = c.titulo; if (typeof c.texto === 'string') texto.value = c.texto;
             if (c.anterior_sha256 && c.anterior_sha256 !== visao.sha256) aviso(aviso2, t('O texto mudou desde o seu rascunho. Confira a versão atual antes de enviar.'), true);
           }});
         controle.abrir();
       }
-      const voltarAoTexto = () => { area.replaceChildren(); erro.hidden = true; revisar.disabled = false; texto.focus(); };
+      // A prévia vale para ESTE texto: enquanto está aberta, o texto e o título ficam só leitura e o envio manda exatamente o texto da prévia (B1 da Coruja). Editar descarta a prévia e pede outra.
+      let congelado = null;
+      const travar = ligado => { texto.readOnly = ligado; titulo.readOnly = ligado; texto.setAttribute('aria-readonly', String(ligado)); titulo.setAttribute('aria-readonly', String(ligado)); };
+      const descartarPrevia = () => { if (!congelado) return; congelado = null; travar(false); area.replaceChildren(); erro.hidden = true; revisar.disabled = false; };
+      const voltarAoTexto = () => { descartarPrevia(); area.replaceChildren(); erro.hidden = true; revisar.disabled = false; texto.focus(); };
+      for (const campo of [texto, titulo]) campo.addEventListener('input', descartarPrevia);
       const nomeDeAutor = () => (comConta() ? '' : autor.value);
       async function pedirPrevia(motivo) {
         erro.hidden = true;
@@ -371,22 +378,31 @@
         if (!comConta() && !autor.value.trim()) { aviso(erro, t('Escreva o seu nome.'), true); erro.hidden = false; autor.focus(); return; }
         revisar.disabled = true; area.replaceChildren(element('p', t('Calculando o que muda…'), 'small'));
         try {
-          const p = await api('redacao-nova-versao-previa', {caso: casoId, id: visao.id, texto: texto.value});
+          const enviado = {texto: texto.value, titulo: titulo.value};
+          // o título entra no token: se vai no envio, vai também na prévia
+          const p = await api('redacao-nova-versao-previa', {caso: casoId, id: visao.id, texto: enviado.texto, ...(enviado.titulo !== visao.titulo ? {titulo: enviado.titulo} : {})});
+          congelado = {...enviado, p}; travar(true);
           area.replaceChildren(previaDaVersao(p, voltarAoTexto, enviar)); if (typeof motivo === 'string') { aviso(erro, motivo, true); erro.hidden = false; }
           area.querySelector('h4')?.setAttribute('tabindex', '-1'); area.querySelector('h4')?.focus();
         } catch (e) { area.replaceChildren(); aviso(erro, e.message, true); erro.hidden = false; revisar.disabled = false; }
       }
       async function enviar(confirmar, botao) {
+        if (!congelado || texto.value !== congelado.texto || titulo.value !== congelado.titulo) { descartarPrevia(); aviso(erro, t('O texto mudou depois da prévia. Revise o que muda de novo antes de enviar.'), true); erro.hidden = false; return; }
+        const previa = congelado;
         botao.disabled = true; const rotulo = botao.textContent; botao.textContent = t('Registrando…');
         try {
-          const nova = await api('redacao-nova-versao', {caso: casoId, requisicao_id: rid(), autor: nomeDeAutor(), id: visao.id, anterior_sha256: visao.sha256, texto: texto.value, ...(titulo.value !== visao.titulo ? {titulo: titulo.value} : {}),
+          const nova = await api('redacao-nova-versao', {caso: casoId, requisicao_id: rid(), autor: nomeDeAutor(), id: visao.id, anterior_sha256: visao.sha256, texto: previa.texto, ...(previa.titulo !== visao.titulo ? {titulo: previa.titulo} : {}),
             ...(confirmar !== undefined ? {confirmar_reabertura: confirmar} : {})});
           controle?.concluir(); conferencia(painel, casoId, nova); Q.sugestoes?.anunciar?.(t('Nova versão registrada.'));
         } catch (e) {
           botao.disabled = false; botao.textContent = rotulo;
           if (e.result?.codigo === 'reabertura_pendente') {
             // a revisão mudou no meio do caminho: a lista de novo, com o que vale agora
-            await pedirPrevia(e.message);
+            const n = Number.isInteger(e.result?.parametros?.afetadas) ? e.result.parametros.afetadas : null;
+            descartarPrevia(); texto.readOnly = false; titulo.readOnly = false;
+            await pedirPrevia(n === null ? t('A revisão mudou desde a prévia. Confira a lista abaixo e confirme de novo. Nada foi gravado.')
+              : t(n === 1 ? 'A revisão mudou desde a prévia: esta versão apaga a revisão de 1 afirmação. Confira a lista abaixo e confirme de novo. Nada foi gravado.'
+                : 'A revisão mudou desde a prévia: esta versão apaga a revisão de {n} afirmações. Confira a lista abaixo e confirme de novo. Nada foi gravado.', {n}));
           } else { aviso(erro, e.message, true); erro.hidden = false; }
         }
       }
