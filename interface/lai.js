@@ -51,9 +51,11 @@ window.Lai = (() => {
 
   // ---------- Pedaços de tela ----------
   const no = (tag, texto, classe) => element(tag, texto, classe);
+  // atenção: "!" em aviso; vencido: "✕" em erro (cor nunca é o único sinal); info: nota discreta
   const aviso = (texto, nivel = 'atencao') => {
-    const p = no('p', undefined, nivel === 'atencao' || nivel === 'aviso' ? 'notice lai-aviso' : 'small lai-nota');
-    if (nivel === 'atencao' || nivel === 'aviso') { const sinal = no('span', '!', 'estado-sinal-texto'); sinal.setAttribute('aria-hidden', 'true'); p.append(sinal, ' '); }
+    const erro = nivel === 'vencido' || nivel === 'erro', forte = erro || nivel === 'atencao' || nivel === 'aviso';
+    const p = no('p', undefined, forte ? `notice lai-aviso${erro ? ' lai-aviso-erro' : ''}` : 'small lai-nota');
+    if (forte) { const sinal = no('span', erro ? '✕' : '!', 'estado-sinal-texto'); sinal.setAttribute('aria-hidden', 'true'); p.append(sinal, ' '); }
     p.append(no('span', texto)); return p;
   };
   const link = (rotulo, aoClicar) => { const b = no('button', rotulo, 'link-botao'); b.type = 'button'; b.addEventListener('click', aoClicar); return b; };
@@ -166,13 +168,16 @@ window.Lai = (() => {
   const campoTexto = (maximo, tipo = 'text') => { const i = no('input'); i.type = tipo; if (maximo) i.maxLength = maximo; return i; };
 
   // `diligencia`: o cartão de diligência do tipo "Pedido via LAI" a que o pedido nasce ligado
-  function registrarProtocolo({caso, diligencia, aoSalvar, aoFechar}) {
+  function registrarProtocolo({caso, diligencia, aoSalvar, aoFechar, inicial = {}}) {
     const dialogo = no('dialog', undefined, 'human-review-dialog lai-dialogo'); dialogo.setAttribute('aria-labelledby', 'lai-protocolo-titulo');
     const titulo = no('h2', t('Registrar protocolo'), 'form-titulo'); titulo.id = 'lai-protocolo-titulo'; titulo.tabIndex = -1;
     const form = no('form', undefined, 'lai-form'); form.noValidate = true;
     const e = {esfera: 'federal', poder: 'executivo', uf: '', municipio: '', orgao: diligencia?.diligencia?.destinatario || '', data: '', hora: '', fuso: '', numero: '', canal: 'falabr', canalOutro: '', identidade: false, autor: '', informar: false};
     const navegador = (() => { try { return GRUPO_DO_FUSO[Intl.DateTimeFormat().resolvedOptions().timeZone] || ''; } catch (_) { return ''; } })();
     e.fuso = navegador || 'America/Sao_Paulo';
+    // o que o servidor já sabe do pedido novo (refazer o pedido): órgão, esfera, poder, canal e identidade
+    for (const k of ['esfera', 'poder', 'uf', 'municipio', 'orgao', 'canal']) if (typeof inicial[k] === 'string') e[k] = inicial[k];
+    if (typeof inicial.identidade_preservada === 'boolean') e.identidade = inicial.identidade_preservada;
     const prazos = {nome: '', artigo: '', url: '', resposta: '', prorrogacao: '', tipo_dia: 'corridos', inicio: 'dia_seguinte', instancias: [{nome: '', recorrer: '', decidir: ''}]};
 
     // esfera, poder, ente
@@ -186,7 +191,7 @@ window.Lai = (() => {
     const municipio = campoTexto(200); municipio.addEventListener('input', () => { e.municipio = municipio.value; recalcular(); });
     const campoUf = rotulo('UF', uf), campoMunicipio = rotulo('Município', municipio);
     const ente = () => { campoUf.hidden = e.esfera === 'federal'; campoMunicipio.hidden = e.esfera !== 'municipal'; }; ente();
-    const orgao = campoTexto(300); orgao.value = e.orgao; orgao.addEventListener('input', () => { e.orgao = orgao.value; });
+    const orgao = campoTexto(300); orgao.value = e.orgao; poder.value = e.poder; uf.value = e.uf; municipio.value = e.municipio; orgao.addEventListener('input', () => { e.orgao = orgao.value; });
     const campoOrgao = rotulo('Órgão ou entidade', orgao, 'Como aparece no sistema em que você pediu');
 
     // o perfil de prazos e a prévia
@@ -196,9 +201,9 @@ window.Lai = (() => {
     const fuso = lista(FUSOS.map(f => [f[0], f[1]]), e.fuso); fuso.addEventListener('change', () => { e.fuso = fuso.value; recalcular(); });
     const numero = campoTexto(100); numero.addEventListener('input', () => { e.numero = numero.value; });
     const canal = lista(CANAIS, e.canal); const canalOutro = campoTexto(200); const campoCanalOutro = rotulo('Qual canal', canalOutro); campoCanalOutro.hidden = true;
-    canal.addEventListener('change', () => { e.canal = canal.value; campoCanalOutro.hidden = canal.value !== 'outro'; });
+    canal.value = e.canal; canal.addEventListener('change', () => { e.canal = canal.value; campoCanalOutro.hidden = canal.value !== 'outro'; });
     canalOutro.addEventListener('input', () => { e.canalOutro = canalOutro.value; });
-    const identidade = campoTexto(0, 'checkbox'); identidade.addEventListener('change', () => { e.identidade = identidade.checked; });
+    const identidade = campoTexto(0, 'checkbox'); identidade.checked = e.identidade; identidade.addEventListener('change', () => { e.identidade = identidade.checked; });
     const campoIdentidade = no('label', undefined, 'lai-opcao'); campoIdentidade.append(identidade, no('span', t('Pedi identidade preservada')), no('span', t('Só registro: não muda o prazo.'), 'small lai-ajuda'));
     const autor = campoTexto(120); autor.addEventListener('input', () => { e.autor = autor.value; }); const campoAutor = rotulo('Seu nome', autor); campoAutor.hidden = !modoLocal();
 

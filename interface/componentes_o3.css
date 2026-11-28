@@ -781,3 +781,11 @@ button[aria-disabled="true"]{cursor:progress}
 .lai-mais{font-size:14px}
 .lai-substituido{color:var(--theme-muted)}
 @media (max-width:1023px){.lai-acoes{flex-direction:column}.lai-menu-caixa>button{width:100%;min-height:48px}}
+
+/* Pedido via LAI, recurso (lai_recurso.js): ações da janela de recurso, o aviso vencido (erro) e a camada "Preparar o recurso", de tela cheia por ser texto longo. */
+.lai-acoes-prazo{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin-top:4px}
+.lai-aviso-erro{color:var(--theme-danger);background:var(--theme-danger-bg);border-color:var(--theme-danger-line)}
+.lai-recurso{width:100vw;max-width:100vw;height:100vh;max-height:100vh;margin:0;border-radius:0}
+.lai-recurso-corpo{display:flex;flex-direction:column;gap:12px;max-width:760px}
+.lai-recurso textarea{width:100%}
+.lai-refeito{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center}

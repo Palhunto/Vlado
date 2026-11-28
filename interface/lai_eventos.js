@@ -47,7 +47,7 @@ window.LaiEventos = (() => {
   const ORDEM = Object.keys(NOME_NO_MENU);
 
   // ---------- O formulário de um evento (registrar ou corrigir) ----------
-  function formulario({ctx, tipo, instancia = null, corrige = null, inicial = {}}) {
+  function formulario({ctx, tipo, instancia = null, corrige = null, inicial = {}, motivoInicial = ''}) {
     const def = FORMULARIOS[tipo]; const pedido = ctx.pedido;
     const dialogo = no('dialog', undefined, 'human-review-dialog lai-dialogo'); dialogo.setAttribute('aria-labelledby', 'lai-evento-titulo');
     const nomeTitulo = corrige ? t('Corrigir este registro') : t(def.titulo);
@@ -80,7 +80,7 @@ window.LaiEventos = (() => {
       blocos.set(c.nome, {caixa, c}); form.append(caixa);
     }
     let motivo = null;
-    if (corrige) { const m = no('textarea'); m.rows = 3; m.maxLength = 500; motivo = {valor: ''}; m.addEventListener('input', () => { motivo.valor = m.value; }); form.append(rotulo('Motivo da correção', m)); motivo.controle = m; }
+    if (corrige) { const m = no('textarea'); m.rows = 3; m.maxLength = 500; m.value = motivoInicial; motivo = {valor: motivoInicial}; m.addEventListener('input', () => { motivo.valor = m.value; }); form.append(rotulo('Motivo da correção', m)); motivo.controle = m; }
     const obs = no('textarea'); obs.rows = 3; obs.maxLength = 1000; let observacao = ''; obs.addEventListener('input', () => { observacao = obs.value; }); if (!corrige) form.append(rotulo('Observação', obs));
     const autor = campoTexto(120); const campoAutor = rotulo('Seu nome', autor); campoAutor.hidden = document.body.dataset.modo !== 'local'; form.append(campoAutor);
     function atualizar() { for (const {caixa, c} of blocos.values()) caixa.hidden = c.so ? !c.so(v, {instancia}) : false; }
@@ -161,9 +161,9 @@ window.LaiEventos = (() => {
     },
     acoes(ctx, host) { if (pode()) host.append(menu(ctx)); },
     // "Corrigir este registro": o mesmo formulário preenchido, com o motivo obrigatório; o original fica inteiro
-    corrigir(ctx, ev) {
+    corrigir(ctx, ev, {motivo = ''} = {}) {
       const d = {...(ev.dados_efetivos || ev.dados)}; if (ev.tipo === 'suspensao') { d.norma = d.fonte?.norma; d.artigo = d.fonte?.artigo; d.url = d.fonte?.url; }
-      if (!FORMULARIOS[ev.tipo]) return null; return formulario({ctx, tipo: ev.tipo, instancia: ev.tipo === 'recurso' || ev.tipo === 'decisao' ? d.instancia : null, corrige: ev, inicial: d});
+      if (!FORMULARIOS[ev.tipo]) return null; return formulario({ctx, tipo: ev.tipo, instancia: ev.tipo === 'recurso' || ev.tipo === 'decisao' ? d.instancia : null, corrige: ev, inicial: d, motivoInicial: motivo});
     },
     formulario, FORMULARIOS, RAZAO,
   };

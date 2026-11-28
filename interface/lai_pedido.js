@@ -128,6 +128,14 @@ window.LaiPedido = (() => {
     if (est.texto) corpo.append(no('p', est.texto, `lai-estado lai-estado-${est.tipo}`));
     const venc = p.vencimento_prorrogado; if (venc?.data && p.etapa === 'resposta') corpo.append(no('p', `${t('Com prorrogação: {data}.', {data: diaSemana(venc.data)}).replace(/\.$/, '')} (${venc.norma})`, 'small'));
     if (p.como_contado) corpo.append(comoFoiContado(p.como_contado, ctx));
+    // a janela do recurso aberta: preparar o texto (secundário) e registrar o recurso apresentado (link); a decisão da CMRI sem data pede a data de autuação
+    if (p.tipo_do_prazo === 'janela_de_recurso' && p.situacao === 'aberta' && (ctx.aoPrepararRecurso || ctx.aoRegistrarRecurso)) {
+      const acoes = no('div', undefined, 'lai-acoes-prazo');
+      if (ctx.aoPrepararRecurso) acoes.append(botao(t('Preparar o recurso'), 'secondary', () => ctx.aoPrepararRecurso(p.etapa)));
+      if (ctx.aoRegistrarRecurso) acoes.append(link(t('Registrar recurso apresentado'), () => ctx.aoRegistrarRecurso(p.etapa)));
+      corpo.append(acoes);
+    }
+    if (p.estado === 'sem_data_calculavel' && p.etapa === 'cmri' && ctx.aoInformarAutuacao) corpo.append(botao(t('Informar a data de autuação'), 'secondary', () => ctx.aoInformarAutuacao()));
     li.append(marco, corpo); return li;
   }
   const dataDoItem = (item, tipo) => {
@@ -144,7 +152,7 @@ window.LaiPedido = (() => {
     catch (erro) { host.replaceChildren(aviso(erro.message || t('Não deu para abrir o pedido.'), 'atencao'), link(t('‹ Pedidos e prazos'), () => aoMudar?.())); return; }
     const perfilCompleto = (lai?.perfis || []).find(p => p.id === pedido.perfil?.id) || null;
     const ctx = {perfil: perfilCompleto, pedido, caso, diligencia, recarregar: () => abrir({caso, id, diligencia, aoMudar, host}), aoMudar};
-    window.LaiEventos?.preparar?.(ctx);
+    window.LaiEventos?.preparar?.(ctx); window.LaiRecurso?.preparar?.(ctx);
     const raiz = no('article', undefined, 'lai-pedido'); raiz.dataset.pedido = pedido.id;
     const voltar = link(t('‹ Pedidos e prazos'), () => aoMudar?.()); voltar.classList.add('lai-voltar');
 
@@ -164,7 +172,7 @@ window.LaiPedido = (() => {
     // avisos em linha, acima do próximo prazo (nunca tiram o foco)
     const avisos = (pedido.avisos || []).filter(a => a.nivel !== 'info' || a.codigo.startsWith('resposta') || a.codigo.startsWith('janela') || a.codigo.startsWith('prazo'));
     const caixaAvisos = no('div', undefined, 'lai-avisos'); caixaAvisos.setAttribute('role', 'status');
-    for (const a of pedido.avisos || []) caixaAvisos.append(aviso(a.texto, a.nivel === 'info' ? 'info' : 'atencao'));
+    for (const a of pedido.avisos || []) caixaAvisos.append(aviso(a.texto, a.nivel === 'info' ? 'info' : a.nivel === 'vencido' || a.nivel === 'erro' ? 'vencido' : 'atencao'));
     if (avisos) raiz.append(caixaAvisos);
 
     // próximo prazo (segunda data sempre visível, R-LAI-3)
@@ -178,7 +186,7 @@ window.LaiPedido = (() => {
     }
     const principal = no('div', undefined, 'lai-acoes');
     const titLinha = no('h3', t('Linha do tempo'), 'lai-tl-titulo');
-    window.LaiEventos?.acoes?.(ctx, principal);
+    window.LaiEventos?.acoes?.(ctx, principal); window.LaiRecurso?.acoes?.(ctx, principal);
     raiz.append(principal);
 
     // a linha do tempo: o registrado e o calculado na mesma coluna, em ordem de data, com "Hoje" entre o passado e o futuro
