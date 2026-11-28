@@ -348,7 +348,12 @@ window.Rascunhos = (() => {
     for(const control of $('continuidade-cadastro').elements) control.disabled=busy;
     $('continuidade-fechar').disabled=busy; $('continuidade-atualizar').disabled=busy;
     $('continuidade-usar').disabled=busy||!preview;
+    // sem a confirmação do aviso de sigilo nesta apuração o cadastro fica desabilitado (a frase diz como liberar)
+    const bloqueada=!!window.Documentos?.sigilo?.bloqueada();
+    $('continuidade-cadastrar').disabled=busy||bloqueada;
+    $('continuidade-sigilo-bloqueio').hidden=!bloqueada;$('continuidade-sigilo-bloqueio').textContent=bloqueada?window.Documentos.sigilo.frase():'';
   }
+  window.Documentos?.sigilo?.aoMudar(()=>controls());
   window.mostrarCorpusNovo=(target,data)=>{
     target.replaceChildren(element('p',`${Leitura.quantidade(data.documentos_novos.length,'documento novo','documentos novos')} · ${data.total_documentos} no total.`));
     const list=element('ul',undefined,'document-list');
@@ -373,7 +378,10 @@ window.Rascunhos = (() => {
     $('continuidade-cadastro').reset(); $('continuidade-previa').hidden=true;
     $('continuidade-recibo').hidden=true; $('continuidade-recibo').replaceChildren();
     $('continuidade-status').textContent='O cadastro registra os arquivos antes da próxima pergunta; não inicia a análise.';
+    // o mesmo aviso de sigilo de Documentos, ligado à apuração desta conversa: forte e com a caixa até a pessoa confirmar nela
+    window.Documentos?.sigilo?.registrarAlvo($('continuidade-aviso'),'continuidade-sigilo-caixa');
     fail(); controls(); dialog.showModal();
+    window.Documentos?.sigilo?.garantir(scope.caso).then(()=>controls());
   });
   $('continuidade-fechar').addEventListener('click',()=>{if(!busy)dialog.close();});
   dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
@@ -391,7 +399,8 @@ window.Rascunhos = (() => {
     $('continuidade-status').textContent='Cadastrando os arquivos e conferindo o recibo…';
     try{
       const arquivos=await Promise.all(files.map(encodeFile));
-      const result=await api('codex-documentos-cadastrar',{...scope,arquivos,natureza:$('continuidade-natureza').value});
+      const versaoSigilo=window.Documentos?.sigilo?.versaoParaEnviar();
+      const result=await api('codex-documentos-cadastrar',{...scope,arquivos,natureza:$('continuidade-natureza').value,...(versaoSigilo?{aviso_sigilo:versaoSigilo}:{})});
       if(result.recebidos!==files.length||result.arquivos.length!==files.length)throw new Error('Recibo incompleto; confira o cadastro antes de continuar.');
       const receipt=$('continuidade-recibo');receipt.replaceChildren(element('h3','Recibo do lote'),
         element('p',`${result.recebidos} recebidos · ${result.novos} novos · ${result.duplicados} duplicados.`));
@@ -402,7 +411,11 @@ window.Rascunhos = (() => {
       receipt.append(Leitura.tecnicos(element('pre',JSON.stringify(result,null,2),'raw-briefing')));receipt.hidden=false;
       $('continuidade-arquivos').value='';$('continuidade-status').textContent='Lote cadastrado. A conversa ainda não mudou de versão.';
       try{await refresh();}catch(error){fail(error.message);}
-    }catch(error){fail(error.message);$('continuidade-status').textContent='O recebimento não foi confirmado nesta tela. Confira os documentos cadastrados; reenvios identificam duplicatas.';}
+    }catch(error){
+      // o servidor recusou por falta da confirmação: o aviso forte volta com a caixa desmarcada e o foco nela
+      if(error.result?.codigo==='aviso_sigilo_pendente'){window.Documentos?.sigilo?.recusado(error.result.parametros?.versao);fail('Confirme o aviso para enviar estes documentos. Nada foi cadastrado.');$('continuidade-status').textContent='';}
+      else{fail(error.message);$('continuidade-status').textContent='O recebimento não foi confirmado nesta tela. Confira os documentos cadastrados; reenvios identificam duplicatas.';}
+    }
     finally{busy=false;controls();}
   });
   $('continuidade-usar').addEventListener('click',()=>{

@@ -118,7 +118,7 @@
   // Servidor sem o aviso (sem a versão em lugar nenhum): nada disso aparece e nada é enviado.
   const sigilo = (() => {
     const s = {versao: null, confirmado: false, em: null, marcada: false, erro: false, caso: null};
-    const ouvintes = [];
+    const ouvintes = [], extras = [];
     const pode = () => document.body.dataset.papel !== 'convidado' && (!window.Sessao?.pode || window.Sessao.pode('cadastrar'));
     const provedor = () => window.provedorExibido || '';
     const bloqueada = () => !!s.versao && pode() && !s.confirmado && !s.marcada;
@@ -141,16 +141,16 @@
       }
       return raiz;
     }
-    function forte() {
+    function forte(idCaixa = 'docs-sigilo-caixa') {
       const bloco = no('section', 'estado-bloco estado-aviso docs-sigilo'); bloco.dataset.estado = 'sigilo';
-      const titulo = no('p', 'estado-titulo'); titulo.id = 'docs-sigilo-titulo'; bloco.setAttribute('aria-labelledby', titulo.id);
+      const titulo = no('p', 'estado-titulo'); titulo.id = `${idCaixa}-titulo`; bloco.setAttribute('aria-labelledby', titulo.id);
       const sinal = no('span', 'estado-sinal-texto', '!'); sinal.setAttribute('aria-hidden', 'true');
       titulo.append(sinal, no('span', '', fala('Use só documentos públicos')));
       const nome = provedor();
       const texto = no('p', 'estado-texto', fala(nome ? 'O Vlado está em teste e não guarda sigilo de fonte. Quando alguém faz uma pergunta, partes dos documentos vão ao provedor de IA ({provedor}) para análise. Não envie material vazado, sob segredo de justiça ou que identifique uma fonte protegida.'
         : 'O Vlado está em teste e não guarda sigilo de fonte. Quando alguém faz uma pergunta, partes dos documentos vão ao provedor de IA para análise. Não envie material vazado, sob segredo de justiça ou que identifique uma fonte protegida.', {provedor: nome}));
       const erro = no('p', 'docs-sigilo-erro', fala('Confirme o aviso para enviar estes documentos. Nada foi cadastrado.')); erro.setAttribute('role', 'alert'); erro.hidden = !s.erro;
-      const rotulo = no('label', 'docs-sigilo-confirma'); const caixa = document.createElement('input'); caixa.type = 'checkbox'; caixa.checked = s.marcada; caixa.id = 'docs-sigilo-caixa';
+      const rotulo = no('label', 'docs-sigilo-confirma'); const caixa = document.createElement('input'); caixa.type = 'checkbox'; caixa.checked = s.marcada; caixa.id = idCaixa;
       caixa.addEventListener('change', () => { s.marcada = caixa.checked; if (s.marcada) s.erro = false; erro.hidden = !s.erro; avisar(); });
       rotulo.append(caixa, no('span', '', fala('Confirmo que os documentos desta apuração são públicos ou sintéticos.')));
       bloco.append(titulo, texto, grupos(), erro, rotulo);
@@ -166,6 +166,8 @@
       const alvoForte = document.getElementById('documentos-aviso'), alvoRodape = document.getElementById('documentos-sigilo-rodape');
       const ativo = !!s.versao && pode();
       if (alvoForte) { alvoForte.replaceChildren(); if (ativo && !s.confirmado) alvoForte.append(forte()); }
+      // outros lugares que enviam arquivos (a retomada da conversa) mostram o mesmo aviso forte, com a mesma confirmação
+      for (const {alvo, idCaixa} of extras) { alvo.replaceChildren(); if (ativo && !s.confirmado) alvo.append(forte(idCaixa)); }
       if (alvoRodape) { alvoRodape.replaceChildren(); if (ativo) alvoRodape.append(rodape()); }
     }
     function avisar() { for (const f of ouvintes) f(); }
@@ -180,7 +182,17 @@
       },
       redesenhar: desenhar,
       // O servidor recusou o lote (aviso_sigilo_pendente): o aviso forte volta, com a caixa desmarcada e o erro acima dela
-      recusado(versao) { if (versao) s.versao = versao; s.confirmado = false; s.marcada = false; s.erro = true; desenhar(); avisar(); document.getElementById('docs-sigilo-caixa')?.focus(); },
+      recusado(versao) {
+        if (versao) s.versao = versao; s.confirmado = false; s.marcada = false; s.erro = true; desenhar(); avisar();
+        // o foco vai à caixa que está à vista (a da página ou a da retomada da conversa)
+        for (const id of ['docs-sigilo-caixa', ...extras.map(e => e.idCaixa)]) { const c = document.getElementById(id); if (c && c.offsetParent !== null && !c.closest('[hidden]')) { c.focus(); break; } }
+      },
+      // O aviso forte também aparece em `alvo` (a retomada da conversa); a caixa tem o próprio id
+      registrarAlvo(alvo, idCaixa) { if (!extras.some(e => e.alvo === alvo)) extras.push({alvo, idCaixa}); desenhar(); },
+      // O estado confirmado da apuração, lido do servidor (inventário), sem mexer no que a página mostra: quem envia de outro lugar não depende da caixa marcada nesta carga
+      async consultar(caso) { const r = await api('inventario', {caso}); return r.aviso_sigilo || null; },
+      // Garante que o estado do aviso é o da apuração `caso` (a retomada da conversa pode ser de outra que a página mostra)
+      async garantir(caso) { if (s.caso !== caso || !s.versao) { try { this.definir(await this.consultar(caso), caso); } catch (_) { /* sem o estado, o servidor decide e a recusa traz o aviso */ } } },
       bloqueada, versaoParaEnviar, pode, aoMudar: f => { ouvintes.push(f); }, estado: () => ({...s}),
       frase: () => fala('Confirme acima que os documentos são públicos ou sintéticos para enviar.'),
     };
