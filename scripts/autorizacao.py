@@ -181,6 +181,9 @@ _linhas(MATRIZ, 'caso', 'E', 'sim|sim|—|—|—', 'redacao-revisar redacao-jus
 # Pedidos via LAI (também na 5.12): as seis resolvem pela apuração. Perfis e prévia do cálculo não leem nem gravam em casos/.
 _linhas(MATRIZ, 'caso', 'L', LEITURA, 'lai-perfis lai-calcular lai-listar lai-detalhe lai-texto-recurso')
 _linhas(MATRIZ, 'caso', 'E', MESA, 'lai-criar lai-evento lai-duplicar')
+# Dossiê de verificação: a matéria como foi publicada (R-DOS-2). Resolvem pela apuração; registrar e corrigir são de quem trabalha.
+_linhas(MATRIZ, 'caso', 'L', LEITURA, 'publicacao-listar publicacao-ver')
+_linhas(MATRIZ, 'caso', 'E', MESA, 'publicacao-registrar publicacao-corrigir')
 # 5.13 Rascunhos e retomada.
 _linhas(MATRIZ, 'caso', 'E', TODOS, 'rascunhos-salvar rascunhos-ler rascunhos-listar rascunhos-descartar')
 _linhas(MATRIZ, 'caso', 'L', MESA, 'continuidade-resumo')

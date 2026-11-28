@@ -54,6 +54,8 @@ SO_ADMIN = (
     # Claim-by-claim review of the story text (scripts/rotas_redacao.py): admin only.
     'redacao-listar', 'redacao-pendencias', 'redacao-conferir', 'redacao-dividir', 'redacao-criar', 'redacao-nova-versao',
     'redacao-vincular', 'redacao-revisar', 'redacao-classificar', 'redacao-justificar',
+    # The published story (scripts/rotas_dossie.py): admin only.
+    'publicacao-listar', 'publicacao-ver', 'publicacao-registrar', 'publicacao-corrigir',
     # Interviews and information requests (scripts/rotas_redacao.py): admin only.
     'entrevistas-lacunas', 'entrevistas-listar', 'entrevistas-detalhe', 'entrevistas-exportar',
     'entrevistas-preparar', 'entrevistas-editar', 'entrevistas-responder',

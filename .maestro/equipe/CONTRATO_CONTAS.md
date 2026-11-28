@@ -456,6 +456,8 @@ Resolvedor `caso` em todas.
 | `entrevistas-preparar`, `entrevistas-editar`, `entrevistas-responder` | E | sim | sim | sim | — | — |
 | `redacao-criar`, `redacao-nova-versao`, `redacao-vincular`, `redacao-classificar` | E | sim | — | sim | — | — |
 | `redacao-revisar`, `redacao-justificar` | E | sim | sim | — | — | — |
+| `publicacao-listar`, `publicacao-ver` | L | sim | sim | sim | sim | — |
+| `publicacao-registrar`, `publicacao-corrigir` | E | sim | sim | sim | — | — |
 | `lai-perfis`, `lai-calcular`, `lai-listar`, `lai-detalhe`, `lai-texto-recurso` | L | sim | sim | sim | sim | — |
 | `lai-criar`, `lai-evento`, `lai-duplicar` | E | sim | sim | sim | — | — |
 
