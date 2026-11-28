@@ -137,7 +137,7 @@ Separar três perguntas: a referência existe? O trecho sustenta a frase? A pró
 
 Antes de manter uma pendência, procurar o mesmo dado em outras peças do corpus (notas, quadros, anexos) e dizer onde procurou. Classificar cada divergência pela materialidade: muda a conclusão, muda o valor final ou é só grafia. Cada pendência indica a diligência: o destinatário (órgão ou papel), o meio (pedido de acesso à informação, ofício ou entrevista) e o que pedir; o pedido de acesso à informação não exige motivo do requerente (Lei 12.527/2011, art. 10, § 3º).
 
-Para cada pendência que vem de uma busca, registrar em `06_revisao_assistida.md` o `arquivo_log` de cada consulta que a sustenta e classificar cada resultado devolvido (até 20 por consulta, na ordem devolvida) como relevante, irrelevante ou já usado. Um resultado relevante é lido antes de manter a pendência; se ele traz o dado, corrigir o achado. Quando o resultado anuncia um quadro, uma tabela ou uma figura, conferir também a página seguinte. A pendência que não vem de uma busca diz isso no motivo.
+Para cada pendência que vem de uma busca, registrar em `06_revisao_assistida.md` o `arquivo_log` de cada consulta que a sustenta e classificar como relevante, irrelevante ou já usado cada um dos 20 primeiros resultados que a consulta devolveu, na ordem devolvida (todos, se forem menos). Um resultado relevante é lido antes de manter a pendência; se ele traz o dado, corrigir o achado. Quando o resultado anuncia um quadro, uma tabela ou uma figura, conferir também a página seguinte. A pendência que não vem de uma busca diz isso no motivo.
 
 Quando a evidência reproduz um ato (parecer, decisão, nota técnica), conferir na página inteira que a redação traz o que o ato decidiu e quando; se faltar, corrigir.
 

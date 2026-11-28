@@ -64,7 +64,9 @@ METODO = [
     ('R7', 'uma linha terminada em ":" seguida de linhas vazias ou de "Fonte:"', '03_BUSCAR_E_CRUZAR.md', 'formato:busca'),
     ('R7', 'dessa página e da seguinte, onde o quadro pode continuar, antes de declarar um valor ausente, ilegível ou '
      'fora do corpus', '03_BUSCAR_E_CRUZAR.md', 'formato:busca'),
-    ('R1', '(até 20 por consulta, na ordem devolvida)', '04_REVISAR_SUPORTE.md', 'formato:revisao'),
+    ('R1', '20 primeiros resultados que ', '04_REVISAR_SUPORTE.md', 'formato:revisao'),
+    ('R1', 'na ordem devolvida (todos, se forem menos)', '04_REVISAR_SUPORTE.md', 'formato:revisao'),
+    ('R14', 'também num corpus antigo', '01_DESCREVER_CORPUS.md', 'formato:inventario'),
     ('R1', 'Quando o resultado anuncia um quadro, uma tabela ou uma figura, conf', '04_REVISAR_SUPORTE.md',
      'formato:revisao'),
     ('R14', '`paginas_sem_corpo` (sem palavra no corpo, só cabeçalho e rodapé: o conteúdo pode estar numa imagem que o '
@@ -92,10 +94,10 @@ class MesmoMetodoNosDoisCaminhosTest(unittest.TestCase):
         """Na Mesa, a R12 e a R1 têm campo próprio, que o backend confere (o agente de chat as registra no relatório)."""
         sintese, revisao = mesa('formato:sintese'), mesa('formato:revisao')
         self.assertIn('"decisao_colegiada":"ha|nao_ha|nao_se_aplica"', sintese)
-        self.assertIn('Com decisao_colegiada "nao_ha", o backend recusa', sintese)
+        self.assertNotIn('o backend recusa a oração', sintese)  # N2: announced with the check itself (commit 2)
         self.assertIn('Toda revisão com acao=pendencia traz "buscas":[{"consulta":', revisao)
         self.assertIn('"classe":"relevante|irrelevante|ja_usado"', revisao)
-        self.assertIn('como relevante, irrelevante ou já usado', ler('04_REVISAR_SUPORTE.md'))
+        self.assertIn('como relevante, irrelevante ou já usado cada um dos 20 primeiros', ler('04_REVISAR_SUPORTE.md'))
 
     def test_o_05_tambem_lista_o_sustentado_que_nao_coube(self):
         texto = ler('05_SINTETIZAR.md')

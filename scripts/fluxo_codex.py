@@ -17,6 +17,9 @@ import sugestoes_quadros
 import comparacao_processos
 import continuidade as evolucao
 
+# R12 of the Lupa (MESA.md 1.4.0 on): whether the corpus has the collegiate decision the question is about.
+DECISOES_COLEGIADAS = ('ha', 'nao_ha', 'nao_se_aplica')
+
 ETAPAS = ('inventario', 'plano', 'busca', 'geracao_inicial', 'revisao', 'sintese')
 NATUREZAS = ('declaracao_documental', 'alegacao_atribuida', 'inferencia', 'pendencia')
 SUPORTES = ('sustentado', 'parcial', 'nao_sustentado', 'ilegivel')
@@ -452,11 +455,18 @@ class Fluxo:
                 if not isinstance(payload, dict):
                     raise ValueError('Entrega estruturada deve ser objeto JSON.')
                 extra = sugestoes_quadros.aplica(self.instrucoes)
+                # B1 of the Coruja on cc01b7a: MESA.md 1.4.0 asks for decisao_colegiada at the top of the synthesis.
+                # It is checked here and kept with the delivery (codex_tentativa_*); the briefing check uses it
+                # from the next commit on.
+                r12 = instrucoes_mesa.desde(self.instrucoes, (1, 4, 0))
                 allowed = {'geracao_inicial': {'texto', 'achados'},
                            'revisao': {'texto', 'revisoes'} | ({'comparacoes'} if extra else set()),
-                           'sintese': {'texto', 'destinos'} | ({'candidatos'} if extra else set())}[stage]
+                           'sintese': {'texto', 'destinos'} | ({'candidatos'} if extra else set())
+                           | ({'decisao_colegiada'} if r12 else set())}[stage]
                 if payload.keys() - allowed:
                     raise ValueError('Campos não autorizados na entrega estruturada: ' + ', '.join(sorted(payload.keys() - allowed)))
+                if 'decisao_colegiada' in payload and payload['decisao_colegiada'] not in DECISOES_COLEGIADAS:
+                    raise ValueError('decisao_colegiada: use ha, nao_ha ou nao_se_aplica.')
                 content = texto(payload.get('texto'), 'Texto da etapa')
                 artifact = self.artifact(stage, content)
                 {'geracao_inicial': self.generation, 'revisao': self.review, 'sintese': self.synthesis}[stage](payload)

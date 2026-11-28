@@ -62,6 +62,17 @@ def modo_da_rodada(run: Path) -> dict:
             'versao_prompts': manifesto.get('versao'), 'blocos': blocos}
 
 
+def desde(instrucoes: dict, versao: tuple) -> bool:
+    """Whether the round froze the mesa mode with MESA.md ``versao`` (major, minor, patch) or later."""
+    if (instrucoes or {}).get('modo') != 'mesa':
+        return False
+    try:
+        congelada = tuple(int(x) for x in str(instrucoes.get('versao') or '').split('.'))
+    except ValueError:
+        return False
+    return len(congelada) == 3 and congelada >= tuple(versao)
+
+
 def publico(instrucoes: dict) -> dict:
     """O que vai para a conversa e o evento ``escopo``: modo, versão e hash, sem o texto."""
     return {k: instrucoes.get(k) for k in ('modo', 'versao', 'sha256', 'versao_prompts')}
