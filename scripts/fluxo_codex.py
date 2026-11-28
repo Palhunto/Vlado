@@ -413,8 +413,9 @@ class Fluxo:
         # Only for rounds frozen with the 1.5.0 prompts or later (R3): a legacy round, resumed or not, goes without it.
         if conferencia_briefing.aplica(self.instrucoes):
             question = self.run / '00_pergunta_original.md'
-            checked = conferencia_briefing.conferir(content, data, self.evidence_refs,
-                                                    question.read_text(encoding='utf-8') if question.is_file() else '')
+            checked = conferencia_briefing.conferir(
+                content, data, self.evidence_refs, question.read_text(encoding='utf-8') if question.is_file() else '',
+                payload.get('decisao_colegiada') if instrucoes_mesa.desde(self.instrucoes, (1, 4, 0)) else None)
             self.artifact('conferencia_briefing', json.dumps({'briefing_sha256': artifact['sha256'], **checked},
                                                              ensure_ascii=False, indent=2), 'json')
             if checked['recusas']:
@@ -456,8 +457,7 @@ class Fluxo:
                     raise ValueError('Entrega estruturada deve ser objeto JSON.')
                 extra = sugestoes_quadros.aplica(self.instrucoes)
                 # B1 of the Coruja on cc01b7a: MESA.md 1.4.0 asks for decisao_colegiada at the top of the synthesis.
-                # It is checked here and kept with the delivery (codex_tentativa_*); the briefing check uses it
-                # from the next commit on.
+                # It is checked here, kept with the delivery (codex_tentativa_*) and used by the briefing check (R12).
                 r12 = instrucoes_mesa.desde(self.instrucoes, (1, 4, 0))
                 allowed = {'geracao_inicial': {'texto', 'achados'},
                            'revisao': {'texto', 'revisoes'} | ({'comparacoes'} if extra else set()),

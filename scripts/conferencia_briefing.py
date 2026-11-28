@@ -13,7 +13,14 @@ e com os trechos das evidências deles. A síntese é recusada, com o motivo de 
   (o resultado de uma conta escrita por extenso, depois do ``=``, é derivado e não precisa estar);
 - ``quantificador_mais_forte``: "tudo", "todos", "integralmente", "sempre"... sem correspondente no achado;
 - ``ressalva_omitida``: o achado diz que algo é parcial ("parcialmente", "em parte") e nenhuma frase que o cita
-  conserva a ressalva. É a falha "o Acórdão X reformou tudo" quando a reforma foi parcial.
+  conserva a ressalva. É a falha "o Acórdão X reformou tudo" quando a reforma foi parcial;
+- ``desfecho_sem_sujeito`` (R12 da Lupa, MESA.md 1.4.0 ou depois): a síntese declarou ``decisao_colegiada``
+  "nao_ha" (o corpus só traz votos, pareceres ou propostas) e uma oração traz um particípio de desfecho (afastado,
+  mantido, sanado, condenado e as flexões) sem relator, voto ou propõe na mesma oração. É a falha "os débitos foram
+  afastados" quando só o relator propôs afastá-los. Oração aqui é o trecho da frase entre pontos e vírgulas (os
+  dois-pontos não separam: "O voto conclui: as multas foram mantidas" tem sujeito); vale em todo o briefing, também
+  na lista e nas lacunas, porque o tom é risco jurídico onde quer que esteja. Limite conhecido: a oração ligada por
+  "e" a outra que tem sujeito passa ("o relator propõe a multa e os débitos foram afastados").
 
 Número sempre precisa de achado, em qualquer seção e também numa frase negativa: "não houve licitação para o
 contrato de R$ 5 milhões" afirma o valor do contrato (B2 da Coruja à L5). Só o quantificador forte fica livre numa
@@ -66,6 +73,11 @@ _RE_TITULO = re.compile(r'^\s*(?:#{1,6}\s+.*|(?:\*\*|__)[^*_\n]+(?:\*\*|__):?|(?
 _RE_ITEM = re.compile(r'^\s*(?:[-*+]|\d+[.)]|\|)\s*')
 _MULTIPLICADORES = (('trilh', 10 ** 12), ('trillion', 10 ** 12), ('bilh', 10 ** 9), ('billion', 10 ** 9),
                     ('milh', 10 ** 6), ('million', 10 ** 6), ('mil', 10 ** 3), ('thousand', 10 ** 3))
+# R12: outcome participles and who may be their subject when the corpus has no collegiate decision.
+_RE_DESFECHO = re.compile(r'\b(?:afastad|mantid|sanad|condenad)(?:o|a|os|as)\b')
+_RE_SUJEITO = re.compile(r'\b(?:relator|relatora|relatores|relatoras|relatoria|voto|votos|propoe|propoem|propos|'
+                         r'propor|propondo)\b')
+_RE_ORACAO = re.compile(r';')
 _DEPOIS = re.compile(r'\s*(trilh\w*|bilh\w*|milh\w*|mil\b|thousand|million|billion|trillion|bi\b|mi\b|tri\b)', re.I)
 
 
@@ -170,9 +182,19 @@ def aplica(instrucoes):
     return len(versao) == 3 and versao >= (1, 5, 0)
 
 
-def conferir(texto, data, evidence_refs, pergunta=''):
+def desfechos_sem_sujeito(frase):
+    """R12: the outcome participles of ``frase`` in a clause without relator, voto or propõe."""
+    achados = []
+    for oracao in _RE_ORACAO.split(_plano(_sem_marcas(frase))):
+        if not _RE_SUJEITO.search(oracao):
+            achados += [m.group(0) for m in _RE_DESFECHO.finditer(oracao)]
+    return achados
+
+
+def conferir(texto, data, evidence_refs, pergunta='', decisao_colegiada=None):
     """{'recusas': [...], 'alertas': [...]} do briefing ``texto`` contra os achados de ``data`` (a revisão que a
-    síntese vai publicar, já com os destinos); ``evidence_refs`` liga cada E-ID à referência que o modelo cita."""
+    síntese vai publicar, já com os destinos); ``evidence_refs`` liga cada E-ID à referência que o modelo cita.
+    ``decisao_colegiada`` é o que a síntese declarou (MESA.md 1.4.0 ou depois; None antes): com "nao_ha", vale a R12."""
     from registros_achados import secao_fora_do_briefing
     versoes = {(c['id'], v['versao']): v for c in data['achados'] for v in c['versoes']}
     atuais = {c['id']: c['versoes'][-1]['versao'] for c in data['achados']}
@@ -213,6 +235,13 @@ def conferir(texto, data, evidence_refs, pergunta=''):
             fortes = [m.group(0) for m in _RE_QUANTIFICADOR.finditer(plano)]
             if _RE_PARCIAL.search(plano):
                 citadas_com_ressalva |= achados
+            if decisao_colegiada == 'nao_ha':
+                for palavra in dict.fromkeys(desfechos_sem_sujeito(frase)):
+                    recusas.append({'tipo': 'desfecho_sem_sujeito', 'frase': _resumo(frase),
+                                    'motivo': f'"{palavra}" sem sujeito: a síntese declarou que o corpus não traz a '
+                                              'decisão do colegiado (decisao_colegiada "nao_ha"), só votos, pareceres '
+                                              'ou propostas. Diga na mesma oração quem propõe ou conclui ("o relator '
+                                              'propõe afastar", "o voto conclui"), sem apresentar o voto como decisão.'})
             for chave in achados:
                 frases_por_achado.setdefault(chave, []).append(frase)
             if not achados:

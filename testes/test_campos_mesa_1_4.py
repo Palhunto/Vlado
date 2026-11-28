@@ -4,6 +4,8 @@
   valores e recusa outro valor; o legado e a Mesa anterior à 1.4.0 continuam recusando a chave.
 - buscas (R1) vai dentro do item de cada revisão com acao=pendencia, que o validador lê campo a campo: a revisão é
   aceita com ele.
+- R12: com decisao_colegiada "nao_ha", a conferência do briefing recusa a oração com particípio de desfecho sem
+  relator, voto ou propõe (desfecho_sem_sujeito); com "ha", "nao_se_aplica" ou sem o campo, nada muda.
 Agente sintético e provedor simulado; sem rede e sem modelo.
 """
 import unittest
@@ -11,6 +13,7 @@ import unittest
 import test_codex_integracao as fixture
 import test_fora_do_briefing as fora
 import test_fluxo_codex as fluxo
+import conferencia_briefing
 import instrucoes_mesa
 from modo_mesa_fixture import ligar_mesa
 
@@ -42,6 +45,23 @@ class CamposDaMesa14Test(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '^decisao_colegiada: use ha, nao_ha ou nao_se_aplica'):
             self.guardar({**self.briefing(), 'decisao_colegiada': 'talvez'})
         self.guardar({**self.briefing(), 'decisao_colegiada': 'nao_ha'})
+        self.concluir()
+
+    def test_voto_apresentado_como_decisao_recusa_a_sintese(self):
+        self.ate_a_sintese()
+        voto = self.briefing()
+        voto['texto'] = 'Resposta direta: os débitos foram afastados.\n' + voto['texto']
+        with self.assertRaisesRegex(ValueError, '"afastados" sem sujeito'):
+            self.guardar({**voto, 'decisao_colegiada': 'nao_ha'})
+        voto['texto'] = voto['texto'].replace('os débitos foram afastados', 'o relator propõe que os débitos sejam afastados')
+        self.guardar({**voto, 'decisao_colegiada': 'nao_ha'})
+        self.concluir()
+
+    def test_com_decisao_do_colegiado_o_desfecho_fica_livre(self):
+        self.ate_a_sintese()
+        decisao = self.briefing()
+        decisao['texto'] = 'Resposta direta: os débitos foram afastados pelo Pleno.\n' + decisao['texto']
+        self.guardar({**decisao, 'decisao_colegiada': 'ha'})
         self.concluir()
 
     def test_revisao_com_buscas_na_pendencia(self):
@@ -87,6 +107,42 @@ class CamposNoLegadoTest(unittest.TestCase):
         self.ate_a_sintese()
         with self.assertRaisesRegex(ValueError, 'Campos não autorizados na entrega estruturada: decisao_colegiada'):
             self.guardar({**self.briefing(), 'decisao_colegiada': 'nao_ha'})
+
+
+DADOS = {'achados': [{'id': 'A001', 'subquestao': '...', 'versoes': [{
+    'versao': 1, 'redacao': 'O relator propõe afastar os débitos.', 'natureza': 'alegacao_atribuida', 'limitacoes': '...'}]}],
+    'evidencias': [{'id': 'E001', 'trecho': 'Voto pelo afastamento dos débitos.', 'localizador': {}}],
+    'vinculos': [{'achado_id': 'A001', 'versao': 1, 'evidencia_id': 'E001', 'papel': 'suporte'}], 'destinos': []}
+
+
+class DesfechoSemSujeitoTest(unittest.TestCase):
+    def tipos(self, texto, decisao='nao_ha'):
+        resultado = conferencia_briefing.conferir(texto, DADOS, {'E001': 'R1'}, '', decisao)
+        return [(r['tipo'], r['motivo'].split('"')[1]) for r in resultado['recusas']]
+
+    def test_particípios_e_flexoes_sem_sujeito(self):
+        for frase, palavra in (('Os débitos foram afastados.', 'afastados'), ('A multa foi mantida.', 'mantida'),
+                               ('As falhas foram sanadas no prazo.', 'sanadas'), ('Dano: a empresa foi condenada.', 'condenada'),
+                               ('O relator propõe a multa; os débitos foram afastados.', 'afastados'),
+                               ('A irregularidade foi mantida [A001@v1].', 'mantida')):
+            with self.subTest(frase=frase):
+                self.assertEqual(self.tipos(frase), [('desfecho_sem_sujeito', palavra)])
+
+    def test_com_sujeito_na_oracao_passa(self):
+        for frase in ('O relator propõe que os débitos sejam afastados.', 'O voto conclui: as multas foram mantidas.',
+                      'Irregularidade mantida pela relatora, segundo o voto.', 'Os relatores propuseram votos; nos votos, '
+                      'os débitos são afastados.', 'O que o tribunal concluiu: não há decisão do Pleno; há votos de relator.',
+                      'Os afastamentos de servidores constam do processo.'):
+            with self.subTest(frase=frase):
+                self.assertEqual(self.tipos(frase), [])
+
+    def test_so_com_nao_ha(self):
+        for decisao in ('ha', 'nao_se_aplica', None):
+            self.assertEqual(self.tipos('Os débitos foram afastados.', decisao), [])
+
+    def test_limite_conhecido_da_oracao_com_e(self):
+        """Lexical rule: a clause joined by "e" to one with a subject passes (known limit, in the docstring)."""
+        self.assertEqual(self.tipos('O relator propõe a multa e os débitos foram afastados.'), [])
 
 
 class VersaoTest(unittest.TestCase):

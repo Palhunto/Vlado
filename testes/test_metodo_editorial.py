@@ -94,7 +94,7 @@ class MesmoMetodoNosDoisCaminhosTest(unittest.TestCase):
         """Na Mesa, a R12 e a R1 têm campo próprio, que o backend confere (o agente de chat as registra no relatório)."""
         sintese, revisao = mesa('formato:sintese'), mesa('formato:revisao')
         self.assertIn('"decisao_colegiada":"ha|nao_ha|nao_se_aplica"', sintese)
-        self.assertNotIn('o backend recusa a oração', sintese)  # N2: announced with the check itself (commit 2)
+        self.assertIn('Com decisao_colegiada "nao_ha", o backend recusa a oração', sintese)  # with the check (R12)
         self.assertIn('Toda revisão com acao=pendencia traz "buscas":[{"consulta":', revisao)
         self.assertIn('"classe":"relevante|irrelevante|ja_usado"', revisao)
         self.assertIn('como relevante, irrelevante ou já usado cada um dos 20 primeiros', ler('04_REVISAR_SUPORTE.md'))
