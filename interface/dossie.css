@@ -28,3 +28,21 @@
 .dossie-rodape{display:flex;justify-content:flex-end;gap:var(--espaco-2);margin-top:var(--espaco-2)}
 .dossie-tela[aria-busy="true"]{opacity:.85}
 @media (max-width:640px){.dossie-acoes button,.dossie-rodape button{width:100%;min-height:48px}}
+
+/* Formulários do dossiê (publicação, correção, origem, outro lado, OCR, tarjas) */
+.dossie-form,.dossie-publicacao{display:flex;flex-direction:column;gap:var(--espaco-3)}
+.dossie-duas{display:grid;grid-template-columns:1fr 1fr;gap:var(--espaco-3)}
+.dossie-rotulo{font-weight:600}
+.dossie-erro-campo{color:var(--theme-danger);font-size:var(--text-md);border-left:3px solid var(--theme-danger-line);padding-left:var(--espaco-2)}
+.dossie-campo [aria-invalid="true"]{border-color:var(--theme-danger)}
+.dossie-pub-titulo{margin:0;overflow-wrap:anywhere}
+.dossie-publicacao a{overflow-wrap:anywhere}
+.dossie-vinculos{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--espaco-2)}
+.dossie-vinculo{display:flex;flex-direction:column;gap:var(--espaco-1);padding:var(--espaco-2) var(--espaco-3);border:1px solid var(--theme-line);border-radius:var(--raio-cartao)}
+.dossie-vinculo-alterada{border-left:4px solid var(--theme-warning)}
+.dossie-id{font-family:var(--fonte-mono);font-size:var(--text-md)}
+.dossie-trecho{font-family:var(--fonte-titulo);overflow-wrap:anywhere}
+.dossie-estado-aviso{color:var(--theme-warning);font-weight:600}
+.dossie-estado-ok{color:var(--theme-accent);font-weight:600}
+.dossie-publicacao-barra{display:flex;flex-wrap:wrap;align-items:center;gap:var(--espaco-2)}
+@media (max-width:640px){.dossie-duas{grid-template-columns:1fr}}

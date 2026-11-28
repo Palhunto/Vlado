@@ -26,6 +26,13 @@ window.Dossie = (() => {
   const dataBr = iso => { const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : String(iso || ''); };
   const horaBr = (h, m) => ingles() ? `${h}:${m}` : `${h}h${m}`;
   // "26/11, 16h20" / "26/11, 16:20" (Brasília)
+  // "25/11/2026, 14h30 (horário de Brasília)" a partir do que a pessoa informou ({data, hora, fuso}); o servidor guarda também o `utc`
+  const NOME_DO_FUSO = {'America/Sao_Paulo': () => t('horário de Brasília'), 'America/Manaus': () => t('horário do Amazonas'), 'America/Rio_Branco': () => t('horário do Acre'), 'America/Noronha': () => t('horário de Noronha')};
+  const quandoDe = q => {
+    if (!q || !q.data) return '';
+    const [h, m] = String(q.hora || '').split(':'), nome = NOME_DO_FUSO[q.fuso];
+    return `${dataBr(q.data)}${q.hora ? `, ${horaBr(h, m)}` : ''}${nome ? ` (${nome()})` : ''}`;
+  };
   const dataHoraCurta = iso => { const p = partesDe(iso); return p ? `${p.day}/${p.month}, ${horaBr(p.hour, p.minute)}` : ''; };
   const dataHoraCompleta = iso => { const p = partesDe(iso); return p ? `${p.day}/${p.month}/${p.year}, ${horaBr(p.hour, p.minute)}` : ''; };
 
@@ -72,6 +79,27 @@ window.Dossie = (() => {
   };
   const faltaDe = (codigo, rotuloDoServidor) => FALTAS[codigo] ? t(FALTAS[codigo]) : (rotuloDoServidor || codigo);
 
+  // ---------- Formulários (os módulos de formulário do dossiê usam estes) ----------
+  const FUSOS = () => [['America/Sao_Paulo', t('Brasília (UTC−3)')], ['America/Manaus', t('Amazonas, Mato Grosso, Mato Grosso do Sul, Rondônia e Roraima (UTC−4)')],
+    ['America/Rio_Branco', t('Acre e oeste do Amazonas (UTC−5)')], ['America/Noronha', t('Fernando de Noronha (UTC−2)')]];
+  const entrada = (tipo = 'text', maximo = 0) => { const i = no('input'); i.type = tipo; if (maximo) i.maxLength = maximo; return i; };
+  const area = (maximo = 0, linhas = 4) => { const a = no('textarea'); a.rows = linhas; if (maximo) a.maxLength = maximo; return a; };
+  const lista = (opcoes, valor = '') => { const s = no('select'); for (const [v, rotulo] of opcoes) s.append(Object.assign(no('option', rotulo), {value: v})); s.value = valor; return s; };
+  // O campo com o rótulo, a ajuda e o lugar da mensagem do próprio campo (com «✕» e palavra: a cor nunca é o único sinal). `erro(texto)` mostra; `erro('')` limpa.
+  function campo(rotulo, controle, apoio) {
+    const caixa = no('label', undefined, 'dossie-campo'), msg = no('span', undefined, 'dossie-erro-campo');
+    msg.hidden = true; msg.setAttribute('role', 'alert');
+    caixa.append(no('span', rotulo, 'dossie-rotulo'), controle);
+    if (apoio) caixa.append(no('span', apoio, 'small dossie-nota'));
+    caixa.append(msg);
+    return {caixa, controle, erro: texto => { msg.textContent = texto ? `✕ ${texto}` : ''; msg.hidden = !texto; controle.setAttribute('aria-invalid', texto ? 'true' : 'false'); return Boolean(texto); }};
+  }
+  // Um diálogo com o corpo montado por quem chama (`montar(ctx)`: ctx.corpo, ctx.fechar, ctx.estado, ctx.erro); devolve quando ele fecha; nunca lança.
+  function dialogo(titulo, montar, {gatilho} = {}) {
+    if (!window.Dialogo?.confirmar) return Promise.resolve(false);
+    return window.Dialogo.confirmar({variante: 'simples', titulo, semAcoes: true, gatilho, preparar: ctx => { ctx.corpo.classList.add('dossie-dialogo'); return montar(ctx); }}).catch(() => false);
+  }
+
   // ---------- Rotas ----------
   const resumo = (caso, textoId) => api('dossie-resumo', textoId ? {caso, texto_id: textoId} : {caso});
   const geracoes = (caso, textoId) => api('dossie-geracoes', {caso, texto_id: textoId});
@@ -114,13 +142,12 @@ window.Dossie = (() => {
   // O diálogo: `Dossie.abrir({caso, textoId, gatilho})`. Sem `textoId`, a pessoa escolhe o texto (se houver mais de um). Devolve quando o diálogo fecha; nunca lança.
   function abrir({caso, textoId, gatilho} = {}) {
     caso = caso || window.contextoCaso?.();
-    if (!caso || !window.Dialogo?.confirmar) return Promise.resolve(false);
-    return window.Dialogo.confirmar({variante: 'simples', titulo: t('Dossiê de verificação'), semAcoes: true, gatilho, preparar: ctx => montar(ctx, {caso, textoId})}).catch(() => false);
+    if (!caso) return Promise.resolve(false);
+    return dialogo(t('Dossiê de verificação'), ctx => montar(ctx, {caso, textoId}), {gatilho});
   }
 
   async function montar(ctx, {caso, textoId}) {
     const corpo = ctx.corpo;
-    corpo.classList.add('dossie-dialogo');
     ctx.estado(t('Carregando o dossiê…'));
     let dados;
     try { dados = await resumo(caso, textoId); } catch (erro) { ctx.estado(''); corpo.replaceChildren(aviso(falhaDe(erro), 'erro'), botao(t('Fechar'), 'secondary', () => ctx.fechar(false))); return; }
@@ -177,6 +204,6 @@ window.Dossie = (() => {
   }
   let sequencia = 0;
 
-  return {t, ingles, rid, modoLocal, pode, no, botao, link, aviso, plural, hash8, linhaDeHash, campoAutor, falhaDe, faltaDe, FALTAS, dataBr, dataCurta, dataHoraCurta, dataHoraCompleta,
+  return {t, ingles, rid, modoLocal, pode, no, botao, link, aviso, plural, hash8, linhaDeHash, campoAutor, falhaDe, faltaDe, FALTAS, FUSOS, entrada, area, lista, campo, dialogo, dataBr, dataCurta, dataHoraCurta, dataHoraCompleta, quandoDe, horaBr,
     resumo, geracoes, entregas, baixar, mudou, registrarVersao, abrir, linhaDeResumo, versoes};
 })();

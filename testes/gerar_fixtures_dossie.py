@@ -106,6 +106,21 @@ class Gerar(Base):
         gravar('origem_listar_protegida', self.rota('origem-listar'))
         gravar('gerar_entrega_hash_marcado', self.entrega(hash_de_fonte_protegida=['AF-alpha-01']))
 
+    def test_gerar_publicacao_com_frase_alterada_e_frase_fora(self):
+        texto_id = self.record['id']
+        dados = {**self.rid(), 'texto_id': texto_id, 'titulo': 'A obra parada', 'veiculo': 'Jornal da Vila', 'autores': ['Rita Souza', 'Paulo Reis'],
+                 'url': 'https://jornal.example/obra-parada', 'publicado_em': QUANDO}
+        publicada = self.rota('publicacao-registrar', {**dados, 'texto': 'A fonte declara valor 12.' + chr(10) * 2 + 'O valor foi pago em 2022.'})
+        gravar('publicacao_com_alteradas', publicada)
+        self.recusa('erro_publicacao_repetida', lambda: self.rota('publicacao-registrar', {**dados, **self.rid(), 'texto': TEXTO}))
+        corrigida = self.rota('publicacao-corrigir', {**self.rid(), 'id': publicada['id'], 'anterior_sha256': publicada['sha256'], 'em': {'data': '2026-11-26', 'hora': '09:10', 'fuso': 'America/Sao_Paulo'},
+                                                       'o_que_mudou': 'Voltamos ao ano de 2021.', 'afirmacoes': ['AF-alpha-02'], 'texto': TEXTO})
+        gravar('publicacao_corrigida_com_texto', corrigida)
+        self.recusa('erro_publicacao_registro_mudou', lambda: self.rota('publicacao-corrigir', {**self.rid(), 'id': publicada['id'], 'anterior_sha256': publicada['sha256'],
+                                                                                                'em': {'data': '2026-11-27', 'hora': '10:00', 'fuso': 'America/Sao_Paulo'}, 'o_que_mudou': 'Outra.'}))
+        self.recusa('erro_publicacao_correcao_igual', lambda: self.rota('publicacao-corrigir', {**self.rid(), 'id': publicada['id'], 'anterior_sha256': corrigida['sha256'],
+                                                                                                'em': {'data': '2026-11-27', 'hora': '10:00', 'fuso': 'America/Sao_Paulo'}, 'o_que_mudou': 'Igual.', 'texto': TEXTO}))
+
 
 if __name__ == '__main__':
     unittest.main(argv=['x', 'Gerar'], exit=False)
