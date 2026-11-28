@@ -2,18 +2,22 @@
 
 - decisao_colegiada (R12) está no primeiro nível da síntese, que é estrito: o modo mesa 1.4.0 o aceita com os três
   valores e recusa outro valor; o legado e a Mesa anterior à 1.4.0 continuam recusando a chave.
-- buscas (R1) vai dentro do item de cada revisão com acao=pendencia, que o validador lê campo a campo: a revisão é
-  aceita com ele.
+- buscas (R1) vai dentro do item de cada revisão com acao=pendencia, que o validador lê campo a campo. Desde o
+  commit da R1, ele é exigido e conferido: cada consulta é uma busca feita nesta rodada, os 20 primeiros resultados
+  que ela devolveu são classificados (só eles, cada um uma vez) e o relevante foi lido; buscas=[] fica para a
+  pendência que não vem de uma busca. O legado segue sem a regra.
 - R12: com decisao_colegiada "nao_ha", a conferência do briefing recusa a oração com particípio de desfecho sem
   relator, voto ou propõe (desfecho_sem_sujeito); com "ha", "nao_se_aplica" ou sem o campo, nada muda.
 Agente sintético e provedor simulado; sem rede e sem modelo.
 """
+import json
 import unittest
 
 import test_codex_integracao as fixture
 import test_fora_do_briefing as fora
 import test_fluxo_codex as fluxo
 import conferencia_briefing
+import fluxo_codex
 import instrucoes_mesa
 from modo_mesa_fixture import ligar_mesa
 
@@ -64,7 +68,7 @@ class CamposDaMesa14Test(unittest.TestCase):
         self.guardar({**decisao, 'decisao_colegiada': 'ha'})
         self.concluir()
 
-    def test_revisao_com_buscas_na_pendencia(self):
+    def ate_a_revisao(self):
         for etapa in ('inventario', 'plano', 'busca'):
             self.step(etapa)
         self.step('geracao_inicial', {'texto': 'Geração inicial sintética.', 'achados': [
@@ -73,20 +77,76 @@ class CamposDaMesa14Test(unittest.TestCase):
             {'subquestao': 'O que mais a fonte traz?', 'redacao': 'A fonte sintética traz uma marcação de script.',
              'natureza': 'declaracao_documental', 'limitacoes': 'Sintético.', 'evidencias': [self.evidencia(fora.LINHA_SCRIPT)]}]})
         self.wait_stage('revisao')
-        ref = self.refs['hit']['referencia']
-        self.tool({'acao': 'ler', 'referencia': ref})
-        self.step('revisao', {'texto': 'Revisão sintética pela mesma IA.', 'revisoes': [
+        self.ref = self.refs['hit']['referencia']
+        self.tool({'acao': 'ler', 'referencia': self.ref})
+        self.devolvidas = fluxo_codex.buscas_da_rodada(self.ctx['run'])['Alfabeto']
+
+    def revisao(self, **pendencia):
+        return {'texto': 'Revisão sintética pela mesma IA.', 'revisoes': [
             {'achado_id': 'A001', 'suporte': 'sustentado', 'motivo': 'Literal.', 'limitacoes': 'Sintético.', 'acao': 'manter'},
             {'achado_id': 'A002', 'suporte': 'nao_sustentado', 'motivo': 'Sem suporte.', 'limitacoes': 'Sintético.',
-             'acao': 'pendencia', 'buscas': [{'consulta': 'Alfabeto', 'resultados': [
-                 {'referencia': ref, 'classe': 'ja_usado'}]}]}]})
+             'acao': 'pendencia', **pendencia}]}
+
+    def guardar_revisao(self, payload):
+        return self.tool({'acao': 'guardar', 'etapa': 'revisao', 'texto': json.dumps(payload, ensure_ascii=False)})
+
+    def classificadas(self, classe='ja_usado', quantas=None):
+        return [{'referencia': r, 'classe': classe} for r in self.devolvidas[:quantas]]
+
+    def ate_o_fim(self):
+        self.end()
         self.wait_stage('sintese')
-        texto = f'Resposta sintética.\n[A001@v1] A fonte sintética declara valor 123. [fonte:{ref}]\n'
+        texto = f'Resposta sintética.\n[A001@v1] A fonte sintética declara valor 123. [fonte:{self.ref}]\n'
         self.step('sintese', {'texto': texto, 'decisao_colegiada': 'nao_se_aplica', 'destinos': [
             {'achado_id': 'A001', 'destino': 'incluido', 'motivo': 'Sustentado e central.'},
             {'achado_id': 'A002', 'destino': 'pendencia', 'motivo': 'Sem suporte.'}]})
         self.terminal()
         self.assertEqual(self.ctx['meta']['estado'], 'concluido', self.ctx['meta'].get('situacao'))
+
+    def test_pendencia_classifica_os_resultados_da_busca(self):
+        """R1: buscas goes inside the review item, and each result of the query is classified."""
+        self.ate_a_revisao()
+        self.assertIn(self.ref, self.devolvidas)
+        recusas = (
+            ({}, 'informe buscas'),
+            ({'buscas': [{'consulta': 'Inexistente', 'resultados': []}]}, 'não foi feita nesta rodada'),
+            ({'buscas': [{'consulta': 'Alfabeto', 'resultados': self.classificadas('ja_usado', len(self.devolvidas) - 1)}]},
+             'classifique os'),
+            ({'buscas': [{'consulta': 'Alfabeto', 'resultados': self.classificadas() + [
+                {'referencia': 'f' * 64, 'classe': 'irrelevante'}]}]}, 'que ela não devolveu'),
+            ({'buscas': [{'consulta': 'Alfabeto', 'resultados': self.classificadas('talvez')}]}, 'cada resultado é'),
+            ({'buscas': [{'consulta': 'Alfabeto'}]}, 'cada busca é'),
+        )
+        for pendencia, motivo in recusas:
+            with self.subTest(motivo=motivo), self.assertRaisesRegex(ValueError, motivo):
+                self.guardar_revisao(self.revisao(**pendencia))
+        self.guardar_revisao(self.revisao(buscas=[{'consulta': 'Alfabeto', 'resultados': self.classificadas('relevante')}]))
+        self.ate_o_fim()
+
+    def test_relevante_sem_leitura_recusa(self):
+        self.ate_a_revisao()
+        lidas = self.ctx['references']
+        guardadas = {r: lidas.pop(r) for r in list(lidas) if r in self.devolvidas}
+        with self.assertRaisesRegex(ValueError, 'relevante.*sem leitura nesta rodada'):
+            self.guardar_revisao(self.revisao(buscas=[{'consulta': 'Alfabeto', 'resultados': self.classificadas('relevante')}]))
+        lidas.update(guardadas)
+        self.guardar_revisao(self.revisao(buscas=[{'consulta': 'Alfabeto', 'resultados': self.classificadas('relevante')}]))
+        self.ate_o_fim()
+
+    def test_pendencia_que_nao_vem_de_busca(self):
+        self.ate_a_revisao()
+        self.guardar_revisao(self.revisao(buscas=[]))
+        self.ate_o_fim()
+
+    def test_teto_de_resultados_por_consulta(self):
+        registro = {'q': [f'{n:064x}' for n in range(25)]}
+        primeiros = [{'referencia': r, 'classe': 'irrelevante'} for r in registro['q'][:20]]
+        fluxo_codex.conferir_buscas_da_pendencia('A001', [{'consulta': 'q', 'resultados': primeiros}], registro, {})
+        with self.assertRaisesRegex(ValueError, 'que ela não devolveu entre os primeiros'):
+            fluxo_codex.conferir_buscas_da_pendencia('A001', [{'consulta': 'q', 'resultados': primeiros + [
+                {'referencia': registro['q'][20], 'classe': 'irrelevante'}]}], registro, {})
+        with self.assertRaisesRegex(ValueError, 'até 10 consultas'):
+            fluxo_codex.conferir_buscas_da_pendencia('A001', [{'consulta': 'q', 'resultados': primeiros}] * 11, registro, {})
 
 
 class CamposNoLegadoTest(unittest.TestCase):
@@ -107,6 +167,15 @@ class CamposNoLegadoTest(unittest.TestCase):
         self.ate_a_sintese()
         with self.assertRaisesRegex(ValueError, 'Campos não autorizados na entrega estruturada: decisao_colegiada'):
             self.guardar({**self.briefing(), 'decisao_colegiada': 'nao_ha'})
+
+    ate_a_revisao, revisao, guardar_revisao = (CamposDaMesa14Test.ate_a_revisao, CamposDaMesa14Test.revisao,
+                                               CamposDaMesa14Test.guardar_revisao)
+
+    def test_o_legado_segue_sem_a_r1(self):
+        self.ate_a_revisao()
+        self.guardar_revisao(self.revisao())  # a pending review without buscas, as before
+        self.end()
+        self.wait_stage('sintese')
 
 
 DADOS = {'achados': [{'id': 'A001', 'subquestao': '...', 'versoes': [{

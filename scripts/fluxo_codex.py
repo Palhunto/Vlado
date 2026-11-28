@@ -20,9 +20,78 @@ import continuidade as evolucao
 # R12 of the Lupa (MESA.md 1.4.0 on): whether the corpus has the collegiate decision the question is about.
 DECISOES_COLEGIADAS = ('ha', 'nao_ha', 'nao_se_aplica')
 
+# R1 of the Lupa (MESA.md 1.4.0 on): a pending finding classifies the results of the searches behind it.
+CLASSES_DE_RESULTADO = ('relevante', 'irrelevante', 'ja_usado')
+RESULTADOS_POR_CONSULTA = 20
+MAXIMO_CONSULTAS_POR_PENDENCIA = 10
+
 ETAPAS = ('inventario', 'plano', 'busca', 'geracao_inicial', 'revisao', 'sintese')
 NATUREZAS = ('declaracao_documental', 'alegacao_atribuida', 'inferencia', 'pendencia')
 SUPORTES = ('sustentado', 'parcial', 'nao_sustentado', 'ilegivel')
+
+
+def buscas_da_rodada(run) -> dict:
+    """{consulta literal: [referências, na ordem em que as buscas desta rodada as devolveram]}, das chamadas
+    gravadas (saidas/codex_ferramenta_N.json). A mesma consulta repetida (outra página, outro filtro) soma os
+    resultados, sem repetir referência."""
+    resultado = {}
+    for caminho in sorted((run / 'saidas').glob('codex_ferramenta_*.json')):
+        try:
+            registro = ler_json(caminho)
+        except (OSError, ValueError):
+            continue
+        argumentos = registro.get('argumentos') or {}
+        consulta = argumentos.get('consulta')
+        if registro.get('acao') != 'buscar' or not isinstance(consulta, str):
+            continue
+        vistas = resultado.setdefault(consulta, [])
+        for hit in (registro.get('resultado') or {}).get('resultados') or []:
+            referencia = hit.get('referencia')
+            if isinstance(referencia, str) and referencia not in vistas:
+                vistas.append(referencia)
+    return resultado
+
+
+def conferir_buscas_da_pendencia(achado_id, buscas, registro, lidas):
+    """R1: ``buscas`` of a review with acao=pendencia. Each search is one this round ran (the same literal query);
+    the first RESULTADOS_POR_CONSULTA results it returned are classified once each, nothing else; a relevant one was
+    read in this round. ValueError with what to fix."""
+    prefixo = f'{achado_id} (acao=pendencia): '
+    if not isinstance(buscas, list) or len(buscas) > MAXIMO_CONSULTAS_POR_PENDENCIA:
+        raise ValueError(prefixo + 'informe buscas, uma lista de até '
+                         f'{MAXIMO_CONSULTAS_POR_PENDENCIA} consultas (buscas=[] só quando a pendência não vem de uma '
+                         'busca, dito no motivo).')
+    for busca in buscas:
+        if not isinstance(busca, dict) or set(busca) != {'consulta', 'resultados'} or not isinstance(
+                busca['consulta'], str) or not isinstance(busca['resultados'], list):
+            raise ValueError(prefixo + 'cada busca é {"consulta": "...", "resultados": [{"referencia": "...", '
+                             '"classe": "relevante|irrelevante|ja_usado"}]}.')
+        consulta = busca['consulta']
+        if consulta not in registro:
+            raise ValueError(prefixo + f'a consulta "{consulta[:80]}" não foi feita nesta rodada; use a consulta '
+                             'literal de uma busca feita (acao=buscar).')
+        esperadas = registro[consulta][:RESULTADOS_POR_CONSULTA]
+        classes = {}
+        for item in busca['resultados']:
+            if not isinstance(item, dict) or set(item) != {'referencia', 'classe'} or item['classe'] not in CLASSES_DE_RESULTADO:
+                raise ValueError(prefixo + 'cada resultado é {"referencia": "...", "classe": '
+                                 '"relevante|irrelevante|ja_usado"}.')
+            if item['referencia'] in classes:
+                raise ValueError(prefixo + f'a consulta "{consulta[:80]}" classifica a mesma referência duas vezes.')
+            classes[item['referencia']] = item['classe']
+        faltam = [r for r in esperadas if r not in classes]
+        sobram = [r for r in classes if r not in esperadas]
+        if faltam or sobram:
+            raise ValueError(prefixo + f'a consulta "{consulta[:80]}" devolveu {len(registro[consulta])} resultado(s); '
+                             f'classifique os {len(esperadas)} primeiros, na ordem devolvida, e só eles'
+                             + (f' (faltam {len(faltam)})' if faltam else '')
+                             + (f' ({len(sobram)} referência(s) que ela não devolveu entre os primeiros)' if sobram else '')
+                             + '.')
+        nao_lidas = [r for r, c in classes.items() if c == 'relevante' and r not in lidas]
+        if nao_lidas:
+            raise ValueError(prefixo + f'{len(nao_lidas)} resultado(s) relevante(s) da consulta "{consulta[:80]}" sem '
+                             'leitura nesta rodada: leia (acao=ler) antes de manter a pendência; se trouxer o dado, '
+                             'corrija o achado.')
 
 
 def texto(value, label):
@@ -303,6 +372,14 @@ class Fluxo:
             comparacao_processos.estrutura(comparisons)
         reviews = payload.get('revisoes')
         claims = {c['id']: c for c in data['achados']}
+        # R1 (MESA.md 1.4.0 on): before anything is published, as the rest of the review's shape.
+        if instrucoes_mesa.desde(self.instrucoes, (1, 4, 0)) and isinstance(reviews, list):
+            registro = None
+            for item in reviews:
+                if isinstance(item, dict) and item.get('acao') == 'pendencia':
+                    registro = buscas_da_rodada(self.run) if registro is None else registro
+                    conferir_buscas_da_pendencia(item.get('achado_id'), item.get('buscas'), registro,
+                                                 self.references)
         if (not isinstance(reviews, list) or len(reviews) != len(claims)
                 or {r.get('achado_id') for r in reviews} != set(claims)):
             raise ValueError('Inclua exatamente uma revisão para cada achado publicado.')
