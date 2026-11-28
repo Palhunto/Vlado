@@ -508,7 +508,11 @@ def _publicar(root, caso, rodada, data):
                             'registros_sha256': sha256(work / 'registros.json'), 'artefatos': data['artefatos'],
                             'criado_em_utc': datetime.now(timezone.utc).isoformat()}
                 escrever_json(work / 'manifesto.json', manifest, exclusivo=True)
-                validar(root, caso, rodada, data, old)
+                # Checked again from scratch, in a new scope: what the first validation kept (hashes, the round's
+                # inputs, the index, each evidence) does not count here, so a source changed while the revision
+                # was being written is refused, as before 67cbbbc (B1 of the Coruja). One more hash per file.
+                with pedido(novo=True):
+                    validar(root, caso, rodada, data, old)
                 destination.parent.mkdir(exist_ok=True)
                 work.rename(destination)
             return recibo(run, 'registrar', estado='publicado_sem_indice', caso_id=caso, rodada=rodada,
