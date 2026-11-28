@@ -43,9 +43,12 @@ FOLGA_HASH_NS = 2_000_000_000
 
 
 @contextmanager
-def pedido():
-    """The scope of one server request (see above). A nested scope uses the outer one."""
-    if _PEDIDO.get() is not None:
+def pedido(novo=False):
+    """The scope of one server request (see above). A nested scope uses the outer one, unless ``novo``: then it
+    starts empty (every file hashed and every check made again, as in another request) and the outer one is back
+    when it ends. ``registros_achados.publicar`` validates after writing in a new scope (B1 of the Coruja on
+    67cbbbc: a source changed while the revision was being written must still be refused)."""
+    if _PEDIDO.get() is not None and not novo:
         yield
         return
     scope = {}

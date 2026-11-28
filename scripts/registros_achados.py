@@ -12,7 +12,7 @@ import re
 import sys
 import uuid
 
-from comum import dentro, em_pedido, escrever_json, ler_json, memo, sha256, pasta_preparacao
+from comum import dentro, em_pedido, escrever_json, ler_json, memo, pedido, sha256, pasta_preparacao
 from indice_sqlite import (_entradas, _adaptar, caminho_rodada, ler_passagem,
                            ID_GERACAO)
 
@@ -466,6 +466,16 @@ def listar(root, caso, rodada):
 
 
 def publicar(root, caso, rodada, data):
+    """Publish a revision. It is one request (comum.pedido) for the integrity checks: loading the previous revision
+    validates its whole chain, and the new one is validated twice (before and after it is written), each time against
+    every evidence; outside a request each evidence re-hashed the round's inputs, and a round of 440 evidences took
+    about 40 min to publish (Maestro, 27/11). Inside the request each file is still hashed (P52), once; the files this
+    publication writes are new paths, and a file written less than 2 s ago never has its hash kept."""
+    with pedido():
+        return _publicar(root, caso, rodada, data)
+
+
+def _publicar(root, caso, rodada, data):
     run = caminho_rodada(root, caso, rodada)
     # JSON round trip isolates caller mutations during publication.
     data = json.loads(json.dumps(data, ensure_ascii=False))
@@ -498,7 +508,11 @@ def publicar(root, caso, rodada, data):
                             'registros_sha256': sha256(work / 'registros.json'), 'artefatos': data['artefatos'],
                             'criado_em_utc': datetime.now(timezone.utc).isoformat()}
                 escrever_json(work / 'manifesto.json', manifest, exclusivo=True)
-                validar(root, caso, rodada, data, old)
+                # Checked again from scratch, in a new scope: what the first validation kept (hashes, the round's
+                # inputs, the index, each evidence) does not count here, so a source changed while the revision
+                # was being written is refused, as before 67cbbbc (B1 of the Coruja). One more hash per file.
+                with pedido(novo=True):
+                    validar(root, caso, rodada, data, old)
                 destination.parent.mkdir(exist_ok=True)
                 work.rename(destination)
             return recibo(run, 'registrar', estado='publicado_sem_indice', caso_id=caso, rodada=rodada,
