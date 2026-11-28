@@ -641,11 +641,13 @@ window.EnvioJson = (() => {
     window.definirEstadoAcervo?.(`Enviando e cadastrando ${arquivos.length} arquivo(s)…`);
     try {
       const lote = await Promise.all(arquivos.map(encodeFile));
-      const resultado = await api('cadastrar', {...escopo, arquivos: lote});
+      const versaoSigilo = window.Documentos?.sigilo?.versaoParaEnviar();
+      const resultado = await api('cadastrar', {...escopo, ...(versaoSigilo ? {aviso_sigilo: versaoSigilo} : {}), arquivos: lote});
       if (resultado.recebidos !== arquivos.length || resultado.arquivos.length !== arquivos.length) throw new Error('Recibo incompleto. Confira o inventário antes de considerar o lote confirmado.');
       return resultado;
     } catch (falha) {
       const incerto = !!escopo.novo && !escopo.caso && (falha.rede === true || [500, 502, 504].includes(falha.status));
+      if (falha.result?.codigo === 'aviso_sigilo_pendente') window.Documentos?.sigilo?.recusado(falha.result.parametros?.versao);   // o aviso forte volta, com a caixa desmarcada
       if (incerto) { const aviso = window.I18N ? window.I18N.t(AVISO_INCERTO) : AVISO_INCERTO; window.definirEstadoAcervo?.(aviso); aoIncerto?.(aviso); }
       else window.definirEstadoAcervo?.(falha.message);
       return null;

@@ -254,6 +254,7 @@
           lote = await postarLote(manifesto, linhas, ctx);
         } catch (falha) {
           const cancelou = falha.abortado || ctx.cancelado;
+          if (falha.codigo === 'aviso_sigilo_pendente') window.Documentos?.sigilo?.recusado(falha.corpo?.parametros?.versao);   // o aviso forte volta, com a caixa desmarcada
           // O pedido do primeiro lote de uma apuração nova terminou em erro de rede ou 502/504: a tela não sabe se o servidor aceitou (e criou a apuração).
           // Para os lotes seguintes e avisa para conferir a Visão geral antes de enviar de novo, porque um reenvio pode criar OUTRA apuração.
           const incerto = !cancelou && !!escopo.novo && !escopo.caso && !casoAceito && (falha.rede === true || [500, 502, 504].includes(falha.status));
