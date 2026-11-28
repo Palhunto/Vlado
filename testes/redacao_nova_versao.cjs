@@ -36,10 +36,10 @@ function quadrosFalso(janela, capacidades) {
   };
   janela.abas = abas;
 }
-async function abrir({capacidades = REPORTER, idioma = 'pt', modo = 'piloto', previa = PREVIA, gravar = null, rascunhos = false} = {}) {
+async function abrir({capacidades = REPORTER, idioma = 'pt', modo = 'piloto', previa = PREVIA, gravar = null, rascunhos = false, versao = null} = {}) {
   const api = async (op, dados) => {
     if (op === 'redacao-listar') return {caso: 'alfa', textos: [{id: VISAO.id, titulo: VISAO.titulo, versao: 1, resumo: VISAO.resumo}], divergentes: []};
-    if (op === 'redacao-conferir') return structuredClone(VISAO);
+    if (op === 'redacao-conferir') return versao ? versao() : structuredClone(VISAO);
     if (op === 'redacao-nova-versao-previa') return typeof previa === 'function' ? previa(dados) : structuredClone(previa);
     if (op === 'redacao-nova-versao') { if (gravar) return gravar(dados); return structuredClone(NOVA); }
     return {};
@@ -165,4 +165,18 @@ test('o título entra no token: se vai no envio, vai também na prévia (11f6d19
   const sem = await abrir({previa: structuredClone(SEM_REVISAO)}); botao(sem.painel, 'Nova versão do texto').click(); await espera(sem);
   sem.painel.querySelector('textarea').value = 'Texto novo.'; botao(sem.painel, 'Revisar o que muda').click(); await espera(sem); botao(sem.painel, 'Enviar a nova versão').click(); await espera(sem);
   assert.equal('confirmar_reabertura' in sem.chamadas('redacao-nova-versao')[0].dados, false);
+});
+
+test('N1 da Coruja: depois do conflito "O registro mudou" a versão é recarregada, o rascunho fica e a prévia é pedida de novo; o envio seguinte vai com o sha novo', async () => {
+  const NOVO_SHA = 'd'.repeat(64); let gravacoes = 0, recarregou = 0;
+  const f = await abrir({previa: structuredClone(SEM_REVISAO), versao: () => { if (!gravacoes) return structuredClone(VISAO); recarregou++; return {...structuredClone(VISAO), sha256: NOVO_SHA, versao: 2, titulo: 'Título de outra pessoa'}; },
+    gravar: dados => { gravacoes++; if (gravacoes === 1) throw Object.assign(new Error('O registro mudou; recarregue e tente de novo.'), {result: {estado: 'erro', codigo: 'conflito', erro: 'O registro mudou; recarregue e tente de novo.'}}); return structuredClone(NOVA); }});
+  botao(f.painel, 'Nova versão do texto').click(); await espera(f); f.painel.querySelector('textarea').value = 'O meu texto, ainda sem enviar.';
+  botao(f.painel, 'Revisar o que muda').click(); await espera(f); botao(f.painel, 'Enviar a nova versão').click(); await espera(f); await espera(f);
+  assert.equal(f.chamadas('redacao-nova-versao')[0].dados.anterior_sha256, SHA); assert.equal(recarregou, 1, 'a visão foi recarregada');
+  assert.equal(f.painel.querySelector('textarea').value, 'O meu texto, ainda sem enviar.', 'o rascunho fica'); assert.equal(f.chamadas('redacao-nova-versao-previa').length, 2, 'a prévia foi pedida de novo');
+  assert.match(texto(f.painel), /O texto mudou desde que você abriu: outra versão foi gravada\. O seu texto foi mantido/);
+  assert.equal(f.chamadas('redacao-nova-versao-previa').at(-1).dados.titulo, VISAO.titulo, 'o título do formulário difere do da versão nova e vai na prévia');
+  botao(f.painel, 'Enviar a nova versão').click(); await espera(f);
+  const g = f.chamadas('redacao-nova-versao'); assert.equal(g.length, 2); assert.equal(g[1].dados.anterior_sha256, NOVO_SHA, 'o sha novo'); assert.equal(g[1].dados.texto, 'O meu texto, ainda sem enviar.');
 });

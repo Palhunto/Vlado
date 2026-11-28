@@ -1013,6 +1013,7 @@ window.VLADO_I18N_EN = {
     "A revisão mudou desde a prévia. Confira a lista abaixo e confirme de novo. Nada foi gravado.": "The review changed since the preview. Check the list below and confirm again. Nothing was saved.",
     "A revisão mudou desde a prévia: esta versão apaga a revisão de 1 afirmação. Confira a lista abaixo e confirme de novo. Nada foi gravado.": "The review changed since the preview: this version erases the review of 1 claim. Check the list below and confirm again. Nothing was saved.",
     "A revisão mudou desde a prévia: esta versão apaga a revisão de {n} afirmações. Confira a lista abaixo e confirme de novo. Nada foi gravado.": "The review changed since the preview: this version erases the review of {n} claims. Check the list below and confirm again. Nothing was saved.",
+    "O texto mudou desde que você abriu: outra versão foi gravada. O seu texto foi mantido; confira o que muda contra a versão nova.": "The text changed since you opened it: another version was saved. Your text was kept; check what changes against the new version.",
     // Dossiê: tipo de enunciado e justificativa (redacao.js, item 7, R-DOS-3)
     "Esta justificativa ficou de antes de o documento ser ligado: a afirmação tem suporte documental agora. Você pode retirá-la.": "This justification is from before the document was linked: the claim has documentary support now. You can remove it.",
     "Tipo de enunciado": "Statement type",
