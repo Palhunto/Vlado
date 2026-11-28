@@ -186,6 +186,37 @@ def _reconciliar(identificador, versao, texto, anteriores):
     return result
 
 
+PEDIDOS = ('precisa_de_ajuste', 'sem_suporte_suficiente')
+
+
+def _pedidos_abertos(history, state) -> dict:
+    """Os pedidos de ajuste abertos, por afirmação da versão atual (fluxo do editor, P54: o editor comenta e o repórter ajusta).
+
+    Pedido aberto é a última revisão humana da afirmação (ou da que ela reabre: ``anterior_id``) quando a decisão foi
+    ``precisa_de_ajuste`` ou ``sem_suporte_suficiente``: nenhuma revisão ``conferida_no_original`` veio depois. Uma nova versão do
+    texto não fecha o pedido; quem fecha é o editor, revisando a afirmação de novo. Vem dos eventos salvos, sem abrir nenhuma fonte."""
+    por_id = {}
+    for event in history:
+        for claim in event['estado']['afirmacoes']:
+            por_id[claim['id']] = claim
+    revisoes = [(event, event['estado']['revisao']) for event in history if event['estado']['revisao']]
+    abertos = {}
+    for claim in state['afirmacoes']:
+        cadeia, atual = set(), claim['id']
+        while atual and atual not in cadeia:
+            cadeia.add(atual)
+            atual = (por_id.get(atual) or {}).get('anterior_id')
+        ultima = next(((e, r) for e, r in reversed(revisoes) if r['afirmacao_id'] in cadeia), None)
+        if ultima is None or ultima[1]['decisao'] not in PEDIDOS:
+            continue
+        evento, revisao = ultima
+        marca = next((c['revisao_humana'] for c in evento['estado']['afirmacoes'] if c['id'] == revisao['afirmacao_id']), None) or {}
+        abertos[claim['id']] = {'decisao': revisao['decisao'], 'observacao': marca.get('observacao', ''),
+                                'responsavel': marca.get('responsavel'), 'conta_id': revisao['conta_id'], 'sequencia': evento['sequencia'],
+                                'versao': evento['estado']['versao'], 'em_utc': evento['em_utc']}
+    return abertos
+
+
 def _afirmacao(state, identifier):
     found = None
     if isinstance(identifier, str) and re.fullmatch(ID_AFIRMACAO, identifier):
@@ -490,6 +521,7 @@ def conferencia(root, case, identifier):
     record = detalhe(root, case, identifier)
     state, history, cache = record['estado'], record['historico'], {}
     claims, counts = [], dict.fromkeys(ESTADOS, 0)
+    pedidos = _pedidos_abertos(history, state)
     for claim in state['afirmacoes']:
         links = ev.conferir_vinculos(root, case, claim['evidencias'], cache)
         support = [x for x in links if x['estado'] == 'conferida' and x['papel'] == 'suporte']
@@ -503,7 +535,7 @@ def conferencia(root, case, identifier):
         status = 'revisada_por_humano' if review else automatic
         counts[status] += 1
         claims.append({**claim, 'evidencias': links, 'sinais': signals, 'estado_automatico': automatic,
-                       'estado': status, 'revisao_humana': review,
+                       'estado': status, 'revisao_humana': review, 'pedido_aberto': pedidos.get(claim['id']),
                        'indisponiveis': sum(1 for x in links if x['estado'] != 'conferida')})
     versions = []
     for event in history:
@@ -514,10 +546,29 @@ def conferencia(root, case, identifier):
             'texto': state['texto'], 'versao': state['versao'], 'afirmacoes': claims,
             'resumo': {'total': len(claims), 'por_estado': counts,
                        'com_sinais': sum(1 for c in claims if c['sinais']),
-                       'reabertas': sum(1 for c in claims if c['reaberta'])},
+                       'reabertas': sum(1 for c in claims if c['reaberta']),
+                       # A fila "A revisar" do editor e os pedidos de ajuste que esperam o repórter (fluxo do editor).
+                       'a_revisar': sum(1 for c in claims if not c['revisao_humana']), 'pedidos_abertos': len(pedidos)},
             'versoes': versions,
             'aviso': 'Sinais de exagero são regras fixas sobre o texto extraído, para conferência humana; não '
                      'julgam a reportagem. Só uma conta autenticada registra revisão humana; a IA não revisa.'}
+
+
+def contagens(root, case):
+    """``redacao-pendencias``: por apuração, quantas afirmações da versão atual esperam revisão humana e quantas têm pedido de ajuste
+    aberto, para a Visão geral do editor ("3 afirmações esperam a sua revisão") e do repórter ("pediu ajuste em 2 afirmações"). Lê só o
+    que está salvo: não abre fonte nem conferência, então é barata para a página inicial."""
+    textos, divergentes = [], []
+    for item in listar(root, case):
+        if item['divergente']:
+            divergentes.append({'id': item['id'], 'erro': item['erro']})
+            continue
+        state = item['estado']
+        textos.append({'id': item['id'], 'titulo': state['titulo'], 'versao': state['versao'], 'afirmacoes': len(state['afirmacoes']),
+                       'a_revisar': sum(1 for c in state['afirmacoes'] if not c['revisao_humana']),
+                       'pedidos_abertos': len(_pedidos_abertos(item['historico'], state)), 'atualizado_em_utc': state['atualizado_em_utc']})
+    return {'caso': case, 'a_revisar': sum(t['a_revisar'] for t in textos), 'pedidos_abertos': sum(t['pedidos_abertos'] for t in textos),
+            'textos': textos, 'divergentes': divergentes}
 
 
 def quadro(root, case):

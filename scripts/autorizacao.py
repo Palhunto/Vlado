@@ -166,11 +166,13 @@ _linhas(MATRIZ, 'caso', 'E', MESA, 'hipoteses-criar hipoteses-atualizar linha-te
                                    'tabelas-criar tabelas-atualizar tabelas-corrigir sugestoes-confirmar sugestoes-corrigir '
                                    'sugestoes-descartar sugestoes-restaurar mapa-entidade-detalhe')
 # 5.12 Texto da matéria e entrevistas.
-_linhas(MATRIZ, 'caso', 'L', LEITURA, 'redacao-listar redacao-conferir redacao-dividir entrevistas-lacunas '
+_linhas(MATRIZ, 'caso', 'L', LEITURA, 'redacao-listar redacao-pendencias redacao-conferir redacao-dividir entrevistas-lacunas '
                                       'entrevistas-listar entrevistas-detalhe')
 _linhas(MATRIZ, 'caso', 'B', LEITURA, 'entrevistas-exportar')
-_linhas(MATRIZ, 'caso', 'E', MESA, 'redacao-criar redacao-nova-versao redacao-vincular entrevistas-preparar '
-                                   'entrevistas-editar entrevistas-responder')
+_linhas(MATRIZ, 'caso', 'E', MESA, 'entrevistas-preparar entrevistas-editar entrevistas-responder')
+# O editor só comenta o texto da matéria (P54, fluxo do editor): quem escreve e quem revisa são pessoas diferentes. Escrever, nova versão
+# e ligar evidência são do dono e do repórter; a revisão humana é do dono e do editor.
+_linhas(MATRIZ, 'caso', 'E', 'sim|—|sim|—|—', 'redacao-criar redacao-nova-versao redacao-vincular')
 _linhas(MATRIZ, 'caso', 'E', 'sim|sim|—|—|—', 'redacao-revisar')
 # Pedidos via LAI (também na 5.12): as seis resolvem pela apuração. Perfis e prévia do cálculo não leem nem gravam em casos/.
 _linhas(MATRIZ, 'caso', 'L', LEITURA, 'lai-perfis lai-calcular lai-listar lai-detalhe lai-texto-recurso')

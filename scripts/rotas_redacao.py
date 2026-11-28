@@ -11,7 +11,7 @@ from rotas_evidencia import _caso
 import conferencia_redacao as redacao
 import entrevistas
 
-LEITURA = ('redacao-listar', 'redacao-conferir', 'redacao-dividir',
+LEITURA = ('redacao-listar', 'redacao-pendencias', 'redacao-conferir', 'redacao-dividir',
            'entrevistas-lacunas', 'entrevistas-listar', 'entrevistas-detalhe', 'entrevistas-exportar')
 # Pedidos que gravam um evento; o texto chega inteiro, então o servidor aceita corpo de até 128 KB.
 SALVAR = ('redacao-criar', 'redacao-nova-versao', 'redacao-vincular', 'redacao-revisar',
@@ -26,7 +26,7 @@ _REDACAO = {'redacao-criar': redacao.criar, 'redacao-nova-versao': redacao.nova_
             'redacao-vincular': redacao.vincular, 'redacao-revisar': redacao.revisar}
 _ENTREVISTAS = {'entrevistas-preparar': entrevistas.preparar, 'entrevistas-editar': entrevistas.editar,
                 'entrevistas-responder': entrevistas.responder}
-_CAMPOS = {'redacao-listar': {'caso'}, 'redacao-conferir': {'caso', 'id'}, 'redacao-dividir': {'caso', 'texto'},
+_CAMPOS = {'redacao-listar': {'caso'}, 'redacao-pendencias': {'caso'}, 'redacao-conferir': {'caso', 'id'}, 'redacao-dividir': {'caso', 'texto'},
            'entrevistas-lacunas': {'caso'}, 'entrevistas-listar': {'caso'}, 'entrevistas-detalhe': {'caso', 'id'},
            'entrevistas-exportar': {'caso', 'ids', 'formato', 'ente'}}
 
@@ -46,6 +46,8 @@ def executar(root, operation, data, conta=None, casos=None):
         raise ValueError('Campos inválidos no pedido do quadro.')
     if operation == 'redacao-listar':
         return redacao.quadro(root, case)
+    if operation == 'redacao-pendencias':
+        return redacao.contagens(root, case)
     if operation == 'redacao-conferir':
         return redacao.conferencia(root, case, data.get('id'))
     if operation == 'entrevistas-lacunas':

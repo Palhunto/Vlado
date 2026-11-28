@@ -451,14 +451,19 @@ Resolvedor `caso` em todas.
 
 | Operação | Tipo | D | E | R | L | C |
 |---|---|---|---|---|---|---|
-| `redacao-listar`, `redacao-conferir`, `redacao-dividir`, `entrevistas-lacunas`, `entrevistas-listar`, `entrevistas-detalhe` | L | sim | sim | sim | sim | — |
+| `redacao-listar`, `redacao-pendencias`, `redacao-conferir`, `redacao-dividir`, `entrevistas-lacunas`, `entrevistas-listar`, `entrevistas-detalhe` | L | sim | sim | sim | sim | — |
 | `entrevistas-exportar` | B | sim | sim | sim | sim | — |
-| `redacao-criar`, `redacao-nova-versao`, `redacao-vincular`, `entrevistas-preparar`, `entrevistas-editar`, `entrevistas-responder` | E | sim | sim | sim | — | — |
+| `entrevistas-preparar`, `entrevistas-editar`, `entrevistas-responder` | E | sim | sim | sim | — | — |
+| `redacao-criar`, `redacao-nova-versao`, `redacao-vincular` | E | sim | — | sim | — | — |
 | `redacao-revisar` | E | sim | sim | — | — | — |
 | `lai-perfis`, `lai-calcular`, `lai-listar`, `lai-detalhe`, `lai-texto-recurso` | L | sim | sim | sim | sim | — |
 | `lai-criar`, `lai-evento`, `lai-duplicar` | E | sim | sim | sim | — | — |
 
 Pedidos via LAI (`rotas_lai.py`): as oito resolvem pelo `caso` (`lai-texto-recurso` só lê; `lai-duplicar` grava como `lai-criar`). `lai-perfis` e `lai-calcular` recebem o `caso` só para a autorização e não leem nem gravam nada em `casos/`; devolvem os perfis de prazos conferidos e a prévia do cálculo. O Vlado calcula e avisa, não protocola nem envia nada.
+
+**O editor só comenta o texto da matéria (P54, fluxo do editor).** `redacao-criar`, `redacao-nova-versao` e `redacao-vincular` são do dono e do repórter; o editor lê a conferência e registra a revisão humana (`redacao-revisar`: "marcar como revisada", "pedir ajuste", "sem suporte suficiente", com observação de até 500 caracteres), e quem escreve não revisa. Nas outras notas do caderno o editor continua escrevendo. Como o editor não liga evidência pelo texto, "ligar outra evidência" da tela do editor fica de fora até haver decisão contrária.
+
+`redacao-pendencias` (L, só `caso`) dá a contagem por apuração, sem abrir nenhuma fonte: `a_revisar` (afirmações da versão atual sem revisão humana: a fila do editor), `pedidos_abertos` (afirmações cuja última revisão, na cadeia de `anterior_id`, é `precisa_de_ajuste` ou `sem_suporte_suficiente`; só o editor fecha, revisando de novo, e uma nova versão do texto não fecha) e `textos[]` com as mesmas contagens por texto. `redacao-conferir` traz em cada afirmação `pedido_aberto` (`decisao`, `observacao`, `responsavel`, `conta_id`, `versao`, `em_utc`) e em `resumo` as duas contagens; `redacao-listar` as traz no `resumo` de cada texto.
 
 ### 5.13 Rascunhos e retomada
 
