@@ -144,8 +144,9 @@ class FalhaFechadaTest(Varredura):
         self.adulterar()
         self.assertTrue(origens.COLECAO.listar(self.root, 'alpha')[0]['divergente'], 'o registro está divergente')
         self.assertNotIn('D001', origens.por_documento(self.root, 'alpha'), 'a regra de origens não o vê mais')
-        self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset({'D001'}), 'mas a proteção o mantém, só o dele')
-        self.varrer('cadeia quebrada')
+        todos = {d['documento_id'] for d in caderno.documentos(self.root, 'alpha')['documentos']}
+        self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset(todos), 'registro adulterado não se atribui com certeza: todos protegidos')
+        self.varrer('registro adulterado')
 
     def test_registro_ilegivel_protege_todos_os_documentos_da_apuracao_ate_alguem_conferir(self):
         self.arquivo_do_registro().write_text('{não é json', encoding='utf-8')
@@ -159,10 +160,8 @@ class FalhaFechadaTest(Varredura):
         self.adulterar()
         inventario = interface_pesquisa.executar(self.root, 'inventario', {'caso': 'alpha'})
         self.assertEqual([r['documento_id'] for r in inventario['origens_divergentes']], ['D001'])
-        marcas = {d['id']: d['origem_divergente'] for d in inventario['documentos']}
-        self.assertTrue(marcas['D001'])
-        self.assertFalse(any(v for k, v in marcas.items() if k != 'D001'))
-        self.assertFalse(inventario['origens_divergentes_sem_documento'])
+        self.assertTrue(all(d['origem_divergente'] for d in inventario['documentos']), 'todos protegidos até conferir')
+        self.assertTrue(inventario['origens_divergentes_sem_documento'])
         self.arquivo_do_registro().write_text('lixo', encoding='utf-8')
         todos = interface_pesquisa.executar(self.root, 'inventario', {'caso': 'alpha'})
         self.assertTrue(todos['origens_divergentes_sem_documento'] and all(d['origem_divergente'] for d in todos['documentos']))
@@ -182,6 +181,133 @@ class FalhaFechadaTest(Varredura):
         self.assertEqual((inventario['origens_divergentes'], inventario['origens_divergentes_sem_documento']), ([], False))
         self.assertFalse(any(d['origem_divergente'] for d in inventario['documentos']))
         self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset({'D001'}))
+
+
+class UniaoDeRegistrosTest(Base):
+    """P61 (Coruja): a regra da união: protegido se qualquer registro, versão ou evento marca; o que não se atribui com certeza protege todos."""
+
+    def setUp(self):
+        super().setUp()
+        docs = caderno.documentos(self.root, 'alpha')['documentos']
+        self.todos = {d['documento_id'] for d in docs}
+        self.doc = {d['documento_id']: d for d in docs}
+        self.nome = self.doc['D001']['nome_recebido']
+        self.arquivo = Path(caderno.contexto(self.root, 'alpha')[0]['manifesto']['documentos'][0]['arquivo']).name
+
+    def registrar(self, documento='D001', tipo='fonte_protegida', **extra):
+        return origens.registrar(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'documento_id': documento,
+                                             'documento_sha256': self.doc[documento]['sha256'], 'tipo': tipo, **extra}, CONTA)
+
+    def corrigir(self, registro):
+        """Um segundo evento no mesmo registro (o encadeamento passa a depender do primeiro)."""
+        return origens.registrar(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'id': registro['id'],
+                                             'anterior_sha256': registro['sha256'], 'tipo': 'remetente_institucional', 'remetente': 'Órgão X'}, CONTA)
+
+    def eventos(self, registro):
+        return sorted((origens.COLECAO.pasta(self.root, 'alpha') / registro['id']).glob('*.json'))
+
+    def sem_nome(self, onde):
+        for operacao, extra in OPERACOES:
+            if operacao == 'origem-listar':
+                continue
+            try:
+                resposta = interface_pesquisa.executar(self.root, operacao, {'caso': 'alpha', **extra})
+            except ValueError:
+                continue
+            texto = json.dumps(resposta, ensure_ascii=False, default=str)
+            self.assertNotIn(self.nome, texto, f'{onde}: {operacao}')
+            self.assertNotIn(self.arquivo, texto, f'{onde}: {operacao}')
+
+    def test_b1_o_primeiro_evento_adulterado_para_outro_documento_nao_desprotege_o_d001(self):
+        registro = self.corrigir(self.registrar())
+        primeiro = self.eventos(registro)[0]
+        primeiro.write_text(primeiro.read_text(encoding='utf-8').replace('"documento_id": "D001"', '"documento_id": "D002"'), encoding='utf-8')
+        self.assertTrue(origens.COLECAO.listar(self.root, 'alpha')[0]['divergente'])
+        self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset(self.todos), 'a divergência protege todos, não só o D002 que o evento passou a citar')
+        self.sem_nome('B1')
+
+    def test_b2_dois_registros_validos_do_mesmo_documento_a_marca_de_protegido_vale_qualquer_que_seja_a_idade(self):
+        antigo = self.registrar(tipo='download', url='https://exemplo.gov.br/arquivo', baixado_em={'data': '2026-11-20', 'hora': '09:00', 'fuso': 'America/Sao_Paulo'})
+        arquivo = self.eventos(antigo)[0]
+        original = arquivo.read_text(encoding='utf-8')
+        arquivo.write_text(original.replace('"tipo": "download"', '"tipo": "adulterado"'), encoding='utf-8')  # divergente: a regra de uma origem por documento não o vê
+        protegido = self.registrar()  # criado durante a divergência
+        arquivo.write_text(original, encoding='utf-8')  # restaurado: dois registros válidos para o D001
+        validos = [i for i in origens.COLECAO.listar(self.root, 'alpha') if not i['divergente']]
+        self.assertEqual(len(validos), 2)
+        self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset({'D001'}), 'a união: o mais novo é o que marca, e vale')
+        self.assertEqual(origens.por_documento(self.root, 'alpha')['D001']['tipo'], 'fonte_protegida', 'nem a origem mostrada é a do mais velho')
+        self.assertIn(protegido['id'], {i['id'] for i in validos})
+        self.sem_nome('B2')
+
+    def test_b2_o_inverso_o_protegido_mais_velho_continua_valendo_se_um_registro_novo_diz_outra_coisa(self):
+        antigo = self.registrar()
+        arquivo = self.eventos(antigo)[0]
+        original = arquivo.read_text(encoding='utf-8')
+        arquivo.write_text(original.replace('"tipo": "fonte_protegida"', '"tipo": "adulterado"'), encoding='utf-8')
+        self.registrar(tipo='remetente_institucional', remetente='Órgão X')
+        arquivo.write_text(original, encoding='utf-8')
+        self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset({'D001'}))
+        self.assertEqual(origens.por_documento(self.root, 'alpha')['D001']['tipo'], 'fonte_protegida')
+        self.sem_nome('B2 inverso')
+
+    def test_a_marca_em_qualquer_evento_da_historia_vale_mesmo_depois_de_corrigida(self):
+        self.corrigir(self.registrar())  # a origem passou a "remetente institucional": a marca antiga não some
+        self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset({'D001'}))
+
+    def test_r1_pasta_com_sufixo_maiusculas_ou_arquivo_no_lugar_de_pasta_protege_todos(self):
+        import shutil
+        registro = self.registrar()
+        pasta = origens.COLECAO.pasta(self.root, 'alpha')
+        copia = pasta.parent / '_origens_copia'
+
+        def sufixo():
+            (pasta / registro['id']).rename(pasta / (registro['id'] + '.bak'))
+
+        def maiusculas():
+            (pasta / registro['id']).rename(pasta / registro['id'].upper())
+
+        def arquivo():
+            shutil.rmtree(pasta / registro['id'])
+            (pasta / registro['id']).write_text('{}', encoding='utf-8')
+
+        def evento_fora_do_padrao():
+            self.eventos(registro)[0].rename(pasta / registro['id'] / 'evento.json.orig')
+
+        def pasta_solta():
+            (pasta / 'qualquer_coisa').mkdir()
+
+        for nome, quebrar in (('sufixo', sufixo), ('maiusculas', maiusculas), ('arquivo', arquivo), ('evento_fora_do_padrao', evento_fora_do_padrao),
+                              ('pasta_solta', pasta_solta)):
+            with self.subTest(caso=nome):
+                shutil.rmtree(copia, ignore_errors=True)
+                shutil.copytree(pasta, copia)
+                quebrar()
+                self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset(self.todos), nome)
+                if nome in ('sufixo', 'arquivo'):  # a varredura das respostas é cara: duas das cenas bastam, as outras conferem a regra
+                    self.sem_nome(f'R1 {nome}')
+                shutil.rmtree(pasta)
+                shutil.move(str(copia), str(pasta))
+        self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset({'D001'}), 'restaurado: só o D001')
+
+    def test_tipo_errado_ou_evento_sem_documento_tambem_protege_todos(self):
+        registro = self.registrar()
+        arquivo = self.eventos(registro)[0]
+        original = arquivo.read_text(encoding='utf-8')
+        for antes, troca in (('"tipo": "fonte_protegida"', '"tipo": "inventado"'), ('"documento_id": "D001"', '"documento_id": null')):
+            with self.subTest(troca=troca):
+                arquivo.write_text(original.replace(antes, troca), encoding='utf-8')
+                self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset(self.todos))
+                arquivo.write_text(original, encoding='utf-8')
+        self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset({'D001'}))
+
+    def test_a_preparacao_de_uma_gravacao_em_curso_nao_conta_como_registro_fora_do_padrao(self):
+        self.registrar()
+        (origens.COLECAO.pasta(self.root, 'alpha') / '.preparacao_abc').mkdir()
+        self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset({'D001'}))
+
+    def test_sem_nenhum_registro_nada_e_protegido(self):
+        self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset())
 
 
 if __name__ == '__main__':

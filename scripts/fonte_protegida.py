@@ -12,6 +12,7 @@ protegido (o que vai ao modelo, onde os caminhos que o corpus congelado confere 
 from __future__ import annotations
 
 from pathlib import PurePosixPath
+import re
 
 from comum import ler_json
 
@@ -23,58 +24,88 @@ def rotulo(documento_id) -> str:
     return ROTULO.format(documento_id)
 
 
-def divergencias(root, case) -> dict:
-    """Os registros de origem **divergentes** (histórico que não fecha, arquivo adulterado) ou ilegíveis da apuração, e o que a proteção faz com eles:
-    ``{registros: [{id, erro, documento_id}], documentos: {ids}, todos: bool}``. A proteção **falha fechada**: o documento cujo registro de origem se perdeu não
-    deixa de ser protegido por isso. O documento vem do próprio registro, lido sem validar a cadeia; se nem isso se lê (ou a listagem inteira falha),
-    não se sabe de qual documento era, e ``todos`` vale: todo documento da apuração é tratado como protegido até alguém conferir."""
+_EVENTO = re.compile(r'\d{8}_[a-f0-9]{32}\.json')
+
+
+def _varrer_origens(root, case) -> dict:
+    """Lê **direto do disco** tudo o que há na pasta dos registros de origem da apuração, sem validar a cadeia, e aplica a regra da **união**: um documento é
+    protegido se **qualquer** registro, em qualquer versão e em qualquer evento, o marca como ``fonte_protegida``. Nunca vale "o mais velho" nem "o
+    primeiro" (o dicionário ``origens.por_documento`` escolhe um registro por documento: a união não).
+
+    O que não se atribui com certeza a um documento põe **todos** os documentos da apuração em proteção até alguém conferir: registro divergente (histórico
+    que não fecha), arquivo ilegível ou sem documento, tipo desconhecido, pasta ou arquivo com nome fora do padrão (sufixo, maiúsculas, arquivo no lugar
+    de pasta) e a listagem que falha. Devolve ``{marcados, citados, registros, todos}``."""
+    saida = {'marcados': set(), 'citados': set(), 'registros': [], 'todos': False}
     try:
         import origens  # adiado: origens importa o caderno, que usa este módulo
-        itens = origens.COLECAO.listar(root, case)
         pasta = origens.COLECAO.pasta(root, case)
+        padrao_id, tipos = origens.COLECAO.id, set(origens.TIPOS)
+        entradas = sorted(pasta.iterdir()) if pasta.is_dir() else []
+        divergentes = {i['id']: i.get('erro') for i in origens.COLECAO.listar(root, case) if i.get('divergente')}
     except (ValueError, OSError, KeyError, TypeError):
-        return {'registros': [], 'documentos': set(), 'todos': True}
-    registros, documentos, todos = [], set(), False
-    for item in itens:
-        if not item.get('divergente'):
+        saida['todos'] = True
+        return saida
+    for entrada in entradas:
+        if entrada.name.startswith('.preparacao_'):
+            continue  # a preparação de uma gravação em curso (``pasta_preparacao``): ainda não é registro
+        if not entrada.is_dir() or not re.fullmatch(padrao_id, entrada.name):
+            saida['todos'] = True
+            saida['registros'].append({'id': entrada.name, 'erro': 'Registro de origem fora do padrão: não se atribui a nenhum documento.', 'documento_id': None})
             continue
-        achado = None
+        citados, certo = set(), True
         try:
-            for arquivo in sorted((pasta / item['id']).glob('*.json')):
-                try:
-                    estado = (ler_json(arquivo) or {}).get('estado') or {}
-                except (OSError, ValueError, AttributeError):
-                    continue
-                if isinstance(estado.get('documento_id'), str) and estado['documento_id']:
-                    achado = estado['documento_id']
-                    break
+            arquivos = sorted(entrada.iterdir())
         except OSError:
-            achado = None
-        registros.append({'id': item['id'], 'erro': item.get('erro'), 'documento_id': achado})
-        if achado:
-            documentos.add(achado)
-        else:
-            todos = True
-    return {'registros': registros, 'documentos': documentos, 'todos': todos}
+            arquivos, certo = [], False
+        for arquivo in arquivos:
+            if arquivo.is_dir() or not _EVENTO.fullmatch(arquivo.name):
+                certo = False
+                continue
+            try:
+                estado = (ler_json(arquivo) or {}).get('estado')
+            except (OSError, ValueError, AttributeError):
+                certo = False
+                continue
+            documento = estado.get('documento_id') if isinstance(estado, dict) else None
+            if not isinstance(documento, str) or not documento:
+                certo = False
+                continue
+            citados.add(documento)
+            if estado.get('tipo') == 'fonte_protegida':
+                saida['marcados'].add(documento)
+            elif estado.get('tipo') not in tipos:
+                certo = False  # tipo errado
+        if not arquivos:
+            certo = False
+        saida['citados'] |= citados
+        if entrada.name in divergentes or not certo:
+            saida['todos'] = True
+            saida['registros'].append({'id': entrada.name, 'erro': divergentes.get(entrada.name) or 'Registro de origem ilegível ou fora do padrão.',
+                                       'documento_id': sorted(citados)[0] if len(citados) == 1 else None})
+    return saida
+
+
+def divergencias(root, case) -> dict:
+    """Os registros de origem **divergentes**, ilegíveis ou fora do padrão da apuração e o que a proteção faz: ``{registros: [{id, erro, documento_id}],
+    documentos: {os documentos que esses registros citam}, todos: bool}``. ``todos`` verdadeiro põe todos os documentos da apuração em proteção (a
+    proteção **falha fechada**), até alguém conferir."""
+    v = _varrer_origens(root, case)
+    return {'registros': v['registros'], 'documentos': set(v['citados']) if v['todos'] else set(), 'todos': v['todos']}
 
 
 def protegidos(root, case) -> frozenset:
-    """Os documentos da apuração tratados como fonte protegida: os marcados (registro de origem legível) e, **falhando fechado**, os de registro divergente
-    ou ilegível (ou todos, se não se sabe de qual documento era: ``divergencias``). Vazio se a apuração não tem origem registrada."""
-    try:
-        import origens  # adiado: origens importa o caderno, que usa este módulo
-        ids = {i for i, o in origens.por_documento(root, case).items() if o['tipo'] == 'fonte_protegida'}
-    except (ValueError, OSError, KeyError, TypeError):
-        ids = set()
-    d = divergencias(root, case)
-    ids |= d['documentos']
-    if d['todos']:
+    """Os documentos da apuração tratados como fonte protegida, pela regra da **união** (``_varrer_origens``): os marcados em qualquer registro, versão ou
+    evento, e, se algum registro não se atribui com certeza, **todos** os documentos da apuração. Vazio se a apuração não tem origem registrada."""
+    v = _varrer_origens(root, case)
+    ids = set(v['marcados'])
+    if v['todos']:
         try:
             import caderno
             origem, _ = caderno.contexto(root, case)
             ids |= {doc['id'] for doc in origem['manifesto']['documentos'] if isinstance(doc.get('id'), str)}
         except (ValueError, OSError, KeyError, TypeError):
             pass
+        ids |= v['citados']
     return frozenset(ids)
 
 
