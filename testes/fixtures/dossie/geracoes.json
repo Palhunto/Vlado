@@ -14,17 +14,17 @@
     {
      "bytes": 20394,
      "caminho": "dossie.json",
-     "sha256": "7c44b7a24538072ddad0deaf43524287122de671e7da5ac71871cbfa51cf9aa6"
+     "sha256": "3c738939ba055265ba997b1209aa229db33408bf13b70562b64df1e953f27c23"
     },
     {
-     "bytes": 95600,
+     "bytes": 95603,
      "caminho": "dossie.pdf",
-     "sha256": "1060417a501607833aa3d281d433ba0f8d26d84722bf04adfdcfaae4d12b9a28"
+     "sha256": "067d2f7ac1bf5a0a24b2ad6ae0bd07783d3041fe693c73edd41f52166ba8e8f3"
     },
     {
      "bytes": 324,
      "caminho": "hashes.txt",
-     "sha256": "74161aa2dea015c65659d739b7068dc67e04566c80a123c60ec0b01b4599a7b1"
+     "sha256": "a86a53253d94238f013cf8af520851a0f391c6793c558c62832c14e879e0d714"
     },
     {
      "bytes": 96,
@@ -38,26 +38,26 @@
     "pdf"
    ],
    "bloqueiam_a_entrega": 0,
-   "conteudo_sha256": "423ddb8ed2fdc6925617d0c50e4a4809d850f6d93d6461dcbc68aafb837a6fe3",
+   "conteudo_sha256": "3ae1535eee650d6cc2a53f473a9b44b758e4d1b36e0bf50449d258fac2672a83",
    "destinatario": null,
    "documentos_expostos": [
     "D001"
    ],
    "gerado_em_utc": "2026-11-29T15:00:00+00:00",
    "gerado_por": "Ana Lima",
-   "id": "Z9bdb311922114764809199601b1b19a2",
+   "id": "Z59c45466b363468bb0786219b69eb1c7",
    "incompletas": 2,
-   "json_sha256": "7c44b7a24538072ddad0deaf43524287122de671e7da5ac71871cbfa51cf9aa6",
+   "json_sha256": "3c738939ba055265ba997b1209aa229db33408bf13b70562b64df1e953f27c23",
    "motivo_da_retirada": null,
    "numero": 1,
-   "pacote_bytes": 92815,
-   "pacote_sha256": "8217fb6979a760ac24e718a2ea179f81c5e7907d027ce6e75a0a109950e460e8",
-   "pdf_sha256": "1060417a501607833aa3d281d433ba0f8d26d84722bf04adfdcfaae4d12b9a28",
-   "publicacao_id": "Uee78282350af46fa8393469cd5404c02",
+   "pacote_bytes": 92817,
+   "pacote_sha256": "d43eb29824d791694ac4dd71eb5b3fc7e00057292eddda044c3663fde4406c7f",
+   "pdf_sha256": "067d2f7ac1bf5a0a24b2ad6ae0bd07783d3041fe693c73edd41f52166ba8e8f3",
+   "publicacao_id": "U624af4b82d224d4bb32b9beb3ce6b7a4",
    "recortes_nao_prontos": 0,
    "retirada": false,
-   "sha256": "b9eec8309057dc6c67779efe7da8877795f6aa143f5430501e19d2a9187932c7",
-   "texto_id": "C63aee8353729452b96c3eff90f459945",
+   "sha256": "5937148e682243db5fc72df66ee02acbb812084f2a198c7d5467d3fd0937d7f5",
+   "texto_id": "C854908e3a2e54a5ab4d15de7c1649cb3",
    "texto_publicado_sha256": "e3cc587dc6cd60007905beaee8b5536ec258a74ee9722db24e5e62660e7b39ff",
    "versao_do_dossie": "interno"
   }

@@ -21,6 +21,9 @@ const modulos = fs.readdirSync(interfaces).filter(n => /^dossie_.*\.js$/.test(n)
 function literais(fonte) {
   const achados = [];
   for (const m of fonte.matchAll(/\bt\(\s*(['"])((?:\\.|(?!\1).)*)\1/g)) achados.push(m[2].replace(/\\(['"\\])/g, '$1').replace(/\\n/g, '\n'));
+  // plural(n, 'um', 'varios'): os dois textos também passam por t()
+  for (const m of fonte.matchAll(/\bplural\([^,]+,\s*(['"])((?:\\.|(?!\1).)*)\1\s*,\s*(['"])((?:\\.|(?!\3).)*)\3/g)) achados.push(m[2], m[4]);
+  // `() => t('...')` e `{... t('...')}` já entram pela regra acima; os textos fixos de FALTAS ficam em dossie.js (por código)
   return achados;
 }
 
@@ -32,18 +35,16 @@ test('todo t(\'...\') literal dos módulos do dossiê tem inglês', () => {
   assert.deepEqual(sem, []);
 });
 
-test('dossie_en.js não repete chave do dicionário principal e não guarda tradução de texto que ninguém usa', () => {
-  const todos = new Set(modulos.flatMap(nome => literais(ler(interfaces, nome))));
-  const fixas = new Set(['Falta o tipo de enunciado.', 'Falta o registro do outro lado.', 'OCR não conferido.', 'Sem suporte documental e sem justificativa.']);  // dossie.js: FALTAS (por código)
-  const repetidas = Object.keys(dossie.textos).filter(chave => chave in principal.textos);
-  assert.deepEqual(repetidas, [], 'já está no dicionário principal');
-  const orfas = Object.keys(dossie.textos).filter(chave => !todos.has(chave) && !fixas.has(chave) && !modulos.some(n => ler(interfaces, n).includes(chave)));
+test('dossie_en.js não guarda tradução de texto que ninguém usa', () => {
+  // (uma chave que o dicionário principal também tenha, como "Fechar", é inofensiva: o i18n.js não sobrescreve)
+  const fontes = modulos.map(nome => ler(interfaces, nome));
+  const orfas = Object.keys(dossie.textos).filter(chave => !fontes.some(f => f.includes(chave)) && !fontes.some(f => f.includes(chave.replace(/'/g, "\\'"))));
   assert.deepEqual(orfas, [], 'tradução sem texto');
 });
 
 test('todo código de erro do dossiê e das tarjas em scripts/erros.py tem a frase em inglês', () => {
   const erros = ler(path.resolve(__dirname, '..', 'scripts'), 'erros.py');
-  const codigos = [...erros.matchAll(/\(\s*'((?:dossie|tarja)_[a-z_]+)'/g)].map(m => m[1]);
+  const codigos = [...erros.matchAll(/\(\s*'((?:dossie|tarja|publicacao|origem|ocr|outro_lado)_[a-z_]+)'/g)].map(m => m[1]);
   assert.ok(codigos.length >= 9, 'os códigos do dossiê existem');
   const faltam = codigos.filter(c => !(c in dossie.erros) && !(c in (principal.erros || {})));
   assert.deepEqual(faltam, []);

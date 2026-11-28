@@ -147,6 +147,8 @@ PADROES: tuple[tuple[str, str], ...] = (
     ('tarja_motivo_obrigatorio', r'^Diga o motivo de desfazer a tarja'),
     ('tarja_termo_invalido', r'^Informe o termo a tarjar, com (?P<minimo>\d+) a (?P<maximo>\d+) caracteres'),
     ('tarja_termo_repetido', r'^Este termo já está tarjado'),
+    ('publicacao_ja_registrada', r'^Este texto já tem a publicação registrada'),
+    ('publicacao_correcao_igual', r'^O texto corrigido é igual ao publicado'),
     ('confirmacao_invalida', r'^Confirmação da reabertura inválida: envie o token que a prévia devolveu'),
     ('reabertura_pendente', r'^Reabertura pendente: esta versão apaga a revisão de (?P<afetadas>\d{1,4}) afirmação.{1,300}confirmar_reabertura = (?P<token>[a-f0-9]{64})'),
     ('justificativa_com_suporte_documental', r'^A justificativa do editor vale só para afirmação sem suporte documental'),

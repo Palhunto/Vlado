@@ -97,6 +97,8 @@ class CodigosDoDossieTest(unittest.TestCase):
             'Informe o termo a tarjar, com 3 a 200 caracteres.': ('tarja_termo_invalido', {'minimo': 3, 'maximo': 200}),
             'Este termo já está tarjado.': ('tarja_termo_repetido', {}),
             'A proteção de fonte não se retira nesta versão.': ('protecao_nao_se_retira', {}),
+            'Este texto já tem a publicação registrada: registre a correção publicada em vez de uma publicação nova.': ('publicacao_ja_registrada', {}),
+            'O texto corrigido é igual ao publicado.': ('publicacao_correcao_igual', {}),
         }
         for mensagem, esperado in casos.items():
             with self.subTest(mensagem=mensagem[:50]):
