@@ -43,7 +43,8 @@ function servidorRascunhos(inicial = {}) {
 const RESUMO = {esquema: 1, caso: 'alfa', titulo: 'Pauta Alfa',
   documentos: {cadastrados: 3, pendentes: [{id: 'D002', nome: 'visual.pdf', motivo: 'paginas_sem_texto'}]},
   rodada: {id: 'R002', total_rodadas: 2, etapas: ['inventario', 'plano', 'busca', 'geracao_inicial', 'revisao', 'sintese'],
-    aceitas: ['inventario', 'plano'], etapa_concluida: 'plano', proxima_etapa: 'busca', concluida: false, estado_legivel: true},
+    aceitas: ['inventario', 'plano'], etapa_concluida: 'plano', proxima_etapa: 'busca', concluida: false, estado_legivel: true,
+    revisao_publicada: null, feita_fora_da_mesa: false, estado_da_mesa: 'executando'},
   conversas_interrompidas: [{id: 'c'.repeat(32), titulo: 'Contratos da merenda', rodada: 'R002', area: 'codex'}],
   quadros: [{quadro: 'hipoteses', pendentes: 2, total: 3, area: 'apuracao', erro: null},
     {quadro: 'diligencias', pendentes: 0, total: 1, area: 'diligencias', erro: null},
@@ -52,9 +53,9 @@ const RESUMO = {esquema: 1, caso: 'alfa', titulo: 'Pauta Alfa',
   pendencias: [], aviso: 'Resumo dos registros da apuração; não confere conteúdo nem substitui a leitura dos originais.'};
 
 async function abrir({rascunhos = servidorRascunhos(), local = memoria(), semRede = () => false,
-  area = 'codex', resumo = RESUMO, papel = 'admin', modo = 'local', sessao = {}, integracao = {continuidade_resumo: true}} = {}) {
+  area = 'codex', resumo = RESUMO, papel = 'admin', modo = 'local', sessao = {}, integracao = {continuidade_resumo: true}, idioma = 'pt'} = {}) {
   const relogio = [], envios = [];
-  const mesa = criarMesa({catalogo: [ALFA], url: `http://127.0.0.1:8765/?area=${area}&caso=alfa`, papel, modo,
+  const mesa = criarMesa({catalogo: [ALFA], url: `http://127.0.0.1:8765/?area=${area}&caso=alfa`, papel, modo, idioma,
     api: (op, dados) => {
       if (op === 'sessao') return sessao;
       if (op === 'continuidade-resumo') { if (resumo instanceof Error) throw resumo; return resumo; }
@@ -395,6 +396,33 @@ test('entrada do caso mostra concluído e pendente com links para cada pendênci
   links[0].click();
   await t.mesa.esperar(6);
   assert.equal(t.mesa.$('area-documentos').hidden, false, 'o link abre a área da pendência');
+});
+
+// A rodada feita pelo agente de chat tem a revisão publicada e nenhuma etapa aceita pela Mesa (continuidade.py, REVISOES_FINAIS): a tela diz de onde veio, não «concluída até a etapa».
+test('rodada feita fora da Mesa: "feita fora da Mesa" em Concluído, sem etapa pendente', async () => {
+  const fora = {...RESUMO, rodada: {...RESUMO.rodada, aceitas: [], etapa_concluida: 'sintese', proxima_etapa: null, concluida: true, revisao_publicada: 'r3_briefing', feita_fora_da_mesa: true, estado_da_mesa: null}};
+  const t = await abrir({area: 'inicio', resumo: fora}); await t.mesa.esperar(10);
+  const feito = t.mesa.doc.querySelector('.mesa-resume-done').textContent, falta = t.mesa.doc.querySelector('.mesa-resume-pending').textContent;
+  assert.match(feito, /Análise R002 feita fora da Mesa\./);
+  assert.doesNotMatch(feito, /concluída até a etapa|todas as etapas aceitas/);
+  assert.doesNotMatch(falta, /Análise R002/, 'nenhuma etapa pendente que não existe');
+  const mesa = {...RESUMO, rodada: {...RESUMO.rodada, aceitas: RESUMO.rodada.etapas, etapa_concluida: 'sintese', proxima_etapa: null, concluida: true, revisao_publicada: 'r3_sintese', feita_fora_da_mesa: false, estado_da_mesa: 'concluido'}};
+  const dela = await abrir({area: 'inicio', resumo: mesa}); await dela.mesa.esperar(10);
+  assert.match(dela.mesa.doc.querySelector('.mesa-resume-done').textContent, /Análise R002 concluída: todas as etapas aceitas\./);
+  assert.doesNotMatch(dela.mesa.doc.querySelector('.mesa-resume-done').textContent, /fora da Mesa/);
+});
+
+test('rodada da Mesa que caiu depois de publicar a síntese: a pendência é registrar a etapa, e em inglês também', async () => {
+  const caiu = {...RESUMO, rodada: {...RESUMO.rodada, aceitas: ['inventario', 'plano', 'busca', 'geracao_inicial', 'revisao'], etapa_concluida: 'revisao', proxima_etapa: 'sintese', concluida: false, revisao_publicada: 'r3_sintese', feita_fora_da_mesa: false, estado_da_mesa: 'executando'}};
+  const t = await abrir({area: 'inicio', resumo: caiu}); await t.mesa.esperar(10);
+  const links = [...t.mesa.doc.querySelector('.mesa-resume-pending').querySelectorAll('a')].map(a => a.textContent);
+  assert.ok(links.includes('Análise R002: a síntese foi publicada, mas a etapa «síntese» ainda não foi registrada.'), JSON.stringify(links));
+  assert.doesNotMatch(links.join('|'), /próxima etapa/);
+  const en = await abrir({area: 'inicio', resumo: caiu, idioma: 'en'}); await en.mesa.esperar(10);
+  assert.match(en.mesa.doc.querySelector('.mesa-resume-pending').textContent, /Analysis R002: the synthesis was published, but the “synthesis” stage has not been recorded yet\./);
+  const fora = {...RESUMO, rodada: {...RESUMO.rodada, aceitas: [], etapa_concluida: 'sintese', proxima_etapa: null, concluida: true, revisao_publicada: 'r3_briefing', feita_fora_da_mesa: true}};
+  const enFora = await abrir({area: 'inicio', resumo: fora, idioma: 'en'}); await enFora.mesa.esperar(10);
+  assert.match(enFora.mesa.doc.querySelector('.mesa-resume-done').textContent, /Analysis R002 was done outside the Mesa\./);
 });
 
 test('resumo sem pendências e falha do servidor têm mensagens próprias', async () => {

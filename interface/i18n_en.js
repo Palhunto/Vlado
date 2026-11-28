@@ -982,6 +982,8 @@ window.VLADO_I18N_EN = {
     "revisão": "review",
     "síntese": "synthesis",
     "Análise {id} concluída: todas as etapas aceitas.": "Analysis {id} finished: all stages accepted.",
+    "Análise {id} feita fora da Mesa.": "Analysis {id} was done outside the Mesa.",
+    "Análise {id}: a síntese foi publicada, mas a etapa «{etapa}» ainda não foi registrada.": "Analysis {id}: the synthesis was published, but the “{etapa}” stage has not been recorded yet.",
     "Análise {id}: concluída até a etapa «{etapa}».": "Analysis {id}: done up to the “{etapa}” stage.",
     "Análise {id}: próxima etapa «{etapa}»": "Analysis {id}: next stage “{etapa}”",
     "Análise {id}: não foi possível ler o progresso.": "Analysis {id}: the progress could not be read.",
