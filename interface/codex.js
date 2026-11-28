@@ -529,7 +529,7 @@
     } else if (event.tipo === 'uso') {
       const tokens = (uso) => `entrada ${uso.entrada || 0}, saída ${uso.saida || 0}, cache ${uso.cache_leitura || 0}`;
       window.Custo?.somarUso(data.custo_brl);   // o gasto até agora soma o custo de cada chamada; os tokens ficam nos detalhes técnicos
-      const reaisDaChamada = window.Custo ? window.Custo.valor(data.custo_brl) : '';
+      const reaisDaChamada = window.Custo ? window.Custo.valor(data.custo_brl, data.abaixo_de_um_centavo === true) : '';
       $('codex-atividades').append(element('li', `Uso da API${data.etapa ? ' · ' + data.etapa : ''}: ${tokens(data.uso || {})} tokens · total da análise: ${tokens(data.total || {})}${reaisDaChamada ? ` · ${reaisDaChamada}` : ''}`));
     } else if (event.tipo === 'retomada') {
       resumed = data;

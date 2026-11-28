@@ -137,6 +137,23 @@ test('o resumo de retomada traz o valor depois da data ("· R$ 1,32"), da análi
   assert.ok(caixa !== undefined);
 });
 
+test('R1 da Coruja: uma chamada real abaixo de um centavo (0.000660) aparece como "menos de R$ 0,01", nunca "R$ 0,00": nas atividades, no gasto até agora e na estimativa, com ou sem a marca', async () => {
+  const lista = [{id: 'chat1', titulo: 'Merenda', estado: 'executando', situacao: EM_CURSO, pergunta: 'P', rodada: 'R002', rodadas: ['R002']}];
+  const uso = (custo, marca, n) => ({tipo: 'uso', sequencia: n, dados: {etapa: 'busca', uso: {entrada: 10, saida: 5, cache_leitura: 0}, total: {entrada: 10, saida: 5, cache_leitura: 0}, custo_brl: custo, ...(marca ? {abaixo_de_um_centavo: true} : {})}});
+  const f = await abrir({conversas: lista, conversaAberta: 'chat1', eventos: [{conversa: conversa(), eventos: [], cursor: 0, acervos: {}}]});
+  await f.entregar({conversa: conversa(), eventos: [uso('0.000660', false, 1), uso('0.00', true, 2)], cursor: 2, acervos: {}});
+  const atividades = [...f.mesa.$('codex-atividades').querySelectorAll('li')].map(li => li.textContent);
+  assert.ok(atividades.every(l => /· menos de R\$ 0,01$/.test(l)), atividades.join(' | '));
+  assert.doesNotMatch(f.mesa.$('codex-atividades').textContent, /R\$ 0,00/);
+  assert.equal(f.mesa.$('codex-execucao-gasto').textContent, 'Gasto até agora: menos de R$ 0,01', 'a soma de valores pequenos também não vira R$ 0,00');
+  for (const est of [{minimo_brl: '0.00', maximo_brl: '0.00', abaixo_de_um_centavo: true}, {minimo_brl: '0.000660', maximo_brl: '0.000660'}]) {
+    const g = await abrir({estimativa: () => EST({estimativa: est})}); assert.equal(linha(g).textContent, 'Custo estimado: menos de R$ 0,01 · trechos vão ao provedor de IA');
+  }
+  const en = await abrir({idioma: 'en', estimativa: () => EST({estimativa: {minimo_brl: '0.00', maximo_brl: '0.00', abaixo_de_um_centavo: true}})});
+  assert.equal(linha(en).textContent, 'Estimated cost: less than R$ 0,01 · passages are sent to the AI provider', 'o real fica no formato brasileiro nos dois idiomas');
+  assert.deepEqual(f.mesa.erros, []);
+});
+
 test('em inglês: o formato do real não muda e os textos saem em inglês', async () => {
   const f = await abrir({idioma: 'en'});
   assert.equal(linha(f).textContent, 'Estimated cost: R$ 0,90 to 1,40 · passages are sent to the AI provider');

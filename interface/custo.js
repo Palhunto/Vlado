@@ -9,14 +9,16 @@ window.Custo = (() => {
   const numero = valor => { const n = Number(valor); return Number.isFinite(n) ? n : null; };
   const formato = n => new Intl.NumberFormat('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2}).format(n);
   const reais = valor => { const n = numero(valor); return n === null ? '' : `R$ ${formato(n)}`; };
-  // Valor real abaixo de um centavo: "menos de R$ 0,01" (o servidor manda "0.00" com abaixo_de_um_centavo: true)
-  const valor = (v, abaixo = false) => v === undefined || v === null || v === '' ? '' : abaixo ? t('menos de R$ 0,01') : reais(v);
+  // Valor real abaixo de um centavo: "menos de R$ 0,01", nunca "R$ 0,00". O servidor marca com abaixo_de_um_centavo: true (na estimativa, na rodada e em cada uso); e uma chamada
+  // real de 0.000660 que chega sem a marca também é menos de um centavo (a tela não arredonda um valor positivo para zero).
+  const menosDeUmCentavo = (v, abaixo) => abaixo === true || (numero(v) !== null && numero(v) > 0 && numero(v) < 0.01);
+  const valor = (v, abaixo = false) => v === undefined || v === null || v === '' ? '' : menosDeUmCentavo(v, abaixo) ? t('menos de R$ 0,01') : reais(v);
   // Faixa com o símbolo uma vez só: "R$ 0,90 a 1,40" / "R$ 0,90 to 1,40"; mínimo igual ao máximo: um valor só
-  const faixa = (min, max) => {
+  const faixa = (min, max, abaixo = false) => {
     const a = numero(min), b = numero(max);
     if (a === null || b === null) return '';
-    if (a === b) return b < 0.01 ? t('menos de R$ 0,01') : reais(b);
-    return t('{min} a {max}', {min: reais(a), max: formato(b)});
+    if (a === b) return abaixo || b < 0.01 ? t('menos de R$ 0,01') : reais(b);
+    return t('{min} a {max}', {min: valor(a, abaixo && a < 0.01), max: abaixo || b < 0.01 ? t('menos de R$ 0,01') : formato(b)});
   };
 
   const LINHA = 'Trechos vão ao provedor de IA';
@@ -39,7 +41,7 @@ window.Custo = (() => {
     if (bloqueado !== limite) { bloqueado = limite; avisarMudanca(); }
     el.className = 'small custo-linha';
     if (!e || !faixa(e.minimo_brl, e.maximo_brl)) { el.textContent = t(LINHA); return; }
-    const f = faixa(e.minimo_brl, e.maximo_brl), partes = [];
+    const f = faixa(e.minimo_brl, e.maximo_brl, e.abaixo_de_um_centavo === true), partes = [];
     if (aviso?.codigo === 'pode_parar_no_meio') {
       el.className = 'small custo-linha custo-aviso';
       el.textContent = `${t('! Custo estimado: {faixa}, mais do que resta na sua cota. A análise pode parar no meio.', {faixa: f})}`;
@@ -73,7 +75,7 @@ window.Custo = (() => {
   function mostrarGasto(run, ativo, custos) {
     const el = gasto(); if (!el) return;
     const dado = run && run.custo_rodada_brl !== undefined && run.custo_rodada_brl !== null ? run.custo_rodada_brl : somado;
-    const texto = ativo && dado !== null && dado !== undefined ? valor(typeof dado === 'number' ? dado.toFixed(2) : dado, run?.abaixo_de_um_centavo) : '';
+    const texto = ativo && dado !== null && dado !== undefined ? valor(dado, run?.abaixo_de_um_centavo) : '';
     const parada = !ativo ? parou(doRodada(custos, run?.rodada)) : '';
     el.textContent = texto ? t('Gasto até agora: {valor}', {valor: texto}) : parada; el.hidden = !(texto || parada);
   }
