@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import sqlite3
 import threading
 
 from cadastrar_documentos import _atomico
@@ -18,7 +19,11 @@ from comum import ler_json, trava_arquivo
 
 # tokens_por_dia is the installation's total; tokens_por_dia_por_organizacao, each newsroom's (null: none
 # of its own, only the total). Its value for a pilot with several newsrooms is the operator's to set.
-PADROES = {'tokens_por_consulta': 3_000_000, 'tokens_por_dia': 30_000_000, 'tokens_por_dia_por_organizacao': None}
+PADROES = {'tokens_por_consulta': 3_000_000, 'tokens_por_dia': 30_000_000, 'tokens_por_dia_por_organizacao': None,
+           # Documentos por apuração (PROD-05): o padrão da instalação e, redação por redação, o que o operador ajusta ({"<id da redação>": n}). O dono da
+           # redação não aumenta o próprio limite: o ajuste é do operador, em configuracao.json.
+           'documentos_por_apuracao': 200, 'documentos_por_apuracao_por_organizacao': {}}
+PADRAO_DE_DOCUMENTOS = 200
 # Bytes of the canonical JSON of a draft's fields, per draft and summed over every open draft of a case.
 RASCUNHOS = {'bytes_por_rascunho': 1024 * 1024, 'bytes_rascunhos_por_caso': 16 * 1024 * 1024,
              'rascunhos_por_caso': 200,
@@ -43,9 +48,50 @@ def ler(root: Path) -> dict:
         raise ValueError('"limites" em configuracao.json aceita só ' + ', '.join(PADROES) + '.')
     resultado = {**PADROES, **valores}
     for chave, valor in resultado.items():
-        if valor is not None and (type(valor) is not int or valor < 1):
+        if chave == 'documentos_por_apuracao_por_organizacao':
+            if (not isinstance(valor, dict) or not all(isinstance(o, str) and o and type(n) is int and n >= 1 for o, n in valor.items())):
+                raise ValueError('limites.documentos_por_apuracao_por_organizacao deve ser um objeto {"id da redação": inteiro positivo}.')
+        elif valor is not None and (type(valor) is not int or valor < 1):
             raise ValueError(f'limites.{chave} deve ser um inteiro positivo ou null.')
     return resultado
+
+
+def documentos_por_apuracao(root: Path, caso=None) -> dict:
+    """O limite de documentos de uma apuração e de onde ele vem: ``{limite, de_onde}``. É a **função única**: o cadastro, a análise e a criação do caso a
+    usam, e o inventário a devolve. Vale, nesta ordem, o que o operador ajustou para a redação dona da apuração (``de_onde: "organizacao"``), o
+    ``documentos_por_apuracao`` de ``limites`` em configuracao.json (``"instalacao"``), o ``maximo_documentos_inicial`` antigo, se o arquivo ainda o tem
+    (``"instalacao"``), e o padrão de 200 (``"padrao"``). Sem ``caso`` (a criação de um caso novo), só vale o da instalação."""
+    config = ler_json(Path(root) / 'configuracao.json')
+    explicitos = config.get('limites') if isinstance(config.get('limites'), dict) else {}
+    valores = ler(root)
+    if caso:
+        try:
+            import acesso  # adiado: o módulo de contas importa este
+            # Só consulta se o banco de contas existe: abrir um banco que não existe o cria, e uma leitura pura não grava nada.
+            posse = acesso.posse(Path(root), caso) if acesso.caminho_bd(Path(root)).is_file() else None  # o caminho que o módulo usa (VLADO_ACESSO)
+        except (ImportError, OSError, ValueError, sqlite3.Error):  # sem o banco de contas (modo local) não há redação: vale o da instalação
+            posse = None
+        organizacao = (posse or {}).get('organizacao')
+        if organizacao and organizacao in valores['documentos_por_apuracao_por_organizacao']:
+            return {'limite': valores['documentos_por_apuracao_por_organizacao'][organizacao], 'de_onde': 'organizacao'}
+    if 'documentos_por_apuracao' in explicitos:
+        return {'limite': valores['documentos_por_apuracao'], 'de_onde': 'instalacao'}
+    antigo = config.get('maximo_documentos_inicial')
+    if type(antigo) is int and antigo >= 1:
+        return {'limite': antigo, 'de_onde': 'instalacao'}
+    return {'limite': PADRAO_DE_DOCUMENTOS, 'de_onde': 'padrao'}
+
+
+def _origem_do_limite(limite: dict) -> str:
+    return {'organizacao': 'definido para a sua redação', 'instalacao': 'definido nesta instalação', 'padrao': 'o padrão da instalação'}[limite['de_onde']]
+
+
+def recusa_de_documentos(limite: dict, usados: int, novos: int) -> str:
+    """A mensagem de um lote que passa do limite, com a conta: quantos a apuração tem, quantos o lote traz, quantas vagas faltam e quem ajusta."""
+    falta = usados + novos - limite['limite']
+    origem = _origem_do_limite(limite)
+    return (f'Lote não cadastrado: a apuração tem {usados} de {limite["limite"]} documentos ({origem}); este lote traz {novos} novo(s) e faltam '
+            f'{falta} vaga(s). Nenhum arquivo deste lote foi confirmado. Divida o lote ou peça ao operador para ampliar o limite.')
 
 
 def _arquivo(root: Path) -> Path:

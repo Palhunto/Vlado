@@ -83,14 +83,20 @@ COPY scripts/acesso.py \
      scripts/comparacao_processos.py \
      scripts/comparador.py \
      scripts/comum.py \
-     scripts/custo.py \
      scripts/conferencia_briefing.py \
      scripts/conferencia_redacao.py \
      scripts/continuidade.py \
      scripts/correio.py \
      scripts/criar_caso.py \
+     scripts/custo.py \
      scripts/dados_sinteticos.py \
      scripts/diligencias.py \
+     scripts/dossie.py \
+     scripts/dossie_entrega.py \
+     scripts/dossie_pacote.py \
+     scripts/dossie_pdf.py \
+     scripts/dossie_tarjas.py \
+     scripts/dossies.py \
      scripts/entrevistas.py \
      scripts/erros.py \
      scripts/evidencias.py \
@@ -99,6 +105,7 @@ COPY scripts/acesso.py \
      scripts/extrair_pdf.py \
      scripts/fila_extracao.py \
      scripts/fluxo_codex.py \
+     scripts/fonte_protegida.py \
      scripts/fontes_web.py \
      scripts/hipoteses.py \
      scripts/indice_achados.py \
@@ -116,9 +123,13 @@ COPY scripts/acesso.py \
      scripts/mapa_relacoes.py \
      scripts/nova_rodada.py \
      scripts/ocr.py \
+     scripts/ocr_conferido.py \
+     scripts/origens.py \
+     scripts/outro_lado.py \
      scripts/provedor_anthropic.py \
      scripts/provedor_openai.py \
      scripts/proxies_confiaveis.py \
+     scripts/publicacao.py \
      scripts/rascunhos.py \
      scripts/registro_acesso.py \
      scripts/registros_achados.py \
@@ -128,6 +139,7 @@ COPY scripts/acesso.py \
      scripts/rotas_contas.py \
      scripts/rotas_conversa.py \
      scripts/rotas_documentos.py \
+     scripts/rotas_dossie.py \
      scripts/rotas_downloads.py \
      scripts/rotas_equipe.py \
      scripts/rotas_estaticas.py \
@@ -137,8 +149,8 @@ COPY scripts/acesso.py \
      scripts/rotas_redacao.py \
      scripts/rotas_tabelas.py \
      scripts/segredos.py \
-     scripts/seletor_evidencia.py \
      scripts/segundo_fator.py \
+     scripts/seletor_evidencia.py \
      scripts/semear_ambiente.py \
      scripts/sugestoes_quadros.py \
      scripts/tabelas_apuracao.py \

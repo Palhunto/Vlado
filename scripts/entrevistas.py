@@ -23,7 +23,7 @@ import hipoteses
 SITUACOES = ('aberta', 'respondida', 'parcial', 'sem_resposta')
 RESPOSTAS = SITUACOES[1:]
 COM_FONTE = ('respondida', 'parcial')
-TIPOS = diligencias.TIPOS
+TIPOS = ('entrevista', 'pedido_informacao', 'pedido_lai')  # o outro lado (diligencias.TIPOS) tem o seu registro, em outro_lado.py
 ROTULOS = {'entrevista': 'Entrevista', 'pedido_informacao': 'Pedido de informação', 'pedido_lai': 'Pedido via LAI'}
 FORMATOS = ('pauta', 'pedido')
 PADROES = {'origem': None, 'motivo': None, 'pergunta': None, 'evidencias': [], 'diligencia_id': None,

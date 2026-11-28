@@ -457,6 +457,15 @@ Resolvedor `caso` em todas.
 | `entrevistas-preparar`, `entrevistas-editar`, `entrevistas-responder` | E | sim | sim | sim | — | — |
 | `redacao-criar`, `redacao-nova-versao`, `redacao-vincular`, `redacao-classificar` | E | sim | — | sim | — | — |
 | `redacao-revisar`, `redacao-justificar` | E | sim | sim | — | — | — |
+| `publicacao-listar`, `publicacao-ver`, `origem-listar`, `ocr-listar`, `outro-lado-listar`, `dossie-resumo`, `dossie-geracoes` | L | sim | sim | sim | sim | — |
+| `publicacao-registrar`, `publicacao-corrigir`, `ocr-conferir`, `outro-lado-registrar` | E | sim | sim | sim | — | — |
+| `origem-registrar` | E | sim | — | sim | — | — |
+| `redacao-nova-versao-previa` | L | sim | — | sim | — | — |
+| `dossie-tarjas`, `dossie-entregas` | L | sim | sim | — | — | — |
+| `dossie-tarja` | E | sim | sim | — | — | — |
+| `dossie-gerar-entrega`, `dossie-baixar-entrega` | B | sim | sim | — | — | — |
+| `dossie-gerar-interno` | B | sim | sim | sim | — | — |
+| `dossie-baixar` | B | sim | sim | sim | sim | — |
 | `lai-perfis`, `lai-calcular`, `lai-listar`, `lai-detalhe`, `lai-texto-recurso` | L | sim | sim | sim | sim | — |
 | `lai-criar`, `lai-evento`, `lai-duplicar` | E | sim | sim | sim | — | — |
 
@@ -465,6 +474,8 @@ Pedidos via LAI (`rotas_lai.py`): as oito resolvem pelo `caso` (`lai-texto-recur
 **O editor só comenta o texto da matéria (P54, fluxo do editor).** `redacao-criar`, `redacao-nova-versao` e `redacao-vincular` são do dono e do repórter; o editor lê a conferência e registra a revisão humana (`redacao-revisar`: "marcar como revisada", "pedir ajuste", "sem suporte suficiente", com observação de até 500 caracteres), e quem escreve não revisa. Nas outras notas do caderno o editor continua escrevendo. Como o editor não liga evidência pelo texto, "ligar outra evidência" da tela do editor fica de fora até haver decisão contrária.
 
 `redacao-pendencias` (L, só `caso`) dá a contagem por apuração, sem abrir nenhuma fonte: `a_revisar` (afirmações da versão atual sem revisão humana: a fila do editor), `pedidos_abertos` (afirmações cuja última revisão, na cadeia de `anterior_id`, é `precisa_de_ajuste` ou `sem_suporte_suficiente`; só o editor fecha, revisando de novo, e uma nova versão do texto não fecha) e `textos[]` com as mesmas contagens por texto. **Só o editor fecha um pedido, sem exceção.** O pedido segue a linhagem da frase (`anterior_id`); uma nova versão do texto não o fecha, nem quando a frase é retirada ou reescrita tão diferente que a reconciliação não a liga à nova (semelhança abaixo de 0,6). Esses pedidos aparecem como `pedidos_sem_frase` (em `redacao-conferir` e, por contagem, em `redacao-pendencias`), cada um com `afirmacao_id`, `frase_origem`, `marca: "frase_retirada"`, a observação, a autora, a versão e a hora, e contam em `pedidos_abertos`. O editor o fecha com `redacao-revisar` sobre esse `afirmacao_id`, só com `conferida_no_original`. Limite conhecido: o editor edita notas do caderno que podem ser a evidência de uma afirmação, e com isso muda o suporte sem passar por `redacao-vincular`; não se muda agora.
+
+**O editor sugere a evidência; quem liga é o repórter.** `redacao-revisar` aceita o campo opcional `evidencia_sugerida`, só nas decisões de pedido (`precisa_de_ajuste` e `sem_suporte_suficiente`): é só a referência da evidência (a mesma forma de `redacao-vincular`, sem `papel`, `suporte` nem `natureza`, que são de quem liga), conferida como da apuração aberta (outra apuração, forma errada ou evidência que não se resolve: 400, nada gravado). Ela volta em `pedido_aberto.evidencia_sugerida` e em `pedidos_sem_frase[].evidencia_sugerida` (e em `revisao_humana.evidencia_sugerida`), e não liga nada: o editor continua sem `redacao-vincular`.
 
 `redacao-conferir` traz em cada afirmação `pedido_aberto` (`decisao`, `observacao`, `responsavel`, `conta_id`, `versao`, `em_utc`) e em `resumo` as duas contagens; `redacao-listar` as traz no `resumo` de cada texto.
 

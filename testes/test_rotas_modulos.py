@@ -22,6 +22,7 @@ import rotas_conversa  # noqa: E402
 import rotas_downloads  # noqa: E402
 import rotas_equipe  # noqa: E402
 import rotas_evidencia  # noqa: E402
+import rotas_dossie  # noqa: E402
 import rotas_gestao  # noqa: E402
 import rotas_lai  # noqa: E402
 import rotas_redacao  # noqa: E402
@@ -54,7 +55,7 @@ OPERACOES = {
     'linha-tempo-listar', 'lixeira-alcance', 'lixeira-apagar', 'mapa-entidade-atualizar',
     'mapa-entidade-criar', 'mapa-homonimos', 'mapa-relacao-atualizar', 'mapa-relacao-criar', 'mapa-ver',
     'original', 'preparar-pdfs', 'rascunhos-descartar', 'rascunhos-ler', 'rascunhos-listar',
-    'rascunhos-salvar', 'redacao-conferir', 'redacao-criar', 'redacao-dividir', 'redacao-listar',
+    'rascunhos-salvar', 'redacao-conferir', 'redacao-criar', 'redacao-dividir', 'redacao-listar', 'redacao-nova-versao-previa',
     'redacao-nova-versao', 'redacao-revisar', 'redacao-vincular', 'restaurar', 'sessao-sair',
     'tabelas-atualizar', 'tabelas-calcular', 'tabelas-corrigir', 'tabelas-criar', 'tabelas-detalhe',
     'tabelas-exportar', 'tabelas-historico-celula', 'tabelas-listar',
@@ -66,18 +67,27 @@ OPERACOES = {
     'lai-texto-recurso', 'lai-duplicar',  # LAI appeal draft and redoing a lost request (entrega C)
     'redacao-pendencias',  # the editor's queue and the open requests, per case (item 3)
     'redacao-classificar', 'redacao-justificar',  # dossier: type of statement and justification (R-DOS-3)
+    'publicacao-listar', 'publicacao-ver', 'publicacao-registrar', 'publicacao-corrigir',  # dossier: the published story (R-DOS-2)
+    'origem-listar', 'origem-registrar',  # dossier: where each document came from (R-DOS-1)
+    'ocr-listar', 'ocr-conferir',  # dossier: OCR checked against the original, per passage (R-DOS-6)
+    'outro-lado-listar', 'outro-lado-registrar',  # dossier: the other side, structured (R-DOS-5)
+    'dossie-resumo',  # dossier: counts, incomplete claims and what blocks the delivery version
+    'dossie-geracoes', 'dossie-gerar-interno', 'dossie-baixar',  # dossier: generations, package and download (R-DOS-8, R-DOS-11)
+    'dossie-tarjas', 'dossie-entregas', 'dossie-tarja', 'dossie-gerar-entrega', 'dossie-baixar-entrega',  # dossier: the delivery version (D5, R-DOS-7)
 }
 
 
 class RotasModulosTest(unittest.TestCase):
-    def test_lista_branca_tem_as_158_operacoes(self):
+    def test_lista_branca_tem_as_178_operacoes(self):
         # The 114 of before without the six `contas-*`, withdrawn with the invitation by e-mail (P30), plus the four
         # `caso-*` (contrato de contas, 5.6), fourteen `conta-*` (5.4) and twelve `equipe-*` (5.5), plus
         # `evidencia-buscar`, the five `sugestoes-*`, `mapa-entidade-detalhe` and `comparar-processos` (Onda 4), plus
-        # the six `lai-*` (LAI requests) and the two of the entrega C (`lai-texto-recurso`, `lai-duplicar`),
-        # `redacao-pendencias`, `redacao-classificar` and `redacao-justificar`, and `codex-estimativa` (item 4).
-        self.assertEqual(len(OPERACOES), 158)
-        self.assertEqual(len(interface_pesquisa.OPERACOES_API), 158, 'operação repetida na lista branca')
+        # the six `lai-*` and the two of the entrega C (`lai-texto-recurso`, `lai-duplicar`), `redacao-pendencias`,
+        # `redacao-classificar`, `redacao-justificar`, `redacao-nova-versao-previa`, the four `publicacao-*`, the two
+        # `origem-*`, the two `ocr-*`, the two `outro-lado-*`, `dossie-resumo`, the three of the generations, the five
+        # of the delivery version, and `codex-estimativa` (item 4).
+        self.assertEqual(len(OPERACOES), 178)
+        self.assertEqual(len(interface_pesquisa.OPERACOES_API), 178, 'operação repetida na lista branca')
         self.assertFalse([o for o in interface_pesquisa.OPERACOES_API if o.startswith('contas-')])
         self.assertEqual(set(interface_pesquisa.OPERACOES_API), OPERACOES)
 
@@ -102,7 +112,7 @@ class RotasModulosTest(unittest.TestCase):
         executar = {o for o in OPERACOES - despachadas
                     if o in interface_pesquisa.CONSULTA_OPERACOES or o.startswith(rotas_caderno.PREFIXOS)
                     or o in rotas_evidencia.OPERACOES or o in rotas_tabelas.OPERACOES
-                    or o in rotas_redacao.OPERACOES or o in rotas_lai.OPERACOES or o in rascunhos.OPERACOES or o in fontes_web.OPERACOES
+                    or o in rotas_redacao.OPERACOES or o in rotas_lai.OPERACOES or o in rotas_dossie.OPERACOES or o in rascunhos.OPERACOES or o in fontes_web.OPERACOES
                     or o in rotas_achados.OPERACOES}
         self.assertEqual(executar, OPERACOES - despachadas)
         self.assertLessEqual(set(rotas_downloads.ORIGINAIS_PASSAGEM), executar)
