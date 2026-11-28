@@ -395,6 +395,16 @@ class ReclamacaoPorOmissaoTest(unittest.TestCase):
         self.assertEqual(self.etapa('2027-01-19')['dias_restantes'], 0)
         self.assertEqual(self.etapa('2027-01-20')['estado'], 'perdida')
 
+    def test_o_30_dia_em_dia_sem_expediente_diz_o_primeiro_dia_util_sem_mudar_a_janela(self):
+        # D0 em 04/12 (sexta, 18h10): o 30º dia é 03/01/2027, domingo; a janela fecha 10 dias depois do 30º dia, em 13/01.
+        r = lai.calcular(FEDERAL, calendario(), {'data': '2026-12-04', 'hora': '18:10'})['reclamacao_por_omissao']
+        self.assertEqual((r['abre'], r['abre_util'], r['fecha']['data']), ('2027-01-03', '2027-01-04', '2027-01-13'))
+        etapa = lai.avaliar(FEDERAL, calendario(), [protocolo('2026-12-04', hora='18:10')], '2026-12-23')['cadeias'][0]['etapas'][1]
+        self.assertEqual((etapa['abre'], etapa['abre_util'], etapa['fecha']), ('2027-01-03', '2027-01-04', '2027-01-13'))
+        # Com o 30º dia em dia útil não há abre_util: 10/12 + 30 = 09/01 é sábado; 07/12 + 30 = 06/01 é quarta.
+        quarta = lai.calcular(FEDERAL, calendario(), {'data': '2026-12-04', 'hora': '20:10'})['reclamacao_por_omissao']
+        self.assertEqual((quarta['abre'], quarta['fecha']['data'], 'abre_util' in quarta), ('2027-01-06', '2027-01-18', False))
+
     def test_avisa_que_a_resposta_nao_esta_registrada_quando_a_janela_abre(self):
         avisos = lai.avaliar(FEDERAL, calendario(), self.EVENTOS, '2027-01-12')['avisos']
         aberta = [a for a in avisos if a['codigo'] == 'janela_reclamacao_aberta']

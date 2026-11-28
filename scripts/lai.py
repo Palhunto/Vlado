@@ -487,10 +487,18 @@ def calcular(perfil, cal, protocolo) -> dict:
         abre = d0 + timedelta(days=perfil['omissao']['abre_apos']['dias'])
         fecha = fim_do_prazo(perfil, cal, abre, perfil['omissao']['prazo']['dias'])
         saida['reclamacao_por_omissao'] = {'abre': abre.isoformat(), 'fecha': fecha, 'autoridade': perfil['omissao']['autoridade'],
-                                           'norma': _norma(perfil['omissao']['prazo']['fonte'])}
+                                           'norma': _norma(perfil['omissao']['prazo']['fonte']), **_abre_util(cal, abre)}
         datas += [abre, _data(fecha['data'])]
     saida['avisos'] = [*base['avisos'], *cal.avisos(datas)]
     return saida
+
+
+def _abre_util(cal, abre: date) -> dict:
+    """O 30º dia é o dia em que a janela da reclamação começa a contar (o decreto diz que o prazo "começará trinta dias após" o pedido).
+    Quando ele cai em dia sem expediente, ``abre_util`` diz o primeiro dia útil dali, para a tela mostrar quando dá para reclamar; o
+    cálculo da janela não muda: ela fecha 10 dias depois do 30º dia."""
+    util = cal.a_partir_de(abre)
+    return {'abre_util': util.isoformat()} if util != abre else {}
 
 
 def _id_do_perfil(perfil) -> dict:
@@ -729,7 +737,7 @@ def _cadeia(perfil, cal, inicio, eventos, hoje, *, primeira, reencaminhada_a=Non
         norma = _curta(omissao['prazo']['fonte'])
         recl = _ultimo(eventos, 'reclamacao')
         etapa_r = {'id': 'reclamacao', 'nome': f'Reclamação por omissão ({omissao["autoridade"]})', 'abre': abre.isoformat(), 'fecha': fecha.isoformat(),
-                   'norma': norma}
+                   'norma': norma, **_abre_util(cal, abre)}
         if recl:
             apresentada = _data(recl.get('apresentada_em'), 'Reclamação')
             if recl.get('hora'):
