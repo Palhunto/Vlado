@@ -184,6 +184,16 @@ PADROES: tuple[tuple[str, str], ...] = (
     ('fontes_web_modo_mudou', r'^O modo de fontes do caso mudou durante a captura'),
     ('fontes_web_dominio_invalido', r'^(Informe o domínio permitido|Domínio permitido)'),
     ('fontes_web_dominio_recusado', r'^Domínio recusado: '),
+    # The site list of a case (up to 10 exact domains; only the owner changes it): the screen translates by the code.
+    ('fontes_web_site_interno', r'^Este endereço é interno e não pode ser fonte'),
+    ('fontes_web_site_repetido', r'^Este site já está na lista'),
+    ('fontes_web_limite_de_sites', r'^(Uma apuração aceita até|A lista já tem) (?P<limite>\d+) sites'),
+    ('fontes_web_lista_vazia', r'^A lista precisa ter ao menos um site'),
+    ('fontes_web_lista_mudou', r'^A lista de sites mudou desde que você abriu'),
+    ('fontes_web_lista_mudou_na_captura', r'^A lista de sites do caso mudou durante a captura'),
+    ('fontes_web_site_fora_da_lista', r'^Este site não está na lista'),
+    ('fontes_web_versao_invalida', r'^Informe a versão da lista de sites'),
+    ('fontes_web_apelido_invalido', r'^Apelido do site: '),
     ('fontes_web_endereco_interno', r'^O site aponta para um endereço de rede interno'),
     ('fontes_web_https', r'^Endereço deve começar com https://'),
     ('fontes_web_endereco_invalido', r'^(Informe o endereço completo da página|Endereço com |Porta inválida no endereço'

@@ -220,8 +220,8 @@ def _executar(root, operation, data, conta=None, originais_abertos=None, casos=N
         # The notice of secrecy: its current version and whether this account confirmed it in this case.
         return {**_inventario_com_divergencias(root, data.get('caso')), 'aviso_sigilo': estado_do_aviso(root, data.get('caso'), conta), 'ocr_imagens': ocr_de_imagens()}
     if operation in fontes_web.OPERACOES:
-        # Network access only for cases created in the "documentos + web" mode, on their single domain.
-        return fontes_web.rota(root, operation, data)
+        # Network access only for cases created in the "documentos + web" mode, on the sites of their list (changed only by the owner).
+        return fontes_web.rota(root, operation, data, conta=conta)
     if operation == 'preparar-pdfs':
         if not diagnostico()['extracao_pdf']['disponivel']:
             raise ValueError('O extrator de PDF não está disponível nesta instância. Encerre a Mesa e abra pelo iniciador atualizado.')

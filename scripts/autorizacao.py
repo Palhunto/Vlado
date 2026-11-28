@@ -131,7 +131,7 @@ _linhas(MATRIZ, 'item', 'A', SO_DONO, 'lixeira-apagar')
 _linhas(MATRIZ, 'caso', 'E', DONO_E_REPORTER, 'cadastrar preparar-pdfs')
 _linhas(MATRIZ, 'caso', 'L', LEITURA, 'inventario analises buscar ler cobertura fontes-web-listar fontes-web-abrir')
 _linhas(MATRIZ, 'caso', 'B', LEITURA, 'original')
-_linhas(MATRIZ, 'caso', 'E', SO_DONO, 'fontes-web-capturar')
+_linhas(MATRIZ, 'caso', 'E', SO_DONO, 'fontes-web-capturar fontes-web-sites')
 # 5.8 Conversa com os documentos.
 _linhas(MATRIZ, 'caso', 'L', 'sim|sim|sim|sim|autor', 'codex-listar')
 _linhas(MATRIZ, 'caso', 'IA', TODOS, 'codex-perguntar')

@@ -44,7 +44,7 @@ test('dossie_en.js não guarda tradução de texto que ninguém usa', () => {
 
 test('todo código de erro do dossiê e das tarjas em scripts/erros.py tem a frase em inglês', () => {
   const erros = ler(path.resolve(__dirname, '..', 'scripts'), 'erros.py');
-  const codigos = [...erros.matchAll(/\(\s*'((?:dossie|tarja|publicacao|origem|ocr|outro_lado|protecao)_[a-z_]+)'/g)].map(m => m[1]);
+  const codigos = [...erros.matchAll(/\(\s*'((?:dossie|tarja|publicacao|origem|ocr|outro_lado|protecao|fontes_web)_[a-z_]+)'/g)].map(m => m[1]);
   assert.ok(codigos.length >= 9, 'os códigos do dossiê existem');
   const faltam = codigos.filter(c => !(c in dossie.erros) && !(c in (principal.erros || {})));
   assert.deepEqual(faltam, []);

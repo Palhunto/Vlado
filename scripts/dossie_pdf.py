@@ -308,7 +308,7 @@ def _evidencia(e, est, recortes, entrega=False):
         base += [Paragraph('SHA-256 do derivado:', est['pequeno']), Paragraph(_p(hash_em_grupos(e['hash_do_derivado'])), est['mono'])]
     if e.get('captura_web'):
         c = e['captura_web']
-        base += [Paragraph(_p(f'Captura web: pedida em {c["url_solicitada"]}, final {c["url_final"]}, acessada em {data_hora(c["acessado_em_utc"])}, '
+        base += [Paragraph(_p(f'Captura web{_do_site(c)}: pedida em {c["url_solicitada"]}, final {c["url_final"]}, acessada em {data_hora(c["acessado_em_utc"])}, '
                               f'status HTTP {c["status_http"]}. {c["nota"]}'), est['pequeno'])]
     ligou = e.get('ligado_por')
     quando = f' em {data_hora(ligou["em_utc"])}' if ligou and e['de_onde_vem_o_suporte'] in ('ia_aceita', 'pessoa') else ''
@@ -442,6 +442,13 @@ def _capa(modelo, est):
     return itens
 
 
+def _do_site(c, antes=' ') -> str:
+    """O site da lista de sites em que a captura foi feita e a versão da lista (P63); capturas antigas não trazem a versão."""
+    if not c.get('dominio'):
+        return ''
+    return f'{antes}site {c["dominio"]}' + (f', lista de sites v{c["versao_dos_sites"]}' if c.get('versao_dos_sites') else '')
+
+
 def _anexo_e(e, est):
     """Anexo E, só da versão de entrega: quantas tarjas há, de que tipo e quem as marcou; as desfeitas, com o motivo. Nunca o que foi tarjado."""
     itens = [Paragraph('Anexo E · Tarjas', est['h2']), Paragraph(_p(e['aviso']), est['corpo'])]
@@ -476,7 +483,7 @@ def _anexos(modelo, est):
     if not a['capturas_web']:
         itens.append(Paragraph('Nenhuma captura web citada.', est['pequeno']))
     for c in a['capturas_web']:
-        itens.append(Paragraph(_p(f'{c["documento_id"]} · {c["url_final"]} · {data_hora(c["acessado_em_utc"])} · status {c["status_http"]} · {c["nota"]}'), est['pequeno']))
+        itens.append(Paragraph(_p(f'{c["documento_id"]} · {c["url_final"]} · {data_hora(c["acessado_em_utc"])} · status {c["status_http"]}{_do_site(c, " · ")} · {c["nota"]}'), est['pequeno']))
     itens.append(Paragraph('Anexo C · Pedidos de LAI e contatos do outro lado', est['h2']))
     cc = a['pedidos_de_lai_e_contatos']
     for c in cc['contatos_do_outro_lado']:

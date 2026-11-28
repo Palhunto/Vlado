@@ -238,6 +238,7 @@ def _contexto(root, case, manifesto, *, com_documentos=True) -> dict:
     docs = {d['id']: d for d in manifesto['documentos']}
     capturas = {c['id']: {'url_solicitada': c.get('url_solicitada'), 'url_final': c.get('url_final'), 'acessado_em_utc': c.get('acessado_em_utc'),
                           'status_http': c.get('status_http'), 'sha256': c.get('sha256'), 'sha256_do_registro': c.get('registro_sha256'),
+                          'dominio': c.get('dominio_permitido'), 'versao_dos_sites': c.get('versao_dos_sites'),   # o site da lista em que foi feita e a versão da lista (P63)
                           'nota': 'A captura não substitui ata notarial (CPC, art. 384).'} for c in manifesto.get('capturas_web') or []}
     return {'documentos': docs, 'recebimentos': _recebimentos(root, case, manifesto), 'origens': origens.por_documento(root, case),
             'protegidos': fonte_protegida.protegidos(root, case),
