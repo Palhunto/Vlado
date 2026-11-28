@@ -102,6 +102,8 @@ class CodigosDoDossieTest(unittest.TestCase):
             'Este documento já tem a origem registrada: corrija o registro dele em vez de criar outro.': ('origem_ja_registrada', {}),
             'Nada mudou na origem.': ('origem_nada_mudou', {}),
             'Origem incompleta: falta baixado_em.': ('origem_incompleta', {}),
+            'Este trecho já foi conferido no original.': ('ocr_ja_conferido', {}),
+            'Autor da conferência: informe texto válido, até 120 caracteres.': ('ocr_autor_invalido', {}),
         }
         for mensagem, esperado in casos.items():
             with self.subTest(mensagem=mensagem[:50]):

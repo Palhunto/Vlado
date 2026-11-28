@@ -153,6 +153,8 @@ PADROES: tuple[tuple[str, str], ...] = (
     ('origem_ja_registrada', r'^Este documento já tem a origem registrada'),
     ('origem_nada_mudou', r'^Nada mudou na origem'),
     ('origem_incompleta', r'^Origem incompleta: falta '),
+    ('ocr_ja_conferido', r'^Este trecho já foi conferido no original'),
+    ('ocr_autor_invalido', r'^Autor da conferência: informe'),
     ('confirmacao_invalida', r'^Confirmação da reabertura inválida: envie o token que a prévia devolveu'),
     ('reabertura_pendente', r'^Reabertura pendente: esta versão apaga a revisão de (?P<afetadas>\d{1,4}) afirmação.{1,300}confirmar_reabertura = (?P<token>[a-f0-9]{64})'),
     ('justificativa_com_suporte_documental', r'^A justificativa do editor vale só para afirmação sem suporte documental'),
