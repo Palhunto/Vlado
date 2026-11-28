@@ -7,21 +7,26 @@ e nenhum caminho vem do cliente.
 """
 from rotas_evidencia import _caso
 import dossie
+import dossie_tarjas
 import dossies
 import ocr_conferido
 import origens
 import outro_lado
 import publicacao
 
-LEITURA = ('publicacao-listar', 'publicacao-ver', 'origem-listar', 'ocr-listar', 'outro-lado-listar', 'dossie-resumo', 'dossie-geracoes')
-SALVAR = ('publicacao-registrar', 'publicacao-corrigir', 'origem-registrar', 'ocr-conferir', 'outro-lado-registrar', 'dossie-gerar-interno')
+LEITURA = ('publicacao-listar', 'publicacao-ver', 'origem-listar', 'ocr-listar', 'outro-lado-listar', 'dossie-resumo', 'dossie-geracoes',
+           'dossie-tarjas', 'dossie-entregas')
+SALVAR = ('publicacao-registrar', 'publicacao-corrigir', 'origem-registrar', 'ocr-conferir', 'outro-lado-registrar', 'dossie-gerar-interno',
+          'dossie-tarja', 'dossie-gerar-entrega')
 # Resposta com arquivo (o pacote, o JSON ou o PDF de uma geração): servida por ``rotas_downloads``, com o hash conferido contra o do registro.
-BAIXAR = ('dossie-baixar',)
+BAIXAR = ('dossie-baixar', 'dossie-baixar-entrega')
+VERSAO_DO_DOWNLOAD = {'dossie-baixar': 'interno', 'dossie-baixar-entrega': 'entrega'}
 OPERACOES = LEITURA + SALVAR + BAIXAR
 # Pedidos que levam o texto inteiro da matéria publicada (até ``redacao.LIMITE_TEXTO`` caracteres): o servidor aceita o corpo maior, como nos
 # textos da conferência da redação (``rotas_redacao.LIMITE_CORPO_TEXTO``).
 TEXTO = ('publicacao-registrar', 'publicacao-corrigir')
-_CAMPOS = {'publicacao-listar': {'caso'}, 'publicacao-ver': {'caso', 'id'}, 'origem-listar': {'caso'}, 'ocr-listar': {'caso'}, 'outro-lado-listar': {'caso', 'afirmacao'}, 'dossie-resumo': {'caso', 'texto_id'}, 'dossie-geracoes': {'caso', 'texto_id'}}
+_CAMPOS = {'publicacao-listar': {'caso'}, 'publicacao-ver': {'caso', 'id'}, 'origem-listar': {'caso'}, 'ocr-listar': {'caso'}, 'outro-lado-listar': {'caso', 'afirmacao'}, 'dossie-resumo': {'caso', 'texto_id'}, 'dossie-geracoes': {'caso', 'texto_id'},
+           'dossie-tarjas': {'caso', 'texto_id'}, 'dossie-entregas': {'caso', 'texto_id'}}
 _SALVAR = {'publicacao-registrar': publicacao.registrar, 'publicacao-corrigir': publicacao.corrigir}
 
 
@@ -36,6 +41,10 @@ def executar(root, operation, data, conta=None, casos=None):
         return outro_lado.detalhe(root, case, outro_lado.registrar(root, data, conta)['id'])
     if operation == 'dossie-gerar-interno':
         return dossies.gerar_interno(root, data, conta)
+    if operation == 'dossie-gerar-entrega':
+        return dossies.gerar_entrega(root, data, conta)
+    if operation == 'dossie-tarja':
+        return dossie_tarjas.registrar(root, data, lambda: dossie.montar(root, case, data.get('texto_id')), conta)
     if operation in BAIXAR:
         raise ValueError('O arquivo do dossiê é uma resposta de download.')
     if operation == 'ocr-conferir':
@@ -50,7 +59,11 @@ def executar(root, operation, data, conta=None, casos=None):
     if operation == 'ocr-listar':
         return ocr_conferido.listar(root, case)
     if operation == 'dossie-geracoes':
-        return dossies.listar(root, case, data.get('texto_id'))
+        return dossies.listar(root, case, data.get('texto_id'), 'interno')
+    if operation == 'dossie-entregas':
+        return dossies.listar(root, case, data.get('texto_id'), 'entrega')
+    if operation == 'dossie-tarjas':
+        return dossie_tarjas.listar(root, case, data.get('texto_id'), dossie.montar(root, case, data.get('texto_id')))
     if operation == 'dossie-resumo':
         return dossie.resumo(root, case, data.get('texto_id'))
     if operation == 'outro-lado-listar':

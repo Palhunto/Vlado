@@ -7,7 +7,7 @@ de um PDF só têm o Latin-1, e o que ficasse fora delas viraria `?`. A DejaVu c
 - Origem: <https://github.com/dejavu-fonts/dejavu-fonts/releases/tag/version_2_37> (`dejavu-fonts-ttf-2.37.tar.bz2`).
 - Arquivos usados: `DejaVuSans` (texto), `DejaVuSans-Bold` (títulos), `DejaVuSans-Oblique` (citações), `DejaVuSans-BoldOblique` (negrito e itálico
   juntos) e `DejaVuSansMono` (hashes).
-- O que nenhuma fonte tem (emoji, ideogramas) sai como `‹U+XXXX›`, nunca como `?`, e a capa do PDF avisa; o JSON do dossiê traz o texto literal.
+- Só se desenha o que, copiado do PDF, volta igual ao que se lê (o mapa ToUnicode do reportlab erra fora do plano básico, como no emoji): latim, grego e cirílico (U+0020 a U+04FF) e de U+1E00 a U+23FF (latim estendido adicional, grego estendido, pontuação, moedas, setas, matemática). O resto (emoji, ideogramas, outros alfabetos) sai como `‹U+XXXX›`, nunca como `?`, e a capa do PDF avisa; o JSON do dossiê traz o texto literal. Um teste confere o ida e volta de cada caractere desenhado, nas três fontes.
 
 Hashes (SHA-256):
 

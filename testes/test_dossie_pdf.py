@@ -144,9 +144,29 @@ class PdfTest(Modelo):
         for literal in ('Фраза', 'Ωμέγα', 'ção', '—', '“aspas”', '‰', '<b>marcação</b>', '&'):
             self.assertIn(limpo(literal), texto, literal)
         self.assertIn('‹U+20000›', texto_do_pdf(pdf))
+        self.assertIn('‹U+1F600›', texto_do_pdf(pdf), 'o emoji se desenha mas copiado do PDF viraria outro caractere: sai como código')
         self.assertIn('Caracteres que a fonte deste PDF não tem', texto_do_pdf(pdf))
-        self.assertEqual(dossie_pdf.sem_glifo(modelo), {chr(0x20000)})
+        self.assertEqual(dossie_pdf.sem_glifo(modelo), {chr(0x20000), chr(0x1F600)})
         self.assertEqual(dossie_pdf.sem_glifo(self.modelo()), set())
+
+    def test_o_que_se_copia_do_pdf_e_o_que_se_le_em_todo_caractere_desenhado(self):
+        """R1 (Coruja): o mapa ToUnicode tem de devolver o mesmo caractere para tudo o que a fonte desenha, nas três fontes do texto."""
+        from reportlab.lib.styles import ParagraphStyle
+        from reportlab.platypus import Paragraph, SimpleDocTemplate
+        cobertura = sorted(c for c in dossie_pdf._registrar_fontes() if chr(c).isprintable() and not chr(c).isspace() and chr(c) not in '<>&')
+        self.assertGreater(len(cobertura), 1500)
+        self.assertFalse([c for c in cobertura if c > 0xFFFF], 'nada fora do plano básico se desenha')
+        ruins = []
+        for fonte in ('DejaVu', 'DejaVu-Bold', 'DejaVu-Oblique'):
+            estilo = ParagraphStyle('f', fontName=fonte, fontSize=9, leading=11)
+            for inicio in range(0, len(cobertura), 200):
+                trecho = ''.join(chr(c) for c in cobertura[inicio:inicio + 200])
+                buffer = io.BytesIO()
+                SimpleDocTemplate(buffer, pagesize=(2000, 400)).build([Paragraph(dossie_pdf.seguro(trecho), estilo)])
+                lido = ''.join(''.join(p.extract_text().split()) for p in PdfReader(buffer).pages)
+                if lido != trecho:
+                    ruins += [(fonte, hex(ord(c))) for c in trecho if c not in lido]
+        self.assertEqual(ruins, [])
 
     def test_a_fonte_e_embutida_e_o_pdf_nao_usa_as_fontes_padrao(self):
         leitor = PdfReader(io.BytesIO(dossie_pdf.gerar_pdf(self.modelo())))

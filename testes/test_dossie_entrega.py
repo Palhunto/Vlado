@@ -1,0 +1,367 @@
+"""Dossiê de verificação, D5: a versão de entrega, as tarjas e as regras de fonte protegida (R-DOS-7, R-DOS-11).
+
+A entrega vai a quem não é da redação: exige o destinatário, a publicação registrada e nenhuma afirmação publicada sem suporte e sem justificativa;
+sai tarjada (CPF, telefone, e-mail e endereço com CEP sozinhos; o resto o editor marca e desfaz com motivo), sem imagem do original, sem os arquivos
+originais (a menos que o editor mande) e, para fonte protegida, sem hash, órgão e data de recebimento. Sem modelo e sem rede.
+"""
+from datetime import datetime, timezone
+import io
+import json
+from pathlib import Path
+import sys
+import unittest
+import uuid
+import zipfile
+
+from pypdf import PdfReader
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import caderno
+import conferencia_redacao as redacao
+import dossie
+import dossie_entrega
+import dossie_tarjas
+import dossies
+import origens
+import rotas_dossie
+from test_dossie import Base, CONTA, QUANDO, TEXTO
+from test_dossie_pdf import limpo, texto_do_pdf
+
+AGORA = datetime(2026, 11, 29, 15, 0, 0, tzinfo=timezone.utc)
+EDITORA = {'id': 'conta-eda', 'nome': 'Eda Editora'}
+MOTIVO_COM_DADOS = 'Informado por Mariana Souza (fulana@exemplo.com.br, CPF 529.982.247-25).'
+
+
+class TarjasTest(unittest.TestCase):
+    def achados(self, texto):
+        return [(texto[i:f], tipo) for i, f, tipo in dossie_tarjas._achados(texto)]
+
+    def test_cpf_formatado_ou_so_digitos_validos(self):
+        self.assertEqual(self.achados('CPF 529.982.247-25 e 52998224725.'), [('529.982.247-25', 'cpf'), ('52998224725', 'cpf')])
+        self.assertEqual(self.achados('Número 12345678901 e 11111111111, processo 20240012345.'), [], 'dígitos sem dígito verificador não são CPF')
+
+    def test_telefone_so_no_formato_que_nao_se_confunde_com_ano_ou_valor(self):
+        for texto in ('(11) 98765-4321', '11 98765-4321', '+55 11 98765-4321', '98765-4321', '(11) 3333-4444'):
+            with self.subTest(texto=texto):
+                self.assertEqual([t for _, t in self.achados(texto)], ['telefone'])
+        self.assertEqual(self.achados('Entre 2021-2022 foram R$ 3.333-4444 e o processo 12 2021-2022.'), [])
+
+    def test_email_e_endereco_com_cep(self):
+        self.assertEqual(self.achados('Escreva a Ana.Souza@exemplo.com.br.'), [('Ana.Souza@exemplo.com.br', 'email')])
+        self.assertEqual(self.achados('Mora na Rua das Flores, 123, Centro, 01310-100 São Paulo.'),
+                         [('Rua das Flores, 123, Centro, 01310-100', 'endereco')])
+        self.assertEqual(self.achados('CEP 01310-100.'), [('01310-100', 'endereco')])
+        self.assertEqual(self.achados('A rua das Flores é bonita.'), [], 'endereço sem CEP não sai sozinho: é o editor quem marca')
+
+    def test_a_chave_do_cpf_e_do_telefone_ignora_a_formatacao_e_a_do_email_a_caixa(self):
+        self.assertEqual(dossie_tarjas.chave_de('cpf', '529.982.247-25'), dossie_tarjas.chave_de('cpf', '52998224725'))
+        self.assertEqual(dossie_tarjas.chave_de('email', 'A@B.com'), dossie_tarjas.chave_de('email', 'a@b.COM'))
+        self.assertNotEqual(dossie_tarjas.chave_de('cpf', '52998224725'), dossie_tarjas.chave_de('telefone', '52998224725'))
+
+    def test_aplicar_tarja_todo_o_texto_menos_hashes_e_nao_muda_o_modelo_de_entrada(self):
+        modelo = {'a': 'Fale com fulano@x.com.br', 'sha256': 'x@y.com', 'hash_do_original': '52998224725', 'l': ['CPF 529.982.247-25', {'t': 'Tel (11) 98765-4321'}],
+                  'afirmacoes': [], 'cabecalho': {}, 'anexos': {}}
+        saida, anexo = dossie_tarjas.aplicar(modelo, [])
+        self.assertEqual(saida['a'], 'Fale com [tarja: e-mail]')
+        self.assertEqual(saida['l'], ['CPF [tarja: CPF]', {'t': 'Tel [tarja: telefone]'}])
+        self.assertEqual((saida['sha256'], saida['hash_do_original']), ('x@y.com', '52998224725'), 'hashes não são varridos')
+        self.assertEqual(modelo['a'], 'Fale com fulano@x.com.br')
+        self.assertEqual(anexo['por_tipo'], {'e-mail': 1, 'CPF': 1, 'telefone': 1})
+        self.assertEqual(anexo['total_de_ocorrencias'], 3)
+        self.assertNotIn('fulano', json.dumps(anexo), 'o anexo E nunca traz o que foi tarjado')
+
+    def test_o_termo_do_editor_e_tarjado_sem_diferenciar_caixa_nem_espacos_e_o_automatico_revertido_volta(self):
+        modelo = {'a': 'Fulana de Tal falou. FULANA  DE   TAL negou. Contato: fulana@x.com.br', 'afirmacoes': [], 'cabecalho': {}, 'anexos': {}}
+        termo = {'origem': 'editor', 'tipo': 'editor', 'termo': 'fulana de tal', 'situacao': 'tarjada', 'motivo': None,
+                 'chave': dossie_tarjas.chave_de('editor', 'fulana de tal')}
+        revertida = {'origem': 'automatica', 'tipo': 'email', 'termo': None, 'situacao': 'revertida', 'motivo': 'E-mail institucional público.',
+                     'chave': dossie_tarjas.chave_de('email', 'fulana@x.com.br'), 'por': 'Eda Editora', 'em_utc': '2026-11-29T15:00:00+00:00'}
+        saida, anexo = dossie_tarjas.aplicar(modelo, [termo, revertida])
+        self.assertEqual(saida['a'], '[tarja: marcada pelo editor] falou. [tarja: marcada pelo editor] negou. Contato: fulana@x.com.br')
+        self.assertEqual(anexo['por_tipo'], {'marcada pelo editor': 2})
+        self.assertEqual([(r['tipo'], r['motivo'], r['revertida_por']) for r in anexo['revertidas']], [('email', 'E-mail institucional público.', 'Eda Editora')])
+
+
+class Entrega(Base):
+    def setUp(self):
+        super().setUp()
+        # A terceira afirmação não tem documento: o editor a justifica (com dados pessoais no motivo, que a entrega tarja), senão ela bloqueia.
+        self.record = redacao.justificar(self.root, self.base(id=self.record['id'], anterior_sha256=self.record['sha256'],
+                                                              afirmacao_id=self.record['estado']['afirmacoes'][2]['id'],
+                                                              justificativa={'tipo': 'fato_notorio', 'motivo': MOTIVO_COM_DADOS}), CONTA)
+
+    def entrega(self, **extra):
+        return dossies.gerar_entrega(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'texto_id': self.record['id'],
+                                                 'destinatario': 'Marina Costa, advogada', **extra}, CONTA, AGORA)
+
+    def zip_da(self, g, versao='entrega'):
+        conteudo = dossies.arquivo(self.root, 'alpha', g['id'], 'pacote', versao)[0]
+        return zipfile.ZipFile(io.BytesIO(conteudo))
+
+
+class LiberacaoTest(Entrega):
+    def test_sem_publicacao_registrada_a_entrega_nao_sai_e_nada_e_gravado(self):
+        with self.assertRaisesRegex(ValueError, 'Registre a publicação'):
+            self.entrega()
+        self.assertEqual(list((self.root / 'casos/alpha').glob('dossies/Z*')), [])
+
+    def test_afirmacao_publicada_sem_suporte_e_sem_justificativa_bloqueia_com_o_identificador(self):
+        self.publicar()
+        modelo = dossie.montar(self.root, 'alpha', self.record['id'])
+        liberada = [a for a in modelo['afirmacoes'] if a['bloqueia_a_entrega']]
+        self.assertEqual(liberada, [], 'o setUp justificou a terceira')
+        # outro texto, sem justificar nada: o resumo e a geração dizem o mesmo
+        outro = self.criar('A obra custou muito. A obra parou em abril.')
+        publicacao_ = __import__('publicacao').registrar(self.root, self.base(texto_id=outro['id'], titulo='Outra', veiculo='Jornal', autores=['Rita'],
+                                                                              url='https://jornal.example/outra', publicado_em=QUANDO,
+                                                                              texto='A obra custou muito. A obra parou em abril.'), CONTA)
+        self.assertTrue(publicacao_['id'])
+        resumo = dossie.resumo(self.root, 'alpha', outro['id'])['textos'][0]
+        self.assertFalse(resumo['entrega_liberada'])
+        with self.assertRaisesRegex(ValueError, r'sem suporte documental e sem justificativa: AF-\S+'):
+            dossies.gerar_entrega(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'texto_id': outro['id'], 'destinatario': 'X Y'}, CONTA, AGORA)
+
+    def test_o_destinatario_e_obrigatorio_e_os_campos_sao_os_da_lista(self):
+        self.publicar()
+        for extra, trecho in (({'destinatario': ''}, 'Para quem vai'), ({'destinatario': None}, 'Para quem vai'), ({'destinatario': 'x' * 201}, 'Para quem vai'),
+                              ({'incluir_originais': 'sim'}, 'Incluir os originais'), ({'hash_de_fonte_protegida': 'AF-alpha-01'}, 'identificadores'),
+                              ({'hash_de_fonte_protegida': ['x']}, 'identificadores'), ({'extra': 1}, 'Campos inválidos')):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, trecho):
+                self.entrega(**extra)
+
+
+class GeracaoDaEntregaTest(Entrega):
+    def setUp(self):
+        super().setUp()
+        self.publicar()
+
+    def test_a_entrega_registra_o_destinatario_a_versao_e_vem_sem_originais_nem_imagem(self):
+        g = self.entrega()
+        self.assertEqual((g['versao_do_dossie'], g['destinatario'], g['numero'], g['retirada']), ('entrega', 'Marina Costa, advogada', 1, False))
+        z = self.zip_da(g)
+        self.assertEqual(sorted(z.namelist()), ['COMO_CONFERIR.txt', 'dossie.json', 'dossie.pdf', 'hashes.txt'], 'sem os arquivos originais')
+        j = json.loads(z.read('dossie.json'))
+        self.assertEqual((j['versao'], j['geracao']['versao'], j['geracao']['destinatario']), ('entrega', 'entrega', 'Marina Costa, advogada'))
+        self.assertEqual((j['pacote']['originais_incluidos'], j['pacote']['recortes']), (False, []))
+        codigos = [d['codigo'] for d in j['declaracoes_fixas']]
+        self.assertIn('tarjas', codigos)
+        self.assertIn('sem_originais', codigos)
+        ocr = next(d['texto'] for d in j['declaracoes_fixas'] if d['codigo'] == 'ocr')
+        self.assertIn('não traz a imagem do original', ocr)
+        self.assertEqual(dossie_tarjas.__name__, 'dossie_tarjas')
+
+    def test_as_tarjas_valem_no_json_e_no_pdf_e_o_interno_continua_inteiro(self):
+        g = self.entrega()
+        z = self.zip_da(g)
+        bruto_json, texto_pdf = z.read('dossie.json').decode('utf-8'), texto_do_pdf(z.read('dossie.pdf'))
+        for dado in ('fulana@exemplo.com.br', '529.982.247-25', '52998224725'):
+            self.assertNotIn(dado, bruto_json)
+            self.assertNotIn(limpo(dado), limpo(texto_pdf))
+        self.assertIn('[tarja: e-mail]', bruto_json)
+        self.assertIn('[tarja: CPF]', bruto_json)
+        interno = dossies.gerar_interno(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'texto_id': self.record['id']}, CONTA, AGORA,
+                                        recortador=None)
+        j_interno = zipfile.ZipFile(io.BytesIO(dossies.arquivo(self.root, 'alpha', interno['id'], 'pacote', 'interno')[0])).read('dossie.json').decode('utf-8')
+        self.assertIn('fulana@exemplo.com.br', j_interno)
+
+    def test_o_pdf_diz_para_entrega_para_quem_vai_e_traz_o_anexo_e_sem_o_que_foi_tarjado(self):
+        g = self.entrega()
+        leitor = PdfReader(io.BytesIO(self.zip_da(g).read('dossie.pdf')))
+        texto = '\n'.join(p.extract_text() for p in leitor.pages)
+        self.assertIn('Dossiê de verificação · para entrega · versão 1', texto)
+        self.assertIn(limpo('Para Marina Costa, advogada'), limpo(texto))
+        self.assertIn('Anexo E · Tarjas', texto)
+        self.assertIn(limpo('Saem sozinhos só CPF, telefone, e-mail e endereço com CEP'), limpo(texto))
+        self.assertIn(limpo('e-mail · automática · 1 ocorrência(s)'), limpo(texto))
+        self.assertIn(limpo('Esta versão não traz a imagem do original: o trecho citado está no texto'), limpo(texto))
+        self.assertEqual(sum(len(p.images) for p in leitor.pages), 0)
+        self.assertNotIn('Anexo E', texto_do_pdf(self.interno_pdf()))
+
+    def interno_pdf(self):
+        g = dossies.gerar_interno(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'texto_id': self.record['id']}, CONTA, AGORA,
+                                  recortador=None)
+        return dossies.arquivo(self.root, 'alpha', g['id'], 'pdf', 'interno')[0]
+
+    def test_o_pedido_de_ajuste_e_a_observacao_da_revisao_ficam_so_no_interno(self):
+        j = json.loads(self.zip_da(self.entrega()).read('dossie.json'))
+        for a in j['afirmacoes']:
+            self.assertIsNone(a['pedido_de_ajuste_aberto'])
+            self.assertIsNone(a['quem_decidiu']['observacao'])
+
+    def test_incluir_os_originais_e_decisao_do_editor_e_o_pacote_os_traz(self):
+        g = self.entrega(incluir_originais=True)
+        z = self.zip_da(g)
+        self.assertIn('originais/D001.txt', z.namelist())
+        self.assertTrue(json.loads(z.read('dossie.json'))['pacote']['originais_incluidos'])
+        self.assertNotIn('sem_originais', [d['codigo'] for d in json.loads(z.read('dossie.json'))['declaracoes_fixas']])
+
+    def test_repetir_sem_mudanca_devolve_a_existente_e_outro_destinatario_gera_outra(self):
+        primeira = self.entrega()
+        de_novo = self.entrega()
+        self.assertEqual(de_novo['id'], primeira['id'])
+        outra = self.entrega(destinatario='Outro Destinatário')
+        self.assertEqual((outra['numero'], outra['id'] != primeira['id']), (2, True))
+        self.assertEqual([g['id'] for g in dossies.listar(self.root, 'alpha', self.record['id'], 'entrega')['geracoes']], [outra['id'], primeira['id']])
+
+    def test_a_entrega_e_o_interno_ficam_em_listas_e_downloads_separados(self):
+        entrega = self.entrega()
+        interno = dossies.gerar_interno(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'texto_id': self.record['id']}, CONTA, AGORA,
+                                        recortador=None)
+        self.assertEqual([g['id'] for g in dossies.listar(self.root, 'alpha', None, 'interno')['geracoes']], [interno['id']])
+        self.assertEqual([g['id'] for g in dossies.listar(self.root, 'alpha', None, 'entrega')['geracoes']], [entrega['id']])
+        with self.assertRaisesRegex(ValueError, 'não é desta lista'):
+            dossies.arquivo(self.root, 'alpha', entrega['id'], 'pacote', 'interno')
+        with self.assertRaisesRegex(ValueError, 'não é desta lista'):
+            dossies.arquivo(self.root, 'alpha', interno['id'], 'pacote', 'entrega')
+        self.assertTrue(dossies.arquivo(self.root, 'alpha', entrega['id'], 'pdf', 'entrega')[0].startswith(b'%PDF'))
+
+
+class FonteProtegidaTest(Entrega):
+    def setUp(self):
+        super().setUp()
+        self.publicar()
+        self.doc = caderno.documentos(self.root, 'alpha')['documentos'][0]
+        origens.registrar(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'documento_id': 'D001',
+                                      'documento_sha256': self.doc['sha256'], 'tipo': 'fonte_protegida'}, CONTA)
+
+    def protegida(self, j):
+        return [e for a in j['afirmacoes'] for e in a['evidencias'] if e.get('disponivel') and e['documento']['rotulo']]
+
+    def test_na_entrega_o_documento_protegido_sai_sem_hash_orgao_recebimento_e_sem_nome(self):
+        j = json.loads(self.zip_da(self.entrega()).read('dossie.json'))
+        evidencias = self.protegida(j)
+        self.assertTrue(evidencias)
+        for e in evidencias:
+            self.assertEqual((e['hash_do_original'], e['hash_do_derivado'], e['recebido_no_vlado'], e['documento']['orgao_emissor'], e['documento']['nome']),
+                             (None, None, None, None, None))
+        anexo = next(d for d in j['anexos']['documentos'] if d['documento_id'] == 'D001')
+        self.assertEqual((anexo['hash_do_original'], anexo['orgao'], anexo['recebido_no_vlado']), (None, None, None))
+        bruto = json.dumps(j, ensure_ascii=False)
+        self.assertNotIn(self.doc['sha256'], bruto)
+        self.assertNotIn(self.doc['nome_recebido'], bruto)
+
+    def test_o_editor_marca_o_hash_afirmacao_por_afirmacao_e_so_onde_ha_fonte_protegida(self):
+        j0 = json.loads(self.zip_da(self.entrega()).read('dossie.json'))
+        identificador = next(a['identificador'] for a in j0['afirmacoes'] if any(e.get('disponivel') and e['documento']['rotulo'] for e in a['evidencias']))
+        g = self.entrega(hash_de_fonte_protegida=[identificador])
+        j = json.loads(self.zip_da(g).read('dossie.json'))
+        marcada = next(a for a in j['afirmacoes'] if a['identificador'] == identificador)
+        self.assertEqual({e['hash_do_original'] for e in marcada['evidencias'] if e.get('disponivel') and e['documento']['rotulo']}, {self.doc['sha256']})
+        self.assertEqual(next(d for d in j['anexos']['documentos'] if d['documento_id'] == 'D001')['hash_do_original'], self.doc['sha256'])
+        outra = next(a['identificador'] for a in j['afirmacoes'] if not any(e.get('disponivel') and e['documento']['rotulo'] for e in a['evidencias']))
+        with self.assertRaisesRegex(ValueError, 'não citam documento de fonte protegida'):
+            self.entrega(hash_de_fonte_protegida=[outra])
+
+    def test_o_original_protegido_nunca_vai_em_pacote_nem_com_incluir_originais(self):
+        z = self.zip_da(self.entrega(incluir_originais=True))
+        self.assertFalse([n for n in z.namelist() if n.startswith(('originais/D001', 'derivados/D001'))])
+        j = json.loads(z.read('dossie.json'))
+        self.assertEqual([n['motivo'] for n in j['pacote']['nao_incluidos']], ['fonte_protegida'])
+
+    def test_o_pdf_da_entrega_diz_omitido_e_nao_traz_o_hash_nem_o_nome(self):
+        z = self.zip_da(self.entrega())
+        texto = limpo(texto_do_pdf(z.read('dossie.pdf')))
+        self.assertIn(limpo('Omitido nesta versão (fonte protegida).'), texto)
+        self.assertNotIn(self.doc['sha256'][:16], texto)
+        self.assertNotIn(limpo(self.doc['nome_recebido']), texto)
+
+
+class DecisoesDasTarjasTest(Entrega):
+    def setUp(self):
+        super().setUp()
+        self.publicar()
+
+    def tarja(self, **corpo):
+        return rotas_dossie.executar(self.root, 'dossie-tarja', {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'texto_id': self.record['id'], **corpo}, EDITORA)
+
+    def lista(self):
+        return rotas_dossie.executar(self.root, 'dossie-tarjas', {'caso': 'alpha', 'texto_id': self.record['id']}, EDITORA)
+
+    def test_a_lista_mostra_as_automaticas_com_onde_aparecem_e_o_aviso(self):
+        lista = self.lista()
+        tipos = {a['tipo']: a for a in lista['automaticas']}
+        self.assertEqual(set(tipos), {'email', 'cpf'})
+        self.assertEqual(tipos['email']['exemplo'], 'fulana@exemplo.com.br')
+        self.assertTrue(all(a['situacao'] == 'tarjada' and a['ocorrencias'] >= 1 and a['onde'] for a in lista['automaticas']))
+        self.assertIn('Saem sozinhos só CPF, telefone, e-mail e endereço com CEP', lista['aviso'])
+
+    def test_o_editor_marca_um_termo_e_ele_sai_tarjado_na_entrega(self):
+        marcada = self.tarja(acao='marcar', termo='  Mariana   Souza ')
+        self.assertEqual((marcada['origem'], marcada['situacao'], marcada['termo'], marcada['por']), ('editor', 'tarjada', 'Mariana Souza', 'Eda Editora'))
+        j = json.loads(self.zip_da(self.entrega()).read('dossie.json'))
+        bruto = json.dumps(j, ensure_ascii=False)
+        self.assertNotIn('Mariana Souza', bruto)
+        self.assertIn('[tarja: marcada pelo editor]', bruto)
+        self.assertEqual(j['anexos']['tarjas']['por_tipo'].get('marcada pelo editor'), 1)
+        with self.assertRaisesRegex(ValueError, 'já está tarjado'):
+            self.tarja(acao='marcar', termo='mariana souza')
+
+    def test_desfazer_uma_automatica_exige_motivo_e_fica_no_anexo_e_ela_pode_voltar(self):
+        chave = next(a['chave'] for a in self.lista()['automaticas'] if a['tipo'] == 'email')
+        with self.assertRaisesRegex(ValueError, 'motivo'):
+            self.tarja(acao='reverter', chave=chave)
+        feita = self.tarja(acao='reverter', chave=chave, motivo='E-mail público do órgão.')
+        self.assertEqual((feita['origem'], feita['situacao'], feita['motivo']), ('automatica', 'revertida', 'E-mail público do órgão.'))
+        j = json.loads(self.zip_da(self.entrega()).read('dossie.json'))
+        self.assertIn('fulana@exemplo.com.br', json.dumps(j, ensure_ascii=False), 'revertida: o dado aparece')
+        self.assertEqual([(r['tipo'], r['motivo'], r['revertida_por']) for r in j['anexos']['tarjas']['revertidas']], [('email', 'E-mail público do órgão.', 'Eda Editora')])
+        self.assertIn('CPF', j['anexos']['tarjas']['por_tipo'])
+        with self.assertRaisesRegex(ValueError, 'já foi desfeita'):
+            self.tarja(acao='reverter', chave=chave, motivo='De novo.')
+        self.tarja(acao='restaurar', chave=chave)
+        j2 = json.loads(self.zip_da(self.entrega()).read('dossie.json'))
+        self.assertNotIn('fulana@exemplo.com.br', json.dumps(j2, ensure_ascii=False))
+        historico = dossie_tarjas.COLECAO.detalhe(self.root, 'alpha', feita['id'])['historico']
+        self.assertEqual(len(historico), 2, 'a reversão e a restauração ficam no histórico')
+
+    def test_a_mesma_tentativa_devolve_o_mesmo_resultado_e_a_chave_tem_de_ser_da_lista(self):
+        rid = uuid.uuid4().hex
+        a = self.tarja(acao='marcar', termo='Mariana Souza', requisicao_id=rid)
+        b = self.tarja(acao='marcar', termo='Mariana Souza', requisicao_id=rid)
+        self.assertEqual((a['id'], a['sha256']), (b['id'], b['sha256']))
+        with self.assertRaisesRegex(ValueError, 'não está na lista'):
+            self.tarja(acao='reverter', chave='a' * 64, motivo='x')
+        for corpo, trecho in (({'acao': 'marcar', 'termo': 'ab'}, 'Informe o termo'), ({'acao': 'marcar', 'termo': 'x' * 201}, 'Informe o termo'),
+                              ({'acao': 'apagar'}, 'Escolha o que fazer'), ({'acao': 'reverter', 'chave': 'nao-e-hash', 'motivo': 'x'}, 'Escolha a tarja'),
+                              ({'acao': 'marcar', 'termo': 'Mariana Souza', 'extra': 1}, 'Escolha o que fazer'), ({'acao': 'restaurar', 'chave': 'b' * 64}, 'não está na lista')):
+            with self.subTest(corpo=corpo), self.assertRaisesRegex(ValueError, trecho):
+                self.tarja(**corpo)
+
+    def test_marcar_ou_desfazer_muda_o_conteudo_e_gera_outra_entrega(self):
+        primeira = self.entrega()
+        self.tarja(acao='marcar', termo='Mariana Souza')
+        segunda = self.entrega()
+        self.assertNotEqual(segunda['id'], primeira['id'])
+        self.assertEqual(segunda['numero'], 2)
+
+    def test_as_tarjas_de_um_texto_nao_valem_para_outro(self):
+        self.tarja(acao='marcar', termo='Mariana Souza')
+        outro = self.criar('Segundo fulana, a obra parou.')
+        self.assertEqual(dossie_tarjas.decisoes(self.root, 'alpha', outro['id']), [])
+
+    def test_leitura_das_gerações_de_entrega_pela_rota(self):
+        self.entrega()
+        lista = rotas_dossie.executar(self.root, 'dossie-entregas', {'caso': 'alpha', 'texto_id': self.record['id']}, EDITORA)
+        self.assertEqual((lista['total'], lista['geracoes'][0]['versao_do_dossie']), (1, 'entrega'))
+        self.assertEqual(rotas_dossie.executar(self.root, 'dossie-geracoes', {'caso': 'alpha', 'texto_id': self.record['id']}, EDITORA)['total'], 0)
+        g = rotas_dossie.executar(self.root, 'dossie-gerar-entrega', {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'texto_id': self.record['id'],
+                                                                      'destinatario': 'Fulano de Tal'}, EDITORA)
+        self.assertEqual((g['versao_do_dossie'], g['destinatario']), ('entrega', 'Fulano de Tal'))
+
+
+class RetiradaDaEntregaTest(Entrega):
+    def test_a_entrega_feita_antes_de_o_documento_virar_protegido_inclui_o_original_e_fica_retirada(self):
+        self.publicar()
+        g = self.entrega(incluir_originais=True)
+        self.assertEqual(g['documentos_expostos'], ['D001'])
+        doc = caderno.documentos(self.root, 'alpha')['documentos'][0]
+        origens.registrar(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'documento_id': 'D001',
+                                      'documento_sha256': doc['sha256'], 'tipo': 'fonte_protegida'}, CONTA)
+        with self.assertRaisesRegex(ValueError, 'passou a ser fonte protegida'):
+            dossies.arquivo(self.root, 'alpha', g['id'], 'pacote', 'entrega')
+        self.assertTrue(dossies.listar(self.root, 'alpha', None, 'entrega')['geracoes'][0]['retirada'])
+
+
+if __name__ == '__main__':
+    unittest.main()

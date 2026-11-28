@@ -67,7 +67,8 @@ class RotasDownloads:
                 raise ValueError('Campos inválidos no pedido do arquivo do dossiê.')
             with self.server.cadastro_lock:  # valida dentro da trava; lê, confere o hash e envia fora dela
                 caso = _caso(self.server.root, data.get('caso'), principal['casos'])
-                localizado = dossies.localizar(self.server.root, caso, data.get('id'), data.get('arquivo'))
+                localizado = dossies.localizar(self.server.root, caso, data.get('id'), data.get('arquivo'),
+                                               rotas_dossie.VERSAO_DO_DOWNLOAD[operation])
             conteudo, nome, mime = dossies.ler(localizado)
             self._send(200, conteudo, mime, {'Content-Disposition': f'attachment; filename="{nome}"'})
         else:

@@ -18,8 +18,10 @@ import caderno
 import comum
 from comum import dentro, ler_json, pasta_preparacao, sha256
 import dossie
+import dossie_entrega
 import dossie_pacote
 import dossie_pdf
+import dossie_tarjas
 import evidencias as ev
 import origens
 
@@ -92,28 +94,30 @@ def detalhe(root, case, identificador):
     return _visao(COLECAO.detalhe(root, case, identificador), _protegidos(root, case))
 
 
-def listar(root, case, texto_id=None):
-    """As gerações da apuração (de um texto, se pedido), da mais recente para a mais antiga, e as ilegíveis à parte. A que cita documento que hoje é
-    fonte protegida vem marcada ``retirada``, com o motivo, e não se baixa."""
+def listar(root, case, texto_id=None, versao=None):
+    """As gerações da apuração (de um texto e de uma versão, se pedidos), da mais recente para a mais antiga, e as ilegíveis à parte. A que
+    cita documento que hoje é fonte protegida vem marcada ``retirada``, com o motivo, e não se baixa."""
     if texto_id is not None and not (isinstance(texto_id, str) and re.fullmatch(r'C[a-f0-9]{32}', texto_id)):
         raise ValueError('Texto da matéria inválido.')
     linhas, broken, protegidos = [], [], _protegidos(root, case)
     for item in COLECAO.listar(root, case):
         if item['divergente']:
             broken.append({'id': item['id'], 'erro': item['erro']})
-        elif texto_id is None or item['estado']['texto_id'] == texto_id:
+        elif (texto_id is None or item['estado']['texto_id'] == texto_id) and (versao is None or item['estado']['versao_do_dossie'] == versao):
             linhas.append(_visao(item, protegidos))
     linhas.sort(key=lambda g: (g['gerado_em_utc'], g['id']), reverse=True)
     return {'caso': case, 'geracoes': linhas, 'total': len(linhas), 'divergentes': broken}
 
 
-def localizar(root, case, identificador, nome):
+def localizar(root, case, identificador, nome, versao=None):
     """Valida o pedido de um arquivo da geração e diz onde ele está: ``(caminho, nome_do_arquivo, mime, sha256_esperado)``. Não lê o arquivo (o
     servidor o lê e o envia fora da trava; ``ler`` confere o hash nos bytes que entrega). Nenhum caminho vem do cliente."""
     if nome not in ARQUIVOS:
         raise ValueError('Escolha o arquivo: pacote, json ou pdf.')
     registro = COLECAO.detalhe(root, case, identificador)
     estado = registro['estado']
+    if versao is not None and estado['versao_do_dossie'] != versao:
+        raise ValueError('Esta geração não é desta lista.')
     if set(estado['documentos_expostos']) & _protegidos(root, case):
         raise ValueError(MOTIVO_DA_RETIRADA)
     esperado = {'pacote': estado['pacote_sha256'], 'json': estado['json_sha256'], 'pdf': estado['pdf_sha256']}[nome]
@@ -138,9 +142,9 @@ def ler(localizado) -> tuple[bytes, str, str]:
     return conteudo, nome, mime
 
 
-def arquivo(root, case, identificador, nome):
+def arquivo(root, case, identificador, nome, versao=None):
     """``(bytes, nome_do_arquivo, mime)`` de um arquivo da geração, com o hash conferido contra o do registro."""
-    return ler(localizar(root, case, identificador, nome))
+    return ler(localizar(root, case, identificador, nome, versao))
 
 
 def _commit_do_vlado() -> str | None:
@@ -254,7 +258,25 @@ def gerar_interno(root, data, conta=None, agora: datetime | None = None, pdf=Non
     return _gerar(root, data, conta, 'interno', None, agora, pdf, recortador)
 
 
-def _gerar(root, data, conta, versao, destinatario, agora, pdf_da_geracao, recortador='padrao'):
+def gerar_entrega(root, data, conta=None, agora: datetime | None = None, pdf=None) -> dict:
+    """``dossie-gerar-entrega``: ``{caso, requisicao_id, autor?, texto_id, destinatario, incluir_originais?, hash_de_fonte_protegida?}``. A versão de
+    entrega vai a quem não é da redação: exige o destinatário, a publicação registrada e nenhuma afirmação publicada sem suporte e sem
+    justificativa; sai tarjada, sem imagem do original e (salvo ``incluir_originais``) sem os arquivos originais. ``hash_de_fonte_protegida``: os
+    identificadores das afirmações em que o editor marcou o hash do documento de fonte protegida (sem a marca, ele sai sem hash)."""
+    campos = {'caso', 'requisicao_id', 'autor', 'texto_id', 'destinatario', 'incluir_originais', 'hash_de_fonte_protegida'}
+    if not isinstance(data, dict) or set(data) - campos:
+        raise ValueError('Campos inválidos na geração da versão de entrega.')
+    destinatario = caderno._texto(data.get('destinatario'), 'Para quem vai', 200)
+    incluir = data.get('incluir_originais', False)
+    marcadas = data.get('hash_de_fonte_protegida', [])
+    if not isinstance(incluir, bool):
+        raise ValueError('Incluir os originais: escolha sim ou não.')
+    if not isinstance(marcadas, list) or len(marcadas) > 500 or any(not isinstance(m, str) or not re.fullmatch(r'AF-[A-Za-z0-9_.-]+-\d+(?:-T\d+)?', m) for m in marcadas):
+        raise ValueError('Hash de fonte protegida: informe os identificadores das afirmações.')
+    return _gerar(root, data, conta, 'entrega', destinatario, agora, pdf, None, {'incluir_originais': incluir, 'hash': sorted(set(marcadas))})
+
+
+def _gerar(root, data, conta, versao, destinatario, agora, pdf_da_geracao, recortador='padrao', entrega=None):
     agora = agora or datetime.now(timezone.utc)
     case, rid, texto_id = data.get('caso'), data.get('requisicao_id'), data.get('texto_id')
     pasta = _pasta(root, case)
@@ -267,7 +289,18 @@ def _gerar(root, data, conta, versao, destinatario, agora, pdf_da_geracao, recor
     modelo = dossie.montar(root, case, texto_id, conferir_hashes=True, agora=agora)
     protegidos = {i for i, o in origens.por_documento(root, case).items() if o['tipo'] == 'fonte_protegida'}
     citados = {e['documento_id'] for a in modelo['afirmacoes'] for e in a['evidencias'] if e.get('disponivel')}
-    incluidos, nao_incluidos = dossie_pacote.arquivos_dos_documentos(root, case, citados, protegidos)
+    if versao == 'entrega':
+        motivos = dossie_entrega.bloqueios(modelo)
+        if motivos:
+            raise ValueError('A versão de entrega não foi gerada. ' + ' '.join(motivos))
+        fora = set(entrega['hash']) - dossie_entrega.afirmacoes_com_fonte_protegida(modelo)
+        if fora:
+            raise ValueError('Hash de fonte protegida: estas afirmações não citam documento de fonte protegida: ' + ', '.join(sorted(fora)) + '.')
+        modelo = dossie_entrega.preparar(modelo, dossie_tarjas.decisoes(root, case, texto_id), entrega['hash'], entrega['incluir_originais'])
+        # Sem os originais, só a nota do que nunca vai (a fonte protegida) entra na lista, sem ler arquivo nenhum.
+        incluidos, nao_incluidos = dossie_pacote.arquivos_dos_documentos(root, case, citados if entrega['incluir_originais'] else citados & protegidos, protegidos)
+    else:
+        incluidos, nao_incluidos = dossie_pacote.arquivos_dos_documentos(root, case, citados, protegidos)
     with caderno._trava(pasta):
         do_texto = [i for i in COLECAO.listar(root, case) if not i['divergente'] and i['estado']['texto_id'] == texto_id]
         if len(do_texto) >= LIMITE_POR_TEXTO:
@@ -276,7 +309,7 @@ def _gerar(root, data, conta, versao, destinatario, agora, pdf_da_geracao, recor
         existentes = [i for i in do_texto if i['estado']['versao_do_dossie'] == versao]
         numero = len(existentes) + 1
         publicacao = modelo['cabecalho']['publicacao']
-        modelo['pacote'] = {'arquivos': [{k: a[k] for k in ('caminho', 'sha256', 'bytes', 'documento_id', 'tipo')} for a in incluidos],
+        modelo['pacote'] = {**modelo.get('pacote', {}), 'arquivos': [{k: a[k] for k in ('caminho', 'sha256', 'bytes', 'documento_id', 'tipo')} for a in incluidos],
                             'nao_incluidos': nao_incluidos}
         modelo['geracao'] = {'id': identificador, 'numero': numero, 'versao': versao, 'destinatario': destinatario, 'gerado_por': quem['autor'],
                              'gerado_em_utc': agora.isoformat(timespec='seconds')}
@@ -294,11 +327,12 @@ def _gerar(root, data, conta, versao, destinatario, agora, pdf_da_geracao, recor
                       and not set(i['estado']['documentos_expostos']) & protegidos_hoje), None)
         if igual is not None:
             return detalhe(root, case, igual['id'])
-        recortes, metadados_dos_recortes = ({}, []) if pdf_da_geracao is not None else obter_recortes(
+        recortes, metadados_dos_recortes = ({}, []) if pdf_da_geracao is not None or versao == 'entrega' else obter_recortes(
             root, case, modelo, efetivo)
         modelo['pacote']['recortes'] = metadados_dos_recortes
-        modelo['declaracoes_fixas'] = [{**d, 'texto': declaracao_do_ocr(contar_imagens(modelo, recortes))} if d['codigo'] == 'ocr' else d
-                                       for d in modelo['declaracoes_fixas']]
+        if versao != 'entrega':  # a entrega não traz imagem nenhuma e diz isso na própria declaração (dossie_entrega)
+            modelo['declaracoes_fixas'] = [{**d, 'texto': declaracao_do_ocr(contar_imagens(modelo, recortes))} if d['codigo'] == 'ocr' else d
+                                           for d in modelo['declaracoes_fixas']]
         json_bytes = dossie_pacote.json_do_dossie(modelo)
         pdf_bytes = (pdf_da_geracao(modelo) if callable(pdf_da_geracao) else pdf_da_geracao) if pdf_da_geracao is not None else dossie_pdf.gerar_pdf(modelo, recortes)
         pacote, arquivos = dossie_pacote.montar_pacote(json_bytes, pdf_bytes, incluidos)

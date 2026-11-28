@@ -459,6 +459,9 @@ Resolvedor `caso` em todas.
 | `publicacao-listar`, `publicacao-ver`, `origem-listar`, `ocr-listar`, `outro-lado-listar`, `dossie-resumo`, `dossie-geracoes` | L | sim | sim | sim | sim | — |
 | `publicacao-registrar`, `publicacao-corrigir`, `ocr-conferir`, `outro-lado-registrar` | E | sim | sim | sim | — | — |
 | `origem-registrar` | E | sim | — | sim | — | — |
+| `dossie-tarjas`, `dossie-entregas` | L | sim | sim | — | — | — |
+| `dossie-tarja` | E | sim | sim | — | — | — |
+| `dossie-gerar-entrega`, `dossie-baixar-entrega` | B | sim | sim | — | — | — |
 | `dossie-gerar-interno` | B | sim | sim | sim | — | — |
 | `dossie-baixar` | B | sim | sim | sim | sim | — |
 | `lai-perfis`, `lai-calcular`, `lai-listar`, `lai-detalhe`, `lai-texto-recurso` | L | sim | sim | sim | sim | — |

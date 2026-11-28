@@ -187,6 +187,11 @@ _linhas(MATRIZ, 'caso', 'L', LEITURA, 'publicacao-listar publicacao-ver origem-l
 _linhas(MATRIZ, 'caso', 'B', MESA, 'dossie-gerar-interno')
 _linhas(MATRIZ, 'caso', 'B', LEITURA, 'dossie-baixar')
 _linhas(MATRIZ, 'caso', 'E', MESA, 'publicacao-registrar publicacao-corrigir ocr-conferir outro-lado-registrar')
+# A versão de entrega vai a quem não é da redação (D5, R-DOS-7): ver as tarjas, marcá-las, gerar a entrega e baixá-la são do dono e do editor, que
+# decidem o que sai; o repórter e o leitor não a alcançam (nem a lista, que traz o destinatário).
+_linhas(MATRIZ, 'caso', 'L', 'sim|sim|—|—|—', 'dossie-tarjas dossie-entregas')
+_linhas(MATRIZ, 'caso', 'E', 'sim|sim|—|—|—', 'dossie-tarja')
+_linhas(MATRIZ, 'caso', 'B', 'sim|sim|—|—|—', 'dossie-gerar-entrega dossie-baixar-entrega')
 # A origem de um documento é metadado de quem cadastra documentos (dono e repórter); o editor não envia documentos.
 _linhas(MATRIZ, 'caso', 'E', 'sim|—|sim|—|—', 'origem-registrar')
 # 5.13 Rascunhos e retomada.

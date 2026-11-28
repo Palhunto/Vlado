@@ -73,17 +73,18 @@ OPERACOES = {
     'outro-lado-listar', 'outro-lado-registrar',  # dossier: the other side, structured (R-DOS-5)
     'dossie-resumo',  # dossier: counts, incomplete claims and what blocks the delivery version
     'dossie-geracoes', 'dossie-gerar-interno', 'dossie-baixar',  # dossier: generations, package and download (R-DOS-8, R-DOS-11)
+    'dossie-tarjas', 'dossie-entregas', 'dossie-tarja', 'dossie-gerar-entrega', 'dossie-baixar-entrega',  # dossier: the delivery version (D5, R-DOS-7)
 }
 
 
 class RotasModulosTest(unittest.TestCase):
-    def test_lista_branca_tem_as_171_operacoes(self):
+    def test_lista_branca_tem_as_176_operacoes(self):
         # The 114 of before without the six `contas-*`, withdrawn with the invitation by e-mail (P30), plus the four
         # `caso-*` (contrato de contas, 5.6), fourteen `conta-*` (5.4) and twelve `equipe-*` (5.5), plus
         # `evidencia-buscar`, the five `sugestoes-*`, `mapa-entidade-detalhe` and `comparar-processos` (Onda 4), plus
-        # the six `lai-*` (LAI requests) and the two of the entrega C (`lai-texto-recurso`, `lai-duplicar`) `redacao-pendencias`, `redacao-classificar`, `redacao-justificar` the four `publicacao-*`, the two `origem-*`, the two `ocr-*`, the two `outro-lado-*`, `dossie-resumo` and the three of the generations.
-        self.assertEqual(len(OPERACOES), 171)
-        self.assertEqual(len(interface_pesquisa.OPERACOES_API), 171, 'operação repetida na lista branca')
+        # the six `lai-*` (LAI requests) and the two of the entrega C (`lai-texto-recurso`, `lai-duplicar`) `redacao-pendencias`, `redacao-classificar`, `redacao-justificar` the four `publicacao-*`, the two `origem-*`, the two `ocr-*`, the two `outro-lado-*`, `dossie-resumo`, the three of the generations and the five of the delivery version.
+        self.assertEqual(len(OPERACOES), 176)
+        self.assertEqual(len(interface_pesquisa.OPERACOES_API), 176, 'operação repetida na lista branca')
         self.assertFalse([o for o in interface_pesquisa.OPERACOES_API if o.startswith('contas-')])
         self.assertEqual(set(interface_pesquisa.OPERACOES_API), OPERACOES)
 

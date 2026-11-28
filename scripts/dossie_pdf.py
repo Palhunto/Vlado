@@ -35,12 +35,18 @@ SINAIS = {'sustentada': '[+]', 'parcial': '[±]', 'sem_suporte_documental': '[�
 LARGURA = A4[0] - 40 * mm
 LIMITE_DO_RECORTE_PX = 4_000_000
 INDISPONIVEL = 'Imagem do original indisponível neste ambiente.'
+SEM_IMAGEM_NA_ENTREGA = 'Esta versão não traz a imagem do original.'
+OMITIDO = 'Omitido nesta versão (fonte protegida).'
 
 
 FONTES = Path(__file__).resolve().parents[1] / 'modelos' / 'fontes'
 _ARQUIVOS_DAS_FONTES = {'DejaVu': 'DejaVuSans.ttf', 'DejaVu-Bold': 'DejaVuSans-Bold.ttf', 'DejaVu-Oblique': 'DejaVuSans-Oblique.ttf',
                         'DejaVu-BoldOblique': 'DejaVuSans-BoldOblique.ttf', 'DejaVuMono': 'DejaVuSansMono.ttf'}
 _cobertura: set | None = None
+# O que se copia do PDF tem de ser o que se lê: só se desenha o caractere cujo texto copiado volta igual (o mapa ToUnicode do reportlab erra fora do plano
+# básico, como no emoji, e fora destes blocos não foi conferido). Latim, grego e cirílico (até U+04FF), e do latim estendido adicional aos símbolos
+# técnicos (U+1E00 a U+23FF: grego estendido, pontuação, moedas, setas, matemática). O resto sai como ``‹U+XXXX›``; o JSON traz o literal.
+BLOCOS_FIEIS = ((0x20, 0x4FF), (0x1E00, 0x23FF))
 
 
 def _registrar_fontes() -> set:
@@ -52,7 +58,7 @@ def _registrar_fontes() -> set:
                 pdfmetrics.registerFont(TTFont(nome, str(FONTES / arquivo)))
         pdfmetrics.registerFontFamily('DejaVu', normal='DejaVu', bold='DejaVu-Bold', italic='DejaVu-Oblique', boldItalic='DejaVu-BoldOblique')
         faces = [pdfmetrics.getFont(n).face.charToGlyph for n in ('DejaVu', 'DejaVu-Bold', 'DejaVu-Oblique')]
-        _cobertura = {c for c in faces[0] if all(c in f for f in faces[1:])}
+        _cobertura = {c for c in faces[0] if all(c in f for f in faces[1:]) and any(a <= c <= b for a, b in BLOCOS_FIEIS)}
     return _cobertura
 
 
@@ -211,7 +217,7 @@ def _vinculo(e, est):
             Paragraph(_p(f'Justificativa do vínculo: {e.get("justificativa") or "não registrada"}'), est['pequeno'])]
 
 
-def _evidencia(e, est, recortes):
+def _evidencia(e, est, recortes, entrega=False):
     """Uma evidência numa caixa com filete: documento, força, localizador, trecho e recorte lado a lado, origem do texto da página, hashes, origem,
     recebimento, captura web e de onde vem o suporte. A que não se resolve mais continua listada, com o motivo."""
     if not e.get('disponivel'):
@@ -230,7 +236,7 @@ def _evidencia(e, est, recortes):
     direita = []
     if isinstance(chave[1], int):
         imagem = _imagem(png, LARGURA * 0.46) if png else None
-        direita = [imagem] if imagem else [Paragraph(_p(INDISPONIVEL), est['pequeno'])]
+        direita = [imagem] if imagem else [Paragraph(_p(SEM_IMAGEM_NA_ENTREGA if entrega else INDISPONIVEL), est['pequeno'])]
     lado = Table([[esquerda, direita]], colWidths=[LARGURA * 0.48 if direita else LARGURA - 12, LARGURA * 0.48 if direita else 0])
     lado.setStyle(TableStyle([('VALIGN', (0, 0), (-1, -1), 'TOP'), ('LEFTPADDING', (0, 0), (-1, -1), 0), ('RIGHTPADDING', (0, 0), (-1, -1), 4)]))
     pagina = e['texto_da_pagina']
@@ -255,9 +261,11 @@ def _evidencia(e, est, recortes):
     else:
         origem_doc = 'Fonte protegida, sob guarda do responsável editorial'
     rec = e.get('recebido_no_vlado')
-    recebido = f'Recebido no Vlado em {data_hora(rec["recebido_em_utc"])}, lote {rec["lote_id"]}' if rec else 'Recebimento não registrado'
+    recebido = (f'Recebido no Vlado em {data_hora(rec["recebido_em_utc"])}, lote {rec["lote_id"]}' if rec else
+                OMITIDO if entrega and d['rotulo'] else 'Recebimento não registrado')
     base = [Paragraph(_p(origem), est['pequeno']), Paragraph(_p(origem_doc), est['pequeno']), Paragraph(_p(recebido), est['pequeno']),
-            Paragraph('SHA-256 do original:', est['pequeno']), Paragraph(_p(hash_em_grupos(e['hash_do_original'])), est['mono'])]
+            Paragraph('SHA-256 do original:', est['pequeno']),
+            Paragraph(_p(hash_em_grupos(e['hash_do_original'])), est['mono']) if e['hash_do_original'] else Paragraph(_p(OMITIDO), est['pequeno'])]
     if e.get('hash_do_derivado'):
         base += [Paragraph('SHA-256 do derivado:', est['pequeno']), Paragraph(_p(hash_em_grupos(e['hash_do_derivado'])), est['mono'])]
     if e.get('captura_web'):
@@ -301,7 +309,7 @@ def _afirmacao(a, i, total, est, recortes, publicado):
     if not a['evidencias']:
         partes.append(Paragraph('Nenhuma evidência ligada a esta afirmação.', est['pequeno']))
     for e in a['evidencias']:
-        partes += [_evidencia(e, est, recortes), Spacer(1, 3)]
+        partes += [_evidencia(e, est, recortes, publicado == 'entrega'), Spacer(1, 3)]
     contra = a['o_que_os_documentos_trazem_contra'] if 'o_que_os_documentos_trazem_contra' in a else a['o_que_o_corpus_traz_contra']
     partes.append(Paragraph('O que os documentos trazem contra', est['h3']))
     partes.append(Paragraph(_p('Nada encontrado nas buscas. ' + contra['ressalva']) if contra['nada_encontrado'] else
@@ -378,6 +386,20 @@ def _capa(modelo, est):
     return itens
 
 
+def _anexo_e(e, est):
+    """Anexo E, só da versão de entrega: quantas tarjas há, de que tipo e quem as marcou; as desfeitas, com o motivo. Nunca o que foi tarjado."""
+    itens = [Paragraph('Anexo E · Tarjas', est['h2']), Paragraph(_p(e['aviso']), est['corpo'])]
+    if not e['tarjas']:
+        itens.append(Paragraph('Nenhuma tarja foi aplicada.', est['pequeno']))
+    for t in e['tarjas']:
+        quem = 'marcada pelo editor' if t['origem'] == 'editor' else 'automática'
+        itens.append(Paragraph(_p(f'{t["ordem"]}. {t["rotulo"]} · {quem} · {t["ocorrencias"]} ocorrência(s)'), est['pequeno']))
+    itens.append(Paragraph(_p(f'Total: {e["total_de_ocorrencias"]} ocorrência(s) tarjada(s).'), est['corpo']))
+    for r in e['revertidas']:
+        itens.append(Paragraph(_p(f'Tarja automática desfeita ({r["rotulo"]}) por {r["revertida_por"]} em {data_hora(r["revertida_em_utc"])}: {r["motivo"]}'), est['pequeno']))
+    return itens
+
+
 def _anexos(modelo, est):
     a = modelo['anexos']
     itens = [PageBreak(), Paragraph('Anexo A · Documentos citados', est['h2'])]
@@ -388,7 +410,8 @@ def _anexos(modelo, est):
         itens.append(Paragraph(_p(f'Natureza: {d["natureza"] or "não informada"} · órgão: {d["orgao"] or "não informado"} · origem: {origem["rotulo"] if origem else "não registrada"} · '
                                   f'recebido: {data_hora(d["recebido_no_vlado"]["recebido_em_utc"]) if d["recebido_no_vlado"] else "não registrado"} · páginas: {d["paginas"] if d["paginas"] is not None else "—"} '
                                   f'(OCR: {d["paginas_ocr"]}, conferidas: {d["paginas_conferidas"]})'), est['pequeno']))
-        itens.append(Paragraph(_p('SHA-256 do original: ' + hash_em_grupos(d['hash_do_original'])), est['mono']))
+        itens.append(Paragraph(_p('SHA-256 do original: ' + hash_em_grupos(d['hash_do_original'])), est['mono']) if d['hash_do_original'] else
+                     Paragraph(_p('SHA-256 do original: ' + OMITIDO.lower()), est['pequeno']))
         if d['hash_do_derivado']:
             itens.append(Paragraph(_p('SHA-256 do derivado: ' + hash_em_grupos(d['hash_do_derivado'])), est['mono']))
         itens.append(Spacer(1, 3))
@@ -406,6 +429,8 @@ def _anexos(modelo, est):
         itens.append(Paragraph(_p(f'Pedido de LAI {p["id"]} · {p["orgao"]} · situação: {p["situacao"]}' + (f' · próximo prazo: {so_data(prazo)}' if prazo else '')), est['pequeno']))
     if not cc['contatos_do_outro_lado'] and not cc['pedidos_de_lai']:
         itens.append(Paragraph('Nenhum contato do outro lado nem pedido de LAI registrados.', est['pequeno']))
+    if a.get('tarjas'):
+        itens += _anexo_e(a['tarjas'], est)
     itens.append(Paragraph('Anexo D · Como conferir', est['h2']))
     itens += [Paragraph('Calcule o SHA-256 de cada arquivo e compare com o hash listado.', est['corpo']),
               Paragraph('Windows: <font name="DejaVuMono">certutil -hashfile &lt;arquivo&gt; SHA256</font>', est['corpo']),
