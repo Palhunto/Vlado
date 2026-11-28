@@ -486,6 +486,7 @@ test('convidado não pede o resumo de retomada', async () => {
 // Pendências herdadas da fase 05 (QUAL-06; lista em .maestro/playbooks/Working/salvamento-pendencias.md, inventário em qual06-inventario.md).
 // Os testes comuns travam o que já funciona. Os marcados com `todo` reproduzem uma pendência ABERTA: falham hoje sem derrubar a suíte e,
 // quando a correção entrar, passam; aí se tira o `todo`. Um `todo` que passa sem correção avisa que a pendência fechou.
+// Hoje só o A5 segue aberto (espera o Traço); A3, A6, A7 e N3 fecharam em continuidade.js e seus testes valem sem `todo`.
 // ---------------------------------------------------------------------------------------------------------------------------------
 
 // Servidor de rascunhos que SEGURA as gravações (uma gravação "em voo") até o teste soltá-las: `liberar` entrega, `recusar` falha.
@@ -521,8 +522,7 @@ test('A3: enviar a pergunta com a gravação em voo descarta, ao chegar, o rascu
   assert.equal(t.local.getItem(PREFIXO + 'pergunta'), null);
 });
 
-test('A3 (aberta): se a gravação em voo FALHA depois do envio da pergunta, o rascunho anterior fica descartado',
-  {todo: 'A3: concluir() com gravação em voo só marca `concluidos`; se ela falha, ninguém descarta o rascunho já salvo (Lume, interface/continuidade.js)'}, async () => {
+test('A3 (fechada): se a gravação em voo FALHA depois do envio da pergunta, o rascunho anterior fica descartado', async () => {
     const rascunhos = servidorRascunhos(), pendentes = segurar(rascunhos);
     const t = await abrir({rascunhos});
     await t.escrever('Primeira versão');
@@ -548,8 +548,7 @@ test('A5 (aberta): duas abas sem rede não se sobrescrevem em silêncio na cópi
     assert.ok(avisadas.length > 0, 'a cópia da aba B foi trocada pela da A sem que nenhuma das duas avisasse');
   });
 
-test('A6 (aberta): pagehide durante uma gravação em voo reenvia o texto novo com keepalive ao fim do voo',
-  {todo: 'A6: o reenvio depois do voo sai por setTimeout (agendar), sem keepalive; a página já se foi (Lume, interface/continuidade.js)'}, async () => {
+test('A6 (fechada): pagehide durante uma gravação em voo reenvia o texto novo com keepalive ao fim do voo', async () => {
     const rascunhos = servidorRascunhos(), pendentes = segurar(rascunhos);
     const t = await abrir({rascunhos});
     rascunhos.segurando = true;
@@ -580,8 +579,7 @@ test('A7: o limite de keepalive conta bytes, não caracteres', async () => {
   assert.equal(b.salvamentos()[0].keepalive, true);
 });
 
-test('A7 (aberta): a cota de keepalive é da página, não de cada controle',
-  {todo: 'A7: cada controle mede só o próprio corpo contra 60 KB; dois rascunhos grandes no pagehide passam de 64 KB juntos (Lume, interface/continuidade.js)'}, async () => {
+test('A7 (fechada): a cota de keepalive é da página, não de cada controle', async () => {
     const t = await abrir();
     await t.escrever('a'.repeat(36000));
     const dialogo = t.mesa.$('diligencias-dialogo');
@@ -598,8 +596,7 @@ test('A7 (aberta): a cota de keepalive é da página, não de cada controle',
     assert.ok(mantidos.reduce((soma, e) => soma + tamanho(e), 0) <= 65536, 'a soma dos corpos keepalive em curso passa dos 64 KB da página');
   });
 
-test('N3 (aberta): o envio com keepalive que o servidor nunca responde acaba por prazo, com estado de erro',
-  {todo: 'N3: pedir() com keepalive não tem AbortController; a gravação fica em voo para sempre e as seguintes só marcam `denovo` (Lume, interface/continuidade.js)'}, async () => {
+test('N3 (fechada): o envio com keepalive que o servidor nunca responde acaba por prazo, com estado de erro', async () => {
     const rascunhos = servidorRascunhos();
     segurar(rascunhos);  // nunca solta
     const t = await abrir({rascunhos});

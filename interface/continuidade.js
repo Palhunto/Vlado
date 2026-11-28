@@ -94,19 +94,28 @@ window.Rascunhos = (() => {
   }
   // UTF-8 size (keepalive caps bytes, not characters).
   const bytes = texto => encodeURIComponent(texto).replace(/%[0-9A-F]{2}/g, '.').length;
+  // The browser caps ALL keepalive requests in flight of a page at 64 KB together (not each one): `emCurso` counts the bytes of the ones started and not answered yet.
+  let emCurso = 0;
+  // A keepalive save the server never answers ends by time, as no connection (the copy in this browser stays pending), instead of staying "in flight" for ever.
+  const PRAZO_KEEPALIVE = 15000;
   // Same as api(), plus keepalive so a save started on pagehide survives the page.
   async function pedir(operacao, dados, manter = false) {
     const corpo = manter ? JSON.stringify(dados) : '';
-    // Too big for keepalive: a normal request (may not finish if the page closes; the copy in
-    // this browser stays pending and is offered on the next opening).
-    if (!manter || bytes(corpo) > KEEPALIVE) return api(operacao, dados);
-    let resposta;
+    const tamanho = manter ? bytes(corpo) : 0;
+    // Too big for keepalive (alone or with the ones already in flight): a normal request (may not
+    // finish if the page closes; the copy in this browser stays pending and is offered on the next opening).
+    if (!manter || emCurso + tamanho > KEEPALIVE) return api(operacao, dados);
+    emCurso += tamanho;
+    const controle = typeof AbortController === 'function' ? new AbortController() : null;
+    let relogio = null, resposta, resultado;
+    const prazo = new Promise((_, falha) => { relogio = setTimeout(() => { try { controle?.abort(); } catch { /* Nothing to abort. */ } falha(new Error('Sem resposta do servidor.')); }, PRAZO_KEEPALIVE); });
     try {
-      resposta = await fetch(`/api/${operacao}`, {method: 'POST', keepalive: true,
-        headers: {'Content-Type': 'application/json', 'X-Session-Token': token}, body: corpo});
-    } catch (causa) { throw Object.assign(new Error('Sem conexão com o servidor.'), {rede: true, cause: causa}); }
-    let resultado;
-    try { resultado = await resposta.json(); } catch (causa) { throw Object.assign(new Error('Sem conexão com o servidor.'), {rede: true, cause: causa}); }
+      try {
+        resposta = await Promise.race([fetch(`/api/${operacao}`, {method: 'POST', keepalive: true, ...(controle ? {signal: controle.signal} : {}),
+          headers: {'Content-Type': 'application/json', 'X-Session-Token': token}, body: corpo}), prazo]);
+      } catch (causa) { throw Object.assign(new Error('Sem conexão com o servidor.'), {rede: true, cause: causa}); }
+      try { resultado = await Promise.race([resposta.json(), prazo]); } catch (causa) { throw Object.assign(new Error('Sem conexão com o servidor.'), {rede: true, cause: causa}); }
+    } finally { clearTimeout(relogio); emCurso -= tamanho; prazo.catch(() => {}); }
     if (!resposta.ok) throw Object.assign(new Error(resultado.erro || ''), {result: resultado});
     return resultado;
   }
@@ -120,6 +129,8 @@ window.Rascunhos = (() => {
     const oferta = element('div', undefined, 'rascunho-oferta notice'); oferta.hidden = true;
     ancora.after(estado, oferta);
     let controle = null, atual = null, versao = 0, timer = null, emVoo = null, denovo = false, decidir = false, sequencia = 0, semRede = false, abrindo = null;
+    // `despedida`: what leaving the page asked to send while a save was still in flight; it goes with keepalive the moment that save ends (a timer would not survive the page).
+    let despedida = null;
     // `ultimo`: the fields last read for the current target. Leaving a target sends this, not
     // ler(), because the caller may already have put another target's text in the field.
     // `alheio`: the server holds a draft of another item of this screen; closing does not discard it.
@@ -165,8 +176,8 @@ window.Rascunhos = (() => {
       // The version comes from the server read in abrir(): never save before it answers.
       if (abrindo && !manter) await abrindo;
       if (encerrado || decidir || !atual) return;
-      if (emVoo) { denovo = true; return emVoo; }
-      const alvoEnvio = atual, conteudo = fixo || ler();
+      if (emVoo) { denovo = true; if (manter && fixo) despedida = fixo; return emVoo; }
+      const alvoEnvio = atual, conteudo = fixo || ler(), versaoAntes = versao;
       if (temChave(conteudo)) return;
       if (vazio(conteudo)) { removerLocal(alvoEnvio); if (versao) await descartarServidor(alvoEnvio, ultimo); mostrar(''); return; }
       mostrar('Salvando…');
@@ -185,7 +196,11 @@ window.Rascunhos = (() => {
           if (local) gravarLocal(alvoEnvio, {...local, versao, pendente: !igual(local.conteudo, conteudo)});
           mostrar('Salvo às {hora}', {hora: hora(resultado.atualizado_em_utc || new Date().toISOString())});
         } catch (erro) {
-          if (!mesmo(alvoEnvio)) return;
+          if (!mesmo(alvoEnvio)) {
+            // The text was sent while this save was in flight and the save failed: nobody else discards the draft saved before it (or this one, if it did reach the server), so it is not offered again.
+            if (concluidos.has(nomeAlvo(alvoEnvio))) { concluidos.delete(nomeAlvo(alvoEnvio)); descartarServidor(alvoEnvio, conteudo, versaoAntes).catch(() => {}); }
+            return;
+          }
           if (erro.rede) { semRede = true; mostrar(SEM_REDE); return; }
           const resposta = erro.result || {};
           if (resposta.codigo === 'rascunho_conflito' && resposta.atual) { conflito(resposta.atual, conteudo); return; }
@@ -195,7 +210,12 @@ window.Rascunhos = (() => {
       })();
       try { await emVoo; } finally {
         emVoo = null;
-        if (denovo) { denovo = false; if (!manter && !decidir) agendar(); }
+        if (denovo) {
+          denovo = false;
+          const ultimaDespedida = despedida; despedida = null;
+          if (ultimaDespedida && !decidir && !encerrado && atual) enviar(true, ultimaDespedida).catch(() => {});
+          else if (!manter && !decidir) agendar();
+        }
       }
     }
     // Another tab or window wrote first: nothing was overwritten; the writer chooses.
@@ -216,8 +236,8 @@ window.Rascunhos = (() => {
         }, 'secondary']]);
     }
     // On a conflict, another tab wrote after this one: its draft stays unless it is what this tab knew.
-    async function descartarServidor(alvoDescarte, conhecido) {
-      let versaoDescarte = versao;
+    async function descartarServidor(alvoDescarte, conhecido, versaoInicial = versao) {
+      let versaoDescarte = versaoInicial;
       for (let tentativa = 0; tentativa < 2; tentativa++) {
         try { const r = await api('rascunhos-descartar', {caso: alvoDescarte.caso, tela: alvoDescarte.tela, versao: versaoDescarte}); if (mesmo(alvoDescarte)) versao = r.versao; return; }
         catch (erro) {
@@ -241,7 +261,7 @@ window.Rascunhos = (() => {
       const novo = alvo();
       if (novo && mesmo(novo)) return abrindo || Promise.resolve();
       despedir(); fecharOferta(); mostrar('');
-      atual = novo ? {caso: novo.caso, tela: novo.tela} : null; versao = 0; semRede = false; ultimo = null; alheio = false;
+      atual = novo ? {caso: novo.caso, tela: novo.tela} : null; versao = 0; semRede = false; ultimo = null; alheio = false; despedida = null;
       const pedido = ++sequencia;
       if (!atual || encerrado) { abrindo = null; return Promise.resolve(); }
       const promessa = carregar(novo, pedido).finally(() => { if (pedido === sequencia) abrindo = null; });
@@ -285,10 +305,10 @@ window.Rascunhos = (() => {
         if (emVoo) concluidos.set(nomeAlvo(feito), true);
         else if (versao) descartarServidor(feito, ultimo);
       }
-      atual = null; versao = 0; abrindo = null; ultimo = null; alheio = false; ++sequencia;
+      atual = null; versao = 0; abrindo = null; ultimo = null; alheio = false; despedida = null; ++sequencia;
     }
     // Forget the target without discarding (the next abrir() reads it again).
-    function soltar() { despedir(); parar(); fecharOferta(); mostrar(''); atual = null; versao = 0; ultimo = null; alheio = false; ++sequencia; }
+    function soltar() { despedir(); parar(); fecharOferta(); mostrar(''); atual = null; versao = 0; ultimo = null; alheio = false; despedida = null; ++sequencia; }
     origem.addEventListener('input', mudou);
     origem.addEventListener('change', mudou);
     controle = {abrir, concluir, soltar, enviar, despedir, parar, estado: () => ({alvo: atual, versao, pendente: !!timer, semRede, decidir})};

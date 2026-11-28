@@ -1,7 +1,7 @@
 """Pendências herdadas (QUAL-06): o que fechou e ficou sem teste, e o que segue aberto com a reprodução à mão.
 
 Inventário: ``.maestro/playbooks/Working/qual06-inventario.md``. O que é de tela fica em ``salvamento_automatico.cjs`` (testes ``todo`` das pendências
-abertas A3, A5, A6, A7 e N3); a troca de modo de fontes, em ``test_fontes_web.py``; o A12, em ``test_continuidade_resumo.py``. Aqui:
+aberta A5; A3, A6, A7b e N3 fecharam na tela); a troca de modo de fontes, em ``test_fontes_web.py``; o A12, em ``test_continuidade_resumo.py``. Aqui:
 
 * A14: o teste com Node pula sem Node e, no CI, reprova (``localizar_node`` + ``VLADO_EXIGIR_NODE``). Nada de ``assertIsNotNone(node)``.
 * Core nº 15: "Ofício 12/2021" lido como data parcial. FECHADO em 812c76b (``scripts/comparador.py``, ``NUMERO_DE_ATO``): o teste vale sem pular;
