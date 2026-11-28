@@ -695,3 +695,123 @@ button[aria-disabled="true"]{cursor:progress}
 .form-pe>button:last-child:not(.form-retirar){flex:1 1 auto}
 .vinculo-voltar{align-self:flex-start;text-align:left;justify-content:flex-start}
 .quadro-selos .support-badge,.quadro-selos .quadro-selo{white-space:nowrap}
+
+/* A5 (QUAL-06; componentes.md#rascunho-duas-abas): o aviso de outra aba e o bloco de escolha entre as duas versões do rascunho. As duas versões ficam lado a lado a partir de 1024 px
+   e uma abaixo da outra no celular; as ações quebram em linha e, no celular, ocupam a largura toda com 48 px. */
+.rascunho-bloco-titulo{display:flex;gap:var(--espaco-2,8px);margin:0 0 6px;font-weight:600;color:var(--theme-warning)}
+.rascunho-bloco-copias{display:grid;grid-template-columns:1fr;gap:12px;margin:8px 0}
+.rascunho-bloco-copia{padding:12px;border:1px solid var(--theme-line);border-radius:8px;background:var(--theme-surface);display:flex;flex-direction:column;gap:8px}
+.rascunho-bloco-copia h4{margin:0;font-weight:600;letter-spacing:.04em;color:var(--theme-muted)}
+.rascunho-bloco-copia p{margin:0}
+.rascunho-copia-rotulo{font-weight:600}
+.rascunho-copia-vazio{color:var(--theme-muted)}
+.rascunho-bloco-acoes{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.rascunho-nota-outra,.rascunho-anuncio{color:var(--theme-muted)}
+@media (min-width:1024px){.rascunho-bloco-copias{grid-template-columns:1fr 1fr;gap:16px}}
+@media (max-width:1023px){.rascunho-bloco-acoes{flex-direction:column}.rascunho-bloco-acoes>button{width:100%;min-height:48px}}
+
+/* Pedido via LAI (lai.js; componentes.md#lai-prazos): o selo de prazo do cartão, o formulário do protocolo, o perfil e a prévia. Cor nunca é o único sinal: cada selo traz sinal e palavra. */
+.lai-cartao{display:flex;flex-direction:column;gap:8px;margin:8px 0}
+.lai-linha{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;margin:0}
+.lai-selo{display:inline-block;padding:2px 10px;border-radius:999px;font-size:14px;font-weight:600;border:1px solid var(--theme-line);color:var(--theme-muted)}
+.lai-selo-aviso{color:var(--theme-warning);background:var(--theme-warning-bg);border-color:var(--theme-warning-line)}
+.lai-selo-erro{color:var(--theme-danger);border-color:var(--theme-danger-line)}
+.lai-dialogo{max-width:min(640px,100vw - 32px)}
+.lai-form{display:flex;flex-direction:column;gap:12px}
+.lai-campo{display:flex;flex-direction:column;gap:4px}
+.lai-rotulo{font-weight:600}
+.lai-ajuda{color:var(--theme-muted)}
+.lai-esferas{display:flex;flex-wrap:wrap;gap:8px 16px;border:0;padding:0;margin:0}
+.lai-opcao{display:inline-flex;align-items:center;gap:8px}
+.lai-perfil{padding:12px;border-radius:8px;background:var(--theme-reading);display:flex;flex-direction:column;gap:6px}
+.lai-perfil-titulo{margin:0;font-weight:600}
+.lai-regras-tabela{border-collapse:collapse;font-size:14px;width:100%}
+.lai-regras{overflow-x:auto}
+.lai-regras-tabela th,.lai-regras-tabela td{text-align:left;padding:4px 8px;border-top:1px solid var(--theme-line);vertical-align:top}
+.lai-previa{padding:12px;border-radius:8px;background:var(--theme-reading);display:flex;flex-direction:column;gap:6px}
+.lai-previa p{margin:0}
+.lai-informar{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--theme-line);border-radius:8px}
+.lai-instancia{display:flex;flex-direction:column;gap:6px;border:1px solid var(--theme-line);border-radius:8px;padding:8px}
+.lai-aviso{display:flex;gap:6px}
+
+/* Pedido via LAI, o pedido aberto (lai_pedido.js; componentes.md#lai-linha-do-tempo): cabeçalho, próximo prazo, linha do tempo e coluna do perfil. Em 1440 a coluna da direita tem 360 px; abaixo de 1024 ela desce para depois da linha do tempo. */
+.lai-pedido{display:flex;flex-direction:column;gap:16px}
+.lai-voltar{align-self:flex-start}
+.lai-cabecalho{display:flex;flex-direction:column;gap:8px}
+.lai-orgao{margin:0;font-family:var(--fonte-serifa,Georgia,serif);font-size:22px;font-weight:600}
+.lai-orgao:focus{outline:none}
+.lai-pergunta{margin:0}
+.lai-pergunta.is-recolhida{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.lai-selo-neutro{color:var(--theme-muted)}
+.lai-avisos{display:flex;flex-direction:column;gap:8px}
+.lai-proximo{padding:16px 20px;border:1px solid var(--theme-line);border-radius:12px;background:var(--theme-surface);display:flex;flex-direction:column;gap:6px}
+.lai-proximo-aviso{border-left:4px solid var(--theme-warning-line)}
+.lai-proximo-erro{border-left:4px solid var(--theme-danger-line)}
+.lai-proximo p{margin:0}
+.lai-rubrica{margin:0;font-size:14px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--theme-muted)}
+.lai-data-grande{font-family:var(--fonte-serifa,Georgia,serif);font-size:22px;font-weight:600}
+.lai-grade{display:grid;grid-template-columns:1fr;gap:16px}
+@media (min-width:1024px){.lai-grade{grid-template-columns:1fr 360px}}
+.lai-tl-titulo,.lai-lado-titulo{margin:0 0 8px;font-size:18px;font-weight:600}
+.lai-linha-do-tempo{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}
+.lai-evento,.lai-prazo{display:grid;grid-template-columns:32px 1fr;gap:12px}
+.lai-marco{width:32px;height:32px;border-radius:50%;box-sizing:border-box}
+.lai-marco-cheio{background:var(--theme-soft);border:1px solid var(--theme-line)}
+.lai-marco-vazado{background:var(--theme-background);border:2px solid var(--theme-muted)}
+.lai-marco-aviso{border-color:var(--theme-warning)}
+.lai-marco-erro{border-color:var(--theme-danger)}
+.lai-marco-ok{border-color:var(--theme-accent)}
+.lai-evento-corpo{display:flex;flex-direction:column;gap:4px}
+.lai-evento-corpo p,.lai-evento-titulo{margin:0}
+.lai-evento-titulo{font-size:16px;font-weight:600}
+.lai-estado-aviso{color:var(--theme-warning);font-weight:600}
+.lai-estado-erro{color:var(--theme-danger);font-weight:600}
+.lai-estado-ok{color:var(--theme-accent);font-weight:600}
+.lai-hoje{display:flex;align-items:center;gap:12px;color:var(--theme-accent);font-weight:600;font-size:14px}
+.lai-hoje::after{content:"";flex:1;border-top:1px solid var(--theme-accent)}
+.lai-lado{display:flex;flex-direction:column;gap:16px}
+.lai-dias,.lai-contado{font-size:14px}
+
+/* Pedido via LAI, registrar evento (lai_eventos.js): o botão principal e o menu com os eventos; o fora de hora fica desabilitado e diz a razão. Em 375 o botão ocupa a largura toda, com 48 px. */
+.lai-acoes{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start}
+.lai-menu-caixa{display:flex;flex-direction:column;gap:8px}
+.lai-menu{list-style:none;margin:0;padding:8px;border:1px solid var(--theme-line);border-radius:12px;background:var(--theme-surface);display:flex;flex-direction:column;gap:6px}
+.lai-menu-item{display:flex;flex-direction:column;gap:2px}
+.lai-menu-item>button{text-align:left}
+.lai-mais{font-size:14px}
+.lai-substituido{color:var(--theme-muted)}
+@media (max-width:1023px){.lai-acoes{flex-direction:column}.lai-menu-caixa>button{width:100%;min-height:48px}}
+
+/* Pedido via LAI, recurso (lai_recurso.js): ações da janela de recurso, o aviso vencido (erro) e a camada "Preparar o recurso", de tela cheia por ser texto longo. */
+.lai-acoes-prazo{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin-top:4px}
+.lai-aviso-erro{color:var(--theme-danger);background:var(--theme-danger-bg);border-color:var(--theme-danger-line)}
+.lai-recurso{width:100vw;max-width:100vw;height:100vh;max-height:100vh;margin:0;border-radius:0}
+.lai-recurso-corpo{display:flex;flex-direction:column;gap:12px;max-width:760px}
+.lai-recurso textarea{width:100%}
+.lai-refeito{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center}
+
+/* Fluxo do editor (redacao.js; componentes.md#fluxo-editor): o pedido de ajuste no painel da afirmação, o sinal no texto, a fila "A revisar" e as frases retiradas ou reescritas. */
+.redacao-pedido{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border-radius:12px;background:var(--theme-warning-bg);border:1px solid var(--theme-warning-line);color:var(--theme-text)}
+.redacao-pedido p,.redacao-pedido blockquote{margin:0}
+.redacao-pedido-titulo{font-size:14px;font-weight:600;color:var(--theme-warning)}
+.redacao-sinal-pedido{margin-left:4px;font-size:14px;font-weight:600;color:var(--theme-warning);border-bottom:2px solid var(--theme-warning-line)}
+.redacao-fila{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:8px 0}
+.redacao-fila-contador{display:inline-block;padding:2px 10px;border-radius:999px;border:1px solid var(--theme-line);font-size:14px;font-weight:600}
+.redacao-sem-frase{display:flex;flex-direction:column;gap:8px;margin:8px 0}
+.redacao-decisoes{display:flex;flex-wrap:wrap;gap:8px}
+.redacao-so-editor{color:var(--theme-muted)}
+@media (max-width:1023px){.redacao-decisoes{flex-direction:column}.redacao-decisoes>button{width:100%;min-height:48px}}
+
+/* O custo da pergunta em reais (custo.js; componentes.md#custo-pergunta): a linha da estimativa abaixo do campo, em 14 muted; o aviso de cota vira linha de aviso com "!". */
+.custo-linha{margin:4px 0 8px;color:var(--theme-muted)}
+.custo-aviso{color:var(--theme-warning);font-weight:600}
+#codex-execucao-gasto,#codex-custo-final{color:var(--theme-muted)}
+
+/* Dossiê, tipo de enunciado e justificativa (redacao.js; componentes.md#dossie, R-DOS-3): no painel da afirmação, abaixo da evidência ligada; o que falta aparece como aviso, nunca some. */
+.redacao-enunciado,.redacao-justificativa{display:flex;flex-direction:column;gap:8px;margin:12px 0}
+.redacao-enunciado h5,.redacao-justificativa h5{margin:0}
+.redacao-enunciado-tipo{margin:0;font-weight:600}
+.redacao-falta{margin:0}
+.redacao-tipos{display:flex;flex-direction:column;gap:6px;border:0;padding:0;margin:0}
+.redacao-operando{display:flex;flex-direction:column;gap:6px;border:1px solid var(--theme-line);border-radius:8px;padding:8px;margin:0 0 8px}
+.redacao-sem-tipo{display:inline-block;margin:4px 0}

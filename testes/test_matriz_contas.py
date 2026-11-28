@@ -139,6 +139,10 @@ class ContratoTest(unittest.TestCase):
             return autorizacao.capacidades(None, 'local-contas', {'papel': papel})
         self.assertIn('redacao-revisar', de('editor'))
         self.assertNotIn('redacao-revisar', de('reporter'))
+        for escrita in ('redacao-criar', 'redacao-nova-versao', 'redacao-vincular'):  # o editor só comenta o texto da matéria (P54)
+            self.assertNotIn(escrita, de('editor'))
+            self.assertIn(escrita, de('reporter'))
+            self.assertIn(escrita, de('dono'))
         self.assertNotIn('cadastrar', de('editor'))
         self.assertEqual(set(de('convidado')), set(interface_pesquisa.OPERACOES_CONVIDADO)
                          | set(interface_pesquisa.CONTA_PROPRIA) - {'conta-termos-aceitar'})  # no terms in the installed Mesa

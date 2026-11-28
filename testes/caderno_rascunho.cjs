@@ -212,7 +212,8 @@ test('limparRascunhosCaderno() apaga só os rascunhos do caderno (logout)', asyn
   f.armazenamento.setItem('vlado:rascunho:local:beta:n9', '{}');
   assert.equal(typeof f.mesa.janela.limparRascunhosCaderno, 'function');
   f.mesa.janela.limparRascunhosCaderno();
-  assert.deepEqual([...f.armazenamento.dados.keys()], ['outra-chave']);
+  // `vlado:aba` é o identificador desta aba (continuidade.js, duas abas no mesmo rascunho): não é rascunho do caderno e fica
+  assert.deepEqual([...f.armazenamento.dados.keys()].filter(k => k !== 'vlado:aba'), ['outra-chave']);
 });
 
 test('sem sessionStorage disponível o caderno continua salvando', async () => {

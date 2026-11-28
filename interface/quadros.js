@@ -603,6 +603,11 @@ window.Quadros = (() => {
     const editar = e.sugestao ? null : Q.formularios?.botaoEditar('acontecimento', 'tempo', casoId, e.evento_id, e.descricao, () => ({tiposData: tipos})); if (editar) texto.append(editar);
     if (e.data.observacao) texto.append(Q.dado('p', e.data.observacao, 'small'));
     if (e.divergente) texto.append(element('p', t('Há datas divergentes do mesmo tipo neste evento. O quadro não escolhe uma: confira as fontes.'), 'notice'));
+    // Core nº 10 (QUAL-06): o suporte da fonte da data já vem do servidor (`fonte_da_data.suporte`); "não sustentado" aparece no cartão, com o sinal e o texto, e não só dentro da evidência recolhida.
+    if (e.fonte_da_data?.suporte === 'nao_sustentado') {
+      const aviso = element('p', undefined, 'notice tempo-suporte'); const sinal = element('span', '!', 'estado-sinal-texto'); sinal.setAttribute('aria-hidden', 'true');
+      aviso.append(sinal, ' ', element('span', t('Suporte da data não sustentado: o trecho ligado foi avaliado como não sustentado. Confira a fonte.'))); texto.append(aviso);
+    }
     if (e.retirado) { const aviso = element('p', `${t('Evento retirado:')} `, 'notice'); aviso.append(Q.dado('span', e.motivo_retirada)); texto.append(aviso); }
     cartao.append(texto);
     const fonte = element('div', undefined, 'tempo-fonte');

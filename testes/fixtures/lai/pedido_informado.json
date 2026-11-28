@@ -1,0 +1,329 @@
+{
+ "avisos": [
+  {
+   "codigo": "resposta_vence",
+   "data": "2026-12-24",
+   "dias": 1,
+   "instancia": null,
+   "nivel": "atencao",
+   "texto": "O prazo de 20 dias para a resposta, previsto em Resolução 12/2020 (art. 5º), vence em 1 dia (24/12/2026). (Pelos prazos que Ana Lima informou, não conferidos pelo Vlado.)"
+  },
+  {
+   "codigo": "portaria_do_ano_pendente",
+   "data": null,
+   "dias": null,
+   "instancia": null,
+   "nivel": "info",
+   "texto": "A portaria anual do MGI de 2027 ainda não foi publicada (conferido em 27/11/2026). Constam os feriados de data fixa em lei; a Sexta-Feira da Paixão consta porque a administração federal a observou como feriado nacional na portaria de 2026, e deve ser conferida quando a portaria de 2027 sair."
+  }
+ ],
+ "cadeia": {
+  "avisos": [
+   {
+    "codigo": "resposta_vence",
+    "data": "2026-12-24",
+    "dias": 1,
+    "informado_pela_pessoa": "Ana Lima",
+    "nivel": "atencao",
+    "texto": "O prazo de 20 dias para a resposta, previsto em Resolução 12/2020 (art. 5º), vence em 1 dia (24/12/2026). (Pelos prazos que Ana Lima informou, não conferidos pelo Vlado.)"
+   },
+   {
+    "ano": 2027,
+    "codigo": "portaria_do_ano_pendente",
+    "nivel": "info",
+    "texto": "A portaria anual do MGI de 2027 ainda não foi publicada (conferido em 27/11/2026). Constam os feriados de data fixa em lei; a Sexta-Feira da Paixão consta porque a administração federal a observou como feriado nacional na portaria de 2026, e deve ser conferida quando a portaria de 2027 sair."
+   }
+  ],
+  "d0": "2026-12-04",
+  "estado": "aguardando",
+  "etapas": [
+   {
+    "d0": "2026-12-04",
+    "estado": "aguardando",
+    "id": "resposta",
+    "motivo_da_data_base": null,
+    "movido": false,
+    "nome": "Resposta do órgão",
+    "vencimento_inicial": {
+     "ajustado": false,
+     "bruta": "2026-12-24",
+     "data": "2026-12-24",
+     "dias": 20,
+     "motivo_do_ajuste": null,
+     "nome_do_dia": null,
+     "norma": "Resolução 12/2020 (art. 5º)"
+    },
+    "vencimento_prorrogado": {
+     "ajustado": true,
+     "bruta": "2027-01-03",
+     "data": "2027-01-04",
+     "dias": 30,
+     "estado": "se_houver_prorrogacao",
+     "motivo_do_ajuste": "fim_de_semana",
+     "nome_do_dia": null,
+     "norma": "Resolução 12/2020 (art. 5º)"
+    }
+   }
+  ]
+ },
+ "caso": "alpha",
+ "conta_no_contador": true,
+ "dias_sem_expediente": [],
+ "diligencia_id": "G9e8246a843424865bd06c4bb82711e96",
+ "ente": {
+  "esfera": "municipal",
+  "municipio": "Vila Serena",
+  "poder": "executivo",
+  "uf": "SP"
+ },
+ "eventos_disponiveis": [
+  {
+   "disponivel": true,
+   "razao": null,
+   "tipo": "resposta"
+  },
+  {
+   "disponivel": true,
+   "razao": null,
+   "tipo": "prorrogacao"
+  },
+  {
+   "disponivel": false,
+   "razao": "sem_omissao_no_perfil",
+   "tipo": "reclamacao"
+  },
+  {
+   "a_partir_de": null,
+   "anterior": null,
+   "disponivel": false,
+   "instancia": "instancia-1",
+   "razao": "depois_da_resposta",
+   "tipo": "recurso"
+  },
+  {
+   "disponivel": false,
+   "instancia": "instancia-1",
+   "razao": "sem_recurso_apresentado",
+   "tipo": "decisao"
+  },
+  {
+   "disponivel": true,
+   "razao": null,
+   "tipo": "reencaminhamento"
+  },
+  {
+   "disponivel": true,
+   "razao": null,
+   "tipo": "cumprimento"
+  },
+  {
+   "disponivel": true,
+   "razao": null,
+   "tipo": "suspensao"
+  },
+  {
+   "disponivel": true,
+   "razao": null,
+   "tipo": "ciencia"
+  },
+  {
+   "disponivel": true,
+   "razao": null,
+   "tipo": "dia_sem_expediente"
+  },
+  {
+   "disponivel": true,
+   "razao": null,
+   "tipo": "dia_com_expediente"
+  },
+  {
+   "disponivel": true,
+   "razao": null,
+   "tipo": "correcao"
+  }
+ ],
+ "hoje": "2026-12-23",
+ "id": "L7d0c06a985154cb7a7d6009e0f4c5c18",
+ "identidade_preservada": false,
+ "linha_do_tempo": [
+  {
+   "dados": {
+    "canal": "falabr",
+    "data": "2026-12-04",
+    "diligencia_id": "G9e8246a843424865bd06c4bb82711e96",
+    "esfera": "municipal",
+    "fuso": "America/Sao_Paulo",
+    "hora": "20:10",
+    "identidade_preservada": false,
+    "informado_em": "2026-12-23",
+    "informado_por": "Ana Lima",
+    "municipio": "Vila Serena",
+    "numero": "2026/0042",
+    "orgao": "Prefeitura de Vila Serena",
+    "poder": "executivo",
+    "prazos_informados": {
+     "inicio": "dia_seguinte",
+     "instancias": [
+      {
+       "decidir_dias": 5,
+       "nome": "Prefeito",
+       "recorrer_dias": 10
+      }
+     ],
+     "norma": {
+      "artigo": "art. 5º",
+      "nome": "Resolução 12/2020",
+      "url": "https://exemplo.gov.br/resolucao-12-2020"
+     },
+     "prorrogacao_dias": 10,
+     "resposta_dias": 20,
+     "tipo_dia": "corridos"
+    },
+    "uf": "SP"
+   },
+   "dados_efetivos": {
+    "canal": "falabr",
+    "data": "2026-12-04",
+    "diligencia_id": "G9e8246a843424865bd06c4bb82711e96",
+    "esfera": "municipal",
+    "fuso": "America/Sao_Paulo",
+    "hora": "20:10",
+    "identidade_preservada": false,
+    "informado_em": "2026-12-23",
+    "informado_por": "Ana Lima",
+    "municipio": "Vila Serena",
+    "numero": "2026/0042",
+    "orgao": "Prefeitura de Vila Serena",
+    "poder": "executivo",
+    "prazos_informados": {
+     "inicio": "dia_seguinte",
+     "instancias": [
+      {
+       "decidir_dias": 5,
+       "nome": "Prefeito",
+       "recorrer_dias": 10
+      }
+     ],
+     "norma": {
+      "artigo": "art. 5º",
+      "nome": "Resolução 12/2020",
+      "url": "https://exemplo.gov.br/resolucao-12-2020"
+     },
+     "prorrogacao_dias": 10,
+     "resposta_dias": 20,
+     "tipo_dia": "corridos"
+    },
+    "uf": "SP"
+   },
+   "natureza": "registrado",
+   "observacao": "",
+   "quando": {
+    "data": "2026-12-04",
+    "fuso": "America/Sao_Paulo",
+    "hora": "20:10"
+   },
+   "registrado_em_utc": "2026-11-28T12:19:15+00:00",
+   "registrado_por": "Ana Lima",
+   "retirado_por": null,
+   "sequencia": 1,
+   "substituido_por": null,
+   "tipo": "protocolo"
+  }
+ ],
+ "orgao": "Prefeitura de Vila Serena",
+ "perfil": {
+  "conferido": false,
+  "id": "informado-pela-pessoa",
+  "informado_por": "Ana Lima",
+  "sha256": "c22636b500980855e9262ea0fb1571d99987b69b3fe5433e6708d740d3482e40",
+  "versao": "2026-12-23",
+  "versao_nova": null
+ },
+ "pode_duplicar": false,
+ "prazos_calculados": [
+  {
+   "como_contado": {
+    "ajustado": false,
+    "bruta": "2026-12-24",
+    "data_base": "2026-12-04",
+    "dias": 20,
+    "motivo_da_data_base": null,
+    "motivo_do_ajuste": null,
+    "movido": false,
+    "nome_do_dia": null,
+    "registro": {
+     "data": "2026-12-04",
+     "fuso": "America/Sao_Paulo",
+     "hora": "20:10"
+    },
+    "vencimento": "2026-12-24"
+   },
+   "data": "2026-12-24",
+   "dias": 1,
+   "estado": "ate_5_dias",
+   "etapa": "resposta",
+   "natureza": "calculado",
+   "nome": "Resposta do órgão",
+   "norma": "Resolução 12/2020 (art. 5º)",
+   "prorrogacao": null,
+   "vencimento_inicial": {
+    "ajustado": false,
+    "bruta": "2026-12-24",
+    "data": "2026-12-24",
+    "dias": 20,
+    "motivo_do_ajuste": null,
+    "nome_do_dia": null,
+    "norma": "Resolução 12/2020 (art. 5º)"
+   },
+   "vencimento_prorrogado": {
+    "ajustado": true,
+    "bruta": "2027-01-03",
+    "data": "2027-01-04",
+    "dias": 30,
+    "estado": "se_houver_prorrogacao",
+    "motivo_do_ajuste": "fim_de_semana",
+    "nome_do_dia": null,
+    "norma": "Resolução 12/2020 (art. 5º)"
+   }
+  }
+ ],
+ "protocolo": {
+  "canal": "falabr",
+  "canal_outro": null,
+  "data": "2026-12-04",
+  "fuso": "America/Sao_Paulo",
+  "hora": "20:10",
+  "numero": "2026/0042"
+ },
+ "proximo_prazo": {
+  "data": "2026-12-24",
+  "dias": 1,
+  "estado": "ate_5_dias",
+  "etapa": "resposta",
+  "nome": "Resposta do órgão",
+  "norma": "Resolução 12/2020 (art. 5º)",
+  "segunda_data": {
+   "data": "2027-01-04",
+   "norma": "Resolução 12/2020 (art. 5º)",
+   "rotulo": "com_prorrogacao"
+  },
+  "tipo_do_prazo": null
+ },
+ "refaz": null,
+ "refeito_por": [],
+ "registrado_em_utc": "2026-11-28T12:19:15+00:00",
+ "registrado_por": "Ana Lima",
+ "selo": "vence",
+ "sem_calculo": false,
+ "sha256": "bbd6fe5e8995fa4c2228524e625c82673718c58196a0e22fbe2d0801c1261d4e",
+ "situacao": "aguardando_resposta",
+ "tabela_de_feriados": {
+  "anos": [
+   2026,
+   2027
+  ]
+ },
+ "veio_de": null,
+ "vencido": false,
+ "versao_nova_do_perfil": null
+}

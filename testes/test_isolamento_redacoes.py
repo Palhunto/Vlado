@@ -136,7 +136,8 @@ class TravessiaTest(cenario.DuasRedacoes):
         for operacao in ('analises', 'apuracao-notas', 'original', 'achados-revisao-salvar', 'caso-participantes',
                          'rascunhos-listar', 'codex-listar', 'codex-perguntar', 'evidencia-buscar',
                          'sugestoes-listar', 'sugestoes-descartar', 'mapa-entidade-detalhe',
-                         'comparar-processos'):
+                         'comparar-processos', 'lai-perfis', 'lai-calcular', 'lai-listar', 'lai-detalhe',
+                         'lai-criar', 'lai-evento', 'lai-texto-recurso', 'lai-duplicar', 'redacao-pendencias', 'redacao-justificar'):  # as do editor; as que ele não alcança dão 403 antes
             for causa, caso in causas.items():
                 with self.subTest(operacao=operacao, causa=causa):
                     resposta = self.post('editor', operacao, {'caso': caso, 'pergunta': 'x'} if operacao == 'codex-perguntar'
@@ -256,6 +257,52 @@ class TravessiaTest(cenario.DuasRedacoes):
         do_dono_b = self.post('dono_b', 'apuracao-nota', {'caso': 'beta', 'nota_id': de_beta[1]['nota']['id']})[2].decode('utf-8')
         self.assertIn('Betabetico', do_dono_b)  # each one reads its own, under the same id
         self.assertEqual(de_alfa[1]['nota']['criado_por']['nome'], 'Dona Alfa')
+
+    def test_o_editor_so_comenta_o_texto_e_o_repórter_escreve_pela_sessao(self):
+        """P54: pelo servidor, o editor recebe 403 em escrever, nova versão e ligar evidência, sem mexer nos dados; a revisão humana e as
+        contagens da fila continuam dele. O repórter escreve e não revisa."""
+        antes = self.retrato()
+        corpo = {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'titulo': 'Texto', 'texto': 'O valor foi pago em 2021.'}
+        for operacao in ('redacao-criar', 'redacao-nova-versao', 'redacao-vincular'):
+            with self.subTest(operacao=operacao):
+                recusa = self.post('editor', operacao, {**corpo, 'id': 'C' + 'a' * 32, 'anterior_sha256': 'a' * 64})
+                self.assertEqual((recusa[0], recusa[1].get('codigo')), (403, 'operacao_proibida'), recusa[2][:200])
+        self.assertEqual(self.retrato(), antes, 'uma recusa mexeu nos dados')
+        criado = self.post('reporter', 'redacao-criar', corpo)
+        self.assertEqual(criado[0], 200, criado[2][:300])
+        pedido = {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'id': criado[1]['id'], 'anterior_sha256': criado[1]['sha256'],
+                  'afirmacao_id': criado[1]['afirmacoes'][0]['id'], 'decisao': 'precisa_de_ajuste', 'observacao_revisao': 'Falta a fonte.'}
+        self.assertEqual(self.post('reporter', 'redacao-revisar', pedido)[0], 403)
+        revisado = self.post('editor', 'redacao-revisar', pedido)
+        self.assertEqual(revisado[0], 200, revisado[2][:300])
+        for quem in ('editor', 'reporter', 'leitor', 'dono'):
+            contagem = self.post(quem, 'redacao-pendencias', {'caso': 'alpha'})
+            self.assertEqual((contagem[0], contagem[1]['pedidos_abertos'], contagem[1]['a_revisar']), (200, 1, 0), quem)
+            self.sem_sentinela(contagem[2], quem)
+        self.assertEqual(self.post('convidado', 'redacao-pendencias', {'caso': 'alpha'})[0], 403)
+
+    def test_o_tipo_de_enunciado_e_do_repórter_e_a_justificativa_e_do_editor_pela_sessao(self):
+        """Dossiê (R-DOS-3): quem escreve classifica a frase; quem revisa justifica a que não tem documento. O inverso é 403."""
+        criado = self.post('reporter', 'redacao-criar', {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'titulo': 'Texto',
+                                                         'texto': 'O valor foi pago em 2021.'})
+        self.assertEqual(criado[0], 200, criado[2][:300])
+        base = {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'id': criado[1]['id'], 'anterior_sha256': criado[1]['sha256'],
+                'afirmacao_id': criado[1]['afirmacoes'][0]['id']}
+        classificar = {**base, 'tipo': 'opiniao'}
+        justificar = {**base, 'justificativa': {'tipo': 'fato_notorio', 'motivo': 'Notório.'}}
+        antes = self.retrato()
+        for quem in ('editor', 'leitor', 'convidado'):
+            self.assertEqual(self.post(quem, 'redacao-classificar', classificar)[0], 403, quem)
+        for quem in ('reporter', 'leitor', 'convidado'):
+            self.assertEqual(self.post(quem, 'redacao-justificar', justificar)[0], 403, quem)
+        self.assertEqual(self.retrato(), antes, 'uma recusa mexeu nos dados')
+        feito = self.post('reporter', 'redacao-classificar', classificar)
+        self.assertEqual(feito[0], 200, feito[2][:300])
+        self.assertEqual(feito[1]['afirmacoes'][0]['enunciado']['marca']['autor'], 'Rita Reporter')
+        justificado = self.post('editor', 'redacao-justificar', {**justificar, 'requisicao_id': uuid.uuid4().hex, 'anterior_sha256': feito[1]['sha256']})
+        self.assertEqual(justificado[0], 200, justificado[2][:300])
+        self.assertEqual(justificado[1]['afirmacoes'][0]['justificativa']['marca']['autor'], 'Edu Editor')
+        self.assertRegex(justificado[1]['afirmacoes'][0]['identificador'], r'^AF-alpha-(T\d+-)?01$')  # outros testes da classe já criaram textos em alpha
 
     # --- criação, lixeira, suspensão -------------------------------------------------------------
 

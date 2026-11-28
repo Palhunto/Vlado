@@ -247,6 +247,8 @@ class PortariaAlteradoraEDiasParciaisTest(unittest.TestCase):
         alteracao = bloco['alteracoes'][0]
         self.assertEqual((alteracao['norma'], alteracao['publicada_em']), ('Portaria MGI nº 8.821, de 26 de outubro de 2026', '2026-10-27'))
         self.assertIn('30/10', alteracao['o_que'])
+        self.assertTrue(alteracao['url'].startswith('https://www.in.gov.br/web/dou/'), 'a fonte é o DOU, não reportagem')
+        self.assertFalse({'url_e_secundaria', 'nota'} & set(alteracao))
         dia = next(d for d in bloco['dias'] if d['data'] == '2026-10-30')
         self.assertEqual(dia['alterado_por'], alteracao['norma'])
         self.assertNotIn('2026-10-28', [d['data'] for d in bloco['dias']])
@@ -276,6 +278,16 @@ class PortariaAlteradoraEDiasParciaisTest(unittest.TestCase):
         self.assertIn('conta o dia como de expediente', inicial['nota_do_dia'])
         self.assertIn('confirme o dia como sem expediente', inicial['nota_do_dia'])
         self.assertNotIn('nota_do_dia', lai.calcular(FEDERAL, cal, {'data': '2026-03-02', 'hora': '10:00'})['resposta']['inicial'])
+
+    def test_a_nota_da_cinzas_vem_tambem_quando_o_prazo_cai_no_carnaval_e_termina_na_cinzas(self):
+        """D0 em 28/01/2026: 20 dias dão 17/02 (terça de Carnaval, ponto facultativo) e o vencimento passa ao dia útil seguinte, a
+        Cinzas (18/02). A nota é do dia em que o prazo termina, não do dia bruto."""
+        r = lai.calcular(FEDERAL, calendario(), {'data': '2026-01-28', 'hora': '10:00'})
+        inicial = r['resposta']['inicial']
+        self.assertEqual((inicial['bruta'], inicial['data'], inicial['ajustado'], inicial['motivo_do_ajuste']),
+                         ('2026-02-17', '2026-02-18', True, 'ponto_facultativo'))
+        self.assertIn('Quarta-Feira de Cinzas', inicial['nota_do_dia'])
+        self.assertIn('confirme o dia como sem expediente', inicial['nota_do_dia'])
 
     def test_a_pessoa_marca_a_quarta_feira_de_cinzas_como_sem_expediente_se_o_orgao_fechou(self):
         cal = calendario(extras=[{'data': '2026-02-18', 'nome': 'Órgão fechado'}])
@@ -394,6 +406,16 @@ class ReclamacaoPorOmissaoTest(unittest.TestCase):
         self.assertEqual((aberta['estado'], aberta['dias_restantes']), ('aberta', 10))
         self.assertEqual(self.etapa('2027-01-19')['dias_restantes'], 0)
         self.assertEqual(self.etapa('2027-01-20')['estado'], 'perdida')
+
+    def test_o_30_dia_em_dia_sem_expediente_diz_o_primeiro_dia_util_sem_mudar_a_janela(self):
+        # D0 em 04/12 (sexta, 18h10): o 30º dia é 03/01/2027, domingo; a janela fecha 10 dias depois do 30º dia, em 13/01.
+        r = lai.calcular(FEDERAL, calendario(), {'data': '2026-12-04', 'hora': '18:10'})['reclamacao_por_omissao']
+        self.assertEqual((r['abre'], r['abre_util'], r['fecha']['data']), ('2027-01-03', '2027-01-04', '2027-01-13'))
+        etapa = lai.avaliar(FEDERAL, calendario(), [protocolo('2026-12-04', hora='18:10')], '2026-12-23')['cadeias'][0]['etapas'][1]
+        self.assertEqual((etapa['abre'], etapa['abre_util'], etapa['fecha']), ('2027-01-03', '2027-01-04', '2027-01-13'))
+        # Com o 30º dia em dia útil não há abre_util: 10/12 + 30 = 09/01 é sábado; 07/12 + 30 = 06/01 é quarta.
+        quarta = lai.calcular(FEDERAL, calendario(), {'data': '2026-12-04', 'hora': '20:10'})['reclamacao_por_omissao']
+        self.assertEqual((quarta['abre'], quarta['fecha']['data'], 'abre_util' in quarta), ('2027-01-06', '2027-01-18', False))
 
     def test_avisa_que_a_resposta_nao_esta_registrada_quando_a_janela_abre(self):
         avisos = lai.avaliar(FEDERAL, calendario(), self.EVENTOS, '2027-01-12')['avisos']

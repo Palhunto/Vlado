@@ -1,0 +1,75 @@
+{
+ "calculo": {
+  "avisos": [
+   {
+    "ano": 2027,
+    "codigo": "portaria_do_ano_pendente",
+    "nivel": "info",
+    "texto": "A portaria anual do MGI de 2027 ainda não foi publicada (conferido em 27/11/2026). Constam os feriados de data fixa em lei; a Sexta-Feira da Paixão consta porque a administração federal a observou como feriado nacional na portaria de 2026, e deve ser conferida quando a portaria de 2027 sair."
+   },
+   {
+    "ano": 2027,
+    "codigo": "pontos_facultativos_ausentes",
+    "nivel": "atencao",
+    "texto": "A portaria dos pontos facultativos federais de 2027 não está cadastrada: o prazo não os considera. Confirme os dias sem expediente do órgão."
+   }
+  ],
+  "d0": "2026-12-07",
+  "estado": "calculado",
+  "motivo": "depois_do_corte",
+  "movido": true,
+  "perfil": {
+   "conferido": true,
+   "id": "federal-executivo",
+   "informado_por": null,
+   "sha256": "808f9a55db7ffa86cf0e44622c23044914fe3918adfd8f02ff7bdf8a7f3a2c7a",
+   "versao": "2026-11-27.1"
+  },
+  "reclamacao_por_omissao": {
+   "abre": "2027-01-06",
+   "autoridade": "autoridade de monitoramento (LAI, art. 40)",
+   "fecha": {
+    "ajustado": true,
+    "bruta": "2027-01-16",
+    "data": "2027-01-18",
+    "dias": 10,
+    "motivo_do_ajuste": "fim_de_semana",
+    "nome_do_dia": null
+   },
+   "norma": "Decreto 7.724/2012 (art. 22)"
+  },
+  "resposta": {
+   "inicial": {
+    "ajustado": true,
+    "bruta": "2026-12-27",
+    "data": "2026-12-28",
+    "dias": 20,
+    "motivo_do_ajuste": "fim_de_semana",
+    "nome_do_dia": null,
+    "norma": "Lei 12.527/2011; Decreto 7.724/2012 (art. 11, § 1º; art. 15, § 1º)"
+   },
+   "prorrogado": {
+    "ajustado": false,
+    "bruta": "2027-01-06",
+    "data": "2027-01-06",
+    "dias": 30,
+    "motivo_do_ajuste": null,
+    "nome_do_dia": null,
+    "norma": "Lei 12.527/2011 (art. 11, § 2º)"
+   }
+  },
+  "texto_da_data_base": "O registro de 04/12/2026 depois das 19:00 conta como de 07/12/2026."
+ },
+ "ente": {
+  "esfera": "federal",
+  "poder": "executivo"
+ },
+ "estado": "calculado",
+ "perfil": {
+  "conferido": true,
+  "id": "federal-executivo",
+  "informado_por": null,
+  "sha256": "808f9a55db7ffa86cf0e44622c23044914fe3918adfd8f02ff7bdf8a7f3a2c7a",
+  "versao": "2026-11-27.1"
+ }
+}

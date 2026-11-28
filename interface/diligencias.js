@@ -72,6 +72,7 @@
     card.append(element('p','DILIGÊNCIA DO JORNALISTA','eyebrow'),element('h3',state.acao),
       element('p',`Pendência: ${state.origem.redacao}`),element('p',`Origem: ${state.origem.identidade.tipo==='livre'?'ação livre':state.origem.identidade.tipo==='ia'?'achado da IA':'contribuição humana · '+state.origem.autor}`,'small'),
       element('p',`Estado: ${pretty(state.estado)}`,'support-badge'),element('p',`Responsável declarado: ${state.responsavel}${state.prazo?' · '+deadline(state.prazo,state.estado):''}`));
+    if(state.tipo==='pedido_lai'&&window.Lai)card.append(window.Lai.cartao(item,lai,{aoMudar:()=>search()}));
     const actions=element('div',undefined,'actions');
     for(const [label,handler]of [['Assumir / atualizar',()=>openUpdate(item)],['Anexar resposta',()=>openResponse(item)],['Retomar esta questão',()=>resume(item)]]){
       const button=element('button',label,'secondary');button.type='button';button.addEventListener('click',handler);actions.append(button);
@@ -92,6 +93,7 @@
     for(const event of item.historico)history.append(element('p',`${new Date(event.em_utc).toLocaleString('pt-BR')} · ${Leitura.autoria(event.autor,event.origem_autoria)} · ${pretty(event.diligencia.estado)} · responsável: ${event.diligencia.responsavel}${event.diligencia.prazo?' · '+deadline(event.diligencia.prazo,event.diligencia.estado):''} · ${event.observacao||'Diligência criada.'}`));
     card.append(history,Leitura.tecnicos(element('pre',JSON.stringify(item,null,2),'raw-briefing')));return card;
   }
+  let lai=null;   // os pedidos de LAI da apuração (lai-listar), para o cartão da diligência do tipo pedido_lai
   function renderBoard(items){
     const board=element('div',undefined,'mesa-diligence-board');
     const groups=[['A FAZER',['a_solicitar','em_andamento']],['AGUARDANDO RESPOSTA',['aguardando_resposta']],['RESPOSTAS E CONCLUSÕES',['resposta_recebida','concluida','cancelada']]];
@@ -108,6 +110,7 @@
     const caseId=$('diligencias-caso').value,sequence=++version;if(!caseId)return;
     fail('diligencias-erro');$('diligencias-status').textContent='Conferindo diligências e respostas documentais…';
     try{const result=await api('diligencias-listar',{caso:caseId,estado:$('diligencias-estado-filtro').value,responsavel:$('diligencias-responsavel-filtro').value,texto:$('diligencias-texto').value});if(sequence!==version||caseId!==$('diligencias-caso').value)return;
+      lai=null;if(window.Lai?.disponivel()&&result.resultados.some(i=>i.diligencia.tipo==='pedido_lai')){try{lai=await window.Lai.listar(caseId);}catch(_){/* sem a lista, o cartão só oferece o protocolo */}if(sequence!==version||caseId!==$('diligencias-caso').value)return;}
       renderBoard(result.resultados);$('diligencias-status').textContent=result.total?Leitura.quantidade(result.total,'diligência','diligências')+'.':'Nenhuma diligência nesta seleção.';
     }catch(error){if(sequence===version){fail('diligencias-erro',error.message);$('diligencias-status').textContent='Consulta não concluída. Falha não equivale a lista vazia.';}}
   }

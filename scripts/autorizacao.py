@@ -169,12 +169,21 @@ _linhas(MATRIZ, 'caso', 'E', MESA, 'hipoteses-criar hipoteses-atualizar linha-te
                                    'tabelas-criar tabelas-atualizar tabelas-corrigir sugestoes-confirmar sugestoes-corrigir '
                                    'sugestoes-descartar sugestoes-restaurar mapa-entidade-detalhe')
 # 5.12 Texto da matéria e entrevistas.
-_linhas(MATRIZ, 'caso', 'L', LEITURA, 'redacao-listar redacao-conferir redacao-dividir entrevistas-lacunas '
+_linhas(MATRIZ, 'caso', 'L', LEITURA, 'redacao-listar redacao-pendencias redacao-conferir redacao-dividir entrevistas-lacunas '
                                       'entrevistas-listar entrevistas-detalhe')
 _linhas(MATRIZ, 'caso', 'B', LEITURA, 'entrevistas-exportar')
-_linhas(MATRIZ, 'caso', 'E', MESA, 'redacao-criar redacao-nova-versao redacao-vincular entrevistas-preparar '
-                                   'entrevistas-editar entrevistas-responder')
-_linhas(MATRIZ, 'caso', 'E', 'sim|sim|—|—|—', 'redacao-revisar')
+_linhas(MATRIZ, 'caso', 'E', MESA, 'entrevistas-preparar entrevistas-editar entrevistas-responder')
+# O editor só comenta o texto da matéria (P54, fluxo do editor): quem escreve e quem revisa são pessoas diferentes. Escrever, nova versão
+# e ligar evidência são do dono e do repórter; a revisão humana é do dono e do editor. LIMITE CONHECIDO (Coruja, sobre 46eae0f): o editor
+# edita notas do caderno (`caderno-salvar`) e uma nota pode ser a evidência que sustenta uma afirmação do texto; editar a nota muda o
+# suporte sem passar por `redacao-vincular`. A separação vale para o texto da matéria e para os vínculos, não para o conteúdo das notas
+# que servem de fonte; não se muda agora.
+_linhas(MATRIZ, 'caso', 'E', 'sim|—|sim|—|—', 'redacao-criar redacao-nova-versao redacao-vincular redacao-classificar')
+# A justificativa de uma afirmação sem documento (dossiê) é de quem revisa, não de quem escreveu.
+_linhas(MATRIZ, 'caso', 'E', 'sim|sim|—|—|—', 'redacao-revisar redacao-justificar')
+# Pedidos via LAI (também na 5.12): as seis resolvem pela apuração. Perfis e prévia do cálculo não leem nem gravam em casos/.
+_linhas(MATRIZ, 'caso', 'L', LEITURA, 'lai-perfis lai-calcular lai-listar lai-detalhe lai-texto-recurso')
+_linhas(MATRIZ, 'caso', 'E', MESA, 'lai-criar lai-evento lai-duplicar')
 # 5.13 Rascunhos e retomada.
 _linhas(MATRIZ, 'caso', 'E', TODOS, 'rascunhos-salvar rascunhos-ler rascunhos-listar rascunhos-descartar')
 _linhas(MATRIZ, 'caso', 'L', MESA, 'continuidade-resumo')

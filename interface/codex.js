@@ -33,7 +33,9 @@
     alvo: () => draftContext.caso ? {caso: draftContext.caso, tela: draftContext.conversa ? `pergunta/${draftContext.conversa}` : 'pergunta'} : null,
     ler: () => ({pergunta: $('codex-pergunta').value}),
     aplicar: conteudo => { $('codex-pergunta').value = typeof conteudo.pergunta === 'string' ? conteudo.pergunta : ''; saveDraft(); }});
+  window.addEventListener('custo-mudou', () => controls());
   function destination() {
+    window.Custo?.atualizar($('codex-caso').value, conversation);   // a estimativa em reais: uma vez ao abrir a área e de novo quando a conversa muda
     const title = $('codex-caso').selectedOptions[0]?.textContent;
     const selected = [...$('codex-conversa').options].find(option => option.value === conversation);
     const chat = conversation ? selected?.dataset.titulo || selected?.textContent || conversation : '';
@@ -142,6 +144,7 @@
       return item;
     }));
   }
+  const custosDaConversa = () => conversationList.find(c => c.id === conversation)?.custos || null;
   function runBlock() {
     const current = conversation ? situation(run) : null;
     $('codex-execucao').hidden = !current || current.codigo === 'concluido';
@@ -158,6 +161,7 @@
     $('codex-execucao-causa').textContent = hint; $('codex-execucao-causa').hidden = !hint;
     runSteps(run.progresso);
     const running = ['em_andamento', 'cancelando'].includes(current.codigo);
+    window.Custo?.mostrarGasto(run, running, custosDaConversa());
     $('codex-execucao-aviso').textContent = running && resumed ? resumeText(resumed) : '';
     $('codex-execucao-aviso').hidden = !(running && resumed);
     const idle = !active && !submitting && !trackingPending && !trackingFailed && !reconnecting;
@@ -174,8 +178,10 @@
   }
   function controls() {
     const blocked = active || submitting || trackingPending || retrying || reconnecting;
-    $('codex-enviar').disabled = blocked || trackingFailed || !$('codex-caso').value;
-    $('codex-pergunta').disabled = submitting || !$('codex-caso').value;
+    // o limite de cota atingido (o servidor recusaria antes de começar): campo e "Enviar" desabilitados, com o bloco "Limite atingido" acima
+    const semCota = !!window.Custo?.bloqueado();
+    $('codex-enviar').disabled = blocked || trackingFailed || !$('codex-caso').value || semCota;
+    $('codex-pergunta').disabled = submitting || !$('codex-caso').value || semCota;
     $('codex-cancelar').disabled = !conversation || !(active || trackingFailed || trackingPending);
     $('codex-reconectar').hidden = !trackingFailed;
     $('codex-reconectar').disabled = trackingPending || submitting || !conversation;
@@ -252,7 +258,7 @@
     pendingDiligences = null; diligencePreview();
     ++view; conversation = ''; cursor = 0; active = false;
     trackingFailed = false; trackingPending = false; reconnecting = false; wake?.();
-    run = null; resumed = null; retrying = false;
+    run = null; resumed = null; retrying = false; window.Custo?.zerarSoma();
     switchDraft($('codex-caso').value, '');
     currentStage = '';
     currentGroup = null; currentRound = ''; groups.clear(); frozenInventories.clear();
@@ -316,7 +322,9 @@
     const selected = $('codex-conversa').value;
     $('codex-conversa').replaceChildren(new Option('Nova conversa', ''),
       ...conversationList.map(c => {
-        const option = new Option(`${c.titulo} · ${badge(c)}`, c.id);
+        // depois da data, o valor da última análise: "· R$ 1,32" (a análise sem valor gravado não mostra número)
+        const ultima = window.Custo?.doRodada(c.custos, c.rodadas?.at(-1) || c.rodada), valorDela = ultima ? window.Custo.valor(ultima.custo_brl, ultima.abaixo_de_um_centavo) : '';
+        const option = new Option(`${c.titulo} · ${badge(c)}${valorDela ? ` · ${valorDela}` : ''}`, c.id);
         option.dataset.titulo = c.titulo;
         return option;
       }));
@@ -463,7 +471,7 @@
   function event(event, chatId) {
     const data = event.dados;
     if (event.tipo === 'pergunta') {
-      group(data.texto);
+      window.Custo?.zerarSoma(); group(data.texto);
     } else if (event.tipo === 'observacoes_humanas') {
       const owner = currentGroup || group(), details = element('details',undefined,'feedback-history');
       details.append(element('summary', Leitura.quantidade(data.quantidade, 'observação humana anexada', 'observações humanas anexadas') + ' à pergunta'));
@@ -520,7 +528,9 @@
       (groups.get(data.rodada) || currentGroup)?.actions.append(link);
     } else if (event.tipo === 'uso') {
       const tokens = (uso) => `entrada ${uso.entrada || 0}, saída ${uso.saida || 0}, cache ${uso.cache_leitura || 0}`;
-      $('codex-atividades').append(element('li', `Uso da API${data.etapa ? ' · ' + data.etapa : ''}: ${tokens(data.uso || {})} tokens · total da análise: ${tokens(data.total || {})}`));
+      window.Custo?.somarUso(data.custo_brl);   // o gasto até agora soma o custo de cada chamada; os tokens ficam nos detalhes técnicos
+      const reaisDaChamada = window.Custo ? window.Custo.valor(data.custo_brl, data.abaixo_de_um_centavo === true) : '';
+      $('codex-atividades').append(element('li', `Uso da API${data.etapa ? ' · ' + data.etapa : ''}: ${tokens(data.uso || {})} tokens · total da análise: ${tokens(data.total || {})}${reaisDaChamada ? ` · ${reaisDaChamada}` : ''}`));
     } else if (event.tipo === 'retomada') {
       resumed = data;
       $('codex-atividades').append(element('li', resumeText(data)));
@@ -558,7 +568,7 @@
         state(data.conversa.estado);
         limitations();
         if (renderFailure) throw renderFailure;
-        if (!active && data.eventos.length < 100) { window.atualizarCotaBarra?.(true); await conversations(); return; }
+        if (!active && data.eventos.length < 100) { window.atualizarCotaBarra?.(true); await conversations(); window.Custo?.atualizar($('codex-caso').value, conversation, true); window.Custo?.mostrarFinal(run, custosDaConversa(), false); runBlock(); return; }   // a análise que acabou entra no histórico da estimativa seguinte
       } catch (error) {
         if (version !== view) return;
         if (error.rede) { await lostConnection(++attempt); continue; }
