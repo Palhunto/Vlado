@@ -136,7 +136,8 @@ class TravessiaTest(cenario.DuasRedacoes):
         for operacao in ('analises', 'apuracao-notas', 'original', 'achados-revisao-salvar', 'caso-participantes',
                          'rascunhos-listar', 'codex-listar', 'codex-perguntar', 'evidencia-buscar',
                          'sugestoes-listar', 'sugestoes-descartar', 'mapa-entidade-detalhe',
-                         'comparar-processos'):
+                         'comparar-processos', 'lai-perfis', 'lai-calcular', 'lai-listar', 'lai-detalhe',
+                         'lai-criar', 'lai-evento'):
             for causa, caso in causas.items():
                 with self.subTest(operacao=operacao, causa=causa):
                     resposta = self.post('editor', operacao, {'caso': caso, 'pergunta': 'x'} if operacao == 'codex-perguntar'

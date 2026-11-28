@@ -23,6 +23,7 @@ import rotas_downloads  # noqa: E402
 import rotas_equipe  # noqa: E402
 import rotas_evidencia  # noqa: E402
 import rotas_gestao  # noqa: E402
+import rotas_lai  # noqa: E402
 import rotas_redacao  # noqa: E402
 import rotas_tabelas  # noqa: E402
 
@@ -61,16 +62,18 @@ OPERACOES = {
     'sugestoes-listar', 'sugestoes-confirmar', 'sugestoes-corrigir', 'sugestoes-descartar', 'sugestoes-restaurar',  # P45
     'mapa-entidade-detalhe',  # the Edit form of an entity (identifiers unmasked)
     'comparar-processos',  # L9
+    'lai-perfis', 'lai-calcular', 'lai-listar', 'lai-detalhe', 'lai-criar', 'lai-evento',  # LAI requests (entrega B)
 }
 
 
 class RotasModulosTest(unittest.TestCase):
-    def test_lista_branca_tem_as_146_operacoes(self):
+    def test_lista_branca_tem_as_152_operacoes(self):
         # The 114 of before without the six `contas-*`, withdrawn with the invitation by e-mail (P30), plus the four
         # `caso-*` (contrato de contas, 5.6), fourteen `conta-*` (5.4) and twelve `equipe-*` (5.5), plus
-        # `evidencia-buscar`, the five `sugestoes-*`, `mapa-entidade-detalhe` and `comparar-processos` (Onda 4).
-        self.assertEqual(len(OPERACOES), 146)
-        self.assertEqual(len(interface_pesquisa.OPERACOES_API), 146, 'operação repetida na lista branca')
+        # `evidencia-buscar`, the five `sugestoes-*`, `mapa-entidade-detalhe` and `comparar-processos` (Onda 4), plus
+        # the six `lai-*` (LAI requests).
+        self.assertEqual(len(OPERACOES), 152)
+        self.assertEqual(len(interface_pesquisa.OPERACOES_API), 152, 'operação repetida na lista branca')
         self.assertFalse([o for o in interface_pesquisa.OPERACOES_API if o.startswith('contas-')])
         self.assertEqual(set(interface_pesquisa.OPERACOES_API), OPERACOES)
 
@@ -95,7 +98,7 @@ class RotasModulosTest(unittest.TestCase):
         executar = {o for o in OPERACOES - despachadas
                     if o in interface_pesquisa.CONSULTA_OPERACOES or o.startswith(rotas_caderno.PREFIXOS)
                     or o in rotas_evidencia.OPERACOES or o in rotas_tabelas.OPERACOES
-                    or o in rotas_redacao.OPERACOES or o in rascunhos.OPERACOES or o in fontes_web.OPERACOES
+                    or o in rotas_redacao.OPERACOES or o in rotas_lai.OPERACOES or o in rascunhos.OPERACOES or o in fontes_web.OPERACOES
                     or o in rotas_achados.OPERACOES}
         self.assertEqual(executar, OPERACOES - despachadas)
         self.assertLessEqual(set(rotas_downloads.ORIGINAIS_PASSAGEM), executar)

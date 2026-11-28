@@ -60,7 +60,9 @@ SO_ADMIN = (
     # Web sources per case (scripts/fontes_web.py): admin only; the capture is the only network route.
     'fontes-web-listar', 'fontes-web-abrir', 'fontes-web-capturar',
     # Case resume summary (scripts/continuidade.py): admin only; guests keep only the question draft.
-    'continuidade-resumo')
+    'continuidade-resumo',
+    # LAI requests (scripts/rotas_lai.py): admin only.
+    'lai-perfis', 'lai-calcular', 'lai-listar', 'lai-detalhe', 'lai-criar', 'lai-evento')
 
 
 class Http(unittest.TestCase):

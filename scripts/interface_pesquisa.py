@@ -42,6 +42,7 @@ import rotas_downloads
 import rotas_equipe
 import rotas_evidencia
 import rotas_gestao
+import rotas_lai
 import rotas_redacao
 import rotas_tabelas
 import rascunhos
@@ -118,7 +119,7 @@ CONSULTA_OPERACOES = ('analises', 'buscar', 'ler', 'cobertura', 'original', 'cad
 # whole data folder) and share cadastro_lock (trava_cadastro.TravaDaMesa), waiting only for a write in course; a
 # slow read of a large case no longer holds the Mesa of every newsroom. Any other operation keeps the lock alone.
 LEITURAS_PURAS = frozenset({
-    *rotas_evidencia.LEITURA, *rotas_tabelas.LEITURA, 'diligencias-listar',
+    *rotas_evidencia.LEITURA, *rotas_tabelas.LEITURA, *rotas_lai.LEITURA, 'diligencias-listar',
     'entrevistas-listar', 'entrevistas-detalhe', 'entrevistas-lacunas', 'redacao-listar',
     'continuidade-resumo'})  # this one is served in rotas_gestao, with the same shared lock
 CADASTRO_NA_FILA = ('cadastrar', 'preparar-pdfs')
@@ -126,7 +127,7 @@ ROTAS_GET_COM_PARAMETROS = ('/api/catalogo', '/api/fila', '/api/cota')  # each o
 # Every POST operation behind a session; anything else is 404 before the body is parsed.
 OPERACOES_API = (*rotas_conversa.OPERACOES, *apuracao.OPERACOES, *apuracao.OPERACOES_NOTAS, *CADERNO_OPERACOES,
                  *DILIGENCIAS_OPERACOES, *rotas_evidencia.OPERACOES, *rotas_tabelas.OPERACOES, *rotas_redacao.OPERACOES,
-                 *rascunhos.OPERACOES, *fontes_web.OPERACOES, *rotas_gestao.OPERACOES, 'sessao-sair',
+                 *rotas_lai.OPERACOES, *rascunhos.OPERACOES, *fontes_web.OPERACOES, *rotas_gestao.OPERACOES, 'sessao-sair',
                  *rotas_achados.OPERACOES, *CONSULTA_OPERACOES, *rotas_equipe.OPERACOES, *CONTA_PROPRIA)
 registro_acesso.permitir_operacoes((*OPERACOES_API, *OPERACOES_PUBLICAS))  # SEG-02: o registro só aceita nomes que existem
 
@@ -176,6 +177,9 @@ def executar(root, operation, data, conta=None, originais_abertos=None, casos=No
     if operation in rotas_redacao.OPERACOES:
         # Claim-by-claim review of the story text: human review only with the server's account; no model or network.
         return rotas_redacao.executar(root, operation, data, conta, casos)
+    if operation in rotas_lai.OPERACOES:
+        # LAI requests: the deadline engine and the request record; the Mesa calculates and warns, nothing is sent; no model or network.
+        return rotas_lai.executar(root, operation, data, conta, casos)
     if operation in rascunhos.OPERACOES:
         # Unconfirmed drafts per account, case and screen; guests (casos is a list) keep only the question.
         return rascunhos.executar(root, operation, data, conta, casos, convidado=restrito)
