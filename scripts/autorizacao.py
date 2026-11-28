@@ -183,7 +183,9 @@ _linhas(MATRIZ, 'caso', 'L', LEITURA, 'lai-perfis lai-calcular lai-listar lai-de
 _linhas(MATRIZ, 'caso', 'E', MESA, 'lai-criar lai-evento lai-duplicar')
 # Dossiê de verificação: a matéria como foi publicada (R-DOS-2). Resolvem pela apuração; registrar e corrigir são de quem trabalha.
 _linhas(MATRIZ, 'caso', 'L', LEITURA, 'publicacao-listar publicacao-ver origem-listar ocr-listar outro-lado-listar dossie-resumo dossie-geracoes')
-_linhas(MATRIZ, 'caso', 'B', LEITURA, 'dossie-gerar-interno dossie-baixar')
+# Gerar grava um pacote no disco: é de quem trabalha. Quem só lê lista e baixa o que já existe.
+_linhas(MATRIZ, 'caso', 'B', MESA, 'dossie-gerar-interno')
+_linhas(MATRIZ, 'caso', 'B', LEITURA, 'dossie-baixar')
 _linhas(MATRIZ, 'caso', 'E', MESA, 'publicacao-registrar publicacao-corrigir ocr-conferir outro-lado-registrar')
 # A origem de um documento é metadado de quem cadastra documentos (dono e repórter); o editor não envia documentos.
 _linhas(MATRIZ, 'caso', 'E', 'sim|—|sim|—|—', 'origem-registrar')

@@ -9,6 +9,7 @@ arquivo trocado no disco não é entregue como se fosse o gerado. Gera sem model
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
 import json
 import re
 import shutil
@@ -24,10 +25,11 @@ import origens
 
 PADROES = {'texto_id': None, 'versao_do_dossie': None, 'numero': None, 'destinatario': None, 'publicacao_id': None, 'texto_publicado_sha256': None,
            'json_sha256': None, 'pdf_sha256': None, 'pacote_sha256': None, 'pacote_bytes': None, 'arquivos': [], 'afirmacoes': None, 'incompletas': None,
-           'bloqueiam_a_entrega': None, 'antes_da_publicacao': None}
+           'bloqueiam_a_entrega': None, 'antes_da_publicacao': None, 'documentos_expostos': None, 'conteudo_sha256': None}
 VERSOES = ('interno', 'entrega')
 ARQUIVOS = {'pacote': ('pacote.zip', 'application/zip'), 'json': ('dossie.json', 'application/json'), 'pdf': ('dossie.pdf', 'application/pdf')}
 HASH = re.compile(r'[a-f0-9]{64}')
+LIMITE_POR_TEXTO = 50  # gerações de um texto: cada uma guarda um pacote no disco; passado disso, recusa clara
 LIMITE_DE_RECORTES = 150  # cada recorte é uma tarefa no processo isolado: o teto mantém a geração em segundos
 
 
@@ -47,6 +49,9 @@ def _regras(state):
         raise ValueError('Hash do PDF da geração inválido.')
     if (state['versao_do_dossie'] == 'entrega') != bool(state['destinatario']):
         raise ValueError('O destinatário vale só para a versão de entrega, e ela o exige.')
+    if (not isinstance(state['documentos_expostos'], list) or any(not isinstance(d, str) or not d for d in state['documentos_expostos'])
+            or not HASH.fullmatch(str(state['conteudo_sha256']))):
+        raise ValueError('Documentos expostos ou conteúdo da geração inválidos.')
     if not isinstance(state['arquivos'], list) or any(not isinstance(a, dict) or set(a) != {'caminho', 'sha256', 'bytes'} for a in state['arquivos']):
         raise ValueError('Lista de arquivos da geração inválida.')
 
@@ -64,45 +69,78 @@ def _normalizar(root, case, data, atual, identificador):
 COLECAO = ev.Colecao('dossies', 'Z', PADROES, _normalizar, _regras, 'gerações do dossiê')
 
 
-def _visao(record):
+MOTIVO_DA_RETIRADA = ('Um documento citado nesta geração passou a ser fonte protegida depois dela. O pacote, o JSON e o PDF não são mais entregues: '
+                      'gere o dossiê de novo, que sai sem os arquivos e sem o nome desse documento.')
+
+
+def _protegidos(root, case) -> frozenset:
+    return frozenset(i for i, o in origens.por_documento(root, case).items() if o['tipo'] == 'fonte_protegida')
+
+
+def _visao(record, protegidos=frozenset()):
     estado, primeiro = record['estado'], record['historico'][0]
-    return {'id': record['id'], 'sha256': record['sha256'], **{k: estado[k] for k in PADROES}, 'gerado_por': primeiro['autor'],
-            'gerado_em_utc': primeiro['em_utc'],
-            'arquivos_para_baixar': [nome for nome in ARQUIVOS if nome != 'pdf' or estado['pdf_sha256']]}
+    retirada = bool(set(estado['documentos_expostos']) & protegidos)
+    base = {k: estado[k] for k in PADROES}
+    if retirada:  # nada do que levaria ao documento: sem a lista de arquivos nem o que se baixa
+        base['arquivos'] = []
+    return {'id': record['id'], 'sha256': record['sha256'], **base, 'gerado_por': primeiro['autor'], 'gerado_em_utc': primeiro['em_utc'],
+            'retirada': retirada, 'motivo_da_retirada': MOTIVO_DA_RETIRADA if retirada else None,
+            'arquivos_para_baixar': [] if retirada else [nome for nome in ARQUIVOS if nome != 'pdf' or estado['pdf_sha256']]}
 
 
 def detalhe(root, case, identificador):
-    return _visao(COLECAO.detalhe(root, case, identificador))
+    return _visao(COLECAO.detalhe(root, case, identificador), _protegidos(root, case))
 
 
 def listar(root, case, texto_id=None):
-    """As gerações da apuração (de um texto, se pedido), da mais recente para a mais antiga, e as ilegíveis à parte."""
+    """As gerações da apuração (de um texto, se pedido), da mais recente para a mais antiga, e as ilegíveis à parte. A que cita documento que hoje é
+    fonte protegida vem marcada ``retirada``, com o motivo, e não se baixa."""
     if texto_id is not None and not (isinstance(texto_id, str) and re.fullmatch(r'C[a-f0-9]{32}', texto_id)):
         raise ValueError('Texto da matéria inválido.')
-    linhas, broken = [], []
+    linhas, broken, protegidos = [], [], _protegidos(root, case)
     for item in COLECAO.listar(root, case):
         if item['divergente']:
             broken.append({'id': item['id'], 'erro': item['erro']})
         elif texto_id is None or item['estado']['texto_id'] == texto_id:
-            linhas.append(_visao(item))
+            linhas.append(_visao(item, protegidos))
     linhas.sort(key=lambda g: (g['gerado_em_utc'], g['id']), reverse=True)
     return {'caso': case, 'geracoes': linhas, 'total': len(linhas), 'divergentes': broken}
 
 
-def arquivo(root, case, identificador, nome):
-    """``(bytes, nome_do_arquivo, mime)`` de um arquivo da geração, com o hash conferido contra o do registro. Nenhum caminho vem do cliente."""
+def localizar(root, case, identificador, nome):
+    """Valida o pedido de um arquivo da geração e diz onde ele está: ``(caminho, nome_do_arquivo, mime, sha256_esperado)``. Não lê o arquivo (o
+    servidor o lê e o envia fora da trava; ``ler`` confere o hash nos bytes que entrega). Nenhum caminho vem do cliente."""
     if nome not in ARQUIVOS:
         raise ValueError('Escolha o arquivo: pacote, json ou pdf.')
     registro = COLECAO.detalhe(root, case, identificador)
     estado = registro['estado']
+    if set(estado['documentos_expostos']) & _protegidos(root, case):
+        raise ValueError(MOTIVO_DA_RETIRADA)
     esperado = {'pacote': estado['pacote_sha256'], 'json': estado['json_sha256'], 'pdf': estado['pdf_sha256']}[nome]
     if esperado is None:
         raise ValueError('Esta geração não tem esse arquivo.')
     arquivo_, mime = ARQUIVOS[nome]
     caminho = dentro(_pasta(root, case), f'{identificador}/{arquivo_}')
-    if not caminho.is_file() or sha256(caminho) != esperado:
+    if not caminho.is_file():
         raise ValueError('O arquivo desta geração mudou ou não está acessível: gere o dossiê de novo. Nada foi entregue.')
-    return caminho.read_bytes(), f'dossie_{case}_{identificador}_{estado["versao_do_dossie"]}{caminho.suffix}', mime
+    return caminho, f'dossie_{case}_{identificador}_{estado["versao_do_dossie"]}{caminho.suffix}', mime, esperado
+
+
+def ler(localizado) -> tuple[bytes, str, str]:
+    """``(bytes, nome_do_arquivo, mime)``, com o hash conferido nos próprios bytes que saem."""
+    caminho, nome, mime, esperado = localizado
+    try:
+        conteudo = caminho.read_bytes()
+    except OSError:
+        conteudo = None
+    if conteudo is None or hashlib.sha256(conteudo).hexdigest() != esperado:
+        raise ValueError('O arquivo desta geração mudou ou não está acessível: gere o dossiê de novo. Nada foi entregue.')
+    return conteudo, nome, mime
+
+
+def arquivo(root, case, identificador, nome):
+    """``(bytes, nome_do_arquivo, mime)`` de um arquivo da geração, com o hash conferido contra o do registro."""
+    return ler(localizar(root, case, identificador, nome))
 
 
 def _commit_do_vlado() -> str | None:
@@ -199,8 +237,11 @@ def _gerar(root, data, conta, versao, destinatario, agora, pdf_da_geracao, recor
     citados = {e['documento_id'] for a in modelo['afirmacoes'] for e in a['evidencias'] if e.get('disponivel')}
     incluidos, nao_incluidos = dossie_pacote.arquivos_dos_documentos(root, case, citados, protegidos)
     with caderno._trava(pasta):
-        existentes = [i for i in COLECAO.listar(root, case) if not i['divergente'] and i['estado']['texto_id'] == texto_id
-                      and i['estado']['versao_do_dossie'] == versao]
+        do_texto = [i for i in COLECAO.listar(root, case) if not i['divergente'] and i['estado']['texto_id'] == texto_id]
+        if len(do_texto) >= LIMITE_POR_TEXTO:
+            raise ValueError(f'Este texto já tem {LIMITE_POR_TEXTO} gerações do dossiê, o limite. Use a mais recente, ou peça ao dono da redação '
+                             'para arquivar a apuração.')
+        existentes = [i for i in do_texto if i['estado']['versao_do_dossie'] == versao]
         numero = len(existentes) + 1
         publicacao = modelo['cabecalho']['publicacao']
         modelo['pacote'] = {'arquivos': [{k: a[k] for k in ('caminho', 'sha256', 'bytes', 'documento_id', 'tipo')} for a in incluidos],
@@ -210,6 +251,15 @@ def _gerar(root, data, conta, versao, destinatario, agora, pdf_da_geracao, recor
         modelo['vlado'] = {'versao_dos_prompts': comum.VERSAO_PROMPTS, 'commit': _commit_do_vlado()}
         modelo['cabecalho']['ia_como_informada_no_registro_da_rodada'] = {
             r: _ia_da_rodada(root, case, r.split('/')[0]) for r in modelo['cabecalho']['rodadas_usadas']}
+        # Nada mudou desde a última geração do mesmo texto: devolve a que existe, sem gravar outra. O conteúdo é o do modelo sem o que é só desta
+        # geração (o identificador, o número, quem e quando).
+        conteudo_sha256 = dossie_pacote.sha256_de(dossie_pacote.json_do_dossie({k: v for k, v in modelo.items() if k not in ('geracao', 'gerado_em_utc')}))
+        protegidos_hoje = _protegidos(root, case)
+        igual = next((i for i in sorted(existentes, key=lambda x: x['historico'][0]['em_utc'], reverse=True)
+                      if i['estado']['conteudo_sha256'] == conteudo_sha256 and i['estado']['destinatario'] == destinatario
+                      and not set(i['estado']['documentos_expostos']) & protegidos_hoje), None)
+        if igual is not None:
+            return detalhe(root, case, igual['id'])
         recortes, metadados_dos_recortes = ({}, []) if pdf_da_geracao is not None else obter_recortes(
             root, case, modelo, _recortador_padrao() if recortador == 'padrao' else recortador)
         modelo['pacote']['recortes'] = metadados_dos_recortes
@@ -221,7 +271,8 @@ def _gerar(root, data, conta, versao, destinatario, agora, pdf_da_geracao, recor
                   'json_sha256': dossie_pacote.sha256_de(json_bytes), 'pdf_sha256': pdf_bytes is not None and dossie_pacote.sha256_de(pdf_bytes) or None,
                   'pacote_sha256': dossie_pacote.sha256_de(pacote), 'pacote_bytes': len(pacote), 'arquivos': arquivos,
                   'afirmacoes': modelo['resumo']['afirmacoes'], 'incompletas': modelo['resumo']['incompletas'],
-                  'bloqueiam_a_entrega': modelo['resumo']['bloqueiam_a_entrega'], 'antes_da_publicacao': modelo['cabecalho']['antes_da_publicacao']}
+                  'bloqueiam_a_entrega': modelo['resumo']['bloqueiam_a_entrega'], 'antes_da_publicacao': modelo['cabecalho']['antes_da_publicacao'],
+                  'documentos_expostos': sorted(citados - protegidos), 'conteudo_sha256': conteudo_sha256}
         with pasta_preparacao(pasta, '.preparacao_') as staging:
             destino = staging / identificador
             destino.mkdir()

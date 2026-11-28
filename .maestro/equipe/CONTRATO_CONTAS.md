@@ -459,7 +459,8 @@ Resolvedor `caso` em todas.
 | `publicacao-listar`, `publicacao-ver`, `origem-listar`, `ocr-listar`, `outro-lado-listar`, `dossie-resumo`, `dossie-geracoes` | L | sim | sim | sim | sim | — |
 | `publicacao-registrar`, `publicacao-corrigir`, `ocr-conferir`, `outro-lado-registrar` | E | sim | sim | sim | — | — |
 | `origem-registrar` | E | sim | — | sim | — | — |
-| `dossie-gerar-interno`, `dossie-baixar` | B | sim | sim | sim | sim | — |
+| `dossie-gerar-interno` | B | sim | sim | sim | — | — |
+| `dossie-baixar` | B | sim | sim | sim | sim | — |
 | `lai-perfis`, `lai-calcular`, `lai-listar`, `lai-detalhe`, `lai-texto-recurso` | L | sim | sim | sim | sim | — |
 | `lai-criar`, `lai-evento`, `lai-duplicar` | E | sim | sim | sim | — | — |
 

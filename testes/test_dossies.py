@@ -82,11 +82,34 @@ class GeracaoTest(Gerar):
         de_novo = dossies.gerar_interno(self.root, corpo, CONTA, AGORA)
         self.assertEqual((de_novo['id'], de_novo['sha256']), (primeira['id'], primeira['sha256']))
         conteudo = dossies.arquivo(self.root, 'alpha', primeira['id'], 'pacote')[0]
+        self.classificar(0)  # algo mudou no dossiê: só então outra geração
         segunda = self.gerar()
         self.assertEqual((segunda['numero'], segunda['id'] != primeira['id']), (2, True))
         self.assertEqual(dossies.arquivo(self.root, 'alpha', primeira['id'], 'pacote')[0], conteudo, 'a geração anterior não foi sobrescrita')
         lista = dossies.listar(self.root, 'alpha', self.record['id'])
         self.assertEqual((lista['total'], [g['numero'] for g in lista['geracoes']]), (2, [2, 1]))
+
+    def test_sem_mudanca_devolve_a_geracao_existente_e_nao_grava_outra(self):
+        primeira = self.gerar()
+        de_novo = self.gerar()  # outra tentativa, mesmo conteúdo
+        self.assertEqual((de_novo['id'], de_novo['sha256']), (primeira['id'], primeira['sha256']))
+        self.assertEqual(len(list((self.root / 'casos/alpha/dossies').glob('Z*'))), 1)
+        self.assertEqual(dossies.listar(self.root, 'alpha', self.record['id'])['total'], 1)
+        self.classificar(0)
+        mudou = self.gerar()
+        self.assertEqual((mudou['numero'], mudou['id'] != primeira['id'], mudou['conteudo_sha256'] != primeira['conteudo_sha256']), (2, True, True))
+        self.assertEqual(self.gerar()['id'], mudou['id'], 'o que vale é a última geração igual')
+
+    def test_o_teto_de_geracoes_por_texto_recusa_com_mensagem_clara(self):
+        with patch.object(dossies, 'LIMITE_POR_TEXTO', 2):
+            self.gerar()
+            self.classificar(0)
+            self.gerar()
+            antes = len(list((self.root / 'casos/alpha/dossies').glob('Z*')))
+            self.classificar(1)
+            with self.assertRaisesRegex(ValueError, 'já tem 2 gerações do dossiê, o limite'):
+                self.gerar()
+            self.assertEqual(len(list((self.root / 'casos/alpha/dossies').glob('Z*'))), antes)
 
     def test_o_pacote_e_determinístico(self):
         itens = [{'caminho': 'originais/D001.txt', 'conteudo': b'abc', 'sha256': dossie_pacote.sha256_de(b'abc'), 'bytes': 3, 'documento_id': 'D001', 'tipo': 'original'}]
@@ -130,6 +153,37 @@ class ConfiancaTest(Gerar):
         self.assertNotIn(doc['nome_recebido'], z.read('dossie.json').decode('utf-8'), 'o nome recebido não vai em lugar nenhum')
         self.assertNotIn(doc['nome_recebido'], z.read('COMO_CONFERIR.txt').decode('utf-8'))
         self.assertEqual(j['afirmacoes'][0]['estado_do_suporte'], 'apoiada_em_fonte_protegida')
+
+    def test_geracao_feita_antes_de_o_documento_virar_fonte_protegida_sai_da_lista_e_nao_se_baixa(self):
+        """B1 (Coruja): o pacote antigo tem o original e o nome do documento; quando ele vira fonte protegida a geração fica retirada."""
+        g = self.gerar()
+        self.assertEqual(g['documentos_expostos'], ['D001'])
+        doc = caderno.documentos(self.root, 'alpha')['documentos'][0]
+        self.assertIn(doc['nome_recebido'], self.zip_da(g)[0].read('dossie.json').decode('utf-8'))
+        origens.registrar(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'documento_id': 'D001',
+                                      'documento_sha256': doc['sha256'], 'tipo': 'fonte_protegida'}, CONTA)
+        for nome in ('pacote', 'json', 'pdf'):
+            with self.subTest(nome=nome), self.assertRaisesRegex(ValueError, 'passou a ser fonte protegida'):
+                dossies.arquivo(self.root, 'alpha', g['id'], nome)
+            with self.assertRaisesRegex(ValueError, 'passou a ser fonte protegida'):
+                dossies.localizar(self.root, 'alpha', g['id'], nome)
+        for visao in (dossies.listar(self.root, 'alpha', self.record['id'])['geracoes'][0], dossies.detalhe(self.root, 'alpha', g['id'])):
+            self.assertEqual((visao['retirada'], visao['arquivos_para_baixar'], visao['arquivos']), (True, [], []))
+            self.assertIn('passou a ser fonte protegida', visao['motivo_da_retirada'])
+        nova = self.gerar()  # a nova sai sem o arquivo e sem o nome, e não está retirada
+        self.assertNotEqual(nova['id'], g['id'])
+        self.assertEqual((nova['retirada'], nova['documentos_expostos']), (False, []))
+        self.assertNotIn(doc['nome_recebido'], self.zip_da(nova)[0].read('dossie.json').decode('utf-8'))
+        self.assertEqual(self.gerar()['id'], nova['id'], 'a retirada não é devolvida como "igual": a nova é a que vale')
+
+    def test_o_servidor_valida_dentro_da_trava_e_le_e_confere_o_hash_fora_dela(self):
+        g = self.gerar()
+        localizado = dossies.localizar(self.root, 'alpha', g['id'], 'pacote')
+        self.assertEqual(len(localizado), 4)
+        self.assertEqual(dossies.ler(localizado)[0], dossies.arquivo(self.root, 'alpha', g['id'], 'pacote')[0])
+        localizado[0].write_bytes(b'trocado depois de validar')
+        with self.assertRaisesRegex(ValueError, 'mudou ou não está acessível'):
+            dossies.ler(localizado)
 
     def test_o_arquivo_trocado_no_disco_nao_e_entregue(self):
         g = self.gerar()
