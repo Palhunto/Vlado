@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const {confirmarAviso} = require('./qa_navegacao.cjs');
 
 if (!process.argv[2]) process.exit(0);
 const porta = process.argv[2], pastaCapturas = process.argv[3];
@@ -78,6 +79,7 @@ const TELAS = [['375', {width: 375, height: 812}], ['1440', {width: 1440, height
       await page.waitForSelector('#area-documentos:not([hidden])');
 
       // o primeiro envio cria a apuração: o servidor escolhe o id e a tela vira a Documentos comum
+      assert.equal(await confirmarAviso(page), true, 'o primeiro envio de uma apuração nova pede a confirmação do aviso de sigilo');
       await page.setInputFiles('#documentos-zona input[type="file"]', arquivo);
       await page.waitForFunction(() => /^apuracao_[0-9a-f]{32}$/.test(window.contextoCaso?.() || ''), null, {timeout: 60000});
       const caso = await page.evaluate(() => window.contextoCaso());

@@ -12,7 +12,7 @@ const [origin,output,chrome,chat]=process.argv.slice(2);
   async function listed(count){await page.waitForFunction(n=>document.querySelectorAll('#diligencias-resultados .diligence-entry').length===n,count);}
   try{
     await page.goto(origin);await page.click('#ver-achados');
-    await page.locator('#caso option[value="alpha"]').waitFor({state:'attached'});await page.selectOption('#caso','alpha');await page.selectOption('#rodada','R001');
+    await page.locator('#contexto-caso option[value="alpha"]').waitFor({state:'attached'});await page.selectOption('#contexto-caso','alpha');await page.selectOption('#rodada','R001');
     await page.locator('#achados-revisao option[value="r3_sintese"]').waitFor({state:'attached'});await page.selectOption('#achados-revisao','r3_sintese');
     await page.locator('#achados-geracao option[value="g1"]').waitFor({state:'attached'});await page.selectOption('#achados-geracao','g1');
     await page.locator('.finding-open').first().click();

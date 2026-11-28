@@ -739,7 +739,7 @@ window.NovaApuracao = (() => {
     document.body.dataset.nova = 'passo2';
     window.definirContextoCaso?.('', {force: true});   // sem apuração escolhida: ela nasce no primeiro envio
     $('nova-aviso').hidden = false;
-    showArea('documentos');
+    showArea('documentos'); window.mostrarAcervo?.();   // a aba "Pesquisar no conteúdo" pode ter ficado ativa de antes; a área de envio e o aviso de sigilo estão no acervo
     desenharEtapas(); titular();
   }
   function encerrar() {
