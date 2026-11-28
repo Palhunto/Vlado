@@ -57,3 +57,12 @@ test('em inglês o contador, o aviso e a nota de custo saem em inglês', async (
   const cheio = abrir({idioma: 'en', limite: {usados: 20, limite: 20, restante: 0, de_onde: 'padrao'}}); await cheio.esperar(14);
   assert.match(texto(cheio.$('documentos-limite')), /Document limit reached: a new document is not accepted \(re-sending one already registered is fine\)\./);
 });
+
+test('a recusa do lote por limite de documentos se traduz pelo código limite_de_documentos, com usados, limite e faltam (Prumo e352018); em português fica o texto do servidor', async () => {
+  const PT = 'Lote não cadastrado: a apuração tem 18 de 20 documentos (definido nesta instalação); este lote traz 5 novo(s) e faltam 3 vaga(s). Nenhum arquivo deste lote foi confirmado. Divida o lote ou peça ao operador para ampliar o limite.';
+  const corpo = {estado: 'erro', codigo: 'limite_de_documentos', parametros: {usados: 18, limite: 20, faltam: 3}, erro: PT};
+  const en = abrir({idioma: 'en'}); await en.esperar(14);
+  assert.equal(en.janela.I18N.erro(corpo), 'Batch not registered: the investigation has 18 of 20 documents, and this batch needs 3 more slot(s) than are free. No file in this batch was confirmed. Split the batch or ask the operator to raise the limit.');
+  assert.doesNotMatch(en.janela.I18N.erro(corpo), /Lote não cadastrado|vaga/, 'nada em português');
+  const pt = abrir(); await pt.esperar(14); assert.equal(pt.janela.I18N.erro(corpo), PT);
+});
