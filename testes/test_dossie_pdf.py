@@ -321,6 +321,67 @@ class RecorteTest(Modelo):
         dossies.obter_recortes(self.root, 'alpha', modelo, recortador)
         self.assertEqual(len(chamadas), 2 * len(pedidas), 'a geração consome o que estava pronto: a seguinte pede de novo')
 
+    @staticmethod
+    def png_de_15000_por_13000() -> bytes:
+        """Um PNG válido no cabeçalho que declara 195 milhões de pixels (a bomba de descompressão), sem os pixels."""
+        import struct
+        import zlib
+
+        def parte(tipo, dados):
+            return struct.pack('>I', len(dados)) + tipo + dados + struct.pack('>I', zlib.crc32(tipo + dados))
+
+        return (b'\x89PNG\r\n\x1a\n' + parte(b'IHDR', struct.pack('>IIBBBBB', 15000, 13000, 8, 2, 0, 0, 0)) + parte(b'IDAT', zlib.compress(b'\x00')) + parte(b'IEND', b''))
+
+    def test_a_bomba_de_descompressao_vira_sem_imagem_com_o_motivo_e_o_dossie_sai(self):
+        """Coruja (N1 de 62bf1c8): 15000x13000 levantava DecompressionBombError sem tratamento."""
+        bomba = self.png_de_15000_por_13000()
+        self.assertFalse(dossie_pdf.recorte_utilizavel(bomba))
+        self.assertTrue(dossie_pdf.recorte_utilizavel(png()))
+        self.assertFalse(dossie_pdf.recorte_utilizavel(b'nao e imagem'))
+        self.assertEqual(dossie_pdf.reduzir_recorte(bomba), bomba)
+        modelo = self.com_pagina(self.modelo())
+        modelo['afirmacoes'] = modelo['afirmacoes'][:1]
+        e = modelo['afirmacoes'][0]['evidencias'][0]
+        chave = dossie_pdf.chave_do_recorte(e['documento_id'], 2, e['trecho'])
+        texto = limpo(texto_do_pdf(dossie_pdf.gerar_pdf(modelo, {chave: bomba})))
+        self.assertIn(limpo(dossie_pdf.INDISPONIVEL), texto)
+        recortes, meta = dossies.obter_recortes(self.root, 'alpha', modelo, lambda *a, **k: {'png': bomba, 'achou': True, 'achado': 'trecho', 'retangulo': [0, 0, 1, 1]})
+        self.assertEqual((recortes, [(m['motivo'], m['png_sha256']) for m in meta]), ({}, [('grande_demais', None)]))
+        c = dossies.contar_imagens(modelo, recortes, meta)
+        self.assertEqual((c['grande_demais'], c['com_imagem']), (1, 0))
+        self.assertIn('1 com a imagem grande demais para o PDF', dossies.declaracao_do_ocr(c))
+
+    def test_so_o_pronto_nunca_chama_o_recortador_nem_espera_vaga(self):
+        """Coruja (N1 de 3559714): a geração, com a trava exclusiva, só usa o que foi pedido antes; o que faltou sai sem imagem."""
+        modelo = self.com_pagina(self.modelo())
+        chamadas = []
+
+        def recortador(pdf, pagina, trecho, **kw):
+            chamadas.append(trecho)
+            return {'png': png(), 'achou': True, 'achado': 'trecho', 'retangulo': [0, 0, 1, 1]}
+
+        self.assertEqual(dossies.obter_recortes(self.root, 'alpha', modelo, recortador, somente_cache=True), ({}, []))
+        self.assertEqual(chamadas, [])
+        dossies.aquecer_recortes(dossies.planejar_recortes(self.root, 'alpha', modelo), recortador)
+        pedidas = len(chamadas)
+        recortes, meta = dossies.obter_recortes(self.root, 'alpha', modelo, recortador, somente_cache=True)
+        self.assertTrue(recortes and meta)
+        self.assertEqual(len(chamadas), pedidas, 'usou só o pronto')
+
+    def test_a_rota_gera_so_com_o_pronto_e_o_recortador_nunca_roda_dentro_da_geracao(self):
+        from unittest.mock import patch
+        chamadas = []
+
+        def recortador(pdf, pagina, trecho, **kw):
+            chamadas.append(trecho)
+            return {'png': png(), 'achou': True, 'achado': 'trecho', 'retangulo': [0, 0, 1, 1]}
+
+        with patch.object(dossies, '_recortador_padrao', return_value=recortador):
+            g = rotas_dossie.executar(self.root, 'dossie-gerar-interno', {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'texto_id': self.record['id'],
+                                                                         'autor': 'x'}, CONTA)
+        self.assertEqual(chamadas, [], 'a rota não pede recorte nenhum: o servidor já os pediu antes, sem trava')
+        self.assertTrue(g['pdf_sha256'])
+
     def test_doze_geracoes_ao_mesmo_tempo_nao_passam_do_teto_de_recortes_simultaneos(self):
         """Coruja (B1 do f20f78f): cada recorte sobe um processo isolado; sem teto, doze gerações davam doze de uma vez."""
         import threading
@@ -477,7 +538,7 @@ class GeracaoComPdfTest(Modelo):
         modelo_base = dossie.montar(self.root, 'alpha', self.record['id'], agora=AGORA)
         self.assertTrue(modelo_base['afirmacoes'])
 
-        with patch.object(dossies, 'obter_recortes', side_effect=lambda r, c, m, rec: ({}, [{'documento_id': 'D001', 'pagina_pdf': 2, 'achou': True, 'retangulo': [1, 2, 3, 4],
+        with patch.object(dossies, 'obter_recortes', side_effect=lambda r, c, m, rec, **k: ({}, [{'documento_id': 'D001', 'pagina_pdf': 2, 'achou': True, 'retangulo': [1, 2, 3, 4],
                                                                                            'png_sha256': 'c' * 64}])):
             g = dossies.gerar_interno(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'texto_id': self.record['id']}, CONTA, AGORA)
         z = zipfile.ZipFile(io.BytesIO(dossies.arquivo(self.root, 'alpha', g['id'], 'pacote')[0]))

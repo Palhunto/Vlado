@@ -58,7 +58,8 @@ def executar(root, operation, data, conta=None, casos=None):
     if operation == 'outro-lado-registrar':
         return outro_lado.detalhe(root, case, outro_lado.registrar(root, data, conta)['id'])
     if operation == 'dossie-gerar-interno':
-        return dossies.gerar_interno(root, data, conta)
+        # Os recortes já foram pedidos fora das travas (``planejar_recortes`` e ``aquecer_recortes``, no servidor): aqui, com a trava exclusiva, só se usa o pronto.
+        return dossies.gerar_interno(root, data, conta, recortador='so_o_pronto')
     if operation == 'dossie-gerar-entrega':
         return dossies.gerar_entrega(root, data, conta)
     if operation == 'dossie-tarja':

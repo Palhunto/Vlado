@@ -302,16 +302,21 @@ def _sha_do_trecho(trecho_normalizado) -> str:
     return dossie_pacote.sha256_de(trecho_normalizado.encode('utf-8'))
 
 
-def obter_recortes(root, case, modelo, recortador) -> tuple[dict, list[dict]]:
+def obter_recortes(root, case, modelo, recortador, somente_cache=False) -> tuple[dict, list[dict]]:
     """O recorte do original de cada evidência citada com página de PDF, pelo ``recortador(pdf, pagina, trecho)`` (processo isolado: SEG-01). Usa o
     que o servidor já pediu fora da trava (``aquecer_recortes``) e só chama o recortador para o que faltar (fora do servidor, nos testes e na linha
     de comando). Onde o recortador falta ou o processo isolado não sobe, a evidência sai sem a imagem e o PDF o diz. Devolve ``(png por chave,
-    metadados)``; o recorte que não achou o trecho inteiro entra nos metadados com ``motivo`` (``so_inicio`` ou ``nenhum``) e sem imagem."""
+    metadados)``; o recorte que não achou o trecho inteiro entra nos metadados com ``motivo`` (``so_inicio`` ou ``nenhum``) e sem imagem.
+
+    ``somente_cache``: só usa o que já estava pronto e **nunca chama o recortador** (nem espera vaga no teto de simultaneidade): é como o servidor
+    gera, segurando a trava exclusiva, depois de pedir os recortes sem trava nenhuma. O que não estava pronto sai sem imagem."""
     if recortador is None:
         return {}, []
     recortes, metadados = {}, []
     for pedido in planejar_recortes(root, case, modelo):
         achado, resposta = _do_cache(_chave_do_cache(recortador, pedido), retirar=True)
+        if not achado and somente_cache:
+            continue
         if not achado:
             try:
                 resposta = _recortar(recortador, pedido['caminho'], pedido['pagina'], pedido['trecho'])
@@ -322,7 +327,9 @@ def obter_recortes(root, case, modelo, recortador) -> tuple[dict, list[dict]]:
                 break
             continue
         base = {'documento_id': pedido['documento_id'], 'pagina_pdf': pedido['pagina'], 'trecho_sha256': _sha_do_trecho(pedido['chave'][2])}
-        if _imagem_valida(resposta):
+        if _imagem_valida(resposta) and not dossie_pdf.recorte_utilizavel(resposta['png']):
+            metadados.append({**base, 'achou': True, 'retangulo': resposta.get('retangulo'), 'png_sha256': None, 'motivo': 'grande_demais'})
+        elif _imagem_valida(resposta):
             recortes[pedido['chave']] = resposta['png']
             metadados.append({**base, 'achou': bool(resposta.get('achou')), 'retangulo': resposta.get('retangulo'),
                               'png_sha256': dossie_pacote.sha256_de(resposta['png'])})
@@ -335,7 +342,7 @@ def obter_recortes(root, case, modelo, recortador) -> tuple[dict, list[dict]]:
 def contar_imagens(modelo, recortes, metadados=()) -> dict:
     """Dos trechos citados no dossiê, quantos têm a imagem do original e por que os outros não têm: ``{total, com_imagem, sem_pdf, fonte_protegida,
     sem_o_recorte}``. Calculado do próprio pacote (do que o recortador devolveu), nunca da intenção."""
-    c = {'total': 0, 'com_imagem': 0, 'sem_pdf': 0, 'fonte_protegida': 0, 'so_o_inicio': 0, 'nao_achado': 0, 'sem_o_recorte': 0}
+    c = {'total': 0, 'com_imagem': 0, 'sem_pdf': 0, 'fonte_protegida': 0, 'so_o_inicio': 0, 'nao_achado': 0, 'grande_demais': 0, 'sem_o_recorte': 0}
     motivos = {(m['documento_id'], m['pagina_pdf'], m['trecho_sha256']): m.get('motivo') for m in metadados if m.get('motivo')}
     for a in modelo['afirmacoes']:
         for e in a['evidencias']:
@@ -353,6 +360,8 @@ def contar_imagens(modelo, recortes, metadados=()) -> dict:
                 c['so_o_inicio'] += 1
             elif motivos.get((e['documento_id'], pagina, _sha_do_trecho(' '.join(str(e['trecho']).split())))) == 'nenhum':
                 c['nao_achado'] += 1
+            elif motivos.get((e['documento_id'], pagina, _sha_do_trecho(' '.join(str(e['trecho']).split())))) == 'grande_demais':
+                c['grande_demais'] += 1
             else:
                 c['sem_o_recorte'] += 1
     return c
@@ -367,6 +376,7 @@ def declaracao_do_ocr(c: dict) -> str:
     motivos = [m for m in (f'{c["sem_pdf"]} de documento que não é PDF', f'{c["fonte_protegida"]} de fonte protegida (nunca têm imagem)',
                            f'{c.get("so_o_inicio", 0)} em que só o início do trecho foi achado na página',
                            f'{c.get("nao_achado", 0)} em que o trecho não foi achado na página',
+                           f'{c.get("grande_demais", 0)} com a imagem grande demais para o PDF',
                            f'{c["sem_o_recorte"]} porque o recorte do original não estava disponível neste ambiente') if not m.startswith('0 ')]
     return texto + (' Sem imagem: ' + '; '.join(motivos) + '.' if motivos else ' Todos trazem a imagem do original.')
 
@@ -438,7 +448,8 @@ def _gerar(root, data, conta, versao, destinatario, agora, pdf_da_geracao, recor
             r: _ia_da_rodada(root, case, r.split('/')[0]) for r in modelo['cabecalho']['rodadas_usadas']}
         # Nada mudou desde a última geração do mesmo texto: devolve a que existe, sem gravar outra. O conteúdo é o do modelo sem o que é só desta
         # geração (o identificador, o número, quem e quando).
-        efetivo = _recortador_padrao() if recortador == 'padrao' else recortador
+        somente_cache = recortador == 'so_o_pronto'
+        efetivo = _recortador_padrao() if recortador in ('padrao', 'so_o_pronto') else recortador
         conteudo_sha256 = dossie_pacote.sha256_de(dossie_pacote.json_do_dossie(
             {**{k: v for k, v in modelo.items() if k not in ('geracao', 'gerado_em_utc')}, 'com_recortador': efetivo is not None}))
         protegidos_hoje = _protegidos(root, case)
@@ -448,7 +459,7 @@ def _gerar(root, data, conta, versao, destinatario, agora, pdf_da_geracao, recor
         if igual is not None:
             return detalhe(root, case, igual['id'])
         recortes, metadados_dos_recortes = ({}, []) if pdf_da_geracao is not None or versao == 'entrega' else obter_recortes(
-            root, case, modelo, efetivo)
+            root, case, modelo, efetivo, somente_cache=somente_cache)
         modelo['pacote']['recortes'] = metadados_dos_recortes
         if versao != 'entrega':  # a entrega não traz imagem nenhuma e diz isso na própria declaração (dossie_entrega)
             modelo['declaracoes_fixas'] = [{**d, 'texto': declaracao_do_ocr(contar_imagens(modelo, recortes, metadados_dos_recortes))} if d['codigo'] == 'ocr' else d
