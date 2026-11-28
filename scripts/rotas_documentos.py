@@ -100,16 +100,25 @@ def _confirmacoes(root: Path, caso: str) -> dict:
 
 def ocr_de_imagens() -> dict:
     """Se o OCR de imagens avulsas pode rodar neste computador, para a caixa do envio vir desligada e com explicação onde ele não há: ``{disponivel,
-    motivo, aviso}``. O aviso é o do próprio OCR (texto automático, sujeito a erro). Só olha o ambiente: não processa nada."""
+    motivo, motivo_codigo, idiomas_ausentes, aviso}``. ``motivo_codigo`` (``tesseract_ausente``, ``idioma_ausente``, ``ocr_desligado``, ``sem_motor`` ou
+    ``nao_verificado``) é o que a tela traduz; ``motivo`` é o texto em português, para quem não traduz. O aviso é o do próprio OCR (texto automático,
+    sujeito a erro). Só olha o ambiente: não processa nada."""
     import ocr
+    codigo, ausentes = None, []
     try:
         estado = ocr.diagnostico()
         disponivel = bool(estado.get('disponivel'))
+        if not disponivel:
+            tesseract = estado.get('tesseract') or {}
+            ausentes = list(tesseract.get('idiomas_ausentes') or [])
+            codigo = ('ocr_desligado' if estado.get('habilitado') is False else 'idioma_ausente' if ausentes
+                      else 'tesseract_ausente' if not tesseract.get('disponivel') else 'sem_motor')
         motivo = None if disponivel else ('O OCR de imagens não está disponível neste computador (' + (estado.get('motivo') or 'o Tesseract não foi encontrado').rstrip('.') +
                                           '). As imagens serão guardadas, mas o texto delas não será lido.')
     except Exception:  # noqa: BLE001 - a sonda nunca derruba a tela do envio
-        disponivel, motivo = False, 'Não foi possível verificar o OCR neste computador. As imagens serão guardadas, mas o texto delas pode não ser lido.'
-    return {'disponivel': disponivel, 'motivo': motivo, 'aviso': ocr.AVISO_OCR_IMAGEM}
+        disponivel, codigo = False, 'nao_verificado'
+        motivo = 'Não foi possível verificar o OCR neste computador. As imagens serão guardadas, mas o texto delas pode não ser lido.'
+    return {'disponivel': disponivel, 'motivo': motivo, 'motivo_codigo': codigo, 'idiomas_ausentes': ausentes, 'aviso': ocr.AVISO_OCR_IMAGEM}
 
 
 def estado_do_aviso(root: Path, caso, conta) -> dict:

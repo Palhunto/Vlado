@@ -117,16 +117,28 @@ class SondaTest(Base):
         self.assertIn('As imagens serão guardadas, mas o texto delas não será lido', sonda['motivo'])
         self.assertIn('Tesseract ou idiomas ausentes (por)', sonda['motivo'])
         self.assertNotIn('..', sonda['motivo'])
+        self.assertEqual((sonda['motivo_codigo'], sonda['idiomas_ausentes']), ('tesseract_ausente', []))
         self.assertIn('conferir no original', sonda['aviso'])
         with patch('ocr.diagnostico', return_value={'disponivel': True, 'motivo': None}):
             disponivel = interface_pesquisa.executar(self.root, 'inventario', {'caso': 'alpha'})['ocr_imagens']
-        self.assertEqual((disponivel['disponivel'], disponivel['motivo']), (True, None))
+        self.assertEqual((disponivel['disponivel'], disponivel['motivo'], disponivel['motivo_codigo']), (True, None, None))
+
+    def test_cada_motivo_tem_o_seu_codigo_para_a_tela_traduzir(self):
+        casos = (({'disponivel': False, 'motivo': 'x', 'tesseract': {'disponivel': False, 'idiomas_ausentes': ['por']}}, 'idioma_ausente', ['por']),
+                 ({'disponivel': False, 'motivo': 'x', 'tesseract': {'disponivel': False}}, 'tesseract_ausente', []),
+                 ({'disponivel': False, 'motivo': 'x', 'habilitado': False, 'tesseract': {'disponivel': True}}, 'ocr_desligado', []),
+                 ({'disponivel': False, 'motivo': 'x', 'tesseract': {'disponivel': True}}, 'sem_motor', []))
+        for diagnostico, codigo, ausentes in casos:
+            with self.subTest(codigo=codigo), patch('ocr.diagnostico', return_value=diagnostico):
+                sonda = interface_pesquisa.executar(self.root, 'inventario', {'caso': 'alpha'})['ocr_imagens']
+            self.assertEqual((sonda['motivo_codigo'], sonda['idiomas_ausentes'], sonda['disponivel']), (codigo, ausentes, False))
 
     def test_a_sonda_nunca_derruba_o_inventario(self):
         with patch('ocr.diagnostico', side_effect=RuntimeError('quebrou')):
             sonda = interface_pesquisa.executar(self.root, 'inventario', {'caso': 'alpha'})['ocr_imagens']
         self.assertFalse(sonda['disponivel'])
         self.assertIn('Não foi possível verificar o OCR', sonda['motivo'])
+        self.assertEqual(sonda['motivo_codigo'], 'nao_verificado')
 
 
 if __name__ == '__main__':
