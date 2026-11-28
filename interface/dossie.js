@@ -10,7 +10,8 @@ window.Dossie = (() => {
   const ingles = () => window.I18N?.idioma?.() === 'en';
   const rid = () => window.crypto.randomUUID().replace(/-/g, '').slice(0, 32);
   const modoLocal = () => document.body?.dataset?.modo === 'local';
-  const pode = operacao => !window.Sessao?.pode || window.Sessao.pode(operacao);
+  // Sem a sessão a tela não sabe o que o papel alcança: não oferece ação nenhuma (o servidor continua sendo a barreira).
+  const pode = operacao => typeof window.Sessao?.pode === 'function' && Boolean(window.Sessao.pode(operacao));
   const no = (tag, texto, classe) => { const n = document.createElement(tag); if (texto !== undefined && texto !== null) n.textContent = texto; if (classe) n.className = classe; return n; };
 
   // ---------- Datas: só exibição (a hora é do servidor; a tela só a mostra em Brasília) ----------
@@ -123,8 +124,9 @@ window.Dossie = (() => {
   // A linha de resumo do texto: "Versão 3 do texto · publicado em 25/11 · 24 afirmações, 5 incompletas"
   function linhaDeResumo(texto) {
     const r = texto.resumo || {};
+    // a data como o veículo publicou (a que a pessoa informou, no fuso dela), a mesma da barra e do cartão da publicação: nunca a do UTC convertida
     const publicado = texto.publicacao_registrada && texto.publicado_em
-      ? t('publicado em {data}', {data: dataCurta(texto.publicado_em.utc) || dataBr(texto.publicado_em.data)}) : t('sem publicação registrada');
+      ? t('publicado em {data}', {data: dataBr(texto.publicado_em.data).slice(0, 5)}) : t('sem publicação registrada');
     return [t('Versão {n} do texto', {n: texto.versao_do_texto}), publicado,
       `${plural(r.afirmacoes || 0, '{n} afirmação', '{n} afirmações')}, ${plural(r.incompletas || 0, '{n} incompleta', '{n} incompletas')}`].join(' · ');
   }
@@ -189,7 +191,8 @@ window.Dossie = (() => {
         if (!definicao) return;
         const contexto = {caso, texto, geracoes: versaoAtual === 'entrega' ? entregaveis : lista, fechar: ctx.fechar, rid, pode, aoOcupar: valor => { ocupado = valor; tela.setAttribute('aria-busy', String(valor));
           for (const c of tela.querySelectorAll('input[name="dossie-versao"],select')) c.disabled = valor; },
-          aoMudar: async () => { mudou(caso, texto.texto_id); const novo = await resumo(caso, texto.texto_id).catch(() => null); if (novo?.textos?.[0]) { Object.assign(texto, novo.textos[0]); resumoDoTexto.textContent = linhaDeResumo(texto); } }};
+          aoMudar: async () => { const l = linhaDoUltimo([...lista, ...entregaveis]); ultimoEl.textContent = l; ultimoEl.hidden = !l;   // «Último» acompanha a geração que acabou de sair
+            mudou(caso, texto.texto_id); const novo = await resumo(caso, texto.texto_id).catch(() => null); if (novo?.textos?.[0]) { Object.assign(texto, novo.textos[0]); resumoDoTexto.textContent = linhaDeResumo(texto); } }};
         try { painel.append(await definicao.montar(contexto)); } catch (erro) { painel.append(aviso(falhaDe(erro), 'erro')); }
       };
       for (const [id, definicao] of dois) {
@@ -198,7 +201,8 @@ window.Dossie = (() => {
         const texto2 = no('span', undefined, 'dossie-opcao-texto'); texto2.append(no('strong', definicao.rotulo()), no('span', definicao.para(), 'small'));
         r.append(entrada, texto2); grupo.append(r);
       }
-      const topo = [resumoDoTexto]; if (ultimo) topo.push(no('p', ultimo, 'small dossie-ultimo'));
+      const ultimoEl = no('p', ultimo, 'small dossie-ultimo'); ultimoEl.hidden = !ultimo;
+      const topo = [resumoDoTexto, ultimoEl];
       tela.replaceChildren(...topo, grupo, painel);
       await pintar();
     }

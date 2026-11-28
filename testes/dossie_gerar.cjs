@@ -165,3 +165,28 @@ test('com mais de um texto na apuração, a pessoa escolhe qual', async () => {
   lista.value = 'Coutro'; lista.dispatchEvent(new m.janela.Event('change')); await m.esperar(14);
   assert.deepEqual(m.de('dossie-geracoes').map(c => c.dados.texto_id), [TEXTO, 'Coutro']);
 });
+
+test('a data de «publicado em» é a que o veículo informou, a mesma da barra e do cartão, não o UTC convertido (R1 da Coruja)', async () => {
+  const manaus = JSON.parse(JSON.stringify(FX.resumo_liberado));
+  manaus.textos[0].publicado_em = {data: '2026-11-25', hora: '23:30', fuso: 'America/Manaus', utc: '2026-11-26T03:30:00+00:00'};   // 23h30 em Manaus já é dia 26 em UTC e em Brasília
+  const m = abrir({resumo: manaus}); const d = await aberto(m);
+  assert.equal(texto(d.querySelector('.dossie-resumo')), 'Versão 1 do texto · publicado em 25/11 · 3 afirmações, 2 incompletas');
+});
+
+test('sem a sessão a tela não oferece ação: «Gerar» fica indisponível (N1 da Coruja)', async () => {
+  const m = abrir({geracoes: FX.geracoes}); await m.esperar(20);   // a Mesa termina de carregar com a sessão; depois a sessão some
+  m.avaliar('window.Sessao = undefined;');
+  m.janela.Dossie.abrir({caso: 'alfa', textoId: TEXTO}); await m.esperar(14);
+  const d = m.janela.document.querySelector('.dossie-dialogo');
+  assert.equal(por(d, 'Gerar').getAttribute('aria-disabled'), 'true');
+  assert.equal(m.janela.Dossie.pode('dossie-gerar-interno'), false);
+  por(d, 'Gerar').click(); await m.esperar(4); assert.equal(m.de('dossie-gerar-interno').length, 0);
+});
+
+test('«Último» aparece e se atualiza quando uma geração sai, sem reabrir o diálogo (N2 da Coruja)', async () => {
+  const m = abrir({extras: {'dossie-gerar-interno': FX.gerar_interno}}); const d = await aberto(m);
+  assert.equal(d.querySelector('.dossie-ultimo').hidden, true, 'sem geração, sem linha');
+  por(d, 'Gerar').click(); await m.esperar(14);
+  assert.equal(d.querySelector('.dossie-ultimo').hidden, false);
+  assert.equal(texto(d.querySelector('.dossie-ultimo')), 'Último: interno, 29/11, 12h00, por Ana Lima');
+});
