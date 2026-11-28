@@ -36,10 +36,10 @@ function quadrosFalso(janela, capacidades) {
   };
   janela.abas = abas;
 }
-async function abrir({capacidades = REPORTER, idioma = 'pt', modo = 'piloto', previa = PREVIA, gravar = null, rascunhos = false} = {}) {
+async function abrir({capacidades = REPORTER, idioma = 'pt', modo = 'piloto', previa = PREVIA, gravar = null, rascunhos = false, versao = null} = {}) {
   const api = async (op, dados) => {
     if (op === 'redacao-listar') return {caso: 'alfa', textos: [{id: VISAO.id, titulo: VISAO.titulo, versao: 1, resumo: VISAO.resumo}], divergentes: []};
-    if (op === 'redacao-conferir') return structuredClone(VISAO);
+    if (op === 'redacao-conferir') return versao ? versao() : structuredClone(VISAO);
     if (op === 'redacao-nova-versao-previa') return typeof previa === 'function' ? previa(dados) : structuredClone(previa);
     if (op === 'redacao-nova-versao') { if (gravar) return gravar(dados); return structuredClone(NOVA); }
     return {};
@@ -165,4 +165,30 @@ test('o título entra no token: se vai no envio, vai também na prévia (11f6d19
   const sem = await abrir({previa: structuredClone(SEM_REVISAO)}); botao(sem.painel, 'Nova versão do texto').click(); await espera(sem);
   sem.painel.querySelector('textarea').value = 'Texto novo.'; botao(sem.painel, 'Revisar o que muda').click(); await espera(sem); botao(sem.painel, 'Enviar a nova versão').click(); await espera(sem);
   assert.equal('confirmar_reabertura' in sem.chamadas('redacao-nova-versao')[0].dados, false);
+});
+
+const MENSAGEM = {pt: 'O registro mudou; recarregue e tente de novo.', en: 'The record changed. Refresh it before saving; your form was kept.'};
+for (const idioma of ['pt', 'en']) test(`N1 da Coruja e B1 de 09aa20f (${idioma}): o conflito é reconhecido pelo CÓDIGO registro_mudou, não pelo texto; a versão é recarregada, o rascunho fica e a prévia é pedida de novo; o envio seguinte vai com o sha novo`, async () => {
+  const NOVO_SHA = 'd'.repeat(64); let gravacoes = 0, recarregou = 0;
+  const f = await abrir({idioma, previa: structuredClone(SEM_REVISAO), versao: () => { if (!gravacoes) return structuredClone(VISAO); recarregou++; return {...structuredClone(VISAO), sha256: NOVO_SHA, versao: 2, titulo: 'Título de outra pessoa'}; },
+    gravar: dados => { gravacoes++; if (gravacoes === 1) throw Object.assign(new Error(MENSAGEM[idioma]), {result: {estado: 'erro', codigo: 'registro_mudou', erro: MENSAGEM.pt}}); return structuredClone(NOVA); }});
+  const R = idioma === 'en' ? {nova: 'New version of the text', revisar: 'Review what changes', enviar: 'Send the new version'} : {nova: 'Nova versão do texto', revisar: 'Revisar o que muda', enviar: 'Enviar a nova versão'};
+  botao(f.painel, R.nova).click(); await espera(f); f.painel.querySelector('textarea').value = 'O meu texto, ainda sem enviar.';
+  botao(f.painel, R.revisar).click(); await espera(f); botao(f.painel, R.enviar).click(); await espera(f); await espera(f);
+  assert.equal(f.chamadas('redacao-nova-versao')[0].dados.anterior_sha256, SHA); assert.equal(recarregou, 1, 'a visão foi recarregada');
+  assert.equal(f.painel.querySelector('textarea').value, 'O meu texto, ainda sem enviar.', 'o rascunho fica'); assert.equal(f.chamadas('redacao-nova-versao-previa').length, 2, 'a prévia foi pedida de novo');
+  assert.match(texto(f.painel), idioma === 'en' ? /The text changed since you opened it: another version was saved\. Your text was kept/ : /O texto mudou desde que você abriu: outra versão foi gravada\. O seu texto foi mantido/);
+  assert.equal(f.chamadas('redacao-nova-versao-previa').at(-1).dados.titulo, VISAO.titulo, 'o título do formulário difere do da versão nova e vai na prévia');
+  botao(f.painel, R.enviar).click(); await espera(f);
+  const g = f.chamadas('redacao-nova-versao'); assert.equal(g.length, 2); assert.equal(g[1].dados.anterior_sha256, NOVO_SHA, 'o sha novo'); assert.equal(g[1].dados.texto, 'O meu texto, ainda sem enviar.');
+});
+
+test('confirmacao_invalida (Prumo 5481a92): a prévia é pedida de novo com uma frase para a pessoa, sem o nome do campo; o código se traduz em inglês', async () => {
+  let n = 0;
+  const f = await abrir({gravar: () => { if (!n++) throw Object.assign(new Error('Confirmação da reabertura inválida: envie o token que a prévia devolveu em confirmar_reabertura.'), {result: {estado: 'erro', codigo: 'confirmacao_invalida', erro: 'Confirmação da reabertura inválida: envie o token que a prévia devolveu em confirmar_reabertura.'}}); return structuredClone(NOVA); }});
+  botao(f.painel, 'Nova versão do texto').click(); await espera(f); f.painel.querySelector('textarea').value = 'Texto novo.';
+  botao(f.painel, 'Revisar o que muda').click(); await espera(f); botao(f.painel, 'Confirmar e enviar a nova versão').click(); await espera(f); await espera(f);
+  assert.equal(f.chamadas('redacao-nova-versao-previa').length, 2); assert.match(texto(f.painel), /A confirmação não vale para este texto\. Revise o que muda de novo antes de enviar\./); assert.doesNotMatch(texto(f.painel), /confirmar_reabertura|token/);
+  const en = await abrir({idioma: 'en'});
+  assert.equal(en.mesa.janela.I18N.erro({estado: 'erro', codigo: 'confirmacao_invalida', erro: 'Confirmação da reabertura inválida: envie o token que a prévia devolveu em confirmar_reabertura.'}), 'The confirmation is not valid for this text. Review what changes again before sending.');
 });

@@ -222,7 +222,7 @@
           } catch (erro) {
             for (const x of botoes) x.disabled = false; b.textContent = t([['conferida_no_original', 'Marcar como revisada por mim'], ['precisa_de_ajuste', 'Pedir ajuste'], ['sem_suporte_suficiente', 'Sem suporte suficiente']].find(r => r[0] === decisao)[1]);
             // o texto mudou enquanto o editor revisava (a recusa por anterior_sha256): a observação digitada fica e a versão nova se abre a pedido
-            if (erro.result?.codigo === 'conflito' || /mudou|versão/i.test(erro.message || '')) {
+            if (['registro_mudou', 'conflito'].includes(erro.result?.codigo) || /mudou|versão/i.test(erro.message || '')) {
               observacaoGuardada = {afirmacao: a.id, texto: obs.value};
               aviso(retorno, t('O texto mudou desde que você abriu. Confira a versão nova antes de revisar.'), true);
               const abrirNova = element('button', t('Abrir a versão nova'), 'secondary'); abrirNova.type = 'button';
@@ -355,7 +355,7 @@
       if (!comConta()) { autor.required = true; form.append(rotulado('Seu nome', autor)); }
       form.append(aviso2, erro, acoes, area);
       // o rascunho fica no servidor (e no navegador), com o sha256 do registro em que começou; se o texto mudou desde então, a pessoa é avisada antes de enviar
-      let base = visao.sha256, controle = null;
+      let base = visao.sha256, controle = null, atual = visao;   // `atual`: a versão a que o envio se refere; depois de um conflito ela é recarregada, mantendo o texto do rascunho
       if (window.Rascunhos?.registrar) {
         controle = window.Rascunhos.registrar({origem: form, ancora: campoTexto, alvo: () => ({caso: casoId, tela: `redacao-texto/${visao.id}`}),
           ler: () => ({anterior_sha256: base, texto: texto.value, titulo: titulo.value}),
@@ -380,7 +380,7 @@
         try {
           const enviado = {texto: texto.value, titulo: titulo.value};
           // o título entra no token: se vai no envio, vai também na prévia
-          const p = await api('redacao-nova-versao-previa', {caso: casoId, id: visao.id, texto: enviado.texto, ...(enviado.titulo !== visao.titulo ? {titulo: enviado.titulo} : {})});
+          const p = await api('redacao-nova-versao-previa', {caso: casoId, id: visao.id, texto: enviado.texto, ...(enviado.titulo !== atual.titulo ? {titulo: enviado.titulo} : {})});
           congelado = {...enviado, p}; travar(true);
           area.replaceChildren(previaDaVersao(p, voltarAoTexto, enviar)); if (typeof motivo === 'string') { aviso(erro, motivo, true); erro.hidden = false; }
           area.querySelector('h4')?.setAttribute('tabindex', '-1'); area.querySelector('h4')?.focus();
@@ -391,7 +391,7 @@
         const previa = congelado;
         botao.disabled = true; const rotulo = botao.textContent; botao.textContent = t('Registrando…');
         try {
-          const nova = await api('redacao-nova-versao', {caso: casoId, requisicao_id: rid(), autor: nomeDeAutor(), id: visao.id, anterior_sha256: visao.sha256, texto: previa.texto, ...(previa.titulo !== visao.titulo ? {titulo: previa.titulo} : {}),
+          const nova = await api('redacao-nova-versao', {caso: casoId, requisicao_id: rid(), autor: nomeDeAutor(), id: visao.id, anterior_sha256: atual.sha256, texto: previa.texto, ...(previa.titulo !== atual.titulo ? {titulo: previa.titulo} : {}),
             ...(confirmar !== undefined ? {confirmar_reabertura: confirmar} : {})});
           controle?.concluir(); conferencia(painel, casoId, nova); Q.sugestoes?.anunciar?.(t('Nova versão registrada.'));
         } catch (e) {
@@ -403,10 +403,20 @@
             await pedirPrevia(n === null ? t('A revisão mudou desde a prévia. Confira a lista abaixo e confirme de novo. Nada foi gravado.')
               : t(n === 1 ? 'A revisão mudou desde a prévia: esta versão apaga a revisão de 1 afirmação. Confira a lista abaixo e confirme de novo. Nada foi gravado.'
                 : 'A revisão mudou desde a prévia: esta versão apaga a revisão de {n} afirmações. Confira a lista abaixo e confirme de novo. Nada foi gravado.', {n}));
+          } else if (e.result?.codigo === 'confirmacao_invalida') {
+            // o token não é o da prévia (formato errado ou de outro texto): a confirmação não vale; a prévia é pedida de novo, sem o nome do campo na frase
+            descartarPrevia(); await pedirPrevia(t('A confirmação não vale para este texto. Revise o que muda de novo antes de enviar.'));
+          } else if (['registro_mudou', 'conflito'].includes(e.result?.codigo)) {
+            // outra pessoa gravou uma versão no meio (N1 da Coruja): a versão é recarregada, o texto e o título do rascunho ficam, e a prévia é pedida de novo contra a versão nova
+            descartarPrevia();
+            try {
+              atual = await api('redacao-conferir', {caso: casoId, id: visao.id}); base = atual.sha256;
+              await pedirPrevia(t('O texto mudou desde que você abriu: outra versão foi gravada. O seu texto foi mantido; confira o que muda contra a versão nova.'));
+            } catch (e2) { aviso(erro, e2.message, true); erro.hidden = false; }
           } else { aviso(erro, e.message, true); erro.hidden = false; }
         }
       }
-      revisar.addEventListener('click', () => pedirPrevia()); cancelar.addEventListener('click', () => { controle?.soltar(); conferencia(painel, casoId, visao); });
+      revisar.addEventListener('click', () => pedirPrevia()); cancelar.addEventListener('click', () => { controle?.soltar(); conferencia(painel, casoId, atual); });
       form.addEventListener('submit', ev => ev.preventDefault());
       return form;
     }

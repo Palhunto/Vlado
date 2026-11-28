@@ -89,6 +89,9 @@
       const colNome = no('td', 'docs-nome'), colPaginas = no('td', 'docs-paginas'), colLeitura = no('td'), colAcao = no('td', 'docs-acao');
       const titulo = no('span', 'docs-titulo', nomeDe(doc)); titulo.setAttribute('translate', 'no');
       colNome.append(titulo, tecnicos(doc, inventario));
+      if (doc.origem_divergente || inventario.origens_divergentes_sem_documento === true) {
+        const marca = no('span', 'small docs-protegido', ''); marca.append(window.Estados.sinal('parcial'), t('Protegido até alguém conferir o registro de origem')); colNome.append(marca);
+      }
       colPaginas.dataset.rotulo = t('Páginas');
       colPaginas.textContent = estado.paginas != null ? (estado.paginas === 1 ? t('1 página') : t('{n} páginas', {n: estado.paginas})) : '—';
       colLeitura.append(celulaLeitura(estado));
@@ -218,6 +221,28 @@
     };
   })();
   window.addEventListener('provedor-conhecido', () => sigilo.redesenhar());
+  // ---------- A proteção falha fechada (CONTRATO_DOSSIE; Prumo 74c82c2) ----------
+  // Um registro de origem de fonte protegida divergente ou ilegível NÃO tira a proteção: o documento fica protegido até alguém conferir (e, se não se sabe de qual era, todos). O inventário
+  // traz origens_divergentes[] ({id, erro, documento_id|null}), origens_divergentes_sem_documento e, em cada documento, origem_divergente. A tela avisa; o texto do erro (do ambiente) não aparece.
+  const origens = (() => {
+    const s = {n: 0, semDocumento: false};
+    function desenhar() {
+      const alvo = document.getElementById('documentos-origens'); if (!alvo) return;
+      alvo.replaceChildren(); alvo.hidden = s.n === 0; if (!s.n) return;
+      const aviso = no('p', 'notice docs-origens-aviso', ''); aviso.setAttribute('role', 'status');
+      aviso.append(window.Estados.sinal('parcial'), t(s.n === 1 ? 'Há um registro de origem com problema; o documento fica protegido até alguém conferir.' : 'Há {n} registros de origem com problema; os documentos ficam protegidos até alguém conferir.', {n: s.n}));
+      alvo.append(aviso);
+      if (s.semDocumento) alvo.append(no('p', 'small docs-origens-todos', t('Não se sabe de qual documento era o registro: todos os documentos desta apuração ficam protegidos.')));
+    }
+    return {
+      definir(inventario) {
+        const l = Array.isArray(inventario?.origens_divergentes) ? inventario.origens_divergentes : [];
+        s.n = l.length; s.semDocumento = s.n > 0 && inventario.origens_divergentes_sem_documento === true; desenhar();
+      },
+      estado: () => ({...s}), redesenhar: desenhar,
+    };
+  })();
+
   // ---------- O limite de documentos por apuração (PROD-05; contrato do Prumo) ----------
   // O inventário traz limite_de_documentos: {usados, limite, restante, de_onde: organizacao|instalacao|padrao}. A tela diz "18 de 200 documentos" ao lado do envio, avisa quando resta pouco e,
   // sem vaga, que um documento NOVO não é aceito (reenviar um já cadastrado não pede vaga). Mais documentos, mais leitura da IA: a análise de uma apuração maior custa mais.
@@ -365,5 +390,5 @@
     } finally { ocupado = false; }
   }
 
-  window.Documentos = {zona, lista, leitura, enviar, sigilo, ocr, limite, ocupado: () => ocupado};
+  window.Documentos = {zona, lista, leitura, enviar, sigilo, ocr, limite, origens, ocupado: () => ocupado};
 })();

@@ -1013,6 +1013,8 @@ window.VLADO_I18N_EN = {
     "A revisão mudou desde a prévia. Confira a lista abaixo e confirme de novo. Nada foi gravado.": "The review changed since the preview. Check the list below and confirm again. Nothing was saved.",
     "A revisão mudou desde a prévia: esta versão apaga a revisão de 1 afirmação. Confira a lista abaixo e confirme de novo. Nada foi gravado.": "The review changed since the preview: this version erases the review of 1 claim. Check the list below and confirm again. Nothing was saved.",
     "A revisão mudou desde a prévia: esta versão apaga a revisão de {n} afirmações. Confira a lista abaixo e confirme de novo. Nada foi gravado.": "The review changed since the preview: this version erases the review of {n} claims. Check the list below and confirm again. Nothing was saved.",
+    "O texto mudou desde que você abriu: outra versão foi gravada. O seu texto foi mantido; confira o que muda contra a versão nova.": "The text changed since you opened it: another version was saved. Your text was kept; check what changes against the new version.",
+    "A confirmação não vale para este texto. Revise o que muda de novo antes de enviar.": "The confirmation is not valid for this text. Review what changes again before sending.",
     // Dossiê: tipo de enunciado e justificativa (redacao.js, item 7, R-DOS-3)
     "Esta justificativa ficou de antes de o documento ser ligado: a afirmação tem suporte documental agora. Você pode retirá-la.": "This justification is from before the document was linked: the claim has documentary support now. You can remove it.",
     "Tipo de enunciado": "Statement type",
@@ -1102,6 +1104,11 @@ window.VLADO_I18N_EN = {
     "Não há tabela de feriados nacionais de {ano}; confira os dias sem expediente do prazo.": "There is no table of national holidays for {ano}; check the days without office hours in the deadline.",
     "A hora foi informada em {a} ({ua}) e a contagem vale no fuso do sistema que recebeu o pedido ({b}, {ub}): no horário do sistema o registro foi às {hora} de {data}.": "The time was entered in {a} ({ua}) and the count uses the time zone of the system that received the request ({b}, {ub}): in the system’s time the filing was at {hora} on {data}.",
     "Os prazos estão suspensos desde {desde}, sem data de fim registrada. O Vlado recalcula quando a suspensão terminar.": "Deadlines have been suspended since {desde}, with no end date recorded. Vlado recalculates when the suspension ends.",
+    // A proteção falha fechada (documentos.js; CONTRATO_DOSSIE)
+    "Há um registro de origem com problema; o documento fica protegido até alguém conferir.": "There is a source record with a problem; the document stays protected until someone checks it.",
+    "Há {n} registros de origem com problema; os documentos ficam protegidos até alguém conferir.": "There are {n} source records with a problem; the documents stay protected until someone checks them.",
+    "Não se sabe de qual documento era o registro: todos os documentos desta apuração ficam protegidos.": "It is not known which document the record belonged to: all documents in this investigation stay protected.",
+    "Protegido até alguém conferir o registro de origem": "Protected until someone checks the source record",
     // O limite de documentos por apuração (documentos.js; PROD-05)
     "{usados} de {limite} documentos": "{usados} of {limite} documents",
     "definido para a sua redação": "set for your newsroom",
@@ -2890,7 +2897,8 @@ window.VLADO_I18N_EN = {
     justificativa_com_suporte_documental: "The editor’s justification applies only to a claim without documentary support: this claim has a linked document. Remove the existing justification, if there is one.",
      limite_de_documentos: "Batch not registered: the investigation has {usados} of {limite} documents, and this batch needs {faltam} more slot(s) than are free. No file in this batch was confirmed. Split the batch or ask the operator to raise the limit.",
       reabertura_pendente: "Reopening pending: this version erases the review of {afetadas} claim(s). Confirm it before sending. Nothing was saved.",
-  afirmacao_sem_suporte_vinculado: "This claim has no linked supporting evidence. Record an adjustment or insufficient support, as you judge.",
+       confirmacao_invalida: "The confirmation is not valid for this text. Review what changes again before sending.",
+ afirmacao_sem_suporte_vinculado: "This claim has no linked supporting evidence. Record an adjustment or insufficient support, as you judge.",
     redacao_sem_alteracao: "Nothing changed; send a new version, other links or another decision.",
     redacao_texto_invalido: "Story text: enter valid text.",
     redacao_afirmacoes_demais: "The text has more than {limite} claims; split the review into parts.",
