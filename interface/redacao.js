@@ -24,6 +24,15 @@
     // Number agreement: "1 parcial", "2 parciais" (and "1 partial claim" in English through the dictionary).
     const contagem = (n, um, varios) => t(n === 1 ? um : varios, {n});
     const comConta = () => document.body.dataset.modo !== 'local';
+    // Fluxo do editor (item 3, P54; componentes.md#fluxo-editor): quem pode o quê vem das capacidades da sessão (o editor revisa e comenta, o repórter escreve e ajusta)
+    const capaz = operacao => (typeof Q.capaz === 'function' ? Q.capaz(operacao) : true);
+    const quando = iso => {
+      const d = new Date(iso); if (Number.isNaN(d.getTime())) return '';
+      const hora = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`, hoje = new Date();
+      const mesmoDia = d.getFullYear() === hoje.getFullYear() && d.getMonth() === hoje.getMonth() && d.getDate() === hoje.getDate();
+      return mesmoDia ? t('hoje, às {hora}', {hora}) : t('{dia}, às {hora}', {dia: `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`, hora});
+    };
+    let observacaoGuardada = null;   // o que o editor digitou quando o texto mudou: volta ao campo na versão nova
     const celular = () => !!window.matchMedia?.('(max-width:1023px)').matches;
     const rid = () => window.crypto.randomUUID().replace(/-/g, '').slice(0, 32);
     const opcoes = (mapa, vazio) => {
@@ -48,6 +57,8 @@
         trecho.setAttribute('aria-label', `${t(ESTADOS[a.estado] || a.estado)}${a.sinais.length ? ` · ${contagem(a.sinais.length, '{n} sinal', '{n} sinais')}` : ''}: ${a.texto}`);
         trecho.addEventListener('click', () => escolher(a, trecho));
         corpo.append(trecho);
+        // o pedido do editor: sinal em texto e traço, nunca só cor (W04)
+        if (a.pedido_aberto) { const sinal = element('span', t('! ajuste pedido'), 'redacao-sinal-pedido'); corpo.append(sinal); trecho.setAttribute('aria-label', `${trecho.getAttribute('aria-label')} · ${t('ajuste pedido')}`); }
         pos = Math.max(pos, a.fim);
       }
       if (pos < visao.texto.length) corpo.append(visao.texto.slice(pos));
@@ -61,6 +72,17 @@
       }
       return lista;
     }
+    // O pedido de ajuste do editor (e o "sem suporte suficiente"), no painel da afirmação ou na lista das frases que saíram do texto
+    function blocoDoPedido(p, frase = null) {
+      const caixa = element('section', undefined, 'redacao-pedido notice');
+      const titulo = element('p', undefined, 'redacao-pedido-titulo'), sinal = element('span', '!', 'estado-sinal-texto'); sinal.setAttribute('aria-hidden', 'true');
+      titulo.append(sinal, ' ', Q.dado('span', p.decisao === 'sem_suporte_suficiente' ? t('{nome}: sem suporte suficiente', {nome: p.responsavel || ''}) : t('{nome} pediu ajuste', {nome: p.responsavel || ''})));
+      caixa.append(titulo);
+      if (frase) caixa.append(Q.dado('blockquote', frase, 'redacao-pedido-frase'));
+      if (p.observacao) caixa.append(Q.dado('p', `“${p.observacao}”`));
+      caixa.append(element('p', quando(p.em_utc), 'small'));
+      return caixa;
+    }
     function formRevisao(casoId, visao, a, recarregar) {
       const caixa = element('div', undefined, 'redacao-revisao');
       if (a.revisao_humana) {
@@ -73,27 +95,43 @@
         caixa.append(element('p', t('A revisão humana exige uma conta autenticada da Mesa. Neste modo local ela não pode ser registrada.'), 'notice'));
         return caixa;
       }
-      const abrir = Q.botao(t('Registrar revisão humana'));
-      const form = element('form', undefined, 'redacao-form'); form.hidden = true;
-      const decisao = opcoes(DECISOES, 'Escolha a sua decisão'); decisao.required = true;
-      const obs = element('textarea'); obs.maxLength = 500; obs.rows = 3;
-      const enviar = element('button', t('Registrar minha revisão')); enviar.type = 'submit'; enviar.disabled = true;
-      const retorno = element('p', '', 'small');
-      decisao.addEventListener('change', () => { enviar.disabled = !decisao.value; });
-      form.append(rotulado('Decisão', decisao), rotulado('Observação (opcional)', obs), enviar, retorno);
-      abrir.setAttribute('aria-expanded', 'false');
-      abrir.addEventListener('click', () => { form.hidden = !form.hidden; abrir.setAttribute('aria-expanded', String(!form.hidden)); if (!form.hidden) decisao.focus(); });
-      form.addEventListener('submit', async evento => {
-        evento.preventDefault();
-        if (!decisao.value) { aviso(retorno, t('Escolha a sua decisão antes de registrar.'), true); return; }
-        enviar.disabled = true; aviso(retorno, t('Registrando…'));
-        try {
-          const nova = await api('redacao-revisar', {caso: casoId, requisicao_id: rid(), autor: '', id: visao.id,
-            anterior_sha256: visao.sha256, afirmacao_id: a.id, decisao: decisao.value, observacao_revisao: obs.value});
-          recarregar(nova, a.id);
-        } catch (erro) { aviso(retorno, erro.message, true); enviar.disabled = false; }
+      // quem escreveu a matéria não a revisa (decisão 7, P27): para o repórter as três decisões não aparecem
+      if (!capaz('redacao-revisar')) { caixa.append(element('p', t('A revisão é de um editor ou do dono da redação.'), 'small redacao-so-editor')); return caixa; }
+      // comentar é a revisão com observação (redacao-revisar): marcar como revisada, pedir ajuste ou apontar a falta de suporte; nada vem pré-marcado nem se envia sozinho
+      const form = element('form', undefined, 'redacao-form'); form.noValidate = true;
+      const obs = element('textarea'); obs.maxLength = 500; obs.rows = 3; if (observacaoGuardada?.afirmacao === a.id) obs.value = observacaoGuardada.texto;
+      const erroObs = element('p', '', 'form-erro'); erroObs.setAttribute('role', 'alert'); erroObs.hidden = true;
+      const retorno = element('p', '', 'small'); retorno.setAttribute('role', 'status');
+      const campoObs = rotulado('Observação', obs); campoObs.append(element('span', t('Opcional ao marcar como revisada. Ao pedir ajuste ou apontar a falta de suporte, diga o que ajustar ou o que falta.'), 'small'));
+      const FALTA = {precisa_de_ajuste: 'Falta o motivo. Diga ao repórter o que ajustar.', sem_suporte_suficiente: 'Falta o motivo. Diga ao repórter o que falta.'};
+      const acoes = element('div', undefined, 'actions redacao-decisoes');
+      const botoes = [['conferida_no_original', 'Marcar como revisada por mim', ''], ['precisa_de_ajuste', 'Pedir ajuste', 'secondary'], ['sem_suporte_suficiente', 'Sem suporte suficiente', 'secondary']].map(([decisao, rotulo, classe]) => {
+        const b = element('button', t(rotulo), classe); b.type = 'button'; b.dataset.decisao = decisao; acoes.append(b);
+        b.addEventListener('click', async () => {
+          erroObs.hidden = true; retorno.textContent = '';
+          if (FALTA[decisao] && !obs.value.trim()) { erroObs.textContent = t(FALTA[decisao]); erroObs.hidden = false; obs.focus(); return; }
+          for (const x of botoes) x.disabled = true; b.textContent = t('Registrando…');
+          try {
+            const nova = await api('redacao-revisar', {caso: casoId, requisicao_id: rid(), autor: '', id: visao.id,
+              anterior_sha256: visao.sha256, afirmacao_id: a.id, decisao, observacao_revisao: obs.value.trim()});
+            observacaoGuardada = null; recarregar(nova, a.id); Q.sugestoes?.anunciar?.(t('Revisão registrada.'));
+          } catch (erro) {
+            for (const x of botoes) x.disabled = false; b.textContent = t([['conferida_no_original', 'Marcar como revisada por mim'], ['precisa_de_ajuste', 'Pedir ajuste'], ['sem_suporte_suficiente', 'Sem suporte suficiente']].find(r => r[0] === decisao)[1]);
+            // o texto mudou enquanto o editor revisava (a recusa por anterior_sha256): a observação digitada fica e a versão nova se abre a pedido
+            if (erro.result?.codigo === 'conflito' || /mudou|versão/i.test(erro.message || '')) {
+              observacaoGuardada = {afirmacao: a.id, texto: obs.value};
+              aviso(retorno, t('O texto mudou desde que você abriu. Confira a versão nova antes de revisar.'), true);
+              const abrirNova = element('button', t('Abrir a versão nova'), 'secondary'); abrirNova.type = 'button';
+              abrirNova.addEventListener('click', async () => { try { recarregar(await api('redacao-conferir', {caso: casoId, id: visao.id}), a.id); } catch (e2) { aviso(retorno, e2.message, true); } });
+              retorno.append(' ', abrirNova);
+            } else aviso(retorno, erro.message, true);
+          }
+        });
+        return b;
       });
-      caixa.append(abrir, form);
+      form.addEventListener('submit', ev => ev.preventDefault());
+      form.append(campoObs, erroObs, acoes, retorno);
+      caixa.append(form);
       return caixa;
     }
     function painelAfirmacao(casoId, visao, a, recarregar) {
@@ -153,7 +191,7 @@
         });
         suporte.append(...(autorC ? [autorC] : []), ligar, retornoLigar);
       }
-      painel.append(sinais, suporte, formRevisao(casoId, visao, a, recarregar));
+      painel.append(...(a.pedido_aberto ? [blocoDoPedido(a.pedido_aberto)] : []), sinais, suporte, formRevisao(casoId, visao, a, recarregar));
       return painel;
     }
     function conferencia(painel, casoId, visao, focoInicial) {
@@ -161,7 +199,9 @@
       const vazio = element('p', t('Escolha uma afirmação no texto para ver o suporte e os sinais.'), 'small redacao-dica');
       lado.append(vazio);
       const recarregar = (nova, foco) => conferencia(painel, casoId, nova, foco);
+      let selecionada = null;
       const escolher = a => {
+        selecionada = a.id;
         for (const b of painel.querySelectorAll('.redacao-afirmacao')) b.setAttribute('aria-pressed', String(b.dataset.afirmacao === a.id));
         const detalhe = painelAfirmacao(casoId, visao, a, recarregar);
         lado.replaceChildren(detalhe);
@@ -174,9 +214,38 @@
         contagem(visao.resumo.total, '{n} afirmação', '{n} afirmações'), t('{n} sem suporte', {n: r.sem_suporte}),
         contagem(r.suporte_parcial, '{n} parcial', '{n} parciais'), contagem(r.suportada, '{n} suportada', '{n} suportadas'),
         contagem(r.revisada_por_humano, '{n} revisada por pessoa', '{n} revisadas por pessoa')].join(' · '), 'small redacao-resumo'));
+      // A fila "A revisar" (só de quem revisa): as afirmações da versão atual que ainda não foram conferidas por uma pessoa, na ordem do texto, e "Próxima a revisar"
+      const ordem = [...visao.afirmacoes].sort((x, y) => x.inicio - y.inicio);
+      const fila = ordem.filter(a => !a.revisao_humana || a.revisao_humana.decisao !== 'conferida_no_original');
+      const extras = [];
+      if (comConta() && capaz('redacao-revisar')) {
+        const barra = element('div', undefined, 'redacao-fila');
+        const pilula = element('span', fila.length ? t('{n} a revisar', {n: fila.length}) : t('Nenhuma afirmação a revisar nesta versão.'), 'redacao-fila-contador');
+        const anuncio = element('p', '', 'small redacao-fila-anuncio'); anuncio.setAttribute('role', 'status');
+        barra.append(pilula);
+        if (fila.length) {
+          const proxima = Q.botao(t('Próxima a revisar'));
+          proxima.addEventListener('click', () => {
+            const depois = fila.filter(a => a.inicio > (ordem.find(x => x.id === selecionada)?.inicio ?? -1));
+            const alvo = depois[0];
+            if (!alvo) { anuncio.textContent = t('Nada mais a revisar nesta versão.'); return; }
+            anuncio.textContent = '';
+            escolher(alvo); const trecho = painel.querySelector(`.redacao-afirmacao[data-afirmacao="${alvo.id}"]`); trecho?.focus?.();
+          });
+          barra.append(proxima);
+        }
+        barra.append(anuncio); extras.push(barra);
+      }
+      // O pedido do editor cuja frase saiu do texto ou foi reescrita sem ligação: o servidor não distingue as duas, e o pedido segue aberto até o editor revisá-lo
+      if (visao.pedidos_sem_frase?.length) {
+        const sem = element('section', undefined, 'redacao-sem-frase');
+        sem.append(element('h4', t('Frase retirada ou reescrita')), element('p', t('O pedido segue aberto, ligado à frase original, até o editor revisá-lo.'), 'small'));
+        for (const p of visao.pedidos_sem_frase) sem.append(blocoDoPedido(p, p.frase_origem));
+        extras.push(sem);
+      }
       const grade = element('div', undefined, 'redacao-grade');
       grade.append(textoMarcado(visao, escolher), lado);
-      painel.replaceChildren(cabeca, element('p', t(visao.aviso), 'small quadro-aviso'), legenda(), grade);
+      painel.replaceChildren(cabeca, ...extras, element('p', t(visao.aviso), 'small quadro-aviso'), legenda(), grade);
       const alvo = focoInicial && visao.afirmacoes.find(a => a.id === focoInicial);
       if (alvo) escolher(alvo);
     }
@@ -220,7 +289,7 @@
         corpo.push(ul);
       } else corpo.push(Q.estado(element('div'), 'vazio', t('Nenhum texto desta apuração foi enviado para conferência.'), {titulo: t('Nenhum texto em conferência'), acao: {rotulo: t('Abrir o caderno'), aoClicar: () => window.areaMesa?.ir('apuracao')}}));
       if (dados.divergentes?.length) corpo.push(element('p', t('{n} textos com histórico divergente ficaram de fora.', {n: dados.divergentes.length}), 'notice'));
-      painel.replaceChildren(...corpo, formNovo(painel, casoId));
+      painel.replaceChildren(...corpo, ...(capaz('redacao-criar') ? [formNovo(painel, casoId)] : []));
     }
     Q.registrarAba({id: 'redacao', rotulo: t('Conferência do texto'), carregar: Q.quadro('conferencia_redacao', lista)});
 
