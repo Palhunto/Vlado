@@ -25,6 +25,28 @@ Requisitos da Lupa (`07-dossie-verificacao.md`, R-DOS-1 a 11) e desenho em `docs
 
 Ver a seção 5.12 do `CONTRATO_CONTAS.md`: `redacao-classificar` (dono, repórter) registra o tipo de enunciado (`fato_documentado`, `alegacao_atribuida` com `atribuicao`, `inferencia`, `calculo` com `calculo`, `opiniao`); `redacao-justificar` (dono, editor) registra a justificativa de uma afirmação sem documento (`fonte_protegida`, `fato_notorio`, `opiniao`, `entrevista_gravada_sob_guarda`, com motivo obrigatório). `redacao-conferir` traz por afirmação `identificador`, `enunciado`, `justificativa` (cada um com `marca`: quem e quando) e `faltam_no_enunciado`; no `resumo`, `sem_tipo_de_enunciado`.
 
+## D1(a) De onde veio cada documento (R-DOS-1): `scripts/origens.py`
+
+Registro **à parte**, um por documento, com histórico imutável: o manifesto congelado, o `corpus_id` e as rodadas não são reescritos (`origem_informada` segue `null` no manifesto).
+
+| Operação | Papéis | O que faz |
+|---|---|---|
+| `origem-listar` | dono, editor, repórter, leitor | cada documento da apuração com a origem registrada (ou `null`), a sugestão do TSV de downloads e o que falta |
+| `origem-registrar` | dono, repórter | registra a origem de um documento, ou corrige a que existe |
+
+**`origem-registrar`**: criar `{caso, requisicao_id, autor?, documento_id, documento_sha256, tipo, …}` (um só registro por documento; o par `documento_id`/`documento_sha256` tem de ser do inventário); corrigir `{caso, requisicao_id, autor?, id, anterior_sha256, tipo, …}` (o documento não muda; os campos do tipo anterior são limpos; o histórico guarda a versão anterior). Campo vazio (`null` ou `""`) vale como ausente. Tipos e campos:
+
+| `tipo` | rótulo | campos |
+|---|---|---|
+| `download` | Download (URL) | `url` (http/https), `baixado_em` {data, hora, fuso} (ambos obrigatórios), `observacao?` |
+| `resposta_lai` | Resposta de LAI (protocolo) | `protocolo`, `respondido_em` (data) (obrigatórios), `pedido_lai?` (id `L…` de um pedido desta apuração), `observacao?` |
+| `remetente_institucional` | Remetente institucional | `remetente` (obrigatório), `recebido_em?` (data), `observacao?` |
+| `fonte_protegida` | Fonte protegida | **nenhum**: nem endereço, nem remetente, nem observação (nada que permita chegar à fonte) |
+
+Resposta: `id`, `sha256` (vai em `anterior_sha256`), `tipo`, `rotulo`, os campos do tipo (só os preenchidos; `baixado_em` traz também `utc`), `registrada_por`, `registrada_em_utc`, `atualizada_por`, `atualizada_em_utc`, `versoes`.
+
+**`origem-listar`** (`{caso}`): `documentos[]` {`documento_id`, `sha256`, `nome_recebido` (**`null` quando a origem é `fonte_protegida`**), `origem`, `sugestao_do_download` {`url`, `baixado_em_utc`} | `null`}, `total`, `sem_origem`, `tipos[]` (`tipo`, `rotulo`, na ordem da tela) e `divergentes[]`. A sugestão vem do `casos/<caso>/procedencia_downloads.tsv`, casada pelo SHA-256 do original, e **não é registro**: a tela a oferece e a pessoa confirma com `origem-registrar`; com a origem registrada a sugestão some. Sem registro, a tela mostra "Origem não registrada", nunca inventada.
+
 ## Ainda por vir (ordem combinada)
 
-D1(a) origem do documento (R-DOS-1, registro à parte, sem reescrever o manifesto); D1(d) conferência de OCR por trecho (R-DOS-6); D1(e) outro lado estruturado, como tipo novo de diligência (R-DOS-5); D2 o modelo do dossiê e `dossie-resumo`; D3 JSON, pacote e registro de cada geração (R-DOS-8, R-DOS-11); D4 o PDF (R-DOS-4, R-DOS-10); D5 as duas versões, as tarjas automáticas (CPF, telefone, e-mail, endereço com CEP), o bloqueio da entrega e as regras de fonte protegida (R-DOS-7). Carimbo de tempo de terceiro (R-DOS-9) fica fora do lançamento: o PDF diz "não há carimbo de terceiro".
+D1(d) conferência de OCR por trecho (R-DOS-6); D1(e) outro lado estruturado, como tipo novo de diligência (R-DOS-5); D2 o modelo do dossiê e `dossie-resumo`; D3 JSON, pacote e registro de cada geração (R-DOS-8, R-DOS-11); D4 o PDF (R-DOS-4, R-DOS-10); D5 as duas versões, as tarjas automáticas (CPF, telefone, e-mail, endereço com CEP), o bloqueio da entrega e as regras de fonte protegida (R-DOS-7). Carimbo de tempo de terceiro (R-DOS-9) fica fora do lançamento: o PDF diz "não há carimbo de terceiro".
