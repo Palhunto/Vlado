@@ -60,3 +60,9 @@ test('N1 da Coruja: o role=status do aviso só entra quando o estado muda, não 
   O.definir(inventario(uniao(2))); assert.equal(aviso().getAttribute('role'), 'status', 'o estado mudou: anuncia');
   O.definir(null); assert.equal(mesa.$('documentos-origens').hidden, true); O.definir(inventario(uniao(2))); assert.equal(aviso().getAttribute('role'), 'status', 'voltou depois de sumir (outra apuração): anuncia');
 });
+
+test('protecao_nao_se_retira (Prumo 82914b3): a recusa de tirar a proteção de uma fonte se traduz pelo código; em português fica o texto do servidor', async () => {
+  const PT = 'A proteção de fonte não se retira nesta versão.', corpo = {estado: 'erro', codigo: 'protecao_nao_se_retira', erro: PT};
+  const en = abrir({}, 'en'); await en.esperar(14); assert.equal(en.janela.I18N.erro(corpo), 'Source protection cannot be removed in this version.');
+  const pt = abrir({}); await pt.esperar(14); assert.equal(pt.janela.I18N.erro(corpo), PT);
+});
