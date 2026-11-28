@@ -222,7 +222,7 @@
           } catch (erro) {
             for (const x of botoes) x.disabled = false; b.textContent = t([['conferida_no_original', 'Marcar como revisada por mim'], ['precisa_de_ajuste', 'Pedir ajuste'], ['sem_suporte_suficiente', 'Sem suporte suficiente']].find(r => r[0] === decisao)[1]);
             // o texto mudou enquanto o editor revisava (a recusa por anterior_sha256): a observação digitada fica e a versão nova se abre a pedido
-            if (erro.result?.codigo === 'conflito' || /mudou|versão/i.test(erro.message || '')) {
+            if (['registro_mudou', 'conflito'].includes(erro.result?.codigo) || /mudou|versão/i.test(erro.message || '')) {
               observacaoGuardada = {afirmacao: a.id, texto: obs.value};
               aviso(retorno, t('O texto mudou desde que você abriu. Confira a versão nova antes de revisar.'), true);
               const abrirNova = element('button', t('Abrir a versão nova'), 'secondary'); abrirNova.type = 'button';
@@ -406,7 +406,7 @@
           } else if (e.result?.codigo === 'confirmacao_invalida') {
             // o token não é o da prévia (formato errado ou de outro texto): a confirmação não vale; a prévia é pedida de novo, sem o nome do campo na frase
             descartarPrevia(); await pedirPrevia(t('A confirmação não vale para este texto. Revise o que muda de novo antes de enviar.'));
-          } else if (e.result?.codigo === 'conflito' || /registro mudou|mudou|versão/i.test(e.message || '')) {
+          } else if (['registro_mudou', 'conflito'].includes(e.result?.codigo)) {
             // outra pessoa gravou uma versão no meio (N1 da Coruja): a versão é recarregada, o texto e o título do rascunho ficam, e a prévia é pedida de novo contra a versão nova
             descartarPrevia();
             try {
