@@ -108,6 +108,10 @@ _linhas(MATRIZ, 'nenhum', 'A', TODOS, 'sessao-sair conta-senha-trocar conta-sess
 # obrigatório; aceitar os termos: só onde eles existem, o `piloto` (as duas em `_recusa_do_modo`)
 _linhas(MATRIZ, 'nenhum', 'L', TODOS, 'conta-ver conta-sessoes')
 _linhas(MATRIZ, 'nenhum', 'B', TODOS, 'conta-exportar')
+# Item 8 (first use; Maestro's consent): the own account's tour and example; never the legacy guest (decision A(a)).
+_linhas(MATRIZ, 'nenhum', 'L', LEITURA, 'primeiro-uso-estado')
+_linhas(MATRIZ, 'nenhum', 'A', LEITURA, 'primeiro-uso-tour')
+_linhas(MATRIZ, 'nenhum', 'E', LEITURA, 'exemplo-criar exemplo-recriar')
 _linhas(MATRIZ, 'nenhum', 'A', TODOS, 'conta-excluir')
 _linhas(MATRIZ, 'nenhum', 'E', TODOS, 'conta-atualizar')
 # 5.5 A redação.
@@ -123,6 +127,8 @@ _linhas(MATRIZ, 'nenhum+caso', 'L', DONO_E_REPORTER, 'gerenciar-listar')
 _linhas(MATRIZ, 'caso', 'L', LEITURA, 'caso-participantes')
 _linhas(MATRIZ, 'caso', 'A', 'sim|—|resp|—|—', 'caso-incluir caso-retirar')
 _linhas(MATRIZ, 'caso', 'A', SO_DONO, 'caso-responsavel')
+# Item 8: only the example's owner removes it (the route checks the mark); in a real case it is refused there.
+_linhas(MATRIZ, 'caso', 'A', LEITURA, 'exemplo-remover')
 _linhas(MATRIZ, 'caso+conversa', 'E', 'sim|—|resp|—|—', 'excluir')
 _linhas(MATRIZ, 'item', 'E', 'sim|—|resp|—|—', 'restaurar')
 _linhas(MATRIZ, 'item', 'L', SO_DONO, 'lixeira-alcance')
@@ -318,6 +324,29 @@ def conta_publica(principal: dict) -> dict:
     return {'id': principal.get('conta'), **{k: principal.get(k) for k in ('nome', 'email', 'login', 'papel', 'casos')}}
 
 
+# Item 8 (first use; Maestro's decision B(a)): in the own example investigation, checked by the example mark on the
+# server (exemplo.marca), the person acts as responsible in any role; nothing the page sends makes a case an example.
+# What would take the example away from its owner is refused there, and it accepts no documents.
+# The dono's column on the case's own operations: redacao-revisar (the story text's fourth mark) is the dono's and
+# the editor's; the dono-only case operations that remain (caso-responsavel, fontes-web-capturar) are refused below.
+PAPEL_NO_EXEMPLO = 'dono'
+RECUSADAS_NO_EXEMPLO = frozenset({'caso-incluir', 'caso-retirar', 'caso-responsavel', 'excluir', 'restaurar',
+                                  'fontes-web-capturar'})
+DOCUMENTOS_NO_EXEMPLO = frozenset({'cadastrar', 'preparar-pdfs', 'codex-documentos-cadastrar'})
+SEM_DOCUMENTOS = 'O exemplo não recebe documentos. Para os seus, crie uma apuração.'
+
+
+def exemplo_da_conta(root: Path, caso, conta) -> bool:
+    """Whether ``caso`` is the example investigation of ``conta``: the mark on the server (exemplo.marca) says so,
+    and the accounts store has it with the origin 'exemplo' (acesso.registrar_exemplo)."""
+    if not isinstance(caso, str) or not isinstance(conta, str):
+        return False
+    import exemplo
+    # One rule with the first-use routes: the id format, the mark, and the register's origin and criado_por (N2 of the
+    # Coruja on be9f66d, R1 on 3b8abdc).
+    return exemplo.do_exemplo_da_conta(root, caso, conta, True)
+
+
 def _proibida(mensagem: str = PROIBIDA, codigo: str = 'operacao_proibida', motivo: str = 'papel') -> Recusa:
     return Recusa(403, {'estado': 'proibido', 'erro': mensagem, 'codigo': codigo}, codigo, motivo)
 
@@ -414,7 +443,17 @@ def conferir(root: Path, modo: str, principal: dict, operacao: str, dados: dict)
     regra = _REGRAS.get(_variante(operacao, dados))
     if regra is None:
         raise Recusa(404, {'erro': 'Operação não encontrada.'}, 'operacao_inexistente', 'inexistente')
-    celula = regra.celulas[papel]
+    alvo = dados.get('caso') if 'caso' in regra.resolvedor or 'lote' in regra.resolvedor else None
+    if alvo is None and 'conversa' in regra.resolvedor and _pede_conversa(operacao, dados):
+        alvo = (_conversa(root, dados.get('conversa')) or {}).get('caso')
+    no_exemplo = papel != 'convidado' and isinstance(alvo, str) and alvo in casos and exemplo_da_conta(root, alvo, conta)
+    if no_exemplo:
+        if operacao in DOCUMENTOS_NO_EXEMPLO:
+            raise Recusa(400, {'erro': SEM_DOCUMENTOS, 'codigo': 'exemplo_sem_documentos'}, 'exemplo_sem_documentos', 'papel')
+        if operacao in RECUSADAS_NO_EXEMPLO:
+            raise _proibida()
+        responde.add(alvo)
+    celula = regra.celulas[PAPEL_NO_EXEMPLO if no_exemplo else papel]
     if celula == NEGADO:
         raise _proibida()
     recusa = _recusa_do_modo(root, modo, papel, operacao)  # o papel passa, e o modo não
@@ -454,6 +493,14 @@ def conferir(root: Path, modo: str, principal: dict, operacao: str, dados: dict)
             caso = dados['caso']
             if not isinstance(caso, str) or caso not in casos:
                 raise _caso_indisponivel(root, principal, caso)
+    if no_exemplo and caso != alvo:
+        # N1 of the Coruja on be9f66d: the elevation is decided on the case the operation RESOLVED (a lote of another
+        # case, a conversation of another case), never on what came in the request: back to the person's own column.
+        no_exemplo = False
+        responde.discard(alvo)
+        celula = regra.celulas[papel]
+        if celula == NEGADO:
+            raise _proibida()
     if caso is not None and operacao not in DE_LIXEIRA:
         lixeira.conferir_disponivel(root, caso)  # ValueError com a mensagem de item na lixeira (seção 4.6)
     if celula == 'resp' and papel != 'dono' and caso is not None and caso not in responde:

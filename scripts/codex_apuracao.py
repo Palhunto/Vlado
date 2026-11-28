@@ -26,6 +26,7 @@ from fontes_web import documentos_e_capturas
 import tetos_extracao
 from indice_sqlite import _entradas, construir_snapshot, cobertura, ler_passagem, pesquisar
 import mapa_paginas
+import nova_rodada
 from nova_rodada import _criar_rodada, mapear_paginas, preparar_pasta_rodada
 from fluxo_codex import Fluxo, ETAPAS
 import instrucoes_mesa
@@ -991,6 +992,8 @@ class Conversas:
                 with preparar_pasta_rodada(destination) as run:
                     shutil.copytree(source / 'entradas', run / 'entradas')
                     frozen = [x for x in ler_json(source / 'snapshot.json') if x['arquivo'].startswith('entradas/')]
+                    # P56: the older round may carry a protected document's received name; this copy does not.
+                    nova_rodada.ocultar_protegidos(self.root, case, run, frozen, f'casos/{case}/manifesto.json')
                     (run / '00_pergunta_original.md').write_text(question, encoding='utf-8')
                     frozen.append({'arquivo': '00_pergunta_original.md', 'sha256': sha256(run / '00_pergunta_original.md')})
                     escrever_json(run / 'snapshot.json', frozen, exclusivo=True)

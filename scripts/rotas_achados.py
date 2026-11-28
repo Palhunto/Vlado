@@ -24,6 +24,8 @@ def executar(root, operation, data, conta, case, run, originais_abertos):
         return indice_achados.catalogo(root, case, run)
     revision, gen = data.get('revisao'), data.get('geracao_achados')
     if operation == 'achados-revisao-salvar':
+        if 'origem' in data:  # the origin is the server's (item 8: the example's comes only from exemplo.py)
+            raise ValueError('A origem da conferência é do servidor; o pedido não a declara.')
         return revisao_humana.salvar(root, case, run, revision,
             achado_id=data.get('achado_id'), achado_versao=data.get('achado_versao'),
             registros_sha256=data.get('registros_sha256'), estado=data.get('estado'),

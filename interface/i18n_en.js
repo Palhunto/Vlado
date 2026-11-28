@@ -2768,6 +2768,7 @@ window.VLADO_I18N_EN = {
     caso_nao_liberado: "This investigation is not released for your account.",
     caso_inexistente: "This investigation does not exist; documents are never added to another investigation automatically.",
     campos_nao_permitidos: "Guests can only send the question and the conversation.",
+    exemplo_sem_documentos: "The example does not accept documents. To use your own, create an investigation.",
     convite_invalido: "Invalid, expired or revoked invitation.",
     cota_diaria_esgotada: "Daily limit of {cota} question(s) reached. Try again tomorrow.",
     cota_mensal_conta: "Your monthly quota is used up. You used R$ {usado} of R$ {teto}. Documents, review and the notebook keep working.",

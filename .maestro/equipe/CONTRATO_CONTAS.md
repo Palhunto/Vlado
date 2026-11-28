@@ -333,6 +333,9 @@ Resolvedor `nenhum`. Toda operação age só sobre a conta da sessão. O id de o
 | `conta-email-trocar`\* | A | sim | sim | sim | sim | sim | Pede a senha; confirma pelo e-mail novo e avisa o antigo. E-mail já usado por outra conta, de qualquer redação, responde igual ao livre ("confirmação enviada"): o servidor grava um pedido sem efeito, nada muda na conta e nenhuma mensagem vai ao endereço em uso. |
 | `conta-fator-iniciar`\*, `conta-fator-confirmar`\* | A | sim | sim | sim | sim | sim | Cadastro do autenticador; os códigos de reserva aparecem uma vez. |
 | `conta-fator-codigos`\* | A | sim | sim | sim | sim | sim | Gera códigos novos e invalida os antigos. Pede senha e código. |
+| `primeiro-uso-estado` | L | sim | sim | sim | sim | — | Primeiro uso (item 8, `CONTRATO_PRIMEIRO_USO.md`): o tour e o exemplo da própria conta, com as capacidades dela no exemplo. |
+| `primeiro-uso-tour` | A | sim | sim | sim | sim | — | Visto, pulado ou reiniciar, da própria conta. |
+| `exemplo-criar`, `exemplo-recriar` | E | sim | sim | sim | sim | — | O exemplo da própria conta, montado do pacote fixo; o convidado legado não tem exemplo. |
 | `conta-fator-remover`\* | A | sim | sim | sim | sim | sim | Negada a quem tem o segundo fator obrigatório: hoje, dono e editor no modo `piloto` (403 `operacao_proibida`). No `local-contas`, onde o fator é opcional, todos removem, com a senha. |
 | `conta-sessoes`\* | L | sim | sim | sim | sim | sim | W08, regra 5. |
 | `conta-sessao-encerrar`\*, `conta-sessoes-encerrar-outras`\* | A | sim | sim | sim | sim | sim | Só sessões da própria conta. |
@@ -370,6 +373,7 @@ Resolvedor `nenhum`. Toda operação age só sobre a redação da sessão. O id 
 | `caso-participantes`\* | `caso` | L | sim | sim | sim | sim | — | |
 | `caso-incluir`\*, `caso-retirar`\* | `caso` | A | sim | — | resp | — | — | Só contas da mesma redação. Conta de outra redação responde como inexistente. |
 | `caso-responsavel`\* | `caso` | A | sim | — | — | — | — | O novo responsável precisa ser dono ou repórter da redação. |
+| `exemplo-remover` | `caso` | A | sim | sim | sim | sim | — | Só a dona do exemplo o remove (a rota confere a marca do servidor); num caso real é recusado. Sem lixeira. |
 | `excluir` | `caso`; com `tipo: "conversa"`, `caso` e `conversa` | E | sim | — | resp | — | — | Manda apuração, conversa ou rodada para a lixeira. Quando o item é uma conversa, o portão resolve a conversa e exige que ela seja da apuração do pedido, como nas `codex-*`, sem depender da conferência que `Conversas.gerenciar` já faz. A rodada é resolvida dentro da apuração, pelo módulo. |
 | `restaurar` | `item` | E | sim | — | resp | — | — | |
 | `lixeira-alcance` | `item` | L | sim | — | — | — | — | |

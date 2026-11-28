@@ -100,6 +100,7 @@ COPY scripts/acesso.py \
      scripts/entrevistas.py \
      scripts/erros.py \
      scripts/evidencias.py \
+     scripts/exemplo.py \
      scripts/exportar_apuracao.py \
      scripts/extrair_office.py \
      scripts/extrair_pdf.py \
@@ -146,6 +147,7 @@ COPY scripts/acesso.py \
      scripts/rotas_evidencia.py \
      scripts/rotas_gestao.py \
      scripts/rotas_lai.py \
+     scripts/rotas_primeiro_uso.py \
      scripts/rotas_redacao.py \
      scripts/rotas_tabelas.py \
      scripts/segredos.py \

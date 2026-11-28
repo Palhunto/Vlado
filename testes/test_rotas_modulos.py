@@ -59,6 +59,7 @@ OPERACOES = {
     'redacao-nova-versao', 'redacao-revisar', 'redacao-vincular', 'restaurar', 'sessao-sair',
     'tabelas-atualizar', 'tabelas-calcular', 'tabelas-corrigir', 'tabelas-criar', 'tabelas-detalhe',
     'tabelas-exportar', 'tabelas-historico-celula', 'tabelas-listar',
+    'primeiro-uso-estado', 'primeiro-uso-tour', 'exemplo-criar', 'exemplo-remover', 'exemplo-recriar',  # item 8
     'evidencia-buscar',  # Onda 4: the common evidence picker (CONTRATO_QUADROS_ONDA4, section 4)
     'sugestoes-listar', 'sugestoes-confirmar', 'sugestoes-corrigir', 'sugestoes-descartar', 'sugestoes-restaurar',  # P45
     'mapa-entidade-detalhe',  # the Edit form of an entity (identifiers unmasked)
@@ -78,16 +79,16 @@ OPERACOES = {
 
 
 class RotasModulosTest(unittest.TestCase):
-    def test_lista_branca_tem_as_178_operacoes(self):
+    def test_lista_branca_tem_as_183_operacoes(self):
         # The 114 of before without the six `contas-*`, withdrawn with the invitation by e-mail (P30), plus the four
         # `caso-*` (contrato de contas, 5.6), fourteen `conta-*` (5.4) and twelve `equipe-*` (5.5), plus
         # `evidencia-buscar`, the five `sugestoes-*`, `mapa-entidade-detalhe` and `comparar-processos` (Onda 4), plus
         # the six `lai-*` and the two of the entrega C (`lai-texto-recurso`, `lai-duplicar`), `redacao-pendencias`,
         # `redacao-classificar`, `redacao-justificar`, `redacao-nova-versao-previa`, the four `publicacao-*`, the two
         # `origem-*`, the two `ocr-*`, the two `outro-lado-*`, `dossie-resumo`, the three of the generations, the five
-        # of the delivery version, and `codex-estimativa` (item 4).
-        self.assertEqual(len(OPERACOES), 178)
-        self.assertEqual(len(interface_pesquisa.OPERACOES_API), 178, 'operação repetida na lista branca')
+        # of the delivery version, `codex-estimativa` (item 4) and the five of the first use (item 8).
+        self.assertEqual(len(OPERACOES), 183)
+        self.assertEqual(len(interface_pesquisa.OPERACOES_API), 183, 'operação repetida na lista branca')
         self.assertFalse([o for o in interface_pesquisa.OPERACOES_API if o.startswith('contas-')])
         self.assertEqual(set(interface_pesquisa.OPERACOES_API), OPERACOES)
 
@@ -102,6 +103,7 @@ class RotasModulosTest(unittest.TestCase):
             'captura web': {fontes_web.CAPTURAR},
             'gestao': set(rotas_gestao.OPERACOES),
             'equipe': set(rotas_equipe.OPERACOES) | set(interface_pesquisa.CONTA_PROPRIA),
+            'primeiro uso': set(interface_pesquisa.rotas_primeiro_uso.OPERACOES),  # item 8
             'conversa': set(rotas_conversa.OPERACOES),
         }
         for (a, x), (b, y) in combinations(ramos.items(), 2):
