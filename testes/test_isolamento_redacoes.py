@@ -138,7 +138,8 @@ class TravessiaTest(cenario.DuasRedacoes):
                          'sugestoes-listar', 'sugestoes-descartar', 'mapa-entidade-detalhe',
                          'comparar-processos', 'lai-perfis', 'lai-calcular', 'lai-listar', 'lai-detalhe',
                          'lai-criar', 'lai-evento', 'lai-texto-recurso', 'lai-duplicar', 'redacao-pendencias', 'redacao-justificar',
-                         'publicacao-listar', 'publicacao-ver', 'publicacao-registrar', 'publicacao-corrigir', 'origem-listar', 'ocr-listar', 'ocr-conferir', 'outro-lado-listar', 'outro-lado-registrar', 'dossie-resumo'):  # as do editor; as que ele não alcança dão 403 antes
+                         'publicacao-listar', 'publicacao-ver', 'publicacao-registrar', 'publicacao-corrigir', 'origem-listar', 'ocr-listar', 'ocr-conferir', 'outro-lado-listar', 'outro-lado-registrar', 'dossie-resumo',
+                         'dossie-geracoes', 'dossie-gerar-interno'):  # as do editor; as que ele não alcança dão 403 antes
             for causa, caso in causas.items():
                 with self.subTest(operacao=operacao, causa=causa):
                     resposta = self.post('editor', operacao, {'caso': caso, 'pergunta': 'x'} if operacao == 'codex-perguntar'
@@ -304,6 +305,28 @@ class TravessiaTest(cenario.DuasRedacoes):
         self.assertEqual(justificado[0], 200, justificado[2][:300])
         self.assertEqual(justificado[1]['afirmacoes'][0]['justificativa']['marca']['autor'], 'Edu Editor')
         self.assertRegex(justificado[1]['afirmacoes'][0]['identificador'], r'^AF-alpha-(T\d+-)?01$')  # outros testes da classe já criaram textos em alpha
+
+    def test_o_pacote_do_dossie_baixa_pela_sessao_e_nao_cruza_de_redacao(self):
+        """D3: gerar e baixar pelo servidor. Quem lê baixa; o convidado não alcança; a outra redação recebe a recusa de um id que não existe."""
+        criado = self.post('reporter', 'redacao-criar', {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'titulo': 'Texto do dossiê',
+                                                         'texto': 'O valor foi pago em 2021. A obra parou em março.'})
+        self.assertEqual(criado[0], 200, criado[2][:300])
+        gerado = self.post('reporter', 'dossie-gerar-interno', {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'texto_id': criado[1]['id']})
+        self.assertEqual(gerado[0], 200, gerado[2][:300])
+        pedido = {'caso': 'alpha', 'id': gerado[1]['id'], 'arquivo': 'pacote'}
+        for quem in ('reporter', 'editor', 'leitor', 'dono'):
+            baixado = self.post(quem, 'dossie-baixar', pedido)
+            self.assertEqual(baixado[0], 200, quem)
+            self.assertTrue(baixado[2].startswith(b'PK'), quem)
+        self.assertEqual(self.post('convidado', 'dossie-baixar', pedido)[0], 403)
+        self.assertEqual(self.post('convidado', 'dossie-geracoes', {'caso': 'alpha'})[0], 403)
+        inexistente = self.post('dono_b', 'dossie-baixar', {'caso': 'beta', 'id': 'Z' + 'e' * 32, 'arquivo': 'pacote'})
+        de_alfa = self.post('dono_b', 'dossie-baixar', {'caso': 'beta', 'id': gerado[1]['id'], 'arquivo': 'pacote'})
+        self.assertEqual((de_alfa[0], de_alfa[2]), (inexistente[0], inexistente[2]))
+        self.assertGreaterEqual(de_alfa[0], 400)
+        self.sem_sentinela(de_alfa[2])
+        self.assertEqual(self.post('reporter', 'dossie-baixar', {**pedido, 'arquivo': '../../segredo'})[0], 400)
+        self.assertEqual(self.post('reporter', 'dossie-baixar', {**pedido, 'extra': 1})[0], 400)
 
     # --- criação, lixeira, suspensão -------------------------------------------------------------
 

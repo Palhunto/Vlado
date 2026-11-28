@@ -89,6 +89,22 @@ O contato é uma **diligência do tipo `outro_lado`** (nova entrada de `tipo` na
 
 **R-DOS-4** (hash antes de gerar): `dossie.verificar_originais` recalcula o hash de cada original citado; se algum não bate com o do cadastro, a geração (D3) recusa com "O dossiê não foi gerado: o original de D004 não é mais o arquivo recebido. Avise o dono da redação."
 
+## D3 O pacote verificável e o registro de cada geração (R-DOS-8, R-DOS-11): `scripts/dossies.py`, `scripts/dossie_pacote.py`
+
+| Operação | Papéis | O que faz |
+|---|---|---|
+| `dossie-gerar-interno` | dono, editor, repórter, leitor (como `caderno-exportar`) | monta o modelo, junta o pacote e **registra a geração** |
+| `dossie-geracoes` | idem | as gerações da apuração, da mais recente para a mais antiga |
+| `dossie-baixar` | idem | o arquivo de uma geração (resposta de download) |
+
+**`dossie-gerar-interno`**: `{caso, requisicao_id, autor?, texto_id}`. Recalcula o hash de cada original citado; se algum mudou, **não gera** e responde 400 "O dossiê não foi gerado: o original de D004 não é mais o arquivo recebido. Avise o dono da redação." (nada é gravado). Repetir a mesma tentativa (`requisicao_id`) devolve a geração que ela fez; outra tentativa gera a próxima e **nunca sobrescreve** a anterior. Resposta (a geração): `id` (`Z…`), `sha256` (do registro), `texto_id`, `versao_do_dossie` (`interno`; `entrega` no D5), `numero` (por texto e versão), `destinatario` (só na entrega), `publicacao_id`, `texto_publicado_sha256`, `json_sha256`, `pdf_sha256` (`null` até o D4), `pacote_sha256`, `pacote_bytes`, `arquivos[]` (`caminho`, `sha256`, `bytes`: o que está no pacote), `afirmacoes`, `incompletas`, `bloqueiam_a_entrega`, `antes_da_publicacao`, `gerado_por`, `gerado_em_utc` e `arquivos_para_baixar[]` (`pacote`, `json`, `pdf` se houver). A tela mostra os SHA-256 do PDF e do pacote em fonte monoespaçada.
+
+**`dossie-baixar`**: `{caso, id, arquivo: "pacote"|"json"|"pdf"}`; responde o arquivo (ZIP, JSON ou PDF) com `Content-Disposition: attachment`. O hash do arquivo no disco é conferido contra o do registro: arquivo trocado não é entregue ("O arquivo desta geração mudou ou não está acessível: gere o dossiê de novo. Nada foi entregue.").
+
+**`dossie-geracoes`**: `{caso, texto_id?}` → `geracoes[]` (como acima), `total`, `divergentes[]`.
+
+**O pacote (ZIP determinístico)**: `dossie.json` (os mesmos campos do modelo, mais `geracao`, `vlado` {`versao_dos_prompts`, `commit`} e `pacote` {`arquivos`, `nao_incluidos`}), `dossie.pdf` (D4), `originais/<ID>.<ext>` e `derivados/<ID>/…` dos documentos citados, `COMO_CONFERIR.txt` (o anexo D: `certutil -hashfile <arquivo> SHA256` no Windows, `sha256sum <arquivo>` no Linux e macOS) e `hashes.txt` (`<sha256>  <caminho>`, no formato do `sha256sum`). O hash do pacote não pode estar dentro dele: vem no registro da geração. O documento de **fonte protegida nunca entra no pacote** (o arquivo carrega os metadados que levariam à fonte): fica em `pacote.nao_incluidos` com `motivo: "fonte_protegida"`, e o nome recebido não aparece em lugar nenhum. O modelo e a IA "como informados no registro da rodada" vão em `cabecalho.ia_como_informada_no_registro_da_rodada` (`null` quando a rodada não os registrou: nada é inventado).
+
 ## Ainda por vir (ordem combinada)
 
-D3 JSON, pacote e registro de cada geração (R-DOS-8, R-DOS-11); D4 o PDF (R-DOS-4, R-DOS-10); D5 as duas versões, as tarjas automáticas (CPF, telefone, e-mail, endereço com CEP), o bloqueio da entrega e as regras de fonte protegida (R-DOS-7). Carimbo de tempo de terceiro (R-DOS-9) fica fora do lançamento: o PDF diz "não há carimbo de terceiro".
+D4 o PDF (R-DOS-4, R-DOS-10); D5 as duas versões, as tarjas automáticas (CPF, telefone, e-mail, endereço com CEP), o bloqueio da entrega e as regras de fonte protegida (R-DOS-7). Carimbo de tempo de terceiro (R-DOS-9) fica fora do lançamento: o PDF diz "não há carimbo de terceiro".

@@ -1,0 +1,182 @@
+"""As gerações do dossiê de verificação (D3; R-DOS-8, R-DOS-11).
+
+``gerar_interno`` monta o modelo do dossiê (``dossie.montar``, com o hash de cada original recalculado: se algum mudou, não gera), tira o JSON, junta os
+originais permitidos num pacote determinístico (``dossie_pacote``) e **registra a geração**: quem, quando, a versão, o número, o destinatário (na
+versão de entrega) e o SHA-256 do JSON, do PDF e do pacote. Cada geração é um registro novo, com histórico imutável, e os arquivos ficam numa pasta
+própria (``casos/<caso>/dossies/<id>/``): uma geração nunca sobrescreve a anterior. Ler um arquivo confere o hash dele contra o do registro, então um
+arquivo trocado no disco não é entregue como se fosse o gerado. Gera sem modelo de IA e sem rede, em segundos, do estado salvo (R-DOS-10).
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import json
+import re
+import shutil
+
+import caderno
+import comum
+from comum import dentro, ler_json, pasta_preparacao, sha256
+import dossie
+import dossie_pacote
+import evidencias as ev
+import origens
+
+PADROES = {'texto_id': None, 'versao_do_dossie': None, 'numero': None, 'destinatario': None, 'publicacao_id': None, 'texto_publicado_sha256': None,
+           'json_sha256': None, 'pdf_sha256': None, 'pacote_sha256': None, 'pacote_bytes': None, 'arquivos': [], 'afirmacoes': None, 'incompletas': None,
+           'bloqueiam_a_entrega': None, 'antes_da_publicacao': None}
+VERSOES = ('interno', 'entrega')
+ARQUIVOS = {'pacote': ('pacote.zip', 'application/zip'), 'json': ('dossie.json', 'application/json'), 'pdf': ('dossie.pdf', 'application/pdf')}
+HASH = re.compile(r'[a-f0-9]{64}')
+
+
+def _pasta(root, case):
+    caderno._pasta(root, case)
+    return dentro(root, f'casos/{case}/dossies')
+
+
+def _regras(state):
+    """Regras puras, reaplicadas pelo Core na leitura de cada evento do histórico."""
+    if not isinstance(state['texto_id'], str) or state['versao_do_dossie'] not in VERSOES or type(state['numero']) is not int or state['numero'] < 1:
+        raise ValueError('Geração do dossiê inválida.')
+    for campo in ('json_sha256', 'pacote_sha256'):
+        if not HASH.fullmatch(str(state[campo])):
+            raise ValueError('Hash da geração do dossiê inválido.')
+    if state['pdf_sha256'] is not None and not HASH.fullmatch(str(state['pdf_sha256'])):
+        raise ValueError('Hash do PDF da geração inválido.')
+    if (state['versao_do_dossie'] == 'entrega') != bool(state['destinatario']):
+        raise ValueError('O destinatário vale só para a versão de entrega, e ela o exige.')
+    if not isinstance(state['arquivos'], list) or any(not isinstance(a, dict) or set(a) != {'caminho', 'sha256', 'bytes'} for a in state['arquivos']):
+        raise ValueError('Lista de arquivos da geração inválida.')
+
+
+def _normalizar(root, case, data, atual, identificador):
+    if atual is not None:
+        raise ValueError('Uma geração do dossiê não se altera: gere outra.')
+    if set(data) != set(PADROES):
+        raise ValueError('Campos inválidos no registro da geração do dossiê.')
+    state = {k: data[k] for k in PADROES}
+    _regras(state)
+    return state
+
+
+COLECAO = ev.Colecao('dossies', 'Z', PADROES, _normalizar, _regras, 'gerações do dossiê')
+
+
+def _visao(record):
+    estado, primeiro = record['estado'], record['historico'][0]
+    return {'id': record['id'], 'sha256': record['sha256'], **{k: estado[k] for k in PADROES}, 'gerado_por': primeiro['autor'],
+            'gerado_em_utc': primeiro['em_utc'],
+            'arquivos_para_baixar': [nome for nome in ARQUIVOS if nome != 'pdf' or estado['pdf_sha256']]}
+
+
+def detalhe(root, case, identificador):
+    return _visao(COLECAO.detalhe(root, case, identificador))
+
+
+def listar(root, case, texto_id=None):
+    """As gerações da apuração (de um texto, se pedido), da mais recente para a mais antiga, e as ilegíveis à parte."""
+    if texto_id is not None and not (isinstance(texto_id, str) and re.fullmatch(r'C[a-f0-9]{32}', texto_id)):
+        raise ValueError('Texto da matéria inválido.')
+    linhas, broken = [], []
+    for item in COLECAO.listar(root, case):
+        if item['divergente']:
+            broken.append({'id': item['id'], 'erro': item['erro']})
+        elif texto_id is None or item['estado']['texto_id'] == texto_id:
+            linhas.append(_visao(item))
+    linhas.sort(key=lambda g: (g['gerado_em_utc'], g['id']), reverse=True)
+    return {'caso': case, 'geracoes': linhas, 'total': len(linhas), 'divergentes': broken}
+
+
+def arquivo(root, case, identificador, nome):
+    """``(bytes, nome_do_arquivo, mime)`` de um arquivo da geração, com o hash conferido contra o do registro. Nenhum caminho vem do cliente."""
+    if nome not in ARQUIVOS:
+        raise ValueError('Escolha o arquivo: pacote, json ou pdf.')
+    registro = COLECAO.detalhe(root, case, identificador)
+    estado = registro['estado']
+    esperado = {'pacote': estado['pacote_sha256'], 'json': estado['json_sha256'], 'pdf': estado['pdf_sha256']}[nome]
+    if esperado is None:
+        raise ValueError('Esta geração não tem esse arquivo.')
+    arquivo_, mime = ARQUIVOS[nome]
+    caminho = dentro(_pasta(root, case), f'{identificador}/{arquivo_}')
+    if not caminho.is_file() or sha256(caminho) != esperado:
+        raise ValueError('O arquivo desta geração mudou ou não está acessível: gere o dossiê de novo. Nada foi entregue.')
+    return caminho.read_bytes(), f'dossie_{case}_{identificador}_{estado["versao_do_dossie"]}{caminho.suffix}', mime
+
+
+def _commit_do_vlado() -> str | None:
+    """O commit do Vlado lido de ``.git`` (sem chamar o git); ``None`` numa instalação sem repositório."""
+    try:
+        cabeca = (comum.ROOT / '.git' / 'HEAD').read_text(encoding='utf-8').strip()
+        if cabeca.startswith('ref: '):
+            cabeca = (comum.ROOT / '.git' / cabeca[5:]).read_text(encoding='utf-8').strip()
+        return cabeca if re.fullmatch(r'[a-f0-9]{40}', cabeca) else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _ia_da_rodada(root, case, rodada) -> dict | None:
+    """O modelo e as ferramentas "como informados no registro da rodada"; ``None`` (e nunca um palpite) se a rodada não os registrou."""
+    try:
+        registro = ler_json(dentro(root, f'execucoes/{case}/{rodada}/saidas/codex_execucao.json'))
+    except (OSError, ValueError, TypeError):
+        return None
+    achados = {k: registro[k] for k in ('modelo', 'ferramentas', 'versao_codex', 'esforco') if isinstance(registro, dict) and registro.get(k) is not None}
+    return achados or None
+
+
+def gerar_interno(root, data, conta=None, agora: datetime | None = None, pdf=None) -> dict:
+    """``dossie-gerar-interno``: ``{caso, requisicao_id, autor?, texto_id}``. Repetir a mesma tentativa devolve a geração que ela fez."""
+    if not isinstance(data, dict) or set(data) - {'caso', 'requisicao_id', 'autor', 'texto_id'}:
+        raise ValueError('Campos inválidos na geração do dossiê.')
+    return _gerar(root, data, conta, 'interno', None, agora, pdf)
+
+
+def _gerar(root, data, conta, versao, destinatario, agora, pdf_da_geracao):
+    agora = agora or datetime.now(timezone.utc)
+    case, rid, texto_id = data.get('caso'), data.get('requisicao_id'), data.get('texto_id')
+    pasta = _pasta(root, case)
+    if not isinstance(rid, str) or not re.fullmatch(r'[a-f0-9]{32}', rid):
+        raise ValueError('Identidade de salvamento inválida.')
+    identificador = 'Z' + rid
+    if dentro(pasta, identificador).exists():
+        return detalhe(root, case, identificador)  # a mesma tentativa: devolve a geração que ela fez
+    quem = caderno.autoria(conta, data.get('autor'), 'Autor da geração')
+    modelo = dossie.montar(root, case, texto_id, conferir_hashes=True, agora=agora)
+    protegidos = {i for i, o in origens.por_documento(root, case).items() if o['tipo'] == 'fonte_protegida'}
+    citados = {e['documento_id'] for a in modelo['afirmacoes'] for e in a['evidencias'] if e.get('disponivel')}
+    incluidos, nao_incluidos = dossie_pacote.arquivos_dos_documentos(root, case, citados, protegidos)
+    with caderno._trava(pasta):
+        existentes = [i for i in COLECAO.listar(root, case) if not i['divergente'] and i['estado']['texto_id'] == texto_id
+                      and i['estado']['versao_do_dossie'] == versao]
+        numero = len(existentes) + 1
+        publicacao = modelo['cabecalho']['publicacao']
+        modelo['pacote'] = {'arquivos': [{k: a[k] for k in ('caminho', 'sha256', 'bytes', 'documento_id', 'tipo')} for a in incluidos],
+                            'nao_incluidos': nao_incluidos}
+        modelo['geracao'] = {'id': identificador, 'numero': numero, 'versao': versao, 'destinatario': destinatario, 'gerado_por': quem['autor'],
+                             'gerado_em_utc': agora.isoformat(timespec='seconds')}
+        modelo['vlado'] = {'versao_dos_prompts': comum.VERSAO_PROMPTS, 'commit': _commit_do_vlado()}
+        modelo['cabecalho']['ia_como_informada_no_registro_da_rodada'] = {
+            r: _ia_da_rodada(root, case, r.split('/')[0]) for r in modelo['cabecalho']['rodadas_usadas']}
+        json_bytes = dossie_pacote.json_do_dossie(modelo)
+        pdf_bytes = pdf_da_geracao(modelo) if callable(pdf_da_geracao) else pdf_da_geracao
+        pacote, arquivos = dossie_pacote.montar_pacote(json_bytes, pdf_bytes, incluidos)
+        estado = {'texto_id': texto_id, 'versao_do_dossie': versao, 'numero': numero, 'destinatario': destinatario,
+                  'publicacao_id': publicacao and publicacao['id'], 'texto_publicado_sha256': publicacao and publicacao['texto_sha256'],
+                  'json_sha256': dossie_pacote.sha256_de(json_bytes), 'pdf_sha256': pdf_bytes is not None and dossie_pacote.sha256_de(pdf_bytes) or None,
+                  'pacote_sha256': dossie_pacote.sha256_de(pacote), 'pacote_bytes': len(pacote), 'arquivos': arquivos,
+                  'afirmacoes': modelo['resumo']['afirmacoes'], 'incompletas': modelo['resumo']['incompletas'],
+                  'bloqueiam_a_entrega': modelo['resumo']['bloqueiam_a_entrega'], 'antes_da_publicacao': modelo['cabecalho']['antes_da_publicacao']}
+        with pasta_preparacao(pasta, '.preparacao_') as staging:
+            destino = staging / identificador
+            destino.mkdir()
+            (destino / 'pacote.zip').write_bytes(pacote)
+            (destino / 'dossie.json').write_bytes(json_bytes)
+            if pdf_bytes is not None:
+                (destino / 'dossie.pdf').write_bytes(pdf_bytes)
+            destino.rename(dentro(pasta, identificador))
+        try:
+            COLECAO.salvar(root, {'caso': case, 'requisicao_id': rid, 'autor': data.get('autor'), **estado}, 'criar', conta)
+        except Exception:
+            shutil.rmtree(dentro(pasta, identificador), ignore_errors=True)  # sem registro não fica arquivo órfão
+            raise
+    return detalhe(root, case, identificador)

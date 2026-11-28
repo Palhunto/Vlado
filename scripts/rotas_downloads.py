@@ -22,12 +22,15 @@ from comum import dentro
 import apuracao
 import caderno
 import diligencias
+import dossies
 import exportar_apuracao
+import rotas_dossie
 import rotas_tabelas
+from rotas_evidencia import _caso
 from indice_sqlite import caminho_rodada
 
 ORIGINAIS = ('apuracao-original', 'diligencias-original', 'caderno-original')
-OPERACOES = ('apuracao-exportar', rotas_tabelas.EXPORTAR, *ORIGINAIS)
+OPERACOES = ('apuracao-exportar', rotas_tabelas.EXPORTAR, *ORIGINAIS, *rotas_dossie.BAIXAR)
 # Answered by ``executar`` with a validated passage or evidence; the file goes out here.
 ORIGINAIS_PASSAGEM = ('original', 'achados-original')
 
@@ -59,6 +62,13 @@ class RotasDownloads:
                 content = path.read_bytes()
             self._send(200, content, 'application/octet-stream',
                        {'Content-Disposition': f'attachment; filename="original{path.suffix}"'})
+        elif operation in rotas_dossie.BAIXAR:
+            if not isinstance(data, dict) or set(data) - {'caso', 'id', 'arquivo'}:
+                raise ValueError('Campos inválidos no pedido do arquivo do dossiê.')
+            with self.server.cadastro_lock:
+                caso = _caso(self.server.root, data.get('caso'), principal['casos'])
+                conteudo, nome, mime = dossies.arquivo(self.server.root, caso, data.get('id'), data.get('arquivo'))
+            self._send(200, conteudo, mime, {'Content-Disposition': f'attachment; filename="{nome}"'})
         else:
             raise ValueError('Operação de arquivo desconhecida.')
 

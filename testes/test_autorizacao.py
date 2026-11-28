@@ -56,6 +56,7 @@ SO_ADMIN = (
     'redacao-vincular', 'redacao-revisar', 'redacao-classificar', 'redacao-justificar',
     # The published story (scripts/rotas_dossie.py): admin only.
     'publicacao-listar', 'publicacao-ver', 'publicacao-registrar', 'publicacao-corrigir', 'origem-listar', 'origem-registrar', 'ocr-listar', 'ocr-conferir', 'outro-lado-listar', 'outro-lado-registrar', 'dossie-resumo',
+    'dossie-geracoes', 'dossie-gerar-interno', 'dossie-baixar',
     # Interviews and information requests (scripts/rotas_redacao.py): admin only.
     'entrevistas-lacunas', 'entrevistas-listar', 'entrevistas-detalhe', 'entrevistas-exportar',
     'entrevistas-preparar', 'entrevistas-editar', 'entrevistas-responder',
