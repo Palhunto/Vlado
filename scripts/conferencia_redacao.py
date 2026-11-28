@@ -224,7 +224,7 @@ def _reconciliar(identificador, versao, texto, anteriores):
     normais = {a['id']: _normal(a['texto']) for a in livres}
     letras = {k: Counter(v) for k, v in normais.items()}
     todos = len(pendentes) * len(livres) <= TETO_DE_PARES
-    comparador = difflib.SequenceMatcher(None, autojunk=False)
+    comparador = difflib.SequenceMatcher(None)  # o autojunk padrão: sem ele uma frase longa sem ponto leva dezenas de segundos (50 mil caracteres: 39 s)
     for i in pendentes:
         segment = segments[i]
         base = _normal(segment['texto'])
@@ -695,6 +695,7 @@ def previa_nova_versao(root, case, texto_id, texto) -> dict:
         else:
             inseridas.append({'frase': n['texto']})
     removidas = [{'identificador': identificadores[a['id']], 'frase': a['texto'], 'perde_a_revisao': _revisao_perdida(a, historico),
+                  'perde_os_vinculos': len(a['evidencias']),  # a frase sai do texto e leva os vínculos com ela (a reaberta os mantém)
                   'pedido_de_ajuste_aberto': a['id'] in pedidos} for i, a in antigas.items() if i not in ids_novos]
     afetadas = sum(1 for x in (*reabertas, *removidas) if x['perde_a_revisao'])
     return {'caso': case, 'id': texto_id, 'versao_atual': atual['versao'], 'versao_nova': atual['versao'] + (1 if novo_texto != atual['texto'] else 0),

@@ -74,6 +74,18 @@ class FuncaoUnicaTest(Base):
         with patch('acesso.posse', side_effect=OSError('sem banco de contas')):
             self.assertEqual(limites.documentos_por_apuracao(self.root, 'alpha')['limite'], 50)
 
+    def test_o_banco_de_contas_e_o_do_acesso_mesmo_com_vlado_acesso_fora_da_pasta_padrao(self):
+        """Coruja (R1 de 378521d): o caminho fixo acesso/contas.sqlite fazia o ajuste da redação sumir quando VLADO_ACESSO aponta para fora."""
+        import os
+        fora = self.root / 'dados_de_acesso'
+        fora.mkdir()
+        (fora / 'contas.sqlite').write_bytes(b'')
+        com_config(self.root, limites={'documentos_por_apuracao': 50, 'documentos_por_apuracao_por_organizacao': {'redacao-a': 500}})
+        with patch.dict(os.environ, {'VLADO_ACESSO': str(fora / 'acesso.json')}), patch('acesso.posse', return_value={'organizacao': 'redacao-a'}):
+            self.assertEqual(limites.documentos_por_apuracao(self.root, 'alpha'), {'limite': 500, 'de_onde': 'organizacao'})
+        with patch.dict(os.environ, {'VLADO_ACESSO': str(self.root / 'outro_lugar' / 'acesso.json')}), patch('acesso.posse', return_value={'organizacao': 'redacao-a'}):
+            self.assertEqual(limites.documentos_por_apuracao(self.root, 'alpha')['de_onde'], 'instalacao', 'sem banco no caminho do acesso: não consulta')
+
     def test_a_configuracao_invalida_e_recusada(self):
         for ruim in ({'documentos_por_apuracao': 0}, {'documentos_por_apuracao': '200'}, {'documentos_por_apuracao_por_organizacao': [1]},
                      {'documentos_por_apuracao_por_organizacao': {'a': 0}}, {'documentos_por_apuracao_por_organizacao': {'': 5}},

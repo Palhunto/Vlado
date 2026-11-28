@@ -58,6 +58,15 @@ class PreviaTest(Fixo):
         self.assertEqual((removida['identificador'], removida['frase'], removida['perde_a_revisao']), ('AF-alpha-03', 'A obra parou em março.', None))
         self.assertEqual((p['revisoes_afetadas'], p['precisa_confirmar'], p['confirmar_reabertura']), (1, True, 1))
 
+    def test_a_frase_removida_diz_que_perde_os_vinculos_e_a_reaberta_os_mantem(self):
+        """Coruja (N1 de ccd4ca7): sair do texto leva os vínculos da frase; reabrir não."""
+        p = self.previa('A fonte declara valor 12. A obra parou em março.')  # a 2ª (com a evidência E002) sai
+        removida = next(x for x in p['removidas'] if x['identificador'] == 'AF-alpha-02')
+        self.assertEqual(removida['perde_os_vinculos'], 1)
+        r = self.previa('A fonte declara valor 12 milhões. O valor foi pago em 2021. A obra parou em março.')
+        self.assertEqual([x['vinculos_que_seguem'] for x in r['reabertas']], [1])
+        self.assertTrue(all(x['perde_os_vinculos'] == 0 for x in self.previa('A fonte declara valor 12.')['removidas'] if x['identificador'] == 'AF-alpha-03'))
+
     def test_a_frase_removida_com_pedido_de_ajuste_aberto_aparece_com_a_revisao_que_se_perde(self):
         self.record = redacao.revisar(self.root, self.base(id=self.record['id'], anterior_sha256=self.record['sha256'],
                                                            afirmacao_id=self.record['estado']['afirmacoes'][2]['id'], decisao='precisa_de_ajuste',
@@ -223,6 +232,33 @@ class DesempenhoTest(unittest.TestCase):
         t0 = time.time()
         redacao._reconciliar('Ctexto', 2, novo, claims)
         self.assertLess(time.time() - t0, 4.0, 'meta: 2 s; o dobro de folga para a máquina lenta')
+
+
+class FraseLongaTest(unittest.TestCase):
+    def test_uma_frase_de_50_mil_caracteres_sem_ponto_reconcilia_em_menos_de_dois_segundos(self):
+        """Coruja (B1 de ccd4ca7): o SequenceMatcher sem autojunk levava 39 s numa frase longa sem ponto (50 mil caracteres)."""
+        import random
+        import time
+        sorteio = random.Random(3)
+        palavras = ' '.join(sorteio.choice(PALAVRAS) for _ in range(7000))[:50000]
+        antigo = palavras + '.'
+        novo = palavras[:25000] + ' acrescentada no meio' + palavras[25000:] + '.'
+        claims = [redacao._nova('Ctexto', 1, i, s) for i, s in enumerate(redacao.dividir(antigo))]
+        self.assertEqual(len(claims), 1, 'uma frase só, sem ponto no meio')
+        t0 = time.time()
+        resultado = redacao._reconciliar('Ctexto', 2, novo, claims)
+        self.assertLess(time.time() - t0, 2.0)
+        self.assertEqual((len(resultado), resultado[0]['reaberta'], resultado[0]['anterior_id']), (1, True, claims[0]['id']), 'continua achando a antiga')
+
+    def test_a_previa_com_frase_longa_tambem_e_rapida(self):
+        import random
+        import time
+        sorteio = random.Random(4)
+        antigo = ' '.join(sorteio.choice(PALAVRAS) for _ in range(5000))[:30000] + '.'
+        claims = [redacao._nova('Ctexto', 1, i, s) for i, s in enumerate(redacao.dividir(antigo))]
+        t0 = time.time()
+        redacao._reconciliar('Ctexto', 2, antigo.replace('obra', 'ponte', 3), claims)
+        self.assertLess(time.time() - t0, 2.0)
 
 
 class UmaContaSoTest(Fixo):

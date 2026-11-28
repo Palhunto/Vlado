@@ -68,7 +68,7 @@ def documentos_por_apuracao(root: Path, caso=None) -> dict:
         try:
             import acesso  # adiado: o módulo de contas importa este
             # Só consulta se o banco de contas existe: abrir um banco que não existe o cria, e uma leitura pura não grava nada.
-            posse = acesso.posse(Path(root), caso) if (Path(root) / 'acesso' / 'contas.sqlite').is_file() else None
+            posse = acesso.posse(Path(root), caso) if acesso.caminho_bd(Path(root)).is_file() else None  # o caminho que o módulo usa (VLADO_ACESSO)
         except (ImportError, OSError, ValueError, sqlite3.Error):  # sem o banco de contas (modo local) não há redação: vale o da instalação
             posse = None
         organizacao = (posse or {}).get('organizacao')
