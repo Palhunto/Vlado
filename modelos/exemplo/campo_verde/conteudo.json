@@ -1,0 +1,70 @@
+{
+  "esquema": 1,
+  "titulo": "Exemplo: Estrada do Campo Verde",
+  "titulo_en": "Example: Estrada do Campo Verde",
+  "aviso": "Exemplo com documentos fictícios.",
+  "aviso_en": "Example with fictitious documents.",
+  "documentos": [
+    {"arquivo": "documentos/contrato_041_2025_sintetico.pdf", "leitura": "nativa"},
+    {"arquivo": "documentos/medicao_03_digitalizada_sintetica.pdf", "leitura": "ocr", "ocr": "ocr_medicao.json"},
+    {"arquivo": "documentos/aditivo_01_sintetico.pdf", "leitura": "nativa"}
+  ],
+  "pergunta": "Quanto a Prefeitura de Vila Serena contratou para pavimentar a Estrada do Campo Verde, quanto o aditivo acrescentou e quanto já foi pago?",
+  "achados": [
+    {"id": "A001", "subquestao": "Qual é o valor contratado?",
+     "redacao": "O Contrato 041/2025 fixa o valor global de R$ 8.750.000,00 para pavimentar 12,4 km da Estrada do Campo Verde.",
+     "natureza": "declaracao_documental", "limitacoes": "Valor contratado, não valor pago.",
+     "evidencias": [{"busca": "Valor global", "documento": 0, "trecho": "Valor global: R$ 8.750.000,00 (oito milhoes, setecentos e cinquenta mil reais).", "papel": "suporte",
+                     "justificativa": "O contrato declara o valor global.", "atribuicao": "Contrato 041/2025 (fictício)"}]},
+    {"id": "A002", "subquestao": "Quanto o aditivo acrescentou?",
+     "redacao": "O primeiro termo aditivo acrescenta R$ 2.187.500,00, 25% do valor original, e eleva o valor global a R$ 10.937.500,00.",
+     "natureza": "declaracao_documental", "limitacoes": "O aditivo é de 18 de setembro de 2025; o corpus não traz aditivos posteriores.",
+     "evidencias": [{"busca": "Acrescimo de valor", "documento": 2, "trecho": "Acrescimo de valor: R$ 2.187.500,00 (25% do valor original).", "papel": "suporte",
+                     "justificativa": "O aditivo declara o acréscimo.", "atribuicao": "Primeiro termo aditivo (fictício)"},
+                    {"busca": "Novo valor global", "documento": 2, "trecho": "Novo valor global: R$ 10.937.500,00.", "papel": "suporte",
+                     "justificativa": "O aditivo declara o novo valor.", "atribuicao": "Primeiro termo aditivo (fictício)"}]},
+    {"id": "A003", "subquestao": "Por que o valor aumentou?",
+     "redacao": "Segundo o aditivo, o acréscimo se justifica por chuvas acima da média e pela revisão do projeto de drenagem.",
+     "natureza": "alegacao_atribuida", "limitacoes": "Justificativa declarada pela Prefeitura; o corpus não a confirma.",
+     "evidencias": [{"busca": "Justificativa declarada", "documento": 2, "trecho": "Justificativa declarada: chuvas acima da media e revisao do projeto de drenagem.", "papel": "suporte",
+                     "justificativa": "O aditivo atribui a justificativa.", "atribuicao": "Primeiro termo aditivo (fictício)"}]},
+    {"id": "A004", "subquestao": "Quanto já foi pago?",
+     "redacao": "O valor já pago não está estabelecido no texto pesquisável dos documentos.",
+     "natureza": "pendencia", "limitacoes": "O boletim de medição é digitalizado: conferir o original na página 1.",
+     "evidencias": []}
+  ],
+  "revisoes": [
+    {"achado_id": "A001", "suporte": "sustentado", "motivo": "O trecho do contrato traz o valor exato.", "acao": "manter"},
+    {"achado_id": "A002", "suporte": "sustentado", "motivo": "Os dois trechos do aditivo trazem o acréscimo e o novo valor.", "acao": "manter"},
+    {"achado_id": "A003", "suporte": "sustentado", "motivo": "A justificativa está atribuída ao aditivo, como a redação diz.", "acao": "manter"},
+    {"achado_id": "A004", "suporte": "nao_sustentado", "motivo": "Nenhum trecho pesquisável traz o valor pago.", "acao": "pendencia"}
+  ],
+  "briefing": [
+    "Rodada R001 da apuração de exemplo, com documentos fictícios.",
+    "",
+    "## Resposta direta",
+    "",
+    "O Contrato 041/2025 fixa o valor global de R$ 8.750.000,00 para pavimentar 12,4 km da Estrada do Campo Verde. [A001@v1] [fonte:{E001}]",
+    "",
+    "O primeiro termo aditivo acrescenta R$ 2.187.500,00, 25% do valor original, e eleva o valor global a R$ 10.937.500,00. [A002@v1] [fonte:{E002}] [fonte:{E003}]",
+    "",
+    "Segundo o aditivo, o acréscimo se justifica por chuvas acima da média e pela revisão do projeto de drenagem. [A003@v1] [fonte:{E004}]",
+    "",
+    "## Lacunas e diligências",
+    "",
+    "O valor já pago não foi localizado no texto pesquisável (A004 v1, pendência). O boletim de medição é digitalizado: conferir o original. Pedir à Secretaria de Obras o extrato de pagamentos do contrato."
+  ],
+  "sugestao": {"chave": "C1", "tipo": "organizacao", "achado_id": "A001", "evidencias": ["E001"],
+               "campos": {"nome": "Construtora Horizonte Azul Ltda.", "variantes": ["Construtora Horizonte Azul"]}},
+  "diligencia": {"achado_id": "A004", "acao": "Pedir à Secretaria de Obras de Vila Serena o extrato de pagamentos do Contrato 041/2025.",
+                 "responsavel": "Pessoa da apuração", "prazo": null},
+  "texto_materia": {
+    "titulo": "Estrada do Campo Verde fica 25% mais cara",
+    "frases": [
+      {"texto": "O contrato da Estrada do Campo Verde vale R$ 8.750.000,00.", "sinal": "com_fonte", "evidencia": "E001"},
+      {"texto": "O aditivo acrescentou R$ 3.000.000,00 ao contrato.", "sinal": "exagero", "evidencia": "E002"},
+      {"texto": "A obra está atrasada desde o início.", "sinal": "sem_fonte", "evidencia": null},
+      {"texto": "O novo valor global é de R$ 10.937.500,00.", "sinal": "revisada", "evidencia": "E003"}
+    ]
+  }
+}
