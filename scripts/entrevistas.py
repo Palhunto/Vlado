@@ -23,7 +23,7 @@ import hipoteses
 SITUACOES = ('aberta', 'respondida', 'parcial', 'sem_resposta')
 RESPOSTAS = SITUACOES[1:]
 COM_FONTE = ('respondida', 'parcial')
-TIPOS = diligencias.TIPOS
+TIPOS = ('entrevista', 'pedido_informacao', 'pedido_lai')  # o outro lado (diligencias.TIPOS) tem o seu registro, em outro_lado.py
 ROTULOS = {'entrevista': 'Entrevista', 'pedido_informacao': 'Pedido de informação', 'pedido_lai': 'Pedido via LAI'}
 FORMATOS = ('pauta', 'pedido')
 PADROES = {'origem': None, 'motivo': None, 'pergunta': None, 'evidencias': [], 'diligencia_id': None,
@@ -349,8 +349,27 @@ def _md(text):
     return re.sub(r'([\\`*_\[\]<>#|])', r'\\\1', ' '.join(str(text).split()))
 
 
-def exportar(root, case, ids, formato='pauta'):
-    """Pauta (documento interno, com motivos e evidências) ou pedido (só as perguntas) em Markdown."""
+def _perfil_do_pedido(root, case, items, ente):
+    """O perfil conferido que o texto do pedido via LAI cita: o do ente que a pessoa indicou (``ente``) ou, sem ele, o do pedido já
+    registrado para as diligências escolhidas (se todas têm o mesmo perfil). Sem perfil, o texto não afirma número de dias."""
+    import lai
+    import lai_registro  # lai_registro importa este módulo para o texto do recurso: a leitura entra aqui, na hora
+    if ente is not None:
+        resumo = lai_registro._perfil_do_ente(lai_registro._ente(ente))
+        return lai.carregar_perfil(resumo['id']) if resumo else None
+    perfis = {}
+    for item in items:
+        perfil = lai_registro.perfil_da_diligencia(root, case, item['diligencia'].get('id'))
+        if perfil is not None and perfil.get('conferido'):
+            perfis[perfil['id']] = perfil
+    return next(iter(perfis.values())) if len(perfis) == 1 else None
+
+
+def exportar(root, case, ids, formato='pauta', ente=None):
+    """Pauta (documento interno, com motivos e evidências) ou pedido (só as perguntas) em Markdown.
+
+    O texto do pedido via LAI diz o prazo de resposta do perfil do ente (``ente``: esfera, poder, UF e município, ou o do pedido
+    já registrado), com a norma e o artigo de cada prazo (``lai_texto``)."""
     if formato not in FORMATOS:
         raise ValueError('Formato de exportação inválido: use pauta ou pedido.')
     if not isinstance(ids, list) or not 1 <= len(ids) <= LIMITE_EXPORTACAO or len(set(map(str, ids))) != len(ids):
@@ -374,8 +393,8 @@ def exportar(root, case, ids, formato='pauta'):
         if deadlines:
             lines += [f'Peço, se possível, resposta até {deadlines[0]}.', '']
         if kind == 'pedido_lai':
-            lines += ['O prazo legal de resposta é de até 20 dias, prorrogável por mais 10 mediante justificativa '
-                      '(art. 11 da Lei nº 12.527/2011).', '']
+            import lai_texto
+            lines += [*lai_texto.prazos_do_pedido(_perfil_do_pedido(root, case, items, ente)), '']
         lines += ['Atenciosamente,', '', '[nome, veículo e contato de quem solicita]', '']
         name = f'pedido_{case}_{today}.md'
     else:

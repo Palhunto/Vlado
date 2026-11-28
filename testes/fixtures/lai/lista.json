@@ -1,0 +1,87 @@
+{
+ "caso": "alpha",
+ "hoje": "2026-12-23",
+ "pedidos": [
+  {
+   "avisos": [
+    {
+     "codigo": "resposta_vence",
+     "data": "2026-12-28",
+     "dias": 5,
+     "instancia": null,
+     "nivel": "info",
+     "texto": "O prazo de 20 dias para a resposta, previsto em Lei 12.527/2011; Decreto 7.724/2012 (art. 11, § 1º; art. 15, § 1º), vence em 5 dias (28/12/2026)."
+    },
+    {
+     "codigo": "portaria_do_ano_pendente",
+     "data": null,
+     "dias": null,
+     "instancia": null,
+     "nivel": "info",
+     "texto": "A portaria anual do MGI de 2027 ainda não foi publicada (conferido em 27/11/2026). Constam os feriados de data fixa em lei; a Sexta-Feira da Paixão consta porque a administração federal a observou como feriado nacional na portaria de 2026, e deve ser conferida quando a portaria de 2027 sair."
+    },
+    {
+     "codigo": "pontos_facultativos_ausentes",
+     "data": null,
+     "dias": null,
+     "instancia": null,
+     "nivel": "atencao",
+     "texto": "A portaria dos pontos facultativos federais de 2027 não está cadastrada: o prazo não os considera. Confirme os dias sem expediente do órgão."
+    }
+   ],
+   "conta_no_contador": true,
+   "diligencia_id": "Gaa6aa3e531e24defbf6f63d02f377f14",
+   "ente": {
+    "esfera": "federal",
+    "poder": "executivo"
+   },
+   "id": "L1cfe6a8e4c4d4c44b4b8c98615acb6c8",
+   "identidade_preservada": false,
+   "orgao": "Secretaria Nacional de Transporte Escolar",
+   "perfil": {
+    "conferido": true,
+    "id": "federal-executivo",
+    "informado_por": null,
+    "sha256": "808f9a55db7ffa86cf0e44622c23044914fe3918adfd8f02ff7bdf8a7f3a2c7a",
+    "versao": "2026-11-27.1"
+   },
+   "pode_duplicar": false,
+   "protocolo": {
+    "canal": "falabr",
+    "canal_outro": null,
+    "data": "2026-12-04",
+    "fuso": "America/Sao_Paulo",
+    "hora": "20:10",
+    "numero": "00000.000123/2026-01"
+   },
+   "proximo_prazo": {
+    "data": "2026-12-28",
+    "dias": 5,
+    "estado": "ate_5_dias",
+    "etapa": "resposta",
+    "nome": "Resposta do órgão",
+    "norma": "Lei 12.527/2011; Decreto 7.724/2012 (art. 11, § 1º; art. 15, § 1º)",
+    "segunda_data": {
+     "data": "2027-01-06",
+     "norma": "Lei 12.527/2011 (art. 11, § 2º)",
+     "rotulo": "com_prorrogacao"
+    },
+    "tipo_do_prazo": null
+   },
+   "refaz": null,
+   "registrado_em_utc": "2026-11-28T12:19:15+00:00",
+   "registrado_por": "Ana Lima",
+   "selo": "vence",
+   "situacao": "aguardando_resposta",
+   "veio_de": null,
+   "vencido": false,
+   "versao_nova_do_perfil": null
+  }
+ ],
+ "resumo": {
+  "ilegiveis": 0,
+  "vencem": 1,
+  "vencidos": 0
+ },
+ "total": 1
+}

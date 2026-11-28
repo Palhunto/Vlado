@@ -3,7 +3,8 @@
 ``vem_de`` (optional, set when the follow-up is created, never changed): where a request that has no home of its own
 in a board comes from, so that the same origin never gives two requests, whoever asks, from whichever browser or tab:
 ``{"tipo": "lacuna", "hipotese_id", "texto"}`` (a gap of a hypothesis, the automatic ones included) or
-``{"tipo": "comparacao", "chave"}`` (a comparison between processes still to be checked; the key is the screen's).
+``{"tipo": "comparacao", "chave"}`` (a comparison between processes still to be checked; the key is the screen's) or
+``{"tipo": "pedido_lai", "pedido"}`` (the LAI request that a duplicate redoes; the same lost request never gives two).
 Creating again from the same origin answers the request that exists (``existente: true``, nothing written), unless
 that one was cancelled: a cancelled request frees the origin. ``pedidos_por_origem`` lists them without reading
 every follow-up whole, for the board to show "Ver pedido" from the server."""
@@ -20,7 +21,8 @@ from registros_achados import carregar
 ID = r'G[a-f0-9]{32}'
 ESTADOS = ('a_solicitar', 'em_andamento', 'aguardando_resposta', 'resposta_recebida', 'concluida', 'cancelada')
 # Campos opcionais de diligências de contato (entrevistas.py). Diligências antigas não os têm e continuam válidas.
-TIPOS = ('entrevista', 'pedido_informacao', 'pedido_lai')
+# ``outro_lado``: o contato com quem a matéria cita ou acusa (dossiê, R-DOS-5); o que o dossiê precisa dele fica em ``outro_lado.py``.
+TIPOS = ('entrevista', 'pedido_informacao', 'pedido_lai', 'outro_lado')
 ID_PERGUNTA = r'J[a-f0-9]{32}'
 CAMPOS_CONTATO = ('tipo', 'destinatario', 'pergunta_id')
 
@@ -30,7 +32,7 @@ def _contato(data):
     if not any(k in data for k in CAMPOS_CONTATO):
         return {}
     if data.get('tipo') not in TIPOS:
-        raise ValueError('Escolha o tipo de contato: entrevista, pedido de informação ou pedido via LAI.')
+        raise ValueError('Escolha o tipo de contato: entrevista, pedido de informação, pedido via LAI ou outro lado.')
     question = data.get('pergunta_id')
     if question is not None and (not isinstance(question, str) or not re.fullmatch(ID_PERGUNTA, question)):
         raise ValueError('Pergunta de origem da diligência inválida.')
@@ -38,7 +40,7 @@ def _contato(data):
             'pergunta_id': question}
 
 
-def _vem_de(root, case, value, *, existe=True):
+def _vem_de(root, case, value, *, existe=True, interno=False):
     """The origin of a request in its canonical shape, or ValueError. ``existe``: the hypothesis must be in the case
     (not asked again when an old record is read back)."""
     if isinstance(value, dict) and value.get('tipo') == 'lacuna' and set(value) == {'tipo', 'hipotese_id', 'texto'}:
@@ -51,6 +53,15 @@ def _vem_de(root, case, value, *, existe=True):
         return {'tipo': 'lacuna', 'hipotese_id': hipotese, 'texto': caderno._texto(value['texto'], 'Lacuna', 1000)}
     if isinstance(value, dict) and value.get('tipo') == 'comparacao' and set(value) == {'tipo', 'chave'}:
         return {'tipo': 'comparacao', 'chave': caderno._texto(value['chave'], 'Comparação', 400)}
+    if isinstance(value, dict) and value.get('tipo') == 'pedido_lai' and set(value) == {'tipo', 'pedido'}:
+        # O pedido de LAI que este refaz (duplicado de um pedido perdido). Só a duplicação (lai_registro.duplicar, que confere que o pedido
+        # perdeu o prazo e que ainda não foi refeito) cria uma origem assim; quem cria pela rota das diligências é recusado. Ler uma
+        # diligência já gravada (``existe=False``) segue valendo.
+        if existe and not interno:
+            raise ValueError('Origem do pedido inválida: um pedido de LAI só se refaz pela duplicação do pedido que perdeu o prazo.')
+        if not isinstance(value['pedido'], str) or not re.fullmatch(r'L[a-f0-9]{32}', value['pedido']):
+            raise ValueError('Origem do pedido inválida: pedido de LAI.')
+        return {'tipo': 'pedido_lai', 'pedido': value['pedido']}
     raise ValueError('Origem do pedido inválida.')
 
 
@@ -246,7 +257,7 @@ def itens_da_conta(root, conta, casos):
     return itens
 
 
-def salvar(root, data, operation='criar', conta=None):
+def salvar(root, data, operation='criar', conta=None, *, confiavel=False):
     fields = {'caso', 'requisicao_id', 'autor', 'observacao'}
     fields |= ({'origem', 'acao', 'responsavel', 'prazo', 'vem_de', *CAMPOS_CONTATO} if operation == 'criar'
                else {'diligencia_id', 'anterior_sha256'})
@@ -261,7 +272,7 @@ def salvar(root, data, operation='criar', conta=None):
     identifier = 'G' + rid if operation == 'criar' else data.get('diligencia_id')
     if not isinstance(identifier, str) or not re.fullmatch(ID, identifier):
         raise ValueError('Diligência inválida.')
-    vem = _vem_de(root, case, data['vem_de']) if data.get('vem_de') is not None else None
+    vem = _vem_de(root, case, data['vem_de'], interno=confiavel) if data.get('vem_de') is not None else None
     who = caderno.autoria(conta, data.get('autor'), 'Autor da atualização')
     author = who['autor']
     note = caderno._texto(data.get('observacao', ''), 'Observação', 5000, vazio=operation == 'criar')

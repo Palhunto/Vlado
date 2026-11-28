@@ -38,10 +38,13 @@ import correio
 import rotas_achados
 import rotas_caderno
 import rotas_conversa
+import fonte_protegida
+import rotas_dossie
 import rotas_downloads
 import rotas_equipe
 import rotas_evidencia
 import rotas_gestao
+import rotas_lai
 import rotas_primeiro_uso
 import rotas_redacao
 import rotas_tabelas
@@ -64,7 +67,7 @@ from rotas_contas import (RotasContas, avisar_bloqueio_do_fator, OPERACOES_CONVI
                           COOKIE_PILOTO, CONTA_PROPRIA)
 from rotas_conversa import RotasConversa, RESPONDIDO, CAMPOS_INTERNOS_CONVERSA, _sem_internos  # noqa: F401
 import rotas_documentos
-from rotas_documentos import MAX_UPLOAD, catalogo, estado_do_aviso, receber_documentos  # noqa: F401
+from rotas_documentos import MAX_UPLOAD, catalogo, estado_do_aviso, ocr_de_imagens, receber_documentos  # noqa: F401
 from rotas_downloads import RotasDownloads
 import rotas_estaticas
 from rotas_estaticas import ASSETS, RotasEstaticas  # noqa: F401
@@ -119,21 +122,35 @@ CONSULTA_OPERACOES = ('analises', 'buscar', 'ler', 'cobertura', 'original', 'cad
 # whole data folder) and share cadastro_lock (trava_cadastro.TravaDaMesa), waiting only for a write in course; a
 # slow read of a large case no longer holds the Mesa of every newsroom. Any other operation keeps the lock alone.
 LEITURAS_PURAS = frozenset({
-    *rotas_evidencia.LEITURA, *rotas_tabelas.LEITURA, 'diligencias-listar',
-    'entrevistas-listar', 'entrevistas-detalhe', 'entrevistas-lacunas', 'redacao-listar',
+    *rotas_evidencia.LEITURA, *rotas_tabelas.LEITURA, *rotas_lai.LEITURA, *rotas_dossie.LEITURA, 'diligencias-listar',
+    'entrevistas-listar', 'entrevistas-detalhe', 'entrevistas-lacunas', 'redacao-listar', 'redacao-pendencias', 'redacao-nova-versao-previa',
     'continuidade-resumo'})  # this one is served in rotas_gestao, with the same shared lock
 CADASTRO_NA_FILA = ('cadastrar', 'preparar-pdfs')
 ROTAS_GET_COM_PARAMETROS = ('/api/catalogo', '/api/fila', '/api/cota')  # each one calls the gate where it is served
 # Every POST operation behind a session; anything else is 404 before the body is parsed.
 OPERACOES_API = (*rotas_conversa.OPERACOES, *apuracao.OPERACOES, *apuracao.OPERACOES_NOTAS, *CADERNO_OPERACOES,
                  *DILIGENCIAS_OPERACOES, *rotas_evidencia.OPERACOES, *rotas_tabelas.OPERACOES, *rotas_redacao.OPERACOES,
-                 *rascunhos.OPERACOES, *fontes_web.OPERACOES, *rotas_gestao.OPERACOES, 'sessao-sair',
+                 *rotas_lai.OPERACOES, *rotas_dossie.OPERACOES, *rascunhos.OPERACOES, *fontes_web.OPERACOES, *rotas_gestao.OPERACOES, 'sessao-sair',
                  *rotas_achados.OPERACOES, *CONSULTA_OPERACOES, *rotas_equipe.OPERACOES, *CONTA_PROPRIA,
                  *rotas_primeiro_uso.OPERACOES)
 registro_acesso.permitir_operacoes((*OPERACOES_API, *OPERACOES_PUBLICAS))  # SEG-02: o registro só aceita nomes que existem
 
 
 def executar(root, operation, data, conta=None, originais_abertos=None, casos=None, restrito=False):
+    """A resposta da operação, sem o nome recebido nem o nome do arquivo de documento de fonte protegida (``fonte_protegida``): em nenhum papel."""
+    resposta = _executar(root, operation, data, conta, originais_abertos, casos, restrito)
+    return fonte_protegida.ocultar(root, _caso_da_resposta(data, resposta), resposta)
+
+
+def _caso_da_resposta(data, resposta):
+    """A apuração de uma resposta: a do pedido ou, nas operações da conversa (que mandam só a conversa), a da própria conversa."""
+    caso = data.get('caso') if isinstance(data, dict) else None
+    if not caso and isinstance(resposta, dict) and isinstance(resposta.get('conversa'), dict):
+        caso = resposta['conversa'].get('caso')
+    return caso
+
+
+def _executar(root, operation, data, conta=None, originais_abertos=None, casos=None, restrito=False):
     """`conta` is the authenticated account ({'id', 'nome'}); None in local mode.
 
     `casos` is the account's reach (None only in the local mode, where the single operator reaches everything):
@@ -178,6 +195,12 @@ def executar(root, operation, data, conta=None, originais_abertos=None, casos=No
     if operation in rotas_redacao.OPERACOES:
         # Claim-by-claim review of the story text: human review only with the server's account; no model or network.
         return rotas_redacao.executar(root, operation, data, conta, casos)
+    if operation in rotas_dossie.OPERACOES:
+        # Verification dossier (the published story, ...): same case checks as the other boards; no model or network.
+        return rotas_dossie.executar(root, operation, data, conta, casos)
+    if operation in rotas_lai.OPERACOES:
+        # LAI requests: the deadline engine and the request record; the Mesa calculates and warns, nothing is sent; no model or network.
+        return rotas_lai.executar(root, operation, data, conta, casos)
     if operation in rascunhos.OPERACOES:
         # Unconfirmed drafts per account, case and screen; guests (casos is a list) keep only the question.
         return rascunhos.executar(root, operation, data, conta, casos, convidado=restrito)
@@ -185,7 +208,7 @@ def executar(root, operation, data, conta=None, originais_abertos=None, casos=No
         return receber_documentos(root, data, conta=conta)
     if operation == 'inventario':
         # The notice of secrecy: its current version and whether this account confirmed it in this case.
-        return {**inventario(root, data.get('caso')), 'aviso_sigilo': estado_do_aviso(root, data.get('caso'), conta)}
+        return {**inventario(root, data.get('caso')), 'aviso_sigilo': estado_do_aviso(root, data.get('caso'), conta), 'ocr_imagens': ocr_de_imagens()}
     if operation in fontes_web.OPERACOES:
         # Network access only for cases created in the "documentos + web" mode, on their single domain.
         return fontes_web.rota(root, operation, data)
@@ -811,10 +834,10 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
                        else 72 * 1024 * 1024 if operation in ('cadastrar', 'codex-documentos-cadastrar')
                        else 2 * 1024 * 1024 if operation in (*apuracao.OPERACOES, *apuracao.OPERACOES_NOTAS,
                                                              *rotas_tabelas.SALVAR, *rascunhos.SALVAR)
-                       else rotas_redacao.LIMITE_CORPO_TEXTO if operation in rotas_redacao.TEXTO
+                       else rotas_redacao.LIMITE_CORPO_TEXTO if operation in (*rotas_redacao.TEXTO, *rotas_dossie.TEXTO)
                        else 128 * 1024 if operation in ('caderno-salvar', 'diligencias-criar', 'diligencias-atualizar', 'diligencias-responder',
                                                      *rotas_evidencia.SALVAR, *rotas_evidencia.SUGESTOES,
-                                                     *rotas_redacao.SALVAR) else 32768)
+                                                     *rotas_redacao.SALVAR, *rotas_lai.SALVAR) else 32768)
             if not 0 < length <= maximum:
                 raise ValueError('Requisição vazia ou muito grande.')
             if em_fluxo:
@@ -909,6 +932,12 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
                         result = executar(self.server.root, operation, data, conta, abertos,
                                           casos=principal['casos'], restrito=concedido.restrito)
                 else:
+                    if operation == 'dossie-gerar-interno':
+                        # Os recortes do original levam cerca de meio segundo cada, no processo isolado: planeja sob a trava compartilhada, pede sem
+                        # trava nenhuma e só então toma a trava exclusiva para gravar (a geração acha os recortes prontos).
+                        with self.server.cadastro_lock.leitura(), pedido():
+                            pedidos_de_recorte = rotas_dossie.planejar_recortes(self.server.root, data, casos=principal['casos'])
+                        rotas_dossie.aquecer_recortes(pedidos_de_recorte)
                     with self.server.cadastro_lock:
                         result = executar(self.server.root, operation, data, conta, abertos, casos=principal['casos'],
                                           restrito=concedido.restrito)
@@ -919,6 +948,7 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
                 self._enviar_original(operation, data, conteudo, principal)
             else:
                 result = autorizacao.filtrar(self.server.root, self.server.modo, principal, operation, result)
+                result = fonte_protegida.ocultar(self.server.root, _caso_da_resposta(data, result), result)
                 estado = 400 if result.get('estado') == 'erro_consulta' else 200
                 if operation in EXPORTACOES_EM_JSON and estado == 200:
                     self._auditar_download('ok')  # recorded before answering: the answer is the delivery

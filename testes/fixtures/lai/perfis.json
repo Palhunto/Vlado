@@ -1,0 +1,424 @@
+{
+ "feriados": {
+  "nacionais": {
+   "2026": {
+    "dias": [
+     {
+      "base": "Lei 662/1949, art. 1º",
+      "data": "2026-01-01",
+      "nome": "Confraternização Universal"
+     },
+     {
+      "base": "Portaria MGI 11.460/2025, art. 1º, V (a Lei 9.093/1995, art. 2º, caput, trata a Sexta-Feira da Paixão como feriado religioso)",
+      "data": "2026-04-03",
+      "nome": "Paixão de Cristo"
+     },
+     {
+      "base": "Lei 662/1949, art. 1º, com a redação da Lei 10.607/2002",
+      "data": "2026-04-21",
+      "nome": "Tiradentes"
+     },
+     {
+      "base": "Lei 662/1949, art. 1º",
+      "data": "2026-05-01",
+      "nome": "Dia Mundial do Trabalho"
+     },
+     {
+      "base": "Lei 662/1949, art. 1º",
+      "data": "2026-09-07",
+      "nome": "Independência do Brasil"
+     },
+     {
+      "base": "Lei 6.802/1980, art. 1º",
+      "data": "2026-10-12",
+      "nome": "Nossa Senhora Aparecida"
+     },
+     {
+      "base": "Lei 662/1949, art. 1º, com a redação da Lei 10.607/2002",
+      "data": "2026-11-02",
+      "nome": "Finados"
+     },
+     {
+      "base": "Lei 662/1949, art. 1º",
+      "data": "2026-11-15",
+      "nome": "Proclamação da República"
+     },
+     {
+      "base": "Lei 14.759/2023",
+      "data": "2026-11-20",
+      "nome": "Dia Nacional de Zumbi e da Consciência Negra"
+     },
+     {
+      "base": "Lei 662/1949, art. 1º",
+      "data": "2026-12-25",
+      "nome": "Natal"
+     }
+    ],
+    "portaria": {
+     "artigo": "art. 1º, incisos I, V, VII, VIII, XI, XII, XIV, XV, XVI e XVIII",
+     "conferida_em": "2026-11-27",
+     "norma": "Portaria MGI nº 11.460, de 29 de dezembro de 2025",
+     "publicada_em": "2025-12-30",
+     "url": "https://www.in.gov.br/web/dou/-/portaria-mgi-n-11.460-de-29-de-dezembro-de-2025-678388627"
+    }
+   },
+   "2027": {
+    "aviso": "A portaria anual do MGI de 2027 ainda não foi publicada (conferido em 27/11/2026). Constam os feriados de data fixa em lei; a Sexta-Feira da Paixão consta porque a administração federal a observou como feriado nacional na portaria de 2026, e deve ser conferida quando a portaria de 2027 sair.",
+    "dias": [
+     {
+      "base": "Lei 662/1949, art. 1º",
+      "data": "2027-01-01",
+      "nome": "Confraternização Universal"
+     },
+     {
+      "a_conferir": true,
+      "base": "Prática da portaria anual do MGI (2026: Portaria 11.460/2025, art. 1º, V); a conferir na portaria de 2027",
+      "data": "2027-03-26",
+      "nome": "Paixão de Cristo"
+     },
+     {
+      "base": "Lei 662/1949, art. 1º, com a redação da Lei 10.607/2002",
+      "data": "2027-04-21",
+      "nome": "Tiradentes"
+     },
+     {
+      "base": "Lei 662/1949, art. 1º",
+      "data": "2027-05-01",
+      "nome": "Dia Mundial do Trabalho"
+     },
+     {
+      "base": "Lei 662/1949, art. 1º",
+      "data": "2027-09-07",
+      "nome": "Independência do Brasil"
+     },
+     {
+      "base": "Lei 6.802/1980, art. 1º",
+      "data": "2027-10-12",
+      "nome": "Nossa Senhora Aparecida"
+     },
+     {
+      "base": "Lei 662/1949, art. 1º, com a redação da Lei 10.607/2002",
+      "data": "2027-11-02",
+      "nome": "Finados"
+     },
+     {
+      "base": "Lei 662/1949, art. 1º",
+      "data": "2027-11-15",
+      "nome": "Proclamação da República"
+     },
+     {
+      "base": "Lei 14.759/2023",
+      "data": "2027-11-20",
+      "nome": "Dia Nacional de Zumbi e da Consciência Negra"
+     },
+     {
+      "base": "Lei 662/1949, art. 1º",
+      "data": "2027-12-25",
+      "nome": "Natal"
+     }
+    ],
+    "portaria": null
+   }
+  },
+  "pontos_facultativos_federais": {
+   "2026": {
+    "alteracoes": [
+     {
+      "conferida_em": "2026-11-28",
+      "norma": "Portaria MGI nº 8.821, de 26 de outubro de 2026",
+      "o_que": "transferiu o ponto facultativo do Dia do Servidor Público federal de quarta-feira, 28/10, para sexta-feira, 30/10",
+      "publicada_em": "2026-10-27",
+      "url": "https://www.in.gov.br/web/dou/-/portaria-mgi-n-8.821-de-26-de-outubro-de-2026-740421653"
+     }
+    ],
+    "dias": [
+     {
+      "data": "2026-02-16",
+      "nome": "Carnaval",
+      "parcial": null
+     },
+     {
+      "data": "2026-02-17",
+      "nome": "Carnaval",
+      "parcial": null
+     },
+     {
+      "data": "2026-02-18",
+      "nome": "Quarta-Feira de Cinzas",
+      "parcial": "ponto facultativo até as 14 horas",
+      "parcial_tipo": "abre_depois"
+     },
+     {
+      "data": "2026-04-20",
+      "nome": "Ponto facultativo",
+      "parcial": null
+     },
+     {
+      "data": "2026-06-04",
+      "nome": "Corpus Christi",
+      "parcial": null
+     },
+     {
+      "data": "2026-06-05",
+      "nome": "Ponto facultativo",
+      "parcial": null
+     },
+     {
+      "alterado_por": "Portaria MGI nº 8.821, de 26 de outubro de 2026",
+      "data": "2026-10-30",
+      "nome": "Dia do Servidor Público federal (transferido de 28/10)",
+      "parcial": null
+     },
+     {
+      "data": "2026-12-24",
+      "nome": "Véspera do Natal",
+      "parcial": "ponto facultativo após as 13 horas",
+      "parcial_tipo": "fecha_cedo"
+     },
+     {
+      "data": "2026-12-31",
+      "nome": "Véspera do Ano Novo",
+      "parcial": "ponto facultativo após as 13 horas",
+      "parcial_tipo": "fecha_cedo"
+     }
+    ],
+    "portaria": {
+     "artigo": "art. 1º, incisos II, III, IV, VI, IX, X, XIII (alterado pela Portaria MGI 8.821/2026), XVII e XIX",
+     "conferida_em": "2026-11-27",
+     "norma": "Portaria MGI nº 11.460, de 29 de dezembro de 2025",
+     "publicada_em": "2025-12-30",
+     "url": "https://www.in.gov.br/web/dou/-/portaria-mgi-n-11.460-de-29-de-dezembro-de-2025-678388627"
+    }
+   }
+  }
+ },
+ "perfis": [
+  {
+   "conferido_em": "2026-11-27",
+   "contagem": {
+    "inicio": "dia_seguinte",
+    "tipo_dia": "corrido"
+   },
+   "ente": {
+    "esfera": "federal",
+    "nome": "Poder Executivo federal",
+    "poder": "executivo"
+   },
+   "id": "federal-executivo",
+   "instancias": [
+    {
+     "id": "primeira",
+     "nome": "Superior hierárquico de quem decidiu"
+    },
+    {
+     "id": "segunda",
+     "nome": "Autoridade máxima do órgão ou entidade"
+    },
+    {
+     "id": "cgu",
+     "nome": "Controladoria-Geral da União"
+    },
+    {
+     "id": "cmri",
+     "nome": "Comissão Mista de Reavaliação de Informações"
+    }
+   ],
+   "normas": [
+    {
+     "id": "LAI",
+     "nome": "Lei 12.527/2011 (Lei de Acesso à Informação)",
+     "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2011/lei/l12527.htm"
+    },
+    {
+     "id": "DEC",
+     "nome": "Decreto 7.724/2012",
+     "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm"
+    },
+    {
+     "id": "L9784",
+     "nome": "Lei 9.784/1999 (processo administrativo federal, aplicada de forma subsidiária)",
+     "url": "https://www.planalto.gov.br/ccivil_03/leis/l9784.htm"
+    }
+   ],
+   "origem_da_conferencia": "Requisitos R-LAI da Lupa (pesquisa por IA; não é parecer jurídico) sobre o texto do Planalto lido em 27/11/2026. A regra do corte das 19h vem de material de capacitação da CGU, não de norma.",
+   "regras": [
+    {
+     "artigo": "art. 11, § 1º; art. 15, § 1º",
+     "campo": "resposta",
+     "conferida_em": "2026-11-27",
+     "dias": 20,
+     "norma": "Lei 12.527/2011; Decreto 7.724/2012",
+     "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2011/lei/l12527.htm"
+    },
+    {
+     "artigo": "art. 11, § 2º",
+     "campo": "prorrogacao",
+     "conferida_em": "2026-11-27",
+     "dias": 10,
+     "justificativa_exigida": true,
+     "norma": "Lei 12.527/2011",
+     "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2011/lei/l12527.htm"
+    },
+    {
+     "artigo": "art. 16",
+     "campo": "prorrogacao_antes_do_fim_do_prazo",
+     "conferida_em": "2026-11-27",
+     "dias": null,
+     "norma": "Decreto 7.724/2012",
+     "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm"
+    },
+    {
+     "artigo": "p. 31",
+     "campo": "corte_de_hora",
+     "conferida_em": "2026-11-27",
+     "dias": null,
+     "fuso": "America/Sao_Paulo",
+     "hora": "19:00",
+     "norma": "CGU, Profoco em Casa, Módulo III (material de capacitação, não norma)",
+     "nota": "regra da CGU em material de capacitação, não em norma",
+     "url": "https://www.gov.br/ouvidorias/pt-br/ouvidorias/capacitacao/profoco-em-casa/lives/2020_06_05_Mdulo_III_Chegouumpedidoeagora.pdf"
+    },
+    {
+     "artigo": "art. 66, § 1º",
+     "campo": "vencimento_em_dia_sem_expediente",
+     "conferida_em": "2026-11-27",
+     "dias": null,
+     "norma": "Lei 9.784/1999",
+     "url": "https://www.planalto.gov.br/ccivil_03/leis/l9784.htm"
+    },
+    {
+     "abre_depois": "com_expediente",
+     "artigo": "art. 66, § 1º",
+     "campo": "dias_de_expediente_parcial",
+     "conferida_em": "2026-11-27",
+     "dias": null,
+     "fecha_cedo": "sem_expediente",
+     "norma": "Lei 9.784/1999",
+     "nota": "Dia que abre depois (Quarta-Feira de Cinzas: ponto facultativo até as 14 horas): o órgão abre às 14h e fecha na hora normal, então tem expediente (Lei 9.784, art. 66, § 1º), salvo se a pessoa confirmar que fechou. Dia que fecha cedo (24/12 e 31/12, após as 13 horas): o expediente é encerrado antes da hora normal, então não tem. Trocar um valor aqui muda o cálculo de todos os pedidos novos, com uma versão nova do perfil.",
+     "url": "https://www.planalto.gov.br/ccivil_03/leis/l9784.htm"
+    },
+    {
+     "artigo": "art. 22, § 1º",
+     "autoridade": "autoridade de monitoramento (LAI, art. 40)",
+     "campo": "reclamacao_abre_apos",
+     "conferida_em": "2026-11-27",
+     "dias": 30,
+     "norma": "Decreto 7.724/2012",
+     "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm"
+    },
+    {
+     "artigo": "art. 22",
+     "autoridade": "autoridade de monitoramento (LAI, art. 40)",
+     "campo": "reclamacao_prazo",
+     "conferida_em": "2026-11-27",
+     "dias": 10,
+     "norma": "Decreto 7.724/2012",
+     "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm"
+    },
+    {
+     "artigo": "art. 22",
+     "autoridade": "autoridade de monitoramento (LAI, art. 40)",
+     "campo": "reclamacao_decide",
+     "conferida_em": "2026-11-27",
+     "dias": 5,
+     "norma": "Decreto 7.724/2012",
+     "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm"
+    },
+    {
+     "artigo": "art. 21, caput",
+     "campo": "primeira_recorrer",
+     "conferida_em": "2026-11-27",
+     "dias": 10,
+     "instancia": "Superior hierárquico de quem decidiu",
+     "norma": "Decreto 7.724/2012",
+     "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm"
+    },
+    {
+     "artigo": "art. 21, caput",
+     "campo": "primeira_decidir",
+     "conferida_em": "2026-11-27",
+     "decisao_conta_de": "apresentacao",
+     "dias": 5,
+     "instancia": "Superior hierárquico de quem decidiu",
+     "norma": "Decreto 7.724/2012",
+     "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm"
+    },
+    {
+     "artigo": "art. 21, parágrafo único",
+     "campo": "segunda_recorrer",
+     "conferida_em": "2026-11-27",
+     "dias": 10,
+     "instancia": "Autoridade máxima do órgão ou entidade",
+     "norma": "Decreto 7.724/2012",
+     "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm"
+    },
+    {
+     "artigo": "art. 21, parágrafo único",
+     "campo": "segunda_decidir",
+     "conferida_em": "2026-11-27",
+     "decisao_conta_de": "recebimento",
+     "dias": 5,
+     "instancia": "Autoridade máxima do órgão ou entidade",
+     "norma": "Decreto 7.724/2012",
+     "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm"
+    },
+    {
+     "artigo": "art. 23; art. 16",
+     "campo": "cgu_recorrer",
+     "conferida_em": "2026-11-27",
+     "dias": 10,
+     "instancia": "Controladoria-Geral da União",
+     "norma": "Decreto 7.724/2012; Lei 12.527/2011",
+     "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm"
+    },
+    {
+     "artigo": "art. 23; art. 16",
+     "campo": "cgu_decidir",
+     "conferida_em": "2026-11-27",
+     "decisao_conta_de": "apresentacao",
+     "dias": 5,
+     "instancia": "Controladoria-Geral da União",
+     "norma": "Decreto 7.724/2012; Lei 12.527/2011",
+     "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm"
+    },
+    {
+     "artigo": "p. 3 e 9 do PDF",
+     "campo": "cgu_pratica_declarada",
+     "conferida_em": "2026-11-27",
+     "dias": 60,
+     "instancia": "Controladoria-Geral da União",
+     "norma": "Transparência Brasil, estudo sobre o tempo de análise dos recursos da LAI pela CGU (2013-2023), com troca de e-mails com a CGU em novembro de 2023",
+     "texto": "a CGU declara levar até 60 dias corridos para decidir recursos",
+     "url": "https://www.transparencia.org.br/downloads/publicacoes/tempodeanlisederecursosdalaipelacgu20132023.pdf"
+    },
+    {
+     "artigo": "art. 24; art. 16, § 3º",
+     "campo": "cmri_recorrer",
+     "conferida_em": "2026-11-27",
+     "dias": 10,
+     "instancia": "Comissão Mista de Reavaliação de Informações",
+     "norma": "Decreto 7.724/2012; Lei 12.527/2011",
+     "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm"
+    },
+    {
+     "artigo": "art. 50 (até a terceira reunião ordinária subsequente à autuação) e art. 48 (reúne-se uma vez por mês)",
+     "campo": "cmri_decisao_sem_data",
+     "conferida_em": "2026-11-27",
+     "dias": null,
+     "instancia": "Comissão Mista de Reavaliação de Informações",
+     "norma": "Decreto 7.724/2012",
+     "texto": "sem data calculável; pela norma, cerca de três meses depois da autuação",
+     "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm"
+    }
+   ],
+   "sha256": "808f9a55db7ffa86cf0e44622c23044914fe3918adfd8f02ff7bdf8a7f3a2c7a",
+   "versao": "2026-11-27.1"
+  }
+ ],
+ "poderes_sem_perfil_padrao": [
+  "legislativo",
+  "judiciario",
+  "ministerio_publico",
+  "tribunal_de_contas"
+ ]
+}

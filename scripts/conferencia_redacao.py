@@ -19,15 +19,23 @@ revisão salva corresponde a um evento daquela conta; sem conta, a revisão é r
 revisa por aqui. Uma nova versão do texto preserva o histórico (eventos encadeados do Core) e
 reabre as afirmações alteradas. Nada aqui chama modelo ou rede.
 """
+import bisect
+from collections import Counter, OrderedDict
 from copy import deepcopy
+from datetime import datetime, timezone
 import difflib
 from decimal import Decimal, InvalidOperation
+import hashlib
+import json
 import re
+import threading
 import unicodedata
 
 import caderno
 import comparador
+from comum import escrever_json, ler_json
 import evidencias as ev
+import vinculo_ia
 import lixeira
 from revisao_humana import ESTADOS as ESTADOS_REVISAO_HUMANA
 
@@ -45,7 +53,21 @@ CAMPOS_AFIRMACAO = {'id', 'texto', 'texto_sha256', 'inicio', 'fim', 'tipo', 'evi
                     'reaberta', 'anterior_id', 'desde_versao'}
 CAMPOS_REVISAO = {'decisao', 'observacao', 'conta_id', 'responsavel', 'sequencia', 'texto_sha256'}
 CAMPOS_PEDIDO_REVISAO = {'afirmacao_id', 'decisao', 'observacao', 'conta_id', 'responsavel', 'sequencia'}
+# O editor que pede ajuste pode indicar a evidência que sugere: só a referência (sem papel, suporte nem natureza). Quem liga é sempre o repórter.
+OPCIONAL_DA_REVISAO = 'evidencia_sugerida'
 CAMPOS_EVENTO_REVISAO = {'afirmacao_id', 'decisao', 'conta_id', 'sequencia'}
+# Dossiê de verificação (R-DOS-3): o que a frase publicada é, e a justificativa de uma afirmação sem documento. Vão num campo opcional
+# da afirmação (``dossie``): o texto e as revisões que já existem seguem válidos sem ele.
+TIPOS_ENUNCIADO = ('fato_documentado', 'alegacao_atribuida', 'inferencia', 'calculo', 'opiniao')
+TIPOS_JUSTIFICATIVA = ('fonte_protegida', 'fato_notorio', 'opiniao', 'entrevista_gravada_sob_guarda')
+CAMPOS_DOSSIE = {'enunciado', 'justificativa'}
+CAMPOS_PEDIDO_ENUNCIADO = {'tipo', 'atribuicao', 'calculo'}
+CAMPOS_PEDIDO_JUSTIFICATIVA = {'tipo', 'motivo'}
+CAMPOS_ATRIBUICAO = {'quem', 'onde', 'identificada_na_materia'}
+CAMPOS_CALCULO = {'formula', 'operandos', 'unidade', 'resultado'}
+CAMPOS_OPERANDO = {'rotulo', 'valor', 'localizador'}
+CAMPOS_MARCA = {'autor', 'origem_autoria', 'sequencia', 'conta_id'}
+LIMITE_OPERANDOS = 20
 
 # Abreviações que não encerram frase (comparadas sem acento e em minúsculas).
 _ABREVIACOES = {'sr', 'sra', 'srs', 'sras', 'dr', 'dra', 'drs', 'dras', 'prof', 'profa', 'av', 'art', 'arts',
@@ -87,7 +109,7 @@ def _texto_integral(value, field, maximum):
 
 def _fim_valido(text, end):
     """Um ponto final encerra frase, salvo abreviação conhecida ou inicial de nome ("J. Silva")."""
-    punct = text[:end].rstrip('"\'”»)]')
+    punct = text[max(0, end - 80):end].rstrip('"\'”»)]')  # só o fim importa: copiar o texto inteiro a cada frase é quadrático
     if not punct.endswith('.') or punct.endswith('..'):
         return True  # "!", "?", "…" e reticências encerram a frase
     match = re.search(r'(\w+)\.$', punct)
@@ -155,8 +177,36 @@ def _nova(identificador, versao, indice, segment, **extra):
             'revisao_humana': None, 'reaberta': False, 'anterior_id': None, 'desde_versao': versao, **extra}
 
 
+JANELA_DA_RECONCILIACAO = 12  # quantas afirmações para cada lado se comparam, nos textos grandes, quando o trecho entre duas âncoras é longo
+TETO_DE_PARES = 3_000  # até aqui (afirmações novas sem par × antigas livres) compara tudo; passado disso, só o trecho entre as âncoras
+
+
+def _candidatas(i, ancoras_novas, ancoras_antigas, antigas, posicao_das_antigas, total_novo, todos_os_pares):
+    """As afirmações antigas que a frase ``i`` do texto novo pode reabrir. Nos textos que cabem no teto de pares, todas. Nos grandes, as que estão **entre as
+    duas âncoras** que cercam a frase (as frases idênticas que já se pareceram, antes e depois dela: uma frase alterada fica onde a antiga estava, entre
+    as mesmas vizinhas, mesmo que um bloco inteiro tenha entrado ou saído antes), e, se esse trecho for longo, a janela em torno da posição proporcional
+    dentro dele. Uma frase que mudou de lugar para longe das vizinhas vira nova."""
+    if todos_os_pares:
+        return antigas
+    k = bisect.bisect_left(ancoras_novas, i)  # âncoras antes: [0, k); depois: [k, fim) (a frase ``i`` não é âncora)
+    inicio_antigo = ancoras_antigas[k - 1] + 1 if k > 0 else 0
+    fim_antigo = ancoras_antigas[k] if k < len(ancoras_antigas) else max(posicao_das_antigas.values(), default=-1) + 1
+    inicio_novo = ancoras_novas[k - 1] + 1 if k > 0 else 0
+    fim_novo = ancoras_novas[k] if k < len(ancoras_novas) else total_novo
+    entre = [a for a in antigas if inicio_antigo <= posicao_das_antigas[a['id']] < fim_antigo]
+    if len(entre) <= 2 * JANELA_DA_RECONCILIACAO + 1:
+        return entre
+    proporcao = (i - inicio_novo) / max(1, fim_novo - inicio_novo)
+    esperada = inicio_antigo + round(proporcao * max(0, fim_antigo - inicio_antigo - 1))
+    return [a for a in entre if abs(posicao_das_antigas[a['id']] - esperada) <= JANELA_DA_RECONCILIACAO]
+
+
 def _reconciliar(identificador, versao, texto, anteriores):
-    """Afirmações da nova versão: as idênticas mantêm identidade, vínculos e revisão; as alteradas reabrem."""
+    """Afirmações da nova versão: as idênticas mantêm identidade, vínculos e revisão; as alteradas reabrem.
+
+    O custo importa (a prévia e a gravação o pagam sob trava): cada texto é normalizado uma vez, o cálculo caro da semelhança só roda quando os limites
+    baratos (tamanho e letras em comum, que nunca descartam um par que chegaria ao limiar) deixam, e nos textos grandes só se comparam as afirmações da
+    janela em torno da posição. O resultado é o mesmo do cálculo completo nos textos que cabem no teto de pares."""
     segments = dividir(texto)
     used, result = set(), [None] * len(segments)
     for i, segment in enumerate(segments):
@@ -166,14 +216,33 @@ def _reconciliar(identificador, versao, texto, anteriores):
             used.add(same['id'])
             result[i] = {**deepcopy(same), 'texto': segment['texto'], 'inicio': segment['inicio'],
                          'fim': segment['fim'], 'tipo': segment['tipo']}
-    for i, segment in enumerate(segments):
-        if result[i] is not None:
-            continue
+    pendentes = [i for i, r in enumerate(result) if r is None]
+    livres = [a for a in anteriores if a['id'] not in used]
+    posicao = {a['id']: n for n, a in enumerate(anteriores)}
+    ancoras = sorted((i, posicao[r['id']]) for i, r in enumerate(result) if r is not None)  # (posição no texto novo, posição no antigo) das idênticas
+    ancoras_novas, ancoras_antigas = [x[0] for x in ancoras], [x[1] for x in ancoras]
+    normais = {a['id']: _normal(a['texto']) for a in livres}
+    letras = {k: Counter(v) for k, v in normais.items()}
+    todos = len(pendentes) * len(livres) <= TETO_DE_PARES
+    comparador = difflib.SequenceMatcher(None)  # o autojunk padrão: sem ele uma frase longa sem ponto leva dezenas de segundos (50 mil caracteres: 39 s)
+    for i in pendentes:
+        segment = segments[i]
+        base = _normal(segment['texto'])
+        comparador.set_seq2(base)
+        letras_base = Counter(base)
         best, score = None, SEMELHANCA_REABERTURA
-        for old in anteriores:
+        for old in _candidatas(i, ancoras_novas, ancoras_antigas, livres, posicao, len(segments), todos):
             if old['id'] in used:
                 continue
-            ratio = difflib.SequenceMatcher(None, _normal(old['texto']), _normal(segment['texto'])).ratio()
+            velho = normais[old['id']]
+            soma = len(velho) + len(base)
+            if not soma or 2 * min(len(velho), len(base)) < score * soma:
+                continue
+            menor, maior = (letras_base, letras[old['id']]) if len(letras_base) <= len(letras[old['id']]) else (letras[old['id']], letras_base)
+            if 2 * sum(min(v, maior.get(k, 0)) for k, v in menor.items()) < score * soma:
+                continue
+            comparador.set_seq1(velho)
+            ratio = comparador.ratio()
             if ratio >= score:
                 best, score = old, ratio
         if best:
@@ -186,6 +255,182 @@ def _reconciliar(identificador, versao, texto, anteriores):
     return result
 
 
+_RECONCILIACOES: 'OrderedDict' = OrderedDict()
+_TRAVA_DAS_RECONCILIACOES = threading.Lock()
+
+
+def _reconciliar_uma_vez(identificador, versao, texto, anteriores):
+    """A reconciliação, feita uma vez só para a prévia e para a gravação: o resultado fica guardado, pela chave (texto, versão, o estado de onde
+    parte e o texto novo), e quem pede depois o recebe pronto, sem refazer a conta sob a trava exclusiva."""
+    chave = (identificador, versao, hashlib.sha256(texto.encode('utf-8')).hexdigest(),
+             hashlib.sha256(json.dumps(anteriores, sort_keys=True, default=str).encode('utf-8')).hexdigest())  # as afirmações inteiras: vínculos e revisão entram na conta
+    with _TRAVA_DAS_RECONCILIACOES:
+        if chave in _RECONCILIACOES:
+            _RECONCILIACOES.move_to_end(chave)
+            return deepcopy(_RECONCILIACOES[chave])
+    resultado = _reconciliar(identificador, versao, texto, anteriores)
+    with _TRAVA_DAS_RECONCILIACOES:
+        _RECONCILIACOES[chave] = deepcopy(resultado)
+        while len(_RECONCILIACOES) > 6:
+            _RECONCILIACOES.popitem(last=False)
+    return resultado
+
+
+PEDIDOS = ('precisa_de_ajuste', 'sem_suporte_suficiente')
+
+
+def _pedidos_abertos(history, state) -> tuple[dict, list]:
+    """Os pedidos de ajuste abertos (fluxo do editor, P54: o editor comenta e o repórter ajusta; **só o editor fecha**).
+
+    Cada frase tem uma linhagem: a que a reabre (``anterior_id``) é da mesma. Pedido aberto é a última revisão humana da linhagem quando a
+    decisão foi ``precisa_de_ajuste`` ou ``sem_suporte_suficiente``: nenhuma revisão ``conferida_no_original`` veio depois. Uma nova versão
+    do texto não fecha o pedido, nem quando a frase some ou é reescrita tão diferente que a reconciliação não a liga à nova (semelhança
+    abaixo de ``SEMELHANCA_REABERTURA``): sem frase sucessora o pedido segue aberto, ligado à frase original, até o editor revisá-lo.
+
+    Devolve ``(abertos, sem_frase)``: ``abertos`` por afirmação da versão atual; ``sem_frase``, a lista dos pedidos cuja frase não está mais
+    no texto (``marca: frase_retirada``, com ``frase_origem``). Vem dos eventos salvos, sem abrir nenhuma fonte."""
+    por_id = {}
+    for event in history:
+        for claim in event['estado']['afirmacoes']:
+            por_id[claim['id']] = claim
+
+    def linhagem(identificador):
+        visto, atual = set(), identificador
+        while atual and atual not in visto and (por_id.get(atual) or {}).get('anterior_id'):
+            visto.add(atual)
+            atual = por_id[atual]['anterior_id']
+        return atual
+
+    ultima = {}
+    for event in history:
+        revisao = event['estado']['revisao']
+        if revisao:
+            ultima[linhagem(revisao['afirmacao_id'])] = (event, revisao)
+    atuais = {linhagem(claim['id']): claim for claim in state['afirmacoes']}
+    abertos, sem_frase = {}, []
+    for origem, (evento, revisao) in ultima.items():
+        if revisao['decisao'] not in PEDIDOS:
+            continue
+        frase = next((c for c in evento['estado']['afirmacoes'] if c['id'] == revisao['afirmacao_id']), None) or {}
+        marca = frase.get('revisao_humana') or {}
+        pedido = {'decisao': revisao['decisao'], 'observacao': marca.get('observacao', ''), 'responsavel': marca.get('responsavel'),
+                  'conta_id': revisao['conta_id'], 'sequencia': evento['sequencia'], 'versao': evento['estado']['versao'],
+                  'em_utc': evento['em_utc'], OPCIONAL_DA_REVISAO: marca.get(OPCIONAL_DA_REVISAO)}
+        if origem in atuais:
+            abertos[atuais[origem]['id']] = pedido
+        else:
+            sem_frase.append({**pedido, 'afirmacao_id': revisao['afirmacao_id'], 'frase_origem': frase.get('texto'), 'marca': 'frase_retirada'})
+    sem_frase.sort(key=lambda p: p['sequencia'])
+    return abertos, sem_frase
+
+
+def _atribuicao(valor):
+    if (not isinstance(valor, dict) or set(valor) - CAMPOS_ATRIBUICAO or not {'quem', 'identificada_na_materia'} <= set(valor)
+            or type(valor['identificada_na_materia']) is not bool):
+        raise ValueError('Alegação atribuída: informe quem disse, onde (opcional) e se a pessoa é identificada na matéria.')
+    return {'quem': ev.texto(valor['quem'], 'Quem disse', 200), 'onde': ev.texto(valor.get('onde', ''), 'Onde foi dito', 300, vazio=True),
+            'identificada_na_materia': valor['identificada_na_materia']}
+
+
+def _calculo(valor):
+    if (not isinstance(valor, dict) or set(valor) != CAMPOS_CALCULO or not isinstance(valor['operandos'], list)
+            or not 1 <= len(valor['operandos']) <= LIMITE_OPERANDOS):
+        raise ValueError(f'Cálculo: informe a fórmula, de 1 a {LIMITE_OPERANDOS} operandos, a unidade e o resultado.')
+    operandos = []
+    for operando in valor['operandos']:
+        if not isinstance(operando, dict) or set(operando) - CAMPOS_OPERANDO or not {'rotulo', 'valor'} <= set(operando):
+            raise ValueError('Operando do cálculo inválido: informe o rótulo, o valor e, se houver, o localizador.')
+        operandos.append({'rotulo': ev.texto(operando['rotulo'], 'Rótulo do operando', 100),
+                          'valor': ev.texto(operando['valor'], 'Valor do operando', 100),
+                          'localizador': ev.texto(operando.get('localizador', ''), 'Localizador do operando', 200, vazio=True)})
+    return {'formula': ev.texto(valor['formula'], 'Fórmula', 500), 'operandos': operandos,
+            'unidade': ev.texto(valor['unidade'], 'Unidade', 40), 'resultado': ev.texto(valor['resultado'], 'Resultado', 100)}
+
+
+def _marca(quem, sequencia):
+    return {'autor': quem['autor'], 'origem_autoria': quem['origem_autoria'], 'sequencia': sequencia,
+            **({'conta_id': quem['conta_id']} if 'conta_id' in quem else {})}
+
+
+def _dossie_valido(dossie):
+    """Forma salva do campo ``dossie`` de uma afirmação (reaplicada a cada evento lido)."""
+    if not isinstance(dossie, dict) or set(dossie) != CAMPOS_DOSSIE:
+        raise ValueError('Dossiê da afirmação preservado inválido.')
+    for nome in CAMPOS_DOSSIE:
+        item = dossie[nome]
+        if item is None:
+            continue
+        marca = item.get('marca') if isinstance(item, dict) else None
+        if (not isinstance(marca, dict) or not {'autor', 'origem_autoria', 'sequencia'} <= set(marca) or set(marca) - CAMPOS_MARCA
+                or marca['origem_autoria'] not in caderno.ORIGENS_AUTORIA or type(marca['sequencia']) is not int or marca['sequencia'] < 1
+                or not isinstance(marca['autor'], str) or ('conta_id' in marca and not isinstance(marca['conta_id'], str))):
+            raise ValueError('Dossiê da afirmação preservado inválido (autoria).')
+    enunciado, justificativa = dossie['enunciado'], dossie['justificativa']
+    if enunciado is not None:
+        if set(enunciado) != CAMPOS_PEDIDO_ENUNCIADO | {'marca'} or enunciado['tipo'] not in TIPOS_ENUNCIADO:
+            raise ValueError('Tipo de enunciado preservado inválido.')
+        if (enunciado['tipo'] == 'alegacao_atribuida') != (enunciado['atribuicao'] is not None):
+            raise ValueError('Tipo de enunciado preservado inválido (atribuição).')
+        if (enunciado['tipo'] == 'calculo') != (enunciado['calculo'] is not None):
+            raise ValueError('Tipo de enunciado preservado inválido (cálculo).')
+        if enunciado['atribuicao'] is not None:
+            _atribuicao(enunciado['atribuicao'])
+        if enunciado['calculo'] is not None:
+            _calculo(enunciado['calculo'])
+    if justificativa is not None:
+        if set(justificativa) != CAMPOS_PEDIDO_JUSTIFICATIVA | {'marca'} or justificativa['tipo'] not in TIPOS_JUSTIFICATIVA:
+            raise ValueError('Justificativa preservada inválida.')
+        ev.texto(justificativa['motivo'], 'Motivo da justificativa', 500)
+
+
+def _recusar_justificativa_com_suporte(root, case, claim, pedido):
+    """A justificativa do editor é para a afirmação que não tem documento (fonte protegida, fato notório, opinião, entrevista sob guarda). Uma
+    justificativa **nova** numa afirmação com suporte documental é recusada, com código próprio (``justificativa_com_suporte_documental``); retirar
+    a que já existe (``justificativa`` nula) é sempre aceito, mesmo depois de a afirmação ganhar documento."""
+    if not isinstance(pedido, dict) or pedido.get('justificativa') is None:
+        return
+    if 'justificativa' not in pedido:
+        return
+    if any(x['estado'] == 'conferida' and x['papel'] == 'suporte' for x in ev.conferir_vinculos(root, case, claim['evidencias'], {})):
+        raise ValueError('A justificativa do editor vale só para afirmação sem suporte documental: esta afirmação tem documento ligado. '
+                         'Retire a justificativa que já existe, se houver.')
+
+
+def _aplicar_dossie(claim, pedido):
+    """``pedido``: ``{enunciado: {tipo, atribuicao?, calculo?, marca}}`` ou ``{justificativa: {tipo, motivo, marca} | None}``.
+    Mudar o enunciado não mexe na justificativa, e o contrário."""
+    if not isinstance(pedido, dict) or len(pedido) != 1 or set(pedido) - CAMPOS_DOSSIE:
+        raise ValueError('Dossiê da afirmação: envie o tipo de enunciado ou a justificativa.')
+    atual = claim.get('dossie') or {'enunciado': None, 'justificativa': None}
+    nome, valor = next(iter(pedido.items()))
+    if nome == 'enunciado':
+        if not isinstance(valor, dict) or set(valor) != CAMPOS_PEDIDO_ENUNCIADO | {'marca'}:
+            raise ValueError('Tipo de enunciado inválido.')
+        tipo = valor['tipo']
+        if tipo not in TIPOS_ENUNCIADO:
+            raise ValueError('Escolha o tipo de enunciado: fato documentado, alegação atribuída, inferência, cálculo ou opinião.')
+        if tipo == 'alegacao_atribuida':
+            novo = {'tipo': tipo, 'atribuicao': _atribuicao(valor['atribuicao']), 'calculo': None}
+        elif tipo == 'calculo':
+            novo = {'tipo': tipo, 'atribuicao': None, 'calculo': _calculo(valor['calculo'])}
+        else:
+            if valor['atribuicao'] is not None or valor['calculo'] is not None:
+                raise ValueError('A atribuição vale só para a alegação atribuída, e o cálculo só para o cálculo.')
+            novo = {'tipo': tipo, 'atribuicao': None, 'calculo': None}
+    else:
+        if valor is None:
+            novo = None
+        else:
+            if not isinstance(valor, dict) or set(valor) != CAMPOS_PEDIDO_JUSTIFICATIVA | {'marca'} or valor['tipo'] not in TIPOS_JUSTIFICATIVA:
+                raise ValueError('Justificativa: escolha fonte protegida, fato notório, opinião ou entrevista gravada sob guarda, com o motivo.')
+            novo = {'tipo': valor['tipo'], 'motivo': ev.texto(valor['motivo'], 'Motivo da justificativa', 500)}
+    anterior = atual[nome]
+    sem_marca = lambda item: None if item is None else {k: v for k, v in item.items() if k != 'marca'}
+    if sem_marca(anterior) == novo:
+        raise ValueError('Nada mudou nesta afirmação.' if novo is not None else 'Esta afirmação não tem justificativa para retirar.')
+    claim['dossie'] = {**atual, nome: None if novo is None else {**novo, 'marca': valor['marca']}}
+
+
 def _afirmacao(state, identifier):
     found = None
     if isinstance(identifier, str) and re.fullmatch(ID_AFIRMACAO, identifier):
@@ -196,17 +441,29 @@ def _afirmacao(state, identifier):
 
 
 def _revisar(state, request):
-    if not isinstance(request, dict) or set(request) != CAMPOS_PEDIDO_REVISAO:
+    if not isinstance(request, dict) or set(request) - {OPCIONAL_DA_REVISAO} != CAMPOS_PEDIDO_REVISAO:
         raise ValueError('Revisão humana inválida.')
-    claim = _afirmacao(state, request['afirmacao_id'])
     if request['decisao'] not in DECISOES:
         raise ValueError('Escolha uma decisão de revisão válida.')
+    if (isinstance(request['afirmacao_id'], str) and re.fullmatch(ID_AFIRMACAO, request['afirmacao_id'])
+            and not any(a['id'] == request['afirmacao_id'] for a in state['afirmacoes'])):
+        # O pedido cuja frase saiu do texto: o editor o fecha com uma revisão (``revisar`` confere que o pedido existe e está aberto).
+        if request['decisao'] != 'conferida_no_original' or OPCIONAL_DA_REVISAO in request:
+            raise ValueError('O pedido de uma frase que saiu do texto só se fecha com "conferida no original".')
+        state['revisao'] = {'afirmacao_id': request['afirmacao_id'], 'decisao': request['decisao'], 'conta_id': request['conta_id'],
+                            'sequencia': request['sequencia']}
+        return
+    claim = _afirmacao(state, request['afirmacao_id'])
     if request['decisao'] == 'conferida_no_original' and not any(x['papel'] == 'suporte' for x in claim['evidencias']):
         raise ValueError('Esta afirmação não tem evidência de suporte vinculada. Registre ajuste ou suporte '
                          'insuficiente, conforme sua avaliação.')
     review = {'decisao': request['decisao'], 'observacao': ev.texto(request['observacao'], 'Observação', 500, vazio=True),
               'conta_id': request['conta_id'], 'responsavel': request['responsavel'],
               'sequencia': request['sequencia'], 'texto_sha256': claim['texto_sha256']}
+    if OPCIONAL_DA_REVISAO in request:
+        if request['decisao'] not in PEDIDOS:
+            raise ValueError('A evidência sugerida só vale quando o editor pede ajuste ou diz que falta suporte.')
+        review[OPCIONAL_DA_REVISAO] = ev.referencia(request[OPCIONAL_DA_REVISAO])
     same = lambda mark: {k: v for k, v in mark.items() if k != 'sequencia'}
     if claim['revisao_humana'] and same(claim['revisao_humana']) == same(review):
         raise ValueError('Nada mudou na revisão desta afirmação.')
@@ -234,16 +491,29 @@ def _normalizar(root, case, data, atual, identificador):
         if 'texto' in data and _texto_integral(data['texto'], 'Texto da reportagem', LIMITE_TEXTO) != atual['texto']:
             state['versao'] = atual['versao'] + 1
             state['texto'] = data['texto']
-            state['afirmacoes'] = _reconciliar(identificador, state['versao'], data['texto'], atual['afirmacoes'])
+            state['afirmacoes'] = _reconciliar_uma_vez(identificador, state['versao'], data['texto'], atual['afirmacoes'])
         if state == {**atual, 'revisao': None}:
             raise ValueError('Nada mudou no texto: envie uma nova versão ou outro título.')
     elif keys == {'afirmacoes'}:
         patch = data['afirmacoes']
+        if isinstance(patch, list) and len(patch) == 1 and isinstance(patch[0], dict) and set(patch[0]) == {'id', 'dossie'}:
+            claim = _afirmacao(state, patch[0]['id'])
+            _recusar_justificativa_com_suporte(root, case, claim, patch[0]['dossie'])
+            _aplicar_dossie(claim, patch[0]['dossie'])  # tipo de enunciado ou justificativa
+            _regras(state)
+            return state
         if (not isinstance(patch, list) or len(patch) != 1 or not isinstance(patch[0], dict)
-                or set(patch[0]) != {'id', 'evidencias'}):
+                or set(patch[0]) not in ({'id', 'evidencias'}, {'id', 'evidencias', 'por'})):
             raise ValueError('Vínculos da afirmação inválidos.')
         claim = _afirmacao(state, patch[0]['id'])
         links = ev.vinculos(root, case, patch[0]['evidencias'])
+        # O que a IA disse (a revisão da evidência, quando ela é da IA) e o que a pessoa mudou, com quem e quando: o dossiê separa um do outro.
+        # Quem ligou fica no próprio evento (autor, hora): o histórico é a prova, e o dossiê o lê de lá.
+        por = patch[0].get('por')
+        quem = {'autor': por['autor'], **({'conta_id': por['conta_id']} if 'conta_id' in por else {})} if isinstance(por, dict) else {'autor': 'Autor não registrado'}
+        escolhas = ev._ESCOLHAS.get() or {}
+        vinculo_ia.registrar(root, case, links, claim['evidencias'], quem, datetime.now(timezone.utc).isoformat(), ev.chave,
+                             [escolhas.get(ev.identidade(link)) for link in links])
         if links == claim['evidencias']:
             raise ValueError('Nada mudou nos vínculos desta afirmação.')
         # Mudar as evidências reabre a afirmação: a revisão humana anterior não cobre o novo suporte.
@@ -268,8 +538,11 @@ def _regras(state):
         raise ValueError(f'O texto tem mais de {LIMITE_AFIRMACOES} afirmações; divida a conferência em partes.')
     seen = set()
     for claim in claims:
-        if not isinstance(claim, dict) or set(claim) != CAMPOS_AFIRMACAO or not re.fullmatch(ID_AFIRMACAO, str(claim['id'])):
+        if (not isinstance(claim, dict) or set(claim) not in (CAMPOS_AFIRMACAO, CAMPOS_AFIRMACAO | {'dossie'})
+                or not re.fullmatch(ID_AFIRMACAO, str(claim['id']))):
             raise ValueError('Afirmação preservada inválida.')
+        if 'dossie' in claim:
+            _dossie_valido(claim['dossie'])
         if claim['id'] in seen:
             raise ValueError('Afirmação repetida no texto.')
         seen.add(claim['id'])
@@ -285,7 +558,7 @@ def _regras(state):
         for link in claim['evidencias']:
             ev.validar_vinculo_salvo(link)
         review = claim['revisao_humana']
-        if review is not None and (not isinstance(review, dict) or set(review) != CAMPOS_REVISAO
+        if review is not None and (not isinstance(review, dict) or set(review) - {OPCIONAL_DA_REVISAO} != CAMPOS_REVISAO
                                    or review['decisao'] not in DECISOES or review['texto_sha256'] != claim['texto_sha256']
                                    or not isinstance(review['conta_id'], str) or not review['conta_id']
                                    or not isinstance(review['responsavel'], str)
@@ -381,20 +654,80 @@ def _sem_cr(data):
 def criar(root, data, conta=None):
     """``{caso, requisicao_id, autor, observacao?, titulo, texto}`` → registro com as afirmações da versão 1."""
     _campos(data, {'titulo', 'texto'})
-    return _conferir_revisoes(COLECAO.salvar(root, _sem_cr(data), 'criar', conta))
+    registro = COLECAO.salvar(root, _sem_cr(data), 'criar', conta)
+    _registrar_ordem(root, data.get('caso'), registro['id'])
+    return _conferir_revisoes(registro)
+
+
+def _revisao_perdida(claim, historico):
+    """A revisão humana que uma afirmação perde quando reabre ou sai do texto: quem, o quê e quando (``None`` se não tinha)."""
+    revisao = claim.get('revisao_humana')
+    if not revisao:
+        return None
+    evento = historico[revisao['sequencia'] - 1]
+    return {'decisao': revisao['decisao'], 'por': revisao.get('responsavel'), 'em_utc': evento['em_utc'], 'observacao': revisao.get('observacao') or None}
+
+
+def previa_nova_versao(root, case, texto_id, texto) -> dict:
+    """``redacao-nova-versao-previa``: o que acontece com cada afirmação se este texto virar a próxima versão, sem gravar nada: as que **ficam**
+    (iguais: mantêm vínculos e revisão), as **reabertas** (alteradas: os vínculos seguem, a revisão humana não vale para o texto novo), as
+    **novas** e as **removidas** (a revisão delas se perde, e o pedido de ajuste aberto também, porque a frase sai). ``revisoes_afetadas`` é o número
+    que a tela pede para a pessoa confirmar (``confirmar_reabertura``)."""
+    record = detalhe(root, case, texto_id)
+    atual = record['estado']
+    historico = record['historico']
+    novo_texto = _texto_integral(_sem_cr({'texto': texto})['texto'], 'Texto da reportagem', LIMITE_TEXTO)
+    identificadores = _identificadores(case, _ordem_do_texto(root, case, texto_id), historico)
+    pedidos, _ = _pedidos_abertos(historico, atual)
+    antigas = {a['id']: a for a in atual['afirmacoes']}
+    novas = _reconciliar_uma_vez(texto_id, atual['versao'] + 1, novo_texto, atual['afirmacoes']) if novo_texto != atual['texto'] else deepcopy(atual['afirmacoes'])
+    ficam, reabertas, inseridas, ids_novos = [], [], [], set()
+    for n in novas:
+        ids_novos.add(n['id'])
+        if n['id'] in antigas:
+            ficam.append({'identificador': identificadores[n['id']], 'frase': n['texto']})
+        elif n.get('anterior_id') in antigas:
+            velha = antigas[n['anterior_id']]
+            ids_novos.add(n['anterior_id'])
+            reabertas.append({'identificador': identificadores[velha['id']], 'frase_anterior': velha['texto'], 'frase_nova': n['texto'],
+                              'perde_a_revisao': _revisao_perdida(velha, historico), 'vinculos_que_seguem': len(velha['evidencias']),
+                              'pedido_de_ajuste_aberto': velha['id'] in pedidos})
+        else:
+            inseridas.append({'frase': n['texto']})
+    removidas = [{'identificador': identificadores[a['id']], 'frase': a['texto'], 'perde_a_revisao': _revisao_perdida(a, historico),
+                  'perde_os_vinculos': len(a['evidencias']),  # a frase sai do texto e leva os vínculos com ela (a reaberta os mantém)
+                  'pedido_de_ajuste_aberto': a['id'] in pedidos} for i, a in antigas.items() if i not in ids_novos]
+    afetadas = sum(1 for x in (*reabertas, *removidas) if x['perde_a_revisao'])
+    return {'caso': case, 'id': texto_id, 'versao_atual': atual['versao'], 'versao_nova': atual['versao'] + (1 if novo_texto != atual['texto'] else 0),
+            'texto_mudou': novo_texto != atual['texto'], 'ficam': ficam, 'reabertas': reabertas, 'novas': inseridas, 'removidas': removidas,
+            'revisoes_afetadas': afetadas, 'precisa_confirmar': afetadas > 0, 'confirmar_reabertura': afetadas}
 
 
 def nova_versao(root, data, conta=None):
-    """``{…, id, anterior_sha256, texto?, titulo?}``: afirmações iguais mantêm vínculos e revisão; as alteradas reabrem."""
-    _campos(data, {'id', 'anterior_sha256', 'titulo', 'texto'})
-    return _salvar(root, _sem_cr(data), conta)
+    """``{…, id, anterior_sha256, texto?, titulo?, confirmar_reabertura?}``: afirmações iguais mantêm vínculos e revisão; as alteradas reabrem. Se a
+    nova versão apaga a revisão humana de alguma afirmação (a reabre ou a remove), o pedido só passa com ``confirmar_reabertura`` igual ao número de
+    revisões afetadas (a ``redacao-nova-versao-previa`` o diz): do contrário, ``reabertura_pendente``, e nada é gravado."""
+    _campos(data, {'id', 'anterior_sha256', 'titulo', 'texto', 'confirmar_reabertura'})
+    confirmada = data.get('confirmar_reabertura')
+    if 'confirmar_reabertura' in data and (type(confirmada) is not int or confirmada < 0):
+        raise ValueError('Confirmação da reabertura inválida: envie o número de revisões afetadas.')
+    corpo = {k: v for k, v in _sem_cr(data).items() if k != 'confirmar_reabertura'}
+    if isinstance(corpo.get('texto'), str):
+        previa = previa_nova_versao(root, data.get('caso'), data.get('id'), corpo['texto'])
+        if previa['precisa_confirmar'] and confirmada != previa['revisoes_afetadas']:
+            raise ValueError(f'Reabertura pendente: esta versão apaga a revisão de {previa["revisoes_afetadas"]} afirmação(ões) já revisada(s) '
+                             f'(as reabertas e as que saem do texto). Confira a lista e confirme enviando confirmar_reabertura = '
+                             f'{previa["revisoes_afetadas"]}. Nada foi gravado.')
+    return _salvar(root, corpo, conta)
 
 
 def vincular(root, data, conta=None):
     """``{…, id, anterior_sha256, afirmacao_id, evidencias}``: substitui os vínculos de uma afirmação."""
     _campos(data, {'id', 'anterior_sha256', 'afirmacao_id', 'evidencias'})
     body = {k: v for k, v in data.items() if k not in ('afirmacao_id', 'evidencias')}
-    body['afirmacoes'] = [{'id': data.get('afirmacao_id'), 'evidencias': data.get('evidencias')}]
+    quem = caderno.autoria(conta, data.get('autor'), 'Autoria humana')
+    body['afirmacoes'] = [{'id': data.get('afirmacao_id'), 'evidencias': data.get('evidencias'),
+                           'por': {'autor': quem['autor'], **({'conta_id': quem['conta_id']} if 'conta_id' in quem else {})}}]
     return _salvar(root, body, conta)
 
 
@@ -404,20 +737,64 @@ def revisar(root, data, conta=None):
     Só uma conta autenticada da Mesa revisa: sem ``conta`` o pedido é recusado, e o evento
     gravado leva a conta e o horário. Nenhum campo do cliente declara a revisão por conta própria.
     """
-    _campos(data, {'id', 'anterior_sha256', 'afirmacao_id', 'decisao', 'observacao_revisao'})
+    _campos(data, {'id', 'anterior_sha256', 'afirmacao_id', 'decisao', 'observacao_revisao', OPCIONAL_DA_REVISAO})
     account = caderno.conta_valida(conta)
     if account is None:
         raise ValueError('A revisão humana exige uma conta autenticada da Mesa; a IA e o modo local não registram revisão.')
     current = detalhe(root, data.get('caso'), data.get('id'))
+    pedido_id = data.get('afirmacao_id')
+    if isinstance(pedido_id, str) and not any(a['id'] == pedido_id for a in current['estado']['afirmacoes']):
+        _, sem_frase = _pedidos_abertos(current['historico'], current['estado'])
+        if not any(p['afirmacao_id'] == pedido_id for p in sem_frase):
+            raise ValueError('Afirmação não encontrada nesta versão do texto.')
     # A sequência do evento entra no pedido; numa repetição ela é a do evento já gravado, e o Core
     # devolve o registro (mesmo conteúdo) ou recusa a tentativa reutilizada com outro conteúdo.
     done = next((e['sequencia'] for e in current['historico'] if e['requisicao_id'] == data.get('requisicao_id')), None)
     sequence = done if done is not None else len(current['historico']) + 1
-    body = {k: v for k, v in data.items() if k not in ('afirmacao_id', 'decisao', 'observacao_revisao')}
+    body = {k: v for k, v in data.items() if k not in ('afirmacao_id', 'decisao', 'observacao_revisao', OPCIONAL_DA_REVISAO)}
     body['revisao'] = {'afirmacao_id': data.get('afirmacao_id'), 'decisao': data.get('decisao'),
                        'observacao': data.get('observacao_revisao', ''), 'conta_id': account['id'],
                        'responsavel': account['nome'], 'sequencia': sequence}
+    if OPCIONAL_DA_REVISAO in data:
+        if data.get('decisao') not in PEDIDOS:
+            raise ValueError('A evidência sugerida só vale quando o editor pede ajuste ou diz que falta suporte.')
+        sugerida = ev.referencia(data[OPCIONAL_DA_REVISAO])  # só a referência: papel, suporte e natureza são de quem liga
+        ev.resolver(root, data.get('caso'), sugerida)  # e tem de ser da apuração aberta
+        body['revisao'][OPCIONAL_DA_REVISAO] = sugerida
     return _salvar(root, body, account)
+
+
+def _marcar_acao(root, data, conta, campo, pedido):
+    """Corpo de uma ação de dossiê sobre uma afirmação: a autoria e a sequência do evento entram no registro (como na revisão)."""
+    current = detalhe(root, data.get('caso'), data.get('id'))
+    quem = caderno.autoria(conta, data.get('autor'), 'Autoria humana')
+    done = next((e['sequencia'] for e in current['historico'] if e['requisicao_id'] == data.get('requisicao_id')), None)
+    sequence = done if done is not None else len(current['historico']) + 1
+    body = {k: v for k, v in data.items() if k not in ('afirmacao_id', 'tipo', 'atribuicao', 'calculo', 'motivo', 'justificativa')}
+    body['afirmacoes'] = [{'id': data.get('afirmacao_id'), 'dossie': {campo: pedido(_marca(quem, sequence))}}]
+    return body
+
+
+def classificar(root, data, conta=None):
+    """``{…, id, anterior_sha256, afirmacao_id, tipo, atribuicao?, calculo?}``: o que a frase publicada é (R-DOS-3). ``tipo``:
+    fato_documentado, alegacao_atribuida (com ``atribuicao``: quem, onde, identificada_na_materia), inferencia, calculo (com
+    ``calculo``: fórmula, operandos, unidade, resultado) ou opiniao. Opinião não precisa de documento, mas precisa estar marcada."""
+    _campos(data, {'id', 'anterior_sha256', 'afirmacao_id', 'tipo', 'atribuicao', 'calculo'})
+    body = _marcar_acao(root, data, conta, 'enunciado', lambda marca: {
+        'tipo': data.get('tipo'), 'atribuicao': data.get('atribuicao'), 'calculo': data.get('calculo'), 'marca': marca})
+    return _salvar(root, body, conta)
+
+
+def justificar(root, data, conta=None):
+    """``{…, id, anterior_sha256, afirmacao_id, justificativa}``: a justificativa de uma afirmação sem documento, que libera a versão
+    de entrega do dossiê: ``{tipo: fonte_protegida|fato_notorio|opiniao|entrevista_gravada_sob_guarda, motivo}``; ``null`` a retira."""
+    _campos(data, {'id', 'anterior_sha256', 'afirmacao_id', 'justificativa'})
+    justificativa = data.get('justificativa')
+    if justificativa is not None and (not isinstance(justificativa, dict) or set(justificativa) != CAMPOS_PEDIDO_JUSTIFICATIVA):
+        raise ValueError('Justificativa: escolha fonte protegida, fato notório, opinião ou entrevista gravada sob guarda, com o motivo.')
+    body = _marcar_acao(root, data, conta, 'justificativa', lambda marca: None if justificativa is None else {
+        'tipo': justificativa.get('tipo'), 'motivo': justificativa.get('motivo'), 'marca': marca})
+    return _salvar(root, body, conta)
 
 
 def _salvar(root, data, conta):
@@ -490,6 +867,8 @@ def conferencia(root, case, identifier):
     record = detalhe(root, case, identifier)
     state, history, cache = record['estado'], record['historico'], {}
     claims, counts = [], dict.fromkeys(ESTADOS, 0)
+    pedidos, sem_frase = _pedidos_abertos(history, state)
+    identificadores = _identificadores(case, _ordem_do_texto(root, case, record['id']), history)
     for claim in state['afirmacoes']:
         links = ev.conferir_vinculos(root, case, claim['evidencias'], cache)
         support = [x for x in links if x['estado'] == 'conferida' and x['papel'] == 'suporte']
@@ -502,8 +881,12 @@ def conferencia(root, case, identifier):
             review = {**claim['revisao_humana'], 'em_utc': event['em_utc'], 'origem_autoria': event['origem_autoria']}
         status = 'revisada_por_humano' if review else automatic
         counts[status] += 1
-        claims.append({**claim, 'evidencias': links, 'sinais': signals, 'estado_automatico': automatic,
-                       'estado': status, 'revisao_humana': review,
+        dossie = claim.get('dossie') or {'enunciado': None, 'justificativa': None}
+        claims.append({**{k: v for k, v in claim.items() if k != 'dossie'}, 'evidencias': links,
+                       'identificador': identificadores[claim['id']], 'enunciado': _com_hora(dossie['enunciado'], history),
+                       'justificativa': _com_hora(dossie['justificativa'], history),
+                       'faltam_no_enunciado': [] if dossie['enunciado'] else ['tipo_de_enunciado'], 'sinais': signals, 'estado_automatico': automatic,
+                       'estado': status, 'revisao_humana': review, 'pedido_aberto': pedidos.get(claim['id']),
                        'indisponiveis': sum(1 for x in links if x['estado'] != 'conferida')})
     versions = []
     for event in history:
@@ -512,12 +895,125 @@ def conferencia(root, case, identifier):
                              'autor': event['autor'], 'em_utc': event['em_utc']})
     return {'caso': case, 'id': record['id'], 'sha256': record['sha256'], 'titulo': state['titulo'],
             'texto': state['texto'], 'versao': state['versao'], 'afirmacoes': claims,
+            # Pedidos de ajuste cuja frase saiu do texto (retirada ou reescrita sem sucessora): seguem abertos até o editor revisá-los.
+            'pedidos_sem_frase': [{**p, 'identificador': identificadores.get(p['afirmacao_id'])} for p in sem_frase],
             'resumo': {'total': len(claims), 'por_estado': counts,
                        'com_sinais': sum(1 for c in claims if c['sinais']),
-                       'reabertas': sum(1 for c in claims if c['reaberta'])},
+                       'reabertas': sum(1 for c in claims if c['reaberta']),
+                       # A fila "A revisar" do editor e os pedidos de ajuste que esperam o repórter (fluxo do editor).
+                       'a_revisar': sum(1 for c in claims if not c['revisao_humana']), 'pedidos_abertos': len(pedidos) + len(sem_frase),
+                       'pedidos_sem_frase': len(sem_frase), 'sem_tipo_de_enunciado': sum(1 for c in claims if c['faltam_no_enunciado'])},
             'versoes': versions,
             'aviso': 'Sinais de exagero são regras fixas sobre o texto extraído, para conferência humana; não '
                      'julgam a reportagem. Só uma conta autenticada registra revisão humana; a IA não revisa.'}
+
+
+ARQUIVO_DA_ORDEM = '_ordem.json'
+
+
+def _indice_da_ordem(root, case) -> list[str]:
+    """Os textos da apuração na ordem em que foram criados, como a criação os anotou (vazio nas apurações de antes do índice)."""
+    caminho = COLECAO.pasta(root, case) / ARQUIVO_DA_ORDEM
+    try:
+        itens = ler_json(caminho) if caminho.is_file() else []
+    except (OSError, ValueError):
+        return []
+    return [i for i in itens if isinstance(i, str) and re.fullmatch(ID_TEXTO, i)] if isinstance(itens, list) else []
+
+
+def _registrar_ordem(root, case, identifier) -> None:
+    """Anota o texto no fim da ordem de criação (uma vez só). O número do texto passa a não depender de ler nem de ordenar nada do disco."""
+    pasta = COLECAO.pasta(root, case)
+    with ev._trava(pasta, 'ordem dos textos da redação'):
+        itens = _indice_da_ordem(root, case)
+        if identifier not in itens:
+            escrever_json(pasta / ARQUIVO_DA_ORDEM, [*itens, identifier])
+
+
+def _ordem_do_texto(root, case, identifier) -> int:
+    """A posição do texto entre os da apuração (1 = o primeiro criado), para o identificador estável das afirmações.
+
+    A criação anota o texto num índice de ordem (``_ordem.json``): o número vem dali, sem ler nem validar texto nenhum, de modo que um texto
+    ilegível continua ocupando o seu lugar e nunca renumera os outros. Os textos de antes do índice vêm primeiro, na ordem do momento gravado
+    no primeiro registro, lido **sem validar** o histórico; o legado cujo primeiro registro não se lê **não se numera** (``ValueError``) e conta
+    depois dos outros do legado: a data da pasta, que muda a cada evento, nunca decide. O identificador é a promessa do dossiê:
+    "AF-<apuração>-<nº>" tem de ser o mesmo em todas as versões e em todas as gerações."""
+    pasta = COLECAO.pasta(root, case)
+    indice = _indice_da_ordem(root, case)
+    chaves = []
+    for caminho in sorted(pasta.glob(COLECAO.prefixo + '*')) if pasta.is_dir() else []:
+        if not caminho.is_dir() or not re.fullmatch(ID_TEXTO, caminho.name) or caminho.name in indice:
+            continue
+        momento = None
+        primeiros = sorted(caminho.glob('*.json'))
+        if primeiros:
+            try:
+                bruto = ler_json(primeiros[0]).get('em_utc')
+                momento = bruto if isinstance(bruto, str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}T[\d:.+\-Z]+', bruto) else None
+            except (OSError, ValueError, AttributeError):
+                momento = None
+        if momento is None:  # o primeiro registro não se lê: nada estável diz onde ele estava; não se numera
+            if caminho.name == identifier:
+                raise ValueError('Texto ilegível: sem o primeiro registro não se numeram as afirmações dele.')
+            momento = '~'
+        chaves.append((momento, caminho.name))
+    chaves.sort()
+    ordem = [ident for _, ident in chaves] + indice
+    return 1 + (ordem.index(identifier) if identifier in ordem else 0)
+
+
+def _identificadores(case, ordem, history) -> dict:
+    """``AF-<apuração>-<nº>`` de cada afirmação do texto, igual em todas as versões: o número nasce na primeira vez em que a afirmação
+    aparece e passa à que a reabre (``anterior_id``). Sai do histórico salvo, sem contador guardado. O primeiro texto da apuração não
+    leva o número do texto; os seguintes levam (``AF-<apuração>-T2-07``), para os identificadores não se repetirem."""
+    numeros, proximo = {}, 1
+    for event in history:
+        for claim in event['estado']['afirmacoes']:
+            if claim['id'] in numeros:
+                continue
+            herdado = numeros.get(claim.get('anterior_id'))
+            if herdado is None:
+                herdado, proximo = proximo, proximo + 1
+            numeros[claim['id']] = herdado
+    prefixo = f'AF-{case}-' if ordem == 1 else f'AF-{case}-T{ordem}-'
+    return {identificador: f'{prefixo}{numero:02d}' for identificador, numero in numeros.items()}
+
+
+def _com_hora(item, history):
+    if item is None:
+        return None
+    return {**item, 'marca': {**item['marca'], 'em_utc': history[item['marca']['sequencia'] - 1]['em_utc']}}
+
+
+def identificadores_da_apuracao(root, case) -> dict:
+    """``{AF-…: id do texto}`` de todas as afirmações dos textos legíveis da apuração, as retiradas e reescritas incluídas (o número
+    nunca se reaproveita): para ligar um registro ao identificador estável da afirmação."""
+    saida = {}
+    for item in listar(root, case):
+        if item['divergente'] or not item['historico']:
+            continue
+        for af in _identificadores(case, _ordem_do_texto(root, case, item['id']), item['historico']).values():
+            saida[af] = item['id']
+    return saida
+
+
+def contagens(root, case):
+    """``redacao-pendencias``: por apuração, quantas afirmações da versão atual esperam revisão humana e quantas têm pedido de ajuste
+    aberto, para a Visão geral do editor ("3 afirmações esperam a sua revisão") e do repórter ("pediu ajuste em 2 afirmações"). Lê só o
+    que está salvo: não abre fonte nem conferência, então é barata para a página inicial."""
+    textos, divergentes = [], []
+    for item in listar(root, case):
+        if item['divergente']:
+            divergentes.append({'id': item['id'], 'erro': item['erro']})
+            continue
+        state = item['estado']
+        abertos, sem_frase = _pedidos_abertos(item['historico'], state)
+        textos.append({'id': item['id'], 'titulo': state['titulo'], 'versao': state['versao'], 'afirmacoes': len(state['afirmacoes']),
+                       'a_revisar': sum(1 for c in state['afirmacoes'] if not c['revisao_humana']),
+                       'pedidos_abertos': len(abertos) + len(sem_frase), 'pedidos_sem_frase': len(sem_frase),
+                       'atualizado_em_utc': state['atualizado_em_utc']})
+    return {'caso': case, 'a_revisar': sum(t['a_revisar'] for t in textos), 'pedidos_abertos': sum(t['pedidos_abertos'] for t in textos),
+            'pedidos_sem_frase': sum(t['pedidos_sem_frase'] for t in textos), 'textos': textos, 'divergentes': divergentes}
 
 
 def quadro(root, case):

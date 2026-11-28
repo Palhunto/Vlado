@@ -333,6 +333,27 @@
   // Recibo do lote em detalhe (o "Ver recibo" do cartão): só o que o cartão de envio ainda não diz, a contagem do lote e, em "Detalhes técnicos",
   // o que não é para a lista (apuração e versão, W02 regra 7). O resultado de cada arquivo já está no cartão.
   const plural = (n, um, varios, nenhum) => (n === 0 ? nenhum : n === 1 ? `1 ${um}` : `${n} ${varios}`);
+  // "2 imagens lidas, 1 sem texto, 1 pendente (sem Tesseract)": o que o OCR fez com as imagens avulsas do lote. Imagem sem OCR pedido fica só guardada, e o recibo diz isso.
+  function resumoDasImagens(r) {
+    if (!r || !(r.imagens > 0)) return [];
+    const n = valor => ({n: valor});
+    let frase;
+    if (!r.solicitado) frase = r.imagens === 1 ? t('1 imagem guardada, sem leitura de texto (OCR não pedido)') : t('{n} imagens guardadas, sem leitura de texto (OCR não pedido)', n(r.imagens));
+    else {
+      const partes = [];
+      if (r.extraido) partes.push(r.extraido === 1 ? t('1 imagem lida') : t('{n} imagens lidas', n(r.extraido)));
+      if (r.sem_texto) partes.push(t('{n} sem texto', n(r.sem_texto)));
+      if (r.pendente) partes.push(r.pendente === 1 ? t('1 pendente (sem Tesseract)') : t('{n} pendentes (sem Tesseract)', n(r.pendente)));
+      if (r.erro) partes.push(r.erro === 1 ? t('1 com erro') : t('{n} com erro', n(r.erro)));
+      frase = partes.join(', ') || t('{n} imagens guardadas', n(r.imagens));
+    }
+    const linha = no('p', 'docs-aviso docs-ocr-recibo', ''); linha.setAttribute('role', 'status');
+    if (r.pendente || r.erro || r.sem_texto) linha.append(window.Estados.sinal('parcial'));   // sinal e palavra: o que ficou sem ler não passa por lido
+    linha.append(frase);
+    const saida = [linha];
+    if (r.solicitado && r.extraido && r.aviso) saida.push(no('p', 'small docs-ocr-aviso', t(r.aviso)));
+    return saida;
+  }
   function renderRecibo(destino, resultado) {
     const tecnicos = no('details', 'estado-detalhes');
     const linhaTecnica = no('p', '', `${t('Apuração')}: ${resultado.caso_id} · ${t('Corpus')}: ${resultado.corpus_id || '—'}`); linhaTecnica.setAttribute('translate', 'no');
@@ -343,8 +364,10 @@
       linha.append(window.Estados.sinal('parcial'), t(texto));
       return linha;
     });
+    // as imagens avulsas: o que o OCR fez (ocr_imagens_resumo), em palavras e sem esconder o que ficou sem ler
+    const imagens = resumoDasImagens(resultado.ocr_imagens_resumo);
     destino.replaceChildren(no('h3', 'docs-recibo-titulo', t('Recibo do lote: {n} de {total} arquivos', {n: resultado.recebidos, total: resultado.arquivos.length})),
-      no('p', '', contagem), ...avisos, tecnicos);
+      no('p', '', contagem), ...imagens, ...avisos, tecnicos);
     destino.hidden = false;
   }
   // O que pede conferência antes da pergunta: leitura com erro, em parte ou sem texto.

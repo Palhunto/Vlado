@@ -642,7 +642,8 @@ window.EnvioJson = (() => {
     try {
       const lote = await Promise.all(arquivos.map(encodeFile));
       const versaoSigilo = window.Documentos?.sigilo?.versaoParaEnviar();
-      const resultado = await api('cadastrar', {...escopo, ...(versaoSigilo ? {aviso_sigilo: versaoSigilo} : {}), arquivos: lote});
+      const lerImagens = escopo.novo ? undefined : window.Documentos?.ocr?.valor();   // booleano estrito, só com o campo anunciado pelo inventário
+      const resultado = await api('cadastrar', {...escopo, ...(versaoSigilo ? {aviso_sigilo: versaoSigilo} : {}), ...(lerImagens !== undefined && !('ocr_imagens' in escopo) ? {ocr_imagens: lerImagens} : {}), arquivos: lote});
       if (resultado.recebidos !== arquivos.length || resultado.arquivos.length !== arquivos.length) throw new Error('Recibo incompleto. Confira o inventário antes de considerar o lote confirmado.');
       return resultado;
     } catch (falha) {

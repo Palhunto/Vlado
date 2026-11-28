@@ -218,6 +218,94 @@
     };
   })();
   window.addEventListener('provedor-conhecido', () => sigilo.redesenhar());
+  // ---------- O limite de documentos por apuração (PROD-05; contrato do Prumo) ----------
+  // O inventário traz limite_de_documentos: {usados, limite, restante, de_onde: organizacao|instalacao|padrao}. A tela diz "18 de 200 documentos" ao lado do envio, avisa quando resta pouco e,
+  // sem vaga, que um documento NOVO não é aceito (reenviar um já cadastrado não pede vaga). Mais documentos, mais leitura da IA: a análise de uma apuração maior custa mais.
+  const limite = (() => {
+    const s = {presente: false, usados: 0, limite: 0, restante: 0, deOnde: ''};
+    const DE_ONDE = {organizacao: 'definido para a sua redação', instalacao: 'definido nesta instalação', padrao: 'o padrão da instalação'};
+    const pouco = () => s.restante <= Math.max(5, Math.ceil(s.limite * 0.1));
+    function desenhar() {
+      const alvo = document.getElementById('documentos-limite'); if (!alvo) return;
+      alvo.replaceChildren(); alvo.hidden = !s.presente; if (!s.presente) return;
+      alvo.classList.toggle('docs-limite-aviso', s.restante === 0 || pouco());
+      const linha = no('p', 'docs-limite-linha', ''), contador = no('strong', '', t('{usados} de {limite} documentos', {usados: s.usados, limite: s.limite})); contador.id = 'documentos-limite-contador';
+      linha.append(contador);
+      if (DE_ONDE[s.deOnde]) linha.append(no('span', 'small docs-limite-origem', ` · ${t(DE_ONDE[s.deOnde])}`));
+      alvo.append(linha);
+      if (s.restante === 0) {
+        const aviso = no('p', 'notice docs-limite-cheio', ''); aviso.setAttribute('role', 'status');
+        aviso.append(window.Estados.sinal('parcial'), t('Limite de documentos atingido: um documento novo não é aceito (reenviar um já cadastrado vale). Divida o trabalho em outra apuração ou peça ao operador para ampliar o limite.'));
+        alvo.append(aviso);
+      } else if (pouco()) {
+        const aviso = no('p', 'notice docs-limite-pouco', ''); aviso.setAttribute('role', 'status');
+        aviso.append(window.Estados.sinal('parcial'), s.restante === 1 ? t('Resta 1 vaga para documentos novos.') : t('Restam {n} vagas para documentos novos.', {n: s.restante}));
+        alvo.append(aviso);
+      }
+      alvo.append(no('p', 'small docs-limite-custo', t('A análise de uma apuração maior custa mais: mais documentos, mais leitura da IA.')));
+    }
+    return {
+      definir(inventario) {
+        const l = inventario?.limite_de_documentos, bom = !!l && [l.usados, l.limite, l.restante].every(n => Number.isInteger(n) && n >= 0);
+        s.presente = bom; if (bom) Object.assign(s, {usados: l.usados, limite: l.limite, restante: l.restante, deOnde: l.de_onde || ''});
+        desenhar();
+      },
+      estado: () => ({...s}), redesenhar: desenhar,
+    };
+  })();
+
+  // ---------- OCR das imagens avulsas (PROD-06; contrato do Prumo, CONTRATO_PRODUTO_ONDA4) ----------
+  // A caixa "Ler o texto das imagens (OCR)": desmarcada por padrão, com o aviso do próprio OCR embaixo; o inventário da apuração diz se o OCR existe neste computador (ocr_imagens:
+  // {disponivel, motivo, aviso}). Sem Tesseract a caixa vem DESLIGADA, com o motivo. O envio leva `ocr_imagens` como booleano estrito, e só quando o servidor anunciou o campo (um servidor
+  // sem ele recusaria o campo desconhecido). A caixa marcada não grava nada: sair da apuração a desmarca. O texto lido é reconhecimento automático, sujeito a erros.
+  const ocr = (() => {
+    const s = {presente: false, disponivel: false, motivo: null, codigo: null, ausentes: [], aviso: '', marcada: false, caso: null};
+    // O motivo de o OCR não estar disponível vem com um CÓDIGO (motivo_codigo): a tela o traduz, porque o texto em português do servidor traz o do ambiente e sairia meio traduzido em inglês.
+    const IDIOMAS = {por: 'português', eng: 'inglês', spa: 'espanhol', fra: 'francês'};
+    const motivoPorCodigo = () => {
+      switch (s.codigo) {
+        case 'tesseract_ausente': return t('O OCR de imagens não está disponível neste computador: o Tesseract não foi encontrado. As imagens serão guardadas, mas o texto delas não será lido.');
+        case 'idioma_ausente': return t('O OCR de imagens não está disponível neste computador: falta o idioma {idiomas} do Tesseract. As imagens serão guardadas, mas o texto delas não será lido.',
+          {idiomas: (s.ausentes.length ? s.ausentes : ['por']).map(i => (IDIOMAS[i] ? t(IDIOMAS[i]) : i)).join(', ')});
+        case 'ocr_desligado': return t('O OCR de imagens está desligado nesta instalação. As imagens serão guardadas, mas o texto delas não será lido.');
+        case 'sem_motor': return t('O OCR de imagens não está disponível neste computador: o motor de leitura não está pronto. As imagens serão guardadas, mas o texto delas não será lido.');
+        case 'nao_verificado': return t('O OCR de imagens ainda não foi verificado neste computador. As imagens serão guardadas, mas o texto delas não será lido.');
+        default: return null;
+      }
+    };
+    function desenhar() {
+      const alvo = document.getElementById('documentos-ocr'); if (!alvo) return;
+      alvo.replaceChildren(); alvo.hidden = !s.presente;
+      if (!s.presente) return;
+      const rotulo = no('label', 'docs-ocr-caixa'), caixa = document.createElement('input'); caixa.type = 'checkbox'; caixa.id = 'documentos-ocr-caixa';
+      caixa.checked = s.disponivel && s.marcada; caixa.disabled = !s.disponivel;
+      caixa.addEventListener('change', () => { s.marcada = caixa.checked; });
+      rotulo.append(caixa, no('span', '', t('Ler o texto das imagens (OCR)')));
+      const motivo = () => {
+        const m = /^O OCR de imagens não está disponível neste computador(?: \((.+?)\))?\. As imagens serão guardadas, mas o texto delas não será lido\.$/.exec(s.motivo || '');
+        return m ? (m[1] ? t('O OCR de imagens não está disponível neste computador ({detalhe}). As imagens serão guardadas, mas o texto delas não será lido.', {detalhe: m[1]})
+          : t('O OCR de imagens não está disponível neste computador. As imagens serão guardadas, mas o texto delas não será lido.')) : t(s.motivo || 'O OCR de imagens não está disponível neste computador.');
+      };
+      const nota = no('p', 'small docs-ocr-aviso', s.disponivel ? t(s.aviso || '') : (motivoPorCodigo() || motivo())); nota.id = 'documentos-ocr-nota';
+      caixa.setAttribute('aria-describedby', nota.id);
+      alvo.append(rotulo, nota);
+      if (!s.disponivel && s.aviso) alvo.append(no('p', 'small docs-ocr-aviso', t(s.aviso)));
+    }
+    return {
+      // `inventario`: a resposta do servidor; sem `ocr_imagens` (servidor mais antigo, ou sem apuração) a caixa não aparece e nada é enviado
+      definir(inventario, caso) {
+        const o = inventario?.ocr_imagens, presente = !!o && typeof o === 'object' && typeof o.disponivel === 'boolean';
+        if ((caso || '') !== (s.caso || '')) s.marcada = false;
+        s.caso = caso || ''; s.presente = presente; s.disponivel = presente && o.disponivel === true; s.motivo = presente ? o.motivo || null : null; s.codigo = presente && !s.disponivel ? o.motivo_codigo || null : null;
+        s.ausentes = presente && Array.isArray(o.idiomas_ausentes) ? o.idiomas_ausentes.filter(i => typeof i === 'string') : []; s.aviso = presente ? String(o.aviso || '') : '';
+        desenhar();
+      },
+      // booleano estrito para o corpo do envio, ou undefined quando o servidor não anunciou o campo
+      valor: () => (s.presente ? s.disponivel && s.marcada : undefined),
+      estado: () => ({...s}), redesenhar: desenhar,
+    };
+  })();
+
 
   // Área de envio (W02): arrastar ou escolher. No celular, o botão principal "Escolher arquivos". `aoEscolher(File[])` recebe os arquivos.
   function zona(alvo, {aoEscolher}) {
@@ -270,12 +358,12 @@
       if (!window.Envio || !(await window.Envio.disponivel())) { await aoIndisponivel?.(arquivos); return null; }   // a trava só solta quando o envio em JSON termina
       // Sem "natureza": o servidor usa a que a apuração já tem.
       // `escopo` é da Nova apuração (novo: true, sem caso: o servidor escolhe o identificador); sem ele, o envio vai à apuração escolhida.
-      const versao = sigilo.versaoParaEnviar(escopo?.novo ? undefined : caso);
-      const resultado = await window.Envio.enviar({escopo: {...(escopo || {novo: false, caso}), ...(versao ? {aviso_sigilo: versao} : {})}, arquivos, alvo, alvoRecibo, aoCriar, aoTerminar});
+      const versao = sigilo.versaoParaEnviar(escopo?.novo ? undefined : caso), lerImagens = escopo?.novo ? undefined : ocr.valor();
+      const resultado = await window.Envio.enviar({escopo: {...(escopo || {novo: false, caso}), ...(versao ? {aviso_sigilo: versao} : {}), ...(lerImagens !== undefined ? {ocr_imagens: lerImagens} : {})}, arquivos, alvo, alvoRecibo, aoCriar, aoTerminar});
       if (resultado.recebidos) { window.Envio.renderRecibo(alvoRecibo, resultado); await aoConcluir?.(resultado); }
       return resultado;
     } finally { ocupado = false; }
   }
 
-  window.Documentos = {zona, lista, leitura, enviar, sigilo, ocupado: () => ocupado};
+  window.Documentos = {zona, lista, leitura, enviar, sigilo, ocr, limite, ocupado: () => ocupado};
 })();
