@@ -17,6 +17,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import acesso
+import rotas_documentos
 import fator_de_teste
 import test_codex_integracao as integracao  # module import: its TestCase is not re-collected here
 from test_acesso import SENHA, hasher_rapido
@@ -180,6 +181,9 @@ class EntrarTest(Http):
         self.assertEqual((dados['conta']['login'], dados['conta']['casos'], dados['csrf'], dados['ambiente']),
                          ('ana', ['alpha'], body['csrf'], 'homologacao'))
         self.assertIn('expira_em', dados)
+        # A versão do aviso de sigilo também vem de /api/integracao (o modo local não tem /api/sessao): só o número, sem dado de conta.
+        status, _, corpo = self.get(sessao, '/api/integracao')
+        self.assertEqual((status, json.loads(corpo)['aviso_sigilo']), (200, {'versao': rotas_documentos.VERSAO_AVISO}))
         status, _, pagina = self.get(sessao, '/')
         self.assertEqual(status, 200)
         self.assertIn(f'content="{body["csrf"]}"'.encode(), pagina)
