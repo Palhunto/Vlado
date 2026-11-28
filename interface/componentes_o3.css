@@ -621,7 +621,7 @@ button[aria-disabled="true"]{cursor:progress}
 .quadro-lateral .form-quadro,.quadro-lateral .sugestao-painel,.quadro-lateral .seletor-evidencia{max-width:none}
 @media (min-width:1024px){
   .quadro-grade.tem-lateral{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:var(--espaco-6);align-items:start}
-  .quadro-lateral{position:sticky;top:var(--espaco-4);width:360px;max-height:calc(100vh - 2 * var(--espaco-4));overflow:auto;padding:28px 24px;border-left:1px solid var(--theme-line)}
+  .quadro-lateral{position:sticky;top:var(--espaco-4);width:360px;max-height:calc(100dvh - var(--lateral-topo,16px) - var(--espaco-4));overflow:auto;padding:28px 24px;border-left:1px solid var(--theme-line)}
 }
 @media (max-width:1023px){
   .quadro-lateral:not([hidden]){position:fixed;inset:0;z-index:var(--camada-sobreposicao);overflow:auto;padding:var(--espaco-4);scroll-padding-bottom:96px}
@@ -645,11 +645,12 @@ button[aria-disabled="true"]{cursor:progress}
 .quadro-selo{white-space:nowrap}
 .quadro-coluna{container-type:inline-size;container-name:coluna}
 @container coluna (max-width:260px){
-  .quadro-selos{display:block;font-size:var(--text-md);color:var(--theme-muted)}
-  .quadro-selos .quadro-selo{display:inline;border:0;padding:0;font-weight:400;white-space:normal}
-  .quadro-selos .quadro-selo-rotulo{display:none}
-  .quadro-selos .quadro-selo+.quadro-selo::before{content:' · '}
-  .quadro-selos .quadro-selo:first-letter{text-transform:uppercase}
+  /* só a avaliação em pílulas (sem o selo da IA): o selo da IA e a natureza seguem pílulas inteiras, que descem de linha */
+  .quadro-selos:not(:has(.support-badge)){display:block;font-size:var(--text-md);color:var(--theme-muted)}
+  .quadro-selos:not(:has(.support-badge)) .quadro-selo{display:inline-block;border:0;padding:0;font-weight:400;white-space:normal}
+  .quadro-selos:not(:has(.support-badge)) .quadro-selo-rotulo{display:none}
+  .quadro-selos:not(:has(.support-badge)) .quadro-selo+.quadro-selo::before{content:' · '}
+  .quadro-selos:not(:has(.support-badge)) .quadro-selo:first-letter{text-transform:uppercase}
 }
 
 /* B2 (Traço): "O que muda": a coluna Comparação na largura do conteúdo, sem quebrar no meio da palavra; A e B dividem o resto. Com a área do conteúdo abaixo de 640 px
@@ -688,3 +689,9 @@ button[aria-disabled="true"]{cursor:progress}
 .docs-sigilo-detalhe summary{display:inline;color:var(--theme-accent);font-weight:600;text-decoration:underline}
 .docs-sigilo-detalhe[open]{display:block;margin:var(--espaco-2) 0 0}
 @media (max-width:719px){.docs-sigilo-detalhe{display:block;margin:var(--espaco-1) 0 0}}
+
+/* Rodada 2 do Traço (passo 1): o botão nunca quebra e, sem espaço lado a lado, o principal vai sozinho em largura cheia na linha de baixo; Voltar ao da IA à esquerda; pílulas inteiras que descem */
+.form-pe>button{white-space:nowrap;flex:0 0 auto}
+.form-pe>button:last-child:not(.form-retirar){flex:1 1 auto}
+.vinculo-voltar{align-self:flex-start;text-align:left;justify-content:flex-start}
+.quadro-selos .support-badge,.quadro-selos .quadro-selo{white-space:nowrap}

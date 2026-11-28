@@ -281,3 +281,22 @@ test('A3 do Traço: o servidor recusa a correção: "Não deu para salvar a corr
   const filhos = [...fonte.querySelector('.form-celula').children];
   assert.ok(filhos.indexOf(alerta) >= 0 && filhos.indexOf(alerta) < filhos.indexOf(fonte.querySelector('.form-pe')), 'acima das ações');
 });
+
+test('rodada 2 (2): depois de "Salvar correção" a seleção e o foco ficam na célula corrigida (não pulam para a primeira), e passar o mouse por outra não troca o painel', async () => {
+  const m = montar({tabelas: [ID]}); await abrirAba(m);
+  const painel = m.$('quadros-tabelas');
+  const celula = (l, c) => painel.querySelector(`td[data-linha="${l}"][data-coluna="${c}"]`);
+  celula('L0002', 'valor').dispatchEvent(new Evento('focus'));
+  assert.match(texto(painel.querySelector('#tabela-fonte .tabela-rubrica')), /L0002 · Valor/);
+  celula('L0001', 'valor').dispatchEvent(new Evento('mouseenter'));
+  assert.match(texto(painel.querySelector('#tabela-fonte .tabela-rubrica')), /L0002 · Valor/, 'o mouse sobre outra célula não troca o painel da selecionada');
+  const fonte = painel.querySelector('#tabela-fonte');
+  await clicar(m, por(fonte, 'button', 'Corrigir esta célula'));
+  digitar(fonte.querySelector('.form-celula input[type=text]'), '1.300,00'); digitar(fonte.querySelector('textarea'), 'Conferido.');
+  await clicar(m, por(fonte, 'button', 'Salvar correção'));
+  assert.equal(m.salvos.at(-1).operacao, 'tabelas-corrigir'); assert.equal(m.salvos.at(-1).dados.correcoes[0].linha, 'L0002', 'a correção foi na célula escolhida');
+  await espera(m);
+  const ativa = m.doc.activeElement;
+  assert.ok(ativa === celula('L0002', 'valor'), 'o foco voltou à célula corrigida');
+  assert.match(texto(painel.querySelector('#tabela-fonte .tabela-rubrica')), /L0002 · Valor/, 'e o painel mostra a mesma célula');
+});

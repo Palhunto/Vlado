@@ -459,7 +459,7 @@ window.Continuidade = (() => {
   const t = (texto, vars) => window.I18N ? window.I18N.t(texto, vars)
     : Object.entries(vars || {}).reduce((fim, [nome, valor]) => fim.split(`{${nome}}`).join(String(valor)), texto);
   const ETAPAS = {inventario: 'inventário', plano: 'plano', busca: 'busca', geracao_inicial: 'geração inicial',
-    revisao: 'revisão', sintese: 'síntese'};
+    revisao: 'revisão', sintese: 'síntese', comparacao: 'comparação'};
   const MOTIVOS = {sem_extracao: 'PDF sem extração textual registrada: {nome}', protegido: 'PDF protegido por senha: {nome}',
     falha_extracao: 'Falha na extração do texto: {nome}', paginas_com_erro: 'Páginas com falha de extração: {nome}',
     paginas_sem_texto: 'Páginas sem texto extraível: {nome}'};

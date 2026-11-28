@@ -2487,7 +2487,7 @@ ins.comparar-incluido,p.comparar-incluido{
 .tabela-valor-anterior{margin:0 0 var(--espaco-2);color:var(--theme-muted);text-decoration:line-through}
 .tabela-historico{margin-top:var(--espaco-3)}
 .tabela-historico h5{margin:0 0 var(--espaco-1);font-size:var(--text-md)}
-.tabela-sinal-corrigido{width:16px;height:16px;margin-right:var(--espaco-1);vertical-align:-2px;color:var(--theme-warning)}
+.tabela-sinal-corrigido{width:16px;height:16px;margin-right:var(--espaco-1);vertical-align:-2px;color:var(--theme-warning);fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .tabela-aviso-rolagem{display:none;margin:0 0 var(--espaco-2)}
 /* B1: valores, datas e palavras nunca quebram no meio; no celular a tabela tem 560 px de largura interna e rola para o lado dentro do cartão */
 .tabela-conferivel td,.tabela-conferivel th{overflow-wrap:normal;word-break:normal}

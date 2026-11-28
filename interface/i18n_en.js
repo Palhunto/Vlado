@@ -1414,6 +1414,8 @@ window.VLADO_I18N_EN = {
     "Só documentos públicos. Ao perguntar, trechos, imagens de páginas e nomes de arquivo vão ao provedor de IA.": "Public documents only. When you ask a question, passages, page images and file names are sent to the AI provider.",
     "O que vai e o que não vai": "What is and isn't sent",
     "Confirme o aviso de sigilo em Documentos para enviar arquivos. Nada foi cadastrado.": "Confirm the confidentiality notice in Documents to upload files. Nothing was registered.",
+    // Prumo: etapa comparação
+    "comparação": "comparison",
     // Fase 06 — quadros de evidência (interface/quadros.js)
     "Hipóteses e acontecimentos registrados por pessoas a partir das evidências desta apuração. Cada evidência abre o original conferido; os quadros organizam e apontam lacunas, sem avaliar veracidade.": "Hypotheses and events recorded by people from this investigation’s evidence. Each piece of evidence opens the checked original; the boards organise and point out gaps, without judging truth.",
     "Hipóteses": "Hypotheses",

@@ -57,6 +57,7 @@ test('a lacuna sem diligência ganha "Virar pergunta ou pedido"; a que já tem d
   const lacunas = [...painel.querySelectorAll('.quadro-lacuna')];
   assert.equal(lacunas.length, 3);
   assert.deepEqual(lacunas.map(l => !!por(l, 'button', 'Virar pergunta ou pedido')), [true, true, false]);
+  assert.deepEqual(lacunas.map(l => !!por(l, 'button', 'Ver pedido')), [false, false, true], 'a lacuna que já virou pedido leva ao pedido');
 });
 
 test('entrevista: pede destinatário e responsável antes de enviar, cria a diligência com o texto da lacuna e a liga à lacuna registrada', async () => {
