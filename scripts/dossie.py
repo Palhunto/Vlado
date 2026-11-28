@@ -18,6 +18,7 @@ import re
 
 import caderno
 import conferencia_redacao as redacao
+import evidencias as ev
 from comum import dentro, ler_json
 import lai_registro
 import ocr_conferido
@@ -25,10 +26,10 @@ import origens
 import outro_lado
 import publicacao
 
-ESTADOS = ('sustentada', 'parcial', 'sem_suporte_documental', 'apoiada_em_fonte_protegida')
+ESTADOS = ('sustentada', 'parcial', 'sem_suporte_documental', 'apoiada_em_fonte_protegida', 'ajuste_pedido')
 ESTADO_DA_CONFERENCIA = {'suportada': 'sustentada', 'suporte_parcial': 'parcial', 'sem_suporte': 'sem_suporte_documental'}
 ROTULO_DO_ESTADO = {'sustentada': 'Sustentada', 'parcial': 'Suporte parcial', 'sem_suporte_documental': 'Sem suporte documental',
-                    'apoiada_em_fonte_protegida': 'Apoiada em fonte protegida'}
+                    'apoiada_em_fonte_protegida': 'Apoiada em fonte protegida', 'ajuste_pedido': 'Ajuste pedido pelo editor'}
 TIPOS_DE_ENUNCIADO = {'fato_documentado': 'Fato documentado', 'alegacao_atribuida': 'Alegação atribuída', 'inferencia': 'Inferência da reportagem',
                       'calculo': 'Cálculo', 'opiniao': 'Opinião ou análise'}
 FORCA_DA_EVIDENCIA = {'declaracao_documental': 'Declaração documental', 'alegacao_atribuida': 'Alegação atribuída', 'inferencia': 'Inferência',
@@ -58,7 +59,50 @@ def _origem_da_pagina(doc: dict, pagina) -> tuple[str, dict | None]:
     return ocr_conferido._origem_da_pagina(doc, pagina)
 
 
-def _evidencia(root, case, vinculo: dict, contexto: dict) -> dict:
+ORIGENS_DO_SUPORTE = {'ia_aceita': 'Da IA, aceito por {por}', 'ia_alterada': 'Da IA, alterado por {por}', 'pessoa': 'Escolhido por {por}',
+                      'nao_registrado': 'Origem do vínculo não registrada (vínculo anterior ao registro)'}
+
+
+def _ligacoes(historico_do_texto: list[dict]) -> dict:
+    """Quem ligou cada evidência a cada afirmação e quando: o primeiro evento do histórico em que o vínculo aparece naquela afirmação (a que reabre uma
+    frase alterada herda o de quem a antecedeu). Vem dos eventos salvos: o histórico é a prova."""
+    visto = {}
+    for evento in historico_do_texto:
+        quem = {'por': evento['autor'], 'em_utc': evento['em_utc'], 'origem_autoria': evento['origem_autoria']}
+        for claim in evento['estado']['afirmacoes']:
+            for link in claim['evidencias']:
+                chave = (claim['id'], *ev.identidade(link))
+                if chave not in visto:
+                    anterior = (claim.get('anterior_id'), *ev.identidade(link))
+                    visto[chave] = visto.get(anterior, quem) if claim.get('anterior_id') else quem
+    return visto
+
+
+def _origem_do_suporte(vinculo: dict, ligacao: dict | None) -> dict:
+    """De onde vem o suporte de uma evidência, sem misturar o que a IA disse com o que uma pessoa decidiu: ``ia_aceita`` (a revisão da IA, aceita por quem
+    ligou), ``ia_alterada`` (a IA disse uma coisa e uma pessoa mudou), ``pessoa`` (nota do caderno, escolhida por quem ligou) ou ``nao_registrado``
+    (vínculo anterior ao registro: nada se inventa)."""
+    ref = vinculo.get('referencia') or {}
+    revisao, alteracoes = vinculo.get('revisao_ia'), vinculo.get('alteracoes') or {}
+    ligou = ligacao and {'por': ligacao['por'], 'em_utc': ligacao['em_utc']}
+    if ref.get('tipo') == 'ia' and revisao:
+        if alteracoes:
+            codigo, por = 'ia_alterada', next(iter(alteracoes.values()))['por']
+        else:
+            codigo, por = 'ia_aceita', ligacao and ligacao['por']
+    elif ref.get('tipo') == 'humana' and ligacao:
+        codigo, por = 'pessoa', ligacao['por']
+    else:
+        codigo, por = 'nao_registrado', None
+    return {'de_onde_vem_o_suporte': codigo,
+            'rotulo_da_origem_do_suporte': ORIGENS_DO_SUPORTE[codigo].format(por=por or 'pessoa não identificada'),
+            'ligado_por': ligou or None,
+            'a_ia_disse': {k: revisao.get(k) for k in ('suporte', 'natureza', 'papel')} if revisao else None,
+            'alterado_por': [{'campo': campo, 'de': a.get('anterior'), 'para': a.get('valor'), 'por': a.get('por'), 'em_utc': a.get('em_utc')}
+                             for campo, a in sorted(alteracoes.items())]}
+
+
+def _evidencia(root, case, vinculo: dict, contexto: dict, claim_id=None) -> dict:
     """Uma evidência ligada à afirmação, com tudo o que o dossiê mostra dela. A que não se resolve mais continua listada, com o motivo."""
     docs, recebimentos, origens_por_doc = contexto['documentos'], contexto['recebimentos'], contexto['origens']
     base = {'papel': vinculo.get('papel'), 'suporte': vinculo.get('suporte'), 'natureza': vinculo.get('natureza'),
@@ -89,13 +133,13 @@ def _evidencia(root, case, vinculo: dict, contexto: dict) -> dict:
             'hash_do_derivado': fonte.get('sha256') if fonte.get('tipo') == 'derivado' else None,
             'origem_do_documento': origem, 'recebido_no_vlado': recebimentos.get(vinculo['documento_id']),
             'captura_web': contexto['capturas'].get(vinculo['documento_id']),
-            'de_onde_vem_o_suporte': 'ia' if vinculo.get('suporte_so_da_ia') else 'pessoa' if vinculo.get('alteracoes') else 'ia_ou_pessoa',
+            **_origem_do_suporte(vinculo, (contexto.get('ligacoes') or {}).get((claim_id, *ev.identidade(vinculo)))),
             'alterado_por_pessoa': bool(vinculo.get('alteracoes'))}
 
 
-def _estado_do_suporte(claim: dict, evidencias: list[dict], justificativa) -> tuple[str, dict]:
+def _estado_do_suporte(claim: dict, evidencias: list[dict], justificativa) -> tuple[str, dict, dict]:
     """O estado do suporte e quem decidiu (pessoa ou IA, sempre separados). Humano: a revisão registrada; senão, só o cálculo automático."""
-    estado = ESTADO_DA_CONFERENCIA.get(claim['estado_automatico'], 'sem_suporte_documental')
+    estado = automatico = ESTADO_DA_CONFERENCIA.get(claim['estado_automatico'], 'sem_suporte_documental')
     revisao = claim.get('revisao_humana')
     if revisao and revisao['decisao'] == 'sem_suporte_suficiente':
         estado = 'sem_suporte_documental'
@@ -103,16 +147,19 @@ def _estado_do_suporte(claim: dict, evidencias: list[dict], justificativa) -> tu
                     for e in evidencias) or (justificativa or {}).get('tipo') == 'fonte_protegida'
     if protegida:
         estado = 'apoiada_em_fonte_protegida'
+    if revisao and revisao['decisao'] == 'precisa_de_ajuste' and claim.get('pedido_aberto'):
+        estado = 'ajuste_pedido'  # a decisão da pessoa prevalece sobre a conta automática, que continua visível como "a IA disse"
     decisao = ({'quem': 'pessoa', 'decisao': revisao['decisao'], 'por': revisao['responsavel'], 'em_utc': revisao['em_utc'],
                 'observacao': revisao.get('observacao') or None} if revisao else
                {'quem': 'ia_somente', 'decisao': None, 'por': None, 'em_utc': None, 'observacao': None})
-    return estado, decisao
+    a_ia = {'estado': automatico, 'rotulo': ROTULO_DO_ESTADO[automatico], 'prevalece_a_pessoa': bool(revisao) and estado != automatico}
+    return estado, decisao, a_ia
 
 
 def _afirmacao(root, case, claim: dict, vinculo_publicado: dict | None, contexto: dict) -> dict:
-    evidencias = [_evidencia(root, case, v, contexto) for v in claim['evidencias']]
+    evidencias = [_evidencia(root, case, v, contexto, claim['id']) for v in claim['evidencias']]
     enunciado, justificativa = claim.get('enunciado'), claim.get('justificativa')
-    estado, quem_decidiu = _estado_do_suporte(claim, evidencias, justificativa)
+    estado, quem_decidiu, a_ia = _estado_do_suporte(claim, evidencias, justificativa)
     contatos = contexto['outro_lado'].get(claim['identificador'], [])
     contra = [e for e in evidencias if e['papel'] == 'contradicao']
     faltam = []
@@ -122,7 +169,7 @@ def _afirmacao(root, case, claim: dict, vinculo_publicado: dict | None, contexto
         faltam.append('outro_lado')
     if any(e.get('disponivel') and e['texto_da_pagina']['status'] == 'nao_conferido' for e in evidencias if e['papel'] != 'contexto'):
         faltam.append('ocr_nao_conferido')
-    bloqueia = estado == 'sem_suporte_documental' and not justificativa
+    bloqueia = (estado == 'sem_suporte_documental' or (estado == 'ajuste_pedido' and a_ia['estado'] == 'sem_suporte_documental')) and not justificativa
     if bloqueia:
         faltam.append('justificativa')
     limitacoes = [e['limitacoes_do_achado'] for e in evidencias if e.get('disponivel') and e.get('limitacoes_do_achado')]
@@ -136,7 +183,7 @@ def _afirmacao(root, case, claim: dict, vinculo_publicado: dict | None, contexto
                               'semelhanca': vinculo_publicado['semelhanca']} if publicada else None),
         'frase_da_mesa': claim['texto'], 'publicada': publicada,
         'tipo_de_enunciado': enunciado and {**enunciado, 'rotulo': TIPOS_DE_ENUNCIADO[enunciado['tipo']]},
-        'estado_do_suporte': estado, 'rotulo_do_estado': ROTULO_DO_ESTADO[estado], 'quem_decidiu': quem_decidiu,
+        'estado_do_suporte': estado, 'rotulo_do_estado': ROTULO_DO_ESTADO[estado], 'a_ia_disse': a_ia, 'quem_decidiu': quem_decidiu,
         'justificativa_do_editor': justificativa, 'evidencias': evidencias,
         'o_que_o_corpus_traz_contra': {'evidencias': contra, 'nada_encontrado': not contra,
                                        'ressalva': 'A ausência na busca não prova ausência.' if not contra else None},
@@ -197,6 +244,7 @@ def montar(root, case, texto_id, *, conferir_hashes=False, agora: datetime | Non
     origem, _ = caderno.contexto(root, case)
     manifesto = origem['manifesto']
     contexto = _contexto(root, case, manifesto)
+    contexto['ligacoes'] = _ligacoes(registro['historico'])
     publicado = next((p for p in publicacao.COLECAO.listar(root, case) if not p['divergente'] and p['estado']['texto_id'] == texto_id), None)
     estado_pub = publicado['estado'] if publicado else None
     por_afirmacao_publicada = {v['afirmacao_id']: v for v in estado_pub['vinculos']} if estado_pub else {}

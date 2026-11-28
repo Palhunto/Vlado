@@ -30,6 +30,7 @@ import caderno
 import comparador
 from comum import escrever_json, ler_json
 import evidencias as ev
+import vinculo_ia
 import lixeira
 from revisao_humana import ESTADOS as ESTADOS_REVISAO_HUMANA
 
@@ -429,10 +430,17 @@ def _normalizar(root, case, data, atual, identificador):
             _regras(state)
             return state
         if (not isinstance(patch, list) or len(patch) != 1 or not isinstance(patch[0], dict)
-                or set(patch[0]) != {'id', 'evidencias'}):
+                or set(patch[0]) not in ({'id', 'evidencias'}, {'id', 'evidencias', 'por'})):
             raise ValueError('Vínculos da afirmação inválidos.')
         claim = _afirmacao(state, patch[0]['id'])
         links = ev.vinculos(root, case, patch[0]['evidencias'])
+        # O que a IA disse (a revisão da evidência, quando ela é da IA) e o que a pessoa mudou, com quem e quando: o dossiê separa um do outro.
+        # Quem ligou fica no próprio evento (autor, hora): o histórico é a prova, e o dossiê o lê de lá.
+        por = patch[0].get('por')
+        quem = {'autor': por['autor'], **({'conta_id': por['conta_id']} if 'conta_id' in por else {})} if isinstance(por, dict) else {'autor': 'Autor não registrado'}
+        escolhas = ev._ESCOLHAS.get() or {}
+        vinculo_ia.registrar(root, case, links, claim['evidencias'], quem, datetime.now(timezone.utc).isoformat(), ev.chave,
+                             [escolhas.get(ev.identidade(link)) for link in links])
         if links == claim['evidencias']:
             raise ValueError('Nada mudou nos vínculos desta afirmação.')
         # Mudar as evidências reabre a afirmação: a revisão humana anterior não cobre o novo suporte.
@@ -588,7 +596,9 @@ def vincular(root, data, conta=None):
     """``{…, id, anterior_sha256, afirmacao_id, evidencias}``: substitui os vínculos de uma afirmação."""
     _campos(data, {'id', 'anterior_sha256', 'afirmacao_id', 'evidencias'})
     body = {k: v for k, v in data.items() if k not in ('afirmacao_id', 'evidencias')}
-    body['afirmacoes'] = [{'id': data.get('afirmacao_id'), 'evidencias': data.get('evidencias')}]
+    quem = caderno.autoria(conta, data.get('autor'), 'Autoria humana')
+    body['afirmacoes'] = [{'id': data.get('afirmacao_id'), 'evidencias': data.get('evidencias'),
+                           'por': {'autor': quem['autor'], **({'conta_id': quem['conta_id']} if 'conta_id' in quem else {})}}]
     return _salvar(root, body, conta)
 
 

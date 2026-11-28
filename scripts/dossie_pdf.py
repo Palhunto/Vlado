@@ -31,7 +31,7 @@ from reportlab.platypus import (BaseDocTemplate, Frame, Image, KeepTogether, Pag
                                 TableStyle)
 
 BRASILIA = timezone(timedelta(hours=-3), 'Brasília')
-SINAIS = {'sustentada': '[+]', 'parcial': '[±]', 'sem_suporte_documental': '[–]', 'apoiada_em_fonte_protegida': '[#]'}
+SINAIS = {'sustentada': '[+]', 'parcial': '[±]', 'sem_suporte_documental': '[–]', 'apoiada_em_fonte_protegida': '[#]', 'ajuste_pedido': '[!]'}
 LARGURA = A4[0] - 40 * mm
 LIMITE_DO_RECORTE_PX = 4_000_000
 INDISPONIVEL = 'Imagem do original indisponível neste ambiente.'
@@ -273,8 +273,14 @@ def _evidencia(e, est, recortes, entrega=False):
         c = e['captura_web']
         base += [Paragraph(_p(f'Captura web: pedida em {c["url_solicitada"]}, final {c["url_final"]}, acessada em {data_hora(c["acessado_em_utc"])}, '
                               f'status HTTP {c["status_http"]}. {c["nota"]}'), est['pequeno'])]
-    suporte = ('Da revisão da IA' if e['de_onde_vem_o_suporte'] == 'ia' else 'Alterado por pessoa' if e['alterado_por_pessoa'] else 'Escolhido por pessoa ou pela IA')
-    base.append(Paragraph(_p(f'De onde vem o suporte: {suporte}'), est['pequeno']))
+    ligou = e.get('ligado_por')
+    quando = f' em {data_hora(ligou["em_utc"])}' if ligou and e['de_onde_vem_o_suporte'] in ('ia_aceita', 'pessoa') else ''
+    base.append(Paragraph(_p(f'De onde vem o suporte: {e["rotulo_da_origem_do_suporte"]}{quando}'), est['pequeno']))
+    if e.get('a_ia_disse'):
+        ia = e['a_ia_disse']
+        base.append(Paragraph(_p(f'A IA disse: suporte «{ia["suporte"]}», natureza «{ia["natureza"]}»'), est['pequeno']))
+    for alt in e.get('alterado_por') or []:
+        base.append(Paragraph(_p(f'Alterado por {alt["por"]} em {data_hora(alt["em_utc"])}: {alt["campo"]} de «{alt["de"]}» para «{alt["para"]}»'), est['pequeno']))
     return _caixa([*cabeca, Spacer(1, 3), lado, Spacer(1, 3), *base])
 
 
@@ -291,6 +297,8 @@ def _afirmacao(a, i, total, est, recortes, publicado):
     enunciado = a['tipo_de_enunciado']
     partes.append(Paragraph(_p(f'Tipo de enunciado: {enunciado["rotulo"] if enunciado else "não classificado"}'), est['corpo']))
     partes.append(Paragraph(f'<b>{_p(sinal)} {_p(a["rotulo_do_estado"])}</b>', est['corpo']))
+    if a['a_ia_disse']['prevalece_a_pessoa']:
+        partes.append(Paragraph(_p(f'A IA disse: {a["a_ia_disse"]["rotulo"]} (a decisão da pessoa prevalece)'), est['pequeno']))
     q = a['quem_decidiu']
     partes.append(Paragraph(_p(f'Conferida por pessoa: {q["por"]}, {data_hora(q["em_utc"])}' if q['quem'] == 'pessoa' else 'Só revisão da IA, sem conferência humana'), est['pequeno']))
     if a['justificativa_do_editor']:
@@ -374,7 +382,7 @@ def _capa(modelo, est):
     itens += [Spacer(1, 6), Paragraph('Resumo da apuração', est['h2'])]
     pe = r['por_estado']
     itens.append(Paragraph(_p(f'{r["afirmacoes"]} afirmações: {pe["sustentada"]} sustentadas, {pe["parcial"]} com suporte parcial, '
-                              f'{pe["sem_suporte_documental"]} sem suporte documental, {pe["apoiada_em_fonte_protegida"]} apoiadas em fonte protegida. '
+                              f'{pe["sem_suporte_documental"]} sem suporte documental, {pe["apoiada_em_fonte_protegida"]} apoiadas em fonte protegida, {pe["ajuste_pedido"]} com ajuste pedido. '
                               f'Incompletas: {r["incompletas"]}. Bloqueiam a entrega: {r["bloqueiam_a_entrega"]}. Outro lado: {r["outro_lado"]["procurados"]} procurados, {r["outro_lado"]["responderam"]} responderam.'), est['corpo']))
     itens.append(Paragraph(_p(f'Documentos usados: {r["documentos_usados"]} · páginas citadas: {r["paginas_citadas"]} · páginas conferidas no original: '
                               f'{r["paginas_conferidas_no_original"]}' + (f' · afirmações fora da publicação: {r["fora_da_publicacao"]}' if r['fora_da_publicacao'] else '')), est['corpo']))

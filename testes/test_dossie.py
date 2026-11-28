@@ -151,7 +151,7 @@ class ModeloTest(Base):
     def test_o_resumo_conta_estados_documentos_e_outro_lado(self):
         self.contato(('AF-alpha-01',), resposta={'forma': 'literal', 'texto': 'Sem comentários.', 'recebida_em': '2026-11-26'})
         r = self.modelo()['resumo']
-        self.assertEqual(r['por_estado'], {'sustentada': 1, 'parcial': 1, 'sem_suporte_documental': 1, 'apoiada_em_fonte_protegida': 0})
+        self.assertEqual(r['por_estado'], {'sustentada': 1, 'parcial': 1, 'sem_suporte_documental': 1, 'apoiada_em_fonte_protegida': 0, 'ajuste_pedido': 0})
         self.assertEqual((r['afirmacoes'], r['documentos_usados'], r['outro_lado']), (3, 1, {'procurados': 1, 'responderam': 1}))
 
     def test_as_declaracoes_fixas_sempre_vem(self):
