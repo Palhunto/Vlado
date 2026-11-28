@@ -451,7 +451,7 @@ Resolvedor `caso` em todas.
 
 | Operação | Tipo | D | E | R | L | C |
 |---|---|---|---|---|---|---|
-| `redacao-listar`, `redacao-pendencias`, `redacao-conferir`, `redacao-dividir`, `entrevistas-lacunas`, `entrevistas-listar`, `entrevistas-detalhe` | L | sim | sim | sim | sim | — |
+| `redacao-listar`, `redacao-pendencias`, `redacao-conferir`, `redacao-dividir`, `redacao-nova-versao-previa`, `entrevistas-lacunas`, `entrevistas-listar`, `entrevistas-detalhe` | L | sim | sim | sim | sim | — |
 | `entrevistas-exportar` | B | sim | sim | sim | sim | — |
 | `entrevistas-preparar`, `entrevistas-editar`, `entrevistas-responder` | E | sim | sim | sim | — | — |
 | `redacao-criar`, `redacao-nova-versao`, `redacao-vincular`, `redacao-classificar` | E | sim | — | sim | — | — |

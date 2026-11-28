@@ -137,7 +137,7 @@ class TravessiaTest(cenario.DuasRedacoes):
                          'rascunhos-listar', 'codex-listar', 'codex-perguntar', 'evidencia-buscar',
                          'sugestoes-listar', 'sugestoes-descartar', 'mapa-entidade-detalhe',
                          'comparar-processos', 'lai-perfis', 'lai-calcular', 'lai-listar', 'lai-detalhe',
-                         'lai-criar', 'lai-evento', 'lai-texto-recurso', 'lai-duplicar', 'redacao-pendencias', 'redacao-justificar',
+                         'lai-criar', 'lai-evento', 'lai-texto-recurso', 'lai-duplicar', 'redacao-pendencias', 'redacao-justificar', 'redacao-nova-versao-previa',
                          'publicacao-listar', 'publicacao-ver', 'publicacao-registrar', 'publicacao-corrigir', 'origem-listar', 'ocr-listar', 'ocr-conferir', 'outro-lado-listar', 'outro-lado-registrar', 'dossie-resumo',
                          'dossie-geracoes', 'dossie-gerar-interno', 'dossie-tarjas', 'dossie-entregas', 'dossie-tarja', 'dossie-gerar-entrega'):  # as do editor; as que ele não alcança dão 403 antes
             for causa, caso in causas.items():

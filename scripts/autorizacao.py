@@ -166,7 +166,7 @@ _linhas(MATRIZ, 'caso', 'E', MESA, 'hipoteses-criar hipoteses-atualizar linha-te
                                    'tabelas-criar tabelas-atualizar tabelas-corrigir sugestoes-confirmar sugestoes-corrigir '
                                    'sugestoes-descartar sugestoes-restaurar mapa-entidade-detalhe')
 # 5.12 Texto da matéria e entrevistas.
-_linhas(MATRIZ, 'caso', 'L', LEITURA, 'redacao-listar redacao-pendencias redacao-conferir redacao-dividir entrevistas-lacunas '
+_linhas(MATRIZ, 'caso', 'L', LEITURA, 'redacao-listar redacao-pendencias redacao-conferir redacao-dividir redacao-nova-versao-previa entrevistas-lacunas '
                                       'entrevistas-listar entrevistas-detalhe')
 _linhas(MATRIZ, 'caso', 'B', LEITURA, 'entrevistas-exportar')
 _linhas(MATRIZ, 'caso', 'E', MESA, 'entrevistas-preparar entrevistas-editar entrevistas-responder')

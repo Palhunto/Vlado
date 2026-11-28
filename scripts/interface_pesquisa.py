@@ -122,7 +122,7 @@ CONSULTA_OPERACOES = ('analises', 'buscar', 'ler', 'cobertura', 'original', 'cad
 # slow read of a large case no longer holds the Mesa of every newsroom. Any other operation keeps the lock alone.
 LEITURAS_PURAS = frozenset({
     *rotas_evidencia.LEITURA, *rotas_tabelas.LEITURA, *rotas_lai.LEITURA, *rotas_dossie.LEITURA, 'diligencias-listar',
-    'entrevistas-listar', 'entrevistas-detalhe', 'entrevistas-lacunas', 'redacao-listar', 'redacao-pendencias',
+    'entrevistas-listar', 'entrevistas-detalhe', 'entrevistas-lacunas', 'redacao-listar', 'redacao-pendencias', 'redacao-nova-versao-previa',
     'continuidade-resumo'})  # this one is served in rotas_gestao, with the same shared lock
 CADASTRO_NA_FILA = ('cadastrar', 'preparar-pdfs')
 ROTAS_GET_COM_PARAMETROS = ('/api/catalogo', '/api/fila', '/api/cota')  # each one calls the gate where it is served
