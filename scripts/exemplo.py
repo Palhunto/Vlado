@@ -285,3 +285,19 @@ def montar(root: Path, conta: str, *, caso: str | None = None, mapear=None, past
     _diligencia(root, caso, conteudo, publicado)
     _texto_da_materia(root, caso, conteudo, publicado)
     return {'caso': caso, 'versao_pacote': dados['versao']}
+
+
+def apagar_arquivos(root: Path, caso: str, *, quem: str, gerenciador=None) -> None:
+    """Delete an example investigation for good (item 8: "Remover o exemplo", and the account's deletion), through the
+    usual definitive deletion (lixeira and apagamento), without the visible trash. Only a case with the example mark:
+    a real case never goes this way. ValueError otherwise."""
+    if marca(root, caso) is None:
+        raise ValueError('Só a apuração de exemplo é apagada por aqui.')
+    import apagamento
+    import cadastrar_documentos as cadastro
+    import lixeira
+    titulo = pacote()['conteudo']['titulo']
+    with cadastro._trava(root):
+        item = lixeira.adicionar(root, 'caso', caso, titulo)
+    confirmacao = apagamento.alcance(root, item['id'])['confirmacao']
+    apagamento.apagar(root, item['id'], confirmacao, quem=quem, gerenciador=gerenciador)

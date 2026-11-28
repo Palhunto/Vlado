@@ -42,6 +42,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -1112,18 +1113,50 @@ def tetos_de_custo(root: Path, cid) -> dict | None:
 
 # --- case ownership and participation -----------------------------------------------------------
 
+ORIGEM_EXEMPLO = 'exemplo'  # item 8 (first use): a person's example investigation, reached only by that person
+
+
 def _alcance(tx: _Tx, conta) -> tuple[list[str], list[str]]:
     """THE reach of an account: (cases it reaches, cases it answers for). A dono reaches every case of the own
-    newsroom; everybody else, the cases they take part in. Deleted cases are reached by nobody."""
+    newsroom; everybody else, the cases they take part in. Deleted cases are reached by nobody. An example
+    investigation (origin 'exemplo', item 8) is reached only by its owner, never by the newsroom's dono, and its owner
+    answers for it in any role (Maestro's decision B(a); the gate also checks the example mark on the server)."""
     if conta['papel'] == 'dono':
         casos = [l['caso'] for l in tx.todos(
-            'SELECT caso FROM casos WHERE organizacao = ? AND apagada_em IS NULL ORDER BY caso', conta['organizacao'])]
+            'SELECT caso FROM casos WHERE organizacao = ? AND apagada_em IS NULL AND (origem != ? OR responsavel = ?)'
+            ' ORDER BY caso', conta['organizacao'], ORIGEM_EXEMPLO, conta['id'])]
     else:
         casos = _participacoes(tx, conta['id'])
     responsavel = [l['caso'] for l in tx.todos(
-        'SELECT caso FROM casos WHERE responsavel = ? AND organizacao = ? AND apagada_em IS NULL ORDER BY caso',
-        conta['id'], conta['organizacao'])] if conta['papel'] in RESPONSAVEIS else []
+        'SELECT caso FROM casos WHERE responsavel = ? AND organizacao = ? AND apagada_em IS NULL'
+        ' AND (? OR origem = ?) ORDER BY caso',
+        conta['id'], conta['organizacao'], conta['papel'] in RESPONSAVEIS, ORIGEM_EXEMPLO)]
     return casos, [c for c in responsavel if c in set(casos)]
+
+
+def registrar_exemplo(root: Path, caso: str, cid: str) -> None:
+    """The example investigation of ``cid`` (item 8): it belongs to the person's newsroom, only the person takes part,
+    the person answers for it in any role, and no event goes to the team's activity. The legacy guest has none."""
+    if not isinstance(caso, str) or not ID_CASO.fullmatch(caso):
+        raise ValueError(CASO_INEXISTENTE)
+    with _bd(root, escrever=True) as tx:
+        conta = _conta(tx, cid)
+        if conta['papel'] not in PAPEIS or conta['papel'] == 'convidado' or tx.um('SELECT 1 FROM casos WHERE caso = ?', caso):
+            raise ValueError(CASO_INEXISTENTE)
+        momento = _iso(agora())
+        tx.ex('INSERT INTO casos (caso, organizacao, responsavel, criado_por, criado_em, origem) VALUES (?, ?, ?, ?, ?, ?)',
+              caso, conta['organizacao'], cid, cid, momento, ORIGEM_EXEMPLO)
+        tx.ex('INSERT INTO participacoes (caso, conta, incluida_por, incluida_em, origem) VALUES (?, ?, ?, ?, ?)',
+              caso, cid, cid, momento, 'criacao')
+
+
+def exemplos_da_conta(root: Path, cid) -> list[str]:
+    """The example investigations of ``cid`` not yet deleted (item 8)."""
+    if not isinstance(cid, str) or not ID_CONTA.fullmatch(cid):
+        return []
+    with _bd(root) as tx:
+        return [l['caso'] for l in tx.todos('SELECT caso FROM casos WHERE origem = ? AND responsavel = ?'
+                                            ' AND apagada_em IS NULL ORDER BY caso', ORIGEM_EXEMPLO, cid)]
 
 
 def alcance(root: Path, cid) -> tuple[frozenset, frozenset]:
@@ -1454,7 +1487,7 @@ def equipe(root: Path, organizacao: str) -> dict:
         for conta in tx.todos('SELECT * FROM contas WHERE organizacao = ? AND excluida_em IS NULL ORDER BY criada_em, rowid',
                               organizacao):
             ultimo = tx.um('SELECT MAX(ultimo_uso) AS em FROM sessoes WHERE conta = ?', conta['id'])['em']
-            pessoas.append({**_publico(tx, conta, momento), 'responsavel_de': _alcance(tx, conta)[1],
+            pessoas.append({**_publico(tx, conta, momento), 'responsavel_de': _sem_exemplos(tx, _alcance(tx, conta)[1]),
                             'sessao_aberta': bool(ultimo), 'ultimo_uso': ultimo})
         return {'redacao': dict(redacao), 'pessoas': pessoas, 'convites': _convites_pendentes(tx, organizacao, momento),
                 'recuperacoes': [_recuperacao_publica(tx, r) for r in _recuperacoes_pendentes(tx, organizacao, momento)]}
@@ -1498,11 +1531,29 @@ def remover(root: Path, cid, por: str, organizacao: str, senha=None, ip=None) ->
         _conta(tx, cid, organizacao)  # an unknown account is refused before the password is asked
     confirmar_senha(root, por, senha, ip)
     with _bd(root, escrever=True) as tx:
-        return _apagar_conta(tx, _conta(tx, cid, organizacao), por, agora())
+        resultado = _apagar_conta(tx, _conta(tx, cid, organizacao), por, agora())
+    return _sem_arquivos_dos_exemplos(root, resultado)
 
 
 def _ultimo_dono(tx: _Tx, conta) -> bool:
     return conta['papel'] == 'dono' and bool(conta['ativa']) and not _donos_ativos(tx, conta['organizacao'], exceto=conta['id'])
+
+
+def _sem_exemplos(tx: _Tx, casos) -> list[str]:
+    """``casos`` without the example investigations (item 8): the team never sees a person's example."""
+    exemplos = {l['caso'] for l in tx.todos('SELECT caso FROM casos WHERE origem = ?', ORIGEM_EXEMPLO)}
+    return [c for c in casos if c not in exemplos]
+
+
+def _apagar_exemplos(tx: _Tx, cid: str, momento: datetime) -> list[str]:
+    """The person's example investigations end with the account (item 8, C(a)): nobody reaches them from now on, and
+    the caller deletes their files after the transaction (exemplo.apagar_arquivos). They never pass to the dono."""
+    casos = [l['caso'] for l in tx.todos('SELECT caso FROM casos WHERE origem = ? AND responsavel = ? AND apagada_em IS NULL',
+                                         ORIGEM_EXEMPLO, cid)]
+    for caso in casos:
+        tx.ex('DELETE FROM participacoes WHERE caso = ?', caso)
+        tx.ex('UPDATE casos SET apagada_em = ?, responsavel = NULL WHERE caso = ?', _iso(momento), caso)
+    return casos
 
 
 def _apagar_conta(tx: _Tx, conta, por: str, momento: datetime) -> dict:
@@ -1516,6 +1567,7 @@ def _apagar_conta(tx: _Tx, conta, por: str, momento: datetime) -> dict:
     _cancelar_convites_de(tx, cid, momento)
     _sem_fator(tx, cid)
     tx.ex('DELETE FROM aparelhos WHERE conta = ?', cid)
+    exemplos = _apagar_exemplos(tx, cid, momento)
     tx.ex('DELETE FROM participacoes WHERE conta = ?', cid)
     tx.ex('UPDATE termos_aceites SET ip = NULL WHERE conta = ?', cid)  # the proof stays: id, version, date (P41 b)
     _sem_responsabilidade(tx, cid)
@@ -1526,7 +1578,21 @@ def _apagar_conta(tx: _Tx, conta, por: str, momento: datetime) -> dict:
           ' cota_diaria = NULL, teto_mensal_brl = NULL, idioma = NULL, ativacao_sha256 = NULL, ativacao_expira_em = NULL,'
           ' ativacao_motivo = NULL, excluida_em = ? WHERE id = ?', _iso(momento), cid)
     _evento(tx, 'conta_excluida', cid, por, momento)
-    return {'id': cid, 'situacao': 'excluida'}
+    return {'id': cid, 'situacao': 'excluida', '_exemplos': exemplos}
+
+
+def _sem_arquivos_dos_exemplos(root: Path, resultado: dict) -> dict:
+    """After the account's transaction: the files of its example investigations go too (item 8). A failure is
+    logged and never undoes the deletion of the account; nobody reaches those cases any more."""
+    casos = resultado.pop('_exemplos', None) or []
+    if casos:
+        try:
+            import exemplo
+            for caso in casos:
+                exemplo.apagar_arquivos(root, caso, quem='conta excluída')
+        except Exception:  # noqa: BLE001 - the account is gone either way
+            logging.getLogger('vlado.acesso').exception('Arquivos do exemplo não apagados com a conta.')
+    return resultado
 
 
 def excluir_conta(root: Path, cid, nome, senha, ip=None) -> dict:
@@ -1543,7 +1609,8 @@ def excluir_conta(root: Path, cid, nome, senha, ip=None) -> dict:
             raise UltimoDono(ULTIMO_DONO)
     confirmar_senha(root, cid, senha, ip)
     with _bd(root, escrever=True) as tx:
-        return _apagar_conta(tx, _conta(tx, cid), cid, agora())
+        resultado = _apagar_conta(tx, _conta(tx, cid), cid, agora())
+    return _sem_arquivos_dos_exemplos(root, resultado)
 
 
 # What the Mesa shows as the author of something made by an account that no longer exists (contract, 8.4 and
