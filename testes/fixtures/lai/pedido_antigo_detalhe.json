@@ -1,0 +1,355 @@
+{
+ "avisos": [
+  {
+   "codigo": "resposta_vencida",
+   "data": "2026-10-21",
+   "dias": null,
+   "instancia": null,
+   "nivel": "vencido",
+   "texto": "Vencido sem resposta registrada: o prazo de 20 dias, previsto em Lei 12.527/2011; Decreto 7.724/2012 (art. 11, § 1º; art. 15, § 1º), venceu em 21/10/2026. Cabível: reclamação por omissão, à autoridade de monitoramento (LAI, art. 40), de 31/10/2026 a 10/11/2026, prevista em Decreto 7.724/2012 (art. 22)."
+  },
+  {
+   "codigo": "janela_reclamacao_perdida",
+   "data": null,
+   "dias": null,
+   "instancia": null,
+   "nivel": "vencido",
+   "texto": "A janela da reclamação por omissão, de 31/10/2026 a 10/11/2026, prevista em Decreto 7.724/2012 (art. 22), terminou sem reclamação registrada."
+  }
+ ],
+ "cadeia": {
+  "avisos": [
+   {
+    "codigo": "resposta_vencida",
+    "data": "2026-10-21",
+    "nivel": "vencido",
+    "texto": "Vencido sem resposta registrada: o prazo de 20 dias, previsto em Lei 12.527/2011; Decreto 7.724/2012 (art. 11, § 1º; art. 15, § 1º), venceu em 21/10/2026. Cabível: reclamação por omissão, à autoridade de monitoramento (LAI, art. 40), de 31/10/2026 a 10/11/2026, prevista em Decreto 7.724/2012 (art. 22)."
+   },
+   {
+    "codigo": "janela_reclamacao_perdida",
+    "nivel": "vencido",
+    "texto": "A janela da reclamação por omissão, de 31/10/2026 a 10/11/2026, prevista em Decreto 7.724/2012 (art. 22), terminou sem reclamação registrada."
+   }
+  ],
+  "d0": "2026-10-01",
+  "estado": "perdida",
+  "etapas": [
+   {
+    "d0": "2026-10-01",
+    "estado": "vencida_sem_resposta_registrada",
+    "id": "resposta",
+    "motivo_da_data_base": null,
+    "movido": false,
+    "nome": "Resposta do órgão",
+    "vencimento_inicial": {
+     "ajustado": false,
+     "bruta": "2026-10-21",
+     "data": "2026-10-21",
+     "dias": 20,
+     "motivo_do_ajuste": null,
+     "nome_do_dia": null,
+     "norma": "Lei 12.527/2011; Decreto 7.724/2012 (art. 11, § 1º; art. 15, § 1º)"
+    },
+    "vencimento_prorrogado": {
+     "ajustado": true,
+     "bruta": "2026-10-31",
+     "data": "2026-11-03",
+     "dias": 30,
+     "estado": "se_houver_prorrogacao",
+     "motivo_do_ajuste": "fim_de_semana",
+     "nome_do_dia": null,
+     "norma": "Lei 12.527/2011 (art. 11, § 2º)"
+    }
+   },
+   {
+    "abre": "2026-10-31",
+    "abre_util": "2026-11-03",
+    "estado": "perdida",
+    "fecha": "2026-11-10",
+    "id": "reclamacao",
+    "nome": "Reclamação por omissão (autoridade de monitoramento (LAI, art. 40))",
+    "norma": "Decreto 7.724/2012 (art. 22)"
+   }
+  ]
+ },
+ "caso": "alpha",
+ "conta_no_contador": false,
+ "dias_sem_expediente": [],
+ "diligencia_id": "G3591614b79da411182b11f66d2839a0b",
+ "ente": {
+  "esfera": "federal",
+  "poder": "executivo"
+ },
+ "eventos_disponiveis": [
+  {
+   "disponivel": true,
+   "razao": null,
+   "tipo": "resposta"
+  },
+  {
+   "disponivel": true,
+   "razao": null,
+   "tipo": "prorrogacao"
+  },
+  {
+   "abre": "2026-10-31",
+   "disponivel": true,
+   "razao": null,
+   "tipo": "reclamacao"
+  },
+  {
+   "a_partir_de": null,
+   "anterior": null,
+   "disponivel": false,
+   "instancia": "primeira",
+   "razao": "depois_da_resposta",
+   "tipo": "recurso"
+  },
+  {
+   "disponivel": false,
+   "instancia": "primeira",
+   "razao": "sem_recurso_apresentado",
+   "tipo": "decisao"
+  },
+  {
+   "a_partir_de": null,
+   "anterior": "primeira",
+   "disponivel": false,
+   "instancia": "segunda",
+   "razao": "depois_da_decisao_da_instancia_anterior",
+   "tipo": "recurso"
+  },
+  {
+   "disponivel": false,
+   "instancia": "segunda",
+   "razao": "sem_recurso_apresentado",
+   "tipo": "decisao"
+  },
+  {
+   "a_partir_de": null,
+   "anterior": "segunda",
+   "disponivel": false,
+   "instancia": "cgu",
+   "razao": "depois_da_decisao_da_instancia_anterior",
+   "tipo": "recurso"
+  },
+  {
+   "disponivel": false,
+   "instancia": "cgu",
+   "razao": "sem_recurso_apresentado",
+   "tipo": "decisao"
+  },
+  {
+   "a_partir_de": null,
+   "anterior": "cgu",
+   "disponivel": false,
+   "instancia": "cmri",
+   "razao": "depois_da_decisao_da_instancia_anterior",
+   "tipo": "recurso"
+  },
+  {
+   "disponivel": false,
+   "instancia": "cmri",
+   "razao": "sem_recurso_apresentado",
+   "tipo": "decisao"
+  },
+  {
+   "disponivel": false,
+   "instancia": "reclamacao",
+   "razao": "sem_reclamacao_apresentada",
+   "tipo": "decisao"
+  },
+  {
+   "disponivel": true,
+   "razao": null,
+   "tipo": "reencaminhamento"
+  },
+  {
+   "disponivel": true,
+   "razao": null,
+   "tipo": "cumprimento"
+  },
+  {
+   "disponivel": true,
+   "razao": null,
+   "tipo": "suspensao"
+  },
+  {
+   "disponivel": true,
+   "razao": null,
+   "tipo": "ciencia"
+  },
+  {
+   "disponivel": true,
+   "razao": null,
+   "tipo": "dia_sem_expediente"
+  },
+  {
+   "disponivel": true,
+   "razao": null,
+   "tipo": "dia_com_expediente"
+  },
+  {
+   "disponivel": true,
+   "razao": null,
+   "tipo": "correcao"
+  }
+ ],
+ "hoje": "2026-12-23",
+ "id": "L8f9fd17226ea460dbd6a9efb4beb9523",
+ "identidade_preservada": false,
+ "linha_do_tempo": [
+  {
+   "dados": {
+    "canal": "falabr",
+    "data": "2026-10-01",
+    "diligencia_id": "G3591614b79da411182b11f66d2839a0b",
+    "esfera": "federal",
+    "fuso": "America/Sao_Paulo",
+    "hora": "10:00",
+    "identidade_preservada": false,
+    "numero": "00000.000123/2026-01",
+    "orgao": "Secretaria Nacional de Transporte Escolar",
+    "perfil": {
+     "id": "federal-executivo",
+     "sha256": "808f9a55db7ffa86cf0e44622c23044914fe3918adfd8f02ff7bdf8a7f3a2c7a",
+     "versao": "2026-11-27.1"
+    },
+    "poder": "executivo"
+   },
+   "dados_efetivos": {
+    "canal": "falabr",
+    "data": "2026-10-01",
+    "diligencia_id": "G3591614b79da411182b11f66d2839a0b",
+    "esfera": "federal",
+    "fuso": "America/Sao_Paulo",
+    "hora": "10:00",
+    "identidade_preservada": false,
+    "numero": "00000.000123/2026-01",
+    "orgao": "Secretaria Nacional de Transporte Escolar",
+    "perfil": {
+     "id": "federal-executivo",
+     "sha256": "808f9a55db7ffa86cf0e44622c23044914fe3918adfd8f02ff7bdf8a7f3a2c7a",
+     "versao": "2026-11-27.1"
+    },
+    "poder": "executivo"
+   },
+   "natureza": "registrado",
+   "observacao": "",
+   "quando": {
+    "data": "2026-10-01",
+    "fuso": "America/Sao_Paulo",
+    "hora": "10:00"
+   },
+   "registrado_em_utc": "2026-11-28T10:26:08+00:00",
+   "registrado_por": "Ana Lima",
+   "retirado_por": null,
+   "sequencia": 1,
+   "substituido_por": null,
+   "tipo": "protocolo"
+  }
+ ],
+ "orgao": "Secretaria Nacional de Transporte Escolar",
+ "perfil": {
+  "conferido": true,
+  "id": "federal-executivo",
+  "informado_por": null,
+  "sha256": "808f9a55db7ffa86cf0e44622c23044914fe3918adfd8f02ff7bdf8a7f3a2c7a",
+  "versao": "2026-11-27.1",
+  "versao_nova": null
+ },
+ "pode_duplicar": true,
+ "prazos_calculados": [
+  {
+   "como_contado": {
+    "ajustado": false,
+    "bruta": "2026-10-21",
+    "data_base": "2026-10-01",
+    "dias": 20,
+    "motivo_da_data_base": null,
+    "motivo_do_ajuste": null,
+    "movido": false,
+    "nome_do_dia": null,
+    "registro": {
+     "data": "2026-10-01",
+     "fuso": "America/Sao_Paulo",
+     "hora": "10:00"
+    },
+    "vencimento": "2026-10-21"
+   },
+   "data": "2026-10-21",
+   "dias": -63,
+   "estado": "vencido_sem_registro",
+   "etapa": "resposta",
+   "natureza": "calculado",
+   "nome": "Resposta do órgão",
+   "norma": "Lei 12.527/2011; Decreto 7.724/2012 (art. 11, § 1º; art. 15, § 1º)",
+   "prorrogacao": null,
+   "vencimento_inicial": {
+    "ajustado": false,
+    "bruta": "2026-10-21",
+    "data": "2026-10-21",
+    "dias": 20,
+    "motivo_do_ajuste": null,
+    "nome_do_dia": null,
+    "norma": "Lei 12.527/2011; Decreto 7.724/2012 (art. 11, § 1º; art. 15, § 1º)"
+   },
+   "vencimento_prorrogado": {
+    "ajustado": true,
+    "bruta": "2026-10-31",
+    "data": "2026-11-03",
+    "dias": 30,
+    "estado": "se_houver_prorrogacao",
+    "motivo_do_ajuste": "fim_de_semana",
+    "nome_do_dia": null,
+    "norma": "Lei 12.527/2011 (art. 11, § 2º)"
+   }
+  },
+  {
+   "abre": "2026-10-31",
+   "abre_util": "2026-11-03",
+   "data": "2026-11-10",
+   "estado": "vencido_sem_registro",
+   "etapa": "reclamacao",
+   "fecha": "2026-11-10",
+   "natureza": "calculado",
+   "nome": "Reclamação por omissão (autoridade de monitoramento (LAI, art. 40))",
+   "norma": "Decreto 7.724/2012 (art. 22)",
+   "situacao": "perdida"
+  }
+ ],
+ "protocolo": {
+  "canal": "falabr",
+  "canal_outro": null,
+  "data": "2026-10-01",
+  "fuso": "America/Sao_Paulo",
+  "hora": "10:00",
+  "numero": "00000.000123/2026-01"
+ },
+ "proximo_prazo": {
+  "data": "2026-11-10",
+  "dias": null,
+  "estado": "vencido_sem_registro",
+  "etapa": "reclamacao",
+  "nome": "Reclamação por omissão (autoridade de monitoramento (LAI, art. 40))",
+  "norma": "Decreto 7.724/2012 (art. 22)",
+  "tipo_do_prazo": null
+ },
+ "refaz": null,
+ "refeito_por": [],
+ "registrado_em_utc": "2026-11-28T10:26:08+00:00",
+ "registrado_por": "Ana Lima",
+ "selo": "vencido",
+ "sem_calculo": false,
+ "sha256": "d1ffaff283357b1d498cec5a6e332d4a81a1aa6bfe6fc92059f30edfed470853",
+ "situacao": "aguardando_resposta",
+ "tabela_de_feriados": {
+  "anos": [
+   2026,
+   2027
+  ]
+ },
+ "veio_de": null,
+ "vencido": true,
+ "versao_nova_do_perfil": null
+}

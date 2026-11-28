@@ -1,0 +1,18 @@
+{
+ "calculo": null,
+ "ente": {
+  "esfera": "federal",
+  "poder": "executivo"
+ },
+ "estado": "incompleto",
+ "falta": [
+  "data"
+ ],
+ "perfil": {
+  "conferido": true,
+  "id": "federal-executivo",
+  "informado_por": null,
+  "sha256": "808f9a55db7ffa86cf0e44622c23044914fe3918adfd8f02ff7bdf8a7f3a2c7a",
+  "versao": "2026-11-27.1"
+ }
+}

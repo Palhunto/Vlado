@@ -1,0 +1,19 @@
+{
+ "acao": "Pedir o contrato do transporte escolar",
+ "caso": "alpha",
+ "destinatario": "Secretaria Nacional de Transporte Escolar",
+ "diligencia_cancelada": false,
+ "diligencia_id": "G140c97e548d84ed295a2bb4df724d7e6",
+ "existente": false,
+ "pedido": "L8f9fd17226ea460dbd6a9efb4beb9523",
+ "pedido_novo": null,
+ "proximo_passo": "Registre o protocolo do pedido novo (lai-criar) com este diligencia_id.",
+ "rascunho_do_protocolo": {
+  "canal": "falabr",
+  "esfera": "federal",
+  "identidade_preservada": false,
+  "orgao": "Secretaria Nacional de Transporte Escolar",
+  "poder": "executivo"
+ },
+ "responsavel": "Ana Lima"
+}

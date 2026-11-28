@@ -709,3 +709,27 @@ button[aria-disabled="true"]{cursor:progress}
 .rascunho-nota-outra,.rascunho-anuncio{color:var(--theme-muted)}
 @media (min-width:1024px){.rascunho-bloco-copias{grid-template-columns:1fr 1fr;gap:16px}}
 @media (max-width:1023px){.rascunho-bloco-acoes{flex-direction:column}.rascunho-bloco-acoes>button{width:100%;min-height:48px}}
+
+/* Pedido via LAI (lai.js; componentes.md#lai-prazos): o selo de prazo do cartão, o formulário do protocolo, o perfil e a prévia. Cor nunca é o único sinal: cada selo traz sinal e palavra. */
+.lai-cartao{display:flex;flex-direction:column;gap:8px;margin:8px 0}
+.lai-linha{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;margin:0}
+.lai-selo{display:inline-block;padding:2px 10px;border-radius:999px;font-size:14px;font-weight:600;border:1px solid var(--theme-line);color:var(--theme-muted)}
+.lai-selo-aviso{color:var(--theme-warning);background:var(--theme-warning-bg);border-color:var(--theme-warning-line)}
+.lai-selo-erro{color:var(--theme-danger);border-color:var(--theme-danger-line)}
+.lai-dialogo{max-width:min(640px,100vw - 32px)}
+.lai-form{display:flex;flex-direction:column;gap:12px}
+.lai-campo{display:flex;flex-direction:column;gap:4px}
+.lai-rotulo{font-weight:600}
+.lai-ajuda{color:var(--theme-muted)}
+.lai-esferas{display:flex;flex-wrap:wrap;gap:8px 16px;border:0;padding:0;margin:0}
+.lai-opcao{display:inline-flex;align-items:center;gap:8px}
+.lai-perfil{padding:12px;border-radius:8px;background:var(--theme-reading);display:flex;flex-direction:column;gap:6px}
+.lai-perfil-titulo{margin:0;font-weight:600}
+.lai-regras-tabela{border-collapse:collapse;font-size:14px;width:100%}
+.lai-regras{overflow-x:auto}
+.lai-regras-tabela th,.lai-regras-tabela td{text-align:left;padding:4px 8px;border-top:1px solid var(--theme-line);vertical-align:top}
+.lai-previa{padding:12px;border-radius:8px;background:var(--theme-reading);display:flex;flex-direction:column;gap:6px}
+.lai-previa p{margin:0}
+.lai-informar{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--theme-line);border-radius:8px}
+.lai-instancia{display:flex;flex-direction:column;gap:6px;border:1px solid var(--theme-line);border-radius:8px;padding:8px}
+.lai-aviso{display:flex;gap:6px}

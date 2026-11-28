@@ -1,0 +1,10 @@
+{
+ "calculo": null,
+ "ente": {
+  "esfera": "federal",
+  "poder": "legislativo"
+ },
+ "estado": "sem_perfil",
+ "perfil": null,
+ "poder_sem_perfil_padrao": true
+}

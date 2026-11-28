@@ -1,0 +1,27 @@
+{
+ "alertas": [
+  {
+   "codigo": "assunto_novo",
+   "nivel": "info",
+   "texto": "O recurso não deve abordar um novo assunto: se o que você quer saber agora é outra coisa, faça um pedido novo (a CGU orienta assim)."
+  }
+ ],
+ "caso": "alpha",
+ "fundamentos_conferidos": true,
+ "id": "L9c75fb233dd74fbcbb311ac6c721a15a",
+ "instancia": {
+  "id": "primeira",
+  "nome": "Superior hierárquico de quem decidiu",
+  "recorrer_dias": 10
+ },
+ "markdown": "# Recurso: Superior hierárquico de quem decidiu\n\n**Prazo para recorrer:** de 22/12/2026 a 04/01/2027 (Decreto 7.724/2012 (art. 21, caput)).\n\n## 1. O pedido original\n\nPedido nº 00000.000123/2026-01 registrado em 04/12/2026 no órgão Secretaria Nacional de Transporte Escolar.\n\n[Cole aqui as perguntas do pedido original.]\n\n## 2. A resposta recebida\n\n- **Resposta:** Negada.\n- **Ciência em:** 22/12/2026.\n- **Motivo alegado:** Sigilo.\n\n## 3. O que falta\n\n[Liste as informações pedidas que não foram entregues.]\n\n## 4. Fundamentos do recurso (rascunho: revise)\n\n- Pede-se que o órgão informe o fundamento legal da classificação, a autoridade classificadora e o código de indexação do documento ou da informação negada. (Decreto 7.724/2012 (art. 19, § 1º))\n- Pede-se que seja entregue a parte da informação que não é sigilosa, com a tarja ou a ocultação apenas da parte protegida. (Lei 12.527/2011 (art. 7º, § 2º))\n\n## 5. Norma citada\n\n- Prazo para recorrer à instância: Decreto 7.724/2012 (art. 21, caput) (https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm)\n- Fundamento: Decreto 7.724/2012 (art. 19, § 1º) (https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm)\n- Fundamento: Lei 12.527/2011 (art. 7º, § 2º) (https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2011/lei/l12527.htm)\n\nAtenciosamente,\n\n[nome, veículo e contato de quem recorre]\n",
+ "nome_arquivo": "recurso_alpha_2026-12-23.md",
+ "nota": "Rascunho para você revisar e adaptar. Confira no modelo da WikiLAI ou da Transparência Brasil antes de protocolar. O Vlado não protocola o recurso e não decide se a negativa se sustenta.",
+ "secoes": [
+  "O pedido original",
+  "A resposta recebida",
+  "O que falta",
+  "Fundamentos do recurso",
+  "Norma citada"
+ ]
+}

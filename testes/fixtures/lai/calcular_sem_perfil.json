@@ -1,0 +1,12 @@
+{
+ "calculo": null,
+ "ente": {
+  "esfera": "municipal",
+  "municipio": "Vila Serena",
+  "poder": "executivo",
+  "uf": "SP"
+ },
+ "estado": "sem_perfil",
+ "perfil": null,
+ "poder_sem_perfil_padrao": false
+}
