@@ -399,19 +399,23 @@ def custo_da_rodada(run: Path):
     return micro, modelos
 
 
-def historico_do_caso(root, caso, tipo, modelo) -> list:
+def historico_do_caso(root, caso, tipo, modelo, rodadas=None) -> list:
     """Costs (micro-reais) of the latest finished analyses of ``caso`` of the same kind (``pergunta`` or
     ``complemento``) and the same model, newest first, at most HISTORICO_MAXIMO. Only this case's rounds count:
-    never another case's or another newsroom's (accounts contract; Maestro's condition)."""
+    never another case's or another newsroom's (accounts contract; Maestro's condition). ``rodadas``: when given,
+    only those rounds (those of the conversations the asker sees; B1 of the Coruja on 9cbfcea). A round whose
+    per-call records were not written (``api_uso_N.json``) has no cost here and is left out (N2 of the Coruja)."""
     if not isinstance(caso, str) or not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,63}', caso):
         raise ValueError('Selecione um caso.')
     pasta = Path(root) / 'execucoes' / caso
     if not pasta.is_dir():
         return []
-    rodadas = sorted((p for p in pasta.iterdir() if re.fullmatch(r'R[0-9]{3,6}', p.name)),
-                     key=lambda p: int(p.name[1:]), reverse=True)
+    permitidas, rodadas = rodadas, sorted((p for p in pasta.iterdir() if re.fullmatch(r'R[0-9]{3,6}', p.name)),
+                                          key=lambda p: int(p.name[1:]), reverse=True)
     custos = []
     for run in rodadas:
+        if permitidas is not None and run.name not in permitidas:
+            continue
         try:
             execucao = ler_json(run / 'saidas' / 'codex_execucao.json')
             registro = ler_json(run / 'registro.json')
@@ -438,11 +442,12 @@ def percentil(valores, fracao) -> Decimal:
     return ordenados[baixo] + (ordenados[alto] - ordenados[baixo]) * (posicao - baixo)
 
 
-def estimar(root, caso, tipo, modelo) -> dict:
-    """The estimate of the contract (section 1) without ``chave``: base, minimum and maximum in reais."""
+def estimar(root, caso, tipo, modelo, rodadas=None) -> dict:
+    """The estimate of the contract (section 1) without ``chave``: base, minimum and maximum in reais.
+    ``rodadas``: the rounds the history may use (``historico_do_caso``); None, all of this case's."""
     if tipo not in ('pergunta', 'complemento'):
         raise ValueError('Tipo de estimativa: pergunta ou complemento.')
-    custos = historico_do_caso(root, caso, tipo, modelo)
+    custos = historico_do_caso(root, caso, tipo, modelo, rodadas)
     if len(custos) >= HISTORICO_MINIMO:
         minimo, maximo = percentil(custos, 0.25) / MICRO, percentil(custos, 0.75) / MICRO
         base, comparadas = 'historico', len(custos)

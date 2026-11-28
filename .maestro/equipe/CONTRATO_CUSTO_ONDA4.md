@@ -39,9 +39,10 @@ Capacidade: a mesma linha de leitura de `codex-listar` (`caso`, L), e o convidad
 
 - `tipo`: `pergunta` ou `complemento`.
 - `base`: `historico` ou `precos`.
-  - **historico**: há pelo menos 3 análises **concluídas** desta apuração, do mesmo tipo e do mesmo modelo. A faixa vai do percentil 25 ao 75 do custo das últimas 20, com interpolação linear. `analises_comparadas` diz quantas entraram (de 3 a 20).
+  - **historico**: há pelo menos 3 análises **concluídas** desta apuração, do mesmo tipo e do mesmo modelo, **entre as das conversas que quem pergunta vê em `codex-listar`** (B1 da Coruja sobre 9cbfcea, decisão do Maestro): a equipe e o leitor, a apuração inteira; o convidado, só as conversas dele. Assim a faixa nunca entrega o custo exato da análise de outra pessoa. A faixa vai do percentil 25 ao 75 do custo das últimas 20, com interpolação linear. `analises_comparadas` diz quantas entraram (de 3 a 20).
   - **precos**: sem histórico suficiente. A faixa vai do custo de `estimativa_minima_tokens` (aos preços sem cache, como a recusa de hoje) ao de `estimativa_tipica_tokens` (novo, em `precos_modelos.json`, com a fração da entrada em cache ao preço de leitura de cache); modelo sem preço é contado pelo preço mais alto da tabela, como hoje. `analises_comparadas` é `null`. Texto do Traço: "pelos preços do modelo (ainda sem perguntas para comparar)".
 - `minimo_brl` ≤ `maximo_brl`. **Iguais**, a tela mostra um valor só: "Custo estimado: R$ 1,32".
+- `minimo_abaixo_de_um_centavo` e `maximo_abaixo_de_um_centavo`: o limite da faixa é real e menor que R$ 0,01; ele vem como `"0.00"`, e a tela diz "menos de R$ 0,01" (N1 da Coruja).
 - `modelo`: o que a próxima pergunta vai usar, o mesmo que `codex-perguntar` escolhe.
 - `chave`: `redacao` quando a chave própria da redação paga (só no piloto, P3c), ou `servico`. Com `redacao`, a tela usa "pago pela chave da redação". A cota da pessoa continua valendo (P40 b).
 - `aviso`, sobre a cota de quem pergunta, sem número:
@@ -80,6 +81,8 @@ Cada análise (rodada) passa a ter o valor gravado na conversa, somado chamada a
 `estado`: `concluido`, `interrompido` (pelo "Parar"), `teto` (parou por teto de custo ou de tokens) ou `erro`. Fora de `concluido`, a tela usa "Parou na etapa 4 de 6 · R$ 0,95 até aqui", com `etapa` e `etapas` dando a posição. `abaixo_de_um_centavo: true` acompanha um valor real menor que R$ 0,01.
 
 A rodada sem valor gravado (anterior a esta entrega, ou sem nenhuma chamada cobrada) não aparece em `custos`. A tela não mostra valor para ela.
+
+**Qual valor vale** (N2 da Coruja). O valor da rodada que a pessoa vê é o da conversa (`custo_por_rodada`, somado chamada a chamada), em `codex-listar` e em `codex-eventos`. Se o registro de uma chamada (`api_uso_N.json`) não pôde ser gravado, o aviso sai na conversa, e o valor dos arquivos (o `custo_brl` da rodada atual no `continuidade-resumo`) fica menor que o da conversa: vale o da conversa. O histórico da estimativa (seção 1) ignora a rodada sem registro de chamada.
 
 O cartão da cota se atualiza ao fim de cada análise pedindo `GET /api/cota` de novo, sem mudança no servidor.
 

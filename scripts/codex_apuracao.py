@@ -539,8 +539,14 @@ class Conversas:
         modelo = modelo_da_conversa if tipo == 'complemento' and modelo_da_conversa else estado.get('modelo')
         if not estado.get('autenticado') or not isinstance(modelo, str) or not modelo:
             return sem('sem_modelo_configurado')
+        # B1 of the Coruja on 9cbfcea (Maestro's decision, by CONTRATO_CUSTO_ONDA4 section 0: the value of an analysis
+        # is seen by whoever sees the conversation): the history uses exactly the rounds of the conversations the asker
+        # sees in ``codex-listar``, chosen by ``listar`` itself. The team and the reader see the whole case; a guest
+        # (``dono``), only the own conversations. Otherwise the p25-p75 range would give away a colleague's exact cost.
+        rodadas = None if dono is None else {r for c in self.listar(caso, dono=dono)['conversas']
+                                             for r in c.get('rodadas') or [] if isinstance(r, str)}
         try:
-            faixa = custo.estimar(self.root, caso, tipo, modelo)
+            faixa = custo.estimar(self.root, caso, tipo, modelo, rodadas)
         except (OSError, ValueError):
             return sem('precos_ilegiveis')
         chave_propria = bool(estado.get('chave_propria'))
@@ -549,9 +555,12 @@ class Conversas:
                                               ve_redacao=ve_redacao, chave_propria=chave_propria)
         except (OSError, ValueError):
             aviso = None  # an unreadable ledger is refused when asking, with its own message
+        minimo, maximo = (custo.valor_publico(int(v * custo.MICRO)) for v in (faixa['minimo'], faixa['maximo']))
         return {'estimativa': {'tipo': faixa['tipo'], 'base': faixa['base'],
-                               'minimo_brl': custo.em_reais(faixa['minimo'] * custo.MICRO),
-                               'maximo_brl': custo.em_reais(faixa['maximo'] * custo.MICRO),
+                               'minimo_brl': minimo['custo_brl'], 'maximo_brl': maximo['custo_brl'],
+                               # N1 of the Coruja: a bound under one cent says so (never a bare "0.00")
+                               'minimo_abaixo_de_um_centavo': minimo['abaixo_de_um_centavo'],
+                               'maximo_abaixo_de_um_centavo': maximo['abaixo_de_um_centavo'],
                                'analises_comparadas': faixa['analises_comparadas'], 'modelo': modelo,
                                'chave': 'redacao' if chave_propria else 'servico'},
                 'aviso': aviso}

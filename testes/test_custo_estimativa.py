@@ -191,6 +191,44 @@ class EstimativaNaMesaTest(unittest.TestCase):
         self.assertEqual((estimativa['base'], estimativa['minimo_brl'], estimativa['maximo_brl']),
                          ('historico', '1.50', '2.50'))
 
+    def conversa_de(self, dono, rodadas, numero):
+        """A finished conversation of ``dono`` in alpha with ``rodadas`` (only what ``listar`` reads)."""
+        identificador = f'{numero:032x}'
+        escrever_json(self.manager.folder / identificador / 'conversa.json',
+                      {'id': identificador, 'caso': 'alpha', 'titulo': 'Sintética', 'estado': 'concluido',
+                       'criada_em_utc': '2026-11-28T00:00:00+00:00', 'rodadas': rodadas, 'dono': dono})
+
+    def test_o_convidado_nao_reconstroi_o_custo_alheio(self):
+        """B1 of the Coruja on 9cbfcea: the guest's own analysis cost R$ 1.00, the reporter's R$ 2.30 and the
+        editor's R$ 7.90; from a p25-p75 range over all three, the other two came out exact. Now the guest's history
+        has only the rounds of the conversations the guest sees in codex-listar."""
+        modelo = 'modelo-informado-fixture'
+        for numero, (dono, reais) in enumerate((('convidada', 1.00), ('reporter', 2.30), ('editor', 7.90)), 1):
+            rodada(self.root, 'alpha', 60 + numero, reais, modelo=modelo)
+            self.conversa_de(dono, [f'R{60 + numero:03}'], numero)
+        convidada = self.manager.estimativa({'caso': 'alpha'}, dono='convidada', conta='convidada', convidado=True)
+        self.assertEqual((convidada['estimativa']['base'], convidada['estimativa']['analises_comparadas']),
+                         ('precos', None))
+        equipe = self.manager.estimativa({'caso': 'alpha'}, conta='local', ve_redacao=True)
+        self.assertEqual((equipe['estimativa']['base'], equipe['estimativa']['analises_comparadas']), ('historico', 3))
+        for numero, reais in ((4, 3.40), (5, 2.00)):  # with three own analyses, the guest's history is the own only
+            rodada(self.root, 'alpha', 60 + numero, reais, modelo=modelo)
+            self.conversa_de('convidada', [f'R{60 + numero:03}'], numero)
+        convidada = self.manager.estimativa({'caso': 'alpha'}, dono='convidada', conta='convidada', convidado=True)
+        self.assertEqual((convidada['estimativa']['base'], convidada['estimativa']['minimo_brl'],
+                          convidada['estimativa']['maximo_brl'], convidada['estimativa']['analises_comparadas']),
+                         ('historico', '1.50', '2.70', 3))
+
+    def test_limite_abaixo_de_um_centavo_tem_o_sinal(self):
+        """N1 of the Coruja: a bound under one cent comes as "0.00" with its flag, never bare."""
+        for n in range(1, 4):
+            rodada(self.root, 'alpha', 70 + n, '0.004', modelo='modelo-informado-fixture')
+        estimativa = self.manager.estimativa({'caso': 'alpha'}, conta='local')['estimativa']
+        self.assertEqual((estimativa['minimo_brl'], estimativa['maximo_brl']), ('0.00', '0.00'))
+        self.assertTrue(estimativa['minimo_abaixo_de_um_centavo'] and estimativa['maximo_abaixo_de_um_centavo'])
+        precos = custo.faixa_por_precos(self.root, 'claude-sonnet-5-5')
+        self.assertGreater(precos[0], Decimal('0.01'))
+
     def test_parou_no_meio_traz_a_etapa(self):
         identifier = self.start()
         self.usar(identifier, 10, saida=10)  # R$ 0.00066: a real cost under one cent
