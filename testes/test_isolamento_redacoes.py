@@ -138,7 +138,7 @@ class TravessiaTest(cenario.DuasRedacoes):
                          'sugestoes-listar', 'sugestoes-descartar', 'mapa-entidade-detalhe',
                          'comparar-processos', 'lai-perfis', 'lai-calcular', 'lai-listar', 'lai-detalhe',
                          'lai-criar', 'lai-evento', 'lai-texto-recurso', 'lai-duplicar', 'redacao-pendencias', 'redacao-justificar',
-                         'publicacao-listar', 'publicacao-ver', 'publicacao-registrar', 'publicacao-corrigir', 'origem-listar'):  # as do editor; as que ele não alcança dão 403 antes
+                         'publicacao-listar', 'publicacao-ver', 'publicacao-registrar', 'publicacao-corrigir', 'origem-listar', 'ocr-listar', 'ocr-conferir'):  # as do editor; as que ele não alcança dão 403 antes
             for causa, caso in causas.items():
                 with self.subTest(operacao=operacao, causa=causa):
                     resposta = self.post('editor', operacao, {'caso': caso, 'pergunta': 'x'} if operacao == 'codex-perguntar'

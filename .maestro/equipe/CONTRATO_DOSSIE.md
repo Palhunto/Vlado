@@ -47,6 +47,19 @@ Resposta: `id`, `sha256` (vai em `anterior_sha256`), `tipo`, `rotulo`, os campos
 
 **`origem-listar`** (`{caso}`): `documentos[]` {`documento_id`, `sha256`, `nome_recebido` (**`null` quando a origem é `fonte_protegida`**), `origem`, `sugestao_do_download` {`url`, `baixado_em_utc`} | `null`}, `total`, `sem_origem`, `tipos[]` (`tipo`, `rotulo`, na ordem da tela) e `divergentes[]`. A sugestão vem do `casos/<caso>/procedencia_downloads.tsv`, casada pelo SHA-256 do original, e **não é registro**: a tela a oferece e a pessoa confirma com `origem-registrar`; com a origem registrada a sugestão some. Sem registro, a tela mostra "Origem não registrada", nunca inventada.
 
+## D1(d) OCR conferido por trecho (R-DOS-6): `scripts/ocr_conferido.py`
+
+Registro à parte, por trecho, com histórico imutável; o manifesto congelado não é reescrito. Nome e hora saem do servidor (conta autenticada: sem conta, ou na IA, ou no modo local, a conferência é recusada).
+
+| Operação | Papéis | O que faz |
+|---|---|---|
+| `ocr-listar` | dono, editor, repórter, leitor | as conferências da apuração e o resumo por documento em PDF |
+| `ocr-conferir` | dono, editor, repórter | "Conferi este trecho no original" |
+
+**`ocr-conferir`**: `{caso, requisicao_id, autor?, documento_id, documento_sha256, pagina_pdf (inteiro ≥ 1, dentro das páginas do PDF), trecho (até 2000 caracteres), observacao?}`. O par documento/hash tem de ser do inventário e o documento tem de ser PDF. A chave é o trecho com os espaços normalizados (`trecho_sha256`): o mesmo trecho na mesma página não se confere duas vezes, e a conferência **não se corrige** (o histórico é a prova; confira outro trecho). A resposta traz `origem_da_pagina` (`ocr`, `texto_nativo` ou `desconhecida`, como o cadastro gravou) e `ocr_motor` (motor e versões, só se a página é OCR), além de `conferido_por` e `conferido_em_utc`. A tela mostra o botão no cartão da evidência cujo trecho veio de página por OCR; sem conferência o dossiê diz "OCR não conferido".
+
+**`ocr-listar`** (`{caso}`): `conferencias[]` (`id`, `documento_id`, `pagina_pdf`, `trecho`, `trecho_sha256`, `origem_da_pagina`, `ocr_motor`, `observacao`, `conferido_por`, `conferido_em_utc`), `total`, `documentos[]` (só os PDFs: `documento_id`, `sha256`, `paginas`, `paginas_ocr`, `trechos_conferidos`) e `divergentes[]`.
+
 ## Ainda por vir (ordem combinada)
 
-D1(d) conferência de OCR por trecho (R-DOS-6); D1(e) outro lado estruturado, como tipo novo de diligência (R-DOS-5); D2 o modelo do dossiê e `dossie-resumo`; D3 JSON, pacote e registro de cada geração (R-DOS-8, R-DOS-11); D4 o PDF (R-DOS-4, R-DOS-10); D5 as duas versões, as tarjas automáticas (CPF, telefone, e-mail, endereço com CEP), o bloqueio da entrega e as regras de fonte protegida (R-DOS-7). Carimbo de tempo de terceiro (R-DOS-9) fica fora do lançamento: o PDF diz "não há carimbo de terceiro".
+D1(e) outro lado estruturado, como tipo novo de diligência (R-DOS-5); D2 o modelo do dossiê e `dossie-resumo`; D3 JSON, pacote e registro de cada geração (R-DOS-8, R-DOS-11); D4 o PDF (R-DOS-4, R-DOS-10); D5 as duas versões, as tarjas automáticas (CPF, telefone, e-mail, endereço com CEP), o bloqueio da entrega e as regras de fonte protegida (R-DOS-7). Carimbo de tempo de terceiro (R-DOS-9) fica fora do lançamento: o PDF diz "não há carimbo de terceiro".
