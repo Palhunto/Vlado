@@ -134,6 +134,9 @@ _linhas(MATRIZ, 'caso', 'B', LEITURA, 'original')
 _linhas(MATRIZ, 'caso', 'E', SO_DONO, 'fontes-web-capturar')
 # 5.8 Conversa com os documentos.
 _linhas(MATRIZ, 'caso', 'L', 'sim|sim|sim|sim|autor', 'codex-listar')
+# CONTRATO_CUSTO_ONDA4 (Maestro's consent): the estimate reads only the costs of this case's rounds, never text nor
+# another person's conversation; the guest too, in the cases open to it.
+_linhas(MATRIZ, 'caso', 'L', TODOS, 'codex-estimativa')
 _linhas(MATRIZ, 'caso', 'IA', TODOS, 'codex-perguntar')
 _linhas(MATRIZ, 'caso+conversa', 'IA', 'equipe|equipe|equipe|autor|autor', 'codex-perguntar#conversa')
 _linhas(MATRIZ, 'conversa', 'IA', 'equipe|equipe|equipe|autor|autor', 'codex-retomar')

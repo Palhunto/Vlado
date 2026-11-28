@@ -30,7 +30,7 @@ import rotas_equipe
 
 # What the legacy guest profile may call: the guest column of the matrix (`autorizacao.MATRIZ`) is exactly
 # OPERACOES_CONVIDADO plus the own account (`CONTA_PROPRIA`).
-OPERACOES_CONVIDADO = ('codex-status', 'codex-listar', 'codex-perguntar', 'codex-eventos', 'codex-cancelar',
+OPERACOES_CONVIDADO = ('codex-status', 'codex-listar', 'codex-estimativa', 'codex-perguntar', 'codex-eventos', 'codex-cancelar',
                        'codex-retomar', 'codex-original', 'sessao-sair', *rascunhos.OPERACOES)
 # Guest operations on an existing conversation: the conversation's case is checked on every call.
 OPERACOES_CONVERSA = ('codex-eventos', 'codex-cancelar', 'codex-original', 'codex-retomar')
