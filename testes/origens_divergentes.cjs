@@ -66,3 +66,14 @@ test('protecao_nao_se_retira (Prumo 82914b3): a recusa de tirar a proteção de 
   const en = abrir({}, 'en'); await en.esperar(14); assert.equal(en.janela.I18N.erro(corpo), 'Source protection cannot be removed in this version.');
   const pt = abrir({}); await pt.esperar(14); assert.equal(pt.janela.I18N.erro(corpo), PT);
 });
+
+test('N1 da Coruja: com a pasta das origens virada arquivo a lista vem vazia mas todos os documentos vêm marcados: o aviso aparece também assim (e não com só alguns marcados)', async () => {
+  const todos = abrir({origens_divergentes: [], origens_divergentes_sem_documento: true, documentos: DOCS.map(d => ({...d, origem_divergente: true}))}); await todos.esperar(14);
+  const alvo = todos.$('documentos-origens'); assert.equal(alvo.hidden, false);
+  assert.equal(texto(alvo.querySelector('.docs-origens-aviso')), 'Há um problema nos registros de origem; todos os documentos desta apuração ficam protegidos até alguém conferir.');
+  assert.equal(alvo.querySelector('.docs-origens-aviso').getAttribute('role'), 'status');
+  const en = abrir({origens_divergentes: [], documentos: DOCS.map(d => ({...d, origem_divergente: true}))}, 'en'); await en.esperar(14);
+  assert.equal(texto(en.$('documentos-origens')), 'There is a problem with the source records; all documents in this investigation stay protected until someone checks.');
+  const alguns = abrir({origens_divergentes: []}); await alguns.esperar(14); assert.equal(alguns.$('documentos-origens').hidden, true, 'só um documento marcado, sem lista: sem aviso geral');
+  const nenhum = abrir({origens_divergentes: [], documentos: []}); await nenhum.esperar(14); assert.equal(nenhum.$('documentos-origens').hidden, true, 'sem documentos não há "todos"');
+});
