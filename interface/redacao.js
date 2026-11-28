@@ -448,6 +448,13 @@
         contagem(visao.resumo.total, '{n} afirmação', '{n} afirmações'), t('{n} sem suporte', {n: r.sem_suporte}),
         contagem(r.suporte_parcial, '{n} parcial', '{n} parciais'), contagem(r.suportada, '{n} suportada', '{n} suportadas'),
         contagem(r.revisada_por_humano, '{n} revisada por pessoa', '{n} revisadas por pessoa')].join(' · '), 'small redacao-resumo'));
+      // A barra da publicação (Prumo; dossie_publicacao.js): "Registrar a publicação" ou "Publicação registrada em 25/11 · Ver publicação". Chega depois da rede; o módulo nunca lança e devolve null sem a capacidade.
+      // Quando algo muda (publicar, corrigir) ele avisa por aoMudar e a conferência é recarregada, para o aviso de "texto que mudou" e os vínculos valerem a versão de agora.
+      if (window.Dossie?.botaoPublicacao) {
+        const lugar = element('div', undefined, 'redacao-publicacao'); cabeca.append(lugar);
+        const aoMudar = async () => { try { recarregar(await api('redacao-conferir', {caso: casoId, id: visao.id})); } catch { /* a conferência fica como está */ } };
+        Promise.resolve(window.Dossie.botaoPublicacao({caso: casoId, textoId: visao.id, titulo: visao.titulo, aoMudar})).then(barra => { if (barra && lugar.isConnected !== false) lugar.append(barra); }).catch(() => {});
+      }
       // A fila "A revisar" (só de quem revisa): as afirmações da versão atual que ainda não foram conferidas por uma pessoa, na ordem do texto, e "Próxima a revisar"
       const ordem = [...visao.afirmacoes].sort((x, y) => x.inicio - y.inicio);
       const fila = ordem.filter(a => !a.revisao_humana || a.revisao_humana.decisao !== 'conferida_no_original');
