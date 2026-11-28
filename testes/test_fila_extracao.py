@@ -705,7 +705,7 @@ class RotaDaFilaTest(Base):
             finally:
                 con.close()
         conteudo = base64.b64encode(pdf(self.arquivos, 'a.pdf', 2)).decode('ascii')
-        lote_http = {'caso': 'alpha', 'natureza': 'sinteticos', 'assincrono': True,
+        lote_http = {'caso': 'alpha', 'aviso_sigilo': 1, 'natureza': 'sinteticos', 'assincrono': True,
                      'arquivos': [{'nome': 'a.pdf', 'base64': conteudo}]}
         with self.bloqueado() as bloqueio:
             inicio = time.monotonic()
@@ -807,7 +807,7 @@ class FilaProcessosTest(Base):
         self.fila.encerrar(0)  # the Mesa in another process coordinates this folder
         mesa = Mesa(self, self.root, '--extracao', 'processos')
         conteudo = base64.b64encode(self.pesado()).decode('ascii')
-        status, corpo = mesa.post('cadastrar', {'caso': 'alpha', 'natureza': 'sinteticos', 'assincrono': True,
+        status, corpo = mesa.post('cadastrar', {'caso': 'alpha', 'aviso_sigilo': 1, 'natureza': 'sinteticos', 'assincrono': True,
                                                 'arquivos': [{'nome': 'pesado.pdf', 'base64': conteudo}]}, prazo=60)
         self.assertEqual(status, 200, corpo)
         lote = corpo['lote']['lote']

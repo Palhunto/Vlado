@@ -26,6 +26,7 @@ import proxies_confiaveis
 import rascunhos
 import registro_acesso
 import rotas_conversa
+import rotas_documentos
 import rotas_equipe
 
 # What the legacy guest profile may call: the guest column of the matrix (`autorizacao.MATRIZ`) is exactly
@@ -464,7 +465,8 @@ class RotasContas:
                          'pendencias': list(principal.get('pendencias') or []),
                          'capacidades': autorizacao.capacidades(self.server.root, self.server.modo, principal),
                          'csrf': principal['csrf'], 'ambiente': self._ambiente_publico(),
-                         'modo': self.server.modo, 'expira_em': principal.get('expira_em')})
+                         'modo': self.server.modo, 'expira_em': principal.get('expira_em'),
+                         'aviso_sigilo': {'versao': rotas_documentos.VERSAO_AVISO}})
 
     def _sair(self):
         acesso.encerrar(self.server.root, self._sessao_piloto()[1])

@@ -54,7 +54,7 @@ class Base(unittest.TestCase):
 
     @staticmethod
     def lote(arquivos, **opcoes):
-        manifesto = {'caso': 'alpha', 'natureza': 'sinteticos', **opcoes,
+        manifesto = {'caso': 'alpha', 'aviso_sigilo': 1, 'natureza': 'sinteticos', **opcoes,
                      'arquivos': [{'nome': nome, 'tamanho': len(conteudo)} for nome, conteudo in arquivos]}
         return json.dumps(manifesto, ensure_ascii=False).encode('utf-8') + b'\n' + b''.join(c for _, c in arquivos)
 
@@ -96,7 +96,7 @@ class EnvioEmFluxoTest(Base):
 
     def test_o_mesmo_lote_em_json_continua_aceito(self):
         import base64
-        corpo = json.dumps({'caso': 'alpha', 'natureza': 'sinteticos', 'arquivos': [
+        corpo = json.dumps({'caso': 'alpha', 'aviso_sigilo': 1, 'natureza': 'sinteticos', 'arquivos': [
             {'nome': 'em_json.txt', 'base64': base64.b64encode(b'Documento sintetico em JSON.\n').decode('ascii')}]})
         status, resposta = self.enviar(corpo.encode('utf-8'), tipo='application/json')
         self.assertEqual(status, 200, resposta)
@@ -173,7 +173,7 @@ class NaturezaTest(Base):
 
     def test_natureza_omitida_usa_a_da_apuracao(self):
         self.assertEqual(self.natureza_do_caso(), 'sinteticos')
-        corpo = json.dumps({'caso': 'alpha', 'arquivos': [{'nome': 'omitida.txt', 'tamanho': 18}]}).encode() + b'\n'
+        corpo = json.dumps({'caso': 'alpha', 'aviso_sigilo': 1, 'arquivos': [{'nome': 'omitida.txt', 'tamanho': 18}]}).encode() + b'\n'
         status, resposta = self.enviar(corpo + b'Documento omitido.')
         self.assertEqual(status, 200, resposta)
         self.assertNotIn('aviso_natureza', resposta)
@@ -195,7 +195,7 @@ class NaturezaTest(Base):
         self.assertEqual(self.natureza_do_caso(), 'sinteticos')
 
     def test_caso_novo_sem_natureza_fica_nao_informada(self):
-        corpo = json.dumps({'novo': True, 'titulo': 'Apuração sintética nova',
+        corpo = json.dumps({'novo': True, 'titulo': 'Apuração sintética nova', 'aviso_sigilo': 1,
                             'arquivos': [{'nome': 'novo.txt', 'tamanho': 15}]}).encode() + b'\n'
         status, resposta = self.enviar(corpo + b'Documento novo.')
         self.assertEqual(status, 200, resposta)

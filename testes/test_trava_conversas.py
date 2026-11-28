@@ -139,7 +139,7 @@ class DocumentosNaConversaTest(Base):
         super().setUp()
         self.chat = self.start()
         completar(self.manager, self.chat)
-        self.lote = {'caso': 'alpha', 'conversa': self.chat, 'natureza': 'sinteticos', 'arquivos': [
+        self.lote = {'caso': 'alpha', 'conversa': self.chat, 'aviso_sigilo': 1, 'natureza': 'sinteticos', 'arquivos': [
             {'nome': 'assessoria.txt', 'base64': base64.b64encode(b'Contrato adicional. Valor total 246.\n').decode()}]}
 
     def test_conversa_conferida_fica_reservada_e_as_outras_andam(self):

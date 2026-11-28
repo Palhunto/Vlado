@@ -202,6 +202,8 @@ PADROES: tuple[tuple[str, str], ...] = (
     ('rascunho_ilegivel', r'^Rascunho ilegível no servidor'),
     ('rascunho_invalido', r'^Rascunho inválido'),
     ('rascunho_so_pergunta', r'^Convidados guardam somente o rascunho da pergunta'),
+    # Notice of secrecy before the first batch of a person in a case (rotas_documentos.AvisoPendente).
+    ('aviso_sigilo_pendente', r'^Confirme o aviso de sigilo \(versão (?P<versao>\d+)\)'),
     # Resume summary of the active case (continuidade.resumo_caso).
     ('resumo_campos_invalidos', r'^Campos inválidos no resumo de retomada'),
     ('resumo_sem_caso', r'^Selecione uma apuração para o resumo de retomada'),
