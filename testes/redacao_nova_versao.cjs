@@ -180,3 +180,13 @@ test('N1 da Coruja: depois do conflito "O registro mudou" a versão é recarrega
   botao(f.painel, 'Enviar a nova versão').click(); await espera(f);
   const g = f.chamadas('redacao-nova-versao'); assert.equal(g.length, 2); assert.equal(g[1].dados.anterior_sha256, NOVO_SHA, 'o sha novo'); assert.equal(g[1].dados.texto, 'O meu texto, ainda sem enviar.');
 });
+
+test('confirmacao_invalida (Prumo 5481a92): a prévia é pedida de novo com uma frase para a pessoa, sem o nome do campo; o código se traduz em inglês', async () => {
+  let n = 0;
+  const f = await abrir({gravar: () => { if (!n++) throw Object.assign(new Error('Confirmação da reabertura inválida: envie o token que a prévia devolveu em confirmar_reabertura.'), {result: {estado: 'erro', codigo: 'confirmacao_invalida', erro: 'Confirmação da reabertura inválida: envie o token que a prévia devolveu em confirmar_reabertura.'}}); return structuredClone(NOVA); }});
+  botao(f.painel, 'Nova versão do texto').click(); await espera(f); f.painel.querySelector('textarea').value = 'Texto novo.';
+  botao(f.painel, 'Revisar o que muda').click(); await espera(f); botao(f.painel, 'Confirmar e enviar a nova versão').click(); await espera(f); await espera(f);
+  assert.equal(f.chamadas('redacao-nova-versao-previa').length, 2); assert.match(texto(f.painel), /A confirmação não vale para este texto\. Revise o que muda de novo antes de enviar\./); assert.doesNotMatch(texto(f.painel), /confirmar_reabertura|token/);
+  const en = await abrir({idioma: 'en'});
+  assert.equal(en.mesa.janela.I18N.erro({estado: 'erro', codigo: 'confirmacao_invalida', erro: 'Confirmação da reabertura inválida: envie o token que a prévia devolveu em confirmar_reabertura.'}), 'The confirmation is not valid for this text. Review what changes again before sending.');
+});
