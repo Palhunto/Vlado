@@ -1019,7 +1019,7 @@ Quem abre um "Pedido via LAI" protocolado na lista vai a uma página dentro da �
 3. "20 dias corridos: domingo, 27/12. Os feriados no meio do prazo contam." / "20 calendar days: Sunday 27/12. Holidays within the period count."
 4. "27/12 é domingo e passa a segunda, 28/12 (art. 66 § 1º)." / "27/12 is a Sunday, so it moves to Monday 28/12 (art. 66 § 1)."
 
-Embaixo, sempre, em 14 `--theme-muted`, vem a frase: "Considerados os feriados nacionais da tabela do Vlado e os dias que alguém confirmou neste pedido." / "Counted with the national holidays in Vlado's table and the days someone confirmed for this request." Ao lado fica "Este dia não tem expediente?" / "No office hours on this day?" ([link](#link)), que abre a confirmação de dia sem expediente com a data já preenchida.
+Embaixo, sempre, em 14 `--theme-muted`, vem a frase: "Considerados os dias sem expediente da tabela do Vlado e os dias que alguém confirmou neste pedido." / "Counted with the days without office hours in Vlado's table and the days someone confirmed for this request." Ao lado fica "Este dia não tem expediente?" / "No office hours on this day?" ([link](#link)), que abre a confirmação de dia sem expediente com a data já preenchida.
 
 **Registrar evento.** O botão abre um menu com os eventos de R-LAI-10. Cada evento abre o seu formulário na mesma moldura do protocolo.
 
@@ -1061,7 +1061,7 @@ Embaixo, sempre, em 14 `--theme-muted`, vem a frase: "Considerados os feriados n
 **Corrigir um registro.** O evento não se edita (R-LAI-10). "Corrigir este registro" abre o mesmo formulário, preenchido, com "Motivo da correção" / "Reason for the correction" obrigatório, até 500. Ao salvar:
 - entra um evento "Correção" / "Correction", que mostra o que mudou ("Hora: 20h10 → 18h10" / "Time: 20:10 → 18:10") e o motivo;
 - o evento original fica onde estava, inteiro, com a linha "Substituído pela correção de 05/12/2026, 10h02, de Ana Lima" / "Replaced by Ana Lima's correction of 05/12/2026 at 10:02", em 14 `--theme-muted`, e um link para ela;
-- o cálculo passa a usar a correção, e o `role="status"` diz o que mudou no prazo: "O vencimento passou de 28/12 para 24/12/2026." / "The deadline moved from 28/12 to 24/12/2026."
+- o cálculo passa a usar a correção, e o `role="status"` diz o que mudou e o que ficou. Com a hora corrigida para 18h10, a contagem começa em 04/12, e o 20º dia cai na quinta, 24/12, que tem expediente só até as 13h (Portaria MGI 11.460). Por isso a resposta continua vencendo em 28/12, e só o prazo prorrogado muda: "A resposta continua vencendo na segunda, 28/12/2026. Com prorrogação, o vencimento passou de 06/01 para segunda, 04/01/2027." / "The reply is still due on Monday 28/12/2026. If extended, the deadline moved from 06/01 to Monday 04/01/2027."
 
 **Perfil que mudou depois do protocolo** (4.3). O cálculo fica preso à versão vigente no protocolo. No cartão do perfil, entra a linha: "Calculado pela versão de 27/11/2026, vigente no protocolo. Há uma versão nova, de 15/03/2027." / "Calculated with the 27/11/2026 version, in force at filing. A newer version exists, of 15/03/2027." Ao lado, "Ver o que mudou" / "See what changed". O Vlado não recalcula sozinho.
 
@@ -1152,18 +1152,18 @@ Sem a data, o Vlado não estima nada:
 
 **Dias sem expediente que a pessoa confirma (4.2).**
 
-O Vlado traz os feriados nacionais numa tabela por ano, com a fonte. Os outros dias sem expediente ele não sabe e não supõe:
+O Vlado traz os feriados nacionais numa tabela por ano, com a fonte. No perfil federal, a tabela traz também os pontos facultativos da portaria do MGI, inteiros ou de meio expediente: 24/12/2026, por exemplo, tem expediente só até as 13h (Portaria MGI 11.460), e um prazo que vence nesse dia passa ao dia útil seguinte. Os outros dias sem expediente ele não sabe e não supõe:
 - os feriados estaduais e municipais;
-- os pontos facultativos;
-- os dias de expediente encerrado mais cedo (Lei 9.784, art. 66 § 1º).
+- os pontos facultativos fora da tabela;
+- os dias em que o órgão encerrou o expediente mais cedo (Lei 9.784, art. 66 § 1º).
 
 Esses dias, uma pessoa confirma.
 
 O cartão "Dias sem expediente" / "Days without office hours" fica na coluna da direita do pedido aberto, ou no fim da página em 375:
 
-- **Primeira linha:** "Feriados nacionais de 2026 e 2027: tabela do Vlado" / "National holidays for 2026 and 2027: Vlado's table", com "Ver a lista" / "See the list" e a fonte em 14 `--theme-muted`.
-- **Dias confirmados neste pedido:** um por linha, com data, tipo e fonte, e "Confirmado por Ana Lima em 23/12/2026" / "Confirmed by Ana Lima on 23/12/2026". Por exemplo: "quinta, 24/12/2026 · expediente encerrado às 14h · aviso no site do órgão" / "Thursday 24/12/2026 · office closed at 2 pm · notice on the agency's website".
-- **Sem nenhum dia confirmado:** "Nenhum dia confirmado. O Vlado só conta os feriados nacionais." / "No days confirmed. Vlado only counts national holidays."
+- **Primeira linha:** "Feriados nacionais e pontos facultativos federais de 2026 e 2027: tabela do Vlado" / "National holidays and federal optional days off for 2026 and 2027: Vlado's table", com "Ver a lista" / "See the list" e a fonte em 14 `--theme-muted`.
+- **Dias confirmados neste pedido:** um por linha, com data, tipo e fonte, e "Confirmado por Ana Lima em 23/12/2026" / "Confirmed by Ana Lima on 23/12/2026". Por exemplo: "quarta, 23/12/2026 · expediente encerrado às 14h · aviso no site do órgão" / "Wednesday 23/12/2026 · office closed at 2 pm · notice on the agency's website".
+- **Sem nenhum dia confirmado:** "Nenhum dia confirmado. O Vlado só conta os dias da tabela." / "No days confirmed. Vlado only counts the days in the table."
 - **Ação:** "Confirmar um dia sem expediente" / "Confirm a day without office hours" (secundário).
 
 A confirmação abre um formulário curto:
