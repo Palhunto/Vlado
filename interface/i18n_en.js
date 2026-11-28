@@ -1387,6 +1387,9 @@ window.VLADO_I18N_EN = {
     "em {dia}, às {hora}.": "on {dia} at {hora}.",
     "Valor anterior:": "Previous value:",
     "A tabela rola para o lado dentro da caixa.": "The table scrolls sideways inside the box.",
+    // Traço: B13
+    "Hipóteses, acontecimentos, tabelas e ligações a partir das evidências desta apuração. O que a IA sugere fica marcado até uma pessoa confirmar. Cada evidência abre o original; os quadros organizam e apontam lacunas, sem avaliar veracidade.": "Hypotheses, events, tables and links built from this investigation's evidence. What the AI suggests stays marked until a person confirms it. Every piece of evidence opens the original; the boards organise and point out gaps, without judging truth.",
+    "Ligações a partir de evidências; não indicam culpa nem causalidade. A linha fica contínua só com evidência de suporte sustentada, de natureza declaração documental ou alegação atribuída. Sugestões da IA ficam tracejadas até uma pessoa confirmar.": "Links built from evidence; they do not imply guilt or causation. A line is solid only with sustained supporting evidence that is a documentary statement or an attributed claim. AI suggestions stay dashed until a person confirms them.",
     // Fase 06 — quadros de evidência (interface/quadros.js)
     "Hipóteses e acontecimentos registrados por pessoas a partir das evidências desta apuração. Cada evidência abre o original conferido; os quadros organizam e apontam lacunas, sem avaliar veracidade.": "Hypotheses and events recorded by people from this investigation’s evidence. Each piece of evidence opens the checked original; the boards organise and point out gaps, without judging truth.",
     "Hipóteses": "Hypotheses",

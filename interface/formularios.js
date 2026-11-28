@@ -556,7 +556,8 @@ window.Quadros.formularios = (() => {
     const jaVirou = () => !!criada && criada.ligada !== false;
     const verPedido = () => { abrirB.textContent = t('Ver pedido'); abrirB.setAttribute('aria-expanded', 'false'); abrirB.removeAttribute('aria-expanded'); if (form) form.hidden = true; };
     // o formulário só existe depois de aberto: nenhum campo escondido (nem o Autor) fica na tela antes disso
-    let form = null;
+    let form = null, camada = null;      // `camada`: o painel do quadro, quando o formulário está nele (abaixo de 1024 px)
+    const fecharForm = () => { if (camada) { const c = camada; camada = null; c.voltar(); } else if (form) form.hidden = true; abrirB.setAttribute('aria-expanded', 'false'); };
     if (jaVirou()) abrirB.textContent = t('Ver pedido');
     function montarForm() {
     form = element('form', undefined, 'lacuna-virar-form'); form.hidden = true; form.noValidate = true;
@@ -574,7 +575,7 @@ window.Quadros.formularios = (() => {
     const contato = [dest, resp, prz, ...(nome ? [nome] : [])];
     function mostrar() { for (const c of contato) c.hidden = destino === 'ia' || !!criada; enviar.textContent = t(destino === 'ia' ? 'Abrir em Perguntar' : criada ? 'Ligar à lacuna' : 'Virar pedido'); }
     form.append(tipo, ...contato, geral, pe); mostrar();
-    cancelar.addEventListener('click', () => { form.hidden = true; abrirB.setAttribute('aria-expanded', 'false'); abrirB.focus(); });
+    cancelar.addEventListener('click', () => { fecharForm(); abrirB.focus(); });
     form.addEventListener('submit', ev => ev.preventDefault());
     enviar.addEventListener('click', async () => {
       if (ocupado) return;
@@ -631,7 +632,7 @@ window.Quadros.formularios = (() => {
           criada = {id: criada.id, ligada: true}; lembrarPedido(chave, criada);
         }
         if (nome) Q.autoria.lembrar(nome.autor());
-        form.hidden = true; estado.textContent = t('Pedido criado. Ele aparece em Pedidos e prazos.'); verPedido();
+        fecharForm(); estado.textContent = t('Pedido criado. Ele aparece em Pedidos e prazos.'); verPedido();
         Q.sugestoes.anunciar(t('Pedido criado. Ele aparece em Pedidos e prazos.'));
         await aoCriar?.();
       } catch (erro) {
@@ -642,6 +643,17 @@ window.Quadros.formularios = (() => {
     }
     abrirB.addEventListener('click', () => {
       if (jaVirou()) { window.areaMesa?.ir('diligencias'); return; }     // uma lacuna gera um pedido: depois de criado, o botão leva a ele
+      // B4 (Traço): abaixo de 1024 px (e em 375) o formulário abre como camada de tela cheia, no painel do quadro, com Cancelar e Virar pedido no pé; não dentro da coluna estreita
+      const painelDoQuadro = raiz.closest('.quadros-painel')?.__lateral;
+      if (painelDoQuadro && window.matchMedia?.('(max-width:1023px)').matches) {
+        if (!form) montarForm();
+        const conteudo = element('div', undefined, 'lacuna-virar-camada');
+        const titulo = element('h3', t('Virar pergunta ou pedido'), 'form-titulo'); titulo.tabIndex = -1;
+        conteudo.append(titulo, dado('p', texto, 'lacuna-virar-texto'), form); form.hidden = false;
+        camada = painelDoQuadro; abrirB.setAttribute('aria-expanded', 'true');
+        painelDoQuadro.abrir([conteudo], {origem: abrirB}); form.querySelector('select')?.focus();
+        return;
+      }
       if (!form) { montarForm(); raiz.insertBefore(form, estado); form.hidden = false; abrirB.setAttribute('aria-expanded', 'true'); form.querySelector('select')?.focus(); return; }
       form.hidden = !form.hidden; abrirB.setAttribute('aria-expanded', String(!form.hidden)); if (!form.hidden) form.querySelector('select')?.focus();
     });

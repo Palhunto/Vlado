@@ -476,7 +476,7 @@ button[aria-disabled="true"]{cursor:progress}
 .sugestao-descartada-texto{display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere}
 .quadro-conta{margin:0 0 var(--espaco-3);color:var(--theme-muted)}
 /* O nó da sugestão cabe nos 80 px do nó: nome em uma linha e o selo compacto. */
-.mapa-no.is-sugestao .mapa-nome{-webkit-line-clamp:1}
+.mapa-no.is-sugestao .mapa-nome{-webkit-line-clamp:2}
 .mapa-no.is-sugestao .selo-sugestao{padding:0 var(--espaco-2);line-height:1.4}
 .mapa-no.is-sugestao{cursor:pointer}
 .mapa-no.is-sugestao:focus,.mapa-no.is-sugestao:focus-visible{outline:none}
@@ -651,3 +651,19 @@ button[aria-disabled="true"]{cursor:progress}
   .quadro-selos .quadro-selo+.quadro-selo::before{content:' · '}
   .quadro-selos .quadro-selo:first-letter{text-transform:uppercase}
 }
+
+/* B2 (Traço): "O que muda": a coluna Comparação na largura do conteúdo, sem quebrar no meio da palavra; A e B dividem o resto. Com a área do conteúdo abaixo de 640 px
+   (painel aberto), a tabela vira a forma de 375: três cartões, um por linha. */
+.processo-muda-caixa{container-type:inline-size;container-name:muda}
+.processo-muda th,.processo-muda td{overflow-wrap:normal;word-break:normal}
+.processo-muda td.processo-comparacao{white-space:nowrap;width:1%}
+.processo-muda th:last-child{white-space:nowrap}
+@container muda (max-width:640px){
+  .processo-muda{display:none}
+  .processo-muda-cartoes{display:flex;flex-direction:column;gap:var(--espaco-3)}
+  .processo-muda-cartao{padding:var(--espaco-3);border:1px solid var(--theme-line);border-radius:var(--raio-cartao)}
+  .processo-muda-cartao h5{margin:0 0 var(--espaco-2);font-size:var(--text-base)}
+}
+.lacuna-virar-camada{display:flex;flex-direction:column;gap:var(--espaco-4)}
+.lacuna-virar-camada>*{margin:0}
+.lacuna-virar-camada .lacuna-virar-form{border:0;padding:0}

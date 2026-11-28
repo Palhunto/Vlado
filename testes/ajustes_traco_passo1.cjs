@@ -53,3 +53,23 @@ test('B3/B5/B7: o botão da lacuna aberto ou com o mouse em cima mantém as core
   assert.match(folha, /\.quadro-lateral:has\(\.form-quadro\)\{padding-bottom:0\}/);
   assert.match(folha, /\.quadro-acoes\{align-items:flex-end\}/);
 });
+
+test('B8: o nome da sugestão no mapa também quebra em duas linhas (o nome inteiro segue no aria-label)', async () => {
+  const folha = css('componentes_o3.css');
+  assert.match(folha, /\.mapa-no\.is-sugestao \.mapa-nome\{-webkit-line-clamp:2\}/);
+  assert.doesNotMatch(folha, /\.mapa-no\.is-sugestao \.mapa-nome\{-webkit-line-clamp:1\}/);
+});
+
+test('B13: o texto de abertura dos quadros e o aviso do mapa não dizem "conferido" nem "registradas por pessoas" (sem pessoa que conferiu)', async () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'interface', 'index.html'), 'utf-8');
+  assert.match(html, /Hipóteses, acontecimentos, tabelas e ligações a partir das evidências desta apuração\. O que a IA sugere fica marcado até uma pessoa confirmar\. Cada evidência abre o original; os quadros organizam e apontam lacunas, sem avaliar veracidade\./);
+  assert.doesNotMatch(html, /abre o original conferido/);
+  const servidor = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'mapa_relacoes.py'), 'utf-8');
+  assert.match(servidor, /Ligações a partir de evidências; não indicam culpa nem causalidade\. /);
+  assert.match(servidor, /A linha fica contínua só com evidência de suporte sustentada, /);
+  assert.match(servidor, /Sugestões da IA ficam tracejadas até uma pessoa confirmar\./);
+  assert.doesNotMatch(servidor, /Ligações registradas por pessoas/);
+  const en = fs.readFileSync(path.join(__dirname, '..', 'interface', 'i18n_en.js'), 'utf-8');
+  assert.match(en, /What the AI suggests stays marked until a person confirms it\./);
+  assert.match(en, /AI suggestions stay dashed until a person confirms them\./);
+});

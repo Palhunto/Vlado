@@ -242,3 +242,17 @@ test('R1 da Coruja: duas comparações pendentes com o mesmo texto: virar uma n�
   assert.ok(virar(), 'a segunda comparação, com o mesmo texto, ainda oferece criar o pedido');
   assert.ok(![...vista.querySelectorAll('button')].some(b => texto(b) === 'Ver pedido'));
 });
+
+test('B2/B12 do Traço: "O que muda" tem a linha de cabeçalho (Processo A, Processo B, Comparação) no thead, a data vai como o documento traz, e o estilo não quebra "diferente" nem deixa a tabela estreita', async () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const m = montar(); const {vista} = await abrirProcessos(m);
+  const cabeca = vista.querySelector('.processo-muda thead');
+  assert.ok(cabeca, 'thead');
+  assert.deepEqual([...cabeca.querySelectorAll('th')].map(texto), ['', 'Processo A', 'Processo B', 'Comparação']);
+  assert.doesNotMatch(texto(vista.querySelector('.processo-muda caption')), /Processo A|Comparação/, 'o cabeçalho não fica mais dentro da caption');
+  assert.match(texto(vista.querySelector('.processo-chave')), /Data\s*10\/02\/2025/, 'B12: a data como o documento traz, não 2025-02-10');
+  const folha = fs.readFileSync(path.join(__dirname, '..', 'interface', 'componentes_o3.css'), 'utf-8');
+  assert.match(folha, /\.processo-muda td\.processo-comparacao\{white-space:nowrap;width:1%\}/);
+  assert.match(folha, /\.processo-muda th,\.processo-muda td\{overflow-wrap:normal;word-break:normal\}/);
+  assert.match(folha, /@container muda \(max-width:640px\)\{\s*\.processo-muda\{display:none\}\s*\.processo-muda-cartoes\{display:flex/);
+});
