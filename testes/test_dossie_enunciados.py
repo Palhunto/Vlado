@@ -74,6 +74,41 @@ class IdentificadorEstavelTest(Base):
         self.assertEqual(ids, ['AF-alpha-T2-01', 'AF-alpha-T2-02'])
         self.assertFalse(set(ids) & {a['identificador'] for a in self.visao(self.record)['afirmacoes']})
 
+    def primeiro_arquivo(self, record):
+        return next((self.root / 'casos/alpha/quadros/redacao' / record['id']).glob('*.json'))
+
+    def test_o_numero_nao_muda_quando_o_primeiro_texto_fica_ilegivel(self):
+        """N1 da Coruja: o AF é a promessa do dossiê. Um primeiro texto ilegível não pode renumerar o segundo (antes, a ordem saía só dos
+        textos legíveis e o segundo virava o primeiro)."""
+        segundo = self.criar('Outra matéria sobre o mesmo caso. Ela tem duas frases.', titulo='Segunda matéria')
+        antes = [a['identificador'] for a in self.visao(segundo)['afirmacoes']]
+        self.assertEqual(antes, ['AF-alpha-T2-01', 'AF-alpha-T2-02'])
+        self.primeiro_arquivo(self.record).write_text('{"quebrado": ', encoding='utf-8')  # nem o primeiro registro se lê
+        with self.assertRaises(ValueError):
+            redacao.conferencia(self.root, 'alpha', self.record['id'])
+        self.assertEqual([a['identificador'] for a in self.visao(segundo)['afirmacoes']], antes)
+        terceiro = self.criar('Mais uma matéria do caso. Com duas frases também.', titulo='Terceira matéria')
+        self.assertEqual([a['identificador'] for a in self.visao(terceiro)['afirmacoes']], ['AF-alpha-T3-01', 'AF-alpha-T3-02'])
+
+    def test_o_numero_nao_muda_quando_o_historico_do_primeiro_texto_nao_fecha(self):
+        record = self.classificar(self.record, 0, 'opiniao')  # dois registros: a adulteração do primeiro quebra o encadeamento por hash
+        segundo = self.criar('Outra matéria sobre o mesmo caso. Ela tem duas frases.', titulo='Segunda matéria')
+        antes = [a['identificador'] for a in self.visao(segundo)['afirmacoes']]
+        arquivo = self.primeiro_arquivo(record)
+        arquivo.write_text(arquivo.read_text(encoding='utf-8') + chr(10), encoding='utf-8')
+        with self.assertRaises(ValueError):
+            redacao.detalhe(self.root, 'alpha', record['id'])
+        self.assertEqual([a['identificador'] for a in self.visao(segundo)['afirmacoes']], antes)
+        self.assertEqual(antes, ['AF-alpha-T2-01', 'AF-alpha-T2-02'])
+
+    def test_a_ordem_vem_do_momento_gravado_e_nao_do_nome_do_texto(self):
+        """O id do texto é aleatório: a ordem de criação gravada é que vale, então um texto novo nunca passa à frente de um antigo."""
+        ids = []
+        for n in range(4):
+            texto = self.criar(f'Matéria número {n} do caso. Segunda frase da {n}.', titulo=f'Matéria {n}')
+            ids.append(self.visao(texto)['afirmacoes'][0]['identificador'])
+        self.assertEqual(ids, ['AF-alpha-T2-01', 'AF-alpha-T3-01', 'AF-alpha-T4-01', 'AF-alpha-T5-01'])
+
 
 class TipoDeEnunciadoTest(Base):
     def test_cada_tipo_se_registra_com_quem_decidiu_e_quando(self):
@@ -181,6 +216,23 @@ class JustificativaTest(Base):
         self.assertIsNone(self.visao(record)['afirmacoes'][0]['justificativa'])
         with self.assertRaisesRegex(ValueError, 'não tem justificativa'):
             self.justificar(record, 0, None)
+
+    def test_justificativa_nova_em_afirmacao_com_suporte_documental_e_recusada_e_a_retirada_sempre_vale(self):
+        """Coruja: a justificativa do editor é para a afirmação sem documento. A que já existia pode ser retirada depois que a afirmação ganha documento."""
+        record = self.justificar(self.record, 0, {'tipo': 'fato_notorio', 'motivo': 'Notório.'})  # sem documento: vale
+        record = self.vincular(record, 0, [self.link(self.ia('E001'))])  # agora a afirmação tem documento
+        self.assertEqual(self.visao(record)['afirmacoes'][0]['justificativa']['tipo'], 'fato_notorio', 'a antiga continua lá')
+        from erros import codigo_de
+        for nova in ({'tipo': 'opiniao', 'motivo': 'Outra.'}, {'tipo': 'fato_notorio', 'motivo': 'Notório.'}):
+            with self.subTest(nova=nova), self.assertRaisesRegex(ValueError, 'vale só para afirmação sem suporte documental') as capturado:
+                self.justificar(record, 0, nova)
+            self.assertEqual(codigo_de(str(capturado.exception))[0], 'justificativa_com_suporte_documental')
+        record = self.justificar(record, 0, None)  # a retirada é sempre aceita
+        self.assertIsNone(self.visao(record)['afirmacoes'][0]['justificativa'])
+        with self.assertRaisesRegex(ValueError, 'vale só para afirmação sem suporte documental'):
+            self.justificar(record, 0, {'tipo': 'opiniao', 'motivo': 'De novo.'})
+        # a afirmação sem documento continua justificável
+        self.assertEqual(self.visao(self.justificar(record, 1, {'tipo': 'opiniao', 'motivo': 'Análise.'}))['afirmacoes'][1]['justificativa']['tipo'], 'opiniao')
 
     def test_justificar_e_classificar_nao_se_atropelam(self):
         record = self.classificar(self.record, 0, 'opiniao')

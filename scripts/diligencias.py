@@ -21,7 +21,8 @@ from registros_achados import carregar
 ID = r'G[a-f0-9]{32}'
 ESTADOS = ('a_solicitar', 'em_andamento', 'aguardando_resposta', 'resposta_recebida', 'concluida', 'cancelada')
 # Campos opcionais de diligências de contato (entrevistas.py). Diligências antigas não os têm e continuam válidas.
-TIPOS = ('entrevista', 'pedido_informacao', 'pedido_lai')
+# ``outro_lado``: o contato com quem a matéria cita ou acusa (dossiê, R-DOS-5); o que o dossiê precisa dele fica em ``outro_lado.py``.
+TIPOS = ('entrevista', 'pedido_informacao', 'pedido_lai', 'outro_lado')
 ID_PERGUNTA = r'J[a-f0-9]{32}'
 CAMPOS_CONTATO = ('tipo', 'destinatario', 'pergunta_id')
 
@@ -31,7 +32,7 @@ def _contato(data):
     if not any(k in data for k in CAMPOS_CONTATO):
         return {}
     if data.get('tipo') not in TIPOS:
-        raise ValueError('Escolha o tipo de contato: entrevista, pedido de informação ou pedido via LAI.')
+        raise ValueError('Escolha o tipo de contato: entrevista, pedido de informação, pedido via LAI ou outro lado.')
     question = data.get('pergunta_id')
     if question is not None and (not isinstance(question, str) or not re.fullmatch(ID_PERGUNTA, question)):
         raise ValueError('Pergunta de origem da diligência inválida.')

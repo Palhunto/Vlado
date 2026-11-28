@@ -326,7 +326,8 @@ def conferir_projeto(root: Path = ROOT) -> dict:
     documents = manifest['documentos']
     if not documents:
         raise ValueError('Corpus ativo vazio')
-    if len(documents) > config['maximo_documentos_inicial']:
+    import limites  # adiado: limites importa este módulo
+    if len(documents) > limites.documentos_por_apuracao(root, manifest.get('caso_id') if isinstance(manifest, dict) else None)['limite']:
         raise ValueError('Corpus excede o limite configurado')
     files = list(arquivos_do_corpus(root, manifest))
     return {'documentos': len(documents), 'arquivos_autorizados': len(files),

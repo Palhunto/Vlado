@@ -1,0 +1,65 @@
+{
+ "afirmacoes_fora_da_publicacao": 0,
+ "afirmacoes_ligadas": 3,
+ "alteradas": 0,
+ "autores": [
+  "Rita Souza"
+ ],
+ "aviso": "O Vlado guarda o texto que a pessoa informou, com o hash tirado no registro: não confere o texto com a página no ar. A captura da página publicada só se faz a pedido do jornalista.",
+ "caso": "alpha",
+ "correcoes": [],
+ "fora_da_publicacao": [],
+ "id": "Uee78282350af46fa8393469cd5404c02",
+ "publicado_em": {
+  "data": "2026-11-25",
+  "fuso": "America/Sao_Paulo",
+  "hora": "14:30",
+  "utc": "2026-11-25T17:30:00+00:00"
+ },
+ "registrada_em_utc": "2026-11-29T15:00:00+00:00",
+ "registrada_por": "Ana Lima",
+ "sha256": "69a3c9bf6b7ae5d0b7748ea3b56ec0b49c548548a8a97f50c03785e31eee0075",
+ "texto": "A fonte declara valor 12. O valor foi pago em 2021. A obra parou em março.",
+ "texto_da_mesa": {
+  "mudou_desde_o_registro": false,
+  "versao_atual": 1
+ },
+ "texto_id": "C63aee8353729452b96c3eff90f459945",
+ "texto_sha256": "e3cc587dc6cd60007905beaee8b5536ec258a74ee9722db24e5e62660e7b39ff",
+ "titulo": "A obra parada",
+ "url": "https://jornal.example/obra-parada",
+ "veiculo": "Jornal da Vila",
+ "versao_mesa": 1,
+ "vinculos": [
+  {
+   "afirmacao_id": "F855bf6d22cb2d733303e76dbe27c5399",
+   "estado": "identica",
+   "fim": 25,
+   "identificador": "AF-alpha-01",
+   "inicio": 0,
+   "paragrafo": 1,
+   "semelhanca": 1.0,
+   "trecho": "A fonte declara valor 12."
+  },
+  {
+   "afirmacao_id": "Fa163abe18e80204bc978d8c7ccfed0e9",
+   "estado": "identica",
+   "fim": 51,
+   "identificador": "AF-alpha-02",
+   "inicio": 26,
+   "paragrafo": 1,
+   "semelhanca": 1.0,
+   "trecho": "O valor foi pago em 2021."
+  },
+  {
+   "afirmacao_id": "F34db4dec8573941e1aa917f133963fcc",
+   "estado": "identica",
+   "fim": 74,
+   "identificador": "AF-alpha-03",
+   "inicio": 52,
+   "paragrafo": 1,
+   "semelhanca": 1.0,
+   "trecho": "A obra parou em março."
+  }
+ ]
+}

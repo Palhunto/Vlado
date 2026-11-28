@@ -10,7 +10,9 @@
   "max_tokens_saida": 16000,
   "limites": {
     "tokens_por_consulta": 3000000,
-    "tokens_por_dia": 30000000
+    "tokens_por_dia": 30000000,
+    "documentos_por_apuracao": 200,
+    "documentos_por_apuracao_por_organizacao": {}
   },
   "modelo_observado": null,
   "busca": "sqlite_fts5_por_rodada_e_leitura_documental",
@@ -22,7 +24,6 @@
   },
   "web_na_apuracao": false,
   "conectores_externos_na_apuracao": false,
-  "maximo_documentos_inicial": 20,
   "estado_inicial": "sem_caso_selecionado",
   "observacao": "As restricoes de fontes sao instrucoes de operacao; nao configuram bloqueios tecnicos da aplicacao."
 }

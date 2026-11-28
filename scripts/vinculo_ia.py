@@ -275,7 +275,7 @@ def _marca_humana(root, case, rodada, achado_id, versao, cache):
     if not history:
         return None
     last = max(history, key=lambda e: e['em_utc'])
-    return {'estado': last['estado'], 'por': last.get('responsavel'), 'em_utc': last['em_utc']}
+    return {'estado': last['estado'], 'por': last.get('responsavel'), 'em_utc': last['em_utc'], 'origem': last.get('origem')}
 
 
 def atual(root, case, ref, cache, achado_id=None, papel=None):

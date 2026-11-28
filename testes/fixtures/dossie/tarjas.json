@@ -1,0 +1,29 @@
+{
+ "automaticas": [
+  {
+   "chave": "be313ef8d70a4f5ab4b13e98d1031ada9d8735cc55f421c1e7ab25b24600310a",
+   "decidida_por": null,
+   "exemplo": "(11) 98765-4321",
+   "motivo": null,
+   "ocorrencias": 4,
+   "onde": [
+    "AF-alpha-01",
+    "anexos"
+   ],
+   "rotulo": "telefone",
+   "situacao": "tarjada",
+   "tipo": "telefone"
+  }
+ ],
+ "aviso": "Saem sozinhos só CPF, telefone, e-mail e endereço com CEP. O que mais identifica alguém, o editor marca aqui.",
+ "caso": "alpha",
+ "do_editor": [],
+ "texto_id": "C63aee8353729452b96c3eff90f459945",
+ "tipos_automaticos": [
+  "cpf",
+  "telefone",
+  "email",
+  "endereco"
+ ],
+ "total": 1
+}

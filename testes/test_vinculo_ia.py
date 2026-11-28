@@ -379,7 +379,12 @@ class EvidenciaEmDoisAchadosTest(unittest.TestCase):
         linked = redacao.vincular(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'Ana Lima',
                                               'id': story['id'], 'anterior_sha256': story['sha256'],
                                               'afirmacao_id': story['estado']['afirmacoes'][0]['id'], 'evidencias': [picked]})
-        self.assertEqual(set(linked['estado']['afirmacoes'][0]['evidencias'][0]), ev.CAMPOS_SALVOS)
+        # O vínculo da matéria grava o que a IA disse (revisao_ia) e o que a pessoa mudou (alteracoes), como os quadros: o dossiê separa um do outro
+        # (D2). Os campos do registro são aceitos; a escolha do achado (achado_id) continua sem viajar dentro do vínculo.
+        campos = set(linked['estado']['afirmacoes'][0]['evidencias'][0])
+        self.assertTrue(ev.CAMPOS_SALVOS <= campos <= ev.CAMPOS_SALVOS | ev.CAMPOS_REGISTRO, campos)
+        self.assertNotIn('achado_id', campos)
+        self.assertIn('revisao_ia', campos, 'a revisão da IA fica no vínculo da matéria: é o que o dossiê precisa')
 
     def test_ligar_a_versao_nova_e_voltar_ao_da_ia_com_o_preenchimento_nao_marcam_a_pessoa(self):
         # B1 of the Coruja on the forms (3c1b363): the fill the server sends is never a person's change.

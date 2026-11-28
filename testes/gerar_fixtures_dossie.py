@@ -1,0 +1,111 @@
+"""Gera as respostas REAIS das rotas do dossiê (servidor do Prumo, D1 a D5) como fixtures sintéticas para os testes da tela (testes/fixtures/dossie/*.json).
+
+Uso, na raiz do projeto: ``python testes/gerar_fixtures_dossie.py``. Dados fictícios; "agora" fixo em 29/11/2026, 15h00 UTC. Rodar de novo quando o servidor do dossiê
+mudar o formato. As mesmas funções que o servidor chama; o que a rede acrescenta (sessão, papel) não entra aqui.
+"""
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import re
+import sys
+import unittest
+import uuid
+
+RAIZ = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(RAIZ / 'scripts'))
+sys.path.insert(0, str(RAIZ / 'testes'))
+import caderno
+import dossies
+import origens
+import rotas_dossie
+from test_dossie import Base, CONTA, QUANDO, TEXTO
+
+SAIDA = RAIZ / 'testes' / 'fixtures' / 'dossie'
+AGORA = datetime(2026, 11, 29, 15, 0, 0, tzinfo=timezone.utc)
+FONE = '(11) 98765-4321'
+
+
+def fixar_o_tempo(valor):
+    """A hora que o servidor anotou (com microssegundos) vira o "agora" fixo: a fixture não muda a cada geração, e a tela é testada com a mesma hora."""
+    if isinstance(valor, dict):
+        return {k: fixar_o_tempo(v) for k, v in valor.items()}
+    if isinstance(valor, list):
+        return [fixar_o_tempo(v) for v in valor]
+    if isinstance(valor, str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+\+00:00', valor):
+        return AGORA.isoformat()
+    return valor
+
+
+def gravar(nome, dados):
+    dados = fixar_o_tempo(dados)
+    SAIDA.mkdir(parents=True, exist_ok=True)
+    (SAIDA / f'{nome}.json').write_text(json.dumps(dados, ensure_ascii=False, indent=1, sort_keys=True) + '\n', encoding='utf-8')
+
+
+class Gerar(Base):
+    def rota(self, operacao, dados=None):
+        return rotas_dossie.executar(self.root, operacao, {'caso': 'alpha', **(dados or {})}, CONTA, None)
+
+    def rid(self):
+        return {'requisicao_id': uuid.uuid4().hex, 'autor': 'Ana Lima'}
+
+    def interno(self):
+        return dossies.gerar_interno(self.root, {'caso': 'alpha', 'texto_id': self.record['id'], **self.rid()}, CONTA, AGORA, recortador='so_o_pronto')
+
+    def entrega(self, **extra):
+        return dossies.gerar_entrega(self.root, {'caso': 'alpha', 'texto_id': self.record['id'], 'destinatario': 'Marina Costa, advogada', **self.rid(), **extra}, CONTA, AGORA)
+
+    def recusa(self, nome, chamada):
+        try:
+            chamada()
+        except ValueError as erro:
+            gravar(nome, {'erro': str(erro)})
+        else:
+            raise AssertionError(f'{nome}: a recusa esperada não veio')
+
+    def test_gerar(self):
+        texto_id = self.record['id']
+        gravar('resumo_antes_da_publicacao', self.rota('dossie-resumo', {'texto_id': texto_id}))
+        gravar('geracoes_vazia', self.rota('dossie-geracoes', {'texto_id': texto_id}))
+        self.recusa('erro_entrega_sem_publicacao', lambda: self.entrega())
+        for indice in range(3):
+            self.classificar(indice)
+        publicada = self.rota('publicacao-registrar', {**self.rid(), 'texto_id': texto_id, 'titulo': 'A obra parada', 'veiculo': 'Jornal da Vila', 'autores': ['Rita Souza'],
+                                                         'url': 'https://jornal.example/obra-parada', 'publicado_em': QUANDO, 'texto': TEXTO})
+        gravar('publicacao_registrada', publicada)
+        gravar('publicacao_lista', self.rota('publicacao-listar'))
+        gravar('resumo_entrega_bloqueada', self.rota('dossie-resumo', {'texto_id': texto_id}))
+        gravar('publicacao_corrigida', self.rota('publicacao-corrigir', {**self.rid(), 'id': publicada['id'], 'anterior_sha256': publicada['sha256'],
+                                                                          'em': {'data': '2026-11-26', 'hora': '09:10', 'fuso': 'America/Sao_Paulo'},
+                                                                          'o_que_mudou': 'Corrigido o ano do pagamento.', 'afirmacoes': ['AF-alpha-02']}))
+        self.justificar(2)
+        self.contato(('AF-alpha-01',), resposta={'forma': 'literal', 'texto': f'Respondeu pelo telefone {FONE}.', 'recebida_em': '2026-11-26'})
+        gravar('resumo_liberado', self.rota('dossie-resumo', {'texto_id': texto_id}))
+        gravar('gerar_interno', self.interno())
+        gravar('geracoes', self.rota('dossie-geracoes', {'texto_id': texto_id}))
+        gravar('tarjas', self.rota('dossie-tarjas', {'texto_id': texto_id}))
+        chave = self.rota('dossie-tarjas', {'texto_id': texto_id})['automaticas'][0]['chave']
+        gravar('tarja_marcar', self.rota('dossie-tarja', {**self.rid(), 'texto_id': texto_id, 'acao': 'marcar', 'termo': 'Secretário de Obras'}))
+        gravar('tarja_reverter', self.rota('dossie-tarja', {**self.rid(), 'texto_id': texto_id, 'acao': 'reverter', 'chave': chave, 'motivo': 'É o telefone da assessoria, público.'}))
+        gravar('tarjas_depois', self.rota('dossie-tarjas', {'texto_id': texto_id}))
+        self.recusa('erro_entrega_sem_destinatario', lambda: self.entrega(destinatario=''))
+        gravar('gerar_entrega', self.entrega())
+        gravar('entregas', self.rota('dossie-entregas', {'texto_id': texto_id}))
+
+    def test_gerar_com_fonte_protegida(self):
+        texto_id = self.record['id']
+        documento = caderno.documentos(self.root, 'alpha')['documentos'][0]
+        origens.registrar(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'documento_id': documento['documento_id'],
+                                      'documento_sha256': documento['sha256'], 'tipo': 'fonte_protegida'}, CONTA)
+        for indice in range(3):
+            self.classificar(indice)
+        self.justificar(2)
+        self.rota('publicacao-registrar', {**self.rid(), 'texto_id': texto_id, 'titulo': 'A obra parada', 'veiculo': 'Jornal da Vila', 'autores': ['Rita Souza'],
+                                          'url': 'https://jornal.example/obra-parada', 'publicado_em': QUANDO, 'texto': TEXTO})
+        gravar('resumo_fonte_protegida', self.rota('dossie-resumo', {'texto_id': texto_id}))
+        gravar('origem_listar_protegida', self.rota('origem-listar'))
+        gravar('gerar_entrega_hash_marcado', self.entrega(hash_de_fonte_protegida=['AF-alpha-01']))
+
+
+if __name__ == '__main__':
+    unittest.main(argv=['x', 'Gerar'], exit=False)

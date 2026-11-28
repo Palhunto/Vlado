@@ -28,13 +28,20 @@ class LimitesTest(unittest.TestCase):
 
     def test_padroes_e_validacao(self):
         escrever_json(self.root / 'configuracao.json', {})
-        self.assertEqual(limites.ler(self.root), {'tokens_por_consulta': 3_000_000, 'tokens_por_dia': 30_000_000,
-                                                  'tokens_por_dia_por_organizacao': None})
+        padroes = {'tokens_por_consulta': 3_000_000, 'tokens_por_dia': 30_000_000, 'tokens_por_dia_por_organizacao': None,
+                   'documentos_por_apuracao': 200, 'documentos_por_apuracao_por_organizacao': {}}  # PROD-05: os documentos por apuração moram aqui também
+        self.assertEqual(limites.ler(self.root), padroes)
         self.configurar({'tokens_por_consulta': None, 'tokens_por_dia': 500, 'tokens_por_dia_por_organizacao': 100})
-        self.assertEqual(limites.ler(self.root), {'tokens_por_consulta': None, 'tokens_por_dia': 500,
-                                                  'tokens_por_dia_por_organizacao': 100})
+        self.assertEqual(limites.ler(self.root), {**padroes, 'tokens_por_consulta': None, 'tokens_por_dia': 500, 'tokens_por_dia_por_organizacao': 100})
+        self.configurar({'documentos_por_apuracao': 50, 'documentos_por_apuracao_por_organizacao': {'redacao-a': 500, 'redacao-b': 5}})
+        self.assertEqual(limites.ler(self.root), {**padroes, 'documentos_por_apuracao': 50,
+                                                  'documentos_por_apuracao_por_organizacao': {'redacao-a': 500, 'redacao-b': 5}})
         for invalido in ({'tokens_por_consulta': 0}, {'tokens_por_dia': 'muito'}, {'outro': 1},
-                         {'tokens_por_dia_por_organizacao': 0}):
+                         {'tokens_por_dia_por_organizacao': 0},
+                         {'documentos_por_apuracao': 0}, {'documentos_por_apuracao': '200'}, {'documentos_por_apuracao': None},
+                         {'documentos_por_apuracao_por_organizacao': [1]}, {'documentos_por_apuracao_por_organizacao': {'a': 0}},
+                         {'documentos_por_apuracao_por_organizacao': {'': 5}}, {'documentos_por_apuracao_por_organizacao': {'a': '5'}},
+                         {'documentos_por_apuracao_por_organizacao': None}):
             with self.subTest(invalido=invalido):
                 self.configurar(invalido)
                 with self.assertRaises(ValueError):

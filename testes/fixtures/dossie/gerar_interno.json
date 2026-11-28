@@ -1,0 +1,59 @@
+{
+ "afirmacoes": 3,
+ "antes_da_publicacao": false,
+ "arquivos": [
+  {
+   "bytes": 847,
+   "caminho": "COMO_CONFERIR.txt",
+   "sha256": "30055784d5c65d762efe1ad688a82182e8b18758fcbd20a4641a40ce293b5a0f"
+  },
+  {
+   "bytes": 20394,
+   "caminho": "dossie.json",
+   "sha256": "7c44b7a24538072ddad0deaf43524287122de671e7da5ac71871cbfa51cf9aa6"
+  },
+  {
+   "bytes": 95600,
+   "caminho": "dossie.pdf",
+   "sha256": "1060417a501607833aa3d281d433ba0f8d26d84722bf04adfdcfaae4d12b9a28"
+  },
+  {
+   "bytes": 324,
+   "caminho": "hashes.txt",
+   "sha256": "74161aa2dea015c65659d739b7068dc67e04566c80a123c60ec0b01b4599a7b1"
+  },
+  {
+   "bytes": 96,
+   "caminho": "originais/D001.txt",
+   "sha256": "9603b236cc216910f21b120ca3a0ded51d91f21b61c96d34a640852c70560ed8"
+  }
+ ],
+ "arquivos_para_baixar": [
+  "pacote",
+  "json",
+  "pdf"
+ ],
+ "bloqueiam_a_entrega": 0,
+ "conteudo_sha256": "423ddb8ed2fdc6925617d0c50e4a4809d850f6d93d6461dcbc68aafb837a6fe3",
+ "destinatario": null,
+ "documentos_expostos": [
+  "D001"
+ ],
+ "gerado_em_utc": "2026-11-29T15:00:00+00:00",
+ "gerado_por": "Ana Lima",
+ "id": "Z9bdb311922114764809199601b1b19a2",
+ "incompletas": 2,
+ "json_sha256": "7c44b7a24538072ddad0deaf43524287122de671e7da5ac71871cbfa51cf9aa6",
+ "motivo_da_retirada": null,
+ "numero": 1,
+ "pacote_bytes": 92815,
+ "pacote_sha256": "8217fb6979a760ac24e718a2ea179f81c5e7907d027ce6e75a0a109950e460e8",
+ "pdf_sha256": "1060417a501607833aa3d281d433ba0f8d26d84722bf04adfdcfaae4d12b9a28",
+ "publicacao_id": "Uee78282350af46fa8393469cd5404c02",
+ "recortes_nao_prontos": 0,
+ "retirada": false,
+ "sha256": "b9eec8309057dc6c67779efe7da8877795f6aa143f5430501e19d2a9187932c7",
+ "texto_id": "C63aee8353729452b96c3eff90f459945",
+ "texto_publicado_sha256": "e3cc587dc6cd60007905beaee8b5536ec258a74ee9722db24e5e62660e7b39ff",
+ "versao_do_dossie": "interno"
+}

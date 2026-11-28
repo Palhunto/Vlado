@@ -1,0 +1,196 @@
+"""O nome público de um documento de fonte protegida (dossiê, P56).
+
+O nome com que um arquivo chegou ao Vlado (``nome_recebido`` e o nome do arquivo na pasta de originais) pode levar à fonte. Quando a pessoa marca um
+documento como **fonte protegida** (``origens``), esse nome não aparece para ninguém, em nenhum papel, nem para a equipe que cadastrou, e nunca vai
+ao provedor de IA: onde se mostra o documento, mostra-se «Documento de fonte protegida D001». O nome fica só no manifesto congelado, que não muda.
+
+Este módulo é a regra única: ``protegidos`` diz quais documentos de uma apuração são protegidos; ``nome_publico`` dá o nome a mostrar de um documento;
+``ocultar`` varre uma resposta ou um texto montado para o modelo e troca, em todo texto, o nome recebido e o nome do arquivo pelo nome público (as
+respostas do servidor passam por ela, nas leituras de todo papel); ``ocultar_campos_de_nome`` troca só os campos de nome de quem tem ``documento_id``
+protegido (o que vai ao modelo, onde os caminhos que o corpus congelado confere não podem mudar). Sem modelo e sem rede.
+"""
+from __future__ import annotations
+
+from pathlib import PurePosixPath
+import re
+
+from comum import ler_json
+
+ROTULO = 'Documento de fonte protegida {}'
+CAMPOS_DE_NOME = ('nome_documento', 'nome_recebido', 'nome')
+
+
+def rotulo(documento_id) -> str:
+    return ROTULO.format(documento_id)
+
+
+ARQUIVOS_DO_SISTEMA = frozenset({'.DS_Store', 'desktop.ini'})  # só estes dois nomes de arquivo; qualquer outro, e qualquer pasta, não se atribui
+_EVENTO = re.compile(r'\d{8}_[a-f0-9]{32}\.json')
+
+
+def _varrer_origens(root, case) -> dict:
+    """Lê **direto do disco** tudo o que há na pasta dos registros de origem da apuração, sem validar a cadeia, e aplica a regra da **união**: um documento é
+    protegido se **qualquer** registro, em qualquer versão e em qualquer evento, o marca como ``fonte_protegida``. Nunca vale "o mais velho" nem "o
+    primeiro" (o dicionário ``origens.por_documento`` escolhe um registro por documento: a união não).
+
+    O que não se atribui com certeza a um documento põe **todos** os documentos da apuração em proteção até alguém conferir: registro divergente (histórico
+    que não fecha), arquivo ilegível ou sem documento, tipo desconhecido, pasta ou arquivo com nome fora do padrão (sufixo, maiúsculas, arquivo no lugar
+    de pasta) e a listagem que falha. Devolve ``{marcados, citados, registros, todos}``."""
+    saida = {'marcados': set(), 'citados': set(), 'registros': [], 'todos': False}
+    try:
+        import origens  # adiado: origens importa o caderno, que usa este módulo
+        pasta = origens.COLECAO.pasta(root, case)
+        padrao_id, tipos = origens.COLECAO.id, set(origens.TIPOS)
+        for caminho in (pasta, pasta.parent):  # quadros/origens (ou quadros) virado arquivo: o caminho existe e não é pasta, e nada se atribui
+            if caminho.exists() and not caminho.is_dir():
+                raise OSError('A pasta dos registros de origem virou arquivo.')
+        entradas = sorted(pasta.iterdir()) if pasta.is_dir() else []
+        divergentes = {i['id']: i.get('erro') for i in origens.COLECAO.listar(root, case) if i.get('divergente')}
+    except (ValueError, OSError, KeyError, TypeError):
+        saida['todos'] = True
+        saida['registros'].append({'id': 'origens', 'erro': 'A pasta dos registros de origem não se lê (virou arquivo ou a listagem falhou): não se atribui a nenhum documento.',
+                                   'documento_id': None})  # o inventário diz por que todos estão protegidos
+        return saida
+    for entrada in entradas:
+        if entrada.name.startswith('.preparacao_'):
+            continue  # a preparação de uma gravação em curso (``pasta_preparacao``): ainda não é registro
+        if entrada.is_file() and entrada.name in ARQUIVOS_DO_SISTEMA:
+            continue  # o que o sistema de arquivos deixa para trás: não é registro nem o esconde (só estes dois nomes, e só arquivo, nunca pasta)
+        if not entrada.is_dir() or not re.fullmatch(padrao_id, entrada.name):
+            saida['todos'] = True
+            saida['registros'].append({'id': entrada.name, 'erro': 'Registro de origem fora do padrão: não se atribui a nenhum documento.', 'documento_id': None})
+            continue
+        citados, certo = set(), True
+        try:
+            arquivos = sorted(entrada.iterdir())
+        except OSError:
+            arquivos, certo = [], False
+        for arquivo in arquivos:
+            if arquivo.is_file() and arquivo.name in ARQUIVOS_DO_SISTEMA:
+                continue
+            if arquivo.is_dir() or not _EVENTO.fullmatch(arquivo.name):
+                certo = False
+                continue
+            try:
+                estado = (ler_json(arquivo) or {}).get('estado')
+            except (OSError, ValueError, AttributeError):
+                certo = False
+                continue
+            documento = estado.get('documento_id') if isinstance(estado, dict) else None
+            if not isinstance(documento, str) or not documento:
+                certo = False
+                continue
+            citados.add(documento)
+            if estado.get('tipo') == 'fonte_protegida':
+                saida['marcados'].add(documento)
+            elif estado.get('tipo') not in tipos:
+                certo = False  # tipo errado
+        if not arquivos:
+            certo = False
+        saida['citados'] |= citados
+        if entrada.name in divergentes or not certo:
+            saida['todos'] = True
+            saida['registros'].append({'id': entrada.name, 'erro': divergentes.get(entrada.name) or 'Registro de origem ilegível ou fora do padrão.',
+                                       'documento_id': sorted(citados)[0] if len(citados) == 1 else None})
+    return saida
+
+
+def divergencias(root, case) -> dict:
+    """Os registros de origem **divergentes**, ilegíveis ou fora do padrão da apuração e o que a proteção faz: ``{registros: [{id, erro, documento_id}],
+    documentos: {os documentos que esses registros citam}, todos: bool}``. ``todos`` verdadeiro põe todos os documentos da apuração em proteção (a
+    proteção **falha fechada**), até alguém conferir."""
+    v = _varrer_origens(root, case)
+    return {'registros': v['registros'], 'documentos': set(v['citados']) if v['todos'] else set(), 'todos': v['todos']}
+
+
+def protegidos(root, case) -> frozenset:
+    """Os documentos da apuração tratados como fonte protegida, pela regra da **união** (``_varrer_origens``): os marcados em qualquer registro, versão ou
+    evento, e, se algum registro não se atribui com certeza, **todos** os documentos da apuração. Vazio se a apuração não tem origem registrada."""
+    v = _varrer_origens(root, case)
+    ids = set(v['marcados'])
+    if v['todos']:
+        try:
+            import caderno
+            origem, _ = caderno.contexto(root, case)
+            ids |= {doc['id'] for doc in origem['manifesto']['documentos'] if isinstance(doc.get('id'), str)}
+        except (ValueError, OSError, KeyError, TypeError):
+            pass
+        ids |= v['citados']
+    return frozenset(ids)
+
+
+def nome_publico(root, case, documento_id, nome=None, *, protegidos_do_caso=None) -> str | None:
+    """O nome a mostrar do documento: «Documento de fonte protegida D001» se ele é protegido, senão ``nome`` como veio. ``protegidos_do_caso``: o
+    conjunto já lido (para quem mostra muitos documentos de uma vez)."""
+    conjunto = protegidos(root, case) if protegidos_do_caso is None else protegidos_do_caso
+    return rotulo(documento_id) if documento_id in conjunto else nome
+
+
+def _pares(root, case, ids) -> list[tuple[str, str]]:
+    """Cada texto que identifica um documento protegido (o nome do arquivo na pasta de originais e o nome recebido) e o que o substitui, do maior ao
+    menor, para que o nome do arquivo (que contém o nome recebido) seja trocado antes."""
+    try:
+        import caderno
+        origem, _ = caderno.contexto(root, case)
+        documentos = origem['manifesto']['documentos']
+    except (ValueError, OSError, KeyError, TypeError):
+        return []
+    pares = []
+    for doc in documentos:
+        if doc.get('id') not in ids:
+            continue
+        arquivo = PurePosixPath(str(doc.get('arquivo') or '')).name
+        if arquivo:
+            pares.append((arquivo, doc['id']))
+        nome = doc.get('nome_recebido')
+        if isinstance(nome, str) and nome:
+            pares.append((nome, rotulo(doc['id'])))
+    return sorted(set(pares), key=lambda p: -len(p[0]))
+
+
+def _trocar(valor, pares):
+    if isinstance(valor, str):
+        for velho, novo in pares:
+            if velho in valor:
+                valor = valor.replace(velho, novo)
+        return valor
+    if isinstance(valor, dict):
+        return {k: _trocar(v, pares) for k, v in valor.items()}
+    if isinstance(valor, list):
+        return [_trocar(v, pares) for v in valor]
+    if isinstance(valor, tuple):
+        return tuple(_trocar(v, pares) for v in valor)
+    return valor
+
+
+def ocultar(root, case, valor):
+    """``valor`` (resposta, texto, estrutura) sem o nome recebido nem o nome do arquivo de nenhum documento protegido da apuração ``case``. O que não
+    tem apuração, ou não tem documento protegido, volta como está (e sem custo: só lê a lista de origens)."""
+    if not isinstance(case, str) or not case:
+        return valor
+    ids = protegidos(root, case)
+    if not ids:
+        return valor
+    return _trocar(valor, _pares(root, case, ids))
+
+
+def ocultar_campos_de_nome(root, case, valor):
+    """Troca, em toda estrutura que tenha ``documento_id`` protegido, os campos de nome (``nome_documento``, ``nome_recebido``, ``nome``) pelo nome
+    público. Serve ao que vai ao modelo: os caminhos de arquivo, que o corpus congelado confere, não mudam."""
+    ids = protegidos(root, case) if isinstance(case, str) and case else frozenset()
+    if not ids:
+        return valor
+
+    def varrer(v):
+        if isinstance(v, dict):
+            identificador = v.get('documento_id') or v.get('id')
+            saida = {k: varrer(x) for k, x in v.items()}
+            if identificador in ids:
+                for campo in CAMPOS_DE_NOME:
+                    if campo in saida and saida[campo] is not None:
+                        saida[campo] = rotulo(identificador)
+            return saida
+        if isinstance(v, list):
+            return [varrer(x) for x in v]
+        return v
+    return varrer(valor)

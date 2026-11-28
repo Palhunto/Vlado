@@ -17,8 +17,9 @@ def criar_caso(root: Path, case_id: str, title: str, sources: list[Path], nature
     if natureza not in ('publicos','sinteticos','nao_informada'):
         raise ValueError('Natureza documental desconhecida.')
     config = ler_json(root/'configuracao.json')
-    if not sources or len(sources) > config['maximo_documentos_inicial']:
-        raise ValueError('Quantidade de documentos fora do limite inicial configurado.')
+    import limites
+    if not sources or len(sources) > limites.documentos_por_apuracao(root)['limite']:
+        raise ValueError('Quantidade de documentos fora do limite configurado para uma apuração.')
     resolved = [p.resolve() for p in sources]
     if any(not p.is_file() or p.suffix.lower() not in EXTENSOES for p in resolved):
         raise ValueError('Arquivo ausente ou formato nao cadastravel.')
