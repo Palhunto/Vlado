@@ -139,9 +139,15 @@ def _documento_pendente(doc):
 
 
 def _publicada(root, caso, rodada, revisao):
-    """Whether the revision is published in the round (its manifest is there; a publication is one atomic rename)."""
+    """Whether the revision is really published in the round: a manifest of this revision, case and round, and a
+    ``registros.json`` whose hash is the one the manifest names. Cheaper than ``carregar`` (no evidence is validated),
+    and a stray or damaged folder does not count as a publication."""
     try:
-        return dentro(root, f'execucoes/{caso}/{rodada}/saidas/achados/revisoes/{revisao}/manifesto.json').is_file()
+        pasta = dentro(root, f'execucoes/{caso}/{rodada}/saidas/achados/revisoes/{revisao}')
+        manifesto = ler_json(pasta / 'manifesto.json')
+        return (isinstance(manifesto, dict) and manifesto.get('revisao') == revisao and manifesto.get('caso_id') == caso
+                and manifesto.get('rodada') == rodada and (pasta / 'registros.json').is_file()
+                and sha256(pasta / 'registros.json') == manifesto.get('registros_sha256'))
     except (OSError, ValueError):
         return False
 
@@ -157,23 +163,36 @@ def _rodada_atual(root, caso):
         return None
     current = max(names, key=lambda name: int(name[1:]))
     run = dentro(root, f'execucoes/{caso}/{current}')
-    accepted, legible = [], True
+    accepted, legible, state, has_state = [], True, {}, False
+    path = run / 'saidas/codex_fluxo_estado.json'
     try:
-        state = ler_json(run / 'saidas/codex_fluxo_estado.json') if (run / 'saidas/codex_fluxo_estado.json').is_file() else {}
-        stages = state.get('etapas') if isinstance(state, dict) else None
-        accepted = [e for e in ETAPAS if isinstance(stages, dict) and e in stages]
+        has_state = path.is_file()
+        state = ler_json(path) if has_state else {}
+        if not isinstance(state, dict):
+            raise ValueError('estado ilegível')
     except (OSError, ValueError):
-        legible = False
-    pending = [e for e in ETAPAS if e not in accepted]
-    # A published final revision settles it, whatever the state file says: no stage is told pending that is not.
+        legible, state = False, {}
+    stages = state.get('etapas') if isinstance(state.get('etapas'), dict) else {}
+    # The comparison after the synthesis (continuity round) belongs to the round once the Mesa's state mentions it.
+    etapas = ETAPAS + (('comparacao',) if 'comparacao' in stages or state.get('etapa') == 'comparacao' else ())
+    accepted = [e for e in etapas if e in stages]
+    pending = [e for e in etapas if e not in accepted]
     publicada = next((r for r in REVISOES_FINAIS if _publicada(root, caso, current, r)), None)
-    if publicada:
-        return {'id': current, 'total_rodadas': len(names), 'etapas': list(ETAPAS), 'aceitas': accepted,
-                'etapa_concluida': ETAPAS[-1], 'proxima_etapa': None, 'concluida': True, 'estado_legivel': legible,
-                'revisao_publicada': publicada, 'feita_fora_da_mesa': ETAPAS[-1] not in accepted}
-    return {'id': current, 'total_rodadas': len(names), 'etapas': list(ETAPAS), 'aceitas': accepted,
-            'etapa_concluida': accepted[-1] if accepted else None, 'proxima_etapa': pending[0] if pending else None,
-            'concluida': not pending, 'estado_legivel': legible, 'revisao_publicada': None, 'feita_fora_da_mesa': False}
+    mesa = state.get('estado') if has_state and legible else None
+    # Who finished it. The briefing is published only by the chat agent (the Mesa never publishes ``r3_briefing``), so it
+    # settles the round whatever the Mesa's file says. The synthesis is the Mesa's own publication, made before the stage
+    # is recorded as accepted and before ``finalize``: a Mesa round that fell between those steps still has its next stage
+    # pending, and is finished only when its state says ``concluido``. With no state, or an unreadable one, nothing
+    # claims the stages pending: the round is finished outside the Mesa.
+    fora = publicada == 'r3_briefing' or (publicada == 'r3_sintese' and mesa is None)
+    da_mesa = publicada == 'r3_sintese' and mesa == 'concluido'
+    resumo = {'id': current, 'total_rodadas': len(names), 'etapas': list(etapas), 'aceitas': accepted,
+              'estado_legivel': legible, 'revisao_publicada': publicada, 'estado_da_mesa': mesa}
+    if fora or da_mesa:
+        return {**resumo, 'etapa_concluida': ETAPAS[-1] if fora else (accepted[-1] if accepted else ETAPAS[-1]),
+                'proxima_etapa': None, 'concluida': True, 'feita_fora_da_mesa': fora}
+    return {**resumo, 'etapa_concluida': accepted[-1] if accepted else None, 'proxima_etapa': pending[0] if pending else None,
+            'concluida': not pending, 'feita_fora_da_mesa': False}
 
 
 def _quadro(nome, contar):
