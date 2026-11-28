@@ -251,16 +251,6 @@ window.VLADO_I18N_EN_DOSSIE = {
   padroes: [],
   // Server errors by stable code (scripts/erros.py); {name} takes `parametros`.
   erros: {
-    // The website list of a case (scripts/fontes_web.py): the screen of the list translates by the code
-    fontes_web_site_interno: "This address is internal and cannot be a source. Use a public website.",
-    fontes_web_site_repetido: "This website is already on the list.",
-    fontes_web_limite_de_sites: "An investigation accepts up to {limite} websites.",
-    fontes_web_lista_vazia: "The list needs at least one website. Add another before removing this one; captures already made stay in the case.",
-    fontes_web_lista_mudou: "The website list changed since you opened it. Check the new version before changing it.",
-    fontes_web_lista_mudou_na_captura: "The website list changed during the capture (the website left the list); nothing was recorded.",
-    fontes_web_site_fora_da_lista: "This website is not on the list.",
-    fontes_web_versao_invalida: "Enter the version of the website list you are looking at.",
-    fontes_web_apelido_invalido: "Website nickname: plain text of up to 60 characters.",
     outro_lado_ja_registrado: "This request already has its other-side record: correct its record instead of creating another.",
     outro_lado_nada_mudou: "Nothing changed in the other-side record.",
     outro_lado_resposta_nao_se_apaga: "A recorded reply cannot be erased: record the corrected reply, and the earlier one stays in the contact's history.",

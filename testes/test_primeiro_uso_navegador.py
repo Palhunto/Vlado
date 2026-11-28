@@ -29,7 +29,7 @@ from test_acesso import SENHA, hasher_rapido
 @requer_navegador_node
 class PrimeiroUsoNoNavegadorTest(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
+        temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)   # o trabalhador de extração pode segurar a trava um instante no Windows
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         Ambiente(self.root)  # os prompts que a montagem do exemplo confere (e um caso real, 'alpha')

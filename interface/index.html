@@ -24,6 +24,7 @@
   <script src="/ajuda.js?v=__V:ajuda.js__" defer></script>
   <script src="/dialogo.js?v=__V:dialogo.js__" defer></script>
   <script src="/estados.js?v=__V:estados.js__" defer></script>
+  <script src="/sites.js?v=__V:sites.js__" defer></script>
   <script src="/envio.js?v=__V:envio.js__" defer></script>
   <script src="/documentos.js?v=__V:documentos.js__" defer></script>
   <script src="/app.js?v=__V:app.js__" defer></script>
@@ -217,9 +218,9 @@
         <fieldset class="nova-fontes">
           <legend>De onde vêm as fontes?</legend>
           <label class="nova-opcao"><input type="radio" name="nova-fontes" value="somente_documental" checked><span class="nova-opcao-texto">Só documentos<span class="small">Padrão. Nada é buscado na internet.</span></span></label>
-          <label class="nova-opcao"><input type="radio" name="nova-fontes" value="documentos_web"><span class="nova-opcao-texto">Documentos e um site<span class="small">Você indica o site; o Vlado só captura páginas dele, a seu pedido.</span></span></label>
+          <label class="nova-opcao"><input type="radio" name="nova-fontes" value="documentos_web"><span class="nova-opcao-texto">Documentos e sites<span class="small">Você indica os sites; o Vlado só captura páginas deles, a seu pedido.</span></span></label>
         </fieldset>
-        <div id="nova-site-campo" hidden><label>Endereço do site<input id="nova-site" maxlength="253" placeholder="prefeitura.sp.gov.br" translate="no" autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="nova-site-dica"></label><p id="nova-site-dica" class="small nova-dica">Só o domínio, exato. Escolhido só agora: depois de criada, a apuração não troca de site.</p></div>
+        <div id="nova-sites" class="nova-sites" hidden></div>
         <div class="actions nova-acoes"><button id="nova-cancelar" type="button" class="secondary">Cancelar</button><button id="nova-continuar" type="submit">Continuar para documentos</button></div>
       </form>
     </section>
@@ -284,16 +285,18 @@
 </section>
 </div><div id="nova-aviso" class="nova-aviso" hidden><p class="small">A apuração é criada no primeiro envio. Antes disso, nada fica guardado.</p><button id="nova-voltar" type="button" class="nova-voltar">‹ Nome e fontes</button></div><p id="nova-incerto" class="nova-incerto" role="alert" hidden></p><p id="nova-recomecar-linha" class="nova-recomecar" hidden><button id="nova-recomecar" type="button" class="secondary">Recomeçar</button></p><div id="documentos-aviso" data-requer="cadastrar"></div><div id="documentos-exemplo" class="docs-exemplo" hidden></div><div id="documentos-origens" class="docs-origens" hidden></div><div id="documentos-limite" class="docs-limite" hidden></div><div id="documentos-ocr" class="docs-ocr" data-requer="cadastrar" hidden></div><div id="documentos-zona" data-requer="cadastrar"></div><div id="documentos-envio"></div><div id="documentos-recibo" class="docs-recibo" tabindex="-1" hidden></div><div class="mesa-acervo-toolbar"><label>Leitura<select id="mesa-filtrar-leitura"><option value="todos">Todos os documentos</option><option value="limitacoes">Com limitações de extração</option></select></label><button id="mesa-atualizar-acervo" type="button" class="secondary">Atualizar acervo</button></div><p id="mesa-acervo-status" role="status" aria-live="polite"></p><p id="mesa-acervo-erro" role="alert" hidden></p><div id="mesa-acervo-lista"></div><div id="documentos-sigilo-rodape" data-requer="cadastrar"></div><section id="fontes-web" class="estado-bloco docs-paginas" aria-labelledby="fontes-web-titulo" hidden>
 <h2 id="fontes-web-titulo" class="estado-titulo"></h2>
+<div id="fontes-web-sites" class="sites-cartao"></div>
 <form id="fontes-web-form" data-requer="fontes-web-capturar" novalidate>
 <label>Endereço da página<input id="fontes-web-url" type="url" maxlength="4096" placeholder="https://prefeitura.sp.gov.br/…" required autocomplete="off" spellcheck="false" translate="no"></label>
 <label>Observação (opcional)<input id="fontes-web-observacao" maxlength="500"></label>
-<p class="estado-nota">Só páginas deste site. A captura guarda a página como estava agora.</p>
+<p class="estado-nota">Só páginas dos sites da lista. A captura guarda a página como estava agora.</p>
 <div class="estado-acoes"><button id="fontes-web-capturar" class="secondary">Capturar página</button></div>
 </form>
 <h3 class="docs-paginas-lista-titulo">Páginas capturadas</h3>
 <p id="fontes-web-status" role="status" aria-live="polite" class="estado-nota"></p>
 <p id="fontes-web-erro" role="alert" hidden></p>
-<ul id="fontes-web-lista" class="docs-paginas-lista"></ul>
+<div id="fontes-web-lista" class="sites-capturas"></div>
+<details id="fontes-web-historico" class="sites-historico" hidden><summary class="link-resumo">Histórico dos sites</summary><ol id="fontes-web-historico-lista" class="small"></ol></details>
 <div id="fontes-web-leitura" hidden>
 <h4 id="fontes-web-leitura-titulo" tabindex="-1"></h4>
 <p id="fontes-web-leitura-meta" class="small" translate="no"></p>

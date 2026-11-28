@@ -39,7 +39,7 @@ function literaisDe(arquivo) {
   }
   return achados;
 }
-const ARQUIVOS = ['conta.js', 'equipe.js', 'fator.js', 'dados_conta.js', 'termos.js'];
+const ARQUIVOS = ['conta.js', 'equipe.js', 'fator.js', 'dados_conta.js', 'termos.js', 'sites.js', 'fontes_web.js'];   // sites.js e fontes_web.js: a lista de sites (item 12)
 
 test('todo texto de interface de conta.js, equipe.js e fator.js tem a tradução em inglês no dicionário', () => {
   const textos = dicionario().textos;
@@ -61,4 +61,14 @@ test('as frases da atividade da Equipe e as do diálogo com senha também estão
     'Muitas senhas erradas seguidas. Por 15 minutos, as ações que pedem a senha ficam bloqueadas para a sua conta; o resto da Mesa continua.'].filter(f => !(f in textos));
   assert.deepEqual([...faltam, ...dialogo], [], 'frases sem tradução');
   assert.ok(mesa);
+});
+
+
+test('as recusas da lista de sites (Sites.validar) e as frases do passo 1 da Nova apuração têm a tradução em inglês', () => {
+  const textos = dicionario().textos;
+  const erros = [...CONTEUDO('sites.js').matchAll(new RegExp(String.raw`\{erro: ${LITERAL}\}`, 'g'))].map(m => desescapar(m[1]));
+  assert.ok(erros.length >= 5, `as recusas foram achadas (${erros.length})`);
+  const apps = ['Falta o site. Adicione ao menos um, por exemplo prefeitura.sp.gov.br.', 'Documentos e sites', 'Você indica os sites; o Vlado só captura páginas deles, a seu pedido.'];
+  const faltam = [...erros, ...apps].filter(f => !(f in textos));
+  assert.deepEqual(faltam, [], 'frases sem tradução');
 });

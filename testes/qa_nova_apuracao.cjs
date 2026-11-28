@@ -53,14 +53,15 @@ const TELAS = [['375', {width: 375, height: 812}], ['1440', {width: 1440, height
       await capturar('nova-erro-nome');
       await page.fill('#nova-nome', titulo);
       await page.check('input[name="nova-fontes"][value="documentos_web"]');
-      await page.waitForSelector('#nova-site-campo:not([hidden])');
+      await page.waitForSelector('#nova-sites:not([hidden])');
       await page.click('#nova-continuar');
-      assert.equal((await page.textContent('.campo-erro')).trim(), 'Falta o site. Escreva o domínio, por exemplo prefeitura.sp.gov.br.');
-      await page.fill('#nova-site', 'https://prefeitura.sp.gov.br/x');
+      assert.equal((await page.textContent('.campo-erro')).trim(), 'Falta o site. Adicione ao menos um, por exemplo prefeitura.sp.gov.br.');
+      await page.fill('#nova-sites-dominio', 'https://prefeitura.sp.gov.br/x');
       await page.click('#nova-continuar');
       assert.match(await page.textContent('.campo-erro'), /Site inválido\. Use só o domínio/);
       await capturar('nova-erro-site');
-      await page.fill('#nova-site', 'prefeitura.sp.gov.br');
+      await page.fill('#nova-sites-dominio', 'prefeitura.sp.gov.br');
+      await page.click('.sites-adicionar');
 
       // passo 2: Documentos por criar
       await page.click('#nova-continuar');
@@ -74,7 +75,7 @@ const TELAS = [['375', {width: 375, height: 812}], ['1440', {width: 1440, height
 
       // voltar ao passo 1 e continuar de novo: os campos continuam preenchidos
       await page.click('#nova-voltar');
-      assert.equal(await page.inputValue('#nova-nome'), titulo); assert.equal(await page.inputValue('#nova-site'), 'prefeitura.sp.gov.br');
+      assert.equal(await page.inputValue('#nova-nome'), titulo); assert.equal(await page.textContent('#nova-sites .sites-dominio'), 'prefeitura.sp.gov.br');
       await page.click('#nova-continuar');
       await page.waitForSelector('#area-documentos:not([hidden])');
 

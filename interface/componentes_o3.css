@@ -877,3 +877,27 @@ body[data-caso-exemplo="true"] #documentos-zona{display:none}
 .ajuda-texto{margin:0;font-size:14px}
 .ajuda-saiba{display:inline-block;margin-top:8px;font-size:14px}
 .redacao-legenda-ajuda{display:inline-flex;align-items:center;gap:4px}
+
+/* Vários sites por apuração (item 12; componentes.md#varios-sites): o editor da lista, no passo 1 da Nova apuração e no cartão «Sites da apuração» */
+.nova-sites{margin-top:var(--espaco-3)}
+.sites-editor{display:flex;flex-direction:column;gap:var(--espaco-2)}
+.sites-cabeca{display:flex;justify-content:space-between;align-items:baseline;gap:var(--espaco-3)}
+.sites-titulo{margin:0;font-size:14px;font-weight:600}
+.sites-contador{font-size:14px;color:var(--theme-muted)}
+.sites-lista{list-style:none;margin:0;padding:0}
+.sites-linha{display:grid;grid-template-columns:1fr auto;align-items:center;gap:var(--espaco-2);min-height:44px;border-bottom:1px solid var(--theme-line)}
+.sites-linha:last-child{border-bottom:0}
+.sites-texto{display:flex;flex-direction:column}
+.sites-dominio{font-size:16px;overflow-wrap:anywhere}
+.sites-apelido,.sites-capturas{font-size:14px;color:var(--theme-muted)}
+.sites-remover,.sites-desfazer{background:none;border:0;color:var(--theme-accent);text-decoration:underline;min-height:44px;min-width:44px;padding:0 var(--espaco-2);cursor:pointer;font:inherit}
+.sites-status{margin:0;font-size:14px;font-weight:600;color:var(--theme-accent)}
+.sites-status:empty{display:none}
+.sites-novo{display:flex;flex-direction:column;gap:var(--espaco-2);align-items:flex-start}
+.sites-campos{display:grid;grid-template-columns:1fr;gap:var(--espaco-2);width:100%}
+@media (min-width:1024px){.sites-campos{grid-template-columns:2fr 1fr}}
+.sites-apoio{margin:0;font-size:14px;color:var(--theme-muted)}
+.sites-grupo-titulo{margin:var(--espaco-3) 0 var(--espaco-1);font-size:14px;font-weight:600;color:var(--theme-muted)}
+.sites-historico{margin-top:var(--espaco-3)}
+.sites-cartao{margin:var(--espaco-2) 0}
+.sites-historico ol{list-style:none;margin:var(--espaco-2) 0 0;padding:0}
