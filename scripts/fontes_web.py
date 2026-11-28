@@ -37,6 +37,8 @@ import time
 import urllib.parse
 import uuid
 
+from encodings.idna import nameprep
+
 from comum import (ROOT, capturas_como_documentos, conferir_arquivo, dentro, escrever_json, ler_json, sha256,
                    pasta_preparacao)
 
@@ -51,6 +53,7 @@ MAX_BYTES = 20 * 1024 * 1024
 MAX_TEXTO_ABRIR = 2 * 1024 * 1024
 MAX_REDIRECIONAMENTOS = 5
 MAX_CAPTURAS = 200
+MENSAGEM_SITE_SAIU = 'A lista de sites do caso mudou durante a captura (o site saiu da lista); nada foi registrado.'
 MAX_SITES = 10
 MAX_APELIDO = 60
 HISTORICO_MAXIMO = 500   # versions of the site list kept in the manifest
@@ -93,6 +96,12 @@ def normalizar_dominio(value) -> str:
     except ValueError:
         pass
     try:
+        # Python's codec is IDNA 2003 (nameprep): ß becomes ss, ς becomes σ, full-width letters and joiners are mapped or dropped, so the name that
+        # was typed would not be the name that is resolved. A label that nameprep would change is refused (IDNA 2008 treats those characters as
+        # different or invalid).
+        for label in host.split('.'):
+            if not label.isascii() and nameprep(label) != label:
+                raise ValueError('Domínio permitido inválido.')
         host = host.encode('idna').decode('ascii')
     except UnicodeError as exc:
         raise ValueError('Domínio permitido inválido.') from exc
@@ -102,6 +111,9 @@ def normalizar_dominio(value) -> str:
 
 
 _SUFIXOS_INTERNOS = ('.localhost', '.local', '.internal', '.lan', '.home.arpa')
+# Names whose DNS answers with the address written inside them (10.0.0.1.nip.io): they reach any internal address, so none is a public site.
+_DNS_CURINGA = ('nip.io', 'sslip.io', 'xip.io', 'traefik.me', 'localtest.me', 'lvh.me', 'vcap.me', 'lacolhost.com', 'nip.direct')
+_ULTIMO_ROTULO_DE_ENDERECO = re.compile(r'[0-9]+|0x[0-9a-f]*')   # 127.1, 0x7f.1, 2130706433.: no real top-level domain is a number
 
 
 def normalizar_site(valor) -> dict:
@@ -124,7 +136,9 @@ def normalizar_site(valor) -> dict:
                 interno = True
     except ValueError:
         if not (TESTE_LOCAL and dominio == HOST_TESTE):
-            interno = '.' not in dominio or dominio == 'localhost' or dominio.endswith(_SUFIXOS_INTERNOS)
+            interno = ('.' not in dominio or dominio == 'localhost' or dominio.endswith(_SUFIXOS_INTERNOS)
+                       or _ULTIMO_ROTULO_DE_ENDERECO.fullmatch(dominio.rsplit('.', 1)[-1]) is not None
+                       or any(dominio == s or dominio.endswith('.' + s) for s in _DNS_CURINGA))
     if interno:
         raise ValueError('Este endereço é interno e não pode ser fonte. Use um site público.')
     site = {'dominio': dominio}
@@ -393,11 +407,15 @@ def _salto(connection, target, prazo):
     return connection.getresponse()
 
 
-def _baixar(url, dominio):
-    """GET with manual redirects. Each hop: same host, public IP, pinned connection, shared deadline."""
+def _baixar(url, dominio, ainda_na_lista=None):
+    """GET with manual redirects. Each hop: same host, public IP, pinned connection, shared deadline. ``ainda_na_lista`` (the capture passes it)
+    is asked before each hop, before the name is resolved: a site that left the list (the owner removed it while the page was coming) makes
+    the capture stop right there, with no further request."""
     prazo = time.monotonic() + TEMPO_TOTAL
     cadeia, atual = [], url
     while True:
+        if ainda_na_lista is not None and not ainda_na_lista():
+            raise ValueError(MENSAGEM_SITE_SAIU)
         conferir_url(atual, dominio)
         parts = urllib.parse.urlsplit(atual)
         https = parts.scheme == 'https'
@@ -682,7 +700,7 @@ def capturar(root, caso, url, *, observacao=None, trava=None, _baixar_fn=None):
     if observacao is not None and (not isinstance(observacao, str) or len(observacao) > 500):
         raise ValueError('Observação da captura: texto de até 500 caracteres.')
     with _travas(root, trava):
-        _, _, manifest, block = _manifesto_web(root, caso)
+        caminho_do_manifesto, _, manifest, block = _manifesto_web(root, caso)
         if block['modo'] != MODO_WEB:
             raise ValueError('Este caso foi criado como apuração somente documental; '
                              'fontes web não são permitidas. O modo só é escolhido na criação.')
@@ -691,7 +709,14 @@ def capturar(root, caso, url, *, observacao=None, trava=None, _baixar_fn=None):
         url, dominio = conferir_url_nos_sites(url, dominios_do_caso(block))   # the site is the host of the address; no choice box
         provisorio = _novo_id(manifest)
     acessado = datetime.now(timezone.utc).isoformat()
-    got = (_baixar_fn or _baixar)(url, dominio)
+    def ainda_na_lista():
+        """Re-reads the manifest (written atomically) before each hop: the site is still on the list of the case."""
+        try:
+            atual = modo_do_caso(ler_json(caminho_do_manifesto))
+            return atual['modo'] == MODO_WEB and dominio in dominios_do_caso(atual)
+        except (OSError, ValueError):
+            return False   # an unreadable or invalid manifest stops the capture
+    got = _baixar_fn(url, dominio) if _baixar_fn else _baixar(url, dominio, ainda_na_lista)
     concluido = datetime.now(timezone.utc).isoformat()
     ext = TIPOS.get(got['tipo_conteudo'])
     if ext is None:
@@ -711,7 +736,7 @@ def capturar(root, caso, url, *, observacao=None, trava=None, _baixar_fn=None):
             if block['modo'] != MODO_WEB:
                 raise ValueError('O modo de fontes do caso mudou durante a captura; nada foi registrado.')
             if dominio not in dominios_do_caso(block):
-                raise ValueError('A lista de sites do caso mudou durante a captura (o site saiu da lista); nada foi registrado.')
+                raise ValueError(MENSAGEM_SITE_SAIU)
             if len(manifest.get('capturas_web', [])) >= MAX_CAPTURAS:
                 raise ValueError(f'Limite de {MAX_CAPTURAS} capturas web por caso atingido.')
             identifier = _novo_id(manifest)

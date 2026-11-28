@@ -83,6 +83,15 @@ class CriacaoDaListaTest(_BaseSites):
             'localhost': (['localhost'], 'interno'),
             'subdominio local': (['impressora.local'], 'interno'),
             'nome sem ponto': (['intranet'], 'interno'),
+            'loopback escrito curto (inet_aton)': (['127.1'], 'interno'),
+            'loopback em hexadecimal': (['0x7f.0.0.1'], 'interno'),
+            'endereço em um número só': (['2130706433'], 'interno'),
+            'curinga de DNS com IP privado': (['10.0.0.1.nip.io'], 'interno'),
+            'curinga de DNS com loopback': (['127.0.0.1.sslip.io'], 'interno'),
+            'curinga de DNS para localhost': (['app.localtest.me'], 'interno'),
+            'ß vira ss no IDNA 2003': (['straße.exemplo.gov.br'], 'Domínio permitido inválido'),
+            'ς vira σ no IDNA 2003': (['ς.exemplo.gov.br'], 'Domínio permitido inválido'),
+            'letra de largura inteira': (['ａ.exemplo.gov.br'], 'Domínio permitido inválido'),
             'apelido grande': ([{'dominio': 'a.exemplo.gov.br', 'apelido': 'x' * 61}], 'Apelido do site'),
             'campo extra': ([{'dominio': 'a.exemplo.gov.br', 'caminho': '/x'}], 'só o domínio'),
         }
@@ -90,6 +99,11 @@ class CriacaoDaListaTest(_BaseSites):
             with self.subTest(nome):
                 with self.assertRaisesRegex(ValueError, trecho):
                     fontes_web.definir_modo('documentos_web', sites)
+
+    def test_nome_com_acento_vira_punycode_e_o_resto_do_unicode_que_o_idna_2003_muda_e_recusado(self):
+        self.assertEqual(fontes_web.normalizar_site('Mañana.Exemplo.gov.br'), {'dominio': 'xn--maana-pta.exemplo.gov.br'})
+        self.assertEqual(fontes_web.normalizar_site('São-Paulo.sp.gov.br'), {'dominio': 'xn--so-paulo-rza.sp.gov.br'})
+        self.assertEqual(fontes_web.normalizar_site('xn--maana-pta.exemplo.gov.br'), {'dominio': 'xn--maana-pta.exemplo.gov.br'})
 
     def test_dez_sites_cabem(self):
         sites = [f'site{i}.exemplo.gov.br' for i in range(10)]
@@ -285,6 +299,55 @@ class CapturaPorSiteTest(_BaseSites):
             fontes_web.capturar(self.root, 'web', 'https://a.exemplo.gov.br/x', _baixar_fn=baixar_e_remover)
         self.assertEqual(ler_json(self.root / 'casos/web/manifesto.json').get('capturas_web', []), [])
         self.assertEqual(list((self.root / 'casos/web/fontes_web').glob('W*')) if (self.root / 'casos/web/fontes_web').exists() else [], [])
+
+    def test_o_site_removido_enquanto_a_pagina_vem_para_a_captura_no_proximo_salto_sem_nova_conexao(self):
+        """B1 da Coruja: o dono tira o site durante o primeiro salto; o redirecionamento para /meio e /depois não acontece."""
+        self.criar_sites(['a.exemplo.gov.br', 'b.exemplo.gov.br'])
+        conexoes, resolvidos = [], []
+        teste = self
+
+        class Conexao:
+            sock = None
+
+            def __init__(self, host, porta, ip, tempo):
+                conexoes.append((host, porta, ip))
+
+            def request(self, metodo, alvo, headers=None):
+                if len(conexoes) == 1:
+                    teste.mudar('remover', 'a.exemplo.gov.br')   # o dono remove o site enquanto a primeira resposta vem
+
+            def getresponse(self):
+                return _Resposta(302, 'https://a.exemplo.gov.br/meio' if len(conexoes) == 1 else 'https://a.exemplo.gov.br/depois')
+
+            def close(self):
+                pass
+
+        def resolver(host, porta):
+            resolvidos.append(host)
+            return '93.184.216.34'
+        with mock.patch.object(fontes_web, 'resolver', resolver), mock.patch.object(fontes_web, '_HTTPSFixada', Conexao):
+            with self.assertRaisesRegex(ValueError, 'A lista de sites do caso mudou durante a captura'):
+                fontes_web.capturar(self.root, 'web', 'https://a.exemplo.gov.br/inicio')
+        self.assertEqual((len(conexoes), resolvidos), (1, ['a.exemplo.gov.br']), 'o segundo salto nem resolveu o nome')
+        manifesto = ler_json(self.root / 'casos/web/manifesto.json')
+        self.assertEqual((manifesto.get('capturas_web', []), [s['dominio'] for s in manifesto['fontes_web']['sites']]), ([], ['b.exemplo.gov.br']))
+        pasta = self.root / 'casos/web/fontes_web'
+        self.assertEqual(list(pasta.glob('W*')) if pasta.exists() else [], [])
+
+    def test_o_manifesto_ilegivel_durante_a_captura_tambem_a_para(self):
+        self.criar_sites(['a.exemplo.gov.br'])
+        resolvidos = []
+
+        def resolver(host, porta):
+            resolvidos.append(host)
+            (self.root / 'casos/web/manifesto.json').write_text('{ quebrado', encoding='utf-8')
+            return '93.184.216.34'
+        conexao = mock.Mock(sock=None)
+        conexao.getresponse.return_value = _Resposta(302, 'https://a.exemplo.gov.br/depois')
+        with mock.patch.object(fontes_web, 'resolver', resolver), mock.patch.object(fontes_web, '_HTTPSFixada', return_value=conexao):
+            with self.assertRaises(ValueError):
+                fontes_web.capturar(self.root, 'web', 'https://a.exemplo.gov.br/inicio')
+        self.assertEqual(resolvidos, ['a.exemplo.gov.br'])
 
     def test_as_capturas_de_um_site_removido_continuam_no_caso_listadas_e_entram_na_rodada_seguinte(self):
         self.criar_sites(['127.0.0.1', 'outro.exemplo.gov.br'])
