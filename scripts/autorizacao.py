@@ -171,7 +171,10 @@ _linhas(MATRIZ, 'caso', 'L', LEITURA, 'redacao-listar redacao-pendencias redacao
 _linhas(MATRIZ, 'caso', 'B', LEITURA, 'entrevistas-exportar')
 _linhas(MATRIZ, 'caso', 'E', MESA, 'entrevistas-preparar entrevistas-editar entrevistas-responder')
 # O editor só comenta o texto da matéria (P54, fluxo do editor): quem escreve e quem revisa são pessoas diferentes. Escrever, nova versão
-# e ligar evidência são do dono e do repórter; a revisão humana é do dono e do editor.
+# e ligar evidência são do dono e do repórter; a revisão humana é do dono e do editor. LIMITE CONHECIDO (Coruja, sobre 46eae0f): o editor
+# edita notas do caderno (`caderno-salvar`) e uma nota pode ser a evidência que sustenta uma afirmação do texto; editar a nota muda o
+# suporte sem passar por `redacao-vincular`. A separação vale para o texto da matéria e para os vínculos, não para o conteúdo das notas
+# que servem de fonte; não se muda agora.
 _linhas(MATRIZ, 'caso', 'E', 'sim|—|sim|—|—', 'redacao-criar redacao-nova-versao redacao-vincular redacao-classificar')
 # A justificativa de uma afirmação sem documento (dossiê) é de quem revisa, não de quem escreveu.
 _linhas(MATRIZ, 'caso', 'E', 'sim|sim|—|—|—', 'redacao-revisar redacao-justificar')

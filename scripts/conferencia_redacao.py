@@ -201,32 +201,49 @@ def _reconciliar(identificador, versao, texto, anteriores):
 PEDIDOS = ('precisa_de_ajuste', 'sem_suporte_suficiente')
 
 
-def _pedidos_abertos(history, state) -> dict:
-    """Os pedidos de ajuste abertos, por afirmação da versão atual (fluxo do editor, P54: o editor comenta e o repórter ajusta).
+def _pedidos_abertos(history, state) -> tuple[dict, list]:
+    """Os pedidos de ajuste abertos (fluxo do editor, P54: o editor comenta e o repórter ajusta; **só o editor fecha**).
 
-    Pedido aberto é a última revisão humana da afirmação (ou da que ela reabre: ``anterior_id``) quando a decisão foi
-    ``precisa_de_ajuste`` ou ``sem_suporte_suficiente``: nenhuma revisão ``conferida_no_original`` veio depois. Uma nova versão do
-    texto não fecha o pedido; quem fecha é o editor, revisando a afirmação de novo. Vem dos eventos salvos, sem abrir nenhuma fonte."""
+    Cada frase tem uma linhagem: a que a reabre (``anterior_id``) é da mesma. Pedido aberto é a última revisão humana da linhagem quando a
+    decisão foi ``precisa_de_ajuste`` ou ``sem_suporte_suficiente``: nenhuma revisão ``conferida_no_original`` veio depois. Uma nova versão
+    do texto não fecha o pedido, nem quando a frase some ou é reescrita tão diferente que a reconciliação não a liga à nova (semelhança
+    abaixo de ``SEMELHANCA_REABERTURA``): sem frase sucessora o pedido segue aberto, ligado à frase original, até o editor revisá-lo.
+
+    Devolve ``(abertos, sem_frase)``: ``abertos`` por afirmação da versão atual; ``sem_frase``, a lista dos pedidos cuja frase não está mais
+    no texto (``marca: frase_retirada``, com ``frase_origem``). Vem dos eventos salvos, sem abrir nenhuma fonte."""
     por_id = {}
     for event in history:
         for claim in event['estado']['afirmacoes']:
             por_id[claim['id']] = claim
-    revisoes = [(event, event['estado']['revisao']) for event in history if event['estado']['revisao']]
-    abertos = {}
-    for claim in state['afirmacoes']:
-        cadeia, atual = set(), claim['id']
-        while atual and atual not in cadeia:
-            cadeia.add(atual)
-            atual = (por_id.get(atual) or {}).get('anterior_id')
-        ultima = next(((e, r) for e, r in reversed(revisoes) if r['afirmacao_id'] in cadeia), None)
-        if ultima is None or ultima[1]['decisao'] not in PEDIDOS:
+
+    def linhagem(identificador):
+        visto, atual = set(), identificador
+        while atual and atual not in visto and (por_id.get(atual) or {}).get('anterior_id'):
+            visto.add(atual)
+            atual = por_id[atual]['anterior_id']
+        return atual
+
+    ultima = {}
+    for event in history:
+        revisao = event['estado']['revisao']
+        if revisao:
+            ultima[linhagem(revisao['afirmacao_id'])] = (event, revisao)
+    atuais = {linhagem(claim['id']): claim for claim in state['afirmacoes']}
+    abertos, sem_frase = {}, []
+    for origem, (evento, revisao) in ultima.items():
+        if revisao['decisao'] not in PEDIDOS:
             continue
-        evento, revisao = ultima
-        marca = next((c['revisao_humana'] for c in evento['estado']['afirmacoes'] if c['id'] == revisao['afirmacao_id']), None) or {}
-        abertos[claim['id']] = {'decisao': revisao['decisao'], 'observacao': marca.get('observacao', ''),
-                                'responsavel': marca.get('responsavel'), 'conta_id': revisao['conta_id'], 'sequencia': evento['sequencia'],
-                                'versao': evento['estado']['versao'], 'em_utc': evento['em_utc']}
-    return abertos
+        frase = next((c for c in evento['estado']['afirmacoes'] if c['id'] == revisao['afirmacao_id']), None) or {}
+        marca = frase.get('revisao_humana') or {}
+        pedido = {'decisao': revisao['decisao'], 'observacao': marca.get('observacao', ''), 'responsavel': marca.get('responsavel'),
+                  'conta_id': revisao['conta_id'], 'sequencia': evento['sequencia'], 'versao': evento['estado']['versao'],
+                  'em_utc': evento['em_utc']}
+        if origem in atuais:
+            abertos[atuais[origem]['id']] = pedido
+        else:
+            sem_frase.append({**pedido, 'afirmacao_id': revisao['afirmacao_id'], 'frase_origem': frase.get('texto'), 'marca': 'frase_retirada'})
+    sem_frase.sort(key=lambda p: p['sequencia'])
+    return abertos, sem_frase
 
 
 def _atribuicao(valor):
@@ -335,9 +352,17 @@ def _afirmacao(state, identifier):
 def _revisar(state, request):
     if not isinstance(request, dict) or set(request) != CAMPOS_PEDIDO_REVISAO:
         raise ValueError('Revisão humana inválida.')
-    claim = _afirmacao(state, request['afirmacao_id'])
     if request['decisao'] not in DECISOES:
         raise ValueError('Escolha uma decisão de revisão válida.')
+    if (isinstance(request['afirmacao_id'], str) and re.fullmatch(ID_AFIRMACAO, request['afirmacao_id'])
+            and not any(a['id'] == request['afirmacao_id'] for a in state['afirmacoes'])):
+        # O pedido cuja frase saiu do texto: o editor o fecha com uma revisão (``revisar`` confere que o pedido existe e está aberto).
+        if request['decisao'] != 'conferida_no_original':
+            raise ValueError('O pedido de uma frase que saiu do texto só se fecha com "conferida no original".')
+        state['revisao'] = {'afirmacao_id': request['afirmacao_id'], 'decisao': request['decisao'], 'conta_id': request['conta_id'],
+                            'sequencia': request['sequencia']}
+        return
+    claim = _afirmacao(state, request['afirmacao_id'])
     if request['decisao'] == 'conferida_no_original' and not any(x['papel'] == 'suporte' for x in claim['evidencias']):
         raise ValueError('Esta afirmação não tem evidência de suporte vinculada. Registre ajuste ou suporte '
                          'insuficiente, conforme sua avaliação.')
@@ -553,6 +578,11 @@ def revisar(root, data, conta=None):
     if account is None:
         raise ValueError('A revisão humana exige uma conta autenticada da Mesa; a IA e o modo local não registram revisão.')
     current = detalhe(root, data.get('caso'), data.get('id'))
+    pedido_id = data.get('afirmacao_id')
+    if isinstance(pedido_id, str) and not any(a['id'] == pedido_id for a in current['estado']['afirmacoes']):
+        _, sem_frase = _pedidos_abertos(current['historico'], current['estado'])
+        if not any(p['afirmacao_id'] == pedido_id for p in sem_frase):
+            raise ValueError('Afirmação não encontrada nesta versão do texto.')
     # A sequência do evento entra no pedido; numa repetição ela é a do evento já gravado, e o Core
     # devolve o registro (mesmo conteúdo) ou recusa a tentativa reutilizada com outro conteúdo.
     done = next((e['sequencia'] for e in current['historico'] if e['requisicao_id'] == data.get('requisicao_id')), None)
@@ -667,7 +697,7 @@ def conferencia(root, case, identifier):
     record = detalhe(root, case, identifier)
     state, history, cache = record['estado'], record['historico'], {}
     claims, counts = [], dict.fromkeys(ESTADOS, 0)
-    pedidos = _pedidos_abertos(history, state)
+    pedidos, sem_frase = _pedidos_abertos(history, state)
     identificadores = _identificadores(case, _ordem_do_texto(root, case, record['id']), history)
     for claim in state['afirmacoes']:
         links = ev.conferir_vinculos(root, case, claim['evidencias'], cache)
@@ -695,12 +725,14 @@ def conferencia(root, case, identifier):
                              'autor': event['autor'], 'em_utc': event['em_utc']})
     return {'caso': case, 'id': record['id'], 'sha256': record['sha256'], 'titulo': state['titulo'],
             'texto': state['texto'], 'versao': state['versao'], 'afirmacoes': claims,
+            # Pedidos de ajuste cuja frase saiu do texto (retirada ou reescrita sem sucessora): seguem abertos até o editor revisá-los.
+            'pedidos_sem_frase': [{**p, 'identificador': identificadores.get(p['afirmacao_id'])} for p in sem_frase],
             'resumo': {'total': len(claims), 'por_estado': counts,
                        'com_sinais': sum(1 for c in claims if c['sinais']),
                        'reabertas': sum(1 for c in claims if c['reaberta']),
                        # A fila "A revisar" do editor e os pedidos de ajuste que esperam o repórter (fluxo do editor).
-                       'a_revisar': sum(1 for c in claims if not c['revisao_humana']), 'pedidos_abertos': len(pedidos),
-                       'sem_tipo_de_enunciado': sum(1 for c in claims if c['faltam_no_enunciado'])},
+                       'a_revisar': sum(1 for c in claims if not c['revisao_humana']), 'pedidos_abertos': len(pedidos) + len(sem_frase),
+                       'pedidos_sem_frase': len(sem_frase), 'sem_tipo_de_enunciado': sum(1 for c in claims if c['faltam_no_enunciado'])},
             'versoes': versions,
             'aviso': 'Sinais de exagero são regras fixas sobre o texto extraído, para conferência humana; não '
                      'julgam a reportagem. Só uma conta autenticada registra revisão humana; a IA não revisa.'}
@@ -745,11 +777,13 @@ def contagens(root, case):
             divergentes.append({'id': item['id'], 'erro': item['erro']})
             continue
         state = item['estado']
+        abertos, sem_frase = _pedidos_abertos(item['historico'], state)
         textos.append({'id': item['id'], 'titulo': state['titulo'], 'versao': state['versao'], 'afirmacoes': len(state['afirmacoes']),
                        'a_revisar': sum(1 for c in state['afirmacoes'] if not c['revisao_humana']),
-                       'pedidos_abertos': len(_pedidos_abertos(item['historico'], state)), 'atualizado_em_utc': state['atualizado_em_utc']})
+                       'pedidos_abertos': len(abertos) + len(sem_frase), 'pedidos_sem_frase': len(sem_frase),
+                       'atualizado_em_utc': state['atualizado_em_utc']})
     return {'caso': case, 'a_revisar': sum(t['a_revisar'] for t in textos), 'pedidos_abertos': sum(t['pedidos_abertos'] for t in textos),
-            'textos': textos, 'divergentes': divergentes}
+            'pedidos_sem_frase': sum(t['pedidos_sem_frase'] for t in textos), 'textos': textos, 'divergentes': divergentes}
 
 
 def quadro(root, case):

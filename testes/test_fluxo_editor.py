@@ -57,6 +57,9 @@ class FilaEPedidosTest(Fontes, unittest.TestCase):
     def contagens(self):
         return redacao.contagens(self.root, 'alpha')
 
+    def claim(self, record, indice):
+        return record['estado']['afirmacoes'][indice]
+
     def test_texto_sem_revisao_poe_todas_as_afirmacoes_na_fila(self):
         c = self.contagens()
         self.assertEqual((c['a_revisar'], c['pedidos_abertos'], c['divergentes']), (3, 0, []))
@@ -102,11 +105,96 @@ class FilaEPedidosTest(Fontes, unittest.TestCase):
         self.assertEqual((self.contagens()['a_revisar'], self.contagens()['pedidos_abertos']), (2, 0))
         self.assertIsNone(self.ver(fechado)['afirmacoes'][1]['pedido_aberto'])
 
-    def test_pedido_de_uma_afirmacao_que_saiu_do_texto_nao_conta(self):
+    def revisar_pedido(self, record, afirmacao_id, decisao='conferida_no_original', conta=EDITORA):
+        return redacao.revisar(self.root, self.base(id=record['id'], anterior_sha256=record['sha256'], afirmacao_id=afirmacao_id,
+                                                    decisao=decisao), conta)
+
+    def test_pedido_de_uma_afirmacao_retirada_segue_aberto_ate_o_editor_revisar(self):
+        """B1 da Coruja, regra do Maestro: só o editor fecha um pedido. A frase retirada deixa o pedido aberto, marcado "frase retirada", com a
+        frase de origem; antes, a retirada o fechava sozinha."""
         record = self.revisar(self.record, 2, 'precisa_de_ajuste', conta=EDITORA, observacao_revisao='Cortar ou provar.')
-        redacao.nova_versao(self.root, self.base(id=record['id'], anterior_sha256=record['sha256'],
-                                                 texto='A fonte declara valor 12. O valor foi pago em 2021.'))
+        retirada = self.claim(record, 2)['id']
+        record = redacao.nova_versao(self.root, self.base(id=record['id'], anterior_sha256=record['sha256'],
+                                                          texto='A fonte declara valor 12. O valor foi pago em 2021.'))
+        c = self.contagens()
+        self.assertEqual((c['pedidos_abertos'], c['pedidos_sem_frase'], c['a_revisar']), (1, 1, 2))
+        visao = self.ver(record)
+        pedido = visao['pedidos_sem_frase'][0]
+        self.assertEqual((pedido['afirmacao_id'], pedido['frase_origem'], pedido['marca'], pedido['observacao'], pedido['responsavel'],
+                          pedido['identificador'], pedido['versao']),
+                         (retirada, 'A obra parou em março.', 'frase_retirada', 'Cortar ou provar.', 'Ana Lima', 'AF-alpha-03', 1))
+        self.assertEqual((visao['resumo']['pedidos_abertos'], visao['resumo']['pedidos_sem_frase']), (1, 1))
+        self.assertTrue(all(a['pedido_aberto'] is None for a in visao['afirmacoes']))
+        fechado = self.revisar_pedido(record, retirada)  # só o editor o fecha, com uma revisão
+        self.assertEqual((self.contagens()['pedidos_abertos'], self.contagens()['pedidos_sem_frase']), (0, 0))
+        self.assertEqual(self.ver(fechado)['pedidos_sem_frase'], [])
+
+    def test_cena_da_coruja_frase_reescrita_abaixo_da_semelhanca_nao_fecha_o_pedido(self):
+        """A frase com pedido é reescrita tão diferente que ``_reconciliar`` não a liga à nova (semelhança abaixo de 0,6): a nova não herda o
+        pedido, e a antiga some. O pedido tem de continuar contando, ligado à frase original, até o editor revisar."""
+        record = self.revisar(self.record, 1, 'precisa_de_ajuste', conta=EDITORA, observacao_revisao='Falta a fonte do pagamento.')
+        origem = self.claim(record, 1)
+        novo = redacao.nova_versao(self.root, self.base(
+            id=record['id'], anterior_sha256=record['sha256'],
+            texto='A fonte declara valor 12. Segundo o contrato, a quitação aconteceu depois da auditoria externa. A obra parou em março.'))
+        reescrita = next(a for a in self.claim_lista(novo) if 'quitação' in a['texto'])
+        self.assertIsNone(reescrita['anterior_id'], 'a reconciliação não ligou a frase nova à antiga')
+        c = self.contagens()
+        self.assertEqual((c['pedidos_abertos'], c['pedidos_sem_frase']), (1, 1), 'antes da correção o pedido fechava sozinho')
+        visao = self.ver(novo)
+        self.assertEqual((visao['pedidos_sem_frase'][0]['frase_origem'], visao['pedidos_sem_frase'][0]['observacao']),
+                         (origem['texto'], 'Falta a fonte do pagamento.'))
+        self.assertIsNone(next(a for a in visao['afirmacoes'] if 'quitação' in a['texto'])['pedido_aberto'])
+        self.assertEqual(c['a_revisar'], 3, 'a frase nova entra na fila do editor como qualquer frase sem revisão')
+        # Só o editor fecha o pedido: revisar a frase nova (que tem evidência) NÃO fecha o pedido da antiga.
+        indice = [x['texto'] for x in self.claim_lista(novo)].index(reescrita['texto'])
+        novo = self.vincular(novo, indice, [self.link(self.ia())])
+        novo = self.revisar(novo, indice, 'conferida_no_original', conta=EDITORA)
+        self.assertEqual(self.contagens()['pedidos_abertos'], 1, 'revisar a frase nova não fecha o pedido da frase original')
+        fechado = self.revisar_pedido(novo, origem['id'])
         self.assertEqual(self.contagens()['pedidos_abertos'], 0)
+        self.assertEqual(self.ver(fechado)['pedidos_sem_frase'], [])
+
+    def claim_lista(self, record):
+        return record['estado']['afirmacoes']
+
+    def test_a_reescrita_encadeada_e_depois_solta_guarda_a_frase_do_pedido(self):
+        record = self.revisar(self.record, 2, 'precisa_de_ajuste', conta=EDITORA, observacao_revisao='Diga quando parou.')
+        ligada = redacao.nova_versao(self.root, self.base(id=record['id'], anterior_sha256=record['sha256'],
+                                                          texto='A fonte declara valor 12. O valor foi pago em 2021. A obra parou em abril.'))
+        self.assertEqual(self.contagens()['pedidos_sem_frase'], 0, 'enquanto a frase nova é ligada à antiga, o pedido fica nela')
+        solta = redacao.nova_versao(self.root, self.base(id=ligada['id'], anterior_sha256=ligada['sha256'],
+                                                         texto='A fonte declara valor 12. O valor foi pago em 2021. Houve paralisação por falta de verba federal.'))
+        c = self.contagens()
+        self.assertEqual((c['pedidos_abertos'], c['pedidos_sem_frase']), (1, 1))
+        origem = self.ver(solta)['pedidos_sem_frase'][0]
+        self.assertEqual(origem['frase_origem'], 'A obra parou em março.', 'a frase em que o editor pediu o ajuste, não a intermediária')
+
+    def test_o_pedido_sem_frase_so_se_fecha_com_conferida_e_so_se_existir(self):
+        record = self.revisar(self.record, 2, 'precisa_de_ajuste', conta=EDITORA, observacao_revisao='Cortar ou provar.')
+        retirada = self.claim(record, 2)['id']
+        record = redacao.nova_versao(self.root, self.base(id=record['id'], anterior_sha256=record['sha256'],
+                                                          texto='A fonte declara valor 12. O valor foi pago em 2021.'))
+        with self.assertRaisesRegex(ValueError, 'só se fecha com'):
+            self.revisar_pedido(record, retirada, 'precisa_de_ajuste')
+        with self.assertRaisesRegex(ValueError, 'Afirmação não encontrada'):
+            self.revisar_pedido(record, 'F' + 'e' * 32)
+        self.assertEqual(self.contagens()['pedidos_sem_frase'], 1)
+        fechado = self.revisar_pedido(record, retirada)
+        with self.assertRaisesRegex(ValueError, 'Afirmação não encontrada'):
+            self.revisar_pedido(fechado, retirada)  # já fechado: não há mais pedido a fechar
+
+    def test_a_rota_de_revisao_fecha_o_pedido_sem_frase_e_as_contagens_mostram_a_marca(self):
+        record = self.revisar(self.record, 2, 'precisa_de_ajuste', conta=EDITORA, observacao_revisao='Cortar ou provar.')
+        retirada = self.claim(record, 2)['id']
+        record = redacao.nova_versao(self.root, self.base(id=record['id'], anterior_sha256=record['sha256'],
+                                                          texto='A fonte declara valor 12. O valor foi pago em 2021.'))
+        r = rotas_redacao.executar(self.root, 'redacao-pendencias', {'caso': 'alpha'})
+        self.assertEqual((r['pedidos_abertos'], r['pedidos_sem_frase'], r['textos'][0]['pedidos_sem_frase']), (1, 1, 1))
+        corpo = self.base(id=record['id'], anterior_sha256=record['sha256'], afirmacao_id=retirada, decisao='conferida_no_original')
+        fechada = rotas_redacao.executar(self.root, 'redacao-revisar', corpo, EDITORA)
+        self.assertEqual(fechada['pedidos_sem_frase'], [])
+        self.assertEqual(rotas_redacao.executar(self.root, 'redacao-pendencias', {'caso': 'alpha'})['pedidos_abertos'], 0)
 
     def test_a_ultima_revisao_vale(self):
         record = self.revisar(self.record, 0, 'precisa_de_ajuste', conta=EDITORA, observacao_revisao='Confira o número.')
@@ -128,7 +216,7 @@ class FilaEPedidosTest(Fontes, unittest.TestCase):
 
     def test_apuracao_sem_texto_tem_contagem_zero(self):
         self.env.caso('beta', indice=False)
-        self.assertEqual(redacao.contagens(self.root, 'beta'), {'caso': 'beta', 'a_revisar': 0, 'pedidos_abertos': 0, 'textos': [], 'divergentes': []})
+        self.assertEqual(redacao.contagens(self.root, 'beta'), {'caso': 'beta', 'a_revisar': 0, 'pedidos_abertos': 0, 'pedidos_sem_frase': 0, 'textos': [], 'divergentes': []})
 
     def test_a_rota_so_le_e_aceita_so_o_caso(self):
         self.revisar(self.record, 1, 'precisa_de_ajuste', conta=EDITORA, observacao_revisao='Falta a fonte.')
