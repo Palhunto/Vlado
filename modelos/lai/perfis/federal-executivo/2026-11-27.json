@@ -1,0 +1,95 @@
+{
+  "formato": 1,
+  "id": "federal-executivo",
+  "versao": "2026-11-27",
+  "conferido": true,
+  "conferido_em": "2026-11-27",
+  "origem_da_conferencia": "Requisitos R-LAI da Lupa (pesquisa por IA; não é parecer jurídico) sobre o texto do Planalto lido em 27/11/2026. A regra do corte das 19h vem de material de capacitação da CGU, não de norma.",
+  "ente": {"esfera": "federal", "poder": "executivo", "nome": "Poder Executivo federal"},
+  "normas": [
+    {"id": "LAI", "nome": "Lei 12.527/2011 (Lei de Acesso à Informação)", "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2011/lei/l12527.htm"},
+    {"id": "DEC", "nome": "Decreto 7.724/2012", "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm"},
+    {"id": "L9784", "nome": "Lei 9.784/1999 (processo administrativo federal, aplicada de forma subsidiária)", "url": "https://www.planalto.gov.br/ccivil_03/leis/l9784.htm"}
+  ],
+  "contagem": {
+    "tipo_dia": "corrido",
+    "inicio": "dia_seguinte",
+    "data_base": {
+      "corte": {
+        "hora": "19:00",
+        "fuso": "America/Sao_Paulo",
+        "fonte": {"norma": "CGU, Profoco em Casa, Módulo III (material de capacitação, não norma)", "artigo": "p. 31", "url": "https://www.gov.br/ouvidorias/pt-br/ouvidorias/capacitacao/profoco-em-casa/lives/2020_06_05_Mdulo_III_Chegouumpedidoeagora.pdf", "conferida_em": "2026-11-27"}
+      },
+      "dia_sem_expediente": "proximo_dia_util"
+    },
+    "vencimento_sem_expediente": {
+      "regra": "proximo_dia_util",
+      "fonte": {"norma": "Lei 9.784/1999", "artigo": "art. 66, § 1º", "url": "https://www.planalto.gov.br/ccivil_03/leis/l9784.htm", "conferida_em": "2026-11-27"}
+    },
+    "inicio_fonte": {"norma": "Decreto 7.724/2012; Lei 9.784/1999", "artigo": "art. 11, § 2º; art. 66, caput", "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm", "conferida_em": "2026-11-27"},
+    "calendario": {"feriados_nacionais": true, "pontos_facultativos": "federal"}
+  },
+  "resposta": {
+    "prazo": {"dias": 20, "fonte": {"norma": "Lei 12.527/2011; Decreto 7.724/2012", "artigo": "art. 11, § 1º; art. 15, § 1º", "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2011/lei/l12527.htm", "conferida_em": "2026-11-27"}},
+    "prorrogacao": {
+      "dias": 10,
+      "justificativa_exigida": true,
+      "fonte": {"norma": "Lei 12.527/2011", "artigo": "art. 11, § 2º", "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2011/lei/l12527.htm", "conferida_em": "2026-11-27"},
+      "antes_do_fim_do_prazo": {"norma": "Decreto 7.724/2012", "artigo": "art. 16", "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm", "conferida_em": "2026-11-27"}
+    }
+  },
+  "omissao": {
+    "abre_apos": {"dias": 30, "fonte": {"norma": "Decreto 7.724/2012", "artigo": "art. 22, § 1º", "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm", "conferida_em": "2026-11-27"}},
+    "prazo": {"dias": 10, "fonte": {"norma": "Decreto 7.724/2012", "artigo": "art. 22", "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm", "conferida_em": "2026-11-27"}},
+    "decide": {"dias": 5, "fonte": {"norma": "Decreto 7.724/2012", "artigo": "art. 22", "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm", "conferida_em": "2026-11-27"}},
+    "autoridade": "autoridade de monitoramento (LAI, art. 40)",
+    "leva_a": "cgu"
+  },
+  "instancias": [
+    {
+      "id": "primeira",
+      "nome": "Superior hierárquico de quem decidiu",
+      "recorrer": {"dias": 10, "fonte": {"norma": "Decreto 7.724/2012", "artigo": "art. 21, caput", "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm", "conferida_em": "2026-11-27"}},
+      "decidir": {"dias": 5, "fonte": {"norma": "Decreto 7.724/2012", "artigo": "art. 21, caput", "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm", "conferida_em": "2026-11-27"}},
+      "decisao_conta_de": "apresentacao"
+    },
+    {
+      "id": "segunda",
+      "nome": "Autoridade máxima do órgão ou entidade",
+      "recorrer": {"dias": 10, "fonte": {"norma": "Decreto 7.724/2012", "artigo": "art. 21, parágrafo único", "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm", "conferida_em": "2026-11-27"}},
+      "decidir": {"dias": 5, "fonte": {"norma": "Decreto 7.724/2012", "artigo": "art. 21, parágrafo único", "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm", "conferida_em": "2026-11-27"}},
+      "decisao_conta_de": "recebimento"
+    },
+    {
+      "id": "cgu",
+      "nome": "Controladoria-Geral da União",
+      "recorrer": {"dias": 10, "fonte": {"norma": "Decreto 7.724/2012; Lei 12.527/2011", "artigo": "art. 23; art. 16", "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm", "conferida_em": "2026-11-27"}},
+      "decidir": {"dias": 5, "fonte": {"norma": "Decreto 7.724/2012; Lei 12.527/2011", "artigo": "art. 23; art. 16", "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm", "conferida_em": "2026-11-27"}},
+      "decisao_conta_de": "apresentacao",
+      "tambem_apos_reclamacao": true,
+      "pratica_declarada": {
+        "dias": 60,
+        "texto": "a CGU declara levar até 60 dias corridos para decidir recursos",
+        "fonte": {"norma": "Transparência Brasil, estudo sobre o tempo de análise dos recursos da LAI pela CGU (2013-2023), com troca de e-mails com a CGU em novembro de 2023", "artigo": "p. 3 e 9 do PDF", "url": "https://www.transparencia.org.br/downloads/publicacoes/tempodeanlisederecursosdalaipelacgu20132023.pdf", "conferida_em": "2026-11-27"}
+      }
+    },
+    {
+      "id": "cmri",
+      "nome": "Comissão Mista de Reavaliação de Informações",
+      "recorrer": {"dias": 10, "fonte": {"norma": "Decreto 7.724/2012; Lei 12.527/2011", "artigo": "art. 24; art. 16, § 3º", "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm", "conferida_em": "2026-11-27"}},
+      "decidir": null,
+      "sem_data": {
+        "texto": "sem data calculável; pela norma, cerca de três meses depois da autuação",
+        "fonte": {"norma": "Decreto 7.724/2012", "artigo": "art. 50 (até a terceira reunião ordinária subsequente à autuação) e art. 48 (reúne-se uma vez por mês)", "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/decreto/d7724.htm", "conferida_em": "2026-11-27"}
+      }
+    }
+  ],
+  "recurso_perdido": {
+    "texto": "Prazo de recurso perdido; a CGU orienta refazer o pedido.",
+    "fonte": {"norma": "CGU, portal Acesso à Informação, página Recursos", "artigo": "orientação sobre recurso fora do prazo", "url": "https://www.gov.br/acessoainformacao/pt-br/assuntos/recursos", "conferida_em": "2026-11-27"}
+  },
+  "observacoes": [
+    "O Vlado calcula e avisa. Não protocola, não envia e não conclui que houve ilegalidade: diz que o prazo de X, previsto em Y, venceu sem resposta registrada.",
+    "A LAI exige antes da CGU pelo menos uma autoridade hierarquicamente superior (art. 16, § 1º)."
+  ]
+}
