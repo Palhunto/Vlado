@@ -115,6 +115,38 @@ class CorrecaoTest(Base):
         antigo = outro_lado.COLECAO.detalhe(self.root, 'alpha', r['id'])['historico'][0]['estado']
         self.assertEqual((antigo['sem_resposta_ate'], antigo['resposta']), ('2026-11-30', None))
 
+    def test_uma_resposta_registrada_nao_se_apaga_e_as_datas_nao_ficam_antes_do_contato(self):
+        """Coruja (B1 do outro lado): a correção "resposta nula, sem resposta até 2001" apagava a resposta literal do listar e do dossiê."""
+        negou = {'forma': 'literal', 'texto': 'Negamos qualquer irregularidade.', 'recebida_em': '2026-11-22'}
+        r = self.registrar(resposta=negou)
+        for campos, trecho in (({'resposta': None, 'sem_resposta_ate': '2001-01-01'}, 'não se apaga'), ({'resposta': None}, 'não se apaga'),
+                               ({'resposta': {**negou, 'recebida_em': '2026-11-19'}}, 'antes do contato'),
+                               ({'resposta': {**negou, 'recebida_em': '2001-01-01'}}, 'antes do contato')):
+            with self.subTest(campos=campos), self.assertRaisesRegex(ValueError, trecho):
+                self.atualizar(r, **campos)
+        self.assertEqual(outro_lado.detalhe(self.root, 'alpha', r['id'])['resposta'], negou, 'nada foi gravado')
+        with self.assertRaisesRegex(ValueError, 'antes do contato'):
+            self.registrar(sem_resposta_ate='2026-11-19')
+        with self.assertRaisesRegex(ValueError, 'antes do contato'):
+            self.registrar(sem_resposta_ate='2001-01-01')
+        self.assertEqual(outro_lado.detalhe(self.root, 'alpha', self.registrar(sem_resposta_ate='2026-11-20')['id'])['situacao'], 'sem_resposta', 'o mesmo dia vale')
+
+    def test_a_correcao_da_resposta_acrescenta_e_a_anterior_continua_no_listar_e_no_dossie_com_a_data(self):
+        negou = {'forma': 'literal', 'texto': 'Negamos qualquer irregularidade.', 'recebida_em': '2026-11-22'}
+        r = self.registrar(resposta=negou)
+        corrigida = {'forma': 'resumo', 'texto': 'A secretaria reconhece o atraso no repasse.', 'recebida_em': '2026-11-25'}
+        r = self.atualizar(r, resposta=corrigida)
+        v = outro_lado.detalhe(self.root, 'alpha', r['id'])
+        self.assertEqual(v['resposta'], corrigida)
+        self.assertEqual([(x['texto'], x['vigente'], x['recebida_em'], x['registrada_por']) for x in v['respostas']],
+                         [('Negamos qualquer irregularidade.', False, '2026-11-22', 'Ana Lima'), ('A secretaria reconhece o atraso no repasse.', True, '2026-11-25', 'Ana Lima')])
+        self.assertTrue(all(x['registrada_em_utc'] for x in v['respostas']))
+        listado = outro_lado.listar(self.root, 'alpha')['contatos'][0]
+        self.assertEqual(len(listado['respostas']), 2)
+        no_dossie = outro_lado.por_afirmacao(self.root, 'alpha')['AF-alpha-02'][0]
+        self.assertEqual([x['texto'] for x in no_dossie['respostas']], ['Negamos qualquer irregularidade.', 'A secretaria reconhece o atraso no repasse.'])
+        self.assertEqual(len(outro_lado.COLECAO.detalhe(self.root, 'alpha', r['id'])['historico']), 2)
+
     def test_so_os_campos_enviados_mudam_e_ligar_mais_uma_afirmacao(self):
         r = self.registrar(afirmacoes=['AF-alpha-01'])
         r = self.atualizar(r, afirmacoes=['AF-alpha-01', 'AF-alpha-03'])

@@ -85,12 +85,24 @@ class ConferenciaTest(Base):
         self.conferir(trecho='Contratada: Construtora Exemplo Ltda.')
         self.assertEqual(ocr_conferido.listar(self.root, 'alpha')['total'], 2)
 
-    def test_so_conta_autenticada_confere(self):
-        for conta in (None, {'id': '', 'nome': 'Sem id'}):
-            with self.subTest(conta=conta), self.assertRaises(ValueError):
-                ocr_conferido.conferir(self.root, self.corpo(), conta)
-        with self.assertRaisesRegex(ValueError, 'conta autenticada'):
-            ocr_conferido.conferir(self.root, self.corpo(), None)
+    def test_com_conta_vale_o_nome_da_conta_e_sem_conta_o_autor_declarado_obrigatorio(self):
+        """Decisão do Maestro: no modo local (conta nula) a conferência vale com o Autor declarado, gravado como declarado e não como conta."""
+        com_conta = ocr_conferido.conferir(self.root, self.corpo(trecho=TRECHO), CONTA)
+        v = ocr_conferido.detalhe(self.root, 'alpha', com_conta['id'])
+        self.assertEqual((v['conferido_por'], v['origem_autoria']), ('Ana Lima', 'humana_autenticada_pela_conta_da_mesa'))
+        local = ocr_conferido.conferir(self.root, self.corpo(trecho='Outro trecho da página.', autor='Rita Reporter'), None)
+        v = ocr_conferido.detalhe(self.root, 'alpha', local['id'])
+        self.assertEqual((v['conferido_por'], v['origem_autoria']), ('Rita Reporter', 'humana_declarada_na_interface'))
+        self.assertTrue(v['conferido_em_utc'], 'a hora é a do servidor')
+        for autor in (None, '', '   ', 'x' * 121, 5):
+            with self.subTest(autor=autor), self.assertRaises(ValueError):
+                ocr_conferido.conferir(self.root, self.corpo(trecho='Mais um trecho.', autor=autor), None)
+        sem_campo = self.corpo(trecho='Sem o campo autor.')
+        del sem_campo['autor']
+        with self.assertRaises(ValueError):
+            ocr_conferido.conferir(self.root, sem_campo, None)
+        with self.assertRaises(ValueError):
+            ocr_conferido.conferir(self.root, self.corpo(trecho='Conta inválida.'), {'id': '', 'nome': 'Sem id'})
 
     def test_entradas_invalidas_sao_recusadas_sem_gravar(self):
         ruins = [({'pagina_pdf': 0}, 'Página'), ({'pagina_pdf': -1}, 'Página'), ({'pagina_pdf': '2'}, 'Página'), ({'pagina_pdf': True}, 'Página'),

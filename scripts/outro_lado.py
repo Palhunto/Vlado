@@ -46,6 +46,15 @@ def _resposta(valor):
             'recebida_em': lai._data_informada(valor['recebida_em'], 'Data da resposta').isoformat()}
 
 
+def _datas_depois_do_contato(contato: dict, resposta, sem_resposta) -> None:
+    """A resposta não chega, e o prazo sem resposta não termina, antes do dia do contato (a data do contato é a que a pessoa informou, no fuso dela)."""
+    dia = contato['data']
+    if resposta and resposta['recebida_em'] < dia:
+        raise ValueError(f'A resposta não pode ter chegado antes do contato ({dia[8:]}/{dia[5:7]}/{dia[:4]}): confira a data.')
+    if sem_resposta and sem_resposta < dia:
+        raise ValueError(f'"Sem resposta até" não pode ser antes do contato ({dia[8:]}/{dia[5:7]}/{dia[:4]}): confira a data.')
+
+
 def _afirmacoes(root, case, valor) -> list[str]:
     if not isinstance(valor, list) or len(valor) > LIMITE_AFIRMACOES or len(set(map(str, valor))) != len(valor):
         raise ValueError(f'Afirmações: informe até {LIMITE_AFIRMACOES} identificadores (AF-…), sem repetir.')
@@ -63,6 +72,7 @@ def _montar(root, case, campos: dict) -> dict:
         raise ValueError('Só o canal "outro" leva texto, e o canal "outro" precisa dele.')
     resposta = _resposta(campos['resposta'])
     sem_resposta = lai._data_informada(campos['sem_resposta_ate'], 'Sem resposta até').isoformat() if campos['sem_resposta_ate'] else None
+    _datas_depois_do_contato(_quando(campos['contatado_em'], 'Contato'), resposta, sem_resposta)
     if resposta and sem_resposta:
         raise ValueError('Com resposta registrada não há "sem resposta até": tire um dos dois.')
     uso = ev.texto(campos['uso_na_materia'], 'Uso na matéria', 1000) if campos['uso_na_materia'] else None
@@ -85,6 +95,7 @@ def _regras(state):
         raise ValueError('Resposta preservada inválida.')
     if state['resposta'] and state['sem_resposta_ate'] or state['uso_na_materia'] and not state['resposta']:
         raise ValueError('Resposta e "sem resposta até" preservados não conferem.')
+    _datas_depois_do_contato(state['contatado_em'], state['resposta'], state['sem_resposta_ate'])
     if not isinstance(state['afirmacoes'], list) or len(state['afirmacoes']) > LIMITE_AFIRMACOES or not all(isinstance(a, str) for a in state['afirmacoes']):
         raise ValueError('Afirmações do contato inválidas.')
 
@@ -110,6 +121,8 @@ def _normalizar(root, case, data, atual, identificador):
         if not data or set(data) - CAMPOS_EDITAVEIS:
             raise ValueError('Campos inválidos na correção do registro do outro lado.')
         campos = {**{k: atual[k] for k in CAMPOS_EDITAVEIS}, **data}
+        if atual['resposta'] is not None and campos['resposta'] is None:
+            raise ValueError('Uma resposta registrada não se apaga: registre a resposta corrigida, e a anterior continua no histórico do contato.')
         novo = _montar(root, case, campos)
         state = {'diligencia_id': atual['diligencia_id'], **novo}
         if all(state[k] == atual[k] for k in PADROES):
@@ -129,7 +142,15 @@ def _visao(root, case, record):
                    'acao': d.get('acao'), 'disponivel': True}
     except ValueError:
         contato = {'quem': None, 'prazo': None, 'responsavel': None, 'estado': None, 'acao': None, 'disponivel': False}
-    return {'id': record['id'], 'sha256': record['sha256'], 'diligencia_id': estado['diligencia_id'], 'contato': contato,
+    respostas, ultima = [], None  # todas as respostas registradas, na ordem, com quem e quando: a que uma correção substitui continua visível
+    for evento in historico:
+        resposta = evento['estado']['resposta']
+        if resposta is not None and resposta != ultima:
+            respostas.append({**resposta, 'registrada_por': evento['autor'], 'registrada_em_utc': evento['em_utc'], 'vigente': False})
+            ultima = resposta
+    if respostas:
+        respostas[-1]['vigente'] = True
+    return {'id': record['id'], 'sha256': record['sha256'], 'diligencia_id': estado['diligencia_id'], 'contato': contato, 'respostas': respostas,
             'canal': estado['canal'], 'canal_outro': estado['canal_outro'], 'contatado_em': estado['contatado_em'], 'resposta': estado['resposta'],
             'sem_resposta_ate': estado['sem_resposta_ate'], 'uso_na_materia': estado['uso_na_materia'], 'afirmacoes': estado['afirmacoes'],
             'situacao': 'respondeu' if estado['resposta'] else ('sem_resposta' if estado['sem_resposta_ate'] else 'aguardando'),

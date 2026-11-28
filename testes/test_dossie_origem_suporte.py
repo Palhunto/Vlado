@@ -139,6 +139,25 @@ class PessoaPrevaleceTest(Fixo):
         self.assertEqual(m['resumo']['bloqueiam_a_entrega'], 1)
 
 
+class RespostaCorrigidaNoDossieTest(Fixo):
+    def test_a_resposta_que_a_correcao_substituiu_continua_no_json_e_no_pdf_com_a_data(self):
+        import outro_lado
+        c = self.contato(afirmacoes=('AF-alpha-01',))
+        negou = {'forma': 'literal', 'texto': 'Negamos qualquer irregularidade.', 'recebida_em': '2026-11-26'}
+        c = outro_lado.registrar(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'id': c['id'], 'anterior_sha256': c['sha256'],
+                                             'resposta': negou, 'sem_resposta_ate': None}, CONTA)
+        corrigida = {'forma': 'resumo', 'texto': 'A secretaria reconhece o atraso no repasse.', 'recebida_em': '2026-11-28'}
+        outro_lado.registrar(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'id': c['id'], 'anterior_sha256': c['sha256'],
+                                         'resposta': corrigida}, CONTA)
+        m = self.modelo()
+        contato = m['afirmacoes'][0]['outro_lado']['contatos'][0]
+        self.assertEqual([r['texto'] for r in contato['respostas']], ['Negamos qualquer irregularidade.', 'A secretaria reconhece o atraso no repasse.'])
+        texto = limpo(texto_do_pdf(dossies_pdf(self)))
+        self.assertIn(limpo('Resposta anterior de'), texto)
+        self.assertIn(limpo('“Negamos qualquer irregularidade.”'), texto)
+        self.assertIn(limpo('A secretaria reconhece o atraso no repasse.'), texto)
+
+
 def dossies_pdf(caso):
     import dossie_pdf
     modelo = caso.modelo()

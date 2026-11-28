@@ -268,7 +268,7 @@ def _evidencia(e, est, recortes, entrega=False):
     if pagina['origem'] == 'ocr':
         motor = pagina.get('ocr_motor') or {}
         c = pagina.get('conferencia')
-        quem = (f'conferido no original por {c["conferido_por"]} em {so_data(c["conferido_em_utc"][:10])}' if c else 'OCR não conferido')
+        quem = (f'conferido no original por {c["conferido_por"]}{" (autor declarado)" if c.get("origem_autoria") == "humana_declarada_na_interface" else ""} em {so_data(c["conferido_em_utc"][:10])}' if c else 'OCR não conferido')
         origem = f'OCR: {motor.get("motor", "motor não registrado")} {" ".join(f"{k} {v}" for k, v in (motor.get("versoes") or {}).items())} · {quem}'
     elif pagina['origem'] == 'texto_nativo':
         origem = 'Texto do próprio arquivo'
@@ -363,6 +363,10 @@ def _afirmacao(a, i, total, est, recortes, publicado):
         else:
             linha += ' · aguardando resposta'
         partes.append(Paragraph(_p(linha), est['corpo']))
+        for anterior in (c.get('respostas') or [])[:-1] if c.get('resposta') else []:  # a resposta que uma correção substituiu continua à vista
+            partes.append(Paragraph(_p(f'Resposta anterior de {k["quem"]} ({"literal" if anterior["forma"] == "literal" else "resumo"}, recebida em '
+                                       f'{so_data(anterior["recebida_em"])}, registrada por {anterior["registrada_por"]} em {data_hora(anterior["registrada_em_utc"])}): '
+                                       f'“{anterior["texto"]}”'), est['pequeno']))
     h = a['historico']
     partes.append(Paragraph('Histórico', est['h3']))
     for v in h['versoes_da_afirmacao']:

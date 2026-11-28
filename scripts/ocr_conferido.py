@@ -5,7 +5,8 @@ uma pessoa conferiu o trecho no original ("conferido no original por <pessoa> em
 documento (``conferencia_humana`` do manifesto); aqui ela é **por trecho**: cada registro liga um documento, uma página e um trecho (pelo hash
 do texto) a quem o conferiu e quando. Registro à parte, com histórico imutável das coleções: o manifesto congelado não é reescrito.
 
-Quem registra é uma conta autenticada da Mesa: o nome e a hora saem do servidor, nunca do formulário. Sem modelo e sem rede.
+Quem registra: com conta da Mesa, o nome e a hora saem do servidor, nunca do formulário; no modo local (sem contas, o padrão da Mesa no Windows),
+vale o **autor declarado** (obrigatório, até 120 caracteres), gravado como autor declarado e não como conta (``origem_autoria``). Sem modelo e sem rede.
 """
 from __future__ import annotations
 
@@ -88,7 +89,7 @@ def _visao(record):
     return {'id': record['id'], 'sha256': record['sha256'], 'documento_id': estado['documento_id'], 'pagina_pdf': estado['pagina_pdf'],
             'trecho': estado['trecho'], 'trecho_sha256': estado['trecho_sha256'], 'origem_da_pagina': estado['origem_da_pagina'],
             'ocr_motor': estado['ocr_motor'], 'observacao': estado['observacao'], 'conferido_por': primeiro['autor'],
-            'conferido_em_utc': primeiro['em_utc']}
+            'origem_autoria': primeiro['origem_autoria'], 'conferido_em_utc': primeiro['em_utc']}
 
 
 def situacao_do_trecho(root, case, documento_id, pagina, trecho) -> dict | None:
@@ -128,10 +129,10 @@ def detalhe(root, case, identificador):
 
 def conferir(root, data, conta=None):
     """``{caso, requisicao_id, autor?, documento_id, documento_sha256, pagina_pdf, trecho, observacao?}``: "conferi este trecho no original".
-    Só uma conta autenticada da Mesa confere: o nome e a hora são os do servidor."""
+    Com conta da Mesa, o nome é o da conta; no modo local, ``autor`` é obrigatório (até 120 caracteres) e fica como autor declarado. A hora é a do
+    servidor nos dois casos."""
     if not isinstance(data, dict) or set(data) - {'caso', 'requisicao_id', 'autor', 'documento_id', 'documento_sha256', 'pagina_pdf', 'trecho',
                                                    'observacao'}:
         raise ValueError('Campos inválidos na conferência do OCR.')
-    if caderno.conta_valida(conta) is None:
-        raise ValueError('A conferência do OCR exige uma conta autenticada da Mesa; a IA e o modo local não conferem.')
+    caderno.autoria(conta, data.get('autor'), 'Autor da conferência')  # modo local: o autor declarado é obrigatório; com conta, vale o nome dela
     return COLECAO.salvar(root, data, 'criar', conta)
