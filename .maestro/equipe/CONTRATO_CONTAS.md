@@ -451,7 +451,7 @@ Resolvedor `caso` em todas.
 
 | Operação | Tipo | D | E | R | L | C |
 |---|---|---|---|---|---|---|
-| `redacao-listar`, `redacao-pendencias`, `redacao-conferir`, `redacao-dividir`, `redacao-nova-versao-previa`, `entrevistas-lacunas`, `entrevistas-listar`, `entrevistas-detalhe` | L | sim | sim | sim | sim | — |
+| `redacao-listar`, `redacao-pendencias`, `redacao-conferir`, `redacao-dividir`, `entrevistas-lacunas`, `entrevistas-listar`, `entrevistas-detalhe` | L | sim | sim | sim | sim | — |
 | `entrevistas-exportar` | B | sim | sim | sim | sim | — |
 | `entrevistas-preparar`, `entrevistas-editar`, `entrevistas-responder` | E | sim | sim | sim | — | — |
 | `redacao-criar`, `redacao-nova-versao`, `redacao-vincular`, `redacao-classificar` | E | sim | — | sim | — | — |
@@ -459,6 +459,7 @@ Resolvedor `caso` em todas.
 | `publicacao-listar`, `publicacao-ver`, `origem-listar`, `ocr-listar`, `outro-lado-listar`, `dossie-resumo`, `dossie-geracoes` | L | sim | sim | sim | sim | — |
 | `publicacao-registrar`, `publicacao-corrigir`, `ocr-conferir`, `outro-lado-registrar` | E | sim | sim | sim | — | — |
 | `origem-registrar` | E | sim | — | sim | — | — |
+| `redacao-nova-versao-previa` | L | sim | — | sim | — | — |
 | `dossie-tarjas`, `dossie-entregas` | L | sim | sim | — | — | — |
 | `dossie-tarja` | E | sim | sim | — | — | — |
 | `dossie-gerar-entrega`, `dossie-baixar-entrega` | B | sim | sim | — | — | — |

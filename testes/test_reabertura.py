@@ -122,5 +122,131 @@ class ConfirmacaoTest(Fixo):
             self.nova(TEXTO_V2, confirmar_reabertura=1)
 
 
+def reconciliar_completo(identificador, versao, texto, anteriores):
+    """A regra original (cada frase sem par compara com todas as antigas livres, uma a uma): a referência do teste."""
+    import difflib
+    from copy import deepcopy
+    segments = redacao.dividir(texto)
+    used, result = set(), [None] * len(segments)
+    for i, segment in enumerate(segments):
+        digest = redacao._digest(segment['texto'])
+        same = next((a for a in anteriores if a['texto_sha256'] == digest and a['id'] not in used), None)
+        if same:
+            used.add(same['id'])
+            result[i] = {**deepcopy(same), 'texto': segment['texto'], 'inicio': segment['inicio'], 'fim': segment['fim'], 'tipo': segment['tipo']}
+    for i, segment in enumerate(segments):
+        if result[i] is not None:
+            continue
+        best, score = None, redacao.SEMELHANCA_REABERTURA
+        for old in anteriores:
+            if old['id'] in used:
+                continue
+            ratio = difflib.SequenceMatcher(None, redacao._normal(old['texto']), redacao._normal(segment['texto'])).ratio()
+            if ratio >= score:
+                best, score = old, ratio
+        if best:
+            used.add(best['id'])
+            result[i] = redacao._nova(identificador, versao, i, segment, evidencias=deepcopy(best['evidencias']), reaberta=True, anterior_id=best['id'])
+        else:
+            result[i] = redacao._nova(identificador, versao, i, segment)
+    return result
+
+
+PALAVRAS = ('obra contrato prefeitura valor milhões empresa licitação pagamento município órgão relatório auditoria aditivo processo cidade secretaria '
+            'decreto emenda repasse convênio fiscal ministério parou atraso entrega terreno escola hospital ponte').split()
+
+
+def texto_com_edicoes(sorteio, tamanho):
+    """Um texto e a versão seguinte, editada no lugar: frases alteradas, reescritas, removidas e inseridas (nenhuma muda de lugar)."""
+    def frase():
+        return ' '.join(sorteio.choice(PALAVRAS) for _ in range(sorteio.randint(8, 16))).capitalize() + f' em {sorteio.randint(2010, 2024)}.'
+    antigas = []
+    while sum(len(f) + 1 for f in antigas) < tamanho:
+        antigas.append(frase())
+    novas = []
+    for f in antigas:
+        r = sorteio.random()
+        if r < 0.15:
+            novas.append(f.replace(' em 20', ' em 19', 1))
+        elif r < 0.2:
+            continue
+        elif r < 0.3:
+            novas += [frase(), f]
+        elif r < 0.35:
+            novas.append(frase())
+        else:
+            novas.append(f)
+    return ' '.join(antigas), ' '.join(novas)
+
+
+class DesempenhoTest(unittest.TestCase):
+    def reconciliacao(self, texto_antigo, texto_novo):
+        claims = [redacao._nova('Ctexto', 1, i, s) for i, s in enumerate(redacao.dividir(texto_antigo))]
+        resumo = lambda rs: [(x['texto'], x.get('anterior_id'), x['reaberta'], x['id'] == next((c['id'] for c in claims if c['texto'] == x['texto']), None)) for x in rs]
+        return claims, resumo
+
+    def test_o_resultado_podado_e_o_do_calculo_completo_nos_textos_com_edicao_no_lugar(self):
+        import random
+        for semente, tamanho in ((1, 2500), (2, 6000), (3, 14000), (4, 14000)):  # o teto de pares separa o cálculo completo do podado: 14 mil já o passa
+            with self.subTest(semente=semente, tamanho=tamanho):
+                antigo, novo = texto_com_edicoes(random.Random(semente), tamanho)
+                claims, resumo = self.reconciliacao(antigo, novo)
+                podado = redacao._reconciliar('Ctexto', 2, novo, claims)
+                completo = reconciliar_completo('Ctexto', 2, novo, claims)
+                self.assertEqual([(x['texto'], x.get('anterior_id'), x['reaberta'], x['id']) for x in podado],
+                                 [(x['texto'], x.get('anterior_id'), x['reaberta'], x['id']) for x in completo])
+                self.assertGreater(sum(1 for x in podado if x['reaberta']), 3, 'a massa de teste tem frases alteradas')
+        self.assertGreater(len(claims) * len(claims), redacao.TETO_DE_PARES, 'o maior texto passa do teto: usa o cálculo podado')
+
+    def test_o_resultado_podado_tambem_e_igual_num_texto_real_com_um_bloco_inserido_antes(self):
+        import random
+        sorteio = random.Random(9)
+        antigo, _ = texto_com_edicoes(sorteio, 14000)
+        bloco = ' '.join(f'Parágrafo inserido número {n} sobre o caso da obra parada no município.' for n in range(30))
+        corpo = antigo.replace(' em 2015.', ' em 2016.', 3)  # alterações depois do bloco
+        novo = bloco + ' ' + corpo
+        claims = [redacao._nova('Ctexto', 1, i, s) for i, s in enumerate(redacao.dividir(antigo))]
+        podado = redacao._reconciliar('Ctexto', 2, novo, claims)
+        completo = reconciliar_completo('Ctexto', 2, novo, claims)
+        self.assertEqual([(x.get('anterior_id'), x['reaberta'], x['id']) for x in podado], [(x.get('anterior_id'), x['reaberta'], x['id']) for x in completo],
+                         'as âncoras seguem as frases idênticas: o bloco inserido não desloca as alteradas para fora da janela')
+
+    def test_cinquenta_mil_caracteres_em_menos_de_dois_segundos_mesmo_com_setenta_por_cento_reescritas(self):
+        import random
+        import time
+        sorteio = random.Random(5)
+        antigo, _ = texto_com_edicoes(sorteio, 50000)
+        frases = [f for f in antigo.split('. ') if f]
+        novo = '. '.join(' '.join(sorteio.choice(PALAVRAS) for _ in range(12)).capitalize() + f' em {sorteio.randint(2010, 2024)}' if sorteio.random() < 0.7 else f
+                         for f in frases) + '.'
+        claims = [redacao._nova('Ctexto', 1, i, s) for i, s in enumerate(redacao.dividir(antigo))]
+        t0 = time.time()
+        redacao._reconciliar('Ctexto', 2, novo, claims)
+        self.assertLess(time.time() - t0, 4.0, 'meta: 2 s; o dobro de folga para a máquina lenta')
+
+
+class UmaContaSoTest(Fixo):
+    def test_a_previa_e_a_gravacao_reconciliam_uma_vez_so(self):
+        from unittest.mock import patch
+        with patch.object(redacao, '_reconciliar', wraps=redacao._reconciliar) as conta:
+            self.previa(TEXTO_V2)
+            self.nova(TEXTO_V2, confirmar_reabertura=1)
+        self.assertEqual(conta.call_count, 1, 'a gravação reaproveita a conta da prévia')
+
+    def test_o_que_mudou_entre_a_previa_e_a_gravacao_refaz_a_conta(self):
+        """A chave leva as afirmações inteiras: uma revisão nova (ou vínculo novo) depois da prévia não é servida do que estava guardado."""
+        from unittest.mock import patch
+        self.previa(TEXTO_V2)
+        self.record = redacao.revisar(self.root, self.base(id=self.record['id'], anterior_sha256=self.record['sha256'],
+                                                           afirmacao_id=self.record['estado']['afirmacoes'][1]['id'], decisao='precisa_de_ajuste',
+                                                           observacao_revisao='Falta a fonte.'), EDITORA)
+        with patch.object(redacao, '_reconciliar', wraps=redacao._reconciliar) as conta:
+            self.nova(TEXTO_V2, confirmar_reabertura=1)
+        self.assertEqual(conta.call_count, 1, 'o estado mudou: conta de novo')
+        visao = redacao.conferencia(self.root, 'alpha', self.record['id'])
+        segunda = next(a for a in visao['afirmacoes'] if a['identificador'] == 'AF-alpha-02')
+        self.assertEqual(segunda['revisao_humana']['decisao'], 'precisa_de_ajuste', 'a revisão nova está na versão gravada (frase igual: mantém)')
+
+
 if __name__ == '__main__':
     unittest.main()

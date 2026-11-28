@@ -166,7 +166,7 @@ _linhas(MATRIZ, 'caso', 'E', MESA, 'hipoteses-criar hipoteses-atualizar linha-te
                                    'tabelas-criar tabelas-atualizar tabelas-corrigir sugestoes-confirmar sugestoes-corrigir '
                                    'sugestoes-descartar sugestoes-restaurar mapa-entidade-detalhe')
 # 5.12 Texto da matéria e entrevistas.
-_linhas(MATRIZ, 'caso', 'L', LEITURA, 'redacao-listar redacao-pendencias redacao-conferir redacao-dividir redacao-nova-versao-previa entrevistas-lacunas '
+_linhas(MATRIZ, 'caso', 'L', LEITURA, 'redacao-listar redacao-pendencias redacao-conferir redacao-dividir entrevistas-lacunas '
                                       'entrevistas-listar entrevistas-detalhe')
 _linhas(MATRIZ, 'caso', 'B', LEITURA, 'entrevistas-exportar')
 _linhas(MATRIZ, 'caso', 'E', MESA, 'entrevistas-preparar entrevistas-editar entrevistas-responder')
@@ -176,6 +176,8 @@ _linhas(MATRIZ, 'caso', 'E', MESA, 'entrevistas-preparar entrevistas-editar entr
 # suporte sem passar por `redacao-vincular`. A separação vale para o texto da matéria e para os vínculos, não para o conteúdo das notas
 # que servem de fonte; não se muda agora.
 _linhas(MATRIZ, 'caso', 'E', 'sim|—|sim|—|—', 'redacao-criar redacao-nova-versao redacao-vincular redacao-classificar')
+# A prévia da nova versão faz a conta da reconciliação do texto: é de quem pode gravar uma versão nova (dono e repórter), não do editor nem de quem só lê.
+_linhas(MATRIZ, 'caso', 'L', 'sim|—|sim|—|—', 'redacao-nova-versao-previa')
 # A justificativa de uma afirmação sem documento (dossiê) é de quem revisa, não de quem escreveu.
 _linhas(MATRIZ, 'caso', 'E', 'sim|sim|—|—|—', 'redacao-revisar redacao-justificar')
 # Pedidos via LAI (também na 5.12): as seis resolvem pela apuração. Perfis e prévia do cálculo não leem nem gravam em casos/.

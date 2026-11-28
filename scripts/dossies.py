@@ -30,7 +30,7 @@ import origens
 
 PADROES = {'texto_id': None, 'versao_do_dossie': None, 'numero': None, 'destinatario': None, 'publicacao_id': None, 'texto_publicado_sha256': None,
            'json_sha256': None, 'pdf_sha256': None, 'pacote_sha256': None, 'pacote_bytes': None, 'arquivos': [], 'afirmacoes': None, 'incompletas': None,
-           'bloqueiam_a_entrega': None, 'antes_da_publicacao': None, 'documentos_expostos': None, 'conteudo_sha256': None}
+           'bloqueiam_a_entrega': None, 'antes_da_publicacao': None, 'documentos_expostos': None, 'conteudo_sha256': None, 'recortes_nao_prontos': None}
 VERSOES = ('interno', 'entrega')
 ARQUIVOS = {'pacote': ('pacote.zip', 'application/zip'), 'json': ('dossie.json', 'application/json'), 'pdf': ('dossie.pdf', 'application/pdf')}
 HASH = re.compile(r'[a-f0-9]{64}')
@@ -54,6 +54,8 @@ def _regras(state):
         raise ValueError('Hash do PDF da geração inválido.')
     if (state['versao_do_dossie'] == 'entrega') != bool(state['destinatario']):
         raise ValueError('O destinatário vale só para a versão de entrega, e ela o exige.')
+    if type(state['recortes_nao_prontos']) is not int or state['recortes_nao_prontos'] < 0:
+        raise ValueError('Contagem de recortes não prontos da geração inválida.')
     if (not isinstance(state['documentos_expostos'], list) or any(not isinstance(d, str) or not d for d in state['documentos_expostos'])
             or not HASH.fullmatch(str(state['conteudo_sha256']))):
         raise ValueError('Documentos expostos ou conteúdo da geração inválidos.')
@@ -309,13 +311,16 @@ def obter_recortes(root, case, modelo, recortador, somente_cache=False) -> tuple
     metadados)``; o recorte que não achou o trecho inteiro entra nos metadados com ``motivo`` (``so_inicio`` ou ``nenhum``) e sem imagem.
 
     ``somente_cache``: só usa o que já estava pronto e **nunca chama o recortador** (nem espera vaga no teto de simultaneidade): é como o servidor
-    gera, segurando a trava exclusiva, depois de pedir os recortes sem trava nenhuma. O que não estava pronto sai sem imagem."""
+    gera, segurando a trava exclusiva, depois de pedir os recortes sem trava nenhuma. O que não estava pronto sai sem imagem, com o motivo
+    ``nao_pronto`` (a geração com recorte assim não é reaproveitada como "nada mudou")."""
     if recortador is None:
         return {}, []
     recortes, metadados = {}, []
     for pedido in planejar_recortes(root, case, modelo):
-        achado, resposta = _do_cache(_chave_do_cache(recortador, pedido), retirar=True)
+        achado, resposta = _do_cache(_chave_do_cache(recortador, pedido))  # a geração não retira do cache: a resposta é a mesma para quem pedir de novo
         if not achado and somente_cache:
+            metadados.append({'documento_id': pedido['documento_id'], 'pagina_pdf': pedido['pagina'], 'trecho_sha256': _sha_do_trecho(pedido['chave'][2]),
+                              'achou': False, 'retangulo': None, 'png_sha256': None, 'motivo': 'nao_pronto'})
             continue
         if not achado:
             try:
@@ -342,7 +347,7 @@ def obter_recortes(root, case, modelo, recortador, somente_cache=False) -> tuple
 def contar_imagens(modelo, recortes, metadados=()) -> dict:
     """Dos trechos citados no dossiê, quantos têm a imagem do original e por que os outros não têm: ``{total, com_imagem, sem_pdf, fonte_protegida,
     sem_o_recorte}``. Calculado do próprio pacote (do que o recortador devolveu), nunca da intenção."""
-    c = {'total': 0, 'com_imagem': 0, 'sem_pdf': 0, 'fonte_protegida': 0, 'so_o_inicio': 0, 'nao_achado': 0, 'grande_demais': 0, 'sem_o_recorte': 0}
+    c = {'total': 0, 'com_imagem': 0, 'sem_pdf': 0, 'fonte_protegida': 0, 'so_o_inicio': 0, 'nao_achado': 0, 'grande_demais': 0, 'nao_pronto': 0, 'sem_o_recorte': 0}
     motivos = {(m['documento_id'], m['pagina_pdf'], m['trecho_sha256']): m.get('motivo') for m in metadados if m.get('motivo')}
     for a in modelo['afirmacoes']:
         for e in a['evidencias']:
@@ -362,6 +367,8 @@ def contar_imagens(modelo, recortes, metadados=()) -> dict:
                 c['nao_achado'] += 1
             elif motivos.get((e['documento_id'], pagina, _sha_do_trecho(' '.join(str(e['trecho']).split())))) == 'grande_demais':
                 c['grande_demais'] += 1
+            elif motivos.get((e['documento_id'], pagina, _sha_do_trecho(' '.join(str(e['trecho']).split())))) == 'nao_pronto':
+                c['nao_pronto'] += 1
             else:
                 c['sem_o_recorte'] += 1
     return c
@@ -377,6 +384,7 @@ def declaracao_do_ocr(c: dict) -> str:
                            f'{c.get("so_o_inicio", 0)} em que só o início do trecho foi achado na página',
                            f'{c.get("nao_achado", 0)} em que o trecho não foi achado na página',
                            f'{c.get("grande_demais", 0)} com a imagem grande demais para o PDF',
+                           f'{c.get("nao_pronto", 0)} cujo recorte ainda não estava pronto (gere o dossiê de novo)',
                            f'{c["sem_o_recorte"]} porque o recorte do original não estava disponível neste ambiente') if not m.startswith('0 ')]
     return texto + (' Sem imagem: ' + '; '.join(motivos) + '.' if motivos else ' Todos trazem a imagem do original.')
 
@@ -455,6 +463,7 @@ def _gerar(root, data, conta, versao, destinatario, agora, pdf_da_geracao, recor
         protegidos_hoje = _protegidos(root, case)
         igual = next((i for i in sorted(existentes, key=lambda x: x['historico'][0]['em_utc'], reverse=True)
                       if i['estado']['conteudo_sha256'] == conteudo_sha256 and i['estado']['destinatario'] == destinatario
+                      and i['estado']['recortes_nao_prontos'] == 0  # a geração que saiu sem recortes por não estarem prontos não vale como "igual"
                       and not set(i['estado']['documentos_expostos']) & protegidos_hoje), None)
         if igual is not None:
             return detalhe(root, case, igual['id'])
@@ -473,7 +482,8 @@ def _gerar(root, data, conta, versao, destinatario, agora, pdf_da_geracao, recor
                   'pacote_sha256': dossie_pacote.sha256_de(pacote), 'pacote_bytes': len(pacote), 'arquivos': arquivos,
                   'afirmacoes': modelo['resumo']['afirmacoes'], 'incompletas': modelo['resumo']['incompletas'],
                   'bloqueiam_a_entrega': modelo['resumo']['bloqueiam_a_entrega'], 'antes_da_publicacao': modelo['cabecalho']['antes_da_publicacao'],
-                  'documentos_expostos': sorted(citados - protegidos), 'conteudo_sha256': conteudo_sha256}
+                  'documentos_expostos': sorted(citados - protegidos), 'conteudo_sha256': conteudo_sha256,
+                  'recortes_nao_prontos': sum(1 for m in metadados_dos_recortes if m.get('motivo') == 'nao_pronto')}
         with pasta_preparacao(pasta, '.preparacao_') as staging:
             destino = staging / identificador
             destino.mkdir()

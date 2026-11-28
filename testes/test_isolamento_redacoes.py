@@ -137,7 +137,7 @@ class TravessiaTest(cenario.DuasRedacoes):
                          'rascunhos-listar', 'codex-listar', 'codex-perguntar', 'evidencia-buscar',
                          'sugestoes-listar', 'sugestoes-descartar', 'mapa-entidade-detalhe',
                          'comparar-processos', 'lai-perfis', 'lai-calcular', 'lai-listar', 'lai-detalhe',
-                         'lai-criar', 'lai-evento', 'lai-texto-recurso', 'lai-duplicar', 'redacao-pendencias', 'redacao-justificar', 'redacao-nova-versao-previa',
+                         'lai-criar', 'lai-evento', 'lai-texto-recurso', 'lai-duplicar', 'redacao-pendencias', 'redacao-justificar',
                          'publicacao-listar', 'publicacao-ver', 'publicacao-registrar', 'publicacao-corrigir', 'origem-listar', 'ocr-listar', 'ocr-conferir', 'outro-lado-listar', 'outro-lado-registrar', 'dossie-resumo',
                          'dossie-geracoes', 'dossie-gerar-interno', 'dossie-tarjas', 'dossie-entregas', 'dossie-tarja', 'dossie-gerar-entrega'):  # as do editor; as que ele não alcança dão 403 antes
             for causa, caso in causas.items():
@@ -355,6 +355,22 @@ class TravessiaTest(cenario.DuasRedacoes):
         self.assertEqual(gerado[0], 200, gerado[2][:300])
         self.assertEqual(estados, [('planejar', False, 1), ('recorte', False, 0)],
                          'o plano é uma leitura sob a trava compartilhada; o recorte, sem trava nenhuma')
+
+    def test_a_previa_da_nova_versao_e_so_de_quem_grava_versao_nova_pela_sessao(self):
+        """Coruja (B1 de 5c29f0d): a prévia faz a conta da reconciliação, então é do dono e do repórter; o editor, o leitor e o convidado recebem 403."""
+        criado = self.post('reporter', 'redacao-criar', {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'titulo': 'Texto da prévia',
+                                                         'texto': 'O valor foi pago em 2021. A obra parou em março.'})
+        self.assertEqual(criado[0], 200, criado[2][:300])
+        pedido = {'caso': 'alpha', 'id': criado[1]['id'], 'texto': 'O valor foi pago em 2022. A obra parou em março.'}
+        antes = self.retrato()
+        for quem in ('editor', 'leitor', 'convidado'):
+            self.assertEqual(self.post(quem, 'redacao-nova-versao-previa', pedido)[0], 403, quem)
+        self.assertEqual(self.retrato(), antes, 'uma recusa mexeu nos dados')
+        for quem in ('reporter', 'dono'):
+            resposta = self.post(quem, 'redacao-nova-versao-previa', pedido)
+            self.assertEqual(resposta[0], 200, (quem, resposta[2][:200]))
+            self.assertEqual((resposta[1]['texto_mudou'], len(resposta[1]['reabertas'])), (True, 1), quem)
+        self.assertEqual(self.retrato(), antes, 'a prévia gravou alguma coisa')
 
     def test_a_versao_de_entrega_e_so_do_dono_e_do_editor_pela_sessao_e_nao_cruza_de_redacao(self):
         """D5 (R-DOS-7): quem gera, vê as tarjas e baixa a entrega é o dono ou o editor; o repórter e o leitor não a alcançam, nem a lista."""

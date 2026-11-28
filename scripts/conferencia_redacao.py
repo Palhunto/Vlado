@@ -19,11 +19,16 @@ revisão salva corresponde a um evento daquela conta; sem conta, a revisão é r
 revisa por aqui. Uma nova versão do texto preserva o histórico (eventos encadeados do Core) e
 reabre as afirmações alteradas. Nada aqui chama modelo ou rede.
 """
+import bisect
+from collections import Counter, OrderedDict
 from copy import deepcopy
 from datetime import datetime, timezone
 import difflib
 from decimal import Decimal, InvalidOperation
+import hashlib
+import json
 import re
+import threading
 import unicodedata
 
 import caderno
@@ -172,8 +177,36 @@ def _nova(identificador, versao, indice, segment, **extra):
             'revisao_humana': None, 'reaberta': False, 'anterior_id': None, 'desde_versao': versao, **extra}
 
 
+JANELA_DA_RECONCILIACAO = 12  # quantas afirmações para cada lado se comparam, nos textos grandes, quando o trecho entre duas âncoras é longo
+TETO_DE_PARES = 3_000  # até aqui (afirmações novas sem par × antigas livres) compara tudo; passado disso, só o trecho entre as âncoras
+
+
+def _candidatas(i, ancoras_novas, ancoras_antigas, antigas, posicao_das_antigas, total_novo, todos_os_pares):
+    """As afirmações antigas que a frase ``i`` do texto novo pode reabrir. Nos textos que cabem no teto de pares, todas. Nos grandes, as que estão **entre as
+    duas âncoras** que cercam a frase (as frases idênticas que já se pareceram, antes e depois dela: uma frase alterada fica onde a antiga estava, entre
+    as mesmas vizinhas, mesmo que um bloco inteiro tenha entrado ou saído antes), e, se esse trecho for longo, a janela em torno da posição proporcional
+    dentro dele. Uma frase que mudou de lugar para longe das vizinhas vira nova."""
+    if todos_os_pares:
+        return antigas
+    k = bisect.bisect_left(ancoras_novas, i)  # âncoras antes: [0, k); depois: [k, fim) (a frase ``i`` não é âncora)
+    inicio_antigo = ancoras_antigas[k - 1] + 1 if k > 0 else 0
+    fim_antigo = ancoras_antigas[k] if k < len(ancoras_antigas) else max(posicao_das_antigas.values(), default=-1) + 1
+    inicio_novo = ancoras_novas[k - 1] + 1 if k > 0 else 0
+    fim_novo = ancoras_novas[k] if k < len(ancoras_novas) else total_novo
+    entre = [a for a in antigas if inicio_antigo <= posicao_das_antigas[a['id']] < fim_antigo]
+    if len(entre) <= 2 * JANELA_DA_RECONCILIACAO + 1:
+        return entre
+    proporcao = (i - inicio_novo) / max(1, fim_novo - inicio_novo)
+    esperada = inicio_antigo + round(proporcao * max(0, fim_antigo - inicio_antigo - 1))
+    return [a for a in entre if abs(posicao_das_antigas[a['id']] - esperada) <= JANELA_DA_RECONCILIACAO]
+
+
 def _reconciliar(identificador, versao, texto, anteriores):
-    """Afirmações da nova versão: as idênticas mantêm identidade, vínculos e revisão; as alteradas reabrem."""
+    """Afirmações da nova versão: as idênticas mantêm identidade, vínculos e revisão; as alteradas reabrem.
+
+    O custo importa (a prévia e a gravação o pagam sob trava): cada texto é normalizado uma vez, o cálculo caro da semelhança só roda quando os limites
+    baratos (tamanho e letras em comum, que nunca descartam um par que chegaria ao limiar) deixam, e nos textos grandes só se comparam as afirmações da
+    janela em torno da posição. O resultado é o mesmo do cálculo completo nos textos que cabem no teto de pares."""
     segments = dividir(texto)
     used, result = set(), [None] * len(segments)
     for i, segment in enumerate(segments):
@@ -183,14 +216,33 @@ def _reconciliar(identificador, versao, texto, anteriores):
             used.add(same['id'])
             result[i] = {**deepcopy(same), 'texto': segment['texto'], 'inicio': segment['inicio'],
                          'fim': segment['fim'], 'tipo': segment['tipo']}
-    for i, segment in enumerate(segments):
-        if result[i] is not None:
-            continue
+    pendentes = [i for i, r in enumerate(result) if r is None]
+    livres = [a for a in anteriores if a['id'] not in used]
+    posicao = {a['id']: n for n, a in enumerate(anteriores)}
+    ancoras = sorted((i, posicao[r['id']]) for i, r in enumerate(result) if r is not None)  # (posição no texto novo, posição no antigo) das idênticas
+    ancoras_novas, ancoras_antigas = [x[0] for x in ancoras], [x[1] for x in ancoras]
+    normais = {a['id']: _normal(a['texto']) for a in livres}
+    letras = {k: Counter(v) for k, v in normais.items()}
+    todos = len(pendentes) * len(livres) <= TETO_DE_PARES
+    comparador = difflib.SequenceMatcher(None, autojunk=False)
+    for i in pendentes:
+        segment = segments[i]
+        base = _normal(segment['texto'])
+        comparador.set_seq2(base)
+        letras_base = Counter(base)
         best, score = None, SEMELHANCA_REABERTURA
-        for old in anteriores:
+        for old in _candidatas(i, ancoras_novas, ancoras_antigas, livres, posicao, len(segments), todos):
             if old['id'] in used:
                 continue
-            ratio = difflib.SequenceMatcher(None, _normal(old['texto']), _normal(segment['texto'])).ratio()
+            velho = normais[old['id']]
+            soma = len(velho) + len(base)
+            if not soma or 2 * min(len(velho), len(base)) < score * soma:
+                continue
+            menor, maior = (letras_base, letras[old['id']]) if len(letras_base) <= len(letras[old['id']]) else (letras[old['id']], letras_base)
+            if 2 * sum(min(v, maior.get(k, 0)) for k, v in menor.items()) < score * soma:
+                continue
+            comparador.set_seq1(velho)
+            ratio = comparador.ratio()
             if ratio >= score:
                 best, score = old, ratio
         if best:
@@ -201,6 +253,27 @@ def _reconciliar(identificador, versao, texto, anteriores):
         else:
             result[i] = _nova(identificador, versao, i, segment)
     return result
+
+
+_RECONCILIACOES: 'OrderedDict' = OrderedDict()
+_TRAVA_DAS_RECONCILIACOES = threading.Lock()
+
+
+def _reconciliar_uma_vez(identificador, versao, texto, anteriores):
+    """A reconciliação, feita uma vez só para a prévia e para a gravação: o resultado fica guardado, pela chave (texto, versão, o estado de onde
+    parte e o texto novo), e quem pede depois o recebe pronto, sem refazer a conta sob a trava exclusiva."""
+    chave = (identificador, versao, hashlib.sha256(texto.encode('utf-8')).hexdigest(),
+             hashlib.sha256(json.dumps(anteriores, sort_keys=True, default=str).encode('utf-8')).hexdigest())  # as afirmações inteiras: vínculos e revisão entram na conta
+    with _TRAVA_DAS_RECONCILIACOES:
+        if chave in _RECONCILIACOES:
+            _RECONCILIACOES.move_to_end(chave)
+            return deepcopy(_RECONCILIACOES[chave])
+    resultado = _reconciliar(identificador, versao, texto, anteriores)
+    with _TRAVA_DAS_RECONCILIACOES:
+        _RECONCILIACOES[chave] = deepcopy(resultado)
+        while len(_RECONCILIACOES) > 6:
+            _RECONCILIACOES.popitem(last=False)
+    return resultado
 
 
 PEDIDOS = ('precisa_de_ajuste', 'sem_suporte_suficiente')
@@ -418,7 +491,7 @@ def _normalizar(root, case, data, atual, identificador):
         if 'texto' in data and _texto_integral(data['texto'], 'Texto da reportagem', LIMITE_TEXTO) != atual['texto']:
             state['versao'] = atual['versao'] + 1
             state['texto'] = data['texto']
-            state['afirmacoes'] = _reconciliar(identificador, state['versao'], data['texto'], atual['afirmacoes'])
+            state['afirmacoes'] = _reconciliar_uma_vez(identificador, state['versao'], data['texto'], atual['afirmacoes'])
         if state == {**atual, 'revisao': None}:
             raise ValueError('Nada mudou no texto: envie uma nova versão ou outro título.')
     elif keys == {'afirmacoes'}:
@@ -607,7 +680,7 @@ def previa_nova_versao(root, case, texto_id, texto) -> dict:
     identificadores = _identificadores(case, _ordem_do_texto(root, case, texto_id), historico)
     pedidos, _ = _pedidos_abertos(historico, atual)
     antigas = {a['id']: a for a in atual['afirmacoes']}
-    novas = _reconciliar(texto_id, atual['versao'] + 1, novo_texto, atual['afirmacoes']) if novo_texto != atual['texto'] else deepcopy(atual['afirmacoes'])
+    novas = _reconciliar_uma_vez(texto_id, atual['versao'] + 1, novo_texto, atual['afirmacoes']) if novo_texto != atual['texto'] else deepcopy(atual['afirmacoes'])
     ficam, reabertas, inseridas, ids_novos = [], [], [], set()
     for n in novas:
         ids_novos.add(n['id'])

@@ -319,7 +319,34 @@ class RecorteTest(Modelo):
         self.assertEqual(chamadas, pedidas, 'a geração não chamou o recortador: usou o que estava pronto')
         self.assertEqual(len(recortes), len(pedidos))
         dossies.obter_recortes(self.root, 'alpha', modelo, recortador)
-        self.assertEqual(len(chamadas), 2 * len(pedidas), 'a geração consome o que estava pronto: a seguinte pede de novo')
+        self.assertEqual(len(chamadas), len(pedidas), 'a geração não retira do cache: a resposta é a mesma para quem pedir de novo')
+
+    def test_o_que_nao_estava_pronto_sai_com_o_motivo_nao_pronto_e_a_geracao_assim_nao_vale_como_nada_mudou(self):
+        """Coruja (R1 de 7b4a5d3): a geração só usa o cache; o que faltou é "nao_pronto", e a geração com falta não é reaproveitada."""
+        modelo = self.com_pagina(self.modelo())
+        recortes, meta = dossies.obter_recortes(self.root, 'alpha', modelo, lambda *a, **k: None, somente_cache=True)
+        self.assertEqual(recortes, {})
+        self.assertTrue(meta and all(m['motivo'] == 'nao_pronto' and m['png_sha256'] is None for m in meta))
+        c = dossies.contar_imagens(modelo, recortes, meta)
+        self.assertEqual((c['nao_pronto'], c['com_imagem']), (len(meta), 0))
+        self.assertIn('cujo recorte ainda não estava pronto', dossies.declaracao_do_ocr(c))
+
+    def test_a_geracao_com_recorte_nao_pronto_nao_e_devolvida_como_igual(self):
+        from unittest.mock import patch
+        corpo = {'caso': 'alpha', 'autor': 'x', 'texto_id': self.record['id']}
+        faltando = lambda root, case, modelo, rec, somente_cache=False: ({}, [{'documento_id': 'D001', 'pagina_pdf': 1, 'trecho_sha256': 'a' * 64, 'achou': False, 'retangulo': None,
+                                                                              'png_sha256': None, 'motivo': 'nao_pronto'}])
+        pronto = lambda root, case, modelo, rec, somente_cache=False: ({}, [])
+        with patch.object(dossies, 'obter_recortes', side_effect=faltando):
+            primeira = dossies.gerar_interno(self.root, {**corpo, 'requisicao_id': uuid.uuid4().hex}, CONTA, AGORA, recortador='so_o_pronto')
+        self.assertEqual(primeira['recortes_nao_prontos'], 1)
+        with patch.object(dossies, 'obter_recortes', side_effect=pronto):
+            segunda = dossies.gerar_interno(self.root, {**corpo, 'requisicao_id': uuid.uuid4().hex}, CONTA, AGORA, recortador='so_o_pronto')
+        self.assertNotEqual(segunda['id'], primeira['id'], 'sem mudança, mas a anterior saiu com recorte que faltou: gera outra')
+        self.assertEqual((segunda['numero'], segunda['recortes_nao_prontos']), (2, 0))
+        with patch.object(dossies, 'obter_recortes', side_effect=pronto):
+            terceira = dossies.gerar_interno(self.root, {**corpo, 'requisicao_id': uuid.uuid4().hex}, CONTA, AGORA, recortador='so_o_pronto')
+        self.assertEqual(terceira['id'], segunda['id'], 'agora sim: nada mudou e a anterior estava completa')
 
     @staticmethod
     def png_de_15000_por_13000() -> bytes:
@@ -360,7 +387,8 @@ class RecorteTest(Modelo):
             chamadas.append(trecho)
             return {'png': png(), 'achou': True, 'achado': 'trecho', 'retangulo': [0, 0, 1, 1]}
 
-        self.assertEqual(dossies.obter_recortes(self.root, 'alpha', modelo, recortador, somente_cache=True), ({}, []))
+        vazio, meta_vazia = dossies.obter_recortes(self.root, 'alpha', modelo, recortador, somente_cache=True)
+        self.assertEqual((vazio, {m['motivo'] for m in meta_vazia}), ({}, {'nao_pronto'}))
         self.assertEqual(chamadas, [])
         dossies.aquecer_recortes(dossies.planejar_recortes(self.root, 'alpha', modelo), recortador)
         pedidas = len(chamadas)
