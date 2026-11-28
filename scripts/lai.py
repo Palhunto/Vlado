@@ -150,9 +150,9 @@ def validar_perfil(perfil) -> dict:
     if not isinstance(ente, dict) or not all(isinstance(ente.get(c), str) and ente[c] for c in ('esfera', 'poder', 'nome')):
         raise ErroLai('Perfil inválido: ente.')
     contagem = perfil.get('contagem')
-    if not isinstance(contagem, dict) or contagem.get('tipo_dia') != 'corrido' or contagem.get('inicio') not in (
+    if not isinstance(contagem, dict) or contagem.get('tipo_dia') not in ('corrido', 'util') or contagem.get('inicio') not in (
             'dia_seguinte', 'primeiro_dia_util_subsequente'):
-        raise ErroLai('Perfil inválido: contagem (só dias corridos; início no dia seguinte ou no primeiro dia útil subsequente).')
+        raise ErroLai('Perfil inválido: contagem (dias corridos ou úteis; início no dia seguinte ou no primeiro dia útil subsequente).')
     base = contagem.get('data_base')
     if not isinstance(base, dict) or base.get('dia_sem_expediente') not in ('proximo_dia_util', 'mesmo_dia'):
         raise ErroLai('Perfil inválido: data-base.')
@@ -264,10 +264,18 @@ class Calendario:
     """Os dias sem expediente: fim de semana, feriado nacional, ponto facultativo federal (quando o perfil o aplica) e os
     dias que a pessoa confirmou. ``motivo(d)`` diz por quê, ou ``None`` se o dia é útil."""
 
-    def __init__(self, nacionais, facultativos, extras, anos_nacionais, anos_facultativos, usa_facultativos, pendentes):
+    def __init__(self, nacionais, facultativos, extras, anos_nacionais, anos_facultativos, usa_facultativos, pendentes, suspensoes=()):
         self.nacionais, self.facultativos, self.extras = nacionais, facultativos, extras
         self.anos_nacionais, self.anos_facultativos = anos_nacionais, anos_facultativos
         self.usa_facultativos, self.pendentes = usa_facultativos, pendentes
+        self.suspensoes = tuple(suspensoes)  # (início, fim ou None, fonte): os dias suspensos não contam no prazo
+
+    def suspenso(self, d: date) -> bool:
+        return any(inicio <= d and (fim is None or d <= fim) for inicio, fim, _ in self.suspensoes)
+
+    def suspensao_em_aberto(self):
+        """A primeira suspensão sem data de fim, ou ``None``: com ela os prazos futuros não têm data."""
+        return next(((inicio, fonte) for inicio, fim, fonte in self.suspensoes if fim is None), None)
 
     def motivo(self, d: date) -> str | None:
         if d.weekday() >= 5:
@@ -313,9 +321,10 @@ class Calendario:
         return avisos
 
 
-def montar_calendario(perfil: dict, feriados: dict, extras=(), desmarcados=()) -> Calendario:
+def montar_calendario(perfil: dict, feriados: dict, extras=(), desmarcados=(), suspensoes=()) -> Calendario:
     """O calendário de um pedido. ``extras``: dias sem expediente que a pessoa confirma (``{"data", "nome"}``).
-    ``desmarcados``: datas de ponto facultativo em que o órgão teve expediente (a pessoa desmarca)."""
+    ``desmarcados``: datas de ponto facultativo em que o órgão teve expediente (a pessoa desmarca). ``suspensoes``: períodos
+    em que os prazos não correm, por norma excepcional (``{"inicio", "fim" ou None, "fonte"}``; Lei 9.784, art. 67)."""
     nacionais, anos_nacionais, pendentes = {}, set(), {}
     for ano, bloco in feriados['nacionais'].items():
         anos_nacionais.add(int(ano))
@@ -337,7 +346,17 @@ def montar_calendario(perfil: dict, feriados: dict, extras=(), desmarcados=()) -
         if not isinstance(item, dict) or not isinstance(item.get('nome'), str) or not item['nome'].strip():
             raise ErroLai('Dia sem expediente: informe a data e o nome.')
         informados[_data(item.get('data'), 'Dia sem expediente')] = item['nome'].strip()
-    return Calendario(nacionais, facultativos, informados, anos_nacionais, anos_facultativos, usa, pendentes)
+    periodos = []
+    for item in suspensoes:
+        if not isinstance(item, dict):
+            raise ErroLai('Suspensão de prazo inválida.')
+        inicio = _data(item.get('inicio'), 'Início da suspensão')
+        fim = _data(item['fim'], 'Fim da suspensão') if item.get('fim') else None
+        if fim is not None and fim < inicio:
+            raise ErroLai('O fim da suspensão não pode vir antes do início.')
+        periodos.append((inicio, fim, item.get('fonte')))
+    return Calendario(nacionais, facultativos, informados, anos_nacionais, anos_facultativos, usa, pendentes, sorted(
+        periodos, key=lambda p: p[0]))
 
 
 # -------------------------------------------------------------------------------------------------------------- normas
@@ -391,17 +410,36 @@ def data_base(perfil, cal, protocolo, *, exigir_hora=True) -> dict:
 
 
 def fim_do_prazo(perfil, cal, base, dias: int) -> dict:
-    """O dia em que vence um prazo de ``dias`` dias corridos contado de ``base``, com o ajuste para o próximo dia útil."""
+    """O dia em que vence um prazo de ``dias`` dias contado de ``base`` (corridos, ou úteis se o perfil assim disser), com o
+    ajuste para o próximo dia útil quando o vencimento cai em dia sem expediente. Os dias suspensos não contam."""
     base = _data(base)
     contagem = perfil['contagem']
-    if contagem['inicio'] == 'dia_seguinte':
-        bruta = base + timedelta(days=dias)
-    else:  # o marco é o primeiro dia útil subsequente e conta como o dia 1
-        bruta = cal.depois_de(base) + timedelta(days=dias - 1)
-    final = cal.a_partir_de(bruta) if contagem['vencimento_sem_expediente']['regra'] == 'proximo_dia_util' else bruta
+    saltados = 0
+    if contagem['tipo_dia'] == 'corrido' and not cal.suspensoes:
+        if contagem['inicio'] == 'dia_seguinte':
+            bruta = base + timedelta(days=dias)
+        else:  # o marco é o primeiro dia útil subsequente e conta como o dia 1
+            bruta = cal.depois_de(base) + timedelta(days=dias - 1)
+    else:  # dia a dia: só conta o dia que não está suspenso (e, nos prazos em dias úteis, o que tem expediente)
+        dia = base + timedelta(days=1) if contagem['inicio'] == 'dia_seguinte' else cal.depois_de(base)
+        contados = 0
+        while True:
+            if cal.suspenso(dia):
+                saltados += 1
+            elif contagem['tipo_dia'] == 'corrido' or cal.util(dia):
+                contados += 1
+                if contados == dias:
+                    break
+            dia += timedelta(days=1)
+            if cal.suspensao_em_aberto() and dia >= cal.suspensao_em_aberto()[0]:
+                raise ErroLai('Há uma suspensão de prazo sem data de fim: o prazo não tem data até ela terminar.')
+        bruta = dia
+    final = bruta if contagem['tipo_dia'] == 'util' else (
+        cal.a_partir_de(bruta) if contagem['vencimento_sem_expediente']['regra'] == 'proximo_dia_util' else bruta)
     return {'data': final.isoformat(), 'bruta': bruta.isoformat(), 'dias': dias, 'ajustado': final != bruta,
             'motivo_do_ajuste': cal.motivo(bruta) if final != bruta else None,
-            'nome_do_dia': cal.nome(bruta) if final != bruta else None}
+            'nome_do_dia': cal.nome(bruta) if final != bruta else None,
+            **({'dias_suspensos': saltados} if saltados else {})}
 
 
 def calcular(perfil, cal, protocolo) -> dict:
@@ -432,7 +470,80 @@ def calcular(perfil, cal, protocolo) -> dict:
 
 
 def _id_do_perfil(perfil) -> dict:
-    return {'id': perfil['id'], 'versao': perfil['versao'], 'sha256': hash_do_perfil(perfil)}
+    return {'id': perfil['id'], 'versao': perfil['versao'], 'sha256': hash_do_perfil(perfil), 'conferido': perfil['conferido'],
+            'informado_por': perfil.get('informado_por')}
+
+
+def _texto_curto(valor, campo, maximo):
+    if not isinstance(valor, str) or not valor.strip() or len(valor) > maximo:
+        raise ErroLai(f'{campo}: informe um texto de até {maximo} caracteres.')
+    return valor.strip()
+
+
+def _dias(valor, campo, *, minimo=1, maximo=365):
+    if type(valor) is not int or not minimo <= valor <= maximo:
+        raise ErroLai(f'{campo}: informe um número de dias entre {minimo} e {maximo}.')
+    return valor
+
+
+def perfil_informado(dados, ente: dict, informado_por: str, em) -> dict:
+    """O perfil de um ente sem perfil conferido, montado com os prazos que a pessoa leu no regulamento. Nunca é conferido:
+    ``conferido: False`` e ``informado_por`` ficam no perfil, e cada data calculada com ele leva a marca "pelos prazos que
+    {pessoa} informou, não conferidos pelo Vlado". O Vlado não supõe o que a pessoa não disse: a data-base é a do registro (sem
+    corte de hora), e só o vencimento em dia sem expediente passa ao próximo dia útil (Lei 9.784, art. 66, § 1º).
+
+    ``dados``: ``{"norma": {"nome", "artigo", "url"}, "resposta_dias", "prorrogacao_dias" (opcional), "tipo_dia"
+    ("corridos"|"uteis"), "inicio" ("dia_seguinte"|"primeiro_dia_util_seguinte"), "instancias": [{"nome", "recorrer_dias",
+    "decidir_dias" (opcional)}]}``."""
+    if not isinstance(dados, dict) or set(dados) - {'norma', 'resposta_dias', 'prorrogacao_dias', 'tipo_dia', 'inicio', 'instancias'}:
+        raise ErroLai('Prazos informados: campos inválidos.')
+    norma = dados.get('norma')
+    if not isinstance(norma, dict) or set(norma) != {'nome', 'artigo', 'url'}:
+        raise ErroLai('Prazos informados: a norma pede nome, artigo e endereço.')
+    url = _texto_curto(norma['url'], 'Endereço da norma', 500)
+    if not url.startswith('https://'):
+        raise ErroLai('Endereço da norma: use um endereço que comece com https://.')
+    em = _data(em, 'Data da informação').isoformat()
+    fonte_informada = {'norma': _texto_curto(norma['nome'], 'Nome da norma', 300), 'artigo': _texto_curto(norma['artigo'], 'Artigo', 200),
+                       'url': url, 'conferida_em': em}
+    tipo = {'corridos': 'corrido', 'uteis': 'util'}.get(dados.get('tipo_dia'))
+    inicio = {'dia_seguinte': 'dia_seguinte', 'primeiro_dia_util_seguinte': 'primeiro_dia_util_subsequente'}.get(dados.get('inicio'))
+    if not tipo or not inicio:
+        raise ErroLai('Prazos informados: escolha o tipo de dia e o início da contagem.')
+    instancias_pedidas = dados.get('instancias')
+    if not isinstance(instancias_pedidas, list) or not 1 <= len(instancias_pedidas) <= 8:
+        raise ErroLai('Prazos informados: informe de 1 a 8 instâncias.')
+    instancias = []
+    for numero, item in enumerate(instancias_pedidas, 1):
+        if not isinstance(item, dict) or set(item) - {'nome', 'recorrer_dias', 'decidir_dias'}:
+            raise ErroLai('Prazos informados: instância inválida.')
+        decidir = item.get('decidir_dias')
+        instancia = {'id': f'instancia-{numero}', 'nome': _texto_curto(item.get('nome'), 'Nome da instância', 200),
+                     'recorrer': {'dias': _dias(item.get('recorrer_dias'), 'Dias para recorrer'), 'fonte': fonte_informada}}
+        if decidir is None:
+            instancia.update(decidir=None, sem_data={'texto': 'o regulamento informado não traz prazo para esta decisão', 'fonte': fonte_informada})
+        else:
+            instancia.update(decidir={'dias': _dias(decidir, 'Dias para decidir'), 'fonte': fonte_informada}, decisao_conta_de='apresentacao')
+        instancias.append(instancia)
+    resposta = {'prazo': {'dias': _dias(dados.get('resposta_dias'), 'Prazo de resposta'), 'fonte': fonte_informada}}
+    prorrogacao = dados.get('prorrogacao_dias')
+    if prorrogacao not in (None, 0):
+        resposta['prorrogacao'] = {'dias': _dias(prorrogacao, 'Prorrogação'), 'justificativa_exigida': False, 'fonte': fonte_informada}
+    perfil = {
+        'formato': 1, 'id': 'informado-pela-pessoa', 'versao': em, 'conferido': False, 'conferido_em': None,
+        'informado_por': _texto_curto(informado_por, 'Quem informou', 200),
+        'origem_da_conferencia': 'Prazos informados pela pessoa a partir do regulamento do ente; não conferidos pelo Vlado.',
+        'ente': {k: _texto_curto(ente.get(k), f'Ente ({k})', 200) for k in ('esfera', 'poder', 'nome')},
+        'normas': [{'id': 'INFORMADA', 'nome': fonte_informada['norma'], 'url': url}],
+        'contagem': {'tipo_dia': tipo, 'inicio': inicio,
+                     'data_base': {'corte': None, 'dia_sem_expediente': 'mesmo_dia'},
+                     'vencimento_sem_expediente': {'regra': 'proximo_dia_util', 'fonte': {
+                         'norma': 'Lei 9.784/1999 (convenção do Vlado para prazos informados; não conferida)', 'artigo': 'art. 66, § 1º',
+                         'url': 'https://www.planalto.gov.br/ccivil_03/leis/l9784.htm', 'conferida_em': em}},
+                     'calendario': {'feriados_nacionais': True, 'pontos_facultativos': None}},
+        'resposta': resposta, 'omissao': None, 'instancias': instancias, 'recurso_perdido': None,
+        'observacoes': ['Perfil montado com os prazos que a pessoa informou. Não conferido pelo Vlado.']}
+    return validar_perfil(perfil)
 
 
 def conferir_prorrogacao(perfil, cal, d0, prorrogacao) -> list[dict]:
@@ -489,16 +600,25 @@ def avaliar(perfil, cal, eventos, hoje) -> dict:
     """A situação do pedido: cada etapa com suas datas, e os avisos de ``hoje``. Derivada dos eventos a cada leitura."""
     hoje = _data(hoje, 'hoje')
     eventos = _normalizar(eventos)
+    aberta = cal.suspensao_em_aberto()
+    if aberta:  # sem data de fim, nenhum prazo futuro tem data: o Vlado diz e não estima
+        aviso = {'codigo': 'prazos_suspensos', 'nivel': 'atencao', 'data': aberta[0].isoformat(),
+                 'texto': f'Os prazos estão suspensos desde {_br(aberta[0])}, sem data de fim registrada'
+                          f'{" (" + aberta[1]["norma"] + ")" if isinstance(aberta[1], dict) and aberta[1].get("norma") else ""}. '
+                          'O Vlado recalcula quando a suspensão terminar.'}
+        return {'perfil': _id_do_perfil(perfil), 'hoje': hoje.isoformat(), 'avisos': [aviso],
+                'cadeias': [{'estado': 'suspenso', 'etapas': [], 'avisos': [aviso], 'suspensao': {'inicio': aberta[0].isoformat()}}]}
     inicio, atuais, cadeias = eventos[0], [], []
     for evento in eventos[1:]:
         if evento['tipo'] == 'reencaminhamento':
-            cadeias.append(_cadeia(perfil, cal, inicio, atuais, hoje, primeira=not cadeias, reencaminhada_a=evento))
+            cadeias.append(_cadeia(perfil, cal, inicio, atuais, hoje, primeira=not cadeias and not inicio.get('reencaminhado'),
+                                   reencaminhada_a=evento))
             inicio = {'tipo': 'protocolo', 'data': evento.get('recebido_em'), 'hora': evento.get('hora'), 'fuso': evento.get('fuso'),
                       'reencaminhado': True}
             atuais = []
         else:
             atuais.append(evento)
-    cadeias.append(_cadeia(perfil, cal, inicio, atuais, hoje, primeira=not cadeias))
+    cadeias.append(_cadeia(perfil, cal, inicio, atuais, hoje, primeira=not cadeias and not inicio.get('reencaminhado')))
     ultima = cadeias[-1]
     return {'perfil': _id_do_perfil(perfil), 'cadeias': cadeias, 'avisos': ultima['avisos'], 'hoje': hoje.isoformat()}
 
