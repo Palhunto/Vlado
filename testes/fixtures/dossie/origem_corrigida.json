@@ -1,12 +1,12 @@
 {
  "atualizada_em_utc": "2026-11-29T15:00:00+00:00",
  "atualizada_por": "Ana Lima",
- "id": "Oa6731a0d9442423687f23bfb2f486a1e",
+ "id": "Ofb8f5f4122a14394964758393b1ba432",
  "registrada_em_utc": "2026-11-29T15:00:00+00:00",
  "registrada_por": "Ana Lima",
  "remetente": "Gabinete do Secretário",
  "rotulo": "Remetente institucional",
- "sha256": "0e28ad6e1e9a3ebeada2c34f7a82c5dceed9abd7b1f17977f342ad659284ae60",
+ "sha256": "c085a1c18d7fe4994e2517e92fe7866da50f12343a54427d1fc4979e2bd651d3",
  "tipo": "remetente_institucional",
  "versoes": 2
 }

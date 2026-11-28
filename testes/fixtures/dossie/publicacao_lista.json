@@ -12,7 +12,7 @@
    "aviso": "O Vlado guarda o texto que a pessoa informou, com o hash tirado no registro: não confere o texto com a página no ar. A captura da página publicada só se faz a pedido do jornalista.",
    "caso": "alpha",
    "correcoes": [],
-   "id": "U7a5aa401d5e94393be8dac77548177a4",
+   "id": "U8eac9b2d2c744ee9a1d94c3aef9043d2",
    "publicado_em": {
     "data": "2026-11-25",
     "fuso": "America/Sao_Paulo",
@@ -21,12 +21,12 @@
    },
    "registrada_em_utc": "2026-11-29T15:00:00+00:00",
    "registrada_por": "Ana Lima",
-   "sha256": "2de488c981828b44962d9fb91849f350970f117dec0b1d1be416bd4ce2f0da3f",
+   "sha256": "2b1f70b94550a6914e60fe5f87d6b170f6ac1bcb0e84c719d8050f82cc4a1efa",
    "texto_da_mesa": {
     "mudou_desde_o_registro": false,
     "versao_atual": 1
    },
-   "texto_id": "Ca7b18b116f43474490d533b4679e1751",
+   "texto_id": "Ceca3b8f59dbc45c0bf66a789d40507e5",
    "texto_sha256": "e3cc587dc6cd60007905beaee8b5536ec258a74ee9722db24e5e62660e7b39ff",
    "titulo": "A obra parada",
    "url": "https://jornal.example/obra-parada",

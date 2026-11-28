@@ -1,0 +1,47 @@
+{
+ "afirmacoes": [
+  "AF-alpha-03"
+ ],
+ "atualizada_em_utc": "2026-11-29T15:00:00+00:00",
+ "atualizada_por": "Ana Lima",
+ "canal": "telefone",
+ "canal_outro": null,
+ "contatado_em": {
+  "data": "2026-11-20",
+  "fuso": "America/Sao_Paulo",
+  "hora": "10:00",
+  "utc": "2026-11-20T13:00:00+00:00"
+ },
+ "contato": {
+  "acao": "Ouvir a prefeitura sobre a obra parada",
+  "disponivel": true,
+  "estado": "a_solicitar",
+  "prazo": "2026-11-24",
+  "quem": "Assessoria da Prefeitura de Vila Serena",
+  "responsavel": "Ana Lima"
+ },
+ "diligencia_id": "Gf7d8590f5d0a4d89a04a934d4b894a19",
+ "id": "Yd71d0f70669d4dfca6f819c51c964e4d",
+ "registrada_em_utc": "2026-11-29T15:00:00+00:00",
+ "registrada_por": "Ana Lima",
+ "resposta": {
+  "forma": "resumo",
+  "recebida_em": "2026-11-25",
+  "texto": "A assessoria disse que a obra aguarda licitação."
+ },
+ "respostas": [
+  {
+   "forma": "resumo",
+   "recebida_em": "2026-11-25",
+   "registrada_em_utc": "2026-11-29T15:00:00+00:00",
+   "registrada_por": "Ana Lima",
+   "texto": "A assessoria disse que a obra aguarda licitação.",
+   "vigente": true
+  }
+ ],
+ "sem_resposta_ate": null,
+ "sha256": "38902a49a9c055a166312ff812d5e9869300ed3f273c09cc5fd46fa921547dfd",
+ "situacao": "respondeu",
+ "uso_na_materia": null,
+ "versoes": 2
+}

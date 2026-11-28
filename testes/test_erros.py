@@ -104,6 +104,12 @@ class CodigosDoDossieTest(unittest.TestCase):
             'Origem incompleta: falta baixado_em.': ('origem_incompleta', {}),
             'Este trecho já foi conferido no original.': ('ocr_ja_conferido', {}),
             'Autor da conferência: informe texto válido, até 120 caracteres.': ('ocr_autor_invalido', {}),
+            'Esta diligência já tem o registro do outro lado: corrija o registro dela em vez de criar outro.': ('outro_lado_ja_registrado', {}),
+            'Nada mudou no registro do outro lado.': ('outro_lado_nada_mudou', {}),
+            'Uma resposta registrada não se apaga: registre a resposta corrigida.': ('outro_lado_resposta_nao_se_apaga', {}),
+            'A resposta não pode ter chegado antes do contato (20/11/2026): confira a data.': ('outro_lado_resposta_antes_do_contato', {'data': '20/11/2026'}),
+            '"Sem resposta até" não pode ser antes do contato (20/11/2026): confira a data.': ('outro_lado_sem_resposta_antes_do_contato', {'data': '20/11/2026'}),
+            'A diligência indicada não é do tipo "Outro lado".': ('outro_lado_diligencia_de_outro_tipo', {}),
         }
         for mensagem, esperado in casos.items():
             with self.subTest(mensagem=mensagem[:50]):

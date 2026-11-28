@@ -1,0 +1,20 @@
+{
+ "canais": [
+  "email",
+  "telefone",
+  "mensagem",
+  "presencial",
+  "oficio",
+  "formulario",
+  "outro"
+ ],
+ "caso": "alpha",
+ "contatos": [],
+ "divergentes": [],
+ "por_situacao": {
+  "aguardando": 0,
+  "respondeu": 0,
+  "sem_resposta": 0
+ },
+ "total": 0
+}
