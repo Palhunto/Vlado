@@ -1079,13 +1079,17 @@ class Conversas:
         redacao = custo.redacao_do_gasto(self.root, conta)
         travas_conversa.conferir_tamanho(self.root, question, conta=conta or dono, organizacao=redacao)
         vaga = self.ritmo.reservar(self.root, quem, conta=conta or dono, organizacao=redacao)
+        gasto = {'classificador': False}
         try:
-            return self._perguntar(data, dono, conta, ve_gasto_da_redacao, question, case, redacao)
+            return self._perguntar(data, dono, conta, ve_gasto_da_redacao, question, case, redacao, gasto)
         except BaseException:
-            self.ritmo.devolver(quem, vaga)  # N1: a pergunta recusada depois da reserva não ocupa a janela
+            # N1: the question refused after the reservation does not take the window, unless the classifier was
+            # called: that call is paid, so its place in the rate stays (B1 of the Coruja on 2909455).
+            if not gasto['classificador']:
+                self.ritmo.devolver(quem, vaga)
             raise
 
-    def _escopo(self, question, data, conta, dono, redacao, estado):
+    def _escopo(self, question, data, conta, dono, redacao, estado, gasto=None, caso=None):
         """Item 13, camada c: the scope classifier before the round freezes, or the "Enviar mesmo assim" (T2) with the
         ``trava_id``. Returns (trava, registro): ``trava`` is the answer in place of the round (None when the question goes
         on); ``registro`` goes to the conversation and the round. The classifier's call is billed like any other (cota and
@@ -1093,17 +1097,18 @@ class Conversas:
         quem = travas_conversa.quem_pergunta(conta, dono)
         sinal = travas_conversa.sinal_da_porta(question)
         if data.get('trava_id') is not None:
-            trava = self.travas.consumir(data['trava_id'], quem, question)
-            travas_conversa.registrar(self.root, camada=trava['camada'], categoria=trava['categoria'], conta=conta or dono,
-                                      organizacao=redacao, trava_id=trava['id'], enviada_mesmo_assim=True)
+            # R1 of the Coruja: here the trava is only checked; it is spent (and the event written) once every check of
+            # the conversation passed, right before the execution starts (_perguntar).
+            trava = self.travas.conferir(data['trava_id'], quem, question, caso=caso)
             return None, {'sinal_da_porta': sinal, 'enviada_apos_trava': {'id': trava['id'], 'categoria': trava['categoria']}}
+        if gasto is not None:
+            gasto['classificador'] = True  # from here on the call may be paid: its place in the rate stays
         try:
             classificado = self._start().call('scope/classify', {'pergunta': question, 'sinal': sinal,
                                                                   'redacao': self._redacao_da_chave(conta)})
-            categoria = travas_conversa.ler_categoria(classificado.get('categoria'))
         except Exception as exc:  # noqa: BLE001 - any failure of the classifier keeps the question out
             log.warning('Classificador de escopo falhou: %s', type(exc).__name__)
-            raise ValueError(travas_conversa.CLASSIFICADOR_FALHOU) from exc
+            raise travas_conversa.FalhaDoClassificador() from exc
         uso = classificado.get('uso') or {}
         gasto = custo.custo_da_chamada(self.root, classificado.get('modelo') or 'classificador', uso)
         chave_propria = bool(estado.get('chave_propria'))
@@ -1114,11 +1119,16 @@ class Conversas:
                               instalacao=not chave_propria)
         except (ValueError, OSError):
             log.warning('Tokens do classificador não somados ao dia.')
+        try:  # only now, with the call billed, is the category read (B1 of the Coruja on 2909455)
+            categoria = travas_conversa.ler_categoria(classificado.get('texto'))
+        except ValueError as exc:
+            log.warning('Classificador de escopo respondeu fora das quatro categorias.')
+            raise travas_conversa.FalhaDoClassificador() from exc
         registro = {'sinal_da_porta': sinal, 'classificador': {'modelo': classificado.get('modelo'), 'categoria': categoria,
                                                                'custo_brl': gasto['brl'], 'tokens': gasto['tokens']}}
         if categoria == 'apuracao':
             return None, registro
-        trava_id = self.travas.criar(quem, question, categoria, 'c')
+        trava_id = self.travas.criar(quem, question, categoria, 'c', caso=caso)
         travas_conversa.registrar(self.root, camada='c', categoria=categoria, conta=conta or dono, organizacao=redacao,
                                   trava_id=trava_id)
         publico = custo.valor_publico(gasto['micro_brl'])
@@ -1126,11 +1136,11 @@ class Conversas:
         resposta['trava']['abaixo_de_um_centavo'] = publico['abaixo_de_um_centavo']
         return resposta, registro
 
-    def _perguntar(self, data, dono, conta, ve_gasto_da_redacao, question, case, redacao):
+    def _perguntar(self, data, dono, conta, ve_gasto_da_redacao, question, case, redacao, gasto=None):
         lixeira.conferir_disponivel(self.root, case, conversa=data.get('conversa'))
         estado = self._antes_de_executar(conta, dono is not None, ve_gasto_da_redacao)
         chaves = custo.chaves_orcamento(conta, self.root)  # whose budgets, read once for this execution
-        trava, escopo = self._escopo(question, data, conta, dono, redacao, estado)
+        trava, escopo = self._escopo(question, data, conta, dono, redacao, estado, gasto, caso=case)
         if trava is not None:
             return trava  # the question does not open a conversation nor change the one it complements
         identifier = data.get('conversa')
@@ -1211,6 +1221,12 @@ class Conversas:
             ctx['meta']['continuidade_corpus'] = None
             if evolution:
                 ctx['meta']['historico_analitico_no_contexto'] = True
+            if escopo.get('enviada_apos_trava'):  # R1: every check passed; now the trava is spent, once
+                enviada = escopo['enviada_apos_trava']
+                trava = self.travas.consumir(enviada['id'], travas_conversa.quem_pergunta(conta, dono), question, caso=case)
+                travas_conversa.registrar(self.root, camada=trava['camada'], categoria=trava['categoria'],
+                                          conta=conta or dono, organizacao=redacao, trava_id=trava['id'],
+                                          enviada_mesmo_assim=True)
             ctx['busy'] = True
             ctx['cancel'] = False
             ctx['meta']['conta'] = conta  # whose quota this execution spends (CUS-01)

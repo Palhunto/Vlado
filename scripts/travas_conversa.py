@@ -94,35 +94,53 @@ def hash_da_pergunta(pergunta: str) -> str:
     return hashlib.sha256(' '.join(pergunta.split()).encode('utf-8')).hexdigest()
 
 
+class FalhaDoClassificador(ValueError):
+    """The classifier was called and its answer is not one of the four categories (or the provider refused): the question
+    does not pass, and what the call spent was already billed (B1 of the Coruja on 2909455)."""
+
+    def __init__(self):
+        super().__init__(CLASSIFICADOR_FALHOU)
+
+
 class Pendentes:
     """As travas do "Enviar mesmo assim" (T2), em memória, de um gerenciador de conversas: só o hash da pergunta, a
-    conta, a categoria e a hora. Valem ``PRAZO_DA_TRAVA_S``, uma vez só, para a mesma conta e a mesma pergunta, e nunca
-    em ``manipulacao``."""
+    conta, a apuração, a categoria e a hora. Valem ``PRAZO_DA_TRAVA_S``, uma vez só, para a mesma conta, a mesma
+    apuração (N1 da Coruja) e a mesma pergunta, e nunca em ``manipulacao``. ``conferir`` só olha; ``consumir`` gasta a
+    trava, depois de todas as conferências da conversa (R1 da Coruja)."""
 
     def __init__(self):
         self._travas: dict = {}
         self._trava = threading.Lock()
 
-    def criar(self, quem: str, pergunta: str, categoria: str, camada: str, agora=None) -> str:
+    def criar(self, quem: str, pergunta: str, categoria: str, camada: str, agora=None, caso=None) -> str:
         identificador = novo_id()
         instante = time.monotonic() if agora is None else agora
         with self._trava:
             for antigo in [k for k, v in self._travas.items() if instante - v['criada'] > PRAZO_DA_TRAVA_S]:
                 del self._travas[antigo]
             self._travas[identificador] = {'quem': quem, 'hash': hash_da_pergunta(pergunta), 'categoria': categoria,
-                                           'camada': camada, 'criada': instante}
+                                           'camada': camada, 'criada': instante, 'caso': caso}
         return identificador
 
-    def consumir(self, identificador, quem: str, pergunta: str, agora=None) -> dict:
-        """A trava, uma vez só. ValueError (TRAVA_INVALIDA) quando não vale; manipulação nunca passa."""
-        instante = time.monotonic() if agora is None else agora
-        with self._trava:
-            trava = self._travas.get(identificador) if isinstance(identificador, str) else None
-            if (trava is None or trava['quem'] != quem or trava['hash'] != hash_da_pergunta(pergunta)
-                    or instante - trava['criada'] > PRAZO_DA_TRAVA_S or trava['categoria'] == 'manipulacao'):
-                raise ValueError(TRAVA_INVALIDA)
-            del self._travas[identificador]
+    def _valida(self, identificador, quem, pergunta, caso, instante):
+        trava = self._travas.get(identificador) if isinstance(identificador, str) else None
+        if (trava is None or trava['quem'] != quem or trava['hash'] != hash_da_pergunta(pergunta)
+                or trava['caso'] != caso or instante - trava['criada'] > PRAZO_DA_TRAVA_S
+                or trava['categoria'] == 'manipulacao'):
+            raise ValueError(TRAVA_INVALIDA)
         return {'id': identificador, 'categoria': trava['categoria'], 'camada': trava['camada']}
+
+    def conferir(self, identificador, quem: str, pergunta: str, agora=None, caso=None) -> dict:
+        """A trava vale (ValueError TRAVA_INVALIDA se não), sem gastá-la."""
+        with self._trava:
+            return self._valida(identificador, quem, pergunta, caso, time.monotonic() if agora is None else agora)
+
+    def consumir(self, identificador, quem: str, pergunta: str, agora=None, caso=None) -> dict:
+        """A trava, uma vez só. ValueError (TRAVA_INVALIDA) quando não vale; manipulação nunca passa."""
+        with self._trava:
+            trava = self._valida(identificador, quem, pergunta, caso, time.monotonic() if agora is None else agora)
+            del self._travas[identificador]
+        return trava
 
 
 def resposta_da_trava(trava_id: str, categoria: str, camada: str, custo_brl) -> dict:

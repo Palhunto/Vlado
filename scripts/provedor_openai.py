@@ -239,7 +239,9 @@ class ProvedorOpenAI:
         return self._resposta(final)
 
     def classificar(self, *, modelo, instrucoes, texto, max_tokens):
-        """The scope classifier (item 13): one short call, no tools, not stored, with the request shape of ``gerar``."""
+        """The scope classifier (item 13): one short call, no tools, not stored, with the request shape of ``gerar``.
+        There is no reasoning control here (N2 of the Coruja): the request carries none, as ``gerar`` does not, so a
+        reasoning model uses its default; the room in max_output_tokens is for that."""
         try:
             final = self.cliente.responses.create(model=modelo, instructions=instrucoes,
                                                   input=[{'role': 'user', 'content': texto}],

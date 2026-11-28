@@ -52,7 +52,7 @@ class FakeServer:
             self.emit('turn/completed', {'turn': {'id': params['turnId'], 'status': 'interrupted'}})
             return {}
         if method == 'scope/classify':  # item 13, camada c: the scope classifier, simulated (escopo set by the test)
-            return {'categoria': self.escopo, 'modelo': 'claude-haiku-5-5', 'uso': dict(self.uso_escopo)}
+            return {'texto': self.escopo, 'modelo': 'claude-haiku-5-5', 'uso': dict(self.uso_escopo)}
         raise AssertionError(method)
 
     def emit(self, method, params=None, request=None):

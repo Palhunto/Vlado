@@ -110,7 +110,8 @@ class ProvedorAnthropic:
 
     def classificar(self, *, modelo, instrucoes, texto, max_tokens):
         """The scope classifier (item 13): one short non-streamed call, no tools. Thinking off where the model accepts it
-        (Claude Haiku 5.5, at effort low; claude-api skill, shared/models.md); a refusal is a failure, never a category."""
+        (Claude Haiku 5.5, at effort low; claude-api skill, shared/models.md). A refusal comes back as an empty text with
+        its usage, so it is billed and then read as a failure, never a category (B1 of the Coruja on 2909455)."""
         pedido = {'model': modelo, 'max_tokens': max_tokens, 'system': instrucoes,
                   'messages': [{'role': 'user', 'content': texto}], 'output_config': {'effort': 'low'}}
         if modelo.startswith('claude-haiku-5'):
@@ -119,9 +120,8 @@ class ProvedorAnthropic:
             final = self.cliente.messages.create(**pedido)
         except Exception as exc:
             raise mapear_erro(exc) from exc
-        if final.stop_reason == 'refusal':
-            raise ErroIA('O provedor recusou conferir a pergunta.', codigo='recusa')
-        texto = ''.join(b.text for b in final.content if getattr(b, 'type', None) == 'text')
+        texto = '' if final.stop_reason == 'refusal' else ''.join(
+            b.text for b in final.content if getattr(b, 'type', None) == 'text')
         return Resposta(texto, (), uso_da_resposta(final.usage), final.model)
 
     @staticmethod
