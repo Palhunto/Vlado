@@ -44,17 +44,17 @@ class GeracaoTest(Gerar):
         self.assertRegex(g['gerado_em_utc'], r'^\d{4}-\d{2}-\d{2}T')
         for campo in ('json_sha256', 'pacote_sha256'):
             self.assertRegex(g[campo], r'^[a-f0-9]{64}$')
-        self.assertIsNone(g['pdf_sha256'], 'o PDF entra no D4')
+        self.assertRegex(g['pdf_sha256'], r'^[a-f0-9]{64}$')
         self.assertEqual((g['afirmacoes'], g['incompletas'], g['bloqueiam_a_entrega'], g['antes_da_publicacao']), (3, 3, 1, True))
-        self.assertEqual(g['arquivos_para_baixar'], ['pacote', 'json'])
+        self.assertEqual(g['arquivos_para_baixar'], ['pacote', 'json', 'pdf'])
 
     def test_o_pacote_traz_json_originais_hashes_e_o_anexo_d_e_se_confere_sozinho(self):
         g = self.gerar()
         z, conteudo, nome, mime = self.zip_da(g)
-        self.assertEqual(sorted(z.namelist()), ['COMO_CONFERIR.txt', 'dossie.json', 'hashes.txt', 'originais/D001.txt'])
+        self.assertEqual(sorted(z.namelist()), ['COMO_CONFERIR.txt', 'dossie.json', 'dossie.pdf', 'hashes.txt', 'originais/D001.txt'])
         self.assertEqual((mime, nome), ('application/zip', f'dossie_alpha_{g["id"]}_interno.zip'))
         self.assertEqual(dossie_pacote.sha256_de(conteudo), g['pacote_sha256'])
-        self.assertEqual(dossie_pacote.conferir_pacote(conteudo), {'conferidos': 3, 'divergentes': [], 'ausentes': [], 'sobrando': []})
+        self.assertEqual(dossie_pacote.conferir_pacote(conteudo), {'conferidos': 4, 'divergentes': [], 'ausentes': [], 'sobrando': []})
         self.assertIn('certutil -hashfile <arquivo> SHA256', z.read('COMO_CONFERIR.txt').decode('utf-8'))
         self.assertIn('sha256sum <arquivo>', z.read('COMO_CONFERIR.txt').decode('utf-8'))
         doc = caderno.documentos(self.root, 'alpha')['documentos'][0]
@@ -123,7 +123,7 @@ class ConfiancaTest(Gerar):
                                       'documento_sha256': doc['sha256'], 'tipo': 'fonte_protegida'}, CONTA)
         g = self.gerar()
         z, *_ = self.zip_da(g)
-        self.assertEqual(sorted(z.namelist()), ['COMO_CONFERIR.txt', 'dossie.json', 'hashes.txt'], 'nenhum original')
+        self.assertEqual(sorted(z.namelist()), ['COMO_CONFERIR.txt', 'dossie.json', 'dossie.pdf', 'hashes.txt'], 'nenhum original')
         j = json.loads(z.read('dossie.json'))
         self.assertEqual([n['documento_id'] for n in j['pacote']['nao_incluidos']], ['D001'])
         self.assertEqual(j['pacote']['nao_incluidos'][0]['motivo'], 'fonte_protegida')
@@ -142,8 +142,7 @@ class ConfiancaTest(Gerar):
         g = self.gerar()
         with self.assertRaisesRegex(ValueError, 'Escolha o arquivo'):
             dossies.arquivo(self.root, 'alpha', g['id'], '../../segredo')
-        with self.assertRaisesRegex(ValueError, 'não tem esse arquivo'):
-            dossies.arquivo(self.root, 'alpha', g['id'], 'pdf')
+        self.assertTrue(dossies.arquivo(self.root, 'alpha', g['id'], 'pdf')[0].startswith(b'%PDF'))
         with self.assertRaisesRegex(ValueError, 'inválida'):
             dossies.arquivo(self.root, 'alpha', 'Z../x', 'pacote')
 

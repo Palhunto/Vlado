@@ -1,0 +1,285 @@
+"""Dossiê de verificação, D4: o PDF (R-DOS-4, R-DOS-10) e o recorte do original, que só chega pronto do processo isolado (SEG-01).
+
+O PDF sai do mesmo modelo do JSON; um teste compara os dois. O recorte é injetado (o real é a tarefa do trabalhador isolado da Viga); nenhum
+módulo do dossiê abre PDF. Sem modelo e sem rede.
+"""
+from datetime import datetime, timezone
+import io
+import json
+from pathlib import Path
+import re
+import sys
+import unittest
+from unittest.mock import patch
+import uuid
+import zipfile
+
+from pypdf import PdfReader
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import dossie
+import dossie_pacote
+import dossie_pdf
+import dossies
+import origens
+import rotas_dossie
+from test_dossie import Base, CONTA, QUANDO
+
+AGORA = datetime(2026, 11, 29, 15, 0, 0, tzinfo=timezone.utc)
+SCRIPTS = Path(__file__).resolve().parents[1] / 'scripts'
+
+
+def png(cor=(200, 30, 30), tamanho=(120, 60)) -> bytes:
+    saida = io.BytesIO()
+    Image.new('RGB', tamanho, cor).save(saida, 'PNG')
+    return saida.getvalue()
+
+
+def texto_do_pdf(conteudo: bytes) -> str:
+    leitor = PdfReader(io.BytesIO(conteudo))
+    return '\n'.join(pagina.extract_text() for pagina in leitor.pages)
+
+
+def limpo(texto: str) -> str:
+    return re.sub(r'\s+', '', texto)
+
+
+class Modelo(Base):
+    def modelo(self, **extra):
+        m = dossie.montar(self.root, 'alpha', self.record['id'], agora=AGORA, **extra)
+        m['geracao'] = {'id': 'Z' + 'a' * 32, 'numero': 1, 'versao': 'interno', 'destinatario': None, 'gerado_por': 'Ana Lima', 'gerado_em_utc': AGORA.isoformat()}
+        m['vlado'] = {'versao_dos_prompts': '1.5.0', 'commit': 'a' * 40}
+        m['pacote'] = {'arquivos': [{'caminho': 'originais/D001.txt', 'sha256': 'b' * 64, 'bytes': 3, 'documento_id': 'D001', 'tipo': 'original'}], 'nao_incluidos': []}
+        return m
+
+    def com_pagina(self, modelo, pagina=2):
+        """A fixture não tem PDF: a primeira evidência é dada como da página ``pagina`` de um PDF de 3 páginas, para o recorte."""
+        for a in modelo['afirmacoes']:
+            for e in a['evidencias']:
+                if e.get('disponivel'):
+                    e['localizador'] = {**e['localizador'], 'pagina_pdf': pagina}
+                    e['documento']['paginas'] = 3
+        return modelo
+
+
+class PdfTest(Modelo):
+    def test_o_pdf_e_a4_tem_cabecalho_rodape_e_total_de_paginas(self):
+        pdf = dossie_pdf.gerar_pdf(self.modelo())
+        self.assertTrue(pdf.startswith(b'%PDF'))
+        leitor = PdfReader(io.BytesIO(pdf))
+        self.assertGreaterEqual(len(leitor.pages), 3)
+        caixa = leitor.pages[0].mediabox
+        self.assertEqual((round(float(caixa.width)), round(float(caixa.height))), (595, 842))
+        total = len(leitor.pages)
+        for n, pagina in enumerate(leitor.pages, 1):
+            texto = pagina.extract_text()
+            self.assertIn('Dossiê de verificação · interno · versão 1 · Reportagem sintética', texto, n)
+            self.assertIn(f'Página {n} de {total}', texto, n)
+            self.assertIn('gerado em 29/11/2026, 15h00 UTC (12h00 em Brasília)', texto, n)
+
+    def test_o_pdf_traz_a_capa_o_resumo_e_as_declaracoes_fixas(self):
+        texto = limpo(texto_do_pdf(dossie_pdf.gerar_pdf(self.modelo())))
+        for trecho in ('Dossiê de verificação', 'Antes da publicação: texto da versão 1 na Mesa, não o publicado.', 'Resumo da apuração',
+                       '3 afirmações: 1 sustentadas, 1 com suporte parcial, 1 sem suporte documental, 0 apoiadas em fonte protegida',
+                       'Declarações fixas', 'Este dossiê não é parecer jurídico.', 'carimbo do tempo de terceiro',
+                       'O hash SHA-256 prova que o arquivo não mudou desde o recebimento'):
+            self.assertIn(limpo(trecho), texto, trecho)
+
+    def test_cada_estado_tem_sinal_e_palavra_nunca_so_cor(self):
+        texto = texto_do_pdf(dossie_pdf.gerar_pdf(self.modelo()))
+        for sinal, palavra in (('[+]', 'Sustentada'), ('[±]', 'Suporte parcial'), ('[–]', 'Sem suporte documental')):
+            self.assertIn(f'{sinal} {palavra}', texto)
+
+    def test_o_pdf_e_o_json_trazem_os_mesmos_campos(self):
+        """R-DOS-10: o PDF e o JSON saem dos mesmos dados; tudo o que o modelo diz de cada afirmação aparece no PDF."""
+        self.classificar(0)
+        modelo = json.loads(json.dumps(self.modelo()))
+        pdf = limpo(texto_do_pdf(dossie_pdf.gerar_pdf(modelo)))
+        for campo in dossie_pdf.campos_do_pdf(modelo):
+            self.assertIn(limpo(dossie_pdf.seguro(campo)), pdf, campo)
+        self.assertGreater(len(dossie_pdf.campos_do_pdf(modelo)), 12)
+
+    def test_o_hash_do_original_sai_inteiro_em_grupos_de_oito(self):
+        modelo = self.modelo()
+        e = modelo['afirmacoes'][0]['evidencias'][0]
+        texto = texto_do_pdf(dossie_pdf.gerar_pdf(modelo))
+        self.assertEqual(dossie_pdf.hash_em_grupos('a' * 64), ' '.join(['a' * 8] * 8))
+        self.assertIn(limpo(e['hash_do_original']), limpo(texto))
+
+    def test_o_pdf_e_deterministico(self):
+        modelo = self.modelo()
+        self.assertEqual(dossie_pdf.gerar_pdf(modelo), dossie_pdf.gerar_pdf(modelo))
+        outro = self.modelo()
+        outro['cabecalho']['titulo'] = 'Outro título'
+        self.assertNotEqual(dossie_pdf.gerar_pdf(modelo), dossie_pdf.gerar_pdf(outro))
+
+    def test_data_e_hora_saem_em_utc_e_em_brasilia(self):
+        self.assertEqual(dossie_pdf.data_hora('2026-11-26T17:40:00+00:00'), '26/11/2026, 17h40 UTC (14h40 em Brasília)')
+        self.assertEqual(dossie_pdf.data_hora('2026-11-26T17:40:00Z'), '26/11/2026, 17h40 UTC (14h40 em Brasília)')
+        self.assertEqual(dossie_pdf.data_hora(None), 'não registrado')
+
+    def test_caractere_que_a_fonte_padrao_nao_tem_nao_derruba_o_pdf(self):
+        modelo = self.modelo()
+        modelo['afirmacoes'][0]['trecho_publicado'] = None
+        modelo['afirmacoes'][0]['frase_da_mesa'] = 'Фраза 😀 com <b>marcação</b> & símbolos “aspas”.'
+        pdf = dossie_pdf.gerar_pdf(modelo)
+        self.assertIn('marcação', texto_do_pdf(pdf))
+
+    def test_a_afirmacao_incompleta_aparece_com_o_que_falta(self):
+        texto = limpo(texto_do_pdf(dossie_pdf.gerar_pdf(self.modelo())))
+        self.assertIn(limpo('Incompleta: falta o tipo de enunciado.'), texto)
+        self.assertIn(limpo('Incompleta: falta o registro do outro lado.'), texto)
+        self.assertIn(limpo('Sem registro de busca do outro lado.'), texto)
+
+    def test_fonte_protegida_sai_sem_nome_no_pdf(self):
+        doc = __import__('caderno').documentos(self.root, 'alpha')['documentos'][0]
+        origens.registrar(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'documento_id': 'D001', 'documento_sha256': doc['sha256'],
+                                      'tipo': 'fonte_protegida'}, CONTA)
+        texto = texto_do_pdf(dossie_pdf.gerar_pdf(self.modelo()))
+        self.assertNotIn(doc['nome_recebido'], texto)
+        self.assertIn('Documento de fonte protegida D001', texto)
+        self.assertIn('Apoiada em fonte protegida', texto)
+
+
+class RecorteTest(Modelo):
+    def test_o_recorte_entra_ao_lado_do_trecho_e_sem_ele_o_pdf_diz_que_nao_ha_imagem(self):
+        modelo = self.com_pagina(self.modelo())
+        e = modelo['afirmacoes'][0]['evidencias'][0]
+        sem = PdfReader(io.BytesIO(dossie_pdf.gerar_pdf(modelo)))
+        self.assertIn(limpo(dossie_pdf.INDISPONIVEL), limpo('\n'.join(p.extract_text() for p in sem.pages)))
+        self.assertEqual(sum(len(p.images) for p in sem.pages), 0)
+        chave = dossie_pdf.chave_do_recorte(e['documento_id'], 2, e['trecho'])
+        com = PdfReader(io.BytesIO(dossie_pdf.gerar_pdf(modelo, {chave: png()})))
+        self.assertGreaterEqual(sum(len(p.images) for p in com.pages), 1)
+
+    def test_a_chave_do_recorte_ignora_espacos(self):
+        self.assertEqual(dossie_pdf.chave_do_recorte('D1', 2, ' a  b\n c '), dossie_pdf.chave_do_recorte('D1', 2, 'a b c'))
+        self.assertNotEqual(dossie_pdf.chave_do_recorte('D1', 2, 'a'), dossie_pdf.chave_do_recorte('D1', 3, 'a'))
+
+    def test_obter_recortes_chama_o_recortador_com_o_original_conferido_e_guarda_os_metadados(self):
+        modelo = self.com_pagina(self.modelo())
+        chamadas = []
+
+        def recortador(pdf, pagina, trecho, **kw):
+            chamadas.append((Path(pdf).name, pagina, trecho))
+            return {'png': png(), 'achou': True, 'retangulo': [10, 20, 110, 80], 'pagina_largura': 595, 'pagina_altura': 842}
+
+        recortes, meta = dossies.obter_recortes(self.root, 'alpha', modelo, recortador)
+        self.assertEqual(chamadas[0][1:], (2, 'A fonte declara valor 12.'))
+        self.assertTrue(chamadas[0][0].endswith('texto.txt'))
+        self.assertEqual(len(chamadas), len({c[2] for c in chamadas}), 'o mesmo trecho não é recortado duas vezes')
+        self.assertEqual((meta[0]['documento_id'], meta[0]['pagina_pdf'], meta[0]['achou'], meta[0]['retangulo']), ('D001', 2, True, [10, 20, 110, 80]))
+        self.assertRegex(meta[0]['png_sha256'], r'^[a-f0-9]{64}$')
+        self.assertEqual(len(recortes), len(meta))
+
+    def test_original_que_mudou_impede_o_recorte_antes_de_chamar_o_recortador(self):
+        import caderno
+        modelo = self.com_pagina(self.modelo())
+        origem, _ = caderno.contexto(self.root, 'alpha')
+        doc = next(d for d in origem['manifesto']['documentos'] if d['id'] == 'D001')
+        caminho = caderno._original(self.root, origem, 'D001', doc['sha256'])[0]
+        caminho.write_bytes(caminho.read_bytes() + b'x')
+        chamadas = []
+        with self.assertRaises(ValueError):
+            dossies.obter_recortes(self.root, 'alpha', modelo, lambda *a, **k: chamadas.append(a) or {'png': png()})
+        self.assertEqual(chamadas, [])
+
+    def test_sem_processo_isolado_o_dossie_sai_sem_imagem_e_nao_tenta_de_novo(self):
+        modelo = self.com_pagina(self.modelo())
+        chamadas = []
+
+        def indisponivel(*a, **k):
+            chamadas.append(a)
+            raise ValueError('O recorte do original não está disponível neste ambiente.')
+
+        recortes, meta = dossies.obter_recortes(self.root, 'alpha', modelo, indisponivel)
+        self.assertEqual((recortes, meta, len(chamadas)), ({}, [], 1))
+        self.assertEqual(dossies.obter_recortes(self.root, 'alpha', modelo, None), ({}, []))
+
+    def test_erro_de_um_recorte_nao_derruba_os_outros(self):
+        modelo = self.com_pagina(self.modelo())
+
+        def com_erro(pdf, pagina, trecho, **kw):
+            if 'valor 12' in trecho:
+                raise ValueError('Página fora do PDF.')
+            return {'png': png(), 'achou': False, 'retangulo': [0, 0, 595, 842]}
+
+        recortes, meta = dossies.obter_recortes(self.root, 'alpha', modelo, com_erro)
+        self.assertGreaterEqual(len(meta), 1)
+        self.assertFalse(any('valor 12' in k[2] for k in recortes))
+
+    def test_documento_de_fonte_protegida_nunca_tem_recorte(self):
+        import caderno
+        doc = caderno.documentos(self.root, 'alpha')['documentos'][0]
+        origens.registrar(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'documento_id': 'D001', 'documento_sha256': doc['sha256'],
+                                      'tipo': 'fonte_protegida'}, CONTA)
+        modelo = self.com_pagina(self.modelo())
+        chamadas = []
+        dossies.obter_recortes(self.root, 'alpha', modelo, lambda *a, **k: chamadas.append(a) or {'png': png()})
+        self.assertEqual(chamadas, [])
+
+    def test_o_limite_de_recortes_por_dossie(self):
+        modelo = self.com_pagina(self.modelo())
+        base = modelo['afirmacoes'][0]['evidencias'][0]
+        modelo['afirmacoes'][0]['evidencias'] = [{**base, 'trecho': f'Trecho número {n}.'} for n in range(dossies.LIMITE_DE_RECORTES + 20)]
+        chamadas = []
+        dossies.obter_recortes(self.root, 'alpha', modelo, lambda *a, **k: chamadas.append(a) or {'png': png()})
+        self.assertLessEqual(len(chamadas), dossies.LIMITE_DE_RECORTES)
+
+
+class GeracaoComPdfTest(Modelo):
+    def test_a_geracao_traz_o_pdf_no_pacote_no_registro_e_no_hashes(self):
+        g = dossies.gerar_interno(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'texto_id': self.record['id']}, CONTA, AGORA,
+                                  recortador=None)
+        conteudo = dossies.arquivo(self.root, 'alpha', g['id'], 'pacote')[0]
+        z = zipfile.ZipFile(io.BytesIO(conteudo))
+        pdf = z.read('dossie.pdf')
+        self.assertEqual(g['pdf_sha256'], dossie_pacote.sha256_de(pdf))
+        self.assertIn(f'{g["pdf_sha256"]}  dossie.pdf', z.read('hashes.txt').decode('utf-8'))
+        self.assertEqual(dossies.arquivo(self.root, 'alpha', g['id'], 'pdf')[0], pdf)
+        self.assertEqual(dossies.arquivo(self.root, 'alpha', g['id'], 'pdf')[2], 'application/pdf')
+        j = json.loads(z.read('dossie.json'))
+        self.assertEqual(j['pacote']['recortes'], [])
+        self.assertIn('Dossiê de verificação · interno · versão 1', texto_do_pdf(pdf))
+
+    def test_o_pdf_do_pacote_e_o_json_dele_dizem_o_mesmo(self):
+        g = dossies.gerar_interno(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'texto_id': self.record['id']}, CONTA, AGORA,
+                                  recortador=None)
+        z = zipfile.ZipFile(io.BytesIO(dossies.arquivo(self.root, 'alpha', g['id'], 'pacote')[0]))
+        modelo, pdf = json.loads(z.read('dossie.json')), limpo(texto_do_pdf(z.read('dossie.pdf')))
+        for campo in dossie_pdf.campos_do_pdf(modelo):
+            self.assertIn(limpo(dossie_pdf.seguro(campo)), pdf, campo)
+        self.assertIn(limpo('Gerado por'), pdf)
+
+    def test_o_recortador_padrao_e_o_do_processo_isolado_e_a_mesa_nao_abre_pdf(self):
+        """SEG-01: nenhum módulo do dossiê importa o PyMuPDF; o recorte vem de ``fila_extracao.recortar_pagina`` (processo isolado)."""
+        for nome in ('dossie.py', 'dossies.py', 'dossie_pdf.py', 'dossie_pacote.py', 'rotas_dossie.py'):
+            fonte = (SCRIPTS / nome).read_text(encoding='utf-8')
+            self.assertIsNone(re.search(r'^\s*(import|from)\s+(fitz|pymupdf)\b', fonte, re.M | re.I), nome)
+        import fila_extracao
+        with patch.object(fila_extracao, 'recortar_pagina', create=True) as falso:
+            falso.return_value = {'png': png(), 'achou': True, 'retangulo': [0, 0, 1, 1]}
+            self.assertIs(dossies._recortador_padrao(), falso)
+
+    def test_a_geracao_usa_o_recortador_injetado_e_registra_os_recortes_no_json(self):
+        modelo_base = dossie.montar(self.root, 'alpha', self.record['id'], agora=AGORA)
+        self.assertTrue(modelo_base['afirmacoes'])
+
+        with patch.object(dossies, 'obter_recortes', side_effect=lambda r, c, m, rec: ({}, [{'documento_id': 'D001', 'pagina_pdf': 2, 'achou': True, 'retangulo': [1, 2, 3, 4],
+                                                                                           'png_sha256': 'c' * 64}])):
+            g = dossies.gerar_interno(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'texto_id': self.record['id']}, CONTA, AGORA)
+        z = zipfile.ZipFile(io.BytesIO(dossies.arquivo(self.root, 'alpha', g['id'], 'pacote')[0]))
+        self.assertEqual(json.loads(z.read('dossie.json'))['pacote']['recortes'][0]['png_sha256'], 'c' * 64)
+
+
+class RotasPdfTest(Modelo):
+    def test_a_rota_gera_com_pdf_e_a_lista_o_oferece(self):
+        g = rotas_dossie.executar(self.root, 'dossie-gerar-interno', {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'texto_id': self.record['id'], 'autor': 'x'}, CONTA)
+        self.assertIn('pdf', g['arquivos_para_baixar'])
+        self.assertRegex(g['pdf_sha256'], r'^[a-f0-9]{64}$')
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,0 +1,399 @@
+"""O PDF do dossiê de verificação (D4; R-DOS-4, R-DOS-10).
+
+Escreve, com o reportlab (que só escreve), o PDF legível do modelo de ``dossie.montar``: A4 retrato, margens de 20 mm, texto preto sobre
+branco, cinza só em filetes, nenhum estado só por cor (cada um tem sinal e palavra). Cabeçalho de toda página, rodapé com "Página X de Y" e a hora
+em UTC e em Brasília. Capa com a identificação, o resumo e as declarações fixas; uma seção por afirmação publicada, na ordem do texto, com o
+trecho, o estado, as evidências (cada uma com o trecho citado ao lado do **recorte do original**), o outro lado, o histórico e as limitações; e os
+anexos A a D (E, das tarjas, é da versão de entrega).
+
+**Este módulo não abre PDF.** O recorte do original (a página recortada na área do trecho) é feito por quem roda no processo isolado da extração
+(SEG-01; ``fila_extracao.recortar_pagina``, com o PyMuPDF): aqui só chega o PNG pronto, por um ``recortador`` injetado. Sem recortador, ou onde o
+processo isolado não sobe, a evidência sai com a frase "Imagem do original indisponível neste ambiente", nunca com um PDF aberto na Mesa. O PDF é
+determinístico: o mesmo modelo dá os mesmos bytes. Sem modelo de IA e sem rede.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import io
+import re
+from xml.sax.saxutils import escape
+
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_LEFT
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import mm
+from reportlab.pdfgen import canvas as pdfcanvas
+from reportlab.platypus import (BaseDocTemplate, Frame, Image, KeepTogether, PageBreak, PageTemplate, Paragraph, Spacer, Table,
+                                TableStyle)
+
+BRASILIA = timezone(timedelta(hours=-3), 'Brasília')
+SINAIS = {'sustentada': '[+]', 'parcial': '[±]', 'sem_suporte_documental': '[–]', 'apoiada_em_fonte_protegida': '[#]'}
+LARGURA = A4[0] - 40 * mm
+LIMITE_DO_RECORTE_PX = 4_000_000
+INDISPONIVEL = 'Imagem do original indisponível neste ambiente.'
+
+
+def seguro(valor) -> str:
+    """Texto para as fontes padrão do PDF (Latin-1/cp1252): o que elas não têm vira "?", nunca um quadrado nem um erro."""
+    return str(valor if valor is not None else '').encode('cp1252', errors='replace').decode('cp1252')
+
+
+def _p(texto) -> str:
+    return escape(seguro(texto))
+
+
+def hash_em_grupos(valor, tamanho=8) -> str:
+    return ' '.join(valor[i:i + tamanho] for i in range(0, len(valor or ''), tamanho)) if valor else ''
+
+
+def data_hora(utc_iso) -> str:
+    """``26/11/2026, 17h40 UTC (14h40 em Brasília)``: toda data e hora do dossiê sai nos dois fusos."""
+    if not utc_iso:
+        return 'não registrado'
+    d = datetime.fromisoformat(str(utc_iso).replace('Z', '+00:00')).astimezone(timezone.utc)
+    b = d.astimezone(BRASILIA)
+    return f'{d:%d/%m/%Y}, {d:%H}h{d:%M} UTC ({b:%H}h{b:%M} em Brasília)'
+
+
+def so_data(iso) -> str:
+    return datetime.fromisoformat(iso).strftime('%d/%m/%Y') if iso else 'não registrado'
+
+
+def _estilos():
+    base = getSampleStyleSheet()
+    mk = lambda nome, pai='Normal', **k: ParagraphStyle(nome, parent=base[pai], **k)
+    return {
+        'corpo': mk('corpo', fontName='Helvetica', fontSize=9.5, leading=12.5, alignment=TA_LEFT),
+        'pequeno': mk('pequeno', fontName='Helvetica', fontSize=8, leading=10.5, textColor=colors.HexColor('#444444')),
+        'h1': mk('h1', 'Heading1', fontName='Helvetica-Bold', fontSize=17, leading=21, spaceAfter=6),
+        'h2': mk('h2', 'Heading2', fontName='Helvetica-Bold', fontSize=12.5, leading=16, spaceBefore=8, spaceAfter=4),
+        'h3': mk('h3', 'Heading3', fontName='Helvetica-Bold', fontSize=10, leading=13, spaceBefore=4, spaceAfter=2),
+        'trecho': mk('trecho', fontName='Times-Italic', fontSize=12, leading=15, leftIndent=10 * mm, rightIndent=4 * mm, spaceBefore=3, spaceAfter=4),
+        'citado': mk('citado', fontName='Times-Italic', fontSize=10, leading=12.5),
+        'mono': mk('mono', fontName='Courier', fontSize=7.6, leading=9.4),
+        'caixa': mk('caixa', fontName='Helvetica', fontSize=9, leading=11.5),
+    }
+
+
+class _Numerado(pdfcanvas.Canvas):
+    """Canvas que sabe o total de páginas: o rodapé diz "Página X de Y"."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._estados = []
+
+    def showPage(self):
+        self._estados.append(dict(self.__dict__))
+        self._startPage()
+
+    def save(self):
+        total = len(self._estados)
+        for estado in self._estados:
+            self.__dict__.update(estado)
+            self._rodape(total)
+            super().showPage()
+        super().save()
+
+    def _rodape(self, total):
+        self.setFont('Helvetica', 7.5)
+        self.setFillColor(colors.HexColor('#444444'))
+        self.drawString(20 * mm, 11 * mm, seguro(f'Página {self._pageNumber} de {total}'))
+        self.drawRightString(A4[0] - 20 * mm, 11 * mm, seguro(f'gerado em {self._gerado}'))
+
+
+def _rotulo_da_versao(modelo) -> str:
+    return 'para entrega' if modelo.get('versao') == 'entrega' else 'interno'
+
+
+def _numero(modelo):
+    return (modelo.get('geracao') or {}).get('numero') or 1
+
+
+def _cabecalho(modelo):
+    texto = f'Dossiê de verificação · {_rotulo_da_versao(modelo)} · versão {_numero(modelo)} · {modelo["cabecalho"]["titulo"]}'
+
+    def desenhar(canvas, doc):
+        canvas.saveState()
+        canvas.setFont('Helvetica', 7.5)
+        canvas.setFillColor(colors.HexColor('#444444'))
+        canvas.drawString(20 * mm, A4[1] - 12 * mm, seguro(texto)[:130])
+        canvas.setStrokeColor(colors.HexColor('#BBBBBB'))
+        canvas.setLineWidth(0.5)
+        canvas.line(20 * mm, A4[1] - 14 * mm, A4[0] - 20 * mm, A4[1] - 14 * mm)
+        canvas.line(20 * mm, 14 * mm, A4[0] - 20 * mm, 14 * mm)
+        canvas.restoreState()
+    return desenhar
+
+
+def _tabela(linhas, larguras, estilo_extra=()):
+    t = Table(linhas, colWidths=larguras, hAlign='LEFT')
+    t.setStyle(TableStyle([('VALIGN', (0, 0), (-1, -1), 'TOP'), ('FONTSIZE', (0, 0), (-1, -1), 9), ('LEFTPADDING', (0, 0), (-1, -1), 3),
+                           ('RIGHTPADDING', (0, 0), (-1, -1), 3), ('TOPPADDING', (0, 0), (-1, -1), 2), ('BOTTOMPADDING', (0, 0), (-1, -1), 2), *estilo_extra]))
+    return t
+
+
+def _caixa(elementos):
+    t = Table([[elementos]], colWidths=[LARGURA])
+    t.setStyle(TableStyle([('BOX', (0, 0), (-1, -1), 0.7, colors.HexColor('#888888')), ('LEFTPADDING', (0, 0), (-1, -1), 6), ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                           ('TOPPADDING', (0, 0), (-1, -1), 5), ('BOTTOMPADDING', (0, 0), (-1, -1), 5)]))
+    return t
+
+
+def _imagem(png: bytes, largura_max: float):
+    """A imagem do recorte, na largura que cabe, sem passar de meia página de altura."""
+    from reportlab.lib.utils import ImageReader
+    leitor = ImageReader(io.BytesIO(png))
+    larg, alt = leitor.getSize()
+    if larg * alt > LIMITE_DO_RECORTE_PX:
+        return None
+    escala = min(largura_max / larg, (110 * mm) / alt, 1.0 if larg > largura_max else largura_max / larg)
+    return Image(io.BytesIO(png), width=larg * escala, height=alt * escala)
+
+
+def chave_do_recorte(documento_id, pagina, trecho) -> tuple:
+    return (documento_id, pagina, ' '.join(str(trecho or '').split()))
+
+
+def _evidencia(e, est, recortes):
+    """Uma evidência numa caixa com filete: documento, força, localizador, trecho e recorte lado a lado, origem do texto da página, hashes, origem,
+    recebimento, captura web e de onde vem o suporte. A que não se resolve mais continua listada, com o motivo."""
+    if not e.get('disponivel'):
+        return _caixa([Paragraph(f'<b>Evidência indisponível:</b> {_p(e.get("erro"))}', est['caixa']),
+                       Paragraph(_p(f'Papel: {e.get("papel")} · documento {e.get("documento_id")}'), est['pequeno'])])
+    d = e['documento']
+    nome = d['rotulo'] or f'{d["id"]} · {d["nome"]}'
+    cabeca = [Paragraph(f'<b>{_p(nome)}</b>', est['caixa']),
+              Paragraph(_p(f'Natureza do documento: {d["natureza_do_documento"] or "não informada"} · órgão: {d["orgao_emissor"] or "não informado"}'), est['pequeno']),
+              Paragraph(_p(f'Força da evidência: {e["forca"] or "não classificada"} · papel: {e["papel"]}'), est['pequeno']),
+              Paragraph(_p(f'Localizador: {(e["localizador"] or {}).get("legivel")}'), est['pequeno'])]
+    chave = chave_do_recorte(e['documento_id'], (e['localizador'] or {}).get('pagina_pdf'), e['trecho'])
+    png = recortes.get(chave)
+    esquerda = [Paragraph(f'“{_p(e["trecho"])}”', est['citado'])]
+    direita = []
+    if isinstance(chave[1], int):
+        imagem = _imagem(png, LARGURA * 0.46) if png else None
+        direita = [imagem] if imagem else [Paragraph(_p(INDISPONIVEL), est['pequeno'])]
+    lado = Table([[esquerda, direita]], colWidths=[LARGURA * 0.48 if direita else LARGURA - 12, LARGURA * 0.48 if direita else 0])
+    lado.setStyle(TableStyle([('VALIGN', (0, 0), (-1, -1), 'TOP'), ('LEFTPADDING', (0, 0), (-1, -1), 0), ('RIGHTPADDING', (0, 0), (-1, -1), 4)]))
+    pagina = e['texto_da_pagina']
+    if pagina['origem'] == 'ocr':
+        motor = pagina.get('ocr_motor') or {}
+        c = pagina.get('conferencia')
+        quem = (f'conferido no original por {c["conferido_por"]} em {so_data(c["conferido_em_utc"][:10])}' if c else 'OCR não conferido')
+        origem = f'OCR: {motor.get("motor", "motor não registrado")} {" ".join(f"{k} {v}" for k, v in (motor.get("versoes") or {}).items())} · {quem}'
+    elif pagina['origem'] == 'texto_nativo':
+        origem = 'Texto do próprio arquivo'
+    else:
+        origem = 'Origem do texto da página não registrada'
+    o = e.get('origem_do_documento')
+    if o is None:
+        origem_doc = 'Origem não registrada'
+    elif o['tipo'] == 'download':
+        origem_doc = f'Baixado de {o["url"]} em {data_hora(o["baixado_em"]["utc"])}'
+    elif o['tipo'] == 'resposta_lai':
+        origem_doc = f'Resposta de LAI, protocolo {o["protocolo"]}, de {so_data(o["respondido_em"])}'
+    elif o['tipo'] == 'remetente_institucional':
+        origem_doc = f'Enviado por {o["remetente"]}'
+    else:
+        origem_doc = 'Fonte protegida, sob guarda do responsável editorial'
+    rec = e.get('recebido_no_vlado')
+    recebido = f'Recebido no Vlado em {data_hora(rec["recebido_em_utc"])}, lote {rec["lote_id"]}' if rec else 'Recebimento não registrado'
+    base = [Paragraph(_p(origem), est['pequeno']), Paragraph(_p(origem_doc), est['pequeno']), Paragraph(_p(recebido), est['pequeno']),
+            Paragraph('SHA-256 do original:', est['pequeno']), Paragraph(_p(hash_em_grupos(e['hash_do_original'])), est['mono'])]
+    if e.get('hash_do_derivado'):
+        base += [Paragraph('SHA-256 do derivado:', est['pequeno']), Paragraph(_p(hash_em_grupos(e['hash_do_derivado'])), est['mono'])]
+    if e.get('captura_web'):
+        c = e['captura_web']
+        base += [Paragraph(_p(f'Captura web: pedida em {c["url_solicitada"]}, final {c["url_final"]}, acessada em {data_hora(c["acessado_em_utc"])}, '
+                              f'status HTTP {c["status_http"]}. {c["nota"]}'), est['pequeno'])]
+    suporte = ('Da revisão da IA' if e['de_onde_vem_o_suporte'] == 'ia' else 'Alterado por pessoa' if e['alterado_por_pessoa'] else 'Escolhido por pessoa ou pela IA')
+    base.append(Paragraph(_p(f'De onde vem o suporte: {suporte}'), est['pequeno']))
+    return _caixa([*cabeca, Spacer(1, 3), lado, Spacer(1, 3), *base])
+
+
+def _afirmacao(a, i, total, est, recortes, publicado):
+    sinal = SINAIS[a['estado_do_suporte']]
+    pub = a['trecho_publicado']
+    partes = [Paragraph(f'{_p(a["identificador"])} <font size="8" color="#555555">({i}/{total})</font>', est['h2'])]
+    if pub:
+        partes.append(Paragraph(f'“{_p(pub["texto"])}”', est['trecho']))
+        partes.append(Paragraph(_p(f'parágrafo {pub["paragrafo"]}' + (' · frase publicada parecida com a da Mesa, a pessoa confere' if pub['estado_da_ligacao'] == 'alterada' else '')), est['pequeno']))
+    else:
+        partes.append(Paragraph(f'“{_p(a["frase_da_mesa"])}”', est['trecho']))
+        partes.append(Paragraph('Antes da publicação: frase do texto da Mesa, não a publicada.', est['pequeno']))
+    enunciado = a['tipo_de_enunciado']
+    partes.append(Paragraph(_p(f'Tipo de enunciado: {enunciado["rotulo"] if enunciado else "não classificado"}'), est['corpo']))
+    partes.append(Paragraph(f'<b>{_p(sinal)} {_p(a["rotulo_do_estado"])}</b>', est['corpo']))
+    q = a['quem_decidiu']
+    partes.append(Paragraph(_p(f'Conferida por pessoa: {q["por"]}, {data_hora(q["em_utc"])}' if q['quem'] == 'pessoa' else 'Só revisão da IA, sem conferência humana'), est['pequeno']))
+    if a['justificativa_do_editor']:
+        j = a['justificativa_do_editor']
+        partes.append(Paragraph(_p(f'Justificativa do editor: {j["tipo"].replace("_", " ")} — {j["motivo"]}'), est['pequeno']))
+    for rotulo in a['faltam_rotulos']:
+        partes.append(Paragraph(f'<b>Incompleta:</b> {_p(rotulo)}.', est['corpo']))
+    if enunciado and enunciado.get('atribuicao'):
+        at = enunciado['atribuicao']
+        partes.append(Paragraph(_p(f'Atribuição: {at["quem"]}' + (f', {at["onde"]}' if at['onde'] else '') + f'; identificada na matéria: {"sim" if at["identificada_na_materia"] else "não"}'), est['corpo']))
+    if enunciado and enunciado.get('calculo'):
+        c = enunciado['calculo']
+        ops = '; '.join(f'{o["rotulo"]} = {o["valor"]}' + (f' ({o["localizador"]})' if o['localizador'] else '') for o in c['operandos'])
+        partes.append(Paragraph(_p(f'Cálculo: {c["formula"]} · operandos: {ops} · resultado: {c["resultado"]} {c["unidade"]} · conferido por {enunciado["marca"]["autor"]}'), est['corpo']))
+    partes.append(Paragraph('Evidências', est['h3']))
+    if not a['evidencias']:
+        partes.append(Paragraph('Nenhuma evidência ligada a esta afirmação.', est['pequeno']))
+    for e in a['evidencias']:
+        partes += [_evidencia(e, est, recortes), Spacer(1, 3)]
+    contra = a['o_que_os_documentos_trazem_contra'] if 'o_que_os_documentos_trazem_contra' in a else a['o_que_o_corpus_traz_contra']
+    partes.append(Paragraph('O que os documentos trazem contra', est['h3']))
+    partes.append(Paragraph(_p('Nada encontrado nas buscas. ' + contra['ressalva']) if contra['nada_encontrado'] else
+                            _p(f'{len(contra["evidencias"])} evidência(s) de papel "contradição", listadas acima.'), est['corpo']))
+    partes.append(Paragraph('Outro lado', est['h3']))
+    if not a['outro_lado']['contatos']:
+        partes.append(Paragraph(_p(a['outro_lado']['aviso']), est['corpo']))
+    for c in a['outro_lado']['contatos']:
+        k = c['contato']
+        linha = f'{k["quem"]} · {data_hora(c["contatado_em"]["utc"])} · canal: {c["canal_outro"] or c["canal"]} · prazo dado: {so_data(k["prazo"]) if k["prazo"] else "não definido"}'
+        if c['resposta']:
+            r = c['resposta']
+            linha += f' · resposta ({"literal" if r["forma"] == "literal" else "resumo"}, {so_data(r["recebida_em"])}): “{r["texto"]}”'
+            if c['uso_na_materia']:
+                linha += f' · na matéria: {c["uso_na_materia"]}'
+        elif c['sem_resposta_ate']:
+            linha += f' · sem resposta até {so_data(c["sem_resposta_ate"])}'
+        else:
+            linha += ' · aguardando resposta'
+        partes.append(Paragraph(_p(linha), est['corpo']))
+    h = a['historico']
+    partes.append(Paragraph('Histórico', est['h3']))
+    for v in h['versoes_da_afirmacao']:
+        partes.append(Paragraph(_p(f'Versão {v["versao_do_texto"]} do texto · {v["autor"]} · {data_hora(v["em_utc"])}' + (' · reaberta' if v['reaberta'] else '')), est['pequeno']))
+    for c in h['correcoes_publicadas']:
+        partes.append(Paragraph(_p(f'Correção publicada em {data_hora(c["em"]["utc"])}: {c["o_que_mudou"]}'), est['pequeno']))
+    if a['limitacoes']:
+        partes.append(Paragraph('Limitações', est['h3']))
+        partes += [Paragraph(_p(f'• {x}'), est['pequeno']) for x in a['limitacoes']]
+    if a['pedido_de_ajuste_aberto'] and 'interno' == publicado:
+        p = a['pedido_de_ajuste_aberto']
+        partes.append(Paragraph(_p(f'! Ajuste pedido por {p["responsavel"]}: «{p["observacao"]}»'), est['corpo']))
+    return partes
+
+
+def _capa(modelo, est):
+    c = modelo['cabecalho']
+    r = modelo['resumo']
+    g = modelo.get('geracao') or {}
+    v = modelo.get('vlado') or {}
+    pub = c['publicacao']
+    itens = [Paragraph('Dossiê de verificação', est['h1']),
+             Paragraph(_p(f'{_rotulo_da_versao(modelo).capitalize()} · versão {_numero(modelo)} · {c["titulo"]}'), est['h2'])]
+    if c['antes_da_publicacao']:
+        itens.append(_caixa([Paragraph(_p(c['aviso_antes_da_publicacao']), est['caixa'])]))
+        itens.append(Spacer(1, 4))
+    linhas = [['Apuração', modelo['caso']], ['Versão do texto na Mesa', str(c['versao_do_texto_na_mesa'])], ['Corpus', c['corpus_id']],
+              ['SHA-256 do manifesto', hash_em_grupos(c['manifesto_sha256'])], ['Snapshot', hash_em_grupos(c['snapshot_sha256']) or 'não registrado'],
+              ['Análises usadas', ', '.join(c['rodadas_usadas']) or 'nenhuma'], ['Vlado', f'prompts {v.get("versao_dos_prompts", "?")}' + (f' · commit {v["commit"]}' if v.get('commit') else '')]]
+    ia = c.get('ia_como_informada_no_registro_da_rodada') or {}
+    for rodada, info in ia.items():
+        linhas.append([f'IA ({rodada})', 'como informado no registro da análise: ' + (', '.join(f'{k} {val}' for k, val in info.items()) if info else 'não registrado')])
+    if pub:
+        linhas += [['Veículo', pub['veiculo']], ['Autores', ', '.join(pub['autores'])], ['URL', pub['url']], ['Publicada em', data_hora(pub['publicado_em']['utc'])],
+                   ['SHA-256 do texto publicado', hash_em_grupos(pub['texto_sha256'])]]
+    linhas += [['Gerado por', g.get('gerado_por', 'não registrado')], ['Gerado em', data_hora(modelo['gerado_em_utc'])]]
+    if g.get('destinatario'):
+        linhas.append(['Para', g['destinatario']])
+    itens.append(_tabela([[Paragraph(f'<b>{_p(a)}</b>', est['pequeno']), Paragraph(_p(b), est['mono'] if 'SHA' in a or a == 'Snapshot' else est['pequeno'])] for a, b in linhas],
+                         [45 * mm, LARGURA - 45 * mm], [('LINEBELOW', (0, 0), (-1, -1), 0.25, colors.HexColor('#CCCCCC'))]))
+    itens += [Spacer(1, 6), Paragraph('Resumo da apuração', est['h2'])]
+    pe = r['por_estado']
+    itens.append(Paragraph(_p(f'{r["afirmacoes"]} afirmações: {pe["sustentada"]} sustentadas, {pe["parcial"]} com suporte parcial, '
+                              f'{pe["sem_suporte_documental"]} sem suporte documental, {pe["apoiada_em_fonte_protegida"]} apoiadas em fonte protegida. '
+                              f'Incompletas: {r["incompletas"]}. Outro lado: {r["outro_lado"]["procurados"]} procurados, {r["outro_lado"]["responderam"]} responderam.'), est['corpo']))
+    itens.append(Paragraph(_p(f'Documentos usados: {r["documentos_usados"]} · páginas citadas: {r["paginas_citadas"]} · páginas conferidas no original: '
+                              f'{r["paginas_conferidas_no_original"]}' + (f' · afirmações fora da publicação: {r["fora_da_publicacao"]}' if r['fora_da_publicacao'] else '')), est['corpo']))
+    itens += [Spacer(1, 6), Paragraph('Declarações fixas', est['h2'])]
+    itens.append(_caixa([Paragraph(_p(d['texto']), est['caixa']) for d in modelo['declaracoes_fixas']]))
+    return itens
+
+
+def _anexos(modelo, est):
+    a = modelo['anexos']
+    itens = [PageBreak(), Paragraph('Anexo A · Documentos citados', est['h2'])]
+    for d in a['documentos']:
+        nome = d['rotulo'] or f'{d["documento_id"]} · {d["nome"]}'
+        origem = d['origem']
+        itens.append(Paragraph(f'<b>{_p(nome)}</b>', est['caixa']))
+        itens.append(Paragraph(_p(f'Natureza: {d["natureza"] or "não informada"} · órgão: {d["orgao"] or "não informado"} · origem: {origem["rotulo"] if origem else "não registrada"} · '
+                                  f'recebido: {data_hora(d["recebido_no_vlado"]["recebido_em_utc"]) if d["recebido_no_vlado"] else "não registrado"} · páginas: {d["paginas"] if d["paginas"] is not None else "—"} '
+                                  f'(OCR: {d["paginas_ocr"]}, conferidas: {d["paginas_conferidas"]})'), est['pequeno']))
+        itens.append(Paragraph(_p('SHA-256 do original: ' + hash_em_grupos(d['hash_do_original'])), est['mono']))
+        if d['hash_do_derivado']:
+            itens.append(Paragraph(_p('SHA-256 do derivado: ' + hash_em_grupos(d['hash_do_derivado'])), est['mono']))
+        itens.append(Spacer(1, 3))
+    itens.append(Paragraph('Anexo B · Capturas web', est['h2']))
+    if not a['capturas_web']:
+        itens.append(Paragraph('Nenhuma captura web citada.', est['pequeno']))
+    for c in a['capturas_web']:
+        itens.append(Paragraph(_p(f'{c["documento_id"]} · {c["url_final"]} · {data_hora(c["acessado_em_utc"])} · status {c["status_http"]} · {c["nota"]}'), est['pequeno']))
+    itens.append(Paragraph('Anexo C · Pedidos de LAI e contatos do outro lado', est['h2']))
+    cc = a['pedidos_de_lai_e_contatos']
+    for c in cc['contatos_do_outro_lado']:
+        itens.append(Paragraph(_p(f'{c["contato"]["quem"]} · {data_hora(c["contatado_em"]["utc"])} · {c["situacao"].replace("_", " ")} · afirmações: {", ".join(c["afirmacoes"]) or "nenhuma"}'), est['pequeno']))
+    for p in cc['pedidos_de_lai']:
+        prazo = (p.get('proximo_prazo') or {}).get('data')
+        itens.append(Paragraph(_p(f'Pedido de LAI {p["id"]} · {p["orgao"]} · situação: {p["situacao"]}' + (f' · próximo prazo: {so_data(prazo)}' if prazo else '')), est['pequeno']))
+    if not cc['contatos_do_outro_lado'] and not cc['pedidos_de_lai']:
+        itens.append(Paragraph('Nenhum contato do outro lado nem pedido de LAI registrados.', est['pequeno']))
+    itens.append(Paragraph('Anexo D · Como conferir', est['h2']))
+    itens += [Paragraph('Calcule o SHA-256 de cada arquivo e compare com o hash listado.', est['corpo']),
+              Paragraph('Windows: <font name="Courier">certutil -hashfile &lt;arquivo&gt; SHA256</font>', est['corpo']),
+              Paragraph('Linux e macOS: <font name="Courier">sha256sum &lt;arquivo&gt;</font>', est['corpo']),
+              Paragraph('O pacote traz um hashes.txt com o hash de cada arquivo; o hash do próprio pacote (.zip) não pode estar dentro dele e vem no registro da geração, fora do pacote.', est['pequeno'])]
+    arquivos = (modelo.get('pacote') or {}).get('arquivos') or []
+    for f in arquivos:
+        itens.append(Paragraph(_p(f'{f["caminho"]}  {hash_em_grupos(f["sha256"])}'), est['mono']))
+    for n in (modelo.get('pacote') or {}).get('nao_incluidos') or []:
+        itens.append(Paragraph(_p(f'Não incluído: {n["documento_id"]} — {n["texto"]}'), est['pequeno']))
+    return itens
+
+
+def campos_do_pdf(modelo) -> list[str]:
+    """Os textos que o PDF tem de trazer do modelo (para o teste que compara o PDF com o JSON): identificadores, estados, trechos, hashes, contatos."""
+    saida = [modelo['cabecalho']['titulo'], modelo['caso']]
+    for a in modelo['afirmacoes']:
+        saida += [a['identificador'], a['rotulo_do_estado'], (a['trecho_publicado'] or {}).get('texto') or a['frase_da_mesa']]
+        saida += a['faltam_rotulos']
+        for e in a['evidencias']:
+            if e.get('disponivel'):
+                saida += [e['trecho'], hash_em_grupos(e['hash_do_original'])]
+                saida.append((e['documento']['rotulo'] or e['documento']['nome']))
+        saida += [c['contato']['quem'] for c in a['outro_lado']['contatos']]
+    return saida
+
+
+def gerar_pdf(modelo: dict, recortes: dict | None = None) -> bytes:
+    """O PDF do dossiê. ``recortes``: ``{chave_do_recorte(documento, página, trecho): bytes do PNG}`` já prontos (feitos no processo isolado)."""
+    est = _estilos()
+    recortes = recortes or {}
+    buffer = io.BytesIO()
+    gerado = data_hora(modelo['gerado_em_utc'])
+
+    class Canvas(_Numerado):
+        _gerado = gerado
+
+    doc = BaseDocTemplate(buffer, pagesize=A4, leftMargin=20 * mm, rightMargin=20 * mm, topMargin=20 * mm, bottomMargin=20 * mm, invariant=1,
+                          title=seguro(f'Dossiê de verificação · {modelo["cabecalho"]["titulo"]}'), author='Vlado', creator='Vlado',
+                          pageCompression=1)
+    doc.addPageTemplates([PageTemplate(id='p', frames=[Frame(20 * mm, 20 * mm, LARGURA, A4[1] - 40 * mm, id='f', leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)],
+                                       onPage=_cabecalho(modelo))])
+    historia = _capa(modelo, est)
+    afirmacoes = modelo['afirmacoes']
+    historia += [PageBreak(), Paragraph('Afirmações', est['h1'])]
+    if not afirmacoes:
+        historia.append(Paragraph('O texto ainda não tem afirmações a conferir.', est['corpo']))
+    for i, a in enumerate(afirmacoes, 1):
+        partes = _afirmacao(a, i, len(afirmacoes), est, recortes, modelo['versao'])
+        historia += [KeepTogether(partes[:3])] + partes[3:] + [Spacer(1, 8)]
+    historia += _anexos(modelo, est)
+    doc.build(historia, canvasmaker=Canvas)
+    return buffer.getvalue()

@@ -18,6 +18,7 @@ import comum
 from comum import dentro, ler_json, pasta_preparacao, sha256
 import dossie
 import dossie_pacote
+import dossie_pdf
 import evidencias as ev
 import origens
 
@@ -27,6 +28,7 @@ PADROES = {'texto_id': None, 'versao_do_dossie': None, 'numero': None, 'destinat
 VERSOES = ('interno', 'entrega')
 ARQUIVOS = {'pacote': ('pacote.zip', 'application/zip'), 'json': ('dossie.json', 'application/json'), 'pdf': ('dossie.pdf', 'application/pdf')}
 HASH = re.compile(r'[a-f0-9]{64}')
+LIMITE_DE_RECORTES = 150  # cada recorte é uma tarefa no processo isolado: o teto mantém a geração em segundos
 
 
 def _pasta(root, case):
@@ -124,14 +126,65 @@ def _ia_da_rodada(root, case, rodada) -> dict | None:
     return achados or None
 
 
-def gerar_interno(root, data, conta=None, agora: datetime | None = None, pdf=None) -> dict:
+def _recortador_padrao():
+    """O recortador do processo isolado (``fila_extracao.recortar_pagina``, SEG-01): é ele que abre o PDF, nunca a Mesa. ``None`` onde ele não existe."""
+    try:
+        import fila_extracao
+    except ImportError:
+        return None
+    return getattr(fila_extracao, 'recortar_pagina', None)
+
+
+def obter_recortes(root, case, modelo, recortador) -> tuple[dict, list[dict]]:
+    """O recorte do original de cada evidência citada com página de PDF, pelo ``recortador(pdf, pagina, trecho)`` (que roda no processo isolado e
+    devolve ``{png, achou, retangulo, …}``). O original é conferido contra o hash antes (``caderno._original``). O de fonte protegida não tem
+    imagem. Onde o recortador falta ou o processo isolado não sobe, a evidência sai sem a imagem e o PDF o diz. Devolve ``(png por chave, metadados)``."""
+    if recortador is None:
+        return {}, []
+    origem, _ = caderno.contexto(root, case)
+    protegidos = {i for i, o in origens.por_documento(root, case).items() if o['tipo'] == 'fonte_protegida'}
+    recortes, metadados, tentados, cache, parar = {}, [], set(), {}, False
+    for a in modelo['afirmacoes']:
+        if parar:
+            break
+        for e in a['evidencias']:
+            pagina = (e.get('localizador') or {}).get('pagina_pdf') if e.get('disponivel') else None
+            if not isinstance(pagina, int) or not isinstance((e['documento'] or {}).get('paginas'), int) or e['documento_id'] in protegidos:
+                continue
+            chave = dossie_pdf.chave_do_recorte(e['documento_id'], pagina, e['trecho'])
+            if chave in tentados:
+                continue
+            tentados.add(chave)
+            if len(tentados) > LIMITE_DE_RECORTES:
+                parar = True
+                break
+            doc = next((d for d in origem['manifesto']['documentos'] if d['id'] == e['documento_id']), None)
+            if doc is None:
+                continue
+            caminho = caderno._original(root, origem, e['documento_id'], doc['sha256'], cache)[0]
+            try:
+                resposta = recortador(caminho, pagina, e['trecho'])
+            except ValueError as exc:
+                if 'não está disponível' in str(exc):  # o processo isolado não sobe aqui: não adianta tentar as outras
+                    parar = True
+                    break
+                continue
+            png = resposta.get('png') if isinstance(resposta, dict) else None
+            if isinstance(png, bytes) and png:
+                recortes[chave] = png
+                metadados.append({'documento_id': e['documento_id'], 'pagina_pdf': pagina, 'achou': bool(resposta.get('achou')),
+                                  'retangulo': resposta.get('retangulo'), 'png_sha256': dossie_pacote.sha256_de(png)})
+    return recortes, metadados
+
+
+def gerar_interno(root, data, conta=None, agora: datetime | None = None, pdf=None, recortador='padrao') -> dict:
     """``dossie-gerar-interno``: ``{caso, requisicao_id, autor?, texto_id}``. Repetir a mesma tentativa devolve a geração que ela fez."""
     if not isinstance(data, dict) or set(data) - {'caso', 'requisicao_id', 'autor', 'texto_id'}:
         raise ValueError('Campos inválidos na geração do dossiê.')
-    return _gerar(root, data, conta, 'interno', None, agora, pdf)
+    return _gerar(root, data, conta, 'interno', None, agora, pdf, recortador)
 
 
-def _gerar(root, data, conta, versao, destinatario, agora, pdf_da_geracao):
+def _gerar(root, data, conta, versao, destinatario, agora, pdf_da_geracao, recortador='padrao'):
     agora = agora or datetime.now(timezone.utc)
     case, rid, texto_id = data.get('caso'), data.get('requisicao_id'), data.get('texto_id')
     pasta = _pasta(root, case)
@@ -157,8 +210,11 @@ def _gerar(root, data, conta, versao, destinatario, agora, pdf_da_geracao):
         modelo['vlado'] = {'versao_dos_prompts': comum.VERSAO_PROMPTS, 'commit': _commit_do_vlado()}
         modelo['cabecalho']['ia_como_informada_no_registro_da_rodada'] = {
             r: _ia_da_rodada(root, case, r.split('/')[0]) for r in modelo['cabecalho']['rodadas_usadas']}
+        recortes, metadados_dos_recortes = ({}, []) if pdf_da_geracao is not None else obter_recortes(
+            root, case, modelo, _recortador_padrao() if recortador == 'padrao' else recortador)
+        modelo['pacote']['recortes'] = metadados_dos_recortes
         json_bytes = dossie_pacote.json_do_dossie(modelo)
-        pdf_bytes = pdf_da_geracao(modelo) if callable(pdf_da_geracao) else pdf_da_geracao
+        pdf_bytes = (pdf_da_geracao(modelo) if callable(pdf_da_geracao) else pdf_da_geracao) if pdf_da_geracao is not None else dossie_pdf.gerar_pdf(modelo, recortes)
         pacote, arquivos = dossie_pacote.montar_pacote(json_bytes, pdf_bytes, incluidos)
         estado = {'texto_id': texto_id, 'versao_do_dossie': versao, 'numero': numero, 'destinatario': destinatario,
                   'publicacao_id': publicacao and publicacao['id'], 'texto_publicado_sha256': publicacao and publicacao['texto_sha256'],
