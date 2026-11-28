@@ -103,13 +103,13 @@ test('tabela conferível: fonte da célula no foco, célula corrigida marcada e 
   const fonte = painel.querySelector('#tabela-fonte');
   assert.match(fonte.textContent, /D003 · Pagamentos!B2/);
   assert.match(fonte.textContent, /Corrigida por Ana/);
-  assert.match(fonte.textContent, /Valor anterior: 1\.154,50/, 'colunas numéricas em notação brasileira');
-  assert.match(fonte.textContent, /1\.145,50 BRL/);
+  assert.match(fonte.textContent, /Valor anterior: R\$ 1\.154,50\./, 'monetário com a moeda na frente, em notação brasileira');
+  assert.match(fonte.textContent, /R\$ 1\.145,50/);
   assert.equal(corrigida.querySelector('[translate=no]').textContent, '1.145,50');
-  assert.equal(celulas[2].querySelector('[translate=no]').textContent, '2024-02', 'datas ficam como registradas');
+  assert.equal(celulas[2].querySelector('[translate=no]').textContent, '02/2024', 'B12: a data parcial aparece como o documento traz (o valor guardado segue ISO)');
   assert.match(painel.textContent, /3 com fonte · 1 corrigida · 2 pendentes/, 'singular e plural');
   assert.match(fonte.textContent, /Dígitos trocados/);
-  assert.deepEqual([...fonte.querySelectorAll('[translate=no]')].map(n => n.textContent).filter(x => ['Ana', '1.154,50'].includes(x)), ['Ana', '1.154,50'],
+  assert.deepEqual([...fonte.querySelectorAll('[translate=no]')].map(n => n.textContent).filter(x => ['Ana', 'R$ 1.154,50'].includes(x)), ['R$ 1.154,50', 'Ana', 'R$ 1.154,50'],
     'autor e valor anterior são dados, fora da tradução');
   assert.match(celulas[4].textContent, /pendente/);
   let anuncios = 0; celulas[2].addEventListener('focus', () => anuncios++);
@@ -313,4 +313,26 @@ test('disposição do mapa: 28 entidades e 40 ligações custam pouco (teto de t
   assert.ok(estreito.$('quadros-mapa').querySelector('.mapa-lista'), 'a lista continua lá');
   assert.equal(estreito.$('quadros-mapa').querySelector('.mapa-svg'), null, 'sem desenho abaixo de 1024 px');
   assert.equal(chamadas, 0, 'dispor não é chamado com o desenho oculto');
+});
+
+const texto = no => no.textContent.replace(/\s+/g, ' ').trim();
+test('B1/B10/B11/B12 do Traço: célula corrigida com o sinal antes do valor, painel com histórico sem segundos, rubrica e valor com a moeda, datas como o documento traz, e tabela que rola no celular', async () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const m = mesa(); const painel = await aba(m, 'tabelas');
+  const celulas = painel.querySelectorAll('td.tabela-celula');
+  const corrigida = celulas[3];
+  assert.ok(corrigida.querySelector('svg.tabela-sinal-corrigido'), 'o sinal corrigido, antes do valor');
+  assert.doesNotMatch(texto(corrigida), /\(corrigida manualmente\)/, 'sem o texto entre parênteses na célula');
+  assert.match(corrigida.querySelector('.sr-only').textContent, /corrigida manualmente/, 'o leitor de tela continua sabendo');
+  corrigida.dispatchEvent(new Evento('focus'));
+  const fonte = painel.querySelector('#tabela-fonte');
+  assert.equal(texto(fonte.querySelector('.tabela-rubrica')), 'Célula L0002 · Valor', 'rubrica na fonte da Mesa (a caixa alta vem do estilo)');
+  assert.match(texto(fonte.querySelector('.tabela-valor-corrigido')), /^R\$ 1\.145,50$/, 'o valor corrigido com a moeda na frente');
+  assert.match(texto(fonte.querySelector('.tabela-valor-anterior')), /^R\$ 1\.154,50$/, 'o anterior riscado');
+  assert.match(texto(fonte.querySelector('.tabela-historico h5')), /^Histórico desta célula \(1\)$/);
+  assert.match(texto(fonte.querySelector('.tabela-historico')), /Corrigida por Ana em 19\/11\/2026, às \d{2}h\d{2}\. Valor anterior: R\$ 1\.154,50\./, 'data e hora sem segundos');
+  assert.match(texto(painel.querySelector('.tabela-aviso-rolagem')), /^A tabela rola para o lado dentro da caixa\.$/);
+  const estilo = fs.readFileSync(path.join(__dirname, '..', 'interface', 'style.css'), 'utf-8');
+  assert.match(estilo, /@media \(max-width:719px\)\{\s*\.tabela-conferivel\{min-width:560px\}\s*\.tabela-conferivel td,\.tabela-conferivel th\{white-space:nowrap\}/);
+  assert.match(estilo, /\.tabela-rubrica\{[^}]*text-transform:uppercase/);
 });

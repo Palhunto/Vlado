@@ -47,6 +47,14 @@ REFERENCIAS = AQUI / 'referencias_visuais'
 TELAS = ('inicio', 'documentos', 'nova', 'codex', 'achados', 'apuracao', 'diligencias', 'quadros',
          'gerenciar', 'caderno', 'configuracoes')
 TELA_ENTRAR = 'entrar'
+# O endereço mostra o nome que a pessoa vê (componentes.md#vocabulario): a área interna `codex` é `conversa` na barra (item 10); o endereço antigo continua abrindo.
+AREA_NA_BARRA = {'codex': 'conversa'}
+
+
+def area_na_barra(area: str) -> str:
+    return AREA_NA_BARRA.get(area, area)
+
+
 # Mesma área, outra aba aberta por clique (a Mesa não guarda a aba na URL): nome -> (área, nome da aba).
 VARIANTES = {'quadros_linha': ('quadros', 'Linha do tempo'), 'quadros_mapa': ('quadros', 'Mapa de relações')}
 # Foco de teclado: pressiona Tab até o alvo ficar focado e captura com o anel de foco visível.
@@ -58,7 +66,7 @@ FOCOS = {'foco_entrar_campo': ('entrar', '#entrar-login', (375, 1440)),
          'foco_mesa_barra': ('nova', '#ver-codex', (1440,))}   # a barra lateral só existe em tela larga
 TODAS = TELAS + tuple(VARIANTES) + (TELA_ENTRAR,) + tuple(FOCOS)
 CASO = 'vila_serena_sintetico'
-CONVERSA = 'c' * 32   # conversa sintética de regressao_visual_rodada.py, aberta em ?codex-conversa=
+CONVERSA = 'c' * 32   # conversa sintética de regressao_visual_rodada.py, aberta em ?conversa= (antes ?codex-conversa=)
 VIEWPORTS = {375: 812, 768: 1024, 1024: 768, 1440: 900}   # largura -> altura
 TEMAS = {'claro': 'light', 'escuro': 'dark'}
 RELOGIO = datetime(2026, 1, 15, 12, 0, 0, tzinfo=timezone.utc)
@@ -251,8 +259,8 @@ def capturar(servidores: Servidores, saida: Path, telas, larguras, temas, aviso=
             esperada = FOCOS[tela][0] if tela in FOCOS else VARIANTES[tela][0] if tela in VARIANTES else tela
             if esperada != TELA_ENTRAR:
                 ativa = pagina.evaluate("new URL(location.href).searchParams.get('area') || 'inicio'")
-                if ativa != esperada:
-                    problemas.append(f'{nome}: a Mesa abriu a área {ativa!r}, não {esperada!r}')
+                if ativa != area_na_barra(esperada):
+                    problemas.append(f'{nome}: a Mesa abriu a área {ativa!r}, não {area_na_barra(esperada)!r}')
             if tela in VARIANTES:
                 aba = pagina.get_by_role('tab', name=VARIANTES[tela][1], exact=True)
                 aba.click()
@@ -348,8 +356,8 @@ def destino(servidores: Servidores, tela: str):
         return servidores.origem_entrar + '/entrar', '#entrar-secao:not([hidden])'
     area = VARIANTES[tela][0] if tela in VARIANTES else tela
     seletor = '#area-documentos' if area == 'documentos' else f'#area-{area}'
-    extra = f'&codex-conversa={CONVERSA}' if area == 'codex' else ''
-    return f'{servidores.origem_mesa}/?area={area}&caso={CASO}{extra}', seletor
+    extra = f'&conversa={CONVERSA}' if area == 'codex' else ''
+    return f'{servidores.origem_mesa}/?area={area_na_barra(area)}&caso={CASO}{extra}', seletor
 
 
 JS_FOCO_PINTADO = """([s]) => {

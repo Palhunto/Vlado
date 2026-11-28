@@ -17,10 +17,10 @@ const QUADRO = (duas = false) => ({caso: 'alpha', total: 1, divergentes: [], avi
 const DETALHE = () => ({id: HID, sha256: 'e'.repeat(64), estado: {enunciado: 'A dispensa seguiu o rito legal.', situacao: 'em_aberto', evidencias: [], lacunas: [{descricao: 'Parecer jurídico da dispensa.', diligencia_id: null},
   {descricao: 'Ata da comissão.', diligencia_id: 'G' + '8'.repeat(32)}]}, evidencias: []});
 
-function montar({permissao = true, modo = 'conta', falhaLigar = false, detalhe = DETALHE, falhasCriar = 0, falhasLigar = 0, duas = false} = {}) {
+function montar({permissao = true, modo = 'conta', falhaLigar = false, detalhe = DETALHE, falhasCriar = 0, falhasLigar = 0, duas = false, desktop = true} = {}) {
   let criar = 0, ligar = 0;
   const chamadas = [];
-  const m = criarMesa({scripts: [...PILHA, 'quadros.js', 'sugestoes.js', 'formularios.js', 'analise.js', 'indicador_salvamento.js'], desktop: true,
+  const m = criarMesa({scripts: [...PILHA, 'quadros.js', 'sugestoes.js', 'formularios.js', 'analise.js', 'indicador_salvamento.js'], desktop,
     api: (operacao, dados) => {
       if (operacao === 'hipoteses-quadro') return QUADRO(duas);
       if (operacao === 'sugestoes-listar') return {sugestoes: []};
@@ -229,4 +229,24 @@ test('R1 da Coruja: a mesma frase automática em duas hipóteses: virar a de uma
   // recarregado, as duas seguem em Ver pedido, cada uma pelo seu
   m.avaliar("window.Quadros.selecionar('hipoteses', true)"); await espera(m);
   assert.deepEqual(automaticas().map(l => !!por(l, 'button', 'Ver pedido')), [true, true]);
+});
+
+test('B4 do Traço: abaixo de 1024 px o formulário de virar pedido abre como camada de tela cheia no painel do quadro (não na coluna), com Cancelar e Virar pedido no pé', async () => {
+  const m = montar({desktop: false}); const painel = await abrir(m); const lacuna = lacunaDe(painel);
+  await clicar(m, por(lacuna, 'button', 'Virar pergunta ou pedido'));
+  const camada = painel.querySelector('.quadro-lateral');
+  assert.equal(camada.hidden, false, 'a camada abriu');
+  assert.ok(camada.querySelector('.lacuna-virar-form'), 'o formulário está na camada');
+  assert.equal(lacuna.querySelector('.lacuna-virar-form'), null, 'e não dentro da coluna');
+  assert.match(texto(camada.querySelector('.form-titulo')), /^Virar pergunta ou pedido$/);
+  assert.match(texto(camada.querySelector('.lacuna-virar-texto')), /Parecer jurídico da dispensa\./, 'o texto da lacuna à vista');
+  const pe = camada.querySelector('.form-pe');
+  assert.deepEqual([...pe.querySelectorAll('button')].map(texto), ['Cancelar', 'Abrir em Perguntar']);
+  await clicar(m, por(pe, 'button', 'Cancelar'));
+  assert.equal(camada.hidden, true, 'Cancelar fecha a camada');
+  await clicar(m, por(lacuna, 'button', 'Virar pergunta ou pedido'));
+  preencher(camada, 'entrevista', 'Comissão de licitação', 'Ana Lima');
+  await clicar(m, por(camada.querySelector('.form-pe'), 'button', 'Virar pedido'));
+  assert.deepEqual(m.gravadas().map(c => c[0]), ['diligencias-criar', 'hipoteses-atualizar']);
+  assert.equal(camada.hidden, true, 'criado, a camada fecha');
 });

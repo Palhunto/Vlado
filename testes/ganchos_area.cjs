@@ -25,7 +25,7 @@ test('o gancho de forçar troca a tela e o endereço acompanha a tela mostrada',
   mesa.janela.showArea('apuracao');
   await mesa.esperar(4);
   assert.deepEqual(telaVisivel(mesa), ['codex']);
-  assert.equal(rota(mesa), 'codex', 'o endereço não pode seguir o nome pedido');
+  assert.equal(rota(mesa), 'conversa', 'o endereço não pode seguir o nome pedido (a área de perguntas é conversa no endereço)');
   assert.equal(mesa.$('caderno-abas').hidden, true, 'as abas do caderno não aparecem na conversa');
 });
 

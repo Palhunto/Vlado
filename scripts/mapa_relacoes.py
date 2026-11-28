@@ -323,6 +323,7 @@ def mapa(root, case, *, incluir_retirados=False):
                       'retirado': state['retirado'], 'motivo_retirada': state['motivo_retirada']})
     return {'caso': case, 'entidades': nodes, 'relacoes': edges, 'homonimos': homonimos(root, case, listed),
             'divergentes': broken,
-            'aviso': 'Ligações registradas por pessoas a partir de evidências; não indicam culpa nem causalidade. '
-                     'Só é documentada a ligação com suporte conferido avaliado como sustentado, '
-                     'de natureza declaração documental ou alegação atribuída.'}
+            'aviso': 'Ligações a partir de evidências; não indicam culpa nem causalidade. '
+                     'A linha fica contínua só com evidência de suporte sustentada, '
+                     'de natureza declaração documental ou alegação atribuída. '
+                     'Sugestões da IA ficam tracejadas até uma pessoa confirmar.'}

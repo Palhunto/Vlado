@@ -481,7 +481,7 @@ window.Continuidade = (() => {
   function ligacao(texto, area) {
     const item = element('li'), link = element('a', texto);
     link.href = window.enderecoAreaMesa ? window.enderecoAreaMesa(area) : `?area=${encodeURIComponent(area)}`;
-    link.dataset.area = area;
+    link.dataset.area = typeof areaDaRota === 'function' ? areaDaRota(area) : area;   // o nome interno (codex), ainda que o endereço diga conversa
     link.addEventListener('click', evento => {
       if (evento.ctrlKey || evento.metaKey || evento.shiftKey || evento.altKey || evento.button) return;
       evento.preventDefault(); showArea(area);
@@ -501,7 +501,7 @@ window.Continuidade = (() => {
     for (const d of dados.documentos.pendentes) itens.push(ligacao(t(MOTIVOS[d.motivo] || 'Documento com limitação: {nome}', {nome: d.nome}), 'documentos'));
     const r = dados.rodada;
     if (r && !r.concluida) itens.push(ligacao(r.estado_legivel ? t('Análise {id}: próxima etapa «{etapa}»', {id: r.id, etapa: etapa(r.proxima_etapa)})
-      : t('Análise {id}: não foi possível ler o progresso.', {id: r.id}), 'codex'));
+      : t('Análise {id}: não foi possível ler o progresso.', {id: r.id}), 'conversa'));
     for (const c of dados.conversas_interrompidas) itens.push(ligacao(t('Conversa interrompida, pronta para retomar: {titulo}', {titulo: c.titulo || c.id}), c.area));
     for (const q of dados.quadros) {
       const [texto, erro] = QUADROS[q.quadro] || ['{n}', ''];

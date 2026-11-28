@@ -23,7 +23,7 @@ const TABELA = () => ({caso: 'alpha', id: ID, sha256: SHA, versao: {sequencia: 1
     {id: 'L0002', celulas: {data: celula(null, 'pendente', null), valor: celula('1145.50', 'pendente', null)}}],
   evidencias: [vinculoSalvo()], calculos: [], celulas_por_estado: {extraido: 2, corrigido_manual: 0, pendente: 2}, retirado: false, motivo_retirada: '', historico: []});
 
-function montar({permissao = true, tabelas = [], detalhe = TABELA()} = {}) {
+function montar({permissao = true, tabelas = [], detalhe = TABELA(), recusa = null} = {}) {
   const salvos = [];
   const m = criarMesa({modo: 'conta', scripts: [...PILHA, 'quadros.js', 'sugestoes.js', 'formularios.js', 'analise.js', 'indicador_salvamento.js'], desktop: true,
     api: (operacao, dados) => {
@@ -31,7 +31,7 @@ function montar({permissao = true, tabelas = [], detalhe = TABELA()} = {}) {
       if (operacao === 'tabelas-detalhe') return detalhe;
       if (operacao === 'sugestoes-listar') return {caso: 'alpha', quadro: dados.quadro, contagem: {}, sugestoes: []};
       if (operacao === 'evidencia-buscar') return {caso: 'alpha', analise: {rodada: 'R002', em_utc: '2026-11-26T17:32:00+00:00', pergunta: 'Quanto foi pago?'}, analises: [], total: 1, resultados: [RESULTADO]};
-      if (/^tabelas-(criar|atualizar|corrigir)$/.test(operacao)) { salvos.push({operacao, dados}); return {id: ID, sha256: 'f'.repeat(64)}; }
+      if (/^tabelas-(criar|atualizar|corrigir)$/.test(operacao)) { if (recusa) throw new Error(recusa); salvos.push({operacao, dados}); return {id: ID, sha256: 'f'.repeat(64)}; }
       return {};
     },
     preparar: janela => {
@@ -248,4 +248,36 @@ test('R1 da Coruja: a correção de célula usa a mesma regra ("8.750.000" vai c
   await clicar(m, por(fonte, 'button', 'Salvar correção'));
   assert.equal(m.salvos.length, 1, texto(fonte));
   assert.equal(m.salvos[0].dados.correcoes[0].valor, '8750000');
+});
+
+test('A3 do Traço: valor que não é data numa coluna de data: a mensagem do campo diz "Data inválida…" e fica à vista; recusa do servidor vem acima das ações com role=alert', async () => {
+  const m = montar({tabelas: [ID]}); await abrirAba(m);
+  const painel = m.$('quadros-tabelas');
+  painel.querySelectorAll('td.tabela-celula')[0].dispatchEvent(new Evento('focus'));       // L0001 · Data
+  const fonte = painel.querySelector('#tabela-fonte');
+  await clicar(m, por(fonte, 'button', 'Corrigir esta célula'));
+  const campo = () => fonte.querySelector('.form-celula input[type=text]');
+  digitar(campo(), '1.533,33'); digitar(fonte.querySelector('textarea'), 'Conferido.');
+  await clicar(m, por(fonte, 'button', 'Salvar correção'));
+  assert.equal(m.salvos.length, 0);
+  const erro = fonte.querySelector('.form-celula .form-erro:not([hidden])');
+  assert.ok(erro, 'a mensagem do campo está à vista');
+  assert.equal(texto(erro), 'Data inválida. Use 2025, 03/2025 ou 03/03/2025, como o documento traz.');
+  assert.ok(m.doc.activeElement === campo(), 'o foco vai ao campo');
+});
+
+test('A3 do Traço: o servidor recusa a correção: "Não deu para salvar a correção: {motivo}. O valor anterior continua." acima das ações, em role=alert', async () => {
+  const m = montar({tabelas: [ID], recusa: 'A célula L0001/valor já tem este valor e esta fonte.'}); await abrirAba(m);
+  const painel = m.$('quadros-tabelas');
+  painel.querySelectorAll('td.tabela-celula')[1].dispatchEvent(new Evento('focus'));
+  const fonte = painel.querySelector('#tabela-fonte');
+  await clicar(m, por(fonte, 'button', 'Corrigir esta célula'));
+  digitar(fonte.querySelector('.form-celula input[type=text]'), '1.300,00'); digitar(fonte.querySelector('textarea'), 'Conferido.');
+  await clicar(m, por(fonte, 'button', 'Salvar correção'));
+  const alerta = fonte.querySelector('.form-erro-geral:not([hidden])');
+  assert.ok(alerta, 'o erro do servidor está à vista');
+  assert.equal(alerta.getAttribute('role'), 'alert');
+  assert.equal(texto(alerta), 'Não deu para salvar a correção: A célula L0001/valor já tem este valor e esta fonte. O valor anterior continua.', 'sem ponto duplicado');
+  const filhos = [...fonte.querySelector('.form-celula').children];
+  assert.ok(filhos.indexOf(alerta) >= 0 && filhos.indexOf(alerta) < filhos.indexOf(fonte.querySelector('.form-pe')), 'acima das ações');
 });
