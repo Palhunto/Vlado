@@ -66,3 +66,11 @@ test('a recusa do lote por limite de documentos se traduz pelo código limite_de
   assert.doesNotMatch(en.janela.I18N.erro(corpo), /Lote não cadastrado|vaga/, 'nada em português');
   const pt = abrir(); await pt.esperar(14); assert.equal(pt.janela.I18N.erro(corpo), PT);
 });
+
+test('o role=status do aviso de vaga só entra quando o estado muda (o mesmo aviso, de novo, não repete)', async () => {
+  const mesa = abrir({limite: {usados: 185, limite: 200, restante: 15, de_onde: 'padrao'}}); await mesa.esperar(14);
+  const aviso = () => mesa.$('documentos-limite').querySelector('.docs-limite-pouco, .docs-limite-cheio'), L = mesa.janela.Documentos.limite;
+  const inv = restante => ({limite_de_documentos: {usados: 200 - restante, limite: 200, restante, de_onde: 'padrao'}});
+  assert.equal(aviso().getAttribute('role'), 'status'); L.definir(inv(15)); assert.equal(aviso().getAttribute('role'), null); L.redesenhar(); assert.equal(aviso().getAttribute('role'), null);
+  L.definir(inv(14)); assert.equal(aviso().getAttribute('role'), 'status', 'o número mudou: anuncia'); L.definir(inv(0)); assert.equal(aviso().getAttribute('role'), 'status'); L.definir(inv(0)); assert.equal(aviso().getAttribute('role'), null);
+});

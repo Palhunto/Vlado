@@ -226,13 +226,18 @@
   // traz origens_divergentes[] ({id, erro, documento_id|null}), origens_divergentes_sem_documento e, em cada documento, origem_divergente. A tela avisa; o texto do erro (do ambiente) não aparece.
   const origens = (() => {
     const s = {n: 0, semDocumento: false};
+    let anunciado = '';   // o estado já anunciado: o role=status só entra quando o estado muda, não a cada atualização do inventário nem a cada troca de idioma
     function desenhar() {
       const alvo = document.getElementById('documentos-origens'); if (!alvo) return;
-      alvo.replaceChildren(); alvo.hidden = s.n === 0; if (!s.n) return;
-      const aviso = no('p', 'notice docs-origens-aviso', ''); aviso.setAttribute('role', 'status');
-      aviso.append(window.Estados.sinal('parcial'), t(s.n === 1 ? 'Há um registro de origem com problema; o documento fica protegido até alguém conferir.' : 'Há {n} registros de origem com problema; os documentos ficam protegidos até alguém conferir.', {n: s.n}));
+      alvo.replaceChildren(); alvo.hidden = s.n === 0; if (!s.n) { anunciado = ''; return; }
+      const aviso = no('p', 'notice docs-origens-aviso', '');
+      const estado = `${s.n}|${s.semDocumento}`; if (estado !== anunciado) { aviso.setAttribute('role', 'status'); anunciado = estado; }
+      // Regra da união (Prumo c09ee7a): qualquer divergência protege TODOS os documentos (origens_divergentes_sem_documento vem true); um servidor mais antigo ainda marca só o documento do registro.
+      const texto = s.semDocumento
+        ? (s.n === 1 ? 'Há um registro de origem com problema; todos os documentos desta apuração ficam protegidos até alguém conferir.' : 'Há {n} registros de origem com problema; todos os documentos desta apuração ficam protegidos até alguém conferir.')
+        : (s.n === 1 ? 'Há um registro de origem com problema; o documento fica protegido até alguém conferir.' : 'Há {n} registros de origem com problema; os documentos ficam protegidos até alguém conferir.');
+      aviso.append(window.Estados.sinal('parcial'), t(texto, {n: s.n}));
       alvo.append(aviso);
-      if (s.semDocumento) alvo.append(no('p', 'small docs-origens-todos', t('Não se sabe de qual documento era o registro: todos os documentos desta apuração ficam protegidos.')));
     }
     return {
       definir(inventario) {
@@ -248,22 +253,24 @@
   // sem vaga, que um documento NOVO não é aceito (reenviar um já cadastrado não pede vaga). Mais documentos, mais leitura da IA: a análise de uma apuração maior custa mais.
   const limite = (() => {
     const s = {presente: false, usados: 0, limite: 0, restante: 0, deOnde: ''};
+    let anunciado = '';   // o aviso já anunciado (pouca vaga ou cheio, com o número): o role=status só entra quando ele muda
     const DE_ONDE = {organizacao: 'definido para a sua redação', instalacao: 'definido nesta instalação', padrao: 'o padrão da instalação'};
     const pouco = () => s.restante <= Math.max(5, Math.ceil(s.limite * 0.1));
     function desenhar() {
       const alvo = document.getElementById('documentos-limite'); if (!alvo) return;
-      alvo.replaceChildren(); alvo.hidden = !s.presente; if (!s.presente) return;
+      alvo.replaceChildren(); alvo.hidden = !s.presente; if (!s.presente) { anunciado = ''; return; }
       alvo.classList.toggle('docs-limite-aviso', s.restante === 0 || pouco());
+      const estado = s.restante === 0 ? 'cheio' : pouco() ? `pouco|${s.restante}` : ''; const novo = estado !== anunciado; anunciado = estado;
       const linha = no('p', 'docs-limite-linha', ''), contador = no('strong', '', t('{usados} de {limite} documentos', {usados: s.usados, limite: s.limite})); contador.id = 'documentos-limite-contador';
       linha.append(contador);
       if (DE_ONDE[s.deOnde]) linha.append(no('span', 'small docs-limite-origem', ` · ${t(DE_ONDE[s.deOnde])}`));
       alvo.append(linha);
       if (s.restante === 0) {
-        const aviso = no('p', 'notice docs-limite-cheio', ''); aviso.setAttribute('role', 'status');
+        const aviso = no('p', 'notice docs-limite-cheio', ''); if (novo) aviso.setAttribute('role', 'status');
         aviso.append(window.Estados.sinal('parcial'), t('Limite de documentos atingido: um documento novo não é aceito (reenviar um já cadastrado vale). Divida o trabalho em outra apuração ou peça ao operador para ampliar o limite.'));
         alvo.append(aviso);
       } else if (pouco()) {
-        const aviso = no('p', 'notice docs-limite-pouco', ''); aviso.setAttribute('role', 'status');
+        const aviso = no('p', 'notice docs-limite-pouco', ''); if (novo) aviso.setAttribute('role', 'status');
         aviso.append(window.Estados.sinal('parcial'), s.restante === 1 ? t('Resta 1 vaga para documentos novos.') : t('Restam {n} vagas para documentos novos.', {n: s.restante}));
         alvo.append(aviso);
       }
