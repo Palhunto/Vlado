@@ -15,6 +15,7 @@ from indice_achados import resumo
 from registros_achados import carregar, COM_BRIEFING
 import diligencias
 import hipoteses
+import lai_registro
 import lixeira
 import rascunhos
 import tabelas_apuracao
@@ -29,7 +30,7 @@ DILIGENCIAS_ENCERRADAS = ('concluida', 'cancelada')
 REVISOES_FINAIS = ('r3_sintese', 'r3_briefing')
 # Mesa area that opens each pending item (interface/app.js `areaNames`).
 AREAS = {'documento': 'documentos', 'rodada': 'codex', 'conversa': 'codex', 'rascunho': 'codex',
-         'hipoteses': 'apuracao', 'diligencias': 'diligencias', 'tabelas': 'apuracao'}
+         'hipoteses': 'apuracao', 'diligencias': 'diligencias', 'tabelas': 'apuracao', 'lai': 'diligencias'}
 # Screen of a draft -> area where it is reopened (pergunta*, quadro-diligencias*, others in the notebook).
 AREA_RASCUNHO = (('pergunta', 'codex'), ('quadro-diligencias', 'diligencias'),
                  ('quadro-diligencias-resposta', 'diligencias'), ('quadro-revisao', 'achados'))
@@ -220,6 +221,20 @@ def _tabelas(root, caso):
     return sum(1 for t in items if t['celulas_por_estado'].get('pendente')), len(items)
 
 
+def _lai(root, caso):
+    """The LAI requests of the case, apart from the boards: how many there are and how many need attention (due in up to five days or
+    overdue). It does not enter ``quadros``, whose names the screen knows; the screen reads this key, and the item enters
+    ``pendencias`` with the area of the follow-ups, where the requests live. A broken record is reported with a fixed code."""
+    try:
+        lista = lai_registro.listar(root, caso)
+        vencem, vencidos, ilegiveis = lista['resumo']['vencem'], lista['resumo']['vencidos'], lista['resumo'].get('ilegiveis', 0)
+        return {'quadro': 'lai', 'pendentes': vencem + vencidos, 'vencem': vencem, 'vencidos': vencidos, 'ilegiveis': ilegiveis,
+                'total': lista['total'], 'area': AREAS['lai'], 'erro': None}
+    except (ValueError, OSError, KeyError, TypeError):
+        return {'quadro': 'lai', 'pendentes': None, 'vencem': None, 'vencidos': None, 'ilegiveis': None, 'total': None, 'area': AREAS['lai'],
+                'erro': 'ilegivel'}
+
+
 def _area_rascunho(tela):
     return next((area for prefix, area in AREA_RASCUNHO if tela == prefix or tela.startswith(prefix + '/')), 'apuracao')
 
@@ -241,6 +256,7 @@ def resumo_caso(root, caso, conta=None, conversas=None):
     boards = [_quadro('hipoteses', lambda: _hipoteses(root, caso)),
               _quadro('diligencias', lambda: _diligencias(root, caso)),
               _quadro('tabelas', lambda: _tabelas(root, caso))]
+    pedidos_lai = _lai(root, caso)
     drafts = [{'tela': d['tela'], 'versao': d['versao'], 'atualizado_em_utc': d['atualizado_em_utc'],
                'area': _area_rascunho(d['tela'])} for d in rascunhos.listar(root, caso, conta)['rascunhos']]
     interrupted = [{'id': c['id'], 'titulo': c.get('titulo'), 'rodada': c.get('rodada'), 'area': AREAS['conversa']}
@@ -252,10 +268,13 @@ def resumo_caso(root, caso, conta=None, conversas=None):
     pendencias += [{'tipo': 'conversa', 'id': c['id'], 'motivo': 'retomavel', 'area': c['area']} for c in interrupted]
     pendencias += [{'tipo': 'quadro', 'id': b['quadro'], 'motivo': 'erro' if b['erro'] else 'pendentes', 'area': b['area']}
                    for b in boards if b['erro'] or b['pendentes']]
+    if pedidos_lai['erro'] or pedidos_lai['pendentes'] or pedidos_lai['ilegiveis']:
+        pendencias.append({'tipo': 'lai', 'id': 'pedidos', 'area': AREAS['lai'], 'motivo': 'erro' if (pedidos_lai['erro'] or pedidos_lai['ilegiveis']) else (
+            'vencidos' if pedidos_lai['vencidos'] else 'vencem')})
     pendencias += [{'tipo': 'rascunho', 'id': d['tela'], 'motivo': 'aberto', 'area': d['area']} for d in drafts]
     return {'esquema': 1, 'caso': caso, 'titulo': docs['titulo'],
             'documentos': {'cadastrados': docs['total_documentos'], 'pendentes': pending_docs},
-            'rodada': rodada, 'conversas_interrompidas': interrupted, 'quadros': boards, 'rascunhos': drafts,
+            'rodada': rodada, 'conversas_interrompidas': interrupted, 'quadros': boards, 'lai': pedidos_lai, 'rascunhos': drafts,
             'pendencias': pendencias,
             'aviso': 'Resumo dos registros da apuração; não confere conteúdo nem substitui a leitura dos originais.'}
 
