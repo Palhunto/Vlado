@@ -12,7 +12,8 @@ saída padrão (uma linha JSON por mensagem) e termina. Nada de um arquivo passa
              {"tipo": "resultado", "resultado": {...}, "derivado": "derivados/3/....md" | null, "teto"?: "..."}
              {"tipo": "imagem", "png": "<base64>"}
              {"tipo": "mapa", "mapa": {"paginas": {"1": {"corpo": true, "imagem_no_corpo": 0.0}}}}
-             {"tipo": "recorte", "png": "<base64>", "achou": bool, "retangulo": [x0, y0, x1, y1],
+             {"tipo": "recorte", "png": "<base64>", "achou": bool, "achado": "trecho|so_inicio|nenhum",
+              "retangulo": [x0, y0, x1, y1],
               "pagina_largura": pt, "pagina_altura": pt}
              {"tipo": "limite", "mensagem": "..."}                (teto de CPU: o processo termina em seguida)
              {"tipo": "erro", "mensagem": "..."}

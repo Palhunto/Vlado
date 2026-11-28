@@ -191,7 +191,8 @@ SEM_RECORTE = 'O recorte do original não está disponível neste ambiente.'
 
 def recortar_pagina(pdf, pagina, trecho, prazo=None, margem_pt=12, escala=2.0) -> dict:
     """Crop of a PDF page around a quoted passage for the dossier (D4 of the Prumo; ``tetos_extracao.recortar_png``):
-    {"png": bytes, "achou", "retangulo", "pagina_largura", "pagina_altura"}. Always in a new isolated extraction
+    {"png": bytes, "achou", "achado", "retangulo", "pagina_largura", "pagina_altura"}: ``achou`` only when the whole
+    quote matched; ``achado`` "so_inicio" says only its start did (the crop is then the whole page, not a proof). Always in a new isolated extraction
     process (SEG-01), with the visual reading's CPU cap. No in-process fallback: where the process cannot start (the
     frozen Windows desk), ValueError(SEM_RECORTE), and the dossier goes without the image. ValueError with the
     reason otherwise."""
@@ -207,7 +208,10 @@ def recortar_pagina(pdf, pagina, trecho, prazo=None, margem_pt=12, escala=2.0) -
     try:
         png = base64.b64decode(mensagem['png'], validate=True)
         retangulo = [float(v) for v in mensagem['retangulo']]
-        resposta = {'png': png, 'achou': mensagem['achou'] is True, 'retangulo': retangulo,
+        if mensagem['achado'] not in ('trecho', 'so_inicio', 'nenhum') or (mensagem['achou'] is True) != (
+                mensagem['achado'] == 'trecho'):
+            raise ValueError('achado')
+        resposta = {'png': png, 'achou': mensagem['achou'] is True, 'achado': mensagem['achado'], 'retangulo': retangulo,
                     'pagina_largura': float(mensagem['pagina_largura']),
                     'pagina_altura': float(mensagem['pagina_altura'])}
     except (KeyError, TypeError, ValueError) as exc:  # the process read an untrusted PDF: check what it says
