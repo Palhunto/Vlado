@@ -1314,7 +1314,7 @@ Pranchas: `aprovacao/documentos/proposta-*`. Uma tela só para acervo, envio e b
 - **Avisos do preparo de PDF**, no topo da tela, entre o título e a área de envio. É um cartão no padrão "Limite atingido" de [estados](#estados): fundo `--theme-warning-bg`, borda 1 px `--theme-warning-line` e título com "!" em `--theme-warning`. Não é erro: nada foi perdido.
   - **PDF cadastrado sem preparo:** título "! Há PDFs ainda sem preparo", com o resumo de hoje ("3 PDFs cadastrados ainda não foram preparados") e "Preparar PDFs pendentes" (secundário). O apoio fica em 14 `--theme-muted`: "Usa as cópias já cadastradas, sem reenviar." Enquanto prepara, o botão fica "Preparando…" e o cartão recebe `aria-busy`. Quando termina, o cartão sai e a linha de estado diz quantos foram preparados.
   - **Extrator de PDF indisponível:** título "! A leitura de PDF não está disponível neste computador", o texto de hoje e, num `<details>` "Detalhes técnicos", o que o ambiente informa. Os dois avisos podem aparecer juntos, um sobre o outro, com intervalo de 8.
-- **Páginas do site** (fontes web), só em apuração com site. É um cartão abaixo da lista de documentos, no bloco base, com o título "Páginas de prefeitura.sp.gov.br" (o domínio da apuração, `translate="no"`) em 16/600.
+- **Páginas do site** (fontes web), só em apuração com site. *(Com o item 12, dá lugar ao cartão "Sites da apuração", em [vários sites](#varios-sites).)* É um cartão abaixo da lista de documentos, no bloco base, com o título "Páginas de prefeitura.sp.gov.br" (o domínio da apuração, `translate="no"`) em 16/600.
   - **Formulário,** só para quem pode capturar (o dono, contrato 2.4; pela capacidade que `GET /api/sessao` devolve):
     - "Endereço da página": campo `type="url"`, com a dica "https://prefeitura.sp.gov.br/…";
     - "Observação (opcional)";
@@ -1347,7 +1347,7 @@ Pranchas: `aprovacao/documentos/proposta-*`. Uma tela só para acervo, envio e b
   - **"Natureza dos documentos":** caixa com "Documentos públicos" e "Materiais sintéticos", como hoje. Vale para o primeiro envio.
   - **"De onde vêm as fontes?":** grupo de opções (`<fieldset>` com essa legenda), cada opção com o texto de apoio em 14 `--theme-muted`.
     - "Só documentos" (padrão), com o apoio "Padrão. Nada é buscado na internet."
-    - "Documentos e um site", com o apoio "Você indica o site; o Vlado só captura páginas dele, a seu pedido." Escolhida esta opção, aparece "Endereço do site": campo com a dica "prefeitura.sp.gov.br", `translate="no"` e o apoio "Só o domínio, exato. Escolhido só agora: depois de criada, a apuração não troca de site."
+    - "Documentos e um site" *(até o item 12; depois, "Documentos e sites", com a lista de [vários sites](#varios-sites))*, com o apoio "Você indica o site; o Vlado só captura páginas dele, a seu pedido." Escolhida esta opção, aparece "Endereço do site": campo com a dica "prefeitura.sp.gov.br", `translate="no"` e o apoio "Só o domínio, exato. Escolhido só agora: depois de criada, a apuração não troca de site."
 - **Ações:** à direita, "Cancelar" (secundário), que volta à Visão geral sem criar nada, e "Continuar para documentos" (principal).
 - **Erros, junto ao campo**, a 4 px dele e antes do texto de apoio: nome em branco, "Falta o nome. Dê um nome à apuração."; site em branco com a opção escolhida, "Falta o site. Escreva o domínio, por exemplo prefeitura.sp.gov.br."; site inválido, interno ou com caminho, "Site inválido. Use só o domínio, sem https:// nem caminho, por exemplo prefeitura.sp.gov.br." (W01, regra 3). A recusa do servidor no envio vai ao campo a que se refere.
 
@@ -1372,8 +1372,8 @@ Pranchas: `aprovacao/documentos/proposta-*`. Uma tela só para acervo, envio e b
 
 | O que o W01 mostra | O que a tela mostra até lá | Volta quando |
 |---|---|---|
-| Vários sites, até 10, com apelido, "Adicionar site" e "Remover" (regras 1 a 5) | um site só, sem apelido (o manifesto guarda um domínio) | o manifesto aceitar uma lista, mudança que pede alterar o `AGENTS.md` e revisão de segurança (W01) |
-| Adicionar ou remover sites depois, em "Fontes" (regra 4) | o site é escolhido só na criação | houver a área "Fontes", que ainda não tem desenho |
+| Vários sites, até 10, com apelido, "Adicionar site" e "Remover" (regras 1 a 5) | um site só, sem apelido (o manifesto guarda um domínio) | o manifesto aceitar uma lista, mudança que pede alterar o `AGENTS.md` e revisão de segurança (W01). Desenhado em [vários sites](#varios-sites), item 12 |
+| Adicionar ou remover sites depois, em "Fontes" (regra 4) | o site é escolhido só na criação | entrar o cartão "Sites da apuração" em Documentos ([vários sites](#varios-sites), item 12) |
 
 ---
 
@@ -1640,9 +1640,9 @@ Quando o acervo tem mais de um processo sobre a mesma matéria, a análise procu
 
 <a id="uso-onda4"></a>
 
-## Uso e confiança na Onda 4: vocabulário, sigilo, custo, editor, dossiê, primeiro uso e travas
+## Uso e confiança na Onda 4: vocabulário, sigilo, custo, editor, dossiê, primeiro uso, travas e sites
 
-> **Derivado, 27/11/2026, a pedido do Maestro (Onda 4, itens 3, 4, 7, 8, 9 e 10; depois, o A5 do salvamento, QUAL-06; em 28/11, o item 13).** Parte do plano de lançamento (PROD-03, PROD-04, PROD-08, PROD-10, PROD-11 e CUS-02 do diagnóstico) e da decisão do dono D4 (a), de 20/11. Não há prancha. A aparência sai dos componentes acima, com os tokens de sempre, nos dois temas, medida em 1440 e 375 px (P11.1). Os textos vêm em português e inglês; o inglês entra em `interface/i18n_en.js`, com a chave no texto português exato. Os exemplos usam só dados sintéticos. O Lume faz a tela e a Viga, o servidor. Se o dono quiser outro desenho, vale o dele.
+> **Derivado, 27/11/2026, a pedido do Maestro (Onda 4, itens 3, 4, 7, 8, 9 e 10; depois, o A5 do salvamento, QUAL-06; em 28/11, os itens 12 e 13).** Parte do plano de lançamento (PROD-03, PROD-04, PROD-08, PROD-10, PROD-11 e CUS-02 do diagnóstico) e da decisão do dono D4 (a), de 20/11. Não há prancha. A aparência sai dos componentes acima, com os tokens de sempre, nos dois temas, medida em 1440 e 375 px (P11.1). Os textos vêm em português e inglês; o inglês entra em `interface/i18n_en.js`, com a chave no texto português exato. Os exemplos usam só dados sintéticos. O Lume faz a tela e a Viga, o servidor. Se o dono quiser outro desenho, vale o dele.
 
 <a id="vocabulario"></a>
 
@@ -2147,6 +2147,65 @@ O operador do Vlado vê só os totais da instalação, fora da Mesa (T5).
 - **"Enviar mesmo assim"** reenvia a pergunta com o `trava_id`. O servidor só aceita quando a categoria daquela trava não é `manipulacao`, a conta é a mesma e o hash da pergunta é o mesmo. A rodada guarda `enviada_apos_trava: {id, categoria}`, e o evento `trava_acionada` ganha `enviada_mesmo_assim`.
 - **A recusa do provedor** precisa chegar à tela como estado próprio, separado do erro genérico, com a etapa em que parou e o gasto até ali.
 - **O painel** pede uma leitura nova (proposta: `travas-contagem`, só o dono, da própria redação, com o mês como argumento) que devolve contagens por conta e categoria, sem texto, apuração ou hora. A operação entra na matriz no mesmo commit.
+
+---
+
+<a id="varios-sites"></a>
+
+### Vários sites por apuração (item 12, W01)
+
+*(Derivado, 28/11/2026, a pedido do Maestro, com o item 12 aprovado pelo dono.)* O modo "documentos e sites" passa a aceitar uma lista de até 10 sites, cada um um domínio exato. Esta seção substitui o campo único do passo 1 da [Nova apuração](#nova-apuracao) e o cartão "Páginas do site" de [Documentos](#documentos). Toda a proteção da captura de hoje vale para cada site da lista. A captura continua só a pedido do jornalista, página por página (W01, regra 6), e continua com o dono (contrato de contas, 2.4). A regra do "domínio único" no `AGENTS.md` muda com o aval do dono, no commit da Plataforma, e passa pelo Revisor antes do merge.
+
+**Passo 1 da Nova apuração.** No grupo "De onde vêm as fontes?", a segunda opção passa a ser "Documentos e sites" / "Documents and websites", com o apoio "Você indica os sites; o Vlado só captura páginas deles, a seu pedido." / "You list the websites; Vlado only captures pages from them, when you ask." Escolhida, aparece o bloco "Sites permitidos" / "Allowed websites":
+
+| Parte | Medida e conteúdo |
+|---|---|
+| Cabeçalho | "Sites permitidos" 14/600 e, alinhado à direita, o contador "3 de 10" / "3 of 10" em 14 `--theme-muted`, em `aria-live="polite"` |
+| Lista | um site por linha, grade `1fr auto`, altura mínima 44, filete 1 px `--theme-line` entre as linhas: o domínio em 16, `translate="no"`; abaixo, o apelido em 14 `--theme-muted` ("Prefeitura"), quando houver; à direita, "Remover" / "Remove" ([link](#link), 44 px, `aria-label` "Remover vilaserena.sp.gov.br" / "Remove vilaserena.sp.gov.br") |
+| Adicionar | dois [campos](#campo) de 44 px lado a lado de 1024 px para cima (domínio `2fr`, apelido `1fr`) e um abaixo do outro no celular: "Endereço do site" / "Website address" (dica "prefeitura.sp.gov.br", `translate="no"`) e "Apelido (opcional)" / "Nickname (optional)" (até 60 caracteres, dica "Prefeitura"). Abaixo, "Adicionar site" / "Add website" (secundário). Enter no campo do domínio adiciona |
+| Apoio | em 14 `--theme-muted`, abaixo dos campos: "Só o domínio, exato. Subdomínio conta como outro site: diariooficial.vilaserena.sp.gov.br entra à parte." / "Just the domain, exactly. A subdomain counts as another website: diariooficial.vilaserena.sp.gov.br is added separately." |
+| Vazio | "Nenhum site ainda. Adicione ao menos um." / "No websites yet. Add at least one." em 14 `--theme-muted`, no lugar da lista |
+
+Ao adicionar, o site entra no fim da lista, os campos se limpam, o foco volta ao domínio e uma linha `role="status"` abaixo da lista, em 14/600 `--theme-accent`, diz "✓ vilaserena.sp.gov.br entrou na lista." / "✓ vilaserena.sp.gov.br was added to the list." Remover no passo 1 não pede confirmação, porque nada foi criado ainda: o site sai, o foco vai ao "Remover" da linha seguinte (ou ao domínio, se era a última) e a mesma linha diz "vilaserena.sp.gov.br saiu da lista." / "vilaserena.sp.gov.br was removed from the list." Com 10 sites, os campos e "Adicionar site" ficam indisponíveis, com o apoio "A lista chegou a 10 sites. Remova um para adicionar outro." / "The list has reached 10 websites. Remove one to add another."
+
+**Erros, junto ao campo do domínio** (W01, regra 3), recusados na hora, sem esperar "Continuar":
+
+| Caso | Texto (pt / en) |
+|---|---|
+| Em branco, ao adicionar | "Falta o site. Escreva o domínio, por exemplo prefeitura.sp.gov.br." / "The website is missing. Type the domain, for example prefeitura.sp.gov.br." |
+| Inválido, com caminho ou com `https://` | "Site inválido. Use só o domínio, sem https:// nem caminho, por exemplo prefeitura.sp.gov.br." / "Invalid website. Use just the domain, without https:// or a path, for example prefeitura.sp.gov.br." |
+| Interno (endereço de rede local, IP, `localhost`) | "Este endereço é interno e não pode ser fonte. Use um site público." / "This address is internal and cannot be a source. Use a public website." |
+| Repetido | "Este site já está na lista." / "This website is already on the list." |
+| "Continuar" com a opção marcada e a lista vazia | "Falta o site. Adicione ao menos um, por exemplo prefeitura.sp.gov.br." / "The website is missing. Add at least one, for example prefeitura.sp.gov.br." |
+
+Os dois primeiros textos já existem; os outros são novos. Um domínio digitado e não adicionado, na hora de "Continuar", entra na lista sozinho, se for válido. Se não for, o erro aparece e a página não avança.
+
+**Depois de criada: o cartão "Sites da apuração".** É o "Fontes" do W01 (regra 4). Fica em Documentos, que é a tela do acervo (P16.1), no lugar de "Páginas do site", só em apuração com sites. Título 16/600: "Sites da apuração" / "Investigation websites", com o contador "3 de 10" em 14 `--theme-muted`.
+
+- **A lista:** as linhas do passo 1, com a contagem de capturas embaixo do apelido ("4 páginas capturadas" / "4 pages captured"). "Remover" e o bloco de adicionar aparecem só para quem pode mudar a lista (proposta: o dono, como a captura; abaixo). Os outros papéis veem a lista sem ações.
+- **Capturar:** o formulário de hoje ("Endereço da página", "Observação (opcional)", "Capturar página"), com o apoio "Só páginas dos sites da lista. A captura guarda a página como estava agora." / "Only pages from the websites on the list. The capture saves the page as it was right now." O site sai do endereço, e não há caixa para escolher. Página de fora da lista: "Esta página não é de um site da lista. Adicione o site antes de capturar." / "This page is not from a website on the list. Add the website before capturing."
+- **Páginas capturadas:** agrupadas por site, na ordem da lista, com o domínio em 14/600 `--theme-muted` como subtítulo de cada grupo; dentro do grupo, as linhas de hoje (título ou endereço, data, "Ler"). As capturas de sites removidos ficam num último grupo, "De sites removidos da lista" / "From websites removed from the list", com o domínio e "removido em 28/11" / "removed on 28/11" em cada linha, e "Ler" como as outras.
+- **Histórico:** um `<details>` fechado, "Histórico dos sites" / "Website history", com uma linha por versão da lista, da mais nova para a mais antiga: "Versão 3 · 28/11, 14h02 · Ana Lima removeu tce.sp.gov.br" / "Version 3 · 28/11, 14:02 · Ana Lima removed tce.sp.gov.br". A versão 1 é a da criação: "Versão 1 · 26/11, 09h15 · criada com 3 sites" / "Version 1 · 26/11, 09:15 · created with 3 websites".
+
+**Adicionar depois** cria uma versão nova do manifesto (W01, regra 4), sem diálogo: a linha `role="status"` do cartão diz "✓ tce.sp.gov.br entrou na lista. Versão 4 dos sites." / "✓ tce.sp.gov.br was added to the list. Website version 4." **Remover depois** pede o [diálogo](#dialogo) simples: "Remover tce.sp.gov.br da lista?" / "Remove tce.sp.gov.br from the list?", com o texto "As 2 páginas já capturadas dele continuam guardadas e citáveis. Novas capturas desse site deixam de ser aceitas. A mudança cria uma versão nova da lista." / "The 2 pages already captured from it stay saved and citable. New captures from that website will no longer be accepted. The change creates a new version of the list." e a ação "Remover" / "Remove". Depois, a mesma linha diz "tce.sp.gov.br saiu da lista. Versão 3 dos sites." / "tce.sp.gov.br was removed from the list. Website version 3." e traz "Desfazer" / "Undo" ([link](#link)), que põe o site de volta numa versão nova (W11, regra 8). Remover não apaga captura (W01, regra 5).
+
+**O que a versão nova não muda.** As análises já feitas guardam a versão da lista que valia quando congelaram e não mudam. As capturas de um site removido continuam no acervo e entram nas próximas análises, com o domínio de origem. O [dossiê](#dossie) mostra, em cada captura, o domínio, a data e a versão da lista em que ela foi feita.
+
+| Estado | Aparência | Origem |
+|---|---|---|
+| Padrão | a lista com o contador, o bloco de adicionar e, depois de criada, as capturas por site | W01 |
+| Foco | Enter adiciona; depois de adicionar, o foco volta ao domínio; depois de remover, vai à linha seguinte | regra geral |
+| Ocupado | depois de criada, "Adicionar site" vira "Adicionando…" / "Adding…" e "Remover", no diálogo, "Removendo…" / "Removing…"; a lista fica com `aria-busy` | W11, regra 2 |
+| Erro | de campo, como acima. Recusa do servidor ao mudar a lista (a lista mudou noutra aba ou por outra pessoa): "A lista de sites mudou desde que você abriu. Confira a versão nova antes de mudar." / "The website list changed since you opened it. Check the new version before changing it." com "Ver a versão nova" / "See the new version" | W11, regra 4 |
+| Desabilitado | 10 sites: campos e "Adicionar site" indisponíveis, com o apoio acima. Sem permissão para mudar a lista: sem "Remover" e sem o bloco de adicionar, nada em cinza | W01, regra 1 |
+| Vazio | no passo 1, "Nenhum site ainda"; depois de criada, quem removeu todos os sites vê "Nenhum site na lista. As capturas já feitas continuam abaixo." / "No websites on the list. Captures already made remain below." | W11, regra 1 |
+
+**Para a Viga.**
+
+- **O manifesto** troca `dominio_permitido` por uma lista `sites: [{dominio, apelido?}]`, de até 10 itens, cada um um domínio exato, com a validação de hoje aplicada a cada um (`scripts/fontes_web.py:98-121`). Um manifesto antigo, com um domínio, é lido como uma lista de um, sem apelido.
+- **Mudar a lista** pede uma operação nova (proposta: `fontes-web-sites`, tipo E, só o dono, como `fontes-web-capturar`), com `anterior_versao` para recusar a mudança feita sobre uma lista velha. Cada mudança grava a versão nova com autor, hora, o site incluído ou removido e o hash.
+- **Cada captura** grava o domínio e a versão da lista em que foi feita. A recusa da captura de fora da lista devolve o código próprio que o campo mostra.
+- **A criação** aceita a lista inteira no primeiro envio (`cadastrar` com `novo: true`). Quem cria escolhe os sites, como hoje escolhe o site.
 
 ---
 
