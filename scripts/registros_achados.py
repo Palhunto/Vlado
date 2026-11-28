@@ -12,7 +12,7 @@ import re
 import sys
 import uuid
 
-from comum import dentro, em_pedido, escrever_json, ler_json, memo, sha256, pasta_preparacao
+from comum import dentro, em_pedido, escrever_json, ler_json, memo, pedido, sha256, pasta_preparacao
 from indice_sqlite import (_entradas, _adaptar, caminho_rodada, ler_passagem,
                            ID_GERACAO)
 
@@ -466,6 +466,16 @@ def listar(root, caso, rodada):
 
 
 def publicar(root, caso, rodada, data):
+    """Publish a revision. It is one request (comum.pedido) for the integrity checks: loading the previous revision
+    validates its whole chain, and the new one is validated twice (before and after it is written), each time against
+    every evidence; outside a request each evidence re-hashed the round's inputs, and a round of 440 evidences took
+    about 40 min to publish (Maestro, 27/11). Inside the request each file is still hashed (P52), once; the files this
+    publication writes are new paths, and a file written less than 2 s ago never has its hash kept."""
+    with pedido():
+        return _publicar(root, caso, rodada, data)
+
+
+def _publicar(root, caso, rodada, data):
     run = caminho_rodada(root, caso, rodada)
     # JSON round trip isolates caller mutations during publication.
     data = json.loads(json.dumps(data, ensure_ascii=False))
