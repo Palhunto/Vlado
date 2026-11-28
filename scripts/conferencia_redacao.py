@@ -309,6 +309,19 @@ def _dossie_valido(dossie):
         ev.texto(justificativa['motivo'], 'Motivo da justificativa', 500)
 
 
+def _recusar_justificativa_com_suporte(root, case, claim, pedido):
+    """A justificativa do editor é para a afirmação que não tem documento (fonte protegida, fato notório, opinião, entrevista sob guarda). Uma
+    justificativa **nova** numa afirmação com suporte documental é recusada, com código próprio (``justificativa_com_suporte_documental``); retirar
+    a que já existe (``justificativa`` nula) é sempre aceito, mesmo depois de a afirmação ganhar documento."""
+    if not isinstance(pedido, dict) or pedido.get('justificativa') is None:
+        return
+    if 'justificativa' not in pedido:
+        return
+    if any(x['estado'] == 'conferida' and x['papel'] == 'suporte' for x in ev.conferir_vinculos(root, case, claim['evidencias'], {})):
+        raise ValueError('A justificativa do editor vale só para afirmação sem suporte documental: esta afirmação tem documento ligado. '
+                         'Retire a justificativa que já existe, se houver.')
+
+
 def _aplicar_dossie(claim, pedido):
     """``pedido``: ``{enunciado: {tipo, atribuicao?, calculo?, marca}}`` ou ``{justificativa: {tipo, motivo, marca} | None}``.
     Mudar o enunciado não mexe na justificativa, e o contrário."""
@@ -410,7 +423,9 @@ def _normalizar(root, case, data, atual, identificador):
     elif keys == {'afirmacoes'}:
         patch = data['afirmacoes']
         if isinstance(patch, list) and len(patch) == 1 and isinstance(patch[0], dict) and set(patch[0]) == {'id', 'dossie'}:
-            _aplicar_dossie(_afirmacao(state, patch[0]['id']), patch[0]['dossie'])  # tipo de enunciado ou justificativa
+            claim = _afirmacao(state, patch[0]['id'])
+            _recusar_justificativa_com_suporte(root, case, claim, patch[0]['dossie'])
+            _aplicar_dossie(claim, patch[0]['dossie'])  # tipo de enunciado ou justificativa
             _regras(state)
             return state
         if (not isinstance(patch, list) or len(patch) != 1 or not isinstance(patch[0], dict)

@@ -135,6 +135,7 @@ PADROES: tuple[tuple[str, str], ...] = (
     ('revisao_humana_sem_conta', r'^A revisão humana exige uma conta autenticada'),
     ('afirmacao_inexistente', r'^Afirmação não encontrada nesta versão do texto'),
     ('afirmacao_sem_suporte_vinculado', r'^Esta afirmação não tem evidência de suporte vinculada'),
+    ('justificativa_com_suporte_documental', r'^A justificativa do editor vale só para afirmação sem suporte documental'),
     ('redacao_sem_alteracao', r'^Nada mudou (no texto|nos vínculos desta afirmação|na revisão desta afirmação)'),
     ('redacao_texto_invalido', r'^Texto da reportagem: informe texto válido'),
     ('redacao_afirmacoes_demais', r'^O texto tem mais de (?P<limite>\d+) afirmações'),

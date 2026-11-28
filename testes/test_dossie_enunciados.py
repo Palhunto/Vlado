@@ -217,6 +217,23 @@ class JustificativaTest(Base):
         with self.assertRaisesRegex(ValueError, 'não tem justificativa'):
             self.justificar(record, 0, None)
 
+    def test_justificativa_nova_em_afirmacao_com_suporte_documental_e_recusada_e_a_retirada_sempre_vale(self):
+        """Coruja: a justificativa do editor é para a afirmação sem documento. A que já existia pode ser retirada depois que a afirmação ganha documento."""
+        record = self.justificar(self.record, 0, {'tipo': 'fato_notorio', 'motivo': 'Notório.'})  # sem documento: vale
+        record = self.vincular(record, 0, [self.link(self.ia('E001'))])  # agora a afirmação tem documento
+        self.assertEqual(self.visao(record)['afirmacoes'][0]['justificativa']['tipo'], 'fato_notorio', 'a antiga continua lá')
+        from erros import codigo_de
+        for nova in ({'tipo': 'opiniao', 'motivo': 'Outra.'}, {'tipo': 'fato_notorio', 'motivo': 'Notório.'}):
+            with self.subTest(nova=nova), self.assertRaisesRegex(ValueError, 'vale só para afirmação sem suporte documental') as capturado:
+                self.justificar(record, 0, nova)
+            self.assertEqual(codigo_de(str(capturado.exception))[0], 'justificativa_com_suporte_documental')
+        record = self.justificar(record, 0, None)  # a retirada é sempre aceita
+        self.assertIsNone(self.visao(record)['afirmacoes'][0]['justificativa'])
+        with self.assertRaisesRegex(ValueError, 'vale só para afirmação sem suporte documental'):
+            self.justificar(record, 0, {'tipo': 'opiniao', 'motivo': 'De novo.'})
+        # a afirmação sem documento continua justificável
+        self.assertEqual(self.visao(self.justificar(record, 1, {'tipo': 'opiniao', 'motivo': 'Análise.'}))['afirmacoes'][1]['justificativa']['tipo'], 'opiniao')
+
     def test_justificar_e_classificar_nao_se_atropelam(self):
         record = self.classificar(self.record, 0, 'opiniao')
         record = self.justificar(record, 0, {'tipo': 'opiniao', 'motivo': 'É análise do repórter.'})
