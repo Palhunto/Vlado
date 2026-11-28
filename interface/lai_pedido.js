@@ -5,6 +5,13 @@
 window.LaiPedido = (() => {
   const L = window.Lai, {t, no, aviso, link, botao, diaSemana, dataBr, horaBr} = L;
 
+  // P45 aplicada aos prazos: num pedido com prazos que a pessoa informou (perfil conferido: false, informado_por), TODA data calculada leva a marca "não conferidos pelo Vlado": no cartão do
+  // próximo prazo, na linha do tempo, nos avisos e em "Como foi contado". Nada sem conferência aparece como conferido.
+  const MARCA = 'Pelos prazos que {nome} informou, não conferidos pelo Vlado.';
+  const marcaDe = pedido => pedido?.perfil?.informado_por ? t('(' + MARCA + ')', {nome: pedido.perfil.informado_por}) : '';
+  const comMarca = (texto, marca) => marca && !String(texto).includes(marca) ? `${texto} ${marca}` : texto;
+  const linhaDaMarca = marca => marca ? no('p', marca, 'small lai-marca-informado') : null;
+
   // ---------- Textos por código do servidor (o código nunca vai à tela) ----------
   const SITUACAO = {aguardando_resposta: 'Aguardando resposta', pendente: 'Pendente', suspenso: 'Suspenso', em_recurso: 'Em recurso', respondido: 'Respondido', encerrado: 'Encerrado',
     sem_calculo: 'Sem cálculo', ilegivel: 'Ilegível', sem_data: 'Sem data'};
@@ -105,12 +112,14 @@ window.LaiPedido = (() => {
   }
   // "Como foi contado": a conta do servidor, em linhas curtas, com a norma; o que o servidor não devolveu não aparece
   function comoFoiContado(c, ctx) {
+    const marca = marcaDe(ctx.pedido);
     const d = no('details', undefined, 'lai-contado'); d.append(no('summary', t('Como foi contado'), 'link-resumo'));
     const tipoDia = ctx.perfil?.contagem?.tipo_dia === 'util' ? t('úteis') : t('corridos');
     d.append(no('p', `${t('Registro: {quando}', {quando: quandoCompleto(c.registro.data, c.registro.hora, c.registro.fuso)})}${c.motivo_da_data_base === 'depois_do_corte' ? `, ${t('depois do horário de corte do dia')}` : ''}.`, 'small'),
       no('p', t('Data-base: {data}. A contagem começa no dia seguinte (Lei 9.784, art. 66).', {data: diaSemana(c.data_base)}), 'small'),
       no('p', `${c.dias} ${tipoDia}: ${diaSemana(c.bruta)}.${c.ajustado ? '' : ''}`, 'small'));
     if (c.ajustado) d.append(no('p', t('{dia} passa a {data} (Lei 9.784, art. 66, § 1º).', {dia: dataBr(c.bruta).slice(0, 5), data: diaSemana(c.vencimento)}), 'small'));
+    if (marca) d.append(linhaDaMarca(marca));
     d.append(no('p', t('Considerados os dias sem expediente da tabela do Vlado e os dias que alguém confirmou neste pedido.'), 'small lai-nota-fixa'));
     if (ctx.aoDiaSemExpediente) d.append(link(t('Este dia não tem expediente?'), () => ctx.aoDiaSemExpediente(c.vencimento)));
     return d;
@@ -127,6 +136,7 @@ window.LaiPedido = (() => {
     if (p.norma) corpo.append(no('p', p.norma, 'small'));
     if (est.texto) corpo.append(no('p', est.texto, `lai-estado lai-estado-${est.tipo}`));
     const venc = p.vencimento_prorrogado; if (venc?.data && p.etapa === 'resposta') corpo.append(no('p', `${t('Com prorrogação: {data}.', {data: diaSemana(venc.data)}).replace(/\.$/, '')} (${venc.norma})`, 'small'));
+    if (p.data || p.fecha) { const m = linhaDaMarca(marcaDe(ctx.pedido)); if (m) corpo.append(m); }
     if (p.como_contado) corpo.append(comoFoiContado(p.como_contado, ctx));
     // a janela do recurso aberta: preparar o texto (secundário) e registrar o recurso apresentado (link); a decisão da CMRI sem data pede a data de autuação
     if (p.tipo_do_prazo === 'janela_de_recurso' && p.situacao === 'aberta' && (ctx.aoPrepararRecurso || ctx.aoRegistrarRecurso)) {
@@ -172,7 +182,8 @@ window.LaiPedido = (() => {
     // avisos em linha, acima do próximo prazo (nunca tiram o foco)
     const avisos = (pedido.avisos || []).filter(a => a.nivel !== 'info' || a.codigo.startsWith('resposta') || a.codigo.startsWith('janela') || a.codigo.startsWith('prazo'));
     const caixaAvisos = no('div', undefined, 'lai-avisos'); caixaAvisos.setAttribute('role', 'status');
-    for (const a of pedido.avisos || []) caixaAvisos.append(aviso(a.texto, a.nivel === 'info' ? 'info' : a.nivel === 'vencido' || a.nivel === 'erro' ? 'vencido' : 'atencao'));
+    // o aviso que traz uma data calculada leva a marca do prazo informado (o do servidor já a traz no fim do texto; sem repetir)
+    for (const a of pedido.avisos || []) caixaAvisos.append(aviso(a.data || a.informado_pela_pessoa ? comMarca(a.texto, marcaDe(pedido)) : a.texto, a.nivel === 'info' ? 'info' : a.nivel === 'vencido' || a.nivel === 'erro' ? 'vencido' : 'atencao'));
     if (avisos) raiz.append(caixaAvisos);
 
     // próximo prazo (segunda data sempre visível, R-LAI-3)
@@ -182,6 +193,7 @@ window.LaiPedido = (() => {
       cartao.append(no('p', t('PRÓXIMO PRAZO'), 'lai-rubrica'), no('p', pp.data ? diaSemana(pp.data) : t('sem data'), 'lai-data-grande'), no('p', `${t(pp.nome)}${est.texto ? ` · ${est.texto}` : ''}`));
       if (pp.norma) cartao.append(no('p', pp.norma, 'small'));
       const sd = pp.segunda_data; if (sd) cartao.append(no('p', `${t('Com prorrogação: {data}.', {data: diaSemana(sd.data)}).replace(/\.$/, '')} (${sd.norma})`, 'small'));
+      const m = linhaDaMarca(marcaDe(pedido)); if (m && pp.data) cartao.append(m);
       raiz.append(cartao);
     }
     const principal = no('div', undefined, 'lai-acoes');

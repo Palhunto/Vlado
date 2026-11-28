@@ -30,12 +30,12 @@
     }
    ],
    "conta_no_contador": true,
-   "diligencia_id": "Gda24418a55c7499ebd085da40b91e722",
+   "diligencia_id": "Gaa6aa3e531e24defbf6f63d02f377f14",
    "ente": {
     "esfera": "federal",
     "poder": "executivo"
    },
-   "id": "L23f46695e7844f6887ce79215a044773",
+   "id": "L1cfe6a8e4c4d4c44b4b8c98615acb6c8",
    "identidade_preservada": false,
    "orgao": "Secretaria Nacional de Transporte Escolar",
    "perfil": {
@@ -69,7 +69,7 @@
     "tipo_do_prazo": null
    },
    "refaz": null,
-   "registrado_em_utc": "2026-11-28T10:33:17+00:00",
+   "registrado_em_utc": "2026-11-28T12:19:15+00:00",
    "registrado_por": "Ana Lima",
    "selo": "vence",
    "situacao": "aguardando_resposta",

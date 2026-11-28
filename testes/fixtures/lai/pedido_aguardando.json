@@ -90,7 +90,7 @@
  "caso": "alpha",
  "conta_no_contador": true,
  "dias_sem_expediente": [],
- "diligencia_id": "Gda24418a55c7499ebd085da40b91e722",
+ "diligencia_id": "Gaa6aa3e531e24defbf6f63d02f377f14",
  "ente": {
   "esfera": "federal",
   "poder": "executivo"
@@ -211,14 +211,14 @@
   }
  ],
  "hoje": "2026-12-23",
- "id": "L23f46695e7844f6887ce79215a044773",
+ "id": "L1cfe6a8e4c4d4c44b4b8c98615acb6c8",
  "identidade_preservada": false,
  "linha_do_tempo": [
   {
    "dados": {
     "canal": "falabr",
     "data": "2026-12-04",
-    "diligencia_id": "Gda24418a55c7499ebd085da40b91e722",
+    "diligencia_id": "Gaa6aa3e531e24defbf6f63d02f377f14",
     "esfera": "federal",
     "fuso": "America/Sao_Paulo",
     "hora": "20:10",
@@ -235,7 +235,7 @@
    "dados_efetivos": {
     "canal": "falabr",
     "data": "2026-12-04",
-    "diligencia_id": "Gda24418a55c7499ebd085da40b91e722",
+    "diligencia_id": "Gaa6aa3e531e24defbf6f63d02f377f14",
     "esfera": "federal",
     "fuso": "America/Sao_Paulo",
     "hora": "20:10",
@@ -256,7 +256,7 @@
     "fuso": "America/Sao_Paulo",
     "hora": "20:10"
    },
-   "registrado_em_utc": "2026-11-28T10:33:17+00:00",
+   "registrado_em_utc": "2026-11-28T12:19:15+00:00",
    "registrado_por": "Ana Lima",
    "retirado_por": null,
    "sequencia": 1,
@@ -357,11 +357,11 @@
  },
  "refaz": null,
  "refeito_por": [],
- "registrado_em_utc": "2026-11-28T10:33:17+00:00",
+ "registrado_em_utc": "2026-11-28T12:19:15+00:00",
  "registrado_por": "Ana Lima",
  "selo": "vence",
  "sem_calculo": false,
- "sha256": "93367cc30323126780e06431cf383960afccca2f0a29044d185cbefe0a7c1874",
+ "sha256": "b3d28edde0528a63b8c7fa892be063ebcea13c8947dd91d15e68366df8808699",
  "situacao": "aguardando_resposta",
  "tabela_de_feriados": {
   "anos": [

@@ -96,6 +96,7 @@ window.Lai = (() => {
     const prazo = pedido.proximo_prazo;
     if (prazo?.nome) linha.append(' ', no('span', `${t(prazo.nome)}${prazo.norma ? ` · ${prazo.norma}` : ''}`, 'small'));
     caixa.append(linha);
+    if (pedido.perfil?.informado_por && pedido.proximo_prazo?.data) caixa.append(no('p', t('(Pelos prazos que {nome} informou, não conferidos pelo Vlado.)', {nome: pedido.perfil.informado_por}), 'small lai-marca-informado'));
     if (pedido.protocolo) caixa.append(no('p', `${t('Protocolo')} ${pedido.protocolo.numero || t('sem número registrado')} · ${dataHoraFuso(pedido.protocolo.data, pedido.protocolo.hora, pedido.protocolo.fuso)}`, 'small'));
     if (window.LaiPedido?.abrir) caixa.append(botao(t('Abrir pedido'), 'secondary', () => window.LaiPedido.abrir({caso: item.caso, id: pedido.id, diligencia: item, aoMudar})));
     return caixa;

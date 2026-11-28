@@ -100,7 +100,7 @@
  "caso": "alpha",
  "conta_no_contador": false,
  "dias_sem_expediente": [],
- "diligencia_id": "Gda24418a55c7499ebd085da40b91e722",
+ "diligencia_id": "Gaa6aa3e531e24defbf6f63d02f377f14",
  "ente": {
   "esfera": "federal",
   "poder": "executivo"
@@ -218,14 +218,14 @@
   }
  ],
  "hoje": "2026-12-23",
- "id": "L23f46695e7844f6887ce79215a044773",
+ "id": "L1cfe6a8e4c4d4c44b4b8c98615acb6c8",
  "identidade_preservada": false,
  "linha_do_tempo": [
   {
    "dados": {
     "canal": "falabr",
     "data": "2026-12-04",
-    "diligencia_id": "Gda24418a55c7499ebd085da40b91e722",
+    "diligencia_id": "Gaa6aa3e531e24defbf6f63d02f377f14",
     "esfera": "federal",
     "fuso": "America/Sao_Paulo",
     "hora": "20:10",
@@ -242,7 +242,7 @@
    "dados_efetivos": {
     "canal": "falabr",
     "data": "2026-12-04",
-    "diligencia_id": "Gda24418a55c7499ebd085da40b91e722",
+    "diligencia_id": "Gaa6aa3e531e24defbf6f63d02f377f14",
     "esfera": "federal",
     "fuso": "America/Sao_Paulo",
     "hora": "20:10",
@@ -263,7 +263,7 @@
     "fuso": "America/Sao_Paulo",
     "hora": "20:10"
    },
-   "registrado_em_utc": "2026-11-28T10:33:17+00:00",
+   "registrado_em_utc": "2026-11-28T12:19:15+00:00",
    "registrado_por": "Ana Lima",
    "retirado_por": null,
    "sequencia": 1,
@@ -284,7 +284,7 @@
    "natureza": "registrado",
    "observacao": "",
    "quando": null,
-   "registrado_em_utc": "2026-11-28T10:33:17+00:00",
+   "registrado_em_utc": "2026-11-28T12:19:15+00:00",
    "registrado_por": "Ana Lima",
    "retirado_por": null,
    "sequencia": 2,
@@ -389,11 +389,11 @@
  },
  "refaz": null,
  "refeito_por": [],
- "registrado_em_utc": "2026-11-28T10:33:17+00:00",
+ "registrado_em_utc": "2026-11-28T12:19:15+00:00",
  "registrado_por": "Ana Lima",
  "selo": "em_dia",
  "sem_calculo": false,
- "sha256": "d6e7c0036e3997f969b13d769603fcdd91d33ebba1ab0bde019ce23d7e88c590",
+ "sha256": "04c60fcc5b7f10a91121751a0f76d3dadfab15856a7b07f96f1d748260620e06",
  "situacao": "em_recurso",
  "tabela_de_feriados": {
   "anos": [

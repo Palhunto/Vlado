@@ -47,6 +47,11 @@ class Gerar(Base):
         gravar('pedido_corrigido', self.rota('lai-detalhe', {'caso': CASO, 'id': corrigivel['id']}))
         gravar('evento_dia_sem_expediente', self.evento(self.rota('lai-detalhe', {'caso': CASO, 'id': corrigivel['id']}), 'dia_sem_expediente',
                                                         {'data': '2026-12-28', 'tipo_de_dia': 'ponto_facultativo', 'fonte': 'Aviso no site do órgão'}))
+        # prazos informados pela pessoa (perfil conferido: false): toda data calculada leva a marca "não conferidos pelo Vlado" (P45)
+        informado = self.rota('lai-criar', self.protocolo(esfera='municipal', poder='executivo', uf='SP', municipio='Vila Serena', orgao='Prefeitura de Vila Serena', numero='2026/0042',
+            prazos_informados={'norma': {'nome': 'Resolução 12/2020', 'artigo': 'art. 5º', 'url': 'https://exemplo.gov.br/resolucao-12-2020'}, 'resposta_dias': 20, 'prorrogacao_dias': 10,
+                               'tipo_dia': 'corridos', 'inicio': 'dia_seguinte', 'instancias': [{'nome': 'Prefeito', 'recorrer_dias': 10, 'decidir_dias': 5}]}))
+        gravar('pedido_informado', self.rota('lai-detalhe', {'caso': CASO, 'id': informado['id']}))
         outro = self.rota('lai-criar', self.protocolo(data='2026-10-01', hora='10:00'))
         gravar('pedido_antigo_detalhe', self.rota('lai-detalhe', {'caso': CASO, 'id': outro['id']}))
         try:

@@ -8,19 +8,19 @@ const path = require('node:path');
 const {criarMesa, Evento} = require('./dom_minimo.cjs');
 
 const ler = nome => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'lai', `${nome}.json`), 'utf8'));
-const FX = Object.fromEntries(['perfis', 'pedido_aguardando', 'pedido_negado', 'lista'].map(n => [n, ler(n)]));
+const FX = Object.fromEntries(['perfis', 'pedido_aguardando', 'pedido_negado', 'pedido_informado', 'lista'].map(n => [n, ler(n)]));
 const DILIGENCIA = FX.pedido_aguardando.diligencia_id, PEDIDO = FX.pedido_aguardando.id;
 const item = {id: DILIGENCIA, caso: 'alfa', sha256: 'e'.repeat(64), diligencia: {acao: 'Pedir o contrato do transporte escolar', responsavel: 'Ana Lima', prazo: null, estado: 'em_andamento', tipo: 'pedido_lai',
   destinatario: 'Secretaria Nacional de Transporte Escolar', origem: {redacao: 'Lacuna.', identidade: {tipo: 'livre'}}, respostas: []}, historico: []};
 
-function montar({detalhe = FX.pedido_aguardando, lista = FX.lista, idioma = 'pt', falha = null} = {}) {
+function montar({detalhe = FX.pedido_aguardando, lista = FX.lista, idioma = 'pt', falha = null, diligenciaId = DILIGENCIA} = {}) {
   const chamadas = [];
   const m = criarMesa({modo: 'conta', idioma, catalogo: [{id: 'alfa', titulo: 'Alfa', rodadas: []}], api: (operacao, dados) => {
     chamadas.push({operacao, dados});
     if (operacao === 'codex-listar') return {conversas: []};
     if (operacao === 'inventario') return {caso_id: 'alfa', corpus_id: 'c1', documentos: [], total_documentos: 0};
     if (operacao === 'codex-status') return {autenticado: true, provedor: 'anthropic', modelo: 'modelo-teste'};
-    if (operacao === 'diligencias-listar') return {resultados: [item], total: 1};
+    if (operacao === 'diligencias-listar') return {resultados: [{...item, id: diligenciaId}], total: 1};
     if (operacao === 'lai-listar') return lista;
     if (operacao === 'lai-perfis') return FX.perfis;
     if (operacao === 'lai-detalhe') { if (falha) throw Object.assign(new Error(falha), {result: {erro: falha}}); return detalhe; }
@@ -133,4 +133,34 @@ test('erro do servidor ao abrir: o texto aparece e o caminho de volta fica; em i
   assert.equal(texto(p.querySelector('.lai-hoje')), 'Today, Wednesday 23/12/2026');
   assert.match(texto(p.querySelector('.lai-evento')), /^Filing recorded Friday 04\/12\/2026, 20:10 \(Brasília time\)/);
   assert.deepEqual(en.erros, []);
+});
+
+test('B1 da Coruja: com prazos informados pela pessoa (perfil conferido: false), toda data calculada leva "não conferidos pelo Vlado": cartão da lista, próximo prazo, linha do tempo, avisos e "Como foi contado", em pt e en', async () => {
+  const informado = FX.pedido_informado, MARCA = '(Pelos prazos que Ana Lima informou, não conferidos pelo Vlado.)';
+  assert.equal(informado.perfil.conferido, false); assert.equal(informado.perfil.informado_por, 'Ana Lima');   // a resposta real do servidor
+  const lista = {...FX.lista, pedidos: [{...FX.lista.pedidos[0], id: informado.id, diligencia_id: informado.diligencia_id, perfil: informado.perfil, proximo_prazo: informado.proximo_prazo}]};
+  const m = montar({detalhe: informado, lista, diligenciaId: informado.diligencia_id});
+  m.janela.dispatchEvent(new Evento('diligencias-abrir')); await espera(m);
+  const cartao = m.janela.document.querySelector('.lai-cartao'); assert.match(texto(cartao), /Resolução|vence|faltam|Protocolo/); assert.ok(cartao.querySelector('.lai-marca-informado'), 'a marca já no cartão da lista');
+  assert.equal(texto(cartao.querySelector('.lai-marca-informado')), MARCA);
+  por(m.janela.document.querySelector(`[data-diligencia="${informado.diligencia_id}"]`), 'Abrir pedido').click(); await espera(m);
+  const p = m.janela.document.querySelector('.lai-pedido');
+  const prox = p.querySelector('.lai-proximo'); assert.match(texto(prox), /Resolução 12\/2020 \(art\. 5º\)/); assert.match(texto(prox), /quinta, 24\/12\/2026/);
+  assert.equal(texto(prox.querySelector('.lai-marca-informado')), MARCA, 'no cartão do próximo prazo');
+  const calculados = [...p.querySelectorAll('.lai-prazo')]; assert.ok(calculados.length >= 1);
+  for (const linha of calculados) assert.equal(texto(linha.querySelector('.lai-marca-informado')), MARCA, 'em cada prazo calculado da linha do tempo');
+  const contado = p.querySelector('.lai-contado'); assert.equal(texto(contado.querySelector('.lai-marca-informado')), MARCA, 'em "Como foi contado"');
+  const avisos = texto(p.querySelector('.lai-avisos')); assert.equal((avisos.match(/não conferidos pelo Vlado/g) || []).length, 1, 'o aviso de data traz a marca uma vez só, sem repetir');
+  assert.match(avisos, /vence em 1 dia \(24\/12\/2026\)\. \(Pelos prazos que Ana Lima informou, não conferidos pelo Vlado\.\)/);
+  assert.doesNotMatch(texto(p), /conferido pelo Vlado(?!\.)(?! \()/, 'nada sem conferência aparece como conferido');
+  // o pedido de perfil conferido não leva a marca
+  const conf = montar(); const pc = await abrirPedido(conf); assert.equal(pc.querySelector('.lai-marca-informado'), null);
+  // em inglês
+  const en = montar({detalhe: informado, lista, idioma: 'en', diligenciaId: informado.diligencia_id}); en.janela.dispatchEvent(new Evento('diligencias-abrir')); await espera(en);
+  por(en.janela.document.querySelector(`[data-diligencia="${informado.diligencia_id}"]`), 'Open request').click(); await espera(en);
+  const pe = en.janela.document.querySelector('.lai-pedido'), MARCA_EN = '(Using the deadlines Ana Lima entered, not checked by Vlado.)';
+  assert.equal(texto(pe.querySelector('.lai-proximo .lai-marca-informado')), MARCA_EN);
+  for (const linha of pe.querySelectorAll('.lai-prazo')) assert.equal(texto(linha.querySelector('.lai-marca-informado')), MARCA_EN);
+  assert.equal(texto(pe.querySelector('.lai-contado .lai-marca-informado')), MARCA_EN);
+  assert.deepEqual([m.erros, en.erros], [[], []]);
 });

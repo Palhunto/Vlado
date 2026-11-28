@@ -77,7 +77,7 @@
  "conta_no_contador": false,
  "dias_sem_expediente": [
   {
-   "confirmado_em_utc": "2026-11-28T10:33:17+00:00",
+   "confirmado_em_utc": "2026-11-28T12:19:15+00:00",
    "confirmado_por": "Ana Lima",
    "dados": {
     "data": "2026-12-28",
@@ -89,7 +89,7 @@
    "tipo": "dia_sem_expediente"
   }
  ],
- "diligencia_id": "Gb50adfecace847f1a591fcc480b16060",
+ "diligencia_id": "Gfcc17081fc594faea2d77365ad9639b4",
  "ente": {
   "esfera": "federal",
   "poder": "executivo"
@@ -210,14 +210,14 @@
   }
  ],
  "hoje": "2026-12-23",
- "id": "L5a8f2b8af23743e183028a698b0e98bb",
+ "id": "L76b44c4a01db44dbbe27cc39d326e8d5",
  "identidade_preservada": false,
  "linha_do_tempo": [
   {
    "dados": {
     "canal": "falabr",
     "data": "2026-12-04",
-    "diligencia_id": "Gb50adfecace847f1a591fcc480b16060",
+    "diligencia_id": "Gfcc17081fc594faea2d77365ad9639b4",
     "esfera": "federal",
     "fuso": "America/Sao_Paulo",
     "hora": "20:10",
@@ -234,7 +234,7 @@
    "dados_efetivos": {
     "canal": "falabr",
     "data": "2026-12-04",
-    "diligencia_id": "Gb50adfecace847f1a591fcc480b16060",
+    "diligencia_id": "Gfcc17081fc594faea2d77365ad9639b4",
     "esfera": "federal",
     "fuso": "America/Sao_Paulo",
     "hora": "18:10",
@@ -255,13 +255,13 @@
     "fuso": "America/Sao_Paulo",
     "hora": "18:10"
    },
-   "registrado_em_utc": "2026-11-28T10:33:17+00:00",
+   "registrado_em_utc": "2026-11-28T12:19:15+00:00",
    "registrado_por": "Ana Lima",
    "retirado_por": null,
    "sequencia": 1,
    "substituido_por": {
     "autor": "Ana Lima",
-    "em_utc": "2026-11-28T10:33:17+00:00",
+    "em_utc": "2026-11-28T12:19:15+00:00",
     "sequencia": 2
    },
    "tipo": "protocolo"
@@ -303,7 +303,7 @@
    "natureza": "registrado",
    "observacao": "",
    "quando": null,
-   "registrado_em_utc": "2026-11-28T10:33:17+00:00",
+   "registrado_em_utc": "2026-11-28T12:19:15+00:00",
    "registrado_por": "Ana Lima",
    "retirado_por": null,
    "sequencia": 2,
@@ -324,7 +324,7 @@
    "natureza": "registrado",
    "observacao": "",
    "quando": null,
-   "registrado_em_utc": "2026-11-28T10:33:17+00:00",
+   "registrado_em_utc": "2026-11-28T12:19:15+00:00",
    "registrado_por": "Ana Lima",
    "retirado_por": null,
    "sequencia": 3,
@@ -433,11 +433,11 @@
  },
  "refaz": null,
  "refeito_por": [],
- "registrado_em_utc": "2026-11-28T10:33:17+00:00",
+ "registrado_em_utc": "2026-11-28T12:19:15+00:00",
  "registrado_por": "Ana Lima",
  "selo": "em_dia",
  "sem_calculo": false,
- "sha256": "8ac570e7f059841949a6a313b9c3a5b909a1dea2c7bde552b70f380341209b02",
+ "sha256": "bfd71df4d0359aba69ff657c8aca1c2fe5979916f10975844dce861605ce65c6",
  "situacao": "aguardando_resposta",
  "tabela_de_feriados": {
   "anos": [
