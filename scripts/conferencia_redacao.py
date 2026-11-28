@@ -47,6 +47,8 @@ CAMPOS_AFIRMACAO = {'id', 'texto', 'texto_sha256', 'inicio', 'fim', 'tipo', 'evi
                     'reaberta', 'anterior_id', 'desde_versao'}
 CAMPOS_REVISAO = {'decisao', 'observacao', 'conta_id', 'responsavel', 'sequencia', 'texto_sha256'}
 CAMPOS_PEDIDO_REVISAO = {'afirmacao_id', 'decisao', 'observacao', 'conta_id', 'responsavel', 'sequencia'}
+# O editor que pede ajuste pode indicar a evidência que sugere: só a referência (sem papel, suporte nem natureza). Quem liga é sempre o repórter.
+OPCIONAL_DA_REVISAO = 'evidencia_sugerida'
 CAMPOS_EVENTO_REVISAO = {'afirmacao_id', 'decisao', 'conta_id', 'sequencia'}
 # Dossiê de verificação (R-DOS-3): o que a frase publicada é, e a justificativa de uma afirmação sem documento. Vão num campo opcional
 # da afirmação (``dossie``): o texto e as revisões que já existem seguem válidos sem ele.
@@ -239,7 +241,7 @@ def _pedidos_abertos(history, state) -> tuple[dict, list]:
         marca = frase.get('revisao_humana') or {}
         pedido = {'decisao': revisao['decisao'], 'observacao': marca.get('observacao', ''), 'responsavel': marca.get('responsavel'),
                   'conta_id': revisao['conta_id'], 'sequencia': evento['sequencia'], 'versao': evento['estado']['versao'],
-                  'em_utc': evento['em_utc']}
+                  'em_utc': evento['em_utc'], OPCIONAL_DA_REVISAO: marca.get(OPCIONAL_DA_REVISAO)}
         if origem in atuais:
             abertos[atuais[origem]['id']] = pedido
         else:
@@ -352,14 +354,14 @@ def _afirmacao(state, identifier):
 
 
 def _revisar(state, request):
-    if not isinstance(request, dict) or set(request) != CAMPOS_PEDIDO_REVISAO:
+    if not isinstance(request, dict) or set(request) - {OPCIONAL_DA_REVISAO} != CAMPOS_PEDIDO_REVISAO:
         raise ValueError('Revisão humana inválida.')
     if request['decisao'] not in DECISOES:
         raise ValueError('Escolha uma decisão de revisão válida.')
     if (isinstance(request['afirmacao_id'], str) and re.fullmatch(ID_AFIRMACAO, request['afirmacao_id'])
             and not any(a['id'] == request['afirmacao_id'] for a in state['afirmacoes'])):
         # O pedido cuja frase saiu do texto: o editor o fecha com uma revisão (``revisar`` confere que o pedido existe e está aberto).
-        if request['decisao'] != 'conferida_no_original':
+        if request['decisao'] != 'conferida_no_original' or OPCIONAL_DA_REVISAO in request:
             raise ValueError('O pedido de uma frase que saiu do texto só se fecha com "conferida no original".')
         state['revisao'] = {'afirmacao_id': request['afirmacao_id'], 'decisao': request['decisao'], 'conta_id': request['conta_id'],
                             'sequencia': request['sequencia']}
@@ -371,6 +373,10 @@ def _revisar(state, request):
     review = {'decisao': request['decisao'], 'observacao': ev.texto(request['observacao'], 'Observação', 500, vazio=True),
               'conta_id': request['conta_id'], 'responsavel': request['responsavel'],
               'sequencia': request['sequencia'], 'texto_sha256': claim['texto_sha256']}
+    if OPCIONAL_DA_REVISAO in request:
+        if request['decisao'] not in PEDIDOS:
+            raise ValueError('A evidência sugerida só vale quando o editor pede ajuste ou diz que falta suporte.')
+        review[OPCIONAL_DA_REVISAO] = ev.referencia(request[OPCIONAL_DA_REVISAO])
     same = lambda mark: {k: v for k, v in mark.items() if k != 'sequencia'}
     if claim['revisao_humana'] and same(claim['revisao_humana']) == same(review):
         raise ValueError('Nada mudou na revisão desta afirmação.')
@@ -456,7 +462,7 @@ def _regras(state):
         for link in claim['evidencias']:
             ev.validar_vinculo_salvo(link)
         review = claim['revisao_humana']
-        if review is not None and (not isinstance(review, dict) or set(review) != CAMPOS_REVISAO
+        if review is not None and (not isinstance(review, dict) or set(review) - {OPCIONAL_DA_REVISAO} != CAMPOS_REVISAO
                                    or review['decisao'] not in DECISOES or review['texto_sha256'] != claim['texto_sha256']
                                    or not isinstance(review['conta_id'], str) or not review['conta_id']
                                    or not isinstance(review['responsavel'], str)
@@ -575,7 +581,7 @@ def revisar(root, data, conta=None):
     Só uma conta autenticada da Mesa revisa: sem ``conta`` o pedido é recusado, e o evento
     gravado leva a conta e o horário. Nenhum campo do cliente declara a revisão por conta própria.
     """
-    _campos(data, {'id', 'anterior_sha256', 'afirmacao_id', 'decisao', 'observacao_revisao'})
+    _campos(data, {'id', 'anterior_sha256', 'afirmacao_id', 'decisao', 'observacao_revisao', OPCIONAL_DA_REVISAO})
     account = caderno.conta_valida(conta)
     if account is None:
         raise ValueError('A revisão humana exige uma conta autenticada da Mesa; a IA e o modo local não registram revisão.')
@@ -589,10 +595,16 @@ def revisar(root, data, conta=None):
     # devolve o registro (mesmo conteúdo) ou recusa a tentativa reutilizada com outro conteúdo.
     done = next((e['sequencia'] for e in current['historico'] if e['requisicao_id'] == data.get('requisicao_id')), None)
     sequence = done if done is not None else len(current['historico']) + 1
-    body = {k: v for k, v in data.items() if k not in ('afirmacao_id', 'decisao', 'observacao_revisao')}
+    body = {k: v for k, v in data.items() if k not in ('afirmacao_id', 'decisao', 'observacao_revisao', OPCIONAL_DA_REVISAO)}
     body['revisao'] = {'afirmacao_id': data.get('afirmacao_id'), 'decisao': data.get('decisao'),
                        'observacao': data.get('observacao_revisao', ''), 'conta_id': account['id'],
                        'responsavel': account['nome'], 'sequencia': sequence}
+    if OPCIONAL_DA_REVISAO in data:
+        if data.get('decisao') not in PEDIDOS:
+            raise ValueError('A evidência sugerida só vale quando o editor pede ajuste ou diz que falta suporte.')
+        sugerida = ev.referencia(data[OPCIONAL_DA_REVISAO])  # só a referência: papel, suporte e natureza são de quem liga
+        ev.resolver(root, data.get('caso'), sugerida)  # e tem de ser da apuração aberta
+        body['revisao'][OPCIONAL_DA_REVISAO] = sugerida
     return _salvar(root, body, account)
 
 

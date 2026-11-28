@@ -196,6 +196,73 @@ class FilaEPedidosTest(Fontes, unittest.TestCase):
         self.assertEqual(fechada['pedidos_sem_frase'], [])
         self.assertEqual(rotas_redacao.executar(self.root, 'redacao-pendencias', {'caso': 'alpha'})['pedidos_abertos'], 0)
 
+    def pedir(self, record, indice, decisao='precisa_de_ajuste', conta=EDITORA, **extra):
+        return redacao.revisar(self.root, self.base(id=record['id'], anterior_sha256=record['sha256'], afirmacao_id=self.claim(record, indice)['id'],
+                                                    decisao=decisao, observacao_revisao='Falta a fonte do pagamento.', **extra), conta)
+
+    def test_o_editor_sugere_a_evidencia_e_ela_volta_no_pedido_sem_ligar_nada(self):
+        """O editor indica a evidência que sugere (só a referência); quem liga é sempre o repórter: a afirmação segue sem o vínculo."""
+        sugerida = self.ia('E002')
+        record = self.pedir(self.record, 1, evidencia_sugerida=sugerida)
+        visao = self.ver(record)
+        pedido = visao['afirmacoes'][1]['pedido_aberto']
+        self.assertEqual((pedido['decisao'], pedido['evidencia_sugerida']), ('precisa_de_ajuste', sugerida))
+        self.assertEqual(visao['afirmacoes'][1]['revisao_humana']['evidencia_sugerida'], sugerida)
+        antes = [a['evidencias'] for a in self.ver(self.record)['afirmacoes']]
+        self.assertEqual([a['evidencias'] for a in visao['afirmacoes']], antes, 'a sugestão não liga evidência')
+        self.assertEqual(self.contagens()['pedidos_abertos'], 1)
+
+    def test_sem_suporte_suficiente_tambem_aceita_a_sugestao_e_sem_ela_o_campo_vem_nulo(self):
+        record = self.pedir(self.record, 2, 'sem_suporte_suficiente', evidencia_sugerida=self.ia('E001'))
+        self.assertEqual(self.ver(record)['afirmacoes'][2]['pedido_aberto']['evidencia_sugerida'], self.ia('E001'))
+        record = self.pedir(record, 1)
+        self.assertIsNone(self.ver(record)['afirmacoes'][1]['pedido_aberto']['evidencia_sugerida'])
+
+    def test_a_sugestao_so_vale_no_pedido_de_ajuste(self):
+        for decisao in ('conferida_no_original',):
+            with self.subTest(decisao=decisao), self.assertRaisesRegex(ValueError, 'só vale quando o editor pede ajuste'):
+                self.pedir(self.record, 0, decisao, evidencia_sugerida=self.ia('E001'))
+
+    def test_a_referencia_tem_de_ser_so_a_referencia_e_da_apuracao_aberta(self):
+        antes = len(redacao.detalhe(self.root, 'alpha', self.record['id'])['historico'])
+        ruins = [({**self.ia('E001'), 'caso_id': 'beta'}, 'outra apuração'), ({**self.ia('E001'), 'papel': 'suporte'}, 'inválida'),
+                 ({**self.ia('E001'), 'suporte': 'sustentado', 'natureza': 'declaracao_documental'}, 'inválida'), ('E001', 'inválida'),
+                 ({'tipo': 'ia'}, 'inválida'), (self.ia('E999'), '(?i)evidência|não'), (None, 'inválida')]
+        for ref, trecho in ruins:
+            with self.subTest(ref=str(ref)[:60]), self.assertRaisesRegex(ValueError, trecho):
+                self.pedir(self.record, 1, evidencia_sugerida=ref)
+        self.assertEqual(len(redacao.detalhe(self.root, 'alpha', self.record['id'])['historico']), antes, 'nada foi gravado')
+
+    def test_a_sugestao_sobrevive_a_nova_versao_e_a_frase_retirada(self):
+        sugerida = self.ia('E002')
+        record = self.pedir(self.record, 2, evidencia_sugerida=sugerida)
+        novo = redacao.nova_versao(self.root, self.base(id=record['id'], anterior_sha256=record['sha256'],
+                                                        texto='A fonte declara valor 12. O valor foi pago em 2021.'))
+        pedido = self.ver(novo)['pedidos_sem_frase'][0]
+        self.assertEqual((pedido['frase_origem'], pedido['evidencia_sugerida']), ('A obra parou em março.', sugerida))
+        reescrita = redacao.nova_versao(self.root, self.base(id=novo['id'], anterior_sha256=novo['sha256'],
+                                                             texto='A fonte declara valor 12. O valor foi pago em 2021. A obra parou em abril de 2022.'))
+        self.assertEqual(self.contagens()['pedidos_abertos'], 1)
+        self.assertEqual(self.ver(reescrita)['pedidos_sem_frase'][0]['evidencia_sugerida'], sugerida)
+
+    def test_so_o_reporter_liga_e_o_editor_continua_sem_vincular(self):
+        import autorizacao
+        for operacao in ('redacao-vincular', 'redacao-criar', 'redacao-nova-versao'):
+            self.assertNotIn(operacao, autorizacao.capacidades(None, 'local-contas', {'papel': 'editor'}))
+        self.assertIn('redacao-vincular', autorizacao.capacidades(None, 'local-contas', {'papel': 'reporter'}))
+        record = self.pedir(self.record, 1, evidencia_sugerida=self.ia('E002'))
+        ligado = self.vincular(record, 1, [self.link(self.ia('E002'), suporte='parcial')])  # o repórter liga, com o papel que ele escolhe
+        self.assertEqual(self.ver(ligado)['afirmacoes'][1]['evidencias'][0]['papel'], 'suporte')
+
+    def test_a_rota_aceita_a_sugestao_e_so_ela(self):
+        corpo = self.base(id=self.record['id'], anterior_sha256=self.record['sha256'], afirmacao_id=self.claim(self.record, 1)['id'],
+                          decisao='precisa_de_ajuste', observacao_revisao='Falta a fonte.', evidencia_sugerida=self.ia('E002'))
+        visao = rotas_redacao.executar(self.root, 'redacao-revisar', corpo, EDITORA)
+        self.assertEqual(visao['afirmacoes'][1]['pedido_aberto']['evidencia_sugerida'], self.ia('E002'))
+        with self.assertRaisesRegex(ValueError, 'Campos inválidos'):
+            rotas_redacao.executar(self.root, 'redacao-revisar', {**corpo, 'requisicao_id': 'a' * 32, 'anterior_sha256': visao['sha256'],
+                                                                  'papel': 'suporte'}, EDITORA)
+
     def test_a_ultima_revisao_vale(self):
         record = self.revisar(self.record, 0, 'precisa_de_ajuste', conta=EDITORA, observacao_revisao='Confira o número.')
         record = self.revisar(record, 0, 'conferida_no_original', conta=EDITORA)
