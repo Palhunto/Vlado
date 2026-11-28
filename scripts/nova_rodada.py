@@ -45,12 +45,12 @@ def ocultar_protegidos(root: Path, case_id: str, work: Path, frozen: list, manif
     (``fonte_protegida.rotulo``) with the new path; the derived texts (their "Original:" line), the cadastro receipts
     and the page map lose the received name and the file name, with their hashes updated in the manifest and in
     ``frozen``. The case's manifest and the rounds already frozen do not change. The names to hide come from the live
-    case manifest and from the copied one (a follow-up round copies an older round). An unreadable origins record
-    refuses the round: never a silent "nothing protected".
+    case manifest and from the copied one (a follow-up round copies an older round). Who is protected is the single
+    rule ``fonte_protegida.protegidos`` (B1 of the Coruja on e6f1c10): a divergent or unreadable origins record keeps
+    protecting, never a silent "nothing protected".
     """
     import fonte_protegida
-    import origens
-    ids = frozenset(i for i, o in origens.por_documento(root, case_id).items() if o['tipo'] == 'fonte_protegida')
+    ids = fonte_protegida.protegidos(root, case_id)
     if not ids:
         return
     from comum import ler_json

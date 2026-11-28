@@ -106,12 +106,41 @@ class NomeProtegidoNaRodadaTest(unittest.TestCase):
         self.assertEqual(antes, depois, 'a rodada antiga não muda')
         self.assertIn(nome.encode('utf-8'), (antiga / 'entradas/casos/alpha/manifesto.json').read_bytes())
 
-    def test_origens_ilegiveis_recusam_a_rodada(self):
-        self.proteger('D001')
-        with patch.object(origens, 'por_documento', side_effect=ValueError('Registro de origens ilegível (sintético).')):
-            with self.assertRaisesRegex(ValueError, 'origens ilegível'):
-                nova_rodada.criar_rodada(self.root, 'R060', 'Pergunta?', caso='alpha', indice=True)
-        self.assertFalse((self.root / 'execucoes/alpha/R060').exists())
+    def test_a_rodada_segue_a_regra_unica_dos_protegidos(self):
+        """B1 da Coruja sobre e6f1c10: quem é protegido na rodada é o que fonte_protegida.protegidos responde, mesmo quando a lista de
+        origens legíveis não traz o documento (o registro divergente que por_documento descarta)."""
+        nome, arquivo = self.proteger('D001')
+        with patch.object(origens, 'por_documento', return_value={}), \
+                patch.object(fonte_protegida, 'protegidos', return_value=frozenset({'D001'})):
+            run = nova_rodada.criar_rodada(self.root, 'R060', 'Pergunta?', caso='alpha', indice=True)
+        self.sem_nome(run, [], (nome, arquivo))
+
+    def arquivo_do_registro(self):
+        pasta = origens.COLECAO.pasta(self.root, 'alpha')
+        return sorted(next(p for p in pasta.glob('O*') if p.is_dir()).glob('*.json'))[0]
+
+    @unittest.skipUnless(hasattr(fonte_protegida, 'divergencias'), 'a regra que falha fechada é a do Prumo (74c82c2)')
+    def test_registro_divergente_continua_protegendo_na_rodada(self):
+        nome, arquivo = self.proteger('D001')
+        registro = self.arquivo_do_registro()
+        registro.write_text(registro.read_text(encoding='utf-8').replace('"tipo": "fonte_protegida"', '"tipo": "adulterado"'),
+                            encoding='utf-8')
+        self.assertTrue(origens.COLECAO.listar(self.root, 'alpha')[0]['divergente'], 'o registro está divergente')
+        identificador = self.perguntar()
+        run = self.manager.contexts[identificador]['run']
+        achado = self.tool(identificador, 'buscar', consulta='Alfabeto')
+        lido = self.tool(identificador, 'ler', referencia=achado['resultados'][0]['referencia'])
+        self.sem_nome(run, [achado, lido], (nome, arquivo))
+
+    @unittest.skipUnless(hasattr(fonte_protegida, 'divergencias'), 'a regra que falha fechada é a do Prumo (74c82c2)')
+    def test_registro_ilegivel_protege_todos_e_a_rodada_segue(self):
+        nome, arquivo = self.proteger('D001')
+        self.arquivo_do_registro().write_text('{não é json', encoding='utf-8')
+        self.assertTrue(fonte_protegida.divergencias(self.root, 'alpha')['todos'])
+        run = nova_rodada.criar_rodada(self.root, 'R061', 'Pergunta?', caso='alpha', indice=True)
+        self.sem_nome(run, [], (nome, arquivo))
+        manifesto, _ = _entradas(run, 'alpha', 'R061')
+        self.assertTrue(all(d['nome_recebido'] == fonte_protegida.rotulo(d['id']) for d in manifesto['documentos']))
 
 
 if __name__ == '__main__':
