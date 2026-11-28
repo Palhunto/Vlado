@@ -534,7 +534,8 @@ class Fluxo:
                     raise ValueError('Entrega estruturada deve ser objeto JSON.')
                 extra = sugestoes_quadros.aplica(self.instrucoes)
                 # B1 of the Coruja on cc01b7a: MESA.md 1.4.0 asks for decisao_colegiada at the top of the synthesis.
-                # It is checked here, kept with the delivery (codex_tentativa_*) and used by the briefing check (R12).
+                # It is required, checked here, kept with the delivery (codex_tentativa_*) and used by the briefing
+                # check (R12).
                 r12 = instrucoes_mesa.desde(self.instrucoes, (1, 4, 0))
                 allowed = {'geracao_inicial': {'texto', 'achados'},
                            'revisao': {'texto', 'revisoes'} | ({'comparacoes'} if extra else set()),
@@ -544,6 +545,11 @@ class Fluxo:
                     raise ValueError('Campos não autorizados na entrega estruturada: ' + ', '.join(sorted(payload.keys() - allowed)))
                 if 'decisao_colegiada' in payload and payload['decisao_colegiada'] not in DECISOES_COLEGIADAS:
                     raise ValueError('decisao_colegiada: use ha, nao_ha ou nao_se_aplica.')
+                if stage == 'sintese' and r12 and 'decisao_colegiada' not in payload:
+                    # Owner's decision through the Maestro (b): required, so no synthesis skips the R12 check.
+                    raise ValueError('Informe decisao_colegiada na síntese: ha (o corpus traz a decisão do colegiado '
+                                     'sobre o que a pergunta questiona), nao_ha (só votos, pareceres ou propostas) ou '
+                                     'nao_se_aplica (a pergunta não trata de uma decisão).')
                 content = texto(payload.get('texto'), 'Texto da etapa')
                 artifact = self.artifact(stage, content)
                 {'geracao_inicial': self.generation, 'revisao': self.review, 'sintese': self.synthesis}[stage](payload)

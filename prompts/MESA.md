@@ -117,7 +117,7 @@ Reabra com ler ou imagem, nesta etapa, todas as fontes vinculadas às afirmaçõ
 <!-- mesa:formato:sintese -->
 Em guardar, texto é uma STRING JSON:
 {"texto":"briefing no idioma da pergunta","decisao_colegiada":"ha|nao_ha|nao_se_aplica","destinos":[{"achado_id":"A001","destino":"incluido|fora_do_briefing|pendencia|retirado","motivo":"..."}],"candidatos":[]}
-- decisao_colegiada: "ha" quando o corpus traz a decisão do colegiado (acórdão, decisão do Pleno ou da câmara) sobre o que a pergunta questiona; "nao_ha" quando traz só votos, pareceres, propostas ou manifestações; "nao_se_aplica" quando a pergunta não trata de uma decisão.
+- decisao_colegiada (obrigatório): "ha" quando o corpus traz a decisão do colegiado (acórdão, decisão do Pleno ou da câmara) sobre o que a pergunta questiona; "nao_ha" quando traz só votos, pareceres, propostas ou manifestações; "nao_se_aplica" quando a pergunta não trata de uma decisão.
 - Um destino para cada achado, pela última revisão:
   - incluido: última revisão sustentado, e a redação aparece no texto principal do briefing com [A001@vN] (a versão atual real) e [fonte:REFERENCIA] da evidência de suporte;
   - fora_do_briefing: última revisão sustentado, mas a redação não coube no texto principal; aparece na lista final, sem a marca [A001@vN];

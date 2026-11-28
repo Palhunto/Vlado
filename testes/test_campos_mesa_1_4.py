@@ -51,6 +51,15 @@ class CamposDaMesa14Test(unittest.TestCase):
         self.guardar({**self.briefing(), 'decisao_colegiada': 'nao_ha'})
         self.concluir()
 
+    def test_decisao_colegiada_e_obrigatorio(self):
+        """Owner's decision (b) through the Maestro: no synthesis of a 1.4.0 round skips the R12 check."""
+        self.ate_a_sintese()
+        sem = {k: v for k, v in self.briefing().items() if k != 'decisao_colegiada'}
+        with self.assertRaisesRegex(ValueError, '^Informe decisao_colegiada na síntese'):
+            self.guardar(sem)
+        self.guardar({**sem, 'decisao_colegiada': 'nao_se_aplica'})
+        self.concluir()
+
     def test_voto_apresentado_como_decisao_recusa_a_sintese(self):
         self.ate_a_sintese()
         voto = self.briefing()
