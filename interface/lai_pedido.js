@@ -96,7 +96,7 @@ window.LaiPedido = (() => {
     if (p.situacao === 'a_abrir' && p.abre) return {tipo: 'neutro', texto: t('abre em {data}', {data: diaSemana(p.abre)})};   // a janela ainda não abriu: a data de abertura, não a contagem até o fim
     const dias = p.dias, etapa = t(p.etapa === 'resposta' ? 'resposta' : p.etapa === 'reclamacao' ? 'reclamação' : 'decisão');
     switch (p.estado) {
-      case 'futuro': case 'aberta': return {tipo: 'neutro', texto: dias === undefined || dias === null ? '' : t('faltam {n} dias', {n: dias})};
+      case 'futuro': case 'aberta': return {tipo: 'neutro', texto: dias === undefined || dias === null ? '' : dias === 1 ? t('falta 1 dia') : t('faltam {n} dias', {n: dias})};
       case 'ate_5_dias': return {tipo: 'aviso', texto: dias === 0 ? t('! vence hoje') : dias === 1 ? t('! vence amanhã') : t('! faltam {n} dias', {n: dias})};
       case 'vencido_sem_registro': return {tipo: 'erro', texto: t('O prazo de {etapa}, previsto em {norma}, venceu em {data} sem {registro} registrada.', {etapa: p.nome ? etapa : etapa, norma: p.norma, data: dataBr(p.fecha || p.data),
         registro: p.etapa === 'resposta' ? t('resposta') : t('decisão')})};

@@ -1045,6 +1045,8 @@ window.VLADO_I18N_EN = {
     "Frase retirada ou reescrita": "Sentence removed or rewritten",
     "O pedido segue aberto, ligado à frase original, até o editor revisá-lo.": "The request stays open, tied to the original sentence, until the editor reviews it.",
     // Pedido via LAI: os avisos do servidor traduzidos pelo código (lai.js)
+    "A janela para o recurso a {instancia} está aberta até {data} (restam 1 dia) conforme {norma}.": "The window for the appeal to {instancia} is open until {data} (1 day left) under {norma}.",
+    "falta 1 dia": "1 day left",
     "O prazo de {dias} dias para a resposta, previsto em {norma}, vence hoje ({data}).": "The {dias}-day deadline for the reply, set by {norma}, is due today ({data}).",
     "O prazo de {dias} dias para a resposta, previsto em {norma}, vence em 1 dia ({data}).": "The {dias}-day deadline for the reply, set by {norma}, is due in 1 day ({data}).",
     "O prazo de {dias} dias para a resposta, previsto em {norma}, vence em {n} dias ({data}).": "The {dias}-day deadline for the reply, set by {norma}, is due in {n} days ({data}).",

@@ -192,3 +192,15 @@ test('N1 da Coruja: em inglês os avisos do servidor saem traduzidos pelo códig
   assert.equal(m.janela.Lai.textoDoAviso({codigo: 'um_codigo_novo', texto: 'Texto novo do servidor.'}), 'Texto novo do servidor.');
   assert.deepEqual([m.erros, velho.m.erros, pt.erros], [[], [], []]);
 });
+
+test('N1 da Coruja: "restam 1 dia" e "falta 1 dia" saem no singular em inglês ("1 day left"), e o plural segue plural', async () => {
+  const m = montar({idioma: 'en'}); await abrirPedido(m, 'Open request');
+  const L = m.janela.Lai, P = m.janela.LaiPedido;
+  const aviso = n => L.textoDoAviso({codigo: 'janela_recurso_aberta', texto: `A janela para o recurso a Superior hierárquico de quem decidiu está aberta até 04/01/2027 (${n === 1 ? 'restam 1 dia' : `restam ${n} dias`}) conforme Decreto 7.724/2012 (art. 21, caput).`});
+  assert.equal(aviso(1), 'The window for the appeal to Superior hierárquico de quem decidiu is open until 04/01/2027 (1 day left) under Decreto 7.724/2012 (art. 21, caput).');
+  assert.match(aviso(12), /\(12 days left\)/); assert.doesNotMatch(aviso(1), /1 days/);
+  assert.equal(P.estadoDoPrazo({estado: 'futuro', etapa: 'primeira', dias: 1}).texto, '1 day left'); assert.equal(P.estadoDoPrazo({estado: 'futuro', etapa: 'primeira', dias: 12}).texto, '12 days left');
+  assert.doesNotMatch(L.seloDoPrazo({selo: 'em_dia', proximo_prazo: {dias: 1, data: '2027-01-04'}}).textContent, /1 days/);
+  const pt = montar(); await abrirPedido(pt);
+  assert.equal(pt.janela.LaiPedido.estadoDoPrazo({estado: 'futuro', etapa: 'primeira', dias: 1}).texto, 'falta 1 dia'); assert.equal(pt.janela.LaiPedido.estadoDoPrazo({estado: 'futuro', etapa: 'primeira', dias: 5}).texto, 'faltam 5 dias');
+});
