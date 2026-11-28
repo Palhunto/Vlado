@@ -39,7 +39,7 @@
   let findingControls = null, findingFormNodes = null;
   let findingSearchPosition = null;
   let appliedDesktop = null;
-  const activeArea = () => window.enderecoAreaMesa().searchParams.get('area');
+  const activeArea = () => areaDaRota(window.enderecoAreaMesa().searchParams.get('area'));
   function navigationState() {
     if (!desktop.matches) return;
     const area = activeArea();
@@ -245,7 +245,7 @@
   const scopePanel=$('selecao-acervo');
   const svg=name=>{const s=document.createElementNS('http://www.w3.org/2000/svg','svg');s.setAttribute('viewBox','0 0 24 24');s.setAttribute('aria-hidden','true');s.classList.add('mesa-icon');const p=document.createElementNS(s.namespaceURI,'path');p.setAttribute('d',icons[name]||icons.documentos);s.append(p);return s;};
   const text=(id,value)=>{if($(id).textContent!==value)$(id).textContent=value;};
-  const active=()=>new URL(location.href).searchParams.get('area')||'inicio';
+  const active=()=>areaDaRota(new URL(location.href).searchParams.get('area')||'inicio');
   const current=()=>window.contextoCaso?.()||'';
   const navigate=name=>showArea(name);
   // Drawer (below 1280 px, docs/design/componentes.md#tablet): while it is open everything behind it is inert and Tab cycles inside it.

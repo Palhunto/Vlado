@@ -174,7 +174,7 @@ class ExtracaoCadastroPDFTest(unittest.TestCase):
             result = self.start([source])
         doc = self.manifest()['documentos'][0]
         self.assertEqual(doc['extracao_pdf']['estado'], 'erro')
-        self.assertIn('pypdf indisponivel', doc['extracao_pdf']['mensagem'])
+        self.assertIn('A leitura de PDF não está disponível neste servidor', doc['extracao_pdf']['mensagem'])
         self.assertEqual(doc['derivados'], [])
         self.assertEqual((self.root / doc['arquivo']).read_bytes(), source.read_bytes())
         self.assertEqual(result['extracao_pdf_resumo']['erro'], 1)

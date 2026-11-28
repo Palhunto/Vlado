@@ -659,7 +659,7 @@
       pendingCorpus = preview.corpus_novo || corpusDraft; corpusPreview();
       notebookPreview();
       diligencePreview();
-      feedbackPreview(); showArea('codex'); heading();
+      feedbackPreview(); showArea('conversa'); heading();
       $('codex-acervo').open = false;
       $('codex-pergunta').value = $('codex-pergunta').value || (kind==='diligencias'?'Retome a questão da diligência selecionada. Confira as respostas documentais, explique o que esclarecem e quais pendências permanecem.':kind==='caderno'?'Considere as contribuições humanas selecionadas no caderno. Reabra os originais, examine os cruzamentos e distinga o que as fontes sustentam das interpretações dos autores.':'Reexamine os achados selecionados considerando estas observações. Confira as fontes e explique as correções ou divergências que permanecerem.');
       saveDraft();

@@ -76,9 +76,10 @@
     });
   }
   function routeFor(target = area) {
+    target = areaDaRota(target);
     const url = new URL(location.href); url.search = '';
     if (desktop.matches) url.hash = '';
-    url.searchParams.set('area',target);
+    url.searchParams.set('area',nomeNaRota(target));
     if (current) url.searchParams.set('caso',current);
     for (const id of routeIds) {
       const relevant = id.startsWith('achados-') ? target === 'achados'
@@ -86,7 +87,7 @@
         : id.startsWith('caderno-') ? target === 'caderno'
         : id.startsWith('diligencias-') ? target === 'diligencias'
         : ['rodada','geracao'].includes(id) ? ['documentos','achados'].includes(target) : target === 'documentos';
-      if (relevant && $(id).value) url.searchParams.set(id,$(id).value);
+      if (relevant && $(id).value) url.searchParams.set(nomeNaRota(id),$(id).value);
     }
     if (desktop.matches && pageOffsets[target]) url.searchParams.set('deslocamento',pageOffsets[target]);
     return url;
@@ -177,18 +178,20 @@
   }
   async function restore() {
     const ticket = ++revision, params = new URL(location.href).searchParams;
+    let legado = false;
     restoring = true;
     try {
       const value = params.get('caso') || '';
       if (value && !cases.some(c=>c.id===value)) throw new Error('A apuração deste endereço não está disponível. Nenhuma outra foi selecionada.');
       if (!window.definirContextoCaso(value)) { restoring=false; writeRoute(true); return; }
-      const target = params.get('area') || 'inicio';
+      const target = areaDaRota(params.get('area') || 'inicio');
+      legado = params.get('area') === 'codex' || params.has('codex-conversa');   // endereço antigo: ao fim, a barra passa ao novo
       const offset = Number(params.get('deslocamento') || 0);
       restoredOffset = desktop.matches && Number.isSafeInteger(offset) && offset >= 0 ? offset : 0;
       showArea(target);
       for (const id of routeIds) {
         if (ticket !== revision) return;
-        const value = params.get(id);
+        const value = parametroDaRota(params, id);
         if (value === null) {
           if (id === 'documentos-aba') {
             $(id).value = target === 'documentos' && ['consulta','rodada','geracao'].some(key=>params.has(key)) ? 'pesquisa' : defaults[id];
@@ -219,7 +222,7 @@
         $('diligencias-filtros').requestSubmit();
       }
     } catch (failure) { notice(failure.message); }
-    finally { if(ticket===revision) {restoring=false;if (desktop.matches) writeRoute(true); renderedHref=location.href;} }
+    finally { if(ticket===revision) {restoring=false;if (desktop.matches || legado) writeRoute(true); renderedHref=location.href;} }
   }
   // A guest invited to a single investigation lands with it selected; admins choose explicitly.
   function selectOnlyCase(params) {

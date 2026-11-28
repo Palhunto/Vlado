@@ -582,7 +582,7 @@ window.Quadros.formularios = (() => {
         // a pergunta vai ao campo de Perguntar (o texto que já estava lá fica); a pessoa revisa e envia
         const alvo = document.getElementById('codex-pergunta');
         const previo = alvo?.value.trim() || '';
-        window.areaMesa?.ir('codex');
+        window.areaMesa?.ir('conversa');
         // Perguntar recarrega o rascunho da apuração ao abrir (e pode zerar o campo um instante depois): a pergunta é posta já e conferida de novo logo em seguida
         const colocar = () => { if (alvo && !alvo.value.includes(texto)) { alvo.value = previo ? `${previo}\n\n${texto}` : texto; alvo.dispatchEvent(new Event('input', {bubbles: true})); } };
         colocar(); alvo?.focus?.(); setTimeout(colocar, 400);

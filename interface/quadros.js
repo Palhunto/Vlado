@@ -38,7 +38,7 @@ window.Quadros = (() => {
   }
   // Empty states lead somewhere that exists: another area of the desk.
   const irPara = area => () => window.areaMesa?.ir(area);
-  const perguntar = () => ({rotulo: t('Fazer uma pergunta'), aoClicar: irPara('codex')});
+  const perguntar = () => ({rotulo: t('Fazer uma pergunta'), aoClicar: irPara('conversa')});
 
   // The server announces each board in /api/integracao; an older server keeps the screen honest.
   let integracao = null;
