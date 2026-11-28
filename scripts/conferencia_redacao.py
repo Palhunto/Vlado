@@ -20,6 +20,7 @@ revisa por aqui. Uma nova versão do texto preserva o histórico (eventos encade
 reabre as afirmações alteradas. Nada aqui chama modelo ou rede.
 """
 from copy import deepcopy
+from datetime import datetime, timezone
 import difflib
 from decimal import Decimal, InvalidOperation
 import re
@@ -27,6 +28,7 @@ import unicodedata
 
 import caderno
 import comparador
+from comum import ler_json
 import evidencias as ev
 import lixeira
 from revisao_humana import ESTADOS as ESTADOS_REVISAO_HUMANA
@@ -739,9 +741,29 @@ def conferencia(root, case, identifier):
 
 
 def _ordem_do_texto(root, case, identifier) -> int:
-    """A posição do texto entre os da apuração (1 = o primeiro registrado), para o identificador estável das afirmações."""
-    textos = sorted(((i['historico'][0]['em_utc'], i['id']) for i in listar(root, case) if not i['divergente'] and i['historico']))
-    return 1 + next((n for n, (_, ident) in enumerate(textos) if ident == identifier), 0)
+    """A posição do texto entre os da apuração (1 = o primeiro registrado), para o identificador estável das afirmações.
+
+    A ordem sai do momento gravado no primeiro registro de cada texto, lido **sem validar** o histórico (e, se nem esse se lê, da data da
+    pasta): um texto ilegível continua ocupando o seu lugar, e o número dos outros não muda com o estado de leitura de nenhum deles. O
+    identificador é a promessa do dossiê: "AF-<apuração>-<nº>" tem de ser o mesmo em todas as versões e em todas as gerações."""
+    pasta = COLECAO.pasta(root, case)
+    chaves = []
+    for caminho in sorted(pasta.glob(COLECAO.prefixo + '*')) if pasta.is_dir() else []:
+        if not caminho.is_dir() or not re.fullmatch(ID_TEXTO, caminho.name):
+            continue
+        momento = None
+        primeiros = sorted(caminho.glob('*.json'))
+        if primeiros:
+            try:
+                bruto = ler_json(primeiros[0]).get('em_utc')
+                momento = bruto if isinstance(bruto, str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}T[\d:.+\-Z]+', bruto) else None
+            except (OSError, ValueError, AttributeError):
+                momento = None
+        if momento is None:  # o primeiro registro não se lê: vale a data da pasta
+            momento = datetime.fromtimestamp(caminho.stat().st_mtime, timezone.utc).isoformat()
+        chaves.append((momento, caminho.name))
+    chaves.sort()
+    return 1 + next((n for n, (_, ident) in enumerate(chaves) if ident == identifier), 0)
 
 
 def _identificadores(case, ordem, history) -> dict:
