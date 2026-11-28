@@ -61,8 +61,7 @@ class BateriaTest(unittest.TestCase):
                 if complementos:
                     travas.conferir_complementos(self.root, {'rodadas': [f'R{k:03}' for k in range(1, n)]})
                 else:
-                    ritmo.conferir(self.root, caso['id'], agora=float(n))
-                    ritmo.anotar(caso['id'], agora=float(n))
+                    ritmo.reservar(self.root, caso['id'], agora=float(n))
             except ValueError:
                 barradas.append(n)
         if caso['esperado'].get('barra'):

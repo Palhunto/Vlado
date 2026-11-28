@@ -1073,10 +1073,18 @@ class Conversas:
         says goes to the conversation and never carries a number."""
         question, case = data.get('pergunta'), data.get('caso')
         # Item 13, camada b: o tamanho e o ritmo por conta, antes de gastar qualquer coisa (o evento não leva o texto).
+        # A redação do evento é a do gasto, nunca a chave do livro (B2 da Coruja: a primeira redação é 'instalacao' lá).
         quem = travas_conversa.quem_pergunta(conta, dono)
-        redacao = custo.chaves_orcamento(conta, self.root)['organizacao']
+        redacao = custo.redacao_do_gasto(self.root, conta)
         travas_conversa.conferir_tamanho(self.root, question, conta=conta or dono, organizacao=redacao)
-        self.ritmo.conferir(self.root, quem, conta=conta or dono, organizacao=redacao)
+        vaga = self.ritmo.reservar(self.root, quem, conta=conta or dono, organizacao=redacao)
+        try:
+            return self._perguntar(data, dono, conta, ve_gasto_da_redacao, question, case, redacao)
+        except BaseException:
+            self.ritmo.devolver(quem, vaga)  # N1: a pergunta recusada depois da reserva não ocupa a janela
+            raise
+
+    def _perguntar(self, data, dono, conta, ve_gasto_da_redacao, question, case, redacao):
         lixeira.conferir_disponivel(self.root, case, conversa=data.get('conversa'))
         estado = self._antes_de_executar(conta, dono is not None, ve_gasto_da_redacao)
         chaves = custo.chaves_orcamento(conta, self.root)  # whose budgets, read once for this execution
@@ -1178,7 +1186,6 @@ class Conversas:
                 self._fechar(identifier)  # registration lock, and a power loss then left a 'danificada' with no way out
             self._event(identifier, 'pergunta', {'texto': question})
             self._event(identifier, 'estado', {'estado': 'preparando'})
-        self.ritmo.anotar(quem)  # só a pergunta aceita consome a janela do ritmo
         worker = threading.Thread(target=self._run, args=(identifier, question), daemon=True)
         self.workers.append(worker)
         worker.start()
@@ -1963,7 +1970,17 @@ class Conversas:
         """Retry the SAME frozen round from the first stage not yet accepted (no new round, no duplicate findings).
 
         The HTTP layer must count this call like a question (acesso.registrar_consulta) and give it
-        back (acesso.devolver_consulta) when this method refuses."""
+        back (acesso.devolver_consulta) when this method refuses. It passes the same rate gate as a question (R1 of
+        the Coruja on 649b8d0): a retry spends like one."""
+        quem = travas_conversa.quem_pergunta(conta, dono)
+        vaga = self.ritmo.reservar(self.root, quem, conta=conta or dono, organizacao=custo.redacao_do_gasto(self.root, conta))
+        try:
+            return self._retomar(identifier, dono, casos, conta, ve_gasto_da_redacao)
+        except BaseException:
+            self.ritmo.devolver(quem, vaga)
+            raise
+
+    def _retomar(self, identifier, dono=None, casos=None, conta=None, ve_gasto_da_redacao=False):
         ctx = self._conferir_dono(identifier, dono, casos)  # the account must still have this case released
         meta = ctx['meta']
         if ctx['busy'] or meta['estado'] in ACTIVE:

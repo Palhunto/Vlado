@@ -46,6 +46,20 @@ COMPLEMENTOS = ('Esta conversa chegou a {n} complementos, o limite por conversa.
                 'para continuar a apuração.')
 
 
+# N2 of the Coruja on 649b8d0: the refusals of the porta (camada b) cost nothing to whoever sends them, so their lines
+# have a monthly ceiling (``VLADO_TRAVAS_PORTA_MES_MB``, 10 MB by default, about 40 thousand lines); past it they are
+# not written, and the month gets one mark ``AAAA-MM.cheio``. The other layers need an accepted question each, which
+# the rate already limits.
+TETO_DA_PORTA_MB = 10
+
+
+def _teto_da_porta() -> int:
+    try:
+        return max(1, int(os.environ.get('VLADO_TRAVAS_PORTA_MES_MB') or TETO_DA_PORTA_MB)) * 1024 * 1024
+    except ValueError:
+        return TETO_DA_PORTA_MB * 1024 * 1024
+
+
 def _agora() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -89,6 +103,11 @@ def registrar(root: Path, *, camada: str, categoria: str, conta, organizacao, ro
     caminho.parent.mkdir(parents=True, exist_ok=True)
     linha = (json.dumps(evento, ensure_ascii=False, sort_keys=True) + '\n').encode('utf-8')
     with trava_arquivo(caminho):
+        if camada == 'b' and caminho.is_file() and caminho.stat().st_size + len(linha) > _teto_da_porta():
+            cheio = caminho.with_suffix('.cheio')
+            if not cheio.exists():
+                cheio.write_text(momento.isoformat() + '\n', encoding='utf-8')
+            return None
         with caminho.open('ab') as arquivo:
             arquivo.write(linha)
     return evento
@@ -176,24 +195,36 @@ class Ritmo:
         self._pedidos: dict = {}
         self._trava = threading.Lock()
 
-    def conferir(self, root: Path, quem: str, *, conta=None, organizacao=None, agora=None) -> None:
-        """Recusa (ValueError) quando a conta já fez ``perguntas_por_janela`` perguntas na janela; registra o evento."""
+    def reservar(self, root: Path, quem: str, *, conta=None, organizacao=None, agora=None):
+        """Confere e ocupa a vaga na mesma trava (N1 da Coruja: pedidos paralelos não passam juntos). Recusa
+        (ValueError) quando a conta já tem ``perguntas_por_janela`` na janela, e registra o evento. Devolve a vaga, que
+        ``devolver`` libera se a pergunta for recusada depois."""
         import limites
         valores = limites.ler(root)
         limite, janela = valores['perguntas_por_janela'], valores['janela_de_perguntas_segundos']
         instante = time.monotonic() if agora is None else agora
+        vaga = (instante, object())
         with self._trava:
             fila = self._pedidos.setdefault(quem, deque())
-            while fila and instante - fila[0] >= janela:
+            while fila and instante - fila[0][0] >= janela:
                 fila.popleft()
             cheia = len(fila) >= limite
+            if not cheia:
+                fila.append(vaga)
         if cheia:
             registrar(root, camada='b', categoria='ritmo', conta=conta, organizacao=organizacao)
             raise ValueError(RITMO.format(n=limite, minutos=max(1, round(janela / 60))))
+        return vaga
 
-    def anotar(self, quem: str, *, agora=None) -> None:
+    def devolver(self, quem: str, vaga) -> None:
+        """A pergunta foi recusada depois da reserva (outra trava, a cota, a conversa ocupada): a vaga volta."""
         with self._trava:
-            self._pedidos.setdefault(quem, deque()).append(time.monotonic() if agora is None else agora)
+            fila = self._pedidos.get(quem)
+            if fila is not None:
+                try:
+                    fila.remove(vaga)
+                except ValueError:
+                    pass
 
 
 def conferir_complementos(root: Path, meta: dict, *, conta=None, organizacao=None) -> None:

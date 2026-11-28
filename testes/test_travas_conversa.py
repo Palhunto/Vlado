@@ -41,31 +41,51 @@ class Temporaria(unittest.TestCase):
 class PortaTest(Temporaria):
     def test_o_ritmo_barra_a_setima_pergunta_na_janela_e_libera_depois(self):
         for n in range(6):
-            self.ritmo.conferir(self.root, 'conta-a', conta='conta-a', organizacao='org-a', agora=100.0 + n)
-            self.ritmo.anotar('conta-a', agora=100.0 + n)
+            self.ritmo.reservar(self.root, 'conta-a', conta='conta-a', organizacao='org-a', agora=100.0 + n)
         with self.assertRaises(ValueError) as recusa:
-            self.ritmo.conferir(self.root, 'conta-a', conta='conta-a', organizacao='org-a', agora=110.0)
+            self.ritmo.reservar(self.root, 'conta-a', conta='conta-a', organizacao='org-a', agora=110.0)
         self.assertEqual(erros.codigo_de(str(recusa.exception)), ('ritmo_de_perguntas', {'limite': 6, 'minutos': 5}))
-        self.ritmo.conferir(self.root, 'conta-b', conta='conta-b', organizacao='org-a', agora=110.0)  # outra conta: a janela é dela
-        self.ritmo.conferir(self.root, 'conta-a', conta='conta-a', organizacao='org-a', agora=100.0 + 300)  # a primeira saiu da janela
+        self.ritmo.reservar(self.root, 'conta-b', conta='conta-b', organizacao='org-a', agora=110.0)  # outra conta: a janela é dela
+        self.ritmo.reservar(self.root, 'conta-a', conta='conta-a', organizacao='org-a', agora=100.0 + 300)  # a primeira saiu da janela
         eventos = list(travas._eventos(self.root, travas._mes(travas._agora())))
         self.assertEqual([(e['camada'], e['categoria'], e['conta']) for e in eventos], [('b', 'ritmo', 'conta-a')])
 
-    def test_a_recusa_nao_consome_a_janela(self):
-        for n in range(6):
-            self.ritmo.anotar('conta-a', agora=float(n))
+    def test_a_recusa_nao_consome_a_janela_e_a_vaga_devolvida_volta(self):
+        vagas = [self.ritmo.reservar(self.root, 'conta-a', agora=float(n)) for n in range(6)]
         for _ in range(3):
             with self.assertRaises(ValueError):
-                self.ritmo.conferir(self.root, 'conta-a', agora=10.0)
-        self.ritmo.conferir(self.root, 'conta-a', agora=300.0)  # só a primeira aceita (em 0) saiu
+                self.ritmo.reservar(self.root, 'conta-a', agora=10.0)
+        self.ritmo.devolver('conta-a', vagas[3])  # a pergunta foi recusada depois da reserva
+        self.ritmo.reservar(self.root, 'conta-a', agora=11.0)
+        with self.assertRaises(ValueError):
+            self.ritmo.reservar(self.root, 'conta-a', agora=12.0)
+        self.ritmo.reservar(self.root, 'conta-a', agora=300.0)  # só a primeira aceita (em 0) saiu
+
+    def test_reservas_paralelas_nao_passam_do_limite(self):
+        """N1 da Coruja: conferir e ocupar a vaga na mesma trava; vinte pedidos ao mesmo tempo, seis passam."""
+        import threading
+        aceitas, largada = [], threading.Barrier(20)
+
+        def pedir():
+            largada.wait()
+            try:
+                aceitas.append(self.ritmo.reservar(self.root, 'conta-a', agora=1.0))
+            except ValueError:
+                pass
+        linhas = [threading.Thread(target=pedir) for _ in range(20)]
+        for linha in linhas:
+            linha.start()
+        for linha in linhas:
+            linha.join()
+        self.assertEqual(len(aceitas), 6)
 
     def test_os_numeros_vem_de_limites_e_o_operador_ajusta(self):
         escrever_json(self.root / 'configuracao.json', {'limites': {'perguntas_por_janela': 2, 'janela_de_perguntas_segundos': 60,
                                                                     'complementos_por_conversa': 3}})
-        self.ritmo.anotar('x', agora=0.0)
-        self.ritmo.anotar('x', agora=1.0)
+        self.ritmo.reservar(self.root, 'x', agora=0.0)
+        self.ritmo.reservar(self.root, 'x', agora=1.0)
         with self.assertRaisesRegex(ValueError, '^Você enviou 2 perguntas em 1 minutos'):
-            self.ritmo.conferir(self.root, 'x', agora=2.0)
+            self.ritmo.reservar(self.root, 'x', agora=2.0)
         travas.conferir_complementos(self.root, {'rodadas': ['R001', 'R002']})
         with self.assertRaises(ValueError) as recusa:
             travas.conferir_complementos(self.root, {'rodadas': ['R001', 'R002', 'R003']}, conta='c', organizacao='o')
@@ -152,6 +172,21 @@ class ContagemTest(Temporaria):
         self.assertTrue(list((outra / 'travas').glob('*.jsonl')))
 
 
+class TetoDaPortaTest(Temporaria):
+    def test_as_recusas_da_porta_param_no_teto_do_mes_e_as_outras_camadas_seguem(self):
+        """N2 da Coruja: a recusa sem custo não enche o volume; passado o teto, uma marca de cheio e mais nada."""
+        with patch.object(travas, '_teto_da_porta', lambda: 2000):
+            gravados = [travas.registrar(self.root, camada='b', categoria='ritmo', conta='c', organizacao='o') for _ in range(40)]
+            self.assertIsNone(gravados[-1])
+            self.assertLess(sum(1 for g in gravados if g), 40)
+            mes = travas._mes(travas._agora())
+            arquivo = self.root / f'registro/travas/{mes}.jsonl'
+            self.assertLessEqual(arquivo.stat().st_size, 2000)
+            self.assertTrue(arquivo.with_suffix('.cheio').is_file())
+            self.assertIsNotNone(travas.registrar(self.root, camada='c', categoria='manipulacao', conta='c', organizacao='o'))
+        self.assertEqual(travas.contagem(self.root, 'o')['total']['manipulacao'], 1)
+
+
 class RotaTest(DuasRedacoes):
     def setUp(self):
         super().setUp()
@@ -173,6 +208,20 @@ class RotaTest(DuasRedacoes):
                 autorizacao.conferir(self.root, 'local-contas', self.principal(login), 'travas-contagem', {'mes': 'atual'})
         with self.assertRaisesRegex(ValueError, 'Campos inválidos'):
             rotas_travas.executar(self.root, dono_a, 'travas-contagem', {'mes': 'atual', 'organizacao': 'outra'})
+
+    def test_o_dono_da_primeira_redacao_ve_a_contagem_das_contas_dele(self):
+        """B2 da Coruja: o evento grava a redação do gasto, nunca a chave do livro ('instalacao' na primeira redação)."""
+        import acesso
+        import custo
+        from codex_apuracao import Conversas
+        dono_a = self.principal('dona.a')
+        self.assertEqual(dono_a['organizacao']['id'], acesso.organizacao_inicial(self.root), 'a dona.a é da primeira redação')
+        self.assertEqual(custo.chaves_orcamento(self.rep_a, self.root)['organizacao'], 'instalacao', 'a chave do livro')
+        manager = Conversas(self.root)
+        with self.assertRaises(ValueError):
+            manager.perguntar({'caso': 'caso_a', 'pergunta': 'x' * 16001}, conta=self.rep_a)
+        visto = rotas_travas.executar(self.root, dono_a, 'travas-contagem', {'mes': 'atual'})
+        self.assertEqual([(p['conta'], p['limite']) for p in visto['pessoas']], [(self.rep_a, 1)])
 
 
 class PortaNaConversaTest(unittest.TestCase):
@@ -217,6 +266,18 @@ class PortaNaConversaTest(unittest.TestCase):
         self.assertEqual(self.manager.contexts, {}, 'nenhuma conversa')
         self.assertFalse((self.root / 'execucoes/alpha').exists(), 'nada congelou')
         self.assertEqual([(e['camada'], e['categoria']) for e in self.eventos_sem_a_pergunta()], [('b', 'tamanho')])
+
+    def test_a_retomada_passa_pelo_ritmo(self):
+        """R1 da Coruja: codex-retomar gasta como uma pergunta e passa pela mesma porta; a recusada devolve a vaga."""
+        identificador = self.preparar(perguntas_por_janela=1)
+        with self.assertRaises(ValueError) as recusa:
+            self.manager.retomar(identificador)
+        self.assertEqual(erros.codigo_de(str(recusa.exception))[0], 'ritmo_de_perguntas')
+        self.assertEqual([(e['camada'], e['categoria']) for e in self.eventos_sem_a_pergunta()], [('b', 'ritmo')])
+        self.manager.ritmo = travas.Ritmo()
+        with self.assertRaises((ValueError, KeyError, OSError)):
+            self.manager.retomar('f' * 32)  # recusada por outro motivo depois da reserva
+        self.assertEqual(len(self.manager.ritmo._pedidos.get('local', [])), 0, 'a vaga voltou')
 
     def test_o_teto_de_complementos_barra_antes_de_congelar(self):
         identificador = self.preparar(complementos_por_conversa=1)
