@@ -868,3 +868,11 @@ body[data-caso-exemplo="true"] #documentos-zona{display:none}
 /* O cartão depois do último passo do tour (primeiro_uso.js): "Pronto para a sua apuração?". */
 .primeiro-uso-cartao{margin:0 0 16px}
 .primeiro-uso-cartao h2{margin:0 0 8px}
+
+/* A ajuda no contexto (ajuda.js): o "?" de 24 px com alvo de 44 px e o balão de até 320 px. */
+.ajuda-botao{position:relative;width:24px;height:24px;min-width:24px;padding:0;border-radius:50%;border:1px solid var(--theme-input-line);background:transparent;color:var(--theme-muted);font-size:14px;font-weight:600;line-height:22px;vertical-align:middle}
+.ajuda-botao::after{content:"";position:absolute;inset:-10px}
+.ajuda-balao{position:absolute;z-index:45;box-sizing:border-box;max-width:320px;padding:12px 16px;background:var(--theme-surface);border:1px solid var(--theme-line);border-radius:12px;box-shadow:0 8px 24px var(--theme-shadow)}
+.ajuda-texto{margin:0;font-size:14px}
+.ajuda-saiba{display:inline-block;margin-top:8px;font-size:14px}
+.redacao-legenda-ajuda{display:inline-flex;align-items:center;gap:4px}

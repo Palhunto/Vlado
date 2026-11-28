@@ -49,6 +49,7 @@
     if (estado.sinal) celula.append(window.Estados.sinal(estado.sinal));
     else if (estado.marca) { const marca = no('span', 'docs-marca', estado.marca); marca.setAttribute('aria-hidden', 'true'); celula.append(marca); }
     celula.append(estado.texto);
+    if (estado.chave === 'ocr') { const ajuda = window.Ajuda?.botao('ocr'); if (ajuda) celula.append(' ', ajuda); }   // "?" depois do rótulo, nunca dentro do texto
     return celula;
   }
 
@@ -60,6 +61,7 @@
     for (const [rotulo, valor] of linhas) {
       if (!valor) continue;
       const termo = no('dt', '', rotulo), definicao = no('dd', '', String(valor)); definicao.setAttribute('translate', 'no');
+      if (valor === inventario.corpus_id && rotulo === t('Versão dos documentos')) { const ajuda = window.Ajuda?.botao('versao'); if (ajuda) termo.append(' ', ajuda); }
       dados.append(termo, definicao);
     }
     caixa.append(dados);

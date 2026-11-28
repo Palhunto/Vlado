@@ -70,6 +70,7 @@
       for (const [estado, rotulo] of Object.entries(ESTADOS)) {
         const item = element('li', undefined, `estado-${estado}`); item.append(element('span', t(rotulo))); lista.append(item);
       }
+      const ajuda = window.Ajuda?.botao('sinais'); if (ajuda) { const item = element('li', undefined, 'redacao-legenda-ajuda'); item.append(element('span', t('Sinais do texto')), ' ', ajuda); lista.append(item); }
       return lista;
     }
     // O pedido de ajuste do editor (e o "sem suporte suficiente"), no painel da afirmação ou na lista das frases que saíram do texto
@@ -191,7 +192,9 @@
       const caixa = element('div', undefined, 'redacao-revisao');
       if (a.revisao_humana) {
         const r = a.revisao_humana;
-        caixa.append(element('p', t('Revisão humana: {decisao}', {decisao: t(DECISOES[r.decisao] || r.decisao)}), 'redacao-revisada'),
+        const linhaRevisada = element('p', t('Revisão humana: {decisao}', {decisao: t(DECISOES[r.decisao] || r.decisao)}), 'redacao-revisada');
+        const ajudaConferido = r.decisao === 'conferida_no_original' ? window.Ajuda?.botao('conferido') : null; if (ajudaConferido) linhaRevisada.append(' ', ajudaConferido);
+        caixa.append(linhaRevisada,
           Q.dado('p', `${r.responsavel} · ${new Date(r.em_utc).toLocaleString()}`, 'small'));
         if (r.observacao) caixa.append(Q.dado('p', r.observacao, 'small'));
       } else caixa.append(element('p', t('Esta afirmação ainda não tem revisão humana.'), 'small'));
