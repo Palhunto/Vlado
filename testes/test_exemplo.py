@@ -148,6 +148,7 @@ class MontagemTest(unittest.TestCase):
         resposta = eventos[-2]['dados']
         self.assertTrue(resposta['publicada'] and resposta['fase'] == 'final_answer')
         fontes = {e['dados']['referencia']: e['dados'] for e in eventos if e['tipo'] == 'fonte'}
+        self.assertEqual(len(fontes), tipos.count('fonte'))  # one source per passage (N1 of the Coruja)
         citadas = set(re.findall(r'\[fonte:([^\]\n]+)\]', resposta['texto']))
         self.assertTrue(citadas and citadas <= set(fontes))
         for referencia in citadas:

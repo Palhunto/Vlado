@@ -298,9 +298,12 @@ def _conversa(root, caso, conta, conteudo, publicado) -> str:
     eventos = [('pergunta', {'texto': conteudo['pergunta']}),
                ('escopo', {'caso': caso, 'rodada': 'R001', 'corpus_id': manifesto['corpus_id'], 'modelo': None,
                            'instrucoes': None})]
-    lidas = []
+    lidas, vistas = [], set()
     for evidencia in publicado['dados']['evidencias']:
         indice = evidencia['indice']
+        if indice['referencia'] in vistas:  # N1 of the Coruja on 4c32b39: one source per passage
+            continue
+        vistas.add(indice['referencia'])
         passagem = dict(ler_passagem(root, caso, 'R001', indice['referencia'], registrar=False)['passagem'])
         passagem.update(referencia=referencia_da_conversa(caso, indice['referencia']), referencia_sqlite=indice['referencia'],
                         rodada='R001', caso_id=caso, geracao='v1', indice_id=indice['indice_id'],
@@ -372,3 +375,85 @@ def apagar_arquivos(root: Path, caso: str, *, quem: str, gerenciador=None) -> No
         item = lixeira.adicionar(root, 'caso', caso, titulo)
     confirmacao = apagamento.alcance(root, item['id'])['confirmacao']
     apagamento.apagar(root, item['id'], confirmacao, quem=quem, gerenciador=gerenciador)
+
+
+# --- first-use state per account (the tour and the example's fate), item 8 ------------------------------------------
+
+ESTADO = 'ajustes/primeiro_uso.json'
+TOUR = ('visto', 'pulado')
+
+
+def _caminho_estado(root: Path) -> Path:
+    return Path(root) / ESTADO
+
+
+def estado_da_conta(root: Path, conta: str) -> dict:
+    """{tour: None|visto|pulado, removido: bool, erro: str|None, requisicao: str|None} of ``conta``; empty when unknown."""
+    try:
+        dados = ler_json(_caminho_estado(root))
+    except (OSError, ValueError):
+        dados = {}
+    entrada = (dados.get('contas') or {}).get(conta) if isinstance(dados, dict) else None
+    entrada = entrada if isinstance(entrada, dict) else {}
+    return {'tour': entrada.get('tour') if entrada.get('tour') in TOUR else None,
+            'removido': entrada.get('removido') is True, 'erro': entrada.get('erro') if isinstance(entrada.get('erro'), str) else None,
+            'requisicao': entrada.get('requisicao') if isinstance(entrada.get('requisicao'), str) else None}
+
+
+def anotar(root: Path, conta: str, **campos) -> dict:
+    """Change some fields of ``conta``'s first-use state, under the file's lock, written atomically."""
+    from comum import trava_arquivo
+    caminho = _caminho_estado(root)
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    with trava_arquivo(caminho):
+        try:
+            dados = ler_json(caminho)
+        except (OSError, ValueError):
+            dados = {}
+        if not isinstance(dados, dict) or not isinstance(dados.get('contas'), dict):
+            dados = {'esquema': 1, 'contas': {}}
+        entrada = {**estado_da_conta(root, conta), **campos}
+        dados['contas'][conta] = {k: v for k, v in entrada.items() if v not in (None, False)}
+        escrever_json(caminho, dados)
+    return estado_da_conta(root, conta)
+
+
+def esquecer_conta(root: Path, conta: str) -> None:
+    """The account's first-use state goes with the account."""
+    from comum import trava_arquivo
+    caminho = _caminho_estado(root)
+    if not caminho.exists():
+        return
+    with trava_arquivo(caminho):
+        try:
+            dados = ler_json(caminho)
+        except (OSError, ValueError):
+            return
+        if isinstance(dados, dict) and isinstance(dados.get('contas'), dict) and dados['contas'].pop(conta, None) is not None:
+            escrever_json(caminho, dados)
+
+
+def marcar_no_catalogo(root: Path, caso: str) -> None:
+    """``exemplo: true`` in the case catalog, for the page's "Exemplo" pill (the server's mark stays exemplo.json)."""
+    import cadastrar_documentos as cadastro
+    caminho = Path(root) / 'casos' / 'catalogo.json'
+    with cadastro._trava(root):
+        catalogo = ler_json(caminho)
+        for entrada in catalogo.get('casos', []):
+            if entrada.get('id') == caso:
+                entrada['exemplo'] = True
+        cadastro._atomico(caminho, cadastro._bytes(catalogo))
+
+
+def caso_da_conta(root: Path, conta: str, com_contas: bool):
+    """The current example of ``conta``: from the accounts store, or (local mode) the case whose mark names it."""
+    if com_contas:
+        import acesso
+        casos = acesso.exemplos_da_conta(root, conta)
+        return casos[0] if casos else None
+    pasta = Path(root) / 'casos'
+    for caminho in sorted(pasta.glob(f'*/{MARCA}')) if pasta.is_dir() else []:
+        valor = marca(root, caminho.parent.name)
+        if valor and valor.get('conta') == conta:
+            return caminho.parent.name
+    return None

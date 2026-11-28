@@ -71,6 +71,27 @@ class PortaoNoExemploTest(DuasRedacoes):
         self.assertEqual(self.recusa('leitora.a', 'hipoteses-criar', {'caso': 'caso_a'}).status, 403)
         self.assertIn(self.recusa('leitora.a', 'hipoteses-criar', {'caso': ['caso_a', EXEMPLO]}).status, (400, 403))
 
+    def test_a_elevacao_vale_so_para_o_caso_resolvido(self):
+        """N1 of the Coruja on be9f66d: {caso: exemplo, lote: of caso_a} must not carry the dono's column to caso_a. The
+        scene uses a lote-resolved rule where the reader has no cell (the real fila is open to everyone)."""
+        from unittest.mock import patch
+        regra = autorizacao.Regra(frozenset({'lote', 'caso'}), 'E', {**dict.fromkeys(autorizacao.PAPEIS, '—'), 'dono': 'sim'})
+        with patch.dict(autorizacao._REGRAS, {'sonda-lote': regra}), \
+                patch.object(autorizacao, '_lote', lambda root, lote: 'caso_a'):
+            self.assertEqual(self.recusa('leitora.a', 'sonda-lote', {'caso': EXEMPLO, 'lote': 'f' * 32}).status, 403)
+            self.conferir('leitora.a', 'sonda-lote', {'caso': EXEMPLO})  # the example itself keeps the elevation
+
+    def test_a_marca_precisa_bater_com_quem_criou(self):
+        """N2 of the Coruja on be9f66d: the mark is crossed with criado_por of the accounts store."""
+        outro = 'exemplo_' + 'c' * 32
+        acesso.registrar_exemplo(self.root, outro, self.rep_a)
+        self.marcar(outro, self.leitor_a)  # a mark naming the reader on the reporter's example
+        with acesso._bd(self.root, escrever=True) as tx:  # even if the reader took part in it
+            tx.ex('INSERT INTO participacoes (caso, conta, incluida_por, incluida_em, origem) VALUES (?, ?, ?, ?, ?)',
+                  outro, self.leitor_a, self.dono_a, '2026-11-28T00:00:00+00:00', 'inclusao')
+        self.assertFalse(autorizacao.exemplo_da_conta(self.root, outro, self.leitor_a))
+        self.assertEqual(self.recusa('leitora.a', 'hipoteses-criar', {'caso': outro}).status, 403)
+
     def test_ninguem_mais_alcanca_o_exemplo(self):
         for login in ('dona.a', 'rep.a', 'dono.b'):
             with self.subTest(login=login):

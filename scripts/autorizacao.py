@@ -108,6 +108,10 @@ _linhas(MATRIZ, 'nenhum', 'A', TODOS, 'sessao-sair conta-senha-trocar conta-sess
 # obrigatório; aceitar os termos: só onde eles existem, o `piloto` (as duas em `_recusa_do_modo`)
 _linhas(MATRIZ, 'nenhum', 'L', TODOS, 'conta-ver conta-sessoes')
 _linhas(MATRIZ, 'nenhum', 'B', TODOS, 'conta-exportar')
+# Item 8 (first use; Maestro's consent): the own account's tour and example; never the legacy guest (decision A(a)).
+_linhas(MATRIZ, 'nenhum', 'L', LEITURA, 'primeiro-uso-estado')
+_linhas(MATRIZ, 'nenhum', 'A', LEITURA, 'primeiro-uso-tour')
+_linhas(MATRIZ, 'nenhum', 'E', LEITURA, 'exemplo-criar exemplo-recriar')
 _linhas(MATRIZ, 'nenhum', 'A', TODOS, 'conta-excluir')
 _linhas(MATRIZ, 'nenhum', 'E', TODOS, 'conta-atualizar')
 # 5.5 A redação.
@@ -123,6 +127,8 @@ _linhas(MATRIZ, 'nenhum+caso', 'L', DONO_E_REPORTER, 'gerenciar-listar')
 _linhas(MATRIZ, 'caso', 'L', LEITURA, 'caso-participantes')
 _linhas(MATRIZ, 'caso', 'A', 'sim|—|resp|—|—', 'caso-incluir caso-retirar')
 _linhas(MATRIZ, 'caso', 'A', SO_DONO, 'caso-responsavel')
+# Item 8: only the example's owner removes it (the route checks the mark); in a real case it is refused there.
+_linhas(MATRIZ, 'caso', 'A', LEITURA, 'exemplo-remover')
 _linhas(MATRIZ, 'caso+conversa', 'E', 'sim|—|resp|—|—', 'excluir')
 _linhas(MATRIZ, 'item', 'E', 'sim|—|resp|—|—', 'restaurar')
 _linhas(MATRIZ, 'item', 'L', SO_DONO, 'lixeira-alcance')
@@ -314,7 +320,8 @@ def exemplo_da_conta(root: Path, caso, conta) -> bool:
     import exemplo
     marca = exemplo.marca(root, caso)
     posse = acesso.posse(root, caso) if marca else None
-    return bool(marca) and marca.get('conta') == conta and bool(posse) and posse.get('origem') == acesso.ORIGEM_EXEMPLO
+    return (bool(marca) and marca.get('conta') == conta and bool(posse) and posse.get('origem') == acesso.ORIGEM_EXEMPLO
+            and posse.get('criado_por') == conta)  # N2 of the Coruja on be9f66d: the mark crossed with criado_por
 
 
 def _proibida(mensagem: str = PROIBIDA, codigo: str = 'operacao_proibida', motivo: str = 'papel') -> Recusa:
@@ -463,6 +470,14 @@ def conferir(root: Path, modo: str, principal: dict, operacao: str, dados: dict)
             caso = dados['caso']
             if not isinstance(caso, str) or caso not in casos:
                 raise _caso_indisponivel(root, principal, caso)
+    if no_exemplo and caso != alvo:
+        # N1 of the Coruja on be9f66d: the elevation is decided on the case the operation RESOLVED (a lote of another
+        # case, a conversation of another case), never on what came in the request: back to the person's own column.
+        no_exemplo = False
+        responde.discard(alvo)
+        celula = regra.celulas[papel]
+        if celula == NEGADO:
+            raise _proibida()
     if caso is not None and operacao not in DE_LIXEIRA:
         lixeira.conferir_disponivel(root, caso)  # ValueError com a mensagem de item na lixeira (seção 4.6)
     if celula == 'resp' and papel != 'dono' and caso is not None and caso not in responde:

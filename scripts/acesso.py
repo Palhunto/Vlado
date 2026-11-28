@@ -1180,7 +1180,7 @@ def posse(root: Path, caso) -> dict | None:
     if not isinstance(caso, str) or not ID_CASO.fullmatch(caso):
         return None
     with _bd(root) as tx:
-        linha = tx.um('SELECT caso, organizacao, responsavel, origem, apagada_em FROM casos WHERE caso = ?', caso)
+        linha = tx.um('SELECT caso, organizacao, responsavel, criado_por, origem, apagada_em FROM casos WHERE caso = ?', caso)
         return dict(linha) if linha else None
 
 
@@ -1600,13 +1600,13 @@ def _sem_arquivos_dos_exemplos(root: Path, resultado: dict) -> dict:
     """After the account's transaction: the files of its example investigations go too (item 8). A failure is
     logged and never undoes the deletion of the account; nobody reaches those cases any more."""
     casos = resultado.pop('_exemplos', None) or []
-    if casos:
-        try:
-            import exemplo
-            for caso in casos:
-                exemplo.apagar_arquivos(root, caso, quem='conta excluída')
-        except Exception:  # noqa: BLE001 - the account is gone either way
-            logging.getLogger('vlado.acesso').exception('Arquivos do exemplo não apagados com a conta.')
+    try:
+        import exemplo
+        for caso in casos:
+            exemplo.apagar_arquivos(root, caso, quem='conta excluída')
+        exemplo.esquecer_conta(root, resultado.get('id'))  # the first-use state (tour) goes too
+    except Exception:  # noqa: BLE001 - the account is gone either way
+        logging.getLogger('vlado.acesso').exception('Arquivos do exemplo não apagados com a conta.')
     return resultado
 
 

@@ -42,6 +42,7 @@ import rotas_downloads
 import rotas_equipe
 import rotas_evidencia
 import rotas_gestao
+import rotas_primeiro_uso
 import rotas_redacao
 import rotas_tabelas
 import rascunhos
@@ -127,7 +128,8 @@ ROTAS_GET_COM_PARAMETROS = ('/api/catalogo', '/api/fila', '/api/cota')  # each o
 OPERACOES_API = (*rotas_conversa.OPERACOES, *apuracao.OPERACOES, *apuracao.OPERACOES_NOTAS, *CADERNO_OPERACOES,
                  *DILIGENCIAS_OPERACOES, *rotas_evidencia.OPERACOES, *rotas_tabelas.OPERACOES, *rotas_redacao.OPERACOES,
                  *rascunhos.OPERACOES, *fontes_web.OPERACOES, *rotas_gestao.OPERACOES, 'sessao-sair',
-                 *rotas_achados.OPERACOES, *CONSULTA_OPERACOES, *rotas_equipe.OPERACOES, *CONTA_PROPRIA)
+                 *rotas_achados.OPERACOES, *CONSULTA_OPERACOES, *rotas_equipe.OPERACOES, *CONTA_PROPRIA,
+                 *rotas_primeiro_uso.OPERACOES)
 registro_acesso.permitir_operacoes((*OPERACOES_API, *OPERACOES_PUBLICAS))  # SEG-02: o registro só aceita nomes que existem
 
 
@@ -882,6 +884,9 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
                 result = self._cadastro_na_fila(operation, data, principal)
             elif operation in rotas_gestao.OPERACOES:
                 result = self._gestao(operation, data, principal, concedido)
+            elif operation in rotas_primeiro_uso.OPERACOES:  # item 8 (Viga, with the Maestro's consent)
+                result = rotas_primeiro_uso.executar(self.server.root, self.server.modo, principal, operation, data,
+                                                     com_contas=self.server.com_contas, gerenciador=self.server.conversas)
             elif operation in rotas_equipe.OPERACOES or operation in CONTA_PROPRIA:
                 result = self._equipe(operation, data, principal)
                 if result is rotas_conversa.RESPONDIDO:  # a file already sent (`conta-exportar`)

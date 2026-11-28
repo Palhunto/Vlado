@@ -131,6 +131,7 @@ COPY scripts/acesso.py \
      scripts/rotas_estaticas.py \
      scripts/rotas_evidencia.py \
      scripts/rotas_gestao.py \
+     scripts/rotas_primeiro_uso.py \
      scripts/rotas_redacao.py \
      scripts/rotas_tabelas.py \
      scripts/segredos.py \
