@@ -114,5 +114,75 @@ class Varredura(Base):
         self.assertEqual(origem['manifesto']['documentos'][0]['nome_recebido'], self.nome, 'o manifesto não muda')
 
 
+class FalhaFechadaTest(Varredura):
+    """A proteção falha fechada: o registro de origem de um protegido que se corrompe não deixa o documento sem proteção."""
+    def arquivo_do_registro(self):
+        pasta = origens.COLECAO.pasta(self.root, 'alpha')
+        return sorted(next(p for p in pasta.glob('O*') if p.is_dir()).glob('*.json'))[0]
+
+    def adulterar(self):
+        """Muda o tipo do registro para um valor que a regra recusa: o histórico deixa de se ler (divergente), com o documento ainda legível no arquivo."""
+        arquivo = self.arquivo_do_registro()
+        texto = arquivo.read_text(encoding='utf-8')
+        assert '"tipo": "fonte_protegida"' in texto
+        arquivo.write_text(texto.replace('"tipo": "fonte_protegida"', '"tipo": "adulterado"'), encoding='utf-8')
+
+    def varrer(self, onde):
+        respondidas = 0
+        for operacao, extra in OPERACOES:
+            if operacao == 'origem-listar':
+                continue  # a lista de origens mostra a própria divergência; o nome é o que se confere
+            try:
+                resposta = interface_pesquisa.executar(self.root, operacao, {'caso': 'alpha', **extra})
+            except ValueError:
+                continue
+            respondidas += 1
+            self.sem_nome(resposta, f'{onde}: {operacao}')
+        self.assertGreater(respondidas, 8)
+
+    def test_registro_divergente_continua_protegendo_o_documento_dele(self):
+        self.adulterar()
+        self.assertTrue(origens.COLECAO.listar(self.root, 'alpha')[0]['divergente'], 'o registro está divergente')
+        self.assertNotIn('D001', origens.por_documento(self.root, 'alpha'), 'a regra de origens não o vê mais')
+        self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset({'D001'}), 'mas a proteção o mantém, só o dele')
+        self.varrer('cadeia quebrada')
+
+    def test_registro_ilegivel_protege_todos_os_documentos_da_apuracao_ate_alguem_conferir(self):
+        self.arquivo_do_registro().write_text('{não é json', encoding='utf-8')
+        divergencias = fonte_protegida.divergencias(self.root, 'alpha')
+        self.assertTrue(divergencias['todos'])
+        todos = {d['documento_id'] for d in caderno.documentos(self.root, 'alpha')['documentos']}
+        self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset(todos))
+        self.varrer('registro ilegível')
+
+    def test_o_inventario_marca_a_divergencia_para_conferir(self):
+        self.adulterar()
+        inventario = interface_pesquisa.executar(self.root, 'inventario', {'caso': 'alpha'})
+        self.assertEqual([r['documento_id'] for r in inventario['origens_divergentes']], ['D001'])
+        marcas = {d['id']: d['origem_divergente'] for d in inventario['documentos']}
+        self.assertTrue(marcas['D001'])
+        self.assertFalse(any(v for k, v in marcas.items() if k != 'D001'))
+        self.assertFalse(inventario['origens_divergentes_sem_documento'])
+        self.arquivo_do_registro().write_text('lixo', encoding='utf-8')
+        todos = interface_pesquisa.executar(self.root, 'inventario', {'caso': 'alpha'})
+        self.assertTrue(todos['origens_divergentes_sem_documento'] and all(d['origem_divergente'] for d in todos['documentos']))
+
+    def test_o_dossie_trata_o_documento_de_registro_divergente_como_protegido(self):
+        import dossie
+        self.adulterar()
+        modelo = dossie.montar(self.root, 'alpha', self.record['id'])
+        evidencias = [e for a in modelo['afirmacoes'] for e in a['evidencias'] if e.get('disponivel') and e['documento_id'] == 'D001']
+        self.assertTrue(evidencias)
+        for e in evidencias:
+            self.assertEqual((e['documento']['nome'], e['documento']['rotulo']), (None, 'Documento de fonte protegida D001'))
+        self.sem_nome(modelo, 'dossiê')
+
+    def test_sem_divergencia_nada_muda_e_o_inventario_nao_marca(self):
+        inventario = interface_pesquisa.executar(self.root, 'inventario', {'caso': 'alpha'})
+        self.assertEqual((inventario['origens_divergentes'], inventario['origens_divergentes_sem_documento']), ([], False))
+        self.assertFalse(any(d['origem_divergente'] for d in inventario['documentos']))
+        self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset({'D001'}))
+
+
 if __name__ == '__main__':
     unittest.main()

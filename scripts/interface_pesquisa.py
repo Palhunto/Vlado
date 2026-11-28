@@ -140,6 +140,18 @@ def executar(root, operation, data, conta=None, originais_abertos=None, casos=No
     return fonte_protegida.ocultar(root, _caso_da_resposta(data, resposta), resposta)
 
 
+def _inventario_com_divergencias(root, caso) -> dict:
+    """O inventário da apuração e, se algum registro de origem está divergente ou ilegível, a marca para alguém conferir: ``origens_divergentes`` e, em cada
+    documento, ``origem_divergente``. O documento desse registro (ou todos, se não se sabe qual) é tratado como protegido na apresentação enquanto isso."""
+    resposta = inventario(root, caso)
+    d = fonte_protegida.divergencias(root, caso)
+    resposta['origens_divergentes'] = d['registros']
+    resposta['origens_divergentes_sem_documento'] = d['todos']
+    for doc in resposta.get('documentos', []):
+        doc['origem_divergente'] = d['todos'] or doc.get('id') in d['documentos']
+    return resposta
+
+
 def _caso_da_resposta(data, resposta):
     """A apuração de uma resposta: a do pedido ou, nas operações da conversa (que mandam só a conversa), a da própria conversa."""
     caso = data.get('caso') if isinstance(data, dict) else None
@@ -206,7 +218,7 @@ def _executar(root, operation, data, conta=None, originais_abertos=None, casos=N
         return receber_documentos(root, data, conta=conta)
     if operation == 'inventario':
         # The notice of secrecy: its current version and whether this account confirmed it in this case.
-        return {**inventario(root, data.get('caso')), 'aviso_sigilo': estado_do_aviso(root, data.get('caso'), conta), 'ocr_imagens': ocr_de_imagens()}
+        return {**_inventario_com_divergencias(root, data.get('caso')), 'aviso_sigilo': estado_do_aviso(root, data.get('caso'), conta), 'ocr_imagens': ocr_de_imagens()}
     if operation in fontes_web.OPERACOES:
         # Network access only for cases created in the "documentos + web" mode, on their single domain.
         return fontes_web.rota(root, operation, data)

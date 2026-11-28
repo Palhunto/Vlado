@@ -19,6 +19,7 @@ import re
 import caderno
 import conferencia_redacao as redacao
 import evidencias as ev
+import fonte_protegida
 from comum import dentro, ler_json
 import lai_registro
 import ocr_conferido
@@ -135,7 +136,7 @@ def _evidencia(root, case, vinculo: dict, contexto: dict, claim_id=None) -> dict
     evidencia = vinculo['evidencia']
     doc = docs.get(vinculo['documento_id']) or {}
     origem = origens_por_doc.get(vinculo['documento_id'])
-    protegida = bool(origem and origem['tipo'] == 'fonte_protegida')
+    protegida = vinculo['documento_id'] in contexto['protegidos']  # inclui o de registro de origem divergente: a proteção falha fechada
     pagina = (vinculo.get('localizador') or {}).get('pagina_pdf')
     origem_da_pagina, motor = _origem_da_pagina(doc, pagina)
     conferencia = (ocr_conferido.situacao_do_trecho(root, case, vinculo['documento_id'], pagina, evidencia['trecho'])
@@ -165,8 +166,8 @@ def _estado_do_suporte(claim: dict, evidencias: list[dict], justificativa) -> tu
     revisao = claim.get('revisao_humana')
     if revisao and revisao['decisao'] == 'sem_suporte_suficiente':
         estado = 'sem_suporte_documental'
-    protegida = any(e.get('disponivel') and e['papel'] == 'suporte' and (e.get('origem_do_documento') or {}).get('tipo') == 'fonte_protegida'
-                    for e in evidencias) or (justificativa or {}).get('tipo') == 'fonte_protegida'
+    protegida = any(e.get('disponivel') and e['papel'] == 'suporte' and bool(e['documento']['rotulo']) for e in evidencias) \
+        or (justificativa or {}).get('tipo') == 'fonte_protegida'
     if protegida:
         estado = 'apoiada_em_fonte_protegida'
     if revisao and revisao['decisao'] == 'precisa_de_ajuste' and claim.get('pedido_aberto'):
@@ -239,6 +240,7 @@ def _contexto(root, case, manifesto, *, com_documentos=True) -> dict:
                           'status_http': c.get('status_http'), 'sha256': c.get('sha256'), 'sha256_do_registro': c.get('registro_sha256'),
                           'nota': 'A captura não substitui ata notarial (CPC, art. 384).'} for c in manifesto.get('capturas_web') or []}
     return {'documentos': docs, 'recebimentos': _recebimentos(root, case, manifesto), 'origens': origens.por_documento(root, case),
+            'protegidos': fonte_protegida.protegidos(root, case),
             'outro_lado': outro_lado.por_afirmacao(root, case), 'capturas': capturas}
 
 
