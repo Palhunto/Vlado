@@ -29,7 +29,7 @@ class VersaoUnicaTest(unittest.TestCase):
 
     def test_a_versao_esta_no_cabecalho_do_fluxo(self):
         conferir_prompts(RAIZ)
-        self.assertEqual(VERSAO_PROMPTS, '1.5.0')
+        self.assertEqual(VERSAO_PROMPTS, '1.6.0')
         self.assertTrue(ler('FLUXO_COMPLETO.md').startswith(f'# Apuracao v1 online - fluxo completo v{VERSAO_PROMPTS}\n'))
 
 

@@ -71,6 +71,7 @@ Etapa atual: {etapa}. Tentativa {tentativa}/2. Faça somente esta etapa e conclu
 
 <!-- mesa:formato:inventario -->
 Consulte a cobertura e descreva o alcance observado e as limitações: documentos e páginas sem texto, páginas lidas por OCR, formatos sem leitura e falhas de extração. As contagens são de unidades extraídas e não provam leitura integral. Em guardar, texto é Markdown não vazio.
+Em "Limitações", liste também, por documento e página, as que a cobertura traz em `paginas_sem_corpo` (sem palavra no corpo, só cabeçalho e rodapé: o conteúdo pode estar numa imagem que o texto não traz) e em `paginas_imagem_a_conferir` (imagem dentro de página de texto, ou quadro, tabela ou figura anunciados no texto). Se a cobertura não trouxer esse mapa, diga que as páginas não foram mapeadas. Se ela avisar que o corpus foi extraído por uma versão anterior do extrator, diga isso também.
 <!-- /mesa -->
 
 <!-- mesa:formato:plano -->
@@ -82,6 +83,8 @@ Busque as fontes e leia (acao=ler) o contexto de cada passagem antes de selecion
 - "Cobertura": cada documento candidato do plano, lido ou com a exclusão justificada. Antes de declarar algo fora do corpus ou não localizado, cruze as listas de anexos e as referências das próprias peças com a cobertura e diga onde procurou.
 - "Contraverificação": para cada conclusão ou fundamento central, as buscas feitas pelo que o contraria (ônus da prova, normas do próprio emissor, contradições internas da peça, origem dos dados), registradas também quando não acharam nada. A evidência contrária entra com papel contradicao.
 Quando o corpus tiver mais de um processo ou procedimento sobre a mesma matéria, procure se o mesmo documento, parecer ou fundamento aparece em mais de um deles e compare os desfechos. Um mesmo fundamento com desfechos diferentes é relatado com os dois lados, a chave que os liga (identificador, data, emissor, versão) e o que muda entre os processos; a diferença de desfecho não prova irregularidade.
+Quando uma passagem reproduz um ato (parecer, decisão, nota técnica), leia a página inteira de onde sai o trecho e registre o que o ato decidiu e quando, além do motivo que ele dá. Um ato que autoriza ou admite o que a pergunta questiona é fundamento do porquê, não só fonte de motivo.
+Numa página de `paginas_sem_corpo` ou de `paginas_imagem_a_conferir`, ou quando o texto anuncia um quadro, uma tabela ou uma figura (por exemplo, uma linha terminada em ":" seguida de linhas vazias ou de "Fonte:"), abra a imagem (acao=imagem) dessa página e da seguinte, onde o quadro pode continuar, antes de declarar um valor ausente, ilegível ou fora do corpus.
 <!-- /mesa -->
 
 <!-- mesa:formato:geracao_inicial -->
@@ -90,6 +93,7 @@ Em guardar, texto é uma STRING JSON:
 - trecho é cópia exata e contínua de uma parte do texto devolvido por ler, dentro do intervalo de linha_inicio a linha_fim, com as mesmas quebras de linha, acentos, maiúsculas e pontuação. Os dois números são opcionais: sem eles, vale a passagem lida inteira. Não use reticências, não corrija o OCR e não junte linhas. Para um trecho curto, estreite o intervalo de linhas em vez de resumir o texto.
 - Se a evidência depende de leitura visual, use a referência da imagem e descreva a região em descricao, no lugar de trecho e linhas.
 - Uma pista sem evidência tem natureza pendencia. Sem achados, use achados=[] e explique a insuficiência no texto.
+- O achado que se apoia num ato reproduzido (parecer, decisão, nota técnica) diz na redação o que o ato decidiu e quando, além do motivo que ele dá.
 - IDs, hashes, caminhos e identidade do índice são preenchidos pelo backend. Não confunda declaração documental com verdade externa.
 <!-- /mesa -->
 
@@ -101,6 +105,8 @@ Reabra com ler ou imagem, nesta etapa, todas as fontes vinculadas às afirmaçõ
 - Para acao=corrigir, acrescente "correcao":{"redacao":"...","natureza":"...","limitacoes":"...","suporte":"...","motivo":"..."}. A redação nova recebe revisão própria, e o suporte anterior não passa para ela.
 - Pode acrescentar evidências lidas nesta revisão em evidencias_adicionais, no mesmo formato da geração inicial.
 - Antes de manter uma pendência, procure o mesmo dado em outras peças do corpus (notas, quadros, anexos) e diga onde procurou. Classifique cada divergência pela materialidade: muda a conclusão, muda o valor final ou é só grafia.
+- Toda revisão com acao=pendencia traz "buscas":[{"consulta":"a consulta literal de uma busca feita nesta rodada","resultados":[{"referencia":"...","classe":"relevante|irrelevante|ja_usado"}]}], com cada resultado devolvido por essa consulta classificado (até 20 por consulta, na ordem devolvida). Use buscas=[] só quando a pendência não vem de uma busca (por exemplo, um dado que por natureza está fora do corpus) e diga isso no motivo. Um resultado relevante é lido (ler ou imagem) antes de manter a pendência; se ele traz o dado, corrija o achado. Quando o resultado anuncia um quadro, uma tabela ou uma figura, confira também a página seguinte.
+- Quando a evidência reproduz um ato (parecer, decisão, nota técnica), confira na página inteira que a redação traz o que o ato decidiu e quando; se faltar, corrija.
 - Numa comparação entre processos, confira que o documento ou fundamento é de fato o mesmo (versão, data, emissor e trecho) e que os desfechos são comparáveis (mesma questão decidida, mesma fase); sem isso, a comparação fica como pendência.
 - Pista nova fora dos achados iniciais entra como limitação, não como fato novo na síntese. Não invente leitura nem aprovação humana.
 - Em comparacoes (opcional; até 20), registre cada comparação entre processos conferida nesta revisão:
@@ -110,7 +116,8 @@ Reabra com ler ou imagem, nesta etapa, todas as fontes vinculadas às afirmaçõ
 
 <!-- mesa:formato:sintese -->
 Em guardar, texto é uma STRING JSON:
-{"texto":"briefing no idioma da pergunta","destinos":[{"achado_id":"A001","destino":"incluido|fora_do_briefing|pendencia|retirado","motivo":"..."}],"candidatos":[]}
+{"texto":"briefing no idioma da pergunta","decisao_colegiada":"ha|nao_ha|nao_se_aplica","destinos":[{"achado_id":"A001","destino":"incluido|fora_do_briefing|pendencia|retirado","motivo":"..."}],"candidatos":[]}
+- decisao_colegiada: "ha" quando o corpus traz a decisão do colegiado (acórdão, decisão do Pleno ou da câmara) sobre o que a pergunta questiona; "nao_ha" quando traz só votos, pareceres, propostas ou manifestações; "nao_se_aplica" quando a pergunta não trata de uma decisão.
 - Um destino para cada achado, pela última revisão:
   - incluido: última revisão sustentado, e a redação aparece no texto principal do briefing com [A001@vN] (a versão atual real) e [fonte:REFERENCIA] da evidência de suporte;
   - fora_do_briefing: última revisão sustentado, mas a redação não coube no texto principal; aparece na lista final, sem a marca [A001@vN];
@@ -118,14 +125,14 @@ Em guardar, texto é uma STRING JSON:
   - retirado: só o achado derrubado na revisão (nao_sustentado, ilegivel ou acao=retirar). Nunca use retirado para um achado sustentado.
 - Texto principal de até 600 palavras, salvo pedido diferente na pergunta, com a fonte e o localizador perto de cada afirmação. Ele começa pela rodada e pela pergunta e segue estas seções, nesta ordem, escolhendo o que entra por relevância editorial e não pela ordem dos achados:
   - "Premissa da pergunta": o que a pergunta supõe e se o corpus confirma, contraria ou não trata disso, com fonte; uma premissa contrariada é dita antes da resposta;
-  - "Resposta direta": responde a cada parte da pergunta, inclusive ao porquê, no alcance que o corpus permite;
+  - "Resposta direta": responde a cada parte da pergunta, inclusive ao porquê, no alcance que o corpus permite. Com decisao_colegiada "nao_ha", a primeira frase diz isso com as palavras da pergunta (por exemplo: "O que o tribunal concluiu: não há decisão do Pleno no corpus; há votos de relator"), e toda frase sobre desfecho diz quem propõe ou conclui ("o relator propõe", "o voto conclui"), nunca "foi afastado" ou "foi mantido" sem sujeito. Para cada fundamento central, diga "o que o corpus traz contra", com fonte, ou "nada localizado", com a busca registrada na Contraverificação; o ato do corpus que autoriza ou admite o que a pergunta questiona entra aqui, e não só como motivo;
   - "Contexto": o estado do procedimento (definitivo ou não, recursos cabíveis e efeito), quem decidiu e como votou quando o corpus diz, o que a decisão não tratou e a data-base dos valores;
   - "Outro lado": para cada pessoa ou entidade a quem um achado atribui conduta ou responsabilidade, a manifestação ou defesa que está no corpus, com fonte, e se a decisão a acolheu, ou "não localizada no corpus"; e quem ouvir, por papel;
   - "Números": para cada valor central, a escala contra uma referência do corpus, os componentes que somam o total, o período, a moeda ou data-base e o recálculo das contas da peça com os operandos citados;
   - "Lacunas e diligências": para cada pendência, o destinatário (órgão ou papel), o meio (pedido de acesso à informação, ofício ou entrevista) e o que pedir, sem exigir motivo do requerente; e o limite da revisão da IA e o estado da conferência humana (não realizada).
   - Uma seção que não se aplica à pergunta diz "não se aplica" e o motivo. Mantenha separadas as alegações atribuídas, as inferências e as divergências comparáveis, com os dois lados.
 - Depois do texto principal, quando houver achado fora_do_briefing, uma seção "Outros achados sustentados" (em inglês, "Other supported findings"), fora da conta das 600 palavras, com uma linha por achado: o ID e a versão por extenso (A008 v1), a afirmação em uma frase e o [fonte:REFERENCIA] do suporte.
-- Antes de publicar, o backend confere o briefing contra os achados, sem modelo. Toda frase com número, data, valor ou quantificador forte ("todos", "tudo", "integralmente", "sempre") leva, na própria frase ou no mesmo parágrafo, a marca [A001@vN] do achado ou o [fonte:REFERENCIA] da evidência dele. O número tem de estar na redação ou nos trechos do achado; um valor recalculado aparece com a conta por extenso (operandos = resultado). Se o achado registra alcance parcial, o briefing conserva a ressalva. Número sempre precisa de achado, em qualquer seção e também numa frase negativa ("não houve licitação para o contrato de R$ 5 milhões" afirma o valor); na seção "Lacunas e diligências", cite a lei pelo nome (Lei de Acesso à Informação), sem número. Só o quantificador forte fica livre nas frases que declaram o que falta (não localizado, não se aplica, pendência) e na seção "Lacunas e diligências".
+- Antes de publicar, o backend confere o briefing contra os achados, sem modelo. Toda frase com número, data, valor ou quantificador forte ("todos", "tudo", "integralmente", "sempre") leva, na própria frase ou no mesmo parágrafo, a marca [A001@vN] do achado ou o [fonte:REFERENCIA] da evidência dele. O número tem de estar na redação ou nos trechos do achado; um valor recalculado aparece com a conta por extenso (operandos = resultado). Se o achado registra alcance parcial, o briefing conserva a ressalva. Número sempre precisa de achado, em qualquer seção e também numa frase negativa ("não houve licitação para o contrato de R$ 5 milhões" afirma o valor); na seção "Lacunas e diligências", cite a lei pelo nome (Lei de Acesso à Informação), sem número. Só o quantificador forte fica livre nas frases que declaram o que falta (não localizado, não se aplica, pendência) e na seção "Lacunas e diligências". Com decisao_colegiada "nao_ha", o backend recusa a oração com particípio de desfecho (afastado, mantido, sanado, condenado e suas flexões) sem relator, voto ou propõe na mesma oração.
 - Não acrescente fatos novos. Se nada for sustentado, os destinos são pendencia ou retirado, e o texto declara a insuficiência.
 - Em candidatos (opcional; até 40), sugira itens para os quadros da apuração, cada um preso a evidências publicadas de um achado (os E-IDs de evidencias_publicadas nos dados das etapas anteriores):
   {"chave":"C1","tipo":"pessoa|organizacao|ligacao|acontecimento|hipotese","achado_id":"A001","evidencias":["E001"],"campos":{...}}
@@ -140,4 +147,5 @@ Em guardar, texto é uma STRING JSON:
 
 - A versão deste arquivo é `comum.VERSAO_MESA` e vai em `manifesto_prompts.json` como `mesa.versao`, ao lado do hash. Depois de editar, rode `python scripts/montar_fluxo.py` e suba a versão: o texto muda o protocolo, e as rodadas antigas continuam com o que congelaram.
 - A comparação da continuidade (`continuidade.contrato`), os dados das etapas anteriores e o bloco de continuidade continuam no código. A comparação passa para cá num bloco `formato:comparacao` numa versão seguinte.
+- Desde a 1.4.0 (R1, R12 e R14 da Lupa): `decisao_colegiada` na síntese, `buscas` em cada revisão com `acao=pendencia` e o mapa de páginas (`paginas_sem_corpo`, `paginas_imagem_a_conferir`) na cobertura. O código que os confere vale só para rodadas que congelaram a 1.4.0 ou depois; as anteriores seguem como estão.
 - O destino `fora_do_briefing` e a seção "Outros achados sustentados" são conferidos pelo validador (`registros_achados.secao_fora_do_briefing`), e a conferência do briefing contra os achados está em `scripts/conferencia_briefing.py`.
