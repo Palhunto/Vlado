@@ -5,7 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const {criarMesa, PILHA} = require('./dom_minimo.cjs');
+const {criarMesa, Evento, PILHA} = require('./dom_minimo.cjs');
 
 const ALFA = {id: 'alfa', titulo: 'Pauta Alfa', rodadas: []};
 const texto = no => no.textContent.replace(/\s+/g, ' ').trim();
@@ -17,7 +17,8 @@ test('index.html e as rotas servem dossie.js, dossie_gerar.js, dossie.css (depoi
   assert.ok(html.indexOf('/dossie.js') > html.indexOf('/lai_recurso.js') && html.indexOf('/dossie_gerar.js') > html.indexOf('/dossie.js'), 'a ordem dos scripts');
   assert.doesNotMatch(html, /dossie_en\.js/, 'dossie_en.js não é <script>');
   assert.ok(html.indexOf('/dossie_publicacao.js') > html.indexOf('/dossie_gerar.js'), 'a publicação depois do gerar');
-  for (const rota of ['/dossie.js', '/dossie_gerar.js', '/dossie_publicacao.js', '/dossie.css', '/dossie_en.js']) assert.ok(rotas.includes(`'${rota}'`), rota);
+  assert.ok(html.indexOf('/dossie_entrega.js') > html.indexOf('/dossie_publicacao.js'), 'a entrega depois da publicação');
+  for (const rota of ['/dossie.js', '/dossie_gerar.js', '/dossie_publicacao.js', '/dossie_entrega.js', '/dossie.css', '/dossie_en.js']) assert.ok(rotas.includes(`'${rota}'`), rota);
 });
 
 test('Caderno: o botão "Dossiê de verificação" abre Dossie.abrir com a apuração (sem textoId) e o próprio botão como gatilho; só com apuração escolhida', async () => {
@@ -40,7 +41,7 @@ test('Caderno sem o módulo do dossiê: o botão fica desabilitado e nada quebra
 
 const VISAO = {caso: 'alfa', id: 'C' + 'a'.repeat(32), sha256: 'b'.repeat(64), titulo: 'Reportagem sintética', texto: 'A fonte declara valor 12.', versao: 1,
   resumo: {total: 1, por_estado: {sem_suporte: 0, suporte_parcial: 0, suportada: 1, revisada_por_humano: 0}, com_sinais: 0, reabertas: 0}, versoes: [], aviso: 'Sinais.',
-  afirmacoes: [{id: 'F' + '1'.repeat(32), texto: 'A fonte declara valor 12.', inicio: 0, fim: 25, estado: 'suportada', estado_automatico: 'suportada', sinais: [], reaberta: false, revisao_humana: null, evidencias: []}]};
+  afirmacoes: [{id: 'F' + '1'.repeat(32), identificador: 'AF-alfa-01', texto: 'A fonte declara valor 12.', inicio: 0, fim: 25, estado: 'suportada', estado_automatico: 'suportada', sinais: [], reaberta: false, revisao_humana: null, evidencias: []}]};
 async function conferencia(capacidades, comModulo = true, ajustar = null) {
   const chamadas = [];
   const mesa = criarMesa({modo: 'piloto', desktop: true, scripts: ['i18n_en.js', 'i18n.js', 'leitura.js', 'app.js', 'redacao.js'], armazenamento: {},
@@ -85,4 +86,33 @@ test('a barra da publicação: o gancho recebe caso, textoId, título e aoMudar;
   const nula = await conferencia(['redacao-conferir'], true, janela => { janela.Dossie.botaoPublicacao = async () => null; }); await nula.mesa.esperar(8);
   assert.equal(nula.painel.querySelector('.redacao-publicacao').children.length, 0, 'null: nada anexado'); assert.deepEqual(nula.mesa.erros, []);
   const quebra = await conferencia(['redacao-conferir'], true, janela => { janela.Dossie.botaoPublicacao = () => { throw new Error('x'); }; }); await quebra.mesa.esperar(8);
+});
+
+
+test('a pílula das incompletas: o gancho recebe caso e textoId; fica ao lado do contador "a revisar" (ou sozinha, sem a revisão); null não anexa; falha do gancho não quebra', async () => {
+  let recebido = null;
+  const pilula = janela => { janela.Dossie.pilula = async argumentos => { recebido = argumentos; const b = janela.document.createElement('button'); b.textContent = '1 incompleta para o dossiê'; b.className = 'dossie-pilula'; return b; }; };
+  const revisor = await conferencia(['redacao-conferir', 'dossie-resumo', 'redacao-revisar'], true, pilula); await revisor.mesa.esperar(8);
+  assert.equal(recebido.caso, 'alfa'); assert.equal(recebido.textoId, VISAO.id);
+  assert.ok(revisor.painel.querySelector('.redacao-fila .redacao-dossie-pilula .dossie-pilula'), 'dentro da barra do contador "a revisar"');
+  const leitor = await conferencia(['redacao-conferir', 'dossie-resumo'], true, pilula); await leitor.mesa.esperar(8);
+  assert.ok(leitor.painel.querySelector('.redacao-dossie-pilula .dossie-pilula'), 'sozinha, sem a barra da revisão'); assert.equal(leitor.painel.querySelector('.redacao-fila'), null);
+  const nula = await conferencia(['redacao-conferir'], true, janela => { janela.Dossie.pilula = async () => null; }); await nula.mesa.esperar(8);
+  assert.equal(nula.painel.querySelector('.redacao-dossie-pilula').children.length, 0); assert.deepEqual(nula.mesa.erros, []);
+  const quebra = await conferencia(['redacao-conferir'], true, janela => { janela.Dossie.pilula = () => { throw new Error('x'); }; }); await quebra.mesa.esperar(8);
+});
+
+test('«Ir para a afirmação» (evento dossie-ir-afirmacao): a nota aberta escolhe a frase de identificador igual; outro texto ou identificador desconhecido não faz nada; sem o evento do dossiê nada quebra', async () => {
+  const f = await conferencia(['redacao-conferir', 'dossie-resumo']); await f.mesa.esperar(8);
+  const frase = () => f.painel.querySelector(`.redacao-afirmacao[data-afirmacao="${VISAO.afirmacoes[0].id}"]`);
+  assert.notEqual(frase().getAttribute('aria-pressed'), 'true', 'nada escolhido no começo');
+  f.mesa.janela.dispatchEvent(new Evento('dossie-ir-afirmacao', {detail: {caso: 'alfa', textoId: 'C' + 'z'.repeat(32), identificador: 'AF-alfa-01'}})); await f.mesa.esperar(4);
+  assert.notEqual(frase().getAttribute('aria-pressed'), 'true', 'outro texto: ignora');
+  f.mesa.janela.dispatchEvent(new Evento('dossie-ir-afirmacao', {detail: {caso: 'alfa', textoId: VISAO.id, identificador: 'AF-alfa-99'}})); await f.mesa.esperar(4);
+  assert.notEqual(frase().getAttribute('aria-pressed'), 'true', 'identificador desconhecido: ignora');
+  f.mesa.janela.dispatchEvent(new Evento('dossie-ir-afirmacao', {detail: {caso: 'alfa', textoId: VISAO.id, identificador: 'AF-alfa-01'}})); await f.mesa.esperar(8);
+  assert.equal(frase().getAttribute('aria-pressed'), 'true', 'escolheu a frase'); assert.deepEqual(f.mesa.erros, []);
+  // recarregar a nota não soma ouvintes: um evento, uma escolha (a segunda conferência substitui a primeira)
+  const outra = await conferencia(['redacao-conferir', 'dossie-resumo']); outra.mesa.janela.dispatchEvent(new Evento('dossie-ir-afirmacao', {detail: {caso: 'alfa', identificador: 'AF-alfa-01'}})); await outra.mesa.esperar(8);
+  assert.deepEqual(outra.mesa.erros, []);
 });

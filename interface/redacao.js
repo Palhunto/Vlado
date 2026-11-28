@@ -64,6 +64,10 @@
       if (pos < visao.texto.length) corpo.append(visao.texto.slice(pos));
       return corpo;
     }
+    // «Ir para a afirmação» do dossiê (a lista das incompletas, o bloqueio da entrega): o evento `dossie-ir-afirmacao` {caso, textoId, identificador, justificar?}. A nota aberta escolhe a frase de
+    // identificador igual (redacao-conferir traz `identificador` por afirmação); só a nota que está na tela responde, e o ouvinte é um só, para não somar a cada recarga.
+    let irParaAfirmacao = null;
+    window.addEventListener('dossie-ir-afirmacao', ev => { try { irParaAfirmacao?.(ev.detail || {}); } catch { /* o dossiê não depende de a frase ser achada */ } });
     function legenda() {
       const lista = element('ul', undefined, 'redacao-legenda small'); lista.dataset.tour = 'legenda-sinais';   // o passo 5 do tour
       lista.setAttribute('aria-label', t('Legenda dos estados'));
@@ -455,6 +459,9 @@
         const aoMudar = async () => { try { recarregar(await api('redacao-conferir', {caso: casoId, id: visao.id})); } catch { /* a conferência fica como está */ } };
         Promise.resolve(window.Dossie.botaoPublicacao({caso: casoId, textoId: visao.id, titulo: visao.titulo, aoMudar})).then(barra => { if (barra && lugar.isConnected !== false) lugar.append(barra); }).catch(() => {});
       }
+      // A pílula "5 incompletas para o dossiê" (Prumo; dossie.js), ao lado do contador "a revisar" (ou sozinha, para quem não revisa); null sem incompletas ou sem a capacidade dossie-resumo.
+      const lugarPilula = element('span', undefined, 'redacao-dossie-pilula'); let pilulaColocada = false;
+      if (window.Dossie?.pilula) Promise.resolve(window.Dossie.pilula({caso: casoId, textoId: visao.id})).then(botao => { if (botao && lugarPilula.isConnected !== false) lugarPilula.append(botao); }).catch(() => {});
       // A fila "A revisar" (só de quem revisa): as afirmações da versão atual que ainda não foram conferidas por uma pessoa, na ordem do texto, e "Próxima a revisar"
       const ordem = [...visao.afirmacoes].sort((x, y) => x.inicio - y.inicio);
       const fila = ordem.filter(a => !a.revisao_humana || a.revisao_humana.decisao !== 'conferida_no_original');
@@ -463,7 +470,7 @@
         const barra = element('div', undefined, 'redacao-fila');
         const pilula = element('span', fila.length ? t('{n} a revisar', {n: fila.length}) : t('Nenhuma afirmação a revisar nesta versão.'), 'redacao-fila-contador');
         const anuncio = element('p', '', 'small redacao-fila-anuncio'); anuncio.setAttribute('role', 'status');
-        barra.append(pilula);
+        barra.append(pilula, lugarPilula); pilulaColocada = true;
         if (fila.length) {
           const proxima = Q.botao(t('Próxima a revisar'));
           proxima.addEventListener('click', () => {
@@ -484,6 +491,7 @@
         for (const p of visao.pedidos_sem_frase) sem.append(blocoDoPedido(p, p.frase_origem));
         extras.push(sem);
       }
+      if (!pilulaColocada) extras.push(lugarPilula);
       const semTipo = visao.afirmacoes.filter(a => (a.faltam_no_enunciado || []).includes('tipo_de_enunciado')).length;
       if (semTipo) extras.push(element('p', t(semTipo === 1 ? '{n} afirmação sem tipo de enunciado' : '{n} afirmações sem tipo de enunciado', {n: semTipo}), 'redacao-fila-contador redacao-sem-tipo'));
       const grade = element('div', undefined, 'redacao-grade');
@@ -491,6 +499,18 @@
       painel.replaceChildren(cabeca, ...extras, element('p', t(visao.aviso), 'small quadro-aviso'), legenda(), grade);
       const alvo = focoInicial && visao.afirmacoes.find(a => a.id === focoInicial);
       if (alvo) escolher(alvo);
+      irParaAfirmacao = ({caso, textoId, identificador, justificar} = {}) => {
+        if (painel.isConnected === false || (caso && caso !== casoId) || (textoId && textoId !== visao.id)) return;
+        const frase = visao.afirmacoes.find(a => a.identificador === identificador); if (!frase) return;
+        escolher(frase);
+        // o diálogo do dossiê devolve o foco ao botão que o abriu ao fechar: o foco da frase vem depois
+        setTimeout(() => {
+          const trecho = painel.querySelector(`.redacao-afirmacao[data-afirmacao="${frase.id}"]`);
+          trecho?.scrollIntoView?.({block: 'center'});
+          const alvoDoFoco = (justificar && painel.querySelector('.redacao-justificativa select, .redacao-justificativa textarea, .redacao-justificativa button')) || trecho;
+          alvoDoFoco?.focus?.();
+        }, 0);
+      };
     }
     function formNovo(painel, casoId) {
       const form = element('form', undefined, 'redacao-form');

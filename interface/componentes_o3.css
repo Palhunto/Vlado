@@ -796,6 +796,7 @@ button[aria-disabled="true"]{cursor:progress}
 .redacao-pedido-titulo{font-size:14px;font-weight:600;color:var(--theme-warning)}
 .redacao-sinal-pedido{margin-left:4px;font-size:14px;font-weight:600;color:var(--theme-warning);border-bottom:2px solid var(--theme-warning-line)}
 .redacao-fila{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:8px 0}
+.redacao-dossie-pilula:empty{display:none}
 .redacao-fila-contador{display:inline-block;padding:2px 10px;border-radius:999px;border:1px solid var(--theme-line);font-size:14px;font-weight:600}
 .redacao-sem-frase{display:flex;flex-direction:column;gap:8px;margin:8px 0}
 .redacao-decisoes{display:flex;flex-wrap:wrap;gap:8px}
