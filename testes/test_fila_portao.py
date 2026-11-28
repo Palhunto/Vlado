@@ -239,7 +239,7 @@ class PortaoFilaTest(unittest.TestCase):
             ('notas', 'POST', '/api/apuracao-notas', {'caso': 'alpha'}),
             ('pergunta', 'POST', '/api/codex-perguntar', {'caso': 'beta', 'pergunta': f'Pergunta sintética {numero}.'}),
             # Into the case whose long file is being read: published without waiting for it.
-            ('cadastro', 'POST', '/api/cadastrar', {'caso': 'alpha', 'natureza': 'sinteticos', 'arquivos': [
+            ('cadastro', 'POST', '/api/cadastrar', {'caso': 'alpha', 'aviso_sigilo': 1, 'natureza': 'sinteticos', 'arquivos': [
                 {'nome': f'sessao_{numero}.txt', 'base64': base64.b64encode(texto).decode('ascii')}]}),
         ]
         for nome, metodo, caminho, dados in pedidos:
@@ -261,7 +261,7 @@ class PortaoFilaTest(unittest.TestCase):
             texto = f'Documento sintético de referência {numero}.'.encode('utf-8')
             inicio = time.monotonic()
             try:
-                status, corpo = self.pedir('POST', '/api/cadastrar', {'caso': 'alpha', 'natureza': 'sinteticos', 'arquivos': [
+                status, corpo = self.pedir('POST', '/api/cadastrar', {'caso': 'alpha', 'aviso_sigilo': 1, 'natureza': 'sinteticos', 'arquivos': [
                     {'nome': f'{prefixo}_{numero}.txt', 'base64': base64.b64encode(texto).decode('ascii')}]})
             except Exception as exc:  # noqa: BLE001 - reported by the test
                 erros.append((numero, repr(exc)))
@@ -290,7 +290,7 @@ class PortaoFilaTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as pasta:
             pesado = pdf_pesado(Path(pasta) / 'pesado.pdf')  # about 15 s of reading on one core
             conteudo = base64.b64encode(pesado.read_bytes()).decode('ascii')
-        status, corpo = self.pedir('POST', '/api/cadastrar', {'caso': 'alpha', 'natureza': 'sinteticos', 'assincrono': True,
+        status, corpo = self.pedir('POST', '/api/cadastrar', {'caso': 'alpha', 'aviso_sigilo': 1, 'natureza': 'sinteticos', 'assincrono': True,
                                                              'arquivos': [{'nome': 'pesado.pdf', 'base64': conteudo}]})
         self.assertEqual(status, 200, corpo)
         lote = corpo['lote']['lote']
@@ -301,7 +301,7 @@ class PortaoFilaTest(unittest.TestCase):
         texto = base64.b64encode('Documento sintético avulso.'.encode('utf-8')).decode('ascii')
         with JanelaCpu() as janela_avulso:
             inicio = time.monotonic()
-            status, recibo = self.pedir('POST', '/api/cadastrar', {'caso': 'alpha', 'natureza': 'sinteticos',
+            status, recibo = self.pedir('POST', '/api/cadastrar', {'caso': 'alpha', 'aviso_sigilo': 1, 'natureza': 'sinteticos',
                                                                    'arquivos': [{'nome': 'avulso.txt', 'base64': texto}]})
             avulso = time.monotonic() - inicio
         self.assertEqual((status, recibo.get('novos')), (200, 1), recibo)

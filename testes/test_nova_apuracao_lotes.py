@@ -56,14 +56,14 @@ class NovaApuracaoEmLotesTest(cenario.DuasRedacoes):
         return corpo['total_documentos']
 
     def test_o_primeiro_lote_cria_a_apuracao_e_o_segundo_cai_nela_pelo_caso_do_servidor(self):
-        primeiro = self.lote_em_fluxo('reporter', {'novo': True, 'titulo': 'Apuração em dois lotes', 'natureza': 'sinteticos'},
+        primeiro = self.lote_em_fluxo('reporter', {'novo': True, 'titulo': 'Apuração em dois lotes', 'aviso_sigilo': 1, 'natureza': 'sinteticos'},
                                       [('um.txt', 'Primeiro documento sintético.\n'.encode('utf-8'))])
         self.assertEqual(primeiro[0], 200, primeiro[1])
         caso = primeiro[1]['lote']['caso']
         self.assertRegex(caso, r'^apuracao_[0-9a-f]{32}$', 'o servidor escolheu o identificador e o devolveu na resposta do lote')
         self.assertEqual(self.esperar_publicado('reporter', primeiro[1]['lote']['lote'])['estado'], 'publicado')
         # O lote seguinte, como envio.js o monta: novo:false e o caso da resposta.
-        segundo = self.lote_em_fluxo('reporter', {'novo': False, 'caso': caso, 'titulo': 'Apuração em dois lotes', 'natureza': 'sinteticos'},
+        segundo = self.lote_em_fluxo('reporter', {'novo': False, 'caso': caso, 'titulo': 'Apuração em dois lotes', 'aviso_sigilo': 1, 'natureza': 'sinteticos'},
                                      [('dois.txt', 'Segundo documento sintético.\n'.encode('utf-8'))])
         self.assertEqual(segundo[0], 200, segundo[1])
         self.assertEqual(segundo[1]['lote']['caso'], caso, 'o segundo lote caiu na mesma apuração')
@@ -76,12 +76,12 @@ class NovaApuracaoEmLotesTest(cenario.DuasRedacoes):
 
     def test_o_envio_em_json_de_antes_faz_o_mesmo_e_o_recibo_traz_o_caso(self):
         arquivo = lambda nome, texto: {'nome': nome, 'base64': base64.b64encode(texto.encode('utf-8')).decode('ascii')}  # noqa: E731
-        primeiro = self.post('reporter', 'cadastrar', {'novo': True, 'titulo': 'Apuração em JSON', 'natureza': 'sinteticos',
+        primeiro = self.post('reporter', 'cadastrar', {'novo': True, 'titulo': 'Apuração em JSON', 'aviso_sigilo': 1, 'natureza': 'sinteticos',
                                                        'arquivos': [arquivo('a.txt', 'Texto A sintético.\n')]})
         self.assertEqual(primeiro[0], 200, primeiro[2][:300])
         caso = primeiro[1]['caso_id']
         self.assertRegex(caso, r'^apuracao_[0-9a-f]{32}$')
-        segundo = self.post('reporter', 'cadastrar', {'novo': False, 'caso': caso, 'natureza': 'sinteticos',
+        segundo = self.post('reporter', 'cadastrar', {'novo': False, 'caso': caso, 'aviso_sigilo': 1, 'natureza': 'sinteticos',
                                                       'arquivos': [arquivo('b.txt', 'Texto B sintético.\n')]})
         self.assertEqual(segundo[0], 200, segundo[2][:300])
         self.assertEqual(segundo[1]['caso_id'], caso)

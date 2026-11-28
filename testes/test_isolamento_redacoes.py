@@ -261,7 +261,7 @@ class TravessiaTest(cenario.DuasRedacoes):
 
     def test_apuracao_nova_tem_id_do_servidor_e_posse_de_quem_cria(self):
         arquivo = {'nome': 'novo.txt', 'base64': base64.b64encode('Texto sintético novo.\n'.encode('utf-8')).decode('ascii')}
-        pedido = {'novo': True, 'titulo': 'Apuração nova sintética', 'natureza': 'sinteticos', 'arquivos': [arquivo]}
+        pedido = {'novo': True, 'titulo': 'Apuração nova sintética', 'aviso_sigilo': 1, 'natureza': 'sinteticos', 'arquivos': [arquivo]}
         posses = lambda: len(acesso.listar_redacoes(self.root)) and sum(r['apuracoes'] for r in acesso.listar_redacoes(self.root))  # noqa: E731
         antes = posses()
         escolhido = self.post('reporter', 'cadastrar', {**pedido, 'caso': 'beta'})
