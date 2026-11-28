@@ -221,6 +221,8 @@ test('comparação pendente: "Virar pergunta ou pedido" cria a diligência com o
   assert.equal(m.salvos[0].operacao, 'diligencias-criar');
   assert.match(m.salvos[0].dados.acao, /^Conferir se o fundamento e os desfechos são comparáveis: Parecer jurídico nº 12\/2025 · Procuradoria de Vila Serena \(Processo 2025\/118 · Contrato 041\/2025 e Processo 2025\/201 · Contrato 052\/2025\)$/);
   assert.equal(m.salvos[0].dados.tipo, 'pedido_informacao');
+  assert.equal(m.salvos[0].dados.vem_de.tipo, 'comparacao', 'a origem vai ao servidor: a comparação pendente');
+  assert.match(m.salvos[0].dados.vem_de.chave, /^comparacao\|A00\d\|Processo 2025\/118/, 'com a chave da tela (achado e os dois processos)');
   const {vista: iguais} = await abrirProcessos(montar({resposta: {caso: 'alpha', estruturada: true, comparacoes: [IGUAIS()]}}));
   assert.ok(![...iguais.querySelectorAll('button')].some(b => texto(b) === 'Virar pergunta ou pedido'), 'comparação sem pendência não tem a ação');
 });

@@ -538,20 +538,42 @@ window.Quadros.formularios = (() => {
   // ligada a ela (diligencia_id, por hipoteses-atualizar); a lacuna automática e a comparação pendente não têm onde guardar o vínculo, então só criam a diligência.
   const CONTATOS = [['entrevista', 'Entrevista'], ['pedido_informacao', 'Pedido de informação'], ['pedido_lai', 'Pedido via LAI']];
   const podeDiligencia = () => Q.capaz('diligencias-criar');
-  // Uma lacuna gera um pedido: o que já virou diligência neste navegador fica lembrado (caso, hipótese e texto da lacuna), para o botão virar "Ver pedido" também depois de o
-  // quadro recarregar (a lacuna automática e a comparação pendente não guardam vínculo no servidor). `ligada: false` é o pedido criado cujo vínculo com a lacuna ainda não saiu.
-  const PEDIDOS_CHAVE = 'vlado:pedidos-criados';
-  const pedidosNaTela = {};   // reserva quando o navegador não guarda a sessão
-  const pedidosCriados = () => { try { return {...JSON.parse(sessionStorage.getItem(PEDIDOS_CHAVE) || '{}'), ...pedidosNaTela}; } catch (_) { return {...pedidosNaTela}; } };
-  const lembrarPedido = (chave, pedido) => { pedidosNaTela[chave] = pedido; try { sessionStorage.setItem(PEDIDOS_CHAVE, JSON.stringify({...JSON.parse(sessionStorage.getItem(PEDIDOS_CHAVE) || '{}'), [chave]: pedido})); } catch (_) { /* sem armazenamento: vale só nesta tela */ } };
+  // Uma lacuna gera um pedido, e quem diz o que já virou pedido é o servidor: o pedido guarda de onde veio (`vem_de`: a lacuna de uma hipótese, a automática incluída, ou a comparação
+  // pendente) e `diligencias-listar` com `origens: true` devolve os que têm origem. Assim "Ver pedido" vale em outro navegador, outra aba ou para outra pessoa, e criar de novo da
+  // mesma origem devolve o pedido que existe (`existente: true`). Um pedido cancelado libera a origem. O que se cria nesta tela entra na lista daqui já, sem esperar a releitura.
+  const PEDIDOS_VALIDADE_MS = 3000;
+  const pedidosDoCaso = new Map();    // caso -> {lista, promessa, quando}
+  const origemDe = (casoId, texto, hipoteseId, origemId) => {
+    const base = origemId || hipoteseId || '';
+    if (String(base).startsWith('comparacao|')) return {tipo: 'comparacao', chave: String(base).slice(0, 400)};
+    return base ? {tipo: 'lacuna', hipotese_id: base, texto: String(texto).slice(0, 1000)} : null;
+  };
+  const mesmaOrigem = (a, b) => !!a && !!b && a.tipo === b.tipo && (a.tipo === 'comparacao' ? a.chave === b.chave : a.hipotese_id === b.hipotese_id && String(a.texto).trim() === String(b.texto).trim());
+  function pedidosDaOrigem(casoId, {renovar = false} = {}) {
+    if (!Q.capaz('diligencias-listar')) return Promise.resolve(pedidosDoCaso.get(casoId)?.lista || []);
+    const antiga = pedidosDoCaso.get(casoId);
+    if (antiga && !renovar && Date.now() - antiga.quando < PEDIDOS_VALIDADE_MS) return antiga.promessa;
+    const entrada = {lista: antiga?.lista || [], quando: Date.now(), promessa: null};
+    entrada.promessa = api('diligencias-listar', {caso: casoId, origens: true}).then(r => { entrada.lista = Array.isArray(r?.pedidos) ? r.pedidos : entrada.lista; return entrada.lista; }, () => entrada.lista);
+    pedidosDoCaso.set(casoId, entrada);
+    return entrada.promessa;
+  }
+  const lembrarPedido = (casoId, vem, id) => {
+    let entrada = pedidosDoCaso.get(casoId);
+    if (!entrada) { entrada = {lista: [], quando: Date.now(), promessa: Promise.resolve([])}; pedidosDoCaso.set(casoId, entrada); }
+    if (vem && !entrada.lista.some(p => p.id === id)) entrada.lista = [...entrada.lista, {id, estado: 'a_solicitar', vem_de: vem}];
+  };
+  const pedidoVivoDe = (lista, vem) => (lista || []).find(p => p.estado !== 'cancelada' && mesmaOrigem(p.vem_de, vem)) || null;
   // `hipoteseId` liga a diligência à lacuna registrada (hipoteses-atualizar); `origemId` é de onde a lacuna vem (a hipótese, mesmo na lacuna automática que não guarda vínculo;
-  // a comparação pendente) e entra na chave do pedido lembrado: o mesmo texto automático ('Nenhuma evidência de suporte conferida.') se repete em várias hipóteses.
+  // a comparação pendente) e entra na origem do pedido (`vem_de`): o mesmo texto automático ('Nenhuma evidência de suporte conferida.') se repete em várias hipóteses.
   function virarPedido({casoId, texto, hipoteseId = null, origemId = null, aoCriar = null}) {
     const raiz = element('div', undefined, 'lacuna-virar');
     const abrirB = botao(t('Virar pergunta ou pedido'), 'lacuna-virar-botao'); abrirB.setAttribute('aria-expanded', 'false');
     const estado = element('p', '', 'small lacuna-virar-estado'); estado.setAttribute('role', 'status');
-    const chave = [casoId, origemId || hipoteseId || '', texto].join('|');
-    let criada = pedidosCriados()[chave] || null;       // {id, ligada}: o pedido que esta lacuna já gerou
+    const vem = origemDe(casoId, texto, hipoteseId, origemId);
+    let criada = pedidoVivoDe(pedidosDoCaso.get(casoId)?.lista, vem);       // {id, ...}: o pedido que esta lacuna já gerou (o que o servidor já listou)
+    if (criada) criada = {id: criada.id, ligada: !hipoteseId};
+    let mostrarForm = null;
     let rid = requisicao(), ridLigar = requisicao(), ultimoConteudo = '';   // estáveis entre cliques: o mesmo pedido, a mesma tentativa
     const jaVirou = () => !!criada && criada.ligada !== false;
     const verPedido = () => { abrirB.textContent = t('Ver pedido'); abrirB.setAttribute('aria-expanded', 'false'); abrirB.removeAttribute('aria-expanded'); if (form) form.hidden = true; };
@@ -559,6 +581,15 @@ window.Quadros.formularios = (() => {
     let form = null, camada = null;      // `camada`: o painel do quadro, quando o formulário está nele (abaixo de 1024 px)
     const fecharForm = () => { if (camada) { const c = camada; camada = null; c.voltar(); } else if (form) form.hidden = true; abrirB.setAttribute('aria-expanded', 'false'); };   // c.voltar() também chama o aoFechar da camada
     if (jaVirou()) abrirB.textContent = t('Ver pedido');
+    else if (vem && !criada) {
+      // o servidor diz se esta origem já tem pedido (de outra pessoa, de outra aba, de antes): o botão passa a "Ver pedido" quando a lista chega
+      pedidosDaOrigem(casoId).then(lista => {
+        const achado = !criada && pedidoVivoDe(lista, vem);
+        if (!achado) return;
+        criada = {id: achado.id, ligada: !hipoteseId};
+        if (jaVirou()) verPedido(); else mostrarForm?.();
+      });
+    }
     function montarForm() {
     form = element('form', undefined, 'lacuna-virar-form'); form.hidden = true; form.noValidate = true;
     const opcoes = [['ia', 'Pergunta à IA'], ...(podeDiligencia() ? CONTATOS : [])];
@@ -574,6 +605,7 @@ window.Quadros.formularios = (() => {
     pe.append(cancelar, enviar);
     const contato = [dest, resp, prz, ...(nome ? [nome] : [])];
     function mostrar() { for (const c of contato) c.hidden = destino === 'ia' || !!criada; enviar.textContent = t(destino === 'ia' ? 'Abrir em Perguntar' : criada ? 'Ligar à lacuna' : 'Virar pedido'); }
+    mostrarForm = mostrar;
     form.append(tipo, ...contato, geral, pe); mostrar();
     cancelar.addEventListener('click', () => { fecharForm(); abrirB.focus(); });
     form.addEventListener('submit', ev => ev.preventDefault());
@@ -598,6 +630,7 @@ window.Quadros.formularios = (() => {
       if (nome && !nome.autor()) { nome.erro('Escreva o seu nome.'); falha ||= nome; }
       if (falha) { falha.controle.focus(); return; }
       ocupado = true; enviar.disabled = cancelar.disabled = true; enviar.textContent = t('Criando…'); form.setAttribute('aria-busy', 'true');
+      let existente = false;      // o servidor devolveu o pedido que já existia para esta origem: nada foi criado
       // a lacuna registrada: confere no servidor que ela ainda existe, sem vínculo, ANTES de criar o pedido (ela pode ter mudado, sido ligada ou apagada desde que o quadro abriu)
       const acharLacuna = detalhe => (detalhe.estado.lacunas || []).findIndex(l => l.descricao === texto && !l.diligencia_id);
       try {
@@ -613,8 +646,8 @@ window.Quadros.formularios = (() => {
           const conteudo = JSON.stringify([destino, destinatario.trim(), responsavel.trim(), prazo, nome?.autor() || '']);
           if (conteudo !== ultimoConteudo) { rid = requisicao(); ultimoConteudo = conteudo; }
           const feita = await api('diligencias-criar', {caso: casoId, requisicao_id: rid, ...comAutor(nome), origem: null, acao: String(texto).slice(0, 1000),
-            responsavel: responsavel.trim(), prazo: prazo || null, tipo: destino, destinatario: destinatario.trim()});
-          criada = {id: feita.id, ligada: !hipoteseId}; lembrarPedido(chave, criada);
+            responsavel: responsavel.trim(), prazo: prazo || null, tipo: destino, destinatario: destinatario.trim(), ...(vem ? {vem_de: vem} : {})});
+          criada = {id: feita.id, ligada: !hipoteseId}; lembrarPedido(casoId, vem, feita.id); existente = !!feita.existente;
         }
         if (hipoteseId && criada.ligada === false) {
           const detalhe = await api('hipoteses-detalhe', {caso: casoId, id: hipoteseId});
@@ -622,18 +655,19 @@ window.Quadros.formularios = (() => {
           const i = acharLacuna(detalhe);
           if (i < 0) {
             // o pedido existe; a lacuna é que mudou ou já foi ligada: nada a repetir, e o botão passa a levar ao pedido
-            criada = {id: criada.id, ligada: true}; lembrarPedido(chave, criada);
+            criada = {id: criada.id, ligada: true};
             geral.textContent = t('O pedido foi criado, mas a lacuna mudou ou já estava ligada a outro pedido; ele continua em Pedidos e prazos.'); geral.hidden = false;
             verPedido(); mostrar();
             return;
           }
           lacunas[i].diligencia_id = criada.id;
           await api('hipoteses-atualizar', {caso: casoId, id: hipoteseId, anterior_sha256: detalhe.sha256, requisicao_id: ridLigar, ...comAutor(nome), lacunas});
-          criada = {id: criada.id, ligada: true}; lembrarPedido(chave, criada);
+          criada = {id: criada.id, ligada: true};
         }
         if (nome) Q.autoria.lembrar(nome.autor());
-        fecharForm(); estado.textContent = t('Pedido criado. Ele aparece em Pedidos e prazos.'); verPedido();
-        Q.sugestoes.anunciar(t('Pedido criado. Ele aparece em Pedidos e prazos.'));
+        const aviso = t(existente ? 'Esta lacuna já tinha um pedido; nada foi criado. Ele aparece em Pedidos e prazos.' : 'Pedido criado. Ele aparece em Pedidos e prazos.');
+        fecharForm(); estado.textContent = aviso; verPedido();
+        Q.sugestoes.anunciar(aviso);
         await aoCriar?.();
       } catch (erro) {
         geral.textContent = criada ? `${t('O pedido foi criado, mas não ficou ligado a esta lacuna:')} ${erro.message} ${t('Clique em Ligar à lacuna para tentar de novo; o pedido não será criado outra vez.')}` : `${t('Não deu para criar o pedido:')} ${erro.message}`; geral.hidden = false;

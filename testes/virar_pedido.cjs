@@ -17,7 +17,8 @@ const QUADRO = (duas = false) => ({caso: 'alpha', total: 1, divergentes: [], avi
 const DETALHE = () => ({id: HID, sha256: 'e'.repeat(64), estado: {enunciado: 'A dispensa seguiu o rito legal.', situacao: 'em_aberto', evidencias: [], lacunas: [{descricao: 'Parecer jurídico da dispensa.', diligencia_id: null},
   {descricao: 'Ata da comissão.', diligencia_id: 'G' + '8'.repeat(32)}]}, evidencias: []});
 
-function montar({permissao = true, modo = 'conta', falhaLigar = false, detalhe = DETALHE, falhasCriar = 0, falhasLigar = 0, duas = false, desktop = true} = {}) {
+// O servidor simulado guarda os pedidos com origem (`vem_de`), como o de verdade: a lista leve (origens: true) os devolve e criar de novo da mesma origem devolve o que existe.
+function montar({permissao = true, modo = 'conta', falhaLigar = false, detalhe = DETALHE, falhasCriar = 0, falhasLigar = 0, duas = false, desktop = true, pedidos = [], semLista = false} = {}) {
   let criar = 0, ligar = 0;
   const chamadas = [];
   const m = criarMesa({scripts: [...PILHA, 'quadros.js', 'sugestoes.js', 'formularios.js', 'analise.js', 'indicador_salvamento.js'], desktop,
@@ -25,7 +26,15 @@ function montar({permissao = true, modo = 'conta', falhaLigar = false, detalhe =
       if (operacao === 'hipoteses-quadro') return QUADRO(duas);
       if (operacao === 'sugestoes-listar') return {sugestoes: []};
       if (operacao === 'hipoteses-detalhe') { chamadas.push([operacao, dados]); return detalhe(); }
-      if (operacao === 'diligencias-criar') { chamadas.push([operacao, dados]); if (++criar <= falhasCriar) throw new Error('Sem resposta do servidor.'); return {caso: 'alpha', id: GID, diligencia: {estado: 'a_solicitar'}}; }
+      if (operacao === 'diligencias-listar') { chamadas.push([operacao, dados]); if (semLista) throw new Error('Sem resposta do servidor.'); return {caso: 'alpha', pedidos: pedidos.map(p => ({...p})), total: pedidos.length}; }
+      if (operacao === 'diligencias-criar') {
+        chamadas.push([operacao, dados]); if (++criar <= falhasCriar) throw new Error('Sem resposta do servidor.');
+        const igual = dados.vem_de && pedidos.find(p => p.estado !== 'cancelada' && JSON.stringify(p.vem_de) === JSON.stringify(dados.vem_de));
+        if (igual) return {caso: 'alpha', id: igual.id, diligencia: {estado: igual.estado}, existente: true};
+        const id = 'G' + ['9', '6', '5', '4'][pedidos.length].repeat(32);
+        if (dados.vem_de) pedidos.push({id, estado: 'a_solicitar', vem_de: dados.vem_de, atualizada_em_utc: '2026-11-28T10:00:00Z'});
+        return {caso: 'alpha', id, diligencia: {estado: 'a_solicitar'}};
+      }
       if (operacao === 'hipoteses-atualizar') { chamadas.push([operacao, dados]); if (falhaLigar || ++ligar <= falhasLigar) throw new Error('A hipótese mudou.'); return {id: HID, sha256: 'f'.repeat(64)}; }
       return {};
     },
@@ -36,7 +45,7 @@ function montar({permissao = true, modo = 'conta', falhaLigar = false, detalhe =
   m.avaliar('window.contextoCaso = () => "alpha";');
   m.avaliar(`document.body.dataset.modo = ${JSON.stringify(modo)};`);
   if (!permissao) m.avaliar('window.Sessao = {pode: op => op !== "diligencias-criar", pronta: Promise.resolve()};');
-  return {...m, chamadas, gravadas: () => chamadas.filter(c => c[0] === 'diligencias-criar' || c[0] === 'hipoteses-atualizar')};
+  return {...m, chamadas, pedidos, gravadas: () => chamadas.filter(c => c[0] === 'diligencias-criar' || c[0] === 'hipoteses-atualizar')};
 }
 const espera = async m => { await new Promise(r => setTimeout(r, 12)); await m.esperar(10); };
 const texto = no => no.textContent.replace(/\s+/g, ' ').trim();
@@ -75,7 +84,7 @@ test('entrevista: pede destinatário e responsável antes de enviar, cria a dili
   assert.equal(m.gravadas().length, 2, JSON.stringify(m.chamadas) + texto(lacuna));
   const [[op1, criar], [op2, ligar]] = m.gravadas();
   assert.equal(op1, 'diligencias-criar');
-  assert.deepEqual({...criar, requisicao_id: 'x'}, {caso: 'alpha', requisicao_id: 'x', origem: null, acao: 'Parecer jurídico da dispensa.', responsavel: 'Ana Lima', prazo: '2026-12-15', tipo: 'entrevista', destinatario: 'Comissão de licitação'});
+  assert.deepEqual({...criar, requisicao_id: 'x'}, {caso: 'alpha', requisicao_id: 'x', origem: null, vem_de: {tipo: 'lacuna', hipotese_id: HID, texto: 'Parecer jurídico da dispensa.'}, acao: 'Parecer jurídico da dispensa.', responsavel: 'Ana Lima', prazo: '2026-12-15', tipo: 'entrevista', destinatario: 'Comissão de licitação'});
   assert.match(criar.requisicao_id, /^[0-9a-f]{32}$/);
   assert.equal(op2, 'hipoteses-atualizar');
   assert.deepEqual({...ligar, requisicao_id: 'x'}, {caso: 'alpha', id: HID, anterior_sha256: 'e'.repeat(64), requisicao_id: 'x',
@@ -250,4 +259,54 @@ test('B4 do Traço: abaixo de 1024 px o formulário de virar pedido abre como ca
   await clicar(m, por(camada.querySelector('.form-pe'), 'button', 'Virar pedido'));
   assert.deepEqual(m.gravadas().map(c => c[0]), ['diligencias-criar', 'hipoteses-atualizar']);
   assert.equal(camada.hidden, true, 'criado, a camada fecha');
+});
+
+// O estado dos pedidos é do servidor (vem_de + diligencias-listar com origens: true), não do navegador.
+const VEM_AUTOMATICA = h => ({tipo: 'lacuna', hipotese_id: h, texto: 'Nenhuma evidência sustentada nos dois sentidos.'});
+const DE_OUTRA_PESSOA = (vem, estado = 'em_andamento') => ({id: 'G' + '3'.repeat(32), estado, vem_de: vem, atualizada_em_utc: '2026-11-27T10:00:00Z'});
+
+test('"Ver pedido" vem do servidor: o pedido que outra pessoa criou para esta lacuna aparece sem ter sido criado neste navegador; o de outra hipótese, o cancelado e a falha da lista não mudam o botão', async () => {
+  const m = montar({pedidos: [DE_OUTRA_PESSOA(VEM_AUTOMATICA(HID)), {...DE_OUTRA_PESSOA(VEM_AUTOMATICA(H2)), id: 'G' + '2'.repeat(32), estado: 'cancelada'}], duas: true});
+  const painel = await abrir(m);
+  const automaticas = [...painel.querySelectorAll('.quadro-hipotese')].map(h => [...h.querySelectorAll('.quadro-lacuna')].find(l => /Nenhuma evidência sustentada/.test(texto(l))));
+  const [daH2, daH1] = automaticas;
+  assert.ok(por(daH1, 'button', 'Ver pedido'), 'a lacuna que já virou pedido (de outra pessoa) leva ao pedido');
+  assert.equal(por(daH1, 'button', 'Virar pergunta ou pedido'), undefined);
+  assert.ok(por(daH2, 'button', 'Virar pergunta ou pedido'), 'o pedido cancelado libera a origem');
+  assert.ok(m.chamadas.some(c => c[0] === 'diligencias-listar' && c[1].origens === true && c[1].caso === 'alpha'), 'perguntou ao servidor pelas origens');
+  const sem = montar({semLista: true}); const painelSem = await abrir(sem);
+  assert.ok(por(painelSem.querySelectorAll('.quadro-lacuna')[1], 'button', 'Virar pergunta ou pedido'), 'sem a lista o botão oferece criar; o servidor decide');
+  assert.deepEqual(sem.erros, []);
+});
+
+test('o pedido criado não fica no navegador: nada em sessionStorage, e o conteúdo da origem vai ao servidor', async () => {
+  const m = montar(); const painel = await abrir(m);
+  await preencherEEnviar(m, painel.querySelectorAll('.quadro-lacuna')[1], 'pedido_lai');
+  assert.deepEqual(m.gravadas()[0][1].vem_de, VEM_AUTOMATICA(HID));
+  let guardado = null; try { guardado = m.janela.sessionStorage?.getItem('vlado:pedidos-criados') ?? null; } catch (_) { /* sem armazenamento */ }
+  assert.equal(guardado, null);
+  assert.equal(m.pedidos.length, 1, 'o servidor simulado guardou a origem');
+});
+
+test('criar de uma origem que já tem pedido (a lista não chegou ou outra pessoa criou na hora): o servidor devolve o que existe; a tela diz que nada foi criado e leva a ele', async () => {
+  const m = montar({semLista: true, pedidos: [DE_OUTRA_PESSOA(VEM_AUTOMATICA(HID))]}); const painel = await abrir(m);
+  const automatica = painel.querySelectorAll('.quadro-lacuna')[1];
+  await preencherEEnviar(m, automatica, 'pedido_lai');
+  assert.deepEqual(m.gravadas().map(c => c[0]), ['diligencias-criar'], 'nenhuma ligação à hipótese: a lacuna é automática');
+  assert.equal(m.pedidos.length, 1, 'nenhum pedido novo');
+  assert.match(texto(automatica), /Esta lacuna já tinha um pedido; nada foi criado\./);
+  assert.doesNotMatch(texto(m.$('quadros-anuncio') || {textContent: ''}), /^Pedido criado/);
+  assert.ok(por(automatica, 'button', 'Ver pedido'));
+});
+
+test('lacuna registrada: se o pedido já existe e a lacuna não foi ligada, o botão segue pedindo "Ligar à lacuna" em vez de criar outro', async () => {
+  const m = montar({pedidos: [DE_OUTRA_PESSOA({tipo: 'lacuna', hipotese_id: HID, texto: 'Parecer jurídico da dispensa.'})]}); const painel = await abrir(m);
+  const lacuna = lacunaDe(painel);
+  assert.equal(por(lacuna, 'button', 'Ver pedido'), undefined, 'ainda não ligada: o pedido não vira "Ver pedido" até ligar');
+  await clicar(m, por(lacuna, 'button', 'Virar pergunta ou pedido'));
+  escolher(lacuna.querySelector('.lacuna-virar-form select'), 'entrevista');
+  assert.equal(lacuna.querySelectorAll('.lacuna-virar-form input[type=text]').length, 2); assert.ok([...lacuna.querySelectorAll('.lacuna-virar-form .form-campo')].every(c => c.hidden || !/Destinat|Respons/.test(texto(c))), 'não pede destinatário de um pedido que já existe');
+  await clicar(m, por(lacuna, 'button', 'Ligar à lacuna'));
+  assert.deepEqual(m.gravadas().map(c => c[0]), ['hipoteses-atualizar'], 'só liga; não cria');
+  assert.equal(m.gravadas()[0][1].lacunas[0].diligencia_id, 'G' + '3'.repeat(32));
 });

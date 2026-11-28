@@ -8,6 +8,16 @@
   function deadline(value,state){const [y,m,d]=value.split('-');const today=new Date();const local=[today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-');return `prazo ${d}/${m}/${y}${!['concluida','cancelada'].includes(state)&&value<local?' · vencida':value===local?' · hoje':''}`;}
   $('diligencias-nova').addEventListener('click',()=>{const caso=window.contextoCaso?.() || $('diligencias-caso').value;if(!caso){fail('diligencias-erro','Escolha uma apuração no topo da mesa.');return;}window.abrirDiligencia({caso});});
   function fail(id,message=''){$(id).textContent=message;$(id).hidden=!message;}
+  // Reabrir um pedido cancelado cuja origem já deu outro pedido vivo: o servidor recusa (pedido_da_origem_existe) e nomeia o outro. A tela diz que nada mudou e oferece "Ver pedido" dele.
+  function pedidoDaOrigemExiste(id,error,dlg){
+    const outro=error?.result?.codigo==='pedido_da_origem_existe'?error.result.parametros?.pedido:null;if(!outro)return false;
+    fail(id,error.message);const ver=element('button',window.I18N?window.I18N.t('Ver pedido'):'Ver pedido','secondary');ver.type='button';
+    ver.addEventListener('click',async()=>{
+      if(busy)return;dlg.close();$('diligencias-estado-filtro').value='';$('diligencias-responsavel-filtro').value='';$('diligencias-texto').value='';
+      await search();const card=document.querySelector(`[data-diligencia="${outro}"]`);if(card){card.tabIndex=-1;card.scrollIntoView?.({block:'center'});card.focus();}
+    });
+    $(id).append(' ',ver);return true;
+  }
   function controls(){
     for(const id of ['diligencias-form','diligencias-upload','diligencias-resposta-form'])
       for(const field of $(id).elements)field.disabled=busy;
@@ -122,7 +132,7 @@
       acao:$('diligencias-acao').value,responsavel:$('diligencias-responsavel').value,prazo:$('diligencias-prazo').value};
     if(captured.operation==='criar')data.origem=captured.origem;
     else Object.assign(data,{diligencia_id:captured.item.id,anterior_sha256:captured.item.sha256,estado:$('diligencias-estado').value});
-    try{await api('diligencias-'+captured.operation,data);lastAuthor=data.autor;dialog.close();await showCase(captured.caso);}catch(error){fail('diligencias-form-erro',error.message);}finally{busy=false;controls();}
+    try{await api('diligencias-'+captured.operation,data);lastAuthor=data.autor;dialog.close();await showCase(captured.caso);}catch(error){if(!pedidoDaOrigemExiste('diligencias-form-erro',error,dialog))fail('diligencias-form-erro',error.message);}finally{busy=false;controls();}
   });
   async function responseDocuments(selected=[]){
     documents=null;controls();const captured=response;
@@ -164,7 +174,7 @@
     try{const author=$('diligencias-resposta-autor').value;await api('diligencias-responder',{caso:captured.item.caso,diligencia_id:captured.item.id,anterior_sha256:captured.item.sha256,requisicao_id:captured.request,
         autor:author,observacao:$('diligencias-resposta-nota').value,origem_id:documents.origem_id,documentos:documents.documentos.filter(d=>ids.includes(d.documento_id)).map(d=>({documento_id:d.documento_id,sha256:d.sha256}))});
       lastAuthor=author;responseDialog.close();await search();
-    }catch(error){fail('diligencias-resposta-erro',error.message);}finally{busy=false;controls();}
+    }catch(error){if(!pedidoDaOrigemExiste('diligencias-resposta-erro',error,responseDialog))fail('diligencias-resposta-erro',error.message);}finally{busy=false;controls();}
   });
   $('diligencias-fechar').addEventListener('click',()=>{if(!busy)dialog.close();});$('diligencias-resposta-fechar').addEventListener('click',()=>{if(!busy)responseDialog.close();});
   for(const modal of [dialog,responseDialog])modal.addEventListener('cancel',event=>{if(busy)event.preventDefault();});

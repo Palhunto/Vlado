@@ -506,7 +506,9 @@ window.Continuidade = (() => {
   function concluidos(dados) {
     const itens = [Leitura.quantidade(dados.documentos.cadastrados, 'documento cadastrado', 'documentos cadastrados')];
     const r = dados.rodada;
-    if (r && r.concluida) itens.push(t('Análise {id} concluída: todas as etapas aceitas.', {id: r.id}));
+    // uma revisão final publicada fora da Mesa (rodada do agente de chat) encerra a análise sem etapas aceitas: diz de onde veio, em vez de «concluída até a etapa …»
+    if (r && r.concluida && r.feita_fora_da_mesa) itens.push(t('Análise {id} feita fora da Mesa.', {id: r.id}));
+    else if (r && r.concluida) itens.push(t('Análise {id} concluída: todas as etapas aceitas.', {id: r.id}));
     else if (r && r.etapa_concluida) itens.push(t('Análise {id}: concluída até a etapa «{etapa}».', {id: r.id, etapa: etapa(r.etapa_concluida)}));
     for (const q of dados.quadros) if (!q.erro && q.total && !q.pendentes) itens.push(t({hipoteses: 'Hipóteses sem pendência: {n}', diligencias: 'Diligências encerradas: {n}', tabelas: 'Tabelas sem célula pendente: {n}'}[q.quadro], {n: q.total}));
     return itens;
@@ -515,7 +517,9 @@ window.Continuidade = (() => {
     const itens = [];
     for (const d of dados.documentos.pendentes) itens.push(ligacao(t(MOTIVOS[d.motivo] || 'Documento com limitação: {nome}', {nome: d.nome}), 'documentos'));
     const r = dados.rodada;
-    if (r && !r.concluida) itens.push(ligacao(r.estado_legivel ? t('Análise {id}: próxima etapa «{etapa}»', {id: r.id, etapa: etapa(r.proxima_etapa)})
+    // a síntese da Mesa saiu (revisão publicada), mas a etapa não foi registrada nem a rodada fechada: a pendência é registrar, não refazer
+    if (r && !r.concluida) itens.push(ligacao(r.estado_legivel && r.revisao_publicada ? t('Análise {id}: a síntese foi publicada, mas a etapa «{etapa}» ainda não foi registrada.', {id: r.id, etapa: etapa(r.proxima_etapa)})
+      : r.estado_legivel ? t('Análise {id}: próxima etapa «{etapa}»', {id: r.id, etapa: etapa(r.proxima_etapa)})
       : t('Análise {id}: não foi possível ler o progresso.', {id: r.id}), 'conversa'));
     for (const c of dados.conversas_interrompidas) itens.push(ligacao(t('Conversa interrompida, pronta para retomar: {titulo}', {titulo: c.titulo || c.id}), c.area));
     for (const q of dados.quadros) {
