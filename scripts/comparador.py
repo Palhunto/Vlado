@@ -42,9 +42,12 @@ _ATOS = ('ofício|oficio|lei|decreto|decreto-lei|processo|portaria|resolução|r
 _ADJETIVOS = ('municipal|estadual|federal|distrital|complementar|ordinária|ordinaria|delegada|conjunta|circular|normativa|'
               'interna|sei|eletrônico|eletronico|administrativo|judicial|criminal|licitatório|licitatorio|'
               'provisória|provisoria|especial|extraordinário|extraordinario')
+# Depois de um tipo de ato, "no" também é o número ("Portaria no 3/2022"); sozinho, "no" é a preposição ("Pago no 03/2024") e não
+# conta: sozinho só valem "nº", "n°", "n.º", "n.o", "n." e "número".
 _NUMERO = r'(?:n\.?\s?[ºo°]\.?|número|numero|n\.)'
+_NUMERO_SOZINHO = r'(?:n\.\s?[ºo°]\.?|n[º°]\.?|número|numero|n\.)'
 NUMERO_DE_ATO = re.compile(
-    r'(?:\b(?:' + _ATOS + r')\.?(?:\s+(?:' + _ADJETIVOS + r'))*\s*(?:' + _NUMERO + r')?|\b' + _NUMERO + r')\s*$', re.I)
+    r'(?:\b(?:' + _ATOS + r')\.?(?:\s+(?:' + _ADJETIVOS + r'))*\s*(?:' + _NUMERO + r')?|\b' + _NUMERO_SOZINHO + r')\s*$', re.I)
 PARCIAL_NUMERICA = DATAS_PARCIAIS[1][0]
 # Lista fechada de unidades: grafia → (unidade canônica, dimensão). Sem conversão automática.
 UNIDADES = {

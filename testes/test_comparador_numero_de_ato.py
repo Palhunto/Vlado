@@ -29,6 +29,15 @@ class NumeroDeAtoNaoEDataTest(unittest.TestCase):
             with self.subTest(texto=texto):
                 self.assertEqual([x for x in lidas(texto) if x[0] in ('data', 'data_invalida')], [], texto)
 
+    def test_no_sozinho_nao_e_n_o_mas_depois_do_tipo_de_ato_e(self):
+        # Sozinho só valem "nº", "n°", "n.º", "n.o", "n." e "número"; depois do tipo de ato, "no" é o número digitado sem o símbolo.
+        for texto in ('Conforme nº 03/2024.', 'Conforme n° 03/2024.', 'Conforme n.º 03/2024.', 'Conforme n.o 03/2024.',
+                      'Conforme n. 03/2024.', 'Conforme número 03/2024.', 'Portaria no 3/2022.', 'Lei no 8/1993.'):
+            with self.subTest(texto=texto):
+                self.assertEqual([x for x in lidas(texto) if x[0] == 'data'], [], texto)
+        self.assertEqual([x[1] for x in lidas('Pago no 03/2024.') if x[0] == 'data'], ['03/2024'])
+        self.assertEqual([x[1] for x in lidas('Fica no 03/2024 a prestação de contas.') if x[0] == 'data'], ['03/2024'])
+
     def test_o_numero_do_ato_tambem_nao_vira_dois_valores_soltos(self):
         self.assertEqual(lidas('Ofício 12/2021 do órgão.'), [], 'nem 12 nem 2021 viram valor numérico')
         self.assertEqual(lidas('Processo 5/2022 em R$ 100'), [('valor_monetario', 'R$ 100', 'R$ 100')])
@@ -44,6 +53,10 @@ class NumeroDeAtoNaoEDataTest(unittest.TestCase):
             'Emitido em 05/03/2021.': [('data', '05/03/2021', '2021-03-05')],
             'Relatório de 2021-03-05.': [('data', '2021-03-05', '2021-03-05')],
             'Position as of 03/2024.': [('data', '03/2024', '2024-03')],
+            # N1 da Coruja: "no" sozinho é a preposição, não o "nº" do número do ato.
+            'Pago no 03/2024.': [('data', '03/2024', '2024-03')],
+            'Entregue no 12/2021.': [('data', '12/2021', '2021-12')],
+            'Valor devido até o fim, no 06/2025.': [('data', '06/2025', '2025-06')],
         }
         for texto, esperado in casos.items():
             with self.subTest(texto=texto):

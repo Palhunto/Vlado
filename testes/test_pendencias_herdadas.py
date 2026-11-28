@@ -4,8 +4,8 @@ Inventário: ``.maestro/playbooks/Working/qual06-inventario.md``. O que é de te
 abertas A3, A5, A6, A7 e N3); a troca de modo de fontes, em ``test_fontes_web.py``; o A12, em ``test_continuidade_resumo.py``. Aqui:
 
 * A14: o teste com Node pula sem Node e, no CI, reprova (``localizar_node`` + ``VLADO_EXIGIR_NODE``). Nada de ``assertIsNotNone(node)``.
-* Core nº 15: "Ofício 12/2021" lido como data parcial. ABERTO: o teste pula com o motivo enquanto o defeito existir e passa a valer sozinho quando
-  a leitura deixar de tomar número de ato por data.
+* Core nº 15: "Ofício 12/2021" lido como data parcial. FECHADO em 812c76b (``scripts/comparador.py``, ``NUMERO_DE_ATO``): o teste vale sem pular;
+  data continua data.
 """
 import os
 from pathlib import Path
@@ -89,8 +89,6 @@ class NumeroDeAtoNaoEDataTest(unittest.TestCase):
 
     def test_numero_de_ato_nao_vira_data_parcial(self):
         lidas = {texto: self.datas(texto) for texto in self.ATOS}
-        if any(lidas.values()):
-            self.skipTest(f'Core nº 15 ABERTO (Viga, scripts/comparador.py, DATAS_PARCIAIS): número de ato lido como data: {lidas}')
         self.assertEqual(lidas, {texto: [] for texto in self.ATOS})
 
 
