@@ -29,7 +29,7 @@ from test_acesso import SENHA, hasher_rapido
 @requer_navegador_node
 class VariosSitesTrocaDeApuracaoTest(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)   # o trabalhador de extração pode segurar a trava um instante no Windows
+        temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)   # PROVISÓRIO: o servidor de teste não espera a thread do exemplo (primeiro uso), que ainda usa casos/ ao limpar a pasta (WinError 32); sai quando a Viga fizer o server_close esperá-la
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         Ambiente(self.root)
