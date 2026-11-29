@@ -156,7 +156,7 @@ class ListaERotasTest(Base):
 
     def test_a_listagem_isola_um_registro_ilegivel(self):
         registro = self.conferir()
-        arquivo = next((self.root / 'casos/alpha/quadros/conferencias_ocr' / registro['id']).glob('*.json'))
+        arquivo = sorted((self.root / 'casos/alpha/quadros/conferencias_ocr' / registro['id']).glob('*.json'))[0]
         arquivo.write_text('{"quebrado": ', encoding='utf-8')
         lista = ocr_conferido.listar(self.root, 'alpha')
         self.assertEqual(([d['id'] for d in lista['divergentes']], lista['total']), ([registro['id']], 0))

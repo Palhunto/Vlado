@@ -510,7 +510,7 @@ class PontoNaRetomadaTest(Entrega):
 
     def test_registro_ilegivel_vira_codigo_fixo_sem_o_texto_da_excecao(self):
         pedido = self.protocolo()
-        arquivo = next((self.root / 'casos/alpha/lai' / pedido['id']).glob('*.json'))
+        arquivo = sorted((self.root / 'casos/alpha/lai' / pedido['id']).glob('*.json'))[0]
         arquivo.write_text('{"quebrado": ', encoding='utf-8')
         r = self.resumo(HOJE)
         # A lista isola o pedido ilegível (não derruba): a retomada o conta à parte e o põe como pendência de erro.

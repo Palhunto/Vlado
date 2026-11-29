@@ -75,7 +75,8 @@ class IdentificadorEstavelTest(Base):
         self.assertFalse(set(ids) & {a['identificador'] for a in self.visao(self.record)['afirmacoes']})
 
     def primeiro_arquivo(self, record):
-        return next((self.root / 'casos/alpha/quadros/redacao' / record['id']).glob('*.json'))
+        # o primeiro registro é o de menor número de sequência (o nome do arquivo começa por ele): a ordem do glob não é garantida (no Linux, não é)
+        return sorted((self.root / 'casos/alpha/quadros/redacao' / record['id']).glob('*.json'))[0]
 
     def test_o_numero_nao_muda_quando_o_primeiro_texto_fica_ilegivel(self):
         """N1 da Coruja: o AF é a promessa do dossiê. Um primeiro texto ilegível não pode renumerar o segundo (antes, a ordem saía só dos

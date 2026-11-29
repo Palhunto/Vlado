@@ -211,7 +211,7 @@ class RotasTest(Base):
 
     def test_a_listagem_isola_um_registro_ilegivel_e_a_diligencia_apagada_nao_derruba(self):
         r = self.registrar()
-        arquivo = next((self.root / 'casos/alpha/quadros/contatos_outro_lado' / r['id']).glob('*.json'))
+        arquivo = sorted((self.root / 'casos/alpha/quadros/contatos_outro_lado' / r['id']).glob('*.json'))[0]
         arquivo.write_text('{"quebrado": ', encoding='utf-8')
         lista = outro_lado.listar(self.root, 'alpha')
         self.assertEqual(([d['id'] for d in lista['divergentes']], lista['total']), ([r['id']], 0))

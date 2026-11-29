@@ -225,7 +225,7 @@ class ListaERotasTest(Gerar):
         g = self.gerar()
         outro = self.criar('Outra matéria sobre o caso. Com duas frases.', titulo='Outra')
         self.assertEqual(dossies.listar(self.root, 'alpha', outro['id'])['total'], 0)
-        arquivo = next((self.root / 'casos/alpha/quadros/dossies' / g['id']).glob('*.json'))
+        arquivo = sorted((self.root / 'casos/alpha/quadros/dossies' / g['id']).glob('*.json'))[0]
         arquivo.write_text('{"quebrado": ', encoding='utf-8')
         lista = dossies.listar(self.root, 'alpha')
         self.assertEqual(([d['id'] for d in lista['divergentes']], lista['total']), ([g['id']], 0))

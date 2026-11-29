@@ -81,7 +81,7 @@ class CriarPedidoTest(Base):
 
     def test_o_pedido_guarda_o_perfil_do_protocolo_com_o_hash(self):
         p = self.criar()
-        evento = json.loads(next((self.root / 'casos/alpha/lai' / p['id']).glob('*.json')).read_text(encoding='utf-8'))
+        evento = json.loads(sorted((self.root / 'casos/alpha/lai' / p['id']).glob('*.json'))[0].read_text(encoding='utf-8'))
         perfil = lai.carregar_perfil('federal-executivo')
         self.assertEqual(evento['dados']['perfil'], {'id': 'federal-executivo', 'versao': perfil['versao'], 'sha256': lai.hash_do_perfil(perfil)})
         self.assertEqual((evento['tipo'], evento['sequencia'], evento['anterior_sha256'], evento['origem_autoria'], evento['conta_id']),
