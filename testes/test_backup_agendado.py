@@ -536,7 +536,7 @@ class RodadaTest(Base):
     def test_ponta_a_ponta_o_enviado_restaura_com_a_chave_do_dono(self):
         cfg = self.configuracao()
         self.assertTrue(backup._executar_rodada(cfg))
-        enviado = next(self.remoto.glob('*'))
+        enviado = sorted(self.remoto.glob('*'))[0]
         destino = self.base / 'novo'
         backup.restaurar(destino, enviado, identidade=self.identidade(), outro_ambiente=True)
         self.assertEqual((destino / 'casos/c1/originais/D001.txt').read_text(encoding='utf-8'), 'documento sintético')

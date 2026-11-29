@@ -65,7 +65,7 @@ class AcessosDaContaTest(unittest.TestCase):
 
     def test_ultima_linha_cortada_e_pulada_e_linha_ilegivel_no_meio_levanta(self):
         self.gravar('login_ok')
-        arquivo = next(self.pasta.glob('auditoria-*.jsonl'))
+        arquivo = sorted(self.pasta.glob('auditoria-*.jsonl'))[0]
         with open(arquivo, 'ab') as f:
             f.write(b'{"em":"2031-03-04T12:09:00Z","evento":"lo')  # a write in progress, or a crash
         self.assertEqual(len(r.acessos_da_conta(self.root, CONTA)), 1)

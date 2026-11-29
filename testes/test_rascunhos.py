@@ -102,7 +102,7 @@ class RascunhosTest(unittest.TestCase):
         descartado = rascunhos.descartar(self.root, 'alpha', ANA, 'caderno/N0001', 1)
         self.assertEqual((descartado['versao'], descartado['conteudo'], descartado['descartado']), (2, None, True))
         self.assertEqual(rascunhos.listar(self.root, 'alpha', ANA)['rascunhos'], [])
-        arquivo = next((self.root / 'casos/alpha/rascunhos').rglob('*.json'))
+        arquivo = sorted((self.root / 'casos/alpha/rascunhos').rglob('*.json'))[0]
         self.assertNotIn('Vai ser descartado', arquivo.read_text(encoding='utf-8'))
         with self.assertRaises(rascunhos.ConflitoRascunho):  # aba antiga não ressuscita o rascunho
             self.salvar(1, 'Texto antigo.')

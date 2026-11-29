@@ -353,7 +353,7 @@ class SugestoesQuadrosTest(unittest.TestCase):
         self.acao('descartar', pessoa)
         record = sq.DECISOES.listar(self.root, 'alpha')[0]
         folder = sq.DECISOES.pasta(self.root, 'alpha') / record['id']
-        event = next(folder.glob('*.json'))
+        event = sorted(folder.glob('*.json'))[0]
         content = sq.ler_json(event)
         content['estado']['alterados'] = ['adulterado']
         event.write_bytes((sq.json.dumps(content, ensure_ascii=False, indent=2) + '\n').encode('utf-8'))
