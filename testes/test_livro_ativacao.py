@@ -140,6 +140,17 @@ class AtivarCasoTest(Base):
         self.assertEqual(self.problemas(), [])
         self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'ativo')
 
+    def test_caso_apagado_e_recriado_com_o_mesmo_id_ativa_de_novo_sem_herdar_a_cadeia(self):
+        import shutil
+        ativacao.ativar_caso(self.root, CASO, por='caso_criado')
+        shutil.rmtree(self.root / 'casos' / CASO)
+        self.ficha().unlink()
+        (self.root / 'casos' / CASO).mkdir()
+        self.evento(_id(), 1, 'novo')
+        ativacao.ativar_caso(self.root, CASO, por='caso_criado')
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'ativo')
+        self.assertEqual(self.problemas(), [])
+
     def test_queda_depois_da_linha_de_ativacao_e_antes_da_ficha_so_refaz_a_ficha(self):
         ativacao.ativar_caso(self.root, CASO, por='caso_criado')
         self.ficha().unlink()

@@ -234,6 +234,8 @@ def ativar_caso(root: Path, caso: str, *, por: str, razao=None, reativar: bool =
     if razao is not None and not (isinstance(razao, str) and razao in livro.RAZOES):
         raise ValueError('A razão tem de ser um dos códigos ' + ', '.join(sorted(livro.RAZOES)) + '.')
     limpar_temporarios(root)
+    if estado == 'ausente' or reativar:
+        livro.esquecer_caso(root, caso)  # começa um livro: o caso apagado e recriado com o mesmo id não herda a cadeia que este processo guardava
     arquivo = livro._pasta(root, caso) / livro.NOME
     estado_do_livro, reescrito = livro._carregar(arquivo)
     if estado_do_livro.quebrado or reescrito:

@@ -272,6 +272,10 @@ def _carregar(caminho: Path, usar_cache: bool = True):
     disco: o arquivo que é uma pasta, a pasta do livro que é um arquivo ou um erro de leitura dão um livro ilegível (vale como quebrado) e, se este
     processo já tinha lido o livro, «reescrito» sobre o mapa que ele guarda."""
     chave = _chave(caminho)
+    if not caminho.parent.parent.is_dir():  # o caso não existe (foi apagado): não há livro, e o que este processo guardava dele não vale mais
+        with _MEMO:
+            _CACHE.pop(chave, None)
+        return Livro(), False
     try:
         if caminho.parent.exists() and not caminho.parent.is_dir():
             raise NotADirectoryError(os.fspath(caminho.parent))
@@ -308,10 +312,19 @@ def esquecer_cache() -> None:
         _CACHE.clear()
 
 
+def esquecer_caso(root: Path, caso) -> None:
+    """Esquece o que este processo guarda do livro de um caso: para quem **começa** um livro (o caso foi criado, ou o operador recomeça): um caso apagado e
+    recriado com o mesmo id não herda a cadeia do que existiu."""
+    with _MEMO:
+        _CACHE.pop(_chave(_pasta(root, caso) / NOME), None)
+
+
 @contextmanager
 def _travado(pasta: Path):
+    if not pasta.parent.is_dir():  # gravar num caso apagado não recria casos/<caso>
+        raise ValueError('Apuração não encontrada.')
     try:
-        pasta.mkdir(parents=True, exist_ok=True)
+        pasta.mkdir(exist_ok=True)
     except OSError:
         raise ValueError(MENSAGEM_QUEBRADO) from None
     caminho = pasta / TRAVA

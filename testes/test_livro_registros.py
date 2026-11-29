@@ -34,6 +34,7 @@ class Base(unittest.TestCase):
         livro.registrar_mecanismo('falso', self.pastas)
         self.addCleanup(livro._MECANISMOS.pop, 'falso', None)
         self.base = self.root / 'casos' / CASO / 'quadros' / 'falso'
+        (self.root / 'casos' / CASO).mkdir(parents=True)
 
     def pastas(self, root, caso):
         return {p.name: p for p in sorted(self.base.glob('F*'))} if self.base.is_dir() else {}
@@ -467,7 +468,6 @@ class LivroEstranhoTest(Base):
             livro.acrescentar(self.root, CASO, 'intencao', c='falso', r=_id(), s=1, h='1' * 64)
 
     def test_pasta_do_livro_que_e_um_arquivo_e_livro_ilegivel(self):
-        (self.root / 'casos' / CASO).mkdir(parents=True)
         (self.root / 'casos' / CASO / livro.PASTA).write_bytes(b'nao sou uma pasta')
         achados, verificado, ponta = self.assegurar_que_nao_lanca()
         self.assertEqual([(p['problema'], p['gravidade']) for p in achados], [('livro_ilegivel', 'adulteracao')])
@@ -533,6 +533,42 @@ class VocabularioFechadoTest(Base):
             livro.acrescentar(self.root, CASO, 'atestado', c='falso', r=_id(), s=10 ** 12, h='1' * 64)
         with self.assertRaises(ValueError):
             livro.acrescentar(self.root, CASO, 'ativacao', por='caso_criado', registros=-1, conjunto='0' * 64)
+
+
+class CasoApagadoTest(Base):
+    """R3: gravar num caso apagado não recria a pasta; o caso recriado com o mesmo id volta a gravar."""
+
+    def test_gravar_num_caso_que_nao_existe_nao_recria_casos_caso(self):
+        with self.assertRaisesRegex(ValueError, 'não encontrada'):
+            livro.acrescentar(self.root, 'beta', 'intencao', c='falso', r=_id(), s=1, h='1' * 64)
+        with self.assertRaises(ValueError):
+            with livro.gravacao(self.root, 'beta', 'falso', _id(), 1, '1' * 64, self.root / 'x.json'):
+                pass
+        self.assertFalse((self.root / 'casos' / 'beta').exists())
+        self.assertFalse((self.root / 'casos' / CASO / 'beta').exists())
+
+    def test_caso_apagado_e_recriado_com_o_mesmo_id_no_mesmo_processo_volta_a_gravar(self):
+        import shutil
+        self.gravar(_id(), 1, 'antes')
+        self.assertEqual(livro.ponta(self.root, CASO)['linhas'], 2)
+        shutil.rmtree(self.root / 'casos' / CASO)
+        self.assertEqual(livro.ponta(self.root, CASO), {'linhas': 0, 'hash': None}, 'sem o caso não há livro')
+        self.assertEqual(livro.conferir(self.root, CASO), [])
+        (self.root / 'casos' / CASO).mkdir()
+        self.gravar(_id(), 1, 'depois')
+        self.assertEqual(livro.verificar(self.root, CASO)['linhas'], 2)
+        self.assertEqual(self.problemas(), [])
+
+    def test_esquecer_o_caso_deixa_quem_recomeca_o_livro_sem_a_cadeia_antiga(self):
+        import shutil
+        self.gravar(_id(), 1, 'antes')
+        shutil.rmtree(self.root / 'casos' / CASO)
+        (self.root / 'casos' / CASO).mkdir()
+        with self.assertRaises(ValueError):  # o arquivo sumiu com o servidor vivo: é «reescrito» até alguém dizer que o livro recomeça
+            self.gravar(_id(), 1, 'depois')
+        livro.esquecer_caso(self.root, CASO)
+        self.gravar(_id(), 1, 'depois')
+        self.assertEqual(self.problemas(), [])
 
 
 class VerificadorTest(Base):
