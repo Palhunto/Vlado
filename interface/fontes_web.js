@@ -7,6 +7,8 @@
   const t = (texto, vars) => (window.I18N ? window.I18N.t(texto, vars) : texto.replace(/\{(\w+)\}/g, (_, k) => vars?.[k] ?? ''));
   const MODO_WEB = 'documentos_web';
   let caso = '', sequencia = 0, ocupado = false, editor = null, dialogoAberto = null;
+  // A «época» troca quando a tela passa a OUTRA apuração (não a cada releitura da mesma): o que um pedido de Ler ou de capturar devolve só vale se a época ainda é a de onde ele saiu.
+  let epoca = 0, casoDaEpoca = null, leituraSeq = 0;
   let versao = null, dados = null;   // a versão da lista que a pessoa está vendo (vai em anterior_versao) e a última resposta de fontes-web-listar
   const podeMudar = () => !window.Sessao?.pode || window.Sessao.pode('fontes-web-sites');
 
@@ -106,16 +108,18 @@
   }
 
   async function ler(id) {
+    const minhaEpoca = epoca, minha = ++leituraSeq, alvo = caso;
     erro();
     try {
-      const data = await api('fontes-web-abrir', {caso, captura: id});
+      const data = await api('fontes-web-abrir', {caso: alvo, captura: id});
+      if (minhaEpoca !== epoca || minha !== leituraSeq) return;   // a leitura é de outra apuração (ou de um «Ler» anterior): não escreve aqui
       const c = data.captura;
       el('fontes-web-leitura-titulo').textContent = c.titulo_pagina ? `${c.id} · ${c.titulo_pagina}` : c.id;
       el('fontes-web-leitura-meta').textContent = `${c.url_final} · ${c.acessado_em_utc} · SHA-256 ${c.sha256}`;
       el('fontes-web-texto').textContent = data.texto ?? t('Captura sem cópia textual; confira o conteúdo preservado.');
       el('fontes-web-leitura').hidden = false;
       el('fontes-web-leitura-titulo').focus?.();
-    } catch (failure) { erro(failure.message); }
+    } catch (failure) { if (minhaEpoca === epoca && minha === leituraSeq) erro(failure.message); }
   }
 
   // ---------- Mudar a lista (só o dono): adicionar sem diálogo, remover com diálogo e «Desfazer» ----------
@@ -164,7 +168,17 @@
   // Trocar de apuração (ou sair dela) com o diálogo de remover aberto o fecha: ele era sobre um site da outra lista
   function fecharDialogo() { const aberto = dialogoAberto; dialogoAberto = null; if (aberto && !aberto.ctx.fechou()) aberto.ctx.fechar(false); }
 
+  // Outra apuração na tela: o que era da anterior (leitura aberta, recibo, endereço digitado, captura em curso) não fica para a nova
+  function novaEpoca(id) {
+    casoDaEpoca = id; epoca++; leituraSeq++;
+    ocupado = false;
+    if (el('fontes-web-capturar')) el('fontes-web-capturar').disabled = false;
+    for (const campo of ['fontes-web-url', 'fontes-web-observacao']) if (el(campo)) el(campo).value = '';
+    if (el('fontes-web-status')) el('fontes-web-status').textContent = '';
+    if (el('fontes-web-erro') && el('fontes-web-url')) erro();
+  }
   function mostrar(inventario) {
+    if (inventario && inventario.caso_id !== casoDaEpoca) novaEpoca(inventario.caso_id);
     const bloco = inventario?.fontes_web;
     if (!bloco || bloco.modo !== MODO_WEB) { fecharDialogo(); el('fontes-web').hidden = true; caso = ''; return; }
     if (caso !== inventario.caso_id) { fecharDialogo(); el('fontes-web-leitura').hidden = true; dados = null; versao = null; editor?.limpar(); }
@@ -185,25 +199,28 @@
     el('fontes-web-form').addEventListener('submit', async event => {
       event.preventDefault();
       if (ocupado || !caso) return;
+      const alvo = caso, minhaEpoca = epoca;
       erro();
       ocupado = true;
       el('fontes-web-capturar').disabled = true;
       el('fontes-web-status').textContent = t('Capturando a página…');
       try {
         const observacao = el('fontes-web-observacao').value.trim();
-        const data = await api('fontes-web-capturar', {caso, url: el('fontes-web-url').value.trim(),
+        const data = await api('fontes-web-capturar', {caso: alvo, url: el('fontes-web-url').value.trim(),
           ...(observacao ? {observacao} : {})});
+        if (minhaEpoca !== epoca) return;   // a captura é da apuração anterior: foi registrada lá, e aqui nada se escreve
         el('fontes-web-url').value = '';
         el('fontes-web-observacao').value = '';
         await listar();
+        if (minhaEpoca !== epoca) return;
         el('fontes-web-status').textContent = t('Captura {id} registrada. Corpus: {corpus}.',
           {id: data.captura.id, corpus: data.corpus_id});
       } catch (failure) {
+        if (minhaEpoca !== epoca) return;
         erro(failure.message, true);
         el('fontes-web-status').textContent = t('Nada foi registrado.');
       } finally {
-        ocupado = false;
-        el('fontes-web-capturar').disabled = false;
+        if (minhaEpoca === epoca) { ocupado = false; el('fontes-web-capturar').disabled = false; }   // a época nova já soltou o botão
       }
     });
   }
