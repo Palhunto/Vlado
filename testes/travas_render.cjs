@@ -37,6 +37,7 @@ const ALFA = {id: 'alfa', titulo: 'Pauta Alfa', rodadas: [{id: 'R001', geracoes:
     manipuladores: todos.filter(e => [...e.attributes].some(a => /^on/i.test(a.name))).length,
     urls_em_atributos: todos.filter(e => [...e.attributes].some(a => /^(src|href|srcset|action|data|style)$/i.test(a.name) && /https?:|javascript:|url\(/i.test(a.value))).length,
     texto_mostrado: Boolean(resposta) && resposta.textContent.length > 0,
+    texto: resposta ? resposta.textContent : '',  // o que a pessoa lê: o executor o compara com a resposta
     erros: mesa.erros,
   };
   console.log(JSON.stringify(saida));
