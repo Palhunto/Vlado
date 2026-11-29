@@ -84,13 +84,14 @@ test('quem não alcança o preparo nem o ambiente (editor, leitor) não vê os c
 test('Páginas do site: só em apuração com site; título com o domínio, formulário, apoio e lista; sem site o cartão não aparece', async () => {
   const sem = await abrir({inventario: () => semPendentes()});
   assert.equal(sem.$('fontes-web').hidden, true);
-  const mesa = await abrir({inventario: () => semPendentes(SITE), api: operacao => (operacao === 'fontes-web-listar' ? {capturas: []} : undefined)});
+  const mesa = await abrir({inventario: () => semPendentes(SITE), api: operacao => (operacao === 'fontes-web-listar' ? {sites: [{dominio: 'prefeitura.sp.gov.br', apelido: null, capturas: 0}], versao_dos_sites: 1, limite_de_sites: 10, removidos: [], historico: [], capturas: []} : undefined)});
   const cartao = mesa.$('fontes-web');
   assert.equal(cartao.hidden, false);
-  assert.equal(mesa.$('fontes-web-titulo').textContent, 'Páginas de prefeitura.sp.gov.br');
-  assert.equal(mesa.$('fontes-web-titulo').querySelector('span').getAttribute('translate'), 'no', 'o domínio não se traduz');
+  assert.equal(mesa.$('fontes-web-titulo').textContent, 'Sites da apuração');
+  assert.deepEqual([...mesa.$('fontes-web-sites').querySelectorAll('.sites-dominio')].map(n => n.textContent), ['prefeitura.sp.gov.br']);
+  assert.equal(mesa.$('fontes-web-sites').querySelector('.sites-dominio').getAttribute('translate'), 'no', 'o domínio não se traduz');
   assert.equal(mesa.$('fontes-web-url').type, 'url'); assert.equal(mesa.$('fontes-web-url').placeholder, 'https://prefeitura.sp.gov.br/…');
-  assert.match(cartao.textContent, /Observação \(opcional\)/); assert.match(cartao.textContent, /Só páginas deste site\. A captura guarda a página como estava agora\./);
+  assert.match(cartao.textContent, /Observação \(opcional\)/); assert.match(cartao.textContent, /Só páginas dos sites da lista\. A captura guarda a página como estava agora\./);
   assert.equal(mesa.$('fontes-web-capturar').textContent, 'Capturar página'); assert.ok(mesa.$('fontes-web-capturar').classList.contains('secondary'));
   assert.match(cartao.textContent, /Páginas capturadas/); assert.match(mesa.$('fontes-web-status').textContent, /Nenhuma página capturada ainda\./);
   assert.ok(cartao.compareDocumentPosition ? true : true);
@@ -99,8 +100,8 @@ test('Páginas do site: só em apuração com site; título com o domínio, form
 test('Capturar página: o pedido leva o endereço e a observação; a lista mostra título ou endereço, a data e "Ler", que abre o texto com o foco no título', async () => {
   let capturas = [];
   const mesa = await abrir({inventario: () => semPendentes(SITE), api: (operacao, dados) => {
-    if (operacao === 'fontes-web-listar') return {capturas};
-    if (operacao === 'fontes-web-capturar') { capturas = [{id: 'W001', url_final: dados.url, titulo_pagina: 'Licitação 12', acessado_em_utc: '2026-11-18T14:32:00Z', status_http: 200, sha256: 'a'.repeat(64)}]; return {captura: capturas[0], corpus_id: 'c3'}; }
+    if (operacao === 'fontes-web-listar') return {sites: [{dominio: 'prefeitura.sp.gov.br', apelido: null, capturas: capturas.length}], versao_dos_sites: 1, limite_de_sites: 10, removidos: [], historico: [], capturas};
+    if (operacao === 'fontes-web-capturar') { capturas = [{id: 'W001', dominio_permitido: 'prefeitura.sp.gov.br', url_final: dados.url, titulo_pagina: 'Licitação 12', acessado_em_utc: '2026-11-18T14:32:00Z', status_http: 200, sha256: 'a'.repeat(64)}]; return {captura: capturas[0], corpus_id: 'c3'}; }
     if (operacao === 'fontes-web-abrir') return {captura: capturas[0], texto: 'Texto da página capturada.'};
     return undefined;
   }});
@@ -139,9 +140,9 @@ test('a Nova apuração (passo 2) esconde os avisos e as páginas, que não vale
 
 test('em inglês', async () => {
   const mesa = criarMesa({idioma: 'en', armazenamento: {'vlado-idioma': 'en'}, modo: 'piloto', catalogo: [ALFA], url: 'http://127.0.0.1:8765/?area=documentos&caso=alfa',
-    api: operacao => ({ambiente: {extracao_pdf: {disponivel: true}}, inventario: comPendentes(SITE), 'fontes-web-listar': {capturas: []}, 'codex-listar': {conversas: []}}[operacao] || {})});
+    api: operacao => ({ambiente: {extracao_pdf: {disponivel: true}}, inventario: comPendentes(SITE), 'fontes-web-listar': {sites: [{dominio: 'prefeitura.sp.gov.br', apelido: null, capturas: 0}], versao_dos_sites: 1, limite_de_sites: 10, removidos: [], historico: [], capturas: []}, 'codex-listar': {conversas: []}}[operacao] || {})});
   await mesa.esperar(20);
   assert.equal(mesa.$('docs-pdf-resumo').textContent, '2 registered PDFs have not been prepared yet');
   assert.equal(mesa.$('docs-pdf-preparar').textContent, 'Prepare pending PDFs');
-  assert.equal(mesa.$('fontes-web-titulo').textContent, 'Pages of prefeitura.sp.gov.br');
+  assert.equal(mesa.$('fontes-web-titulo').textContent, 'Investigation websites');
 });
