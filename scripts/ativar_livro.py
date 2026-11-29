@@ -9,8 +9,8 @@ Quem pode reescrever o livro e os registros pode também rodar isto: o script n�
 ato **fica no livro** (``por: operador``, com o código da razão), onde o caso o mostra e o dossiê o conta. A razão é um código fechado (``--razao`` aceita só
 os de ``livro_registros.RAZOES``); nenhum nome nem frase vai para o livro. Exige a razão, a confirmação ``--servidor-parado`` (o script não tem
 como saber se a Mesa está de pé: quem o roda afirma que parou) e a trava do cadastro durante todo o ato. Nunca há rota para isto.
-``--reativar`` refaz a ficha de um livro que já tem a linha de ativação (ficha perdida ou ilegível) e, se o livro sumiu, começa um novo com o que está no disco hoje:
-nunca aceita como verdade um evento trocado. ``--reconciliar`` aceita eventos **acrescentados**
+``--reativar`` refaz a ficha de um livro que já tem a linha de ativação (ficha perdida ou ilegível): isso não aceita como verdade um evento trocado. **Se o livro
+sumiu, começa outro com o que está no disco hoje, inclusive o que foi trocado:** é o recomeço do livro, e quem o roda diz que o disco é a verdade. ``--reconciliar`` aceita eventos **acrescentados**
 (uma versão antiga do programa grava evento sem linha) e não evento trocado nem retirado.
 """
 import argparse

@@ -39,9 +39,12 @@ evento diferente, evento sem linha, registro sem linha e pendências.
 
 **O que o livro não impede (limites que o PDF diz com estas palavras).** (1) O fim do livro **cortado** junto com os últimos registros não se percebe: a
 cadeia não guarda o que veio depois do último elo. (2) O livro **reescrito**: quem tem o disco e recalcula a cadeia inteira (o campo ``a`` de cada linha)
-deixa um livro consistente, que outro processo lê sem estranhar. Num caso ativado, a ficha (``livro_ativacao``) guarda o hash da linha de ativação e acusa
-o livro trocado; quem reescreve também a ficha e o livro, e reinicia, faz o sistema aceitar o que está no disco como ponto de partida. (3) Uma linha de
-``reconciliacao`` acrescentada à mão, com a sequência seguinte, é aceita como a do operador: o livro a **mostra**, não a distingue.
+deixa um livro consistente, que outro processo lê sem estranhar. Num caso ativado a ficha (``livro_ativacao``) prende **só a linha de ativação** (o hash dela
+cobre as linhas até ela, não as que vêm depois) e a ``ponta`` que ela guarda é gravada e **nunca conferida**: o livro reescrito a partir da linha seguinte à
+ativação não é percebido, e o reescrito antes dela só se a ficha não for refeita junto. Quem reescreve também a ficha e o livro, e reinicia, faz o sistema aceitar
+o que está no disco como ponto de partida; o mesmo vale se ``casos/<caso>`` sair do lugar por um instante, com uma leitura no meio: o processo esquece a cadeia
+(``_carregar`` descarta o cache de um caso que não existe), o que equivale a reiniciar. (3) Uma linha de ``reconciliacao`` acrescentada à mão, com a sequência
+seguinte, é aceita como a do operador: o livro a **mostra**, não a distingue.
 """
 from __future__ import annotations
 

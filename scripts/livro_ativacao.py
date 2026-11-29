@@ -6,7 +6,8 @@ que fecha o conjunto: o livro não aceita atestado depois dela. Um registro cujo
 
 **Ficha.** ``casos/.livro/<caso>.json``, **fora** da pasta do caso (como ``casos/.aviso_sigilo/<caso>.json``): ``{formato, ativado_em, por, ativacao: {n, hash},
 ponta: {linhas, hash}}``. Sem o id do caso dentro (o id só está no nome do arquivo) e sem nenhum nome. A ficha prende a linha de ativação do livro: um livro
-trocado por outro, mesmo com a cadeia consistente, não bate com ela. Mover ``casos/<caso>`` para fora e devolvê-lo sem ``livro/`` deixa a ficha: «livro ausente».
+trocado por outro, mesmo com a cadeia consistente, não bate com ela **se a troca alcança a linha de ativação ou as anteriores** (o hash dela cobre a cadeia até ela;
+as linhas depois dela e a ``ponta`` da ficha, que se grava e nunca se confere, não são prendidas). Mover ``casos/<caso>`` para fora e devolvê-lo sem ``livro/`` deixa a ficha: «livro ausente».
 O apagamento definitivo leva a ficha junto (uma linha em ``apagamento._escopo``, **da Viga**, ainda não escrita): este módulo nunca apaga ficha.
 
 **Estado do caso** (``estado_do_caso``): ``inativo`` (a primeira passada nunca rodou: tudo como antes do livro), ``ativo``, ``nao_ativado`` (sem ficha depois da primeira

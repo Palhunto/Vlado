@@ -27,3 +27,9 @@
 - **Do commit 4 (R4 da Coruja):** o evento precisa de `fsync`, dele e da pasta, **antes** da confirmação (hoje `escrever_json` não faz; queda de energia deixaria evento perdido com a confirmação no disco, que o livro chama de adulteração); `fonte_protegida` usa `com_segunda_leitura`.
 - **F (04d6d83):** a troca sai com `escrever_json` (formato do produto); controles sem marca de falha esperada conferem o formato e os 17 nomes (f385ab8).
 - **P69:** nem o livro nem o dossiê usam `varredura.json` ou a marca da varredura (busca em `scripts/` e nos meus testes: nada). O teste `test_varredura_dos_bytes_da_entrega...` (test_dossie_entrega.py:328) é outra coisa: varre os bytes do pacote atrás de nome.
+
+## v3.5 (29/11/2026): o texto dos limites, corrigido pelo R3 da Coruja (o PDF usa estas palavras)
+- **(a)** «A ficha acusa o livro trocado» vale **só** para o que alcança a linha de ativação ou as anteriores: a ficha prende essa linha (o hash dela cobre a cadeia até ela). O livro reescrito a partir da linha **seguinte** à ativação não é percebido; a `ponta` da ficha é gravada e nunca conferida. Isso corrige o v3.4.
+- **(b)** `--reativar` com o livro presente só refaz a ficha. **Com o livro apagado, começa outro com o que está no disco, inclusive o evento trocado.** O v3.3 dizia certo; o v3.4 e a docstring do CLI dizem errado e foram corrigidos.
+- **(c)** Tirar `casos/<caso>` do lugar por um instante, com uma leitura no meio, faz o processo esquecer a cadeia: equivale a reiniciar. Entra no limite (2) (livro reescrito / sistema reiniciado aceita o disco como ponto de partida).
+- Os três limites do PDF, na forma final: (1) fim do livro cortado junto com os últimos registros; (2) livro reescrito, ou o processo reiniciado, ou o caso tirado do lugar: o sistema aceita o que está no disco como ponto de partida, e a ficha só prende a linha de ativação; (3) linha de reconciliação acrescentada à mão: o livro mostra, não distingue.
