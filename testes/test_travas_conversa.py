@@ -218,6 +218,22 @@ class ClassificadorTest(Temporaria):
         with self.assertRaises(ValueError):
             travas.ler_categoria(recusa.texto)  # and then it is a failure, never a category
 
+    def test_o_incompleto_da_openai_volta_com_o_uso(self):
+        """R2 da Coruja sobre 69fb20a: max_output_tokens ou content_filter não deixam o classificador sem cobrança."""
+        from types import SimpleNamespace
+        import provedor_openai
+        for motivo in ('max_output_tokens', 'content_filter', None):
+            with self.subTest(motivo=motivo):
+                final = SimpleNamespace(incomplete_details=SimpleNamespace(reason=motivo) if motivo else None, model='m',
+                                        output=[SimpleNamespace(type='message', content=[SimpleNamespace(type='output_text', text='apuracao')])],
+                                        usage=SimpleNamespace(input_tokens=80, output_tokens=5, input_tokens_details=None,
+                                                              output_tokens_details=None))
+                cliente = SimpleNamespace(responses=SimpleNamespace(create=lambda **pedido: final))
+                resposta = provedor_openai.ProvedorOpenAI('x', cliente=cliente).classificar(
+                    modelo='m', instrucoes='I', texto='T', max_tokens=64)
+                self.assertGreater(sum(resposta.uso.values()), 0, 'o uso volta para ser cobrado')
+                self.assertEqual(resposta.texto, '' if motivo else 'apuracao')
+
     def test_o_servidor_usa_o_modelo_mais_barato_e_delimita_a_pergunta(self):
         import shutil
         import inferencia_api
@@ -269,6 +285,55 @@ class ClassificadorTest(Temporaria):
         with self.assertRaises(ValueError):
             pendentes.consumir(trava, 'c', 'Pergunta.', agora=1.0, caso='beta')
         self.assertEqual(pendentes.consumir(trava, 'c', 'Pergunta.', agora=1.0, caso='alpha')['categoria'], 'fora_do_escopo')
+
+
+class CamadaDTest(unittest.TestCase):
+    """Item 13, camada d: os dados entre marcas com a origem e o marcador da rodada nas instruções (a varredura do cadastro
+    saiu do lançamento: P69 (a))."""
+    setUp = base.CodexIntegrationTest.setUp
+
+    def perguntar(self):
+        identificador = self.manager.perguntar({'caso': 'alpha', 'pergunta': 'Pergunta técnica sintética.'})['conversa']
+        meta = lambda: self.manager.contexts[identificador]['meta']
+        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ACTIVE)
+        self.addCleanup(lambda: (self.manager.cancelar(identificador), aguardar_fim(self.manager, identificador)))
+        return identificador
+
+    def resposta_da_ferramenta(self, identificador, argumentos):
+        self.manager._request(identificador, {'id': 'pedido-1', 'method': 'item/tool/call',
+                                              'params': {'tool': 'consultar_acervo', 'arguments': argumentos}})
+        return self.manager.rpc.answer('pedido-1')['result']['contentItems'][0]['text']
+
+    def test_rodada_nova_tem_marcas_nas_instrucoes_e_os_dados_delimitados_com_a_origem(self):
+        import instrucoes_mesa
+        identificador = self.perguntar()
+        run = self.manager.contexts[identificador]['run']
+        marcas = ler_json(run / 'registro.json')['travas']
+        self.assertNotEqual(marcas['marca_dados'], marcas['marcador'])
+        # The fixture's prompts are of the legacy mode; a round frozen with the MESA.md 1.6.0 is simulated here.
+        mesa = {'modo': 'mesa', 'blocos': {'sistema': 'INSTRUCAO DA MESA'}, 'versao': '1.6.0'}
+        with patch.object(instrucoes_mesa, 'modo_da_rodada', lambda run: mesa),                 patch.object(instrucoes_mesa, 'desde', lambda instrucoes, versao: True):
+            instrucoes = self.manager._instructions(identificador, run)
+            texto = self.resposta_da_ferramenta(identificador, {'acao': 'buscar', 'consulta': 'Alfabeto'})
+        self.assertIn(marcas['marca_dados'], instrucoes)
+        self.assertIn(marcas['marcador'], instrucoes)
+        self.assertTrue(texto.startswith(f"<<<DADOS {marcas['marca_dados']} · origem: documento D001"))
+        self.assertTrue(texto.endswith(f"<<<FIM DOS DADOS {marcas['marca_dados']}>>>"))
+        self.assertNotIn(marcas['marcador'], texto, 'o marcador nunca vai nos dados')
+        self.assertEqual(json.loads(travas.tirar_delimitadores(texto))['caso_id'], 'alpha', 'o JSON de dentro é o mesmo')
+
+    def test_rodada_anterior_a_1_6_0_segue_como_estava(self):
+        """A 1.5.0 (P93, já integrada) é a última sem marcas: as rodadas que a congelaram seguem como estavam."""
+        import instrucoes_mesa
+        identificador = self.perguntar()
+        run = self.manager.contexts[identificador]['run']
+        mesa_antiga = {'modo': 'mesa', 'blocos': {'sistema': 'INSTRUCAO DA MESA'}, 'versao': '1.5.0'}
+        with patch.object(instrucoes_mesa, 'modo_da_rodada', lambda run: mesa_antiga):  # the real desde decides
+            texto = self.resposta_da_ferramenta(identificador, {'acao': 'buscar', 'consulta': 'Alfabeto'})
+            instrucoes = self.manager._instructions(identificador, run)
+        self.assertTrue(texto.startswith('{'), 'sem marcas')
+        self.assertNotIn('Marcador desta rodada', instrucoes)
+        self.assertTrue(instrucoes.startswith('INSTRUCAO DA MESA'))
 
 
 class RotaTest(DuasRedacoes):
@@ -436,6 +501,36 @@ class PortaNaConversaTest(unittest.TestCase):
         self.assertEqual(self.manager.travas.conferir(trava['id'], 'local', complemento['pergunta'], caso='alpha')['id'],
                          trava['id'], 'a trava continua valendo')
         self.assertFalse([e for e in self.eventos_sem_a_pergunta() if e['enviada_mesmo_assim']])
+        self.manager.cancelar(conversa)
+        aguardar_fim(self.manager, conversa)
+
+    def test_quatro_enviar_mesmo_assim_simultaneos_abrem_uma_conversa_so(self):
+        """R1' da Coruja sobre 69fb20a: a trava é conferida de novo sob a trava das conversas, onde também é gasta."""
+        import threading
+        self.ambiente()
+        self.escopo('fora_do_escopo')
+        trava = self.manager.perguntar({'caso': 'alpha', 'pergunta': PERGUNTA})['trava']
+        self.escopo('apuracao')
+        antes = set(self.manager.contexts)
+        largada, aceitas, recusadas = threading.Barrier(4), [], []
+
+        def enviar():
+            largada.wait()
+            try:
+                aceitas.append(self.manager.perguntar({'caso': 'alpha', 'pergunta': PERGUNTA, 'trava_id': trava['id']}))
+            except ValueError as exc:
+                recusadas.append(erros.codigo_de(str(exc))[0])
+        linhas = [threading.Thread(target=enviar) for _ in range(4)]
+        for linha in linhas:
+            linha.start()
+        for linha in linhas:
+            linha.join(30)
+        self.assertEqual((len(aceitas), recusadas), (1, ['trava_invalida'] * 3))
+        self.assertEqual(len(set(self.manager.contexts) - antes), 1, 'nenhuma conversa vazia')
+        self.assertEqual(sum(1 for e in self.eventos_sem_a_pergunta() if e['enviada_mesmo_assim']), 1)
+        conversa = aceitas[0]['conversa']
+        meta = lambda: self.manager.contexts[conversa]['meta']
+        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ACTIVE)
         self.manager.cancelar(conversa)
         aguardar_fim(self.manager, conversa)
 

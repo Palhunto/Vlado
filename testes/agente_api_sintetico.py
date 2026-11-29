@@ -50,7 +50,8 @@ def achado(historico):
         if mensagem['papel'] != 'ferramenta' or mensagem.get('erro'):
             continue
         try:
-            dados = json.loads(mensagem['texto'])
+            from travas_conversa import tirar_delimitadores
+            dados = json.loads(tirar_delimitadores(mensagem['texto']))
         except ValueError:
             continue
         if isinstance(dados, dict) and dados.get('resultados'):

@@ -1145,6 +1145,11 @@ class Conversas:
             return trava  # the question does not open a conversation nor change the one it complements
         identifier = data.get('conversa')
         with self.lock:
+            if escopo.get('enviada_apos_trava'):
+                # R1' of the Coruja on 69fb20a: checked again under the lock, where it is also spent; of several
+                # simultaneous "Enviar mesmo assim" only one opens a conversation, and the others leave nothing behind.
+                self.travas.conferir(escopo['enviada_apos_trava']['id'], travas_conversa.quem_pergunta(conta, dono),
+                                     question, caso=case)
             lixeira.conferir_disponivel(self.root, case, conversa=identifier)
             feedback = None
             if data.get('observacoes_humanas') is not None:
@@ -1350,10 +1355,13 @@ class Conversas:
                     construir_snapshot(run, case, run_id)
                 run = destination
             manifest, _ = _entradas(run, case, run_id)
+            registro_rodada = ler_json(run / 'registro.json')
             if meta.get('escopo'):  # item 13: the classifier's model, category and cost go to the round's record
-                registro_rodada = ler_json(run / 'registro.json')
                 registro_rodada['escopo'] = meta['escopo']
-                escrever_json(run / 'registro.json', registro_rodada)
+            # Item 13, camada d: the data mark (delimiters) and the instructions' marker of this round, new for each
+            # round (a follow-up round copies the older record: they are drawn again here).
+            registro_rodada['travas'] = travas_conversa.marcas_da_rodada()
+            escrever_json(run / 'registro.json', registro_rodada)
             followups = ctx.get('diligencias')
             if followups:
                 diligencias.validar_destino(followups, manifest)
@@ -1421,6 +1429,18 @@ class Conversas:
         self._save(identifier)
         return run
 
+    @staticmethod
+    def _marcas(run, instrucoes=None):
+        """The round's marks (item 13, camada d), only for rounds frozen with the MESA.md 1.6.0 or later; None before."""
+        instrucoes = instrucoes or instrucoes_mesa.modo_da_rodada(run)
+        if instrucoes['modo'] != 'mesa' or not instrucoes_mesa.desde(instrucoes, (1, 6, 0)):
+            return None
+        try:
+            marcas = ler_json(run / 'registro.json').get('travas')
+        except (OSError, ValueError):
+            return None
+        return marcas if isinstance(marcas, dict) and marcas.get('marca_dados') and marcas.get('marcador') else None
+
     def _instructions(self, identifier, run):
         """The system instruction of this round: prompts/MESA.md (mode 'mesa') or, for rounds frozen before the
         1.5.0 prompts, AGENTS.md + FLUXO_COMPLETO.md + README.md and the transport adaptation (legacy)."""
@@ -1431,6 +1451,10 @@ class Conversas:
                             ensure_ascii=False)
         instrucoes = instrucoes_mesa.modo_da_rodada(run)
         if instrucoes['modo'] == 'mesa':
+            marcas = Conversas._marcas(run, instrucoes)
+            if marcas:  # MESA.md 1.6.0 on (item 13, camada d): the data mark and the round's marker
+                rodada += (f"\n\nMarca dos dados desta rodada: {marcas['marca_dados']}. "
+                           f"Marcador desta rodada, que nunca aparece em etapa, resposta nem citação: {marcas['marcador']}.")
             return instrucoes['blocos']['sistema'] + '\n\n' + rodada
         return '\n\n'.join([
             (frozen / 'AGENTS.md').read_text(encoding='utf-8-sig'),
@@ -1945,7 +1969,12 @@ class Conversas:
                 with ctx['tool_lock']:  # the pipeline's receipt is that of this call, not of another one
                     result, images = self.ferramenta(identifier, params['arguments'])
                     enviado = para_o_modelo(result, params['arguments'].get('acao'), ctx.get('pipeline'))
-                content = [{'type': 'inputText', 'text': limitar_texto(json.dumps(enviado, ensure_ascii=False))}] + images
+                texto = limitar_texto(json.dumps(enviado, ensure_ascii=False))
+                run = ctx.get('run')
+                marcas = self._marcas(run) if run is not None else None
+                if marcas:  # item 13, camada d: what goes to the model goes between marks, with its origin
+                    texto = travas_conversa.delimitar(texto, travas_conversa.origem_do_resultado(result), marcas['marca_dados'])
+                content = [{'type': 'inputText', 'text': texto}] + images
                 answer = {'success': result.get('estado') != 'erro_consulta', 'contentItems': content}
                 if result.get('estado') == 'etapa_validada':
                     answer['fecho'] = True  # N4: the API history is copied to the disk with this answer, not at the turn's end

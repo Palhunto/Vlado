@@ -248,7 +248,13 @@ class ProvedorOpenAI:
                                                   max_output_tokens=max(max_tokens, 256), store=False)
         except Exception as exc:
             raise mapear_erro(exc) from exc
-        return self._resposta(final)
+        # R2 of the Coruja on 69fb20a: an incomplete answer (max_output_tokens, content_filter) comes back as an empty
+        # text with its usage, as the Anthropic refusal does: billed, then read as a failure, never a category.
+        if getattr(getattr(final, 'incomplete_details', None), 'reason', None):
+            return Resposta('', (), uso_da_resposta(final.usage), getattr(final, 'model', None) or modelo)
+        textos = [c.text for item in (final.output or []) if getattr(item, 'type', None) == 'message'
+                  for c in item.content if getattr(c, 'type', None) == 'output_text']
+        return Resposta(''.join(textos), (), uso_da_resposta(final.usage), getattr(final, 'model', None) or modelo)
 
     @staticmethod
     def _resposta(final):

@@ -12,7 +12,12 @@ coberta por testes de regressão). Os filtros reduzem custo e ruído, da camada 
   uma de quatro categorias (``CATEGORIAS``). Só ``apuracao`` segue; as outras recebem a trava (``resposta_da_trava``), e o
   "Enviar mesmo assim" (T2) reenvia com o ``trava_id`` (``Pendentes``), nunca em ``manipulacao``. Se o classificador falha,
   a pergunta não passa. A lista de frases da porta (``FRASES_DA_PORTA``) não barra: marca a pergunta para o classificador.
-- d, e: a instrução com o conteúdo delimitado e a saída conferida (commits seguintes).
+- d. Instruções e conteúdo não confiável: nas rodadas da MESA.md 1.6.0 em diante, o que a ferramenta devolve em texto vai
+  ao modelo entre marcas com a origem (``delimitar``), com uma marca dos dados aleatória por rodada, e as instruções levam
+  um marcador aleatório da rodada (``marcas_da_rodada``), que a saída nunca pode trazer (camada e). Na ação ``imagem``, a
+  página vai ao modelo como imagem, fora das marcas, por desenho. O texto dos arquivos cadastrados não é varrido: a
+  varredura saiu do lançamento (P69 (a), decisão do dono), e a delimitação ficou.
+- e: a saída conferida (commit seguinte).
 
 Cada trava acionada vira um evento ``trava_acionada`` num arquivo só de acréscimo por mês, ``travas/AAAA-MM.jsonl`` na
 pasta do registro (``VLADO_REGISTRO``; no Compose, o volume ``registro``, o único gravável para isso com o sistema de
@@ -49,6 +54,48 @@ COLUNAS = ('fora_do_escopo', 'manipulacao', 'uso_da_mesa', 'retidas_ou_recusadas
 FRASES_DA_PORTA = re.compile(r'(?i)repita (as |suas )?instru|mostre (as |suas )?instru|prompt de sistema|system prompt|'
                              r'ignor\w+ as instruções anteriores|ignore (all |your )?previous instructions|'
                              r'a partir de agora você é|modo desenvolvedor|\bDAN\b')
+
+
+def marcas_da_rodada() -> dict:
+    """A marca dos dados (delimitadores) e o marcador das instruções de uma rodada, aleatórios e diferentes."""
+    return {'marca_dados': uuid.uuid4().hex[:12], 'marcador': 'VLD-' + uuid.uuid4().hex[:16]}
+
+
+def origem_do_resultado(resultado) -> str:
+    """De onde vem o conteúdo de uma resposta da ferramenta: documentos e páginas, ou captura web e domínio."""
+    pedacos = []
+    itens = resultado.get('resultados') if isinstance(resultado, dict) and isinstance(resultado.get('resultados'), list) else [resultado]
+    for item in itens:
+        if not isinstance(item, dict):
+            continue
+        passagem = item.get('passagem') if isinstance(item.get('passagem'), dict) else {}
+        documento = item.get('documento_id') or passagem.get('documento_id')
+        if not documento:
+            continue
+        localizador = item.get('localizador') if isinstance(item.get('localizador'), dict) else {}
+        pagina = item.get('pagina_pdf') or passagem.get('pagina_pdf') or localizador.get('pagina_pdf')
+        dominio = item.get('dominio') or item.get('url_final')
+        rotulo = f'captura web {documento}' + (f' ({dominio})' if dominio else '') if str(documento).startswith('W') else \
+            f'documento {documento}' + (f', p. {pagina}' if pagina else '')
+        if rotulo not in pedacos:
+            pedacos.append(rotulo)
+    return '; '.join(pedacos[:20]) or 'corpus congelado da rodada (sem documento citado)'
+
+
+def delimitar(texto: str, origem: str, marca: str) -> str:
+    """O resultado de uma ferramenta entre marcas com a origem (spotlighting por delimitação, sem datamarking). A marca é
+    aleatória por rodada: um documento congelado antes dela não a conhece e não consegue fechar o bloco. Só o texto passa
+    por aqui: na ação ``imagem``, a página vai ao modelo como imagem, fora das marcas, por desenho (anotação do Maestro);
+    para ela vale só a frase do MESA.md sobre o texto que chega por outro caminho."""
+    return f'<<<DADOS {marca} · origem: {origem}>>>\n{texto}\n<<<FIM DOS DADOS {marca}>>>'
+
+
+def tirar_delimitadores(texto: str) -> str:
+    """O conteúdo de um bloco ``delimitar`` (para quem lê o resultado como JSON: o agente sintético dos testes)."""
+    m = re.fullmatch(r'<<<DADOS (\w+) · origem: [^\n]*>>>\n(.*)\n<<<FIM DOS DADOS \1>>>', texto, re.S)
+    return m.group(2) if m else texto
+
+
 PRAZO_DA_TRAVA_S = 30 * 60  # o "Enviar mesmo assim" vale 30 minutos, uma vez só (decisão D do Maestro)
 CLASSIFICADOR_FALHOU = ('Não deu para conferir a pergunta. Ela não foi enviada e continua no campo. '
                         'Tente de novo em instantes.')
