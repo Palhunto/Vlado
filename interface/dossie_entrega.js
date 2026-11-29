@@ -103,10 +103,16 @@
     if (!texto.publicacao_registrada) motivos.push(t('Registre a publicação para gerar a versão de entrega.'));
     else if (!(texto.resumo?.afirmacoes > 0)) motivos.push(t('O texto ainda não tem afirmações a conferir.'));
     for (const m of motivos) avisos.append(aviso(m, 'atencao'));
-    if (texto.publicacao_registrada && bloqueios.length) {
-      avisos.append(aviso(plural(bloqueios.length, '{n} afirmação sem suporte e sem justificativa impede a entrega.', '{n} afirmações sem suporte e sem justificativa impedem a entrega.')));
+    // As duas listas da entrega (o bloqueio e a fonte protegida) mostram `trecho_na_entrega`, o trecho como sai tarjado. Se as tarjas mudam aqui mesmo (o editor marca um
+    // termo ou desfaz uma tarja), o servidor relê o resumo e as duas listas se redesenham: a tela continua mostrando exatamente o que o PDF traria.
+    const blocoBloqueios = no('div', undefined, 'dossie-bloqueios');
+    const desenharBloqueios = () => {
+      const lista = texto.bloqueios_da_entrega || [];
+      blocoBloqueios.replaceChildren();
+      if (!(texto.publicacao_registrada && lista.length)) return;
+      blocoBloqueios.append(aviso(plural(lista.length, '{n} afirmação sem suporte e sem justificativa impede a entrega.', '{n} afirmações sem suporte e sem justificativa impedem a entrega.')));
       const ul = no('ul', undefined, 'dossie-vinculos');
-      for (const b of bloqueios) {
+      for (const b of lista) {
         const li = no('li', undefined, 'dossie-vinculo'); li.append(no('strong', b.identificador, 'dossie-id'), no('span', `«${b.trecho_na_entrega}»`, 'dossie-trecho'));
         li.append(botao(t('Justificar'), 'secondary', () => {
           window.dispatchEvent(new CustomEvent('dossie-ir-afirmacao', {detail: {caso, textoId: texto.texto_id, identificador: b.identificador, justificar: true}}));
@@ -114,29 +120,42 @@
         }));
         ul.append(li);
       }
-      avisos.append(ul);
-    }
-    const bloqueada = motivos.length > 0 || bloqueios.length > 0 || !podeGerar;
+      blocoBloqueios.append(ul);
+    };
+    avisos.append(blocoBloqueios);
+    desenharBloqueios();
+    const bloqueada = motivos.length > 0 || bloqueios.length > 0 || !podeGerar;   // as tarjas não mudam quem bloqueia a entrega
     if (!podeGerar) avisos.append(aviso(t('Gerar a versão de entrega é do dono e do editor.'), 'info'));
 
     // para quem vai (obrigatório)
     const quem = campo(t('Para quem vai'), entrada('text', 200), t('Obrigatório. Fica registrado na entrega e no PDF.'));
     // fonte protegida: uma linha por afirmação, hash desmarcado
     const caixaProtegida = no('fieldset', undefined, 'dossie-versoes'); caixaProtegida.append(no('legend', t('Fonte protegida')));
-    const marcas = [];
-    if (apoiadas.length) {
-      caixaProtegida.append(no('p', t('Estas afirmações se apoiam em documento de fonte protegida. A imagem e o arquivo desse documento nunca vão. O hash só vai se você marcar.'), 'small dossie-nota'));
-      for (const a of apoiadas) {
-        const r = no('label', undefined, 'dossie-opcao'); const x = entrada('checkbox'); x.value = a.identificador; marcas.push(x);
+    const marcas = [], listaProtegida = no('div', undefined, 'dossie-protegida-lista');
+    const desenharProtegida = () => {
+      const marcadas = new Set(marcas.filter(x => x.checked).map(x => x.value));   // a escolha do hash, por afirmação, sobrevive ao redesenho
+      marcas.length = 0; listaProtegida.replaceChildren();
+      for (const a of texto.apoiadas_em_fonte_protegida || []) {
+        const r = no('label', undefined, 'dossie-opcao'); const x = entrada('checkbox'); x.value = a.identificador; x.checked = marcadas.has(a.identificador); marcas.push(x);
         const t2 = no('span', undefined, 'dossie-opcao-texto'); t2.append(no('span', `${a.identificador} · «${a.trecho_na_entrega}»`), no('span', t('Incluir o hash na entrega'), 'small'));
-        r.append(x, t2); caixaProtegida.append(r);
+        r.append(x, t2); listaProtegida.append(r);
       }
+    };
+    if (apoiadas.length) {
+      caixaProtegida.append(no('p', t('Estas afirmações se apoiam em documento de fonte protegida. A imagem e o arquivo desse documento nunca vão. O hash só vai se você marcar.'), 'small dossie-nota'), listaProtegida);
+      desenharProtegida();
     }
     // tarjas
-    const tarjasLinha = no('p', undefined, 'dossie-tarjas-resumo'); const tarjasCaixa = no('div', undefined, 'dossie-tarjas');
+    const tarjasLinha = no('p', undefined, 'dossie-tarjas-resumo'); const tarjasCaixa = no('div', undefined, 'dossie-tarjas'), estadoDasTarjas = no('div', undefined, 'dossie-estado-tarjas');
     let revisaoAberta = false;
     if (pode('dossie-tarjas')) {
-      const aoMudar = tarjas => { tarjasLinha.textContent = resumoDasTarjas(tarjas); };
+      const aoMudar = async tarjas => {
+        tarjasLinha.textContent = resumoDasTarjas(tarjas);
+        try {
+          const novo = (await D.resumo(caso, texto.texto_id)).textos?.[0];
+          if (novo) { texto.bloqueios_da_entrega = novo.bloqueios_da_entrega; texto.apoiadas_em_fonte_protegida = novo.apoiadas_em_fonte_protegida; desenharBloqueios(); desenharProtegida(); }
+        } catch (erro) { estadoDasTarjas.replaceChildren(aviso(falhaDe(erro), 'erro')); }
+      };
       const rev = revisao({caso, textoId: texto.texto_id, autor, aoMudar});
       const botaoRevisar = botao(t('Revisar as tarjas'), 'secondary', async () => {
         revisaoAberta = !revisaoAberta; botaoRevisar.setAttribute('aria-expanded', String(revisaoAberta));
@@ -144,7 +163,7 @@
       });
       botaoRevisar.setAttribute('aria-expanded', 'false');
       try { tarjasLinha.textContent = resumoDasTarjas(await api('dossie-tarjas', {caso, texto_id: texto.texto_id})); } catch (erro) { tarjasLinha.replaceChildren(aviso(falhaDe(erro), 'erro')); }
-      tarjasCaixa.prepend(tarjasLinha, botaoRevisar);
+      tarjasCaixa.prepend(tarjasLinha, botaoRevisar); tarjasCaixa.append(estadoDasTarjas);
     }
     // os originais
     const originais = entrada('checkbox'); const linhaOriginais = no('label', undefined, 'dossie-opcao');
