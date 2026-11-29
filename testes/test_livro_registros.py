@@ -320,6 +320,7 @@ class ConcorrenciaTest(Base):
             'import sys, uuid\n'
             f'sys.path.insert(0, {str(SCRIPTS)!r})\n'
             'import livro_registros as L\n'
+            "L.registrar_mecanismo('falso', lambda root, caso: {})\n"
             'from pathlib import Path\n'
             f'root = Path({str(self.root)!r})\n'
             'for _ in range(20):\n'
@@ -385,7 +386,7 @@ class AtestadoTest(Base):
         self.h_forjado = hashlib.sha256(self.conteudo('forjado')).hexdigest()
 
     def ativar(self):
-        livro.acrescentar(self.root, CASO, 'ativacao', por='sistema', registros=1, conjunto='0' * 64)
+        livro.acrescentar(self.root, CASO, 'ativacao', por='caso_criado', registros=1, conjunto='0' * 64)
 
     def test_atestado_depois_da_ativacao_nao_legaliza_a_troca_do_ultimo_evento(self):
         self.ativar()
@@ -488,6 +489,50 @@ class LivroEstranhoTest(Base):
         self.arquivo(r, 1).mkdir(parents=True)
         with self.assertRaisesRegex(ValueError, 'não pôde ser lido'):
             livro.encerrar_pendencia(self.root, CASO, n, self.arquivo(r, 1), por='partida')
+
+
+class VocabularioFechadoTest(Base):
+    """B4: nada de texto livre no livro. Nome e frase não cabem; código fechado, hash, número e id no formato do mecanismo, sim."""
+
+    def test_a_ativacao_nao_aceita_nome_de_quem_ativou(self):
+        for por in ('Maria da Silva, fonte do caso', 'operador: maria', '', 'sistema'):
+            with self.subTest(por=por), self.assertRaises(ValueError):
+                livro.acrescentar(self.root, CASO, 'ativacao', por=por, registros=0, conjunto='0' * 64)
+        livro.acrescentar(self.root, CASO, 'ativacao', por='caso_criado', registros=0, conjunto='0' * 64)
+
+    def test_o_registro_so_aceita_o_formato_dos_ids_nunca_um_nome(self):
+        for r in ('Maria.da.Silva_D001', 'Maria', 'f' + 'a' * 32, 'F' + 'a' * 31, 'F' + 'a' * 33, 'F' + 'g' * 32):
+            with self.subTest(r=r), self.assertRaises(ValueError):
+                livro.acrescentar(self.root, CASO, 'atestado', c='falso', r=r, s=1, h='1' * 64)
+        livro.acrescentar(self.root, CASO, 'atestado', c='falso', r=_id(), s=1, h='1' * 64)
+
+    def test_a_colecao_e_um_nome_fechado_ou_um_mecanismo_registrado(self):
+        with self.assertRaises(ValueError):
+            livro.acrescentar(self.root, CASO, 'atestado', c='maria_silva', r=_id(), s=1, h='1' * 64)
+        livro.acrescentar(self.root, CASO, 'atestado', c='origens', r='O' + 'a' * 32, s=1, h='1' * 64)
+
+    def test_a_razao_e_um_codigo_e_so_cabe_onde_o_operador_age(self):
+        r = _id()
+        n = livro.acrescentar(self.root, CASO, 'intencao', c='falso', r=r, s=1, h='1' * 64)
+        for razao in ('a fonte Maria pediu', '', 'x' * 400, ['outra']):
+            with self.subTest(razao=razao), self.assertRaises(ValueError):
+                livro.acrescentar(self.root, CASO, 'abandono', de=n, por='operador', razao=razao)
+        with self.assertRaises(ValueError):
+            livro.acrescentar(self.root, CASO, 'intencao', c='falso', r=_id(), s=1, h='2' * 64, razao='outra')
+        livro.acrescentar(self.root, CASO, 'abandono', de=n, por='operador', razao='queda_na_gravacao')
+
+    def test_a_data_e_inteira_e_existe_nada_vem_depois_dela(self):
+        base = {'n': 1, 'tipo': 'ativacao', 'a': None, 'por': 'caso_criado', 'registros': 0, 'conjunto': '0' * 64}
+        self.assertIsNone(livro.Livro().verificar({**base, 'em': '2026-11-29T12:00:00'}))
+        for em in ('2026-11-29T12:00:00 Maria da Silva', '2026-11-29T12:00:00Z', '2026-13-45T25:61:61', '2026-11-29', 20261129, None):
+            with self.subTest(em=em):
+                self.assertEqual(livro.Livro().verificar({**base, 'em': em}), 'data inválida')
+
+    def test_numeros_com_limite(self):
+        with self.assertRaises(ValueError):
+            livro.acrescentar(self.root, CASO, 'atestado', c='falso', r=_id(), s=10 ** 12, h='1' * 64)
+        with self.assertRaises(ValueError):
+            livro.acrescentar(self.root, CASO, 'ativacao', por='caso_criado', registros=-1, conjunto='0' * 64)
 
 
 class VerificadorTest(Base):

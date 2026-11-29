@@ -13,6 +13,9 @@ O apagamento definitivo leva a ficha junto (uma linha em ``apagamento._escopo``,
 passada: caso que o produto não criou), ``livro_ausente``, ``livro_diferente_da_ficha``, ``ficha_ilegivel`` e ``em_apagamento`` (``apagamento.pendente_do_caso``).
 Todos menos ``inativo`` e ``ativo`` fecham a fonte protegida (o commit 4 a liga): protege todos os documentos.
 
+**Sem texto livre no livro nem na ficha.** Quem ativa é um código (``livro.ATIVADORES``: ``primeira_passada``, ``caso_criado``, ``operador``) e o motivo de um ato do
+operador, um código de ``livro.RAZOES``. Quem operou (o usuário do sistema) e a razão em palavras não são gravados aqui: o livro e a ficha nunca guardam nome.
+
 **Primeira passada** (``passada_da_subida``): na subida do servidor, sob a trava do cadastro e **só depois** de o apagamento ter sido retomado, ativa os casos que
 existem e grava ``ajustes/livro.json`` (``{formato, ativado_em, primeira_passada_em}``, sem id de caso). **Depois dela a partida não ativa caso nenhum:** só o
 produto (caso criado por ele: ``ativar_caso`` na criação) ou o operador (``scripts/ativar_livro.py``). A partida também resolve as pendências do livro: intenção com o
@@ -133,7 +136,7 @@ def ler_ficha(root: Path, caso: str):
     if estado != 'ok':
         return estado, None
     ativacao, ponta = ficha.get('ativacao'), ficha.get('ponta')
-    valida = (ficha.get('formato') == 1 and isinstance(ficha.get('ativado_em'), str) and isinstance(ficha.get('por'), str)
+    valida = (ficha.get('formato') == 1 and isinstance(ficha.get('ativado_em'), str) and isinstance(ficha.get('por'), str) and ficha['por'] in livro.ATIVADORES
               and isinstance(ativacao, dict) and isinstance(ativacao.get('n'), int) and isinstance(ativacao.get('hash'), str)
               and HASH.fullmatch(ativacao['hash']) and isinstance(ponta, dict) and isinstance(ponta.get('linhas'), int))
     return ('ok', ficha) if valida else ('ilegivel', None)
@@ -226,8 +229,10 @@ def ativar_caso(root: Path, caso: str, *, por: str, razao=None, reativar: bool =
     if estado != 'ausente' and not reativar:
         raise ValueError('O livro desta apuração já foi ativado; só o operador o reativa.' if estado == 'ok'
                          else 'A ficha de ativação desta apuração está ilegível; só o operador a refaz.')
-    if not (isinstance(por, str) and 0 < len(por.strip()) <= 120):
-        raise ValueError('Informe quem ativa o livro.')
+    if not (isinstance(por, str) and por in livro.ATIVADORES):
+        raise ValueError('Informe quem ativa o livro: um dos códigos ' + ', '.join(sorted(livro.ATIVADORES)) + '.')
+    if razao is not None and not (isinstance(razao, str) and razao in livro.RAZOES):
+        raise ValueError('A razão tem de ser um dos códigos ' + ', '.join(sorted(livro.RAZOES)) + '.')
     limpar_temporarios(root)
     arquivo = livro._pasta(root, caso) / livro.NOME
     estado_do_livro, reescrito = livro._carregar(arquivo)
@@ -247,7 +252,7 @@ def ativar_caso(root: Path, caso: str, *, por: str, razao=None, reativar: bool =
             if not atual or (atual['s'], atual['h']) != (a['s'], a['h']):
                 linhas.append(('atestado', a))
         extras = {'razao': razao} if razao else {}
-        linhas.append(('ativacao', {'por': por.strip(), 'registros': len(atestados), 'conjunto': _conjunto(atestados), 'divergentes': divergentes, **extras}))
+        linhas.append(('ativacao', {'por': por, 'registros': len(atestados), 'conjunto': _conjunto(atestados), 'divergentes': divergentes, **extras}))
     if linhas:
         livro.acrescentar_varias(root, caso, linhas)
     registro, _ = livro._carregar(arquivo)
@@ -307,7 +312,7 @@ def passada_da_subida(root: Path, retomado) -> dict:
             continue
         estado, _ = ler_ficha(root, caso)
         if estado == 'ausente' and primeira:
-            ativar_caso(root, caso, por='sistema: primeira passada do servidor')
+            ativar_caso(root, caso, por='primeira_passada')
             resumo['ativados'] += 1
         elif estado == 'ok':
             for chave, valor in resolver_pendencias_da_subida(root, caso).items():
@@ -321,8 +326,8 @@ def passada_da_subida(root: Path, retomado) -> dict:
 def reconciliar(root: Path, caso: str, *, razao: str) -> dict:
     """Operador: aceita no livro os eventos que existem no disco **além** do que o livro viu (uma versão antiga do programa grava evento sem linha), só se a
     leitura do mecanismo aceita o histórico. **Não** reconcilia evento trocado nem retirado (isso continua sendo acusado). Grava ``reconciliacao`` (por ``operador``)."""
-    if not (isinstance(razao, str) and razao.strip()):
-        raise ValueError('Informe a razão da reconciliação.')
+    if not (isinstance(razao, str) and razao in livro.RAZOES):
+        raise ValueError('Informe a razão da reconciliação: um dos códigos ' + ', '.join(sorted(livro.RAZOES)) + '.')
     estado, _ = ler_ficha(root, caso)
     if estado != 'ok':
         raise ValueError('O livro desta apuração não está ativado.')
@@ -351,7 +356,7 @@ def reconciliar(root: Path, caso: str, *, razao: str) -> dict:
         except OSError:
             recusados += 1
             continue
-        linhas.append(('reconciliacao', {'c': nome, 'r': r, 's': len(eventos), 'h': hash_do_ultimo, 'por': 'operador', 'razao': razao.strip()}))
+        linhas.append(('reconciliacao', {'c': nome, 'r': r, 's': len(eventos), 'h': hash_do_ultimo, 'por': 'operador', 'razao': razao}))
     if linhas:
         livro.acrescentar_varias(root, caso, linhas)
     return {'reconciliados': len(linhas), 'recusados': recusados}
@@ -359,10 +364,10 @@ def reconciliar(root: Path, caso: str, *, razao: str) -> dict:
 
 def encerrar_pendencia_do_operador(root: Path, caso: str, registro: str, *, razao: str) -> str:
     """Operador: encerra a pendência de um registro (``confirmada`` se o evento bate, ``abandonada`` se não há evento). Razão obrigatória, gravada no livro."""
-    if not (isinstance(razao, str) and razao.strip()):
-        raise ValueError('Informe a razão.')
+    if not (isinstance(razao, str) and razao in livro.RAZOES):
+        raise ValueError('Informe a razão: um dos códigos ' + ', '.join(sorted(livro.RAZOES)) + '.')
     achadas = [p for p in livro.pendencias(root, caso) if p['r'] == registro]
     if not achadas:
         raise ValueError('Esse registro não tem gravação pendente.')
     p = achadas[0]
-    return livro.encerrar_pendencia(root, caso, p['n'], _caminho_do_evento(root, caso, p['c'], p['r'], p['s']), por='operador', razao=razao.strip())
+    return livro.encerrar_pendencia(root, caso, p['n'], _caminho_do_evento(root, caso, p['c'], p['r'], p['s']), por='operador', razao=razao)

@@ -12,6 +12,11 @@ apagar a pasta do registro passa sem aviso (``.maestro/equipe/LEVANTAMENTO_ANCOR
 - ``confirmacao`` (de): o evento da intenção ``de`` está no lugar. Vem **depois** do rename.
 - ``abandono`` (de, por): a intenção ``de`` não virou evento. ``por``: ``gravacao`` (a falha foi vista na própria chamada), ``partida``,
   ``pessoa`` (uma nova gravação humana do mesmo registro) ou ``operador``.
+
+**Nada de texto livre (B4).** A coleção (``c``) é um dos nomes fechados de ``COLECOES`` (ou um mecanismo registrado); o id do registro (``r``) é o formato das
+coleções (uma letra e 32 hexadecimais); ``por`` é um código (``POR``; na ativação, ``ATIVADORES``); o motivo de um ato do operador (``razao``) é um código de
+``RAZOES``; ``em`` é uma data UTC completa e válida. Nome de pessoa, de fonte ou de arquivo e frase digitada **não cabem**: o livro recusa a linha. A razão
+em palavras de quem opera fica fora do livro.
 - ``ativacao`` (por, registros, conjunto), ``atestado`` (c, r, s, h), ``reconciliacao`` (c, r, s, h, por): o que o commit 3 usa; o núcleo já os lê.
   O ``atestado`` é o retrato da ativação: só vale **antes** da linha de ``ativacao`` (que fecha o conjunto), nunca sobre um registro com gravação pendente
   e só para uma sequência **maior** que a que o livro já viu: nunca troca nem encurta um registro. Depois da ativação, só a ``reconciliacao`` (operador)
@@ -57,11 +62,16 @@ NOME = 'livro.jsonl'
 TRAVA = '.livro.trava'
 ESPERA = 20.0
 ID_CASO = re.compile(r'[a-z0-9][a-z0-9_-]{0,63}')
-ID_REGISTRO = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}')
-COLECAO = re.compile(r'[a-z][a-z0-9_]{0,39}')
+ID_REGISTRO = re.compile(r'[A-Z][a-f0-9]{32}')  # o formato dos ids das coleções: uma letra de prefixo e 32 hexadecimais; nunca um nome
 HASH = re.compile(r'[a-f0-9]{64}')
 UTC = re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}')
-POR = {'gravacao', 'partida', 'pessoa', 'operador', 'sistema'}
+# Nada de texto livre no livro (B4): coleção, motivo e quem agiu são códigos fechados; o resto é número, hash e id no formato do mecanismo.
+COLECOES = frozenset({'origens', 'conferencias_ocr', 'contatos_outro_lado', 'publicacoes', 'dossies', 'redacao', 'hipoteses', 'perguntas', 'linha_do_tempo',
+                      'entidades', 'relacoes', 'sugestoes', 'tabelas', 'tarjas', 'lai', 'diligencias', 'revisao_humana'})  # mais as registradas por ``registrar_mecanismo``
+POR = frozenset({'gravacao', 'partida', 'pessoa', 'operador', 'sistema'})  # quem encerrou uma intenção ou reconciliou
+ATIVADORES = frozenset({'primeira_passada', 'caso_criado', 'operador'})    # quem ativou o livro do caso
+RAZOES = frozenset({'ficha_perdida', 'livro_perdido', 'versao_antiga', 'queda_na_gravacao', 'conferido_a_mao', 'outra'})  # o motivo de um ato do operador
+LIMITE_NUMERO = 10 ** 9
 CAMPOS = {
     'intencao': {'c', 'r', 's', 'h'},
     'confirmacao': {'de'},
@@ -89,6 +99,21 @@ def _agora() -> str:
 
 def _serializar(linha: dict) -> bytes:
     return json.dumps(linha, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')
+
+
+def _data_valida(valor) -> bool:
+    """``AAAA-MM-DDTHH:MM:SS`` inteira (nada depois) e uma data que existe."""
+    if not (isinstance(valor, str) and UTC.fullmatch(valor)):
+        return False
+    try:
+        datetime.strptime(valor, '%Y-%m-%dT%H:%M:%S')
+    except ValueError:
+        return False
+    return True
+
+
+def _inteiro(valor, minimo: int) -> bool:
+    return isinstance(valor, int) and not isinstance(valor, bool) and minimo <= valor <= LIMITE_NUMERO
 
 
 def _sha(dados: bytes) -> str:
@@ -130,16 +155,16 @@ class Livro:
             return 'número fora de ordem'
         if linha['a'] != self.ultimo_hash:
             return 'cadeia quebrada'
-        if not (isinstance(linha['em'], str) and UTC.match(linha['em'])):
+        if not _data_valida(linha['em']):
             return 'data inválida'
-        if 'razao' in linha and not (isinstance(linha['razao'], str) and len(linha['razao']) <= 500):
+        if 'razao' in linha and not (tipo in ('ativacao', 'abandono', 'reconciliacao') and isinstance(linha['razao'], str) and linha['razao'] in RAZOES):
             return 'razão inválida'
-        if 'divergentes' in linha and not (isinstance(linha['divergentes'], int) and not isinstance(linha['divergentes'], bool) and linha['divergentes'] >= 0):
+        if 'divergentes' in linha and not (tipo == 'ativacao' and _inteiro(linha['divergentes'], 0)):
             return 'campos inválidos'
         if tipo in ('intencao', 'atestado', 'reconciliacao'):
             c, r, s, h = linha['c'], linha['r'], linha['s'], linha['h']
-            if not (isinstance(c, str) and COLECAO.fullmatch(c) and isinstance(r, str) and ID_REGISTRO.fullmatch(r)
-                    and isinstance(s, int) and not isinstance(s, bool) and s >= 1 and isinstance(h, str) and HASH.fullmatch(h)):
+            if not (isinstance(c, str) and (c in COLECOES or c in _MECANISMOS) and isinstance(r, str) and ID_REGISTRO.fullmatch(r)
+                    and _inteiro(s, 1) and isinstance(h, str) and HASH.fullmatch(h)):
                 return 'campos inválidos'
             atual = self.registros.get((c, r))
             aberta = any(v['c'] == c and v['r'] == r for v in self.abertas.values())
@@ -163,7 +188,7 @@ class Livro:
             if tipo == 'abandono' and not (isinstance(linha['por'], str) and linha['por'] in POR):
                 return 'campos inválidos'
         elif tipo == 'ativacao':
-            if not (isinstance(linha['por'], str) and 0 < len(linha['por']) <= 120 and isinstance(linha['registros'], int)
+            if not (isinstance(linha['por'], str) and linha['por'] in ATIVADORES and _inteiro(linha['registros'], 0)
                     and isinstance(linha['conjunto'], str) and HASH.fullmatch(linha['conjunto'])):
                 return 'campos inválidos'
             if self.ativacao is not None:
