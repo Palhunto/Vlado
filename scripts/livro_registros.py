@@ -276,11 +276,11 @@ def _carregar(caminho: Path, usar_cache: bool = True):
     disco: o arquivo que é uma pasta, a pasta do livro que é um arquivo ou um erro de leitura dão um livro ilegível (vale como quebrado) e, se este
     processo já tinha lido o livro, «reescrito» sobre o mapa que ele guarda."""
     chave = _chave(caminho)
-    if not caminho.parent.parent.is_dir():  # o caso não existe (foi apagado): não há livro, e o que este processo guardava dele não vale mais
-        with _MEMO:
-            _CACHE.pop(chave, None)
-        return Livro(), False
     try:
+        if not caminho.parent.parent.is_dir():  # o caso não existe (foi apagado): não há livro, e o que este processo guardava dele não vale mais
+            with _MEMO:
+                _CACHE.pop(chave, None)
+            return Livro(), False
         if caminho.parent.exists() and not caminho.parent.is_dir():
             raise NotADirectoryError(os.fspath(caminho.parent))
         dados = _ler_bytes(caminho)
@@ -333,9 +333,9 @@ def esquecer_caso(root: Path, caso) -> None:
 
 @contextmanager
 def _travado(pasta: Path):
-    if not pasta.parent.is_dir():  # gravar num caso apagado não recria casos/<caso>
-        raise ValueError('Apuração não encontrada.')
     try:
+        if not pasta.parent.is_dir():  # gravar num caso apagado não recria casos/<caso>
+            raise ValueError('Apuração não encontrada.')
         pasta.mkdir(exist_ok=True)
     except OSError:
         raise ValueError(MENSAGEM_QUEBRADO) from None
@@ -669,14 +669,15 @@ def conferir_conjunto(root: Path, caso, colecao: str, ids_no_disco) -> list[dict
 def com_segunda_leitura(root: Path, caso, conferir_uma_vez) -> list[dict]:
     """Roda ``conferir_uma_vez()`` e, se ela achar **adulteração**, roda de novo **sob a trava do livro**: o livro e o disco são lidos em instantes diferentes e
     quem grava entre uma leitura e a outra (uma gravação em curso) parece adulteração. Sob a trava ninguém acrescenta linha durante a segunda passada: só o
-    que continua errado sobra. Se a trava não vier (ocupada) ou o caso não existir mais, vale a primeira leitura. **Não** chame de dentro de uma ``gravacao``."""
+    que continua errado sobra. Se a trava não vier (ocupada, ou o sistema nega abri-la: pasta no lugar do arquivo, volume só para leitura, sem permissão) ou o
+    caso não existir mais, vale a primeira leitura: o verificador devolve problema, nunca lança. **Não** chame de dentro de uma ``gravacao``."""
     achados = conferir_uma_vez()
     if any(a['gravidade'] == 'adulteracao' for a in achados):
         try:
             with _travado(_pasta(root, caso)):
                 achados = conferir_uma_vez()
-        except ValueError:
-            pass
+        except (ValueError, OSError):
+            pass  # trava ocupada, caso sumido, trava que é pasta, volume só para leitura (o backup), sem permissão: vale a primeira leitura
     return achados
 
 

@@ -645,6 +645,70 @@ class CorridaTest(Base):
         self.assertEqual(livro.encerrar_pendencia(self.root, CASO, n2, self.root / 'nao-existe.json', por='partida'), 'abandonada')
 
 
+class SegundaLeituraNegadaTest(Base):
+    """B3' da Coruja: com adulteração, a segunda leitura pega a trava; se o sistema nega abri-la, vale a primeira leitura e o verificador devolve o problema, não lança."""
+
+    def setUp(self):
+        super().setUp()
+        self.r = _id()
+        self.gravar(self.r, 1, 'x')
+        self.arquivo(self.r, 1).write_bytes(self.conteudo('forjado'))  # evento trocado: adulteração
+        livro.esquecer_cache()
+
+    def achados(self):
+        todos = livro.conferir(self.root, CASO)
+        verificado = livro.verificar(self.root, CASO)
+        return [(p['problema'], p['gravidade']) for p in todos], [(p['problema'], p['gravidade']) for p in verificado['problemas']]
+
+    def negar_a_trava(self, erro):
+        real = os.open
+
+        def negado(caminho, *argumentos, **opcoes):
+            if Path(caminho).name == livro.TRAVA:
+                raise erro
+            return real(caminho, *argumentos, **opcoes)
+        from unittest import mock
+        return mock.patch.object(livro.os, 'open', side_effect=negado)
+
+    def test_a_trava_que_e_uma_pasta_nao_faz_o_verificador_lancar(self):
+        trava = self.caminho().parent / livro.TRAVA
+        trava.unlink()
+        trava.mkdir()
+        self.assertEqual(self.achados(), ([('evento_diferente', 'adulteracao')], [('evento_diferente', 'adulteracao')]))
+
+    def test_o_sistema_negar_abrir_a_trava_nao_faz_o_verificador_lancar(self):
+        with self.negar_a_trava(PermissionError(13, 'Permission denied')):
+            self.assertEqual(self.achados(), ([('evento_diferente', 'adulteracao')], [('evento_diferente', 'adulteracao')]))
+
+    def test_copia_so_para_leitura_integra_da_nada_e_adulterada_da_o_problema(self):
+        """O operador confere o backup, montado só para leitura: não consegue abrir a trava para escrever (EROFS)."""
+        import errno
+        self.arquivo(self.r, 1).write_bytes(self.conteudo('x'))  # a cópia íntegra
+        with self.negar_a_trava(OSError(errno.EROFS, 'Read-only file system')):
+            self.assertEqual(self.achados(), ([], []))
+            self.arquivo(self.r, 1).write_bytes(self.conteudo('forjado'))  # a cópia adulterada
+            self.assertEqual(self.achados(), ([('evento_diferente', 'adulteracao')], [('evento_diferente', 'adulteracao')]))
+
+    def test_sem_permissao_na_pasta_do_caso_nao_faz_o_verificador_lancar(self):
+        from unittest import mock
+        alvo = self.root / 'casos' / CASO
+        real = Path.is_dir
+
+        def sem_permissao(este):
+            if este == alvo:
+                raise PermissionError(13, 'Permission denied')
+            return real(este)
+        livro.esquecer_cache()
+        with mock.patch.object(Path, 'is_dir', autospec=True, side_effect=sem_permissao):
+            achados, verificado = self.achados()
+            ponta = livro.ponta(self.root, CASO)
+        self.assertEqual(achados, [('livro_ilegivel', 'adulteracao')])
+        self.assertEqual(verificado, [('livro_ilegivel', 'adulteracao')])
+        self.assertEqual(ponta, {'linhas': 0, 'hash': None})
+        with mock.patch.object(Path, 'is_dir', autospec=True, side_effect=sem_permissao), self.assertRaises(ValueError):
+            livro.acrescentar(self.root, CASO, 'intencao', c='falso', r=_id(), s=1, h='1' * 64)
+
+
 class VerificadorTest(Base):
     def test_a_cli_imprime_a_ponta_e_sai_com_1_so_se_houver_adulteracao(self):
         import contextlib
