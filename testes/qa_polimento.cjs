@@ -63,7 +63,7 @@ const [origin, output, chrome] = process.argv.slice(2);
     // The citation is a chip with the page; one click opens that page of the original and its source card.
     const citation = page.locator('.codex-answer button.source-citation');
     assert.equal(await citation.innerText(), 'p. 1');
-    assert.equal(await citation.getAttribute('aria-label'), 'Ver página 1 no original: Fato relevante de 05/05/2005');
+    assert.equal(await citation.getAttribute('aria-label'), 'Ver página 1 no original: Fato relevante de 05/06/2005');
     await citation.click();
     await page.locator('#original-dialogo[open]').waitFor();
     assert.match(await page.locator('#original-localizacao').innerText(), /Página física 1 do PDF/);

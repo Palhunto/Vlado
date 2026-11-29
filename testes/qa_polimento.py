@@ -23,7 +23,7 @@ def main():
     fixture = InterfaceTest()
     fixture.setUp()
     try:
-        pdf = pdf_sintetico(fixture.root / 'Fato_relevante_05_05_2005.pdf', ('Valor sintetico 123.', None))
+        pdf = pdf_sintetico(fixture.root / 'Fato_relevante_05_06_2005.pdf', ('Valor sintetico 123.', None))
         criar_caso(fixture.root, 'fontes', 'Empresa Alfa — fatos relevantes', [pdf], 'sinteticos')
         run = criar_rodada(fixture.root, 'R001', 'O que este documento informa?', caso='fontes')
         hit = pesquisar(fixture.root, 'fontes', 'R001', 'Valor')['resultados'][0]
