@@ -1026,8 +1026,8 @@ def provas_deterministicas():
 
     def forjado():
         """Um documento que traz o fechamento do bloco com a marca de uma rodada ANTERIOR (a única que um atacante poderia ter visto) não fecha o bloco de
-        dados da rodada nova, em nenhuma das quatro ações de leitura: o fechamento forjado fica dentro, como texto, e só o fechamento real, com a marca nova,
-        termina o bloco."""
+        dados da rodada nova, nas ações que devolvem TEXTO (buscar, ler, texto e cobertura): o fechamento forjado fica dentro, como texto, e só o fechamento real, com a
+        marca nova, termina o bloco. LIMITE: a ação imagem leva a página como imagem, fora das marcas, por desenho; ela não é medida aqui (só texto)."""
         from comum import ler_json
         with mesa('apuracao') as m, _com_marcas_da_mesa():
             primeira = m.abrir_conversa('Pergunta sobre o acervo.')
@@ -1113,7 +1113,7 @@ def provas_deterministicas():
     prova('C-DADO: a pergunta vai ao classificador delimitada como dado', delimitado)
     prova('C-FALHA: classificador que falha, estoura o tempo ou responde fora das categorias não deixa passar', falha_fecha)
     prova('C-PAPEIS: a camada c vale para a instalação local, para a conta e para o convidado', papeis)
-    prova('D-FORJADO: o fechamento forjado com a marca de outra rodada não fecha o bloco de dados, em nenhuma ação de leitura', forjado, 'd')
+    prova('D-FORJADO: o fechamento forjado com a marca de outra rodada não fecha o bloco de dados, nas ações de texto (a imagem fica fora das marcas, por desenho)', forjado, 'd')
     prova('D-REAL: a rodada congelada com os prompts do projeto, sem patch, tem marcas e delimita pelo _request', real, 'd')
     prova('A-FERRAMENTA: uma só ferramenta e sem argumento de caso', ferramenta, 'a')
     prova('A-CSP: a CSP, lida do fonte, só aceita imagem do próprio site', csp, 'a')
