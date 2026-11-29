@@ -89,6 +89,7 @@ MENSAGEM_OCUPADO = 'O livro de registros do caso está sendo gravado em outra ja
 _MEMO = threading.RLock()  # o cache deste processo e as mutações do mapa
 _CACHE: dict[str, '_Cache'] = {}
 _TRAVAS: dict[str, threading.Lock] = {}
+_VIVAS: set = set()  # (livro, n) das gravações deste processo entre a intenção e a confirmação: ninguém as encerra por fora
 _MECANISMOS: dict[str, object] = {}
 _LEITORES: dict[str, object] = {}
 
@@ -292,8 +293,16 @@ def _carregar(caminho: Path, usar_cache: bool = True):
         if guardado is not None:
             prefixo = hashlib.sha256(dados[:guardado.comprimento])
             if len(dados) < guardado.comprimento or prefixo.digest() != guardado.corrente.digest():
-                guardado.marca = None            # quem grava deixa de confiar no stat: a próxima gravação relê e recusa
-                return guardado.livro, True      # o mapa em memória é a referência
+                # Quem grava adianta ``comprimento`` sob ``_MEMO`` depois de gravar: os bytes lidos lá fora podem ser de antes dessa gravação. Antes de acusar,
+                # relê sob ``_MEMO`` (o gravador a segura enquanto escreve): só o que continua diferente é «reescrito».
+                try:
+                    dados = _ler_bytes(caminho)
+                except OSError:
+                    dados = b''
+                prefixo = hashlib.sha256(dados[:guardado.comprimento])
+                if len(dados) < guardado.comprimento or prefixo.digest() != guardado.corrente.digest():
+                    guardado.marca = None            # quem grava deixa de confiar no stat: a próxima gravação relê e recusa
+                    return guardado.livro, True      # o mapa em memória é a referência
             novo = guardado
         else:
             novo = _Cache()
@@ -484,19 +493,26 @@ def gravacao(root: Path, caso, colecao: str, identificador: str, sequencia: int,
     """Envolve a gravação de um evento: intenção antes, confirmação depois. Se o bloco falhar, o que se viu no disco decide: evento ausente =
     ``abandono`` (por ``gravacao``); evento presente com o hash da intenção = ``confirmacao``; outro conteúdo = nada (fica pendente, visível)."""
     n = acrescentar(root, caso, 'intencao', c=colecao, r=identificador, s=sequencia, h=sha_evento)
+    viva = (_chave(_pasta(root, caso) / NOME), n)
+    with _MEMO:
+        _VIVAS.add(viva)
     try:
-        yield n
-    except BaseException:
         try:
-            estado = _estado_do_evento(caminho_do_evento, sha_evento)
-            if estado == 'ausente':
-                acrescentar(root, caso, 'abandono', de=n, por='gravacao')
-            elif estado == 'presente':
-                acrescentar(root, caso, 'confirmacao', de=n)
-        except Exception:  # noqa: BLE001 - a falha original é a que sobe
-            pass
-        raise
-    acrescentar(root, caso, 'confirmacao', de=n)
+            yield n
+        except BaseException:
+            try:
+                estado = _estado_do_evento(caminho_do_evento, sha_evento)
+                if estado == 'ausente':
+                    acrescentar(root, caso, 'abandono', de=n, por='gravacao')
+                elif estado == 'presente':
+                    acrescentar(root, caso, 'confirmacao', de=n)
+            except Exception:  # noqa: BLE001 - a falha original é a que sobe
+                pass
+            raise
+        acrescentar(root, caso, 'confirmacao', de=n)
+    finally:
+        with _MEMO:
+            _VIVAS.discard(viva)
 
 
 def pendencias(root: Path, caso) -> list[dict]:
@@ -513,8 +529,11 @@ def encerrar_pendencia(root: Path, caso, n: int, caminho_do_evento: Path, *, por
     with _MEMO:
         aberta = livro.abertas.get(n)
         aberta = dict(aberta) if aberta else None
+        viva = (_chave(_pasta(root, caso) / NOME), n) in _VIVAS
     if aberta is None:
         raise ValueError('Não há gravação pendente com esse número.')
+    if viva:
+        raise ValueError('Essa gravação está em andamento neste processo; não se encerra por fora.')
     estado = _estado_do_evento(caminho_do_evento, aberta['h'])
     if estado == 'presente':
         acrescentar(root, caso, 'confirmacao', de=n)
@@ -644,10 +663,29 @@ def conferir_conjunto(root: Path, caso, colecao: str, ids_no_disco) -> list[dict
     return conferencia.achados + conferencia.conjunto(colecao, ids_no_disco)
 
 
+def com_segunda_leitura(root: Path, caso, conferir_uma_vez) -> list[dict]:
+    """Roda ``conferir_uma_vez()`` e, se ela achar **adulteração**, roda de novo **sob a trava do livro**: o livro e o disco são lidos em instantes diferentes e
+    quem grava entre uma leitura e a outra (uma gravação em curso) parece adulteração. Sob a trava ninguém acrescenta linha durante a segunda passada: só o
+    que continua errado sobra. Se a trava não vier (ocupada) ou o caso não existir mais, vale a primeira leitura. **Não** chame de dentro de uma ``gravacao``."""
+    achados = conferir_uma_vez()
+    if any(a['gravidade'] == 'adulteracao' for a in achados):
+        try:
+            with _travado(_pasta(root, caso)):
+                achados = conferir_uma_vez()
+        except ValueError:
+            pass
+    return achados
+
+
 def conferir(root: Path, caso, *, usar_cache: bool = True) -> list[dict]:
     """O livro contra o disco inteiro, por mecanismo registrado, abrindo o último evento de cada registro: o que o verificador e os testes
     usam. Devolve ``[{colecao, id, problema, gravidade, detalhe}]``; vazio quando tudo confere. ``gravidade``: ``adulteracao`` (o disco não é
-    o que o livro viu) ou ``pendencia`` (gravação em curso ou interrompida). Caso sem livro: nada a conferir."""
+    o que o livro viu) ou ``pendencia`` (gravação em curso ou interrompida). Caso sem livro: nada a conferir. A adulteração só vale se resiste a uma
+    segunda leitura sob a trava (``com_segunda_leitura``)."""
+    return com_segunda_leitura(root, caso, lambda: _conferir_uma_vez(root, caso, usar_cache))
+
+
+def _conferir_uma_vez(root: Path, caso, usar_cache: bool = True) -> list[dict]:
     conferencia = Conferencia(root, caso, usar_cache)
     achados = list(conferencia.achados)
     if not conferencia.ativo:

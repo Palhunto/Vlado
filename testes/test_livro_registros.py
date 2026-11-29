@@ -51,7 +51,9 @@ class Base(unittest.TestCase):
         destino = self.arquivo(registro, sequencia)
         with livro.gravacao(self.root, CASO, 'falso', registro, sequencia, hashlib.sha256(dados).hexdigest(), destino):
             destino.parent.mkdir(parents=True, exist_ok=True)
-            destino.write_bytes(dados)
+            temporario = destino.with_suffix('.tmp')  # o evento entra por rename, como no produto: ninguém o vê pela metade
+            temporario.write_bytes(dados)
+            os.replace(temporario, destino)
         return destino
 
     def problemas(self, **opcoes):
@@ -569,6 +571,78 @@ class CasoApagadoTest(Base):
         livro.esquecer_caso(self.root, CASO)
         self.gravar(_id(), 1, 'depois')
         self.assertEqual(self.problemas(), [])
+
+
+class CorridaTest(Base):
+    """R1: quem lê, concorrendo com quem grava, não acusa adulteração que não houve."""
+
+    def test_arquivo_lido_antes_da_gravacao_terminar_nao_e_reescrito(self):
+        from unittest import mock
+        self.gravar(_id(), 1, 'x')
+        self.gravar(_id(), 1, 'y')
+        livro.ponta(self.root, CASO)  # o cache está cheio
+        real = livro._ler_bytes
+        chamadas = []
+
+        def curto_na_primeira(caminho):
+            chamadas.append(1)
+            dados = real(caminho)
+            return dados[:len(dados) // 2] if len(chamadas) == 1 else dados
+        with mock.patch.object(livro, '_ler_bytes', side_effect=curto_na_primeira):
+            conferencia = livro.Conferencia(self.root, CASO)
+        self.assertEqual(conferencia.achados, [], 'os bytes lidos eram de antes da gravação que terminou: relê sob a trava do cache antes de acusar')
+
+    def test_a_adulteracao_que_some_na_segunda_leitura_nao_e_acusada_e_a_que_fica_e(self):
+        r = _id()
+        self.gravar(r, 1, 'x')
+        leituras = []
+
+        def pastas_instavel(root, caso):
+            leituras.append(1)
+            return {} if len(leituras) == 1 else {p.name: p for p in self.base.glob('F*')}
+        livro.registrar_mecanismo('falso', pastas_instavel)
+        self.assertEqual(livro.conferir(self.root, CASO), [], 'a primeira listagem era de antes da gravação')
+        self.assertGreaterEqual(len(leituras), 2)
+        self.arquivo(r, 1).unlink()
+        livro.registrar_mecanismo('falso', self.pastas)
+        self.assertEqual(self.problemas(), [('registro_ausente', 'adulteracao')], 'o que persiste na segunda leitura continua acusado')
+
+    def test_leitores_concorrendo_com_quem_grava_nunca_acusam_adulteracao(self):
+        parar = threading.Event()
+        falsos = []
+
+        def ler():
+            while not parar.is_set():
+                try:
+                    falsos.extend(p for p in livro.conferir(self.root, CASO) if p['gravidade'] == 'adulteracao')
+                except Exception as erro:  # noqa: BLE001 - a exceção também reprova o teste
+                    falsos.append(repr(erro))
+        leitores = [threading.Thread(target=ler) for _ in range(3)]
+        for fio in leitores:
+            fio.start()
+        try:
+            for _ in range(25):
+                self.gravar(_id(), 1, 'x')
+        finally:
+            parar.set()
+            for fio in leitores:
+                fio.join()
+        self.assertEqual(falsos, [])
+        self.assertEqual(livro.verificar(self.root, CASO)['problemas'], [])
+
+    def test_encerrar_a_pendencia_de_uma_gravacao_viva_neste_processo_e_recusado(self):
+        r = _id()
+        dados = self.conteudo('x')
+        destino = self.arquivo(r, 1)
+        with livro.gravacao(self.root, CASO, 'falso', r, 1, hashlib.sha256(dados).hexdigest(), destino) as n:
+            with self.assertRaisesRegex(ValueError, 'em andamento'):
+                livro.encerrar_pendencia(self.root, CASO, n, destino, por='partida')
+            destino.parent.mkdir(parents=True)
+            destino.write_bytes(dados)
+        self.assertEqual(self.problemas(), [])
+        self.assertEqual(livro._carregar(self.caminho())[0].abandonos, [])
+        n2 = livro.acrescentar(self.root, CASO, 'intencao', c='falso', r=_id(), s=1, h='1' * 64)
+        self.assertEqual(livro.encerrar_pendencia(self.root, CASO, n2, self.root / 'nao-existe.json', por='partida'), 'abandonada')
 
 
 class VerificadorTest(Base):
