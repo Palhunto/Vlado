@@ -24,3 +24,5 @@ test_contraste_wcag_navegador
 test_mesa_ao_quadro
 # Caminho inteiro da Mesa ao quadro nos dois modos de instrução (Viga, T3/P48): modo mesa e modo legado, servidor real e provedor simulado, sem rede; cerca de 55 s.
 test_mesa_ao_quadro_modos
+# Adulteração de histórico nos 17 mecanismos (P66, item F); cerca de 2 min. A fumaça de três mecanismos está na suíte rápida (test_adulteracao_historico_fumaca).
+test_adulteracao_historico
