@@ -173,3 +173,24 @@ test('em inglês: o cartão, o contador, os botões e o apoio saem traduzidos', 
   assert.match(texto(mesa.doc.querySelector('#fontes-web-lista .sites-removidos h4')), /From websites removed from the list/);
   assert.match(texto(mesa.$('fontes-web-historico')), /Website history/);
 });
+
+test('b3bf996 R1: adicionar em Alfa com a resposta presa, ir a Beta e voltar a Alfa: a resposta traz só os sites, e as capturas vêm de uma leitura nova (nunca «Nenhuma página capturada» com capturas no acervo)', async () => {
+  let soltar, soltarLeitura, visitas = 0;
+  const presa = new Promise(resolver => { soltar = resolver; }), lenta = new Promise(resolver => { soltarLeitura = resolver; });
+  const mesa = abrir({
+    lista: () => { visitas++; return visitas === 2 ? lenta.then(() => LISTA()) : LISTA(); },   // a leitura da volta a Alfa demora; as outras são imediatas
+    sites: () => presa.then(() => ({caso_id: 'alfa', modo: 'documentos_web', versao_dos_sites: 3, limite_de_sites: 10,
+      sites: [...LISTA().sites, {dominio: 'novo.exemplo.gov.br', apelido: null, capturas: 0}]}))});   // como o servidor: os sites e a versão, sem as capturas
+  await mesa.esperar(12);
+  await selecionar(mesa, 'alfa');
+  await adicionar(mesa, 'novo.exemplo.gov.br');
+  await selecionar(mesa, 'beta');
+  await selecionar(mesa, 'alfa');
+  soltar(); await mesa.esperar(12);
+  assert.equal(mesa.$('fontes-web-lista').querySelectorAll('.sites-grupo').length, 2, 'as capturas voltaram numa leitura nova');
+  assert.doesNotMatch(texto(mesa.$('fontes-web-status')), /Nenhuma página capturada/);
+  assert.equal(mesa.doc.querySelectorAll('#fontes-web-sites .sites-linha').length, 3, 'e a lista já tem o site novo');
+  soltarLeitura(); await mesa.esperar(10);   // a leitura antiga, atrasada, é descartada
+  assert.equal(mesa.doc.querySelectorAll('#fontes-web-sites .sites-linha').length, 3);
+  assert.equal(mesa.$('fontes-web-lista').querySelectorAll('.sites-grupo').length, 2);
+});

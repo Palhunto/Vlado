@@ -54,6 +54,7 @@
 
   // As capturas por site, na ordem da lista; as de sites removidos, num último grupo (continuam no acervo e entram nas análises)
   function desenharCapturas() {
+    if (!Array.isArray(dados.capturas)) return;   // a resposta de uma mudança traz os sites e não as capturas: sem a leitura delas a lista fica como está, sem dizer «nenhuma»
     const sites = dados.sites, capturas = dados.capturas || [], grupos = [];
     const primeiro = sites[0]?.dominio;
     const doSite = d => capturas.filter(c => (c.dominio_permitido || primeiro) === d);
@@ -101,7 +102,7 @@
       if (atual !== sequencia || alvo !== caso) return;
       if (versao != null && (data.versao_dos_sites ?? 1) < versao) return;   // uma leitura atrasada nunca desfaz uma mudança que a pessoa já fez
       aplicar(data);
-    } catch (failure) { if (atual === sequencia) erro(failure.message); }
+    } catch (failure) { if (atual === sequencia && alvo === caso) erro(failure.message); }
   }
 
   async function ler(id) {
@@ -125,7 +126,11 @@
   async function mudar(acao, site, origem, extra = {}) {
     sequencia++;   // uma leitura da lista ainda em voo vale a versão de antes da mudança: descarta
     const resposta = await api('fontes-web-sites', {caso: origem.caso, acao, dominio: site.dominio, ...(acao === 'adicionar' && site.apelido ? {apelido: site.apelido} : {}), anterior_versao: origem.versao, ...extra});
-    if (desta(origem)) { sequencia++; aplicar(resposta); }
+    if (desta(origem)) {
+      const semCapturas = !Array.isArray(dados?.capturas);   // a tela foi e voltou à apuração com a leitura ainda em voo (descartada acima): as capturas vêm de uma leitura nova
+      sequencia++; aplicar(resposta);
+      if (semCapturas) listar();
+    }
     return resposta;
   }
   async function aoAdicionar(site) {
