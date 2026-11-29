@@ -709,7 +709,7 @@ As duas decisões foram tomadas em 19/11/2026, quando todo administrador via e p
 - O risco de S2 é o conteúdo de um site externo levar texto que a pessoa não vê e o modelo lê. Ele não depende de confiança entre contas.
 - A captura continua sendo ação de uma pessoa, com endereço dado por ela, e fica com o dono no lançamento (seção 2.4). Um repórter mal-intencionado já pode pôr texto escondido num PDF que ele mesmo envia; a captura não lhe dá poder novo.
 - O efeito fica preso à apuração em que a captura entrou.
-- A condição da decisão original continua: se as capturas passarem a alimentar o modelo sem leitura humana, S2 é revista. A varredura "contém texto que parece instrução para IA" da Onda 4 (item 13, camada d) reduz o risco restante.
+- A condição da decisão original continua: se as capturas passarem a alimentar o modelo sem leitura humana, S2 é revista. Uma versão anterior deste contrato contava com a varredura "contém texto que parece instrução para IA" (item 13, camada d) para reduzir o risco restante; ela saiu do lançamento (P69, 29/11/2026), e S2 foi mantida sem ela (P73): o risco restante fica sem essa redução.
 - Reabrir S2 quando a captura for liberada a repórteres, depois do lançamento.
 
 **S6, `innerHTML` do editor de notas. Recomendação: manter a exceção, com condições novas, conferidas antes do portão da Onda 2.**

@@ -49,7 +49,7 @@ Branch `entrega-intercept`. Tudo com dados sintéticos; nenhum dado de reportage
   - com o teto elevado, **Tentar novamente** retomou a mesma rodada `R001` direto na síntese, sem refazer etapas, e publicou `r3_sintese/g1` com 2 achados verificados;
   - a síntese saiu em inglês, em ordem cronológica, citando documento e página física corretos (ata na página 2, aviso na página 1) e os trechos em português;
   - uso total: 586.448 tokens de entrada (535.790 em cache) e 5.599 de saída; a retomada sozinha usou cerca de 75 mil de entrada e 484 de saída. Custo estimado pelo preço de tabela: cerca de US$ 0,25 no total (confirmar no painel do provedor). Não houve conferência humana.
-- **Não verificado:** os PDFs da Americanas, o provedor Anthropic com chave real, o Caddy com certificado real e a implantação num servidor.
+- **Não verificado:** os PDFs do acervo da demonstração, o provedor Anthropic com chave real, o Caddy com certificado real e a implantação num servidor.
 
 ## Registro anterior (1.3.0)
 
