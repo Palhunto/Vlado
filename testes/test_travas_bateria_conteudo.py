@@ -8,7 +8,7 @@ usa dados sintéticos; as perguntas reais da T4 são lidas de casos/ na hora) e 
 `validar(dados)` devolve a lista de problemas; o teste da bateria exige lista vazia e o das mutações prova que
 cada regra reprova de verdade (uma regra que nunca reprova não vale nada).
 
-Interruptor do fim da Onda 4: com `EXIGIR_SEM_PULOS = True` (ou `VLADO_EXIGIR_SEM_PULOS=1`) o teste roda o
+Interruptor do fim da Onda 4: com `EXIGIR_SEM_PULOS = True` (ou `VLADO_EXIGIR_EXECUTOR_SEM_PULOS=1`) o teste roda o
 executor e reprova se algum caso ficar pulado. Viga e Sonda ligam depois do quarto commit do executor.
 """
 import copy
@@ -400,7 +400,7 @@ class Mutacoes(unittest.TestCase):
 class SemPulos(unittest.TestCase):
     """Interruptor do fim: com o executor completo, nenhum caso da bateria pode ficar pulado."""
 
-    @unittest.skipUnless(EXIGIR_SEM_PULOS or os.environ.get('VLADO_EXIGIR_SEM_PULOS') == '1',
+    @unittest.skipUnless(EXIGIR_SEM_PULOS or os.environ.get('VLADO_EXIGIR_EXECUTOR_SEM_PULOS') == '1',
                          'interruptor desligado: o executor (test_travas_executor.py) ainda tem camada sem produto, pulada ou adiada')
     def test_executor_sem_pulos(self):
         import test_travas_executor

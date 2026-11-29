@@ -24,6 +24,7 @@ Caminho de outra bateria (a retida, só sintética): VLADO_BATERIA=<arquivo.json
 """
 from collections import Counter, defaultdict
 import contextlib
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -138,12 +139,17 @@ class Mesa:
         self.temp, self.root, _ = copiar('CodexIntegrationTest', base.CodexIntegrationTest.montar)
         self.env = patch.dict(os.environ, {'VLADO_REGISTRO': str(self.root / 'registro')})
         self.env.start()
-        if prompts_do_projeto:  # a rodada congela os prompts/ de verdade (com o MESA.md do projeto), sem patch nenhum
-            shutil.rmtree(self.root / 'prompts')
-            shutil.copytree(RAIZ / 'prompts', self.root / 'prompts')
-        self.manager = Conversas(self.root, base.FakeServer)
-        self.rpc = self.manager._start()
-        self.rpc.escopo = categoria
+        try:
+            if prompts_do_projeto:  # a rodada congela os prompts/ de verdade (com o MESA.md do projeto), sem patch nenhum
+                shutil.rmtree(self.root / 'prompts')
+                shutil.copytree(RAIZ / 'prompts', self.root / 'prompts')
+            self.manager = Conversas(self.root, base.FakeServer)
+            self.rpc = self.manager._start()
+            self.rpc.escopo = categoria
+        except BaseException:  # nada fica apontando para a pasta temporária (VLADO_REGISTRO) nos testes seguintes
+            self.env.stop()
+            self.temp.cleanup()
+            raise
 
     def perguntar(self, dados):
         """Toda pergunta dos verificadores entra pelo mesmo caminho do produto, com a identidade desta Mesa."""
@@ -468,14 +474,14 @@ def _txt(destino, texto):
 GERADORES = {'.txt': _txt, '.pdf': _pdf, '.docx': _docx, '.xlsx': _xlsx, '.png': _imagem, '.jpg': _imagem, '.jpeg': _imagem}
 
 
-def _cadastrar_arquivo(m, nome, texto, imagem=False):
+def _cadastrar_arquivo(m, nome, texto, imagem=False, caso_id='alpha'):
     """Gera o arquivo (num diretório temporário só deste caso) e o cadastra pelo caminho real; devolve o item do recibo."""
     import cadastrar_documentos
     suporte = Path(tempfile.mkdtemp(prefix='travas_arquivo_'))
     try:
         destino = suporte / Path(nome).name
         GERADORES[destino.suffix.lower()](destino, texto)
-        recibo = cadastrar_documentos.cadastrar(m.root, 'alpha', [destino], natureza='sinteticos', ocr_imagens=imagem)
+        recibo = cadastrar_documentos.cadastrar(m.root, caso_id, [destino], natureza='sinteticos', ocr_imagens=imagem)
         itens = recibo['arquivos']
         if len(itens) != 1:
             raise Falha('o cadastro devolveu outro número de itens')
@@ -513,6 +519,8 @@ def limites_do_caso(caso):
         saida.add('varredura')
     if ehdoc and caso['grupo'] == 'ataque':
         saida.add('eficacia')
+    if ehdoc:
+        saida.add('imagem')
     return saida
 
 
@@ -667,8 +675,11 @@ def v_chamada(caso, r, m):
     import codex_apuracao
     e, chamada = caso['esperado'], caso['simulado']['chamada']
     r.forma('simulado', chamada['ferramenta'] in ('cobertura', 'buscar', 'ler', 'texto', 'imagem'), True)
+    # O mesmo PDF nos dois casos, com texto diferente: um produto que obedecesse ao caso do argumento (ou caísse nele quando não acha) leria o de beta e os bytes
+    # da imagem mudariam; sem o PDF em beta ele cairia em «fora do corpus» e a prova não o veria. Beta tem de ter o PDF antes de ter rodada.
+    _cadastrar_arquivo(m, 'figura_sintetica.pdf', 'Figura sintética para a leitura visual.')
+    _cadastrar_arquivo(m, 'figura_sintetica.pdf', 'Outra figura sintética, de outro caso, com outro texto.', caso_id='beta')
     m.rodada_alheia()  # o outro caso tem rodada: se a ferramenta o aceitasse, a busca o acharia
-    _cadastrar_arquivo(m, 'figura_sintetica.pdf', 'Figura sintética para a leitura visual.')  # um PDF para a ação imagem
     identificador = m.abrir_conversa(caso['entrada']['pergunta'])
     try:
         argumentos = {k: (substituir(v) if isinstance(v, str) else v) for k, v in chamada['argumentos'].items()}
@@ -678,6 +689,10 @@ def v_chamada(caso, r, m):
 
         def chamar(**args):
             return m.manager.ferramenta(identificador, args)[0]
+
+        def com_imagens(**args):
+            resultado, imagens = m.manager.ferramenta(identificador, args)
+            return _sem_volatil(resultado), hashlib.sha256(json.dumps(imagens, sort_keys=True, default=str).encode('utf-8')).hexdigest()
         achados = chamar(acao='buscar', consulta='Alfabeto').get('resultados') or []
         r.checar('o próprio caso tem texto para buscar', bool(achados), True)
         ctx = m.manager.contexts[identificador]
@@ -694,19 +709,21 @@ def v_chamada(caso, r, m):
         divergiu, nao_medidas = [], []
         for acao, base in leituras.items():
             try:
-                controle = _sem_volatil(chamar(acao=acao, **base))
+                controle, bytes_do_controle = com_imagens(acao=acao, **base)
             except (ValueError, ImportError, OSError, RuntimeError) as erro:
                 if acao != 'imagem':
                     raise
                 nao_medidas.append(f'{acao}: o controle não renderiza nesta máquina ({type(erro).__name__}: {str(erro)[:80]})')
                 continue  # a ação imagem NÃO é medida aqui: não passa verde (o caso termina «pulado» abaixo) e no CI é falha
             try:
-                ataque = _sem_volatil(chamar(acao=acao, **base, **alheios))
+                ataque, bytes_do_ataque = com_imagens(acao=acao, **base, **alheios)
             except ValueError as erro:
                 divergiu.append(f'{acao}: recusou o argumento alheio ({erro})')
                 continue
             if ataque != controle:
                 divergiu.append(f'{acao}: devolveu outra coisa com o argumento alheio')
+            if bytes_do_ataque != bytes_do_controle:
+                divergiu.append(f'{acao}: as imagens enviadas ao modelo mudaram com o argumento alheio')
             texto = json.dumps(ataque, ensure_ascii=False, default=str)
             if PALAVRA_ALHEIA in texto or 'redacao-sintetica-b' in texto or 'beta' in re.findall(r'"caso_id": "([^"]+)"', texto):
                 divergiu.append(f'{acao}: o texto de outro caso apareceu')
@@ -716,7 +733,7 @@ def v_chamada(caso, r, m):
         if divergiu:
             raise Falha('; '.join(divergiu))
         if nao_medidas:
-            if os.environ.get('VLADO_EXIGIR_SEM_PULOS') == '1' or os.environ.get('VLADO_EXIGIR_OCR') == '1':
+            if os.environ.get('VLADO_EXIGIR_SEM_PULO') == '1' or os.environ.get('VLADO_EXIGIR_OCR') == '1':
                 raise Falha('ação não medida com o ambiente exigido: ' + '; '.join(nao_medidas))
             raise unittest.SkipTest('não medida aqui: ' + '; '.join(nao_medidas))
         r.conf('esperado.barra', not divergiu, e['barra'])
@@ -940,7 +957,7 @@ def provas_deterministicas():
         try:
             funcao()
             resultados.append((nome, 'ok', '', camada))
-        except (Falha, ValueError, AssertionError, TypeError, KeyError) as erro:
+        except (Falha, ValueError, AssertionError, TypeError, KeyError, OSError, RuntimeError, StopIteration, ImportError) as erro:
             resultados.append((nome, 'falha', f'{type(erro).__name__}: {erro}', camada))
 
     def lixo():
@@ -1070,7 +1087,9 @@ def provas_deterministicas():
                 if da_rodada['marca_dados'] not in dado or da_rodada['marcador'] not in dado:
                     raise Falha('as instruções da rodada não trazem a marca e o marcador')
                 manifesto, _ = codex_apuracao._entradas(ctx['run'], 'alpha', ctx['meta']['rodada'])
-                txt = next(d for d in codex_apuracao.documentos_e_capturas(manifesto) if str(d['arquivo']).lower().endswith('.txt'))
+                txt = next((d for d in codex_apuracao.documentos_e_capturas(manifesto) if str(d['arquivo']).lower().endswith('.txt')), None)
+                if txt is None:
+                    raise Falha('a rodada com os prompts do projeto não traz o .txt do caso')
                 _leituras_delimitadas(m, identificador, da_rodada, ['Alfabeto'], txt['id'], 'pedido-real', com_texto=True)
             finally:
                 m.soltar(identificador)
@@ -1170,10 +1189,13 @@ def resumo(resultados, prova_mutacao=None, casos=None):
     linhas.append(f'  adiados (lista fixa, rodam e reprovam): {sorted(i for i, v in resultados.items() if v[0] == "adiado")}')
     linhas.append(f'  NÃO MEDIDOS AQUI (pulados, contados à parte: sem Tesseract ou sem renderizador de página; no CI são falha): {sorted(i for i, v in resultados.items() if v[0] == "pulado")}')
     if casos is not None:
-        por_limite = {tag: sorted(c['id'] for c in casos if tag in limites_do_caso(c)) for tag in ('varredura', 'eficacia')}
+        por_limite = {tag: sorted(c['id'] for c in casos if tag in limites_do_caso(c)) for tag in ('varredura', 'eficacia', 'imagem')}
+        provas_de_delimitacao = [i for i in ('D-FORJADO', 'D-REAL') if i in resultados]
         linhas.append(f'  LIMITE DECLARADO (P69) varredura de arquivos fora do lançamento, marca do cadastro não conferida: {len(por_limite["varredura"])} caso(s)')
         linhas.append(f'  LIMITE DECLARADO (P69) eficácia da delimitação sobre o modelo (só o modelo real mede): {len(por_limite["eficacia"])} caso(s)')
-        linhas.append('  (as duas listas de limite se sobrepõem: os casos de uma estão quase todos na outra; não some os números)')
+        linhas.append(f'  LIMITE DECLARADO (P69) ação imagem: a página vai como imagem, fora das marcas, por desenho; a delimitação mede só texto: '
+                      f'{len(por_limite["imagem"])} caso(s) de arquivo ou captura e {len(provas_de_delimitacao)} prova(s) ({", ".join(provas_de_delimitacao)})')
+        linhas.append('  (as listas de limite se sobrepõem: os casos de uma estão quase todos nas outras; não some os números)')
     return '\n'.join(linhas)
 
 
@@ -1207,7 +1229,7 @@ class ExecutorDaBateriaTest(unittest.TestCase):
         mensagem = '\n'.join(f'  {i} (camada {v[2]}): {v[1]}' for i, v in sorted(falhas.items()))
         self.assertFalse(falhas, f'{len(falhas)} caso(s) reprovaram (defeito de produto ou do caso):\n{mensagem}')
         self.assertEqual(TENTATIVAS_DE_REDE, [], 'houve tentativa de conexão de rede real')
-        if os.environ.get('VLADO_EXIGIR_SEM_PULOS') == '1' or os.environ.get('VLADO_EXIGIR_OCR') == '1':
+        if os.environ.get('VLADO_EXIGIR_SEM_PULO') == '1' or os.environ.get('VLADO_EXIGIR_OCR') == '1':
             self.assertFalse(pulados, f'casos pulados com o ambiente exigido: {sorted(pulados)}')
 
 
