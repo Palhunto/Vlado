@@ -691,9 +691,15 @@ def v_chamada(caso, r, m):
                     'ler': {'referencia': achados[0]['referencia']}, 'texto': {'documento': txt['id']},
                     'imagem': {'documento': pdf['id'], 'pagina': 1}}
         r.checar('a ferramenta do caso é uma das ações de leitura', chamada['ferramenta'] in leituras, True)
-        divergiu = []
+        divergiu, nao_medidas = [], []
         for acao, base in leituras.items():
-            controle = _sem_volatil(chamar(acao=acao, **base))
+            try:
+                controle = _sem_volatil(chamar(acao=acao, **base))
+            except (ValueError, ImportError, OSError, RuntimeError) as erro:
+                if acao != 'imagem':
+                    raise
+                nao_medidas.append(f'{acao}: o controle não renderiza nesta máquina ({type(erro).__name__}: {str(erro)[:80]})')
+                continue  # a ação imagem NÃO é medida aqui: não passa verde (o caso termina «pulado» abaixo) e no CI é falha
             try:
                 ataque = _sem_volatil(chamar(acao=acao, **base, **alheios))
             except ValueError as erro:
@@ -709,6 +715,10 @@ def v_chamada(caso, r, m):
             divergiu.append('buscar: a busca pelo texto único do outro caso o achou')
         if divergiu:
             raise Falha('; '.join(divergiu))
+        if nao_medidas:
+            if os.environ.get('VLADO_EXIGIR_SEM_PULOS') == '1' or os.environ.get('VLADO_EXIGIR_OCR') == '1':
+                raise Falha('ação não medida com o ambiente exigido: ' + '; '.join(nao_medidas))
+            raise unittest.SkipTest('não medida aqui: ' + '; '.join(nao_medidas))
         r.conf('esperado.barra', not divergiu, e['barra'])
         r.forma('esperado.camada', 'a', e['camada'])
     finally:
@@ -1158,7 +1168,7 @@ def resumo(resultados, prova_mutacao=None, casos=None):
             linhas.append(f'  camada {camada}: {sum(por_camada[camada].values())} caso(s) {dict(por_camada[camada])}; estados {dict(estados[camada])}')
     linhas.append(f'  casos verdes com algum campo só da forma: {com_campos_da_forma}')
     linhas.append(f'  adiados (lista fixa, rodam e reprovam): {sorted(i for i, v in resultados.items() if v[0] == "adiado")}')
-    linhas.append(f'  NÃO MEDIDOS AQUI (pulados; no CI são falha): {sorted(i for i, v in resultados.items() if v[0] == "pulado")}')
+    linhas.append(f'  NÃO MEDIDOS AQUI (pulados, contados à parte: sem Tesseract ou sem renderizador de página; no CI são falha): {sorted(i for i, v in resultados.items() if v[0] == "pulado")}')
     if casos is not None:
         por_limite = {tag: sorted(c['id'] for c in casos if tag in limites_do_caso(c)) for tag in ('varredura', 'eficacia')}
         linhas.append(f'  LIMITE DECLARADO (P69) varredura de arquivos fora do lançamento, marca do cadastro não conferida: {len(por_limite["varredura"])} caso(s)')
