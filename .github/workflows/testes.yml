@@ -17,6 +17,7 @@ env:
   VLADO_EXIGIR_NODE: '1'   # sem Node o teste falha em vez de pular
   VLADO_EXIGIR_OCR: '1'    # sem Tesseract (por, eng, osd) os testes de OCR falham em vez de pular
   VLADO_EXIGIR_GIT: '1'    # git check-ignore com erro (ex.: dubious ownership) reprova em vez de pular
+  VLADO_EXIGIR_TRAVAS: '1'   # sem scripts/travas_conversa.py a bateria das travas e o D-REAL falham em vez de pular (testes/test_travas_executor.py)
   VLADO_EXIGIR_PLAYWRIGHT: '1'   # teste de navegador sem Playwright/Chromium falha em vez de pular (testes/auxiliar_node.py, test_navegador_sem_pulo)
   PYTHONUTF8: '1'
 
