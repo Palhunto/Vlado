@@ -427,7 +427,7 @@
         openOriginal(hit, chip);
       });
       return chip;
-    });
+    }, {linksInertes: true});   // texto de modelo: link http(s) vira texto com o endereço à vista (plano 13.a)
     record.raw.textContent = JSON.stringify({...record.metadata, rodada:record.round, texto_preservado:record.text}, null, 2);
   }
   function agentMessage(id, text, delta = false, phase = '', round = '', metadata = {}) {
