@@ -1,0 +1,539 @@
+"""Livro de registros do caso (P66): quem guarda o último evento de cada histórico.
+
+O evento N de um histórico guarda o hash dos bytes do N-1, mas ninguém guarda o último (nem o único): trocá-lo por um valor válido, retirá-lo ou
+apagar a pasta do registro passa sem aviso (``.maestro/equipe/LEVANTAMENTO_ANCORA_DO_HISTORICO.md``). Este módulo é o livro que fecha isso: um arquivo
+``casos/<caso>/livro/livro.jsonl`` que só recebe linhas no fim. O plano é ``.maestro/equipe/PLANO_LIVRO_DE_REGISTROS_V3.md``.
+
+**Linha.** Um JSON por linha, chaves ordenadas: ``n`` (número da linha, de 1), ``tipo``, ``em`` (UTC), ``a`` (sha256 da linha anterior, sem o ``\\n``;
+``null`` na primeira) e os campos do tipo. **Nunca** há nome, conteúdo, ``documento_id`` nem marca de proteção: só coleção (``c``), id do registro
+(``r``), sequência (``s``) e o hash do arquivo do evento (``h``).
+
+- ``intencao``  (c, r, s, h): «vou gravar o evento s do registro r, cujo arquivo tem o hash h». Vem **antes** do rename do evento.
+- ``confirmacao`` (de): o evento da intenção ``de`` está no lugar. Vem **depois** do rename.
+- ``abandono`` (de, por): a intenção ``de`` não virou evento. ``por``: ``gravacao`` (a falha foi vista na própria chamada), ``partida``,
+  ``pessoa`` (uma nova gravação humana do mesmo registro) ou ``operador``.
+- ``ativacao`` (por, registros, conjunto), ``atestado`` (c, r, s, h), ``reconciliacao`` (c, r, s, h, por): o que o commit 3 usa; o núcleo já os lê.
+
+**Duas fases.** Evento sumido **com** confirmação é adulteração. Intenção sem confirmação e sem evento é queda antes do rename. Intenção com evento
+que bate é queda depois do rename. Quem resolve a pendência decide pela política do mecanismo (``resolver_pendencias``, ``encerrar_pendencia``);
+o núcleo só grava o fato, sempre visível.
+
+**Trava e queda.** Uma trava do sistema operacional sobre ``livro/.livro.trava`` (``flock``; ``msvcrt.locking`` no Windows), que nunca é apagado: o
+sistema a solta quando o processo morre. Cada linha é gravada com um ``write`` só (modo append) e ``fsync``. Uma cauda sem ``\\n`` (queda no meio da
+linha) não conta: a próxima gravação a descarta, sob a trava. Cadeia quebrada: o livro não aceita mais linhas até o operador agir.
+
+**Leitura.** O livro é lido inteiro e o sha256 do conteúdo é comparado com o que este processo guarda da última cadeia que ele próprio verificou:
+igual reaproveita o mapa; o mesmo prefixo com linhas a mais lê só o fim; qualquer outra coisa (inclusive troca com o mesmo tamanho e o mesmo mtime)
+é ``livro_reescrito``, e o mapa em memória segue como a referência.
+
+**Conferência.** ``conferir`` cruza o livro com o disco, por mecanismo registrado (``registrar_mecanismo``): registro sumido, evento retirado,
+evento diferente, evento sem linha, registro sem linha e pendências.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import threading
+import time
+
+from comum import dentro
+
+PASTA = 'livro'
+NOME = 'livro.jsonl'
+TRAVA = '.livro.trava'
+ESPERA = 20.0
+ID_CASO = re.compile(r'[a-z0-9][a-z0-9_-]{0,63}')
+ID_REGISTRO = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}')
+COLECAO = re.compile(r'[a-z][a-z0-9_]{0,39}')
+HASH = re.compile(r'[a-f0-9]{64}')
+UTC = re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}')
+POR = {'gravacao', 'partida', 'pessoa', 'operador', 'sistema'}
+CAMPOS = {
+    'intencao': {'c', 'r', 's', 'h'},
+    'confirmacao': {'de'},
+    'abandono': {'de', 'por'},
+    'ativacao': {'por', 'registros', 'conjunto'},
+    'atestado': {'c', 'r', 's', 'h'},
+    'reconciliacao': {'c', 'r', 's', 'h', 'por'},
+}
+BASE = {'n', 'tipo', 'em', 'a'}
+OPCIONAIS = {'razao'}
+MENSAGEM_QUEBRADO = ('O livro de registros do caso não confere com ele mesmo; nenhuma gravação foi feita. '
+                     'Peça ao operador para verificá-lo (scripts/verificar_livro.py).')
+MENSAGEM_OCUPADO = 'O livro de registros do caso está sendo gravado em outra janela. Tente novamente.'
+
+_MEMO = threading.RLock()  # o cache deste processo e as mutações do mapa
+_CACHE: dict[str, '_Cache'] = {}
+_TRAVAS: dict[str, threading.Lock] = {}
+_MECANISMOS: dict[str, object] = {}
+
+
+def _agora() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00', '')
+
+
+def _serializar(linha: dict) -> bytes:
+    return json.dumps(linha, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')
+
+
+def _sha(dados: bytes) -> str:
+    return hashlib.sha256(dados).hexdigest()
+
+
+def _sha_do_arquivo(caminho: Path) -> str:
+    """O hash dos bytes do arquivo agora, sem cache por stat (comum.sha256 guarda por identidade dentro de um pedido)."""
+    corrente = hashlib.sha256()
+    with open(caminho, 'rb') as arquivo:
+        for bloco in iter(lambda: arquivo.read(1 << 20), b''):
+            corrente.update(bloco)
+    return corrente.hexdigest()
+
+
+class Livro:
+    """O que o livro diz, linha a linha: o mapa dos registros e as intenções abertas. Só ``_aplicar`` o muda."""
+
+    def __init__(self):
+        self.proxima = 1                  # número da próxima linha
+        self.ultimo_hash = None           # sha256 da última linha (sem o \n)
+        self.registros: dict[tuple, dict] = {}   # (c, r) -> {s, h, n}: o último evento confirmado, atestado ou reconciliado
+        self.abertas: dict[int, dict] = {}       # n da intenção -> {c, r, s, h}: intenções sem confirmação nem abandono
+        self.ativacao = None              # a linha de ativação, se houver
+        self.quebrado = None              # {linha, detalhe} na primeira linha que não confere; nada depois dela vale
+        self.abandonos: list[dict] = []   # {n, c, r, s, por}: o que virou abandono (visível para a política e o PDF)
+
+    def verificar(self, linha: dict):
+        """Devolve o motivo de a linha não caber agora, ou None. Não muda nada."""
+        tipo = linha.get('tipo')
+        if not isinstance(tipo, str) or tipo not in CAMPOS:
+            return 'tipo desconhecido'
+        extras = set(linha) - BASE - CAMPOS[tipo] - OPCIONAIS
+        if extras or (BASE | CAMPOS[tipo]) - set(linha):
+            return 'campos fora do formato'
+        if linha['n'] != self.proxima or not isinstance(linha['n'], int) or isinstance(linha['n'], bool):
+            return 'número fora de ordem'
+        if linha['a'] != self.ultimo_hash:
+            return 'cadeia quebrada'
+        if not (isinstance(linha['em'], str) and UTC.match(linha['em'])):
+            return 'data inválida'
+        if 'razao' in linha and not (isinstance(linha['razao'], str) and len(linha['razao']) <= 500):
+            return 'razão inválida'
+        if tipo in ('intencao', 'atestado', 'reconciliacao'):
+            c, r, s, h = linha['c'], linha['r'], linha['s'], linha['h']
+            if not (isinstance(c, str) and COLECAO.fullmatch(c) and isinstance(r, str) and ID_REGISTRO.fullmatch(r)
+                    and isinstance(s, int) and not isinstance(s, bool) and s >= 1 and isinstance(h, str) and HASH.fullmatch(h)):
+                return 'campos inválidos'
+            atual = self.registros.get((c, r))
+            aberta = any(v['c'] == c and v['r'] == r for v in self.abertas.values())
+            if tipo == 'intencao':
+                if aberta:
+                    return 'o registro já tem gravação pendente'
+                if s != (atual['s'] + 1 if atual else 1):
+                    return 'sequência fora de ordem'
+            elif tipo == 'reconciliacao' and s != (atual['s'] + 1 if atual else 1):
+                return 'sequência fora de ordem'
+            if tipo == 'reconciliacao' and not (isinstance(linha['por'], str) and linha['por'] in POR):
+                return 'campos inválidos'
+        elif tipo in ('confirmacao', 'abandono'):
+            if not isinstance(linha['de'], int) or linha['de'] not in self.abertas:
+                return 'não há intenção aberta com esse número'
+            if tipo == 'abandono' and not (isinstance(linha['por'], str) and linha['por'] in POR):
+                return 'campos inválidos'
+        elif tipo == 'ativacao':
+            if not (isinstance(linha['por'], str) and 0 < len(linha['por']) <= 120 and isinstance(linha['registros'], int)
+                    and isinstance(linha['conjunto'], str) and HASH.fullmatch(linha['conjunto'])):
+                return 'campos inválidos'
+            if self.ativacao is not None:
+                return 'o livro já foi ativado'
+        return None
+
+    def _aplicar(self, linha: dict, bruto: bytes) -> None:
+        tipo = linha['tipo']
+        if tipo == 'intencao':
+            self.abertas[linha['n']] = {k: linha[k] for k in ('c', 'r', 's', 'h')}
+        elif tipo == 'confirmacao':
+            aberta = self.abertas.pop(linha['de'])
+            self.registros[(aberta['c'], aberta['r'])] = {'s': aberta['s'], 'h': aberta['h'], 'n': linha['de']}
+        elif tipo == 'abandono':
+            aberta = self.abertas.pop(linha['de'])
+            self.abandonos.append({'n': linha['n'], 'c': aberta['c'], 'r': aberta['r'], 's': aberta['s'], 'por': linha['por']})
+        elif tipo in ('atestado', 'reconciliacao'):
+            self.registros[(linha['c'], linha['r'])] = {'s': linha['s'], 'h': linha['h'], 'n': linha['n']}
+        elif tipo == 'ativacao':
+            self.ativacao = {k: linha[k] for k in ('n', 'em', 'por', 'registros', 'conjunto')}
+        self.proxima = linha['n'] + 1
+        self.ultimo_hash = _sha(bruto)
+
+    def consumir(self, dados: bytes, inicio: int) -> int:
+        """Lê as linhas completas de ``dados[inicio:]``; devolve onde parou (a cauda sem \\n não conta). Para na primeira linha que não confere."""
+        posicao = inicio
+        while self.quebrado is None:
+            fim = dados.find(b'\n', posicao)
+            if fim < 0:
+                break
+            bruto = dados[posicao:fim]
+            try:
+                linha = json.loads(bruto.decode('utf-8'))
+                motivo = self.verificar(linha) if isinstance(linha, dict) else 'a linha não é um objeto'
+            except (ValueError, UnicodeDecodeError, TypeError):
+                linha, motivo = None, 'linha ilegível'
+            if motivo:
+                self.quebrado = {'linha': self.proxima, 'detalhe': motivo}
+                break
+            self._aplicar(linha, bruto)
+            posicao = fim + 1
+        return posicao
+
+
+class _Cache:
+    def __init__(self):
+        self.livro = Livro()
+        self.comprimento = 0               # bytes das linhas completas já aplicadas
+        self.corrente = hashlib.sha256()   # o sha256 de dados[:comprimento], mantido por quem grava
+        self.marca = None                  # (tamanho, mtime_ns) do arquivo logo depois da última gravação deste processo (None: não se sabe)
+
+
+def _chave(caminho: Path) -> str:
+    return os.fspath(caminho)
+
+
+def _pasta(root: Path, caso) -> Path:
+    if not isinstance(caso, str) or not ID_CASO.fullmatch(caso):
+        raise ValueError('Identificador de apuração inválido.')
+    return dentro(root, f'casos/{caso}/{PASTA}')
+
+
+def _ler_bytes(caminho: Path) -> bytes:
+    try:
+        return caminho.read_bytes()
+    except FileNotFoundError:
+        return b''
+
+
+def _carregar(caminho: Path, usar_cache: bool = True):
+    """(Livro, reescrito): o mapa que vale e se o arquivo deixou de ser uma continuação do que este processo já tinha lido."""
+    dados = _ler_bytes(caminho)
+    chave = _chave(caminho)
+    with _MEMO:
+        guardado = _CACHE.get(chave) if usar_cache else None
+        if guardado is not None:
+            prefixo = hashlib.sha256(dados[:guardado.comprimento])
+            if len(dados) < guardado.comprimento or prefixo.digest() != guardado.corrente.digest():
+                guardado.marca = None            # quem grava deixa de confiar no stat: a próxima gravação relê e recusa
+                return guardado.livro, True      # o mapa em memória é a referência
+            novo = guardado
+        else:
+            novo = _Cache()
+        parou = novo.livro.consumir(dados, novo.comprimento)
+        if parou > novo.comprimento:
+            novo.corrente.update(dados[novo.comprimento:parou])
+            novo.comprimento = parou
+        if usar_cache:
+            _CACHE[chave] = novo
+        return novo.livro, False
+
+
+def esquecer_cache() -> None:
+    """Só para testes: esquece o que este processo guarda."""
+    with _MEMO:
+        _CACHE.clear()
+
+
+@contextmanager
+def _travado(pasta: Path):
+    pasta.mkdir(parents=True, exist_ok=True)
+    caminho = pasta / TRAVA
+    with _MEMO:
+        fio = _TRAVAS.setdefault(os.fspath(caminho), threading.Lock())
+    if not fio.acquire(timeout=ESPERA):
+        raise ValueError(MENSAGEM_OCUPADO)
+    descritor = None
+    try:
+        descritor = os.open(caminho, os.O_RDWR | os.O_CREAT | getattr(os, 'O_BINARY', 0))
+        limite = time.monotonic() + ESPERA
+        while True:
+            try:
+                if os.name == 'nt':
+                    import msvcrt
+                    os.lseek(descritor, 0, os.SEEK_SET)
+                    msvcrt.locking(descritor, msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(descritor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() > limite:
+                    raise ValueError(MENSAGEM_OCUPADO) from None
+                time.sleep(0.02)
+        try:
+            yield
+        finally:
+            try:
+                if os.name == 'nt':
+                    import msvcrt
+                    os.lseek(descritor, 0, os.SEEK_SET)
+                    msvcrt.locking(descritor, msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(descritor, fcntl.LOCK_UN)
+            except OSError:
+                pass
+    finally:
+        if descritor is not None:
+            os.close(descritor)
+        fio.release()
+
+
+def _marca(caminho: Path):
+    try:
+        estado = os.stat(caminho)
+    except FileNotFoundError:
+        return None
+    return (estado.st_size, estado.st_mtime_ns)
+
+
+def _continua_igual(caminho: Path, guardado: '_Cache') -> bool:
+    """Para quem grava: o arquivo está como este processo o deixou na última gravação (mesmo tamanho e mesmo mtime; nada veio de outro processo
+    nem sobrou cauda). Só um ``stat``: abrir o arquivo de novo custa ~7 ms por gravação com antivírus. Quem confere o conteúdo é quem lê (o sha256
+    do arquivo inteiro contra a cadeia guardada): um arquivo trocado com o mesmo tamanho e mtime aparece na leitura seguinte como ``livro_reescrito``."""
+    return guardado.marca is not None and guardado.livro.quebrado is None and _marca(caminho) == guardado.marca
+
+
+def _cauda_sem_quebra(caminho: Path, comprimento: int) -> None:
+    """Descarta o que houver depois da última linha completa (queda no meio de uma linha). Sob a trava."""
+    try:
+        if caminho.stat().st_size > comprimento:
+            with open(caminho, 'r+b') as arquivo:
+                arquivo.truncate(comprimento)
+                arquivo.flush()
+                os.fsync(arquivo.fileno())
+    except FileNotFoundError:
+        pass
+
+
+def acrescentar(root: Path, caso, tipo: str, **campos) -> int:
+    """Grava uma linha no fim do livro, sob a trava, com ``fsync``. Devolve o número da linha. ``ValueError`` se a linha não couber
+    (o motivo vem de ``Livro.verificar``) ou se o livro já estiver quebrado ou reescrito."""
+    pasta = _pasta(root, caso)
+    caminho = pasta / NOME
+    with _travado(pasta):
+        with _MEMO:
+            guardado = _CACHE.get(_chave(caminho))
+            rapido = guardado is not None and _continua_igual(caminho, guardado)
+        livro, reescrito = (guardado.livro, False) if rapido else _carregar(caminho)
+        if livro.quebrado or reescrito:
+            raise ValueError(MENSAGEM_QUEBRADO)
+        with _MEMO:
+            guardado = _CACHE[_chave(caminho)]
+            _cauda_sem_quebra(caminho, guardado.comprimento)
+            linha = {'n': livro.proxima, 'tipo': tipo, 'em': _agora(), 'a': livro.ultimo_hash, **campos}
+            motivo = livro.verificar(linha)
+            if motivo:
+                raise ValueError(f'Linha recusada pelo livro de registros: {motivo}.')
+            bruto = _serializar(linha)
+            novo_arquivo = not caminho.exists()
+            descritor = os.open(caminho, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, 'O_BINARY', 0))
+            try:
+                os.write(descritor, bruto + b'\n')
+                os.fsync(descritor)
+            finally:
+                os.close(descritor)
+            if novo_arquivo and os.name != 'nt':
+                pai = os.open(pasta, os.O_RDONLY)
+                try:
+                    os.fsync(pai)
+                finally:
+                    os.close(pai)
+            livro._aplicar(linha, bruto)
+            guardado.corrente.update(bruto + b'\n')
+            guardado.comprimento += len(bruto) + 1
+            guardado.marca = _marca(caminho)
+            return linha['n']
+
+
+def _estado_do_evento(caminho: Path, sha_esperado: str) -> str:
+    try:
+        return 'presente' if _sha_do_arquivo(caminho) == sha_esperado else 'outro'
+    except FileNotFoundError:
+        return 'ausente'
+
+
+@contextmanager
+def gravacao(root: Path, caso, colecao: str, identificador: str, sequencia: int, sha_evento: str, caminho_do_evento: Path):
+    """Envolve a gravação de um evento: intenção antes, confirmação depois. Se o bloco falhar, o que se viu no disco decide: evento ausente =
+    ``abandono`` (por ``gravacao``); evento presente com o hash da intenção = ``confirmacao``; outro conteúdo = nada (fica pendente, visível)."""
+    n = acrescentar(root, caso, 'intencao', c=colecao, r=identificador, s=sequencia, h=sha_evento)
+    try:
+        yield n
+    except BaseException:
+        try:
+            estado = _estado_do_evento(caminho_do_evento, sha_evento)
+            if estado == 'ausente':
+                acrescentar(root, caso, 'abandono', de=n, por='gravacao')
+            elif estado == 'presente':
+                acrescentar(root, caso, 'confirmacao', de=n)
+        except Exception:  # noqa: BLE001 - a falha original é a que sobe
+            pass
+        raise
+    acrescentar(root, caso, 'confirmacao', de=n)
+
+
+def pendencias(root: Path, caso) -> list[dict]:
+    """As intenções abertas: ``[{n, c, r, s, h}]``."""
+    livro, _ = _carregar(_pasta(root, caso) / NOME)
+    with _MEMO:
+        return [{'n': n, **v} for n, v in sorted(livro.abertas.items())]
+
+
+def encerrar_pendencia(root: Path, caso, n: int, caminho_do_evento: Path, *, por: str, abandonar: bool = True) -> str:
+    """Resolve a intenção ``n``: evento que bate com o hash da intenção = ``confirmacao``; evento ausente = ``abandono`` (só se ``abandonar``;
+    senão devolve ``pendente``); evento com outro conteúdo = ``ValueError`` (adulteração, nada é gravado). Devolve ``confirmada``, ``abandonada`` ou ``pendente``."""
+    livro, _ = _carregar(_pasta(root, caso) / NOME)
+    with _MEMO:
+        aberta = livro.abertas.get(n)
+        aberta = dict(aberta) if aberta else None
+    if aberta is None:
+        raise ValueError('Não há gravação pendente com esse número.')
+    estado = _estado_do_evento(caminho_do_evento, aberta['h'])
+    if estado == 'presente':
+        acrescentar(root, caso, 'confirmacao', de=n)
+        return 'confirmada'
+    if estado == 'outro':
+        raise ValueError('O evento no disco não é o que a gravação pendente anunciou.')
+    if not abandonar:
+        return 'pendente'
+    acrescentar(root, caso, 'abandono', de=n, por=por)
+    return 'abandonada'
+
+
+def ponta(root: Path, caso) -> dict:
+    """``{linhas, hash}``: quantas linhas tem o livro e o sha256 da última (``None`` sem livro)."""
+    livro, _ = _carregar(_pasta(root, caso) / NOME)
+    with _MEMO:
+        return {'linhas': livro.proxima - 1, 'hash': livro.ultimo_hash}
+
+
+def registrar_mecanismo(nome: str, pastas) -> None:
+    """Diz ao livro onde estão os registros de um mecanismo: ``pastas(root, caso) -> {id: Path da pasta do registro}``. O nome é o da coleção."""
+    _MECANISMOS[nome] = pastas
+
+
+def _eventos(pasta: Path) -> list[Path]:
+    return sorted(pasta.glob('*.json')) if pasta.is_dir() else []
+
+
+def _problema(c, r, problema, gravidade, detalhe=''):
+    return {'colecao': c, 'id': r, 'problema': problema, 'gravidade': gravidade, 'detalhe': detalhe}
+
+
+def _avaliar(c, r, n, sha_do_ultimo, confirmado, aberta):
+    """A parte de um registro: ``n`` eventos no disco, ``sha_do_ultimo()`` o hash do último deles (só pedido quando a conta precisa dele),
+    ``confirmado`` o que o livro viu ({s, h}) e ``aberta`` a intenção em aberto ({s, h}) ou None. Devolve a lista de problemas."""
+    feitos = confirmado['s'] if confirmado else 0
+    if confirmado and n == 0:
+        return [_problema(c, r, 'registro_ausente', 'adulteracao', 'a pasta do registro sumiu')]
+    if confirmado and n < feitos:
+        return [_problema(c, r, 'evento_retirado', 'adulteracao', f'o livro viu {feitos} evento(s); há {n}')]
+    if aberta:
+        if n == aberta['s']:
+            if sha_do_ultimo() == aberta['h']:
+                return [_problema(c, r, 'pendente', 'pendencia', 'evento no lugar, falta a confirmação')]
+            return [_problema(c, r, 'evento_diferente', 'adulteracao', f'o evento {n} não é o que a intenção anunciou')]
+        if n == feitos:
+            if confirmado and sha_do_ultimo() != confirmado['h']:
+                return [_problema(c, r, 'evento_diferente', 'adulteracao', f'o evento {n} não é o que o livro viu')]
+            return [_problema(c, r, 'pendente', 'pendencia', 'gravação anunciada que não virou evento')]
+        return [_problema(c, r, 'evento_sem_linha', 'adulteracao', f'há {n} evento(s); o livro viu {feitos} e anunciou {aberta["s"]}')]
+    if n > feitos:
+        return [_problema(c, r, 'evento_sem_linha', 'adulteracao', f'há {n} evento(s); o livro viu {feitos}')]
+    if confirmado and sha_do_ultimo() != confirmado['h']:
+        return [_problema(c, r, 'evento_diferente', 'adulteracao', f'o evento {feitos} não é o que o livro viu')]
+    return []
+
+
+class Conferencia:
+    """O livro lido **uma vez** (por pedido) para conferir muitos registros sem reler nem copiar o mapa: ``registro`` e ``conjunto``.
+    ``achados``: o que o próprio livro diz (cadeia quebrada, arquivo reescrito). ``ativo``: o livro tem linhas; sem livro nada se confere aqui
+    (o estado de ativação do caso é do commit seguinte)."""
+
+    def __init__(self, root: Path, caso, usar_cache: bool = True):
+        self._livro, reescrito = _carregar(_pasta(root, caso) / NOME, usar_cache)
+        self.achados = []
+        with _MEMO:
+            if reescrito:
+                self.achados.append(_problema(None, None, 'livro_reescrito', 'adulteracao', 'o arquivo do livro não é mais o que este processo leu'))
+            if self._livro.quebrado:
+                self.achados.append(_problema(None, None, 'livro_quebrado', 'adulteracao',
+                                              f'linha {self._livro.quebrado["linha"]}: {self._livro.quebrado["detalhe"]}'))
+            self.ativo = not (self._livro.proxima == 1 and not self._livro.registros and not self._livro.abertas)
+
+    def _do_registro(self, colecao, identificador):
+        confirmado = self._livro.registros.get((colecao, identificador))
+        aberta = next((v for v in self._livro.abertas.values() if v['c'] == colecao and v['r'] == identificador), None)
+        return (dict(confirmado) if confirmado else None), (dict(aberta) if aberta else None)
+
+    def registro(self, colecao: str, identificador: str, eventos: int, sha_do_ultimo) -> list[dict]:
+        """Um registro que **o chamador já leu**: ``eventos`` no disco e o hash do último (valor ou função sem argumentos), sem abrir arquivo."""
+        if not self.ativo:
+            return []
+        dado = sha_do_ultimo if callable(sha_do_ultimo) else (lambda: sha_do_ultimo)
+        with _MEMO:
+            confirmado, aberta = self._do_registro(colecao, identificador)
+        return _avaliar(colecao, identificador, eventos, dado, confirmado, aberta)
+
+    def conjunto(self, colecao: str, ids_no_disco) -> list[dict]:
+        """Os registros da coleção que o livro conhece e o disco não tem (``registro_ausente``) e os que o disco tem e o livro não conhece
+        (``registro_sem_linha``), só pelos nomes das pastas. ``ids_no_disco``: os ids das pastas que têm algum evento."""
+        if not self.ativo:
+            return []
+        no_disco = set(ids_no_disco)
+        with _MEMO:
+            confirmados = {r for (c, r) in self._livro.registros if c == colecao}
+            abertos = {v['r'] for v in self._livro.abertas.values() if v['c'] == colecao}
+        achados = [_problema(colecao, r, 'registro_ausente', 'adulteracao', 'a pasta do registro sumiu') for r in sorted(confirmados - no_disco)]
+        achados += [_problema(colecao, r, 'registro_sem_linha', 'adulteracao', 'o livro não conhece este registro')
+                    for r in sorted(no_disco - confirmados - abertos)]
+        return achados
+
+
+def conferir_registro(root: Path, caso, colecao: str, identificador: str, eventos: int, sha_do_ultimo) -> list[dict]:
+    """Um registro só (relê o livro: para muitos registros use ``Conferencia``)."""
+    conferencia = Conferencia(root, caso)
+    return conferencia.achados + conferencia.registro(colecao, identificador, eventos, sha_do_ultimo)
+
+
+def conferir_conjunto(root: Path, caso, colecao: str, ids_no_disco) -> list[dict]:
+    conferencia = Conferencia(root, caso)
+    return conferencia.achados + conferencia.conjunto(colecao, ids_no_disco)
+
+
+def conferir(root: Path, caso, *, usar_cache: bool = True) -> list[dict]:
+    """O livro contra o disco inteiro, por mecanismo registrado, abrindo o último evento de cada registro: o que o verificador e os testes
+    usam. Devolve ``[{colecao, id, problema, gravidade, detalhe}]``; vazio quando tudo confere. ``gravidade``: ``adulteracao`` (o disco não é
+    o que o livro viu) ou ``pendencia`` (gravação em curso ou interrompida). Caso sem livro: nada a conferir."""
+    conferencia = Conferencia(root, caso, usar_cache)
+    achados = list(conferencia.achados)
+    if not conferencia.ativo:
+        return achados
+    for nome, pastas in _MECANISMOS.items():
+        no_disco = pastas(root, caso)
+        with _MEMO:
+            conhecidos = {r for (c, r) in conferencia._livro.registros if c == nome} | {v['r'] for v in conferencia._livro.abertas.values() if v['c'] == nome}
+        for r in sorted(conhecidos):
+            eventos = _eventos(no_disco[r]) if r in no_disco else []
+            achados += conferencia.registro(nome, r, len(eventos), (lambda e=eventos: _sha_do_arquivo(e[-1])))
+        for r in sorted(set(no_disco) - conhecidos):
+            if _eventos(no_disco[r]):
+                achados.append(_problema(nome, r, 'registro_sem_linha', 'adulteracao', 'o livro não conhece este registro'))
+    return achados
+
+
+def verificar(root: Path, caso) -> dict:
+    """A verificação inteira, sem cache: cadeia das linhas e o livro contra o disco. Para o operador (``scripts/verificar_livro.py``)."""
+    livro, reescrito = _carregar(_pasta(root, caso) / NOME, usar_cache=False)
+    return {'linhas': livro.proxima - 1, 'hash': livro.ultimo_hash, 'ativacao': livro.ativacao,
+            'abandonos': list(livro.abandonos), 'problemas': conferir(root, caso, usar_cache=False)}

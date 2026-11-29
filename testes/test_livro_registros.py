@@ -1,0 +1,380 @@
+"""Núcleo do livro de registros (P66, commit 2): formato, duas fases, trava, cache por sha256 e conferência contra o disco.
+
+Usa um mecanismo de mentira («falso») cujos registros são pastas de eventos em casos/alpha/quadros/falso/<id>/NNNNNNNN_x.json.
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+import uuid
+
+SCRIPTS = Path(__file__).resolve().parents[1] / 'scripts'
+sys.path.insert(0, str(SCRIPTS))
+import livro_registros as livro  # noqa: E402
+
+CASO = 'alpha'
+
+
+def _id():
+    return 'F' + uuid.uuid4().hex
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        livro.esquecer_cache()
+        self.addCleanup(livro.esquecer_cache)
+        livro.registrar_mecanismo('falso', self.pastas)
+        self.addCleanup(livro._MECANISMOS.pop, 'falso', None)
+        self.base = self.root / 'casos' / CASO / 'quadros' / 'falso'
+
+    def pastas(self, root, caso):
+        return {p.name: p for p in sorted(self.base.glob('F*'))} if self.base.is_dir() else {}
+
+    def arquivo(self, registro, sequencia):
+        return self.base / registro / f'{sequencia:08d}_{"a" * 32}.json'
+
+    def conteudo(self, valor):
+        return json.dumps({'valor': valor}, sort_keys=True).encode('utf-8')
+
+    def gravar(self, registro, sequencia, valor):
+        """Grava um evento como o produto vai gravar: intenção, rename, confirmação."""
+        dados = self.conteudo(valor)
+        destino = self.arquivo(registro, sequencia)
+        with livro.gravacao(self.root, CASO, 'falso', registro, sequencia, hashlib.sha256(dados).hexdigest(), destino):
+            destino.parent.mkdir(parents=True, exist_ok=True)
+            destino.write_bytes(dados)
+        return destino
+
+    def problemas(self, **opcoes):
+        return [(p['problema'], p['gravidade']) for p in livro.conferir(self.root, CASO, **opcoes)]
+
+    def caminho(self):
+        return self.root / 'casos' / CASO / livro.PASTA / livro.NOME
+
+    def linhas(self):
+        return [json.loads(l) for l in self.caminho().read_bytes().split(b'\n') if l]
+
+
+class FormatoETest(Base):
+    def test_uma_gravacao_vira_intencao_e_confirmacao_encadeadas_e_so_com_hash_sequencia_colecao_e_id(self):
+        r = _id()
+        self.gravar(r, 1, 'x')
+        a, b = self.linhas()
+        self.assertEqual((a['n'], a['tipo'], a['a'], a['c'], a['r'], a['s']), (1, 'intencao', None, 'falso', r, 1))
+        self.assertEqual(a['h'], hashlib.sha256(self.conteudo('x')).hexdigest())
+        self.assertEqual((b['n'], b['tipo'], b['de']), (2, 'confirmacao', 1))
+        self.assertEqual(b['a'], hashlib.sha256(self.caminho().read_bytes().split(b'\n')[0]).hexdigest())
+        self.assertEqual(set(a), {'n', 'tipo', 'em', 'a', 'c', 'r', 's', 'h'}, 'nenhum nome, conteúdo, documento ou marca de proteção')
+        self.assertEqual(set(b), {'n', 'tipo', 'em', 'a', 'de'})
+        self.assertEqual(livro.ponta(self.root, CASO), {'linhas': 2, 'hash': hashlib.sha256(self.caminho().read_bytes().split(b'\n')[1]).hexdigest()})
+        self.assertEqual(self.problemas(), [])
+
+    def test_a_linha_fora_do_formato_ou_da_ordem_e_recusada(self):
+        r = _id()
+        self.gravar(r, 1, 'x')
+        for tipo, campos in [('invento', {}), ('intencao', {'c': 'falso', 'r': r, 's': 3, 'h': '0' * 64}),
+                             ('intencao', {'c': 'falso', 'r': r, 's': 2, 'h': 'x'}), ('confirmacao', {'de': 1}),
+                             ('abandono', {'de': 99, 'por': 'operador'}), ('intencao', {'c': 'falso', 'r': r, 's': 2, 'h': '0' * 64, 'nome': 'Fulano'})]:
+            with self.subTest(tipo=tipo, campos=campos), self.assertRaises(ValueError):
+                livro.acrescentar(self.root, CASO, tipo, **campos)
+        self.assertEqual(len(self.linhas()), 2)
+
+    def test_dois_eventos_no_mesmo_registro_seguem_a_sequencia(self):
+        r = _id()
+        self.gravar(r, 1, 'x')
+        self.gravar(r, 2, 'y')
+        self.assertEqual(self.problemas(), [])
+        self.assertEqual([l['s'] for l in self.linhas() if l['tipo'] == 'intencao'], [1, 2])
+
+
+class AdulteracaoDoDiscoTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.r = _id()
+        self.gravar(self.r, 1, 'um')
+        self.gravar(self.r, 2, 'dois')
+
+    def test_troca_do_ultimo_evento_por_valor_valido(self):
+        self.arquivo(self.r, 2).write_bytes(self.conteudo('forjado'))
+        self.assertEqual(self.problemas(), [('evento_diferente', 'adulteracao')])
+
+    def test_troca_do_unico_evento_por_valor_valido(self):
+        outro = _id()
+        self.gravar(outro, 1, 'sozinho')
+        self.arquivo(outro, 1).write_bytes(self.conteudo('forjado'))
+        self.assertEqual(self.problemas(), [('evento_diferente', 'adulteracao')])
+
+    def test_truncar_retira_o_ultimo_evento(self):
+        self.arquivo(self.r, 2).unlink()
+        self.assertEqual(self.problemas(), [('evento_retirado', 'adulteracao')])
+
+    def test_pasta_do_registro_apagada(self):
+        import shutil
+        shutil.rmtree(self.base / self.r)
+        self.assertEqual(self.problemas(), [('registro_ausente', 'adulteracao')])
+
+    def test_evento_acrescentado_por_fora_nao_tem_linha(self):
+        self.arquivo(self.r, 3).write_bytes(self.conteudo('de fora'))
+        self.assertEqual(self.problemas(), [('evento_sem_linha', 'adulteracao')])
+
+    def test_registro_inteiro_criado_por_fora_nao_tem_linha(self):
+        (self.base / _id()).mkdir()
+        self.assertEqual(self.problemas(), [], 'pasta vazia não é registro')
+        novo = self.base / _id()
+        novo.mkdir()
+        (novo / ('0' * 7 + '1_' + 'b' * 32 + '.json')).write_bytes(self.conteudo('de fora'))
+        self.assertEqual(self.problemas(), [('registro_sem_linha', 'adulteracao')])
+
+    def test_a_troca_do_primeiro_de_dois_eventos_e_da_cadeia_do_historico_nao_do_livro(self):
+        self.arquivo(self.r, 1).write_bytes(self.conteudo('forjado'))
+        # o livro guarda o último evento de cada registro; o primeiro, de dois, é da cadeia do próprio histórico (hash dos bytes do anterior)
+        self.assertEqual(self.problemas(), [])
+
+
+class QuedaTest(Base):
+    def test_intencao_sem_evento_e_queda_antes_do_rename_e_a_pendencia_se_encerra_como_abandono(self):
+        r = _id()
+        n = livro.acrescentar(self.root, CASO, 'intencao', c='falso', r=r, s=1, h=hashlib.sha256(self.conteudo('x')).hexdigest())
+        self.assertEqual(self.problemas(), [('pendente', 'pendencia')])
+        self.assertEqual(livro.pendencias(self.root, CASO)[0]['n'], n)
+        self.assertEqual(livro.encerrar_pendencia(self.root, CASO, n, self.arquivo(r, 1), por='partida', abandonar=False), 'pendente')
+        self.assertEqual(livro.encerrar_pendencia(self.root, CASO, n, self.arquivo(r, 1), por='partida'), 'abandonada')
+        self.assertEqual(self.problemas(), [])
+        self.assertEqual(livro._carregar(self.caminho())[0].abandonos[0]['por'], 'partida', 'o abandono fica registrado e visível')
+
+    def test_intencao_com_evento_que_bate_e_queda_depois_do_rename_e_a_pendencia_se_encerra_como_confirmacao(self):
+        r = _id()
+        dados = self.conteudo('x')
+        n = livro.acrescentar(self.root, CASO, 'intencao', c='falso', r=r, s=1, h=hashlib.sha256(dados).hexdigest())
+        self.arquivo(r, 1).parent.mkdir(parents=True)
+        self.arquivo(r, 1).write_bytes(dados)
+        self.assertEqual(self.problemas(), [('pendente', 'pendencia')])
+        self.assertEqual(livro.encerrar_pendencia(self.root, CASO, n, self.arquivo(r, 1), por='partida'), 'confirmada')
+        self.assertEqual(self.problemas(), [])
+
+    def test_intencao_com_outro_evento_no_lugar_e_adulteracao_e_nada_a_encerra(self):
+        r = _id()
+        n = livro.acrescentar(self.root, CASO, 'intencao', c='falso', r=r, s=1, h=hashlib.sha256(self.conteudo('x')).hexdigest())
+        self.arquivo(r, 1).parent.mkdir(parents=True)
+        self.arquivo(r, 1).write_bytes(self.conteudo('outro'))
+        self.assertEqual(self.problemas(), [('evento_diferente', 'adulteracao')])
+        with self.assertRaises(ValueError):
+            livro.encerrar_pendencia(self.root, CASO, n, self.arquivo(r, 1), por='partida')
+
+    def test_evento_sumido_com_confirmacao_e_adulteracao_nao_queda(self):
+        r = _id()
+        self.gravar(r, 1, 'x')
+        self.arquivo(r, 1).unlink()
+        self.assertEqual(self.problemas(), [('registro_ausente', 'adulteracao')])
+
+    def test_falha_no_bloco_antes_do_rename_vira_abandono_da_gravacao(self):
+        r = _id()
+        with self.assertRaises(RuntimeError), livro.gravacao(self.root, CASO, 'falso', r, 1, '1' * 64, self.arquivo(r, 1)):
+            raise RuntimeError('disco cheio')
+        self.assertEqual(self.problemas(), [])
+        self.assertEqual([(a['por'], a['s']) for a in livro._carregar(self.caminho())[0].abandonos], [('gravacao', 1)])
+
+    def test_falha_no_bloco_depois_do_rename_vira_confirmacao(self):
+        r = _id()
+        dados = self.conteudo('x')
+        with self.assertRaises(RuntimeError), livro.gravacao(self.root, CASO, 'falso', r, 1, hashlib.sha256(dados).hexdigest(), self.arquivo(r, 1)):
+            self.arquivo(r, 1).parent.mkdir(parents=True)
+            self.arquivo(r, 1).write_bytes(dados)
+            raise RuntimeError('falhou depois')
+        self.assertEqual(self.problemas(), [])
+
+    def test_o_registro_com_pendencia_nao_aceita_nova_intencao_ate_encerrar(self):
+        r = _id()
+        n = livro.acrescentar(self.root, CASO, 'intencao', c='falso', r=r, s=1, h='2' * 64)
+        with self.assertRaisesRegex(ValueError, 'pendente'):
+            livro.acrescentar(self.root, CASO, 'intencao', c='falso', r=r, s=1, h='3' * 64)
+        livro.acrescentar(self.root, CASO, 'abandono', de=n, por='pessoa')
+        livro.acrescentar(self.root, CASO, 'intencao', c='falso', r=r, s=1, h='3' * 64)
+
+    def test_cauda_sem_quebra_de_linha_nao_conta_e_a_proxima_gravacao_a_descarta(self):
+        r = _id()
+        self.gravar(r, 1, 'x')
+        with open(self.caminho(), 'ab') as f:
+            f.write(b'{"n":3,"tipo":"inten')
+        livro.esquecer_cache()
+        self.assertEqual(self.problemas(), [])
+        self.assertEqual(livro.ponta(self.root, CASO)['linhas'], 2)
+        self.gravar(r, 2, 'y')
+        self.assertEqual(len(self.linhas()), 4)
+        livro.esquecer_cache()
+        self.assertEqual(self.problemas(), [])
+
+
+class AdulteracaoDoLivroTest(Base):
+    def setUp(self):
+        super().setUp()
+        for _ in range(3):
+            self.gravar(_id(), 1, 'x')
+
+    def test_linha_do_meio_trocada_quebra_a_cadeia_e_o_livro_recusa_gravar(self):
+        dados = self.caminho().read_bytes().replace(b'"s":1', b'"s":7', 1)
+        self.caminho().write_bytes(dados)
+        livro.esquecer_cache()
+        self.assertIn(('livro_quebrado', 'adulteracao'), self.problemas())
+        with self.assertRaisesRegex(ValueError, 'não confere'):
+            self.gravar(_id(), 1, 'y')
+
+    def test_linha_apagada_do_meio_quebra_a_cadeia(self):
+        linhas = self.caminho().read_bytes().split(b'\n')
+        del linhas[2]
+        self.caminho().write_bytes(b'\n'.join(linhas))
+        livro.esquecer_cache()
+        self.assertIn(('livro_quebrado', 'adulteracao'), self.problemas())
+
+    def test_limite_dito_o_fim_do_livro_cortado_junto_com_o_ultimo_registro_nao_se_percebe(self):
+        """O limite que o PDF declara: a cadeia não guarda o que veio depois do último elo."""
+        ultimo = _id()
+        self.gravar(ultimo, 1, 'ultimo')
+        linhas = self.caminho().read_bytes().split(b'\n')
+        self.caminho().write_bytes(b'\n'.join(linhas[:-3]) + b'\n')  # tira intenção e confirmação do último
+        import shutil
+        shutil.rmtree(self.base / ultimo)
+        livro.esquecer_cache()
+        self.assertEqual(self.problemas(), [])
+
+    def test_troca_com_mesmo_tamanho_e_mesmo_mtime_nao_engana_dentro_do_processo(self):
+        self.assertEqual(self.problemas(), [])  # o processo leu e guardou
+        antes = os.stat(self.caminho())
+        dados = self.caminho().read_bytes()
+        trocado = dados.replace(b'"s":1', b'"s":2', 1)
+        self.assertEqual(len(trocado), len(dados))
+        self.caminho().write_bytes(trocado)
+        os.utime(self.caminho(), ns=(antes.st_atime_ns, antes.st_mtime_ns))
+        depois = os.stat(self.caminho())
+        self.assertEqual((depois.st_size, depois.st_mtime_ns), (antes.st_size, antes.st_mtime_ns))
+        self.assertIn(('livro_reescrito', 'adulteracao'), self.problemas())
+        with self.assertRaises(ValueError):
+            self.gravar(_id(), 1, 'y')
+
+    def test_quem_grava_sem_ter_lido_nao_apaga_a_prova_a_proxima_leitura_ainda_acusa(self):
+        """O gravador só olha o stat (O(1)): troca com o mesmo tamanho e mtime não o impede de gravar, mas a leitura seguinte acusa, sempre."""
+        self.assertEqual(self.problemas(), [])
+        antes = os.stat(self.caminho())
+        dados = self.caminho().read_bytes()
+        self.caminho().write_bytes(dados.replace(b'"s":1', b'"s":2', 1))
+        os.utime(self.caminho(), ns=(antes.st_atime_ns, antes.st_mtime_ns))
+        self.gravar(_id(), 1, 'y')
+        self.assertIn(('livro_reescrito', 'adulteracao'), self.problemas())
+        with self.assertRaises(ValueError):
+            self.gravar(_id(), 1, 'z')
+
+    def test_livro_restaurado_ao_que_era_volta_a_conferir(self):
+        original = self.caminho().read_bytes()
+        self.problemas()
+        self.caminho().write_bytes(original.replace(b'"s":1', b'"s":2', 1))
+        self.assertIn(('livro_reescrito', 'adulteracao'), self.problemas())
+        self.caminho().write_bytes(original)
+        self.assertEqual(self.problemas(), [])
+
+    def test_a_verificacao_sem_cache_refaz_a_cadeia_inteira(self):
+        self.assertEqual(livro.verificar(self.root, CASO)['problemas'], [])
+        self.caminho().write_bytes(self.caminho().read_bytes().replace(b'"s":1', b'"s":9', 1))
+        achado = livro.verificar(self.root, CASO)
+        self.assertTrue(any(p['problema'] == 'livro_quebrado' for p in achado['problemas']))
+
+
+class ConcorrenciaTest(Base):
+    def test_threads_gravando_juntas_mantem_a_cadeia(self):
+        def trabalho():
+            for _ in range(15):
+                self.gravar(_id(), 1, 'x')
+        fios = [threading.Thread(target=trabalho) for _ in range(4)]
+        for fio in fios:
+            fio.start()
+        for fio in fios:
+            fio.join()
+        achado = livro.verificar(self.root, CASO)
+        self.assertEqual((achado['linhas'], achado['problemas']), (4 * 15 * 2, []))
+
+    def test_dois_processos_gravando_juntos_mantem_a_cadeia_e_o_leitor_continua_de_onde_parou(self):
+        self.gravar(_id(), 1, 'primeiro')
+        self.assertEqual(self.problemas(), [])  # este processo guarda a cadeia
+        codigo = (
+            'import sys, uuid\n'
+            f'sys.path.insert(0, {str(SCRIPTS)!r})\n'
+            'import livro_registros as L\n'
+            'from pathlib import Path\n'
+            f'root = Path({str(self.root)!r})\n'
+            'for _ in range(20):\n'
+            "    r = 'F' + uuid.uuid4().hex\n"
+            "    n = L.acrescentar(root, 'alpha', 'intencao', c='falso', r=r, s=1, h='4' * 64)\n"
+            "    L.acrescentar(root, 'alpha', 'abandono', de=n, por='operador')\n")
+        processos = [subprocess.Popen([sys.executable, '-I', '-c', codigo]) for _ in range(2)]
+        for p in processos:
+            self.assertEqual(p.wait(timeout=120), 0)
+        livro_lido, reescrito = livro._carregar(self.caminho())
+        self.assertFalse(reescrito, 'linhas a mais no fim são continuação, não reescrita')
+        self.assertEqual(livro_lido.proxima - 1, 2 + 2 * 2 * 20)
+        achado = livro.verificar(self.root, CASO)
+        self.assertEqual((achado['linhas'], [p for p in achado['problemas'] if p['gravidade'] == 'adulteracao']), (2 + 80, []))
+
+
+class CaminhoQuenteTest(Base):
+    """A leitura de cada mecanismo já abriu o último evento: confere com o livro sem abrir arquivo nenhum."""
+
+    def setUp(self):
+        super().setUp()
+        self.r = _id()
+        self.gravar(self.r, 1, 'um')
+        self.gravar(self.r, 2, 'dois')
+        self.h2 = hashlib.sha256(self.conteudo('dois')).hexdigest()
+
+    def quente(self, eventos, sha, registro=None):
+        return [(p['problema']) for p in livro.conferir_registro(self.root, CASO, 'falso', registro or self.r, eventos, sha)]
+
+    def test_confere_sem_abrir_arquivo(self):
+        self.assertEqual(self.quente(2, self.h2), [])
+        self.assertEqual(self.quente(2, lambda: self.h2), [])
+
+    def test_troca_retirada_e_extra_pelo_hash_e_pela_contagem(self):
+        self.assertEqual(self.quente(2, '9' * 64), ['evento_diferente'])
+        self.assertEqual(self.quente(1, 'x'), ['evento_retirado'])
+        self.assertEqual(self.quente(0, None), ['registro_ausente'])
+        self.assertEqual(self.quente(3, '9' * 64), ['evento_sem_linha'])
+
+    def test_conjunto_acha_pasta_sumida_e_registro_sem_linha(self):
+        outro = _id()
+        self.assertEqual(livro.conferir_conjunto(self.root, CASO, 'falso', [self.r]), [])
+        self.assertEqual([p['problema'] for p in livro.conferir_conjunto(self.root, CASO, 'falso', [])], ['registro_ausente'])
+        self.assertEqual([p['problema'] for p in livro.conferir_conjunto(self.root, CASO, 'falso', [self.r, outro])], ['registro_sem_linha'])
+
+    def test_registro_com_eventos_que_o_livro_nao_conhece_e_evento_sem_linha(self):
+        self.assertEqual(self.quente(1, 'x', registro=_id()), ['evento_sem_linha'])
+
+    def test_caso_sem_livro_nao_acusa_nada_aqui(self):
+        self.assertEqual(livro.conferir_registro(self.root, 'beta', 'falso', _id(), 1, 'x'), [])
+        self.assertEqual(livro.conferir_conjunto(self.root, 'beta', 'falso', ['F' + 'a' * 32]), [])
+
+
+class VerificadorTest(Base):
+    def test_a_cli_imprime_a_ponta_e_sai_com_1_so_se_houver_adulteracao(self):
+        import contextlib
+        import io
+        import verificar_livro
+        r = _id()
+        self.gravar(r, 1, 'x')
+        saida = io.StringIO()
+        with contextlib.redirect_stdout(saida):
+            self.assertEqual(verificar_livro.main([CASO, '--raiz', str(self.root)]), 0)
+        dito = json.loads(saida.getvalue())
+        self.assertEqual((dito['linhas'], dito['problemas']), (2, []))
+        self.arquivo(r, 1).write_bytes(self.conteudo('forjado'))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(verificar_livro.main([CASO, '--raiz', str(self.root)]), 1)
+
+
+if __name__ == '__main__':
+    unittest.main()
