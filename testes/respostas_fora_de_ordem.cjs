@@ -34,13 +34,13 @@ function montar({respostas, integracao = {quadros_evidencia: true, continuidade_
 }
 
 test('painel de retomada: um só, e a resposta da apuração anterior, chegando depois da troca, não é pintada', async () => {
-  const alfa = adiada(), parana = adiada();
-  const m = montar({respostas: {'continuidade-resumo': {alfa: alfa.promessa, beta: parana.promessa}}});
+  const alfa = adiada(), outra = adiada();
+  const m = montar({respostas: {'continuidade-resumo': {alfa: alfa.promessa, beta: outra.promessa}}});
   m.$('ver-quadros').click();   // abre os quadros e, na sequência, a pessoa troca de apuração
   m.trocar('beta');
   await espera(m);
   // a resposta nova chega primeiro; a antiga, depois (fora de ordem)
-  parana.resolver(resumo('beta', 14)); await espera(m);
+  outra.resolver(resumo('beta', 14)); await espera(m);
   alfa.resolver(resumo('alfa', 11)); await espera(m);
   const paineis = m.doc.querySelectorAll('#quadros-retomada, .quadros-retomada');
   assert.equal(m.doc.querySelectorAll('.quadros-retomada').length, 1, 'o painel é um só, substituído');
@@ -54,11 +54,11 @@ test('painel de retomada: um só, e a resposta da apuração anterior, chegando 
 });
 
 test('painel de retomada: respostas na mesma ordem das trocas também valem a última apuração', async () => {
-  const alfa = adiada(), parana = adiada();
-  const m = montar({respostas: {'continuidade-resumo': {alfa: alfa.promessa, beta: parana.promessa}}});
+  const alfa = adiada(), outra = adiada();
+  const m = montar({respostas: {'continuidade-resumo': {alfa: alfa.promessa, beta: outra.promessa}}});
   m.$('ver-quadros').click(); m.trocar('beta'); await espera(m);
   alfa.resolver(resumo('alfa', 11)); await espera(m);
-  parana.resolver(resumo('beta', 14)); await espera(m);
+  outra.resolver(resumo('beta', 14)); await espera(m);
   assert.equal(m.doc.querySelectorAll('.quadros-retomada').length, 1);
   assert.match(texto(m.$('quadros-retomada')), /14 documentos cadastrados/);
 });

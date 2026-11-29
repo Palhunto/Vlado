@@ -145,8 +145,8 @@ class RodapeTest(unittest.TestCase):
 
     def test_imagem_entre_margens_largas_vai_ao_ocr(self):
         """R11: a peça do tribunal sintético cola a imagem entre cabeçalho e rodapé com margens largas, e ela cobre de 40% a 55%
-        da página (D002 p. 88 tem 0,47; D009 p. 100 e 101, 0,53 e 0,49); a 60% da L7 elas ficavam fora. Uma tabela de
-        cálculo a 25% (D001 p. 62) também vai."""
+        da página (D001 p. 10 tem 0,47; D002 p. 20 e 21, 0,53 e 0,49); a 60% da L7 elas ficavam fora. Uma tabela de
+        cálculo a 25% (D003 p. 30) também vai."""
         tipos = ['margens_largas_40', 'margens_largas_47', 'margens_largas_55', 'margens_largas_25']
         fonte = self.pasta / 'margens.pdf'
         pdf(fonte, tipos)

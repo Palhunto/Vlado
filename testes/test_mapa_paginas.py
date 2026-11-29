@@ -80,7 +80,7 @@ PAGINAS = ('texto', 'so_rodape', 'texto_com_quadro', 'digitalizada', 'texto_com_
 def pdf_com_timbre(caminho):
     """R1 of the Coruja on 6ce883a: pages 1 to 3 carry the same picture in the body (a letterhead banner drawn below
     the header band, embedded again on each page, as the tribunal sintético pieces do); page 2 also has a small table of its own
-    (6% of the page, like Beta D012 p. 13)."""
+    (6% of the page, like Beta D002 p. 3)."""
     import pymupdf
     documento = pymupdf.open()
     banner = _png(400, 60)
