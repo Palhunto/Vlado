@@ -6,7 +6,7 @@
   const el = id => document.getElementById(id);
   const t = (texto, vars) => (window.I18N ? window.I18N.t(texto, vars) : texto.replace(/\{(\w+)\}/g, (_, k) => vars?.[k] ?? ''));
   const MODO_WEB = 'documentos_web';
-  let caso = '', sequencia = 0, ocupado = false, editor = null;
+  let caso = '', sequencia = 0, ocupado = false, editor = null, dialogoAberto = null;
   let versao = null, dados = null;   // a versão da lista que a pessoa está vendo (vai em anterior_versao) e a última resposta de fontes-web-listar
   const podeMudar = () => !window.Sessao?.pode || window.Sessao.pode('fontes-web-sites');
 
@@ -118,38 +118,51 @@
   }
 
   // ---------- Mudar a lista (só o dono): adicionar sem diálogo, remover com diálogo e «Desfazer» ----------
-  async function mudar(acao, site, extra = {}) {
+  // A mudança leva a apuração e a versão de onde o clique nasceu (`origem`), não as de quando a resposta chega: com outra apuração na tela, o pedido vai para a de origem e a
+  // resposta (a lista inteira da outra) não é desenhada aqui. `desta()` diz se a tela ainda é a de onde a mudança saiu.
+  const origemAtual = () => ({caso, versao});
+  const desta = origem => origem.caso === caso && !!caso;
+  async function mudar(acao, site, origem, extra = {}) {
     sequencia++;   // uma leitura da lista ainda em voo vale a versão de antes da mudança: descarta
-    const resposta = await api('fontes-web-sites', {caso, acao, dominio: site.dominio, ...(acao === 'adicionar' && site.apelido ? {apelido: site.apelido} : {}), anterior_versao: versao, ...extra});
-    sequencia++; aplicar(resposta);
+    const resposta = await api('fontes-web-sites', {caso: origem.caso, acao, dominio: site.dominio, ...(acao === 'adicionar' && site.apelido ? {apelido: site.apelido} : {}), anterior_versao: origem.versao, ...extra});
+    if (desta(origem)) { sequencia++; aplicar(resposta); }
     return resposta;
   }
   async function aoAdicionar(site) {
-    const r = await mudar('adicionar', site);
+    const origem = origemAtual();
+    const r = await mudar('adicionar', site, origem);
+    if (!desta(origem)) return null;
     return {sites: r.sites, limite: r.limite_de_sites, mensagem: t('✓ {dominio} entrou na lista. Versão {versao} dos sites.', {dominio: site.dominio, versao: r.versao_dos_sites})};
   }
-  async function desfazer(site) {
+  async function desfazer(site, origem) {
     try {
-      const r = await mudar('adicionar', {dominio: site.dominio, apelido: site.apelido});
+      const r = await mudar('adicionar', {dominio: site.dominio, apelido: site.apelido}, origem);
+      if (!desta(origem)) return;
       editor.anunciar(t('✓ {dominio} entrou na lista. Versão {versao} dos sites.', {dominio: site.dominio, versao: r.versao_dos_sites}));
-    } catch (falha) { editor.anunciar(falha.message); }
+    } catch (falha) { if (desta(origem)) editor.anunciar(falha.message); }
   }
   async function aoRemover(site, gatilho) {
+    const origem = origemAtual();
     const n = Number.isInteger(site.capturas) ? site.capturas : ((dados.capturas || []).filter(c => c.dominio_permitido === site.dominio).length);
     const texto = [n ? t(n === 1 ? 'A página já capturada dele continua guardada e citável.' : 'As {n} páginas já capturadas dele continuam guardadas e citáveis.', {n}) : '',
       t('Novas capturas desse site deixam de ser aceitas. A mudança cria uma versão nova da lista.')].filter(Boolean).join(' ');
     let resposta = null;
     const confirmou = await window.Dialogo.confirmar({variante: 'simples', titulo: 'Remover {item} da lista?', item: site.dominio, itemAspas: false, texto, acao: 'Remover', ocupado: 'Removendo…', gatilho,
-      executar: async () => { resposta = await mudar('remover', site); }});
-    if (!confirmou || !resposta) return null;
+      preparar: ctx => { dialogoAberto = {ctx, origem}; },
+      executar: async () => { resposta = await mudar('remover', site, origem); }});
+    if (dialogoAberto?.origem === origem) dialogoAberto = null;
+    if (!confirmou || !resposta || !desta(origem)) return null;
+    const depois = origemAtual();   // o «Desfazer» nasce aqui: leva a versão que a remoção criou
     return {sites: resposta.sites, limite: resposta.limite_de_sites, mensagem: t('{dominio} saiu da lista. Versão {versao} dos sites.', {dominio: site.dominio, versao: resposta.versao_dos_sites}),
-      desfazer: {rotulo: 'Desfazer', aoClicar: () => desfazer(site)}};
+      desfazer: {rotulo: 'Desfazer', aoClicar: () => desfazer(site, depois)}};
   }
+  // Trocar de apuração (ou sair dela) com o diálogo de remover aberto o fecha: ele era sobre um site da outra lista
+  function fecharDialogo() { const aberto = dialogoAberto; dialogoAberto = null; if (aberto && !aberto.ctx.fechou()) aberto.ctx.fechar(false); }
 
   function mostrar(inventario) {
     const bloco = inventario?.fontes_web;
-    if (!bloco || bloco.modo !== MODO_WEB) { el('fontes-web').hidden = true; caso = ''; return; }
-    if (caso !== inventario.caso_id) { el('fontes-web-leitura').hidden = true; dados = null; versao = null; editor?.limpar(); }
+    if (!bloco || bloco.modo !== MODO_WEB) { fecharDialogo(); el('fontes-web').hidden = true; caso = ''; return; }
+    if (caso !== inventario.caso_id) { fecharDialogo(); el('fontes-web-leitura').hidden = true; dados = null; versao = null; editor?.limpar(); }
     caso = inventario.caso_id;
     el('fontes-web-titulo').textContent = t('Sites da apuração');
     el('fontes-web').hidden = false;

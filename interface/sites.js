@@ -26,6 +26,7 @@ window.Sites = (() => {
   function editor(opcoes = {}) {
     const p = opcoes.prefixo || 'sites';
     const estado = {sites: [...(opcoes.sites || [])], limite: opcoes.limite || LIMITE, podeMudar: opcoes.podeMudar !== false, ocupado: false};
+    let geracao = 0;   // `limpar()` (outra apuração) a troca: o que uma mudança em voo devolve depois disso não é mais desta lista e se descarta
     const raiz = no('section', 'sites-editor');
     const cabeca = no('div', 'sites-cabeca'), contador = no('span', 'sites-contador'); contador.setAttribute('aria-live', 'polite');
     if (opcoes.titulo) cabeca.append(no('h3', 'sites-titulo', t(opcoes.titulo)));
@@ -113,14 +114,17 @@ window.Sites = (() => {
       if (lido.erro) { erro(t(lido.erro)); return false; }
       const apelido = campoApelido.value.trim();
       estado.ocupado = true; desenhar();
+      const minha = geracao;
       try {
         const feito = await opcoes.aoAdicionar({dominio: lido.dominio, ...(apelido ? {apelido} : {})});
+        if (minha !== geracao) return false;
         estado.ocupado = false; if (feito) definir(feito);
         campoDominio.value = campoApelido.value = ''; desenhar();
         if (feito?.mensagem) anunciar(feito.mensagem);
         campoDominio.focus();
         return true;
       } catch (falha) {
+        if (minha !== geracao) return false;
         estado.ocupado = false; desenhar();
         erro(falha.message, falha.result?.codigo === 'fontes_web_lista_mudou');
         return false;
@@ -138,12 +142,15 @@ window.Sites = (() => {
       }
       const posicao = estado.sites.findIndex(s => s.dominio === site.dominio);
       estado.ocupado = true; desenhar();
+      const minha = geracao;
       try {
         const feito = await opcoes.aoRemover(site, gatilho);
+        if (minha !== geracao) return;
         estado.ocupado = false;
         if (feito) { definir(feito); if (feito.mensagem) anunciar(feito.mensagem, feito.desfazer); (lista.querySelectorAll('.sites-remover')[Math.min(posicao, estado.sites.length - 1)] || campoDominio).focus?.(); }
         else desenhar();
       } catch (falha) {
+        if (minha !== geracao) return;
         estado.ocupado = false; desenhar(); anunciar(falha.message, falha.result?.codigo === 'fontes_web_lista_mudou' && opcoes.aoVerNova ? {rotulo: 'Ver a versão nova', aoClicar: () => opcoes.aoVerNova()} : null);
       }
     }
@@ -160,7 +167,7 @@ window.Sites = (() => {
       // «Continuar» com um domínio digitado e não adicionado: entra na lista sozinho se for válido; se não for, o erro aparece e a página não avança
       acolherPendente() { if (!campoDominio.value.trim()) return true; return opcoes.local ? adicionarLocal() : adicionar_(); },
       mostrarErro: texto => erro(t(texto)),
-      limpar() { estado.sites = []; campoDominio.value = campoApelido.value = ''; limpaErro(); status.replaceChildren(); desenhar(); },
+      limpar() { geracao++; estado.ocupado = false; estado.sites = []; campoDominio.value = campoApelido.value = ''; limpaErro(); status.replaceChildren(); desenhar(); },
     };
   }
   return {editor, validar, LIMITE};
