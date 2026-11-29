@@ -7,6 +7,7 @@ from collections import namedtuple
 import json
 from pathlib import Path
 import sys
+import tempfile
 
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / 'scripts'))
@@ -29,12 +30,23 @@ def eventos_da(pasta):
     return sorted(Path(pasta).glob('*.json'))
 
 
+def como_o_produto_grava(valor):
+    """Os bytes que ``comum.escrever_json`` (com que todos os mecanismos gravam o evento: recuo de 2, a ordem das chaves do produto, ``\\n`` no fim) daria
+    para o valor. A troca «válida» tem de sair assim: um «livro» que só estranhasse o formato do JSON passaria em todas as trocas escritas de outro jeito."""
+    from comum import escrever_json
+    with tempfile.TemporaryDirectory() as pasta:
+        caminho = Path(pasta) / 'evento.json'
+        escrever_json(caminho, valor)
+        return caminho.read_bytes()
+
+
 def trocar_campo_livre(nome_do_campo, valor, onde='estado'):
-    """Construtor de ``trocar``: reescreve um campo livre (por padrão dentro de ``estado``, ou na raiz do evento com onde=None)."""
+    """Construtor de ``trocar``: reescreve um campo livre (por padrão dentro de ``estado``, ou na raiz do evento com onde=None) e grava **no formato do
+    produto** (``como_o_produto_grava``), sem reordenar chave."""
     def trocar(conteudo):
         dados = json.loads(conteudo.decode('utf-8'))
         (dados if onde is None else dados[onde])[nome_do_campo] = valor
-        return json.dumps(dados, ensure_ascii=False, sort_keys=True).encode('utf-8')
+        return como_o_produto_grava(dados)
     return trocar
 
 

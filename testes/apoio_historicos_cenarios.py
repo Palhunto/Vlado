@@ -19,11 +19,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import apoio_historicos  # noqa: E402
 import apoio_historicos_colecoes  # noqa: E402,F401  (registra os construtores)
-try:
-    import apoio_historicos_extra  # noqa: E402,F401
-except ModuleNotFoundError as erro:
-    if erro.name != 'apoio_historicos_extra':
-        raise
+import apoio_historicos_extra  # noqa: E402,F401  (sem try: se o arquivo faltar, nenhum teste pode rodar em silêncio com menos mecanismos)
+
+MECANISMOS = frozenset({'origens', 'ocr', 'outro_lado', 'publicacoes', 'dossies', 'redacao', 'hipoteses', 'perguntas', 'linha_do_tempo', 'entidades', 'relacoes',
+                        'sugestoes', 'tabelas', 'tarjas', 'lai', 'diligencias', 'revisao_humana'})  # os 17 do plano: nada fixa isto além deste conjunto
 
 CONSTRUTORES = apoio_historicos.CONSTRUTORES
 eventos_da = apoio_historicos.eventos_da
@@ -47,6 +46,14 @@ def percebe(h):
         return True
     livro = _livro()
     return bool(livro) and bool(livro.conferir(h.root, h.caso))
+
+
+def formato_da_troca_e_o_do_produto(h):
+    """``(o original está no formato do produto, a troca também)``: a troca só muda o conteúdo, não o jeito de gravar."""
+    original = eventos_da(h.pasta)[-1].read_bytes()
+    novo = h.trocar(original)
+    grava = apoio_historicos.como_o_produto_grava
+    return (original == grava(json.loads(original.decode('utf-8'))), novo == grava(json.loads(novo.decode('utf-8'))))
 
 
 def _trocar(h, indice):
