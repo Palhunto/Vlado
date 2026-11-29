@@ -249,7 +249,7 @@
   // The preview turns each [Fonte n] into a button that shows that source.
   function preview() {
     const target = $('apuracao-previa');
-    Leitura.markdown(target, $('apuracao-texto').value);
+    Leitura.markdown(target, $('apuracao-texto').value, undefined, {linksAtivos: true});   // o texto é da própria repórter: os links ficam ativos, como sempre foram
     const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT), found = [];
     for (let node = walker.nextNode(); node; node = walker.nextNode()) if (/\[Fonte \d+\]/.test(node.data)) found.push(node);
     for (const node of found) {
