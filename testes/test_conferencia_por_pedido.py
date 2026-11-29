@@ -1,6 +1,6 @@
 """Desempenho com caso real (Maestro, 27/11): a conferência das entradas congeladas de uma rodada vale por pedido.
 
-Um evidencia-buscar refazia o hash de todas as entradas da rodada a cada evidência (86 s na Sinfra). Agora, dentro
+Um evidencia-buscar refazia o hash de todas as entradas da rodada a cada evidência (86 s no caso Alfa). Agora, dentro
 de um pedido (``comum.pedido``, aberto por ``rotas_evidencia.executar``), cada conferência é feita uma vez, e o hash
 de um arquivo é reaproveitado enquanto ele mantém a identidade (caminho, tamanho, mtime_ns, ctime_ns, inode). Aqui a
 garantia que não pode mudar: o arquivo alterado continua recusado no pedido seguinte, também quando a escrita é

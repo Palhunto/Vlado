@@ -3,7 +3,7 @@
 O caso comum: um documento escaneado ganha, na assinatura eletrônica, um rodapé de texto nativo (quem assinou,
 quando, o código de verificação). Esse rodapé passa do mínimo de 10 caracteres, e o corpo da página, que é imagem,
 nunca era lido. Agora a página entra no OCR quando desenha uma imagem e o texto nativo é curto (R11: quanto da
-página a imagem cobre não conta mais; as peças do TCE-MT colam a imagem com margens largas); o
+página a imagem cobre não conta mais; as peças do tribunal sintético colam a imagem com margens largas); o
 OCR só vai à página quando o texto nativo dela fica só nas faixas de cabeçalho e rodapé (B3 da Coruja: o ofício
 com timbre como imagem de página inteira e corpo nativo curto continua nativo), e só substitui o texto nativo quando traz ao menos GANHO_MINIMO_OCR caracteres a mais (cerca de uma frase), para que uma página nativa com uma
 foto grande e a legenda continue com o texto nativo.
@@ -40,7 +40,7 @@ def _png(texto, largura=480, altura=600):
 def pdf(caminho, paginas):
     """paginas: lista de ('digitalizada_com_rodape' | 'foto_com_legenda' | 'nativa' | 'foto_pequena' |
     'oficio_com_timbre' | 'margens_largas_NN' (imagem cobrindo NN% da página entre margens largas, só rodapé
-    nativo, como nas peças do TCE-MT) | 'so_rodape' (nenhuma imagem, só o rodapé nativo))."""
+    nativo, como nas peças do tribunal sintético) | 'so_rodape' (nenhuma imagem, só o rodapé nativo))."""
     import pymupdf
     documento = pymupdf.open()
     for tipo in paginas:
@@ -144,7 +144,7 @@ class RodapeTest(unittest.TestCase):
         self.assertIn('Encaminhamos a copia do contrato', texto)
 
     def test_imagem_entre_margens_largas_vai_ao_ocr(self):
-        """R11: a peça do TCE-MT cola a imagem entre cabeçalho e rodapé com margens largas, e ela cobre de 40% a 55%
+        """R11: a peça do tribunal sintético cola a imagem entre cabeçalho e rodapé com margens largas, e ela cobre de 40% a 55%
         da página (D002 p. 88 tem 0,47; D009 p. 100 e 101, 0,53 e 0,49); a 60% da L7 elas ficavam fora. Uma tabela de
         cálculo a 25% (D001 p. 62) também vai."""
         tipos = ['margens_largas_40', 'margens_largas_47', 'margens_largas_55', 'margens_largas_25']
