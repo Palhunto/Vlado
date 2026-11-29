@@ -410,10 +410,10 @@ class SemPulos(unittest.TestCase):
     """Interruptor do fim: com o executor completo, nenhum caso da bateria pode ficar pulado."""
 
     @unittest.skipUnless(EXIGIR_SEM_PULOS or os.environ.get('VLADO_EXIGIR_SEM_PULOS') == '1',
-                         'interruptor desligado: o executor da Viga ainda pula o que não existe (liga depois do 4º commit)')
+                         'interruptor desligado: o executor (test_travas_executor.py) ainda tem camada sem produto, pulada ou adiada')
     def test_executor_sem_pulos(self):
-        import test_travas_bateria
-        suite = unittest.defaultTestLoader.loadTestsFromModule(test_travas_bateria)
+        import test_travas_executor
+        suite = unittest.defaultTestLoader.loadTestsFromModule(test_travas_executor)
         resultado = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
         self.assertGreater(resultado.testsRun, 0, 'o executor não rodou nada')
         self.assertEqual([], [(t.id(), motivo) for t, motivo in resultado.skipped], 'caso pulado depois do 4º commit')
