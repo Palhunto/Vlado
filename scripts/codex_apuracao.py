@@ -555,6 +555,13 @@ class _LoteNaFila(Exception):
     """A batch of the case reached the extraction queue while the freeze took the cadastro lock."""
 
 
+# What the conversation keeps and no screen receives, in any role. ``escopo`` (item 13) carries the lock's category, the
+# porta's mark and the check's cost of whoever asked: T5 gives the newsroom owner the counts alone, and nobody the rest
+# (R7 of the Coruja on 78eb963; it came in 2909455). ``custo_por_rodada`` and ``usos_contados`` are the bookkeeping of
+# the totals (R1); ``usos_contados`` left codex-eventos with the N1 of the Coruja on c1b0523.
+META_PRIVADA = ('custo_por_rodada', 'escopo', 'usos_contados')
+
+
 class Conversas:
     def __init__(self, root, factory=ServidorAPI):
         self.root = Path(root).resolve()
@@ -915,8 +922,8 @@ class Conversas:
             batch = ctx['events'][after:after + 100]
             conversa = {**ctx['meta'], 'situacao': situacao_de(ctx['meta']), 'retomavel': retomavel(ctx['meta']),
                         'progresso': self._progresso(ctx['meta'])}
-            for interno in ('custo_por_rodada', 'usos_contados'):  # bookkeeping of the totals (R1), not for the screen
-                conversa.pop(interno, None)
+            for privado in META_PRIVADA:
+                conversa.pop(privado, None)
             da_rodada = (ctx['meta'].get('custo_por_rodada') or {}).get(ctx['meta'].get('rodada'))
             if da_rodada and da_rodada.get('micro'):
                 valor = custo.valor_publico(da_rodada['micro'])
