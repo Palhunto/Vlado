@@ -123,7 +123,7 @@ def _ler(caminho: Path):
         return 'ilegivel', None
     try:
         valor = json.loads(bruto.decode('utf-8'))
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError, RecursionError):
         return 'ilegivel', None
     return ('ok', valor) if isinstance(valor, dict) else ('ilegivel', None)
 
@@ -204,7 +204,10 @@ def planejar_atestados(root: Path, caso: str):
         if not _aceito(root, caso, r, leitor):
             divergentes += 1
             continue
-        atestados.append({'c': nome, 'r': r, 's': len(eventos), 'h': livro._sha_do_arquivo(eventos[-1])})
+        try:
+            atestados.append({'c': nome, 'r': r, 's': len(eventos), 'h': livro._sha_do_arquivo(eventos[-1])})
+        except OSError:
+            divergentes += 1  # o último evento não pôde ser lido: não se atesta o que não se leu
     return atestados, divergentes
 
 
@@ -333,13 +336,22 @@ def reconciliar(root: Path, caso: str, *, razao: str) -> dict:
         feitos = atual['s'] if atual else 0
         if len(eventos) <= feitos or (nome, r) in abertos:
             continue
-        if atual and livro._sha_do_arquivo(eventos[feitos - 1]) != atual['h']:
-            recusados += 1   # o evento que o livro viu foi trocado: isso não se reconcilia
+        try:
+            trocado = bool(atual) and livro._sha_do_arquivo(eventos[feitos - 1]) != atual['h']
+        except OSError:
+            trocado = True
+        if trocado:
+            recusados += 1   # o evento que o livro viu foi trocado (ou não pôde ser lido): isso não se reconcilia
             continue
         if not _aceito(root, caso, r, leitor):
             recusados += 1
             continue
-        linhas.append(('reconciliacao', {'c': nome, 'r': r, 's': len(eventos), 'h': livro._sha_do_arquivo(eventos[-1]), 'por': 'operador', 'razao': razao.strip()}))
+        try:
+            hash_do_ultimo = livro._sha_do_arquivo(eventos[-1])
+        except OSError:
+            recusados += 1
+            continue
+        linhas.append(('reconciliacao', {'c': nome, 'r': r, 's': len(eventos), 'h': hash_do_ultimo, 'por': 'operador', 'razao': razao.strip()}))
     if linhas:
         livro.acrescentar_varias(root, caso, linhas)
     return {'reconciliados': len(linhas), 'recusados': recusados}

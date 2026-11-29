@@ -438,6 +438,58 @@ class AtestadoTest(Base):
         self.assertEqual(achado['problemas'], [])
 
 
+class LivroEstranhoTest(Base):
+    """B3: o verificador devolve problema, nunca lança, diante de livro ou evento que o sistema de arquivos ou o JSON não deixam ler."""
+
+    def assegurar_que_nao_lanca(self):
+        livro.esquecer_cache()
+        achados = livro.conferir(self.root, CASO)
+        verificado = livro.verificar(self.root, CASO)
+        ponta = livro.ponta(self.root, CASO)
+        return achados, verificado, ponta
+
+    def test_linha_com_centenas_de_milhares_de_colchetes_e_livro_quebrado_nao_excecao(self):
+        self.gravar(_id(), 1, 'x')
+        with open(self.caminho(), 'ab') as arquivo:
+            arquivo.write(b'[' * 200000 + b']' * 200000 + b'\n')
+        achados, verificado, ponta = self.assegurar_que_nao_lanca()
+        self.assertIn(('livro_quebrado', 'adulteracao'), [(p['problema'], p['gravidade']) for p in achados])
+        self.assertEqual(ponta['linhas'], 2)
+        self.assertTrue(verificado['problemas'])
+
+    def test_livro_jsonl_que_e_pasta_e_livro_ilegivel(self):
+        self.caminho().mkdir(parents=True)
+        achados, verificado, ponta = self.assegurar_que_nao_lanca()
+        self.assertEqual([(p['problema'], p['gravidade']) for p in achados], [('livro_ilegivel', 'adulteracao')])
+        self.assertEqual(ponta, {'linhas': 0, 'hash': None})
+        with self.assertRaisesRegex(ValueError, 'não confere'):
+            livro.acrescentar(self.root, CASO, 'intencao', c='falso', r=_id(), s=1, h='1' * 64)
+
+    def test_pasta_do_livro_que_e_um_arquivo_e_livro_ilegivel(self):
+        (self.root / 'casos' / CASO).mkdir(parents=True)
+        (self.root / 'casos' / CASO / livro.PASTA).write_bytes(b'nao sou uma pasta')
+        achados, verificado, ponta = self.assegurar_que_nao_lanca()
+        self.assertEqual([(p['problema'], p['gravidade']) for p in achados], [('livro_ilegivel', 'adulteracao')])
+        with self.assertRaises(ValueError):
+            livro.acrescentar(self.root, CASO, 'intencao', c='falso', r=_id(), s=1, h='1' * 64)
+
+    def test_evento_que_e_pasta_e_evento_ilegivel(self):
+        r = _id()
+        self.gravar(r, 1, 'x')
+        self.arquivo(r, 1).unlink()
+        self.arquivo(r, 1).mkdir()
+        achados, verificado, _ = self.assegurar_que_nao_lanca()
+        self.assertEqual([(p['problema'], p['gravidade']) for p in achados], [('evento_ilegivel', 'adulteracao')])
+        self.assertEqual([p['problema'] for p in verificado['problemas']], ['evento_ilegivel'])
+
+    def test_evento_que_e_pasta_nao_encerra_a_pendencia(self):
+        r = _id()
+        n = livro.acrescentar(self.root, CASO, 'intencao', c='falso', r=r, s=1, h='1' * 64)
+        self.arquivo(r, 1).mkdir(parents=True)
+        with self.assertRaisesRegex(ValueError, 'não pôde ser lido'):
+            livro.encerrar_pendencia(self.root, CASO, n, self.arquivo(r, 1), por='partida')
+
+
 class VerificadorTest(Base):
     def test_a_cli_imprime_a_ponta_e_sai_com_1_so_se_houver_adulteracao(self):
         import contextlib

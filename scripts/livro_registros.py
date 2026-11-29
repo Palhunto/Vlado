@@ -114,6 +114,7 @@ class Livro:
         self.abertas: dict[int, dict] = {}       # n da intenção -> {c, r, s, h}: intenções sem confirmação nem abandono
         self.ativacao = None              # a linha de ativação, se houver
         self.quebrado = None              # {linha, detalhe} na primeira linha que não confere; nada depois dela vale
+        self.ilegivel = None              # texto, se o arquivo do livro (ou a pasta dele) não pôde ser lido: o livro vale como quebrado
         self.abandonos: list[dict] = []   # {n, c, r, s, por}: o que virou abandono (visível para a política e o PDF)
         self.reconciliacoes: list[dict] = []   # {n, c, r, s, por}: o que o operador aceitou depois da ativação (visível; contado no PDF)
 
@@ -199,7 +200,7 @@ class Livro:
             try:
                 linha = json.loads(bruto.decode('utf-8'))
                 motivo = self.verificar(linha) if isinstance(linha, dict) else 'a linha não é um objeto'
-            except (ValueError, UnicodeDecodeError, TypeError):
+            except (ValueError, UnicodeDecodeError, TypeError, RecursionError):  # RecursionError: JSON com centenas de milhares de colchetes
                 linha, motivo = None, 'linha ilegível'
             if motivo:
                 self.quebrado = {'linha': self.proxima, 'detalhe': motivo}
@@ -234,10 +235,29 @@ def _ler_bytes(caminho: Path) -> bytes:
         return b''
 
 
+def _livro_ilegivel(detalhe: str) -> Livro:
+    livro = Livro()
+    livro.ilegivel = detalhe
+    livro.quebrado = {'linha': 0, 'detalhe': detalhe}
+    return livro
+
+
 def _carregar(caminho: Path, usar_cache: bool = True):
-    """(Livro, reescrito): o mapa que vale e se o arquivo deixou de ser uma continuação do que este processo já tinha lido."""
-    dados = _ler_bytes(caminho)
+    """(Livro, reescrito): o mapa que vale e se o arquivo deixou de ser uma continuação do que este processo já tinha lido. Nunca lança por causa do
+    disco: o arquivo que é uma pasta, a pasta do livro que é um arquivo ou um erro de leitura dão um livro ilegível (vale como quebrado) e, se este
+    processo já tinha lido o livro, «reescrito» sobre o mapa que ele guarda."""
     chave = _chave(caminho)
+    try:
+        if caminho.parent.exists() and not caminho.parent.is_dir():
+            raise NotADirectoryError(os.fspath(caminho.parent))
+        dados = _ler_bytes(caminho)
+    except OSError as erro:
+        with _MEMO:
+            guardado = _CACHE.get(chave) if usar_cache else None
+            if guardado is not None:
+                guardado.marca = None
+                return guardado.livro, True
+        return _livro_ilegivel(f'o livro não pôde ser lido ({type(erro).__name__})'), False
     with _MEMO:
         guardado = _CACHE.get(chave) if usar_cache else None
         if guardado is not None:
@@ -265,7 +285,10 @@ def esquecer_cache() -> None:
 
 @contextmanager
 def _travado(pasta: Path):
-    pasta.mkdir(parents=True, exist_ok=True)
+    try:
+        pasta.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        raise ValueError(MENSAGEM_QUEBRADO) from None
     caminho = pasta / TRAVA
     with _MEMO:
         fio = _TRAVAS.setdefault(os.fspath(caminho), threading.Lock())
@@ -414,6 +437,8 @@ def _estado_do_evento(caminho: Path, sha_esperado: str) -> str:
         return 'presente' if _sha_do_arquivo(caminho) == sha_esperado else 'outro'
     except FileNotFoundError:
         return 'ausente'
+    except OSError:
+        return 'ilegivel'  # o evento é uma pasta, ou o sistema nega a leitura: nada se decide sobre ele
 
 
 @contextmanager
@@ -458,6 +483,8 @@ def encerrar_pendencia(root: Path, caso, n: int, caminho_do_evento: Path, *, por
         return 'confirmada'
     if estado == 'outro':
         raise ValueError('O evento no disco não é o que a gravação pendente anunciou.')
+    if estado == 'ilegivel':
+        raise ValueError('O evento no disco não pôde ser lido; a gravação pendente não foi encerrada.')
     if not abandonar:
         return 'pendente'
     acrescentar(root, caso, 'abandono', de=n, por=por, **({'razao': razao} if razao else {}))
@@ -483,7 +510,10 @@ def registrar_mecanismo(nome: str, pastas, leitor=None) -> None:
 
 
 def _eventos(pasta: Path) -> list[Path]:
-    return sorted(pasta.glob('*.json')) if pasta.is_dir() else []
+    try:
+        return sorted(pasta.glob('*.json')) if pasta.is_dir() else []
+    except OSError:
+        return []
 
 
 def _problema(c, r, problema, gravidade, detalhe=''):
@@ -526,7 +556,9 @@ class Conferencia:
         with _MEMO:
             if reescrito:
                 self.achados.append(_problema(None, None, 'livro_reescrito', 'adulteracao', 'o arquivo do livro não é mais o que este processo leu'))
-            if self._livro.quebrado:
+            if self._livro.ilegivel:
+                self.achados.append(_problema(None, None, 'livro_ilegivel', 'adulteracao', self._livro.ilegivel))
+            elif self._livro.quebrado:
                 self.achados.append(_problema(None, None, 'livro_quebrado', 'adulteracao',
                                               f'linha {self._livro.quebrado["linha"]}: {self._livro.quebrado["detalhe"]}'))
             self.ativo = not (self._livro.proxima == 1 and not self._livro.registros and not self._livro.abertas)
@@ -543,7 +575,10 @@ class Conferencia:
         dado = sha_do_ultimo if callable(sha_do_ultimo) else (lambda: sha_do_ultimo)
         with _MEMO:
             confirmado, aberta = self._do_registro(colecao, identificador)
-        return _avaliar(colecao, identificador, eventos, dado, confirmado, aberta)
+        try:
+            return _avaliar(colecao, identificador, eventos, dado, confirmado, aberta)
+        except OSError:
+            return [_problema(colecao, identificador, 'evento_ilegivel', 'adulteracao', 'o último evento do registro não pôde ser lido')]
 
     def conjunto(self, colecao: str, ids_no_disco) -> list[dict]:
         """Os registros da coleção que o livro conhece e o disco não tem (``registro_ausente``) e os que o disco tem e o livro não conhece
