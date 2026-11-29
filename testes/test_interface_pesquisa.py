@@ -331,10 +331,10 @@ class InterfaceTest(unittest.TestCase):
         config = (self.root / 'configuracao.json').read_bytes()
         results = []
         for _ in range(2):
-            status, _, receipt = self.request('/api/cadastrar', self.upload(caso=None, titulo='Americanas — fatos relevantes'))
+            status, _, receipt = self.request('/api/cadastrar', self.upload(caso=None, titulo='Empresa Alfa — fatos relevantes'))
             self.assertEqual(status, 200)
             self.assertRegex(receipt['caso_id'], r'^apuracao_[a-f0-9]{32}$')
-            self.assertEqual(receipt['inventario']['titulo'], 'Americanas — fatos relevantes')
+            self.assertEqual(receipt['inventario']['titulo'], 'Empresa Alfa — fatos relevantes')
             self.assertFalse((self.root / 'execucoes' / receipt['caso_id']).exists())
             results.append(receipt['caso_id'])
         self.assertNotEqual(*results)

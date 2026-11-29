@@ -39,7 +39,7 @@ const [origin, output, chrome] = process.argv.slice(2);
     await page.locator('#area-codex:not([hidden])').waitFor();
     await page.locator('#codex-conta').filter({hasText:'Conectado à API'}).waitFor();
     assert.equal(await page.locator('#codex-conexao').evaluate(el => el.open), false);
-    assert.equal(await page.locator('#contexto-caso option[value="fontes"]').textContent(), 'Americanas — fatos relevantes');
+    assert.equal(await page.locator('#contexto-caso option[value="fontes"]').textContent(), 'Empresa Alfa — fatos relevantes');
     await conversation();
     assert.equal(await page.locator('#area-titulo').innerText(), 'Perguntar à IA');
     // With an answer on screen the question composer folds away and keeps its toggle.
