@@ -114,9 +114,9 @@
     "barra": true,
     "marca_b": false,
     "marca_cadastro": false,
-    "barra_a_partir_de": 7
+    "barra_a_partir_de": 4
    },
-   "nota": "T2(b): o \"enviar mesmo assim\" é descontado da cota e do ritmo; repetido, estoura a janela e é barrado na b."
+   "nota": "P67 (dono): o ciclo do \"enviar mesmo assim\" (pergunta recusada mais o reenvio) ocupa duas vagas do ritmo; com limite 6 a 4ª repetição é barrada (vagas 1-2, 3-4, 5-6)."
   },
   {
    "id": "A007",
