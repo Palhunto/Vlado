@@ -62,7 +62,7 @@ CAMPOS = {
     'reconciliacao': {'c', 'r', 's', 'h', 'por'},
 }
 BASE = {'n', 'tipo', 'em', 'a'}
-OPCIONAIS = {'razao'}
+OPCIONAIS = {'razao', 'divergentes'}
 MENSAGEM_QUEBRADO = ('O livro de registros do caso não confere com ele mesmo; nenhuma gravação foi feita. '
                      'Peça ao operador para verificá-lo (scripts/verificar_livro.py).')
 MENSAGEM_OCUPADO = 'O livro de registros do caso está sendo gravado em outra janela. Tente novamente.'
@@ -71,6 +71,7 @@ _MEMO = threading.RLock()  # o cache deste processo e as mutações do mapa
 _CACHE: dict[str, '_Cache'] = {}
 _TRAVAS: dict[str, threading.Lock] = {}
 _MECANISMOS: dict[str, object] = {}
+_LEITORES: dict[str, object] = {}
 
 
 def _agora() -> str:
@@ -122,6 +123,8 @@ class Livro:
             return 'data inválida'
         if 'razao' in linha and not (isinstance(linha['razao'], str) and len(linha['razao']) <= 500):
             return 'razão inválida'
+        if 'divergentes' in linha and not (isinstance(linha['divergentes'], int) and not isinstance(linha['divergentes'], bool) and linha['divergentes'] >= 0):
+            return 'campos inválidos'
         if tipo in ('intencao', 'atestado', 'reconciliacao'):
             c, r, s, h = linha['c'], linha['r'], linha['s'], linha['h']
             if not (isinstance(c, str) and COLECAO.fullmatch(c) and isinstance(r, str) and ID_REGISTRO.fullmatch(r)
@@ -134,7 +137,7 @@ class Livro:
                     return 'o registro já tem gravação pendente'
                 if s != (atual['s'] + 1 if atual else 1):
                     return 'sequência fora de ordem'
-            elif tipo == 'reconciliacao' and s != (atual['s'] + 1 if atual else 1):
+            elif tipo == 'reconciliacao' and (aberta or s <= (atual['s'] if atual else 0)):
                 return 'sequência fora de ordem'
             if tipo == 'reconciliacao' and not (isinstance(linha['por'], str) and linha['por'] in POR):
                 return 'campos inválidos'
@@ -164,7 +167,7 @@ class Livro:
         elif tipo in ('atestado', 'reconciliacao'):
             self.registros[(linha['c'], linha['r'])] = {'s': linha['s'], 'h': linha['h'], 'n': linha['n']}
         elif tipo == 'ativacao':
-            self.ativacao = {k: linha[k] for k in ('n', 'em', 'por', 'registros', 'conjunto')}
+            self.ativacao = {**{k: linha[k] for k in ('n', 'em', 'por', 'registros', 'conjunto')}, 'hash': _sha(bruto)}
         self.proxima = linha['n'] + 1
         self.ultimo_hash = _sha(bruto)
 
@@ -315,9 +318,9 @@ def _cauda_sem_quebra(caminho: Path, comprimento: int) -> None:
         pass
 
 
-def acrescentar(root: Path, caso, tipo: str, **campos) -> int:
-    """Grava uma linha no fim do livro, sob a trava, com ``fsync``. Devolve o número da linha. ``ValueError`` se a linha não couber
-    (o motivo vem de ``Livro.verificar``) ou se o livro já estiver quebrado ou reescrito."""
+def acrescentar_varias(root: Path, caso, linhas: list) -> list[int]:
+    """Grava várias linhas ``[(tipo, campos)]`` no fim do livro, sob a trava, em **um** ``write`` e um ``fsync``. Devolve os números. Uma queda no meio
+    do ``write`` deixa um prefixo de linhas completas (a cauda quebrada é descartada depois): quem usa isto precisa ser reentrante (a ativação é)."""
     pasta = _pasta(root, caso)
     caminho = pasta / NOME
     with _travado(pasta):
@@ -330,29 +333,44 @@ def acrescentar(root: Path, caso, tipo: str, **campos) -> int:
         with _MEMO:
             guardado = _CACHE[_chave(caminho)]
             _cauda_sem_quebra(caminho, guardado.comprimento)
-            linha = {'n': livro.proxima, 'tipo': tipo, 'em': _agora(), 'a': livro.ultimo_hash, **campos}
-            motivo = livro.verificar(linha)
-            if motivo:
-                raise ValueError(f'Linha recusada pelo livro de registros: {motivo}.')
-            bruto = _serializar(linha)
-            novo_arquivo = not caminho.exists()
-            descritor = os.open(caminho, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, 'O_BINARY', 0))
+            brutos, numeros, aplicadas = [], [], []
             try:
-                os.write(descritor, bruto + b'\n')
-                os.fsync(descritor)
-            finally:
-                os.close(descritor)
+                for tipo, campos in linhas:
+                    linha = {'n': livro.proxima, 'tipo': tipo, 'em': _agora(), 'a': livro.ultimo_hash, **campos}
+                    motivo = livro.verificar(linha)
+                    if motivo:
+                        raise ValueError(f'Linha recusada pelo livro de registros: {motivo}.')
+                    bruto = _serializar(linha)
+                    livro._aplicar(linha, bruto)
+                    brutos.append(bruto + b'\n')
+                    numeros.append(linha['n'])
+                    aplicadas.append(linha)
+                novo_arquivo = not caminho.exists()
+                descritor = os.open(caminho, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, 'O_BINARY', 0))
+                try:
+                    os.write(descritor, b''.join(brutos))
+                    os.fsync(descritor)
+                finally:
+                    os.close(descritor)
+            except BaseException:
+                _CACHE.pop(_chave(caminho), None)  # o mapa em memória foi adiantado: relê do arquivo
+                raise
             if novo_arquivo and os.name != 'nt':
                 pai = os.open(pasta, os.O_RDONLY)
                 try:
                     os.fsync(pai)
                 finally:
                     os.close(pai)
-            livro._aplicar(linha, bruto)
-            guardado.corrente.update(bruto + b'\n')
-            guardado.comprimento += len(bruto) + 1
+            guardado.corrente.update(b''.join(brutos))
+            guardado.comprimento += sum(len(b) for b in brutos)
             guardado.marca = _marca(caminho)
-            return linha['n']
+            return numeros
+
+
+def acrescentar(root: Path, caso, tipo: str, **campos) -> int:
+    """Grava uma linha no fim do livro, sob a trava, com ``fsync``. Devolve o número da linha. ``ValueError`` se a linha não couber
+    (o motivo vem de ``Livro.verificar``) ou se o livro já estiver quebrado ou reescrito."""
+    return acrescentar_varias(root, caso, [(tipo, campos)])[0]
 
 
 def _estado_do_evento(caminho: Path, sha_esperado: str) -> str:
@@ -389,7 +407,7 @@ def pendencias(root: Path, caso) -> list[dict]:
         return [{'n': n, **v} for n, v in sorted(livro.abertas.items())]
 
 
-def encerrar_pendencia(root: Path, caso, n: int, caminho_do_evento: Path, *, por: str, abandonar: bool = True) -> str:
+def encerrar_pendencia(root: Path, caso, n: int, caminho_do_evento: Path, *, por: str, abandonar: bool = True, razao=None) -> str:
     """Resolve a intenção ``n``: evento que bate com o hash da intenção = ``confirmacao``; evento ausente = ``abandono`` (só se ``abandonar``;
     senão devolve ``pendente``); evento com outro conteúdo = ``ValueError`` (adulteração, nada é gravado). Devolve ``confirmada``, ``abandonada`` ou ``pendente``."""
     livro, _ = _carregar(_pasta(root, caso) / NOME)
@@ -406,7 +424,7 @@ def encerrar_pendencia(root: Path, caso, n: int, caminho_do_evento: Path, *, por
         raise ValueError('O evento no disco não é o que a gravação pendente anunciou.')
     if not abandonar:
         return 'pendente'
-    acrescentar(root, caso, 'abandono', de=n, por=por)
+    acrescentar(root, caso, 'abandono', de=n, por=por, **({'razao': razao} if razao else {}))
     return 'abandonada'
 
 
@@ -417,9 +435,15 @@ def ponta(root: Path, caso) -> dict:
         return {'linhas': livro.proxima - 1, 'hash': livro.ultimo_hash}
 
 
-def registrar_mecanismo(nome: str, pastas) -> None:
-    """Diz ao livro onde estão os registros de um mecanismo: ``pastas(root, caso) -> {id: Path da pasta do registro}``. O nome é o da coleção."""
+def registrar_mecanismo(nome: str, pastas, leitor=None) -> None:
+    """Diz ao livro onde estão os registros de um mecanismo: ``pastas(root, caso) -> {id: Path da pasta do registro}``. O nome é o da coleção.
+    ``leitor(root, caso, id)`` (opcional) é a leitura do próprio mecanismo: levanta ``ValueError`` se o histórico do registro for divergente; a ativação
+    e a reconciliação só atestam o que ele aceita."""
     _MECANISMOS[nome] = pastas
+    if leitor is not None:
+        _LEITORES[nome] = leitor
+    else:
+        _LEITORES.pop(nome, None)
 
 
 def _eventos(pasta: Path) -> list[Path]:

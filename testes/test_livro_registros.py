@@ -376,5 +376,33 @@ class VerificadorTest(Base):
             self.assertEqual(verificar_livro.main([CASO, '--raiz', str(self.root)]), 1)
 
 
+class VariasLinhasTest(Base):
+    def test_varias_linhas_vao_num_write_so_e_encadeiam(self):
+        r1, r2 = _id(), _id()
+        numeros = livro.acrescentar_varias(self.root, CASO, [
+            ('intencao', {'c': 'falso', 'r': r1, 's': 1, 'h': '1' * 64}), ('confirmacao', {'de': 1}),
+            ('intencao', {'c': 'falso', 'r': r2, 's': 1, 'h': '2' * 64}), ('confirmacao', {'de': 3})])
+        self.assertEqual(numeros, [1, 2, 3, 4])
+        livro.esquecer_cache()
+        self.assertEqual(livro.verificar(self.root, CASO)['linhas'], 4)
+
+    def test_uma_linha_que_nao_cabe_recusa_o_lote_inteiro_e_nada_e_gravado(self):
+        r1 = _id()
+        with self.assertRaises(ValueError):
+            livro.acrescentar_varias(self.root, CASO, [('intencao', {'c': 'falso', 'r': r1, 's': 1, 'h': '1' * 64}), ('confirmacao', {'de': 99})])
+        self.assertFalse(self.caminho().exists())
+        self.assertEqual(livro.ponta(self.root, CASO), {'linhas': 0, 'hash': None}, 'o mapa em memória não ficou adiantado')
+        livro.acrescentar(self.root, CASO, 'intencao', c='falso', r=r1, s=1, h='1' * 64)
+        self.assertEqual(livro.ponta(self.root, CASO)['linhas'], 1)
+
+    def test_falha_no_write_nao_deixa_o_mapa_adiantado(self):
+        from unittest import mock
+        with mock.patch.object(livro.os, 'write', side_effect=OSError('disco cheio')), self.assertRaises(OSError):
+            livro.acrescentar(self.root, CASO, 'intencao', c='falso', r=_id(), s=1, h='1' * 64)
+        self.assertEqual(livro.ponta(self.root, CASO)['linhas'], 0)
+        livro.acrescentar(self.root, CASO, 'intencao', c='falso', r=_id(), s=1, h='1' * 64)
+        self.assertEqual(livro.verificar(self.root, CASO)['linhas'], 1)
+
+
 if __name__ == '__main__':
     unittest.main()

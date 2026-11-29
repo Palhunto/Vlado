@@ -1,0 +1,452 @@
+"""Ativação do livro de registros (P66, commit 3): ficha, estado do caso, primeira passada, pendências na subida e o que o operador faz.
+
+Mecanismos de mentira: «falso» e «origens» (o commit 4 liga o de verdade), com registros em casos/<caso>/quadros/<nome>/<id>/NNNNNNNN_x.json.
+O adaptador de ``apagamento.pendente_do_caso`` é trocado por um falso: a função da Viga ainda não existe (ver o teste do adaptador).
+"""
+import contextlib
+import hashlib
+import io
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+import uuid
+
+SCRIPTS = Path(__file__).resolve().parents[1] / 'scripts'
+sys.path.insert(0, str(SCRIPTS))
+import ativar_livro  # noqa: E402
+import livro_ativacao as ativacao  # noqa: E402
+import livro_registros as livro  # noqa: E402
+
+CASO = 'alpha'
+
+
+def _id():
+    return 'F' + uuid.uuid4().hex
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        livro.esquecer_cache()
+        self.addCleanup(livro.esquecer_cache)
+        self.divergentes = set()
+        for nome in ('falso', 'origens'):
+            livro.registrar_mecanismo(nome, self.pastas_de(nome), self.leitor)
+            self.addCleanup(livro._MECANISMOS.pop, nome, None)
+            self.addCleanup(livro._LEITORES.pop, nome, None)
+        self.pendente = mock.patch.object(ativacao, '_pendente_do_caso', return_value=False)
+        self.pendente.start()
+        self.addCleanup(self.pendente.stop)
+        (self.root / 'casos' / CASO).mkdir(parents=True)
+
+    def pastas_de(self, nome):
+        def pastas(root, caso):
+            base = root / 'casos' / caso / 'quadros' / nome
+            return {p.name: p for p in sorted(base.glob('F*'))} if base.is_dir() else {}
+        return pastas
+
+    def leitor(self, root, caso, registro):
+        if registro in self.divergentes:
+            raise ValueError('Histórico do registro divergente')
+
+    def evento(self, registro, sequencia, valor, nome='falso', caso=CASO):
+        caminho = self.root / 'casos' / caso / 'quadros' / nome / registro / f'{sequencia:08d}_{"a" * 32}.json'
+        caminho.parent.mkdir(parents=True, exist_ok=True)
+        caminho.write_bytes(json.dumps({'valor': valor}).encode('utf-8'))
+        return caminho
+
+    def livro_do(self, caso=CASO):
+        return self.root / 'casos' / caso / livro.PASTA / livro.NOME
+
+    def linhas(self, caso=CASO):
+        return [json.loads(l) for l in self.livro_do(caso).read_bytes().split(b'\n') if l]
+
+    def ficha(self, caso=CASO):
+        return ativacao._caminho_da_ficha(self.root, caso)
+
+    def problemas(self, caso=CASO):
+        return [(p['problema'], p['gravidade']) for p in livro.conferir(self.root, caso)]
+
+
+class AtivarCasoTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.a, self.b = _id(), _id()
+        self.evento(self.a, 1, 'a1')
+        self.evento(self.a, 2, 'a2')
+        self.evento(self.b, 1, 'b1')
+
+    def test_ativar_atesta_os_registros_com_o_hash_de_hoje_e_grava_a_ficha_sem_id_do_caso(self):
+        r = ativacao.ativar_caso(self.root, CASO, por='Ana Lima')
+        self.assertEqual(r, {'registros': 2, 'divergentes': 0, 'linhas': 3})
+        a0, a1, a2 = self.linhas()
+        self.assertEqual((a0['tipo'], a0['por'], a0['registros'], a0['divergentes']), ('ativacao', 'Ana Lima', 2, 0))
+        self.assertEqual({(l['tipo'], l['r'], l['s']) for l in (a1, a2)}, {('atestado', self.a, 2), ('atestado', self.b, 1)})
+        texto = self.ficha().read_text(encoding='utf-8')
+        self.assertNotIn(CASO, texto, 'o id do caso só está no nome do arquivo')
+        self.assertNotIn(self.a, texto)
+        ficha = json.loads(texto)
+        self.assertEqual((ficha['ativacao']['n'], ficha['ativacao']['hash']),
+                         (1, hashlib.sha256(self.livro_do().read_bytes().split(b'\n')[0]).hexdigest()))
+        self.assertEqual(ficha['ponta']['linhas'], 3)
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'ativo')
+        self.assertEqual(self.problemas(), [])
+        self.assertFalse((self.root / 'casos/.livro' / '.ficha.tmp').exists())
+
+    def test_registro_divergente_nao_e_atestado_e_o_livro_o_acusa(self):
+        self.divergentes.add(self.b)
+        r = ativacao.ativar_caso(self.root, CASO, por='Ana')
+        self.assertEqual((r['registros'], r['divergentes']), (1, 1))
+        self.assertEqual(self.linhas()[0]['divergentes'], 1)
+        self.assertEqual(self.problemas(), [('registro_sem_linha', 'adulteracao')])
+
+    def test_nao_reativa_sozinho_mas_o_operador_pode_e_atesta_de_novo(self):
+        ativacao.ativar_caso(self.root, CASO, por='Ana')
+        with self.assertRaisesRegex(ValueError, 'já foi ativado'):
+            ativacao.ativar_caso(self.root, CASO, por='Ana')
+        self.evento(self.a, 2, 'forjado')
+        self.assertEqual(self.problemas(), [('evento_diferente', 'adulteracao')])
+        ativacao.ativar_caso(self.root, CASO, por='operador: x', razao='conferido a mão', reativar=True)
+        self.assertEqual(self.problemas(), [])
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'ativo')
+
+    def test_a_ativacao_incompleta_se_completa_sem_duplicar(self):
+        ativacao.ativar_caso(self.root, CASO, por='Ana')
+        antes = self.livro_do().read_bytes()
+        linhas = antes.split(b'\n')
+        self.livro_do().write_bytes(b'\n'.join(linhas[:2]) + b'\n')  # ficou só a ativação e um atestado
+        self.ficha().unlink()
+        livro.esquecer_cache()
+        ativacao.ativar_caso(self.root, CASO, por='Ana')
+        self.assertEqual(len(self.linhas()), 3)
+        self.assertEqual(self.problemas(), [])
+
+    def test_caso_com_apagamento_pendente_nao_ganha_ficha(self):
+        with mock.patch.object(ativacao, '_pendente_do_caso', return_value=True):
+            self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'em_apagamento')
+            with self.assertRaisesRegex(ValueError, 'apagamento pendente'):
+                ativacao.ativar_caso(self.root, CASO, por='Ana')
+        self.assertFalse(self.ficha().exists())
+        self.assertFalse(self.livro_do().exists())
+
+    def test_quem_ativa_e_obrigatorio_e_o_caso_precisa_existir(self):
+        with self.assertRaisesRegex(ValueError, 'quem ativa'):
+            ativacao.ativar_caso(self.root, CASO, por='  ')
+        with self.assertRaisesRegex(ValueError, 'não encontrada'):
+            ativacao.ativar_caso(self.root, 'beta', por='Ana')
+
+
+class EstadoDoCasoTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.a = _id()
+        self.evento(self.a, 1, 'a1')
+
+    def test_pasta_do_livro_movida_para_fora_deixa_a_ficha_e_e_livro_ausente(self):
+        ativacao.ativar_caso(self.root, CASO, por='Ana')
+        destino = self.root / 'fora'
+        (self.root / 'casos' / CASO / livro.PASTA).rename(destino)
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'livro_ausente')
+        self.assertTrue(self.ficha().exists(), 'a ficha fica fora da pasta do caso')
+        destino.rename(self.root / 'casos' / CASO / livro.PASTA)
+        livro.esquecer_cache()
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'ativo')
+
+    def test_caso_movido_para_fora_e_devolvido_inteiro_continua_ativo(self):
+        ativacao.ativar_caso(self.root, CASO, por='Ana')
+        (self.root / 'casos' / CASO).rename(self.root / 'fora')
+        (self.root / 'fora').rename(self.root / 'casos' / CASO)
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'ativo')
+
+    def test_caso_devolvido_sem_livro_nao_e_nunca_ativado_nem_se_reativa_na_partida(self):
+        ativacao.passada_da_subida(self.root, retomado={})
+        import shutil
+        shutil.rmtree(self.root / 'casos' / CASO / livro.PASTA)
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'livro_ausente')
+        resumo = ativacao.passada_da_subida(self.root, retomado={})
+        self.assertEqual((resumo['primeira'], resumo['ativados']), (False, 0))
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'livro_ausente')
+
+    def test_livro_trocado_por_outro_de_cadeia_consistente_nao_bate_com_a_ficha(self):
+        ativacao.ativar_caso(self.root, CASO, por='Ana')
+        original = self.livro_do().read_bytes()
+        forjado = original.replace(b'"por":"Ana"', b'"por":"Eva"', 1)
+        self.assertNotEqual(forjado, original)
+        # refaz a cadeia a partir da linha alterada para o livro continuar consistente
+        linhas = [json.loads(l) for l in forjado.split(b'\n') if l]
+        anterior, saida = None, []
+        for linha in linhas:
+            linha['a'] = anterior
+            bruto = livro._serializar(linha)
+            anterior = hashlib.sha256(bruto).hexdigest()
+            saida.append(bruto)
+        self.livro_do().write_bytes(b'\n'.join(saida) + b'\n')
+        livro.esquecer_cache()
+        self.assertEqual(livro.verificar(self.root, CASO)['problemas'], [])  # a cadeia confere
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'livro_diferente_da_ficha')
+
+    def test_ficha_ilegivel_fecha_e_so_o_operador_refaz(self):
+        ativacao.ativar_caso(self.root, CASO, por='Ana')
+        self.ficha().write_bytes(b'{"quebrada"')
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'ficha_ilegivel')
+        with self.assertRaisesRegex(ValueError, 'ilegível'):
+            ativacao.ativar_caso(self.root, CASO, por='Ana')
+        ativacao.ativar_caso(self.root, CASO, por='operador: x', razao='refeita', reativar=True)
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'ativo')
+
+    def test_ficha_com_formato_errado_e_ilegivel(self):
+        ativacao.ativar_caso(self.root, CASO, por='Ana')
+        ficha = json.loads(self.ficha().read_text(encoding='utf-8'))
+        ficha['ativacao']['hash'] = 'xyz'
+        self.ficha().write_text(json.dumps(ficha), encoding='utf-8')
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'ficha_ilegivel')
+
+    def test_os_estados_que_fecham_sao_exatamente_os_que_nao_sao_inativo_nem_ativo(self):
+        todos = {'inativo', 'ativo', 'nao_ativado', 'livro_ausente', 'livro_diferente_da_ficha', 'ficha_ilegivel', 'em_apagamento'}
+        self.assertEqual(ativacao.ESTADOS_QUE_FECHAM, todos - {'inativo', 'ativo'})
+
+
+class PassadaTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.a = _id()
+        self.evento(self.a, 1, 'a1')
+        (self.root / 'casos' / 'beta').mkdir()
+
+    def test_antes_da_primeira_passada_o_estado_e_inativo(self):
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'inativo')
+
+    def test_a_primeira_passada_ativa_os_casos_e_grava_os_ajustes_sem_id_de_caso(self):
+        resumo = ativacao.passada_da_subida(self.root, retomado={})
+        self.assertEqual((resumo['rodou'], resumo['primeira'], resumo['ativados']), (True, True, 2))
+        for caso in (CASO, 'beta'):
+            self.assertEqual(ativacao.estado_do_caso(self.root, caso)['estado'], 'ativo')
+        ajustes = json.loads((self.root / 'ajustes' / 'livro.json').read_text(encoding='utf-8'))
+        self.assertEqual(set(ajustes), {'formato', 'ativado_em', 'primeira_passada_em'})
+        self.assertNotIn('alpha', json.dumps(ajustes))
+        self.assertNotIn('beta', json.dumps(ajustes))
+        self.assertNotIn('Ana', json.dumps(ajustes))
+
+    def test_depois_da_primeira_passada_a_partida_nao_ativa_caso_nenhum(self):
+        ativacao.passada_da_subida(self.root, retomado={})
+        (self.root / 'casos' / 'gama').mkdir()
+        (self.root / 'casos' / 'gama' / 'x.txt').write_text('copiado', encoding='utf-8')
+        resumo = ativacao.passada_da_subida(self.root, retomado={})
+        self.assertEqual((resumo['primeira'], resumo['ativados']), (False, 0))
+        self.assertEqual(ativacao.estado_do_caso(self.root, 'gama')['estado'], 'nao_ativado')
+        self.assertFalse(ativacao._caminho_da_ficha(self.root, 'gama').exists())
+
+    def test_so_o_produto_ou_o_operador_ativam_depois(self):
+        ativacao.passada_da_subida(self.root, retomado={})
+        (self.root / 'casos' / 'gama').mkdir()
+        ativacao.ativar_caso(self.root, 'gama', por='sistema: caso criado')
+        self.assertEqual(ativacao.estado_do_caso(self.root, 'gama')['estado'], 'ativo')
+
+    def test_sem_a_retomada_do_apagamento_a_passada_nao_faz_nada(self):
+        resumo = ativacao.passada_da_subida(self.root, retomado=None)
+        self.assertEqual(resumo['rodou'], False)
+        self.assertFalse((self.root / 'ajustes' / 'livro.json').exists())
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'inativo')
+
+    def test_caso_em_apagamento_fica_sem_ficha_e_e_contado_e_a_passada_nao_termina_em_falso(self):
+        with mock.patch.object(ativacao, '_pendente_do_caso', side_effect=lambda root, caso: caso == 'beta'):
+            resumo = ativacao.passada_da_subida(self.root, retomado={})
+            self.assertEqual((resumo['ativados'], resumo['em_apagamento']), (1, 1))
+            self.assertFalse(ativacao._caminho_da_ficha(self.root, 'beta').exists())
+            self.assertEqual(ativacao.estado_do_caso(self.root, 'beta')['estado'], 'em_apagamento')
+
+    def test_o_temporario_da_ficha_e_dos_ajustes_e_apagado_na_partida_e_na_mesma_escrita(self):
+        (self.root / 'casos' / '.livro').mkdir(parents=True)
+        (self.root / 'ajustes').mkdir()
+        (self.root / 'casos' / '.livro' / '.ficha.tmp').write_bytes(b'sobra de uma queda')
+        (self.root / 'ajustes' / '.livro.tmp').write_bytes(b'sobra de uma queda')
+        ativacao.passada_da_subida(self.root, retomado={})
+        self.assertEqual(sorted(p.name for p in (self.root / 'casos' / '.livro').iterdir()), ['alpha.json', 'beta.json'])
+        self.assertEqual(sorted(p.name for p in (self.root / 'ajustes').iterdir()), ['livro.json'])
+
+    def test_a_ficha_nao_tem_o_id_nem_no_nome_do_temporario(self):
+        self.assertNotIn(CASO, ativacao.FICHA_TEMPORARIA + ativacao.AJUSTES_TEMPORARIO)
+
+
+class PendenciaNaSubidaTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.evento(_id(), 1, 'base')
+        ativacao.ativar_caso(self.root, CASO, por='Ana')
+
+    def intencao(self, nome, registro, valor, escrever_evento):
+        dados = json.dumps({'valor': valor}).encode('utf-8')
+        n = livro.acrescentar(self.root, CASO, 'intencao', c=nome, r=registro, s=1, h=hashlib.sha256(dados).hexdigest())
+        if escrever_evento:
+            self.evento(registro, 1, valor, nome=nome)
+        return n
+
+    def test_intencao_com_evento_que_bate_ganha_a_confirmacao(self):
+        for nome in ('falso', 'origens'):
+            self.intencao(nome, _id(), 'x', True)
+        resumo = ativacao.resolver_pendencias_da_subida(self.root, CASO)
+        self.assertEqual(resumo, {'confirmadas': 2, 'abandonadas': 0, 'pendentes': 0})
+        self.assertEqual(self.problemas(), [])
+
+    def test_intencao_sem_evento_vira_abandono_da_partida_fora_de_origens(self):
+        self.intencao('falso', _id(), 'x', False)
+        resumo = ativacao.resolver_pendencias_da_subida(self.root, CASO)
+        self.assertEqual(resumo, {'confirmadas': 0, 'abandonadas': 1, 'pendentes': 0})
+        self.assertEqual(livro._carregar(self.livro_do())[0].abandonos[-1]['por'], 'partida')
+        self.assertEqual(self.problemas(), [])
+
+    def test_em_origens_a_partida_nao_tira_a_pendencia_e_continua_protegendo_todos(self):
+        r = _id()
+        self.intencao('origens', r, 'x', False)
+        resumo = ativacao.resolver_pendencias_da_subida(self.root, CASO)
+        self.assertEqual(resumo, {'confirmadas': 0, 'abandonadas': 0, 'pendentes': 1})
+        self.assertEqual(self.problemas(), [('pendente', 'pendencia')])
+        resumo = ativacao.passada_da_subida(self.root, retomado={})  # reiniciar não muda nada
+        self.assertEqual(resumo['pendencias']['pendentes'], 1)
+        self.assertEqual(self.problemas(), [('pendente', 'pendencia')])
+
+    def test_intencao_com_outro_conteudo_no_lugar_e_adulteracao_e_nada_a_encerra(self):
+        r = _id()
+        self.intencao('falso', r, 'x', False)
+        self.evento(r, 1, 'outro', nome='falso')
+        resumo = ativacao.resolver_pendencias_da_subida(self.root, CASO)
+        self.assertEqual(resumo['pendentes'], 1)
+        self.assertEqual(self.problemas(), [('evento_diferente', 'adulteracao')])
+
+    def test_o_operador_encerra_a_pendencia_de_origens_com_razao_e_fica_no_livro(self):
+        r = _id()
+        self.intencao('origens', r, 'x', False)
+        with self.assertRaisesRegex(ValueError, 'razão'):
+            ativacao.encerrar_pendencia_do_operador(self.root, CASO, r, razao=' ')
+        self.assertEqual(ativacao.encerrar_pendencia_do_operador(self.root, CASO, r, razao='queda da luz na criação'), 'abandonada')
+        abandono = [l for l in self.linhas() if l['tipo'] == 'abandono'][-1]
+        self.assertEqual((abandono['por'], abandono['razao']), ('operador', 'queda da luz na criação'))
+        with self.assertRaisesRegex(ValueError, 'não tem gravação pendente'):
+            ativacao.encerrar_pendencia_do_operador(self.root, CASO, r, razao='de novo')
+
+
+class ReconciliarTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.a, self.b = _id(), _id()
+        self.evento(self.a, 1, 'a1')
+        self.evento(self.b, 1, 'b1')
+        ativacao.ativar_caso(self.root, CASO, por='Ana')
+
+    def test_evento_acrescentado_por_versao_antiga_e_reconciliado_com_razao(self):
+        self.evento(self.a, 2, 'a2')
+        self.evento(self.a, 3, 'a3')
+        novo = _id()
+        self.evento(novo, 1, 'n1')
+        self.assertEqual(sorted(p for p, _ in self.problemas()), ['evento_sem_linha', 'registro_sem_linha'])
+        self.assertEqual(ativacao.reconciliar(self.root, CASO, razao='voltei a versão antiga por dois dias'), {'reconciliados': 2, 'recusados': 0})
+        self.assertEqual(self.problemas(), [])
+        ultima = [l for l in self.linhas() if l['tipo'] == 'reconciliacao']
+        self.assertEqual({(l['r'], l['s'], l['por']) for l in ultima}, {(self.a, 3, 'operador'), (novo, 1, 'operador')})
+
+    def test_evento_trocado_nao_se_reconcilia_e_continua_acusado(self):
+        self.evento(self.a, 1, 'forjado')
+        r = ativacao.reconciliar(self.root, CASO, razao='tentativa')
+        self.assertEqual(r, {'reconciliados': 0, 'recusados': 0})
+        self.assertEqual(self.problemas(), [('evento_diferente', 'adulteracao')])
+
+    def test_extra_com_historico_divergente_nao_e_reconciliado(self):
+        self.evento(self.a, 2, 'a2')
+        self.divergentes.add(self.a)
+        r = ativacao.reconciliar(self.root, CASO, razao='tentativa')
+        self.assertEqual(r, {'reconciliados': 0, 'recusados': 1})
+        self.assertEqual(self.problemas(), [('evento_sem_linha', 'adulteracao')])
+
+    def test_extra_sobre_evento_trocado_e_recusado(self):
+        self.evento(self.a, 1, 'forjado')
+        self.evento(self.a, 2, 'a2')
+        self.assertEqual(ativacao.reconciliar(self.root, CASO, razao='tentativa'), {'reconciliados': 0, 'recusados': 1})
+
+    def test_exige_razao_e_caso_ativado(self):
+        with self.assertRaisesRegex(ValueError, 'razão'):
+            ativacao.reconciliar(self.root, CASO, razao='')
+        (self.root / 'casos' / 'beta').mkdir()
+        with self.assertRaisesRegex(ValueError, 'não está ativado'):
+            ativacao.reconciliar(self.root, 'beta', razao='x')
+
+
+class OperadorTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.evento(_id(), 1, 'a1')
+
+    def roda(self, *argumentos):
+        saida = io.StringIO()
+        with contextlib.redirect_stdout(saida):
+            codigo = ativar_livro.main(['--raiz', str(self.root), *argumentos])
+        return codigo, saida.getvalue()
+
+    def test_sem_a_confirmacao_de_servidor_parado_ou_sem_razao_recusa(self):
+        for argumentos in (['--caso', CASO, '--razao', 'x'], ['--servidor-parado', '--caso', CASO], ['--servidor-parado', '--caso', CASO, '--razao', '  ']):
+            with self.subTest(argumentos=argumentos), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as erro:
+                self.roda(*argumentos)
+            self.assertEqual(erro.exception.code, 2)
+        self.assertFalse(self.ficha().exists())
+
+    def test_ativar_pelo_operador_grava_a_razao_e_quem_no_livro(self):
+        codigo, saida = self.roda('--servidor-parado', '--caso', CASO, '--razao', 'primeiro uso')
+        self.assertEqual(codigo, 0)
+        self.assertEqual(json.loads(saida)['registros'], 1)
+        ativacao_linha = self.linhas()[0]
+        self.assertTrue(ativacao_linha['por'].startswith('operador: '))
+        self.assertEqual(ativacao_linha['razao'], 'primeiro uso')
+
+    def test_a_passada_e_a_reconciliacao_pelo_operador(self):
+        self.assertEqual(self.roda('--servidor-parado', '--passada', '--razao', 'primeira subida')[0], 0)
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'ativo')
+        self.assertEqual(self.roda('--servidor-parado', '--reconciliar', CASO, '--razao', 'nada a fazer')[0], 0)
+
+
+class AdaptadorDoApagamentoTest(Base):
+    def test_enquanto_a_funcao_da_viga_nao_existe_o_adaptador_fecha(self):
+        self.pendente.stop()
+        self.addCleanup(self.pendente.start)
+        import apagamento
+        if hasattr(apagamento, 'pendente_do_caso'):
+            self.skipTest('a função existe: vale o outro teste')
+        self.assertIs(ativacao._pendente_do_caso(self.root, CASO), True)
+
+    def test_depois_que_a_funcao_da_viga_existir_o_adaptador_provisorio_tem_de_sair(self):
+        import apagamento
+        if hasattr(apagamento, 'pendente_do_caso'):
+            self.assertFalse(ativacao.ADAPTADOR_PROVISORIO,
+                             'apagamento.pendente_do_caso existe: troque o adaptador provisório de livro_ativacao pela chamada direta e '
+                             'desligue ADAPTADOR_PROVISORIO')
+            self.pendente.stop()
+            self.addCleanup(self.pendente.start)
+            self.assertIs(ativacao._pendente_do_caso(self.root, CASO), bool(apagamento.pendente_do_caso(self.root, CASO)))
+        else:
+            self.assertTrue(ativacao.ADAPTADOR_PROVISORIO)
+
+    def test_o_adaptador_fecha_se_a_funcao_lanca(self):
+        self.pendente.stop()
+        self.addCleanup(self.pendente.start)
+        import apagamento
+        with mock.patch.object(apagamento, 'pendente_do_caso', side_effect=RuntimeError('x'), create=True):
+            self.assertIs(ativacao._pendente_do_caso(self.root, CASO), True)
+
+
+class ApagamentoDefinitivoTest(Base):
+    @unittest.expectedFailure
+    def test_o_apagamento_definitivo_leva_a_ficha_e_nao_sobra_temporario(self):
+        """Vermelho até a Viga pôr a linha em ``apagamento._escopo`` (só entra com o ok dela, depois do conserto do retomar)."""
+        import apagamento
+        ativacao.ativar_caso(self.root, CASO, por='Ana')
+        escopo = apagamento._escopo(self.root, {'tipo': 'caso', 'caso': CASO, 'id': 'a' * 32})
+        self.assertIn(f'casos/.livro/{CASO}.json', escopo['raizes'])
+        self.assertFalse(any(ativacao.FICHA_TEMPORARIA in r for r in escopo['raizes']), 'o temporário não tem id: não entra nas raízes')
+        (self.root / 'conversas').mkdir(exist_ok=True)
+
+
+if __name__ == '__main__':
+    unittest.main()
