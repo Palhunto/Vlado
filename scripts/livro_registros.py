@@ -335,6 +335,26 @@ def _cauda_sem_quebra(caminho: Path, comprimento: int) -> None:
         pass
 
 
+def _gravar_tudo(descritor: int, dados: bytes, comprimento_antes: int) -> None:
+    """Grava **até o fim**: ``os.write`` pode devolver menos do que o pedido (disco quase cheio) e quem ignora o número deixa meia linha e acha que gravou.
+    Se não der (erro, ou o ``write`` não avança), volta o arquivo ao comprimento de antes e relança: nada do lote fica no livro."""
+    escritos = 0
+    try:
+        while escritos < len(dados):
+            gravados = os.write(descritor, dados[escritos:])
+            if not gravados or gravados < 0:
+                raise OSError('o sistema não gravou a linha do livro de registros')
+            escritos += gravados
+        os.fsync(descritor)
+    except BaseException:
+        try:
+            os.ftruncate(descritor, comprimento_antes)
+            os.fsync(descritor)
+        except OSError:
+            pass  # a cauda que sobrar é descartada pela próxima gravação (sem \n) ou acusada na leitura (linhas completas a mais)
+        raise
+
+
 def acrescentar_varias(root: Path, caso, linhas: list) -> list[int]:
     """Grava várias linhas ``[(tipo, campos)]`` no fim do livro, sob a trava, em **um** ``write`` e um ``fsync``. Devolve os números. Uma queda no meio
     do ``write`` deixa um prefixo de linhas completas (a cauda quebrada é descartada depois): quem usa isto precisa ser reentrante (a ativação é)."""
@@ -365,8 +385,7 @@ def acrescentar_varias(root: Path, caso, linhas: list) -> list[int]:
                 novo_arquivo = not caminho.exists()
                 descritor = os.open(caminho, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, 'O_BINARY', 0))
                 try:
-                    os.write(descritor, b''.join(brutos))
-                    os.fsync(descritor)
+                    _gravar_tudo(descritor, b''.join(brutos), guardado.comprimento)
                 finally:
                     os.close(descritor)
             except BaseException:

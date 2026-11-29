@@ -474,6 +474,40 @@ class VariasLinhasTest(Base):
         livro.acrescentar(self.root, CASO, 'intencao', c='falso', r=r1, s=1, h='1' * 64)
         self.assertEqual(livro.ponta(self.root, CASO)['linhas'], 1)
 
+    def test_gravacao_curta_e_completada_ate_o_fim_e_a_linha_fica_inteira(self):
+        """B2: ``os.write`` devolve menos bytes do que o pedido (disco quase cheio) e a chamada tem de gravar o resto, não dizer que deu certo com meia linha."""
+        from unittest import mock
+        real = os.write
+
+        def curto(descritor, dados):
+            return real(descritor, dados[:max(1, len(dados) // 2)])
+        with mock.patch.object(livro.os, 'write', side_effect=curto):
+            livro.acrescentar(self.root, CASO, 'intencao', c='falso', r=_id(), s=1, h='1' * 64)
+        self.assertTrue(self.caminho().read_bytes().endswith(b'\n'))
+        livro.esquecer_cache()
+        self.assertEqual(livro.verificar(self.root, CASO)['linhas'], 1)
+        self.assertEqual(livro.ponta(self.root, CASO)['linhas'], 1)
+
+    def test_gravacao_que_falha_no_meio_volta_o_arquivo_ao_que_era_e_lanca(self):
+        from unittest import mock
+        real = os.write
+        self.gravar_um = _id()
+        livro.acrescentar(self.root, CASO, 'intencao', c='falso', r=self.gravar_um, s=1, h='1' * 64)
+        antes = self.caminho().read_bytes()
+        chamadas = []
+
+        def meio(descritor, dados):
+            chamadas.append(1)
+            if len(chamadas) == 1:
+                return real(descritor, dados[:len(dados) // 2])
+            raise OSError(28, 'disco cheio')
+        with mock.patch.object(livro.os, 'write', side_effect=meio), self.assertRaises(OSError):
+            livro.acrescentar(self.root, CASO, 'confirmacao', de=1)
+        self.assertEqual(self.caminho().read_bytes(), antes, 'nada da linha que falhou ficou no livro')
+        self.assertEqual(livro.verificar(self.root, CASO)['linhas'], 1)
+        livro.acrescentar(self.root, CASO, 'confirmacao', de=1)
+        self.assertEqual(livro.verificar(self.root, CASO)['linhas'], 2)
+
     def test_falha_no_write_nao_deixa_o_mapa_adiantado(self):
         from unittest import mock
         with mock.patch.object(livro.os, 'write', side_effect=OSError('disco cheio')), self.assertRaises(OSError):
