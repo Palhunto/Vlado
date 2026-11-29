@@ -492,6 +492,19 @@ class AdaptadorDoApagamentoTest(Base):
         else:
             self.assertTrue(ativacao.ADAPTADOR_PROVISORIO)
 
+    def test_instalacao_nova_sem_lixeira_nem_conversas_ativa_o_livro_ao_criar_a_apuracao(self):
+        """Com a função da Viga de verdade (sem o falso do Base): volume que ainda não existe é «não»; sem isto ``ativar_caso`` lançaria em toda instalação nova."""
+        import apagamento
+        if not hasattr(apagamento, 'pendente_do_caso'):
+            self.skipTest('a função da Viga entra no merge: este teste vale lá')
+        self.pendente.stop()
+        self.addCleanup(self.pendente.start)
+        self.assertFalse((self.root / 'lixeira').exists())
+        self.assertFalse((self.root / 'conversas').exists())
+        self.evento(_id(), 1, 'primeiro')
+        ativacao.ativar_caso(self.root, CASO, por='caso_criado')
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'ativo')
+
     def test_o_adaptador_fecha_se_a_funcao_lanca(self):
         self.pendente.stop()
         self.addCleanup(self.pendente.start)
