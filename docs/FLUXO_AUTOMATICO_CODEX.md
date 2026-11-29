@@ -41,7 +41,7 @@ A interface apresenta a etapa atual, mensagens provisórias e o estado `publican
 
 Os nomes `codex_*` e `fluxo_codex.py` foram mantidos por compatibilidade com rodadas existentes.
 
-As novas rodadas registram `fluxo_automatico: 2`. As rodadas históricas R004/R005 do caso de demonstração não foram reescritas nem publicadas retroativamente. A auditoria que encontrou etapas/publicação ausentes continua válida para aquelas execuções.
+As novas rodadas registram `fluxo_automatico: 2`. As rodadas históricas R004/R005 do acervo público usado na demonstração não foram reescritas nem publicadas retroativamente. A auditoria que encontrou etapas/publicação ausentes continua válida para aquelas execuções.
 
 ## Como usar
 
