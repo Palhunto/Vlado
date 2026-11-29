@@ -1,0 +1,253 @@
+"""Contenção da P71 (a): o apagamento que encontra uma conversa que não se lê é recusado, sem apagar, mover nem registrar nada.
+
+A Mesa lia as conversas com glob e pulava a que não abria: com A e B usando R002, apagar A com a B ilegível levava a R002 da
+B; e apagar a apuração deixava a B no disco. Sem ler não se sabe de que apuração a conversa é: recusa em todas.
+Dados sintéticos; sem rede."""
+import contextlib
+import json
+import os
+from pathlib import Path
+import sys
+import unittest
+from unittest import mock
+
+TESTES = Path(__file__).resolve().parent
+sys.path.insert(0, str(TESTES.parent / 'scripts'))
+from comum import escrever_json, ler_json  # noqa: E402
+from fixture_achados import Ambiente  # noqa: E402
+import apagamento  # noqa: E402
+import erros  # noqa: E402
+import lixeira  # noqa: E402
+
+A, B = 'a' * 32, 'b' * 32
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.fx = Ambiente()
+        self.addCleanup(self.fx.cleanup)
+        self.root = self.fx.root.resolve()
+        for rodada in ('R001', 'R002', 'R003'):
+            pasta = self.root / 'execucoes/alpha' / rodada
+            pasta.mkdir(parents=True, exist_ok=True)
+            (pasta / 'sintetico.txt').write_text(rodada, encoding='utf-8')
+        self.conversa(A, ['R001', 'R002'])
+        self.conversa(B, ['R002', 'R003'])
+        self.itens = {'rodada': lixeira.adicionar(self.root, 'rodada', 'alpha', 'Rodada', rodada='R003'),
+                      'conversa': lixeira.adicionar(self.root, 'conversa', 'alpha', 'Conversa A', conversa=A, rodadas=['R001', 'R002']),
+                      'caso': lixeira.adicionar(self.root, 'caso', 'alpha', 'Alpha')}
+        self.tokens = {tipo: apagamento.alcance(self.root, item['id'])['confirmacao'] for tipo, item in self.itens.items()}
+
+    def conversa(self, identificador, rodadas, **mudanca):
+        caminho = self.root / f'conversas/{identificador}/conversa.json'
+        escrever_json(caminho, {'id': identificador, 'caso': 'alpha', 'titulo': 'Sintética', 'rodadas': rodadas, **mudanca})
+        return caminho
+
+    def tudo(self):
+        """Every file and folder of the data, and what is inside (the cadastro lock's own file apart)."""
+        return {p.relative_to(self.root).as_posix(): p.read_bytes() if p.is_file() and not p.is_symlink() else None
+                for p in sorted(self.root.rglob('*')) if p.name != '.cadastro.trava'}
+
+    def lendo(self, erro, alvo=None):
+        """ler_json that fails with ``erro`` for B's file, as a lock of another program or a bad disk would."""
+        alvo, ler = alvo or self.root / f'conversas/{B}/conversa.json', apagamento.ler_json
+
+        def falha(caminho):
+            if Path(caminho) == alvo:
+                raise erro
+            return ler(caminho)
+        return mock.patch.object(apagamento, 'ler_json', falha)
+
+    @contextlib.contextmanager
+    def com_conteudo(self, conteudo):
+        caminho = self.root / f'conversas/{B}/conversa.json'
+        bom = caminho.read_bytes()
+        caminho.write_bytes(conteudo)
+        try:
+            yield
+        finally:
+            caminho.write_bytes(bom)
+
+    def sem_listar(self, erro):
+        scandir = os.scandir
+
+        def falha(caminho='.'):
+            if Path(caminho) == self.root / 'conversas':
+                raise erro
+            return scandir(caminho)
+        return mock.patch.object(apagamento.os, 'scandir', falha)
+
+    def modos(self):
+        """(name, context) of each way of not reading it."""
+        yield 'sem permissão', self.lendo(PermissionError(13, 'Permission denied'))
+        yield 'erro de disco', self.lendo(OSError(5, 'Input/output error'))
+        yield 'pilha', self.lendo(RecursionError())
+        for conteudo in (b'{', b'', b'\0' * 80, b'\xff\xfe', b'[]', b'null', b'"texto"', b'3', b'{}', b'{"caso": null}',
+                         b'{"caso": 3, "id": "x"}', b'{"caso": "alpha", "id": "%s", "rodadas": 3}' % B.encode(),
+                         b'{"caso": "alpha", "id": "%s", "rodadas": [3]}' % B.encode(),
+                         b'{"caso": "alpha", "id": "%s", "rodadas": null}' % B.encode(),
+                         b'{"caso": "alpha", "id": "%s", "rodadas": ["R002"]}' % A.encode(), b'{"caso": "alpha", "rodadas": ["R002"]}'):
+            yield f'conteúdo {conteudo[:60]!r}', self.com_conteudo(conteudo)
+        yield 'a pasta não se lista', self.sem_listar(PermissionError(13, 'Permission denied'))
+        yield 'a pasta com erro de disco', self.sem_listar(OSError(5, 'Input/output error'))
+        yield 'a pasta que não é pasta', self.sem_listar(NotADirectoryError(20, 'Not a directory'))
+        yield 'a pasta que está lá e responde não encontrada', self.sem_listar(FileNotFoundError(2, 'No such file'))
+
+
+class RecusaTest(Base):
+    def test_controle_com_tudo_legivel_a_rodada_da_outra_conversa_e_preservada(self):
+        alcance = apagamento.alcance(self.root, self.itens['conversa']['id'])
+        self.assertEqual((alcance['rodadas'], alcance['rodadas_preservadas']), (['R001'], ['R002']))
+        apagamento.apagar(self.root, self.itens['conversa']['id'], self.tokens['conversa'], quem='admin')
+        self.assertTrue((self.root / 'execucoes/alpha/R002/sintetico.txt').exists())
+        self.assertFalse((self.root / 'execucoes/alpha/R001').exists())
+
+    def test_a_conversa_que_nao_se_le_recusa_o_alcance_e_o_apagamento_nos_tres_tipos(self):
+        for nome, modo in self.modos():
+            with modo:
+                for tipo, item in self.itens.items():
+                    with self.subTest(modo=nome, tipo=tipo):
+                        antes = self.tudo()
+                        with self.assertLogs('vlado.apagamento', 'WARNING') as aviso:
+                            with self.assertRaises(apagamento.ConversaIlegivel) as recusa:
+                                apagamento.alcance(self.root, item['id'])
+                            with self.assertRaises(apagamento.ConversaIlegivel):
+                                apagamento.apagar(self.root, item['id'], self.tokens[tipo], quem='admin')
+                        self.assertEqual(self.tudo(), antes, 'nada apagado, movido nem registrado')
+                        self.assertEqual(erros.codigo_de(str(recusa.exception))[0], 'conversa_ilegivel')
+                        self.assertNotIn(B, str(recusa.exception), 'a conversa pode ser de outra redação')
+                        self.assertTrue(any(B in linha or 'a pasta conversas' in linha for linha in aviso.output), 'o operador sabe qual')
+
+    def test_depois_de_resolvida_o_apagamento_segue_como_antes(self):
+        with self.com_conteudo(b'{'), self.assertLogs('vlado.apagamento', 'WARNING'), self.assertRaises(apagamento.ConversaIlegivel):
+            apagamento.apagar(self.root, self.itens['caso']['id'], self.tokens['caso'], quem='admin')
+        apagamento.apagar(self.root, self.itens['caso']['id'], self.tokens['caso'], quem='admin')
+        self.assertFalse((self.root / f'conversas/{B}').exists(), 'a conversa B também saiu')
+        self.assertFalse((self.root / 'execucoes/alpha').exists())
+
+    def test_a_ilegivel_de_outra_apuracao_tambem_recusa_porque_nao_se_sabe_de_qual_e(self):
+        caminho = self.conversa('c' * 32, ['R001'], caso='beta')
+        apagamento.alcance(self.root, self.itens['caso']['id'])  # control: readable and of another case, it does not refuse
+        caminho.write_bytes(b'{')
+        with self.assertLogs('vlado.apagamento', 'WARNING'), self.assertRaises(apagamento.ConversaIlegivel):
+            apagamento.alcance(self.root, self.itens['caso']['id'])
+
+    def test_a_legivel_de_outra_apuracao_com_o_id_trocado_nao_recusa(self):
+        self.conversa('c' * 32, ['R001'], caso='beta', id='d' * 32)
+        self.assertEqual(apagamento.alcance(self.root, self.itens['caso']['id'])['confirmacao'], self.tokens['caso'])
+
+    def test_o_que_nao_e_conversa_na_pasta_nao_recusa(self):
+        (self.root / 'conversas/solto.txt').write_text('x', encoding='utf-8')
+        (self.root / 'conversas/vazia').mkdir()
+        (self.root / 'conversas' / apagamento.QUARENTENA).mkdir()
+        self.assertEqual(apagamento.alcance(self.root, self.itens['caso']['id'])['confirmacao'], self.tokens['caso'])
+
+    def test_sem_a_pasta_de_conversas_nao_recusa(self):
+        (self.root / 'conversas').rename(self.root / 'guardada')
+        self.assertEqual(apagamento.alcance(self.root, self.itens['caso']['id'])['conversas'], [])
+
+    def test_a_conversa_que_e_link_sem_destino_recusa(self):
+        caminho = self.root / f'conversas/{B}/conversa.json'
+        with self.com_conteudo(b'{}'):
+            caminho.unlink()
+            try:
+                os.symlink(self.root / 'nada', caminho)
+            except OSError:
+                caminho.write_bytes(b'{}')
+                self.skipTest('Links simbólicos indisponíveis neste ambiente.')
+            with self.assertLogs('vlado.apagamento', 'WARNING'), self.assertRaises(apagamento.ConversaIlegivel):
+                apagamento.alcance(self.root, self.itens['caso']['id'])
+            caminho.unlink()
+
+    def test_permissao_negada_de_verdade(self):
+        if os.name == 'nt' or os.geteuid() == 0:
+            self.skipTest('Permissões POSIX, sem ser root.')
+        for alvo in (self.root / f'conversas/{B}/conversa.json', self.root / f'conversas/{B}', self.root / 'conversas'):
+            with self.subTest(alvo=alvo.name):
+                modo = alvo.stat().st_mode
+                alvo.chmod(0)
+                try:
+                    with self.assertLogs('vlado.apagamento', 'WARNING'), self.assertRaises(apagamento.ConversaIlegivel):
+                        apagamento.apagar(self.root, self.itens['conversa']['id'], self.tokens['conversa'], quem='admin')
+                finally:
+                    alvo.chmod(modo)
+                self.assertTrue((self.root / 'execucoes/alpha/R002/sintetico.txt').exists())
+
+    def test_o_codigo_tem_ingles(self):
+        self.assertIn('    conversa_ilegivel: "', (TESTES.parent / 'interface/i18n_en.js').read_text(encoding='utf-8'))
+
+
+class PartidaTest(Base):
+    """`_concluir_ilegivel` seguia com raizes=[] quando o alcance falhava: com a recusa lançando dali, a partida tiraria o item
+    da lixeira e deixaria as raízes no disco. Ela espera."""
+
+    def cair_com_o_manifesto_quebrado(self, tipo):
+        real, vezes = os.rename, []
+
+        class Queda(BaseException):
+            pass
+
+        def cai_na_segunda(origem, destino):
+            vezes.append(1)
+            if len(vezes) == 2:
+                raise Queda
+            return real(origem, destino)
+        with mock.patch('apagamento.os.rename', side_effect=cai_na_segunda), self.assertRaises(Queda):
+            apagamento.apagar(self.root, self.itens[tipo]['id'], self.tokens[tipo], quem='admin')
+        manifesto = self.root / apagamento.MANIFESTOS / f"{self.itens[tipo]['id']}.json"
+        manifesto.write_bytes(b'{')
+        return manifesto
+
+    def test_a_partida_com_manifesto_e_conversa_ilegiveis_nao_conclui(self):
+        for tipo in ('caso', 'conversa'):
+            manifesto = self.cair_com_o_manifesto_quebrado(tipo)
+            for nome, modo in self.modos():
+                with modo, self.subTest(tipo=tipo, modo=nome):
+                    antes = self.tudo()
+                    for _ in range(2):
+                        with self.assertLogs('vlado.apagamento', 'WARNING'):
+                            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {})
+                        self.assertEqual(self.tudo(), antes)
+                    self.assertIn(self.itens[tipo]['id'], [i['id'] for i in lixeira.ativos(self.root)])
+                    self.assertTrue(apagamento.pendente(self.root, self.itens[tipo]))
+            manifesto.unlink()  # back by hand, for the next kind
+            for volume in apagamento.VOLUMES:
+                quarentena = self.root / volume / apagamento.QUARENTENA / self.itens[tipo]['id']
+                for parte in quarentena.iterdir() if quarentena.is_dir() else []:
+                    destino = {'casos': 'casos/alpha', 'conversas': f'conversas/{A}', 'execucoes': 'execucoes/alpha/R001'}[volume]
+                    (self.root / destino).parent.mkdir(parents=True, exist_ok=True)
+                    parte.rename(self.root / destino)
+                with contextlib.suppress(OSError):
+                    quarentena.rmdir()
+
+    def test_com_a_conversa_legivel_a_partida_segue_como_antes(self):
+        self.cair_com_o_manifesto_quebrado('caso')
+        with self.assertLogs('vlado.apagamento', 'WARNING'):
+            self.assertEqual(apagamento.retomar(self.root)['ilegiveis'], 1)
+        self.assertFalse((self.root / 'casos/alpha').exists())
+        self.assertNotIn(self.itens['caso']['id'], [i['id'] for i in lixeira.ativos(self.root)])
+
+    def test_o_item_que_espera_nao_segura_o_outro_na_mesma_partida(self):
+        manifesto = self.cair_com_o_manifesto_quebrado('caso')
+        for nome in ('0' * 32, 'f' * 32):  # before and after it, in the order they are read
+            escrever_json(self.root / apagamento.MANIFESTOS / f'{nome}.json', {
+                'item': {'id': nome, 'tipo': 'rodada', 'caso': 'beta'}, 'fase': 'renomeando',
+                'raizes': [[f'execucoes/beta/{nome}', f'execucoes/{apagamento.QUARENTENA}/{nome}/0']]})
+            (self.root / f'execucoes/{apagamento.QUARENTENA}/{nome}/0').mkdir(parents=True)
+        with self.com_conteudo(b'{'), self.assertLogs('vlado.apagamento', 'WARNING'):
+            self.assertEqual(apagamento.retomar(self.root)['desfeitos'], 2)
+        self.assertTrue(manifesto.exists())
+        for nome in ('0' * 32, 'f' * 32):
+            self.assertTrue((self.root / f'execucoes/beta/{nome}').is_dir())
+
+    def test_o_manifesto_ilegivel_de_item_que_ja_saiu_da_lixeira_segue_como_antes(self):
+        """Não passa pelo alcance: o apagamento já estava registrado. Fica como no publicado."""
+        manifesto = self.cair_com_o_manifesto_quebrado('caso')
+        lixeira.salvar(self.root, [i for i in lixeira.registros(self.root) if i['id'] != self.itens['caso']['id']])
+        with self.com_conteudo(b'{'), self.assertLogs('vlado.apagamento', 'WARNING'):
+            self.assertEqual(apagamento.retomar(self.root)['ilegiveis'], 1)
+        self.assertFalse(manifesto.exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

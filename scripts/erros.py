@@ -57,6 +57,7 @@ PADROES: tuple[tuple[str, str], ...] = (
     ('item_fora_da_lixeira', r'^Só é possível apagar definitivamente um item que está na lixeira'),
     ('lixeira_id_invalido', r'^Identificador da lixeira inválido'),
     ('apagamento_incompleto', r'^Não foi possível apagar tudo'),
+    ('conversa_ilegivel', r'^Nada foi apagado: há uma conversa gravada que não se lê'),
     ('apagamento_pendente', r'^Um apagamento definitivo desta apuração ficou pela metade'),
     ('conferencia_sem_original', r'^Para marcar “Conferida no original”'),
     ('falha_leitura', r'^Falha ao ler arquivos do servidor'),

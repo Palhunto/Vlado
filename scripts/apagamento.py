@@ -120,16 +120,44 @@ def _item(root: Path, identificador: str) -> dict:
     return item
 
 
+class ConversaIlegivel(ValueError):
+    """A conversation that cannot be read may be of this case, and may use a round that would be deleted with another one:
+    nothing is deleted until someone settles it (P71 (a), decided by the owner). Which one goes to the log only: it may be
+    of another newsroom."""
+
+    def __init__(self, qual, motivo):
+        log.warning('Apagamento definitivo recusado: %s não se lê (%s).', qual, motivo)
+        super().__init__('Nada foi apagado: há uma conversa gravada que não se lê, e sem lê-la não se sabe o que outra conversa ainda '
+                         'usa. Feche os programas que usem esses arquivos e tente de novo. Se continuar, quem opera o Vlado precisa '
+                         'ver no registro do servidor qual é, recuperá-la de um backup ou movê-la para fora da pasta de dados.')
+
+
 def _conversas_do_caso(root: Path, caso: str) -> list[dict]:
     pasta = dentro(root, 'conversas')
+    try:
+        with os.scandir(pasta) as itens:
+            nomes = sorted(item.name for item in itens)
+    except OSError as exc:  # Path.glob would call a folder that cannot be listed empty
+        if isinstance(exc, FileNotFoundError) and not os.path.lexists(pasta):
+            return []
+        raise ConversaIlegivel('a pasta conversas', type(exc).__name__) from exc
     metas = []
-    for caminho in sorted(pasta.glob('*/conversa.json')) if pasta.is_dir() else []:
+    for caminho in (pasta / nome / 'conversa.json' for nome in nomes):
         try:
             meta = ler_json(caminho)
-        except (OSError, ValueError):
+            if not isinstance(meta['caso'], str) or not all(isinstance(r, str) for r in meta.get('rodadas', [])):
+                raise ValueError('forma inesperada')
+        except (FileNotFoundError, NotADirectoryError) as exc:
+            if os.path.lexists(caminho):  # it is there, and is a link with no target
+                raise ConversaIlegivel(f'conversas/{caminho.parent.name}', type(exc).__name__) from exc
+            continue  # not a conversation
+        except (OSError, ValueError, KeyError, TypeError, RecursionError) as exc:
+            raise ConversaIlegivel(f'conversas/{caminho.parent.name}', type(exc).__name__) from exc
+        if meta['caso'] != caso:
             continue
-        if meta.get('caso') == caso and isinstance(meta.get('id'), str) and meta['id'] == caminho.parent.name:
-            metas.append(meta)
+        if meta.get('id') != caminho.parent.name:
+            raise ConversaIlegivel(f'conversas/{caminho.parent.name}', 'id de outra')
+        metas.append(meta)
     return metas
 
 
@@ -445,6 +473,8 @@ def _concluir_ilegivel(root: Path, item_id: str) -> dict:
     if item is not None:
         try:
             raizes = _escopo(root, item)['raizes']
+        except ConversaIlegivel:
+            raise  # wait: concluding without the roots would take the item from the trash and leave them on the disk
         except (ValueError, KeyError, OSError):
             raizes = []
     pares = []
@@ -494,9 +524,9 @@ def retomar(root, *, segundo_plano: bool = False, espera: float | None = None) -
                 try:
                     pendentes.append(_concluir_ilegivel(root, caminho.stem))  # its files: outside the lock
                     resumo['ilegiveis'] += 1
-                except OSError as exc:
+                except (OSError, ConversaIlegivel) as exc:
                     log.warning('Apagamento definitivo %s: não concluído (%s); a próxima partida tenta de novo.',
-                                caminho.stem, exc.strerror or exc)
+                                caminho.stem, getattr(exc, 'strerror', None) or exc)
                 continue
             conhecidos.add(item_id)
             if fase == 'renomeando':
