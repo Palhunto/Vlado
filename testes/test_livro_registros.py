@@ -245,6 +245,20 @@ class AdulteracaoDoLivroTest(Base):
         livro.esquecer_cache()
         self.assertEqual(self.problemas(), [])
 
+    def test_limite_dito_o_livro_refeito_com_a_cadeia_recalculada_nao_se_percebe_de_outro_processo(self):
+        """O segundo limite que o PDF declara: quem tem o disco e recalcula o campo ``a`` de todas as linhas deixa um livro consistente. É «reescrito», não só «cortado»."""
+        linhas = [json.loads(l) for l in self.caminho().read_bytes().split(b'\n') if l]
+        linhas[0]['em'] = '2026-11-29T13:00:00'
+        anterior, saida = None, []
+        for linha in linhas:
+            linha['a'] = anterior
+            bruto = livro._serializar(linha)
+            anterior = hashlib.sha256(bruto).hexdigest()
+            saida.append(bruto)
+        self.caminho().write_bytes(b'\n'.join(saida) + b'\n')
+        livro.esquecer_cache()
+        self.assertEqual(self.problemas(), [])
+
     def test_troca_com_mesmo_tamanho_e_mesmo_mtime_nao_engana_dentro_do_processo(self):
         self.assertEqual(self.problemas(), [])  # o processo leu e guardou
         antes = os.stat(self.caminho())
@@ -357,6 +371,71 @@ class CaminhoQuenteTest(Base):
     def test_caso_sem_livro_nao_acusa_nada_aqui(self):
         self.assertEqual(livro.conferir_registro(self.root, 'beta', 'falso', _id(), 1, 'x'), [])
         self.assertEqual(livro.conferir_conjunto(self.root, 'beta', 'falso', ['F' + 'a' * 32]), [])
+
+
+class AtestadoTest(Base):
+    """B1: o ``atestado`` é o retrato da ativação. Uma linha de atestado no fim do livro não legaliza troca nem truncamento."""
+
+    def setUp(self):
+        super().setUp()
+        self.r = _id()
+        self.gravar(self.r, 1, 'um')
+        self.gravar(self.r, 2, 'dois')
+        self.h1 = hashlib.sha256(self.conteudo('um')).hexdigest()
+        self.h_forjado = hashlib.sha256(self.conteudo('forjado')).hexdigest()
+
+    def ativar(self):
+        livro.acrescentar(self.root, CASO, 'ativacao', por='sistema', registros=1, conjunto='0' * 64)
+
+    def test_atestado_depois_da_ativacao_nao_legaliza_a_troca_do_ultimo_evento(self):
+        self.ativar()
+        self.arquivo(self.r, 2).write_bytes(self.conteudo('forjado'))
+        with self.assertRaisesRegex(ValueError, 'atestado'):
+            livro.acrescentar(self.root, CASO, 'atestado', c='falso', r=self.r, s=2, h=self.h_forjado)
+        self.assertEqual(self.problemas(), [('evento_diferente', 'adulteracao')])
+
+    def test_atestado_com_sequencia_menor_nao_legaliza_o_truncamento(self):
+        self.ativar()
+        self.arquivo(self.r, 2).unlink()
+        with self.assertRaises(ValueError):
+            livro.acrescentar(self.root, CASO, 'atestado', c='falso', r=self.r, s=1, h=self.h1)
+        self.assertEqual(self.problemas(), [('evento_retirado', 'adulteracao')])
+
+    def test_linha_de_atestado_acrescentada_por_fora_com_o_servidor_vivo_quebra_o_livro(self):
+        self.ativar()
+        self.assertEqual(self.problemas(), [])  # o processo guarda a cadeia: o cache está cheio
+        self.arquivo(self.r, 2).write_bytes(self.conteudo('forjado'))
+        ponta = livro.ponta(self.root, CASO)
+        linha = {'n': ponta['linhas'] + 1, 'tipo': 'atestado', 'em': '2026-11-29T12:00:00', 'a': ponta['hash'], 'c': 'falso', 'r': self.r, 's': 2, 'h': self.h_forjado}
+        with open(self.caminho(), 'ab') as arquivo:
+            arquivo.write(livro._serializar(linha) + b'\n')
+        achados = self.problemas()
+        self.assertIn(('livro_quebrado', 'adulteracao'), achados)
+        with self.assertRaisesRegex(ValueError, 'não confere'):
+            self.gravar(_id(), 1, 'y')
+
+    def test_antes_da_ativacao_o_atestado_so_avanca_e_nao_vale_com_gravacao_pendente(self):
+        novo = _id()
+        livro.acrescentar(self.root, CASO, 'atestado', c='falso', r=novo, s=2, h='5' * 64)
+        for sequencia in (1, 2):
+            with self.subTest(sequencia=sequencia), self.assertRaises(ValueError):
+                livro.acrescentar(self.root, CASO, 'atestado', c='falso', r=novo, s=sequencia, h='6' * 64)
+        pendente = _id()
+        livro.acrescentar(self.root, CASO, 'intencao', c='falso', r=pendente, s=1, h='7' * 64)
+        with self.assertRaises(ValueError):
+            livro.acrescentar(self.root, CASO, 'atestado', c='falso', r=pendente, s=1, h='7' * 64)
+        livro.acrescentar(self.root, CASO, 'atestado', c='falso', r=novo, s=3, h='8' * 64)
+
+    def test_a_reconciliacao_do_operador_so_acrescenta_e_fica_numa_lista_propria(self):
+        self.ativar()
+        with self.assertRaises(ValueError):
+            livro.acrescentar(self.root, CASO, 'reconciliacao', c='falso', r=self.r, s=2, h=self.h_forjado, por='operador')
+        self.arquivo(self.r, 3).write_bytes(self.conteudo('de uma versão antiga'))
+        h3 = hashlib.sha256(self.conteudo('de uma versão antiga')).hexdigest()
+        livro.acrescentar(self.root, CASO, 'reconciliacao', c='falso', r=self.r, s=3, h=h3, por='operador')
+        achado = livro.verificar(self.root, CASO)
+        self.assertEqual([(x['r'], x['s'], x['por']) for x in achado['reconciliacoes']], [(self.r, 3, 'operador')])
+        self.assertEqual(achado['problemas'], [])
 
 
 class VerificadorTest(Base):

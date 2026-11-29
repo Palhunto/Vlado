@@ -1,8 +1,8 @@
 """Ativação do livro de registros por caso (P66, commit 3): a ficha, a primeira passada, o estado de cada caso e o que o operador faz.
 
-O livro (``livro_registros``) só vale num caso depois de **ativado**. A ativação é um ato registrado: uma linha ``ativacao`` no livro (quando, por quem,
-quantos registros, um hash do conjunto) e uma linha ``atestado`` por registro, com o hash do último evento **de hoje**, depois de rodar a leitura do
-próprio mecanismo: um registro cujo histórico já é divergente **não é atestado** (fica sem linha, e o livro o acusa).
+O livro (``livro_registros``) só vale num caso depois de **ativado**. A ativação é um ato registrado: uma linha ``atestado`` por registro, com o hash do último
+evento **de hoje**, depois de rodar a leitura do próprio mecanismo, e **por último** a linha ``ativacao`` (quando, por quem, quantos registros, um hash do conjunto),
+que fecha o conjunto: o livro não aceita atestado depois dela. Um registro cujo histórico já é divergente **não é atestado** (fica sem linha, e o livro o acusa).
 
 **Ficha.** ``casos/.livro/<caso>.json``, **fora** da pasta do caso (como ``casos/.aviso_sigilo/<caso>.json``): ``{formato, ativado_em, por, ativacao: {n, hash},
 ponta: {linhas, hash}}``. Sem o id do caso dentro (o id só está no nome do arquivo) e sem nenhum nome. A ficha prende a linha de ativação do livro: um livro
@@ -210,7 +210,10 @@ def planejar_atestados(root: Path, caso: str):
 
 def ativar_caso(root: Path, caso: str, *, por: str, razao=None, reativar: bool = False) -> dict:
     """Ativa o livro do caso (ou o completa, se uma queda o deixou pela metade). **Quem chama segura a trava do cadastro.** Recusa se o caso tem
-    apagamento pendente, se já está ativado (só o operador, com ``reativar``) ou se a ficha está ilegível (idem). Devolve ``{registros, divergentes, linhas}``."""
+    apagamento pendente, se já está ativado (só o operador, com ``reativar``) ou se a ficha está ilegível (idem). Devolve ``{registros, divergentes, linhas}``.
+    Os atestados e a linha de ativação vão num write só, atestados primeiro: uma queda deixa só atestados (a ativação se completa na próxima chamada) ou tudo.
+    ``reativar`` **não atesta de novo**: com a ativação já no livro, só refaz a ficha (o livro não aceita atestado depois da ativação, e é assim que uma troca de
+    evento não vira verdade); sem livro, começa um novo."""
     livro._pasta(root, caso)
     if not dentro(root, f'casos/{caso}').is_dir():
         raise ValueError('Apuração não encontrada.')
@@ -224,21 +227,24 @@ def ativar_caso(root: Path, caso: str, *, por: str, razao=None, reativar: bool =
         raise ValueError('Informe quem ativa o livro.')
     limpar_temporarios(root)
     arquivo = livro._pasta(root, caso) / livro.NOME
-    estado_do_livro, _ = livro._carregar(arquivo)
-    if estado_do_livro.quebrado:
+    estado_do_livro, reescrito = livro._carregar(arquivo)
+    if estado_do_livro.quebrado or reescrito:
         raise ValueError(livro.MENSAGEM_QUEBRADO)
     atestados, divergentes = planejar_atestados(root, caso)
     with livro._MEMO:
         conhecidos = {k: dict(v) for k, v in estado_do_livro.registros.items()}
+        abertos = {(v['c'], v['r']) for v in estado_do_livro.abertas.values()}
         ja_ativado = estado_do_livro.ativacao is not None
+    atestados = [a for a in atestados if (a['c'], a['r']) not in abertos]  # gravação pendente: não se atesta, fica visível como pendência
     linhas = []
     if not ja_ativado:
+        # os atestados **antes** da linha de ativação, que fecha o conjunto e vai no mesmo write; depois dela o livro recusa atestado
+        for a in atestados:
+            atual = conhecidos.get((a['c'], a['r']))
+            if not atual or (atual['s'], atual['h']) != (a['s'], a['h']):
+                linhas.append(('atestado', a))
         extras = {'razao': razao} if razao else {}
         linhas.append(('ativacao', {'por': por.strip(), 'registros': len(atestados), 'conjunto': _conjunto(atestados), 'divergentes': divergentes, **extras}))
-    for a in atestados:
-        atual = conhecidos.get((a['c'], a['r']))
-        if not atual or (atual['s'], atual['h']) != (a['s'], a['h']):
-            linhas.append(('atestado', a))
     if linhas:
         livro.acrescentar_varias(root, caso, linhas)
     registro, _ = livro._carregar(arquivo)

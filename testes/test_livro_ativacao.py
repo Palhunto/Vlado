@@ -84,7 +84,7 @@ class AtivarCasoTest(Base):
     def test_ativar_atesta_os_registros_com_o_hash_de_hoje_e_grava_a_ficha_sem_id_do_caso(self):
         r = ativacao.ativar_caso(self.root, CASO, por='Ana Lima')
         self.assertEqual(r, {'registros': 2, 'divergentes': 0, 'linhas': 3})
-        a0, a1, a2 = self.linhas()
+        a1, a2, a0 = self.linhas()  # os atestados primeiro; a linha de ativação fecha o conjunto
         self.assertEqual((a0['tipo'], a0['por'], a0['registros'], a0['divergentes']), ('ativacao', 'Ana Lima', 2, 0))
         self.assertEqual({(l['tipo'], l['r'], l['s']) for l in (a1, a2)}, {('atestado', self.a, 2), ('atestado', self.b, 1)})
         texto = self.ficha().read_text(encoding='utf-8')
@@ -92,7 +92,7 @@ class AtivarCasoTest(Base):
         self.assertNotIn(self.a, texto)
         ficha = json.loads(texto)
         self.assertEqual((ficha['ativacao']['n'], ficha['ativacao']['hash']),
-                         (1, hashlib.sha256(self.livro_do().read_bytes().split(b'\n')[0]).hexdigest()))
+                         (3, hashlib.sha256(self.livro_do().read_bytes().split(b'\n')[2]).hexdigest()))
         self.assertEqual(ficha['ponta']['linhas'], 3)
         self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'ativo')
         self.assertEqual(self.problemas(), [])
@@ -102,29 +102,51 @@ class AtivarCasoTest(Base):
         self.divergentes.add(self.b)
         r = ativacao.ativar_caso(self.root, CASO, por='Ana')
         self.assertEqual((r['registros'], r['divergentes']), (1, 1))
-        self.assertEqual(self.linhas()[0]['divergentes'], 1)
+        self.assertEqual(self.linhas()[-1]['divergentes'], 1)
         self.assertEqual(self.problemas(), [('registro_sem_linha', 'adulteracao')])
 
-    def test_nao_reativa_sozinho_mas_o_operador_pode_e_atesta_de_novo(self):
+    def test_nao_reativa_sozinho_e_o_operador_so_refaz_a_ficha_sem_aceitar_a_troca(self):
         ativacao.ativar_caso(self.root, CASO, por='Ana')
         with self.assertRaisesRegex(ValueError, 'já foi ativado'):
             ativacao.ativar_caso(self.root, CASO, por='Ana')
         self.evento(self.a, 2, 'forjado')
         self.assertEqual(self.problemas(), [('evento_diferente', 'adulteracao')])
-        ativacao.ativar_caso(self.root, CASO, por='operador: x', razao='conferido a mão', reativar=True)
-        self.assertEqual(self.problemas(), [])
+        self.ficha().unlink()
+        ativacao.ativar_caso(self.root, CASO, por='operador: x', razao='ficha perdida', reativar=True)
         self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'ativo')
+        self.assertEqual(self.problemas(), [('evento_diferente', 'adulteracao')], 'reativar não atesta de novo: a troca continua acusada')
+        self.assertEqual(len(self.linhas()), 3)
+
+    def test_reativar_sem_o_livro_comeca_um_novo_com_o_que_esta_no_disco(self):
+        ativacao.ativar_caso(self.root, CASO, por='Ana')
+        import shutil
+        shutil.rmtree(self.root / 'casos' / CASO / livro.PASTA)
+        livro.esquecer_cache()
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'livro_ausente')
+        ativacao.ativar_caso(self.root, CASO, por='operador: x', razao='livro perdido', reativar=True)
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'ativo')
+        self.assertEqual(self.problemas(), [])
 
     def test_a_ativacao_incompleta_se_completa_sem_duplicar(self):
         ativacao.ativar_caso(self.root, CASO, por='Ana')
         antes = self.livro_do().read_bytes()
         linhas = antes.split(b'\n')
-        self.livro_do().write_bytes(b'\n'.join(linhas[:2]) + b'\n')  # ficou só a ativação e um atestado
+        self.livro_do().write_bytes(b'\n'.join(linhas[:1]) + b'\n')  # a queda deixou só um atestado: a linha de ativação vai por último
+        self.ficha().unlink()
+        livro.esquecer_cache()
+        self.assertEqual([l['tipo'] for l in self.linhas()], ['atestado'])
+        ativacao.ativar_caso(self.root, CASO, por='Ana')
+        self.assertEqual([l['tipo'] for l in self.linhas()], ['atestado', 'atestado', 'ativacao'])
+        self.assertEqual(self.problemas(), [])
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'ativo')
+
+    def test_queda_depois_da_linha_de_ativacao_e_antes_da_ficha_so_refaz_a_ficha(self):
+        ativacao.ativar_caso(self.root, CASO, por='Ana')
         self.ficha().unlink()
         livro.esquecer_cache()
         ativacao.ativar_caso(self.root, CASO, por='Ana')
-        self.assertEqual(len(self.linhas()), 3)
-        self.assertEqual(self.problemas(), [])
+        self.assertEqual(len(self.linhas()), 3, 'nenhuma linha a mais')
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'ativo')
 
     def test_caso_com_apagamento_pendente_nao_ganha_ficha(self):
         with mock.patch.object(ativacao, '_pendente_do_caso', return_value=True):
@@ -397,7 +419,7 @@ class OperadorTest(Base):
         codigo, saida = self.roda('--servidor-parado', '--caso', CASO, '--razao', 'primeiro uso')
         self.assertEqual(codigo, 0)
         self.assertEqual(json.loads(saida)['registros'], 1)
-        ativacao_linha = self.linhas()[0]
+        ativacao_linha = self.linhas()[-1]
         self.assertTrue(ativacao_linha['por'].startswith('operador: '))
         self.assertEqual(ativacao_linha['razao'], 'primeiro uso')
 

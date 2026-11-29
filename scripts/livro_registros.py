@@ -13,6 +13,9 @@ apagar a pasta do registro passa sem aviso (``.maestro/equipe/LEVANTAMENTO_ANCOR
 - ``abandono`` (de, por): a intenção ``de`` não virou evento. ``por``: ``gravacao`` (a falha foi vista na própria chamada), ``partida``,
   ``pessoa`` (uma nova gravação humana do mesmo registro) ou ``operador``.
 - ``ativacao`` (por, registros, conjunto), ``atestado`` (c, r, s, h), ``reconciliacao`` (c, r, s, h, por): o que o commit 3 usa; o núcleo já os lê.
+  O ``atestado`` é o retrato da ativação: só vale **antes** da linha de ``ativacao`` (que fecha o conjunto), nunca sobre um registro com gravação pendente
+  e só para uma sequência **maior** que a que o livro já viu: nunca troca nem encurta um registro. Depois da ativação, só a ``reconciliacao`` (operador)
+  acrescenta o que o livro não viu, e também só para uma sequência maior; ela fica numa lista própria (``Livro.reconciliacoes``) e aparece em ``verificar``.
 
 **Duas fases.** Evento sumido **com** confirmação é adulteração. Intenção sem confirmação e sem evento é queda antes do rename. Intenção com evento
 que bate é queda depois do rename. Quem resolve a pendência decide pela política do mecanismo (``resolver_pendencias``, ``encerrar_pendencia``);
@@ -28,6 +31,12 @@ igual reaproveita o mapa; o mesmo prefixo com linhas a mais lê só o fim; qualq
 
 **Conferência.** ``conferir`` cruza o livro com o disco, por mecanismo registrado (``registrar_mecanismo``): registro sumido, evento retirado,
 evento diferente, evento sem linha, registro sem linha e pendências.
+
+**O que o livro não impede (limites que o PDF diz com estas palavras).** (1) O fim do livro **cortado** junto com os últimos registros não se percebe: a
+cadeia não guarda o que veio depois do último elo. (2) O livro **reescrito**: quem tem o disco e recalcula a cadeia inteira (o campo ``a`` de cada linha)
+deixa um livro consistente, que outro processo lê sem estranhar. Num caso ativado, a ficha (``livro_ativacao``) guarda o hash da linha de ativação e acusa
+o livro trocado; quem reescreve também a ficha e o livro, e reinicia, faz o sistema aceitar o que está no disco como ponto de partida. (3) Uma linha de
+``reconciliacao`` acrescentada à mão, com a sequência seguinte, é aceita como a do operador: o livro a **mostra**, não a distingue.
 """
 from __future__ import annotations
 
@@ -106,6 +115,7 @@ class Livro:
         self.ativacao = None              # a linha de ativação, se houver
         self.quebrado = None              # {linha, detalhe} na primeira linha que não confere; nada depois dela vale
         self.abandonos: list[dict] = []   # {n, c, r, s, por}: o que virou abandono (visível para a política e o PDF)
+        self.reconciliacoes: list[dict] = []   # {n, c, r, s, por}: o que o operador aceitou depois da ativação (visível; contado no PDF)
 
     def verificar(self, linha: dict):
         """Devolve o motivo de a linha não caber agora, ou None. Não muda nada."""
@@ -137,6 +147,11 @@ class Livro:
                     return 'o registro já tem gravação pendente'
                 if s != (atual['s'] + 1 if atual else 1):
                     return 'sequência fora de ordem'
+            elif tipo == 'atestado':
+                if self.ativacao is not None:
+                    return 'o atestado só vale antes da ativação'
+                if aberta or s <= (atual['s'] if atual else 0):
+                    return 'sequência fora de ordem'
             elif tipo == 'reconciliacao' and (aberta or s <= (atual['s'] if atual else 0)):
                 return 'sequência fora de ordem'
             if tipo == 'reconciliacao' and not (isinstance(linha['por'], str) and linha['por'] in POR):
@@ -166,6 +181,8 @@ class Livro:
             self.abandonos.append({'n': linha['n'], 'c': aberta['c'], 'r': aberta['r'], 's': aberta['s'], 'por': linha['por']})
         elif tipo in ('atestado', 'reconciliacao'):
             self.registros[(linha['c'], linha['r'])] = {'s': linha['s'], 'h': linha['h'], 'n': linha['n']}
+            if tipo == 'reconciliacao':
+                self.reconciliacoes.append({'n': linha['n'], 'c': linha['c'], 'r': linha['r'], 's': linha['s'], 'por': linha['por']})
         elif tipo == 'ativacao':
             self.ativacao = {**{k: linha[k] for k in ('n', 'em', 'por', 'registros', 'conjunto')}, 'hash': _sha(bruto)}
         self.proxima = linha['n'] + 1
@@ -560,4 +577,4 @@ def verificar(root: Path, caso) -> dict:
     """A verificação inteira, sem cache: cadeia das linhas e o livro contra o disco. Para o operador (``scripts/verificar_livro.py``)."""
     livro, reescrito = _carregar(_pasta(root, caso) / NOME, usar_cache=False)
     return {'linhas': livro.proxima - 1, 'hash': livro.ultimo_hash, 'ativacao': livro.ativacao,
-            'abandonos': list(livro.abandonos), 'problemas': conferir(root, caso, usar_cache=False)}
+            'abandonos': list(livro.abandonos), 'reconciliacoes': list(livro.reconciliacoes), 'problemas': conferir(root, caso, usar_cache=False)}
