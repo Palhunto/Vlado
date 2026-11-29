@@ -105,7 +105,7 @@ class RevisaoHumanaTest(unittest.TestCase):
 
     def test_historico_danificado_nao_vira_pendente_silenciosamente(self):
         self.save()
-        file = next((self.run / 'saidas/revisao_humana').rglob('*.json'))
+        file = sorted((self.run / 'saidas/revisao_humana').rglob('*.json'))[0]
         item = ler_json(file); item['estado'] = 'inventado'; escrever_json(file, item)
         with self.assertRaisesRegex(ValueError, 'Histórico'):
             self.query()

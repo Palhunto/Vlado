@@ -31,7 +31,7 @@ class ApagamentoTest(unittest.TestCase):
         self.root = self.fx.root
         self.fx.caso('beta')
         # Texto derivado extra, como o produzido por OCR, dentro do cadastro.
-        derivados = next((self.root / 'casos/alpha/cadastros').glob('*/derivados'))
+        derivados = sorted((self.root / 'casos/alpha/cadastros').glob('*/derivados'))[0]
         (derivados / 'D002_texto_ocr.md').write_text(SEGREDO, encoding='utf-8')
         self.conversa('alpha', CHAT, ['R001'])
 

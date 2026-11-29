@@ -122,7 +122,7 @@ class QuadrosEvidenciaTest(unittest.TestCase):
 
     def test_historico_adulterado_e_recusado(self):
         item = hipoteses.salvar(self.root, self.base(enunciado='Hipótese H'))
-        path = next((self.root / f"casos/alpha/quadros/hipoteses/{item['id']}").glob('*.json'))
+        path = sorted((self.root / f"casos/alpha/quadros/hipoteses/{item['id']}").glob('*.json'))[0]
         data = json.loads(path.read_text(encoding='utf-8')); data['estado']['situacao'] = 'sustentada'
         path.write_text(json.dumps(data), encoding='utf-8')
         second = path.with_name('00000002_' + 'a' * 32 + '.json'); second.write_text(json.dumps({**data, 'sequencia': 2}), encoding='utf-8')
