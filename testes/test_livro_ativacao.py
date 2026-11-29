@@ -21,6 +21,7 @@ import livro_ativacao as ativacao  # noqa: E402
 import livro_registros as livro  # noqa: E402
 
 CASO = 'alpha'
+INSTALACAO_NOVA_RODOU = []  # preenchido por AdaptadorDoApagamentoTest.test_instalacao_nova_...
 
 
 def _id():
@@ -499,11 +500,20 @@ class AdaptadorDoApagamentoTest(Base):
             self.skipTest('a função da Viga entra no merge: este teste vale lá')
         self.pendente.stop()
         self.addCleanup(self.pendente.start)
+        INSTALACAO_NOVA_RODOU.append(True)  # o teste seguinte reprova se a função existe e este foi pulado (no merge, pulo é falha)
         self.assertFalse((self.root / 'lixeira').exists())
         self.assertFalse((self.root / 'conversas').exists())
         self.evento(_id(), 1, 'primeiro')
         ativacao.ativar_caso(self.root, CASO, por='caso_criado')
         self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'ativo')
+
+    def test_zz_com_a_funcao_da_viga_presente_o_teste_da_instalacao_nova_nao_foi_pulado(self):
+        """O unittest roda os métodos em ordem alfabética: este vem depois do da instalação nova. Sozinho (com a função presente) também reprova: o outro tem de rodar junto."""
+        import apagamento
+        if hasattr(apagamento, 'pendente_do_caso'):
+            self.assertTrue(INSTALACAO_NOVA_RODOU, 'apagamento.pendente_do_caso existe e o teste da instalação nova não rodou (pulado ou filtrado): no merge isso é falha')
+        else:
+            self.assertFalse(INSTALACAO_NOVA_RODOU)
 
     def test_o_adaptador_fecha_se_a_funcao_lanca(self):
         self.pendente.stop()
