@@ -1,6 +1,6 @@
 'use strict';
 // A Nova apuração de ponta a ponta num navegador de verdade, contra uma Mesa local de verdade (dados sintéticos; sobe quem chama): passo 1, passo 2, o primeiro
-// envio que cria a apuração, o passo 3 (recibo) e a Documentos comum com "Páginas de <domínio>". Uso: node qa_nova_apuracao.cjs <porta> [pasta-das-capturas]
+// envio que cria a apuração, o passo 3 (recibo) e a Documentos comum com o cartão «Sites da apuração». Uso: node qa_nova_apuracao.cjs <porta> [pasta-das-capturas]
 // Sem argumento não faz nada. Com a pasta, grava um PNG por estado, em 375 e 1440 px, nos dois temas.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -94,7 +94,7 @@ const TELAS = [['375', {width: 375, height: 812}], ['1440', {width: 1440, height
       await ver.click();
       assert.equal(await page.isVisible('#nova-etapas-2'), false, 'recibo conferido: a linha de etapas sai');
       await page.waitForSelector('#fontes-web:not([hidden])', {timeout: 30000});
-      assert.match((await page.textContent('#fontes-web-titulo')).trim(), /^Páginas de\s*prefeitura\.sp\.gov\.br$/);
+      assert.match((await page.textContent('#fontes-web-titulo')).trim(), /^Sites da apuração$/);
       await capturar('documentos-paginas-do-site');
 
       // o servidor: uma apuração só, com o título e o site

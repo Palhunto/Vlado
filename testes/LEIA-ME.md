@@ -28,7 +28,7 @@ isso por `qa_navegacao.cjs`:
 | Função | Caminho visível |
 |---|---|
 | `irParaDocumentos(pagina)` | barra lateral > Documentos (`#area-documentos`: lista, `#documentos-zona`, `#documentos-recibo`) |
-| `irParaNovaApuracao(pagina)` | Visão geral > "Nova apuração" (`#area-nova`, passo 1: `#nova-nome`, `#nova-natureza`, `nova-fontes`, `#nova-site`) |
+| `irParaNovaApuracao(pagina)` | Visão geral > "Nova apuração" (`#area-nova`, passo 1: `#nova-nome`, `#nova-natureza`, `nova-fontes`, `#nova-sites`: a lista de sites, com `#nova-sites-dominio` e `.sites-adicionar`) |
 | `criarApuracao(pagina, {nome, natureza, fontes, site})` | passo 1 preenchido e "Continuar para documentos" (passo 2, a tela Documentos, ainda sem apuração) |
 | `enviarArquivos(pagina, arquivos)` | envia pela área de envio de Documentos e espera o recibo do lote; o primeiro lote da Nova apuração cria a apuração |
 | `irParaGerenciar(pagina)` | Visão geral > "Trocar de apuração" (some enquanto não há apuração) |
