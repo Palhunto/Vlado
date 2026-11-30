@@ -58,7 +58,8 @@ O que espera na quarentena (`.apagando/<id>/` em `casos/`, `conversas/` e `execu
 avisa**: quando a retenção vencer as cópias antigas, esses arquivos só existem no disco. Na quarentena sem manifesto, restaurar o
 item na tela o tira da lixeira e **não traz a pasta de volta**. A mensagem da tela que manda reiniciar a Mesa não vale para o que
 espera: reiniciar não resolve. O que fazer: olhar no registro da subida os ids que esperam; copiar para fora do servidor, antes de
-qualquer coisa, a quarentena de cada id e o manifesto `lixeira/.apagando/<id>.json`, se houver; e não restaurar nem apagar o item.
+qualquer coisa, a quarentena de cada id e o manifesto `lixeira/.apagando/<id>.json`, se houver; e não restaurar nem
+apagar o item, nem outro da mesma apuração: apagar uma conversa leva as rodadas que ela divide com a que espera.
 
 **Uma exceção: a fase `renomeando`.** No começo de um apagamento, enquanto as pastas do item são movidas para a quarentena (sob as
 travas, e por isso curto), o manifesto em `lixeira/.apagando/<item>.json` está na fase `renomeando`: o item ainda não está inteiro
