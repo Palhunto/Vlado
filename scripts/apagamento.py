@@ -138,17 +138,18 @@ def _conversas_do_caso(root: Path, caso: str) -> list[dict]:
         with os.scandir(pasta) as itens:
             nomes = sorted(item.name for item in itens)
     except OSError as exc:  # Path.glob would call a folder that cannot be listed empty
-        if isinstance(exc, FileNotFoundError) and not os.path.lexists(pasta):
+        if isinstance(exc, FileNotFoundError) and not os.path.lexists(root / 'conversas'):  # not `pasta`, resolved: a link with no target
             return []
         raise ConversaIlegivel('a pasta conversas', type(exc).__name__) from exc
     metas = []
     for caminho in (pasta / nome / 'conversa.json' for nome in nomes):
         try:
             meta = ler_json(caminho)
-            if not isinstance(meta['caso'], str) or not all(isinstance(r, str) for r in meta.get('rodadas', [])):
+            if (not isinstance(meta['rodadas'], list) or not all(re.fullmatch(lixeira.ID_RODADA, r) for r in meta['rodadas'])
+                    or not re.fullmatch(lixeira.ID_CASO, meta['caso'])):  # what is not text is a TypeError
                 raise ValueError('forma inesperada')
         except (FileNotFoundError, NotADirectoryError) as exc:
-            if os.path.lexists(caminho):  # it is there, and is a link with no target
+            if os.path.lexists(caminho) or _eh_link(caminho.parent):  # it, or its folder, is a link with no target
                 raise ConversaIlegivel(f'conversas/{caminho.parent.name}', type(exc).__name__) from exc
             continue  # not a conversation
         except (OSError, ValueError, KeyError, TypeError, RecursionError) as exc:
@@ -368,8 +369,11 @@ def _renomear(root: Path, origem: str, destino: str) -> None:
 def _desfazer(root: Path, raizes) -> None:
     """Back from the quarantine to where they were, the last renamed first (an OSError leaves the rest)."""
     for origem, destino in reversed(list(raizes)):
-        if os.path.lexists(_alvo(root, destino)) and not os.path.lexists(_alvo(root, origem)):
-            _renomear(root, destino, origem)
+        if os.path.lexists(_alvo(root, destino)):
+            try:
+                os.lstat(_alvo(root, origem))  # any other error goes up: a file that is there would be replaced (Linux)
+            except FileNotFoundError:
+                _renomear(root, destino, origem)
 
 
 def _limpar_quarentena_vazia(root: Path, item_id: str) -> None:
@@ -380,6 +384,19 @@ def _limpar_quarentena_vazia(root: Path, item_id: str) -> None:
                 vazia.rmdir()
             except OSError:
                 break
+
+
+def _quarentena_livre(root: Path, relativo: str) -> bool:
+    """Nothing there, or a real folder seen to be empty: the renames cannot land on anything. In doubt, False."""
+    pasta = _alvo(root, relativo)
+    try:
+        os.lstat(pasta)
+    except OSError as exc:
+        return isinstance(exc, FileNotFoundError)  # what cannot be seen may be there
+    try:
+        return not _eh_link(pasta) and not os.listdir(pasta)
+    except OSError:  # a file, or a folder that cannot be listed
+        return False
 
 
 def _registrado(root: Path, item_id: str, confirmacao: str) -> bool:
@@ -501,6 +518,7 @@ def retomar(root, *, segundo_plano: bool = False, espera: float | None = None) -
                     continue
                 _limpar_quarentena_vazia(root, item_id)
                 caminho.unlink(missing_ok=True)
+                conhecidos -= {caminho.stem, item_id}  # what did not go back (its root was recreated) waits, and is said now
                 resumo['desfeitos'] += 1
             elif fase != 'removendo':
                 resumo['esperam'] += 1
@@ -583,13 +601,9 @@ def apagar(root, identificador: str, confirmacao: str, *, quem: str, gerenciador
                      'raizes': [[r, f'{r.split("/")[0]}/{QUARENTENA}/{item["id"]}/{n}'] for n, r in enumerate(raizes)],
                      'resumo': {k: atual[k] for k in ('conversas', 'rodadas', 'categorias', 'totais', 'confirmacao')}}
         for volume in VOLUMES:  # an orphan of this item that waits: the renames would land on it, and may replace a file
-            try:
-                os.lstat(_alvo(root, f'{volume}/{QUARENTENA}/{item["id"]}'))
-            except FileNotFoundError:
-                continue
-            except OSError:
-                pass  # what cannot be seen may be there
-            raise ValueError(PENDENTE)
+            if not _quarentena_livre(root, f'{volume}/{QUARENTENA}/{item["id"]}'):
+                raise ValueError(PENDENTE)
+        _limpar_quarentena_vazia(root, item['id'])  # rmdir only; the empty one that cannot be removed is used as it is
         _gravar_manifesto(root, manifesto)
         feitas = []
         try:

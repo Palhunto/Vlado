@@ -13,13 +13,37 @@ from unittest import mock
 
 TESTES = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTES.parent / 'scripts'))
+from agente_fluxo_fixture import aguardar_fim, completar, esperar  # noqa: E402
 from comum import escrever_json, ler_json  # noqa: E402
 from fixture_achados import Ambiente  # noqa: E402
+import test_codex_integracao as fixture  # noqa: E402
 import apagamento  # noqa: E402
+import codex_apuracao  # noqa: E402
 import erros  # noqa: E402
 import lixeira  # noqa: E402
 
 A, B = 'a' * 32, 'b' * 32
+
+
+SCANDIR = os.scandir
+
+
+@contextlib.contextmanager
+def ligacao(link, alvo):
+    """``link`` is a link to the folder ``alvo``, which may not exist (Windows: a junction, which asks for no privilege)."""
+    if os.name == 'nt':
+        import _winapi
+        existia = alvo.exists()
+        alvo.mkdir(exist_ok=True)
+        _winapi.CreateJunction(str(alvo), str(link))
+        if not existia:
+            alvo.rmdir()
+    else:
+        link.symlink_to(alvo, target_is_directory=True)
+    try:
+        yield
+    finally:
+        os.rmdir(link) if os.name == 'nt' else link.unlink()
 
 
 class Base(unittest.TestCase):
@@ -45,8 +69,10 @@ class Base(unittest.TestCase):
 
     def tudo(self):
         """Every file and folder of the data, and what is inside (the cadastro lock's own file apart)."""
+        with mock.patch.object(os, 'scandir', SCANDIR):  # seen whole, whatever the test makes fail
+            achados = [Path(pasta) / nome for pasta, pastas, arquivos in os.walk(self.root) for nome in pastas + arquivos]
         return {p.relative_to(self.root).as_posix(): p.read_bytes() if p.is_file() and not p.is_symlink() else None
-                for p in sorted(self.root.rglob('*')) if p.name != '.cadastro.trava'}
+                for p in achados if p.name != '.cadastro.trava'}
 
     def lendo(self, erro, alvo=None):
         """ler_json that fails with ``erro`` for B's file, as a lock of another program or a bad disk would."""
@@ -82,12 +108,20 @@ class Base(unittest.TestCase):
         yield 'sem permissão', self.lendo(PermissionError(13, 'Permission denied'))
         yield 'erro de disco', self.lendo(OSError(5, 'Input/output error'))
         yield 'pilha', self.lendo(RecursionError())
+        yield 'a que está lá e responde não encontrada', self.lendo(FileNotFoundError(2, 'No such file'))
+        yield 'a que está lá e responde não é pasta', self.lendo(NotADirectoryError(20, 'Not a directory'))
         for conteudo in (b'{', b'', b'\0' * 80, b'\xff\xfe', b'[]', b'null', b'"texto"', b'3', b'{}', b'{"caso": null}',
                          b'{"caso": 3, "id": "x"}', b'{"caso": "alpha", "id": "%s", "rodadas": 3}' % B.encode(),
                          b'{"caso": "alpha", "id": "%s", "rodadas": [3]}' % B.encode(),
                          b'{"caso": "alpha", "id": "%s", "rodadas": null}' % B.encode(),
                          b'{"caso": "alpha", "id": "%s", "rodadas": ["R002"]}' % A.encode(), b'{"caso": "alpha", "rodadas": ["R002"]}'):
             yield f'conteúdo {conteudo[:60]!r}', self.com_conteudo(conteudo)
+        bom = {'id': B, 'caso': 'alpha', 'rodadas': ['R002', 'R003']}
+        for rodadas in ('R002', '', {}, {'ids': ['R002']}, {'R002': 1}, ['R002', 2], ['R02'], ['r002'], ['R002 '], ['R002\n'], [''], [['R002']], False):
+            yield f'rodadas {rodadas!r}', self.com_conteudo(json.dumps({**bom, 'rodadas': rodadas}).encode())
+        yield 'rodadas ausente', self.com_conteudo(json.dumps({'id': B, 'caso': 'alpha'}).encode())
+        for caso in ('', 'alpha ', ' alpha', 'alpha\n', 'ALPHA', '-alpha', '../alpha', 3, None, ['alpha']):
+            yield f'caso {caso!r}', self.com_conteudo(json.dumps({**bom, 'caso': caso}).encode())
         yield 'a pasta não se lista', self.sem_listar(PermissionError(13, 'Permission denied'))
         yield 'a pasta com erro de disco', self.sem_listar(OSError(5, 'Input/output error'))
         yield 'a pasta que não é pasta', self.sem_listar(NotADirectoryError(20, 'Not a directory'))
@@ -117,6 +151,44 @@ class RecusaTest(Base):
                         self.assertEqual(erros.codigo_de(str(recusa.exception))[0], 'conversa_ilegivel')
                         self.assertNotIn(B, str(recusa.exception), 'a conversa pode ser de outra redação')
                         self.assertTrue(any(B in linha or 'a pasta conversas' in linha for linha in aviso.output), 'o operador sabe qual')
+
+    def assert_recusa_nos_tres_tipos(self):
+        for tipo, item in self.itens.items():
+            with self.subTest(tipo=tipo):
+                antes = self.tudo()
+                with self.assertLogs('vlado.apagamento', 'WARNING'):
+                    with self.assertRaises(apagamento.ConversaIlegivel):
+                        apagamento.alcance(self.root, item['id'])
+                    with self.assertRaises(apagamento.ConversaIlegivel):
+                        apagamento.apagar(self.root, item['id'], self.tokens[tipo], quem='admin')
+                self.assertEqual(self.tudo(), antes, 'nada apagado, movido nem registrado')
+
+    def test_a_pasta_da_conversa_que_e_ligacao_sem_conversa_recusa(self):
+        pasta, guardada = self.root / f'conversas/{B}', self.root / 'guardada'
+        pasta.rename(guardada)
+        with self.subTest('sem destino'), ligacao(pasta, self.root / 'nada'):
+            self.assert_recusa_nos_tres_tipos()
+        (self.root / 'oca').mkdir()
+        with self.subTest('o destino não tem a conversa'), ligacao(pasta, self.root / 'oca'):
+            self.assert_recusa_nos_tres_tipos()
+        with self.subTest('controle: lida pela ligação'), ligacao(pasta, guardada):
+            self.assertEqual(apagamento.alcance(self.root, self.itens['conversa']['id'])['rodadas_preservadas'], ['R002'])
+
+    def test_a_pasta_conversas_que_e_ligacao_sem_destino_recusa(self):
+        conversas, guardada = self.root / 'conversas', self.root / 'guardada'
+        conversas.rename(guardada)
+        with ligacao(conversas, self.root / 'nada'):
+            self.assert_recusa_nos_tres_tipos()
+        with self.subTest('controle: lida pela ligação'), ligacao(conversas, guardada):
+            self.assertEqual(apagamento.alcance(self.root, self.itens['conversa']['id'])['rodadas_preservadas'], ['R002'])
+
+    def test_as_formas_legitimas_nao_recusam(self):
+        for rodadas in ([], ['R001'], ['R001', 'R002'], ['R999'], ['R1000'], ['R100000']):
+            for caso in ('alpha', 'a', '0-caso_1', 'a' * 64):
+                with self.subTest(rodadas=rodadas, caso=caso):
+                    self.conversa('c' * 32, rodadas, caso=caso)
+                    esperadas = [A, B, 'c' * 32] if caso == 'alpha' else [A, B]
+                    self.assertEqual(apagamento.alcance(self.root, self.itens['caso']['id'])['conversas'], esperadas)
 
     def test_depois_de_resolvida_o_apagamento_segue_como_antes(self):
         with self.com_conteudo(b'{'), self.assertLogs('vlado.apagamento', 'WARNING'), self.assertRaises(apagamento.ConversaIlegivel):
@@ -248,6 +320,35 @@ class PartidaTest(Base):
         with self.assertLogs('vlado.apagamento', 'WARNING'):
             self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'esperam': 1})
         self.assertEqual(self.tudo(), antes)
+
+
+class ConversaDaMesaTest(unittest.TestCase):
+    """What the Mesa itself writes is never refused: on creation, with the first round, cancelled and with a second round."""
+    start = fixture.CodexIntegrationTest.start
+    setUp = fixture.CodexIntegrationTest.setUp
+
+    def test_a_conversa_que_a_mesa_grava_nao_recusa(self):
+        gravadas, gravar = [], codex_apuracao._atomico
+
+        def anotar(caminho, dados):
+            if Path(caminho).name == 'conversa.json':
+                gravadas.append(dados)
+            return gravar(caminho, dados)
+        with mock.patch.object(codex_apuracao, '_atomico', anotar):
+            chat = self.start()
+            esperar(lambda: self.manager.contexts[chat]['meta'].get('turn_id'))
+            completar(self.manager, chat)
+            self.manager.rpc.ready.clear()
+            self.start(conversa=chat, pergunta='Complemento técnico sintético.')
+            esperar(lambda: len(self.manager.contexts[chat]['meta']['rodadas']) == 2 and self.manager.contexts[chat]['meta'].get('turn_id'))
+            self.manager.cancelar(chat)
+            aguardar_fim(self.manager, chat)
+        self.assertEqual({len(json.loads(g)['rodadas']) for g in gravadas}, {0, 1, 2}, 'todas as fases foram gravadas')
+        item = lixeira.adicionar(self.root, 'caso', 'alpha', 'Alpha')
+        caminho = self.root / f'conversas/{chat}/conversa.json'
+        for conteudo in sorted(set(gravadas)):
+            caminho.write_bytes(conteudo)
+            self.assertEqual(apagamento.alcance(self.root, item['id'])['conversas'], [chat])
 
 
 if __name__ == '__main__':
