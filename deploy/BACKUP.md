@@ -51,6 +51,9 @@ resto de `lixeira/` (o índice dos itens que a pessoa ainda pode restaurar) cont
 volta. O que já estava em backups anteriores à
 ordem de apagar continua neles até a retenção vencer (como já diz o aviso da tela de apagamento).
 
+**Na dúvida, a partida não apaga.** Com um manifesto que não se lê, de fase desconhecida, ou uma quarentena sem manifesto, ela
+espera uma pessoa e diz o id de cada item no registro do servidor: o que a pessoa mandou apagar pode ficar no disco até alguém agir.
+
 **Uma exceção: a fase `renomeando`.** No começo de um apagamento, enquanto as pastas do item são movidas para a quarentena (sob as
 travas, e por isso curto), o manifesto em `lixeira/.apagando/<item>.json` está na fase `renomeando`: o item ainda não está inteiro
 na lixeira nem inteiro na quarentena, e um backup feito nesse meio o guardaria **sem as pastas já movidas**. Por isso, nessa fase,

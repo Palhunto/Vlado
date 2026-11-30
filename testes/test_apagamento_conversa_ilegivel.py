@@ -178,8 +178,7 @@ class RecusaTest(Base):
 
 
 class PartidaTest(Base):
-    """`_concluir_ilegivel` seguia com raizes=[] quando o alcance falhava: com a recusa lançando dali, a partida tiraria o item
-    da lixeira e deixaria as raízes no disco. Ela espera."""
+    """A partida espera na dúvida (P83 (b)): nem a conversa nem o manifesto que não se leem a fazem concluir um apagamento."""
 
     def cair_com_o_manifesto_quebrado(self, tipo):
         real, vezes = os.rename, []
@@ -206,7 +205,7 @@ class PartidaTest(Base):
                     antes = self.tudo()
                     for _ in range(2):
                         with self.assertLogs('vlado.apagamento', 'WARNING'):
-                            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {})
+                            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'esperam': 1})
                         self.assertEqual(self.tudo(), antes)
                     self.assertIn(self.itens[tipo]['id'], [i['id'] for i in lixeira.ativos(self.root)])
                     self.assertTrue(apagamento.pendente(self.root, self.itens[tipo]))
@@ -220,12 +219,13 @@ class PartidaTest(Base):
                 with contextlib.suppress(OSError):
                     quarentena.rmdir()
 
-    def test_com_a_conversa_legivel_a_partida_segue_como_antes(self):
+    def test_com_a_conversa_legivel_o_manifesto_ilegivel_tambem_espera(self):
+        # P83 (b). Antes: ilegiveis 1, a raiz que estava no lugar apagada e o item fora da lixeira.
         self.cair_com_o_manifesto_quebrado('caso')
+        antes = self.tudo()
         with self.assertLogs('vlado.apagamento', 'WARNING'):
-            self.assertEqual(apagamento.retomar(self.root)['ilegiveis'], 1)
-        self.assertFalse((self.root / 'casos/alpha').exists())
-        self.assertNotIn(self.itens['caso']['id'], [i['id'] for i in lixeira.ativos(self.root)])
+            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'esperam': 1})
+        self.assertEqual(self.tudo(), antes)
 
     def test_o_item_que_espera_nao_segura_o_outro_na_mesma_partida(self):
         manifesto = self.cair_com_o_manifesto_quebrado('caso')
@@ -240,13 +240,14 @@ class PartidaTest(Base):
         for nome in ('0' * 32, 'f' * 32):
             self.assertTrue((self.root / f'execucoes/beta/{nome}').is_dir())
 
-    def test_o_manifesto_ilegivel_de_item_que_ja_saiu_da_lixeira_segue_como_antes(self):
-        """Não passa pelo alcance: o apagamento já estava registrado. Fica como no publicado."""
-        manifesto = self.cair_com_o_manifesto_quebrado('caso')
+    def test_o_manifesto_ilegivel_de_item_que_ja_saiu_da_lixeira_tambem_espera(self):
+        # P83 (b). Antes: ilegiveis 1, e a quarentena e o manifesto removidos.
+        self.cair_com_o_manifesto_quebrado('caso')
         lixeira.salvar(self.root, [i for i in lixeira.registros(self.root) if i['id'] != self.itens['caso']['id']])
-        with self.com_conteudo(b'{'), self.assertLogs('vlado.apagamento', 'WARNING'):
-            self.assertEqual(apagamento.retomar(self.root)['ilegiveis'], 1)
-        self.assertFalse(manifesto.exists())
+        antes = self.tudo()
+        with self.assertLogs('vlado.apagamento', 'WARNING'):
+            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'esperam': 1})
+        self.assertEqual(self.tudo(), antes)
 
 
 if __name__ == '__main__':

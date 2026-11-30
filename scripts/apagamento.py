@@ -15,7 +15,7 @@ remoção dos arquivos corre fora das travas, em segundo plano na Mesa. Um manif
 queda desfaz as renomeações e o item fica inteiro na lixeira; em ``removendo``, o apagamento é
 concluído (catálogo, lixeira e registro, sem repetir; depois os arquivos). ``retomar`` faz isso na
 partida da Mesa. Nada fica meio apagado à vista: ou o item está inteiro na lixeira, ou não está em
-lugar nenhum. As pastas ``.apagando`` não entram no backup (é dado que a pessoa mandou apagar).
+lugar nenhum. Na dúvida a partida espera uma pessoa e não apaga. As pastas ``.apagando`` não entram no backup (é dado que a pessoa mandou apagar).
 """
 from __future__ import annotations
 
@@ -402,7 +402,7 @@ def _concluir_registros(root: Path, manifesto: dict) -> None:
     """Catalog, trash and the deletion record, after the point of no return; idempotent."""
     item, resumo = manifesto['item'], manifesto['resumo']
     if manifesto.get('sem_registro'):
-        return  # concluded and recorded before (see _concluir_ilegivel)
+        return  # written by an earlier version: recorded before, or with nothing to record
     _atualizar_registros(root, item)
     if not _registrado(root, item['id'], resumo['confirmacao']):
         _registrar(root, item, manifesto['quem'], resumo)
@@ -460,73 +460,36 @@ def aguardar(prazo: float | None = None) -> bool:
         threads[0].join(resta)
 
 
-def _concluir_ilegivel(root: Path, item_id: str) -> dict:
-    """A manifest that cannot be read: it exists only after the person confirmed the deletion, so the
-    deletion is concluded from the trash entry (when it is still there). Under the lock, like any
-    deletion, only the quick part: the item's roots still in place go to the quarantine too, a readable
-    manifest in ``removendo`` replaces the unreadable one, and catalog, trash and a record that says so.
-    Returns that manifest; its files are removed outside the lock. OSError leaves it for the next try."""
-    log.warning('Apagamento definitivo %s: manifesto ilegível; o item já tinha sido confirmado para apagar, '
-                'então o apagamento é concluído a partir da lixeira.', item_id)
-    item = next((i for i in lixeira.ativos(root) if i['id'] == item_id), None)
-    raizes = []
-    if item is not None:
-        try:
-            raizes = _escopo(root, item)['raizes']
-        except ConversaIlegivel:
-            raise  # wait: concluding without the roots would take the item from the trash and leave them on the disk
-        except (ValueError, KeyError, OSError):
-            raizes = []
-    pares = []
-    for volume in VOLUMES:  # what the unreadable manifest had already moved
-        pasta = dentro(root, f'{volume}/{QUARENTENA}/{item_id}')
-        for parte in sorted(pasta.iterdir()) if pasta.is_dir() else []:
-            pares.append([None, f'{volume}/{QUARENTENA}/{item_id}/{parte.name}'])
-    for numero, origem in enumerate(raizes):  # and what was still in place
-        if os.path.lexists(_alvo(root, origem)):
-            destino = f'{origem.split("/")[0]}/{QUARENTENA}/{item_id}/i{numero}'
-            _renomear(root, origem, destino)
-            pares.append([origem, destino])
-    identidade = ({k: item.get(k) for k in ('id', 'tipo', 'caso', 'conversa', 'rodada')} if item is not None
-                  else {'id': item_id, 'tipo': None, 'caso': None, 'conversa': None, 'rodada': None})
-    manifesto = {'esquema': 1, 'item': identidade, 'fase': 'removendo', 'quem': 'partida da Mesa (manifesto ilegível)',
-                 'em_utc': datetime.now(timezone.utc).isoformat(), 'raizes': pares,
-                 'resumo': {'conversas': [], 'rodadas': [], 'categorias': {}, 'totais': {},
-                            'confirmacao': 'manifesto_ilegivel'},
-                 # Gone from the trash already: its registries were concluded, and recorded, before.
-                 'sem_registro': item is None}
-    _gravar_manifesto(root, manifesto)  # readable from here on: a crash during the removal concludes it
-    _concluir_registros(root, manifesto)
-    return manifesto
+def _espera(item_id: str, motivo: str) -> None:
+    log.warning('Apagamento definitivo %s espera uma pessoa (%s): nada dele é apagado.', item_id, motivo)
 
 
 def retomar(root, *, segundo_plano: bool = False, espera: float | None = None) -> dict:
     """At the Mesa's start: finish what a crash left. Phase ``renomeando``: the roots go back and the
     item stays whole in the trash. Phase ``removendo``: catalog, trash and record (without repeating),
-    then the removal. A manifest that cannot be read: concluded from the trash (``_concluir_ilegivel``).
-    A quarantine with no manifest (only this module writes there) is removed. ``espera``: how long to
-    wait for the cadastro lock (the default of ``trava_cadastro`` when None)."""
+    then the removal. In doubt, it waits and deletes nothing (P83 (b), decided by the owner): a manifest that cannot be
+    read, a phase that is neither of the two and a quarantine with no manifest are left as they are, and the log names
+    each; a folder that cannot be listed is an OSError. ``espera``: how long to wait for the cadastro lock (the default of
+    ``trava_cadastro`` when None)."""
     from cadastrar_documentos import _trava
     root = Path(root).resolve()
-    resumo, pendentes = {'desfeitos': 0, 'concluidos': 0, 'orfas': 0, 'ilegiveis': 0}, []
+    # 'orfas' and 'ilegiveis' (removed, concluded without reading) are always 0 now: interface_pesquisa reads the keys.
+    resumo, pendentes = {'desfeitos': 0, 'concluidos': 0, 'orfas': 0, 'ilegiveis': 0, 'esperam': 0}, []
     with _trava(root, **({} if espera is None else {'espera': espera})):
         pasta = dentro(root, MANIFESTOS)
         conhecidos = set()
-        for caminho in sorted(pasta.glob('*.json')) if pasta.is_dir() else []:
+        try:
+            nomes = sorted(n for n in os.listdir(pasta) if n.endswith('.json'))  # Path.glob would hide a listing that fails
+        except FileNotFoundError:
+            nomes = []
+        for caminho in (pasta / nome for nome in nomes):
+            conhecidos.add(caminho.stem)
             try:
                 manifesto = ler_json(caminho)
                 item_id, fase = manifesto['item']['id'], manifesto['fase']
-            except (OSError, ValueError, KeyError, TypeError):
-                conhecidos.add(caminho.stem)
-                if not re.fullmatch(lixeira.ID_CONVERSA, caminho.stem):
-                    log.warning('Apagamento definitivo: manifesto %s fora do padrão; ficou como está.', caminho.name)
-                    continue
-                try:
-                    pendentes.append(_concluir_ilegivel(root, caminho.stem))  # its files: outside the lock
-                    resumo['ilegiveis'] += 1
-                except (OSError, ConversaIlegivel) as exc:
-                    log.warning('Apagamento definitivo %s: não concluído (%s); a próxima partida tenta de novo.',
-                                caminho.stem, getattr(exc, 'strerror', None) or exc)
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                resumo['esperam'] += 1
+                _espera(caminho.stem, f'manifesto que não se lê, {type(exc).__name__}')
                 continue
             conhecidos.add(item_id)
             if fase == 'renomeando':
@@ -539,36 +502,21 @@ def retomar(root, *, segundo_plano: bool = False, espera: float | None = None) -
                 _limpar_quarentena_vazia(root, item_id)
                 caminho.unlink(missing_ok=True)
                 resumo['desfeitos'] += 1
+            elif fase != 'removendo':
+                resumo['esperam'] += 1
+                _espera(caminho.stem, 'fase desconhecida')
             else:
                 _concluir_registros(root, manifesto)
                 pendentes.append(manifesto)
                 resumo['concluidos'] += 1
-        # A quarantine with no manifest (what a half-undone rename left): under the lock only a readable
-        # manifest in "removendo" for it, with no record (there is no confirmed item to record); its files
-        # are removed outside the lock, like any other, and a crash during that concludes it next time.
-        orfas: dict[str, list] = {}
-        for volume in VOLUMES:
-            quarentena = dentro(root, f'{volume}/{QUARENTENA}')
-            for orfa in sorted(quarentena.iterdir()) if quarentena.is_dir() else []:
-                if orfa.name in conhecidos or not re.fullmatch(lixeira.ID_CONVERSA, orfa.name):
-                    continue
-                orfas.setdefault(orfa.name, []).append([None, f'{volume}/{QUARENTENA}/{orfa.name}'])
-        for item_id, raizes in orfas.items():
-            log.warning('Apagamento definitivo: quarentena %s sem manifesto; removida fora da trava.', item_id)
-            manifesto = {'esquema': 1, 'item': {'id': item_id, 'tipo': None, 'caso': None, 'conversa': None, 'rodada': None},
-                         'fase': 'removendo', 'quem': 'partida da Mesa (quarentena sem manifesto)',
-                         'em_utc': datetime.now(timezone.utc).isoformat(), 'raizes': raizes,
-                         'resumo': {'conversas': [], 'rodadas': [], 'categorias': {}, 'totais': {},
-                                    'confirmacao': 'sem_manifesto'},
-                         'sem_registro': True}
-            try:
-                _gravar_manifesto(root, manifesto)
-            except OSError as exc:
-                log.warning('Apagamento definitivo: quarentena %s não registrada (%s); a próxima partida tenta de novo.',
-                            item_id, exc.strerror or exc)
-                continue
-            pendentes.append(manifesto)
-            resumo['orfas'] += 1
+        # A quarantine with no manifest may hold an original (a root recreated during the undo): it waits, whatever it is.
+        orfas = {orfa.name for volume in VOLUMES for quarentena in [dentro(root, f'{volume}/{QUARENTENA}')]
+                 for orfa in (quarentena.iterdir() if quarentena.is_dir() else []) if re.fullmatch(lixeira.ID_CONVERSA, orfa.name)}
+        for item_id in sorted(orfas - conhecidos):
+            _limpar_quarentena_vazia(root, item_id)  # rmdir only
+            if any(os.path.lexists(_alvo(root, f'{volume}/{QUARENTENA}/{item_id}')) for volume in VOLUMES):
+                resumo['esperam'] += 1
+                _espera(item_id, 'quarentena sem manifesto')
     for manifesto in pendentes:
         if segundo_plano:
             _em_segundo_plano(root, manifesto)
@@ -634,6 +582,14 @@ def apagar(root, identificador: str, confirmacao: str, *, quem: str, gerenciador
                      'em_utc': datetime.now(timezone.utc).isoformat(),
                      'raizes': [[r, f'{r.split("/")[0]}/{QUARENTENA}/{item["id"]}/{n}'] for n, r in enumerate(raizes)],
                      'resumo': {k: atual[k] for k in ('conversas', 'rodadas', 'categorias', 'totais', 'confirmacao')}}
+        for volume in VOLUMES:  # an orphan of this item that waits: the renames would land on it, and may replace a file
+            try:
+                os.lstat(_alvo(root, f'{volume}/{QUARENTENA}/{item["id"]}'))
+            except FileNotFoundError:
+                continue
+            except OSError:
+                pass  # what cannot be seen may be there
+            raise ValueError(PENDENTE)
         _gravar_manifesto(root, manifesto)
         feitas = []
         try:
