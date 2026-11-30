@@ -54,6 +54,12 @@ ordem de apagar continua neles até a retenção vencer (como já diz o aviso da
 **Na dúvida, a partida não apaga.** Com um manifesto que não se lê, de fase desconhecida, ou uma quarentena sem manifesto, ela
 espera uma pessoa e diz o id de cada item no registro do servidor: o que a pessoa mandou apagar pode ficar no disco até alguém agir.
 
+O que espera na quarentena (`.apagando/<id>/` em `casos/`, `conversas/` e `execucoes/`) **não entra no backup, e o backup não
+avisa**: quando a retenção vencer as cópias antigas, esses arquivos só existem no disco. Na quarentena sem manifesto, restaurar o
+item na tela o tira da lixeira e **não traz a pasta de volta**. A mensagem da tela que manda reiniciar a Mesa não vale para o que
+espera: reiniciar não resolve. O que fazer: olhar no registro da subida os ids que esperam; copiar para fora do servidor, antes de
+qualquer coisa, a quarentena de cada id e o manifesto `lixeira/.apagando/<id>.json`, se houver; e não restaurar nem apagar o item.
+
 **Uma exceção: a fase `renomeando`.** No começo de um apagamento, enquanto as pastas do item são movidas para a quarentena (sob as
 travas, e por isso curto), o manifesto em `lixeira/.apagando/<item>.json` está na fase `renomeando`: o item ainda não está inteiro
 na lixeira nem inteiro na quarentena, e um backup feito nesse meio o guardaria **sem as pastas já movidas**. Por isso, nessa fase,
