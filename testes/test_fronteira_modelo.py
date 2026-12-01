@@ -15,7 +15,7 @@ import agente_api_sintetico
 from agente_api_sintetico import AgenteSintetico
 import comum
 from agente_fluxo_fixture import aguardar_fim, decisao_da_rodada, encerrar_gerenciador, entrega, esperar
-from codex_apuracao import Conversas, limitar_texto, para_o_modelo
+from codex_apuracao import Conversas, alcance_da_busca, limitar_texto, para_o_modelo
 from comum import escrever_json, ler_json
 import inferencia_api
 from modo_mesa_fixture import ligar_mesa
@@ -219,7 +219,7 @@ class ReciboCurtoTest(Base):
     def test_as_outras_acoes_vao_como_sempre(self):
         self.passar('inventario', 'plano')
         self.wait_stage('busca')
-        for args in ({'acao': 'cobertura'}, {'acao': 'buscar', 'consulta': 'Alfabeto'}, {'acao': 'texto', 'documento': 'D001'}):
+        for args in ({'acao': 'cobertura'}, {'acao': 'texto', 'documento': 'D001'}):
             texto, _ = self.chamar(**args)
             self.assertEqual(texto, json.dumps(self.registro()['resultado'], ensure_ascii=False))
         hit = self.registro
@@ -234,6 +234,44 @@ class ReciboCurtoTest(Base):
         dados = carregar(self.root, 'alpha', 'R001', 'r3_sintese')[0]
         self.assertEqual([d['destino'] for d in dados['destinos']], ['incluido', 'incluido'])
         self.assertNotIn('ids', json.dumps(dados))
+
+
+class AlcanceDaBuscaTest(Base):
+    def test_a_busca_leva_o_alcance_no_lugar_da_cobertura_e_o_resto_igual(self):
+        self.wait_stage('inventario')
+        for consulta in ('Alfabeto', 'inexistente', ' '):
+            texto, certo = self.chamar(acao='buscar', consulta=consulta)
+            enviado, gravado = json.loads(texto), self.registro()['resultado']
+            with self.subTest(consulta=consulta):
+                self.assertEqual({k: v for k, v in enviado.items() if k != 'alcance'}, {k: v for k, v in gravado.items() if k != 'cobertura'})
+                self.assertEqual(enviado['alcance'], alcance_da_busca(gravado['cobertura']))
+                self.assertEqual(certo, consulta != ' ')
+
+    def test_a_busca_vazia_continua_dizendo_que_nao_prova_ausencia(self):
+        self.wait_stage('inventario')
+        alcance = self.tool({'acao': 'buscar', 'consulta': 'inexistente'})['alcance']
+        self.assertEqual((alcance['documentos_pesquisaveis'], alcance['total_documentos'], alcance['sem_texto_pesquisavel']), (1, 1, []))
+        self.assertIn('nao comprova leitura visual, fidelidade ou ausencia no acervo', alcance['aviso'])
+        self.assertIn('acao=cobertura', alcance['aviso'])
+
+    def test_a_cobertura_continua_inteira(self):
+        self.wait_stage('inventario')
+        texto, _ = self.chamar(acao='cobertura')
+        self.assertEqual(json.loads(texto), self.registro()['resultado'])
+        self.assertTrue(json.loads(texto)['cobertura']['documentos'])
+
+    def test_as_buscas_gravadas_continuam_servindo_a_pendencia(self):
+        from fluxo_codex import buscas_da_rodada
+        self.wait_stage('inventario')
+        hit = self.tool({'acao': 'buscar', 'consulta': 'Alfabeto'})['resultados'][0]
+        self.assertEqual(buscas_da_rodada(self.ctx['run']), {'Alfabeto': [hit['referencia']]})
+        self.assertIn('cobertura', self.registro()['resultado'])
+
+    def test_a_busca_da_tela_nao_muda(self):
+        from indice_sqlite import pesquisar
+        self.wait_stage('inventario')
+        self.assertIn('cobertura', pesquisar(self.root, 'alpha', 'R001', 'Alfabeto'))
+        self.assertIn('cobertura', self.manager.ferramenta(self.identifier, {'acao': 'buscar', 'consulta': 'Alfabeto'})[0])
 
 
 class RodadaDeAntesTest(Base):
@@ -252,6 +290,12 @@ class RodadaDeAntesTest(Base):
         self.end()
         self.wait_stage('revisao')
         self.assertNotIn('vinculos', self.dados())
+
+    def test_a_busca_vai_com_a_cobertura_inteira(self):
+        self.wait_stage('inventario')
+        texto, _ = self.chamar(acao='buscar', consulta='Alfabeto')
+        self.assertEqual(texto, self.inteiro())
+        self.assertIn('documentos', json.loads(texto)['cobertura'])
 
     def test_o_resultado_grande_continua_cortado_no_teto(self):
         self.passar('inventario', 'plano', 'busca')
@@ -356,6 +400,36 @@ class ParaOModeloTest(unittest.TestCase):
         self.assertEqual(json.dumps(resultado), antes)
 
 
+class AlcanceTest(unittest.TestCase):
+    def documento(self, n, *estados, pesquisavel=True):
+        return {'documento_id': f'D{n:03}', 'pesquisavel': pesquisavel, 'fontes': [{'unidades': [{'estado': e} for e in estados]}]}
+
+    def test_conta_o_que_falta_e_nomeia_ate_dez(self):
+        for quantos, nomes in ((0, []), (1, ['D000']), (10, [f'D{n:03}' for n in range(10)]),
+                               (13, [f'D{n:03}' for n in range(10)] + ['e mais 3'])):
+            documentos = [self.documento(n, 'sem_texto', pesquisavel=False) for n in range(quantos)] + [self.documento(99, 'com_texto')]
+            alcance = alcance_da_busca({'documentos': documentos, 'documentos_pesquisaveis': 1, 'total_documentos': quantos + 1, 'aviso': 'X.'})
+            with self.subTest(quantos=quantos):
+                self.assertEqual(alcance, {'documentos_pesquisaveis': 1, 'total_documentos': quantos + 1, 'sem_texto_pesquisavel': nomes,
+                                           'unidades_sem_texto_ou_com_erro': quantos,
+                                           'aviso': 'X. A lista por documento e por pagina esta em acao=cobertura.'})
+
+    def test_so_a_falta_de_texto_e_o_erro_contam_e_nao_o_original_sem_adaptador(self):
+        documentos = [self.documento(1, 'com_texto', 'sem_texto', 'erro_leitura', 'nao_suportado'), {'documento_id': 'D002'}]
+        alcance = alcance_da_busca({'documentos': documentos})
+        self.assertEqual((alcance['unidades_sem_texto_ou_com_erro'], alcance['sem_texto_pesquisavel']), (2, ['D002']))
+
+    def test_nao_muda_o_resultado_gravado(self):
+        resultado = {'resultados': [], 'cobertura': {'documentos': [self.documento(1, 'com_texto')], 'aviso': 'X.'}}
+        antes = json.dumps(resultado)
+        enviado = para_o_modelo(resultado, 'buscar', mock.Mock(enxuto=lambda: True))
+        self.assertEqual((sorted(enviado), json.dumps(resultado)), (['alcance', 'resultados'], antes))
+
+    def test_o_resultado_sem_cobertura_vai_como_esta(self):
+        for resultado in ({'estado': 'erro_consulta'}, {'cobertura': None}):
+            self.assertIs(para_o_modelo(resultado, 'buscar', mock.Mock(enxuto=lambda: True)), resultado)
+
+
 class ProvedoresTest(unittest.TestCase):
     """Through the real ServidorAPI, with the history each provider would receive."""
 
@@ -397,6 +471,8 @@ class ProvedoresTest(unittest.TestCase):
                 self.assertEqual([r['etapa'] for r in recibos], list(ETAPAS))
                 self.assertFalse([r for r in recibos if ECO & set(r)])
                 self.assertEqual(recibos[3]['ids'], {'A001': {'E001': 'suporte'}})
+                buscas = [json.loads(m['texto']) for m in historico if m['papel'] == 'ferramenta' and nomes[m['id']] == 'buscar']
+                self.assertTrue(buscas and all('alcance' in b and 'cobertura' not in b for b in buscas))
 
 
 if __name__ == '__main__':

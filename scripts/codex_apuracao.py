@@ -251,6 +251,21 @@ def limitar_texto(texto: str, limite: int = LIMITE_RESULTADO) -> str:
     return texto[:limite] + f'\n[resultado truncado: {len(texto)} caracteres; refine a consulta ou leia um trecho menor]'
 
 
+MAXIMO_SEM_TEXTO = 10  # documents without searchable text named in each search; the rest is counted
+
+
+def alcance_da_busca(cobertura):
+    """What a search needs to say of its reach, in place of the coverage of every document (acao=cobertura): how much has
+    searchable text, which documents have none, and that not finding is not proof of absence."""
+    documentos = cobertura.get('documentos') or []
+    sem = [d['documento_id'] for d in documentos if not d.get('pesquisavel')]
+    unidades = [u for d in documentos for f in d.get('fontes') or [] for u in f.get('unidades') or []]
+    return {'documentos_pesquisaveis': cobertura.get('documentos_pesquisaveis'), 'total_documentos': cobertura.get('total_documentos'),
+            'sem_texto_pesquisavel': sem[:MAXIMO_SEM_TEXTO] + ([f'e mais {len(sem) - MAXIMO_SEM_TEXTO}'] if len(sem) > MAXIMO_SEM_TEXTO else []),
+            'unidades_sem_texto_ou_com_erro': sum(u.get('estado') in ('sem_texto', 'erro_leitura') for u in unidades),
+            'aviso': f'{cobertura.get("aviso", "")} A lista por documento e por pagina esta em acao=cobertura.'.strip()}
+
+
 def para_o_modelo(resultado, acao, pipeline):
     """What the model receives of a tool's result (P93), in a round frozen with MESA.md 1.5.0 or later; before it, the whole
     result. Only here, on the way to the model: the round's record, the screen, the index and the checks keep the whole."""
@@ -258,6 +273,8 @@ def para_o_modelo(resultado, acao, pipeline):
         return resultado
     if acao == 'guardar':
         return pipeline.recibo_curto(resultado)
+    if acao == 'buscar' and isinstance(resultado.get('cobertura'), dict):
+        return {**{k: v for k, v in resultado.items() if k != 'cobertura'}, 'alcance': alcance_da_busca(resultado['cobertura'])}
     return resultado
 
 
