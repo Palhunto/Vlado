@@ -154,9 +154,9 @@ class Resposta:
 
 
 def uso_da_estimativa(estimativa, entrada_anterior=None) -> dict:
-    """The priced kinds of an estimated call. The cache: when the conversation had a call with a real usage, the whole input that call
-    had is counted as a cache read (it is what the next call finds cached, ten times cheaper) and only what is new as full input;
-    without one, everything is full input. Never above the estimated total."""
+    """The priced kinds of an estimated call. The cache: when the round had a call with a real usage (``entrada_anterior``, its whole input, read
+    from the last real ``api_uso`` recorded: ``codex_apuracao.entrada_de_referencia``), that input is counted as a cache read (it is what the
+    next call finds cached, ten times cheaper) and only what is new as full input; without one, everything is full input. Never above the total."""
     total = max(0, int(estimativa['entrada_total']))
     lidos = min(total, int(entrada_anterior)) if entrada_anterior and entrada_anterior > 0 else 0
     return {'entrada': total, 'saida': max(0, int(estimativa['saida'])), 'cache_leitura': lidos,
@@ -272,7 +272,6 @@ class _Thread:
         self.modelo = None
         self.turno = None
         self.redacao = None  # the newsroom of who asks this turn: its own key, when it has one (contract 8.5)
-        self.entrada_real_anterior = None  # whole input of the last call of this conversation that had a real usage (P94: what a cut call finds cached)
         self.cancelar = threading.Event()
         self.ocioso = threading.Event()  # set when no worker is running for this thread
         self.ocioso.set()
@@ -577,13 +576,12 @@ class ServidorAPI:
         ``usoParcial`` / ``usoDesconhecido`` only appear when true: a call whose usage is a lower bound, or not
         reported, is recorded as such and never priced as if it were exact. ``estimado`` (P94): the provider reported nothing
         but the call is counted by this estimate; the event carries ``usoEstimado`` and never ``usoDesconhecido`` or a real usage.
-        A real usage (not partial, unknown nor estimated) is what the next estimate takes as already cached."""
+        The event has the estimate as all full input: what the call finds cached is taken by ``Conversas._uso`` from the last
+        real ``api_uso`` recorded in the round, which survives a restart of the server."""
         extras = {}
         if desconhecido and estimado:
-            uso, desconhecido = uso_da_estimativa(estimado, getattr(thread, 'entrada_real_anterior', None)), False
+            uso, desconhecido = uso_da_estimativa(estimado), False  # all full input: the cache split is made where the records are (Conversas._uso)
             extras['usoEstimado'] = True
-        elif not (parcial or desconhecido or recusa_sem_custo) and uso:
-            thread.entrada_real_anterior = entrada_total_do_uso(uso) or getattr(thread, 'entrada_real_anterior', None)
         if parcial:
             extras['usoParcial'] = True
         if desconhecido:

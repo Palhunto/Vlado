@@ -1,8 +1,10 @@
 """OpenAI Responses API provider for the neutral conversation history (stateless, store=False)."""
 from __future__ import annotations
 
+import base64
 import json
 import math
+import struct
 
 from inferencia_api import CODIGOS_COBRANCA, MENSAGEM_COBRANCA, ErroIA, Resposta, mapear_erro, seguro
 
@@ -18,11 +20,64 @@ LIMITE_ARGUMENTOS = 8000
 # the encrypted reasoning that goes back in the history and the hidden reasoning of the output are not counted.
 CARACTERES_POR_TOKEN = 3.5
 FAIXA_CARACTERES_POR_TOKEN = (3.0, 4.0)
-# An image goes in by a fixed value, never by its base64 (that would multiply the account by dozens). 765 is the count of a
-# 1024 x 1024 image at high detail by the tile rule of OpenAI's vision guide (85 + 4 tiles x 170), taken from memory of that
-# guide, NOT re-read nor measured on this product's images: it is a fixed, low-end value for a page, to be conferred against
-# the page of the guide before it is trusted. Said here, and tested as a constant.
-TOKENS_POR_IMAGEM = 765
+# An image never goes in by its base64 (that would multiply the account by dozens): it goes in by the tokens the vision guide gives for its
+# dimensions, read from the image header. Page: https://developers.openai.com/api/docs/guides/images-vision, read in full on 01/12/2026. It
+# gives the rule by model: tiles ("Scale down to fit in a 2048px x 2048px square, maintaining aspect ratio."; "If the shortest side exceeds
+# 768px, scale it down to 768px and round down the other dimension."; "Count the 512px squares needed to cover the image."; "Add the model's
+# base tokens to the tile tokens."), with base / per tile 70 / 140 for gpt-5.1 and 85 / 170 for gpt-4o and gpt-4.1; and 32 px patches ("Multiply
+# the patch count by the model's multiplier and round up"), 1.2 for the gpt-5.2 to gpt-6 families, with 2,500 patches at most in high. The model
+# of this product's table (gpt-6.1-sol, precos_modelos.json) is NOT named on the page, and the product sends no ``detail`` (the page: it
+# "defaults to `auto`"). So no rule is known to be the model's: the image is counted by the LOWEST count the page gives for its dimensions
+# among those rules, never above what any of them says. A PDF page as the product renders it (zoom 1.5, A4: 893 x 1263 px): tiles of gpt-5.1
+# 70 + 6 x 140 = 910; of gpt-4o 85 + 6 x 170 = 1105; patches 28 x 40 x 1.2 = 1344: it counts 910. An image whose header cannot be read is
+# counted at one tile of the lowest rule (70 + 140), the least any image takes in a tile model.
+TOKENS_DA_IMAGEM_SEM_MEDIDA = 210
+TILES_DA_PAGINA = ((70, 140), (85, 170))  # (base tokens, tokens per 512 px tile): gpt-5.1; gpt-4o and gpt-4.1
+MULTIPLICADOR_DE_PATCHES, PATCHES_MAXIMOS = 1.2, 2500
+
+
+def tokens_da_imagem(largura, altura) -> int:
+    """The lowest token count that the vision guide gives for an image of ``largura`` x ``altura`` px (rules above), at detail auto."""
+    maior = max(largura, altura)
+    if maior > 2048:
+        largura, altura = max(1, largura * 2048 // maior), max(1, altura * 2048 // maior)
+    patches = min(math.ceil(largura / 32) * math.ceil(altura / 32), PATCHES_MAXIMOS)
+    candidatos = [math.ceil(round(patches * MULTIPLICADOR_DE_PATCHES, 6))]
+    ladrilho_l, ladrilho_a = largura, altura
+    if min(largura, altura) > 768:
+        ladrilho_l, ladrilho_a = (768, altura * 768 // largura) if largura <= altura else (largura * 768 // altura, 768)
+    ladrilhos = math.ceil(ladrilho_l / 512) * math.ceil(ladrilho_a / 512)
+    candidatos += [base + ladrilhos * por_ladrilho for base, por_ladrilho in TILES_DA_PAGINA]
+    return min(candidatos)
+
+
+def _dimensoes(url):
+    """(width, height) of an image sent as a ``data:`` URL, from its PNG or JPEG header; ``None`` when it cannot be read."""
+    if not isinstance(url, str):
+        return None
+    try:
+        bruto = base64.b64decode(url.partition(',')[2][:131072])  # the header is in the first bytes; 131072 is a multiple of 4
+        if bruto[:8] == b'\x89PNG\r\n\x1a\n' and len(bruto) >= 24:
+            largura, altura = struct.unpack('>II', bruto[16:24])
+        elif bruto[:2] == b'\xff\xd8':
+            posicao, largura, altura = 2, 0, 0
+            while posicao + 9 <= len(bruto):
+                if bruto[posicao] != 0xFF:
+                    posicao += 1
+                    continue
+                marcador = bruto[posicao + 1]
+                if 0xC0 <= marcador <= 0xCF and marcador not in (0xC4, 0xC8, 0xCC):
+                    altura, largura = struct.unpack('>HH', bruto[posicao + 5:posicao + 9])
+                    break
+                if marcador == 0xFF or marcador == 0x01 or 0xD0 <= marcador <= 0xD8:
+                    posicao += 1 if marcador == 0xFF else 2
+                    continue
+                posicao += 2 + struct.unpack('>H', bruto[posicao + 2:posicao + 4])[0]
+        else:
+            return None
+    except (ValueError, TypeError, struct.error):
+        return None
+    return (largura, altura) if largura > 0 and altura > 0 else None
 
 
 def _saida_ferramenta(mensagem):
@@ -79,11 +134,12 @@ def _falha(erro, resposta=None):
 
 
 def _sem_imagens(valor, imagens):
-    """The request as it is counted in characters: an image leaves (``imagens[0]`` counts it, to go in by TOKENS_POR_IMAGEM) and
+    """The request as it is counted in characters: an image leaves (``imagens[0]`` adds its tokens, by its dimensions: ``tokens_da_imagem``) and
     the encrypted reasoning of the history leaves (its size is not that of its tokens)."""
     if isinstance(valor, dict):
         if valor.get('type') == 'input_image':
-            imagens[0] += 1
+            dimensoes = _dimensoes(valor.get('image_url'))
+            imagens[0] += tokens_da_imagem(*dimensoes) if dimensoes else TOKENS_DA_IMAGEM_SEM_MEDIDA
             return {'type': 'input_image'}
         return {chave: ('' if chave == 'encrypted_content' else _sem_imagens(item, imagens)) for chave, item in valor.items()}
     if isinstance(valor, list):
@@ -92,10 +148,10 @@ def _sem_imagens(valor, imagens):
 
 
 def estimar_entrada(pedido) -> int:
-    """Tokens of the request, by the product's characters-per-token plus a fixed value per image."""
+    """Tokens of the request, by the product's characters-per-token plus the tokens of each image by its dimensions."""
     imagens = [0]
     caracteres = len(json.dumps(_sem_imagens(pedido, imagens), ensure_ascii=False))
-    return math.ceil(caracteres / CARACTERES_POR_TOKEN) + imagens[0] * TOKENS_POR_IMAGEM
+    return math.ceil(caracteres / CARACTERES_POR_TOKEN) + imagens[0]
 
 
 def estimativa_da_chamada(pedido, recebido):

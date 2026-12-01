@@ -11,12 +11,16 @@ ESTIMATIVA, marcada como tal em todo lugar (``uso_estimado`` no erro e na respos
 
 Sem rede, sem chave, sem chamada paga: provedores simulados e o SDK de verdade sobre um transporte HTTP falso.
 """
+import base64
 import json
 import math
 import os
 from pathlib import Path
+import struct
 import sys
+import tempfile
 import unittest
+import zlib
 from types import SimpleNamespace as NS
 from unittest import mock
 
@@ -33,8 +37,8 @@ from inferencia_api import ErroIA, Resposta, ServidorAPI, entrada_total_do_uso, 
 import medir_instrucoes_mesa  # noqa: E402
 from modelo_pasta import copiar  # noqa: E402
 import provedor_openai  # noqa: E402
-from provedor_openai import (CARACTERES_POR_TOKEN, FAIXA_CARACTERES_POR_TOKEN, TOKENS_POR_IMAGEM, ProvedorOpenAI,  # noqa: E402
-                             estimar_entrada, estimativa_da_chamada)
+from provedor_openai import (CARACTERES_POR_TOKEN, FAIXA_CARACTERES_POR_TOKEN, TOKENS_DA_IMAGEM_SEM_MEDIDA, ProvedorOpenAI,  # noqa: E402
+                             estimar_entrada, estimativa_da_chamada, tokens_da_imagem)
 import test_codex_integracao as integracao  # noqa: E402
 from test_custo_chave_propria import A, ComChaves  # noqa: E402
 import test_gasto_truncado as gt  # noqa: E402
@@ -54,10 +58,27 @@ def pedido_de(historico, instrucoes='Regras.'):
             'include': ['reasoning.encrypted_content'], 'instructions': instrucoes, 'tools': []}
 
 
-def com_imagens(quantidade, tamanho=1_000_000):
-    imagens = [{'mime': 'image/png', 'dados': 'A' * tamanho}] * quantidade
+def png(largura, altura, enchimento=0):
+    """Um PNG com o cabeçalho de verdade (assinatura e IHDR); o resto é enchimento (a conta lê só o cabeçalho)."""
+    ihdr = struct.pack('>IIBBBBB', largura, altura, 8, 2, 0, 0, 0)
+    return b'\x89PNG\r\n\x1a\n' + struct.pack('>I', 13) + b'IHDR' + ihdr + struct.pack('>I', zlib.crc32(b'IHDR' + ihdr)) + b'\0' * enchimento
+
+
+def jpeg(largura, altura, enchimento=0):
+    """Um JPEG com APP0 e SOF0 de verdade; o resto é enchimento."""
+    app0 = b'\xff\xe0' + struct.pack('>H', 16) + b'JFIF\0' + b'\x01\x01\0\0\x01\0\x01\0\0'
+    sof0 = b'\xff\xc0' + struct.pack('>HBHHB', 17, 8, altura, largura, 3) + b'\0' * 9
+    return b'\xff\xd8' + app0 + sof0 + b'\0' * enchimento
+
+
+def imagem(largura, altura, enchimento=0, formato=png):
+    return {'mime': 'image/png' if formato is png else 'image/jpeg', 'dados': base64.b64encode(formato(largura, altura, enchimento)).decode('ascii')}
+
+
+def com_imagens(quantidade, largura=893, altura=1263, enchimento=1_000_000):
+    """Uma pergunta com ``quantidade`` páginas em imagem; 893 x 1263 é o que o produto manda de uma página A4 de PDF (zoom 1,5)."""
     return [{'papel': 'usuario', 'texto': 'Leia as páginas.'},
-            {'papel': 'ferramenta', 'id': 'c1', 'texto': 'páginas', 'imagens': imagens}]
+            {'papel': 'ferramenta', 'id': 'c1', 'texto': 'páginas', 'imagens': [imagem(largura, altura, enchimento)] * quantidade}]
 
 
 class ConstantesTest(unittest.TestCase):
@@ -67,9 +88,33 @@ class ConstantesTest(unittest.TestCase):
         self.assertEqual(FAIXA_CARACTERES_POR_TOKEN, tuple(sorted(medir_instrucoes_mesa.FAIXA)))
         self.assertEqual(FAIXA_CARACTERES_POR_TOKEN, (3.0, 4.0))
 
-    def test_o_valor_fixo_por_imagem_e_um_inteiro_positivo_dito_em_um_so_lugar(self):
-        self.assertIsInstance(TOKENS_POR_IMAGEM, int)
-        self.assertEqual(TOKENS_POR_IMAGEM, 765)
+    def test_a_imagem_e_contada_pelo_menor_valor_que_a_pagina_de_visao_da_openai_da_para_as_suas_dimensoes(self):
+        """A página (guia de imagens e visão, lida em 01/12/2026) não nomeia gpt-6.1-sol, o modelo da tabela do produto: nenhuma regra é a dele, e vale a
+        MENOR das que ela dá (ladrilhos de gpt-5.1: 70 + 140 por ladrilho; de gpt-4o e gpt-4.1: 85 + 170; patches de 32 px a 1,2, no máximo 2500)."""
+        # página A4 de PDF como o produto a renderiza (zoom 1,5): 893 x 1263. Ladrilhos: o lado menor passa de 768 e vai a 768, o outro a
+        # floor(1263 * 768 / 893) = 1086; 2 x 3 = 6 ladrilhos. gpt-5.1: 70 + 6 x 140 = 910; gpt-4o: 85 + 6 x 170 = 1105; patches: 28 x 40 = 1120 x 1,2 = 1344.
+        self.assertEqual(tokens_da_imagem(893, 1263), 910)
+        self.assertEqual(tokens_da_imagem(1024, 1024), 630)  # 2 x 2 ladrilhos: 70 + 4 x 140 (o 765 de 85 + 4 x 170 é o de gpt-4o, não o menor)
+        self.assertEqual(tokens_da_imagem(4000, 3000), 630)  # cabe em 2048 x 1536, o menor lado vai a 768: 1024 x 768, 4 ladrilhos
+        self.assertEqual(tokens_da_imagem(300, 300), 120)  # 1 ladrilho dá 210; 10 x 10 patches x 1,2 dão 120
+        self.assertEqual(TOKENS_DA_IMAGEM_SEM_MEDIDA, 210)  # um ladrilho da regra mais baixa: 70 + 140
+
+    def test_as_dimensoes_saem_do_cabecalho_do_png_e_do_jpeg_e_o_que_nao_se_le_vale_o_minimo_sem_medida(self):
+        for formato in (png, jpeg):
+            with self.subTest(formato=formato.__name__):
+                pedido = pedido_de([{'papel': 'ferramenta', 'id': 'c1', 'texto': 't', 'imagens': [imagem(893, 1263, 5000, formato)]}])
+                sem = pedido_de([{'papel': 'ferramenta', 'id': 'c1', 'texto': 't'}])
+                # o esqueleto da imagem entra em caracteres; o resto da diferença são os tokens da imagem
+                self.assertEqual(provedor_openai._dimensoes(pedido['input'][0]['output'][1]['image_url']), (893, 1263))
+                self.assertGreaterEqual(estimar_entrada(pedido) - estimar_entrada(sem), 910)
+                self.assertLess(estimar_entrada(pedido) - estimar_entrada(sem), 910 + 60)
+        for ilegivel in ('data:image/png;base64,' + 'A' * 100, 'data:image/png;base64,###', 'data:image/jpeg;base64,/9j/', 'sem virgula', None, 5):
+            with self.subTest(ilegivel=ilegivel):
+                self.assertIsNone(provedor_openai._dimensoes(ilegivel))
+        sem_medida = {'type': 'input_image', 'image_url': 'data:image/png;base64,' + 'A' * 100}
+        diferenca = estimar_entrada({'input': [{'content': [sem_medida]}]}) - estimar_entrada({'input': [{'content': []}]})
+        self.assertGreaterEqual(diferenca, TOKENS_DA_IMAGEM_SEM_MEDIDA)
+        self.assertLess(diferenca, TOKENS_DA_IMAGEM_SEM_MEDIDA + 30)  # o valor sem medida e o esqueleto da imagem
 
 
 class EstimativaTest(unittest.TestCase):
@@ -79,21 +124,20 @@ class EstimativaTest(unittest.TestCase):
         self.assertEqual(estimar_entrada(pedido), esperado)
         self.assertGreaterEqual(estimar_entrada(pedido), 1000)
 
-    def test_pergunta_com_tres_paginas_em_imagem_conta_a_imagem_por_valor_fixo_e_nao_pelo_base64(self):
+    def test_pergunta_com_tres_paginas_em_imagem_conta_a_imagem_pelas_dimensoes_e_nao_pelo_base64(self):
         """(A) O input convertido leva a imagem em base64: contar o JSON inteiro multiplicaria a conta por dezenas."""
         sem = estimar_entrada(pedido_de(com_imagens(0)))
         tres = estimar_entrada(pedido_de(com_imagens(3)))
         quatro = estimar_entrada(pedido_de(com_imagens(4)))
         ingenuo = math.ceil(len(json.dumps(pedido_de(com_imagens(3)), ensure_ascii=False)) / CARACTERES_POR_TOKEN)
-        self.assertGreater(ingenuo, 800_000)  # o que a conta ingênua daria
-        self.assertGreaterEqual(tres - sem, 3 * TOKENS_POR_IMAGEM)
-        self.assertLess(tres - sem, 3 * TOKENS_POR_IMAGEM + 100)  # só o valor fixo e o esqueleto de cada imagem
-        self.assertLess(tres, 3 * TOKENS_POR_IMAGEM + sem + 100)
-        self.assertGreaterEqual(quatro - tres, TOKENS_POR_IMAGEM)
-        self.assertLess(quatro - tres, TOKENS_POR_IMAGEM + 30)
+        self.assertGreater(ingenuo, 800_000)  # o que a conta ingênua daria (três imagens de 1 MB em base64)
+        self.assertGreaterEqual(tres - sem, 3 * 910)
+        self.assertLess(tres - sem, 3 * 910 + 150)  # só os tokens das páginas e o esqueleto de cada imagem
+        self.assertGreaterEqual(quatro - tres, 910)
+        self.assertLess(quatro - tres, 910 + 50)
         self.assertLess(tres * 100, ingenuo)  # dezenas de vezes menos que a conta ingênua
-        # o tamanho do base64 não muda a conta
-        self.assertEqual(estimar_entrada(pedido_de(com_imagens(3, 10))), tres)
+        # o tamanho do arquivo não muda a conta: só as dimensões
+        self.assertEqual(estimar_entrada(pedido_de(com_imagens(3, enchimento=10))), tres)
 
     def test_o_raciocinio_cifrado_do_historico_nao_conta(self):
         def historico(cifrado):
@@ -295,36 +339,77 @@ class LacoTest(BaseLaco):
         uso = self.proxima('item/usage')['params']
         self.assertEqual((uso['uso']['entrada_sem_cache'], uso['uso']['saida'], uso['usoEstimado'], 'usoDesconhecido' in uso), (300, 0, True, False))
 
-    def test_cache_com_chamada_anterior_de_uso_real_na_mesma_conversa(self):
-        """(B) A entrada total que a chamada anterior tinha entra como leitura de cache e só o novo como entrada cheia."""
+    def test_o_laco_emite_a_estimativa_toda_como_entrada_cheia_e_a_referencia_do_cache_e_do_registro(self):
+        """(B) O laço não guarda referência de cache: ela vem do último api_uso gravado (Conversas._uso), que sobrevive a um reinício do servidor.
+        Aqui, mesmo depois de uma chamada com uso real na mesma thread, o evento da estimativa traz tudo como entrada cheia."""
         real = {'entrada': 800, 'entrada_sem_cache': 300, 'cache_leitura': 500, 'saida': 10}
         estimativa = ErroIA('queda', codigo='conexao', uso_desconhecido=True, uso_estimado={'entrada_total': 1000, 'saida': 4})
-        pequena = ErroIA('queda', codigo='conexao', uso_desconhecido=True, uso_estimado={'entrada_total': 500, 'saida': 0})
-        self.provedor.roteiro = [Resposta('Ok.', (), real, 'm'), estimativa, estimativa, pequena]
+        self.provedor.roteiro = [Resposta('Ok.', (), real, 'm'), estimativa]
         thread = self.iniciar_thread()
-        self.assertEqual(len(self.um_turno(thread)), 1)  # o uso real
-        segundo = self.um_turno(thread)[0]
-        self.assertEqual((segundo['uso']['cache_leitura'], segundo['uso']['entrada_sem_cache'], segundo['uso']['entrada']), (800, 200, 1000))
-        terceiro = self.um_turno(thread)[0]  # a estimativa não vira a "chamada anterior": a referência continua a do uso real
-        self.assertEqual((terceiro['uso']['cache_leitura'], terceiro['uso']['entrada_sem_cache']), (800, 200))
-        quarto = self.um_turno(thread)[0]  # entrada menor que a anterior: o cache nunca passa do total
-        self.assertEqual((quarto['uso']['cache_leitura'], quarto['uso']['entrada_sem_cache']), (500, 0))
-
-    def test_sem_chamada_anterior_de_uso_real_tudo_e_entrada_cheia_e_uso_parcial_ou_desconhecido_nao_serve_de_referencia(self):
-        parcial = ErroIA('queda', codigo='conexao', uso={'entrada_sem_cache': 900, 'saida': 1}, uso_parcial=True, modelo='m')
-        desconhecido = ErroIA('queda', codigo='conexao', uso_desconhecido=True)
-        estimativa = ErroIA('queda', codigo='conexao', uso_desconhecido=True, uso_estimado={'entrada_total': 1000, 'saida': 4})
-        self.provedor.roteiro = [parcial, desconhecido, estimativa]
-        thread = self.iniciar_thread()
-        self.um_turno(thread)
-        self.um_turno(thread)
+        self.assertEqual(len(self.um_turno(thread)), 1)
         uso = self.um_turno(thread)[0]['uso']
-        self.assertEqual((uso['cache_leitura'], uso['entrada_sem_cache']), (0, 1000))
+        self.assertEqual((uso['cache_leitura'], uso['entrada_sem_cache'], uso['entrada']), (0, 1000, 1000))
 
     def test_a_chamada_cortada_sai_uma_vez_so(self):
         self.provedor.roteiro = [ErroIA('queda', codigo='conexao', uso_desconhecido=True, uso_estimado={'entrada_total': 10, 'saida': 1})]
         thread = self.iniciar_thread()
         self.assertEqual(len(self.um_turno(thread)), 1)
+
+
+class ReferenciaDoCacheTest(unittest.TestCase):
+    """(B) A referência do cache é lida dos registros gravados em disco, não da memória: depois de um reinício do servidor a estimativa não pode contar o
+    histórico inteiro a preço cheio (isso erraria para CIMA)."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.run_ = Path(temp.name)
+        (self.run_ / 'saidas').mkdir()
+
+    def gravar(self, numero, registro):
+        escrever_json(self.run_ / 'saidas' / f'api_uso_{numero:04}.json', registro)
+
+    REAL = {'numero': 1, 'uso': {'entrada': 800, 'saida': 10, 'entrada_sem_cache': 300, 'cache_leitura': 500, 'cache_escrita': 0}}
+
+    def test_o_ultimo_uso_real_gravado_e_a_referencia(self):
+        self.gravar(1, self.REAL)
+        self.gravar(2, {'numero': 2, 'uso': {'entrada_sem_cache': 150, 'cache_leitura': 1000, 'saida': 3}})
+        self.assertEqual(codex_apuracao.entrada_de_referencia(self.run_), 1150)
+
+    def test_registro_parcial_desconhecido_estimado_ou_recusa_sem_custo_nao_serve_de_referencia(self):
+        self.gravar(1, self.REAL)
+        self.gravar(2, {'numero': 2, 'uso': {'entrada_sem_cache': 900, 'saida': 1}, 'uso_parcial': True})
+        self.gravar(3, {'numero': 3, 'uso': {}, 'uso_desconhecido': True})
+        self.gravar(4, {'numero': 4, 'uso': {'entrada': 1000, 'entrada_sem_cache': 1000, 'saida': 4}, 'uso_estimado': True})
+        self.gravar(5, {'numero': 5, 'uso': {}, 'recusa_sem_custo': 'nova_categoria'})
+        self.assertEqual(codex_apuracao.entrada_de_referencia(self.run_), 800)
+
+    def test_sem_registro_real_nao_ha_referencia_e_tudo_fica_entrada_cheia(self):
+        self.assertIsNone(codex_apuracao.entrada_de_referencia(self.run_))
+        self.assertIsNone(codex_apuracao.entrada_de_referencia(None))
+        self.gravar(1, {'numero': 1, 'uso': {'entrada_sem_cache': 900}, 'uso_parcial': True})
+        self.assertIsNone(codex_apuracao.entrada_de_referencia(self.run_))
+        self.assertIsNone(codex_apuracao.entrada_de_referencia(self.run_ / 'inexistente'))
+
+    def test_registro_ilegivel_ou_sem_uso_e_pulado(self):
+        self.gravar(1, self.REAL)
+        (self.run_ / 'saidas' / 'api_uso_0002.json').write_text('{ não é json', encoding='utf-8')
+        self.gravar(3, ['nao', 'e', 'objeto'])
+        self.gravar(4, {'numero': 4})
+        self.gravar(5, {'numero': 5, 'uso': {'saida': 7}})
+        self.assertEqual(codex_apuracao.entrada_de_referencia(self.run_), 800)
+
+    def test_depois_de_reiniciar_o_servidor_a_referencia_continua_a_mesma(self):
+        """Nada fica em memória: uma leitura nova da mesma pasta (o que um servidor recém-iniciado faz) dá a mesma referência."""
+        self.gravar(1, self.REAL)
+        antes = codex_apuracao.entrada_de_referencia(self.run_)
+        depois = codex_apuracao.entrada_de_referencia(Path(str(self.run_)))
+        self.assertEqual((antes, depois), (800, 800))
+        # com ela, a estimativa conta só o que é novo como entrada cheia, em vez de tudo a preço cheio
+        uso = uso_da_estimativa({'entrada_total': 1000, 'saida': 4}, depois)
+        self.assertEqual((uso['cache_leitura'], uso['entrada_sem_cache']), (800, 200))
+        sem = uso_da_estimativa({'entrada_total': 1000, 'saida': 4}, None)
+        self.assertEqual((sem['cache_leitura'], sem['entrada_sem_cache']), (0, 1000))
 
 
 class ChavePropriaTest(ComChaves):
@@ -402,6 +487,20 @@ class PontaAPontaTest(unittest.TestCase):
         publico = codex_apuracao.custos_publicos(ctx['meta'])[ctx['meta']['rodada']]
         self.assertTrue(publico['inclui_estimativa'])
         self.assertEqual(final['estado'], 'erro')  # a queda continua sendo erro
+
+    def test_a_referencia_do_cache_gravada_na_rodada_entra_na_estimativa_da_chamada_cortada(self):
+        """(B) Pela Mesa de verdade: com um uso real já gravado na rodada, o registro da chamada cortada põe a entrada dele como leitura de cache."""
+        manager, conversa, _ = self.perguntar([])
+        cheio = ler_json(next((manager.contexts[conversa]['run'] / 'saidas').glob('api_uso_*.json')))
+        total = cheio['uso']['entrada']
+        self.assertEqual((cheio['uso']['cache_leitura'], cheio['uso']['entrada_sem_cache']), (0, total))  # sem chamada anterior, tudo cheio
+        self.setUp()
+        with mock.patch.object(codex_apuracao, 'entrada_de_referencia', return_value=total // 2):
+            manager, conversa, _ = self.perguntar([])
+        com = ler_json(next((manager.contexts[conversa]['run'] / 'saidas').glob('api_uso_*.json')))
+        self.assertEqual((com['uso']['cache_leitura'], com['uso']['entrada_sem_cache'], com['uso']['entrada']), (total // 2, total - total // 2, total))
+        self.assertTrue(com['uso_estimado'])
+        self.assertLess(com['custo']['micro_brl'], cheio['custo']['micro_brl'])  # a leitura de cache custa menos que a entrada cheia
 
     def test_o_teto_por_pergunta_e_a_cota_do_mes_param_a_pergunta_pela_estimativa(self):
         gravados = []

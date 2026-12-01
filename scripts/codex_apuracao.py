@@ -21,7 +21,7 @@ from cadastrar_documentos import _atomico, _bytes, _trava, inventario
 import custo
 import fila_extracao
 import trava_cadastro
-from inferencia_api import CHAVES, ErroIA, ServidorAPI, seguro
+from inferencia_api import CHAVES, ErroIA, ServidorAPI, entrada_total_do_uso, seguro, uso_da_estimativa
 from fontes_web import documentos_e_capturas
 import tetos_extracao
 from indice_sqlite import _entradas, construir_snapshot, cobertura, ler_passagem, pesquisar
@@ -96,6 +96,30 @@ CAUSAS_ERRO = {
 # CONTRATO_CUSTO_ONDA4, section 3: how a round ended, for its value ("Parou na etapa 4 de 6 · R$ 0,95 até aqui").
 ESTADO_DO_CUSTO = {'concluido': 'concluido', 'cancelado': 'interrompido', 'interrompido': 'interrompido',
                    'sem_cota': 'teto'}
+
+
+def entrada_de_referencia(run, maximo=200):
+    """The whole input of the last call of the round that had a REAL usage, from the records on disk (``saidas/api_uso_NNNN.json``), or ``None``:
+    what a call cut before it said its usage finds cached (P94). A record that is partial, unknown, estimated or a refusal without cost is not a
+    reference. Read from the files, never from memory: after a restart of the server the estimate would otherwise count the whole history at
+    full price (it errs upwards) instead of only what is new."""
+    if not run:
+        return None
+    try:
+        arquivos = sorted(Path(run, 'saidas').glob('api_uso_*.json'), reverse=True)[:maximo]
+    except OSError:
+        return None
+    for caminho in arquivos:
+        try:
+            registro = ler_json(caminho)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(registro, dict) or any(registro.get(marca) for marca in ('uso_parcial', 'uso_desconhecido', 'uso_estimado', 'recusa_sem_custo')):
+            continue
+        total = entrada_total_do_uso(registro.get('uso'))
+        if total:
+            return total
+    return None
 
 
 def custos_publicos(meta) -> dict:
@@ -1348,6 +1372,8 @@ class Conversas:
         parcial = params.get('usoParcial') is True  # cancelled or cut mid-stream: what is here is a lower bound
         desconhecido = params.get('usoDesconhecido') is True  # billed, the provider reported nothing: not zero
         estimado = params.get('usoEstimado') is True  # cut after it began: ``uso`` is an ESTIMATE (P94), priced and counted, and marked
+        if estimado:  # what the call finds cached is what the last real call of the round had as input (read from the records: survives a restart)
+            uso = uso_da_estimativa({'entrada_total': uso.get('entrada', 0), 'saida': uso.get('saida', 0)}, entrada_de_referencia(ctx.get('run')))
         recusa = seguro(params['recusaSemCusto'])[:60] if isinstance(params.get('recusaSemCusto'), str) else None  # refused, not billed
         try:  # every kind of token at its own price, cache included (CUS-01)
             if desconhecido or recusa:
