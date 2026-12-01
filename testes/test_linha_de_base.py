@@ -81,6 +81,15 @@ class LinhaDeBaseTest(unittest.TestCase):
         mudou = base.diferencas(esperado, self.medido)
         self.assertEqual(mudou[:20], [], f'{len(mudou)} valor(es) diferente(s).' + COMO_TROCAR)
 
+    def test_o_que_se_publicou_e_o_que_o_roteiro_entregou(self):
+        for nome, perfil in base.PERFIS.items():
+            saiu = self.medido[nome]['publicado']
+            self.assertEqual(list(saiu), ['r1_busca', 'r2_revisao', 'r3_sintese'])
+            self.assertEqual({(r['achados'], r['evidencias']) for r in saiu.values()}, {(perfil['achados'], perfil['evidencias'])})
+            self.assertEqual([r['revisoes_assistidas'] for r in saiu.values()], [0] + [perfil['achados'] + perfil['correcoes']] * 2)
+            self.assertEqual([r['destinos'] for r in saiu.values()], [0, 0, perfil['achados']])
+            self.assertEqual(len({r['resumo'] for r in saiu.values()}), 3)
+
     def test_os_textos_do_modo_legado_entram(self):
         legado = self.medido['legado']
         self.assertEqual(list(legado), ['sistema', *base.instrucoes_mesa.ETAPAS])
@@ -207,6 +216,22 @@ class RodadaTest(unittest.TestCase):
         self.assertEqual((revisao[0]['prefixo_estavel'], revisao[0]['modelo']), (0, 'claude-opus-5-5'))
         self.assertGreater(revisao[1]['prefixo_estavel'], 0)
         self.assertLess(sintese[0]['prefixo_estavel'], geracao[-1]['caracteres'] + 1)  # back to what the first model had read
+
+
+    def test_a_publicacao_que_muda_aparece_mesmo_com_os_mesmos_numeros(self):
+        """A redaction changed on the way to the record, with the same size: nothing the model reads in r1 shows it but this."""
+        import fluxo_codex
+        publicar = fluxo_codex.publicar
+
+        def trocada(root, caso, rodada, data):
+            if data['revisao'] == 'r3_sintese':
+                data = {**data, 'destinos': [{**d, 'motivo': 'R' + d['motivo'][1:]} for d in data['destinos']]}
+            return publicar(root, caso, rodada, data)
+        with mock.patch.object(fluxo_codex, 'publicar', trocada), mock.patch.object(fluxo_codex.Fluxo, 'finalize', lambda f: f.__dict__.update(
+                publication={'caso': base.CASO}) or f.publication), sem_log():
+            medido = base.rodar(base.PERFIS['com_recusa'])
+        esperado = ler_json(base.ESPERADO)['com_recusa']
+        self.assertEqual([d.split(':')[0] for d in base.diferencas(esperado, medido)], ['/publicado/r3_sintese/resumo'])
 
 
 class RoteiroTest(unittest.TestCase):
@@ -424,21 +449,22 @@ class MedidorTest(unittest.TestCase):
         self.assertEqual(partes['argumentos'], sum(len(json.dumps(uso('x', a)['input'])) for a in ('guardar', 'ler', 'ler', 'guardar')))
 
     def test_o_que_varia_entre_sistemas_tem_tamanho_fixo_e_so_isso(self):
-        windows = (r'{"arquivo": "execucoes\\c\\R001\\x.md", "sqlite_consulta": "3.45.1", "metodo": "a 1.0", "t": "x\\y\"z", '
+        windows = (r'{"arquivo": "execucoes\\c\\R001\\x.md", "sqlite_consulta": "3.45.1", "metodo": "pypdf 5.1.0; por pagina.", "t": "x\\y\"z", '
                    r'"executada_em_utc": "2026-12-01T01:02:03.456789+00:00"}')
-        linux = (r'{"arquivo": "execucoes/c/R001/x.md", "sqlite_consulta": "3.50.40", "metodo": "bb", "t": "x\\y\"z", '
+        linux = (r'{"arquivo": "execucoes/c/R001/x.md", "sqlite_consulta": "3.50.40", "metodo": "pypdf 6.10.12; por pagina.", "t": "x\\y\"z", '
                  r'"executada_em_utc": "2031-12-31T01:02:03+00:00"}')
         self.assertEqual(base.normalizar(windows), base.normalizar(linux))
         self.assertIn(r'x\\y\"z', base.normalizar(windows))
 
     def test_o_que_passa_da_forma_esperada_conta_como_e(self):
-        for valor in ('"metodo": "' + 'x' * 121 + '"', '"sqlite_consulta": "' + 'x' * 10 + '"', '"sqlite_consulta": "3.' + '1.' * 60 + '"',
+        for valor in ('"metodo": "' + 'x' * 30 + '"', '"metodo": "pypdf 5.1.0"', '"metodo": "pypdf x; y"', '"metodo": "pypdf 5.' + '1' * 9 + '; y"',
+                      '"metodo": "pypdf 5.1.0.1.1; y"', '"sqlite_consulta": "' + 'x' * 10 + '"', '"sqlite_consulta": "3.' + '1.' * 60 + '"',
                       '"executada_em_utc": "ontem"', '"executada_em_utc": "2026-12-01T' + '1' * 60 + '+00:00"', '"metodo": ""'):
             with self.subTest(valor=valor[:40]):
                 self.assertEqual(base.normalizar(valor), valor)
         longo = '"arquivo": "' + 'a\\\\' * 200 + '"'
         self.assertEqual(base.normalizar(longo), longo)
-        self.assertNotEqual(base.normalizar('"metodo": "' + 'x' * 120 + '"'), '"metodo": "' + 'x' * 120 + '"')
+        self.assertEqual(base.normalizar('"metodo": "pypdf 5.1.0; por pagina."'), '"metodo": "pypdf -; por pagina."')
 
     def test_o_resumo_acusa_a_frase_do_mesmo_tamanho_e_nao_os_identificadores(self):
         self.assertNotEqual(base.resumo('Consulta SOMENTE o corpus'), base.resumo('Consulta QUALQUE o corpus'))
@@ -522,6 +548,20 @@ class ComparacaoTest(unittest.TestCase):
             with self.subTest(valor=nome), mock.patch.object(base, nome, valor):
                 self.assertNotEqual(base.regua(), antes)
         self.assertEqual(base.regua(), antes)
+
+    def test_o_codigo_da_regua_tambem_conta(self):
+        antes, ler = base.regua(), Path.read_text
+        with mock.patch.object(Path, 'read_text', lambda caminho, **k: ler(caminho, **k).replace("self._campo('redacao')", "'x'")):
+            self.assertNotEqual(base.regua(), antes)
+
+    def test_publicar_outra_coisa_nao_e_economia(self):
+        antes = {'total': {}, 'etapas': {}, 'publicado': {'r1_busca': {'achados': 7}}, 'chamadas': self.chamadas(leitura=1_000_000)}
+        menos = {**antes, 'chamadas': self.chamadas(leitura=500_000)}
+        self.assertIn('  economiza', base.tabela(antes, menos))
+        for saiu in ({'r1_busca': {'achados': 6}}, {}, None):
+            impresso = base.tabela(antes, {**menos, 'publicado': saiu})
+            self.assertIn('PUBLICA OUTRA COISA', impresso)
+            self.assertNotIn('  economiza', impresso)
 
     def test_a_tela_diz_que_a_regua_mudou_e_so_grava_quando_pedido(self):
         medido = {'regua': 'b', 'legado': {}, **{n: {'instrucoes': {}, 'total': {}, 'etapas': {}, 'chamadas': self.chamadas(leitura=9)} for n in base.PERFIS}}

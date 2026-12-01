@@ -13,7 +13,9 @@ O que se mede por chamada e por etapa:
   tool_result conta uma);
 - um resumo (sha256) do texto novo de cada chamada, do sistema e das ferramentas, sem os identificadores que mudam a cada rodada:
   uma frase trocada por outra do mesmo tamanho aparece;
-- o número de chamadas, o modelo, o max_tokens e o custo, que o produto calcula (``custo``) com a tabela de preços.
+- o número de chamadas, o modelo, o max_tokens e o custo, que o produto calcula (``custo``) com a tabela de preços;
+- o que a pergunta PUBLICOU em cada revisão (``publicado``): contagens e resumo. Publicar menos não é economia: quando muda, a
+  comparação não decide.
 
 O que a régua não conhece PARA a medida (``conferir_forma``): parâmetro novo no pedido, tipo ou campo novo de bloco, ferramenta
 não declarada. Quem o acrescenta ao produto ensina a régua antes, num commit próprio, medido com o produto de antes. O modelo
@@ -22,6 +24,10 @@ simulado só conhece as referências que o PRÓPRIO pedido traz: a etapa que dei
 Os tokens são caracteres divididos por uma razão, e os da imagem, pixels divididos por outra. São suposições (``CONJUNTOS``), que
 servem para comparar um antes e um depois, não para dizer quanto custa. A comparação usa os quatro conjuntos: quando a diferença é
 menor que 10% em algum, ou muda de sinal, ela NÃO DECIDE.
+
+O roteiro NÃO percorre, e então a régua não vê mudança em: a ação texto quando é aceita, o resultado cortado pelo teto do produto
+(60.000 caracteres), a segunda tentativa de uma etapa, o turno muito longo (perto dos 60 passos ou dos 600 segundos), a resposta
+truncada por max_tokens, o complemento, a continuidade com documentos novos, e os blocos de observações, caderno e diligências.
 
 NÃO mede: o tokenizador de verdade, a qualidade, quantas chamadas ou recusas o modelo faria, quanto ele raciocinaria, o prazo do
 cache (o relógio não anda), o mínimo de 512 tokens do cache, o cache da OpenAI, conversas em paralelo, marcador explícito, nem o
@@ -57,6 +63,7 @@ import custo  # noqa: E402
 import inferencia_api  # noqa: E402
 import instrucoes_mesa  # noqa: E402
 import medir_instrucoes_mesa  # noqa: E402
+import registros_achados  # noqa: E402
 from agente_fluxo_fixture import aguardar_fim, aguardar_threads, encerrar_gerenciador  # noqa: E402
 from comum import escrever_json, ler_json  # noqa: E402
 from criar_caso import criar_caso  # noqa: E402
@@ -380,14 +387,14 @@ class Modelo:
 
 # -- the meter ----------------------------------------------------------------------------------------------------------
 
-VARIAVEIS = re.compile(r'"(?:executada_em_utc": "\d{4}-\d\d-\d\dT[\d:.]{8,20}\+00:00|sqlite_consulta": "\d{1,3}(?:\.\d{1,4}){1,3}|'
-                       r'metodo": "[^"\\]{1,120})"')
+VARIAVEIS = re.compile(r'"(?:executada_em_utc": "\d{4}-\d\d-\d\dT[\d:.]{8,20}\+00:00|sqlite_consulta": "\d{1,3}(?:\.\d{1,4}){1,3})"')
 
 
 def normalizar(texto):
     """What varies from run to run or between systems, with a fixed size, and only in the form expected: path separators, the
-    time of a query, the version of SQLite and the extraction method. Anything else counts as it is."""
+    time of a query and the versions of SQLite and pypdf. Anything else counts as it is."""
     texto = re.sub(r'("arquivo": ")([^"]{1,300}")', lambda m: m[1] + m[2].replace('\\\\', '/'), texto)
+    texto = re.sub(r'("metodo": "pypdf )\d{1,3}(?:\.\d{1,4}){1,3}(?=;)', lambda m: m[1] + '-', texto)  # its version, and only that
     return VARIAVEIS.sub(lambda m: m[0].split(':', 1)[0] + ': "-"', texto)
 
 
@@ -564,7 +571,6 @@ class Cliente:
         yield _Fluxo(final)
 
     def _responder(self, pedido):
-        conferir_forma(pedido)
         textos = [b['text'] for m in pedido['messages'] if m['role'] == 'user' for b in m['content'] if b['type'] == 'text']
         etapa = re.search(r'\nEtapa atual: ([a-z_]+)\. Tentativa ([0-9])/', textos[-1])
         if etapa is None or etapa[2] != '1':
@@ -628,8 +634,17 @@ def _sem_rede(*args, **kwargs):
     raise AssertionError('A linha de base não usa a rede.')
 
 
+def publicado(root, run):
+    """What each published revision has: the counts, and the summary of all of it without the identifiers that change."""
+    saiu = {}
+    for revisao in ('r1_busca', 'r2_revisao', 'r3_sintese'):
+        dados = registros_achados.carregar(root, CASO, run.name, revisao)[0]
+        saiu[revisao] = {**{k: len(v) for k, v in dados.items() if isinstance(v, list)}, 'resumo': resumo(json.dumps(dados, ensure_ascii=False))}
+    return saiu
+
+
 def rodar(perfil):
-    """{'instrucoes', 'chamadas', 'etapas', 'total'} of one question, measured."""
+    """{'publicado', 'instrucoes', 'chamadas', 'etapas', 'total'} of one question, measured."""
     medidor = Medidor()
     cliente = Cliente(perfil, medidor)
     criar = lambda inferencia, chave: provedor_anthropic.ProvedorAnthropic(chave, cliente=cliente)  # noqa: E731
@@ -650,13 +665,14 @@ def rodar(perfil):
             run = manager.contexts[identificador]['run']
             usos = [ler_json(p) for p in sorted((run / 'saidas').glob('api_uso_*.json'))]
             instrucoes = instrucoes_mesa.publico(manager.contexts[identificador]['pipeline'].instrucoes)
+            saiu = publicado(root, run) if conversa['estado'] == 'concluido' else None
         finally:
             encerrar_gerenciador(manager)
     if cliente.falhas:
         raise AssertionError(f'A linha de base parou: {cliente.falhas[0]}') from cliente.falhas[0]
     if conversa['estado'] != 'concluido':
         raise AssertionError(f'A pergunta terminou em {conversa["estado"]}: {conversa.get("situacao")}')
-    return resumir(medidor.chamadas, usos, instrucoes, perfil)
+    return {'publicado': saiu, **resumir(medidor.chamadas, usos, instrucoes, perfil)}
 
 
 def resumir(chamadas, usos, instrucoes, perfil):
@@ -686,8 +702,9 @@ def resumir(chamadas, usos, instrucoes, perfil):
 
 
 def regua():
-    """What the numbers depend on and is not the product: a changed ruler or script is not a changed product."""
-    valor = [PERFIS, CONJUNTOS, JANELA, PARTES, DOCUMENTOS, LINHAS_POR_PAGINA, _PALAVRAS, CASO, PERGUNTA, prosa(300)]
+    """What the numbers depend on and is not the product, this file's code included: a changed ruler is not a changed product."""
+    codigo = Path(__file__).read_text(encoding='utf-8')
+    valor = [PERFIS, CONJUNTOS, JANELA, PARTES, DOCUMENTOS, LINHAS_POR_PAGINA, _PALAVRAS, CASO, PERGUNTA, prosa(300), codigo]
     return hashlib.sha256(json.dumps(valor, ensure_ascii=False, sort_keys=True).encode('utf-8')).hexdigest()
 
 
@@ -764,6 +781,8 @@ def tabela(antes, depois):
         linhas.append(f'{parte:<28}{celulas[0]:>26}{celulas[1]:>24}')
     if antes.get('chamadas'):
         contas, dito = veredito(antes['chamadas'], depois['chamadas'])
+        if antes.get('publicado') != depois.get('publicado'):
+            dito = 'não decide (PUBLICA OUTRA COISA: não é economia)'
         linhas += ['', 'US$ em cada conjunto de suposições (servem para comparar, não são o custo real):']
         linhas += [f'  {nome:<14}{a:>10.4f} -> {d:.4f}{pct:>+9.1f}%' for nome, (a, d, pct) in contas.items()]
         linhas.append('  ' + dito)
