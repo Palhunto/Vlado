@@ -1,6 +1,8 @@
 """Anthropic Messages API provider for the neutral conversation history."""
 from __future__ import annotations
 
+import re
+
 from inferencia_api import ErroIA, Resposta, mapear_erro, seguro
 
 NOME = 'anthropic'
@@ -132,17 +134,23 @@ def _categoria_da_recusa(final):
     return detalhes.get('category') if isinstance(detalhes, dict) else getattr(detalhes, 'category', None)
 
 
+def _recusa_nao_cobrada(final) -> bool:
+    return (getattr(final, 'stop_reason', None) == 'refusal' and not final.content
+            and not getattr(getattr(final, 'usage', None), 'output_tokens', 0)
+            and _categoria_da_recusa(final) not in RECUSA_COBRADA_ANTES_DA_SAIDA)
+
+
 def _erro_da_parada(final) -> ErroIA:
     """The error of a stop that is not a complete answer. It carries the billed usage, except a refusal before any output
     that the provider does not bill (RECUSA_COBRADA_ANTES_DA_SAIDA): no usage, as before; a category the page does not list
     is also not counted, and the error says there was a refusal without cost."""
     mensagem, codigo = PARADAS_COM_ERRO[final.stop_reason]
-    if final.stop_reason == 'refusal' and not final.content and not getattr(getattr(final, 'usage', None), 'output_tokens', 0):
+    if _recusa_nao_cobrada(final):
         categoria = _categoria_da_recusa(final)
-        if categoria not in RECUSA_COBRADA_ANTES_DA_SAIDA:
-            if categoria in RECUSA_NAO_COBRADA_CONHECIDA:
-                return ErroIA(mensagem, codigo=codigo)
-            return ErroIA(mensagem, codigo=codigo, recusa_sem_custo=str(categoria)[:60])
+        if categoria in RECUSA_NAO_COBRADA_CONHECIDA:
+            return ErroIA(mensagem, codigo=codigo)
+        limpa = re.sub(r'[^A-Za-z0-9_.-]+', '_', categoria)[:60] if isinstance(categoria, str) else 'invalida'
+        return ErroIA(mensagem, codigo=codigo, recusa_sem_custo=limpa or 'vazia')
     return ErroIA(mensagem, codigo=codigo, **_gasto_da_resposta(final))
 
 
@@ -153,7 +161,7 @@ def _uso_parcial_do_fluxo(erro, fluxo):
     try:
         parcial = fluxo.current_message_snapshot
         uso = parcial.usage
-        if uso is None:
+        if uso is None or _recusa_nao_cobrada(parcial):
             return
         dados = uso_da_resposta(uso)
         modelo = getattr(parcial, 'model', None)

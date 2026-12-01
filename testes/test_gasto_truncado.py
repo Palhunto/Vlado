@@ -136,6 +136,45 @@ class AnthropicTest(unittest.TestCase):
                 self.assertEqual((erro.uso, erro.uso_desconhecido, erro.recusa_sem_custo, erro.codigo), (None, False, categoria, 'recusa'))
         self.assertEqual(erro_da(recusa_antes_da_saida('x' * 500)).recusa_sem_custo, 'x' * 60)
 
+    def test_categoria_que_vai_para_o_registro_so_tem_letras_digitos_ponto_traco_e_sublinhado_ate_60(self):
+        casos = {'cat com espaço': 'cat_com_espa_o', 'a\x00b\nc\x1b[31m': 'a_b_c_31m', '<b>x</b>': '_b_x_b_', 'a/b\\c': 'a_b_c',
+                 'ok.v-2_x': 'ok.v-2_x', 'ñ' * 100: '_', '': 'vazia', '   ': '_', 'z' * 59 + 'é' + 'y': 'z' * 59 + '_'}
+        for categoria, esperado in casos.items():
+            for dicionario in (False, True):
+                with self.subTest(categoria=categoria, dicionario=dicionario):
+                    erro = erro_da(recusa_antes_da_saida(categoria, como_dicionario=dicionario))
+                    self.assertEqual((erro.recusa_sem_custo, erro.uso, erro.uso_desconhecido), (esperado, None, False))
+                    self.assertRegex(erro.recusa_sem_custo, r'^[A-Za-z0-9_.-]{1,60}$')
+
+    def test_categoria_que_nao_e_texto_vira_invalida_e_nao_conta(self):
+        for categoria in (5, 1.5, True, ['bio'], {'a': 1}, b'bio'):
+            with self.subTest(categoria=categoria):
+                erro = erro_da(recusa_antes_da_saida(categoria))
+                self.assertEqual((erro.recusa_sem_custo, erro.uso, erro.uso_desconhecido, erro.codigo), ('invalida', None, False, 'recusa'))
+
+    def test_queda_depois_da_recusa_nao_cobrada_nao_sobe_o_uso_parcial(self):
+        # the stream broke after message_delta carried a refusal that the provider does not bill: the snapshot has the input
+        # tokens, but they are not charged, so the lower bound must not go up (a refusal in a billed category does)
+        for categoria in ('cyber', 'general_harms', None, 'nova_categoria', 5):
+            with self.subTest(categoria=categoria):
+                eventos = [APIConnectionError('queda')]
+                with self.assertRaises(ErroIA) as ctx:
+                    gerar(ProvedorAnthropic('k', cliente=ClienteAnthropic(StreamAnthropic(eventos, recusa_antes_da_saida(categoria)))))
+                erro = ctx.exception
+                self.assertEqual((erro.codigo, erro.uso, erro.modelo, erro.uso_parcial, erro.uso_desconhecido),
+                                 ('conexao', None, None, False, False))
+
+    def test_queda_depois_da_recusa_que_o_provedor_cobra_ou_que_ja_trouxe_saida_sobe_o_uso_parcial(self):
+        casos = [recusa_antes_da_saida('bio'), recusa_antes_da_saida('frontier_llm'), recusa_antes_da_saida('reasoning_extraction'),
+                 recusa_antes_da_saida('cyber', saida=17), recusa_antes_da_saida('cyber', content=[NS(type='text', text='Começo')])]
+        for final in casos:
+            with self.subTest(categoria=final.stop_details.category, saida=final.usage.output_tokens, content=len(final.content)):
+                with self.assertRaises(ErroIA) as ctx:
+                    gerar(ProvedorAnthropic('k', cliente=ClienteAnthropic(StreamAnthropic([APIConnectionError('queda')], final))))
+                erro = ctx.exception
+                self.assertEqual((erro.codigo, erro.uso_parcial, erro.uso, erro.modelo),
+                                 ('conexao', True, provedor_anthropic.uso_da_resposta(final.usage), 'claude-sintetico'))
+
     def test_recusa_no_meio_da_saida_conta_em_qualquer_categoria(self):
         com_texto = recusa_antes_da_saida('cyber', content=[NS(type='text', text='Começo da resposta')])
         com_saida = recusa_antes_da_saida('cyber', saida=17)
