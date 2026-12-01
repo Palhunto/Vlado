@@ -13,7 +13,8 @@ from unittest.mock import patch
 import test_codex_integracao as fixture
 import test_fora_do_briefing as fora
 import test_fluxo_codex as fluxo
-from comum import VERSAO_MESA, ler_json
+import comum
+from comum import ler_json
 from modo_mesa_fixture import ligar_mesa
 from registros_achados import carregar
 import sugestoes_quadros as sq
@@ -33,6 +34,7 @@ BONS = [PESSOA, ORGANIZACAO, LIGACAO, ACONTECIMENTO, HIPOTESE]
 
 
 class CandidatosNaSinteseTest(unittest.TestCase):
+    """The rounds frozen from 1.3.0 to 1.4.2 (from 1.5.0 on: test_candidatos_pedidos)."""
     start = fixture.CodexIntegrationTest.start
     tool, wait_stage, end, step, terminal = (getattr(fluxo.FluxoAutomaticoTest, n) for n in
                                              ('tool', 'wait_stage', 'end', 'step', 'terminal'))
@@ -43,6 +45,9 @@ class CandidatosNaSinteseTest(unittest.TestCase):
     def setUp(self):
         fixture.CodexIntegrationTest.setUp(self)
         if self.mesa:
+            antiga = patch.object(comum, 'VERSAO_MESA', '1.4.2')
+            antiga.start()
+            self.addCleanup(antiga.stop)
             ligar_mesa(self.root)
         self.fx = self
         self.identifier = self.start()
@@ -67,7 +72,7 @@ class CandidatosNaSinteseTest(unittest.TestCase):
         record = ler_json(self.arquivo())
         _, manifest = carregar(self.root, 'alpha', 'R001', 'r3_sintese')
         self.assertEqual((record['revisao'], record['registros_sha256'], record['versao_mesa']),
-                         ('r3_sintese', manifest['registros_sha256'], VERSAO_MESA))
+                         ('r3_sintese', manifest['registros_sha256'], '1.4.2'))
         self.assertEqual([c['chave'] for c in record['candidatos']], ['C1', 'C2', 'C3', 'C4', 'C5'])
         self.assertEqual([(r['chave'], r['codigo']) for r in record['recusados']],
                          [('C6', 'achado_inexistente'), ('C7', 'evidencia_fora_do_achado'), ('C8', 'ponta_invalida'),

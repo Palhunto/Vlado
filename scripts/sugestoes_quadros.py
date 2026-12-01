@@ -26,6 +26,7 @@ from registros_achados import base as base_achados
 import caderno
 import evidencias as ev
 import hipoteses
+import instrucoes_mesa
 import linha_tempo
 import lixeira
 import mapa_relacoes as mapa
@@ -47,6 +48,12 @@ CAMPOS = {'pessoa': ({'nome'}, {'variantes'}), 'organizacao': ({'nome'}, {'varia
 CAMPOS_DATA = {'tipo', 'valor', 'aproximada', 'fonte', 'observacao'}
 ACOES = ('confirmar', 'corrigir', 'descartar', 'restaurar')
 PASTA = 'candidatos'
+# P81 (a): from MESA.md 1.5.0 on the synthesis is asked for the candidates, or for why there is none; and no candidate out of
+# form refuses the synthesis. Older rounds keep the rules they froze.
+PEDIDOS_DESDE = (1, 5, 0)
+MOTIVO_MINIMO, MOTIVO_MAXIMO = 20, 500
+SEM_MOTIVO = 'motivo não informado'
+MOTIVO_OMITIDO = 'motivo omitido: trazia CPF ou CNPJ'
 # CPF (000.000.000-00) or CNPJ (00.000.000/0000-00), with or without punctuation, anywhere in the candidate's text.
 _SEP = r'[\s.\-\u2010-\u2015/]{0,3}'  # spaces, dots, hyphens and dashes, slash, between the groups (R3)
 DOCUMENTO_PESSOAL = re.compile(rf'(?<!\d)(\d{{3}}{_SEP}\d{{3}}{_SEP}\d{{3}}{_SEP}\d{{2}}'
@@ -82,6 +89,62 @@ def estrutura(lista):
     if not all(isinstance(c, str) and CHAVE.fullmatch(c) for c in chaves) or len(set(chaves)) != len(chaves):
         raise ValueError('Candidatos para os quadros: cada candidato precisa de uma chave única, de C1 a C999.')
     return lista
+
+
+def pedidos(instrucoes):
+    """Whether this round asks for the candidates (P81 (a))."""
+    return instrucoes_mesa.desde(instrucoes, PEDIDOS_DESDE)
+
+
+def lista_pedida(payload):
+    """The list of a 1.5.0 synthesis: what is not a list is not a delivery; everything inside it is judged one by one."""
+    lista = payload.get('candidatos')
+    if lista is None:
+        return []
+    if not isinstance(lista, list):
+        raise ValueError(f'Candidatos para os quadros: envie uma lista de até {MAXIMO} candidatos.')
+    return lista
+
+
+def motivo_da_falta(payload, lista):
+    """Why there is no candidate, as the model wrote it, when the list is empty; None when it is not."""
+    if lista:
+        return None
+    motivo = payload.get('sem_candidatos')
+    motivo = ' '.join(motivo.split()) if isinstance(motivo, str) else ''
+    if len(motivo) < MOTIVO_MINIMO:
+        return SEM_MOTIVO
+    return MOTIVO_OMITIDO if DOCUMENTO_PESSOAL.search(motivo) else motivo[:MOTIVO_MAXIMO]
+
+
+def conferir_pedidos(lista, data):
+    """``conferir`` for a 1.5.0 synthesis: the key out of form or repeated, and what passes the maximum, are refused alone too."""
+    bons, recusados, vistas = [], [], set()
+    for numero, item in enumerate(lista):
+        chave = item.get('chave') if isinstance(item, dict) else None
+        valida = isinstance(chave, str) and bool(CHAVE.fullmatch(chave))
+        if numero >= MAXIMO:
+            recusa = ('excede_o_teto', f'Passa dos {MAXIMO} primeiros candidatos.')
+        elif not isinstance(item, dict):
+            recusa = ('campos_invalidos', 'Candidato malformado.')
+        elif not valida:
+            recusa = ('chave_invalida', 'O candidato precisa de uma chave de C1 a C999.')
+        elif chave in vistas:
+            recusa = ('chave_repetida', 'A chave já foi usada por outro candidato da lista.')
+        else:
+            vistas.add(chave)
+            bons.append(item)
+            continue
+        recusados.append({'chave': chave if valida else None, 'codigo': recusa[0], 'motivo': recusa[1]})
+    aceitos, outros = conferir(bons, data)
+    return aceitos, recusados + outros
+
+
+def contagem(record):
+    """What the event and the receipt say of the candidates: how many were kept, and how many refused for each reason."""
+    motivos = [r['codigo'] for r in record['recusados']]
+    return {'aceitos': len(record['candidatos']), 'recusados': {m: motivos.count(m) for m in dict.fromkeys(motivos)},
+            **({'sem_candidatos': record['sem_candidatos']} if record.get('sem_candidatos') else {})}
 
 
 def _texto(value, field, maximum, *, vazio=False):
@@ -203,14 +266,15 @@ def hash_previsto(data):
     return hashlib.sha256((json.dumps(canonical, ensure_ascii=False, indent=2) + '\n').encode('utf-8')).hexdigest()
 
 
-def gravar(run, data, lista, versao_mesa, *, pasta=PASTA, chave='candidatos', conferir_lista=None):
+def gravar(run, data, lista, versao_mesa, *, pasta=PASTA, chave='candidatos', conferir_lista=None, extra=None):
     """Writes the round's candidates BEFORE the revision is published (N2 of the Coruja), bound to the hash the
     publication will have. While the revision is not published, a file left by a failed attempt is replaced;
     once it is, the file is immutable (the same content is accepted). Readers ignore a file whose hash is not the
     published one."""
     accepted, refused = (conferir_lista or conferir)(lista, data)
     record = {'esquema': ESQUEMA, 'caso_id': data['caso_id'], 'rodada': data['rodada'], 'revisao': data['revisao'],
-              'registros_sha256': hash_previsto(data), 'versao_mesa': versao_mesa, chave: accepted, 'recusados': refused}
+              'registros_sha256': hash_previsto(data), 'versao_mesa': versao_mesa, chave: accepted, 'recusados': refused,
+              **(extra or {})}
     path = dentro(base_achados(run), f'{pasta}/{data["revisao"]}.json')
     published = dentro(base_achados(run), f'revisoes/{data["revisao"]}').exists()
     if path.exists() and published:
@@ -356,6 +420,8 @@ def _registros(root, case, cache):
             analise = {'caso': case, 'rodada': run.name, 'revisao': path.stem,
                        'registros_sha256': manifest['registros_sha256'], 'em_utc': manifest.get('criado_em_utc'),
                        'pergunta': _pergunta(run)}
+            if isinstance(record.get('sem_candidatos'), str):
+                analise['sem_candidatos'] = record['sem_candidatos'][:MOTIVO_MAXIMO]
             rounds.append((analise, data, accepted))
     rounds.sort(key=lambda r: (r[0]['em_utc'] or '', r[0]['rodada']), reverse=True)
     return rounds
@@ -528,11 +594,14 @@ def listar(root, case, data):
         raise ValueError('Quadro de sugestões inválido: use mapa, linha_tempo ou hipoteses.')
     if type(todas) is not bool:
         raise ValueError('Campos inválidos no pedido do quadro.')
-    items = [i for i in _todas(root, case).values() if i['quadro'] == quadro]
+    cache = {}
+    items = [i for i in _todas(root, case, cache).values() if i['quadro'] == quadro]
     count = {'abertas': sum(i['estado'] == 'aberta' for i in items),
              'descartadas': sum(i['estado'] == 'descartada' for i in items)}
     shown = [publico(i) for i in items if todas or i['estado'] != 'confirmada']
-    return {'caso': case, 'quadro': quadro, 'contagem': count, 'sugestoes': shown}
+    motivos = [{'rodada': a['rodada'], 'em_utc': a['em_utc'], 'motivo': a['sem_candidatos']}
+               for a, _, _ in _registros(root, case, cache) if 'sem_candidatos' in a]
+    return {'caso': case, 'quadro': quadro, 'contagem': count, 'sugestoes': shown, **({'sem_candidatos': motivos} if motivos else {})}
 
 
 MENSAGENS = {

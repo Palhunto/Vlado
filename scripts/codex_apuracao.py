@@ -1828,7 +1828,8 @@ class Conversas:
                 falha = registrar_falha('Erro de consulta: ' + str(result.get('erro')), publica=ERRO_DE_CONSULTA)
                 self._event(identifier, 'aviso', falha)
             self._event(identifier, 'ferramenta', {'acao': action, 'arquivo': str(path.relative_to(self.root)),
-                        'retornados': result.get('retornados'), 'etapa': result.get('etapa')})
+                        'retornados': result.get('retornados'), 'etapa': result.get('etapa'),
+                        **({'candidatos': result['candidatos']} if action == 'guardar' and 'candidatos' in result else {})})
         return result, images
 
     def _reference(self, identifier, hit):

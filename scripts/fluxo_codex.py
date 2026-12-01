@@ -143,6 +143,7 @@ class Fluxo:
         self.receipt = None
         self.evidence_refs = {}
         self.ids = {}  # what the backend numbered in the delivery just accepted (recibo_curto)
+        self.candidatos = None  # the count of the synthesis's candidates (P81 (a))
         self.last_error = ''
         self.attempt = 0
         self.publication = None
@@ -481,8 +482,10 @@ class Fluxo:
         claims = {c['id']: c for c in data['achados']}
         # P45 (MESA.md 1.3.0 on): candidates for the boards. A malformed list refuses the synthesis; a single
         # candidate without a valid reference is refused on its own after publication (sugestoes_quadros.gravar).
-        candidates = payload.get('candidatos')
-        if candidates is not None:
+        candidates, asked = payload.get('candidatos'), sugestoes_quadros.pedidos(self.instrucoes)
+        if asked:  # P81 (a): nothing inside the list refuses the synthesis
+            candidates = sugestoes_quadros.lista_pedida(payload)
+        elif candidates is not None:
             sugestoes_quadros.estrutura(candidates)
         decisions = payload.get('destinos')
         if (not isinstance(decisions, list) or len(decisions) != len(claims)
@@ -548,7 +551,11 @@ class Fluxo:
         if not included and not re.search(r'insufici|não (?:foi|há|foram)|sem (?:suporte|evidência|achados)', content, re.I):
             raise ValueError('Sem achados incluídos, declare explicitamente a insuficiência do suporte.')
         data['procedencia'].append(event)
-        if candidates is not None:  # before publishing (N2): a failed write leaves nothing published
+        if asked:  # before publishing (N2): a failed write leaves nothing published
+            self.candidatos = sugestoes_quadros.contagem(sugestoes_quadros.gravar(
+                self.run, data, candidates, self.instrucoes.get('versao'), conferir_lista=sugestoes_quadros.conferir_pedidos,
+                extra={'sem_candidatos': sugestoes_quadros.motivo_da_falta(payload, candidates)}))
+        elif candidates is not None:
             sugestoes_quadros.gravar(self.run, data, candidates, self.instrucoes.get('versao'))
         receipt = self.publish(data)
         self.data, self.receipt, self.briefing = data, receipt, content
@@ -589,7 +596,8 @@ class Fluxo:
                 allowed = {'geracao_inicial': {'texto', 'achados'},
                            'revisao': {'texto', 'revisoes'} | ({'comparacoes'} if extra else set()),
                            'sintese': {'texto', 'destinos'} | ({'candidatos'} if extra else set())
-                           | ({'decisao_colegiada'} if r12 else set())}[stage]
+                           | ({'decisao_colegiada'} if r12 else set())
+                           | ({'sem_candidatos'} if sugestoes_quadros.pedidos(self.instrucoes) else set())}[stage]
                 if payload.keys() - allowed:
                     raise ValueError('Campos não autorizados na entrega estruturada: ' + ', '.join(sorted(payload.keys() - allowed)))
                 if 'decisao_colegiada' in payload and payload['decisao_colegiada'] not in DECISOES_COLEGIADAS:
@@ -610,6 +618,7 @@ class Fluxo:
                     'evidencias': self.data['evidencias'] if self.data else [],
                     'referencias_por_evidencia': self.evidence_refs,
                     'revisao_publicada': self.data['revisao'] if self.data else None,
+                    **({'candidatos': self.candidatos} if stage == 'sintese' and self.candidatos else {}),
                     'mensagem': 'Entrega aceita. Encerre este turno. O backend iniciará a próxima etapa automaticamente.'}
         except Exception as exc:
             self.last_error = str(exc)
