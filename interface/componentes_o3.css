@@ -461,6 +461,13 @@ button[aria-disabled="true"]{cursor:progress}
 .sugestao-erro{color:var(--theme-danger);font-size:var(--text-md);line-height:1.5}
 .sugestao-erro[hidden]{display:none}
 .sugestao-acoes{display:flex;flex-wrap:wrap;gap:var(--espaco-2)}
+/* Período (P98): cada data com o seu tipo, em lista; e o motivo de não haver sugestões, no estado vazio do quadro (texto, não só cor). */
+.sugestao-datas{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--espaco-1);font-size:var(--text-md);line-height:1.5;overflow-wrap:anywhere}
+.sugestao-data-tipo{font-weight:600}
+.sugestao-data-observacao{color:var(--theme-muted)}
+.tempo-cartao-texto .sugestao-datas{margin-top:var(--espaco-2);color:var(--theme-muted)}
+.sugestoes-sem-candidatos{margin:var(--espaco-4) 0 0;color:var(--theme-muted);font-size:var(--text-md);line-height:1.5;overflow-wrap:anywhere}
+.sugestoes-motivo-rotulo{font-weight:600}
 @media (max-width:719px){.sugestao-acoes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,6.5rem),1fr))}.sugestao-acoes>button{min-height:48px}}
 /* Lista das sugestões (a leitura abaixo de 1024 px) e cartão-botão: sem fundo, borda tracejada --theme-muted. */
 .sugestoes-secao{margin:var(--espaco-5) 0 var(--espaco-3)}

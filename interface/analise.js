@@ -662,7 +662,7 @@
       // mapa vazio: criar a primeira entidade (uma ligação precisa de duas) e fazer uma pergunta; o formulário abre no painel do quadro
       const primeira = Q.formularios?.botaoNovo('entidade', 'mapa', casoId, undefined, 'Criar a primeira entidade');
       const vazio = element('div'); Q.estado(vazio, 'vazio', t('O mapa mostra as pessoas e organizações que os documentos citam e como elas se ligam.'), {titulo: t('Nenhuma ligação ainda'), acao: primeira ? [{no: primeira}, {...Q.perguntar(), secundaria: true}] : Q.perguntar()});
-      Q.montarQuadro(painel, [vazio]); return;
+      Q.montarQuadro(painel, [vazio, Q.sugestoes?.semCandidatos(S)].filter(Boolean)); return;
     }
     const visual_ = comSugestoes(mapa, S.abertas);
     const nomes = Object.fromEntries(visual_.entidades.map(e => [e.id, e.nome]));
