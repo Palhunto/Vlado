@@ -289,22 +289,26 @@ def _ids_do_bloco_final(texto, prefixo):
     text or in another form ([], [1], {}, a footnote): not the block, and the next is tried; none: ``None``, and the text
     is read as before. The value of an ID key counts with EVERY occurrence of an ID in it ("A100@v1", a list, text with
     control characters), and so do repeated keys (``object_pairs_hook`` sees them all)."""
-    chaves, padrao, achados = _CHAVES_DE_ID[prefixo], re.compile(r'\b' + prefixo + r'[0-9]{3,}\b'), set()
+    chaves, padrao, achados = _CHAVES_DE_ID[prefixo], re.compile(prefixo + r'[0-9]{3,}'), set()
+    estranho = []
 
     def coletar(pares):
         for chave, valor in pares:
             if chave in chaves:
-                achados.update(padrao.findall(valor if isinstance(valor, str) else json.dumps(valor, ensure_ascii=False)))
+                if isinstance(valor, str) and padrao.fullmatch(valor):
+                    achados.add(valor)
+                elif isinstance(valor, (list, dict)) or isinstance(valor, str) and padrao.search(valor):
+                    estranho.append(chave)  # the backend writes the ID and nothing else: not its block
         return dict(pares)
 
     decodificador = json.JSONDecoder(object_pairs_hook=coletar)
     for inicio in [m.start() for m in _ABRE_BLOCO.finditer(texto)][-MAXIMO_BLOCOS_JSON:]:
-        achados.clear()
+        achados.clear(); estranho.clear()
         try:
             raiz, fim = decodificador.raw_decode(texto, inicio)
         except (ValueError, RecursionError):
             continue
-        if not texto[fim:].strip() and _forma_do_backend(raiz, texto[:inicio], prefixo):
+        if not estranho and not texto[fim:].strip() and _forma_do_backend(raiz, texto[:inicio], prefixo):
             return set(achados)
     return None
 
@@ -324,7 +328,7 @@ def ids_conferem(estruturados, textos, prefixo):
         do_texto = set(padrao.findall(texto))
         ocorrencias |= do_texto
         bloco = _ids_do_bloco_final(texto, prefixo)
-        lidos |= do_texto if bloco is None else bloco & do_texto
+        lidos |= bloco if bloco is not None and bloco <= do_texto else do_texto
     return estruturados <= ocorrencias and lidos <= estruturados
 
 

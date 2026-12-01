@@ -185,20 +185,52 @@ class UnidadeTest(unittest.TestCase):
             with self.subTest(prefixo='E', valor=valor):
                 self.assertFalse(ids_conferem({'E001'}, [json.dumps([{'id': 'E001'}, {'id': 'E001', 'evidencia_id': valor}], indent=2)], 'E'))
 
-    def test_valor_com_o_padrao_colado_a_outras_letras_ou_digitos_nao_e_id(self):
-        """A regra de ID é a de sempre (fronteira de palavra): «A100x», «xA100» e «A1000000x» não são o ID A100; a ocorrência solta na prosa também não conta."""
-        for valor in ('A100x', 'xA100', 'A10', 'A_100', 'A100_'):
+    def test_valor_de_chave_de_id_que_nao_e_exatamente_um_id_faz_o_json_nao_ser_o_bloco(self):
+        """P96 (a): o backend grava o ID e nada mais. Valor que tem o padrão de ID mas não é só ele («A100x», «xA100», «A100_») ou que é lista ou
+        objeto: o JSON não é o bloco, e o texto é lido pela regra de 251a238 (o A100 solto na prosa de «Ver A100.» recusa, como lá)."""
+        for valor in ('A100x', 'xA100', 'A100_', 'A100 ', 'A100@v1', ['A100'], {'v': 'A100'}):
             with self.subTest(valor=valor):
                 texto = 'Ver A100.\n\n' + json.dumps({'achados': [{'id': 'A001'}, {'id': 'A002'}, {'id': valor}], 'vinculos': []}, indent=2)
-                self.assertFalse(regra_de_hoje(self.S, [texto], 'A'))  # A100 solto na prosa: 251a238 recusa
+                self.assertFalse(regra_de_hoje(self.S, [texto], 'A'))
+                self.assertFalse(self.conferem([texto]))
+        # sem o A100 solto no texto, as duas regras concordam: o JSON que não é bloco é lido como em 251a238, nem mais nem menos
+        for valor, esperado in (('A100x', True), ('xA100', True), ('A100_', True), (['A100'], False)):
+            with self.subTest(valor=valor, sem_a100_solto=True):
+                texto = 'A001 A002.\n\n' + json.dumps({'achados': [{'id': 'A001'}, {'id': 'A002'}, {'id': valor}], 'vinculos': []}, indent=2)
+                self.assertEqual(regra_de_hoje(self.S, [texto], 'A'), esperado)
+                self.assertEqual(self.conferem([texto]), esperado)
+
+    def test_valor_que_nao_contem_o_padrao_de_id_continua_sendo_bloco(self):
+        """«A10» (curto) e «A_100» não têm o padrão: o JSON continua sendo o bloco, e a prosa com A100 solto não derruba a entrega."""
+        for valor in ('A10', 'A_100', 'a100'):
+            with self.subTest(valor=valor):
+                texto = 'Ver A100.\n\n' + json.dumps({'achados': [{'id': 'A001'}, {'id': 'A002'}, {'id': valor}], 'vinculos': []}, indent=2)
+                self.assertFalse(regra_de_hoje(self.S, [texto], 'A'))
                 self.assertTrue(self.conferem([texto]))
+
+    def test_bloco_que_afirma_id_ausente_do_texto_cru_volta_a_regra_de_251a238(self):
+        """P96 (b): o bloco diz A009 (escrito «\\u0041009», que o texto cru não tem). Ele é lido, mas o que afirma tem de estar no texto: se não está,
+        vale a regra de 251a238 sobre o texto, e o A100 solto na prosa recusa (antes, a interseção com as ocorrências o escondia)."""
+        escrito = '"achados": [{"id": "A001"}, {"id": "A002"}, {"id": "\\u0041009"}], "vinculos": []'
+        for prosa, esperado in (('A001 A002 A100.', False), ('A001 A002.', True)):
+            with self.subTest(prosa=prosa):
+                textos = [prosa + '\n\n{' + escrito + '}']
+                self.assertEqual(self.conferem(textos), esperado)
+                self.assertEqual(regra_de_hoje(self.S, textos, 'A'), esperado)
+        # e o bloco cujo ID está no texto cru continua valendo como estrutura (A100 em prosa não derruba; o inventado na estrutura recusa)
+        self.assertFalse(self.conferem(['A001 A002 A009.\n\n{' + escrito + '}']))
+        self.assertTrue(self.conferem(['A001 A002 A100.\n\n' + bloco('A', sorted(self.S))]))
 
     def test_valor_que_nao_tem_id_ou_chave_que_nao_e_de_id_continua_sem_contar(self):
         texto = 'A001 A002 A100\n\n' + json.dumps({'achados': [{'id': 'A001', 'outro': {'id': 'A002', 'documento_id': 'A100', 'rotulo': 'A100', 'lista': ['A100']}},
                                                                 {'id': 'A002'}], 'vinculos': [{'achado_id': 'A001', 'evidencia_id': 'A100'}]})
         self.assertTrue(self.conferem([texto]))
         self.assertTrue(self.conferem(['A001 A002 A100\n\n' + json.dumps({'achados': [{'id': 100}, {'id': 'A001'}, {'id': 'A002'}], 'vinculos': [{'achado_id': None}]})]))
-        self.assertTrue(self.conferem(['A001 A002 A100\n\n' + json.dumps({'achados': [{'id': 'A001'}, {'id': 'A002'}, {'id': ['a100', 'A10', 'A1']}], 'vinculos': []})]))
+        self.assertTrue(self.conferem(['A001 A002 A100\n\n' + json.dumps({'achados': [{'id': 'A001'}, {'id': 'A002'}, {'id': 'a100'}, {'id': 'A10'}, {'id': 'A1'}], 'vinculos': []})]))
+        # uma lista no lugar do ID não é o que o backend grava: o JSON não é o bloco, e o A100 solto no texto recusa, como em 251a238
+        textos = ['A001 A002 A100\n\n' + json.dumps({'achados': [{'id': 'A001'}, {'id': 'A002'}, {'id': ['a100', 'A10', 'A1']}], 'vinculos': []})]
+        self.assertEqual(self.conferem(textos), regra_de_hoje(self.S, textos, 'A'))
+        self.assertFalse(self.conferem(textos))
 
     # --- a prosa com linhas que abrem { ou [ -----------------------------------------------------------------------------------
     def test_bloco_que_o_modelo_escreve_na_prosa_nao_e_a_estrutura_quando_o_do_backend_vem_depois(self):
@@ -229,6 +261,10 @@ class UnidadeTest(unittest.TestCase):
         quebrado = '[{"id": "A100"}, {"id": "A200"},\nProsa A001 A002.\n\n'
         self.assertTrue(self.conferem([quebrado + bloco('A', sorted(self.S))]))
         self.assertTrue(self.conferem([quebrado + '{"id": "A100"\n' + bloco('A', sorted(self.S))]))
+        # P96: o valor estranho que a candidata quebrada já entregou (lista no lugar do ID) também não veta o bloco que vem depois
+        estranho = '[{"id": ["A100"]}, {"id": "xA100"},\nProsa A001 A002 A100.\n\n'
+        self.assertTrue(self.conferem([estranho + bloco('A', sorted(self.S))]))
+        self.assertFalse(self.conferem([estranho + bloco('A', sorted(self.S), extras=[{'id': 'A100'}])]))
 
     def test_chave_repetida_conta_todos_os_valores(self):
         for texto in ('A001 A002 A100\n\n{"achados": [{"id": "A100", "id": "A001"}, {"id": "A002"}], "vinculos": []}',
@@ -293,6 +329,37 @@ class UnidadeTest(unittest.TestCase):
                     self.assertLess(gasto, 5, f'{nome}: {gasto:.2f}s')
                     self.assertIsInstance(resultado, bool)
         print(f'\n[P92] 200 mil caracteres de chaves: o mais lento levou {mais_lento:.3f}s', file=sys.stderr)
+
+    def test_chave_id_aninhada_fundo_com_varias_candidatas_nao_trava_nem_lanca(self):
+        """P96 (c): sem json.dumps a cada nível, a chave ``id`` aninhada (cada valor é o objeto de dentro) custa um passo por nível, em 1, 5, 25 e 50 candidatas
+        (as linhas que abrem ``{"id":``), com o bloco do backend no fim ou não. Teto folgado (15 s por caso); o medido está abaixo de 1 s."""
+        fim_certo = '\n\n' + json.dumps({'achados': [{'id': 'A001'}], 'vinculos': []})
+
+        def aninhado(profundidade, linhas, carga):
+            passo = max(1, profundidade // linhas)
+            abertura = ''.join(('\n' if k % passo == 0 and k // passo < linhas else '') + '{"id":' for k in range(profundidade))
+            miolo = ','.join([carga] * ((200_000 - 7 * profundidade) // (len(carga) + 1)))
+            return 'x' + abertura + '[' + miolo + ']' + '}' * profundidade + '\nfim'
+
+        mais_lento = 0
+        for profundidade, linhas, carga in ((100, 1, '1'), (900, 1, '1'), (900, 1, '""'), (900, 5, '1'), (900, 25, '1'), (900, 50, '1'), (2500, 1, '1'),
+                                            (2500, 50, '1'), (300, 25, '"A100"')):
+            for sufixo in ('', fim_certo):
+                texto = aninhado(profundidade, linhas, carga) + sufixo
+                with self.subTest(profundidade=profundidade, candidatas=linhas, carga=carga, com_bloco_no_fim=bool(sufixo)):
+                    inicio = time.perf_counter()
+                    resultado = ids_conferem({'A001'}, [texto], 'A')
+                    gasto = time.perf_counter() - inicio
+                    mais_lento = max(mais_lento, gasto)
+                    self.assertLess(gasto, 15, f'{gasto:.2f}s')
+                    self.assertIsInstance(resultado, bool)
+        # o mesmo para evidências (chave id de E)
+        texto = '[\n' + '{"id":' * 900 + '[' + ','.join(['1'] * 90_000) + ']' + '}' * 900 + ']'
+        inicio = time.perf_counter()
+        self.assertIsInstance(ids_conferem({'E001'}, [texto], 'E'), bool)
+        mais_lento = max(mais_lento, time.perf_counter() - inicio)
+        self.assertLess(mais_lento, 15)
+        print(f'\n[P96] chave id aninhada, até 50 candidatas: o mais lento levou {mais_lento:.3f}s', file=sys.stderr)
 
     def test_so_as_ultimas_candidatas_sao_tentadas(self):
         """O bloco do backend é o último a abrir uma linha: com centenas de linhas que abrem { ou [ antes dele, ele ainda é achado."""
