@@ -42,7 +42,8 @@ function montar({sugestoes, quando = {}, permissao = true, listarFalha = false, 
       if (operacao === 'hipoteses-quadro') return {caso: 'alpha', total: 2, divergentes: [], aviso: '', hipoteses: vazio ? [] : [hip('H1', 'sustentada'), hip('H2', 'em_aberto')]};
       if (operacao === 'sugestoes-listar') {
         if (listarFalha) throw Object.assign(new Error('Operação desconhecida.'), {result: {erro: 'Operação desconhecida.', codigo: 'operacao_desconhecida'}});
-        const lista = estado.filter(s => s.quadro === dados.quadro && s.estado !== 'confirmada');
+        // como o de verdade com incluir_decididas: as confirmadas voltam na lista (a tela as separa); a contagem é só das abertas e das descartadas
+        const lista = estado.filter(s => s.quadro === dados.quadro && (dados.incluir_decididas || s.estado !== 'confirmada'));
         return {caso: 'alpha', quadro: dados.quadro, contagem: {abertas: lista.filter(s => s.estado === 'aberta').length, descartadas: lista.filter(s => s.estado === 'descartada').length}, sugestoes: lista,
           ...(semCandidatos ? {sem_candidatos: semCandidatos} : {})};
       }
@@ -393,4 +394,81 @@ test('o motivo só aparece com o quadro vazio de sugestões: com sugestão abert
   const caixa = filtrado.$('quadros-tempo').querySelector('#tempo-tipo-fato'); caixa.checked = true; caixa.dispatchEvent(new Evento('change', {bubbles: true})); await espera(filtrado);
   assert.match(texto(filtrado.$('quadros-tempo')), /Nenhum acontecimento tem os tipos de data escolhidos/, 'o filtro valeu');
   assert.equal(linha(filtrado, 'tempo').length, 0, 'com filtro de tipos a mensagem é outra: o motivo não se aplica');
+});
+
+// === P98, B1 da Coruja: a linha não diz «não sugeriu nada» quando uma análise igual ou mais nova sugeriu (em qualquer estado) ===
+const deRodada = (s, rodada, em) => ({...s, analise: {...ANALISE, rodada, em_utc: em}});
+const confirmada = (s, rodada, em) => ({...deRodada(s, rodada, em), estado: 'confirmada', decisao: {item_id: 'P' + 'f'.repeat(32), por: 'Ana Lima', em_utc: em, corrigida: false}});
+const SEM_R002 = [{rodada: 'R002', em_utc: EM, motivo: MOTIVO}];
+
+test('B1: sugestão confirmada de rodada mais nova (o item depois tirado do quadro): a linha não aparece, no mapa e nas hipóteses', async () => {
+  const mapa = montar({sugestoes: [confirmada(PESSOA(), 'R003', '2026-12-01T19:30:00+00:00')], vazio: true, semCandidatos: SEM_R002}); await abrirAba(mapa, 'mapa');
+  assert.equal(linha(mapa, 'mapa').length, 0, 'mapa');
+  const hip = {...confirmada(HIPOTESE(), 'R003', '2026-12-01T19:30:00+00:00')};
+  const hipoteses = montar({sugestoes: [hip], vazio: true, semCandidatos: SEM_R002}); await abrirAba(hipoteses, 'hipoteses');
+  assert.equal(linha(hipoteses, 'hipoteses').length, 0, 'hipóteses');
+  const tempo = montar({sugestoes: [confirmada(EVENTO(), 'R003', '2026-12-01T19:30:00+00:00')], vazio: true, semCandidatos: SEM_R002}); await abrirAba(tempo, 'tempo');
+  assert.equal(linha(tempo, 'tempo').length, 0, 'linha do tempo');
+});
+
+test('B1: sugestão de rodada IGUAL em qualquer estado (aberta, descartada, confirmada) apaga a linha; de rodada MAIS ANTIGA não', async () => {
+  for (const estado of ['aberta', 'descartada', 'confirmada']) {
+    const s = estado === 'confirmada' ? confirmada(PESSOA(), 'R002', EM) : {...deRodada(PESSOA(), 'R002', EM), estado};
+    const m = montar({sugestoes: [s], vazio: true, semCandidatos: SEM_R002}); await abrirAba(m, 'mapa');
+    assert.equal(linha(m, 'mapa').length, 0, `${estado} de R002`);
+  }
+  // (no mapa e nas hipóteses a descartada já tira o estado vazio; a linha do tempo mostra o estado vazio e a linha, pois a descartada não entra na linha)
+  for (const estado of ['descartada', 'confirmada']) {
+    const s = estado === 'confirmada' ? confirmada(EVENTO(), 'R001', '2026-11-20T09:05:00+00:00') : {...deRodada(EVENTO(), 'R001', '2026-11-20T09:05:00+00:00'), estado};
+    const m = montar({sugestoes: [s], vazio: true, semCandidatos: SEM_R002}); await abrirAba(m, 'tempo');
+    assert.equal(linha(m, 'tempo').length, 1, `${estado} de R001 (mais antiga que a entrada R002): a linha é verdadeira`);
+  }
+  const igual = montar({sugestoes: [{...deRodada(EVENTO(), 'R002', EM), estado: 'descartada'}], vazio: true, semCandidatos: SEM_R002}); await abrirAba(igual, 'tempo');
+  assert.equal(linha(igual, 'tempo').length, 0, 'descartada de R002 na linha do tempo');
+});
+
+test('B1: ids fora do padrão comparam pela data; sem como comparar, a linha some', async () => {
+  const sem = [{rodada: 'rodada-b', em_utc: EM, motivo: MOTIVO}];
+  const antiga = montar({sugestoes: [{...deRodada(EVENTO(), 'rodada-a', '2026-11-20T09:05:00+00:00'), estado: 'descartada'}], vazio: true, semCandidatos: sem}); await abrirAba(antiga, 'tempo');
+  assert.equal(linha(antiga, 'tempo').length, 1, 'mais antiga pela data');
+  const nova = montar({sugestoes: [{...deRodada(EVENTO(), 'rodada-c', '2026-12-02T09:05:00+00:00'), estado: 'descartada'}], vazio: true, semCandidatos: sem}); await abrirAba(nova, 'tempo');
+  assert.equal(linha(nova, 'tempo').length, 0, 'mais nova pela data');
+  const semData = montar({sugestoes: [{...deRodada(EVENTO(), 'rodada-c', null), estado: 'descartada'}], vazio: true, semCandidatos: [{rodada: 'rodada-b', em_utc: null, motivo: MOTIVO}]}); await abrirAba(semData, 'tempo');
+  assert.equal(linha(semData, 'tempo').length, 0, 'sem como comparar: some');
+});
+
+test('R1: tipo de data com nome do protótipo ou com marcação não vira função nem HTML: sai o código, como texto', async () => {
+  for (const tipo of ['constructor', '__proto__', 'toString', 'hasOwnProperty', '<b>x</b>', '{rodada}']) {
+    const sug = comDatas([{tipo: 'fato', valor: '2025-03-10', aproximada: false, fonte: 0, observacao: ''}, {tipo, valor: '2026', aproximada: true, fonte: 0, observacao: ''}]);
+    const m = montar({sugestoes: [sug]}); await abrirAba(m, 'tempo');
+    const painel = m.$('quadros-tempo');
+    assert.ok(painel.querySelector('.tempo-abrir').getAttribute('aria-label').includes(`; ${tipo}: 2026, `), tipo);
+    assert.ok(texto(painel.querySelector('.tempo-cartao-texto .sugestao-datas')).startsWith(`${tipo}: 2026`), tipo);
+    assert.equal(painel.querySelectorAll('b').length, 0, `${tipo}: nenhum elemento a mais`);
+    assert.deepEqual(m.erros, [], tipo);
+  }
+});
+
+test('R2: o motivo longo é cortado na tela em 500 caracteres, com reticências, sem partir um caractere', async () => {
+  const longo = `${'a'.repeat(499)}😀${'b'.repeat(20000)}`;
+  const m = montar({sugestoes: [], vazio: true, semCandidatos: [{rodada: 'R002', em_utc: EM, motivo: longo}]}); await abrirAba(m, 'mapa');
+  const motivo = linha(m, 'mapa')[0].querySelector('.sugestoes-motivo').textContent;
+  assert.equal([...motivo].length, 501);
+  assert.ok(motivo.endsWith('😀…'), 'termina inteiro, com as reticências');
+  const exato = 'c'.repeat(500);
+  const n = montar({sugestoes: [], vazio: true, semCandidatos: [{rodada: 'R002', em_utc: EM, motivo: exato}]}); await abrirAba(n, 'mapa');
+  assert.equal(linha(n, 'mapa')[0].querySelector('.sugestoes-motivo').textContent, exato, 'com 500 não corta');
+});
+
+test('R3: entrada malformada não produz linha nenhuma (e não derruba a tela)', async () => {
+  for (const ruim of [[1, 2], 'texto', 7, {rodada: 7, em_utc: EM, motivo: 'm'}, {rodada: '', em_utc: EM, motivo: 'm'}, {rodada: 'R'.repeat(41), em_utc: EM, motivo: 'm'}, {em_utc: EM, motivo: 'm'},
+    {rodada: 'R002', em_utc: EM, motivo: {a: 1}}, {rodada: 'R002', em_utc: EM, motivo: 5}, {rodada: 'R002', em_utc: '<img>', motivo: 'm'}, {rodada: 'R002', em_utc: 20261201, motivo: 'm'}]) {
+    const m = montar({sugestoes: [], vazio: true, semCandidatos: [ruim]}); await abrirAba(m, 'mapa');
+    assert.equal(linha(m, 'mapa').length, 0, JSON.stringify(ruim));
+    assert.equal(m.$('quadros-mapa').querySelectorAll('.quadro-estado').length, 1, 'o estado vazio continua');
+    assert.deepEqual(m.erros, []);
+  }
+  // a entrada ruim na frente não deixa passar a seguinte: só a primeira vale
+  const m = montar({sugestoes: [], vazio: true, semCandidatos: [{rodada: 7}, {rodada: 'R001', em_utc: EM, motivo: MOTIVO}]}); await abrirAba(m, 'mapa');
+  assert.equal(linha(m, 'mapa').length, 0);
 });

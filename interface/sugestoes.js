@@ -53,8 +53,9 @@ window.Quadros.sugestoes = (() => {
   }
   // Tipos de data como o servidor os rotula (linha-tempo-listar: tipos_data); a linha do tempo os entrega aqui ao carregar. Sem rótulo, o código.
   let rotulosData = {};
-  const definirTipos = tipos => { rotulosData = tipos || {}; };
-  const rotuloData = codigo => t(rotulosData[codigo] || codigo);
+  const definirTipos = tipos => { rotulosData = tipos && typeof tipos === 'object' && !Array.isArray(tipos) ? tipos : {}; };
+  // Só rótulo próprio e em texto: «constructor», «__proto__» e afins não saem do protótipo do objeto (R1 da Coruja).
+  const rotuloData = codigo => { const c = String(codigo ?? ''); const r = Object.hasOwn(rotulosData, c) ? rotulosData[c] : null; return t(typeof r === 'string' && r ? r : c); };
   const datasDe = sug => (Array.isArray(sug.campos?.datas) ? sug.campos.datas : []).filter(d => d && d.valor);
   // Um acontecimento com período traz várias datas, cada uma com o seu tipo: «Início de vigência: 10 mar 2025, data exata; Fim de vigência: 2026, …». Uma só data fica como sempre.
   const datasTexto = sug => { const datas = datasDe(sug); return datas.length > 1 ? datas.map(d => `${rotuloData(d.tipo)}: ${dataLegivel(d)}`).join('; ') : datas.length ? dataLegivel(datas[0]) : ''; };
@@ -269,14 +270,31 @@ window.Quadros.sugestoes = (() => {
   // Por que não há sugestões (P98): a síntese registra, por rodada, o motivo de não ter proposto nada. Só no estado vazio do quadro, e só quando o servidor mandou o campo.
   // O motivo do modelo é texto não confiável: entra como nó de texto (dado), nunca como HTML, sem link; os dois textos fixos do servidor ganham o inglês.
   const MOTIVOS_FIXOS = ['motivo não informado', 'motivo omitido: trazia CPF ou CNPJ'];
+  // O servidor manda só a entrada da rodada publicada MAIS NOVA, e só se ela não propôs nada; a tela se defende também: some se houver sugestão, em qualquer estado
+  // (aberta, descartada, confirmada, com o item depois tirado do quadro), de rodada igual ou mais nova que a da entrada (B1 da Coruja).
+  const TETO_MOTIVO = 500;
+  const numeroRodada = id => { const m = /^R(\d+)$/i.exec(String(id ?? '').trim()); return m ? Number(m[1]) : null; };
+  const instante = iso => { const d = iso ? new Date(iso) : null; return d && !Number.isNaN(d.getTime()) ? d.getTime() : null; };
+  // A sugestão é de rodada anterior à da entrada? Só então não desmente a linha. Sem como comparar (ids fora do padrão e sem data), conta como não anterior: a linha some.
+  function anteriorA(sug, entrada) {
+    const a = numeroRodada(sug.analise?.rodada), b = numeroRodada(entrada.rodada);
+    if (a !== null && b !== null) return a < b;
+    const x = instante(sug.analise?.em_utc), y = instante(entrada.em_utc);
+    return x !== null && y !== null && x < y;
+  }
+  // Entrada malformada não vira linha: precisa ser objeto com rodada em texto curto, motivo em texto (ou ausente) e em_utc nulo ou data legível.
+  const entradaValida = e => !!e && typeof e === 'object' && !Array.isArray(e) && typeof e.rodada === 'string' && e.rodada.trim() !== '' && e.rodada.trim().length <= 40
+    && (e.motivo === undefined || e.motivo === null || typeof e.motivo === 'string') && (e.em_utc === undefined || e.em_utc === null || (typeof e.em_utc === 'string' && instante(e.em_utc) !== null));
   function semCandidatos(S) {
     const entrada = S?.semCandidatos?.[0];
-    if (!entrada || S.abertas?.length || S.descartadas?.length) return null;
-    const em = entrada.em_utc ? new Date(entrada.em_utc) : null, rodada = typeof entrada.rodada === 'string' ? entrada.rodada.trim() : '';
-    const bruto = typeof entrada.motivo === 'string' ? entrada.motivo.trim() : '';
+    if (!entradaValida(entrada) || (S.sugestoes || []).some(s => !anteriorA(s, entrada))) return null;
+    const rodada = entrada.rodada.trim(), tem = entrada.em_utc != null;
+    let bruto = typeof entrada.motivo === 'string' ? entrada.motivo.trim() : '';
     const fixo = !bruto ? 'motivo não informado' : MOTIVOS_FIXOS.includes(bruto) ? bruto : null;
+    // texto do modelo com teto na tela (por pontos de código, sem partir um par substituto); o resto fica no servidor
+    const pontos = [...bruto]; if (pontos.length > TETO_MOTIVO) bruto = `${pontos.slice(0, TETO_MOTIVO).join('').trimEnd()}…`;
     const linha = element('p', undefined, 'small sugestoes-sem-candidatos');
-    linha.append(element('span', em && !Number.isNaN(em.getTime()) && rodada ? t('A análise de {dia}, às {hora} (rodada {rodada}) não sugeriu nada.', {dia: dia(entrada.em_utc), hora: hora(entrada.em_utc), rodada}) : t('A análise não sugeriu nada.')),
+    linha.append(element('span', tem ? t('A análise de {dia}, às {hora} (rodada {rodada}) não sugeriu nada.', {dia: dia(entrada.em_utc), hora: hora(entrada.em_utc), rodada}) : t('A análise não sugeriu nada.')),
       ' ', element('span', `${t('Motivo:')} `, 'sugestoes-motivo-rotulo'), fixo ? element('span', t(fixo)) : dado('span', bruto, 'sugestoes-motivo'));
     return linha;
   }
