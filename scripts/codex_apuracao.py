@@ -251,6 +251,16 @@ def limitar_texto(texto: str, limite: int = LIMITE_RESULTADO) -> str:
     return texto[:limite] + f'\n[resultado truncado: {len(texto)} caracteres; refine a consulta ou leia um trecho menor]'
 
 
+def para_o_modelo(resultado, acao, pipeline):
+    """What the model receives of a tool's result (P93), in a round frozen with MESA.md 1.5.0 or later; before it, the whole
+    result. Only here, on the way to the model: the round's record, the screen, the index and the checks keep the whole."""
+    if pipeline is None or not pipeline.enxuto():
+        return resultado
+    if acao == 'guardar':
+        return pipeline.recibo_curto(resultado)
+    return resultado
+
+
 def limitar_argumentos(args):
     bruto = json.dumps(args, ensure_ascii=False)
     if len(bruto) <= LIMITE_ARGUMENTOS:
@@ -1522,8 +1532,11 @@ class Conversas:
             try:
                 if params.get('tool') != 'consultar_acervo' or params.get('namespace'):
                     raise ValueError('Ferramenta não autorizada.')
-                result, images = self.ferramenta(identifier, params['arguments'])
-                content = [{'type': 'inputText', 'text': limitar_texto(json.dumps(result, ensure_ascii=False))}] + images
+                ctx = self.contexts[identifier]
+                with ctx['tool_lock']:  # the pipeline's receipt is that of this call, not of another one
+                    result, images = self.ferramenta(identifier, params['arguments'])
+                    enviado = para_o_modelo(result, params['arguments'].get('acao'), ctx.get('pipeline'))
+                content = [{'type': 'inputText', 'text': limitar_texto(json.dumps(enviado, ensure_ascii=False))}] + images
                 answer = {'success': result.get('estado') != 'erro_consulta', 'contentItems': content}
             except Exception as exc:
                 self._event(identifier, 'aviso', registrar_falha(exc, publica='Falha ao executar a ferramenta de consulta.'))

@@ -1,4 +1,4 @@
-# Apuracao v1 online - fluxo completo v1.6.1
+# Apuracao v1 online - fluxo completo v1.6.2
 
 Procedimento por estados. Carregar este roteiro nao fornece uma pergunta editorial.
 

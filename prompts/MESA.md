@@ -48,6 +48,8 @@ Nesses casos, cumpra as etapas sem buscar fora do escopo, guarde a geração ini
 
 O backend pede cada etapa num turno próprio, nesta ordem: `inventario`, `plano`, `busca`, `geracao_inicial`, `revisao` e `sintese`. Numa continuidade com documentos novos, vem ainda uma `comparacao`. Entregue cada etapa com `acao=guardar` e o formato pedido no turno. Não pule nem repita etapas, e faça o fluxo inteiro também em complementos curtos.
 
+O recibo de `guardar` é curto: diz o que foi aceito e, em `ids`, os IDs que o backend deu, na ordem da sua entrega. Os achados, as evidências, as referências e o papel de cada evidência (`vinculos`) vêm nos dados do turno da etapa seguinte.
+
 - A geração inicial é guardada antes da revisão, e nenhuma etapa reescreve a anterior: correção é versão nova.
 - A revisão é feita pela mesma IA. Ela não é independente nem humana.
 - Relato sem suporte não passa à síntese como fato. Se nada estiver sustentado, a síntese declara a insuficiência.
@@ -150,4 +152,5 @@ Em guardar, texto é uma STRING JSON:
 - Desde a 1.4.0 (R1, R12 e R14 da Lupa): `decisao_colegiada` na síntese (aceito no primeiro nível da entrega, com os três valores), `buscas` em cada revisão com `acao=pendencia` (dentro do item, que o validador lê campo a campo) e o mapa de páginas (`paginas_sem_corpo`, `paginas_imagem_a_conferir`) na cobertura, que é saída da ferramenta. O código que os confere vale só para rodadas que congelaram a 1.4.0 ou depois; as anteriores seguem como estão. Com `decisao_colegiada` "nao_ha", a conferência do briefing recusa o desfecho sem sujeito (`conferencia_briefing.desfecho_sem_sujeito`, R12).
 - A 1.4.2 (decisão (c) do Maestro sobre a R1 da Coruja em 6ce883a) faz o inventário dar, por documento, a contagem e até 10 páginas de cada lista, com "e mais N" no resto: na Sinfra, D001 (44 páginas com imagem a conferir), D009 (39) e D002 (16) passam de 10; em Paranaíta, nenhum. O mapa da cobertura não muda.
 - A 1.4.1 acrescenta à 1.4.0 (integrada com os prompts 1.6.0) a frase que anuncia ao modelo a recusa do desfecho sem sujeito e o `decisao_colegiada` obrigatório. O código desde a 1.4.0 vale para as duas; uma rodada congelada na 1.4.0 recebe a mesma conferência sem ter lido o anúncio.
+- A 1.5.0 (P93) diz cada coisa uma vez ao modelo: o recibo de `guardar` deixa de repetir o que o turno da etapa seguinte leva (`codex_apuracao.para_o_modelo`, `fluxo_codex.recibo_curto`), e os dados das etapas passam a trazer os `vinculos`. Vale só para as rodadas que a congelaram; nas outras, o resultado vai inteiro. O registro da rodada, a tela e as conferências têm sempre o resultado inteiro.
 - O destino `fora_do_briefing` e a seção "Outros achados sustentados" são conferidos pelo validador (`registros_achados.secao_fora_do_briefing`), e a conferência do briefing contra os achados está em `scripts/conferencia_briefing.py`.

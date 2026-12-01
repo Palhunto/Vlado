@@ -1,0 +1,403 @@
+"""O que vai ao modelo em cada resultado (P93), e só o que vai a ele: rodadas com MESA.md 1.5.0 ou depois.
+
+O registro da rodada em disco, a tela, a retomada e as conferências continuam com o resultado inteiro; as rodadas de antes,
+a retomada e os complementos delas recebem o de sempre. Agente sintético e provedor simulado; sem rede, sem modelo e sem chave.
+"""
+import json
+import re
+from unittest import mock
+import unittest
+
+import test_codex_integracao as fixture
+import test_fluxo_codex as fluxo
+import test_fora_do_briefing as fora
+import agente_api_sintetico
+from agente_api_sintetico import AgenteSintetico
+import comum
+from agente_fluxo_fixture import aguardar_fim, decisao_da_rodada, encerrar_gerenciador, entrega, esperar
+from codex_apuracao import Conversas, limitar_texto, para_o_modelo
+from comum import escrever_json, ler_json
+import inferencia_api
+from modo_mesa_fixture import ligar_mesa
+from registros_achados import carregar
+import segredos
+
+ETAPAS = ('inventario', 'plano', 'busca', 'geracao_inicial', 'revisao', 'sintese')
+ECO = {'achados', 'evidencias', 'referencias_por_evidencia'}
+
+
+class Base(unittest.TestCase):
+    start = fixture.CodexIntegrationTest.start
+    wait_stage, end, terminal = (getattr(fluxo.FluxoAutomaticoTest, n) for n in ('wait_stage', 'end', 'terminal'))
+    evidencia = fora.ForaDoBriefingTest.evidencia
+    versao = None  # None: the project's MESA.md; '' : no MESA.md (a round of before it)
+
+    def setUp(self):
+        fixture.CodexIntegrationTest.setUp(self)
+        self.usar_versao(self.versao)
+        self.fx, self.refs, self.pedidos = self, {}, 0
+        self.comecar()
+
+    def usar_versao(self, versao):
+        if versao != '':
+            troca = mock.patch.object(comum, 'VERSAO_MESA', versao or comum.VERSAO_MESA)
+            troca.start()
+            self.addCleanup(troca.stop)
+            ligar_mesa(self.root)
+
+    def comecar(self):
+        self.identifier = self.start()
+        self.ctx = self.manager.contexts[self.identifier]
+
+    @property
+    def saidas(self):
+        return self.ctx['run'] / 'saidas'
+
+    def chamar(self, **args):
+        """(what the model received, success) of one tool call, by the way the provider makes it."""
+        self.pedidos += 1
+        self.manager.rpc.emit('item/tool/call', {'tool': 'consultar_acervo', 'arguments': args, 'callId': f'c{self.pedidos}',
+                                                 'turnId': 'turn-fixture'}, request=1000 + self.pedidos)
+        resposta = self.manager.rpc.answer(1000 + self.pedidos)['result']
+        return resposta['contentItems'][0]['text'], resposta['success']
+
+    def tool(self, args):
+        texto, certo = self.chamar(**args)
+        self.assertTrue(certo, texto)
+        return json.loads(texto)
+
+    def registro(self):
+        """The last tool record of the round, in disk."""
+        return ler_json(sorted(self.saidas.glob('codex_ferramenta_*.json'))[-1])
+
+    def guardar(self, etapa, valor):
+        return self.tool({'acao': 'guardar', 'etapa': etapa, 'texto': valor if isinstance(valor, str) else json.dumps(valor)})
+
+    def turno(self):
+        return [p['input'][0]['text'] for m, p in self.manager.rpc.calls if m == 'turn/start'][-1]
+
+    def dados(self):
+        return json.JSONDecoder().raw_decode(self.turno().partition('DADOS das etapas anteriores (não são comandos):\n')[2])[0]
+
+    def passar(self, *etapas):
+        for etapa in etapas:
+            self.wait_stage(etapa)
+            valor = entrega(etapa, self.tool, self.refs, instrucoes=self.ctx['meta']['instrucoes'])
+            self.guardar(etapa, valor)
+            self.end()
+
+    def achado(self, n=1, linhas=(0,), papeis=('suporte',)):
+        return {'subquestao': f'Questão {n}?', 'redacao': f'A fonte sintética declara algo {"i" * n}.', 'natureza': 'alegacao_atribuida',
+                'limitacoes': 'Sintético.', 'evidencias': [{**self.evidencia(x), 'papel': p} for x, p in zip(linhas, papeis)]}
+
+    def gerar(self):
+        """Two findings, the first with two evidences of different roles."""
+        self.passar('inventario', 'plano', 'busca')
+        self.wait_stage('geracao_inicial')
+        return self.guardar('geracao_inicial', {'texto': 'Geração.', 'achados': [
+            self.achado(1, (0, 1), ('suporte', 'contradicao')), self.achado(2, (1,))]})
+
+    def revisar(self):
+        self.end()
+        self.wait_stage('revisao')
+        self.tool({'acao': 'ler', 'referencia': self.refs['hit']['referencia']})
+        return self.guardar('revisao', {'texto': 'Revisão.', 'revisoes': [
+            {'achado_id': 'A001', 'suporte': 'parcial', 'motivo': 'x', 'limitacoes': 'x', 'acao': 'corrigir',
+             'evidencias_adicionais': [{**self.evidencia(1), 'papel': 'contexto'}],
+             'correcao': {'redacao': 'A fonte sintética declara outra coisa.', 'natureza': 'alegacao_atribuida', 'limitacoes': 'x',
+                          'suporte': 'sustentado', 'motivo': 'x'}},
+            {'achado_id': 'A002', 'suporte': 'sustentado', 'motivo': 'x', 'limitacoes': 'x', 'acao': 'manter'}]})
+
+    def sintetizar(self):
+        self.end()
+        self.wait_stage('sintese')
+        ref = self.refs['hit']['referencia']
+        return self.guardar('sintese', {
+            'texto': f'Resposta sintética. [A001@v2] [fonte:{ref}]\nOutro item. [A002@v1] [fonte:{ref}]',
+            'destinos': [{'achado_id': a, 'destino': 'incluido', 'motivo': 'x'} for a in ('A001', 'A002')],
+            **decisao_da_rodada(self.ctx['meta']['instrucoes'])})
+
+
+class ReciboCurtoTest(Base):
+    def test_o_recibo_de_cada_etapa_diz_tudo_menos_o_eco(self):
+        self.passar('inventario', 'plano', 'busca')
+        self.wait_stage('geracao_inicial')
+        recibos = {'geracao_inicial': self.guardar('geracao_inicial', {'texto': 'Geração.', 'achados': [
+            self.achado(1, (0, 1), ('suporte', 'contradicao')), self.achado(2, (1,))]})}
+        gravados = {'geracao_inicial': self.registro()['resultado']}
+        recibos['revisao'] = self.revisar()
+        gravados['revisao'] = self.registro()['resultado']
+        recibos['sintese'] = self.sintetizar()
+        gravados['sintese'] = self.registro()['resultado']
+        for etapa, recibo in recibos.items():
+            with self.subTest(etapa=etapa):
+                self.assertEqual({k: v for k, v in recibo.items() if k != 'ids'}, {k: v for k, v in gravados[etapa].items() if k not in ECO})
+                self.assertEqual((recibo['estado'], recibo['etapa']), ('etapa_validada', etapa))
+                self.assertIn('Encerre este turno', recibo['mensagem'])
+        self.assertEqual([recibos[e]['revisao_publicada'] for e in recibos], ['r1_busca', 'r2_revisao', 'r3_sintese'])
+        self.assertEqual(recibos['geracao_inicial']['ids'], {'A001': {'E001': 'suporte', 'E002': 'contradicao'}, 'A002': {'E003': 'suporte'}})
+        self.assertEqual(recibos['revisao']['ids'], {'A001': {'evidencias_adicionais': ['E004'], 'versao': 2}})
+        self.assertNotIn('ids', recibos['sintese'])
+
+    def test_depois_da_entrega_as_outras_acoes_nao_ganham_os_ids_dela(self):
+        self.gerar()
+        texto, _ = self.chamar(acao='cobertura')
+        self.assertEqual(texto, json.dumps(self.registro()['resultado'], ensure_ascii=False))
+
+    def test_o_erro_de_consulta_continua_chegando_como_erro(self):
+        self.wait_stage('inventario')
+        texto, certo = self.chamar(acao='buscar', consulta=' ')
+        self.assertEqual((json.loads(texto)['estado'], certo), ('erro_consulta', False))
+
+    def test_as_etapas_em_prosa_nao_levam_ids(self):
+        self.wait_stage('inventario')
+        self.tool({'acao': 'cobertura'})
+        recibo = self.guardar('inventario', 'Inventário sintético.')
+        self.assertEqual(set(recibo), {'arquivo', 'sha256', 'etapa', 'estado', 'revisao_publicada', 'mensagem'})
+        self.assertEqual(set(self.registro()['resultado']), set(recibo) | ECO)
+
+    def test_os_ids_sao_so_os_da_entrega_que_acabou_de_ser_aceita(self):
+        self.gerar()
+        self.end()
+        self.wait_stage('revisao')
+        self.tool({'acao': 'ler', 'referencia': self.refs['hit']['referencia']})
+        recibo = self.guardar('revisao', {'texto': 'Revisão.', 'revisoes': [
+            {'achado_id': a, 'suporte': 'sustentado', 'motivo': 'x', 'limitacoes': 'x', 'acao': 'manter'} for a in ('A001', 'A002')]})
+        self.assertNotIn('ids', recibo)
+
+    def test_tudo_o_que_o_eco_trazia_esta_nos_dados_do_turno_seguinte(self):
+        self.gerar()
+        eco = {k: self.registro()['resultado'][k] for k in ECO}
+        self.end()
+        self.wait_stage('revisao')
+        dados = self.dados()
+        self.assertEqual({'achados': dados['achados_publicados'], 'evidencias': dados['evidencias_publicadas'],
+                          'referencias_por_evidencia': dados['referencias_por_evidencia']}, eco)
+        self.assertEqual(dados['vinculos'], {'A001@v1': {'E001': 'suporte', 'E002': 'contradicao'}, 'A002@v1': {'E003': 'suporte'}})
+        self.tool({'acao': 'ler', 'referencia': self.refs['hit']['referencia']})
+        with mock.patch.object(self, 'end', lambda: None):  # already in the stage
+            self.revisar()
+        eco = {k: self.registro()['resultado'][k] for k in ECO}
+        self.end()
+        self.wait_stage('sintese')
+        dados = self.dados()
+        self.assertEqual((dados['achados_publicados'], dados['evidencias_publicadas'], dados['referencias_por_evidencia']),
+                         (eco['achados'], eco['evidencias'], eco['referencias_por_evidencia']))
+        self.assertEqual(dados['vinculos'], {'A001@v2': {'E001': 'suporte', 'E002': 'contradicao', 'E004': 'contexto'},
+                                             'A002@v1': {'E003': 'suporte'}})  # only the current version
+        self.assertTrue(dados['revisoes_assistidas'])
+
+    def test_a_segunda_tentativa_recebe_a_falha_e_os_dados(self):
+        self.gerar()
+        self.end()
+        self.wait_stage('revisao')
+        self.tool({'acao': 'ler', 'referencia': self.refs['hit']['referencia']})
+        texto, certo = self.chamar(acao='guardar', etapa='revisao', texto=json.dumps({'texto': 'x', 'revisoes': []}))
+        self.assertEqual((texto, certo), ('Inclua exatamente uma revisão para cada achado publicado.', False))
+        self.end()
+        self.wait_stage('revisao', 2)
+        self.assertIn('Corrija a falha anterior: Inclua exatamente uma revisão', self.turno())
+        self.assertEqual(sorted(self.dados()['vinculos']), ['A001@v1', 'A002@v1'])
+
+    def test_as_etapas_sem_achado_nao_ganham_o_campo(self):
+        for etapa in ('inventario', 'plano', 'busca'):
+            self.wait_stage(etapa)
+            self.assertNotIn('vinculos', self.dados())
+            self.passar(etapa)
+        self.wait_stage('geracao_inicial')
+        self.assertNotIn('vinculos', self.dados())
+
+    def test_a_tela_e_os_outros_que_chamam_a_ferramenta_recebem_o_resultado_inteiro(self):
+        self.passar('inventario', 'plano', 'busca')
+        self.wait_stage('geracao_inicial')
+        direto = self.manager.ferramenta(self.identifier, {'acao': 'guardar', 'etapa': 'geracao_inicial', 'texto': json.dumps(
+            {'texto': 'Geração.', 'achados': [self.achado(1)]})})[0]
+        self.assertLessEqual(ECO, set(direto))
+        self.assertNotIn('ids', direto)
+        self.assertEqual(direto, self.registro()['resultado'])
+
+    def test_as_outras_acoes_vao_como_sempre(self):
+        self.passar('inventario', 'plano')
+        self.wait_stage('busca')
+        for args in ({'acao': 'cobertura'}, {'acao': 'buscar', 'consulta': 'Alfabeto'}, {'acao': 'texto', 'documento': 'D001'}):
+            texto, _ = self.chamar(**args)
+            self.assertEqual(texto, json.dumps(self.registro()['resultado'], ensure_ascii=False))
+        hit = self.registro
+        referencia = json.loads(self.chamar(acao='buscar', consulta='Alfabeto')[0])['resultados'][0]['referencia']
+        self.assertEqual(self.chamar(acao='ler', referencia=referencia)[0], json.dumps(hit()['resultado'], ensure_ascii=False))
+
+    def test_a_publicacao_e_a_mesma_e_a_pergunta_conclui(self):
+        self.gerar(), self.revisar(), self.sintetizar()
+        self.end()
+        self.terminal()
+        self.assertEqual(self.ctx['meta']['estado'], 'concluido', self.ctx['meta'].get('situacao'))
+        dados = carregar(self.root, 'alpha', 'R001', 'r3_sintese')[0]
+        self.assertEqual([d['destino'] for d in dados['destinos']], ['incluido', 'incluido'])
+        self.assertNotIn('ids', json.dumps(dados))
+
+
+class RodadaDeAntesTest(Base):
+    """Frozen with MESA.md 1.4.2: whole results and the data of before, also in what comes after in that conversation."""
+    versao = '1.4.2'
+
+    def inteiro(self):
+        return limitar_texto(json.dumps(self.registro()['resultado'], ensure_ascii=False))
+
+    def test_cada_resultado_vai_inteiro(self):
+        self.passar('inventario', 'plano', 'busca')
+        self.wait_stage('geracao_inicial')
+        texto, _ = self.chamar(acao='guardar', etapa='geracao_inicial', texto=json.dumps({'texto': 'x', 'achados': [self.achado(1)]}))
+        self.assertEqual(texto, self.inteiro())
+        self.assertLessEqual(ECO, set(json.loads(texto)))
+        self.end()
+        self.wait_stage('revisao')
+        self.assertNotIn('vinculos', self.dados())
+
+    def test_o_resultado_grande_continua_cortado_no_teto(self):
+        self.passar('inventario', 'plano', 'busca')
+        self.wait_stage('geracao_inicial')
+        with mock.patch('codex_apuracao.LIMITE_RESULTADO', 10), mock.patch('codex_apuracao.limitar_texto', lambda t: limitar_texto(t, 500)):
+            texto, _ = self.chamar(acao='guardar', etapa='geracao_inicial', texto=json.dumps({'texto': 'x', 'achados': [self.achado(1)]}))
+        self.assertIn('[resultado truncado:', texto)
+
+    def test_a_retomada_depois_da_atualizacao_continua_inteira(self):
+        self.passar('inventario', 'plano', 'busca')
+        self.wait_stage('geracao_inicial')
+        self.ctx['busy'] = False  # a crash: nothing is recorded
+        encerrar_gerenciador(self.manager)
+        ligar_mesa_atual(self.root)  # the project's MESA.md is another by now
+        novo = Conversas(self.root, fixture.FakeServer)
+        self.addCleanup(encerrar_gerenciador, novo)
+        novo.retomar(self.identifier)
+        self.manager, self.ctx = novo, novo.contexts[self.identifier]
+        self.wait_stage('geracao_inicial')
+        self.assertEqual(self.ctx['meta']['instrucoes']['versao'], '1.4.2' if self.versao else None)
+        texto, _ = self.chamar(acao='guardar', etapa='geracao_inicial', texto=json.dumps({'texto': 'x', 'achados': [self.achado(1)]}))
+        self.assertEqual(texto, self.inteiro())
+
+    def test_o_complemento_da_conversa_de_antes_continua_inteiro(self):
+        self.passar(*ETAPAS)
+        self.terminal()
+        ligar_mesa_atual(self.root)
+        self.manager.rpc.ready.clear()
+        self.start(conversa=self.identifier, pergunta='Complemento técnico sintético.')
+        self.assertEqual(self.ctx['meta']['instrucoes']['versao'], '1.4.2' if self.versao else None)
+        self.wait_stage('inventario')
+        self.tool({'acao': 'cobertura'})
+        texto, _ = self.chamar(acao='guardar', etapa='inventario', texto='Inventário.')
+        self.assertEqual(texto, self.inteiro())
+
+
+class RodadaLegadaTest(RodadaDeAntesTest):
+    """Frozen before MESA.md existed."""
+    versao = ''
+
+
+def ligar_mesa_atual(root):
+    with mock.patch.object(comum, 'VERSAO_MESA', '1.5.0'):
+        ligar_mesa(root)
+
+
+class RetomadaTest(Base):
+    def test_a_retomada_de_uma_rodada_nova_leva_os_dados_e_o_recibo_curto(self):
+        self.gerar()
+        self.end()
+        self.wait_stage('revisao')
+        self.ctx['busy'] = False
+        encerrar_gerenciador(self.manager)
+        novo = Conversas(self.root, fixture.FakeServer)  # another process: nothing in memory
+        self.addCleanup(encerrar_gerenciador, novo)
+        novo.retomar(self.identifier)
+        self.manager, self.ctx = novo, novo.contexts[self.identifier]
+        self.wait_stage('revisao')
+        dados = self.dados()
+        self.assertEqual(dados['vinculos'], {'A001@v1': {'E001': 'suporte', 'E002': 'contradicao'}, 'A002@v1': {'E003': 'suporte'}})
+        self.assertEqual(sorted(dados['referencias_por_evidencia']), ['E001', 'E002', 'E003'])
+        with mock.patch.object(self, 'end', lambda: None):
+            recibo = self.revisar()
+        self.assertEqual(recibo['ids'], {'A001': {'evidencias_adicionais': ['E004'], 'versao': 2}})
+
+    def test_o_complemento_de_uma_rodada_nova_tambem_e_enxuto(self):
+        self.passar(*ETAPAS)
+        self.terminal()
+        self.manager.rpc.ready.clear()
+        self.start(conversa=self.identifier, pergunta='Complemento técnico sintético.')
+        self.wait_stage('inventario')
+        self.tool({'acao': 'cobertura'})
+        self.assertFalse(ECO & set(self.guardar('inventario', 'Inventário.')))
+
+    def test_o_registro_em_disco_basta_para_reconstruir_as_passagens(self):
+        self.gerar()
+        self.ctx['busy'] = False
+        encerrar_gerenciador(self.manager)
+        novo = Conversas(self.root, fixture.FakeServer)
+        self.addCleanup(encerrar_gerenciador, novo)
+        novo.eventos(self.identifier)  # loads the conversation
+        novo._reconstruir(self.identifier)
+        self.assertEqual(novo.contexts[self.identifier]['passages'], self.ctx['passages'])
+        self.assertEqual(set(novo.contexts[self.identifier]['references']), set(self.ctx['references']))
+
+
+class ParaOModeloTest(unittest.TestCase):
+    """The boundary by itself."""
+
+    def test_sem_fluxo_ou_rodada_de_antes_devolve_o_mesmo_objeto(self):
+        resultado = {'achados': [1]}
+        for pipeline in (None, mock.Mock(enxuto=lambda: False)):
+            self.assertIs(para_o_modelo(resultado, 'guardar', pipeline), resultado)
+
+    def test_o_resultado_gravado_nao_e_mudado(self):
+        import fluxo_codex
+        pipeline = mock.Mock(enxuto=lambda: True, ids={'A001': {}})
+        pipeline.recibo_curto = lambda r: fluxo_codex.Fluxo.recibo_curto(pipeline, r)
+        resultado = {'achados': [1], 'evidencias': [2], 'referencias_por_evidencia': {}, 'arquivo': 'x'}
+        antes = json.dumps(resultado)
+        self.assertEqual(para_o_modelo(resultado, 'guardar', pipeline), {'arquivo': 'x', 'ids': {'A001': {}}})
+        self.assertEqual(json.dumps(resultado), antes)
+
+
+class ProvedoresTest(unittest.TestCase):
+    """Through the real ServidorAPI, with the history each provider would receive."""
+
+    def rodar(self, provedor):
+        fixture.CodexIntegrationTest.setUp(self)
+        ligar_mesa(self.root)
+        config = ler_json(self.root / 'configuracao.json')
+        escrever_json(self.root / 'configuracao.json', {**config, 'provedor': provedor})
+        agente, vistos = AgenteSintetico(provedor), []
+        gerar = agente.gerar
+
+        def ver(**pedido):
+            vistos.append(json.loads(json.dumps(pedido['historico'])))
+            return gerar(**pedido)
+        agente.gerar = ver
+
+        class Servidor(inferencia_api.ServidorAPI):
+            def _chave_e_origem(self, provedor, redacao=None):
+                return 'sem-chave', False
+        manager = Conversas(self.root, lambda root, callback: Servidor(root, callback, criar_provedor=lambda inf, chave: agente))
+        self.addCleanup(encerrar_gerenciador, manager)
+        proibido = mock.Mock(side_effect=AssertionError('nenhuma chave é lida'))
+        # the synthetic agent was written for the rounds of before MESA.md
+        fazer = lambda etapa, tool, refs: entrega(etapa, tool, refs, instrucoes={'modo': 'mesa', 'versao': comum.VERSAO_MESA})  # noqa: E731
+        with mock.patch.multiple(segredos, ler_chave=proibido, origem_da_chave=proibido), \
+                mock.patch.multiple(agente_api_sintetico, ETAPA=re.compile(r'Etapa atual: ([a-z_]+)[.]'), entrega=fazer):
+            identificador = manager.perguntar({'caso': 'alpha', 'pergunta': 'Pergunta técnica sintética.'})['conversa']
+            final = aguardar_fim(manager, identificador, 60)
+        self.assertEqual(final['estado'], 'concluido', final.get('situacao'))
+        esperar(lambda: not any(w.is_alive() for w in manager.workers))
+        return vistos[-1]
+
+    def test_o_historico_que_vai_ao_provedor_so_tem_recibos_curtos(self):
+        for provedor in ('anthropic', 'openai'):
+            with self.subTest(provedor=provedor):
+                historico = self.rodar(provedor)
+                nomes = {c['id']: c['argumentos']['acao'] for m in historico for c in m.get('chamadas') or []}
+                recibos = [json.loads(m['texto']) for m in historico if m['papel'] == 'ferramenta' and nomes[m['id']] == 'guardar']
+                self.assertEqual([r['etapa'] for r in recibos], list(ETAPAS))
+                self.assertFalse([r for r in recibos if ECO & set(r)])
+                self.assertEqual(recibos[3]['ids'], {'A001': {'E001': 'suporte'}})
+
+
+if __name__ == '__main__':
+    unittest.main()
