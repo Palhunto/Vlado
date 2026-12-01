@@ -1341,8 +1341,13 @@ class Conversas:
         ctx = self.contexts[identifier]
         uso = {k: v for k, v in (params.get('uso') or {}).items() if type(v) is int and v >= 0}
         modelo = seguro(params.get('modelo') or '')
+        parcial = params.get('usoParcial') is True  # cancelled or cut mid-stream: what is here is a lower bound
+        desconhecido = params.get('usoDesconhecido') is True  # billed, the provider reported nothing: not zero
         try:  # every kind of token at its own price, cache included (CUS-01)
-            gasto = custo.custo_da_chamada(self.root, modelo, uso, ctx.get('modelo_cobrado'))
+            if desconhecido:
+                gasto = None  # nothing to price: no cost is invented for a call whose usage is unknown
+            else:
+                gasto = custo.custo_da_chamada(self.root, modelo, uso, ctx.get('modelo_cobrado'))
         except (ValueError, OSError) as exc:
             gasto = None
             self._event(identifier, 'aviso', registrar_falha('Custo da chamada não calculado: ' + str(exc),
@@ -1359,6 +1364,10 @@ class Conversas:
             registro = {'numero': numero, 'etapa': ctx['meta'].get('etapa'), 'rodada': ctx['meta'].get('rodada'),
                         'turno': params.get('turnId'), 'modelo': modelo, 'uso': uso, 'registrado_em_utc': agora(),
                         'chave': 'redacao' if params.get('chavePropria') is True else 'servico'}
+            if parcial:
+                registro['uso_parcial'] = True
+            if desconhecido:
+                registro['uso_desconhecido'] = True
             if gasto:
                 registro['custo'] = gasto
                 ctx['meta']['custo_micro_brl'] = ctx['meta'].get('custo_micro_brl', 0) + gasto['micro_brl']

@@ -77,8 +77,10 @@ class ProvedorAnthropic:
         if instrucoes:
             pedido['system'] = instrucoes
         interrompido = False
+        fluxo = None
         try:
             with self.cliente.messages.stream(**pedido) as stream:
+                fluxo = stream
                 for evento in stream:
                     if cancelado():
                         interrompido = True
@@ -87,7 +89,10 @@ class ProvedorAnthropic:
                         ao_texto(evento.text)
                 final = stream.current_message_snapshot if interrompido else stream.get_final_message()
         except Exception as exc:
-            raise mapear_erro(exc) from exc
+            erro = mapear_erro(exc)
+            if erro.uso is None and not erro.uso_desconhecido:
+                _uso_parcial_do_fluxo(erro, fluxo)  # the stream broke after it began: what was already billed
+            raise erro from exc
         return self._resposta(final, interrompido)
 
     @staticmethod
@@ -98,8 +103,27 @@ class ProvedorAnthropic:
             for b in final.content if getattr(b, 'type', None) == 'tool_use')
         if not interrompido and final.stop_reason in PARADAS_COM_ERRO:
             mensagem, codigo = PARADAS_COM_ERRO[final.stop_reason]
-            raise ErroIA(mensagem, codigo=codigo)
-        return Resposta(texto, chamadas, uso_da_resposta(final.usage), final.model)
+            # Truncated, refused, out of context or paused: the call was billed, so the error carries its usage.
+            uso = getattr(final, 'usage', None)
+            raise ErroIA(mensagem, codigo=codigo, modelo=getattr(final, 'model', None),
+                         **({'uso': uso_da_resposta(uso)} if uso is not None else {'uso_desconhecido': True}))
+        return Resposta(texto, chamadas, uso_da_resposta(final.usage), final.model, uso_parcial=interrompido)
+
+
+def _uso_parcial_do_fluxo(erro, fluxo):
+    """The failure came in the middle of a stream: whatever the SDK had already accumulated (the input is known
+    from the first event; the output only up to then) goes on the error, as a lower bound. A failure before the
+    first event, or a stream that cannot say, leaves the error as it is: nothing known, nothing invented."""
+    try:
+        parcial = fluxo.current_message_snapshot
+        uso = parcial.usage
+        if uso is None:
+            return
+        dados = uso_da_resposta(uso)
+        modelo = getattr(parcial, 'model', None)
+    except Exception:  # noqa: BLE001 - no message started (the SDK asserts), or an unexpected shape
+        return
+    erro.uso, erro.modelo, erro.uso_parcial = dados, modelo, True
 
 
 def uso_da_resposta(uso) -> dict:
