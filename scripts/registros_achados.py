@@ -257,6 +257,59 @@ def _conferir_evidencia(root, caso, rodada, run, evidence, sources, registrar):
             'aviso': 'Contexto textual; a validação técnica não avalia suporte semântico nem substitui o original.'}
 
 
+# What the check of the raw reports reads as an ID (P92). The backend writes the report of evidences as the JSON of the
+# evidences, and the one of crossings as the model's prose followed by the JSON of the findings and links; the reports of
+# rounds from the example or older are a plain list of IDs. An ID inside prose ("O anexo A100 traz o valor.") or inside a
+# source excerpt is not an ID of the set: only what the report states as structure is compared with the set.
+_CHAVES_DE_ID = {'E': ('id', 'evidencia_id'), 'A': ('id', 'achado_id')}
+_ABRE_BLOCO = re.compile(r'^[{\[]', re.M)
+MAXIMO_BLOCOS_JSON = 50  # candidates tried per report: bounds the work on a text full of braces
+
+
+def _ids_do_bloco_final(texto, prefixo):
+    """The IDs (of ``prefixo``) that the JSON block closing ``texto`` states in an ID key, or ``None`` when the text has
+    no such block. The block is the JSON value that starts at the beginning of a line and ends exactly at the end of the
+    text (what the backend appends after the prose); of the last ``MAXIMO_BLOCOS_JSON`` lines that start with ``{`` or
+    ``[`` the first that parses to the end is taken. Malformed, too deep (RecursionError) or not reaching the end of
+    the text: not the block, and the next is tried; none: ``None``, and the text is read as before. Every value of an ID
+    key counts, repeated keys included (``object_pairs_hook`` sees them all)."""
+    chaves, padrao, achados = _CHAVES_DE_ID[prefixo], re.compile(prefixo + r'[0-9]{3,}'), set()
+
+    def coletar(pares):
+        for chave, valor in pares:
+            if chave in chaves and isinstance(valor, str) and padrao.fullmatch(valor):
+                achados.add(valor)
+
+    decodificador = json.JSONDecoder(object_pairs_hook=coletar)
+    for inicio in [m.start() for m in _ABRE_BLOCO.finditer(texto)][-MAXIMO_BLOCOS_JSON:]:
+        achados.clear()
+        try:
+            _, fim = decodificador.raw_decode(texto, inicio)
+        except (ValueError, RecursionError):
+            continue
+        if not texto[fim:].strip():
+            return set(achados)
+    return None
+
+
+def ids_conferem(estruturados, textos, prefixo):
+    """Whether the IDs of the structured set (``prefixo``: 'E' evidences, 'A' findings) correspond to the raw reports
+    ``textos`` of their kind. It protects against an ID the set does not have (invented) and against one it has that no
+    report mentions (missing). Missing: every ID of the set occurs somewhere in the reports, as always. Invented: what a
+    report states as structure (``_ids_do_bloco_final``) is in the set; a report with no JSON block (the example's and
+    older rounds' lists of IDs) is read as before, every ID that occurs. Whatever the check accepted before it still
+    accepts: it asked for the occurrences to be exactly the set, and each ID read here is among the occurrences."""
+    estruturados = set(estruturados)
+    padrao = re.compile(r'\b' + prefixo + r'[0-9]{3,}\b')
+    ocorrencias, lidos = set(), set()
+    for texto in textos:
+        do_texto = set(padrao.findall(texto))
+        ocorrencias |= do_texto
+        bloco = _ids_do_bloco_final(texto, prefixo)
+        lidos |= do_texto if bloco is None else bloco & do_texto
+    return estruturados <= ocorrencias and lidos <= estruturados
+
+
 def _prefix(old, new, name):
     if new[:len(old)] != old:
         raise ValueError(f'Histórico alterado/removido: {name}. Acrescentar eventos/versões.')
@@ -394,13 +447,12 @@ def validar(root, caso, rodada, data, anterior=None, *, conteudo_sha256=None):
         stages.append(stage)
     if data['anterior'] is None and (set(stages) != {'busca'} or any(len(c['versoes']) != 1 for c in claims.values())):
         raise ValueError('Publicar a geração inicial de busca antes de acrescentar revisão/síntese.')
-    # Existence and ID consistency only; prose semantics remain an assisted review task.
+    # Existence and ID consistency only; prose semantics remain an assisted review task. An ID cited inside the prose
+    # or an excerpt of a report is not an ID of the set (ids_conferem, P92).
     for field, artifact_kind in (('evidencias', 'evidencias'), ('achados', 'cruzamentos')):
-        contents = '\n'.join(dentro(run, a['arquivo']).read_text(encoding='utf-8-sig')
-                             for a in artifacts.values() if a['tipo'] == artifact_kind)
-        prefix = 'E' if field == 'evidencias' else 'A'
-        ids = set(re.findall(r'\b' + prefix + r'[0-9]{3,}\b', contents))
-        if {x['id'] for x in data[field]} != ids:
+        contents = [dentro(run, a['arquivo']).read_text(encoding='utf-8-sig')
+                    for a in artifacts.values() if a['tipo'] == artifact_kind]
+        if not ids_conferem({x['id'] for x in data[field]}, contents, 'E' if field == 'evidencias' else 'A'):
             raise ValueError('IDs estruturados sem correspondência nos relatórios brutos: ' + field)
     if (data['revisoes_assistidas'] and 'revisao' not in stages
             or data['destinos'] and 'sintese' not in stages
