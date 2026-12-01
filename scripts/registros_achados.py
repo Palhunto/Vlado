@@ -257,37 +257,54 @@ def _conferir_evidencia(root, caso, rodada, run, evidence, sources, registrar):
             'aviso': 'Contexto textual; a validação técnica não avalia suporte semântico nem substitui o original.'}
 
 
-# What the check of the raw reports reads as an ID (P92). The backend writes the report of evidences as the JSON of the
-# evidences, and the one of crossings as the model's prose followed by the JSON of the findings and links; the reports of
-# rounds from the example or older are a plain list of IDs. An ID inside prose ("O anexo A100 traz o valor.") or inside a
-# source excerpt is not an ID of the set: only what the report states as structure is compared with the set.
+# What the check of the raw reports reads as an ID (P92). The backend (fluxo_codex) writes four reports, and only these:
+#  - evidencias_brutas and evidencias_adicionais (kind 'evidencias'): the JSON list of the evidences, from the first byte to the end;
+#  - cruzamentos_brutos (kind 'cruzamentos'): the model's prose, a blank line, and the object {achados, vinculos} that closes the file;
+#  - cruzamentos_adicionais (kind 'cruzamentos'): the JSON list of the new links, from the first byte to the end.
+# The reports of the example, of the command-line publication (achados.py, whatever file the caller gives) and of older rounds
+# are other things (a plain list of IDs, free text). An ID inside prose ("O anexo A100 traz o valor.") or inside a source
+# excerpt is not an ID of the set: only what the report states as structure, in the form the backend writes, is compared with
+# the set. Any other JSON that closes a text ([], [1], {}, a footnote) is not that block: the text is read as before.
 _CHAVES_DE_ID = {'E': ('id', 'evidencia_id'), 'A': ('id', 'achado_id')}
 _ABRE_BLOCO = re.compile(r'^[{\[]', re.M)
 MAXIMO_BLOCOS_JSON = 50  # candidates tried per report: bounds the work on a text full of braces
 
 
+def _forma_do_backend(raiz, antes, prefixo):
+    """Whether ``raiz`` (the JSON that closes a report) has the form the backend writes, after the text ``antes``: for
+    evidences the list of objects with ``id``, and nothing before it; for findings the object with exactly ``achados`` and
+    ``vinculos`` (lists) after the model's prose, or the list of links (objects with ``achado_id``) and nothing before it."""
+    if prefixo == 'E':
+        return not antes.strip() and isinstance(raiz, list) and all(isinstance(x, dict) and 'id' in x for x in raiz)
+    if isinstance(raiz, dict):
+        return set(raiz) == {'achados', 'vinculos'} and all(isinstance(v, list) for v in raiz.values())
+    return not antes.strip() and all(isinstance(x, dict) and 'achado_id' in x for x in raiz)
+
+
 def _ids_do_bloco_final(texto, prefixo):
     """The IDs (of ``prefixo``) that the JSON block closing ``texto`` states in an ID key, or ``None`` when the text has
-    no such block. The block is the JSON value that starts at the beginning of a line and ends exactly at the end of the
-    text (what the backend appends after the prose); of the last ``MAXIMO_BLOCOS_JSON`` lines that start with ``{`` or
-    ``[`` the first that parses to the end is taken. Malformed, too deep (RecursionError) or not reaching the end of
-    the text: not the block, and the next is tried; none: ``None``, and the text is read as before. Every value of an ID
-    key counts, repeated keys included (``object_pairs_hook`` sees them all)."""
-    chaves, padrao, achados = _CHAVES_DE_ID[prefixo], re.compile(prefixo + r'[0-9]{3,}'), set()
+    no such block. The block is the JSON value that starts at the beginning of a line, ends exactly at the end of the
+    text and has the form the backend writes (``_forma_do_backend``); of the last ``MAXIMO_BLOCOS_JSON`` lines that start
+    with ``{`` or ``[`` the first that does is taken. Malformed, too deep (RecursionError), not reaching the end of the
+    text or in another form ([], [1], {}, a footnote): not the block, and the next is tried; none: ``None``, and the text
+    is read as before. The value of an ID key counts with EVERY occurrence of an ID in it ("A100@v1", a list, text with
+    control characters), and so do repeated keys (``object_pairs_hook`` sees them all)."""
+    chaves, padrao, achados = _CHAVES_DE_ID[prefixo], re.compile(r'\b' + prefixo + r'[0-9]{3,}\b'), set()
 
     def coletar(pares):
         for chave, valor in pares:
-            if chave in chaves and isinstance(valor, str) and padrao.fullmatch(valor):
-                achados.add(valor)
+            if chave in chaves:
+                achados.update(padrao.findall(valor if isinstance(valor, str) else json.dumps(valor, ensure_ascii=False)))
+        return dict(pares)
 
     decodificador = json.JSONDecoder(object_pairs_hook=coletar)
     for inicio in [m.start() for m in _ABRE_BLOCO.finditer(texto)][-MAXIMO_BLOCOS_JSON:]:
         achados.clear()
         try:
-            _, fim = decodificador.raw_decode(texto, inicio)
+            raiz, fim = decodificador.raw_decode(texto, inicio)
         except (ValueError, RecursionError):
             continue
-        if not texto[fim:].strip():
+        if not texto[fim:].strip() and _forma_do_backend(raiz, texto[:inicio], prefixo):
             return set(achados)
     return None
 
@@ -296,8 +313,9 @@ def ids_conferem(estruturados, textos, prefixo):
     """Whether the IDs of the structured set (``prefixo``: 'E' evidences, 'A' findings) correspond to the raw reports
     ``textos`` of their kind. It protects against an ID the set does not have (invented) and against one it has that no
     report mentions (missing). Missing: every ID of the set occurs somewhere in the reports, as always. Invented: what a
-    report states as structure (``_ids_do_bloco_final``) is in the set; a report with no JSON block (the example's and
-    older rounds' lists of IDs) is read as before, every ID that occurs. Whatever the check accepted before it still
+    report states as structure, in the form the backend writes (``_ids_do_bloco_final``), is in the set; a report without
+    that block (the example's, the command-line publication's and older rounds' lists of IDs, any other JSON at the end)
+    is read as before, every ID that occurs. Whatever the check accepted before it still
     accepts: it asked for the occurrences to be exactly the set, and each ID read here is among the occurrences."""
     estruturados = set(estruturados)
     padrao = re.compile(r'\b' + prefixo + r'[0-9]{3,}\b')
