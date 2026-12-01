@@ -1343,9 +1343,10 @@ class Conversas:
         modelo = seguro(params.get('modelo') or '')
         parcial = params.get('usoParcial') is True  # cancelled or cut mid-stream: what is here is a lower bound
         desconhecido = params.get('usoDesconhecido') is True  # billed, the provider reported nothing: not zero
+        recusa = seguro(params['recusaSemCusto'])[:60] if isinstance(params.get('recusaSemCusto'), str) else None  # refused, not billed
         try:  # every kind of token at its own price, cache included (CUS-01)
-            if desconhecido:
-                gasto = None  # nothing to price: no cost is invented for a call whose usage is unknown
+            if desconhecido or recusa:
+                gasto = None  # nothing to price: no cost is invented for a call whose usage is unknown or that was not billed
             else:
                 gasto = custo.custo_da_chamada(self.root, modelo, uso, ctx.get('modelo_cobrado'))
         except (ValueError, OSError) as exc:
@@ -1368,6 +1369,8 @@ class Conversas:
                 registro['uso_parcial'] = True
             if desconhecido:
                 registro['uso_desconhecido'] = True
+            if recusa:
+                registro['recusa_sem_custo'] = recusa
             if gasto:
                 registro['custo'] = gasto
                 ctx['meta']['custo_micro_brl'] = ctx['meta'].get('custo_micro_brl', 0) + gasto['micro_brl']

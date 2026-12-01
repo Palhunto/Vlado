@@ -68,13 +68,14 @@ class ErroIA(ValueError):
     """
 
     def __init__(self, mensagem: str, codigo: str | None = None, *, uso: dict | None = None, modelo: str | None = None,
-                 uso_parcial: bool = False, uso_desconhecido: bool = False):
+                 uso_parcial: bool = False, uso_desconhecido: bool = False, recusa_sem_custo: str | None = None):
         super().__init__(mensagem)
         self.codigo = codigo
         self.uso = uso
         self.modelo = modelo
         self.uso_parcial = uso_parcial
         self.uso_desconhecido = uso_desconhecido
+        self.recusa_sem_custo = recusa_sem_custo  # a refusal before any output, in a category the provider's page does not list: no cost, and said
 
 
 _CODIGOS_SDK = (
@@ -547,7 +548,7 @@ class ServidorAPI:
                 self._podar_imagens(thread)
         raise ErroIA(f'Limite de {MAX_PASSOS} passos por etapa atingido sem resposta final.', codigo='passos')
 
-    def _emitir_uso(self, thread, turno, uso, modelo, propria, *, parcial=False, desconhecido=False):
+    def _emitir_uso(self, thread, turno, uso, modelo, propria, *, parcial=False, desconhecido=False, recusa_sem_custo=None):
         """Which key paid this call: the Mesa puts its cost on the newsroom's own entry or on the service's quota.
         ``usoParcial`` / ``usoDesconhecido`` only appear when true: a call whose usage is a lower bound, or not
         reported, is recorded as such and never priced as if it were exact."""
@@ -556,14 +557,16 @@ class ServidorAPI:
             extras['usoParcial'] = True
         if desconhecido:
             extras['usoDesconhecido'] = True
+        if recusa_sem_custo:
+            extras['recusaSemCusto'] = recusa_sem_custo
         self._emitir('item/usage', thread, turnId=turno, uso=dict(uso or {}), modelo=modelo or thread.modelo,
                      chavePropria=propria, **extras)
 
     def _registrar_uso_do_erro(self, thread, turno, erro, propria):
-        if erro.uso is None and not erro.uso_desconhecido:
+        if erro.uso is None and not erro.uso_desconhecido and not erro.recusa_sem_custo:
             return  # the failure came before any answer: nothing was billed to record
-        self._emitir_uso(thread, turno, erro.uso, erro.modelo, propria,
-                         parcial=erro.uso_parcial, desconhecido=erro.uso_desconhecido)
+        self._emitir_uso(thread, turno, erro.uso, erro.modelo, propria, parcial=erro.uso_parcial,
+                         desconhecido=erro.uso_desconhecido, recusa_sem_custo=erro.recusa_sem_custo)
 
     def _ferramenta(self, thread, turno, chamada):
         chave = f'{thread.id}:{uuid.uuid4().hex}'

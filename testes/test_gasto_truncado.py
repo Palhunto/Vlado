@@ -26,7 +26,7 @@ import custo  # noqa: E402
 from inferencia_api import ErroIA, ServidorAPI  # noqa: E402
 from modelo_pasta import copiar  # noqa: E402
 import provedor_anthropic  # noqa: E402
-from provedor_anthropic import PARADAS_COM_ERRO, ProvedorAnthropic  # noqa: E402
+from provedor_anthropic import PARADAS_COM_ERRO, RECUSA_COBRADA_ANTES_DA_SAIDA, ProvedorAnthropic  # noqa: E402
 import provedor_openai  # noqa: E402
 from provedor_openai import ProvedorOpenAI  # noqa: E402
 import test_codex_integracao as integracao  # noqa: E402
@@ -50,6 +50,21 @@ class SemSnapshot(StreamAnthropic):
     @current_message_snapshot.setter
     def current_message_snapshot(self, valor):
         pass
+
+
+def recusa_antes_da_saida(categoria, entrada=412, content=(), saida=0, como_dicionario=False):
+    """A refusal as the page shows it: ``content`` empty, ``output_tokens`` 0, ``stop_details.category``."""
+    detalhes = {'type': 'refusal', 'category': categoria} if como_dicionario else NS(type='refusal', category=categoria)
+    return NS(content=list(content), model='claude-sintetico', stop_reason='refusal', stop_stream=None, stop_details=detalhes,
+              usage=NS(input_tokens=entrada, output_tokens=saida, cache_read_input_tokens=0, cache_creation_input_tokens=0))
+
+
+def erro_da(final):
+    try:
+        gerar(ProvedorAnthropic('k', cliente=ClienteAnthropic(StreamAnthropic([], final))))
+    except ErroIA as erro:
+        return erro
+    raise AssertionError('esperava ErroIA')
 
 
 class AnthropicTest(unittest.TestCase):
@@ -97,6 +112,62 @@ class AnthropicTest(unittest.TestCase):
         resposta, _ = gerar(ProvedorAnthropic('k', cliente=ClienteAnthropic(StreamAnthropic([NS(type='text', text='P')], final))),
                             cancelado=lambda: True)
         self.assertEqual((resposta.uso, resposta.uso_parcial, resposta.uso_desconhecido), (USO_ANTHROPIC, True, False))
+
+    def test_recusa_antes_da_saida_so_conta_nas_tres_categorias_que_a_pagina_lista(self):
+        self.assertEqual(RECUSA_COBRADA_ANTES_DA_SAIDA, ('bio', 'frontier_llm', 'reasoning_extraction'))
+        uso = provedor_anthropic.uso_da_resposta(NS(input_tokens=412, output_tokens=0, cache_read_input_tokens=0, cache_creation_input_tokens=0))
+        for dicionario in (False, True):
+            for categoria in ('bio', 'frontier_llm', 'reasoning_extraction'):
+                with self.subTest(categoria=categoria, dicionario=dicionario):
+                    erro = erro_da(recusa_antes_da_saida(categoria, como_dicionario=dicionario))
+                    self.assertEqual((erro.codigo, erro.uso, erro.modelo, erro.uso_desconhecido, erro.recusa_sem_custo),
+                                     ('recusa', uso, 'claude-sintetico', False, None))
+            for categoria in ('cyber', 'general_harms', None):
+                with self.subTest(categoria=categoria, dicionario=dicionario):
+                    erro = erro_da(recusa_antes_da_saida(categoria, como_dicionario=dicionario))
+                    # not billed: the error rises with no usage, as before this change; the message and the code are the same
+                    self.assertEqual((erro.codigo, erro.uso, erro.uso_desconhecido, erro.recusa_sem_custo, str(erro)),
+                                     ('recusa', None, False, None, 'O modelo recusou a solicitação nesta etapa.'))
+
+    def test_categoria_que_a_pagina_nao_lista_nao_conta_e_o_erro_diz_que_houve_recusa_sem_custo(self):
+        for categoria in ('nova_categoria', 'csam', 'Bio'):
+            with self.subTest(categoria=categoria):
+                erro = erro_da(recusa_antes_da_saida(categoria))
+                self.assertEqual((erro.uso, erro.uso_desconhecido, erro.recusa_sem_custo, erro.codigo), (None, False, categoria, 'recusa'))
+        self.assertEqual(erro_da(recusa_antes_da_saida('x' * 500)).recusa_sem_custo, 'x' * 60)
+
+    def test_recusa_no_meio_da_saida_conta_em_qualquer_categoria(self):
+        com_texto = recusa_antes_da_saida('cyber', content=[NS(type='text', text='Começo da resposta')])
+        com_saida = recusa_antes_da_saida('cyber', saida=17)
+        for final in (com_texto, com_saida):
+            with self.subTest(content=len(final.content), saida=final.usage.output_tokens):
+                erro = erro_da(final)
+                self.assertEqual((erro.uso is not None, erro.recusa_sem_custo, erro.codigo), (True, None, 'recusa'))
+
+    def test_recusa_de_categoria_cobrada_sem_uso_e_desconhecida(self):
+        final = recusa_antes_da_saida('bio')
+        final.usage = None
+        erro = erro_da(final)
+        self.assertEqual((erro.uso, erro.uso_desconhecido, erro.recusa_sem_custo), (None, True, None))
+
+    def test_ferramenta_truncada_com_entrada_que_nao_e_objeto_vira_truncada_e_leva_o_uso(self):
+        for entrada in ([1, 2], 12, 'texto', [[1], [2]]):
+            with self.subTest(entrada=entrada):
+                final = mensagem_anthropic([NS(type='tool_use', id='x', name='consultar_acervo', input=entrada)], stop='max_tokens')
+                erro = erro_da(final)
+                self.assertEqual((erro.codigo, erro.uso, erro.modelo), ('max_tokens', USO_ANTHROPIC, 'claude-sintetico'))
+                self.assertIn('truncada', str(erro))
+
+    def test_ferramenta_completa_com_entrada_que_nao_e_objeto_leva_o_uso_na_mesma_falha(self):
+        final = mensagem_anthropic([NS(type='tool_use', id='x', name='consultar_acervo', input=[1, 2])], stop='tool_use')
+        erro = erro_da(final)
+        self.assertEqual((erro.codigo, erro.uso, erro.modelo), (None, USO_ANTHROPIC, 'claude-sintetico'))
+        # the text is the one the turn shows today for any exception that is not an ErroIA
+        self.assertTrue(str(erro).startswith('Falha inesperada na API: '))
+        cancelada = mensagem_anthropic([NS(type='tool_use', id='x', name='consultar_acervo', input=[1, 2])], stop=None)
+        resposta, _ = gerar(ProvedorAnthropic('k', cliente=ClienteAnthropic(StreamAnthropic([NS(type='text', text='P')], cancelada))),
+                            cancelado=lambda: True)
+        self.assertEqual(resposta.chamadas, ())  # cancelled: the calls are not built, nothing fails
 
     def test_resposta_normal_nao_e_marcada(self):
         final = mensagem_anthropic([NS(type='text', text='Ok')])
@@ -148,6 +219,82 @@ class OpenAITest(unittest.TestCase):
         final = resposta_openai([NS(type='message', content=[NS(type='output_text', text='Ok')])])
         resposta, _ = gerar(ProvedorOpenAI('k', cliente=ClienteOpenAI(EventosOpenAI([NS(type='response.completed', response=final)]))))
         self.assertEqual((resposta.uso_parcial, resposta.uso_desconhecido), (False, False))
+
+
+class EventosQueCai(EventosOpenAI):
+    """The stream yields its events and then the connection falls (an exception from the transport)."""
+    def __init__(self, eventos, erro):
+        super().__init__(eventos)
+        self.erro = erro
+
+    def __iter__(self):
+        yield from list.__iter__(self)
+        raise self.erro
+
+
+class OpenAIUsoTest(unittest.TestCase):
+    """B1 e R1 da Coruja: o uso que está na mão não se perde; o que pode ter sido cobrado e não se sabe fica desconhecido."""
+
+    def final(self, **extra):
+        return resposta_openai([NS(type='message', content=[NS(type='output_text', text='Pronto.')])], **extra)
+
+    def gerar(self, eventos, **opcoes):
+        return gerar(ProvedorOpenAI('k', cliente=ClienteOpenAI(eventos)), **opcoes)
+
+    def test_cancelar_no_instante_em_que_a_resposta_termina_leva_o_uso_do_evento_final(self):
+        for tipo, extra in (('response.completed', {}), ('response.incomplete', {'status': 'incomplete', 'motivo': 'max_output_tokens'})):
+            with self.subTest(tipo=tipo):
+                eventos = EventosOpenAI([NS(type=tipo, response=self.final(**extra))])
+                resposta, deltas = self.gerar(eventos, cancelado=lambda: True)
+                self.assertTrue(eventos.closed)
+                self.assertEqual((resposta.uso, resposta.modelo, resposta.uso_desconhecido, resposta.chamadas, deltas),
+                                 (USO_OPENAI, 'gpt-sintetico', False, (), []))
+
+    def test_cancelar_com_response_failed_que_traz_uso_leva_o_uso(self):
+        falha = NS(error=NS(message='falhou', code=None), model='gpt-sintetico', usage=resposta_openai([]).usage)
+        resposta, _ = self.gerar(EventosOpenAI([NS(type='response.failed', response=falha)]), cancelado=lambda: True)
+        self.assertEqual((resposta.uso, resposta.uso_desconhecido), (USO_OPENAI, False))
+
+    def test_cancelar_em_evento_que_nao_e_final_ou_sem_uso_continua_desconhecido(self):
+        for evento in (NS(type='response.output_text.delta', delta='x'),
+                       NS(type='response.created', response=self.final()),
+                       NS(type='response.completed', response=NS(output=[], model='m', usage=None, incomplete_details=None))):
+            with self.subTest(tipo=evento.type):
+                resposta, _ = self.gerar(EventosOpenAI([evento]), cancelado=lambda: True)
+                self.assertEqual((resposta.uso, resposta.uso_desconhecido), ({}, True))
+
+    def test_queda_depois_da_resposta_final_leva_o_uso_dela(self):
+        # the connection falls before the end of the stream; the answer was complete and billed, and the call fails on the error
+        eventos = EventosQueCai([NS(type='response.completed', response=self.final())], APIConnectionError('queda depois do fim'))
+        with self.assertRaises(ErroIA) as ctx:
+            self.gerar(eventos)
+        self.assertEqual((ctx.exception.codigo, ctx.exception.uso, ctx.exception.modelo, ctx.exception.uso_desconhecido),
+                         ('conexao', USO_OPENAI, 'gpt-sintetico', False))
+
+    def test_queda_no_meio_do_fluxo_e_streaming_sem_resposta_final_ficam_desconhecidos(self):
+        queda = EventosQueCai([NS(type='response.created', response=self.final()), NS(type='response.output_text.delta', delta='Pr')],
+                              APIConnectionError('queda no meio'))
+        with self.assertRaises(ErroIA) as ctx:
+            self.gerar(queda)
+        self.assertEqual((ctx.exception.codigo, ctx.exception.uso, ctx.exception.uso_desconhecido), ('conexao', None, True))
+        with self.assertRaises(ErroIA) as ctx:
+            self.gerar(EventosOpenAI([NS(type='response.created', response=self.final())]))
+        self.assertEqual((ctx.exception.codigo, ctx.exception.uso, ctx.exception.uso_desconhecido), ('incompleta', None, True))
+
+    def test_falha_antes_de_qualquer_evento_nao_inventa_nada(self):
+        for eventos, codigo in ((EventosQueCai([], APIConnectionError('queda ao abrir')), 'conexao'), (EventosOpenAI([]), 'incompleta')):
+            with self.subTest(codigo=codigo):
+                with self.assertRaises(ErroIA) as ctx:
+                    self.gerar(eventos)
+                self.assertEqual((ctx.exception.codigo, ctx.exception.uso, ctx.exception.uso_desconhecido), (codigo, None, False))
+
+    def test_response_failed_de_cobranca_ou_limite_com_uso_leva_o_uso(self):
+        for codigo_api, codigo in (('insufficient_quota', 'cobranca'), ('billing_not_active', 'cobranca'), ('rate_limit_exceeded', 'limite'), ('outro', None)):
+            with self.subTest(codigo=codigo_api):
+                falha = NS(error=NS(message='falhou', code=codigo_api), model='gpt-sintetico', usage=resposta_openai([]).usage)
+                with self.assertRaises(ErroIA) as ctx:
+                    self.gerar(EventosOpenAI([NS(type='response.failed', response=falha)]))
+                self.assertEqual((ctx.exception.codigo, ctx.exception.uso, ctx.exception.modelo), (codigo, USO_OPENAI, 'gpt-sintetico'))
 
 
 class LacoTest(BaseLaco):
@@ -206,6 +353,42 @@ class LacoTest(BaseLaco):
         uso = self.usos(recebidas)[0]
         self.assertEqual((uso['uso'], uso['usoParcial']), ({'entrada': 9}, True))
 
+    def test_o_uso_parcial_do_erro_sai_uma_vez_so(self):
+        """R4 (m12): uma queda de ponta a ponta tem UM registro de uso, e o evento não repete."""
+        _, recebidas = self.rodar(ErroIA('Falha de conexão.', codigo='conexao', uso={'entrada': 9, 'saida': 1}, uso_parcial=True, modelo='m'))
+        usos = self.usos(recebidas)
+        self.assertEqual([(u['uso'], u['usoParcial']) for u in usos], [({'entrada': 9, 'saida': 1}, True)])
+        self.assertEqual(sum(1 for m in recebidas if m['method'] == 'item/usage'), 1)
+
+    def test_cancelar_durante_o_erro_trunca_a_pergunta_com_um_uso_e_o_mesmo_erro(self):
+        """R4 (m13): o cancelamento que entra entre o uso e o fim do turno não esconde o erro nem repete o uso."""
+        erro = ErroIA('Resposta truncada.', codigo='max_tokens', uso={'entrada': 10, 'saida': 4}, modelo='m')
+
+        class CancelaAoFalhar(ProvedorRoteirizado):
+            def gerar(this, **kwargs):  # noqa: N805
+                self.servidor.threads[next(iter(self.servidor.threads))].cancelar.set()
+                raise erro
+        self.provedor = CancelaAoFalhar([])
+        self.servidor = self.novo_servidor()
+        thread = self.iniciar_thread()
+        self.turno(thread)
+        recebidas = []
+        while True:
+            recebidas.append(self.mensagens.get(timeout=5))
+            if recebidas[-1]['method'] == 'turn/completed':
+                break
+        self.assertEqual(len(self.usos(recebidas)), 1)
+        turno = recebidas[-1]['params']['turn']
+        self.assertEqual((turno['status'], turno['error']['message'], turno['error']['codexErrorInfo']), ('failed', str(erro), 'max_tokens'))
+
+    def test_recusa_sem_custo_sai_como_recusa_no_evento_de_uso_sem_custo(self):
+        _, recebidas = self.rodar(ErroIA('O modelo recusou a solicitação nesta etapa.', codigo='recusa', recusa_sem_custo='nova_categoria'))
+        uso = self.usos(recebidas)[0]
+        self.assertEqual((uso['uso'], uso['recusaSemCusto'], 'usoDesconhecido' in uso), ({}, 'nova_categoria', False))
+        self.setUp()
+        _, recebidas = self.rodar(ErroIA('O modelo recusou a solicitação nesta etapa.', codigo='recusa'))
+        self.assertEqual(self.usos(recebidas), [])  # a refusal the page lists as not billed: no usage, as before
+
     def test_resposta_cancelada_marca_o_uso_e_a_normal_nao(self):
         from inferencia_api import Resposta
         self.provedor.roteiro = [Resposta('', (), {}, 'm', uso_desconhecido=True)]
@@ -253,6 +436,17 @@ def eventos_anthropic(stop, entrada=1000, saida=300, lidos=200, texto='Corta'):
         [{'type': 'content_block_stop', 'index': 0},
          {'type': 'message_delta', 'delta': {'stop_reason': stop, 'stop_sequence': None}, 'usage': {'output_tokens': saida}},
          {'type': 'message_stop'}]
+
+
+def corpo_recusa(categoria, entrada=1000):
+    """A refusal before any output, as the stream brings it: no content, 0 output tokens, ``stop_details.category`` in the last delta."""
+    uso = {'input_tokens': entrada, 'output_tokens': 0, 'cache_read_input_tokens': 0, 'cache_creation_input_tokens': 0}
+    return sse({'type': 'message_start', 'message': {'id': 'msg_1', 'type': 'message', 'role': 'assistant', 'model': 'claude-sonnet-5-5',
+                                                     'content': [], 'stop_reason': None, 'stop_sequence': None, 'usage': uso}},
+               {'type': 'message_delta', 'delta': {'stop_reason': 'refusal', 'stop_sequence': None,
+                                                   'stop_details': {'type': 'refusal', 'category': categoria, 'explanation': None}},
+                'usage': {'output_tokens': 0}},
+               {'type': 'message_stop'})
 
 
 def provedor_com_corpo(provedor, corpo):
@@ -340,6 +534,11 @@ class PontaAPontaTest(unittest.TestCase):
         self.assertTrue(registro['uso_parcial'])
         self.assertEqual((registro['uso']['entrada_sem_cache'], registro['uso']['cache_leitura']), (1000, 200))
         self.assertGreater(custo.gasto(self.root, None)['conta'], 0)
+        # R4 (m11, m12): um registro só, e o uso parcial entra nos totais da pergunta, no custo e no mês, iguais entre si
+        self.assertEqual(len(list((ctx['run'] / 'saidas').glob('api_uso_*.json'))), 1)
+        self.assertEqual(ctx['meta']['uso_tokens'], registro['uso'])
+        self.assertEqual(ctx['meta']['custo_micro_brl'], registro['custo']['micro_brl'])
+        self.assertEqual(custo.gasto(self.root, None)['conta'], registro['custo']['micro_brl'])
 
     def test_o_teto_por_pergunta_atingido_pela_propria_chamada_truncada_para_a_pergunta(self):
         config = ler_json(self.root / 'configuracao.json')
@@ -379,6 +578,56 @@ class PontaAPontaTest(unittest.TestCase):
         self.assertNotIn('custo_micro_brl', ctx['meta'])
         self.assertEqual(custo.gasto(self.root, None)['conta'], 0)
         self.assertEqual(final['situacao']['causa'], 'max_tokens')
+
+    def refusa(self, categoria, entrada=1000, **config):
+        if config:
+            atual = ler_json(self.root / 'configuracao.json')
+            escrever_json(self.root / 'configuracao.json', {**atual, **config})
+        return self.perguntar(provedor_com_corpo('anthropic', corpo_recusa(categoria, entrada)))
+
+    def test_recusa_antes_da_saida_em_categoria_cobrada_entra_no_custo(self):
+        manager, conversa, final = self.refusa('bio')
+        micro = self.esperado(entrada=1000, saida=0, lidos=0)[1]
+        self.assertEqual(final['situacao']['causa'], 'recusa')
+        self.assertEqual((custo.gasto(self.root, None)['conta'], manager.contexts[conversa]['meta']['custo_micro_brl']), (micro, micro))
+        self.assertEqual(len(list((manager.contexts[conversa]['run'] / 'saidas').glob('api_uso_*.json'))), 1)
+
+    def test_recusa_antes_da_saida_em_categoria_nao_cobrada_nao_grava_gasto_nem_tranca_a_pergunta(self):
+        for categoria in ('cyber', 'general_harms', None):
+            with self.subTest(categoria=categoria):
+                self.setUp()
+                # 120 mil de entrada com o teto de 100 mil por consulta: no 251a238 a pergunta é retomada e publica
+                manager, conversa, final = self.refusa(categoria, 120_000, limites={'tokens_por_consulta': 100_000, 'tokens_por_dia': None})
+                self.assertEqual((final['estado'], final['situacao']['causa']), ('erro', 'recusa'))
+                self.assertEqual(custo.gasto(self.root, None)['conta'], 0)
+                self.assertEqual(list((manager.contexts[conversa]['run'] / 'saidas').glob('api_uso_*.json')), [])
+                manager.retomar(conversa)  # not refused for a spend that did not exist
+                self.assertEqual(aguardar_fim(manager, conversa, 60)['estado'], 'concluido')
+
+    def test_recusa_antes_da_saida_em_categoria_que_a_pagina_nao_lista_nao_conta_e_fica_registrada(self):
+        manager, conversa, final = self.refusa('nova_categoria', 120_000, limites={'tokens_por_consulta': 100_000, 'tokens_por_dia': None})
+        self.assertEqual((final['estado'], final['situacao']['causa']), ('erro', 'recusa'))
+        self.assertEqual(custo.gasto(self.root, None)['conta'], 0)
+        registro = ler_json(manager.contexts[conversa]['run'] / 'saidas/api_uso_0001.json')
+        self.assertEqual((registro['uso'], registro['recusa_sem_custo'], 'custo' in registro), ({}, 'nova_categoria', False))
+        self.assertNotIn('custo_micro_brl', manager.contexts[conversa]['meta'])
+
+    def test_openai_failed_de_cobranca_com_uso_entra_no_custo(self):
+        """R4 (m8): response.failed com insufficient_quota e uso: a cobrança tem causa própria e o gasto conta."""
+        config = ler_json(self.root / 'configuracao.json')
+        escrever_json(self.root / 'configuracao.json', {**config, 'provedor': 'openai', 'modelo_preferido': None})
+        ambiente = mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'sk-sintetica-QZ7W'})
+        ambiente.start()
+        self.addCleanup(ambiente.stop)
+        resposta = {'id': 'resp_1', 'object': 'response', 'created_at': 0, 'model': 'gpt-6.1-sol', 'output': [], 'status': 'failed',
+                    'error': {'code': 'insufficient_quota', 'message': 'You exceeded your current quota.'},
+                    'parallel_tool_calls': True, 'tool_choice': 'auto', 'tools': [],
+                    'usage': {'input_tokens': 1000, 'output_tokens': 300, 'total_tokens': 1300,
+                              'input_tokens_details': {'cached_tokens': 200}, 'output_tokens_details': {'reasoning_tokens': 50}}}
+        manager, conversa, final = self.perguntar(provedor_com_corpo('openai', sse({'type': 'response.failed', 'sequence_number': 1, 'response': resposta})))
+        micro = custo.custo_da_chamada(self.root, 'gpt-6.1-sol', {'entrada_sem_cache': 800, 'cache_leitura': 200, 'saida': 300})['micro_brl']
+        self.assertEqual(final['situacao']['causa'], 'cobranca_api')
+        self.assertEqual(custo.gasto(self.root, None)['conta'], micro)
 
     def test_openai_resposta_incompleta_entra_no_custo(self):
         config = ler_json(self.root / 'configuracao.json')

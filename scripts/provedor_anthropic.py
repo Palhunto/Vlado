@@ -1,7 +1,7 @@
 """Anthropic Messages API provider for the neutral conversation history."""
 from __future__ import annotations
 
-from inferencia_api import ErroIA, Resposta, mapear_erro
+from inferencia_api import ErroIA, Resposta, mapear_erro, seguro
 
 NOME = 'anthropic'
 TIMEOUT = 600
@@ -14,6 +14,17 @@ PARADAS_COM_ERRO = {
                                       'conversa.', 'contexto'),
     'pause_turn': ('A API pausou a resposta antes do fim; a etapa não foi concluída.', 'incompleta'),
 }
+
+
+# A refusal that arrives before any output (empty content, no output tokens) is billed only in these categories of
+# ``stop_details.category``. Page: https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback ("How
+# refusals are billed"), read on 01/12/2026: "a refusal that arrives before any output is billed when its
+# `stop_details.category` is "bio", "frontier_llm", or "reasoning_extraction". [...] A refusal before any output in any
+# other category, or with a `null` category, is not billed. Either way, `content` is empty and token counts appear in
+# `usage`." The page says these are the categories with low false positives "as of September 2026" and that they may
+# change: when it does, this list is what to update. A mid-stream refusal bills the input and the output already streamed.
+RECUSA_COBRADA_ANTES_DA_SAIDA = ('bio', 'frontier_llm', 'reasoning_extraction')
+RECUSA_NAO_COBRADA_CONHECIDA = ('cyber', 'general_harms', None)  # the page lists them as not billed (null: a normal, permanent value)
 
 
 def _bloco_texto(texto):
@@ -98,16 +109,41 @@ class ProvedorAnthropic:
     @staticmethod
     def _resposta(final, interrompido):
         texto = ''.join(b.text for b in final.content if getattr(b, 'type', None) == 'text')
-        chamadas = () if interrompido else tuple(
-            {'id': b.id, 'nome': b.name, 'argumentos': dict(b.input or {})}
-            for b in final.content if getattr(b, 'type', None) == 'tool_use')
         if not interrompido and final.stop_reason in PARADAS_COM_ERRO:
-            mensagem, codigo = PARADAS_COM_ERRO[final.stop_reason]
-            # Truncated, refused, out of context or paused: the call was billed, so the error carries its usage.
-            uso = getattr(final, 'usage', None)
-            raise ErroIA(mensagem, codigo=codigo, modelo=getattr(final, 'model', None),
-                         **({'uso': uso_da_resposta(uso)} if uso is not None else {'uso_desconhecido': True}))
+            raise _erro_da_parada(final)  # before the tool calls are built: a truncated one has a partial input, not always an object
+        try:
+            chamadas = () if interrompido else tuple(
+                {'id': b.id, 'nome': b.name, 'argumentos': dict(b.input or {})}
+                for b in final.content if getattr(b, 'type', None) == 'tool_use')
+        except Exception as exc:  # noqa: BLE001 - a tool input that is not an object: the same failure as always, now carrying the billed usage
+            raise ErroIA('Falha inesperada na API: ' + seguro(exc), **_gasto_da_resposta(final)) from exc
         return Resposta(texto, chamadas, uso_da_resposta(final.usage), final.model, uso_parcial=interrompido)
+
+
+def _gasto_da_resposta(final) -> dict:
+    """The usage and model of a finished response, for an error that carries them (unknown when the response has no usage)."""
+    uso = getattr(final, 'usage', None)
+    return {'uso': uso_da_resposta(uso), 'modelo': getattr(final, 'model', None)} if uso is not None else \
+        {'uso_desconhecido': True, 'modelo': getattr(final, 'model', None)}
+
+
+def _categoria_da_recusa(final):
+    detalhes = getattr(final, 'stop_details', None)
+    return detalhes.get('category') if isinstance(detalhes, dict) else getattr(detalhes, 'category', None)
+
+
+def _erro_da_parada(final) -> ErroIA:
+    """The error of a stop that is not a complete answer. It carries the billed usage, except a refusal before any output
+    that the provider does not bill (RECUSA_COBRADA_ANTES_DA_SAIDA): no usage, as before; a category the page does not list
+    is also not counted, and the error says there was a refusal without cost."""
+    mensagem, codigo = PARADAS_COM_ERRO[final.stop_reason]
+    if final.stop_reason == 'refusal' and not final.content and not getattr(getattr(final, 'usage', None), 'output_tokens', 0):
+        categoria = _categoria_da_recusa(final)
+        if categoria not in RECUSA_COBRADA_ANTES_DA_SAIDA:
+            if categoria in RECUSA_NAO_COBRADA_CONHECIDA:
+                return ErroIA(mensagem, codigo=codigo)
+            return ErroIA(mensagem, codigo=codigo, recusa_sem_custo=str(categoria)[:60])
+    return ErroIA(mensagem, codigo=codigo, **_gasto_da_resposta(final))
 
 
 def _uso_parcial_do_fluxo(erro, fluxo):

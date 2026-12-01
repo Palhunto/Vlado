@@ -78,12 +78,18 @@ class ProvedorOpenAI:
                              'parameters': f['parameters'], 'strict': False} for f in ferramentas]}
         if instrucoes:
             pedido['instructions'] = instrucoes
-        final = None
+        final, comecou = None, False
         try:
             eventos = self.cliente.responses.create(**pedido)
             for evento in eventos:
+                comecou = True
                 if cancelado():
                     eventos.close()
+                    resposta = getattr(evento, 'response', None)
+                    uso = getattr(resposta, 'usage', None)
+                    if getattr(evento, 'type', None) in ('response.completed', 'response.incomplete', 'response.failed') and uso is not None:
+                        # The event in hand is the final one and carries the usage: it is billed and known, not lost to the cancel.
+                        return Resposta('', (), uso_da_resposta(uso), getattr(resposta, 'model', None) or modelo)
                     return Resposta('', (), {}, modelo, uso_desconhecido=True)  # the stream is cut: its usage never came
                 tipo = getattr(evento, 'type', None)
                 if tipo == 'response.output_text.delta':
@@ -95,9 +101,15 @@ class ProvedorOpenAI:
                 elif tipo == 'error':
                     raise _falha(evento)
         except Exception as exc:
-            raise mapear_erro(exc) from exc
+            erro = mapear_erro(exc)
+            uso = getattr(final, 'usage', None)
+            if uso is not None and erro.uso is None:  # the final response had come, with its usage, and the connection fell after it
+                erro.uso, erro.modelo = uso_da_resposta(uso), getattr(final, 'model', None)
+            elif comecou and final is None and erro.uso is None and not isinstance(exc, ErroIA):
+                erro.uso_desconhecido = True  # the stream began and broke before the final response: it may have been billed, and OpenAI gives no partial usage
+            raise erro from exc
         if final is None:
-            raise ErroIA('A API encerrou o streaming sem resposta final.', codigo='incompleta')
+            raise ErroIA('A API encerrou o streaming sem resposta final.', codigo='incompleta', uso_desconhecido=comecou)
         return self._resposta(final)
 
     @staticmethod
