@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 
 from inferencia_api import CODIGOS_COBRANCA, MENSAGEM_COBRANCA, ErroIA, Resposta, mapear_erro, seguro
 
@@ -9,6 +10,19 @@ NOME = 'openai'
 TIMEOUT = 600
 CODIGOS_LIMITE = ('rate_limit_exceeded',)  # insufficient_quota is billing: CODIGOS_COBRANCA
 LIMITE_ARGUMENTOS = 8000
+
+# P94: a call cancelled (or dropped) after the stream began never says its usage. Its input was billed all the same, so
+# the call is counted by an ESTIMATE, marked as such everywhere and never taken for a real usage. The estimate is the
+# product's own: 3.5 characters per token (medir_instrucoes_mesa.CARACTERES_POR_TOKEN, a range of 3 to 4: more tokens at 3,
+# fewer at 4). The central value, not the dense end: the estimate must not invent spend upwards. It is a floor in two ways:
+# the encrypted reasoning that goes back in the history and the hidden reasoning of the output are not counted.
+CARACTERES_POR_TOKEN = 3.5
+FAIXA_CARACTERES_POR_TOKEN = (3.0, 4.0)
+# An image goes in by a fixed value, never by its base64 (that would multiply the account by dozens). 765 is the count of a
+# 1024 x 1024 image at high detail by the tile rule of OpenAI's vision guide (85 + 4 tiles x 170), taken from memory of that
+# guide, NOT re-read nor measured on this product's images: it is a fixed, low-end value for a page, to be conferred against
+# the page of the guide before it is trusted. Said here, and tested as a constant.
+TOKENS_POR_IMAGEM = 765
 
 
 def _saida_ferramenta(mensagem):
@@ -64,6 +78,35 @@ def _falha(erro, resposta=None):
     return ErroIA('Falha na API: ' + mensagem, codigo='limite' if codigo in CODIGOS_LIMITE else None, **gasto)
 
 
+def _sem_imagens(valor, imagens):
+    """The request as it is counted in characters: an image leaves (``imagens[0]`` counts it, to go in by TOKENS_POR_IMAGEM) and
+    the encrypted reasoning of the history leaves (its size is not that of its tokens)."""
+    if isinstance(valor, dict):
+        if valor.get('type') == 'input_image':
+            imagens[0] += 1
+            return {'type': 'input_image'}
+        return {chave: ('' if chave == 'encrypted_content' else _sem_imagens(item, imagens)) for chave, item in valor.items()}
+    if isinstance(valor, list):
+        return [_sem_imagens(item, imagens) for item in valor]
+    return valor
+
+
+def estimar_entrada(pedido) -> int:
+    """Tokens of the request, by the product's characters-per-token plus a fixed value per image."""
+    imagens = [0]
+    caracteres = len(json.dumps(_sem_imagens(pedido, imagens), ensure_ascii=False))
+    return math.ceil(caracteres / CARACTERES_POR_TOKEN) + imagens[0] * TOKENS_POR_IMAGEM
+
+
+def estimativa_da_chamada(pedido, recebido):
+    """What a call cut after its first event is counted at: ``{'entrada_total', 'saida'}`` in tokens, or ``None`` when the request cannot
+    be measured (then the call stays unknown, as before). ``recebido``: characters of visible text already delivered."""
+    try:
+        return {'entrada_total': estimar_entrada(pedido), 'saida': math.ceil(recebido / CARACTERES_POR_TOKEN)}
+    except (TypeError, ValueError, RecursionError):
+        return None
+
+
 class ProvedorOpenAI:
     def __init__(self, chave: str, cliente=None):
         if cliente is None:
@@ -78,7 +121,7 @@ class ProvedorOpenAI:
                              'parameters': f['parameters'], 'strict': False} for f in ferramentas]}
         if instrucoes:
             pedido['instructions'] = instrucoes
-        final, comecou = None, False
+        final, comecou, recebido = None, False, 0
         try:
             eventos = self.cliente.responses.create(**pedido)
             for evento in eventos:
@@ -90,9 +133,11 @@ class ProvedorOpenAI:
                     if getattr(evento, 'type', None) in ('response.completed', 'response.incomplete', 'response.failed') and uso is not None:
                         # The event in hand is the final one and carries the usage: it is billed and known, not lost to the cancel.
                         return Resposta('', (), uso_da_resposta(uso), getattr(resposta, 'model', None) or modelo)
-                    return Resposta('', (), {}, modelo, uso_desconhecido=True)  # the stream is cut: its usage never came
+                    # The stream is cut: its usage never came. Unknown, and counted by an estimate that says so (P94).
+                    return Resposta('', (), {}, modelo, uso_desconhecido=True, uso_estimado=estimativa_da_chamada(pedido, recebido))
                 tipo = getattr(evento, 'type', None)
                 if tipo == 'response.output_text.delta':
+                    recebido += len(evento.delta or '')
                     ao_texto(evento.delta)
                 elif tipo in ('response.completed', 'response.incomplete'):
                     final = evento.response
@@ -107,9 +152,11 @@ class ProvedorOpenAI:
                 erro.uso, erro.modelo = uso_da_resposta(uso), getattr(final, 'model', None)
             elif comecou and final is None and erro.uso is None and not isinstance(exc, ErroIA):
                 erro.uso_desconhecido = True  # the stream began and broke before the final response: it may have been billed, and OpenAI gives no partial usage
+                erro.uso_estimado = estimativa_da_chamada(pedido, recebido)  # counted by an estimate that says so (P94)
             raise erro from exc
         if final is None:
-            raise ErroIA('A API encerrou o streaming sem resposta final.', codigo='incompleta', uso_desconhecido=comecou)
+            raise ErroIA('A API encerrou o streaming sem resposta final.', codigo='incompleta', uso_desconhecido=comecou,
+                         uso_estimado=estimativa_da_chamada(pedido, recebido) if comecou else None)
         return self._resposta(final)
 
     @staticmethod
