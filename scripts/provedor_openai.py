@@ -52,12 +52,16 @@ def _argumentos(bruto):
     return valor if isinstance(valor, dict) else {'argumentos_invalidos': str(bruto)[:LIMITE_ARGUMENTOS]}
 
 
-def _falha(erro):
+def _falha(erro, resposta=None):
+    """``resposta``: the response that failed, when it came with usage (billed and reported): the error carries it.
+    A failure without usage is left as it is: the provider said nothing was spent, or nothing at all."""
     codigo = getattr(erro, 'code', None)
     mensagem = seguro(getattr(erro, 'message', None) or 'Falha informada pela API.')
+    uso = getattr(resposta, 'usage', None)
+    gasto = ({'uso': uso_da_resposta(uso), 'modelo': getattr(resposta, 'model', None)} if uso is not None else {})
     if codigo in CODIGOS_COBRANCA:
-        return ErroIA(f'{MENSAGEM_COBRANCA} Detalhe: {mensagem}', codigo='cobranca')
-    return ErroIA('Falha na API: ' + mensagem, codigo='limite' if codigo in CODIGOS_LIMITE else None)
+        return ErroIA(f'{MENSAGEM_COBRANCA} Detalhe: {mensagem}', codigo='cobranca', **gasto)
+    return ErroIA('Falha na API: ' + mensagem, codigo='limite' if codigo in CODIGOS_LIMITE else None, **gasto)
 
 
 class ProvedorOpenAI:
@@ -74,26 +78,38 @@ class ProvedorOpenAI:
                              'parameters': f['parameters'], 'strict': False} for f in ferramentas]}
         if instrucoes:
             pedido['instructions'] = instrucoes
-        final = None
+        final, comecou = None, False
         try:
             eventos = self.cliente.responses.create(**pedido)
             for evento in eventos:
+                comecou = True
                 if cancelado():
                     eventos.close()
-                    return Resposta('', (), {}, modelo)
+                    resposta = getattr(evento, 'response', None)
+                    uso = getattr(resposta, 'usage', None)
+                    if getattr(evento, 'type', None) in ('response.completed', 'response.incomplete', 'response.failed') and uso is not None:
+                        # The event in hand is the final one and carries the usage: it is billed and known, not lost to the cancel.
+                        return Resposta('', (), uso_da_resposta(uso), getattr(resposta, 'model', None) or modelo)
+                    return Resposta('', (), {}, modelo, uso_desconhecido=True)  # the stream is cut: its usage never came
                 tipo = getattr(evento, 'type', None)
                 if tipo == 'response.output_text.delta':
                     ao_texto(evento.delta)
                 elif tipo in ('response.completed', 'response.incomplete'):
                     final = evento.response
                 elif tipo == 'response.failed':
-                    raise _falha(evento.response.error)
+                    raise _falha(evento.response.error, evento.response)
                 elif tipo == 'error':
                     raise _falha(evento)
         except Exception as exc:
-            raise mapear_erro(exc) from exc
+            erro = mapear_erro(exc)
+            uso = getattr(final, 'usage', None)
+            if uso is not None and erro.uso is None:  # the final response had come, with its usage, and the connection fell after it
+                erro.uso, erro.modelo = uso_da_resposta(uso), getattr(final, 'model', None)
+            elif comecou and final is None and erro.uso is None and not isinstance(exc, ErroIA):
+                erro.uso_desconhecido = True  # the stream began and broke before the final response: it may have been billed, and OpenAI gives no partial usage
+            raise erro from exc
         if final is None:
-            raise ErroIA('A API encerrou o streaming sem resposta final.', codigo='incompleta')
+            raise ErroIA('A API encerrou o streaming sem resposta final.', codigo='incompleta', uso_desconhecido=comecou)
         return self._resposta(final)
 
     @staticmethod
@@ -108,13 +124,17 @@ class ProvedorOpenAI:
             elif tipo == 'reasoning':
                 opaco.append({'provedor': NOME, 'item': item.model_dump(exclude_none=True)})
         motivo = getattr(getattr(final, 'incomplete_details', None), 'reason', None)
-        if motivo == 'max_output_tokens':
-            raise ErroIA('Resposta truncada pelo limite max_tokens_saida. Aumente max_tokens_saida em '
-                         'configuracao.json.', codigo='max_tokens')
-        if motivo == 'content_filter':
-            raise ErroIA('A resposta foi interrompida pelo filtro de conteúdo do provedor.', codigo='filtro')
         if motivo:
-            raise ErroIA(f'A API devolveu uma resposta incompleta ({seguro(motivo)}).', codigo='incompleta')
+            # Incomplete is still billed: the error carries the usage (unknown, not zero, when the response has none).
+            uso = getattr(final, 'usage', None)
+            gasto = ({'uso': uso_da_resposta(uso)} if uso is not None else {'uso_desconhecido': True})
+            gasto['modelo'] = getattr(final, 'model', None)
+            if motivo == 'max_output_tokens':
+                raise ErroIA('Resposta truncada pelo limite max_tokens_saida. Aumente max_tokens_saida em '
+                             'configuracao.json.', codigo='max_tokens', **gasto)
+            if motivo == 'content_filter':
+                raise ErroIA('A resposta foi interrompida pelo filtro de conteúdo do provedor.', codigo='filtro', **gasto)
+            raise ErroIA(f'A API devolveu uma resposta incompleta ({seguro(motivo)}).', codigo='incompleta', **gasto)
         return Resposta(''.join(textos), tuple(chamadas), uso_da_resposta(final.usage), final.model, tuple(opaco))
 
 
