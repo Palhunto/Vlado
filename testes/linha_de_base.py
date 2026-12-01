@@ -64,6 +64,7 @@ import inferencia_api  # noqa: E402
 import instrucoes_mesa  # noqa: E402
 import medir_instrucoes_mesa  # noqa: E402
 import registros_achados  # noqa: E402
+import sugestoes_quadros  # noqa: E402
 from agente_fluxo_fixture import aguardar_fim, aguardar_threads, encerrar_gerenciador  # noqa: E402
 from comum import escrever_json, ler_json  # noqa: E402
 from criar_caso import criar_caso  # noqa: E402
@@ -105,7 +106,9 @@ def _linha(ordem, linha):
     palavras = [_PALAVRAS[(ordem * 31 + linha * 7 + k * (k + 3)) % len(_PALAVRAS)] for k in range(11)]
     # The searched word as many times as no other page has it: with a tie, the order of the results would come from the
     # references, whose hashes change from run to run.
-    return ' '.join((['sintetico'] if linha <= ordem else []) + palavras)[:74].strip()
+    # A date in every second line: an evidence of two lines has one, and a candidate can cite it.
+    data = [f'{linha:02}/{ordem:02}/2025'] if linha % 2 == 0 else []
+    return ' '.join((['sintetico'] if linha <= ordem else []) + data + palavras)[:74].strip()
 
 
 def _pdf(destino, primeira, paginas):
@@ -153,7 +156,7 @@ def recusas(*tipos, relatorio=40, juntas=4):
 CAMPOS = {'subquestao': 70, 'redacao': 210, 'limitacoes': 90, 'justificativa': 110, 'atribuicao': 50, 'contexto': 90,
           'limitacoes_evidencia': 70, 'motivo': 160, 'limitacoes_revisao': 80, 'redacao_corrigida': 230,
           'limitacoes_corrigida': 100, 'motivo_correcao': 90, 'motivo_destino': 60}
-ENTREGA = {'achados': 7, 'evidencias': 16, 'correcoes': 2, 'campos': CAMPOS, 'linhas_por_trecho': 2}
+ENTREGA = {'achados': 7, 'evidencias': 16, 'correcoes': 2, 'campos': CAMPOS, 'linhas_por_trecho': 2, 'candidatos': 12}
 PERFIS = {
     'sem_recusa': {**ENTREGA, 'etapas': {
         'inventario': [chamada('cobertura'), chamada('buscar:1', texto=80), chamada('guardar', relatorio=1100), chamada(texto=200)],
@@ -186,7 +189,8 @@ _ACEITAS = {
     'revisao': [chamada('ler', 'ler'), *recusas('suporte', 'correcao'), chamada('guardar', relatorio=500), chamada(texto=150)],
     'sintese': [chamada('guardar', relatorio=1800), chamada(texto=250)],
 }
-PERFIS['com_recusa'] = {**ENTREGA, 'achados': 4, 'evidencias': 6, 'correcoes': 1,
+PERFIS['com_recusa'] = {**ENTREGA, 'achados': 4, 'evidencias': 6, 'correcoes': 1, 'candidatos': 6,
+                        'candidatos_recusados': 1,
                         'etapas': {e: _RECUSAS[e] + c for e, c in _ACEITAS.items()}}
 
 
@@ -333,7 +337,32 @@ class Modelo:
                 raise ForaDoPedido(f'O pedido não traz a evidência revisada de {achado["id"]}.')
             marcas.append(f'Item [{achado["id"]}@v{achado["versoes"][-1]["versao"]}] [fonte:{refs[reabertas[0]]}]')
             destinos.append({'achado_id': achado['id'], 'destino': 'incluido', 'motivo': self._campo('motivo_destino')})
-        return {'texto': texto + '\n\n' + '\n'.join(marcas), 'decisao_colegiada': 'nao_se_aplica', 'destinos': destinos}
+        return {'texto': texto + '\n\n' + '\n'.join(marcas), 'decisao_colegiada': 'nao_se_aplica', 'destinos': destinos,
+                'candidatos': self._candidatos()}
+
+    def _candidatos(self):
+        """Candidates for the boards, of the five types, each one with a name or a date its evidence's passage has."""
+        dados = self.pedido.dados
+        trechos = {e['id']: e['trecho'] for e in dados['evidencias_publicadas']}
+        citadas = [(r['achado_id'], e) for r in dados['revisoes_assistidas'] for e in r['fontes_reabertas']]
+        tipos, feitos = ('pessoa', 'organizacao', 'ligacao', 'acontecimento', 'acontecimento', 'hipotese'), []
+        for n in range(self.perfil['candidatos']):
+            achado, evidencia = citadas[n % len(citadas)]
+            tipo, palavras = tipos[n % len(tipos)], [x for x in trechos[evidencia].split() if x.isalpha()]
+            data = re.search(r'(\d\d)/(\d\d)/(\d{4})', trechos[evidencia])
+            if data is None:
+                raise ForaDoPedido(f'O trecho de {evidencia} não traz data para o acontecimento.')
+            dia = f'{data[3]}-{data[2]}-{data[1]}'
+            campos = {'pessoa': lambda: {'nome': ' '.join(palavras[1:4]), 'variantes': [palavras[1]]},
+                      'organizacao': lambda: {'nome': ' '.join(palavras[2:5])},
+                      'ligacao': lambda: {'de': f'C{n - 1}', 'para': f'C{n}', 'tipo': 'sócia', 'descricao': prosa(40)},
+                      'acontecimento': lambda: {'descricao': prosa(60), 'datas': [
+                          {'tipo': 'fato', 'valor': dia[:7] if n % 2 else dia, 'aproximada': False, 'fonte': 0, 'observacao': ''}]},
+                      'hipotese': lambda: {'enunciado': prosa(110)}}[tipo]()
+            feitos.append({'chave': f'C{n + 1}', 'tipo': tipo, 'achado_id': achado, 'evidencias': [evidencia], 'campos': campos})
+        for n in range(self.perfil.get('candidatos_recusados', 0)):  # refused by themselves: the synthesis goes on
+            feitos.append({**feitos[0], 'chave': f'C{900 + n}', 'achado_id': 'A999'})
+        return feitos
 
     def recusa(self, tipo, relatorio):
         """The arguments of one thing the product refuses."""
@@ -360,6 +389,7 @@ class Modelo:
             raise AssertionError(f'Recusa fora da régua nesta etapa: {tipo}')
         if 'achados' in valor:
             del valor['achados'][:-1]  # a refused generation is short: what it costs is the call
+        valor.pop('candidatos', None)  # and so is a refused synthesis
         lista = valor.get('achados') or valor.get('revisoes') or valor.get('destinos')
         ultimo = lista[-1]
         mudancas = {
@@ -640,6 +670,9 @@ def publicado(root, run):
     for revisao in ('r1_busca', 'r2_revisao', 'r3_sintese'):
         dados = registros_achados.carregar(root, CASO, run.name, revisao)[0]
         saiu[revisao] = {**{k: len(v) for k, v in dados.items() if isinstance(v, list)}, 'resumo': resumo(json.dumps(dados, ensure_ascii=False))}
+    candidatos = ler_json(sugestoes_quadros.caminho(run, 'r3_sintese'))
+    saiu['candidatos'] = {'aceitos': len(candidatos['candidatos']), 'recusados': [r['codigo'] for r in candidatos['recusados']],
+                          'resumo': resumo(json.dumps(candidatos['candidatos'], ensure_ascii=False))}
     return saiu
 
 

@@ -84,11 +84,16 @@ class LinhaDeBaseTest(unittest.TestCase):
     def test_o_que_se_publicou_e_o_que_o_roteiro_entregou(self):
         for nome, perfil in base.PERFIS.items():
             saiu = self.medido[nome]['publicado']
-            self.assertEqual(list(saiu), ['r1_busca', 'r2_revisao', 'r3_sintese'])
-            self.assertEqual({(r['achados'], r['evidencias']) for r in saiu.values()}, {(perfil['achados'], perfil['evidencias'])})
-            self.assertEqual([r['revisoes_assistidas'] for r in saiu.values()], [0] + [perfil['achados'] + perfil['correcoes']] * 2)
-            self.assertEqual([r['destinos'] for r in saiu.values()], [0, 0, perfil['achados']])
-            self.assertEqual(len({r['resumo'] for r in saiu.values()}), 3)
+            self.assertEqual(list(saiu), ['r1_busca', 'r2_revisao', 'r3_sintese', 'candidatos'])
+            candidatos = saiu['candidatos']
+            self.assertEqual((candidatos['aceitos'], candidatos['recusados']), (perfil['candidatos'], ['achado_inexistente'] * perfil.get('candidatos_recusados', 0)))
+            revisoes = list(saiu.values())[:3]
+            self.assertEqual({(r['achados'], r['evidencias']) for r in revisoes}, {(perfil['achados'], perfil['evidencias'])})
+            self.assertEqual([r['revisoes_assistidas'] for r in revisoes], [0] + [perfil['achados'] + perfil['correcoes']] * 2)
+            self.assertEqual([r['destinos'] for r in revisoes], [0, 0, perfil['achados']])
+            self.assertEqual(len({r['resumo'] for r in revisoes} | {candidatos['resumo']}), 4)
+            self.assertGreaterEqual(perfil['candidatos'], 6)  # every type at least once
+        self.assertTrue(any(p.get('candidatos_recusados') for p in base.PERFIS.values()))
 
     def test_os_textos_do_modo_legado_entram(self):
         legado = self.medido['legado']
@@ -299,6 +304,25 @@ class RoteiroTest(unittest.TestCase):
                                ({'roteiro': 2}, 'o roteiro tem 2'), ({'lido': 6}, 'não é o medido'), ({'gravado': 9}, 'não é o medido')):
             with self.subTest(**errado), self.assertRaisesRegex(AssertionError, motivo):
                 resumir(**errado)
+
+
+    def test_os_candidatos_saem_do_trecho_que_o_pedido_traz(self):
+        dados = {'evidencias_publicadas': [{'id': 'E001', 'trecho': 'sintetico 02/01/2025 um dois tres quatro cinco'}],
+                 'revisoes_assistidas': [{'achado_id': 'A001', 'fontes_reabertas': ['E001']}]}
+
+        def candidatos(dados):
+            return base.Modelo({**base.PERFIS['sem_recusa'], 'candidatos': 6}, pedido(('user', texto('x' + base.DADOS + json.dumps(dados)))),
+                               'sintese', {})._candidatos()
+        feitos = candidatos(dados)
+        self.assertEqual([(c['chave'], c['tipo'], c['achado_id'], c['evidencias']) for c in feitos],
+                         [(f'C{n}', t, 'A001', ['E001']) for n, t in enumerate(
+                             ('pessoa', 'organizacao', 'ligacao', 'acontecimento', 'acontecimento', 'hipotese'), 1)])
+        self.assertEqual((feitos[0]['campos']['nome'], feitos[1]['campos']['nome']), ('um dois tres', 'dois tres quatro'))
+        self.assertEqual((feitos[2]['campos']['de'], feitos[2]['campos']['para']), ('C1', 'C2'))
+        self.assertEqual([c['campos']['datas'][0]['valor'] for c in feitos[3:5]], ['2025-01', '2025-01-02'])
+        dados['evidencias_publicadas'][0]['trecho'] = 'sem data um dois'
+        with self.assertRaisesRegex(base.ForaDoPedido, 'não traz data'):
+            candidatos(dados)
 
 
 class FormaTest(unittest.TestCase):
