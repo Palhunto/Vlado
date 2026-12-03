@@ -298,7 +298,7 @@ class QuedaTest(Base):
         self.assertTrue(apagamento.marcar_pendentes(self.root, lixeira.ativos(self.root))[0]['apagamento_pendente'])
         self.assertTrue(apagamento.pendente(self.root, {'id': 'f' * 32, 'caso': 'alpha'}))
         self.assertFalse(apagamento.pendente(self.root, {'id': 'f' * 32, 'caso': 'beta'}), 'a lixeira diz de que caso ela é')
-        self.assertTrue(apagamento.pendente_do_caso(self.root, 'beta'))
+        self.assertEqual([apagamento.pendente_do_caso(self.root, c) for c in ('alpha', 'beta')], ['sim', 'nao'])
         with self.assertRaises(ValueError):
             apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')
         texto = '\n'.join(apagamento.avisos_da_subida(self.root))
@@ -322,10 +322,11 @@ class QuedaTest(Base):
                 self.assertTrue(segura(d, 'gama'))
                 self.assertFalse(segura('f' * 32, 'alpha') or segura('f' * 32, 'beta'))
                 self.assertIn('apuração desconhecida', '\n'.join(apagamento.avisos_da_subida(self.root)))
-                self.assertTrue(apagamento.pendente_do_caso(self.root, 'beta'), 'o livro fecha na dúvida')
+                self.assertEqual([apagamento.pendente_do_caso(self.root, c) for c in ('alpha', 'beta')], ['nao_sei', 'nao_sei'])
                 registro.write_text('{cortada\n' + json.dumps({'item_id': d, 'caso': 'beta'}) + '\n[]\n', encoding='utf-8')
                 self.assertTrue(segura('f' * 32, 'beta'), 'o registro de apagamentos diz o caso')
                 self.assertFalse(segura('f' * 32, 'alpha'))
+                self.assertEqual([apagamento.pendente_do_caso(self.root, c) for c in ('alpha', 'beta')], ['nao', 'sim'])
                 avisos = '\n'.join(apagamento.avisos_da_subida(self.root))
                 self.assertIn('apuração conhecida', avisos)
                 self.assertIn('tem 2 linha(s) que não se lê(em)', avisos)
@@ -350,6 +351,7 @@ class QuedaTest(Base):
                 for ruim in (b'\0' * 30, b'[]', b'', b'{"itens": [{}]}', b'{"itens": 3}'):  # a registry that is not read: no answer
                     (self.root / 'lixeira/registro.json').write_bytes(ruim)
                     self.assertTrue(segura('f' * 32, 'alpha') and segura('f' * 32, 'beta'))
+                    self.assertEqual([apagamento.pendente_do_caso(self.root, c) for c in ('alpha', 'beta')], ['nao_sei', 'nao_sei'])
                 (self.root / 'lixeira/registro.json').write_bytes(bom)
                 limpar[forma](self.item['id'])
 
@@ -1025,10 +1027,10 @@ class SubidaTest(Base):
         for nome in (com, 'd' * 32, 'Thumbs.db'):
             (self.root / 'casos' / apagamento.QUARENTENA / nome).mkdir(parents=True)
         self.assertEqual(apagamento.contar_por_concluir(self.root), {'manifestos': 3, 'conflitos': 1, 'ilegiveis': 1,
-                         'quarentenas': 2, 'orfas': 1, 'estranhos': 2, 'nao_listadas': 0})
+                         'quarentenas': 2, 'orfas': 1, 'estranhos': 2, 'nao_listadas': 0, 'sem_caso': 2})
         texto = '\n'.join(apagamento.avisos_da_subida(self.root))
         for trecho in ('3 manifesto(s), 2 quarentena(s)', '1 apagamento(s) em CONFLITO', 'Não volte de versão',
-                       '1 manifesto(s) ilegível', '1 quarentena(s) sem manifesto', '2 arquivo(s) estranho(s)', 'todas as apurações'):
+                       '1 manifesto(s) ilegível', '1 quarentena(s) sem manifesto', '2 arquivo(s) estranho(s)', 'todas as apurações', '2 de apuração desconhecida', '«não sei»'):
             self.assertIn(trecho, texto)
         self.assertNotIn('AVISO', texto)
 
@@ -1073,16 +1075,16 @@ class PendenteDoCasoTest(Base):
         self.assertEqual([apagamento.pendente_do_caso(self.root, c) for c in ('alpha', 'beta')], [alpha, beta])
 
     def test_sem_apagamento_e_com_item_so_na_lixeira_nao_ha_pendencia(self):
-        self.responde(False, False)
+        self.responde('nao', 'nao')
         self.manifestos.rmdir()
-        self.responde(False, False)
+        self.responde('nao', 'nao')
 
     def test_raiz_que_nao_e_pasta_e_nao_sei_e_volume_ausente_e_nao(self):
         """R2 da Coruja sobre o 3f6bdb7, menos o volume ausente (decisão do Maestro: instalação nova não tem lixeira/ nem
         conversas/). Antes: a raiz ausente respondia não. Não detecta o volume desmontado que aparece como pasta vazia."""
-        self.assertTrue(apagamento.pendente_do_caso(self.root / 'raiz_ausente', 'alpha'))
+        self.assertEqual(apagamento.pendente_do_caso(self.root / 'raiz_ausente', 'alpha'), 'sim')
         (self.root / 'raiz_arquivo').write_bytes(b'')
-        self.assertTrue(apagamento.pendente_do_caso(self.root / 'raiz_arquivo', 'alpha'))
+        self.assertEqual(apagamento.pendente_do_caso(self.root / 'raiz_arquivo', 'alpha'), 'sim')
         for volume in ('lixeira', *apagamento.VOLUMES):
             for forma in ('ausente', 'arquivo'):
                 with self.subTest(volume=volume, forma=forma):
@@ -1090,20 +1092,20 @@ class PendenteDoCasoTest(Base):
                     (self.root / volume).rename(guardado)
                     if forma == 'arquivo':
                         (self.root / volume).write_bytes(b'')
-                    self.responde(forma == 'arquivo', forma == 'arquivo')
+                    self.responde(*[{'arquivo': 'sim', 'ausente': 'nao'}[forma]] * 2)
                     (self.root / volume).unlink(missing_ok=True)
                     guardado.rename(self.root / volume)
-                    self.responde(False, False)
+                    self.responde('nao', 'nao')
 
     def test_o_volume_ausente_de_uma_instalacao_nova_nao_prende_a_partida_nem_a_lixeira(self):
         nova = self.root / 'nova'
         (nova / 'casos').mkdir(parents=True)
         self.assertEqual({k: v for k, v in apagamento.retomar(nova).items() if v}, {})
         self.assertFalse(apagamento.pendente(nova, {'id': 'a' * 32, 'caso': 'alpha'}))
-        self.assertIs(apagamento.pendente_do_caso(nova, 'alpha'), False, 'o livro se ativa numa instalação nova')
+        self.assertEqual(apagamento.pendente_do_caso(nova, 'alpha'), 'nao', 'o livro se ativa numa instalação nova')
         self.assertEqual(apagamento.avisos_da_subida(nova), [])
         (nova / 'casos' / apagamento.QUARENTENA / ('c' * 32)).mkdir(parents=True)  # no lixeira/, and a quarantine: cannot tell
-        self.assertTrue(apagamento.pendente_do_caso(nova, 'alpha'))
+        self.assertEqual(apagamento.pendente_do_caso(nova, 'alpha'), 'nao_sei')
         (nova / 'casos' / apagamento.QUARENTENA / ('c' * 32)).rmdir()
         (nova / 'lixeira').write_bytes(b'')  # ...but a file where the folder should be is not a new installation
         with self.assertRaises(OSError):
@@ -1116,26 +1118,26 @@ class PendenteDoCasoTest(Base):
                          '{"item": {}, "item": {"id": "%s", "caso": "gama"}}'):
             with self.subTest(conteudo=conteudo):
                 caminho.write_text(conteudo % ('a' * 32), encoding='utf-8')
-                self.responde(True, True)
+                self.responde('nao_sei', 'nao_sei')
 
     def test_manifesto_legivel_em_qualquer_fase_so_o_caso_dele(self):
         for fase in ('renomeando', 'removendo', apagamento.CONFLITO, 'fase_nova'):
             with self.subTest(fase=fase):
                 self.manifesto(fase=fase)
                 (self.root / 'casos' / apagamento.QUARENTENA / ('a' * 32)).mkdir(parents=True, exist_ok=True)
-                self.responde(True, False)
+                self.responde('sim', 'nao')
 
     def test_nao_sei_manifesto_ilegivel(self):
         for conteudo in (b'{', b'', b'\xff\xfe', b'[]', b'{"fase": "renomeando"}', b'{"item": {}}', b'null'):
             with self.subTest(conteudo=conteudo):
                 (self.manifestos / f"{'a' * 32}.json").write_bytes(conteudo)
-                self.responde(True, True)
+                self.responde('nao_sei', 'nao_sei')
 
     def test_nao_sei_manifesto_sem_o_caso(self):
-        for caso in (None, '', 3):  # R1 of the Coruja on 3f6bdb7: an empty case is an unknown one
+        for caso in (None, '', 3, [], 'Alpha', 'alpha\n', '../alpha'):  # R1 of the Coruja on 3f6bdb7: an empty case is an unknown one
             with self.subTest(caso=caso):
                 self.manifesto(caso=caso)
-                self.responde(True, True)
+                self.responde('nao_sei', 'nao_sei')
 
     def test_nao_sei_pasta_que_esta_la_e_responde_nao_encontrada(self):
         """R2 da Coruja sobre o 3f6bdb7 (a minha leitura dela): um link sem destino não é pasta vazia."""
@@ -1150,32 +1152,32 @@ class PendenteDoCasoTest(Base):
                         raise FileNotFoundError(2, 'No such file or directory')
                     return scandir(caminho)
                 with mock.patch.object(apagamento.os, 'scandir', sem_destino):
-                    self.responde(True, True)
+                    self.responde('sim', 'sim')
                 if criada:
                     alvo.rmdir()
-        self.responde(False, False)
+        self.responde('nao', 'nao')
 
     def test_nao_sei_manifesto_com_id_que_nao_e_o_do_nome(self):
         self.manifesto(nome='b' * 32)
-        self.responde(True, True)
+        self.responde('nao_sei', 'nao_sei')
 
     def test_nao_sei_arquivo_estranho_na_pasta_dos_manifestos(self):
         (self.manifestos / 'sobra.tmp').write_bytes(b'')
-        self.responde(True, True)
+        self.responde('nao_sei', 'nao_sei')
 
     def test_nao_sei_quarentena_sem_manifesto_em_cada_volume(self):
         for volume in apagamento.VOLUMES:
             with self.subTest(volume=volume):
                 orfa = self.root / volume / apagamento.QUARENTENA / ('c' * 32)
                 orfa.mkdir(parents=True)
-                self.responde(True, True)
+                self.responde('nao_sei', 'nao_sei')
                 orfa.rmdir()
-        self.responde(False, False)
+        self.responde('nao', 'nao')
 
     def test_nao_sei_quarentena_de_um_item_e_manifesto_de_outro(self):
         self.manifesto(caso='gama')
         (self.root / 'execucoes' / apagamento.QUARENTENA / ('c' * 32)).mkdir(parents=True)
-        self.responde(True, True)
+        self.responde('nao_sei', 'nao_sei')
 
     def test_nao_sei_pasta_que_nao_se_lista(self):
         for relativo in (apagamento.MANIFESTOS, *(f'{v}/{apagamento.QUARENTENA}' for v in apagamento.VOLUMES)):
@@ -1187,23 +1189,23 @@ class PendenteDoCasoTest(Base):
                         raise PermissionError(13, 'Permission denied')
                     return original(caminho)
                 with mock.patch.object(apagamento.os, 'scandir', negado):
-                    self.responde(True, True)
+                    self.responde('sim', 'sim')
 
     def test_nao_sei_pasta_que_e_arquivo(self):
         (self.root / 'casos' / apagamento.QUARENTENA).write_bytes(b'')
-        self.responde(True, True)
+        self.responde('sim', 'sim')
 
     def test_nao_sei_manifesto_que_some_ou_se_nega_no_meio_da_leitura(self):
         self.manifesto(caso='gama')
         for erro in (FileNotFoundError(2, 'x'), PermissionError(13, 'x'), MemoryError(), RecursionError()):
             with self.subTest(erro=type(erro).__name__), mock.patch.object(Path, 'read_bytes', side_effect=erro):
-                self.responde(True, True)
+                self.responde('nao_sei', 'nao_sei')
 
     def test_nao_sei_caso_ou_raiz_invalidos_sem_lancar(self):
         for caso in (None, '', 3, [], b'alpha'):
-            self.assertIs(apagamento.pendente_do_caso(self.root, caso), True)
+            self.assertEqual(apagamento.pendente_do_caso(self.root, caso), 'sim')
         for raiz in (None, 3, object()):
-            self.assertIs(apagamento.pendente_do_caso(raiz, 'alpha'), True)
+            self.assertEqual(apagamento.pendente_do_caso(raiz, 'alpha'), 'sim')
 
     def test_nao_grava_nao_toma_a_trava_e_nao_le_a_lixeira(self):
         import cadastrar_documentos
@@ -1213,10 +1215,147 @@ class PendenteDoCasoTest(Base):
         with mock.patch.object(cadastrar_documentos, '_trava', side_effect=AssertionError('trava')), \
                 mock.patch.object(lixeira, 'ativos', side_effect=AssertionError('lixeira')), \
                 mock.patch.object(lixeira, 'registros', side_effect=AssertionError('lixeira')):
-            self.assertIs(apagamento.pendente_do_caso(self.root, 'alpha'), True)
-            self.assertIs(apagamento.pendente_do_caso(self.root, 'beta'), False)
+            self.assertEqual(apagamento.pendente_do_caso(self.root, 'alpha'), 'sim')
+            self.assertEqual(apagamento.pendente_do_caso(self.root, 'beta'), 'nao')
         self.assertEqual(antes, {p.relative_to(self.root).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns)
                                  for p in self.root.rglob('*') if p.is_file()})
+
+    def test_o_que_nao_diz_o_caso_e_resolvido_pela_lixeira_e_depois_pelo_registro(self):
+        registro, i = self.root / apagamento.REGISTRO_APAGAMENTOS, 'a' * 32
+        lixo = self.root / 'lixeira/registro.json'
+        bom = lixo.read_bytes()
+        formas = {'manifesto ilegível': lambda: (self.manifestos / f'{i}.json').write_bytes(b'{'),
+                  'manifesto sem o caso': lambda: self.manifesto(caso=None),
+                  'manifesto de outro id': lambda: self.manifesto(item='b' * 32, nome=i),
+                  'quarentena sem manifesto': lambda: (self.root / 'casos' / apagamento.QUARENTENA / i).mkdir(parents=True)}
+        for forma, semear in formas.items():
+            with self.subTest(forma=forma):
+                semear()
+                self.responde('nao_sei', 'nao_sei')
+                registro.write_text(json.dumps({'item_id': i, 'caso': 'beta'}) + '\n', encoding='utf-8')
+                self.responde('nao', 'sim')
+                escrever_json(lixo, {'versao': 1, 'itens': [{'id': i, 'caso': 'alpha'}]})  # the trash comes first
+                self.responde('sim', 'nao')
+                for nome, ilegivel in (('registro.json', lixo), ('apagamentos.jsonl', registro)):
+                    lixo.write_bytes(bom)
+                    ler, ler_texto = Path.read_bytes, Path.read_text
+
+                    def negado(original, ilegivel=ilegivel):
+                        def lendo(caminho, *a, **k):
+                            if caminho.name == ilegivel.name and caminho.parent.name == 'lixeira':
+                                raise PermissionError(13, 'Permission denied')
+                            return original(caminho, *a, **k)
+                        return lendo
+                    with mock.patch.object(Path, 'read_bytes', negado(ler)), mock.patch.object(Path, 'read_text', negado(ler_texto)):
+                        self.responde('nao_sei', 'nao_sei')
+                registro.unlink()
+                (self.manifestos / f'{i}.json').unlink(missing_ok=True)
+                if (self.root / 'casos' / apagamento.QUARENTENA / i).exists():
+                    (self.root / 'casos' / apagamento.QUARENTENA / i).rmdir()
+                self.responde('nao', 'nao')
+
+    def test_o_resto_do_caso_vence_o_resto_que_nao_se_sabe_de_quem_e(self):
+        self.manifesto(caso='alpha')
+        (self.manifestos / f"{'b' * 32}.json").write_bytes(b'{')
+        self.responde('sim', 'nao_sei')
+
+    def test_arquivo_estranho_na_quarentena_e_nao_sei(self):
+        (self.root / 'conversas' / apagamento.QUARENTENA).mkdir(parents=True)
+        (self.root / 'conversas' / apagamento.QUARENTENA / 'Thumbs.db').write_bytes(b'')
+        self.responde('nao_sei', 'nao_sei')
+
+    def test_a_resposta_compara_como_texto_e_lanca_como_booleano(self):
+        self.manifesto()
+        self.assertEqual((apagamento.SIM, apagamento.NAO, apagamento.NAO_SEI), ('sim', 'nao', 'nao_sei'))
+        for resposta in (apagamento.SIM, apagamento.NAO, apagamento.NAO_SEI, apagamento.pendente_do_caso(self.root, 'alpha')):
+            self.assertEqual(json.loads(json.dumps({'r': resposta}))['r'], str(resposta))
+            self.assertTrue(resposta in ('sim', 'nao', 'nao_sei') and resposta == str(resposta))
+            for uso in (bool, lambda r: not r, lambda r: r and 1, lambda r: r or 1, lambda r: 1 if r else 2, lambda r: any([r]),
+                        lambda r: [1 for _ in (1,) if r]):
+                with self.assertRaises(TypeError):
+                    uso(resposta)
+
+    @staticmethod
+    def usos_booleanos(fonte):
+        """Where the source uses a call of pendente_do_caso for its truth (the TypeError only shows when it runs)."""
+        import ast
+        achados = []
+
+        def e_a_chamada(no):
+            nome = getattr(no, 'func', None)
+            return isinstance(no, ast.Call) and (getattr(nome, 'attr', None) or getattr(nome, 'id', None)) == 'pendente_do_caso'
+        for no in ast.walk(ast.parse(fonte)):
+            verdades = []
+            if isinstance(no, (ast.If, ast.While, ast.IfExp, ast.Assert)):
+                verdades = [no.test]
+            elif isinstance(no, ast.BoolOp):
+                verdades = no.values
+            elif isinstance(no, ast.UnaryOp) and isinstance(no.op, ast.Not):
+                verdades = [no.operand]
+            elif isinstance(no, ast.comprehension):
+                verdades = no.ifs
+            elif isinstance(no, ast.Call) and getattr(no.func, 'id', None) in ('bool', 'any', 'all', 'filter'):
+                verdades = no.args
+            elif isinstance(no, ast.Compare):
+                # Compared with a boolean, or by identity: never what was meant.
+                if any(e_a_chamada(x) for x in (no.left, *no.comparators)) and (
+                        any(isinstance(x, ast.Constant) and isinstance(x.value, bool) for x in (no.left, *no.comparators))
+                        or any(isinstance(op, (ast.Is, ast.IsNot)) for op in no.ops)):
+                    achados.append(no.lineno)
+            achados += [v.lineno for v in verdades if e_a_chamada(v)]
+        return achados
+
+    def test_a_leitura_que_falha_no_meio_nao_da_nao_a_ninguem(self):
+        # One item found in the trash, the other needs the deletion record, and that read fails in this same call.
+        for i in ('a' * 32, 'b' * 32):
+            (self.manifestos / f'{i}.json').write_bytes(b'{')
+        escrever_json(self.root / 'lixeira/registro.json', {'versao': 1, 'itens': [{'id': 'a' * 32, 'caso': 'alpha'}]})
+        registro = self.root / apagamento.REGISTRO_APAGAMENTOS
+        registro.write_text(json.dumps({'item_id': 'b' * 32, 'caso': 'gama'}) + '\n', encoding='utf-8')
+        self.responde('sim', 'nao')  # control: all of it read
+        ler = Path.read_bytes
+
+        def negado(caminho):
+            if caminho.name == registro.name:
+                raise PermissionError(13, 'Permission denied')
+            return ler(caminho)
+        with mock.patch.object(Path, 'read_bytes', negado):
+            self.responde('sim', 'nao_sei')
+
+    def test_o_manifesto_de_outro_id_e_resolvido_pelo_nome_do_arquivo_e_nao_pelo_conteudo(self):
+        self.manifesto(caso='alpha', item='b' * 32, nome='a' * 32)
+        registro = self.root / apagamento.REGISTRO_APAGAMENTOS
+        registro.write_text(''.join(json.dumps({'item_id': i, 'caso': c}) + '\n' for i, c in (('b' * 32, 'alpha'), ('a' * 32, 'beta'))),
+                            encoding='utf-8')
+        self.responde('nao', 'sim')
+
+    def test_nenhum_modulo_usa_a_resposta_como_booleano(self):
+        """Só vê a chamada pelo nome. O adaptador do livro (livro_ativacao) chega à função por outro nome, e aqui NÃO aparece: ali
+        quem pega é o TypeError, e o teste do merge tem de exercitar o adaptador de verdade, e não um substituto dele."""
+        chamada = 'apagamento.pendente_do_caso(r, c)'
+        for uso in (f'if {chamada}: pass', f'if not {chamada}: pass', f'x = {chamada} or y', f'x = y and {chamada}', f'x = 1 if {chamada} else 2',
+                    f'while {chamada}: pass', f'x = bool({chamada})', f'assert {chamada}', f'x = [1 for a in b if {chamada}]',
+                    f'x = {chamada} is True', f'x = {chamada} == False', f'x = any([1]) and {chamada}', 'if pendente_do_caso(r, c): pass'):
+            self.assertTrue(self.usos_booleanos(uso), f'controle: o teste acha {uso!r}')
+        for uso in (f'if {chamada} == apagamento.NAO: pass', f'x = {chamada}', f'return_ = f({chamada})', f'x = {chamada} in (a, b)'):
+            self.assertEqual(self.usos_booleanos(uso), [], uso)
+        for arquivo in (TESTES.parent / 'scripts').glob('*.py'):
+            self.assertEqual(self.usos_booleanos(arquivo.read_text(encoding='utf-8-sig')), [], arquivo.name)
+
+    def test_o_que_espera_e_resolvido_com_uma_leitura_so(self):
+        """100 sem caso: a lixeira e o registro de apagamentos são lidos uma vez por consulta, e não uma por item."""
+        for n in range(100):
+            (self.manifestos / f'{n:032x}.json').write_bytes(b'{')
+        (self.root / apagamento.REGISTRO_APAGAMENTOS).write_bytes(b'')
+        lidos, ler = [], Path.open
+
+        def contando(caminho, *a, **k):
+            if caminho.parent.name == 'lixeira':
+                lidos.append(caminho.name)
+            return ler(caminho, *a, **k)
+        with mock.patch.object(Path, 'open', contando):
+            self.responde('nao_sei', 'nao_sei')
+        self.assertEqual(sorted(lidos), ['apagamentos.jsonl'] * 2 + ['registro.json'] * 2)  # two calls
 
     def test_o_custo_nao_cresce_com_a_lixeira(self):
         """Counted, not timed: the same folders listed and the same files read with 1 and with 2000 items in the trash."""

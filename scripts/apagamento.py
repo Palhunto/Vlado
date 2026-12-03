@@ -444,8 +444,18 @@ def _caso_de(root: Path, item_id: str) -> str | None:
     both were read and neither says (an empty or malformed value is not a case): then only the item itself is held, for
     one unknown item must not stop every case (decided by the Maestro; the deletion of a whole case then says in its record
     that there was such a rest). An OSError in either, or a registry that is not what it should be, is not "no case"."""
+    return _casos_de(root, [item_id])[item_id]
+
+
+def _casos_de(root: Path, ids, achados: dict | None = None) -> dict[str, str | None]:
+    """``_caso_de`` of several items, reading the registry once, and the deletion record once when the registry is not
+    enough. Nothing is read for no item. ``achados``, when given, keeps what was found before a read that fails."""
     def valido(caso):
         return isinstance(caso, str) and re.fullmatch(lixeira.ID_CASO, caso)
+    achados = {} if achados is None else achados
+    achados.update(dict.fromkeys(ids))
+    if not achados:
+        return achados
     try:
         itens = ler_json(dentro(root, 'lixeira/registro.json'))['itens']
         casos = {item['id']: item.get('caso') for item in itens}
@@ -453,13 +463,13 @@ def _caso_de(root: Path, item_id: str) -> str | None:
         casos = {}
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
         raise NaoSei(f'lixeira/registro.json não se lê ({type(exc).__name__})') from exc
-    if valido(casos.get(item_id)):
-        return casos[item_id]
-    achado = None
-    for registro in _linhas_do_registro(root)[0]:
-        if registro.get('item_id') == item_id and valido(registro.get('caso')):
-            achado = registro['caso']
-    return achado
+    achados.update({i: casos[i] for i in achados if valido(casos.get(i))})
+    faltam = {i for i, caso in achados.items() if caso is None}
+    for registro in _linhas_do_registro(root)[0] if faltam else []:
+        item_id = registro.get('item_id')
+        if isinstance(item_id, str) and item_id in faltam and valido(registro.get('caso')):
+            achados[item_id] = registro['caso']
+    return achados
 
 
 def _interrompidos(root: Path) -> dict[str, str | None]:
@@ -526,44 +536,85 @@ def _que_seguram(item: dict, interrompidos: dict) -> list[str]:
     return sorted(i for i, caso in interrompidos.items() if i == item['id'] or (caso and caso == item.get('caso')))
 
 
-def pendente_do_caso(root, caso) -> bool:
-    """Whether part of ``caso`` may be set aside by a permanent deletion not settled yet.
+class Resposta(str):
+    """A text whose truth value is refused: 'nao' would be true, and an old ``if pendente_do_caso(...)`` would close
+    everything in silence. Compare it: ``== NAO``."""
+    __slots__ = ()
 
-    A safety catch, not a fact: True also means "cannot tell". A manifest that cannot be read or names no case, anything
-    in a quarantine with no readable manifest, a folder that cannot be listed or any other failure answer True for EVERY
-    case. So it only serves to protect more: the book of records and the protected source, never to refuse a cadastro or
-    an edit. Read-only: it writes nothing, takes no lock and never raises. It does not read the trash: the cost follows
-    the deletions not settled, not the trash. Whoever asks because something of the case is missing asks AFTER seeing it
+    def __bool__(self):
+        raise TypeError('pendente_do_caso tem três respostas: compare com SIM, NAO ou NAO_SEI')
+
+
+SIM, NAO, NAO_SEI = Resposta('sim'), Resposta('nao'), Resposta('nao_sei')
+
+
+def pendente_do_caso(root, caso) -> Resposta:
+    """Whether part of ``caso`` may be set aside by a permanent deletion not settled yet, in three answers.
+
+    SIM: something of this case waits. Also, for every case, when the folders themselves cannot be seen: a data root that is
+    not a folder, a volume that is a file, a link with no target, a folder that cannot be listed; and for a case that is not
+    a name. NAO: nothing waits, or all that waits is known to be of other cases. NAO_SEI: something waits and no one knows
+    whose: a manifest that cannot be read, names no case or is not the one of its name, a quarantine with no manifest, when
+    neither the trash's registry nor the deletion record says the case of that item (or they cannot be read); or a stray
+    file in those folders.
+
+    A safety catch, not a fact: only for the book of records and the protected source, never to refuse a cadastro or an
+    edit. Read-only: it writes nothing, takes no lock and never raises. The cost follows the deletions not settled. The
+    trash's registry and the deletion record are read only while something waits whose manifest does not say the case, once
+    per call; otherwise the trash is not read. Whoever asks because something of the case is missing asks AFTER seeing it
     missing: the manifest is written before anything is set aside.
 
-    An absent volume is False: a new installation has neither lixeira/ nor conversas/, and True there would stop the book
-    from the start. What this does NOT detect: a volume that is not mounted and appears as an empty folder (in Docker the
-    four are mount points of the image, so that is how it appears). A data root that is not a folder is True."""
+    An absent volume is NAO: a new installation has neither lixeira/ nor conversas/, and another answer there would stop the
+    book from the start. What this does NOT detect: a volume that is not mounted and appears as an empty folder (in Docker
+    the four are mount points of the image, so that is how it appears)."""
     try:
-        base, conhecidos = Path(root), set()
+        base = Path(root)
         if not isinstance(caso, str) or not caso or not stat.S_ISDIR(os.stat(base).st_mode):
-            return True
-        for nome in _nomes(base / MANIFESTOS):
-            if not nome.endswith('.json'):
-                return True
-            item = _json((base / MANIFESTOS / nome).read_bytes())['item']
-            if not item.get('caso') or not isinstance(item['caso'], str) or item['caso'] == caso or (
-                    item['id'] != nome[:-len('.json')]):
-                return True
-            conhecidos.add(item['id'])
-        return any(nome not in conhecidos for volume in VOLUMES for nome in _nomes(base / volume / QUARENTENA))
+            return SIM
+        manifestos = _nomes(base / MANIFESTOS)
+        quarentenas = {nome for volume in VOLUMES for nome in _nomes(base / volume / QUARENTENA)}
     except Exception:  # noqa: BLE001 - it never raises; what it could not see counts as pending
-        return True
+        return SIM
+    do_caso, sem_caso, incerto = False, set(), False
+    for nome in manifestos:
+        item_id = nome[:-len('.json')]
+        if not nome.endswith('.json'):
+            incerto = True  # a stray file: nothing says whose it is
+            continue
+        quarentenas.discard(item_id)
+        try:
+            item = _json((base / MANIFESTOS / nome).read_bytes())['item']
+            if item['id'] != item_id or not re.fullmatch(lixeira.ID_CASO, item['caso']):
+                raise ValueError
+            do_caso = do_caso or item['caso'] == caso
+        except Exception:  # noqa: BLE001 - not read, or not recognized
+            sem_caso.add(item_id)
+    for nome in quarentenas:
+        if re.fullmatch(lixeira.ID_CONVERSA, nome):
+            sem_caso.add(nome)
+        else:
+            incerto = True
+    casos: dict = {}
+    try:
+        _casos_de(base, sem_caso, casos)
+    except Exception:  # noqa: BLE001 - read in part: what was found counts (SIM for its case), and no one gets NAO
+        incerto = True
+    if do_caso or caso in casos.values():
+        return SIM
+    return NAO_SEI if incerto or None in casos.values() else NAO
 
 
-AVISO_POR_CONCLUIR = 100  # pendente_do_caso reads one manifest per deletion not settled: 0.4 ms with 1, 171 with 1000
+AVISO_POR_CONCLUIR = 100  # pendente_do_caso reads one manifest per deletion not settled
 
 
 def contar_por_concluir(root) -> dict:
     """What makes ``pendente_do_caso`` answer, for the start's notice: manifests (how many in conflict, how many that
-    cannot be read or name no case), quarantines, the ones with no manifest, and stray files. Read-only; never raises."""
-    total = {'manifestos': 0, 'conflitos': 0, 'ilegiveis': 0, 'quarentenas': 0, 'orfas': 0, 'estranhos': 0, 'nao_listadas': 0}
-    base, conhecidos = Path(root), set()
+    cannot be read or name no case), quarantines, the ones with no manifest, stray files, folders that cannot be listed, and
+    of how many that wait no one knows the case (``sem_caso``: those, and the stray files, make the answer NAO_SEI for every
+    case; a folder that cannot be listed makes it SIM). Read-only; never raises."""
+    total = {'manifestos': 0, 'conflitos': 0, 'ilegiveis': 0, 'quarentenas': 0, 'orfas': 0, 'estranhos': 0, 'nao_listadas': 0,
+             'sem_caso': 0}
+    base, conhecidos, a_resolver = Path(root), set(), set()
 
     def nomes(pasta):
         try:
@@ -579,19 +630,26 @@ def contar_por_concluir(root) -> dict:
         try:
             manifesto = _ler_estrito(base / MANIFESTOS / nome)
             item = manifesto['item']
-            if not isinstance(item['caso'], str) or not item['caso'] or item['id'] != nome[:-len('.json')]:
+            if item['id'] != nome[:-len('.json')] or not re.fullmatch(lixeira.ID_CASO, item['caso']):
                 raise ValueError
             conhecidos.add(item['id'])
             total['conflitos'] += manifesto.get('fase') == CONFLITO
         except Exception:  # noqa: BLE001 - counted, never raised
             total['ilegiveis'] += 1
+            a_resolver.add(nome[:-len('.json')])
     for volume in VOLUMES:
         for nome in nomes(base / volume / QUARENTENA):
             if not re.fullmatch(lixeira.ID_CONVERSA, nome):
                 total['estranhos'] += 1
                 continue
             total['quarentenas'] += 1
-            total['orfas'] += nome not in conhecidos
+            if nome not in conhecidos:
+                total['orfas'] += 1
+                a_resolver.add(nome)
+    try:
+        total['sem_caso'] = sum(caso is None for caso in _casos_de(base, a_resolver).values())
+    except Exception:  # noqa: BLE001 - could not be looked up: unknown, all of them
+        total['sem_caso'] = len(a_resolver)
     return total
 
 
@@ -605,13 +663,18 @@ def avisos_da_subida(root) -> list[str]:
         linhas.append(f"Partida: {t['conflitos']} apagamento(s) em CONFLITO: o original está na quarentena, fora do backup, à espera "
                       'de uma pessoa. Não volte de versão enquanto houver: uma versão anterior apaga o original. '
                       + NAO_TIRE_O_MANIFESTO)
-    para_todos = [f'{t[k]} {nome}' for k, nome in (('ilegiveis', 'manifesto(s) ilegível(is) ou sem o caso'),
-                  ('orfas', 'quarentena(s) sem manifesto'), ('estranhos', 'arquivo(s) estranho(s)'),
-                  ('nao_listadas', 'pasta(s) que não se listam')) if t[k]]
+    esperam = [f'{t[k]} {nome}' for k, nome in (('ilegiveis', 'manifesto(s) ilegível(is) ou sem o caso'),
+               ('orfas', 'quarentena(s) sem manifesto'), ('estranhos', 'arquivo(s) estranho(s)'),
+               ('nao_listadas', 'pasta(s) que não se listam')) if t[k]]
     linhas += _avisos_dos_que_esperam(root)
-    if para_todos:
-        linhas.append('Partida: ' + ', '.join(para_todos) + ' nas pastas .apagando: enquanto houver, todas as apurações contam '
-                      'como em apagamento para o livro de registros e para a fonte protegida.')
+    if esperam:
+        linhas.append('Partida: ' + ', '.join(esperam) + ' nas pastas .apagando.')
+    if t['nao_listadas']:
+        linhas.append('Partida: com uma pasta que não se lista, todas as apurações contam como em apagamento para o livro de registros '
+                      'e para a fonte protegida.')
+    elif t['sem_caso'] or t['estranhos']:
+        linhas.append(f"Partida: {t['sem_caso']} de apuração desconhecida e {t['estranhos']} arquivo(s) estranho(s): enquanto houver, o "
+                      'livro de registros e a fonte protegida recebem «não sei» de todas as apurações.')
     if t['manifestos'] > AVISO_POR_CONCLUIR:
         linhas.append(f"Partida: AVISO: mais de {AVISO_POR_CONCLUIR} apagamentos por concluir; cada consulta lê todos (cerca de 170 ms "
                       'com mil).')
