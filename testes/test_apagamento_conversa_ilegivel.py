@@ -252,6 +252,12 @@ class RecusaTest(Base):
 class PartidaTest(Base):
     """A partida espera na dúvida (P83 (b)): nem a conversa nem o manifesto que não se leem a fazem concluir um apagamento."""
 
+    def setUp(self):
+        super().setUp()
+        sem_espera = mock.patch('apagamento.ESPERA_S', 0)  # the manifest that does not read is read again, with a wait
+        sem_espera.start()
+        self.addCleanup(sem_espera.stop)
+
     def cair_com_o_manifesto_quebrado(self, tipo):
         real, vezes = os.rename, []
 
@@ -277,7 +283,7 @@ class PartidaTest(Base):
                     antes = self.tudo()
                     for _ in range(2):
                         with self.assertLogs('vlado.apagamento', 'WARNING'):
-                            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'esperam': 1})
+                            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'por_ler': 1, 'esperam': 1})
                         self.assertEqual(self.tudo(), antes)
                     self.assertIn(self.itens[tipo]['id'], [i['id'] for i in lixeira.ativos(self.root)])
                     self.assertTrue(apagamento.pendente(self.root, self.itens[tipo]))
@@ -296,7 +302,7 @@ class PartidaTest(Base):
         self.cair_com_o_manifesto_quebrado('caso')
         antes = self.tudo()
         with self.assertLogs('vlado.apagamento', 'WARNING'):
-            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'esperam': 1})
+            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'por_ler': 1, 'esperam': 1})
         self.assertEqual(self.tudo(), antes)
 
     def test_o_item_que_espera_nao_segura_o_outro_na_mesma_partida(self):
@@ -318,7 +324,7 @@ class PartidaTest(Base):
         lixeira.salvar(self.root, [i for i in lixeira.registros(self.root) if i['id'] != self.itens['caso']['id']])
         antes = self.tudo()
         with self.assertLogs('vlado.apagamento', 'WARNING'):
-            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'esperam': 1})
+            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'por_ler': 1, 'esperam': 1})
         self.assertEqual(self.tudo(), antes)
 
 

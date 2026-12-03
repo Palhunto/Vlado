@@ -14,8 +14,13 @@ remoção dos arquivos corre fora das travas, em segundo plano na Mesa. Um manif
 ``lixeira/.apagando/<item>.json`` guarda a fase: em ``renomeando`` (antes do ponto sem volta), uma
 queda desfaz as renomeações e o item fica inteiro na lixeira; em ``removendo``, o apagamento é
 concluído (catálogo, lixeira e registro, sem repetir; depois os arquivos). ``retomar`` faz isso na
-partida da Mesa. Nada fica meio apagado à vista: ou o item está inteiro na lixeira, ou não está em
-lugar nenhum. Na dúvida a partida espera uma pessoa e não apaga. As pastas ``.apagando`` não entram no backup (é dado que a pessoa mandou apagar).
+partida da Mesa. Na dúvida a partida espera uma pessoa e não apaga (P83 (b), decisão do dono): ela só
+conclui um manifesto que se lê, com a fase exata ``removendo``, o id do nome do arquivo e a confirmação
+de 64 hex. Todo o resto ESPERA, e nada dele é apagado: manifesto que não se lê ou não se reconhece,
+quarentena sem manifesto, pasta que não se lista. O apagamento que encontra uma conversa que não se lê é
+recusado antes de mover qualquer coisa (P71 (a), ``ConversaIlegivel``). Nada fica meio apagado à vista: ou
+o item está inteiro na lixeira, ou não está em lugar nenhum. As pastas ``.apagando`` não entram no backup
+(é dado que a pessoa mandou apagar).
 """
 from __future__ import annotations
 
@@ -28,6 +33,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import tempfile
 import threading
 import time
 
@@ -46,13 +52,25 @@ ESPERA_S = 0.05
 ESTADOS_ATIVOS = ('preparando', 'executando', 'cancelando', 'publicando')
 AVISO_BACKUP = ('Cópias que já estejam em backups feitos com scripts/backup.py não são apagadas por esta ação. '
                 'Elas permanecem até expirar conforme a retenção de backups definida pelo operador.')
-PENDENTE = ('Um apagamento definitivo desta apuração ficou pela metade e só se resolve na próxima partida da Mesa. '
-            'Até lá, não é possível restaurar nem apagar este item; feche os programas que usem esses arquivos e '
-            'reinicie a Mesa.')
+LEITURA_FALHOU = ('Falha ao ler arquivos do servidor: não deu para conferir se há um apagamento pela metade. Nada foi feito. '
+                  'Tente de novo; se continuar, avise quem opera o Vlado.')
+PENDENTE = ('Um apagamento definitivo desta apuração ficou pela metade, e até ele se resolver não é possível restaurar nem '
+            'apagar este item. Feche os programas que usem esses arquivos e reinicie a Mesa. Se depois de reiniciar continuar, '
+            'quem opera o Vlado precisa conferir a quarentena')
 
 
 def _eh_link(path: Path) -> bool:
     return path.is_symlink() or bool(getattr(os.path, 'isjunction', lambda _p: False)(path))
+
+
+def _existe(caminho: Path) -> bool:
+    """Like os.path.lexists, which answers False to ANY error: here only "not found" is False, the rest is raised. An
+    original that could not be seen for a moment must not count as gone."""
+    try:
+        os.lstat(caminho)
+        return True
+    except (FileNotFoundError, NotADirectoryError):
+        return False
 
 
 def _alvo(root: Path, relativo: str) -> Path:
@@ -89,7 +107,7 @@ def _varrer(root: Path, relativo: str, entradas: dict, pastas: list) -> None:
     """Acumula arquivos (rel -> (categoria, bytes)) sem seguir links. Lê o diretório com scandir: o
     tamanho vem da própria entrada (no Windows, sem outra chamada ao sistema por arquivo)."""
     base = _alvo(root, relativo)
-    if not os.path.lexists(base):
+    if not _existe(base):
         return
     if _eh_link(base) or base.is_file():
         entradas[relativo] = (_categoria(Path(relativo).parts), 0 if _eh_link(base) else base.stat().st_size)
@@ -299,6 +317,9 @@ def _registrar(root: Path, item: dict, quem: str, resumo: dict) -> dict:
                 'conversas': resumo['conversas'], 'rodadas': resumo['rodadas'],
                 'categorias': resumo['categorias'], 'totais': resumo['totais'],
                 'confirmacao': resumo['confirmacao']}
+    if resumo.get('resto_sem_apuracao_conhecida') is True:
+        # Something waited then whose case no one knew: part of this case may have stayed on the disk, in the quarantine.
+        registro['resto_sem_apuracao_conhecida'] = True
     caminho = dentro(root, REGISTRO_APAGAMENTOS)
     caminho.parent.mkdir(exist_ok=True)
     with caminho.open('a', encoding='utf-8', newline='\n') as stream:
@@ -318,46 +339,405 @@ def _manifesto(root: Path, item_id: str) -> Path:
     return dentro(root, f'{MANIFESTOS}/{item_id}.json')
 
 
-def _interrompidos(root: Path) -> dict[str, str | None]:
-    """Item id -> case of each deletion the next start still has to settle. A manifest in "renomeando"
-    outside `apagar` is a rename undone only in part: its case too (an item of the same case may hold roots
-    in that quarantine). Any other manifest, or one that cannot be read: by its id only."""
-    pasta = dentro(root, MANIFESTOS)
-    achados: dict[str, str | None] = {}
-    for caminho in pasta.glob('*.json') if pasta.is_dir() else []:
+FASES = ('renomeando', 'conflito', 'removendo')
+LEITURAS = 5  # tries at a manifest that does not read, with ESPERA_S, 2 x ESPERA_S... between them (0.5 s in all)
+REPETIDAS = 4  # ...for the first ones only: the start holds the cadastro lock (2 s at most, however many do not read)
+
+
+def _sem_repetida(pares) -> dict:
+    """A repeated key would be settled by whichever comes last: that is a doubt, not a value."""
+    lido = dict(pares)
+    if len(lido) != len(pares):
+        raise ValueError('chave repetida')
+    return lido
+
+
+def _json(conteudo: bytes):
+    return json.loads(conteudo.decode('utf-8-sig'), object_pairs_hook=_sem_repetida)
+
+
+def _ler_estrito(caminho: Path):
+    return _json(caminho.read_bytes())
+
+
+def _ler_manifesto(caminho: Path, tentativas: int = 1) -> dict:
+    """The manifest, checked: the one of its name, in a known phase, with every root it moved inside its own quarantine;
+    in ``removendo``, with the confirmation the person gave (64 hex) and all that concluding reads. FileNotFoundError when
+    it is gone (concluded meanwhile); ValueError when it cannot be read or is not that, after ``tentativas``. Nothing is
+    undone, concluded or removed from a manifest that did not pass here."""
+    for tentativa in range(tentativas):
         try:
-            manifesto = ler_json(caminho)
-            item = manifesto['item']
-            achados[item['id']] = item.get('caso') if manifesto['fase'] == 'renomeando' else None
-        except (OSError, ValueError, KeyError, TypeError):
-            achados[caminho.stem] = None
+            manifesto = _ler_estrito(caminho)
+            item, fase, raizes = manifesto['item'], manifesto['fase'], manifesto['raizes']
+            if item['id'] != caminho.stem or fase not in FASES or not isinstance(raizes, list):
+                raise ValueError('manifesto fora do esperado')
+            proprias = [f'{volume}/{QUARENTENA}/{caminho.stem}/' for volume in VOLUMES]
+            for origem, destino in raizes:
+                if not isinstance(origem, str) or not any(destino.startswith(p) for p in proprias):
+                    raise ValueError('raiz fora da quarentena do item')
+            if fase == 'removendo':
+                resumo = manifesto['resumo']
+                if not re.fullmatch(r'[0-9a-f]{64}', resumo['confirmacao']) or not isinstance(manifesto['quem'], str) or not (
+                        isinstance(item['caso'], str) and item['tipo'] in ('caso', 'conversa', 'rodada')) or not (
+                        {'conversas', 'rodadas', 'categorias', 'totais'} <= resumo.keys()):
+                    raise ValueError('fase removendo sem o que a pessoa confirmou')
+            return manifesto
+        except FileNotFoundError:
+            raise
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
+            if tentativa == tentativas - 1:
+                raise ValueError(f'manifesto não lido ou não reconhecido ({type(exc).__name__})') from exc
+            time.sleep(ESPERA_S * (tentativa + 1))
+    raise ValueError('manifesto não lido')
+
+
+def _sem_manifesto(root: Path) -> list[str]:
+    """Items with a quarantine folder and no manifest, whatever is in it. OSError when a folder cannot be listed, or
+    when whether the manifest is there cannot be seen (it is not "no manifest")."""
+    vistos = {nome for volume in VOLUMES for nome in _nomes(dentro(root, f'{volume}/{QUARENTENA}'))
+              if re.fullmatch(lixeira.ID_CONVERSA, nome)}
+    return sorted(i for i in vistos if not _existe(_alvo(root, f'{MANIFESTOS}/{i}.json')))
+
+
+def _orfas(root: Path) -> list[str]:
+    """Items with something in a quarantine and no manifest. Looked at twice: a deletion may begin or end between the two
+    listings. OSError when a folder cannot be listed. One may hold an ORIGINAL: a version before the phase ``conflito``
+    dropped the manifest without putting back a root whose place was taken. A real folder seen to be empty is no orphan
+    (``_quarentena_livre``): the one whose rmdir failed holds nothing, and must not stop the item (P84 (a), R3)."""
+    return [i for i in _sem_manifesto(root)
+            if any(not _quarentena_livre(root, f'{volume}/{QUARENTENA}/{i}') for volume in VOLUMES)]
+
+
+class NaoSei(OSError):
+    """What was needed to answer could not be read: not an answer. The request is refused, and tried again."""
+
+
+def _linhas_do_registro(root: Path) -> tuple[list[dict], int]:
+    """The deletion record's whole lines, and how many cannot be read: a line cut short is skipped, never a refusal (it is
+    there for good, and would stop every case while anything waits). OSError when the file cannot be read; no file, none."""
+    try:
+        conteudo = dentro(root, REGISTRO_APAGAMENTOS).read_bytes()
+    except FileNotFoundError:
+        return [], 0
+    linhas, ilegiveis = [], 0
+    for linha in conteudo.split(b'\n'):
+        if not linha.strip():
+            continue
+        try:
+            registro = json.loads(linha.decode('utf-8'))
+        except (ValueError, RecursionError):
+            registro = None
+        if isinstance(registro, dict):
+            linhas.append(registro)
+        else:
+            ilegiveis += 1
+    return linhas, ilegiveis
+
+
+def _caso_de(root: Path, item_id: str) -> str | None:
+    """The case of an item that waits: from the trash's registry, or else from its line in the deletion record. None when
+    both were read and neither says (an empty or malformed value is not a case): then only the item itself is held, for
+    one unknown item must not stop every case (decided by the Maestro; the deletion of a whole case then says in its record
+    that there was such a rest). An OSError in either, or a registry that is not what it should be, is not "no case"."""
+    def valido(caso):
+        return isinstance(caso, str) and re.fullmatch(lixeira.ID_CASO, caso)
+    try:
+        itens = ler_json(dentro(root, 'lixeira/registro.json'))['itens']
+        casos = {item['id']: item.get('caso') for item in itens}
+    except FileNotFoundError:
+        casos = {}
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
+        raise NaoSei(f'lixeira/registro.json não se lê ({type(exc).__name__})') from exc
+    if valido(casos.get(item_id)):
+        return casos[item_id]
+    achado = None
+    for registro in _linhas_do_registro(root)[0]:
+        if registro.get('item_id') == item_id and valido(registro.get('caso')):
+            achado = registro['caso']
+    return achado
+
+
+def _interrompidos(root: Path) -> dict[str, str | None]:
+    """Item id -> case of each deletion still to settle. A manifest in "renomeando" or "conflito" outside `apagar` is a
+    rename undone only in part: its case too (an item of the same case may hold roots in that quarantine). One that cannot
+    be read or recognized, and a quarantine with no manifest, may be any of them: the case is the one the trash or the
+    deletion record says (``_caso_de``), and with none, its id only, like a good manifest in "removendo". OSError when a
+    folder cannot be listed (it is not an empty one, as Path.glob would say) or a case cannot be looked up."""
+    achados: dict[str, str | None] = {i: _caso_de(root, i) for i in _que_esperam(root)}
+    for nome in _nomes(dentro(root, MANIFESTOS)):
+        item_id = nome[:-len('.json')]
+        if not nome.endswith('.json') or item_id in achados:
+            continue
+        try:
+            manifesto = _ler_manifesto(_alvo(root, f'{MANIFESTOS}/{nome}'))
+        except FileNotFoundError:
+            continue
+        except ValueError:
+            achados[item_id] = _caso_de(root, item_id)
+            continue
+        caso = manifesto['item'].get('caso')
+        achados[item_id] = (None if manifesto['fase'] == 'removendo' else caso if isinstance(caso, str) and caso
+                            else _caso_de(root, item_id))
     return achados
+
+
+def _que_esperam(root: Path) -> dict[str, str]:
+    """Item id -> why, of what the start can settle by itself in no way and cannot tell whose it is: a manifest that cannot
+    be read or recognized, and a quarantine with no manifest. OSError when a folder cannot be listed."""
+    esperam = {}
+    for nome in sorted(_nomes(dentro(root, MANIFESTOS))):
+        if not nome.endswith('.json'):
+            continue
+        try:
+            _ler_manifesto(_alvo(root, f'{MANIFESTOS}/{nome}'))
+        except FileNotFoundError:
+            continue
+        except ValueError:
+            esperam[nome[:-len('.json')]] = 'manifesto que não se lê ou não se reconhece'
+    return {**esperam, **dict.fromkeys(_orfas(root), 'quarentena sem manifesto')}
+
+
+def _sem_par(root: Path, raizes) -> bool:
+    """A root that is neither in its place nor in the quarantine: a volume that is not there looks like this, and the
+    manifest is the only map of it. Only for ``renomeando`` and ``conflito``: in ``removendo`` it is what a crash leaves,
+    for the roots already removed. Limit there: with a volume that appears empty, the manifest goes, and when the volume
+    comes back the quarantine waits with no manifest (nothing is lost; what was to be deleted stays)."""
+    return any(not _existe(_alvo(root, origem)) and not _existe(_alvo(root, destino)) for origem, destino in raizes)
 
 
 def pendente(root, item: dict, interrompidos: dict | None = None) -> bool:
     """True while a deletion of this item, or a half-undone one of its case, waits for the next start:
-    restoring or deleting it then would bring back or leave behind part of what was set aside."""
+    restoring or deleting it then would bring back or leave behind part of what was set aside. True too when that
+    cannot be seen."""
     if interrompidos is None:
-        interrompidos = _interrompidos(Path(root).resolve())
-    return item['id'] in interrompidos or item.get('caso') in {c for c in interrompidos.values() if c}
+        try:
+            interrompidos = _interrompidos(Path(root).resolve())
+        except (OSError, ValueError, KeyError, TypeError):
+            return True
+    return bool(_que_seguram(item, interrompidos))
+
+
+def _que_seguram(item: dict, interrompidos: dict) -> list[str]:
+    return sorted(i for i, caso in interrompidos.items() if i == item['id'] or (caso and caso == item.get('caso')))
+
+
+def pendente_do_caso(root, caso) -> bool:
+    """Whether part of ``caso`` may be set aside by a permanent deletion not settled yet.
+
+    A safety catch, not a fact: True also means "cannot tell". A manifest that cannot be read or names no case, anything
+    in a quarantine with no readable manifest, a folder that cannot be listed or any other failure answer True for EVERY
+    case. So it only serves to protect more: the book of records and the protected source, never to refuse a cadastro or
+    an edit. Read-only: it writes nothing, takes no lock and never raises. It does not read the trash: the cost follows
+    the deletions not settled, not the trash. Whoever asks because something of the case is missing asks AFTER seeing it
+    missing: the manifest is written before anything is set aside.
+
+    An absent volume is False: a new installation has neither lixeira/ nor conversas/, and True there would stop the book
+    from the start. What this does NOT detect: a volume that is not mounted and appears as an empty folder (in Docker the
+    four are mount points of the image, so that is how it appears). A data root that is not a folder is True."""
+    try:
+        base, conhecidos = Path(root), set()
+        if not isinstance(caso, str) or not caso or not stat.S_ISDIR(os.stat(base).st_mode):
+            return True
+        for nome in _nomes(base / MANIFESTOS):
+            if not nome.endswith('.json'):
+                return True
+            item = _json((base / MANIFESTOS / nome).read_bytes())['item']
+            if not item.get('caso') or not isinstance(item['caso'], str) or item['caso'] == caso or (
+                    item['id'] != nome[:-len('.json')]):
+                return True
+            conhecidos.add(item['id'])
+        return any(nome not in conhecidos for volume in VOLUMES for nome in _nomes(base / volume / QUARENTENA))
+    except Exception:  # noqa: BLE001 - it never raises; what it could not see counts as pending
+        return True
+
+
+AVISO_POR_CONCLUIR = 100  # pendente_do_caso reads one manifest per deletion not settled: 0.4 ms with 1, 171 with 1000
+
+
+def contar_por_concluir(root) -> dict:
+    """What makes ``pendente_do_caso`` answer, for the start's notice: manifests (how many in conflict, how many that
+    cannot be read or name no case), quarantines, the ones with no manifest, and stray files. Read-only; never raises."""
+    total = {'manifestos': 0, 'conflitos': 0, 'ilegiveis': 0, 'quarentenas': 0, 'orfas': 0, 'estranhos': 0, 'nao_listadas': 0}
+    base, conhecidos = Path(root), set()
+
+    def nomes(pasta):
+        try:
+            return _nomes(pasta)
+        except OSError:
+            total['nao_listadas'] += 1
+            return []
+    for nome in nomes(base / MANIFESTOS):
+        if not nome.endswith('.json'):
+            total['estranhos'] += 1
+            continue
+        total['manifestos'] += 1
+        try:
+            manifesto = _ler_estrito(base / MANIFESTOS / nome)
+            item = manifesto['item']
+            if not isinstance(item['caso'], str) or not item['caso'] or item['id'] != nome[:-len('.json')]:
+                raise ValueError
+            conhecidos.add(item['id'])
+            total['conflitos'] += manifesto.get('fase') == CONFLITO
+        except Exception:  # noqa: BLE001 - counted, never raised
+            total['ilegiveis'] += 1
+    for volume in VOLUMES:
+        for nome in nomes(base / volume / QUARENTENA):
+            if not re.fullmatch(lixeira.ID_CONVERSA, nome):
+                total['estranhos'] += 1
+                continue
+            total['quarentenas'] += 1
+            total['orfas'] += nome not in conhecidos
+    return total
+
+
+def avisos_da_subida(root) -> list[str]:
+    """The start's lines about the deletions not settled; none when there is nothing to say."""
+    t = contar_por_concluir(root)
+    if not any(t.values()):
+        return []
+    linhas = [f"Partida: apagamentos definitivos por concluir: {t['manifestos']} manifesto(s), {t['quarentenas']} quarentena(s)."]
+    if t['conflitos']:
+        linhas.append(f"Partida: {t['conflitos']} apagamento(s) em CONFLITO: o original está na quarentena, fora do backup, à espera "
+                      'de uma pessoa. Não volte de versão enquanto houver: uma versão anterior apaga o original. '
+                      + NAO_TIRE_O_MANIFESTO)
+    para_todos = [f'{t[k]} {nome}' for k, nome in (('ilegiveis', 'manifesto(s) ilegível(is) ou sem o caso'),
+                  ('orfas', 'quarentena(s) sem manifesto'), ('estranhos', 'arquivo(s) estranho(s)'),
+                  ('nao_listadas', 'pasta(s) que não se listam')) if t[k]]
+    linhas += _avisos_dos_que_esperam(root)
+    if para_todos:
+        linhas.append('Partida: ' + ', '.join(para_todos) + ' nas pastas .apagando: enquanto houver, todas as apurações contam '
+                      'como em apagamento para o livro de registros e para a fonte protegida.')
+    if t['manifestos'] > AVISO_POR_CONCLUIR:
+        linhas.append(f"Partida: AVISO: mais de {AVISO_POR_CONCLUIR} apagamentos por concluir; cada consulta lê todos (cerca de 170 ms "
+                      'com mil).')
+    return linhas
+
+
+def _apuracao(root, item_id) -> str:
+    """Known or not, never which: the operator's log is read by whoever keeps the server, of any newsroom."""
+    try:
+        return 'apuração conhecida' if _caso_de(Path(root), item_id) else 'apuração desconhecida'
+    except OSError:
+        return 'apuração desconhecida: não deu para ler a lixeira ou o registro de apagamentos'
+
+
+ESPERAM_NO_AVISO = 20  # named one by one at the start; the rest is counted
+
+
+def _avisos_dos_que_esperam(root) -> list[str]:
+    """What waits for a person, named, with what the deletion record and the trash say of it. Those are signs for the
+    person to decide, never a proof for the program: an id comes back when the trash does. Read-only; never raises."""
+    root = Path(root)
+    try:
+        esperam = _que_esperam(root)
+    except (OSError, ValueError):
+        esperam = {}  # what cannot be listed is counted by contar_por_concluir
+    try:
+        for nome in sorted(_nomes(root / MANIFESTOS)):
+            try:
+                manifesto = _ler_manifesto(root / MANIFESTOS / nome)
+                if manifesto['fase'] != 'removendo' and _sem_par(root, manifesto['raizes']):
+                    esperam[nome[:-len('.json')]] = 'parte do item não está no lugar nem na quarentena'
+            except (OSError, ValueError):
+                continue
+    except OSError:
+        pass
+    if not esperam:
+        return []
+    try:
+        linhas_do_registro, ilegiveis = _linhas_do_registro(root)
+        registrados = {r['item_id'] for r in linhas_do_registro if isinstance(r.get('item_id'), str)}
+    except (OSError, ValueError):
+        registrados, ilegiveis = None, 0
+    try:
+        na_lixeira = {i['id'] for i in ler_json(root / 'lixeira/registro.json')['itens']}
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        na_lixeira = None
+
+    def consta(item_id, onde):
+        return 'não deu para ler' if onde is None else 'consta' if item_id in onde else 'não consta'
+    linhas = [f'Partida: {i} ESPERA uma pessoa ({motivo}; {_apuracao(root, i)}): nada dele é apagado nem concluído. No registro '
+              'de apagamentos: '
+              f'{consta(i, registrados)}. Na lixeira: {consta(i, na_lixeira)}.'
+              for i, motivo in list(esperam.items())[:ESPERAM_NO_AVISO]]
+    if len(esperam) > ESPERAM_NO_AVISO:
+        linhas.append(f'Partida: e mais {len(esperam) - ESPERAM_NO_AVISO} que esperam uma pessoa.')
+    if ilegiveis:
+        linhas.append(f'Partida: {REGISTRO_APAGAMENTOS} tem {ilegiveis} linha(s) que não se lê(em): uma delas pode ser a de um item '
+                      'que espera, e por isso a apuração dele pode constar como desconhecida.')
+    linhas.append('Partida: "consta no registro" e "não consta na lixeira" são indício, e não prova, de que o apagamento já tinha '
+                  'terminado: confira o conteúdo da quarentena antes de apagar qualquer coisa, porque pode ser o original.')
+    return linhas
+
+
+def _nomes(pasta: Path) -> list[str]:
+    """The names in a folder that exists only while there is a deletion to settle: none when it is really absent, from a
+    volume that is a folder. A link with no target, and a file where the volume should be (Windows says "not found" to
+    both), cannot be listed: FileNotFoundError. A volume that is not there at all is empty, because a new installation has
+    neither lixeira/ nor conversas/ until the first use."""
+    try:
+        with os.scandir(pasta) as itens:
+            return [item.name for item in itens]
+    except FileNotFoundError:
+        if _existe(pasta):
+            raise
+        try:
+            volume = stat.S_ISDIR(os.stat(pasta.parent).st_mode)
+        except FileNotFoundError:
+            if _existe(pasta.parent):
+                raise
+            return []
+        if not volume:
+            raise
+        return []
 
 
 def marcar_pendentes(root, itens: list[dict]) -> list[dict]:
     """The trash list with ``apagamento_pendente`` on each item (the interface disables its buttons)."""
-    interrompidos = _interrompidos(Path(root).resolve())
+    try:
+        interrompidos = _interrompidos(Path(root).resolve())
+    except (OSError, ValueError, KeyError, TypeError):
+        return [{**item, 'apagamento_pendente': True} for item in itens]
     return [{**item, 'apagamento_pendente': pendente(root, item, interrompidos)} for item in itens]
 
 
 def conferir_sem_pendencia(root, item: dict) -> None:
-    if pendente(root, item):
-        raise ValueError(PENDENTE)
+    try:
+        seguram = _que_seguram(item, _interrompidos(Path(root).resolve()))
+    except (OSError, ValueError, KeyError, TypeError):
+        raise ValueError(LEITURA_FALHOU) from None  # not PENDENTE: whether a deletion was left halfway is what is not known
+    if seguram:
+        raise ValueError(f'{PENDENTE} do item {", ".join(seguram[:3])}.')
 
 
 def _gravar_manifesto(root: Path, manifesto: dict) -> None:
-    from cadastrar_documentos import _atomico, _bytes
+    """Atomic like ``cadastrar_documentos._atomico``, and on the disk before the name changes: without the fsync a power
+    cut may leave the manifest with its name and only zeros inside."""
+    from cadastrar_documentos import _bytes
     caminho = _manifesto(root, manifesto['item']['id'])
     caminho.parent.mkdir(parents=True, exist_ok=True)
-    _atomico(caminho, _bytes(manifesto))
+    with tempfile.NamedTemporaryFile(dir=caminho.parent, delete=False) as stream:
+        novo = Path(stream.name)
+        stream.write(_bytes(manifesto))
+        stream.flush()
+        os.fsync(stream.fileno())
+    try:
+        for tentativa in range(TENTATIVAS):
+            try:
+                os.replace(novo, caminho)
+                break
+            except PermissionError:  # Windows: another reader or an antivirus holds it for a moment
+                if tentativa == TENTATIVAS - 1:
+                    raise
+                time.sleep(ESPERA_S)
+    finally:
+        novo.unlink(missing_ok=True)
+    if os.name != 'nt':  # the new name too
+        pasta = os.open(caminho.parent, os.O_RDONLY)
+        try:
+            os.fsync(pasta)
+        finally:
+            os.close(pasta)
 
 
 def _renomear(root: Path, origem: str, destino: str) -> None:
@@ -369,11 +749,36 @@ def _renomear(root: Path, origem: str, destino: str) -> None:
 def _desfazer(root: Path, raizes) -> None:
     """Back from the quarantine to where they were, the last renamed first (an OSError leaves the rest)."""
     for origem, destino in reversed(list(raizes)):
-        if os.path.lexists(_alvo(root, destino)):
+        if _existe(_alvo(root, destino)):  # a part that cannot be seen is an OSError, never "nothing to put back"
             try:
                 os.lstat(_alvo(root, origem))  # any other error goes up: a file that is there would be replaced (Linux)
             except FileNotFoundError:
                 _renomear(root, destino, origem)
+
+
+# A root put back by someone else while its deletion was half done: ``_desfazer`` never overwrites it, so the original
+# stays in the quarantine. The manifest then stays too, in this phase, which never reaches the removal: nothing is
+# deleted until a person takes one of the two out of the way, and the next start puts the original back. The backup does
+# not wait for it (for ``renomeando`` it waits up to its MARCADOR_IDADE_MAX_S, then goes on and warns) and always warns:
+# it names the item and says that the original stayed out (backup._conflitos).
+CONFLITO = 'conflito'
+NAO_TIRE_O_MANIFESTO = ('Não retire o manifesto de lixeira/.apagando à mão: sem ele, o programa não sabe mais de onde o original '
+                        'guardado veio. Tire do caminho a pasta recriada.')
+CONFLITO_NO_APAGAR = ('Não foi possível apagar, e o lugar de parte do item foi ocupado antes de ela voltar. O original está '
+                      'guardado, nada foi apagado, e o item fica pendente até uma pessoa decidir. Avise a administração.')
+
+
+def _sobrou(root: Path, raizes) -> bool:
+    return any(_existe(_alvo(root, destino)) for _, destino in raizes)
+
+
+def _guardar_conflito(root: Path, manifesto: dict) -> None:
+    if manifesto['fase'] != CONFLITO:
+        manifesto['fase'] = CONFLITO
+        _gravar_manifesto(root, manifesto)
+    log.warning('Apagamento definitivo %s: o lugar de parte do item foi ocupado antes de ela voltar; o original segue '
+                'guardado na quarentena, o item fica pendente, e nada é apagado até uma pessoa decidir. %s',
+                manifesto['item']['id'], NAO_TIRE_O_MANIFESTO)
 
 
 def _limpar_quarentena_vazia(root: Path, item_id: str) -> None:
@@ -416,10 +821,14 @@ def _registrado(root: Path, item_id: str, confirmacao: str) -> bool:
 
 
 def _concluir_registros(root: Path, manifesto: dict) -> None:
-    """Catalog, trash and the deletion record, after the point of no return; idempotent."""
+    """Catalog, trash and the deletion record, after the point of no return; idempotent.
+
+    The lists are redone at every start while the manifest is in ``removendo``, even when the record is already there. Do
+    not leave early on ``_registrado``: the lists are written without fsync and the record with it, so after a power cut
+    the record may be there and the lists not, and the item would stay in the trash with its files gone. The cost: they go
+    by the case, so a new case with the same id (command line or local API only) would leave the catalog. To leave early,
+    fsync the lists first."""
     item, resumo = manifesto['item'], manifesto['resumo']
-    if manifesto.get('sem_registro'):
-        return  # written by an earlier version: recorded before, or with nothing to record
     _atualizar_registros(root, item)
     if not _registrado(root, item['id'], resumo['confirmacao']):
         _registrar(root, item, manifesto['quem'], resumo)
@@ -436,6 +845,10 @@ def _remover_quarentena(root: Path, manifesto: dict) -> bool:
             _varrer(root, destino, entradas, pastas)
             _remover(root, sorted(entradas), pastas)
         _limpar_quarentena_vazia(root, item_id)
+        # Without the manifest, what is left would wait for ever. The empty folder whose rmdir failed holds nothing: it
+        # does not keep the manifest (P84 (a), R3), and the next start removes it.
+        if any(not _quarentena_livre(root, f'{volume}/{QUARENTENA}/{item_id}') for volume in VOLUMES):
+            raise OSError('a quarentena não saiu inteira')
         _manifesto(root, item_id).unlink(missing_ok=True)
         return True
     except OSError as exc:
@@ -477,64 +890,71 @@ def aguardar(prazo: float | None = None) -> bool:
         threads[0].join(resta)
 
 
-def _espera(item_id: str, motivo: str) -> None:
-    log.warning('Apagamento definitivo %s espera uma pessoa (%s): nada dele é apagado.', item_id, motivo)
-
-
 def retomar(root, *, segundo_plano: bool = False, espera: float | None = None) -> dict:
     """At the Mesa's start: finish what a crash left. Phase ``renomeando``: the roots go back and the
-    item stays whole in the trash. Phase ``removendo``: catalog, trash and record (without repeating),
-    then the removal. In doubt, it waits and deletes nothing (P83 (b), decided by the owner): a manifest that cannot be
-    read, a phase that is neither of the two and a quarantine with no manifest are left as they are, and the log names
-    each; a folder that cannot be listed is an OSError. ``espera``: how long to wait for the cadastro lock (the default of
-    ``trava_cadastro`` when None)."""
+    item stays whole in the trash; with a root that is in neither place (``_sem_par``), the manifest stays and the item
+    waits; a root whose place was taken stays in the quarantine, with its manifest
+    (phase ``conflito``), and nothing of it is removed. Phase ``removendo``: catalog, trash and record (without repeating),
+    then the removal. In doubt, it waits and deletes nothing (P83 (b), decided by the owner). A manifest that cannot be
+    read, or not trusted (``_ler_manifesto``): read again and, if it
+    persists, left as it is, with its quarantine: nothing of it is undone, concluded or removed, the item stays pending,
+    and the start says so (``por_ler``). A quarantine with no manifest waits too (``orfas``): it may hold an original.
+    ``esperam`` is all that waits for a person: those two, the conflicts and the roots in neither place.
+    OSError when the manifests' folder cannot be listed. ``espera``: how long to wait for the cadastro lock (the default
+    of ``trava_cadastro`` when None)."""
     from cadastrar_documentos import _trava
     root = Path(root).resolve()
-    # 'orfas' and 'ilegiveis' (removed, concluded without reading) are always 0 now: interface_pesquisa reads the keys.
-    resumo, pendentes = {'desfeitos': 0, 'concluidos': 0, 'orfas': 0, 'ilegiveis': 0, 'esperam': 0}, []
+    # 'ilegiveis' (concluded without reading) is always 0 now; interface_pesquisa reads the key.
+    resumo, pendentes = {'desfeitos': 0, 'concluidos': 0, 'orfas': 0, 'ilegiveis': 0, 'conflitos': 0, 'por_ler': 0,
+                         'sem_par': 0, 'esperam': 0}, []
     with _trava(root, **({} if espera is None else {'espera': espera})):
         pasta = dentro(root, MANIFESTOS)
-        conhecidos = set()
-        try:
-            nomes = sorted(n for n in os.listdir(pasta) if n.endswith('.json'))  # Path.glob would hide a listing that fails
-        except FileNotFoundError:
-            nomes = []
-        for caminho in (pasta / nome for nome in nomes):
-            conhecidos.add(caminho.stem)
+        nomes = sorted(n for n in _nomes(pasta) if n.endswith('.json'))  # OSError here stops it all: nothing was seen
+        for nome in nomes:
+            caminho = pasta / nome
             try:
-                manifesto = ler_json(caminho)
-                item_id, fase = manifesto['item']['id'], manifesto['fase']
-            except (OSError, ValueError, KeyError, TypeError) as exc:
-                resumo['esperam'] += 1
-                _espera(caminho.stem, f'manifesto que não se lê, {type(exc).__name__}')
+                manifesto = _ler_manifesto(caminho, LEITURAS if resumo['por_ler'] < REPETIDAS else 1)
+            except FileNotFoundError:
+                continue  # a removal in the background has just ended
+            except ValueError as exc:
+                resumo['por_ler'] += 1
+                log.warning('Apagamento definitivo: manifesto %s não lido ou não reconhecido (%s); nada é apagado nem concluído '
+                            'por ele: o item fica pendente até uma pessoa decidir.', nome, type(exc.__cause__ or exc).__name__)
                 continue
-            conhecidos.add(item_id)
-            if fase == 'renomeando':
+            item_id, fase = manifesto['item']['id'], manifesto['fase']
+            if fase in ('renomeando', CONFLITO):
                 try:
                     _desfazer(root, manifesto['raizes'])
+                    if _sobrou(root, manifesto['raizes']):
+                        _guardar_conflito(root, manifesto)
+                        resumo['conflitos'] += 1
+                        continue
+                    if _sem_par(root, manifesto['raizes']):
+                        resumo['sem_par'] += 1
+                        log.warning('Apagamento definitivo %s: parte do item não está no lugar nem na quarentena; o manifesto fica, '
+                                    'nada é apagado, e o item espera uma pessoa (um volume pode não estar montado).', item_id)
+                        continue
                 except OSError as exc:
                     log.warning('Apagamento definitivo %s: renomeação não desfeita (%s); a próxima partida tenta de novo.',
                                 item_id, exc.strerror or exc)
                     continue
                 _limpar_quarentena_vazia(root, item_id)
                 caminho.unlink(missing_ok=True)
-                conhecidos -= {caminho.stem, item_id}  # what did not go back (its root was recreated) waits, and is said now
                 resumo['desfeitos'] += 1
-            elif fase != 'removendo':
-                resumo['esperam'] += 1
-                _espera(caminho.stem, 'fase desconhecida')
             else:
                 _concluir_registros(root, manifesto)
                 pendentes.append(manifesto)
                 resumo['concluidos'] += 1
-        # A quarantine with no manifest may hold an original (a root recreated during the undo): it waits, whatever it is.
-        orfas = {orfa.name for volume in VOLUMES for quarentena in [dentro(root, f'{volume}/{QUARENTENA}')]
-                 for orfa in (quarentena.iterdir() if quarentena.is_dir() else []) if re.fullmatch(lixeira.ID_CONVERSA, orfa.name)}
-        for item_id in sorted(orfas - conhecidos):
-            _limpar_quarentena_vazia(root, item_id)  # rmdir only
-            if any(os.path.lexists(_alvo(root, f'{volume}/{QUARENTENA}/{item_id}')) for volume in VOLUMES):
-                resumo['esperam'] += 1
-                _espera(item_id, 'quarentena sem manifesto')
+        try:
+            for item_id in _sem_manifesto(root):
+                _limpar_quarentena_vazia(root, item_id)  # rmdir only; the empty one that cannot be removed is no orphan
+            for item_id in _orfas(root):
+                resumo['orfas'] += 1
+                log.warning('Apagamento definitivo: quarentena %s sem manifesto; nada dela é apagado: pode ser o original, e espera '
+                            'uma pessoa.', item_id)
+        except OSError as exc:
+            log.warning('Apagamento definitivo: quarentena que não se lista (%s); nada dela é apagado.', exc.strerror or exc)
+        resumo['esperam'] = resumo['por_ler'] + resumo['orfas'] + resumo['conflitos'] + resumo['sem_par']
     for manifesto in pendentes:
         if segundo_plano:
             _em_segundo_plano(root, manifesto)
@@ -558,6 +978,9 @@ def retomar_na_partida(root, *, espera: float = 2.0, intervalo: float = 30.0):
             try:
                 retomar(root, segundo_plano=True)
                 log.warning('Apagamento definitivo: retomada concluída em segundo plano.')
+                # The start has printed its notices already: what this found (a conflict, what waits) is announced too.
+                for aviso in avisos_da_subida(root):
+                    log.warning('%s', aviso)
                 return
             except Exception as exc:  # noqa: BLE001 - keeps trying; the Mesa goes on
                 log.warning('Apagamento definitivo: retomada ainda não concluída (%s).', exc)
@@ -593,7 +1016,7 @@ def apagar(root, identificador: str, confirmacao: str, *, quem: str, gerenciador
         atual = alcance(root, identificador)
         if not hmac.compare_digest(atual['confirmacao'], confirmacao):
             raise ValueError('O conteúdo do item mudou desde a conferência. Revise o alcance e confirme novamente.')
-        raizes = [r for r in atual['raizes'] if os.path.lexists(_alvo(root, r))]
+        raizes = [r for r in atual['raizes'] if _existe(_alvo(root, r))]
         # Identities only, like the deletion record: never the title (the manifest stays until the files go).
         manifesto = {'esquema': 1, 'item': {k: item.get(k) for k in ('id', 'tipo', 'caso', 'conversa', 'rodada')},
                      'fase': 'renomeando', 'quem': quem.strip()[:120],
@@ -602,8 +1025,10 @@ def apagar(root, identificador: str, confirmacao: str, *, quem: str, gerenciador
                      'resumo': {k: atual[k] for k in ('conversas', 'rodadas', 'categorias', 'totais', 'confirmacao')}}
         for volume in VOLUMES:  # an orphan of this item that waits: the renames would land on it, and may replace a file
             if not _quarentena_livre(root, f'{volume}/{QUARENTENA}/{item["id"]}'):
-                raise ValueError(PENDENTE)
+                raise ValueError(f'{PENDENTE} do item {item["id"]}.')
         _limpar_quarentena_vazia(root, item['id'])  # rmdir only; the empty one that cannot be removed is used as it is
+        if item['tipo'] == 'caso' and any(_caso_de(root, i) is None for i in _que_esperam(root)):
+            manifesto['resumo']['resto_sem_apuracao_conhecida'] = True
         _gravar_manifesto(root, manifesto)
         feitas = []
         try:
@@ -613,6 +1038,11 @@ def apagar(root, identificador: str, confirmacao: str, *, quem: str, gerenciador
         except OSError as exc:
             try:
                 _desfazer(root, feitas)
+                if _sobrou(root, feitas):
+                    _guardar_conflito(root, manifesto)
+                    raise ValueError(CONFLITO_NO_APAGAR) from exc
+                if _sem_par(root, manifesto['raizes']):
+                    raise OSError('parte do item não está no lugar nem na quarentena')
             except OSError:
                 # The manifest stays in "renomeando": the next start puts them back. Say so.
                 log.warning('Apagamento definitivo %s: renomeação desfeita só em parte; a partida termina.', item['id'])

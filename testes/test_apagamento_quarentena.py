@@ -189,82 +189,269 @@ class QuedaTest(Base):
         apagamento.retomar(self.root)  # the next start
         self.assert_inteiro_na_lixeira()
 
-    def cair_na_segunda(self):
-        real, vezes = os.rename, [0]
+    def registrado_com_a_quarentena_cheia(self):
+        """The process dies right after the deletion record: the phase is ``removendo`` and no file was removed yet."""
+        registrar = apagamento._registrar
 
-        def cai_na_segunda(origem, destino):
-            vezes[0] += 1
-            if vezes[0] == 2:
-                raise Queda()
-            return real(origem, destino)
-        with mock.patch('apagamento.os.rename', side_effect=cai_na_segunda), self.assertRaises(Queda):
+        def cai_depois(*args):
+            registrar(*args)
+            raise Queda
+        with mock.patch.object(apagamento, '_registrar', cai_depois), self.assertRaises(Queda):
             apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')
+        self.assertTrue(self.quarentena())
         return self.root / apagamento.MANIFESTOS / f'{self.item["id"]}.json'
 
-    def retrato_do_disco(self):
-        return {p.relative_to(self.root).as_posix(): p.read_bytes() for p in self.root.rglob('*')
-                if p.is_file() and p.name != '.cadastro.trava'}
-
-    def test_manifesto_ilegivel_ou_de_fase_desconhecida_espera_e_nada_e_apagado(self):
-        # Until P83 (b): an unreadable manifest concluded the deletion from the trash, and an unknown phase concluded too.
-        manifesto = self.cair_na_segunda()
-        bom, dados = manifesto.read_bytes(), ler_json(manifesto)
-        formas = [b'{quebrado', b'', b'\0' * 80, b'[]', b'null', b'\xff\xfe', b'{}', b'{"fase": "removendo"}', b'{"item": {}, "fase": "removendo"}',
-                  *(json.dumps({**dados, 'fase': fase}).encode() for fase in ('conflito', 'fase_nova', 'removendo ', 'REMOVENDO', '', None, 1))]
-        for conteudo in formas:
-            with self.subTest(conteudo=conteudo[-60:]):
-                manifesto.write_bytes(conteudo)
-                antes = self.retrato_do_disco()
+    def test_p4_so_a_fase_removendo_exata_com_a_confirmacao_de_64_hex_conclui(self):
+        manifesto = self.registrado_com_a_quarentena_cheia()
+        bom = ler_json(manifesto)
+        repetida = json.dumps(bom)[:-1] + ', "fase": "removendo"}'
+        manifesto.write_text(repetida, encoding='utf-8')
+        with self.assertLogs('vlado.apagamento', 'WARNING'):
+            self.assertEqual(apagamento.retomar(self.root)['por_ler'], 1, 'chave repetida é dúvida')
+        com = lambda **m: {**bom, **m}  # noqa: E731
+        confirmada = lambda valor: com(resumo={**bom['resumo'], 'confirmacao': valor})  # noqa: E731
+        formas = {'fase com espaco': com(fase='removendo '), 'fase em maiusculas': com(fase='REMOVENDO'),
+                  'fase desconhecida': com(fase='fase_nova'), 'fase nula': com(fase=None), 'fase lista': com(fase=['removendo']),
+                  'outro id': com(item={**bom['item'], 'id': 'b' * 32}), 'manifesto_ilegivel': confirmada('manifesto_ilegivel'),
+                  'sem_manifesto': confirmada('sem_manifesto'), 'vazia': confirmada(''), 'nula': confirmada(None),
+                  '63 hex': confirmada('a' * 63), '65 hex': confirmada('a' * 65), 'nao hex': confirmada('g' * 64),
+                  'maiuscula': confirmada('A' * 64), 'quebra no fim': confirmada('a' * 64 + '\n'),
+                  'sem resumo': {k: v for k, v in bom.items() if k != 'resumo'}, 'sem quem': {k: v for k, v in bom.items() if k != 'quem'},
+                  'resumo sem totais': com(resumo={'confirmacao': 'a' * 64}), 'tipo estranho': com(item={**bom['item'], 'tipo': 'x'}),
+                  'raiz sem origem': com(raizes=[[None, bom['raizes'][0][1]]]), 'a quarentena inteira de outro': com(
+                      raizes=[['casos/alpha', f'casos/{apagamento.QUARENTENA}/{"b" * 32}/0']])}
+        for nome, forma in formas.items():
+            with self.subTest(nome=nome):
+                escrever_json(manifesto, forma)
+                antes, registros = sorted(self.quarentena()), self.registros()
                 for _ in range(2):
-                    with self.assertLogs('vlado.apagamento', 'WARNING') as aviso:
-                        self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'esperam': 1})
-                    self.assertEqual(self.retrato_do_disco(), antes)
-                    linhas = [linha for linha in aviso.output if self.item['id'] in linha]
-                    self.assertEqual(len(linhas), 1, 'uma linha por item')
-                    self.assertNotIn('alpha', linhas[0])
-                self.assertEqual([i['id'] for i in lixeira.ativos(self.root)], [self.item['id']])
-        manifesto.write_bytes(bom)  # readable again: the next start puts the item back, whole
-        self.assertEqual(apagamento.retomar(self.root)['desfeitos'], 1)
-        self.assert_inteiro_na_lixeira()
+                    with self.assertLogs('vlado.apagamento', 'WARNING'):
+                        self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'por_ler': 1, 'esperam': 1})
+                self.assertEqual((sorted(self.quarentena()), self.registros()), (antes, registros))
+        escrever_json(manifesto, bom)  # control: the same scene, with the manifest the program wrote
+        self.assertEqual(apagamento.retomar(self.root)['concluidos'], 1)
+        self.assert_apagado_sem_sobra()
 
-    def test_a_leitura_do_manifesto_que_falha_espera_nas_duas_fases(self):
-        for fase in ('renomeando', 'removendo'):
-            for erro in (PermissionError(13, 'x'), OSError(5, 'x')):
-                with self.subTest(fase=fase, erro=erro):
-                    manifesto = self.cair_na_segunda()
-                    escrever_json(manifesto, {**ler_json(manifesto), 'fase': fase})
-                    antes, ler = self.retrato_do_disco(), apagamento.ler_json
+    def test_p3_a_orfa_da_versao_publicada_com_o_original_dentro_espera(self):
+        # 8c686a6: with the root recreated during the undo, `apagar` dropped the manifest and left the original here.
+        original = self.root / 'casos' / apagamento.QUARENTENA / self.item['id'] / '0'
+        original.parent.mkdir(parents=True)
+        os.rename(self.root / 'casos/alpha', original)
+        (self.root / 'casos/alpha').mkdir()
+        (self.root / 'casos/alpha/recriado.txt').write_text('recriado', encoding='utf-8')
+        antes = {p: p.read_bytes() for p in original.rglob('*') if p.is_file()}
+        self.assertTrue(antes)
+        for _ in range(2):
+            with self.assertLogs('vlado.apagamento', 'WARNING') as aviso:
+                self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'orfas': 1, 'esperam': 1})
+            self.assertIn('pode ser o original', '\n'.join(aviso.output))
+            self.assertEqual({p: p.read_bytes() for p in original.rglob('*') if p.is_file()}, antes)
+        self.assertTrue((self.root / 'casos/alpha/recriado.txt').exists())
+        self.assertTrue(apagamento.marcar_pendentes(self.root, lixeira.ativos(self.root))[0]['apagamento_pendente'])
+        self.assertTrue(apagamento.pendente(self.root, {'id': 'f' * 32, 'caso': 'alpha'}))
+        self.assertFalse(apagamento.pendente(self.root, {'id': 'f' * 32, 'caso': 'beta'}), 'a lixeira diz de que caso ela é')
+        self.assertTrue(apagamento.pendente_do_caso(self.root, 'beta'))
+        with self.assertRaises(ValueError):
+            apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')
+        texto = '\n'.join(apagamento.avisos_da_subida(self.root))
+        for pedaco in (self.item['id'], 'quarentena sem manifesto', 'apuração conhecida', 'No registro de apagamentos: não consta',
+                       'Na lixeira: consta'):
+            self.assertIn(pedaco, texto)
+        self.assertNotIn('alpha', texto)
 
-                    def falha(caminho, erro=erro, ler=ler, manifesto=manifesto):
-                        if Path(caminho) == manifesto.resolve():
-                            raise erro
-                        return ler(caminho)
-                    with mock.patch.object(apagamento, 'ler_json', falha), self.assertLogs('vlado.apagamento', 'WARNING'):
-                        self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'esperam': 1})
-                    self.assertEqual(self.retrato_do_disco(), antes)
-                    escrever_json(manifesto, {**ler_json(manifesto), 'fase': 'renomeando'})
-                    apagamento.retomar(self.root)
+    def test_o_que_espera_segura_a_apuracao_que_se_sabe_e_sem_saber_so_o_item(self):
+        pasta, d = self.root / apagamento.MANIFESTOS, 'd' * 32
+        pasta.mkdir(parents=True)
+        registro = self.root / apagamento.REGISTRO_APAGAMENTOS
+        segura = lambda item, caso: apagamento.pendente(self.root, {'id': item, 'caso': caso})  # noqa: E731
+        semear = {'manifesto quebrado': lambda i: (pasta / f'{i}.json').write_bytes(b'\0' * 80),
+                  'quarentena sem manifesto': lambda i: (self.root / 'casos' / apagamento.QUARENTENA / i / '0').mkdir(parents=True)}
+        limpar = {'manifesto quebrado': lambda i: (pasta / f'{i}.json').unlink(),
+                  'quarentena sem manifesto': lambda i: [(self.root / 'casos' / apagamento.QUARENTENA / i / p).rmdir() for p in ('0', '')]}
+        for forma in semear:
+            with self.subTest(forma=forma):
+                semear[forma](d)  # neither the trash nor the record knows it: only the item itself is held
+                self.assertTrue(segura(d, 'gama'))
+                self.assertFalse(segura('f' * 32, 'alpha') or segura('f' * 32, 'beta'))
+                self.assertIn('apuração desconhecida', '\n'.join(apagamento.avisos_da_subida(self.root)))
+                self.assertTrue(apagamento.pendente_do_caso(self.root, 'beta'), 'o livro fecha na dúvida')
+                registro.write_text('{cortada\n' + json.dumps({'item_id': d, 'caso': 'beta'}) + '\n[]\n', encoding='utf-8')
+                self.assertTrue(segura('f' * 32, 'beta'), 'o registro de apagamentos diz o caso')
+                self.assertFalse(segura('f' * 32, 'alpha'))
+                avisos = '\n'.join(apagamento.avisos_da_subida(self.root))
+                self.assertIn('apuração conhecida', avisos)
+                self.assertIn('tem 2 linha(s) que não se lê(em)', avisos)
+                self.assertNotIn('beta', avisos, 'o aviso ao operador não diz de quem é a apuração')
+                registro.unlink()
+                limpar[forma](d)
+                semear[forma](self.item['id'])  # in the trash: its case
+                self.assertTrue(segura('f' * 32, 'alpha'))
+                self.assertFalse(segura('f' * 32, 'beta'))
+                bom = (self.root / 'lixeira/registro.json').read_bytes()
+                for sem_caso in (b'""', b'null', b'3', b'"../x"', b'"Alpha\\n"'):  # read well, and it is not a case
+                    (self.root / 'lixeira/registro.json').write_bytes(
+                        b'{"itens": [{"id": "%s", "caso": %s}]}' % (self.item['id'].encode(), sem_caso))
+                    self.assertTrue(segura(self.item['id'], 'alpha'))
+                    self.assertFalse(segura('f' * 32, 'alpha'))
+                    for em_qual in ('registro.json', 'apagamentos.jsonl'):
+                        if em_qual == 'apagamentos.jsonl':
+                            registro.write_bytes(b'{"item_id": "%s", "caso": %s}\n' % (self.item['id'].encode(), sem_caso))
+                        self.assertIsNone(apagamento._caso_de(self.root, self.item['id']), (em_qual, sem_caso))
+                        self.assertIn('apuração desconhecida', '\n'.join(apagamento.avisos_da_subida(self.root)))
+                    registro.unlink()
+                for ruim in (b'\0' * 30, b'[]', b'', b'{"itens": [{}]}', b'{"itens": 3}'):  # a registry that is not read: no answer
+                    (self.root / 'lixeira/registro.json').write_bytes(ruim)
+                    self.assertTrue(segura('f' * 32, 'alpha') and segura('f' * 32, 'beta'))
+                (self.root / 'lixeira/registro.json').write_bytes(bom)
+                limpar[forma](self.item['id'])
 
-    def test_a_listagem_dos_manifestos_que_falha_nao_faz_de_toda_quarentena_orfa(self):
-        self.cair_na_segunda()
-        antes, listdir = self.retrato_do_disco(), os.listdir
+    def test_a_leitura_que_falha_recusa_o_pedido_e_nao_vira_sem_caso(self):
+        import erros
+        (self.root / apagamento.MANIFESTOS).mkdir(parents=True)
+        (self.root / apagamento.MANIFESTOS / f"{'d' * 32}.json").write_bytes(b'{')  # waits, and no one knows its case
+        (self.root / apagamento.REGISTRO_APAGAMENTOS).write_bytes(b'')
+        confirmacao, ler, ler_texto = self.token(), Path.read_bytes, Path.read_text
+        for alvo in ('registro.json', 'apagamentos.jsonl'):
+            def negado(original, alvo=alvo):
+                def lendo(caminho, *a, **k):
+                    if caminho.name == alvo and caminho.parent.name == 'lixeira':
+                        raise PermissionError(13, 'Permission denied')
+                    return original(caminho, *a, **k)
+                return lendo
+            with self.subTest(alvo=alvo), mock.patch.object(Path, 'read_bytes', negado(ler)), \
+                    mock.patch.object(Path, 'read_text', negado(ler_texto)):
+                with self.assertRaises(ValueError) as recusa:
+                    apagamento.conferir_sem_pendencia(self.root, self.item)
+                self.assertEqual(str(recusa.exception), apagamento.LEITURA_FALHOU)
+                self.assertEqual(erros.codigo_de(str(recusa.exception))[0], 'falha_leitura')
+                self.assertTrue(apagamento.marcar_pendentes(self.root, [self.item])[0]['apagamento_pendente'])
+                self.assertIn('apuração desconhecida', '\n'.join(apagamento.avisos_da_subida(self.root)))
+        self.assertEqual(self.retrato(), self.antes)
+        apagamento.apagar(self.root, self.item['id'], confirmacao, quem='admin')  # read again: only the unknown item is held
+        self.assertEqual(self.retrato(), {})
 
-        def negado(caminho='.'):
-            if Path(caminho) == self.root.resolve() / apagamento.MANIFESTOS:
+    def test_o_registro_do_caso_apagado_diz_que_havia_resto_sem_apuracao_conhecida(self):
+        pasta = self.root / apagamento.MANIFESTOS
+        pasta.mkdir(parents=True)
+        outro = lixeira.adicionar(self.root, 'caso', 'beta', 'Título beta')
+        (pasta / f"{outro['id']}.json").write_bytes(b'{')  # its case is known: no rest of unknown case
+        conversa = lixeira.adicionar(self.root, 'conversa', 'alpha', 'Pergunta', conversa=CHAT, rodadas=['R001'])
+        (pasta / f"{'d' * 32}.json").write_bytes(b'{')  # only the deletion of a WHOLE case may leave a part of it behind
+        apagamento.apagar(self.root, conversa['id'], lixeira.alcance(self.root, conversa['id'])['confirmacao'], quem='admin')
+        apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')
+        registros = self.registros()
+        self.assertEqual([r.get('resto_sem_apuracao_conhecida') for r in registros], [None, True])
+        self.assertNotIn('d' * 32, json.dumps(registros))
+
+    def test_o_resto_de_apuracao_conhecida_nao_entra_no_registro(self):
+        outro = lixeira.adicionar(self.root, 'caso', 'beta', 'Título beta')
+        (self.root / apagamento.MANIFESTOS).mkdir(parents=True)
+        (self.root / apagamento.MANIFESTOS / f"{outro['id']}.json").write_bytes(b'{')
+        apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')
+        self.assertNotIn('resto_sem_apuracao_conhecida', self.registros()[0])
+
+    def test_sem_resto_o_registro_do_caso_apagado_nao_muda(self):
+        apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')
+        self.assertNotIn('resto_sem_apuracao_conhecida', self.registros()[0])
+
+    def test_a_recusa_diz_o_item_e_nao_promete_que_reiniciar_resolve(self):
+        import erros
+        (self.root / apagamento.MANIFESTOS).mkdir(parents=True)
+        (self.root / apagamento.MANIFESTOS / f"{self.item['id']}.json").write_bytes(b'{')
+        with self.assertRaises(ValueError) as recusa:
+            apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')
+        texto = str(recusa.exception)
+        self.assertIn(f"conferir a quarentena do item {self.item['id']}.", texto)
+        self.assertNotIn('só se resolve na próxima partida', texto)
+        self.assertEqual(erros.codigo_de(texto)[0], 'apagamento_pendente')
+        self.assertEqual(erros.codigo_de(f'{apagamento.PENDENTE}.')[0], 'apagamento_pendente')
+
+    def test_a_quarentena_vazia_que_sobrou_nao_prende_a_lixeira(self):
+        # P84 (a), R3 (published): the empty folder holds nothing. Here it used to hold the item until the next start.
+        vazia = self.root / 'casos' / apagamento.QUARENTENA / self.item['id']
+        vazia.mkdir(parents=True)
+        self.assertFalse(apagamento.pendente(self.root, self.item))
+        self.assertEqual(apagamento._orfas(self.root.resolve()), [])
+        avisos = '\n'.join(apagamento.avisos_da_subida(self.root))
+        self.assertIn('1 quarentena(s) sem manifesto', avisos, 'o livro de registros fecha até a partida tirar a pasta')
+        self.assertNotIn('ESPERA uma pessoa', avisos)
+        self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {})
+        self.assertFalse(vazia.exists())
+        self.assertFalse(apagamento.pendente(self.root, self.item))
+        self.assertEqual(apagamento.avisos_da_subida(self.root), [])
+
+    def test_o_rmdir_que_falha_no_fim_da_remocao_nao_segura_o_manifesto_e_a_partida_tira_a_vazia(self):
+        # P84 (a), R3 (published): the quarantine left EMPTY holds nothing, so the manifest goes. Here it used to stay.
+        rmdir = Path.rmdir
+
+        def preso(caminho):
+            if caminho.name == self.item['id']:
                 raise PermissionError(13, 'Permission denied')
-            return listdir(caminho)
+            return rmdir(caminho)
+        with mock.patch.object(Path, 'rmdir', preso):
+            apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')
+        self.assertEqual(self.manifestos(), [])
+        vazias = [p for p in self.quarentena()]
+        self.assertTrue(vazias and all(p.is_dir() and p.name == self.item['id'] for p in vazias), 'só as pastas vazias do item')
+        self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {})
+        self.assert_apagado_sem_sobra()
+
+    def test_o_que_sobra_dentro_da_quarentena_no_fim_da_remocao_segura_o_manifesto(self):
+        # Without the manifest, what is left would wait for ever: something inside is not the empty folder of the R3.
+        gravar = apagamento._gravar_manifesto
+
+        def com_sobra(root, manifesto):
+            gravar(root, manifesto)
+            if manifesto['fase'] == 'removendo':  # put there by someone else, outside what the manifest names
+                (self.root / 'casos' / apagamento.QUARENTENA / self.item['id'] / 'alheio.txt').write_text('alheio', encoding='utf-8')
+        with mock.patch.object(apagamento, '_gravar_manifesto', com_sobra), self.assertLogs('vlado.apagamento', 'WARNING') as aviso:
+            apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')
+        self.assertIn('a quarentena não saiu inteira', '\n'.join(aviso.output))
+        self.assertEqual([m['fase'] for m in self.manifestos()], ['removendo'])
+        self.assertEqual([p.name for p in self.quarentena() if p.is_file()], ['alheio.txt'])
+        self.assertEqual(apagamento._orfas(self.root.resolve()), [], 'com o manifesto, não é órfã')
+
+    def test_a_orfa_e_vista_duas_vezes_um_apagamento_que_comeca_ou_termina_nao_e_orfa(self):
+        nomes, chamadas = apagamento._nomes, []
+
+        def com_outro_no_meio(pasta):
+            achados = nomes(pasta)
+            if Path(pasta).name == apagamento.QUARENTENA and Path(pasta).parent.name == 'casos':
+                chamadas.append(1)
+                achados = [*achados, 'a' * 32]  # seen in the listing; gone when looked at again
+            return achados
+        with mock.patch.object(apagamento, '_nomes', com_outro_no_meio):
+            self.assertEqual(apagamento._orfas(self.root.resolve()), [])
+        self.assertTrue(chamadas)
+
+    def test_p1_a_listagem_das_conversas_que_falha_nao_vira_lista_vazia(self):
         scandir = os.scandir
 
-        def negado_scandir(caminho='.'):  # Path.glob goes through scandir, and hides this
-            if Path(caminho) == self.root.resolve() / apagamento.MANIFESTOS:
+        def negado(caminho='.'):
+            if Path(caminho) == self.root.resolve() / 'conversas':
                 raise PermissionError(13, 'Permission denied')
             return scandir(caminho)
-        with mock.patch.object(apagamento.os, 'listdir', negado), mock.patch.object(apagamento.os, 'scandir', negado_scandir), \
-                self.assertRaises(PermissionError):
-            apagamento.retomar(self.root)
-        self.assertEqual(self.retrato_do_disco(), antes)
-        self.assertEqual(apagamento.retomar(self.root)['desfeitos'], 1)
+        confirmacao = self.token()
+        # P71 (a) (published): the refusal is ConversaIlegivel, with what to do, and the log says what could not be read.
+        with mock.patch.object(apagamento.os, 'scandir', negado), self.assertLogs('vlado.apagamento', 'WARNING') as aviso:
+            with self.assertRaises(apagamento.ConversaIlegivel):
+                apagamento.alcance(self.root, self.item['id'])
+            with self.assertRaises(apagamento.ConversaIlegivel):
+                apagamento.apagar(self.root, self.item['id'], confirmacao, quem='admin')
+        self.assertIn('a pasta conversas', '\n'.join(aviso.output))
         self.assert_inteiro_na_lixeira()
+
+    def test_p2_so_nao_encontrado_e_ausente(self):
+        arquivo = self.root / 'casos/catalogo.json'
+        self.assertTrue(apagamento._existe(arquivo))
+        self.assertFalse(apagamento._existe(arquivo / 'x'))
+        self.assertFalse(apagamento._existe(self.root / 'nada'))
+        for erro in (FileNotFoundError(2, 'x'), NotADirectoryError(20, 'x')):
+            with mock.patch.object(apagamento.os, 'lstat', side_effect=erro):
+                self.assertFalse(apagamento._existe(arquivo))
+        for erro in (PermissionError(13, 'x'), OSError(5, 'x'), OSError(40, 'x'), TimeoutError(110, 'x')):
+            with mock.patch.object(apagamento.os, 'lstat', side_effect=erro), self.assertRaises(OSError):
+                apagamento._existe(arquivo)
 
     def com_a_remocao_lenta(self, resumo_esperado):
         """The start with every removal slowed down: it must remove nothing, and leave the cadastro lock free."""
@@ -277,8 +464,9 @@ class QuedaTest(Base):
                 time.sleep(0.05)
             return desfeito(caminho, *args, **kwargs)
         self.addCleanup(apagamento.aguardar, 60)
-        arquivos = {p: p.read_bytes() for p in self.quarentena() if p.is_file()}
-        self.assertGreaterEqual(len(arquivos), 70)
+        quarentena = sorted(self.quarentena())
+        arquivos = {p: p.read_bytes() for p in quarentena if p.is_file()}
+        self.assertGreater(len(arquivos), 30, 'o cenário tem arquivos para segurar a trava')
         with mock.patch('apagamento.os.unlink', side_effect=devagar), self.assertLogs('vlado.apagamento', 'WARNING'):
             resumo = apagamento.retomar(self.root, segundo_plano=True)
             self.assertEqual({k: v for k, v in resumo.items() if v}, resumo_esperado)
@@ -288,18 +476,61 @@ class QuedaTest(Base):
             self.assertLess(time.monotonic() - inicio, 1.0)
             self.assertTrue(apagamento.aguardar(60))
         self.assertEqual(removidos, [])
-        self.assertEqual({p: p.read_bytes() for p in self.quarentena() if p.is_file()}, arquivos)
+        self.assertEqual(sorted(self.quarentena()), quarentena)
+        self.assertEqual({p: p.read_bytes() for p in quarentena if p.is_file()}, arquivos)
 
     def test_remocao_de_um_ilegivel_fica_fora_da_trava(self):
-        # The Coruja's proof of 22/11 (the files of an unreadable manifest were removed inside the lock): now none is removed.
-        self.cair_na_segunda().write_text('{quebrado', encoding='utf-8')
-        pasta = next(p for p in self.quarentena() if p.name == self.item['id'])
+        # The Coruja's proof of 22/11 (the files of an unreadable manifest were removed inside the lock): now none is.
+        real, vezes = os.rename, [0]
+
+        def cai_na_segunda(origem, destino):
+            vezes[0] += 1
+            if vezes[0] == 2:
+                raise Queda()
+            return real(origem, destino)
         for numero in range(70):
-            (pasta / f'a_mais_{numero:02}.md').write_text('sintético', encoding='utf-8')
-        self.com_a_remocao_lenta({'esperam': 1})
+            (self.root / f'casos/alpha/derivados_extra/a_mais_{numero:02}.md').write_text('sintético', encoding='utf-8')
+        with mock.patch('apagamento.os.rename', side_effect=cai_na_segunda), self.assertRaises(Queda):
+            apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')
+        (self.root / apagamento.MANIFESTOS / f'{self.item["id"]}.json').write_text('{quebrado', encoding='utf-8')
+        # The first root renamed may be a small one: the whole quarantine counts.
+        for numero in range(70):
+            (self.quarentena()[0] / f'a_mais_{numero:02}.md').write_text('sintético', encoding='utf-8')
+        self.com_a_remocao_lenta({'por_ler': 1, 'esperam': 1})
         self.assertEqual([i['id'] for i in lixeira.ativos(self.root)], [self.item['id']])
         self.assertTrue(self.no_catalogo())
         self.assertEqual(self.registros(), [])
+
+    def test_manifesto_ilegivel_nao_apaga_nem_conclui_e_o_item_fica_pendente(self):
+        # It used to conclude the deletion from the trash: B1 of the Coruja on 738a0ca (a read that fails deletes the original).
+        real, vezes = os.rename, [0]
+
+        def cai_na_segunda(origem, destino):
+            vezes[0] += 1
+            if vezes[0] == 2:
+                raise Queda()
+            return real(origem, destino)
+        with mock.patch('apagamento.os.rename', side_effect=cai_na_segunda), self.assertRaises(Queda):
+            apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')
+        manifesto = self.root / apagamento.MANIFESTOS / f'{self.item["id"]}.json'
+        bom = manifesto.read_bytes()
+        for conteudo in (b'{quebrado', b'', b'\0' * len(bom), b'[]', b'null', b'\xff\xfe', b'{"fase": "removendo"}'):
+            with self.subTest(conteudo=conteudo[:20]):
+                manifesto.write_bytes(conteudo)
+                antes = (self.retrato(), sorted(self.quarentena()), lixeira.ativos(self.root), self.no_catalogo())
+                for _ in range(2):
+                    with self.assertLogs('vlado.apagamento', 'WARNING') as aviso:
+                        self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'por_ler': 1, 'esperam': 1})
+                    self.assertIn('nada é apagado nem concluído', '\n'.join(aviso.output))
+                    self.assertEqual((self.retrato(), sorted(self.quarentena()), lixeira.ativos(self.root), self.no_catalogo()), antes)
+                    self.assertEqual((manifesto.read_bytes(), self.registros()), (conteudo, []))
+                    self.assertTrue(apagamento.marcar_pendentes(self.root, lixeira.ativos(self.root))[0]['apagamento_pendente'])
+                    self.assertTrue(apagamento.pendente(self.root, {'id': 'f' * 32, 'caso': 'alpha'}), 'a apuração espera')
+                    with self.assertRaises(ValueError):
+                        apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')
+        manifesto.write_bytes(bom)  # readable again: the next start puts the item back, whole
+        self.assertEqual(apagamento.retomar(self.root)['desfeitos'], 1)
+        self.assert_inteiro_na_lixeira()
 
     def test_partida_nunca_cai_e_tenta_de_novo_em_segundo_plano(self):
         import trava_cadastro
@@ -323,264 +554,16 @@ class QuedaTest(Base):
         (orfa / 'sobra.txt').write_text('sobra sintética', encoding='utf-8')
         alheia = self.root / 'casos' / apagamento.QUARENTENA / 'nao-e-um-item'
         alheia.mkdir()
-        for _ in range(2):
+        for pasta_dos_manifestos in (False, True):
+            if pasta_dos_manifestos:
+                (self.root / apagamento.MANIFESTOS).mkdir(parents=True)
             with self.assertLogs('vlado.apagamento', 'WARNING') as aviso:
-                self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'esperam': 1})
-            self.assertEqual(len([linha for linha in aviso.output if 'd' * 32 in linha]), 1)
+                self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'orfas': 1, 'esperam': 1})
+            self.assertEqual(len([linha for linha in aviso.output if 'd' * 32 in linha]), 1, 'uma linha por item')
             self.assertEqual((orfa / 'sobra.txt').read_text(encoding='utf-8'), 'sobra sintética')
         self.assertTrue(alheia.exists())  # not a name this module writes: left alone
         self.assertEqual(self.retrato(), self.antes)
         self.assertEqual((self.manifestos(), self.registros()), ([], []))  # nothing to record
-
-    def test_o_manifesto_com_o_nome_de_outro_item_que_espera_e_dito_uma_vez(self):
-        manifesto = self.cair_na_segunda()
-        outro = manifesto.with_name('f' * 32 + '.json')
-        manifesto.rename(outro)
-        escrever_json(outro, {**ler_json(outro), 'fase': 'x'})
-        antes = self.retrato_do_disco()
-        with self.assertLogs('vlado.apagamento', 'WARNING') as aviso:
-            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'esperam': 1})
-        self.assertEqual((len(aviso.output), self.retrato_do_disco()), (1, antes))
-
-    def test_a_orfa_com_o_original_da_raiz_recriada_nao_e_apagada(self):
-        # The undo does not overwrite the recreated root, the manifest goes, and the original stays in the quarantine.
-        original = self.root / 'casos' / apagamento.QUARENTENA / self.item['id'] / '0'
-        original.parent.mkdir(parents=True)
-        os.rename(self.root / 'casos/alpha', original)
-        (self.root / 'casos/alpha').mkdir()
-        (self.root / 'casos/alpha/recriado.txt').write_text('recriado', encoding='utf-8')
-        antes = self.retrato_do_disco()
-        for _ in range(2):
-            with self.assertLogs('vlado.apagamento', 'WARNING'):
-                self.assertEqual(apagamento.retomar(self.root)['esperam'], 1)
-            self.assertEqual(self.retrato_do_disco(), antes)
-
-    def test_a_queda_com_a_raiz_recriada_nao_custa_o_original_nas_partidas_seguintes(self):
-        self.cair_na_segunda()
-        original = {p.read_bytes() for p in self.quarentena() if p.is_file()}
-        (self.root / 'casos/alpha').mkdir(parents=True, exist_ok=True)
-        (self.root / 'casos/alpha/recriado.txt').write_text('recriado', encoding='utf-8')
-        for esperado in ({'desfeitos': 1, 'esperam': 1}, {'esperam': 1}, {'esperam': 1}):  # it is said already at the first start
-            with self.assertLogs('vlado.apagamento', 'WARNING') as aviso:
-                self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, esperado)
-            self.assertEqual(len([linha for linha in aviso.output if self.item['id'] in linha]), 1)
-            self.assertEqual({p.read_bytes() for p in self.quarentena() if p.is_file()}, original)
-
-    def test_a_origem_que_nao_se_ve_num_instante_nao_tem_o_arquivo_recriado_substituido(self):
-        # R6 of the Coruja. Windows refuses a rename onto a file: there os.replace stands for what os.rename does on Linux.
-        renomear = os.replace if os.name == 'nt' else os.rename
-        for erro in (OSError(5, 'x'), PermissionError(13, 'x'), NotADirectoryError(20, 'x')):
-            with self.subTest(erro=erro):
-                self.setUp()
-                aviso = self.root.resolve() / 'casos/.aviso_sigilo/alpha.json'
-                aviso.parent.mkdir(parents=True)
-                aviso.write_text('antigo', encoding='utf-8')
-                gravar, lstat, falhas = apagamento._gravar_manifesto, os.lstat, []
-
-                def cai_no_ponto_sem_volta(root, manifesto, gravar=gravar):
-                    if manifesto['fase'] == 'removendo':
-                        raise Queda
-                    gravar(root, manifesto)
-
-                def um_instante(caminho, *a, aviso=aviso, erro=erro, lstat=lstat, falhas=falhas, **k):
-                    if os.fspath(caminho) == os.fspath(aviso) and not falhas:
-                        falhas.append(1)
-                        raise erro
-                    return lstat(caminho, *a, **k)
-                with mock.patch.object(apagamento, '_gravar_manifesto', cai_no_ponto_sem_volta), self.assertRaises(Queda):
-                    apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')
-                self.assertFalse(aviso.exists())
-                aviso.parent.mkdir(exist_ok=True)
-                aviso.write_text('novo', encoding='utf-8')
-                with mock.patch('apagamento.os.rename', side_effect=renomear) as renomeios:
-                    with mock.patch.object(apagamento.os, 'lstat', um_instante), self.assertLogs('vlado.apagamento', 'WARNING') as dito:
-                        self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {})
-                    self.assertTrue(falhas, 'a falha aconteceu')
-                    self.assertTrue(any('não desfeita' in linha and self.item['id'] in linha for linha in dito.output))
-                    self.assertEqual([m['fase'] for m in self.manifestos()], ['renomeando'], 'a próxima partida tenta de novo')
-                    self.assertNotIn(aviso, [Path(c.args[1]) for c in renomeios.call_args_list])
-                    self.assertEqual(aviso.read_text(encoding='utf-8'), 'novo')
-                    with self.assertLogs('vlado.apagamento', 'WARNING'):  # seen again: the original waits, the recreated one stays
-                        self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'desfeitos': 1, 'esperam': 1})
-                self.assertEqual(aviso.read_text(encoding='utf-8'), 'novo')
-                self.assertEqual([p.read_text(encoding='utf-8') for p in self.quarentena() if p.is_file()], ['antigo'])
-                self.assertEqual(self.retrato(), self.antes)
-
-    def test_a_raiz_que_nao_voltou_volta_na_partida_seguinte(self):
-        self.cair_na_segunda()
-        alvo, lstat = os.fspath(self.root.resolve() / 'casos/alpha'), os.lstat
-
-        def negado(caminho, *a, **k):
-            if os.fspath(caminho) == alvo:
-                raise OSError(5, 'x')
-            return lstat(caminho, *a, **k)
-        with mock.patch.object(apagamento.os, 'lstat', negado), self.assertLogs('vlado.apagamento', 'WARNING'):
-            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {})
-        self.assertEqual(apagamento.retomar(self.root)['desfeitos'], 1)
-        self.assert_inteiro_na_lixeira()
-
-    def test_apagar_de_novo_o_item_que_tem_quarentena_e_recusado_e_ela_nao_e_tocada(self):
-        # The orphan now stays: the same item deleted again would be renamed onto it (on Linux, a file is replaced).
-        (self.root / 'casos/.aviso_sigilo').mkdir()
-        (self.root / 'casos/.aviso_sigilo/alpha.json').write_text('{"novo": 1}', encoding='utf-8')
-        confirmacao = self.token()
-        formas = {'pasta cheia': lambda p: ((p / '0').mkdir(parents=True), (p / '0/original.txt').write_text('original', encoding='utf-8')),
-                  'arquivo no lugar da primeira parte': lambda p: (p.mkdir(parents=True), (p / '0').write_text('original', encoding='utf-8')),
-                  'pasta vazia dentro': lambda p: (p / 'x').mkdir(parents=True),
-                  'arquivo no lugar da quarentena': lambda p: (p.parent.mkdir(parents=True, exist_ok=True), p.write_text('x', encoding='utf-8'))}
-        for volume in apagamento.VOLUMES:
-            for nome, semear in formas.items():
-                with self.subTest(volume=volume, forma=nome):
-                    quarentena = self.root / volume / apagamento.QUARENTENA / self.item['id']
-                    semear(quarentena)
-                    antes = self.retrato_do_disco()
-                    with self.assertRaises(ValueError) as recusa:
-                        apagamento.apagar(self.root, self.item['id'], confirmacao, quem='admin')
-                    self.assertEqual(str(recusa.exception), apagamento.PENDENTE)
-                    self.assertEqual(self.retrato_do_disco(), antes, 'nada movido, nem manifesto gravado')
-                    self.assertTrue(quarentena.exists())
-                    shutil.rmtree(quarentena) if quarentena.is_dir() else quarentena.unlink()
-        self.assertEqual(apagamento.apagar(self.root, self.item['id'], confirmacao, quem='admin')['estado'], 'apagado')
-
-    def sem_rmdir(self, *alvos):
-        """rmdir denied on these folders, and only on them."""
-        rmdir, negadas = os.rmdir, {os.fspath(a) for a in alvos}
-
-        def negado(caminho, *a, **k):
-            if os.fspath(caminho) in negadas:
-                raise PermissionError(13, 'Permission denied')
-            return rmdir(caminho, *a, **k)
-        return mock.patch.object(apagamento.os, 'rmdir', negado)
-
-    def quarentenas_do_item(self):
-        return [self.root.resolve() / volume / apagamento.QUARENTENA / self.item['id'] for volume in apagamento.VOLUMES]
-
-    def apagar_sem_cair_em_nada(self):
-        """Delete, checking at each rename that its destination is free."""
-        renomear, destinos = os.rename, []
-
-        def conferido(origem, destino):
-            if na_quarentena(destino):
-                destinos.append(os.path.lexists(destino))
-            return renomear(origem, destino)
-        with mock.patch('apagamento.os.rename', side_effect=conferido):
-            apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')
-        self.assertEqual(set(destinos), {False}, 'nenhuma parte caiu por cima de nada')
-        self.assertEqual((self.retrato(), lixeira.ativos(self.root), self.manifestos()), ({}, [], []))
-        self.assertEqual([p for p in self.quarentena() if p.is_file()], [])
-        self.assertEqual([r['item_id'] for r in self.registros()], [self.item['id']])
-
-    def test_a_quarentena_vazia_do_item_nao_recusa_nem_quando_o_rmdir_falha(self):
-        for indices in ((0,), (1,), (2,), (0, 1, 2)):
-            for rmdir_falha in (False, True):
-                with self.subTest(volumes=indices, rmdir_falha=rmdir_falha):
-                    self.setUp()
-                    pastas = [self.quarentenas_do_item()[n] for n in indices]
-                    for pasta in pastas:
-                        pasta.mkdir(parents=True)
-                    with self.sem_rmdir(*(pastas if rmdir_falha else ())):
-                        self.apagar_sem_cair_em_nada()
-                    self.assertEqual([p.exists() for p in pastas], [rmdir_falha] * len(pastas))
-
-    def test_a_vazia_sai_com_rmdir_antes_de_apagar(self):
-        pastas = self.quarentenas_do_item()
-        for pasta in pastas:
-            pasta.mkdir(parents=True)
-        vistas, gravar = [], apagamento._gravar_manifesto
-
-        def olhar(*a):
-            vistas.append([p.exists() for p in pastas])
-            return gravar(*a)
-        with mock.patch.object(apagamento, '_gravar_manifesto', olhar):
-            apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')
-        self.assertEqual(vistas[0], [False] * 3)
-
-    def test_depois_de_uma_renomeacao_que_falha_com_o_rmdir_negado_apagar_de_novo_passa(self):
-        # R3 of the Coruja: "try again" was refused until the next start, over an empty folder.
-        confirmacao = self.token()
-        with self.sem_rmdir(*self.quarentenas_do_item()):
-            with mock.patch('apagamento.ESPERA_S', 0), \
-                    mock.patch('apagamento.os.rename', side_effect=PermissionError(13, 'arquivo em uso')), \
-                    self.assertRaisesRegex(ValueError, 'tente de novo'):
-                apagamento.apagar(self.root, self.item['id'], confirmacao, quem='admin')
-            self.assertTrue(any(p.is_dir() for p in self.quarentenas_do_item()), 'a vazia ficou')
-            self.assertEqual((self.manifestos(), self.retrato()), ([], self.antes))
-            self.apagar_sem_cair_em_nada()
-
-    def test_a_cheia_num_volume_recusa_e_a_vazia_de_outro_nao_e_tocada(self):
-        confirmacao = self.token()
-        for cheia in range(3):
-            with self.subTest(cheia=cheia):
-                pastas = self.quarentenas_do_item()
-                for pasta in pastas:
-                    pasta.mkdir(parents=True)
-                (pastas[cheia] / '0').write_text('original', encoding='utf-8')
-                with self.assertRaises(ValueError) as recusa:
-                    apagamento.apagar(self.root, self.item['id'], confirmacao, quem='admin')
-                self.assertEqual(str(recusa.exception), apagamento.PENDENTE)
-                self.assertTrue(all(p.is_dir() for p in pastas))
-                self.assertEqual((pastas[cheia] / '0').read_text(encoding='utf-8'), 'original')
-                self.assertEqual((self.retrato(), self.manifestos(), self.registros()), (self.antes, [], []))
-                for pasta in pastas:
-                    shutil.rmtree(pasta)
-
-    def test_a_quarentena_que_e_ligacao_recusa_mesmo_vazia(self):
-        confirmacao, alvo = self.token(), self.root / 'oca'
-        alvo.mkdir()
-        for pasta in self.quarentenas_do_item():
-            for destino in (alvo, self.root / 'nada'):
-                with self.subTest(pasta=pasta.parts[-3], destino=destino.name):
-                    pasta.parent.mkdir(parents=True, exist_ok=True)
-                    with ligacao(pasta, destino), self.assertRaises(ValueError) as recusa:
-                        apagamento.apagar(self.root, self.item['id'], confirmacao, quem='admin')
-                    self.assertEqual(str(recusa.exception), apagamento.PENDENTE)
-                    self.assertEqual((self.retrato(), self.manifestos(), list(alvo.iterdir())), (self.antes, [], []))
-
-    def test_a_quarentena_que_nao_se_lista_recusa(self):
-        confirmacao, listdir = self.token(), os.listdir
-        for pasta in self.quarentenas_do_item():
-            for erro in (PermissionError(13, 'x'), OSError(5, 'x'), FileNotFoundError(2, 'x'), NotADirectoryError(20, 'x')):
-                with self.subTest(pasta=pasta.parts[-3], erro=erro):
-                    pasta.mkdir(parents=True, exist_ok=True)
-
-                    def negado(caminho='.', pasta=os.fspath(pasta), erro=erro):
-                        if os.fspath(caminho) == pasta:
-                            raise erro
-                        return listdir(caminho)
-                    with mock.patch.object(apagamento.os, 'listdir', negado), self.assertRaises(ValueError) as recusa:
-                        apagamento.apagar(self.root, self.item['id'], confirmacao, quem='admin')
-                    self.assertEqual(str(recusa.exception), apagamento.PENDENTE)
-                    self.assertTrue(pasta.is_dir())
-                    self.assertEqual((self.retrato(), self.manifestos()), (self.antes, []))
-                    pasta.rmdir()
-
-    def test_apagar_e_recusado_quando_a_quarentena_do_item_nao_se_ve(self):
-        confirmacao, lstat = self.token(), os.lstat
-        for volume in apagamento.VOLUMES:
-            for erro in (PermissionError(13, 'x'), OSError(5, 'x'), NotADirectoryError(20, 'x')):
-                with self.subTest(volume=volume, erro=erro):
-                    alvo = os.fspath(self.root.resolve() / volume / apagamento.QUARENTENA / self.item['id'])
-
-                    def negado(caminho, *a, alvo=alvo, erro=erro, **k):
-                        if os.fspath(caminho) == alvo:
-                            raise erro
-                        return lstat(caminho, *a, **k)
-                    antes = self.retrato_do_disco()
-                    with mock.patch.object(apagamento.os, 'lstat', negado), self.assertRaises(ValueError) as recusa:
-                        apagamento.apagar(self.root, self.item['id'], confirmacao, quem='admin')
-                    self.assertEqual(str(recusa.exception), apagamento.PENDENTE)
-                    self.assertEqual(self.retrato_do_disco(), antes)
-
-    def test_a_quarentena_de_outro_item_nao_recusa(self):
-        (self.root / 'casos' / apagamento.QUARENTENA / ('d' * 32) / '0').mkdir(parents=True)
-        self.assertEqual(apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')['estado'], 'apagado')
-        self.assertTrue((self.root / 'casos' / apagamento.QUARENTENA / ('d' * 32) / '0').is_dir())
-
-    def test_a_quarentena_vazia_sem_manifesto_sai_com_rmdir(self):
-        vazia = self.root / 'casos' / apagamento.QUARENTENA / ('d' * 32)
-        vazia.mkdir(parents=True)
-        self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {})
-        self.assertFalse(vazia.exists())
 
     def test_remocao_de_quarentena_sem_manifesto_fica_fora_da_trava(self):
         # The Coruja's second proof of 22/11 (a leftover with no manifest was removed inside the lock): now it is not removed.
@@ -588,23 +571,631 @@ class QuedaTest(Base):
         sobra.mkdir(parents=True)
         for numero in range(70):
             (sobra / f'sobra_{numero:02}.txt').write_text('sobra sintética', encoding='utf-8')
-        self.com_a_remocao_lenta({'esperam': 1})
+        self.com_a_remocao_lenta({'orfas': 1, 'esperam': 1})
         self.assertEqual((self.manifestos(), self.registros()), ([], []))
         self.assertEqual(self.retrato(), self.antes)  # the item in the trash untouched
 
-    def test_o_que_espera_nao_segura_o_que_se_resolve(self):
-        self.cair_na_segunda()
-        for nome in ('0' * 32, 'f' * 32):  # before and after the good one, in the order they are read
-            (self.root / apagamento.MANIFESTOS / f'{nome}.json').write_bytes(b'{')
-        with self.assertLogs('vlado.apagamento', 'WARNING'):
-            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'desfeitos': 1, 'esperam': 2})
-        self.assertEqual(self.retrato(), self.antes)
 
-    def test_a_orfa_nao_segura_o_que_se_resolve(self):
-        self.cair_na_segunda()
-        (self.root / 'conversas' / apagamento.QUARENTENA / ('e' * 32) / '0').mkdir(parents=True)
+class ConflitoTest(Base):
+    """A raiz recriada antes da retomada: o original não some (antes, o manifesto saía, a sobra da quarentena virava órfã e
+    a mesma partida a apagava)."""
+
+    def cair_depois_da(self, quantas):
+        renomear, gravar, feitas = apagamento._renomear, apagamento._gravar_manifesto, []
+
+        def sem_ponto_sem_volta(root, manifesto):  # everything renamed, and the crash comes before the phase is written
+            if manifesto['fase'] == 'removendo':
+                raise Queda
+            gravar(root, manifesto)
+
+        def caindo(root, origem, destino):
+            if len(feitas) == quantas:
+                raise Queda
+            renomear(root, origem, destino)
+            feitas.append(origem)
+        alcance = apagamento.alcance(self.root, self.item['id'])
+        with mock.patch.object(apagamento, '_renomear', caindo),                 mock.patch.object(apagamento, '_gravar_manifesto', sem_ponto_sem_volta), self.assertRaises(Queda):
+            apagamento.apagar(self.root, self.item['id'], alcance['confirmacao'], quem='Admin')
+        self.assertEqual(len(feitas), quantas)
+        return feitas
+
+    def guardado(self, origem):
+        manifesto = ler_json(self.root / apagamento.MANIFESTOS / f"{self.item['id']}.json")
+        return self.root / dict(map(tuple, manifesto['raizes']))[origem], manifesto
+
+    def test_a_raiz_recriada_nao_custa_o_original_em_duas_partidas(self):
+        for quantas in range(1, len([r for r in apagamento.alcance(self.root, self.item['id'])['raizes']
+                                     if (self.root / r).exists()]) + 1):
+            with self.subTest(quantas=quantas):
+                inteiro = self.retrato()
+                origem = self.cair_depois_da(quantas)[0]
+                (self.root / origem).mkdir(parents=True)
+                (self.root / origem / 'recriado.txt').write_text('recriado', encoding='utf-8')
+                for _ in range(2):
+                    with self.assertLogs('vlado.apagamento', 'WARNING'):
+                        self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'conflitos': 1, 'esperam': 1})
+                    destino, manifesto = self.guardado(origem)
+                    self.assertTrue(destino.is_dir(), 'o original segue guardado')
+                    self.assertEqual(manifesto['fase'], apagamento.CONFLITO)
+                    self.assertTrue(apagamento.pendente(self.root, self.item))
+                    self.assertTrue(apagamento.marcar_pendentes(self.root, lixeira.ativos(self.root))[0]['apagamento_pendente'])
+                    with self.assertRaises(ValueError):
+                        apagamento.conferir_sem_pendencia(self.root, self.item)
+                    outro = {'id': 'f' * 32, 'caso': 'alpha'}
+                    self.assertTrue(apagamento.pendente(self.root, outro), 'outro item da mesma apuração também espera')
+                # A person takes the recreated root out of the way: the next start puts the original back, whole.
+                (self.root / origem / 'recriado.txt').unlink()
+                (self.root / origem).rmdir()
+                self.assertEqual(apagamento.retomar(self.root)['desfeitos'], 1)
+                self.assertEqual(self.retrato(), inteiro)
+                self.assertFalse(apagamento.pendente(self.root, self.item))
+
+    def test_cada_raiz_recriada_sozinha_vira_conflito(self):
+        """Não só a primeira: a mutação que olha uma raiz só em ``_sobrou`` passava verde (Coruja)."""
+        total = len([r for r in apagamento.alcance(self.root, self.item['id'])['raizes'] if (self.root / r).exists()])
+        self.assertGreater(total, 1)
+        for qual in range(total):
+            with self.subTest(qual=qual):
+                inteiro = self.retrato()
+                origem = self.cair_depois_da(total)[qual]
+                (self.root / origem).mkdir(parents=True)
+                (self.root / origem / 'recriado.txt').write_text('recriado', encoding='utf-8')
+                for _ in range(2):
+                    with self.assertLogs('vlado.apagamento', 'WARNING') as aviso:
+                        self.assertEqual(apagamento.retomar(self.root)['conflitos'], 1)
+                    self.assertIn(apagamento.NAO_TIRE_O_MANIFESTO, '\n'.join(aviso.output))
+                    self.assertTrue(self.guardado(origem)[0].is_dir())
+                (self.root / origem / 'recriado.txt').unlink()
+                (self.root / origem).rmdir()
+                self.assertEqual(apagamento.retomar(self.root)['desfeitos'], 1)
+                self.assertEqual(self.retrato(), inteiro)
+
+    def test_o_par_em_que_nem_origem_nem_destino_existem_espera(self):
+        """Um volume que aparece vazio: o manifesto é o único mapa, e não sai (P2 da Coruja). Com o volume de volta, tudo volta."""
+        total = len([r for r in apagamento.alcance(self.root, self.item['id'])['raizes'] if (self.root / r).exists()])
+        for fase in ('renomeando', apagamento.CONFLITO):
+            for qual in range(total):
+                with self.subTest(fase=fase, qual=qual):
+                    inteiro = self.retrato()
+                    origem = self.cair_depois_da(total)[qual]
+                    destino, manifesto = self.guardado(origem)
+                    caminho = self.root / apagamento.MANIFESTOS / f"{self.item['id']}.json"
+                    escrever_json(caminho, {**manifesto, 'fase': fase})
+                    fora = self.root / 'fora_do_volume'
+                    destino.rename(fora)
+                    for _ in range(2):
+                        with self.assertLogs('vlado.apagamento', 'WARNING'):
+                            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'sem_par': 1, 'esperam': 1})
+                        self.assertTrue(caminho.exists())
+                        self.assertTrue(apagamento.pendente(self.root, self.item))
+                        self.assertIn('não está no lugar nem na quarentena', '\n'.join(apagamento.avisos_da_subida(self.root)))
+                    destino.parent.mkdir(parents=True, exist_ok=True)
+                    fora.rename(destino)
+                    self.assertEqual(apagamento.retomar(self.root)['desfeitos'], 1)
+                    self.assertEqual(self.retrato(), inteiro)
+
+    def nas_duas_fases(self):
+        """O item em renomeando e, depois, em conflito, sempre com uma raiz recriada no lugar do original."""
+        origem = self.cair_depois_da(1)[0]
+        (self.root / origem).mkdir(parents=True)
+        (self.root / origem / 'recriado.txt').write_text('recriado', encoding='utf-8')
+        yield 'renomeando', origem
         with self.assertLogs('vlado.apagamento', 'WARNING'):
-            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'desfeitos': 1, 'esperam': 1})
+            apagamento.retomar(self.root)
+        self.assertEqual(self.guardado(origem)[1]['fase'], apagamento.CONFLITO)
+        yield apagamento.CONFLITO, origem
+
+    def tudo(self):
+        return {p.relative_to(self.root).as_posix(): p.read_bytes() for volume in (*apagamento.VOLUMES, 'lixeira')
+                for p in sorted((self.root / volume).rglob('*')) if p.is_file() and p.name != '.cadastro.trava'}
+
+    def test_uma_leitura_que_falha_uma_vez_e_repetida_e_nada_se_perde(self):
+        for fase, origem in self.nas_duas_fases():
+            for erro in (PermissionError(13, 'x'), OSError(5, 'x'), json.JSONDecodeError('x', '', 0)):
+                with self.subTest(fase=fase, erro=erro):
+                    antes, vezes, ler = self.tudo(), [], apagamento._ler_estrito
+
+                    def falha_uma_vez(caminho, erro=erro, ler=ler, vezes=vezes):
+                        if Path(caminho).parent.name == '.apagando':
+                            vezes.append(1)
+                            if len(vezes) == 1:
+                                raise erro
+                        return ler(caminho)
+                    with mock.patch.object(apagamento, '_ler_estrito', falha_uma_vez), self.assertLogs('vlado.apagamento', 'WARNING'):
+                        resumo = apagamento.retomar(self.root)
+                    self.assertGreater(len(vezes), 1, 'a leitura foi repetida')
+                    self.assertEqual({k: v for k, v in resumo.items() if v}, {'conflitos': 1, 'esperam': 1})
+                    depois = self.tudo()
+                    sem_o_manifesto = lambda t: {k: v for k, v in t.items() if not k.startswith('lixeira/.apagando')}  # noqa: E731
+                    self.assertEqual(sem_o_manifesto(depois), sem_o_manifesto(antes))
+
+    def test_uma_leitura_que_nunca_da_certo_deixa_tudo_como_esta(self):
+        for fase, _ in self.nas_duas_fases():
+            with self.subTest(fase=fase):
+                antes, ler = self.tudo(), apagamento._ler_estrito
+
+                def falha(caminho, ler=ler):
+                    if Path(caminho).parent.name == '.apagando':
+                        raise PermissionError(13, 'x')
+                    return ler(caminho)
+                with mock.patch.object(apagamento, '_ler_estrito', falha):
+                    with self.assertLogs('vlado.apagamento', 'WARNING'):
+                        self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'por_ler': 1, 'esperam': 1})
+                    self.assertTrue(apagamento.pendente(self.root, self.item))
+                self.assertEqual(self.tudo(), antes)
+
+    def test_o_manifesto_zerado_ou_de_outra_forma_deixa_tudo_como_esta(self):
+        for fase, origem in self.nas_duas_fases():
+            caminho = self.root / apagamento.MANIFESTOS / f"{self.item['id']}.json"
+            bom, dados = caminho.read_bytes(), ler_json(caminho)
+            formas = {'zerado': b'\0' * len(bom), 'vazio': b'', 'fase desconhecida': {**dados, 'fase': 'fase_nova'},
+                      'sem raizes': {k: v for k, v in dados.items() if k != 'raizes'},
+                      'raizes que nao sao lista': {**dados, 'raizes': {}},
+                      'outro item': {**dados, 'item': {**dados['item'], 'id': 'b' * 32}},
+                      'raiz fora da quarentena': {**dados, 'raizes': [['casos/alpha', 'casos/alpha']]}}
+            for nome, forma in formas.items():
+                with self.subTest(fase=fase, forma=nome):
+                    caminho.write_bytes(forma if isinstance(forma, bytes) else json.dumps(forma).encode())
+                    antes = self.tudo()
+                    with self.assertLogs('vlado.apagamento', 'WARNING'):
+                        self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'por_ler': 1, 'esperam': 1})
+                    self.assertEqual(self.tudo(), antes)
+                    self.assertTrue(apagamento.pendente(self.root, self.item))
+            caminho.write_bytes(bom)
+
+    def test_a_pasta_dos_manifestos_que_nao_se_lista_nao_vira_pasta_vazia(self):
+        """Path.glob engole o PermissionError: toda quarentena pareceria órfã, e seria apagada."""
+        for fase, _ in self.nas_duas_fases():
+            with self.subTest(fase=fase):
+                antes, scandir = self.tudo(), os.scandir
+
+                def negado(caminho='.', scandir=scandir):
+                    if Path(caminho) == self.root.resolve() / apagamento.MANIFESTOS:
+                        raise PermissionError(13, 'Permission denied')
+                    return scandir(caminho)
+                with mock.patch.object(apagamento.os, 'scandir', negado):
+                    with self.assertRaises(PermissionError):
+                        apagamento.retomar(self.root)
+                    self.assertTrue(apagamento.pendente(self.root, self.item))
+                    self.assertTrue(apagamento.marcar_pendentes(self.root, [self.item])[0]['apagamento_pendente'])
+                self.assertEqual(self.tudo(), antes)
+
+    def test_o_original_que_nao_se_ve_por_um_instante_nao_conta_como_ausente(self):
+        """os.path.lexists responde falso a qualquer erro: o manifesto sairia e o original viraria órfão."""
+        for fase, origem in self.nas_duas_fases():
+            for cego in ('original guardado', 'lugar ocupado'):
+                with self.subTest(fase=fase, cego=cego):
+                    alvo = (self.guardado(origem)[0] if cego == 'original guardado' else self.root / origem)
+                    alvo = alvo.parent.resolve() / alvo.name
+                    antes, lstat = self.tudo(), os.lstat
+
+                    def negado(caminho, *a, alvo=alvo, lstat=lstat, **k):
+                        if os.fspath(caminho) == os.fspath(alvo):
+                            raise PermissionError(13, 'Permission denied')
+                        return lstat(caminho, *a, **k)
+                    with mock.patch.object(apagamento.os, 'lstat', negado), self.assertLogs('vlado.apagamento', 'WARNING'):
+                        self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {})
+                    self.assertEqual(self.tudo(), antes)
+
+    def test_muitos_manifestos_ilegiveis_nao_seguram_a_trava(self):
+        (self.root / apagamento.MANIFESTOS).mkdir(parents=True)
+        for n in range(50):
+            (self.root / apagamento.MANIFESTOS / f'{n:032x}.json').write_bytes(b'{')
+        esperas = []
+        with mock.patch.object(apagamento, 'time', mock.Mock(sleep=esperas.append, monotonic=time.monotonic)),                 self.assertLogs('vlado.apagamento', 'WARNING'):
+            self.assertEqual(apagamento.retomar(self.root)['por_ler'], 50)
+        self.assertLess(sum(esperas), 2.5)
+        self.assertEqual(len(esperas), apagamento.REPETIDAS * (apagamento.LEITURAS - 1))
+
+    def test_o_conflito_criado_pela_retomada_em_segundo_plano_tambem_se_anuncia(self):
+        """R3 da Coruja sobre o fd91262: a partida já imprimiu os avisos quando a nova tentativa acha o conflito."""
+        import trava_cadastro
+        origem = self.cair_depois_da(1)[0]
+        (self.root / origem).mkdir(parents=True)
+        retomar, vezes = apagamento.retomar, []
+
+        def ocupada_na_primeira(root, **opcoes):
+            vezes.append(1)
+            if len(vezes) == 1:
+                raise trava_cadastro.TravaOcupada('trava de cadastro ocupada por outro processo')
+            return retomar(root, **opcoes)
+        with mock.patch.object(apagamento, 'retomar', ocupada_na_primeira), self.assertLogs('vlado.apagamento', 'WARNING') as aviso:
+            self.assertIsNone(apagamento.retomar_na_partida(self.root, intervalo=0.05))
+            limite = time.monotonic() + 20
+            while time.monotonic() < limite and 'em CONFLITO' not in '\n'.join(aviso.output):
+                time.sleep(0.05)
+        self.assertIn('em CONFLITO', '\n'.join(aviso.output))
+
+    def cego_na_vez(self, alvo, vez):
+        """os.lstat that fails for ``alvo`` only at its ``vez``-th look (a moment), and what it saw."""
+        lstat, olhares, alvo = os.lstat, [], os.fspath(alvo.parent.resolve() / alvo.name)
+
+        def negado(caminho, *a, **k):
+            if os.fspath(caminho) == alvo:
+                olhares.append(1)
+                if len(olhares) == vez:
+                    raise PermissionError(13, 'Permission denied')
+            return lstat(caminho, *a, **k)
+        return mock.patch.object(apagamento.os, 'lstat', negado), olhares
+
+    def test_um_olhar_que_falha_uma_vez_so_nunca_custa_o_original(self):
+        """Falha de um instante em cada olhar, e não permanente: com a permanente, a conferência seguinte encobre a anterior."""
+        for fase, origem in self.nas_duas_fases():
+            destino = self.guardado(origem)[0]
+            for alvo in (destino, self.root / origem):
+                for vez in (1, 2, 3):
+                    with self.subTest(fase=fase, alvo=alvo.name, vez=vez):
+                        arquivos = {p: p.read_bytes() for p in destino.rglob('*') if p.is_file()}
+                        self.assertTrue(arquivos)
+                        remendo, _ = self.cego_na_vez(alvo, vez)
+                        with remendo, mock.patch.object(apagamento, '_renomear', side_effect=AssertionError('por cima do recriado')), \
+                                mock.patch.object(apagamento.log, 'warning'):
+                            apagamento.retomar(self.root)
+                        self.assertEqual({p: p.read_bytes() for p in destino.rglob('*') if p.is_file()}, arquivos)
+                        self.assertTrue((self.root / apagamento.MANIFESTOS / f"{self.item['id']}.json").exists(), 'o mapa fica')
+                        self.assertTrue((self.root / origem / 'recriado.txt').exists())
+
+    def test_apagar_nao_deixa_de_fora_a_raiz_que_nao_se_ve_depois_de_conferir_o_alcance(self):
+        confirmacao, alcance, conferido = self.token(), apagamento.alcance, []
+        raiz = os.fspath(self.root.resolve() / next(r for r in alcance(self.root, self.item['id'])['raizes'] if (self.root / r).exists()))
+        lstat = os.lstat
+
+        def confere(*a, **k):
+            achado = alcance(*a, **k)
+            conferido.append(1)
+            return achado
+
+        def negado(caminho, *a, **k):
+            if conferido and os.fspath(caminho) == raiz:
+                raise PermissionError(13, 'Permission denied')
+            return lstat(caminho, *a, **k)
+        with mock.patch.object(apagamento, 'alcance', confere), mock.patch.object(apagamento.os, 'lstat', negado), \
+                self.assertRaises(PermissionError):
+            apagamento.apagar(self.root, self.item['id'], confirmacao, quem='Admin')
+        self.assert_inteiro_na_lixeira()
+
+    def test_o_alcance_nao_omite_a_raiz_que_nao_se_ve(self):
+        raiz = next(r for r in apagamento.alcance(self.root, self.item['id'])['raizes'] if (self.root / r).exists())
+        remendo, olhares = self.cego_na_vez(self.root / raiz, 1)
+        with remendo, self.assertRaises(PermissionError):
+            apagamento.alcance(self.root, self.item['id'])
+        self.assertTrue(olhares)
+
+    def test_a_parte_que_sumiu_durante_o_proprio_apagar_nao_tira_o_manifesto(self):
+        renomear, feitas, confirmacao = apagamento._renomear, [], self.token()
+        fora = self.root / 'fora_do_volume'
+
+        def falha_na_segunda(root, origem, destino):
+            if len(feitas) == 1:
+                (self.root / feitas[0]).rename(fora)  # the volume of the first one is gone
+                feitas.append(None)
+                raise OSError(13, 'Permission denied')
+            renomear(root, origem, destino)
+            feitas.append(destino)
+        with mock.patch.object(apagamento, '_renomear', falha_na_segunda), self.assertLogs('vlado.apagamento', 'WARNING'), \
+                self.assertRaisesRegex(ValueError, 'parte do item já tinha'):
+            apagamento.apagar(self.root, self.item['id'], confirmacao, quem='Admin')
+        self.assertEqual([m['fase'] for m in self.manifestos()], ['renomeando'])
+        self.assertTrue(apagamento.pendente(self.root, self.item))
+        (self.root / feitas[0]).parent.mkdir(parents=True, exist_ok=True)
+        fora.rename(self.root / feitas[0])
+        self.assertEqual(apagamento.retomar(self.root)['desfeitos'], 1)
+        self.assert_inteiro_na_lixeira()
+
+    def test_a_gravacao_do_manifesto_vai_ao_disco_antes_de_trocar_o_nome(self):
+        passos, fsync, replace = [], os.fsync, os.replace
+        with mock.patch.object(apagamento.os, 'fsync', lambda f: passos.append('fsync') or fsync(f)), \
+                mock.patch.object(apagamento.os, 'replace', lambda *a: passos.append('replace') or replace(*a)):
+            apagamento._gravar_manifesto(self.root, {'item': {'id': 'a' * 32}, 'fase': 'renomeando', 'raizes': []})
+        self.assertEqual(passos, ['fsync', 'replace', *([] if os.name == 'nt' else ['fsync'])])  # and the folder, where it can be
+        self.assertEqual([p.name for p in (self.root / apagamento.MANIFESTOS).iterdir()], ['a' * 32 + '.json'])
+
+    def test_apagar_nao_comeca_sem_ver_uma_das_raizes(self):
+        confirmacao = self.token()
+        raiz = os.fspath(self.root.resolve() / apagamento.alcance(self.root, self.item['id'])['raizes'][0])
+        existe = apagamento._existe
+
+        def cego(caminho):
+            if os.fspath(caminho) == raiz:
+                raise PermissionError(13, 'Permission denied')
+            return existe(caminho)
+        with mock.patch.object(apagamento, '_existe', cego), self.assertRaises(PermissionError):
+            apagamento.apagar(self.root, self.item['id'], confirmacao, quem='Admin')
+        self.assert_inteiro_na_lixeira()
+
+    def test_o_conflito_nao_segura_o_backup_e_ele_avisa(self):
+        """O backup de verdade, pela linha de comando: a saída nomeia o item e diz que o original ficou de fora."""
+        import backup
+        origem = self.cair_depois_da(1)[0]
+        self.assertTrue(backup._apagamentos_renomeando(self.root), 'controle: em renomeando o backup espera')
+        (self.root / origem).mkdir(parents=True)
+        with self.assertLogs('vlado.apagamento', 'WARNING'):
+            apagamento.retomar(self.root)
+        self.assertEqual(backup._apagamentos_renomeando(self.root), [])
+        (self.root / origem / 'recriado.txt').write_text('recriado', encoding='utf-8')
+        with tempfile.TemporaryDirectory() as destino:
+            import io
+            import tarfile
+            for alvo in (destino, '-'):  # a folder, and the package itself in stdout
+                feito = subprocess.run([sys.executable, '-c', 'import sys; root, alvo = sys.argv[2:4]; sys.path.insert(0, sys.argv[1]); '
+                                        'from pathlib import Path; import backup; backup.ROOT = Path(root); '
+                                        'sys.argv = ["backup", "criar", "--destino", alvo]; sys.exit(backup._principal())',
+                                        str(TESTES.parent / 'scripts'), str(self.root), alvo],
+                                       capture_output=True, timeout=120, env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
+                erro = feito.stderr.decode('utf-8')
+                self.assertEqual(feito.returncode, 0, erro)
+                for trecho in ('apagamento em conflito', self.item['id'], 'apuração conhecida', 'ORIGINAL', 'ficou de fora'):
+                    self.assertIn(trecho, erro)
+                for trecho in ('alpha', origem):  # neither the case's id nor its path (N2 of the Coruja on fd91262)
+                    self.assertNotIn(trecho, erro)
+                with (tarfile.open(fileobj=io.BytesIO(feito.stdout)) if alvo == '-'
+                      else tarfile.open(next(Path(destino).glob('*.tar.gz')))) as pacote:
+                    nomes = pacote.getnames()
+            self.assertTrue(any(n.endswith(f'{origem}/recriado.txt') for n in nomes), 'controle: o recriado entrou')
+            self.assertFalse([n for n in nomes if '.apagando' in n], 'e o original, não: é o que o aviso diz')
+
+    def test_sem_conflito_o_backup_nao_avisa(self):
+        import backup
+        self.assertEqual(backup._conflitos(self.root), [])
+        self.cair_depois_da(1)
+        self.assertEqual(backup._conflitos(self.root), [], 'renomeando tem o aviso dela')
+
+    def test_a_raiz_recriada_durante_o_proprio_apagar_tambem_fica_guardada(self):
+        renomear, feitas, alcance = apagamento._renomear, [], apagamento.alcance(self.root, self.item['id'])
+
+        def falha_na_segunda(root, origem, destino):
+            if len(feitas) == 1:
+                (self.root / feitas[0]).mkdir(parents=True)
+                feitas.append(None)
+                raise OSError(13, 'Permission denied')
+            renomear(root, origem, destino)
+            feitas.append(origem)
+        with mock.patch.object(apagamento, '_renomear', falha_na_segunda), self.assertLogs('vlado.apagamento', 'WARNING'), \
+                self.assertRaisesRegex(ValueError, 'nada foi apagado'):
+            apagamento.apagar(self.root, self.item['id'], alcance['confirmacao'], quem='Admin')
+        self.assertTrue(self.guardado(feitas[0])[0].exists())
+        self.assertTrue(apagamento.pendente(self.root, self.item))
+
+
+class SubidaTest(Base):
+    """Os avisos da partida: um arquivo estranho faz pendente_do_caso responder sim para todos, e alguém precisa saber."""
+
+    def escrever(self, n, fase='removendo', caso='x'):
+        item = f'{n:032x}'
+        escrever_json(self.root / apagamento.MANIFESTOS / f'{item}.json', {'item': {'id': item, 'caso': caso}, 'fase': fase, 'raizes': []})
+        return item
+
+    def test_sem_nada_por_concluir_nao_diz_nada(self):
+        self.assertEqual(apagamento.avisos_da_subida(self.root), [])
+
+    def test_conta_cada_coisa_e_diz_o_que_responde_sim_para_todos(self):
+        (self.root / apagamento.MANIFESTOS).mkdir(parents=True)
+        com = self.escrever(1)
+        self.escrever(2, fase=apagamento.CONFLITO)
+        (self.root / apagamento.MANIFESTOS / f'{3:032x}.json').write_bytes(b'{')
+        (self.root / apagamento.MANIFESTOS / 'sobra.tmp').write_bytes(b'')
+        for nome in (com, 'd' * 32, 'Thumbs.db'):
+            (self.root / 'casos' / apagamento.QUARENTENA / nome).mkdir(parents=True)
+        self.assertEqual(apagamento.contar_por_concluir(self.root), {'manifestos': 3, 'conflitos': 1, 'ilegiveis': 1,
+                         'quarentenas': 2, 'orfas': 1, 'estranhos': 2, 'nao_listadas': 0})
+        texto = '\n'.join(apagamento.avisos_da_subida(self.root))
+        for trecho in ('3 manifesto(s), 2 quarentena(s)', '1 apagamento(s) em CONFLITO', 'Não volte de versão',
+                       '1 manifesto(s) ilegível', '1 quarentena(s) sem manifesto', '2 arquivo(s) estranho(s)', 'todas as apurações'):
+            self.assertIn(trecho, texto)
+        self.assertNotIn('AVISO', texto)
+
+    def test_acima_de_cem_o_custo_vira_aviso(self):
+        (self.root / apagamento.MANIFESTOS).mkdir(parents=True)
+        for n in range(apagamento.AVISO_POR_CONCLUIR):
+            self.escrever(n)
+        self.assertNotIn('AVISO', '\n'.join(apagamento.avisos_da_subida(self.root)))
+        self.escrever(apagamento.AVISO_POR_CONCLUIR)
+        self.assertIn('AVISO: mais de 100', '\n'.join(apagamento.avisos_da_subida(self.root)))
+
+    def test_a_contagem_nunca_lanca(self):
+        (self.root / apagamento.MANIFESTOS).mkdir(parents=True)
+        with mock.patch.object(apagamento.os, 'scandir', side_effect=PermissionError(13, 'x')):
+            self.assertEqual(apagamento.contar_por_concluir(self.root)['nao_listadas'], 1 + len(apagamento.VOLUMES))
+            self.assertIn('não se listam', '\n'.join(apagamento.avisos_da_subida(self.root)))
+
+    def test_a_mensagem_do_conflito_tem_codigo_e_ingles(self):
+        import erros
+        self.assertEqual(erros.codigo_de(apagamento.CONFLITO_NO_APAGAR)[0], 'apagamento_em_conflito')
+        self.assertIn('    apagamento_em_conflito: "', (TESTES.parent / 'interface/i18n_en.js').read_text(encoding='utf-8'))
+
+    def test_a_subida_imprime_os_avisos(self):
+        import inspect
+        import interface_pesquisa
+        fonte = inspect.getsource(interface_pesquisa)
+        self.assertLess(fonte.index('apagamento.retomar_na_partida(server.root)'), fonte.index('apagamento.avisos_da_subida(server.root)'))
+
+
+class PendenteDoCasoTest(Base):
+    """Fecho de segurança para o livro de registros e a fonte protegida: o que não dá para saber conta como pendente."""
+
+    def setUp(self):
+        super().setUp()
+        self.manifestos = self.root / apagamento.MANIFESTOS
+        self.manifestos.mkdir(parents=True, exist_ok=True)
+
+    def manifesto(self, caso='alpha', fase='renomeando', item='a' * 32, nome=None):
+        escrever_json(self.manifestos / f'{nome or item}.json', {'item': {'id': item, 'caso': caso}, 'fase': fase, 'raizes': []})
+
+    def responde(self, alpha, beta):
+        self.assertEqual([apagamento.pendente_do_caso(self.root, c) for c in ('alpha', 'beta')], [alpha, beta])
+
+    def test_sem_apagamento_e_com_item_so_na_lixeira_nao_ha_pendencia(self):
+        self.responde(False, False)
+        self.manifestos.rmdir()
+        self.responde(False, False)
+
+    def test_raiz_que_nao_e_pasta_e_nao_sei_e_volume_ausente_e_nao(self):
+        """R2 da Coruja sobre o 3f6bdb7, menos o volume ausente (decisão do Maestro: instalação nova não tem lixeira/ nem
+        conversas/). Antes: a raiz ausente respondia não. Não detecta o volume desmontado que aparece como pasta vazia."""
+        self.assertTrue(apagamento.pendente_do_caso(self.root / 'raiz_ausente', 'alpha'))
+        (self.root / 'raiz_arquivo').write_bytes(b'')
+        self.assertTrue(apagamento.pendente_do_caso(self.root / 'raiz_arquivo', 'alpha'))
+        for volume in ('lixeira', *apagamento.VOLUMES):
+            for forma in ('ausente', 'arquivo'):
+                with self.subTest(volume=volume, forma=forma):
+                    guardado = self.root / f'{volume}_guardado'
+                    (self.root / volume).rename(guardado)
+                    if forma == 'arquivo':
+                        (self.root / volume).write_bytes(b'')
+                    self.responde(forma == 'arquivo', forma == 'arquivo')
+                    (self.root / volume).unlink(missing_ok=True)
+                    guardado.rename(self.root / volume)
+                    self.responde(False, False)
+
+    def test_o_volume_ausente_de_uma_instalacao_nova_nao_prende_a_partida_nem_a_lixeira(self):
+        nova = self.root / 'nova'
+        (nova / 'casos').mkdir(parents=True)
+        self.assertEqual({k: v for k, v in apagamento.retomar(nova).items() if v}, {})
+        self.assertFalse(apagamento.pendente(nova, {'id': 'a' * 32, 'caso': 'alpha'}))
+        self.assertIs(apagamento.pendente_do_caso(nova, 'alpha'), False, 'o livro se ativa numa instalação nova')
+        self.assertEqual(apagamento.avisos_da_subida(nova), [])
+        (nova / 'casos' / apagamento.QUARENTENA / ('c' * 32)).mkdir(parents=True)  # no lixeira/, and a quarantine: cannot tell
+        self.assertTrue(apagamento.pendente_do_caso(nova, 'alpha'))
+        (nova / 'casos' / apagamento.QUARENTENA / ('c' * 32)).rmdir()
+        (nova / 'lixeira').write_bytes(b'')  # ...but a file where the folder should be is not a new installation
+        with self.assertRaises(OSError):
+            apagamento.retomar(nova)
+        self.assertTrue(apagamento.pendente(nova, {'id': 'a' * 32, 'caso': 'alpha'}))
+
+    def test_nao_sei_chave_repetida(self):
+        caminho = self.manifestos / f"{'a' * 32}.json"
+        for conteudo in ('{"item": {"id": "%s", "caso": "gama", "caso": "alpha"}}', '{"item": {"id": "%s", "caso": "alpha", "caso": "gama"}}',
+                         '{"item": {}, "item": {"id": "%s", "caso": "gama"}}'):
+            with self.subTest(conteudo=conteudo):
+                caminho.write_text(conteudo % ('a' * 32), encoding='utf-8')
+                self.responde(True, True)
+
+    def test_manifesto_legivel_em_qualquer_fase_so_o_caso_dele(self):
+        for fase in ('renomeando', 'removendo', apagamento.CONFLITO, 'fase_nova'):
+            with self.subTest(fase=fase):
+                self.manifesto(fase=fase)
+                (self.root / 'casos' / apagamento.QUARENTENA / ('a' * 32)).mkdir(parents=True, exist_ok=True)
+                self.responde(True, False)
+
+    def test_nao_sei_manifesto_ilegivel(self):
+        for conteudo in (b'{', b'', b'\xff\xfe', b'[]', b'{"fase": "renomeando"}', b'{"item": {}}', b'null'):
+            with self.subTest(conteudo=conteudo):
+                (self.manifestos / f"{'a' * 32}.json").write_bytes(conteudo)
+                self.responde(True, True)
+
+    def test_nao_sei_manifesto_sem_o_caso(self):
+        for caso in (None, '', 3):  # R1 of the Coruja on 3f6bdb7: an empty case is an unknown one
+            with self.subTest(caso=caso):
+                self.manifesto(caso=caso)
+                self.responde(True, True)
+
+    def test_nao_sei_pasta_que_esta_la_e_responde_nao_encontrada(self):
+        """R2 da Coruja sobre o 3f6bdb7 (a minha leitura dela): um link sem destino não é pasta vazia."""
+        for relativo in (apagamento.MANIFESTOS, *(f'{v}/{apagamento.QUARENTENA}' for v in apagamento.VOLUMES)):
+            with self.subTest(relativo=relativo):
+                alvo, scandir = self.root / relativo, os.scandir
+                criada = not alvo.exists()
+                alvo.mkdir(parents=True, exist_ok=True)
+
+                def sem_destino(caminho, alvo=alvo, scandir=scandir):
+                    if Path(caminho) == alvo:
+                        raise FileNotFoundError(2, 'No such file or directory')
+                    return scandir(caminho)
+                with mock.patch.object(apagamento.os, 'scandir', sem_destino):
+                    self.responde(True, True)
+                if criada:
+                    alvo.rmdir()
+        self.responde(False, False)
+
+    def test_nao_sei_manifesto_com_id_que_nao_e_o_do_nome(self):
+        self.manifesto(nome='b' * 32)
+        self.responde(True, True)
+
+    def test_nao_sei_arquivo_estranho_na_pasta_dos_manifestos(self):
+        (self.manifestos / 'sobra.tmp').write_bytes(b'')
+        self.responde(True, True)
+
+    def test_nao_sei_quarentena_sem_manifesto_em_cada_volume(self):
+        for volume in apagamento.VOLUMES:
+            with self.subTest(volume=volume):
+                orfa = self.root / volume / apagamento.QUARENTENA / ('c' * 32)
+                orfa.mkdir(parents=True)
+                self.responde(True, True)
+                orfa.rmdir()
+        self.responde(False, False)
+
+    def test_nao_sei_quarentena_de_um_item_e_manifesto_de_outro(self):
+        self.manifesto(caso='gama')
+        (self.root / 'execucoes' / apagamento.QUARENTENA / ('c' * 32)).mkdir(parents=True)
+        self.responde(True, True)
+
+    def test_nao_sei_pasta_que_nao_se_lista(self):
+        for relativo in (apagamento.MANIFESTOS, *(f'{v}/{apagamento.QUARENTENA}' for v in apagamento.VOLUMES)):
+            with self.subTest(relativo=relativo):
+                original = os.scandir
+
+                def negado(caminho, alvo=self.root / relativo):
+                    if Path(caminho) == alvo:
+                        raise PermissionError(13, 'Permission denied')
+                    return original(caminho)
+                with mock.patch.object(apagamento.os, 'scandir', negado):
+                    self.responde(True, True)
+
+    def test_nao_sei_pasta_que_e_arquivo(self):
+        (self.root / 'casos' / apagamento.QUARENTENA).write_bytes(b'')
+        self.responde(True, True)
+
+    def test_nao_sei_manifesto_que_some_ou_se_nega_no_meio_da_leitura(self):
+        self.manifesto(caso='gama')
+        for erro in (FileNotFoundError(2, 'x'), PermissionError(13, 'x'), MemoryError(), RecursionError()):
+            with self.subTest(erro=type(erro).__name__), mock.patch.object(Path, 'read_bytes', side_effect=erro):
+                self.responde(True, True)
+
+    def test_nao_sei_caso_ou_raiz_invalidos_sem_lancar(self):
+        for caso in (None, '', 3, [], b'alpha'):
+            self.assertIs(apagamento.pendente_do_caso(self.root, caso), True)
+        for raiz in (None, 3, object()):
+            self.assertIs(apagamento.pendente_do_caso(raiz, 'alpha'), True)
+
+    def test_nao_grava_nao_toma_a_trava_e_nao_le_a_lixeira(self):
+        import cadastrar_documentos
+        self.manifesto()
+        antes = {p.relative_to(self.root).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns)
+                 for p in self.root.rglob('*') if p.is_file()}
+        with mock.patch.object(cadastrar_documentos, '_trava', side_effect=AssertionError('trava')), \
+                mock.patch.object(lixeira, 'ativos', side_effect=AssertionError('lixeira')), \
+                mock.patch.object(lixeira, 'registros', side_effect=AssertionError('lixeira')):
+            self.assertIs(apagamento.pendente_do_caso(self.root, 'alpha'), True)
+            self.assertIs(apagamento.pendente_do_caso(self.root, 'beta'), False)
+        self.assertEqual(antes, {p.relative_to(self.root).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns)
+                                 for p in self.root.rglob('*') if p.is_file()})
+
+    def test_o_custo_nao_cresce_com_a_lixeira(self):
+        """Counted, not timed: the same folders listed and the same files read with 1 and with 2000 items in the trash."""
+        def contar():
+            listadas, lidos, scandir, read_bytes = [], [], os.scandir, Path.read_bytes
+            with mock.patch.object(apagamento.os, 'scandir', lambda c: listadas.append(1) or scandir(c)), \
+                    mock.patch.object(Path, 'read_bytes', lambda p: lidos.append(1) or read_bytes(p)):
+                apagamento.pendente_do_caso(self.root, 'beta')
+            return len(listadas), len(lidos)
+        self.manifesto(caso='gama')
+        um = contar()
+        for n in range(2000):
+            (self.root / f'lixeira/item_{n}.json').write_bytes(b'{}')
+        registro = ler_json(self.root / 'lixeira/registro.json')
+        chave = next(k for k, v in registro.items() if isinstance(v, list))
+        registro[chave] = registro[chave] * 2000
+        escrever_json(self.root / 'lixeira/registro.json', registro)
+        self.assertEqual(um, contar())
+        self.assertEqual(um, (1 + len(apagamento.VOLUMES), 1))
+
+    def test_so_o_livro_e_a_fonte_protegida_podem_chamar(self):
+        """Um 'sim para todos' não pode recusar cadastro nem edição (exigência do Maestro)."""
+        import re
+        permitidos = re.compile(r'(apagamento|fonte_protegida|origens|livro\w*|ativar_livro)\.py')
+        for arquivo in (TESTES.parent / 'scripts').glob('*.py'):
+            if 'pendente_do_caso' in arquivo.read_text(encoding='utf-8'):
+                self.assertRegex(arquivo.name, permitidos)
 
 
 class ComMesa(Base):
@@ -661,10 +1252,10 @@ class PendenteTest(ComMesa):
         self.assertEqual(self.pendentes(), {self.item['id']: True})
         with self.assertRaises(ValueError) as recusa:
             lixeira.restaurar(self.root, self.item['id'])
-        self.assertEqual(str(recusa.exception), apagamento.PENDENTE)
+        self.assertEqual(str(recusa.exception), f"{apagamento.PENDENTE} do item {self.item['id']}.")
         with self.assertRaises(ValueError) as recusa:
             apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')
-        self.assertEqual(str(recusa.exception), apagamento.PENDENTE)
+        self.assertEqual(str(recusa.exception), f"{apagamento.PENDENTE} do item {self.item['id']}.")
         self.assertEqual(self.manifestos(), manifestos)  # what the next start needs is untouched
         self.assertEqual([i['id'] for i in lixeira.ativos(self.root)], [self.item['id']])
         apagamento.retomar(self.root)  # the next start
@@ -684,10 +1275,10 @@ class PendenteTest(ComMesa):
         token = lixeira.alcance(self.root, conversa['id'])['confirmacao']
         with self.assertRaises(ValueError) as recusa:
             apagamento.apagar(self.root, conversa['id'], token, quem='admin')
-        self.assertEqual(str(recusa.exception), apagamento.PENDENTE)
+        self.assertEqual(str(recusa.exception), f"{apagamento.PENDENTE} do item {self.item['id']}.")
         with self.assertRaises(ValueError) as recusa:
             lixeira.restaurar(self.root, conversa['id'])
-        self.assertEqual(str(recusa.exception), apagamento.PENDENTE)
+        self.assertEqual(str(recusa.exception), f"{apagamento.PENDENTE} do item {self.item['id']}.")
         apagamento.retomar(self.root)
         self.assertEqual(self.pendentes(), {self.item['id']: False, conversa['id']: False, outra['id']: False})
         self.assertEqual(self.retrato(), self.antes)
@@ -700,7 +1291,7 @@ class PendenteTest(ComMesa):
                          (200, [(self.item['id'], True)]))
         status, alcance = self.post('lixeira-alcance', {'item': self.item['id']})
         self.assertEqual((status, alcance['apagamento_pendente']), (200, True))
-        esperado = (400, apagamento.PENDENTE, 'apagamento_pendente')
+        esperado = (400, f"{apagamento.PENDENTE} do item {self.item['id']}.", 'apagamento_pendente')
         status, recusa = self.post('restaurar', {'item': self.item['id']})
         self.assertEqual((status, recusa.get('erro'), recusa.get('codigo')), esperado)
         status, recusa = self.post('lixeira-apagar', {'item': self.item['id'], 'confirmacao': alcance['confirmacao'],
@@ -747,6 +1338,386 @@ class MesaRespondeTest(ComMesa):
             self.assertTrue(self.quarentena(), 'a remoção terminou antes da conferência: o teste não mediu nada')
             self.assertTrue(apagamento.aguardar(60))
         self.assert_apagado_sem_sobra()
+
+
+class ContencaoTest(Base):
+    """O que a contenção publicou (P83 (b) e P84 (a), 251a238) e continua valendo por cima do B1: na dúvida a partida
+    espera, a quarentena do próprio item recusa o apagamento, e a quarentena VAZIA não recusa nem prende nada. Onde a
+    fase ``conflito`` e o manifesto conferido do B1 mudaram o que acontece, o teste diz o que mudou."""
+
+    def cair_na_segunda(self):
+        real, vezes = os.rename, [0]
+
+        def cai_na_segunda(origem, destino):
+            vezes[0] += 1
+            if vezes[0] == 2:
+                raise Queda()
+            return real(origem, destino)
+        with mock.patch('apagamento.os.rename', side_effect=cai_na_segunda), self.assertRaises(Queda):
+            apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')
+        return self.root / apagamento.MANIFESTOS / f'{self.item["id"]}.json'
+
+    def retrato_do_disco(self):
+        return {p.relative_to(self.root).as_posix(): p.read_bytes() for p in self.root.rglob('*')
+                if p.is_file() and p.name != '.cadastro.trava'}
+
+    def pendente_do_item(self):
+        return f"{apagamento.PENDENTE} do item {self.item['id']}."
+
+    def test_manifesto_ilegivel_ou_de_fase_desconhecida_espera_e_nada_e_apagado(self):
+        # Until P83 (b): an unreadable manifest concluded the deletion from the trash, and an unknown phase concluded too.
+        # ``conflito`` left the list of unknown phases: it is a phase now, and its undo is tried again (ConflitoTest).
+        manifesto = self.cair_na_segunda()
+        bom, dados = manifesto.read_bytes(), ler_json(manifesto)
+        formas = [b'{quebrado', b'', b'\0' * 80, b'[]', b'null', b'\xff\xfe', b'{}', b'{"fase": "removendo"}', b'{"item": {}, "fase": "removendo"}',
+                  *(json.dumps({**dados, 'fase': fase}).encode() for fase in ('fase_nova', 'removendo ', 'REMOVENDO', '', None, 1))]
+        for conteudo in formas:
+            with self.subTest(conteudo=conteudo[-60:]):
+                manifesto.write_bytes(conteudo)
+                antes = self.retrato_do_disco()
+                for _ in range(2):
+                    with mock.patch('apagamento.ESPERA_S', 0), self.assertLogs('vlado.apagamento', 'WARNING') as aviso:
+                        self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'por_ler': 1, 'esperam': 1})
+                    self.assertEqual(self.retrato_do_disco(), antes)
+                    linhas = [linha for linha in aviso.output if self.item['id'] in linha]
+                    self.assertEqual(len(linhas), 1, 'uma linha por item')
+                    self.assertNotIn('alpha', linhas[0])
+                self.assertEqual([i['id'] for i in lixeira.ativos(self.root)], [self.item['id']])
+        manifesto.write_bytes(bom)  # readable again: the next start puts the item back, whole
+        self.assertEqual(apagamento.retomar(self.root)['desfeitos'], 1)
+        self.assert_inteiro_na_lixeira()
+
+    def test_a_leitura_do_manifesto_que_falha_espera_nas_duas_fases(self):
+        for fase in ('renomeando', 'removendo'):
+            for erro in (PermissionError(13, 'x'), OSError(5, 'x')):
+                with self.subTest(fase=fase, erro=erro):
+                    manifesto = self.cair_na_segunda()
+                    escrever_json(manifesto, {**ler_json(manifesto), 'fase': fase})
+                    antes, ler = self.retrato_do_disco(), Path.read_bytes
+
+                    def falha(caminho, erro=erro, ler=ler, manifesto=manifesto.resolve()):  # the manifest is read as bytes now
+                        if caminho == manifesto:
+                            raise erro
+                        return ler(caminho)
+                    with mock.patch('apagamento.ESPERA_S', 0), mock.patch.object(Path, 'read_bytes', falha), \
+                            self.assertLogs('vlado.apagamento', 'WARNING'):
+                        self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'por_ler': 1, 'esperam': 1})
+                    self.assertEqual(self.retrato_do_disco(), antes)
+                    escrever_json(manifesto, {**ler_json(manifesto), 'fase': 'renomeando'})
+                    apagamento.retomar(self.root)
+
+    def test_a_listagem_dos_manifestos_que_falha_nao_faz_de_toda_quarentena_orfa(self):
+        self.cair_na_segunda()
+        antes, listdir = self.retrato_do_disco(), os.listdir
+
+        def negado(caminho='.'):
+            if Path(caminho) == self.root.resolve() / apagamento.MANIFESTOS:
+                raise PermissionError(13, 'Permission denied')
+            return listdir(caminho)
+        scandir = os.scandir
+
+        def negado_scandir(caminho='.'):  # Path.glob goes through scandir, and hides this
+            if Path(caminho) == self.root.resolve() / apagamento.MANIFESTOS:
+                raise PermissionError(13, 'Permission denied')
+            return scandir(caminho)
+        with mock.patch.object(apagamento.os, 'listdir', negado), mock.patch.object(apagamento.os, 'scandir', negado_scandir), \
+                self.assertRaises(PermissionError):
+            apagamento.retomar(self.root)
+        self.assertEqual(self.retrato_do_disco(), antes)
+        self.assertEqual(apagamento.retomar(self.root)['desfeitos'], 1)
+        self.assert_inteiro_na_lixeira()
+
+    def test_o_manifesto_com_o_nome_de_outro_item_espera_e_a_quarentena_que_ele_nao_cobre_tambem(self):
+        # Published: said once, because the id written INSIDE the manifest counted as known. By the rule of the B1 a
+        # manifest only counts under its own name: it waits, and the quarantine it does not answer for waits as an orphan.
+        manifesto = self.cair_na_segunda()
+        outro = manifesto.with_name('f' * 32 + '.json')
+        manifesto.rename(outro)
+        escrever_json(outro, {**ler_json(outro), 'fase': 'x'})
+        antes = self.retrato_do_disco()
+        with mock.patch('apagamento.ESPERA_S', 0), self.assertLogs('vlado.apagamento', 'WARNING') as aviso:
+            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'por_ler': 1, 'orfas': 1, 'esperam': 2})
+        self.assertEqual((len(aviso.output), self.retrato_do_disco()), (2, antes))
+        self.assertTrue(apagamento.pendente(self.root, self.item), 'o item da quarentena continua preso')
+
+    def test_a_orfa_com_o_original_da_raiz_recriada_nao_e_apagada(self):
+        # What the published version left behind: the manifest gone, and the original in the quarantine.
+        original = self.root / 'casos' / apagamento.QUARENTENA / self.item['id'] / '0'
+        original.parent.mkdir(parents=True)
+        os.rename(self.root / 'casos/alpha', original)
+        (self.root / 'casos/alpha').mkdir()
+        (self.root / 'casos/alpha/recriado.txt').write_text('recriado', encoding='utf-8')
+        antes = self.retrato_do_disco()
+        for _ in range(2):
+            with self.assertLogs('vlado.apagamento', 'WARNING'):
+                self.assertEqual(apagamento.retomar(self.root)['esperam'], 1)
+            self.assertEqual(self.retrato_do_disco(), antes)
+
+    def test_a_queda_com_a_raiz_recriada_nao_custa_o_original_nas_partidas_seguintes(self):
+        # Published: undone at the first start, and the leftover waited as an orphan. Now the manifest stays, in ``conflito``.
+        self.cair_na_segunda()
+        original = {p.read_bytes() for p in self.quarentena() if p.is_file()}
+        (self.root / 'casos/alpha').mkdir(parents=True, exist_ok=True)
+        (self.root / 'casos/alpha/recriado.txt').write_text('recriado', encoding='utf-8')
+        for _ in range(3):  # it is said already at the first start
+            with self.assertLogs('vlado.apagamento', 'WARNING') as aviso:
+                self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'conflitos': 1, 'esperam': 1})
+            self.assertEqual(len([linha for linha in aviso.output if self.item['id'] in linha]), 1)
+            self.assertEqual({p.read_bytes() for p in self.quarentena() if p.is_file()}, original)
+        self.assertEqual([m['fase'] for m in self.manifestos()], [apagamento.CONFLITO])
+        self.assertEqual((self.root / 'casos/alpha/recriado.txt').read_text(encoding='utf-8'), 'recriado')
+
+    def test_a_origem_que_nao_se_ve_num_instante_nao_tem_o_arquivo_recriado_substituido(self):
+        # R6 of the Coruja. Windows refuses a rename onto a file: there os.replace stands for what os.rename does on Linux.
+        renomear = os.replace if os.name == 'nt' else os.rename
+        for erro in (OSError(5, 'x'), PermissionError(13, 'x'), NotADirectoryError(20, 'x')):
+            with self.subTest(erro=erro):
+                self.setUp()
+                aviso = self.root.resolve() / 'casos/.aviso_sigilo/alpha.json'
+                aviso.parent.mkdir(parents=True)
+                aviso.write_text('antigo', encoding='utf-8')
+                gravar, lstat, falhas = apagamento._gravar_manifesto, os.lstat, []
+
+                def cai_no_ponto_sem_volta(root, manifesto, gravar=gravar):
+                    if manifesto['fase'] == 'removendo':
+                        raise Queda
+                    gravar(root, manifesto)
+
+                def um_instante(caminho, *a, aviso=aviso, erro=erro, lstat=lstat, falhas=falhas, **k):
+                    if os.fspath(caminho) == os.fspath(aviso) and not falhas:
+                        falhas.append(1)
+                        raise erro
+                    return lstat(caminho, *a, **k)
+                with mock.patch.object(apagamento, '_gravar_manifesto', cai_no_ponto_sem_volta), self.assertRaises(Queda):
+                    apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')
+                self.assertFalse(aviso.exists())
+                aviso.parent.mkdir(exist_ok=True)
+                aviso.write_text('novo', encoding='utf-8')
+                with mock.patch('apagamento.os.rename', side_effect=renomear) as renomeios:
+                    with mock.patch.object(apagamento.os, 'lstat', um_instante), self.assertLogs('vlado.apagamento', 'WARNING') as dito:
+                        self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {})
+                    self.assertTrue(falhas, 'a falha aconteceu')
+                    self.assertTrue(any('não desfeita' in linha and self.item['id'] in linha for linha in dito.output))
+                    self.assertEqual([m['fase'] for m in self.manifestos()], ['renomeando'], 'a próxima partida tenta de novo')
+                    self.assertNotIn(aviso, [Path(c.args[1]) for c in renomeios.call_args_list])
+                    self.assertEqual(aviso.read_text(encoding='utf-8'), 'novo')
+                    with self.assertLogs('vlado.apagamento', 'WARNING'):  # seen again: the original waits, the recreated one stays
+                        # Published: {'desfeitos': 1, 'esperam': 1}, the manifest gone. Now it stays, in ``conflito``.
+                        self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'conflitos': 1, 'esperam': 1})
+                self.assertEqual(aviso.read_text(encoding='utf-8'), 'novo')
+                self.assertEqual([p.read_text(encoding='utf-8') for p in self.quarentena() if p.is_file()], ['antigo'])
+                self.assertEqual(self.retrato(), self.antes)
+                self.assertEqual([m['fase'] for m in self.manifestos()], [apagamento.CONFLITO])
+
+    def test_a_raiz_que_nao_voltou_volta_na_partida_seguinte(self):
+        self.cair_na_segunda()
+        alvo, lstat = os.fspath(self.root.resolve() / 'casos/alpha'), os.lstat
+
+        def negado(caminho, *a, **k):
+            if os.fspath(caminho) == alvo:
+                raise OSError(5, 'x')
+            return lstat(caminho, *a, **k)
+        with mock.patch.object(apagamento.os, 'lstat', negado), self.assertLogs('vlado.apagamento', 'WARNING'):
+            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {})
+        self.assertEqual(apagamento.retomar(self.root)['desfeitos'], 1)
+        self.assert_inteiro_na_lixeira()
+
+    def test_apagar_de_novo_o_item_que_tem_quarentena_e_recusado_e_ela_nao_e_tocada(self):
+        # The orphan now stays: the same item deleted again would be renamed onto it (on Linux, a file is replaced).
+        (self.root / 'casos/.aviso_sigilo').mkdir()
+        (self.root / 'casos/.aviso_sigilo/alpha.json').write_text('{"novo": 1}', encoding='utf-8')
+        confirmacao = self.token()
+        formas = {'pasta cheia': lambda p: ((p / '0').mkdir(parents=True), (p / '0/original.txt').write_text('original', encoding='utf-8')),
+                  'arquivo no lugar da primeira parte': lambda p: (p.mkdir(parents=True), (p / '0').write_text('original', encoding='utf-8')),
+                  'pasta vazia dentro': lambda p: (p / 'x').mkdir(parents=True),
+                  'arquivo no lugar da quarentena': lambda p: (p.parent.mkdir(parents=True, exist_ok=True), p.write_text('x', encoding='utf-8'))}
+        for volume in apagamento.VOLUMES:
+            for nome, semear in formas.items():
+                with self.subTest(volume=volume, forma=nome):
+                    quarentena = self.root / volume / apagamento.QUARENTENA / self.item['id']
+                    semear(quarentena)
+                    antes = self.retrato_do_disco()
+                    with self.assertRaises(ValueError) as recusa:
+                        apagamento.apagar(self.root, self.item['id'], confirmacao, quem='admin')
+                    self.assertEqual(str(recusa.exception), self.pendente_do_item())
+                    with self.assertRaises(ValueError) as recusa:  # the B1 on top: it is not restored either
+                        lixeira.restaurar(self.root, self.item['id'])
+                    self.assertEqual(str(recusa.exception), self.pendente_do_item())
+                    self.assertEqual(self.retrato_do_disco(), antes, 'nada movido, nem manifesto gravado')
+                    self.assertTrue(quarentena.exists())
+                    shutil.rmtree(quarentena) if quarentena.is_dir() else quarentena.unlink()
+        self.assertEqual(apagamento.apagar(self.root, self.item['id'], confirmacao, quem='admin')['estado'], 'apagado')
+
+    def sem_rmdir(self, *alvos):
+        """rmdir denied on these folders, and only on them."""
+        rmdir, negadas = os.rmdir, {os.fspath(a) for a in alvos}
+
+        def negado(caminho, *a, **k):
+            if os.fspath(caminho) in negadas:
+                raise PermissionError(13, 'Permission denied')
+            return rmdir(caminho, *a, **k)
+        return mock.patch.object(apagamento.os, 'rmdir', negado)
+
+    def quarentenas_do_item(self):
+        return [self.root.resolve() / volume / apagamento.QUARENTENA / self.item['id'] for volume in apagamento.VOLUMES]
+
+    def apagar_sem_cair_em_nada(self):
+        """Delete, checking at each rename that its destination is free."""
+        renomear, destinos = os.rename, []
+
+        def conferido(origem, destino):
+            if na_quarentena(destino):
+                destinos.append(os.path.lexists(destino))
+            return renomear(origem, destino)
+        with mock.patch('apagamento.os.rename', side_effect=conferido):
+            apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')
+        self.assertEqual(set(destinos), {False}, 'nenhuma parte caiu por cima de nada')
+        self.assertEqual((self.retrato(), lixeira.ativos(self.root), self.manifestos()), ({}, [], []))
+        self.assertEqual([p for p in self.quarentena() if p.is_file()], [])
+        self.assertEqual([r['item_id'] for r in self.registros()], [self.item['id']])
+
+    def test_a_quarentena_vazia_do_item_nao_recusa_nem_quando_o_rmdir_falha(self):
+        for indices in ((0,), (1,), (2,), (0, 1, 2)):
+            for rmdir_falha in (False, True):
+                with self.subTest(volumes=indices, rmdir_falha=rmdir_falha):
+                    self.setUp()
+                    pastas = [self.quarentenas_do_item()[n] for n in indices]
+                    for pasta in pastas:
+                        pasta.mkdir(parents=True)
+                    self.assertFalse(apagamento.pendente(self.root, self.item), 'a vazia não prende o item')
+                    with self.sem_rmdir(*(pastas if rmdir_falha else ())):
+                        self.apagar_sem_cair_em_nada()
+                    self.assertEqual([p.exists() for p in pastas], [rmdir_falha] * len(pastas))
+
+    def test_a_vazia_sai_com_rmdir_antes_de_apagar(self):
+        pastas = self.quarentenas_do_item()
+        for pasta in pastas:
+            pasta.mkdir(parents=True)
+        vistas, gravar = [], apagamento._gravar_manifesto
+
+        def olhar(*a):
+            vistas.append([p.exists() for p in pastas])
+            return gravar(*a)
+        with mock.patch.object(apagamento, '_gravar_manifesto', olhar):
+            apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')
+        self.assertEqual(vistas[0], [False] * 3)
+
+    def test_depois_de_uma_renomeacao_que_falha_com_o_rmdir_negado_apagar_de_novo_passa(self):
+        # R3 of the Coruja: "try again" was refused until the next start, over an empty folder.
+        confirmacao = self.token()
+        with self.sem_rmdir(*self.quarentenas_do_item()):
+            with mock.patch('apagamento.ESPERA_S', 0), \
+                    mock.patch('apagamento.os.rename', side_effect=PermissionError(13, 'arquivo em uso')), \
+                    self.assertRaisesRegex(ValueError, 'tente de novo'):
+                apagamento.apagar(self.root, self.item['id'], confirmacao, quem='admin')
+            self.assertTrue(any(p.is_dir() for p in self.quarentenas_do_item()), 'a vazia ficou')
+            self.assertEqual((self.manifestos(), self.retrato()), ([], self.antes))
+            self.assertFalse(apagamento.pendente(self.root, self.item))
+            lixeira.alcance(self.root, self.item['id'])  # and the trash still answers for it
+            self.apagar_sem_cair_em_nada()
+
+    def test_a_vazia_que_o_rmdir_nao_tira_na_partida_nao_espera_ninguem(self):
+        # Published: the start counted it in `esperam` and named it. It holds nothing: no orphan, and the item is free.
+        vazias = self.quarentenas_do_item()
+        for pasta in vazias:
+            pasta.mkdir(parents=True)
+        with self.sem_rmdir(*vazias):
+            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {})
+            self.assertFalse(apagamento.pendente(self.root, self.item))
+        self.assertTrue(all(p.is_dir() for p in vazias))
+        self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {})
+        self.assertFalse(any(p.exists() for p in vazias), 'a partida seguinte tira')
+
+    def test_a_cheia_num_volume_recusa_e_a_vazia_de_outro_nao_e_tocada(self):
+        confirmacao = self.token()
+        for cheia in range(3):
+            with self.subTest(cheia=cheia):
+                pastas = self.quarentenas_do_item()
+                for pasta in pastas:
+                    pasta.mkdir(parents=True)
+                (pastas[cheia] / '0').write_text('original', encoding='utf-8')
+                with self.assertRaises(ValueError) as recusa:
+                    apagamento.apagar(self.root, self.item['id'], confirmacao, quem='admin')
+                self.assertEqual(str(recusa.exception), self.pendente_do_item())
+                self.assertTrue(all(p.is_dir() for p in pastas))
+                self.assertEqual((pastas[cheia] / '0').read_text(encoding='utf-8'), 'original')
+                self.assertEqual((self.retrato(), self.manifestos(), self.registros()), (self.antes, [], []))
+                for pasta in pastas:
+                    shutil.rmtree(pasta)
+
+    def test_a_quarentena_que_e_ligacao_recusa_mesmo_vazia(self):
+        confirmacao, alvo = self.token(), self.root / 'oca'
+        alvo.mkdir()
+        for pasta in self.quarentenas_do_item():
+            for destino in (alvo, self.root / 'nada'):
+                with self.subTest(pasta=pasta.parts[-3], destino=destino.name):
+                    pasta.parent.mkdir(parents=True, exist_ok=True)
+                    with ligacao(pasta, destino), self.assertRaises(ValueError) as recusa:
+                        apagamento.apagar(self.root, self.item['id'], confirmacao, quem='admin')
+                    self.assertEqual(str(recusa.exception), self.pendente_do_item())
+                    self.assertEqual((self.retrato(), self.manifestos(), list(alvo.iterdir())), (self.antes, [], []))
+
+    def test_a_quarentena_que_nao_se_lista_recusa(self):
+        confirmacao, listdir = self.token(), os.listdir
+        for pasta in self.quarentenas_do_item():
+            for erro in (PermissionError(13, 'x'), OSError(5, 'x'), FileNotFoundError(2, 'x'), NotADirectoryError(20, 'x')):
+                with self.subTest(pasta=pasta.parts[-3], erro=erro):
+                    pasta.mkdir(parents=True, exist_ok=True)
+
+                    def negado(caminho='.', pasta=os.fspath(pasta), erro=erro):
+                        if os.fspath(caminho) == pasta:
+                            raise erro
+                        return listdir(caminho)
+                    with mock.patch.object(apagamento.os, 'listdir', negado), self.assertRaises(ValueError) as recusa:
+                        apagamento.apagar(self.root, self.item['id'], confirmacao, quem='admin')
+                    self.assertEqual(str(recusa.exception), self.pendente_do_item())
+                    self.assertTrue(pasta.is_dir())
+                    self.assertEqual((self.retrato(), self.manifestos()), (self.antes, []))
+                    pasta.rmdir()
+
+    def test_apagar_e_recusado_quando_a_quarentena_do_item_nao_se_ve(self):
+        confirmacao, lstat = self.token(), os.lstat
+        for volume in apagamento.VOLUMES:
+            for erro in (PermissionError(13, 'x'), OSError(5, 'x'), NotADirectoryError(20, 'x')):
+                with self.subTest(volume=volume, erro=erro):
+                    alvo = os.fspath(self.root.resolve() / volume / apagamento.QUARENTENA / self.item['id'])
+
+                    def negado(caminho, *a, alvo=alvo, erro=erro, **k):
+                        if os.fspath(caminho) == alvo:
+                            raise erro
+                        return lstat(caminho, *a, **k)
+                    antes = self.retrato_do_disco()
+                    with mock.patch.object(apagamento.os, 'lstat', negado), self.assertRaises(ValueError) as recusa:
+                        apagamento.apagar(self.root, self.item['id'], confirmacao, quem='admin')
+                    self.assertEqual(str(recusa.exception), self.pendente_do_item())
+                    self.assertEqual(self.retrato_do_disco(), antes)
+
+    def test_a_quarentena_de_outro_item_nao_recusa(self):
+        (self.root / 'casos' / apagamento.QUARENTENA / ('d' * 32) / '0').mkdir(parents=True)
+        self.assertEqual(apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')['estado'], 'apagado')
+        self.assertTrue((self.root / 'casos' / apagamento.QUARENTENA / ('d' * 32) / '0').is_dir())
+
+    def test_a_quarentena_vazia_sem_manifesto_sai_com_rmdir(self):
+        vazia = self.root / 'casos' / apagamento.QUARENTENA / ('d' * 32)
+        vazia.mkdir(parents=True)
+        self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {})
+        self.assertFalse(vazia.exists())
+
+    def test_o_que_espera_nao_segura_o_que_se_resolve(self):
+        self.cair_na_segunda()
+        for nome in ('0' * 32, 'f' * 32):  # before and after the good one, in the order they are read
+            (self.root / apagamento.MANIFESTOS / f'{nome}.json').write_bytes(b'{')
+        with mock.patch('apagamento.ESPERA_S', 0), self.assertLogs('vlado.apagamento', 'WARNING'):
+            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v},
+                             {'desfeitos': 1, 'por_ler': 2, 'esperam': 2})
+        self.assertEqual(self.retrato(), self.antes)
+
+    def test_a_orfa_nao_segura_o_que_se_resolve(self):
+        self.cair_na_segunda()
+        (self.root / 'conversas' / apagamento.QUARENTENA / ('e' * 32) / '0').mkdir(parents=True)
+        with self.assertLogs('vlado.apagamento', 'WARNING'):
+            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v},
+                             {'desfeitos': 1, 'orfas': 1, 'esperam': 1})
 
 
 if __name__ == '__main__':
