@@ -90,6 +90,8 @@ ORGANIZACAO = 'instalacao'
 CONTA_LOCAL = 'local'  # the single operator of the local mode
 MICRO = Decimal(1_000_000)
 MESES_GUARDADOS = 12
+# The month's entries, apart, of what is an estimate (P94): the same keys as the spend groups, only where there is one.
+GRUPOS_ESTIMADOS = ('estimado_contas', 'estimado_organizacoes', 'estimado_chaves_proprias', 'estimado_chaves_proprias_contas')
 # Costs whose write failed (R1): {(data folder, month, account key): micro-reais}, added at the next write.
 _PENDENTES = {}
 SEM_PRECO = 'openai'  # the only provider whose models may be allowed without a price (estimated)
@@ -382,14 +384,17 @@ def faixa_por_precos(root, modelo):
     return minimo, max(minimo, maximo)
 
 
-def custo_da_rodada(run: Path):
+def custo_da_rodada(run: Path, *, sem_estimativa=False):
     """(micro-reais, models) of a round, from its per-call records (``saidas/api_uso_N.json``); (0, set()) without
-    any priced call. Reads only the cost and the model of each call."""
+    any priced call. Reads only the cost and the model of each call. ``sem_estimativa``: leaves out the calls counted by
+    an estimate (``uso_estimado``, P94)."""
     micro, modelos = 0, set()
     for caminho in sorted((Path(run) / 'saidas').glob('api_uso_*.json')):
         try:
             registro = ler_json(caminho)
         except (OSError, ValueError):
+            continue
+        if sem_estimativa and isinstance(registro, dict) and registro.get('uso_estimado'):
             continue
         gasto_da_chamada = (registro.get('custo') or {}).get('micro_brl') if isinstance(registro, dict) else None
         if type(gasto_da_chamada) is int and gasto_da_chamada >= 0:
@@ -404,7 +409,8 @@ def historico_do_caso(root, caso, tipo, modelo, rodadas=None) -> list:
     ``complemento``) and the same model, newest first, at most HISTORICO_MAXIMO. Only this case's rounds count:
     never another case's or another newsroom's (accounts contract; Maestro's condition). ``rodadas``: when given,
     only those rounds (those of the conversations the asker sees; B1 of the Coruja on 9cbfcea). A round whose
-    per-call records were not written (``api_uso_N.json``) has no cost here and is left out (N2 of the Coruja)."""
+    per-call records were not written (``api_uso_N.json``) has no cost here and is left out (N2 of the Coruja). A call
+    counted by an estimate (P94) is not a sample of what an analysis costs: it stays out of the round's value here."""
     if not isinstance(caso, str) or not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,63}', caso):
         raise ValueError('Selecione um caso.')
     pasta = Path(root) / 'execucoes' / caso
@@ -425,7 +431,7 @@ def historico_do_caso(root, caso, tipo, modelo, rodadas=None) -> list:
             continue
         if ('complemento' if registro.get('complemento_de') else 'pergunta') != tipo:
             continue
-        micro, modelos = custo_da_rodada(run)
+        micro, modelos = custo_da_rodada(run, sem_estimativa=True)
         if micro and modelos == {modelo}:
             custos.append(micro)
             if len(custos) == HISTORICO_MAXIMO:
@@ -584,7 +590,7 @@ def _registro(caminho):
                 or any(type(v) is not int or v < 0 for v in atual[grupo].values())
                 for grupo in ('contas', 'organizacoes')):
             raise ValueError(f'mês {quando} danificado')
-        for grupo in ('chaves_proprias', 'chaves_proprias_contas'):  # optional: older months lack them
+        for grupo in ('chaves_proprias', 'chaves_proprias_contas') + GRUPOS_ESTIMADOS:  # optional: older months lack them
             proprias = atual.get(grupo, {})
             if not isinstance(proprias, dict) or any(type(v) is not int or v < 0 for v in proprias.values()):
                 raise ValueError(f'mês {quando} danificado')
@@ -658,21 +664,29 @@ def gasto_chave_propria_brl(root, conta, *, da_redacao=False) -> str:
     return str((Decimal(micro) / MICRO).quantize(Decimal('0.01'), ROUND_HALF_UP))
 
 
+def chave_propria_com_estimativa(root, conta, *, da_redacao=False) -> bool:
+    """Whether the own key's sum that ``gasto_chave_propria_brl`` gives for the same arguments holds an estimate (P94)."""
+    chaves = chaves_orcamento(conta, root)
+    grupo, chave = ('chaves_proprias', chaves['organizacao']) if da_redacao else ('chaves_proprias_contas', chaves['conta'])
+    return bool((_do_mes(_ler_gasto(root), mes()).get('estimado_' + grupo) or {}).get(chave))
+
+
 def gasto(root, conta, chaves=None) -> dict:
     """{'conta', 'organizacao', 'instalacao': micro-reais} spent this month (the installation: all newsrooms)."""
     chaves = chaves or chaves_orcamento(conta, root)
     return _totais(_do_mes(_ler_gasto(root), mes()), chaves)
 
 
-def somar_gasto(root, conta, micro_brl, chaves=None, *, chave_propria=False) -> dict:
+def somar_gasto(root, conta, micro_brl, chaves=None, *, chave_propria=False, estimado=False) -> dict:
     """Add one call's cost to this month's account and newsroom; returns the new totals (``gasto``).
 
     ``chave_propria``: the call used the newsroom's own key: the newsroom's part goes to its separate entry, not to
-    the service's quota nor to the installation's sum."""
+    the service's quota nor to the installation's sum. ``estimado`` (P94): the value is an estimate; it counts in the
+    quota like any other and is also kept apart (``GRUPOS_ESTIMADOS``), so that the month's sum can say it holds one."""
     chaves, quando = chaves or chaves_orcamento(conta, root), mes()
-    pendente = (str(Path(root).resolve()), quando, chaves['conta'], chaves['organizacao'], bool(chave_propria))
+    pendente = (str(Path(root).resolve()), quando, chaves['conta'], chaves['organizacao'], bool(chave_propria), bool(estimado))
     try:
-        return _somar(root, chaves, quando, micro_brl, bool(chave_propria))
+        return _somar(root, chaves, quando, micro_brl, bool(chave_propria), bool(estimado))
     except (OSError, GastoSemRegistro) as exc:  # no question goes on without its count (R1)
         with _TRAVA:  # kept, and added at the first write that works (the call was spent)
             _PENDENTES[pendente] = _PENDENTES.get(pendente, 0) + max(0, int(micro_brl))
@@ -682,21 +696,27 @@ def somar_gasto(root, conta, micro_brl, chaves=None, *, chave_propria=False) -> 
         raise GastoSemRegistro(MENSAGEM_SEM_GRAVAR) from exc
 
 
-def _somar(root, chaves, quando, micro_brl, chave_propria=False):
+def _lancar(atual, conta, organizacao, propria, valor, estimado):
+    """Add ``valor`` to the month ``atual``: the account and the newsroom (or the entries of its own key)."""
+    for grupo, chave in (('contas', conta), (_grupo_da_redacao(propria), organizacao)) + (
+            (('chaves_proprias_contas', conta),) if propria else ()):
+        atual[grupo][chave] = atual[grupo].get(chave, 0) + valor
+        if estimado and valor:  # the same spend, apart: how much of it is an estimate (P94)
+            marcado = atual.setdefault('estimado_' + grupo, {})
+            marcado[chave] = marcado.get(chave, 0) + valor
+
+
+def _somar(root, chaves, quando, micro_brl, chave_propria=False, estimado=False):
     with _TRAVA, trava_arquivo(_arquivo(root)):
         dados = _ler_gasto(root)
         raiz = str(Path(root).resolve())
         guardados = {k: v for k, v in _PENDENTES.items() if k[0] == raiz}
-        for (_, mes_pendente, conta_pendente, organizacao_pendente, propria), valor in guardados.items():
+        for (_, mes_pendente, conta_pendente, organizacao_pendente, propria, estimativa), valor in guardados.items():
             atrasado = _do_mes(dados, mes_pendente)
-            for grupo, chave in (('contas', conta_pendente), (_grupo_da_redacao(propria), organizacao_pendente)) + (
-                    (('chaves_proprias_contas', conta_pendente),) if propria else ()):
-                atrasado[grupo][chave] = atrasado[grupo].get(chave, 0) + valor
+            _lancar(atrasado, conta_pendente, organizacao_pendente, propria, valor, estimativa)
             dados['meses'][mes_pendente] = atrasado
         atual = _do_mes(dados, quando)
-        for grupo, chave in (('contas', chaves['conta']), (_grupo_da_redacao(chave_propria), chaves['organizacao'])) + (
-                (('chaves_proprias_contas', chaves['conta']),) if chave_propria else ()):
-            atual[grupo][chave] = atual[grupo].get(chave, 0) + max(0, int(micro_brl))
+        _lancar(atual, chaves['conta'], chaves['organizacao'], chave_propria, max(0, int(micro_brl)), estimado)
         dados['meses'][quando] = atual
         for antigo in sorted(dados['meses'])[:-MESES_GUARDADOS]:
             del dados['meses'][antigo]
@@ -804,10 +824,12 @@ def situacao(root, conta, *, administrador=False, piloto=False) -> dict:
     Each account sees its own; whoever sees the newsroom (``administrador``: the dono) also sees it.
     The installation's total is never shown. ``piloto``: the server is in the piloto mode, the only one where a
     newsroom's own key counts (P3c); only there may ``chave_propria`` come, and only when the newsroom has its own
-    key or there was spend with it this month (the bar's part vanishes without an own key).
+    key or there was spend with it this month (the bar's part vanishes without an own key). A part whose sum holds an
+    estimate (P94) says ``inclui_estimativa``; the field is absent otherwise.
     """
     orcamento, chaves = ler_orcamento(root), chaves_orcamento(conta, root)
-    gastos, limite = gasto(root, conta, chaves), tetos(root, conta, orcamento)
+    atual = _do_mes(_ler_gasto(root), mes())
+    gastos, limite = _totais(atual, chaves), tetos(root, conta, orcamento)
     # Whoever does not see the newsroom is shown the own ceiling as set, never the lower newsroom's.
     teto_conta, teto_org = limite['conta' if administrador else 'pessoa'], limite['organizacao']
     usado_conta, usado_org = Decimal(gastos['conta']) / MICRO, Decimal(gastos['organizacao']) / MICRO
@@ -817,10 +839,14 @@ def situacao(root, conta, *, administrador=False, piloto=False) -> dict:
         centavos = usado.quantize(Decimal('0.01'), ROUND_HALF_UP)  # spend and balance add up to the ceiling
         return {'gasto_brl': str(centavos), 'teto_brl': str(teto.quantize(Decimal('0.01'))),
                 'saldo_brl': str(max(Decimal(0), teto - centavos).quantize(Decimal('0.01'))), 'esgotada': usado >= teto}
-    resposta = {'mes': mes(), 'moeda': 'BRL', 'conta': bloco(usado_conta, teto_conta),
+    def marcar(parte, *entradas):
+        if any((atual.get('estimado_' + grupo) or {}).get(chave) for grupo, chave in entradas):
+            parte['inclui_estimativa'] = True
+        return parte
+    resposta = {'mes': mes(), 'moeda': 'BRL', 'conta': marcar(bloco(usado_conta, teto_conta), ('contas', chaves['conta'])),
                 'cambio_brl_por_usd': str(cambio(root, tabela)), 'tabela_vigente_em': tabela['vigente_em']}
     if administrador:
-        resposta['organizacao'] = bloco(usado_org, teto_org)
+        resposta['organizacao'] = marcar(bloco(usado_org, teto_org), ('organizacoes', chaves['organizacao']))
     # P40: what the newsroom's own key paid, apart (never in the service's quota above): the person's own, and the
     # newsroom's for whoever sees it. The person's block above counts both keys (its ceiling holds for both).
     # Only in the piloto, and only with an own key now or spend with it this month (> 0): without it, no '0.00'
@@ -835,6 +861,8 @@ def situacao(root, conta, *, administrador=False, piloto=False) -> dict:
     resposta['chave_propria'] = {'conta_brl': em_reais(propria['conta'])}
     if administrador:
         resposta['chave_propria']['organizacao_brl'] = em_reais(propria['organizacao'])
+    marcar(resposta['chave_propria'], ('chaves_proprias_contas', chaves['conta']),
+           *((('chaves_proprias', chaves['organizacao']),) if administrador else ()))
     return resposta
 
 
