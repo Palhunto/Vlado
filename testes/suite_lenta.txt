@@ -24,5 +24,3 @@ test_contraste_wcag_navegador
 test_mesa_ao_quadro
 # Caminho inteiro da Mesa ao quadro nos dois modos de instrução (Viga, T3/P48): modo mesa e modo legado, servidor real e provedor simulado, sem rede; cerca de 55 s.
 test_mesa_ao_quadro_modos
-# O motivo de não haver sugestões, da síntese ao quadro (P98): seis análises sintéticas e cinco voltas de navegador; cerca de 2 min, só com Playwright e Chromium.
-test_sugestoes_motivo_navegador

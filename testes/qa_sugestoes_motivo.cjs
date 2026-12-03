@@ -22,7 +22,7 @@ const VAZIO = {
   hipoteses: {pt: 'Nenhuma hipótese ainda', en: 'No hypotheses yet'},
   tempo: {pt: 'Nenhum acontecimento com data ainda', en: 'No dated events yet'},
 };
-const NOME_SUGERIDO = 'Valor';   // a pessoa que a síntese sintética propõe (test_candidatos_pedidos.pessoa)
+const SUGERIDO = '.mapa-no.is-sugestao, .tempo-evento.is-sugestao';   // o item que a IA sugeriu, desenhado no quadro
 const letras = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 (async () => {
@@ -46,7 +46,7 @@ const letras = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         const painel = page.locator(`#quadros-${quadro}`);
         await painel.waitFor({state: 'visible'});
         // o quadro desenhado: a linha entra na mesma montagem do estado vazio, então sem ela aqui é porque não vem
-        await painel.getByText(pronto === 'vazio' ? VAZIO[quadro][idioma] : NOME_SUGERIDO).first().waitFor({timeout: 15000});
+        await (pronto === 'vazio' ? painel.getByText(VAZIO[quadro][idioma]) : painel.locator(SUGERIDO)).first().waitFor({timeout: 15000});
         const linhas = painel.locator('.sugestoes-sem-candidatos');
         if (!esperada) assert.equal(await linhas.count(), 0, `${onde}: não devia haver linha`);
         else {
