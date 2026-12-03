@@ -446,9 +446,18 @@ def custo_da_rodada(run: Path):
 
 def custo_por_etapa(root, run: Path) -> dict:
     """The cost report of a round with a model per stage: per stage, its models, calls, reais and calls in the high tier;
-    and each change of model, with what the first call of the new model wrote in its cache (the prefix the change rewrote,
-    plus that call's new turn, which would be written anyway) and what that writing cost. Unreadable records are left out."""
-    etapas, trocas, anterior = {}, [], None
+    and each change of model, with what it cost MORE than staying on one model. Unreadable records are left out.
+
+    How the change is priced. The first call of the new model reads nothing from the cache and writes what it sends
+    (``tokens_gravados``). Without the change it would read part of that from the cache and write the rest. How much is not
+    in the records, so it is estimated from this same round: the share of the prompt that the first call of a stage read
+    from the cache where the stage before it ran on the same model (``base``: ``viradas_sem_troca``), applied to this
+    call's prompt (``tokens_que_leria_sem_troca``). A round with no such turn of stage takes the whole prompt of the call
+    before, at most what was written (``base``: ``teto``): an upper bound of the cost. The change costs those tokens at the
+    price of writing them minus the price of reading them, at the new model's prices and in the tier the whole call paid
+    (``micro_brl_a_mais``). ``micro_brl_gravado`` is what the call wrote in all. The calls after it read what the one before
+    them left, from the new model's cache, as they would without the change."""
+    chamadas = []
     for caminho in sorted((Path(run) / 'saidas').glob('api_uso_*.json')):
         try:
             registro = ler_json(caminho)
@@ -456,29 +465,47 @@ def custo_por_etapa(root, run: Path) -> dict:
             continue
         if not isinstance(registro, dict) or not isinstance(registro.get('modelo'), str):
             continue
-        modelo, gasto = registro['modelo'], registro.get('custo') if isinstance(registro.get('custo'), dict) else {}
-        etapa = registro.get('etapa') if isinstance(registro.get('etapa'), str) else None
-        micro = gasto.get('micro_brl') if type(gasto.get('micro_brl')) is int and gasto['micro_brl'] >= 0 else 0
-        dados = etapas.setdefault(etapa or 'sem_etapa', {'modelos': [], 'chamadas': 0, 'micro_brl': 0, 'chamadas_faixa_alta': 0})
-        if modelo not in dados['modelos']:
-            dados['modelos'].append(modelo)
+        gasto = registro.get('custo') if isinstance(registro.get('custo'), dict) else {}
+        chamadas.append({'modelo': registro['modelo'], 'gasto': gasto,
+                         'etapa': registro.get('etapa') if isinstance(registro.get('etapa'), str) else None,
+                         'tokens': uso_normalizado(registro.get('uso') if isinstance(registro.get('uso'), dict) else {})})
+    etapas, trocas = {}, []
+    for c in chamadas:
+        micro = c['gasto'].get('micro_brl') if type(c['gasto'].get('micro_brl')) is int and c['gasto']['micro_brl'] >= 0 else 0
+        dados = etapas.setdefault(c['etapa'] or 'sem_etapa', {'modelos': [], 'chamadas': 0, 'micro_brl': 0, 'chamadas_faixa_alta': 0})
+        if c['modelo'] not in dados['modelos']:
+            dados['modelos'].append(c['modelo'])
         dados['chamadas'] += 1
         dados['micro_brl'] += micro
-        dados['chamadas_faixa_alta'] += gasto.get('faixa') == 'alta'
-        if anterior is not None and modelo != anterior:
-            tokens = uso_normalizado(registro.get('uso') if isinstance(registro.get('uso'), dict) else {})
-            escritas = {k: n for k, n in tokens.items() if ESCRITA.fullmatch(k)}
-            troca = {'etapa': etapa, 'de': anterior, 'para': modelo, 'tokens_regravados': sum(escritas.values())}
-            try:
-                valor = preco(root, modelo)[1]
-                taxa = Decimal(str(gasto['cambio_brl_por_usd']))
-                if valor is not None:  # at the tier the whole call paid
-                    usd = custo_usd(escritas, faixa(valor, tokens)[0])
-                    troca['micro_brl_regravado'] = int((usd * taxa * MICRO).to_integral_value(ROUND_HALF_UP))
-            except (OSError, ValueError, KeyError, ArithmeticError):
-                pass  # the tokens are said; the value, when the table cannot be read, is not
-            trocas.append(troca)
-        anterior = modelo
+        dados['chamadas_faixa_alta'] += c['gasto'].get('faixa') == 'alta'
+    # the turns of stage on one model: how much of its prompt the first call of the new stage read from the cache
+    viradas = [(c['tokens'].get('cache_leitura', 0), tokens_prompt(c['tokens'])) for a, c in zip(chamadas, chamadas[1:])
+               if c['etapa'] != a['etapa'] and c['modelo'] == a['modelo']]
+    lido, prompt = sum(v[0] for v in viradas), sum(v[1] for v in viradas)
+    for a, c in zip(chamadas, chamadas[1:]):
+        if c['modelo'] == a['modelo']:
+            continue
+        escritas = {k: n for k, n in c['tokens'].items() if ESCRITA.fullmatch(k)}
+        gravados = sum(escritas.values())
+        if prompt:
+            leria, base = min(gravados, int(Decimal(tokens_prompt(c['tokens'])) * lido / prompt)), 'viradas_sem_troca'
+        else:
+            leria, base = min(gravados, tokens_prompt(a['tokens'])), 'teto'
+        troca = {'etapa': c['etapa'], 'de': a['modelo'], 'para': c['modelo'], 'tokens_gravados': gravados,
+                 'tokens_que_leria_sem_troca': leria, 'base': base}
+        try:
+            valor = preco(root, c['modelo'])[1]
+            taxa = Decimal(str(c['gasto']['cambio_brl_por_usd']))
+            if valor is not None:
+                da_faixa = faixa(valor, c['tokens'])[0]  # the tier the whole call paid
+                gravado = custo_usd(escritas, da_faixa)
+                a_mais = (gravado * Decimal(leria) / Decimal(gravados) if gravados else Decimal(0)) - \
+                    Decimal(leria) * Decimal(str(da_faixa['cache_leitura'])) / MICRO
+                troca['micro_brl_gravado'] = int((gravado * taxa * MICRO).to_integral_value(ROUND_HALF_UP))
+                troca['micro_brl_a_mais'] = int((a_mais * taxa * MICRO).to_integral_value(ROUND_HALF_UP))
+        except (OSError, ValueError, KeyError, ArithmeticError):
+            pass  # the tokens are said; the value, when the table cannot be read, is not
+        trocas.append(troca)
     return {'etapas': etapas, 'trocas': trocas}
 
 

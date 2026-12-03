@@ -1157,6 +1157,7 @@ class Conversas:
             if not modelo:
                 catalogo = rpc.call('model/list', {})['data'][0]
                 modelo = catalogo['model']
+                ctx['meta'].pop('modelos_por_etapa', None)  # an attempt that failed before the conversation opened froze nothing
                 if catalogo.get('modelosPorEtapa'):
                     ctx['meta']['modelos_por_etapa'] = dict(catalogo['modelosPorEtapa'])
             run = ctx['run'] if retomada else self._freeze(identifier, question)

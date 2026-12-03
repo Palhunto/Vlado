@@ -480,6 +480,8 @@ class ServidorAPI:
         modelo = params.get('model')
         if modelo is not None:  # the model of the stage, frozen in the conversation: still one of the installation's list
             import custo
+            if thread.provedor != 'anthropic':
+                raise ErroIA('Modelo por etapa só com a Anthropic; esta conversa usa um modelo só.', codigo='modelo')
             if not isinstance(modelo, str) or not modelo.strip():
                 raise ErroIA('Modelo da etapa inválido.')
             try:

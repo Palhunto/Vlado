@@ -226,6 +226,20 @@ def _em_reais(micro):
     return str((Decimal(micro) / 1_000_000).quantize(Decimal('0.01'), ROUND_HALF_UP))
 
 
+BASES = {'viradas_sem_troca': 'pelas viradas de etapa sem troca desta rodada', 'teto': 'pelo prompt da chamada anterior (teto)'}
+
+
+def linha_da_troca(troca) -> str:
+    """What a change of model cost MORE (custo.custo_por_etapa says how), and what the first call of the new model wrote in all."""
+    a_mais = f'R$ {_em_reais(troca["micro_brl_a_mais"])}' if 'micro_brl_a_mais' in troca else 'sem valor'
+    gravado = f', R$ {_em_reais(troca["micro_brl_gravado"])}' if 'micro_brl_gravado' in troca else ''
+    if 'tokens_que_leria_sem_troca' not in troca:  # the report of a tree without it
+        return f'Troca em {troca["etapa"]}: {troca["de"]} -> {troca["para"]}'
+    return (f'Troca em {troca["etapa"]}: {troca["de"]} -> {troca["para"]}; custo a mais {a_mais}. A primeira chamada do modelo novo '
+            f'gravou {troca["tokens_gravados"]} tokens{gravado}; sem a troca, leria {troca["tokens_que_leria_sem_troca"]} deles do '
+            f'cache, estimado {BASES.get(troca.get("base"), troca.get("base"))}.')
+
+
 def tabela(resultado) -> str:
     linhas = ['# Prova de modelo por etapa', '', f'Gasto do lote: R$ {_em_reais(resultado["gasto_micro_brl"])} de '
               f'R$ {_em_reais(resultado["teto_micro_brl"])}' + (' (teto atingido)' if resultado['teto_atingido'] else ''), '']
@@ -243,9 +257,7 @@ def tabela(resultado) -> str:
                 linhas.append(f'| {etapa} | {", ".join(d["modelos"])} | {d["chamadas"]} | {d["chamadas_faixa_alta"]} | '
                               f'{_em_reais(d["micro_brl"])} |')
             for troca in item['por_etapa']['trocas']:
-                valor = _em_reais(troca['micro_brl_regravado']) if 'micro_brl_regravado' in troca else 'sem valor'
-                linhas.append(f'\nTroca em {troca["etapa"]}: {troca["de"]} -> {troca["para"]}, {troca["tokens_regravados"]} tokens '
-                              f'regravados, R$ {valor}')
+                linhas.append('\n' + linha_da_troca(troca))
         linhas.append('')
     return '\n'.join(linhas) + '\n'
 

@@ -119,7 +119,8 @@ class EnsaioTest(Pasta):
         self.assertEqual(base['por_etapa']['trocas'], [])
         [troca] = c['por_etapa']['trocas']
         self.assertEqual((troca['etapa'], troca['de'], troca['para']), ('geracao_inicial', HAIKU, SONNET))
-        self.assertGreater(troca['tokens_regravados'], 0)
+        self.assertGreater(troca['tokens_gravados'], troca['tokens_que_leria_sem_troca'])
+        self.assertGreater(troca['micro_brl_gravado'], troca['micro_brl_a_mais'])
         self.assertEqual({e: d['modelos'] for e, d in c['por_etapa']['etapas'].items()},
                          {**{e: [HAIKU] for e in C}, **{e: [SONNET] for e in ('geracao_inicial', 'revisao', 'sintese')}})
         # The batch's own count is the product's record of each call.
@@ -128,7 +129,8 @@ class EnsaioTest(Pasta):
         self.assertEqual(ler_json(saida / 'resultado.json'), json.loads(json.dumps(resultado)))
         texto = (saida / 'tabela.md').read_text(encoding='utf-8')
         self.assertIn('## c: concluido', texto)
-        self.assertIn(f'Troca em geracao_inicial: {HAIKU} -> {SONNET}', texto)
+        self.assertIn(f'Troca em geracao_inicial: {HAIKU} -> {SONNET}; custo a mais R$ ', texto)
+        self.assertIn('estimado pelas viradas de etapa sem troca desta rodada', texto)
         for nome in ('base', 'c'):
             self.assertTrue((saida / nome / 'saidas/achados/revisoes/r3_sintese').is_dir(), nome)
             self.assertTrue((saida / nome / 'saidas/codex_execucao.json').is_file(), nome)
