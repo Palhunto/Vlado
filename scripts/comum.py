@@ -138,8 +138,26 @@ def dentro(root: Path, relative: str) -> Path:
     return target
 
 
+# A JSON file that another thread or process replaces with os.replace (cadastrar_documentos._atomico and the other
+# atomic writers: conversa.json, the spend ledger, the trash, the catalog) cannot be opened on Windows while the
+# replacement runs: the open fails with PermissionError for an instant. Whoever read it outside the writer's lock got
+# that error now and then: the conversation list, the authorization of a conversation (it answered "not found"), the
+# export, another instance of the conversations. The read is tried again, briefly, as the writer does when a reader
+# holds the file (up to about 1 s). Only on Windows: on POSIX a rename never denies a reader, and the error is real.
+TENTATIVAS_DE_LEITURA = 40 if os.name == 'nt' else 1
+ESPERA_DE_LEITURA = 0.025
+
+
 def ler_json(path: Path):
-    return json.loads(path.read_text(encoding='utf-8-sig'))
+    for tentativa in range(max(1, TENTATIVAS_DE_LEITURA)):
+        try:
+            texto = path.read_text(encoding='utf-8-sig')
+            break
+        except PermissionError:
+            if tentativa >= TENTATIVAS_DE_LEITURA - 1:
+                raise
+            time.sleep(ESPERA_DE_LEITURA)
+    return json.loads(texto)
 
 
 def escrever_json(path: Path, value, exclusivo: bool = False):
