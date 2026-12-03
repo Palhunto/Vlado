@@ -25,6 +25,7 @@ o item está inteiro na lixeira, ou não está em lugar nenhum. As pastas ``.apa
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import errno
 import hashlib
 import hmac
 import json
@@ -817,6 +818,25 @@ def conferir_sem_pendencia(root, item: dict) -> None:
         raise ValueError(f'{PENDENTE} do item {", ".join(seguram[:3])}.')
 
 
+PASTA_TEM_FSYNC = os.name != 'nt'
+SEM_FSYNC = (errno.EINVAL, errno.ENOTSUP)  # what a network mount answers when a folder has no fsync
+
+
+def _fsync_da_pasta(pasta: Path) -> None:
+    """The folder to the disk. Where it has no fsync (EINVAL, ENOTSUP) the deletion goes on, and the log says that there the
+    guarantee does not exist: after a power cut the manifest's new name may be missing. Any other error is raised."""
+    descritor = os.open(pasta, os.O_RDONLY)
+    try:
+        os.fsync(descritor)
+    except OSError as exc:
+        if exc.errno not in SEM_FSYNC:
+            raise
+        log.warning('Apagamento definitivo: a pasta %s não aceita fsync (%s); ali não há garantia de que o manifesto resista a uma '
+                    'queda de energia.', MANIFESTOS, errno.errorcode.get(exc.errno, exc.errno))
+    finally:
+        os.close(descritor)
+
+
 def _gravar_manifesto(root: Path, manifesto: dict) -> None:
     """Atomic like ``cadastrar_documentos._atomico``, and on the disk before the name changes: without the fsync a power
     cut may leave the manifest with its name and only zeros inside."""
@@ -839,12 +859,8 @@ def _gravar_manifesto(root: Path, manifesto: dict) -> None:
                 time.sleep(ESPERA_S)
     finally:
         novo.unlink(missing_ok=True)
-    if os.name != 'nt':  # the new name too
-        pasta = os.open(caminho.parent, os.O_RDONLY)
-        try:
-            os.fsync(pasta)
-        finally:
-            os.close(pasta)
+    if PASTA_TEM_FSYNC:  # the new name too
+        _fsync_da_pasta(caminho.parent)
 
 
 def _depois_da_falha(root: Path, item_id: str) -> str:

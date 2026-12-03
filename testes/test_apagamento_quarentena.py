@@ -9,6 +9,7 @@
 - Falha persistente ao remover (arquivo em uso): o item já não aparece; a próxima partida conclui.
 Casos sintéticos; sem modelo, rede ou navegador.
 """
+import contextlib
 import hashlib
 import json
 import os
@@ -1155,8 +1156,69 @@ class ConflitoTest(Base):
         with mock.patch.object(apagamento.os, 'fsync', lambda f: passos.append('fsync') or fsync(f)), \
                 mock.patch.object(apagamento.os, 'replace', lambda *a: passos.append('replace') or replace(*a)):
             apagamento._gravar_manifesto(self.root, {'item': {'id': 'a' * 32}, 'fase': 'renomeando', 'raizes': []})
-        self.assertEqual(passos, ['fsync', 'replace', *([] if os.name == 'nt' else ['fsync'])])  # and the folder, where it can be
+        self.assertEqual(passos, ['fsync', 'replace', *(['fsync'] if apagamento.PASTA_TEM_FSYNC else [])])  # and the folder, where it can be
         self.assertEqual([p.name for p in (self.root / apagamento.MANIFESTOS).iterdir()], ['a' * 32 + '.json'])
+
+    def com_fsync_da_pasta(self, erro):
+        """Simulated in any system: the folder's descriptor is a fake one, and only its fsync answers ``erro``."""
+        import errno
+        fsync, fechar, abrir, falso, abertas, fechadas = os.fsync, os.close, os.open, 987654, [], []
+
+        def abre(caminho, modo, *a, **k):
+            if Path(caminho) == self.root.resolve() / apagamento.MANIFESTOS:
+                abertas.append(caminho)
+                return falso
+            return abrir(caminho, modo, *a, **k)
+
+        def fsync_da_pasta(descritor):
+            if descritor != falso:
+                return fsync(descritor)
+            if erro is not None:
+                raise OSError(getattr(errno, erro), erro)
+
+        def fecha(descritor):
+            return fechadas.append(descritor) if descritor == falso else fechar(descritor)
+        pilha = contextlib.ExitStack()
+        for remendo in (mock.patch.object(apagamento, 'PASTA_TEM_FSYNC', True), mock.patch.object(apagamento.os, 'open', abre),
+                        mock.patch.object(apagamento.os, 'fsync', fsync_da_pasta), mock.patch.object(apagamento.os, 'close', fecha)):
+            pilha.enter_context(remendo)
+        return pilha, abertas, fechadas
+
+    def test_r5_a_pasta_sem_fsync_nao_impede_o_apagamento_e_o_aviso_diz_que_a_garantia_nao_existe(self):
+        for erro in ('EINVAL', 'ENOTSUP'):
+            with self.subTest(erro=erro):
+                fx = Ambiente()
+                self.addCleanup(fx.cleanup)
+                self.root, item = fx.root, lixeira.adicionar(fx.root, 'caso', 'alpha', 'Alpha')
+                confirmacao = apagamento.alcance(fx.root, item['id'])['confirmacao']
+                pilha, abertas, fechadas = self.com_fsync_da_pasta(erro)
+                with pilha, self.assertLogs('vlado.apagamento', 'WARNING') as aviso:
+                    self.assertEqual(apagamento.apagar(fx.root, item['id'], confirmacao, quem='Admin')['estado'], 'apagado')
+                self.assertEqual(len(abertas), 2, 'a fase renomeando e a removendo')
+                self.assertEqual(len(fechadas), 2, 'o descritor não vaza')
+                self.assertIn('não há garantia', '\n'.join(aviso.output))
+                self.assertIn(erro, '\n'.join(aviso.output))
+                self.assertFalse((fx.root / 'casos/alpha').exists())
+
+    def test_r5_qualquer_outro_erro_da_pasta_segue_fatal_e_nada_e_movido(self):
+        for erro in ('EIO', 'ENOSPC', 'EACCES', 'EBADF', 'EROFS'):
+            with self.subTest(erro=erro):
+                fx = Ambiente()
+                self.addCleanup(fx.cleanup)
+                self.root, item = fx.root, lixeira.adicionar(fx.root, 'caso', 'alpha', 'Alpha')
+                confirmacao = apagamento.alcance(fx.root, item['id'])['confirmacao']
+                pilha, _, fechadas = self.com_fsync_da_pasta(erro)
+                with pilha, self.assertRaises(OSError):
+                    apagamento.apagar(fx.root, item['id'], confirmacao, quem='Admin')
+                self.assertTrue(fechadas)
+                self.assertTrue((fx.root / 'casos/alpha').exists())
+                self.assertEqual(apagamento.retomar(fx.root)['desfeitos'], 1)
+
+    def test_r5_a_pasta_que_aceita_fsync_nao_avisa(self):
+        pilha, abertas, fechadas = self.com_fsync_da_pasta(None)
+        with pilha, mock.patch.object(apagamento.log, 'warning') as aviso:
+            apagamento._gravar_manifesto(self.root, {'item': {'id': 'a' * 32}, 'fase': 'renomeando', 'raizes': []})
+        self.assertEqual((len(abertas), len(fechadas), aviso.called), (1, 1, False))
 
     def test_apagar_nao_comeca_sem_ver_uma_das_raizes(self):
         confirmacao = self.token()
