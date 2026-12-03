@@ -76,7 +76,7 @@
       bloco.append(subtitulo(t('De sites removidos da lista')), ul); grupos.push(bloco);
     }
     el('fontes-web-lista').replaceChildren(...grupos);
-    el('fontes-web-status').textContent = capturas.length ? '' : t('Nenhuma página capturada ainda.');
+    if (!ocupado) el('fontes-web-status').textContent = capturas.length ? '' : t('Nenhuma página capturada ainda.');   // com uma captura em curso, o estado é o dela
   }
   function desenharHistorico() {
     const historico = dados.historico || [];
@@ -168,6 +168,14 @@
   // Trocar de apuração (ou sair dela) com o diálogo de remover aberto o fecha: ele era sobre um site da outra lista
   function fecharDialogo() { const aberto = dialogoAberto; dialogoAberto = null; if (aberto && !aberto.ctx.fechou()) aberto.ctx.fechar(false); }
 
+  // As capturas, o histórico e a leitura aberta são da apuração anterior: saem antes de a lista da nova chegar, e continuam fora se essa leitura falhar
+  function esvaziar() {
+    el('fontes-web-leitura').hidden = true;
+    el('fontes-web-lista').replaceChildren();
+    el('fontes-web-historico').hidden = true;
+    el('fontes-web-historico-lista').replaceChildren();
+  }
+
   // Outra apuração na tela: o que era da anterior (leitura aberta, recibo, endereço digitado, captura em curso) não fica para a nova
   function novaEpoca(id) {
     casoDaEpoca = id; epoca++; leituraSeq++;
@@ -181,12 +189,23 @@
     if (inventario && inventario.caso_id !== casoDaEpoca) novaEpoca(inventario.caso_id);
     const bloco = inventario?.fontes_web;
     if (!bloco || bloco.modo !== MODO_WEB) { fecharDialogo(); el('fontes-web').hidden = true; caso = ''; return; }
-    if (caso !== inventario.caso_id) { fecharDialogo(); el('fontes-web-leitura').hidden = true; dados = null; versao = null; editor?.limpar(); }
+    if (caso !== inventario.caso_id) { fecharDialogo(); esvaziar(); dados = null; versao = null; editor?.limpar(); }
     caso = inventario.caso_id;
     el('fontes-web-titulo').textContent = t('Sites da apuração');
     el('fontes-web').hidden = false;
     erro();
     listar();
+  }
+
+  // A captura que termina depois de a pessoa sair e voltar à mesma apuração: a leitura nova e o recibo (ou a falha) aparecem aqui, sem atualizar a página.
+  // Com outra apuração na tela, nada se escreve. Com uma captura nova já em curso, só a lista se atualiza: o estado é o dela.
+  async function aoVoltar(alvo, recibo, falha = null) {
+    if (alvo !== caso) return;
+    const volta = epoca;
+    if (!falha) await listar();
+    if (volta !== epoca || alvo !== caso || ocupado) return;
+    if (falha) erro(falha.message);
+    el('fontes-web-status').textContent = falha ? t('Nada foi registrado.') : recibo;
   }
 
   function iniciar() {
@@ -208,15 +227,16 @@
         const observacao = el('fontes-web-observacao').value.trim();
         const data = await api('fontes-web-capturar', {caso: alvo, url: el('fontes-web-url').value.trim(),
           ...(observacao ? {observacao} : {})});
-        if (minhaEpoca !== epoca) return;   // a captura é da apuração anterior: foi registrada lá, e aqui nada se escreve
-        el('fontes-web-url').value = '';
-        el('fontes-web-observacao').value = '';
-        await listar();
-        if (minhaEpoca !== epoca) return;
-        el('fontes-web-status').textContent = t('Captura {id} registrada. Corpus: {corpus}.',
-          {id: data.captura.id, corpus: data.corpus_id});
+        const recibo = t('Captura {id} registrada. Corpus: {corpus}.', {id: data.captura.id, corpus: data.corpus_id});
+        if (minhaEpoca === epoca) {
+          el('fontes-web-url').value = '';
+          el('fontes-web-observacao').value = '';
+          await listar();
+          if (minhaEpoca === epoca) { el('fontes-web-status').textContent = recibo; return; }
+        }
+        await aoVoltar(alvo, recibo);   // a tela saiu da apuração de onde a captura nasceu: ela foi registrada lá
       } catch (failure) {
-        if (minhaEpoca !== epoca) return;
+        if (minhaEpoca !== epoca) { await aoVoltar(alvo, '', failure); return; }
         erro(failure.message, true);
         el('fontes-web-status').textContent = t('Nada foi registrado.');
       } finally {
