@@ -1,7 +1,7 @@
 """Regra: nenhum teste de navegador pula em silêncio no CI.
 
 Em 623a620 o `test_dados_conta_navegador` falhava e o CI não acusou: ele pulava sem o Playwright do Node em
-`.ferramentas/node`, que o CI não instalava. A regra tem três partes:
+`.ferramentas/node`, que o CI não instalava. A regra tem quatro partes:
 
 1. o decorador `auxiliar_node.requer_navegador_node` pula na máquina de quem desenvolve e FALHA com
    `VLADO_EXIGIR_PLAYWRIGHT=1` (o CI, como no portão de contraste);
