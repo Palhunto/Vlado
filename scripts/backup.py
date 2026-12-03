@@ -82,6 +82,7 @@ PASTAS_COM_QUARENTENA = ('casos', 'conversas', 'execucoes', 'lixeira')
 MANIFESTOS_DO_APAGAMENTO = 'lixeira/.apagando'
 FASE_RENOMEANDO = 'renomeando'
 FASE_CONFLITO = 'conflito'  # apagamento.CONFLITO: the original stays in the quarantine until a person decides
+FASE_REMOVENDO = 'removendo'
 # Lock files held with an operating-system lock that always exist: not data and never part of a backup.
 # `casos/.fila/.coordenador` is the extraction queue's single-coordinator lock (CONF-02). The queue itself,
 # `casos/.fila/<lote>/` (uploads not yet published: originals, plan, state), IS part of the backup, taken before the
@@ -216,29 +217,117 @@ def _apagamentos_renomeando(root: Path) -> list[Path]:
     return achados
 
 
-def _conflitos(root: Path) -> list[str]:
-    """One warning for each permanent deletion in conflict: the item, and how many roots have the original in the
-    quarantine, which the backup leaves out. Read-only."""
-    pasta, avisos = root / MANIFESTOS_DO_APAGAMENTO, []
+def _existe(caminho: Path) -> bool:
+    """Only "not found" is absent; os.path.lexists says so of any error."""
     try:
-        candidatos = sorted(pasta.glob('*.json')) if pasta.is_dir() else []
+        os.lstat(caminho)
+        return True
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
+def _vazia(pasta: Path) -> bool:
+    """A real folder seen to be empty: the quarantine whose rmdir failed holds nothing, waits for no one and leaves nothing
+    out of the backup (as ``apagamento._quarentena_livre``; the next start removes it). In doubt (a link, a file, a folder
+    that cannot be listed), False."""
+    try:
+        if pasta.is_symlink() or getattr(os.path, 'isjunction', lambda _p: False)(pasta):
+            return False
+        with os.scandir(pasta) as itens:
+            return next(itens, None) is None
     except OSError:
-        return []
-    for caminho in candidatos:
-        try:
-            manifesto = json.loads(caminho.read_bytes().decode('utf-8-sig'))
-            if manifesto.get('fase') != FASE_CONFLITO:
+        return False
+
+
+def _apuracao_do_item(root: Path, item: str) -> str:
+    """Whether the case of an item that waits is known, never which: this goes to the stderr of the container."""
+    casos = []
+    try:
+        for linha in (root / 'lixeira/apagamentos.jsonl').read_bytes().splitlines():
+            try:
+                registro = json.loads(linha.decode('utf-8'))
+                casos += [registro['caso']] if registro['item_id'] == item else []
+            except (ValueError, KeyError, TypeError, RecursionError):
                 continue
-            item = manifesto['item']
-            fora = [origem for origem, destino in manifesto['raizes'] if os.path.lexists(root / destino)]
-        except (OSError, ValueError, AttributeError, KeyError, TypeError):
+    except OSError:
+        pass
+    try:
+        casos += [r['caso'] for r in json.loads((root / 'lixeira/registro.json').read_bytes().decode('utf-8-sig'))['itens']
+                  if r['id'] == item]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        pass
+    conhecida = any(isinstance(c, str) and re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,63}', c) for c in casos)
+    return 'apuração conhecida' if conhecida else 'apuração desconhecida'
+
+
+def _conflitos(root: Path) -> list[str]:
+    """One warning for each permanent deletion that waits for a person: in conflict (the item, and how many roots have the
+    original in the quarantine, which the backup leaves out); with a manifest that cannot be read or recognized (it may be in
+    any phase, ``renomeando`` included); with a part that is neither in its place nor in the quarantine; a quarantine with no
+    manifest, unless it is a real folder seen to be empty (``_vazia``: it holds nothing and the next start removes it). And
+    one for each folder that cannot be listed (Path.glob would call it empty). Only the item's id and whether
+    the case is known: a root's path has the case's id. It only warns: whether the backup waits is decided elsewhere, as
+    before. Read-only."""
+    avisos, manifestos = [], set()
+
+    def nomes(relativo):
+        try:
+            with os.scandir(root / relativo) as itens:
+                return sorted(item.name for item in itens)
+        except FileNotFoundError:
+            return []
+        except OSError as exc:
+            avisos.append(f'a pasta {relativo} não se lista ({type(exc).__name__}): não se sabe se há apagamento pela metade, e um '
+                          'item pode estar incompleto neste backup')
+            return None
+    listados = nomes(MANIFESTOS_DO_APAGAMENTO)
+    for nome in [n for n in listados or [] if n.endswith('.json')]:
+        item = nome[:-len('.json')]
+        manifestos.add(item)
+        try:
+            manifesto = json.loads((root / MANIFESTOS_DO_APAGAMENTO / nome).read_bytes().decode('utf-8-sig'))
+            fase, dados, raizes = manifesto['fase'], manifesto['item'], manifesto['raizes']
+            if fase not in (FASE_RENOMEANDO, FASE_CONFLITO, FASE_REMOVENDO) or dados['id'] != item:
+                raise ValueError('fase desconhecida, ou manifesto de outro item')
+            if fase == FASE_REMOVENDO:
+                continue
+            pares = [(_existe(root / origem), _existe(root / destino)) for origem, destino in raizes]
+        except FileNotFoundError:
+            continue  # concluded while the backup looked
+        except (OSError, ValueError, AttributeError, KeyError, TypeError, RecursionError) as exc:
+            avisos.append(f'apagamento que espera uma pessoa: o manifesto do item {item} ({_apuracao_do_item(root, item)}) não se lê ou '
+                          f'não se reconhece ({type(exc).__name__}): o item pode estar incompleto neste backup, e o que está na '
+                          'quarentena ficou de fora')
             continue
-        # The item's id only: a root's path has the case's id, and this goes to the stderr of the container.
-        conhecida = 'conhecida' if isinstance(item.get('caso'), str) and item['caso'] else 'desconhecida'
-        avisos.append(f"apagamento em conflito: item {item['id']} ({item.get('tipo')}, apuração {conhecida}): o ORIGINAL de "
-                      f'{len(fora) or "alguma"} parte(s) do item ficou de fora deste backup (está na quarentena); o que está no '
-                      'lugar foi recriado depois. Uma pessoa precisa decidir')
+        conhecida = 'conhecida' if isinstance(dados.get('caso'), str) and dados['caso'] else 'desconhecida'
+        if fase == FASE_CONFLITO:
+            fora = sum(destino for _, destino in pares)
+            avisos.append(f'apagamento em conflito: item {item} ({dados.get("tipo")}, apuração {conhecida}): o ORIGINAL de '
+                          f'{fora or "alguma"} parte(s) do item ficou de fora deste backup (está na quarentena); o que está no lugar '
+                          'foi recriado depois. Uma pessoa precisa decidir')
+        sumidas = sum(not origem and not destino for origem, destino in pares)
+        if sumidas:
+            avisos.append(f'apagamento que espera uma pessoa: {sumidas} parte(s) do item {item} (apuração {conhecida}) não está(ão) no '
+                          'lugar nem na quarentena: um volume pode não estar montado, e o item está incompleto neste backup')
+    for volume in [v for v in PASTAS_COM_QUARENTENA if v != 'lixeira'] if listados is not None else []:
+        for nome in nomes(f'{volume}/{EXCLUIDOS_NA_RAIZ[0]}') or []:
+            if re.fullmatch(r'[a-f0-9]{32}', nome) and nome not in manifestos and not os.path.lexists(
+                    root / MANIFESTOS_DO_APAGAMENTO / f'{nome}.json') and not _vazia(root / volume / EXCLUIDOS_NA_RAIZ[0] / nome):
+                avisos.append(f'apagamento que espera uma pessoa: a quarentena {volume}/{EXCLUIDOS_NA_RAIZ[0]}/{nome} '
+                              f'({_apuracao_do_item(root, nome)}) não tem manifesto, pode ter o original de um item, e ficou de fora '
+                              'deste backup')
     return avisos
+
+
+def _dizer(texto: str) -> None:
+    """A warning in the stderr. Never in the stdout (``criar --destino -`` writes the package there: with no stderr, print
+    would use it), and never a reason for the backup to fail: the warning is in the package's manifest too."""
+    if sys.stderr is None:
+        return
+    try:
+        print(texto, file=sys.stderr, flush=True)
+    except (OSError, ValueError):
+        pass  # closed, or whoever read it is gone
 
 
 def _marcadores(root: Path, pastas: tuple[str, ...]) -> list[str]:
@@ -424,7 +513,7 @@ def _escrever_pacote(root: Path, pacote: tarfile.TarFile, incluir_segredos: bool
         for conflito in _conflitos(root):
             avisos.append(conflito)
             # Said out loud too, not only inside the manifest: in stderr, because `criar --destino -` writes the package to stdout.
-            print(f'Aviso: {conflito}.', file=sys.stderr, flush=True)
+            _dizer(f'Aviso: {conflito}.')
     if not incluir_segredos and (root / SEGREDOS / CHAVE_DAS_CONTAS).is_file():  # only whether it exists; never opened
         avisos.append(f'{SEGREDOS}/{CHAVE_DAS_CONTAS} ficou de fora, com os segredos: sem ela, os segundos fatores das contas '
                       'deste backup não abrem depois de restaurar. Guarde uma cópia dela junto dos segredos.')

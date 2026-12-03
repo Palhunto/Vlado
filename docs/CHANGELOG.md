@@ -4,7 +4,7 @@
 
 Apagamento definitivo: a retomada não perde mais o original quando algo recria a pasta depois de uma queda. Ele fica guardado na quarentena, em **conflito**, até uma pessoa decidir. O backup deixa o original de fora e avisa, nomeando o item. **Não volte de versão com um apagamento em conflito: a versão anterior apaga o original.** A partida da Mesa diz quantos há, quantos apagamentos estão por concluir e quantos arquivos estranhos há nas pastas `.apagando`.
 
-A partida só conclui um apagamento cujo manifesto ela lê inteiro e reconhece. **O resto espera uma pessoa**: manifesto que não se lê, fase desconhecida e quarentena sem manifesto, que antes eram apagados na partida. **Ao atualizar, a instalação que já tem uma quarentena sem manifesto, ou um manifesto de apuração desconhecida, não conclui sozinha: avisa na partida** (o backup, por ora, só avisa do conflito), e o dado que se mandou apagar fica no disco até alguém seguir o roteiro de `deploy/BACKUP.md`. Sem apuração conhecida, só o próprio item fica preso; apagar a apuração inteira pode deixar aquela parte no disco.
+A partida só conclui um apagamento cujo manifesto ela lê inteiro e reconhece. **O resto espera uma pessoa**: manifesto que não se lê, fase desconhecida e quarentena sem manifesto, que antes eram apagados na partida. **Ao atualizar, a instalação que já tem uma quarentena sem manifesto, ou um manifesto de apuração desconhecida, não conclui sozinha: avisa na partida e no backup**, e o dado que se mandou apagar fica no disco até alguém seguir o roteiro de `deploy/BACKUP.md`. Sem apuração conhecida, só o próprio item fica preso; apagar a apuração inteira pode deixar aquela parte no disco.
 
 ## 2.2.0 — Onda 0 (código; instalador ainda não gerado)
 

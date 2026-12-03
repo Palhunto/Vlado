@@ -68,16 +68,16 @@ ela lê inteiro e reconhece. O resto espera, e nada dele é apagado: o conflito,
 (de fase desconhecida, ou o que uma versão anterior escreveu para concluir sem ler), a quarentena sem manifesto e, antes do
 ponto sem volta, a parte que não está no lugar nem na quarentena (um volume pode não estar montado: confira isso primeiro).
 **O que a pessoa mandou apagar pode ficar no disco até alguém agir.** O item aparece nos avisos da partida (com o id, se a
-apuração é conhecida ou desconhecida, e o que o registro de apagamentos e a lixeira dizem dele); os avisos não dizem qual é a
-apuração. **O que espera na quarentena não entra no backup, e o backup só avisa do conflito**: quando a retenção vencer as
-cópias antigas, esses arquivos só existem no disco. **Na lixeira da Mesa aparece só em parte:** marcado, se ainda estiver
+apuração é conhecida ou desconhecida, e o que o registro de apagamentos e a lixeira dizem dele) e no aviso de cada backup; nenhum dos dois diz qual é a
+apuração. **O que espera na quarentena não entra no backup**: o backup avisa, com o id do item, e quando a retenção vencer as
+cópias antigas esses arquivos só existem no disco. **Na lixeira da Mesa aparece só em parte:** marcado, se ainda estiver
 nela; um item que já saiu da lixeira não tem linha para marcar. A nota da linha marcada ainda manda reiniciar a Mesa: para o
 que espera uma pessoa, reiniciar não resolve (a recusa de restaurar ou de apagar diz o id do item a conferir). Sabendo-se a
 apuração, os itens dela não se restauram nem se apagam até resolver; sem saber, só o próprio item, e o registro do apagamento
 de uma apuração inteira diz que havia resto sem apuração conhecida. Enquanto houver um item assim, não apague outro que
 possa ser da mesma apuração: apagar uma conversa leva as rodadas que ela divide com a que espera. A quarentena vazia (a
 pasta do item sem nada dentro, que sobra quando a remoção da pasta falha) não espera ninguém nem prende o item: a partida a
-remove. **Limite:** depois do ponto sem volta, com um volume que aparece vazio (não montado), o manifesto sai; quando o
+remove, e o backup não avisa dela. **Limite:** depois do ponto sem volta, com um volume que aparece vazio (não montado), o manifesto sai; quando o
 volume volta, a quarentena espera sem manifesto, e o que se mandou apagar fica no disco. Resolver é à mão, com a Mesa parada:
 
 1. **Pare a Mesa e o backup.** Nada abaixo se faz com eles no ar.
@@ -113,6 +113,15 @@ volume volta, a quarentena espera sem manifesto, e o que se mandou apagar fica n
 6. **Com as pastas `<volume>/.apagando/<item>/` vazias nos três volumes**, e só então, tire o manifesto.
 7. **Suba a Mesa e leia os avisos da partida.** O item não pode mais aparecer neles. Se você devolveu as partes, o item está
    inteiro na lixeira, e pode ser restaurado ou apagado pela Mesa.
+
+**No conflito, para ficar com o que foi recriado. Leia antes de fazer: o resultado é MISTURADO.** O item passa a ter o que
+foi recriado junto com as outras partes originais, e as duas coisas podem não combinar (por exemplo, rodadas antigas de uma
+apuração recriada). Não há como desfazer pela Mesa. **Copie os dois antes, para fora das pastas de dados: o original, que
+está na quarentena, e o recriado, que está no lugar**, e confira que as duas cópias abrem. Só então, depois do passo 2: em
+`raizes` do manifesto ache a parte cujo lugar está ocupado, mova só essa parte da quarentena para fora das pastas de dados, e
+não mexa no que está no lugar nem no manifesto. Na partida seguinte as outras partes do item voltam da quarentena, o que foi
+recriado fica onde está, e o item continua na lixeira, para restaurar ou apagar pela Mesa. Guarde as duas cópias até ter
+certeza.
 
 **Uma exceção: a fase `renomeando`.** No começo de um apagamento, enquanto as pastas do item são movidas para a quarentena (sob as
 travas, e por isso curto), o manifesto em `lixeira/.apagando/<item>.json` está na fase `renomeando`: o item ainda não está inteiro
