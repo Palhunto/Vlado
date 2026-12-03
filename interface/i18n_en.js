@@ -2238,7 +2238,7 @@ window.VLADO_I18N_EN = {
     "A conversa, suas perguntas complementares e rodadas sairão das listas.": "The conversation, its follow-up questions and rounds will leave the lists.",
     "Esta rodada e seus achados sairão das consultas.": "This round and its findings will leave the queries.",
     "Há outra operação em andamento. Aguarde e tente de novo.": "Another operation is in progress. Wait and try again.",
-    "Um apagamento definitivo desta apuração ficou pela metade e só se resolve na próxima partida da Mesa. Até lá, não é possível restaurar nem apagar este item; feche os programas que usem esses arquivos e reinicie a Mesa.": "A permanent deletion in this investigation was left halfway and is only settled the next time the Mesa starts. Until then, this item cannot be restored or deleted; close the programs using those files and restart the Mesa.",
+    "Um apagamento definitivo desta apuração ficou pela metade, e até ele se resolver não é possível restaurar nem apagar este item. Feche os programas que usem esses arquivos e reinicie a Mesa. Se depois de reiniciar continuar, quem opera o Vlado precisa conferir a quarentena do item indicado na partida da Mesa.": "A permanent deletion in this investigation was left halfway, and until it is settled this item cannot be restored or deleted. Close the programs using those files and restart the Mesa. If it goes on after the restart, whoever operates Vlado has to check the quarantine of the item named when the Mesa starts.",
     // Minha conta e Equipe (conta.js, equipe.js) e o diálogo com senha (dialogo.js)
     "Sua senha": "Your password",
     // Nova apuração (passos 1 e 2)

@@ -8,9 +8,10 @@
     registros_achados:'Registros dos achados', revisoes_humanas:'Conferências humanas', conversas:'Conversas',
     caderno:'Trechos com fonte', diligencias:'Diligências', notas:'Notas do caderno',
     quadros_evidencia:'Quadros de evidência', fontes_web:'Fontes web capturadas', rascunhos:'Rascunhos'};
-  // A permanent delete left half done: only the next start of the Mesa settles it, and until then the server refuses to restore or delete
-  // the item (and the other items of the same investigation). The text is the server's, kept whole.
-  const PENDING = 'Um apagamento definitivo desta apuração ficou pela metade e só se resolve na próxima partida da Mesa. Até lá, não é possível restaurar nem apagar este item; feche os programas que usem esses arquivos e reinicie a Mesa.';
+  // A permanent delete left half done: until it is settled the server refuses to restore or delete the item (and the other items of the
+  // same investigation). A restart settles some of them and others wait for a person, so the text asks for the restart and promises nothing.
+  // It is the server's text (apagamento.PENDENTE); where the server names the item that waits, the screen says where it is named.
+  const PENDING = 'Um apagamento definitivo desta apuração ficou pela metade, e até ele se resolver não é possível restaurar nem apagar este item. Feche os programas que usem esses arquivos e reinicie a Mesa. Se depois de reiniciar continuar, quem opera o Vlado precisa conferir a quarentena do item indicado na partida da Mesa.';
   const t = (text, vars) => window.I18N ? window.I18N.t(text, vars) : text;
   let data = null, sequence = 0, busy = false;
   function fail(message = '') {
