@@ -1,7 +1,7 @@
 """Ativação do livro de registros (P66, commit 3): ficha, estado do caso, primeira passada, pendências na subida e o que o operador faz.
 
 Mecanismos de mentira: «falso» e «origens» (o commit 4 liga o de verdade), com registros em casos/<caso>/quadros/<nome>/<id>/NNNNNNNN_x.json.
-O adaptador de ``apagamento.pendente_do_caso`` é trocado por um falso: a função da Viga ainda não existe (ver o teste do adaptador).
+O adaptador de ``apagamento.pendente_do_caso`` é trocado por um falso que responde ``nao`` (ver os testes do adaptador e das três respostas).
 """
 import contextlib
 import hashlib
@@ -40,7 +40,7 @@ class Base(unittest.TestCase):
             livro.registrar_mecanismo(nome, self.pastas_de(nome), self.leitor)
             self.addCleanup(livro._MECANISMOS.pop, nome, None)
             self.addCleanup(livro._LEITORES.pop, nome, None)
-        self.pendente = mock.patch.object(ativacao, '_pendente_do_caso', return_value=False)
+        self.pendente = mock.patch.object(ativacao, '_pendente_do_caso', return_value=ativacao.NAO)
         self.pendente.start()
         self.addCleanup(self.pendente.stop)
         (self.root / 'casos' / CASO).mkdir(parents=True)
@@ -161,7 +161,7 @@ class AtivarCasoTest(Base):
         self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'ativo')
 
     def test_caso_com_apagamento_pendente_nao_ganha_ficha(self):
-        with mock.patch.object(ativacao, '_pendente_do_caso', return_value=True):
+        with mock.patch.object(ativacao, '_pendente_do_caso', return_value=ativacao.SIM):
             self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'em_apagamento')
             with self.assertRaisesRegex(ValueError, 'apagamento pendente'):
                 ativacao.ativar_caso(self.root, CASO, por='caso_criado')
@@ -273,7 +273,8 @@ class EstadoDoCasoTest(Base):
         self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'ficha_ilegivel')
 
     def test_os_estados_que_fecham_sao_exatamente_os_que_nao_sao_inativo_nem_ativo(self):
-        todos = {'inativo', 'ativo', 'nao_ativado', 'livro_ausente', 'livro_diferente_da_ficha', 'ficha_ilegivel', 'em_apagamento'}
+        todos = {'inativo', 'ativo', 'nao_ativado', 'livro_ausente', 'livro_diferente_da_ficha', 'ficha_ilegivel', 'em_apagamento',
+                'apagamento_incerto'}
         self.assertEqual(ativacao.ESTADOS_QUE_FECHAM, todos - {'inativo', 'ativo'})
 
 
@@ -320,7 +321,8 @@ class PassadaTest(Base):
         self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'inativo')
 
     def test_caso_em_apagamento_fica_sem_ficha_e_e_contado_e_a_passada_nao_termina_em_falso(self):
-        with mock.patch.object(ativacao, '_pendente_do_caso', side_effect=lambda root, caso: caso == 'beta'):
+        with mock.patch.object(ativacao, '_pendente_do_caso',
+                               side_effect=lambda root, caso: ativacao.SIM if caso == 'beta' else ativacao.NAO):
             resumo = ativacao.passada_da_subida(self.root, retomado={})
             self.assertEqual((resumo['ativados'], resumo['em_apagamento']), (1, 1))
             self.assertFalse(ativacao._caminho_da_ficha(self.root, 'beta').exists())
@@ -473,31 +475,41 @@ class OperadorTest(Base):
 
 
 class AdaptadorDoApagamentoTest(Base):
-    def test_enquanto_a_funcao_da_viga_nao_existe_o_adaptador_fecha(self):
+    """R6: ``apagamento.pendente_do_caso`` responde ``sim``, ``nao`` ou ``nao_sei`` e lança ``TypeError`` se usada como booleano."""
+
+    def sem_falso(self):
         self.pendente.stop()
         self.addCleanup(self.pendente.start)
-        import apagamento
-        if hasattr(apagamento, 'pendente_do_caso'):
-            self.skipTest('a função existe: vale o outro teste')
-        self.assertIs(ativacao._pendente_do_caso(self.root, CASO), True)
 
-    def test_depois_que_a_funcao_da_viga_existir_o_adaptador_provisorio_tem_de_sair(self):
+    def test_sem_a_funcao_o_adaptador_fecha_e_avisa_uma_vez(self):
+        self.sem_falso()
         import apagamento
-        if hasattr(apagamento, 'pendente_do_caso'):
-            self.assertFalse(ativacao.ADAPTADOR_PROVISORIO,
-                             'apagamento.pendente_do_caso existe: troque o adaptador provisório de livro_ativacao pela chamada direta e '
-                             'desligue ADAPTADOR_PROVISORIO')
-            self.pendente.stop()
-            self.addCleanup(self.pendente.start)
-            self.assertIs(ativacao._pendente_do_caso(self.root, CASO), bool(apagamento.pendente_do_caso(self.root, CASO)))
-        else:
-            self.assertTrue(ativacao.ADAPTADOR_PROVISORIO)
+        ativacao._AVISADOS.discard('sem_funcao')
+        with mock.patch.object(apagamento, 'pendente_do_caso', None, create=True), \
+                self.assertLogs('vlado.livro', 'WARNING') as aviso:
+            self.assertEqual(ativacao._pendente_do_caso(self.root, CASO), ativacao.SIM)
+            self.assertEqual(ativacao._pendente_do_caso(self.root, CASO), ativacao.SIM)
+        self.assertEqual(len(aviso.output), 1, 'a falta da função vai ao log uma vez, não a cada pergunta')
+        self.assertIn('apagamento.pendente_do_caso', aviso.output[0])
+
+    def test_as_tres_respostas_sao_comparadas_e_nunca_usadas_como_booleano(self):
+        self.sem_falso()
+        import apagamento
+
+        class Resposta(str):  # como a do apagamento: sem valor de verdade
+            def __bool__(self):
+                raise TypeError('compare com SIM, NAO ou NAO_SEI')
+        for texto in ('sim', 'nao', 'nao_sei'):
+            with self.subTest(resposta=texto), \
+                    mock.patch.object(apagamento, 'pendente_do_caso', return_value=Resposta(texto), create=True):
+                resposta = ativacao._pendente_do_caso(self.root, CASO)
+            self.assertEqual((resposta, type(resposta)), (texto, str))
 
     def test_instalacao_nova_sem_lixeira_nem_conversas_ativa_o_livro_ao_criar_a_apuracao(self):
         """Com a função da Viga de verdade (sem o falso do Base): volume que ainda não existe é «não»; sem isto ``ativar_caso`` lançaria em toda instalação nova."""
         import apagamento
         if not hasattr(apagamento, 'pendente_do_caso'):
-            self.skipTest('a função da Viga entra no merge: este teste vale lá')
+            self.skipTest('a função entra no merge com a lancamento/apagamento: este teste vale lá')
         self.pendente.stop()
         self.addCleanup(self.pendente.start)
         INSTALACAO_NOVA_RODOU.append(True)  # o teste seguinte reprova se a função existe e este foi pulado (no merge, pulo é falha)
@@ -515,12 +527,81 @@ class AdaptadorDoApagamentoTest(Base):
         else:
             self.assertFalse(INSTALACAO_NOVA_RODOU)
 
-    def test_o_adaptador_fecha_se_a_funcao_lanca(self):
+    def test_excecao_ou_valor_desconhecido_fecham_e_vao_ao_log(self):
+        self.sem_falso()
+        import apagamento
+        efeitos = [('lança', {'side_effect': RuntimeError('x')})] + [
+            (repr(valor), {'return_value': valor}) for valor in (True, False, None, 0, 'talvez', 'SIM', b'nao')]
+        for nome, efeito in efeitos:
+            with self.subTest(resposta=nome), mock.patch.object(apagamento, 'pendente_do_caso', create=True, **efeito), \
+                    self.assertLogs('vlado.livro', 'ERROR') as erro:
+                self.assertEqual(ativacao._pendente_do_caso(self.root, CASO), ativacao.SIM)
+            self.assertIn('apagamento.pendente_do_caso', erro.output[0])
+
+
+class TresRespostasTest(Base):
+    """R6: o que ``sim``, ``nao`` e ``nao_sei`` fazem na criação, na primeira passada e no estado do caso, e quantas vezes se pergunta."""
+
+    def setUp(self):
+        super().setUp()
+        self.evento(_id(), 1, 'a1')
+
+    def responde(self, resposta):
+        return mock.patch.object(ativacao, '_pendente_do_caso', return_value=resposta)
+
+    def test_nao_sei_na_criacao_ativa_e_com_ficha_e_livro_batendo_segue_ativo(self):
+        with self.responde(ativacao.NAO_SEI):
+            ativacao.ativar_caso(self.root, CASO, por='caso_criado')
+            self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'ativo')
+        self.assertTrue(self.ficha().exists())
+
+    def test_nao_sei_na_primeira_passada_vale_nao(self):
+        (self.root / 'casos' / 'beta').mkdir()
+        with self.responde(ativacao.NAO_SEI):
+            resumo = ativacao.passada_da_subida(self.root, retomado={})
+        self.assertEqual((resumo['ativados'], resumo['em_apagamento']), (2, 0))
+
+    def test_nao_sei_sem_ficha_depois_da_primeira_passada_fecha_como_apagamento_incerto(self):
+        with self.responde(ativacao.NAO_SEI):  # antes da primeira passada, tudo como antes do livro
+            self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'inativo')
+        ativacao.passada_da_subida(self.root, retomado={})
+        (self.root / 'casos' / 'gama').mkdir()  # um caso que a passada não viu: sem ficha
+        self.assertEqual(ativacao.estado_do_caso(self.root, 'gama')['estado'], 'nao_ativado')
+        with self.responde(ativacao.NAO_SEI):
+            self.assertEqual(ativacao.estado_do_caso(self.root, 'gama')['estado'], 'apagamento_incerto')
+            self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'ativo')
+        self.assertIn('apagamento_incerto', ativacao.ESTADOS_QUE_FECHAM)
+
+    def test_a_passada_pergunta_uma_vez_por_apuracao_e_a_ativacao_usa_a_resposta(self):
+        """Aviso da Tranca: cada pergunta pode ler a lixeira (até cerca de 0,25 s com ela negada no Windows). Antes, a ativação perguntava de novo."""
+        (self.root / 'casos' / 'beta').mkdir()
         self.pendente.stop()
         self.addCleanup(self.pendente.start)
         import apagamento
-        with mock.patch.object(apagamento, 'pendente_do_caso', side_effect=RuntimeError('x'), create=True):
-            self.assertIs(ativacao._pendente_do_caso(self.root, CASO), True)
+        perguntas = []
+
+        def pendente_do_caso(root, caso):
+            perguntas.append(caso)
+            return ativacao.NAO
+        with mock.patch.object(apagamento, 'pendente_do_caso', pendente_do_caso, create=True):
+            resumo = ativacao.passada_da_subida(self.root, retomado={})
+        self.assertEqual(resumo['ativados'], 2)
+        self.assertEqual(sorted(perguntas), [CASO, 'beta'])
+
+    def test_o_estado_ve_o_que_falta_antes_de_perguntar(self):
+        """O apagamento grava o manifesto antes de tirar qualquer coisa: perguntando depois de ver, o livro que some porque um apagamento começou no
+        meio é «em_apagamento», e não «livro_ausente» (que acusa)."""
+        import shutil
+        ativacao.ativar_caso(self.root, CASO, por='caso_criado')
+        manifestos, ler_ficha = [], ativacao.ler_ficha
+
+        def apagamento_comeca(root, caso):  # enquanto o estado olha: o manifesto primeiro, depois a pasta do livro sai
+            manifestos.append(caso)
+            shutil.rmtree(self.root / 'casos' / caso / livro.PASTA)
+            return ler_ficha(root, caso)
+        with mock.patch.object(ativacao, 'ler_ficha', apagamento_comeca), \
+                mock.patch.object(ativacao, '_pendente_do_caso', lambda root, caso: ativacao.SIM if manifestos else ativacao.NAO):
+            self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'em_apagamento')
 
 
 class ApagamentoDefinitivoTest(Base):

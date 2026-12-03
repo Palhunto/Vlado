@@ -11,7 +11,7 @@ as linhas depois dela e a ``ponta`` da ficha, que se grava e nunca se confere, n
 O apagamento definitivo leva a ficha junto (uma linha em ``apagamento._escopo``, **da Viga**, ainda não escrita): este módulo nunca apaga ficha.
 
 **Estado do caso** (``estado_do_caso``): ``inativo`` (a primeira passada nunca rodou: tudo como antes do livro), ``ativo``, ``nao_ativado`` (sem ficha depois da primeira
-passada: caso que o produto não criou), ``livro_ausente``, ``livro_diferente_da_ficha``, ``ficha_ilegivel`` e ``em_apagamento`` (``apagamento.pendente_do_caso``).
+passada: caso que o produto não criou), ``livro_ausente``, ``livro_diferente_da_ficha``, ``ficha_ilegivel``, ``em_apagamento`` e ``apagamento_incerto`` (ver «Apagamento pendente»).
 Todos menos ``inativo`` e ``ativo`` fecham a fonte protegida (o commit 4 a liga): protege todos os documentos.
 
 **Sem texto livre no livro nem na ficha.** Quem ativa é um código (``livro.ATIVADORES``: ``primeira_passada``, ``caso_criado``, ``operador``) e o motivo de um ato do
@@ -26,14 +26,20 @@ evento que bate ganha a confirmação; intenção sem evento vira ``abandono`` *
 uma proteção: quem pode reescrever o livro e os registros pode também rodá-lo. Por isso exige a razão, a confirmação de que a Mesa está parada, a trava do cadastro, e grava
 o ato no livro (``por: operador``), onde ele aparece e é contado.
 
-``ADAPTADOR_PROVISORIO``: ``apagamento.pendente_do_caso`` ainda não existe (é da Viga). Enquanto não existir, ``_pendente_do_caso`` responde SIM (fecha). Um teste reprova a
-mistura: se a função existir e este sinal continuar ligado, o teste falha até alguém trocar o adaptador pela chamada direta e desligar o sinal.
+**Apagamento pendente** (``_pendente_do_caso``, R6). ``apagamento.pendente_do_caso`` tem três respostas, ``sim``, ``nao`` e ``nao_sei``, e lança ``TypeError`` se usada
+como booleano: o adaptador a compara com cada uma e devolve o texto. Sem a função, com um valor que não é um dos três ou com exceção, responde ``sim`` (fecha) e o log diz
+o nome da função. ``sim`` fecha sempre (``em_apagamento``; a ativação é recusada). ``nao_sei`` vale ``nao`` na criação, na primeira passada e para o operador; no estado do
+caso, o caso com ficha e livro batendo segue ``ativo``, e o caso sem ficha depois da primeira passada fica ``apagamento_incerto`` (fecha). Quem pergunta porque algo falta
+pergunta **depois** de ver que falta (o apagamento grava o manifesto antes de tirar qualquer coisa): o estado do caso lê a ficha e o livro antes de perguntar. Cada pergunta
+pode ler a lixeira (quando algo espera sem apuração conhecida; com a lixeira negada no Windows, até cerca de 0,25 s): a passada pergunta uma vez por apuração e leva a
+resposta à ativação, sem perguntar de novo.
 """
 from __future__ import annotations
 
 from datetime import datetime, timezone
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -41,14 +47,17 @@ import re
 import livro_registros as livro
 from comum import dentro
 
+log = logging.getLogger('vlado.livro')
 FICHAS = 'casos/.livro'
 FICHA_TEMPORARIA = '.ficha.tmp'
 AJUSTES = 'ajustes/livro.json'
 AJUSTES_TEMPORARIO = 'ajustes/.livro.tmp'
-ADAPTADOR_PROVISORIO = True
+# As respostas de ``apagamento.pendente_do_caso``, em texto simples (ver «Apagamento pendente» acima).
+SIM, NAO, NAO_SEI = 'sim', 'nao', 'nao_sei'
 # O que a partida NÃO encerra sozinha: a pendência destas coleções fica até uma gravação humana (ou o operador). O commit 4 liga 'origens'.
 PROTEGEM_ATE_HUMANO = frozenset({'origens'})
-ESTADOS_QUE_FECHAM = frozenset({'nao_ativado', 'livro_ausente', 'livro_diferente_da_ficha', 'ficha_ilegivel', 'em_apagamento'})
+ESTADOS_QUE_FECHAM = frozenset({'nao_ativado', 'livro_ausente', 'livro_diferente_da_ficha', 'ficha_ilegivel', 'em_apagamento',
+                                'apagamento_incerto'})
 HASH = re.compile(r'[a-f0-9]{64}')
 # Os módulos cujos registros o livro cobre; cada um chama ``livro_registros.registrar_mecanismo`` ao ser importado. O commit 4 acrescenta 'origens'.
 MECANISMOS_LIGADOS: tuple = ()
@@ -64,19 +73,37 @@ def _agora() -> str:
     return datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00', '')
 
 
-def _pendente_do_caso(root: Path, caso: str) -> bool:
-    """O caso tem apagamento pendente (item da lixeira, manifesto de apagamento ou quarentena)? Provisório: fecha (SIM) até a função da Viga existir."""
+_AVISADOS: set = set()  # o que já foi ao log neste processo: a falta da função não se repete a cada pergunta
+
+
+def _pendente_do_caso(root: Path, caso: str) -> str:
+    """``SIM``, ``NAO`` ou ``NAO_SEI``: o caso tem apagamento pendente (item da lixeira, manifesto de apagamento ou quarentena)? A resposta de
+    ``apagamento.pendente_do_caso`` é comparada com cada uma das três, nunca usada como booleano (ela lança ``TypeError`` de propósito). Sem a função, com
+    valor desconhecido ou com exceção: ``SIM`` (fecha), e o log diz o nome da função. Nunca lança."""
     try:
         import apagamento
         funcao = getattr(apagamento, 'pendente_do_caso', None)
-    except Exception:  # noqa: BLE001
-        funcao = None
+    except Exception as erro:  # noqa: BLE001 - na dúvida fecha, e diz por quê
+        log.error('Livro de registros: o módulo apagamento não pôde ser carregado (%s); apagamento.pendente_do_caso vale «sim» e o livro '
+                  'fecha o caso.', type(erro).__name__)
+        return SIM
     if funcao is None:
-        return True
+        if 'sem_funcao' not in _AVISADOS:
+            _AVISADOS.add('sem_funcao')
+            log.warning('Livro de registros: apagamento.pendente_do_caso não existe nesta versão; o livro fecha todos os casos («sim»).')
+        return SIM
     try:
-        return bool(funcao(root, caso))
-    except Exception:  # noqa: BLE001 - não lança, e na dúvida fecha
-        return True
+        resposta = funcao(root, caso)
+    except Exception as erro:  # noqa: BLE001 - a função promete não lançar: se lançar, fecha e vai ao log
+        log.error('Livro de registros: apagamento.pendente_do_caso lançou %s; o caso fica fechado («sim»).', type(erro).__name__)
+        return SIM
+    if isinstance(resposta, str):
+        for valor in (SIM, NAO, NAO_SEI):
+            if str.__eq__(resposta, valor) is True:  # a comparação do próprio str: nenhum valor de verdade da resposta é pedido
+                return valor
+    log.error('Livro de registros: apagamento.pendente_do_caso respondeu um valor desconhecido (%s); o caso fica fechado («sim»).',
+              type(resposta).__name__)
+    return SIM
 
 
 def _bytes(valor: dict) -> bytes:
@@ -152,9 +179,19 @@ def ler_ajustes(root: Path):
 
 
 def estado_do_caso(root: Path, caso: str) -> dict:
-    """``{estado, detalhe}``: ver o docstring do módulo. Só lê."""
-    if _pendente_do_caso(root, caso):
-        return {'estado': 'em_apagamento', 'detalhe': 'o caso tem apagamento pendente (ou o adaptador provisório fecha)'}
+    """``{estado, detalhe}``: ver o docstring do módulo. Só lê. Vê a ficha e o livro **antes** de perguntar pelo apagamento: o que some porque um
+    apagamento começou no meio já tem o manifesto gravado quando a pergunta chega, e não vira «livro ausente»."""
+    visto = _visto(root, caso)
+    pendente = _pendente_do_caso(root, caso)
+    if pendente == SIM:
+        return {'estado': 'em_apagamento', 'detalhe': 'o caso tem apagamento pendente (ou a resposta do apagamento não pôde ser obtida)'}
+    if pendente == NAO_SEI and visto['estado'] == 'nao_ativado':
+        return {'estado': 'apagamento_incerto', 'detalhe': 'há apagamento pendente de apuração desconhecida e o caso não tem ficha de ativação'}
+    return visto
+
+
+def _visto(root: Path, caso: str) -> dict:
+    """O estado pela ficha e pelo livro, sem perguntar pelo apagamento."""
     ficha_estado, ficha = ler_ficha(root, caso)
     if ficha_estado == 'ilegivel':
         return {'estado': 'ficha_ilegivel', 'detalhe': 'a ficha de ativação do caso não pôde ser lida'}
@@ -164,7 +201,7 @@ def estado_do_caso(root: Path, caso: str) -> dict:
             return {'estado': 'inativo', 'detalhe': 'a primeira passada do livro ainda não rodou'}
         return {'estado': 'nao_ativado', 'detalhe': 'o caso não tem ficha de ativação'}
     arquivo = livro._pasta(root, caso) / livro.NOME
-    if not arquivo.exists():
+    if not os.path.exists(arquivo):  # o de os.path não lança num stat negado: o que não se vê falta
         return {'estado': 'livro_ausente', 'detalhe': 'a ficha existe e o livro do caso não'}
     registro, _ = livro._carregar(arquivo)
     with livro._MEMO:
@@ -215,16 +252,17 @@ def planejar_atestados(root: Path, caso: str):
     return atestados, divergentes
 
 
-def ativar_caso(root: Path, caso: str, *, por: str, razao=None, reativar: bool = False) -> dict:
+def ativar_caso(root: Path, caso: str, *, por: str, razao=None, reativar: bool = False, pendente: str | None = None) -> dict:
     """Ativa o livro do caso (ou o completa, se uma queda o deixou pela metade). **Quem chama segura a trava do cadastro.** Recusa se o caso tem
     apagamento pendente, se já está ativado (só o operador, com ``reativar``) ou se a ficha está ilegível (idem). Devolve ``{registros, divergentes, linhas}``.
     Os atestados e a linha de ativação vão num write só, atestados primeiro: uma queda deixa só atestados (a ativação se completa na próxima chamada) ou tudo.
     ``reativar`` **não atesta de novo**: com a ativação já no livro, só refaz a ficha (o livro não aceita atestado depois da ativação, e é assim que uma troca de
-    evento não vira verdade); sem livro, começa um novo."""
+    evento não vira verdade); sem livro, começa um novo. ``pendente``: a resposta de ``_pendente_do_caso`` que quem chama já tem (a passada pergunta uma vez
+    por apuração); sem ela, pergunta aqui. Só ``SIM`` recusa: ``NAO_SEI`` vale ``NAO`` na criação, na primeira passada e para o operador (R6)."""
     livro._pasta(root, caso)
     if not dentro(root, f'casos/{caso}').is_dir():
         raise ValueError('Apuração não encontrada.')
-    if _pendente_do_caso(root, caso):
+    if (_pendente_do_caso(root, caso) if pendente is None else pendente) == SIM:
         raise ValueError('A apuração tem apagamento pendente; o livro não foi ativado.')
     estado, _ = ler_ficha(root, caso)
     if estado != 'ausente' and not reativar:
@@ -310,12 +348,13 @@ def passada_da_subida(root: Path, retomado) -> dict:
     primeira = estado_ajustes == 'ausente'
     resumo = {'rodou': True, 'primeira': primeira, 'ativados': 0, 'em_apagamento': 0, 'pendencias': {'confirmadas': 0, 'abandonadas': 0, 'pendentes': 0}}
     for caso in _casos_no_disco(root):
-        if _pendente_do_caso(root, caso):
+        pendente = _pendente_do_caso(root, caso)  # uma pergunta por apuração: cada uma pode ler a lixeira (aviso da Tranca)
+        if pendente == SIM:
             resumo['em_apagamento'] += 1
             continue
         estado, _ = ler_ficha(root, caso)
         if estado == 'ausente' and primeira:
-            ativar_caso(root, caso, por='primeira_passada')
+            ativar_caso(root, caso, por='primeira_passada', pendente=pendente)
             resumo['ativados'] += 1
         elif estado == 'ok':
             for chave, valor in resolver_pendencias_da_subida(root, caso).items():
