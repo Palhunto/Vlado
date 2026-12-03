@@ -81,6 +81,11 @@ TABELA = 'precos_modelos.json'
 TIPOS = ('entrada_sem_cache', 'cache_leitura', 'saida')
 PRECO_DE = {'entrada_sem_cache': 'entrada', 'cache_leitura': 'cache_leitura', 'saida': 'saida'}
 ESCRITA = re.compile(r'cache_escrita_\d+[mh]')
+# A model priced in two tiers (Claude Haiku 5.5) has, besides its prices, the prices of the high tier and where it starts: a
+# call whose prompt (all its input: uncached, cache reads and cache writes) passes ``acima_de_tokens_prompt`` pays the high
+# tier in everything, the output included.
+FAIXA_ALTA = 'faixa_alta'
+LIMITE_FAIXA = 'acima_de_tokens_prompt'
 CHAVES_ORCAMENTO = ('mensal_por_conta_brl', 'mensal_organizacao_brl', 'mensal_instalacao_brl',
                     'estimativa_minima_tokens', 'execucoes_simultaneas_por_conta',
                     'execucoes_simultaneas_por_organizacao', 'execucoes_simultaneas', 'modelos_permitidos')
@@ -131,6 +136,12 @@ def _inteiro_positivo(valor, nome):
     return valor
 
 
+def _precos_validos(preco) -> bool:
+    return (isinstance(preco, dict) and set(PRECO_DE.values()) <= set(preco)
+            and all(k in PRECO_DE.values() or ESCRITA.fullmatch(k) for k in preco)
+            and all(type(v) in (int, float) and not isinstance(v, bool) and v >= 0 for v in preco.values()))
+
+
 def tabela_precos(root) -> dict:
     """The versioned price table (the data folder's copy wins, else the project's). Validated."""
     caminho = Path(root) / TABELA
@@ -147,11 +158,18 @@ def tabela_precos(root) -> dict:
         if not isinstance(lista, dict):
             raise ValueError(f'{TABELA}: "modelos.{provedor}" deve ser um objeto.')
         for modelo, preco in lista.items():
-            if (not isinstance(preco, dict) or not set(PRECO_DE.values()) <= set(preco)
-                    or any(k not in PRECO_DE.values() and not ESCRITA.fullmatch(k) for k in preco)
-                    or not all(type(v) in (int, float) and not isinstance(v, bool) and v >= 0 for v in preco.values())):
+            base = {k: v for k, v in preco.items() if k != FAIXA_ALTA} if isinstance(preco, dict) else None
+            if not _precos_validos(base):
                 raise ValueError(f'{TABELA}: preço de {modelo} precisa de entrada, cache_leitura e saida, mais '
                                  'cache_escrita_<validade> (5m, 1h, 30m, 12h...), em dólar por milhão de tokens.')
+            if FAIXA_ALTA in preco:
+                alta = preco[FAIXA_ALTA]
+                limite = alta.get(LIMITE_FAIXA) if isinstance(alta, dict) else None
+                precos_altos = {k: v for k, v in alta.items() if k != LIMITE_FAIXA} if isinstance(alta, dict) else None
+                if (type(limite) is not int or limite <= 0 or not _precos_validos(precos_altos)
+                        or set(precos_altos) != set(base)):
+                    raise ValueError(f'{TABELA}: a faixa_alta de {modelo} precisa de {LIMITE_FAIXA} (inteiro positivo) e '
+                                     'dos mesmos tipos de preço da faixa de baixo.')
     cambio = (tabela.get('cambio') or {}).get('brl_por_usd')
     if type(cambio) not in (int, float) or isinstance(cambio, bool) or not cambio > 0:
         raise ValueError(f'{TABELA}: "cambio.brl_por_usd" deve ser um número positivo.')
@@ -218,7 +236,8 @@ def preco_maximo(tabela) -> dict:
     Cache writes of every validity at the highest write price of any validity: a write of an
     unknown model never costs less than the highest the table knows.
     """
-    precos = [p for lista in tabela['modelos'].values() for p in lista.values()]
+    precos = [faixa for lista in tabela['modelos'].values() for p in lista.values()
+              for faixa in (_baixa(p), *((_alta(p),) if FAIXA_ALTA in p else ()))]
     chaves = {k for p in precos for k in p}
     maximo = {k: max(p[k] for p in precos if k in p) for k in chaves}
     escritas = [v for k, v in maximo.items() if ESCRITA.fullmatch(k)]
@@ -287,9 +306,33 @@ def _preco_da_escrita(valor, tipo, tabela=None):
     return (max(todas) if todas else valor['entrada'] * 2), True
 
 
-def custo_usd(uso, valor, tabela=None, estimado=None) -> Decimal:
-    """Dollars of ``uso`` at ``valor`` (prices per million tokens of each kind). ``estimado``, a
-    list, gets True when a cache write was counted at a price the model does not list."""
+def _baixa(valor):
+    return {k: v for k, v in valor.items() if k != FAIXA_ALTA}
+
+
+def _alta(valor):
+    return {k: v for k, v in valor[FAIXA_ALTA].items() if k != LIMITE_FAIXA}
+
+
+def tokens_prompt(uso) -> int:
+    """What the tier counts: all the input of the call, cache reads and cache writes included."""
+    return sum(n for k, n in uso_normalizado(uso).items() if k != 'saida')
+
+
+def faixa(valor, uso, *, alta=False):
+    """(the prices ``uso`` pays, 'baixa' | 'alta' | None): None for a model of one tier. ``alta`` forces the high tier (the
+    estimates, which cannot know the prompt of each call)."""
+    if FAIXA_ALTA not in valor:
+        return valor, None
+    if alta or tokens_prompt(uso) > valor[FAIXA_ALTA][LIMITE_FAIXA]:
+        return _alta(valor), 'alta'
+    return _baixa(valor), 'baixa'
+
+
+def custo_usd(uso, valor, tabela=None, estimado=None, *, alta=False) -> Decimal:
+    """Dollars of ``uso`` at ``valor`` (prices per million tokens of each kind; of the tier the call pays, see ``faixa``).
+    ``estimado``, a list, gets True when a cache write was counted at a price the model does not list."""
+    valor = faixa(valor, uso, alta=alta)[0]
     tokens, total = uso_normalizado(uso), Decimal(0)
     for tipo, quantidade in tokens.items():
         if tipo in PRECO_DE:
@@ -329,11 +372,13 @@ def custo_da_chamada(root, modelo, uso, modelo_cobrado=None) -> dict:
     usd = custo_usd(uso, valor, tabela, suposto)
     estimado = estimado or bool(suposto)
     brl = usd * taxa
+    paga = faixa(valor, uso)[1]
     return {'usd': str(usd.quantize(Decimal('0.000001'), ROUND_HALF_UP)),
             'brl': str(brl.quantize(Decimal('0.000001'), ROUND_HALF_UP)),
             'micro_brl': int((brl * MICRO).to_integral_value(ROUND_HALF_UP)),
             'cambio_brl_por_usd': str(taxa), 'preco_de': usado, 'preco_estimado': estimado,
-            'tabela_vigente_em': tabela['vigente_em'], 'tokens': uso_normalizado(uso)}
+            'tabela_vigente_em': tabela['vigente_em'], 'tokens': uso_normalizado(uso),
+            **({'faixa': paga, 'tokens_prompt': tokens_prompt(uso)} if paga else {})}
 
 
 def estimativa_minima_brl(root, modelo) -> Decimal:
@@ -344,7 +389,7 @@ def estimativa_minima_brl(root, modelo) -> Decimal:
     if valor is None:
         valor = preco_maximo(tabela)  # an unpriced model is counted at the highest prices
     uso = {'entrada': estimativa['entrada'], 'saida': estimativa['saida']}
-    return custo_usd(uso, valor) * cambio(root)
+    return custo_usd(uso, valor, alta=True) * cambio(root)  # a model of two tiers, at the high one (P101 c)
 
 
 # --- estimativa do custo da pergunta (item 4; .maestro/equipe/CONTRATO_CUSTO_ONDA4.md) ---------------------------
@@ -372,13 +417,13 @@ def faixa_por_precos(root, modelo):
     valor = preco(root, modelo, tabela)[1] or preco_maximo(tabela)
     taxa = cambio(root, tabela)
     minima = orcamento['estimativa_minima_tokens']
-    minimo = custo_usd({'entrada': minima['entrada'], 'saida': minima['saida']}, valor) * taxa
+    minimo = custo_usd({'entrada': minima['entrada'], 'saida': minima['saida']}, valor, alta=True) * taxa
     tipica = orcamento.get('estimativa_tipica_tokens')
     if not tipica:
         return minimo, minimo
     cache = int(Decimal(tipica['entrada']) * Decimal(str(tipica['fracao_cache'])))
     maximo = custo_usd({'entrada_sem_cache': tipica['entrada'] - cache, 'cache_leitura': cache,
-                        'saida': tipica['saida']}, valor) * taxa
+                        'saida': tipica['saida']}, valor, alta=True) * taxa
     return minimo, max(minimo, maximo)
 
 

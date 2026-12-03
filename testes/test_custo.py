@@ -7,7 +7,7 @@ administrador; recusa antes de começar e interrupção no meio da pergunta, com
 teto de perguntas simultâneas por conta e no total; lista de modelos permitidos na configuração e
 na pergunta; tabela de preços versionada; rota de leitura do gasto e do saldo.
 """
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 import contextlib
 import http.client
 import json
@@ -33,6 +33,7 @@ import provedor_openai  # noqa: E402
 import test_codex_integracao as integracao  # noqa: E402
 
 SONNET = 'claude-sonnet-5-5'
+HAIKU = 'claude-haiku-5-5'  # two tiers by the prompt of each call (pricing page read on 2026-12-03)
 SOL = 'gpt-6.1-sol'  # GPT Sol 6.1, prices given by the owner on 2026-11-21 (identifier to be confirmed)
 PRECO_OPENAI = {'entrada': 1.25, 'cache_leitura': 0.125, 'cache_escrita_30m': 0.0, 'cache_escrita_12h': 0.0, 'saida': 10.0}
 
@@ -156,12 +157,99 @@ class PrecoTest(Base):
         for _, lista in tabela['modelos'].items():
             for modelo, preco in lista.items():
                 self.assertLessEqual(set(custo.PRECO_DE.values()), set(preco), modelo)
-                self.assertTrue(all(k in custo.PRECO_DE.values() or custo.ESCRITA.fullmatch(k) for k in preco), modelo)
+                self.assertTrue(all(k in custo.PRECO_DE.values() or custo.ESCRITA.fullmatch(k) or k == custo.FAIXA_ALTA
+                                    for k in preco), modelo)
         self.assertEqual(tabela['orcamento_padrao']['modelos_permitidos'], [SONNET, SOL])
         ruim = json.loads(json.dumps(tabela))
         del ruim['modelos']['anthropic'][SONNET]['cache_leitura']
         escrever_json(self.root / custo.TABELA, ruim)
         with self.assertRaisesRegex(ValueError, 'cache_leitura'):
+            custo.tabela_precos(self.root)
+
+
+class FaixasTest(Base):
+    """Claude Haiku 5.5: up to 100 thousand tokens of prompt, one price; above, the whole call pays the high tier."""
+    BAIXA = {'entrada': 0.1, 'cache_leitura': 0.01, 'cache_escrita_5m': 0.125, 'cache_escrita_1h': 0.2, 'saida': 0.5}
+    ALTA = {'entrada': 0.5, 'cache_leitura': 0.05, 'cache_escrita_5m': 0.625, 'cache_escrita_1h': 1.0, 'saida': 2.5}
+
+    def usd(self, precos, uso):
+        tokens = custo.uso_normalizado(uso)
+        return sum(Decimal(n) * Decimal(str(precos[custo.PRECO_DE.get(k, k)])) for k, n in tokens.items()) / custo.MICRO
+
+    def test_a_tabela_traz_as_duas_faixas_da_pagina_publica(self):
+        tabela = ler_json(ROOT / custo.TABELA)
+        haiku = tabela['modelos']['anthropic'][HAIKU]
+        self.assertEqual({k: v for k, v in haiku.items() if k != 'faixa_alta'}, self.BAIXA)
+        self.assertEqual(haiku['faixa_alta'], {'acima_de_tokens_prompt': 100000, **self.ALTA})
+        self.assertIn('pricing.md', tabela['fonte'])
+
+    def test_o_prompt_conta_toda_a_entrada_e_acima_do_limite_a_chamada_inteira_paga_a_faixa_alta(self):
+        _, preco = custo.preco(self.root, HAIKU)
+        for entrada, lidos, escritos_5m, escritos_1h, faixa in (
+                (100000, 0, 0, 0, 'baixa'), (100001, 0, 0, 0, 'alta'), (1000, 99000, 0, 0, 'baixa'), (1000, 99000, 1, 0, 'alta'),
+                (1, 0, 0, 100000, 'alta'), (0, 100000, 0, 0, 'baixa'), (0, 0, 0, 0, 'baixa')):
+            with self.subTest(entrada=entrada, lidos=lidos, escritos_5m=escritos_5m, escritos_1h=escritos_1h):
+                uso = uso_anthropic(entrada=entrada, saida=4000, lidos=lidos, escritos_5m=escritos_5m, escritos_1h=escritos_1h)
+                precos = self.ALTA if faixa == 'alta' else self.BAIXA
+                self.assertEqual(custo.custo_usd(uso, preco), self.usd(precos, uso))  # the output too
+                registro = custo.custo_da_chamada(self.root, HAIKU, uso)
+                self.assertEqual((registro['faixa'], registro['tokens_prompt']), (faixa, entrada + lidos + escritos_5m + escritos_1h))
+                self.assertEqual(Decimal(registro['usd']), self.usd(precos, uso).quantize(Decimal('0.000001'), ROUND_HALF_UP))
+
+    def test_o_modelo_de_uma_faixa_nao_muda_nem_ganha_campo(self):
+        registro = custo.custo_da_chamada(self.root, SONNET, uso_anthropic(lidos=500000))
+        self.assertNotIn('faixa', registro)
+        self.assertNotIn('tokens_prompt', registro)
+        self.assertEqual(registro['usd'], '0.147000')
+
+    def test_a_estimativa_usa_a_faixa_alta(self):
+        self.orcamento(modelos_permitidos=[SONNET, SOL, HAIKU])
+        minima = custo.ler_orcamento(self.root)['estimativa_minima_tokens']
+        alta = self.usd(self.ALTA, {'entrada': minima['entrada'], 'saida': minima['saida']}) * custo.cambio(self.root)
+        self.assertLessEqual(minima['entrada'], 100000)  # by the prompt it would be the low tier
+        self.assertEqual(custo.estimativa_minima_brl(self.root, HAIKU), alta)
+        self.assertEqual(custo.faixa_por_precos(self.root, HAIKU)[0], alta)
+        tipica = custo.ler_orcamento(self.root)['estimativa_tipica_tokens']
+        cache = int(Decimal(tipica['entrada']) * Decimal(str(tipica['fracao_cache'])))
+        uso = {'entrada_sem_cache': tipica['entrada'] - cache, 'cache_leitura': cache, 'saida': tipica['saida']}
+        self.assertEqual(custo.faixa_por_precos(self.root, HAIKU)[1], self.usd(self.ALTA, uso) * custo.cambio(self.root))
+        # A typical question configured below the limit is still estimated at the high tier.
+        self.orcamento(modelos_permitidos=[SONNET, SOL, HAIKU], estimativa_tipica_tokens={'entrada': 95000, 'fracao_cache': 0.1, 'saida': 20000})
+        uso = {'entrada_sem_cache': 85500, 'cache_leitura': 9500, 'saida': 20000}
+        self.assertEqual(custo.faixa_por_precos(self.root, HAIKU)[1], self.usd(self.ALTA, uso) * custo.cambio(self.root))
+        self.assertEqual(custo.estimativa_minima_brl(self.root, SONNET),
+                         self.usd({**self.BAIXA, 'entrada': 2.0, 'saida': 10.0}, {'entrada': minima['entrada'], 'saida': minima['saida']})
+                         * custo.cambio(self.root))
+
+    def test_o_haiku_nao_esta_na_lista_padrao_e_entra_pela_configuracao(self):
+        with self.assertRaisesRegex(ValueError, f'{HAIKU} não está entre os permitidos'):
+            custo.conferir_modelo(self.root, 'anthropic', HAIKU)
+        self.orcamento(modelos_permitidos=[SONNET, SOL, HAIKU])
+        custo.conferir_modelo(self.root, 'anthropic', HAIKU)
+        self.assertIn({'modelo': HAIKU, 'provedor': 'anthropic', 'preco_estimado': False}, custo.modelos_permitidos(self.root))
+
+    def test_o_preco_mais_alto_olha_tambem_a_faixa_alta(self):
+        tabela = ler_json(ROOT / custo.TABELA)
+        tabela['modelos']['anthropic'][HAIKU]['faixa_alta']['saida'] = 99.0
+        self.assertEqual(custo.preco_maximo(tabela)['saida'], 99.0)
+        self.assertNotIn('faixa_alta', custo.preco_maximo(tabela))
+        self.assertNotIn('acima_de_tokens_prompt', custo.preco_maximo(tabela))
+
+    def test_faixa_alta_malformada_recusa_a_tabela(self):
+        for estragar in (lambda f: f.pop('acima_de_tokens_prompt'), lambda f: f.update(acima_de_tokens_prompt=0),
+                         lambda f: f.update(acima_de_tokens_prompt=1.5), lambda f: f.update(acima_de_tokens_prompt=True),
+                         lambda f: f.pop('saida'), lambda f: f.pop('cache_escrita_1h'), lambda f: f.update(cache_escrita_30m=1.0),
+                         lambda f: f.update(saida=-1), lambda f: f.update(outra=1.0), lambda f: f.update(saida='2,5')):
+            tabela = ler_json(ROOT / custo.TABELA)
+            estragar(tabela['modelos']['anthropic'][HAIKU]['faixa_alta'])
+            escrever_json(self.root / custo.TABELA, tabela)
+            with self.subTest(faixa=str(tabela['modelos']['anthropic'][HAIKU]['faixa_alta'])[:80]), \
+                    self.assertRaisesRegex(ValueError, 'faixa_alta de claude-haiku-5-5|preço de claude-haiku-5-5'):
+                custo.tabela_precos(self.root)
+        tabela = ler_json(ROOT / custo.TABELA)
+        tabela['modelos']['anthropic'][HAIKU]['faixa_alta'] = [1]
+        escrever_json(self.root / custo.TABELA, tabela)
+        with self.assertRaisesRegex(ValueError, 'faixa_alta de claude-haiku-5-5'):
             custo.tabela_precos(self.root)
 
 
