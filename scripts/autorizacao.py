@@ -153,7 +153,7 @@ _linhas(MATRIZ, 'caso', 'L', MESA, 'codex-observacoes')
 _linhas(MATRIZ, 'caso+conversa', 'L', MESA, 'codex-corpus-previa codex-caderno-previa codex-diligencias-previa')
 _linhas(MATRIZ, 'caso+conversa', 'E', 'equipe|—|equipe|—|—', 'codex-documentos-cadastrar')
 # 5.9 Achados.
-_linhas(MATRIZ, 'caso', 'L', LEITURA, 'achados-catalogo achados-buscar achados-detalhe achados-evidencia achados-briefing')
+_linhas(MATRIZ, 'caso', 'L', LEITURA, 'achados-catalogo achados-buscar achados-detalhe achados-evidencia achados-briefing achados-fidelidade')
 _linhas(MATRIZ, 'caso', 'B', LEITURA, 'achados-original achados-exportar')
 _linhas(MATRIZ, 'caso', 'E', MESA, 'achados-revisao-salvar')
 # 5.10 Caderno, notas e diligências.

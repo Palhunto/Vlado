@@ -1,0 +1,159 @@
+# Contrato da rota `achados-fidelidade` (Onda 4, entrega 0c, item 1)
+
+Para a tela que mostrará a fidelidade ao corpus de uma revisão (a Lume desenha depois). O código está em
+`scripts/fidelidade.py`; os testes, em `testes/test_fidelidade.py`, numa rodada sintética da Mesa, sem modelo.
+
+## O que mede, e o que não mede
+
+O artigo de base (Hagar, Diakopoulos e Gilbert, "On-Premise AI for the Newsroom", arXiv:2509.25494) mede quatro
+números de fidelidade ao corpus. Esta rota calcula por programa os dois que não exigem julgamento e acrescenta os
+erros da síntese que se veem sem modelo:
+
+| Métrica do artigo | Aqui | Campo |
+|---|---|---|
+| Taxa de citação inválida | medida | `medida.citacoes` |
+| Aderência ao plano | medida | `medida.plano` |
+| Erros que nascem na síntese (5.3) | medidos no que é mecânico | `medida.sintese` |
+| Taxa de suporte | **não medida**: exige julgar cada afirmação | `medida.nao_medido_sem_pessoa.taxa_de_suporte` |
+| Índice de severidade de alucinação (HSI) | **não medido**: exige classificar cada alucinação | `medida.nao_medido_sem_pessoa.indice_de_severidade_de_alucinacao` |
+
+A tela mostra os dois últimos como "não medido sem pessoa" e nunca como número. A revisão da própria IA (r2) não
+é independente e não entra em nenhuma conta.
+
+## Pedido
+
+`POST /api/achados-fidelidade`, com os mesmos cabeçalhos de sessão das outras rotas `achados-*`.
+
+```json
+{"caso": "<id do caso>", "rodada": "R001", "revisao": "r3_sintese"}
+```
+
+- `revisao` é obrigatória e explícita: a rota não escolhe a revisão. As revisões da rodada vêm do catálogo
+  (`achados-catalogo`). Para o painel da rodada, use a revisão mais nova da cadeia; uma revisão sem síntese (como
+  `r1_busca`) é medida também, com `sintese.estado = "sem_sintese"`.
+- Permissão L (leitura), tabela 5.9 do `CONTRATO_CONTAS.md`: dono, editor, repórter e leitor; o convidado não.
+- O servidor confere caso e rodada (formato e lixeira) antes de chamar a rota, como nas outras `achados-*`.
+
+## Resposta
+
+```json
+{"estado": "medido",
+ "arquivo": "saidas/fidelidade/fidelidade_<20 hex>.json",
+ "gravado_agora": true,
+ "medida_sha256": "<64 hex>",
+ "medido_em_utc": "2026-12-03T22:00:00+00:00",
+ "medida": {"...": "abaixo"}}
+```
+
+- `arquivo`: o arquivo derivado da rodada que guarda esta medida (caminho relativo à pasta da rodada). O nome sai
+  do hash da medida: o mesmo pedido sobre os mesmos registros devolve o mesmo arquivo, com `gravado_agora: false`
+  e o `medido_em_utc` da primeira vez. Uma medida diferente (outra revisão, uma rodada que registrou novas chamadas
+  de ferramenta, outra versão de `fidelidade.py`) vira outro arquivo; nenhum arquivo é reescrito.
+- Se já existe um arquivo com o nome e outro conteúdo, ele é preservado: `arquivo` vem `null` e `aviso` explica.
+- A rota não grava registro de consulta e não muda nenhum outro arquivo da rodada (há teste disso).
+- Chame sob demanda (ao abrir o painel), sem repetir em intervalo: numa rodada em andamento cada nova chamada de
+  ferramenta muda a medida e gera outro arquivo.
+
+Erros (HTTP 400, com a mensagem): revisão ausente, inválida ou inexistente; `registros.json` da revisão divergente
+do hash do seu manifesto; briefing da revisão ausente ou com hash divergente; caso ou rodada inexistente ou na
+lixeira. Nesses casos nada é medido nem gravado.
+
+## `medida`
+
+Convenção: `null` quer dizer "sem medida" (faltou o registro de que a conta depende) e nunca zero. Taxas vão de 0
+a 1, com quatro casas, e vêm sempre com as contagens; mostre `invalidas/total` ao lado da porcentagem. Listas de
+itens vêm cortadas em 200; as contagens são sempre inteiras.
+
+- `aviso`: o texto que a tela mostra junto da medida (medida por programa; não julga sentido nem qualidade).
+- `entrada`: a identidade do que foi medido: `registros_sha256` da revisão, `snapshot_sha256` da rodada, o índice
+  (`geracao`, `indice_id`, `banco_sha256`, ou `erro` quando o índice não abre), os registros de ferramenta
+  (`registros`, `ilegiveis`, `sha256`), de onde veio a ligação entre evidência e `[fonte:...]`
+  (`referencias_por_evidencia`: `estado_do_fluxo`, `leituras_registradas` ou `null`) e os artefatos do `plano` e do
+  `briefing` (`arquivo`, `sha256`).
+
+### `citacoes` (taxa de citação inválida)
+
+`total`, `invalidas`, `taxa_invalida`: a soma das três conferências abaixo (a de fontes só entra quando medida).
+
+- `evidencias`: cada evidência dos achados da revisão, conferida contra o índice congelado pela mesma regra da
+  publicação: o localizador existe e o trecho está nas linhas citadas da passagem indexada.
+  `total`, `conferidas`, `validas`, `invalidas`, `taxa_invalida`, `visuais` (válidas pela página e região, sem
+  trecho: conferir no original), `nao_conferidas` (indexadas sem índice disponível; fora da taxa) e `itens`
+  (`evidencia_id`, `documento_id`, `motivo`, `detalhe`). Motivos:
+  - `fonte_divergente`: o original ou a fonte textual não é o congelado na rodada (arquivo, documento ou hash);
+  - `passagem_inexistente`: a referência do índice não existe nesta geração;
+  - `localizador_divergente`: a passagem é de outro documento, fonte ou página;
+  - `localizador_fora_da_passagem`: as linhas citadas saem da passagem indexada;
+  - `localizador_inexistente`: página, unidade ou linhas que não existem na fonte;
+  - `trecho_fora_da_passagem`: o trecho literal não está nas linhas citadas;
+  - `indice_divergente`: a passagem confere, mas a identidade do índice gravada na evidência é de outro índice;
+  - `localizador_visual_invalido`: página, região ou célula que não existe ou não cabe no formato;
+  - `outro`.
+- `fontes_no_briefing`: cada `[fonte:...]` do briefing (cada ocorrência conta) contra as leituras que a rodada
+  registrou (`ler`, `texto`, `imagem`). `estado`: `medido`, `sem_sintese` ou `sem_registro_de_ferramentas` (rodada
+  sem registros das chamadas: `invalidas` e `taxa_invalida` vêm `null`). Motivos: `fonte_so_devolvida_pela_busca`
+  (a busca devolveu, ninguém leu), `fonte_inexistente`, `passagem_inexistente`.
+- `documentos_no_texto`: IDs no formato dos do corpus (D001, W001) escritos no briefing fora das marcas; inválido o
+  que não existe no corpus (`documento_inexistente`).
+
+### `plano` (aderência ao plano)
+
+`estado`: `medido`, `sem_plano` (rodada sem plano aceito) ou `plano_divergente` (o arquivo do plano não confere
+com o hash que o fluxo guardou). `artefato`: o plano medido.
+
+- `frentes`: uma por frente do plano (`numero`, `titulo`, `documentos`, `achados`, `achados_no_briefing`,
+  `consultas_planejadas`, `consultas_nao_feitas`, `sem_achado`). Uma frente começa na linha que diz "Frente"
+  (título, item ou negrito); sem nenhuma, nos itens numerados do primeiro nível; sem os dois, o plano inteiro é uma
+  frente. `sem_achado` é `null` quando a frente não nomeia documento do corpus (pelo ID ou pelo nome do arquivo).
+- `frentes_total`, `frentes_com_documento`, `frentes_sem_achado`, `taxa_frentes_sem_achado` (sobre as frentes com
+  documento).
+- `documentos_do_plano`, `documentos_sem_achado`, `taxa_documentos_sem_achado`, `documentos_sem_leitura` (nenhuma
+  leitura registrada; `null` sem registros de ferramenta).
+- `consultas_planejadas` (quantas), `consultas_nao_feitas` (as do plano entre aspas que nenhuma busca da rodada
+  contém, palavra por palavra) e `taxa_consultas_nao_feitas`.
+
+### `sintese` (erros que nascem na síntese)
+
+`estado`: `medido` ou `sem_sintese`. `briefing`: o artefato medido.
+
+- `marcas`: quantas marcas `[A001@v1]` há (cada marca uma vez por seção).
+- `marca_sem_incluido`: `total` e `itens` (`marca`, `secao`: `texto` ou `lista`, `motivo`): `achado_inexistente`,
+  `destino_<destino>` (pendência, retirado, fora do briefing, substituído), `versao_sem_destino`, `sem_destino`.
+- `incluidos`: quantos achados estão incluídos no briefing.
+- `incluido_so_na_lista`: incluídos cuja marca (ou "A001 v1") só aparece na lista "Outros achados sustentados".
+- `incluido_sem_marca`: incluídos sem marca no texto principal nem na lista.
+- `incluido_sem_fonte_no_texto`: incluídos sem a `[fonte:...]` de nenhuma evidência de suporte no texto principal
+  (`null` sem a ligação entre evidência e fonte).
+- `fontes_sem_evidencia`: `[fonte:...]` do briefing que não é de evidência nenhuma da revisão (`null` idem).
+- `erros`: a soma dos cinco acima.
+
+### `nao_medido_sem_pessoa`
+
+`taxa_de_suporte` e `indice_de_severidade_de_alucinacao`, cada um com `estado: "não medido sem pessoa"` e
+`motivo`. Nenhum número.
+
+## Limites (para a tela dizer)
+
+- Citação válida não prova que o trecho sustenta a redação; isso é a taxa de suporte, que fica com a pessoa.
+- A página escrita por extenso no briefing ("p. 3") não é conferida: pode ser a numeração impressa, não a página
+  física do PDF.
+- Frentes e documentos do plano se reconhecem pelo texto: um plano escrito de outro jeito pode ter frentes sem
+  documento identificável (`sem_achado: null`).
+- "Devolvida pela busca" é o que está no registro da chamada, que guarda o resultado inteiro, mesmo quando o que
+  foi ao modelo saiu cortado no limite de caracteres da resposta da ferramenta.
+
+## Comando
+
+```
+python scripts/fidelidade.py --caso <id> --rodada R001 --revisao r3_sintese [--gravar]
+python scripts/fidelidade.py --caso <id> --todas --gravar
+```
+
+`--todas` mede cada rodada do caso na revisão mais nova da cadeia; `--gravar` guarda o arquivo derivado como a rota.
+
+## O que ainda não está ligado
+
+- Nada mede sozinho ao publicar: a medida nasce na primeira leitura pela rota ou pelo comando. Ligar à
+  publicação é decisão do Maestro (custo de tempo na publicação e risco de uma falha da medida atrapalhar a
+  publicação).
+- A tela.

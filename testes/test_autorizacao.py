@@ -36,6 +36,7 @@ SO_ADMIN = (
     'lixeira-alcance', 'lixeira-apagar', 'ia-config', 'ia-config-salvar', 'analises', 'buscar', 'ler', 'cobertura',
     'original', 'achados-catalogo', 'achados-buscar', 'achados-detalhe', 'achados-evidencia', 'achados-original',
     'achados-exportar', 'achados-briefing', 'achados-revisao-salvar', 'apuracao-listar', 'apuracao-notas',
+    'achados-fidelidade',
     'apuracao-nota', 'apuracao-nota-salvar', 'apuracao-exportar', 'apuracao-original', 'caderno-documentos',
     'caderno-listar', 'caderno-detalhe', 'caderno-salvar', 'caderno-cruzar', 'caderno-exportar', 'caderno-original',
     'diligencias-listar', 'diligencias-criar', 'diligencias-atualizar', 'diligencias-responder',

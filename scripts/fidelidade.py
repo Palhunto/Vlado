@@ -1,0 +1,716 @@
+"""Fidelidade ao corpus de uma revisão publicada, medida por programa e sem modelo (Onda 4, entrega 0c, item 1).
+
+O artigo de base (Hagar, Diakopoulos e Gilbert, "On-Premise AI for the Newsroom", arXiv:2509.25494) mede só a
+fidelidade ao corpus, com quatro números: a taxa de suporte de cada afirmação, o índice de severidade de alucinação
+(HSI), a taxa de citação inválida e a aderência ao plano. Este módulo mede, por revisão de uma rodada, o que um
+programa confere nos registros da própria rodada, sem julgar o sentido de nada:
+
+- ``citacoes``, a taxa de citação inválida. Cada evidência dos achados é conferida contra o índice congelado da
+  rodada, pela mesma regra da publicação (``registros_achados.conferir_evidencia``, sem gravar registro de
+  consulta): o localizador existe (passagem, página e linhas) e o trecho está na passagem indexada. Cada
+  ``[fonte:...]`` do briefing tem de ser uma leitura que a rodada registrou (``ler``, ``texto`` ou ``imagem``), e
+  cada ID de documento escrito no texto do briefing (``D001``) tem de existir no corpus.
+- ``plano``, a aderência ao plano. As frentes do plano aceito e os documentos candidatos que ele nomeia (pelo ID
+  ou pelo nome do arquivo); os que ficaram sem achado; e as consultas entre aspas do plano que nenhuma busca da
+  rodada fez.
+- ``sintese``, os erros que só nascem na síntese e se veem sem modelo: a marca ``[A001@v1]`` de um achado que não
+  está incluído (inexistente, versão que não é a da decisão, pendência, retirado, fora do briefing); o achado
+  incluído cuja marca só aparece na lista "Outros achados sustentados"; o incluído sem marca; o incluído sem a
+  ``[fonte:...]`` do seu suporte no texto principal; e a ``[fonte:...]`` que não é de evidência publicada nenhuma.
+- ``nao_medido_sem_pessoa``: a taxa de suporte e o HSI exigem julgar cada afirmação e ficam como "não medido sem
+  pessoa". A revisão da própria IA (r2) não é independente e não vira taxa.
+
+De onde vem cada coisa: a revisão pedida (``registros.json``, conferido contra o hash do manifesto da revisão), as
+entradas congeladas da rodada, o índice SQLite da rodada (só leitura), os registros das chamadas de ferramenta do
+modelo (``saidas/codex_ferramenta_N.json``, que o backend grava antes de responder ao modelo; o modelo não os
+escreve), o estado do fluxo (``saidas/codex_fluxo_estado.json``, para as referências de cada evidência) e os
+artefatos do plano e da síntese, conferidos por hash. Nada aqui chama modelo, abre a rede ou grava registro de
+consulta. ``gravar`` põe o resultado num arquivo NOVO em ``saidas/fidelidade/``, com o nome pelo hash da medida: a
+mesma medida não se grava duas vezes, e uma medida diferente (outra revisão, outra versão deste módulo, um arquivo
+da rodada que mudou) vira outro arquivo. Nenhuma saída bruta é reescrita.
+
+Limites (mecânicos, nos testes): citação válida aqui não prova que o trecho sustenta a redação; o ID de documento
+só se reconhece no formato dos IDs do corpus (letra e três ou mais algarismos); a página escrita por extenso no
+briefing ("p. 3") não é conferida, porque pode ser a numeração impressa e não a página física do PDF; as frentes
+do plano se reconhecem pela palavra "Frente" ou, sem ela, pelos itens numerados do primeiro nível; e a busca
+"devolveu" uma passagem quando ela está no registro da ferramenta, que guarda o resultado inteiro, mesmo quando o
+que foi ao modelo saiu cortado no limite de caracteres da resposta da ferramenta.
+"""
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import re
+import sqlite3
+import sys
+import unicodedata
+
+from comum import ROOT, dentro, documentos_e_capturas, escrever_json, ler_json, pedido, sha256
+from indice_sqlite import ID_CASO, ID_RODADA, _conexao, _entradas, caminho_rodada, ler_passagem
+import lixeira
+from registros_achados import (COM_BRIEFING, _fontes, base, citado_na_lista, conferir_evidencia, identificador,
+                               listar, secao_fora_do_briefing, validar_esquema)
+
+ESQUEMA = 1
+IMPLEMENTACAO = 'fidelidade-1.0.0'
+PASTA = 'saidas/fidelidade'
+MAXIMO_ITENS = 200  # itens listados por conferência; as contagens são sempre inteiras
+GERACAO_PADRAO = 'v1'
+NAO_MEDIDO = 'não medido sem pessoa'
+AVISO = ('Medida por programa, sem modelo, sobre os registros desta rodada: conta o que se confere mecanicamente. '
+         'Não julga se o trecho sustenta a redação nem a qualidade jornalística; a conferência humana continua.')
+
+_RE_MARCA = re.compile(r'\[(A[0-9]{3,})@v([1-9][0-9]*)\]')
+_RE_FONTE = re.compile(r'\[fonte:([^\]\n]*)\]')
+_RE_ID_FORMATO = re.compile(r'[A-Z][0-9]{3,}')
+_RE_TITULO_MD = re.compile(r'^\s{0,3}(#{1,6})\s')
+_RE_INICIO_FRENTE = re.compile(r'^\s{0,3}(?:#{1,6}\s*|[-*+]\s+|[0-9]+[.)]\s+)?(?:\*\*|__)?\s*'
+                               r'(?:frente|front|search front|linha de busca)\b', re.I)
+_RE_ITEM_NUMERADO = re.compile(r'^[0-9]+[.)]\s+\S')
+_RE_CONSULTA = re.compile(r'"([^"\n]{2,200})"|“([^”\n]{2,200})”')
+_ERROS_DE_LEITURA = (ValueError, KeyError, TypeError, OSError, sqlite3.Error)
+
+
+def _taxa(parte, todo):
+    return round(parte / todo, 4) if todo else None
+
+
+def _normal(texto):
+    """Sem acento, em minúsculas e com os espaços juntados: a comparação de nomes e consultas."""
+    sem_acento = ''.join(c for c in unicodedata.normalize('NFKD', texto) if not unicodedata.combining(c))
+    return ' '.join(sem_acento.casefold().split())
+
+
+def _palavras(texto):
+    return set(re.findall(r'\w+', _normal(texto)))
+
+
+def _limitar(itens):
+    return list(itens)[:MAXIMO_ITENS]
+
+
+# --- leitura dos registros da rodada ------------------------------------------------------------------------------
+
+def _ler_revisao(run, caso, rodada, revisao):
+    """``registros.json`` da revisão pedida, conferido contra o hash do manifesto dela e contra o esquema. Não
+    revalida a cadeia inteira (``registros_achados.carregar``): uma evidência inválida é o que se quer medir, e
+    ``carregar`` recusaria a revisão inteira por causa dela."""
+    identificador(revisao)
+    pasta = dentro(base(run), f'revisoes/{revisao}')
+    if not pasta.is_dir():
+        raise ValueError('Revisão inexistente nesta rodada.')
+    caminho_manifesto = dentro(pasta, 'manifesto.json')
+    if not caminho_manifesto.is_file():
+        raise ValueError('Manifesto da revisão ausente; nada foi medido.')
+    manifesto = ler_json(caminho_manifesto)
+    caminho = dentro(pasta, 'registros.json')
+    bruto = caminho.read_bytes() if caminho.is_file() else None
+    if bruto is None or hashlib.sha256(bruto).hexdigest() != manifesto.get('registros_sha256'):
+        raise ValueError('registros.json da revisão ausente ou divergente do manifesto; nada foi medido.')
+    data = json.loads(bruto.decode('utf-8-sig'))
+    validar_esquema(data)
+    if ((data['caso_id'], data['rodada'], data['revisao']) != (caso, rodada, revisao)
+            or (manifesto.get('caso_id'), manifesto.get('rodada'), manifesto.get('revisao')) != (caso, rodada, revisao)):
+        raise ValueError('A revisão pertence a outro caso ou rodada.')
+    return data, manifesto
+
+
+def ferramentas_da_rodada(run):
+    """O que as chamadas de ferramenta do modelo desta rodada devolveram, dos registros que o backend grava
+    (``saidas/codex_ferramenta_N.json``). Só a chamada que deu certo tem registro; uma busca com erro de consulta
+    fica registrada sem resultados.
+
+    ``buscas``: as consultas, na ordem. ``devolvidas``: referência de rodada de cada passagem que uma busca devolveu.
+    ``lidas``: referência de rodada de cada leitura (``ler``, que traz a unidade inteira; ``texto``; ``imagem``)."""
+    caminhos = sorted((run / 'saidas').glob('codex_ferramenta_*.json'))
+    resumo = hashlib.sha256()
+    info = {'registros': len(caminhos), 'ilegiveis': 0, 'buscas': [], 'devolvidas': {}, 'lidas': {}}
+    for caminho in caminhos:
+        bruto = caminho.read_bytes()
+        resumo.update(caminho.name.encode('utf-8') + b'\0' + hashlib.sha256(bruto).digest())
+        try:
+            registro = json.loads(bruto.decode('utf-8-sig'))
+        except ValueError:
+            info['ilegiveis'] += 1
+            continue
+        if not isinstance(registro, dict):
+            info['ilegiveis'] += 1
+            continue
+        acao = registro.get('acao')
+        resultado = registro.get('resultado') if isinstance(registro.get('resultado'), dict) else {}
+        argumentos = registro.get('argumentos') if isinstance(registro.get('argumentos'), dict) else {}
+        if acao == 'buscar':
+            consulta = resultado.get('consulta_recebida')
+            consulta = consulta if isinstance(consulta, str) else argumentos.get('consulta')
+            if isinstance(consulta, str):
+                info['buscas'].append(consulta)
+            for hit in resultado.get('resultados') or []:
+                if isinstance(hit, dict) and isinstance(hit.get('referencia'), str):
+                    info['devolvidas'].setdefault(hit['referencia'], {
+                        'documento_id': hit.get('documento_id'), 'pagina_pdf': hit.get('pagina_pdf'),
+                        'referencia_sqlite': hit.get('referencia_sqlite')})
+        elif acao == 'ler':
+            passagem = resultado.get('passagem') if isinstance(resultado.get('passagem'), dict) else {}
+            if isinstance(passagem.get('referencia'), str):
+                info['lidas'][passagem['referencia']] = {
+                    'acao': 'ler', 'documento_id': passagem.get('documento_id'),
+                    'pagina_pdf': passagem.get('pagina_pdf'), 'referencia_sqlite': passagem.get('referencia_sqlite')}
+        elif acao in ('texto', 'imagem') and isinstance(resultado.get('referencia'), str):
+            info['lidas'][resultado['referencia']] = {
+                'acao': acao, 'documento_id': resultado.get('documento_id'),
+                'pagina_pdf': argumentos.get('pagina') if acao == 'imagem' else None, 'referencia_sqlite': None}
+    info['sha256'] = resumo.hexdigest()
+    return info
+
+
+def _estado_do_fluxo(run, caso, rodada):
+    """O estado que o backend grava a cada etapa (``Fluxo.checkpoint``); vazio quando falta ou é de outra rodada."""
+    caminho = run / 'saidas/codex_fluxo_estado.json'
+    try:
+        estado = ler_json(caminho) if caminho.is_file() else {}
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(estado, dict) or estado.get('caso') != caso or estado.get('rodada') != rodada:
+        return {}
+    return estado
+
+
+def _plano_aceito(run, estado):
+    """O plano que a etapa ``plano`` aceitou (conferido pelo hash que o estado do fluxo guardou); numa rodada do agente
+    de chat, o ``02_plano.md``. Devolve (identidade, texto); texto None quando o arquivo diverge."""
+    artefato = (estado.get('etapas') or {}).get('plano') if isinstance(estado.get('etapas'), dict) else None
+    if isinstance(artefato, dict) and isinstance(artefato.get('arquivo'), str):
+        try:
+            caminho = dentro(run, artefato['arquivo'])
+        except ValueError:
+            caminho = None
+        if caminho is not None and caminho.is_file() and sha256(caminho) == artefato.get('sha256'):
+            return {'arquivo': artefato['arquivo'], 'sha256': artefato['sha256']}, caminho.read_text(encoding='utf-8-sig')
+        return {'arquivo': artefato['arquivo'], 'sha256': artefato.get('sha256'), 'divergente': True}, None
+    for relativo in ('02_plano.md', 'saidas/02_plano.md'):
+        caminho = dentro(run, relativo)
+        if caminho.is_file():
+            return {'arquivo': relativo, 'sha256': sha256(caminho)}, caminho.read_text(encoding='utf-8-sig')
+    return None, None
+
+
+def _briefing(run, data):
+    """O artefato da síntese desta revisão (briefing ou insuficiência): o do último evento ``sintese`` da procedência.
+    (None, None) quando a revisão não tem síntese; recusa o arquivo que diverge do hash registrado."""
+    eventos = [e for e in data['procedencia'] if e['etapa'] == 'sintese']
+    if not eventos:
+        return None, None
+    por_arquivo = {a['arquivo']: a for a in data['artefatos']}
+    candidatos = [por_arquivo[p] for p in eventos[-1]['artefatos']
+                  if p in por_arquivo and por_arquivo[p]['tipo'] in ('briefing', 'insuficiencia')]
+    if not candidatos:
+        return None, None
+    artefato = candidatos[-1]
+    caminho = dentro(run, artefato['arquivo'])
+    if not caminho.is_file() or sha256(caminho) != artefato['sha256']:
+        raise ValueError('Briefing da revisão ausente ou com hash divergente; nada foi medido.')
+    return ({'arquivo': artefato['arquivo'], 'sha256': artefato['sha256'], 'tipo': artefato['tipo']},
+            caminho.read_text(encoding='utf-8-sig'))
+
+
+def referencias_por_evidencia(data, estado, ferramentas):
+    """{E-ID: referência de rodada}: a do estado do fluxo, que é a que a síntese conferiu; sem ele (rodada antiga ou
+    estado perdido), a das leituras ``ler`` registradas, pela referência nativa do índice de cada evidência."""
+    salvas = estado.get('referencias_por_evidencia')
+    if isinstance(salvas, dict) and salvas:
+        return {k: v for k, v in salvas.items() if isinstance(k, str) and isinstance(v, str)}
+    nativas = {l['referencia_sqlite']: ref for ref, l in ferramentas['lidas'].items() if l.get('referencia_sqlite')}
+    mapa = {}
+    for evidencia in data['evidencias']:
+        indice = evidencia.get('indice')
+        if isinstance(indice, dict) and indice.get('referencia') in nativas:
+            mapa[evidencia['id']] = nativas[indice['referencia']]
+    return mapa
+
+
+# --- citações (taxa de citação inválida) --------------------------------------------------------------------------
+
+# Recusas de ``registros_achados._conferir_evidencia`` que dizem o motivo sozinhas (pelo começo da mensagem). As
+# demais recusas de uma evidência indexada se classificam relendo a passagem (``motivo_da_evidencia``).
+_MOTIVO_PELA_MENSAGEM = (
+    (('Original fora do snapshot', 'Fonte/artefato indisponível', 'Fonte textual fora do snapshot'), 'fonte_divergente'),
+    (('Texto requer intervalo', 'Evidência indexada sem identidade', 'Página/unidade textual',
+      'Intervalo de linhas inválido'), 'localizador_inexistente'),
+)
+
+
+def motivo_da_evidencia(evidencia, erro, ler):
+    """Por que uma evidência que a conferência recusou (com ``erro``) é inválida. ``ler(referencia_nativa)`` devolve a
+    passagem do índice (``ler_passagem`` sem registro) ou levanta quando ela não existe. Motivos: fonte_divergente,
+    passagem_inexistente, localizador_divergente, localizador_fora_da_passagem, localizador_inexistente,
+    trecho_fora_da_passagem, indice_divergente, localizador_visual_invalido e outro."""
+    mensagem = str(erro)
+    for comecos, motivo in _MOTIVO_PELA_MENSAGEM:
+        if mensagem.startswith(comecos):
+            return motivo
+    if evidencia.get('modo') == 'visual':
+        return 'localizador_visual_invalido'
+    indice = evidencia.get('indice')
+    if evidencia.get('modo') != 'indexada' or not isinstance(indice, dict):
+        return 'trecho_fora_da_passagem' if mensagem.startswith('Trecho literal') else 'outro'
+    try:
+        resultado = ler(indice.get('referencia'))
+    except _ERROS_DE_LEITURA:
+        return 'passagem_inexistente'
+    try:
+        passagem, local = resultado['passagem'], evidencia['localizador']
+        if (passagem.get('documento_id') != evidencia.get('documento_id')
+                or passagem.get('fonte_textual') != evidencia.get('fonte_textual')
+                or passagem.get('pagina_pdf') != local.get('pagina_pdf')):
+            return 'localizador_divergente'
+        inicio, fim = local['linha_inicio'], local['linha_fim']
+        if not (type(inicio) is int and type(fim) is int and passagem['linha_inicio'] <= inicio <= fim <= passagem['linha_fim']):
+            return 'localizador_fora_da_passagem'
+        linhas = {x['linha']: x['texto'] for x in resultado['unidade_completa']}
+        selecionado = '\n'.join(linhas.get(n, '') for n in range(inicio, fim + 1))
+        trecho = evidencia.get('trecho')
+        if not isinstance(trecho, str) or not trecho.strip() or trecho not in selecionado:
+            return 'trecho_fora_da_passagem'
+    except (KeyError, TypeError, AttributeError):
+        return 'localizador_fora_da_passagem'
+    return 'indice_divergente'
+
+
+def medir_evidencias(evidencias, conferir, ler, indice_disponivel=True):
+    """Cada evidência dos achados pela regra da publicação. ``conferir(evidencia)`` levanta quando ela é inválida.
+    Sem índice, as evidências indexadas ficam ``nao_conferidas`` (não contam como inválidas)."""
+    itens, validas, visuais, nao_conferidas = [], 0, 0, 0
+    for evidencia in evidencias:
+        if evidencia.get('modo') == 'indexada' and not indice_disponivel:
+            nao_conferidas += 1
+            continue
+        try:
+            conferir(evidencia)
+        except _ERROS_DE_LEITURA as exc:
+            itens.append({'evidencia_id': evidencia.get('id'), 'documento_id': evidencia.get('documento_id'),
+                          'motivo': motivo_da_evidencia(evidencia, exc, ler), 'detalhe': str(exc)[:200]})
+            continue
+        validas += 1
+        visuais += evidencia.get('modo') == 'visual'
+    conferidas = len(evidencias) - nao_conferidas
+    return {'total': len(evidencias), 'conferidas': conferidas, 'validas': validas, 'invalidas': len(itens),
+            'taxa_invalida': _taxa(len(itens), conferidas), 'visuais': visuais, 'nao_conferidas': nao_conferidas,
+            'itens': _limitar(itens),
+            'observacao': 'Evidência visual: o programa confere a página e a região, não o trecho; conferir no original.'}
+
+
+def medir_fontes_do_briefing(texto, ferramentas, existe_no_indice):
+    """Cada ``[fonte:...]`` do briefing (cada ocorrência é uma citação) contra as leituras registradas da rodada.
+    ``existe_no_indice(referencia_nativa)``: True, False ou None (índice indisponível)."""
+    ocorrencias = Counter(m.strip() for m in _RE_FONTE.findall(texto))
+    total = sum(ocorrencias.values())
+    if not ferramentas['registros']:
+        return {'estado': 'sem_registro_de_ferramentas', 'total': total, 'invalidas': None, 'taxa_invalida': None,
+                'itens': []}
+    itens, invalidas = [], 0
+    for referencia, vezes in sorted(ocorrencias.items()):
+        lida = ferramentas['lidas'].get(referencia)
+        if lida is not None:
+            if not (lida['acao'] == 'ler' and lida.get('referencia_sqlite')
+                    and existe_no_indice(lida['referencia_sqlite']) is False):
+                continue
+            motivo = 'passagem_inexistente'
+        elif referencia in ferramentas['devolvidas']:
+            motivo = 'fonte_so_devolvida_pela_busca'
+        else:
+            motivo = 'fonte_inexistente'
+        invalidas += vezes
+        itens.append({'referencia': referencia[:80], 'ocorrencias': vezes, 'motivo': motivo})
+    return {'estado': 'medido', 'total': total, 'invalidas': invalidas, 'taxa_invalida': _taxa(invalidas, total),
+            'itens': _limitar(itens)}
+
+
+def medir_documentos_no_texto(texto, ids_do_corpus):
+    """IDs no formato dos do corpus (letra maiúscula e três ou mais algarismos, como D001 e W001) escritos no
+    briefing fora das marcas ``[A...@v...]`` e ``[fonte:...]``; inválido o que não existe no corpus. As letras A e E
+    são dos achados e das evidências e ficam de fora."""
+    letras = sorted({i[0] for i in ids_do_corpus if _RE_ID_FORMATO.fullmatch(i)} - {'A', 'E'})
+    if not letras:
+        return {'total': 0, 'invalidas': 0, 'taxa_invalida': None, 'itens': []}
+    limpo = _RE_FONTE.sub(' ', _RE_MARCA.sub(' ', texto))
+    citados = Counter(re.findall(r'(?<![\w-])([' + ''.join(letras) + r'][0-9]{3,})(?![\w-])', limpo))
+    ausentes = {i: n for i, n in citados.items() if i not in ids_do_corpus}
+    invalidas = sum(ausentes.values())
+    return {'total': sum(citados.values()), 'invalidas': invalidas, 'taxa_invalida': _taxa(invalidas, sum(citados.values())),
+            'itens': _limitar({'documento_id': i, 'ocorrencias': n, 'motivo': 'documento_inexistente'}
+                              for i, n in sorted(ausentes.items()))}
+
+
+# --- plano (aderência) --------------------------------------------------------------------------------------------
+
+def frentes_do_plano(texto):
+    """As frentes de busca do plano, em blocos de texto. Cada linha que abre uma "Frente" (título, item de lista ou
+    negrito) começa um bloco; sem nenhuma, cada item numerado do primeiro nível; sem os dois, o plano inteiro é um
+    bloco só. Um bloco termina na frente seguinte ou, antes dela, num título de nível igual ou maior que o dele (ou
+    em qualquer título, quando a frente abriu num item de lista)."""
+    linhas = texto.splitlines()
+    inicios = [i for i, linha in enumerate(linhas) if _RE_INICIO_FRENTE.match(linha)]
+    if not inicios:
+        inicios = [i for i, linha in enumerate(linhas) if _RE_ITEM_NUMERADO.match(linha)]
+    if not inicios:
+        return [texto] if texto.strip() else []
+    blocos = []
+    for n, inicio in enumerate(inicios):
+        fim = inicios[n + 1] if n + 1 < len(inicios) else len(linhas)
+        proprio = _RE_TITULO_MD.match(linhas[inicio])
+        for j in range(inicio + 1, fim):
+            titulo = _RE_TITULO_MD.match(linhas[j])
+            if titulo and (proprio is None or len(titulo.group(1)) <= len(proprio.group(1))):
+                fim = j
+                break
+        blocos.append('\n'.join(linhas[inicio:fim]))
+    return blocos
+
+
+def _titulo(bloco):
+    primeira = next((linha for linha in bloco.splitlines() if linha.strip()), '')
+    limpa = re.sub(r'^\s*(?:#{1,6}\s*|[-*+]\s+|[0-9]+[.)]\s+)?', '', primeira).replace('**', '').replace('__', '')
+    return limpa.strip()[:120]
+
+
+def nomes_dos_documentos(documentos):
+    """[{'id', 'nomes'}]: os nomes pelos quais um texto pode citar cada documento do corpus. O nome do arquivo
+    inteiro sempre; sem a extensão, só quando tem cara de nome de arquivo (6 ou mais caracteres com algarismo, "_",
+    "-" ou "."), para uma palavra comum como "contrato" não virar citação."""
+    saida = []
+    for documento in documentos:
+        nomes = set()
+        for bruto in (documento.get('arquivo'), documento.get('nome_recebido')):
+            if not isinstance(bruto, str) or not bruto or bruto.startswith(('http://', 'https://')):
+                continue
+            nome = Path(bruto).name
+            nomes.add(_normal(nome))
+            raiz = Path(nome).stem
+            if len(raiz) >= 6 and re.search(r'[0-9_.-]', raiz):
+                nomes.add(_normal(raiz))
+        saida.append({'id': documento['id'], 'nomes': sorted(n for n in nomes if n)})
+    return saida
+
+
+def documentos_citados(texto, documentos):
+    """IDs do corpus que o texto cita, pelo ID (como palavra) ou por um dos nomes de ``nomes_dos_documentos``."""
+    normal = _normal(texto)
+    citados = set()
+    for documento in documentos:
+        if re.search(r'(?<![\w-])' + re.escape(documento['id']) + r'(?![\w-])', texto) or any(
+                nome in normal for nome in documento['nomes']):
+            citados.add(documento['id'])
+    return sorted(citados)
+
+
+def consultas_planejadas(bloco):
+    vistas = []
+    for grupo in _RE_CONSULTA.findall(bloco):
+        consulta = next(g for g in grupo if g).strip()
+        if _palavras(consulta) and consulta not in vistas:
+            vistas.append(consulta)
+    return vistas
+
+
+def consulta_feita(planejada, buscas):
+    """A consulta do plano foi feita quando todas as palavras dela estão numa mesma busca da rodada (a ordem, as aspas
+    e os operadores da busca não contam)."""
+    palavras = _palavras(planejada)
+    return any(palavras <= _palavras(b) for b in buscas)
+
+
+def medir_plano(texto, documentos, achados_por_documento, no_briefing, buscas, lidos):
+    """Aderência ao plano. ``documentos``: de ``nomes_dos_documentos``. ``achados_por_documento``: {doc: {A-ID}} pelas
+    evidências; ``no_briefing``: os A-ID incluídos ou fora do briefing; ``buscas``: as consultas da rodada (None sem
+    registro de ferramentas); ``lidos``: os documentos com alguma leitura registrada (None sem registro)."""
+    frentes = []
+    for numero, bloco in enumerate(frentes_do_plano(texto), 1):
+        docs = documentos_citados(bloco, documentos)
+        achados = sorted(set().union(*(achados_por_documento.get(d, set()) for d in docs))) if docs else []
+        planejadas = consultas_planejadas(bloco)
+        frentes.append({'numero': numero, 'titulo': _titulo(bloco), 'documentos': docs, 'achados': achados,
+                        'achados_no_briefing': [a for a in achados if a in no_briefing],
+                        'consultas_planejadas': _limitar(planejadas),
+                        'consultas_nao_feitas': None if buscas is None else _limitar(
+                            c for c in planejadas if not consulta_feita(c, buscas)),
+                        'sem_achado': (not achados) if docs else None})
+    do_plano = documentos_citados(texto, documentos)
+    sem_achado = [d for d in do_plano if not achados_por_documento.get(d)]
+    planejadas = consultas_planejadas(texto)
+    nao_feitas = None if buscas is None else [c for c in planejadas if not consulta_feita(c, buscas)]
+    mensuraveis = [f for f in frentes if f['sem_achado'] is not None]
+    return {'estado': 'medido', 'frentes': frentes, 'frentes_total': len(frentes),
+            'frentes_com_documento': len(mensuraveis),
+            'frentes_sem_achado': sum(bool(f['sem_achado']) for f in mensuraveis),
+            'taxa_frentes_sem_achado': _taxa(sum(bool(f['sem_achado']) for f in mensuraveis), len(mensuraveis)),
+            'documentos_do_plano': do_plano, 'documentos_sem_achado': sem_achado,
+            'taxa_documentos_sem_achado': _taxa(len(sem_achado), len(do_plano)),
+            'documentos_sem_leitura': None if lidos is None else [d for d in do_plano if d not in lidos],
+            'consultas_planejadas': len(planejadas),
+            'consultas_nao_feitas': None if nao_feitas is None else _limitar(nao_feitas),
+            'taxa_consultas_nao_feitas': None if nao_feitas is None else _taxa(len(nao_feitas), len(planejadas)),
+            'observacao': ('Frente sem documento do corpus identificável (por ID ou nome de arquivo) fica fora da '
+                           'taxa de frentes. Achado conta para o documento de qualquer evidência dele.')}
+
+
+# --- síntese ------------------------------------------------------------------------------------------------------
+
+def medir_sintese(texto, data, ref_por_evidencia):
+    """Erros que nascem na síntese e se veem sem modelo, no briefing ``texto`` da revisão ``data``.
+    ``ref_por_evidencia``: {E-ID: referência de rodada}; vazio quando não há como ligar a ``[fonte:...]`` à evidência
+    (as duas conferências que dependem disso ficam None)."""
+    principal, lista = secao_fora_do_briefing(texto)
+    lista = lista or ''
+    finais = {c['id']: c['versoes'][-1]['versao'] for c in data['achados']}
+    destinos = {(d['achado_id'], d['versao']): d['destino'] for d in data['destinos']}
+    marcas = [(m.group(1), int(m.group(2)), 'texto') for m in _RE_MARCA.finditer(principal)]
+    marcas += [(m.group(1), int(m.group(2)), 'lista') for m in _RE_MARCA.finditer(lista)]
+    sem_incluido = []
+    for achado, versao, secao in sorted(set(marcas)):
+        destino = destinos.get((achado, versao))
+        if destino == 'incluido':
+            continue
+        if achado not in finais:
+            motivo = 'achado_inexistente'
+        elif destino is not None:
+            motivo = 'destino_' + destino
+        elif versao != finais[achado]:
+            motivo = 'versao_sem_destino'
+        else:
+            motivo = 'sem_destino'
+        sem_incluido.append({'marca': f'{achado}@v{versao}', 'secao': secao, 'motivo': motivo})
+    incluidos = sorted(k for k, d in destinos.items() if d == 'incluido')
+    # MESA.md: o incluído aparece no texto principal com [A001@vN]; a publicação só exige a marca em algum lugar do
+    # briefing, e a marca (ou "A001 v1") só na lista passa por ela.
+    fora_do_texto = [(a, v) for a, v in incluidos if f'[{a}@v{v}]' not in principal]
+    so_na_lista = [f'{a}@v{v}' for a, v in fora_do_texto if f'[{a}@v{v}]' in lista or citado_na_lista(lista, a, v)]
+    sem_marca = [f'{a}@v{v}' for a, v in fora_do_texto if f'{a}@v{v}' not in so_na_lista]
+    sem_fonte = fontes_sem_evidencia = None
+    if ref_por_evidencia:
+        no_texto = {m.strip() for m in _RE_FONTE.findall(principal)}
+        sem_fonte = []
+        for a, v in incluidos:
+            suporte = {ref_por_evidencia.get(x['evidencia_id']) for x in data['vinculos']
+                       if (x['achado_id'], x['versao'], x['papel']) == (a, v, 'suporte')} - {None}
+            if not suporte & no_texto:
+                sem_fonte.append(f'{a}@v{v}')
+        publicadas = {ref_por_evidencia[e['id']] for e in data['evidencias'] if e['id'] in ref_por_evidencia}
+        fontes_sem_evidencia = sorted({m.strip() for m in _RE_FONTE.findall(texto)} - publicadas)
+    erros = (len(sem_incluido) + len(so_na_lista) + len(sem_marca) + len(sem_fonte or ())
+             + len(fontes_sem_evidencia or ()))
+    return {'estado': 'medido', 'marcas': len(set(marcas)), 'marca_sem_incluido': {
+                'total': len(sem_incluido), 'itens': _limitar(sem_incluido)},
+            'incluidos': len(incluidos), 'incluido_so_na_lista': _limitar(so_na_lista),
+            'incluido_sem_marca': _limitar(sem_marca),
+            'incluido_sem_fonte_no_texto': None if sem_fonte is None else _limitar(sem_fonte),
+            'fontes_sem_evidencia': None if fontes_sem_evidencia is None else _limitar(
+                r[:80] for r in fontes_sem_evidencia),
+            'erros': erros,
+            'observacao': ('Texto principal: o briefing até o título "Outros achados sustentados"; lista: dali em '
+                           'diante. Incluído só na lista: a marca [A001@v1], ou "A001 v1", só aparece na lista. '
+                           'Cada marca conta uma vez por seção.')}
+
+
+def nao_medido_sem_pessoa():
+    return {'taxa_de_suporte': {'estado': NAO_MEDIDO, 'motivo': (
+                'Exige julgar, afirmação por afirmação, se o trecho citado sustenta a redação. A revisão da própria '
+                'IA (r2) não é independente e não entra nesta conta.')},
+            'indice_de_severidade_de_alucinacao': {'estado': NAO_MEDIDO, 'motivo': (
+                'Exige classificar cada alucinação por gravidade (pesos 1, 2 e 3), afirmação por afirmação.')}}
+
+
+# --- a medida inteira ---------------------------------------------------------------------------------------------
+
+def medir(root, caso, rodada, revisao):
+    """A medida da revisão ``revisao`` da rodada, sem gravar nada. Um pedido só (``comum.pedido``): cada arquivo é
+    lido e conferido por hash uma vez."""
+    with pedido():
+        return _medir(Path(root), caso, rodada, revisao)
+
+
+def _medir(root, caso, rodada, revisao):
+    run = caminho_rodada(root, caso, rodada)
+    data, manifesto_revisao = _ler_revisao(run, caso, rodada, revisao)
+    manifesto, _ = _entradas(run, caso, rodada)
+    fontes = _fontes(run, caso, rodada)
+    documentos = documentos_e_capturas(manifesto)
+    ids_do_corpus = {d['id'] for d in documentos}
+    ferramentas = ferramentas_da_rodada(run)
+    estado = _estado_do_fluxo(run, caso, rodada)
+    geracao = next((e['indice']['geracao'] for e in data['evidencias']
+                    if isinstance(e.get('indice'), dict) and isinstance(e['indice'].get('geracao'), str)), GERACAO_PADRAO)
+    # A conexão de leitura do pedido (indice_sqlite._conexao): a mesma das conferências, fechada ao fim do pedido.
+    try:
+        with _conexao(run, caso, rodada, geracao) as (_, manifesto_indice):
+            indice = {'geracao': geracao, 'indice_id': manifesto_indice['indice_id'],
+                      'banco_sha256': manifesto_indice['banco_sha256']}
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        indice = {'geracao': geracao, 'erro': str(exc)[:200]}
+    indice_ok = 'erro' not in indice
+
+    def existe_no_indice(nativa):
+        if not indice_ok:
+            return None
+        with _conexao(run, caso, rodada, geracao) as (con, _):
+            return con.execute('SELECT 1 FROM trechos WHERE referencia=?', (nativa,)).fetchone() is not None
+
+    ler = lambda nativa: ler_passagem(root, caso, rodada, nativa, geracao=geracao, registrar=False)
+    conferir = lambda evidencia: conferir_evidencia(root, caso, rodada, evidencia, fontes, registrar=False)
+    identidade_briefing, briefing = _briefing(run, data)
+    identidade_plano, plano = _plano_aceito(run, estado)
+    refs = referencias_por_evidencia(data, estado, ferramentas)
+
+    evidencias = medir_evidencias(data['evidencias'], conferir, ler, indice_disponivel=indice_ok)
+    fontes_briefing = (medir_fontes_do_briefing(briefing, ferramentas, existe_no_indice) if briefing is not None
+                       else {'estado': 'sem_sintese', 'total': 0, 'invalidas': None, 'taxa_invalida': None, 'itens': []})
+    documentos_texto = medir_documentos_no_texto(briefing or '', ids_do_corpus)
+    partes = [(evidencias['conferidas'], evidencias['invalidas']),
+              (documentos_texto['total'], documentos_texto['invalidas'])]
+    if fontes_briefing['invalidas'] is not None:
+        partes.append((fontes_briefing['total'], fontes_briefing['invalidas']))
+    total_citacoes, invalidas = sum(p[0] for p in partes), sum(p[1] for p in partes)
+
+    evidencia_documento = {e['id']: e['documento_id'] for e in data['evidencias']}
+    achados_por_documento = {}
+    for vinculo in data['vinculos']:
+        documento = evidencia_documento.get(vinculo['evidencia_id'])
+        if documento is not None:
+            achados_por_documento.setdefault(documento, set()).add(vinculo['achado_id'])
+    efetivos = {(d['achado_id'], d['versao']): d['destino'] for d in data['destinos']}  # o último de cada versão vale
+    no_briefing = {achado for (achado, _), destino in efetivos.items() if destino in COM_BRIEFING}
+    com_registro = bool(ferramentas['registros'])
+    lidos = {l['documento_id'] for l in ferramentas['lidas'].values()} if com_registro else None
+    if plano is not None:
+        medida_plano = {**medir_plano(plano, nomes_dos_documentos(documentos), achados_por_documento, no_briefing,
+                                      ferramentas['buscas'] if com_registro else None, lidos),
+                        'artefato': identidade_plano}
+    else:
+        medida_plano = {'estado': 'plano_divergente' if identidade_plano else 'sem_plano', 'artefato': identidade_plano}
+    medida_sintese = ({**medir_sintese(briefing, data, refs), 'briefing': identidade_briefing} if briefing is not None
+                      else {'estado': 'sem_sintese', 'briefing': None})
+    return {
+        'esquema': ESQUEMA, 'implementacao': IMPLEMENTACAO, 'caso_id': caso, 'rodada': rodada, 'revisao': revisao,
+        'aviso': AVISO,
+        'entrada': {'registros_sha256': manifesto_revisao['registros_sha256'],
+                    'snapshot_sha256': data['snapshot_sha256'], 'indice': indice,
+                    'ferramentas': {'registros': ferramentas['registros'], 'ilegiveis': ferramentas['ilegiveis'],
+                                    'sha256': ferramentas['sha256']},
+                    'referencias_por_evidencia': 'estado_do_fluxo' if estado.get('referencias_por_evidencia')
+                    else ('leituras_registradas' if refs else None),
+                    'plano': identidade_plano, 'briefing': identidade_briefing},
+        'citacoes': {'total': total_citacoes, 'invalidas': invalidas, 'taxa_invalida': _taxa(invalidas, total_citacoes),
+                     'evidencias': evidencias, 'fontes_no_briefing': fontes_briefing,
+                     'documentos_no_texto': documentos_texto},
+        'plano': medida_plano,
+        'sintese': medida_sintese,
+        'nao_medido_sem_pessoa': nao_medido_sem_pessoa(),
+    }
+
+
+def _canonico(valor):
+    return json.dumps(valor, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+
+
+def gravar(root, caso, rodada, revisao):
+    """Mede e guarda a medida num arquivo novo da rodada, ``saidas/fidelidade/fidelidade_<hash>.json``. O nome é o
+    hash da medida: se o arquivo já existe com a mesma medida, nada se grava e volta o que está lá (com a data em que
+    foi medido pela primeira vez); se existe com outro conteúdo, ele fica como está e a medida volta sem arquivo."""
+    medida = json.loads(_canonico(medir(root, caso, rodada, revisao)))
+    digest = hashlib.sha256(_canonico(medida).encode('utf-8')).hexdigest()
+    relativo = f'{PASTA}/fidelidade_{digest[:20]}.json'
+    caminho = dentro(caminho_rodada(Path(root), caso, rodada), relativo)
+    conteudo = {'esquema': ESQUEMA, 'ferramenta': 'scripts/fidelidade.py', 'medida_sha256': digest,
+                'medido_em_utc': datetime.now(timezone.utc).isoformat(), 'medida': medida}
+    gravado = True
+    try:
+        escrever_json(caminho, conteudo, exclusivo=True)
+    except FileExistsError:
+        gravado = False
+        try:
+            existente = ler_json(caminho)
+        except (OSError, ValueError):
+            existente = None
+        if (not isinstance(existente, dict) or existente.get('medida_sha256') != digest
+                or existente.get('medida') != medida or not isinstance(existente.get('medido_em_utc'), str)):
+            return {'estado': 'medido', 'arquivo': None, 'gravado_agora': False, 'medida_sha256': digest,
+                    'medido_em_utc': conteudo['medido_em_utc'], 'medida': medida,
+                    'aviso': 'Já existe um arquivo derivado com este nome e outro conteúdo; ele foi preservado. '
+                             'A medida acima é a de agora e não foi gravada.'}
+        conteudo = existente
+    return {'estado': 'medido', 'arquivo': relativo, 'gravado_agora': gravado, 'medida_sha256': digest,
+            'medido_em_utc': conteudo['medido_em_utc'], 'medida': medida}
+
+
+def rota(root, caso, rodada, dados):
+    """``achados-fidelidade`` (leitura, L): mede a revisão pedida e devolve a medida com o arquivo derivado que a
+    guarda. Caso e rodada já vêm validados e fora da lixeira (interface_pesquisa). O contrato da rota, para a tela,
+    está em .maestro/equipe/CONTRATO_FIDELIDADE.md."""
+    revisao = dados.get('revisao') if isinstance(dados, dict) else None
+    if not isinstance(revisao, str):
+        raise ValueError('Informe a revisão dos achados a medir.')
+    return gravar(root, caso, rodada, revisao)
+
+
+def revisao_final(root, caso, rodada):
+    """A revisão mais nova da cadeia da rodada (a que nenhuma outra tem como anterior), ou None. Só para o comando
+    ``--todas``: a rota recebe a revisão explícita."""
+    run = caminho_rodada(Path(root), caso, rodada)
+    revisoes = listar(Path(root), caso, rodada)['revisoes']
+    anteriores = set()
+    for revisao in revisoes:
+        manifesto = ler_json(dentro(base(run), f'revisoes/{revisao}/manifesto.json'))
+        if isinstance(manifesto.get('anterior'), dict):
+            anteriores.add(manifesto['anterior'].get('revisao'))
+    finais = [r for r in revisoes if r not in anteriores]
+    return finais[0] if len(finais) == 1 else None
+
+
+def main(argv=None):
+    for fluxo in (sys.stdout, sys.stderr):
+        if hasattr(fluxo, 'reconfigure'):  # não quando um teste redireciona a saída
+            fluxo.reconfigure(encoding='utf-8')
+    parser = argparse.ArgumentParser(description='Fidelidade ao corpus de uma revisão publicada, sem modelo.')
+    parser.add_argument('--caso', required=True)
+    alvo = parser.add_mutually_exclusive_group(required=True)
+    alvo.add_argument('--rodada')
+    alvo.add_argument('--todas', action='store_true', help='cada rodada do caso, na revisão mais nova da cadeia')
+    parser.add_argument('--revisao', help='obrigatória com --rodada')
+    parser.add_argument('--gravar', action='store_true', help='guarda o resultado em saidas/fidelidade/ da rodada')
+    args = parser.parse_args(argv)
+    if args.rodada and not args.revisao:
+        parser.error('--revisao é obrigatória com --rodada')
+    if not re.fullmatch(ID_CASO, args.caso):
+        parser.error('caso inválido')
+    alvos = [(args.rodada, args.revisao)] if args.rodada else []
+    if args.todas:
+        pasta = dentro(ROOT, f'execucoes/{args.caso}')
+        rodadas = sorted(p.name for p in pasta.iterdir() if p.is_dir() and re.fullmatch(ID_RODADA, p.name)) if pasta.is_dir() else []
+        for rodada in rodadas:
+            try:
+                alvos.append((rodada, revisao_final(ROOT, args.caso, rodada)))
+            except (ValueError, OSError) as exc:
+                print(json.dumps({'rodada': rodada, 'estado': 'erro', 'erro': str(exc)}, ensure_ascii=False))
+    codigo = 0
+    for rodada, revisao in alvos:
+        if revisao is None:
+            print(json.dumps({'rodada': rodada, 'estado': 'sem_revisao_unica'}, ensure_ascii=False))
+            continue
+        try:
+            lixeira.conferir_disponivel(ROOT, args.caso, rodada=rodada)
+            resultado = (gravar(ROOT, args.caso, rodada, revisao) if args.gravar
+                         else {'estado': 'medido', 'arquivo': None, 'medida': medir(ROOT, args.caso, rodada, revisao)})
+        except (ValueError, OSError, KeyError, sqlite3.Error) as exc:
+            print(json.dumps({'rodada': rodada, 'revisao': revisao, 'estado': 'erro', 'erro': str(exc)},
+                             ensure_ascii=False))
+            codigo = 2
+            continue
+        print(json.dumps(resultado, ensure_ascii=False, indent=2))
+    return codigo
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

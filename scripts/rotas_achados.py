@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import re
 
+import fidelidade
 import indice_achados
 import revisao_humana
 
 OPERACOES = ('achados-revisao-salvar',
              'achados-catalogo', 'achados-buscar', 'achados-detalhe',
-             'achados-evidencia', 'achados-original', 'achados-exportar', 'achados-briefing')
+             'achados-evidencia', 'achados-original', 'achados-exportar', 'achados-briefing',
+             'achados-fidelidade')
 
 
 def executar(root, operation, data, conta, case, run, originais_abertos):
@@ -31,6 +33,8 @@ def executar(root, operation, data, conta, case, run, originais_abertos):
             registros_sha256=data.get('registros_sha256'), estado=data.get('estado'),
             observacao=data.get('observacao', ''), anterior=data.get('anterior'), conta=conta,
             originais_abertos=originais_abertos)
+    if operation == 'achados-fidelidade':  # 0c1: medida sem modelo; contrato em .maestro/equipe/CONTRATO_FIDELIDADE.md
+        return fidelidade.rota(root, case, run, data)
     if operation == 'achados-briefing':
         digest = data.get('artefato_sha256')
         if not isinstance(digest, str) or not re.fullmatch(r'[a-f0-9]{64}', digest):

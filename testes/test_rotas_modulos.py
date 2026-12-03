@@ -30,7 +30,7 @@ import rotas_tabelas  # noqa: E402
 
 OPERACOES = {
     'achados-briefing', 'achados-buscar', 'achados-catalogo', 'achados-detalhe', 'achados-evidencia',
-    'achados-exportar', 'achados-original', 'achados-revisao-salvar', 'ambiente', 'analises',
+    'achados-exportar', 'achados-fidelidade', 'achados-original', 'achados-revisao-salvar', 'ambiente', 'analises',
     'apuracao-adicionar', 'apuracao-excluir', 'apuracao-exportar', 'apuracao-listar', 'apuracao-nota',
     'apuracao-nota-excluir', 'apuracao-nota-inserir', 'apuracao-nota-salvar', 'apuracao-notas',
     'apuracao-original', 'apuracao-salvar', 'buscar', 'cadastrar', 'caderno-cruzar', 'caderno-detalhe',
@@ -79,16 +79,17 @@ OPERACOES = {
 
 
 class RotasModulosTest(unittest.TestCase):
-    def test_lista_branca_tem_as_183_operacoes(self):
+    def test_lista_branca_tem_as_184_operacoes(self):
         # The 114 of before without the six `contas-*`, withdrawn with the invitation by e-mail (P30), plus the four
         # `caso-*` (contrato de contas, 5.6), fourteen `conta-*` (5.4) and twelve `equipe-*` (5.5), plus
         # `evidencia-buscar`, the five `sugestoes-*`, `mapa-entidade-detalhe` and `comparar-processos` (Onda 4), plus
         # the six `lai-*` and the two of the entrega C (`lai-texto-recurso`, `lai-duplicar`), `redacao-pendencias`,
         # `redacao-classificar`, `redacao-justificar`, `redacao-nova-versao-previa`, the four `publicacao-*`, the two
         # `origem-*`, the two `ocr-*`, the two `outro-lado-*`, `dossie-resumo`, the three of the generations, the five
-        # of the delivery version, `codex-estimativa` (item 4) and the five of the first use (item 8).
-        self.assertEqual(len(OPERACOES), 183)
-        self.assertEqual(len(interface_pesquisa.OPERACOES_API), 183, 'operação repetida na lista branca')
+        # of the delivery version, `codex-estimativa` (item 4), the five of the first use (item 8) and
+        # `achados-fidelidade` (0c1).
+        self.assertEqual(len(OPERACOES), 184)
+        self.assertEqual(len(interface_pesquisa.OPERACOES_API), 184, 'operação repetida na lista branca')
         self.assertFalse([o for o in interface_pesquisa.OPERACOES_API if o.startswith('contas-')])
         self.assertEqual(set(interface_pesquisa.OPERACOES_API), OPERACOES)
 
