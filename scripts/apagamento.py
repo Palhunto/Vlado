@@ -322,8 +322,13 @@ def _registrar(root: Path, item: dict, quem: str, resumo: dict) -> dict:
         registro['resto_sem_apuracao_conhecida'] = True
     caminho = dentro(root, REGISTRO_APAGAMENTOS)
     caminho.parent.mkdir(exist_ok=True)
-    with caminho.open('a', encoding='utf-8', newline='\n') as stream:
-        stream.write(json.dumps(registro, ensure_ascii=False, sort_keys=True) + '\n')
+    with caminho.open('ab+') as stream:
+        linha = (json.dumps(registro, ensure_ascii=False, sort_keys=True) + '\n').encode('utf-8')
+        if stream.seek(0, os.SEEK_END):
+            stream.seek(-1, os.SEEK_END)
+            if stream.read(1) != b'\n':  # a line cut short (a full disk, a crash) would swallow this one
+                linha = b'\n' + linha
+        stream.write(linha)
         stream.flush()
         os.fsync(stream.fileno())
     return registro
@@ -805,19 +810,8 @@ def _quarentena_livre(root: Path, relativo: str) -> bool:
 
 
 def _registrado(root: Path, item_id: str, confirmacao: str) -> bool:
-    caminho = dentro(root, REGISTRO_APAGAMENTOS)
-    try:
-        linhas = caminho.read_text(encoding='utf-8').splitlines()
-    except FileNotFoundError:
-        return False
-    for linha in linhas:
-        try:
-            registro = json.loads(linha)
-        except ValueError:
-            continue
-        if registro.get('item_id') == item_id and registro.get('confirmacao') == confirmacao:
-            return True
-    return False
+    return any(registro.get('item_id') == item_id and registro.get('confirmacao') == confirmacao
+               for registro in _linhas_do_registro(root)[0])
 
 
 def _concluir_registros(root: Path, manifesto: dict) -> None:

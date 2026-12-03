@@ -201,6 +201,54 @@ class QuedaTest(Base):
         self.assertTrue(self.quarentena())
         return self.root / apagamento.MANIFESTOS / f'{self.item["id"]}.json'
 
+    def registros_legiveis(self):
+        return [r['item_id'] for r in apagamento._linhas_do_registro(self.root)[0] if 'confirmacao' in r]
+
+    QUEBRADAS = (b'{"item_id": "cortada \xc3', b'[]', b'null', b'"texto"', b'3', b'\xff\xfe', b'{', b'\x00' * 40)
+
+    def test_r1_linha_quebrada_no_registro_nao_mata_o_apagamento_depois_do_ponto_sem_volta(self):
+        registro = self.root / apagamento.REGISTRO_APAGAMENTOS
+        registro.write_bytes(b'\n'.join(self.QUEBRADAS) + b'\n')
+        apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')
+        self.assertEqual(self.registros_legiveis(), [self.item['id']])
+        self.assertEqual((self.retrato(), lixeira.ativos(self.root), self.manifestos(), self.quarentena()), ({}, [], [], []))
+        self.assertTrue(registro.read_bytes().startswith(b'\n'.join(self.QUEBRADAS)), 'o que estava lá fica')
+
+    def test_r1_a_linha_cortada_sem_quebra_nao_engole_o_registro_seguinte(self):
+        registro = self.root / apagamento.REGISTRO_APAGAMENTOS
+        for numero, cortada in enumerate((b'{"item_id": "cortada', b'{"item_id": "cortada \xc3', b'{"a": 1}')):
+            with self.subTest(cortada=cortada):
+                registro.write_bytes(b'{"item_id": "antes"}\n' + cortada)
+                apagamento._registrar(self.root, {'id': f'{numero:032x}', 'tipo': 'caso', 'caso': 'alpha'}, 'x', {
+                    'conversas': [], 'rodadas': [], 'categorias': {}, 'totais': {}, 'confirmacao': 'y'})
+                self.assertEqual(self.registros_legiveis(), [f'{numero:032x}'])
+                self.assertTrue(registro.read_bytes().endswith(b'}\n'))
+                self.assertNotIn(b'\n\n', registro.read_bytes())
+
+    def test_r1_o_proprio_registro_cortado_pela_queda_e_gravado_de_novo_uma_vez(self):
+        registro, fsync = self.root / apagamento.REGISTRO_APAGAMENTOS, os.fsync
+
+        def cortado(descritor):
+            fsync(descritor)
+            if registro.exists():
+                registro.write_bytes(registro.read_bytes()[:60])
+                raise Queda
+        with mock.patch.object(apagamento.os, 'fsync', cortado), self.assertRaises(Queda):
+            apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')
+        self.assertEqual(self.registros_legiveis(), [])
+        for _ in range(2):
+            apagamento.retomar(self.root)
+            self.assertEqual(self.registros_legiveis(), [self.item['id']])
+        self.assertEqual((self.manifestos(), self.quarentena()), ([], []))
+
+    def test_r1_a_linha_quebrada_nao_prende_a_retomada_de_todos(self):
+        manifesto = self.registrado_com_a_quarentena_cheia()
+        registro = self.root / apagamento.REGISTRO_APAGAMENTOS
+        registro.write_bytes(b'\n'.join(self.QUEBRADAS) + b'\n' + registro.read_bytes())
+        self.assertEqual(apagamento.retomar(self.root)['concluidos'], 1)
+        self.assertFalse(manifesto.exists())
+        self.assertEqual(self.registros_legiveis(), [self.item['id']], 'o registro não se repete')
+
     def test_p4_so_a_fase_removendo_exata_com_a_confirmacao_de_64_hex_conclui(self):
         manifesto = self.registrado_com_a_quarentena_cheia()
         bom = ler_json(manifesto)
