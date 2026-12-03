@@ -43,12 +43,37 @@ def _trava(root, **opcoes):
     return trava_cadastro.trava(root, **opcoes)
 
 
-def _atomico(path, content, tentativas=40):
-    """Publish a metadata file without exposing partial JSON."""
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
-        temp = Path(stream.name)
-        stream.write(content)
+# The rename makes a folder entry durable only after the folder itself is flushed (POSIX). On Windows a folder cannot be opened
+# with os.open, and NTFS journals the rename: once the data is flushed, a power loss leaves the old file or the new one, whole.
+SINCRONIZA_PASTA = os.name != 'nt'
+
+
+def _fsync_pasta(pasta):
+    if not SINCRONIZA_PASTA:
+        return
     try:
+        descritor = os.open(pasta, os.O_RDONLY)
+    except OSError:
+        return  # the file is durable already; at worst a power loss brings back the previous one, which is whole
+    try:
+        os.fsync(descritor)
+    except OSError:
+        pass  # some file systems refuse fsync on a folder: same as above
+    finally:
+        os.close(descritor)
+
+
+def _atomico(path, content, tentativas=40):
+    """Publish a metadata file without exposing partial JSON, and so that a power loss leaves the old file or the new one
+    whole: the data reaches the disk before the name points to it (the 03/12 power loss left files of the right size with
+    only zero bytes, the rename journaled and the data still in the cache)."""
+    stream = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    temp = Path(stream.name)
+    try:
+        with stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
         # Windows refuses os.replace while another writer or an antivirus scan holds the
         # destination for a moment; retry briefly instead of failing the whole operation.
         for tentativa in range(max(1, tentativas)):
@@ -61,6 +86,7 @@ def _atomico(path, content, tentativas=40):
                 time.sleep(0.025)
     finally:
         temp.unlink(missing_ok=True)
+    _fsync_pasta(path.parent)
 
 
 def _bytes(value):

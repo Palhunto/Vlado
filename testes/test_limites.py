@@ -94,6 +94,16 @@ class LimitesTest(unittest.TestCase):
         (self.root / 'ajustes').mkdir()
         (self.root / 'ajustes/uso_diario.json').write_text(json.dumps({'dia': limites.hoje(), 'tokens': 'x'}), encoding='utf-8')
         self.assertEqual(limites.somar_dia(self.root, 5), 5)
+        # What the 03/12 power loss left (84 bytes of zeros), or a file that is not an object: the day restarts from zero,
+        # and says so in the server's log (Q5); after the next sum the counter is whole again and nothing is said.
+        for conteudo in (bytes(84), b'[1, 2]'):
+            with self.subTest(conteudo=conteudo[:8]):
+                (self.root / 'ajustes/uso_diario.json').write_bytes(conteudo)
+                with self.assertLogs('vlado.limites', 'WARNING') as avisos:
+                    self.assertEqual(limites.somar_dia(self.root, 3), 3)
+                self.assertIn('Contador de uso diário ilegível', avisos.output[0])
+                with self.assertNoLogs('vlado.limites', 'WARNING'):
+                    self.assertEqual(limites.somar_dia(self.root, 2), 5)
         # A counter from before the newsrooms (no "organizacoes") or with a damaged one goes on from its total.
         for organizacoes in (None, 'x', {'redacao-1': 'x', '': 3}):
             with self.subTest(organizacoes=organizacoes):
