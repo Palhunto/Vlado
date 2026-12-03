@@ -22,6 +22,7 @@ import livro_registros as livro  # noqa: E402
 
 CASO = 'alpha'
 INSTALACAO_NOVA_RODOU = []  # preenchido por AdaptadorDoApagamentoTest.test_instalacao_nova_...
+COM_A_FUNCAO_RODOU = set()  # os test_com_a_funcao_de_verdade_* que rodaram (com a função presente, o test_zz_ reprova o pulo)
 
 
 def _id():
@@ -505,6 +506,72 @@ class AdaptadorDoApagamentoTest(Base):
                 resposta = ativacao._pendente_do_caso(self.root, CASO)
             self.assertEqual((resposta, type(resposta)), (texto, str))
 
+    def com_a_funcao_de_verdade(self):
+        """Sem o falso do Base: ``apagamento.pendente_do_caso`` de verdade, com as pastas em disco. Pulado enquanto a função não existe (no merge, o
+        ``test_zz_`` reprova o pulo)."""
+        import apagamento
+        if not hasattr(apagamento, 'pendente_do_caso'):
+            self.skipTest('a função entra no merge com a lancamento/apagamento: este teste vale lá')
+        self.sem_falso()
+        COM_A_FUNCAO_RODOU.add(self._testMethodName)
+        return apagamento
+
+    def manifesto(self, apagamento, caso):
+        """Um apagamento de ``caso`` em curso: o manifesto que ele grava antes de tirar qualquer coisa (só o que ``pendente_do_caso`` lê dele)."""
+        item = uuid.uuid4().hex
+        caminho = self.root / apagamento.MANIFESTOS / f'{item}.json'
+        caminho.parent.mkdir(parents=True, exist_ok=True)
+        caminho.write_text(json.dumps({'fase': 'renomeando', 'item': {'id': item, 'tipo': 'caso', 'caso': caso}}), encoding='utf-8')
+
+    def test_com_a_funcao_de_verdade_o_manifesto_do_caso_fecha_nos_tres_consumidores(self):
+        """«sim»: o estado fecha (em_apagamento), a ativação recusa e a passada não ativa o caso."""
+        apagamento = self.com_a_funcao_de_verdade()
+        self.evento(_id(), 1, 'a1')
+        ativacao.ativar_caso(self.root, CASO, por='caso_criado')
+        (self.root / 'casos' / 'beta').mkdir()
+        for caso in (CASO, 'beta'):
+            self.manifesto(apagamento, caso)
+        self.assertEqual(ativacao._pendente_do_caso(self.root, CASO), ativacao.SIM)
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'em_apagamento')
+        with self.assertRaisesRegex(ValueError, 'apagamento pendente'):
+            ativacao.ativar_caso(self.root, 'beta', por='caso_criado')
+        resumo = ativacao.passada_da_subida(self.root, retomado={})
+        self.assertEqual((resumo['ativados'], resumo['em_apagamento']), (0, 2))
+        self.assertFalse(self.ficha('beta').exists())
+
+    def test_com_a_funcao_de_verdade_a_orfa_de_caso_desconhecido_vale_nao_sei_nos_tres_consumidores(self):
+        """«nao_sei» (quarentena sem manifesto e sem registro que diga o caso): a criação e a primeira passada ativam; depois dela, o caso com ficha e
+        livro batendo segue ativo e o caso sem ficha fecha (apagamento_incerto)."""
+        apagamento = self.com_a_funcao_de_verdade()
+        orfa = self.root / 'casos' / apagamento.QUARENTENA / uuid.uuid4().hex
+        orfa.mkdir(parents=True)
+        (orfa / '0').write_bytes(b'{}')
+        self.evento(_id(), 1, 'a1')
+        self.assertEqual(ativacao._pendente_do_caso(self.root, CASO), ativacao.NAO_SEI)
+        ativacao.ativar_caso(self.root, CASO, por='caso_criado')
+        (self.root / 'casos' / 'beta').mkdir()
+        resumo = ativacao.passada_da_subida(self.root, retomado={})
+        self.assertEqual((resumo['ativados'], resumo['em_apagamento']), (1, 0))
+        (self.root / 'casos' / 'gama').mkdir()
+        estados = {caso: ativacao.estado_do_caso(self.root, caso)['estado'] for caso in (CASO, 'beta', 'gama')}
+        self.assertEqual(estados, {CASO: 'ativo', 'beta': 'ativo', 'gama': 'apagamento_incerto'})
+
+    def test_com_a_funcao_de_verdade_o_que_espera_de_outro_caso_vale_nao_nos_tres_consumidores(self):
+        """«nao» (o apagamento em curso é de outro caso, e as pastas existem): tudo como sem apagamento nenhum."""
+        apagamento = self.com_a_funcao_de_verdade()
+        self.manifesto(apagamento, 'outro')
+        for volume in apagamento.VOLUMES:
+            (self.root / volume / apagamento.QUARENTENA).mkdir(parents=True, exist_ok=True)
+        self.evento(_id(), 1, 'a1')
+        self.assertEqual(ativacao._pendente_do_caso(self.root, CASO), ativacao.NAO)
+        ativacao.ativar_caso(self.root, CASO, por='caso_criado')
+        (self.root / 'casos' / 'beta').mkdir()
+        resumo = ativacao.passada_da_subida(self.root, retomado={})
+        self.assertEqual((resumo['ativados'], resumo['em_apagamento']), (1, 0))
+        (self.root / 'casos' / 'gama').mkdir()
+        estados = {caso: ativacao.estado_do_caso(self.root, caso)['estado'] for caso in (CASO, 'beta', 'gama')}
+        self.assertEqual(estados, {CASO: 'ativo', 'beta': 'ativo', 'gama': 'nao_ativado'})
+
     def test_instalacao_nova_sem_lixeira_nem_conversas_ativa_o_livro_ao_criar_a_apuracao(self):
         """Com a função da Viga de verdade (sem o falso do Base): volume que ainda não existe é «não»; sem isto ``ativar_caso`` lançaria em toda instalação nova."""
         import apagamento
@@ -519,13 +586,18 @@ class AdaptadorDoApagamentoTest(Base):
         ativacao.ativar_caso(self.root, CASO, por='caso_criado')
         self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'ativo')
 
-    def test_zz_com_a_funcao_da_viga_presente_o_teste_da_instalacao_nova_nao_foi_pulado(self):
-        """O unittest roda os métodos em ordem alfabética: este vem depois do da instalação nova. Sozinho (com a função presente) também reprova: o outro tem de rodar junto."""
+    def test_zz_com_a_funcao_de_verdade_presente_nenhum_teste_dela_foi_pulado(self):
+        """O unittest roda os métodos em ordem alfabética (e o pytest, na do arquivo): este vem depois dos que usam a função de verdade. Sozinho (com a
+        função presente) também reprova: os outros têm de rodar junto."""
         import apagamento
+        com_a_funcao = {nome for nome in dir(type(self)) if nome.startswith('test_com_a_funcao_de_verdade_')}
         if hasattr(apagamento, 'pendente_do_caso'):
             self.assertTrue(INSTALACAO_NOVA_RODOU, 'apagamento.pendente_do_caso existe e o teste da instalação nova não rodou (pulado ou filtrado): no merge isso é falha')
+            self.assertEqual(COM_A_FUNCAO_RODOU, com_a_funcao,
+                             'apagamento.pendente_do_caso existe e um teste com a função de verdade não rodou (pulado ou filtrado): no merge isso é falha')
         else:
             self.assertFalse(INSTALACAO_NOVA_RODOU)
+            self.assertFalse(COM_A_FUNCAO_RODOU)
 
     def test_excecao_ou_valor_desconhecido_fecham_e_vao_ao_log(self):
         self.sem_falso()
