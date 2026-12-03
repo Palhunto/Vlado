@@ -63,6 +63,10 @@ def _rodada_temporaria(root: Path, pasta: Path, manifesto: dict) -> tuple[Path, 
     for arquivo in sorted((root / 'prompts').glob('*.md')):
         shutil.copyfile(arquivo, entradas / 'prompts' / arquivo.name)
     escrever_json(entradas / 'prompts' / 'manifesto_prompts.json', manifesto)
+    # Item 13, camada d: as marcas que nova_rodada sorteia e grava no registro da rodada. A MESA.md 1.6.0 as manda ao
+    # modelo no fim das instruções, e uma rodada dela sem marcas legíveis é recusada (R6).
+    import travas_conversa
+    escrever_json(run / 'registro.json', {'travas': travas_conversa.marcas_da_rodada()})
     meta = {'caso': 'caso-medida', 'rodada': 'R001', 'corpus_id': 'c' * 64, 'modelo': None}
     return run, meta
 

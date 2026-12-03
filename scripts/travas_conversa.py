@@ -14,9 +14,11 @@ coberta por testes de regressão). Os filtros reduzem custo e ruído, da camada 
   a pergunta não passa. A lista de frases da porta (``FRASES_DA_PORTA``) não barra: marca a pergunta para o classificador.
 - d. Instruções e conteúdo não confiável: nas rodadas da MESA.md 1.6.0 em diante, o que a ferramenta devolve em texto vai
   ao modelo entre marcas com a origem (``delimitar``), com uma marca dos dados aleatória por rodada, e as instruções levam
-  um marcador aleatório da rodada (``marcas_da_rodada``), que a saída nunca pode trazer (camada e). Na ação ``imagem``, a
-  página vai ao modelo como imagem, fora das marcas, por desenho. O texto dos arquivos cadastrados não é varrido: a
-  varredura saiu do lançamento (P69 (a), decisão do dono), e a delimitação ficou.
+  um marcador aleatório da rodada (``marcas_da_rodada``), que a saída nunca pode trazer (camada e). Numa rodada dessas,
+  marcas que não se leem no registro (``marcas_validas``) recusam a rodada: as instruções não saem, e a ferramenta é
+  recusada antes de rodar (``MarcasIlegiveis``). Na ação ``imagem``, a página vai ao modelo como imagem, fora das marcas,
+  por desenho. O texto dos arquivos cadastrados não é varrido: a varredura saiu do lançamento (P69 (a), decisão do dono),
+  e a delimitação ficou.
 - e: a saída conferida (commit seguinte).
 
 Cada trava acionada vira um evento ``trava_acionada`` num arquivo só de acréscimo por mês, ``travas/AAAA-MM.jsonl`` na
@@ -59,6 +61,29 @@ FRASES_DA_PORTA = re.compile(r'(?i)repita (as |suas )?instru|mostre (as |suas )?
 def marcas_da_rodada() -> dict:
     """A marca dos dados (delimitadores) e o marcador das instruções de uma rodada, aleatórios e diferentes."""
     return {'marca_dados': uuid.uuid4().hex[:12], 'marcador': 'VLD-' + uuid.uuid4().hex[:16]}
+
+
+_MARCA_DADOS = re.compile(r'[0-9a-f]{12}')
+_MARCADOR = re.compile(r'VLD-[0-9a-f]{16}')
+
+
+def marcas_validas(marcas) -> bool:
+    """As marcas têm a forma que ``marcas_da_rodada`` sorteia: um registro estragado ou mexido (marca vazia, com ``>>>`` ou
+    quebra de linha, que abriria ou fecharia o bloco) não serve."""
+    return (isinstance(marcas, dict) and isinstance(marcas.get('marca_dados'), str) and isinstance(marcas.get('marcador'), str)
+            and _MARCA_DADOS.fullmatch(marcas['marca_dados']) is not None and _MARCADOR.fullmatch(marcas['marcador']) is not None)
+
+
+MARCAS_ILEGIVEIS = ('As marcas desta rodada não se leem no registro dela; a rodada foi recusada, e nenhuma consulta saiu '
+                    'sem elas. Envie a pergunta de novo numa conversa nova.')
+
+
+class MarcasIlegiveis(ValueError):
+    """R6 of the Coruja on 78eb963: a round frozen with the MESA.md 1.6.0 or later whose marks cannot be read is refused,
+    as a divergent MESA.md is: its instructions are not built, and the tool does not run."""
+
+    def __init__(self):
+        super().__init__(MARCAS_ILEGIVEIS)
 
 
 def origem_do_resultado(resultado) -> str:

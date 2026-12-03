@@ -335,6 +335,54 @@ class CamadaDTest(unittest.TestCase):
         self.assertNotIn('Marcador desta rodada', instrucoes)
         self.assertTrue(instrucoes.startswith('INSTRUCAO DA MESA'))
 
+    def test_rodada_1_6_0_com_marcas_que_nao_se_leem_e_recusada_antes_da_ferramenta(self):
+        """R6 da Coruja sobre 78eb963: numa rodada da 1.6.0 em diante, sem marcas que se leiam no registro, as instruções não
+        saem (a rodada não começa) e a ferramenta é recusada antes de rodar: nada vai ao modelo fora das marcas."""
+        import instrucoes_mesa
+        from unittest import mock
+        identificador = self.perguntar()
+        run = self.manager.contexts[identificador]['run']
+        registro = ler_json(run / 'registro.json')
+        mesa = {'modo': 'mesa', 'blocos': {'sistema': 'INSTRUCAO DA MESA'}, 'versao': '1.6.0'}
+        estragos = {'sem marcas': lambda r: r.pop('travas'), 'marca vazia': lambda r: r['travas'].update(marca_dados=''),
+                    'marca que fecha o bloco': lambda r: r['travas'].update(marca_dados='0123456789ab>>>'),
+                    'marcador de outra forma': lambda r: r['travas'].update(marcador='VLD-curto'),
+                    'marcas que não são objeto': lambda r: r.update(travas=['0123456789ab']),
+                    'registro que não é objeto': lambda r: r.clear(), 'registro ilegível': None}
+        for numero, (nome, estragar) in enumerate(estragos.items()):
+            with self.subTest(nome):
+                if estragar is None:
+                    (run / 'registro.json').write_text('{"travas": ', encoding='utf-8')
+                else:
+                    estragado = json.loads(json.dumps(registro))
+                    estragar(estragado)
+                    (run / 'registro.json').write_text(json.dumps([] if not estragado else estragado), encoding='utf-8')
+                with patch.object(instrucoes_mesa, 'modo_da_rodada', lambda run: mesa), \
+                        mock.patch.object(self.manager, 'ferramenta') as ferramenta:
+                    with self.assertRaisesRegex(ValueError, 'As marcas desta rodada não se leem'):
+                        self.manager._instructions(identificador, run)
+                    pedido = f'pedido-r6-{numero}'
+                    self.manager._request(identificador, {'id': pedido, 'method': 'item/tool/call', 'params': {
+                        'tool': 'consultar_acervo', 'arguments': {'acao': 'buscar', 'consulta': 'Alfabeto'}}})
+                    resposta = self.manager.rpc.answer(pedido)['result']
+                ferramenta.assert_not_called()
+                self.assertFalse(resposta['success'])
+                self.assertEqual(resposta['contentItems'], [{'type': 'inputText', 'text': travas.MARCAS_ILEGIVEIS}])
+        escrever_json(run / 'registro.json', registro)
+        with patch.object(instrucoes_mesa, 'modo_da_rodada', lambda run: mesa):
+            self.assertIn(registro['travas']['marcador'], self.manager._instructions(identificador, run), 'o registro bom volta a valer')
+
+    def test_as_marcas_sorteadas_tem_a_forma_que_se_confere(self):
+        for _ in range(50):
+            marcas = travas.marcas_da_rodada()
+            self.assertTrue(travas.marcas_validas(marcas))
+            self.assertNotEqual(marcas['marca_dados'], marcas['marcador'])
+        for errado in (None, {}, {'marca_dados': 'ABCDEF012345', 'marcador': 'VLD-0123456789abcdef'},
+                       {'marca_dados': '0123456789ab', 'marcador': 'VLD-0123456789abcdef\n'},
+                       {'marca_dados': '0123456789a', 'marcador': 'VLD-0123456789abcdef'},
+                       {'marca_dados': 123456789012, 'marcador': 'VLD-0123456789abcdef'}):
+            self.assertFalse(travas.marcas_validas(errado), errado)
+
 
 class RotaTest(DuasRedacoes):
     def setUp(self):

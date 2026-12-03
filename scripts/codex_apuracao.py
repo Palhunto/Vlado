@@ -1438,15 +1438,20 @@ class Conversas:
 
     @staticmethod
     def _marcas(run, instrucoes=None):
-        """The round's marks (item 13, camada d), only for rounds frozen with the MESA.md 1.6.0 or later; None before."""
+        """The round's marks (item 13, camada d) for rounds frozen with the MESA.md 1.6.0 or later; None before. In such a
+        round, marks that cannot be read raise ``MarcasIlegiveis`` (R6 of the Coruja on 78eb963): nothing goes to the model
+        outside them, and nothing goes on in silence."""
         instrucoes = instrucoes or instrucoes_mesa.modo_da_rodada(run)
         if instrucoes['modo'] != 'mesa' or not instrucoes_mesa.desde(instrucoes, (1, 6, 0)):
             return None
         try:
-            marcas = ler_json(run / 'registro.json').get('travas')
+            registro = ler_json(run / 'registro.json')
         except (OSError, ValueError):
-            return None
-        return marcas if isinstance(marcas, dict) and marcas.get('marca_dados') and marcas.get('marcador') else None
+            registro = None
+        marcas = registro.get('travas') if isinstance(registro, dict) else None
+        if not travas_conversa.marcas_validas(marcas):
+            raise travas_conversa.MarcasIlegiveis()
+        return marcas
 
     def _instructions(self, identifier, run):
         """The system instruction of this round: prompts/MESA.md (mode 'mesa') or, for rounds frozen before the
@@ -1973,12 +1978,14 @@ class Conversas:
                 if params.get('tool') != 'consultar_acervo' or params.get('namespace'):
                     raise ValueError('Ferramenta não autorizada.')
                 ctx = self.contexts[identifier]
+                run = ctx.get('run')
+                # Item 13, camada d: read the marks BEFORE the tool runs; in a round that froze them and cannot read them,
+                # the call is refused here (MarcasIlegiveis, R6 of the Coruja on 78eb963), and nothing is read for the model.
+                marcas = self._marcas(run) if run is not None else None
                 with ctx['tool_lock']:  # the pipeline's receipt is that of this call, not of another one
                     result, images = self.ferramenta(identifier, params['arguments'])
                     enviado = para_o_modelo(result, params['arguments'].get('acao'), ctx.get('pipeline'))
                 texto = limitar_texto(json.dumps(enviado, ensure_ascii=False))
-                run = ctx.get('run')
-                marcas = self._marcas(run) if run is not None else None
                 if marcas:  # item 13, camada d: what goes to the model goes between marks, with its origin
                     texto = travas_conversa.delimitar(texto, travas_conversa.origem_do_resultado(result), marcas['marca_dados'])
                 content = [{'type': 'inputText', 'text': texto}] + images
