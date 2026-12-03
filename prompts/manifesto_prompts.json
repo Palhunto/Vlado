@@ -3,7 +3,7 @@
   "modulos": [
     {
       "arquivo": "prompts/00_REGRAS.md",
-      "sha256": "ea5ac0262edfa9ee6e3b8e7b514bfdc70498bb7b874eb96d853b4604406a2dbe"
+      "sha256": "4d135a6553ee0c704f4678f3852954985d8a2cae53ad187ccf62abb6c2374b5c"
     },
     {
       "arquivo": "prompts/01_DESCREVER_CORPUS.md",
@@ -32,7 +32,7 @@
   ],
   "fluxo_completo": {
     "arquivo": "prompts/FLUXO_COMPLETO.md",
-    "sha256": "3fa5f950ab29da540309be930d72ef80a254cd6e2d67e39d8270aa40e11b1b09"
+    "sha256": "e22e224ebb4f3095b87ffb2328da5d1eb83b8529a377a56893ca5d453ec7d487"
   },
   "mesa": {
     "arquivo": "prompts/MESA.md",
