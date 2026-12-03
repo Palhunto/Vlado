@@ -806,6 +806,9 @@ button[aria-disabled="true"]{cursor:progress}
 .custo-linha{margin:4px 0 8px;color:var(--theme-muted)}
 .custo-aviso{color:var(--theme-warning);font-weight:600}
 #codex-execucao-gasto,#codex-custo-final{color:var(--theme-muted)}
+/* P94: parte do valor é estimativa de uma chamada cortada. A marca é texto na própria linha; a explicação, uma linha abaixo. */
+.custo-estimativa-marca{font-weight:600}
+.custo-estimativa-nota{display:block;font-weight:400;overflow-wrap:anywhere}
 
 /* Dossiê, tipo de enunciado e justificativa (redacao.js; componentes.md#dossie, R-DOS-3): no painel da afirmação, abaixo da evidência ligada; o que falta aparece como aviso, nunca some. */
 .redacao-enunciado,.redacao-justificativa{display:flex;flex-direction:column;gap:8px;margin:12px 0}

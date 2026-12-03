@@ -69,20 +69,37 @@ window.Custo = (() => {
   }
 
   // Durante: o gasto até agora. O servidor manda a soma da rodada em curso na conversa (custo_rodada_brl); sem ela, soma o custo_brl de cada evento de uso. Não é região viva.
-  let somado = null;
+  let somado = null, somadoEstimado = false;
   const gasto = () => document.getElementById('codex-execucao-gasto');
-  function somarUso(v) { const n = numero(v); if (n === null) return; somado = (somado || 0) + n; }
-  function zerarSoma() { somado = null; }
+  function somarUso(v, estimado) { if (estimado === true) somadoEstimado = true; const n = numero(v); if (n === null) return; somado = (somado || 0) + n; }
+  function zerarSoma() { somado = null; somadoEstimado = false; }
+
+  // P94: parte de um valor pode ser a estimativa de uma chamada cortada no meio (inclui_estimativa no valor da rodada e na conversa; estimado no evento de uso). Nunca passa por uso real:
+  // a marca é texto, junto do valor, e a explicação fica à vista logo abaixo (sem dica de ponteiro: o toque, o teclado e o leitor de tela a alcançam). Sem a marca, nada muda.
+  const MARCA = 'inclui estimativa';
+  const EXPLICACAO = 'Uma chamada cortada no meio não informou o uso; a entrada foi estimada para o limite não deixar passar.';
+  const comMarca = (texto, estimado) => texto && estimado === true ? `${texto} · ${t(MARCA)}` : texto;
+  const explicacao = () => element('span', t(EXPLICACAO), 'custo-estimativa-nota');
+  function escrever(el, texto, estimado) {
+    el.textContent = comMarca(texto, estimado);
+    if (texto && estimado === true) el.append(' ', explicacao());
+  }
+  // A linha de uma chamada nos detalhes técnicos. O total da análise é a soma das chamadas: depois de uma estimada, ele também a inclui (até a pergunta seguinte, que zera os dois).
+  function marcarUso(item, estimada) {
+    if (estimada === true) item.append(element('span', ` · ${t(MARCA)}`, 'custo-estimativa-marca'), ' ', explicacao());
+    else if (somadoEstimado) item.append(element('span', ` · ${t('o total inclui estimativa')}`, 'custo-estimativa-marca'));
+  }
   // Com a análise em curso: "Gasto até agora"; parada (Parar, teto ou erro): "Parou na etapa N de M · R$ X até aqui"
   function mostrarGasto(run, ativo, custos) {
     const el = gasto(); if (!el) return;
-    const dado = run && run.custo_rodada_brl !== undefined && run.custo_rodada_brl !== null ? run.custo_rodada_brl : somado;
+    const doServidor = !!run && run.custo_rodada_brl !== undefined && run.custo_rodada_brl !== null, dado = doServidor ? run.custo_rodada_brl : somado;
     const texto = ativo && dado !== null && dado !== undefined ? valor(dado, run?.abaixo_de_um_centavo) : '';
-    const parada = !ativo ? parou(doRodada(custos, run?.rodada)) : '';
-    el.textContent = texto ? t('Gasto até agora: {valor}', {valor: texto}) : parada; el.hidden = !(texto || parada);
+    const daRodada = !ativo ? doRodada(custos, run?.rodada) : null, parada = parou(daRodada);
+    const estimado = texto ? (doServidor ? run.inclui_estimativa === true : somadoEstimado) : daRodada?.inclui_estimativa === true || run?.inclui_estimativa === true;
+    escrever(el, texto ? t('Gasto até agora: {valor}', {valor: texto}) : parada, estimado); el.hidden = !(texto || parada);
   }
 
-  // Depois: o valor de cada análise. `custos` é {rodada: {custo_brl, estado, etapa?, etapas?, abaixo_de_um_centavo?}} (codex-listar); a rodada sem valor não aparece e a tela não inventa um.
+  // Depois: o valor de cada análise. `custos` é {rodada: {custo_brl, estado, etapa?, etapas?, abaixo_de_um_centavo?, inclui_estimativa?}} (codex-listar); a rodada sem valor não aparece e a tela não inventa um.
   const doRodada = (custos, rodada) => (custos && rodada && custos[rodada]) || null;
   function parou(c) {
     if (!c || c.estado === 'concluido' || valor(c.custo_brl, c.abaixo_de_um_centavo) === '') return '';
@@ -93,8 +110,8 @@ window.Custo = (() => {
     const el = document.getElementById('codex-custo-final'); if (!el) return;
     const c = doRodada(custos, run?.rodada), v = c ? valor(c.custo_brl, c.abaixo_de_um_centavo) : run?.custo_rodada_brl !== undefined && run?.custo_rodada_brl !== null ? valor(run.custo_rodada_brl, run.abaixo_de_um_centavo) : '';
     const concluida = !ativo && (c ? c.estado === 'concluido' : run?.estado === 'concluido');
-    el.textContent = concluida && v ? t('Custo desta análise: {valor}', {valor: v}) : ''; el.hidden = !(concluida && v);
+    escrever(el, concluida && v ? t('Custo desta análise: {valor}', {valor: v}) : '', c?.inclui_estimativa === true || run?.inclui_estimativa === true); el.hidden = !(concluida && v);
   }
 
-  return {atualizar, bloqueado: () => bloqueado, desenhar, somarUso, zerarSoma, mostrarGasto, mostrarFinal, doRodada, parou, valor, faixa, reais};
+  return {atualizar, bloqueado: () => bloqueado, desenhar, somarUso, zerarSoma, marcarUso, comMarca, mostrarGasto, mostrarFinal, doRodada, parou, valor, faixa, reais};
 })();

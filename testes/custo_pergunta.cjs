@@ -166,3 +166,85 @@ test('em inglês: o formato do real não muda e os textos saem em inglês', asyn
   const precos = await abrir({idioma: 'en', estimativa: () => EST({estimativa: {base: 'precos', chave: 'redacao'}})});
   assert.equal(linha(precos).textContent, "Estimated cost: R$ 0,90 to 1,40, from the model’s prices (no earlier questions to compare yet), paid with the newsroom’s key · passages are sent to the AI provider");
 });
+
+// === P94: parte do valor é a estimativa de uma chamada cortada no meio (inclui_estimativa na rodada e na conversa; estimado no evento de uso) ===
+const NOTA = 'Uma chamada cortada no meio não informou o uso; a entrada foi estimada para o limite não deixar passar.';
+const NOTA_EN = 'A call cut off partway did not report its usage; the input was estimated so that it still counts against the limit.';
+const CONCLUIDA = {codigo: 'concluido', mensagem: '', causa: null}, PARADA = {codigo: 'interrompido', mensagem: 'Interrompida antes de terminar.', causa: 'reinicio'};
+const daLista = (situacao, custos) => [{id: 'chat1', titulo: 'Merenda', estado: situacao.codigo === 'em_andamento' ? 'executando' : situacao.codigo, situacao, pergunta: 'P', rodada: 'R002', rodadas: ['R002'], ...(custos ? {custos: {R002: custos}} : {})}];
+const passo = (situacao, extra = {}, eventos = []) => ({conversa: conversa({estado: situacao.codigo === 'em_andamento' ? 'executando' : situacao.codigo, situacao, retomavel: false, ...extra}), eventos, cursor: eventos.length, acervos: {}});
+const chamada = (n, custo, estimado) => ({tipo: 'uso', sequencia: n, dados: {etapa: 'busca', uso: {entrada: 1200, saida: 300, cache_leitura: 0}, total: {entrada: 1200 * n, saida: 300 * n, cache_leitura: 0}, ...(custo ? {custo_brl: custo} : {}), ...(estimado ? {estimado: true} : {})}});
+const atividades = f => [...f.mesa.$('codex-atividades').querySelectorAll('li')].map(li => li.textContent);
+const notas = el => [...el.querySelectorAll('.custo-estimativa-nota')].map(n => n.textContent);
+
+test('P94 parada: "Parou na etapa 4 de 6 · R$ 0,95 até aqui · inclui estimativa", com a explicação em texto logo abaixo e a marca na lista de conversas', async () => {
+  const f = await abrir({conversas: daLista(PARADA, {custo_brl: '0.95', estado: 'interrompido', etapa: 4, etapas: 6, inclui_estimativa: true}), conversaAberta: 'chat1', eventos: [passo(PARADA, {custo_rodada_brl: '0.95', inclui_estimativa: true})]});
+  const gasto = f.mesa.$('codex-execucao-gasto');
+  assert.equal(gasto.textContent, `Parou na etapa 4 de 6 · R$ 0,95 até aqui · inclui estimativa ${NOTA}`);
+  assert.deepEqual(notas(gasto), [NOTA]);
+  assert.equal(gasto.querySelectorAll('[title], [aria-hidden], a, button').length, 0, 'a explicação é texto à vista, não dica de ponteiro');
+  assert.equal(gasto.getAttribute('aria-live'), null);
+  assert.equal(f.mesa.$('codex-conversa').selectedOptions[0].textContent, 'Merenda · Interrompida · R$ 0,95 · inclui estimativa');
+  assert.deepEqual(f.mesa.erros, []);
+});
+
+test('P94 concluída: "Custo desta análise: R$ 1,32 · inclui estimativa" com a explicação', async () => {
+  const f = await abrir({conversas: daLista(CONCLUIDA, {custo_brl: '1.32', estado: 'concluido', inclui_estimativa: true}), conversaAberta: 'chat1', eventos: [passo(CONCLUIDA, {custo_rodada_brl: '1.32', inclui_estimativa: true})]});
+  const final = f.mesa.$('codex-custo-final');
+  assert.equal(final.textContent, `Custo desta análise: R$ 1,32 · inclui estimativa ${NOTA}`);
+  assert.deepEqual(notas(final), [NOTA]); assert.equal(final.hidden, false);
+  assert.equal(f.mesa.$('codex-conversa').selectedOptions[0].textContent, 'Merenda · Concluída · R$ 1,32 · inclui estimativa');
+});
+
+test('P94 em curso: o gasto até agora leva a marca quando vem do servidor marcado ou quando uma das chamadas somadas é estimada; a pergunta seguinte zera', async () => {
+  const doServidor = await abrir({conversas: daLista(EM_CURSO), conversaAberta: 'chat1', eventos: [passo(EM_CURSO, {custo_rodada_brl: '0.48', inclui_estimativa: true})]});
+  assert.equal(doServidor.mesa.$('codex-execucao-gasto').textContent, `Gasto até agora: R$ 0,48 · inclui estimativa ${NOTA}`);
+  const somado = await abrir({conversas: daLista(EM_CURSO), conversaAberta: 'chat1', eventos: [passo(EM_CURSO)]});
+  await somado.entregar(passo(EM_CURSO, {}, [chamada(1, '0.30', false)]));
+  assert.equal(somado.mesa.$('codex-execucao-gasto').textContent, 'Gasto até agora: R$ 0,30', 'antes da chamada cortada, nada muda');
+  await somado.entregar(passo(EM_CURSO, {}, [chamada(2, '0.18', true)]));
+  assert.equal(somado.mesa.$('codex-execucao-gasto').textContent, `Gasto até agora: R$ 0,48 · inclui estimativa ${NOTA}`);
+  await somado.entregar(passo(EM_CURSO, {}, [{tipo: 'pergunta', sequencia: 3, dados: {texto: 'Outra pergunta'}}, chamada(1, '0.20', false)]));
+  assert.equal(somado.mesa.$('codex-execucao-gasto').textContent, 'Gasto até agora: R$ 0,20', 'a pergunta seguinte começa sem a marca');
+  assert.doesNotMatch(atividades(somado).at(-1), /estimativa/, 'e o total dela também');
+  assert.deepEqual(somado.mesa.erros, []);
+});
+
+test('P94 detalhes técnicos: a chamada estimada diz "inclui estimativa" e por quê; as seguintes dizem que o total inclui estimativa; as de antes ficam como eram', async () => {
+  const f = await abrir({conversas: daLista(EM_CURSO), conversaAberta: 'chat1', eventos: [passo(EM_CURSO)]});
+  await f.entregar(passo(EM_CURSO, {}, [chamada(1, '0.30', false), chamada(2, '0.18', true), chamada(3, '0.10', false), chamada(4, '', false)]));
+  const [antes, cortada, depois, semValor] = atividades(f);
+  assert.match(antes, /^Uso da API · busca: .* · R\$ 0,30$/);
+  assert.ok(cortada.endsWith(` · R$ 0,18 · inclui estimativa ${NOTA}`), cortada);
+  assert.ok(depois.endsWith(' · R$ 0,10 · o total inclui estimativa'), depois);
+  assert.ok(semValor.endsWith('cache 0 · o total inclui estimativa'), semValor);
+  assert.equal(f.mesa.$('codex-atividades').querySelectorAll('.custo-estimativa-nota').length, 1);
+  const sozinha = await abrir({conversas: daLista(EM_CURSO), conversaAberta: 'chat1', eventos: [passo(EM_CURSO)]});
+  await sozinha.entregar(passo(EM_CURSO, {}, [chamada(1, '', true)]));
+  assert.ok(atividades(sozinha)[0].endsWith(` · inclui estimativa ${NOTA}`), 'estimada sem preço calculado também é marcada');
+});
+
+test('P94 sem marca nada muda: sem o campo, ou com o campo falso ou de outro tipo, os textos são os de sempre', async () => {
+  for (const marca of [{}, {inclui_estimativa: false}, {inclui_estimativa: 'sim'}]) {
+    const parada = await abrir({conversas: daLista(PARADA, {custo_brl: '0.95', estado: 'interrompido', etapa: 4, etapas: 6, ...marca}), conversaAberta: 'chat1', eventos: [passo(PARADA, {custo_rodada_brl: '0.95', ...marca})]});
+    assert.equal(parada.mesa.$('codex-execucao-gasto').textContent, 'Parou na etapa 4 de 6 · R$ 0,95 até aqui');
+    const feita = await abrir({conversas: daLista(CONCLUIDA, {custo_brl: '1.32', estado: 'concluido', ...marca}), conversaAberta: 'chat1', eventos: [passo(CONCLUIDA, {custo_rodada_brl: '1.32', ...marca})]});
+    assert.equal(feita.mesa.$('codex-custo-final').textContent, 'Custo desta análise: R$ 1,32');
+    assert.equal(feita.mesa.$('codex-conversa').selectedOptions[0].textContent, 'Merenda · Concluída · R$ 1,32');
+    for (const f of [parada, feita]) assert.equal(f.mesa.doc.querySelectorAll('.custo-estimativa-nota, .custo-estimativa-marca').length, 0);
+  }
+});
+
+test('P94 em inglês: a marca, a explicação e a linha do uso', async () => {
+  const f = await abrir({idioma: 'en', conversas: daLista(PARADA, {custo_brl: '0.95', estado: 'interrompido', etapa: 4, etapas: 6, inclui_estimativa: true}), conversaAberta: 'chat1',
+    eventos: [passo(PARADA, {custo_rodada_brl: '0.95', inclui_estimativa: true}, [chamada(1, '0.18', true), chamada(2, '0.10', false)])]});
+  assert.equal(f.mesa.$('codex-execucao-gasto').textContent, `Stopped at stage 4 of 6 · R$ 0,95 so far · includes an estimate ${NOTA_EN}`);
+  assert.match(f.mesa.$('codex-conversa').selectedOptions[0].textContent, /· R\$ 0,95 · includes an estimate$/);
+  const [cortada, depois] = atividades(f);
+  assert.ok(cortada.endsWith(` · R$ 0,18 · includes an estimate ${NOTA_EN}`), cortada);
+  assert.ok(depois.endsWith(' · R$ 0,10 · the total includes an estimate'), depois);
+  // o texto da linha é um nó só, que a página traduz pelo padrão (o DOM mínimo não observa mudanças: pergunta-se à própria tradução); com o valor em reais no fim ele também se traduz
+  const daLinha = f.mesa.$('codex-atividades').querySelector('li').childNodes[0].textContent;
+  assert.equal(f.mesa.janela.I18N.traduzir(daLinha), 'API usage · busca: input 1200, output 300, cache 0 tokens · analysis total: input 1200, output 300, cache 0 · R$ 0,18');
+  assert.equal(f.mesa.janela.I18N.traduzir(daLinha.replace(' · R$ 0,18', '')), 'API usage · busca: input 1200, output 300, cache 0 tokens · analysis total: input 1200, output 300, cache 0');
+});
