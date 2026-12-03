@@ -1,6 +1,6 @@
 'use strict';
 // A Nova apuração de ponta a ponta num navegador de verdade, contra uma Mesa local de verdade (dados sintéticos; sobe quem chama): passo 1, passo 2, o primeiro
-// envio que cria a apuração, o passo 3 (recibo) e a Documentos comum com "Páginas de <domínio>". Uso: node qa_nova_apuracao.cjs <porta> [pasta-das-capturas]
+// envio que cria a apuração, o passo 3 (recibo) e a Documentos comum com o cartão «Sites da apuração». Uso: node qa_nova_apuracao.cjs <porta> [pasta-das-capturas]
 // Sem argumento não faz nada. Com a pasta, grava um PNG por estado, em 375 e 1440 px, nos dois temas.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -53,14 +53,15 @@ const TELAS = [['375', {width: 375, height: 812}], ['1440', {width: 1440, height
       await capturar('nova-erro-nome');
       await page.fill('#nova-nome', titulo);
       await page.check('input[name="nova-fontes"][value="documentos_web"]');
-      await page.waitForSelector('#nova-site-campo:not([hidden])');
+      await page.waitForSelector('#nova-sites:not([hidden])');
       await page.click('#nova-continuar');
-      assert.equal((await page.textContent('.campo-erro')).trim(), 'Falta o site. Escreva o domínio, por exemplo prefeitura.sp.gov.br.');
-      await page.fill('#nova-site', 'https://prefeitura.sp.gov.br/x');
+      assert.equal((await page.textContent('.campo-erro')).trim(), 'Falta o site. Adicione ao menos um, por exemplo prefeitura.sp.gov.br.');
+      await page.fill('#nova-sites-dominio', 'https://prefeitura.sp.gov.br/x');
       await page.click('#nova-continuar');
       assert.match(await page.textContent('.campo-erro'), /Site inválido\. Use só o domínio/);
       await capturar('nova-erro-site');
-      await page.fill('#nova-site', 'prefeitura.sp.gov.br');
+      await page.fill('#nova-sites-dominio', 'prefeitura.sp.gov.br');
+      await page.click('.sites-adicionar');
 
       // passo 2: Documentos por criar
       await page.click('#nova-continuar');
@@ -74,7 +75,7 @@ const TELAS = [['375', {width: 375, height: 812}], ['1440', {width: 1440, height
 
       // voltar ao passo 1 e continuar de novo: os campos continuam preenchidos
       await page.click('#nova-voltar');
-      assert.equal(await page.inputValue('#nova-nome'), titulo); assert.equal(await page.inputValue('#nova-site'), 'prefeitura.sp.gov.br');
+      assert.equal(await page.inputValue('#nova-nome'), titulo); assert.equal(await page.textContent('#nova-sites .sites-dominio'), 'prefeitura.sp.gov.br');
       await page.click('#nova-continuar');
       await page.waitForSelector('#area-documentos:not([hidden])');
 
@@ -93,7 +94,7 @@ const TELAS = [['375', {width: 375, height: 812}], ['1440', {width: 1440, height
       await ver.click();
       assert.equal(await page.isVisible('#nova-etapas-2'), false, 'recibo conferido: a linha de etapas sai');
       await page.waitForSelector('#fontes-web:not([hidden])', {timeout: 30000});
-      assert.match((await page.textContent('#fontes-web-titulo')).trim(), /^Páginas de\s*prefeitura\.sp\.gov\.br$/);
+      assert.match((await page.textContent('#fontes-web-titulo')).trim(), /^Sites da apuração$/);
       await capturar('documentos-paginas-do-site');
 
       // o servidor: uma apuração só, com o título e o site

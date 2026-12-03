@@ -11,9 +11,21 @@
   // O dicionário em inglês (i18n_en.js, ~120 KB) só é baixado quando o idioma é o inglês (Onda 3, parte C, UX-14). Quem já o carregou
   // antes deste arquivo (os testes, ou uma página que o inclua) continua valendo, sem espera.
   let fonte = window.VLADO_I18N_EN || {textos: {}, padroes: []};
+  if (window.VLADO_I18N_EN) juntarDossie(fonte);   // o dicionário já veio na página (os testes): o do dossiê, se também veio, junta já
   let textos = fonte.textos || {};
   let padroes = (fonte.padroes || []).map(([re, en]) => [new RegExp(re), en]);
+  // As frases em inglês das telas do dossiê (dossie_en.js, window.VLADO_I18N_EN_DOSSIE) se juntam ao dicionário principal, sem sobrescrever chave que ele já tenha: textos, erros por código e padrões.
+  function juntarDossie(dicionario) {
+    const extra = window.VLADO_I18N_EN_DOSSIE;
+    if (!extra || !dicionario || dicionario === extra) return;
+    dicionario.textos = dicionario.textos || {};
+    for (const [pt, en] of Object.entries(extra.textos || {})) if (!(pt in dicionario.textos)) dicionario.textos[pt] = en;
+    dicionario.erros = dicionario.erros || {};
+    for (const [codigo, modelo] of Object.entries(extra.erros || {})) if (!(codigo in dicionario.erros)) dicionario.erros[codigo] = modelo;
+    if (Array.isArray(extra.padroes) && extra.padroes.length) dicionario.padroes = [...(dicionario.padroes || []), ...extra.padroes];
+  }
   function usarDicionario(dicionario) {
+    juntarDossie(dicionario);
     fonte = dicionario;
     textos = fonte.textos || {};
     padroes = (fonte.padroes || []).map(([re, en]) => [new RegExp(re), en]);
@@ -28,6 +40,23 @@
     } catch (_) { /* Sem versões: URL simples. */ }
     return '/i18n_en.js';
   }
+  function urlDoDossie() {
+    try {
+      const meta = document.querySelector('meta[name="vlado-versoes"]');
+      const hash = meta && JSON.parse(meta.getAttribute('content'))['dossie_en.js'];
+      if (hash) return `/dossie_en.js?v=${encodeURIComponent(hash)}`;
+    } catch (_) { /* Sem versões: URL simples. */ }
+    return '/dossie_en.js';
+  }
+  // O arquivo do dossiê baixa junto do dicionário, sem <script> no index.html; se faltar (instalação sem as telas do dossiê), o dicionário principal segue sozinho.
+  function carregarDossie() {
+    if (window.VLADO_I18N_EN_DOSSIE) return Promise.resolve();
+    return new Promise(pronto => {
+      const tag = document.createElement('script');
+      tag.src = urlDoDossie(); tag.onload = () => pronto(); tag.onerror = () => pronto();
+      document.head.append(tag);
+    });
+  }
   let carregando = null;
   function carregarDicionario() {
     if (temDicionario()) return Promise.resolve();
@@ -35,7 +64,7 @@
     carregando ??= new Promise(pronto => {
       const tag = document.createElement('script');
       tag.src = urlDicionario();
-      tag.onload = () => { if (window.VLADO_I18N_EN) usarDicionario(window.VLADO_I18N_EN); pronto(); };
+      tag.onload = () => { carregarDossie().then(() => { if (window.VLADO_I18N_EN) usarDicionario(window.VLADO_I18N_EN); pronto(); }); };
       tag.onerror = () => { carregando = null; pronto(); };   // sem o dicionário a tela segue em português
       document.head.append(tag);
     });

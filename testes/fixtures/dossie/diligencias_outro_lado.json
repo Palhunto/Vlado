@@ -1,0 +1,198 @@
+{
+ "caso": "alpha",
+ "resultados": [
+  {
+   "caso": "alpha",
+   "diligencia": {
+    "acao": "Ouvir a Câmara",
+    "atualizada_em_utc": "2026-11-29T15:00:00+00:00",
+    "destinatario": "Câmara Municipal",
+    "estado": "a_solicitar",
+    "origem": {
+     "anotacao": "",
+     "autor": "Jornalista",
+     "fontes": [],
+     "identidade": {
+      "tipo": "livre"
+     },
+     "redacao": "Diligência sem achado vinculado"
+    },
+    "origem_autoria": "humana_autenticada_pela_conta_da_mesa",
+    "pergunta_id": null,
+    "prazo": "2026-11-24",
+    "responsavel": "Ana Lima",
+    "respostas": [],
+    "tipo": "outro_lado"
+   },
+   "historico": [
+    {
+     "anterior_sha256": null,
+     "autor": "Ana Lima",
+     "caso_id": "alpha",
+     "conta_id": "conta-ana",
+     "diligencia": {
+      "acao": "Ouvir a Câmara",
+      "atualizada_em_utc": "2026-11-29T15:00:00+00:00",
+      "destinatario": "Câmara Municipal",
+      "estado": "a_solicitar",
+      "origem": {
+       "anotacao": "",
+       "autor": "Jornalista",
+       "fontes": [],
+       "identidade": {
+        "tipo": "livre"
+       },
+       "redacao": "Diligência sem achado vinculado"
+      },
+      "origem_autoria": "humana_autenticada_pela_conta_da_mesa",
+      "pergunta_id": null,
+      "prazo": "2026-11-24",
+      "responsavel": "Ana Lima",
+      "respostas": [],
+      "tipo": "outro_lado"
+     },
+     "em_utc": "2026-11-29T15:00:00+00:00",
+     "esquema": 1,
+     "id": "G176dd50211e94d7696200b696587d1e5",
+     "observacao": "",
+     "operacao": "criar",
+     "origem_autoria": "humana_autenticada_pela_conta_da_mesa",
+     "requisicao_id": "176dd50211e94d7696200b696587d1e5",
+     "sequencia": 1,
+     "solicitacao_sha256": "ca562f8263a5ba1e6be7ffb674e1d7efd4a644a2566003045174f8c767375f2c"
+    }
+   ],
+   "id": "G176dd50211e94d7696200b696587d1e5",
+   "sha256": "0ec1fb91b18a8aede9e4fbb343657977f0ff6b1aa04b3bb653b8648230005954"
+  },
+  {
+   "caso": "alpha",
+   "diligencia": {
+    "acao": "Ouvir a prefeitura sobre a obra parada",
+    "atualizada_em_utc": "2026-11-29T15:00:00+00:00",
+    "destinatario": "Assessoria da Prefeitura de Vila Serena",
+    "estado": "a_solicitar",
+    "origem": {
+     "anotacao": "",
+     "autor": "Jornalista",
+     "fontes": [],
+     "identidade": {
+      "tipo": "livre"
+     },
+     "redacao": "Diligência sem achado vinculado"
+    },
+    "origem_autoria": "humana_autenticada_pela_conta_da_mesa",
+    "pergunta_id": null,
+    "prazo": "2026-11-24",
+    "responsavel": "Ana Lima",
+    "respostas": [],
+    "tipo": "outro_lado"
+   },
+   "historico": [
+    {
+     "anterior_sha256": null,
+     "autor": "Ana Lima",
+     "caso_id": "alpha",
+     "conta_id": "conta-ana",
+     "diligencia": {
+      "acao": "Ouvir a prefeitura sobre a obra parada",
+      "atualizada_em_utc": "2026-11-29T15:00:00+00:00",
+      "destinatario": "Assessoria da Prefeitura de Vila Serena",
+      "estado": "a_solicitar",
+      "origem": {
+       "anotacao": "",
+       "autor": "Jornalista",
+       "fontes": [],
+       "identidade": {
+        "tipo": "livre"
+       },
+       "redacao": "Diligência sem achado vinculado"
+      },
+      "origem_autoria": "humana_autenticada_pela_conta_da_mesa",
+      "pergunta_id": null,
+      "prazo": "2026-11-24",
+      "responsavel": "Ana Lima",
+      "respostas": [],
+      "tipo": "outro_lado"
+     },
+     "em_utc": "2026-11-29T15:00:00+00:00",
+     "esquema": 1,
+     "id": "Gd4e4e98752da420fbc460a426f1e0359",
+     "observacao": "",
+     "operacao": "criar",
+     "origem_autoria": "humana_autenticada_pela_conta_da_mesa",
+     "requisicao_id": "d4e4e98752da420fbc460a426f1e0359",
+     "sequencia": 1,
+     "solicitacao_sha256": "d4628df8f6278d4534e42519401e306863792542a676146b02fa3f664041a917"
+    }
+   ],
+   "id": "Gd4e4e98752da420fbc460a426f1e0359",
+   "sha256": "583fac3a4a2b1855a797326005522e57340b408f3d0671c9fbe80cf050d0d9e5"
+  },
+  {
+   "caso": "alpha",
+   "diligencia": {
+    "acao": "Ouvir o secretário sobre o valor do contrato",
+    "atualizada_em_utc": "2026-11-29T15:00:00+00:00",
+    "destinatario": "Secretário de Obras",
+    "estado": "a_solicitar",
+    "origem": {
+     "anotacao": "",
+     "autor": "Jornalista",
+     "fontes": [],
+     "identidade": {
+      "tipo": "livre"
+     },
+     "redacao": "Diligência sem achado vinculado"
+    },
+    "origem_autoria": "humana_autenticada_pela_conta_da_mesa",
+    "pergunta_id": null,
+    "prazo": "2026-11-24",
+    "responsavel": "Ana Lima",
+    "respostas": [],
+    "tipo": "outro_lado"
+   },
+   "historico": [
+    {
+     "anterior_sha256": null,
+     "autor": "Ana Lima",
+     "caso_id": "alpha",
+     "conta_id": "conta-ana",
+     "diligencia": {
+      "acao": "Ouvir o secretário sobre o valor do contrato",
+      "atualizada_em_utc": "2026-11-29T15:00:00+00:00",
+      "destinatario": "Secretário de Obras",
+      "estado": "a_solicitar",
+      "origem": {
+       "anotacao": "",
+       "autor": "Jornalista",
+       "fontes": [],
+       "identidade": {
+        "tipo": "livre"
+       },
+       "redacao": "Diligência sem achado vinculado"
+      },
+      "origem_autoria": "humana_autenticada_pela_conta_da_mesa",
+      "pergunta_id": null,
+      "prazo": "2026-11-24",
+      "responsavel": "Ana Lima",
+      "respostas": [],
+      "tipo": "outro_lado"
+     },
+     "em_utc": "2026-11-29T15:00:00+00:00",
+     "esquema": 1,
+     "id": "Ge1b20044ec5f423f8b28d9d6678eb32e",
+     "observacao": "",
+     "operacao": "criar",
+     "origem_autoria": "humana_autenticada_pela_conta_da_mesa",
+     "requisicao_id": "e1b20044ec5f423f8b28d9d6678eb32e",
+     "sequencia": 1,
+     "solicitacao_sha256": "1ae2a6b21efffe59f26fbb15a21c92414ebdd1b79aa3b2266250d0eea8fc690d"
+    }
+   ],
+   "id": "Ge1b20044ec5f423f8b28d9d6678eb32e",
+   "sha256": "6f32875eebac7af44b7f031453c6b4d0eeeabdb17abbbf27748aada04fb65bda"
+  }
+ ],
+ "total": 3
+}

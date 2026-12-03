@@ -1,0 +1,18 @@
+{
+ "atualizada_em_utc": "2026-11-29T15:00:00+00:00",
+ "atualizada_por": "Ana Lima",
+ "baixado_em": {
+  "data": "2026-11-25",
+  "fuso": "America/Sao_Paulo",
+  "hora": "00:45",
+  "utc": "2026-11-25T03:45:00+00:00"
+ },
+ "id": "Oab7efa9d8d9041caa19197c8e7cda375",
+ "registrada_em_utc": "2026-11-29T15:00:00+00:00",
+ "registrada_por": "Ana Lima",
+ "rotulo": "Download (URL)",
+ "sha256": "8682ced00dbde953ca85e0763743c4afebe619900c9db0254340db40a46ec53e",
+ "tipo": "download",
+ "url": "https://tce.example/doc/9",
+ "versoes": 1
+}

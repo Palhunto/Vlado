@@ -53,8 +53,9 @@ test('o dicionário cobre todos os códigos de scripts/erros.py e as falhas do p
   const codigos = [...fonte.matchAll(/^\s+\('([a-z_]+)', r'/gm)].map(m => m[1]);
   const ia = ['autenticacao', 'limite', 'cobranca', 'conexao', 'servidor', 'max_tokens', 'contexto', 'recusa', 'filtro', 'incompleta',
     'passos', 'ocupado', 'historico', 'tempo_etapa'].map(c => 'ia_' + c);
-  const mesa = criarMesa({scripts: ['i18n_en.js']});
-  const erros = mesa.janela.VLADO_I18N_EN.erros;
+  // Os erros do dossiê (dossie_en.js) se juntam ao dicionário no i18n.js (b9dc8c6); o dicionário principal vale quando os dois trazem o mesmo código.
+  const mesa = criarMesa({scripts: ['i18n_en.js', 'dossie_en.js']});
+  const erros = {...mesa.janela.VLADO_I18N_EN_DOSSIE.erros, ...mesa.janela.VLADO_I18N_EN.erros};
   const ausentes = [...codigos, ...ia, 'json_invalido', 'conflito'].filter(c => !erros[c]);
   assert.ok(codigos.length > 30, 'lista de códigos lida de erros.py');
   assert.deepEqual(ausentes, []);

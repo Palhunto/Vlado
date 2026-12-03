@@ -352,18 +352,32 @@
       const inventory = await api('inventario', {caso:caseId});
       if (version !== inventoryVersion || caseId !== $('codex-caso').value) return;
       liveInventory = inventory;
-      const items = element('ul', undefined, 'document-list');
-      for (const doc of inventory.documentos) {
-        const entry = element('li', Leitura.nome(doc));
-        if (doc.extracao_pdf) entry.append(element('p', `${doc.extracao_pdf.paginas_com_texto} de ${doc.extracao_pdf.paginas_pdf ?? '?'} páginas com texto`, 'small'));
-        entry.append(Leitura.tecnicos(element('pre', JSON.stringify(doc, null, 2), 'raw-briefing')));
-        items.append(entry);
-      }
-      $('codex-inventario').replaceChildren(element('p', Leitura.quantidade(inventory.total_documentos, 'documento')), items,
-        Leitura.tecnicos(`Corpus: ${inventory.corpus_id} · Apuração: ${inventory.caso_id}`));
+      drawInventory(inventory);
       limitations();
     } catch (error) { if (version === inventoryVersion) fail(error.message); }
   }
+  function drawInventory(inventory) {
+    const items = element('ul', undefined, 'document-list');
+    for (const doc of inventory.documentos) {
+      const entry = element('li', Leitura.nome(doc));
+      if (doc.extracao_pdf) entry.append(element('p', `${doc.extracao_pdf.paginas_com_texto} de ${doc.extracao_pdf.paginas_pdf ?? '?'} páginas com texto`, 'small'));
+      entry.append(Leitura.tecnicos(element('pre', JSON.stringify(doc, null, 2), 'raw-briefing')));
+      items.append(entry);
+    }
+    $('codex-inventario').replaceChildren(element('p', Leitura.quantidade(inventory.total_documentos, 'documento')), items,
+      Leitura.tecnicos(`Corpus: ${inventory.corpus_id} · Apuração: ${inventory.caso_id}`));
+  }
+  // Marcar um documento como fonte protegida (campo «Origem», dossie_origem.js) tira o nome do arquivo de toda a Mesa: a lista de documentos de Perguntar é relida e redesenhada com o nome público,
+  // sem recarregar a página e sem mexer nas conversas. Só a apuração que a tela mostra; só a marca de fonte protegida (as outras origens não mudam o nome).
+  window.addEventListener('dossie-origem-mudou', async evento => {
+    const caseId = $('codex-caso')?.value;
+    if (!caseId || evento.detail?.caso !== caseId || evento.detail?.tipo !== 'fonte_protegida' || guest()) return;
+    try {
+      const inventory = await api('inventario', {caso: caseId});
+      if (caseId !== $('codex-caso').value) return;
+      liveInventory = inventory; drawInventory(inventory); limitations();
+    } catch { /* a lista fica como estava até a próxima leitura */ }
+  });
   function limitations() {
     const inventory = currentRound ? frozenInventories.get(currentRound)
       : liveInventory?.caso_id === $('codex-caso').value ? liveInventory : null;
@@ -404,7 +418,7 @@
       // The citation opens the cited page itself; the side card stays open for context.
       const page = Leitura.pagina(hit);
       const chip = element('button', page ? `p. ${page}` : Leitura.localizador(hit), 'source-citation');
-      chip.type = 'button'; chip.setAttribute('translate', 'yes');
+      chip.type = 'button'; chip.setAttribute('translate', 'yes'); chip.dataset.tour = 'selo-fonte';   // o passo 3 do tour aponta para o primeiro
       const label = `${Leitura.rotuloOriginal(page)}: ${Leitura.nome(hit)}`;
       chip.setAttribute('aria-label', label); chip.title = label;
       chip.addEventListener('click', () => {
@@ -413,7 +427,7 @@
         openOriginal(hit, chip);
       });
       return chip;
-    });
+    });   // texto de modelo: o padrão de Leitura.markdown deixa o link http(s) inerte, com o endereço à vista (plano 13.a)
     record.raw.textContent = JSON.stringify({...record.metadata, rodada:record.round, texto_preservado:record.text}, null, 2);
   }
   function agentMessage(id, text, delta = false, phase = '', round = '', metadata = {}) {

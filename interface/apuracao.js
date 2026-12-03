@@ -101,6 +101,7 @@
     $('apuracao-inserir').disabled = !ready;
     $('apuracao-atualizar').disabled = loading;
     $('apuracao-exportar').disabled = !ready || !notes.length;
+    $('apuracao-dossie').disabled = !ready || !window.Dossie;
     $('apuracao-excluir').disabled = !current || loading;
   }
   // "n de m tarefas concluídas", read from the Markdown that is saved.
@@ -248,7 +249,7 @@
   // The preview turns each [Fonte n] into a button that shows that source.
   function preview() {
     const target = $('apuracao-previa');
-    Leitura.markdown(target, $('apuracao-texto').value);
+    Leitura.markdown(target, $('apuracao-texto').value, undefined, {linksAtivos: true});   // o texto é da própria repórter: os links ficam ativos, como sempre foram
     const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT), found = [];
     for (let node = walker.nextNode(); node; node = walker.nextNode()) if (/\[Fonte \d+\]/.test(node.data)) found.push(node);
     for (const node of found) {
@@ -568,6 +569,8 @@
     } catch (failure) { error(failure.message); }
     finally { loading = false; controls(); }
   });
+  // "Dossiê de verificação" ao lado de Exportar (Prumo; dossie.js): o diálogo oferece a escolha do texto da matéria desta apuração. Não substitui o export do caderno.
+  $('apuracao-dossie').addEventListener('click', () => { if (caseId) window.Dossie?.abrir({caso: caseId, gatilho: $('apuracao-dossie')}); });
   $('apuracao-inserir').addEventListener('click', () => {
     const panel = $('apuracao-inserir-ajuda'), open = panel.hidden;
     panel.hidden = !open; $('apuracao-inserir').setAttribute('aria-expanded', String(open));

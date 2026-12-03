@@ -55,7 +55,7 @@ const soltar = async (mesa, nome = 'primeiro.pdf') => {
 async function passo2(mesa, {nome = 'Transporte escolar', web = false} = {}) {
   mesa.$('inicio-nova').click(); await mesa.esperar(4);
   digitar(mesa.$('nova-nome'), nome);
-  if (web) { mesa.$('nova-site-campo'); const opcoes = [...mesa.doc.querySelectorAll('input[name="nova-fontes"]')], opcao = opcoes[1]; opcoes[0].checked = false; opcao.checked = true; opcao.dispatchEvent(new Evento('change', {bubbles: true})); digitar(mesa.$('nova-site'), 'Prefeitura.SP.gov.br'); }
+  if (web) { const opcoes = [...mesa.doc.querySelectorAll('input[name="nova-fontes"]')], opcao = opcoes[1]; opcoes[0].checked = false; opcao.checked = true; opcao.dispatchEvent(new Evento('change', {bubbles: true})); digitar(mesa.$('nova-sites-dominio'), 'Prefeitura.SP.gov.br'); mesa.doc.querySelector('.sites-adicionar').click(); }
   await enviar(mesa);
 }
 
@@ -79,22 +79,24 @@ test('"Nova apuração" da Visão geral abre o passo 1: título, linha de etapas
   const [somente, web] = [...mesa.doc.querySelectorAll('input[name="nova-fontes"]')];
   assert.equal(somente.checked, true); assert.equal(web.checked, false);
   assert.match(somente.closest('label').textContent, /Só documentos\s*Padrão\. Nada é buscado na internet\./);
-  assert.match(web.closest('label').textContent, /Documentos e um site\s*Você indica o site; o Vlado só captura páginas dele, a seu pedido\./);
-  assert.equal(mesa.$('nova-site-campo').hidden, true, 'o site só aparece com a opção escolhida');
+  assert.match(web.closest('label').textContent, /Documentos e sites\s*Você indica os sites; o Vlado só captura páginas deles, a seu pedido\./);
+  assert.equal(mesa.$('nova-sites').hidden, true, 'a lista de sites só aparece com a opção escolhida');
   assert.equal(mesa.$('nova-cancelar').textContent, 'Cancelar'); assert.equal(mesa.$('nova-continuar').textContent, 'Continuar para documentos');
   assert.equal(mesa.chamadas.filter(c => c.operacao === 'cadastrar').length, 0, 'nada é criado ainda');
 });
 
-test('com a opção "Documentos e um site" aparece o endereço, com a dica e o apoio; sem ela some', async () => {
+test('com a opção "Documentos e sites" aparece o bloco "Sites permitidos", com a dica e o apoio; sem ela some', async () => {
   const mesa = abrir(); await mesa.esperar(10);
   mesa.$('inicio-nova').click(); await mesa.esperar(3);
   const [somente, web] = [...mesa.doc.querySelectorAll('input[name="nova-fontes"]')];
   web.checked = true; somente.checked = false; web.dispatchEvent(new Evento('change', {bubbles: true}));
-  assert.equal(mesa.$('nova-site-campo').hidden, false);
-  assert.equal(mesa.$('nova-site').placeholder, 'prefeitura.sp.gov.br'); assert.equal(mesa.$('nova-site').getAttribute('translate'), 'no');
-  assert.match(mesa.$('nova-site-campo').textContent, /Só o domínio, exato\. Escolhido só agora: depois de criada, a apuração não troca de site\./);
+  assert.equal(mesa.$('nova-sites').hidden, false);
+  assert.equal(mesa.$('nova-sites-dominio').placeholder, 'prefeitura.sp.gov.br'); assert.equal(mesa.$('nova-sites-dominio').getAttribute('translate'), 'no');
+  assert.match(mesa.$('nova-sites').textContent, /Sites permitidos/); assert.match(mesa.$('nova-sites').textContent, /0 de 10/);
+  assert.match(mesa.$('nova-sites').textContent, /Nenhum site ainda\. Adicione ao menos um\./);
+  assert.match(mesa.$('nova-sites').textContent, /Só o domínio, exato\. Subdomínio conta como outro site: diariooficial\.vilaserena\.sp\.gov\.br entra à parte\./);
   somente.checked = true; web.checked = false; somente.dispatchEvent(new Evento('change', {bubbles: true}));
-  assert.equal(mesa.$('nova-site-campo').hidden, true);
+  assert.equal(mesa.$('nova-sites').hidden, true);
 });
 
 test('erros junto ao campo: nome em branco, site em branco, e site inválido (esquema, caminho, interno, número, espaço)', async () => {
@@ -110,17 +112,25 @@ test('erros junto ao campo: nome em branco, site em branco, e site inválido (es
   const [somenteDocs, web] = [...mesa.doc.querySelectorAll('input[name="nova-fontes"]')];
   somenteDocs.checked = false; web.checked = true; web.dispatchEvent(new Evento('change', {bubbles: true}));
   await enviar(mesa);
-  assert.equal(avisos(mesa)[0].textContent, 'Falta o site. Escreva o domínio, por exemplo prefeitura.sp.gov.br.');
-  assert.equal(mesa.$('nova-site').getAttribute('aria-invalid'), 'true');
-  const interno = [...mesa.$('nova-site-campo').children];
-  assert.deepEqual(interno.map(no => no.tagName.toLowerCase() + (no.classList.contains('campo-erro') ? '.erro' : '')), ['label', 'p.erro', 'p'], 'no site também: campo, erro, apoio');
-  for (const invalido of ['https://prefeitura.sp.gov.br', 'prefeitura.sp.gov.br/transporte', 'localhost', '10.0.0.5', 'prefeitura sp.gov.br', 'prefeitura.sp.gov.br:8080', '.gov.br']) {
-    digitar(mesa.$('nova-site'), invalido);
-    await enviar(mesa);
-    assert.equal(avisos(mesa).length, 1, invalido);
-    assert.equal(avisos(mesa)[0].textContent, 'Site inválido. Use só o domínio, sem https:// nem caminho, por exemplo prefeitura.sp.gov.br.', invalido);
-    assert.equal(area(mesa), 'nova', invalido);
+  assert.equal(avisos(mesa)[0].textContent, 'Falta o site. Adicione ao menos um, por exemplo prefeitura.sp.gov.br.', 'Continuar com a lista vazia');
+  assert.equal(mesa.$('nova-sites-dominio').getAttribute('aria-invalid'), 'true');
+  const adicionar = mesa.doc.querySelector('.sites-adicionar');
+  const recusados = [['', 'Falta o site. Escreva o domínio, por exemplo prefeitura.sp.gov.br.'], ['https://prefeitura.sp.gov.br', 'Site inválido. Use só o domínio, sem https:// nem caminho, por exemplo prefeitura.sp.gov.br.'],
+    ['prefeitura.sp.gov.br/transporte', 'Site inválido. Use só o domínio, sem https:// nem caminho, por exemplo prefeitura.sp.gov.br.'], ['prefeitura sp.gov.br', 'Site inválido. Use só o domínio, sem https:// nem caminho, por exemplo prefeitura.sp.gov.br.'],
+    ['prefeitura.sp.gov.br:8080', 'Site inválido. Use só o domínio, sem https:// nem caminho, por exemplo prefeitura.sp.gov.br.'], ['.gov.br', 'Site inválido. Use só o domínio, sem https:// nem caminho, por exemplo prefeitura.sp.gov.br.'],
+    ['localhost', 'Este endereço é interno e não pode ser fonte. Use um site público.'], ['10.0.0.5', 'Este endereço é interno e não pode ser fonte. Use um site público.'], ['servidor.lan', 'Este endereço é interno e não pode ser fonte. Use um site público.']];
+  for (const [invalido, esperado] of recusados) {
+    digitar(mesa.$('nova-sites-dominio'), invalido); adicionar.click();
+    assert.equal(mesa.$('nova-sites').querySelectorAll('.campo-erro').length, 1, invalido);
+    assert.equal(mesa.$('nova-sites').querySelector('.campo-erro').textContent, esperado, invalido);
+    assert.equal(mesa.doc.querySelectorAll('.sites-linha').length, 0, invalido);
   }
+  digitar(mesa.$('nova-sites-dominio'), 'vilaserena.sp.gov.br'); adicionar.click();
+  digitar(mesa.$('nova-sites-dominio'), 'VilaSerena.sp.gov.br'); adicionar.click();
+  assert.equal(mesa.$('nova-sites').querySelector('.campo-erro').textContent, 'Este site já está na lista.'); assert.equal(mesa.doc.querySelectorAll('.sites-linha').length, 1);
+  // "Continuar" com um domínio digitado e não adicionado: se for inválido, o erro aparece e a página não avança
+  digitar(mesa.$('nova-sites-dominio'), 'https://tce.sp.gov.br'); await enviar(mesa);
+  assert.equal(area(mesa), 'nova'); assert.match(mesa.$('nova-sites').querySelector('.campo-erro').textContent, /^Site inválido/);
   assert.equal(mesa.chamadas.filter(c => c.operacao === 'cadastrar').length, 0);
 });
 
@@ -147,10 +157,10 @@ test('Continuar para documentos: o passo 2 é a tela Documentos, com o nome no t
 test('"‹ Nome e fontes" volta ao passo 1 com os campos preenchidos, inclusive o site', async () => {
   const mesa = abrir(); await mesa.esperar(10);
   await passo2(mesa, {nome: 'Obra da escola', web: true});
-  assert.equal(mesa.janela.NovaApuracao.dados().dominio_permitido, 'prefeitura.sp.gov.br', 'o domínio vai em minúsculas');
+  assert.deepEqual(JSON.parse(JSON.stringify(mesa.janela.NovaApuracao.dados().sites)), [{dominio: 'prefeitura.sp.gov.br'}], 'o domínio vai em minúsculas');
   mesa.$('nova-voltar').click(); await mesa.esperar(4);
   assert.equal(area(mesa), 'nova'); assert.equal(mesa.$('nova-nome').value, 'Obra da escola');
-  assert.equal(mesa.$('nova-site-campo').hidden, false); assert.equal(mesa.$('nova-site').value, 'prefeitura.sp.gov.br');
+  assert.equal(mesa.$('nova-sites').hidden, false); assert.deepEqual([...mesa.doc.querySelectorAll('.sites-linha .sites-dominio')].map(n => n.textContent), ['prefeitura.sp.gov.br']);
   assert.equal(mesa.$('nova-etapas-1').querySelector('[aria-current="step"]').textContent.trim(), '1 Nome e fontes');
 });
 
@@ -162,7 +172,7 @@ test('o primeiro envio cria a apuração: novo:true sem caso, com nome, natureza
   const manifesto = manifestoDe(mesa.pedidos[0]);
   assert.equal(manifesto.novo, true); assert.ok(!('caso' in manifesto), 'a tela não escolhe o identificador');
   assert.equal(manifesto.titulo, 'Obra da escola'); assert.equal(manifesto.natureza, 'publicos');
-  assert.equal(manifesto.modo_fontes, 'documentos_web'); assert.equal(manifesto.dominio_permitido, 'prefeitura.sp.gov.br');
+  assert.equal(manifesto.modo_fontes, 'documentos_web'); assert.deepEqual(JSON.parse(JSON.stringify(manifesto.sites)), [{dominio: 'prefeitura.sp.gov.br'}]); assert.ok(!('dominio_permitido' in manifesto), 'a lista vai em sites, nunca junto do domínio único');
   assert.equal(mesa.$('nova-etapas-2').querySelector('[aria-current="step"]').textContent.trim(), '2 Documentos', 'ainda no passo 2 até o lote ser aceito');
   mesa.catalogo.push({id: CASO_NOVO, titulo: 'Obra da escola', rodadas: []});   // o servidor criou a apuração
   mesa.pedidos[0].responder(200, {estado: 'enfileirado', lote: {lote: 'L1', caso: CASO_NOVO, estado: 'enfileirado', arquivos: []}});
@@ -282,7 +292,7 @@ test('N1: sem o envio por arquivo no servidor a própria Nova apuração envia e
   const [pedido] = mesa.chamadas.filter(c => c.operacao === 'cadastrar');
   assert.ok(pedido, 'o envio em JSON saiu');
   assert.equal(pedido.dados.novo, true); assert.ok(!('caso' in pedido.dados), 'sem caso escolhido pela tela');
-  assert.equal(pedido.dados.titulo, 'Obra da escola'); assert.equal(pedido.dados.modo_fontes, 'documentos_web'); assert.equal(pedido.dados.dominio_permitido, 'prefeitura.sp.gov.br');
+  assert.equal(pedido.dados.titulo, 'Obra da escola'); assert.equal(pedido.dados.modo_fontes, 'documentos_web'); assert.deepEqual(JSON.parse(JSON.stringify(pedido.dados.sites)), [{dominio: 'prefeitura.sp.gov.br'}]); assert.ok(!('dominio_permitido' in pedido.dados));
   assert.deepEqual(pedido.dados.arquivos, [{nome: 'primeiro.pdf', base64: 'AAAA'}]);
   assert.equal(mesa.janela.contextoCaso(), CASO_NOVO); assert.equal(mesa.doc.body.dataset.nova, undefined);
   assert.equal(mesa.$('nova-etapas-2').querySelector('[aria-current="step"]').textContent.trim(), '3 Conferir recibo');

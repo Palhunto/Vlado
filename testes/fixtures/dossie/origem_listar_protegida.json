@@ -1,0 +1,57 @@
+{
+ "caso": "alpha",
+ "divergentes": [],
+ "documentos": [
+  {
+   "documento_id": "D001",
+   "nome_recebido": null,
+   "origem": {
+    "atualizada_em_utc": "2026-11-29T15:00:00+00:00",
+    "atualizada_por": "Ana Lima",
+    "id": "Ofeb8ec4e64b04587b940b6cc28c0b5b6",
+    "registrada_em_utc": "2026-11-29T15:00:00+00:00",
+    "registrada_por": "Ana Lima",
+    "rotulo": "Fonte protegida",
+    "sha256": "c7d16c81dd98e76d191a44bdb0798b5754d7b79d15d769bbe82e9e506597e7bf",
+    "tipo": "fonte_protegida",
+    "versoes": 1
+   },
+   "sha256": "9603b236cc216910f21b120ca3a0ded51d91f21b61c96d34a640852c70560ed8",
+   "sugestao_do_download": null
+  },
+  {
+   "documento_id": "D002",
+   "nome_recebido": "visual.pdf",
+   "origem": null,
+   "sha256": "59be5d5fcfff9756bb58c04ef3a981e106565d58b6c2acb2ff1aabbe37112724",
+   "sugestao_do_download": null
+  },
+  {
+   "documento_id": "D003",
+   "nome_recebido": "tabela.csv",
+   "origem": null,
+   "sha256": "f86e9c95c1aa5133d9fd2ddb2d4aa26d98ceda9f5116046df97dc3466209a262",
+   "sugestao_do_download": null
+  }
+ ],
+ "sem_origem": 2,
+ "tipos": [
+  {
+   "rotulo": "Download (URL)",
+   "tipo": "download"
+  },
+  {
+   "rotulo": "Resposta de LAI (protocolo)",
+   "tipo": "resposta_lai"
+  },
+  {
+   "rotulo": "Remetente institucional",
+   "tipo": "remetente_institucional"
+  },
+  {
+   "rotulo": "Fonte protegida",
+   "tipo": "fonte_protegida"
+  }
+ ],
+ "total": 3
+}

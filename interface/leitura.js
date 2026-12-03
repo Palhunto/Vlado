@@ -76,7 +76,16 @@ window.Leitura = (() => {
     if (!info && /\.pdf$/i.test(doc.nome_recebido || doc.nome_documento || doc.arquivo || doc.original || '')) messages.push('PDF sem extração textual registrada. Consulte o original.');
     return messages;
   }
-  function inline(parent, text, citation, depth = 0) {
+  // O link http(s) escrito num texto de modelo não é um link: vira texto, com o endereço à vista (sem href, sem foco, sem clique). É o PADRÃO de `markdown`; âncora interna (#) e citação seguem ativas.
+  function linkInerte(rotulo, endereco, depth) {
+    const inerte = node('span', undefined, 'leitura-link-inerte');
+    inline(inerte, rotulo, null, depth + 1, true);
+    const url = node('span', endereco); url.setAttribute('translate', 'no');
+    if (inerte.textContent.trim() !== endereco) inerte.append(document.createTextNode(' ('), url, document.createTextNode(')'));
+    else inerte.setAttribute('translate', 'no');
+    return inerte;
+  }
+  function inline(parent, text, citation, depth = 0, inertes = true) {
     if (depth > 8) { parent.append(document.createTextNode(text)); return; }
     let i = 0, buffer = '';
     const flush = () => { if (buffer) { parent.append(document.createTextNode(buffer)); buffer = ''; } };
@@ -105,14 +114,16 @@ window.Leitura = (() => {
         const end = text.indexOf(marker, i + marker.length);
         if (end > i + marker.length) {
           flush(); const emphasis = node(marker.length === 2 ? 'strong' : 'em');
-          inline(emphasis, text.slice(i + marker.length, end), citation, depth + 1);
+          inline(emphasis, text.slice(i + marker.length, end), citation, depth + 1, inertes);
           parent.append(emphasis); i = end + marker.length; continue;
         }
       }
       if (text[i] === '[' && text[i - 1] !== '!') {
         const match = /^\[([^\]\n]+)\]\(([^\s)]+)\)/.exec(text.slice(i));
         if (match && /^(https?:\/\/|#[A-Za-z0-9_-])/.test(match[2])) {
-          flush(); const link = node('a'); link.href = match[2];
+          flush();
+          if (inertes && /^https?:/.test(match[2])) { parent.append(linkInerte(match[1], match[2], depth)); i += match[0].length; continue; }
+          const link = node('a'); link.href = match[2];
           if (/^https?:/.test(match[2])) { link.target = '_blank'; link.rel = 'noopener noreferrer'; }
           inline(link, match[1], null, depth + 1); parent.append(link); i += match[0].length; continue;
         }
@@ -121,11 +132,12 @@ window.Leitura = (() => {
     }
     flush();
   }
-  function markdown(target, text, citation) {
+  // Padrão: link http(s) inerte (o texto pode ter vindo de um modelo: a resposta do Codex). `opcoes.linksAtivos: true` é a exceção pedida, só para o texto da própria pessoa (a prévia do caderno).
+  function markdown(target, text, citation, opcoes = {}) {
     target.setAttribute('translate', 'no');  // model/human text keeps its own language
     const fragment = document.createDocumentFragment(), lines = String(text).replace(/\r\n?/g, '\n').split('\n');
     const appendInline = (tag, value, parent = fragment) => {
-      const item = node(tag); inline(item, value, citation); parent.append(item); return item;
+      const item = node(tag); inline(item, value, citation, 0, !opcoes.linksAtivos); parent.append(item); return item;
     };
     const cells = line => line.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(c => c.trim().replace(/\\\|/g, '|'));
     const separator = line => line.includes('|') && cells(line).every(c => /^:?-{3,}:?$/.test(c));

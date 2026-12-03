@@ -1,0 +1,34 @@
+{
+ "afirmacoes": [
+  "AF-alpha-03"
+ ],
+ "atualizada_em_utc": "2026-11-29T15:00:00+00:00",
+ "atualizada_por": "Ana Lima",
+ "canal": "telefone",
+ "canal_outro": null,
+ "contatado_em": {
+  "data": "2026-11-20",
+  "fuso": "America/Sao_Paulo",
+  "hora": "10:00",
+  "utc": "2026-11-20T13:00:00+00:00"
+ },
+ "contato": {
+  "acao": "Ouvir a prefeitura sobre a obra parada",
+  "disponivel": true,
+  "estado": "a_solicitar",
+  "prazo": "2026-11-24",
+  "quem": "Assessoria da Prefeitura de Vila Serena",
+  "responsavel": "Ana Lima"
+ },
+ "diligencia_id": "Gd4e4e98752da420fbc460a426f1e0359",
+ "id": "Y3f52138702b54261aa23b724d3651c85",
+ "registrada_em_utc": "2026-11-29T15:00:00+00:00",
+ "registrada_por": "Ana Lima",
+ "resposta": null,
+ "respostas": [],
+ "sem_resposta_ate": "2026-11-24",
+ "sha256": "3e92899756977f43622ef23a6e907d85acadae075a8e79ed1a465290af1c9f33",
+ "situacao": "sem_resposta",
+ "uso_na_materia": null,
+ "versoes": 1
+}

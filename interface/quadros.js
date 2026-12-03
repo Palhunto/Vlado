@@ -303,7 +303,8 @@ window.Quadros = (() => {
       const p = r.preenchimento || {};
       const campos = element('dl', undefined, 'seletor-campos');
       for (const [rotulo, valor] of [['Papel', p.papel && PAPEL[p.papel]], ['Suporte', p.suporte && SUPORTE[p.suporte]], ['Natureza', p.natureza && NATUREZA[p.natureza]]]) {
-        campos.append(element('dt', t(rotulo)), element('dd', valor ? t(valor) : t('A escolher')));
+        const termo = element('dt', t(rotulo)), ajuda = window.Ajuda?.botao({Suporte: 'suporte', Natureza: 'natureza'}[rotulo]); if (ajuda) termo.append(' ', ajuda);
+        campos.append(termo, element('dd', valor ? t(valor) : t('A escolher')));
       }
       const acoes = element('div', undefined, 'seletor-acoes');
       const original = botao(t('Abrir o original')), retorno = element('p', '', 'small'); retorno.setAttribute('role', 'status');

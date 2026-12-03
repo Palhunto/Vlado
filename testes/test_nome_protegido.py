@@ -283,11 +283,15 @@ class UniaoDeRegistrosTest(Base):
         inventario = interface_pesquisa.executar(self.root, 'inventario', {'caso': 'alpha'})
         self.assertNotIn(self.nome, json.dumps(inventario, ensure_ascii=False), 'o nome não aparece no inventário')
         self.assertTrue(inventario['origens_divergentes_sem_documento'])
+        self.assertEqual(len(inventario['origens_divergentes']), 1, 'o inventário diz por que todos estão protegidos (N1)')
+        self.assertIsNone(inventario['origens_divergentes'][0]['documento_id'])
         pasta.unlink()
         pasta.parent.rename(pasta.parent.with_name('quadros_original'))
         pasta.parent.write_text('{}', encoding='utf-8')  # e a pasta de cima (quadros) virou arquivo
         self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset(self.todos))
-        self.assertNotIn(self.nome, json.dumps(interface_pesquisa.executar(self.root, 'inventario', {'caso': 'alpha'}), ensure_ascii=False))
+        de_cima = interface_pesquisa.executar(self.root, 'inventario', {'caso': 'alpha'})
+        self.assertNotIn(self.nome, json.dumps(de_cima, ensure_ascii=False))
+        self.assertEqual(len(de_cima['origens_divergentes']), 1)
 
     def test_r2_ds_store_e_desktop_ini_nao_acendem_o_aviso_mas_qualquer_outra_coisa_sim(self):
         registro = self.registrar()

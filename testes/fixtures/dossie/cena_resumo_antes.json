@@ -1,0 +1,83 @@
+{
+ "caso": "alpha",
+ "faltas": {
+  "justificativa": "sem suporte documental e sem a justificativa do editor",
+  "ocr_nao_conferido": "há trecho de página lida por OCR que ninguém conferiu no original",
+  "outro_lado": "falta o registro do outro lado",
+  "tipo_de_enunciado": "falta o tipo de enunciado"
+ },
+ "textos": [
+  {
+   "apoiadas_em_fonte_protegida": [
+    {
+     "documentos": [
+      "D001"
+     ],
+     "identificador": "AF-alpha-T2-01",
+     "trecho_na_entrega": "Fulana de Tal atendeu pelo telefone [tarja: telefone]."
+    }
+   ],
+   "bloqueios_da_entrega": [],
+   "entrega_liberada": true,
+   "incompletas": [
+    {
+     "bloqueia_a_entrega": false,
+     "faltam": [
+      "outro_lado"
+     ],
+     "faltam_rotulos": [
+      "falta o registro do outro lado"
+     ],
+     "identificador": "AF-alpha-T2-01",
+     "trecho": "Fulana de Tal atendeu pelo telefone (11) 98765-4321.",
+     "trecho_na_entrega": "Fulana de Tal atendeu pelo telefone [tarja: telefone]."
+    },
+    {
+     "bloqueia_a_entrega": false,
+     "faltam": [
+      "outro_lado"
+     ],
+     "faltam_rotulos": [
+      "falta o registro do outro lado"
+     ],
+     "identificador": "AF-alpha-T2-02",
+     "trecho": "A obra parou em abril.",
+     "trecho_na_entrega": "A obra parou em abril."
+    }
+   ],
+   "motivo_da_entrega_bloqueada": null,
+   "ocr_pendentes": [],
+   "publicacao_registrada": true,
+   "publicado_em": {
+    "data": "2026-11-25",
+    "fuso": "America/Sao_Paulo",
+    "hora": "14:30",
+    "utc": "2026-11-25T17:30:00+00:00"
+   },
+   "resumo": {
+    "afirmacoes": 2,
+    "bloqueiam_a_entrega": 0,
+    "documentos_usados": 1,
+    "fora_da_publicacao": 0,
+    "incompletas": 2,
+    "outro_lado": {
+     "procurados": 0,
+     "responderam": 0
+    },
+    "paginas_citadas": 0,
+    "paginas_conferidas_no_original": 0,
+    "por_estado": {
+     "ajuste_pedido": 0,
+     "apoiada_em_fonte_protegida": 1,
+     "parcial": 0,
+     "sem_suporte_documental": 1,
+     "sustentada": 0
+    }
+   },
+   "texto_id": "C9fb10776a61547cba3ee14469ba6ddaa",
+   "titulo": "Cena das tarjas",
+   "versao_do_texto": 1
+  }
+ ],
+ "total": 1
+}

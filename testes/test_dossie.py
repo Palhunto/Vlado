@@ -3,10 +3,12 @@
 A apuração sintética tem um texto de três afirmações: a primeira ligada à evidência E001 (sustentada), a segunda a E002 (parcial), a terceira
 sem evidência (sem suporte documental). Sem modelo e sem rede.
 """
+import json
 from pathlib import Path
 import sys
 import unittest
 import uuid
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -228,6 +230,27 @@ class ResumoTest(Base):
         t = dossie.resumo(self.root, 'alpha')['textos'][0]
         self.assertEqual((t['entrega_liberada'], t['motivo_da_entrega_bloqueada'], t['bloqueios_da_entrega']), (True, None, []))
         self.assertEqual(t['publicado_em']['data'], '2026-11-25')
+
+    def test_o_resumo_diz_onde_cabe_a_conferencia_do_ocr_e_quais_afirmacoes_a_entrega_diz_apoiadas_em_fonte_protegida(self):
+        """Para a tela (CONTRATO_DOSSIE, D1(d) e D5): o botão «Conferi este trecho» só onde a página veio de OCR e ninguém conferiu; a lista de «Incluir o hash na entrega»."""
+        t = dossie.resumo(self.root, 'alpha')['textos'][0]
+        self.assertEqual((t['ocr_pendentes'], t['apoiadas_em_fonte_protegida']), ([], []))
+        motor = {'motor': 'ocrmypdf', 'versoes': {'tesseract': '5.3.0'}}
+        with patch.object(dossie, '_origem_da_pagina', lambda doc, pagina: ('ocr', motor)):
+            pendentes = dossie.resumo(self.root, 'alpha')['textos'][0]['ocr_pendentes']
+            self.assertEqual(sorted({p['identificador'] for p in pendentes}), ['AF-alpha-01', 'AF-alpha-02'])
+            primeira = next(p for p in pendentes if p['identificador'] == 'AF-alpha-01')
+            self.assertEqual(set(primeira), {'identificador', 'documento_id', 'documento_sha256', 'pagina_pdf', 'trecho'})
+            self.assertRegex(primeira['documento_sha256'], r'^[0-9a-f]{64}$')
+            conferencia = {'id': 'V1', 'conferido_por': 'Ana Lima', 'conferido_em_utc': '2026-11-26T17:40:00+00:00'}
+            with patch.object(dossie.ocr_conferido, 'situacao_do_trecho', lambda *args: conferencia):
+                self.assertEqual(dossie.resumo(self.root, 'alpha')['textos'][0]['ocr_pendentes'], [], 'conferido: o botão some')
+        doc = caderno.documentos(self.root, 'alpha')['documentos'][0]
+        origens.registrar(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'documento_id': doc['documento_id'],
+                                      'documento_sha256': doc['sha256'], 'tipo': 'fonte_protegida'}, CONTA)
+        apoiadas = dossie.resumo(self.root, 'alpha')['textos'][0]['apoiadas_em_fonte_protegida']
+        self.assertEqual([(a['identificador'], a['documentos']) for a in apoiadas], [('AF-alpha-01', [doc['documento_id']]), ('AF-alpha-02', [doc['documento_id']])], 'as duas que citam o documento de fonte protegida')
+        self.assertNotIn(doc['nome_recebido'], json.dumps(apoiadas, ensure_ascii=False))
 
     def test_texto_sem_afirmacoes_nao_libera_a_entrega(self):
         vazio = self.criar('Oi.', titulo='Sem frases')

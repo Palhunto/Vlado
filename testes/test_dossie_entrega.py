@@ -146,6 +146,57 @@ class LiberacaoTest(Entrega):
                 self.entrega(**extra)
 
 
+class ResumoDaEntregaTest(Base):
+    """B1 da Coruja: a tela da entrega mostra exatamente o que sai. Os trechos das listas da entrega (o bloqueio e a fonte protegida) vêm tarjados pela mesma
+    função do PDF; o CPF e o nome que o editor marcou não aparecem no resumo de entrega."""
+    TEXTO = 'Fulana de Tal (CPF 529.982.247-25) recebeu o contrato. Ligue para Fulana de Tal, e-mail fulana@exemplo.com.br.'
+    DADOS = ('529.982.247-25', '52998224725', 'fulana@exemplo.com.br', 'Fulana de Tal')
+
+    def setUp(self):
+        super().setUp()
+        self.outro = self.criar(self.TEXTO, titulo='Com dados')
+        self.outro = self.vincular(self.outro, 0, [self.link(self.ia('E001'))])   # a 1ª se apoia em D001; a 2ª não tem suporte
+        doc = caderno.documentos(self.root, 'alpha')['documentos'][0]
+        origens.registrar(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'documento_id': doc['documento_id'], 'documento_sha256': doc['sha256'],
+                                      'tipo': 'fonte_protegida'}, CONTA)
+        rotas_dossie.executar(self.root, 'dossie-tarja', {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'texto_id': self.outro['id'], 'acao': 'marcar', 'termo': 'Fulana de Tal'}, EDITORA)
+        __import__('publicacao').registrar(self.root, self.base(texto_id=self.outro['id'], titulo='Com dados', veiculo='Jornal', autores=['Rita'], url='https://jornal.example/dados',
+                                                                publicado_em=QUANDO, texto=self.TEXTO), CONTA)
+
+    def resumo(self):
+        return dossie.resumo(self.root, 'alpha', self.outro['id'])['textos'][0]
+
+    def test_as_listas_da_entrega_nao_trazem_o_cpf_nem_o_nome_marcado_nem_o_trecho_cru(self):
+        r = self.resumo()
+        self.assertEqual([i['identificador'] for i in r['bloqueios_da_entrega']], ['AF-alpha-T2-02'], 'a 2ª bloqueia a entrega: sem suporte e sem justificativa')
+        self.assertEqual([a['identificador'] for a in r['apoiadas_em_fonte_protegida']], ['AF-alpha-T2-01'])
+        for nome in ('bloqueios_da_entrega', 'apoiadas_em_fonte_protegida'):
+            with self.subTest(lista=nome):
+                texto = json.dumps(r[nome], ensure_ascii=False)
+                for dado in self.DADOS:
+                    self.assertNotIn(dado, texto, dado)
+                self.assertTrue(all('trecho' not in item and item['trecho_na_entrega'] for item in r[nome]), 'só o trecho da entrega, nunca o cru')
+        self.assertIn('[tarja: CPF]', r['apoiadas_em_fonte_protegida'][0]['trecho_na_entrega'])
+        self.assertIn('[tarja: marcada pelo editor]', r['apoiadas_em_fonte_protegida'][0]['trecho_na_entrega'])
+        self.assertIn('[tarja: e-mail]', r['bloqueios_da_entrega'][0]['trecho_na_entrega'])
+        # a lista interna continua com o trecho cru (é o texto do repórter e do editor), e cada item traz o da entrega
+        self.assertTrue(any('Fulana de Tal' in i['trecho'] for i in r['incompletas']))
+        self.assertTrue(all(dado not in i['trecho_na_entrega'] for i in r['incompletas'] for dado in self.DADOS))
+
+    def test_o_texto_da_tela_e_o_do_pdf_da_entrega(self):
+        self.outro = redacao.justificar(self.root, self.base(id=self.outro['id'], anterior_sha256=self.outro['sha256'], afirmacao_id=self.outro['estado']['afirmacoes'][1]['id'],
+                                                             justificativa={'tipo': 'fato_notorio', 'motivo': 'Fato notório.'}), CONTA)
+        r = self.resumo()
+        self.assertTrue(r['entrega_liberada'])
+        g = dossies.gerar_entrega(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'texto_id': self.outro['id'], 'destinatario': 'Marina Costa, advogada'}, CONTA, AGORA)
+        pdf = limpo(texto_do_pdf(dossies.arquivo(self.root, 'alpha', g['id'], 'pdf', 'entrega')[0]))
+        for item in [*r['incompletas'], *r['apoiadas_em_fonte_protegida']]:
+            with self.subTest(item=item['identificador']):
+                self.assertIn(limpo(item['trecho_na_entrega']), pdf, 'o que a tela mostra é o que o PDF da mesma entrega traz')
+        for dado in self.DADOS:
+            self.assertNotIn(limpo(dado), pdf)
+
+
 class GeracaoDaEntregaTest(Entrega):
     def setUp(self):
         super().setUp()

@@ -48,6 +48,8 @@ def _varrer_origens(root, case) -> dict:
         divergentes = {i['id']: i.get('erro') for i in origens.COLECAO.listar(root, case) if i.get('divergente')}
     except (ValueError, OSError, KeyError, TypeError):
         saida['todos'] = True
+        saida['registros'].append({'id': 'origens', 'erro': 'A pasta dos registros de origem não se lê (virou arquivo ou a listagem falhou): não se atribui a nenhum documento.',
+                                   'documento_id': None})  # o inventário diz por que todos estão protegidos
         return saida
     for entrada in entradas:
         if entrada.name.startswith('.preparacao_'):

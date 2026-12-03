@@ -1,0 +1,103 @@
+{
+ "canais": [
+  "email",
+  "telefone",
+  "mensagem",
+  "presencial",
+  "oficio",
+  "formulario",
+  "outro"
+ ],
+ "caso": "alpha",
+ "contatos": [
+  {
+   "afirmacoes": [
+    "AF-alpha-03"
+   ],
+   "atualizada_em_utc": "2026-11-29T15:00:00+00:00",
+   "atualizada_por": "Ana Lima",
+   "canal": "telefone",
+   "canal_outro": null,
+   "contatado_em": {
+    "data": "2026-11-20",
+    "fuso": "America/Sao_Paulo",
+    "hora": "10:00",
+    "utc": "2026-11-20T13:00:00+00:00"
+   },
+   "contato": {
+    "acao": "Ouvir a prefeitura sobre a obra parada",
+    "disponivel": true,
+    "estado": "a_solicitar",
+    "prazo": "2026-11-24",
+    "quem": "Assessoria da Prefeitura de Vila Serena",
+    "responsavel": "Ana Lima"
+   },
+   "diligencia_id": "Gd4e4e98752da420fbc460a426f1e0359",
+   "id": "Y3f52138702b54261aa23b724d3651c85",
+   "registrada_em_utc": "2026-11-29T15:00:00+00:00",
+   "registrada_por": "Ana Lima",
+   "resposta": null,
+   "respostas": [],
+   "sem_resposta_ate": "2026-11-24",
+   "sha256": "3e92899756977f43622ef23a6e907d85acadae075a8e79ed1a465290af1c9f33",
+   "situacao": "sem_resposta",
+   "uso_na_materia": null,
+   "versoes": 1
+  },
+  {
+   "afirmacoes": [
+    "AF-alpha-01",
+    "AF-alpha-02"
+   ],
+   "atualizada_em_utc": "2026-11-29T15:00:00+00:00",
+   "atualizada_por": "Ana Lima",
+   "canal": "email",
+   "canal_outro": null,
+   "contatado_em": {
+    "data": "2026-11-20",
+    "fuso": "America/Sao_Paulo",
+    "hora": "10:00",
+    "utc": "2026-11-20T13:00:00+00:00"
+   },
+   "contato": {
+    "acao": "Ouvir o secretário sobre o valor do contrato",
+    "disponivel": true,
+    "estado": "a_solicitar",
+    "prazo": "2026-11-24",
+    "quem": "Secretário de Obras",
+    "responsavel": "Ana Lima"
+   },
+   "diligencia_id": "Ge1b20044ec5f423f8b28d9d6678eb32e",
+   "id": "Y8afc48e999154bfe82c78f9645bc2507",
+   "registrada_em_utc": "2026-11-29T15:00:00+00:00",
+   "registrada_por": "Ana Lima",
+   "resposta": {
+    "forma": "literal",
+    "recebida_em": "2026-11-22",
+    "texto": "O valor do contrato foi de R$ 12 mil, conforme o aditivo."
+   },
+   "respostas": [
+    {
+     "forma": "literal",
+     "recebida_em": "2026-11-22",
+     "registrada_em_utc": "2026-11-29T15:00:00+00:00",
+     "registrada_por": "Ana Lima",
+     "texto": "O valor do contrato foi de R$ 12 mil, conforme o aditivo.",
+     "vigente": true
+    }
+   ],
+   "sem_resposta_ate": null,
+   "sha256": "3298eb77d3cf47a73c260750cc9e7603815822b35acb8bdad992079024721f27",
+   "situacao": "respondeu",
+   "uso_na_materia": "Citada no segundo parágrafo.",
+   "versoes": 1
+  }
+ ],
+ "divergentes": [],
+ "por_situacao": {
+  "aguardando": 0,
+  "respondeu": 1,
+  "sem_resposta": 1
+ },
+ "total": 2
+}

@@ -1,0 +1,88 @@
+{
+ "caso": "alpha",
+ "divergentes": [],
+ "documentos": [
+  {
+   "documento_id": "D001",
+   "nome_recebido": "texto.txt",
+   "origem": {
+    "atualizada_em_utc": "2026-11-29T15:00:00+00:00",
+    "atualizada_por": "Ana Lima",
+    "baixado_em": {
+     "data": "2026-11-25",
+     "fuso": "America/Sao_Paulo",
+     "hora": "00:45",
+     "utc": "2026-11-25T03:45:00+00:00"
+    },
+    "id": "Oab7efa9d8d9041caa19197c8e7cda375",
+    "registrada_em_utc": "2026-11-29T15:00:00+00:00",
+    "registrada_por": "Ana Lima",
+    "rotulo": "Download (URL)",
+    "sha256": "8682ced00dbde953ca85e0763743c4afebe619900c9db0254340db40a46ec53e",
+    "tipo": "download",
+    "url": "https://tce.example/doc/9",
+    "versoes": 1
+   },
+   "sha256": "9603b236cc216910f21b120ca3a0ded51d91f21b61c96d34a640852c70560ed8",
+   "sugestao_do_download": null
+  },
+  {
+   "documento_id": "D002",
+   "nome_recebido": "visual.pdf",
+   "origem": {
+    "atualizada_em_utc": "2026-11-29T15:00:00+00:00",
+    "atualizada_por": "Ana Lima",
+    "id": "Od3517cb43bcc4fae9a2e49a4aa2ded23",
+    "protocolo": "00000.000123/2026-01",
+    "registrada_em_utc": "2026-11-29T15:00:00+00:00",
+    "registrada_por": "Ana Lima",
+    "respondido_em": "2026-11-10",
+    "rotulo": "Resposta de LAI (protocolo)",
+    "sha256": "981a98e6fc047e7903a834ea144365423734307cbcfdb96f513d79591aaa92f0",
+    "tipo": "resposta_lai",
+    "versoes": 1
+   },
+   "sha256": "59be5d5fcfff9756bb58c04ef3a981e106565d58b6c2acb2ff1aabbe37112724",
+   "sugestao_do_download": null
+  },
+  {
+   "documento_id": "D003",
+   "nome_recebido": "tabela.csv",
+   "origem": {
+    "atualizada_em_utc": "2026-11-29T15:00:00+00:00",
+    "atualizada_por": "Ana Lima",
+    "id": "O9216d517b0e242dbbccb5b463a2d2b70",
+    "recebido_em": "2026-11-11",
+    "registrada_em_utc": "2026-11-29T15:00:00+00:00",
+    "registrada_por": "Ana Lima",
+    "remetente": "Secretaria de Obras",
+    "rotulo": "Remetente institucional",
+    "sha256": "9d0dfb952130198b5ac682244172fbba6a4c007b21555d45f5702cd036d138d8",
+    "tipo": "remetente_institucional",
+    "versoes": 1
+   },
+   "sha256": "f86e9c95c1aa5133d9fd2ddb2d4aa26d98ceda9f5116046df97dc3466209a262",
+   "sugestao_do_download": null
+  }
+ ],
+ "sem_origem": 0,
+ "tipos": [
+  {
+   "rotulo": "Download (URL)",
+   "tipo": "download"
+  },
+  {
+   "rotulo": "Resposta de LAI (protocolo)",
+   "tipo": "resposta_lai"
+  },
+  {
+   "rotulo": "Remetente institucional",
+   "tipo": "remetente_institucional"
+  },
+  {
+   "rotulo": "Fonte protegida",
+   "tipo": "fonte_protegida"
+  }
+ ],
+ "total": 3
+}

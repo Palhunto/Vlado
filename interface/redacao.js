@@ -64,12 +64,26 @@
       if (pos < visao.texto.length) corpo.append(visao.texto.slice(pos));
       return corpo;
     }
+    // «Ir para a afirmação» do dossiê (a lista das incompletas, o bloqueio da entrega): o evento `dossie-ir-afirmacao` {caso, textoId, identificador, justificar?}. A nota aberta escolhe a frase de
+    // identificador igual (redacao-conferir traz `identificador` por afirmação); só a nota que está na tela responde, e o ouvinte é um só, para não somar a cada recarga.
+    let irParaAfirmacao = null;
+    window.addEventListener('dossie-ir-afirmacao', ev => { try { irParaAfirmacao?.(ev.detail || {}); } catch { /* o dossiê não depende de a frase ser achada */ } });
+    // «Conferi este trecho no original» (Prumo; dossie_ocr.js) no cartão de cada evidência: o servidor diz (dossie-resumo, ocr_pendentes) se a página veio de OCR e ninguém conferiu; o módulo devolve o
+    // botão, a marca «Conferido no original por…» ou null (e então nada entra). Chega depois da rede; null ou gancho que lança não quebra o painel.
+    function ocrDoCartao(casoId, textoId, cartao, vinculo) {
+      const ev = vinculo.evidencia; if (!window.Dossie?.botaoOcr || !ev) return;
+      const loc = ev.localizador || vinculo.localizador || {}, documento = ev.documento || {};
+      const evidencia = {documento_id: vinculo.documento_id || documento.documento_id || documento.id, pagina_pdf: loc.pagina_pdf, trecho: ev.trecho, documento_sha256: vinculo.original_sha256 || documento.original_sha256 || documento.sha256 || ev.documento_sha256};
+      const lugar = element('div', undefined, 'redacao-ocr'); cartao.append(lugar);
+      Promise.resolve().then(() => window.Dossie.botaoOcr({caso: casoId, evidencia, textoId})).then(caixa => { if (caixa && lugar.isConnected !== false) lugar.append(caixa); }).catch(() => {});
+    }
     function legenda() {
-      const lista = element('ul', undefined, 'redacao-legenda small');
+      const lista = element('ul', undefined, 'redacao-legenda small'); lista.dataset.tour = 'legenda-sinais';   // o passo 5 do tour
       lista.setAttribute('aria-label', t('Legenda dos estados'));
       for (const [estado, rotulo] of Object.entries(ESTADOS)) {
         const item = element('li', undefined, `estado-${estado}`); item.append(element('span', t(rotulo))); lista.append(item);
       }
+      const ajuda = window.Ajuda?.botao('sinais'); if (ajuda) { const item = element('li', undefined, 'redacao-legenda-ajuda'); item.append(element('span', t('Sinais do texto')), ' ', ajuda); lista.append(item); }
       return lista;
     }
     // O pedido de ajuste do editor (e o "sem suporte suficiente"), no painel da afirmação ou na lista das frases que saíram do texto
@@ -191,7 +205,9 @@
       const caixa = element('div', undefined, 'redacao-revisao');
       if (a.revisao_humana) {
         const r = a.revisao_humana;
-        caixa.append(element('p', t('Revisão humana: {decisao}', {decisao: t(DECISOES[r.decisao] || r.decisao)}), 'redacao-revisada'),
+        const linhaRevisada = element('p', t('Revisão humana: {decisao}', {decisao: t(DECISOES[r.decisao] || r.decisao)}), 'redacao-revisada');
+        const ajudaConferido = r.decisao === 'conferida_no_original' ? window.Ajuda?.botao('conferido') : null; if (ajudaConferido) linhaRevisada.append(' ', ajudaConferido);
+        caixa.append(linhaRevisada,
           Q.dado('p', `${r.responsavel} · ${new Date(r.em_utc).toLocaleString()}`, 'small'));
         if (r.observacao) caixa.append(Q.dado('p', r.observacao, 'small'));
       } else caixa.append(element('p', t('Esta afirmação ainda não tem revisão humana.'), 'small'));
@@ -265,7 +281,7 @@
       const suporte = element('section', undefined, 'redacao-suporte');
       suporte.append(element('h5', t('Evidências vinculadas ({n})', {n: a.evidencias.length})));
       const lista = element('ul', undefined, 'quadro-lista');
-      for (const v of a.evidencias) lista.append(Q.evidencia(casoId, v));
+      for (const v of a.evidencias) { const cartao = Q.evidencia(casoId, v); lista.append(cartao); ocrDoCartao(casoId, visao.id, cartao, v); }
       if (!a.evidencias.length) lista.append(element('li', t('Nenhuma evidência vinculada a esta afirmação.'), 'small quadro-vazio'));
       suporte.append(lista);
       // "Ligar outra evidência" (P47): o seletor comum abre no painel da afirmação, com "Voltar à afirmação"; ligar substitui os vínculos da afirmação pelos de agora mais o novo.
@@ -297,7 +313,11 @@
       }
       // o dossiê: o tipo de enunciado em toda afirmação e, sem documento, a justificativa (R-DOS-3)
       const semSuporte = a.estado === 'sem_suporte' || a.estado_automatico === 'sem_suporte', semDocumento = semSuporte || !!a.justificativa;
-      painel.append(...(a.pedido_aberto ? [blocoDoPedido(a.pedido_aberto)] : []), sinais, suporte, blocoEnunciado(casoId, visao, a, recarregar),
+      // O bloco «Outro lado» (Prumo; dossie_outro_lado.js): os contatos ligados a esta afirmação (pelo identificador AF-…), «Ligar um contato» e «Sem registro de busca do outro lado.». Chega depois da rede;
+      // null (sem a capacidade) ou gancho que lança não anexa nada nem quebra o painel.
+      const lugarOutroLado = element('div', undefined, 'redacao-outro-lado');
+      if (window.Dossie?.blocoOutroLado && a.identificador) Promise.resolve().then(() => window.Dossie.blocoOutroLado({caso: casoId, afirmacao: {identificador: a.identificador}})).then(bloco => { if (bloco && lugarOutroLado.isConnected !== false) lugarOutroLado.append(bloco); }).catch(() => {});
+      painel.append(...(a.pedido_aberto ? [blocoDoPedido(a.pedido_aberto)] : []), sinais, suporte, blocoEnunciado(casoId, visao, a, recarregar), lugarOutroLado,
         ...(semDocumento ? [blocoJustificativa(casoId, visao, a, recarregar, semSuporte)] : []), formRevisao(casoId, visao, a, recarregar));
       return painel;
     }
@@ -437,11 +457,24 @@
       const voltar = Q.botao(t('Todos os textos')); voltar.addEventListener('click', () => lista(painel, casoId));
       const novaVersao = podeNovaVersao() ? Q.botao(t('Nova versão do texto')) : null;
       novaVersao?.addEventListener('click', () => { painel.replaceChildren(formNovaVersao(painel, casoId, visao)); painel.querySelector('textarea')?.focus(); });
+      // O dossiê de verificação desta nota (Prumo; dossie.js): a versão interna completa e, depois, a de entrega. Só com o módulo e a capacidade; o data-tour é onde o tour para no passo 6.
+      const dossie = window.Dossie && capaz('dossie-resumo') ? Q.botao(t('Dossiê de verificação')) : null;
+      if (dossie) { dossie.dataset.tour = 'exportar'; dossie.addEventListener('click', () => window.Dossie.abrir({caso: casoId, textoId: visao.id, gatilho: dossie})); }
       const r = visao.resumo.por_estado;
-      cabeca.append(voltar, ...(novaVersao ? [novaVersao] : []), Q.dado('h3', visao.titulo), element('p', [t('Versão {versao}', {versao: visao.versao}),
+      cabeca.append(voltar, ...(novaVersao ? [novaVersao] : []), ...(dossie ? [dossie] : []), Q.dado('h3', visao.titulo), element('p', [t('Versão {versao}', {versao: visao.versao}),
         contagem(visao.resumo.total, '{n} afirmação', '{n} afirmações'), t('{n} sem suporte', {n: r.sem_suporte}),
         contagem(r.suporte_parcial, '{n} parcial', '{n} parciais'), contagem(r.suportada, '{n} suportada', '{n} suportadas'),
         contagem(r.revisada_por_humano, '{n} revisada por pessoa', '{n} revisadas por pessoa')].join(' · '), 'small redacao-resumo'));
+      // A barra da publicação (Prumo; dossie_publicacao.js): "Registrar a publicação" ou "Publicação registrada em 25/11 · Ver publicação". Chega depois da rede; o módulo nunca lança e devolve null sem a capacidade.
+      // Quando algo muda (publicar, corrigir) ele avisa por aoMudar e a conferência é recarregada, para o aviso de "texto que mudou" e os vínculos valerem a versão de agora.
+      if (window.Dossie?.botaoPublicacao) {
+        const lugar = element('div', undefined, 'redacao-publicacao'); cabeca.append(lugar);
+        const aoMudar = async () => { try { recarregar(await api('redacao-conferir', {caso: casoId, id: visao.id})); } catch { /* a conferência fica como está */ } };
+        Promise.resolve().then(() => window.Dossie.botaoPublicacao({caso: casoId, textoId: visao.id, titulo: visao.titulo, aoMudar})).then(barra => { if (barra && lugar.isConnected !== false) lugar.append(barra); }).catch(() => {});
+      }
+      // A pílula "5 incompletas para o dossiê" (Prumo; dossie.js), ao lado do contador "a revisar" (ou sozinha, para quem não revisa); null sem incompletas ou sem a capacidade dossie-resumo.
+      const lugarPilula = element('span', undefined, 'redacao-dossie-pilula'); let pilulaColocada = false;
+      if (window.Dossie?.pilula) Promise.resolve().then(() => window.Dossie.pilula({caso: casoId, textoId: visao.id})).then(botao => { if (botao && lugarPilula.isConnected !== false) lugarPilula.append(botao); }).catch(() => {});
       // A fila "A revisar" (só de quem revisa): as afirmações da versão atual que ainda não foram conferidas por uma pessoa, na ordem do texto, e "Próxima a revisar"
       const ordem = [...visao.afirmacoes].sort((x, y) => x.inicio - y.inicio);
       const fila = ordem.filter(a => !a.revisao_humana || a.revisao_humana.decisao !== 'conferida_no_original');
@@ -450,7 +483,7 @@
         const barra = element('div', undefined, 'redacao-fila');
         const pilula = element('span', fila.length ? t('{n} a revisar', {n: fila.length}) : t('Nenhuma afirmação a revisar nesta versão.'), 'redacao-fila-contador');
         const anuncio = element('p', '', 'small redacao-fila-anuncio'); anuncio.setAttribute('role', 'status');
-        barra.append(pilula);
+        barra.append(pilula, lugarPilula); pilulaColocada = true;
         if (fila.length) {
           const proxima = Q.botao(t('Próxima a revisar'));
           proxima.addEventListener('click', () => {
@@ -471,6 +504,7 @@
         for (const p of visao.pedidos_sem_frase) sem.append(blocoDoPedido(p, p.frase_origem));
         extras.push(sem);
       }
+      if (!pilulaColocada) extras.push(lugarPilula);
       const semTipo = visao.afirmacoes.filter(a => (a.faltam_no_enunciado || []).includes('tipo_de_enunciado')).length;
       if (semTipo) extras.push(element('p', t(semTipo === 1 ? '{n} afirmação sem tipo de enunciado' : '{n} afirmações sem tipo de enunciado', {n: semTipo}), 'redacao-fila-contador redacao-sem-tipo'));
       const grade = element('div', undefined, 'redacao-grade');
@@ -478,6 +512,18 @@
       painel.replaceChildren(cabeca, ...extras, element('p', t(visao.aviso), 'small quadro-aviso'), legenda(), grade);
       const alvo = focoInicial && visao.afirmacoes.find(a => a.id === focoInicial);
       if (alvo) escolher(alvo);
+      irParaAfirmacao = ({caso, textoId, identificador, justificar} = {}) => {
+        if (painel.isConnected === false || (caso && caso !== casoId) || (textoId && textoId !== visao.id)) return;
+        const frase = visao.afirmacoes.find(a => a.identificador === identificador); if (!frase) return;
+        escolher(frase);
+        // o diálogo do dossiê devolve o foco ao botão que o abriu ao fechar: o foco da frase vem depois
+        setTimeout(() => {
+          const trecho = painel.querySelector(`.redacao-afirmacao[data-afirmacao="${frase.id}"]`);
+          trecho?.scrollIntoView?.({block: 'center'});
+          const alvoDoFoco = (justificar && painel.querySelector('.redacao-justificativa select, .redacao-justificativa textarea, .redacao-justificativa button')) || trecho;
+          alvoDoFoco?.focus?.();
+        }, 0);
+      };
     }
     function formNovo(painel, casoId) {
       const form = element('form', undefined, 'redacao-form');

@@ -2,6 +2,8 @@
 const $ = id => document.getElementById(id);
 const token = document.querySelector('meta[name="session-token"]').content;
 let cases = [], catalogLoaded = false, epoch = 0, searchSequence = 0, lastQuery = null, lastResult = null;
+// O catálogo para quem precisa só de ler um caso (a pílula "Exemplo" do primeiro uso lê `exemplo: true`); quem decide o que é exemplo é o servidor.
+window.Catalogo = {caso: id => cases.find(c => c.id === id) || null, lista: () => cases};
 const selection = () => ({caso: $('caso').value, rodada: $('rodada').value, geracao: $('geracao').value});
 const element = (tag, text, className) => {
   const node = document.createElement(tag);
@@ -414,6 +416,7 @@ function humanReviewBadge(item) {
   const state = item.revisao_humana?.estado || 'pendente';
   const badge = element('span', undefined, `human-review-badge human-${state}`);
   if (state === 'conferida_no_original') {
+    badge.dataset.tour = 'achado-conferido';   // o passo 4 do tour aponta para o primeiro achado conferido
     const mark = element('span', '✓'); mark.setAttribute('aria-hidden', 'true'); badge.append(mark, ' ');
   }
   if (state === 'sem_suporte_suficiente') badge.append(sinalSvg('sem-suporte'), ' ');
@@ -659,11 +662,9 @@ window.EnvioJson = (() => {
 
 window.NovaApuracao = (() => {
   const t = (pt, vars) => (window.I18N ? window.I18N.t(pt, vars) : String(pt).replace(/\{(\w+)\}/g, (todo, nome) => vars?.[nome] ?? todo));
-  // Só o domínio, exato: nada de esquema, caminho, porta nem endereço numérico (o servidor confere o resto: nome interno e domínio de outra apuração).
-  const DOMINIO = /^(?=.{3,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
   const ETAPAS = ['Nome e fontes', 'Documentos', 'Conferir recibo'];
   let fluxo = null;      // 'passo1' | 'passo2' | null
-  let dados = null;      // o que o passo 1 coletou: {nome, natureza, modo_fontes, dominio_permitido?}
+  let dados = null;      // o que o passo 1 coletou: {nome, natureza, modo_fontes, sites?: [{dominio, apelido?}]}
   let etapa = null;      // 1, 2 ou 3 enquanto a linha de etapas vale (ela segue até o recibo ser conferido, já com a apuração criada)
   let liberado = false;  // a saída foi confirmada: o clique que a pediu segue
   let criadaAqui = null; // a apuração que o primeiro envio desta página fez nascer, até o fim do envio
@@ -691,7 +692,13 @@ window.NovaApuracao = (() => {
     }
   }
   function limpar() {
-    for (const id of ['nova-nome', 'nova-site']) if ($(id)._estadoErro) window.Estados.limparErroCampo($(id));
+    if ($('nova-nome')._estadoErro) window.Estados.limparErroCampo($('nova-nome'));
+  }
+  // A lista de sites do modo "documentos e sites" (Sites.editor, item 12): só na tela até o primeiro envio; nada foi criado ainda
+  let editorSites = null;
+  function sitesDaNova() {
+    if (!editorSites && window.Sites) { editorSites = window.Sites.editor({titulo: 'Sites permitidos', local: true, prefixo: 'nova-sites'}); $('nova-sites').append(editorSites.elemento); }
+    return editorSites;
   }
   function erro(campo, texto) {
     const aviso = window.Estados.erroCampo(campo, t(texto), {foco: true});
@@ -702,29 +709,31 @@ window.NovaApuracao = (() => {
     const nome = $('nova-nome').value.trim();
     if (!nome) { erro($('nova-nome'), 'Falta o nome. Dê um nome à apuração.'); return null; }
     const web = fontes() === 'documentos_web';
-    const site = $('nova-site').value.trim().toLowerCase();
+    const lista = web ? sitesDaNova() : null;
     if (web) {
-      if (!site) { erro($('nova-site'), 'Falta o site. Escreva o domínio, por exemplo prefeitura.sp.gov.br.'); return null; }
-      if (!DOMINIO.test(site)) { erro($('nova-site'), 'Site inválido. Use só o domínio, sem https:// nem caminho, por exemplo prefeitura.sp.gov.br.'); return null; }
+      // um domínio digitado e não adicionado entra sozinho, se for válido; se não for, o erro aparece junto ao campo e a página não avança
+      if (!lista?.acolherPendente()) return null;
+      if (!lista.sites().length) { lista.mostrarErro('Falta o site. Adicione ao menos um, por exemplo prefeitura.sp.gov.br.'); return null; }
     }
-    return {nome, natureza: $('nova-natureza').value, modo_fontes: web ? 'documentos_web' : 'somente_documental', ...(web ? {dominio_permitido: site} : {})};
+    return {nome, natureza: $('nova-natureza').value, modo_fontes: web ? 'documentos_web' : 'somente_documental', ...(web ? {sites: lista.sites()} : {})};
   }
   function campoDoSite() {
     const web = fontes() === 'documentos_web';
-    $('nova-site-campo').hidden = !web;
-    $('nova-site').required = web; $('nova-site').disabled = !web;
+    $('nova-sites').hidden = !web;
+    if (web) sitesDaNova();
   }
   function preencher(valores) {
     $('nova-nome').value = valores?.nome || '';
     $('nova-natureza').value = valores?.natureza || 'publicos';
     for (const opcao of document.querySelectorAll('input[name="nova-fontes"]')) opcao.checked = opcao.value === (valores?.modo_fontes || 'somente_documental');
-    $('nova-site').value = valores?.dominio_permitido || '';
+    if (valores?.sites?.length || editorSites) { const lista = sitesDaNova(); if (lista) { lista.limpar(); if (valores?.sites?.length) lista.definir({sites: valores.sites}); } }
     campoDoSite();
   }
   function abrir(valores = null) {
     if (enviando) return;   // com o envio no ar não se volta ao passo 1
     fluxo = 'passo1'; etapa = 1; delete document.body.dataset.nova;
     $('nova-aviso').hidden = true; mostrarRecomecar(false);
+    if (!valores) window.Documentos?.sigilo?.reiniciar?.();   // uma Nova apuração do zero pede a sua própria confirmação do aviso de sigilo; voltar do passo 2 ao 1 (com valores) mantém a caixa
     preencher(valores);
     limpar();
     showArea('nova');
@@ -749,7 +758,7 @@ window.NovaApuracao = (() => {
     $('nova-aviso').hidden = true; $('nova-incerto').hidden = true; mostrarRecomecar(false);
     preencher(null); limpar(); desenharEtapas();
   }
-  const preenchido = () => fluxo === 'passo2' || !!$('nova-nome').value.trim() || !!$('nova-site').value.trim();
+  const preenchido = () => fluxo === 'passo2' || !!$('nova-nome').value.trim() || !!(editorSites && (editorSites.sites().length || editorSites.pendente()));
   const noFluxo = () => fluxo === 'passo1' || fluxo === 'passo2';
   // "Sair sem criar a apuração?": só quando o formulário foi preenchido; a Mesa não guarda rascunho de apuração.
   async function confirmarSaida(gatilho) {
@@ -795,7 +804,7 @@ window.NovaApuracao = (() => {
     mostrarRecomecar(false);
     const guardados = {...dados}, nome = dados.nome;
     const escopo = {novo: true, titulo: nome, natureza: dados.natureza, modo_fontes: dados.modo_fontes,
-      ...(dados.dominio_permitido ? {dominio_permitido: dados.dominio_permitido} : {})};
+      ...(dados.sites ? {sites: dados.sites} : {})};
     // A apuração existe (o servidor aceitou o primeiro lote): o seletor do topo passa a ela e a tela vira a Documentos comum; se a pessoa saiu com o envio
     // no ar, ela só entra na lista (a Visão geral a mostra) e a página em que a pessoa está não muda.
     const criada = async caso => {

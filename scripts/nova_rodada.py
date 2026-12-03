@@ -222,7 +222,8 @@ def _criar_rodada(root: Path, identifier: str, question: str, *, tipo='piloto', 
             'modelo_informado': modelo, 'modelo_observado_pelo_agente': None,
             'ferramentas_usadas': [], 'web_usada': False,  # live navigation; frozen captures are counted below
             'modo_fontes': modo_do_caso(manifest)['modo'],
-            'dominio_permitido': modo_do_caso(manifest).get('dominio_permitido'),
+            'dominio_permitido': modo_do_caso(manifest).get('dominio_permitido'),  # the first site (old readers)
+            'sites': [s['dominio'] for s in modo_do_caso(manifest).get('sites', [])], 'versao_dos_sites': modo_do_caso(manifest).get('versao_dos_sites'),
             'capturas_web_congeladas': len(manifest.get('capturas_web', [])),
             'conferencia_humana': 'nao_realizada',
             'etapas_concluidas': [], 'contaminacao_conhecida': None,

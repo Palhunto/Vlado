@@ -63,7 +63,7 @@ SO_ADMIN = (
     'entrevistas-lacunas', 'entrevistas-listar', 'entrevistas-detalhe', 'entrevistas-exportar',
     'entrevistas-preparar', 'entrevistas-editar', 'entrevistas-responder',
     # Web sources per case (scripts/fontes_web.py): admin only; the capture is the only network route.
-    'fontes-web-listar', 'fontes-web-abrir', 'fontes-web-capturar',
+    'fontes-web-listar', 'fontes-web-abrir', 'fontes-web-capturar', 'fontes-web-sites',
     # Case resume summary (scripts/continuidade.py): admin only; guests keep only the question draft.
     'continuidade-resumo',
     # LAI requests (scripts/rotas_lai.py): admin only.

@@ -84,5 +84,37 @@ class CodigosTest(unittest.TestCase):
         self.assertTrue(all(n.replace('_', '').isalnum() and n == n.lower() for n in nomes))
 
 
+class CodigosDoDossieTest(unittest.TestCase):
+    def test_gerar_entregar_e_tarjar_tem_codigo_para_a_tela_traduzir(self):
+        casos = {
+            'O dossiê não foi gerado: o original de D004 não é mais o arquivo recebido. Avise o dono da redação.': ('dossie_original_mudou', {'documento': 'D004'}),
+            'Este texto já tem 50 gerações do dossiê, o limite. Use a mais recente, ou peça ao dono da redação para arquivar a apuração.': ('dossie_limite_de_geracoes', {'limite': 50}),
+            'O arquivo desta geração mudou ou não está acessível: gere o dossiê de novo. Nada foi entregue.': ('dossie_arquivo_mudou', {}),
+            'Um documento citado nesta geração passou a ser fonte protegida depois dela. O pacote, o JSON e o PDF não são mais entregues: gere o dossiê de novo.': ('dossie_geracao_retirada', {}),
+            'A versão de entrega não foi gerada. Registre a publicação para gerar a versão de entrega.': ('dossie_entrega_nao_gerada', {}),
+            'Para quem vai: informe texto válido, até 200 caracteres.': ('dossie_destinatario_invalido', {}),
+            'Diga o motivo de desfazer a tarja.': ('tarja_motivo_obrigatorio', {}),
+            'Informe o termo a tarjar, com 3 a 200 caracteres.': ('tarja_termo_invalido', {'minimo': 3, 'maximo': 200}),
+            'Este termo já está tarjado.': ('tarja_termo_repetido', {}),
+            'A proteção de fonte não se retira nesta versão.': ('protecao_nao_se_retira', {}),
+            'Este texto já tem a publicação registrada: registre a correção publicada em vez de uma publicação nova.': ('publicacao_ja_registrada', {}),
+            'O texto corrigido é igual ao publicado.': ('publicacao_correcao_igual', {}),
+            'Este documento já tem a origem registrada: corrija o registro dele em vez de criar outro.': ('origem_ja_registrada', {}),
+            'Nada mudou na origem.': ('origem_nada_mudou', {}),
+            'Origem incompleta: falta baixado_em.': ('origem_incompleta', {}),
+            'Este trecho já foi conferido no original.': ('ocr_ja_conferido', {}),
+            'Autor da conferência: informe texto válido, até 120 caracteres.': ('ocr_autor_invalido', {}),
+            'Esta diligência já tem o registro do outro lado: corrija o registro dela em vez de criar outro.': ('outro_lado_ja_registrado', {}),
+            'Nada mudou no registro do outro lado.': ('outro_lado_nada_mudou', {}),
+            'Uma resposta registrada não se apaga: registre a resposta corrigida.': ('outro_lado_resposta_nao_se_apaga', {}),
+            'A resposta não pode ter chegado antes do contato (20/11/2026): confira a data.': ('outro_lado_resposta_antes_do_contato', {'data': '20/11/2026'}),
+            '"Sem resposta até" não pode ser antes do contato (20/11/2026): confira a data.': ('outro_lado_sem_resposta_antes_do_contato', {'data': '20/11/2026'}),
+            'A diligência indicada não é do tipo "Outro lado".': ('outro_lado_diligencia_de_outro_tipo', {}),
+        }
+        for mensagem, esperado in casos.items():
+            with self.subTest(mensagem=mensagem[:50]):
+                self.assertEqual(erros.codigo_de(mensagem), esperado)
+
+
 if __name__ == '__main__':
     unittest.main()
