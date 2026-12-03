@@ -16,10 +16,15 @@ LIMITE_ARGUMENTOS = 8000
 # P94: a call cancelled (or dropped) after the stream began never says its usage. Its input was billed all the same, so
 # the call is counted by an ESTIMATE, marked as such everywhere and never taken for a real usage. The estimate is the
 # product's own: 3.5 characters per token (medir_instrucoes_mesa.CARACTERES_POR_TOKEN, a range of 3 to 4: more tokens at 3,
-# fewer at 4). The central value, not the dense end: the estimate must not invent spend upwards. It is a floor in two ways:
-# the encrypted reasoning that goes back in the history and the hidden reasoning of the output are not counted.
+# fewer at 4). The central value, not the dense end: the estimate must not invent spend upwards. What is counted is what the model
+# READS (CAMPOS_LIDOS, the instructions and the tool definitions), never the JSON around it, whose keys, quotes, escapes and
+# identifiers made the request 15 to 16 % larger than its content. It is a floor in three ways: the encrypted reasoning that goes
+# back in the history, the hidden reasoning of the output and the tokens the API adds around each item are not counted.
 CARACTERES_POR_TOKEN = 3.5
 FAIXA_CARACTERES_POR_TOKEN = (3.0, 4.0)
+# The fields of an input item that carry text the model reads: message content, tool output, call name and arguments, reasoning
+# summary and refusal text. Roles, types, identifiers and the encrypted reasoning are left out.
+CAMPOS_LIDOS = ('content', 'output', 'text', 'name', 'arguments', 'summary', 'refusal')
 # Output that never reaches the screen and is estimated by its characters too: the stage a tool call saves travels in its arguments.
 SAIDA_FORA_DA_TELA = ('response.function_call_arguments.delta', 'response.refusal.delta')
 # An image never goes in by its base64 (that would multiply the account by dozens): it goes in by the tokens the vision guide gives for its
@@ -135,24 +140,32 @@ def _falha(erro, resposta=None):
     return ErroIA('Falha na API: ' + mensagem, codigo='limite' if codigo in CODIGOS_LIMITE else None, **gasto)
 
 
-def _sem_imagens(valor, imagens):
-    """The request as it is counted in characters: an image leaves (``imagens[0]`` adds its tokens, by its dimensions: ``tokens_da_imagem``) and
-    the encrypted reasoning of the history leaves (its size is not that of its tokens)."""
+def _caracteres_lidos(valor, imagens) -> int:
+    """Characters of the text the model reads in the input of a request (``CAMPOS_LIDOS``). An image is not characters: it adds its tokens, by
+    its dimensions (``tokens_da_imagem``), to ``imagens[0]``. A value of no JSON kind raises ``TypeError``: the request cannot be measured."""
+    if isinstance(valor, str):
+        return len(valor)
+    if isinstance(valor, list):
+        return sum(_caracteres_lidos(item, imagens) for item in valor)
     if isinstance(valor, dict):
         if valor.get('type') == 'input_image':
             dimensoes = _dimensoes(valor.get('image_url'))
             imagens[0] += tokens_da_imagem(*dimensoes) if dimensoes else TOKENS_DA_IMAGEM_SEM_MEDIDA
-            return {'type': 'input_image'}
-        return {chave: ('' if chave == 'encrypted_content' else _sem_imagens(item, imagens)) for chave, item in valor.items()}
-    if isinstance(valor, list):
-        return [_sem_imagens(item, imagens) for item in valor]
-    return valor
+            return 0
+        return sum(_caracteres_lidos(valor[campo], imagens) for campo in CAMPOS_LIDOS if campo in valor)
+    if valor is None:
+        return 0
+    raise TypeError(f'valor que não se mede no pedido: {type(valor).__name__}')
 
 
 def estimar_entrada(pedido) -> int:
-    """Tokens of the request, by the product's characters-per-token plus the tokens of each image by its dimensions."""
+    """Tokens of the request: the characters of its content (instructions, input and tool definitions, the schema in compact JSON) by the
+    product's characters-per-token, plus the tokens of each image by its dimensions."""
     imagens = [0]
-    caracteres = len(json.dumps(_sem_imagens(pedido, imagens), ensure_ascii=False))
+    caracteres = len(pedido.get('instructions') or '') + _caracteres_lidos(pedido.get('input') or [], imagens)
+    for ferramenta in pedido.get('tools') or []:
+        caracteres += len(ferramenta.get('name') or '') + len(ferramenta.get('description') or '')
+        caracteres += len(json.dumps(ferramenta.get('parameters') or {}, ensure_ascii=False, separators=(',', ':')))
     return math.ceil(caracteres / CARACTERES_POR_TOKEN) + imagens[0]
 
 
@@ -162,7 +175,7 @@ def estimativa_da_chamada(pedido, recebido):
     arguments and refusal text)."""
     try:
         return {'entrada_total': estimar_entrada(pedido), 'saida': math.ceil(recebido / CARACTERES_POR_TOKEN)}
-    except (TypeError, ValueError, RecursionError):
+    except (AttributeError, TypeError, ValueError, RecursionError):
         return None
 
 
@@ -187,11 +200,16 @@ class ProvedorOpenAI:
                 comecou = True
                 if cancelado():
                     eventos.close()
-                    resposta = getattr(evento, 'response', None)
+                    resposta, tipo = getattr(evento, 'response', None), getattr(evento, 'type', None)
                     uso = getattr(resposta, 'usage', None)
-                    if getattr(evento, 'type', None) in ('response.completed', 'response.incomplete', 'response.failed') and uso is not None:
+                    if tipo in ('response.completed', 'response.incomplete', 'response.failed') and uso is not None:
                         # The event in hand is the final one and carries the usage: it is billed and known, not lost to the cancel.
                         return Resposta('', (), uso_da_resposta(uso), getattr(resposta, 'model', None) or modelo)
+                    # A failure the API reports is the same failure with a cancel pending: nothing is estimated for it (P94).
+                    if tipo == 'response.failed':
+                        raise _falha(resposta.error, resposta)
+                    if tipo == 'error':
+                        raise _falha(evento)
                     # The stream is cut: its usage never came. Unknown, and counted by an estimate that says so (P94).
                     return Resposta('', (), {}, modelo, uso_desconhecido=True, uso_estimado=estimativa_da_chamada(pedido, recebido))
                 tipo = getattr(evento, 'type', None)

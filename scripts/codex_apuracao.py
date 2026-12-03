@@ -99,11 +99,12 @@ ESTADO_DO_CUSTO = {'concluido': 'concluido', 'cancelado': 'interrompido', 'inter
 
 
 def entrada_de_referencia(*rodadas, maximo=200):
-    """The whole input of the last call of the CONVERSATION that had a REAL usage, from the records on disk (``saidas/api_uso_NNNN.json``), or
+    """The whole input of the last call of the CONVERSATION that has one to go by, from the records on disk (``saidas/api_uso_NNNN.json``), or
     ``None``: what a call cut before it said its usage finds cached (P94). ``rodadas``: the folders of the conversation's rounds, the newest first
-    (the history goes from one question to the next, so the last real call may be of an earlier round). A record that is partial, unknown,
-    estimated or a refusal without cost is not a reference. Read from the files, never from memory: after a restart of the server the estimate
-    would otherwise count the whole history at full price (it errs upwards) instead of only what is new."""
+    (the history goes from one question to the next, so the last call may be of an earlier round). A real usage serves, and so does an
+    estimated one: its request was sent, and a call cut again and again must not count the same history at full price each time. A record that
+    is partial, unknown or a refusal without cost is not a reference. Read from the files, never from memory: after a restart of the server the
+    estimate would otherwise count the whole history at full price (it errs upwards) instead of only what is new."""
     for run in rodadas:
         if not run:
             continue
@@ -116,7 +117,7 @@ def entrada_de_referencia(*rodadas, maximo=200):
                 registro = ler_json(caminho)
             except (OSError, ValueError):
                 continue
-            if not isinstance(registro, dict) or any(registro.get(marca) for marca in ('uso_parcial', 'uso_desconhecido', 'uso_estimado', 'recusa_sem_custo')):
+            if not isinstance(registro, dict) or any(registro.get(marca) for marca in ('uso_parcial', 'uso_desconhecido', 'recusa_sem_custo')):
                 continue
             total = entrada_total_do_uso(registro.get('uso'))
             if total:
@@ -1092,6 +1093,7 @@ class Conversas:
             ctx['message_number'] = 0
             ctx['uso_numero'] = 0
             meta['uso_tokens'] = {}
+            meta.pop('uso_tokens_estimados', None)
             meta['modelos_informados'] = []
             ctx['pipeline'] = Fluxo(self.root, run, meta, ctx['references'], continuidade=evolution)
             meta['instrucoes'] = instrucoes_mesa.publico(ctx['pipeline'].instrucoes)
@@ -1374,7 +1376,7 @@ class Conversas:
         parcial = params.get('usoParcial') is True  # cancelled or cut mid-stream: what is here is a lower bound
         desconhecido = params.get('usoDesconhecido') is True  # billed, the provider reported nothing: not zero
         estimado = params.get('usoEstimado') is True  # cut after it began: ``uso`` is an ESTIMATE (P94), priced and counted, and marked
-        if estimado:  # what the call finds cached is what the last real call of the conversation had as input (read from the records: survives a restart)
+        if estimado:  # what the call finds cached is what the last call of the conversation had as input (read from the records: survives a restart)
             rodadas = (Path(self.root, 'execucoes', ctx['meta']['caso'], r) for r in reversed(ctx['meta'].get('rodadas') or []))
             uso = uso_da_estimativa({'entrada_total': uso.get('entrada', 0), 'saida': uso.get('saida', 0)},
                                     entrada_de_referencia(ctx.get('run'), *rodadas))
@@ -1394,6 +1396,10 @@ class Conversas:
             totais = ctx['meta'].setdefault('uso_tokens', {})
             for chave, valor in uso.items():
                 totais[chave] = totais.get(chave, 0) + valor
+            if estimado:  # the part of ``uso_tokens`` that is an estimate, never to be read as real usage (P94)
+                marcados = ctx['meta'].setdefault('uso_tokens_estimados', {})
+                for chave, valor in uso.items():
+                    marcados[chave] = marcados.get(chave, 0) + valor
             modelos = ctx['meta'].setdefault('modelos_informados', [])
             if modelo and modelo not in modelos:
                 modelos.append(modelo)
@@ -1430,9 +1436,9 @@ class Conversas:
                                                  publica=f'Registro de uso da API {numero:04} não gravado.'))
         self._event(identifier, 'uso', {'etapa': registro['etapa'], 'modelo': modelo, 'uso': uso, 'total': total,
                                         **({'custo_brl': gasto['brl']} if gasto else {}), **({'estimado': True} if estimado else {})})
-        self._aplicar_limites(identifier, uso, total, gasto, chave_propria=params.get('chavePropria') is True)
+        self._aplicar_limites(identifier, uso, total, gasto, chave_propria=params.get('chavePropria') is True, estimado=estimado)
 
-    def _aplicar_limites(self, identifier, uso, total, gasto=None, chave_propria=False):
+    def _aplicar_limites(self, identifier, uso, total, gasto=None, chave_propria=False, estimado=False):
         """Stop the round when it exceeds the per-question or daily token budget (cache included) or the
         month's quota in reais of its account or of the organization."""
         ctx = self.contexts[identifier]
@@ -1448,7 +1454,7 @@ class Conversas:
         elif gasto and chaves:  # the month's spend first: it is added even when the token limits cannot be read
             try:
                 totais = custo.somar_gasto(self.root, meta.get('conta'), gasto['micro_brl'], chaves,
-                                           chave_propria=chave_propria)
+                                           chave_propria=chave_propria, estimado=estimado)
             except custo.GastoSemRegistro as exc:
                 sem_registro = str(exc)  # stop before the next call (R1, R2)
         organizacao, dia_organizacao = (chaves or {}).get('organizacao', custo.ORGANIZACAO), 0

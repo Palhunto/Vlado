@@ -4,9 +4,10 @@ Antes (P90), ela virava ``uso_desconhecido`` e não entrava no teto nem na cota:
 ESTIMATIVA, marcada como tal em todo lugar (``uso_estimado`` no erro e na resposta, ``usoEstimado`` no evento, ``uso_estimado`` no registro
 ``api_uso_NNNN.json``, ``inclui_estimativa`` no valor da rodada) e nunca tomada por uso real:
 
-- tokens por caracteres, pela constante do produto (3,5 por token, faixa de 3 a 4: ``medir_instrucoes_mesa``); imagem fora da contagem de
+- tokens por caracteres do que o modelo lê (textos, argumentos, saídas, instruções e definição das ferramentas, nunca o JSON em volta), pela constante do produto (3,5 por token, faixa de 3 a 4: ``medir_instrucoes_mesa``); imagem fora da contagem de
   caracteres, pelo menor valor que a página de visão da OpenAI dá para as dimensões dela; o raciocínio cifrado do histórico não conta;
-- cache: se a conversa já teve chamada com uso real, a entrada total dela entra como leitura de cache e só o novo como entrada cheia;
+- cache: a entrada total da última chamada da conversa com uso real ou estimado entra como leitura de cache e só o novo como entrada cheia;
+- onde se soma o uso (mês, ``uso_tokens``) a parte estimada fica marcada, e a faixa da próxima estimativa de custo não a recebe;
 - Anthropic cancelado fica FORA (a entrada já conta; a saída não): limite escrito, não mudança.
 
 Sem rede, sem chave, sem chamada paga: provedores simulados e o SDK de verdade sobre um transporte HTTP falso.
@@ -29,9 +30,11 @@ sys.path.insert(0, str(TESTES.parent / 'scripts'))
 sys.path.insert(0, str(TESTES))
 from agente_api_sintetico import AgenteSintetico  # noqa: E402
 from agente_fluxo_fixture import aguardar_fim, encerrar_gerenciador  # noqa: E402
+import cenario_redacoes as cenario  # noqa: E402
 import codex_apuracao  # noqa: E402
 from codex_apuracao import Conversas  # noqa: E402
 from comum import escrever_json, ler_json  # noqa: E402
+import continuidade  # noqa: E402
 import custo  # noqa: E402
 from inferencia_api import ErroIA, Resposta, ServidorAPI, entrada_total_do_uso, uso_da_estimativa  # noqa: E402
 import medir_instrucoes_mesa  # noqa: E402
@@ -49,13 +52,33 @@ from provedor_anthropic import ProvedorAnthropic  # noqa: E402
 
 DELTA = lambda texto: NS(type='response.output_text.delta', delta=texto)  # noqa: E731
 CRIADA = lambda: NS(type='response.created', response=resposta_openai([]))  # noqa: E731
-MARGEM_ACIMA = 1.15  # a estimativa pode passar do uso real em até 15% (o texto mais leve da faixa: 4 caracteres por token; 3,5/4 = 1,14)
+MARGEM_ACIMA = 1.15  # a estimativa pode passar do conteúdo em tokens em até 15% (o texto mais leve da faixa: 4 caracteres por token; 4/3,5 = 1,143)
+FERRAMENTA_CONTADA = {'name': 'consultar_acervo', 'description': 'Consulta o acervo.', 'parameters': {'type': 'object', 'properties': {'acao': {'type': 'string'}}}}
 
 
 def pedido_de(historico, instrucoes='Regras.'):
     """O pedido como o provedor o monta (provedor_openai.ProvedorOpenAI.gerar), para contar o que ele conta."""
     return {'model': 'm', 'input': provedor_openai.converter(historico), 'max_output_tokens': 100, 'store': False, 'stream': True,
             'include': ['reasoning.encrypted_content'], 'instructions': instrucoes, 'tools': []}
+
+
+def pedido_contado():
+    """(pedido que o provedor monta, caracteres do conteúdo contados à mão sobre o histórico neutro): a conta do teste não usa nada da estimativa."""
+    instrucoes = 'Regras: "cite" a fonte.'
+    pergunta = 'Qual foi o valor pago? Veja o "Contrato" 12.\n' * 200
+    saida = 'linha 1\nlinha "2"\n{"valor": 10}\n' * 300
+    historico = [{'papel': 'usuario', 'texto': pergunta},
+                 {'papel': 'assistente', 'texto': 'Vou ler.',
+                  'opaco': [{'provedor': 'openai', 'item': {'type': 'reasoning', 'id': 'rs_1', 'encrypted_content': 'z' * 5000,
+                                                            'summary': [{'type': 'summary_text', 'text': 'Resumo.'}]}}],
+                  'chamadas': [{'id': 'call_1', 'nome': 'consultar_acervo', 'argumentos': {'acao': 'ler', 'referencia': 'r1'}}]},
+                 {'papel': 'ferramenta', 'id': 'call_1', 'texto': saida}]
+    cliente = ClienteOpenAI(EventosOpenAI([NS(type='response.completed', response=resposta_openai([]))]))
+    ProvedorOpenAI('k', cliente=cliente).gerar(modelo='m', instrucoes=instrucoes, historico=historico, ferramentas=[FERRAMENTA_CONTADA],
+                                               max_tokens=100, ao_texto=lambda delta: None, cancelado=lambda: False)
+    lidos = (instrucoes, pergunta, 'Resumo.', 'Vou ler.', 'consultar_acervo', '{"acao": "ler", "referencia": "r1"}', saida,
+             'consultar_acervo', 'Consulta o acervo.', '{"type":"object","properties":{"acao":{"type":"string"}}}')
+    return cliente.kwargs, sum(len(texto) for texto in lidos)
 
 
 def png(largura, altura, enchimento=0):
@@ -104,25 +127,22 @@ class ConstantesTest(unittest.TestCase):
             with self.subTest(formato=formato.__name__):
                 pedido = pedido_de([{'papel': 'ferramenta', 'id': 'c1', 'texto': 't', 'imagens': [imagem(893, 1263, 5000, formato)]}])
                 sem = pedido_de([{'papel': 'ferramenta', 'id': 'c1', 'texto': 't'}])
-                # o esqueleto da imagem entra em caracteres; o resto da diferença são os tokens da imagem
                 self.assertEqual(provedor_openai._dimensoes(pedido['input'][0]['output'][1]['image_url']), (893, 1263))
-                self.assertGreaterEqual(estimar_entrada(pedido) - estimar_entrada(sem), 910)
-                self.assertLess(estimar_entrada(pedido) - estimar_entrada(sem), 910 + 60)
+                self.assertEqual(estimar_entrada(pedido) - estimar_entrada(sem), 910)  # só os tokens da imagem: o envelope não conta
         for ilegivel in ('data:image/png;base64,' + 'A' * 100, 'data:image/png;base64,###', 'data:image/jpeg;base64,/9j/', 'sem virgula', None, 5):
             with self.subTest(ilegivel=ilegivel):
                 self.assertIsNone(provedor_openai._dimensoes(ilegivel))
         sem_medida = {'type': 'input_image', 'image_url': 'data:image/png;base64,' + 'A' * 100}
         diferenca = estimar_entrada({'input': [{'content': [sem_medida]}]}) - estimar_entrada({'input': [{'content': []}]})
-        self.assertGreaterEqual(diferenca, TOKENS_DA_IMAGEM_SEM_MEDIDA)
-        self.assertLess(diferenca, TOKENS_DA_IMAGEM_SEM_MEDIDA + 30)  # o valor sem medida e o esqueleto da imagem
+        self.assertEqual(diferenca, TOKENS_DA_IMAGEM_SEM_MEDIDA)
 
 
 class EstimativaTest(unittest.TestCase):
-    def test_entrada_de_texto_e_o_json_do_pedido_por_caracteres_por_token(self):
-        pedido = pedido_de([{'papel': 'usuario', 'texto': 'a' * 3500}])
-        esperado = math.ceil(len(json.dumps(pedido, ensure_ascii=False)) / CARACTERES_POR_TOKEN)
-        self.assertEqual(estimar_entrada(pedido), esperado)
-        self.assertGreaterEqual(estimar_entrada(pedido), 1000)
+    def test_a_entrada_e_o_conteudo_que_o_modelo_le_e_nao_o_json_do_pedido(self):
+        pedido, conteudo = pedido_contado()
+        self.assertEqual(estimar_entrada(pedido), math.ceil(conteudo / CARACTERES_POR_TOKEN))
+        # o JSON do mesmo pedido, já sem o raciocínio cifrado, é bem maior que o conteúdo: não é ele que se conta
+        self.assertGreater(len(json.dumps(pedido, ensure_ascii=False)) - 5000, conteudo * 1.1)
 
     def test_pergunta_com_tres_paginas_em_imagem_conta_a_imagem_pelas_dimensoes_e_nao_pelo_base64(self):
         """(A) O input convertido leva a imagem em base64: contar o JSON inteiro multiplicaria a conta por dezenas."""
@@ -131,10 +151,7 @@ class EstimativaTest(unittest.TestCase):
         quatro = estimar_entrada(pedido_de(com_imagens(4)))
         ingenuo = math.ceil(len(json.dumps(pedido_de(com_imagens(3)), ensure_ascii=False)) / CARACTERES_POR_TOKEN)
         self.assertGreater(ingenuo, 800_000)  # o que a conta ingênua daria (três imagens de 1 MB em base64)
-        self.assertGreaterEqual(tres - sem, 3 * 910)
-        self.assertLess(tres - sem, 3 * 910 + 150)  # só os tokens das páginas e o esqueleto de cada imagem
-        self.assertGreaterEqual(quatro - tres, 910)
-        self.assertLess(quatro - tres, 910 + 50)
+        self.assertEqual((tres - sem, quatro - tres), (3 * 910, 910))  # só os tokens das páginas
         self.assertLess(tres * 100, ingenuo)  # dezenas de vezes menos que a conta ingênua
         # o tamanho do arquivo não muda a conta: só as dimensões
         self.assertEqual(estimar_entrada(pedido_de(com_imagens(3, enchimento=10))), tres)
@@ -156,37 +173,16 @@ class EstimativaTest(unittest.TestCase):
     def test_pedido_que_nao_se_mede_fica_desconhecido_como_antes(self):
         self.assertIsNone(estimativa_da_chamada({'input': {1, 2}}, 0))
 
-    def test_margem_contra_o_uso_real_de_uma_chamada_igual_concluida(self):
-        """O produto não tem como medir o uso real offline (nenhuma chamada paga), então a margem é dita contra a faixa do próprio produto:
-        se o texto tem 3 caracteres por token (o denso) o uso real passa da estimativa; se tem 4 (o leve) a estimativa passa do uso real em
-        até 15%. Nunca mais: uma pergunta que passaria com o uso real de uma chamada igual não é barrada por uma estimativa maior que isso."""
-        sem_imagens = pedido_de([{'papel': 'usuario', 'texto': 'Qual foi o valor pago pelo contrato e quem assinou o aditivo? ' * 300}])
-        caracteres = len(json.dumps(sem_imagens, ensure_ascii=False))
-        for por_token in FAIXA_CARACTERES_POR_TOKEN + (CARACTERES_POR_TOKEN,):
-            real = math.ceil(caracteres / por_token)  # o texto, sem as imagens (o valor fixo delas entra igual dos dois lados)
+    def test_a_margem_que_sobra_e_a_da_razao_de_caracteres_por_token(self):
+        """O uso real não se mede offline (nenhuma chamada paga, nenhum tokenizador): a margem é dita contra uma conta independente do conteúdo, na
+        faixa do próprio produto. Com 3,5 caracteres por token a estimativa é o conteúdo; com 3 (denso) fica 14% abaixo; com 4 (leve) fica 14%
+        acima, e nunca mais que isso: uma pergunta que passaria com o uso de uma chamada igual não é barrada por estimativa maior."""
+        pedido, conteudo = pedido_contado()
+        estimativa = estimar_entrada(pedido)
+        for por_token, desvio in ((FAIXA_CARACTERES_POR_TOKEN[0], -1 / 7), (CARACTERES_POR_TOKEN, 0.0), (FAIXA_CARACTERES_POR_TOKEN[1], 1 / 7)):
             with self.subTest(caracteres_por_token=por_token):
-                self.assertLessEqual(estimar_entrada(sem_imagens), real * MARGEM_ACIMA)
-                if por_token <= CARACTERES_POR_TOKEN:
-                    self.assertLessEqual(estimar_entrada(sem_imagens), real + 1)  # no denso e no central: nunca acima do real
-        # pela chamada concluída de verdade (SDK sobre transporte falso): a estimativa do pedido que o provedor montou, contra o uso dessa chamada
-        # com o texto mais leve da faixa
-        uso_leve = math.ceil(caracteres / FAIXA_CARACTERES_POR_TOKEN[1])
-        final = {'id': 'resp_1', 'object': 'response', 'created_at': 0, 'model': 'gpt-6.1-sol', 'status': 'completed', 'output': [],
-                 'parallel_tool_calls': True, 'tool_choice': 'auto', 'tools': [],
-                 'usage': {'input_tokens': uso_leve, 'output_tokens': 5, 'total_tokens': uso_leve + 5, 'input_tokens_details': {'cached_tokens': 0},
-                           'output_tokens_details': {'reasoning_tokens': 0}}}
-        provedor = gt.provedor_com_corpo('openai', gt.sse({'type': 'response.completed', 'sequence_number': 1, 'response': final}))
-        gravados = []
-        original = provedor.cliente.responses.create
-        provedor.cliente = NS(responses=NS(create=lambda **p: gravados.append(p) or original(**p)))
-        concluida, _ = gerar(provedor, historico=[{'papel': 'usuario', 'texto': 'Qual foi o valor pago pelo contrato e quem assinou o aditivo? ' * 300}])
-        self.assertEqual(concluida.uso['entrada'], uso_leve)
-        estimativa = estimar_entrada(gravados[0])
-        # o pedido do provedor leva as instruções e o esqueleto da chamada: o mesmo texto de antes mais um pouco; a margem vale contra o real
-        # que o mesmo pedido teria na ponta leve da faixa
-        real_do_pedido = math.ceil(len(json.dumps(gravados[0], ensure_ascii=False)) / FAIXA_CARACTERES_POR_TOKEN[1])
-        self.assertLessEqual(estimativa, real_do_pedido * MARGEM_ACIMA)
-        self.assertGreaterEqual(estimativa, math.ceil(len(json.dumps(gravados[0], ensure_ascii=False)) / FAIXA_CARACTERES_POR_TOKEN[0]) * 0.8)
+                self.assertAlmostEqual(estimativa / (conteudo / por_token) - 1, desvio, delta=0.002)
+        self.assertLessEqual(estimativa, conteudo / FAIXA_CARACTERES_POR_TOKEN[1] * MARGEM_ACIMA)
 
 
 class CacheTest(unittest.TestCase):
@@ -248,6 +244,27 @@ class ProvedorTest(unittest.TestCase):
         (resposta, deltas), _ = self.rodar(eventos, cancelado=self.apos(3))
         self.assertEqual(deltas, ['Parcial'])
         self.assertEqual(resposta.uso_estimado['saida'], math.ceil((70 + 35 + len('Parcial')) / CARACTERES_POR_TOKEN))
+
+    def test_cancelar_junto_com_falha_informada_pela_api_e_a_mesma_falha_sem_estimativa(self):
+        falha = NS(type='response.failed', response=NS(error=NS(code='server_error', message='falhou'), usage=None, model='m'))
+        erro = NS(type='error', code='server_error', message='falhou')
+        limite = NS(type='error', code='rate_limit_exceeded', message='devagar')
+        for evento, codigo in ((falha, None), (erro, None), (limite, 'limite')):
+            with self.subTest(evento=evento.type, codigo=codigo):
+                vistos = []
+                for cancelado in (lambda: False, self.apos(1)):
+                    eventos = EventosOpenAI([CRIADA(), evento])
+                    with self.assertRaises(ErroIA) as ctx:
+                        gerar(ProvedorOpenAI('k', cliente=ClienteOpenAI(eventos)), cancelado=cancelado)
+                    e = ctx.exception
+                    vistos.append((e.codigo, str(e), e.uso, e.uso_desconhecido, e.uso_estimado))
+                self.assertEqual(vistos[0], vistos[1])
+                self.assertEqual((vistos[1][0], vistos[1][2:]), (codigo, (None, False, None)))
+                self.assertTrue(eventos.closed)
+        # a falha que vem com uso continua sendo o uso conhecido, com o cancelamento pendente
+        com_uso = NS(type='response.failed', response=resposta_openai([], status='failed'))
+        (resposta, _), _ = self.rodar(EventosOpenAI([com_uso]), cancelado=lambda: True)
+        self.assertEqual((resposta.uso['entrada'], resposta.uso_estimado, resposta.uso_desconhecido), (20, None, False))
 
     def test_cancelar_no_primeiro_evento_conta_a_entrada_e_saida_zero(self):
         (resposta, _), pedido = self.rodar(EventosOpenAI([CRIADA()]), cancelado=lambda: True)
@@ -384,13 +401,18 @@ class ReferenciaDoCacheTest(unittest.TestCase):
         self.gravar(2, {'numero': 2, 'uso': {'entrada_sem_cache': 150, 'cache_leitura': 1000, 'saida': 3}})
         self.assertEqual(codex_apuracao.entrada_de_referencia(self.run_), 1150)
 
-    def test_registro_parcial_desconhecido_estimado_ou_recusa_sem_custo_nao_serve_de_referencia(self):
+    def test_registro_parcial_desconhecido_ou_recusa_sem_custo_nao_serve_de_referencia(self):
         self.gravar(1, self.REAL)
         self.gravar(2, {'numero': 2, 'uso': {'entrada_sem_cache': 900, 'saida': 1}, 'uso_parcial': True})
         self.gravar(3, {'numero': 3, 'uso': {}, 'uso_desconhecido': True})
-        self.gravar(4, {'numero': 4, 'uso': {'entrada': 1000, 'entrada_sem_cache': 1000, 'saida': 4}, 'uso_estimado': True})
-        self.gravar(5, {'numero': 5, 'uso': {}, 'recusa_sem_custo': 'nova_categoria'})
+        self.gravar(4, {'numero': 4, 'uso': {}, 'recusa_sem_custo': 'nova_categoria'})
         self.assertEqual(codex_apuracao.entrada_de_referencia(self.run_), 800)
+
+    def test_o_registro_estimado_tambem_serve_de_referencia(self):
+        """B1 da Coruja: o pedido da chamada cortada foi mandado; o corte seguinte não pode contar o mesmo histórico a preço cheio de novo."""
+        self.gravar(1, self.REAL)
+        self.gravar(2, {'numero': 2, 'uso': {'entrada': 1000, 'entrada_sem_cache': 200, 'cache_leitura': 800, 'saida': 4}, 'uso_estimado': True})
+        self.assertEqual(codex_apuracao.entrada_de_referencia(self.run_), 1000)
 
     def test_sem_registro_real_nao_ha_referencia_e_tudo_fica_entrada_cheia(self):
         self.assertIsNone(codex_apuracao.entrada_de_referencia(self.run_))
@@ -414,7 +436,7 @@ class ReferenciaDoCacheTest(unittest.TestCase):
         self.gravar(1, self.REAL)  # a rodada anterior
         self.assertEqual(codex_apuracao.entrada_de_referencia(nova, nova, self.run_), 800)
         escrever_json(nova / 'saidas' / 'api_uso_0001.json', {'numero': 1, 'uso': {'entrada': 950, 'saida': 1}, 'uso_estimado': True})
-        self.assertEqual(codex_apuracao.entrada_de_referencia(nova, self.run_), 800)  # só estimativa na nova: não serve
+        self.assertEqual(codex_apuracao.entrada_de_referencia(nova, self.run_), 950)  # a estimativa da rodada nova já serve
         escrever_json(nova / 'saidas' / 'api_uso_0002.json', {'numero': 2, 'uso': {'entrada': 900, 'saida': 1}})
         self.assertEqual(codex_apuracao.entrada_de_referencia(nova, self.run_), 900)  # a mais nova ganha
         self.assertEqual(codex_apuracao.entrada_de_referencia(None, self.run_ / 'inexistente', self.run_), 800)
@@ -476,15 +498,97 @@ class PontaAPontaTest(unittest.TestCase):
             raise httpx2.ReadError('queda no meio do fluxo')
         return cortado
 
-    def perguntar(self, gravados, texto='Parcial'):
+    def cortador(self, gravados, texto='Parcial'):
+        """O provedor de verdade sobre o transporte que cai; ``gravados`` recebe o pedido que ele montou."""
         provedor = gt.provedor_com_corpo('openai', self.corpo_cortado(texto))
         original = provedor.cliente.responses.create
         provedor.cliente = NS(responses=NS(create=lambda **p: gravados.append(p) or original(**p)))
-        agente = AgenteSintetico('openai', falhas={('inventario', 0): provedor})
-        manager = Conversas(self.root, lambda root, callback: ServidorAPI(root, callback, criar_provedor=lambda inf, chave: agente))
+        return provedor
+
+    def perguntar(self, gravados, texto='Parcial'):
+        self.agente = AgenteSintetico('openai', falhas={('inventario', 0): self.cortador(gravados, texto)})
+        manager = Conversas(self.root, lambda root, callback: ServidorAPI(root, callback, criar_provedor=lambda inf, chave: self.agente))
         self.addCleanup(encerrar_gerenciador, manager)
         conversa = manager.perguntar({'caso': 'alpha', 'pergunta': self.PERGUNTA})['conversa']
         return manager, conversa, aguardar_fim(manager, conversa, 60)
+
+    def mes_gravado(self):
+        return ler_json(custo._arquivo(self.root))['meses'][custo.mes()]
+
+    def test_dois_cortes_seguidos_e_depois_a_rodada_concluida_dizem_o_que_e_estimativa(self):
+        """B1 e R3 da Coruja: cortar, retomar e cortar de novo não paga o mesmo pedido a preço cheio; o que soma o uso marca a parte estimada, e a
+        faixa da próxima estimativa de custo não a recebe."""
+        gravados = []
+        manager, conversa, _ = self.perguntar(gravados)
+        retomada = continuidade.resumo_caso(self.root, 'alpha', conversas=manager.listar('alpha')['conversas'])
+        self.assertTrue(retomada['rodada']['inclui_estimativa'])  # o valor da rodada no resumo de retomada
+        interrompida, = [c for c in retomada['conversas_interrompidas'] if c['id'] == conversa]
+        self.assertTrue(interrompida['inclui_estimativa'])
+        self.agente.falhas[('inventario', 0)] = self.cortador(gravados)
+        manager.retomar(conversa)
+        aguardar_fim(manager, conversa, 60)
+        run = manager.contexts[conversa]['run']
+        ler = lambda: [ler_json(caminho) for caminho in sorted((run / 'saidas').glob('api_uso_*.json'))]  # noqa: E731
+        primeiro, segundo = ler()
+        self.assertEqual(gravados[0], gravados[1])  # a retomada manda o mesmo pedido
+        total = primeiro['uso']['entrada']
+        self.assertEqual((segundo['uso']['entrada'], segundo['uso']['cache_leitura'], segundo['uso']['entrada_sem_cache']), (total, total, 0))
+        self.assertLess(segundo['custo']['micro_brl'], primeiro['custo']['micro_brl'])
+        manager.retomar(conversa)
+        self.assertEqual(aguardar_fim(manager, conversa, 90)['estado'], 'concluido')
+        registros = ler()
+        estimados = [r for r in registros if r.get('uso_estimado')]
+        reais = [r for r in registros if not r.get('uso_estimado')]
+        self.assertEqual(len(estimados), 2)
+        meta = manager.contexts[conversa]['meta']
+        for chave in ('entrada', 'saida', 'cache_leitura', 'entrada_sem_cache'):
+            self.assertEqual(meta['uso_tokens_estimados'][chave], sum(r['uso'].get(chave, 0) for r in estimados), chave)
+            self.assertEqual(meta['uso_tokens'][chave], sum(r['uso'].get(chave, 0) for r in registros), chave)  # os limites seguem vendo tudo
+        execucao = ler_json(run / 'saidas' / 'codex_execucao.json')
+        self.assertEqual(execucao['uso_tokens_estimados'], meta['uso_tokens_estimados'])
+        real = sum(r['custo']['micro_brl'] for r in reais)
+        estimado = sum(r['custo']['micro_brl'] for r in estimados)
+        self.assertEqual(custo.custo_da_rodada(run)[0], real + estimado)  # o valor da rodada conta tudo (e diz inclui_estimativa)
+        self.assertEqual(custo.historico_do_caso(self.root, 'alpha', 'pergunta', 'gpt-6.1-sol'), [real])  # a faixa não recebe a estimativa
+        mes = custo.situacao(self.root, None, administrador=True)
+        self.assertEqual((mes['conta']['inclui_estimativa'], mes['organizacao']['inclui_estimativa']), (True, True))
+        chaves = custo.chaves_orcamento(None, self.root)
+        self.assertEqual(self.mes_gravado()['estimado_contas'], {chaves['conta']: estimado})
+        self.assertEqual(self.mes_gravado()['contas'][chaves['conta']], real + estimado)
+        manager.perguntar({'caso': 'alpha', 'conversa': conversa, 'pergunta': 'Segunda pergunta técnica sintética.'})
+        aguardar_fim(manager, conversa, 90)
+        self.assertNotIn('uso_tokens_estimados', manager.contexts[conversa]['meta'])  # a rodada nova começa sem marca
+
+    def test_a_soma_do_mes_so_marca_onde_ha_estimativa(self):
+        custo.somar_gasto(self.root, None, 1_000_000)
+        custo.somar_gasto(self.root, None, 0, estimado=True)  # nada a marcar
+        self.assertFalse([grupo for grupo in self.mes_gravado() if grupo.startswith('estimado_')])
+        self.assertNotIn('inclui_estimativa', custo.situacao(self.root, None, administrador=True)['conta'])
+        custo.somar_gasto(self.root, None, 500_000, chave_propria=True, estimado=True)
+        mes = custo.situacao(self.root, None, administrador=True, piloto=True)
+        self.assertEqual(mes['conta']['gasto_brl'], '1.50')
+        self.assertTrue(mes['conta']['inclui_estimativa'])  # o teto da pessoa soma as duas chaves
+        self.assertTrue(mes['chave_propria']['inclui_estimativa'])
+        self.assertNotIn('inclui_estimativa', mes['organizacao'])  # a cota do serviço da redação não recebeu estimativa
+        self.assertEqual(sorted(grupo for grupo in self.mes_gravado() if grupo.startswith('estimado_')),
+                         ['estimado_chaves_proprias', 'estimado_chaves_proprias_contas', 'estimado_contas'])
+
+    def test_a_marca_do_mes_nao_se_perde_quando_a_gravacao_falha_e_um_grupo_danificado_nao_se_le(self):
+        custo.somar_gasto(self.root, None, 1)
+        with mock.patch.object(custo, '_atomico', side_effect=OSError('disco cheio')):
+            with self.assertRaises(custo.GastoSemRegistro):
+                custo.somar_gasto(self.root, None, 700_000, estimado=True)
+        custo.somar_gasto(self.root, None, 0)
+        conta = custo.chaves_orcamento(None, self.root)['conta']
+        self.assertEqual(self.mes_gravado()['estimado_contas'], {conta: 700_000})
+        for grupo in custo.GRUPOS_ESTIMADOS:
+            with self.subTest(grupo=grupo):
+                dados = ler_json(custo._arquivo(self.root))
+                dados['meses'][custo.mes()][grupo] = {conta: -1}
+                danificado = self.root / f'{grupo}.json'
+                escrever_json(danificado, dados)
+                with self.assertRaises(ValueError):
+                    custo._registro(danificado)
 
     def test_queda_no_meio_do_fluxo_entra_no_custo_na_cota_e_no_valor_da_rodada_como_estimativa(self):
         gravados = []
@@ -533,6 +637,10 @@ class PontaAPontaTest(unittest.TestCase):
         conversa = manager.perguntar({'caso': 'alpha', 'pergunta': self.PERGUNTA})['conversa']
         sem_corte = aguardar_fim(manager, conversa, 60)
         self.assertNotIn('inclui_estimativa', sem_corte)  # sem chamada cortada, nada se diz estimado
+        self.assertNotIn('inclui_estimativa', custo.situacao(self.root, None, administrador=True)['conta'])
+        self.assertNotIn('uso_tokens_estimados', manager.contexts[conversa]['meta'])
+        sem_estimativa = continuidade.resumo_caso(self.root, 'alpha')['rodada']
+        self.assertEqual(('custo_brl' in sem_estimativa, 'inclui_estimativa' in sem_estimativa), (True, False))
         self.assertFalse([e for e in manager.eventos(conversa)['eventos'] if e['tipo'] == 'uso' and 'estimado' in e['dados']])
         self.assertNotIn('inclui_estimativa', codex_apuracao.custos_publicos(manager.contexts[conversa]['meta'])[manager.contexts[conversa]['meta']['rodada']])
         primeira = manager.contexts[conversa]['run']
@@ -590,6 +698,32 @@ class PontaAPontaTest(unittest.TestCase):
         # a mesma pergunta estima quase o mesmo; a diferença é a configuração, que vai nas instruções da rodada e ganhou a cota
         for valor in valores[1:]:
             self.assertAlmostEqual(valor, primeira, delta=primeira * 0.05)
+
+
+class GastoPorPessoaERedacaoTest(cenario.DuasRedacoes):
+    """A tela Equipe e a barra da cota dizem onde a soma do mês inclui estimativa, e só ali (R3 da Coruja)."""
+
+    def test_a_equipe_e_a_cota_marcam_a_soma_da_pessoa_e_a_da_redacao_nas_duas_chaves(self):
+        with mock.patch.object(custo, 'mes', return_value='2031-03'):  # um mês só deste teste
+            custo.somar_gasto(self.root, self.ids['reporter'], 1_000_000, estimado=True)
+            custo.somar_gasto(self.root, self.ids['reporter'], 2_000_000, chave_propria=True, estimado=True)
+            custo.somar_gasto(self.root, self.ids['reporter_b'], 3_000_000)
+            custo.somar_gasto(self.root, self.ids['reporter_b'], 4_000_000, chave_propria=True)
+            for dono, reporter, marcado in (('dono', 'reporter', True), ('dono_b', 'reporter_b', False)):
+                with self.subTest(dono=dono):
+                    corpo = self.post(dono, 'equipe-listar', {})[1]
+                    pessoas = {p['id']: p for p in corpo['pessoas']}
+                    com_gasto = {k for k, p in pessoas.items() if 'inclui_estimativa' in p['gasto']}
+                    com_chave = {k for k, p in pessoas.items() if 'gasto_chave_propria_inclui_estimativa' in p}
+                    esperado = {self.ids[reporter]} if marcado else set()
+                    self.assertEqual((com_gasto, com_chave), (esperado, esperado))
+                    self.assertEqual(('inclui_estimativa' in corpo['gasto'], 'gasto_chave_propria_inclui_estimativa' in corpo),
+                                     (marcado, marcado))
+                    for quem in (dono, reporter):
+                        cota = self.get(quem, '/api/cota')[1]
+                        self.assertEqual('inclui_estimativa' in cota['chave_propria'], marcado, quem)
+                    self.assertEqual('inclui_estimativa' in self.get(dono, '/api/cota')[1]['organizacao'], marcado)
+                    self.assertEqual('inclui_estimativa' in self.get(reporter, '/api/cota')[1]['conta'], marcado)
 
 
 if __name__ == '__main__':
