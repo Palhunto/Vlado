@@ -2,8 +2,8 @@
 
 Sobre a apuração sintética de ``fixture_achados`` com os candidatos da IA gravados como a síntese grava, mais um acontecimento com período (duas datas: o início exato e o fim só com o
 ano, aproximado). O Chromium abre a linha do tempo e confere as duas datas no cartão e no painel; depois os três quadros vazios mostram o motivo (o campo ``sem_candidatos`` de
-``sugestoes-listar``, que a rota do navegador põe na resposta, porque o servidor desta branch ainda não o manda) como texto, sem link, a 1440 e a 375 px, nos dois temas, com contraste
-AA medido (``qa_sugestoes_periodo.cjs``). Com ``VLADO_SAIDA_CAPTURAS=<pasta>`` as capturas ficam lá. Sem Node ou sem o Playwright, o teste é pulado (e reprova com ``VLADO_EXIGIR_PLAYWRIGHT=1``).
+``sugestoes-listar``, que aqui a rota do navegador põe na resposta, com um motivo hostil e uma entrada mais antiga; o caminho da síntese ao quadro, pelo servidor, está em
+``test_sugestoes_motivo_navegador``) como texto, sem link, a 1440 e a 375 px, nos dois temas, com contraste AA medido (``qa_sugestoes_periodo.cjs``). Com ``VLADO_SAIDA_CAPTURAS=<pasta>`` as capturas ficam lá. Sem Node ou sem o Playwright, o teste é pulado (e reprova com ``VLADO_EXIGIR_PLAYWRIGHT=1``).
 Dados sintéticos, sem modelo e sem rede.
 """
 import json
