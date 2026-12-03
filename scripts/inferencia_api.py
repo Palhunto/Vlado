@@ -57,11 +57,25 @@ CHAVE_REDACAO_ILEGIVEL = ('A chave de IA da redação não pôde ser lida, e a p
 
 
 class ErroIA(ValueError):
-    """User-facing inference failure; `codigo` classifies it (autenticacao, limite, conexao...)."""
+    """User-facing inference failure; `codigo` classifies it (autenticacao, limite, conexao...).
 
-    def __init__(self, mensagem: str, codigo: str | None = None):
+    A call that the provider answered and billed, but whose answer cannot be used (truncated, refused, cut off
+    mid-stream), still spent tokens: ``uso`` and ``modelo`` carry what the provider reported, so the spend is
+    recorded (``ServidorAPI._laco``) before the failure goes up. ``uso`` is ``None`` when the failure came before
+    any answer (nothing billed to record); ``uso_desconhecido`` says the provider answered but reported no usage
+    (recorded as unknown, never as zero); ``uso_parcial`` says the usage is what was known when the stream broke
+    (a lower bound). The message and the code are not touched by any of this.
+    """
+
+    def __init__(self, mensagem: str, codigo: str | None = None, *, uso: dict | None = None, modelo: str | None = None,
+                 uso_parcial: bool = False, uso_desconhecido: bool = False, recusa_sem_custo: str | None = None):
         super().__init__(mensagem)
         self.codigo = codigo
+        self.uso = uso
+        self.modelo = modelo
+        self.uso_parcial = uso_parcial
+        self.uso_desconhecido = uso_desconhecido
+        self.recusa_sem_custo = recusa_sem_custo  # a refusal before any output, in a category the provider's page does not list: no cost, and said
 
 
 _CODIGOS_SDK = (
@@ -150,6 +164,8 @@ class Resposta:
     uso: dict = field(default_factory=dict)
     modelo: str | None = None
     opaco: tuple = ()
+    uso_parcial: bool = False  # cancelled mid-stream: ``uso`` is what was known then, a lower bound
+    uso_desconhecido: bool = False  # cancelled and the provider reported nothing: unknown, not zero
 
 
 def _ajustes(root: Path) -> Path:
@@ -552,12 +568,18 @@ class ServidorAPI:
             if thread.cancelar.is_set():
                 return 'interrupted'
             item = f'{turno}-{passo}'
-            resposta = provedor.gerar(
-                modelo=thread.modelo_do_turno or thread.modelo, instrucoes=thread.instrucoes, historico=thread.mensagens,
-                ferramentas=thread.ferramentas, max_tokens=inferencia.max_tokens,
-                ao_texto=lambda delta, item=item: self._emitir('item/agentMessage/delta', thread,
-                                                                itemId=item, delta=delta),
-                cancelado=thread.cancelar.is_set)
+            try:
+                resposta = provedor.gerar(
+                    modelo=thread.modelo_do_turno or thread.modelo, instrucoes=thread.instrucoes, historico=thread.mensagens,
+                    ferramentas=thread.ferramentas, max_tokens=inferencia.max_tokens,
+                    ao_texto=lambda delta, item=item: self._emitir('item/agentMessage/delta', thread,
+                                                                    itemId=item, delta=delta),
+                    cancelado=thread.cancelar.is_set)
+            except ErroIA as erro:
+                # A truncated or refused answer was billed all the same: its usage is recorded once, then the same
+                # error goes up (same message, same code). Nothing is appended to the history.
+                self._registrar_uso_do_erro(thread, turno, erro, propria)
+                raise
             chamadas = [dict(c) for c in resposta.chamadas]
             mensagem = {'papel': 'assistente', 'texto': resposta.texto}
             if chamadas:
@@ -568,9 +590,8 @@ class ServidorAPI:
             if resposta.texto:
                 self._emitir('item/completed', thread, item={'type': 'agentMessage', 'id': item,
                                                              'text': resposta.texto})
-            # Which key paid this call: the Mesa puts its cost on the newsroom's own entry or on the service's quota.
-            self._emitir('item/usage', thread, turnId=turno, uso=dict(resposta.uso),
-                         modelo=resposta.modelo or thread.modelo_do_turno or thread.modelo, chavePropria=propria)
+            self._emitir_uso(thread, turno, resposta.uso, resposta.modelo, propria,
+                             parcial=resposta.uso_parcial, desconhecido=resposta.uso_desconhecido)
             if thread.cancelar.is_set():
                 return 'interrupted'
             if not chamadas:
@@ -581,6 +602,28 @@ class ServidorAPI:
                 thread.mensagens.append(self._ferramenta(thread, turno, chamada))
                 self._podar_imagens(thread)
         raise ErroIA(f'Limite de {MAX_PASSOS} passos por etapa atingido sem resposta final.', codigo='passos')
+
+    def _emitir_uso(self, thread, turno, uso, modelo, propria, *, parcial=False, desconhecido=False, recusa_sem_custo=None):
+        """Which key paid this call: the Mesa puts its cost on the newsroom's own entry or on the service's quota.
+        ``usoParcial`` / ``usoDesconhecido`` only appear when true: a call whose usage is a lower bound, or not
+        reported, is recorded as such and never priced as if it were exact. Without the model the provider reports, the
+        model of the turn (the stage's, step 4), else the conversation's: a call that fails is priced at the model it went to."""
+        extras = {}
+        if parcial:
+            extras['usoParcial'] = True
+        if desconhecido:
+            extras['usoDesconhecido'] = True
+        if recusa_sem_custo:
+            extras['recusaSemCusto'] = recusa_sem_custo
+        self._emitir('item/usage', thread, turnId=turno, uso=dict(uso or {}),
+                     modelo=modelo or thread.modelo_do_turno or thread.modelo,
+                     chavePropria=propria, **extras)
+
+    def _registrar_uso_do_erro(self, thread, turno, erro, propria):
+        if erro.uso is None and not erro.uso_desconhecido and not erro.recusa_sem_custo:
+            return  # the failure came before any answer: nothing was billed to record
+        self._emitir_uso(thread, turno, erro.uso, erro.modelo, propria, parcial=erro.uso_parcial,
+                         desconhecido=erro.uso_desconhecido, recusa_sem_custo=erro.recusa_sem_custo)
 
     def _ferramenta(self, thread, turno, chamada):
         chave = f'{thread.id}:{uuid.uuid4().hex}'

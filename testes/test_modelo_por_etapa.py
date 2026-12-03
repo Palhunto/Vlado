@@ -112,6 +112,17 @@ class TurnoTest(servidor_api.Base):
         self.proxima('turn/completed')
         self.assertEqual([c['modelo'] for c in self.provedor.chamadas], [HAIKU, 'modelo-sintetico'])
 
+    def test_a_chamada_que_falha_registra_o_uso_no_modelo_do_turno(self):
+        """The merge of the P90 with the step 4: a billed call that fails without its model goes to the model of the turn."""
+        self.provedor.roteiro = [ErroIA('Resposta truncada.', codigo='max_tokens', uso={'entrada': 10, 'saida': 4}),
+                                 ErroIA('Resposta truncada.', codigo='max_tokens', uso={'entrada': 10, 'saida': 4}, modelo='informado')]
+        thread = self.iniciar_thread()
+        for esperado in (HAIKU, 'informado'):
+            self.servidor.call('turn/start', {'threadId': thread, 'input': [{'type': 'text', 'text': 'a'}], 'model': HAIKU})
+            self.assertEqual(self.proxima('item/usage')['params']['modelo'], esperado)
+            self.proxima('turn/completed')
+        self.assertEqual([c['modelo'] for c in self.provedor.chamadas], [HAIKU, HAIKU])
+
     def test_o_modelo_fora_da_lista_ou_malformado_e_recusado_antes_de_chamar(self):
         thread = self.iniciar_thread()
         for modelo, erro in (('claude-opus-5-5', 'não está entre os permitidos'), ('', 'inválido'), (3, 'inválido'), (SOL, 'não está')):
