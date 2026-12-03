@@ -165,6 +165,17 @@ class ReciboCurtoTest(Base):
             {'achado_id': a, 'suporte': 'sustentado', 'motivo': 'x', 'limitacoes': 'x', 'acao': 'manter'} for a in ('A001', 'A002')]})
         self.assertNotIn('ids', recibo)
 
+    def test_cada_achado_da_revisao_recebe_so_as_evidencias_que_ganhou(self):
+        self.gerar()
+        self.end()
+        self.wait_stage('revisao')
+        self.tool({'acao': 'ler', 'referencia': self.refs['hit']['referencia']})
+        recibo = self.guardar('revisao', {'texto': 'Revisão.', 'revisoes': [
+            {'achado_id': a, 'suporte': 'sustentado', 'motivo': 'x', 'limitacoes': 'x', 'acao': 'manter',
+             'evidencias_adicionais': [{**self.evidencia(x), 'papel': 'contexto'} for x in linhas]}
+            for a, linhas in (('A001', (0,)), ('A002', (0, 1)))]})
+        self.assertEqual(recibo['ids'], {'A001': {'evidencias_adicionais': ['E004']}, 'A002': {'evidencias_adicionais': ['E005', 'E006']}})
+
     def test_tudo_o_que_o_eco_trazia_esta_nos_dados_do_turno_seguinte(self):
         self.gerar()
         eco = {k: self.registro()['resultado'][k] for k in ECO}
@@ -246,6 +257,17 @@ class AlcanceDaBuscaTest(Base):
                 self.assertEqual({k: v for k, v in enviado.items() if k != 'alcance'}, {k: v for k, v in gravado.items() if k != 'cobertura'})
                 self.assertEqual(enviado['alcance'], alcance_da_busca(gravado['cobertura']))
                 self.assertEqual(certo, consulta != ' ')
+
+    def test_a_busca_cortada_no_teto_ainda_diz_o_alcance(self):
+        self.wait_stage('inventario')
+        with mock.patch('codex_apuracao.limitar_texto', lambda t: limitar_texto(t, 1800)):
+            texto, _ = self.chamar(acao='buscar', consulta='Alfabeto')
+        inteiro = json.dumps(para_o_modelo(self.registro()['resultado'], 'buscar', self.ctx['pipeline']), ensure_ascii=False)
+        self.assertGreater(len(inteiro), 1800)
+        self.assertIn('[resultado truncado:', texto)
+        self.assertIn('"documentos_pesquisaveis"', texto[:1800])
+        self.assertIn('nao comprova leitura visual', texto[:1800])
+        self.assertEqual(list(json.loads(inteiro))[-2:], ['alcance', 'resultados'])
 
     def test_a_busca_vazia_continua_dizendo_que_nao_prova_ausencia(self):
         self.wait_stage('inventario')
@@ -411,13 +433,24 @@ class AlcanceTest(unittest.TestCase):
             alcance = alcance_da_busca({'documentos': documentos, 'documentos_pesquisaveis': 1, 'total_documentos': quantos + 1, 'aviso': 'X.'})
             with self.subTest(quantos=quantos):
                 self.assertEqual(alcance, {'documentos_pesquisaveis': 1, 'total_documentos': quantos + 1, 'sem_texto_pesquisavel': nomes,
-                                           'unidades_sem_texto_ou_com_erro': quantos,
+                                           'unidades_lidas_sem_texto_ou_com_erro': quantos,
                                            'aviso': 'X. A lista por documento e por pagina esta em acao=cobertura.'})
+
+    def test_conta_em_todas_as_fontes_do_documento(self):
+        for estado in ('sem_texto', 'erro_leitura'):
+            documento = {'documento_id': 'D001', 'pesquisavel': True, 'fontes': [
+                {'unidades': [{'estado': 'com_texto'}]}, {'unidades': [{'estado': 'com_texto'}, {'estado': estado}]}]}
+            self.assertEqual(alcance_da_busca({'documentos': [documento]})['unidades_lidas_sem_texto_ou_com_erro'], 1)
+
+    def test_o_documento_sem_unidade_lida_esta_entre_os_sem_texto_e_nao_na_contagem(self):
+        for fontes in ([], [{'unidades': []}], None):
+            alcance = alcance_da_busca({'documentos': [{'documento_id': 'D001', 'pesquisavel': False, 'fontes': fontes}]})
+            self.assertEqual((alcance['sem_texto_pesquisavel'], alcance['unidades_lidas_sem_texto_ou_com_erro']), (['D001'], 0))
 
     def test_so_a_falta_de_texto_e_o_erro_contam_e_nao_o_original_sem_adaptador(self):
         documentos = [self.documento(1, 'com_texto', 'sem_texto', 'erro_leitura', 'nao_suportado'), {'documento_id': 'D002'}]
         alcance = alcance_da_busca({'documentos': documentos})
-        self.assertEqual((alcance['unidades_sem_texto_ou_com_erro'], alcance['sem_texto_pesquisavel']), (2, ['D002']))
+        self.assertEqual((alcance['unidades_lidas_sem_texto_ou_com_erro'], alcance['sem_texto_pesquisavel']), (2, ['D002']))
 
     def test_nao_muda_o_resultado_gravado(self):
         resultado = {'resultados': [], 'cobertura': {'documentos': [self.documento(1, 'com_texto')], 'aviso': 'X.'}}
@@ -450,9 +483,10 @@ class TudoEDadoTest(unittest.TestCase):
 
     def test_o_que_o_backend_pede_no_turno_continua_valendo(self):
         """Without it, "Corrija a falha anterior" and the orders of the continuity and of the comparison would be data too."""
-        frases = [f for f in self.regra().split('. ') if 'continua valendo' in f]
+        frases = [f for f in self.regra().split('. ') if 'valendo' in f]
         self.assertEqual(len(frases), 1)
-        for pedido in ('O que o backend pede no turno', 'o controle', 'o formato da etapa', 'a continuidade autorizada',
+        self.assertTrue(frases[0].startswith('O que o backend pede no turno continua valendo: '), frases[0])
+        for pedido in ('o controle', 'o formato da etapa', 'a continuidade autorizada',
                        'o contrato da comparação', 'a correção depois de uma falha'):
             self.assertIn(pedido, frases[0])
         self.assertTrue(self.regra().endswith(frases[0]))  # the last word of the rule

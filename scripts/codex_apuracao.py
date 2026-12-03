@@ -256,13 +256,14 @@ MAXIMO_SEM_TEXTO = 10  # documents without searchable text named in each search;
 
 def alcance_da_busca(cobertura):
     """What a search needs to say of its reach, in place of the coverage of every document (acao=cobertura): how much has
-    searchable text, which documents have none, and that not finding is not proof of absence."""
+    searchable text, which documents have none, and that not finding is not proof of absence. A document with no page or unit
+    read (an image, an extraction that failed) has no unit to count: it is in ``sem_texto_pesquisavel``."""
     documentos = cobertura.get('documentos') or []
     sem = [d['documento_id'] for d in documentos if not d.get('pesquisavel')]
     unidades = [u for d in documentos for f in d.get('fontes') or [] for u in f.get('unidades') or []]
     return {'documentos_pesquisaveis': cobertura.get('documentos_pesquisaveis'), 'total_documentos': cobertura.get('total_documentos'),
             'sem_texto_pesquisavel': sem[:MAXIMO_SEM_TEXTO] + ([f'e mais {len(sem) - MAXIMO_SEM_TEXTO}'] if len(sem) > MAXIMO_SEM_TEXTO else []),
-            'unidades_sem_texto_ou_com_erro': sum(u.get('estado') in ('sem_texto', 'erro_leitura') for u in unidades),
+            'unidades_lidas_sem_texto_ou_com_erro': sum(u.get('estado') in ('sem_texto', 'erro_leitura') for u in unidades),
             'aviso': f'{cobertura.get("aviso", "")} A lista por documento e por pagina esta em acao=cobertura.'.strip()}
 
 
@@ -274,7 +275,10 @@ def para_o_modelo(resultado, acao, pipeline):
     if acao == 'guardar':
         return pipeline.recibo_curto(resultado)
     if acao == 'buscar' and isinstance(resultado.get('cobertura'), dict):
-        return {**{k: v for k, v in resultado.items() if k != 'cobertura'}, 'alcance': alcance_da_busca(resultado['cobertura'])}
+        # Before the results: a search cut at LIMITE_RESULTADO still says how far it reached.
+        alcance = {'alcance': alcance_da_busca(resultado['cobertura'])}
+        resultados = {'resultados': resultado['resultados']} if 'resultados' in resultado else {}
+        return {**{k: v for k, v in resultado.items() if k not in ('cobertura', 'resultados')}, **alcance, **resultados}
     return resultado
 
 
