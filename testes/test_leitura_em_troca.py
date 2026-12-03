@@ -4,9 +4,10 @@ No Windows, abrir um arquivo enquanto outra thread ou processo o troca por os.re
 os outros escritores atômicos) falha com PermissionError por um instante. Quem lia conversa.json fora da trava da
 conversa recebia esse erro de vez em quando: a lista de conversas, a autorização da conversa (que respondia "não
 existe"), o apagamento, outra instância das conversas. Foi o que fez test_nome_protegido_conversa falhar 1 vez em 65.
-A leitura (comum.ler_json) tenta de novo por até cerca de 1 s, como o escritor já fazia; no POSIX a troca não nega a
-leitura, e o erro sai na hora. O gasto do mês, o uso do dia e as chaves salvas leem pelo mesmo caminho, em UTF-8 como
-antes (LeiturasEmUtf8Test).
+A leitura (comum.ler_json) tenta de novo por até cerca de um quarto de segundo (10 x 25 ms; medida na troca de verdade,
+nenhuma leitura pediu mais de 2 novas tentativas). Pasta não é tentada de novo: no Windows ela é negada do mesmo jeito,
+e não deixa de ser pasta. No POSIX a troca não nega a leitura, e o erro sai na hora. O gasto do mês, o uso do dia e as
+chaves salvas leem pelo mesmo caminho, em UTF-8 como antes (LeiturasEmUtf8Test).
 
 Sem modelo e sem rede. O último teste reproduz a troca de verdade e só roda no Windows.
 """
@@ -40,8 +41,12 @@ NEGADA = PermissionError(13, 'Permission denied')
 class Caminho:
     """A path whose first ``negadas`` reads fail with ``erro``, as during a replacement."""
 
-    def __init__(self, negadas, erro=NEGADA, texto='{"a": 1}'):
+    def __init__(self, negadas, erro=NEGADA, texto='{"a": 1}', pasta=None):
         self.negadas, self.erro, self.texto, self.leituras = negadas, erro, texto, 0
+        self.pasta = pasta  # the real folder this path stands for, or None: a path that does not exist
+
+    def __fspath__(self):
+        return os.fspath(self.pasta) if self.pasta else os.path.join(tempfile.gettempdir(), 'nao-existe-' + 'f' * 32)
 
     def read_text(self, encoding=None):
         self.leituras += 1
@@ -69,7 +74,10 @@ def primeira_negada(alvo):
 class LerJsonTest(unittest.TestCase):
     def test_so_no_windows_a_leitura_negada_e_tentada_de_novo(self):
         self.assertEqual(comum.TENTATIVAS_DE_LEITURA > 1, os.name == 'nt')
-        self.assertLessEqual(comum.TENTATIVAS_DE_LEITURA * comum.ESPERA_DE_LEITURA, 1.0)
+        # At most about a quarter of a second (R1 of the Coruja on 496e431): a loop that swallows the error (the
+        # conversations, under their lock) pays it for each file that is really denied. The deletion tests set
+        # ESPERA_DE_LEITURA to 0 by this name.
+        self.assertLessEqual(comum.TENTATIVAS_DE_LEITURA * comum.ESPERA_DE_LEITURA, 0.25)
 
     def test_a_leitura_negada_por_um_instante_e_lida_de_novo(self):
         caminho = Caminho(3)
@@ -82,6 +90,18 @@ class LerJsonTest(unittest.TestCase):
         with tentativas(4), self.assertRaises(PermissionError):
             comum.ler_json(caminho)
         self.assertEqual(caminho.leituras, 4)
+
+    def test_a_pasta_negada_nao_e_tentada_de_novo(self):
+        """R1 of the Coruja on 496e431: on Windows a folder is denied like a file being replaced, and it does not stop
+        being a folder: a loop that swallows the error paid the whole wait for it."""
+        with tempfile.TemporaryDirectory() as pasta:
+            caminho = Caminho(10, pasta=pasta)
+            with tentativas(10), self.assertRaises(PermissionError):
+                comum.ler_json(caminho)
+            self.assertEqual(caminho.leituras, 1)
+            with mock.patch.object(comum, 'time') as relogio, self.assertRaises(OSError):
+                comum.ler_json(Path(pasta))  # the real folder: PermissionError on Windows, IsADirectoryError elsewhere
+            relogio.sleep.assert_not_called()
 
     def test_sem_nova_tentativa_a_negacao_sai_na_primeira_leitura(self):
         for vezes in (1, 0):

@@ -142,11 +142,14 @@ def dentro(root: Path, relative: str) -> Path:
 # atomic writers: conversa.json, the spend ledger, the trash, the catalog) cannot be opened on Windows while the
 # replacement runs: the open fails with PermissionError for an instant. Whoever read it outside the writer's lock got
 # that error now and then: the conversation list, the authorization of a conversation (it answered "not found"), the
-# export, another instance of the conversations. The read is tried again, briefly, as the writer does when a reader
-# holds the file (up to about 1 s). Only on Windows: on POSIX a rename never denies a reader, and the error is real.
-# The stores that decode their JSON as plain UTF-8 (custo, limites, segredos) pass ``encoding``: what they could not
-# read before (a byte order mark included) they still cannot.
-TENTATIVAS_DE_LEITURA = 40 if os.name == 'nt' else 1
+# export, another instance of the conversations. The read is tried again, briefly: at most 10 times 25 ms. Measured
+# under a real replacement, no read needed more than 2 new tries; and a loop that swallows the error (the conversations,
+# under their lock) pays the whole wait for each file that is really denied, so it stays short (R1 of the Coruja on
+# 496e431; it was 40, about 1 s). A folder is denied the same way on Windows and does not stop being one: not tried
+# again. Only on Windows: on POSIX a rename never denies a reader, and the error is real. The stores that decode their
+# JSON as plain UTF-8 (custo, limites, segredos) pass ``encoding``: what they could not read before (a byte order mark
+# included) they still cannot. The deletion tests set ESPERA_DE_LEITURA to 0 by this name.
+TENTATIVAS_DE_LEITURA = 10 if os.name == 'nt' else 1
 ESPERA_DE_LEITURA = 0.025
 
 
@@ -156,7 +159,8 @@ def ler_json(path: Path, encoding: str = 'utf-8-sig'):
             texto = path.read_text(encoding=encoding)
             break
         except PermissionError:
-            if tentativa >= TENTATIVAS_DE_LEITURA - 1:
+            # os.path.isdir answers False on an OSError; Path.is_dir (3.12) would raise it
+            if tentativa >= TENTATIVAS_DE_LEITURA - 1 or os.path.isdir(path):
                 raise
             time.sleep(ESPERA_DE_LEITURA)
     return json.loads(texto)

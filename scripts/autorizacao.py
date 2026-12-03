@@ -443,9 +443,14 @@ def conferir(root: Path, modo: str, principal: dict, operacao: str, dados: dict)
     regra = _REGRAS.get(_variante(operacao, dados))
     if regra is None:
         raise Recusa(404, {'erro': 'Operação não encontrada.'}, 'operacao_inexistente', 'inexistente')
+    # The conversation is read once, and that reading answers both whether the request is in the example and the access
+    # below (R3 of the Coruja on 496e431). Read twice, a first reading that failed (no case: not the example, so the
+    # account's own column and none of the example's refusals) and a second that worked let the request through.
+    pede_conversa = 'conversa' in regra.resolvedor and _pede_conversa(operacao, dados)
+    lida = _conversa(root, dados.get('conversa')) if pede_conversa else None
     alvo = dados.get('caso') if 'caso' in regra.resolvedor or 'lote' in regra.resolvedor else None
-    if alvo is None and 'conversa' in regra.resolvedor and _pede_conversa(operacao, dados):
-        alvo = (_conversa(root, dados.get('conversa')) or {}).get('caso')
+    if alvo is None and pede_conversa:
+        alvo = (lida or {}).get('caso')
     no_exemplo = papel != 'convidado' and isinstance(alvo, str) and alvo in casos and exemplo_da_conta(root, alvo, conta)
     if no_exemplo:
         if operacao in DOCUMENTOS_NO_EXEMPLO:
@@ -469,8 +474,8 @@ def conferir(root: Path, modo: str, principal: dict, operacao: str, dados: dict)
         caso = dados.get('caso')
         if not isinstance(caso, str) or not acesso.ID_CASO.fullmatch(caso) or caso not in casos:
             raise _caso_indisponivel(root, principal, caso)
-    if 'conversa' in regra.resolvedor and _pede_conversa(operacao, dados):
-        conversa = _conversa(root, dados.get('conversa'))
+    if pede_conversa:
+        conversa = lida
         if conversa is None or conversa['caso'] not in casos:
             raise _conversa_indisponivel(root, principal, conversa['caso'] if conversa else None)
         if caso is not None and conversa['caso'] != caso:
