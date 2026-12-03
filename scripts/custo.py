@@ -352,12 +352,13 @@ def cambio(root, tabela=None) -> Decimal:
     return Decimal(str(configurado if configurado is not None else (tabela or tabela_precos(root))['cambio']['brl_por_usd']))
 
 
-def custo_da_chamada(root, modelo, uso, modelo_cobrado=None) -> dict:
+def custo_da_chamada(root, modelo, uso, modelo_cobrado=None, *, alta=False) -> dict:
     """The record of one call's cost: dollars, reais, rate, the price used and the table's date.
 
     The price is that of the model the provider reported; if it is not in the table, that of the
     model the question was started with (``modelo_cobrado``); if neither, the most expensive in the
-    table: a cost is never left out.
+    table: a cost is never left out. ``alta``: a model of two tiers at the high one, whatever the prompt (a call
+    counted by an estimate, whose real prompt is not known).
     """
     tabela = tabela_precos(root)
     usado, valor = modelo, preco(root, modelo, tabela)[1] if modelo else None
@@ -371,10 +372,10 @@ def custo_da_chamada(root, modelo, uso, modelo_cobrado=None) -> dict:
                     modelo or modelo_cobrado, TABELA)
     taxa = cambio(root, tabela)
     suposto = []
-    usd = custo_usd(uso, valor, tabela, suposto)
+    usd = custo_usd(uso, valor, tabela, suposto, alta=alta)
     estimado = estimado or bool(suposto)
     brl = usd * taxa
-    paga = faixa(valor, uso)[1]
+    paga = faixa(valor, uso, alta=alta)[1]
     return {'usd': str(usd.quantize(Decimal('0.000001'), ROUND_HALF_UP)),
             'brl': str(brl.quantize(Decimal('0.000001'), ROUND_HALF_UP)),
             'micro_brl': int((brl * MICRO).to_integral_value(ROUND_HALF_UP)),

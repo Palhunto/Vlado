@@ -24,11 +24,13 @@ provedor presente (só se ela existe, como o servidor a acharia; o valor não é
 Cada configuração vira uma conversa nova, que congela os seus modelos por etapa (o ajuste global da instalação não muda). O teto
 é conferido ANTES de cada chamada: atingido, a chamada seguinte não sai, a rodada para e o lote também (a última chamada pode
 passar do teto pelo próprio valor). Recusa ou erro de uma rodada ficam anotados e o lote segue. A chamada da OpenAI cortada depois
-do primeiro evento não tem uso (P94): entra no teto pela estimativa do produto contada pelo lado caro (toda a entrada como gravação
-de cache, a saída pelo teto da chamada), e a linha e a tabela dizem "inclui estimativa, pelo lado caro"; o registro do produto fica
-como a P94 decidiu. Uma resposta sem uso, ou com tudo zero, para o lote (uma chamada de verdade sempre tem entrada). O nome datado
+do primeiro evento não tem uso (P94): entra no teto pela estimativa do produto contada pelo lado caro (a entrada a 3 caracteres
+por token, toda como gravação de cache, na faixa alta do modelo, e a saída pelo teto da chamada), e a linha e a tabela dizem "inclui
+estimativa, pelo lado caro"; o registro do produto fica como a P94 decidiu. Uma resposta sem uso, ou com tudo zero, para o lote (uma chamada de verdade sempre tem entrada). O nome datado
 de um modelo (gpt-6.1-sol-2026-11-20) usa o preço do modelo pedido. As tentativas do SDK ficam desligadas no comando: cada chamada
-é um pedido só ao provedor, e o teto a vê. --intervalo: segundos entre o fim
+é um pedido só ao provedor, e o teto a vê. Por isso um 429 ou um 5xx para o lote na primeira vez: antes de uma rodada paga, confira
+no painel do provedor o limite de tokens por minuto da conta (numa conta nova pode ser menor que um pedido da Mesa; o maior do
+ensaio tem 142 mil tokens) e a faixa de serviço que vale para ela. --intervalo: segundos entre o fim
 de uma rodada e o começo da seguinte (o cache do provedor dura 5 minutos; padrão 0).
 
 A chave: só a que o servidor de API já usa (ambiente do servidor ou segredos de quem roda). Este comando não lê, não grava e
@@ -47,7 +49,9 @@ from __future__ import annotations
 import argparse
 from contextlib import ExitStack
 from decimal import ROUND_HALF_UP, Decimal
+from fractions import Fraction
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -66,7 +70,8 @@ MAXIMO_CONFIGURACOES = 20
 ESPERA = 3 * 3600  # seconds a round may take
 OPCIONAIS = ('codigo', 'raiz', 'caso', 'pergunta_arquivo', 'provedor', 'modelo')
 PROVEDORES = {'anthropic': 'Anthropic', 'openai': 'OpenAI'}
-ESTIMATIVA_NO_TETO = 'estimado pelo lado caro (toda a entrada como gravação de cache, a saída pelo teto da chamada)'
+ESTIMATIVA_NO_TETO = ('estimado pelo lado caro (a entrada a 3 caracteres por token, toda como gravação de cache, na faixa alta '
+                      'do modelo; a saída pelo teto da chamada)')
 REGUA_OPENAI = 'regua_openai.py'  # in the tree's testes: the linha de base's script by the Responses API (the rehearsal)
 MODULOS = ('codex_apuracao', 'comum', 'custo', 'inferencia_api', 'segredos')
 codex_apuracao = comum = custo = inferencia_api = segredos = ErroIA = None  # the product, from the tree that runs (``carregar``)
@@ -171,9 +176,10 @@ class Teto:
             self.atingido = True
             raise ErroIA('Teto do lote da prova atingido: a chamada seguinte não foi feita.', codigo='teto_lote')
 
-    def somar(self, uso, modelo, pedido=None):
-        """``pedido``: the model the call asked for; its price stands in for a dated name of it that has none (R1)."""
-        self.gasto += custo.custo_da_chamada(self.root, modelo, dict(uso), _do_mesmo_modelo(modelo, pedido))['micro_brl']
+    def somar(self, uso, modelo, pedido=None, *, alta=False):
+        """``pedido``: the model the call asked for; its price stands in for a dated name of it that has none (R1). ``alta``: a
+        model of two tiers at the high one (an estimated call)."""
+        self.gasto += custo.custo_da_chamada(self.root, modelo, dict(uso), _do_mesmo_modelo(modelo, pedido), alta=alta)['micro_brl']
         self._gravar()
 
     def acertar(self, gasto):
@@ -202,13 +208,21 @@ def _sem_uso(uso) -> bool:
     return uso is None or not custo.tokens_totais(uso)
 
 
+# The product's estimate counts 3.5 characters per token; the dense end of its range is 3 (provedor_openai.CARACTERES_POR_TOKEN
+# and FAIXA_CARACTERES_POR_TOKEN; a test keeps them equal, and the module is not imported here because another tree may run this
+# command). In the ceiling the input goes at that end (R1 of the Coruja on 47ff5d7).
+DENSO = Fraction(7, 2) / Fraction(3)
+
+
 def _lado_caro(estimado, pedido) -> dict:
-    """B2 (Maestro): the estimated call in the ceiling at its dearest: all its input as a cache write of 30 minutes (dearer than
-    full input; the adapter asks no longer retention) and its output at the call's ceiling when it has one."""
+    """B2 (Maestro): the estimated call in the ceiling at its dearest: its input at the dense end of the estimate's range
+    (``DENSO``), all of it as a cache write of 30 minutes (dearer than full input; the adapter asks no longer retention), and its
+    output at the call's ceiling when it has one. The caller counts it at the model's high tier."""
     entrada, saida = int(estimado['entrada_total']), int(estimado['saida'])
     teto = pedido.get('max_tokens')
     if entrada < 0 or saida < 0:
         raise ValueError('estimativa negativa')
+    entrada = math.ceil(entrada * DENSO)
     return {'entrada_sem_cache': 0, 'cache_leitura': 0, 'cache_escrita_30m': entrada,
             'saida': max(saida, teto if type(teto) is int and teto > 0 else 0)}
 
@@ -218,8 +232,8 @@ class ProvedorComTeto:
 
     A call the provider billed and that fails (cut at max_tokens, refused after writing, cut mid-stream) comes back as an
     error with its usage (P95): it is added before the error goes up. An OpenAI call cut after its first event reports no
-    usage but carries the product's estimate (P94): it is added by the estimate, all as full input (never less than the
-    product records), and the round says so. Any other failure or answer whose usage is not known, or only in part, stops the
+    usage but carries the product's estimate (P94): it is added by the estimate at its dearest (``_lado_caro``, never less than
+    the product records), and the round says so. Any other failure or answer whose usage is not known, or only in part, stops the
     batch: the ceiling cannot be held without knowing what was spent."""
 
     def __init__(self, provedor, teto):
@@ -260,7 +274,8 @@ class ProvedorComTeto:
         if not (estimado and getattr(saida, 'uso_desconhecido', False)):
             return False
         try:
-            self.teto.somar(_lado_caro(estimado, pedido), getattr(saida, 'modelo', None) or pedido['modelo'], pedido['modelo'])
+            self.teto.somar(_lado_caro(estimado, pedido), getattr(saida, 'modelo', None) or pedido['modelo'], pedido['modelo'],
+                            alta=True)
         except Exception:  # noqa: BLE001 - a malformed estimate: what was spent is not known
             self.teto.parar = 'uma chamada cortada trouxe uma estimativa que não se conta: não se sabe quanto o provedor cobrou.'
             return True

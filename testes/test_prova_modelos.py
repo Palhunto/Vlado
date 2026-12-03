@@ -191,8 +191,8 @@ class EstimativaNoTetoTest(Pasta):
         return prova.ProvedorComTeto(falso, teto), teto
 
     def esperado(self):
-        uso = {'cache_escrita_30m': 100000, 'saida': 1000}
-        return prova.custo.custo_da_chamada(TESTES.parent, 'gpt-6.1-sol', uso)['micro_brl']
+        uso = {'cache_escrita_30m': 116_667, 'saida': 1000}  # 100 thousand at 3.5 characters per token are 116,667 at 3
+        return prova.custo.custo_da_chamada(TESTES.parent, 'gpt-6.1-sol', uso, alta=True)['micro_brl']
 
     def test_o_erro_estimado_entra_no_teto_e_nao_para(self):
         def cortar():
@@ -201,10 +201,10 @@ class EstimativaNoTetoTest(Pasta):
         provedor, teto = self.provedor(cortar)
         with self.assertRaises(prova.ErroIA):
             provedor.gerar(modelo='gpt-6.1-sol')
-        # 100 thousand written to the cache at US$ 2.50 and a thousand out at 10, at 5.5 reais: R$ 1.43 (as full input it
-        # would be R$ 1.155, the product's record)
+        # 116,667 written to the cache at the long-context US$ 5.00 and a thousand out at 15, at 5.5 reais: R$ 3.2908 (as
+        # full input at the short tier it would be R$ 1.155, the product's record)
         self.assertEqual((teto.gasto, teto.estimado, teto.parar), (self.esperado(), True, None))
-        self.assertEqual(teto.gasto, 1_430_000)
+        self.assertEqual(teto.gasto, 3_290_843)
         produto = prova.custo.custo_da_chamada(TESTES.parent, 'gpt-6.1-sol', prova.inferencia_api.uso_da_estimativa(self.ESTIMADO))
         self.assertEqual(produto['micro_brl'], 1_155_000)
 
@@ -215,8 +215,16 @@ class EstimativaNoTetoTest(Pasta):
         provedor, teto = self.provedor(cortar)
         with self.assertRaises(prova.ErroIA):
             provedor.gerar(modelo='gpt-6.1-sol', max_tokens=16_000)
-        uso = {'cache_escrita_30m': 100000, 'saida': 16_000}
-        self.assertEqual(teto.gasto, prova.custo.custo_da_chamada(TESTES.parent, 'gpt-6.1-sol', uso)['micro_brl'])
+        uso = {'cache_escrita_30m': 116_667, 'saida': 16_000}
+        self.assertEqual(teto.gasto, prova.custo.custo_da_chamada(TESTES.parent, 'gpt-6.1-sol', uso, alta=True)['micro_brl'])
+
+    def test_a_entrada_vai_pela_ponta_densa_da_faixa_do_produto(self):
+        """R1 of the Coruja on 47ff5d7: the estimate's 3.5 characters per token become 3 in the ceiling, rounded up."""
+        self.assertEqual(prova.DENSO, prova.Fraction(str(prova_openai.CARACTERES_POR_TOKEN))
+                         / prova.Fraction(str(prova_openai.FAIXA_CARACTERES_POR_TOKEN[0])))
+        for entrada, densa in ((0, 0), (1, 2), (6, 7), (9, 11), (100_000, 116_667)):
+            with self.subTest(entrada=entrada):
+                self.assertEqual(prova._lado_caro({'entrada_total': entrada, 'saida': 0}, {})['cache_escrita_30m'], densa)
 
     def test_a_estimativa_que_nao_se_conta_para_o_lote(self):
         """R2: a malformed estimate never goes up without stopping the batch."""
@@ -239,7 +247,7 @@ class EstimativaNoTetoTest(Pasta):
         provedor, teto = self.provedor(lambda: prova.inferencia_api.Resposta('', (), {}, 'gpt-6.1-sol', uso_desconhecido=True,
                                                                              uso_estimado=self.ESTIMADO))
         provedor.gerar(modelo='gpt-6.1-sol')
-        self.assertEqual((teto.gasto, teto.estimado, teto.parar), (1_430_000, True, None))
+        self.assertEqual((teto.gasto, teto.estimado, teto.parar), (3_290_843, True, None))
 
     def test_sem_estimativa_o_lote_para(self):
         provedor, teto = self.provedor(lambda: prova.inferencia_api.Resposta('', (), {}, 'gpt-6.1-sol', uso_desconhecido=True))
@@ -409,14 +417,16 @@ class AdaptadorNoTetoTest(Pasta):
         self.assertGreater(teto.gasto, self.por_fora(_uso_openai()))
 
     def test_a_cortada_no_meio_entra_pelo_lado_caro_e_a_seguinte_sai(self):
-        """B2: the product's estimate, at its dearest: all input as a 30-minute write, the output at the call's ceiling."""
+        """B2: the product's estimate, at its dearest: the input at 3 characters per token, all as a 30-minute write, at the
+        model's long-context tier, the output at the call's ceiling."""
         cortada = [SimpleNamespace(type='response.output_text.delta', delta='começo'), ConnectionError('caiu (sintético)')]
         provedor, teto, cliente = self.openai(cortada, _completa(_uso_openai()))
         with self.assertRaises(prova.ErroIA) as erro:
             provedor.gerar(**self.pedido())
         entrada = erro.exception.uso_estimado['entrada_total']
         self.assertGreater(entrada, 10_000)
-        caro = prova.custo.custo_da_chamada(TESTES.parent, SOL, {'cache_escrita_30m': entrada, 'saida': 16_000})['micro_brl']
+        caro = prova.custo.custo_da_chamada(TESTES.parent, SOL, {'cache_escrita_30m': -(-entrada * 7 // 6), 'saida': 16_000},
+                                            alta=True)['micro_brl']
         produto = prova.custo.custo_da_chamada(TESTES.parent, SOL, prova.inferencia_api.uso_da_estimativa(erro.exception.uso_estimado))
         self.assertEqual((teto.gasto, teto.estimado, teto.parar), (caro, True, None))
         self.assertGreater(teto.gasto, produto['micro_brl'])
@@ -443,8 +453,8 @@ class AdaptadorNoTetoTest(Pasta):
                      'configuracoes': [{'nome': 'o', 'estado': 'erro', 'modelos_por_etapa': {}, 'provedor': 'openai',
                                         'gasto_inclui_estimativa': True}]}
         texto = prova.tabela(resultado)
-        self.assertIn('O gasto inclui estimativa de chamada cortada da OpenAI (P94), estimado pelo lado caro (toda a entrada como '
-                      'gravação de cache, a saída pelo teto da chamada).', texto)
+        self.assertIn('O gasto inclui estimativa de chamada cortada da OpenAI (P94), estimado pelo lado caro (a entrada a 3 '
+                      'caracteres por token, toda como gravação de cache, na faixa alta do modelo; a saída pelo teto da chamada).', texto)
         self.assertIn('Tentativas do SDK: desligadas no comando', texto)
         self.assertIn('Gasto: inclui estimativa (uma chamada da OpenAI cortada sem uso informado entrou pela estimativa do produto, '
                       'estimado pelo lado caro', texto)
