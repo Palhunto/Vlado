@@ -4,7 +4,8 @@ Rodam de verdade Conversas, Fluxo, ServidorAPI, a busca, a extração dos PDFs e
 histórico e a leitura do uso). Só o cliente do SDK é simulado: recebe o pedido JÁ CONVERTIDO, confere a forma dele, mede, e
 responde com a próxima chamada de um roteiro fixo. Das rodadas de antes do MESA.md, só os textos que o
 produto escreve entram (``textos_legados``). Documentos, entregas e roteiros são sintéticos, escolhidos para cobrir o que
-o produto aceita e recusa. Dois perfis: ``sem_recusa`` e ``com_recusa`` (cada tipo de recusa uma vez).
+o produto aceita e recusa. Três perfis: ``sem_recusa``, ``com_recusa`` (cada tipo de recusa uma vez) e
+``muitos_achados`` (o roteiro de sem_recusa com 18 achados).
 
 O que se mede por chamada e por etapa:
 - caracteres de cada parte (``PARTES``) e os pixels de cada imagem;
@@ -192,6 +193,9 @@ _ACEITAS = {
 PERFIS['com_recusa'] = {**ENTREGA, 'achados': 4, 'evidencias': 6, 'correcoes': 1, 'candidatos': 6,
                         'candidatos_recusados': 1,
                         'etapas': {e: _RECUSAS[e] + c for e, c in _ACEITAS.items()}}
+
+# The same question of sem_recusa with many findings: where what is written and repeated weighs the most.
+PERFIS['muitos_achados'] = {**PERFIS['sem_recusa'], 'achados': 18, 'evidencias': 41}
 
 
 def prosa(tamanho):
