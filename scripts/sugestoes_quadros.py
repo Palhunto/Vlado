@@ -106,15 +106,22 @@ def lista_pedida(payload):
     return lista
 
 
+def _motivo_limpo(valor):
+    """The reason as plain text: no control or invisible formatting character, single spaces, up to the maximum."""
+    if not isinstance(valor, str):
+        return ''
+    visivel = ''.join(' ' if c.isspace() else c for c in valor if c.isspace() or unicodedata.category(c)[0] != 'C')
+    return ' '.join(visivel.split())[:MOTIVO_MAXIMO].rstrip()
+
+
 def motivo_da_falta(payload, lista):
     """Why there is no candidate, as the model wrote it, when the list is empty; None when it is not."""
     if lista:
         return None
-    motivo = payload.get('sem_candidatos')
-    motivo = ' '.join(motivo.split()) if isinstance(motivo, str) else ''
+    motivo = _motivo_limpo(payload.get('sem_candidatos'))
     if len(motivo) < MOTIVO_MINIMO:
         return SEM_MOTIVO
-    return MOTIVO_OMITIDO if DOCUMENTO_PESSOAL.search(motivo) else motivo[:MOTIVO_MAXIMO]
+    return MOTIVO_OMITIDO if DOCUMENTO_PESSOAL.search(motivo) else motivo
 
 
 def conferir_pedidos(lista, data):
@@ -420,8 +427,6 @@ def _registros(root, case, cache):
             analise = {'caso': case, 'rodada': run.name, 'revisao': path.stem,
                        'registros_sha256': manifest['registros_sha256'], 'em_utc': manifest.get('criado_em_utc'),
                        'pergunta': _pergunta(run)}
-            if isinstance(record.get('sem_candidatos'), str):
-                analise['sem_candidatos'] = record['sem_candidatos'][:MOTIVO_MAXIMO]
             rounds.append((analise, data, accepted))
     rounds.sort(key=lambda r: (r[0]['em_utc'] or '', r[0]['rodada']), reverse=True)
     return rounds
@@ -581,6 +586,35 @@ def _completar(built, item):
     item['bloqueio'] = 'historico_divergente' if item['_divergente'] else block
 
 
+FINAIS = ('r3_sintese', 'r3_briefing')  # the revision that publishes a round (r3_briefing: the older rounds)
+
+
+def sem_candidatos(root, case, cache):
+    """``[{rodada, em_utc, motivo}]`` of the case's newest published round, only when it proposed no candidate at all; ``[]``
+    when it proposed (even with all refused), when it is a round of before 1.5.0, or when which one is the newest, or what it
+    recorded, cannot be read."""
+    folder, novas = dentro(root, f'execucoes/{case}'), []
+    for run in sorted(folder.iterdir()) if folder.is_dir() else []:
+        if not run.is_dir() or not re.fullmatch(lixeira.ID_RODADA, run.name) or lixeira.excluido(root, case, rodada=run.name):
+            continue
+        try:
+            manifestos = vinculo_ia._manifestos(root, case, run.name, cache)
+            novas += [(manifestos[r]['criado_em_utc'], run.name, r, manifestos[r]['registros_sha256']) for r in FINAIS if r in manifestos]
+        except (ValueError, OSError, KeyError, TypeError):
+            return []
+    if not novas:
+        return []
+    em_utc, rodada, revisao, registros = max(novas)
+    try:
+        record = ler_json(caminho(dentro(folder, rodada), revisao))
+        vale = (record['esquema'], record['caso_id'], record['rodada'], record['revisao'], record['registros_sha256']) == (
+            ESQUEMA, case, rodada, revisao, registros)
+        motivo = _motivo_limpo(record['sem_candidatos']) if vale and record['candidatos'] == [] and record['recusados'] == [] else ''
+    except (ValueError, OSError, KeyError, TypeError):
+        return []
+    return [{'rodada': rodada, 'em_utc': em_utc, 'motivo': motivo}] if len(motivo) >= MOTIVO_MINIMO else []
+
+
 def publico(item):
     return {k: v for k, v in item.items() if not k.startswith('_')}
 
@@ -599,8 +633,7 @@ def listar(root, case, data):
     count = {'abertas': sum(i['estado'] == 'aberta' for i in items),
              'descartadas': sum(i['estado'] == 'descartada' for i in items)}
     shown = [publico(i) for i in items if todas or i['estado'] != 'confirmada']
-    motivos = [{'rodada': a['rodada'], 'em_utc': a['em_utc'], 'motivo': a['sem_candidatos']}
-               for a, _, _ in _registros(root, case, cache) if 'sem_candidatos' in a]
+    motivos = sem_candidatos(root, case, cache)
     return {'caso': case, 'quadro': quadro, 'contagem': count, 'sugestoes': shown, **({'sem_candidatos': motivos} if motivos else {})}
 
 

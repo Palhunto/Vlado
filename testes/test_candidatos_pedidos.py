@@ -12,6 +12,7 @@ from unittest import mock
 import test_codex_integracao as fixture
 import test_fluxo_codex as fluxo
 import test_fora_do_briefing as fora
+import cenario_redacoes as cenario
 import comum
 from comum import ler_json
 import instrucoes_mesa
@@ -137,10 +138,10 @@ class MotivoTest(Sintese):
         conta = {'aceitos': 0, 'recusados': {}, 'sem_candidatos': self.MOTIVO}
         self.assertEqual((resultado['candidatos'], evento['candidatos']), (conta, conta))
         self.concluir()
-        for quadro in sq.QUADROS:
+        for quadro in sq.QUADROS:  # the case's, whatever the board
             listado = sq.listar(self.root, 'alpha', {'caso': 'alpha', 'quadro': quadro})
-            self.assertEqual([(m['rodada'], m['motivo']) for m in listado['sem_candidatos']], [('R001', self.MOTIVO)])
-            self.assertTrue(listado['sem_candidatos'][0]['em_utc'])
+            manifesto = carregar(self.root, 'alpha', 'R001', 'r3_sintese')[1]
+            self.assertEqual(listado['sem_candidatos'], [{'rodada': 'R001', 'em_utc': manifesto['criado_em_utc'], 'motivo': self.MOTIVO}])
             self.assertEqual(listado['sugestoes'], [])
 
     def test_a_lista_ausente_tambem_e_falta_e_nao_derruba(self):
@@ -156,6 +157,19 @@ class MotivoTest(Sintese):
         self.concluir()
         self.assertNotIn('sem_candidatos', sq.listar(self.root, 'alpha', {'caso': 'alpha', 'quadro': 'mapa'}))
 
+    def test_o_motivo_e_texto_sem_caractere_de_controle(self):
+        for valor in ('A pergunta\x00 trata\x07 de um\x1b[31m cálculo.', 'A pergunta trata\u202e de um \u200bcálculo.',
+                      'A pergunta\r\ntrata\tde um\x0b cálculo.', 'A pergunta trata de um\x85cálculo\ud800.'):
+            with self.subTest(valor=ascii(valor)):
+                motivo = sq.motivo_da_falta({'sem_candidatos': valor}, [])
+                self.assertTrue(motivo.startswith('A pergunta') and motivo.endswith('cálculo.'), ascii(motivo))
+                self.assertTrue(motivo.isprintable())
+                self.assertNotIn('  ', motivo)
+        # a break of line or a tab is a space, never two words glued together
+        self.assertEqual(sq.motivo_da_falta({'sem_candidatos': 'A pergunta\r\ntrata\tde um\x0b cálculo.'}, []), 'A pergunta trata de um cálculo.')
+        self.assertEqual(sq.motivo_da_falta({'sem_candidatos': '\x00' * 30}, []), sq.SEM_MOTIVO)
+        self.assertEqual(sq.motivo_da_falta({'sem_candidatos': '<b>x</b> & "y" ' * 2}, []), '<b>x</b> & "y" <b>x</b> & "y"')  # text, as it is
+
     def test_os_limites_do_motivo(self):
         for valor, esperado in (('x' * 19, sq.SEM_MOTIVO), ('x' * 20, 'x' * 20), ('x' * 500, 'x' * 500), ('x' * 501, 'x' * 500),
                                 (' ' * 40, sq.SEM_MOTIVO), ('x ' * 10, sq.SEM_MOTIVO), (None, sq.SEM_MOTIVO),
@@ -166,6 +180,145 @@ class MotivoTest(Sintese):
                 self.assertEqual(sq.motivo_da_falta({'sem_candidatos': valor}, []), esperado)
         self.assertIsNone(sq.motivo_da_falta({'sem_candidatos': 'x' * 30}, [1]))
         self.assertEqual(sq.motivo_da_falta({}, []), sq.SEM_MOTIVO)
+
+
+class MaisNovaTest(Sintese):
+    """What the boards say: only of the newest published round, and only when it proposed nothing."""
+    UM, DOIS = 'Primeira rodada sem item para os quadros.', 'Segunda rodada sem item para os quadros.'
+
+    def entrega(self, motivo):
+        return {'candidatos': [], 'sem_candidatos': motivo} if motivo else {'candidatos': [pessoa()]}
+
+    def outra(self, **conversa):
+        """Another round up to its synthesis: a complement (``conversa``) or a new conversation."""
+        self.manager.rpc.ready.clear()
+        if not conversa:  # the fake server has one thread: the ended conversation lets it go
+            self.ctx['meta']['thread_id'] = 'thread-encerrada'
+        self.identifier = self.start(**conversa)
+        self.ctx = self.manager.contexts[self.identifier]
+        self.ate_a_sintese()
+
+    def motivos(self):
+        vistos = [sq.listar(self.root, 'alpha', {'caso': 'alpha', 'quadro': q}).get('sem_candidatos', 'sem o campo') for q in sq.QUADROS]
+        self.assertEqual(vistos[0], vistos[1])
+        self.assertEqual(vistos[0], vistos[2])
+        return [(m['rodada'], m['motivo']) for m in vistos[0]] if vistos[0] != 'sem o campo' else 'sem o campo'
+
+    def duas(self, primeira, segunda, complemento):
+        self.entregar(**self.entrega(primeira))
+        self.concluir()
+        self.outra(**({'conversa': self.identifier, 'pergunta': 'Complemento sintético.'} if complemento else {}))
+        antes = self.motivos()
+        self.assertEqual(antes, [('R001', primeira)] if primeira else 'sem o campo')  # the second one is not published yet
+        self.entregar(**self.entrega(segunda))
+        self.concluir()
+        self.assertEqual(self.ctx['meta']['rodada'], 'R002')
+        return self.motivos()
+
+    def test_as_duas_sem_candidato_so_a_mais_nova(self):
+        self.assertEqual(self.duas(self.UM, self.DOIS, False), [('R002', self.DOIS)])
+
+    def test_a_primeira_sem_e_a_segunda_com(self):
+        self.assertEqual(self.duas(self.UM, None, False), 'sem o campo')
+
+    def test_a_primeira_com_e_a_segunda_sem(self):
+        self.assertEqual(self.duas(None, self.DOIS, False), [('R002', self.DOIS)])
+        # beside the open suggestions of the other round
+        self.assertEqual(len(sq.listar(self.root, 'alpha', {'caso': 'alpha', 'quadro': 'mapa'})['sugestoes']), 1)
+
+    def test_as_duas_com(self):
+        self.assertEqual(self.duas(None, None, False), 'sem o campo')
+
+    def test_o_complemento_vale_como_qualquer_rodada(self):
+        self.assertEqual(self.duas(self.UM, self.DOIS, True), [('R002', self.DOIS)])
+
+    def test_o_complemento_com_candidato_cala_a_primeira(self):
+        self.assertEqual(self.duas(self.UM, None, True), 'sem o campo')
+
+    def test_a_mais_nova_com_todos_recusados_propos(self):
+        self.entregar(candidatos=['x'], sem_candidatos=self.UM)
+        self.concluir()
+        self.assertEqual(self.motivos(), 'sem o campo')
+
+    def test_a_rodada_antiga_mais_nova_nao_tem_o_campo_e_cala_a_anterior(self):
+        self.entregar(**self.entrega(self.UM))
+        self.concluir()
+        with mock.patch.object(comum, 'VERSAO_MESA', '1.4.2'):
+            ligar_mesa(self.root)
+            self.outra()
+        self.entregar(candidatos=[])
+        self.concluir()
+        self.assertEqual((ler_json(self.arquivo()).get('sem_candidatos'), self.motivos()), (None, 'sem o campo'))
+
+    def test_a_rodada_na_lixeira_nao_conta(self):
+        self.duas(self.UM, self.DOIS, False)
+        self.manager.gerenciar('excluir', {'tipo': 'conversa', 'caso': 'alpha', 'conversa': self.identifier})
+        self.assertEqual(self.motivos(), [('R001', self.UM)])
+
+    def test_a_mais_nova_e_a_publicada_por_ultimo_e_nao_a_de_numero_maior(self):
+        self.duas(self.UM, self.DOIS, False)
+        manifestos = sq.vinculo_ia._manifestos
+
+        def trocados(root, case, rodada, cache):
+            saiu = json.loads(json.dumps(manifestos(root, case, rodada, cache)))
+            saiu['r3_sintese']['criado_em_utc'] = {'R001': '2031-01-01T00:00:00+00:00', 'R002': '2030-01-01T00:00:00+00:00'}[rodada]
+            return saiu
+        with mock.patch.object(sq.vinculo_ia, '_manifestos', trocados):
+            self.assertEqual(sq.sem_candidatos(self.root, 'alpha', {}), [{'rodada': 'R001', 'em_utc': '2031-01-01T00:00:00+00:00', 'motivo': self.UM}])
+
+    def test_com_uma_rodada_ilegivel_nao_se_sabe_qual_e_a_mais_nova(self):
+        self.duas(self.UM, self.DOIS, False)
+        manifestos = sq.vinculo_ia._manifestos
+        for danificada in ('R001', 'R002'):
+            for erro in (ValueError('danificado'), OSError('disco'), KeyError('x'), TypeError('x')):
+                def ler(root, case, rodada, cache):
+                    if rodada == danificada:
+                        raise erro
+                    return manifestos(root, case, rodada, cache)
+                with self.subTest(rodada=danificada, erro=str(erro)), mock.patch.object(sq.vinculo_ia, '_manifestos', ler):
+                    self.assertEqual(sq.sem_candidatos(self.root, 'alpha', {}), [])
+
+    def test_o_que_nao_se_le_ou_nao_e_da_revisao_nao_diz_nada(self):
+        self.entregar(**self.entrega(self.UM))
+        self.concluir()
+        certo = ler_json(self.arquivo())
+        for mudar in ({'registros_sha256': 'x'}, {'esquema': 2}, {'caso_id': 'beta'}, {'rodada': 'R009'}, {'revisao': 'r2_revisao'},
+                      {'sem_candidatos': None}, {'sem_candidatos': 'curto'}, {'sem_candidatos': ['x' * 30]}, {'candidatos': [pessoa()]},
+                      {'recusados': [{}]}):
+            with self.subTest(mudar=str(mudar)[:40]):
+                self.arquivo().write_text(json.dumps({**certo, **mudar}), encoding='utf-8')
+                self.assertEqual(sq.sem_candidatos(self.root, 'alpha', {}), [])
+        for texto in ('{', '[]', json.dumps({k: v for k, v in certo.items() if k != 'recusados'})):
+            self.arquivo().write_text(texto, encoding='utf-8')
+            self.assertEqual(sq.sem_candidatos(self.root, 'alpha', {}), [])
+        self.arquivo().write_text(json.dumps({**certo, 'sem_candidatos': 'Um motivo\x00 escrito\u202e fora da Mesa.'}), encoding='utf-8')
+        self.assertEqual(sq.sem_candidatos(self.root, 'alpha', {})[0]['motivo'], 'Um motivo escrito fora da Mesa.')
+        self.arquivo().unlink()
+        self.assertEqual(sq.sem_candidatos(self.root, 'alpha', {}), [])
+        with mock.patch.object(sq.vinculo_ia, '_manifestos', side_effect=ValueError('danificado')):
+            self.assertEqual(sq.sem_candidatos(self.root, 'alpha', {}), [])
+        self.assertEqual(sq.sem_candidatos(self.root, 'inexistente', {}), [])
+
+
+class QuemVeTest(cenario.DuasRedacoes):
+    """By the route: who does not reach the case does not receive it, and who only reads it does."""
+
+    def test_so_quem_alcanca_a_apuracao_recebe_o_motivo(self):
+        motivo = [{'rodada': 'R001', 'em_utc': '2026-12-01T00:00:00+00:00', 'motivo': 'MOTIVO-SENTINELA da rodada sem itens.'}]
+        pedido = {'caso': 'alpha', 'quadro': 'mapa'}
+        with mock.patch.object(sq, 'sem_candidatos', return_value=motivo) as chamado:
+            for quem in ('dono', 'editor', 'leitor'):  # the reader only reads
+                with self.subTest(quem=quem):
+                    status, corpo, _ = self.post(quem, 'sugestoes-listar', pedido)
+                    self.assertEqual((status, corpo.get('sem_candidatos')), (200, motivo))
+            chamado.reset_mock()
+            for quem in ('reporter2', 'dono_b', 'reporter_b'):
+                with self.subTest(quem=quem):
+                    status, _, bruto = self.post(quem, 'sugestoes-listar', pedido)
+                    self.assertGreaterEqual(status, 400)
+                    self.assertNotIn(b'MOTIVO-SENTINELA', bruto)
+            chamado.assert_not_called()
+            self.assertNotIn(b'MOTIVO-SENTINELA', self.post('editor', 'sugestoes-listar', {'caso': 'beta', 'quadro': 'mapa'})[2])
 
 
 class RodadaDeAntesTest(Sintese):
