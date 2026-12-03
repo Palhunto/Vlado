@@ -187,18 +187,74 @@ class ExportarTest(cenario.DuasRedacoes):
         with patch('acesso.agora', return_value=acesso.agora() + acesso.timedelta(seconds=acesso.EXPORTACAO_JANELA_S)):
             self.assertEqual(self.exportar(sessao)[0], 200)  # the window passed
 
-    @unittest.skipUnless(all(hasattr(__import__(m), 'itens_da_conta') for m in rotas_contas.MODULOS_DE_ITENS),
-                         'os itens_da_conta dos módulos chegam com a integração da Plataforma')
     def test_com_os_modulos_reais_o_arquivo_traz_os_itens(self):
         # The modules' own functions, not a simulated one: every one answers, and nothing of the other newsroom.
+        # Never skipped: a module of the list that has no answer fails here, it does not leave the test out.
+        for nome in rotas_contas.MODULOS_DE_ITENS:
+            self.assertTrue(callable(rotas_contas._leitor_de_itens(nome)), nome)
         sessao, _ = self.nova()
-        status, _, corpo = self.exportar(sessao)
+        with patch('sys.stderr') as log:
+            status, _, corpo = self.exportar(sessao)
         self.assertEqual(status, 200, corpo[:300])
+        self.assertNotIn('Exportação de dados', ''.join(str(c.args[0]) for c in log.write.call_args_list if c.args))
         dados = json.loads(corpo)
         self.assertIsInstance(dados['itens_criados'], list)
         self.assertNotIn('itens_criados', dados['incompleto'])
         self.assertTrue(all(item['caso'] in cenario.CASOS_A for item in dados['itens_criados']))
         self.sem_sentinela(corpo)
+
+    def test_modulo_sem_funcao_propria_responde_pela_colecao(self):
+        # The dossier's records live in one collection of events per module, and those modules have no
+        # `itens_da_conta`: the junction asks the collection. A module's own function, when there is one, answers.
+        sessao, cid = self.nova()
+        item = {'tipo': 'origens', 'caso': 'alpha', 'criado_em': '2026-11-27T10:00:00Z', 'id': 'O' + 'a' * 32}
+        pedidos = []
+
+        class Colecao:
+            def __init__(self, erro=None):
+                self.erro = erro
+
+            def itens_da_conta(self, root, conta, casos):
+                pedidos.append((conta, sorted(casos)))
+                if self.erro:
+                    raise self.erro
+                return [item]
+
+        def modulo(nome, **atributos):
+            novo = types.ModuleType(nome)
+            vars(novo).update(atributos)
+            return novo
+
+        nota = {'tipo': 'nota', 'caso': 'alpha', 'criado_em': '2026-11-20T10:00:00Z', 'id': 'E1'}
+        falsos = {'modulo_de_colecao': modulo('modulo_de_colecao', COLECAO=Colecao()),
+                  'modulo_com_as_duas': modulo('modulo_com_as_duas', COLECAO=Colecao(),
+                                               itens_da_conta=lambda root, conta, casos: [nota])}
+        with patch.dict(sys.modules, falsos), patch.object(rotas_contas, 'MODULOS_DE_ITENS', tuple(falsos)), \
+                patch.object(registro_acesso, 'acessos_da_conta', lambda root, conta: [], create=True), \
+                self.sem_criador(lambda root, casos: None):
+            dados = json.loads(self.exportar(sessao)[2])
+        self.assertEqual((dados['itens_criados'], dados['incompleto']), ([nota, item], []))
+        (conta, casos), = pedidos  # the collection was asked once: by the module with no function of its own
+        self.assertEqual(conta, cid)
+        self.assertNotIn(cenario.CASO_B, casos)
+        # A collection with a record that cannot be read is one part left out: the other module's items stay in.
+        falsos['modulo_de_colecao'] = modulo('modulo_de_colecao', COLECAO=Colecao(ValueError('SEGREDO-DO-REGISTRO')))
+        with patch.dict(sys.modules, falsos), patch.object(rotas_contas, 'MODULOS_DE_ITENS', tuple(falsos)), \
+                patch.object(registro_acesso, 'acessos_da_conta', lambda root, conta: [], create=True), \
+                self.sem_criador(lambda root, casos: None), patch('sys.stderr') as log:
+            corpo = self.exportar(sessao)[2]
+        dados = json.loads(corpo)
+        self.assertEqual((dados['itens_criados'], dados['incompleto']), ([nota], ['itens_criados']))
+        escrito = ''.join(str(c.args[0]) for c in log.write.call_args_list if c.args)
+        self.assertIn('itens_criados (modulo_de_colecao)', escrito)
+        self.assertNotIn('SEGREDO', escrito + corpo.decode('utf-8'))
+        # Something named COLECAO that is not a collection is no answer: the part is missing, never an error.
+        falsos['modulo_de_colecao'] = modulo('modulo_de_colecao', COLECAO='não é uma coleção')
+        with patch.dict(sys.modules, falsos), patch.object(rotas_contas, 'MODULOS_DE_ITENS', tuple(falsos)), \
+                patch.object(registro_acesso, 'acessos_da_conta', lambda root, conta: [], create=True), \
+                self.sem_criador(lambda root, casos: None):
+            dados = json.loads(self.exportar(sessao)[2])
+        self.assertEqual((dados['itens_criados'], dados['incompleto']), ([nota], ['itens_criados']))
 
     def test_o_teto_e_o_que_o_texto_em_ingles_diz(self):
         # The page translates `limite_de_exportacoes` by its code, with the number written in the text

@@ -174,8 +174,14 @@ def conta_propria(root, operation, data, principal, ip=None, origem=None, marca=
 # something answers `itens_da_conta(root, conta, casos)` with `[{tipo, caso, criado_em, id}]`; the audit log answers
 # `registro_acesso.acessos_da_conta(root, conta)`. A part that is missing (its function does not exist yet) or cannot
 # be read leaves its code in `incompleto`, and the rest of the file still leaves.
+# A module that keeps its records in one collection of events (`COLECAO`, an `evidencias.Colecao`) and has no function
+# of its own answers by the collection (`_leitor_de_itens`): the records of the verification dossier, which came
+# after this list was first made. Each module is a part of its own, so a record of one that cannot be read never
+# takes another's items out of the file. `testes/test_itens_da_conta.py` fails when a module that records the account
+# is neither here nor in its list of what stays out.
 MODULOS_DE_ITENS = ('apuracao', 'caderno', 'revisao_humana', 'conferencia_redacao', 'codex_apuracao', 'diligencias',
-                    'evidencias', 'sugestoes_quadros')
+                    'evidencias', 'sugestoes_quadros',
+                    'dossies', 'dossie_tarjas', 'ocr_conferido', 'origens', 'outro_lado', 'publicacao')
 _CAMPOS_DO_ITEM = ('tipo', 'caso', 'criado_em', 'id')
 MAX_ITENS_CRIADOS = 20000
 
@@ -204,6 +210,16 @@ def _funcao(modulo: str, nome: str):
         return None
 
 
+def _leitor_de_itens(nome: str):
+    """The module's answer to "what did this account create": its own `itens_da_conta` or, when it has none, that of
+    its collection of events (`COLECAO.itens_da_conta`: the records whose first event is of the account). None when
+    the module does not load or has neither."""
+    ler = _funcao(nome, 'itens_da_conta')
+    if ler is None and nome in sys.modules:  # it loaded and has no function of its own: the collection answers
+        ler = getattr(getattr(sys.modules[nome], 'COLECAO', None), 'itens_da_conta', None)
+    return ler
+
+
 def _itens_criados(root, conta) -> tuple[list | None, bool]:
     """(items, whole): what the person created in the cases of the own newsroom, from each module apart. A module
     whose function is missing, that fails in any way, or that sends an item out of shape or of another newsroom
@@ -213,7 +229,7 @@ def _itens_criados(root, conta) -> tuple[list | None, bool]:
     casos = acesso.casos_da_redacao_da_conta(root, conta)
     permitidos, itens, respondeu, inteira = set(casos), [], False, True
     for nome in MODULOS_DE_ITENS:
-        ler = _funcao(nome, 'itens_da_conta')
+        ler = _leitor_de_itens(nome)
         if ler is None:
             inteira = False
             continue

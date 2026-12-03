@@ -22,11 +22,14 @@ import diligencias  # noqa: E402
 import evidencias  # noqa: E402
 import hipoteses  # noqa: E402
 import lixeira  # noqa: E402
+import origens  # noqa: E402
 import revisao_humana as human  # noqa: E402
+import rotas_contas  # noqa: E402
 import test_caderno as notebook_fixture  # module imports: their TestCases are not re-collected here
 import test_conferencia_redacao as conferencia_fixture
 import test_custo_redacoes as redacoes
 import test_diligencias as diligencias_fixture
+import test_origens as origens_fixture
 
 CONTA = {'id': '0123456789abcdef', 'nome': 'Marina Sintética'}
 OUTRA = {'id': 'fedcba9876543210', 'nome': 'Outra Pessoa Sintética'}
@@ -300,6 +303,53 @@ class QuadrosTest(Comum, unittest.TestCase):
 
     def test_entradas_invalidas(self):
         self.conferir_entradas(evidencias.itens_da_conta)
+
+
+class ColecoesDoDossieTest(Comum, unittest.TestCase):
+    """The records of the verification dossier (Onda 4) live in one collection of events per module, and those
+    modules have no ``itens_da_conta``: the junction of the export asks the collection, each module a part of its own
+    (``rotas_contas._leitor_de_itens``). The item's type is the collection's name."""
+    TIPOS = {'dossies': 'dossies', 'dossie_tarjas': 'tarjas', 'ocr_conferido': 'conferencias_ocr', 'origens': 'origens',
+             'outro_lado': 'contatos_outro_lado', 'publicacao': 'publicacoes'}
+
+    def setUp(self):
+        self.fx = origens_fixture.Base(); self.fx.setUp(); self.addCleanup(self.fx.doCleanups)
+        self.root = self.fx.root
+
+    def test_cada_modulo_do_dossie_responde_pela_propria_colecao(self):
+        import importlib
+        for nome, tipo in self.TIPOS.items():
+            with self.subTest(modulo=nome):
+                colecao = importlib.import_module(nome).COLECAO
+                self.assertIn(nome, rotas_contas.MODULOS_DE_ITENS)
+                self.assertFalse(hasattr(importlib.import_module(nome), 'itens_da_conta'))  # else that one answers
+                self.assertEqual(rotas_contas._leitor_de_itens(nome), colecao.itens_da_conta)
+                self.assertEqual(colecao.nome, tipo)
+                self.assertEqual(rotas_contas._leitor_de_itens(nome)(self.root, CONTA['id'], ['alpha']), [])
+                self.conferir_entradas(rotas_contas._leitor_de_itens(nome))
+
+    def test_a_origem_e_de_quem_a_registrou_e_nao_de_quem_a_corrigiu(self):
+        ler = rotas_contas._leitor_de_itens('origens')
+        minha = origens.registrar(self.root, self.fx.corpo(), CONTA)
+        origens.registrar(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'id': minha['id'],
+                                      'anterior_sha256': minha['sha256'], 'tipo': 'download',
+                                      'url': 'https://tce.example/doc/2', 'baixado_em': origens_fixture.QUANDO}, OUTRA)
+        itens = ler(self.root, CONTA['id'], ['alpha'])
+        self.assertEqual(itens, [{'tipo': 'origens', 'caso': 'alpha', 'criado_em': minha['historico'][0]['em_utc'],
+                                  'id': minha['id']}])
+        self.conferir_forma(itens, 'origens')
+        self.assertNotIn('tce.example', str(itens))  # never the address the document came from
+        self.assertEqual(ler(self.root, OUTRA['id'], ['alpha']), [])  # she corrected it: she did not create it
+        lixeira.adicionar(self.root, 'caso', 'alpha', 'Alpha')
+        self.assertEqual(ler(self.root, CONTA['id'], ['alpha']), [])
+
+    def test_registro_que_nao_se_le_levanta(self):
+        for nome in self.TIPOS:
+            colecao = __import__(nome).COLECAO
+            ilegivel = [{'id': colecao.prefixo + 'a' * 32, 'divergente': True, 'historico': [], 'estado': None}]
+            with self.subTest(modulo=nome), mock.patch.object(colecao, 'listar', return_value=ilegivel):
+                with self.assertRaises(ValueError):
+                    rotas_contas._leitor_de_itens(nome)(self.root, CONTA['id'], ['alpha'])
 
 
 class ConversasTest(redacoes.Redacoes, unittest.TestCase):
