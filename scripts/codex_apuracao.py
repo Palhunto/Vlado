@@ -579,28 +579,40 @@ class Conversas:
         """``codex-estimativa`` (CONTRATO_CUSTO_ONDA4, section 1): the range in reais of the next question or
         follow-up of ``caso``, from this case's own finished analyses or from the model's prices, and the quota
         warning of who asks. Reads only costs of this case's rounds; the conversation, if given, only for its kind
-        (a guest only its own, as in ``listar``)."""
-        if not isinstance(data, dict) or set(data) - {'caso', 'conversa'}:
+        (a guest only its own, as in ``listar``). ``retomar``: the stages a "try again" would still run, from the first
+        not accepted, by the prices. Each stage at its model: the conversation's frozen ones, or for a new conversation
+        the configured ones (``modelos`` lists them)."""
+        if not isinstance(data, dict) or set(data) - {'caso', 'conversa', 'retomar'}:
             raise ValueError('Campos inválidos na estimativa de custo.')
-        caso, identificador = data.get('caso'), data.get('conversa')
+        caso, identificador, retomar = data.get('caso'), data.get('conversa'), data.get('retomar', False)
+        if not isinstance(retomar, bool) or (retomar and not identificador):
+            raise ValueError('Campos inválidos na estimativa de custo.')
         if not isinstance(caso, str) or not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,63}', caso):
             raise ValueError('Selecione um caso.')
         lixeira.conferir_disponivel(self.root, caso)
-        tipo, modelo_da_conversa = 'pergunta', None
+        tipo, modelo_da_conversa, etapas, meta = 'pergunta', None, None, {}
         if identificador:
             meta = self._conferir_dono(identificador, dono, None)['meta']
             if meta.get('caso') != caso:
                 raise ValueError('Conversa indisponível para este acesso.')
             tipo = 'complemento' if meta.get('rodadas') else 'pergunta'
             modelo_da_conversa = meta.get('modelo')  # a follow-up keeps its conversation's model, as retomar does
+            if retomar:
+                if not retomavel(meta):
+                    raise ValueError('Esta conversa não tem uma execução interrompida para retomar.')
+                progresso = self._progresso(meta)
+                etapas = [e for e in progresso['etapas'] if e not in progresso['aceitas']]
         sem = lambda motivo: {'estimativa': None, 'motivo': motivo, 'aviso': None}  # noqa: E731
         try:
             estado = self.status(self._redacao_da_chave(conta))
         except Exception:  # noqa: BLE001 - no estimate when the inference server does not answer
             return sem('sem_modelo_configurado')
-        modelo = modelo_da_conversa if tipo == 'complemento' and modelo_da_conversa else estado.get('modelo')
+        da_conversa = bool((tipo == 'complemento' or retomar) and modelo_da_conversa)
+        modelo = modelo_da_conversa if da_conversa else estado.get('modelo')
         if not estado.get('autenticado') or not isinstance(modelo, str) or not modelo:
             return sem('sem_modelo_configurado')
+        por_etapa = meta.get('modelos_por_etapa') if da_conversa else self._modelos_por_etapa_configurados()
+        por_etapa = {e: m for e, m in (por_etapa or {}).items() if e in ETAPAS and isinstance(m, str) and m}
         # B1 of the Coruja on 9cbfcea (Maestro's decision, by CONTRATO_CUSTO_ONDA4 section 0: the value of an analysis
         # is seen by whoever sees the conversation): the history uses exactly the rounds of the conversations the asker
         # sees in ``codex-listar``, chosen by ``listar`` itself. The team and the reader see the whole case; a guest
@@ -608,12 +620,16 @@ class Conversas:
         rodadas = None if dono is None else {r for c in self.listar(caso, dono=dono)['conversas']
                                              for r in c.get('rodadas') or [] if isinstance(r, str)}
         try:
-            faixa = custo.estimar(self.root, caso, tipo, modelo, rodadas)
+            faixa = custo.estimar(self.root, caso, tipo, modelo, rodadas, por_etapa, etapas)
         except (OSError, ValueError):
             return sem('precos_ilegiveis')
         chave_propria = bool(estado.get('chave_propria'))
+        contadas = [e for e in (etapas if etapas is not None else ETAPAS) if e in ETAPAS] or list(ETAPAS)
+        modelos = list(dict.fromkeys(por_etapa.get(e) or modelo for e in contadas))
         try:
-            aviso = custo.aviso_da_estimativa(self.root, conta, faixa['minimo'], faixa['maximo'], convidado=convidado,
+            # "Limit reached" by what the refusal before starting counts, never by the range: the screen must not lock a
+            # question the server would take (P104, a lock in reais, is the owner's decision).
+            aviso = custo.aviso_da_estimativa(self.root, conta, faixa['piso'], faixa['maximo'], convidado=convidado,
                                               ve_redacao=ve_redacao, chave_propria=chave_propria)
         except (OSError, ValueError):
             aviso = None  # an unreadable ledger is refused when asking, with its own message
@@ -624,8 +640,19 @@ class Conversas:
                                'minimo_abaixo_de_um_centavo': minimo['abaixo_de_um_centavo'],
                                'maximo_abaixo_de_um_centavo': maximo['abaixo_de_um_centavo'],
                                'analises_comparadas': faixa['analises_comparadas'], 'modelo': modelo,
-                               'chave': 'redacao' if chave_propria else 'servico'},
+                               'modelos': modelos, 'chave': 'redacao' if chave_propria else 'servico',
+                               **({'retomada': True, 'etapas': etapas} if retomar else {})},
                 'aviso': aviso}
+
+    def _modelos_por_etapa_configurados(self):
+        """The stage models a new conversation would freeze now (the catalog of the inference server, as ``_executar``
+        reads it); none when it does not say."""
+        try:
+            catalogo = self._start().call('model/list', {})['data'][0]
+        except Exception:  # noqa: BLE001 - without the catalog, every stage at the conversation's model
+            return {}
+        por_etapa = catalogo.get('modelosPorEtapa') if isinstance(catalogo, dict) else None
+        return por_etapa if isinstance(por_etapa, dict) else {}
 
     def listar(self, caso, dono=None):
         if not isinstance(caso, str) or not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,63}', caso):

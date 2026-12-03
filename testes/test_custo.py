@@ -226,6 +226,10 @@ class FaixasTest(Base):
         at 5.50 = R$ 1.98 (was 1.10); the range without history, R$ 1.98 to 2.57 (was 1.10 to 1.40). The estimate per stage of
         the ruler (lancamento/estimativa-etapas) replaces the range."""
         self.assertEqual(custo.em_reais(custo.estimativa_minima_brl(self.root, SOL) * custo.MICRO), '1.98')
+        # By the ruler's calls (none passes 272 thousand: each at the short tier, as the Sonnet's prices); without the profile,
+        # the older range at the high tier.
+        self.assertEqual(tuple(custo.em_reais(v * custo.MICRO) for v in custo.faixa_por_precos(self.root, SOL)), ('5.56', '11.11'))
+        self.orcamento(perfil_estimativa=None)
         self.assertEqual(tuple(custo.em_reais(v * custo.MICRO) for v in custo.faixa_por_precos(self.root, SOL)), ('1.98', '2.57'))
         self.assertEqual(custo.em_reais(custo.estimativa_minima_brl(self.root, SONNET) * custo.MICRO), '1.10')  # one tier: unchanged
 
@@ -257,7 +261,7 @@ class FaixasTest(Base):
         self.assertEqual(registro['usd'], '0.147000')
 
     def test_a_estimativa_usa_a_faixa_alta(self):
-        self.orcamento(modelos_permitidos=[SONNET, SOL, HAIKU])
+        self.orcamento(modelos_permitidos=[SONNET, SOL, HAIKU], perfil_estimativa=None)  # the older typical question
         minima = custo.ler_orcamento(self.root)['estimativa_minima_tokens']
         alta = self.usd(self.ALTA, {'entrada': minima['entrada'], 'saida': minima['saida']}) * custo.cambio(self.root)
         self.assertLessEqual(minima['entrada'], 100000)  # by the prompt it would be the low tier
@@ -268,7 +272,8 @@ class FaixasTest(Base):
         uso = {'entrada_sem_cache': tipica['entrada'] - cache, 'cache_leitura': cache, 'saida': tipica['saida']}
         self.assertEqual(custo.faixa_por_precos(self.root, HAIKU)[1], self.usd(self.ALTA, uso) * custo.cambio(self.root))
         # A typical question configured below the limit is still estimated at the high tier.
-        self.orcamento(modelos_permitidos=[SONNET, SOL, HAIKU], estimativa_tipica_tokens={'entrada': 95000, 'fracao_cache': 0.1, 'saida': 20000})
+        self.orcamento(modelos_permitidos=[SONNET, SOL, HAIKU], perfil_estimativa=None,
+                       estimativa_tipica_tokens={'entrada': 95000, 'fracao_cache': 0.1, 'saida': 20000})
         uso = {'entrada_sem_cache': 85500, 'cache_leitura': 9500, 'saida': 20000}
         self.assertEqual(custo.faixa_por_precos(self.root, HAIKU)[1], self.usd(self.ALTA, uso) * custo.cambio(self.root))
         self.assertEqual(custo.estimativa_minima_brl(self.root, SONNET),

@@ -1,8 +1,10 @@
 """Item 4 da Onda 4: o custo da pergunta em reais antes, durante e depois (CONTRATO_CUSTO_ONDA4).
 
 - Antes: ``codex-estimativa`` dá a faixa do p25 ao p75 das últimas 20 análises concluídas desta apuração, do mesmo
-  tipo e modelo (com pelo menos 3), ou a dos preços do modelo (estimativa mínima a estimativa típica, esta medida
-  no ensaio: docs/VERIFICACAO.md l. 20, 35 e 51), e o aviso de cota de quem pergunta, sem número.
+  tipo e dos mesmos modelos por etapa (com pelo menos 3), ou a dos preços: as chamadas da pergunta típica da régua
+  (``perfil_estimativa``), cada uma pelo modelo da sua etapa, até elas vezes a margem de segurança; sem o perfil, a
+  estimativa mínima a estimativa típica de antes (docs/VERIFICACAO.md l. 20, 35 e 51). E o aviso de cota de quem
+  pergunta, sem número. A retomada estima só as etapas que faltam.
 - Isolamento (condição do Maestro): a estimativa de uma apuração nunca usa custo de outra, nem de outra redação.
 - Durante e depois: o valor de cada rodada na conversa (``custo_rodada_brl``), em ``codex-listar`` (``custos``) e no
   resumo de retomada.
@@ -22,6 +24,8 @@ from comum import ROOT, escrever_json, ler_json  # noqa: E402
 import continuidade  # noqa: E402
 
 SONNET = 'claude-sonnet-5-5'
+HAIKU = 'claude-haiku-5-5'
+ETAPAS = ('inventario', 'plano', 'busca', 'geracao_inicial', 'revisao', 'sintese')
 
 
 def rodada(root, caso, numero, reais, *, modelo=SONNET, estado='concluido', complemento=False):
@@ -35,6 +39,16 @@ def rodada(root, caso, numero, reais, *, modelo=SONNET, estado='concluido', comp
     return run
 
 
+def rodada_por_etapa(root, caso, numero, modelos, reais=1):
+    """A finished round with one priced call per stage, each at ``modelos[stage]``."""
+    run = rodada(root, caso, numero, reais, modelo=modelos['inventario'])
+    for n, etapa in enumerate(ETAPAS, 1):
+        escrever_json(run / 'saidas' / f'api_uso_{n:04}.json',
+                      {'modelo': modelos[etapa], 'etapa': etapa,
+                       'custo': {'micro_brl': int(Decimal(str(reais)) * custo.MICRO) if n == 1 else 0}})
+    return run
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -43,15 +57,24 @@ class Base(unittest.TestCase):
         escrever_json(self.root / 'configuracao.json', {'provedor': 'anthropic', 'modelo_preferido': None})
         shutil.copyfile(ROOT / custo.TABELA, self.root / custo.TABELA)
 
-    def faixa(self, caso, tipo='pergunta', modelo=SONNET):
-        estimativa = custo.estimar(self.root, caso, tipo, modelo)
+    def faixa(self, caso, tipo='pergunta', modelo=SONNET, **kwargs):
+        estimativa = custo.estimar(self.root, caso, tipo, modelo, **kwargs)
         return (estimativa['base'], custo.em_reais(estimativa['minimo'] * custo.MICRO),
                 custo.em_reais(estimativa['maximo'] * custo.MICRO), estimativa['analises_comparadas'])
 
+    def orcamento(self, **valores):
+        config = ler_json(self.root / 'configuracao.json')
+        escrever_json(self.root / 'configuracao.json', {**config, 'orcamento': valores})
+
+    def reais(self, faixa):
+        return tuple(custo.em_reais(v * custo.MICRO) for v in faixa)
+
 
 class FaixaTest(Base):
-    def test_pelos_precos_do_modelo_com_a_estimativa_tipica_medida(self):
-        """Sonnet 5.5 at 5.50: 60k uncached in + 8k out = R$ 1.10; 60k uncached + 540k cache read + 8k out = R$ 1.40."""
+    def test_sem_o_perfil_volta_a_estimativa_tipica_medida(self):
+        """With ``perfil_estimativa`` null, the older count: Sonnet 5.5 at 5.50, 60k uncached in + 8k out = R$ 1.10;
+        60k uncached + 540k cache read + 8k out = R$ 1.40."""
+        self.orcamento(perfil_estimativa=None)
         self.assertEqual(self.faixa('alpha'), ('precos', '1.10', '1.40', None))
         tipica = custo.ler_orcamento(self.root)['estimativa_tipica_tokens']
         self.assertEqual((tipica['entrada'], tipica['fracao_cache'], tipica['saida']), (600000, 0.9, 8000))
@@ -66,6 +89,7 @@ class FaixaTest(Base):
     def test_tabela_sem_estimativa_tipica_da_um_valor_so(self):
         tabela = ler_json(self.root / custo.TABELA)
         del tabela['orcamento_padrao']['estimativa_tipica_tokens']
+        del tabela['orcamento_padrao']['perfil_estimativa']
         escrever_json(self.root / custo.TABELA, tabela)
         self.assertEqual(self.faixa('alpha'), ('precos', '1.10', '1.10', None))
 
@@ -75,6 +99,12 @@ class FaixaTest(Base):
         escrever_json(self.root / custo.TABELA, tabela)
         with self.assertRaisesRegex(ValueError, 'fracao_cache de 0 a 1'):
             custo.ler_orcamento(self.root)
+
+    def test_estimativa_retorna_o_piso_da_recusa(self):
+        """The "limit reached" warning counts what the refusal before starting counts, never the profile's range."""
+        estimativa = custo.estimar(self.root, 'alpha', 'pergunta', SONNET)
+        self.assertEqual(estimativa['piso'], custo.estimativa_minima_brl(self.root, SONNET))
+        self.assertLess(estimativa['piso'], estimativa['minimo'])
 
     def test_percentil_linear(self):
         self.assertEqual(custo.percentil([1, 2, 3, 4], 0.25), Decimal('1.75'))
@@ -102,6 +132,153 @@ class HistoricoTest(Base):
         for n in range(1, 26):
             rodada(self.root, 'alpha', n, 100 if n <= 5 else 1)
         self.assertEqual(self.faixa('alpha'), ('historico', '1.00', '1.00', 20))
+
+
+class PerfilTest(Base):
+    """The estimate by prices from the ruler's typical question, each call at its stage's model."""
+
+    def chamadas(self):
+        return custo.ler_orcamento(self.root)['perfil_estimativa']['chamadas']
+
+    def usd(self, modelo, lidos, gravados, saida):
+        valor = custo.preco(self.root, modelo)[1]
+        return custo.custo_usd({'cache_leitura': lidos, 'cache_escrita_5m': gravados, 'saida': saida}, valor)
+
+    def test_o_perfil_e_o_da_regua(self):
+        esperado = ler_json(ROOT / 'testes' / 'linha_de_base.json')['sem_recusa']
+        self.assertEqual(self.chamadas(), [[c['etapa'], c['tokens']['lido'], c['tokens']['gravado'], c['tokens']['saida']]
+                                           for c in esperado['chamadas']])
+        self.assertEqual({c[0] for c in self.chamadas()}, set(ETAPAS))
+        margem = custo.ler_orcamento(self.root)['margem_estimativa']
+        self.assertEqual(margem, 2.0)
+        origem = custo.ler_orcamento(self.root)['perfil_estimativa']['origem']
+        self.assertIn('margem de segurança', origem)
+        self.assertNotRegex(origem, r'R\$|prova')  # P82 b: nothing measured in a paid run goes to the repository
+
+    def test_o_comando_refaz_o_perfil_e_nao_mexe_no_resto(self):
+        import perfil_estimativa
+        with tempfile.TemporaryDirectory() as pasta:
+            copia = Path(pasta) / custo.TABELA
+            shutil.copyfile(ROOT / custo.TABELA, copia)
+            self.assertFalse(perfil_estimativa.gravar_perfil(copia))  # the table in the repository already has it
+            esperado = ler_json(perfil_estimativa.ESPERADO)
+            esperado['sem_recusa']['chamadas'][0]['tokens']['saida'] += 7
+            self.assertTrue(perfil_estimativa.gravar_perfil(copia, esperado))
+            antes = (ROOT / custo.TABELA).read_text(encoding='utf-8').splitlines()
+            depois = copia.read_text(encoding='utf-8').splitlines()
+            linha, = [n for n, (a, d) in enumerate(zip(antes, depois)) if a != d]
+            self.assertIn('"chamadas"', antes[linha])
+            self.assertEqual(ler_json(copia)['orcamento_padrao']['perfil_estimativa']['chamadas'],
+                             perfil_estimativa.perfil_da_regua(esperado))
+
+    def test_sonnet_em_tudo_e_o_custo_da_regua_e_o_dobro(self):
+        regua = Decimal(ler_json(ROOT / 'testes' / 'linha_de_base.json')['sem_recusa']['total']['usd'])
+        minimo, maximo = custo.faixa_por_precos(self.root, SONNET)
+        self.assertEqual(custo.em_reais(minimo * custo.MICRO), custo.em_reais(regua * custo.cambio(self.root) * custo.MICRO))
+        self.assertEqual(maximo, minimo * 2)
+        self.assertEqual(self.faixa('alpha'), ('precos', '5.56', '11.11', None))
+
+    def test_cada_chamada_do_haiku_na_faixa_do_proprio_prompt(self):
+        chamadas = self.chamadas()
+        altas = [c for c in chamadas if c[1] + c[2] > 100000]
+        self.assertTrue(0 < len(altas) < len(chamadas))  # the ruler's question has both
+        esperado = Decimal(0)
+        for n, (_, lidos, gravados, saida) in enumerate(chamadas):
+            esperado += self.usd(HAIKU, 0 if n == 0 else lidos, lidos + gravados if n == 0 else gravados, saida)
+        minimo, _ = custo.faixa_por_precos(self.root, HAIKU)
+        self.assertEqual(minimo, esperado * custo.cambio(self.root))
+        self.assertEqual(self.reais(custo.faixa_por_precos(self.root, HAIKU)), ('0.85', '1.71'))
+
+    def test_modelo_por_etapa_e_a_troca_que_grava_tudo(self):
+        """Haiku in the conversation and Sonnet in the synthesis: the synthesis' first call reads nothing from the cache
+        and writes its whole prompt at Sonnet's prices; the next ones read what it wrote."""
+        chamadas = self.chamadas()
+        esperado, anterior = Decimal(0), None
+        for etapa, lidos, gravados, saida in chamadas:
+            modelo = SONNET if etapa == 'sintese' else HAIKU
+            if modelo != anterior:
+                lidos, gravados = 0, lidos + gravados
+            anterior = modelo
+            esperado += self.usd(modelo, lidos, gravados, saida)
+        minimo, maximo = custo.faixa_por_precos(self.root, HAIKU, {'sintese': SONNET})
+        self.assertEqual(minimo, esperado * custo.cambio(self.root))
+        self.assertEqual(self.reais((minimo, maximo)), ('2.90', '5.80'))
+        so_haiku = custo.faixa_por_precos(self.root, HAIKU)[0]
+        so_sonnet = custo.faixa_por_precos(self.root, SONNET)[0]
+        self.assertLess(so_haiku, minimo)
+        self.assertLess(minimo, so_sonnet)
+        # The stage that names the conversation's own model is no change at all.
+        self.assertEqual(custo.faixa_por_precos(self.root, HAIKU, {'sintese': HAIKU}), custo.faixa_por_precos(self.root, HAIKU))
+
+    def test_a_retomada_conta_so_as_etapas_que_faltam_e_comeca_fria(self):
+        chamadas = [c for c in self.chamadas() if c[0] in ('revisao', 'sintese')]
+        esperado = sum((self.usd(SONNET, 0 if n == 0 else c[1], c[1] + c[2] if n == 0 else c[2], c[3])
+                        for n, c in enumerate(chamadas)), Decimal(0))
+        minimo, _ = custo.faixa_por_precos(self.root, SONNET, etapas=['revisao', 'sintese'])
+        self.assertEqual(minimo, esperado * custo.cambio(self.root))
+        self.assertEqual(self.faixa('alpha', etapas=['revisao', 'sintese'])[1:3], ('3.83', '7.66'))
+        # A stage the profile does not know (the continuity's comparison) counts the whole question: an upper bound.
+        self.assertEqual(custo.faixa_por_precos(self.root, SONNET, etapas=['comparacao']),
+                         custo.faixa_por_precos(self.root, SONNET))
+
+    def test_a_retomada_nao_usa_o_historico(self):
+        for n, reais in enumerate((1, 2, 3), 1):
+            rodada(self.root, 'alpha', n, reais)
+        self.assertEqual(self.faixa('alpha')[0], 'historico')
+        self.assertEqual(self.faixa('alpha', etapas=['sintese'])[0], 'precos')
+
+    def test_a_openai_grava_com_a_validade_que_tem(self):
+        """GPT Sol lists 30-minute and 12-hour writes; a question writes the 30-minute one (never the 12-hour price)."""
+        valor = custo.preco(self.root, 'gpt-6.1-sol')[1]
+        esperado = Decimal(0)
+        for n, (_, lidos, gravados, saida) in enumerate(self.chamadas()):
+            uso = {'cache_leitura': 0 if n == 0 else lidos, 'cache_escrita_30m': lidos + gravados if n == 0 else gravados,
+                   'saida': saida}
+            esperado += custo.custo_usd(uso, valor)
+        self.assertEqual(custo.faixa_por_precos(self.root, 'gpt-6.1-sol')[0], esperado * custo.cambio(self.root))
+
+    def test_margem_configuravel_e_validada(self):
+        self.orcamento(margem_estimativa=1.5)
+        minimo, maximo = custo.faixa_por_precos(self.root, SONNET)
+        self.assertEqual(maximo, minimo * Decimal('1.5'))
+        for ruim in (0.5, True, '2', 101, float('nan')):
+            with self.subTest(margem=ruim):
+                self.orcamento(margem_estimativa=ruim)
+                with self.assertRaisesRegex(ValueError, 'margem_estimativa'):
+                    custo.ler_orcamento(self.root)
+
+    def test_perfil_malformado_e_recusado(self):
+        for ruim in ({'chamadas': []}, {'chamadas': [['busca', 1, 2]]}, {'chamadas': [['busca', 1, 2, -1]]},
+                     {'chamadas': [['', 1, 2, 3]]}, {'chamadas': [['busca', 1.5, 2, 3]]}, {'chamadas': [['busca', True, 2, 3]]},
+                     {'chamadas': [['busca', 1, 2, 3]], 'extra': 1}, ['busca', 1, 2, 3]):
+            with self.subTest(perfil=ruim):
+                self.orcamento(perfil_estimativa=ruim)
+                with self.assertRaisesRegex(ValueError, 'perfil_estimativa'):
+                    custo.ler_orcamento(self.root)
+
+
+class CombinacaoTest(Base):
+    """The history compares the stage-to-model combination of each round with the question's (custo.py:545 took only
+    rounds of one model, so a round with a model per stage never counted)."""
+
+    F = {**dict.fromkeys(ETAPAS, HAIKU), 'sintese': SONNET}
+
+    def test_so_rodadas_da_mesma_combinacao(self):
+        for n, reais in enumerate((1, 2, 3), 1):
+            rodada_por_etapa(self.root, 'alpha', n, self.F, reais)
+        rodada_por_etapa(self.root, 'alpha', 4, dict.fromkeys(ETAPAS, HAIKU), 50)  # Haiku everywhere: another one
+        rodada_por_etapa(self.root, 'alpha', 5, {**self.F, 'revisao': SONNET}, 50)  # another stage on Sonnet
+        self.assertEqual(self.faixa('alpha', modelo=HAIKU, por_etapa={'sintese': SONNET}), ('historico', '1.50', '2.50', 3))
+        self.assertEqual(self.faixa('alpha', modelo=HAIKU)[0], 'precos')  # only one round of Haiku everywhere
+
+    def test_a_rodada_antiga_sem_etapa_vale_para_um_modelo_so(self):
+        for n, reais in enumerate((1, 2, 3), 1):
+            rodada(self.root, 'alpha', n, reais)  # records without "etapa", as before the model per stage
+        self.assertEqual(self.faixa('alpha'), ('historico', '1.50', '2.50', 3))
+        self.assertEqual(self.faixa('alpha', por_etapa={'sintese': HAIKU})[0], 'precos')
+        for n, reais in enumerate((1, 2, 3), 10):
+            rodada_por_etapa(self.root, 'alpha', n, dict.fromkeys(ETAPAS, SONNET), reais)
+        self.assertEqual(self.faixa('alpha')[3], 6)  # with and without the stage, one model everywhere
 
 
 class IsolamentoTest(Base):
@@ -178,7 +355,10 @@ class EstimativaNaMesaTest(unittest.TestCase):
         self.assertEqual((antes['estimativa']['tipo'], antes['estimativa']['base'], antes['estimativa']['chave']),
                          ('pergunta', 'precos', 'servico'))
         self.assertEqual(antes['estimativa']['modelo'], 'modelo-informado-fixture')
-        self.assertIsNone(antes['aviso'])
+        self.assertEqual(antes['estimativa']['modelos'], ['modelo-informado-fixture'])
+        self.assertNotIn('retomada', antes['estimativa'])
+        # The fixture's model has no price: counted at the highest of the table, the high end passes the R$ 50 quota.
+        self.assertEqual(antes['aviso'], {'codigo': 'pode_parar_no_meio'})
         identifier = self.start()
         self.usar(identifier, 100000)  # 100k in + 1k out on Sonnet 5.5 = US$ 0.21 = R$ 1.155
         conversa = self.manager.eventos(identifier)['conversa']
@@ -259,6 +439,51 @@ class EstimativaNaMesaTest(unittest.TestCase):
         self.assertEqual(resumo['rodada'].get('abaixo_de_um_centavo'), True)
         interrompida, = resumo['conversas_interrompidas']
         self.assertEqual((interrompida['custo_brl'], interrompida['abaixo_de_um_centavo']), ('0.00', True))
+
+    def test_modelo_por_etapa_da_configuracao_e_da_conversa(self):
+        """A new question takes the stage models the catalog would freeze; a follow-up or a resumption, its own."""
+        rpc = self.manager._start()
+        original = rpc.call
+
+        def com_etapas(method, params=None):
+            resposta = original(method, params)
+            if method == 'model/list':
+                resposta['data'][0]['modelosPorEtapa'] = {'sintese': SONNET}
+            return resposta
+        with patch.object(rpc, 'call', com_etapas):
+            estimativa = self.manager.estimativa({'caso': 'alpha'}, conta='local')['estimativa']
+        self.assertEqual(estimativa['modelos'], ['modelo-informado-fixture', SONNET])
+        sem_etapas = self.manager.estimativa({'caso': 'alpha'}, conta='local')['estimativa']
+        self.assertGreater(Decimal(sem_etapas['minimo_brl']), Decimal(estimativa['minimo_brl']))  # Sonnet < the top prices
+        identifier = self.start()
+        self.usar(identifier, 10, saida=10)
+        self.finish()
+        self.manager.contexts[identifier]['meta']['modelos_por_etapa'] = {'plano': HAIKU, 'outra': SONNET, 'busca': 3}
+        with patch.object(rpc, 'call', com_etapas):
+            complemento = self.manager.estimativa({'caso': 'alpha', 'conversa': identifier}, conta='local')['estimativa']
+        self.assertEqual(complemento['modelos'], ['modelo-informado-fixture', HAIKU])  # frozen ones; the invalid left out
+
+    def test_retomada_estima_so_as_etapas_que_faltam(self):
+        identifier = self.start()
+        self.usar(identifier, 10, saida=10)
+        self.manager.cancelar(identifier)
+        from agente_fluxo_fixture import aguardar_fim
+        aguardar_fim(self.manager, identifier)
+        resposta = self.manager.estimativa({'caso': 'alpha', 'conversa': identifier, 'retomar': True}, conta='local')
+        estimativa = resposta['estimativa']
+        self.assertEqual((estimativa['retomada'], estimativa['base']), (True, 'precos'))
+        self.assertEqual(estimativa['etapas'], list(ETAPAS))  # stopped in the first stage: all of them, the first cold
+        self.assertNotEqual((resposta['aviso'] or {}).get('codigo'), 'limite_atingido')  # the refusal's own floor fits
+        for ruim in ({'caso': 'alpha', 'retomar': True}, {'caso': 'alpha', 'conversa': identifier, 'retomar': 'sim'}):
+            with self.subTest(dados=ruim), self.assertRaisesRegex(ValueError, 'Campos inválidos'):
+                self.manager.estimativa(ruim, conta='local')
+
+    def test_retomada_de_conversa_concluida_e_recusada(self):
+        identifier = self.start()
+        self.usar(identifier, 10, saida=10)
+        self.finish()
+        with self.assertRaisesRegex(ValueError, 'não tem uma execução interrompida'):
+            self.manager.estimativa({'caso': 'alpha', 'conversa': identifier, 'retomar': True}, conta='local')
 
     def test_campos_e_alcance(self):
         with self.assertRaisesRegex(ValueError, 'Campos inválidos'):
