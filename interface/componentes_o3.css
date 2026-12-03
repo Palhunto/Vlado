@@ -533,6 +533,17 @@ button[aria-disabled="true"]{cursor:progress}
 .form-linha-nova>legend{padding:0 var(--espaco-1)}
 .form-celula{display:flex;flex-direction:column;gap:var(--espaco-3);margin-top:var(--espaco-3)}
 .tabela-corrigir{align-self:flex-start;margin-top:var(--espaco-2)}
+/* Travas da conversa (componentes.md#travas-conversa): o bloco acima do campo, nas cores de aviso; o "uso da Mesa" é ajuda, em fundo suave. */
+#codex-trava:empty{display:none}
+#codex-trava .estado-bloco{margin:0 0 var(--espaco-3)}
+.trava-uso{background:var(--theme-soft)}
+.trava-exemplo{font-family:var(--fonte-titulo);font-size:var(--text-base)}
+.trava-apoio{color:var(--theme-muted)}
+.trava-insistir{min-height:44px}
+.trava-ajuda>summary{display:flex;align-items:center;min-height:44px;font-weight:600;cursor:pointer}
+.trava-colunas{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:var(--espaco-3)}
+.trava-colunas ul{margin:var(--espaco-1) 0 0;padding-left:var(--espaco-5)}
+.trava-coluna-titulo{font-weight:600}
 /* Declarar um cálculo (formularios.js): o formulário da célula, com a lista de linhas numa caixa que rola e a conta pedida ao servidor antes do pé. */
 .tabela-declarar{margin-top:var(--espaco-3)}
 .tabela-declarar>p{margin:var(--espaco-1) 0 0}

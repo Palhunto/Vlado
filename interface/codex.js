@@ -1,6 +1,7 @@
 'use strict';
 (() => {
   let conversation = '', cursor = 0, view = 0, active = false, submitting = false;
+  let conferindo = false;   // a pergunta está indo para a conferência de escopo (item 13)
   let inventoryVersion = 0, catalogVersion = 0, sourceMap = new Map(), messageMap = new Map();
   const sourceChats = new Map();
   let conversationList = [];
@@ -181,6 +182,11 @@
     // o limite de cota atingido (o servidor recusaria antes de começar): campo e "Enviar" desabilitados, com o bloco "Limite atingido" acima
     const semCota = !!window.Custo?.bloqueado();
     $('codex-enviar').disabled = blocked || trackingFailed || !$('codex-caso').value || semCota;
+    // enquanto o servidor confere o escopo, antes do progresso das seis etapas (não é uma sétima etapa)
+    if (conferindo !== ($('codex-enviar').dataset.conferindo === 'sim')) {
+      $('codex-enviar').dataset.conferindo = conferindo ? 'sim' : '';
+      $('codex-enviar').textContent = conferindo ? t('Conferindo a pergunta…') : t('Enviar pergunta');
+    }
     $('codex-pergunta').disabled = submitting || !$('codex-caso').value || semCota;
     $('codex-cancelar').disabled = !conversation || !(active || trackingFailed || trackingPending);
     $('codex-reconectar').hidden = !trackingFailed;
@@ -252,6 +258,7 @@
   }
   function clear() {
     saveDraft();
+    window.Travas?.limpar();
     pendingFeedback = null; feedbackPreview();
     pendingCorpus = null; corpusPreview();
     pendingNotebook = null; notebookPreview();
@@ -324,7 +331,8 @@
       ...conversationList.map(c => {
         // depois da data, o valor da última análise: "· R$ 1,32" (a análise sem valor gravado não mostra número)
         const ultima = window.Custo?.doRodada(c.custos, c.rodadas?.at(-1) || c.rodada), valorDela = ultima ? window.Custo.comMarca(window.Custo.valor(ultima.custo_brl, ultima.abaixo_de_um_centavo), ultima.inclui_estimativa) : '';
-        const option = new Option(`${c.titulo} · ${badge(c)}${valorDela ? ` · ${valorDela}` : ''}`, c.id);
+        const marca = ultima?.enviada_apos_trava === true ? ` · ${t('enviada depois do aviso de escopo')}` : '';
+        const option = new Option(`${c.titulo} · ${badge(c)}${valorDela ? ` · ${valorDela}` : ''}${marca}`, c.id);
         option.dataset.titulo = c.titulo;
         return option;
       }));
@@ -701,22 +709,33 @@
   // Empty or blank question: the error stays beside the field (W11 rule 5), not in the browser's own bubble.
   const emptyQuestion = () => window.Estados.erroCampo($('codex-pergunta'), 'Falta a pergunta. Escreva o que quer saber dos documentos.');
   $('codex-pergunta').addEventListener('invalid', e => { e.preventDefault(); emptyQuestion(); });
-  $('codex-form').addEventListener('submit', async e => {
-    e.preventDefault(); if (active || submitting || trackingPending || trackingFailed) return;
+  $('codex-form').addEventListener('submit', e => { e.preventDefault(); enviar(); });
+  // `travaId`: o "Enviar mesmo assim" de uma pergunta que o servidor segurou (item 13, T2); o resto do pedido é o da pergunta normal.
+  async function enviar(travaId = null) {
+    if (active || submitting || trackingPending || trackingFailed) return;
     if (!$('codex-pergunta').value.trim()) { emptyQuestion(); return; }
     if (draftContext.caso !== $('codex-caso').value || draftContext.conversa !== conversation) {
       fail('O destino da pergunta mudou. Selecione novamente a apuração e a conversa antes de enviar.'); return;
     }
     saveDraft();
-    fail(); submitting = true; controls();
+    if (!travaId) window.Travas?.limpar();
+    fail(); submitting = true; conferindo = !travaId; controls();
     try {
       const request = pendingFeedback?.request;
       const result = await api('codex-perguntar', {caso:$('codex-caso').value,
-        conversa:conversation || null, pergunta:$('codex-pergunta').value,
+        conversa:conversation || null, pergunta:$('codex-pergunta').value, ...(travaId ? {trava_id:travaId} : {}),
         ...(pendingCorpus ? {atualizar_corpus:pendingCorpus.solicitacao} : {}),
         ...(pendingNotebook ? {registros_caderno:pendingNotebook.request.selecoes} : {}),
         ...(pendingDiligences ? {diligencias:pendingDiligences.request.selecoes} : {}),
         ...(request ? {observacoes_humanas:Object.fromEntries(['rodada','revisao','geracao_achados','selecoes'].map(key => [key,request[key]]))} : {})});
+      // A pergunta segurada não abre conversa nem sai do campo: o que ia junto dela continua preparado.
+      if (result.trava) {
+        window.Travas.mostrar(result.trava, {estimativa: () => window.Custo?.faixaAtual() || '', semCota: () => !!window.Custo?.bloqueado(),
+          aoEnviar: () => enviar(result.trava.id)});
+        window.atualizarCotaBarra?.(true); window.Custo?.atualizar($('codex-caso').value, conversation, true);
+        return;
+      }
+      window.Travas?.limpar();
       drafts.delete(draftKey(draftContext)); rascunhoPergunta?.concluir();
       conversation = result.conversa;
       draftContext = {caso:$('codex-caso').value, conversa:conversation};
@@ -728,9 +747,15 @@
       $('codex-pergunta').value = ''; rascunhoPergunta?.abrir();
       state(result.estado);
       watch();
-    } catch (error) { fail(error.message); }
-    finally { submitting = false; controls(); }
-  });
+    } catch (error) {
+      if (error.result?.codigo === 'classificador_falhou') window.Travas.falhaDoClassificador(() => enviar());
+      else {
+        if (error.result?.codigo === 'trava_invalida') window.Travas.limpar();
+        fail(error.message);
+      }
+    }
+    finally { submitting = false; conferindo = false; controls(); }
+  }
   $('codex-pergunta').addEventListener('input', saveDraft);
   window.addEventListener('beforeunload', event => {
     saveDraft();
