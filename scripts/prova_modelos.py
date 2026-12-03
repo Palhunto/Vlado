@@ -1,21 +1,30 @@
 """Prova de qualidade do modelo por etapa (passo 4 da economia): a MESMA pergunta e o mesmo caso, uma rodada nova por
-configuração, uma por vez, com um teto em reais para o lote inteiro.
+configuração, uma por vez, na ordem do lote, com um teto em reais para o lote inteiro.
 
-    python scripts/prova_modelos.py --lote lote.json --teto-brl 30 --saida pasta --raiz PASTA_DE_DADOS --caso CASO --pergunta-arquivo P.txt
-    python scripts/prova_modelos.py --lote lote.json --teto-brl 30 --saida pasta --simulado
+    python scripts/prova_modelos.py --lote lote.json --teto-brl 110 --saida pasta --raiz PASTA_DE_DADOS --caso CASO \\
+        --pergunta-arquivo P.txt [--intervalo 360]
+    python scripts/prova_modelos.py --lote lote.json --teto-brl 110 --saida pasta --simulado [--intervalo 0]
 
-lote.json: [{"nome": "base", "modelos_por_etapa": {}}, {"nome": "C", "modelos_por_etapa": {"inventario": "claude-haiku-5-5", ...}}]
-Cada configuração vira uma conversa nova, que congela os seus modelos por etapa (o ajuste global da instalação não muda). Antes de
-tudo, cada modelo é conferido na lista permitida da instalação e o provedor tem de ser a Anthropic: nada é gasto se algo falhar.
-O teto é conferido ANTES de cada chamada: atingido, a chamada seguinte não sai, a rodada para e o lote também (a última chamada
-pode passar do teto pelo próprio valor). Recusa ou erro de uma rodada ficam anotados e o lote segue.
+lote.json: [{"nome": "a1", "modelos_por_etapa": {}, "codigo": "C:/arvore-publicada/scripts", "raiz": "C:/dados-copia-a"},
+            {"nome": "c1", "modelos_por_etapa": {"inventario": "claude-haiku-5-5", ...}}, ...]
+"nome" e "modelos_por_etapa" sempre; "codigo", "raiz", "caso" e "pergunta_arquivo" só quando diferem dos da linha de comando.
+
+Outra árvore ("codigo": a pasta scripts dela): a configuração roda num processo à parte, que tira do caminho de import a pasta
+deste comando, põe a pasta dada e confere que os módulos do produto vieram dela. O produto daquela árvore não muda: só este
+arquivo vem da árvore nova. O que a árvore não tem (modelo por etapa, relatório por etapa) o comando não pede: modelos_por_etapa
+tem de ser {} lá, e o custo por etapa sai dos registros de uso.
+
+Antes de tudo, em cada árvore: provedor Anthropic e cada modelo na lista permitida da instalação. Nada é gasto se algo falhar.
+Cada configuração vira uma conversa nova, que congela os seus modelos por etapa (o ajuste global da instalação não muda). O teto
+é conferido ANTES de cada chamada: atingido, a chamada seguinte não sai, a rodada para e o lote também (a última chamada pode
+passar do teto pelo próprio valor). Recusa ou erro de uma rodada ficam anotados e o lote segue. --intervalo: segundos entre o fim
+de uma rodada e o começo da seguinte (o cache do provedor dura 5 minutos; padrão 0).
 
 A chave: só a que o servidor de API já usa (ambiente do servidor ou segredos de quem roda). Este comando não lê, não grava e
 não imprime chave nenhuma; ela vai do servidor de API ao adaptador como numa pergunta da Mesa.
 
---simulado: o ensaio, sem chave e sem rede. O provedor simulado da régua (testes/linha_de_base.py), no caso sintético dela, uma
-pasta temporária por configuração, com os modelos do lote acrescentados à lista permitida dessa pasta. Mesmo caminho de código,
-outro provedor e outro caso.
+--simulado: o ensaio, sem chave e sem rede. O provedor simulado da régua da árvore de cada configuração (testes/linha_de_base.py),
+no caso sintético dela, uma pasta temporária por configuração, com os modelos do lote acrescentados à lista permitida dessa pasta.
 
 Saída: em --saida, resultado.json e tabela.md (custo por etapa e por faixa, trocas de modelo e o que regravaram) e, por
 configuração, as saídas da rodada (publicação, registros de uso e de execução).
@@ -24,33 +33,46 @@ from __future__ import annotations
 
 import argparse
 from contextlib import ExitStack
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
 from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parent
-sys.path.insert(0, str(SCRIPTS))
-
-import codex_apuracao  # noqa: E402
-from comum import escrever_json, ler_json  # noqa: E402
-import custo  # noqa: E402
-import inferencia_api  # noqa: E402
-from inferencia_api import ErroIA  # noqa: E402
-
 NOME = re.compile(r'[a-z0-9][a-z0-9_-]{0,39}')
 MAXIMO_CONFIGURACOES = 20
 ESPERA = 3 * 3600  # seconds a round may take
+OPCIONAIS = ('codigo', 'raiz', 'caso', 'pergunta_arquivo')
+MODULOS = ('codex_apuracao', 'comum', 'custo', 'inferencia_api')
+codex_apuracao = comum = custo = inferencia_api = ErroIA = None  # the product, from the tree that runs (``carregar``)
+
+
+def carregar(codigo):
+    """Import the product from ``codigo`` (a scripts folder) and nothing else: this command's own folder leaves the import
+    path when it is another tree. Refuses when a module was already imported from elsewhere."""
+    global codex_apuracao, comum, custo, inferencia_api, ErroIA
+    codigo = Path(codigo).resolve()
+    if codigo != SCRIPTS:
+        sys.path[:] = [p for p in sys.path if Path(p or '.').resolve() != SCRIPTS]
+    if str(codigo) not in sys.path:
+        sys.path.insert(0, str(codigo))
+    import codex_apuracao as a, comum as b, custo as c, inferencia_api as d  # noqa: E401
+    for modulo in (a, b, c, d):
+        if Path(modulo.__file__).resolve().parent != codigo:
+            raise RuntimeError(f'{modulo.__name__} veio de {Path(modulo.__file__).parent}, e não de {codigo}.')
+    codex_apuracao, comum, custo, inferencia_api, ErroIA = a, b, c, d, d.ErroIA
 
 
 def ler_lote(caminho) -> list:
-    """[(nome, ((etapa, modelo), ...))] of the batch file; ValueError for anything out of form."""
+    """[{'nome', 'modelos_por_etapa': ((etapa, modelo), ...), opcionais}] of the batch file; ValueError for anything out of form.
+    The models per stage of another tree are checked by that tree."""
     try:
         lote = json.loads(Path(caminho).read_text(encoding='utf-8'))
     except (OSError, ValueError) as exc:
@@ -59,23 +81,39 @@ def ler_lote(caminho) -> list:
         raise ValueError(f'O lote é uma lista de 1 a {MAXIMO_CONFIGURACOES} configurações.')
     configuracoes, nomes = [], set()
     for item in lote:
-        if not isinstance(item, dict) or set(item) != {'nome', 'modelos_por_etapa'}:
-            raise ValueError('Cada configuração tem "nome" e "modelos_por_etapa", e só isso.')
+        if not isinstance(item, dict) or not {'nome', 'modelos_por_etapa'} <= set(item) <= {'nome', 'modelos_por_etapa', *OPCIONAIS}:
+            raise ValueError('Cada configuração tem "nome" e "modelos_por_etapa", e só pode ter também ' + ', '.join(OPCIONAIS) + '.')
         nome = item['nome']
         if not isinstance(nome, str) or not NOME.fullmatch(nome) or nome in nomes:
             raise ValueError(f'Nome de configuração inválido ou repetido: {nome!r} (minúsculas, números, _ e -).')
+        if any(not isinstance(item[k], str) or not item[k].strip() for k in OPCIONAIS if k in item):
+            raise ValueError(f'{nome}: codigo, raiz, caso e pergunta_arquivo são textos.')
         nomes.add(nome)
-        configuracoes.append((nome, inferencia_api.modelos_por_etapa(item['modelos_por_etapa'], 'anthropic')))
+        outra = 'codigo' in item and Path(item['codigo']).resolve() != SCRIPTS
+        if outra and not isinstance(item['modelos_por_etapa'], dict):
+            raise ValueError(f'{nome}: modelos_por_etapa é um objeto.')
+        por_etapa = item['modelos_por_etapa'] if outra else _por_etapa(item['modelos_por_etapa'])
+        configuracoes.append({**{k: item[k] for k in OPCIONAIS if k in item}, 'nome': nome,
+                              'modelos_por_etapa': tuple(por_etapa.items()) if outra else por_etapa})
     return configuracoes
 
 
-def conferir(root, configuracoes):
+def _por_etapa(valor):
+    """The models per stage in the tree that runs; a tree without them takes only {}."""
+    if not hasattr(inferencia_api, 'modelos_por_etapa'):
+        if valor:
+            raise ValueError('Esta árvore não tem modelo por etapa: modelos_por_etapa tem de ser {}.')
+        return ()
+    return inferencia_api.modelos_por_etapa(valor, 'anthropic')
+
+
+def conferir(root, por_etapa_de_cada):
     """Before anything is spent: Anthropic, and every model of every configuration in the installation's list."""
     inferencia = inferencia_api.ler_inferencia(root)
     if inferencia.provedor != 'anthropic':
         raise ValueError('A prova de modelo por etapa é só com a Anthropic; a instalação usa ' + inferencia.provedor + '.')
     custo.conferir_modelo(root, inferencia.provedor, inferencia.modelo)
-    for _, por_etapa in configuracoes:
+    for por_etapa in por_etapa_de_cada:
         for _, modelo in por_etapa:
             custo.conferir_modelo(root, inferencia.provedor, modelo)
 
@@ -83,8 +121,8 @@ def conferir(root, configuracoes):
 class Teto:
     """What the batch spent, in micro-reais, from each call's usage at the price table; checked before each call."""
 
-    def __init__(self, root, limite_brl):
-        self.root, self.limite, self.gasto, self.atingido = root, int(Decimal(str(limite_brl)) * custo.MICRO), 0, False
+    def __init__(self, root, limite_micro, gasto=0):
+        self.root, self.limite, self.gasto, self.atingido = root, int(limite_micro), int(gasto), False
 
     def antes(self):
         if self.gasto >= self.limite:
@@ -116,6 +154,26 @@ def servidor_da_configuracao(classe, por_etapa):
             entrada = {k: v for k, v in catalogo['data'][0].items() if k != 'modelosPorEtapa'}
             return {**catalogo, 'data': [{**entrada, **({'modelosPorEtapa': dict(por_etapa)} if por_etapa else {})}]}
     return Servidor
+
+
+def custo_por_etapa(root, run):
+    """The product's report when the tree has it; else, per stage, the models, calls and reais of the usage records."""
+    if hasattr(custo, 'custo_por_etapa'):
+        return custo.custo_por_etapa(root, run)
+    etapas = {}
+    for caminho in sorted((Path(run) / 'saidas').glob('api_uso_*.json')):
+        try:
+            registro = comum.ler_json(caminho)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(registro, dict):
+            continue
+        dados = etapas.setdefault(registro.get('etapa') or 'sem_etapa', {'modelos': [], 'chamadas': 0, 'micro_brl': 0, 'chamadas_faixa_alta': 0})
+        if registro.get('modelo') and registro['modelo'] not in dados['modelos']:
+            dados['modelos'].append(registro['modelo'])
+        dados['chamadas'] += 1
+        dados['micro_brl'] += ((registro.get('custo') or {}).get('micro_brl') or 0)
+    return {'etapas': etapas, 'trocas': []}
 
 
 def _aguardar(manager, identificador, espera):
@@ -151,7 +209,7 @@ def rodar_uma(root, caso, pergunta, nome, por_etapa, criar_provedor, classe, sai
                      situacao={k: situacao.get(k) for k in ('codigo', 'causa', 'mensagem')} if situacao else None)
         if run:
             micro, modelos = custo.custo_da_rodada(run)
-            linha.update(custo_micro_brl=micro, modelos=sorted(modelos), por_etapa=custo.custo_por_etapa(root, run))
+            linha.update(custo_micro_brl=micro, modelos=sorted(modelos), por_etapa=custo_por_etapa(root, run))
             if (run / 'saidas').is_dir():
                 shutil.copytree(run / 'saidas', saida / nome / 'saidas')
     except TimeoutError as exc:
@@ -164,83 +222,143 @@ def rodar_uma(root, caso, pergunta, nome, por_etapa, criar_provedor, classe, sai
     return linha
 
 
+def _em_reais(micro):
+    return str((Decimal(micro) / 1_000_000).quantize(Decimal('0.01'), ROUND_HALF_UP))
+
+
 def tabela(resultado) -> str:
-    linhas = ['# Prova de modelo por etapa', '', f'Gasto do lote: R$ {custo.em_reais(resultado["gasto_micro_brl"])} de '
-              f'R$ {custo.em_reais(resultado["teto_micro_brl"])}' + (' (teto atingido)' if resultado['teto_atingido'] else ''), '']
+    linhas = ['# Prova de modelo por etapa', '', f'Gasto do lote: R$ {_em_reais(resultado["gasto_micro_brl"])} de '
+              f'R$ {_em_reais(resultado["teto_micro_brl"])}' + (' (teto atingido)' if resultado['teto_atingido'] else ''), '']
     for item in resultado['configuracoes']:
         linhas += [f'## {item["nome"]}: {item["estado"]}', '', 'Modelos por etapa: ' + (json.dumps(item['modelos_por_etapa'],
                    ensure_ascii=False) if item['modelos_por_etapa'] else 'nenhum (o da conversa em todas)')]
+        if item.get('codigo'):
+            linhas.append(f'Árvore: {item["codigo"]}')
         if item.get('motivo') or item.get('situacao'):
             linhas.append('Motivo: ' + (item.get('motivo') or (item['situacao'] or {}).get('mensagem') or ''))
         if 'custo_micro_brl' in item:
-            linhas += [f'Total: R$ {custo.em_reais(item["custo_micro_brl"])}', '', '| etapa | modelos | chamadas | faixa alta | R$ |',
+            linhas += [f'Total: R$ {_em_reais(item["custo_micro_brl"])}', '', '| etapa | modelos | chamadas | faixa alta | R$ |',
                        '|---|---|---|---|---|']
             for etapa, d in item['por_etapa']['etapas'].items():
                 linhas.append(f'| {etapa} | {", ".join(d["modelos"])} | {d["chamadas"]} | {d["chamadas_faixa_alta"]} | '
-                              f'{custo.em_reais(d["micro_brl"])} |')
+                              f'{_em_reais(d["micro_brl"])} |')
             for troca in item['por_etapa']['trocas']:
-                valor = custo.em_reais(troca['micro_brl_regravado']) if 'micro_brl_regravado' in troca else 'sem valor'
+                valor = _em_reais(troca['micro_brl_regravado']) if 'micro_brl_regravado' in troca else 'sem valor'
                 linhas.append(f'\nTroca em {troca["etapa"]}: {troca["de"]} -> {troca["para"]}, {troca["tokens_regravados"]} tokens '
                               f'regravados, R$ {valor}')
         linhas.append('')
     return '\n'.join(linhas) + '\n'
 
 
-def provar(root, caso, pergunta, configuracoes, teto_brl, saida, criar_provedor_de, classe, preparar=None) -> dict:
-    """The batch, one configuration at a time. ``criar_provedor_de(nome)``: the provider factory of one configuration;
-    ``preparar(nome)``: (root, case, question) of that configuration when it has its own (the rehearsal)."""
+# --- one configuration, in this process (this tree) -----------------------------------------------------------------------
+
+def _ensaio_raiz(pasta, nome, modelos):
+    """(root, case, question, ruler) of the rehearsal: the synthetic case of the ruler of the tree that runs, in a folder of its
+    own, with the batch's models in its allowed list."""
+    testes = Path(custo.__file__).resolve().parent.parent / 'testes'
+    if str(testes) not in sys.path:
+        sys.path.insert(1, str(testes))
+    import linha_de_base as regua
+    root = Path(pasta) / nome
+    root.mkdir()
+    regua.montar(root)
+    config = comum.ler_json(root / 'configuracao.json')
+    permitidos = list(dict.fromkeys(custo.ler_orcamento(root)['modelos_permitidos'] + list(modelos)))
+    comum.escrever_json(root / 'configuracao.json', {**config, 'orcamento': {**(config.get('orcamento') or {}), 'modelos_permitidos': permitidos}})
+    return root, regua.CASO, regua.PERGUNTA, regua
+
+
+def uma(cfg, padrao, saida, limite_micro, gasto_micro, simulado, so_conferir=False) -> dict:
+    """One configuration in this process. ``padrao``: raiz, caso, pergunta_arquivo of the command line."""
+    por_etapa = cfg['modelos_por_etapa'] if isinstance(cfg['modelos_por_etapa'], tuple) else _por_etapa(cfg['modelos_por_etapa'])
+    with ExitStack() as pilha:
+        if simulado:
+            pasta = pilha.enter_context(tempfile.TemporaryDirectory(prefix='vlado-prova-ensaio-'))
+            root, caso, pergunta, regua = _ensaio_raiz(pasta, cfg['nome'], [m for _, m in por_etapa])
+            for dono, nome in regua.PORTAS_DA_REDE:
+                pilha.enter_context(mock.patch.object(dono, nome, regua._sem_rede))
+            pilha.enter_context(mock.patch.dict(os.environ))
+            for nome in inferencia_api.CHAVES.values():
+                os.environ.pop(nome, None)
+            classe = regua.ServidorSimulado
+        else:
+            root = Path(cfg.get('raiz') or padrao['raiz']).resolve()
+            caso = cfg.get('caso') or padrao['caso']
+            pergunta = Path(cfg.get('pergunta_arquivo') or padrao['pergunta_arquivo']).read_text(encoding='utf-8').strip()
+            fabrica, classe = inferencia_api.criar_provedor_padrao, inferencia_api.ServidorAPI
+        conferir(root, [por_etapa])
+        if so_conferir:
+            return {'nome': cfg['nome'], 'conferida': True}
+        if simulado:  # the simulated client of this round only, after the checks
+            import provedor_anthropic
+            cliente = regua.Cliente(regua.PERFIS['sem_recusa'], regua.Medidor())
+            fabrica = lambda inferencia, chave: provedor_anthropic.ProvedorAnthropic(chave, cliente=cliente)  # noqa: E731
+        teto = Teto(root, limite_micro, gasto_micro)
+        criar = lambda inferencia, chave: ProvedorComTeto(fabrica(inferencia, chave), teto)  # noqa: E731
+        linha = rodar_uma(root, caso, pergunta, cfg['nome'], por_etapa, criar, classe, saida, teto)
+    return {**linha, **({'codigo': cfg['codigo']} if cfg.get('codigo') else {}), 'produto': str(Path(codex_apuracao.__file__).resolve().parent),
+            'gasto_micro_brl': teto.gasto,
+            'teto_atingido': teto.atingido}
+
+
+# --- one configuration of another tree, in a process of its own ----------------------------------------------------------
+
+def _filho(cfg, padrao, saida, limite_micro, gasto_micro, simulado, so_conferir=False) -> dict:
+    pedido = {'cfg': {**cfg, 'modelos_por_etapa': dict(cfg['modelos_por_etapa'])}, 'padrao': padrao, 'saida': str(saida),
+              'limite': limite_micro, 'gasto': gasto_micro, 'simulado': simulado, 'so_conferir': so_conferir}
+    with tempfile.TemporaryDirectory(prefix='vlado-prova-filho-') as pasta:
+        entrada, resposta = Path(pasta) / 'pedido.json', Path(pasta) / 'resposta.json'
+        entrada.write_text(json.dumps(pedido, ensure_ascii=False), encoding='utf-8')
+        processo = subprocess.run([sys.executable, '-X', 'utf8', str(Path(__file__).resolve()), '--filho', str(entrada), str(resposta)],
+                                  capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=ESPERA + 600)
+        if not resposta.is_file():
+            erro = (processo.stderr.strip().splitlines() or ['sem mensagem'])[-1][:500]
+            if so_conferir:
+                raise ValueError(f'{cfg["nome"]} ({cfg["codigo"]}): {erro}')
+            return {'nome': cfg['nome'], 'modelos_por_etapa': dict(cfg['modelos_por_etapa']), 'codigo': cfg['codigo'], 'estado': 'erro_do_processo',
+                    'motivo': erro, 'gasto_micro_brl': gasto_micro, 'teto_atingido': False}
+        return json.loads(resposta.read_text(encoding='utf-8'))
+
+
+def _rodar_filho(entrada, resposta):
+    pedido = json.loads(Path(entrada).read_text(encoding='utf-8'))
+    carregar(pedido['cfg']['codigo'])
+    linha = uma(pedido['cfg'], pedido['padrao'], Path(pedido['saida']), pedido['limite'], pedido['gasto'], pedido['simulado'],
+                pedido['so_conferir'])
+    Path(resposta).write_text(json.dumps(linha, ensure_ascii=False, default=str), encoding='utf-8')
+
+
+# --- the batch ---------------------------------------------------------------------------------------------------------------
+
+def provar(configuracoes, padrao, teto_brl, saida, simulado, intervalo=0) -> dict:
+    """The batch, in its order, one configuration at a time; each of another tree in a process of its own."""
     saida = Path(saida)
+    outra = lambda cfg: 'codigo' in cfg and Path(cfg['codigo']).resolve() != SCRIPTS  # noqa: E731
+    limite = int(Decimal(str(teto_brl)) * 1_000_000)
+    for cfg in configuracoes:  # every check of every tree before anything is spent
+        try:
+            (_filho if outra(cfg) else uma)(cfg, padrao, saida, limite, 0, simulado, so_conferir=True)
+        except ValueError as exc:
+            raise ValueError(f'{cfg["nome"]}: {exc}') from exc
     saida.mkdir(parents=True, exist_ok=False)
-    teto = Teto(root, teto_brl)
-    resultado = {'teto_micro_brl': teto.limite, 'configuracoes': []}
-    for nome, por_etapa in configuracoes:
-        raiz, caso_da, pergunta_da = preparar(nome) if preparar else (root, caso, pergunta)
-        teto.root = raiz
-        fabrica = criar_provedor_de(nome)
-        criar = lambda inferencia, chave, fabrica=fabrica: ProvedorComTeto(fabrica(inferencia, chave), teto)  # noqa: E731
-        linha = rodar_uma(raiz, caso_da, pergunta_da, nome, por_etapa, criar, classe, saida, teto)
+    resultado, gasto, atingido = {'teto_micro_brl': limite, 'configuracoes': []}, 0, False
+    for n, cfg in enumerate(configuracoes):
+        if n and intervalo:
+            time.sleep(intervalo)
+        linha = (_filho if outra(cfg) else uma)(cfg, padrao, saida, limite, gasto, simulado)
+        gasto, atingido = linha.pop('gasto_micro_brl'), linha.pop('teto_atingido')
         resultado['configuracoes'].append(linha)
-        print(f'{nome}: {linha["estado"]}' + (f', R$ {custo.em_reais(linha["custo_micro_brl"])}' if 'custo_micro_brl' in linha else ''),
+        print(f'{cfg["nome"]}: {linha["estado"]}' + (f', R$ {_em_reais(linha["custo_micro_brl"])}' if 'custo_micro_brl' in linha else ''),
               flush=True)
-        if teto.atingido:
+        if atingido:
             break
     feitas = {c['nome'] for c in resultado['configuracoes']}
-    resultado['configuracoes'] += [{'nome': n, 'modelos_por_etapa': dict(p), 'estado': 'nao_rodou', 'motivo': 'teto do lote atingido'}
-                                   for n, p in configuracoes if n not in feitas]
-    resultado.update(gasto_micro_brl=teto.gasto, teto_atingido=teto.atingido)
-    escrever_json(saida / 'resultado.json', resultado)
+    resultado['configuracoes'] += [{'nome': c['nome'], 'modelos_por_etapa': dict(c['modelos_por_etapa']), 'estado': 'nao_rodou',
+                                    'motivo': 'teto do lote atingido'} for c in configuracoes if c['nome'] not in feitas]
+    resultado.update(gasto_micro_brl=gasto, teto_atingido=atingido)
+    comum.escrever_json(saida / 'resultado.json', resultado)
     (saida / 'tabela.md').write_text(tabela(resultado), encoding='utf-8')
     return resultado
-
-
-def ensaio(configuracoes, teto_brl, saida, perfil='sem_recusa'):
-    """The rehearsal: the ruler's simulated provider and synthetic case, no key, no network."""
-    sys.path.insert(0, str(SCRIPTS.parent / 'testes'))
-    import linha_de_base as regua
-    import provedor_anthropic
-    with tempfile.TemporaryDirectory(prefix='vlado-prova-ensaio-') as pasta, ExitStack() as pilha:
-        for dono, nome in regua.PORTAS_DA_REDE:
-            pilha.enter_context(mock.patch.object(dono, nome, regua._sem_rede))
-        pilha.enter_context(mock.patch.dict(os.environ))
-        for nome in inferencia_api.CHAVES.values():
-            os.environ.pop(nome, None)
-
-        def preparar(nome):
-            root = Path(pasta) / nome
-            root.mkdir()
-            regua.montar(root)
-            config = ler_json(root / 'configuracao.json')
-            modelos = custo.ler_orcamento(root)['modelos_permitidos'] + [m for _, p in configuracoes for _, m in p]
-            escrever_json(root / 'configuracao.json', {**config, 'orcamento': {**(config.get('orcamento') or {}),
-                                                                               'modelos_permitidos': list(dict.fromkeys(modelos))}})
-            return root, regua.CASO, regua.PERGUNTA
-
-        def criar_provedor_de(nome):
-            cliente = regua.Cliente(regua.PERFIS[perfil], regua.Medidor())
-            return lambda inferencia, chave: provedor_anthropic.ProvedorAnthropic(chave, cliente=cliente)
-        raiz = preparar('_conferencia')[0]
-        conferir(raiz, configuracoes)
-        return provar(raiz, None, None, configuracoes, teto_brl, saida, criar_provedor_de, regua.ServidorSimulado, preparar)
 
 
 def main(argv=None):
@@ -249,24 +367,28 @@ def main(argv=None):
     parser.add_argument('--teto-brl', required=True, type=Decimal)
     parser.add_argument('--saida', required=True)
     parser.add_argument('--simulado', action='store_true')
+    parser.add_argument('--intervalo', type=int, default=0)
     parser.add_argument('--raiz')
     parser.add_argument('--caso')
     parser.add_argument('--pergunta-arquivo')
     args = parser.parse_args(argv)
     if not args.teto_brl > 0:
         parser.error('--teto-brl deve ser positivo.')
+    if args.intervalo < 0:
+        parser.error('--intervalo não pode ser negativo.')
     configuracoes = ler_lote(args.lote)
-    if args.simulado:
-        return ensaio(configuracoes, args.teto_brl, args.saida)
-    if not (args.raiz and args.caso and args.pergunta_arquivo):
-        parser.error('sem --simulado: --raiz, --caso e --pergunta-arquivo.')
-    root = Path(args.raiz).resolve()
-    pergunta = Path(args.pergunta_arquivo).read_text(encoding='utf-8').strip()
-    conferir(root, configuracoes)
-    return provar(root, args.caso, pergunta, configuracoes, args.teto_brl, args.saida,
-                  lambda nome: inferencia_api.criar_provedor_padrao, inferencia_api.ServidorAPI)
+    if not args.simulado and not all(c.get(k) or getattr(args, k) for c in configuracoes for k in ('raiz', 'caso', 'pergunta_arquivo')):
+        parser.error('sem --simulado: --raiz, --caso e --pergunta-arquivo (na linha de comando ou em cada configuração).')
+    padrao = {'raiz': args.raiz, 'caso': args.caso, 'pergunta_arquivo': args.pergunta_arquivo}
+    return provar(configuracoes, padrao, args.teto_brl, args.saida, args.simulado, args.intervalo)
 
 
-if __name__ == '__main__':
+if __name__ == '__main__' and sys.argv[1:2] == ['--filho']:
     sys.stdout.reconfigure(encoding='utf-8')
+    _rodar_filho(sys.argv[2], sys.argv[3])
+elif __name__ == '__main__':
+    sys.stdout.reconfigure(encoding='utf-8')
+    carregar(SCRIPTS)
     main()
+else:
+    carregar(SCRIPTS)
