@@ -35,14 +35,16 @@
     raiz.gasto.raiz.dataset.cartao = 'gasto'; raiz.atividade.raiz.dataset.cartao = 'atividade';
     const abaixo = no('div', 'conta-grade equipe-abaixo');
     abaixo.append(raiz.gasto.raiz, raiz.atividade.raiz);
-    painel.append(raiz.aviso, raiz.recuperacoes, raiz.tabela, abaixo);
-    desktop.addEventListener?.('change', () => { if (lista) desenharLista(); });
+    raiz.barradas = cartaoDasBarradas();
+    painel.append(raiz.aviso, raiz.recuperacoes, raiz.tabela, raiz.barradas.raiz, abaixo);
+    desktop.addEventListener?.('change', () => { if (lista) desenharLista(); desenharBarradas(); });
   }
   async function abrir() {
     const sessaoAtual = await window.Conta.sessao();
     quemSou = sessaoAtual?.conta?.id || null;
     modo = sessaoAtual?.modo || null;  // 'local-contas' é a Mesa instalada: lá a recuperação mostra o link na tela (P33)
     await recarregar();
+    carregarBarradas();
     carregarAtividade();
   }
   const convites = () => lista?.convites || [];
@@ -69,6 +71,72 @@
   async function recarregar() {
     await carregar({corpo: raiz.corpoTabela}, async () => { const [equipe] = await Promise.all([api('equipe-listar', {}), buscarCatalogo()]); return equipe; },
       resposta => { lista = resposta; desenharLista(); desenharGasto(); titulo(); });
+  }
+
+  // --- perguntas barradas pelas travas da conversa (item 13, T5; componentes.md#travas-conversa) ---------------------------------------------
+  // Só a contagem por pessoa e motivo, da própria redação, deste mês e do anterior: sem texto, apuração, hora nem link. Os nomes saem da lista de pessoas.
+  const MOTIVOS = [['fora_do_escopo', 'Fora do escopo'], ['manipulacao', 'Instrução à Mesa'], ['uso_da_mesa', 'Uso da Mesa'],
+    ['retidas_ou_recusadas', 'Retidas ou recusadas'], ['enviadas_mesmo_assim', 'Enviadas mesmo assim']];
+  const NO_LIMITE = ['limite', 'Acima do limite'];   // as recusas da porta (tamanho, ritmo, complementos): a coluna só aparece quando houve alguma
+  let barradas = null, mesDasBarradas = 'atual', pedidoDasBarradas = 0;
+
+  function cartaoDasBarradas() {
+    const cartao = window.Conta.cartao('Perguntas barradas neste mês', 'equipe-barradas');
+    const meses = no('div', 'equipe-barradas-meses'); meses.setAttribute('role', 'group'); meses.setAttribute('aria-label', t('Mês'));
+    const pilulas = [['atual', 'Este mês'], ['anterior', 'Mês passado']].map(([mes, rotulo]) => {
+      const b = botao(rotulo, 'seletor-pilula', () => { if (mesDasBarradas === mes) return; mesDasBarradas = mes; carregarBarradas(); });
+      b.dataset.mes = mes; return b;
+    });
+    meses.append(...pilulas);
+    const lido = no('div', 'equipe-barradas-lido'); lido.setAttribute('aria-live', 'polite');
+    cartao.corpo.append(no('p', 'conta-apoio', t('Só a contagem, por pessoa e motivo. O texto das perguntas fica na apuração, com as permissões de sempre. O classificador também erra: um número alto pode ser pergunta legítima barrada.')), meses, lido);
+    cartao.raiz.hidden = true;
+    return {...cartao, pilulas, lido};
+  }
+  function carregarBarradas() {
+    const cartao = raiz.barradas; cartao.raiz.hidden = !window.Conta.capacidade('travas-contagem');
+    if (cartao.raiz.hidden) return null;
+    const pedido = ++pedidoDasBarradas, mes = mesDasBarradas;
+    for (const b of cartao.pilulas) b.setAttribute('aria-pressed', String(b.dataset.mes === mes));
+    cartao.titulo.textContent = mes === 'atual' ? t('Perguntas barradas neste mês') : t('Perguntas barradas no mês passado');
+    barradas = null; cartao.lido.replaceChildren();
+    // duas trocas de mês seguidas com o servidor lento: só a resposta do mês escolhido é pintada
+    const alvo = no('div'); cartao.lido.append(alvo);
+    return carregar({corpo: alvo}, () => api('travas-contagem', {mes}), resposta => { if (pedido === pedidoDasBarradas) { barradas = resposta; desenharBarradas(); } });
+  }
+  function desenharBarradas() {
+    if (!barradas) return;
+    const lido = raiz.barradas.lido, contadas = barradas.pessoas || [];
+    if (!contadas.length) { lido.replaceChildren(no('p', 'conta-apoio', mesDasBarradas === 'atual' ? t('Nenhuma pergunta barrada neste mês.') : t('Nenhuma pergunta barrada no mês passado.'))); return; }
+    const colunas = Number(barradas.total?.limite) > 0 ? [...MOTIVOS, NO_LIMITE] : MOTIVOS;
+    // na ordem da tabela de pessoas; quem já saiu da redação (ou um convite antigo) fica ao fim, para o total fechar com as linhas
+    const posicao = linha => { const i = pessoas().findIndex(p => p.id === linha.conta); return i < 0 ? Infinity : i; };
+    const ordenadas = [...contadas].sort((a, b) => posicao(a) - posicao(b));
+    const nome = linha => { const p = pessoas().find(x => x.id === linha.conta); return p ? dado(p.nome || '', 'span') : no('span', 'conta-apoio', t('Conta fora da lista de pessoas')); };
+    if (!desktop.matches) {
+      const lista = no('ul', 'equipe-barradas-lista');
+      for (const linha of ordenadas) {
+        const item = no('li', 'equipe-cartao'); item.dataset.conta = linha.conta || '';
+        const quem = no('p', 'equipe-pessoa-nome'); quem.append(nome(linha)); item.append(quem);
+        for (const [chave, rotulo] of colunas) if (Number(linha[chave]) > 0) item.append(no('p', 'conta-texto', `${t(rotulo)}: ${Number(linha[chave])}`));
+        lista.append(item);
+      }
+      lido.replaceChildren(lista); return;
+    }
+    const quadro = document.createElement('table'); quadro.className = 'equipe-tabela equipe-barradas-tabela';
+    const cabeca = document.createElement('thead'), titulos = document.createElement('tr');
+    for (const [chave, rotulo] of [['pessoa', 'Pessoa'], ...colunas]) { const th = document.createElement('th'); th.scope = 'col'; th.textContent = t(rotulo); if (chave !== 'pessoa') th.className = 'equipe-numero'; titulos.append(th); }
+    cabeca.append(titulos);
+    const numeros = valores => colunas.map(([chave]) => { const n = Number(valores?.[chave]) || 0; return no('td', n ? 'equipe-numero' : 'equipe-numero equipe-zero', String(n)); });
+    const corpo = document.createElement('tbody');
+    for (const linha of ordenadas) {
+      const tr = document.createElement('tr'); tr.dataset.conta = linha.conta || '';
+      const th = document.createElement('th'); th.scope = 'row'; th.append(nome(linha)); tr.append(th, ...numeros(linha)); corpo.append(tr);
+    }
+    const pe = document.createElement('tfoot'), soma = document.createElement('tr'), rotuloSoma = document.createElement('th');
+    rotuloSoma.scope = 'row'; rotuloSoma.textContent = t('Total'); soma.append(rotuloSoma, ...numeros(barradas.total)); pe.append(soma);
+    quadro.append(cabeca, corpo, pe);
+    const rolagem = no('div', 'equipe-barradas-rolagem'); rolagem.append(quadro); lido.replaceChildren(rolagem);
   }
 
   // --- a lista de pessoas -------------------------------------------------------------------------------------------------------------------

@@ -236,6 +236,15 @@ button[aria-disabled="true"]{cursor:progress}
 .equipe-tabela th{padding:var(--espaco-3) var(--espaco-4);text-align:left;font-size:var(--text-md);font-weight:600;color:var(--theme-muted);background:var(--theme-reading)}
 .equipe-tabela td{padding:var(--espaco-3) var(--espaco-4);border-top:1px solid var(--theme-line);vertical-align:middle}
 .equipe-tabela tbody tr:first-child td{border-top:0}
+/* Perguntas barradas (item 13, T5): a tabela da Equipe, com números à direita em algarismos tabulares, zero apagado e o total em 600. */
+.equipe-barradas-meses{display:flex;flex-wrap:wrap;gap:var(--espaco-2)}
+.equipe-barradas-rolagem{overflow-x:auto}
+.equipe-barradas-tabela tbody th,.equipe-barradas-tabela tfoot th,.equipe-barradas-tabela tfoot td{padding:var(--espaco-3) var(--espaco-4);border-top:1px solid var(--theme-line);text-align:left;background:none;color:var(--theme-text);font-size:var(--text-base)}
+.equipe-barradas-tabela tbody th{font-weight:400}
+.equipe-barradas-tabela tfoot th,.equipe-barradas-tabela tfoot td{font-weight:600}
+.equipe-barradas-tabela .equipe-numero{text-align:right;font-variant-numeric:tabular-nums}
+.equipe-barradas-tabela .equipe-zero{color:var(--theme-muted)}
+.equipe-barradas-lista{list-style:none;margin:0;padding:0}
 .equipe-pessoa{display:flex;flex-direction:column;gap:var(--espaco-1);min-width:0}
 .equipe-pessoa p{margin:0}
 .equipe-pessoa-nome{font-size:var(--text-base);overflow-wrap:anywhere}
