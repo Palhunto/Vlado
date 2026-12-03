@@ -52,6 +52,14 @@ ESPERA_S = 0.05
 ESTADOS_ATIVOS = ('preparando', 'executando', 'cancelando', 'publicando')
 AVISO_BACKUP = ('Cópias que já estejam em backups feitos com scripts/backup.py não são apagadas por esta ação. '
                 'Elas permanecem até expirar conforme a retenção de backups definida pelo operador.')
+CONFIRMADO_SEM_CONCLUIR = ('O apagamento foi confirmado e não volta atrás, mas não deu para concluí-lo agora: ele se conclui na próxima '
+                           'partida da Mesa. Até lá o item aparece pendente na lixeira e não se restaura.')
+FALHA_SEM_SABER = ('Não deu para concluir o apagamento, e não se sabe se ele chegou a ser confirmado. Na próxima partida da Mesa o item '
+                   'volta inteiro à lixeira ou o apagamento se conclui. Até lá ele aparece pendente e não se restaura.')
+VOLTA_NA_PARTIDA = ('Não foi possível apagar (arquivo em uso ou sem permissão), e parte do item já tinha '
+                    'sido separada para apagar: ela volta à lixeira na próxima partida da Mesa. Até lá, '
+                    'não restaure nem apague este item; feche os programas que usem esses arquivos e '
+                    'reinicie a Mesa.')
 LEITURA_FALHOU = ('Falha ao ler arquivos do servidor: não deu para conferir se há um apagamento pela metade. Nada foi feito. '
                   'Tente de novo; se continuar, avise quem opera o Vlado.')
 PENDENTE = ('Um apagamento definitivo desta apuração ficou pela metade, e até ele se resolver não é possível restaurar nem '
@@ -839,6 +847,16 @@ def _gravar_manifesto(root: Path, manifesto: dict) -> None:
             os.close(pasta)
 
 
+def _depois_da_falha(root: Path, item_id: str) -> str:
+    """What to tell the person when writing the point of no return failed: the manifest on the disk says which side of it
+    the item is on (the new one may be there: the failure may have come after the name was changed)."""
+    try:
+        fase = _ler_manifesto(_manifesto(root, item_id), LEITURAS)['fase']
+    except (OSError, ValueError):
+        return FALHA_SEM_SABER
+    return CONFIRMADO_SEM_CONCLUIR if fase == 'removendo' else VOLTA_NA_PARTIDA
+
+
 def _renomear(root: Path, origem: str, destino: str) -> None:
     alvo = _alvo(root, destino)
     alvo.parent.mkdir(parents=True, exist_ok=True)
@@ -1142,22 +1160,27 @@ def apagar(root, identificador: str, confirmacao: str, *, quem: str, gerenciador
             except OSError:
                 # The manifest stays in "renomeando": the next start puts them back. Say so.
                 log.warning('Apagamento definitivo %s: renomeação desfeita só em parte; a partida termina.', item['id'])
-                raise ValueError('Não foi possível apagar (arquivo em uso ou sem permissão), e parte do item já tinha '
-                                 'sido separada para apagar: ela volta à lixeira na próxima partida da Mesa. Até lá, '
-                                 'não restaure nem apague este item; feche os programas que usem esses arquivos e '
-                                 'reinicie a Mesa.') from exc
+                raise ValueError(VOLTA_NA_PARTIDA) from exc
             else:
                 _limpar_quarentena_vazia(root, item['id'])
                 _manifesto(root, item['id']).unlink(missing_ok=True)
             raise ValueError('Não foi possível apagar tudo (arquivo em uso ou sem permissão). '
                              'O item continua na lixeira; feche programas que usem esses arquivos e tente de novo.') from exc
         manifesto['fase'] = 'removendo'
-        _gravar_manifesto(root, manifesto)  # the point of no return: a crash from here on concludes
+        try:
+            _gravar_manifesto(root, manifesto)  # the point of no return: a crash from here on concludes
+        except OSError as exc:
+            raise ValueError(_depois_da_falha(root, item['id'])) from exc
         for conversa in atual['conversas']:
             if gerenciador is not None:
                 gerenciador.contexts.pop(conversa, None)
                 gerenciador.loaded.discard(conversa)
-        _concluir_registros(root, manifesto)
+        try:
+            _concluir_registros(root, manifesto)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            log.warning('Apagamento definitivo %s: confirmado; catálogo, lixeira ou registro não concluídos (%s); a próxima partida '
+                        'conclui.', item['id'], type(exc).__name__)
+            raise ValueError(CONFIRMADO_SEM_CONCLUIR) from exc
     if segundo_plano:
         _em_segundo_plano(root, manifesto)
     else:

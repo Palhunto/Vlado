@@ -206,6 +206,66 @@ class QuedaTest(Base):
 
     QUEBRADAS = (b'{"item_id": "cortada \xc3', b'[]', b'null', b'"texto"', b'3', b'\xff\xfe', b'{', b'\x00' * 40)
 
+    def test_r4_a_falha_depois_do_ponto_sem_volta_diz_que_foi_confirmado_e_a_partida_conclui(self):
+        import erros
+        falhas = {'catálogo e lixeira': ('_atualizar_registros', PermissionError(13, 'x')), 'registro': ('_registrar', OSError(28, 'disco cheio')),
+                  'leitura do registro': ('_registrado', OSError(5, 'x')), 'lista que não se lê': ('_atualizar_registros', ValueError('x')),
+                  'lista de outra forma': ('_atualizar_registros', KeyError('casos'))}
+        for nome, (onde, erro) in falhas.items():
+            with self.subTest(nome=nome):
+                fx = Ambiente()
+                self.addCleanup(fx.cleanup)
+                item = lixeira.adicionar(fx.root, 'caso', 'alpha', 'Alpha')
+                confirmacao = apagamento.alcance(fx.root, item['id'])['confirmacao']
+                with mock.patch.object(apagamento, onde, side_effect=erro), self.assertLogs('vlado.apagamento', 'WARNING'), \
+                        self.assertRaises(ValueError) as recusa:
+                    apagamento.apagar(fx.root, item['id'], confirmacao, quem='admin')
+                self.assertEqual(str(recusa.exception), apagamento.CONFIRMADO_SEM_CONCLUIR)
+                self.assertEqual(erros.codigo_de(str(recusa.exception))[0], 'apagamento_confirmado')
+                self.assertTrue(apagamento.pendente(fx.root, item))
+                self.assertEqual(apagamento.retomar(fx.root)['concluidos'], 1)
+                self.assertFalse((fx.root / 'casos/alpha').exists())
+                self.assertEqual(lixeira.ativos(fx.root), [])
+                self.assertFalse(apagamento.pendente(fx.root, item))
+
+    def test_r4_a_gravacao_do_ponto_sem_volta_que_falha_diz_de_que_lado_o_item_ficou(self):
+        import erros
+        gravar = apagamento._gravar_manifesto
+
+        def antes_de_gravar(root, manifesto):
+            if manifesto['fase'] == 'removendo':
+                raise OSError(28, 'disco cheio')
+            gravar(root, manifesto)
+
+        def depois_de_gravar(root, manifesto):
+            gravar(root, manifesto)
+            if manifesto['fase'] == 'removendo':
+                raise OSError(5, 'a pasta não confirmou')
+
+        def estragando(root, manifesto):
+            gravar(root, manifesto)
+            if manifesto['fase'] == 'removendo':
+                apagamento._manifesto(root, manifesto['item']['id']).write_bytes(b'')
+                raise OSError(5, 'x')
+        for falha, texto, chave in ((antes_de_gravar, apagamento.VOLTA_NA_PARTIDA, 'desfeitos'),
+                                    (depois_de_gravar, apagamento.CONFIRMADO_SEM_CONCLUIR, 'concluidos'),
+                                    (estragando, apagamento.FALHA_SEM_SABER, 'por_ler')):
+            with self.subTest(falha=falha.__name__):
+                fx = Ambiente()
+                self.addCleanup(fx.cleanup)
+                item = lixeira.adicionar(fx.root, 'caso', 'alpha', 'Alpha')
+                confirmacao = apagamento.alcance(fx.root, item['id'])['confirmacao']
+                with mock.patch.object(apagamento, '_gravar_manifesto', falha), self.assertRaises(ValueError) as recusa:
+                    apagamento.apagar(fx.root, item['id'], confirmacao, quem='admin')
+                self.assertEqual(str(recusa.exception), texto)
+                self.assertTrue(apagamento.pendente(fx.root, item))
+                with mock.patch.object(apagamento.log, 'warning'):
+                    self.assertEqual(apagamento.retomar(fx.root)[chave], 1)
+        self.assertEqual(erros.codigo_de(apagamento.FALHA_SEM_SABER)[0], 'apagamento_incerto')
+        ingles = (TESTES.parent / 'interface/i18n_en.js').read_text(encoding='utf-8')
+        for codigo in ('apagamento_confirmado', 'apagamento_incerto'):
+            self.assertIn(f'    {codigo}: "', ingles)
+
     def test_r1_linha_quebrada_no_registro_nao_mata_o_apagamento_depois_do_ponto_sem_volta(self):
         registro = self.root / apagamento.REGISTRO_APAGAMENTOS
         registro.write_bytes(b'\n'.join(self.QUEBRADAS) + b'\n')
