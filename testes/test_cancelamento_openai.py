@@ -506,6 +506,9 @@ class PontaAPontaTest(unittest.TestCase):
         self.assertEqual((da_rodada['micro'], da_rodada['estimado_micro']), (micro, micro))
         publico = codex_apuracao.custos_publicos(ctx['meta'])[ctx['meta']['rodada']]
         self.assertTrue(publico['inclui_estimativa'])
+        self.assertTrue(final['inclui_estimativa'])  # a conversa aberta diz o mesmo que o histórico
+        evento, = [e['dados'] for e in manager.eventos(conversa)['eventos'] if e['tipo'] == 'uso']
+        self.assertEqual((evento['estimado'], evento['uso']), (True, esperado))
         self.assertEqual(final['estado'], 'erro')  # a queda continua sendo erro
 
     def test_a_referencia_do_cache_gravada_na_rodada_entra_na_estimativa_da_chamada_cortada(self):
@@ -528,7 +531,10 @@ class PontaAPontaTest(unittest.TestCase):
         manager = Conversas(self.root, lambda root, callback: ServidorAPI(root, callback, criar_provedor=lambda inf, chave: agente))
         self.addCleanup(encerrar_gerenciador, manager)
         conversa = manager.perguntar({'caso': 'alpha', 'pergunta': self.PERGUNTA})['conversa']
-        aguardar_fim(manager, conversa, 60)
+        sem_corte = aguardar_fim(manager, conversa, 60)
+        self.assertNotIn('inclui_estimativa', sem_corte)  # sem chamada cortada, nada se diz estimado
+        self.assertFalse([e for e in manager.eventos(conversa)['eventos'] if e['tipo'] == 'uso' and 'estimado' in e['dados']])
+        self.assertNotIn('inclui_estimativa', codex_apuracao.custos_publicos(manager.contexts[conversa]['meta'])[manager.contexts[conversa]['meta']['rodada']])
         primeira = manager.contexts[conversa]['run']
         anterior = codex_apuracao.entrada_de_referencia(primeira)
         self.assertEqual(anterior, agente.uso['entrada'])
