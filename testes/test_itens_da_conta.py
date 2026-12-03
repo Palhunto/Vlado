@@ -21,6 +21,7 @@ import conferencia_redacao as redacao  # noqa: E402
 import diligencias  # noqa: E402
 import evidencias  # noqa: E402
 import hipoteses  # noqa: E402
+import lai_registro  # noqa: E402
 import lixeira  # noqa: E402
 import origens  # noqa: E402
 import revisao_humana as human  # noqa: E402
@@ -29,6 +30,7 @@ import test_caderno as notebook_fixture  # module imports: their TestCases are n
 import test_conferencia_redacao as conferencia_fixture
 import test_custo_redacoes as redacoes
 import test_diligencias as diligencias_fixture
+import test_lai_registro as lai_fixture
 import test_origens as origens_fixture
 
 CONTA = {'id': '0123456789abcdef', 'nome': 'Marina Sintética'}
@@ -350,6 +352,68 @@ class ColecoesDoDossieTest(Comum, unittest.TestCase):
             with self.subTest(modulo=nome), mock.patch.object(colecao, 'listar', return_value=ilegivel):
                 with self.assertRaises(ValueError):
                     rotas_contas._leitor_de_itens(nome)(self.root, CONTA['id'], ['alpha'])
+
+
+class LaiTest(Comum, unittest.TestCase):
+    def setUp(self):
+        self.fx = lai_fixture.Base(); self.fx.setUp(); self.addCleanup(self.fx.doCleanups)
+        self.root = self.fx.root
+
+    @staticmethod
+    def quando(pedido, sequencia):
+        return next(e['registrado_em_utc'] for e in pedido['linha_do_tempo'] if e['sequencia'] == sequencia)
+
+    def test_o_pedido_que_a_conta_criou_e_cada_registro_que_ela_fez(self):
+        meu = self.fx.criar(conta=CONTA)
+        meu = self.fx.evento(meu, 'prorrogacao', {'comunicada_em': '2026-12-20', 'justificativa': True}, conta=OUTRA)
+        alheio = self.fx.criar(conta=OUTRA)
+        alheio = self.fx.evento(alheio, 'resposta', {'resposta': 'concedida', 'ciencia_em': '2026-12-20'}, conta=CONTA)
+        self.fx.criar(conta=None)  # the local mode: a declared name, no account
+        itens = lai_registro.itens_da_conta(self.root, CONTA['id'], ['alpha'])
+        # her request, though another person registered on it; and her record on another person's request
+        esperados = [{'tipo': 'pedido_lai', 'caso': 'alpha', 'criado_em': self.quando(meu, 1), 'id': meu['id']},
+                     {'tipo': 'evento_lai', 'caso': 'alpha', 'criado_em': self.quando(alheio, 2), 'id': f"{alheio['id']}:2"}]
+        self.assertEqual(sorted(itens, key=lambda i: i['id']), sorted(esperados, key=lambda i: i['id']))
+        for tipo in ('pedido_lai', 'evento_lai'):
+            self.conferir_forma([i for i in itens if i['tipo'] == tipo], tipo)
+        for segredo in ('Secretaria', '00000.000123', 'concedida', 'Ana Lima'):  # never the body, the number or a name
+            self.assertNotIn(segredo, str(itens))
+        dela = lai_registro.itens_da_conta(self.root, OUTRA['id'], ['alpha'])
+        self.assertEqual(sorted((i['tipo'], i['id']) for i in dela),
+                         sorted([('pedido_lai', alheio['id']), ('evento_lai', f"{meu['id']}:2")]))
+        self.assertEqual(lai_registro.itens_da_conta(self.root, CONTA['id'], []), [])  # only the cases passed
+        lixeira.adicionar(self.root, 'caso', 'alpha', 'Alpha')
+        self.assertEqual(lai_registro.itens_da_conta(self.root, CONTA['id'], ['alpha']), [])
+
+    def test_pedido_que_nao_se_le_levanta_e_nao_e_pulado(self):
+        # The screen's list shows such a request as unreadable and goes on; the export does not know whose records it
+        # holds, so it says so instead of leaving it out in silence.
+        meu = self.fx.criar(conta=CONTA)
+        pasta = self.root / f"casos/alpha/lai/{meu['id']}"
+        protocolo, = pasta.glob('*.json')
+        original = protocolo.read_bytes()
+        for estrago in (b'{ilegivel', json.dumps({**json.loads(original), 'sequencia': 2}).encode('utf-8')):
+            with self.subTest(estrago=estrago[:12]):
+                protocolo.write_bytes(estrago)
+                with self.assertRaises(ValueError):
+                    lai_registro.itens_da_conta(self.root, CONTA['id'], ['alpha'])
+        protocolo.write_bytes(original)
+        self.assertEqual(len(lai_registro.itens_da_conta(self.root, CONTA['id'], ['alpha'])), 1)
+        (self.root / 'casos/alpha/lai' / ('L' + 'b' * 32)).mkdir()  # a request's folder with no record in it
+        with self.assertRaises(ValueError):
+            lai_registro.itens_da_conta(self.root, CONTA['id'], ['alpha'])
+
+    def test_registro_sem_data_da_valueerror(self):
+        meu = self.fx.criar(conta=CONTA)
+        protocolo, = (self.root / f"casos/alpha/lai/{meu['id']}").glob('*.json')
+        evento = ler_json(protocolo)
+        del evento['em_utc']
+        protocolo.write_text(json.dumps(evento), encoding='utf-8')
+        with self.assertRaises(ValueError):
+            lai_registro.itens_da_conta(self.root, CONTA['id'], ['alpha'])
+
+    def test_entradas_invalidas(self):
+        self.conferir_entradas(lai_registro.itens_da_conta)
 
 
 class ConversasTest(redacoes.Redacoes, unittest.TestCase):

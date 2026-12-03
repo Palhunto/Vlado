@@ -181,7 +181,8 @@ def conta_propria(root, operation, data, principal, ip=None, origem=None, marca=
 # is neither here nor in its list of what stays out.
 MODULOS_DE_ITENS = ('apuracao', 'caderno', 'revisao_humana', 'conferencia_redacao', 'codex_apuracao', 'diligencias',
                     'evidencias', 'sugestoes_quadros',
-                    'dossies', 'dossie_tarjas', 'ocr_conferido', 'origens', 'outro_lado', 'publicacao')
+                    'dossies', 'dossie_tarjas', 'ocr_conferido', 'origens', 'outro_lado', 'publicacao',
+                    'lai_registro')
 _CAMPOS_DO_ITEM = ('tipo', 'caso', 'criado_em', 'id')
 MAX_ITENS_CRIADOS = 20000
 
