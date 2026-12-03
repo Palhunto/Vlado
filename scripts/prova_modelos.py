@@ -33,8 +33,8 @@ não imprime chave nenhuma; ela vai do servidor de API ao adaptador como numa pe
 
 --simulado: o ensaio, sem chave e sem rede. O provedor simulado da régua da árvore de cada configuração (testes/linha_de_base.py),
 no caso sintético dela, uma pasta temporária por configuração, com os modelos do lote acrescentados à lista permitida dessa pasta.
-A régua só simula a Anthropic: uma configuração da OpenAI é recusada no ensaio antes de tudo (falta à régua um cliente simulado
-da OpenAI, ClienteOpenAI).
+Com a OpenAI, o mesmo roteiro pela Responses API (testes/regua_openai.py: eventos de stream e a regra de cache da OpenAI), numa
+pasta de dados cujo provedor é a OpenAI. Uma árvore sem regua_openai.py recusa o ensaio da OpenAI antes de tudo.
 
 Saída: em --saida, resultado.json e tabela.md (custo por etapa e por faixa, trocas de modelo e o que regravaram) e, por
 configuração, as saídas da rodada (publicação, registros de uso e de execução).
@@ -63,6 +63,7 @@ MAXIMO_CONFIGURACOES = 20
 ESPERA = 3 * 3600  # seconds a round may take
 OPCIONAIS = ('codigo', 'raiz', 'caso', 'pergunta_arquivo', 'provedor', 'modelo')
 PROVEDORES = {'anthropic': 'Anthropic', 'openai': 'OpenAI'}
+REGUA_OPENAI = 'regua_openai.py'  # in the tree's testes: the linha de base's script by the Responses API (the rehearsal)
 MODULOS = ('codex_apuracao', 'comum', 'custo', 'inferencia_api', 'segredos')
 codex_apuracao = comum = custo = inferencia_api = segredos = ErroIA = None  # the product, from the tree that runs (``carregar``)
 
@@ -370,20 +371,27 @@ def tabela(resultado) -> str:
 
 # --- one configuration, in this process (this tree) -----------------------------------------------------------------------
 
-def _ensaio_raiz(pasta, nome, modelos):
+def _ensaio_raiz(pasta, nome, modelos, provedor='anthropic'):
     """(root, case, question, ruler) of the rehearsal: the synthetic case of the ruler of the tree that runs, in a folder of its
-    own, with the batch's models in its allowed list."""
+    own, with the batch's models in its allowed list. With OpenAI, the ruler is the tree's regua_openai (the same script, by the
+    Responses API, in a data folder whose provider is OpenAI); a tree without it refuses."""
     testes = Path(custo.__file__).resolve().parent.parent / 'testes'
     if str(testes) not in sys.path:
         sys.path.insert(1, str(testes))
     import linha_de_base as regua
+    if provedor != 'anthropic':
+        if not (testes / REGUA_OPENAI).is_file():
+            raise ValueError('O ensaio da OpenAI precisa da régua da OpenAI (testes/regua_openai.py), que esta árvore não tem: o ensaio '
+                             'desta configuração não roda.')
+        import regua_openai as regua
     root = Path(pasta) / nome
     root.mkdir()
     regua.montar(root)
     config = comum.ler_json(root / 'configuracao.json')
     permitidos = list(dict.fromkeys(custo.ler_orcamento(root)['modelos_permitidos'] + list(modelos)))
     comum.escrever_json(root / 'configuracao.json', {**config, 'orcamento': {**(config.get('orcamento') or {}), 'modelos_permitidos': permitidos}})
-    return root, regua.CASO, regua.PERGUNTA, regua
+    base = regua.regua if provedor != 'anthropic' else regua  # the linha de base itself
+    return root, base.CASO, base.PERGUNTA, regua
 
 
 def _commit(pasta) -> dict:
@@ -420,16 +428,15 @@ def uma(cfg, padrao, saida, limite_micro, gasto_micro, simulado, so_conferir=Fal
     with ExitStack() as pilha:
         if simulado:
             pasta = pilha.enter_context(tempfile.TemporaryDirectory(prefix='vlado-prova-ensaio-'))
-            root, caso, pergunta, regua = _ensaio_raiz(pasta, cfg['nome'], [m for _, m in por_etapa] + ([modelo] if modelo else []))
-            if provedor != 'anthropic' and not hasattr(regua, 'ClienteOpenAI'):
-                raise ValueError('O ensaio da OpenAI precisa de um cliente simulado da OpenAI na régua (testes/linha_de_base.py), e ela '
-                                 'só simula a Anthropic: o ensaio desta configuração não roda.')
-            for dono, nome in regua.PORTAS_DA_REDE:
-                pilha.enter_context(mock.patch.object(dono, nome, regua._sem_rede))
+            root, caso, pergunta, regua = _ensaio_raiz(pasta, cfg['nome'], [m for _, m in por_etapa] + ([modelo] if modelo else []),
+                                                       provedor)
+            base = regua.regua if provedor != 'anthropic' else regua  # the linha de base itself
+            for dono, nome in base.PORTAS_DA_REDE:
+                pilha.enter_context(mock.patch.object(dono, nome, base._sem_rede))
             pilha.enter_context(mock.patch.dict(os.environ))
             for nome in inferencia_api.CHAVES.values():
                 os.environ.pop(nome, None)
-            classe = regua.ServidorSimulado
+            classe = base.ServidorSimulado
         else:
             root = Path(cfg.get('raiz') or padrao['raiz']).resolve()
             caso = cfg.get('caso') or padrao['caso']
@@ -439,9 +446,14 @@ def uma(cfg, padrao, saida, limite_micro, gasto_micro, simulado, so_conferir=Fal
         if so_conferir:
             return {'nome': cfg['nome'], 'conferida': True}
         if simulado:  # the simulated client of this round only, after the checks
-            import provedor_anthropic
-            cliente = regua.Cliente(regua.PERFIS['sem_recusa'], regua.Medidor())
-            fabrica = lambda inferencia, chave: provedor_anthropic.ProvedorAnthropic(chave, cliente=cliente)  # noqa: E731
+            if provedor != 'anthropic':
+                import provedor_openai
+                cliente = regua.ClienteOpenAI(base.PERFIS['sem_recusa'])
+                fabrica = lambda inferencia, chave: provedor_openai.ProvedorOpenAI(chave, cliente=cliente)  # noqa: E731
+            else:
+                import provedor_anthropic
+                cliente = regua.Cliente(regua.PERFIS['sem_recusa'], regua.Medidor())
+                fabrica = lambda inferencia, chave: provedor_anthropic.ProvedorAnthropic(chave, cliente=cliente)  # noqa: E731
         teto = Teto(root, limite_micro, gasto_micro, arquivo_gasto)
         criar = lambda inferencia, chave: ProvedorComTeto(fabrica(inferencia, chave), teto)  # noqa: E731
         linha = rodar_uma(root, caso, pergunta, cfg['nome'], por_etapa, criar, classe, saida, teto, modelo=modelo)

@@ -557,9 +557,52 @@ class EnsaioTest(Pasta):
         self.assertIn('O gasto inclui estimativa de chamada cortada da OpenAI (P94).', tabela)
         self.assertEqual(tabela.count('Gasto: inclui estimativa'), 1)
 
-    def test_a_openai_no_ensaio_e_recusada_antes_de_tudo(self):
-        """The ruler simulates only Anthropic: nothing runs, not even the Anthropic configuration before it."""
-        with self.assertRaisesRegex(ValueError, 'o: O ensaio da OpenAI precisa de um cliente simulado da OpenAI'):
+    def test_a_openai_no_ensaio_pela_regua_da_openai(self):
+        """The same script by the Responses API, in a data folder whose provider is OpenAI: one ceiling for both providers."""
+        resultado, saida = self.ensaio([{'nome': 'a', 'modelos_por_etapa': {}}, {'nome': 'o', 'modelos_por_etapa': {}, 'provedor': 'openai'}])
+        a, o = resultado['configuracoes']
+        self.assertEqual((a['estado'], o['estado'], a['provedor'], o['provedor']), ('concluido', 'concluido', 'anthropic', 'openai'))
+        self.assertEqual((a['modelos'], o['modelos']), ([SONNET], ['gpt-6.1-sol']))
+        self.assertGreater(o['custo_micro_brl'], 0)
+        self.assertEqual(resultado['gasto_micro_brl'], a['custo_micro_brl'] + o['custo_micro_brl'])
+        self.assertNotIn('inclui_estimativa', resultado)
+        tabela = (saida / 'tabela.md').read_text(encoding='utf-8')
+        self.assertIn('## o: concluido\n\nModelos por etapa: nenhum (o da conversa em todas)\nProvedor: OpenAI\n', tabela)
+        registro = ler_json(next((saida / 'o/saidas').glob('api_uso_*.json')))
+        self.assertEqual((registro['modelo'], registro['custo']['preco_estimado']), ('gpt-6.1-sol', False))
+
+    def test_a_chamada_da_openai_cortada_no_ensaio_entra_pela_estimativa(self):
+        """P94 end to end: the stream of the 2nd call breaks after its first event; the product estimates it, the ceiling takes
+        the estimate, the round fails, the batch goes on and says the spend includes an estimate."""
+        import regua_openai
+        criar = regua_openai.ClienteOpenAI.create
+        vezes = []
+
+        class Cortado:
+            def __iter__(self):
+                yield SimpleNamespace(type='response.output_text.delta', delta='começo')
+                raise ConnectionError('a conexão caiu (sintético)')
+
+            def close(self):
+                pass
+
+        def create(cliente, **pedido):
+            vezes.append(pedido['model'])
+            return Cortado() if len(vezes) == 2 else criar(cliente, **pedido)
+        with mock.patch.object(regua_openai.ClienteOpenAI, 'create', create):
+            resultado, saida = self.ensaio([{'nome': 'o', 'modelos_por_etapa': {}, 'provedor': 'openai'},
+                                            {'nome': 'b', 'modelos_por_etapa': {}, 'provedor': 'openai'}])
+        o, b = resultado['configuracoes']
+        self.assertEqual((o['estado'], b['estado'], resultado.get('parou')), ('erro', 'concluido', None))
+        self.assertTrue(o['gasto_inclui_estimativa'] and resultado['inclui_estimativa'])
+        estimados = [r for r in map(ler_json, (saida / 'o/saidas').glob('api_uso_*.json')) if r.get('uso_estimado')]
+        self.assertEqual(len(estimados), 1)
+        self.assertGreaterEqual(resultado['gasto_micro_brl'], o['custo_micro_brl'] + b['custo_micro_brl'])
+        self.assertIn('Gasto: inclui estimativa', (saida / 'tabela.md').read_text(encoding='utf-8'))
+
+    def test_arvore_sem_a_regua_da_openai_recusa_o_ensaio_antes_de_tudo(self):
+        with mock.patch.object(prova, 'REGUA_OPENAI', 'regua_que_nao_existe.py'), \
+                self.assertRaisesRegex(ValueError, 'o: O ensaio da OpenAI precisa da régua da OpenAI'):
             self.ensaio([{'nome': 'a', 'modelos_por_etapa': {}}, {'nome': 'o', 'modelos_por_etapa': {}, 'provedor': 'openai'}])
         self.assertFalse((self.pasta / 'saida').exists())
 
