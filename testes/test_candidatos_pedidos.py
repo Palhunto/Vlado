@@ -6,6 +6,7 @@ antes ficam em test_candidatos_quadros. Agente sintético e provedor simulado; s
 """
 import copy
 import json
+import time
 import unittest
 from unittest import mock
 
@@ -366,9 +367,10 @@ class NomeNoTrechoTest(unittest.TestCase):
                 self.assertEqual(sq._no_trecho(nome, [trecho]), esta)
         self.assertTrue(sq._no_trecho('Alfa', ['outro', 'a Alfa']))
 
-    def um(self, tipo, campos, trechos):
+    def um(self, tipo, campos, trechos, visuais=()):
         item = {'chave': 'C1', 'tipo': tipo, 'achado_id': 'A001', 'evidencias': list(trechos), 'campos': campos}
-        data = {'achados': [{'id': 'A001', 'versoes': [{'versao': 1}]}], 'evidencias': [{'id': e, 'trecho': x} for e, x in trechos.items()],
+        data = {'achados': [{'id': 'A001', 'versoes': [{'versao': 1}]}],
+                'evidencias': [{'id': e, 'trecho': x, 'modo': 'visual' if e in visuais else 'indexada'} for e, x in trechos.items()],
                 'vinculos': [{'achado_id': 'A001', 'versao': 1, 'evidencia_id': e, 'papel': 'suporte'} for e in trechos]}
         aceitos, recusados = sq.conferir_pedidos([item], data)
         return (aceitos[0]['campos'] if aceitos else None), [r['codigo'] for r in recusados]
@@ -378,14 +380,25 @@ class NomeNoTrechoTest(unittest.TestCase):
             self.assertEqual(self.um(tipo, {'nome': 'Alfa'}, {'E001': 'nada', 'E002': 'a Alfa'})[1], [])
             self.assertEqual(self.um(tipo, {'nome': 'Alfa'}, {'E001': 'nada', 'E002': 'a Beta'}), (None, ['nome_fora_do_trecho']))
 
-    def test_a_evidencia_visual_nao_tem_trecho_para_conferir(self):
-        for trechos in ({'E001': ''}, {'E001': '  '}, {'E001': 'nada', 'E002': ''}):
-            campos, recusados = self.um('pessoa', {'nome': 'Alfa', 'variantes': ['Beta']}, trechos)
-            self.assertEqual((campos, recusados), ({'nome': 'Alfa', 'variantes': ['Beta']}, []))
+    def test_so_a_evidencia_com_trecho_de_texto_prova(self):
+        """B2: the trecho the model wrote for an image proves nothing; a candidate with no text evidence is refused."""
+        so_imagem = ({'E001': ''}, {'E001': '  '}, {'E001': 'a Alfa'}, {'E001': 'a Alfa', 'E002': ''})
+        for trechos in so_imagem:
+            for tipo, campos in (('pessoa', {'nome': 'Alfa'}), ('organizacao', {'nome': 'Alfa'}), ('hipotese', {'enunciado': 'Alfa assinou.'}),
+                                 ('acontecimento', {'descricao': 'x', 'datas': [{'tipo': 'fato', 'valor': '2025', 'fonte': 0}]})):
+                with self.subTest(trechos=trechos, tipo=tipo):
+                    self.assertEqual(self.um(tipo, campos, trechos, visuais=('E001', 'E002')), (None, ['sem_trecho_de_texto']))
+        # Text and image: the name, its variants and the date only against the text.
+        self.assertEqual(self.um('pessoa', {'nome': 'Alfa'}, {'E001': 'nada', 'E002': 'a Alfa'}, visuais=('E002',)), (None, ['nome_fora_do_trecho']))
+        campos, recusados = self.um('pessoa', {'nome': 'Alfa', 'variantes': ['Beta']}, {'E001': 'a Alfa', 'E002': 'a Beta'}, visuais=('E002',))
+        self.assertEqual((campos, recusados), ({'nome': 'Alfa', 'variantes': []}, ['variante_fora_do_trecho']))
         data = {'tipo': 'fato', 'valor': '2025-03-03', 'fonte': 1}
-        self.assertEqual(self.um('acontecimento', {'descricao': 'x', 'datas': [data]}, {'E001': 'nada', 'E002': ''})[1], [])
-        self.assertEqual(self.um('acontecimento', {'descricao': 'x', 'datas': [{**data, 'fonte': 0}]}, {'E001': 'nada', 'E002': ''})[1],
-                         ['data_fora_do_trecho'])
+        trechos = {'E001': 'em 03/03/2025', 'E002': 'em 03/03/2025'}
+        self.assertEqual(self.um('acontecimento', {'descricao': 'x', 'datas': [data]}, trechos, visuais=('E002',))[1], ['data_fora_do_trecho'])
+        self.assertEqual(self.um('acontecimento', {'descricao': 'x', 'datas': [{**data, 'fonte': 0}]}, trechos, visuais=('E002',))[1], [])
+        # A passage that is not text (a list, a number, nothing) is no passage, and nothing raises.
+        for ruim in (['a Alfa'], 7, None):
+            self.assertEqual(self.um('pessoa', {'nome': 'Alfa'}, {'E001': ruim}), (None, ['sem_trecho_de_texto']))
 
     def test_a_data_e_a_da_evidencia_que_ela_cita_e_todas_tem_de_estar(self):
         trechos = {'E001': 'em 03/03/2025', 'E002': 'até 2026'}
@@ -396,15 +409,60 @@ class NomeNoTrechoTest(unittest.TestCase):
         self.assertEqual(datas(('2025-03-03', 1)), ['data_fora_do_trecho'])
         self.assertEqual(datas(('2025-03-03', 0), ('2027', 1)), ['data_fora_do_trecho'])
 
-    def test_a_precisao_e_a_do_trecho_ou_menor_e_a_aproximada_pede_o_ano(self):
+    def test_a_data_confere_na_precisao_do_valor_e_a_aproximada_nao_alarga(self):
         for valor, aproximada, trecho, esta in (
                 ('2025', False, 'em 03/03/2025', True), ('2025-03', False, 'em 03/03/2025', True), ('2025-03-03', False, 'em 03/03/2025', True),
                 ('2025-03-04', False, 'em 03/03/2025', False), ('2025-03-03', False, 'em março de 2025', False),
                 ('2025-03', False, 'em março de 2025', True), ('2025-03', False, 'no ano de 2025', False), ('2025', False, 'no ano de 2025', True),
-                ('2025-1', False, 'em 10/2025', False), ('2025-03-03', True, 'no ano de 2025', True), ('2025-03', True, 'em 2024', False),
-                ('2025', True, 'sem data', False), ('2026', True, 'em 03/03/2025', False)):
+                ('2025-1', False, 'em 10/2025', False), ('2025-03-03', True, 'no ano de 2025', False), ('2025-03', True, 'no ano de 2025', False),
+                ('2025-03', True, 'em 2024', False), ('2025', True, 'no ano de 2025', True), ('2025', True, 'sem data', False),
+                ('2026', True, 'em 03/03/2025', False), ('2025-07-19', True, 'contrato firmado em 2025', False)):
             with self.subTest(valor=valor, aproximada=aproximada, trecho=trecho):
                 self.assertEqual(sq._data_no_trecho({'valor': valor, 'aproximada': aproximada}, trecho), esta)
+
+
+class LigacaoTest(unittest.TestCase):
+    """R2: the two ends of a link in the text passages the link itself cites."""
+
+    def conferir(self, trecho_da_ligacao, variantes=()):
+        trechos = {'E001': 'a Alfa assinou', 'E002': 'a Beta Ltda. contratou', 'E003': trecho_da_ligacao}
+        lista = [{'chave': 'C1', 'tipo': 'pessoa', 'achado_id': 'A001', 'evidencias': ['E001'], 'campos': {'nome': 'Alfa'}},
+                 {'chave': 'C2', 'tipo': 'organizacao', 'achado_id': 'A001', 'evidencias': ['E002'],
+                  'campos': {'nome': 'Beta Ltda.', 'variantes': list(variantes)}},
+                 {'chave': 'C3', 'tipo': 'ligacao', 'achado_id': 'A001', 'evidencias': ['E003'], 'campos': {'de': 'C1', 'para': 'C2', 'tipo': 'sócia'}}]
+        trechos['E002'] += ' ' + ' '.join(variantes)
+        data = {'achados': [{'id': 'A001', 'versoes': [{'versao': 1}]}], 'evidencias': [{'id': e, 'trecho': x} for e, x in trechos.items()],
+                'vinculos': [{'achado_id': 'A001', 'versao': 1, 'evidencia_id': e, 'papel': 'suporte'} for e in trechos]}
+        aceitos, recusados = sq.conferir_pedidos(lista, data)
+        return [c['chave'] for c in aceitos], [(r['chave'], r['codigo']) for r in recusados]
+
+    def test_as_duas_pontas_no_trecho_da_ligacao(self):
+        self.assertEqual(self.conferir('a Alfa é sócia da Beta Ltda.'), (['C1', 'C2', 'C3'], []))
+        for trecho in ('a Alfa assinou sozinha', 'a Beta Ltda. contratou', 'nenhuma das duas'):
+            with self.subTest(trecho=trecho):
+                self.assertEqual(self.conferir(trecho), (['C1', 'C2'], [('C3', 'ponta_fora_do_trecho')]))
+        # An end may be there by one of its kept variants.
+        self.assertEqual(self.conferir('a Alfa é sócia da BL', variantes=['BL']), (['C1', 'C2', 'C3'], []))
+
+
+class TempoTest(unittest.TestCase):
+    def test_cada_trecho_e_lido_uma_vez(self):
+        """R3: 40 candidates of 10 dates citing one long passage read it once, not once per date."""
+        frase = ' '.join(f'Ato de {k + 1:02d}/01/20{k + 10} e de {k + 1} de março de 20{k + 10}.' for k in range(10)) + ' '
+        trecho = (frase * (60000 // len(frase) + 1))[:60000]
+        data = {'achados': [{'id': 'A001', 'versoes': [{'versao': 1}]}], 'evidencias': [{'id': 'E001', 'trecho': trecho}],
+                'vinculos': [{'achado_id': 'A001', 'versao': 1, 'evidencia_id': 'E001', 'papel': 'suporte'}]}
+        lista = [{'chave': f'C{n}', 'tipo': 'acontecimento', 'achado_id': 'A001', 'evidencias': ['E001'],
+                  'campos': {'descricao': 'x', 'datas': [{'tipo': 'fato', 'valor': f'20{k + 10}-01-{k + 1:02d}', 'fonte': 0} for k in range(10)]}}
+                 for n in range(1, 41)]
+        lidas = []
+        original = sq.datas_do_trecho
+        with mock.patch.object(sq, 'datas_do_trecho', side_effect=lambda x: lidas.append(1) or original(x)):
+            inicio = time.perf_counter()
+            aceitos, recusados = sq.conferir_pedidos(lista, data)
+            gasto = time.perf_counter() - inicio
+        self.assertEqual((len(aceitos), recusados, len(lidas)), (40, [], 1))
+        self.assertLess(gasto, 30)
 
 
 class DatasDoTrechoTest(unittest.TestCase):
@@ -436,11 +494,24 @@ class DatasDoTrechoTest(unittest.TestCase):
     def test_as_duas_pontas_de_um_periodo(self):
         for texto, pontas in (
                 ('de 03/03/2025 a 02/03/2026', {'2025-03-03', '2026-03-02'}), ('de 3 a 10 de março de 2025', {'2025-03-03', '2025-03-10'}),
-                ('de 3 até 10 de março de 2025', {'2025-03-03', '2025-03-10'}), ('3 e 10 de março de 2025', {'2025-03-03', '2025-03-10'}),
+                ('de 3 até 10 de março de 2025', {'2025-03-03', '2025-03-10'}), ('nos dias 3 e 10 de março de 2025', {'2025-03-03', '2025-03-10'}),
+                ('entre 3 e 10 de março de 2025', {'2025-03-03', '2025-03-10'}),
                 ('de 3 de março a 10 de abril de 2025', {'2025-03-03', '2025-04-10'}), ('de março a junho de 2025', {'2025-03', '2025-06'}),
                 ('mar/jun 2025', {'2025-03', '2025-06'}), ('de mar/2025 a jun/2026', {'2025-03', '2026-06'}), ('de 2024 a 2026', {'2024', '2026'})):
             with self.subTest(texto=texto):
                 self.assertLessEqual(pontas, sq.datas_do_trecho(texto))
+
+    def test_o_numero_vizinho_nao_vira_dia(self):
+        """R1: read as written; a number before a day is not the start of a period without "de", "entre" or "dias"."""
+        for texto, dia in (('Cláusula 5, 10 de março de 2025', '2025-03-10'), ('item 7 e 12 de maio de 2024', '2024-05-12'),
+                           ('art. 3 ou 15 de junho de 2023', '2023-06-15'), ('fls. 12-13 de março de 2025', '2025-03-13'),
+                           ('R$ 20 - 10 de março de 2025', '2025-03-10'), ('3 e 10 de março de 2025', '2025-03-10'),
+                           ('lote 3, 10 de março de 2025', '2025-03-10'), ('prazo de 5, 10 de março de 2025', '2025-03-10'),
+                           ('de 3 ou 15 de junho de 2023', '2023-06-15')):
+            with self.subTest(texto=texto):
+                self.assertEqual(sq.datas_do_trecho(texto), {dia, dia[:7]})
+        # Between a day with its month and the next, a comma is not "a": the first date is read alone.
+        self.assertEqual(sq.datas_do_trecho('3 de março, 10 de abril de 2025'), {'2025-04-10', '2025-04'})
 
     def test_o_que_nao_e_data(self):
         for texto in ('31/02/2025', '00/03/2025', '03/13/2025', '31/04/25', 'Contrato 041/2025', 'Ofício 12/2025',
@@ -529,7 +600,7 @@ class ExemploTest(unittest.TestCase):
         self.assertEqual([por_chave[ligacao[p]]['tipo'] for p in ('de', 'para')], ['pessoa', 'organizacao'])
         datas = [d for c in itens if c['tipo'] == 'acontecimento' for d in c['campos']['datas']]
         self.assertEqual({len(d['valor']) for d in datas}, {4, 7, 10})  # year, month and day
-        self.assertTrue(any(d['aproximada'] for d in datas))
+        self.assertFalse(any(d['aproximada'] for d in datas))  # B1: the example does not lean on it
         periodo = next(c for c in itens if len(c['campos'].get('datas', [])) == 2)
         self.assertEqual([d['tipo'] for d in periodo['campos']['datas']], ['vigencia_inicio', 'vigencia_fim'])
         self.assertEqual([d['fonte'] for d in periodo['campos']['datas']], [0, 1])  # each end from its own evidence
@@ -538,7 +609,10 @@ class ExemploTest(unittest.TestCase):
     def test_o_pedido_diz_para_nao_copiar_e_para_dizer_o_motivo(self):
         formato = blocos()['formato:sintese']
         for frase in ('não copie nome, data nem ID dele', '"candidatos":[] e, em sem_candidatos, o motivo', 'de 20 a 500 caracteres',
-                      'Não invente candidato para preencher a lista', 'e a síntese segue', 'não está no trecho da evidência que ele cita',
+                      'Não invente candidato para preencher a lista', 'e a síntese segue', 'não está no trecho de texto que ele cita',
+                      'pelo menos uma evidência com trecho de texto: a leitura de imagem não conta', 'a que fonte aponta',
+                      'de 1 a 5 por candidato', 'Até 10 datas por acontecimento e 20 variantes por nome',
+                      'ou de contexto quando a data é declarada_por_fonte', 'nos trechos que a própria ligação cita',
                       'Escreva o nome como está no trecho', 'uma pessoa confirma, corrige ou descarta'):
             self.assertIn(frase, formato)
         self.assertNotIn('"candidatos":[]}', formato)

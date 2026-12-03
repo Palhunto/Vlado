@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import date
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -157,7 +158,10 @@ def _alternativas(nomes):
 _M, _A = _alternativas(_MESES), r'(?:19|20)\d\d|' + _alternativas(_ANOS)
 _D = _alternativas(_DIAS)
 _DE = r'(?:\s*(?:/|-|\.|,)\s*|\s+(?:de\s+|do\s+ano\s+de\s+|of\s+)?)'  # between the parts of a date with the month written
-_ATE = r'\s*(?:\ba\b|\bate\b|\be\b|\bou\b|-|,)\s*'  # between the two ends of a period
+_ATE = r'\s*(?:\ba\b|\bate\b|\be\b|-)\s*'  # between the two ends of a period
+# A period of days of one month only after "de", "entre" or "dias": a number before them is not a day ("Cláusula 5, 10 de março",
+# "item 7 e 12 de maio" are the 10th and the 12th, and nothing else).
+_PERIODO = r'\b(?:de|entre|dias)\s+'
 _INTEIRO = r'(?!\s+e\s+(?:um|dois|tres|quatro|cinco|seis|sete|oito|nove)\b)'  # "trinta e um" is one day, not two
 _FIM = r'(?![\w])'
 _DATA_COM_MES = re.compile(rf'\b({_D})(?:o|a|st|nd|rd|th)?\b(?:\s+dias?)?(?:\s+do\s+mes)?{_DE}({_M})\b{_DE}({_A}){_FIM}')
@@ -166,7 +170,7 @@ _MES_E_ANO = re.compile(rf'\b({_M})\b{_DE}({_A}){_FIM}')
 _NUMERICA = re.compile(r'(?<![\d/.\-])(\d{1,2})([/.\-])(\d{1,2})\2(\d{4})(?![\d/]|[.\-]\d)')
 _NUMERICA_CURTA = re.compile(r'(?<![\d/.\-])(\d{1,2})([/\-])(\d{1,2})\2(\d{2})(?![\d/]|[.\-]\d)')
 _ANO_PRIMEIRO = re.compile(r'(?<![\d/.\-])((?:19|20)\d\d)([/.\-])(\d{1,2})\2(\d{1,2})(?![\d/]|[.\-]\d)')
-_DIAS_DO_MES = re.compile(rf'\b({_D}){_INTEIRO}o?{_ATE}({_D})o?{_DE}({_M})\b{_DE}({_A}){_FIM}')
+_DIAS_DO_MES = re.compile(rf'{_PERIODO}({_D}){_INTEIRO}o?{_ATE}({_D})o?{_DE}({_M})\b{_DE}({_A}){_FIM}')
 _DIA_E_MES = re.compile(rf'\b({_D})o?{_DE}({_M}){_ATE}({_D})o?{_DE}({_M})\b{_DE}({_A}){_FIM}')
 _MESES_DO_ANO = re.compile(rf'\b({_M})\.?(?:{_ATE}|\s*/\s*)({_M})\b{_DE}({_A}){_FIM}')
 _ANO_SOLTO = re.compile(r'(?<![\w/.,\-$])(?<!\$ )((?:19|20)\d\d)(?:\s*[/\-]\s*((?:19|20)\d\d))?(?!\w|[.,/\-]\d)')
@@ -188,10 +192,10 @@ def datas_do_trecho(trecho):
     def ano(valor):
         return _ANOS.get(valor) or int(valor)
 
-    lidas = []  # where a date was read: its year is not also a year alone
+    lidas = bytearray(len(texto))  # where a date was read: its year is not also a year alone (a map, not a list: linear time)
 
     def junta(achado, a, m=None, d=None):
-        lidas.append(achado.span())
+        lidas[achado.start():achado.end()] = bytes([1]) * (achado.end() - achado.start())
         try:
             date(a, 1 if m is None else m, 1 if d is None else d)  # a day or month 0 does not exist
         except ValueError:
@@ -216,7 +220,7 @@ def datas_do_trecho(trecho):
     for m in _MESES_DO_ANO.finditer(texto):  # de março a junho de 2025
         junta(m, ano(m[3]), _MESES[m[1]])
     for m in _ANO_SOLTO.finditer(texto):  # not the one of an act's number (041/2025) nor of a sum
-        if any(inicio < m.end() and m.start() < fim for inicio, fim in lidas):
+        if lidas.find(1, m.start(), m.end()) != -1:
             continue
         for valor in m.groups():
             if valor:
@@ -228,33 +232,38 @@ def _palavras(texto):
     return f" {' '.join(re.findall(r'[^\W_]+', _sem_acento(texto)))} "
 
 
-def _no_trecho(nome, trechos):
+def _no_trecho(nome, trechos, palavras=_palavras):
     alvo = _palavras(nome)
-    return len(alvo.strip()) >= 2 and any(alvo in _palavras(t) for t in trechos)
+    return len(alvo.strip()) >= 2 and any(alvo in palavras(t) for t in trechos)
 
 
-def _data_no_trecho(data, trecho):
-    achadas = datas_do_trecho(trecho)
-    if data['aproximada']:
-        return any(a[:4] == data['valor'][:4] for a in achadas)
-    return any(a == data['valor'] or a.startswith(data['valor'] + '-') for a in achadas)
+def _data_no_trecho(data, trecho, datas=datas_do_trecho):
+    """The date in the passage at the precision its value has (a year alone is 'AAAA'); ``aproximada`` does not widen it (B1)."""
+    return any(a == data['valor'] or a.startswith(data['valor'] + '-') for a in datas(trecho))
 
 
-def _fora_do_trecho(cand, textos, exemplos):
-    """(code, reason) when what the candidate says is not in the passage it cites, else None. An evidence read in the image has no
-    passage to check, and the candidate goes on as the model gave it (when it has one, it is what the model transcribed, which the
-    publication does not hold against the image); so does what no rule can check (the kind of relation and the sense of a
-    hypothesis)."""
+def _de_texto(evidencia):
+    """The passage of an evidence read as text; '' for one read in the image, whose ``trecho`` the model wrote and the
+    publication does not hold against the image (B2)."""
+    trecho = evidencia.get('trecho') if evidencia.get('modo') != 'visual' else ''
+    return trecho.strip() if isinstance(trecho, str) else ''
+
+
+def _fora_do_trecho(cand, textos, exemplos, palavras=_palavras, datas=datas_do_trecho):
+    """(code, reason) when what the candidate says is not in the text passages it cites, else None. What no rule can check (the
+    kind of relation and the sense of a hypothesis) goes on as the model gave it."""
     citados = [textos.get(e, '') for e in cand['evidencias']]
+    if not any(citados):
+        return 'sem_trecho_de_texto', 'O candidato precisa de pelo menos uma evidência com trecho de texto; a leitura de imagem não conta.'
     campos = cand['campos']
     if cand['tipo'] in ('pessoa', 'organizacao'):
-        if all(citados) and not _no_trecho(campos['nome'], citados):
-            return 'nome_fora_do_trecho', 'O nome não está no trecho de nenhuma evidência citada.'
+        if not _no_trecho(campos['nome'], [c for c in citados if c], palavras):
+            return 'nome_fora_do_trecho', 'O nome não está no trecho de texto de nenhuma evidência citada.'
     elif cand['tipo'] == 'acontecimento':
         for data in campos['datas']:
             trecho = citados[data['fonte']]
-            if trecho and not _data_no_trecho(data, trecho):
-                return 'data_fora_do_trecho', f'A data {data["valor"]} não está no trecho da evidência que a dá.'
+            if not trecho or not _data_no_trecho(data, trecho, datas):
+                return 'data_fora_do_trecho', f'A data {data["valor"]} não está no trecho de texto da evidência que fonte aponta.'
     elif cand['tipo'] == 'hipotese' and _palavras(campos['enunciado']) in exemplos:
         return 'copia_do_exemplo', 'O enunciado é o do exemplo do pedido.'
     return None
@@ -272,17 +281,19 @@ def enunciados_do_exemplo(instrucoes):
 
 
 def _conferir_trechos(aceitos, data, exemplos):
-    """What passes the passage, with the variants it has; the rest refused, and the link that lost an end with it."""
-    textos = {e['id']: (e.get('trecho') or '').strip() for e in data['evidencias']}
+    """What passes the passage, with the variants it has; the rest refused, and the link that lost an end with it or whose ends
+    are not in the passages it cites. Each passage is read once (R3)."""
+    textos = {e['id']: _de_texto(e) for e in data['evidencias']}
+    palavras, datas = lru_cache(maxsize=None)(_palavras), lru_cache(maxsize=None)(datas_do_trecho)
     fica, recusados = {}, []
     for cand in aceitos:
-        motivo = _fora_do_trecho(cand, textos, exemplos)
+        motivo = _fora_do_trecho(cand, textos, exemplos, palavras, datas)
         if motivo:
             recusados.append({'chave': cand['chave'], 'codigo': motivo[0], 'motivo': motivo[1]})
             continue
-        citados = [textos.get(e, '') for e in cand['evidencias']]
-        if cand['tipo'] in ('pessoa', 'organizacao') and all(citados):
-            variantes = [v for v in cand['campos']['variantes'] if _no_trecho(v, citados)]
+        citados = [textos[e] for e in cand['evidencias'] if textos.get(e)]
+        if cand['tipo'] in ('pessoa', 'organizacao'):
+            variantes = [v for v in cand['campos']['variantes'] if _no_trecho(v, citados, palavras)]
             if len(variantes) < len(cand['campos']['variantes']):
                 recusados.append({'chave': cand['chave'], 'codigo': 'variante_fora_do_trecho',
                                   'motivo': 'O candidato ficou, sem a variante que não está no trecho.'})
@@ -293,6 +304,13 @@ def _conferir_trechos(aceitos, data, exemplos):
             del fica[cand['chave']]
             recusados.append({'chave': cand['chave'], 'codigo': 'ponta_invalida',
                               'motivo': 'As pontas da ligação são duas pessoas ou organizações aceitas desta lista.'})
+            continue
+        citados = [textos[e] for e in cand['evidencias'] if textos.get(e)]
+        pontas = [fica[cand['campos'][lado]]['campos'] for lado in ('de', 'para')]
+        if not all(any(_no_trecho(n, citados, palavras) for n in (p['nome'], *p['variantes'])) for p in pontas):
+            del fica[cand['chave']]
+            recusados.append({'chave': cand['chave'], 'codigo': 'ponta_fora_do_trecho',
+                              'motivo': 'As duas pontas da ligação precisam estar no trecho de texto das evidências que ela cita.'})
     return list(fica.values()), recusados
 
 
