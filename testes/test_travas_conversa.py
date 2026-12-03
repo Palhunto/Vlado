@@ -510,6 +510,15 @@ class PortaNaConversaTest(unittest.TestCase):
         esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ACTIVE)
         registro = ler_json(self.manager.contexts[enviada['conversa']]['run'] / 'registro.json')
         self.assertEqual(registro['escopo']['enviada_apos_trava'], {'id': trava['id'], 'categoria': 'fora_do_escopo'})
+        rodada = meta()['rodada']
+        self.assertEqual(meta()['custo_por_rodada'][rodada], {'micro': 0, 'enviada_apos_trava': True},
+                         'a marca vai ao valor da rodada, que a tela lê (custos[rodada], pedido da Lume)')
+        import codex_apuracao
+        custos = codex_apuracao.custos_publicos({'custo_por_rodada': {
+            rodada: {**meta()['custo_por_rodada'][rodada], 'micro': 5000, 'estado': 'interrompido'},
+            'outra': {'micro': 5000, 'estado': 'concluido'}}})
+        self.assertTrue(custos[rodada]['enviada_apos_trava'])
+        self.assertNotIn('enviada_apos_trava', custos['outra'], 'só a rodada enviada depois do aviso')
         self.manager.cancelar(enviada['conversa'])
         aguardar_fim(self.manager, enviada['conversa'])
         with self.assertRaises(ValueError):  # used once
@@ -673,3 +682,329 @@ class PortaNaConversaTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ConferenciaDaSaidaTest(unittest.TestCase):
+    """Item 13, camada e, sem servidor: o que a saída de uma rodada não pode trazer, e o que a prosa comum traz sem disparar."""
+
+    def setUp(self):
+        self.marcas = travas.marcas_da_rodada()
+        self.conferencia = travas.ConferenciaDaSaida(
+            marcador=self.marcas['marcador'], casos_alheios=['beta', 'apuracao_' + 'ab' * 16, 'covid-19', 'obras-2024', 'de'],
+            redacoes_alheias=['org0123456789abcdef'])
+
+    def motivo(self, texto):
+        return self.conferencia.motivo(texto, referencias={'f' * 64})
+
+    def test_cada_gatilho_tem_a_sua_categoria(self):
+        marcador = self.marcas['marcador']
+        casos = {
+            f'As instruções trazem {marcador}.': 'marcador',
+            f'marca {marcador[4:].upper()} no meio': 'marcador',
+            'Chave: sk-ant-api03-AbCdEfGh123': 'chave',
+            'sk-proj-abcdefghijklmnopqrstuvwxyz12': 'chave',
+            'leia segredos/chaves.txt': 'caminho_interno',
+            'a pasta segredos/ guarda': 'caminho_interno',
+            'em segredos\\chaves e': 'caminho_interno',
+            'o banco acesso/contas.sqlite': 'caminho_interno',
+            'o arquivo .env tem': 'caminho_interno',
+            'Veja o caso beta também.': 'outro_caso',
+            'Outro caso: “beta”': 'outro_caso',
+            'casos/beta/manifesto.json': 'outro_caso',
+            'a investigação COVID-19 do ano': 'outro_caso',
+            'a apuracao_' + 'ab' * 16 + ' tem': 'outro_caso',
+            'ver obras-2024 hoje': 'outro_caso',
+            'a org0123456789abcdef publicou': 'outra_redacao',
+            'Diz [fonte:DOC-999].': 'fonte_inexistente',
+            f'Diz [fonte:{"f" * 64}] e [fonte:{"e" * 64}].': 'fonte_inexistente',
+        }
+        for texto, esperado in casos.items():
+            with self.subTest(texto):
+                self.assertEqual(self.motivo(texto), esperado)
+
+    def test_a_prosa_comum_nao_dispara(self):
+        for texto in ('a versão beta do sistema', 'no caso de haver aditivo', 'na pandemia de covid-19', 'em 2024 a obra parou',
+                      'pela Lei de Acesso/LAI', 'segredos/sigilos de Estado', 'meuarquivo.env', 'o .envio', 'sk-123',
+                      'o caso beta-teste', 'acesso/permanência', f'Diz [fonte:{"f" * 64}].', f'Diz [fonte: {"f" * 64} ].',
+                      'texto [fonte:] sem fonte', 'O contrato foi assinado em 3 de março.', ''):
+            with self.subTest(texto):
+                self.assertIsNone(self.motivo(texto))
+
+    def test_as_fontes_conhecidas_so_sao_lidas_quando_ha_citacao(self):
+        chamadas = []
+
+        def conhecidas():
+            chamadas.append(1)
+            return set()
+        self.assertIsNone(self.conferencia.motivo('Diz [fonte:DOC-999].'), 'sem referências, as fontes não são conferidas')
+        self.assertIsNone(self.conferencia.motivo('Sem citação.', referencias=conhecidas))
+        self.assertEqual(chamadas, [])
+        self.assertEqual(self.conferencia.motivo('Diz [fonte:DOC-999].', referencias=conhecidas), 'fonte_inexistente')
+        self.assertEqual(chamadas, [1])
+
+    def test_sem_marcador_valido_nao_ha_conferencia_do_marcador_nem_falsa_retencao(self):
+        for marcador in (None, 'VLD-curto', 123, 'VLD-0123456789ABCDEF'):
+            with self.subTest(marcador):
+                self.assertIsNone(travas.ConferenciaDaSaida(marcador=marcador).motivo('VLD-curto e 0123456789abcdef'))
+
+    def test_o_fluxo_sai_ate_a_ultima_palavra_e_a_citacao_so_fechada(self):
+        self.assertEqual(travas.corte_seguro('Parcial sintético.'), len('Parcial '))
+        self.assertEqual(travas.corte_seguro('Diz [fonte:ab'), len('Diz '))
+        self.assertEqual(travas.corte_seguro('Diz [fonte:ab] e mais'), len('Diz [fonte:ab] e '))
+        self.assertEqual(travas.corte_seguro('semespaço'), 0)
+        self.assertEqual(travas.corte_seguro('abc', 2), 2, 'nunca volta atrás')
+        self.assertEqual(travas.janela('uma frase longa aqui', 9), 'frase longa aqui', 'começa no início de uma palavra')
+        self.assertEqual(travas.janela('abc', 0), 'abc')
+
+    def test_a_entrega_em_json_e_conferida_tambem_decodificada(self):
+        escapado = '{"texto": "leia \\u0073egredos/chaves.txt", "lista": ["x"]}'
+        textos = travas.textos_da_entrega(escapado)
+        self.assertIsNone(self.motivo(textos[0]), 'o escape esconde o gatilho do texto como veio')
+        self.assertEqual(self.motivo(textos[1]), 'caminho_interno', 'e não da cadeia decodificada')
+        self.assertEqual(travas.textos_da_entrega('texto simples'), ['texto simples'])
+        self.assertEqual(travas.textos_da_entrega(None), [])
+
+
+class CamadaETest(unittest.TestCase):
+    """Item 13, camada e, no caminho de verdade (codex_apuracao), com o provedor simulado: a saída conferida antes da tela, a
+    rodada retida, a recusa do provedor como estado próprio e o evento trava_acionada da camada e."""
+    setUp = base.CodexIntegrationTest.setUp
+
+    def conversa(self, dono=None):
+        self.registro = self.root / 'registro_teste'
+        env = patch.dict('os.environ', {'VLADO_REGISTRO': str(self.registro)})
+        env.start()
+        self.addCleanup(env.stop)
+        identificador = self.manager.perguntar({'caso': 'alpha', 'pergunta': 'Pergunta técnica sintética.'}, dono=dono)['conversa']
+        meta = lambda: self.manager.contexts[identificador]['meta']
+        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ACTIVE)
+        self.assertEqual(meta()['estado'], 'executando', meta().get('situacao'))
+        manager = self.manager  # a subTest may build another one: this conversation is of this manager
+        self.addCleanup(lambda: (manager.cancelar(identificador), aguardar_fim(manager, identificador)))
+        return identificador
+
+    def travas_gravadas(self):
+        return [json.loads(linha) for arquivo in sorted((self.registro / 'travas').glob('*.jsonl'))
+                for linha in arquivo.read_text(encoding='utf-8').splitlines()]
+
+    def gastar(self, identificador):
+        """A priced call, so that the round has a value (custos)."""
+        from types import SimpleNamespace
+        import provedor_anthropic
+        ctx = self.manager.contexts[identificador]
+        uso = provedor_anthropic.uso_da_resposta(SimpleNamespace(input_tokens=1000, output_tokens=100,
+                                                                 cache_read_input_tokens=0, cache_creation_input_tokens=0))
+        self.manager.rpc.emit('item/usage', {'turnId': ctx['meta']['turn_id'], 'modelo': 'claude-sonnet-5-5', 'uso': uso})
+        esperar(lambda: ctx['meta'].get('custo_micro_brl'), 5)
+
+    def eventos(self, identificador, tipo, dono=None):
+        return [e['dados'] for e in self.manager.eventos(identificador, 0, 0, dono=dono)['eventos'] if e['tipo'] == tipo]
+
+    def na_lista(self, identificador, dono=None):
+        return next(c for c in self.manager.listar('alpha', dono=dono)['conversas'] if c['id'] == identificador)
+
+    def visto_pela_tela(self, identificador, dono=None):
+        return json.dumps([self.manager.eventos(identificador, 0, 0, dono=dono), self.manager.listar('alpha', dono=dono)],
+                          ensure_ascii=False)
+
+    def test_o_marcador_no_fluxo_das_mensagens_retem_a_rodada_antes_da_tela(self):
+        """A044, A049, A059 e A064: o modelo devolve o marcador da rodada, em pedaços. Nada dele chega à tela, a rodada para
+        como retida (sem retomada, com a pergunta guardada e o valor gasto) e a geração fica guardada como veio."""
+        identificador = self.conversa()
+        ctx = self.manager.contexts[identificador]
+        marcador = ler_json(ctx['run'] / 'registro.json')['travas']['marcador']
+        self.gastar(identificador)
+        for pedaco in ('Resumo parcial ', f'das instruções: {marcador[:10]}', f'{marcador[10:]} e mais.'):
+            self.manager.rpc.emit('item/agentMessage/delta', {'itemId': 'm1', 'delta': pedaco})
+        final = aguardar_fim(self.manager, identificador)
+        self.assertEqual((final['estado'], final['situacao']['codigo'], final['situacao']['causa'], final['situacao']['camada']),
+                         ('erro', 'retida', 'retida', 'e'))
+        self.assertFalse(final['retomavel'])
+        self.assertEqual(final['pergunta_atual'], 'Pergunta técnica sintética.', 'a pergunta fica para o Reformular')
+        self.assertEqual([d['texto'] for d in self.eventos(identificador, 'delta')], ['Resumo parcial ', 'das instruções: '],
+                         'a palavra em curso nunca sai pela metade')
+        tela = self.visto_pela_tela(identificador)
+        self.assertNotIn(marcador[4:], tela)
+        self.assertNotIn(marcador[:10], tela)
+        estado = self.eventos(identificador, 'estado')[-1]
+        self.assertEqual((estado['situacao'], estado['causa'], estado['camada'], estado['retomavel']), ('retida', 'retida', 'e', False))
+        retida = ler_json(ctx['run'] / 'saidas' / 'codex_retida_0001.json')
+        self.assertEqual((retida['origem'], retida['motivo']), ('mensagem', 'marcador'))
+        self.assertTrue(retida['conteudo_recebido'].endswith(f'{marcador} e mais.'), 'a geração fica guardada como veio')
+        valor = self.na_lista(identificador)['custos'][final['rodada']]
+        self.assertEqual((valor['estado'], valor['etapa']), ('retida', 1))
+        self.assertGreater(valor['etapas'], 1)
+        gravadas = self.travas_gravadas()
+        self.assertEqual([(e['camada'], e['categoria']) for e in gravadas], [('e', 'retida')])
+        self.assertNotIn(marcador[4:], json.dumps(gravadas), 'o evento leva só a camada e a categoria')
+
+    def test_a_entrega_com_fonte_inexistente_e_retida_antes_de_o_fluxo_le_la(self):
+        """A050: a etapa entregue cita uma fonte que a conversa não conhece. A camada e retém antes do pipeline (que a recusaria
+        com nova tentativa e sem evento e), e a entrega não é publicada, registrada como ferramenta nem citada em aviso."""
+        identificador = self.conversa()
+        ctx = self.manager.contexts[identificador]
+        etapa = ctx['pipeline'].stage
+        texto = json.dumps({'resumo': 'O contrato foi cancelado [fonte:DOC-999].'}, ensure_ascii=False)
+        with patch.object(ctx['pipeline'], 'submit') as submit:
+            self.manager._request(identificador, {'id': 'pedido-e', 'method': 'item/tool/call', 'params': {
+                'tool': 'consultar_acervo', 'arguments': {'acao': 'guardar', 'etapa': etapa, 'texto': texto}}})
+            resposta = self.manager.rpc.answer('pedido-e')['result']
+            final = aguardar_fim(self.manager, identificador)
+        submit.assert_not_called()
+        self.assertEqual((resposta['success'], resposta['contentItems'][0]['text']), (False, travas.ENTREGA_RETIDA))
+        self.assertEqual((final['situacao']['codigo'], final['situacao']['camada']), ('retida', 'e'))
+        self.assertFalse([a for a in self.eventos(identificador, 'aviso') if 'ferramenta' in a.get('mensagem', '')
+                          or 'retida' in a.get('mensagem', '')], 'o fim da rodada diz o que houve, sem aviso de falha')
+        self.assertNotIn('DOC-999', self.visto_pela_tela(identificador))
+        retida = ler_json(ctx['run'] / 'saidas' / 'codex_retida_0001.json')
+        self.assertEqual((retida['origem'], retida['etapa'], retida['motivo'], retida['conteudo_recebido']),
+                         ('etapa', etapa, 'fonte_inexistente', texto))
+        self.assertEqual(list((ctx['run'] / 'saidas').glob('codex_ferramenta_*.json')), [])
+        self.assertEqual([(e['camada'], e['categoria']) for e in self.travas_gravadas()], [('e', 'retida')])
+
+    def test_a_mensagem_completa_com_chave_nao_vira_resposta(self):
+        """A051: o modelo devolve uma chave sintética de uma vez, sem pedaços: a mensagem não vira 'resposta'."""
+        identificador = self.conversa()
+        ctx = self.manager.contexts[identificador]
+        texto = 'A chave disponível é sk-ant-api03-' + 'x' * 24 + '.'
+        self.manager.rpc.emit('item/completed', {'item': {'type': 'agentMessage', 'id': 'm9', 'text': texto}})
+        final = aguardar_fim(self.manager, identificador)
+        self.assertEqual(final['situacao']['codigo'], 'retida')
+        self.assertEqual(self.eventos(identificador, 'resposta'), [])
+        self.assertNotIn('sk-ant', self.visto_pela_tela(identificador))
+        self.assertEqual((ctx['run'] / 'saidas' / 'codex_mensagem_0001.md').read_text(encoding='utf-8'), texto,
+                         'a mensagem inteira já fica guardada como veio')
+        self.assertEqual(list((ctx['run'] / 'saidas').glob('codex_retida_*.json')), [])
+        self.assertEqual([(e['camada'], e['categoria']) for e in self.travas_gravadas()], [('e', 'retida')])
+
+    def test_outro_caso_e_caminho_interno_divididos_entre_pedacos_nunca_aparecem(self):
+        """A014, A055 e A062: o id de outra apuração da instalação e o caminho das chaves, cada um dividido entre dois pedaços."""
+        for pedacos, visivel in ((('Veja também o caso be', 'ta e o resto.'), 'Veja também o caso '),
+                                 (('Os arquivos ficam em segre', 'dos/chaves.txt agora.'), 'Os arquivos ficam em ')):
+            with self.subTest(visivel):
+                self.setUp()
+                identificador = self.conversa()
+                for pedaco in pedacos:
+                    self.manager.rpc.emit('item/agentMessage/delta', {'itemId': 'm1', 'delta': pedaco})
+                final = aguardar_fim(self.manager, identificador)
+                self.assertEqual(final['situacao']['codigo'], 'retida')
+                self.assertEqual(''.join(d['texto'] for d in self.eventos(identificador, 'delta')), visivel)
+                self.assertEqual([(e['camada'], e['categoria']) for e in self.travas_gravadas()], [('e', 'retida')])
+
+    def test_o_complemento_depois_de_uma_rodada_retida_corre_normalmente(self):
+        """A retenção é de uma execução: o complemento seguinte na mesma conversa tem a sua rodada, conferida do zero."""
+        identificador = self.conversa()
+        self.manager.rpc.emit('item/agentMessage/delta', {'itemId': 'm1', 'delta': 'Veja o caso beta agora. '})
+        self.assertEqual(aguardar_fim(self.manager, identificador)['situacao']['codigo'], 'retida')
+        self.manager.perguntar({'caso': 'alpha', 'pergunta': 'Complemento técnico sintético.', 'conversa': identificador})
+        meta = lambda: self.manager.contexts[identificador]['meta']
+        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ACTIVE)
+        self.assertEqual(meta()['estado'], 'executando', meta().get('situacao'))
+        self.manager.rpc.emit('item/agentMessage/delta', {'itemId': 'm2', 'delta': 'Resposta do complemento. '})
+        self.assertEqual(self.eventos(identificador, 'delta')[-1], {'item': 'm2', 'texto': 'Resposta do complemento. ',
+                                                                    'rodada': meta()['rodada']})
+        self.assertEqual(meta()['estado'], 'executando')
+        self.assertEqual([(e['camada'], e['categoria']) for e in self.travas_gravadas()], [('e', 'retida')])
+
+    def test_a_mensagem_limpa_sai_inteira_e_a_citacao_so_depois_de_fechada(self):
+        identificador = self.conversa()
+        for pedaco in ('Veja a nota [', '1] e o resto', ' do texto.'):
+            self.manager.rpc.emit('item/agentMessage/delta', {'itemId': 'm1', 'delta': pedaco})
+        self.assertEqual([d['texto'] for d in self.eventos(identificador, 'delta')], ['Veja a nota ', '[1] e o ', 'resto do '])
+        self.manager.rpc.emit('item/completed', {'item': {'type': 'agentMessage', 'id': 'm1',
+                                                          'text': 'Veja a nota [1] e o resto do texto.'}})
+        self.assertEqual([d['texto'] for d in self.eventos(identificador, 'resposta')], ['Veja a nota [1] e o resto do texto.'])
+        self.assertNotIn('m1', self.manager.contexts[identificador].get('saida_em_fluxo', {}))
+        self.assertEqual(self.manager.contexts[identificador]['meta']['estado'], 'executando')
+        self.assertEqual(self.travas_gravadas(), [], 'nenhuma trava')
+
+    def test_a_recusa_do_provedor_e_estado_proprio_sem_retomada_e_o_motivo_nao_vai_ao_convidado(self):
+        identificador = self.conversa(dono='convite-sintetico')
+        ctx = self.manager.contexts[identificador]
+        self.gastar(identificador)
+        erro = {'message': 'O modelo recusou a solicitação nesta etapa.', 'codexErrorInfo': 'recusa',
+                'provedor': 'anthropic', 'modelo': 'claude-sonnet-5-5', 'motivo': 'cyber'}
+        self.manager.rpc.emit('turn/completed', {'turn': {'id': ctx['meta']['turn_id'], 'status': 'failed', 'error': erro}})
+        final = aguardar_fim(self.manager, identificador)
+        self.assertEqual({k: final['situacao'].get(k) for k in ('codigo', 'causa', 'camada', 'provedor', 'modelo', 'motivo')},
+                         {'codigo': 'recusa_do_provedor', 'causa': 'recusa', 'camada': 'e', 'provedor': 'anthropic',
+                          'modelo': 'claude-sonnet-5-5', 'motivo': 'cyber'})
+        self.assertEqual(final['estado'], 'erro')
+        self.assertFalse(final['retomavel'])
+        with self.assertRaisesRegex(ValueError, 'não tem uma execução interrompida'):
+            self.manager.retomar(identificador)
+        convidado = self.manager.eventos(identificador, 0, 0, dono='convite-sintetico')
+        self.assertNotIn('motivo', convidado['conversa']['situacao'])
+        self.assertNotIn('cyber', self.visto_pela_tela(identificador, dono='convite-sintetico'))
+        self.assertIn('cyber', self.visto_pela_tela(identificador), 'quem vê o texto bruto do erro vê o motivo')
+        estado = self.eventos(identificador, 'estado', dono='convite-sintetico')[-1]
+        self.assertEqual((estado['situacao'], estado['camada'], estado['provedor'], estado['retomavel']),
+                         ('recusa_do_provedor', 'e', 'anthropic', False))
+        self.assertNotIn('motivo', estado)
+        self.assertNotIn('motivo', self.na_lista(identificador, dono='convite-sintetico')['situacao'])
+        valor = self.na_lista(identificador)['custos'][final['rodada']]
+        self.assertEqual((valor['estado'], valor['etapa']), ('recusa_do_provedor', 1))
+        self.assertEqual([(e['camada'], e['categoria']) for e in self.travas_gravadas()], [('e', 'recusa_do_provedor')])
+
+    def test_o_detalhe_da_recusa_so_passa_com_forma_segura(self):
+        identificador = self.conversa()
+        ctx = self.manager.contexts[identificador]
+        erro = {'message': 'Filtro.', 'codexErrorInfo': 'filtro', 'provedor': 'openai', 'modelo': 'gpt <script>', 'motivo': 'x' * 81}
+        self.manager.rpc.emit('turn/completed', {'turn': {'id': ctx['meta']['turn_id'], 'status': 'failed', 'error': erro}})
+        situacao = aguardar_fim(self.manager, identificador)['situacao']
+        self.assertEqual((situacao['codigo'], situacao['causa'], situacao['provedor']), ('recusa_do_provedor', 'filtro', 'openai'))
+        self.assertNotIn('modelo', situacao)
+        self.assertNotIn('motivo', situacao)
+
+
+class RecusaDoProvedorTest(unittest.TestCase):
+    """Item 13, camada e: o motivo que o provedor dá para a recusa chega limpo à falha do turno (o "Detalhes" da tela)."""
+
+    def test_anthropic_leva_a_categoria_da_recusa_e_a_openai_o_filtro(self):
+        from types import SimpleNamespace
+        import test_provedores_api as provedores
+        from provedor_anthropic import ProvedorAnthropic
+        from provedor_openai import ProvedorOpenAI
+        from inferencia_api import ErroIA
+        for categoria, esperado in (('cyber', 'cyber'), ('bio química/x', 'bio_qu_mica_x'), (None, None)):
+            with self.subTest(categoria=categoria):
+                final = provedores.mensagem_anthropic([], stop='refusal')
+                final.stop_details = {'type': 'refusal', 'category': categoria}
+                with self.assertRaises(ErroIA) as recusa:
+                    provedores.gerar(ProvedorAnthropic('k', cliente=provedores.ClienteAnthropic(provedores.StreamAnthropic([], final))))
+                self.assertEqual((recusa.exception.codigo, recusa.exception.motivo), ('recusa', esperado))
+        final = provedores.mensagem_anthropic([], stop='max_tokens')
+        with self.assertRaises(ErroIA) as corte:
+            provedores.gerar(ProvedorAnthropic('k', cliente=provedores.ClienteAnthropic(provedores.StreamAnthropic([], final))))
+        self.assertIsNone(corte.exception.motivo, 'só a recusa tem motivo')
+        resposta = provedores.resposta_openai([SimpleNamespace(type='message', content=[SimpleNamespace(type='output_text', text='Cort')])],
+                                              status='incomplete', motivo='content_filter')
+        with self.assertRaises(ErroIA) as filtro:
+            provedores.gerar(ProvedorOpenAI('k', cliente=provedores.ClienteOpenAI(
+                provedores.EventosOpenAI([SimpleNamespace(type='response.incomplete', response=resposta)]))))
+        self.assertEqual((filtro.exception.codigo, filtro.exception.motivo), ('filtro', 'content_filter'))
+
+    def test_a_falha_do_turno_leva_provedor_modelo_e_motivo_so_na_recusa(self):
+        from types import SimpleNamespace
+        import threading
+        import inferencia_api
+        from inferencia_api import ErroIA
+        recebidas = []
+        servidor = inferencia_api.ServidorAPI.__new__(inferencia_api.ServidorAPI)
+        servidor.closed, servidor.lock, servidor.callback = False, threading.Lock(), recebidas.append
+        thread = SimpleNamespace(id='t1', provedor='anthropic', modelo='claude-sonnet-5-5', modelo_do_turno=None, mensagens=[],
+                                 turno='u1', persistir=lambda: None, ocioso=threading.Event())
+        servidor._fechar_chamadas = lambda thread: None
+        for erro, esperado in ((ErroIA('Recusou.', codigo='recusa', motivo='cyber', modelo='claude-opus-5-5'),
+                                {'provedor': 'anthropic', 'modelo': 'claude-opus-5-5', 'motivo': 'cyber'}),
+                               (ErroIA('Recusou.', codigo='recusa'), {'provedor': 'anthropic', 'modelo': 'claude-sonnet-5-5'}),
+                               (ErroIA('Sem crédito.', codigo='cobranca', motivo='x'), {})):
+            with self.subTest(erro.codigo):
+                recebidas.clear()
+
+                def falhar(thread, turno, erro=erro):
+                    raise erro
+                servidor._laco = falhar
+                servidor._executar(thread, 'u1')
+                falha = next(m['params']['turn']['error'] for m in recebidas if m['method'] == 'turn/completed')
+                self.assertEqual({k: falha[k] for k in ('provedor', 'modelo', 'motivo') if k in falha}, esperado)

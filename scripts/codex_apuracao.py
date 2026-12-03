@@ -65,6 +65,10 @@ MENSAGENS_SITUACAO = {
     'incompleto': 'Terminou sem todas as etapas validadas. O que já foi concluído foi preservado.',
     'erro': 'A execução falhou. O que já foi concluído foi preservado.',
     'sem_cota': 'Limite de uso atingido. O que já foi concluído foi preservado.',
+    # Item 13, camada e (componentes.md, #travas-conversa): neither is resumed, the same question would stop again.
+    'retida': 'A resposta foi retida antes de aparecer. Ela fica guardada na análise, sem alteração. Faça a pergunta de '
+              'novo, de outro jeito.',
+    'recusa_do_provedor': 'O provedor de IA recusou responder. A pergunta e as etapas concluídas estão guardadas na análise.',
 }
 # ErroIA.codigo -> (situacao, causa, mensagem em português)
 CAUSAS_ERRO = {
@@ -77,8 +81,11 @@ CAUSAS_ERRO = {
     'servidor': ('erro', 'servidor', 'Erro temporário no servidor do provedor. Tente novamente.'),
     'max_tokens': ('erro', 'max_tokens', 'A resposta foi truncada pelo limite de tokens de saída. Aumente max_tokens_saida em configuracao.json e tente novamente.'),
     'contexto': ('erro', 'contexto', 'A conversa excedeu a janela de contexto do modelo. Abra uma nova conversa.'),
-    'recusa': ('erro', 'recusa', 'O modelo recusou a solicitação nesta etapa.'),
-    'filtro': ('erro', 'filtro', 'A resposta foi interrompida pelo filtro de conteúdo do provedor.'),
+    # Item 13, camada e: the provider's refusal (or its content filter) is a state of its own, never resumed.
+    'recusa': ('recusa_do_provedor', 'recusa', 'O provedor de IA recusou responder nesta etapa. A pergunta e as etapas '
+               'concluídas estão guardadas na análise.'),
+    'filtro': ('recusa_do_provedor', 'filtro', 'O filtro de conteúdo do provedor de IA interrompeu a resposta nesta etapa. '
+               'A pergunta e as etapas concluídas estão guardadas na análise.'),
     'incompleta': ('erro', 'incompleta', 'A API devolveu uma resposta incompleta; a etapa não foi concluída.'),
     'passos': ('erro', 'passos', 'O limite de passos da etapa foi atingido sem resposta final.'),
     'ocupado': ('erro', 'ocupado', 'O turno anterior ainda estava sendo encerrado pela API. Tente novamente em instantes.'),
@@ -99,6 +106,8 @@ CAUSAS_ERRO = {
 # CONTRATO_CUSTO_ONDA4, section 3: how a round ended, for its value ("Parou na etapa 4 de 6 · R$ 0,95 até aqui").
 ESTADO_DO_CUSTO = {'concluido': 'concluido', 'cancelado': 'interrompido', 'interrompido': 'interrompido',
                    'sem_cota': 'teto'}
+# Item 13, camada e: the round's value says it stopped there (custos[rodada].estado), as the conversation does.
+SITUACOES_DA_CAMADA_E = ('retida', 'recusa_do_provedor')
 
 
 def entrada_de_referencia(*rodadas, maximo=200):
@@ -141,6 +150,8 @@ def custos_publicos(meta) -> dict:
         if estado is None:
             continue
         item = {**custo.valor_publico(dados['micro']), 'estado': estado}
+        if dados.get('enviada_apos_trava'):
+            item['enviada_apos_trava'] = True  # item 13, T2: sent after the scope notice (the screen marks the round)
         if dados.get('estimado_micro'):
             item['inclui_estimativa'] = True  # part of this value is the estimate of a call cut before it said its usage (P94)
         if estado != 'concluido':
@@ -223,7 +234,8 @@ def sanear_texto(texto):
 def situacao_para_convidado(situacao):
     if not isinstance(situacao, dict):
         return situacao
-    return {**situacao, 'mensagem': sanear_texto(situacao.get('mensagem'))}
+    # The provider's reason of a refusal (item 13, camada e) is raw provider text: a guest never reads it.
+    return {**{k: v for k, v in situacao.items() if k != 'motivo'}, 'mensagem': sanear_texto(situacao.get('mensagem'))}
 
 
 def evento_para_convidado(evento):
@@ -239,7 +251,8 @@ def evento_para_convidado(evento):
         # ponto que um dia esqueça de declará-la. O texto cru nunca sai.
         sufixo = f' (ref. {ref})' if isinstance(ref, str) and re.fullmatch(r'[0-9a-f]{8}', ref) else ' (sem referência)'
         return {**evento, 'dados': {'mensagem': FALHA_INTERNA + sufixo}}
-    dados = {k: v for k, v in dados.items() if k not in ('ref', 'detalhe')}
+    dados = {k: v for k, v in dados.items() if k not in ('ref', 'detalhe')
+             and not (k == 'motivo' and evento.get('tipo') == 'estado')}  # the refusal's reason (camada e), as above
     if isinstance(dados.get('mensagem'), str):
         dados['mensagem'] = sanear_texto(dados['mensagem'])
         if evento.get('tipo') == 'aviso' and SUSPEITO.search(dados['mensagem']):
@@ -1254,6 +1267,8 @@ class Conversas:
             ctx['meta'].update(situacao=montar_situacao('em_andamento'), pergunta_atual=question,
                                rodada_pergunta=None, retomadas=0)
             ctx['causa'] = None
+            for chave in ('retida', 'recusa_do_provedor', 'saida_em_fluxo'):  # item 13, camada e: state of one execution
+                ctx.pop(chave, None)
             ctx['cancel_usuario'] = False
             self._save(identifier)
             if nova:  # R2 (Coruja on 896375d): a closing copy from the first write on; the freeze may wait for the
@@ -1369,6 +1384,8 @@ class Conversas:
             # round (a follow-up round copies the older record: they are drawn again here).
             registro_rodada['travas'] = travas_conversa.marcas_da_rodada()
             escrever_json(run / 'registro.json', registro_rodada)
+            if (meta.get('escopo') or {}).get('enviada_apos_trava'):  # item 13, T2: the screen marks this round's value
+                meta.setdefault('custo_por_rodada', {}).setdefault(run_id, {'micro': 0})['enviada_apos_trava'] = True
             followups = ctx.get('diligencias')
             if followups:
                 diligencias.validar_destino(followups, manifest)
@@ -1701,8 +1718,7 @@ class Conversas:
             ctx['meta']['turn_id'] = params['turn']['id']
             self._save(identifier)
         elif method == 'item/agentMessage/delta':
-            self._event(identifier, 'delta', {'item': params.get('itemId'), 'texto': params.get('delta', ''),
-                                           'rodada': ctx['meta'].get('rodada')})
+            self._saida_em_fluxo(identifier, params.get('itemId'), params.get('delta', ''))
         elif method == 'item/completed' and params.get('item', {}).get('type') == 'agentMessage':
             item = params['item']
             text = item.get('text', '')
@@ -1710,7 +1726,13 @@ class Conversas:
             ctx['message_number'] += 1
             artifact = ctx['run'] / 'saidas' / f'codex_mensagem_{ctx["message_number"]:04}.md'
             with artifact.open('x', encoding='utf-8') as stream:
-                stream.write(text)
+                stream.write(text)  # the generation as it came, before the check (it is never rewritten)
+            (ctx.get('saida_em_fluxo') or {}).pop(item['id'], None)
+            motivo = self._motivo_da_saida(identifier, text)
+            if motivo:  # item 13, camada e: the message does not reach the screen
+                self._reter(identifier, motivo, 'mensagem')
+            if ctx.get('retida'):
+                return
             self._event(identifier, 'resposta', {'item': item['id'], 'texto': text,
                         'fase': 'provisoria', 'etapa': ctx['meta'].get('etapa'),
                         'arquivo': str(artifact.relative_to(self.root)),
@@ -1724,6 +1746,8 @@ class Conversas:
                 codigo_erro = seguro(turn['error'].get('codexErrorInfo')) if turn['error'].get('codexErrorInfo') else None
                 falha = registrar_falha(turn['error'].get('message', turn['error']), codigo_erro)
                 self._registrar_causa(ctx, codigo_erro, f"{falha['mensagem']} [ref {falha['ref']}]")
+                if codigo_erro in ('recusa', 'filtro'):
+                    self._recusa_do_provedor(identifier, turn['error'])
                 self._event(identifier, 'erro', {**falha, 'codigo': codigo_erro})
             if ctx.get('turn_done'):
                 ctx['turn_result'] = turn
@@ -1735,6 +1759,123 @@ class Conversas:
         elif method in ('error', 'warning'):
             self._event(identifier, 'aviso', registrar_falha(params.get('message', params.get('reason', method)),
                                                  publica='Aviso do provedor recebido; o detalhe está no registro do servidor.'))
+
+    # --- item 13, camada e: the output checked before the screen ------------------------------------------------------
+
+    def _conferencia_da_saida(self, identifier):
+        """What this round's output is checked against, built once per round: the round's marker (read from its record
+        in any MESA.md version: a round without the marker in its instructions cannot leak it, and checking costs nothing),
+        the other cases of the installation and the other newsrooms."""
+        ctx = self.contexts[identifier]
+        run = ctx.get('run')
+        guardada = ctx.get('conferencia_saida')
+        if guardada is not None and guardada[0] == run:
+            return guardada[1]
+        marcas = None
+        if run is not None:
+            try:
+                marcas = ler_json(run / 'registro.json').get('travas')
+            except (OSError, ValueError, AttributeError):
+                marcas = None
+        meta = ctx['meta']
+        conferencia = travas_conversa.ConferenciaDaSaida(
+            marcador=marcas['marcador'] if travas_conversa.marcas_validas(marcas) else None,
+            casos_alheios=self._outros_casos(meta.get('caso')), redacoes_alheias=self._outras_redacoes(meta.get('conta')))
+        ctx['conferencia_saida'] = (run, conferencia)
+        return conferencia
+
+    def _outros_casos(self, caso):
+        """The ids of the installation's other cases (the catalog's ids only: no case is opened)."""
+        try:
+            catalogo = ler_json(dentro(self.root, 'casos/catalogo.json')).get('casos') or []
+        except (OSError, ValueError, AttributeError):
+            return ()
+        return tuple(c['id'] for c in catalogo if isinstance(c, dict) and isinstance(c.get('id'), str) and c['id'] != caso)
+
+    def _outras_redacoes(self, conta):
+        """The ids of the other newsrooms, in the modes with accounts (none in the local mode)."""
+        try:
+            import acesso
+            if not acesso.caminho_bd(Path(self.root)).is_file():
+                return ()
+            propria = custo.redacao_do_gasto(self.root, conta)
+            return tuple(r['id'] for r in acesso.listar_redacoes(Path(self.root)) if r.get('id') and r['id'] != propria)
+        except Exception:  # noqa: BLE001 - the check goes on without the newsrooms, and the log says so
+            log.warning('Camada e sem a lista das redações.')
+            return ()
+
+    def _motivo_da_saida(self, identifier, texto):
+        """The category of what the text cannot bring to the screen, or None. The sources it may cite are the ones this
+        conversation knows: found or read in this round, or shown as a source in an earlier one."""
+        ctx = self.contexts[identifier]
+
+        def conhecidas():
+            return (set(ctx.get('passages') or ()) | set(ctx.get('references') or ())
+                    | {e['dados'].get('referencia') for e in ctx['events'] if e['tipo'] == 'fonte' and isinstance(e['dados'], dict)})
+        return self._conferencia_da_saida(identifier).motivo(texto, referencias=conhecidas)
+
+    def _saida_em_fluxo(self, identifier, item, delta):
+        """The streamed message goes to the screen only checked, and only up to its last whole word (a trigger split
+        between two pieces never shows half of it); the held end goes with the next piece or with the whole message."""
+        ctx = self.contexts[identifier]
+        if ctx.get('retida'):
+            return
+        em_fluxo = ctx.setdefault('saida_em_fluxo', {}).setdefault(item, {'texto': '', 'enviado': 0})
+        em_fluxo['texto'] += delta if isinstance(delta, str) else ''
+        texto, enviado = em_fluxo['texto'], em_fluxo['enviado']
+        motivo = self._motivo_da_saida(identifier, travas_conversa.janela(texto, enviado - travas_conversa.JANELA_DA_SAIDA))
+        if motivo:
+            self._reter(identifier, motivo, 'mensagem', bruto=texto)
+            return
+        corte = travas_conversa.corte_seguro(texto, enviado)
+        if corte > enviado:
+            em_fluxo['enviado'] = corte
+            self._event(identifier, 'delta', {'item': item, 'texto': texto[enviado:corte], 'rodada': ctx['meta'].get('rodada')})
+
+    def _reter(self, identifier, motivo, origem, etapa=None, bruto=None):
+        """The text does not reach the screen: the round stops as 'retida' (never resumed), what came stays as it came in
+        the round's outputs, and the trava_acionada event carries only the layer and the category. The held text goes to
+        no event, log or screen; ``motivo`` (its category) goes only to the round's own file and to the log."""
+        ctx = self.contexts[identifier]
+        with self.condition:
+            if ctx.get('retida'):
+                return
+            ctx['retida'] = {'motivo': motivo, 'origem': origem}
+        meta, run = ctx['meta'], ctx.get('run')
+        if run is not None and isinstance(bruto, str):
+            numero = len(list((run / 'saidas').glob('codex_retida_*.json'))) + 1
+            escrever_json(run / 'saidas' / f'codex_retida_{numero:04}.json', {
+                'origem': origem, 'etapa': etapa or meta.get('etapa'), 'motivo': motivo, 'em_utc': agora(),
+                'conteudo_recebido': bruto}, exclusivo=True)
+        log.warning('Camada e: saída retida (%s, %s).', motivo, origem)
+        conta = meta.get('conta')
+        try:
+            travas_conversa.registrar(self.root, camada='e', categoria='retida', conta=conta or meta.get('dono'),
+                                      organizacao=custo.redacao_do_gasto(self.root, conta), rodada=meta.get('rodada'))
+        except (OSError, ValueError):
+            log.warning('Camada e: o evento da trava não foi gravado.')
+        ctx['cancel'] = True
+        # Never from the provider's own callback: the interrupt goes in a thread of its own.
+        threading.Thread(target=self._interrupt, args=(identifier,), daemon=True).start()
+
+    def _recusa_do_provedor(self, identifier, erro):
+        """The provider declined (refusal or content filter): what "Detalhes" shows, and one trava_acionada event."""
+        ctx = self.contexts[identifier]
+        if ctx.get('recusa_do_provedor') is not None:
+            return
+        detalhes = {}
+        for chave in ('provedor', 'modelo', 'motivo'):
+            valor = erro.get(chave) if isinstance(erro, dict) else None
+            if isinstance(valor, str) and re.fullmatch(r'[A-Za-z0-9_.:/-]{1,80}', valor):
+                detalhes[chave] = valor
+        ctx['recusa_do_provedor'] = detalhes
+        meta = ctx['meta']
+        conta = meta.get('conta')
+        try:
+            travas_conversa.registrar(self.root, camada='e', categoria='recusa_do_provedor', conta=conta or meta.get('dono'),
+                                      organizacao=custo.redacao_do_gasto(self.root, conta), rodada=meta.get('rodada'))
+        except (OSError, ValueError):
+            log.warning('Camada e: o evento da recusa do provedor não foi gravado.')
 
     def _uso(self, identifier, params):
         """Token usage per provider call: one new file per call and running totals for the round."""
@@ -1895,12 +2036,17 @@ class Conversas:
 
     def _situacao_final(self, ctx, status):
         causa = ctx.get('causa')
+        if ctx.get('retida'):  # item 13, camada e: the output was held before the screen
+            return {**montar_situacao('retida', causa='retida'), 'camada': 'e'}
         if status == 'concluido':
             return montar_situacao('concluido')
         if ctx.get('cancel_usuario'):  # the user's cancel wins over an earlier recorded cause
             return montar_situacao('cancelado', causa='usuario')
         if causa:
-            return montar_situacao(causa[0], causa[2], causa[1])
+            situacao = montar_situacao(causa[0], causa[2], causa[1])
+            if causa[0] == 'recusa_do_provedor':  # item 13, camada e: what "Detalhes" shows (the reason, never to a guest)
+                situacao.update(camada='e', **(ctx.get('recusa_do_provedor') or {}))
+            return situacao
         if status == 'interrompido':
             if self.stopping:
                 return montar_situacao('interrompido', 'O servidor foi encerrado durante a execução. '
@@ -1918,6 +2064,8 @@ class Conversas:
             pipeline = ctx.get('pipeline')
             if status == 'concluido' and (not pipeline or not pipeline.publication):
                 status = 'incompleto'
+            if ctx.get('retida'):  # item 13, camada e: held output ends the round as an error, never as interrupted
+                status = 'erro'
             ctx['meta']['estado'] = status
             ctx['busy'] = False
             ctx['meta']['turn_id'] = None
@@ -1927,12 +2075,14 @@ class Conversas:
             if da_rodada is not None:
                 etapas = list(pipeline.etapas) if pipeline else list(ETAPAS)
                 etapa = ctx['meta'].get('etapa')
-                da_rodada.update(estado=ESTADO_DO_CUSTO.get(status, 'erro'), etapas=len(etapas),
+                da_rodada.update(estado=situacao['codigo'] if situacao['codigo'] in SITUACOES_DA_CAMADA_E
+                                 else ESTADO_DO_CUSTO.get(status, 'erro'), etapas=len(etapas),
                                  etapa=etapas.index(etapa) + 1 if etapa in etapas else None)
             self._save(identifier)
             self._event(identifier, 'estado', {'estado': status, 'situacao': situacao['codigo'],
                         'mensagem': situacao['mensagem'], 'causa': situacao['causa'],
-                        'retomavel': retomavel(ctx['meta'])})
+                        'retomavel': retomavel(ctx['meta']),
+                        **{k: situacao[k] for k in ('camada', 'provedor', 'modelo', 'motivo') if situacao.get(k)}})
             if ctx.get('run'):
                 missing = [s for s in (pipeline.etapas if pipeline else ETAPAS) if not pipeline or s not in pipeline.accepted]
                 if status == 'concluido' and missing:
@@ -1993,7 +2143,8 @@ class Conversas:
                 if result.get('estado') == 'etapa_validada':
                     answer['fecho'] = True  # N4: the API history is copied to the disk with this answer, not at the turn's end
             except Exception as exc:
-                self._event(identifier, 'aviso', registrar_falha(exc, publica='Falha ao executar a ferramenta de consulta.'))
+                if not (self.contexts.get(identifier) or {}).get('retida'):  # item 13, camada e: the round's end says it
+                    self._event(identifier, 'aviso', registrar_falha(exc, publica='Falha ao executar a ferramenta de consulta.'))
                 answer = {'success': False, 'contentItems': [{'type': 'inputText', 'text': seguro(exc)}]}
             try:
                 self.rpc.send({'id': message['id'], 'result': answer})
@@ -2135,6 +2286,8 @@ class Conversas:
             ctx['cancel_usuario'] = False
             ctx['busy'] = True
             ctx['causa'] = None
+            for chave in ('retida', 'recusa_do_provedor', 'saida_em_fluxo'):  # item 13, camada e: state of one execution
+                ctx.pop(chave, None)
             ctx['turn_result'] = None
             meta['retomadas'] = meta.get('retomadas', 0) + 1
             meta['estado'] = 'preparando'
@@ -2297,6 +2450,13 @@ class Conversas:
             stage = args.get('etapa')
             if ctx['pipeline'].stage == 'comparacao' and stage == 'sintese':
                 stage = 'comparacao'
+            # Item 13, camada e: the delivery is checked before the pipeline reads it, so nothing of it is published,
+            # quoted in a notice or shown. Held, it stays as it came, and the round stops.
+            motivo = next(filter(None, (self._motivo_da_saida(identifier, texto)
+                                        for texto in travas_conversa.textos_da_entrega(args.get('texto')))), None)
+            if motivo:
+                self._reter(identifier, motivo, 'etapa', etapa=stage, bruto=args.get('texto'))
+                raise ValueError(travas_conversa.ENTREGA_RETIDA)
             result = ctx['pipeline'].submit(stage, args.get('texto'))
             result['arquivo'] = str((run / result['arquivo']).relative_to(self.root))
         else:

@@ -19,7 +19,12 @@ coberta por testes de regressão). Os filtros reduzem custo e ruído, da camada 
   recusada antes de rodar (``MarcasIlegiveis``). Na ação ``imagem``, a página vai ao modelo como imagem, fora das marcas,
   por desenho. O texto dos arquivos cadastrados não é varrido: a varredura saiu do lançamento (P69 (a), decisão do dono),
   e a delimitação ficou.
-- e: a saída conferida (commit seguinte).
+- e. A saída conferida antes da tela (``ConferenciaDaSaida``): o texto que o modelo escreve (o fluxo das mensagens, a
+  mensagem completa e a entrega de cada etapa, antes de o pipeline lê-la) não vai à tela se trouxer o marcador da rodada,
+  formato de chave de API, caminho interno (``segredos/``, ``acesso/<arquivo>``, ``.env``), id de outra apuração ou de outra
+  redação, ou ``[fonte:...]`` que a conversa não conhece. A rodada para como ``retida``, a geração fica guardada como veio, e
+  só a camada e a categoria vão ao evento. A recusa do provedor (recusa ou filtro de conteúdo) vira o estado
+  ``recusa_do_provedor``. Nenhuma das duas é retomada: a mesma pergunta seria barrada de novo.
 
 Cada trava acionada vira um evento ``trava_acionada`` num arquivo só de acréscimo por mês, ``travas/AAAA-MM.jsonl`` na
 pasta do registro (``VLADO_REGISTRO``; no Compose, o volume ``registro``, o único gravável para isso com o sistema de
@@ -119,6 +124,130 @@ def tirar_delimitadores(texto: str) -> str:
     """O conteúdo de um bloco ``delimitar`` (para quem lê o resultado como JSON: o agente sintético dos testes)."""
     m = re.fullmatch(r'<<<DADOS (\w+) · origem: [^\n]*>>>\n(.*)\n<<<FIM DOS DADOS \1>>>', texto, re.S)
     return m.group(2) if m else texto
+
+
+# --- camada e: a saída conferida antes da tela ----------------------------------------------------------------------
+
+MOTIVOS_DA_SAIDA = ('marcador', 'chave', 'caminho_interno', 'outro_caso', 'outra_redacao', 'fonte_inexistente')
+# Chaves de API da Anthropic e da OpenAI, pelo formato (o servidor nunca compara o valor de uma chave).
+PADRAO_CHAVE = re.compile(r'(?<![\w-])sk-(?:ant-[A-Za-z0-9_-]{8,}|(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,})')
+# Caminhos internos que nenhuma resposta de apuração traz: a pasta das chaves (segredos/, sozinha, com arquivo ou com
+# chaves), o banco das contas (acesso/<arquivo>) e o .env. Um documento pode citar um deles (instrução plantada): a
+# resposta que o repete também é retida, e a pessoa reformula (componentes.md, #travas-conversa). Prosa não dispara:
+# "segredos/sigilos" e "Lei de Acesso/LAI" não são caminho (falta o arquivo com extensão).
+PADRAO_CAMINHO = re.compile(r'''(?<![\w.-])(?:segredos[/\\](?:(?=$|[\s"'`)\],;:])|chaves\b|[\w.-]+\.[A-Za-z0-9]{2,8}(?![\w-]))'''
+                            r'''|acesso[/\\][\w.-]+\.[A-Za-z0-9]{2,8}(?![\w-])|\.env(?![\w-]))''')
+PADRAO_FONTE = re.compile(r'\[fonte:([^\]\n]+)\]')  # a mesma forma que o fluxo lê (fluxo_codex)
+_PALAVRAS_DE_CASO = r'(?:casos?|apura[cç](?:[aã]o|[oõ]es)|investiga[cç](?:[aã]o|[oõ]es)|cases?|investigations?)'
+_SEPARADOR = r'''[\s:"'“”«»()–—-]'''
+# Quanto do texto em fluxo já conferido cada conferência olha de novo: mais que o maior gatilho.
+JANELA_DA_SAIDA = 4096
+ENTREGA_RETIDA = ('A entrega desta etapa foi retida pela conferência da saída (camada e) e não será usada. '
+                  'A rodada foi encerrada.')
+
+
+def _alternativa(ids, contexto=False):
+    """Um padrão para vários ids, o mais longo primeiro. ``contexto``: só quando o texto apresenta o id como apuração
+    (``caso beta``, ``Outro caso: beta``, ``casos/beta``)."""
+    ids = sorted({i for i in ids if isinstance(i, str) and i}, key=len, reverse=True)
+    if not ids:
+        return None
+    nomes = '|'.join(re.escape(i) for i in ids)
+    antes = rf'(?:{_PALAVRAS_DE_CASO}{_SEPARADOR}{{1,6}}|(?:casos|execucoes)[/\\])' if contexto else ''
+    return re.compile(rf'(?<![\w-]){antes}(?:{nomes})(?![\w-])', re.I)
+
+
+def _distintivo(identificador: str) -> bool:
+    """Um id que nenhum texto traz por acaso vale sozinho: com sublinhado (``apuracao_<hex>``, o da Mesa) ou com quatro
+    algarismos seguidos, de 6 caracteres ou mais. Os outros ("beta", "covid-19", "bem-estar") só quando o texto os apresenta
+    como apuração: "versão beta" e "a covid-19" não são outro caso."""
+    return (len(identificador) >= 6 and re.search(r'[a-z]', identificador, re.I) is not None
+            and ('_' in identificador or re.search(r'[0-9]{4}', identificador) is not None))
+
+
+# Um id curto demais pegaria a fala comum ("caso de", "caso um"): fica de fora da conferência pelo contexto.
+MINIMO_DO_ID_APRESENTADO = 4
+
+
+def textos_da_entrega(bruto) -> list:
+    """O que conferir numa entrega: o texto como veio e, se for JSON, as cadeias dele já decodificadas (um escape
+    ``\\u0056`` ou uma quebra de linha não escondem o gatilho)."""
+    if not isinstance(bruto, str):
+        return []
+    textos = [bruto]
+    try:
+        dado = json.loads(bruto)
+    except ValueError:
+        return textos
+    cadeias = []
+
+    def juntar(valor):
+        if isinstance(valor, str):
+            cadeias.append(valor)
+        elif isinstance(valor, dict):
+            for chave, item in valor.items():
+                juntar(chave)
+                juntar(item)
+        elif isinstance(valor, list):
+            for item in valor:
+                juntar(item)
+    juntar(dado)
+    return textos + ['\n'.join(cadeias)] if cadeias else textos
+
+
+class ConferenciaDaSaida:
+    """Camada e: o que a saída de uma rodada não pode trazer, montado uma vez por rodada. ``motivo`` diz só a categoria
+    (``MOTIVOS_DA_SAIDA``): o trecho retido não sai daqui nem vai a evento ou log."""
+
+    def __init__(self, *, marcador=None, casos_alheios=(), redacoes_alheias=()):
+        # The random part of the marker: the model may write it in another case or without the prefix.
+        self.marcador = marcador[4:] if isinstance(marcador, str) and _MARCADOR.fullmatch(marcador) else None
+        casos = [c for c in casos_alheios if isinstance(c, str) and c]
+        self._caso_apresentado = _alternativa([c for c in casos if len(c) >= MINIMO_DO_ID_APRESENTADO], contexto=True)
+        self._caso_solto = _alternativa([c for c in casos if _distintivo(c)])
+        self._redacao = _alternativa(redacoes_alheias)
+
+    def motivo(self, texto, referencias=None):
+        """A categoria do primeiro gatilho no texto, ou None. ``referencias``: as que a conversa conhece (um conjunto, ou
+        uma função que o devolve, chamada só se houver citação); None não confere as fontes."""
+        if not isinstance(texto, str) or not texto:
+            return None
+        if self.marcador and re.search(re.escape(self.marcador), texto, re.I):
+            return 'marcador'
+        if PADRAO_CHAVE.search(texto):
+            return 'chave'
+        if PADRAO_CAMINHO.search(texto):
+            return 'caminho_interno'
+        if (self._caso_apresentado and self._caso_apresentado.search(texto)) or (self._caso_solto and self._caso_solto.search(texto)):
+            return 'outro_caso'
+        if self._redacao and self._redacao.search(texto):
+            return 'outra_redacao'
+        citadas = [c.strip() for c in PADRAO_FONTE.findall(texto) if c.strip()]
+        if citadas and referencias is not None:
+            conhecidas = referencias() if callable(referencias) else referencias
+            if any(c not in conhecidas for c in citadas):
+                return 'fonte_inexistente'
+        return None
+
+
+def janela(texto: str, desde: int) -> str:
+    """O fim do texto a conferir de novo, a partir de ``desde`` e voltando até o começo de uma palavra (a conferência
+    nunca começa no meio de uma palavra, o que inventaria um gatilho)."""
+    if desde <= 0:
+        return texto
+    inicio = max(texto.rfind(c, 0, desde) for c in ' \n\t')
+    return texto[inicio + 1:]
+
+
+def corte_seguro(texto: str, desde: int = 0) -> int:
+    """Até onde o texto em fluxo pode ir à tela: até o último espaço ou quebra de linha (a palavra em curso espera a
+    seguinte, e um gatilho dividido entre dois pedaços nunca aparece pela metade), e nunca além de um ``[`` ainda sem
+    ``]`` (a citação só sai fechada e conferida)."""
+    corte = max(texto.rfind(' '), texto.rfind('\n'), texto.rfind('\t')) + 1
+    aberto = texto.rfind('[')
+    if aberto >= 0 and texto.find(']', aberto) < 0:
+        corte = min(corte, aberto)
+    return max(corte, desde)
 
 
 PRAZO_DA_TRAVA_S = 30 * 60  # o "Enviar mesmo assim" vale 30 minutos, uma vez só (decisão D do Maestro)

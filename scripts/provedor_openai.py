@@ -277,7 +277,8 @@ class ProvedorOpenAI:
                 raise ErroIA('Resposta truncada pelo limite max_tokens_saida. Aumente max_tokens_saida em '
                              'configuracao.json.', codigo='max_tokens', **gasto)
             if motivo == 'content_filter':
-                raise ErroIA('A resposta foi interrompida pelo filtro de conteúdo do provedor.', codigo='filtro', **gasto)
+                raise ErroIA('A resposta foi interrompida pelo filtro de conteúdo do provedor.', codigo='filtro',
+                             motivo='content_filter', **gasto)
             raise ErroIA(f'A API devolveu uma resposta incompleta ({seguro(motivo)}).', codigo='incompleta', **gasto)
         return Resposta(''.join(textos), tuple(chamadas), uso_da_resposta(final.usage), final.model, tuple(opaco))
 

@@ -84,8 +84,9 @@ class ErroIA(ValueError):
 
     def __init__(self, mensagem: str, codigo: str | None = None, *, uso: dict | None = None, modelo: str | None = None,
                  uso_parcial: bool = False, uso_desconhecido: bool = False, recusa_sem_custo: str | None = None,
-                 uso_estimado: dict | None = None):
+                 uso_estimado: dict | None = None, motivo: str | None = None):
         super().__init__(mensagem)
+        self.motivo = motivo  # what the provider gave as the reason of a refusal, cleaned (item 13, camada e: "Detalhes")
         self.codigo = codigo
         self.uso = uso
         self.modelo = modelo
@@ -620,6 +621,10 @@ class ServidorAPI:
             status = self._laco(thread, turno)
         except ErroIA as exc:
             status, erro = 'failed', {'message': seguro(exc), 'codexErrorInfo': exc.codigo}
+            if exc.codigo in ('recusa', 'filtro'):  # item 13, camada e: what the screen's "Detalhes" shows of a refusal
+                erro.update({k: seguro(v)[:80] for k, v in (('provedor', thread.provedor),
+                             ('modelo', exc.modelo or thread.modelo_do_turno or thread.modelo), ('motivo', exc.motivo))
+                             if isinstance(v, str) and v})
         except Exception as exc:  # provider SDK bugs must not leave the turn hanging
             status, erro = 'failed', {'message': 'Falha inesperada na API: ' + seguro(exc), 'codexErrorInfo': None}
         try:

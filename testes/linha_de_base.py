@@ -185,7 +185,9 @@ PERFIS = {
         'sintese': [chamada('buscar:1'), chamada('guardar', relatorio=3000), chamada(texto=500)],
     }},
 }
-# A smaller question, with every type of refusal the product has, once, before what it accepts.
+# A smaller question, with every type of refusal the product has, once, before what it accepts. A [fonte:…] that does
+# not exist is not one of them: from the item 13 on, the camada e holds it and ends the round (the plan: barred, the raw
+# generation kept, the W11 error), and the ruler measures questions that conclude.
 _RECUSAS = {
     'inventario': recusas('sem_cobertura', 'acao', 'buscar_vazia', 'guardar_vazio'),
     'plano': recusas('outra_etapa', 'buscar_limite', 'buscar_modo'),
@@ -194,7 +196,7 @@ _RECUSAS = {
     'geracao_inicial': recusas('json', 'objeto', 'campo', 'texto_vazio', 'lista', 'natureza', 'campo_vazio', 'evidencias_lista',
                                'nao_lida', 'papel', 'pista', 'trecho', 'intervalo'),
     'revisao': recusas('nao_reaberta', 'falta_revisao', 'buscas', 'comparacoes'),
-    'sintese': recusas('sem_decisao', 'decisao', 'falta_destino', 'destino', 'fonte', 'sem_citacao', 'numero', 'marca', 'candidatos'),
+    'sintese': recusas('sem_decisao', 'decisao', 'falta_destino', 'destino', 'sem_citacao', 'numero', 'marca', 'candidatos'),
 }
 _ACEITAS = {
     'inventario': [chamada('cobertura', 'buscar:1', texto=50), chamada('guardar', relatorio=500), chamada(texto=120)],
@@ -425,7 +427,6 @@ class Modelo:
             'comparacoes': lambda: valor.update(comparacoes={}), 'sem_decisao': lambda: valor.pop('decisao_colegiada'),
             'decisao': lambda: valor.update(decisao_colegiada='talvez'), 'falta_destino': lista.pop,
             'destino': lambda: ultimo.update(destino='outro'),
-            'fonte': lambda: valor.update(texto=valor['texto'] + ' [fonte:' + 'f' * 64 + ']'),
             'sem_citacao': lambda: valor.update(texto=prosa(relatorio)),
             'numero': lambda: valor.update(texto='O valor foi de 900 mil. ' + valor['texto']),
             'marca': lambda: valor.update(texto=valor['texto'] + '\n[A001@v9]'), 'candidatos': lambda: valor.update(candidatos={})}
