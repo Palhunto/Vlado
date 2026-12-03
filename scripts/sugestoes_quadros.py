@@ -13,6 +13,7 @@ a sugestão nunca aparece como conferida, e a hipótese confirmada nasce "em abe
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import date
 import hashlib
 import json
 import os
@@ -24,6 +25,7 @@ from comum import dentro, escrever_json, ler_json
 from indice_sqlite import caminho_rodada
 from registros_achados import base as base_achados
 import caderno
+import comparador
 import evidencias as ev
 import hipoteses
 import instrucoes_mesa
@@ -124,8 +126,179 @@ def motivo_da_falta(payload, lista):
     return MOTIVO_OMITIDO if DOCUMENTO_PESSOAL.search(motivo) else motivo
 
 
-def conferir_pedidos(lista, data):
-    """``conferir`` for a 1.5.0 synthesis: the key out of form or repeated, and what passes the maximum, are refused alone too."""
+# --- what the passage says (P81 (a)) ---------------------------------------------------------------------------------
+
+_MESES = {nome: n for n, nomes in enumerate((
+    'janeiro jan january', 'fevereiro fev february feb', 'marco mar march', 'abril abr april apr', 'maio mai may',
+    'junho jun june', 'julho jul july', 'agosto ago august aug', 'setembro set september sept sep', 'outubro out october oct',
+    'novembro nov november', 'dezembro dez december dec'), 1) for nome in nomes.split()}
+_UNIDADES = ('', 'um', 'dois', 'tres', 'quatro', 'cinco', 'seis', 'sete', 'oito', 'nove', 'dez', 'onze', 'doze', 'treze', 'quatorze',
+             'quinze', 'dezesseis', 'dezessete', 'dezoito', 'dezenove')
+_DEZENAS = {2: 'vinte', 3: 'trinta', 4: 'quarenta', 5: 'cinquenta', 6: 'sessenta', 7: 'setenta', 8: 'oitenta', 9: 'noventa'}
+
+
+def _por_extenso(n):
+    """1 to 99, as written in Portuguese without accents."""
+    if n < 20:
+        return _UNIDADES[n]
+    return _DEZENAS[n // 10] + (f' e {_UNIDADES[n % 10]}' if n % 10 else '')
+
+
+_DIAS = {**{str(n): n for n in range(1, 32)}, **{f'0{n}': n for n in range(1, 10)}, **{_por_extenso(n): n for n in range(1, 32)},
+         'primeiro': 1, 'catorze': 14}
+_ANOS = {'dois mil': 2000, **{f'dois mil e {_por_extenso(n)}': 2000 + n for n in range(1, 100)},
+         'mil e novecentos': 1900, 'mil novecentos': 1900, **{f'mil novecentos e {_por_extenso(n)}': 1900 + n for n in range(1, 100)}}
+
+
+def _alternativas(nomes):
+    return '|'.join(sorted(map(re.escape, nomes), key=len, reverse=True))
+
+
+_M, _A = _alternativas(_MESES), r'(?:19|20)\d\d|' + _alternativas(_ANOS)
+_D = _alternativas(_DIAS)
+_DE = r'(?:\s*(?:/|-|\.|,)\s*|\s+(?:de\s+|do\s+ano\s+de\s+|of\s+)?)'  # between the parts of a date with the month written
+_ATE = r'\s*(?:\ba\b|\bate\b|\be\b|\bou\b|-|,)\s*'  # between the two ends of a period
+_INTEIRO = r'(?!\s+e\s+(?:um|dois|tres|quatro|cinco|seis|sete|oito|nove)\b)'  # "trinta e um" is one day, not two
+_FIM = r'(?![\w])'
+_DATA_COM_MES = re.compile(rf'\b({_D})(?:o|a|st|nd|rd|th)?\b(?:\s+dias?)?(?:\s+do\s+mes)?{_DE}({_M})\b{_DE}({_A}){_FIM}')
+_DATA_INGLESA = re.compile(rf'\b({_M})\.?\s+({_D})(?:st|nd|rd|th)?,?\s+({_A}){_FIM}')
+_MES_E_ANO = re.compile(rf'\b({_M})\b{_DE}({_A}){_FIM}')
+_NUMERICA = re.compile(r'(?<![\d/.\-])(\d{1,2})([/.\-])(\d{1,2})\2(\d{4})(?![\d/]|[.\-]\d)')
+_NUMERICA_CURTA = re.compile(r'(?<![\d/.\-])(\d{1,2})([/\-])(\d{1,2})\2(\d{2})(?![\d/]|[.\-]\d)')
+_ANO_PRIMEIRO = re.compile(r'(?<![\d/.\-])((?:19|20)\d\d)([/.\-])(\d{1,2})\2(\d{1,2})(?![\d/]|[.\-]\d)')
+_DIAS_DO_MES = re.compile(rf'\b({_D}){_INTEIRO}o?{_ATE}({_D})o?{_DE}({_M})\b{_DE}({_A}){_FIM}')
+_DIA_E_MES = re.compile(rf'\b({_D})o?{_DE}({_M}){_ATE}({_D})o?{_DE}({_M})\b{_DE}({_A}){_FIM}')
+_MESES_DO_ANO = re.compile(rf'\b({_M})\.?(?:{_ATE}|\s*/\s*)({_M})\b{_DE}({_A}){_FIM}')
+_ANO_SOLTO = re.compile(r'(?<![\w/.,\-$])(?<!\$ )((?:19|20)\d\d)(?:\s*[/\-]\s*((?:19|20)\d\d))?(?!\w|[.,/\-]\d)')
+
+
+def _sem_acento(texto):
+    """Small letters, no accents, single spaces, and the word the line cut put together again."""
+    plano = unicodedata.normalize('NFKD', re.sub(r'(?<=\w)-[ \t]*\r?\n[ \t]*(?=\w)', '', texto).casefold())
+    return ' '.join(''.join(c for c in plano if not unicodedata.combining(c)).split())
+
+
+def datas_do_trecho(trecho):
+    """The dates written in a passage, as AAAA, AAAA-MM or AAAA-MM-DD: those of ``comparador.marcas`` (an ambiguous 01/02/2025 is
+    day/month, as everywhere) and the forms it does not read: 3/3/25, 03 MAR 2025, mar/2025, the date in words, the ends of a
+    period, and the year alone. Deterministic; a date that does not exist is not one."""
+    achadas = {m['normalizado'] for m in comparador.marcas(trecho) if m['tipo'] == 'data'}
+    texto = _sem_acento(trecho)
+
+    def ano(valor):
+        return _ANOS.get(valor) or int(valor)
+
+    lidas = []  # where a date was read: its year is not also a year alone
+
+    def junta(achado, a, m=None, d=None):
+        lidas.append(achado.span())
+        try:
+            date(a, 1 if m is None else m, 1 if d is None else d)  # a day or month 0 does not exist
+        except ValueError:
+            return
+        achadas.add(f'{a:04d}' + ('' if m is None else f'-{m:02d}') + ('' if d is None else f'-{d:02d}'))
+    for m in _DATA_COM_MES.finditer(texto):
+        junta(m, ano(m[3]), _MESES[m[2]], _DIAS[m[1]])
+    for m in _DATA_INGLESA.finditer(texto):
+        junta(m, ano(m[3]), _MESES[m[1]], _DIAS[m[2]])
+    for m in _MES_E_ANO.finditer(texto):
+        junta(m, ano(m[2]), _MESES[m[1]])
+    for m in _NUMERICA.finditer(texto):
+        junta(m, int(m[4]), int(m[3]), int(m[1]))
+    for m in _NUMERICA_CURTA.finditer(texto):  # 00 to 49 is of this century
+        junta(m, (2000 if int(m[4]) < 50 else 1900) + int(m[4]), int(m[3]), int(m[1]))
+    for m in _ANO_PRIMEIRO.finditer(texto):
+        junta(m, int(m[1]), int(m[3]), int(m[4]))
+    for m in _DIAS_DO_MES.finditer(texto):  # de 3 a 10 de março de 2025
+        junta(m, ano(m[4]), _MESES[m[3]], _DIAS[m[1]])
+    for m in _DIA_E_MES.finditer(texto):  # de 3 de março a 10 de abril de 2025
+        junta(m, ano(m[5]), _MESES[m[2]], _DIAS[m[1]])
+    for m in _MESES_DO_ANO.finditer(texto):  # de março a junho de 2025
+        junta(m, ano(m[3]), _MESES[m[1]])
+    for m in _ANO_SOLTO.finditer(texto):  # not the one of an act's number (041/2025) nor of a sum
+        if any(inicio < m.end() and m.start() < fim for inicio, fim in lidas):
+            continue
+        for valor in m.groups():
+            if valor:
+                junta(m, int(valor))
+    return achadas
+
+
+def _palavras(texto):
+    return f" {' '.join(re.findall(r'[^\W_]+', _sem_acento(texto)))} "
+
+
+def _no_trecho(nome, trechos):
+    alvo = _palavras(nome)
+    return len(alvo.strip()) >= 2 and any(alvo in _palavras(t) for t in trechos)
+
+
+def _data_no_trecho(data, trecho):
+    achadas = datas_do_trecho(trecho)
+    if data['aproximada']:
+        return any(a[:4] == data['valor'][:4] for a in achadas)
+    return any(a == data['valor'] or a.startswith(data['valor'] + '-') for a in achadas)
+
+
+def _fora_do_trecho(cand, textos, exemplos):
+    """(code, reason) when what the candidate says is not in the passage it cites, else None. An evidence read in the image has no
+    passage to check, and the candidate goes on as the model gave it (when it has one, it is what the model transcribed, which the
+    publication does not hold against the image); so does what no rule can check (the kind of relation and the sense of a
+    hypothesis)."""
+    citados = [textos.get(e, '') for e in cand['evidencias']]
+    campos = cand['campos']
+    if cand['tipo'] in ('pessoa', 'organizacao'):
+        if all(citados) and not _no_trecho(campos['nome'], citados):
+            return 'nome_fora_do_trecho', 'O nome não está no trecho de nenhuma evidência citada.'
+    elif cand['tipo'] == 'acontecimento':
+        for data in campos['datas']:
+            trecho = citados[data['fonte']]
+            if trecho and not _data_no_trecho(data, trecho):
+                return 'data_fora_do_trecho', f'A data {data["valor"]} não está no trecho da evidência que a dá.'
+    elif cand['tipo'] == 'hipotese' and _palavras(campos['enunciado']) in exemplos:
+        return 'copia_do_exemplo', 'O enunciado é o do exemplo do pedido.'
+    return None
+
+
+def enunciados_do_exemplo(instrucoes):
+    """The hypotheses of the filled example this round's model was shown (nothing else tells a copied one)."""
+    for linha in ((instrucoes or {}).get('blocos') or {}).get('formato:sintese', '').splitlines():
+        if linha.strip().startswith('[{"chave"'):
+            try:
+                return frozenset(_palavras(c['campos']['enunciado']) for c in json.loads(linha) if c['tipo'] == 'hipotese')
+            except (ValueError, KeyError, TypeError):
+                return frozenset()
+    return frozenset()
+
+
+def _conferir_trechos(aceitos, data, exemplos):
+    """What passes the passage, with the variants it has; the rest refused, and the link that lost an end with it."""
+    textos = {e['id']: (e.get('trecho') or '').strip() for e in data['evidencias']}
+    fica, recusados = {}, []
+    for cand in aceitos:
+        motivo = _fora_do_trecho(cand, textos, exemplos)
+        if motivo:
+            recusados.append({'chave': cand['chave'], 'codigo': motivo[0], 'motivo': motivo[1]})
+            continue
+        citados = [textos.get(e, '') for e in cand['evidencias']]
+        if cand['tipo'] in ('pessoa', 'organizacao') and all(citados):
+            variantes = [v for v in cand['campos']['variantes'] if _no_trecho(v, citados)]
+            if len(variantes) < len(cand['campos']['variantes']):
+                recusados.append({'chave': cand['chave'], 'codigo': 'variante_fora_do_trecho',
+                                  'motivo': 'O candidato ficou, sem a variante que não está no trecho.'})
+            cand = {**cand, 'campos': {**cand['campos'], 'variantes': variantes}}
+        fica[cand['chave']] = cand
+    for cand in [c for c in fica.values() if c['tipo'] == 'ligacao']:
+        if not {cand['campos']['de'], cand['campos']['para']} <= fica.keys():
+            del fica[cand['chave']]
+            recusados.append({'chave': cand['chave'], 'codigo': 'ponta_invalida',
+                              'motivo': 'As pontas da ligação são duas pessoas ou organizações aceitas desta lista.'})
+    return list(fica.values()), recusados
+
+
+def conferir_pedidos(lista, data, exemplos=frozenset()):
+    """``conferir`` for a 1.5.0 synthesis: the key out of form or repeated, and what passes the maximum, are refused alone too;
+    and so is the candidate whose name or date is not in the passage it cites."""
     bons, recusados, vistas = [], [], set()
     for numero, item in enumerate(lista):
         chave = item.get('chave') if isinstance(item, dict) else None
@@ -144,7 +317,8 @@ def conferir_pedidos(lista, data):
             continue
         recusados.append({'chave': chave if valida else None, 'codigo': recusa[0], 'motivo': recusa[1]})
     aceitos, outros = conferir(bons, data)
-    return aceitos, recusados + outros
+    aceitos, fora = _conferir_trechos(aceitos, data, exemplos)
+    return aceitos, recusados + outros + fora
 
 
 def contagem(record):

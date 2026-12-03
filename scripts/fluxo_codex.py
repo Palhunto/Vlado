@@ -553,7 +553,8 @@ class Fluxo:
         data['procedencia'].append(event)
         if asked:  # before publishing (N2): a failed write leaves nothing published
             self.candidatos = sugestoes_quadros.contagem(sugestoes_quadros.gravar(
-                self.run, data, candidates, self.instrucoes.get('versao'), conferir_lista=sugestoes_quadros.conferir_pedidos,
+                self.run, data, candidates, self.instrucoes.get('versao'), conferir_lista=lambda lista, revisao: sugestoes_quadros.conferir_pedidos(
+                    lista, revisao, sugestoes_quadros.enunciados_do_exemplo(self.instrucoes)),
                 extra={'sem_candidatos': sugestoes_quadros.motivo_da_falta(payload, candidates)}))
         elif candidates is not None:
             sugestoes_quadros.gravar(self.run, data, candidates, self.instrucoes.get('versao'))
