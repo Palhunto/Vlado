@@ -5,11 +5,14 @@ os outros escritores atômicos) falha com PermissionError por um instante. Quem 
 conversa recebia esse erro de vez em quando: a lista de conversas, a autorização da conversa (que respondia "não
 existe"), o apagamento, outra instância das conversas. Foi o que fez test_nome_protegido_conversa falhar 1 vez em 65.
 A leitura (comum.ler_json) tenta de novo por até cerca de 1 s, como o escritor já fazia; no POSIX a troca não nega a
-leitura, e o erro sai na hora.
+leitura, e o erro sai na hora. O gasto do mês, o uso do dia e as chaves salvas leem pelo mesmo caminho, em UTF-8 como
+antes (LeiturasEmUtf8Test).
 
 Sem modelo e sem rede. O último teste reproduz a troca de verdade e só roda no Windows.
 """
 from pathlib import Path
+import json
+import math
 import os
 import sys
 import tempfile
@@ -23,6 +26,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import apagamento
 import autorizacao
 import comum
+import custo
+import limites
+import segredos
 from cadastrar_documentos import _atomico, _bytes
 from codex_apuracao import Conversas
 from agente_fluxo_fixture import aguardar_fim, encerrar_gerenciador
@@ -46,6 +52,18 @@ class Caminho:
 
 def tentativas(vezes):
     return mock.patch.multiple(comum, TENTATIVAS_DE_LEITURA=vezes, ESPERA_DE_LEITURA=0)
+
+
+def primeira_negada(alvo):
+    """Path.read_text that fails once for ``alvo``, as during the os.replace of a write."""
+    ler, negadas = Path.read_text, []
+
+    def read_text(caminho, *args, **kwargs):
+        if caminho == alvo and not negadas:
+            negadas.append(caminho)
+            raise PermissionError(13, 'Permission denied')
+        return ler(caminho, *args, **kwargs)
+    return mock.patch.object(Path, 'read_text', read_text), negadas
 
 
 class LerJsonTest(unittest.TestCase):
@@ -94,17 +112,6 @@ class ConversaDuranteATrocaTest(unittest.TestCase):
         aguardar_fim(self.manager, identificador)
         return identificador, self.root / f'conversas/{identificador}/conversa.json'
 
-    def primeira_negada(self, alvo):
-        """Path.read_text that fails once for ``alvo``, as during the os.replace of Conversas._save."""
-        ler, negadas = Path.read_text, []
-
-        def read_text(caminho, *args, **kwargs):
-            if caminho == alvo and not negadas:
-                negadas.append(caminho)
-                raise PermissionError(13, 'Permission denied')
-            return ler(caminho, *args, **kwargs)
-        return mock.patch.object(Path, 'read_text', read_text), negadas
-
     def leituras(self, identificador):
         restaurada = Conversas(self.root, base.FakeServer)
         self.addCleanup(encerrar_gerenciador, restaurada)
@@ -118,7 +125,7 @@ class ConversaDuranteATrocaTest(unittest.TestCase):
         esperado = {'lista': [identificador], 'autorizacao': {'caso': 'alpha', 'dono': None},
                     'apagamento': [identificador], 'outra instancia': identificador}
         for nome, ler in self.leituras(identificador).items():
-            negar, negadas = self.primeira_negada(alvo)
+            negar, negadas = primeira_negada(alvo)
             with self.subTest(leitor=nome), tentativas(40), negar:
                 self.assertEqual(ler(), esperado[nome])
             self.assertEqual(negadas, [alvo], nome)  # the denial happened and was read again
@@ -128,13 +135,93 @@ class ConversaDuranteATrocaTest(unittest.TestCase):
         identificador, alvo = self.conversa_encerrada()
         leituras = self.leituras(identificador)
         for nome, ler in leituras.items():
-            negar, _ = self.primeira_negada(alvo)
+            negar, _ = primeira_negada(alvo)
             with self.subTest(leitor=nome), tentativas(1), negar:
                 if nome == 'autorizacao':
                     self.assertIsNone(ler())  # "this conversation does not exist" to whoever asked
                 else:
                     with self.assertRaises((PermissionError, apagamento.ConversaIlegivel)):
                         ler()
+
+
+class LeiturasEmUtf8Test(unittest.TestCase):
+    """custo (gasto do mês e marca da cópia), limites (uso do dia) e segredos (chaves salvas) leem pela mesma nova
+    tentativa, em UTF-8 como antes. Pasta temporária, sem chave nenhuma: o arquivo de chaves é sintético e vazio."""
+
+    def setUp(self):
+        pasta = tempfile.TemporaryDirectory()
+        self.addCleanup(pasta.cleanup)
+        self.root = Path(pasta.name)
+        sem_destino = mock.patch.dict(os.environ, {'VLADO_SEGREDOS': ''})  # the key store stays in this folder
+        sem_destino.start()
+        self.addCleanup(sem_destino.stop)
+        for arquivo in (segredos.caminho(self.root), segredos.caminho_das_redacoes(self.root)):
+            self.assertTrue(arquivo.is_relative_to(self.root), arquivo)
+        (self.root / 'ajustes').mkdir()
+
+    def lido(self, ler, alvo, vezes):
+        negar, negadas = primeira_negada(alvo)
+        with tentativas(vezes), negar:
+            resultado = ler(self.root)
+        self.assertEqual(negadas, [alvo])
+        return resultado
+
+    def test_o_gasto_do_mes_negado_por_um_instante_nao_cai_na_copia_nem_esgota_a_cota(self):
+        registro = {'esquema': 1, 'moeda': 'BRL', 'unidade': 'milionesimos de real', 'meses': {}, 'geracao': 2}
+        alvo = custo._arquivo(self.root)
+        alvo.write_text(json.dumps(registro), encoding='utf-8')
+        self.assertEqual(self.lido(custo._ler_gasto, alvo, 40), registro)
+        negar, _ = primeira_negada(alvo)  # before: with no copy, the quota was taken as exhausted
+        with tentativas(1), negar, self.assertLogs('vlado.custo', 'WARNING'), self.assertRaises(custo.GastoSemRegistro):
+            custo._ler_gasto(self.root)
+        custo._reserva(self.root).write_text(json.dumps({**registro, 'geracao': 1}), encoding='utf-8')
+        self.assertEqual(self.lido(custo._ler_gasto, alvo, 40), registro)
+        with self.assertLogs('vlado.custo', 'WARNING'):  # before: the copy, one write behind
+            self.assertEqual(self.lido(custo._ler_gasto, alvo, 1)['geracao'], 1)
+
+    def test_a_marca_da_copia_negada_por_um_instante_e_lida(self):
+        alvo = custo._marca(self.root)
+        alvo.write_text(json.dumps({'esquema': 1, 'geracao_minima': 3}), encoding='utf-8')
+        self.assertEqual(self.lido(custo._geracao_minima, alvo, 40), 3)
+        self.assertEqual(self.lido(custo._geracao_minima, alvo, 1), math.inf)
+
+    def test_o_uso_do_dia_negado_por_um_instante_nao_volta_a_zero(self):
+        alvo = limites._arquivo(self.root)
+        alvo.write_text(json.dumps({'dia': limites.hoje(), 'tokens': 500, 'organizacoes': {'org-1': 20}}), encoding='utf-8')
+        self.assertEqual(self.lido(limites._hoje, alvo, 40), {'tokens': 500, 'organizacoes': {'org-1': 20}})
+        self.assertEqual(self.lido(limites._hoje, alvo, 1), {'tokens': 0, 'organizacoes': {}})
+
+    def test_as_chaves_salvas_negadas_por_um_instante_nao_saem_ilegiveis(self):
+        for ler, alvo in ((segredos._ler, segredos.caminho(self.root)),
+                          (segredos._ler_redacoes, segredos.caminho_das_redacoes(self.root))):
+            alvo.parent.mkdir(exist_ok=True)
+            alvo.write_text('{}', encoding='utf-8')
+            with self.subTest(arquivo=alvo.name):
+                self.assertEqual(self.lido(ler, alvo, 40), {})
+                with self.assertRaises(ValueError):
+                    self.lido(ler, alvo, 1)
+
+    def test_o_que_esta_mesmo_ilegivel_continua_como_antes(self):
+        """A byte order mark (these stores decode plain UTF-8, as before), a JSON cut short and a lasting denial."""
+        for conteudo in (b'\xef\xbb\xbf{"meses": {}, "dia": "x"}', b'{"meses": '):
+            for alvo in (custo._arquivo(self.root), limites._arquivo(self.root), segredos.caminho(self.root),
+                         segredos.caminho_das_redacoes(self.root)):
+                alvo.parent.mkdir(exist_ok=True)
+                alvo.write_bytes(conteudo)
+            with self.subTest(conteudo=conteudo[:6]), tentativas(40):
+                with self.assertRaises(ValueError):
+                    custo._registro(custo._arquivo(self.root))
+                self.assertEqual(limites._hoje(self.root), {'tokens': 0, 'organizacoes': {}})
+                with self.assertRaisesRegex(ValueError, 'ilegível'):
+                    segredos._ler(self.root)
+                with self.assertRaises(segredos.ChavesIlegiveis):
+                    segredos._ler_redacoes(self.root)
+        alvo = custo._arquivo(self.root)
+        alvo.write_text('{"meses": {}}', encoding='utf-8')
+        negada = mock.patch.object(Path, 'read_text', side_effect=PermissionError(13, 'Permission denied'))
+        with tentativas(3), negada as ler, self.assertRaises(ValueError):
+            custo._registro(alvo)
+        self.assertEqual(ler.call_count, 3)
 
 
 @unittest.skipUnless(os.name == 'nt', 'só o Windows nega a leitura durante a troca')

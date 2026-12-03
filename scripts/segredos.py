@@ -19,7 +19,7 @@ import re
 import threading
 
 from cadastrar_documentos import _atomico
-from comum import trava_arquivo
+from comum import ler_json, trava_arquivo
 
 CHAVES_AMBIENTE = {'anthropic': 'ANTHROPIC_API_KEY', 'openai': 'OPENAI_API_KEY'}
 FORMATO = re.compile(r'[A-Za-z0-9_\-.]{20,300}')
@@ -56,7 +56,7 @@ def _ler(root: Path) -> dict:
     if not arquivo.is_file():
         return {}
     try:
-        dados = json.loads(arquivo.read_text(encoding='utf-8'))
+        dados = ler_json(arquivo, 'utf-8')  # read again while a save replaces it (Windows)
     except (OSError, ValueError) as exc:
         raise ValueError('O arquivo de chaves salvas está ilegível; salve a chave novamente.') from exc
     return {k: v for k, v in dados.items() if k in CHAVES_AMBIENTE and isinstance(v, str)} if isinstance(dados, dict) else {}
@@ -114,7 +114,7 @@ def _ler_redacoes(root: Path) -> dict:
     if not arquivo.is_file():
         return {}
     try:
-        dados = json.loads(arquivo.read_text(encoding='utf-8'))
+        dados = ler_json(arquivo, 'utf-8')  # read again while a save replaces it (Windows)
     except (OSError, ValueError):
         dados = None
     if not isinstance(dados, dict) or not all(_bem_formada(r, c) for r, c in dados.items()):

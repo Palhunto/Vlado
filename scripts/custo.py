@@ -669,7 +669,7 @@ def _geracao(dados) -> int:
 def _geracao_minima(root):
     """None without the mark; else the generation a copy needs (an unreadable mark: no copy is read)."""
     try:
-        marca = json.loads(_marca(root).read_text(encoding='utf-8'))
+        marca = ler_json(_marca(root), 'utf-8')  # read again while another write replaces it (Windows)
     except FileNotFoundError:
         return None
     except (OSError, ValueError):
@@ -685,7 +685,7 @@ def _vazio():
 def _registro(caminho):
     """The ledger at ``caminho``; None when absent; ValueError when unreadable or malformed."""
     try:
-        dados = json.loads(caminho.read_text(encoding='utf-8'))
+        dados = ler_json(caminho, 'utf-8')  # read again while another write replaces it (Windows)
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as exc:

@@ -144,14 +144,16 @@ def dentro(root: Path, relative: str) -> Path:
 # that error now and then: the conversation list, the authorization of a conversation (it answered "not found"), the
 # export, another instance of the conversations. The read is tried again, briefly, as the writer does when a reader
 # holds the file (up to about 1 s). Only on Windows: on POSIX a rename never denies a reader, and the error is real.
+# The stores that decode their JSON as plain UTF-8 (custo, limites, segredos) pass ``encoding``: what they could not
+# read before (a byte order mark included) they still cannot.
 TENTATIVAS_DE_LEITURA = 40 if os.name == 'nt' else 1
 ESPERA_DE_LEITURA = 0.025
 
 
-def ler_json(path: Path):
+def ler_json(path: Path, encoding: str = 'utf-8-sig'):
     for tentativa in range(max(1, TENTATIVAS_DE_LEITURA)):
         try:
-            texto = path.read_text(encoding='utf-8-sig')
+            texto = path.read_text(encoding=encoding)
             break
         except PermissionError:
             if tentativa >= TENTATIVAS_DE_LEITURA - 1:
