@@ -46,7 +46,9 @@ import time
 from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parent
-NOME = re.compile(r'[a-z0-9][a-z0-9_-]{0,39}')
+NOME = re.compile(r'[A-Za-z0-9_-]{1,40}')
+# Names Windows keeps for devices: a folder with one of them cannot be made (con, nul, com1...), in any case.
+RESERVADOS = re.compile(r'(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])', re.I)
 MAXIMO_CONFIGURACOES = 20
 ESPERA = 3 * 3600  # seconds a round may take
 OPCIONAIS = ('codigo', 'raiz', 'caso', 'pergunta_arquivo')
@@ -84,11 +86,12 @@ def ler_lote(caminho) -> list:
         if not isinstance(item, dict) or not {'nome', 'modelos_por_etapa'} <= set(item) <= {'nome', 'modelos_por_etapa', *OPCIONAIS}:
             raise ValueError('Cada configuração tem "nome" e "modelos_por_etapa", e só pode ter também ' + ', '.join(OPCIONAIS) + '.')
         nome = item['nome']
-        if not isinstance(nome, str) or not NOME.fullmatch(nome) or nome in nomes:
-            raise ValueError(f'Nome de configuração inválido ou repetido: {nome!r} (minúsculas, números, _ e -).')
+        if not isinstance(nome, str) or not NOME.fullmatch(nome) or RESERVADOS.fullmatch(nome) or nome.casefold() in nomes:
+            raise ValueError(f'Nome de configuração inválido, reservado ou repetido: {nome!r} (letras sem acento, números, _ e -, '
+                             'até 40, sem con, nul, aux, prn, com1 a com9 nem lpt1 a lpt9; maiúscula e minúscula são o mesmo nome).')
         if any(not isinstance(item[k], str) or not item[k].strip() for k in OPCIONAIS if k in item):
             raise ValueError(f'{nome}: codigo, raiz, caso e pergunta_arquivo são textos.')
-        nomes.add(nome)
+        nomes.add(nome.casefold())
         outra = 'codigo' in item and Path(item['codigo']).resolve() != SCRIPTS
         if outra and not isinstance(item['modelos_por_etapa'], dict):
             raise ValueError(f'{nome}: modelos_por_etapa é um objeto.')
@@ -119,30 +122,62 @@ def conferir(root, por_etapa_de_cada):
 
 
 class Teto:
-    """What the batch spent, in micro-reais, from each call's usage at the price table; checked before each call."""
+    """What the batch spent, in micro-reais, from each call's usage at the price table; checked before each call. ``parar``:
+    why the batch stops though the ceiling was not reached (what was spent is not known). ``arquivo``: where the spend is
+    written after each call, for the batch to read when the process of another tree dies."""
 
-    def __init__(self, root, limite_micro, gasto=0):
-        self.root, self.limite, self.gasto, self.atingido = root, int(limite_micro), int(gasto), False
+    def __init__(self, root, limite_micro, gasto=0, arquivo=None):
+        self.root, self.limite, self.gasto, self.atingido, self.parar, self.arquivo = root, int(limite_micro), int(gasto), False, None, arquivo
+        self._gravar()
 
     def antes(self):
+        if self.parar:
+            raise ErroIA('O lote da prova parou: ' + self.parar, codigo='teto_lote')
         if self.gasto >= self.limite:
             self.atingido = True
             raise ErroIA('Teto do lote da prova atingido: a chamada seguinte não foi feita.', codigo='teto_lote')
 
-    def somar(self, resposta, modelo):
-        self.gasto += custo.custo_da_chamada(self.root, resposta.modelo or modelo, dict(resposta.uso))['micro_brl']
+    def somar(self, uso, modelo):
+        self.gasto += custo.custo_da_chamada(self.root, modelo, dict(uso))['micro_brl']
+        self._gravar()
+
+    def acertar(self, gasto):
+        """At the end of a round: what the product recorded, when it is more than what the calls added."""
+        self.gasto = max(self.gasto, int(gasto))
+        self._gravar()
+
+    def _gravar(self):
+        if self.arquivo:
+            provisorio = Path(f'{self.arquivo}.tmp')
+            provisorio.write_text(json.dumps({'gasto_micro_brl': self.gasto}), encoding='utf-8')
+            os.replace(provisorio, self.arquivo)
 
 
 class ProvedorComTeto:
-    """The provider of the round, behind the batch's ceiling. It never sees the key: the adapter got it already."""
+    """The provider of the round, behind the batch's ceiling. It never sees the key: the adapter got it already.
+
+    A call the provider billed and that fails (cut at max_tokens, refused after writing, cut mid-stream) comes back as an
+    error with its usage (P95): it is added before the error goes up. A failure whose usage is not known, or only in part,
+    stops the batch: the ceiling cannot be held without knowing what was spent."""
 
     def __init__(self, provedor, teto):
         self.provedor, self.teto = provedor, teto
 
     def gerar(self, **pedido):
         self.teto.antes()
-        resposta = self.provedor.gerar(**pedido)
-        self.teto.somar(resposta, pedido['modelo'])
+        try:
+            resposta = self.provedor.gerar(**pedido)
+        except ErroIA as erro:
+            if getattr(erro, 'uso', None) is not None:
+                self.teto.somar(erro.uso, getattr(erro, 'modelo', None) or pedido['modelo'])
+            if getattr(erro, 'uso', None) is None or getattr(erro, 'uso_parcial', False) or getattr(erro, 'uso_desconhecido', False):
+                self.teto.parar = (f'uma chamada falhou ({getattr(erro, "codigo", None) or "erro"}) sem uso conhecido por inteiro: não se '
+                                   'sabe quanto o provedor cobrou.')
+            raise
+        except Exception:
+            self.teto.parar = 'uma chamada falhou com um erro inesperado: não se sabe quanto o provedor cobrou.'
+            raise
+        self.teto.somar(resposta.uso, resposta.modelo or pedido['modelo'])
         return resposta
 
 
@@ -211,7 +246,10 @@ def rodar_uma(root, caso, pergunta, nome, por_etapa, criar_provedor, classe, sai
             micro, modelos = custo.custo_da_rodada(run)
             linha.update(custo_micro_brl=micro, modelos=sorted(modelos), por_etapa=custo_por_etapa(root, run))
             if (run / 'saidas').is_dir():
-                shutil.copytree(run / 'saidas', saida / nome / 'saidas')
+                try:
+                    shutil.copytree(run / 'saidas', saida / nome / 'saidas')
+                except OSError as exc:  # the round is paid: its line goes out all the same
+                    linha['aviso'] = f'Saídas da rodada não copiadas: {type(exc).__name__}.'
     except TimeoutError as exc:
         linha.update(estado='sem_fim', motivo=str(exc))
     finally:
@@ -242,12 +280,15 @@ def linha_da_troca(troca) -> str:
 
 def tabela(resultado) -> str:
     linhas = ['# Prova de modelo por etapa', '', f'Gasto do lote: R$ {_em_reais(resultado["gasto_micro_brl"])} de '
-              f'R$ {_em_reais(resultado["teto_micro_brl"])}' + (' (teto atingido)' if resultado['teto_atingido'] else ''), '']
+              f'R$ {_em_reais(resultado["teto_micro_brl"])}' + (' (teto atingido)' if resultado['teto_atingido'] else ''),
+              *([f'O lote parou: {resultado["parou"]}'] if resultado.get('parou') else []), '']
     for item in resultado['configuracoes']:
         linhas += [f'## {item["nome"]}: {item["estado"]}', '', 'Modelos por etapa: ' + (json.dumps(item['modelos_por_etapa'],
                    ensure_ascii=False) if item['modelos_por_etapa'] else 'nenhum (o da conversa em todas)')]
         if item.get('codigo'):
             linhas.append(f'Árvore: {item["codigo"]}')
+        if item.get('arvore'):
+            linhas.append(f'Commit: {item["arvore"]["commit"]}' + (' (com mudanças fora do commit)' if item['arvore']['alterada'] else ''))
         if item.get('motivo') or item.get('situacao'):
             linhas.append('Motivo: ' + (item.get('motivo') or (item['situacao'] or {}).get('mensagem') or ''))
         if 'custo_micro_brl' in item:
@@ -280,7 +321,21 @@ def _ensaio_raiz(pasta, nome, modelos):
     return root, regua.CASO, regua.PERGUNTA, regua
 
 
-def uma(cfg, padrao, saida, limite_micro, gasto_micro, simulado, so_conferir=False) -> dict:
+def _commit(pasta) -> dict | None:
+    """{'commit', 'alterada'} of the git tree of ``pasta``; None when it is not one (a copy, say)."""
+    try:
+        cabeca = subprocess.run(['git', '-C', str(pasta), 'rev-parse', 'HEAD'], capture_output=True, text=True, timeout=60)
+        if cabeca.returncode:
+            return None
+        # tracked files changed after the commit; a file git does not track (a __pycache__) is not the code that ran
+        estado = subprocess.run(['git', '-C', str(pasta), 'status', '--porcelain', '--untracked-files=no', '--', '.'], capture_output=True,
+                                text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return {'commit': cabeca.stdout.strip(), 'alterada': bool(estado.stdout.strip()) or bool(estado.returncode)}
+
+
+def uma(cfg, padrao, saida, limite_micro, gasto_micro, simulado, so_conferir=False, arquivo_gasto=None) -> dict:
     """One configuration in this process. ``padrao``: raiz, caso, pergunta_arquivo of the command line."""
     por_etapa = cfg['modelos_por_etapa'] if isinstance(cfg['modelos_por_etapa'], tuple) else _por_etapa(cfg['modelos_por_etapa'])
     with ExitStack() as pilha:
@@ -305,38 +360,63 @@ def uma(cfg, padrao, saida, limite_micro, gasto_micro, simulado, so_conferir=Fal
             import provedor_anthropic
             cliente = regua.Cliente(regua.PERFIS['sem_recusa'], regua.Medidor())
             fabrica = lambda inferencia, chave: provedor_anthropic.ProvedorAnthropic(chave, cliente=cliente)  # noqa: E731
-        teto = Teto(root, limite_micro, gasto_micro)
+        teto = Teto(root, limite_micro, gasto_micro, arquivo_gasto)
         criar = lambda inferencia, chave: ProvedorComTeto(fabrica(inferencia, chave), teto)  # noqa: E731
         linha = rodar_uma(root, caso, pergunta, cfg['nome'], por_etapa, criar, classe, saida, teto)
-    return {**linha, **({'codigo': cfg['codigo']} if cfg.get('codigo') else {}), 'produto': str(Path(codex_apuracao.__file__).resolve().parent),
-            'gasto_micro_brl': teto.gasto,
-            'teto_atingido': teto.atingido}
+        if 'custo_micro_brl' in linha:  # the round's cost as the product recorded it, when it is more
+            teto.acertar(gasto_micro + linha['custo_micro_brl'])
+    produto = Path(codex_apuracao.__file__).resolve().parent
+    return {**linha, **({'codigo': cfg['codigo']} if cfg.get('codigo') else {}), 'produto': str(produto), 'arvore': _commit(produto),
+            'gasto_micro_brl': teto.gasto, 'teto_atingido': teto.atingido, **({'parou': teto.parar} if teto.parar else {})}
 
 
 # --- one configuration of another tree, in a process of its own ----------------------------------------------------------
 
+def _ler_gasto(arquivo) -> int:
+    gasto = json.loads(Path(arquivo).read_text(encoding='utf-8'))['gasto_micro_brl']
+    if type(gasto) is not int or gasto < 0:
+        raise ValueError('gasto ilegível')
+    return gasto
+
+
+def _ultima_linha(texto):
+    """The last line of the child's error, without anything shaped like a key."""
+    linha = (texto.strip().splitlines() or ['sem mensagem'])[-1][:500]
+    return re.sub(r'(sk-[A-Za-z0-9_-]{6})[A-Za-z0-9_-]+', r'\1...', linha)
+
+
 def _filho(cfg, padrao, saida, limite_micro, gasto_micro, simulado, so_conferir=False) -> dict:
-    pedido = {'cfg': {**cfg, 'modelos_por_etapa': dict(cfg['modelos_por_etapa'])}, 'padrao': padrao, 'saida': str(saida),
-              'limite': limite_micro, 'gasto': gasto_micro, 'simulado': simulado, 'so_conferir': so_conferir}
     with tempfile.TemporaryDirectory(prefix='vlado-prova-filho-') as pasta:
-        entrada, resposta = Path(pasta) / 'pedido.json', Path(pasta) / 'resposta.json'
+        entrada, resposta, gasto = Path(pasta) / 'pedido.json', Path(pasta) / 'resposta.json', Path(pasta) / 'gasto.json'
+        pedido = {'cfg': {**cfg, 'modelos_por_etapa': dict(cfg['modelos_por_etapa'])}, 'padrao': padrao, 'saida': str(saida),
+                  'limite': limite_micro, 'gasto': gasto_micro, 'simulado': simulado, 'so_conferir': so_conferir, 'arquivo_gasto': str(gasto)}
         entrada.write_text(json.dumps(pedido, ensure_ascii=False), encoding='utf-8')
         processo = subprocess.run([sys.executable, '-X', 'utf8', str(Path(__file__).resolve()), '--filho', str(entrada), str(resposta)],
                                   capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=ESPERA + 600)
-        if not resposta.is_file():
-            erro = (processo.stderr.strip().splitlines() or ['sem mensagem'])[-1][:500]
-            if so_conferir:
-                raise ValueError(f'{cfg["nome"]} ({cfg["codigo"]}): {erro}')
-            return {'nome': cfg['nome'], 'modelos_por_etapa': dict(cfg['modelos_por_etapa']), 'codigo': cfg['codigo'], 'estado': 'erro_do_processo',
-                    'motivo': erro, 'gasto_micro_brl': gasto_micro, 'teto_atingido': False}
-        return json.loads(resposta.read_text(encoding='utf-8'))
+        if resposta.is_file():
+            try:
+                return json.loads(resposta.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                pass
+        erro = _ultima_linha(processo.stderr)
+        if so_conferir:
+            raise ValueError(f'{cfg["nome"]} ({cfg["codigo"]}): {erro}')
+        # The process died: what it spent is what it wrote after its last call; without it, nothing can be known. Either way
+        # the batch stops.
+        try:
+            gastou, parou = _ler_gasto(gasto), f'o processo da outra árvore terminou sem resposta (código {processo.returncode}).'
+        except (OSError, ValueError, KeyError, TypeError):
+            gastou, parou = gasto_micro, (f'o processo da outra árvore terminou sem resposta (código {processo.returncode}) e o gasto '
+                                          'dele não pôde ser lido: não se sabe quanto o provedor cobrou.')
+        return {'nome': cfg['nome'], 'modelos_por_etapa': dict(cfg['modelos_por_etapa']), 'codigo': cfg['codigo'], 'estado': 'erro_do_processo',
+                'motivo': erro, 'gasto_micro_brl': max(gastou, gasto_micro), 'teto_atingido': False, 'parou': parou}
 
 
 def _rodar_filho(entrada, resposta):
     pedido = json.loads(Path(entrada).read_text(encoding='utf-8'))
     carregar(pedido['cfg']['codigo'])
     linha = uma(pedido['cfg'], pedido['padrao'], Path(pedido['saida']), pedido['limite'], pedido['gasto'], pedido['simulado'],
-                pedido['so_conferir'])
+                pedido['so_conferir'], pedido.get('arquivo_gasto'))
     Path(resposta).write_text(json.dumps(linha, ensure_ascii=False, default=str), encoding='utf-8')
 
 
@@ -353,24 +433,34 @@ def provar(configuracoes, padrao, teto_brl, saida, simulado, intervalo=0) -> dic
         except ValueError as exc:
             raise ValueError(f'{cfg["nome"]}: {exc}') from exc
     saida.mkdir(parents=True, exist_ok=False)
-    resultado, gasto, atingido = {'teto_micro_brl': limite, 'configuracoes': []}, 0, False
+    resultado = {'teto_micro_brl': limite, 'configuracoes': [], 'gasto_micro_brl': 0, 'teto_atingido': False}
     for n, cfg in enumerate(configuracoes):
         if n and intervalo:
             time.sleep(intervalo)
-        linha = (_filho if outra(cfg) else uma)(cfg, padrao, saida, limite, gasto, simulado)
-        gasto, atingido = linha.pop('gasto_micro_brl'), linha.pop('teto_atingido')
+        linha = (_filho if outra(cfg) else uma)(cfg, padrao, saida, limite, resultado['gasto_micro_brl'], simulado)
+        resultado['gasto_micro_brl'], resultado['teto_atingido'] = linha.pop('gasto_micro_brl'), linha.pop('teto_atingido')
+        parou = linha.pop('parou', None)
         resultado['configuracoes'].append(linha)
+        if parou:
+            resultado['parou'] = parou
+        _gravar_resultado(saida, resultado, configuracoes)  # after each one: a failure later leaves what was spent written
         print(f'{cfg["nome"]}: {linha["estado"]}' + (f', R$ {_em_reais(linha["custo_micro_brl"])}' if 'custo_micro_brl' in linha else ''),
               flush=True)
-        if atingido:
+        if resultado['teto_atingido'] or parou:
             break
+    return _gravar_resultado(saida, resultado, configuracoes)
+
+
+def _gravar_resultado(saida, resultado, configuracoes) -> dict:
     feitas = {c['nome'] for c in resultado['configuracoes']}
-    resultado['configuracoes'] += [{'nome': c['nome'], 'modelos_por_etapa': dict(c['modelos_por_etapa']), 'estado': 'nao_rodou',
-                                    'motivo': 'teto do lote atingido'} for c in configuracoes if c['nome'] not in feitas]
-    resultado.update(gasto_micro_brl=gasto, teto_atingido=atingido)
-    comum.escrever_json(saida / 'resultado.json', resultado)
-    (saida / 'tabela.md').write_text(tabela(resultado), encoding='utf-8')
-    return resultado
+    parado = resultado['teto_atingido'] or resultado.get('parou')
+    completo = {**resultado, 'configuracoes': resultado['configuracoes'] + [
+        {'nome': c['nome'], 'modelos_por_etapa': dict(c['modelos_por_etapa']), 'estado': 'nao_rodou',
+         'motivo': ('teto do lote atingido' if resultado['teto_atingido'] else 'o lote parou') if parado else 'ainda não rodou'}
+        for c in configuracoes if c['nome'] not in feitas]}
+    comum.escrever_json(saida / 'resultado.json', completo)
+    (saida / 'tabela.md').write_text(tabela(completo), encoding='utf-8')
+    return completo
 
 
 def main(argv=None):
