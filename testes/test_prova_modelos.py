@@ -318,7 +318,7 @@ class EnsaioTest(Pasta):
                 arquivo.write('# mudado depois do commit\n')
             self.assertEqual(prova._commit(copia / 'scripts'), {'commit': cabeca, 'alterada': True})
         else:
-            self.assertIsNone(velha['arvore'])
+            self.assertEqual(velha['arvore'], {'commit': None, 'motivo': 'git não respondeu'})  # no git where this runs
         self.assertEqual(resultado['gasto_micro_brl'], velha['custo_micro_brl'] + c['custo_micro_brl'])
         self.assertIn(360, esperas)
         self.assertTrue((saida / 'velha/saidas/codex_execucao.json').is_file())
