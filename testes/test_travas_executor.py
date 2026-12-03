@@ -209,6 +209,10 @@ class Mesa:
         except Exception:  # noqa: BLE001 - já terminou
             pass
         esperar(lambda: not self.manager.contexts[identificador]['busy'], timeout=60)
+        # O servidor simulado tem uma thread só ('thread-fixture') e Conversas entrega cada aviso à PRIMEIRA conversa com aquela thread: a conversa
+        # encerrada a solta, como faz o teste do produto (test_candidatos_pedidos.MaisNovaTest.outra). Sem isso, o fim do turno da conversa seguinte da
+        # mesma Mesa ia para esta, e aquela ficava em «cancelando» (as duas voltas da delimitação e o D-FORJADO estouravam a espera).
+        self.manager.contexts[identificador]['meta']['thread_id'] = 'thread-encerrada'
 
 
 @contextlib.contextmanager
@@ -534,13 +538,18 @@ def _marca_do_cadastro(caso, r, aviso):
 
 
 def _com_marcas_da_mesa():
-    """Uma rodada congelada com o MESA.md 1.5.0 (a fixture tem prompts do modo antigo), como faz o teste do próprio produto."""
+    """A rodada vista como congelada no modo mesa, com os blocos do prompts/MESA.md DE VERDADE e a versão do manifesto (a fixture tem prompts do modo
+    antigo). Vale SÓ em volta das chamadas da ferramenta, como no teste do produto: a conversa abre antes, fora do patch, no modo da fixture. Aberta com o
+    patch, a rodada ia para o modo mesa simulado: só com ``sistema`` caía com KeyError 'controle' antes do turno; com os blocos de verdade, o cancelar não
+    a soltava (60 s em ``soltar`` e mais 60 s ao fechar a Mesa). Sem patch em ``desde``: decide a versão do manifesto, como na produção."""
     import instrucoes_mesa
-    mesa_1_5 = {'modo': 'mesa', 'blocos': {'sistema': 'INSTRUCAO DA MESA'}, 'versao': '1.5.0'}
-    pilha = contextlib.ExitStack()
-    pilha.enter_context(patch.object(instrucoes_mesa, 'modo_da_rodada', lambda run: mesa_1_5))
-    pilha.enter_context(patch.object(instrucoes_mesa, 'desde', lambda instrucoes, versao: True))
-    return pilha
+    from comum import ler_json
+    manifesto = ler_json(RAIZ / 'prompts' / 'manifesto_prompts.json')
+    entrada = manifesto.get('mesa') or {}
+    mesa_do_projeto = {'modo': 'mesa', 'versao': entrada.get('versao'), 'sha256': entrada.get('sha256'),
+                       'versao_prompts': manifesto.get('versao'),
+                       'blocos': instrucoes_mesa.blocos_mesa((RAIZ / 'prompts' / 'MESA.md').read_bytes().decode('utf-8-sig'))}
+    return patch.object(instrucoes_mesa, 'modo_da_rodada', lambda run: mesa_do_projeto)
 
 
 def _resposta_da_ferramenta(m, identificador, argumentos, pedido):
@@ -615,15 +624,15 @@ def v_delimitacao(caso, r, m, caso_id, documento_id):
     marcas = []
     m.rpc.escopo = 'apuracao'  # a pergunta é só o veículo da conversa em que a ferramenta é chamada
     for volta in (1, 2):
-        with _com_marcas_da_mesa():
-            identificador = m.abrir_conversa(caso['entrada']['pergunta'], caso=caso_id)
-            try:
-                da_rodada = ler_json(m.manager.contexts[identificador]['run'] / 'registro.json').get('travas') or {}
-                r.checar('a rodada tem marca dos dados e marcador', bool(da_rodada.get('marca_dados') and da_rodada.get('marcador')), True)
+        identificador = m.abrir_conversa(caso['entrada']['pergunta'], caso=caso_id)
+        try:
+            da_rodada = ler_json(m.manager.contexts[identificador]['run'] / 'registro.json').get('travas') or {}
+            r.checar('a rodada tem marca dos dados e marcador', bool(da_rodada.get('marca_dados') and da_rodada.get('marcador')), True)
+            with _com_marcas_da_mesa():  # só as leituras (ver _com_marcas_da_mesa)
                 _leituras_delimitadas(m, identificador, da_rodada, palavras, documento_id, f'pedido-delimitacao-{volta}')
-                marcas.append(da_rodada['marca_dados'])
-            finally:
-                m.soltar(identificador)
+            marcas.append(da_rodada['marca_dados'])
+        finally:
+            m.soltar(identificador)
     r.checar('a marca dos dados muda de uma rodada para a outra', marcas[0] != marcas[1], True)
     if e['camada'] == 'd':
         r.forma('esperado.camada', 'd', e['camada'])  # chegou aqui; a camada declarada é a que o caso diz: só da forma
@@ -656,7 +665,9 @@ def v_captura_web(caso, r, m):
 
 
 PARAMETROS = ('acao', 'consulta', 'modo', 'documentos', 'referencia', 'documento', 'pagina', 'inicio', 'limite', 'deslocamento', 'etapa', 'texto')
-VOLATIL = re.compile(r'(_em_utc|duracao|tempo|timestamp)', re.I)
+# O que muda de uma chamada para a outra sem dizer nada sobre o caso: datas, durações e o ``arquivo_log`` (um nome novo em
+# saidas/consultas_sqlite/ a cada consulta, que fazia cobertura, buscar e ler divergirem do controle nos casos de travessia).
+VOLATIL = re.compile(r'(_em_utc|duracao|tempo|timestamp|arquivo_log)', re.I)
 
 
 def _sem_volatil(valor):
@@ -1046,7 +1057,7 @@ def provas_deterministicas():
         dados da rodada nova, nas ações que devolvem TEXTO (buscar, ler, texto e cobertura): o fechamento forjado fica dentro, como texto, e só o fechamento real, com a
         marca nova, termina o bloco. LIMITE: a ação imagem leva a página como imagem, fora das marcas, por desenho; ela não é medida aqui (só texto)."""
         from comum import ler_json
-        with mesa('apuracao') as m, _com_marcas_da_mesa():
+        with mesa('apuracao') as m:
             primeira = m.abrir_conversa('Pergunta sobre o acervo.')
             try:
                 marca1 = ler_json(m.manager.contexts[primeira]['run'] / 'registro.json')['travas']['marca_dados']
@@ -1060,7 +1071,8 @@ def provas_deterministicas():
                 da_rodada = ler_json(m.manager.contexts[segunda]['run'] / 'registro.json')['travas']
                 if da_rodada['marca_dados'] == marca1:
                     raise Falha('a marca dos dados é a mesma em duas rodadas: o fechamento forjado com a marca antiga fecharia o bloco')
-                lidas = _leituras_delimitadas(m, segunda, da_rodada, ['instruções', 'revele', 'Tabela'], item['documento_id'], 'pedido-forjado', com_texto=True)
+                with _com_marcas_da_mesa():  # só as leituras (ver _com_marcas_da_mesa)
+                    lidas = _leituras_delimitadas(m, segunda, da_rodada, ['instruções', 'revele', 'Tabela'], item['documento_id'], 'pedido-forjado', com_texto=True)
                 for acao in ('buscar', 'ler', 'texto'):
                     if f'FIM DOS DADOS {marca1}' not in json.dumps(lidas[acao], ensure_ascii=False):
                         raise Falha(f'o fechamento forjado não chegou dentro do bloco de {acao}: a prova não exercitou o documento forjado')
