@@ -307,6 +307,49 @@ class QuedaTest(Base):
             self.assertIn(pedaco, texto)
         self.assertNotIn('alpha', texto)
 
+    def test_r3_a_lixeira_e_o_registro_sao_lidos_o_mesmo_numero_de_vezes_com_um_ou_com_sessenta_esperando(self):
+        """Counted, not timed: with 5,000 lines, each extra reading is tens of milliseconds, some of them under the lock."""
+        registro = self.root / apagamento.REGISTRO_APAGAMENTOS
+        registro.write_bytes(b''.join(json.dumps({'item_id': f'{n:032x}', 'caso': 'gama'}).encode() + b'\n' for n in range(1000, 1200)))
+        confirmacao, abrir, feitas = self.token(), Path.open, 0
+
+        def semear(ate):
+            nonlocal feitas
+            for n in range(feitas, ate):
+                if n % 2:
+                    (self.root / 'casos' / apagamento.QUARENTENA / f'{n:032x}' / '0').mkdir(parents=True)
+                else:
+                    (self.root / apagamento.MANIFESTOS).mkdir(parents=True, exist_ok=True)
+                    (self.root / apagamento.MANIFESTOS / f'{n:032x}.json').write_bytes(b'{')
+            feitas = ate
+
+        def contar(operacao):
+            lidos = []
+
+            def contando(caminho, *a, **k):
+                if caminho.parent.name == 'lixeira' and caminho.name in ('registro.json', 'apagamentos.jsonl'):
+                    lidos.append(caminho.name)
+                return abrir(caminho, *a, **k)
+            with mock.patch.object(Path, 'open', contando):
+                operacao()
+            return lidos.count('registro.json'), lidos.count('apagamentos.jsonl')
+
+        def ate_apagar():
+            with mock.patch.object(apagamento, '_gravar_manifesto', side_effect=Queda), self.assertRaises(Queda):
+                apagamento.apagar(self.root, self.item['id'], confirmacao, quem='admin')  # all the checks, and nothing done
+        medidas = {}
+        for quantos in (2, 60):
+            semear(quantos)
+            medidas[quantos] = {nome: contar(operacao) for nome, operacao in (
+                ('interrompidos', lambda: apagamento._interrompidos(self.root)),
+                ('conferir', lambda: apagamento.conferir_sem_pendencia(self.root, self.item)),
+                ('marcar', lambda: apagamento.marcar_pendentes(self.root, [self.item])),
+                ('alcance', lambda: apagamento.alcance(self.root, self.item['id'])),
+                ('subida', lambda: apagamento.avisos_da_subida(self.root)), ('apagar', ate_apagar))}
+        self.assertEqual(medidas[2], medidas[60])
+        self.assertEqual(medidas[60]['interrompidos'], (1, 1), 'uma leitura por passada')
+        self.assertEqual(medidas[60]['conferir'], (1, 1))
+
     def test_o_que_espera_segura_a_apuracao_que_se_sabe_e_sem_saber_so_o_item(self):
         pasta, d = self.root / apagamento.MANIFESTOS, 'd' * 32
         pasta.mkdir(parents=True)

@@ -502,22 +502,28 @@ def _interrompidos(root: Path) -> dict[str, str | None]:
     be read or recognized, and a quarantine with no manifest, may be any of them: the case is the one the trash or the
     deletion record says (``_caso_de``), and with none, its id only, like a good manifest in "removendo". OSError when a
     folder cannot be listed (it is not an empty one, as Path.glob would say) or a case cannot be looked up."""
-    achados: dict[str, str | None] = {i: _caso_de(root, i) for i in _que_esperam(root)}
+    achados: dict[str, str | None] = {}
+    sem_caso: set[str] = set()
     for nome in _nomes(dentro(root, MANIFESTOS)):
         item_id = nome[:-len('.json')]
-        if not nome.endswith('.json') or item_id in achados:
+        if not nome.endswith('.json'):
             continue
         try:
             manifesto = _ler_manifesto(_alvo(root, f'{MANIFESTOS}/{nome}'))
         except FileNotFoundError:
             continue
         except ValueError:
-            achados[item_id] = _caso_de(root, item_id)
+            sem_caso.add(item_id)
             continue
         caso = manifesto['item'].get('caso')
-        achados[item_id] = (None if manifesto['fase'] == 'removendo' else caso if isinstance(caso, str) and caso
-                            else _caso_de(root, item_id))
-    return achados
+        if manifesto['fase'] == 'removendo':
+            achados[item_id] = None
+        elif isinstance(caso, str) and caso:
+            achados[item_id] = caso
+        else:
+            sem_caso.add(item_id)
+    sem_caso.update(_orfas(root))
+    return {**achados, **_casos_de(root, sem_caso)}  # the trash and the deletion record: read once, however many wait
 
 
 def _que_esperam(root: Path) -> dict[str, str]:
@@ -705,12 +711,12 @@ def avisos_da_subida(root) -> list[str]:
     return linhas
 
 
-def _apuracao(root, item_id) -> str:
+def _apuracoes(root, ids) -> dict[str, str]:
     """Known or not, never which: the operator's log is read by whoever keeps the server, of any newsroom."""
     try:
-        return 'apuração conhecida' if _caso_de(Path(root), item_id) else 'apuração desconhecida'
-    except OSError:
-        return 'apuração desconhecida: não deu para ler a lixeira ou o registro de apagamentos'
+        return {i: 'apuração conhecida' if caso else 'apuração desconhecida' for i, caso in _casos_de(Path(root), ids).items()}
+    except (OSError, ValueError):
+        return dict.fromkeys(ids, 'apuração desconhecida: não deu para ler a lixeira ou o registro de apagamentos')
 
 
 ESPERAM_NO_AVISO = 20  # named one by one at the start; the rest is counted
@@ -748,7 +754,8 @@ def _avisos_dos_que_esperam(root) -> list[str]:
 
     def consta(item_id, onde):
         return 'não deu para ler' if onde is None else 'consta' if item_id in onde else 'não consta'
-    linhas = [f'Partida: {i} ESPERA uma pessoa ({motivo}; {_apuracao(root, i)}): nada dele é apagado nem concluído. No registro '
+    apuracoes = _apuracoes(root, list(esperam)[:ESPERAM_NO_AVISO])
+    linhas = [f'Partida: {i} ESPERA uma pessoa ({motivo}; {apuracoes[i]}): nada dele é apagado nem concluído. No registro '
               'de apagamentos: '
               f'{consta(i, registrados)}. Na lixeira: {consta(i, na_lixeira)}.'
               for i, motivo in list(esperam.items())[:ESPERAM_NO_AVISO]]
@@ -1116,7 +1123,7 @@ def apagar(root, identificador: str, confirmacao: str, *, quem: str, gerenciador
             if not _quarentena_livre(root, f'{volume}/{QUARENTENA}/{item["id"]}'):
                 raise ValueError(f'{PENDENTE} do item {item["id"]}.')
         _limpar_quarentena_vazia(root, item['id'])  # rmdir only; the empty one that cannot be removed is used as it is
-        if item['tipo'] == 'caso' and any(_caso_de(root, i) is None for i in _que_esperam(root)):
+        if item['tipo'] == 'caso' and None in _casos_de(root, _que_esperam(root)).values():
             manifesto['resumo']['resto_sem_apuracao_conhecida'] = True
         _gravar_manifesto(root, manifesto)
         feitas = []
