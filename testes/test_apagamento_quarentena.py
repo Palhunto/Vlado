@@ -1119,6 +1119,46 @@ class ConflitoTest(Base):
                         self.assertTrue((self.root / apagamento.MANIFESTOS / f"{self.item['id']}.json").exists(), 'o mapa fica')
                         self.assertTrue((self.root / origem / 'recriado.txt').exists())
 
+    def test_o_destino_que_nao_se_ve_ao_desfazer_nao_conta_como_nada_a_devolver(self):
+        """Mutação viva no parecer da Coruja sobre o 8008380 (``_desfazer`` com os.path.lexists no destino). A parte que está na
+        quarentena e não se vê por um instante não é "nada a devolver": pulada, a partida tirava o manifesto, e o original
+        ficava na quarentena sem mapa, com o item pela metade na lixeira. Aqui nenhuma raiz foi recriada: é só a volta."""
+        feitas = self.cair_depois_da(2)
+        destino = self.guardado(feitas[0])[0]
+        remendo, olhares = self.cego_na_vez(destino, 1)
+        with remendo, self.assertLogs('vlado.apagamento', 'WARNING') as aviso:
+            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {}, 'nada desfeito, e nada à espera de uma pessoa')
+        self.assertTrue(olhares)
+        self.assertIn('renomeação não desfeita', '\n'.join(aviso.output))
+        self.assertEqual([m['fase'] for m in self.manifestos()], ['renomeando'], 'o mapa fica para a próxima partida')
+        self.assertTrue(destino.exists(), 'o original segue na quarentena')
+        self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'desfeitos': 1})
+        self.assert_inteiro_na_lixeira()
+
+    def test_o_manifesto_que_nao_se_ve_nao_faz_da_quarentena_uma_orfa(self):
+        """Mutação viva no parecer da Coruja sobre o 8008380 (``_orfas`` com os.path.lexists no manifesto). "Não deu para ver se
+        o manifesto está lá" não é "sem manifesto": a quarentena de um item que tem manifesto não vira órfã, e a partida diz
+        que não conseguiu olhar."""
+        self.cair_depois_da(1)
+        caminho = self.root / apagamento.MANIFESTOS / f"{self.item['id']}.json"
+        caminho.write_bytes(b'{')  # it waits for a person, with the original in its quarantine
+        lstat, cego = os.lstat, os.fspath(caminho.parent.resolve() / caminho.name)
+
+        def negado(visto, *a, **k):
+            if os.fspath(visto) == cego:
+                raise PermissionError(13, 'Permission denied')
+            return lstat(visto, *a, **k)
+        with mock.patch.object(apagamento, 'ESPERA_S', 0):
+            with mock.patch.object(apagamento.os, 'lstat', negado):
+                with self.assertRaises(PermissionError):
+                    apagamento._orfas(self.root.resolve())
+                with self.assertLogs('vlado.apagamento', 'WARNING') as aviso:
+                    self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'por_ler': 1, 'esperam': 1})
+            self.assertIn('quarentena que não se lista', '\n'.join(aviso.output))
+            self.assertNotIn('sem manifesto', '\n'.join(aviso.output))
+            self.assertEqual(apagamento._orfas(self.root.resolve()), [], 'controle: com o manifesto à vista, não é órfã')
+        self.assertTrue(self.quarentena(), 'nada foi tirado da quarentena')
+
     def test_apagar_nao_deixa_de_fora_a_raiz_que_nao_se_ve_depois_de_conferir_o_alcance(self):
         confirmacao, alcance, conferido = self.token(), apagamento.alcance, []
         raiz = os.fspath(self.root.resolve() / next(r for r in alcance(self.root, self.item['id'])['raizes'] if (self.root / r).exists()))
@@ -1391,6 +1431,26 @@ class PendenteDoCasoTest(Base):
                     (self.root / volume).unlink(missing_ok=True)
                     guardado.rename(self.root / volume)
                     self.responde('nao', 'nao')
+
+    def test_o_volume_que_e_link_sem_destino_e_sim_para_todas_as_apuracoes(self):
+        """Mutação viva no parecer da Coruja sobre o 8008380 (``_nomes`` devolvendo vazio quando o volume é um link quebrado). O
+        volume que está lá e não leva a lugar nenhum não é o volume ausente de uma instalação nova: não dá para ver o que há
+        na quarentena dele, e a resposta é sim para todas (última decisão do Maestro sobre o volume). O link é de verdade:
+        junção no Windows, link simbólico fora dele."""
+        for volume in ('lixeira', *apagamento.VOLUMES):
+            with self.subTest(volume=volume):
+                guardado = self.root / f'{volume}_guardado'
+                (self.root / volume).rename(guardado)
+                try:
+                    with ligacao(self.root / volume, self.root / f'{volume}_sem_destino'):
+                        self.assertTrue(os.path.lexists(self.root / volume) and not (self.root / volume).exists(),
+                                        'controle: está lá e não leva a nada')
+                        with self.assertRaises(OSError):
+                            apagamento._nomes(self.root / volume / apagamento.QUARENTENA)
+                        self.responde('sim', 'sim')
+                finally:
+                    guardado.rename(self.root / volume)  # back, whatever the answer was: the next volume starts whole
+                self.responde('nao', 'nao')
 
     def test_o_volume_ausente_de_uma_instalacao_nova_nao_prende_a_partida_nem_a_lixeira(self):
         nova = self.root / 'nova'
