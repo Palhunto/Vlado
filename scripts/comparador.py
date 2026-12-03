@@ -4,6 +4,7 @@ Compara texto já autorizado: trechos de evidências resolvidas ou o texto (nati
 OCR) de documentos congelados numa rodada. A comparação é técnica e literal; não
 decide qual versão está correta e não substitui a conferência no original.
 """
+from bisect import bisect_left
 from collections import Counter
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -88,8 +89,21 @@ def _numero(raw):
         return raw
 
 
-def _livre(taken, start, end):
-    return not any(start < r.stop and r.start < end for r in taken)
+def _livre(inicios, fins, start, end):
+    """[start, end) não se sobrepõe a nenhum trecho já tomado. Os trechos tomados nunca se sobrepõem: em ordem de início,
+    estão também em ordem de fim, e só o último que começa antes de ``end`` pode passar de ``start``. Uma busca binária,
+    em vez de percorrer todos a cada data e a cada valor (era quadrático: 300 mil caracteres de briefing, 24 s)."""
+    i = bisect_left(inicios, end)
+    return i == 0 or fins[i - 1] <= start
+
+
+def _juntar(inicios, fins, novos):
+    """Junta aos tomados os trechos de uma passada, mantendo a ordem. O finditer de um padrão não devolve casamentos
+    sobrepostos, então a passada só precisa ver os trechos das anteriores; duas listas já em ordem se juntam numa
+    varredura (o sorted do Python funde as duas sequências ordenadas)."""
+    juntos = sorted([*zip(inicios, fins), *novos])
+    inicios[:] = [a for a, _ in juntos]
+    fins[:] = [b for _, b in juntos]
 
 
 def _data(found, m, value, precision, valid):
@@ -104,10 +118,11 @@ def marcas(text):
     Datas inexistentes (31/02/2024) viram ``data_invalida``, sem normalização. Números
     levam a unidade observada logo depois deles (lista fechada), sem conversão.
     """
-    found, taken = [], []
+    found, inicios, fins = [], [], []  # os trechos tomados por uma data ou por um número de ato, em ordem
     for pattern, parts in DATAS:
+        novos = []
         for m in pattern.finditer(text):
-            if not _livre(taken, m.start(), m.end()):
+            if not _livre(inicios, fins, m.start(), m.end()):
                 continue
             year, month, day = (int(x) for x in parts(m))
             try:
@@ -115,13 +130,15 @@ def marcas(text):
             except ValueError:
                 value, valid = None, False
             _data(found, m, value, 'dia', valid)
-            taken.append(range(m.start(), m.end()))
+            novos.append((m.start(), m.end()))
+        _juntar(inicios, fins, novos)
     for pattern, parts in DATAS_PARCIAIS:
+        novos = []
         for m in pattern.finditer(text):
-            if not _livre(taken, m.start(), m.end()):
+            if not _livre(inicios, fins, m.start(), m.end()):
                 continue
             if pattern is PARCIAL_NUMERICA and NUMERO_DE_ATO.search(text[max(0, m.start() - 40):m.start()]):
-                taken.append(range(m.start(), m.end()))  # número de ato: nem data parcial, nem dois valores soltos
+                novos.append((m.start(), m.end()))  # número de ato: nem data parcial, nem dois valores soltos
                 continue
             year, month = parts(m)
             value = f'{int(year):04d}-{int(month):02d}'
@@ -130,9 +147,10 @@ def marcas(text):
             except ValueError:
                 precision, valid = None, False
             _data(found, m, value, precision, valid)
-            taken.append(range(m.start(), m.end()))
+            novos.append((m.start(), m.end()))
+        _juntar(inicios, fins, novos)
     for m in VALOR.finditer(text):
-        if not _livre(taken, m.start('num'), m.end('num')):
+        if not _livre(inicios, fins, m.start('num'), m.end('num')):
             continue
         number = _numero(m['num'])
         unit, dimension = UNIDADES[re.sub(r'\s+', ' ', m['unidade']).casefold()] if m['unidade'] else (None, None)
