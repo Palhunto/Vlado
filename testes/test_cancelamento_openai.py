@@ -399,6 +399,18 @@ class ReferenciaDoCacheTest(unittest.TestCase):
         self.gravar(5, {'numero': 5, 'uso': {'saida': 7}})
         self.assertEqual(codex_apuracao.entrada_de_referencia(self.run_), 800)
 
+    def test_a_referencia_e_da_conversa_a_rodada_em_curso_primeiro_e_depois_as_anteriores(self):
+        """O histórico passa de uma pergunta para a seguinte: a primeira chamada cortada de uma rodada nova usa a última chamada real da conversa."""
+        nova = self.run_ / 'nova'
+        (nova / 'saidas').mkdir(parents=True)
+        self.gravar(1, self.REAL)  # a rodada anterior
+        self.assertEqual(codex_apuracao.entrada_de_referencia(nova, nova, self.run_), 800)
+        escrever_json(nova / 'saidas' / 'api_uso_0001.json', {'numero': 1, 'uso': {'entrada': 950, 'saida': 1}, 'uso_estimado': True})
+        self.assertEqual(codex_apuracao.entrada_de_referencia(nova, self.run_), 800)  # só estimativa na nova: não serve
+        escrever_json(nova / 'saidas' / 'api_uso_0002.json', {'numero': 2, 'uso': {'entrada': 900, 'saida': 1}})
+        self.assertEqual(codex_apuracao.entrada_de_referencia(nova, self.run_), 900)  # a mais nova ganha
+        self.assertEqual(codex_apuracao.entrada_de_referencia(None, self.run_ / 'inexistente', self.run_), 800)
+
     def test_depois_de_reiniciar_o_servidor_a_referencia_continua_a_mesma(self):
         """Nada fica em memória: uma leitura nova da mesma pasta (o que um servidor recém-iniciado faz) dá a mesma referência."""
         self.gravar(1, self.REAL)
@@ -501,6 +513,28 @@ class PontaAPontaTest(unittest.TestCase):
         self.assertEqual((com['uso']['cache_leitura'], com['uso']['entrada_sem_cache'], com['uso']['entrada']), (total // 2, total - total // 2, total))
         self.assertTrue(com['uso_estimado'])
         self.assertLess(com['custo']['micro_brl'], cheio['custo']['micro_brl'])  # a leitura de cache custa menos que a entrada cheia
+
+    def test_na_segunda_pergunta_da_conversa_a_referencia_do_cache_vem_da_rodada_anterior(self):
+        """(B) A primeira chamada da rodada nova não tem registro na própria rodada: vale a última chamada real da conversa, na rodada anterior."""
+        agente = AgenteSintetico('openai')
+        manager = Conversas(self.root, lambda root, callback: ServidorAPI(root, callback, criar_provedor=lambda inf, chave: agente))
+        self.addCleanup(encerrar_gerenciador, manager)
+        conversa = manager.perguntar({'caso': 'alpha', 'pergunta': self.PERGUNTA})['conversa']
+        aguardar_fim(manager, conversa, 60)
+        primeira = manager.contexts[conversa]['run']
+        anterior = codex_apuracao.entrada_de_referencia(primeira)
+        self.assertEqual(anterior, agente.uso['entrada'])
+        agente.falhas[('inventario', 0)] = gt.provedor_com_corpo('openai', self.corpo_cortado())
+        manager.perguntar({'caso': 'alpha', 'conversa': conversa, 'pergunta': 'Segunda pergunta técnica sintética.'})
+        aguardar_fim(manager, conversa, 60)
+        segunda = manager.contexts[conversa]['run']
+        self.assertNotEqual(segunda, primeira)
+        registros = [ler_json(caminho) for caminho in (segunda / 'saidas').glob('api_uso_*.json')]
+        self.assertEqual(len(registros), 1)
+        uso = registros[0]['uso']
+        self.assertTrue(registros[0]['uso_estimado'])
+        self.assertEqual(uso['cache_leitura'], min(anterior, uso['entrada']))
+        self.assertEqual(uso['entrada_sem_cache'], uso['entrada'] - uso['cache_leitura'])
 
     def test_o_teto_por_pergunta_e_a_cota_do_mes_param_a_pergunta_pela_estimativa(self):
         gravados = []

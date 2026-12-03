@@ -98,27 +98,29 @@ ESTADO_DO_CUSTO = {'concluido': 'concluido', 'cancelado': 'interrompido', 'inter
                    'sem_cota': 'teto'}
 
 
-def entrada_de_referencia(run, maximo=200):
-    """The whole input of the last call of the round that had a REAL usage, from the records on disk (``saidas/api_uso_NNNN.json``), or ``None``:
-    what a call cut before it said its usage finds cached (P94). A record that is partial, unknown, estimated or a refusal without cost is not a
-    reference. Read from the files, never from memory: after a restart of the server the estimate would otherwise count the whole history at
-    full price (it errs upwards) instead of only what is new."""
-    if not run:
-        return None
-    try:
-        arquivos = sorted(Path(run, 'saidas').glob('api_uso_*.json'), reverse=True)[:maximo]
-    except OSError:
-        return None
-    for caminho in arquivos:
+def entrada_de_referencia(*rodadas, maximo=200):
+    """The whole input of the last call of the CONVERSATION that had a REAL usage, from the records on disk (``saidas/api_uso_NNNN.json``), or
+    ``None``: what a call cut before it said its usage finds cached (P94). ``rodadas``: the folders of the conversation's rounds, the newest first
+    (the history goes from one question to the next, so the last real call may be of an earlier round). A record that is partial, unknown,
+    estimated or a refusal without cost is not a reference. Read from the files, never from memory: after a restart of the server the estimate
+    would otherwise count the whole history at full price (it errs upwards) instead of only what is new."""
+    for run in rodadas:
+        if not run:
+            continue
         try:
-            registro = ler_json(caminho)
-        except (OSError, ValueError):
+            arquivos = sorted(Path(run, 'saidas').glob('api_uso_*.json'), reverse=True)[:maximo]
+        except OSError:
             continue
-        if not isinstance(registro, dict) or any(registro.get(marca) for marca in ('uso_parcial', 'uso_desconhecido', 'uso_estimado', 'recusa_sem_custo')):
-            continue
-        total = entrada_total_do_uso(registro.get('uso'))
-        if total:
-            return total
+        for caminho in arquivos:
+            try:
+                registro = ler_json(caminho)
+            except (OSError, ValueError):
+                continue
+            if not isinstance(registro, dict) or any(registro.get(marca) for marca in ('uso_parcial', 'uso_desconhecido', 'uso_estimado', 'recusa_sem_custo')):
+                continue
+            total = entrada_total_do_uso(registro.get('uso'))
+            if total:
+                return total
     return None
 
 
@@ -1372,8 +1374,10 @@ class Conversas:
         parcial = params.get('usoParcial') is True  # cancelled or cut mid-stream: what is here is a lower bound
         desconhecido = params.get('usoDesconhecido') is True  # billed, the provider reported nothing: not zero
         estimado = params.get('usoEstimado') is True  # cut after it began: ``uso`` is an ESTIMATE (P94), priced and counted, and marked
-        if estimado:  # what the call finds cached is what the last real call of the round had as input (read from the records: survives a restart)
-            uso = uso_da_estimativa({'entrada_total': uso.get('entrada', 0), 'saida': uso.get('saida', 0)}, entrada_de_referencia(ctx.get('run')))
+        if estimado:  # what the call finds cached is what the last real call of the conversation had as input (read from the records: survives a restart)
+            rodadas = (Path(self.root, 'execucoes', ctx['meta']['caso'], r) for r in reversed(ctx['meta'].get('rodadas') or []))
+            uso = uso_da_estimativa({'entrada_total': uso.get('entrada', 0), 'saida': uso.get('saida', 0)},
+                                    entrada_de_referencia(ctx.get('run'), *rodadas))
         recusa = seguro(params['recusaSemCusto'])[:60] if isinstance(params.get('recusaSemCusto'), str) else None  # refused, not billed
         try:  # every kind of token at its own price, cache included (CUS-01)
             if desconhecido or recusa:
