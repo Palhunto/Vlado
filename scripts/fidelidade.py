@@ -30,7 +30,9 @@ escreve), o estado do fluxo (``saidas/codex_fluxo_estado.json``, para as referê
 artefatos do plano e da síntese, conferidos por hash. Nada aqui chama modelo, abre a rede ou grava registro de
 consulta. ``gravar`` põe o resultado num arquivo NOVO em ``saidas/fidelidade/``, com o nome pelo hash da medida: a
 mesma medida não se grava duas vezes, e uma medida diferente (outra revisão, outra versão deste módulo, um arquivo
-da rodada que mudou) vira outro arquivo. Nenhuma saída bruta é reescrita.
+da rodada que mudou) vira outro arquivo. Nenhuma saída bruta é reescrita. Na Mesa, ``apos_publicacao`` grava a
+medida logo depois da publicação, com prazo e sem poder mudá-la (decisão do Maestro, 03/12); a rota e o comando
+gravam a que faltar.
 
 Limites (mecânicos, nos testes): citação válida aqui não prova que o trecho sustenta a redação; o ID de documento
 só se reconhece no formato dos IDs do corpus (letra e três ou mais algarismos); a página escrita por extenso no
@@ -43,16 +45,20 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+import contextvars
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
 import sys
+import tempfile
+import time
 import unicodedata
 
-from comum import ROOT, dentro, documentos_e_capturas, escrever_json, ler_json, pedido, sha256
+from comum import ROOT, dentro, documentos_e_capturas, ler_json, pedido, sha256
 from indice_sqlite import ID_CASO, ID_RODADA, _conexao, _entradas, caminho_rodada, ler_passagem
 import lixeira
 from registros_achados import (COM_BRIEFING, _fontes, base, citado_na_lista, conferir_evidencia, identificador,
@@ -76,6 +82,35 @@ _RE_INICIO_FRENTE = re.compile(r'^\s{0,3}(?:#{1,6}\s*|[-*+]\s+|[0-9]+[.)]\s+)?(?
 _RE_ITEM_NUMERADO = re.compile(r'^[0-9]+[.)]\s+\S')
 _RE_CONSULTA = re.compile(r'"([^"\n]{2,200})"|“([^”\n]{2,200})”')
 _ERROS_DE_LEITURA = (ValueError, KeyError, TypeError, OSError, sqlite3.Error)
+
+# --- prazo da medida ligada à publicação --------------------------------------------------------------------------
+# Decisão do Maestro (03/12): na Mesa, a medida roda logo depois de publicada a resposta, sem poder atrapalhar a
+# publicação e com tempo limitado (``apos_publicacao``). O prazo é cooperativo: as voltas longas conferem
+# ``_no_prazo()`` e as consultas ao índice passam pelo controle de progresso do SQLite; vencido o prazo, a medida para
+# e nada se grava. Fora de ``apos_publicacao`` (a rota, o comando, os testes) não há prazo.
+LIMITE_APOS_PUBLICACAO_S = 30.0
+_PRAZO = contextvars.ContextVar('fidelidade_prazo', default=None)
+
+
+class TempoEsgotado(Exception):
+    """O prazo da medida venceu, ou pediram para parar, antes do fim: nada foi gravado."""
+
+
+def _vencido():
+    prazo = _PRAZO.get()
+    return prazo is not None and bool(prazo())
+
+
+def _no_prazo():
+    if _vencido():
+        raise TempoEsgotado()
+
+
+def _com_prazo(con):
+    """Com prazo, a consulta longa ao índice também para nele (``sqlite3.OperationalError: interrupted``)."""
+    if _PRAZO.get() is not None:
+        con.set_progress_handler(_vencido, 10_000)
+    return con
 
 
 def _taxa(parte, todo):
@@ -133,6 +168,7 @@ def ferramentas_da_rodada(run):
     resumo = hashlib.sha256()
     info = {'registros': len(caminhos), 'ilegiveis': 0, 'buscas': [], 'devolvidas': {}, 'lidas': {}}
     for caminho in caminhos:
+        _no_prazo()
         bruto = caminho.read_bytes()
         resumo.update(caminho.name.encode('utf-8') + b'\0' + hashlib.sha256(bruto).digest())
         try:
@@ -290,6 +326,7 @@ def medir_evidencias(evidencias, conferir, ler, indice_disponivel=True):
     Sem índice, as evidências indexadas ficam ``nao_conferidas`` (não contam como inválidas)."""
     itens, validas, visuais, nao_conferidas = [], 0, 0, 0
     for evidencia in evidencias:
+        _no_prazo()
         if evidencia.get('modo') == 'indexada' and not indice_disponivel:
             nao_conferidas += 1
             continue
@@ -624,6 +661,7 @@ def medir_cobertura(documentos_ids, unidades, trechos, ferramentas, achados_por_
 
     itens, paginas, linhas = [], Counter(), Counter()
     for doc in documentos_ids:
+        _no_prazo()
         doc_unidades = unidades_por_documento.get(doc, [])
         textuais = [u for u in doc_unidades if u['estado'] == 'com_texto' and trechos_por_unidade.get(u['unidade_id'])]
         paginado = any(u['pagina_pdf'] is not None for u in textuais)
@@ -732,7 +770,8 @@ def _medir(root, caso, rodada, revisao):
                     if isinstance(e.get('indice'), dict) and isinstance(e['indice'].get('geracao'), str)), GERACAO_PADRAO)
     # A conexão de leitura do pedido (indice_sqlite._conexao): a mesma das conferências, fechada ao fim do pedido.
     try:
-        with _conexao(run, caso, rodada, geracao) as (_, manifesto_indice):
+        with _conexao(run, caso, rodada, geracao) as (con, manifesto_indice):
+            _com_prazo(con)  # a conexão do pedido: vale para as conferências que vêm depois
             indice = {'geracao': geracao, 'indice_id': manifesto_indice['indice_id'],
                       'banco_sha256': manifesto_indice['banco_sha256']}
     except (ValueError, OSError, sqlite3.Error) as exc:
@@ -786,6 +825,9 @@ def _medir(root, caso, rodada, revisao):
     # Sem síntese, nenhum achado tem destino ainda: "fora do briefing" não se mede (None), não vira "todos".
     cobertura = medir_cobertura([d['id'] for d in documentos], unidades, trechos, ferramentas, achados_por_documento,
                                 no_briefing if briefing is not None else None)
+    # Uma consulta interrompida pelo prazo no meio de uma conferência pode ter virado "evidência inválida": vencido o
+    # prazo em qualquer ponto, a medida inteira é descartada aqui, antes de existir.
+    _no_prazo()
     return {
         'esquema': ESQUEMA, 'implementacao': IMPLEMENTACAO, 'caso_id': caso, 'rodada': rodada, 'revisao': revisao,
         'aviso': AVISO,
@@ -810,6 +852,28 @@ def _canonico(valor):
     return json.dumps(valor, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
 
 
+def _gravar_exclusivo(caminho, conteudo):
+    """Grava o JSON em ``caminho`` só se o nome ainda não existe, e de uma vez: escreve num temporário da mesma pasta
+    e o liga ao nome final (``os.link`` falha com FileExistsError se o nome já existe). Quem lê ao mesmo tempo (a rota
+    e a medida da publicação) nunca vê o JSON pela metade, e uma queda no meio não deixa um arquivo cortado com o nome
+    da medida. Num sistema de arquivos sem ligação física, grava direto com criação exclusiva."""
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    dados = (json.dumps(conteudo, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+    with tempfile.NamedTemporaryFile(dir=caminho.parent, prefix='.fidelidade-', suffix='.tmp', delete=False) as stream:
+        temporario = Path(stream.name)
+        stream.write(dados)
+    try:
+        try:
+            os.link(temporario, caminho)
+        except FileExistsError:
+            raise
+        except OSError:
+            with caminho.open('xb') as stream:
+                stream.write(dados)
+    finally:
+        temporario.unlink(missing_ok=True)
+
+
 def gravar(root, caso, rodada, revisao):
     """Mede e guarda a medida num arquivo novo da rodada, ``saidas/fidelidade/fidelidade_<hash>.json``. O nome é o
     hash da medida: se o arquivo já existe com a mesma medida, nada se grava e volta o que está lá (com a data em que
@@ -822,7 +886,7 @@ def gravar(root, caso, rodada, revisao):
                 'medido_em_utc': datetime.now(timezone.utc).isoformat(), 'medida': medida}
     gravado = True
     try:
-        escrever_json(caminho, conteudo, exclusivo=True)
+        _gravar_exclusivo(caminho, conteudo)
     except FileExistsError:
         gravado = False
         try:
@@ -848,6 +912,39 @@ def rota(root, caso, rodada, dados):
     if not isinstance(revisao, str):
         raise ValueError('Informe a revisão dos achados a medir.')
     return gravar(root, caso, rodada, revisao)
+
+
+def apos_publicacao(root, caso, rodada, revisao, limite_s=LIMITE_APOS_PUBLICACAO_S, parar=None):
+    """A medida ligada à publicação da Mesa (decisão do Maestro, 03/12): roda depois de publicada a resposta, sem
+    modelo, com prazo, e não pode atrapalhar. Nunca levanta exceção e não toca o estado da rodada nem a publicação:
+    devolve o que houve, para o log e, quando a medida não fica gravada, para um aviso. ``limite_s``: o prazo, em
+    segundos; ``parar``: chamada sem argumentos que diz se pediram para parar (o "parar" da conversa).
+
+    ``estado``: ``gravada`` (arquivo novo), ``ja_gravada`` (a mesma medida já estava lá), ``preservada`` (um arquivo
+    com o nome dela e outro conteúdo ficou como estava; nada gravado), ``tempo_esgotado``, ``interrompida`` ou
+    ``falhou``. A rota ``achados-fidelidade`` e o comando ``--todas --gravar`` gravam depois a que faltar."""
+    inicio = time.monotonic()
+    fim = inicio + max(0.0, float(limite_s))
+    pediram = lambda: parar is not None and bool(parar())  # noqa: E731
+    token = _PRAZO.set(lambda: time.monotonic() >= fim or pediram())
+    estado, arquivo, erro = 'falhou', None, None
+    try:
+        resultado = gravar(root, caso, rodada, revisao)
+        arquivo, erro = resultado.get('arquivo'), resultado.get('aviso')
+        estado = ('gravada' if resultado.get('gravado_agora') else 'ja_gravada') if arquivo else 'preservada'
+    except TempoEsgotado:
+        estado = 'interrompida' if pediram() else 'tempo_esgotado'
+    except sqlite3.OperationalError as exc:  # o controle de progresso interrompeu uma consulta no prazo
+        if _vencido():
+            estado = 'interrompida' if pediram() else 'tempo_esgotado'
+        else:
+            erro = f'{type(exc).__name__}: {exc}'
+    except Exception as exc:  # noqa: BLE001 (nenhuma falha da medida chega à publicação)
+        erro = f'{type(exc).__name__}: {exc}'
+    finally:
+        _PRAZO.reset(token)
+    return {'estado': estado, 'arquivo': arquivo, 'duracao_s': round(time.monotonic() - inicio, 3),
+            'limite_s': limite_s, 'erro': erro}
 
 
 def revisao_final(root, caso, rodada):

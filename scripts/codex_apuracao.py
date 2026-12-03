@@ -19,6 +19,7 @@ import uuid
 from comum import dentro, escrever_json, ler_json, sha256
 from cadastrar_documentos import _atomico, _bytes, _trava, inventario
 import custo
+import fidelidade
 import fila_extracao
 import trava_cadastro
 from inferencia_api import CHAVES, ErroIA, ServidorAPI, entrada_total_do_uso, seguro, uso_da_estimativa
@@ -1345,7 +1346,31 @@ class Conversas:
             'arquivo': str((ctx['run'] / pipeline.accepted['sintese']['arquivo']).relative_to(self.root))})
         if pipeline.comparativo:
             self._event(identifier, 'comparativo', pipeline.comparativo)
+        self._medir_fidelidade(identifier, publication)
         self._finish(identifier, 'concluido')
+
+    def _medir_fidelidade(self, identifier, publication):
+        """A medida de fidelidade (Onda 4, 0c1 e 0c3) logo depois de publicada a resposta, por decisão do Maestro
+        (03/12): sem modelo, com prazo e sem poder atrapalhar. A publicação já está gravada e não muda; o fim da
+        conversa vem depois, igual, e quem espera por ele (a tela, o apagamento, os testes) já encontra a rodada como
+        ela fica. O "parar" da conversa interrompe a medida. Qualquer falha vira aviso e log, nunca erro da rodada; a
+        rota achados-fidelidade e o comando ``scripts/fidelidade.py --todas --gravar`` refazem a medida que faltar."""
+        try:
+            ctx = self.contexts[identifier]
+            resultado = fidelidade.apos_publicacao(self.root, publication['caso'], publication['rodada'],
+                                                   publication['revisao'], parar=lambda: bool(ctx.get('cancel')))
+            if resultado['estado'] in ('gravada', 'ja_gravada'):
+                log.info('medida de fidelidade de %s/%s: %s em %.2f s', publication['caso'], publication['rodada'],
+                         resultado['estado'], resultado['duracao_s'])
+                return
+            motivo = {'tempo_esgotado': f'passou do prazo de {resultado["limite_s"]:g} s',
+                      'interrompida': 'interrompida pelo pedido de parar'}.get(resultado['estado'], resultado['erro'])
+            self._event(identifier, 'aviso', registrar_falha(
+                f'Medida de fidelidade não gravada ({resultado["estado"]}, {resultado["duracao_s"]:.2f} s): {motivo}',
+                publica='A medida de fidelidade desta rodada não foi gravada agora; a resposta publicada não muda, '
+                        'e a medida pode ser refeita depois.'))
+        except Exception as exc:  # noqa: BLE001 (a medida nunca muda o fim da rodada)
+            log.warning('medida de fidelidade: o registro da falha também falhou: %s', seguro(exc))
 
     def _find_thread(self, thread):
         return next((key for key, ctx in list(self.contexts.items())
