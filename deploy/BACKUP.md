@@ -90,6 +90,19 @@ volume volta, a quarentena espera sem manifesto, e o que se mandou apagar fica n
    `conversas/<id>`; em `execucoes`, o `registro.json` diz `caso_id` e `rodada`, e o lugar é `execucoes/<caso>/<rodada>`. No
    apagamento de uma apuração, a parte de `execucoes` é a pasta inteira dela (`execucoes/<caso>`, com as rodadas dentro). Se
    o manifesto abre, `raizes` diz o mesmo: origem e parte.
+
+   Por exemplo, o apagamento da apuração `apuracao_x`, com duas rodadas e uma conversa, deixa na quarentena:
+
+   ```
+   casos/.apagando/<item>/0        um arquivo: a confirmação do aviso de sigilo  -> casos/.aviso_sigilo/apuracao_x.json
+   casos/.apagando/<item>/1/       tem manifesto.json com "caso_id": "apuracao_x" -> casos/apuracao_x/
+   conversas/.apagando/<item>/2/   tem conversa.json com "id": "c0ff..."          -> conversas/c0ff.../
+   execucoes/.apagando/<item>/3/   tem R001/ e R002/ dentro, e NÃO tem registro.json: é a pasta inteira -> execucoes/apuracao_x/
+   ```
+
+   O `registro.json` está em `3/R001/`. Se ele estivesse direto em `3/`, a parte seria uma rodada só, e o lugar dela seria
+   `execucoes/apuracao_x/R001/` (a rodada que o `registro.json` disser). Os números das partes podem ser outros.
+
 4. **Na dúvida, devolva.** Se o item ainda está em `lixeira/registro.json`, o apagamento não tinha terminado: mova cada parte
    de volta ao lugar dela. Se o lugar está ocupado, mova antes o que está lá para fora das pastas de dados, sem apagar:
    alguém vai querer comparar.

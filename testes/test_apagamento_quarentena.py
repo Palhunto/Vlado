@@ -534,6 +534,21 @@ class QuedaTest(Base):
         self.assertFalse(apagamento.pendente(self.root, self.item))
         self.assertEqual(apagamento.avisos_da_subida(self.root), [])
 
+    def test_n2_a_orfa_que_e_link_ou_juncao_fica_e_o_alvo_tambem(self):
+        alvo = self.root / 'casos/vazio_de_outro'
+        alvo.mkdir()
+        orfa = self.root / 'casos' / apagamento.QUARENTENA / ('d' * 32)
+        orfa.parent.mkdir(parents=True)
+        if os.name == 'nt':
+            import _winapi
+            _winapi.CreateJunction(str(alvo), str(orfa))
+        else:
+            os.symlink(alvo, orfa)
+        self.addCleanup(lambda: os.path.lexists(orfa) and (os.rmdir(orfa) if os.name == 'nt' else os.unlink(orfa)))
+        with self.assertLogs('vlado.apagamento', 'WARNING'):
+            self.assertEqual(apagamento.retomar(self.root)['orfas'], 1)
+        self.assertTrue(os.path.lexists(orfa) and alvo.is_dir())
+
     def test_o_rmdir_que_falha_no_fim_da_remocao_nao_segura_o_manifesto_e_a_partida_tira_a_vazia(self):
         # P84 (a), R3 (published): the quarantine left EMPTY holds nothing, so the manifest goes. Here it used to stay.
         rmdir = Path.rmdir

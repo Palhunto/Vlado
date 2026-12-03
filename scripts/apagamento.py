@@ -916,7 +916,9 @@ def _guardar_conflito(root: Path, manifesto: dict) -> None:
 
 def _limpar_quarentena_vazia(root: Path, item_id: str) -> None:
     for volume in VOLUMES:
-        pasta = dentro(root, f'{volume}/{QUARENTENA}/{item_id}')
+        pasta = _alvo(root, f'{volume}/{QUARENTENA}/{item_id}')
+        if _eh_link(pasta):  # rmdir of a junction removes the junction: what is not ours to remove stays
+            continue
         for vazia in (pasta, pasta.parent):
             try:
                 vazia.rmdir()
