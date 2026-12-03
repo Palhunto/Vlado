@@ -359,8 +359,10 @@ class Modelo:
         citadas = [(r['achado_id'], e) for r in dados['revisoes_assistidas'] for e in r['fontes_reabertas']]
         tipos, feitos = ('pessoa', 'organizacao', 'ligacao', 'acontecimento', 'acontecimento', 'hipotese'), []
         for n in range(self.perfil['candidatos']):
-            achado, evidencia = citadas[n % len(citadas)]
-            tipo, palavras = tipos[n % len(tipos)], [x for x in trechos[evidencia].split() if x.isalpha()]
+            tipo = tipos[n % len(tipos)]
+            # A person, an organization and the link between them cite one evidence: both ends are in the link's passage.
+            achado, evidencia = citadas[(n - n % len(tipos) if tipo in ('pessoa', 'organizacao', 'ligacao') else n) % len(citadas)]
+            palavras = [x for x in trechos[evidencia].split() if x.isalpha()]
             data = re.search(r'(\d\d)/(\d\d)/(\d{4})', trechos[evidencia])
             if data is None:
                 raise ForaDoPedido(f'O trecho de {evidencia} não traz data para o acontecimento.')

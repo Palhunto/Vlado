@@ -325,6 +325,12 @@ class RoteiroTest(unittest.TestCase):
         self.assertEqual((feitos[0]['campos']['nome'], feitos[1]['campos']['nome']), ('um dois tres', 'dois tres quatro'))
         self.assertEqual((feitos[2]['campos']['de'], feitos[2]['campos']['para']), ('C1', 'C2'))
         self.assertEqual([c['campos']['datas'][0]['valor'] for c in feitos[3:5]], ['2025-01', '2025-01-02'])
+        # Three evidences: the person, the organization and the link of one triple share one, the others go on to the next.
+        dados = {'evidencias_publicadas': [{'id': 'E001', 'trecho': 'sintetico 02/01/2025 um dois tres quatro cinco'},
+                                           {'id': 'E002', 'trecho': 'sintetico 03/01/2025 seis sete oito nove dez'},
+                                           {'id': 'E003', 'trecho': 'sintetico 04/01/2025 onze doze treze catorze quinze'}],
+                 'revisoes_assistidas': [{'achado_id': 'A001', 'fontes_reabertas': ['E001', 'E002', 'E003']}]}
+        self.assertEqual([c['evidencias'] for c in candidatos(dados)], [['E001'], ['E001'], ['E001'], ['E001'], ['E002'], ['E003']])
         dados['evidencias_publicadas'][0]['trecho'] = 'sem data um dois'
         with self.assertRaisesRegex(base.ForaDoPedido, 'não traz data'):
             candidatos(dados)
