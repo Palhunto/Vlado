@@ -5,7 +5,7 @@ ESTIMATIVA, marcada como tal em todo lugar (``uso_estimado`` no erro e na respos
 ``api_uso_NNNN.json``, ``inclui_estimativa`` no valor da rodada) e nunca tomada por uso real:
 
 - tokens por caracteres, pela constante do produto (3,5 por token, faixa de 3 a 4: ``medir_instrucoes_mesa``); imagem fora da contagem de
-  caracteres, por um valor fixo; o raciocínio cifrado do histórico não conta;
+  caracteres, pelo menor valor que a página de visão da OpenAI dá para as dimensões dela; o raciocínio cifrado do histórico não conta;
 - cache: se a conversa já teve chamada com uso real, a entrada total dela entra como leitura de cache e só o novo como entrada cheia;
 - Anthropic cancelado fica FORA (a entrada já conta; a saída não): limite escrito, não mudança.
 
@@ -240,6 +240,14 @@ class ProvedorTest(unittest.TestCase):
         self.assertEqual(deltas, ['Parcial'])
         self.assertEqual((resposta.uso, resposta.uso_desconhecido, resposta.uso_parcial), ({}, True, False))  # nunca como uso real
         self.assertEqual(resposta.uso_estimado, {'entrada_total': estimar_entrada(pedido), 'saida': math.ceil(len('Parcial') / CARACTERES_POR_TOKEN)})
+
+    def test_argumentos_de_ferramenta_e_texto_de_recusa_ja_recebidos_contam_na_saida_sem_ir_para_a_tela(self):
+        """A etapa que a chamada grava viaja nos argumentos de ``consultar_acervo``: cortada ali, a saída recebida não é zero."""
+        eventos = EventosOpenAI([NS(type='response.function_call_arguments.delta', delta='x' * 70),
+                                 NS(type='response.refusal.delta', delta='y' * 35), DELTA('Parcial'), DELTA('fim')])
+        (resposta, deltas), _ = self.rodar(eventos, cancelado=self.apos(3))
+        self.assertEqual(deltas, ['Parcial'])
+        self.assertEqual(resposta.uso_estimado['saida'], math.ceil((70 + 35 + len('Parcial')) / CARACTERES_POR_TOKEN))
 
     def test_cancelar_no_primeiro_evento_conta_a_entrada_e_saida_zero(self):
         (resposta, _), pedido = self.rodar(EventosOpenAI([CRIADA()]), cancelado=lambda: True)

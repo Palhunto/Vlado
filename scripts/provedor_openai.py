@@ -20,6 +20,8 @@ LIMITE_ARGUMENTOS = 8000
 # the encrypted reasoning that goes back in the history and the hidden reasoning of the output are not counted.
 CARACTERES_POR_TOKEN = 3.5
 FAIXA_CARACTERES_POR_TOKEN = (3.0, 4.0)
+# Output that never reaches the screen and is estimated by its characters too: the stage a tool call saves travels in its arguments.
+SAIDA_FORA_DA_TELA = ('response.function_call_arguments.delta', 'response.refusal.delta')
 # An image never goes in by its base64 (that would multiply the account by dozens): it goes in by the tokens the vision guide gives for its
 # dimensions, read from the image header. Page: https://developers.openai.com/api/docs/guides/images-vision, read in full on 01/12/2026. It
 # gives the rule by model: tiles ("Scale down to fit in a 2048px x 2048px square, maintaining aspect ratio."; "If the shortest side exceeds
@@ -156,7 +158,8 @@ def estimar_entrada(pedido) -> int:
 
 def estimativa_da_chamada(pedido, recebido):
     """What a call cut after its first event is counted at: ``{'entrada_total', 'saida'}`` in tokens, or ``None`` when the request cannot
-    be measured (then the call stays unknown, as before). ``recebido``: characters of visible text already delivered."""
+    be measured (then the call stays unknown, as before). ``recebido``: characters of output already received (visible text, tool-call
+    arguments and refusal text)."""
     try:
         return {'entrada_total': estimar_entrada(pedido), 'saida': math.ceil(recebido / CARACTERES_POR_TOKEN)}
     except (TypeError, ValueError, RecursionError):
@@ -195,6 +198,8 @@ class ProvedorOpenAI:
                 if tipo == 'response.output_text.delta':
                     recebido += len(evento.delta or '')
                     ao_texto(evento.delta)
+                elif tipo in SAIDA_FORA_DA_TELA:  # received and billed all the same: it only counts in the estimate of a cut call (P94)
+                    recebido += len(getattr(evento, 'delta', None) or '')
                 elif tipo in ('response.completed', 'response.incomplete'):
                     final = evento.response
                 elif tipo == 'response.failed':
