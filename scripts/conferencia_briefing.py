@@ -320,11 +320,12 @@ def conferir(texto, data, evidence_refs, pergunta='', decisao_colegiada=None):
     return {'recusas': recusas, 'alertas': alertas}
 
 
-def mensagem(resultado):
-    """Texto da recusa para o modelo refazer a etapa: um motivo por frase, até LIMITE_MOTIVOS."""
+def mensagem(resultado, limite=LIMITE_MOTIVOS):
+    """Texto da recusa para o modelo refazer a etapa: um motivo por frase, até ``limite`` frases (LIMITE_MOTIVOS), o resto
+    contado. A recusa da síntese pede menos frases quando não cabe no corte do erro da ferramenta."""
     recusas = resultado['recusas']
-    linhas = [f'{n}) "{r["frase"]}": {r["motivo"]}' for n, r in enumerate(recusas[:LIMITE_MOTIVOS], 1)]
-    if len(recusas) > LIMITE_MOTIVOS:
-        linhas.append(f'... e mais {len(recusas) - LIMITE_MOTIVOS} frase(s) com o mesmo problema.')
+    linhas = [f'{n}) "{r["frase"]}": {r["motivo"]}' for n, r in enumerate(recusas[:limite], 1)]
+    if len(recusas) > limite:
+        linhas.append(f'... e mais {len(recusas) - limite} frase(s) com o mesmo problema.')
     return ('Conferência do briefing contra os achados (regras fixas, sem modelo): o briefing diz o que os achados '
             'revisados não dizem. Refaça a síntese só com o que os achados sustentam. ' + ' '.join(linhas))

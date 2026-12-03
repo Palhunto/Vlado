@@ -8,9 +8,9 @@ import re
 
 from comum import dentro, escrever_json, ler_json, sha256
 from cadastrar_documentos import _atomico, _bytes
-from registros_achados import (publicar, carregar, validar, COM_BRIEFING, TITULOS_FORA_DO_BRIEFING,
-                               citado_na_lista, secao_fora_do_briefing,
-                               enumerar, faltas_de_marcas, marca, par, pares_sustentados)
+from registros_achados import (publicar, carregar, validar, COM_BRIEFING, LIMITE_NA_RECUSA, TITULOS_FORA_DO_BRIEFING,
+                               citado_na_lista, recibo, secao_fora_do_briefing,
+                               Falta, enumerar, falta, faltas_de_marcas, juntar, marca, par, pares_sustentados)
 import conferencia_briefing
 import indice_achados
 import instrucoes_mesa
@@ -499,8 +499,9 @@ class Fluxo:
         sem_leitura = [c for c in citations if c not in self.references]
         if sem_leitura:
             escritas = (f'[fonte:{c[:16]}...]' if re.fullmatch(r'[0-9a-f]+', c) else '[fonte:...] fora da forma' for c in sem_leitura)
-            faltas.append(f'Síntese contém referência sem leitura registrada nesta rodada: {enumerar(escritas)}. Use só as '
-                          'referências devolvidas pela ferramenta nesta rodada (referencias_por_evidencia).')
+            faltas.append(falta(lambda a: f'Síntese contém referência sem leitura registrada nesta rodada: {a}. Use só as '
+                                          'referências devolvidas pela ferramenta nesta rodada (referencias_por_evidencia).',
+                                escritas))
         event = self.provenance('sintese')
         # 'fora_do_briefing' (P48): supported, but listed after the main text instead of cited in it.
         included = any(d.get('destino') in COM_BRIEFING for d in decisions)
@@ -508,6 +509,7 @@ class Fluxo:
         listed_citations = set(re.findall(r'\[fonte:([^\]\n]+)\]', lista or ''))
         artifact = self.add_artifact(data, 'briefing', 'briefing' if included else 'insuficiencia', content, event)
         nao_sustentados, sem_citacao, com_marca, sem_secao, fora_da_lista, sem_citacao_na_lista = [], [], [], [], [], []
+        recusados = set()  # (finding, version, briefing) whose destination this answer refuses: its mark does not count (R2)
         for decision in decisions:
             claim = claims[decision['achado_id']]
             version = claim['versoes'][-1]['versao']
@@ -526,6 +528,7 @@ class Fluxo:
                 if not support or support[1]['suporte'] != 'sustentado':
                     nao_sustentados.append(f'{par(chave)} ({support[1]["suporte"] if support else "sem revisão"}, '
                                            f'destino {kind})')
+                    recusados.add((*chave, artifact['arquivo']))
                 elif kind == 'incluido':
                     if not supported.intersection(citations):
                         sem_citacao.append(com_suporte)
@@ -545,27 +548,30 @@ class Fluxo:
                 'revisao_suporte': support[0] if kind in COM_BRIEFING and support else None})
         secao = f'"{TITULOS_FORA_DO_BRIEFING[0]}"'
         if nao_sustentados:
-            faltas.append('A síntese só pode incluir a redação com última revisão sustentado (também na lista fora do briefing): '
-                          f'{enumerar(nao_sustentados)}. Achados cuja versão atual tem a última revisão sustentado: '
-                          f'{enumerar(pares_sustentados(data["achados"], data["revisoes_assistidas"]))}; aos outros dê pendencia '
-                          'ou retirado.')
+            faltas.append(falta(lambda a, b: 'A síntese só pode incluir a redação com última revisão sustentado (também na lista '
+                                             f'fora do briefing): {a}. Achados cuja versão atual tem a última revisão sustentado: '
+                                             f'{b}; aos outros dê pendencia ou retirado.',
+                                nao_sustentados, pares_sustentados(data['achados'], data['revisoes_assistidas'])))
         if sem_citacao:
-            faltas.append(f'Incluído sem citação de sua evidência de suporte na síntese: {enumerar(sem_citacao)}. Ponha junto da '
-                          'afirmação o [fonte:...] de uma delas, pela referencias_por_evidencia.')
-        if com_marca:
-            faltas.append(f'{enumerar(map(par, com_marca))} está fora do briefing: liste sem a marca {enumerar(map(marca, com_marca))}, '
-                          'que é só dos incluídos no texto principal.')
+            faltas.append(falta(lambda a: f'Incluído sem citação de sua evidência de suporte na síntese: {a}. Ponha junto da '
+                                          'afirmação o [fonte:...] de uma delas, pela referencias_por_evidencia.', sem_citacao))
+        if com_marca:  # one list written twice: the pairs and their marks
+            faltas.append(Falta(lambda n: f'{enumerar(map(par, com_marca), n)} está fora do briefing: liste sem a marca '
+                                          f'{enumerar(map(marca, com_marca), n)}, que é só dos incluídos no texto principal.',
+                                min(len(com_marca), LIMITE_NA_RECUSA)))
         if sem_secao:
-            faltas.append(f'{enumerar(sem_secao)} está fora do briefing: depois do texto principal, abra a seção {secao} '
-                          f'("{TITULOS_FORA_DO_BRIEFING[1]}" em inglês) numa linha própria e liste nela.')
+            faltas.append(falta(lambda a: f'{a} está fora do briefing: depois do texto principal, abra a seção {secao} '
+                                          f'("{TITULOS_FORA_DO_BRIEFING[1]}" em inglês) numa linha própria e liste nela.',
+                                sem_secao))
         if fora_da_lista:
-            faltas.append(f'Fora do briefing, mas sem aparecer na seção {secao} pelo ID e versão por extenso: '
-                          f'{enumerar(fora_da_lista)}.')
+            faltas.append(falta(lambda a: f'Fora do briefing, mas sem aparecer na seção {secao} pelo ID e versão por extenso: '
+                                          f'{a}.', fora_da_lista))
         if sem_citacao_na_lista:
-            faltas.append(f'Fora do briefing sem a citação [fonte:...] da sua evidência de suporte na seção {secao}: '
-                          f'{enumerar(sem_citacao_na_lista)}.')
-        if included:
-            faltas += faltas_de_marcas(content, data['destinos'], artifact['arquivo'], data['achados'])
+            faltas.append(falta(lambda a: f'Fora do briefing sem a citação [fonte:...] da sua evidência de suporte na seção '
+                                          f'{secao}: {a}.', sem_citacao_na_lista))
+        marcas_erradas = faltas_de_marcas(content, data['destinos'], artifact['arquivo'], data['achados'],
+                                          recusados) if included else []
+        faltas += marcas_erradas
         # L5: before publishing, every factual sentence must be covered by a reviewed finding (no model).
         # Only for rounds frozen with the 1.5.0 prompts or later (R3): a legacy round, resumed or not, goes without it.
         if conferencia_briefing.aplica(self.instrucoes):
@@ -578,12 +584,17 @@ class Fluxo:
             # A reference without a reading is already named above: the check's complaint about it would only quote the block.
             ja_ditas = tuple(f'[fonte:{c[:16]}...]' for c in sem_leitura)
             novas = [r for r in checked['recusas'] if not (r['tipo'] == 'fonte_sem_achado' and r['motivo'].startswith(ja_ditas))]
-            if novas:
-                faltas.append(conferencia_briefing.mensagem({**checked, 'recusas': novas}))
+            if novas:  # always in the refusal, with fewer sentences if it must (R1 of the Coruja on 5481b2a)
+                faltas.append(Falta(lambda n: conferencia_briefing.mensagem({**checked, 'recusas': novas}, n),
+                                    min(len(novas), conferencia_briefing.LIMITE_MOTIVOS), fixa=True))
         if not included and not re.search(r'insufici|não (?:foi|há|foram)|sem (?:suporte|evidência|achados)', content, re.I):
             faltas.append('Sem achados incluídos, declare explicitamente a insuficiência do suporte.')
-        if faltas:  # the conference last: it is the longest, and a tool error is cut at its end
-            raise ValueError(' '.join(faltas))
+        if faltas:
+            if marcas_erradas:  # R3 of the Coruja on 5481b2a: publicar left this receipt when it refused the mark, and who
+                # counts the refusals by the receipts must not count fewer now that the mark is refused before publishing
+                recibo(self.run, 'registrar', estado='falha', caso_id=self.meta['caso'], rodada=self.meta['rodada'],
+                       erro=juntar(marcas_erradas))
+            raise ValueError(juntar(faltas))  # every part whole, below the cut of the tool's error (R1)
         data['procedencia'].append(event)
         if asked:  # before publishing (N2): a failed write leaves nothing published
             self.candidatos = sugestoes_quadros.contagem(sugestoes_quadros.gravar(

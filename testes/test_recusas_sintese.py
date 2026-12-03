@@ -10,6 +10,7 @@ Agente sintético e provedor simulado; sem rede e sem modelo.
 import json
 import re
 import unittest
+from unittest import mock
 
 import test_codex_integracao as fixture
 import test_fluxo_codex as fluxo
@@ -17,7 +18,10 @@ import test_fora_do_briefing as fora
 from agente_fluxo_fixture import decisao_da_rodada
 from comum import sha256
 from fixture_achados import Ambiente
-from registros_achados import LIMITE_NA_RECUSA, publicar, validar
+import conferencia_briefing
+import inferencia_api
+import registros_achados
+from registros_achados import LIMITE_DA_RECUSA, LIMITE_NA_RECUSA, Falta, falta, juntar, publicar, validar
 
 INDEVIDOS = ('saidas', 'execucoes', '.md', 'A fonte declara', 'A fonte sintética')
 
@@ -107,6 +111,93 @@ class MensagensDoValidadorTest(unittest.TestCase):
         self.texto('Texto principal sem marca.\n\nOutros achados sustentados\n- nada\n')
         self.assertIn('Achado fora do briefing ausente da lista "Outros achados sustentados" do briefing: falta escrever na '
                       'lista, por extenso, A001 v2.', self.recusa())
+
+    # R2 of the Coruja on 5481b2a: a destination that the same answer refuses is not a mark that counts.
+    def destino(self, achado, versao, revisao):
+        briefing = next(a for a in self.dados['artefatos'] if a['tipo'] == 'briefing')['arquivo']
+        self.dados['destinos'].append({'achado_id': achado, 'versao': versao, 'destino': 'incluido', 'motivo': 'x',
+                                       'briefing': briefing, 'revisao_suporte': revisao})
+
+    def test_o_destino_orfao_nao_entra_nas_marcas_que_valem_nem_e_pedido(self):
+        self.destino('A001', 7, 2)
+        self.texto('[A001@v2] valor. [A999@v1] inventado.\n')
+        mensagem = self.recusa()
+        self.assertIn('Destino editorial órfão: A001 v7 não é achado e versão deste conjunto.', mensagem)
+        self.assertIn('Marcas do texto sem destino incluido para este briefing: [A999@v1] (A999 não é achado deste conjunto). '
+                      'Marcas que valem (destino incluido neste briefing): [A001@v2].', mensagem)
+        self.assertNotIn('[A001@v7]', mensagem)  # before: listed as valid, and asked for as missing
+        self.assertNotIn('ID/versão ausente', mensagem)
+
+    def test_a_inclusao_recusada_nao_vale_e_sua_marca_nao_e_recusada_duas_vezes(self):
+        self.destino('A002', 1, 1)  # the review at 1 is of A001 v1, and A002 v1 has none 'sustentado'
+        self.texto('[A001@v2] valor. [A002@v1] pendente. [A002@v9] errado. [A999@v1] inventado.\n')
+        mensagem = self.recusa()
+        self.assertIn('Inclusão exige redação sustentada e briefing identificado: A002 v1 (a última revisão dessa versão '
+                      'não é sustentado).', mensagem)
+        self.assertIn('Marcas que valem (destino incluido neste briefing): [A001@v2].', mensagem)
+        self.assertIn('[A002@v9] (a inclusão de A002 v1 é recusada nesta resposta)', mensagem)  # before: "escreva [A002@v1]"
+        self.assertNotIn('[A002@v1] (', mensagem)
+        self.texto('[A001@v2] valor.\n')
+        self.assertNotIn('ID/versão ausente', self.recusa())  # the mark of the refused inclusion is not asked for
+
+
+class CorteDaRecusaTest(unittest.TestCase):
+    """R1 da Coruja no 5481b2a: o erro da ferramenta chega ao modelo cortado em 4000 caracteres (inferencia_api.seguro), no
+    meio da frase e sem aviso. A recusa cabe antes disso: cada parte inteira, as listas mais curtas com o resto contado; a
+    conferência do briefing sempre aparece."""
+    IDS = [f'A{n:03} v1' for n in range(100, 160)]
+
+    def partes(self, ids=IDS):
+        return [falta(lambda a: f'Primeira falta: {a}. Fim da primeira.', ids),
+                falta(lambda a, b: f'Segunda falta: {a}. Valem: {b}. Fim da segunda.', ids, ids[:3]),
+                Falta(lambda n: f'Conferência: {n} motivo(s).' + ' Motivo longo da conferência.' * n, 6, fixa=True),
+                'Sem achados incluídos, declare explicitamente a insuficiência do suporte.']
+
+    def nomeados_e_resto(self, trecho):
+        resto = re.search(r' e mais (\d+)$', trecho)
+        return len(re.findall(r'A\d{3} v1', trecho[:resto.start()] if resto else trecho)) + (int(resto[1]) if resto else 0)
+
+    def test_o_limite_fica_abaixo_do_corte_do_seguro(self):
+        self.assertLess(LIMITE_DA_RECUSA, len(inferencia_api.seguro('x' * 10000)))
+
+    def test_o_que_cabe_sai_como_antes(self):
+        partes = self.partes(self.IDS[:5])
+        self.assertEqual(juntar(partes), ' '.join(partes))
+        self.assertEqual(partes[0], 'Primeira falta: A100 v1, A101 v1, A102 v1, A103 v1, A104 v1. Fim da primeira.')
+
+    def test_o_que_nao_cabe_nomeia_menos_e_conta_o_resto_sem_cortar_parte_nenhuma(self):
+        for limite in (300, 450, 700, 1000):
+            with self.subTest(limite=limite):
+                mensagem = juntar(self.partes(), limite)
+                self.assertLessEqual(len(mensagem), limite)
+                for fim in ('Fim da primeira.', 'Fim da segunda.', 'Motivo longo da conferência.',
+                            'insuficiência do suporte.'):
+                    self.assertIn(fim, mensagem)
+                self.assertEqual(self.nomeados_e_resto(re.search(r'Primeira falta: (.*?)\. Fim', mensagem)[1]), 60)
+                self.assertEqual(self.nomeados_e_resto(re.search(r'Segunda falta: (.*?)\. Valem', mensagem)[1]), 60)
+                self.assertIn(' e mais ', mensagem)
+
+    def test_itens_curtos_tambem_encurtam(self):
+        # Naming one item fewer adds " e mais 1", longer than a short ID: the list goes on to name fewer still.
+        parte = falta(lambda a: f'Lista: {a}.', ['A1', 'A2', 'A3', 'A4'])
+        self.assertEqual(parte.encurtada(), 'Lista: A1 e mais 3.')
+        self.assertIsNone(falta(lambda a: f'Lista: {a}.', ['A1', 'A2']).encurtada())
+
+    def test_sem_espaco_nem_com_um_item_por_lista_saem_as_ultimas_contadas_e_a_conferencia_fica(self):
+        mensagem = juntar(self.partes(), 150)
+        self.assertLessEqual(len(mensagem), 150)
+        self.assertIn('Conferência: 1 motivo(s). Motivo longo da conferência.', mensagem)
+        self.assertIn('E mais 3 falha(s) que não couberam nesta resposta; corrija estas e envie de novo.', mensagem)
+        self.assertNotIn('Primeira falta', mensagem)
+
+    def test_a_conferencia_nomeia_menos_frases_e_conta_o_resto(self):
+        recusas = {'recusas': [{'frase': f'Frase {n}.', 'motivo': 'sem achado.'} for n in range(1, 9)]}
+        texto = conferencia_briefing.mensagem(recusas, 2)
+        self.assertIn('2) "Frase 2.": sem achado.', texto)
+        self.assertNotIn('Frase 3.', texto)
+        self.assertTrue(texto.endswith('... e mais 6 frase(s) com o mesmo problema.'))
+        self.assertEqual(conferencia_briefing.mensagem(recusas),
+                         conferencia_briefing.mensagem(recusas, conferencia_briefing.LIMITE_MOTIVOS))
 
 
 class RecusaDaSinteseNoFluxoTest(unittest.TestCase):
@@ -202,6 +293,67 @@ class RecusaDaSinteseNoFluxoTest(unittest.TestCase):
                       'A002 v1 (parcial, destino incluido). Achados cuja versão atual tem a última revisão sustentado: A001 v1;',
                       mensagem)
         self.assertNotIn('Referência do briefing', mensagem)  # the mark of a destination already refused is not refused twice
+        self.manager.cancelar(self.identifier)
+        self.terminal()
+
+    def falhas_registradas(self):
+        pasta = self.ctx_atual()['run'] / 'saidas/achados/operacoes'
+        recibos = [json.loads(p.read_text(encoding='utf-8')) for p in pasta.glob('*.json')] if pasta.is_dir() else []
+        return [r for r in recibos if r.get('estado') == 'falha']
+
+    def test_a_marca_errada_deixa_o_recibo_de_falha_como_quando_publicar_a_recusava(self):
+        # R3 of the Coruja on 5481b2a: who counts the refusals by the receipts must not count fewer.
+        self.ate_a_sintese()
+        pipeline, ref = self.ctx_atual()['pipeline'], self.refs['hit']['referencia']
+        antes = len(self.falhas_registradas())
+        texto = f'Resposta sintética.\n[A001@v1] [A001@v9] A fonte sintética declara valor 123. [fonte:{ref}]\n'
+        aceito, mensagem = self.pelo_modelo(self.entrega(texto, ('A001', 'incluido'), ('A002', 'pendencia')))
+        self.assertFalse(aceito)
+        falhas = self.falhas_registradas()
+        self.assertEqual(len(falhas), antes + 1)
+        recibo = max(falhas, key=lambda r: r['em_utc'])
+        self.assertEqual((recibo['operacao'], recibo['caso_id'], recibo['rodada']),
+                         ('registrar', pipeline.meta['caso'], pipeline.meta['rodada']))
+        self.assertTrue(recibo['erro'].startswith('Referência do briefing sem destino correspondente.'), recibo['erro'])
+        self.assertIn('[A001@v9] (o destino incluido de A001 é o da v1: escreva [A001@v1])', recibo['erro'])
+        # A refusal without a wrong mark never reached publicar: it leaves no receipt, as before.
+        aceito, mensagem = self.pelo_modelo(self.entrega('Resposta sintética sem conclusão.\n', ('A001', 'pendencia'),
+                                                         ('A002', 'pendencia')))
+        self.assertFalse(aceito)
+        self.assertIn('declare explicitamente a insuficiência do suporte', mensagem)
+        self.assertEqual(len(self.falhas_registradas()), antes + 1)
+        self.manager.cancelar(self.identifier)
+        self.terminal()
+
+    def test_a_recusa_que_nao_cabe_chega_inteira_com_a_conferencia_e_o_resto_contado(self):
+        # R1 of the Coruja on 5481b2a, on what the model reads (after inferencia_api.seguro), with a smaller limit.
+        self.ate_a_sintese()
+        ref = self.refs['hit']['referencia']
+        inventadas = [format(n, '016x') + 'a' * 48 for n in range(1, 41)]
+        texto = (f'Resposta sintética.\n[A001@v1] A fonte sintética declara valor 123. [fonte:{ref}]\n'
+                 + ' '.join(f'[A{n:03}@v1]' for n in range(100, 140)) + ' inventados.\n'
+                 + ' '.join(f'[fonte:{r}]' for r in inventadas) + '\n'
+                 'O repasse foi de 900 mil. O contrato foi de 1.234 reais. A obra custou 77 milhões. O prazo foi de 45 dias.\n')
+        entrega = self.entrega(texto, ('A001', 'incluido'), ('A002', 'pendencia'))
+        with mock.patch.object(registros_achados, 'LIMITE_DA_RECUSA', 1500):
+            aceito, mensagem = self.pelo_modelo(entrega)
+        self.assertFalse(aceito)
+        self.assertLessEqual(len(mensagem), 1500)
+        for inteira in ('Síntese contém referência sem leitura registrada nesta rodada: ',
+                        'Use só as referências devolvidas pela ferramenta nesta rodada (referencias_por_evidencia).',
+                        'Referência do briefing sem destino correspondente.', 'use só o [fonte:...] da evidência dele.',
+                        'Conferência do briefing contra os achados'):
+            self.assertIn(inteira, mensagem)
+        for lista, total, item in ((r'sem destino incluido para este briefing: (.*?)\. Marcas que valem', 40, r'\[A1\d\d@v1\] \('),
+                                   (r'sem leitura registrada nesta rodada: (.*?)\. Use só', 40, r'\[fonte:[0-9a-f]{16}\.\.\.\]')):
+            trecho = re.search(lista, mensagem)[1]
+            resto = re.search(r' e mais (\d+)$', trecho)
+            self.assertIsNotNone(resto, trecho)
+            self.assertEqual(len(re.findall(item, trecho)) + int(resto[1]), total, trecho)
+        aceito, inteira = self.pelo_modelo(entrega)  # with the real limit the same refusal fits as it is
+        self.assertFalse(aceito)
+        self.assertGreater(len(inteira), 1500)
+        self.assertLessEqual(len(inteira), LIMITE_DA_RECUSA)
         self.manager.cancelar(self.identifier)
         self.terminal()
 
