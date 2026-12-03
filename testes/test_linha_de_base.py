@@ -271,6 +271,11 @@ class RoteiroTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, 'Etapa fora da régua'):
             base.Modelo(base.PERFIS['sem_recusa'], pedido(('user', texto('x'))), 'comparacao', {}).entrega(1)
 
+    def test_a_saida_que_o_produto_registra_e_a_do_modelo_do_pedido(self):
+        sonnet = self.responder(plano=[base.chamada(texto=3)], model='claude-sonnet-5-5').usage.output_tokens
+        haiku = self.responder(plano=[base.chamada(texto=3)], model='claude-haiku-5-5').usage.output_tokens
+        self.assertEqual(haiku, round(sonnet * 1.3))
+
     def test_a_forma_e_conferida_antes_de_responder(self):
         with self.assertRaisesRegex(AssertionError, 'Fora da régua'):
             self.responder(plano=[base.chamada(texto=3)], thinking={'type': 'adaptive'})
@@ -399,6 +404,12 @@ class MedidorTest(unittest.TestCase):
         self.assertEqual(self.prefixo(('user', texto('a' * 99 + 'A')), ('assistant', texto('b'))), 0)
         self.assertEqual(self.prefixo(turno, system='S' * 9 + 's'), 0)
         self.assertEqual(self.prefixo(turno, tools=[{**FERRAMENTA, 'description': 'D'}]), 0)
+
+    def test_o_haiku_le_e_grava_os_tokens_supostos(self):
+        turno = ('user', texto('a' * 1000))
+        sonnet = self.medir(turno, model='claude-sonnet-5-5')['tokens']['gravado']
+        self.assertEqual(self.medir(turno, model='claude-haiku-5-5')['tokens']['gravado'], round(sonnet * 1.3))
+        self.assertEqual(self.medir(turno, ('assistant', texto('b')), model='claude-haiku-5-5')['tokens']['lido'], round(sonnet * 1.3))
 
     def test_o_cache_e_por_modelo(self):
         turno = ('user', texto('a'))
@@ -535,6 +546,18 @@ class ComparacaoTest(unittest.TestCase):
         self.assertGreater(base.custo_suposto(c, base.CONJUNTOS['raciocinio']), base.custo_suposto(c, base.NOMINAL))
         c[0]['modelo'] = 'claude-opus-5-5'
         self.assertGreater(float(base.custo_suposto(c, base.NOMINAL)), 5)
+
+    def test_o_haiku_paga_a_faixa_do_prompt_com_os_tokens_supostos(self):
+        c = self.chamadas(leitura=100_000, argumentos=1000)
+        c[0]['modelo'] = 'claude-haiku-5-5'
+        # redonda: (50000 + 500) written x 1.3 = 65650 of prompt, low tier: 65650 x 0.125 + (500 + 500) x 1.3 x 0.50, per million
+        self.assertAlmostEqual(float(base.custo_suposto(c, base.NOMINAL)), 65650 * 0.125 / 1e6 + 1300 * 0.5 / 1e6, places=7)
+        self.assertAlmostEqual(float(base.custo_suposto(c, base.NOMINAL, fatores={})), 50500 * 0.125 / 1e6 + 1000 * 0.5 / 1e6, places=7)
+        # 160000 characters: 80500 tokens with the arguments, 104650 with the supposition, above the limit: all at the high tier
+        c[0]['partes']['novo']['leitura'] = 160_000
+        self.assertAlmostEqual(float(base.custo_suposto(c, base.NOMINAL)), 104650 * 0.625 / 1e6 + 1300 * 2.5 / 1e6, places=7)
+        self.assertAlmostEqual(float(base.custo_suposto(c, base.NOMINAL, fatores={})), 80500 * 0.125 / 1e6 + 1000 * 0.5 / 1e6, places=7)
+        self.assertEqual(base.fator('claude-sonnet-5-5'), 1)
 
     def test_a_diferenca_pequena_ou_que_muda_de_sinal_nao_decide(self):
         um = self.chamadas(leitura=1_000_000)

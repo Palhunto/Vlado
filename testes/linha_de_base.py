@@ -91,6 +91,14 @@ def conjunto(escrita, resto, pixels, raciocinio):
 CONJUNTOS = {'redonda': conjunto(2.0, 2.0, 750, 500), 'raciocinio': conjunto(2.0, 2.0, 750, 2700),
              'leitura_cara': conjunto(4.0, 1.5, 375, 500), 'escrita_cara': conjunto(1.5, 4.0, 1500, 2700)}
 NOMINAL = CONJUNTOS['redonda']
+# SUPOSIÇÃO, não medida: o mesmo texto vira mais tokens no Claude Haiku 5.5. A skill claude-api (shared/models.md) diz "A newer
+# tokenizer counts the same text as about 30% more tokens". Vale para tudo o que a chamada lê, grava e escreve, o raciocínio
+# incluído. A previsão do passo 4 sai também com +0% (``custo_suposto(..., fatores={})``).
+FATOR_TOKENS = {'claude-haiku-5-5': 1.3}
+
+
+def fator(modelo, fatores=None):
+    return (FATOR_TOKENS if fatores is None else fatores).get(modelo, 1)
 DECIDE = 10  # percent
 
 
@@ -576,7 +584,7 @@ class Medidor:
         partes = {nome: somar(*(b['partes'] for b in grupo)) for nome, grupo in (('estavel', estavel), ('novo', novo))}
         imagens = {nome: [d for b in grupo for d in b['imagens']] for nome, grupo in (('estavel', estavel), ('novo', novo))}
         pixels = {nome: sum(x * y for x, y in grupo) for nome, grupo in imagens.items()}
-        lido, gravado = (round(tokens(partes[n], pixels[n])) for n in ('estavel', 'novo'))
+        lido, gravado = (round(tokens(partes[n], pixels[n]) * fator(pedido['model'])) for n in ('estavel', 'novo'))
         self.chamadas.append({
             'numero': len(self.chamadas) + 1, 'etapa': etapa, 'modelo': pedido['model'], 'max_tokens': pedido['max_tokens'],
             'caracteres': sum(sum(p.values()) for p in partes.values()), 'prefixo_estavel': sum(partes['estavel'].values()),
@@ -623,7 +631,7 @@ class Cliente:
                                      input=modelo.argumentos(acao, item['relatorio'])) for n, acao in enumerate(item['acoes'])]
         escrito = {'texto_modelo': sum(len(b.text) for b in conteudo if b.type == 'text'),
                    'argumentos': sum(caracteres(b.input) for b in conteudo if b.type == 'tool_use')}
-        saida = NOMINAL['raciocinio'] + round(tokens(escrito, 0))
+        saida = round((NOMINAL['raciocinio'] + round(tokens(escrito, 0))) * fator(pedido['model']))
         self.medidor.chamadas[-1]['escrito'] = escrito
         self.medidor.chamadas[-1]['tokens']['saida'] = saida
         uso = SimpleNamespace(input_tokens=0, output_tokens=saida, cache_read_input_tokens=lido,
@@ -765,13 +773,15 @@ def medir_tudo():
 
 # -- before and after ---------------------------------------------------------------------------------------------------
 
-def custo_suposto(chamadas, suposto, root=RAIZ):
-    """Dollars of the calls under one set of assumptions, at the price table of now."""
+def custo_suposto(chamadas, suposto, root=RAIZ, fatores=None):
+    """Dollars of the calls under one set of assumptions, at the price table of now: each call at its model's price, in the
+    tier its prompt pays (custo.custo_usd), with its model's tokens (``FATOR_TOKENS``, or ``fatores``)."""
     total = Decimal(0)
     for c in chamadas:
         pixels = {n: sum(x * y for x, y in g) for n, g in c['imagens'].items()}
-        lido, gravado = (round(tokens(c['partes'][n], pixels[n], suposto)) for n in ('estavel', 'novo'))
-        saida = suposto['raciocinio'] + round(tokens(c['escrito'], 0, suposto))
+        f = fator(c['modelo'], fatores)
+        lido, gravado = (round(tokens(c['partes'][n], pixels[n], suposto) * f) for n in ('estavel', 'novo'))
+        saida = round((suposto['raciocinio'] + round(tokens(c['escrito'], 0, suposto))) * f)
         total += custo.custo_usd({'cache_leitura': lido, 'cache_escrita_5m': gravado, 'saida': saida, 'entrada_sem_cache': 0},
                                  custo.preco(root, c['modelo'])[1])
     return total

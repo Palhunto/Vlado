@@ -1,5 +1,5 @@
 {
- "regua": "deccd2994ac7224b7c2e8f937395bf64e93bbc3fe9d555011ac4568ea050bd25",
+ "regua": "d87b5db49f9f80e50fa5a6f5f52969176fbb90acf52ad260de67faf50cd545a6",
  "legado": {"sistema": [2291, "e5eb1ed82611737a013bddcf"], "inventario": [973, "1c4cd857307ffac768639449"], "plano": [980, "4849ed662a482bf071984733"], "busca": [1021, "448b416e5122de9a7d3eda4a"], "geracao_inicial": [1780, "189641e51efae11e7c5c0e79"], "revisao": [1720, "49639e703deb42a4533a0782"], "sintese": [1535, "35184d711e5ef302db174107"]},
  "sem_recusa": {
   "publicado": {"r1_busca": {"achados": 7, "evidencias": 16, "vinculos": 16, "revisoes_assistidas": 0, "destinos": 0, "conferencias_humanas": 0, "procedencia": 1, "artefatos": 2, "resumo": "cd971dddabb5232bcd443b80"}, "r2_revisao": {"achados": 7, "evidencias": 16, "vinculos": 22, "revisoes_assistidas": 9, "destinos": 0, "conferencias_humanas": 0, "procedencia": 2, "artefatos": 4, "resumo": "82c5aa458b71d91463bd210e"}, "r3_sintese": {"achados": 7, "evidencias": 16, "vinculos": 22, "revisoes_assistidas": 9, "destinos": 7, "conferencias_humanas": 0, "procedencia": 3, "artefatos": 5, "resumo": "af773c21a1210e53b24e45d6"}, "candidatos": {"aceitos": 12, "recusados": [], "resumo": "f3bfac394fc07c365ddccbb3"}},
