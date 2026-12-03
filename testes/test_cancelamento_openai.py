@@ -360,8 +360,7 @@ class LacoTest(BaseLaco):
 
     def test_resposta_cancelada_com_estimativa_sai_marcada_e_sem_uso_real(self):
         self.provedor.roteiro = [Resposta('', (), {}, 'm', uso_desconhecido=True, uso_estimado={'entrada_total': 300, 'saida': 0})]
-        self.turno(self.iniciar_thread())
-        uso = self.proxima('item/usage')['params']
+        uso, = self.um_turno(self.iniciar_thread())  # espera o turno acabar: a pasta temporária não se apaga com ele gravando o histórico
         self.assertEqual((uso['uso']['entrada_sem_cache'], uso['uso']['saida'], uso['usoEstimado'], 'usoDesconhecido' in uso), (300, 0, True, False))
 
     def test_o_laco_emite_a_estimativa_toda_como_entrada_cheia_e_a_referencia_do_cache_e_do_registro(self):
