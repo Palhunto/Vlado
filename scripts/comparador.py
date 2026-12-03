@@ -19,15 +19,17 @@ from linha_tempo import data_parcial
 MESES = {'janeiro': 1, 'fevereiro': 2, 'março': 3, 'marco': 3, 'abril': 4, 'maio': 5, 'junho': 6, 'julho': 7,
          'agosto': 8, 'setembro': 9, 'outubro': 10, 'novembro': 11, 'dezembro': 12}
 _MES = '|'.join(sorted(MESES, key=len, reverse=True))
+# Sem diferenciar maiúsculas, o padrão também casa "ı" (i sem ponto) e "İ" com "i": "abrıl de 2024" casa e o casefold não
+# o devolve a "abril". Mês fora de MESES não é data: o lambda dá None e a marca não se faz (antes, KeyError em toda leitura).
 DATAS = [
     (re.compile(r'\b(\d{1,2})[/.](\d{1,2})[/.](\d{4})\b'), lambda m: (m[3], m[2], m[1])),
     (re.compile(r'\b(\d{4})-(\d{2})-(\d{2})\b'), lambda m: (m[1], m[2], m[3])),
     (re.compile(r'\b(\d{1,2})º?\s+de\s+(' + _MES + r')\s+de\s+(\d{4})\b', re.I),
-     lambda m: (m[3], MESES[m[2].casefold()], m[1])),
+     lambda m: (m[3], MESES.get(m[2].casefold()), m[1])),
 ]
 # Datas sem dia: "março de 2024" e "03/2024" viram data parcial AAAA-MM.
 DATAS_PARCIAIS = [
-    (re.compile(r'\b(' + _MES + r')\s+de\s+(\d{4})\b', re.I), lambda m: (m[2], MESES[m[1].casefold()])),
+    (re.compile(r'\b(' + _MES + r')\s+de\s+(\d{4})\b', re.I), lambda m: (m[2], MESES.get(m[1].casefold()))),
     (re.compile(r'(?<![\d/.])(\d{1,2})/(\d{4})\b'), lambda m: (m[2], m[1])),
 ]
 # Número de documento não é data: "Ofício 12/2021", "Lei 8/1993" e "Processo nº 5/2022" são NÚMERO/ANO de um ato, não mês e
@@ -124,7 +126,10 @@ def marcas(text):
         for m in pattern.finditer(text):
             if not _livre(inicios, fins, m.start(), m.end()):
                 continue
-            year, month, day = (int(x) for x in parts(m))
+            partes = parts(m)
+            if None in partes:  # a month the pattern matches but MESES does not have: not a date
+                continue
+            year, month, day = (int(x) for x in partes)
             try:
                 value, valid = date(year, month, day).isoformat(), True
             except ValueError:
@@ -141,6 +146,8 @@ def marcas(text):
                 novos.append((m.start(), m.end()))  # número de ato: nem data parcial, nem dois valores soltos
                 continue
             year, month = parts(m)
+            if month is None:  # a month the pattern matches but MESES does not have: not a date
+                continue
             value = f'{int(year):04d}-{int(month):02d}'
             try:
                 precision, valid = data_parcial(value), True

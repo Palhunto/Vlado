@@ -151,9 +151,9 @@ class TrechosTomadosTest(unittest.TestCase):
 class TempoLinearTest(unittest.TestCase):
     def test_trezentos_mil_caracteres_em_poucos_segundos(self):
         texto = (DENSO * (300000 // len(DENSO) + 1))[:300000]
-        inicio = time.perf_counter()
+        inicio = time.process_time()  # the process's own time: a busy machine does not count against it
         achadas = comparador.marcas(texto)
-        segundos = time.perf_counter() - inicio
+        segundos = time.process_time() - inicio
         self.assertGreater(len(achadas), 15000)
         self.assertLess(segundos, 6, f'{segundos:.1f} s')  # before: about 24 s, growing with the square of the size
 
