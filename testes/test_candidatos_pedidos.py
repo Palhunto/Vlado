@@ -610,12 +610,16 @@ class ExemploTest(unittest.TestCase):
         formato = blocos()['formato:sintese']
         for frase in ('não copie nome, data nem ID dele', '"candidatos":[] e, em sem_candidatos, o motivo', 'de 20 a 500 caracteres',
                       'Não invente candidato para preencher a lista', 'e a síntese segue', 'não está no trecho de texto que ele cita',
-                      'pelo menos uma evidência com trecho de texto: a leitura de imagem não conta', 'a que fonte aponta',
+                      'pelo menos uma evidência com trecho de texto: a evidência de modo visual não conta, mesmo com trecho',
+                      'aproximada é true só quando o trecho diz que a data é incerta', 'a que fonte aponta',
                       'de 1 a 5 por candidato', 'Até 10 datas por acontecimento e 20 variantes por nome',
                       'ou de contexto quando a data é declarada_por_fonte', 'nos trechos que a própria ligação cita',
                       'Escreva o nome como está no trecho', 'uma pessoa confirma, corrige ou descarta'):
             self.assertIn(frase, formato)
         self.assertNotIn('"candidatos":[]}', formato)
+        # The note of who keeps MESA.md says the same.
+        self.assertIn('Cada candidato é conferido contra o trecho de texto das evidências que cita (a de modo visual não conta, mesmo com trecho)',
+                      (PROJETO / 'prompts/MESA.md').read_text(encoding='utf-8'))
         self.assertNotIn('opcional; até 40', formato)
 
     def test_vale_so_desde_a_1_5_0(self):
