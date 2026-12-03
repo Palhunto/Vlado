@@ -563,18 +563,27 @@ class PontaAPontaTest(unittest.TestCase):
 
     def test_tres_cancelamentos_em_serie_somam_tres_estimativas_na_cota(self):
         """O caso que o dono quer fechar: perguntas canceladas em sequência gastavam sem contar."""
+        def gravado(manager, conversa):
+            registro, = (manager.contexts[conversa]['run'] / 'saidas').glob('api_uso_*.json')
+            return ler_json(registro)['custo']['micro_brl']
+
         manager, conversa, _ = self.perguntar([])
-        micro = ler_json(next((manager.contexts[conversa]['run'] / 'saidas').glob('api_uso_*.json')))['custo']['micro_brl']
-        self.assertGreater(micro, 0)
+        primeira = gravado(manager, conversa)
+        self.assertGreater(primeira, 0)
         config = ler_json(self.root / 'configuracao.json')
-        # a cota do mês cobre duas e meia: a terceira a estoura (cada pergunta cancelada gasta o mesmo, a mesma entrada)
+        # a cota do mês cobre duas e meia: a terceira a estoura
         escrever_json(self.root / 'configuracao.json', {**config, 'orcamento': {
-            'mensal_por_conta_brl': micro * 2.5 / 1_000_000, 'estimativa_minima_tokens': {'entrada': 1, 'saida': 1}}})
-        _, _, segunda = self.perguntar([])
-        _, _, terceira = self.perguntar([])
+            'mensal_por_conta_brl': primeira * 2.5 / 1_000_000, 'estimativa_minima_tokens': {'entrada': 1, 'saida': 1}}})
+        manager, conversa, segunda = self.perguntar([])
+        valores = [primeira, gravado(manager, conversa)]
+        manager, conversa, terceira = self.perguntar([])
+        valores.append(gravado(manager, conversa))
         self.assertNotEqual(segunda['situacao']['causa'], 'limite_cota_conta')
         self.assertEqual(terceira['situacao']['causa'], 'limite_cota_conta')
-        self.assertAlmostEqual(custo.gasto(self.root, None)['conta'], 3 * micro, delta=micro * 0.02)
+        self.assertEqual(custo.gasto(self.root, None)['conta'], sum(valores))
+        # a mesma pergunta estima quase o mesmo; a diferença é a configuração, que vai nas instruções da rodada e ganhou a cota
+        for valor in valores[1:]:
+            self.assertAlmostEqual(valor, primeira, delta=primeira * 0.05)
 
 
 if __name__ == '__main__':
