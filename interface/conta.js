@@ -585,7 +585,12 @@
       const rotulo = no('div', 'conta-linha');
       rotulo.append(no('span', 'conta-texto', esgotada ? `! ${t('Cota esgotada')}` : t('Gasto com IA')), no('strong', 'conta-valor', valor));
       nuvem.uso.raiz.dataset.esgotada = String(esgotada);
-      nuvem.uso.corpo.replaceChildren(rotulo, medidor, apoio('O teto é definido pelo dono da redação.'));
+      const estimativa = [];
+      if (bloco.inclui_estimativa === true) {   // P94: parte da soma é estimativa de chamadas cortadas no meio
+        const linha = no('p', 'conta-apoio custo-estimativa-bloco'); linha.id = 'conta-uso-estimativa'; linha.append(window.Custo.selo(), ' ', window.Custo.explicacao()); estimativa.push(linha);
+        medidor.setAttribute('aria-describedby', linha.id);
+      }
+      nuvem.uso.corpo.replaceChildren(rotulo, medidor, ...estimativa, apoio('O teto é definido pelo dono da redação.'));
       nuvem.uso.raiz.hidden = false;
     } catch (_) { /* sem a rota, o cartão some */ }
   }

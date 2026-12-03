@@ -268,3 +268,15 @@ test('tema.js (no <head>, antes da pintura) e desktop.js: as seis combinações 
   const index = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'interface', 'index.html'), 'utf8');
   assert.ok(/<script src="\/tema\.js[^"]*"><\/script>/.test(index), 'sem defer: roda antes da primeira pintura');
 });
+
+test('P94: "Seu uso neste mês" diz "inclui estimativa" com a explicação quando a soma da conta a leva; sem a marca, o cartão fica como era', async () => {
+  const NOTA = 'Uma chamada cortada no meio não informou o uso; o que foi enviado e o que já tinha chegado foram estimados para o limite não deixar passar.';
+  const {mesa} = abrir({api: op => (op === 'cota' ? {conta: {gasto_brl: '18.40', teto_brl: '50.00', saldo_brl: '31.60', esgotada: false, inclui_estimativa: true}} : undefined)}); await esperar(mesa);
+  const uso = cartao(mesa, 'uso');
+  assert.ok(texto(uso).includes(`R$ 18,40 de R$ 50`) && texto(uso).includes(`inclui estimativa ${NOTA}`), texto(uso));
+  assert.equal(uso.querySelector('.mesa-medidor').getAttribute('aria-describedby'), 'conta-uso-estimativa');
+  assert.equal(mesa.$('conta-uso-estimativa').querySelector('.custo-estimativa-nota').textContent, NOTA);
+  const sem = abrir(); await esperar(sem.mesa);
+  assert.equal(cartao(sem.mesa, 'uso').querySelectorAll('.custo-estimativa-marca, .custo-estimativa-nota').length, 0);
+  assert.equal(cartao(sem.mesa, 'uso').querySelector('.mesa-medidor').getAttribute('aria-describedby'), null);
+});

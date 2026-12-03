@@ -980,7 +980,7 @@ window.VLADO_I18N_EN = {
     "Gasto até agora: {valor}": "Spent so far: {valor}",
     "inclui estimativa": "includes an estimate",
     "o total inclui estimativa": "the total includes an estimate",
-    "Uma chamada cortada no meio não informou o uso; a entrada foi estimada para o limite não deixar passar.": "A call cut off partway did not report its usage; the input was estimated so that it still counts against the limit.",
+    "Uma chamada cortada no meio não informou o uso; o que foi enviado e o que já tinha chegado foram estimados para o limite não deixar passar.": "A call cut off partway did not report its usage; what was sent and what had already arrived were estimated so that it still counts against the limit.",
     "Parou na etapa {n} de {m} · {valor} até aqui": "Stopped at stage {n} of {m} · {valor} so far",
     "Parou · {valor} até aqui": "Stopped · {valor} so far",
     "Custo desta análise: {valor}": "Cost of this analysis: {valor}",

@@ -74,12 +74,13 @@ window.Custo = (() => {
   function somarUso(v, estimado) { if (estimado === true) somadoEstimado = true; const n = numero(v); if (n === null) return; somado = (somado || 0) + n; }
   function zerarSoma() { somado = null; somadoEstimado = false; }
 
-  // P94: parte de um valor pode ser a estimativa de uma chamada cortada no meio (inclui_estimativa no valor da rodada e na conversa; estimado no evento de uso). Nunca passa por uso real:
+  // P94: parte de um valor pode ser a estimativa de uma chamada cortada no meio (inclui_estimativa na rodada, na conversa, no resumo de retomada, na cota e na equipe; estimado no evento de uso). Nunca passa por uso real:
   // a marca é texto, junto do valor, e a explicação fica à vista logo abaixo (sem dica de ponteiro: o toque, o teclado e o leitor de tela a alcançam). Sem a marca, nada muda.
   const MARCA = 'inclui estimativa';
-  const EXPLICACAO = 'Uma chamada cortada no meio não informou o uso; a entrada foi estimada para o limite não deixar passar.';
+  const EXPLICACAO = 'Uma chamada cortada no meio não informou o uso; o que foi enviado e o que já tinha chegado foram estimados para o limite não deixar passar.';
   const comMarca = (texto, estimado) => texto && estimado === true ? `${texto} · ${t(MARCA)}` : texto;
   const explicacao = () => element('span', t(EXPLICACAO), 'custo-estimativa-nota');
+  const selo = () => element('span', t(MARCA), 'custo-estimativa-marca');   // a marca sozinha, para a tela que a põe ao lado de uma soma (cota, equipe)
   function escrever(el, texto, estimado) {
     el.textContent = comMarca(texto, estimado);
     if (texto && estimado === true) el.append(' ', explicacao());
@@ -113,5 +114,5 @@ window.Custo = (() => {
     escrever(el, concluida && v ? t('Custo desta análise: {valor}', {valor: v}) : '', c?.inclui_estimativa === true || run?.inclui_estimativa === true); el.hidden = !(concluida && v);
   }
 
-  return {atualizar, bloqueado: () => bloqueado, desenhar, somarUso, zerarSoma, marcarUso, comMarca, mostrarGasto, mostrarFinal, doRodada, parou, valor, faixa, reais};
+  return {atualizar, bloqueado: () => bloqueado, desenhar, somarUso, zerarSoma, marcarUso, comMarca, selo, explicacao, mostrarGasto, mostrarFinal, doRodada, parou, valor, faixa, reais};
 })();

@@ -168,8 +168,8 @@ test('em inglês: o formato do real não muda e os textos saem em inglês', asyn
 });
 
 // === P94: parte do valor é a estimativa de uma chamada cortada no meio (inclui_estimativa na rodada e na conversa; estimado no evento de uso) ===
-const NOTA = 'Uma chamada cortada no meio não informou o uso; a entrada foi estimada para o limite não deixar passar.';
-const NOTA_EN = 'A call cut off partway did not report its usage; the input was estimated so that it still counts against the limit.';
+const NOTA = 'Uma chamada cortada no meio não informou o uso; o que foi enviado e o que já tinha chegado foram estimados para o limite não deixar passar.';
+const NOTA_EN = 'A call cut off partway did not report its usage; what was sent and what had already arrived were estimated so that it still counts against the limit.';
 const CONCLUIDA = {codigo: 'concluido', mensagem: '', causa: null}, PARADA = {codigo: 'interrompido', mensagem: 'Interrompida antes de terminar.', causa: 'reinicio'};
 const daLista = (situacao, custos) => [{id: 'chat1', titulo: 'Merenda', estado: situacao.codigo === 'em_andamento' ? 'executando' : situacao.codigo, situacao, pergunta: 'P', rodada: 'R002', rodadas: ['R002'], ...(custos ? {custos: {R002: custos}} : {})}];
 const passo = (situacao, extra = {}, eventos = []) => ({conversa: conversa({estado: situacao.codigo === 'em_andamento' ? 'executando' : situacao.codigo, situacao, retomavel: false, ...extra}), eventos, cursor: eventos.length, acervos: {}});
@@ -231,7 +231,7 @@ test('P94 sem marca nada muda: sem o campo, ou com o campo falso ou de outro tip
     const feita = await abrir({conversas: daLista(CONCLUIDA, {custo_brl: '1.32', estado: 'concluido', ...marca}), conversaAberta: 'chat1', eventos: [passo(CONCLUIDA, {custo_rodada_brl: '1.32', ...marca})]});
     assert.equal(feita.mesa.$('codex-custo-final').textContent, 'Custo desta análise: R$ 1,32');
     assert.equal(feita.mesa.$('codex-conversa').selectedOptions[0].textContent, 'Merenda · Concluída · R$ 1,32');
-    for (const f of [parada, feita]) assert.equal(f.mesa.doc.querySelectorAll('.custo-estimativa-nota, .custo-estimativa-marca').length, 0);
+    for (const f of [parada, feita]) assert.equal(f.mesa.$('area-codex').querySelectorAll('.custo-estimativa-nota, .custo-estimativa-marca').length, 0);
   }
 });
 
@@ -247,4 +247,26 @@ test('P94 em inglês: a marca, a explicação e a linha do uso', async () => {
   const daLinha = f.mesa.$('codex-atividades').querySelector('li').childNodes[0].textContent;
   assert.equal(f.mesa.janela.I18N.traduzir(daLinha), 'API usage · busca: input 1200, output 300, cache 0 tokens · analysis total: input 1200, output 300, cache 0 · R$ 0,18');
   assert.equal(f.mesa.janela.I18N.traduzir(daLinha.replace(' · R$ 0,18', '')), 'API usage · busca: input 1200, output 300, cache 0 tokens · analysis total: input 1200, output 300, cache 0');
+});
+
+test('P94 no resumo de retomada: o valor da análise e o da conversa interrompida dizem "inclui estimativa", com a explicação uma vez; sem a marca ou sem valor mostrado, nada', async () => {
+  const L = {documentos: {cadastrados: 3, pendentes: []}, quadros: [], rascunhos: [], aviso: 'x', caso: 'alfa'};
+  const rodada = {id: 'R002', etapas: ETAPAS, aceitas: ETAPAS, etapa_concluida: 'sintese', proxima_etapa: null, concluida: true, estado_legivel: true, revisao_publicada: 'r3_sintese', feita_fora_da_mesa: false, custo_brl: '1.32'};
+  const interrompida = {id: 'c'.repeat(32), titulo: 'Contratos', rodada: 'R002', area: 'codex', custo_brl: '0.95'};
+  const montar = async (resumo, idioma) => { const f = await abrir({idioma}); const alvo = f.mesa.doc.createElement('div'); f.mesa.doc.body.append(alvo);
+    f.mesa.janela.Continuidade.renderResumo(alvo, resumo); return alvo; };
+  const com = await montar({...L, rodada: {...rodada, inclui_estimativa: true}, conversas_interrompidas: [{...interrompida, inclui_estimativa: true}]});
+  assert.match(com.querySelector('.mesa-resume-done').textContent, /todas as etapas aceitas\. · R\$ 1,32 · inclui estimativa$/m);
+  assert.ok(com.querySelector('.mesa-resume-pending').textContent.includes('Contratos · R$ 0,95 · inclui estimativa'));
+  assert.deepEqual([...com.querySelectorAll('.custo-estimativa-nota')].map(n => n.textContent), [NOTA]);
+  const soConversa = await montar({...L, rodada, conversas_interrompidas: [{...interrompida, inclui_estimativa: true}]});
+  assert.doesNotMatch(soConversa.querySelector('.mesa-resume-done').textContent, /estimativa/);
+  assert.equal(soConversa.querySelectorAll('.custo-estimativa-nota').length, 1);
+  const sem = await montar({...L, rodada, conversas_interrompidas: [interrompida]});
+  assert.equal(sem.querySelectorAll('.continuidade-estimativa, .custo-estimativa-nota').length, 0);
+  assert.doesNotMatch(sem.textContent, /estimativa/);
+  const semValor = await montar({...L, rodada: {...rodada, concluida: false, etapa_concluida: null, proxima_etapa: 'inventario', inclui_estimativa: true}, conversas_interrompidas: []});
+  assert.doesNotMatch(semValor.textContent, /estimativa/, 'sem o valor na tela, nada a marcar nem explicar');
+  const en = await montar({...L, rodada: {...rodada, inclui_estimativa: true}, conversas_interrompidas: []}, 'en');
+  assert.ok(en.textContent.includes('· R$ 1,32 · includes an estimate') && en.textContent.includes(NOTA_EN), en.textContent);
 });
