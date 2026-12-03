@@ -41,11 +41,13 @@ class Pasta(unittest.TestCase):
 class LoteTest(Pasta):
     def test_a_forma_do_lote(self):
         self.assertEqual(prova.ler_lote(self.lote([{'nome': 'base', 'modelos_por_etapa': {}}, {'nome': 'c', 'modelos_por_etapa': C}])),
-                         [{'nome': 'base', 'modelos_por_etapa': ()}, {'nome': 'c', 'modelos_por_etapa': tuple(C.items())}])
+                         [{'nome': 'base', 'provedor': 'anthropic', 'modelos_por_etapa': ()},
+                          {'nome': 'c', 'provedor': 'anthropic', 'modelos_por_etapa': tuple(C.items())}])
         outra = str(self.pasta / 'outra/scripts')
         self.assertEqual(prova.ler_lote(self.lote([{'nome': 'a', 'modelos_por_etapa': {'busca': 'x'}, 'codigo': outra, 'raiz': 'r', 'caso': 'k',
                                                    'pergunta_arquivo': 'p'}])),
-                         [{'nome': 'a', 'modelos_por_etapa': (('busca', 'x'),), 'codigo': outra, 'raiz': 'r', 'caso': 'k', 'pergunta_arquivo': 'p'}])
+                         [{'nome': 'a', 'provedor': 'anthropic', 'modelos_por_etapa': (('busca', 'x'),), 'codigo': outra, 'raiz': 'r', 'caso': 'k',
+                           'pergunta_arquivo': 'p'}])
         for ruim in ([], {}, [{'nome': 'a'}], [{'nome': 'a', 'modelos_por_etapa': {}, 'x': 1}],
                      [{'nome': 'a', 'modelos_por_etapa': {}}] * 2, [{'nome': 'a', 'modelos_por_etapa': {'outra': HAIKU}}],
                      [{'nome': f'n{i}', 'modelos_por_etapa': {}} for i in range(21)], [{'nome': 'a', 'modelos_por_etapa': {}, 'raiz': 3}],
@@ -59,6 +61,16 @@ class LoteTest(Pasta):
         with self.assertRaisesRegex(ValueError, 'ilegível'):
             prova.ler_lote(self.pasta / 'lote.json')
 
+    def test_provedor_e_modelo_da_conversa(self):
+        """The provider is anthropic unless said; with OpenAI the conversation keeps one model (the product's rule)."""
+        self.assertEqual(prova.ler_lote(self.lote([{'nome': 'o', 'modelos_por_etapa': {}, 'provedor': 'openai', 'modelo': 'gpt-6.1-sol'}])),
+                         [{'nome': 'o', 'provedor': 'openai', 'modelo': 'gpt-6.1-sol', 'modelos_por_etapa': ()}])
+        with self.assertRaisesRegex(ValueError, 'o: Modelo por etapa só com a Anthropic'):
+            prova.ler_lote(self.lote([{'nome': 'o', 'modelos_por_etapa': {'busca': 'gpt-6.1-sol'}, 'provedor': 'openai'}]))
+        for ruim in ({'provedor': 'gemini'}, {'provedor': ''}, {'provedor': 1}, {'modelo': 3}, {'modelo': ' '}):
+            with self.subTest(ruim=ruim), self.assertRaises(ValueError):
+                prova.ler_lote(self.lote([{'nome': 'o', 'modelos_por_etapa': {}, **ruim}]))
+
     def test_letras_maiusculas_numeros_e_nomes_quase_reservados_valem(self):
         nomes = ['A1', 'b_2', 'C-3', 'console', 'com10', 'nula', 'lpt', '_']
         self.assertEqual([c['nome'] for c in prova.ler_lote(self.lote([{'nome': n, 'modelos_por_etapa': {}} for n in nomes]))], nomes)
@@ -71,8 +83,8 @@ class LoteTest(Pasta):
             prova.main(['--lote', str(lote), '--teto-brl', '10', '--saida', str(saida), '--raiz', str(self.pasta), '--caso', 'x',
                         '--pergunta-arquivo', str(lote)])
         escrever_json(self.pasta / 'configuracao.json', {'provedor': 'openai', 'modelo_preferido': None})
-        with self.assertRaisesRegex(ValueError, 'só com a Anthropic'):
-            prova.conferir(self.pasta, [()])
+        with self.assertRaisesRegex(ValueError, 'A configuração é da Anthropic, e a pasta de dados .* usa openai'):
+            prova.conferir(self.pasta, 'anthropic', None, ())
         self.assertFalse(saida.exists())
         # no ceiling, even in the rehearsal; without --simulado, the data folder, the case and the question, all three
         for argumentos in (['--teto-brl', '0', '--simulado'], ['--teto-brl', '-1', '--simulado'], ['--teto-brl', '10'],
@@ -121,6 +133,101 @@ class FilhoTest(Pasta):
             resultado = self.ensaio(codigo)
         self.assertIn('não pôde ser lido', resultado['parou'])
         self.assertEqual([c['estado'] for c in resultado['configuracoes']], ['erro_do_processo', 'nao_rodou'])
+
+
+class ConferirTest(Pasta):
+    """Before anything is spent, per configuration: the provider of its data folder, its models (of that provider, allowed there
+    and priced on their own) and its key (whether there is one, never its value)."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = self.pasta / 'dados'
+        self.root.mkdir()
+        regua.montar(self.root)
+        config = ler_json(self.root / 'configuracao.json')
+        escrever_json(self.root / 'configuracao.json', {**config, 'provedor': 'openai', 'modelo_preferido': None,
+                                                        'orcamento': {'modelos_permitidos': ['gpt-6.1-sol', 'gpt-luna-sintetico']}})
+        ambiente = mock.patch.dict(os.environ, {'VLADO_SEGREDOS': str(self.pasta / 'sem-segredos.json')})
+        ambiente.start()
+        self.addCleanup(ambiente.stop)
+        for nome in ('ANTHROPIC_API_KEY', 'OPENAI_API_KEY'):
+            os.environ.pop(nome, None)
+
+    def test_o_provedor_da_pasta_de_dados(self):
+        with self.assertRaisesRegex(ValueError, 'é da Anthropic, e a pasta de dados .* usa openai: cada provedor com a sua pasta'):
+            prova.conferir(self.root, 'anthropic', None, (), chave=False)
+        prova.conferir(self.root, 'openai', None, (), chave=False)  # the installation's model: GPT Sol, priced
+
+    def test_modelo_de_outro_provedor_ou_sem_preco_proprio_e_recusado(self):
+        """GPT Luna has no identifier nor price in the code: whatever name it is allowed under, without a price of its own the
+        prova refuses it (the product would count it at the highest price)."""
+        with self.assertRaisesRegex(ValueError, 'gpt-luna-sintetico não tem preço próprio .* GPT Luna'):
+            prova.conferir(self.root, 'openai', 'gpt-luna-sintetico', (), chave=False)
+        with self.assertRaisesRegex(ValueError, f'{HAIKU} não está entre os permitidos'):
+            prova.conferir(self.root, 'openai', HAIKU, (), chave=False)
+
+    def test_sem_chave_nada_se_gasta_e_com_ela_so_a_presenca_conta(self):
+        with self.assertRaisesRegex(ValueError, 'Sem chave da OpenAI para a pasta de dados'):
+            prova.conferir(self.root, 'openai', 'gpt-6.1-sol', ())
+        os.environ['OPENAI_API_KEY'] = 'valor-sintetico-que-nao-e-chave'
+        with mock.patch.object(prova.segredos, 'ler_chave', side_effect=AssertionError('o valor da chave não é lido')):
+            prova.conferir(self.root, 'openai', 'gpt-6.1-sol', ())
+        os.environ.pop('OPENAI_API_KEY')
+        os.environ['ANTHROPIC_API_KEY'] = 'valor-sintetico-que-nao-e-chave'  # another provider's key is not this one
+        with self.assertRaisesRegex(ValueError, 'Sem chave da OpenAI'):
+            prova.conferir(self.root, 'openai', 'gpt-6.1-sol', ())
+
+
+class EstimativaNoTetoTest(Pasta):
+    """P94: an OpenAI call cut after its first event reports no usage; it enters the ceiling by the product's estimate, all as
+    full input, and the round says so; without an estimate, the batch stops."""
+    ESTIMADO = {'entrada_total': 100000, 'saida': 1000}
+
+    def provedor(self, faz):
+        teto = prova.Teto(TESTES.parent, 10_000_000)
+        falso = SimpleNamespace(gerar=lambda **pedido: faz())
+        return prova.ProvedorComTeto(falso, teto), teto
+
+    def esperado(self):
+        uso = prova.inferencia_api.uso_da_estimativa(self.ESTIMADO)
+        return prova.custo.custo_da_chamada(TESTES.parent, 'gpt-6.1-sol', uso)['micro_brl']
+
+    def test_o_erro_estimado_entra_no_teto_e_nao_para(self):
+        def cortar():
+            raise prova.ErroIA('A API encerrou o streaming sem resposta final.', codigo='incompleta', uso_desconhecido=True,
+                               uso_estimado=self.ESTIMADO, modelo='gpt-6.1-sol')
+        provedor, teto = self.provedor(cortar)
+        with self.assertRaises(prova.ErroIA):
+            provedor.gerar(modelo='gpt-6.1-sol')
+        # 100 thousand of full input at US$ 2 and a thousand out at 10, at 5.5 reais: R$ 1.155, no cache read
+        self.assertEqual((teto.gasto, teto.estimado, teto.parar), (self.esperado(), True, None))
+        self.assertEqual(teto.gasto, 1_155_000)
+
+    def test_a_resposta_estimada_tambem(self):
+        provedor, teto = self.provedor(lambda: prova.inferencia_api.Resposta('', (), {}, 'gpt-6.1-sol', uso_desconhecido=True,
+                                                                             uso_estimado=self.ESTIMADO))
+        provedor.gerar(modelo='gpt-6.1-sol')
+        self.assertEqual((teto.gasto, teto.estimado, teto.parar), (1_155_000, True, None))
+
+    def test_sem_estimativa_o_lote_para(self):
+        provedor, teto = self.provedor(lambda: prova.inferencia_api.Resposta('', (), {}, 'gpt-6.1-sol', uso_desconhecido=True))
+        provedor.gerar(modelo='gpt-6.1-sol')
+        self.assertEqual((teto.gasto, teto.estimado), (0, False))
+        self.assertIn('veio sem uso', teto.parar)
+
+        def cortar():
+            raise prova.ErroIA('cortada (sintético)', codigo='incompleta', uso_desconhecido=True, modelo='gpt-6.1-sol')
+        provedor, teto = self.provedor(cortar)
+        with self.assertRaises(prova.ErroIA):
+            provedor.gerar(modelo='gpt-6.1-sol')
+        self.assertEqual((teto.gasto, teto.estimado), (0, False))
+        self.assertIn('sem uso conhecido por inteiro', teto.parar)
+
+    def test_a_resposta_com_uso_parcial_conta_e_para(self):
+        provedor, teto = self.provedor(lambda: prova.inferencia_api.Resposta('', (), {'saida': 1000}, 'gpt-6.1-sol', uso_parcial=True))
+        provedor.gerar(modelo='gpt-6.1-sol')
+        self.assertGreater(teto.gasto, 0)
+        self.assertIn('uso parcial', teto.parar)
 
 
 class TetoTest(Pasta):
@@ -436,6 +543,31 @@ class EnsaioTest(Pasta):
         self.assertIn('sem uso conhecido por inteiro', resultado['parou'])
         # 100 thousand written at US$ 2.50 and a thousand out at 10, at 5.5 reais: R$ 1.43 at least, in the spend
         self.assertGreaterEqual(resultado['gasto_micro_brl'], 1_430_000)
+
+    def test_a_chamada_estimada_entra_no_teto_o_lote_segue_e_a_tabela_diz(self):
+        estimada = prova.ErroIA('A API encerrou o streaming sem resposta final (sintético).', codigo='incompleta', uso_desconhecido=True,
+                                uso_estimado={'entrada_total': 100000, 'saida': 1000})
+        resultado, chamadas = self.chamadas_com(estimada)
+        a, b = resultado['configuracoes']
+        self.assertEqual((a['estado'], b['estado'], resultado.get('parou')), ('erro', 'concluido', None))
+        self.assertTrue(a['gasto_inclui_estimativa'] and resultado['inclui_estimativa'])
+        self.assertNotIn('gasto_inclui_estimativa', b)
+        self.assertGreaterEqual(resultado['gasto_micro_brl'], 1_155_000 + b['custo_micro_brl'])
+        tabela = (self.pasta / 'saida/tabela.md').read_text(encoding='utf-8')
+        self.assertIn('O gasto inclui estimativa de chamada cortada da OpenAI (P94).', tabela)
+        self.assertEqual(tabela.count('Gasto: inclui estimativa'), 1)
+
+    def test_a_openai_no_ensaio_e_recusada_antes_de_tudo(self):
+        """The ruler simulates only Anthropic: nothing runs, not even the Anthropic configuration before it."""
+        with self.assertRaisesRegex(ValueError, 'o: O ensaio da OpenAI precisa de um cliente simulado da OpenAI'):
+            self.ensaio([{'nome': 'a', 'modelos_por_etapa': {}}, {'nome': 'o', 'modelos_por_etapa': {}, 'provedor': 'openai'}])
+        self.assertFalse((self.pasta / 'saida').exists())
+
+    def test_o_modelo_da_conversa(self):
+        resultado, saida = self.ensaio([{'nome': 'h', 'modelos_por_etapa': {}, 'modelo': HAIKU}])
+        h, = resultado['configuracoes']
+        self.assertEqual((h['estado'], h['modelos'], h['provedor'], h['modelo']), ('concluido', [HAIKU], 'anthropic', HAIKU))
+        self.assertIn(f'Provedor: Anthropic; modelo da conversa: {HAIKU}', (saida / 'tabela.md').read_text(encoding='utf-8'))
 
     def test_o_erro_inesperado_para_o_lote_sem_chamada_depois(self):
         resultado, chamadas = self.chamadas_com(KeyError('inesperado (sintético)'))

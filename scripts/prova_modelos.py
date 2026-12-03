@@ -8,16 +8,24 @@ configuração, uma por vez, na ordem do lote, com um teto em reais para o lote 
 lote.json: [{"nome": "a1", "modelos_por_etapa": {}, "codigo": "C:/arvore-publicada/scripts", "raiz": "C:/dados-copia-a"},
             {"nome": "c1", "modelos_por_etapa": {"inventario": "claude-haiku-5-5", ...}}, ...]
 "nome" e "modelos_por_etapa" sempre; "codigo", "raiz", "caso" e "pergunta_arquivo" só quando diferem dos da linha de comando.
+"provedor": "anthropic" (o padrão) ou "openai"; a pasta de dados da configuração tem de usar esse provedor (cada provedor com a sua
+pasta de dados). "modelo": o modelo da conversa, quando não é o padrão da instalação. Com a OpenAI a conversa usa um modelo só
+(modelos_por_etapa = {}, regra do produto). Todo modelo da configuração é do provedor dela, está na lista permitida da pasta de dados
+e tem preço próprio em precos_modelos.json: um modelo sem preço próprio (o produto o contaria pelo preço mais alto) é recusado.
+GPT Luna: o identificador e o preço vêm do dono, como os do GPT Sol em 21/11; até lá a prova o recusa por esta regra.
 
 Outra árvore ("codigo": a pasta scripts dela): a configuração roda num processo à parte, que tira do caminho de import a pasta
 deste comando, põe a pasta dada e confere que os módulos do produto vieram dela. O produto daquela árvore não muda: só este
 arquivo vem da árvore nova. O que a árvore não tem (modelo por etapa, relatório por etapa) o comando não pede: modelos_por_etapa
 tem de ser {} lá, e o custo por etapa sai dos registros de uso.
 
-Antes de tudo, em cada árvore: provedor Anthropic e cada modelo na lista permitida da instalação. Nada é gasto se algo falhar.
+Antes de tudo, em cada árvore: o provedor da pasta de dados, cada modelo na lista permitida dela com preço próprio, e a chave do
+provedor presente (só se ela existe, como o servidor a acharia; o valor não é lido aqui). Nada é gasto se algo falhar.
 Cada configuração vira uma conversa nova, que congela os seus modelos por etapa (o ajuste global da instalação não muda). O teto
 é conferido ANTES de cada chamada: atingido, a chamada seguinte não sai, a rodada para e o lote também (a última chamada pode
-passar do teto pelo próprio valor). Recusa ou erro de uma rodada ficam anotados e o lote segue. --intervalo: segundos entre o fim
+passar do teto pelo próprio valor). Recusa ou erro de uma rodada ficam anotados e o lote segue. A chamada da OpenAI cortada depois
+do primeiro evento não tem uso (P94): entra no teto pela estimativa do produto, toda como entrada cheia, e a linha e a tabela dizem
+"inclui estimativa". --intervalo: segundos entre o fim
 de uma rodada e o começo da seguinte (o cache do provedor dura 5 minutos; padrão 0).
 
 A chave: só a que o servidor de API já usa (ambiente do servidor ou segredos de quem roda). Este comando não lê, não grava e
@@ -25,6 +33,8 @@ não imprime chave nenhuma; ela vai do servidor de API ao adaptador como numa pe
 
 --simulado: o ensaio, sem chave e sem rede. O provedor simulado da régua da árvore de cada configuração (testes/linha_de_base.py),
 no caso sintético dela, uma pasta temporária por configuração, com os modelos do lote acrescentados à lista permitida dessa pasta.
+A régua só simula a Anthropic: uma configuração da OpenAI é recusada no ensaio antes de tudo (falta à régua um cliente simulado
+da OpenAI, ClienteOpenAI).
 
 Saída: em --saida, resultado.json e tabela.md (custo por etapa e por faixa, trocas de modelo e o que regravaram) e, por
 configuração, as saídas da rodada (publicação, registros de uso e de execução).
@@ -51,25 +61,26 @@ NOME = re.compile(r'[A-Za-z0-9_-]{1,40}')
 RESERVADOS = re.compile(r'(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])', re.I)
 MAXIMO_CONFIGURACOES = 20
 ESPERA = 3 * 3600  # seconds a round may take
-OPCIONAIS = ('codigo', 'raiz', 'caso', 'pergunta_arquivo')
-MODULOS = ('codex_apuracao', 'comum', 'custo', 'inferencia_api')
-codex_apuracao = comum = custo = inferencia_api = ErroIA = None  # the product, from the tree that runs (``carregar``)
+OPCIONAIS = ('codigo', 'raiz', 'caso', 'pergunta_arquivo', 'provedor', 'modelo')
+PROVEDORES = {'anthropic': 'Anthropic', 'openai': 'OpenAI'}
+MODULOS = ('codex_apuracao', 'comum', 'custo', 'inferencia_api', 'segredos')
+codex_apuracao = comum = custo = inferencia_api = segredos = ErroIA = None  # the product, from the tree that runs (``carregar``)
 
 
 def carregar(codigo):
     """Import the product from ``codigo`` (a scripts folder) and nothing else: this command's own folder leaves the import
     path when it is another tree. Refuses when a module was already imported from elsewhere."""
-    global codex_apuracao, comum, custo, inferencia_api, ErroIA
+    global codex_apuracao, comum, custo, inferencia_api, segredos, ErroIA
     codigo = Path(codigo).resolve()
     if codigo != SCRIPTS:
         sys.path[:] = [p for p in sys.path if Path(p or '.').resolve() != SCRIPTS]
     if str(codigo) not in sys.path:
         sys.path.insert(0, str(codigo))
-    import codex_apuracao as a, comum as b, custo as c, inferencia_api as d  # noqa: E401
-    for modulo in (a, b, c, d):
+    import codex_apuracao as a, comum as b, custo as c, inferencia_api as d, segredos as e  # noqa: E401
+    for modulo in (a, b, c, d, e):
         if Path(modulo.__file__).resolve().parent != codigo:
             raise RuntimeError(f'{modulo.__name__} veio de {Path(modulo.__file__).parent}, e não de {codigo}.')
-    codex_apuracao, comum, custo, inferencia_api, ErroIA = a, b, c, d, d.ErroIA
+    codex_apuracao, comum, custo, inferencia_api, segredos, ErroIA = a, b, c, d, e, d.ErroIA
 
 
 def ler_lote(caminho) -> list:
@@ -92,33 +103,49 @@ def ler_lote(caminho) -> list:
         if any(not isinstance(item[k], str) or not item[k].strip() for k in OPCIONAIS if k in item):
             raise ValueError(f'{nome}: codigo, raiz, caso e pergunta_arquivo são textos.')
         nomes.add(nome.casefold())
+        provedor = item.get('provedor', 'anthropic')
+        if provedor not in PROVEDORES:
+            raise ValueError(f'{nome}: provedor é "anthropic" ou "openai".')
         outra = 'codigo' in item and Path(item['codigo']).resolve() != SCRIPTS
         if outra and not isinstance(item['modelos_por_etapa'], dict):
             raise ValueError(f'{nome}: modelos_por_etapa é um objeto.')
-        por_etapa = item['modelos_por_etapa'] if outra else _por_etapa(item['modelos_por_etapa'])
-        configuracoes.append({**{k: item[k] for k in OPCIONAIS if k in item}, 'nome': nome,
+        try:
+            por_etapa = item['modelos_por_etapa'] if outra else _por_etapa(item['modelos_por_etapa'], provedor)
+        except ValueError as exc:
+            raise ValueError(f'{nome}: {exc}') from exc
+        configuracoes.append({**{k: item[k] for k in OPCIONAIS if k in item}, 'nome': nome, 'provedor': provedor,
                               'modelos_por_etapa': tuple(por_etapa.items()) if outra else por_etapa})
     return configuracoes
 
 
-def _por_etapa(valor):
-    """The models per stage in the tree that runs; a tree without them takes only {}."""
+def _por_etapa(valor, provedor='anthropic'):
+    """The models per stage in the tree that runs, by the product's rule for the provider (OpenAI: none); a tree without
+    them takes only {}."""
     if not hasattr(inferencia_api, 'modelos_por_etapa'):
         if valor:
             raise ValueError('Esta árvore não tem modelo por etapa: modelos_por_etapa tem de ser {}.')
         return ()
-    return inferencia_api.modelos_por_etapa(valor, 'anthropic')
+    return inferencia_api.modelos_por_etapa(valor, provedor)
 
 
-def conferir(root, por_etapa_de_cada):
-    """Before anything is spent: Anthropic, and every model of every configuration in the installation's list."""
+def conferir(root, provedor, modelo, por_etapa, *, chave=True):
+    """Before anything is spent: the data folder uses the configuration's provider; every model of the configuration (the
+    conversation's, ``modelo`` or the installation's, and each stage's) is of that provider, in the folder's list and priced
+    on its own; and, with ``chave``, the provider's key is there, as the server would find it (only whether it is: its value
+    is not kept, shown or written)."""
     inferencia = inferencia_api.ler_inferencia(root)
-    if inferencia.provedor != 'anthropic':
-        raise ValueError('A prova de modelo por etapa é só com a Anthropic; a instalação usa ' + inferencia.provedor + '.')
-    custo.conferir_modelo(root, inferencia.provedor, inferencia.modelo)
-    for por_etapa in por_etapa_de_cada:
-        for _, modelo in por_etapa:
-            custo.conferir_modelo(root, inferencia.provedor, modelo)
+    if inferencia.provedor != provedor:
+        raise ValueError(f'A configuração é da {PROVEDORES[provedor]}, e a pasta de dados {root} usa {inferencia.provedor}: cada '
+                         'provedor com a sua pasta de dados.')
+    precos = {p['modelo']: p for p in custo.modelos_permitidos(root)}
+    for nome in dict.fromkeys([modelo or inferencia.modelo, *(m for _, m in por_etapa)]):
+        custo.conferir_modelo(root, provedor, nome)
+        if precos[nome].get('preco_estimado'):
+            raise ValueError(f'O modelo {nome} não tem preço próprio em precos_modelos.json: a prova não o conta pelo preço mais alto. '
+                             'O identificador e o preço vêm do dono (é o caso do GPT Luna).')
+    if chave and not segredos.origem_da_chave(root, provedor):
+        raise ValueError(f'Sem chave da {PROVEDORES[provedor]} para a pasta de dados {root} (nem no ambiente do servidor, nem salva): '
+                         'nada foi gasto.')
 
 
 class Teto:
@@ -128,6 +155,7 @@ class Teto:
 
     def __init__(self, root, limite_micro, gasto=0, arquivo=None):
         self.root, self.limite, self.gasto, self.atingido, self.parar, self.arquivo = root, int(limite_micro), int(gasto), False, None, arquivo
+        self.estimado = False  # a call was counted by the product's estimate (P94), not by a usage the provider reported
         self._gravar()
 
     def antes(self):
@@ -157,8 +185,10 @@ class ProvedorComTeto:
     """The provider of the round, behind the batch's ceiling. It never sees the key: the adapter got it already.
 
     A call the provider billed and that fails (cut at max_tokens, refused after writing, cut mid-stream) comes back as an
-    error with its usage (P95): it is added before the error goes up. A failure whose usage is not known, or only in part,
-    stops the batch: the ceiling cannot be held without knowing what was spent."""
+    error with its usage (P95): it is added before the error goes up. An OpenAI call cut after its first event reports no
+    usage but carries the product's estimate (P94): it is added by the estimate, all as full input (never less than the
+    product records), and the round says so. Any other failure or answer whose usage is not known, or only in part, stops the
+    batch: the ceiling cannot be held without knowing what was spent."""
 
     def __init__(self, provedor, teto):
         self.provedor, self.teto = provedor, teto
@@ -168,26 +198,44 @@ class ProvedorComTeto:
         try:
             resposta = self.provedor.gerar(**pedido)
         except ErroIA as erro:
-            if getattr(erro, 'uso', None) is not None:
-                self.teto.somar(erro.uso, getattr(erro, 'modelo', None) or pedido['modelo'])
-            if getattr(erro, 'uso', None) is None or getattr(erro, 'uso_parcial', False) or getattr(erro, 'uso_desconhecido', False):
-                self.teto.parar = (f'uma chamada falhou ({getattr(erro, "codigo", None) or "erro"}) sem uso conhecido por inteiro: não se '
-                                   'sabe quanto o provedor cobrou.')
+            if not self._estimada(erro, pedido):
+                if getattr(erro, 'uso', None) is not None:
+                    self.teto.somar(erro.uso, getattr(erro, 'modelo', None) or pedido['modelo'])
+                if getattr(erro, 'uso', None) is None or getattr(erro, 'uso_parcial', False) or getattr(erro, 'uso_desconhecido', False):
+                    self.teto.parar = (f'uma chamada falhou ({getattr(erro, "codigo", None) or "erro"}) sem uso conhecido por inteiro: '
+                                       'não se sabe quanto o provedor cobrou.')
             raise
         except Exception:
             self.teto.parar = 'uma chamada falhou com um erro inesperado: não se sabe quanto o provedor cobrou.'
             raise
-        self.teto.somar(resposta.uso, resposta.modelo or pedido['modelo'])
+        if not self._estimada(resposta, pedido):
+            if getattr(resposta, 'uso_desconhecido', False) or resposta.uso is None:
+                self.teto.parar = 'uma resposta veio sem uso: não se sabe quanto o provedor cobrou.'
+            else:
+                self.teto.somar(resposta.uso, resposta.modelo or pedido['modelo'])
+                if getattr(resposta, 'uso_parcial', False):
+                    self.teto.parar = 'uma resposta veio com uso parcial: não se sabe quanto o provedor cobrou.'
         return resposta
 
+    def _estimada(self, saida, pedido) -> bool:
+        """The call is counted by the product's estimate (P94): added, marked, and the batch goes on."""
+        estimado = getattr(saida, 'uso_estimado', None)
+        if not (estimado and getattr(saida, 'uso_desconhecido', False) and hasattr(inferencia_api, 'uso_da_estimativa')):
+            return False
+        self.teto.somar(inferencia_api.uso_da_estimativa(estimado), getattr(saida, 'modelo', None) or pedido['modelo'])
+        self.teto.estimado = True
+        return True
 
-def servidor_da_configuracao(classe, por_etapa):
-    """The API server of one configuration: its catalog gives the models per stage of the batch, not the installation's."""
+
+def servidor_da_configuracao(classe, por_etapa, modelo=None):
+    """The API server of one configuration: its catalog gives the conversation's model (``modelo``, else the installation's)
+    and the models per stage of the batch, not the installation's. The conversation freezes both."""
     class Servidor(classe):
         def _catalogo(self, params):
             catalogo = super()._catalogo(params)
             entrada = {k: v for k, v in catalogo['data'][0].items() if k != 'modelosPorEtapa'}
-            return {**catalogo, 'data': [{**entrada, **({'modelosPorEtapa': dict(por_etapa)} if por_etapa else {})}]}
+            return {**catalogo, 'data': [{**entrada, **({'model': modelo} if modelo else {}),
+                                          **({'modelosPorEtapa': dict(por_etapa)} if por_etapa else {})}]}
     return Servidor
 
 
@@ -223,13 +271,13 @@ def _aguardar(manager, identificador, espera):
             raise TimeoutError('A rodada passou do tempo de espera.')
 
 
-def rodar_uma(root, caso, pergunta, nome, por_etapa, criar_provedor, classe, saida, teto, espera=ESPERA) -> dict:
+def rodar_uma(root, caso, pergunta, nome, por_etapa, criar_provedor, classe, saida, teto, espera=ESPERA, modelo=None) -> dict:
     """One configuration, one new conversation. Never raises for the round's own refusal or error: it is written down."""
     linha = {'nome': nome, 'modelos_por_etapa': dict(por_etapa), 'estado': 'nao_rodou'}
     if teto.gasto >= teto.limite:
         teto.atingido = True
         return {**linha, 'motivo': 'teto do lote atingido antes desta configuração'}
-    fabrica = lambda r, callback: servidor_da_configuracao(classe, por_etapa)(r, callback, criar_provedor=criar_provedor)  # noqa: E731
+    fabrica = lambda r, callback: servidor_da_configuracao(classe, por_etapa, modelo)(r, callback, criar_provedor=criar_provedor)  # noqa: E731
     manager = codex_apuracao.Conversas(root, fabrica)
     try:
         try:
@@ -284,10 +332,14 @@ def linha_da_troca(troca) -> str:
 def tabela(resultado) -> str:
     linhas = ['# Prova de modelo por etapa', '', f'Gasto do lote: R$ {_em_reais(resultado["gasto_micro_brl"])} de '
               f'R$ {_em_reais(resultado["teto_micro_brl"])}' + (' (teto atingido)' if resultado['teto_atingido'] else ''),
-              *([f'O lote parou: {resultado["parou"]}'] if resultado.get('parou') else []), '']
+              *([f'O lote parou: {resultado["parou"]}'] if resultado.get('parou') else []),
+              *(['O gasto inclui estimativa de chamada cortada da OpenAI (P94).'] if resultado.get('inclui_estimativa') else []), '']
     for item in resultado['configuracoes']:
         linhas += [f'## {item["nome"]}: {item["estado"]}', '', 'Modelos por etapa: ' + (json.dumps(item['modelos_por_etapa'],
                    ensure_ascii=False) if item['modelos_por_etapa'] else 'nenhum (o da conversa em todas)')]
+        if item.get('provedor', 'anthropic') != 'anthropic' or item.get('modelo'):
+            linhas.append(f'Provedor: {PROVEDORES.get(item.get("provedor"), item.get("provedor"))}'
+                          + (f'; modelo da conversa: {item["modelo"]}' if item.get('modelo') else ''))
         if item.get('codigo'):
             linhas.append(f'Árvore: {item["codigo"]}')
         if item.get('arvore') and item['arvore'].get('commit'):
@@ -297,6 +349,9 @@ def tabela(resultado) -> str:
         if item.get('mesa'):
             linhas.append(f'Instruções congeladas: modo {item["mesa"].get("modo")}, MESA.md {item["mesa"].get("versao")} '
                           f'(sha256 {item["mesa"].get("sha256")}), prompts {item["mesa"].get("versao_prompts")}')
+        if item.get('gasto_inclui_estimativa'):
+            linhas.append('Gasto: inclui estimativa (uma chamada da OpenAI cortada sem uso informado entrou pela estimativa do '
+                          'produto, não por uso real).')
         if item.get('gasto_ao_menos'):
             linhas.append('Gasto: ao menos o registrado (a rodada parou com uma chamada que pode estar no ar).')
         if item.get('motivo') or item.get('situacao'):
@@ -359,11 +414,16 @@ def _commit(pasta) -> dict:
 
 def uma(cfg, padrao, saida, limite_micro, gasto_micro, simulado, so_conferir=False, arquivo_gasto=None) -> dict:
     """One configuration in this process. ``padrao``: raiz, caso, pergunta_arquivo of the command line."""
-    por_etapa = cfg['modelos_por_etapa'] if isinstance(cfg['modelos_por_etapa'], tuple) else _por_etapa(cfg['modelos_por_etapa'])
+    provedor, modelo = cfg.get('provedor', 'anthropic'), cfg.get('modelo')
+    por_etapa = (cfg['modelos_por_etapa'] if isinstance(cfg['modelos_por_etapa'], tuple)
+                 else _por_etapa(cfg['modelos_por_etapa'], provedor))
     with ExitStack() as pilha:
         if simulado:
             pasta = pilha.enter_context(tempfile.TemporaryDirectory(prefix='vlado-prova-ensaio-'))
-            root, caso, pergunta, regua = _ensaio_raiz(pasta, cfg['nome'], [m for _, m in por_etapa])
+            root, caso, pergunta, regua = _ensaio_raiz(pasta, cfg['nome'], [m for _, m in por_etapa] + ([modelo] if modelo else []))
+            if provedor != 'anthropic' and not hasattr(regua, 'ClienteOpenAI'):
+                raise ValueError('O ensaio da OpenAI precisa de um cliente simulado da OpenAI na régua (testes/linha_de_base.py), e ela '
+                                 'só simula a Anthropic: o ensaio desta configuração não roda.')
             for dono, nome in regua.PORTAS_DA_REDE:
                 pilha.enter_context(mock.patch.object(dono, nome, regua._sem_rede))
             pilha.enter_context(mock.patch.dict(os.environ))
@@ -375,7 +435,7 @@ def uma(cfg, padrao, saida, limite_micro, gasto_micro, simulado, so_conferir=Fal
             caso = cfg.get('caso') or padrao['caso']
             pergunta = Path(cfg.get('pergunta_arquivo') or padrao['pergunta_arquivo']).read_text(encoding='utf-8').strip()
             fabrica, classe = inferencia_api.criar_provedor_padrao, inferencia_api.ServidorAPI
-        conferir(root, [por_etapa])
+        conferir(root, provedor, modelo, por_etapa, chave=not simulado)
         if so_conferir:
             return {'nome': cfg['nome'], 'conferida': True}
         if simulado:  # the simulated client of this round only, after the checks
@@ -384,11 +444,12 @@ def uma(cfg, padrao, saida, limite_micro, gasto_micro, simulado, so_conferir=Fal
             fabrica = lambda inferencia, chave: provedor_anthropic.ProvedorAnthropic(chave, cliente=cliente)  # noqa: E731
         teto = Teto(root, limite_micro, gasto_micro, arquivo_gasto)
         criar = lambda inferencia, chave: ProvedorComTeto(fabrica(inferencia, chave), teto)  # noqa: E731
-        linha = rodar_uma(root, caso, pergunta, cfg['nome'], por_etapa, criar, classe, saida, teto)
+        linha = rodar_uma(root, caso, pergunta, cfg['nome'], por_etapa, criar, classe, saida, teto, modelo=modelo)
         if 'custo_micro_brl' in linha:  # the round's cost as the product recorded it, when it is more
             teto.acertar(gasto_micro + linha['custo_micro_brl'])
     produto = Path(codex_apuracao.__file__).resolve().parent
-    return {**linha, **({'codigo': cfg['codigo']} if cfg.get('codigo') else {}), 'produto': str(produto), 'arvore': _commit(produto),
+    return {**linha, 'provedor': provedor, **({'modelo': modelo} if modelo else {}), **({'codigo': cfg['codigo']} if cfg.get('codigo') else {}),
+            **({'gasto_inclui_estimativa': True} if teto.estimado else {}), 'produto': str(produto), 'arvore': _commit(produto),
             'gasto_micro_brl': teto.gasto, 'teto_atingido': teto.atingido, **({'parou': teto.parar} if teto.parar else {})}
 
 
@@ -468,6 +529,8 @@ def provar(configuracoes, padrao, teto_brl, saida, simulado, intervalo=0) -> dic
         resultado['gasto_micro_brl'], resultado['teto_atingido'] = linha.pop('gasto_micro_brl'), linha.pop('teto_atingido')
         parou = linha.pop('parou', None)
         resultado['configuracoes'].append(linha)
+        if linha.get('gasto_inclui_estimativa'):
+            resultado['inclui_estimativa'] = True
         if parou:
             resultado['parou'] = parou
         _gravar_resultado(saida, resultado, configuracoes)  # after each one: a failure later leaves what was spent written
