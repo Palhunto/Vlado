@@ -116,17 +116,21 @@ class ConferenciasTest(unittest.TestCase):
         self.assertIsNone(sem_mapa['fontes_sem_evidencia'])
 
     def test_fontes_do_briefing_contra_as_leituras_da_rodada(self):
-        ferramentas = {'registros': 3, 'buscas': [], 'devolvidas': {B: {'documento_id': 'D002'}},
-                       'lidas': {A: {'acao': 'ler', 'documento_id': 'D001', 'referencia_sqlite': 'n1'},
+        ferramentas = {'registros': 3, 'buscas': [],
+                       'devolvidas': {B: {'documento_id': 'D002', 'pagina_pdf': 4}, A: {'documento_id': 'D001', 'pagina_pdf': 2}},
+                       'lidas': {A: {'acao': 'ler', 'documento_id': 'D001', 'referencia_sqlite': 'n1', 'pagina_pdf': None},
                                  C: {'acao': 'texto', 'documento_id': 'D002', 'referencia_sqlite': None}}}
         texto = f'[fonte:{A}] [fonte:{A}] [fonte:{B}] [fonte:{C}] [fonte:zzz]'
         medida = fidelidade.medir_fontes_do_briefing(texto, ferramentas, lambda nativa: True)
         self.assertEqual((medida['estado'], medida['total'], medida['invalidas'], medida['taxa_invalida']),
                          ('medido', 5, 2, 0.4))
-        self.assertEqual([(i['referencia'], i['motivo']) for i in medida['itens']],
-                         [(B, 'fonte_so_devolvida_pela_busca'), ('zzz', 'fonte_inexistente')])
+        self.assertEqual(medida['itens'], [
+            {'referencia': B, 'ocorrencias': 1, 'motivo': 'fonte_so_devolvida_pela_busca', 'documento_id': 'D002',
+             'pagina_pdf': 4},
+            {'referencia': 'zzz', 'ocorrencias': 1, 'motivo': 'fonte_inexistente'}])  # nunca vista: sem as duas chaves
         sumiu = fidelidade.medir_fontes_do_briefing(f'[fonte:{A}]', ferramentas, lambda nativa: False)
-        self.assertEqual(sumiu['itens'], [{'referencia': A, 'ocorrencias': 1, 'motivo': 'passagem_inexistente'}])
+        self.assertEqual(sumiu['itens'], [{'referencia': A, 'ocorrencias': 1, 'motivo': 'passagem_inexistente',
+                                           'documento_id': 'D001', 'pagina_pdf': 2}])  # a página vem da busca
         sem_indice = fidelidade.medir_fontes_do_briefing(f'[fonte:{A}]', ferramentas, lambda nativa: None)
         self.assertEqual(sem_indice['invalidas'], 0)
         sem_registro = fidelidade.medir_fontes_do_briefing(texto, {**ferramentas, 'registros': 0}, lambda n: True)
@@ -174,15 +178,28 @@ class ConferenciasTest(unittest.TestCase):
         def conferir(evidencia):
             if evidencia['id'] == 'E002':
                 raise ValueError('Trecho literal não corresponde ao intervalo autorizado.')
+        localizador = {'tipo': 'linhas', 'pagina_pdf': None, 'linha_inicio': 3, 'linha_fim': 4,
+                       'descricao': 'x' * 600, 'extra': 'fora do contrato'}
         evidencias = [{'id': 'E001', 'modo': 'indexada', 'documento_id': 'D001', 'indice': {'referencia': 'n1'}},
-                      {'id': 'E002', 'modo': 'direta', 'documento_id': 'D001', 'indice': None},
+                      {'id': 'E002', 'modo': 'direta', 'documento_id': 'D001', 'indice': None, 'localizador': localizador},
                       {'id': 'E003', 'modo': 'visual', 'documento_id': 'D002'}]
-        medida = fidelidade.medir_evidencias(evidencias, conferir, lambda referencia: {})
+        medida = fidelidade.medir_evidencias(evidencias, conferir, lambda referencia: {},
+                                             achados_por_evidencia={'E002': {'A002', 'A001'}, 'E001': {'A003'}})
         self.assertEqual((medida['total'], medida['conferidas'], medida['validas'], medida['invalidas'],
                           medida['visuais'], medida['taxa_invalida']), (3, 3, 2, 1, 1, 0.3333))
         self.assertEqual([(i['evidencia_id'], i['motivo']) for i in medida['itens']], [('E002', 'trecho_fora_da_passagem')])
+        self.assertEqual(medida['itens'][0]['achados'], ['A001', 'A002'])
+        self.assertEqual(medida['itens'][0]['localizador'], {'tipo': 'linhas', 'pagina_pdf': None, 'linha_inicio': 3,
+                                                             'linha_fim': 4, 'descricao': 'x' * 500})
         sem_indice = fidelidade.medir_evidencias(evidencias, conferir, lambda referencia: {}, indice_disponivel=False)
         self.assertEqual((sem_indice['nao_conferidas'], sem_indice['conferidas'], sem_indice['taxa_invalida']), (1, 2, 0.5))
+        self.assertEqual(sem_indice['itens'][0]['achados'], [])
+
+        def recusar(evidencia):
+            raise ValueError('outra coisa')
+        sem_localizador = fidelidade.medir_evidencias([{'id': 'E009', 'modo': 'direta', 'indice': None}], recusar,
+                                                      lambda referencia: {})
+        self.assertNotIn('localizador', sem_localizador['itens'][0])
 
     def test_cobertura_por_pagina_e_por_linha(self):
         self.assertEqual(fidelidade._juntar([[5, 6], [1, 2], [3, 4], [9, 9]]), [[1, 6], [9, 9]])
@@ -408,6 +425,7 @@ class RodadaSinteticaTest(unittest.TestCase):
             data['evidencias'] += [{**original, 'id': 'E002', 'trecho': 'Trecho que não está na passagem.'},
                                    {**fora, 'id': 'E003'},
                                    {**original, 'id': 'E004', 'indice': {**original['indice'], 'referencia': '0' * 64}}]
+            data['vinculos'].append({**data['vinculos'][0], 'evidencia_id': 'E003'})
         self.adulterar('r3_sintese', mudar)
         evidencias = fidelidade.medir(self.root, CASO, self.rodada, 'r3_sintese')['citacoes']['evidencias']
         self.assertEqual((evidencias['total'], evidencias['validas'], evidencias['invalidas'], evidencias['taxa_invalida']),
@@ -415,6 +433,12 @@ class RodadaSinteticaTest(unittest.TestCase):
         self.assertEqual({i['evidencia_id']: i['motivo'] for i in evidencias['itens']},
                          {'E002': 'trecho_fora_da_passagem', 'E003': 'localizador_fora_da_passagem',
                           'E004': 'passagem_inexistente'})
+        # Para a tela (pedido da Lume): o localizador gravado e os achados ligados a cada evidência inválida.
+        por_id = {i['evidencia_id']: i for i in evidencias['itens']}
+        self.assertEqual({e: por_id[e]['achados'] for e in por_id}, {'E002': [], 'E003': ['A001'], 'E004': []})
+        self.assertEqual(por_id['E003']['localizador']['linha_fim'], 99)
+        self.assertLessEqual(set(por_id['E002']['localizador']), set(fidelidade.CHAVES_DO_LOCALIZADOR))
+        self.assertIn('linha_inicio', por_id['E002']['localizador'])
 
     def test_briefing_adulterado_mostra_os_erros_da_sintese(self):
         texto = (f'Briefing adulterado.\nInexistente [A009@v1]. Documento D009. Só devolvida [fonte:{self.refs["despesas"]}].\n\n'
@@ -438,6 +462,8 @@ class RodadaSinteticaTest(unittest.TestCase):
         fontes = medida['citacoes']['fontes_no_briefing']
         self.assertEqual([(i['referencia'], i['motivo']) for i in fontes['itens']],
                          [(self.refs['despesas'], 'fonte_so_devolvida_pela_busca')])
+        self.assertEqual(fontes['itens'][0]['documento_id'], 'D002')
+        self.assertNotIn('pagina_pdf', fontes['itens'][0], 'TXT não tem página')
         self.assertEqual(medida['citacoes']['documentos_no_texto']['itens'][0]['documento_id'], 'D009')
         self.assertEqual((medida['citacoes']['total'], medida['citacoes']['invalidas']), (4, 2))
 

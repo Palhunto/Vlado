@@ -65,7 +65,7 @@ from registros_achados import (COM_BRIEFING, _fontes, base, citado_na_lista, con
                                listar, secao_fora_do_briefing, validar_esquema)
 
 ESQUEMA = 1
-IMPLEMENTACAO = 'fidelidade-1.1.0'  # 1.1.0: cobertura do corpus (0c3)
+IMPLEMENTACAO = 'fidelidade-1.2.0'  # 1.1.0: cobertura do corpus (0c3); 1.2.0: localizadores para a tela (Lume)
 PASTA = 'saidas/fidelidade'
 MAXIMO_ITENS = 200  # itens listados por conferência; as contagens são sempre inteiras
 GERACAO_PADRAO = 'v1'
@@ -321,9 +321,27 @@ def motivo_da_evidencia(evidencia, erro, ler):
     return 'indice_divergente'
 
 
-def medir_evidencias(evidencias, conferir, ler, indice_disponivel=True):
+CHAVES_DO_LOCALIZADOR = ('tipo', 'pagina_pdf', 'linha_inicio', 'linha_fim', 'descricao')
+
+
+def localizador_da_evidencia(evidencia):
+    """O localizador gravado na evidência, com as chaves que ele tiver entre ``CHAVES_DO_LOCALIZADOR`` e os valores
+    como gravados (a descrição cortada em 500 caracteres); None quando a evidência não grava localizador."""
+    bruto = evidencia.get('localizador')
+    if not isinstance(bruto, dict):
+        return None
+    saida = {chave: bruto[chave] for chave in CHAVES_DO_LOCALIZADOR if chave in bruto}
+    if isinstance(saida.get('descricao'), str):
+        saida['descricao'] = saida['descricao'][:500]
+    return saida
+
+
+def medir_evidencias(evidencias, conferir, ler, indice_disponivel=True, achados_por_evidencia=None):
     """Cada evidência dos achados pela regra da publicação. ``conferir(evidencia)`` levanta quando ela é inválida.
-    Sem índice, as evidências indexadas ficam ``nao_conferidas`` (não contam como inválidas)."""
+    Sem índice, as evidências indexadas ficam ``nao_conferidas`` (não contam como inválidas). Cada inválida leva o
+    localizador gravado nela (omitido se ela não grava) e os achados ligados a ela (``achados_por_evidencia``:
+    {E-ID: {A-ID}}, pelos vínculos da revisão)."""
+    achados_por_evidencia = achados_por_evidencia or {}
     itens, validas, visuais, nao_conferidas = [], 0, 0, 0
     for evidencia in evidencias:
         _no_prazo()
@@ -333,8 +351,13 @@ def medir_evidencias(evidencias, conferir, ler, indice_disponivel=True):
         try:
             conferir(evidencia)
         except _ERROS_DE_LEITURA as exc:
-            itens.append({'evidencia_id': evidencia.get('id'), 'documento_id': evidencia.get('documento_id'),
-                          'motivo': motivo_da_evidencia(evidencia, exc, ler), 'detalhe': str(exc)[:200]})
+            item = {'evidencia_id': evidencia.get('id'), 'documento_id': evidencia.get('documento_id'),
+                    'motivo': motivo_da_evidencia(evidencia, exc, ler), 'detalhe': str(exc)[:200],
+                    'achados': sorted(achados_por_evidencia.get(evidencia.get('id'), ()))}
+            localizador = localizador_da_evidencia(evidencia)
+            if localizador is not None:
+                item['localizador'] = localizador
+            itens.append(item)
             continue
         validas += 1
         visuais += evidencia.get('modo') == 'visual'
@@ -356,17 +379,27 @@ def medir_fontes_do_briefing(texto, ferramentas, existe_no_indice):
     itens, invalidas = [], 0
     for referencia, vezes in sorted(ocorrencias.items()):
         lida = ferramentas['lidas'].get(referencia)
+        devolvida = ferramentas['devolvidas'].get(referencia)
         if lida is not None:
             if not (lida['acao'] == 'ler' and lida.get('referencia_sqlite')
                     and existe_no_indice(lida['referencia_sqlite']) is False):
                 continue
             motivo = 'passagem_inexistente'
-        elif referencia in ferramentas['devolvidas']:
+        elif devolvida is not None:
             motivo = 'fonte_so_devolvida_pela_busca'
         else:
             motivo = 'fonte_inexistente'
         invalidas += vezes
-        itens.append({'referencia': referencia[:80], 'ocorrencias': vezes, 'motivo': motivo})
+        item = {'referencia': referencia[:80], 'ocorrencias': vezes, 'motivo': motivo}
+        # Onde está a fonte citada, quando a rodada a viu: vale o registro da leitura; sem ela, o da busca.
+        for registro in (lida, devolvida):
+            if registro is None:
+                continue
+            if 'documento_id' not in item and isinstance(registro.get('documento_id'), str):
+                item['documento_id'] = registro['documento_id']
+            if 'pagina_pdf' not in item and type(registro.get('pagina_pdf')) is int:
+                item['pagina_pdf'] = registro['pagina_pdf']
+        itens.append(item)
     return {'estado': 'medido', 'total': total, 'invalidas': invalidas, 'taxa_invalida': _taxa(invalidas, total),
             'itens': _limitar(itens)}
 
@@ -790,7 +823,11 @@ def _medir(root, caso, rodada, revisao):
     identidade_plano, plano = _plano_aceito(run, estado)
     refs = referencias_por_evidencia(data, estado, ferramentas)
 
-    evidencias = medir_evidencias(data['evidencias'], conferir, ler, indice_disponivel=indice_ok)
+    achados_por_evidencia = {}
+    for vinculo in data['vinculos']:
+        achados_por_evidencia.setdefault(vinculo['evidencia_id'], set()).add(vinculo['achado_id'])
+    evidencias = medir_evidencias(data['evidencias'], conferir, ler, indice_disponivel=indice_ok,
+                                  achados_por_evidencia=achados_por_evidencia)
     fontes_briefing = (medir_fontes_do_briefing(briefing, ferramentas, existe_no_indice) if briefing is not None
                        else {'estado': 'sem_sintese', 'total': 0, 'invalidas': None, 'taxa_invalida': None, 'itens': []})
     documentos_texto = medir_documentos_no_texto(briefing or '', ids_do_corpus)

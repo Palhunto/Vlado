@@ -69,6 +69,9 @@ a 1, com quatro casas, e vêm sempre com as contagens; mostre `invalidas/total` 
 itens vêm cortadas em 200; as contagens são sempre inteiras.
 
 - `aviso`: o texto que a tela mostra junto da medida (medida por programa; não julga sentido nem qualidade).
+- `implementacao`: a versão da medida. `fidelidade-1.2.0` traz tudo o que está aqui; a `1.1.0` (arquivos gravados
+  antes) não tem `localizador` e `achados` nas evidências nem `documento_id` e `pagina_pdf` nas fontes; a `1.0.0`
+  não tem `cobertura_corpus`. Uma versão nova vira outro arquivo, e a rota sempre devolve a medida da versão atual.
 - `entrada`: a identidade do que foi medido: `registros_sha256` da revisão, `snapshot_sha256` da rodada, o índice
   (`geracao`, `indice_id`, `banco_sha256`, ou `erro` quando o índice não abre), os registros de ferramenta
   (`registros`, `ilegiveis`, `sha256`), de onde veio a ligação entre evidência e `[fonte:...]`
@@ -82,8 +85,17 @@ itens vêm cortadas em 200; as contagens são sempre inteiras.
 - `evidencias`: cada evidência dos achados da revisão, conferida contra o índice congelado pela mesma regra da
   publicação: o localizador existe e o trecho está nas linhas citadas da passagem indexada.
   `total`, `conferidas`, `validas`, `invalidas`, `taxa_invalida`, `visuais` (válidas pela página e região, sem
-  trecho: conferir no original), `nao_conferidas` (indexadas sem índice disponível; fora da taxa) e `itens`
-  (`evidencia_id`, `documento_id`, `motivo`, `detalhe`). Motivos:
+  trecho: conferir no original), `nao_conferidas` (indexadas sem índice disponível; fora da taxa) e `itens`, um
+  por evidência inválida:
+  - `evidencia_id`, `documento_id`, `motivo`, `detalhe`;
+  - `achados`: os A-ID ligados à evidência pelos vínculos da revisão, em ordem; sempre presente, pode vir `[]`;
+  - `localizador`: o objeto gravado na evidência, com as chaves que ele tiver entre `tipo`, `pagina_pdf`,
+    `linha_inicio`, `linha_fim` e `descricao`, e os valores como gravados (`null` inclusive; `descricao` cortada em
+    500 caracteres). Evidência sem localizador gravado: a chave não vem (a tela diz "localizador não informado").
+    É o localizador que a evidência declara, não o conferido: num motivo como `localizador_fora_da_passagem` é ele
+    que está errado.
+
+  Motivos:
   - `fonte_divergente`: o original ou a fonte textual não é o congelado na rodada (arquivo, documento ou hash);
   - `passagem_inexistente`: a referência do índice não existe nesta geração;
   - `localizador_divergente`: a passagem é de outro documento, fonte ou página;
@@ -96,7 +108,11 @@ itens vêm cortadas em 200; as contagens são sempre inteiras.
 - `fontes_no_briefing`: cada `[fonte:...]` do briefing (cada ocorrência conta) contra as leituras que a rodada
   registrou (`ler`, `texto`, `imagem`). `estado`: `medido`, `sem_sintese` ou `sem_registro_de_ferramentas` (rodada
   sem registros das chamadas: `invalidas` e `taxa_invalida` vêm `null`). Motivos: `fonte_so_devolvida_pela_busca`
-  (a busca devolveu, ninguém leu), `fonte_inexistente`, `passagem_inexistente`.
+  (a busca devolveu, ninguém leu), `fonte_inexistente`, `passagem_inexistente`. Cada item (uma referência
+  inválida): `referencia` (até 80 caracteres), `ocorrencias`, `motivo` e, quando a rodada viu a referência (lida ou
+  devolvida pela busca; vale o registro da leitura, e sem ela o da busca), `documento_id` e `pagina_pdf`.
+  `pagina_pdf` só vem quando é número (TXT, MD e afins não têm página); com `fonte_inexistente`, as duas chaves não
+  vêm.
 - `documentos_no_texto`: IDs no formato dos do corpus (D001, W001) escritos no briefing fora das marcas; inválido o
   que não existe no corpus (`documento_inexistente`).
 
