@@ -533,6 +533,133 @@ window.Quadros.formularios = (() => {
     return raiz;
   }
 
+  // Declarar um cálculo (componentes.md, "Tabelas (W06)" e "Formulários dos quadros", "Tabela"): só soma, diferença, contagem e média. A tela não faz a conta: "Ver a
+  // conta" a pede ao servidor (tabelas-calcular, que só lê), e "Salvar cálculo" a pede de novo antes de gravar, para não registrar um cálculo que o servidor
+  // recusaria (célula sem valor, unidades diferentes). Os cálculos já declarados voltam como o servidor os guarda (`definicao`); a gravação é tabelas-atualizar,
+  // que não mexe no resto da tabela.
+  const OPERACOES_CALCULO = [['soma', 'Soma'], ['diferenca', 'Diferença'], ['contagem', 'Contagem'], ['media', 'Média']];
+  const NUMERICAS = ['numero', 'monetario'];
+  // As opções são dados da tabela (nomes de coluna, valores): vão como texto, sem tradução.
+  function selecaoDeDados(opcoes, valor, aoMudar, vazio) {
+    const s = element('select'), primeira = element('option', t(vazio)); primeira.value = ''; s.append(primeira);
+    for (const [chave, texto] of opcoes) { const o = dado('option', texto); o.value = chave; s.append(o); }
+    s.value = valor ?? ''; s.addEventListener('change', () => aoMudar(s.value)); return s;
+  }
+  function declararCalculo({tabela, casoId, aoSalvar, aoCancelar}) {
+    const raiz = element('form', undefined, 'form-celula form-calculo'); raiz.noValidate = true;
+    const h = element('h5', t('Declarar cálculo'), 'form-titulo'); h.tabIndex = -1;
+    const e = {operacao: 'soma', nome: '', coluna: '', todas: true, linhas: new Set(), de: '', menos: '', casas: ''};
+    let ocupado = false, pedidoDaConta = 0, colunaCampo = null, deCampo = null, menosCampo = null, casasCampo = null, linhasErro = null;
+    const colunaDe = id => tabela.colunas.find(c => c.id === id);
+    const escrito = (coluna, valor) => valor === null || valor === undefined ? t('(vazia)') : coluna.tipo === 'data' ? mostraData(valor) : NUMERICAS.includes(coluna.tipo) ? String(valor).replace('.', ',') : String(valor);
+    const resultado = element('div', undefined, 'form-calculo-conta'); resultado.setAttribute('role', 'status');
+    const erroGeral = element('p', undefined, 'form-erro form-erro-geral'); erroGeral.setAttribute('role', 'alert'); erroGeral.hidden = true;
+    // qualquer mudança apaga a conta mostrada (e descarta a que ainda vem): ela é sempre a do que está escrito agora
+    const mudou = () => { pedidoDaConta++; resultado.replaceChildren(); erroGeral.hidden = true; };
+    const operacao = campo('Operação', selecao(OPERACOES_CALCULO, e.operacao, v => { e.operacao = v; e.coluna = ''; mudou(); desenhar(); }));
+    const nome = campo('Nome do cálculo (opcional)', texto1(e.nome, v => { e.nome = v; mudou(); }, 200), {maximo: 200});
+    const corpo = element('div', undefined, 'form-calculo-campos');
+    function desenhar() {
+      colunaCampo = deCampo = menosCampo = casasCampo = linhasErro = null;
+      if (e.operacao === 'diferenca') {
+        const celulas = tabela.linhas.flatMap(l => tabela.colunas.filter(c => NUMERICAS.includes(c.tipo) && l.celulas[c.id].valor !== null)
+          .map(c => [`${l.id}|${c.id}`, `${l.id} · ${rotuloColuna(c)}: ${escrito(c, l.celulas[c.id].valor)}`]));
+        deCampo = campo('De', selecaoDeDados(celulas, e.de, v => { e.de = v; mudou(); }, 'Escolha a célula'));
+        menosCampo = campo('Subtrair', selecaoDeDados(celulas, e.menos, v => { e.menos = v; mudou(); }, 'Escolha a célula'), {ajuda: 'A diferença usa duas células da mesma unidade ou moeda.'});
+        corpo.replaceChildren(deCampo, menosCampo, ...(celulas.length < 2 ? [element('p', t('Esta tabela não tem duas células de número ou de valor monetário preenchidas.'), 'notice')] : []));
+        return;
+      }
+      const candidatas = tabela.colunas.filter(c => e.operacao === 'contagem' || NUMERICAS.includes(c.tipo));
+      if (candidatas.length === 1) e.coluna = candidatas[0].id;
+      const lista = element('fieldset', undefined, 'form-calculo-linhas');
+      const marcarPreenchidas = () => { e.linhas = new Set(tabela.linhas.filter(l => e.coluna && l.celulas[e.coluna].valor !== null).map(l => l.id)); };
+      function desenharLinhas() {
+        lista.hidden = e.todas;
+        lista.replaceChildren(element('legend', t('Linhas do cálculo'), 'form-rotulo'));
+        const c = colunaDe(e.coluna);
+        if (!c) { lista.append(element('p', t('Escolha a coluna.'), 'small')); return; }
+        for (const l of tabela.linhas) {
+          const rotuloLinha = element('label', undefined, 'form-calculo-linha'), caixa = element('input'); caixa.type = 'checkbox'; caixa.value = l.id; caixa.checked = e.linhas.has(l.id);
+          caixa.addEventListener('change', () => { if (caixa.checked) e.linhas.add(l.id); else e.linhas.delete(l.id); mudou(); linhasErro.hidden = true; });
+          rotuloLinha.append(caixa, dado('span', `${l.id} · ${escrito(c, l.celulas[c.id].valor)}`)); lista.append(rotuloLinha);
+        }
+        linhasErro = element('p', undefined, 'form-erro'); linhasErro.setAttribute('role', 'alert'); linhasErro.hidden = true; lista.append(linhasErro);
+      }
+      colunaCampo = campo('Coluna', selecaoDeDados(candidatas.map(c => [c.id, rotuloColuna(c)]), e.coluna, v => { e.coluna = v; marcarPreenchidas(); mudou(); colunaCampo.erro(''); desenharLinhas(); }, 'Escolha a coluna'));
+      const alcance = segmentado('Linhas', [['todas', 'Todas as linhas'], ['escolher', 'Só estas linhas']], e.todas ? 'todas' : 'escolher', v => { e.todas = v === 'todas'; mudou(); desenharLinhas(); });
+      marcarPreenchidas(); desenharLinhas();
+      const partes = [colunaCampo, alcance, element('p', t('“Todas as linhas” inclui as que forem acrescentadas depois.'), 'small form-ajuda'), lista];
+      if (e.operacao === 'media') {
+        casasCampo = campo('Casas decimais (opcional)', texto1(e.casas, v => { e.casas = v; mudou(); casasCampo.erro(''); }, 0), {ajuda: 'De 0 a 12. Em branco, a conta sai exata, ou com 6 casas quando a divisão não termina.'});
+        casasCampo.controle.setAttribute('inputmode', 'numeric'); partes.push(casasCampo);
+      }
+      if (!candidatas.length) partes.push(element('p', t('Esta tabela não tem coluna de número nem de valor monetário.'), 'notice'));
+      corpo.replaceChildren(...partes);
+    }
+    // A definição como o servidor a recebe; null quando falta escolher algo (a mensagem fica no campo).
+    function definicao() {
+      const d = {operacao: e.operacao, nome: e.nome.trim()};
+      if (e.operacao === 'diferenca') {
+        deCampo.erro(e.de ? '' : 'Escolha a célula.');
+        menosCampo.erro(!e.menos ? 'Escolha a célula.' : e.menos === e.de ? 'Escolha duas células diferentes.' : '');
+        if (!e.de || !e.menos || e.menos === e.de) return null;
+        d.celulas = [e.de, e.menos].map(x => { const [linha, coluna] = x.split('|'); return {linha, coluna}; });
+        return d;
+      }
+      if (!e.coluna) { colunaCampo.erro('Escolha a coluna.'); return null; }
+      d.coluna = e.coluna;
+      if (!e.todas) {
+        d.linhas = tabela.linhas.map(l => l.id).filter(id => e.linhas.has(id));
+        if (!d.linhas.length) { linhasErro.textContent = t('Escolha ao menos uma linha.'); linhasErro.hidden = false; return null; }
+      }
+      if (e.operacao === 'media' && e.casas.trim()) {
+        const casas = /^\d{1,2}$/.test(e.casas.trim()) ? Number(e.casas.trim()) : NaN;
+        if (!(casas <= 12)) { casasCampo.erro('Escreva um número de 0 a 12.'); return null; }
+        d.casas_decimais = casas;
+      }
+      return d;
+    }
+    const pedirConta = d => api('tabelas-calcular', {caso: casoId, id: tabela.id, calculo: d});
+    function mostrarConta(c) {
+      const partes = [dado('p', Q.textoDaConta(c), 'tabela-expressao')];
+      if (c.arredondamento) partes.push(element('p', t('Arredondado para {casas} casas.', {casas: c.arredondamento.casas_decimais}), 'small'));
+      if (c.celulas_sem_valor?.length) partes.push(element('p', t('Ficaram fora da contagem, sem valor: {celulas}.', {celulas: c.celulas_sem_valor.join(', ')}), 'small'));
+      partes.push(element('p', c.estado === 'com_fonte' ? t('Todas as células têm fonte.') : t('Há células pendentes ou fontes indisponíveis: resultado provisório.'), c.estado === 'com_fonte' ? 'small' : 'notice'));
+      resultado.replaceChildren(...partes);
+    }
+    const recusa = falha => { erroGeral.textContent = String(falha.message || ''); erroGeral.hidden = false; };
+    const autorC = campoAutor();
+    const pe = element('div', undefined, 'form-pe'), cancelar = botao(t('Cancelar')), ver = botao(t('Ver a conta'), 'secondary form-calculo-ver'), salvar = botao(t('Salvar cálculo'), '');
+    pe.append(cancelar, ver, salvar);
+    cancelar.addEventListener('click', () => { if (!ocupado) aoCancelar?.(); });
+    raiz.addEventListener('submit', ev => ev.preventDefault());
+    ver.addEventListener('click', async () => {
+      if (ocupado) return;
+      mudou(); const d = definicao(); if (!d) return;
+      const pedido = pedidoDaConta; ver.disabled = true;
+      try { const c = await pedirConta(d); if (pedido === pedidoDaConta) mostrarConta(c); }
+      catch (falha) { if (pedido === pedidoDaConta) recusa(falha); }
+      finally { ver.disabled = false; }
+    });
+    salvar.addEventListener('click', async () => {
+      if (ocupado) return;
+      mudou(); const d = definicao(); if (!d) return;
+      if (autorC && !autorC.conferir()) return;
+      ocupado = true; salvar.textContent = t('Salvando…'); salvar.disabled = cancelar.disabled = ver.disabled = true; raiz.setAttribute('aria-busy', 'true');
+      const soltar = () => { ocupado = false; salvar.textContent = t('Salvar cálculo'); salvar.disabled = cancelar.disabled = ver.disabled = false; raiz.removeAttribute('aria-busy'); };
+      try { await pedirConta(d); } catch (falha) { soltar(); recusa(falha); return; }
+      try {
+        const id = idDaColuna(d.nome || d.operacao, new Set(tabela.calculos.map(c => c.id)));
+        await api('tabelas-atualizar', {caso: casoId, requisicao_id: requisicao(), id: tabela.id, anterior_sha256: tabela.sha256, calculos: [...tabela.calculos.map(c => c.definicao), {id, ...d}], ...comAutor(autorC)});
+        if (autorC) Q.autoria.lembrar(autorC.autor());
+        await aoSalvar?.(id);
+      } catch (falha) { soltar(); erroGeral.textContent = `${t('Não deu para salvar:')} ${falha.message}`; erroGeral.hidden = false; }
+    });
+    desenhar();
+    raiz.append(h, operacao, nome, corpo, resultado, ...(autorC ? [autorC] : []), erroGeral, pe);
+    return raiz;
+  }
+
   // "Virar pergunta ou pedido" (componentes.md, ação de lacuna): o que falta vira uma pergunta à IA (abre Perguntar com o texto) ou uma diligência de contato
   // (entrevista, pedido de informação ou pedido via LAI), criada por diligencias-criar com o texto como ação. Numa lacuna registrada de hipótese, a diligência fica
   // ligada a ela (diligencia_id, por hipoteses-atualizar); a lacuna automática e a comparação pendente não têm onde guardar o vínculo, então só criam a diligência.
@@ -883,5 +1010,5 @@ window.Quadros.formularios = (() => {
     }
     return {enunciado: '', situacao: 'em_aberto', lacunas: [], vinculos};
   }
-  return {campoAutor, abrir, abrirNoPainel, hipoteseDaComparacao, virarPedido, temAnalise, temFontes, botaoNovo, botaoEditar, podeCriar, podeAtualizar, corrigirCelula, numeroDoTexto, QUADROS, campo, segmentado, cartaoVinculo, vinculoDeItem, vinculoDeResultado, vinculoDeSugestao, normalizaData, mostraData, confirmarApagar, algumaMarca, marca};
+  return {campoAutor, abrir, abrirNoPainel, hipoteseDaComparacao, virarPedido, temAnalise, temFontes, botaoNovo, botaoEditar, podeCriar, podeAtualizar, corrigirCelula, declararCalculo, numeroDoTexto, QUADROS, campo, segmentado, cartaoVinculo, vinculoDeItem, vinculoDeResultado, vinculoDeSugestao, normalizaData, mostraData, confirmarApagar, algumaMarca, marca};
 })();

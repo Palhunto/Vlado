@@ -533,6 +533,18 @@ button[aria-disabled="true"]{cursor:progress}
 .form-linha-nova>legend{padding:0 var(--espaco-1)}
 .form-celula{display:flex;flex-direction:column;gap:var(--espaco-3);margin-top:var(--espaco-3)}
 .tabela-corrigir{align-self:flex-start;margin-top:var(--espaco-2)}
+/* Declarar um cálculo (formularios.js): o formulário da célula, com a lista de linhas numa caixa que rola e a conta pedida ao servidor antes do pé. */
+.tabela-declarar{margin-top:var(--espaco-3)}
+.tabela-declarar>p{margin:var(--espaco-1) 0 0}
+.form-calculo>*,.form-calculo-campos>p,.form-calculo-conta>p{margin:0}
+.form-calculo-campos,.form-calculo-conta{display:flex;flex-direction:column;gap:var(--espaco-3)}
+.form-calculo-conta{gap:var(--espaco-1)}
+.form-calculo-conta:empty{display:none}
+.form-calculo-linhas{display:flex;flex-direction:column;margin:0;padding:var(--espaco-3);max-height:320px;overflow:auto;min-width:0;border:1px solid var(--theme-line);border-radius:var(--raio-cartao)}
+.form-calculo-linhas[hidden]{display:none}
+.form-calculo-linhas>p{margin:0}
+.form-calculo-linha{display:flex;align-items:center;gap:var(--espaco-2);min-height:44px;overflow-wrap:anywhere}
+.form-calculo-linha>input{flex:0 0 auto;width:20px;height:20px}
 /* Ação de lacuna: botão de contorno nas cores de aviso (componentes.md, ação de lacuna). */
 .lacuna-virar{display:flex;flex-direction:column;gap:var(--espaco-2);margin-top:var(--espaco-2)}
 .lacuna-virar-botao{align-self:flex-start;min-height:44px;padding:0 var(--espaco-3);background:var(--theme-surface);color:var(--theme-warning);border:1px solid var(--theme-warning);border-radius:var(--raio-controle)}
