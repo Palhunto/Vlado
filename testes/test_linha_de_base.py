@@ -151,6 +151,71 @@ class LinhaDeBaseTest(unittest.TestCase):
         self.assertFalse([a for c in base.PERFIS['sem_recusa']['etapas'].values() for x in c for a in x['acoes'] if 'recusa' in a])
 
 
+class TravasTest(unittest.TestCase):
+    """Item 13: what the ruler knows of the travas before the product sends them (camadas c e d)."""
+
+    def test_as_marcas_contam_a_parte_e_saem_do_resumo(self):
+        dentro = json.dumps({'resultados': [{'documento_id': 'D001', 'pagina_pdf': 1, 'referencia': 'r'}]})
+
+        def cercado(marca, origem='documento D001, p. 1'):
+            return f'<<<DADOS {marca} \u00b7 origem: {origem}>>>\n{dentro}\n<<<FIM DOS DADOS {marca}>>>'
+        um, outro = cercado('0123456789ab'), cercado('ba9876543210')
+        self.assertEqual(base.sem_marcas(um), (dentro, len(um) - len(dentro)))
+        self.assertEqual(base.sem_marcas(dentro), (dentro, 0), 'sem marcas, o texto fica como está')
+        trocado = um.replace('<<<FIM DOS DADOS 0123456789ab', '<<<FIM DOS DADOS ba9876543210')
+        with self.assertRaisesRegex(AssertionError, 'Fora da régua'):  # o bloco só fecha com a mesma marca
+            base.sem_marcas(trocado)
+        podado = um + base.PODA  # a imagem saiu do contexto: a nota do produto vem depois das marcas, fora delas
+        self.assertEqual(base.sem_marcas(podado), (dentro + base.PODA, len(um) - len(dentro)))
+        self.assertEqual(base.Medidor._resultado(podado, False, 'imagem'),
+                         {'marcas': len(um) - len(dentro), 'leitura': len(dentro + base.PODA)})
+        with self.assertRaisesRegex(AssertionError, 'Fora da régua'):
+            base.sem_marcas(um + '\n[outra nota]')
+        self.assertEqual(base.resumo(um), base.resumo(outro), 'a marca é sorteada a cada rodada')
+        self.assertNotEqual(base.resumo(um), base.resumo(cercado('0123456789ab', 'documento D002, p. 1')), 'a origem conta')
+        self.assertEqual(base.Medidor._resultado(um, False, 'ler'), {'marcas': len(um) - len(dentro), 'leitura': len(dentro)})
+        self.assertEqual(base.Pedido(pedido(('assistant', uso('a')), ('user', resultado('a', um)))).passagem(('D001', 1)), 'r')
+        sistema = ('S\n\nMarca dos dados desta rodada: 0123456789ab. Marcador desta rodada, que nunca aparece em etapa, '
+                   'resposta nem citação: VLD-0123456789abcdef.')
+        self.assertEqual(base.resumo(sistema), base.resumo(sistema.replace('0123456789ab', 'ffffffffffff', 1)
+                                                           .replace('VLD-0123456789abcdef', 'VLD-fedcba9876543210')))
+        self.assertNotEqual(base.resumo(sistema), base.resumo(sistema.replace('Marcador', 'Marca')), 'o texto em volta conta')
+        pergunta = '<<<PERGUNTA 0123456789ab>>>\nP\n<<<FIM DA PERGUNTA 0123456789ab>>>'
+        self.assertEqual(base.resumo(pergunta), base.resumo(pergunta.replace('0123456789ab', 'aaaaaaaaaaaa')))
+
+    def test_o_classificador_e_medido_sem_cache_e_a_forma_dele_e_conferida(self):
+        pedido_classificador = {'model': 'claude-haiku-5-5', 'max_tokens': 64, 'system': 'I' * 100,
+                                'output_config': {'effort': 'low'}, 'thinking': {'type': 'disabled'},
+                                'messages': [{'role': 'user', 'content': 'P' * 40}]}
+        base.conferir_classificador(pedido_classificador)
+        sem_raciocinio = {k: v for k, v in pedido_classificador.items() if k != 'thinking'}
+        for errado in (sem_raciocinio, {**pedido_classificador, 'tools': []}, {**pedido_classificador, 'thinking': {'type': 'adaptive'}},
+                       {**pedido_classificador, 'output_config': {'effort': 'high'}},
+                       {**pedido_classificador, 'cache_control': {'type': 'ephemeral'}},
+                       {**pedido_classificador, 'messages': [{'role': 'user', 'content': [texto('P')]}]}):
+            with self.subTest(chaves=sorted(errado)), self.assertRaisesRegex(AssertionError, 'Fora da régua: classificador'):
+                base.conferir_classificador(errado)
+        medidor = base.Medidor()
+        resposta = base.Cliente({'etapas': {}}, medidor).messages.create(**pedido_classificador)
+        self.assertEqual((resposta.content[0].text, resposta.stop_reason), ('apuracao', 'end_turn'))
+        chamada = medidor.chamadas[0]
+        self.assertEqual((chamada['numero'], chamada['etapa'], chamada['prefixo_estavel'], chamada['caracteres']),
+                         (1, 'classificador', 0, 140))
+        self.assertEqual(chamada['tokens'], {'entrada': 91, 'saida': 5}, '140 caracteres e a palavra, a 2 por token, x 1,3 no Haiku')
+        self.assertEqual((resposta.usage.input_tokens, resposta.usage.cache_read_input_tokens,
+                          resposta.usage.cache_creation_input_tokens), (91, 0, 0))
+        gravado = base.custo.uso_normalizado(provedor_anthropic.uso_da_resposta(resposta.usage))
+        medido = base.resumir(medidor.chamadas, [], {}, {'etapas': {}}, {'classificador': {'tokens': gravado}})
+        self.assertEqual((medido['etapas']['classificador']['entrada'], medido['total']['entrada']), (91, 91))
+        self.assertEqual(medido['total']['usd'], base.custo.custo_da_chamada(base.RAIZ, 'claude-haiku-5-5', gravado)['usd'])
+        for registro in ({'classificador': {'tokens': {**gravado, 'saida': 4}}}, {}, None):
+            with self.subTest(registro=registro), self.assertRaisesRegex(AssertionError, 'não é o medido'):
+                base.resumir(medidor.chamadas, [], {}, {'etapas': {}}, registro)
+        self.assertEqual(base.custo_suposto(medidor.chamadas, base.NOMINAL),
+                         base.custo.custo_usd({'entrada_sem_cache': 91, 'saida': 5, 'cache_leitura': 0, 'cache_escrita_5m': 0},
+                                              base.custo.preco(base.RAIZ, 'claude-haiku-5-5')[1]), 'sem cache e sem raciocínio')
+
+
 class RodadaTest(unittest.TestCase):
     def parar(self, motivo, *trocas, perfil='sem_recusa'):
         with sem_log(), self.assertRaisesRegex(AssertionError, motivo):
