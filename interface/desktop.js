@@ -395,6 +395,15 @@
       $('mesa-cota-chave').textContent=mostraParte?`dos quais ${dela} com a chave própria`:'';$('mesa-cota-chave').hidden=!mostraParte;
       $('mesa-cota-chave-redacao-valor').textContent=inteira;$('mesa-cota-chave-redacao').hidden=!inteira;
       if(mostraParte)$('mesa-cota-medidor').setAttribute('aria-label',`${$('mesa-cota-medidor').getAttribute('aria-label')}, dos quais ${dela} com a chave própria`);
+      // P94: parte de uma soma pode ser a estimativa de chamadas cortadas no meio (inclui_estimativa no bloco). A marca é texto, junto do valor, e a explicação fica no cartão; o medidor e o
+      // cabeçalho a trazem como descrição. A marca de `chave_propria` vale para o bloco: a parte da pessoa só a leva quando a soma dela também a leva. Sem marca, nada muda.
+      const estimado=block.inclui_estimativa===true,chaveEstimada=chave?.inclui_estimativa===true,parteEstimada=mostraParte&&chaveEstimada&&account.inclui_estimativa===true,redacaoEstimada=!!inteira&&chaveEstimada;
+      const marca=()=>element('span','inclui estimativa','custo-estimativa-marca');
+      if(parteEstimada)$('mesa-cota-chave').append(document.createTextNode(' · '),marca());
+      if(redacaoEstimada)$('mesa-cota-chave-redacao-valor').append(marca());
+      $('mesa-cota-estimativa').hidden=!estimado;$('mesa-cota-nota').hidden=!(estimado||parteEstimada||redacaoEstimada);
+      if(estimado)cabecalho.append(marca());
+      for(const alvo of [$('mesa-cota-medidor'),cabecalho]){if(estimado)alvo.setAttribute('aria-describedby','mesa-cota-estimativa mesa-cota-nota');else alvo.removeAttribute('aria-describedby');}
       card.dataset.esgotada=String(spent);card.hidden=false;
     }catch(_){card.hidden=true;$('mesa-cota-cabecalho').hidden=true;}
   }

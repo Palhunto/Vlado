@@ -193,6 +193,8 @@ def _rodada_atual(root, caso):
     micro, _ = custo.custo_da_rodada(run)
     if micro:  # in both returns below: finished outside or by the Mesa, or still open
         resumo.update(custo.valor_publico(micro))
+        if custo.custo_da_rodada(run, sem_estimativa=True)[0] != micro:  # part of it is the estimate of a call cut mid-stream (P94)
+            resumo['inclui_estimativa'] = True
     if fora or da_mesa:
         return {**resumo, 'etapa_concluida': ETAPAS[-1] if fora else (accepted[-1] if accepted else ETAPAS[-1]),
                 'proxima_etapa': None, 'concluida': True, 'feita_fora_da_mesa': fora}
@@ -265,7 +267,7 @@ def resumo_caso(root, caso, conta=None, conversas=None):
                'area': _area_rascunho(d['tela'])} for d in rascunhos.listar(root, caso, conta)['rascunhos']]
     interrupted = [{'id': c['id'], 'titulo': c.get('titulo'), 'rodada': c.get('rodada'), 'area': AREAS['conversa'],
                     **{k: v for k, v in ((c.get('custos') or {}).get(c.get('rodada')) or {}).items()
-                       if k in ('custo_brl', 'abaixo_de_um_centavo')}}
+                       if k in ('custo_brl', 'abaixo_de_um_centavo', 'inclui_estimativa')}}
                    for c in (conversas or []) if c.get('retomavel')]
     pendencias = [{'tipo': 'documento', 'id': d['id'], 'motivo': d['motivo'], 'area': AREAS['documento']}
                   for d in pending_docs]

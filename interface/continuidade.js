@@ -702,7 +702,7 @@ window.Continuidade = (() => {
   }
   // O valor da análise depois da data ("· R$ 1,32"): só quando o servidor tem o valor gravado; nunca "R$ 0,00" por falta de dado
   const valorDe = item => (item && window.Custo ? window.Custo.valor(item.custo_brl, item.abaixo_de_um_centavo) : '');
-  const comValor = (texto, item) => { const v = valorDe(item); return v ? `${texto} · ${v}` : texto; };
+  const comValor = (texto, item) => { const v = valorDe(item); return v ? `${texto} · ${window.Custo.comMarca(v, item.inclui_estimativa)}` : texto; };   // P94: com estimativa, a marca vem junto
   function concluidos(dados) {
     const itens = [Leitura.quantidade(dados.documentos.cadastrados, 'documento cadastrado', 'documentos cadastrados')];
     const r = dados.rodada;
@@ -741,7 +741,11 @@ window.Continuidade = (() => {
     if (itens.length) listaFalta.append(...itens); else listaFalta.append(element('li', 'Nada pendente nesta apuração.'));
     feito.append(element('p', 'CONCLUÍDO', 'eyebrow'), listaFeito);
     falta.append(element('p', 'PENDENTE', 'eyebrow'), listaFalta);
-    caixa.append(feito, falta, element('p', dados.aviso, 'small'));
+    caixa.append(feito, falta);
+    // P94: a explicação uma vez, quando algum valor mostrado nas duas listas leva a marca
+    const mostrado = r => !!r && (r.concluida || r.etapa_concluida) && !!valorDe(r) && r.inclui_estimativa === true;
+    if (mostrado(dados.rodada) || dados.conversas_interrompidas.some(c => c.inclui_estimativa === true && valorDe(c))) { const nota = element('p', undefined, 'small continuidade-estimativa'); nota.append(window.Custo.explicacao()); caixa.append(nota); }
+    caixa.append(element('p', dados.aviso, 'small'));
     caixa.dataset.caso = dados.caso;
     alvo.replaceChildren(caixa);
     return caixa;

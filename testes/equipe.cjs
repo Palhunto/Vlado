@@ -476,3 +476,42 @@ test('P40: quem vê a Equipe sem ter ia-config (editor) vê a linha da chave pr�
   const sem = await abrirEquipe({sessao: semIaConfig, papel: 'editor', ...com([ANA(), RUI()], {gasto_chave_propria_brl: '0.00', chave_propria: false})});
   assert.ok(sem.mesa.doc.querySelector('.equipe-chave-propria') === null, 'sem chave própria: nada');
 });
+
+test('P94: o gasto de cada pessoa e o da redação dizem "inclui estimativa" quando há, na chave própria também, com a explicação uma vez em cada bloco', async () => {
+  const NOTA = 'Uma chamada cortada no meio não informou o uso; o que foi enviado e o que já tinha chegado foram estimados para o limite não deixar passar.';
+  const gasto = (v, extra = {}) => ({mes: '2026-11', gasto_brl: v, teto_brl: '50.00', saldo_brl: '1.00', esgotada: false, ...extra});
+  const {mesa} = await abrirEquipe(com([ANA(), RUI({gasto: gasto('12.00', {inclui_estimativa: true}), gasto_chave_propria_brl: '3.00', gasto_chave_propria_inclui_estimativa: true}),
+    CORA({gasto: gasto('5.00'), gasto_chave_propria_brl: '2.00'}), pessoa(ID.eva, 'Eva Rosa', 'leitor', {gasto: gasto('50.00', {esgotada: true, inclui_estimativa: true})})],
+    {chave_propria: true, gasto: {mes: '2026-11', gasto_brl: '24.50', teto_brl: '150.00', saldo_brl: '125.50', esgotada: false, inclui_estimativa: true}, gasto_chave_propria_brl: '5.00', gasto_chave_propria_inclui_estimativa: true}));
+  assert.equal(texto(celulas(linhaDe(mesa, ID.rui))[3]), 'R$ 12,00inclui estimativados quais R$ 3,00 com a chave própria · inclui estimativa');
+  assert.equal(texto(celulas(linhaDe(mesa, ID.cora))[3]), 'R$ 5,00dos quais R$ 2,00 com a chave própria', 'sem marca, nada muda');
+  assert.equal(texto(celulas(linhaDe(mesa, ID.ana))[3]), 'R$ 18,40');
+  assert.equal(texto(celulas(linhaDe(mesa, ID.eva))[3]), '! R$ 50,00 · esgotadainclui estimativa');
+  const notasDaLista = [...painelEquipe(mesa).querySelectorAll('[data-layout] .custo-estimativa-nota')];
+  assert.deepEqual(notasDaLista.map(n => n.textContent), [NOTA], 'uma explicação abaixo da lista');
+  const cartao = mesa.doc.querySelector('[data-cartao="gasto"]');
+  assert.ok(texto(cartao).includes('R$ 24,50 de R$ 150inclui estimativa'), texto(cartao));
+  assert.ok(texto(cartao).includes('R$ 5,00 · inclui estimativa'), texto(cartao));
+  assert.deepEqual([...cartao.querySelectorAll('.custo-estimativa-nota')].map(n => n.textContent), [NOTA]);
+  assert.equal(cartao.querySelector('.mesa-medidor').getAttribute('aria-describedby'), 'equipe-gasto-estimativa');
+  assert.equal(mesa.$('equipe-gasto-estimativa').textContent, 'inclui estimativa');
+});
+
+test('P94 no celular: o cartão da própria pessoa não mostra o uso; com a marca só nela não há explicação solta abaixo da lista', async () => {
+  const gasto = {mes: '2026-11', gasto_brl: '12.00', teto_brl: '50.00', saldo_brl: '38.00', esgotada: false, inclui_estimativa: true};
+  const so = await abrirEquipe({...com([pessoa(ID.ana, 'Ana Lima', 'dono', {gasto}), RUI()]), desktop: false});
+  assert.equal(painelEquipe(so.mesa).querySelectorAll('[data-layout="cartoes"] .custo-estimativa-nota').length, 0);
+  const outro = await abrirEquipe({...com([ANA(), RUI({gasto})]), desktop: false});
+  assert.equal(painelEquipe(outro.mesa).querySelectorAll('[data-layout="cartoes"] .custo-estimativa-nota').length, 1);
+});
+
+test('P94 sem marca: a equipe e o gasto da redação não ganham texto nenhum; só a chave própria da redação marcada diz a marca na sua linha', async () => {
+  const sem = await abrirEquipe(com([ANA(), RUI()]));
+  assert.equal(painelEquipe(sem.mesa).querySelectorAll('.custo-estimativa-marca, .custo-estimativa-nota, .custo-estimativa-bloco').length, 0);
+  assert.equal(sem.mesa.doc.querySelector('[data-cartao="gasto"] .mesa-medidor').getAttribute('aria-describedby'), null);
+  const soChave = await abrirEquipe(com([ANA(), RUI()], {chave_propria: true, gasto_chave_propria_brl: '5.00', gasto_chave_propria_inclui_estimativa: true}));
+  const cartao = soChave.mesa.doc.querySelector('[data-cartao="gasto"]');
+  assert.ok(texto(cartao).includes('R$ 5,00 · inclui estimativa'));
+  assert.equal(cartao.querySelectorAll('.custo-estimativa-nota').length, 1);
+  assert.equal(cartao.querySelector('.mesa-medidor').getAttribute('aria-describedby'), null, 'a cota do serviço não leva a marca');
+});

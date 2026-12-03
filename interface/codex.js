@@ -323,7 +323,7 @@
     $('codex-conversa').replaceChildren(new Option('Nova conversa', ''),
       ...conversationList.map(c => {
         // depois da data, o valor da última análise: "· R$ 1,32" (a análise sem valor gravado não mostra número)
-        const ultima = window.Custo?.doRodada(c.custos, c.rodadas?.at(-1) || c.rodada), valorDela = ultima ? window.Custo.valor(ultima.custo_brl, ultima.abaixo_de_um_centavo) : '';
+        const ultima = window.Custo?.doRodada(c.custos, c.rodadas?.at(-1) || c.rodada), valorDela = ultima ? window.Custo.comMarca(window.Custo.valor(ultima.custo_brl, ultima.abaixo_de_um_centavo), ultima.inclui_estimativa) : '';
         const option = new Option(`${c.titulo} · ${badge(c)}${valorDela ? ` · ${valorDela}` : ''}`, c.id);
         option.dataset.titulo = c.titulo;
         return option;
@@ -528,9 +528,11 @@
       (groups.get(data.rodada) || currentGroup)?.actions.append(link);
     } else if (event.tipo === 'uso') {
       const tokens = (uso) => `entrada ${uso.entrada || 0}, saída ${uso.saida || 0}, cache ${uso.cache_leitura || 0}`;
-      window.Custo?.somarUso(data.custo_brl);   // o gasto até agora soma o custo de cada chamada; os tokens ficam nos detalhes técnicos
+      window.Custo?.somarUso(data.custo_brl, data.estimado);   // o gasto até agora soma o custo de cada chamada; os tokens ficam nos detalhes técnicos
       const reaisDaChamada = window.Custo ? window.Custo.valor(data.custo_brl, data.abaixo_de_um_centavo === true) : '';
-      $('codex-atividades').append(element('li', `Uso da API${data.etapa ? ' · ' + data.etapa : ''}: ${tokens(data.uso || {})} tokens · total da análise: ${tokens(data.total || {})}${reaisDaChamada ? ` · ${reaisDaChamada}` : ''}`));
+      const linhaDoUso = element('li', `Uso da API${data.etapa ? ' · ' + data.etapa : ''}: ${tokens(data.uso || {})} tokens · total da análise: ${tokens(data.total || {})}${reaisDaChamada ? ` · ${reaisDaChamada}` : ''}`);
+      window.Custo?.marcarUso(linhaDoUso, data.estimado);   // a chamada cortada no meio (estimada) nunca se lê como uso real
+      $('codex-atividades').append(linhaDoUso);
     } else if (event.tipo === 'retomada') {
       resumed = data;
       $('codex-atividades').append(element('li', resumeText(data)));

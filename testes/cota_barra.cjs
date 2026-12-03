@@ -148,3 +148,66 @@ test('folha de estilos: "dos quais" em 14 px muted logo abaixo do medidor (8 px 
   assert.ok(estilo.includes('.mesa-cota-dos-quais{margin:0;font-size:var(--text-md);line-height:1.25;color:var(--muted)}'));
   assert.ok(estilo.includes('#mesa-cota-chave-redacao .mesa-cota-rotulo{white-space:nowrap}'));
 });
+
+// P94: parte da soma pode ser a estimativa de chamadas cortadas no meio (inclui_estimativa nos blocos conta, organizacao e chave_propria de /api/cota)
+const NOTA = 'Uma chamada cortada no meio não informou o uso; o que foi enviado e o que já tinha chegado foram estimados para o limite não deixar passar.';
+const NOTA_EN = 'A call cut off partway did not report its usage; what was sent and what had already arrived were estimated so that it still counts against the limit.';
+const marcado = b => ({...b, inclui_estimativa: true});
+const visivel = (mesa, id) => (mesa.$(id).hidden ? null : mesa.$(id).textContent);
+
+test('P94: a cota do mês diz "inclui estimativa" em texto, com a explicação no cartão; o medidor e o cabeçalho a trazem como descrição', async () => {
+  const mesa = await abrir({mes: '2026-11', moeda: 'BRL', conta: marcado(bloco('18.40', '50.00', '31.60'))});
+  assert.equal(mesa.$('mesa-cota-valor').textContent, 'R$ 18,40 de R$ 50', 'o valor segue como era');
+  assert.equal(visivel(mesa, 'mesa-cota-estimativa'), 'inclui estimativa');
+  assert.equal(visivel(mesa, 'mesa-cota-nota'), NOTA);
+  assert.equal(mesa.$('mesa-cota-medidor').getAttribute('aria-label'), '37% da cota usada');
+  for (const id of ['mesa-cota-medidor', 'mesa-cota-cabecalho']) assert.equal(mesa.$(id).getAttribute('aria-describedby'), 'mesa-cota-estimativa mesa-cota-nota', id);
+  assert.equal(mesa.$('mesa-cota-cabecalho').textContent, 'R$ 18,40 de 50inclui estimativa');
+  assert.equal(mesa.$('mesa-cota-cabecalho').querySelectorAll('.custo-estimativa-marca').length, 1);
+});
+
+test('P94: sem a marca (ausente, falsa ou de outro tipo) o cartão e o cabeçalho ficam como sempre; a marca some quando a leitura seguinte não a traz', async () => {
+  for (const extra of [{}, {inclui_estimativa: false}, {inclui_estimativa: 'sim'}]) {
+    const mesa = await abrir({mes: '2026-11', moeda: 'BRL', conta: {...bloco('18.40', '50.00', '31.60'), ...extra}});
+    assert.equal(mesa.$('mesa-cota-estimativa').hidden, true); assert.equal(mesa.$('mesa-cota-nota').hidden, true);
+    assert.equal(mesa.$('mesa-cota-cabecalho').textContent, 'R$ 18,40 de 50');
+    for (const id of ['mesa-cota-medidor', 'mesa-cota-cabecalho']) assert.equal(mesa.$(id).getAttribute('aria-describedby'), null, id);
+  }
+  let atual = {mes: '2026-11', moeda: 'BRL', conta: marcado(bloco('18.40', '50.00', '31.60')), chave_propria: {conta_brl: '3.25', organizacao_brl: '12.00', inclui_estimativa: true}};
+  const mesa = await abrir(() => atual);
+  atual = {mes: '2026-12', moeda: 'BRL', conta: bloco('0.00', '50.00', '50.00'), chave_propria: {conta_brl: '0.00', organizacao_brl: '0.00'}};
+  mesa.janela.atualizarCotaBarra(true); await mesa.esperar(6);
+  assert.equal(mesa.$('mesa-cota-estimativa').hidden, true); assert.equal(mesa.$('mesa-cota-nota').hidden, true);
+  assert.equal(mesa.$('mesa-cota-chave').textContent, 'dos quais R$ 0,00 com a chave própria');
+  assert.equal(mesa.$('mesa-cota-chave-redacao-valor').textContent, 'R$ 0,00');
+  assert.equal(mesa.$('mesa-cota-medidor').getAttribute('aria-describedby'), null);
+});
+
+test('P94: vale a marca do bloco que o cartão mostra: a da instalação quando é a mais apertada, nunca a do outro bloco', async () => {
+  const daOrg = await abrir(comOrganizacao(bloco('10.00', '50.00', '40.00'), marcado(bloco('99.00', '100.00', '1.00'))));
+  assert.equal(daOrg.$('mesa-cota-rotulo').textContent, 'Cota da instalação'); assert.equal(visivel(daOrg, 'mesa-cota-estimativa'), 'inclui estimativa');
+  const daConta = await abrir(comOrganizacao(bloco('45.00', '50.00', '5.00'), marcado(bloco('60.00', '500.00', '440.00'))));
+  assert.equal(daConta.$('mesa-cota-estimativa').hidden, true); assert.equal(daConta.$('mesa-cota-nota').hidden, true);
+});
+
+test('P94: a chave própria marcada: "dos quais" leva a marca só quando a soma da pessoa também a leva; o total da redação a leva; a explicação aparece', async () => {
+  const base = (contaMarcada, chave) => ({mes: '2026-11', moeda: 'BRL', conta: contaMarcada ? marcado(bloco('18.40', '50.00', '31.60')) : bloco('18.40', '50.00', '31.60'), chave_propria: chave});
+  const pessoa = await abrir(base(true, {conta_brl: '3.25', inclui_estimativa: true}));
+  assert.equal(pessoa.$('mesa-cota-chave').textContent, 'dos quais R$ 3,25 com a chave própria · inclui estimativa');
+  assert.equal(pessoa.$('mesa-cota-medidor').getAttribute('aria-label'), '37% da cota usada, dos quais R$ 3,25 com a chave própria');
+  const soRedacao = await abrir(base(false, {conta_brl: '0.00', organizacao_brl: '12.00', inclui_estimativa: true}));
+  assert.equal(soRedacao.$('mesa-cota-chave').textContent, 'dos quais R$ 0,00 com a chave própria', 'a estimativa é de outra pessoa: a parte desta não a leva');
+  assert.equal(soRedacao.$('mesa-cota-chave-redacao-valor').textContent, 'R$ 12,00inclui estimativa');
+  assert.equal(soRedacao.$('mesa-cota-estimativa').hidden, true); assert.equal(visivel(soRedacao, 'mesa-cota-nota'), NOTA);
+  const semChaveMarcada = await abrir(base(true, {conta_brl: '3.25', organizacao_brl: '12.00'}));
+  assert.equal(semChaveMarcada.$('mesa-cota-chave').textContent, 'dos quais R$ 3,25 com a chave própria');
+  assert.equal(semChaveMarcada.$('mesa-cota-chave-redacao-valor').textContent, 'R$ 12,00');
+});
+
+test('P94 em inglês: a marca, a explicação e a parte da chave própria se traduzem; e voltam ao português', async () => {
+  const mesa = await abrir({mes: '2026-11', moeda: 'BRL', conta: marcado(bloco('18.40', '50.00', '31.60')), chave_propria: {conta_brl: '3.25', inclui_estimativa: true}}, 'en');
+  mesa.janela.I18N.aplicar(mesa.$('mesa-sidebar'));
+  assert.equal(mesa.$('mesa-cota-estimativa').textContent, 'includes an estimate');
+  assert.equal(mesa.$('mesa-cota-nota').textContent, NOTA_EN);
+  assert.equal(mesa.$('mesa-cota-chave').textContent, 'of which R$ 3,25 with the newsroom’s own key · includes an estimate');
+});

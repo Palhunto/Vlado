@@ -66,6 +66,15 @@ def _chave_propria(root, conta, da_redacao=False):
         return None
 
 
+def _chave_propria_estimada(root, conta, da_redacao=False):
+    """P94: whether that sum holds the estimate of a call cut mid-stream; False when the spend record cannot be read
+    (the sum is then None)."""
+    try:
+        return custo.chave_propria_com_estimativa(root, conta, da_redacao=da_redacao)
+    except (ValueError, OSError, KeyError):
+        return False
+
+
 def _tem_chave_propria(root, redacao, modo):
     """equipe-listar.chave_propria (Viga, with this file's owner's consent): whether the newsroom of the session has
     its own AI key saved now; presence only. False outside the piloto, where it never counts (P3c), without reading
@@ -84,10 +93,14 @@ def _listar(root, redacao, principal, gasto_da_redacao, modo=None):
     for pessoa in resposta['pessoas']:
         pessoa['gasto'] = _gasto(root, pessoa['id'])
         pessoa['gasto_chave_propria_brl'] = _chave_propria(root, pessoa['id'])  # apart: the 5 keys of 'gasto' stay
+        if _chave_propria_estimada(root, pessoa['id']):  # only when it does: 'gasto' says its own (inclui_estimativa)
+            pessoa['gasto_chave_propria_inclui_estimativa'] = True
     # The newsroom's spend only when the cost module counts it by newsroom: a number that adds newsrooms never goes.
     resposta['gasto'] = _gasto(root, principal['conta'], da_redacao=True) if gasto_da_redacao else None
     resposta['gasto_chave_propria_brl'] = (_chave_propria(root, principal['conta'], da_redacao=True)
                                            if gasto_da_redacao else None)
+    if gasto_da_redacao and _chave_propria_estimada(root, principal['conta'], da_redacao=True):
+        resposta['gasto_chave_propria_inclui_estimativa'] = True
     return resposta
 
 

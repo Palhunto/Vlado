@@ -87,7 +87,10 @@
     }
     ultimoLayout = desktop.matches ? 'tabela' : 'cartoes';
     raiz.corpoTabela.dataset.layout = ultimoLayout;
-    raiz.corpoTabela.replaceChildren(ultimoLayout === 'tabela' ? tabela(todas) : cartoes(todas));
+    const lido = [ultimoLayout === 'tabela' ? tabela(todas) : cartoes(todas)];
+    // P94: a explicação uma vez, abaixo da lista, quando alguma linha mostra a marca (no celular o cartão da própria pessoa não mostra o uso dela: ele está em Minha conta)
+    if (todas.some(p => (ultimoLayout === 'tabela' || !ehEu(p)) && (usoEstimado(p) || chaveEstimada(p)))) lido.push(notaDaEstimativa());
+    raiz.corpoTabela.replaceChildren(...lido);
   }
   const ehEu = pessoa => !!quemSou && pessoa.id === quemSou;
 
@@ -125,6 +128,10 @@
     if (mais > 0) celula.append(' ', t(mais === 1 ? 'e mais 1' : 'e mais {n}', {n: mais}));
     return celula;
   }
+  // P94: parte de um gasto pode ser a estimativa de chamadas cortadas no meio (gasto.inclui_estimativa; na chave própria, gasto_chave_propria_inclui_estimativa).
+  const usoEstimado = pessoa => pessoa.gasto?.inclui_estimativa === true;
+  const chaveEstimada = pessoa => pessoa.gasto_chave_propria_inclui_estimativa === true && Number(pessoa.gasto_chave_propria_brl) > 0 && mostrarChavePropria();
+  const notaDaEstimativa = () => { const p = no('p', 'conta-apoio custo-estimativa-bloco'); p.append(window.Custo.selo(), ': ', window.Custo.explicacao()); return p; };
   function celulaUso(pessoa) {
     const bloco = no('div', 'equipe-uso');
     const gasto = pessoa.gasto;
@@ -132,8 +139,9 @@
     const valor = reais(gasto.gasto_brl);
     if (gasto.esgotada) bloco.append(no('span', 'equipe-uso-esgotada', `! ${valor} · ${t('esgotada')}`));
     else bloco.append(no('span', 'conta-texto', valor));
+    if (usoEstimado(pessoa)) bloco.append(window.Custo.selo());
     // O que a chave própria da redação pagou por esta pessoa, "dos quais": o valor de cima já inclui essa parte, porque o teto da pessoa vale para as duas chaves (P40); só quando houve gasto.
-    if (Number(pessoa.gasto_chave_propria_brl) > 0 && mostrarChavePropria()) bloco.append(no('span', 'conta-apoio equipe-uso-propria', t('dos quais {valor} com a chave própria', {valor: reais(pessoa.gasto_chave_propria_brl)})));
+    if (Number(pessoa.gasto_chave_propria_brl) > 0 && mostrarChavePropria()) bloco.append(no('span', 'conta-apoio equipe-uso-propria', window.Custo.comMarca(t('dos quais {valor} com a chave própria', {valor: reais(pessoa.gasto_chave_propria_brl)}), chaveEstimada(pessoa))));
     if (pessoa.teto_mensal_brl) bloco.append(no('span', 'conta-apoio', t('teto {valor}', {valor: reais(pessoa.teto_mensal_brl, {centavos: false})})));
     return bloco;
   }
@@ -629,6 +637,7 @@
   }
 
   // --- gasto da redação e teto padrão -------------------------------------------------------------------------------------------------------
+  const linhaDaChaveEstimada = () => lista?.gasto_chave_propria_inclui_estimativa === true && mostrarChavePropria() && Number.isFinite(Number(lista?.gasto_chave_propria_brl ?? NaN));
   function desenharGasto() {
     const gasto = lista?.gasto;
     const partes = [];
@@ -637,14 +646,17 @@
       const valor = t('{gasto} de {teto}', {gasto: reais(usado), teto: reais(teto, {centavos: false})});
       const medidor = no('div', 'mesa-medidor'); medidor.setAttribute('role', 'img'); medidor.style.setProperty('--uso', `${esgotada ? 100 : pct}%`);
       medidor.setAttribute('aria-label', esgotada ? t('Cota do mês esgotada: {valor}', {valor}) : t('{pct}% da cota usada', {pct}));
-      partes.push(no('strong', 'conta-valor', valor), medidor, apoio('Cota da redação, definida por quem administra o serviço.'));
+      partes.push(no('strong', 'conta-valor', valor));
+      if (gasto.inclui_estimativa === true) { const selo = window.Custo.selo(); selo.id = 'equipe-gasto-estimativa'; medidor.setAttribute('aria-describedby', selo.id); partes.push(selo); }
+      partes.push(medidor, apoio('Cota da redação, definida por quem administra o serviço.'));
       // O gasto com a chave de IA própria da redação, em linha separada: não entra na cota do serviço acima (P40). Vem nulo quando o gasto da redação não vem ou o razão não pôde ser lido.
       const propria = lista?.gasto_chave_propria_brl;
       if (mostrarChavePropria() && propria !== null && propria !== undefined && Number.isFinite(Number(propria))) {
-        const linhaDaChave = window.Conta.linha(no('span', 'conta-texto', t('Chave própria da redação')), no('strong', 'conta-valor', reais(propria)));
+        const linhaDaChave = window.Conta.linha(no('span', 'conta-texto', t('Chave própria da redação')), no('strong', 'conta-valor', window.Custo.comMarca(reais(propria), lista.gasto_chave_propria_inclui_estimativa === true)));
         linhaDaChave.classList.add('equipe-chave-propria');
         partes.push(linhaDaChave, apoio('Pago pela chave da redação: não entra na cota do serviço.'));
       }
+      if (gasto.inclui_estimativa === true || linhaDaChaveEstimada()) partes.push(notaDaEstimativa());
     } else {
       partes.push(apoio('O gasto da redação aparece aqui quando o serviço passar a contá-lo por redação. O de cada pessoa está na tabela.'));
     }

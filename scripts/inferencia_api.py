@@ -64,17 +64,21 @@ class ErroIA(ValueError):
     recorded (``ServidorAPI._laco``) before the failure goes up. ``uso`` is ``None`` when the failure came before
     any answer (nothing billed to record); ``uso_desconhecido`` says the provider answered but reported no usage
     (recorded as unknown, never as zero); ``uso_parcial`` says the usage is what was known when the stream broke
-    (a lower bound). The message and the code are not touched by any of this.
+    (a lower bound). ``uso_estimado`` (``{'entrada_total', 'saida'}`` in tokens) goes with ``uso_desconhecido`` when the
+    provider reported nothing but the call is counted all the same, by an estimate that is marked as such and is never a
+    real usage (P94). The message and the code are not touched by any of this.
     """
 
     def __init__(self, mensagem: str, codigo: str | None = None, *, uso: dict | None = None, modelo: str | None = None,
-                 uso_parcial: bool = False, uso_desconhecido: bool = False, recusa_sem_custo: str | None = None):
+                 uso_parcial: bool = False, uso_desconhecido: bool = False, recusa_sem_custo: str | None = None,
+                 uso_estimado: dict | None = None):
         super().__init__(mensagem)
         self.codigo = codigo
         self.uso = uso
         self.modelo = modelo
         self.uso_parcial = uso_parcial
         self.uso_desconhecido = uso_desconhecido
+        self.uso_estimado = uso_estimado
         self.recusa_sem_custo = recusa_sem_custo  # a refusal before any output, in a category the provider's page does not list: no cost, and said
 
 
@@ -166,6 +170,24 @@ class Resposta:
     opaco: tuple = ()
     uso_parcial: bool = False  # cancelled mid-stream: ``uso`` is what was known then, a lower bound
     uso_desconhecido: bool = False  # cancelled and the provider reported nothing: unknown, not zero
+    uso_estimado: dict | None = None  # with the above: ``{'entrada_total', 'saida'}``, what the call is counted at (an estimate, P94)
+
+
+def uso_da_estimativa(estimativa, entrada_anterior=None) -> dict:
+    """The priced kinds of an estimated call. The cache: when the conversation had a call with a real usage (``entrada_anterior``, its whole input,
+    read from the last real ``api_uso`` recorded: ``codex_apuracao.entrada_de_referencia``), that input is counted as a cache read (it is what the
+    next call finds cached, ten times cheaper) and only what is new as full input; without one, everything is full input. Never above the total."""
+    total = max(0, int(estimativa['entrada_total']))
+    lidos = min(total, int(entrada_anterior)) if entrada_anterior and entrada_anterior > 0 else 0
+    return {'entrada': total, 'saida': max(0, int(estimativa['saida'])), 'cache_leitura': lidos,
+            'entrada_sem_cache': total - lidos}
+
+
+def entrada_total_do_uso(uso) -> int:
+    """The whole input of a real usage, cache included (Anthropic's ``entrada`` leaves the cache out; OpenAI's has it inside)."""
+    uso = uso or {}
+    soma = sum(v for k, v in uso.items() if k in ('entrada_sem_cache', 'cache_leitura', 'cache_escrita') and type(v) is int and v > 0)
+    return soma or (uso.get('entrada') if type(uso.get('entrada')) is int and uso['entrada'] > 0 else 0)
 
 
 def _ajustes(root: Path) -> Path:
@@ -593,7 +615,7 @@ class ServidorAPI:
                 self._emitir('item/completed', thread, item={'type': 'agentMessage', 'id': item,
                                                              'text': resposta.texto})
             self._emitir_uso(thread, turno, resposta.uso, resposta.modelo, propria,
-                             parcial=resposta.uso_parcial, desconhecido=resposta.uso_desconhecido)
+                             parcial=resposta.uso_parcial, desconhecido=resposta.uso_desconhecido, estimado=resposta.uso_estimado)
             if thread.cancelar.is_set():
                 return 'interrupted'
             if not chamadas:
@@ -605,12 +627,20 @@ class ServidorAPI:
                 self._podar_imagens(thread)
         raise ErroIA(f'Limite de {MAX_PASSOS} passos por etapa atingido sem resposta final.', codigo='passos')
 
-    def _emitir_uso(self, thread, turno, uso, modelo, propria, *, parcial=False, desconhecido=False, recusa_sem_custo=None):
+    def _emitir_uso(self, thread, turno, uso, modelo, propria, *, parcial=False, desconhecido=False, recusa_sem_custo=None,
+                    estimado=None):
         """Which key paid this call: the Mesa puts its cost on the newsroom's own entry or on the service's quota.
         ``usoParcial`` / ``usoDesconhecido`` only appear when true: a call whose usage is a lower bound, or not
         reported, is recorded as such and never priced as if it were exact. Without the model the provider reports, the
-        model of the turn (the stage's, step 4), else the conversation's: a call that fails is priced at the model it went to."""
+        model of the turn (the stage's, step 4), else the conversation's: a call that fails is priced at the model it went to.
+        ``estimado`` (P94): the provider reported nothing but the call is counted by this estimate; the event carries
+        ``usoEstimado`` and never ``usoDesconhecido`` or a real usage. The event has the estimate as all full input: what the
+        call finds cached is taken by ``Conversas._uso`` from the last real ``api_uso`` recorded in the conversation, which
+        survives a restart of the server."""
         extras = {}
+        if desconhecido and estimado:
+            uso, desconhecido = uso_da_estimativa(estimado), False  # all full input: the cache split is made where the records are (Conversas._uso)
+            extras['usoEstimado'] = True
         if parcial:
             extras['usoParcial'] = True
         if desconhecido:
@@ -625,7 +655,7 @@ class ServidorAPI:
         if erro.uso is None and not erro.uso_desconhecido and not erro.recusa_sem_custo:
             return  # the failure came before any answer: nothing was billed to record
         self._emitir_uso(thread, turno, erro.uso, erro.modelo, propria, parcial=erro.uso_parcial,
-                         desconhecido=erro.uso_desconhecido, recusa_sem_custo=erro.recusa_sem_custo)
+                         desconhecido=erro.uso_desconhecido, recusa_sem_custo=erro.recusa_sem_custo, estimado=erro.uso_estimado)
 
     def _ferramenta(self, thread, turno, chamada):
         chave = f'{thread.id}:{uuid.uuid4().hex}'
