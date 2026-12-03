@@ -680,6 +680,121 @@ class ConflitoTest(Base):
                 self.assertEqual(self.retrato(), inteiro)
                 self.assertFalse(apagamento.pendente(self.root, self.item))
 
+    def test_r2_a_origem_ou_o_destino_que_nao_e_do_item_espera_e_nada_se_move(self):
+        self.cair_depois_da(1)
+        caminho = self.root / apagamento.MANIFESTOS / f"{self.item['id']}.json"
+        bom = ler_json(caminho)
+        (origem, destino), resto = bom['raizes'][0], bom['raizes'][1:]
+        volume, (outro_caso, outra_conversa) = origem.split('/')[0], ('gama', 'd' * 32)
+        pares = {'sobe': ['../../fora', destino], 'sobe no meio': [f'{volume}/x/../../fora', destino], 'absoluta': ['/tmp/fora', destino],
+                 'unidade': ['C:/fora', destino], 'outro caso': [f'casos/{outro_caso}', destino],
+                 'rodadas de outro caso': [f'execucoes/{outro_caso}', destino], 'dentro do caso': ['casos/alpha/manifesto.json', destino],
+                 'a própria quarentena': [f'casos/{apagamento.QUARENTENA}/alpha.json', destino], 'a lixeira': ['lixeira/registro.json', destino],
+                 'conversa fora do formato': ['conversas/x', destino], 'vazia': ['', destino], 'catálogo': ['casos/catalogo.json', destino],
+                 'destino que sobe': [origem, f'{volume}/{apagamento.QUARENTENA}/{self.item["id"]}/../x'],
+                 'destino de outro volume': [origem, destino.replace(volume, 'conversas' if volume != 'conversas' else 'casos', 1)],
+                 'destino mais fundo': [origem, destino + '/x'], 'destino sem parte': [origem, destino.rsplit('/', 1)[0]],
+                 'destino de outro item': [origem, f'{volume}/{apagamento.QUARENTENA}/{"b" * 32}/0'], 'destino nulo': [origem, None]}
+        for nome, par in pares.items():
+            with self.subTest(nome=nome):
+                escrever_json(caminho, {**bom, 'raizes': [par, *resto]})
+                antes = self.tudo()
+                with self.assertLogs('vlado.apagamento', 'WARNING'):
+                    self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'por_ler': 1, 'esperam': 1})
+                self.assertEqual(self.tudo(), antes)
+                self.assertFalse((self.root.parent / 'fora').exists())
+        for nome, raizes in (('origem repetida', [[origem, destino], [origem, destino[:-1] + '9']]),
+                             ('destino repetido', [[origem, destino], [f'conversas/{outra_conversa}', destino]])):
+            with self.subTest(nome=nome):
+                escrever_json(caminho, {**bom, 'raizes': raizes})
+                with self.assertLogs('vlado.apagamento', 'WARNING'):
+                    self.assertEqual(apagamento.retomar(self.root)['por_ler'], 1)
+        for nome, item in (('caso fora do formato', {'caso': '../x'}), ('caso nulo', {'caso': None}), ('tipo', {'tipo': 'x'}),
+                           ('conversa que não é a dela', {'tipo': 'conversa', 'conversa': 'd' * 32}), ('rodada', {'tipo': 'rodada', 'rodada': 'R001'})):
+            with self.subTest(nome=nome):
+                escrever_json(caminho, {**bom, 'item': {**bom['item'], **item}})
+                with self.assertLogs('vlado.apagamento', 'WARNING'):
+                    self.assertEqual(apagamento.retomar(self.root)['por_ler'], 1)
+        escrever_json(caminho, bom)
+        self.assertEqual(apagamento.retomar(self.root)['desfeitos'], 1)
+
+    def test_r2_o_nome_que_se_le_como_padrao_nao_alcanca_a_quarentena_de_outro_item_nem_derruba_a_partida(self):
+        """O nome do arquivo entra na conferência do destino como está escrito. Lido como expressão regular, ``[a-f0-9]{32}``
+        valeria para a quarentena de QUALQUER item (e o original deste iria parar na pasta de outra apuração), e ``a(`` lançava
+        ``re.error``, que ninguém trata: a partida de todos caía."""
+        self.cair_depois_da(1)
+        do_item = ler_json(self.root / apagamento.MANIFESTOS / f"{self.item['id']}.json")['raizes'][0]
+        volume = do_item[0].split('/')[0]
+        self.assertEqual(volume, 'casos', 'controle: a primeira raiz do caso é a pasta dele')
+        for nome in ('[a-f0-9]{32}', 'a('):
+            escrever_json(self.root / apagamento.MANIFESTOS / f'{nome}.json', {
+                'item': {'id': nome, 'tipo': 'caso', 'caso': 'gama'}, 'fase': 'renomeando', 'raizes': [['casos/gama', do_item[1]]]})
+        with self.assertLogs('vlado.apagamento', 'WARNING'):
+            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'desfeitos': 1, 'por_ler': 2, 'esperam': 2})
+        self.assertFalse((self.root / 'casos/gama').exists(), 'o original não foi para a pasta de outra apuração')
+        self.assertEqual(self.retrato(), self.antes)
+        self.assertEqual(sorted(m['item']['id'] for m in self.manifestos()), ['[a-f0-9]{32}', 'a('], 'os dois esperam uma pessoa')
+
+    def test_r2_o_manifesto_de_todo_tipo_de_item_que_o_programa_grava_passa(self):
+        """Controle: o que ``apagar`` grava para caso, conversa e rodada se lê de volta."""
+        gravados, gravar = [], apagamento._gravar_manifesto
+
+        def lendo(root, manifesto):
+            gravar(root, manifesto)
+            gravados.append((manifesto['item']['tipo'], apagamento._ler_manifesto(apagamento._manifesto(root, manifesto['item']['id']))))
+        (self.root / 'casos/.aviso_sigilo').mkdir()
+        (self.root / 'casos/.aviso_sigilo/alpha.json').write_text('{}', encoding='utf-8')
+        itens = [lixeira.adicionar(self.root, 'rodada', 'alpha', 'Rodada', rodada='R001'),
+                 lixeira.adicionar(self.root, 'conversa', 'alpha', 'Conversa', conversa=CHAT, rodadas=['R001']), self.item]
+        with mock.patch.object(apagamento, '_gravar_manifesto', lendo):
+            for item in itens:
+                apagamento.apagar(self.root, item['id'], apagamento.alcance(self.root, item['id'])['confirmacao'], quem='Admin')
+        self.assertEqual([tipo for tipo, _ in gravados], [t for t in ('rodada', 'conversa', 'caso') for _ in range(2)])
+        self.assertIn('casos/.aviso_sigilo/alpha.json', [o for o, _ in gravados[-1][1]['raizes']])
+        self.assertEqual(self.retrato(), {})
+
+    def test_r2_um_manifesto_que_nao_se_desfaz_nao_segura_os_outros(self):
+        self.cair_depois_da(1)
+        inteiro_depois = {**self.antes}
+        for nome in ('0' * 32, 'f' * 32):  # before and after the good one, in the order they are read
+            (self.root / apagamento.MANIFESTOS / f'{nome}.json').write_text(json.dumps({
+                'item': {'id': nome, 'tipo': 'caso', 'caso': 'gama'}, 'fase': 'renomeando',
+                'raizes': [['../../fora', f'casos/{apagamento.QUARENTENA}/{nome}/0']]}), encoding='utf-8')
+            (self.root / 'casos' / apagamento.QUARENTENA / nome / '0').mkdir(parents=True)
+        with self.assertLogs('vlado.apagamento', 'WARNING'):
+            self.assertEqual(apagamento.retomar(self.root)['desfeitos'], 1)
+        self.assertEqual(self.retrato(), inteiro_depois)
+
+    def test_r2_o_valueerror_de_um_item_nao_segura_os_outros(self):
+        """A path that leaves the data folder (a quarantine that is a link) is a ValueError, and only of that item."""
+        self.cair_depois_da(1)
+        outro = '0' * 32
+        (self.root / apagamento.MANIFESTOS / f'{outro}.json').write_text(json.dumps({
+            'item': {'id': outro, 'tipo': 'caso', 'caso': 'gama'}, 'fase': 'renomeando',
+            'raizes': [['casos/gama', f'casos/{apagamento.QUARENTENA}/{outro}/0']]}), encoding='utf-8')
+        desfazer = apagamento._desfazer
+
+        def lanca(root, raizes):
+            if any('gama' in origem for origem, _ in raizes):
+                raise ValueError('Caminho fora do projeto')
+            desfazer(root, raizes)
+        with mock.patch.object(apagamento, '_desfazer', lanca), self.assertLogs('vlado.apagamento', 'WARNING'):
+            self.assertEqual(apagamento.retomar(self.root)['desfeitos'], 1)
+        self.assertEqual(self.retrato(), self.antes)
+        self.assertTrue((self.root / apagamento.MANIFESTOS / f'{outro}.json').exists())
+
+    def test_r2_as_listas_que_falham_num_item_nao_seguram_os_outros_e_a_partida_tenta_de_novo(self):
+        self.cair_depois_da(1)
+        outro = '0' * 32
+        (self.root / apagamento.MANIFESTOS / f'{outro}.json').write_text(json.dumps({
+            'item': {'id': outro, 'tipo': 'caso', 'caso': 'gama'}, 'fase': 'removendo', 'quem': 'x', 'raizes': [],
+            'resumo': {'conversas': [], 'rodadas': [], 'categorias': {}, 'totais': {}, 'confirmacao': 'a' * 64}}), encoding='utf-8')
+        with mock.patch.object(apagamento, '_concluir_registros', side_effect=PermissionError(13, 'x')), \
+                self.assertLogs('vlado.apagamento', 'WARNING'), self.assertRaises(PermissionError):
+            apagamento.retomar(self.root)
+        self.assertEqual(self.retrato(), self.antes, 'o outro item voltou, na mesma passada')
+        self.assertTrue((self.root / apagamento.MANIFESTOS / f'{outro}.json').exists())
+
     def test_cada_raiz_recriada_sozinha_vira_conflito(self):
         """Não só a primeira: a mutação que olha uma raiz só em ``_sobrou`` passava verde (Coruja)."""
         total = len([r for r in apagamento.alcance(self.root, self.item['id'])['raizes'] if (self.root / r).exists()])

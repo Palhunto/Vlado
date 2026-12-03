@@ -365,6 +365,22 @@ def _ler_estrito(caminho: Path):
     return _json(caminho.read_bytes())
 
 
+def _origens_do_item(item: dict) -> str:
+    """The pattern of the places the item's roots may have come from (and go back to): what ``_escopo`` gives, by the
+    item's kind. Limit: which conversations are of a whole case is in their files, so there only the form is checked."""
+    caso, tipo = item['caso'], item['tipo']
+    if not re.fullmatch(lixeira.ID_CASO, caso):
+        raise ValueError('caso do item fora do formato')
+    if tipo == 'caso':
+        de_apoio = rf'casos/\.(?!{QUARENTENA[1:]}/)[a-z_]{{1,40}}/{caso}\.json'  # one file by case, as the notice of secrecy
+        return rf'(?:casos|execucoes)/{caso}|{de_apoio}|conversas/{lixeira.ID_CONVERSA}'
+    if tipo == 'conversa' and re.fullmatch(lixeira.ID_CONVERSA, item['conversa']):
+        return rf'execucoes/{caso}/{lixeira.ID_RODADA}|conversas/{item["conversa"]}'
+    if tipo == 'rodada' and re.fullmatch(lixeira.ID_RODADA, item['rodada']):
+        return rf'execucoes/{caso}/{item["rodada"]}'
+    raise ValueError('tipo do item fora do esperado')
+
+
 def _ler_manifesto(caminho: Path, tentativas: int = 1) -> dict:
     """The manifest, checked: the one of its name, in a known phase, with every root it moved inside its own quarantine;
     in ``removendo``, with the confirmation the person gave (64 hex) and all that concluding reads. FileNotFoundError when
@@ -376,10 +392,18 @@ def _ler_manifesto(caminho: Path, tentativas: int = 1) -> dict:
             item, fase, raizes = manifesto['item'], manifesto['fase'], manifesto['raizes']
             if item['id'] != caminho.stem or fase not in FASES or not isinstance(raizes, list):
                 raise ValueError('manifesto fora do esperado')
-            proprias = [f'{volume}/{QUARENTENA}/{caminho.stem}/' for volume in VOLUMES]
+            proprias, vistos = _origens_do_item(item) if raizes else None, set()
             for origem, destino in raizes:
-                if not isinstance(origem, str) or not any(destino.startswith(p) for p in proprias):
+                if not isinstance(origem, str) or not isinstance(destino, str) or not re.fullmatch(proprias, origem):
+                    raise ValueError('raiz que não é do item')
+                # Its own quarantine, a number, in the volume it came from: no "..", no other folder. The name is taken
+                # as it is written: one that reads as a pattern would match another item's quarantine, or break the start.
+                if not re.fullmatch(rf'{origem.split("/")[0]}/{re.escape(QUARENTENA)}/{re.escape(caminho.stem)}/[0-9]{{1,6}}',
+                                    destino):
                     raise ValueError('raiz fora da quarentena do item')
+                if origem in vistos or destino in vistos:
+                    raise ValueError('raiz repetida')
+                vistos |= {origem, destino}
             if fase == 'removendo':
                 resumo = manifesto['resumo']
                 if not re.fullmatch(r'[0-9a-f]{64}', resumo['confirmacao']) or not isinstance(manifesto['quem'], str) or not (
@@ -908,9 +932,9 @@ def _remover_quarentena(root: Path, manifesto: dict) -> bool:
             raise OSError('a quarentena não saiu inteira')
         _manifesto(root, item_id).unlink(missing_ok=True)
         return True
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         log.warning('Apagamento definitivo %s: arquivos ainda não removidos (%s); a próxima partida conclui.',
-                    item_id, exc.strerror or exc)
+                    item_id, getattr(exc, 'strerror', None) or type(exc).__name__)
         return False
 
 
@@ -964,6 +988,7 @@ def retomar(root, *, segundo_plano: bool = False, espera: float | None = None) -
     # 'ilegiveis' (concluded without reading) is always 0 now; interface_pesquisa reads the key.
     resumo, pendentes = {'desfeitos': 0, 'concluidos': 0, 'orfas': 0, 'ilegiveis': 0, 'conflitos': 0, 'por_ler': 0,
                          'sem_par': 0, 'esperam': 0}, []
+    falhas: list = []
     with _trava(root, **({} if espera is None else {'espera': espera})):
         pasta = dentro(root, MANIFESTOS)
         nomes = sorted(n for n in _nomes(pasta) if n.endswith('.json'))  # OSError here stops it all: nothing was seen
@@ -991,15 +1016,19 @@ def retomar(root, *, segundo_plano: bool = False, espera: float | None = None) -
                         log.warning('Apagamento definitivo %s: parte do item não está no lugar nem na quarentena; o manifesto fica, '
                                     'nada é apagado, e o item espera uma pessoa (um volume pode não estar montado).', item_id)
                         continue
-                except OSError as exc:
+                    _limpar_quarentena_vazia(root, item_id)
+                    caminho.unlink(missing_ok=True)
+                    resumo['desfeitos'] += 1
+                except (OSError, ValueError) as exc:  # ValueError: a path that leaves the data folder (a quarantine that is a link)
                     log.warning('Apagamento definitivo %s: renomeação não desfeita (%s); a próxima partida tenta de novo.',
-                                item_id, exc.strerror or exc)
-                    continue
-                _limpar_quarentena_vazia(root, item_id)
-                caminho.unlink(missing_ok=True)
-                resumo['desfeitos'] += 1
+                                item_id, getattr(exc, 'strerror', None) or type(exc).__name__)
             else:
-                _concluir_registros(root, manifesto)
+                try:
+                    _concluir_registros(root, manifesto)
+                except (OSError, ValueError, KeyError, TypeError) as exc:  # one item never holds the others: raised at the end
+                    log.warning('Apagamento definitivo %s: catálogo, lixeira ou registro não concluídos (%s).', item_id, type(exc).__name__)
+                    falhas.append(exc)
+                    continue
                 pendentes.append(manifesto)
                 resumo['concluidos'] += 1
         try:
@@ -1009,14 +1038,17 @@ def retomar(root, *, segundo_plano: bool = False, espera: float | None = None) -
                 resumo['orfas'] += 1
                 log.warning('Apagamento definitivo: quarentena %s sem manifesto; nada dela é apagado: pode ser o original, e espera '
                             'uma pessoa.', item_id)
-        except OSError as exc:
-            log.warning('Apagamento definitivo: quarentena que não se lista (%s); nada dela é apagado.', exc.strerror or exc)
+        except (OSError, ValueError) as exc:
+            log.warning('Apagamento definitivo: quarentena que não se lista (%s); nada dela é apagado.',
+                        getattr(exc, 'strerror', None) or type(exc).__name__)
         resumo['esperam'] = resumo['por_ler'] + resumo['orfas'] + resumo['conflitos'] + resumo['sem_par']
     for manifesto in pendentes:
         if segundo_plano:
             _em_segundo_plano(root, manifesto)
         else:
             _remover_quarentena(root, manifesto)
+    if falhas:  # after everything else was done: the start tries again in the background, as before
+        raise falhas[0]
     return resumo
 
 
