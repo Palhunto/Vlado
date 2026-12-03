@@ -319,6 +319,11 @@ def _conflitos(root: Path) -> list[str]:
     return avisos
 
 
+def _dizer_avisos(manifesto: dict) -> None:
+    for linha in linhas_dos_avisos(manifesto.get('avisos'), NO_MANIFESTO_DO_PACOTE):
+        _dizer(f'Aviso: {linha}')
+
+
 def _dizer(texto: str) -> None:
     """A warning in the stderr. Never in the stdout (``criar --destino -`` writes the package there: with no stderr, print
     would use it), and never a reason for the backup to fail: the warning is in the package's manifest too."""
@@ -328,6 +333,43 @@ def _dizer(texto: str) -> None:
         print(texto, file=sys.stderr, flush=True)
     except (OSError, ValueError):
         pass  # closed, or whoever read it is gone
+
+
+# How each warning is said out loud (stderr of `criar`, log of the scheduled backup, `verificar`). Whole: what may keep the
+# accounts from being restored, and what waits for a person (already without the case). The others name a file or a folder,
+# and so the case: only the kind, how many and where the detail is (N2 of the Coruja on fd91262). By the text, because
+# `verificar` reads packages of any version: a text that is not exactly one of these is only counted.
+_ITEM = r'[a-f0-9]{32}'
+_QUARENTENA = r'(casos|conversas|execucoes|lixeira)/\.apagando'
+_APURACAO = r'apuração (?:conhecida|desconhecida)'
+_AVISOS_INTEIROS = [re.compile(padrao) for padrao in (
+    re.escape(f'{SEGREDOS}/{CHAVE_DAS_CONTAS}') + r' ficou de fora, com os segredos: [^\x00-\x1f\x7f]{1,300}',
+    r'acesso/' + re.escape(BANCO_DE_CONTAS) + r': (?:SQLite com falha no quick_check|SQLite ilegível|arquivo mudou durante a leitura|'
+    r'copiado sem o diário de escrita; as últimas mudanças de contas podem faltar)',
+    rf'apagamento em conflito: item {_ITEM} \([a-zA-Z]{{1,12}}, {_APURACAO}\): [^\x00-\x1f\x7f/]{{1,300}}',
+    rf'apagamento que espera uma pessoa: o manifesto do item {_ITEM} \({_APURACAO}\) [^\x00-\x1f\x7f/]{{1,300}}',
+    rf'apagamento que espera uma pessoa: \d{{1,6}} parte\(s\) do item {_ITEM} \({_APURACAO}\) [^\x00-\x1f\x7f/]{{1,300}}',
+    rf'apagamento que espera uma pessoa: a quarentena {_QUARENTENA}/{_ITEM} \({_APURACAO}\) [^\x00-\x1f\x7f/]{{1,300}}',
+    rf'a pasta {_QUARENTENA} não se lista \([A-Za-z]{{1,40}}\): [^\x00-\x1f\x7f/]{{1,300}}')]
+_AVISOS_POR_TIPO = [(re.compile(padrao, re.S), tipo) for padrao, tipo in (
+    (r'apagamento interrompido na renomeação .*', 'apagamento interrompido na renomeação: um item pode estar incompleto neste backup'),
+    (r'pasta de preparo abandonada, fora do backup: .*', 'pasta de preparo abandonada, fora do backup'),
+    (r'.*: arquivo mudou durante a leitura', 'arquivo que mudou durante a leitura, guardado como estava na última tentativa'),
+    (r'.*: (?:JSON ilegível|SQLite ilegível|SQLite com falha no quick_check)', 'arquivo que não passa na própria validação, guardado assim '
+                                                                           'mesmo'))]
+NO_MANIFESTO_DO_PACOTE = f'na lista "avisos" de {MANIFESTO}, dentro do pacote'
+
+
+def linhas_dos_avisos(avisos, onde: str) -> list[str]:
+    """What is said of the warnings, in order: the whole ones, then one line for each other kind."""
+    inteiros, contados = [], {}
+    for aviso in avisos if isinstance(avisos, list) else []:
+        if isinstance(aviso, str) and any(padrao.fullmatch(aviso) for padrao in _AVISOS_INTEIROS):
+            inteiros.append(f'{aviso.rstrip(".")}.')
+            continue
+        tipo = next((tipo for padrao, tipo in _AVISOS_POR_TIPO if isinstance(aviso, str) and padrao.fullmatch(aviso)), 'aviso de outro tipo')
+        contados[tipo] = contados.get(tipo, 0) + 1
+    return inteiros + [f'{quantos}x {tipo}. O detalhe está {onde}.' for tipo, quantos in contados.items()]
 
 
 def _marcadores(root: Path, pastas: tuple[str, ...]) -> list[str]:
@@ -510,10 +552,7 @@ def _escrever_pacote(root: Path, pacote: tarfile.TarFile, incluir_segredos: bool
         else:
             avisos.append(f'pasta de preparo abandonada, fora do backup: {abandonado}')
     if 'lixeira' in pastas:
-        for conflito in _conflitos(root):
-            avisos.append(conflito)
-            # Said out loud too, not only inside the manifest: in stderr, because `criar --destino -` writes the package to stdout.
-            _dizer(f'Aviso: {conflito}.')
+        avisos += _conflitos(root)
     if not incluir_segredos and (root / SEGREDOS / CHAVE_DAS_CONTAS).is_file():  # only whether it exists; never opened
         avisos.append(f'{SEGREDOS}/{CHAVE_DAS_CONTAS} ficou de fora, com os segredos: sem ela, os segundos fatores das contas '
                       'deste backup não abrem depois de restaurar. Guarde uma cópia dela junto dos segredos.')
@@ -691,7 +730,8 @@ def _gravar_arquivo(root: Path, destino: Path, nome: str, incluir_segredos: bool
 
 def criar(root: Path, destino: Path, incluir_segredos: bool = False, destinatarios: list[str] | None = None) -> Path:
     cifra = list(destinatarios or [])
-    arquivo, _ = _gravar_arquivo(Path(root), Path(destino), _nome(None, bool(cifra)), incluir_segredos, cifra, None)
+    arquivo, manifesto = _gravar_arquivo(Path(root), Path(destino), _nome(None, bool(cifra)), incluir_segredos, cifra, None)
+    _dizer_avisos(manifesto)
     return arquivo
 
 
@@ -1188,7 +1228,7 @@ def rodada(cfg: dict, root: Path | None = None) -> dict:
         descartados, aviso_retencao = [], str(exc)
     resultado = {'arquivo': nome, 'bytes': tamanho, 'arquivos_no_backup': len(manifesto['arquivos']),
                  'segredos_incluidos': manifesto['segredos_incluidos'], 'descartados': descartados,
-                 'avisos': manifesto['avisos'] + ([aviso_retencao] if aviso_retencao else []),
+                 'avisos': manifesto['avisos'] + ([aviso_retencao] if aviso_retencao else []), 'aviso_retencao': aviso_retencao,
                  'mudancas_apos_a_leitura': manifesto['mudancas_apos_a_leitura'],
                  'duracao_s': round(time.monotonic() - inicio, 1),
                  'disco_livre_gb': round(shutil.disk_usage(root / 'casos' if (root / 'casos').is_dir() else root).free / 1024 ** 3, 1)}
@@ -1207,6 +1247,13 @@ def _executar_rodada(cfg: dict) -> bool:
     _gravar_estado(cfg, erro=None, ultimo_sucesso_utc=_agora().isoformat(timespec='seconds'), ultimo=resultado)
     _log(f'ok: {resultado["arquivo"]} ({resultado["bytes"]} bytes, {resultado["arquivos_no_backup"]} arquivos, '
          f'{len(resultado["descartados"])} descartado(s) pela retenção, {len(resultado["avisos"])} aviso(s))')
+    # What the count alone does not say. The backup was made and sent: a warning does not make it fail.
+    retencao = resultado['aviso_retencao']
+    for linha in linhas_dos_avisos(resultado['avisos'][:-1] if retencao else resultado['avisos'],
+                                   f'em "ultimo.avisos" de {_estado_caminho(cfg).name}, na pasta de trabalho'):
+        _log(f'aviso: {linha}')
+    if retencao:
+        _log(f'aviso: a retenção não foi aplicada: {retencao[:400]}')
     _avisar(cfg, True)
     return True
 
@@ -1428,7 +1475,8 @@ def _resumo(manifesto: dict | None, membros) -> dict:
     return {'arquivos': sum(1 for m in membros if m.isfile() and m.name != MANIFESTO),
             'criado_em_utc': (manifesto or {}).get('criado_em_utc'), 'ambiente': (manifesto or {}).get('ambiente'),
             'pastas': (manifesto or {}).get('pastas'), 'segredos_incluidos': (manifesto or {}).get('segredos_incluidos'),
-            'hashes_conferidos': bool(manifesto and isinstance(manifesto.get('arquivos'), dict))}
+            'hashes_conferidos': bool(manifesto and isinstance(manifesto.get('arquivos'), dict)),
+            'avisos': linhas_dos_avisos((manifesto or {}).get('avisos'), NO_MANIFESTO_DO_PACOTE)}
 
 
 def _principal() -> int:
@@ -1461,7 +1509,8 @@ def _principal() -> int:
             if destinatarios:
                 raise ValueError('--cifrar-para não vale com --destino -; grave em uma pasta.')
             with tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz') as pacote:
-                _gravar(ROOT, pacote, args.incluir_segredos)
+                manifesto = _gravar(ROOT, pacote, args.incluir_segredos)
+            _dizer_avisos(manifesto)
         else:
             if not destinatarios:
                 print('Aviso: backup SEM cifra. Guarde-o cifrado e fora do servidor (--cifrar-para).', file=sys.stderr)
