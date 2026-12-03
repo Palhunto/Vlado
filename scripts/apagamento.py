@@ -972,7 +972,7 @@ def _remover_quarentena(root: Path, manifesto: dict) -> bool:
         # Without the manifest, what is left would wait for ever. The empty folder whose rmdir failed holds nothing: it
         # does not keep the manifest (P84 (a), R3), and the next start removes it.
         if any(not _quarentena_livre(root, f'{volume}/{QUARENTENA}/{item_id}') for volume in VOLUMES):
-            raise OSError('a quarentena não saiu inteira')
+            raise OSError(errno.ENOTEMPTY, 'a quarentena não saiu inteira')  # with strerror: the warning below says why
         _manifesto(root, item_id).unlink(missing_ok=True)
         return True
     except (OSError, ValueError) as exc:
