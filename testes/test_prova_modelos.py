@@ -17,7 +17,9 @@ from unittest import mock
 TESTES = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTES.parent / 'scripts'))
 from comum import escrever_json, ler_json  # noqa: E402
+import comum  # noqa: E402
 import linha_de_base as regua  # noqa: E402
+import provedor_anthropic  # noqa: E402
 import prova_modelos as prova  # noqa: E402
 
 HAIKU, SONNET = 'claude-haiku-5-5', 'claude-sonnet-5-5'
@@ -139,6 +141,104 @@ class TetoTest(Pasta):
         self.assertEqual((teto.gasto, ler_json(self.pasta / 'gasto.json')), (12, {'gasto_micro_brl': 12}))
 
 
+class TempoDoFilhoTest(Pasta):
+    """B: the process of another tree killed by the time limit: its spend is read, the batch stops, the result is written."""
+
+    def ensaio(self, gravar_gasto):
+        def rodar(argumentos, **_):
+            pedido = json.loads(Path(argumentos[-2]).read_text(encoding='utf-8'))
+            if pedido['so_conferir']:
+                Path(argumentos[-1]).write_text(json.dumps({'nome': pedido['cfg']['nome'], 'conferida': True}), encoding='utf-8')
+                return SimpleNamespace(returncode=0, stderr='')
+            if gravar_gasto:
+                Path(pedido['arquivo_gasto']).write_text(json.dumps({'gasto_micro_brl': 740000}), encoding='utf-8')
+            raise subprocess.TimeoutExpired(argumentos, 1, stderr='travou (sintético)')
+        lote = self.pasta / 'lote.json'
+        lote.write_text(json.dumps([{'nome': 'velha', 'modelos_por_etapa': {}, 'codigo': str(self.pasta / 'outra/scripts')},
+                                    {'nome': 'b', 'modelos_por_etapa': {}}]), encoding='utf-8')
+        with mock.patch.object(prova.subprocess, 'run', rodar), mock.patch('codex_apuracao.log'), mock.patch('sys.stdout'):
+            resultado = prova.main(['--lote', str(lote), '--teto-brl', '100', '--saida', str(self.pasta / 'saida'), '--simulado'])
+        self.assertEqual(ler_json(self.pasta / 'saida/resultado.json'), json.loads(json.dumps(resultado)))
+        self.assertEqual([c['estado'] for c in resultado['configuracoes']], ['erro_do_processo', 'nao_rodou'])
+        return resultado
+
+    def test_com_o_gasto_gravado_soma_e_para(self):
+        resultado = self.ensaio(True)
+        self.assertEqual(resultado['gasto_micro_brl'], 740000)
+        self.assertIn('(código tempo esgotado)', resultado['parou'])
+        self.assertIn('ao menos', resultado['parou'])
+
+    def test_sem_o_gasto_legivel_para_dizendo_que_nao_sabe(self):
+        resultado = self.ensaio(False)
+        self.assertEqual(resultado['gasto_micro_brl'], 0)
+        self.assertIn('não pôde ser lido', resultado['parou'])
+
+
+@unittest.skipUnless(shutil.which('git'), 'sem git')
+class CommitTest(Pasta):
+    """C: the commit of a tree only when the tree is the root of a repository; what is changed or loose in it is said."""
+
+    def repositorio(self, pasta):
+        (pasta / 'scripts').mkdir(parents=True)
+        (pasta / 'prompts').mkdir()
+        (pasta / 'scripts/comum.py').write_text('x = 1\n', encoding='utf-8')
+        (pasta / 'prompts/MESA.md').write_text('mesa\n', encoding='utf-8')
+        (pasta / 'precos_modelos.json').write_text('{}\n', encoding='utf-8')
+        git = ['git', '-C', str(pasta), '-c', 'user.name=prova', '-c', 'user.email=prova@exemplo.invalid', '-c', 'commit.gpgsign=false']
+        for comando in (['init', '-q'], ['add', '-A'], ['commit', '-q', '-m', 'arvore']):
+            subprocess.run([*git, *comando], check=True, capture_output=True)
+        return subprocess.run([*git, 'rev-parse', 'HEAD'], check=True, capture_output=True, text=True).stdout.strip()
+
+    def test_so_a_raiz_de_um_repositorio_da_o_commit(self):
+        raiz = self.pasta / 'arvore'
+        cabeca = self.repositorio(raiz)
+        self.assertEqual(prova._commit(raiz / 'scripts'), {'commit': cabeca, 'alterada': False})
+        # A loose copy inside that repository is not its commit.
+        dentro = raiz / 'copia'
+        shutil.copytree(raiz / 'scripts', dentro / 'scripts')
+        commit = prova._commit(dentro / 'scripts')
+        self.assertIsNone(commit['commit'])
+        self.assertIn('não é a raiz de um repositório git', commit['motivo'])
+        fora = self.pasta / 'solta'
+        shutil.copytree(raiz / 'scripts', fora / 'scripts')
+        self.assertEqual(prova._commit(fora / 'scripts'), {'commit': None, 'motivo': 'a árvore não está num repositório git'})
+
+    def test_o_que_muda_fora_do_commit(self):
+        raiz = self.pasta / 'arvore'
+        cabeca = self.repositorio(raiz)
+        (raiz / 'scripts/__pycache__').mkdir()
+        (raiz / 'scripts/__pycache__/comum.cpython-312.pyc').write_bytes(b'x')
+        self.assertEqual(prova._commit(raiz / 'scripts'), {'commit': cabeca, 'alterada': False})
+        for mudar, desfazer in (
+                (lambda: (raiz / 'scripts/novo.py').write_text('y = 2\n', encoding='utf-8'), lambda: (raiz / 'scripts/novo.py').unlink()),
+                (lambda: (raiz / 'prompts/OUTRO.md').write_text('z\n', encoding='utf-8'), lambda: (raiz / 'prompts/OUTRO.md').unlink()),
+                (lambda: (raiz / 'prompts/MESA.md').write_text('outra\n', encoding='utf-8'),
+                 lambda: (raiz / 'prompts/MESA.md').write_text('mesa\n', encoding='utf-8')),
+                (lambda: (raiz / 'precos_modelos.json').write_text('{"x": 1}\n', encoding='utf-8'),
+                 lambda: (raiz / 'precos_modelos.json').write_text('{}\n', encoding='utf-8'))):
+            mudar()
+            with self.subTest(alterada=True):
+                self.assertEqual(prova._commit(raiz / 'scripts'), {'commit': cabeca, 'alterada': True})
+            desfazer()
+        self.assertEqual(prova._commit(raiz / 'scripts'), {'commit': cabeca, 'alterada': False})
+
+
+class GastoDoFilhoTest(Pasta):
+    def test_so_um_inteiro_nao_negativo_e_gasto(self):
+        arquivo = self.pasta / 'gasto.json'
+        for valor in (-1, 'texto', '100', 1.5, True, None, [1]):
+            arquivo.write_text(json.dumps({'gasto_micro_brl': valor}), encoding='utf-8')
+            with self.subTest(valor=valor), self.assertRaises((ValueError, TypeError, KeyError)):
+                prova._ler_gasto(arquivo)
+        for conteudo in ('{}', '[1]', 'nada', ''):
+            arquivo.write_text(conteudo, encoding='utf-8')
+            with self.subTest(conteudo=conteudo), self.assertRaises((ValueError, TypeError, KeyError)):
+                prova._ler_gasto(arquivo)
+        for valor in (0, 740000):
+            arquivo.write_text(json.dumps({'gasto_micro_brl': valor}), encoding='utf-8')
+            self.assertEqual(prova._ler_gasto(arquivo), valor)
+
+
 class OrigemTest(Pasta):
     def test_modulo_de_outra_arvore_ja_carregado_e_recusado(self):
         caminho = list(sys.path)
@@ -248,6 +348,12 @@ class EnsaioTest(Pasta):
             self.assertTrue((saida / nome / 'saidas/achados/revisoes/r3_sintese').is_dir(), nome)
             self.assertTrue((saida / nome / 'saidas/codex_execucao.json').is_file(), nome)
         self.assertEqual(ler_json(saida / 'c/saidas/codex_execucao.json')['modelos_por_etapa'], C)
+        # E: what the round froze from the prompts of its data folder, in each line.
+        for linha in (base, c):
+            self.assertEqual((linha['mesa']['modo'], linha['mesa']['versao'], linha['mesa']['versao_prompts']),
+                             ('mesa', comum.VERSAO_MESA, comum.VERSAO_PROMPTS))
+            self.assertRegex(linha['mesa']['sha256'], '^[0-9a-f]{64}$')
+        self.assertIn(f'Instruções congeladas: modo mesa, MESA.md {comum.VERSAO_MESA} (sha256 ', texto)
         self.assertNotIn('modelos_por_etapa', ler_json(saida / 'base/saidas/codex_execucao.json'))
         # No key goes anywhere: not even the placeholder the rehearsal's server uses.
         for arquivo in saida.rglob('*'):
@@ -306,6 +412,66 @@ class EnsaioTest(Pasta):
         a, b = resultado['configuracoes']
         self.assertGreater(a['custo_micro_brl'], 0)
         self.assertEqual(resultado['gasto_micro_brl'], a['custo_micro_brl'] + b['custo_micro_brl'])
+
+    def chamadas_com(self, falha):
+        """The batch a, b with the provider of ``a`` raising ``falha`` at its 2nd call; (result, calls to the provider)."""
+        chamadas = []
+        gerar = provedor_anthropic.ProvedorAnthropic.gerar
+
+        def falhar(provedor, **pedido):
+            chamadas.append(pedido['modelo'])
+            if len(chamadas) == 2:
+                raise falha
+            return gerar(provedor, **pedido)
+        with mock.patch.object(provedor_anthropic.ProvedorAnthropic, 'gerar', falhar):
+            resultado, _ = self.ensaio([{'nome': 'a', 'modelos_por_etapa': {}}, {'nome': 'b', 'modelos_por_etapa': {}}])
+        return resultado, chamadas
+
+    def test_o_erro_com_uso_parcial_conta_e_para_o_lote_sem_chamada_depois(self):
+        parcial = prova.ErroIA('A resposta foi cortada no meio (sintético).', codigo='conexao', uso={'cache_escrita_5m': 100000, 'saida': 1000},
+                               uso_parcial=True)
+        resultado, chamadas = self.chamadas_com(parcial)
+        self.assertEqual(len(chamadas), 2)  # nothing after the failed call
+        self.assertEqual([c['estado'] for c in resultado['configuracoes']], ['erro', 'nao_rodou'])
+        self.assertIn('sem uso conhecido por inteiro', resultado['parou'])
+        # 100 thousand written at US$ 2.50 and a thousand out at 10, at 5.5 reais: R$ 1.43 at least, in the spend
+        self.assertGreaterEqual(resultado['gasto_micro_brl'], 1_430_000)
+
+    def test_o_erro_inesperado_para_o_lote_sem_chamada_depois(self):
+        resultado, chamadas = self.chamadas_com(KeyError('inesperado (sintético)'))
+        self.assertEqual(len(chamadas), 2)
+        self.assertEqual([c['estado'] for c in resultado['configuracoes']], ['erro', 'nao_rodou'])
+        self.assertIn('erro inesperado', resultado['parou'])
+
+    def test_a_rodada_sem_fim_para_o_lote(self):
+        """A: past its waiting time, a call may still be in the air and be billed later; the batch stops and says 'at least'."""
+        with mock.patch.object(prova, '_aguardar', side_effect=TimeoutError('A rodada passou do tempo de espera.')):
+            resultado, saida = self.ensaio([{'nome': 'a', 'modelos_por_etapa': {}}, {'nome': 'b', 'modelos_por_etapa': {}}])
+        a, b = resultado['configuracoes']
+        self.assertEqual((a['estado'], a['gasto_ao_menos'], b['estado']), ('sem_fim', True, 'nao_rodou'))
+        self.assertIn('pode estar no ar', resultado['parou'])
+        self.assertIn('Gasto: ao menos o registrado', (saida / 'tabela.md').read_text(encoding='utf-8'))
+
+    def test_a_copia_das_saidas_que_falha_nao_derruba_a_rodada_paga(self):
+        """The round is paid: its line goes out with a warning, its cost stays in the batch, and the batch goes on."""
+        copiar = prova.shutil.copytree
+        vezes = []
+
+        def falhar_a_primeira(origem, destino, *args, **kwargs):
+            if Path(destino).name == 'saidas':  # the copy of a round's outputs; the rehearsal's own copies go through
+                vezes.append(destino)
+                if len(vezes) == 1:
+                    raise OSError('disco cheio (sintético)')
+            return copiar(origem, destino, *args, **kwargs)
+        with mock.patch.object(prova.shutil, 'copytree', falhar_a_primeira):
+            resultado, saida = self.ensaio([{'nome': 'a', 'modelos_por_etapa': {}}, {'nome': 'b', 'modelos_por_etapa': {}}])
+        a, b = resultado['configuracoes']
+        self.assertEqual((a['estado'], b['estado']), ('concluido', 'concluido'))
+        self.assertEqual(a['aviso'], 'Saídas da rodada não copiadas: OSError.')
+        self.assertGreater(a['custo_micro_brl'], 0)
+        self.assertEqual(resultado['gasto_micro_brl'], a['custo_micro_brl'] + b['custo_micro_brl'])
+        self.assertFalse((saida / 'a/saidas').exists())
+        self.assertTrue((saida / 'b/saidas/codex_execucao.json').is_file())
 
     def test_o_erro_sem_uso_conhecido_para_o_lote(self):
         with mock.patch.object(regua, 'Cliente', cliente_que({'chamada': 2, 'erro': RuntimeError('a conexão caiu (sintético)')})):

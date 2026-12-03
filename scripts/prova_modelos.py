@@ -241,7 +241,8 @@ def rodar_uma(root, caso, pergunta, nome, por_etapa, criar_provedor, classe, sai
         run = ctx.get('run')
         situacao = ctx['meta'].get('situacao') or {}
         linha.update(estado=conversa['estado'], rodada=run.name if run else None,
-                     situacao={k: situacao.get(k) for k in ('codigo', 'causa', 'mensagem')} if situacao else None)
+                     situacao={k: situacao.get(k) for k in ('codigo', 'causa', 'mensagem')} if situacao else None,
+                     mesa=ctx['meta'].get('instrucoes'))  # what the round froze from the prompts of its data folder
         if run:
             micro, modelos = custo.custo_da_rodada(run)
             linha.update(custo_micro_brl=micro, modelos=sorted(modelos), por_etapa=custo_por_etapa(root, run))
@@ -251,7 +252,9 @@ def rodar_uma(root, caso, pergunta, nome, por_etapa, criar_provedor, classe, sai
                 except OSError as exc:  # the round is paid: its line goes out all the same
                     linha['aviso'] = f'Saídas da rodada não copiadas: {type(exc).__name__}.'
     except TimeoutError as exc:
-        linha.update(estado='sem_fim', motivo=str(exc))
+        linha.update(estado='sem_fim', motivo=str(exc), gasto_ao_menos=True)
+        teto.parar = ('a rodada passou do tempo de espera com uma chamada que pode estar no ar e ser cobrada depois: o gasto é ao '
+                      'menos o registrado.')
     finally:
         manager.close()
         limite = time.monotonic() + 60
@@ -287,8 +290,15 @@ def tabela(resultado) -> str:
                    ensure_ascii=False) if item['modelos_por_etapa'] else 'nenhum (o da conversa em todas)')]
         if item.get('codigo'):
             linhas.append(f'Árvore: {item["codigo"]}')
-        if item.get('arvore'):
+        if item.get('arvore') and item['arvore'].get('commit'):
             linhas.append(f'Commit: {item["arvore"]["commit"]}' + (' (com mudanças fora do commit)' if item['arvore']['alterada'] else ''))
+        elif item.get('arvore'):
+            linhas.append(f'Commit: nenhum ({item["arvore"]["motivo"]})')
+        if item.get('mesa'):
+            linhas.append(f'Instruções congeladas: modo {item["mesa"].get("modo")}, MESA.md {item["mesa"].get("versao")} '
+                          f'(sha256 {item["mesa"].get("sha256")}), prompts {item["mesa"].get("versao_prompts")}')
+        if item.get('gasto_ao_menos'):
+            linhas.append('Gasto: ao menos o registrado (a rodada parou com uma chamada que pode estar no ar).')
         if item.get('motivo') or item.get('situacao'):
             linhas.append('Motivo: ' + (item.get('motivo') or (item['situacao'] or {}).get('mensagem') or ''))
         if 'custo_micro_brl' in item:
@@ -321,18 +331,30 @@ def _ensaio_raiz(pasta, nome, modelos):
     return root, regua.CASO, regua.PERGUNTA, regua
 
 
-def _commit(pasta) -> dict | None:
-    """{'commit', 'alterada'} of the git tree of ``pasta``; None when it is not one (a copy, say)."""
+def _commit(pasta) -> dict:
+    """The commit of the tree whose ``scripts`` is ``pasta``: {'commit', 'alterada'} when that tree is itself the root of a
+    git repository (a worktree or a clone), else {'commit': None, 'motivo'}. A copy inside another repository is not that
+    repository's commit. ``alterada``: a tracked file of the tree changed after the commit, or a file git does not track in
+    scripts/ or prompts/ (it would be imported or frozen); __pycache__ and what .gitignore leaves out do not count."""
+    arvore = Path(pasta).resolve().parent
+    git = ['git', '-C', str(arvore)]
     try:
-        cabeca = subprocess.run(['git', '-C', str(pasta), 'rev-parse', 'HEAD'], capture_output=True, text=True, timeout=60)
-        if cabeca.returncode:
-            return None
-        # tracked files changed after the commit; a file git does not track (a __pycache__) is not the code that ran
-        estado = subprocess.run(['git', '-C', str(pasta), 'status', '--porcelain', '--untracked-files=no', '--', '.'], capture_output=True,
-                                text=True, timeout=60)
+        topo = subprocess.run([*git, 'rev-parse', '--show-toplevel'], capture_output=True, text=True, timeout=60)
+        if topo.returncode:
+            return {'commit': None, 'motivo': 'a árvore não está num repositório git'}
+        if Path(topo.stdout.strip()).resolve() != arvore:
+            return {'commit': None, 'motivo': f'a árvore não é a raiz de um repositório git (worktree ou clone): está dentro de {topo.stdout.strip()}'}
+        cabeca = subprocess.run([*git, 'rev-parse', 'HEAD'], capture_output=True, text=True, timeout=60)
+        mudados = subprocess.run([*git, 'status', '--porcelain', '--untracked-files=no'], capture_output=True, text=True, timeout=60)
+        soltos = subprocess.run([*git, 'status', '--porcelain', '--untracked-files=all', '--', 'scripts', 'prompts'],
+                                capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
-        return None
-    return {'commit': cabeca.stdout.strip(), 'alterada': bool(estado.stdout.strip()) or bool(estado.returncode)}
+        return {'commit': None, 'motivo': 'git não respondeu'}
+    if cabeca.returncode:
+        return {'commit': None, 'motivo': 'o repositório não tem commit'}
+    novos = [linha for linha in soltos.stdout.splitlines() if linha.startswith('??') and '__pycache__/' not in linha]
+    return {'commit': cabeca.stdout.strip(),
+            'alterada': bool(mudados.stdout.strip()) or bool(novos) or bool(mudados.returncode or soltos.returncode)}
 
 
 def uma(cfg, padrao, saida, limite_micro, gasto_micro, simulado, so_conferir=False, arquivo_gasto=None) -> dict:
@@ -391,22 +413,27 @@ def _filho(cfg, padrao, saida, limite_micro, gasto_micro, simulado, so_conferir=
         pedido = {'cfg': {**cfg, 'modelos_por_etapa': dict(cfg['modelos_por_etapa'])}, 'padrao': padrao, 'saida': str(saida),
                   'limite': limite_micro, 'gasto': gasto_micro, 'simulado': simulado, 'so_conferir': so_conferir, 'arquivo_gasto': str(gasto)}
         entrada.write_text(json.dumps(pedido, ensure_ascii=False), encoding='utf-8')
-        processo = subprocess.run([sys.executable, '-X', 'utf8', str(Path(__file__).resolve()), '--filho', str(entrada), str(resposta)],
-                                  capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=ESPERA + 600)
+        try:
+            processo = subprocess.run([sys.executable, '-X', 'utf8', str(Path(__file__).resolve()), '--filho', str(entrada), str(resposta)],
+                                      capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=ESPERA + 600)
+            codigo, saiu = processo.returncode, processo.stderr
+        except subprocess.TimeoutExpired as exc:  # killed by the time limit: the same as a process that died
+            codigo, saiu = 'tempo esgotado', exc.stderr if isinstance(exc.stderr, str) else ''
         if resposta.is_file():
             try:
                 return json.loads(resposta.read_text(encoding='utf-8'))
             except (OSError, ValueError):
                 pass
-        erro = _ultima_linha(processo.stderr)
+        erro = _ultima_linha(saiu or '')
         if so_conferir:
             raise ValueError(f'{cfg["nome"]} ({cfg["codigo"]}): {erro}')
         # The process died: what it spent is what it wrote after its last call; without it, nothing can be known. Either way
         # the batch stops.
         try:
-            gastou, parou = _ler_gasto(gasto), f'o processo da outra árvore terminou sem resposta (código {processo.returncode}).'
+            gastou, parou = _ler_gasto(gasto), (f'o processo da outra árvore terminou sem resposta (código {codigo}); o gasto é ao menos o '
+                                                'que ele gravou: a chamada que estava no ar não está nele.')
         except (OSError, ValueError, KeyError, TypeError):
-            gastou, parou = gasto_micro, (f'o processo da outra árvore terminou sem resposta (código {processo.returncode}) e o gasto '
+            gastou, parou = gasto_micro, (f'o processo da outra árvore terminou sem resposta (código {codigo}) e o gasto '
                                           'dele não pôde ser lido: não se sabe quanto o provedor cobrou.')
         return {'nome': cfg['nome'], 'modelos_por_etapa': dict(cfg['modelos_por_etapa']), 'codigo': cfg['codigo'], 'estado': 'erro_do_processo',
                 'motivo': erro, 'gasto_micro_brl': max(gastou, gasto_micro), 'teto_atingido': False, 'parou': parou}
