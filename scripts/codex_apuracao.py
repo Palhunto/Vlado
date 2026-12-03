@@ -1151,8 +1151,14 @@ class Conversas:
         ctx = self.contexts[identifier]
         try:
             rpc = self._start()
-            # A conversation keeps its model; new ones use the model configured for the API.
-            modelo = ctx['meta'].get('modelo') or rpc.call('model/list', {})['data'][0]['model']
+            # A conversation keeps its model; new ones use the model configured for the API, and freeze the model of each
+            # stage when the API has one (step 4): a resumed or continued conversation keeps them, an old one has none.
+            modelo = ctx['meta'].get('modelo')
+            if not modelo:
+                catalogo = rpc.call('model/list', {})['data'][0]
+                modelo = catalogo['model']
+                if catalogo.get('modelosPorEtapa'):
+                    ctx['meta']['modelos_por_etapa'] = dict(catalogo['modelosPorEtapa'])
             run = ctx['run'] if retomada else self._freeze(identifier, question)
             if ctx.get('cancel'):
                 self._finish(identifier, 'interrompido')
@@ -1175,7 +1181,9 @@ class Conversas:
             ctx['meta']['estado'] = 'executando'
             self._save(identifier)
             self._event(identifier, 'escopo', {**{k: ctx['meta'][k] for k in ('caso', 'rodada', 'corpus_id', 'modelo')},
-                                               'instrucoes': ctx['meta'].get('instrucoes')})
+                                               'instrucoes': ctx['meta'].get('instrucoes'),
+                                               **({'modelos_por_etapa': ctx['meta']['modelos_por_etapa']}
+                                                  if ctx['meta'].get('modelos_por_etapa') else {})})
             self._execute_stages(identifier, question, rpc)
         except trava_cadastro.TravaInterrompida as exc:
             # Cancelled, or the Mesa is shutting down, while waiting to freeze: nothing was frozen.
@@ -1245,6 +1253,8 @@ class Conversas:
                          'approvalPolicy': 'on-request'}
                 if ctx.get('redacao_da_chave'):
                     turno['redacao'] = ctx['redacao_da_chave']  # the newsroom's own key, when it has one
+                if (ctx['meta'].get('modelos_por_etapa') or {}).get(stage):
+                    turno['model'] = ctx['meta']['modelos_por_etapa'][stage]
                 result = rpc.call('turn/start', turno)
                 with self.lock:
                     if ctx['busy']:
@@ -1532,6 +1542,7 @@ class Conversas:
                         'comparativo': pipeline.comparativo_recibo if pipeline else None,
                         'uso_tokens': dict(ctx['meta'].get('uso_tokens') or {}),
                         'modelos_informados': list(ctx['meta'].get('modelos_informados') or []),
+                        **({'custo_por_etapa': custo.custo_por_etapa(self.root, ctx['run'])} if ctx['meta'].get('modelos_por_etapa') else {}),
                         'conferencia_humana': 'nao_realizada', 'revisao_ia_independente': False,
                         'contaminacao_conhecida': ('retorno humano selecionado presente no contexto da conversa; '
                             'nao e geracao experimental limpa' if ctx['meta'].get('retorno_humano_no_contexto')

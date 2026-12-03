@@ -444,6 +444,44 @@ def custo_da_rodada(run: Path):
     return micro, modelos
 
 
+def custo_por_etapa(root, run: Path) -> dict:
+    """The cost report of a round with a model per stage: per stage, its models, calls, reais and calls in the high tier;
+    and each change of model, with what the first call of the new model wrote in its cache (the prefix the change rewrote,
+    plus that call's new turn, which would be written anyway) and what that writing cost. Unreadable records are left out."""
+    etapas, trocas, anterior = {}, [], None
+    for caminho in sorted((Path(run) / 'saidas').glob('api_uso_*.json')):
+        try:
+            registro = ler_json(caminho)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(registro, dict) or not isinstance(registro.get('modelo'), str):
+            continue
+        modelo, gasto = registro['modelo'], registro.get('custo') if isinstance(registro.get('custo'), dict) else {}
+        etapa = registro.get('etapa') if isinstance(registro.get('etapa'), str) else None
+        micro = gasto.get('micro_brl') if type(gasto.get('micro_brl')) is int and gasto['micro_brl'] >= 0 else 0
+        dados = etapas.setdefault(etapa or 'sem_etapa', {'modelos': [], 'chamadas': 0, 'micro_brl': 0, 'chamadas_faixa_alta': 0})
+        if modelo not in dados['modelos']:
+            dados['modelos'].append(modelo)
+        dados['chamadas'] += 1
+        dados['micro_brl'] += micro
+        dados['chamadas_faixa_alta'] += gasto.get('faixa') == 'alta'
+        if anterior is not None and modelo != anterior:
+            tokens = uso_normalizado(registro.get('uso') if isinstance(registro.get('uso'), dict) else {})
+            escritas = {k: n for k, n in tokens.items() if ESCRITA.fullmatch(k)}
+            troca = {'etapa': etapa, 'de': anterior, 'para': modelo, 'tokens_regravados': sum(escritas.values())}
+            try:
+                valor = preco(root, modelo)[1]
+                taxa = Decimal(str(gasto['cambio_brl_por_usd']))
+                if valor is not None:  # at the tier the whole call paid
+                    usd = custo_usd(escritas, faixa(valor, tokens)[0])
+                    troca['micro_brl_regravado'] = int((usd * taxa * MICRO).to_integral_value(ROUND_HALF_UP))
+            except (OSError, ValueError, KeyError, ArithmeticError):
+                pass  # the tokens are said; the value, when the table cannot be read, is not
+            trocas.append(troca)
+        anterior = modelo
+    return {'etapas': etapas, 'trocas': trocas}
+
+
 def historico_do_caso(root, caso, tipo, modelo, rodadas=None) -> list:
     """Costs (micro-reais) of the latest finished analyses of ``caso`` of the same kind (``pergunta`` or
     ``complemento``) and the same model, newest first, at most HISTORICO_MAXIMO. Only this case's rounds count:

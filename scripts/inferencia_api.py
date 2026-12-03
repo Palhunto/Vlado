@@ -111,11 +111,31 @@ def mapear_erro(exc: Exception) -> ErroIA:
     return ErroIA('Falha na API: ' + seguro(exc))
 
 
+# The stages that may have a model of their own (fluxo_codex.ETAPAS; the comparison keeps the conversation's model).
+ETAPAS_COM_MODELO = ('inventario', 'plano', 'busca', 'geracao_inicial', 'revisao', 'sintese')
+
+
 @dataclass(frozen=True)
 class Inferencia:
     provedor: str
     modelo: str
     max_tokens: int
+    modelos_por_etapa: tuple = ()  # ((etapa, modelo), ...): only the stages that do not use ``modelo``; Anthropic only
+
+
+def modelos_por_etapa(valor, provedor) -> tuple:
+    """``{etapa: modelo | null}`` -> ((etapa, modelo), ...) in the order of the stages; ValueError for anything else. A
+    stage left out or null uses the conversation's model. Only for Anthropic: the OpenAI integration keeps one model."""
+    if valor is None or valor == {}:
+        return ()
+    if not isinstance(valor, dict) or set(valor) - set(ETAPAS_COM_MODELO):
+        raise ValueError('modelos_por_etapa: um objeto com etapas de ' + ', '.join(ETAPAS_COM_MODELO) + '.')
+    if any(m is not None and (not isinstance(m, str) or not m.strip() or len(m) > 100) for m in valor.values()):
+        raise ValueError('modelos_por_etapa: o modelo de cada etapa é o nome de um modelo, ou null para o da conversa.')
+    escolhidos = tuple((e, valor[e].strip()) for e in ETAPAS_COM_MODELO if valor.get(e) is not None)
+    if escolhidos and provedor != 'anthropic':
+        raise ValueError('Modelo por etapa só com a Anthropic; com a OpenAI a conversa usa um modelo só.')
+    return escolhidos
 
 
 @dataclass(frozen=True)
@@ -151,7 +171,7 @@ def ler_inferencia(root: Path) -> Inferencia:
             raise ErroIA('ajustes/inferencia.json ilegível; salve o provedor novamente na Mesa.') from exc
         if not isinstance(ajustes, dict):
             raise ErroIA('ajustes/inferencia.json deve conter um objeto JSON; salve o provedor novamente na Mesa.')
-        config = {**config, **{k: v for k, v in ajustes.items() if k in ('provedor', 'modelo_preferido')}}
+        config = {**config, **{k: v for k, v in ajustes.items() if k in ('provedor', 'modelo_preferido', 'modelos_por_etapa')}}
     provedor = config.get('provedor')
     if provedor not in MODELOS_PADRAO:
         raise ErroIA('provedor em configuracao.json deve ser "anthropic" ou "openai".')
@@ -163,7 +183,11 @@ def ler_inferencia(root: Path) -> Inferencia:
     limite = config.get('max_tokens_saida', MAX_TOKENS_PADRAO)
     if type(limite) is not int or limite < 1:
         raise ErroIA('max_tokens_saida em configuracao.json deve ser um inteiro positivo.')
-    return Inferencia(provedor, modelo.strip(), limite)
+    try:
+        por_etapa = modelos_por_etapa(config.get('modelos_por_etapa'), provedor)
+    except ValueError as exc:
+        raise ErroIA(f'{exc} Corrija configuracao.json ou salve a configuração de novo na Mesa.') from exc
+    return Inferencia(provedor, modelo.strip(), limite, por_etapa)
 
 
 def resumo_inferencia(root: Path) -> dict:
@@ -178,12 +202,13 @@ def resumo_inferencia(root: Path) -> dict:
     return {'provedor': inferencia.provedor, 'modelo': inferencia.modelo,
             'modelo_preferido': ajustes.get('modelo_preferido') if 'modelo_preferido' in ajustes else None,
             'max_tokens_saida': inferencia.max_tokens, 'modelos_padrao': dict(MODELOS_PADRAO),
+            'modelos_por_etapa': dict(inferencia.modelos_por_etapa),
             'modelos_permitidos': permitidos, 'chaves': segredos.resumo(root)}
 
 
 def salvar_inferencia(root: Path, dados: dict) -> dict:
     """Validate everything first, then save the key (if any) and the provider/model choice."""
-    if not isinstance(dados, dict) or set(dados) - {'provedor', 'modelo_preferido', 'chave', 'remover_chave'}:
+    if not isinstance(dados, dict) or set(dados) - {'provedor', 'modelo_preferido', 'modelos_por_etapa', 'chave', 'remover_chave'}:
         raise ValueError('Campos de configuração inválidos.')
     provedor = dados.get('provedor')
     if provedor not in MODELOS_PADRAO:
@@ -196,16 +221,30 @@ def salvar_inferencia(root: Path, dados: dict) -> dict:
         raise ValueError('Chave de API em formato inválido: cole somente a chave, sem espaços (20 a 300 caracteres).')
     if type(dados.get('remover_chave', False)) is not bool:
         raise ValueError('Indicação de remoção da chave inválida.')
+    if 'modelos_por_etapa' in dados:
+        por_etapa = modelos_por_etapa(dados['modelos_por_etapa'], provedor)
+    else:  # a panel that does not send it keeps what was saved, while the provider is Anthropic
+        try:
+            anterior = ler_json(_ajustes(root)).get('modelos_por_etapa') if _ajustes(root).is_file() else None
+        except (OSError, ValueError, AttributeError):
+            anterior = None
+        try:
+            por_etapa = modelos_por_etapa(anterior, provedor) if provedor == 'anthropic' else ()
+        except ValueError:
+            por_etapa = ()
     import custo
     # Only a model of the installation's list, which always has a price (CUS-03); nothing saved otherwise.
     custo.conferir_modelo(root, provedor, modelo.strip() if modelo else MODELOS_PADRAO[provedor])
+    for _, modelo_da_etapa in por_etapa:
+        custo.conferir_modelo(root, provedor, modelo_da_etapa)
     if chave:
         segredos.salvar_chave(root, provedor, chave)
     elif dados.get('remover_chave'):
         segredos.remover_chave(root, provedor)
     destino = _ajustes(root)
     destino.parent.mkdir(parents=True, exist_ok=True)
-    conteudo = {'provedor': provedor, 'modelo_preferido': modelo.strip() if modelo else None}
+    conteudo = {'provedor': provedor, 'modelo_preferido': modelo.strip() if modelo else None,
+                **({'modelos_por_etapa': dict(por_etapa)} if por_etapa else {})}
     _atomico(destino, (json.dumps(conteudo, ensure_ascii=False, indent=2) + '\n').encode('utf-8'))
     return resumo_inferencia(root)
 
@@ -232,6 +271,7 @@ class _Thread:
         self.mensagens = mensagens or []
         self.instrucoes = ''
         self.modelo = None
+        self.modelo_do_turno = None  # the model of the stage this turn runs, when the conversation froze one (step 4)
         self.turno = None
         self.redacao = None  # the newsroom of who asks this turn: its own key, when it has one (contract 8.5)
         self.cancelar = threading.Event()
@@ -330,13 +370,18 @@ class ServidorAPI:
         import custo
         try:  # a model outside the installation's list is refused before any question (CUS-03)
             custo.conferir_modelo(self.root, inferencia.provedor, inferencia.modelo)
+            for _, modelo in inferencia.modelos_por_etapa:
+                custo.conferir_modelo(self.root, inferencia.provedor, modelo)
         except ValueError as exc:
             conta['recusa_modelo'] = str(exc)
         return {'account': conta}
 
     def _catalogo(self, params):
-        modelo = ler_inferencia(self.root).modelo
-        return {'data': [{'model': modelo, 'isDefault': True}], 'nextCursor': None}
+        inferencia = ler_inferencia(self.root)
+        # modelosPorEtapa only when there is one: a new conversation freezes it, as it freezes the model.
+        return {'data': [{'model': inferencia.modelo, 'isDefault': True,
+                          **({'modelosPorEtapa': dict(inferencia.modelos_por_etapa)} if inferencia.modelos_por_etapa else {})}],
+                'nextCursor': None}
 
     # -- threads ------------------------------------------------------------
     def _arquivo(self, cwd):
@@ -416,6 +461,15 @@ class ServidorAPI:
     def _turno(self, params):
         thread = self._thread(params.get('threadId'))
         texto = '\n'.join(item.get('text', '') for item in params.get('input') or [] if item.get('type') == 'text')
+        modelo = params.get('model')
+        if modelo is not None:  # the model of the stage, frozen in the conversation: still one of the installation's list
+            import custo
+            if not isinstance(modelo, str) or not modelo.strip():
+                raise ErroIA('Modelo da etapa inválido.')
+            try:
+                custo.conferir_modelo(self.root, thread.provedor, modelo)
+            except ValueError as exc:
+                raise ErroIA(str(exc), codigo='modelo') from exc
         with self.lock:
             if thread.turno is not None and not thread.cancelar.is_set():
                 raise ErroIA('Já há um turno em andamento nesta conversa.')
@@ -429,6 +483,7 @@ class ServidorAPI:
             turno = uuid.uuid4().hex
             thread.turno = turno
             thread.redacao = self._redacao(params)
+            thread.modelo_do_turno = modelo
             thread.ocioso.clear()
             thread.cancelar.clear()
             thread.mensagens.append({'papel': 'usuario', 'texto': texto})
@@ -498,7 +553,7 @@ class ServidorAPI:
                 return 'interrupted'
             item = f'{turno}-{passo}'
             resposta = provedor.gerar(
-                modelo=thread.modelo, instrucoes=thread.instrucoes, historico=thread.mensagens,
+                modelo=thread.modelo_do_turno or thread.modelo, instrucoes=thread.instrucoes, historico=thread.mensagens,
                 ferramentas=thread.ferramentas, max_tokens=inferencia.max_tokens,
                 ao_texto=lambda delta, item=item: self._emitir('item/agentMessage/delta', thread,
                                                                 itemId=item, delta=delta),
@@ -515,7 +570,7 @@ class ServidorAPI:
                                                              'text': resposta.texto})
             # Which key paid this call: the Mesa puts its cost on the newsroom's own entry or on the service's quota.
             self._emitir('item/usage', thread, turnId=turno, uso=dict(resposta.uso),
-                         modelo=resposta.modelo or thread.modelo, chavePropria=propria)
+                         modelo=resposta.modelo or thread.modelo_do_turno or thread.modelo, chavePropria=propria)
             if thread.cancelar.is_set():
                 return 'interrupted'
             if not chamadas:
