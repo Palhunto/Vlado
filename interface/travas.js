@@ -50,15 +50,29 @@ window.Travas = (() => {
   }
   const reformular = () => { const c = campo(); c.focus(); c.setSelectionRange?.(c.value.length, c.value.length); };
 
-  function oQueResponde() {
-    const caixa = no('details', 'trava-ajuda'), colunas = no('div', 'trava-colunas');
+  // A lista da T1 (o que a Mesa responde e o que recusa): a mesma no bloco da pergunta segurada e no item do menu Ajuda
+  function colunasDoQueResponde() {
+    const colunas = no('div', 'trava-colunas');
     for (const [titulo, itens] of [['Responde', RESPONDE], ['Não responde', NAO_RESPONDE]]) {
       const coluna = no('div'), lista = no('ul');
       lista.append(...itens.map(item => no('li', '', t(item))));
       coluna.append(no('p', 'trava-coluna-titulo', t(titulo)), lista); colunas.append(coluna);
     }
-    caixa.append(no('summary', '', t('O que a Mesa responde')), colunas);
+    return colunas;
+  }
+  function oQueResponde() {
+    const caixa = no('details', 'trava-ajuda');
+    caixa.append(no('summary', '', t('O que a Mesa responde')), colunasDoQueResponde());
     return caixa;
+  }
+  // O item "O que a Mesa responde" do menu Ajuda: um diálogo só de leitura, até a Documentação escrever a página
+  function abrirOQueResponde(gatilho) {
+    const montar = ctx => {
+      const fechar = botao(t('Fechar'), 'secondary trava-fechar', () => ctx.fechar(false)), acoes = no('div', 'actions');
+      acoes.append(fechar); ctx.corpo.replaceChildren(colunasDoQueResponde(), acoes);
+      return fechar;
+    };
+    return window.Dialogo.confirmar({variante: 'simples', titulo: 'O que a Mesa responde', semAcoes: true, gatilho, preparar: ctx => { montar(ctx).focus(); }, aoIdioma: ctx => { montar(ctx).focus(); }});
   }
   function ajudaDeUso() {
     return [oQueResponde(), ...AJUDA.map(([titulo, texto]) => {
@@ -122,5 +136,5 @@ window.Travas = (() => {
 
   window.addEventListener('vlado-idioma', () => desenhado?.());
   document.getElementById('codex-pergunta')?.addEventListener('input', limpar);
-  return {mostrar, falhaDoClassificador, limpar, aberta: () => !!desenhado};
+  return {mostrar, falhaDoClassificador, limpar, abrirOQueResponde, aberta: () => !!desenhado};
 })();
