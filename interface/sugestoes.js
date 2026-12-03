@@ -9,7 +9,7 @@ window.Quadros.sugestoes = (() => {
     acontecimento: 'linha-tempo-criar', hipotese: 'hipoteses-criar'};
   const TIPO = {pessoa: 'Pessoa', organizacao: 'Organização', ligacao: 'Ligação', acontecimento: 'Acontecimento', hipotese: 'Hipótese'};
   const PODE_EDITAR = 'Só repórter e editor mudam os quadros.';
-  const vazio = {sugestoes: [], abertas: [], descartadas: [], erro: null};
+  const vazio = {sugestoes: [], abertas: [], descartadas: [], semCandidatos: [], erro: null};
 
   // Sem a lista de capacidades (servidor antigo, teste), a Mesa deixa o servidor decidir.
   const pode = sug => Q.capaz(CAPACIDADE[sug.tipo]);
@@ -23,7 +23,9 @@ window.Quadros.sugestoes = (() => {
       const dados = await api('sugestoes-listar', {caso: casoId, quadro, incluir_decididas: true});
       const todas = dados.sugestoes || [];
       for (const s of todas) if (s.estado === 'confirmada' && s.decisao?.item_id) origens.get(quadro).set(s.decisao.item_id, s.decisao);
-      return {sugestoes: todas, abertas: todas.filter(s => s.estado === 'aberta'), descartadas: todas.filter(s => s.estado === 'descartada'), erro: null};
+      // sem_candidatos (P98): uma entrada {rodada, em_utc, motivo} por rodada que não propôs nada, a mais recente primeiro; o campo some quando não há (rodada antiga, servidor antigo)
+      const semCandidatos = Array.isArray(dados.sem_candidatos) ? dados.sem_candidatos.filter(x => x && typeof x === 'object') : [];
+      return {sugestoes: todas, abertas: todas.filter(s => s.estado === 'aberta'), descartadas: todas.filter(s => s.estado === 'descartada'), semCandidatos, erro: null};
     } catch (erro) { return {...vazio, erro}; }
   }
   // "Confirmado por Ana Lima em 27/11, às 10h05, a partir de sugestão da IA" (14 muted); "Corrigido por" quando a pessoa mudou campos ao confirmar. Sem decisão registrada, nada.
@@ -42,11 +44,31 @@ window.Quadros.sugestoes = (() => {
   const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
   // AAAA, AAAA-MM ou AAAA-MM-DD, como o documento traz; a precisão vem do que foi escrito.
   function precisaoDe(valor) { const v = String(valor || ''); return v.length >= 10 ? 'dia' : v.length >= 7 ? 'mes' : 'ano'; }
+  // O que a data diz de si: a precisão (dia, mês ou ano) e, junto, se é aproximada: a data parcial também pode ser aproximada, e o texto diz as duas coisas.
   function dataLegivel(data) {
     const [a, m, d] = String(data.valor).split('-'), p = precisaoDe(data.valor);
     const texto = p === 'dia' ? `${Number(d)} ${MESES[Number(m) - 1]} ${a}` : p === 'mes' ? `${MESES[Number(m) - 1]} ${a}` : a;
-    const qual = p === 'dia' ? (data.aproximada ? t('data aproximada') : t('data exata')) : p === 'mes' ? t('dia não informado') : t('mês e dia não informados');
+    const qual = p === 'dia' ? (data.aproximada ? t('data aproximada') : t('data exata')) : [p === 'mes' ? t('dia não informado') : t('mês e dia não informados'), ...(data.aproximada ? [t('data aproximada')] : [])].join(', ');
     return `${texto}, ${qual}`;
+  }
+  // Tipos de data como o servidor os rotula (linha-tempo-listar: tipos_data); a linha do tempo os entrega aqui ao carregar. Sem rótulo, o código.
+  let rotulosData = {};
+  const definirTipos = tipos => { rotulosData = tipos && typeof tipos === 'object' && !Array.isArray(tipos) ? tipos : {}; };
+  // Só rótulo próprio e em texto: «constructor», «__proto__» e afins não saem do protótipo do objeto (R1 da Coruja).
+  const rotuloData = codigo => { const c = String(codigo ?? ''); const r = Object.hasOwn(rotulosData, c) ? rotulosData[c] : null; return t(typeof r === 'string' && r ? r : c); };
+  const datasDe = sug => (Array.isArray(sug.campos?.datas) ? sug.campos.datas : []).filter(d => d && d.valor);
+  // Um acontecimento com período traz várias datas, cada uma com o seu tipo: «Início de vigência: 10 mar 2025, data exata; Fim de vigência: 2026, …». Uma só data fica como sempre.
+  const datasTexto = sug => { const datas = datasDe(sug); return datas.length > 1 ? datas.map(d => `${rotuloData(d.tipo)}: ${dataLegivel(d)}`).join('; ') : datas.length ? dataLegivel(datas[0]) : ''; };
+  // Lista das datas (do painel e, sem a primeira, do cartão da linha do tempo): o tipo, a data com a precisão, e a observação como dado.
+  function listaDatas(sug, {pular = 0, rotulo = t('Datas do acontecimento')} = {}) {
+    const datas = datasDe(sug).slice(pular); if (!datas.length) return null;
+    const ul = element('ul', undefined, 'sugestao-datas'); ul.setAttribute('aria-label', rotulo);
+    for (const d of datas) {
+      const li = element('li'); li.append(element('span', `${rotuloData(d.tipo)}: `, 'sugestao-data-tipo'), element('span', dataLegivel(d)));
+      if (d.observacao) li.append(' · ', dado('span', d.observacao, 'sugestao-data-observacao'));
+      ul.append(li);
+    }
+    return ul;
   }
 
   // O vínculo no formato que Q.evidencia e Q.abrirOriginal já entendem: o salvo (campos) junto com o resolvido (evidencias).
@@ -59,11 +81,11 @@ window.Quadros.sugestoes = (() => {
   const nomeDa = (sug, ponta) => sug.pontas?.[ponta]?.nome || '';
 
   // O que a IA propõe, numa linha (painel, nome acessível, lista de descartadas).
-  function proposta(sug) {
+  function proposta(sug, {datas = true} = {}) {
     const c = sug.campos || {};
     if (sug.tipo === 'pessoa' || sug.tipo === 'organizacao') return `${c.nome} · ${t(TIPO[sug.tipo]).toLowerCase()}`;
     if (sug.tipo === 'ligacao') return `${nomeDa(sug, 'origem')} — ${c.tipo} — ${nomeDa(sug, 'destino')}`;
-    if (sug.tipo === 'acontecimento') return `${c.descricao}${c.datas?.[0] ? ` · ${dataLegivel(c.datas[0])}` : ''}`;
+    if (sug.tipo === 'acontecimento') return `${c.descricao}${datas && datasTexto(sug) ? ` · ${datasTexto(sug)}` : ''}`;
     return c.enunciado || '';
   }
   // Nome acessível: começa pela origem (P45).
@@ -71,7 +93,7 @@ window.Quadros.sugestoes = (() => {
     const c = sug.campos || {};
     if (sug.tipo === 'pessoa' || sug.tipo === 'organizacao') return t('Sugestão da IA: {nome}, {tipo}', {nome: c.nome, tipo: t(TIPO[sug.tipo]).toLowerCase()});
     if (sug.tipo === 'ligacao') return t('Sugestão da IA: {a} — {tipo} — {b}', {a: nomeDa(sug, 'origem'), tipo: c.tipo, b: nomeDa(sug, 'destino')});
-    if (sug.tipo === 'acontecimento') return t('Sugestão da IA: {descricao}, {data}', {descricao: c.descricao, data: c.datas?.[0] ? dataLegivel(c.datas[0]) : ''});
+    if (sug.tipo === 'acontecimento') return t('Sugestão da IA: {descricao}, {data}', {descricao: c.descricao, data: datasTexto(sug)});
     return t('Sugestão da IA: {enunciado}', {enunciado: c.enunciado});
   }
 
@@ -133,9 +155,11 @@ window.Quadros.sugestoes = (() => {
   // Painel da sugestão (componentes.md#painel-sugestao). ctx: {casoId, recarregar(item), anunciar(texto), corrigir(sug)?}.
   function painel(sug, ctx) {
     const raiz = element('section', undefined, 'sugestao-painel'); raiz.dataset.sugestao = sug.id; raiz.tabIndex = -1;
-    const titulo = dado('h4', proposta(sug), 'sugestao-titulo'); titulo.id = `sugestao-${sug.id}`;
+    // Com mais de uma data (período) o título fica na descrição e as datas vêm em lista, cada uma com o seu tipo; com uma só, a linha de sempre.
+    const periodo = sug.tipo === 'acontecimento' && datasDe(sug).length > 1;
+    const titulo = dado('h4', proposta(sug, {datas: !periodo}), 'sugestao-titulo'); titulo.id = `sugestao-${sug.id}`;
     raiz.setAttribute('aria-labelledby', titulo.id);
-    raiz.append(element('p', t('Sugestão da IA'), 'sugestao-rubrica'), titulo, evidencias(ctx.casoId, sug));
+    raiz.append(element('p', t('Sugestão da IA'), 'sugestao-rubrica'), titulo, ...(periodo ? [listaDatas(sug)] : []), evidencias(ctx.casoId, sug));
     const a = sug.analise;
     if (a) {
       const origem = element('p', t('Da análise de {dia}, às {hora}', {dia: dia(a.em_utc), hora: hora(a.em_utc)}), 'small sugestao-origem');
@@ -243,6 +267,37 @@ window.Quadros.sugestoes = (() => {
     caixa.append(ul);
     return caixa;
   }
+  // Por que não há sugestões (P98): a síntese registra, por rodada, o motivo de não ter proposto nada. Só no estado vazio do quadro, e só quando o servidor mandou o campo.
+  // O motivo do modelo é texto não confiável: entra como nó de texto (dado), nunca como HTML, sem link; os dois textos fixos do servidor ganham o inglês.
+  const MOTIVOS_FIXOS = ['motivo não informado', 'motivo omitido: trazia CPF ou CNPJ'];
+  // O servidor manda só a entrada da rodada publicada MAIS NOVA, e só se ela não propôs nada; a tela se defende também: some se houver sugestão, em qualquer estado
+  // (aberta, descartada, confirmada, com o item depois tirado do quadro), de rodada igual ou mais nova que a da entrada (B1 da Coruja).
+  const TETO_MOTIVO = 500;
+  const numeroRodada = id => { const m = /^R(\d+)$/i.exec(String(id ?? '').trim()); return m ? Number(m[1]) : null; };
+  const instante = iso => { const d = iso ? new Date(iso) : null; return d && !Number.isNaN(d.getTime()) ? d.getTime() : null; };
+  // A sugestão é de rodada anterior à da entrada? Só então não desmente a linha. Sem como comparar (ids fora do padrão e sem data), conta como não anterior: a linha some.
+  function anteriorA(sug, entrada) {
+    const a = numeroRodada(sug.analise?.rodada), b = numeroRodada(entrada.rodada);
+    if (a !== null && b !== null) return a < b;
+    const x = instante(sug.analise?.em_utc), y = instante(entrada.em_utc);
+    return x !== null && y !== null && x < y;
+  }
+  // Entrada malformada não vira linha: precisa ser objeto com rodada em texto curto, motivo em texto (ou ausente) e em_utc nulo ou data legível.
+  const entradaValida = e => !!e && typeof e === 'object' && !Array.isArray(e) && typeof e.rodada === 'string' && e.rodada.trim() !== '' && e.rodada.trim().length <= 40
+    && (e.motivo === undefined || e.motivo === null || typeof e.motivo === 'string') && (e.em_utc === undefined || e.em_utc === null || (typeof e.em_utc === 'string' && instante(e.em_utc) !== null));
+  function semCandidatos(S) {
+    const entrada = S?.semCandidatos?.[0];
+    if (!entradaValida(entrada) || (S.sugestoes || []).some(s => !anteriorA(s, entrada))) return null;
+    const rodada = entrada.rodada.trim(), tem = entrada.em_utc != null;
+    let bruto = typeof entrada.motivo === 'string' ? entrada.motivo.trim() : '';
+    const fixo = !bruto ? 'motivo não informado' : MOTIVOS_FIXOS.includes(bruto) ? bruto : null;
+    // texto do modelo com teto na tela (por pontos de código, sem partir um par substituto); o resto fica no servidor
+    const pontos = [...bruto]; if (pontos.length > TETO_MOTIVO) bruto = `${pontos.slice(0, TETO_MOTIVO).join('').trimEnd()}…`;
+    const linha = element('p', undefined, 'small sugestoes-sem-candidatos');
+    linha.append(element('span', tem ? t('A análise de {dia}, às {hora} (rodada {rodada}) não sugeriu nada.', {dia: dia(entrada.em_utc), hora: hora(entrada.em_utc), rodada}) : t('A análise não sugeriu nada.')),
+      ' ', element('span', `${t('Motivo:')} `, 'sugestoes-motivo-rotulo'), fixo ? element('span', t(fixo)) : dado('span', bruto, 'sugestoes-motivo'));
+    return linha;
+  }
   // Anúncio para leitor de tela que sobrevive à recarga do quadro: um só elemento, fora dos painéis das abas.
   function anunciar(texto) {
     const area = document.getElementById('area-quadros'); if (!area) return;
@@ -263,5 +318,5 @@ window.Quadros.sugestoes = (() => {
       alvo.focus?.();
     }};
   }
-  return {nota, secao, fonteCurta, contexto, anunciar, listar, contagemTexto, painel, descartadas, proposta, rotuloAcessivel, vinculo, dataLegivel, precisaoDe, pode, requisicao, TIPO};
+  return {nota, secao, fonteCurta, contexto, anunciar, listar, contagemTexto, painel, descartadas, proposta, rotuloAcessivel, vinculo, dataLegivel, listaDatas, definirTipos, semCandidatos, precisaoDe, pode, requisicao, TIPO};
 })();

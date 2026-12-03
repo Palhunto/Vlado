@@ -494,7 +494,7 @@ window.Quadros = (() => {
       // quadro vazio: criar a primeira hipótese (principal, quando a pessoa pode criar) e fazer uma pergunta; o formulário abre no painel do quadro
       const primeira = Q.formularios?.botaoNovo('hipotese', 'hipoteses', casoId, undefined, 'Criar a primeira hipótese');
       const vazio = element('div'); Q.estado(vazio, 'vazio', t('Uma hipótese é uma afirmação que os documentos podem sustentar ou contrariar.'), {titulo: t('Nenhuma hipótese ainda'), acao: primeira ? [{no: primeira}, {...Q.perguntar(), secundaria: true}] : Q.perguntar()});
-      Q.montarQuadro(painel, [vazio]); return;
+      Q.montarQuadro(painel, [vazio, Q.sugestoes?.semCandidatos(S)].filter(Boolean)); return;
     }
     const novo = Q.formularios?.botaoNovo('hipotese', 'hipoteses', casoId);
     const corpo = [...(novo ? [novo] : []), element('p', t(dados.aviso || ''), 'small quadro-aviso')];
@@ -575,8 +575,9 @@ window.Quadros = (() => {
     // Coluna da data: dia e mês em destaque; o qualificador diz o que não se sabe (nunca só pela cor).
     const quando = element('p', undefined, 'tempo-data');
     const hora = element('time', quandoCurto(e.data)); hora.setAttribute('datetime', e.data.valor); hora.setAttribute('title', formatar(e.data));
+    // a data parcial também pode ser aproximada: o texto diz as duas coisas
     const qualificador = e.data.precisao === 'dia' ? (e.data.aproximada ? t('data aproximada') : t('data exata'))
-      : e.data.precisao === 'mes' ? t('dia não informado') : t('mês e dia não informados');
+      : `${e.data.precisao === 'mes' ? t('dia não informado') : t('mês e dia não informados')}${e.data.aproximada ? `, ${t('data aproximada')}` : ''}`;
     quando.append(hora, element('span', qualificador, `tempo-qualificador${exata ? '' : ' is-parcial'}`));
     // Marco: círculo cheio para data exata, vazado para parcial, com o ícone do tipo de data.
     const marco = element('span', undefined, 'tempo-marco'); marco.setAttribute('aria-hidden', 'true'); marco.append(Q.icone(ICONE_TIPO[e.data.tipo] || 'data', 'tempo-marco-icone'));
@@ -599,6 +600,9 @@ window.Quadros = (() => {
       const selo = Q.seloSugestao(); selo.setAttribute('aria-hidden', 'true'); texto.append(noCartao, selo);
     } else texto.append(noCartao);
     texto.append(titulo, element('p', t(e.data.rotulo || e.data.tipo), 'small tempo-tipo'));
+    // Período: a sugestão traz mais de uma data; a primeira dá o lugar na linha, e as outras aparecem aqui, cada uma com o seu tipo.
+    const outras = e.sugestao ? Q.sugestoes.listaDatas(e.sugestao, {pular: 1, rotulo: t('Outras datas deste acontecimento')}) : null;
+    if (outras) texto.append(outras);
     const origem = e.sugestao ? null : Q.sugestoes?.nota('linha_tempo', e.evento_id); if (origem) texto.append(origem);
     const editar = e.sugestao ? null : Q.formularios?.botaoEditar('acontecimento', 'tempo', casoId, e.evento_id, e.descricao, () => ({tiposData: tipos})); if (editar) texto.append(editar);
     if (e.data.observacao) texto.append(Q.dado('p', e.data.observacao, 'small'));
@@ -671,7 +675,7 @@ window.Quadros = (() => {
     const dados = await api('linha-tempo-listar', pedido);
     const S = Q.sugestoes ? await Q.sugestoes.listar(casoId, 'linha_tempo') : {abertas: [], descartadas: []};
     if (!vigente()) return;
-    tipos = dados.tipos_data || tipos || {};
+    tipos = dados.tipos_data || tipos || {}; Q.sugestoes?.definirTipos(tipos);
     const entradas = juntar(dados.entradas || [], S.abertas), reais = (dados.entradas || []).length;
     const comTipos = () => ({tiposData: tipos});
     const ctx = Q.sugestoes ? Q.sugestoes.contexto(casoId, 'tempo', Q.formularios?.podeCriar('linha-tempo') ? {corrigir: sug => Q.formularios.abrirNoPainel({tipo: 'acontecimento', abaId: 'tempo', casoId, sugestao: sug, ...comTipos()})} : {}) : null;
@@ -693,6 +697,7 @@ window.Quadros = (() => {
       linha.append(...porAno(casoId, entradas, abrirSugestao));
       corpo.push(linha);
     }
+    if (!entradas.length && !escolhidos) { const motivo = Q.sugestoes?.semCandidatos(S); if (motivo) corpo.push(motivo); }
     if (dados.fontes_indisponiveis?.length) corpo.push(element('p', t('{n} fontes de data estão indisponíveis.', {n: dados.fontes_indisponiveis.length}), 'notice'));
     const descartadas = Q.sugestoes?.descartadas(S.descartadas, ctx); if (descartadas) corpo.push(descartadas);
     Q.montarQuadro(painel, corpo);
