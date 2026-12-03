@@ -46,6 +46,72 @@ def citado_na_lista(lista, achado_id, versao):
     return bool(lista) and re.search(r'(?<![\w@\[])' + re.escape(achado_id) + r'[ \t]+v' + str(versao) + r'(?!\d)', lista) is not None
 
 
+# A refusal of a briefing goes back to the model as the tool's result, and each one costs a whole call with the whole context:
+# it names everything that failed, not the first item, and what would be accepted. Only IDs, versions and destination names.
+LIMITE_NA_RECUSA = 20  # items named in each list of a refusal; the rest is counted
+_MARCA = re.compile(r'\[(A[0-9]{3,})@v([1-9][0-9]*)\]')
+
+
+def enumerar(itens):
+    """The distinct ``itens``, in order, up to LIMITE_NA_RECUSA, with the rest counted; 'nenhum' when there is none."""
+    itens = list(dict.fromkeys(itens))
+    resto = len(itens) - LIMITE_NA_RECUSA
+    return ', '.join(itens[:LIMITE_NA_RECUSA]) + (f' e mais {resto}' if resto > 0 else '') if itens else 'nenhum'
+
+
+def par(chave):
+    return f'{chave[0]} v{chave[1]}'
+
+
+def marca(chave):
+    return f'[{chave[0]}@v{chave[1]}]'
+
+
+def pares_sustentados(achados, revisoes):
+    """The current versions whose last review is 'sustentado', written 'A001 v2': the ones a briefing may include."""
+    ultima = {(r['achado_id'], r['versao']): r['suporte'] for r in revisoes}
+    atuais = ((c['id'], c['versoes'][-1]['versao']) for c in achados)
+    return [par(k) for k in atuais if ultima.get(k) == 'sustentado']
+
+
+def faltas_de_marcas(content, destinos, briefing, achados):
+    """Where the text ``content`` of the briefing ``briefing`` and the destinations that point at it disagree about the
+    inclusion marks: at most one message for the included findings without their mark and one for the marks without an
+    included destination; ``[]`` when they agree."""
+    incluidas = list(dict.fromkeys((d['achado_id'], d['versao']) for d in destinos
+                                   if d['destino'] == 'incluido' and d['briefing'] == briefing))
+    citadas = list(dict.fromkeys((i, int(v)) for i, v in _MARCA.findall(content)))
+    faltas = []
+    sem_marca = [k for k in incluidas if marca(k) not in content]
+    if sem_marca:
+        faltas.append('ID/versão ausente do briefing: o texto não traz a marca de achado com destino incluido: '
+                      f'{enumerar(map(marca, sem_marca))}. Escreva cada marca exatamente assim, uma por colchete, junto da '
+                      'afirmação; se a afirmação não está no texto principal, mude o destino do achado.')
+    orfas = [k for k in citadas if k not in set(incluidas)]
+    if not orfas:
+        return faltas
+    ids = {c['id'] for c in achados}
+    ultimo = {(d['achado_id'], d['versao']): d['destino'] for d in destinos}
+
+    def porque(chave):
+        validas = [v for i, v in incluidas if i == chave[0]]
+        if validas:
+            return f'o destino incluido de {chave[0]} é o da v{max(validas)}: escreva {marca((chave[0], max(validas)))}'
+        if chave[0] not in ids:
+            return f'{chave[0]} não é achado deste conjunto'
+        destino = ultimo.get(chave) or next((x for (i, _), x in reversed(list(ultimo.items())) if i == chave[0]), None)
+        if destino is None:
+            return f'{chave[0]} não tem destino'
+        return f'{chave[0]} está como {destino}' + (' em outro briefing' if destino == 'incluido' else '')
+
+    faltas.append('Referência do briefing sem destino correspondente. Marcas do texto sem destino incluido para este briefing: '
+                  f'{enumerar(f"{marca(k)} ({porque(k)})" for k in orfas)}. Marcas que valem (destino incluido neste briefing): '
+                  f'{enumerar(map(marca, incluidas))}. Tire as outras do texto, ou dê destino incluido ao achado cuja versão '
+                  'atual tem a última revisão sustentado; para citar achado sem esse destino, use só o [fonte:...] da '
+                  'evidência dele.')
+    return faltas
+
+
 def validar_esquema(value, schema=None, at='$'):
     """The deliberately small JSON Schema subset used by the shipped contract."""
     schema = ler_json(SCHEMA) if schema is None else schema
@@ -411,35 +477,54 @@ def validar(root, caso, rodada, data, anterior=None, *, conteudo_sha256=None):
         _arquivo(run, relative, artifact['sha256'])
         artifacts[relative] = artifact
     decisions = {}
+    orfaos, sem_inclusao, fora_da_lista = [], [], []
     for decision in data['destinos']:
         key = (decision['achado_id'], decision['versao'])
         if key not in versions:
-            raise ValueError('Destino editorial órfão.')
+            orfaos.append(key)
+            continue
         if decision['destino'] in COM_BRIEFING:
             artifact = artifacts.get(decision['briefing'])
             ordinal = decision['revisao_suporte']
             support = data['revisoes_assistidas'][ordinal-1] if type(ordinal) is int and 1 <= ordinal <= len(data['revisoes_assistidas']) else {}
             if (not artifact or artifact['tipo'] != 'briefing' or support.get('suporte') != 'sustentado'
                     or (support.get('achado_id'), support.get('versao')) != key):
-                raise ValueError('Inclusão exige redação sustentada e briefing identificado.')
-            content = dentro(run, decision['briefing']).read_text(encoding='utf-8-sig')
-            if decision['destino'] == 'incluido':
-                if f'[{key[0]}@v{key[1]}]' not in content:
-                    raise ValueError('ID/versão ausente do briefing.')
-            elif not citado_na_lista(secao_fora_do_briefing(content)[1], *key):
-                raise ValueError('Achado fora do briefing ausente da lista "Outros achados sustentados" do briefing.')
+                motivo = ('o destino não aponta um briefing registrado' if not artifact or artifact['tipo'] != 'briefing'
+                          else 'a última revisão dessa versão não é sustentado'
+                          if reviewed.get(key, {}).get('suporte') != 'sustentado'
+                          else 'revisao_suporte não aponta uma revisão sustentado dessa versão')
+                sem_inclusao.append(f'{par(key)} ({motivo})')
+                continue
+            if decision['destino'] == 'fora_do_briefing':
+                content = dentro(run, decision['briefing']).read_text(encoding='utf-8-sig')
+                if not citado_na_lista(secao_fora_do_briefing(content)[1], *key):
+                    fora_da_lista.append(par(key))
         elif decision['briefing'] is not None or decision['revisao_suporte'] is not None:
             raise ValueError('Destino sem inclusão não recebe briefing/revisão de suporte.')
         decisions[key] = decision
-    for key, decision in decisions.items():
-        if decision['destino'] in COM_BRIEFING and reviewed.get(key, {}).get('suporte') != 'sustentado':
-            raise ValueError('Suporte mudou: acrescentar retirada/substituição do destino antes de publicar.')
+    faltas = []
+    if orfaos:
+        atuais = (par((c['id'], c['versoes'][-1]['versao'])) for c in claims.values())
+        faltas.append(f'Destino editorial órfão: {enumerar(map(par, orfaos))} não é achado e versão deste conjunto. '
+                      f'Achados e versões atuais: {enumerar(atuais)}.')
+    if sem_inclusao:
+        faltas.append(f'Inclusão exige redação sustentada e briefing identificado: {enumerar(sem_inclusao)}. Achados cuja versão '
+                      f'atual tem a última revisão sustentado: {enumerar(pares_sustentados(data["achados"], data["revisoes_assistidas"]))}.')
+    if fora_da_lista:
+        faltas.append(f'Achado fora do briefing ausente da lista "{TITULOS_FORA_DO_BRIEFING[0]}" do briefing: falta escrever na '
+                      f'lista, por extenso, {enumerar(fora_da_lista)}.')
+    mudaram = [par(key) for key, decision in decisions.items()
+               if decision['destino'] in COM_BRIEFING and reviewed.get(key, {}).get('suporte') != 'sustentado']
+    if mudaram:
+        faltas.append(f'Suporte mudou: acrescentar retirada/substituição do destino antes de publicar: {enumerar(mudaram)} não tem '
+                      'mais a última revisão sustentado. Achados cuja versão atual tem a última revisão sustentado: '
+                      f'{enumerar(pares_sustentados(data["achados"], data["revisoes_assistidas"]))}.')
     for artifact in artifacts.values():
         content = dentro(run, artifact['arquivo']).read_text(encoding='utf-8-sig')
         if artifact['tipo'] == 'briefing':
-            for identifier, number in re.findall(r'\[(A[0-9]{3,})@v([1-9][0-9]*)\]', content):
-                if not any(d['achado_id'] == identifier and d['versao'] == int(number) and d['destino'] == 'incluido' and d['briefing'] == artifact['arquivo'] for d in data['destinos']):
-                    raise ValueError('Referência do briefing sem destino correspondente.')
+            faltas += faltas_de_marcas(content, data['destinos'], artifact['arquivo'], data['achados'])
+    if faltas:
+        raise ValueError(' '.join(faltas))
     for feedback in data['conferencias_humanas']:
         if (feedback['achado_id'], feedback['versao']) not in versions:
             raise ValueError('Conferência humana órfã.')
