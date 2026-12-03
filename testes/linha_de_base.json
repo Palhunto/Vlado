@@ -3,7 +3,7 @@
  "legado": {"sistema": [2291, "e5eb1ed82611737a013bddcf"], "inventario": [973, "1c4cd857307ffac768639449"], "plano": [980, "4849ed662a482bf071984733"], "busca": [1021, "448b416e5122de9a7d3eda4a"], "geracao_inicial": [1780, "189641e51efae11e7c5c0e79"], "revisao": [1720, "49639e703deb42a4533a0782"], "sintese": [1535, "35184d711e5ef302db174107"]},
  "sem_recusa": {
   "publicado": {"r1_busca": {"achados": 7, "evidencias": 16, "vinculos": 16, "revisoes_assistidas": 0, "destinos": 0, "conferencias_humanas": 0, "procedencia": 1, "artefatos": 2, "resumo": "cd971dddabb5232bcd443b80"}, "r2_revisao": {"achados": 7, "evidencias": 16, "vinculos": 22, "revisoes_assistidas": 9, "destinos": 0, "conferencias_humanas": 0, "procedencia": 2, "artefatos": 4, "resumo": "82c5aa458b71d91463bd210e"}, "r3_sintese": {"achados": 7, "evidencias": 16, "vinculos": 22, "revisoes_assistidas": 9, "destinos": 7, "conferencias_humanas": 0, "procedencia": 3, "artefatos": 5, "resumo": "af773c21a1210e53b24e45d6"}, "candidatos": {"aceitos": 12, "recusados": [], "resumo": "d4f7381f1243216c0e7fab23"}},
-  "instrucoes": {"modo": "mesa", "versao": "1.6.0", "sha256": "549e484f99ff9f1cda5b185371d991c9a628868d33cfd7889eacc805714c325e", "versao_prompts": "1.7.0"},
+  "instrucoes": {"modo": "mesa", "versao": "1.6.0", "sha256": "fae2b8d3008ac8f52623f1483d7272483e367ed1cb487b00ac82569cd65169c4", "versao_prompts": "1.7.0"},
   "total": {"chamadas": 27, "caracteres": 3079778, "prefixo_estavel": 2648820, "imagens": 11, "entrada": 715, "lido": 1333431, "gravado": 222446, "saida": 33291, "usd": "1.022395"},
   "etapas": {
    "classificador": {"chamadas": 1, "caracteres": 1100, "prefixo_estavel": 0, "imagens": 0, "entrada": 715, "saida": 5, "usd": "0.000074"},
@@ -46,7 +46,7 @@
  },
  "com_recusa": {
   "publicado": {"r1_busca": {"achados": 4, "evidencias": 6, "vinculos": 6, "revisoes_assistidas": 0, "destinos": 0, "conferencias_humanas": 0, "procedencia": 1, "artefatos": 2, "resumo": "6c2f507b56b49756649ae833"}, "r2_revisao": {"achados": 4, "evidencias": 6, "vinculos": 8, "revisoes_assistidas": 5, "destinos": 0, "conferencias_humanas": 0, "procedencia": 2, "artefatos": 4, "resumo": "41fd99d11976c9283aa7ddd2"}, "r3_sintese": {"achados": 4, "evidencias": 6, "vinculos": 8, "revisoes_assistidas": 5, "destinos": 4, "conferencias_humanas": 0, "procedencia": 3, "artefatos": 5, "resumo": "59870b43a4249772306a3318"}, "candidatos": {"aceitos": 6, "recusados": ["achado_inexistente"], "resumo": "8942c78028ffcbac632cb811"}},
-  "instrucoes": {"modo": "mesa", "versao": "1.6.0", "sha256": "549e484f99ff9f1cda5b185371d991c9a628868d33cfd7889eacc805714c325e", "versao_prompts": "1.7.0"},
+  "instrucoes": {"modo": "mesa", "versao": "1.6.0", "sha256": "fae2b8d3008ac8f52623f1483d7272483e367ed1cb487b00ac82569cd65169c4", "versao_prompts": "1.7.0"},
   "total": {"chamadas": 32, "caracteres": 2256890, "prefixo_estavel": 2086874, "imagens": 2, "entrada": 715, "lido": 1044937, "gravado": 85961, "saida": 41864, "usd": "0.738061"},
   "etapas": {
    "classificador": {"chamadas": 1, "caracteres": 1100, "prefixo_estavel": 0, "imagens": 0, "entrada": 715, "saida": 5, "usd": "0.000074"},
@@ -94,7 +94,7 @@
  },
  "muitos_achados": {
   "publicado": {"r1_busca": {"achados": 18, "evidencias": 41, "vinculos": 41, "revisoes_assistidas": 0, "destinos": 0, "conferencias_humanas": 0, "procedencia": 1, "artefatos": 2, "resumo": "472c33bfd5619ddecb3496af"}, "r2_revisao": {"achados": 18, "evidencias": 41, "vinculos": 47, "revisoes_assistidas": 20, "destinos": 0, "conferencias_humanas": 0, "procedencia": 2, "artefatos": 4, "resumo": "d2778b1f10bd509473ba6bea"}, "r3_sintese": {"achados": 18, "evidencias": 41, "vinculos": 47, "revisoes_assistidas": 20, "destinos": 18, "conferencias_humanas": 0, "procedencia": 3, "artefatos": 5, "resumo": "e7af31879f2dda279cbd2b6c"}, "candidatos": {"aceitos": 12, "recusados": [], "resumo": "ca877650526656635ec9f922"}},
-  "instrucoes": {"modo": "mesa", "versao": "1.6.0", "sha256": "549e484f99ff9f1cda5b185371d991c9a628868d33cfd7889eacc805714c325e", "versao_prompts": "1.7.0"},
+  "instrucoes": {"modo": "mesa", "versao": "1.6.0", "sha256": "fae2b8d3008ac8f52623f1483d7272483e367ed1cb487b00ac82569cd65169c4", "versao_prompts": "1.7.0"},
   "total": {"chamadas": 27, "caracteres": 3765213, "prefixo_estavel": 3216056, "imagens": 11, "entrada": 715, "lido": 1617053, "gravado": 281544, "saida": 48271, "usd": "1.348301"},
   "etapas": {
    "classificador": {"chamadas": 1, "caracteres": 1100, "prefixo_estavel": 0, "imagens": 0, "entrada": 715, "saida": 5, "usd": "0.000074"},
