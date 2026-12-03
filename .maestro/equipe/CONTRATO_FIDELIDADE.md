@@ -1,4 +1,4 @@
-# Contrato da rota `achados-fidelidade` (Onda 4, entrega 0c, item 1)
+# Contrato da rota `achados-fidelidade` (Onda 4, entrega 0c, itens 1 e 3)
 
 Para a tela que mostrará a fidelidade ao corpus de uma revisão (a Lume desenha depois). O código está em
 `scripts/fidelidade.py`; os testes, em `testes/test_fidelidade.py`, numa rodada sintética da Mesa, sem modelo.
@@ -14,6 +14,7 @@ erros da síntese que se veem sem modelo:
 | Taxa de citação inválida | medida | `medida.citacoes` |
 | Aderência ao plano | medida | `medida.plano` |
 | Erros que nascem na síntese (5.3) | medidos no que é mecânico | `medida.sintese` |
+| Documentos auxiliares deixados de lado (5.4.1) | cobertura do corpus | `medida.cobertura_corpus` |
 | Taxa de suporte | **não medida**: exige julgar cada afirmação | `medida.nao_medido_sem_pessoa.taxa_de_suporte` |
 | Índice de severidade de alucinação (HSI) | **não medido**: exige classificar cada alucinação | `medida.nao_medido_sem_pessoa.indice_de_severidade_de_alucinacao` |
 
@@ -127,6 +128,44 @@ com o hash que o fluxo guardou). `artefato`: o plano medido.
 - `fontes_sem_evidencia`: `[fonte:...]` do briefing que não é de evidência nenhuma da revisão (`null` idem).
 - `erros`: a soma dos cinco acima.
 
+### `cobertura_corpus` (os documentos nunca citados e os lidos só em parte)
+
+`estado`: `medido`, `sem_registro_de_ferramentas` (sem os registros das chamadas, só a parte dos achados é
+medida; o resto vem `null`) ou `indice_indisponivel` (idem, sem as páginas).
+
+Um PDF conta por página física. Os demais documentos (TXT, MD, CSV, TSV e os derivados de DOCX e XLSX) contam por
+linha com texto: um arquivo de texto é uma unidade só do índice, e uma passagem devolvida não diz que o resto foi
+visto. Duas palavras, com sentidos diferentes:
+
+- **devolvida**: a página (ou a linha) de alguma passagem que uma busca da rodada devolveu;
+- **alcançada**: devolvida, ou recebida pelo modelo sem a busca: a unidade inteira de cada `ler` (a página toda,
+  ou o arquivo de texto todo), as linhas de cada `texto` e as páginas de cada `imagem`.
+
+Resumo:
+
+- `documentos_total`, `documentos_nunca_citados` (nenhuma evidência dos achados da revisão) e
+  `taxa_documentos_nunca_citados`.
+- `documentos_sem_achado_no_briefing`: citados nos achados, mas nenhum desses achados está no briefing (incluído
+  ou fora dele). `null` numa revisão sem síntese.
+- `documentos_nunca_alcancados`, `documentos_lidos_em_parte`, `documentos_integrais`, `documentos_sem_texto`: os
+  IDs por situação (ver abaixo).
+- `paginas` e `linhas`: `com_texto`, `nunca_devolvidas`, `taxa_nunca_devolvidas` e `nunca_alcancadas`, somados
+  sobre os PDFs (`paginas`) e sobre os demais documentos (`linhas`).
+
+`documentos`: um item por documento do corpus (até 1000), na ordem do manifesto:
+
+- `documento_id`, `granularidade` (`pagina_pdf` ou `linha`), `com_texto` (páginas ou linhas), `sem_texto` (faixas
+  de páginas sem texto; para conferir no original), `trechos` (passagens do índice), `achados`,
+  `achados_no_briefing` (`null` sem síntese);
+- `devolvidas` (quantas páginas ou linhas), `trechos_devolvidos`, `leituras` (`ler`, `texto`, `imagem`);
+- `nunca_devolvidas` e `nunca_alcancadas`, com os totais `nunca_devolvidas_total` e `nunca_alcancadas_total`. No
+  PDF, faixas de páginas: `[[1, 1], [3, 7]]`. Nos demais, por unidade do índice:
+  `[{"unidade": 1, "linhas": [[11, 20]]}]`;
+- `situacao`: `integral` (todas as páginas ou linhas com texto alcançadas), `parcial` (alguma alcançada, alguma
+  não: é o "lido só em parte"), `nunca_alcancado` ou `sem_texto` (nada a buscar: conferir no original).
+
+Com `sem_registro_de_ferramentas`, os campos de devolução, leitura e situação vêm `null` (exceto `sem_texto`).
+
 ### `nao_medido_sem_pessoa`
 
 `taxa_de_suporte` e `indice_de_severidade_de_alucinacao`, cada um com `estado: "não medido sem pessoa"` e
@@ -140,7 +179,10 @@ com o hash que o fluxo guardou). `artefato`: o plano medido.
 - Frentes e documentos do plano se reconhecem pelo texto: um plano escrito de outro jeito pode ter frentes sem
   documento identificável (`sem_achado: null`).
 - "Devolvida pela busca" é o que está no registro da chamada, que guarda o resultado inteiro, mesmo quando o que
-  foi ao modelo saiu cortado no limite de caracteres da resposta da ferramenta.
+  foi ao modelo saiu cortado no limite de caracteres da resposta da ferramenta. Pela mesma razão, "alcançada" não
+  prova que o modelo leu: diz que a página ou linha estava no que ele recebeu.
+- A cobertura vem só das chamadas do modelo (`codex_ferramenta`); as consultas que uma pessoa faz pela interface
+  não entram.
 
 ## Comando
 
@@ -153,7 +195,6 @@ python scripts/fidelidade.py --caso <id> --todas --gravar
 
 ## O que ainda não está ligado
 
-- Nada mede sozinho ao publicar: a medida nasce na primeira leitura pela rota ou pelo comando. Ligar à
-  publicação é decisão do Maestro (custo de tempo na publicação e risco de uma falha da medida atrapalhar a
-  publicação).
+- Nada mede sozinho ao publicar: a medida nasce na primeira leitura pela rota ou pelo comando. O Maestro decidiu
+  (03/12) ligá-la à publicação, depois dela e sem poder atrapalhá-la; vem num commit separado.
 - A tela.

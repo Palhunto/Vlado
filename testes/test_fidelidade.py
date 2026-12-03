@@ -182,6 +182,60 @@ class ConferenciasTest(unittest.TestCase):
         sem_indice = fidelidade.medir_evidencias(evidencias, conferir, lambda referencia: {}, indice_disponivel=False)
         self.assertEqual((sem_indice['nao_conferidas'], sem_indice['conferidas'], sem_indice['taxa_invalida']), (1, 2, 0.5))
 
+    def test_cobertura_por_pagina_e_por_linha(self):
+        self.assertEqual(fidelidade._juntar([[5, 6], [1, 2], [3, 4], [9, 9]]), [[1, 6], [9, 9]])
+        self.assertEqual(fidelidade._juntar([[1, 2], [3, 3], [5, 6]]), [[1, 3], [5, 6]])
+        self.assertEqual(fidelidade._menos([[1, 20]], [[1, 10], [15, 16]]), [[11, 14], [17, 20]])
+        unidade = lambda uid, doc, ordem, pagina, estado='com_texto': {
+            'unidade_id': uid, 'documento_id': doc, 'ordem': ordem, 'pagina_pdf': pagina, 'estado': estado}
+        unidades = [unidade(1, 'D001', 1, None), unidade(2, 'D002', 1, 1), unidade(3, 'D002', 2, 2),
+                    unidade(4, 'D002', 3, 3), unidade(5, 'D002', 4, 4, 'sem_texto'),
+                    unidade(6, 'D002', 1, None, 'nao_suportado'), unidade(7, 'D003', 1, None),
+                    unidade(8, 'D004', 1, None, 'nao_suportado'), unidade(9, 'D005', 1, 1)]
+        trechos = [(1, 'n1', 1, 10), (1, 'n2', 9, 18), (1, 'n3', 17, 20), (2, 'p1', 1, 5), (3, 'p2', 1, 5),
+                   (4, 'p3', 1, 5), (7, 'm1', 1, 4), (9, 'q1', 1, 3)]
+        ferramentas = {'registros': 6, 'buscas': ['x'],
+                       'devolvidas': {'s1': {'referencia_sqlite': 'n1'}, 's2': {'referencia_sqlite': 'p2'},
+                                      's3': {'referencia_sqlite': 'q1'}},
+                       'lidas': {'s2': {'acao': 'ler', 'documento_id': 'D002', 'referencia_sqlite': 'p2'},
+                                 't1': {'acao': 'texto', 'documento_id': 'D001', 'referencia_sqlite': None,
+                                        'linhas': [15, 20]},
+                                 'i1': {'acao': 'imagem', 'documento_id': 'D002', 'pagina_pdf': 3, 'referencia_sqlite': None},
+                                 'i2': {'acao': 'imagem', 'documento_id': 'D002', 'pagina_pdf': 4, 'referencia_sqlite': None}}}
+        ids = ['D001', 'D002', 'D003', 'D004', 'D005']
+        medida = fidelidade.medir_cobertura(ids, unidades, trechos, ferramentas, {'D001': {'A001'}, 'D002': {'A002'}},
+                                            {'A001'})
+        docs = {d['documento_id']: d for d in medida['documentos']}
+        # D001, texto por linha: a busca devolveu 1-10 e o "texto" leu 15-20; 11-14 nunca chegaram ao modelo.
+        self.assertEqual((docs['D001']['granularidade'], docs['D001']['com_texto'], docs['D001']['devolvidas']),
+                         ('linha', 20, 10))
+        self.assertEqual(docs['D001']['nunca_devolvidas'], [{'unidade': 1, 'linhas': [[11, 20]]}])
+        self.assertEqual(docs['D001']['nunca_alcancadas'], [{'unidade': 1, 'linhas': [[11, 14]]}])
+        self.assertEqual(docs['D001']['situacao'], 'parcial')
+        # D002, PDF por página: a busca devolveu a 2 (e ela foi lida); a 3 só foi vista em imagem; a 4 não tem texto.
+        self.assertEqual((docs['D002']['granularidade'], docs['D002']['com_texto'], docs['D002']['sem_texto']),
+                         ('pagina_pdf', 3, [[4, 4]]))
+        self.assertEqual(docs['D002']['nunca_devolvidas'], [[1, 1], [3, 3]])
+        self.assertEqual(docs['D002']['nunca_alcancadas'], [[1, 1]])
+        self.assertEqual(docs['D002']['leituras'], {'ler': 1, 'texto': 0, 'imagem': 2})
+        self.assertEqual([docs[d]['situacao'] for d in ids], ['parcial', 'parcial', 'nunca_alcancado', 'sem_texto', 'integral'])
+        self.assertEqual(medida['documentos_nunca_citados'], ['D003', 'D004', 'D005'])
+        self.assertEqual(medida['documentos_sem_achado_no_briefing'], ['D002'])
+        self.assertEqual(medida['documentos_lidos_em_parte'], ['D001', 'D002'])
+        self.assertEqual(medida['documentos_nunca_alcancados'], ['D003'])
+        self.assertEqual(medida['documentos_sem_texto'], ['D004'])
+        self.assertEqual(medida['paginas'], {'com_texto': 4, 'nunca_devolvidas': 2, 'taxa_nunca_devolvidas': 0.5,
+                                             'nunca_alcancadas': 1})
+        self.assertEqual(medida['linhas'], {'com_texto': 24, 'nunca_devolvidas': 14, 'taxa_nunca_devolvidas': 0.5833,
+                                            'nunca_alcancadas': 8})
+        sem_registro = fidelidade.medir_cobertura(ids, unidades, trechos, {**ferramentas, 'registros': 0}, {}, None)
+        self.assertEqual((sem_registro['estado'], sem_registro['documentos_lidos_em_parte'],
+                          sem_registro['documentos_sem_achado_no_briefing']), ('sem_registro_de_ferramentas', None, None))
+        self.assertEqual(sem_registro['documentos_nunca_citados'], ids)
+        self.assertIsNone(sem_registro['documentos'][0]['nunca_devolvidas'])
+        sem_indice = fidelidade.medir_cobertura(['D001'], None, None, ferramentas, {'D001': {'A001'}}, {'A001'})
+        self.assertEqual((sem_indice['estado'], sem_indice['documentos_nunca_citados']), ('indice_indisponivel', []))
+
     def test_suporte_e_hsi_ficam_sem_medida(self):
         campos = fidelidade.nao_medido_sem_pessoa()
         self.assertEqual(set(campos), {'taxa_de_suporte', 'indice_de_severidade_de_alucinacao'})
@@ -327,6 +381,20 @@ class RodadaSinteticaTest(unittest.TestCase):
         primeira = fidelidade.medir(self.root, CASO, self.rodada, 'r1_busca')
         self.assertEqual((primeira['sintese']['estado'], primeira['citacoes']['fontes_no_briefing']['estado']),
                          ('sem_sintese', 'sem_sintese'))
+
+    def test_cobertura_do_corpus_na_rodada(self):
+        cobertura = fidelidade.medir(self.root, CASO, self.rodada, 'r3_sintese')['cobertura_corpus']
+        self.assertEqual(cobertura['estado'], 'medido')
+        docs = {d['documento_id']: d for d in cobertura['documentos']}
+        self.assertEqual({d: docs[d]['situacao'] for d in docs}, {'D001': 'integral', 'D002': 'integral', 'D003': 'parcial'})
+        self.assertEqual((docs['D003']['granularidade'], docs['D003']['nunca_devolvidas']), ('pagina_pdf', [[1, 1], [3, 3]]))
+        self.assertEqual(docs['D003']['leituras'], {'ler': 1, 'texto': 0, 'imagem': 0})
+        self.assertEqual(cobertura['documentos_nunca_citados'], ['D002', 'D003'])
+        self.assertEqual(cobertura['documentos_sem_achado_no_briefing'], [])
+        self.assertEqual(cobertura['documentos_lidos_em_parte'], ['D003'])
+        self.assertEqual((cobertura['paginas']['com_texto'], cobertura['paginas']['nunca_devolvidas']), (3, 2))
+        primeira = fidelidade.medir(self.root, CASO, self.rodada, 'r1_busca')['cobertura_corpus']
+        self.assertIsNone(primeira['documentos_sem_achado_no_briefing'], 'sem síntese, nenhum destino ainda')
 
     def test_evidencias_adulteradas_contam_como_citacao_invalida(self):
         def mudar(data):

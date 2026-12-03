@@ -1,4 +1,4 @@
-"""Fidelidade ao corpus de uma revisão publicada, medida por programa e sem modelo (Onda 4, entrega 0c, item 1).
+"""Fidelidade ao corpus de uma revisão publicada, medida por programa e sem modelo (Onda 4, entrega 0c, itens 1 e 3).
 
 O artigo de base (Hagar, Diakopoulos e Gilbert, "On-Premise AI for the Newsroom", arXiv:2509.25494) mede só a
 fidelidade ao corpus, com quatro números: a taxa de suporte de cada afirmação, o índice de severidade de alucinação
@@ -17,6 +17,9 @@ programa confere nos registros da própria rodada, sem julgar o sentido de nada:
   está incluído (inexistente, versão que não é a da decisão, pendência, retirado, fora do briefing); o achado
   incluído cuja marca só aparece na lista "Outros achados sustentados"; o incluído sem marca; o incluído sem a
   ``[fonte:...]`` do seu suporte no texto principal; e a ``[fonte:...]`` que não é de evidência publicada nenhuma.
+- ``cobertura_corpus`` (0c3): os documentos que nenhum achado cita e os lidos só em parte. PDF por página física e
+  os demais documentos por linha com texto: o que nenhuma busca da rodada devolveu e o que o modelo nunca recebeu
+  (nem pela busca, nem por ``ler``, ``texto`` ou ``imagem``), documento por documento.
 - ``nao_medido_sem_pessoa``: a taxa de suporte e o HSI exigem julgar cada afirmação e ficam como "não medido sem
   pessoa". A revisão da própria IA (r2) não é independente e não vira taxa.
 
@@ -56,7 +59,7 @@ from registros_achados import (COM_BRIEFING, _fontes, base, citado_na_lista, con
                                listar, secao_fora_do_briefing, validar_esquema)
 
 ESQUEMA = 1
-IMPLEMENTACAO = 'fidelidade-1.0.0'
+IMPLEMENTACAO = 'fidelidade-1.1.0'  # 1.1.0: cobertura do corpus (0c3)
 PASTA = 'saidas/fidelidade'
 MAXIMO_ITENS = 200  # itens listados por conferência; as contagens são sempre inteiras
 GERACAO_PADRAO = 'v1'
@@ -160,9 +163,11 @@ def ferramentas_da_rodada(run):
                     'acao': 'ler', 'documento_id': passagem.get('documento_id'),
                     'pagina_pdf': passagem.get('pagina_pdf'), 'referencia_sqlite': passagem.get('referencia_sqlite')}
         elif acao in ('texto', 'imagem') and isinstance(resultado.get('referencia'), str):
+            faixa = re.fullmatch(r'linhas ([0-9]+)-([0-9]+)', str(resultado.get('localizador') or ''))
             info['lidas'][resultado['referencia']] = {
                 'acao': acao, 'documento_id': resultado.get('documento_id'),
-                'pagina_pdf': argumentos.get('pagina') if acao == 'imagem' else None, 'referencia_sqlite': None}
+                'pagina_pdf': argumentos.get('pagina') if acao == 'imagem' else None, 'referencia_sqlite': None,
+                'linhas': [int(faixa[1]), int(faixa[2])] if acao == 'texto' and faixa else None}
     info['sha256'] = resumo.hexdigest()
     return info
 
@@ -523,6 +528,188 @@ def nao_medido_sem_pessoa():
                 'Exige classificar cada alucinação por gravidade (pesos 1, 2 e 3), afirmação por afirmação.')}}
 
 
+# --- cobertura do corpus (0c3) ------------------------------------------------------------------------------------
+
+def _juntar(intervalos):
+    """Intervalos de inteiros [a, b] (inclusivos), em ordem e juntados quando se tocam."""
+    saida = []
+    for a, b in sorted(intervalos):
+        if saida and a <= saida[-1][1] + 1:
+            saida[-1][1] = max(saida[-1][1], b)
+        else:
+            saida.append([a, b])
+    return saida
+
+
+def _menos(base, tirar):
+    """As partes dos intervalos ``base`` fora dos intervalos ``tirar`` (os dois já juntados)."""
+    saida = []
+    for a, b in base:
+        inicio = a
+        for c, d in tirar:
+            if d < inicio or c > b:
+                continue
+            if c > inicio:
+                saida.append([inicio, c - 1])
+            inicio = max(inicio, d + 1)
+            if inicio > b:
+                break
+        if inicio <= b:
+            saida.append([inicio, b])
+    return saida
+
+
+def _tamanho(intervalos):
+    return sum(b - a + 1 for a, b in intervalos)
+
+
+def _faixas(numeros):
+    return _juntar([n, n] for n in numeros)
+
+
+def unidades_e_trechos(con):
+    """As unidades do índice (página de PDF ou seção/arquivo) e as passagens de cada uma, numa leitura só."""
+    unidades = [{'unidade_id': uid, 'documento_id': doc, 'ordem': ordem, 'pagina_pdf': pagina, 'estado': estado}
+                for uid, doc, ordem, pagina, estado in con.execute('''
+                  SELECT u.unidade_id, f.documento_id, u.ordem, u.pagina_pdf, u.estado
+                  FROM unidades u JOIN fontes f USING(fonte_id) ORDER BY f.documento_id, f.arquivo, u.ordem''')]
+    trechos = con.execute('SELECT unidade_id, referencia, linha_inicio, linha_fim FROM trechos').fetchall()
+    return unidades, trechos
+
+
+def _situacao(com_texto, alcancadas, nunca_alcancadas):
+    if not com_texto:
+        return 'sem_texto'
+    if not alcancadas:
+        return 'nunca_alcancado'
+    return 'parcial' if nunca_alcancadas else 'integral'
+
+
+def medir_cobertura(documentos_ids, unidades, trechos, ferramentas, achados_por_documento, no_briefing):
+    """Cobertura do corpus pela rodada (0c3): os documentos que nenhum achado cita e os lidos só em parte.
+
+    ``unidades`` e ``trechos``: de ``unidades_e_trechos`` (None sem índice). ``ferramentas``: de
+    ``ferramentas_da_rodada``. ``achados_por_documento``: {doc: {A-ID}} pelas evidências da revisão; ``no_briefing``:
+    os A-ID no briefing (incluídos ou fora dele), ou None numa revisão sem síntese.
+
+    PDF conta por página física; os outros documentos (TXT, MD, CSV, TSV e os derivados de DOCX e XLSX) contam por
+    linha com texto, porque um arquivo de texto é uma unidade só do índice e uma passagem devolvida não diz que o
+    resto foi visto. "Devolvida" é a página (ou a linha) de alguma passagem que uma busca da rodada devolveu, que é a
+    medida pedida; "alcançada" soma o que o modelo recebeu sem a busca: a unidade inteira de cada ``ler``, as linhas
+    de cada ``texto`` e as páginas de cada ``imagem``."""
+    citados = {d for d, achados in achados_por_documento.items() if achados}
+    nunca_citados = [d for d in documentos_ids if d not in citados]
+    sem_briefing = (None if no_briefing is None else
+                    [d for d in documentos_ids if d in citados and not achados_por_documento[d] & no_briefing])
+    resumo = {'documentos_total': len(documentos_ids), 'documentos_nunca_citados': _limitar(nunca_citados),
+              'taxa_documentos_nunca_citados': _taxa(len(nunca_citados), len(documentos_ids)),
+              'documentos_sem_achado_no_briefing': None if sem_briefing is None else _limitar(sem_briefing)}
+    if unidades is None:
+        return {'estado': 'indice_indisponivel', **resumo}
+    com_registro = bool(ferramentas['registros'])
+    devolvidas = {h['referencia_sqlite'] for h in ferramentas['devolvidas'].values() if h.get('referencia_sqlite')}
+    lidas_ler = {l['referencia_sqlite'] for l in ferramentas['lidas'].values() if l['acao'] == 'ler' and l.get('referencia_sqlite')}
+    texto_por_documento, imagem_por_documento = {}, {}
+    for leitura in ferramentas['lidas'].values():
+        if leitura['acao'] == 'texto' and leitura.get('linhas') and leitura['linhas'][0] <= leitura['linhas'][1]:
+            texto_por_documento.setdefault(leitura['documento_id'], []).append(list(leitura['linhas']))
+        elif leitura['acao'] == 'imagem':
+            imagem_por_documento.setdefault(leitura['documento_id'], []).append(leitura.get('pagina_pdf'))
+    trechos_por_unidade = {}
+    for uid, referencia, inicio, fim in trechos:
+        trechos_por_unidade.setdefault(uid, []).append((referencia, inicio, fim))
+    unidades_por_documento = {}
+    for unidade in unidades:
+        unidades_por_documento.setdefault(unidade['documento_id'], []).append(unidade)
+
+    itens, paginas, linhas = [], Counter(), Counter()
+    for doc in documentos_ids:
+        doc_unidades = unidades_por_documento.get(doc, [])
+        textuais = [u for u in doc_unidades if u['estado'] == 'com_texto' and trechos_por_unidade.get(u['unidade_id'])]
+        paginado = any(u['pagina_pdf'] is not None for u in textuais)
+        passagens = [p for u in textuais for p in trechos_por_unidade[u['unidade_id']]]
+        achados = sorted(achados_por_documento.get(doc, set()))
+        item = {'documento_id': doc, 'granularidade': 'pagina_pdf' if paginado else 'linha',
+                'trechos': len(passagens), 'achados': _limitar(achados),
+                'achados_no_briefing': None if no_briefing is None else [a for a in achados if a in no_briefing]}
+        imagens = imagem_por_documento.get(doc, [])
+        if paginado:
+            com_texto = sorted({u['pagina_pdf'] for u in textuais if u['pagina_pdf'] is not None})
+            sem_texto = sorted({u['pagina_pdf'] for u in doc_unidades
+                                if u['estado'] == 'sem_texto' and u['pagina_pdf'] is not None} - set(com_texto))
+            item.update(com_texto=len(com_texto), sem_texto=_faixas(sem_texto))
+        else:
+            # Por linha, em cada unidade: o que as passagens cobrem (as linhas com texto), o que a busca devolveu e o
+            # que o modelo recebeu sem ela.
+            com_texto = {u['unidade_id']: _juntar([i, f] for _, i, f in trechos_por_unidade[u['unidade_id']])
+                         for u in textuais}
+            item.update(com_texto=sum(_tamanho(v) for v in com_texto.values()), sem_texto=[])
+        if not com_registro:
+            item.update(devolvidas=None, nunca_devolvidas=None, nunca_devolvidas_total=None, nunca_alcancadas=None,
+                        nunca_alcancadas_total=None, trechos_devolvidos=None, leituras=None,
+                        situacao='sem_texto' if not textuais else None)
+            itens.append(item)
+            continue
+        item['trechos_devolvidos'] = sum(1 for referencia, _, _ in passagens if referencia in devolvidas)
+        item['leituras'] = {'ler': sum(1 for u in textuais if any(r in lidas_ler for r, _, _ in trechos_por_unidade[u['unidade_id']])),
+                            'texto': len(texto_por_documento.get(doc, [])), 'imagem': len(imagens)}
+        if paginado:
+            pagina = {u['unidade_id']: u['pagina_pdf'] for u in textuais}
+            dev = {pagina[u['unidade_id']] for u in textuais
+                   if any(r in devolvidas for r, _, _ in trechos_por_unidade[u['unidade_id']])}
+            lidas = {pagina[u['unidade_id']] for u in textuais
+                     if any(r in lidas_ler for r, _, _ in trechos_por_unidade[u['unidade_id']])}
+            alcancadas = dev | lidas | {p for p in imagens if p is not None}
+            nunca_dev = [p for p in com_texto if p not in dev]
+            nunca_alc = [p for p in com_texto if p not in alcancadas]
+            item.update(devolvidas=len(dev), nunca_devolvidas=_faixas(nunca_dev), nunca_devolvidas_total=len(nunca_dev),
+                        nunca_alcancadas=_faixas(nunca_alc), nunca_alcancadas_total=len(nunca_alc),
+                        situacao=_situacao(com_texto, set(com_texto) & alcancadas, nunca_alc))
+            paginas.update(com_texto=len(com_texto), nunca_devolvidas=len(nunca_dev), nunca_alcancadas=len(nunca_alc))
+        else:
+            texto_lido = _juntar(texto_por_documento.get(doc, []))
+            dev_total = nunca_dev_total = nunca_alc_total = 0
+            nunca_dev, nunca_alc = [], []
+            for u in textuais:
+                cobertas = com_texto[u['unidade_id']]
+                proprias = trechos_por_unidade[u['unidade_id']]
+                dev = _juntar([i, f] for r, i, f in proprias if r in devolvidas)
+                lida_inteira = any(r in lidas_ler for r, _, _ in proprias)
+                alcancadas = cobertas if lida_inteira else _juntar(dev + texto_lido)
+                faltam_dev, faltam_alc = _menos(cobertas, dev), _menos(cobertas, alcancadas)
+                dev_total += _tamanho(cobertas) - _tamanho(faltam_dev)
+                nunca_dev_total += _tamanho(faltam_dev)
+                nunca_alc_total += _tamanho(faltam_alc)
+                if faltam_dev:
+                    nunca_dev.append({'unidade': u['ordem'], 'linhas': _limitar(faltam_dev)})
+                if faltam_alc:
+                    nunca_alc.append({'unidade': u['ordem'], 'linhas': _limitar(faltam_alc)})
+            alcancadas_total = item['com_texto'] - nunca_alc_total
+            item.update(devolvidas=dev_total, nunca_devolvidas=_limitar(nunca_dev), nunca_devolvidas_total=nunca_dev_total,
+                        nunca_alcancadas=_limitar(nunca_alc), nunca_alcancadas_total=nunca_alc_total,
+                        situacao=_situacao(textuais, alcancadas_total, nunca_alc_total))
+            linhas.update(com_texto=item['com_texto'], nunca_devolvidas=nunca_dev_total, nunca_alcancadas=nunca_alc_total)
+        itens.append(item)
+
+    def contagem(c):
+        return {'com_texto': c['com_texto'], 'nunca_devolvidas': c['nunca_devolvidas'],
+                'taxa_nunca_devolvidas': _taxa(c['nunca_devolvidas'], c['com_texto']),
+                'nunca_alcancadas': c['nunca_alcancadas'] if com_registro else None}
+    por_situacao = lambda s: [i['documento_id'] for i in itens if i['situacao'] == s]
+    return {'estado': 'medido' if com_registro else 'sem_registro_de_ferramentas', **resumo,
+            'documentos_sem_texto': por_situacao('sem_texto'),
+            'documentos_nunca_alcancados': _limitar(por_situacao('nunca_alcancado')) if com_registro else None,
+            'documentos_lidos_em_parte': _limitar(por_situacao('parcial')) if com_registro else None,
+            'documentos_integrais': _limitar(por_situacao('integral')) if com_registro else None,
+            'paginas': contagem(paginas) if com_registro else None,
+            'linhas': contagem(linhas) if com_registro else None,
+            'documentos': itens[:MAXIMO_ITENS * 5],
+            'observacao': ('PDF por página física; os demais documentos por linha com texto. Devolvida: de uma passagem '
+                           'que alguma busca da rodada devolveu. Alcançada: devolvida ou recebida pelo modelo sem a busca '
+                           '(a unidade inteira de um "ler", as linhas de um "texto", a página de uma "imagem"). Uma '
+                           'resposta de ferramenta acima do limite chega cortada ao modelo; o registro guarda a inteira.')}
+
+
 # --- a medida inteira ---------------------------------------------------------------------------------------------
 
 def medir(root, caso, rodada, revisao):
@@ -592,6 +779,13 @@ def _medir(root, caso, rodada, revisao):
         medida_plano = {'estado': 'plano_divergente' if identidade_plano else 'sem_plano', 'artefato': identidade_plano}
     medida_sintese = ({**medir_sintese(briefing, data, refs), 'briefing': identidade_briefing} if briefing is not None
                       else {'estado': 'sem_sintese', 'briefing': None})
+    unidades = trechos = None
+    if indice_ok:
+        with _conexao(run, caso, rodada, geracao) as (con, _):
+            unidades, trechos = unidades_e_trechos(con)
+    # Sem síntese, nenhum achado tem destino ainda: "fora do briefing" não se mede (None), não vira "todos".
+    cobertura = medir_cobertura([d['id'] for d in documentos], unidades, trechos, ferramentas, achados_por_documento,
+                                no_briefing if briefing is not None else None)
     return {
         'esquema': ESQUEMA, 'implementacao': IMPLEMENTACAO, 'caso_id': caso, 'rodada': rodada, 'revisao': revisao,
         'aviso': AVISO,
@@ -607,6 +801,7 @@ def _medir(root, caso, rodada, revisao):
                      'documentos_no_texto': documentos_texto},
         'plano': medida_plano,
         'sintese': medida_sintese,
+        'cobertura_corpus': cobertura,
         'nao_medido_sem_pessoa': nao_medido_sem_pessoa(),
     }
 
