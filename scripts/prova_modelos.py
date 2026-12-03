@@ -24,8 +24,11 @@ provedor presente (só se ela existe, como o servidor a acharia; o valor não é
 Cada configuração vira uma conversa nova, que congela os seus modelos por etapa (o ajuste global da instalação não muda). O teto
 é conferido ANTES de cada chamada: atingido, a chamada seguinte não sai, a rodada para e o lote também (a última chamada pode
 passar do teto pelo próprio valor). Recusa ou erro de uma rodada ficam anotados e o lote segue. A chamada da OpenAI cortada depois
-do primeiro evento não tem uso (P94): entra no teto pela estimativa do produto, toda como entrada cheia, e a linha e a tabela dizem
-"inclui estimativa". --intervalo: segundos entre o fim
+do primeiro evento não tem uso (P94): entra no teto pela estimativa do produto contada pelo lado caro (toda a entrada como gravação
+de cache, a saída pelo teto da chamada), e a linha e a tabela dizem "inclui estimativa, pelo lado caro"; o registro do produto fica
+como a P94 decidiu. Uma resposta sem uso, ou com tudo zero, para o lote (uma chamada de verdade sempre tem entrada). O nome datado
+de um modelo (gpt-6.1-sol-2026-11-20) usa o preço do modelo pedido. As tentativas do SDK ficam desligadas no comando: cada chamada
+é um pedido só ao provedor, e o teto a vê. --intervalo: segundos entre o fim
 de uma rodada e o começo da seguinte (o cache do provedor dura 5 minutos; padrão 0).
 
 A chave: só a que o servidor de API já usa (ambiente do servidor ou segredos de quem roda). Este comando não lê, não grava e
@@ -63,6 +66,7 @@ MAXIMO_CONFIGURACOES = 20
 ESPERA = 3 * 3600  # seconds a round may take
 OPCIONAIS = ('codigo', 'raiz', 'caso', 'pergunta_arquivo', 'provedor', 'modelo')
 PROVEDORES = {'anthropic': 'Anthropic', 'openai': 'OpenAI'}
+ESTIMATIVA_NO_TETO = 'estimado pelo lado caro (toda a entrada como gravação de cache, a saída pelo teto da chamada)'
 REGUA_OPENAI = 'regua_openai.py'  # in the tree's testes: the linha de base's script by the Responses API (the rehearsal)
 MODULOS = ('codex_apuracao', 'comum', 'custo', 'inferencia_api', 'segredos')
 codex_apuracao = comum = custo = inferencia_api = segredos = ErroIA = None  # the product, from the tree that runs (``carregar``)
@@ -157,6 +161,7 @@ class Teto:
     def __init__(self, root, limite_micro, gasto=0, arquivo=None):
         self.root, self.limite, self.gasto, self.atingido, self.parar, self.arquivo = root, int(limite_micro), int(gasto), False, None, arquivo
         self.estimado = False  # a call was counted by the product's estimate (P94), not by a usage the provider reported
+        self.tentativas_do_sdk = None  # 'desligadas' when the SDK's own retries were turned off for this batch (R3)
         self._gravar()
 
     def antes(self):
@@ -166,8 +171,9 @@ class Teto:
             self.atingido = True
             raise ErroIA('Teto do lote da prova atingido: a chamada seguinte não foi feita.', codigo='teto_lote')
 
-    def somar(self, uso, modelo):
-        self.gasto += custo.custo_da_chamada(self.root, modelo, dict(uso))['micro_brl']
+    def somar(self, uso, modelo, pedido=None):
+        """``pedido``: the model the call asked for; its price stands in for a dated name of it that has none (R1)."""
+        self.gasto += custo.custo_da_chamada(self.root, modelo, dict(uso), _do_mesmo_modelo(modelo, pedido))['micro_brl']
         self._gravar()
 
     def acertar(self, gasto):
@@ -182,6 +188,31 @@ class Teto:
             os.replace(provisorio, self.arquivo)
 
 
+def _do_mesmo_modelo(modelo, pedido):
+    """The requested model when the reported one is a dated name of it (gpt-6.1-sol-2026-11-20 of gpt-6.1-sol): its price is the
+    fallback. Any other name keeps the table's rule (its own price, or the highest)."""
+    if isinstance(modelo, str) and isinstance(pedido, str) and pedido and modelo.startswith(pedido + '-'):
+        return pedido
+    return None
+
+
+def _sem_uso(uso) -> bool:
+    """No usage, or one with every token zero: the adapters give zeros, not None, for a response without usage (B1); a real
+    call always has input."""
+    return uso is None or not custo.tokens_totais(uso)
+
+
+def _lado_caro(estimado, pedido) -> dict:
+    """B2 (Maestro): the estimated call in the ceiling at its dearest: all its input as a cache write of 30 minutes (dearer than
+    full input; the adapter asks no longer retention) and its output at the call's ceiling when it has one."""
+    entrada, saida = int(estimado['entrada_total']), int(estimado['saida'])
+    teto = pedido.get('max_tokens')
+    if entrada < 0 or saida < 0:
+        raise ValueError('estimativa negativa')
+    return {'entrada_sem_cache': 0, 'cache_leitura': 0, 'cache_escrita_30m': entrada,
+            'saida': max(saida, teto if type(teto) is int and teto > 0 else 0)}
+
+
 class ProvedorComTeto:
     """The provider of the round, behind the batch's ceiling. It never sees the key: the adapter got it already.
 
@@ -193,6 +224,10 @@ class ProvedorComTeto:
 
     def __init__(self, provedor, teto):
         self.provedor, self.teto = provedor, teto
+        cliente = getattr(provedor, 'cliente', None)
+        if hasattr(cliente, 'with_options'):  # the SDK's client: its retries before the stream opens would be calls the ceiling never sees (R3)
+            provedor.cliente = cliente.with_options(max_retries=0)
+            teto.tentativas_do_sdk = 'desligadas'
 
     def gerar(self, **pedido):
         self.teto.antes()
@@ -200,9 +235,9 @@ class ProvedorComTeto:
             resposta = self.provedor.gerar(**pedido)
         except ErroIA as erro:
             if not self._estimada(erro, pedido):
-                if getattr(erro, 'uso', None) is not None:
-                    self.teto.somar(erro.uso, getattr(erro, 'modelo', None) or pedido['modelo'])
-                if getattr(erro, 'uso', None) is None or getattr(erro, 'uso_parcial', False) or getattr(erro, 'uso_desconhecido', False):
+                if not _sem_uso(getattr(erro, 'uso', None)):
+                    self.teto.somar(erro.uso, getattr(erro, 'modelo', None) or pedido['modelo'], pedido['modelo'])
+                if _sem_uso(getattr(erro, 'uso', None)) or getattr(erro, 'uso_parcial', False) or getattr(erro, 'uso_desconhecido', False):
                     self.teto.parar = (f'uma chamada falhou ({getattr(erro, "codigo", None) or "erro"}) sem uso conhecido por inteiro: '
                                        'não se sabe quanto o provedor cobrou.')
             raise
@@ -210,20 +245,25 @@ class ProvedorComTeto:
             self.teto.parar = 'uma chamada falhou com um erro inesperado: não se sabe quanto o provedor cobrou.'
             raise
         if not self._estimada(resposta, pedido):
-            if getattr(resposta, 'uso_desconhecido', False) or resposta.uso is None:
-                self.teto.parar = 'uma resposta veio sem uso: não se sabe quanto o provedor cobrou.'
+            if getattr(resposta, 'uso_desconhecido', False) or _sem_uso(resposta.uso):
+                self.teto.parar = 'uma resposta veio sem uso (ou com tudo zero): não se sabe quanto o provedor cobrou.'
             else:
-                self.teto.somar(resposta.uso, resposta.modelo or pedido['modelo'])
+                self.teto.somar(resposta.uso, resposta.modelo or pedido['modelo'], pedido['modelo'])
                 if getattr(resposta, 'uso_parcial', False):
                     self.teto.parar = 'uma resposta veio com uso parcial: não se sabe quanto o provedor cobrou.'
         return resposta
 
     def _estimada(self, saida, pedido) -> bool:
-        """The call is counted by the product's estimate (P94): added, marked, and the batch goes on."""
+        """The call is counted by the product's estimate (P94), at its dearest (B2): added, marked, and the batch goes on. An
+        estimate that cannot be counted stops the batch (R2)."""
         estimado = getattr(saida, 'uso_estimado', None)
-        if not (estimado and getattr(saida, 'uso_desconhecido', False) and hasattr(inferencia_api, 'uso_da_estimativa')):
+        if not (estimado and getattr(saida, 'uso_desconhecido', False)):
             return False
-        self.teto.somar(inferencia_api.uso_da_estimativa(estimado), getattr(saida, 'modelo', None) or pedido['modelo'])
+        try:
+            self.teto.somar(_lado_caro(estimado, pedido), getattr(saida, 'modelo', None) or pedido['modelo'], pedido['modelo'])
+        except Exception:  # noqa: BLE001 - a malformed estimate: what was spent is not known
+            self.teto.parar = 'uma chamada cortada trouxe uma estimativa que não se conta: não se sabe quanto o provedor cobrou.'
+            return True
         self.teto.estimado = True
         return True
 
@@ -334,7 +374,10 @@ def tabela(resultado) -> str:
     linhas = ['# Prova de modelo por etapa', '', f'Gasto do lote: R$ {_em_reais(resultado["gasto_micro_brl"])} de '
               f'R$ {_em_reais(resultado["teto_micro_brl"])}' + (' (teto atingido)' if resultado['teto_atingido'] else ''),
               *([f'O lote parou: {resultado["parou"]}'] if resultado.get('parou') else []),
-              *(['O gasto inclui estimativa de chamada cortada da OpenAI (P94).'] if resultado.get('inclui_estimativa') else []), '']
+              *([f'O gasto inclui estimativa de chamada cortada da OpenAI (P94), {ESTIMATIVA_NO_TETO}.']
+                if resultado.get('inclui_estimativa') else []),
+              *(['Tentativas do SDK: desligadas no comando (cada chamada é um pedido só ao provedor, e o teto a vê).']
+                if resultado.get('tentativas_do_sdk') == 'desligadas' else []), '']
     for item in resultado['configuracoes']:
         linhas += [f'## {item["nome"]}: {item["estado"]}', '', 'Modelos por etapa: ' + (json.dumps(item['modelos_por_etapa'],
                    ensure_ascii=False) if item['modelos_por_etapa'] else 'nenhum (o da conversa em todas)')]
@@ -352,7 +395,7 @@ def tabela(resultado) -> str:
                           f'(sha256 {item["mesa"].get("sha256")}), prompts {item["mesa"].get("versao_prompts")}')
         if item.get('gasto_inclui_estimativa'):
             linhas.append('Gasto: inclui estimativa (uma chamada da OpenAI cortada sem uso informado entrou pela estimativa do '
-                          'produto, não por uso real).')
+                          f'produto, {ESTIMATIVA_NO_TETO}, não por uso real).')
         if item.get('gasto_ao_menos'):
             linhas.append('Gasto: ao menos o registrado (a rodada parou com uma chamada que pode estar no ar).')
         if item.get('motivo') or item.get('situacao'):
@@ -461,7 +504,8 @@ def uma(cfg, padrao, saida, limite_micro, gasto_micro, simulado, so_conferir=Fal
             teto.acertar(gasto_micro + linha['custo_micro_brl'])
     produto = Path(codex_apuracao.__file__).resolve().parent
     return {**linha, 'provedor': provedor, **({'modelo': modelo} if modelo else {}), **({'codigo': cfg['codigo']} if cfg.get('codigo') else {}),
-            **({'gasto_inclui_estimativa': True} if teto.estimado else {}), 'produto': str(produto), 'arvore': _commit(produto),
+            **({'gasto_inclui_estimativa': True} if teto.estimado else {}),
+            **({'tentativas_do_sdk': teto.tentativas_do_sdk} if teto.tentativas_do_sdk else {}), 'produto': str(produto), 'arvore': _commit(produto),
             'gasto_micro_brl': teto.gasto, 'teto_atingido': teto.atingido, **({'parou': teto.parar} if teto.parar else {})}
 
 
@@ -543,6 +587,9 @@ def provar(configuracoes, padrao, teto_brl, saida, simulado, intervalo=0) -> dic
         resultado['configuracoes'].append(linha)
         if linha.get('gasto_inclui_estimativa'):
             resultado['inclui_estimativa'] = True
+            resultado['estimativa_no_teto'] = ESTIMATIVA_NO_TETO
+        if linha.get('tentativas_do_sdk'):
+            resultado['tentativas_do_sdk'] = linha['tentativas_do_sdk']
         if parou:
             resultado['parou'] = parou
         _gravar_resultado(saida, resultado, configuracoes)  # after each one: a failure later leaves what was spent written

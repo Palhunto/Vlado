@@ -20,6 +20,7 @@ from comum import escrever_json, ler_json  # noqa: E402
 import comum  # noqa: E402
 import linha_de_base as regua  # noqa: E402
 import provedor_anthropic  # noqa: E402
+import provedor_openai as prova_openai  # noqa: E402
 import prova_modelos as prova  # noqa: E402
 
 HAIKU, SONNET = 'claude-haiku-5-5', 'claude-sonnet-5-5'
@@ -179,8 +180,9 @@ class ConferirTest(Pasta):
 
 
 class EstimativaNoTetoTest(Pasta):
-    """P94: an OpenAI call cut after its first event reports no usage; it enters the ceiling by the product's estimate, all as
-    full input, and the round says so; without an estimate, the batch stops."""
+    """P94: an OpenAI call cut after its first event reports no usage; it enters the ceiling by the product's estimate, at its
+    dearest (B2: all input as a 30-minute cache write, the output at the call's ceiling), and the round says so; without an
+    estimate, or with one that cannot be counted (R2), the batch stops."""
     ESTIMADO = {'entrada_total': 100000, 'saida': 1000}
 
     def provedor(self, faz):
@@ -189,7 +191,7 @@ class EstimativaNoTetoTest(Pasta):
         return prova.ProvedorComTeto(falso, teto), teto
 
     def esperado(self):
-        uso = prova.inferencia_api.uso_da_estimativa(self.ESTIMADO)
+        uso = {'cache_escrita_30m': 100000, 'saida': 1000}
         return prova.custo.custo_da_chamada(TESTES.parent, 'gpt-6.1-sol', uso)['micro_brl']
 
     def test_o_erro_estimado_entra_no_teto_e_nao_para(self):
@@ -199,15 +201,45 @@ class EstimativaNoTetoTest(Pasta):
         provedor, teto = self.provedor(cortar)
         with self.assertRaises(prova.ErroIA):
             provedor.gerar(modelo='gpt-6.1-sol')
-        # 100 thousand of full input at US$ 2 and a thousand out at 10, at 5.5 reais: R$ 1.155, no cache read
+        # 100 thousand written to the cache at US$ 2.50 and a thousand out at 10, at 5.5 reais: R$ 1.43 (as full input it
+        # would be R$ 1.155, the product's record)
         self.assertEqual((teto.gasto, teto.estimado, teto.parar), (self.esperado(), True, None))
-        self.assertEqual(teto.gasto, 1_155_000)
+        self.assertEqual(teto.gasto, 1_430_000)
+        produto = prova.custo.custo_da_chamada(TESTES.parent, 'gpt-6.1-sol', prova.inferencia_api.uso_da_estimativa(self.ESTIMADO))
+        self.assertEqual(produto['micro_brl'], 1_155_000)
+
+    def test_a_saida_conta_pelo_teto_da_chamada(self):
+        def cortar():
+            raise prova.ErroIA('cortada (sintético)', codigo='conexao', uso_desconhecido=True, uso_estimado=self.ESTIMADO,
+                               modelo='gpt-6.1-sol')
+        provedor, teto = self.provedor(cortar)
+        with self.assertRaises(prova.ErroIA):
+            provedor.gerar(modelo='gpt-6.1-sol', max_tokens=16_000)
+        uso = {'cache_escrita_30m': 100000, 'saida': 16_000}
+        self.assertEqual(teto.gasto, prova.custo.custo_da_chamada(TESTES.parent, 'gpt-6.1-sol', uso)['micro_brl'])
+
+    def test_a_estimativa_que_nao_se_conta_para_o_lote(self):
+        """R2: a malformed estimate never goes up without stopping the batch."""
+        for estimado in ({'entrada_total': 'x', 'saida': 1}, {'saida': 1}, {'entrada_total': -5, 'saida': 1}):
+            with self.subTest(estimado=estimado):
+                def cortar():
+                    raise prova.ErroIA('cortada (sintético)', codigo='conexao', uso_desconhecido=True, uso_estimado=estimado,
+                                       modelo='gpt-6.1-sol')
+                provedor, teto = self.provedor(cortar)
+                with self.assertRaises(prova.ErroIA):
+                    provedor.gerar(modelo='gpt-6.1-sol')
+                self.assertEqual((teto.gasto, teto.estimado), (0, False))
+                self.assertIn('estimativa que não se conta', teto.parar)
+                provedor, teto = self.provedor(lambda: prova.inferencia_api.Resposta('', (), {}, 'gpt-6.1-sol', uso_desconhecido=True,
+                                                                                     uso_estimado=estimado))
+                provedor.gerar(modelo='gpt-6.1-sol')
+                self.assertIn('estimativa que não se conta', teto.parar)
 
     def test_a_resposta_estimada_tambem(self):
         provedor, teto = self.provedor(lambda: prova.inferencia_api.Resposta('', (), {}, 'gpt-6.1-sol', uso_desconhecido=True,
                                                                              uso_estimado=self.ESTIMADO))
         provedor.gerar(modelo='gpt-6.1-sol')
-        self.assertEqual((teto.gasto, teto.estimado, teto.parar), (1_155_000, True, None))
+        self.assertEqual((teto.gasto, teto.estimado, teto.parar), (1_430_000, True, None))
 
     def test_sem_estimativa_o_lote_para(self):
         provedor, teto = self.provedor(lambda: prova.inferencia_api.Resposta('', (), {}, 'gpt-6.1-sol', uso_desconhecido=True))
@@ -223,11 +255,199 @@ class EstimativaNoTetoTest(Pasta):
         self.assertEqual((teto.gasto, teto.estimado), (0, False))
         self.assertIn('sem uso conhecido por inteiro', teto.parar)
 
+    def test_o_erro_com_uso_todo_zero_para_o_lote(self):
+        """B1 on the error side: a failed call whose usage is all zeros is not known to have cost nothing."""
+        def falhar():
+            raise prova.ErroIA('falhou (sintético)', codigo='erro', uso={'entrada': 0, 'saida': 0, 'cache_leitura': 0},
+                               modelo='gpt-6.1-sol')
+        provedor, teto = self.provedor(falhar)
+        with self.assertRaises(prova.ErroIA):
+            provedor.gerar(modelo='gpt-6.1-sol')
+        self.assertEqual(teto.gasto, 0)
+        self.assertIn('sem uso conhecido por inteiro', teto.parar)
+
     def test_a_resposta_com_uso_parcial_conta_e_para(self):
         provedor, teto = self.provedor(lambda: prova.inferencia_api.Resposta('', (), {'saida': 1000}, 'gpt-6.1-sol', uso_parcial=True))
         provedor.gerar(modelo='gpt-6.1-sol')
         self.assertGreater(teto.gasto, 0)
         self.assertIn('uso parcial', teto.parar)
+
+
+SOL = 'gpt-6.1-sol'
+
+
+class _FluxoOpenAI:
+    """The stream the OpenAI SDK gives: events, or an exception in their place."""
+
+    def __init__(self, eventos):
+        self.eventos = eventos
+
+    def __iter__(self):
+        for evento in self.eventos:
+            if isinstance(evento, BaseException):
+                raise evento
+            yield evento
+
+    def close(self):
+        pass
+
+
+class _ClienteOpenAIFalso:
+    """In the place of openai.OpenAI: the n-th call gets ``roteiro[n]`` (later ones, the last)."""
+
+    def __init__(self, *roteiro):
+        self.roteiro, self.pedidos, self.responses = roteiro, [], self
+
+    def create(self, **pedido):
+        self.pedidos.append(pedido)
+        return _FluxoOpenAI(self.roteiro[min(len(self.pedidos), len(self.roteiro)) - 1])
+
+
+class _FluxoAnthropic:
+    def __init__(self, final):
+        self.final = final
+        self.current_message_snapshot = final
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def __iter__(self):
+        yield SimpleNamespace(type='text', text='resposta')
+
+    def get_final_message(self):
+        return self.final
+
+
+class _ClienteAnthropicFalso:
+    """In the place of anthropic.Anthropic: every call ends with ``final``."""
+
+    def __init__(self, final):
+        self.final, self.pedidos, self.messages = final, [], self
+
+    def stream(self, **pedido):
+        self.pedidos.append(pedido)
+        return _FluxoAnthropic(self.final)
+
+
+def _uso_openai(entrada=100_000, lidos=90_000, saida=2_000):
+    return SimpleNamespace(input_tokens=entrada, output_tokens=saida, input_tokens_details=SimpleNamespace(cached_tokens=lidos),
+                           output_tokens_details=SimpleNamespace(reasoning_tokens=500))
+
+
+def _completa(uso, modelo=SOL):
+    final = SimpleNamespace(output=[SimpleNamespace(type='message', content=[SimpleNamespace(type='output_text', text='resposta')])],
+                            usage=uso, model=modelo, incomplete_details=None, error=None)
+    return [SimpleNamespace(type='response.output_text.delta', delta='resposta'), SimpleNamespace(type='response.completed', response=final)]
+
+
+class AdaptadorNoTetoTest(Pasta):
+    """The ceiling with the REAL adapters (provedor_openai, provedor_anthropic) and a fake client in the place of the SDK: no key,
+    no network. What each adapter makes of each answer is what the ceiling sees (B1 of the Coruja on 1f88447)."""
+
+    def pedido(self, modelo=SOL):
+        return dict(modelo=modelo, instrucoes='i' * 3_500, historico=[{'papel': 'usuario', 'texto': 'p' * 35_000}], ferramentas=[],
+                    max_tokens=16_000, ao_texto=lambda texto: None, cancelado=lambda: False)
+
+    def openai(self, *roteiro):
+        cliente = _ClienteOpenAIFalso(*roteiro)
+        teto = prova.Teto(TESTES.parent, 100_000_000)
+        return prova.ProvedorComTeto(prova_openai.ProvedorOpenAI('sem-chave', cliente=cliente), teto), teto, cliente
+
+    def por_fora(self, uso, modelo=SOL):
+        return prova.custo.custo_da_chamada(TESTES.parent, modelo, prova_openai.uso_da_resposta(uso))['micro_brl']
+
+    def seguinte_nao_sai(self, provedor, cliente, feitos=1):
+        with self.assertRaisesRegex(prova.ErroIA, 'O lote da prova parou'):
+            provedor.gerar(**self.pedido())
+        self.assertEqual(len(cliente.pedidos), feitos)
+
+    def test_a_resposta_completa_com_uso_conta_e_segue(self):
+        provedor, teto, cliente = self.openai(_completa(_uso_openai()))
+        provedor.gerar(**self.pedido())
+        self.assertEqual((teto.gasto, teto.parar), (self.por_fora(_uso_openai()), None))
+        provedor.gerar(**self.pedido())
+        self.assertEqual(len(cliente.pedidos), 2)
+
+    def test_a_resposta_completa_sem_uso_ou_com_tudo_zero_para_o_lote_openai(self):
+        zero = SimpleNamespace(input_tokens=0, output_tokens=0, input_tokens_details=SimpleNamespace(cached_tokens=0),
+                               output_tokens_details=SimpleNamespace(reasoning_tokens=0))
+        for uso in (None, zero):
+            with self.subTest(uso=uso):
+                provedor, teto, cliente = self.openai(_completa(uso))
+                resposta = provedor.gerar(**self.pedido())
+                self.assertFalse(resposta.uso_desconhecido)  # what the adapter says: zeros, not "unknown"
+                self.assertEqual(teto.gasto, 0)
+                self.assertIn('veio sem uso (ou com tudo zero)', teto.parar)
+                self.seguinte_nao_sai(provedor, cliente)
+
+    def test_a_resposta_completa_sem_uso_ou_com_tudo_zero_para_o_lote_anthropic(self):
+        zero = SimpleNamespace(input_tokens=0, output_tokens=0, cache_read_input_tokens=0, cache_creation_input_tokens=0)
+        for uso in (None, zero):
+            with self.subTest(uso=uso):
+                final = SimpleNamespace(content=[SimpleNamespace(type='text', text='resposta')], stop_reason='end_turn', usage=uso,
+                                        model='claude-sonnet-5-5')
+                cliente = _ClienteAnthropicFalso(final)
+                teto = prova.Teto(TESTES.parent, 100_000_000)
+                provedor = prova.ProvedorComTeto(provedor_anthropic.ProvedorAnthropic('sem-chave', cliente=cliente), teto)
+                provedor.gerar(**self.pedido('claude-sonnet-5-5'))
+                self.assertEqual(teto.gasto, 0)
+                self.assertIn('veio sem uso (ou com tudo zero)', teto.parar)
+                self.seguinte_nao_sai(provedor, cliente)
+
+    def test_o_nome_datado_usa_o_preco_do_modelo_pedido(self):
+        """R1: the API answers with a dated name; its price is the requested model's, not the table's highest."""
+        provedor, teto, _ = self.openai(_completa(_uso_openai(), modelo=SOL + '-2026-11-20'))
+        provedor.gerar(**self.pedido())
+        self.assertEqual(teto.gasto, self.por_fora(_uso_openai()))
+        # another name, not a dated one of the requested model: the table's rule (the highest prices)
+        provedor, teto, _ = self.openai(_completa(_uso_openai(), modelo='gpt-outro'))
+        provedor.gerar(**self.pedido())
+        self.assertEqual(teto.gasto, self.por_fora(_uso_openai(), 'gpt-outro'))
+        self.assertGreater(teto.gasto, self.por_fora(_uso_openai()))
+
+    def test_a_cortada_no_meio_entra_pelo_lado_caro_e_a_seguinte_sai(self):
+        """B2: the product's estimate, at its dearest: all input as a 30-minute write, the output at the call's ceiling."""
+        cortada = [SimpleNamespace(type='response.output_text.delta', delta='começo'), ConnectionError('caiu (sintético)')]
+        provedor, teto, cliente = self.openai(cortada, _completa(_uso_openai()))
+        with self.assertRaises(prova.ErroIA) as erro:
+            provedor.gerar(**self.pedido())
+        entrada = erro.exception.uso_estimado['entrada_total']
+        self.assertGreater(entrada, 10_000)
+        caro = prova.custo.custo_da_chamada(TESTES.parent, SOL, {'cache_escrita_30m': entrada, 'saida': 16_000})['micro_brl']
+        produto = prova.custo.custo_da_chamada(TESTES.parent, SOL, prova.inferencia_api.uso_da_estimativa(erro.exception.uso_estimado))
+        self.assertEqual((teto.gasto, teto.estimado, teto.parar), (caro, True, None))
+        self.assertGreater(teto.gasto, produto['micro_brl'])
+        provedor.gerar(**self.pedido())
+        self.assertEqual(len(cliente.pedidos), 2)
+
+    def test_as_tentativas_do_sdk_ficam_desligadas(self):
+        """R3: the SDK's retries before the stream opens would be calls the ceiling never sees. The real SDK clients, built
+        with a fake key and never called."""
+        for adaptador in (prova_openai.ProvedorOpenAI, provedor_anthropic.ProvedorAnthropic):
+            with self.subTest(adaptador=adaptador.__name__):
+                real = adaptador('valor-falso-nunca-usado')
+                self.assertEqual(real.cliente.max_retries, 2)
+                teto = prova.Teto(TESTES.parent, 1_000_000)
+                prova.ProvedorComTeto(real, teto)
+                self.assertEqual((real.cliente.max_retries, teto.tentativas_do_sdk), (0, 'desligadas'))
+        teto = prova.Teto(TESTES.parent, 1_000_000)
+        prova.ProvedorComTeto(prova_openai.ProvedorOpenAI('sem-chave', cliente=_ClienteOpenAIFalso()), teto)
+        self.assertIsNone(teto.tentativas_do_sdk)  # a fake client has none to turn off
+
+    def test_a_tabela_diz_o_lado_caro_e_as_tentativas(self):
+        resultado = {'gasto_micro_brl': 0, 'teto_micro_brl': 1, 'teto_atingido': False, 'inclui_estimativa': True,
+                     'tentativas_do_sdk': 'desligadas',
+                     'configuracoes': [{'nome': 'o', 'estado': 'erro', 'modelos_por_etapa': {}, 'provedor': 'openai',
+                                        'gasto_inclui_estimativa': True}]}
+        texto = prova.tabela(resultado)
+        self.assertIn('O gasto inclui estimativa de chamada cortada da OpenAI (P94), estimado pelo lado caro (toda a entrada como '
+                      'gravação de cache, a saída pelo teto da chamada).', texto)
+        self.assertIn('Tentativas do SDK: desligadas no comando', texto)
+        self.assertIn('Gasto: inclui estimativa (uma chamada da OpenAI cortada sem uso informado entrou pela estimativa do produto, '
+                      'estimado pelo lado caro', texto)
 
 
 class TetoTest(Pasta):
@@ -514,7 +734,7 @@ class EnsaioTest(Pasta):
 
     def test_ao_fim_de_cada_rodada_o_lote_se_acerta_pelo_custo_registrado(self):
         """What the calls added falls short (here, nothing): the round's recorded cost is what the batch spent."""
-        with mock.patch.object(prova.Teto, 'somar', lambda teto, uso, modelo: None):
+        with mock.patch.object(prova.Teto, 'somar', lambda teto, uso, modelo, pedido=None: None):
             resultado, _ = self.ensaio([{'nome': 'a', 'modelos_por_etapa': {}}, {'nome': 'b', 'modelos_por_etapa': {}}])
         a, b = resultado['configuracoes']
         self.assertGreater(a['custo_micro_brl'], 0)
@@ -553,9 +773,23 @@ class EnsaioTest(Pasta):
         self.assertTrue(a['gasto_inclui_estimativa'] and resultado['inclui_estimativa'])
         self.assertNotIn('gasto_inclui_estimativa', b)
         self.assertGreaterEqual(resultado['gasto_micro_brl'], 1_155_000 + b['custo_micro_brl'])
+        self.assertEqual(resultado['estimativa_no_teto'], prova.ESTIMATIVA_NO_TETO)
         tabela = (self.pasta / 'saida/tabela.md').read_text(encoding='utf-8')
-        self.assertIn('O gasto inclui estimativa de chamada cortada da OpenAI (P94).', tabela)
+        self.assertIn('O gasto inclui estimativa de chamada cortada da OpenAI (P94), estimado pelo lado caro', tabela)
         self.assertEqual(tabela.count('Gasto: inclui estimativa'), 1)
+
+    def test_as_tentativas_desligadas_chegam_a_linha_ao_lote_e_a_tabela(self):
+        """R3 end to end: a client that can turn its retries off (here the ruler's, given the SDK's with_options)."""
+        desligou = []
+
+        def with_options(cliente, **opcoes):
+            desligou.append(opcoes)
+            return cliente
+        with mock.patch.object(regua.Cliente, 'with_options', with_options, create=True):
+            resultado, saida = self.ensaio([{'nome': 'a', 'modelos_por_etapa': {}}])
+        self.assertEqual(desligou[:1], [{'max_retries': 0}])
+        self.assertEqual((resultado['configuracoes'][0]['tentativas_do_sdk'], resultado['tentativas_do_sdk']), ('desligadas', 'desligadas'))
+        self.assertIn('Tentativas do SDK: desligadas no comando', (saida / 'tabela.md').read_text(encoding='utf-8'))
 
     def test_a_openai_no_ensaio_pela_regua_da_openai(self):
         """The same script by the Responses API, in a data folder whose provider is OpenAI: one ceiling for both providers."""
@@ -566,6 +800,7 @@ class EnsaioTest(Pasta):
         self.assertGreater(o['custo_micro_brl'], 0)
         self.assertEqual(resultado['gasto_micro_brl'], a['custo_micro_brl'] + o['custo_micro_brl'])
         self.assertNotIn('inclui_estimativa', resultado)
+        self.assertNotIn('tentativas_do_sdk', resultado)  # the ruler's clients have no retries to turn off
         tabela = (saida / 'tabela.md').read_text(encoding='utf-8')
         self.assertIn('## o: concluido\n\nModelos por etapa: nenhum (o da conversa em todas)\nProvedor: OpenAI\n', tabela)
         registro = ler_json(next((saida / 'o/saidas').glob('api_uso_*.json')))
