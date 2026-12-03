@@ -9,7 +9,7 @@ o devolve por documento PDF:
 - ``paginas_imagem_a_conferir``: ``[{"pagina": n, "motivos": [...]}]``, com ``imagem_no_texto`` (imagens desenhadas
   no corpo de uma página com texto cobrem pelo menos ``extrair_pdf.IMAGEM_NO_CORPO_MINIMA`` dela, sem contar a
   imagem de fundo de uma página digitalizada) e ``figura_anunciada`` (no texto, uma linha terminada em ":" cuja
-  linha não vazia seguinte começa por "Fonte:", o padrão das peças do TCE-MT para uma figura colada) (R7);
+  linha não vazia seguinte começa por "Fonte:", o padrão das peças de um corpus real para uma figura colada) (R7);
 - ``mapa_paginas``: ``mapeado`` ou ``nao_mapeado`` (com ``motivo_mapa``).
 
 E, na cobertura inteira, ``mapa_paginas.aviso_extrator`` quando algum PDF foi extraído por uma versão anterior do
