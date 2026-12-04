@@ -1,0 +1,21 @@
+{
+  "esquema": 1,
+  "motor": "ocrmypdf",
+  "versao": "16.10.4",
+  "idiomas": "por+eng",
+  "gerado_em": "2026-11-28",
+  "metodo_do_cadastro": "pypdf 6.10.0; extract_text por pagina; OCR local (ocrmypdf; tesseract 5.3.0, ocrmypdf 16.10.4, ghostscript 10.00.0; idiomas por+eng) somente nas paginas sem texto nativo; reconhecimento automatico sujeito a erros; sem correcao editorial.",
+  "linhas": [
+    [
+      "DOCUMENTO SINTETICO - FICTICIO - CRIADO PARA TESTES DO VLADO",
+      "PREFEITURA MUNICIPAL DE VILA SERENA (ficticia) - SECRETARIA DE OBRAS",
+      "BOLETIM DE MEDICAO No 3 - CONTRATO 041/2025",
+      "Periodo: 1 a 31 de julho de 2025.",
+      "Extensao pavimentada acumulada: 4,1 km.",
+      "Valor medido no periodo: R$ 1.230.000,00.",
+      "Valor acumulado pago: R$ 3.900.000,00.",
+      "Assinatura do fiscal: Lucia Prates (fictícia).",
+      "DOCUMENTO SINTETICO - FICTICIO - CRIADO PARA TESTES DO VLADO"
+    ]
+  ]
+}

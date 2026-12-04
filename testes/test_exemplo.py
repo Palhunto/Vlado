@@ -40,8 +40,13 @@ class PacoteTest(unittest.TestCase):
             copia = Path(pasta) / 'pacote'
             shutil.copytree(exemplo.PACOTE, copia)
             (copia / 'ocr_medicao.json').write_text('{"linhas": [["texto inventado"]]}', encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'divergente: ocr_medicao.json'):
+                exemplo.pacote(copia)  # the listed reading, altered
+            descricao = json.loads((copia / 'pacote.json').read_text(encoding='utf-8'))
+            del descricao['arquivos']['ocr_medicao.json']
+            (copia / 'pacote.json').write_text(json.dumps(descricao), encoding='utf-8')
             with self.assertRaisesRegex(ValueError, 'ocr_medicao.json fora do pacote.json'):
-                exemplo.pacote(copia)
+                exemplo.pacote(copia)  # a reading that pacote.json does not list
 
     def test_id_novo_a_cada_exemplo(self):
         primeiro, segundo = exemplo.novo_id(), exemplo.novo_id()
@@ -214,13 +219,20 @@ class MontagemTest(unittest.TestCase):
         afirmacao = next(a for a in registro['estado']['afirmacoes'] if a['id'] == convite['afirmacao_id'])
         self.assertEqual(afirmacao['texto'].strip(), 'O novo valor global é de R$ 10.937.500,00.')
 
-    def test_sem_custo_e_sem_ocr_inventado(self):
+    def test_sem_custo_e_o_ocr_e_o_do_pacote(self):
+        """The scanned measurement is read by the OCR frozen in the package (generated inside the Docker image, with
+        Tesseract): its lines are exactly the file's, and the engine is recorded. Never written by hand."""
         run = self.root / f'execucoes/{self.caso}/R001'
         self.assertEqual(list((run / 'saidas').glob('api_uso_*.json')), [])
         manifesto = json.loads((self.root / f'casos/{self.caso}/manifesto.json').read_text(encoding='utf-8'))
         medicao = next(d for d in manifesto['documentos'] if 'medicao' in d['nome_recebido'])
-        self.assertNotIn('ocr', medicao['extracao_pdf']['paginas_origem'].values())  # no frozen OCR in the package yet
-        self.assertEqual(medicao['extracao_pdf']['paginas_ocr'], [])
+        self.assertEqual(set(medicao['extracao_pdf']['paginas_origem'].values()), {'ocr'})
+        self.assertEqual(medicao['extracao_pdf']['paginas_ocr'], [1])
+        congelado = json.loads((exemplo.PACOTE / 'ocr_medicao.json').read_text(encoding='utf-8'))
+        self.assertIn(congelado['motor'], json.dumps(medicao['extracao_pdf'], ensure_ascii=False))
+        derivado = (self.root / medicao['derivados'][0]['arquivo']).read_text(encoding='utf-8')
+        for linha in congelado['linhas'][0]:
+            self.assertIn(linha, derivado)
 
 
 if __name__ == '__main__':
