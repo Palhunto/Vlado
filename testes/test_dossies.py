@@ -329,5 +329,89 @@ class TamanhoDoPacoteTest(Gerar):
         self.assertEqual(dossies.listar(self.root, 'alpha')['total'], 0)
 
 
+class PacoteEmArquivoTest(Gerar):
+    """O ZIP da geração vai direto para o arquivo, um anexo por vez e em pedaços (pedido do Maestro depois do C2 da segunda passada da Tranca):
+    nem os originais nem o pacote ficam inteiros na memória, os bytes são os mesmos do pacote montado na memória com o conteúdo lido, como
+    antes, e o arquivo que muda no meio interrompe a geração sem gravar nada."""
+
+    def anexos(self):
+        return dossie_pacote.arquivos_dos_documentos(self.root, 'alpha', {'D001'}, set())[0]
+
+    class Saida:
+        def __init__(self):
+            self.pedacos = []
+
+        def write(self, pedaco):
+            self.pedacos.append(len(pedaco))
+
+    def test_os_bytes_no_arquivo_sao_os_do_pacote_na_memoria_com_o_conteudo_lido_como_antes(self):
+        anexos = self.anexos()
+        self.assertEqual([sorted(a) for a in anexos], [['bytes', 'caminho', 'documento_id', 'origem', 'sha256', 'tipo']], 'sem o conteúdo')
+        lidos = [{k: v for k, v in a.items() if k != 'origem'} | {'conteudo': Path(a['origem']).read_bytes()} for a in anexos]
+        na_memoria, lista = dossie_pacote.montar_pacote(b'{"a": 1}\n', b'%PDF-sintetico', lidos)
+        destino = self.root / 'pacote_teste.zip'
+        with patch.object(dossie_pacote, 'PEDACO', 7):  # muitos pedaços
+            sha, tamanho, lista_do_arquivo = dossie_pacote.gravar_pacote(destino, b'{"a": 1}\n', b'%PDF-sintetico', anexos)
+        self.assertEqual(destino.read_bytes(), na_memoria)
+        self.assertEqual((sha, tamanho, lista_do_arquivo), (dossie_pacote.sha256_de(na_memoria), len(na_memoria), lista))
+        self.assertEqual(dossie_pacote.conferir_pacote(na_memoria)['divergentes'], [])
+        with self.assertRaises(FileExistsError):
+            dossie_pacote.gravar_pacote(destino, b'{}', None, anexos)  # nunca escreve por cima
+
+    def test_a_geracao_nao_le_o_original_inteiro_nem_monta_o_pacote_na_memoria(self):
+        original = Path(self.anexos()[0]['origem']).resolve()
+        ler_inteiro = Path.read_bytes
+
+        def vigiar(caminho):
+            if Path(caminho).resolve() == original:
+                raise AssertionError('leu o original inteiro na memória')
+            return ler_inteiro(caminho)
+        with patch.object(Path, 'read_bytes', vigiar), \
+                patch.object(dossie_pacote, 'montar_pacote', side_effect=AssertionError('montou o pacote na memória')):
+            g = self.gerar()
+        z, conteudo, *_ = self.zip_da(g)
+        self.assertEqual((dossie_pacote.sha256_de(conteudo), len(conteudo)), (g['pacote_sha256'], g['pacote_bytes']))
+        self.assertEqual(dossie_pacote.conferir_pacote(conteudo)['divergentes'], [])
+        self.assertEqual(z.read('originais/D001.txt'), ler_inteiro(original))
+        self.assertEqual(list((self.root / 'casos/alpha/dossies').glob('.preparacao_*')), [])
+
+    def test_a_copia_vai_em_pedacos_e_soma_o_arquivo_inteiro(self):
+        anexo, saida = self.anexos()[0], self.Saida()
+        with patch.object(dossie_pacote, 'PEDACO', 7):
+            dossie_pacote._copiar_conferindo(anexo, saida)
+        self.assertEqual(sum(saida.pedacos), anexo['bytes'])
+        self.assertGreater(len(saida.pedacos), 1)
+        self.assertLessEqual(max(saida.pedacos), 7)
+
+    def test_o_que_cresce_depois_de_conferido_para_no_tamanho_esperado(self):
+        anexo, saida = self.anexos()[0], self.Saida()
+        original = Path(anexo['origem'])
+        original.write_bytes(original.read_bytes() + b'x' * 100)
+        with patch.object(dossie_pacote, 'PEDACO', 7), self.assertRaisesRegex(ValueError, 'o original de D001 não é mais o arquivo recebido'):
+            dossie_pacote._copiar_conferindo(anexo, saida)
+        self.assertLessEqual(sum(saida.pedacos), anexo['bytes'], 'nunca copia mais do que o tamanho conferido')
+        with self.assertRaisesRegex(ValueError, r'^O dossiê não foi gerado: um derivado de D001 mudou durante a geração\. Nada foi gravado; gere de novo\.$'):
+            dossie_pacote._copiar_conferindo({**anexo, 'tipo': 'derivado'}, self.Saida())
+
+    def test_o_original_que_muda_durante_a_geracao_interrompe_e_nada_e_gravado(self):
+        import erros
+        real = dossie_pacote.arquivos_dos_documentos
+
+        def e_depois_muda(*args, **kwargs):
+            incluidos, fora = real(*args, **kwargs)
+            original = Path(incluidos[0]['origem'])
+            conteudo = bytearray(original.read_bytes())
+            conteudo[0] ^= 1  # o mesmo tamanho, outro conteúdo, depois de conferido
+            original.write_bytes(bytes(conteudo))
+            return incluidos, fora
+        with patch.object(dossie_pacote, 'arquivos_dos_documentos', e_depois_muda):
+            with self.assertRaisesRegex(ValueError, r'^O dossiê não foi gerado: o original de D001 não é mais o arquivo recebido\.') as capturado:
+                self.gerar()
+        self.assertEqual(erros.codigo_de(str(capturado.exception)), ('dossie_original_mudou', {'documento': 'D001'}))
+        self.assertEqual(dossies.listar(self.root, 'alpha')['total'], 0)
+        pasta = self.root / 'casos/alpha/dossies'
+        self.assertEqual((list(pasta.glob('Z*')), list(pasta.glob('.preparacao_*'))), ([], []))
+
+
 if __name__ == '__main__':
     unittest.main()

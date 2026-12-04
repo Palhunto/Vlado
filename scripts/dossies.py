@@ -493,19 +493,20 @@ def _gerar(root, data, conta, versao, destinatario, agora, pdf_da_geracao, recor
                                            for d in modelo['declaracoes_fixas']]
         json_bytes = dossie_pacote.json_do_dossie(modelo)
         pdf_bytes = (pdf_da_geracao(modelo) if callable(pdf_da_geracao) else pdf_da_geracao) if pdf_da_geracao is not None else dossie_pdf.gerar_pdf(modelo, recortes)
-        pacote, arquivos = dossie_pacote.montar_pacote(json_bytes, pdf_bytes, incluidos)
-        estado = {'texto_id': texto_id, 'versao_do_dossie': versao, 'numero': numero, 'destinatario': destinatario,
-                  'publicacao_id': publicacao and publicacao['id'], 'texto_publicado_sha256': publicacao and publicacao['texto_sha256'],
-                  'json_sha256': dossie_pacote.sha256_de(json_bytes), 'pdf_sha256': pdf_bytes is not None and dossie_pacote.sha256_de(pdf_bytes) or None,
-                  'pacote_sha256': dossie_pacote.sha256_de(pacote), 'pacote_bytes': len(pacote), 'arquivos': arquivos,
-                  'afirmacoes': modelo['resumo']['afirmacoes'], 'incompletas': modelo['resumo']['incompletas'],
-                  'bloqueiam_a_entrega': modelo['resumo']['bloqueiam_a_entrega'], 'antes_da_publicacao': modelo['cabecalho']['antes_da_publicacao'],
-                  'documentos_expostos': sorted(mencionados - protegidos), 'conteudo_sha256': conteudo_sha256,
-                  'recortes_nao_prontos': sum(1 for m in metadados_dos_recortes if m.get('motivo') == 'nao_pronto')}
         with pasta_preparacao(pasta, '.preparacao_') as staging:
             destino = staging / identificador
             destino.mkdir()
-            (destino / 'pacote.zip').write_bytes(pacote)
+            # O ZIP vai direto para o arquivo, um anexo por vez e em pedaços: nem os originais nem o pacote ficam inteiros na memória (antes,
+            # cerca de 2,8 vezes o pacote). O original que mudou depois de conferido interrompe aqui, e a pasta de preparo sai com o que tinha.
+            pacote_sha256, pacote_bytes, arquivos = dossie_pacote.gravar_pacote(destino / 'pacote.zip', json_bytes, pdf_bytes, incluidos)
+            estado = {'texto_id': texto_id, 'versao_do_dossie': versao, 'numero': numero, 'destinatario': destinatario,
+                      'publicacao_id': publicacao and publicacao['id'], 'texto_publicado_sha256': publicacao and publicacao['texto_sha256'],
+                      'json_sha256': dossie_pacote.sha256_de(json_bytes), 'pdf_sha256': pdf_bytes is not None and dossie_pacote.sha256_de(pdf_bytes) or None,
+                      'pacote_sha256': pacote_sha256, 'pacote_bytes': pacote_bytes, 'arquivos': arquivos,
+                      'afirmacoes': modelo['resumo']['afirmacoes'], 'incompletas': modelo['resumo']['incompletas'],
+                      'bloqueiam_a_entrega': modelo['resumo']['bloqueiam_a_entrega'], 'antes_da_publicacao': modelo['cabecalho']['antes_da_publicacao'],
+                      'documentos_expostos': sorted(mencionados - protegidos), 'conteudo_sha256': conteudo_sha256,
+                      'recortes_nao_prontos': sum(1 for m in metadados_dos_recortes if m.get('motivo') == 'nao_pronto')}
             (destino / 'dossie.json').write_bytes(json_bytes)
             if pdf_bytes is not None:
                 (destino / 'dossie.pdf').write_bytes(pdf_bytes)
