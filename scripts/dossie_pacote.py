@@ -16,6 +16,7 @@ from comum import dentro
 
 DATA_FIXA = (1980, 1, 1, 0, 0, 0)
 LIMITE_DO_PACOTE = 512 * 1024 * 1024
+MENSAGEM_DO_LIMITE = 'O pacote passaria de 512 MB: gere o dossiê sem os originais maiores ou divida a apuração.'
 
 
 def sha256_de(conteudo: bytes) -> str:
@@ -32,10 +33,42 @@ def _extensao(nome: str) -> str:
     return sufixo if sufixo.isascii() and sufixo.replace('.', '').isalnum() and len(sufixo) <= 8 else ''
 
 
+def _caminho_do_original(root, origem, doc) -> Path:
+    """Onde ``caderno._original`` abre o original do documento, sem conferir nada (só para o tamanho; quem lê confere o hash)."""
+    rodada = origem.get('rodada')
+    return dentro(root, (f'execucoes/{origem["caso_id"]}/{rodada}/entradas/' if rodada else '') + doc['arquivo'])
+
+
+def _tamanho(caminho) -> int:
+    """O tamanho pelo ``stat`` (``caminho`` é uma função, para que o caminho fora do padrão também conte zero); o que não se acha conta zero."""
+    try:
+        return caminho().stat().st_size
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0
+
+
+def _conferir_o_tamanho(root, origem, documentos: list[dict]) -> None:
+    """C2 da segunda passada da Tranca: soma pelo ``stat`` o tamanho dos originais e dos derivados que entrariam no pacote **antes** de ler ou de
+    calcular o hash de qualquer um deles, e recusa ali o que passaria do limite. Antes, tudo era lido na memória, sob a trava exclusiva da Mesa,
+    e só então somado. O que não se acha não conta: a leitura decide depois (original que falta é erro; derivado, «não incluído»).
+    ``montar_pacote`` confere de novo com os bytes lidos (um arquivo pode crescer entre um e outro)."""
+    total = 0
+    for doc in documentos:
+        total += _tamanho(lambda: _caminho_do_original(root, origem, doc))
+        for derivado in doc.get('derivados') or []:
+            total += _tamanho(lambda: dentro(root, derivado['arquivo']))
+        if total > LIMITE_DO_PACOTE:
+            raise ValueError(MENSAGEM_DO_LIMITE)
+
+
 def arquivos_dos_documentos(root, case, documentos_citados: set[str], protegidos: set[str]) -> tuple[list[dict], list[dict]]:
     """Os originais (e os derivados que existem) dos documentos citados, lidos com o hash conferido: ``(incluidos, nao_incluidos)``. Cada
-    incluído é ``{caminho, conteudo, sha256, bytes, documento_id, tipo}``. O de fonte protegida e o que não se lê ficam em ``nao_incluidos``."""
+    incluído é ``{caminho, conteudo, sha256, bytes, documento_id, tipo}``. O de fonte protegida e o que não se lê ficam em ``nao_incluidos``.
+    O pacote que passaria do limite é recusado pelo tamanho no disco, antes de ler qualquer arquivo (``_conferir_o_tamanho``)."""
     origem, _ = caderno.contexto(root, case)
+    documentos = origem['manifesto']['documentos']
+    que_entram = [next((d for d in documentos if d['id'] == i), None) for i in sorted(set(documentos_citados) - set(protegidos))]
+    _conferir_o_tamanho(root, origem, [d for d in que_entram if d is not None])
     cache, incluidos, fora = {}, [], []
     for identificador in sorted(documentos_citados):
         doc = next((d for d in origem['manifesto']['documentos'] if d['id'] == identificador), None)
@@ -97,7 +130,7 @@ def montar_pacote(json_bytes: bytes, pdf_bytes: bytes | None, anexos: list[dict]
     lista = hashes_txt(arquivos).encode('utf-8')
     arquivos.append({'caminho': 'hashes.txt', 'conteudo': lista, 'sha256': sha256_de(lista), 'bytes': len(lista)})
     if sum(a['bytes'] for a in arquivos) > LIMITE_DO_PACOTE:
-        raise ValueError('O pacote passaria de 512 MB: gere o dossiê sem os originais maiores ou divida a apuração.')
+        raise ValueError(MENSAGEM_DO_LIMITE)
     saida = io.BytesIO()
     with zipfile.ZipFile(saida, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as zip_:
         for a in sorted(arquivos, key=lambda a: a['caminho']):

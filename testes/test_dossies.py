@@ -255,5 +255,70 @@ class ListaERotasTest(Gerar):
         self.assertEqual(g['gerado_por'], 'Repórter Local')
 
 
+class TamanhoDoPacoteTest(Gerar):
+    """C2 da segunda passada da Tranca: o pacote que passaria do limite é recusado pelo tamanho no disco (``stat``), antes de ler ou de calcular o
+    hash de qualquer original. Antes, tudo era lido na memória, sob a trava exclusiva da Mesa, e só então somado."""
+
+    def origem_e_d001(self):
+        origem = caderno.contexto(self.root, 'alpha')[0]
+        doc = next(d for d in origem['manifesto']['documentos'] if d['id'] == 'D001')
+        return origem, doc, dossie_pacote._caminho_do_original(self.root, origem, doc).stat().st_size
+
+    def test_recusa_pelo_tamanho_antes_de_ler_ou_calcular_o_hash_de_qualquer_original(self):
+        _, _, tamanho = self.origem_e_d001()
+        with patch.object(dossie_pacote, 'LIMITE_DO_PACOTE', tamanho - 1), \
+                patch.object(dossie_pacote.caderno, '_original', side_effect=AssertionError('leu o original antes de conferir o tamanho')):
+            with self.assertRaisesRegex(ValueError, '^O pacote passaria de 512 MB'):
+                dossie_pacote.arquivos_dos_documentos(self.root, 'alpha', {'D001'}, set())
+
+    def test_no_limite_exato_le_e_o_protegido_e_o_que_nao_esta_no_manifesto_nao_contam(self):
+        _, _, tamanho = self.origem_e_d001()
+        with patch.object(dossie_pacote, 'LIMITE_DO_PACOTE', tamanho):
+            incluidos, _ = dossie_pacote.arquivos_dos_documentos(self.root, 'alpha', {'D001', 'W0000000000000000000000000000000a'}, set())
+        self.assertEqual([a['documento_id'] for a in incluidos], ['D001'])
+        with patch.object(dossie_pacote, 'LIMITE_DO_PACOTE', 0):
+            incluidos, fora = dossie_pacote.arquivos_dos_documentos(self.root, 'alpha', {'D001'}, {'D001'})
+        self.assertEqual((incluidos, [f['motivo'] for f in fora]), ([], ['fonte_protegida']))
+
+    def test_o_derivado_conta_no_tamanho(self):
+        origem, _, tamanho = self.origem_e_d001()
+        (self.root / 'casos' / 'alpha' / 'derivado_sintetico.txt').write_bytes(b'x' * 10)
+        com_derivado = json.loads(json.dumps(origem))
+        next(d for d in com_derivado['manifesto']['documentos'] if d['id'] == 'D001')['derivados'] = [{'arquivo': 'casos/alpha/derivado_sintetico.txt'}]
+        with patch.object(dossie_pacote.caderno, 'contexto', return_value=(com_derivado, 'identidade')), \
+                patch.object(dossie_pacote, 'LIMITE_DO_PACOTE', tamanho + 9):
+            with self.assertRaisesRegex(ValueError, '^O pacote passaria de 512 MB'):
+                dossie_pacote.arquivos_dos_documentos(self.root, 'alpha', {'D001'}, set())
+
+    def test_o_derivado_que_falta_ou_fora_da_pasta_conta_zero_e_fica_nao_incluido_como_antes(self):
+        origem, _, _ = self.origem_e_d001()
+        com_derivados = json.loads(json.dumps(origem))
+        next(d for d in com_derivados['manifesto']['documentos'] if d['id'] == 'D001')['derivados'] = [
+            {'arquivo': 'casos/alpha/nao_existe.txt'}, {'arquivo': '../fora_da_pasta.txt'}]
+        with patch.object(dossie_pacote.caderno, 'contexto', return_value=(com_derivados, 'identidade')):
+            incluidos, fora = dossie_pacote.arquivos_dos_documentos(self.root, 'alpha', {'D001'}, set())
+        self.assertEqual([a['documento_id'] for a in incluidos], ['D001'])
+        self.assertEqual([f['motivo'] for f in fora], ['derivado_indisponivel', 'derivado_indisponivel'])
+
+    def test_o_caminho_do_tamanho_e_o_que_o_caderno_abre(self):
+        origem = caderno.contexto(self.root, 'alpha')[0]
+        for doc in origem['manifesto']['documentos']:
+            with self.subTest(doc['id']):
+                self.assertEqual(dossie_pacote._caminho_do_original(self.root, origem, doc), caderno._original(self.root, origem, doc['id'], doc['sha256'])[0])
+        # numa rodada congelada, o original é a cópia das entradas dela (o mesmo caminho que o caderno abre)
+        doc, com_rodada = origem['manifesto']['documentos'][0], {**origem, 'rodada': 'R001'}
+        copia = self.root / 'execucoes' / 'alpha' / 'R001' / 'entradas' / doc['arquivo']
+        copia.parent.mkdir(parents=True, exist_ok=True)  # a base dos testes já congela uma R001
+        copia.write_bytes(dossie_pacote._caminho_do_original(self.root, origem, doc).read_bytes())
+        self.assertEqual(dossie_pacote._caminho_do_original(self.root, com_rodada, doc).resolve(), copia.resolve())
+        self.assertEqual(dossie_pacote._caminho_do_original(self.root, com_rodada, doc), caderno._original(self.root, com_rodada, doc['id'], doc['sha256'])[0])
+
+    def test_a_geracao_recusada_pelo_tamanho_nao_grava_nada(self):
+        with patch.object(dossie_pacote, 'LIMITE_DO_PACOTE', 1):
+            with self.assertRaisesRegex(ValueError, 'passaria de 512 MB'):
+                self.gerar()
+        self.assertEqual(dossies.listar(self.root, 'alpha')['total'], 0)
+
+
 if __name__ == '__main__':
     unittest.main()
