@@ -445,6 +445,7 @@ def estado_da_conta(root: Path, conta: str) -> dict:
             'removido': entrada.get('removido') is True, 'erro': entrada.get('erro') if isinstance(entrada.get('erro'), str) else None,
             'requisicao': entrada.get('requisicao') if isinstance(entrada.get('requisicao'), str) else None,
             'montando': entrada.get('montando') if id_de_exemplo(entrada.get('montando')) else None,
+            'dispensado': entrada.get('dispensado') is True,
             'montando_desde': entrada.get('montando_desde') if isinstance(entrada.get('montando_desde'), str) else None}
 
 
@@ -464,6 +465,49 @@ def anotar(root: Path, conta: str, **campos) -> dict:
         dados['contas'][conta] = {k: v for k, v in entrada.items() if v not in (None, False)}
         escrever_json(caminho, dados)
     return estado_da_conta(root, conta)
+
+
+def tem_apuracao_real(root: Path) -> bool:
+    """Whether the installation has an investigation that is not an example (the case catalog)."""
+    try:
+        casos = ler_json(Path(root) / 'casos' / 'catalogo.json').get('casos') or []
+    except (OSError, ValueError, AttributeError):
+        return False
+    return any(isinstance(c, dict) and isinstance(c.get('id'), str) and not id_de_exemplo(c['id'])
+               and c.get('exemplo') is not True for c in casos)
+
+
+def primeira_subida(root: Path, contas, *, com_apuracao=None) -> dict:
+    """The first start of this version in ``root`` (the Maestro's decision of 03/12 on W10 rule 7, which is about the first
+    access of a new account): when the installation already has a real investigation, the accounts that already exist
+    (``contas``, with ``local``) are marked ``dispensado``. The example is not set up by itself for them and the tour does
+    not open (recorded as ``pulado``); Ajuda offers both. A new installation, and every account created afterwards, follow
+    rule 7. The mark is recorded once (``primeira_subida`` in the state): later starts change nothing. An account that
+    already has a first-use state is left as it is. ``com_apuracao`` overrides the reading of the catalog (tests)."""
+    from comum import trava_arquivo
+    caminho = _caminho_estado(root)
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    with trava_arquivo(caminho):
+        try:
+            dados = ler_json(caminho)
+        except (OSError, ValueError):
+            dados = {}
+        if not isinstance(dados, dict) or not isinstance(dados.get('contas'), dict):
+            dados = {'esquema': 1, 'contas': {}}
+        if isinstance(dados.get('primeira_subida'), dict):
+            return dados['primeira_subida']
+        com_apuracao = tem_apuracao_real(root) if com_apuracao is None else bool(com_apuracao)
+        marcadas = []
+        if com_apuracao:
+            for conta in dict.fromkeys(contas):
+                if not isinstance(conta, str) or dados['contas'].get(conta):
+                    continue
+                dados['contas'][conta] = {'dispensado': True, 'tour': 'pulado'}
+                marcadas.append(conta)
+        dados['primeira_subida'] = {'em_utc': datetime.now(timezone.utc).isoformat(), 'versao': VERSAO_MESA,
+                                    'com_apuracao': com_apuracao, 'dispensadas': marcadas}
+        escrever_json(caminho, dados)
+        return dados['primeira_subida']
 
 
 def esquecer_conta(root: Path, conta: str) -> None:

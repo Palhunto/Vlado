@@ -126,6 +126,8 @@ def estado(root, modo, principal, com_contas, gerenciador=None) -> dict:
         info = {'estado': 'erro', 'motivo': proprio['erro']}
     elif proprio['removido']:
         info = {'estado': 'removido'}
+    elif proprio['dispensado']:  # already used the Mesa when this version came: offered in Ajuda, never by itself
+        info = {'estado': 'dispensado'}
     else:
         info = {'estado': 'ausente'}
     return {'tour': proprio['tour'], 'exemplo': info}
@@ -191,7 +193,7 @@ def _iniciar_montagem(root, conta, com_contas, gerenciador=None):
     from datetime import datetime, timezone
     caso = exemplo.novo_id()
     exemplo.anotar(root, conta, montando=caso, montando_desde=datetime.now(timezone.utc).isoformat(), erro=None,
-                   removido=False)
+                   removido=False, dispensado=None)
     parar = threading.Event()
     linha = threading.Thread(target=_montar, args=(root, conta, com_contas, caso, gerenciador, parar), daemon=True,
                              name=f'exemplo-{conta}')
@@ -203,6 +205,15 @@ def _iniciar_montagem(root, conta, com_contas, gerenciador=None):
 def _raiz(root):
     import os
     return os.path.normcase(os.path.realpath(root))
+
+
+def primeira_subida(root) -> dict:
+    """At the server's start: the first start of this version marks the accounts that already exist (and ``local``) as
+    ``dispensado`` when the installation has a real investigation (exemplo.primeira_subida). Only reads the accounts'
+    store when it exists: a local installation without accounts does not get one."""
+    import acesso
+    contas = [c['id'] for c in acesso.listar(root)] if acesso.caminho_bd(root).exists() else []
+    return exemplo.primeira_subida(root, [*contas, CONTA_LOCAL])
 
 
 def aguardar_montagem(conta, prazo=None) -> None:

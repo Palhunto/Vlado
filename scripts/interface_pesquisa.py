@@ -387,6 +387,10 @@ class Servidor(ThreadingHTTPServer):
         self.modo = modo
         self.origem_publica = (origem or '').rstrip('/')
         self.root = Path(root).resolve()
+        try:  # W10 rule 7 is for new accounts: who already used the Mesa gets the example only by asking (Maestro, 03/12)
+            rotas_primeiro_uso.primeira_subida(self.root)
+        except Exception:  # noqa: BLE001 - never stops the start; the next start tries again
+            rotas_primeiro_uso.log.exception('Primeira subida do primeiro uso não registrada.')
         self.token = secrets.token_urlsafe(32)
         self.ambiente = diagnostico()
         self.cadastro_lock = trava_cadastro.TravaDaMesa()

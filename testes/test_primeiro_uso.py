@@ -255,6 +255,45 @@ class PrimeiroUsoTest(DuasRedacoes):
         self.assertEqual(acesso.exemplos_da_conta(self.root, self.leitora), [])
         self.assertEqual(self.chamar('leitora.a', 'exemplo-recriar', {'requisicao_id': pedido()})['exemplo']['estado'], 'pronto')
 
+    def test_instalacao_com_apuracao_dispensa_quem_ja_existe_e_o_convite_novo_segue_a_regra_7(self):
+        """Decisão do Maestro de 03/12 (W10 regra 7 é do primeiro acesso de uma conta nova). (a) Instalação com apuração
+        real ('alpha') na primeira subida desta versão: quem já existe fica dispensado, nada montado, tour fechado; a
+        Ajuda cria. (b) Conta criada depois (convite): ausente e o exemplo. (d) Uma segunda subida não muda a marca."""
+        from interface_pesquisa import Servidor
+        server = Servidor(('127.0.0.1', 0), self.root, modo=MODO)  # the start records the first start of this version
+        server.server_close()
+        estado = self.chamar('leitora.a', 'primeiro-uso-estado', {})
+        self.assertEqual(estado, {'tour': 'pulado', 'exemplo': {'estado': 'dispensado'}})
+        self.assertEqual(acesso.exemplos_da_conta(self.root, self.leitora), [])
+        self.assertEqual([c for c in (self.root / 'casos').iterdir() if exemplo.id_de_exemplo(c.name)], [])
+        self.assertIsNone(rotas._MONTAGENS.get(self.leitora))
+        registro = exemplo.primeira_subida(self.root, [])
+        self.assertTrue(registro['com_apuracao'])
+        self.assertIn(self.leitora, registro['dispensadas'])
+        self.assertIn(rotas.CONTA_LOCAL, registro['dispensadas'])
+        # (b) the new account after the start: rule 7
+        nova = self.pessoa('Repórter Nova', 'reporter.nova', 'reporter', self.a, casos=['caso_a'])
+        self.assertEqual(self.chamar('reporter.nova', 'primeiro-uso-estado', {}),
+                         {'tour': None, 'exemplo': {'estado': 'ausente'}})
+        self.assertEqual(self.chamar('reporter.nova', 'exemplo-criar', {'requisicao_id': pedido()})['exemplo']['estado'],
+                         'pronto')
+        # (d) a second start changes nothing, not even for the account created after the first
+        server = Servidor(('127.0.0.1', 0), self.root, modo=MODO)
+        server.server_close()
+        self.assertEqual(exemplo.primeira_subida(self.root, [nova], com_apuracao=True), registro)
+        self.assertFalse(exemplo.estado_da_conta(self.root, nova)['dispensado'])
+        self.assertEqual(self.chamar('leitora.a', 'primeiro-uso-estado', {})['exemplo'], {'estado': 'dispensado'})
+        # (a) Ajuda: the dispensed account asks for the example and gets it
+        pronto = self.chamar('leitora.a', 'exemplo-criar', {'requisicao_id': pedido()})['exemplo']
+        self.assertEqual(pronto['estado'], 'pronto')
+        self.assertFalse(exemplo.estado_da_conta(self.root, self.leitora)['dispensado'])
+
+    def test_quem_ja_tinha_estado_de_primeiro_uso_fica_como_estava(self):
+        exemplo.anotar(self.root, self.leitora, tour='visto', removido=True)
+        exemplo.primeira_subida(self.root, [self.leitora, rotas.CONTA_LOCAL])
+        self.assertEqual(self.chamar('leitora.a', 'primeiro-uso-estado', {}),
+                         {'tour': 'visto', 'exemplo': {'estado': 'removido'}})
+
     def test_o_convidado_legado_nao_tem_primeiro_uso(self):
         self.pessoa('Convidada', 'convidada.a', 'convidado', self.a, casos=['caso_a'])
         with self.assertRaises(autorizacao.Recusa):
@@ -341,6 +380,30 @@ class PrimeiroUsoLocalTest(unittest.TestCase):
         self.assertEqual(estado['estado'], 'erro')
         self.assertIn('interrompida', estado['motivo'])
         self.assertFalse((env.root / 'casos' / caso).exists())
+
+    def test_instalacao_vazia_segue_a_regra_7_e_a_marca_nao_muda_depois(self):
+        """(c) Instalação sem apuração real na primeira subida: a conta local fica ausente e o exemplo é montado no
+        primeiro acesso. (d) Uma apuração real que chega depois não dispensa ninguém numa segunda subida."""
+        from interface_pesquisa import Servidor
+        from comum import escrever_json, ler_json
+        env = Ambiente()
+        self.addCleanup(env.cleanup)
+        catalogo = env.root / 'casos' / 'catalogo.json'
+        cheio = ler_json(catalogo)
+        escrever_json(catalogo, {**cheio, 'casos': []})  # a new installation: no investigation yet
+        server = Servidor(('127.0.0.1', 0), env.root)
+        server.server_close()
+        principal = {'papel': 'dono', 'conta': None, 'casos': None}
+        self.assertEqual(executar(env.root, 'local', principal, 'primeiro-uso-estado', {}, com_contas=False),
+                         {'tour': None, 'exemplo': {'estado': 'ausente'}})
+        escrever_json(catalogo, cheio)  # the first real investigation arrives
+        server = Servidor(('127.0.0.1', 0), env.root)
+        server.server_close()
+        registro = exemplo.primeira_subida(env.root, [])
+        self.assertEqual((registro['com_apuracao'], registro['dispensadas']), (False, []))
+        self.assertEqual(executar(env.root, 'local', principal, 'primeiro-uso-estado', {}, com_contas=False)['exemplo'],
+                         {'estado': 'ausente'})
+        self.assertFalse(acesso.caminho_bd(env.root).exists(), 'a subida local não cria o banco de contas')
 
     def test_marca_copiada_num_caso_real_nunca_o_apaga(self):
         """R1 da Coruja sobre 3b8abdc: um exemplo.json de conta 'local' copiado para um caso real não o torna exemplo, e o exemplo-remover
