@@ -186,10 +186,11 @@
     if (el('fontes-web-erro') && el('fontes-web-url')) erro();
   }
   function mostrar(inventario) {
-    if (inventario && inventario.caso_id !== casoDaEpoca) novaEpoca(inventario.caso_id);
+    const outra = !!inventario && inventario.caso_id !== casoDaEpoca;   // reler o acervo da mesma apuração (mostrar(null) e depois ela de novo) não apaga o que a pessoa digita nem o que ela abriu
+    if (outra) novaEpoca(inventario.caso_id);
     const bloco = inventario?.fontes_web;
     if (!bloco || bloco.modo !== MODO_WEB) { fecharDialogo(); el('fontes-web').hidden = true; caso = ''; return; }
-    if (caso !== inventario.caso_id) { fecharDialogo(); esvaziar(); dados = null; versao = null; editor?.limpar(); }
+    if (outra) { fecharDialogo(); esvaziar(); dados = null; versao = null; editor?.limpar(); }
     caso = inventario.caso_id;
     el('fontes-web-titulo').textContent = t('Sites da apuração');
     el('fontes-web').hidden = false;
