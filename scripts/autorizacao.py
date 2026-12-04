@@ -330,10 +330,13 @@ def conta_publica(principal: dict) -> dict:
 # server (exemplo.marca), the person acts as responsible in any role; nothing the page sends makes a case an example.
 # What would take the example away from its owner is refused there, and it accepts no documents.
 # The dono's column on the case's own operations: redacao-revisar (the story text's fourth mark) is the dono's and
-# the editor's; the dono-only case operations that remain (caso-responsavel, fontes-web-capturar) are refused below.
+# the editor's; the dono-only case operations that remain (caso-responsavel, fontes-web-capturar, fontes-web-sites) are
+# refused below. fontes-web-sites (the case's list of sites, P63) has no effect today (the example is documental, and
+# fontes_web.mudar_sites refuses a documental case), but the day the example has web sources it stays refused here too
+# (C12 of the Tranca's second security pass).
 PAPEL_NO_EXEMPLO = 'dono'
 RECUSADAS_NO_EXEMPLO = frozenset({'caso-incluir', 'caso-retirar', 'caso-responsavel', 'excluir', 'restaurar',
-                                  'fontes-web-capturar'})
+                                  'fontes-web-capturar', 'fontes-web-sites'})
 DOCUMENTOS_NO_EXEMPLO = frozenset({'cadastrar', 'preparar-pdfs', 'codex-documentos-cadastrar'})
 SEM_DOCUMENTOS = 'O exemplo não recebe documentos. Para os seus, crie uma apuração.'
 

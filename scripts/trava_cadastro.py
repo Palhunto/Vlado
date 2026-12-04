@@ -21,7 +21,8 @@ de rodadas, a captura web (para conferir e publicar), a gestão de apurações e
   do sistema. A mesma thread pedindo de novo falha na hora: seria esperar por si mesma.
 - **Partida.** ``recuperar`` limpa o que um processo morto deixou: dono gravado, a pasta
   antiga ``casos/.cadastro.lock`` e as pastas de preparo que só existem dentro desta trava
-  (``casos/.lote_*`` do cadastro e ``execucoes/.r_*`` do congelamento). Só age quando consegue
+  (``casos/.lote_*`` do cadastro e ``execucoes/.r_*`` do congelamento), mais a ``casos/.web_*`` da
+  captura web, que nasce fora dela: só a parada há mais de uma hora. Só age quando consegue
   a trava; se ela está viva em outro processo (um cadastro pela linha de comando), não toca em
   nada. A pasta antiga não tem dono para conferir: em funcionamento ela é recusada na hora,
   como antes, e só a partida a remove (a partida pressupõe que não há processo da versão
@@ -63,6 +64,10 @@ MENSAGEM = 'Há um cadastro ou congelamento em andamento{detalhe}; tente novamen
 LIVRE = {'estado': 'livre', 'versao': 1}
 # Pastas de preparo criadas só por quem segura a trava (comum.pasta_preparacao + uuid4().hex).
 PREPARO = (('casos', re.compile(r'\.lote_[0-9a-f]{32}')), ('execucoes', re.compile(r'\.r_[0-9a-f]{32}')))
+# A captura web prepara fora da trava (a rede não segura ninguém; C12 da segunda passada da Tranca): a pasta dela pode ser de uma
+# captura em curso, nesta Mesa ou pela linha de comando. Só sai a parada há mais de uma hora (a captura dura minutos), como as
+# sobras da fila de extração; a mais nova fica para a próxima partida.
+PREPARO_FORA_DA_TRAVA = (('casos', re.compile(r'\.web_[0-9a-f]{32}'), 3600.0),)
 
 log = logging.getLogger('vlado.trava_cadastro')
 
@@ -385,9 +390,11 @@ def _recuperar_abandonada(root: Path, anterior):
 
 
 def _limpar_preparo(root: Path):
-    """Remove staging folders that only a lock holder creates. Caller holds the lock."""
+    """Remove staging folders that only a lock holder creates, and the web capture's ones (staged outside the lock) that
+    have not changed for their minimum age. Caller holds the lock."""
     removidas = []
-    for nome_pasta, padrao in PREPARO:
+    agora = time.time()
+    for nome_pasta, padrao, idade_minima in [(*p, 0.0) for p in PREPARO] + list(PREPARO_FORA_DA_TRAVA):
         pasta = root / nome_pasta
         try:
             itens = list(pasta.iterdir()) if pasta.is_dir() else []
@@ -397,6 +404,8 @@ def _limpar_preparo(root: Path):
             if not padrao.fullmatch(item.name):
                 continue
             try:
+                if idade_minima and agora - item.lstat().st_mtime < idade_minima:
+                    continue  # it may be a capture still running
                 # A junction or symlink is unlinked, never followed.
                 if item.is_symlink() or (os.name == 'nt' and item.is_junction()):
                     item.unlink()

@@ -64,6 +64,15 @@ class PrimeiroUsoLocalRapidoTest(unittest.TestCase):
                          {'estado': 'ausente'})
         self.assertFalse(acesso.caminho_bd(env.root).exists(), 'a subida local não cria o banco de contas')
 
+    def test_c12_o_exemplo_nao_oferece_a_lista_de_sites_nem_a_captura(self):
+        """C12 da segunda passada da Tranca: fontes-web-sites entrou em RECUSADAS_NO_EXEMPLO, junto da captura. A lista de capacidades
+        do exemplo vem do mesmo conjunto, então a tela do exemplo não mostra a lista de sites para mudar."""
+        import rotas_primeiro_uso
+        capacidades = rotas_primeiro_uso._capacidades(None, 'local', {'papel': 'dono', 'conta': None, 'casos': None}, None)
+        self.assertIn('redacao-revisar', capacidades)
+        self.assertFalse({'fontes-web-sites', 'fontes-web-capturar'} & set(capacidades))
+        self.assertIn('fontes-web-sites', autorizacao.RECUSADAS_NO_EXEMPLO)
+
 
 
 if __name__ == '__main__':

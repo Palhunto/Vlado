@@ -191,6 +191,27 @@ class TravaCadastroTest(unittest.TestCase):
         self.assertEqual(trava_cadastro.ler_dono(self.root)['estado'], 'livre')
         self.assertIsNone(trava_cadastro.recuperar(self.root)['abandonada'])
 
+    def test_partida_remove_a_pasta_da_captura_web_parada_ha_mais_de_uma_hora_e_deixa_a_recente(self):
+        """C12 da segunda passada da Tranca: a captura web prepara fora da trava, e uma queda no meio deixava casos/.web_<hex> com a página
+        e o texto, fora da pasta da apuração (o apagamento dela não a alcança). A partida a remove quando está parada há mais de uma hora;
+        a recente pode ser de uma captura em curso e fica."""
+        velha, nova = self.root / f'casos/.web_{HEX}', self.root / f'casos/.web_{"cd" * 16}'
+        # pastas velhas que não são da captura: as fichas do livro e um nome fora do padrão (uuid4().hex)
+        outras = [self.root / 'casos/.livro', self.root / f'casos/.web_{HEX}x', self.root / 'casos/.web_naohex']
+        for pasta in (velha, nova, *outras):
+            (pasta / 'pagina').mkdir(parents=True)
+        duas_horas_atras = time.time() - 7200
+        for pasta in (velha, *outras):
+            os.utime(pasta, (duas_horas_atras, duas_horas_atras))
+        with self.assertLogs('vlado.trava_cadastro', 'WARNING') as registro:
+            resumo = trava_cadastro.recuperar(self.root)
+        self.assertEqual(resumo['preparo_removido'], [f'casos/.web_{HEX}'])
+        self.assertFalse(velha.exists())
+        self.assertTrue(nova.is_dir())
+        for pasta in outras:
+            self.assertTrue(pasta.is_dir(), pasta.name)
+        self.assertIn(f'casos/.web_{HEX}', '\n'.join(registro.output))
+
     def test_trava_antiga_recusa_na_hora_e_a_partida_a_remove(self):
         antiga = self.root / 'casos/.cadastro.lock'
         antiga.mkdir()
