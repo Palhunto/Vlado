@@ -302,6 +302,76 @@ class QuadrosTest(Comum, unittest.TestCase):
         self.conferir_entradas(evidencias.itens_da_conta)
 
 
+class ConversaIlegivelTest(unittest.TestCase):
+    """The account's export never falls for a damaged conversation (the Prumo's finding, decided by the Maestro 04/12):
+    with ``ilegiveis``, the ones marked in the cases passed are listed by id, the old ones with no mark only counted, the
+    rest leaves, and the index is never written. Without it, as always: ValueError. Synthetic files, no provider."""
+
+    def setUp(self):
+        import tempfile
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        for caso in ('alpha', 'beta'):
+            (self.root / 'casos' / caso).mkdir(parents=True)
+        self.boa = self.conversa('alpha', marca=True)
+        self.ruim = self.conversa('alpha', marca=True, zerada=True)
+        self.antiga = self.conversa('alpha', marca=False)
+        self.antiga_ruim = self.conversa('alpha', marca=False, zerada=True)
+        self.de_outra = self.conversa('beta', marca=True, zerada=True)
+        self.indice = self.root / 'conversas' / codex_apuracao.INDICE_POR_CASO
+
+    def conversa(self, caso, *, marca, zerada=False):
+        from comum import escrever_json
+        identificador = uuid.uuid4().hex
+        arquivo = self.root / 'conversas' / identificador / 'conversa.json'
+        escrever_json(arquivo, {'id': identificador, 'caso': caso, 'criada_por': CONTA['id'],
+                                'criada_em_utc': '2026-12-01T10:00:00+00:00'})
+        if zerada:  # what the 03/12 power loss left, with no closing copy
+            arquivo.write_bytes(b'\x00' * arquivo.stat().st_size)
+        if marca:
+            codex_apuracao.indexar_conversa(self.root, caso, identificador)
+        return identificador
+
+    def marcas(self):
+        return sorted(str(p.relative_to(self.indice)) for p in self.indice.rglob('*'))
+
+    def test_sem_o_indice_completo_a_danificada_fica_a_parte_e_o_resto_sai(self):
+        with self.assertRaises(ValueError):  # as always, without asking for the damaged ones apart
+            codex_apuracao.itens_da_conta(self.root, CONTA['id'], ['alpha'])
+        antes = self.marcas()  # (that call may have marked old ones before reaching the damaged one: as always)
+        self.assertNotIn('.completo', antes)
+        ilegiveis = {}
+        itens = codex_apuracao.itens_da_conta(self.root, CONTA['id'], ['alpha'], ilegiveis=ilegiveis)
+        self.assertEqual(sorted(item['id'] for item in itens), sorted([self.boa, self.antiga]))
+        self.assertEqual(ilegiveis, {'conversas': [{'caso': 'alpha', 'id': self.ruim}], 'sem_apuracao': 1})
+        self.assertEqual(self.marcas(), antes)  # only reads: no mark for the old one, and no .completo
+        self.assertNotIn(self.de_outra, str(ilegiveis))  # of another case, by its mark
+        ilegiveis = {}
+        self.assertIsNone(codex_apuracao.conversas_sem_criador(self.root, ['alpha'], ilegiveis=ilegiveis))
+        self.assertEqual(ilegiveis, {'conversas': [{'caso': 'alpha', 'id': self.ruim}], 'sem_apuracao': 1})
+        ilegiveis = {}  # only the cases passed: beta's damaged one is listed only when beta is
+        codex_apuracao.itens_da_conta(self.root, CONTA['id'], ['alpha', 'beta'], ilegiveis=ilegiveis)
+        self.assertEqual(sorted(c['id'] for c in ilegiveis['conversas']), sorted([self.ruim, self.de_outra]))
+
+    def test_com_o_indice_completo_so_as_marcadas_e_nada_se_varre(self):
+        (self.indice / '.completo').touch()
+        ilegiveis = {}
+        itens = codex_apuracao.itens_da_conta(self.root, CONTA['id'], ['alpha'], ilegiveis=ilegiveis)
+        self.assertEqual([item['id'] for item in itens], [self.boa])  # the old one has no mark: not read
+        self.assertEqual(ilegiveis, {'conversas': [{'caso': 'alpha', 'id': self.ruim}], 'sem_apuracao': 0})
+        with self.assertRaisesRegex(ValueError, 'Conversa ilegível ou fora do índice'):
+            codex_apuracao.itens_da_conta(self.root, CONTA['id'], ['alpha'])
+
+    def test_a_danificada_na_lixeira_nao_aparece(self):
+        lixeira.adicionar(self.root, 'conversa', 'alpha', 'Conversa', conversa=self.ruim)
+        lixeira.adicionar(self.root, 'conversa', 'alpha', 'Conversa', conversa=self.antiga_ruim)
+        ilegiveis = {}
+        itens = codex_apuracao.itens_da_conta(self.root, CONTA['id'], ['alpha'], ilegiveis=ilegiveis)
+        self.assertEqual(sorted(item['id'] for item in itens), sorted([self.boa, self.antiga]))
+        self.assertEqual(ilegiveis, {'conversas': [], 'sem_apuracao': 0})
+
+
 class ConversasTest(redacoes.Redacoes, unittest.TestCase):
     """Through Conversas with the simulated provider: criada_por written once, at creation."""
     setUp = redacoes.PerguntaNaRedacaoTest.setUp

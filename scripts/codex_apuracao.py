@@ -498,50 +498,130 @@ def _indexar_antigas(root):
     completo.touch(exist_ok=True)
 
 
-def _conversas_dos_casos(root, casos, removidos):
-    """The conversations of ``casos`` (outside the trash), through the index: only their files are read."""
-    _indexar_antigas(root)
+def _conversas_dos_casos(root, casos, removidos, ilegiveis=None):
+    """The conversations of ``casos`` (outside the trash), through the index: only their files are read.
+
+    ``ilegiveis`` None: the index of the old conversations is completed first (``_indexar_antigas``), and a conversation
+    that cannot be read raises ValueError. ``ilegiveis`` a dict (the account's export never falls for a damaged
+    conversation; decided by the Maestro, 04/12, as the Prumo did in exportar_caso, 20577e6): it only reads, never writes
+    the index, and never raises for a damaged conversation. One marked in ``casos`` (outside the trash) goes to
+    ``ilegiveis['conversas']`` as ``{'caso', 'id'}``; while the index is not complete, the old ones are read once
+    (``_antigas_dos_casos``), and one that cannot be read and has the mark of no case is only counted, in
+    ``ilegiveis['sem_apuracao']``: it may be of a case the account does not reach."""
+    if ilegiveis is None:
+        _indexar_antigas(root)
+    else:
+        ilegiveis.setdefault('conversas', [])
+        ilegiveis.setdefault('sem_apuracao', 0)
     for caso in casos:
         pasta = _pasta_do_indice(root) / caso
         for marca in sorted(pasta.iterdir()) if pasta.is_dir() else []:
             if not re.fullmatch(lixeira.ID_CONVERSA, marca.name):
                 continue
-            path = dentro(root, f'conversas/{marca.name}/conversa.json')
-            if not path.exists():  # deleted for good (or never saved): nothing of it is left to export
-                continue
             try:
+                path = dentro(root, f'conversas/{marca.name}/conversa.json')  # ValueError: a link out of the installation
+                if not path.exists():  # deleted for good (or never saved): nothing of it is left to export
+                    continue
                 meta, _ = ler_conversa(path.parent)
             except comum.Danificado as exc:
-                raise ValueError('Conversa ilegível ou fora do índice.') from exc
+                if ilegiveis is None:
+                    raise ValueError('Conversa ilegível ou fora do índice.') from exc
+                meta = None
+            except FileNotFoundError:
+                if ilegiveis is None:
+                    raise
+                continue  # deleted for good between the check and the reading
+            except (OSError, ValueError):
+                if ilegiveis is None:
+                    raise
+                meta = None
             if not isinstance(meta, dict) or meta.get('id') != marca.name or meta.get('caso') != caso:
-                raise ValueError('Conversa ilegível ou fora do índice.')
+                if ilegiveis is None:
+                    raise ValueError('Conversa ilegível ou fora do índice.')
+                if not lixeira.excluido(root, caso, conversa=marca.name, itens=removidos):
+                    ilegiveis['conversas'].append({'caso': caso, 'id': marca.name})
+                continue
             if not lixeira.excluido(root, caso, conversa=marca.name, itens=removidos):
                 yield meta
+    if ilegiveis is not None and not (_pasta_do_indice(root) / '.completo').exists():
+        yield from _antigas_dos_casos(root, casos, removidos, ilegiveis)
+
+
+def _nomes(pasta: Path) -> set:
+    try:
+        with os.scandir(pasta) as lista:
+            return {entrada.name for entrada in lista}
+    except (FileNotFoundError, NotADirectoryError):
+        return set()
+
+
+def _antigas_dos_casos(root, casos, removidos, ilegiveis):
+    """While the index is not complete (no ``.completo``), the conversations from before it, read once and only read:
+    no mark is written and no link is followed. Yields the readable ones of ``casos`` that have no mark there (those with
+    it came through the index). One that cannot be read is of the case whose mark it has (listed by ``_conversas_dos_casos``
+    when that case is in ``casos``); with no mark at all it is counted in ``ilegiveis['sem_apuracao']``, unless it is in
+    the trash of one of ``casos``."""
+    pasta = dentro(root, 'conversas')
+    if not pasta.is_dir():
+        return
+    indice = _pasta_do_indice(root)
+    nos_casos = set().union(*(_nomes(indice / caso) for caso in casos)) if casos else set()
+    marcadas = None
+    with os.scandir(pasta) as lista:
+        entradas = sorted(lista, key=lambda entrada: entrada.name)
+    for entrada in entradas:
+        if (entrada.name in nos_casos or not re.fullmatch(lixeira.ID_CONVERSA, entrada.name)
+                or not entrada.is_dir(follow_symlinks=False)):
+            continue
+        conversa = Path(entrada.path)
+        if not (conversa / 'conversa.json').is_file():
+            continue  # deleted for good, or not a conversation
+        try:
+            meta, _ = ler_conversa(conversa)
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):  # comum.Danificado: zeroed, and its closing copy does not serve either
+            meta = None
+        if isinstance(meta, dict) and meta.get('id') == entrada.name and isinstance(meta.get('caso'), str):
+            if meta['caso'] in casos and not lixeira.excluido(root, meta['caso'], conversa=entrada.name, itens=removidos):
+                yield meta
+            continue
+        if marcadas is None:  # the marks of every case: read once, only when an unreadable one turns up
+            marcadas = set().union(*(_nomes(indice / nome) for nome in sorted(_nomes(indice))
+                                     if re.fullmatch(lixeira.ID_CASO, nome)))
+        if entrada.name in marcadas or any(lixeira.excluido(root, caso, conversa=entrada.name, itens=removidos)
+                                           for caso in casos):
+            continue
+        ilegiveis['sem_apuracao'] += 1
 
 
 @lixeira.leitura_da_exportacao
-def itens_da_conta(root, conta, casos):
+def itens_da_conta(root, conta, casos, *, ilegiveis=None):
     """Conversations the account created, for its own data export (E4b-2b of Contas):
     ``[{tipo: 'conversa', caso, criado_em, id}]``, only in ``casos`` (those it reaches, as the caller says; read
     through the index by case, never every conversation of the installation) and only those with ``criada_por``
     equal to it (written at creation from now on; older ones have none and stay out: ``meta['conta']`` is whoever
     asked last, never a guess at who created it). Never the title, the question or a name. Conversations and cases
     in the trash stay out. A conversation that cannot be read, or of an unexpected shape, raises ValueError or
-    OSError (the export says it is incomplete)."""
+    OSError (the export says it is incomplete). With ``ilegiveis`` (a dict), a damaged one never raises: it goes there,
+    as ``_conversas_dos_casos`` says (ids of the ones marked in ``casos``; the old ones with no mark, only counted), and
+    the rest leaves; only reads (the index is not completed here). Who created a damaged one is not known: the export
+    lists it apart."""
     casos, removidos = lixeira.casos_da_exportacao(root, conta, casos)
     return [lixeira.item_exportado('conversa', meta.get('caso'), meta.get('criada_em_utc'), meta.get('id'))
-            for meta in _conversas_dos_casos(root, casos, removidos) if meta.get('criada_por') == conta]
+            for meta in _conversas_dos_casos(root, casos, removidos, ilegiveis) if meta.get('criada_por') == conta]
 
 
 @lixeira.leitura_da_exportacao
-def conversas_sem_criador(root, casos):
+def conversas_sem_criador(root, casos, *, ilegiveis=None):
     """For the data export (E4b-2b): the ``criada_em_utc`` of the most recent conversation in ``casos`` (outside the
     trash) without ``criada_por`` (made before it was written, or in the local mode), or None when there is none.
     From that moment on the conversations of ``itens_da_conta`` are complete; before it, some may be missing. A
-    conversation that cannot be read raises ValueError or OSError."""
+    conversation that cannot be read raises ValueError or OSError; with ``ilegiveis`` (a dict), it goes there instead,
+    as in ``itens_da_conta``, and is not counted here (its date is not known)."""
     casos, removidos = lixeira.casos_disponiveis(root, casos)
     mais_recente = None
-    for meta in _conversas_dos_casos(root, casos, removidos):
+    for meta in _conversas_dos_casos(root, casos, removidos, ilegiveis):
         if not meta.get('criada_por'):
             criada = meta.get('criada_em_utc')
             if not isinstance(criada, str) or not criada:
