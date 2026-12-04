@@ -216,7 +216,8 @@ class ListaDeInclusaoTest(unittest.TestCase):
     def test_scripts_da_imagem_do_app_sao_o_fecho_de_imports_da_mesa_mais_os_do_operador(self):
         """I5: nada que a Mesa importe pode faltar na imagem, e as ferramentas de desenvolvimento e do Windows
         não entram. O fecho é recalculado a partir de scripts/interface_pesquisa.py (import, from-import,
-        importlib com texto e nomes de arquivo .py citados)."""
+        importlib com texto e nomes de arquivo .py citados) e, à parte, das ferramentas que o operador roda dentro do
+        contêiner: o que elas importam também tem de estar na imagem."""
         modulos = {p.stem for p in (RAIZ / 'scripts').glob('*.py')}
 
         def dependencias(nome: str) -> set[str]:
@@ -235,17 +236,25 @@ class ListaDeInclusaoTest(unittest.TestCase):
                     achados.add(m)
             return achados & modulos
 
-        fecho, fila = set(), ['interface_pesquisa']
-        while fila:
-            atual = fila.pop()
-            if atual not in fecho:
-                fecho.add(atual)
-                fila.extend(dependencias(atual))
-        operador = {'semear_ambiente', 'dados_sinteticos'}
+        def fecho_de(*inicio: str) -> set[str]:
+            fecho, fila = set(), list(inicio)
+            while fila:
+                atual = fila.pop()
+                if atual not in fecho:
+                    fecho.add(atual)
+                    fila.extend(dependencias(atual))
+            return fecho
+
+        fecho = fecho_de('interface_pesquisa')
+        # O operador roda dentro do contêiner o semear_ambiente (com o seu dados_sinteticos) e as duas ferramentas do livro de
+        # registros (P66): ativar_livro e verificar_livro, que importam livro_ativacao e livro_registros.
+        operador = {'semear_ambiente', 'dados_sinteticos', 'ativar_livro', 'verificar_livro'}
+        fecho_operador = fecho_de(*sorted(operador))
         copiados = {Path(o).stem for partes in _copias() for o in partes[:-1] if o.startswith('scripts/')}
         copiados_app = copiados - {'backup'}
         self.assertEqual(fecho - copiados, set(), 'a Mesa importa módulos que a imagem não copia')
-        self.assertEqual(copiados_app, fecho | operador, 'a imagem copia módulos que a Mesa não usa')
+        self.assertEqual(fecho_operador - copiados, set(), 'as ferramentas do operador importam módulos que a imagem não copia')
+        self.assertEqual(copiados_app, fecho | fecho_operador, 'a imagem copia módulos que nem a Mesa nem o operador usam')
         for ferramenta in ('gerar_instalador', 'vlado_lancador', 'demo_evidencias', 'preparar_notebook',
                            'empacotar_entrega', 'verificar_projeto', 'montar_fluxo', 'selecionar_caso', 'achados', 'backup'):
             self.assertNotIn(ferramenta, copiados_app, ferramenta)
