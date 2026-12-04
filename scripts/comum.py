@@ -152,14 +152,15 @@ def dentro(root: Path, relative: str) -> Path:
 _CAMINHO_ENTRE_ASPAS = re.compile(r"""(['"])(?:[A-Za-z]:[\\/]|\\\\|~?/)(?:(?!\1).)*\1""")
 _PARTE = r"[\w.$@+~-]+"
 _PARTE_WINDOWS = r"[^\s'\"<>|\\/:*?]+"  # what a Windows name may hold (never ":", "*", "?")
-# A part with spaces ("Program Files", "dados da redacao") counts only when a separator comes after it, with four words at
-# most, and no word before a space looks like a file ("x.pdf ao ler a página 3 de 10 e/ou": the path ends at "x.pdf";
-# N1 of the Coruja on 9fb8c6ca).
-_SEM_EXTENSAO = r"(?<!\.[A-Za-z0-9])(?<!\.[A-Za-z0-9]{2})(?<!\.[A-Za-z0-9]{3})(?<!\.[A-Za-z0-9]{4})"
+# A part with spaces ("Program Files", "dados da redacao") counts only when a separator comes after it, with eight words
+# at most, and no word before a space looks like a file ("x.pdf ao ler a página 3 de 10 e/ou": the path ends at "x.pdf";
+# N1 of the Coruja on 9fb8c6ca, R2 on 1c662ddd).
+# A file's extension begins with a letter ("x.pdf"; not "v1.2" nor "2026.12.03", which are folder names).
+_SEM_EXTENSAO = r"(?<!\.[A-Za-z])(?<!\.[A-Za-z][A-Za-z0-9])(?<!\.[A-Za-z][A-Za-z0-9]{2})(?<!\.[A-Za-z][A-Za-z0-9]{3})"
 
 
 def _com_espaco(parte):
-    return rf"(?:{parte}{_SEM_EXTENSAO} ){{0,3}}{parte}"
+    return rf"(?:{parte}{_SEM_EXTENSAO} ){{0,7}}{parte}"
 
 
 _CAMINHO_SOLTO = re.compile(

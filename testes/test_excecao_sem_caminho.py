@@ -110,6 +110,10 @@ class SemCaminhoTest(unittest.TestCase):
                 'cópia de <caminho> para o lote falhou em 03/12/2026 às 10h',
             'arquivo /dados/vlado/x.pdf nao existe desde 03/12/2026': 'arquivo <caminho> nao existe desde 03/12/2026',
             'arquivo /dados/vlado/x.pdf: nao existe desde 03/12/2026': 'arquivo <caminho>: nao existe desde 03/12/2026',
+            # R2 of the Coruja on 1c662ddd: up to eight words a part, and a number with dots is not an extension.
+            'falha em D:\\Fontes\\pasta com mais de quatro palavras\\x.pdf agora': 'falha em <caminho> agora',
+            'falha em D:\\Fontes\\relatorios v1.2 finais\\x.pdf agora': 'falha em <caminho> agora',
+            'falha em /srv/2026.12.03 reuniao/x.pdf agora': 'falha em <caminho> agora',
         }
         for texto, esperado in casos.items():
             with self.subTest(texto=texto):
@@ -209,18 +213,19 @@ class ExtracaoSemCaminhoTest(unittest.TestCase):
         origem.write_bytes(b'x')
         destino = self.base / 'derivados/5/D005_texto.md'
         devolvido = {'estado': 'erro', 'mensagem': f'Falhou em {origem} e em {str(origem)!r}; cópia {destino.as_posix()}.',
-                     'avisos': ['motor /usr/local/bin/tesseract não executou', {'parte': f'em {self.base}/tmp/x/y'}], 'linhas': 3}
+                     'avisos': ['motor /opt/motores/bin/tesseract não executou',  # a root no machine knows (in the CI's
+                                # container /usr/local is Python's, a known root)
+                                {'parte': f'em {self.base}{os.sep}tmp{os.sep}x{os.sep}y'}], 'linhas': 3}
         with patch.object(cadastro, 'extrair_office', return_value=devolvido):
             resultado = self.extrair('office', origem, 5)
         texto = json.dumps(resultado, ensure_ascii=False)
-        for forma in (str(self.base), self.base.as_posix(), json.dumps(str(self.base))[1:-1], '/usr/local/bin'):
+        for forma in (str(self.base), self.base.as_posix(), json.dumps(str(self.base))[1:-1], '/opt/motores'):
             self.assertNotIn(forma, texto)
         relativo = f'originais/{NOME}.docx'
         self.assertEqual(resultado['mensagem'], f"Falhou em {relativo} e em '{relativo}'; cópia derivados/5/D005_texto.md.")
         self.assertEqual(resultado['avisos'][0], 'motor <caminho> não executou')
-        # The batch is under the temporary folder here, which the server knows: it goes by equality, and what comes after a
-        # known root (relative) stays (R1 of the Coruja on 99ca6e9b).
-        self.assertTrue(resultado['avisos'][1]['parte'].startswith('em <caminho>'), resultado['avisos'][1])
+        # Another file of the batch: its path relative to the batch, on any system (R1 of the Coruja on 1c662ddd).
+        self.assertEqual(resultado['avisos'][1]['parte'], f'em tmp{os.sep}x{os.sep}y')
         self.assertEqual(resultado['linhas'], 3)
 
 
