@@ -70,9 +70,11 @@ _RE_LIMITE = re.compile(
     r'evidencia|achado|registro|documento|fonte))|\bnot (?:found|located|applicable|available|apply)|'
     r'\bno (?:evidence|record|support)\b|\binsufficien|\bpending\b|\bgaps?\b')
 _RE_SECAO_LIVRE = re.compile(r'lacuna|diligenc|pendenc|limite|limitac|gaps?\b|follow|next step|limitation')
-_RE_MARCA = re.compile(r'\[(A[0-9]{3,})@v([1-9][0-9]*)\]')
+# At most 9 digits in the ID and in the version, as registros_achados._MARCA (N2 and N3 of the Coruja on 507c8d7): a longer
+# number is not a mark (the synthesis refuses it), and int() never reads it (above 4300 digits Python refuses it, in English).
+_RE_MARCA = re.compile(r'\[(A[0-9]{3,9})@v([1-9][0-9]{0,8})\]')
 _RE_FONTE = re.compile(r'\[fonte:([^\]\n]+)\]')
-_RE_POR_EXTENSO = re.compile(r'(?<![\w@\[])(A[0-9]{3,})[ \t]+v([1-9][0-9]*)(?!\d)')
+_RE_POR_EXTENSO = re.compile(r'(?<![\w@\[])(A[0-9]{3,9})[ \t]+v([1-9][0-9]{0,8})(?!\d)')
 # A heading, a bold line or a short label ("Outro lado:"), up to five words, on a line of its own.
 _RE_TITULO = re.compile(r'^\s*(?:#{1,6}\s+.*|(?:\*\*|__)[^*_\n]+(?:\*\*|__):?|(?:\*\*|__)?[^\W\d][^.!?:\n]{0,48}:(?:\*\*|__)?)\s*$')
 _RE_ITEM = re.compile(r'^\s*(?:[-*+]|\d+[.)]|\|)\s*')

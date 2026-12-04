@@ -9,6 +9,7 @@ Agente sintético e provedor simulado; sem rede e sem modelo.
 """
 import json
 import re
+import time
 import unittest
 from unittest import mock
 
@@ -83,6 +84,26 @@ class MensagensDoValidadorTest(unittest.TestCase):
         mensagem = self.recusa()
         self.assertEqual(len(re.findall(r'\[A1\d\d@v1\] \(', mensagem)), LIMITE_NA_RECUSA)
         self.assertIn(' e mais 5.', mensagem)
+
+    def test_marca_com_numero_longo_demais_e_contada_sem_ser_nomeada_e_sem_erro_do_python(self):
+        """N2 e N3 da Coruja no 507c8d7: marca copiada de documento hostil, com milhares de algarismos. Nomeada, ela sozinha não
+        cabia na recusa, que dizia só "E mais 1 falha(s)"; com mais de 4300 algarismos na versão, a recusa era o erro do int() do
+        Python, em inglês. Agora, com mais de 9 algarismos no ID ou na versão, não é marca: a recusa a conta e pede que saia."""
+        for longa in ('[A' + '1' * 5000 + '@v1]', '[A001@v' + '1' * 5000 + ']', '[A' + '1' * 10 + '@v1]', '[A001@v' + '1' * 10 + ']'):
+            with self.subTest(algarismos=len(longa) - 7):
+                self.texto(f'[A001@v2] valor. {longa} copiado do documento.\n')
+                mensagem = self.recusa()
+                self.assertIn('Marca com número longo demais: o texto tem 1 marca(s) com mais de 9 algarismos no ID ou na versão',
+                              mensagem)
+                self.assertIn('a marca de um achado tem a forma [A001@v1].', mensagem)
+                for indevido in ('E mais', 'digits', '1' * 10, 'Referência do briefing sem destino'):
+                    self.assertNotIn(indevido, mensagem)
+        # Até 9 algarismos segue marca, e a de achado que não existe é nomeada como antes.
+        self.texto('[A001@v2] valor. [A123456789@v1] inventado. [A001@v123456789] outra versão.\n')
+        mensagem = self.recusa()
+        self.assertIn('[A123456789@v1] (A123456789 não é achado deste conjunto)', mensagem)
+        self.assertIn('[A001@v123456789] (o destino incluido de A001 é o da v2: escreva [A001@v2])', mensagem)
+        self.assertNotIn('longo demais', mensagem)
 
     def test_destino_orfao_diz_qual_e_as_versoes_atuais(self):
         self.dados['destinos'].append({'achado_id': 'A001', 'versao': 7, 'destino': 'pendencia', 'motivo': 'x',
@@ -241,6 +262,36 @@ class CorteDaRecusaTest(unittest.TestCase):
         mensagem = juntar(partes(), len(piso) - 1)
         self.assertLessEqual(len(mensagem), len(piso) - 1)
         self.assertIn('Conferência: 5 motivo(s).', mensagem)
+
+    def test_o_seguro_so_le_o_que_cabe_no_corte_e_a_recusa_com_itens_longos_sai_rapida(self):
+        """B1 da Coruja no 507c8d7: o seguro é quadrático numa sequência sem espaço, e a recusa o chamava sobre o texto inteiro a
+        cada lista encurtada: com marcas de milhares de algarismos, a recusa passou de 0,3 s a 43,6 s, e os outros fios do
+        servidor paravam até 13 s. Acima do corte do seguro a recusa não cabe de todo jeito, e ele não é chamado."""
+        self.assertEqual(len(inferencia_api.seguro('x' * 10000)), registros_achados.CORTE_DO_SEGURO)
+        lidos, original = [], inferencia_api.seguro
+
+        def seguro(valor):
+            lidos.append(len(valor))
+            return original(valor)
+        itens = [f'A{n:03}' + '7' * 3000 for n in range(100, 110)]  # dez itens de 3 mil caracteres sem espaço
+        with mock.patch.object(inferencia_api, 'seguro', seguro):
+            inicio = time.perf_counter()
+            mensagem = juntar([falta(lambda a: f'Falta de itens longos: {a}.', itens), 'Outra falta, curta.'])
+            gasto = time.perf_counter() - inicio
+        self.assertTrue(lidos)
+        self.assertLessEqual(max(lidos), registros_achados.CORTE_DO_SEGURO)
+        self.assertLessEqual(len(mensagem), LIMITE_DA_RECUSA)
+        self.assertIn(' e mais 9. Outra falta, curta.', mensagem)
+        self.assertLess(gasto, 10)  # folgado: sem o corte, cada chamada leria 30 mil caracteres
+
+    def test_a_conferencia_le_as_marcas_com_o_mesmo_limite_de_algarismos(self):
+        """N3 da Coruja no 507c8d7 também na conferência do briefing, que lê as marcas e as citações por extenso da lista
+        "Outros achados sustentados" com int(): o mesmo limite de 9 algarismos, e o número mais longo não é lido."""
+        self.assertEqual(conferencia_briefing._RE_MARCA.pattern, registros_achados._MARCA.pattern)
+        self.assertEqual(registros_achados.ALGARISMOS_DA_MARCA, 9)
+        texto = f'[A001@v{"7" * 5000}] A001 v{"8" * 5000} [A{"6" * 10}@v1] [A002@v3] A003 v4 [A123456789@v123456789]'
+        self.assertEqual(conferencia_briefing._citacoes(texto, True)[0],
+                         {('A002', 3), ('A003', 4), ('A123456789', 123456789)})
 
 
 class RecusaDaSinteseNoFluxoTest(unittest.TestCase):
@@ -455,6 +506,32 @@ class RecusaDaSinteseNoFluxoTest(unittest.TestCase):
         self.assertIn('Tire do texto a marca de inclusão que esta resposta recusa: [A002@v1].', mensagem)
         self.assertEqual(len(self.falhas_registradas()), antes)  # not a wrong mark: no receipt (R3 of the Coruja on 5481b2a)
         aceito, resposta = self.pelo_modelo(self.entrega(texto.replace('[A002@v1] ', ''), ('A001', 'incluido'), ('A002', 'pendencia')))
+        self.assertTrue(aceito, resposta)
+        self.end()
+        self.terminal()
+        self.assertEqual(self.ctx['meta']['estado'], 'concluido', self.ctx['meta'].get('situacao'))
+
+    def test_marcas_com_milhares_de_algarismos_na_mesa_saem_rapido_contadas_e_em_portugues(self):
+        """B1, N2 e N3 da Coruja no 507c8d7, pelo caminho do modelo na Mesa (com a conferência do briefing): dez marcas de 5 mil
+        algarismos no ID e uma na versão, copiadas de documento hostil. A recusa as conta, sem nomeá-las nem cair no erro do
+        Python, sai rápida e deixa o recibo de falha da marca errada (R3 da Coruja no 5481b2a). Quem as tira publica."""
+        self.ate_a_sintese()
+        ref = self.refs['hit']['referencia']
+        certa = f'Resposta sintética.\n[A001@v1] A fonte sintética declara valor 123. [fonte:{ref}]\n'
+        longas = ' '.join('[A' + str(d) * 5000 + '@v1]' for d in range(10)) + ' [A001@v' + '9' * 5000 + ']'
+        destinos = (('A001', 'incluido'), ('A002', 'pendencia'))
+        antes = len(self.falhas_registradas())
+        inicio = time.perf_counter()
+        aceito, mensagem = self.pelo_modelo(self.entrega(certa + f'Marcas {longas} copiadas.\n', *destinos))
+        gasto = time.perf_counter() - inicio
+        self.assertFalse(aceito)
+        self.assertIn('Marca com número longo demais: o texto tem 11 marca(s) com mais de 9 algarismos', mensagem)
+        self.assertLessEqual(len(mensagem), LIMITE_DA_RECUSA)
+        for indevido in ('E mais', 'digits', 'Referência do briefing sem destino'):
+            self.assertNotIn(indevido, mensagem)
+        self.assertLess(gasto, 10)  # folgado: 43,6 s na sonda da Coruja
+        self.assertEqual(len(self.falhas_registradas()), antes + 1)
+        aceito, resposta = self.pelo_modelo(self.entrega(certa, *destinos))
         self.assertTrue(aceito, resposta)
         self.end()
         self.terminal()

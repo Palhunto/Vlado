@@ -53,7 +53,15 @@ LIMITE_NA_RECUSA = 20  # items named in each list of a refusal; the rest is coun
 # sentence and without saying so (R1 of the Coruja on 5481b2a). A refusal is written to fit below that, measured as the model
 # reads it, after what seguro rewrites (``_lido``): every part whole, its lists naming fewer items when they must.
 LIMITE_DA_RECUSA = 3800
-_MARCA = re.compile(r'\[(A[0-9]{3,})@v([1-9][0-9]*)\]')
+# What seguro keeps of any text; ``_lido`` does not call it on a longer one (B1 of the Coruja on 507c8d7).
+CORTE_DO_SEGURO = 4000
+# The ID and the version of a mark have at most ALGARISMOS_DA_MARCA digits each (N2 and N3 of the Coruja on 507c8d7). A
+# longer number, as in a mark copied from a hostile document, is not a mark: the refusal counts it and asks for it to leave
+# the text without naming it (named, it alone did not fit the refusal, which said only "E mais 1 falha(s)"), and int()
+# never reads it (above 4300 digits Python refuses it, in English). conferencia_briefing reads marks with the same limit.
+ALGARISMOS_DA_MARCA = 9
+_MARCA = re.compile(r'\[(A[0-9]{3,%d})@v([1-9][0-9]{0,%d})\]' % (ALGARISMOS_DA_MARCA, ALGARISMOS_DA_MARCA - 1))
+_FORMA_DE_MARCA = re.compile(r'\[A([0-9]{3,})@v([0-9]+)\]')
 # The turns in which the lists of a refusal that does not fit name fewer items (R1 of the Coruja on 6c872e4). First the lists
 # the model fixes without them, because the refusal says what counts: the marks without an included destination (it lists the
 # ones that count) and the references without a reading (it says to use only the ones the tool returned). Then the others, the
@@ -108,7 +116,15 @@ def _lido(texto):
     """How many characters of ``texto`` the model reads. A refusal reaches it through inferencia_api.seguro, which rewrites
     what looks like a credential before its cut, sometimes longer: three asterisks, as in the Markdown bold-italic of a
     sentence the briefing check quotes, become '[credencial omitida]' (N1 of the Coruja on 6c872e4; with the check quoting
-    more sentences, her probe's refusal reached the model cut)."""
+    more sentences, her probe's refusal reached the model cut).
+
+    A text longer than the cut is answered by its own length, without seguro (B1 of the Coruja on 507c8d7): seguro is
+    quadratic in a run without spaces, and a mark with thousands of digits copied from a hostile document took the refusal
+    from 0.3 s to 43.6 s, with the other threads of the server stopped for up to 13 s. Above the cut the refusal does not fit
+    anyway (seguro would keep CORTE_DO_SEGURO characters, more than LIMITE_DA_RECUSA); what seguro would have shortened only
+    makes the refusal name fewer items."""
+    if len(texto) > CORTE_DO_SEGURO:
+        return len(texto)
     try:
         from inferencia_api import seguro  # here, not at the top: it imports the registry of documents, and this module
     except ImportError:  # is imported where that is not needed
@@ -175,6 +191,11 @@ def faltas_de_marcas(content, destinos, briefing, achados, recusados=()):
         faltas.append(falta(lambda a: 'ID/versão ausente do briefing: o texto não traz a marca de achado com destino incluido: '
                                       f'{a}. Escreva cada marca exatamente assim, uma por colchete, junto da afirmação; se a '
                                       'afirmação não está no texto principal, mude o destino do achado.', map(marca, sem_marca)))
+    longas = sum(1 for a, v in _FORMA_DE_MARCA.findall(content) if max(len(a), len(v)) > ALGARISMOS_DA_MARCA)
+    if longas:  # never named: one of them alone may be longer than the whole refusal (N2 of the Coruja on 507c8d7)
+        faltas.append(f'Marca com número longo demais: o texto tem {longas} marca(s) com mais de {ALGARISMOS_DA_MARCA} '
+                      'algarismos no ID ou na versão, que não é marca de achado (copiada de um documento?). Tire-a(s) do '
+                      'texto; a marca de um achado tem a forma [A001@v1].')
     orfas = [k for k in citadas if k not in set(incluidas)]
     if not orfas:
         return faltas
