@@ -172,6 +172,23 @@ class Medida(unittest.TestCase):
         for modelo, usd in r['depois']['parte_fixa_por_pergunta_usd'].items():
             self.assertLess(float(usd['com_cache']), float(r['antes']['parte_fixa_por_pergunta_usd'][modelo]['com_cache']))
 
+    def test_a_escrita_de_cache_e_a_da_validade_que_a_mesa_pede(self):
+        """A mais curta da tabela (a padrão do provedor), em qualquer ordem das chaves: 5 minutos na Anthropic, 30 na OpenAI.
+        A primeira versão pegava a primeira chave em ordem alfabética, a de 1 hora (e a de 12 horas)."""
+        um_milhao = 1_000_000
+        for preco in ({'entrada': 2.0, 'cache_leitura': 0.1, 'cache_escrita_1h': 4.0, 'cache_escrita_5m': 2.5},
+                      {'cache_escrita_5m': 2.5, 'cache_escrita_1h': 4.0, 'cache_leitura': 0.1, 'entrada': 2.0},
+                      {'entrada': 2.0, 'cache_leitura': 0.1, 'cache_escrita_12h': 5.0, 'cache_escrita_30m': 2.5}):
+            with self.subTest(chaves=sorted(preco)):
+                self.assertEqual(medida._escrita_da_mesa(preco), 2.5)
+                # uma escrita de 1 milhão de tokens e uma leitura: 2,5 + 0,1
+                self.assertEqual(medida._usd(um_milhao, 2, preco), {'sem_cache': '4.0000', 'com_cache': '2.6000'})
+        precos = {m: p for prov in ler_json(RAIZ / 'precos_modelos.json')['modelos'].values() for m, p in prov.items()
+                  if m in medida.MODELOS}
+        self.assertEqual({m: medida._escrita_da_mesa(p) for m, p in precos.items()},
+                         {'claude-sonnet-5-5': precos['claude-sonnet-5-5']['cache_escrita_5m'],
+                          'gpt-6.1-sol': precos['gpt-6.1-sol']['cache_escrita_30m']})
+
     def test_linha_de_comando(self):
         from io import StringIO
         from contextlib import redirect_stdout
