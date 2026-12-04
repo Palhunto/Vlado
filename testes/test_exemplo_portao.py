@@ -97,6 +97,39 @@ class PortaoNoExemploTest(DuasRedacoes):
             with self.subTest(login=login):
                 self.assertIn(self.recusa(login, 'inventario', {'caso': EXEMPLO}).status, (400, 403, 404))
 
+    def test_a_conversa_e_lida_uma_vez_e_a_recusa_do_exemplo_vale_mesmo_com_a_leitura_falhando(self):
+        """R3 of the Coruja on 496e431: the authorization read the conversation twice, once to know whether the
+        request is in the example and once to check the access. A first read that failed (no case, so not the example)
+        and a second that worked let the request through under the account's own column, outside the example's
+        refusals. Today the two operations refused in the example that resolve a conversation (excluir,
+        codex-documentos-cadastrar) also require 'caso', which decides the example by itself; the scene uses a probe
+        rule resolved by the conversation alone, as the next rule like that would be. Now the conversation is read
+        once, and that reading answers both."""
+        from unittest.mock import patch
+        exemplo, conversa = self.exemplo_do_reporter(), 'c' * 32
+        escrever_json(self.root / 'conversas' / conversa / 'conversa.json',
+                      {'id': conversa, 'caso': exemplo, 'dono': None})
+        regra = autorizacao.Regra(frozenset({'conversa'}), 'E',
+                                  {**dict.fromkeys(autorizacao.PAPEIS, '—'), 'dono': 'sim', 'reporter': 'sim'})
+        ler, lidas = autorizacao.ler_json, []
+
+        def primeira_falha(caminho, *args, **kwargs):
+            if Path(caminho).name == 'conversa.json':
+                lidas.append(caminho)
+                if len(lidas) == 1:
+                    raise OSError(5, 'Input/output error')
+            return ler(caminho, *args, **kwargs)
+        pedido = {'conversa': conversa}
+        recusadas = autorizacao.RECUSADAS_NO_EXEMPLO | {'sonda-conversa'}
+        with patch.dict(autorizacao._REGRAS, {'sonda-conversa': regra}), \
+                patch.object(autorizacao, 'RECUSADAS_NO_EXEMPLO', recusadas):
+            self.assertEqual(self.recusa('rep.a', 'sonda-conversa', pedido).status, 403)  # the example's refusal
+            with patch.object(autorizacao, 'exemplo_da_conta', lambda *args: False):
+                self.conferir('rep.a', 'sonda-conversa', pedido)  # what that refusal holds back: the own cell
+            with patch.object(autorizacao, 'ler_json', primeira_falha):
+                recusa = self.recusa('rep.a', 'sonda-conversa', pedido)
+        self.assertEqual((recusa.status, recusa.codigo), (400, 'conversa_indisponivel'))
+        self.assertEqual(len(lidas), 1)
 
 if __name__ == '__main__':
     unittest.main()

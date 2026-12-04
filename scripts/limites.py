@@ -111,7 +111,7 @@ def _hoje(root: Path) -> dict:
     if not arquivo.is_file():
         return vazio
     try:
-        dados = json.loads(arquivo.read_text(encoding='utf-8'))
+        dados = ler_json(arquivo, 'utf-8')  # read again while another write replaces it (Windows)
     except (OSError, ValueError):
         return vazio  # a damaged counter must not block the installation; it restarts from zero
     if not isinstance(dados, dict) or dados.get('dia') != hoje():
