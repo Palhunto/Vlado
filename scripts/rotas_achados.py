@@ -17,7 +17,7 @@ import revisao_humana
 OPERACOES = ('achados-revisao-salvar',
              'achados-catalogo', 'achados-buscar', 'achados-detalhe',
              'achados-evidencia', 'achados-original', 'achados-exportar', 'achados-briefing',
-             'achados-fidelidade')
+             'achados-fidelidade', 'achados-fidelidade-medir')
 
 
 def executar(root, operation, data, conta, case, run, originais_abertos):
@@ -35,6 +35,8 @@ def executar(root, operation, data, conta, case, run, originais_abertos):
             originais_abertos=originais_abertos)
     if operation == 'achados-fidelidade':  # 0c1: medida sem modelo; contrato em .maestro/equipe/CONTRATO_FIDELIDADE.md
         return fidelidade.rota(root, case, run, data)
+    if operation == 'achados-fidelidade-medir':  # "Medir de novo": só quem escreve, com intervalo (Tranca, A2)
+        return fidelidade.medir_de_novo(root, case, run, data)
     if operation == 'achados-briefing':
         digest = data.get('artefato_sha256')
         if not isinstance(digest, str) or not re.fullmatch(r'[a-f0-9]{64}', digest):

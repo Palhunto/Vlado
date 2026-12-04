@@ -1,4 +1,4 @@
-# Contrato da rota `achados-fidelidade` (Onda 4, entrega 0c, itens 1 e 3)
+# Contrato da rota `achados-fidelidade` (Onda 4, entrega 0c, itens 1 e 3) e de `achados-fidelidade-medir`
 
 Para a tela que mostrará a fidelidade ao corpus de uma revisão (a Lume desenha depois). O código está em
 `scripts/fidelidade.py`; os testes, em `testes/test_fidelidade.py`, numa rodada sintética da Mesa, sem modelo.
@@ -37,40 +37,90 @@ A tela mostra os dois últimos como "não medido sem pessoa" e nunca como númer
 
 ## Resposta
 
+A rota é leitura: devolve a medida **gravada** da revisão e nunca mede nem grava no pedido. Corre sob a trava
+compartilhada da Mesa, como as outras leituras puras (`interface_pesquisa.LEITURAS_PURAS`). Revisão de segurança da
+Tranca, A2: medir a cada chamada, sob a trava exclusiva da Mesa e sem prazo, deixava um leitor segurar a Mesa de
+todas as redações numa rodada grande.
+
 ```json
 {"estado": "medido",
  "arquivo": "saidas/fidelidade/fidelidade_<20 hex>.json",
- "gravado_agora": true,
+ "gravado_agora": false,
  "medida_sha256": "<64 hex>",
  "medido_em_utc": "2026-12-03T22:00:00+00:00",
  "medida": {"...": "abaixo"}}
 ```
 
+- A medida devolvida é a gravada para o hash atual da revisão (o sha256 do `registros.json` dela, que a medida
+  guarda em `entrada.registros_sha256`) e para a implementação atual (`medida.implementacao`). Havendo mais de uma
+  (uma medida refeita que deu diferente), vem a mais recente. Só vale o arquivo cujo nome e `medida_sha256` são o
+  hash da medida que ele guarda.
 - `arquivo`: o arquivo derivado da rodada que guarda esta medida (caminho relativo à pasta da rodada). O nome sai
-  do hash da medida: o mesmo pedido sobre os mesmos registros devolve o mesmo arquivo, com `gravado_agora: false`
-  e o `medido_em_utc` da primeira vez. Uma medida diferente (outra revisão, uma rodada que registrou novas chamadas
-  de ferramenta, outra versão de `fidelidade.py`) vira outro arquivo; nenhum arquivo é reescrito.
-- Na Mesa, a medida da revisão publicada roda sozinha logo depois do fim da conversa (ver "Ligada à publicação"):
-  o pedido da tela costuma voltar com `gravado_agora: false` e o `medido_em_utc` dessa medida. Se ela não ficou
-  gravada ali, a rota a grava agora.
-- Enquanto essa medida roda, a rota responde, para essa revisão, sem medir nem gravar nada:
+  do hash da medida; nenhum arquivo é reescrito.
+- `gravado_agora` vem sempre `false` da rota (o campo fica por compatibilidade): quem grava é a medida em segundo
+  plano.
+- Na Mesa, a medida da revisão publicada roda sozinha logo depois do fim da conversa (ver "Ligada à publicação"): o
+  pedido da tela costuma achar essa medida.
+
+Sem medida gravada para devolver, a resposta vem sem medida (`arquivo`, `medida_sha256`, `medido_em_utc` e `medida`
+em `null`, `gravado_agora: false`), com `estado` e `aviso`:
+
+- `medindo`: a medida desta revisão está sendo feita, a ligada à publicação ("A medida desta rodada está sendo feita
+  agora, logo depois da publicação.") ou uma pedida em segundo plano ("A medida desta revisão está sendo feita agora,
+  em segundo plano."). Vem com `tentar_de_novo_em_s` (2): a tela mostra "ainda medindo" e pede de novo depois disso.
+  Sem medida gravada e sem medida em curso, a própria rota pede a medida em segundo plano e responde `medindo`. É a
+  mesma medida da publicação, com o mesmo prazo (30 s), fora de qualquer trava da Mesa e uma por vez no processo do
+  servidor. Costuma durar menos de 1 s; numa rodada de 200 documentos, uns 8 s; com outras na fila, mais.
 
   ```json
   {"estado": "medindo", "arquivo": null, "gravado_agora": false, "medida_sha256": null,
    "medido_em_utc": null, "medida": null, "tentar_de_novo_em_s": 2,
-   "aviso": "A medida desta rodada está sendo feita agora, logo depois da publicação."}
+   "aviso": "A medida desta revisão está sendo feita agora, em segundo plano."}
   ```
 
-  A tela mostra "ainda medindo" e pede de novo depois de `tentar_de_novo_em_s`. Costuma durar menos de 1 s; numa
-  rodada de 200 documentos, uns 8 s; nunca passa do prazo (30 s). Outra revisão da mesma rodada se mede na hora.
-- Se já existe um arquivo com o nome e outro conteúdo, ele é preservado: `arquivo` vem `null` e `aviso` explica.
-- A rota não grava registro de consulta e não muda nenhum outro arquivo da rodada (há teste disso).
-- Chame sob demanda (ao abrir o painel), sem repetir em intervalo, salvo o `medindo` acima: numa rodada em andamento
-  cada nova chamada de ferramenta muda a medida e gera outro arquivo.
+- `sem_medida`: a medida pedida em segundo plano não ficou gravada. Ela não se repete sozinha até o servidor
+  reiniciar; quem pode escrever pede de novo (`achados-fidelidade-medir`, abaixo). `motivo`: `tempo_esgotado`
+  (passou do prazo), `falhou` (um erro, por exemplo `registros.json` ou o briefing da revisão divergentes do
+  manifesto), `preservada` (já existe um arquivo com o nome desta medida e outro conteúdo; ele fica como está) ou
+  `nao_encontrada` (a medida foi feita, mas o arquivo dela não está mais na rodada). `ref`: a referência da linha
+  do log do servidor, nos três primeiros motivos; o `aviso` a cita em `falhou`. O `aviso` termina com "A resposta
+  publicada não muda; quem pode editar a apuração pode pedir a medida de novo."
 
-Erros (HTTP 400, com a mensagem): revisão ausente, inválida ou inexistente; `registros.json` da revisão divergente
-do hash do seu manifesto; briefing da revisão ausente ou com hash divergente; caso ou rodada inexistente ou na
-lixeira. Nesses casos nada é medido nem gravado.
+  ```json
+  {"estado": "sem_medida", "arquivo": null, "gravado_agora": false, "medida_sha256": null,
+   "medido_em_utc": null, "medida": null, "motivo": "falhou", "ref": "1a2b3c4d",
+   "aviso": "A medida desta revisão falhou e não foi gravada (ref. 1a2b3c4d). A resposta publicada não muda; quem pode editar a apuração pode pedir a medida de novo."}
+  ```
+
+- Com medida gravada, se a última medida pedida de novo para a revisão não ficou gravada, a gravada antes volta com
+  `aviso`: "A última medida pedida para esta revisão não foi gravada; esta é a medida gravada antes."
+- No pedido, a rota não grava registro de consulta e não muda nenhum arquivo da rodada (há teste disso).
+- Chame ao abrir o painel e, enquanto vier `medindo`, de novo depois de `tentar_de_novo_em_s`; fora isso, sem
+  repetir em intervalo.
+
+Erros (HTTP 400, com a mensagem): revisão ausente, inválida ou inexistente; caso ou rodada inexistente ou na
+lixeira. Nesses casos nada é medido nem gravado. Antes do A2, `registros.json` ou o briefing divergentes do
+manifesto também davam 400; agora a rota só lê, e quem os encontra é a medida em segundo plano (`sem_medida`,
+`falhou`).
+
+## "Medir de novo": `achados-fidelidade-medir`
+
+`POST /api/achados-fidelidade-medir`, com o mesmo corpo de `achados-fidelidade` (`caso`, `rodada`, `revisao`).
+
+- Permissão E (escrita), tabela 5.9 do `CONTRATO_CONTAS.md`: dono, editor e repórter. Leitor e convidado não: o
+  servidor recusa antes de chegar aqui (`capacidades` da sessão diz se o botão aparece).
+- Pede a medida da revisão de novo, em segundo plano, mesmo havendo medida gravada; não mede no pedido. Uma vez a
+  cada 60 s por revisão (`fidelidade.INTERVALO_MEDIR_DE_NOVO_S`), contados do último pedido, de qualquer conta.
+- Resposta: `medindo`, como acima, também quando a medida desta revisão já está em curso. Dentro do intervalo:
+
+  ```json
+  {"estado": "aguarde", "arquivo": null, "gravado_agora": false, "medida_sha256": null,
+   "medido_em_utc": null, "medida": null, "tentar_de_novo_em_s": 41,
+   "aviso": "A medida desta revisão foi pedida de novo há pouco; peça outra vez em 41 s."}
+  ```
+
+- Depois, a tela pede `achados-fidelidade` como sempre. Uma medida refeita igual à gravada não gera arquivo novo;
+  diferente (por exemplo, o índice que voltou a abrir), gera, e a rota passa a devolver essa.
 
 ## `medida`
 
@@ -237,7 +287,8 @@ python scripts/fidelidade.py --caso <id> --rodada R001 --revisao r3_sintese [--g
 python scripts/fidelidade.py --caso <id> --todas --gravar
 ```
 
-`--todas` mede cada rodada do caso na revisão mais nova da cadeia; `--gravar` guarda o arquivo derivado como a rota.
+`--todas` mede cada rodada do caso na revisão mais nova da cadeia; `--gravar` guarda o arquivo derivado como a
+medida em segundo plano (sem prazo).
 Os dois gravam só o que falta: a medida que já está gravada volta com `gravado_agora: false`, sem arquivo novo.
 
 ## Ligada à publicação (decisão do Maestro, 03/12)
@@ -256,13 +307,14 @@ Na Mesa, a medida da revisão publicada (`r3_sintese`) roda sozinha logo depois 
 - sem modelo e com prazo (`fidelidade.LIMITE_APOS_PUBLICACAO_S`, 30 s). Como a medida não segura o fim, o prazo só
   limita o trabalho em segundo plano. As voltas longas conferem o prazo e as consultas ao índice param nele. Vencido
   o prazo em qualquer ponto, a medida inteira é descartada: nada se grava;
-- só o encerramento do servidor interrompe a medida; o "parar" da conversa vale para a execução seguinte;
+- só o encerramento do servidor interrompe a medida (a da publicação e as pedidas pela rota); o "parar" da conversa
+  vale para a execução seguinte;
 - a publicação não muda: nem o estado da rodada (`codex_fluxo_estado.json`), nem `codex_execucao.json`, nem os
   eventos da publicação, nem o estado final da conversa. Uma falha, o prazo vencido ou a interrupção viram um evento
   `aviso` depois do evento `estado` final (o convidado lê só o texto fixo "A medida de fidelidade da rodada R001 não
   foi gravada agora; a resposta publicada não muda, e a medida pode ser refeita depois.", com o número da rodada) e
   uma linha no log do servidor com a mesma referência. Deu certo: uma linha no log, sem evento. A tela que parou de
-  ouvir os eventos no fim não vê esse aviso; a rota, chamada depois, grava a medida que faltou;
+  ouvir os eventos no fim não vê esse aviso; a rota, chamada depois, pede em segundo plano a medida que faltou;
 - a gravação é atômica: um temporário na mesma pasta ligado ao nome final. Quem lê ao mesmo tempo (a rota) nunca vê
   o JSON pela metade. Uma rodada apagada no meio da medida não volta: a gravação nunca recria a pasta da rodada.
 

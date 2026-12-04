@@ -155,7 +155,7 @@ _linhas(MATRIZ, 'caso+conversa', 'E', 'equipe|—|equipe|—|—', 'codex-docume
 # 5.9 Achados.
 _linhas(MATRIZ, 'caso', 'L', LEITURA, 'achados-catalogo achados-buscar achados-detalhe achados-evidencia achados-briefing achados-fidelidade')
 _linhas(MATRIZ, 'caso', 'B', LEITURA, 'achados-original achados-exportar')
-_linhas(MATRIZ, 'caso', 'E', MESA, 'achados-revisao-salvar')
+_linhas(MATRIZ, 'caso', 'E', MESA, 'achados-revisao-salvar achados-fidelidade-medir')
 # 5.10 Caderno, notas e diligências.
 _linhas(MATRIZ, 'caso', 'L', LEITURA, 'apuracao-listar apuracao-notas apuracao-nota caderno-documentos caderno-listar '
                                       'caderno-detalhe diligencias-listar')

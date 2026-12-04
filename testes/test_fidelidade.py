@@ -9,6 +9,7 @@ from pathlib import Path
 import sqlite3
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -426,6 +427,18 @@ class RodadaSinteticaTest(unittest.TestCase):
         return {p.relative_to(self.run).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in sorted(self.run.rglob('*')) if p.is_file()}
 
+    def pedido(self, revisao, operacao='achados-fidelidade'):
+        return rotas_achados.executar(self.root, operacao, {'caso': CASO, 'rodada': self.rodada, 'revisao': revisao},
+                                      None, CASO, self.rodada, None)
+
+    def esperar_medida(self):
+        esperar(lambda: not fidelidade.em_curso(self.root, CASO, self.rodada), fidelidade.LIMITE_APOS_PUBLICACAO_S + 10,
+                'A medida em segundo plano não terminou.')
+
+    def apagar_medidas(self):
+        for arquivo in (self.run / fidelidade.PASTA).iterdir():
+            arquivo.unlink()
+
     def adulterar(self, revisao, mudar):
         """Muda os registros da revisão e acerta o hash no manifesto dela: a medida lê o que a revisão diz."""
         pasta = base(self.run) / 'revisoes' / revisao
@@ -588,56 +601,175 @@ class RodadaSinteticaTest(unittest.TestCase):
         self.assertEqual(refeita['estado'], 'gravada')
         self.assertEqual(fidelidade.apos_publicacao(self.root, CASO, self.rodada, 'r3_sintese')['estado'], 'ja_gravada')
 
-    def test_rota_devolve_a_medida_da_publicacao_e_nunca_reescreve(self):
-        pedido = lambda revisao: rotas_achados.executar(
-            self.root, 'achados-fidelidade', {'caso': CASO, 'rodada': self.rodada, 'revisao': revisao},
-            None, CASO, self.rodada, None)
+    def test_rota_devolve_a_medida_gravada_sem_medir_nem_gravar_no_pedido(self):
+        """Tranca, A2: a rota é leitura. Devolve a medida gravada para o hash atual da revisão; sem ela, responde
+        "medindo" e a medida vem em segundo plano, com o mesmo nome (a mesma medida). Nada se grava no pedido."""
         antes = self.instantaneo()
         [arquivo] = [k for k in antes if k.startswith(fidelidade.PASTA + '/')]
-        primeira = pedido('r3_sintese')
-        self.assertEqual((primeira['gravado_agora'], primeira['arquivo']), (False, arquivo), 'a publicação já gravou')
+        with mock.patch.object(fidelidade, 'medir', side_effect=AssertionError('a rota não mede')):
+            primeira = self.pedido('r3_sintese')
+        self.assertEqual((primeira['estado'], primeira['gravado_agora'], primeira['arquivo']), ('medido', False, arquivo))
         self.assertEqual(self.instantaneo(), antes, 'a rota não muda nem cria arquivo da rodada (nem registro de consulta)')
         gravado = json.loads((self.run / arquivo).read_text(encoding='utf-8'))
         self.assertEqual((gravado['medida'], gravado['medida_sha256'], gravado['medido_em_utc']),
                          (primeira['medida'], primeira['medida_sha256'], primeira['medido_em_utc']))
-        (self.run / arquivo).unlink()  # a medida que faltar: a rota a grava de novo, com o mesmo nome
-        refeita = pedido('r3_sintese')
-        self.assertEqual((refeita['gravado_agora'], refeita['arquivo']), (True, arquivo))
-        depois = self.instantaneo()
-        self.assertEqual(set(depois), set(antes))
-        segunda = pedido('r3_sintese')
-        self.assertEqual((segunda['gravado_agora'], segunda['arquivo'], segunda['medido_em_utc']),
-                         (False, arquivo, refeita['medido_em_utc']))
-        self.assertEqual(self.instantaneo(), depois)
-        outra = pedido('r1_busca')
-        self.assertNotEqual(outra['arquivo'], arquivo)
-        self.assertEqual(self.instantaneo()[arquivo], depois[arquivo])
+        self.apagar_medidas()
+        sem = self.instantaneo()
+        with fidelidade._VEZ:  # segura a medida pedida antes de ela começar: o que se vê é só o pedido
+            medindo = self.pedido('r3_sintese')
+            self.assertEqual(self.instantaneo(), sem, 'o pedido não grava')
+            self.assertTrue(fidelidade.em_curso(self.root, CASO, self.rodada, 'r3_sintese'))
+            self.assertEqual(self.pedido('r3_sintese'), medindo, 'o segundo pedido não pede outra medida')
+        self.assertEqual((medindo['estado'], medindo['medida'], medindo['arquivo'], medindo['aviso'],
+                          medindo['tentar_de_novo_em_s']),
+                         ('medindo', None, None, fidelidade.AVISO_SEGUNDO_PLANO, fidelidade.TENTAR_DE_NOVO_EM_S))
+        self.esperar_medida()
+        refeita = self.pedido('r3_sintese')
+        self.assertEqual((refeita['estado'], refeita['arquivo'], refeita['gravado_agora'], refeita['medida']),
+                         ('medido', arquivo, False, primeira['medida']))
+        self.assertEqual(set(self.instantaneo()), set(antes))
+        # A medida de outra implementação (as gravadas antes de 1.3.0 trazem o texto cru das exceções) não serve.
+        atual = refeita['medida']['entrada']['registros_sha256']
+        self.assertIsNotNone(fidelidade.medida_gravada(self.root, CASO, self.rodada, 'r3_sintese', atual))
+        with mock.patch.object(fidelidade, 'IMPLEMENTACAO', 'fidelidade-9.9.9'):
+            self.assertIsNone(fidelidade.medida_gravada(self.root, CASO, self.rodada, 'r3_sintese', atual))
+        self.assertIsNone(fidelidade.medida_gravada(self.root, CASO, self.rodada, 'r3_sintese', 'f' * 64))
+        # Um arquivo com o nome e outro conteúdo não serve (nome e hash conferidos) e é preservado.
         (self.run / arquivo).write_text('{"medida_sha256": "outro"}', encoding='utf-8')
-        preservado = pedido('r3_sintese')
-        self.assertIsNone(preservado['arquivo'])
+        perdida = self.pedido('r3_sintese')
+        self.assertEqual((perdida['estado'], perdida['motivo'], perdida['medida']), ('sem_medida', 'nao_encontrada', None))
+        self.assertFalse(fidelidade.em_curso(self.root, CASO), 'a mesma revisão não se pede sozinha outra vez')
+        with self.assertLogs('vlado.fidelidade', 'WARNING') as logs:
+            self.assertEqual(self.pedido('r3_sintese', 'achados-fidelidade-medir')['estado'], 'medindo')
+            self.esperar_medida()
+        self.assertIn('preservada (ref ', logs.output[0])
+        preservado = self.pedido('r3_sintese')
+        self.assertEqual((preservado['estado'], preservado['motivo']), ('sem_medida', 'preservada'))
         self.assertIn('preservado', preservado['aviso'])
         self.assertEqual((self.run / arquivo).read_text(encoding='utf-8'), '{"medida_sha256": "outro"}')
         for revisao in (None, '../r1_busca', 'r9_inexistente'):
-            with self.assertRaises(ValueError):
-                pedido(revisao)
+            for operacao in ('achados-fidelidade', 'achados-fidelidade-medir'):
+                with self.assertRaises(ValueError):
+                    self.pedido(revisao, operacao)
 
     def test_rota_responde_medindo_enquanto_a_publicacao_mede(self):
-        """Enquanto a medida ligada à publicação roda (depois do fim da conversa), a rota não mede de novo nem grava:
-        responde "medindo"; outra revisão se mede na hora; o apagamento definitivo espera."""
-        pedido = lambda revisao: rotas_achados.executar(
-            self.root, 'achados-fidelidade', {'caso': CASO, 'rodada': self.rodada, 'revisao': revisao},
-            None, CASO, self.rodada, None)
+        """Enquanto a medida ligada à publicação roda (depois do fim da conversa), a rota não pede outra nem grava:
+        responde "medindo"; outra revisão sem medida gravada é pedida em segundo plano; o apagamento definitivo espera."""
         caso_inteiro = {'caso': CASO, 'tipo': 'caso'}
         antes = self.instantaneo()
         with fidelidade.em_medicao(self.root, CASO, self.rodada, 'r3_sintese'):
-            medindo = pedido('r3_sintese')
+            medindo = self.pedido('r3_sintese')
             self.assertEqual(self.instantaneo(), antes, 'medindo: nada se mede nem se grava')
-            self.assertEqual(pedido('r1_busca')['estado'], 'medido')
+            self.assertEqual(self.pedido('r1_busca')['estado'], 'medindo')
             self.assertTrue(apagamento._ativo(self.root.resolve(), caso_inteiro, None, None))
         self.assertEqual((medindo['estado'], medindo['medida'], medindo['arquivo'], medindo['gravado_agora'],
-                          medindo['tentar_de_novo_em_s']), ('medindo', None, None, False, fidelidade.TENTAR_DE_NOVO_EM_S))
-        self.assertEqual(pedido('r3_sintese')['estado'], 'medido')
+                          medindo['tentar_de_novo_em_s'], medindo['aviso']),
+                         ('medindo', None, None, False, fidelidade.TENTAR_DE_NOVO_EM_S, fidelidade.AVISO_PUBLICACAO))
+        self.esperar_medida()
+        self.assertEqual(self.pedido('r3_sintese')['estado'], 'medido')
+        self.assertEqual(self.pedido('r1_busca')['estado'], 'medido')
         self.assertFalse(apagamento._ativo(self.root.resolve(), caso_inteiro, None, None))
+
+    def test_medida_que_falha_em_segundo_plano_vira_sem_medida_com_referencia(self):
+        self.apagar_medidas()
+        with mock.patch.object(fidelidade, 'gravar', side_effect=RuntimeError('falha sintética em C:/servidor/x.json')), \
+                self.assertLogs('vlado.fidelidade', 'WARNING') as logs:
+            self.assertEqual(self.pedido('r3_sintese')['estado'], 'medindo')
+            self.esperar_medida()
+        sem = self.pedido('r3_sintese')
+        self.assertEqual((sem['estado'], sem['motivo'], sem['medida'], sem['arquivo']), ('sem_medida', 'falhou', None, None))
+        self.assertRegex(sem['ref'], r'^[0-9a-f]{8}$')
+        self.assertIn(f'(ref. {sem["ref"]})', sem['aviso'])
+        self.assertNotIn('C:/servidor', json.dumps(sem, ensure_ascii=False))
+        self.assertTrue(any(f'ref {sem["ref"]}' in linha and 'falha sintética em C:/servidor' in linha for linha in logs.output))
+        self.assertFalse(fidelidade.em_curso(self.root, CASO), 'não se repete sozinha')
+        self.assertEqual(self.pedido('r3_sintese')['estado'], 'sem_medida')
+        # O prazo vencido também: sem medida, e sem repetir.
+        with mock.patch.object(fidelidade, 'LIMITE_APOS_PUBLICACAO_S', 0),                 self.assertLogs('vlado.fidelidade', 'WARNING') as logs:
+            self.assertEqual(self.pedido('r1_busca')['estado'], 'medindo')
+            self.esperar_medida()
+        esgotada = self.pedido('r1_busca')
+        self.assertEqual((esgotada['estado'], esgotada['motivo']), ('sem_medida', 'tempo_esgotado'))
+        self.assertTrue(any(f'tempo_esgotado (ref {esgotada["ref"]})' in linha for linha in logs.output))
+        self.assertNotIn('ref.', esgotada['aviso'], 'sem erro a procurar, o aviso não cita a referência')
+        # Quem pode escrever pede de novo; a que dá certo vira a medida gravada.
+        self.assertEqual(self.pedido('r3_sintese', 'achados-fidelidade-medir')['estado'], 'medindo')
+        self.esperar_medida()
+        self.assertEqual(self.pedido('r3_sintese')['estado'], 'medido')
+
+    def test_medir_de_novo_uma_vez_por_intervalo(self):
+        refazer = lambda: self.pedido('r3_sintese', 'achados-fidelidade-medir')  # noqa: E731
+        [arquivo] = [p for p in (self.run / fidelidade.PASTA).iterdir()]
+        primeira = refazer()
+        self.assertEqual((primeira['estado'], primeira['aviso']), ('medindo', fidelidade.AVISO_SEGUNDO_PLANO))
+        self.esperar_medida()
+        self.assertEqual(self.pedido('r3_sintese')['arquivo'], f'{fidelidade.PASTA}/{arquivo.name}', 'a mesma medida')
+        aguarde = refazer()
+        self.assertEqual((aguarde['estado'], aguarde['medida']), ('aguarde', None))
+        self.assertTrue(0 < aguarde['tentar_de_novo_em_s'] <= fidelidade.INTERVALO_MEDIR_DE_NOVO_S)
+        self.assertFalse(fidelidade.em_curso(self.root, CASO))
+        fidelidade._REFEITAS[fidelidade._chave(self.root, CASO, self.rodada, 'r3_sintese')] -= \
+            fidelidade.INTERVALO_MEDIR_DE_NOVO_S
+        self.assertEqual(refazer()['estado'], 'medindo', 'passado o intervalo, pede de novo')
+        self.esperar_medida()
+        self.assertEqual(refazer()['estado'], 'aguarde')
+        self.assertEqual(self.pedido('r1_busca', 'achados-fidelidade-medir')['estado'], 'medindo', 'o intervalo é por revisão')
+        self.esperar_medida()
+
+    def test_uma_medida_pedida_pela_tela_por_vez(self):
+        self.apagar_medidas()
+        juntas, maximo, trava = [0], [0], threading.Lock()
+        medir = fidelidade.medir
+
+        def contando(*args):
+            with trava:
+                juntas[0] += 1
+                maximo[0] = max(maximo[0], juntas[0])
+            try:
+                time.sleep(0.05)
+                return medir(*args)
+            finally:
+                with trava:
+                    juntas[0] -= 1
+        revisoes = sorted(p.name for p in (base(self.run) / 'revisoes').iterdir())
+        self.assertGreaterEqual(len(revisoes), 3)
+        with mock.patch.object(fidelidade, 'medir', side_effect=contando):
+            for revisao in revisoes:
+                self.assertEqual(self.pedido(revisao)['estado'], 'medindo')
+            self.esperar_medida()
+        self.assertEqual(maximo[0], 1)
+        self.assertEqual({self.pedido(r)['estado'] for r in revisoes}, {'medido'})
+
+    def test_encerramento_do_servidor_para_a_medida_pedida_pela_tela(self):
+        self.apagar_medidas()
+        comecou = threading.Event()
+
+        def sem_fim(*args):
+            comecou.set()
+            while True:  # até o prazo cooperativo parar: aqui, o encerramento
+                fidelidade._no_prazo()
+                time.sleep(0.01)
+        with mock.patch.object(fidelidade, 'medir', side_effect=sem_fim):
+            self.assertEqual(self.pedido('r3_sintese')['estado'], 'medindo')
+            self.assertEqual(self.pedido('r1_busca')['estado'], 'medindo', 'esta espera a vez')
+            self.assertTrue(comecou.wait(10))
+            self.assertTrue(fidelidade.encerrar(self.root, 10))
+        self.assertFalse(fidelidade.em_curso(self.root, CASO))
+        self.assertEqual(list((self.run / fidelidade.PASTA).iterdir()), [])
+        # A interrompida não fica lembrada: o servidor seguinte da mesma pasta pede a medida de novo.
+        self.assertEqual(self.pedido('r3_sintese')['estado'], 'medindo')
+        self.esperar_medida()
+        self.assertEqual(self.pedido('r3_sintese')['estado'], 'medido')
+
+    def test_a_rota_e_leitura_pura_e_medir_de_novo_e_escrita(self):
+        import autorizacao
+        import interface_pesquisa
+        self.assertIn('achados-fidelidade', interface_pesquisa.LEITURAS_PURAS)
+        self.assertNotIn('achados-fidelidade-medir', interface_pesquisa.LEITURAS_PURAS)
+        quem = lambda operacao: {papel for papel in autorizacao.PAPEIS  # noqa: E731
+                                 if operacao in autorizacao.capacidades(None, 'local-contas', {'papel': papel})}
+        self.assertEqual(quem('achados-fidelidade'), {'dono', 'editor', 'reporter', 'leitor'})
+        self.assertEqual(quem('achados-fidelidade-medir'), {'dono', 'editor', 'reporter'})
 
     def test_comando_mede_a_revisao_final_de_cada_rodada(self):
         saida = io.StringIO()
@@ -687,7 +819,8 @@ class PublicacaoSemPoderAtrapalharTest(unittest.TestCase):
         self.assertEqual(valor['estado'], 'concluido')
         self.assertEqual((visto['fim_gravado'], visto['estado_da_rodada'], visto['em_curso'], visto['apagamento_espera']),
                          (True, 'concluido', True, True))
-        self.assertEqual((visto['rota']['estado'], visto['rota']['medida']), ('medindo', None))
+        self.assertEqual((visto['rota']['estado'], visto['rota']['medida'], visto['rota']['aviso']),
+                         ('medindo', None, fidelidade.AVISO_PUBLICACAO))
         self.assertEqual(len(arquivos), 1, 'aguardar_fim esperou a medida, que gravou')
         self.assertFalse(depois)
         self.assertFalse([d for t, d in valor['eventos'] if t == 'aviso' and 'fidelidade' in d['mensagem']])

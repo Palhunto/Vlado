@@ -428,7 +428,7 @@ Resolvedor `caso` em todas.
 |---|---|---|---|---|---|---|
 | `achados-catalogo`, `achados-buscar`, `achados-detalhe`, `achados-evidencia`, `achados-briefing`, `achados-fidelidade` | L | sim | sim | sim | sim | — |
 | `achados-original`, `achados-exportar` | B | sim | sim | sim | sim | — |
-| `achados-revisao-salvar` | E | sim | sim | sim | — | — |
+| `achados-revisao-salvar`, `achados-fidelidade-medir` | E | sim | sim | sim | — | — |
 
 ### 5.10 Caderno, notas e diligências
 

@@ -52,9 +52,11 @@ import functools
 import hashlib
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import re
+import secrets
 import sqlite3
 import sys
 import tempfile
@@ -135,12 +137,14 @@ def _com_prazo(con):
 
 
 # --- medida em curso -----------------------------------------------------------------------------------------------
-# Enquanto a medida ligada à publicação roda neste processo (o servidor da Mesa), a rodada fica marcada: a rota
-# responde "medindo" em vez de medir de novo, o apagamento definitivo espera (a medida lê a rodada e grava nela) e
-# ``aguardar_fim``, nos testes, espera por ela. Quem chama ``apos_publicacao`` põe a marca antes do fim da conversa,
-# para quem vê esse fim nunca a perder.
+# Enquanto uma medida da rodada roda neste processo (o servidor da Mesa), a ligada à publicação ou a que a rota pediu
+# em segundo plano (desde que entra na fila), a rodada fica marcada: a rota responde "medindo" em vez de pedir outra,
+# o apagamento definitivo espera (a medida lê a rodada e grava nela) e ``aguardar_fim``, nos testes, espera por ela.
+# Quem chama ``apos_publicacao`` põe a marca antes do fim da conversa, para quem vê esse fim nunca a perder; a rota a
+# põe no próprio pedido, sob a trava compartilhada da Mesa, que o apagamento definitivo (com a exclusiva) não cruza.
 _EM_CURSO = Counter()
 _TRAVA_EM_CURSO = threading.Lock()
+_CONDICAO = threading.Condition(_TRAVA_EM_CURSO)
 
 
 @functools.lru_cache(maxsize=64)
@@ -148,23 +152,34 @@ def _raiz(root):
     return os.path.normcase(str(Path(root).resolve()))
 
 
+def _chave(root, caso, rodada, revisao):
+    return (_raiz(root), caso, rodada, revisao)
+
+
+def _desmarcar(chave):
+    """Tira uma marca de ``chave`` (com ``_CONDICAO`` tomada) e avisa quem espera."""
+    _EM_CURSO[chave] -= 1
+    if _EM_CURSO[chave] <= 0:
+        del _EM_CURSO[chave]
+    _CONDICAO.notify_all()
+
+
 @contextmanager
 def em_medicao(root, caso, rodada, revisao):
     """Marca como em curso, enquanto o bloco roda, a medida de ``revisao`` da rodada (ver ``em_curso``)."""
-    chave = (_raiz(root), caso, rodada, revisao)
-    with _TRAVA_EM_CURSO:
+    chave = _chave(root, caso, rodada, revisao)
+    with _CONDICAO:
         _EM_CURSO[chave] += 1
     try:
         yield
     finally:
-        with _TRAVA_EM_CURSO:
-            _EM_CURSO[chave] -= 1
-            if _EM_CURSO[chave] <= 0:
-                del _EM_CURSO[chave]
+        with _CONDICAO:
+            _desmarcar(chave)
 
 
 def em_curso(root, caso, rodada=None, revisao=None):
-    """Se há neste processo medida ligada à publicação em curso no caso (e na rodada e na revisão, quando dadas)."""
+    """Se há neste processo medida em curso no caso (e na rodada e na revisão, quando dadas): a ligada à publicação
+    ou a pedida pela rota, na fila ou rodando."""
     if not _EM_CURSO:  # quase sempre: nada a resolver
         return False
     raiz = _raiz(root)
@@ -1031,9 +1046,10 @@ def _gravar_exclusivo(caminho, conteudo, rodada):
 
 
 def gravar(root, caso, rodada, revisao):
-    """Mede e guarda a medida num arquivo novo da rodada, ``saidas/fidelidade/fidelidade_<hash>.json``. O nome é o
-    hash da medida: se o arquivo já existe com a mesma medida, nada se grava e volta o que está lá (com a data em que
-    foi medido pela primeira vez); se existe com outro conteúdo, ele fica como está e a medida volta sem arquivo."""
+    """Mede e guarda a medida num arquivo novo da rodada, ``saidas/fidelidade/fidelidade_<hash>.json``: a medida
+    ligada à publicação, a que a rota pede em segundo plano e o comando ``--gravar``. O nome é o hash da medida: se o
+    arquivo já existe com a mesma medida, nada se grava e volta o que está lá (com a data em que foi medido pela
+    primeira vez); se existe com outro conteúdo, ele fica como está e a medida volta sem arquivo."""
     medida = json.loads(_canonico(medir(root, caso, rodada, revisao)))
     digest = hashlib.sha256(_canonico(medida).encode('utf-8')).hexdigest()
     relativo = f'{PASTA}/fidelidade_{digest[:20]}.json'
@@ -1061,23 +1077,6 @@ def gravar(root, caso, rodada, revisao):
             'medido_em_utc': conteudo['medido_em_utc'], 'medida': medida}
 
 
-def rota(root, caso, rodada, dados):
-    """``achados-fidelidade`` (leitura, L): mede a revisão pedida e devolve a medida com o arquivo derivado que a
-    guarda. Caso e rodada já vêm validados e fora da lixeira (interface_pesquisa). O contrato da rota, para a tela,
-    está em .maestro/equipe/CONTRATO_FIDELIDADE.md.
-
-    Enquanto a medida ligada à publicação desta revisão roda (logo depois do fim da conversa), devolve
-    ``estado: "medindo"``, sem medida e sem medir de novo: a tela pede outra vez depois de ``tentar_de_novo_em_s``."""
-    revisao = dados.get('revisao') if isinstance(dados, dict) else None
-    if not isinstance(revisao, str):
-        raise ValueError('Informe a revisão dos achados a medir.')
-    if em_curso(root, caso, rodada, revisao):
-        return {'estado': 'medindo', 'arquivo': None, 'gravado_agora': False, 'medida_sha256': None,
-                'medido_em_utc': None, 'medida': None, 'tentar_de_novo_em_s': TENTAR_DE_NOVO_EM_S,
-                'aviso': 'A medida desta rodada está sendo feita agora, logo depois da publicação.'}
-    return gravar(root, caso, rodada, revisao)
-
-
 def apos_publicacao(root, caso, rodada, revisao, limite_s=LIMITE_APOS_PUBLICACAO_S, parar=None):
     """A medida ligada à publicação da Mesa (decisão do Maestro, 03/12): roda logo depois do fim da conversa
     publicada, sem segurar esse fim, sem modelo e com prazo; quem chama marca a rodada com ``em_medicao`` antes do
@@ -1087,7 +1086,8 @@ def apos_publicacao(root, caso, rodada, revisao, limite_s=LIMITE_APOS_PUBLICACAO
 
     ``estado``: ``gravada`` (arquivo novo), ``ja_gravada`` (a mesma medida já estava lá), ``preservada`` (um arquivo
     com o nome dela e outro conteúdo ficou como estava; nada gravado), ``tempo_esgotado``, ``interrompida`` ou
-    ``falhou``. A rota ``achados-fidelidade`` e o comando ``--todas --gravar`` gravam depois a que faltar."""
+    ``falhou``. A rota ``achados-fidelidade`` pede em segundo plano, por esta mesma função, a que faltar; o comando
+    ``--todas --gravar`` também a grava."""
     inicio = time.monotonic()
     fim = inicio + max(0.0, float(limite_s))
     pediram = lambda: parar is not None and bool(parar())  # noqa: E731
@@ -1110,6 +1110,234 @@ def apos_publicacao(root, caso, rodada, revisao, limite_s=LIMITE_APOS_PUBLICACAO
         _PRAZO.reset(token)
     return {'estado': estado, 'arquivo': arquivo, 'duracao_s': round(time.monotonic() - inicio, 3),
             'limite_s': limite_s, 'erro': erro}
+
+
+# --- a rota: só a medida gravada; a que falta, em segundo plano (revisão de segurança da Tranca, A2) ----------------
+# A rota é leitura (o leitor também a usa) e corre sob a trava compartilhada da Mesa (interface_pesquisa.
+# LEITURAS_PURAS): devolve a medida gravada para o hash atual da revisão (o sha256 do registros.json dela, que a
+# medida guarda em entrada.registros_sha256) e para a implementação atual, e nunca mede nem grava no pedido. Sem
+# medida gravada, pede a medida em segundo plano (a mesma da publicação, com o mesmo prazo, fora de qualquer trava da
+# Mesa) e responde "medindo". Uma medida pedida assim por vez no processo; cada revisão, uma vez até o servidor
+# reiniciar: a que não ficou gravada vira "sem_medida", e só quem pode escrever pede outra (``medir_de_novo``, uma
+# vez a cada ``INTERVALO_MEDIR_DE_NOVO_S`` por revisão).
+INTERVALO_MEDIR_DE_NOVO_S = 60
+PRAZO_ENCERRAR_S = 5.0  # o fechamento do servidor espera até aqui que as medidas pedidas pela tela parem
+GRAVADAS = ('gravada', 'ja_gravada')
+_VEZ = threading.Semaphore(1)  # uma medida pedida pela tela por vez no processo
+_PEDIDAS = Counter()        # raiz -> medidas pedidas pela tela, na fila ou rodando
+_DA_TELA = set()            # as chaves dessas medidas (o aviso de "medindo" diz qual das duas roda)
+_ENCERRAMENTOS = Counter()  # raiz -> encerramentos do servidor dela: a medida pedida antes de um encerramento para
+_TENTATIVAS = {}            # chave -> a última medida pedida pela tela: estado, registros_sha256, ref
+_REFEITAS = {}              # chave -> time.monotonic() do último "medir de novo"
+_MAXIMO_LEMBRADAS = 1000
+_NOME_GRAVADO = re.compile(r'fidelidade_([0-9a-f]{20})\.json')
+
+AVISO_PUBLICACAO = 'A medida desta rodada está sendo feita agora, logo depois da publicação.'
+AVISO_SEGUNDO_PLANO = 'A medida desta revisão está sendo feita agora, em segundo plano.'
+SEM_MEDIDA = {
+    'tempo_esgotado': 'A medida desta revisão não terminou no prazo e não foi gravada.',
+    'falhou': 'A medida desta revisão falhou e não foi gravada (ref. {ref}).',
+    'preservada': ('Já existe um arquivo derivado com o nome desta medida e outro conteúdo; ele foi preservado, e a '
+                   'medida não foi gravada.'),
+    'nao_encontrada': 'A medida desta revisão foi feita, mas o arquivo dela não está mais na rodada.',
+}
+SEM_MEDIDA_FIM = ' A resposta publicada não muda; quem pode editar a apuração pode pedir a medida de novo.'
+
+
+def _revisao_do_pedido(dados):
+    revisao = dados.get('revisao') if isinstance(dados, dict) else None
+    if not isinstance(revisao, str):
+        raise ValueError('Informe a revisão dos achados a medir.')
+    identificador(revisao)
+    return revisao
+
+
+def _hash_da_revisao(root, caso, rodada, revisao):
+    """O hash atual da revisão: o sha256 do registros.json dela, o que a medida guarda em entrada.registros_sha256."""
+    caminho = dentro(base(caminho_rodada(Path(root), caso, rodada)), f'revisoes/{revisao}/registros.json')
+    if not caminho.is_file():
+        raise ValueError('Revisão inexistente nesta rodada.')
+    return sha256(caminho)
+
+
+def medida_gravada(root, caso, rodada, revisao, atual):
+    """A medida gravada de ``revisao`` para o hash ``atual`` dela e para a implementação atual, como a rota a devolve,
+    ou None. Havendo mais de uma (uma medida refeita que deu diferente), a mais recente. Só lê, e só aceita o arquivo
+    cujo nome e ``medida_sha256`` são o hash da medida que ele guarda."""
+    pasta = dentro(caminho_rodada(Path(root), caso, rodada), PASTA)
+    melhor = None
+    for caminho in (sorted(pasta.glob('fidelidade_*.json')) if pasta.is_dir() else ()):
+        nome = _NOME_GRAVADO.fullmatch(caminho.name)
+        if nome is None:
+            continue
+        try:
+            conteudo = ler_json(caminho)
+        except (OSError, ValueError):
+            continue
+        medida = conteudo.get('medida') if isinstance(conteudo, dict) else None
+        if not isinstance(medida, dict) or not isinstance(conteudo.get('medido_em_utc'), str):
+            continue
+        entrada = medida.get('entrada') if isinstance(medida.get('entrada'), dict) else {}
+        if ((medida.get('implementacao'), medida.get('caso_id'), medida.get('rodada'), medida.get('revisao'),
+             entrada.get('registros_sha256')) != (IMPLEMENTACAO, caso, rodada, revisao, atual)):
+            continue
+        digest = hashlib.sha256(_canonico(medida).encode('utf-8')).hexdigest()
+        if conteudo.get('medida_sha256') != digest or not digest.startswith(nome.group(1)):
+            continue
+        if melhor is None or conteudo['medido_em_utc'] > melhor[1]['medido_em_utc']:
+            melhor = (caminho, conteudo)
+    if melhor is None:
+        return None
+    caminho, conteudo = melhor
+    return {'estado': 'medido', 'arquivo': f'{PASTA}/{caminho.name}', 'gravado_agora': False,
+            'medida_sha256': conteudo['medida_sha256'], 'medido_em_utc': conteudo['medido_em_utc'],
+            'medida': conteudo['medida']}
+
+
+def _sem_medida_agora(estado, aviso, **extra):
+    """A resposta sem medida (``medindo``, ``sem_medida``, ``aguarde``): os campos da medida vêm em null."""
+    return {'estado': estado, 'arquivo': None, 'gravado_agora': False, 'medida_sha256': None, 'medido_em_utc': None,
+            'medida': None, 'aviso': aviso, **extra}
+
+
+def _medindo(chave):
+    with _CONDICAO:
+        da_tela = chave in _DA_TELA
+    return _sem_medida_agora('medindo', AVISO_SEGUNDO_PLANO if da_tela else AVISO_PUBLICACAO,
+                             tentar_de_novo_em_s=TENTAR_DE_NOVO_EM_S)
+
+
+def _sem_medida(tentativa):
+    motivo = tentativa['estado'] if tentativa['estado'] in SEM_MEDIDA else 'nao_encontrada'
+    extra = {'motivo': motivo, **({'ref': tentativa['ref']} if tentativa.get('ref') else {})}
+    return _sem_medida_agora('sem_medida', SEM_MEDIDA[motivo].format(ref=tentativa.get('ref')) + SEM_MEDIDA_FIM, **extra)
+
+
+def _disparar(root, caso, rodada, revisao, atual):
+    """Pede a medida de ``revisao`` em segundo plano. A marca de medida em curso entra já, no pedido: quem chama segura
+    a trava da Mesa, e o apagamento definitivo, que pega a exclusiva, a vê. False se já havia medida em curso."""
+    chave = _chave(root, caso, rodada, revisao)
+    with _CONDICAO:
+        if chave in _EM_CURSO:
+            return False
+        _EM_CURSO[chave] += 1
+        _PEDIDAS[chave[0]] += 1
+        _DA_TELA.add(chave)
+        encerramentos = _ENCERRAMENTOS[chave[0]]
+    linha = threading.Thread(target=_em_segundo_plano, args=(Path(root), caso, rodada, revisao, atual, chave, encerramentos),
+                             name=f'fidelidade {caso}/{rodada}/{revisao}', daemon=True)
+    try:
+        linha.start()
+    except BaseException:
+        _concluir(chave, atual, None)
+        raise
+    return True
+
+
+def _em_segundo_plano(root, caso, rodada, revisao, atual, chave, encerramentos):
+    parar = lambda: _ENCERRAMENTOS[chave[0]] != encerramentos  # noqa: E731 (o servidor desta raiz encerrou)
+    resultado = None
+    try:
+        with _VEZ:
+            if not parar() and _disponivel(root, caso, rodada):
+                resultado = apos_publicacao(root, caso, rodada, revisao, limite_s=LIMITE_APOS_PUBLICACAO_S, parar=parar)
+    except Exception as exc:  # noqa: BLE001 (nada desta medida chega a quem a pediu, nem derruba o servidor)
+        resultado = {'estado': 'falhou', 'arquivo': None, 'erro': f'{type(exc).__name__}: {exc}'}
+    finally:
+        _concluir(chave, atual, resultado)
+
+
+def _disponivel(root, caso, rodada):
+    """A rodada que foi para a lixeira entre o pedido e a vez dela não se mede."""
+    try:
+        lixeira.conferir_disponivel(root, caso, rodada=rodada)
+    except ValueError:
+        return False
+    return True
+
+
+def _concluir(chave, atual, resultado):
+    """Fim de uma medida pedida pela tela: lembra o resultado (não a interrompida nem a que não começou), põe no log a
+    que não ficou gravada, com uma referência, e tira a marca."""
+    estado = resultado['estado'] if resultado else None
+    ref = None
+    if estado is not None and estado not in GRAVADAS and estado != 'interrompida':
+        ref = secrets.token_hex(4)
+        log.warning('fidelidade: medida de %s/%s, revisão %s, pedida pela tela, não gravada: %s (ref %s)%s',
+                    chave[1], chave[2], chave[3], estado, ref, f': {resultado["erro"]}' if resultado.get('erro') else '')
+    with _CONDICAO:
+        if estado is not None and estado != 'interrompida':
+            _TENTATIVAS.pop(chave, None)
+            if len(_TENTATIVAS) >= _MAXIMO_LEMBRADAS:
+                del _TENTATIVAS[next(iter(_TENTATIVAS))]
+            _TENTATIVAS[chave] = {'estado': estado, 'registros_sha256': atual, 'ref': ref}
+        _DA_TELA.discard(chave)
+        _PEDIDAS[chave[0]] -= 1
+        if _PEDIDAS[chave[0]] <= 0:
+            del _PEDIDAS[chave[0]]
+        _desmarcar(chave)
+
+
+def rota(root, caso, rodada, dados):
+    """``achados-fidelidade`` (leitura, L): a medida gravada da revisão pedida, para o hash atual dela. Não mede nem
+    grava no pedido. Caso e rodada já vêm validados e fora da lixeira (interface_pesquisa). O contrato da rota, para a
+    tela, está em .maestro/equipe/CONTRATO_FIDELIDADE.md.
+
+    ``estado``: ``medido`` (a medida gravada); ``medindo`` (a medida da publicação roda agora, ou não havia medida
+    gravada e ela foi pedida em segundo plano: a tela pede de novo depois de ``tentar_de_novo_em_s``); ``sem_medida``
+    (a medida pedida em segundo plano não ficou gravada; não se repete sozinha até o servidor reiniciar)."""
+    revisao = _revisao_do_pedido(dados)
+    atual = _hash_da_revisao(root, caso, rodada, revisao)
+    chave = _chave(root, caso, rodada, revisao)
+    if em_curso(root, caso, rodada, revisao):
+        return _medindo(chave)
+    gravada = medida_gravada(root, caso, rodada, revisao, atual)
+    with _CONDICAO:
+        tentativa = _TENTATIVAS.get(chave)
+    if tentativa is not None and tentativa['registros_sha256'] != atual:
+        tentativa = None
+    if gravada is not None:
+        if tentativa is not None and tentativa['estado'] not in GRAVADAS:
+            gravada['aviso'] = 'A última medida pedida para esta revisão não foi gravada; esta é a medida gravada antes.'
+        return gravada
+    if tentativa is None:
+        _disparar(root, caso, rodada, revisao, atual)
+        return _medindo(chave)
+    return _sem_medida(tentativa)
+
+
+def medir_de_novo(root, caso, rodada, dados):
+    """``achados-fidelidade-medir`` (escrita, E: quem pode editar a apuração): pede a medida da revisão de novo, em
+    segundo plano, mesmo havendo medida gravada; uma vez a cada ``INTERVALO_MEDIR_DE_NOVO_S`` por revisão. Responde
+    como a rota: ``medindo``, ou ``aguarde`` com ``tentar_de_novo_em_s``. Não mede no pedido."""
+    revisao = _revisao_do_pedido(dados)
+    atual = _hash_da_revisao(root, caso, rodada, revisao)
+    chave = _chave(root, caso, rodada, revisao)
+    if em_curso(root, caso, rodada, revisao):
+        return _medindo(chave)
+    agora = time.monotonic()
+    with _CONDICAO:
+        ultima = _REFEITAS.get(chave)
+        if ultima is not None and agora - ultima < INTERVALO_MEDIR_DE_NOVO_S:
+            espera = max(1, math.ceil(INTERVALO_MEDIR_DE_NOVO_S - (agora - ultima)))
+            return _sem_medida_agora('aguarde', f'A medida desta revisão foi pedida de novo há pouco; peça outra vez '
+                                                f'em {espera} s.', tentar_de_novo_em_s=espera)
+        _REFEITAS.pop(chave, None)
+        if len(_REFEITAS) >= _MAXIMO_LEMBRADAS:
+            del _REFEITAS[next(iter(_REFEITAS))]
+        _REFEITAS[chave] = agora
+    _disparar(root, caso, rodada, revisao, atual)
+    return _medindo(chave)
+
+
+def encerrar(root, prazo_s=PRAZO_ENCERRAR_S):
+    """Encerramento do servidor da raiz ``root``: as medidas pedidas pela tela param (as que esperam a vez nem
+    começam; a que roda para no próximo ponto em que confere o prazo) e espera-se que saiam, até ``prazo_s``. True se
+    saíram. A medida ligada à publicação para pelo encerramento das conversas (``Conversas.close``)."""
+    raiz = _raiz(root)
+    with _CONDICAO:
+        _ENCERRAMENTOS[raiz] += 1
+        return _CONDICAO.wait_for(lambda: not _PEDIDAS.get(raiz), timeout=max(0.0, float(prazo_s)))
 
 
 def revisao_final(root, caso, rodada):
