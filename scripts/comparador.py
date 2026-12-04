@@ -4,6 +4,7 @@ Compara texto já autorizado: trechos de evidências resolvidas ou o texto (nati
 OCR) de documentos congelados numa rodada. A comparação é técnica e literal; não
 decide qual versão está correta e não substitui a conferência no original.
 """
+from bisect import bisect_left
 from collections import Counter
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -18,15 +19,17 @@ from linha_tempo import data_parcial
 MESES = {'janeiro': 1, 'fevereiro': 2, 'março': 3, 'marco': 3, 'abril': 4, 'maio': 5, 'junho': 6, 'julho': 7,
          'agosto': 8, 'setembro': 9, 'outubro': 10, 'novembro': 11, 'dezembro': 12}
 _MES = '|'.join(sorted(MESES, key=len, reverse=True))
+# Sem diferenciar maiúsculas, o padrão também casa "ı" (i sem ponto) e "İ" com "i": "abrıl de 2024" casa e o casefold não
+# o devolve a "abril". Mês fora de MESES não é data: o lambda dá None e a marca não se faz (antes, KeyError em toda leitura).
 DATAS = [
     (re.compile(r'\b(\d{1,2})[/.](\d{1,2})[/.](\d{4})\b'), lambda m: (m[3], m[2], m[1])),
     (re.compile(r'\b(\d{4})-(\d{2})-(\d{2})\b'), lambda m: (m[1], m[2], m[3])),
     (re.compile(r'\b(\d{1,2})º?\s+de\s+(' + _MES + r')\s+de\s+(\d{4})\b', re.I),
-     lambda m: (m[3], MESES[m[2].casefold()], m[1])),
+     lambda m: (m[3], MESES.get(m[2].casefold()), m[1])),
 ]
 # Datas sem dia: "março de 2024" e "03/2024" viram data parcial AAAA-MM.
 DATAS_PARCIAIS = [
-    (re.compile(r'\b(' + _MES + r')\s+de\s+(\d{4})\b', re.I), lambda m: (m[2], MESES[m[1].casefold()])),
+    (re.compile(r'\b(' + _MES + r')\s+de\s+(\d{4})\b', re.I), lambda m: (m[2], MESES.get(m[1].casefold()))),
     (re.compile(r'(?<![\d/.])(\d{1,2})/(\d{4})\b'), lambda m: (m[2], m[1])),
 ]
 # Número de documento não é data: "Ofício 12/2021", "Lei 8/1993" e "Processo nº 5/2022" são NÚMERO/ANO de um ato, não mês e
@@ -88,8 +91,21 @@ def _numero(raw):
         return raw
 
 
-def _livre(taken, start, end):
-    return not any(start < r.stop and r.start < end for r in taken)
+def _livre(inicios, fins, start, end):
+    """[start, end) não se sobrepõe a nenhum trecho já tomado. Os trechos tomados nunca se sobrepõem: em ordem de início,
+    estão também em ordem de fim, e só o último que começa antes de ``end`` pode passar de ``start``. Uma busca binária,
+    em vez de percorrer todos a cada data e a cada valor (era quadrático: 300 mil caracteres de briefing, 24 s)."""
+    i = bisect_left(inicios, end)
+    return i == 0 or fins[i - 1] <= start
+
+
+def _juntar(inicios, fins, novos):
+    """Junta aos tomados os trechos de uma passada, mantendo a ordem. O finditer de um padrão não devolve casamentos
+    sobrepostos, então a passada só precisa ver os trechos das anteriores; duas listas já em ordem se juntam numa
+    varredura (o sorted do Python funde as duas sequências ordenadas)."""
+    juntos = sorted([*zip(inicios, fins), *novos])
+    inicios[:] = [a for a, _ in juntos]
+    fins[:] = [b for _, b in juntos]
 
 
 def _data(found, m, value, precision, valid):
@@ -104,35 +120,44 @@ def marcas(text):
     Datas inexistentes (31/02/2024) viram ``data_invalida``, sem normalização. Números
     levam a unidade observada logo depois deles (lista fechada), sem conversão.
     """
-    found, taken = [], []
+    found, inicios, fins = [], [], []  # os trechos tomados por uma data ou por um número de ato, em ordem
     for pattern, parts in DATAS:
+        novos = []
         for m in pattern.finditer(text):
-            if not _livre(taken, m.start(), m.end()):
+            if not _livre(inicios, fins, m.start(), m.end()):
                 continue
-            year, month, day = (int(x) for x in parts(m))
+            partes = parts(m)
+            if None in partes:  # a month the pattern matches but MESES does not have: not a date
+                continue
+            year, month, day = (int(x) for x in partes)
             try:
                 value, valid = date(year, month, day).isoformat(), True
             except ValueError:
                 value, valid = None, False
             _data(found, m, value, 'dia', valid)
-            taken.append(range(m.start(), m.end()))
+            novos.append((m.start(), m.end()))
+        _juntar(inicios, fins, novos)
     for pattern, parts in DATAS_PARCIAIS:
+        novos = []
         for m in pattern.finditer(text):
-            if not _livre(taken, m.start(), m.end()):
+            if not _livre(inicios, fins, m.start(), m.end()):
                 continue
             if pattern is PARCIAL_NUMERICA and NUMERO_DE_ATO.search(text[max(0, m.start() - 40):m.start()]):
-                taken.append(range(m.start(), m.end()))  # número de ato: nem data parcial, nem dois valores soltos
+                novos.append((m.start(), m.end()))  # número de ato: nem data parcial, nem dois valores soltos
                 continue
             year, month = parts(m)
+            if month is None:  # a month the pattern matches but MESES does not have: not a date
+                continue
             value = f'{int(year):04d}-{int(month):02d}'
             try:
                 precision, valid = data_parcial(value), True
             except ValueError:
                 precision, valid = None, False
             _data(found, m, value, precision, valid)
-            taken.append(range(m.start(), m.end()))
+            novos.append((m.start(), m.end()))
+        _juntar(inicios, fins, novos)
     for m in VALOR.finditer(text):
-        if not _livre(taken, m.start('num'), m.end('num')):
+        if not _livre(inicios, fins, m.start('num'), m.end('num')):
             continue
         number = _numero(m['num'])
         unit, dimension = UNIDADES[re.sub(r'\s+', ' ', m['unidade']).casefold()] if m['unidade'] else (None, None)
