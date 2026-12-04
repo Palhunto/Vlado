@@ -427,6 +427,8 @@ def publicar_lote(root, plano, base, resultados):
     atual = _manifesto_com_recibo(root, plano)
     if atual is not None:
         _completar_catalogo(root, caso, atual)  # already published: the crash came after the manifest
+        if plano.get('novo'):  # and maybe before the livro of the new apuração was activated (P66)
+            cadastro.ativar_livro_da_apuracao(root, caso, so_se_faltar=True)
         return {**ler_json(dentro(root, recibo)), 'arquivo_recibo': recibo, 'inventario': cadastro.inventario(root, caso)}
     orfao = dentro(root, f'casos/{caso}/cadastros/{lote}')
     if orfao.is_dir():

@@ -48,7 +48,9 @@ def _historico(nome, c, colecao, identificador):
 @construtor('origens')
 def _origens(eventos):
     c = _preparar(test_origens.Base)
-    livro_ativacao.ativar_caso(c.root, 'alpha', por='caso_criado')  # como o produto ao criar a apuração (P66, commit 4): as gravações vão ao livro
+    # O gancho da criação (cadastrar_documentos.publicar) ativa a apuração do ambiente de teste, como o produto: as gravações vão ao livro (P66).
+    if livro_ativacao.estado_do_caso(c.root, 'alpha')['estado'] != 'ativo':
+        raise AssertionError('a apuração do ambiente de teste deveria nascer com o livro ativo (gancho da criação, P66)')
     r = c.registrar()
     if eventos == 2:
         origens.registrar(c.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'id': r['id'], 'anterior_sha256': r['sha256'],

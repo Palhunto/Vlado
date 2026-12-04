@@ -43,9 +43,18 @@ class Base(test_origens.Base):
         super().setUp()
         livro.esquecer_cache()
         self.addCleanup(livro.esquecer_cache)
-        if self.ativar:
-            livro_ativacao.ativar_caso(self.root, CASO, por='caso_criado')
+        if self.ativar:  # o gancho da criação (cadastrar_documentos.publicar) já ativou a apuração do ambiente de teste
+            self.assertEqual(livro_ativacao.estado_do_caso(self.root, CASO)['estado'], 'ativo')
+        else:
+            self.desativar()
         self.todos = frozenset(d['documento_id'] for d in caderno.documentos(self.root, CASO)['documentos'])
+
+    def desativar(self):
+        """A apuração de antes desta versão: sem ficha e sem livro (a do ambiente de teste nasce ativa, pelo gancho da criação)."""
+        livro_ativacao._caminho_da_ficha(self.root, CASO).unlink()
+        shutil.rmtree(self.root / 'casos' / CASO / livro.PASTA)
+        livro.esquecer_cache()
+        self.assertEqual(livro_ativacao.estado_do_caso(self.root, CASO)['estado'], 'inativo')
 
     def pasta(self, identificador):
         return origens.COLECAO.pasta(self.root, CASO) / identificador

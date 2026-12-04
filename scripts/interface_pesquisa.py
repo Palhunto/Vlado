@@ -57,6 +57,7 @@ import proxies_confiaveis
 import apagamento
 import registro_acesso
 import lixeira
+import livro_ativacao
 import segredos
 import trava_cadastro
 from indice_sqlite import ID_CASO, caminho_rodada, cobertura, ler_passagem, pesquisar
@@ -1069,6 +1070,10 @@ def servir(server, prazo=PRAZO_ENCERRAMENTO):
     elif apagados['desfeitos'] or apagados['concluidos'] or apagados['ilegiveis']:
         print('Partida: apagamento definitivo interrompido retomado.', flush=True)
     for aviso in apagamento.avisos_da_subida(server.root):
+        print(aviso, file=sys.stderr, flush=True)
+    # The livro de registros (P66): the first start of this version activates the apurações that exist, later starts settle what
+    # a crash left pending. It never stops the start: a failure goes to the log, and the line printed here tells the operator.
+    for aviso in livro_ativacao.subida(server.root, apagados):
         print(aviso, file=sys.stderr, flush=True)
     anteriores = {}
     if threading.current_thread() is threading.main_thread():

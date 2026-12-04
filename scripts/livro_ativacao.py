@@ -11,8 +11,8 @@ as linhas depois dela e a ``ponta`` da ficha, que se grava e nunca se confere, n
 O apagamento definitivo da apuração inteira leva a ficha junto (``apagamento.DE_APOIO``, da Tranca), **antes** da pasta da apuração: com uma queda logo
 depois, a apuração fica sem ficha e ``pendente_do_caso`` responde ``sim`` (``em_apagamento``, ver «Apagamento pendente»). Este módulo nunca apaga ficha.
 
-**Estado do caso** (``estado_do_caso``): ``inativo`` (a primeira passada nunca rodou: tudo como antes do livro), ``ativo``, ``nao_ativado`` (sem ficha depois da primeira
-passada: caso que o produto não criou), ``livro_ausente``, ``livro_diferente_da_ficha``, ``ficha_ilegivel``, ``em_apagamento`` e ``apagamento_incerto`` (ver «Apagamento pendente»).
+**Estado do caso** (``estado_do_caso``): ``inativo`` (sem ficha, e a primeira passada ainda não se completou: tudo como antes do livro), ``ativo``, ``nao_ativado``
+(sem ficha depois da primeira passada: caso que o produto não criou), ``livro_ausente``, ``livro_diferente_da_ficha``, ``ficha_ilegivel``, ``em_apagamento`` e ``apagamento_incerto`` (ver «Apagamento pendente»).
 Todos menos ``inativo`` e ``ativo`` fecham a fonte protegida: protege todos os documentos (``problemas_de``, commit 4).
 
 **Mecanismos ligados** (commit 4: ``origens``). A gravação de um registro deles vai ao livro só num caso ``ativo`` (``ativo``): fora disso grava como antes do
@@ -22,10 +22,14 @@ muda), um problema sem registro num estado que fecha, e, ativo, o livro contra o
 **Sem texto livre no livro nem na ficha.** Quem ativa é um código (``livro.ATIVADORES``: ``primeira_passada``, ``caso_criado``, ``operador``) e o motivo de um ato do
 operador, um código de ``livro.RAZOES``. Quem operou (o usuário do sistema) e a razão em palavras não são gravados aqui: o livro e a ficha nunca guardam nome.
 
-**Primeira passada** (``passada_da_subida``): na subida do servidor, sob a trava do cadastro e **só depois** de o apagamento ter sido retomado, ativa os casos que
-existem e grava ``ajustes/livro.json`` (``{formato, ativado_em, primeira_passada_em}``, sem id de caso). **Depois dela a partida não ativa caso nenhum:** só o
-produto (caso criado por ele: ``ativar_caso`` na criação) ou o operador (``scripts/ativar_livro.py``). A partida também resolve as pendências do livro: intenção com o
-evento que bate ganha a confirmação; intenção sem evento vira ``abandono`` **menos em ``origens``**, onde só uma nova gravação humana do mesmo registro, ou o operador, a encerra.
+**Primeira passada** (``passada_da_subida``, pelo gancho ``subida`` em ``interface_pesquisa.servir``): na subida do servidor, sob a trava do cadastro e **só depois**
+de o apagamento ter sido retomado, ativa os casos que existem e grava ``ajustes/livro.json`` (``{formato, ativado_em, primeira_passada_em}``, sem id de caso).
+**Depois dela a partida não ativa caso nenhum:** só o produto (``cadastrar_documentos.publicar`` ativa a apuração que cria, por ``caso_criado``) ou o operador
+(``scripts/ativar_livro.py``). **Se uma ativação falha, os ajustes não são gravados** (decisão 3 do Maestro, 03/12, que muda o R5): a apuração que falhou fica
+``inativo``, como antes do livro, e a próxima subida tenta de novo. Quem atualiza não pode ter todos os documentos de uma apuração protegidos de repente porque um
+antivírus segurou um arquivo na subida. A pendência fica em ``ajustes/livro_pendente.json`` (desde quando, tentativas, causas; sem id), e o operador a vê na
+partida e em ``scripts/verificar_livro.py`` (``ativacao_pendente``). A partida também resolve as pendências do livro: intenção com o evento que bate ganha a
+confirmação; intenção sem evento vira ``abandono`` **menos em ``origens``**, onde só uma nova gravação humana do mesmo registro, ou o operador, a encerra.
 
 **Operador.** ``scripts/ativar_livro.py`` (``--caso``, ``--reativar``, ``--reconciliar``, ``--encerrar-pendencia``) é o caminho de quem tem o disco e a conta do servidor, **não**
 uma proteção: quem pode reescrever o livro e os registros pode também rodá-lo. Por isso exige a razão, a confirmação de que a Mesa está parada, a trava do cadastro, e grava
@@ -52,12 +56,16 @@ import re
 
 import livro_registros as livro
 from comum import dentro
+import trava_cadastro
 
 log = logging.getLogger('vlado.livro')
 FICHAS = 'casos/.livro'
 FICHA_TEMPORARIA = '.ficha.tmp'
 AJUSTES = 'ajustes/livro.json'
 AJUSTES_TEMPORARIO = 'ajustes/.livro.tmp'
+# A primeira passada que não se completou (decisão 3 do Maestro, 03/12): desde quando, quantas subidas falharam, as causas; sem id de caso.
+PENDENTE = 'ajustes/livro_pendente.json'
+PENDENTE_TEMPORARIO = 'ajustes/.livro_pendente.tmp'
 # As respostas de ``apagamento.pendente_do_caso``, em texto simples (ver «Apagamento pendente» acima).
 SIM, NAO, NAO_SEI = 'sim', 'nao', 'nao_sei'
 # O que a partida NÃO encerra sozinha: a pendência destas coleções fica até uma gravação humana do mesmo registro (``evidencias.Colecao``, por
@@ -78,6 +86,13 @@ def carregar_mecanismos() -> None:
 
 def _agora() -> str:
     return datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00', '')
+
+
+def causa(erro: BaseException) -> str:
+    """A causa de uma falha, para o log e para o registro da ativação pendente: o tipo do erro e o número do sistema (no Windows, o ``winerror``: 32 é o
+    arquivo preso por outro processo, como um antivírus). Nunca a mensagem, que traz o caminho, e o caminho traz o id da apuração."""
+    numero = getattr(erro, 'winerror', None) or getattr(erro, 'errno', None)
+    return f'{type(erro).__name__} {numero}' if isinstance(numero, int) else type(erro).__name__
 
 
 _AVISADOS: set = set()  # o que já foi ao log neste processo: a falta da função não se repete a cada pergunta
@@ -165,7 +180,7 @@ def _escrever(destino: Path, temporario: Path, valor: dict) -> None:
 
 
 def limpar_temporarios(root: Path) -> None:
-    for relativo in (f'{FICHAS}/{FICHA_TEMPORARIA}', AJUSTES_TEMPORARIO):
+    for relativo in (f'{FICHAS}/{FICHA_TEMPORARIA}', AJUSTES_TEMPORARIO, PENDENTE_TEMPORARIO):
         caminho = dentro(root, relativo)
         try:
             caminho.unlink()
@@ -212,6 +227,16 @@ def ler_ajustes(root: Path):
     return ('ok', ajustes) if valida else ('ilegivel', None)
 
 
+def ler_pendente(root: Path):
+    """O registro da ativação pendente (``PENDENTE``): ``('ausente', None)``, ``('ilegivel', None)`` ou ``('ok', dict)``."""
+    estado, pendente = _ler(dentro(root, PENDENTE))
+    if estado != 'ok':
+        return estado, None
+    valido = (pendente.get('formato') == 1 and isinstance(pendente.get('desde'), str) and isinstance(pendente.get('tentativas'), int)
+              and isinstance(pendente.get('causas'), list))
+    return ('ok', pendente) if valido else ('ilegivel', None)
+
+
 def estado_do_caso(root: Path, caso: str) -> dict:
     """``{estado, detalhe}``: ver o docstring do módulo. Só lê. Vê a ficha e o livro **antes** de perguntar pelo apagamento: o que some porque um
     apagamento começou no meio já tem o manifesto gravado quando a pergunta chega, e não vira «livro ausente»."""
@@ -232,7 +257,7 @@ def _visto(root: Path, caso: str) -> dict:
     if ficha_estado == 'ausente':
         ajustes_estado, _ = ler_ajustes(root)
         if ajustes_estado == 'ausente':
-            return {'estado': 'inativo', 'detalhe': 'a primeira passada do livro ainda não rodou'}
+            return {'estado': 'inativo', 'detalhe': 'a primeira passada do livro ainda não se completou'}
         return {'estado': 'nao_ativado', 'detalhe': 'o caso não tem ficha de ativação'}
     arquivo = livro._pasta(root, caso) / livro.NOME
     if not os.path.exists(arquivo):  # o de os.path não lança num stat negado: o que não se vê falta
@@ -411,46 +436,135 @@ def resolver_pendencias_da_subida(root: Path, caso: str) -> dict:
 
 
 def passada_da_subida(root: Path, retomado) -> dict:
-    """O passo da subida do servidor, **sob a trava do cadastro** (quem chama a segura) e **só depois de ``apagamento.retomar_na_partida`` devolver algo que
-    não seja ``None``** (``retomado``): sem isso não faz nada, porque um caso com apagamento no meio não pode ganhar ficha. Só ativa casos na **primeira** passada
-    do servidor (``ajustes/livro.json`` ausente); depois, só resolve pendências. Devolve contagens, nunca ids. Uma apuração que falha não para as outras
-    (R5): conta em ``falhas``, vai ao log pelo tipo do erro (sem o id) e fica como estava: sem ficha, fechada; com pendência, visível. Os ajustes da primeira
-    passada são gravados mesmo assim: a partida seguinte não ativa o que falhou (só o produto ou o operador, como todo caso sem ficha)."""
+    """O passo da subida do servidor, **sob a trava do cadastro** (quem chama a segura; ``subida`` a pega) e **só depois de ``apagamento.retomar_na_partida``
+    devolver algo que não seja ``None``** (``retomado``): sem isso não faz nada, porque um caso com apagamento no meio não pode ganhar ficha. Só ativa casos na
+    **primeira** passada (``ajustes/livro.json`` ausente); depois, só resolve pendências. Devolve contagens, nunca ids. Uma apuração que falha não para as outras
+    (R5): conta em ``falhas``, vai ao log pela causa (``causa``: o tipo e o número do erro, sem o id) e fica como estava: sem ficha; com pendência, visível.
+
+    **Se uma ativação falhou, os ajustes da primeira passada não são gravados** (decisão 3 do Maestro, 03/12, que muda o R5: eles eram gravados mesmo assim, e a
+    apuração que falhou ficava ``nao_ativado``, com todos os documentos protegidos até o operador). Ela fica ``inativo``, como antes do livro, e a próxima subida
+    tenta de novo: quem atualiza não pode ter todos os documentos de uma apuração protegidos de repente porque um antivírus segurou um arquivo. A pendência fica
+    em ``PENDENTE`` (``_registrar_pendente``) e some quando a primeira passada se completa. A falha de uma pendência numa apuração que já tem ficha não segura os
+    ajustes: o estado dela não depende deles."""
     if retomado is None:
         return {'rodou': False, 'motivo': 'o apagamento ainda não foi retomado'}
     carregar_mecanismos()
     limpar_temporarios(root)
     estado_ajustes, _ = ler_ajustes(root)
     primeira = estado_ajustes == 'ausente'
-    resumo = {'rodou': True, 'primeira': primeira, 'ativados': 0, 'em_apagamento': 0, 'falhas': 0,
-              'pendencias': {'confirmadas': 0, 'abandonadas': 0, 'pendentes': 0, 'falhas': 0}}
+    resumo = {'rodou': True, 'primeira': primeira, 'ativados': 0, 'em_apagamento': 0, 'falhas': 0, 'falhas_de_ativacao': 0,
+              'ajustes_gravados': False, 'pendencias': {'confirmadas': 0, 'abandonadas': 0, 'pendentes': 0, 'falhas': 0}}
     erros = set()
     casos = _casos_no_disco(root)
     pendentes = _pendentes_dos_casos(root, casos)  # uma pergunta por todas, que vale porque a passada segura a trava do cadastro
     for caso in casos:
+        com_ficha = False
         try:
             pendente = pendentes.get(caso, SIM)
             if pendente == SIM:
                 resumo['em_apagamento'] += 1
                 continue
             estado, _ = ler_ficha(root, caso)
+            com_ficha = estado == 'ok'
             if estado == 'ausente' and primeira:
                 ativar_caso(root, caso, por='primeira_passada', pendente=pendente)
                 resumo['ativados'] += 1
-            elif estado == 'ok':
+            elif com_ficha:
                 for chave, valor in resolver_pendencias_da_subida(root, caso).items():
                     resumo['pendencias'][chave] += valor
         except Exception as erro:  # noqa: BLE001 - R5: uma apuração que falha não para as outras
             resumo['falhas'] += 1
-            erros.add(type(erro).__name__)
+            if not com_ficha:
+                resumo['falhas_de_ativacao'] += 1
+            erros.add(causa(erro))
+    adiada = primeira and resumo['falhas_de_ativacao'] > 0
     if resumo['falhas'] or resumo['pendencias']['falhas']:
-        log.error('Livro de registros: na passada da subida, %d apuração(ões) e %d pendência(s) falharam (%s). O que falhou fica como estava (sem ficha, '
-                  'fechado; com pendência, visível) até o operador conferir com scripts/verificar_livro.py.', resumo['falhas'],
-                  resumo['pendencias']['falhas'], ', '.join(sorted(erros)) or 'ver as pendências')
+        log.error('Livro de registros: na passada da subida, %d apuração(ões) e %d pendência(s) falharam (%s). %s', resumo['falhas'],
+                  resumo['pendencias']['falhas'], ', '.join(sorted(erros)) or 'ver as pendências',
+                  'Os ajustes da primeira passada não foram gravados: as apurações que falharam ficam inativas, como antes do livro, e a próxima subida '
+                  'tenta de novo.' if adiada else
+                  'O que falhou fica como estava (sem ficha, fechado; com pendência, visível) até o operador conferir com scripts/verificar_livro.py.')
+    if adiada:
+        _registrar_pendente(root, resumo['falhas_de_ativacao'], erros)
+        return resumo
     if primeira:
         agora = _agora()
         _escrever(dentro(root, AJUSTES), dentro(root, AJUSTES_TEMPORARIO), {'formato': 1, 'ativado_em': agora, 'primeira_passada_em': agora})
+        resumo['ajustes_gravados'] = True
+    _apagar_pendente(root)
     return resumo
+
+
+def _registrar_pendente(root: Path, falhas, causas) -> None:
+    """Grava a ativação pendente (``PENDENTE``): ``desde`` é a primeira subida que falhou e fica; ``tentativas`` conta as subidas que falharam; ``falhas``
+    (quantas apurações; ``None`` quando a passada inteira falhou) e ``causas`` são as da última. Sem id de caso."""
+    estado, anterior = ler_pendente(root)
+    anterior = anterior if estado == 'ok' else {}
+    agora = _agora()
+    _escrever(dentro(root, PENDENTE), dentro(root, PENDENTE_TEMPORARIO),
+              {'formato': 1, 'desde': anterior.get('desde') or agora, 'ultima_em': agora, 'tentativas': anterior.get('tentativas', 0) + 1,
+               'falhas': falhas, 'causas': sorted(causas)})
+
+
+def _apagar_pendente(root: Path) -> None:
+    try:
+        dentro(root, PENDENTE).unlink()
+    except FileNotFoundError:
+        pass
+
+
+def ativacao_pendente(root: Path):
+    """O diagnóstico do operador (decisão 3 do Maestro, 03/12). ``None`` quando a primeira passada se completou (``ajustes/livro.json`` gravado; ilegível também
+    conta, e fecha as apurações sem ficha) ou quando não há o que ativar. Senão ``{apuracoes, desde, tentativas, causas}``: ``apuracoes`` conta **na hora** as
+    apurações sem ficha que não estão em apagamento, inclusive a posta à mão depois da falha (a passada que se completar a ativa junto com as outras);
+    ``desde``, ``tentativas`` e ``causas`` vêm do registro da pendência (``None``, 0 e ``[]`` quando nenhuma subida falhou: a primeira passada ainda não rodou,
+    ou o apagamento não foi retomado). Com o registro ilegível, ``registro: 'ilegivel'``. Só lê; nunca um id de apuração."""
+    if ler_ajustes(root)[0] != 'ausente':
+        return None
+    sem_ficha = [caso for caso in _casos_no_disco(root) if ler_ficha(root, caso)[0] == 'ausente']
+    pendentes = _pendentes_dos_casos(root, sem_ficha) if sem_ficha else {}
+    apuracoes = sum(1 for caso in sem_ficha if pendentes.get(caso, SIM) != SIM)
+    estado, registro = ler_pendente(root)
+    if not apuracoes and estado == 'ausente':
+        return None
+    registro = registro or {}
+    return {'apuracoes': apuracoes, 'desde': registro.get('desde'), 'tentativas': registro.get('tentativas', 0), 'causas': registro.get('causas', []),
+            **({'registro': 'ilegivel'} if estado == 'ilegivel' else {})}
+
+
+def avisos_da_subida(root: Path) -> list:
+    """As linhas da partida sobre o livro, para quem cuida do servidor (no terminal ou no log do contêiner): a ativação pendente, quando há. Sem id."""
+    try:
+        pendente = ativacao_pendente(root)
+    except Exception as erro:  # noqa: BLE001 - a linha da partida nunca impede a subida
+        return [f'Partida: o estado da ativação do livro de registros não pôde ser lido ({causa(erro)}).']
+    if pendente is None:
+        return []
+    desde = f', desde {pendente["desde"]} (UTC)' if pendente['desde'] else ''
+    tentativas = (f'; {pendente["tentativas"]} subida(s) com falha, causa: {", ".join(pendente["causas"]) or "ver o log"}'
+                  if pendente['tentativas'] else '')
+    return [f'Partida: ativação do livro de registros pendente: {pendente["apuracoes"]} apuração(ões) sem ficha{desde}{tentativas}. Elas seguem como antes '
+            'do livro, sem proteção nova, e a próxima subida tenta de novo; o detalhe está no log e em scripts/verificar_livro.py.']
+
+
+def subida(root: Path, retomado) -> list:
+    """O gancho da subida do servidor (``interface_pesquisa.servir``, logo depois de ``apagamento.retomar_na_partida``, cuja resposta é ``retomado``): a
+    passada sob a trava do cadastro (sem a retomada, não roda) e as linhas da partida (``avisos_da_subida``). **Nunca impede o servidor de subir:** o que
+    falha vai ao log pela causa, sem id nem caminho, e, enquanto a primeira passada não se completa, fica no registro da pendência."""
+    if retomado is not None:
+        try:
+            with trava_cadastro.trava(root, operacao='livro_subida'):
+                passada_da_subida(root, retomado)
+        except Exception as erro:  # noqa: BLE001 - a subida não para pelo livro
+            motivo = causa(erro)
+            log.error('Livro de registros: a passada da subida não se completou (%s); o servidor sobe assim mesmo, e a próxima subida tenta de novo.',
+                      motivo)
+            try:
+                if ler_ajustes(root)[0] == 'ausente':
+                    _registrar_pendente(root, None, {motivo})
+            except Exception:  # noqa: BLE001 - sem o registro, a linha da partida ainda conta as apurações
+                pass
+    return avisos_da_subida(root)
 
 
 def reconciliar(root: Path, caso: str, *, razao: str) -> dict:

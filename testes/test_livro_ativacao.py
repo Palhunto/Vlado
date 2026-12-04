@@ -18,6 +18,7 @@ import uuid
 SCRIPTS = Path(__file__).resolve().parents[1] / 'scripts'
 sys.path.insert(0, str(SCRIPTS))
 import ativar_livro  # noqa: E402
+from verificar_livro import main as verificar_livro_main  # noqa: E402
 import livro_ativacao as ativacao  # noqa: E402
 import livro_registros as livro  # noqa: E402
 
@@ -305,22 +306,152 @@ class PassadaTest(Base):
     def test_antes_da_primeira_passada_o_estado_e_inativo(self):
         self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'inativo')
 
-    def test_uma_apuracao_que_falha_nao_para_as_outras_e_vai_ao_log_sem_o_id(self):
-        """R5: antes, a exceção de uma apuração parava a passada inteira, e os ajustes da primeira passada não eram gravados."""
+    def falhar_na_ativacao(self, erro=lambda: RuntimeError('disco')):
+        """``ativar_caso`` lança para CASO, e só para ele, enquanto o contexto dura."""
         ativar = ativacao.ativar_caso
 
         def ativar_ou_falhar(root, caso, **opcoes):
             if caso == CASO:
-                raise RuntimeError('disco')
+                raise erro()
             return ativar(root, caso, **opcoes)
-        with mock.patch.object(ativacao, 'ativar_caso', ativar_ou_falhar), self.assertLogs('vlado.livro', 'ERROR') as erro:
+        return mock.patch.object(ativacao, 'ativar_caso', ativar_ou_falhar)
+
+    def registro_pendente(self):
+        return json.loads((self.root / 'ajustes' / 'livro_pendente.json').read_text(encoding='utf-8'))
+
+    def test_uma_apuracao_que_falha_nao_para_as_outras_e_vai_ao_log_sem_o_id(self):
+        """R5: antes, a exceção de uma apuração parava a passada inteira. Decisão 3 do Maestro (03/12), que muda o R5: os ajustes da primeira passada não
+        são gravados, e a apuração que falhou fica inativa, como antes do livro (era ``nao_ativado``, com todos os documentos protegidos); a pendência fica
+        registrada, sem id."""
+        with self.falhar_na_ativacao(), self.assertLogs('vlado.livro', 'ERROR') as erro:
             resumo = ativacao.passada_da_subida(self.root, retomado={})
-        self.assertEqual((resumo['ativados'], resumo['falhas']), (1, 1))
-        self.assertTrue((self.root / 'ajustes' / 'livro.json').exists())
+        self.assertEqual((resumo['ativados'], resumo['falhas'], resumo['falhas_de_ativacao'], resumo['ajustes_gravados']), (1, 1, 1, False))
+        self.assertFalse((self.root / 'ajustes' / 'livro.json').exists())
         self.assertEqual(ativacao.estado_do_caso(self.root, 'beta')['estado'], 'ativo')
-        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'nao_ativado')  # sem ficha: fechado até o produto ou o operador
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'inativo')  # sem ficha e sem ajustes: tudo como antes do livro
         self.assertIn('RuntimeError', erro.output[0])
+        self.assertIn('a próxima subida tenta de novo', erro.output[0])
         self.assertNotIn(CASO, erro.output[0])
+        registro = self.registro_pendente()
+        self.assertEqual({k: registro[k] for k in ('formato', 'tentativas', 'falhas', 'causas')},
+                         {'formato': 1, 'tentativas': 1, 'falhas': 1, 'causas': ['RuntimeError']})
+        self.assertEqual(registro['desde'], registro['ultima_em'])
+        for caso in (CASO, 'beta'):
+            self.assertNotIn(caso, json.dumps(registro))
+
+    def test_a_segunda_subida_sem_falha_ativa_a_que_falhou_grava_os_ajustes_e_apaga_a_pendencia(self):
+        """Decisão 3, o teste que o Maestro pediu: falha na 1ª passada, inativa e sem ajustes; 2ª subida sem falha, ativa."""
+        with self.falhar_na_ativacao(), self.assertLogs('vlado.livro', 'ERROR'):
+            ativacao.passada_da_subida(self.root, retomado={})
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'inativo')
+        resumo = ativacao.passada_da_subida(self.root, retomado={})
+        self.assertEqual((resumo['primeira'], resumo['ativados'], resumo['falhas'], resumo['ajustes_gravados']), (True, 1, 0, True))
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'ativo')
+        self.assertEqual(ativacao.ler_ficha(self.root, CASO)[1]['por'], 'primeira_passada')
+        self.assertEqual(ativacao.ler_ajustes(self.root)[0], 'ok')
+        self.assertEqual(sorted(p.name for p in (self.root / 'ajustes').iterdir()), ['livro.json'])
+        self.assertIsNone(ativacao.ativacao_pendente(self.root))
+
+    def test_cada_subida_com_falha_conta_uma_tentativa_e_o_desde_fica_o_da_primeira(self):
+        with self.falhar_na_ativacao(), self.assertLogs('vlado.livro', 'ERROR'):
+            ativacao.passada_da_subida(self.root, retomado={})
+        primeiro = self.registro_pendente()
+        negado = lambda: PermissionError(13, 'negado', str(self.root / 'casos' / CASO))  # noqa: E731
+        with self.falhar_na_ativacao(negado), mock.patch.object(ativacao, '_agora', return_value='2099-01-01T00:00:00'), \
+                self.assertLogs('vlado.livro', 'ERROR') as erro:
+            ativacao.passada_da_subida(self.root, retomado={})
+        segundo = self.registro_pendente()
+        self.assertEqual((segundo['desde'], segundo['ultima_em'], segundo['tentativas'], segundo['causas']),
+                         (primeiro['desde'], '2099-01-01T00:00:00', 2, ['PermissionError 13']))
+        self.assertIn('PermissionError 13', erro.output[0])
+        for indevido in (CASO, 'negado', str(self.root)):
+            self.assertNotIn(indevido, erro.output[0])
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'inativo')
+
+    def test_a_falha_de_pendencia_numa_apuracao_com_ficha_nao_segura_os_ajustes(self):
+        """Só a ativação que falha segura os ajustes: o estado da apuração que já tem ficha não depende deles."""
+        ativacao.ativar_caso(self.root, 'beta', por='caso_criado')
+        with mock.patch.object(ativacao, 'resolver_pendencias_da_subida', side_effect=OSError(5, 'E/S')), \
+                self.assertLogs('vlado.livro', 'ERROR') as erro:
+            resumo = ativacao.passada_da_subida(self.root, retomado={})
+        self.assertEqual((resumo['ativados'], resumo['falhas'], resumo['falhas_de_ativacao'], resumo['ajustes_gravados']), (1, 1, 0, True))
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'ativo')
+        self.assertIn('OSError 5', erro.output[0])
+        self.assertFalse((self.root / 'ajustes' / 'livro_pendente.json').exists())
+
+    def test_a_causa_traz_o_tipo_e_o_numero_do_sistema_e_nunca_a_mensagem(self):
+        self.assertEqual(ativacao.causa(PermissionError(13, 'negado', f'C:/dados/casos/{CASO}/livro')), 'PermissionError 13')
+        self.assertEqual(ativacao.causa(ValueError(f'Apuração {CASO} sem livro')), 'ValueError')
+        self.assertEqual(ativacao.causa(OSError('sem número')), 'OSError')
+
+    def test_a_ativacao_pendente_conta_na_hora_inclusive_a_apuracao_posta_a_mao_e_diz_desde_quando(self):
+        """A condição da decisão 3: o diagnóstico do operador diz quantas apurações e desde quando, e a apuração posta à mão no intervalo aparece também.
+        Mostra-se na partida (``avisos_da_subida``) e em ``scripts/verificar_livro.py`` sem apuração."""
+        self.assertEqual(ativacao.ativacao_pendente(self.root), {'apuracoes': 2, 'desde': None, 'tentativas': 0, 'causas': []})  # passada por rodar
+        with self.falhar_na_ativacao(), self.assertLogs('vlado.livro', 'ERROR'):
+            ativacao.passada_da_subida(self.root, retomado={})
+        desde = self.registro_pendente()['desde']
+        self.assertEqual(ativacao.ativacao_pendente(self.root), {'apuracoes': 1, 'desde': desde, 'tentativas': 1, 'causas': ['RuntimeError']})
+        (self.root / 'casos' / 'gama').mkdir()  # posta à mão depois da falha
+        self.assertEqual(ativacao.ativacao_pendente(self.root)['apuracoes'], 2)
+        linhas = ativacao.avisos_da_subida(self.root)
+        self.assertEqual(len(linhas), 1)
+        self.assertIn(f'ativação do livro de registros pendente: 2 apuração(ões) sem ficha, desde {desde} (UTC); 1 subida(s) com falha, causa: '
+                      'RuntimeError.', linhas[0])
+        for caso in (CASO, 'beta', 'gama'):
+            self.assertNotIn(caso, linhas[0])
+        saida = io.StringIO()
+        with contextlib.redirect_stdout(saida):
+            self.assertEqual(verificar_livro_main(['--raiz', str(self.root)]), 0)
+        self.assertEqual(json.loads(saida.getvalue())['ativacao_pendente']['apuracoes'], 2)
+        with mock.patch.object(ativacao, '_pendente_do_caso', side_effect=lambda root, caso: ativacao.SIM if caso == 'gama' else ativacao.NAO):
+            self.assertEqual(ativacao.ativacao_pendente(self.root)['apuracoes'], 1)  # a que está em apagamento não conta
+        ativacao.passada_da_subida(self.root, retomado={})  # a passada que se completa ativa a que falhou e a posta à mão
+        self.assertIsNone(ativacao.ativacao_pendente(self.root))
+        self.assertEqual(ativacao.avisos_da_subida(self.root), [])
+        self.assertEqual(ativacao.estado_do_caso(self.root, 'gama')['estado'], 'ativo')
+
+    def test_o_registro_da_pendencia_ilegivel_aparece_e_a_proxima_falha_o_refaz(self):
+        (self.root / 'ajustes').mkdir()
+        (self.root / 'ajustes' / 'livro_pendente.json').write_text('{', encoding='utf-8')
+        self.assertEqual(ativacao.ativacao_pendente(self.root)['registro'], 'ilegivel')
+        with self.falhar_na_ativacao(), self.assertLogs('vlado.livro', 'ERROR'):
+            ativacao.passada_da_subida(self.root, retomado={})
+        self.assertEqual(self.registro_pendente()['tentativas'], 1)
+        self.assertNotIn('registro', ativacao.ativacao_pendente(self.root))
+
+    def test_a_subida_roda_a_passada_sob_a_trava_do_cadastro_e_sem_a_retomada_nao_roda(self):
+        import trava_cadastro
+        vistos, passada = [], ativacao.passada_da_subida
+
+        def passada_vista(root, retomado):
+            vistos.append(trava_cadastro.em_uso_neste_processo(root))
+            return passada(root, retomado)
+        with mock.patch.object(ativacao, 'passada_da_subida', passada_vista):
+            linhas = ativacao.subida(self.root, None)
+            self.assertEqual(vistos, [])
+            self.assertEqual(len(linhas), 1)
+            self.assertIn('pendente: 2 apuração(ões) sem ficha. Elas seguem como antes do livro', linhas[0])
+            self.assertEqual(ativacao.subida(self.root, {}), [])
+        self.assertEqual(vistos, [True])
+        self.assertFalse(trava_cadastro.em_uso_neste_processo(self.root))
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'ativo')
+
+    def test_a_subida_nunca_para_o_servidor_vai_ao_log_pela_causa_e_registra_a_pendencia(self):
+        with mock.patch.object(ativacao, 'carregar_mecanismos', side_effect=OSError(28, 'disco cheio')), \
+                self.assertLogs('vlado.livro', 'ERROR') as erro:
+            linhas = ativacao.subida(self.root, {})
+        self.assertIn('a passada da subida não se completou (OSError 28); o servidor sobe assim mesmo', erro.output[0])
+        self.assertNotIn(CASO, '\n'.join(erro.output))
+        self.assertFalse((self.root / 'ajustes' / 'livro.json').exists())
+        registro = self.registro_pendente()
+        self.assertEqual((registro['tentativas'], registro['falhas'], registro['causas']), (1, None, ['OSError 28']))
+        self.assertEqual(len(linhas), 1)
+        self.assertIn('pendente: 2 apuração(ões) sem ficha, desde', linhas[0])
+        self.assertIn('1 subida(s) com falha, causa: OSError 28', linhas[0])
+        with mock.patch.object(ativacao, 'ler_ajustes', side_effect=OSError(5, 'E/S')):
+            self.assertEqual(ativacao.avisos_da_subida(self.root),
+                             ['Partida: o estado da ativação do livro de registros não pôde ser lido (OSError 5).'])
 
     def test_a_primeira_passada_ativa_os_casos_e_grava_os_ajustes_sem_id_de_caso(self):
         resumo = ativacao.passada_da_subida(self.root, retomado={})

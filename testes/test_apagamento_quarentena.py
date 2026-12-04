@@ -50,6 +50,11 @@ class Base(unittest.TestCase):
         self.fx = Ambiente()
         self.addCleanup(self.fx.cleanup)
         self.root = self.fx.root
+        # The test case is born with the book of records active (creation hook, P66): its card is one more root, the first to
+        # be renamed. These tests count and name the roots of a case without it, so the case here is one from before the book
+        # (no card, no book folder). The card has its own tests: two here, that write it by hand, and test_apagamento.
+        shutil.rmtree(self.root / 'casos/.livro')
+        shutil.rmtree(self.root / 'casos/alpha/livro')
         meta = {'id': CHAT, 'caso': 'alpha', 'titulo': 'Pergunta sintética', 'estado': 'concluido',
                 'rodadas': ['R001'], 'criada_em_utc': '2026-01-01T00:00:00Z'}
         escrever_json(self.root / f'conversas/{CHAT}/conversa.json', meta)

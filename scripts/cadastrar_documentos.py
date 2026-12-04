@@ -445,6 +445,24 @@ def _gravar_derivado(target, dados):
         stream.write(dados)
 
 
+def ativar_livro_da_apuracao(root, caso, *, so_se_faltar=False):
+    """Livro de registros (P66): the apuração that ``publicar`` creates is born with the livro active (``por: caso_criado``),
+    under the cadastro lock its caller holds; the command line, the Mesa's upload queue and the first-use example all create
+    through ``publicar``. ``so_se_faltar``: only when the apuração has no activation record yet (the queue rolling forward a
+    publication cut by a crash). A failure does not undo the creation: it goes to the log by its cause (no id, no path), and
+    the apuração stays without the record: ``nao_ativado`` (every document protected until the operator activates it with
+    scripts/ativar_livro.py), or ``inativo`` while the installation's first pass has not completed."""
+    import livro_ativacao  # deferred, as limites in publicar: only who creates an apuração needs the livro
+    try:
+        if so_se_faltar and livro_ativacao.ler_ficha(root, caso)[0] != 'ausente':
+            return
+        livro_ativacao.carregar_mecanismos()
+        livro_ativacao.ativar_caso(root, caso, por='caso_criado')
+    except Exception as erro:  # noqa: BLE001 - the apuração exists; activating its livro is then the operator's
+        livro_ativacao.log.error('Livro de registros: a apuração foi criada sem o livro ativo (%s); quem cuida do servidor a ativa '
+                                 'com scripts/ativar_livro.py.', livro_ativacao.causa(erro))
+
+
 def publicar(root, plano, trabalho, resultados, *, ligar=False):
     """Publish a planned batch; the caller holds the cadastro lock. All of it or none.
 
@@ -646,6 +664,8 @@ def publicar(root, plano, trabalho, resultados, *, ligar=False):
                 batch_path.parent.rmdir()
                 destination.rmdir()
             raise
+    if new:  # P66: the apuração created here is born with the livro de registros active
+        ativar_livro_da_apuracao(root, caso)
     return {**receipt, 'arquivo_recibo': receipt_record['arquivo'], 'inventario': inventario(root, caso)}
 
 

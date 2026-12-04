@@ -232,10 +232,10 @@ class UniaoDeRegistrosTest(Base):
     def test_b2_dois_registros_validos_do_mesmo_documento_a_marca_de_protegido_vale_qualquer_que_seja_a_idade(self):
         antigo = self.registrar(tipo='download', url='https://exemplo.gov.br/arquivo', baixado_em={'data': '2026-11-20', 'hora': '09:00', 'fuso': 'America/Sao_Paulo'})
         arquivo = self.eventos(antigo)[0]
-        original = arquivo.read_text(encoding='utf-8')
-        arquivo.write_text(original.replace('"tipo": "download"', '"tipo": "adulterado"'), encoding='utf-8')  # divergente: a regra de uma origem por documento não o vê
+        original = arquivo.read_bytes()
+        arquivo.write_bytes(original.replace(b'"tipo": "download"', b'"tipo": "adulterado"'))  # divergente: a regra de uma origem por documento não o vê
         protegido = self.registrar()  # criado durante a divergência
-        arquivo.write_text(original, encoding='utf-8')  # restaurado: dois registros válidos para o D001
+        arquivo.write_bytes(original)  # restaurado byte a byte (o livro de registros confere o hash do evento): dois registros válidos para o D001
         validos = [i for i in origens.COLECAO.listar(self.root, 'alpha') if not i['divergente']]
         self.assertEqual(len(validos), 2)
         self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset({'D001'}), 'a união: o mais novo é o que marca, e vale')
@@ -246,10 +246,10 @@ class UniaoDeRegistrosTest(Base):
     def test_b2_o_inverso_o_protegido_mais_velho_continua_valendo_se_um_registro_novo_diz_outra_coisa(self):
         antigo = self.registrar()
         arquivo = self.eventos(antigo)[0]
-        original = arquivo.read_text(encoding='utf-8')
-        arquivo.write_text(original.replace('"tipo": "fonte_protegida"', '"tipo": "adulterado"'), encoding='utf-8')
+        original = arquivo.read_bytes()
+        arquivo.write_bytes(original.replace(b'"tipo": "fonte_protegida"', b'"tipo": "adulterado"'))
         self.registrar(tipo='remetente_institucional', remetente='Órgão X')
-        arquivo.write_text(original, encoding='utf-8')
+        arquivo.write_bytes(original)  # byte a byte: o livro de registros confere o hash do evento
         self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset({'D001'}))
         self.assertEqual(origens.por_documento(self.root, 'alpha')['D001']['tipo'], 'fonte_protegida')
         self.sem_nome('B2 inverso')
@@ -344,12 +344,12 @@ class UniaoDeRegistrosTest(Base):
     def test_tipo_errado_ou_evento_sem_documento_tambem_protege_todos(self):
         registro = self.registrar()
         arquivo = self.eventos(registro)[0]
-        original = arquivo.read_text(encoding='utf-8')
-        for antes, troca in (('"tipo": "fonte_protegida"', '"tipo": "inventado"'), ('"documento_id": "D001"', '"documento_id": null')):
+        original = arquivo.read_bytes()
+        for antes, troca in ((b'"tipo": "fonte_protegida"', b'"tipo": "inventado"'), (b'"documento_id": "D001"', b'"documento_id": null')):
             with self.subTest(troca=troca):
-                arquivo.write_text(original.replace(antes, troca), encoding='utf-8')
+                arquivo.write_bytes(original.replace(antes, troca))
                 self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset(self.todos))
-                arquivo.write_text(original, encoding='utf-8')
+                arquivo.write_bytes(original)  # byte a byte: o livro de registros confere o hash do evento
         self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset({'D001'}))
 
     def test_a_preparacao_de_uma_gravacao_em_curso_nao_conta_como_registro_fora_do_padrao(self):
@@ -368,7 +368,8 @@ class UniaoDeRegistrosTest(Base):
         (pasta / '.trava').rmdir()
         (pasta / registro['id']).rename(pasta / '.trava')
         self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset(self.todos))
-        self.assertEqual([r['id'] for r in fonte_protegida.divergencias(self.root, 'alpha')['registros']], ['.trava'])
+        # O registro fora do padrão e, com o livro de registros ativo (gancho da criação, P66), o registro que sumiu do lugar.
+        self.assertEqual(sorted(r['id'] for r in fonte_protegida.divergencias(self.root, 'alpha')['registros']), sorted(['.trava', registro['id']]))
 
     def test_sem_nenhum_registro_nada_e_protegido(self):
         self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset())

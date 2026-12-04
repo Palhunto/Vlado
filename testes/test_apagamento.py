@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
 import threading
 import unittest
@@ -183,7 +184,9 @@ class ApagamentoTest(unittest.TestCase):
 
     def test_apagar_o_caso_leva_a_ficha_do_livro_de_registros_e_so_a_dele(self):
         # The activation card of the book of records: one file by case outside its folder, like the notice of secrecy.
-        # Written here by hand, as livro_ativacao writes it (no id inside): that module arrives with the book.
+        # The cases of the test environment are born with their real card (creation hook, P66); here they are rewritten by
+        # hand, as livro_ativacao writes them (no id inside). The book's own folder inside the case (casos/alpha/livro, with
+        # its .livro.trava) goes with the case folder: only the cards are checked here.
         fichas = self.root / 'casos/.livro'
         for caso in ('alpha', 'beta'):
             escrever_json(fichas / f'{caso}.json', {'formato': 1, 'ativado_em': '2026-01-01T00:00:00', 'por': 'caso_criado',
@@ -191,13 +194,17 @@ class ApagamentoTest(unittest.TestCase):
         (fichas / '.ficha.tmp').write_bytes(b'{}')  # what a crash while writing a card leaves: a fixed name, of no case
         item = self.lixo('caso')
         alc = apagamento.alcance(self.root, item['id'])
-        self.assertEqual([r for r in alc['raizes'] if '.livro' in r], ['casos/.livro/alpha.json'])
-        self.assertEqual([e for e in alc['_entradas'] if '.livro' in e], ['casos/.livro/alpha.json'])
+        self.assertEqual([r for r in alc['raizes'] if r.startswith('casos/.livro/')], ['casos/.livro/alpha.json'])
+        self.assertEqual([e for e in alc['_entradas'] if e.startswith('casos/.livro/')], ['casos/.livro/alpha.json'])
         self.assertEqual(apagamento.apagar(self.root, item['id'], alc['confirmacao'], quem='gestor')['estado'], 'apagado')
         self.assertEqual(sorted(p.name for p in fichas.iterdir()), ['.ficha.tmp', 'beta.json'])
         self.assertFalse(apagamento.pendente(self.root, item))
 
     def test_apagar_o_caso_sem_ficha_do_livro_segue_igual(self):
+        # An installation from before the book: no card and no book folder (the test environment is born with both, P66).
+        shutil.rmtree(self.root / 'casos/.livro')
+        for pasta in self.root.glob('casos/*/livro'):
+            shutil.rmtree(pasta)
         item = self.lixo('caso')
         alc = apagamento.alcance(self.root, item['id'])
         self.assertIn('casos/.livro/alpha.json', alc['raizes'])  # named by the id alone: nothing is read or created to list it
