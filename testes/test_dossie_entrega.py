@@ -451,5 +451,112 @@ class RetiradaDaEntregaTest(Entrega):
         self.assertTrue(dossies.listar(self.root, 'alpha', None, 'entrega')['geracoes'][0]['retirada'])
 
 
+class EvidenciaIndisponivelDeFonteProtegidaTest(Entrega):
+    """C1 da segunda passada da Tranca, pelo fluxo: D001 é fonte protegida e a cópia congelada dele some da rodada (antivírus, disco,
+    restauração parcial). A conferência da rodada para dizendo o caminho do arquivo, que termina no nome com que ele chegou, e as
+    evidências da rodada ficam indisponíveis. Nem o JSON nem o PDF das duas versões levam esse nome ou o caminho interno."""
+
+    def setUp(self):
+        super().setUp()
+        self.publicar()
+        do_manifesto = caderno.contexto(self.root, 'alpha')[0]['manifesto']['documentos'][0]
+        self.arquivo, self.recebido = Path(do_manifesto['arquivo']).name, do_manifesto['nome_recebido']
+        self.assertEqual((do_manifesto['id'], self.arquivo), ('D001', f'D001_{self.recebido}'))
+
+    def proteger(self):
+        doc = caderno.documentos(self.root, 'alpha')['documentos'][0]
+        origens.registrar(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'documento_id': 'D001',
+                                      'documento_sha256': doc['sha256'], 'tipo': 'fonte_protegida'}, CONTA)
+
+    def tirar_a_copia_congelada(self):
+        copias = [p for p in (self.root / 'execucoes' / 'alpha').rglob(self.arquivo) if p.is_file()]
+        self.assertTrue(copias)
+        for copia in copias:
+            copia.unlink()
+
+    def justificar_as_duas(self, motivo='Documento recebido de fonte protegida.'):
+        for indice in (0, 1):  # sem evidência disponível, as duas ficam sem suporte: a justificativa de fonte protegida libera a entrega
+            self.record = redacao.justificar(self.root, self.base(id=self.record['id'], anterior_sha256=self.record['sha256'],
+                                                                  afirmacao_id=self.record['estado']['afirmacoes'][indice]['id'],
+                                                                  justificativa={'tipo': 'fonte_protegida', 'motivo': motivo}), CONTA)
+
+    def interno(self):
+        return dossies.gerar_interno(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'texto_id': self.record['id']},
+                                     CONTA, AGORA)
+
+    def arquivos(self, g, versao):
+        j = dossies.arquivo(self.root, 'alpha', g['id'], 'json', versao)[0].decode('utf-8')
+        return j, limpo(texto_do_pdf(dossies.arquivo(self.root, 'alpha', g['id'], 'pdf', versao)[0]))
+
+    def sem_nome_nem_caminho(self, j, pdf):
+        for proibido in (self.arquivo, self.recebido, 'casos/', 'cadastros/', 'entradas/'):
+            self.assertNotIn(proibido, j)
+            self.assertNotIn(limpo(proibido), pdf)
+
+    def evidencias(self, j):
+        return [e for a in json.loads(j)['afirmacoes'] for e in a['evidencias']]
+
+    def test_a_versao_interna_lista_a_evidencia_com_motivo_fechado_e_o_texto_cru_vai_ao_log_sem_o_nome(self):
+        self.proteger()
+        self.tirar_a_copia_congelada()
+        with self.assertLogs('vlado.dossies', 'WARNING') as registro:
+            g = self.interno()
+        j, pdf = self.arquivos(g, 'interno')
+        self.sem_nome_nem_caminho(j, pdf)
+        self.assertEqual({(e['documento_id'], e['disponivel'], e['motivo'], e['erro'], e['documento_protegido']) for e in self.evidencias(j)},
+                         {('D001', False, 'nao_se_resolve', dossie.INDISPONIVEL['nao_se_resolve'], True)})
+        self.assertIn(limpo('Evidência indisponível: ' + dossie.INDISPONIVEL['nao_se_resolve']), pdf)
+        self.assertIn(limpo('Documento de fonte protegida D001'), pdf)
+        log = '\n'.join(registro.output)
+        self.assertIn('Arquivo nao congelado', log)  # quem opera vê o motivo cru, com o nome do arquivo trocado pelo id do documento
+        self.assertNotIn(self.recebido, log)
+
+    def test_a_versao_de_entrega_trata_a_evidencia_indisponivel_como_protegida(self):
+        self.proteger()
+        self.tirar_a_copia_congelada()
+        self.justificar_as_duas()
+        j, pdf = self.arquivos(self.entrega(), 'entrega')
+        self.sem_nome_nem_caminho(j, pdf)
+        evidencias = self.evidencias(j)
+        self.assertEqual(len(evidencias), 2)
+        for e in evidencias:
+            self.assertEqual(set(e), set(dossie_entrega.CAMPOS_DA_INDISPONIVEL_PROTEGIDA) | {'motivo', 'erro'})
+            self.assertEqual((e['documento_id'], e['motivo'], e['erro']), ('D001', 'fonte_protegida', dossie_entrega.INDISPONIVEL_PROTEGIDA))
+        self.assertIn(limpo(dossie_entrega.INDISPONIVEL_PROTEGIDA), pdf)
+
+    def test_o_nome_do_arquivo_escrito_numa_justificativa_sai_trocado_nos_arquivos_do_dossie(self):
+        """Em reforço: os arquivos do dossiê passam por ``fonte_protegida.ocultar``, como as respostas do servidor."""
+        self.proteger()
+        self.tirar_a_copia_congelada()
+        self.justificar_as_duas(motivo=f'Chegou como {self.arquivo}, de quem pediu sigilo.')
+        for g, versao in ((self.interno(), 'interno'), (self.entrega(), 'entrega')):
+            with self.subTest(versao=versao):
+                j, pdf = self.arquivos(g, versao)
+                self.sem_nome_nem_caminho(j, pdf)
+                self.assertIn('Chegou como D001, de quem pediu sigilo.', j)
+                self.assertIn(limpo('Chegou como D001, de quem pediu sigilo.'), pdf)
+
+    def test_a_geracao_que_cita_o_documento_so_por_evidencia_indisponivel_e_retirada_quando_ele_vira_protegido(self):
+        self.tirar_a_copia_congelada()
+        g = self.interno()
+        self.assertEqual(g['documentos_expostos'], ['D001'])
+        self.proteger()
+        with self.assertRaisesRegex(ValueError, 'passou a ser fonte protegida'):
+            dossies.arquivo(self.root, 'alpha', g['id'], 'json', 'interno')
+        self.assertTrue(dossies.detalhe(self.root, 'alpha', g['id'])['retirada'])
+
+    def test_so_as_frases_fixas_ganham_motivo_proprio_e_qualquer_outro_texto_vira_o_generico(self):
+        import evidencias
+        import lixeira
+        fontes = Path(evidencias.__file__).read_text(encoding='utf-8') + Path(lixeira.__file__).read_text(encoding='utf-8')
+        for frase, motivo in dossie._MOTIVO_DA_FRASE.items():
+            self.assertIn(frase, fontes)  # a frase ainda é a que esses módulos levantam
+            self.assertEqual(dossie.motivo_da_indisponibilidade(frase), motivo)
+            self.assertIn(motivo, dossie.INDISPONIVEL)
+        for cru in (f'Arquivo nao congelado, ausente ou hash divergente: entradas/casos/alpha/originais/0001/{self.arquivo}',
+                    'Fonte/artefato indisponível ou hash divergente: x', '', None, 42):
+            self.assertEqual(dossie.motivo_da_indisponibilidade(cru), 'nao_se_resolve')
+
+
 if __name__ == '__main__':
     unittest.main()

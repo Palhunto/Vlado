@@ -12,6 +12,7 @@ from collections import OrderedDict
 from datetime import datetime, timezone
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -29,6 +30,7 @@ import evidencias as ev
 import fonte_protegida
 import origens
 
+log = logging.getLogger('vlado.dossies')
 PADROES = {'texto_id': None, 'versao_do_dossie': None, 'numero': None, 'destinatario': None, 'publicacao_id': None, 'texto_publicado_sha256': None,
            'json_sha256': None, 'pdf_sha256': None, 'pacote_sha256': None, 'pacote_bytes': None, 'arquivos': [], 'afirmacoes': None, 'incompletas': None,
            'bloqueiam_a_entrega': None, 'antes_da_publicacao': None, 'documentos_expostos': None, 'conteudo_sha256': None, 'recortes_nao_prontos': None}
@@ -425,9 +427,15 @@ def _gerar(root, data, conta, versao, destinatario, agora, pdf_da_geracao, recor
     if dentro(pasta, identificador).exists():
         return detalhe(root, case, identificador)  # a mesma tentativa: devolve a geração que ela fez
     quem = caderno.autoria(conta, data.get('autor'), 'Autor da geração')
-    modelo = dossie.montar(root, case, texto_id, conferir_hashes=True, agora=agora)
+    indisponiveis = []
+    modelo = dossie.montar(root, case, texto_id, conferir_hashes=True, agora=agora, indisponiveis=indisponiveis)
+    if indisponiveis:  # C1: o motivo cru fica no log de quem opera, sem o nome de arquivo de fonte protegida; o dossiê só leva o motivo fechado
+        log.warning('dossiê da apuração %s, texto %s: %d evidência(s) indisponível(is): %s', case, texto_id, len(indisponiveis),
+                    fonte_protegida.ocultar(root, case, '; '.join(f'{documento}: {erro}' for documento, erro in dict.fromkeys(indisponiveis))))
     protegidos = set(fonte_protegida.protegidos(root, case))
     citados = {e['documento_id'] for a in modelo['afirmacoes'] for e in a['evidencias'] if e.get('disponivel')}
+    # Os documentos que a geração cita, com ou sem evidência disponível: se um deles vira fonte protegida depois, a geração é retirada (C1).
+    mencionados = citados | {e['documento_id'] for a in modelo['afirmacoes'] for e in a['evidencias'] if isinstance(e.get('documento_id'), str)}
     if versao == 'entrega':
         motivos = dossie_entrega.bloqueios(modelo)
         if motivos:
@@ -455,6 +463,9 @@ def _gerar(root, data, conta, versao, destinatario, agora, pdf_da_geracao, recor
         modelo['vlado'] = {'versao_dos_prompts': comum.VERSAO_PROMPTS, 'commit': _commit_do_vlado()}
         modelo['cabecalho']['ia_como_informada_no_registro_da_rodada'] = {
             r: _ia_da_rodada(root, case, r.split('/')[0]) for r in modelo['cabecalho']['rodadas_usadas']}
+        # C1, em reforço: os arquivos do dossiê passam pelo mesmo filtro das respostas do servidor; nenhum texto (justificativa, observação,
+        # motivo) leva o nome recebido nem o nome do arquivo de documento de fonte protegida.
+        modelo = fonte_protegida.ocultar(root, case, modelo)
         # Nada mudou desde a última geração do mesmo texto: devolve a que existe, sem gravar outra. O conteúdo é o do modelo sem o que é só desta
         # geração (o identificador, o número, quem e quando).
         somente_cache = recortador == 'so_o_pronto'
@@ -483,7 +494,7 @@ def _gerar(root, data, conta, versao, destinatario, agora, pdf_da_geracao, recor
                   'pacote_sha256': dossie_pacote.sha256_de(pacote), 'pacote_bytes': len(pacote), 'arquivos': arquivos,
                   'afirmacoes': modelo['resumo']['afirmacoes'], 'incompletas': modelo['resumo']['incompletas'],
                   'bloqueiam_a_entrega': modelo['resumo']['bloqueiam_a_entrega'], 'antes_da_publicacao': modelo['cabecalho']['antes_da_publicacao'],
-                  'documentos_expostos': sorted(citados - protegidos), 'conteudo_sha256': conteudo_sha256,
+                  'documentos_expostos': sorted(mencionados - protegidos), 'conteudo_sha256': conteudo_sha256,
                   'recortes_nao_prontos': sum(1 for m in metadados_dos_recortes if m.get('motivo') == 'nao_pronto')}
         with pasta_preparacao(pasta, '.preparacao_') as staging:
             destino = staging / identificador

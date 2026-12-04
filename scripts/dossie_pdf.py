@@ -258,8 +258,9 @@ def _evidencia(e, est, recortes, entrega=False):
     """Uma evidência numa caixa com filete: documento, força, localizador, trecho e recorte lado a lado, origem do texto da página, hashes, origem,
     recebimento, captura web e de onde vem o suporte. A que não se resolve mais continua listada, com o motivo."""
     if not e.get('disponivel'):
+        documento = f'Documento de fonte protegida {e.get("documento_id")}' if e.get('documento_protegido') else f'documento {e.get("documento_id")}'
         return _caixa([Paragraph(f'<b>Evidência indisponível:</b> {_p(e.get("erro"))}', est['caixa']),
-                       Paragraph(_p(f'Papel: {e.get("papel")} · documento {e.get("documento_id")}'), est['pequeno']),
+                       Paragraph(_p(f'Papel: {e.get("papel")} · {documento}'), est['pequeno']),
                        *_vinculo(e, est)])
     d = e['documento']
     nome = d['rotulo'] or f'{d["id"]} · {d["nome"]}'
