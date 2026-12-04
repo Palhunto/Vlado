@@ -433,11 +433,16 @@ class LacoTest(BaseLaco):
         self.provedor.roteiro = [Resposta('', (), {}, 'm', uso_desconhecido=True)]
         self.turno(self.iniciar_thread())
         uso = self.proxima('item/usage')['params']
+        # Depois do uso, a thread do turno ainda grava o histórico em conversas/<id>, e o turn/completed só sai depois disso.
+        # Sem esperá-lo, o 2º setUp e a limpeza do fim corriam com ela (WinError 145 no rmtree, achado da Sonda na 9dd9092).
+        self.proxima('turn/completed')
         self.assertEqual((uso['uso'], uso.get('usoDesconhecido')), ({}, True))
         self.setUp()
         self.provedor.roteiro = [Resposta('Ok.', (), {'entrada': 1}, 'm')]
         self.turno(self.iniciar_thread())
-        self.assertNotIn('usoDesconhecido', self.proxima('item/usage')['params'])
+        uso = self.proxima('item/usage')['params']
+        self.proxima('turn/completed')
+        self.assertNotIn('usoDesconhecido', uso)
 
 
 class ChavePropriaTest(ComChaves):
