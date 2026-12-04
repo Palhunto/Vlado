@@ -202,20 +202,25 @@
   });
 })();
 
-// Phones: Configurações, language, theme and sign-out move into the navigation drawer, leaving the
-// header to the menu, the investigation selector and the quota (componentes.md#cabecalho-celular).
+// Below 1024 px Configurações, language, theme and sign-out move into the navigation drawer: five buttons in one row left the
+// investigation selector 55 px wide up to about 800 px. On phones (below 720 px) Ajuda goes too, leaving the header to the menu,
+// the selector and the quota (componentes.md#cabecalho-celular).
 (() => {
-  const phone = matchMedia('(max-width:719px)');
+  const phone = matchMedia('(max-width:719px)'), narrow = matchMedia('(max-width:1023px)');
   const header = document.querySelector('.app-header');
   // In the drawer Configurações comes first; in the header it keeps its place between language and sign-out.
-  const inDrawer = ['mesa-ajuda','mesa-configuracoes','mesa-idioma','mesa-sair','mesa-tema'].map(id => $(id));
-  const inHeader = ['mesa-ajuda','mesa-idioma','mesa-configuracoes','mesa-sair','mesa-tema'].map(id => $(id));
+  const inDrawer = ['mesa-ajuda','mesa-configuracoes','mesa-idioma','mesa-sair','mesa-tema'];
+  const inHeader = ['mesa-ajuda','mesa-idioma','mesa-configuracoes','mesa-sair','mesa-tema'];
   const drawer = element('div', undefined, 'mesa-drawer-controls');
   function place() {
-    if (phone.matches) { drawer.append(...inDrawer); $('mesa-sidebar').querySelector('.areas').after(drawer); }
-    else { header.append(...inHeader); drawer.remove(); }
+    const away = id => phone.matches || (narrow.matches && id !== 'mesa-ajuda');
+    header.append(...inHeader.filter(id => !away(id)).map(id => $(id)));
+    const moved = inDrawer.filter(away).map(id => $(id));
+    if (!moved.length) { drawer.remove(); return; }
+    drawer.append(...moved); $('mesa-sidebar').querySelector('.areas').after(drawer);
   }
   phone.addEventListener('change', place);
+  narrow.addEventListener('change', place);
   place();
 })();
 

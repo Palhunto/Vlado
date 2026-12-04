@@ -1,6 +1,7 @@
 'use strict';
 // Cabeçalho do celular (docs/design/componentes.md#cabecalho-celular): abaixo de 720 px "Configurações" vai para a gaveta, como a primeira do grupo, e a cota curta
-// ("R$ 18,40 de 50", "! Cota esgotada") aparece à direita; a partir de 720 px os botões voltam ao cabeçalho na ordem de sempre. A medida (reticências, largura) é do navegador.
+// ("R$ 18,40 de 50", "! Cota esgotada") aparece à direita; de 720 a 1023 px vão à gaveta os mesmos botões menos Ajuda; a partir de 1024 px voltam ao cabeçalho na ordem
+// de sempre. A medida (reticências, largura) é do navegador.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {criarMesa} = require('./dom_minimo.cjs');
@@ -27,7 +28,29 @@ test('no celular Configurações abre a gaveta, antes de idioma, Sair e tema, e 
   assert.equal(mesa.$('mesa-configuracoes').getAttribute('data-requer'), 'ia-config', 'continua dependendo da capacidade');
 });
 
-test('a partir de 720 px os botões voltam ao cabeçalho na ordem de sempre e a gaveta fica sem eles', async () => {
+test('de 720 a 1023 px Configurações, idioma, Sair e tema ficam na gaveta e Ajuda no cabeçalho; ao alargar e estreitar, cada um volta ao lugar', async () => {
+  const consultas = [];
+  let largura = 800;
+  const casa = consulta => { const max = /max-width:\s*(\d+)px/.exec(consulta), min = /min-width:\s*(\d+)px/.exec(consulta); return max ? largura <= Number(max[1]) : min ? largura >= Number(min[1]) : false; };
+  const mesa = criarMesa({desktop: false, modo: 'piloto', papel: 'admin', url: 'http://127.0.0.1:8765/?area=inicio&caso=alfa', catalogo: [ALFA], api: () => ({}),
+    preparar: janela => { janela.matchMedia = consulta => { const lista = {media: consulta, get matches() { return casa(consulta); }, addEventListener: (_, f) => consultas.push(f), removeEventListener() {}}; return lista; }; }});
+  await mesa.esperar(20);
+  const cabecalho = () => ids(mesa.doc.querySelector('.app-header')), gaveta = () => mesa.doc.querySelector('.mesa-drawer-controls');
+  const ir = async w => { largura = w; for (const avisar of consultas) avisar({matches: false}); await mesa.esperar(8); };
+  assert.deepEqual(ids(gaveta()), ['mesa-configuracoes', 'mesa-idioma', 'mesa-sair', 'mesa-tema']);
+  assert.ok(cabecalho().includes('mesa-ajuda'), 'Ajuda fica no cabeçalho');
+  await ir(1024);
+  assert.deepEqual(cabecalho().slice(-5), ['mesa-ajuda', 'mesa-idioma', 'mesa-configuracoes', 'mesa-sair', 'mesa-tema']);
+  assert.equal(gaveta(), null);
+  await ir(719);
+  assert.deepEqual(ids(gaveta()), ['mesa-ajuda', 'mesa-configuracoes', 'mesa-idioma', 'mesa-sair', 'mesa-tema']);
+  await ir(1023);
+  assert.deepEqual(ids(gaveta()), ['mesa-configuracoes', 'mesa-idioma', 'mesa-sair', 'mesa-tema']);
+  assert.ok(cabecalho().includes('mesa-ajuda'));
+  assert.deepEqual(mesa.erros, []);
+});
+
+test('a partir de 1024 px os botões ficam no cabeçalho na ordem de sempre e a gaveta fica sem eles', async () => {
   const mesa = await abrir({desktop: true, cota: conta('18.40', '50.00')});
   const cabecalho = ids(mesa.doc.querySelector('.app-header'));
   assert.deepEqual(cabecalho.slice(-4), ['mesa-idioma', 'mesa-configuracoes', 'mesa-sair', 'mesa-tema']);

@@ -46,7 +46,8 @@ const spriteRule = 'body>svg:has(>defs>symbol[id^="vditor-icon-"]){position:abso
     for (const width of [2301,1440,1024,768,390,320]) {
       await page.setViewportSize({width,height:900});
       for (const theme of ['dark','light']) {
-        if (await page.locator('html').getAttribute('data-theme')!==theme) await page.click('#mesa-tema');
+        // Abaixo de 1024 px o botão do tema está na gaveta fechada: o clique vai direto nele.
+        if (await page.locator('html').getAttribute('data-theme')!==theme) await page.evaluate(() => document.getElementById('mesa-tema').click());
         await page.evaluate(() => scrollTo(0,0));
         const initial = await geometry();
         assert.ok(Math.abs(initial.header.y)<1,`Cabeçalho começa em ${initial.header.y}px: ${width}/${theme}`);
