@@ -238,9 +238,9 @@ window.Quadros.formularios = (() => {
 
   // ---------- Os quatro formulários ----------
   // Cada um recebe `ctx` (estado, mudou, redesenhar, casoId, extras) e devolve {nos, coletar(), validar()}; `validar` marca o erro no campo e devolve a mensagem do primeiro.
-  // O campo de fonte vem acima da seção de evidências: sem nenhuma ligada, ele nasce sem opção e diz de onde ela vem.
+  // Sem nenhuma evidência ligada o campo de fonte nasce sem opção e diz de onde ela vem: a da data fica abaixo das evidências, a do identificador, acima.
   const FALTA_LIGAR = {
-    data: 'Ainda não há evidência ligada: use «+ Ligar evidência», mais abaixo, e depois escolha aqui a que documenta a data.',
+    data: 'Ainda não há evidência ligada: use «+ Ligar evidência», logo acima, e depois escolha aqui a que documenta a data.',
     identificador: 'Ainda não há evidência ligada: use «+ Ligar evidência», mais abaixo, e depois escolha aqui aquela em que o identificador aparece.',
   };
   const temEvidencia = (vs, papel) => vs.some(v => v.papel === papel && v.suporte === 'sustentado' && DOCUMENTAIS.includes(v.natureza));
@@ -277,19 +277,21 @@ window.Quadros.formularios = (() => {
     const descricao = campo('Acontecimento', area(e.descricao, v => { e.descricao = v; ctx.mudou(); }, 3), {maximo: 1000});
     const datas = element('div', undefined, 'form-datas'); datas.append(element('p', t('Datas'), 'form-rotulo'));
     const campos = [];
+    // A data vem no topo; as fontes das datas ficam abaixo das evidências, de onde saem as opções. Com mais de uma data, o número liga cada fonte à sua.
+    const fontesDatas = element('div', undefined, 'form-fontes-data'), varias = e.datas.length > 1;
     e.datas.forEach((d, i) => {
       const bloco = element('div', undefined, 'form-data');
       const tipo = campo('Tipo de data', selecao(tipos, d.tipo, v => { d.tipo = v; ctx.mudou(); ctx.redesenhar(); }));
-      const valor = campo('Data', texto1(d.texto, v => { d.texto = v; ctx.mudou(); precisao.ajuda(precisaoTexto(normalizaData(v))); }), {ajuda: 'Ano, mês e ano ou dia completo, como o documento traz: 2025, 03/2025 ou 03/03/2025'});
+      const valor = campo(varias ? t('Data {n}', {n: i + 1}) : 'Data', texto1(d.texto, v => { d.texto = v; ctx.mudou(); precisao.ajuda(precisaoTexto(normalizaData(v))); }), {ajuda: 'Ano, mês e ano ou dia completo, como o documento traz: 2025, 03/2025 ou 03/03/2025'});
       const precisao = element('p', precisaoTexto(normalizaData(d.texto)), 'small form-precisao'); precisao.ajuda = x => { precisao.textContent = x; };
       const aprox = element('input'); aprox.type = 'checkbox'; aprox.checked = !!d.aproximada; aprox.id = novoId('aprox'); aprox.addEventListener('change', () => { d.aproximada = aprox.checked; ctx.mudou(); });
       const rotAprox = element('label', undefined, 'form-opcao'); rotAprox.setAttribute('for', aprox.id); rotAprox.append(aprox, element('span', t('Data aproximada')));
       const fontes = e.vinculos.map((v, k) => [String(k), `${v.vista.nome ? v.vista.nome + ', ' : ''}${v.vista.legivel}`]);
-      const fonte = campo('Fonte da data', selecao(fontes, e.vinculos.includes(d.fonteVinculo) ? String(e.vinculos.indexOf(d.fonteVinculo)) : '', v => { d.fonteVinculo = e.vinculos[Number(v)]; ctx.mudou(); }, 'Escolha a evidência'), {ajuda: fontes.length ? '' : FALTA_LIGAR.data});
+      const fonte = campo(varias ? t('Fonte da data {n}', {n: i + 1}) : 'Fonte da data', selecao(fontes, e.vinculos.includes(d.fonteVinculo) ? String(e.vinculos.indexOf(d.fonteVinculo)) : '', v => { d.fonteVinculo = e.vinculos[Number(v)]; ctx.mudou(); }, 'Escolha a evidência'), {ajuda: fontes.length || i ? '' : FALTA_LIGAR.data});
       const obs = campo('Observação', texto1(d.observacao, v => { d.observacao = v; ctx.mudou(); }, 500), {maximo: 500});
       const remover = linkBotao(t('Remover'), 'form-remover'); remover.disabled = e.datas.length <= 1;
       remover.addEventListener('click', () => { e.datas.splice(i, 1); ctx.mudou(); ctx.redesenhar(); });
-      bloco.append(tipo, valor, precisao, rotAprox, fonte, obs, remover); datas.append(bloco); campos.push({d, valor, fonte});
+      bloco.append(valor, precisao, tipo, rotAprox, obs, remover); datas.append(bloco); fontesDatas.append(fonte); campos.push({d, valor, fonte});
     });
     const mais = linkBotao('+ ' + t('Data'), 'form-mais'); mais.disabled = e.datas.length >= 10;
     mais.addEventListener('click', () => { e.datas.push({tipo: tipos[0]?.[0] || 'fato', texto: '', aproximada: false, fonteVinculo: e.vinculos[0] || null, observacao: ''}); ctx.mudou(); ctx.redesenhar(); });
@@ -300,14 +302,16 @@ window.Quadros.formularios = (() => {
     for (const d of e.datas) { const k = normalizaData(d.texto); if (k) porTipo.set(d.tipo, [...(porTipo.get(d.tipo) || []), k]); }
     for (const [tipo, lista] of porTipo) if (new Set(lista).size > 1) { const p = element('p', undefined, 'notice'); p.setAttribute('role', 'status'); p.textContent = t('Duas datas de {tipo} diferentes: {datas}. As duas ficam na linha do tempo; confira no original.', {tipo: t(ctx.tiposData?.[tipo] || tipo).toLowerCase(), datas: lista.map(mostraData).join(' e ')}); avisos.append(p); }
     const semSuporte = !e.vinculos.some(v => v.papel === 'suporte');
-    return {nos: [descricao, datas, avisos], coletar: () => ({descricao: e.descricao.trim(),
+    return {nos: [datas, avisos, descricao], depois: [fontesDatas], coletar: () => ({descricao: e.descricao.trim(),
       datas: e.datas.map(d => ({tipo: d.tipo, valor: normalizaData(d.texto), aproximada: !!d.aproximada, fonte: Math.max(0, e.vinculos.indexOf(d.fonteVinculo)), observacao: (d.observacao || '').trim()})), evidencias: e.vinculos.map(camposDoVinculo)}),
       validar: () => {
         const falhas = [];
+        for (const {d, valor} of campos) {
+          const ok = /^\d{4}(-\d{2}(-\d{2})?)?$/.test(normalizaData(d.texto)); valor.erro(ok ? '' : 'Use ano, mês e ano ou dia completo: 2025, 03/2025 ou 03/03/2025.'); if (!ok) falhas.push('Data inválida.');
+        }
         descricao.erro(e.descricao.trim() ? '' : 'Escreva o acontecimento.'); if (!e.descricao.trim()) falhas.push('Escreva o acontecimento.');
         if (semSuporte) falhas.push('Falta a evidência. Ligue ao menos um documento que registre o acontecimento.');
-        for (const {d, valor, fonte} of campos) {
-          const ok = /^\d{4}(-\d{2}(-\d{2})?)?$/.test(normalizaData(d.texto)); valor.erro(ok ? '' : 'Use ano, mês e ano ou dia completo: 2025, 03/2025 ou 03/03/2025.'); if (!ok) falhas.push('Data inválida.');
+        for (const {d, fonte} of campos) {
           const fOk = e.vinculos.includes(d.fonteVinculo); fonte.erro(fOk ? '' : 'Escolha a evidência que documenta esta data.'); if (!fOk) falhas.push('Falta a fonte da data.');
         }
         return falhas[0] || '';
@@ -895,7 +899,7 @@ window.Quadros.formularios = (() => {
       if (item && def.retirada) { const retirar = botao(t('Retirar…'), 'form-retirar'); retirar.addEventListener('click', () => pedirRetirada(raiz, pe, retirar, autorC)); pe.append(retirar); }
       pe.append(cancelarB, salvar);
       cancelarB.addEventListener('click', () => cancelar());
-      raiz.append(voltar, h, ...corpo.nos, secaoEvidencias({...ctx, abrirSeletor: ctx.abrirSeletor, removerVinculo: ctx.removerVinculo}), ...(autorC ? [autorC] : []), erroGeral, pe);
+      raiz.append(voltar, h, ...corpo.nos, secaoEvidencias({...ctx, abrirSeletor: ctx.abrirSeletor, removerVinculo: ctx.removerVinculo}), ...(corpo.depois || []), ...(autorC ? [autorC] : []), erroGeral, pe);
       raiz.addEventListener('submit', ev => ev.preventDefault());
       salvar.addEventListener('click', async () => {
         if (ocupado) return;

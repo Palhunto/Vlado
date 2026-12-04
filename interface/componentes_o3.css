@@ -533,6 +533,7 @@ button[aria-disabled="true"]{cursor:progress}
 .form-segmento[aria-pressed=true]{background:var(--theme-accent);color:var(--theme-on-primary);font-weight:600}
 .form-segmento:disabled{background:var(--theme-sidebar);color:var(--theme-disabled-text)}
 .form-lista,.form-datas,.form-identificadores,.form-evidencias{display:flex;flex-direction:column;gap:var(--espaco-3)}
+.form-fontes-data{display:flex;flex-direction:column;gap:var(--espaco-3)}
 .form-linha,.form-data,.form-identificador{display:flex;flex-direction:column;gap:var(--espaco-2);padding:var(--espaco-3);border:1px solid var(--theme-line);border-radius:var(--raio-cartao)}
 .form-linha{padding:0;border:0}
 .form-remover{align-self:flex-start}

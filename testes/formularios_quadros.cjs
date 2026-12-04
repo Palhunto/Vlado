@@ -100,7 +100,7 @@ test('seletor dentro do formulário: a evidência liga com papel, suporte e natu
   const campos = [...painel.querySelectorAll('.form-data input[type=text]')];
   digitar(campos[0], '03/03/2025');
   assert.match(texto(painel.querySelector('.form-precisao')), /Precisão: dia/);
-  const fonte = [...painel.querySelectorAll('.form-data select')].pop();
+  const fonte = painel.querySelector('.form-fontes-data select');
   fonte.value = '0'; fonte.dispatchEvent(new Evento('change', {bubbles: true}));
   await clicar(m, por(painel, 'button', 'Salvar'));
   assert.equal(m.salvos.length, 1, texto(painel.querySelector('.form-erro-geral') || painel));
@@ -115,8 +115,8 @@ test('a fonte da data e a do identificador, sem evidência ligada, dizem de onde
   const m = montar(); await abrirAba(m, 'tempo');
   const painel = m.$('quadros-tempo');
   await clicar(m, por(painel, 'button', 'Adicionar acontecimento'));
-  const apoio = () => texto([...painel.querySelectorAll('.form-data .form-campo')].find(c => c.querySelector('select') && /Fonte da data/.test(texto(c))).querySelector('.form-ajuda'));
-  assert.equal(apoio(), 'Ainda não há evidência ligada: use «+ Ligar evidência», mais abaixo, e depois escolha aqui a que documenta a data.');
+  const apoio = () => texto([...painel.querySelectorAll('.form-fontes-data .form-campo')].find(c => c.querySelector('select') && /Fonte da data/.test(texto(c))).querySelector('.form-ajuda'));
+  assert.equal(apoio(), 'Ainda não há evidência ligada: use «+ Ligar evidência», logo acima, e depois escolha aqui a que documenta a data.');
   assert.ok(por(painel, 'button', '+ Ligar evidência'), 'o botão que a linha nomeia está no formulário');
   await ligarEvidencia(m, painel);
   assert.equal(apoio(), '');
@@ -514,4 +514,21 @@ test('item 5: de 1024 px para cima o painel com formulário anda com a página, 
     await clicar(m, por(painel, 'button', '+ Ligar evidência'));
     assert.equal(idas.filter(([, b]) => b === 'start').length, antes);
   } finally { dono.scrollIntoView = original; }
+});
+
+test('item 5: no acontecimento a Data vem no topo, a fonte de cada data abaixo das evidências, e com duas datas o número liga uma à outra', async () => {
+  const m = montar(); await abrirAba(m, 'tempo');
+  const painel = m.$('quadros-tempo');
+  await clicar(m, por(painel, 'button', 'Adicionar acontecimento'));
+  const form = () => painel.querySelector('.form-quadro');
+  const ordem = () => [...form().children].map(n => n.className.split(' ')[0]).filter(c => /^form-(datas|campo|evidencias|fontes-data)$/.test(c));
+  assert.deepEqual(ordem(), ['form-datas', 'form-campo', 'form-evidencias', 'form-fontes-data']);
+  const rotulos = () => [...form().querySelectorAll('.form-data .form-rotulo')].map(texto);
+  assert.deepEqual(rotulos(), ['Data', 'Tipo de data', 'Observação']);
+  await clicar(m, por(painel, 'button', '+ Data'));
+  assert.deepEqual(rotulos().filter(r => r.startsWith('Data')), ['Data 1', 'Data 2']);
+  assert.deepEqual([...form().querySelectorAll('.form-fontes-data .form-rotulo')].map(texto), ['Fonte da data 1', 'Fonte da data 2']);
+  assert.equal([...form().querySelectorAll('.form-fontes-data .form-ajuda')].map(texto).filter(Boolean).length, 1, 'a linha de apoio aparece uma vez');
+  await clicar(m, por(painel, 'button', 'Salvar'));
+  assert.equal(texto(painel.querySelector('.form-erro-geral')), 'Data inválida.', 'o primeiro erro é o do topo');
 });
