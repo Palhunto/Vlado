@@ -2461,17 +2461,96 @@ class RecusasTest(ComMesa):
         self.assertNotIn('segredo', json.dumps(recusa, ensure_ascii=False))
         self.assert_inteiro_na_lixeira()
 
+    def lixeira_presa(self):
+        """``lixeira.ler_json`` as with the trash's register held by an antivirus or a backup: (the patch, the reads refused)."""
+        registro, ler, recusadas = self.root.resolve() / 'lixeira/registro.json', lixeira.ler_json, []
+
+        def presa(caminho):
+            if Path(caminho).resolve() == registro:
+                recusadas.append(str(caminho))
+                raise PermissionError(errno.EACCES, 'Permission denied', str(caminho))
+            return ler(caminho)
+        return mock.patch.object(lixeira, 'ler_json', presa), recusadas
+
+    def test_n1_antes_do_apagar_o_erro_do_sistema_tambem_vira_a_recusa_fixa(self):
+        """N1 da Coruja na e2690a4. A rota confere o nome digitado (duas leituras da lixeira) e a janela consulta o alcance
+        ANTES de o apagar ser chamado; com a lixeira presa por um antivírus ou um backup no instante do clique, a tela recebia
+        "[Errno 13] Permission denied: '<pasta da instalação>/lixeira/registro.json'", e o guia de quem opera dizia "nunca"."""
+        import erros
+        pasta_presa = PermissionError(errno.EACCES, 'Permission denied', self.CAMINHO)
+        confirmacao = self.token()
+        casos = (('ao ler a lixeira', lambda: apagamento.nome_para_confirmar(self.root, self.item['id']), None),
+                 ('ao consultar o alcance', lambda: lixeira.alcance(self.root, self.item['id']), None),
+                 ('ao consultar o alcance', lambda: apagamento.alcance_publico(self.root, self.item['id']),
+                  mock.patch.object(apagamento, '_varrer', side_effect=pasta_presa)))
+        for etapa, chamar, remendo in casos:
+            with self.subTest(etapa=etapa, remendo='a pasta do item' if remendo else 'a lixeira'):
+                recusadas = None
+                if remendo is None:
+                    remendo, recusadas = self.lixeira_presa()
+                with remendo, self.assertLogs('vlado.apagamento', 'WARNING') as aviso, self.assertRaises(ValueError) as recusa:
+                    chamar()
+                self.assertNotEqual(recusadas, [], 'a leitura da lixeira foi mesmo recusada')
+                texto = str(recusa.exception)
+                self.assertIsInstance(recusa.exception.__cause__, PermissionError)
+                self.assertTrue(texto.startswith(apagamento.NADA_APAGADO + ' (ref. '), texto)
+                ref = texto[len(apagamento.NADA_APAGADO) + len(' (ref. '):-len(').')]
+                self.assertEqual(texto, f'{apagamento.NADA_APAGADO} (ref. {ref}).')
+                self.assertEqual(erros.codigo_de(texto), ('apagamento_nao_comecou', {'ref': ref}))
+                self.assertEqual(aviso.output, [f"WARNING:vlado.apagamento:Apagamento definitivo {self.item['id']} não começou "
+                                                f'(ref {ref}): falha {etapa} (PermissionError, EACCES). Nada foi movido.'])
+                for proibido in (str(self.root.resolve()), 'registro.json', self.CAMINHO, 'alpha', 'Errno', 'Permission denied'):
+                    self.assertNotIn(proibido, texto)
+                    self.assertNotIn(proibido, ' '.join(aviso.output))
+                self.assert_inteiro_na_lixeira()
+        # What is not a failure of the system answers as before. And the inner reach still raises it: `apagar` reads it
+        # inside its own block, and names its own stage.
+        with self.assertRaisesRegex(ValueError, 'Só é possível apagar definitivamente um item que está na lixeira'):
+            apagamento.nome_para_confirmar(self.root, 'f' * 32)
+        with self.assertRaisesRegex(ValueError, 'Identificador da lixeira inválido'):
+            apagamento.alcance_publico(self.root, '../fora')
+        with mock.patch.object(apagamento, '_varrer', side_effect=pasta_presa), self.assertRaises(PermissionError):
+            apagamento.alcance(self.root, self.item['id'])
+        self.assertEqual(apagamento.nome_para_confirmar(self.root, self.item['id']), 'Título alpha')
+        self.assertEqual(lixeira.alcance(self.root, self.item['id'])['confirmacao'], confirmacao)
+
+    def test_n1_pela_mesa_a_janela_e_a_conferencia_do_nome_nunca_mostram_o_caminho(self):
+        self.subir_mesa()
+        status, alcance = self.post('lixeira-alcance', {'item': self.item['id']})
+        self.assertEqual(status, 200)
+        pedido = {'item': self.item['id'], 'confirmacao': alcance['confirmacao'], 'nome': alcance['nome_para_confirmar']}
+        pasta_presa = PermissionError(errno.EACCES, 'Permission denied', str(self.root.resolve() / 'casos/alpha/documentos'))
+        for operacao, dados, da_lixeira in (('lixeira-apagar', pedido, True), ('lixeira-alcance', {'item': self.item['id']}, True),
+                                            ('lixeira-alcance', {'item': self.item['id']}, False)):
+            with self.subTest(operacao=operacao, da_lixeira=da_lixeira):
+                remendo, recusadas = (self.lixeira_presa() if da_lixeira else
+                                      (mock.patch.object(apagamento, '_varrer', side_effect=pasta_presa), None))
+                with remendo, self.assertLogs('vlado.apagamento', 'WARNING') as aviso:
+                    status, recusa = self.post(operacao, dados)
+                self.assertNotEqual(recusadas, [], 'a leitura da lixeira foi mesmo recusada')
+                self.assertEqual((status, recusa.get('codigo')), (400, 'apagamento_nao_comecou'), recusa)
+                self.assertEqual(recusa['erro'], f"{apagamento.NADA_APAGADO} (ref. {recusa['parametros']['ref']}).")
+                self.assertIn(f"(ref {recusa['parametros']['ref']})", ' '.join(aviso.output))
+                tela = json.dumps(recusa, ensure_ascii=False)
+                for proibido in ('registro.json', 'documentos', 'Errno', 'Permission denied', self.root.resolve().name):
+                    self.assertNotIn(proibido, tela)
+                self.assert_inteiro_na_lixeira()
+        status, resposta = self.post('lixeira-apagar', pedido)  # with the cause gone, the same request goes through
+        self.assertEqual(status, 200, resposta)
+
     def test_n2_o_guia_diz_onde_quem_opera_acha_a_referencia(self):
         guia = ' '.join((TESTES.parent / 'deploy/MONITORAMENTO.md').read_text(encoding='utf-8').split())
         inicio = apagamento.NADA_APAGADO[:apagamento.NADA_APAGADO.index('. ')]  # the first sentence, as the screen shows it
+        etapas = ('ao consultar o alcance', 'ao ler a lixeira', 'ao conferir o item', 'ao gravar o manifesto')
         for trecho in (inicio, f'`{apagamento.log.name}`', '`(ref. 1a2b3c4d)`', 'grep "ref 1a2b3c4d"',
-                       'ao conferir o item ou ao gravar o manifesto', 'o caminho que o erro traz não é gravado'):
+                       f'{", ".join(etapas[:-1])} ou {etapas[-1]}', 'o caminho que o erro traz não é gravado',
+                       'a consulta do que seria apagado e a conferência do nome digitado'):
             self.assertIn(trecho, guia)
-        # ...and the two stages the guide names are the ones the program writes in the log
+        # ...and the stages the guide names are the ones the program writes in the log, each in one place
         fonte = (TESTES.parent / 'scripts/apagamento.py').read_text(encoding='utf-8')
-        for etapa in ('ao conferir o item', 'ao gravar o manifesto'):
+        for etapa in etapas:
             self.assertEqual(fonte.count(f"_nada_apagado(identificador, exc, '{etapa}')"), 1)
-        self.assertEqual(fonte.count('_nada_apagado(identificador, exc, '), 2)
+        self.assertEqual(fonte.count('_nada_apagado(identificador, exc, '), len(etapas))
 
     def test_a_referencia_nunca_e_so_de_digitos(self):
         """A tela recebe a referência como parâmetro do código, e ali um texto só de dígitos chega como número, sem os zeros

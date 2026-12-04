@@ -289,17 +289,24 @@ class LotesDaFilaTest(ComFila, q.Base):
                     yield
             finally:
                 guardada.rename(self.fila())
-        for nome, remendo in (('o plano', sem_ler('pedido.json')), ('o estado', sem_ler('estado.json')),
-                              ('a pasta da fila', mock.patch.object(apagamento.os, 'scandir', sem_listar)),
-                              ('a pasta da fila, que é uma ligação sem alvo', fila_sem_alvo())):
-            with self.subTest(nao_se_le=nome):
-                with remendo, self.assertLogs('vlado.apagamento', 'WARNING') as aviso, self.assertRaises(ValueError) as recusa:
-                    apagamento.apagar(self.root, self.item['id'], confirmacao, quem='admin')
-                self.assertTrue(str(recusa.exception).startswith(apagamento.NADA_APAGADO), recusa.exception)
-                self.assertEqual(erros.codigo_de(str(recusa.exception))[0], 'apagamento_nao_comecou')
-                self.assertNotIn(str(self.root.resolve()), str(recusa.exception) + '\n'.join(aviso.output))
-                self.assert_inteiro_na_lixeira()
-                self.assertTrue(self.arquivos_do(lote))
+        casos = (('o plano', lambda: sem_ler('pedido.json')), ('o estado', lambda: sem_ler('estado.json')),
+                 ('a pasta da fila', lambda: mock.patch.object(apagamento.os, 'scandir', sem_listar)),
+                 ('a pasta da fila, que é uma ligação sem alvo', fila_sem_alvo))
+        # ...in the deletion and, before it, in the reach the window asks for (N1 of the Coruja on e2690a4): the same refusal
+        chamadas = (('ao conferir o item', lambda: apagamento.apagar(self.root, self.item['id'], confirmacao, quem='admin')),
+                    ('ao consultar o alcance', lambda: lixeira.alcance(self.root, self.item['id'])))
+        for nome, remendo in casos:
+            for etapa, chamar in chamadas:
+                with self.subTest(nao_se_le=nome, etapa=etapa):
+                    with remendo(), self.assertLogs('vlado.apagamento', 'WARNING') as aviso, self.assertRaises(ValueError) as recusa:
+                        chamar()
+                    self.assertTrue(str(recusa.exception).startswith(apagamento.NADA_APAGADO), recusa.exception)
+                    self.assertEqual(erros.codigo_de(str(recusa.exception))[0], 'apagamento_nao_comecou')
+                    self.assertIn(f': falha {etapa} (', '\n'.join(aviso.output))
+                    for proibido in (str(self.root.resolve()), 'pedido.json', 'estado.json', lote, 'Permission denied'):
+                        self.assertNotIn(proibido, str(recusa.exception) + '\n'.join(aviso.output))
+                    self.assert_inteiro_na_lixeira()
+                    self.assertTrue(self.arquivos_do(lote))
 
     def test_a_queda_depois_de_separar_devolve_o_lote_ao_lugar_na_partida(self):
         """The batch is a root of the manifest like the others: the start reads it as one of the item's own places, and a

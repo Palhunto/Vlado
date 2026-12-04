@@ -86,6 +86,7 @@ LEITURA_FALHOU = ('Falha ao ler arquivos do servidor: não deu para conferir se 
 # What the person reads when the system refuses a read or a write BEFORE anything of the item is moved: until 6d0a0a9 the
 # raw error of the system went to the screen ("[Errno 13] ..."), with an internal path when the error brought one, and
 # nothing said whether something had been done (N2 of the Coruja). The detail goes to the server's log, under the reference.
+# The same before ``apagar`` is called: the reach the window asks for and the name the route checks (N1 of her on e2690a4).
 NADA_APAGADO = ('Nada foi apagado: o servidor não conseguiu ler ou gravar um arquivo antes de começar, e o item continua na '
                 'lixeira como estava. Tente de novo; se continuar, avise quem opera o Vlado')
 FERRAMENTA_EM_CURSO = ('Nada foi apagado: uma análise desta apuração já parou, mas a última consulta dela aos documentos ainda está '
@@ -341,8 +342,14 @@ def alcance(root, identificador: str) -> dict:
 
 
 def alcance_publico(root, identificador: str) -> dict:
-    """Mesmo resultado de `alcance`, sem as listas internas de caminhos (para JSON da interface)."""
-    return {k: v for k, v in alcance(root, identificador).items() if not k.startswith('_')}
+    """Mesmo resultado de `alcance`, sem as listas internas de caminhos (para JSON da interface). É a consulta da janela
+    de apagar, que vem antes do `apagar`: a falha do sistema ao ler a lixeira ou ao varrer o item vira a recusa fixa com
+    referência (`_nada_apagado`), nunca o erro cru com o caminho do servidor (N1 da Coruja na e2690a4)."""
+    try:
+        completo = alcance(root, identificador)
+    except OSError as exc:
+        raise ValueError(_nada_apagado(identificador, exc, 'ao consultar o alcance')) from exc
+    return {k: v for k, v in completo.items() if not k.startswith('_')}
 
 
 def _tentar(operacao, caminho: Path) -> None:
@@ -442,8 +449,13 @@ def _registrar(root: Path, item: dict, quem: str, resumo: dict) -> dict:
 
 
 def nome_para_confirmar(root, identificador: str) -> str:
-    """O nome que a pessoa digita para confirmar, sem varrer os arquivos do item."""
-    item = _item(Path(root).resolve(), identificador)
+    """O nome que a pessoa digita para confirmar, sem varrer os arquivos do item. A rota o lê duas vezes antes de chamar
+    o `apagar`: a lixeira que não se lê nesse instante (um antivírus, um backup) vira a recusa fixa com referência, como
+    na consulta do alcance (N1 da Coruja na e2690a4)."""
+    try:
+        item = _item(Path(root).resolve(), identificador)
+    except OSError as exc:
+        raise ValueError(_nada_apagado(identificador, exc, 'ao ler a lixeira')) from exc
     return item.get('titulo') or item['caso']
 
 
