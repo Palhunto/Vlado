@@ -1,5 +1,6 @@
 """Classes de durabilidade (Working/viga-duravel.md, aprovada pelo Maestro em 03/12): o que grava com fsync, o que não grava, o
 ponto de fecho e a leitura de um arquivo corrente que uma queda de energia deixou só com bytes zero."""
+import contextlib
 import json
 import os
 import time
@@ -331,6 +332,89 @@ class GastoDepoisDaQuedaTest(unittest.TestCase):
             limites = self.chamar(self.manager, 2)
         self.assertEqual([c.args[3]['micro_brl'] for c in limites.call_args_list], [250_000, 250_000])
         self.assertTrue((self.run / 'saidas' / 'api_uso_0002.json').is_file())
+
+    def frear(self, teto, tokens, evento_falha, *, disco_cheio=False):
+        """The real _aplicar_limites with a token ceiling per question (the Coruja's probe on b73342c,
+        sonda-b73342c/freio_sem_evento.py): (interruptions asked, call that stopped, the month's micro-reais, the records)."""
+        custo, limites = self.ca.custo, self.ca.limites
+        interrupcoes, no_mes, parou_na = [], [], []
+        real_evento, real_somar, real_escrever = self.manager._event, custo._somar, self.ca.escrever_json
+
+        def evento(identifier, kind, data):
+            if evento_falha(kind):
+                raise OSError(28, 'Sem espaço no disco')
+            return real_evento(identifier, kind, data)
+
+        def somar(root, chaves, quando, micro, *a, **k):
+            if disco_cheio:
+                raise OSError(28, 'Sem espaço no disco')
+            resultado = real_somar(root, chaves, quando, micro, *a, **k)
+            no_mes.append(micro)
+            return resultado
+
+        def escrever(caminho, *a, **k):
+            if disco_cheio and Path(caminho).name.startswith('api_uso_'):
+                raise OSError(28, 'Sem espaço no disco')
+            return real_escrever(caminho, *a, **k)
+
+        with contextlib.ExitStack() as pilha:
+            pilha.enter_context(mock.patch.object(self.manager, '_interrupt', interrupcoes.append))
+            pilha.enter_context(mock.patch.object(limites, 'ler', lambda root: {'tokens_por_consulta': teto,
+                                                                                'tokens_por_dia': None}))
+            pilha.enter_context(mock.patch.object(custo, '_somar', somar))
+            pilha.enter_context(mock.patch.object(self.manager, '_event', evento))
+            pilha.enter_context(mock.patch.object(self.ca, 'escrever_json', escrever))
+            if disco_cheio:
+                pilha.enter_context(mock.patch.object(limites, 'somar_dia', side_effect=OSError(28, 'Sem espaço')))
+            for n, gastos in enumerate(tokens, 1):
+                self.manager._uso(self.id, {**self.CHAMADA, 'uso': {'entrada': gastos - 200, 'saida': 200}})
+                prazo = time.monotonic() + 5  # the interruption goes out in a thread
+                while self.manager.contexts[self.id].get('cancel') and not interrupcoes and time.monotonic() < prazo:
+                    time.sleep(0.01)
+                if interrupcoes and not parou_na:
+                    parou_na.append(n)
+        custo._PENDENTES.clear()
+        registros = sorted(p.name for p in (self.run / 'saidas').glob('api_uso_*.json'))
+        return interrupcoes, (parou_na or [None])[0], sum(no_mes), registros
+
+    def test_o_freio_do_limite_nao_depende_de_evento_gravar(self):
+        """R1 (Coruja on b73342c): the cut's event came before the cancel and the interruption, unprotected, and so did the
+        warning of unreadable limits. With the events failing the turn went on (3 calls of R$ 0,25, no record, R$ 0,00 in
+        the conversation); with the cut's event failing once, it went past the ceiling. Now the brake comes first."""
+        meta = self.manager.contexts[self.id]['meta']
+        with self.assertLogs('vlado.conversas', 'WARNING'):  # not even the warning of a failed event is written
+            interrupcoes, parou_na, mes, registros = self.frear(1000, (1200, 1200, 1200), lambda kind: True)
+        self.assertEqual((parou_na, len(interrupcoes)), (1, 1))  # the first call over the ceiling stops the turn
+        self.assertTrue(self.manager.contexts[self.id]['cancel'])
+        self.assertEqual(mes, 750_000)  # every billed call in the month's ledger, its record and the conversation
+        self.assertEqual(registros, ['api_uso_0001.json', 'api_uso_0002.json', 'api_uso_0003.json'])
+        self.assertEqual(meta['custo_micro_brl'], 750_000)
+        self.assertEqual(self.manager.contexts[self.id]['causa'][0], 'sem_cota')  # the per-question limit
+
+    def test_o_freio_com_o_evento_do_corte_falhando_uma_vez_para_no_teto(self):
+        falhou = []
+
+        def uma_vez(kind):
+            if kind == 'erro' and not falhou:
+                falhou.append(kind)
+                return True
+            return False
+
+        interrupcoes, parou_na, mes, registros = self.frear(2000, (1200, 1200, 500), uma_vez)
+        self.assertEqual((falhou, parou_na, len(interrupcoes)), (['erro'], 2, 1))
+        self.assertEqual(len(registros), 3)
+        avisos = [e['dados'] for e in self.manager.contexts[self.id]['events'] if e['tipo'] == 'aviso']
+        self.assertTrue(any('erro não gravado' in json.dumps(a, ensure_ascii=False) for a in avisos), avisos)
+
+    def test_o_freio_com_o_disco_cheio_para_na_primeira_chamada(self):
+        """Nothing writes (events, the month, the day, the call's record, the conversation): the spend cannot be counted,
+        so the first call stops the turn, and the totals stay in memory."""
+        with mock.patch.object(self.manager, '_save', side_effect=OSError(28, 'Sem espaço no disco')), \
+                self.assertLogs('vlado.conversas', 'WARNING'):
+            interrupcoes, parou_na, mes, registros = self.frear(10_000, (1200, 1200, 1200), lambda kind: True,
+                                                                disco_cheio=True)
+        self.assertEqual((parou_na, len(interrupcoes), mes, registros), (1, 1, 0, []))
+        self.assertEqual(self.manager.contexts[self.id]['meta']['custo_micro_brl'], 750_000)
 
     def test_conversa_reaberta_que_nao_grava_fica_interrompida_e_nao_executando(self):
         """R1 (Coruja on c1b0523): reopened after a restart, with calls to sum back, and the save fails. The conversation

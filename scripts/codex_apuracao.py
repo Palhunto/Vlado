@@ -1636,8 +1636,8 @@ class Conversas:
                 gasto = custo.custo_da_chamada(self.root, modelo, uso, ctx.get('modelo_cobrado'))
         except (ValueError, OSError) as exc:
             gasto = None
-            self._event(identifier, 'aviso', registrar_falha('Custo da chamada não calculado: ' + str(exc),
-                                                 publica='Custo da chamada não calculado.'))
+            self._evento_ou_aviso(identifier, 'aviso', registrar_falha('Custo da chamada não calculado: ' + str(exc),
+                                                                  publica='Custo da chamada não calculado.'))
         with self.lock:
             ctx['uso_numero'] = ctx.get('uso_numero', 0) + 1
             numero = ctx['uso_numero']
@@ -1662,27 +1662,29 @@ class Conversas:
         # FIRST, then the call's record, then the conversation's totals. A process killed between them leaves the ceiling
         # with the call (the spend was real) and, at most, the record or the conversation's total short of it: the safe side
         # for the money. Killed before the month, nothing of the call is anywhere (as when it dies inside the provider).
-        self._aplicar_limites(identifier, uso, total, gasto, chave_propria=params.get('chavePropria') is True, estimado=estimado)
-        # The call's record is DURAVEL (it is spend) and written out of the manager's lock: its number was reserved in it,
-        # so no other call takes it, and its fsync no longer holds every conversation (R of the Coruja on f097a9c).
-        falha = None
-        if run:
-            try:
-                escrever_json(run / 'saidas' / f'api_uso_{numero:04}.json', registro, exclusivo=True, raiz=run)
-            except comum.RodadaAusente:  # deleted for good meanwhile: the spend is in the month's ledger; nothing recreated
-                log.warning('A rodada %s não existe mais: o registro de uso %04d foi descartado.', run.name, numero)
-            except OSError as exc:  # billed usage stays in the totals even if its file cannot be written
-                falha = seguro(exc)
-        with self.lock:  # after its record: a process killed before this sum gets it back from the record (R1)
-            somar_uso(ctx['meta'], registro, registro['rodada'])
-            contados = ctx['meta'].get('usos_contados')
-            if run and isinstance(contados, dict) and run.name in contados:  # R1: in the totals up to this record
-                contados[run.name] = max(contados[run.name], numero)
-            try:
-                self._save(identifier)
-                nao_salva = None
-            except OSError as exc:  # N6 (Coruja on 896375d): a billed call never stops here; the month and its record
-                nao_salva = seguro(exc)  # already have it, and the totals stay in memory for the next save
+        falha = nao_salva = None
+        try:
+            self._aplicar_limites(identifier, uso, total, gasto, chave_propria=params.get('chavePropria') is True,
+                                  estimado=estimado)
+        finally:  # R1 (Coruja on b73342c): whatever the limits raise, the billed call keeps its record and its sum
+            # The call's record is DURAVEL (it is spend) and written out of the manager's lock: its number was reserved in
+            # it, so no other call takes it, and its fsync no longer holds every conversation (R of the Coruja on f097a9c).
+            if run:
+                try:
+                    escrever_json(run / 'saidas' / f'api_uso_{numero:04}.json', registro, exclusivo=True, raiz=run)
+                except comum.RodadaAusente:  # deleted for good meanwhile: the spend is in the month's ledger; nothing recreated
+                    log.warning('A rodada %s não existe mais: o registro de uso %04d foi descartado.', run.name, numero)
+                except OSError as exc:  # billed usage stays in the totals even if its file cannot be written
+                    falha = seguro(exc)
+            with self.lock:  # after its record: a process killed before this sum gets it back from the record (R1)
+                somar_uso(ctx['meta'], registro, registro['rodada'])
+                contados = ctx['meta'].get('usos_contados')
+                if run and isinstance(contados, dict) and run.name in contados:  # R1: in the totals up to this record
+                    contados[run.name] = max(contados[run.name], numero)
+                try:
+                    self._save(identifier)
+                except OSError as exc:  # N6 (Coruja on 896375d): a billed call never stops here; the month and its
+                    nao_salva = seguro(exc)  # record already have it, and the totals stay in memory for the next save
         # R2 (Coruja on c1b0523): no event before the month's ledger, the limits and the record; one that fails (disk full)
         # becomes a warning and stops nothing.
         if nao_salva:
@@ -1734,8 +1736,8 @@ class Conversas:
             dia = limites.somar_dia(self.root, custo.tokens_totais(uso), organizacao, instalacao=not chave_propria)
             dia_organizacao = limites.dia_da_organizacao(self.root, organizacao)
         except (ValueError, OSError) as exc:
-            self._event(identifier, 'aviso', registrar_falha('Limites de tokens não conferidos: ' + str(exc),
-                                                 publica='Limites de tokens não conferidos.'))
+            self._evento_ou_aviso(identifier, 'aviso', registrar_falha('Limites de tokens não conferidos: ' + str(exc),
+                                                                  publica='Limites de tokens não conferidos.'))
             valores, dia = {'tokens_por_consulta': None, 'tokens_por_dia': None}, 0
         teto_organizacao = valores.get('tokens_por_dia_por_organizacao')  # absent when the limits were unreadable
         consulta = custo.tokens_totais(total)
@@ -1763,10 +1765,13 @@ class Conversas:
         if not motivo or ctx.get('cancel'):
             return
         self._registrar_causa(ctx, causa, motivo + ' O que já foi concluído foi preservado.')
-        self._event(identifier, 'erro', evento_curado(motivo + ' A execução foi interrompida; saídas parciais preservadas.'))
+        # R1 (Coruja on b73342c): the brake never depends on an event being written. The cancel and the interruption first;
+        # the event of the cut after them, and one that fails (disk full, a locked file) becomes a warning.
         ctx['cancel'] = True
         # Interrupt outside the provider worker that delivered this usage notification.
         threading.Thread(target=self._interrupt, args=(identifier,), daemon=True).start()
+        self._evento_ou_aviso(identifier, 'erro', evento_curado(motivo + ' A execução foi interrompida; saídas parciais '
+                                                                         'preservadas.'))
 
     def _situacao_final(self, ctx, status):
         causa = ctx.get('causa')
