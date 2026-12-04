@@ -106,19 +106,19 @@ class PortaoNoExemploTest(DuasRedacoes):
         rule resolved by the conversation alone, as the next rule like that would be. Now the conversation is read
         once, and that reading answers both."""
         from unittest.mock import patch
+        import codex_apuracao
         exemplo, conversa = self.exemplo_do_reporter(), 'c' * 32
         escrever_json(self.root / 'conversas' / conversa / 'conversa.json',
                       {'id': conversa, 'caso': exemplo, 'dono': None})
         regra = autorizacao.Regra(frozenset({'conversa'}), 'E',
                                   {**dict.fromkeys(autorizacao.PAPEIS, '—'), 'dono': 'sim', 'reporter': 'sim'})
-        ler, lidas = autorizacao.ler_json, []
+        ler, lidas = codex_apuracao.ler_conversa, []
 
-        def primeira_falha(caminho, *args, **kwargs):
-            if Path(caminho).name == 'conversa.json':
-                lidas.append(caminho)
-                if len(lidas) == 1:
-                    raise OSError(5, 'Input/output error')
-            return ler(caminho, *args, **kwargs)
+        def primeira_falha(pasta, *args, **kwargs):  # the authorization reads it by ler_conversa (over the queda-fsync)
+            lidas.append(pasta)
+            if len(lidas) == 1:
+                raise OSError(5, 'Input/output error')
+            return ler(pasta, *args, **kwargs)
         pedido = {'conversa': conversa}
         recusadas = autorizacao.RECUSADAS_NO_EXEMPLO | {'sonda-conversa'}
         with patch.dict(autorizacao._REGRAS, {'sonda-conversa': regra}), \
@@ -126,7 +126,7 @@ class PortaoNoExemploTest(DuasRedacoes):
             self.assertEqual(self.recusa('rep.a', 'sonda-conversa', pedido).status, 403)  # the example's refusal
             with patch.object(autorizacao, 'exemplo_da_conta', lambda *args: False):
                 self.conferir('rep.a', 'sonda-conversa', pedido)  # what that refusal holds back: the own cell
-            with patch.object(autorizacao, 'ler_json', primeira_falha):
+            with patch.object(codex_apuracao, 'ler_conversa', primeira_falha):
                 recusa = self.recusa('rep.a', 'sonda-conversa', pedido)
         self.assertEqual((recusa.status, recusa.codigo), (400, 'conversa_indisponivel'))
         self.assertEqual(len(lidas), 1)

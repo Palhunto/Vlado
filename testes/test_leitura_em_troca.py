@@ -60,15 +60,18 @@ def tentativas(vezes):
 
 
 def primeira_negada(alvo):
-    """Path.read_text that fails once for ``alvo``, as during the os.replace of a write."""
-    ler, negadas = Path.read_text, []
+    """The first read of ``alvo`` fails once, as during the os.replace of a write: by Path.read_text (comum.ler_json) or by
+    Path.read_bytes (comum._ler_bytes, the reading of conversa.json by ler_conversa since the queda-fsync)."""
+    negadas = []
 
-    def read_text(caminho, *args, **kwargs):
-        if caminho == alvo and not negadas:
-            negadas.append(caminho)
-            raise PermissionError(13, 'Permission denied')
-        return ler(caminho, *args, **kwargs)
-    return mock.patch.object(Path, 'read_text', read_text), negadas
+    def negando(ler):
+        def lendo(caminho, *args, **kwargs):
+            if caminho == alvo and not negadas:
+                negadas.append(caminho)
+                raise PermissionError(13, 'Permission denied')
+            return ler(caminho, *args, **kwargs)
+        return lendo
+    return mock.patch.multiple(Path, read_text=negando(Path.read_text), read_bytes=negando(Path.read_bytes)), negadas
 
 
 class LerJsonTest(unittest.TestCase):
@@ -120,6 +123,50 @@ class LerJsonTest(unittest.TestCase):
             comum.ler_json(Caminho(0, texto='{"a": '))
 
 
+class LerBytesTest(unittest.TestCase):
+    """comum._ler_bytes (ler_corrente: conversa.json, os outros arquivos CORRENTES e as cópias de fecho) tenta de novo pela
+    mesma regra de ler_json: só a negação, pelo mesmo número de vezes (TENTATIVAS_DE_LEITURA, só no Windows), nunca uma
+    pasta. Antes da junção com a queda-fsync, eram 40 vezes em qualquer sistema."""
+
+    def setUp(self):
+        pasta = tempfile.TemporaryDirectory()
+        self.addCleanup(pasta.cleanup)
+        self.pasta = Path(pasta.name)
+        self.alvo = self.pasta / 'conversa.json'
+        self.alvo.write_bytes(b'{"a": 1}')
+
+    def negada(self, vezes):
+        ler, lidas = Path.read_bytes, []
+
+        def read_bytes(caminho):
+            lidas.append(caminho)
+            if len(lidas) <= vezes:
+                raise PermissionError(13, 'Permission denied')
+            return ler(caminho)
+        return mock.patch.object(Path, 'read_bytes', read_bytes), lidas
+
+    def test_a_negacao_por_um_instante_e_lida_de_novo_e_a_que_dura_sai_depois_das_tentativas(self):
+        negar, lidas = self.negada(3)
+        with tentativas(4), negar:
+            self.assertEqual(comum._ler_bytes(self.alvo), b'{"a": 1}')
+        self.assertEqual(len(lidas), 4)
+        negar, lidas = self.negada(10)
+        with tentativas(4), negar, self.assertRaises(PermissionError):
+            comum._ler_bytes(self.alvo)
+        self.assertEqual(len(lidas), 4)
+
+    def test_sem_nova_tentativa_sai_na_primeira_e_a_pasta_nao_e_tentada_de_novo(self):
+        negar, lidas = self.negada(1)
+        with tentativas(1), negar, self.assertRaises(PermissionError):
+            comum._ler_bytes(self.alvo)
+        self.assertEqual(len(lidas), 1)
+        negar, lidas = self.negada(10)
+        with tentativas(4), negar, mock.patch.object(comum, 'time') as relogio, self.assertRaises(PermissionError):
+            comum._ler_bytes(self.pasta)
+        self.assertEqual(len(lidas), 1)
+        relogio.sleep.assert_not_called()
+
+
 class ConversaDuranteATrocaTest(unittest.TestCase):
     """The readers of conversa.json outside the conversation's lock, with the first read denied."""
 
@@ -162,6 +209,21 @@ class ConversaDuranteATrocaTest(unittest.TestCase):
                 else:
                     with self.assertRaises((PermissionError, apagamento.ConversaIlegivel)):
                         ler()
+
+
+    def test_a_autorizacao_le_pela_ler_conversa_a_zerada_pelo_fecho_e_a_sem_fecho_e_recusada(self):
+        """A autorização lê a conversa pela ler_conversa (pedido do Maestro, sobre a queda-fsync 1ef9017): a conversa.json que
+        uma queda de energia zerou vale pelo último fecho, sem ser regravada aqui (A8: quem a abre a regrava); sem fecho
+        legível, None, e o pedido é recusado, como antes."""
+        identificador, alvo = self.conversa_encerrada()
+        original = alvo.read_bytes()
+        comum.copia_de_fecho(alvo).write_bytes(original)
+        alvo.write_bytes(b'\0' * len(original))
+        with self.assertLogs('vlado.gravacao', 'WARNING'):
+            self.assertEqual(autorizacao._conversa(self.root, identificador), {'caso': 'alpha', 'dono': None})
+        self.assertEqual(alvo.read_bytes(), b'\0' * len(original))  # só leu
+        comum.copia_de_fecho(alvo).unlink()
+        self.assertIsNone(autorizacao._conversa(self.root, identificador))
 
 
 class LeiturasEmUtf8Test(unittest.TestCase):
@@ -246,19 +308,52 @@ class LeiturasEmUtf8Test(unittest.TestCase):
 
 @unittest.skipUnless(os.name == 'nt', 'só o Windows nega a leitura durante a troca')
 class TrocaDeVerdadeTest(unittest.TestCase):
+    # The writer swaps until Windows denied NEGADAS reads (each one tried again by comum.ler_json) and it swapped TROCAS times,
+    # never past PRAZO. A fixed second depended on the disk: with the fsync of the durable write (lancamento/queda-fsync) one swap
+    # took 83 ms under load, and the second had only 4 swaps. Counting the denials measures the race itself (03/12, on Windows:
+    # 3 to 10 in each run of 1 to 3 s with a fast disk, 14 to 36 in 20 swaps of 80 or 250 ms).
+    NEGADAS, TROCAS, PRAZO = 5, 5, 10.0
+
     def test_quem_le_enquanto_outro_troca_o_arquivo_nunca_recebe_a_negacao(self):
         with tempfile.TemporaryDirectory() as pasta:
-            caminho = Path(pasta) / 'conversa.json'
+            conta = {'trocas': 0, 'trocas_negadas': 0, 'leituras': 0, 'leituras_negadas': 0}
+
+            class Contada(type(Path())):  # counts the reads that Windows denies; comum.ler_json tries them again
+                def read_text(self, *args, **kwargs):
+                    try:
+                        return super().read_text(*args, **kwargs)
+                    except PermissionError:
+                        conta['leituras_negadas'] += 1
+                        raise
+
+            caminho = Contada(pasta) / 'conversa.json'
             _atomico(caminho, _bytes({'n': 0}))
-            fim, conta, erros = time.monotonic() + 1.0, {'trocas': 0, 'leituras': 0}, []
+            inicio, parou, erros = time.monotonic(), threading.Event(), []
+
+            def trocando():
+                if time.monotonic() - inicio >= self.PRAZO:
+                    return False
+                return conta['leituras_negadas'] < self.NEGADAS or conta['trocas'] < self.TROCAS
 
             def trocar():
-                while time.monotonic() < fim:
-                    _atomico(caminho, _bytes({'n': conta['trocas'] + 1, 'texto': 'x' * 2000}))
-                    conta['trocas'] += 1
+                try:
+                    while trocando():
+                        try:
+                            _atomico(caminho, _bytes({'n': conta['trocas'] + 1, 'texto': 'x' * 2000}))
+                        except PermissionError:
+                            # Two readers in a tight loop keep the file open almost all the time, and the 40 tries of one swap
+                            # (1 s) can run out. The test is about the readers: count it and swap again (before, the exception
+                            # died in this thread and the swaps stopped).
+                            conta['trocas_negadas'] += 1
+                            continue
+                        conta['trocas'] += 1
+                except Exception as exc:  # noqa: BLE001 - a writer that dies is asserted, not lost in its thread
+                    erros.append('troca: ' + repr(exc))
+                finally:
+                    parou.set()
 
             def ler():
-                while time.monotonic() < fim:
+                while not parou.is_set():
                     try:
                         comum.ler_json(caminho)
                         conta['leituras'] += 1
@@ -271,8 +366,9 @@ class TrocaDeVerdadeTest(unittest.TestCase):
             for thread in threads:
                 thread.join()
         self.assertEqual(erros[:3], [])
-        self.assertGreater(conta['trocas'], 5)  # the race was there: before, a second like this denied dozens of reads
-        self.assertGreater(conta['leituras'], 100)
+        # The race was there, whatever the speed of the disk: Windows denied reads during the swaps, and every one was tried
+        # again (before the retry, one second of this denied dozens of reads).
+        self.assertGreater(conta['leituras_negadas'], 0, conta)
 
 
 if __name__ == '__main__':

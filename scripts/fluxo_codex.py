@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 
+import comum
 from comum import dentro, escrever_json, ler_json, sha256
 from cadastrar_documentos import _atomico, _bytes
 from registros_achados import (publicar, carregar, validar, COM_BRIEFING, LIMITE_NA_RECUSA, TITULOS_FORA_DO_BRIEFING,
@@ -156,12 +157,19 @@ class Fluxo:
         self.comparativo_recibo = None
         self.state_path = run / 'saidas/codex_fluxo_estado.json'
 
-    def checkpoint(self, state='executando'):
-        _atomico(self.state_path, _bytes({'esquema': 1, 'estado': state,
+    def checkpoint(self, state='executando', fecho=False):
+        """The flow's state, a CORRENTE file (comum). ``fecho``: a closing point (a stage accepted, the publication): the
+        stage's new files reach the disk first, then the state's durable copy that says it was accepted."""
+        if fecho:
+            comum.fechar(self.run)
+        conteudo = _bytes({'esquema': 1, 'estado': state,
             'caso': self.meta['caso'], 'rodada': self.meta['rodada'],
             'etapa': self.stage, 'tentativa': self.attempt, 'etapas': self.accepted,
             'ultima_falha': self.last_error, 'publicacao': self.publication,
-            'referencias_por_evidencia': self.evidence_refs}))
+            'referencias_por_evidencia': self.evidence_refs})
+        _atomico(self.state_path, conteudo, classe=comum.CORRENTE)
+        if fecho:
+            comum.gravar_fecho(self.state_path, conteudo)
 
     def restaurar(self):
         """Reload accepted stages and canonical revisions from disk after a restart; True when a checkpoint existed.
@@ -170,7 +178,14 @@ class Fluxo:
         tail is redone instead of trusted."""
         if not self.state_path.is_file():
             return False
-        saved = ler_json(self.state_path)
+        try:  # damaged by a power loss: its last closing copy (comum.ler_corrente)
+            saved, _ = comum.ler_corrente(self.state_path)
+        except comum.Danificado:
+            # Nothing was closed: no stage was accepted on the disk, so none is trusted (the published-revision check below
+            # still refuses what cannot be redone).
+            comum.log_gravacao.warning('Estado do fluxo de %s danificado e sem fecho: a rodada recomeça da primeira etapa.',
+                                       self.meta['rodada'])
+            saved = {'caso': self.meta['caso'], 'rodada': self.meta['rodada'], 'etapas': {}}
         if saved.get('caso') != self.meta['caso'] or saved.get('rodada') != self.meta['rodada']:
             raise ValueError('Estado do fluxo pertence a outra rodada.')
         accepted = {}
@@ -322,6 +337,7 @@ class Fluxo:
         else:
             with path.open('x', encoding='utf-8', newline='\n') as stream:
                 stream.write(content)
+            comum.pendente_de_fecho(path)  # NOVO: reaches the disk at the stage's closing point, before the state says accepted
         return {'arquivo': relative, 'sha256': digest}
 
     def add_artifact(self, data, label, kind, content, event):
@@ -620,7 +636,8 @@ class Fluxo:
         # Preserve even invalid candidates; never turn failed prose into fake stages.
         candidate = self.run / 'saidas' / f'codex_tentativa_{stage}_{self.attempt}_{hashlib.sha256(raw.encode()).hexdigest()[:20]}.json'
         if not candidate.exists():
-            escrever_json(candidate, {'etapa': stage, 'tentativa': self.attempt, 'conteudo_recebido': raw}, exclusivo=True)
+            escrever_json(candidate, {'etapa': stage, 'tentativa': self.attempt, 'conteudo_recebido': raw}, exclusivo=True,
+                          classe=comum.NOVO, raiz=self.run)  # never recreates a deleted round (A3 of the Tranca)
         self.ids = {}
         try:
             if stage == 'comparacao':
@@ -665,7 +682,7 @@ class Fluxo:
                 {'geracao_inicial': self.generation, 'revisao': self.review, 'sintese': self.synthesis}[stage](payload)
             self.accepted[stage] = artifact
             self.last_error = ''
-            self.checkpoint()
+            self.checkpoint(fecho=True)
             return {**artifact, 'etapa': stage, 'estado': 'etapa_validada',
                     'achados': self.data['achados'] if self.data else [],
                     'evidencias': self.data['evidencias'] if self.data else [],
@@ -695,5 +712,5 @@ class Fluxo:
         self.publication = {'caso': case, 'rodada': run, 'revisao': self.data['revisao'],
             'geracao': 'g1', 'achados': verified['achados'], 'estado': 'verificado',
             'registros_sha256': manifest['registros_sha256']}
-        self.checkpoint('concluido')
+        self.checkpoint('concluido', fecho=True)
         return self.publication

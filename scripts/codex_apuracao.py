@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import itertools
 import json
 import logging
+import os
 from pathlib import Path
 import re
 import secrets
@@ -16,6 +17,7 @@ import threading
 import time
 import uuid
 
+import comum
 from comum import dentro, escrever_json, ler_json, sha256
 from cadastrar_documentos import _atomico, _bytes, _trava, inventario
 import custo
@@ -349,6 +351,62 @@ def _pasta_do_indice(root):
     return dentro(root, f'conversas/{INDICE_POR_CASO}')
 
 
+def ler_conversa(pasta: Path):
+    """``(meta, recuperada)`` of the conversation in ``pasta`` (conversas/<id>). A power loss can leave conversa.json with only
+    zero bytes (03/12); then it is read from its last closing copy (comum.ler_corrente) and ``recuperada`` is True. Only
+    reads (A8 of the Tranca: the list, the export and the deletion are readings); ``_regravar_recuperada`` writes it back,
+    on the path of whoever opens or resumes it. comum.Danificado when neither is usable; FileNotFoundError when it does not
+    exist."""
+    meta, origem = comum.ler_corrente(pasta / 'conversa.json', lambda d: isinstance(d, dict) and d.get('id') == pasta.name)
+    return meta, origem == 'fecho'
+
+
+def _regravar_recuperada(pasta: Path, meta):
+    """conversa.json written back from its closing copy, when the conversation is opened (under the manager's lock, as every
+    write of it). A damaged file that is not only zeros is kept first as conversa.ilegivel-<date>.json. CORRENTE: the
+    closing copy, durable, is still there."""
+    caminho = pasta / 'conversa.json'
+    try:
+        if not comum.danificado(caminho.read_bytes()):
+            os.replace(caminho, caminho.with_name(f'conversa.ilegivel-{time.strftime("%Y%m%dT%H%M%S")}.json'))
+        _atomico(caminho, _bytes(meta), classe=comum.CORRENTE)
+    except OSError as exc:  # opened from the copy all the same; the next opening tries again
+        log.warning('Conversa %s recuperada do fecho, mas não regravada: %s', pasta.name, exc)
+
+
+def _conversa_no_caso(root, caso, identificador) -> bool:
+    return (_pasta_do_indice(root) / caso / identificador).is_file()
+
+
+def ler_eventos(arquivo: Path) -> list:
+    """The conversation's events (eventos.jsonl, appended without fsync). A power loss can leave its tail with zero bytes or
+    a cut line: that tail is dropped and the file rewritten without it (a tail that is not only zeros is kept as
+    eventos.ilegivel-<date>.jsonl). A bad line before a good one is not a power loss: ValueError, as always."""
+    if not arquivo.exists():
+        return []
+    conteudo = arquivo.read_bytes()
+    linhas = conteudo.split(b'\n')
+    eventos, ruins = [], []
+    for numero, linha in enumerate(linhas):
+        if not linha.strip():
+            continue
+        try:
+            eventos.append((numero, json.loads(linha.decode('utf-8'))))
+        except ValueError:
+            ruins.append(numero)
+    if not ruins:
+        return [e for _, e in eventos]
+    ultimo_bom = eventos[-1][0] if eventos else -1
+    if any(n < ultimo_bom for n in ruins):
+        raise ValueError(f'{arquivo.name}: linha {ruins[0] + 1} ilegível no meio do registro.')
+    cauda = b'\n'.join(linhas[ultimo_bom + 1:])
+    if not comum.danificado(cauda):
+        comum.gravar_atomico(arquivo.with_name(f'eventos.ilegivel-{time.strftime("%Y%m%dT%H%M%S")}.jsonl'), cauda)
+    comum.gravar_atomico(arquivo, b''.join(linha + b'\n' for linha in linhas[:ultimo_bom + 1] if linha.strip()))
+    log.warning('%s: cauda danificada (%s linha(s)) descartada; %s eventos mantidos.', arquivo, len(ruins), len(eventos))
+    return [e for _, e in eventos]
+
+
 def indexar_conversa(root, caso, identificador):
     pasta = _pasta_do_indice(root) / caso
     pasta.mkdir(parents=True, exist_ok=True)
@@ -361,7 +419,10 @@ def _indexar_antigas(root):
         return
     pasta = dentro(root, 'conversas')
     for path in sorted(pasta.glob('*/conversa.json')) if pasta.is_dir() else []:
-        meta = ler_json(path)
+        try:
+            meta, _ = ler_conversa(path.parent)
+        except comum.Danificado as exc:
+            raise ValueError('Conversa ilegível.') from exc
         if (not isinstance(meta, dict) or meta.get('id') != path.parent.name
                 or not re.fullmatch(lixeira.ID_CONVERSA, path.parent.name)
                 or not isinstance(meta.get('caso'), str) or not re.fullmatch(lixeira.ID_CASO, meta['caso'])):
@@ -382,7 +443,10 @@ def _conversas_dos_casos(root, casos, removidos):
             path = dentro(root, f'conversas/{marca.name}/conversa.json')
             if not path.exists():  # deleted for good (or never saved): nothing of it is left to export
                 continue
-            meta = ler_json(path)
+            try:
+                meta, _ = ler_conversa(path.parent)
+            except comum.Danificado as exc:
+                raise ValueError('Conversa ilegível ou fora do índice.') from exc
             if not isinstance(meta, dict) or meta.get('id') != marca.name or meta.get('caso') != caso:
                 raise ValueError('Conversa ilegível ou fora do índice.')
             if not lixeira.excluido(root, caso, conversa=marca.name, itens=removidos):
@@ -527,15 +591,20 @@ class Conversas:
         path = self._path(identifier)
         with self.lock:
             if identifier not in self.contexts:
-                metadata = ler_json(path / 'conversa.json')
+                try:
+                    metadata, recuperada = ler_conversa(path)
+                except comum.Danificado as exc:
+                    raise ValueError('Esta conversa foi danificada por uma queda de energia e não tem um ponto salvo '
+                                     'legível.') from exc
                 if metadata.get('id') != identifier:
                     raise ValueError('Identidade de conversa divergente.')
                 lixeira.conferir_disponivel(self.root, metadata['caso'], conversa=identifier)
-                events = []
-                if (path / 'eventos.jsonl').exists():
-                    for line in (path / 'eventos.jsonl').read_text(encoding='utf-8').splitlines():
-                        events.append(json.loads(line))
+                events = ler_eventos(path / 'eventos.jsonl')
                 self.contexts[identifier] = {'meta': metadata, 'events': events, 'busy': False}
+                if recuperada:
+                    _regravar_recuperada(path, metadata)
+                    self._event(identifier, 'aviso', evento_curado('A conversa parou numa queda de energia e voltou do '
+                                                                   'último ponto salvo.'))
                 if metadata['estado'] in ACTIVE:
                     metadata['estado'] = 'interrompido'
                     metadata['situacao'] = montar_situacao('interrompido', 'O backend foi reiniciado durante a execução. '
@@ -567,7 +636,37 @@ class Conversas:
 
     def _save(self, identifier):
         with self.lock:  # stage thread and provider notifications both save the conversation
-            _atomico(self._path(identifier) / 'conversa.json', _bytes(self.contexts[identifier]['meta']))
+            # CORRENTE (comum): no fsync with the manager's lock held; _fechar keeps the durable copy
+            _atomico(self._path(identifier) / 'conversa.json', _bytes(self.contexts[identifier]['meta']),
+                     classe=comum.CORRENTE)
+
+    def _fechar(self, identifier):
+        """A closing point of the conversation (its question frozen, a stage accepted, the end): the round's new files reach
+        the disk, then the durable copies of conversa.json, of the flow's state and of the API history. Never with the
+        manager's lock held (its fsyncs would hold every conversation): called under it, it runs in a thread of its own."""
+        if self.lock._is_owned():
+            threading.Thread(target=self._fechar, args=(identifier,), daemon=True).start()
+            return
+        with self.lock:
+            ctx = self.contexts.get(identifier)
+            if ctx is None:
+                return
+            trava = ctx.setdefault('trava_fecho', threading.Lock())
+        with trava:  # one closing point at a time per conversation: the copy on the disk is never older than the last
+            with self.lock:
+                conteudo, run = _bytes(ctx['meta']), ctx.get('run')
+            try:
+                if run:
+                    comum.fechar(run)
+                    estado = run / 'saidas' / 'codex_fluxo_estado.json'
+                    if estado.is_file():
+                        comum.gravar_fecho(estado, estado.read_bytes())
+                comum.gravar_fecho(self._path(identifier) / 'conversa.json', conteudo)
+                historico = self._path(identifier) / 'api_historico.json'
+                if historico.is_file():
+                    comum.gravar_fecho(historico, historico.read_bytes())
+            except OSError as exc:  # the conversation goes on; a power loss now would bring back the previous closing point
+                registrar_falha('Ponto de fecho da conversa não gravado: ' + str(exc), publica='')
 
     def _event(self, identifier, kind, data):
         with self.condition:
@@ -637,7 +736,20 @@ class Conversas:
         removed = lixeira.ativos(self.root)
         result = []
         for path in sorted(self.folder.glob('*/conversa.json')) if self.folder.exists() else []:
-            meta = ler_json(path)
+            try:
+                meta, _ = ler_conversa(path.parent)
+            except FileNotFoundError:
+                continue  # deleted while listing
+            except comum.Danificado as exc:
+                # One damaged conversation never takes the case's list with it (it did until 03/12). The team sees it as
+                # damaged, in the case the index puts it in; a guest does not (its owner cannot be read).
+                log.warning('Conversa %s ilegível na lista: %s', path.parent.name, exc)
+                if dono is None and _conversa_no_caso(self.root, caso, path.parent.name) and not lixeira.excluido(
+                        self.root, caso, conversa=path.parent.name, itens=removed):
+                    result.append({'id': path.parent.name, 'caso': caso, 'titulo': None, 'corpus_id': None,
+                                   'estado': 'danificada', 'criada_em_utc': None, 'rodadas': [], 'situacao': None,
+                                   'retomavel': False, 'pergunta': None, 'rodada': None, 'custos': None})
+                continue
             if dono is not None and meta.get('dono') != dono:
                 continue
             if meta.get('caso') == caso and not lixeira.excluido(self.root, caso, conversa=meta['id'], itens=removed):
@@ -670,7 +782,14 @@ class Conversas:
             if not entry:
                 raise ValueError('Apuração não encontrada.')
             # Read identities and ownership only; never source documents or outputs.
-            metas = [ler_json(p) for p in self.folder.glob('*/conversa.json')]
+            metas = []
+            for p in self.folder.glob('*/conversa.json'):
+                try:
+                    metas.append(ler_conversa(p.parent)[0])
+                except comum.Danificado as exc:  # only this case's own damaged conversation stops the management
+                    if _conversa_no_caso(self.root, case, p.parent.name):
+                        raise ValueError('Uma conversa desta apuração está danificada e sem ponto salvo legível; '
+                                         'nada foi alterado.') from exc
             metas = [m for m in metas if m.get('caso') == case]
             selected = next((m for m in metas if m['id'] == chat), None)
             if tipo == 'conversa' and not selected:
@@ -1216,6 +1335,7 @@ class Conversas:
                 return
             ctx['meta']['estado'] = 'executando'
             self._save(identifier)
+            self._fechar(identifier)  # the question frozen and its thread known: the first closing point
             self._event(identifier, 'escopo', {**{k: ctx['meta'][k] for k in ('caso', 'rodada', 'corpus_id', 'modelo')},
                                                'instrucoes': ctx['meta'].get('instrucoes'),
                                                **({'modelos_por_etapa': ctx['meta']['modelos_por_etapa']}
@@ -1325,6 +1445,7 @@ class Conversas:
             if stage not in pipeline.accepted:
                 self._finish(identifier, 'incompleto')
                 return
+            self._fechar(identifier)  # a stage accepted
         ctx['meta']['estado'] = 'publicando'
         self._save(identifier)
         self._event(identifier, 'estado', {'estado': 'publicando'})
@@ -1469,13 +1590,18 @@ class Conversas:
                     if estimado:  # how much of the round's value is an estimate: the screen says so (inclui_estimativa)
                         da_rodada['estimado_micro'] = da_rodada.get('estimado_micro', 0) + gasto['micro_brl']
             total = dict(totais)
-            falha = None
-            if ctx.get('run'):
-                try:
-                    escrever_json(ctx['run'] / 'saidas' / f'api_uso_{numero:04}.json', registro, exclusivo=True)
-                except OSError as exc:  # billed usage stays in the totals even if its file cannot be written
-                    falha = seguro(exc)
+            run = ctx.get('run')
             self._save(identifier)
+        # The call's record is DURAVEL (it is spend) and written out of the manager's lock: its number was reserved in it,
+        # so no other call takes it, and its fsync no longer holds every conversation (R of the Coruja on f097a9c).
+        falha = None
+        if run:
+            try:
+                escrever_json(run / 'saidas' / f'api_uso_{numero:04}.json', registro, exclusivo=True, raiz=run)
+            except comum.RodadaAusente:  # deleted for good meanwhile: the spend is in the month's ledger; nothing recreated
+                log.warning('A rodada %s não existe mais: o registro de uso %04d foi descartado.', run.name, numero)
+            except OSError as exc:  # billed usage stays in the totals even if its file cannot be written
+                falha = seguro(exc)
         if falha:
             self._event(identifier, 'aviso', registrar_falha(f'Registro de uso da API {numero:04} não gravado: {falha}',
                                                  publica=f'Registro de uso da API {numero:04} não gravado.'))
@@ -1593,7 +1719,7 @@ class Conversas:
                 if status == 'concluido' and unresolved:
                     self._event(identifier, 'aviso', {'mensagem': f'{len(unresolved)} referência(s) da resposta sem leitura registrada nesta rodada. Conferência pendente.'})
                 output = ctx['run'] / 'saidas/codex_execucao.json'
-                if not output.exists():
+                if ctx['run'].is_dir() and not output.exists():  # a round deleted meanwhile is not created again (A3)
                     escrever_json(output, {**ctx['meta'], 'finalizada_em_utc': agora(),
                         'referencias_lidas': list(ctx.get('references', {}).values()),
                         'etapas_sem_registro': missing,
@@ -1609,9 +1735,10 @@ class Conversas:
                             'nao e geracao experimental limpa' if ctx['meta'].get('retorno_humano_no_contexto')
                             else 'historico analitico anterior fornecido para comparacao; nao e geracao experimental limpa'
                             if ctx['meta'].get('historico_analitico_no_contexto') else
-                            'nao_observavel; contexto de complementos preservado')}, exclusivo=True)
-                if pipeline:
+                            'nao_observavel; contexto de complementos preservado')}, exclusivo=True, raiz=ctx['run'])
+                if pipeline and ctx['run'].is_dir():
                     pipeline.checkpoint(status)
+        self._fechar(identifier)  # the end of the execution: out of the lock
 
     def _reject_unknown(self, message):
         try:
@@ -1679,7 +1806,12 @@ class Conversas:
             for path in sorted(saidas.glob('codex_ferramenta_*.json')):
                 try:
                     record = ler_json(path)
-                except (OSError, ValueError):
+                except ValueError:
+                    # NOVO, flushed only at its stage's closing point: zeros mean a stage that was never accepted, which
+                    # the resumption redoes. Kept aside, never deleted.
+                    comum.afastar_danificado(path)
+                    continue
+                except OSError:
                     continue
                 if record.get('acao') == 'buscar':
                     for hit in (record.get('resultado') or {}).get('resultados', []):
@@ -1925,11 +2057,19 @@ class Conversas:
             result['arquivo'] = str((run / result['arquivo']).relative_to(self.root))
         else:
             raise ValueError('Ação não autorizada.')
-        # Persist actual tool use before returning; do not record base64 images or auth.
+        # Persist actual tool use before returning; do not record base64 images or auth. The number is reserved under the
+        # manager's lock and the file written out of it (NOVO: flushed at the stage's closing point).
         with self.lock:
             ctx['tool_number'] += 1
             path = run / 'saidas' / f'codex_ferramenta_{ctx["tool_number"]:04}.json'
-            escrever_json(path, {'acao': action, 'argumentos': limitar_argumentos(args), 'resultado': result}, exclusivo=True)
+        try:  # never creates the round's folder again (A3 of the Tranca)
+            escrever_json(path, {'acao': action, 'argumentos': limitar_argumentos(args), 'resultado': result}, exclusivo=True,
+                          classe=comum.NOVO, raiz=run)
+        except comum.RodadaAusente:
+            log.warning('A rodada %s não existe mais (apagada durante a ferramenta): a saída da ferramenta foi descartada.',
+                        run.name)
+            return result, images
+        with self.lock:
             if action != 'guardar' and result.get('estado') != 'erro_consulta':
                 ctx['pipeline'].observed(action)
             if result.get('estado') == 'erro_consulta':

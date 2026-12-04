@@ -112,6 +112,20 @@ class LimitesTest(unittest.TestCase):
                 self.assertEqual(limites.somar_dia(self.root, 5, 'redacao-1'), 12)
                 self.assertEqual(limites.dia_da_organizacao(self.root, 'redacao-1'), 5)
 
+    def test_quem_le_sem_a_trava_nao_avisa(self):
+        """R1 of the Coruja on eef3d86: a reader without the lock may catch the file in the middle of a rename on Windows; it
+        reads zero (as before) but the day does not restart, so it says nothing. Only the sum, under the lock, warns."""
+        (self.root / 'ajustes').mkdir()
+        (self.root / 'ajustes/uso_diario.json').write_bytes(bytes(84))
+        with self.assertNoLogs('vlado.limites', 'WARNING'):
+            self.assertEqual(limites.dia_da_organizacao(self.root, 'redacao-sintetica'), 0)
+            self.assertEqual(limites._total(self.root), 0)
+        with patch.object(Path, 'read_text', side_effect=PermissionError(13, 'negado (sintético)')), \
+                self.assertNoLogs('vlado.limites', 'WARNING'):
+            self.assertEqual(limites._total(self.root), 0)
+        with self.assertLogs('vlado.limites', 'WARNING'):
+            self.assertEqual(limites.somar_dia(self.root, 4), 4)
+
     def test_texto_e_argumentos_grandes_sao_truncados_com_aviso(self):
         curto = 'abc'
         self.assertEqual(limitar_texto(curto, 10), curto)
