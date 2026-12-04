@@ -38,3 +38,6 @@ test_travas_fluxos
 # Primeiro uso (item 8): cada montagem do exemplo leva cerca de 16 s no Windows; o módulo inteiro, cerca de 7 min
 # (medido em 04/12). Os testes curtos, sem montagem, ficam na rápida em test_primeiro_uso_rapido.
 test_primeiro_uso
+# Prova de modelo por etapa (Viga; passo 4, item 3): o ensaio do lote, com rodadas inteiras pelo provedor simulado, sem rede.
+# Com o classificador do item 13, o módulo inteiro levou cerca de 690 s no Windows (04/12); o job rápido do CI tem 25 min.
+test_prova_modelos
