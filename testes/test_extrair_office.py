@@ -155,6 +155,29 @@ class ExtrairOfficeTest(unittest.TestCase):
         self.assertFalse(target.exists())
         self.assertEqual(source.read_bytes(), b'nao sou um zip')
 
+    def test_falha_de_leitura_da_parte_nao_leva_o_caminho_do_servidor(self):
+        """An OSError reading a part (a disk error, a file held open) had its text, with the path of the original on the
+        server, in the refusal and in the failures shown on screen: the type and the errno's name only."""
+        source = docx(self.dir / 'sintetico_lido.docx', _p('Corpo.'),
+                      {'word/footnotes.xml': '<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>'})
+        original = zipfile.ZipFile.open
+
+        def abrir(zf, nome, *args, **kwargs):
+            if getattr(nome, 'filename', nome) in alvo:
+                raise OSError(5, 'Input/output error', str(source))
+            return original(zf, nome, *args, **kwargs)
+
+        for numero, alvo in enumerate(({'word/footnotes.xml'}, {'word/document.xml'})):
+            with self.subTest(parte=alvo), patch.object(zipfile.ZipFile, 'open', abrir):
+                result = extrair(source, 'D7', self.dir / f'f{numero}.md')
+            texto = json.dumps(result, ensure_ascii=False)
+            # The file's name stands for its path: str(OSError) quotes the path with repr, so its backslashes are doubled
+            # once there and once more in JSON on Windows.
+            for pedaco in ('sintetico_lido', 'Errno', 'Input/output'):
+                self.assertNotIn(pedaco, texto)
+            self.assertNotIn('sintetico_lido', texto)
+            self.assertIn('OSError (EIO)', texto)
+
     def test_xml_invalido_e_pacote_sem_documento_sao_corrompidos(self):
         bad = _zip(self.dir / 'xml.docx', {'word/document.xml': '<w:document'})
         self.assertEqual(extrair(bad, 'D1', self.dir / 'a.md')['recusa'], 'corrompido')

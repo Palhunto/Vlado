@@ -12,6 +12,7 @@ No network, no model calls, no XML DTD or entity resolution.
 """
 import argparse
 import datetime as _dt
+import errno
 import json
 import re
 import zipfile
@@ -128,7 +129,11 @@ class _Pacote:
         except (zipfile.BadZipFile, EOFError, OSError, RuntimeError, NotImplementedError, ValueError) as exc:
             if isinstance(exc, RuntimeError) and 'encrypted' in str(exc).lower():
                 raise Recusa('protegido', f'Parte {name} criptografada; conteúdo não extraído.') from exc
-            raise Recusa('corrompido', f'Parte {name} corrompida: {type(exc).__name__}: {str(exc)[:300]}') from exc
+            # The text of an OSError carries the path of the file on the server (the zip reads from it): the type and
+            # the errno's name only. The other errors speak of the part itself (zlib, a truncated member).
+            detalhe = (f'{type(exc).__name__} ({errno.errorcode.get(exc.errno, "sem código")})' if isinstance(exc, OSError)
+                       else f'{type(exc).__name__}: {str(exc)[:300]}')
+            raise Recusa('corrompido', f'Parte {name} corrompida: {detalhe}') from exc
         self.restante -= lido
         return b''.join(partes)
 
