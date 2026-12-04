@@ -2626,6 +2626,7 @@ class RecusasTest(ComMesa):
         import erros
         ingles = (TESTES.parent / 'interface/i18n_en.js').read_text(encoding='utf-8')
         codigos = {apagamento.VOLTA_NA_PARTIDA: 'apagamento_volta_na_partida',
+                   apagamento.INTEIRO_ATE_A_PARTIDA: 'apagamento_inteiro_ate_a_partida',
                    f'{apagamento.NADA_APAGADO} (ref. 0a1b2c3d).': 'apagamento_nao_comecou',
                    apagamento.CONFLITO_NO_APAGAR: 'apagamento_em_conflito',
                    apagamento.CONFIRMADO_SEM_CONCLUIR: 'apagamento_confirmado',
@@ -2711,7 +2712,7 @@ class RecusasTest(ComMesa):
         self.assert_inteiro_na_lixeira()
         with pasta_recusa[0], pasta_recusa[1], mock.patch.object(Path, 'unlink', preso):
             texto, aviso = self.recusada(contextlib.nullcontext(), confirmacao)
-        self.assertEqual(texto, apagamento.VOLTA_NA_PARTIDA)
+        self.assertEqual(texto, apagamento.INTEIRO_ATE_A_PARTIDA)  # nothing was set aside: the sentence does not say it was
         self.assertIn('nada foi movido e o manifesto gravado não saiu (OSError)', aviso[0])
         self.assertEqual(self.retrato(), self.antes)  # nothing was moved
         self.assertEqual([m['fase'] for m in self.manifestos()], ['renomeando'])
@@ -2720,7 +2721,7 @@ class RecusasTest(ComMesa):
         self.assert_inteiro_na_lixeira()
         self.assertEqual(apagamento.apagar(self.root, self.item['id'], confirmacao, quem='admin')['estado'], 'apagado')
 
-    def test_o_manifesto_que_nao_sai_depois_de_tudo_voltar_e_dito_como_volta_na_partida(self):
+    def test_o_manifesto_que_nao_sai_depois_de_tudo_voltar_e_dito_como_inteiro_ate_a_partida(self):
         confirmacao, renomear, remover, idas = self.token(), os.rename, Path.unlink, [0]
 
         def em_uso(origem, destino):
@@ -2737,7 +2738,8 @@ class RecusasTest(ComMesa):
         with mock.patch('apagamento.ESPERA_S', 0), mock.patch('apagamento.os.rename', side_effect=em_uso), \
                 mock.patch.object(Path, 'unlink', preso):
             texto, _ = self.recusada(contextlib.nullcontext(), confirmacao)
-        self.assertEqual(texto, apagamento.VOLTA_NA_PARTIDA)  # not the raw "[Errno 13]", and not "continua na lixeira"
+        # Not the raw "[Errno 13]", not "continua na lixeira" (it is held), and not "parte do item já tinha sido separada".
+        self.assertEqual(texto, apagamento.INTEIRO_ATE_A_PARTIDA)
         self.assertEqual(self.retrato(), self.antes)  # every root is back
         self.assertEqual([m['fase'] for m in self.manifestos()], ['renomeando'])
         self.assertTrue(apagamento.pendente(self.root, self.item))

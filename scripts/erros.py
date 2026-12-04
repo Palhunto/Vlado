@@ -59,6 +59,7 @@ PADROES: tuple[tuple[str, str], ...] = (
     ('lixeira_id_invalido', r'^Identificador da lixeira inválido'),
     ('apagamento_incompleto', r'^Não foi possível apagar tudo'),
     ('apagamento_volta_na_partida', r'^Não foi possível apagar \(arquivo em uso ou sem permissão\), e parte do item'),
+    ('apagamento_inteiro_ate_a_partida', r'^Não foi possível apagar \(arquivo em uso ou sem permissão\)\. Nada foi apagado e o item'),
     ('apagamento_nao_comecou', r'^Nada foi apagado: o servidor não conseguiu ler ou gravar um arquivo antes de começar'
                                r'.{0,200}\(ref\. (?P<ref>[0-9a-f]{8})\)'),
     ('conversa_ilegivel', r'^Nada foi apagado: há uma conversa gravada que não se lê'),

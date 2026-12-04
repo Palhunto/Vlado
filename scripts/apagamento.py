@@ -81,6 +81,11 @@ VOLTA_NA_PARTIDA = ('Não foi possível apagar (arquivo em uso ou sem permissão
                     'sido separada para apagar: ela volta à lixeira na próxima partida da Mesa. Até lá, '
                     'não restaure nem apague este item; feche os programas que usem esses arquivos e '
                     'reinicie a Mesa.')
+# With nothing set aside: only the manifest stayed, and it holds the item until the next start takes it. Until e2690a4
+# these two cases answered ``VOLTA_NA_PARTIDA``, which says that a part of the item had been set aside (N4 of the Coruja).
+INTEIRO_ATE_A_PARTIDA = ('Não foi possível apagar (arquivo em uso ou sem permissão). Nada foi apagado e o item está inteiro na '
+                         'lixeira, mas só poderá ser restaurado ou apagado depois da próxima partida da Mesa. Feche os '
+                         'programas que usem esses arquivos e reinicie a Mesa.')
 LEITURA_FALHOU = ('Falha ao ler arquivos do servidor: não deu para conferir se há um apagamento pela metade. Nada foi feito. '
                   'Tente de novo; se continuar, avise quem opera o Vlado.')
 # What the person reads when the system refuses a read or a write BEFORE anything of the item is moved: until 6d0a0a9 the
@@ -1508,7 +1513,7 @@ def apagar(root, identificador: str, confirmacao: str, *, quem: str, gerenciador
             except OSError:
                 log.warning('Apagamento definitivo %s: nada foi movido e o manifesto gravado não saiu (%s); a partida o retira.',
                             item['id'], type(exc).__name__)
-                raise ValueError(VOLTA_NA_PARTIDA) from exc
+                raise ValueError(INTEIRO_ATE_A_PARTIDA) from exc
             raise ValueError(_nada_apagado(identificador, exc, 'ao gravar o manifesto')) from exc
         try:
             for origem, destino in manifesto['raizes']:
@@ -1538,7 +1543,7 @@ def apagar(root, identificador: str, confirmacao: str, *, quem: str, gerenciador
                     # takes it. Told as that, never as the raw error of the system.
                     log.warning('Apagamento definitivo %s: tudo voltou ao lugar e o manifesto não saiu; a partida o retira.',
                                 item['id'])
-                    raise ValueError(VOLTA_NA_PARTIDA) from exc
+                    raise ValueError(INTEIRO_ATE_A_PARTIDA) from exc
             raise ValueError('Não foi possível apagar tudo (arquivo em uso ou sem permissão). '
                              'O item continua na lixeira; feche programas que usem esses arquivos e tente de novo.') from exc
         manifesto['fase'] = 'removendo'
