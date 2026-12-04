@@ -46,7 +46,7 @@ class Avisos(Base):
         os.utime(caminho, VELHO)
 
     def preparo_abandonado(self):
-        pasta = self.root / 'casos/c1/.lote_c1abandonado'
+        pasta = self.root / 'casos/c1' / ('.lote_' + 'c1' * 16)  # as comum.pasta_preparacao names it
         pasta.mkdir()
         os.utime(pasta, VELHO)
 

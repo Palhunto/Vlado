@@ -148,7 +148,8 @@ class ConsistenciaTest(Base):
         self.assertEqual(list((self.base / 'copias').glob('*')) if (self.base / 'copias').exists() else [], [])
 
     def test_pastas_de_preparo_ficam_fora_e_travam_o_backup(self):
-        for marcador in ('casos/.lote_abc', 'casos/c1/caderno/.trava', 'execucoes/c1/R001/.indice_x'):
+        # The names as the application makes them (comum.pasta_preparacao: the prefix and a uuid4().hex).
+        for marcador in ('casos/.lote_' + 'a' * 32, 'casos/c1/caderno/.trava', 'execucoes/c1/R001/.indice_' + 'b' * 32):
             pasta = self.root / marcador
             pasta.mkdir(parents=True)
             (pasta / 'parcial.json').write_text('{', encoding='utf-8')
@@ -468,6 +469,37 @@ class FilaDeExtracaoTest(Base):
         nomes = self.membros(backup.criar(self.root, self.base / 'copias2'))
         self.assertFalse([n for n in nomes if '.leitura_' in n], 'leitura privada nunca entra')
         self.assertIn(f'casos/.fila/{self.LOTE}/pedido.json', nomes)
+
+    def test_nome_que_so_comeca_como_marcador_e_dado_entra_na_copia_e_nao_faz_esperar(self):
+        """N3 of the Coruja on 153401b5, N1 on 38cbb158: a name that only begins like a marker (".trava_x.pdf",
+        ".leitura_x.pdf") is data, wherever it comes from: it is copied and makes no backup wait. Only the names the
+        application makes are markers. (The queue does not keep the name a person sends: PROVISORIO<hex>_<stem>; the
+        files here are placed by hand.)"""
+        fila, arquivos = self.monta_fila()
+        enviados = ('.trava_x.pdf', '.leitura_x.pdf', '.lote_relatorio.pdf', '.novo_' + 'b2' * 16 + '.pdf',
+                    '.restaurando-20261204T120000000000.pdf')
+        for indice, nome in enumerate(enviados, 1):
+            alvo = fila / self.LOTE / f'originais/{indice}/{nome}'
+            alvo.parent.mkdir(parents=True)
+            alvo.write_text(f'original sintético {indice}', encoding='utf-8')
+        self.assertEqual(backup._marcadores(self.root, backup.PASTAS), [], 'nenhum nome enviado faz o backup esperar')
+        nomes = self.membros(backup.criar(self.root, self.base / 'copias'))
+        for indice, nome in enumerate(enviados, 1):
+            self.assertIn(f'casos/.fila/{self.LOTE}/originais/{indice}/{nome}', nomes, nome)
+
+    def test_os_nomes_que_o_sistema_cria_continuam_marcadores(self):
+        import fila_extracao  # the image of the backup carries only backup.py: the names are tied here
+        sistema = ['.cadastro.lock', '.trava', f'{fila_extracao.LEITURA_LOCAL}4242_{"c3" * 16}',
+                   '.restaurando-20261204T120000123456', '.antiga-20261204T120000123456']
+        sistema += [f'{prefixo}{"ab" * 16}' for prefixo in ('.lote_', '.web_', '.preparacao_', '.indice_', '.r_',
+                                                           '.publicacao_', '.novo_')]
+        self.assertEqual({n for n in backup.MARCADORES if not any(s.startswith(n) for s in sistema)}, set(),
+                         'cada prefixo de MARCADORES tem aqui o nome que o sistema cria')
+        for nome in sistema:
+            self.assertTrue(backup._marcador(nome), nome)
+        for nome in ('.trava_x.pdf', '.trava.pdf', '.leitura_x.pdf', '.leitura_12_x.pdf', '.lote_relatorio.pdf',
+                     '.novo_' + 'AB' * 16, '.cadastro.lock.pdf', '.r_' + 'a' * 31):
+            self.assertFalse(backup._marcador(nome), nome)
 
     def test_fila_e_copiada_antes_dos_casos_para_um_lote_publicado_no_meio_nunca_sumir(self):
         """Se a publicação mover um lote da fila para casos/<caso> durante a cópia, ele precisa estar em um dos dois:
