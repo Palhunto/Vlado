@@ -109,7 +109,7 @@ const noOverflow = async (page, label) => {
     assert.equal(await page.locator('#mesa-ambiente').isHidden(), true, 'modo local: sem faixa de ambiente');
     result.checks.push('Modo local (sem /api/sessao): nenhuma faixa de ambiente.');
     await page.selectOption('#contexto-caso', 'alpha');
-    await page.waitForFunction(() => /alpha/.test(document.getElementById('mesa-versao').textContent));
+    await page.waitForFunction(() => /^alpha/.test(document.getElementById('mesa-versao').title));
 
     const step = name => process.stderr.write(`[qa_mobile] ${name}
 `);
@@ -149,7 +149,7 @@ const noOverflow = async (page, label) => {
     watch(page);
     await page.setViewportSize(PHONE);
     await page.goto(origin + '/?area=documentos&caso=alpha');
-    await page.waitForFunction(() => /alpha/.test(document.getElementById('mesa-versao').textContent));
+    await page.waitForFunction(() => /^alpha/.test(document.getElementById('mesa-versao').title));
     // A long session reaches the browser's 50-entry history cap (as after the width sweep).
     if (process.env.QA_MOBILE_HISTORICO) for (let i = 0; i < 60; i++) await page.evaluate(i => showArea(i % 2 ? 'codex' : 'documentos'), i);
     // 2. Back button: area, drawer, original and finding detail.

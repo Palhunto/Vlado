@@ -245,6 +245,10 @@
   const scopePanel=$('selecao-acervo');
   const svg=name=>{const s=document.createElementNS('http://www.w3.org/2000/svg','svg');s.setAttribute('viewBox','0 0 24 24');s.setAttribute('aria-hidden','true');s.classList.add('mesa-icon');const p=document.createElementNS(s.namespaceURI,'path');p.setAttribute('d',icons[name]||icons.documentos);s.append(p);return s;};
   const text=(id,value)=>{if($(id).textContent!==value)$(id).textContent=value;};
+  // A nota do cabeçalho não repete o identificador da apuração, que o seletor ao lado já nomeia: um identificador comprido (o do exemplo tem 40 caracteres)
+  // espremia o seletor. O inteiro fica no title (e na ficha de cada documento).
+  const versaoSemACaso=(corpus,caso)=>String(corpus).startsWith(`${caso}_`)?String(corpus).slice(caso.length+1):String(corpus);
+  const notaDoCabecalho=(nota,inteiro='')=>{text('mesa-versao',nota);$('mesa-versao').title=inteiro;};
   const active=()=>areaDaRota(new URL(location.href).searchParams.get('area')||'inicio');
   const current=()=>window.contextoCaso?.()||'';
   const navigate=name=>showArea(name);
@@ -339,12 +343,12 @@
     $('mesa-filtrar-documento').value='';$('mesa-filtrar-leitura').value='todos';documentTable();home();
     window.PreparoDePdf.atualizar(null);window.FontesWeb?.mostrar(null);
     window.Documentos.ocr?.definir(null,caseId);window.Documentos.limite?.definir(null);window.Documentos.origens?.definir(null);window.Documentos.sigilo.definir(null,caseId);   // sem apuração (Nova apuração) vale a versão de /api/sessao; com ela, o inventário diz se a pessoa já confirmou
-    if(!caseId){text('mesa-acervo-status','Selecione a apuração no topo da mesa.');text('mesa-versao','Documentos, achados e fontes');return;}
-    text('mesa-acervo-status','Conferindo os documentos cadastrados…');text('mesa-versao','Conferindo acervo…');
+    if(!caseId){text('mesa-acervo-status','Selecione a apuração no topo da mesa.');notaDoCabecalho('Documentos, achados e fontes');return;}
+    text('mesa-acervo-status','Conferindo os documentos cadastrados…');notaDoCabecalho('Conferindo acervo…');
     try{
       const result=await api('inventario',{caso:caseId});if(ticket!==sequence||caseId!==current())return;
-      inventory=result;window.Documentos.ocr?.definir(result,caseId);window.Documentos.limite?.definir(result);window.Documentos.origens?.definir(result);window.Documentos.sigilo.definir(result.aviso_sigilo,caseId);documentTable();home();window.PreparoDePdf.atualizar(result);window.FontesWeb?.mostrar(result);window.barraMesa.definir('documentos',result.total_documentos?String(result.total_documentos):'');text('mesa-versao',`Versão dos documentos: ${result.corpus_id}`);text('mesa-acervo-status','Os originais estão preservados; a extração não substitui a conferência.');
-    }catch(error){if(ticket===sequence){$('mesa-acervo-erro').textContent=error.message;$('mesa-acervo-erro').hidden=false;text('mesa-acervo-status','A conferência do acervo falhou. Isso não equivale a um acervo vazio.');text('mesa-versao','Acervo indisponível');}}
+      inventory=result;window.Documentos.ocr?.definir(result,caseId);window.Documentos.limite?.definir(result);window.Documentos.origens?.definir(result);window.Documentos.sigilo.definir(result.aviso_sigilo,caseId);documentTable();home();window.PreparoDePdf.atualizar(result);window.FontesWeb?.mostrar(result);window.barraMesa.definir('documentos',result.total_documentos?String(result.total_documentos):'');notaDoCabecalho(`Versão dos documentos: ${versaoSemACaso(result.corpus_id,caseId)}`,result.corpus_id);text('mesa-acervo-status','Os originais estão preservados; a extração não substitui a conferência.');
+    }catch(error){if(ticket===sequence){$('mesa-acervo-erro').textContent=error.message;$('mesa-acervo-erro').hidden=false;text('mesa-acervo-status','A conferência do acervo falhou. Isso não equivale a um acervo vazio.');notaDoCabecalho('Acervo indisponível');}}
     finally{if(ticket===sequence){loading=false;$('mesa-atualizar-acervo').disabled=false;}}
   }
   // "Pedidos e prazos": open requests whose deadline is today or has passed (same rule as "hoje" and "vencida" on the Diligências screen).

@@ -245,6 +245,8 @@ Barra fina de proporção: cota usada, achados conferidos. Altura 6, raio pílul
 | Dos quadros | altura 72; preenchimento 0 32; intervalo de 24; fundo `--theme-surface`; borda inferior 1 px `--theme-line` | caminho de volta (botão secundário "‹ Apuração", 44 px; decisão do dono, P11.7: os quadros não têm barra lateral de propósito), "Quadros" (serifa 28/600), [abas](#abas) e ações à direita | as cinco abas dos quadros |
 | Do celular | altura 60; preenchimento 0 12; intervalo de 8; fundo `--theme-sidebar`; borda inferior 1 px `--theme-line` | botão de menu (só ícone), "Apuração" (14 `--theme-muted`) sobre o nome (16/600, cortado com reticências), cota à direita ("R$ 18,40 de 50", 14 `--theme-muted`) | Pergunta no celular |
 
+**Nota da versão dos documentos** (cabeçalho, a partir de 1280 px): "Versão dos documentos: v1" / "Document version: v1", sem repetir o identificador da apuração, que o seletor já nomeia; o identificador inteiro fica no `title` e na ficha de cada documento. O seletor de apuração tem pelo menos 220 px, e é a nota que cede, quebrando a linha. Abaixo de 1280 px a nota não aparece.
+
 O estado de salvamento é anunciado a leitor de tela quando muda (W11, regra 9). Erro ao salvar: derivado, troca o ícone por ✕ em `--theme-danger` e o texto por "Não salvou. Tentando de novo".
 
 <a id="abas"></a>
