@@ -599,6 +599,44 @@ class FilaLocalTest(Base):
         self.assertNotIn(str(self.root), texto)
         self.assertEqual(interno(self.root, lote)['arquivos'][0]['tentativas'], 1)  # read once more
 
+    def test_o_coordenador_nao_para_enquanto_sobra_pasta_privada_e_para_depois_que_ela_sai(self):
+        """R1 of the Coruja on 140697c3: another program held a file of a private folder past two idle turns, and nobody
+        was sending: the folder stayed, with text, and the coordinator stopped. It now sweeps until the folder is gone."""
+        presa, = self.privadas(f'{os.getpid()}_{"9" * 32}')
+        remover, soltar = fila_extracao._remover, threading.Event()
+
+        def segura(caminho):
+            if Path(caminho) == presa and not soltar.is_set():
+                return  # as Windows refusing to delete a file another program holds
+            remover(caminho)
+        fila = self.nova_fila()
+        with mock.patch.object(fila_extracao, 'OCIOSO', 0.3), mock.patch.object(fila_extracao, '_remover', segura):
+            fila.iniciar()
+            time.sleep(1.5)  # five idle turns
+            self.assertTrue(presa.exists())
+            self.assertTrue(fila.coordenando(), 'com a pasta ainda no disco, o coordenador segue varrendo')
+            soltar.set()
+            esperar(lambda: not presa.exists(), 10)
+            esperar(lambda: not fila.coordenando(), 10)
+
+    def test_o_resultado_da_falha_que_nao_grava_nao_deixa_o_arquivo_extraindo(self):
+        """R2 of the Coruja on 140697c3: the second lost read whose resultado.json cannot be written still turns the file
+        into a failure (it used to raise before the state changed: "extraindo" with no reader)."""
+        fila = self.nova_fila()
+        pasta = self.root / 'lote-sintetico'
+        arquivo = {'indice': 0, 'estado': 'extraindo', 'tentativas': fila_extracao.MAX_TENTATIVAS - 1, 'processo': 1}
+        reg = {'dir': pasta, 'pedido': {'itens': [{'tipo': 'pdf', 'sufixo': '.pdf'}]}, 'estado': {'arquivos': [arquivo]}}
+
+        def disco_cheio(caminho, valor):
+            raise OSError(28, 'No space left on device', str(caminho))
+        with mock.patch.object(fila_extracao, '_gravar_json', disco_cheio), \
+                self.assertLogs('vlado.fila_extracao', 'WARNING') as registro:
+            fila._tentativa_perdida(reg, 0, 'A leitura terminou, mas a cópia de trabalho não pôde ser guardada.')
+        self.assertEqual((arquivo['estado'], arquivo['extracao']), ('falha', 'erro'))
+        texto = '\n'.join(registro.output)
+        self.assertIn('OSError (ENOSPC)', texto)
+        self.assertNotIn(str(pasta), texto)
+
     def test_o_coordenador_morto_e_refeito_e_o_evento_que_falha_nao_o_mata(self):
         morta = threading.Thread(target=lambda: None)
         morta.start()

@@ -587,6 +587,7 @@ class Fila:
         self._terminais = set()
         self._executores = []
         self._locais = []  # extraction threads of the local mode
+        self._sobras = False  # a private folder no live read has is still on disk: the coordinator does not stop (R1)
         self._privadas = set()  # names of the private folders of the local reads not yet handled (A1 of the Coruja on 153401b5)
         self._varrido = 0.0
         self._trava_recepcao = threading.Lock()
@@ -811,7 +812,10 @@ class Fila:
                 ocioso_desde = time.monotonic()
             elif time.monotonic() - ocioso_desde > OCIOSO:
                 with self._trava:
-                    if self._pedido:
+                    # R1 of the Coruja on 140697c3: a private folder left over (another program held a file of it past two
+                    # idle turns) carries text whose name says no apuração, so the definitive deletion never reaches it:
+                    # the coordinator goes on sweeping it every second until it is gone.
+                    if self._pedido or self._sobras:
                         self._pedido = False
                         ocioso_desde = time.monotonic()
                     else:
@@ -923,10 +927,12 @@ class Fila:
             return
         with self._trava:
             vivas = set(self._privadas)  # after the listing: a folder listed was already live before it existed
+        sobras = False
         for pasta in itens:
             if pasta.name.startswith(LEITURA_LOCAL):
                 if pasta.name not in vivas:
                     _remover(pasta)  # a read of a Mesa that fell, or of this one whose removal failed (A1, 153401b5)
+                    sobras = sobras or pasta.exists()
                 continue
             if pasta.name.startswith('.novo_') and pasta.is_dir():
                 if _idade(pasta) > 3600:
@@ -968,6 +974,7 @@ class Fila:
                 estado['estado'], mudou = 'processando', True  # files went back to the queue: read them first
             if mudou:
                 self._gravar(reg)
+        self._sobras = sobras  # R1 of the Coruja on 140697c3: the coordinator does not stop while one is left
         self._varrido = time.monotonic()
 
     def _ja_publicado(self, reg) -> bool:
@@ -1019,9 +1026,12 @@ class Fila:
             return
         with self._trava:
             vivas = set(self._privadas)  # after the listing, as in _recuperar
+        sobras = False
         for pasta in achadas:
             if pasta.name not in vivas:
                 _remover(pasta)
+                sobras = sobras or pasta.exists()
+        self._sobras = sobras
 
     def _soltar_privado(self, privado, prazo=0.0) -> bool:
         """Remove a read's private folder, trying again for ``prazo`` seconds, and forget it: what is still there is left
@@ -1126,8 +1136,7 @@ class Fila:
                 # once, as a read that did not finish; the type and the errno to the log, never the path.
                 log.warning('Fila de extração: o resultado do arquivo %s do lote %s não foi guardado (%s); o arquivo volta '
                             'à fila.', indice, lote, _tipo_e_errno(exc))
-                self._tentativa_perdida(reg, indice, 'A leitura terminou, mas a cópia de trabalho não pôde ser guardada; '
-                                                     'o arquivo é lido de novo.')
+                self._tentativa_perdida(reg, indice, 'A leitura terminou, mas a cópia de trabalho não pôde ser guardada.')
                 self._gravar(reg)
                 return
             extracao = (mensagem['resultado'] or {}).get('estado')
@@ -1240,9 +1249,15 @@ class Fila:
             return
         item = reg['pedido']['itens'][indice]
         mensagem = f'{motivo} Tentativas: {arquivo["tentativas"]}. O original está preservado; a extração ficou pendente.'
-        _gravar_json(reg['dir'] / f'derivados/{indice}/resultado.json',
-                     {'resultado': cadastro.resultado_sem_extracao(item['tipo'], item['sufixo'], mensagem),
-                      'derivado': None})
+        try:
+            _gravar_json(reg['dir'] / f'derivados/{indice}/resultado.json',
+                         {'resultado': cadastro.resultado_sem_extracao(item['tipo'], item['sufixo'], mensagem),
+                          'derivado': None})
+        except OSError as exc:
+            # R2 of the Coruja on 140697c3: the state changes all the same. A file left "extraindo" with no reader kept
+            # its batch "processando" until the Mesa opened again; the publication takes a file without resultado.json.
+            log.warning('Fila de extração: o resultado da falha do arquivo %s não foi guardado (%s); o arquivo fica em '
+                        'falha.', indice, _tipo_e_errno(exc))
         arquivo.update(estado='falha', extracao='erro', etapa=None, motivo=motivo)
 
     def _publicar_prontos(self):
