@@ -491,6 +491,14 @@
     }
     limitations();
   }
+  // O servidor não mostra a mensagem que cita fonte que a conversa não conhece, e a rodada segue (camada e): sai só o cartão desse item, com os pedaços já mostrados
+  function descartarMensagem(id) {
+    const record = messageMap.get(id); if (!record) return;
+    const comFoco = record.card.contains(document.activeElement);
+    record.card.remove(); messageMap.delete(id);
+    if (comFoco) record.owner.progress.focus({preventScroll: true});
+    limitations();
+  }
   async function openOriginal(hit, trigger) {
     trigger.disabled = true;
     const caso = $('codex-caso').value;
@@ -553,6 +561,7 @@
       window.mostrarComparativo(panel,data,chatId);owner.answers.append(panel);
     } else if (event.tipo === 'delta') agentMessage(data.item, data.texto, true, '', data.rodada);
     else if (event.tipo === 'estado' && data.situacao === 'retida') descartarParciais();
+    else if (event.tipo === 'mensagem_descartada') descartarMensagem(data.item);
     else if (event.tipo === 'resposta') {
       agentMessage(data.item, data.texto, false, data.fase, data.rodada,
         {publicada:data.publicada, arquivo:data.arquivo, sha256:data.sha256, etapa:data.etapa});
