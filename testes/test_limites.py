@@ -138,6 +138,60 @@ class LimitesTest(unittest.TestCase):
         self.assertLessEqual(len(json.dumps(grande, ensure_ascii=False)), 8500)
 
 
+class FreioSemEventoTest(unittest.TestCase):
+    """N1 of the Coruja on b73342c: as the limits' brake (R1, a1fe16b5), the other stops never depend on an event being
+    written (disk full, a locked events file): the stage's 10 minutes, the run's unexpected failure and the interruption
+    that fails stop the conversation all the same, and the event that failed becomes a warning or a line in the log."""
+
+    def setUp(self):
+        integracao.CodexIntegrationTest.setUp(self)
+
+    start = integracao.CodexIntegrationTest.start
+
+    def sem_evento(self, tipos=('erro', 'aviso')):
+        real = self.manager._event
+
+        def evento(identifier, kind, data):
+            if kind in tipos:
+                raise OSError(28, 'Sem espaço no disco (sintético)')
+            return real(identifier, kind, data)
+        return patch.object(self.manager, '_event', evento)
+
+    def estado(self, identifier):
+        meta = self.manager.contexts[identifier]['meta']
+        return meta['estado'], (meta.get('situacao') or {}).get('causa')
+
+    def test_o_teto_de_tempo_da_etapa_para_mesmo_sem_evento(self):
+        import codex_apuracao
+        with patch.object(codex_apuracao, 'PRAZO_ETAPA', 0.5), self.sem_evento(),                 self.assertLogs('vlado.conversas', 'WARNING'):
+            identifier = self.start()
+            esperar(lambda: self.manager.contexts[identifier]['meta']['estado'] not in ACTIVE, 15)
+        self.assertEqual(self.estado(identifier), ('erro', 'tempo_etapa'))
+        self.assertTrue(any(method == 'turn/interrupt' for method, _ in self.manager.rpc.calls))
+
+    def test_a_falha_inesperada_da_execucao_para_mesmo_sem_evento(self):
+        with patch.object(self.manager, '_execute_stages', side_effect=RuntimeError('Falha sintética.')), \
+                self.sem_evento(), self.assertLogs('vlado.conversas', 'WARNING'):
+            identifier = self.manager.perguntar({'caso': 'alpha', 'pergunta': 'Pergunta técnica sintética.'})['conversa']
+            esperar(lambda: self.manager.contexts[identifier]['meta']['estado'] not in ACTIVE, 15)
+        self.assertEqual(self.estado(identifier)[0], 'erro')
+
+    def test_a_interrupcao_que_falha_encerra_mesmo_sem_evento(self):
+        from inferencia_api import ErroIA
+        identifier = self.start()
+        rpc = self.manager.rpc
+        real_call = rpc.call
+
+        def call(method, params=None):
+            if method == 'turn/interrupt':
+                raise ErroIA('Falha sintética ao interromper.')
+            return real_call(method, params)
+        with patch.object(rpc, 'call', call), self.sem_evento(), self.assertLogs('vlado.conversas', 'WARNING'):
+            self.manager._interrupt(identifier)
+        self.assertEqual(self.estado(identifier)[0], 'erro')
+        self.assertNotIn(self.manager.contexts[identifier]['meta']['estado'], ACTIVE)
+
+
 class LimitesConversaTest(unittest.TestCase):
     def setUp(self):
         integracao.CodexIntegrationTest.setUp(self)

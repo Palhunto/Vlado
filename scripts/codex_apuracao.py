@@ -50,6 +50,7 @@ LIMITE_ARGUMENTOS = 8_000    # characters of tool arguments kept in the round's 
 # Seconds a question waits for a cadastro in progress before freezing (it holds no other lock
 # meanwhile; cancelling or shutting the Mesa down stops the wait).
 ESPERA_CONGELAMENTO = 600
+PRAZO_ETAPA = 600  # seconds of one stage's turn (CAUSAS_ERRO['tempo_etapa'])
 # Management holds Conversas.lock while it waits for the cadastro lock: keep that wait short.
 ESPERA_GESTAO = 10
 RETOMAVEIS = ('interrompido', 'erro', 'sem_cota', 'incompleto', 'cancelado')
@@ -1428,17 +1429,19 @@ class Conversas:
             self._execute_stages(identifier, question, rpc)
         except trava_cadastro.TravaInterrompida as exc:
             # Cancelled, or the Mesa is shutting down, while waiting to freeze: nothing was frozen.
-            self._event(identifier, 'aviso', evento_curado(seguro(exc)))  # fixed texts of TravaInterrompida
+            self._evento_ou_aviso(identifier, 'aviso', evento_curado(seguro(exc)))  # fixed texts of TravaInterrompida
             self._finish(identifier, 'interrompido')
         except Exception as exc:
+            # N1 (Coruja on b73342c), as the R1 of the limits: stop first, the event after it and never able to stop the
+            # stop (one that fails becomes a warning, or a line in the log).
             falha = registrar_falha(exc)
-            self._event(identifier, 'erro', falha)
             self._registrar_causa(ctx, getattr(exc, 'codigo', None), f"{falha['mensagem']} [ref {falha['ref']}]")
             if ctx['meta'].get('turn_id') and self.rpc and not self.rpc.closed:
                 try:
                     self.rpc.call('turn/interrupt', {'threadId': ctx['meta']['thread_id'], 'turnId': ctx['meta']['turn_id']})
                 except ErroIA:
                     self.rpc.close()
+            self._evento_ou_aviso(identifier, 'erro', falha)
             self._finish(identifier, 'erro')
 
     def _execute_stages(self, identifier, question, rpc):
@@ -1503,15 +1506,17 @@ class Conversas:
                         self._save(identifier)
                 if ctx.get('cancel'):
                     self._interrupt(identifier)
-                deadline = time.monotonic() + 600
+                deadline = time.monotonic() + PRAZO_ETAPA
                 while not ctx['turn_done'].wait(0.2):
                     if rpc.closed or self.stopping or not ctx['busy']:
                         return
                     if time.monotonic() >= deadline:
-                        self._event(identifier, 'erro', evento_curado('Tempo máximo de 10 minutos para esta etapa excedido; saídas parciais preservadas.'))
+                        # N1 (Coruja on b73342c): the stop first; the event after it, never able to stop the stop.
                         self._registrar_causa(ctx, 'tempo_etapa')
                         ctx['cancel'] = True
                         self._interrupt(identifier)
+                        self._evento_ou_aviso(identifier, 'erro', evento_curado(
+                            'Tempo máximo de 10 minutos para esta etapa excedido; saídas parciais preservadas.'))
                         self._finish(identifier, 'erro')
                         return
                 turn = ctx.get('turn_result') or {'status': 'interrupted'}
@@ -2038,8 +2043,8 @@ class Conversas:
         if ctx['meta'].get('turn_id'):
             try:
                 self._start().call('turn/interrupt', {'threadId': ctx['meta']['thread_id'], 'turnId': ctx['meta']['turn_id']})
-            except ErroIA as exc:
-                self._event(identifier, 'erro', registrar_falha(exc))
+            except ErroIA as exc:  # N1 (Coruja on b73342c): the event can never keep the conversation from ending
+                self._evento_ou_aviso(identifier, 'erro', registrar_falha(exc))
                 self._finish(identifier, 'erro')
 
     @contextmanager
