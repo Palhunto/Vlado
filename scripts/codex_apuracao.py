@@ -685,6 +685,11 @@ class Conversas:
                 related = meta['caso'] == case and (tipo != 'conversa' or meta['id'] == chat)
                 if related and (ctx.get('busy') or meta['estado'] in ACTIVE):
                     raise ValueError('Há uma execução em andamento. Cancele-a e aguarde o encerramento antes de mover para a lixeira.')
+            if tipo == 'caso' and fila_extracao.pendentes(self.root, case):
+                # A batch still being read would be refused when the reading ends, because its case is in the trash, and
+                # the case would come back from the trash without the document. Under the cadastro lock, as the batch is
+                # published; one received in this very instant is not seen yet, and is refused at its end as before.
+                raise ValueError(lixeira.LEITURA_EM_ANDAMENTO)
             title = selected['titulo'] if tipo == 'conversa' else (run if tipo == 'rodada' else entry.get('titulo', case))
             item = lixeira.adicionar(self.root, tipo, case, title,
                                      conversa=chat if tipo == 'conversa' else None,

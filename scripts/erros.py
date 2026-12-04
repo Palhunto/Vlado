@@ -35,6 +35,7 @@ PADROES: tuple[tuple[str, str], ...] = (
     ('conversa_em_execucao', r'^(Esta conversa está em execução|Esta conversa já tem uma execução ativa|'
                              r'A conversa de origem está em execução)'),
     ('execucao_em_andamento', r'^Há uma execução em andamento'),
+    ('leitura_em_andamento', r'^Há arquivos desta apuração ainda sendo lidos'),
     ('conversa_concluida', r'^Esta pergunta já foi concluída e publicada'),
     ('conversa_nao_retomavel', r'^(Esta conversa não tem uma execução interrompida|A pergunta não chegou a ser congelada|'
                                r'A etapa \w+ publicou a revisão)'),
@@ -66,6 +67,7 @@ PADROES: tuple[tuple[str, str], ...] = (
     ('apagamento_confirmado', r'^O apagamento foi confirmado e não volta atrás'),
     ('apagamento_incerto', r'^Não deu para concluir o apagamento, e não se sabe'),
     ('apagamento_pendente', r'^Um apagamento definitivo desta apuração ficou pela metade'),
+    ('leitura_em_curso', r'^Nada foi apagado: há arquivos enviados a esta apuração'),
     ('conferencia_sem_original', r'^Para marcar “Conferida no original”'),
     ('falha_leitura', r'^Falha ao ler arquivos do servidor'),
     # Evidence boards (hipoteses, linha_tempo, comparador, mapa_relacoes via rotas_evidencia).

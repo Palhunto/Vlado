@@ -40,6 +40,13 @@ def conferir_disponivel(root, caso, **scope):
         raise ValueError('Este item está na lixeira. Restaure-o em Gerenciar para continuar.')
 
 
+# A case does not go to the trash while files sent to it are still being read (the Coruja's finding, measured, 04/12/2026):
+# the batch would be refused when its reading ends, because its case is in the trash, and the case would come back from
+# the trash without the document. Who sends the case there refuses it (Conversas.gerenciar), as the question waits.
+LEITURA_EM_ANDAMENTO = ('Há arquivos desta apuração ainda sendo lidos. Aguarde a leitura terminar antes de mover a apuração '
+                        'para a lixeira.')
+
+
 def validar(tipo, caso, conversa=None, rodada=None):
     if not isinstance(caso, str) or not re.fullmatch(ID_CASO, caso):
         raise ValueError('Identificador de apuração inválido.')

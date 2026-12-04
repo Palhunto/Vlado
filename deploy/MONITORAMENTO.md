@@ -217,6 +217,14 @@ confiáveis que a Mesa recebe **sempre começa por ela**: a rede só tem o Caddy
   conferir o item ou ao gravar o manifesto), o tipo do erro e o nome do número (`EACCES`, `ENOSPC`, `EIO`); o caminho que o erro
   traz não é gravado, porque leva o id da apuração. Nada foi movido nem apagado: o item segue na lixeira, sem pendência, e a
   pessoa tenta de novo depois de a causa ser resolvida.
+- **Apagamento definitivo à espera da leitura:** com um envio da apuração ainda na fila de extração, o apagamento definitivo
+  dela e a consulta do que seria apagado são recusados com "Nada foi apagado: há arquivos enviados a esta apuração que ainda
+  estão sendo lidos...", e o log (`vlado.apagamento`) guarda `Apagamento definitivo <item> recusado: o lote <lote> da apuração
+  <caso> ainda está na fila de extração (<estado>)`, sem nome de arquivo. Passa sozinho: a leitura termina, o lote é recusado
+  (a apuração está na lixeira) e o apagamento pedido de novo o leva junto. Se continuar, o lote ficou parado no meio da leitura
+  (veja `casos/.fila/<lote>/estado.json`): reinicie a Mesa, que retoma a fila ao partir. A linha `o lote <lote> da fila de
+  extração não tem plano que se leia` diz que o apagamento deixou esse lote onde estava, por não saber de qual apuração é; a
+  própria fila remove os lotes que não lê quando volta a trabalhar.
 - **Registro bruto das consultas ao índice:** cada busca, leitura de contexto e cobertura grava um JSON em
   `execucoes/<caso>/<rodada>/saidas/consultas_sqlite/` (é o registro editorial das consultas, que o AGENTS.md manda preservar).
   Ele **continua guardando o texto da busca e as passagens devolvidas**: mora dentro da pasta da rodada, com o mesmo acesso, o mesmo

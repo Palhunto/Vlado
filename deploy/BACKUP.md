@@ -198,6 +198,9 @@ Restaurar um lote pendente faz a Mesa processá-lo de novo, sem dano (publicar d
 - **Depois de publicado**, `pedido.json`, `estado.json` e `resposta.json` ficam 24 h na fila e vão junto: são pequenos.
 - **Custo:** originais e cópias de trabalho de lotes pendentes entram no arquivo do backup; com muitos envios grandes
   ao mesmo tempo, o backup daquela hora fica maior (e um arquivo que muda durante a leitura vira aviso no manifesto, não falha).
+- **Lixeira e apagamento definitivo:** a apuração só vai para a lixeira depois que a leitura dos envios dela termina, e o
+  apagamento definitivo da apuração leva junto os lotes dela que ficaram na fila (com os nomes dos arquivos enviados). Os
+  backups feitos antes continuam com eles até a retenção vencer, como o resto da apuração.
 
 Quem quiser incluir as chaves de API precisa montar `segredos` no serviço e definir `VLADO_BACKUP_INCLUIR_SEGREDOS=1`
 (decisão consciente; o manifesto registra `segredos_incluidos`).

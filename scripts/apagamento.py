@@ -6,6 +6,13 @@ recusa execuções ativas e remove somente dentro da raiz do projeto, sem seguir
 ou junções. O registro de apagamento (lixeira/apagamentos.jsonl, somente acréscimo) guarda
 identificadores, contagens e bytes; nunca conteúdo de documentos nem títulos.
 
+**Fila de extração.** Um envio fica em ``casos/.fila/<lote>/`` desde que é recebido até pelo menos 24 horas
+depois de lido: o plano e o estado guardam os nomes dos arquivos, e durante a leitura a pasta guarda os
+próprios arquivos. A apuração inteira leva os lotes dela que não estão em curso (publicados, recusados ou de
+estado que não se lê), pela quarentena como o resto. Com um lote dela em curso, o apagamento é recusado antes
+de mover qualquer coisa (``LEITURA_EM_CURSO``): a fila ainda escreve ali. Mandar a apuração à lixeira já é
+recusado enquanto houver lote pendente (``Conversas.gerenciar``, ``lixeira.LEITURA_EM_ANDAMENTO``).
+
 **Quarentena** (a Mesa segue respondendo durante um apagamento grande). Sob as travas (a de cadastro
 e a das conversas) só o que é rápido: conferir o item e o alcance e renomear cada raiz para
 ``<casos|conversas|execucoes>/.apagando/<item>/<n>``, no mesmo volume (no Compose cada pasta é um
@@ -52,6 +59,12 @@ VOLUMES = ('casos', 'conversas', 'execucoes')
 # nothing is read to list them, and the one that is not there is no root of the deletion. The card's temporary file has
 # a fixed name with no id (``.ficha.tmp``): it is of no case, and no deletion takes it.
 DE_APOIO = ('casos/.aviso_sigilo', 'casos/.livro')
+# The extraction queue (fila_extracao.PASTA, in the volume of the cases): one folder by batch sent, of the case its plan
+# names. The names are the queue's, and a test holds them equal: the queue's module is not imported here, because it
+# brings the whole registration with it, and this module reads identities only.
+FILA = 'casos/.fila'
+ID_LOTE = r'[0-9a-f]{32}'
+LOTES_TERMINADOS = ('publicado', 'falha')
 log = logging.getLogger('vlado.apagamento')
 _remocoes: dict = {}  # (root, item) -> thread removing its quarantine
 _remocoes_trava = threading.Lock()
@@ -77,6 +90,8 @@ NADA_APAGADO = ('Nada foi apagado: o servidor não conseguiu ler ou gravar um ar
                 'lixeira como estava. Tente de novo; se continuar, avise quem opera o Vlado')
 FERRAMENTA_EM_CURSO = ('Nada foi apagado: uma análise desta apuração já parou, mas a última consulta dela aos documentos ainda está '
                        'terminando. Aguarde alguns instantes e tente de novo. Se continuar, avise quem opera o Vlado.')
+LEITURA_EM_CURSO = ('Nada foi apagado: há arquivos enviados a esta apuração que ainda estão sendo lidos. Aguarde a leitura '
+                    'terminar e tente de novo. Se continuar, avise quem opera o Vlado.')
 PENDENTE = ('Um apagamento definitivo desta apuração ficou pela metade, e até ele se resolver não é possível restaurar nem '
             'apagar este item. Feche os programas que usem esses arquivos e reinicie a Mesa. Se depois de reiniciar continuar, '
             'quem opera o Vlado precisa conferir a quarentena')
@@ -109,6 +124,8 @@ def _categoria(partes: tuple[str, ...]) -> str:
         return 'conversas'
     if raiz == 'casos':
         resto = partes[2:]
+        if partes[1:2] == (FILA.split('/')[1],):  # casos/.fila/<lote>/...: what was sent and its readings, while they are there
+            return resto[1] if len(resto) > 2 and resto[1] in ('originais', 'derivados') else 'corpus'
         if resto[:1] == ('cadastros',) and len(resto) > 3 and resto[2] in ('originais', 'derivados'):
             return resto[2]
         return {'caderno': 'caderno', 'diligencias': 'diligencias', 'apuracao': 'notas',
@@ -203,6 +220,64 @@ def _conversas_do_caso(root: Path, caso: str) -> list[dict]:
     return metas
 
 
+def _lotes_da_fila(root: Path, caso: str) -> tuple[list[str], dict[str, str]]:
+    """The batches of ``caso`` in the extraction queue, by id: ``(the ones that go with it, {the ones in course: state})``.
+
+    An upload lives in ``casos/.fila/<lote>/`` from the moment it is received until at least 24 hours after it was read:
+    the plan says whose it is and names its files (``pedido.json``), the state names them too (``estado.json``), and while
+    it is read the folder holds the files themselves. None of it is under the case's folder, and no deletion saw it: the
+    case was "apagado" with the file sent still whole in the queue (the Coruja's finding, measured, 04/12/2026).
+
+    In course: the state is read and is not a final one. The queue is writing there, or will at its next start, and
+    nothing is moved from under it: the deletion waits (``LEITURA_EM_CURSO``). Every other batch of the case goes with it:
+    the one that ended (published or refused), and the one whose state does not read. A coordinator that is alive
+    rewrites the state whole, by a swap of the file, so a state that does not read is of a batch nobody is working on.
+
+    The batch whose plan does not read is of no case anyone can tell: it stays with the queue, which removes at its
+    start the ones it cannot read, and the log says so. A link is never a batch. What the system does not let be listed
+    or read is an OSError, never "no batch": the swap of a state, for a moment on Windows, is one of them."""
+    pasta = dentro(root, FILA)
+    try:
+        with os.scandir(pasta) as itens:
+            nomes = sorted(item.name for item in itens if re.fullmatch(ID_LOTE, item.name) and not item.is_symlink()
+                           and not getattr(item, 'is_junction', lambda: False)() and item.is_dir(follow_symlinks=False))
+    except FileNotFoundError:
+        if os.path.lexists(root / FILA):  # not `pasta`, resolved: a link with no target is not "no queue"
+            raise
+        return [], {}
+    terminados, em_curso = [], {}
+    for nome in nomes:
+        try:
+            de_quem = ler_json(pasta / nome / 'pedido.json')['caso']
+        except (FileNotFoundError, NotADirectoryError, ValueError, KeyError, TypeError, RecursionError) as exc:
+            log.warning('Apagamento definitivo: o lote %s da fila de extração não tem plano que se leia (%s). Não se sabe de '
+                        'qual apuração é: fica com a fila, que o remove ao partir.', nome, type(exc).__name__)
+            continue
+        if de_quem != caso:
+            continue
+        try:
+            estado = ler_json(pasta / nome / 'estado.json')['estado']
+        except (FileNotFoundError, NotADirectoryError, ValueError, KeyError, TypeError, RecursionError):
+            estado = None
+        if isinstance(estado, str) and estado not in LOTES_TERMINADOS:
+            em_curso[nome] = estado if re.fullmatch(r'[a-z_]{1,24}', estado) else 'estado fora do esperado'
+        else:
+            terminados.append(nome)
+    return terminados, em_curso
+
+
+def _raizes_da_fila(root: Path, item: dict) -> list[str]:
+    """The roots the whole case takes from the extraction queue: its batches that are not in course. With one in
+    course, nothing of the case is deleted yet; the log names the batch and its state, for whoever operates the Mesa."""
+    terminados, em_curso = _lotes_da_fila(root, item['caso'])
+    for lote, estado in em_curso.items():
+        log.warning('Apagamento definitivo %s recusado: o lote %s da apuração %s ainda está na fila de extração (%s).',
+                    item['id'], lote, item['caso'], estado)
+    if em_curso:
+        raise ValueError(LEITURA_EM_CURSO)
+    return [f'{FILA}/{lote}' for lote in terminados]
+
+
 def _escopo(root: Path, item: dict) -> dict:
     """Define pastas, conversas e rodadas do item. Lê apenas identidades, nunca documentos."""
     tipo, caso = item['tipo'], item['caso']
@@ -211,6 +286,7 @@ def _escopo(root: Path, item: dict) -> dict:
     if tipo == 'caso':
         raizes += [f'casos/{caso}', *(f'{pasta}/{caso}.json' for pasta in DE_APOIO), f'execucoes/{caso}']
         conversas = [m['id'] for m in metas]
+        raizes += _raizes_da_fila(root, item)  # its batches in the extraction queue; refused while one is in course
     elif tipo == 'conversa':
         conversa = item['conversa']
         meta = next((m for m in metas if m['id'] == conversa), {})
@@ -404,7 +480,8 @@ def _origens_do_item(item: dict) -> str:
         raise ValueError('caso do item fora do formato')
     if tipo == 'caso':
         de_apoio = rf'casos/\.(?!{QUARENTENA[1:]}/)[a-z_]{{1,40}}/{caso}\.json'  # one file by case, as the notice of secrecy
-        return rf'(?:casos|execucoes)/{caso}|{de_apoio}|conversas/{lixeira.ID_CONVERSA}'
+        da_fila = rf'{re.escape(FILA)}/{ID_LOTE}'  # a batch of the queue: whose it is stands in its plan, so only the form
+        return rf'(?:casos|execucoes)/{caso}|{de_apoio}|{da_fila}|conversas/{lixeira.ID_CONVERSA}'
     if tipo == 'conversa' and re.fullmatch(lixeira.ID_CONVERSA, item['conversa']):
         return rf'execucoes/{caso}/{lixeira.ID_RODADA}|conversas/{item["conversa"]}'
     if tipo == 'rodada' and re.fullmatch(lixeira.ID_RODADA, item['rodada']):
