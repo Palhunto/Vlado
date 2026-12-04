@@ -675,6 +675,26 @@ class ConversaDanificadaTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'queda de energia'):
             self.manager._get(self.ids[1])
 
+    def test_a_danificada_tem_a_data_aproximada_do_indice_e_so_ela(self):
+        """The Lume's request (04/12): the damaged conversation's created_at comes from its mark in the case's index,
+        marked as approximate; a readable conversation keeps its own date, with no such mark."""
+        from datetime import datetime, timezone
+        zerar(self.ruim)
+        marca = self.root / 'conversas' / '.por_caso' / 'caso_a' / self.ids[1]
+        quando = datetime(2026, 11, 20, 14, 30, tzinfo=timezone.utc).timestamp()
+        os.utime(marca, (quando, quando))
+        with self.assertLogs('vlado.conversas', 'WARNING'):
+            conversas = {c['id']: c for c in self.manager.listar('caso_a', None)['conversas']}
+        danificada, legivel = conversas[self.ids[1]], conversas[self.ids[0]]
+        self.assertEqual((danificada['estado'], danificada['criada_em_utc'], danificada['criada_em_aproximada']),
+                         ('danificada', '2026-11-20T14:30:00+00:00', True))
+        self.assertEqual(legivel['criada_em_utc'], '2026-12-03T00:00:00+00:00')
+        self.assertNotIn('criada_em_aproximada', legivel)
+        marca.unlink()  # no mark to read: no date at all, and no mark of approximation
+        with self.assertLogs('vlado.conversas', 'WARNING'):
+            conversas = {c['id']: c for c in self.manager.listar('caso_a', None)['conversas']}
+        self.assertNotIn(self.ids[1], conversas)  # without its index mark it is not known to be of this case
+
     def test_com_uma_conversa_danificada_so_a_apuracao_inteira_vai_a_lixeira(self):
         """The Maestro's decision on the Tranca's apagamento-fecho (04/12): a damaged conversation without a readable copy
         stops moving a part of its case to the trash (nothing changes), but not the whole case: the damaged one goes with it

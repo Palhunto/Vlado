@@ -444,6 +444,17 @@ def _conversa_no_caso(root, caso, identificador) -> bool:
     return (_pasta_do_indice(root) / caso / identificador).is_file()
 
 
+def _criada_pelo_indice(root, caso, identificador):
+    """When a damaged conversation was created, by the date of its mark in the case's index (written when it is created;
+    the Lume's request, 04/12). Approximate, never an exact date: a conversation from before the index got its mark at
+    the first export. None when the mark cannot be read."""
+    try:
+        instante = (_pasta_do_indice(root) / caso / identificador).stat().st_mtime
+    except OSError:
+        return None
+    return datetime.fromtimestamp(instante, timezone.utc).isoformat()
+
+
 def ler_eventos(arquivo: Path) -> list:
     """The conversation's events (eventos.jsonl, appended without fsync). A power loss can leave its tail with zero bytes or
     a cut line: that tail is dropped and the file rewritten without it (a tail that is not only zeros is kept as
@@ -826,9 +837,11 @@ class Conversas:
                 log.warning('Conversa %s ilegível na lista: %s', path.parent.name, exc)
                 if dono is None and _conversa_no_caso(self.root, caso, path.parent.name) and not lixeira.excluido(
                         self.root, caso, conversa=path.parent.name, itens=removed):
+                    criada = _criada_pelo_indice(self.root, caso, path.parent.name)
                     result.append({'id': path.parent.name, 'caso': caso, 'titulo': None, 'corpus_id': None,
-                                   'estado': 'danificada', 'criada_em_utc': None, 'rodadas': [], 'situacao': None,
-                                   'retomavel': False, 'pergunta': None, 'rodada': None, 'custos': None})
+                                   'estado': 'danificada', 'criada_em_utc': criada, 'rodadas': [], 'situacao': None,
+                                   'retomavel': False, 'pergunta': None, 'rodada': None, 'custos': None,
+                                   **({'criada_em_aproximada': True} if criada else {})})  # the screen: never exact
                 continue
             if dono is not None and meta.get('dono') != dono:
                 continue
