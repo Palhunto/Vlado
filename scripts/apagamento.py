@@ -77,10 +77,12 @@ CONFIRMADO_SEM_CONCLUIR = ('O apagamento foi confirmado e não volta atrás, mas
                            'partida da Mesa. Até lá o item aparece pendente na lixeira e não se restaura.')
 FALHA_SEM_SABER = ('Não deu para concluir o apagamento, e não se sabe se ele chegou a ser confirmado. Na próxima partida da Mesa o item '
                    'volta inteiro à lixeira ou o apagamento se conclui. Até lá ele aparece pendente e não se restaura.')
+# The three sentences that tell the person to restart the Mesa (this one, the next and ``PENDENTE``) end the same way: in
+# the hosted installation the restart is not hers to do, and they stopped there (sentence review of 04/12/2026).
 VOLTA_NA_PARTIDA = ('Não foi possível apagar (arquivo em uso ou sem permissão), e parte do item já tinha '
                     'sido separada para apagar: ela volta à lixeira na próxima partida da Mesa. Até lá, '
-                    'não restaure nem apague este item; feche os programas que usem esses arquivos e '
-                    'reinicie a Mesa.')
+                    'não restaure nem apague este item. Feche os programas que usem esses arquivos e '
+                    'reinicie a Mesa; se isso não cabe a você, avise quem opera o Vlado.')
 # With nothing set aside: only the manifest stayed, and it holds the item until the next start takes it. Until e2690a4
 # these two cases answered ``VOLTA_NA_PARTIDA``, which says that a part of the item had been set aside (N4 of the Coruja).
 INTEIRO_ATE_A_PARTIDA = ('Não foi possível apagar (arquivo em uso ou sem permissão). Nada foi apagado e o item está inteiro na '
@@ -99,8 +101,8 @@ FERRAMENTA_EM_CURSO = ('Nada foi apagado: uma análise desta apuração já paro
 LEITURA_EM_CURSO = ('Nada foi apagado: há arquivos enviados a esta apuração que ainda estão sendo lidos. Aguarde a leitura '
                     'terminar e tente de novo. Se continuar, avise quem opera o Vlado.')
 PENDENTE = ('Um apagamento definitivo desta apuração ficou pela metade, e até ele se resolver não é possível restaurar nem '
-            'apagar este item. Feche os programas que usem esses arquivos e reinicie a Mesa. Se depois de reiniciar continuar, '
-            'quem opera o Vlado precisa conferir a quarentena')
+            'apagar este item. Feche os programas que usem esses arquivos e reinicie a Mesa; se isso não cabe a você, avise '
+            'quem opera o Vlado. Se depois de reiniciar continuar, quem opera o Vlado precisa conferir a quarentena')
 
 
 def _eh_link(path: Path) -> bool:

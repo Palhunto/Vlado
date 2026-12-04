@@ -2647,6 +2647,28 @@ class RecusasTest(ComMesa):
                 self.assertIn(f'    {codigo}: "', ingles)
         self.assertIn('(ref. {ref})."', next(l for l in ingles.splitlines() if l.startswith('    apagamento_nao_comecou: "')))
 
+    def test_as_recusas_que_mandam_reiniciar_dizem_o_que_faz_quem_nao_reinicia_a_mesa(self):
+        """Three refusals tell the person to restart the Mesa. In the hosted installation that is not hers to do, and two of
+        them stopped there (sentence review of 04/12/2026). The three say the same way out, with the same words, in
+        Portuguese and in English; and no sentence of the deletion tells to restart without it."""
+        ingles = (TESTES.parent / 'interface/i18n_en.js').read_text(encoding='utf-8').splitlines()
+        saida = 'reinicie a Mesa; se isso não cabe a você, avise quem opera o Vlado.'
+        saida_en = 'restart the Mesa; if that is not yours to do, tell whoever operates Vlado.'
+        for texto, codigo in ((apagamento.VOLTA_NA_PARTIDA, 'apagamento_volta_na_partida'),
+                              (apagamento.INTEIRO_ATE_A_PARTIDA, 'apagamento_inteiro_ate_a_partida'),
+                              (apagamento.PENDENTE, 'apagamento_pendente')):
+            with self.subTest(codigo=codigo):
+                self.assertEqual(texto.count(saida), 1)
+                self.assertEqual(next(l for l in ingles if l.startswith(f'    {codigo}: "')).count(saida_en), 1)
+        for nome, texto in vars(apagamento).items():
+            if nome.isupper() and isinstance(texto, str) and 'reinicie a Mesa' in texto:
+                with self.subTest(frase=nome):
+                    self.assertEqual(texto.count('reinicie a Mesa'), texto.count(saida))
+        for linha in ingles:
+            if linha.startswith('    apagamento_') and 'restart the Mesa' in linha:
+                with self.subTest(ingles=linha.split(':')[0].strip()):
+                    self.assertEqual(linha.count('restart the Mesa'), linha.count(saida_en))
+
     def test_n3_a_quarentena_que_nao_se_ve_nao_e_a_que_tem_algo(self):
         pasta = self.root.resolve() / 'conversas' / apagamento.QUARENTENA / self.item['id']
         relativo = f'conversas/{apagamento.QUARENTENA}/{self.item["id"]}'
