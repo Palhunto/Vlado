@@ -357,7 +357,10 @@ window.Quadros.formularios = (() => {
     const tipo = campo('Tipo de relação', tipoIn, {maximo: 120}); tipo.append(lista);
     const descricao = campo('Descrição', area(e.descricao, v => { e.descricao = v; ctx.mudou(); }, 2), {maximo: 2000});
     const nota = element('p', t('A linha fica contínua só com evidência de suporte sustentada. Sem ela, fica pontilhada.'), 'small form-ajuda');
-    return {nos: [de, para, tipo, descricao, nota], coletar: () => ({origem: e.origem || null, destino: e.destino || null, tipo: e.tipo.trim(), descricao: e.descricao.trim(), evidencias: e.vinculos.map(camposDoVinculo)}),
+    // Com menos de duas entidades as listas não têm o que escolher: o formulário diz o motivo antes delas.
+    const falta = entidades.length >= 2 ? null : element('p', t(entidades.length ? 'Uma ligação une duas entidades, e o mapa desta apuração só tem uma. Crie a outra com «+ Nova entidade» ou confirme uma entidade sugerida pela IA, quando houver.'
+      : 'Uma ligação une duas entidades, e o mapa desta apuração ainda não tem nenhuma. Crie-as com «+ Nova entidade» ou confirme uma entidade sugerida pela IA, quando houver.'), 'small form-ajuda form-falta-entidade');
+    return {nos: [...(falta ? [falta] : []), de, para, tipo, descricao, nota], coletar: () => ({origem: e.origem || null, destino: e.destino || null, tipo: e.tipo.trim(), descricao: e.descricao.trim(), evidencias: e.vinculos.map(camposDoVinculo)}),
       validar: () => {
         const falhas = [];
         const mesma = e.origem && e.origem === e.destino;

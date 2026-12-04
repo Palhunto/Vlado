@@ -18,7 +18,7 @@ const vinculoSalvo = (extra = {}) => ({referencia: referencia(3), papel: 'suport
   revisao_ia: IA(), preenchimento_ia: {papel: 'suporte', suporte: 'sustentado', natureza: 'declaracao_documental', destino: 'incluido'}, alteracoes: {}, conferencia_humana: null, ...extra});
 const HIP = id => ({id, enunciado: 'A dispensa seguiu o rito legal.', situacao: 'em_aberto', condicao: 'pendencia', natureza: null, situacao_sem_base: false, sustentam: [], contrariam: [], faltam: [], contexto: [], indisponiveis: []});
 
-function montar({permissao = true, sugestoes = [], detalhe = {}, busca = [RESULTADO], entradas = []} = {}) {
+function montar({permissao = true, sugestoes = [], detalhe = {}, busca = [RESULTADO], entradas = [], entidades = 2} = {}) {
   const salvos = [];
   const m = criarMesa({modo: 'conta', scripts: [...PILHA, 'quadros.js', 'sugestoes.js', 'formularios.js', 'analise.js', 'indicador_salvamento.js'], desktop: true,
     catalogo: [{id: 'alpha', titulo: 'Alfa', rodadas: [{id: 'R002', geracoes: ['g1']}]}],
@@ -26,7 +26,7 @@ function montar({permissao = true, sugestoes = [], detalhe = {}, busca = [RESULT
       if (operacao === 'hipoteses-quadro') return {caso: 'alpha', total: 1, divergentes: [], aviso: '', hipoteses: [HIP('H' + '1'.repeat(32))]};
       if (operacao === 'linha-tempo-listar') return {caso: 'alpha', total: 0, divergencias: [], fontes_indisponiveis: [], divergentes: [], tipos_data: TIPOS, aviso: '', entradas};
       if (operacao === 'mapa-ver') return {caso: 'alpha', aviso: '', homonimos: [], relacoes: [], entidades: [
-        {id: ALFA, nome: 'Construtora Alfa Ltda.', tipo: 'organizacao', situacao: 'com_evidencia', identificadores: []}, {id: MARTA, nome: 'Marta Reis', tipo: 'pessoa', situacao: 'com_evidencia', identificadores: []}]};
+        {id: ALFA, nome: 'Construtora Alfa Ltda.', tipo: 'organizacao', situacao: 'com_evidencia', identificadores: []}, {id: MARTA, nome: 'Marta Reis', tipo: 'pessoa', situacao: 'com_evidencia', identificadores: []}].slice(0, entidades)};
       if (operacao === 'sugestoes-listar') return {caso: 'alpha', quadro: dados.quadro, contagem: {}, sugestoes: sugestoes.filter(s => s.quadro === dados.quadro)};
       if (operacao === 'evidencia-buscar') return {caso: 'alpha', analise: {rodada: 'R002', em_utc: '2026-11-26T17:32:00+00:00', pergunta: 'Quem são os sócios?'}, analises: [], total: busca.length, resultados: busca};
       if (operacao.endsWith('-detalhe')) return detalhe[operacao];
@@ -201,6 +201,19 @@ test('entidade: CPF com 11 dígitos e CNPJ com 14; salva por mapa-entidade-criar
   assert.equal(operacao, 'mapa-entidade-criar');
   assert.equal(dados.nome, 'Carlos Prado'); assert.equal(dados.tipo, 'pessoa');
   assert.equal(JSON.stringify(dados.identificadores), JSON.stringify([{tipo: 'cpf', valor: '123.456.789-09', fonte: 0}]));
+});
+
+test('nova ligação com menos de duas entidades no mapa diz o motivo antes das listas; com duas a linha não aparece', async () => {
+  for (const [quantas, trecho] of [[0, /ainda não tem nenhuma/], [1, /só tem uma\. Crie a outra com «\+ Nova entidade»/], [2, null]]) {
+    const m = montar({entidades: quantas}); await abrirAba(m, 'mapa');
+    const painel = m.$('quadros-mapa');
+    const abrir = por(painel, 'button', '+ Nova ligação');
+    if (abrir) await clicar(m, abrir);
+    else { m.avaliar('window.Quadros.formularios.abrirNoPainel({tipo: "ligacao", abaId: "mapa", casoId: "alpha", entidades: []})'); await espera(m); }
+    const falta = painel.querySelector('.form-quadro .form-falta-entidade');
+    if (trecho) { assert.match(texto(falta), trecho, `${quantas}`); assert.equal(painel.querySelector('.form-quadro').querySelector('.form-falta-entidade, .form-campo'), falta, 'antes dos campos'); }
+    else assert.equal(falta, null);
+  }
 });
 
 test('ligação: as duas pontas diferentes, tipo e ao menos uma evidência de suporte; salva por mapa-relacao-criar', async () => {

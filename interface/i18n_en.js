@@ -1710,6 +1710,8 @@ window.VLADO_I18N_EN = {
     "Ainda não há evidência ligada: use «+ Ligar evidência», mais abaixo, e depois escolha aqui a que documenta a data.": "No evidence linked yet: use “+ Link evidence”, further down, then pick here the one that documents the date.",
     "Ainda não há evidência ligada: use «+ Ligar evidência», mais abaixo, e depois escolha aqui aquela em que o identificador aparece.": "No evidence linked yet: use “+ Link evidence”, further down, then pick here the one in which the identifier appears.",
     "Escolha a entidade": "Choose the entity",
+    "Uma ligação une duas entidades, e o mapa desta apuração ainda não tem nenhuma. Crie-as com «+ Nova entidade» ou confirme uma entidade sugerida pela IA, quando houver.": "A link joins two entities, and this investigation’s map has none yet. Create them with “+ New entity” or confirm an entity suggested by the AI, when there is one.",
+    "Uma ligação une duas entidades, e o mapa desta apuração só tem uma. Crie a outra com «+ Nova entidade» ou confirme uma entidade sugerida pela IA, quando houver.": "A link joins two entities, and this investigation’s map has only one. Create the other with “+ New entity” or confirm an entity suggested by the AI, when there is one.",
     "Justificativa": "Justification",
     "Alterado por você": "Changed by you",
     "Alterado por pessoa": "Changed by a person",
