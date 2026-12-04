@@ -59,6 +59,7 @@ PADROES: tuple[tuple[str, str], ...] = (
     ('apagamento_incompleto', r'^Não foi possível apagar tudo'),
     ('conversa_ilegivel', r'^Nada foi apagado: há uma conversa gravada que não se lê'),
     ('ferramenta_em_curso', r'^Nada foi apagado: uma análise desta apuração já parou'),
+    ('conversa_por_recuperar', r'^Nada foi apagado: uma conversa desta apuração não se lê'),
     ('apagamento_em_conflito', r'^Não foi possível apagar, e o lugar'),
     ('apagamento_confirmado', r'^O apagamento foi confirmado e não volta atrás'),
     ('apagamento_incerto', r'^Não deu para concluir o apagamento, e não se sabe'),

@@ -18,7 +18,10 @@ partida da Mesa. Na dúvida a partida espera uma pessoa e não apaga (P83 (b), d
 conclui um manifesto que se lê, com a fase exata ``removendo``, o id do nome do arquivo e a confirmação
 de 64 hex. Todo o resto ESPERA, e nada dele é apagado: manifesto que não se lê ou não se reconhece,
 quarentena sem manifesto, pasta que não se lista. O apagamento que encontra uma conversa que não se lê é
-recusado antes de mover qualquer coisa (P71 (a), ``ConversaIlegivel``). Nada fica meio apagado à vista: ou
+recusado antes de mover qualquer coisa (P71 (a), ``ConversaIlegivel``). A exceção é a conversa danificada por uma
+queda (lida, e sem conteúdo de conversa) de que a cópia de fecho ou o índice por apuração dizem a apuração: a de
+outra apuração não impede nada, e a da mesma sai junto com a apuração inteira e ainda recusa o apagamento de uma
+conversa ou rodada (``_apuracao_da_danificada``). Nada fica meio apagado à vista: ou
 o item está inteiro na lixeira, ou não está em lugar nenhum. As pastas ``.apagando`` não entram no backup
 (é dado que a pessoa mandou apagar).
 """
@@ -38,7 +41,7 @@ import tempfile
 import threading
 import time
 
-from comum import dentro, ler_json
+from comum import copia_de_fecho, dentro, ler_json
 import lixeira
 
 REGISTRO_APAGAMENTOS = 'lixeira/apagamentos.jsonl'
@@ -158,16 +161,69 @@ def _item(root: Path, identificador: str) -> dict:
 class ConversaIlegivel(ValueError):
     """A conversation that cannot be read may be of this case, and may use a round that would be deleted with another one:
     nothing is deleted until someone settles it (P71 (a), decided by the owner). Which one goes to the log only: it may be
-    of another newsroom."""
+    of another newsroom. ``frase``: what the screen reads instead, when the conversation is known to be of this case."""
 
-    def __init__(self, qual, motivo):
+    def __init__(self, qual, motivo, frase=None):
         log.warning('Apagamento definitivo recusado: %s não se lê (%s).', qual, motivo)
-        super().__init__('Nada foi apagado: há uma conversa gravada que não se lê, e sem lê-la não se sabe o que outra conversa ainda '
-                         'usa. Feche os programas que usem esses arquivos e tente de novo. Se continuar, quem opera o Vlado precisa '
-                         'ver no registro do servidor qual é, recuperá-la de um backup ou movê-la para fora da pasta de dados.')
+        super().__init__(frase or (
+            'Nada foi apagado: há uma conversa gravada que não se lê, e sem lê-la não se sabe o que outra conversa ainda '
+            'usa. Feche os programas que usem esses arquivos e tente de novo. Se continuar, quem opera o Vlado precisa '
+            'ver no registro do servidor qual é, recuperá-la de um backup ou movê-la para fora da pasta de dados.'))
+
+
+# The index of the conversations by case that the Mesa keeps: conversas/.por_caso/<case>/<id>, an empty file made when the
+# conversation is created (codex_apuracao.INDICE_POR_CASO; a test holds the two names equal).
+INDICE_POR_CASO = '.por_caso'
+# (c) of the plan: the damaged conversation is of this case, and the item is a conversation or a round. Which rounds it
+# uses is in the file that does not read (the closing copy may be one closing point behind): P71 (a) still refuses.
+POR_RECUPERAR = ('Nada foi apagado: uma conversa desta apuração não se lê (é o que uma queda de energia deixa), e sem lê-la não '
+                 'se sabe quais rodadas ela ainda usa. Abra as conversas desta apuração na Mesa (as que estiverem na lixeira, '
+                 'depois de restaurá-las): a que foi danificada volta do último ponto salvo ao ser aberta. Depois tente de novo. '
+                 'Se alguma não abrir, avise quem opera o Vlado.')
+
+
+def _eh_arquivo(caminho: Path) -> bool:
+    """A real file, never a link. Only "not found" is a no: any other error is raised (as ``_existe``)."""
+    try:
+        return stat.S_ISREG(os.lstat(caminho).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
+def _apuracao_da_danificada(pasta: Path, nome: str) -> tuple[str, str] | None:
+    """The case of the conversation ``nome`` whose conversa.json was read and is not its conversation (what a power loss
+    leaves of a file written without fsync: nothing, zero bytes, half a JSON), by what the Mesa keeps apart from that
+    file: its closing copy (``comum.copia_de_fecho``, written with fsync at every closing point) or, with no copy that
+    says, the index by case (an empty file named by the id, made when the conversation is created).
+    ``(case, 'fecho' | 'índice')``; None when neither says, or when the index says two cases. From the copy, the id and
+    the case only: its list of rounds may be one closing point behind, and nothing is decided by it. Pure reading: the
+    Mesa writes the conversation back from the copy when someone opens it, never the deletion (J1 of the Coruja in
+    896375d: after a power loss with questions in course, every deletion of every case was refused until someone opened
+    each zeroed conversation; and for good, with one that has no closing copy)."""
+    if not re.fullmatch(lixeira.ID_CONVERSA, nome):
+        return None
+    try:
+        copia = ler_json(copia_de_fecho(pasta / nome / 'conversa.json'))
+        if copia['id'] == nome and re.fullmatch(lixeira.ID_CASO, copia['caso']):
+            return copia['caso'], 'fecho'
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        pass  # no copy, or one that does not say whose: the index
+    indice = pasta / INDICE_POR_CASO
+    try:
+        with os.scandir(indice) as itens:
+            casos = sorted(item.name for item in itens if re.fullmatch(lixeira.ID_CASO, item.name))
+        marcados = [caso for caso in casos if _eh_arquivo(indice / caso / nome)]
+    except OSError:
+        return None  # no index, or one that cannot be seen: nobody says
+    return (marcados[0], 'índice') if len(marcados) == 1 else None
 
 
 def _conversas_do_caso(root: Path, caso: str) -> list[dict]:
+    """The conversations of ``caso``, by their conversa.json: id, case and rounds. One whose file was read and is not JSON,
+    or does not say its own id, is the one the Mesa itself reads from the closing copy (``codex_apuracao.ler_conversa``):
+    it comes by that copy or by the index, when they say it is of this case, with no rounds and with ``sem_rodadas`` saying
+    by which of the two (the rounds it uses are not known). ``ConversaIlegivel`` for one that could not be read at all, for
+    one the Mesa takes as good and is not what it should be, and for one of which nobody says the case."""
     pasta = dentro(root, 'conversas')
     try:
         with os.scandir(pasta) as itens:
@@ -178,6 +234,7 @@ def _conversas_do_caso(root: Path, caso: str) -> list[dict]:
         raise ConversaIlegivel('a pasta conversas', type(exc).__name__) from exc
     metas = []
     for caminho in (pasta / nome / 'conversa.json' for nome in nomes):
+        meta = None
         try:
             meta = ler_json(caminho)
             if (not isinstance(meta['rodadas'], list) or not all(re.fullmatch(lixeira.ID_RODADA, r) for r in meta['rodadas'])
@@ -187,8 +244,19 @@ def _conversas_do_caso(root: Path, caso: str) -> list[dict]:
             if os.path.lexists(caminho) or _eh_link(caminho.parent):  # it, or its folder, is a link with no target
                 raise ConversaIlegivel(f'conversas/{caminho.parent.name}', type(exc).__name__) from exc
             continue  # not a conversation
-        except (OSError, ValueError, KeyError, TypeError, RecursionError) as exc:
+        except OSError as exc:  # it could not be read at all: that is not damage, and it may read in a moment
             raise ConversaIlegivel(f'conversas/{caminho.parent.name}', type(exc).__name__) from exc
+        except (ValueError, KeyError, TypeError, RecursionError) as exc:  # read, and not a conversation
+            # The copy is looked at only when the Mesa would read from it, and write the conversation back when someone
+            # opens it. A file that says its own id is the conversation for the Mesa, whatever its rounds and its case
+            # look like: that is not what a power loss leaves, and opening it recovers nothing.
+            da_mesa = isinstance(meta, dict) and meta.get('id') == caminho.parent.name
+            de_qual = None if da_mesa else _apuracao_da_danificada(pasta, caminho.parent.name)
+            if de_qual is None:
+                raise ConversaIlegivel(f'conversas/{caminho.parent.name}', type(exc).__name__) from exc
+            if de_qual[0] == caso:
+                metas.append({'id': caminho.parent.name, 'caso': caso, 'rodadas': [], 'sem_rodadas': de_qual[1]})
+            continue  # of another case, which uses no round of this one
         if meta['caso'] != caso:
             continue
         if meta.get('id') != caminho.parent.name:
@@ -201,6 +269,11 @@ def _escopo(root: Path, item: dict) -> dict:
     """Define pastas, conversas e rodadas do item. Lê apenas identidades, nunca documentos."""
     tipo, caso = item['tipo'], item['caso']
     metas = _conversas_do_caso(root, caso)
+    danificadas = {m['id']: m['sem_rodadas'] for m in metas if m.get('sem_rodadas')}
+    if danificadas and tipo != 'caso':  # the whole case takes them along, as it takes every round; a part of it cannot
+        quais = ', '.join(f'conversas/{c} (pelo {fonte})' for c, fonte in list(danificadas.items())[:NOMEADOS])
+        raise ConversaIlegivel(quais + (f' e mais {len(danificadas) - NOMEADOS}' if len(danificadas) > NOMEADOS else ''),
+                               'é desta apuração, e as rodadas que usa não se sabem', POR_RECUPERAR)
     raizes, conversas, rodadas, preservadas = [], [], [], []
     if tipo == 'caso':
         raizes += [f'casos/{caso}', *(f'{pasta}/{caso}.json' for pasta in DE_APOIO), f'execucoes/{caso}']
@@ -218,7 +291,7 @@ def _escopo(root: Path, item: dict) -> dict:
         rodadas = [item['rodada']]
         raizes.append(f'execucoes/{caso}/{item["rodada"]}')
     raizes += [f'conversas/{c}' for c in conversas]
-    return {'raizes': raizes, 'conversas': conversas, 'rodadas': rodadas, 'preservadas': preservadas}
+    return {'raizes': raizes, 'conversas': conversas, 'rodadas': rodadas, 'preservadas': preservadas, 'danificadas': danificadas}
 
 
 def _token(item: dict, entradas: dict, pastas: list) -> str:
@@ -255,7 +328,7 @@ def alcance(root, identificador: str) -> dict:
             'registros': registros, 'aviso_backup': AVISO_BACKUP,
             **_marca(root, item),
             'confirmacao': _token(item, entradas, pastas),
-            '_entradas': sorted(entradas), '_pastas': sorted(pastas)}
+            '_entradas': sorted(entradas), '_pastas': sorted(pastas), '_danificadas': escopo['danificadas']}
 
 
 def alcance_publico(root, identificador: str) -> dict:
@@ -1351,6 +1424,9 @@ def apagar(root, identificador: str, confirmacao: str, *, quem: str, gerenciador
             if gerenciador is not None:
                 gerenciador.contexts.pop(conversa, None)
                 gerenciador.loaded.discard(conversa)
+        for conversa, fonte in atual['_danificadas'].items():  # the trace of what went without having been read
+            log.warning('Apagamento definitivo %s: a conversa %s não se lia e saiu com a apuração inteira (é dela pelo %s).',
+                        item['id'], conversa, fonte)
         try:
             _concluir_registros(root, manifesto)
         except (OSError, ValueError, KeyError, TypeError) as exc:

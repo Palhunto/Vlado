@@ -2931,6 +2931,7 @@ window.VLADO_I18N_EN = {
     confirmacao_ausente: "Check the scope again before deleting permanently.",
     item_fora_da_lixeira: "This item is no longer in the trash. Refresh the list.",
     lixeira_id_invalido: "Invalid trash item. Refresh the list.",
+    conversa_por_recuperar: "Nothing was deleted: a conversation in this investigation cannot be read (this is what a power cut leaves), and without reading it there is no way to know which rounds it still uses. Open the conversations of this investigation in the Mesa (the ones in the trash, after restoring them): the damaged one comes back from its last saved point when it is opened. Then try again. If one of them does not open, tell whoever operates Vlado.",
     conversa_ilegivel: "Nothing was deleted: there is a saved conversation that cannot be read, and without reading it there is no way to know what another conversation still uses. Close the programs using those files and try again. If it goes on, whoever operates Vlado has to see in the server log which one it is, recover it from a backup or move it out of the data folder.",
     ferramenta_em_curso: "Nothing was deleted: an analysis of this investigation has already stopped, but its last query of the documents is still finishing. Wait a moment and try again. If it goes on, tell whoever operates Vlado.",
     apagamento_incompleto: "Some files could not be deleted (in use or no permission). Close them and try again.",
