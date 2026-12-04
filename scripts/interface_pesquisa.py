@@ -431,8 +431,11 @@ class Servidor(ThreadingHTTPServer):
         # After encerrar() the threads already had their time: do not wait again. Otherwise the
         # queue's coordinator gets a few seconds, so nothing writes in casos/.fila after the close.
         encerrado = getattr(self, '_encerrado', False)
+        # The example's set-ups too (Sonda): told to stop between two steps, a few seconds to do it, then the close.
+        rotas_primeiro_uso.parar_montagens(self.root)
         self.fila.encerrar(0 if encerrado else PRAZO_FECHAR_FILA)
         self.conversas.close(prazo=0 if encerrado else None)
+        rotas_primeiro_uso.encerrar_montagens(self.root, 0 if encerrado else PRAZO_FECHAR_FILA)
         super().server_close()
 
     def pedir_encerramento(self):
@@ -451,6 +454,7 @@ class Servidor(ThreadingHTTPServer):
         """
         limite = time.monotonic() + prazo
         self._encerrado = True
+        rotas_primeiro_uso.parar_montagens(self.root)  # the example's set-ups stop at their next step
         trava_cadastro.encerrar(self.root)
         try:
             self.socket.close()
@@ -460,8 +464,9 @@ class Servidor(ThreadingHTTPServer):
         self.fila.encerrar(prazo=max(0.0, limite - time.monotonic()))
         self.conversas.close(prazo=max(0.0, limite - time.monotonic()))
         livre = trava_cadastro.aguardar_livre(self.root, max(0.0, limite - time.monotonic()))
+        montagens = rotas_primeiro_uso.encerrar_montagens(self.root, max(0.0, limite - time.monotonic()))
         # Then the answers of the requests that were running (a finished cadastro reaches the browser).
-        return self.requisicoes.aguardar(max(0.0, limite - time.monotonic())) and livre
+        return self.requisicoes.aguardar(max(0.0, limite - time.monotonic())) and livre and montagens
 
     @property
     def origin(self):

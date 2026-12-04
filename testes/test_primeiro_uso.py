@@ -294,6 +294,54 @@ class PrimeiroUsoLocalTest(unittest.TestCase):
         self.assertIs(casos[caso].get('exemplo'), True)
         self.assertNotIn('exemplo', casos['alpha'])
 
+    def test_fechar_o_servidor_no_meio_da_montagem_para_e_nada_grava_depois(self):
+        """Sonda (primeiro login da telas-o4): server_close manda a montagem parar entre duas etapas e a espera, com
+        prazo curto; depois do fechamento nada é gravado na pasta de dados. O que ficou é descartado na leitura seguinte
+        do estado (montagem interrompida), como depois de uma queda do processo."""
+        import threading
+        import time
+        from interface_pesquisa import Servidor
+        env = Ambiente()
+        self.addCleanup(env.cleanup)
+        principal = {'papel': 'dono', 'conta': None, 'casos': None}
+        server = Servidor(('127.0.0.1', 0), env.root)
+        servindo = threading.Thread(target=server.serve_forever, daemon=True)
+        servindo.start()
+        comecou, original = threading.Event(), exemplo._conferencia
+
+        def demorada(*args, **kwargs):  # a step that takes a while: it ends when the close asks the set-up to stop
+            comecou.set()
+            linha = rotas._MONTAGENS[rotas.CONTA_LOCAL]
+            linha.parar.wait(30)
+            return original(*args, **kwargs)
+        with patch.object(exemplo, '_conferencia', demorada):
+            rotas.executar(env.root, 'local', principal, 'exemplo-criar', {'requisicao_id': pedido()}, com_contas=False)
+            self.assertTrue(comecou.wait(60))
+            caso = exemplo.estado_da_conta(env.root, rotas.CONTA_LOCAL)['montando']
+            linha = rotas._MONTAGENS[rotas.CONTA_LOCAL]
+            inicio = time.monotonic()
+            with self.assertLogs('vlado.primeiro_uso', 'WARNING') as registro:
+                server.shutdown()
+                server.server_close()
+            servindo.join(3)
+            self.assertLess(time.monotonic() - inicio, 10)
+        self.assertFalse(linha.is_alive(), 'a montagem terminou antes do fim do fechamento')
+        self.assertIn('interrompida pelo fechamento', '\n'.join(registro.output))
+
+        def retrato():
+            return sorted((str(c.relative_to(env.root)), c.stat().st_size, c.stat().st_mtime_ns)
+                          for c in env.root.rglob('*') if c.is_file())
+        antes = retrato()
+        time.sleep(0.5)
+        self.assertEqual(retrato(), antes, 'nada gravado depois do fechamento')
+        self.assertFalse(list((env.root / 'conversas').glob('*')) if (env.root / 'conversas').exists() else [],
+                         'a etapa seguinte (a conversa) não rodou')
+        self.assertEqual(exemplo.estado_da_conta(env.root, rotas.CONTA_LOCAL)['montando'], caso)
+        estado = executar(env.root, 'local', principal, 'primeiro-uso-estado', {}, com_contas=False)['exemplo']
+        self.assertEqual(estado['estado'], 'erro')
+        self.assertIn('interrompida', estado['motivo'])
+        self.assertFalse((env.root / 'casos' / caso).exists())
+
     def test_marca_copiada_num_caso_real_nunca_o_apaga(self):
         """R1 da Coruja sobre 3b8abdc: um exemplo.json de conta 'local' copiado para um caso real não o torna exemplo, e o exemplo-remover
         não o apaga. Só valem o id exemplo_ + 32 hex, a marca e o registro (no modo local, a entrada exemplo: true do catálogo)."""

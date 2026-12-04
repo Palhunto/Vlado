@@ -361,24 +361,43 @@ def _conversa(root, caso, conta, conteudo, publicado) -> str:
     return identificador
 
 
-def montar(root: Path, conta: str, *, caso: str | None = None, mapear=None, pasta: Path = PACOTE) -> dict:
+class Interrompida(Exception):
+    """The set-up was told to stop (the server is closing): it stops between two steps and writes nothing more."""
+
+
+def montar(root: Path, conta: str, *, caso: str | None = None, mapear=None, pasta: Path = PACOTE, parar=None) -> dict:
     """Seed the example of ``conta`` in ``root``: documents, round, findings, suggestion and follow-up, with its mark.
-    No model and no network. Returns {caso, versao_pacote}. ValueError with the reason."""
+    No model and no network. Returns {caso, versao_pacote}. ValueError with the reason. ``parar``: a callable checked
+    between the steps; when it says True, Interrompida, and nothing more is written (what was made stays for the
+    next start to discard, as after a stop of the process)."""
     from nova_rodada import criar_rodada
+
+    def conferir():
+        if parar is not None and parar():
+            raise Interrompida(caso)
     dados = pacote(pasta)
     conteudo = dados['conteudo']
     caso = caso or novo_id()
+    conferir()
     _cadastrar(root, caso, dados)
+    conferir()
     escrever_json(root / 'casos' / caso / MARCA, {'esquema': 1, 'conta': conta, 'versao_pacote': dados['versao'],
                                                    'pacote_sha256': dados['sha256'],
                                                    'criado_em_utc': datetime.now(timezone.utc).isoformat()},
                   exclusivo=True)
+    conferir()
     criar_rodada(root, 'R001', conteudo['pergunta'], caso=caso, mapear=mapear or mapeador_do_pacote(pasta))
+    conferir()
     publicado = _achados(root, caso, conteudo)
+    conferir()
     _conferencia(root, caso, conteudo, publicado)
+    conferir()
     _diligencia(root, caso, conteudo, publicado)
+    conferir()
     registro = _texto_da_materia(root, caso, conteudo, publicado)
+    conferir()
     conversa = _conversa(root, caso, conta, conteudo, publicado)
+    conferir()
     convite = next(f['texto'] for f in conteudo['texto_materia']['frases'] if f.get('convite_a_revisar'))
     afirmacao = next(a['id'] for a in registro['estado']['afirmacoes'] if a['texto'].strip() == convite)
     marcado = {**marca(root, caso), 'conversa': conversa,

@@ -27,7 +27,7 @@ TOUR = ('visto', 'pulado', 'reiniciar')
 CONTA_LOCAL = 'local'
 _TRAVAS: dict = {}
 _TRAVA = threading.Lock()
-_MONTAGENS: dict = {}  # conta -> the thread setting its example up, in this process
+_MONTAGENS: dict = {}  # conta -> the thread setting its example up, in this process (with .root and .parar)
 INTERROMPIDA = 'A montagem do exemplo foi interrompida antes de terminar (o servidor reiniciou). Tente de novo.'
 DEMORADA = 'A montagem do exemplo passou do prazo e foi abandonada. Tente de novo.'
 PRAZO_DA_MONTAGEM_S = 600  # N3 of the Coruja on af75265: a set-up that hangs never leaves the account in 'montando'
@@ -131,14 +131,21 @@ def estado(root, modo, principal, com_contas, gerenciador=None) -> dict:
     return {'tour': proprio['tour'], 'exemplo': info}
 
 
-def _montar(root, conta, com_contas, caso, gerenciador=None):
+def _montar(root, conta, com_contas, caso, gerenciador=None, parar=None):
     """Create the example ``caso`` of ``conta`` (in the background thread). On failure, what was made is deleted and the
-    reason kept for the page. The state's ``montando`` is cleared last, before the thread ends."""
+    reason kept for the page. The state's ``montando`` is cleared last, before the thread ends.
+
+    ``parar`` (a threading.Event) set by the server's close: the set-up stops between two steps and writes nothing more,
+    not even its clean-up. The state keeps ``montando`` with no live thread, which the next reading of the state takes
+    as interrupted, discarding what was left (``_em_montagem``), as after a stop of the process."""
     import acesso
+    parar = parar or threading.Event()
     try:
+        if parar.is_set():
+            raise exemplo.Interrompida(caso)
         if com_contas:
             acesso.registrar_exemplo(root, caso, conta)
-        exemplo.montar(root, conta, caso=caso)
+        exemplo.montar(root, conta, caso=caso, parar=parar.is_set)
         with _trava_da_conta(conta):
             if exemplo.estado_da_conta(root, conta)['montando'] != caso:
                 # Abandoned past the deadline (N3): the account moved on; what this thread made goes away.
@@ -146,6 +153,9 @@ def _montar(root, conta, com_contas, caso, gerenciador=None):
             exemplo.marcar_no_catalogo(root, caso)
             exemplo.anotar(root, conta, erro=None, removido=False, montando=None, montando_desde=None)
         return caso
+    except exemplo.Interrompida:
+        log.warning('Montagem do exemplo %s interrompida pelo fechamento do servidor; o próximo início a descarta.', caso)
+        return None
     except _Abandonada:
         try:
             exemplo.apagar_arquivos(root, caso, quem='primeiro uso', gerenciador=gerenciador)
@@ -154,6 +164,10 @@ def _montar(root, conta, com_contas, caso, gerenciador=None):
                 acesso.marcar_caso_apagado(root, caso)
         return None
     except Exception as exc:  # noqa: BLE001 - the page says it was not set up; nothing half-made stays
+        if parar.is_set():  # a failure caused by the close itself (the cadastro lock given up): no clean-up now
+            log.warning('Montagem do exemplo %s parou no fechamento do servidor (%s); o próximo início a descarta.',
+                        caso, type(exc).__name__)
+            return None
         log.exception('Apuração de exemplo não montada.')
         try:
             if exemplo.marca(root, caso):
@@ -178,17 +192,49 @@ def _iniciar_montagem(root, conta, com_contas, gerenciador=None):
     caso = exemplo.novo_id()
     exemplo.anotar(root, conta, montando=caso, montando_desde=datetime.now(timezone.utc).isoformat(), erro=None,
                    removido=False)
-    linha = threading.Thread(target=_montar, args=(root, conta, com_contas, caso, gerenciador), daemon=True,
+    parar = threading.Event()
+    linha = threading.Thread(target=_montar, args=(root, conta, com_contas, caso, gerenciador, parar), daemon=True,
                              name=f'exemplo-{conta}')
+    linha.root, linha.parar = _raiz(root), parar
     _MONTAGENS[conta] = linha
     linha.start()
 
 
+def _raiz(root):
+    import os
+    return os.path.normcase(os.path.realpath(root))
+
+
 def aguardar_montagem(conta, prazo=None) -> None:
-    """Wait for the background set-up of ``conta`` (tests and the orderly shutdown)."""
+    """Wait for the background set-up of ``conta`` (tests)."""
     linha = _MONTAGENS.get(conta)
     if linha is not None:
         linha.join(prazo)
+
+
+def parar_montagens(root) -> None:
+    """Tell every set-up of ``root`` running in this process to stop between two steps (the server's close)."""
+    raiz = _raiz(root)
+    for linha in list(_MONTAGENS.values()):
+        if getattr(linha, 'root', None) == raiz:
+            linha.parar.set()
+
+
+def encerrar_montagens(root, prazo) -> bool:
+    """The server's close (Sonda, on the first login of telas-o4): the set-ups of ``root`` are told to stop and get up to
+    ``prazo`` seconds to do so, so nothing writes in the data folder after the server ended. True when none is left; else
+    logged (the thread is a daemon and goes with the process; the next start discards what it left)."""
+    import time
+    parar_montagens(root)
+    raiz, limite = _raiz(root), time.monotonic() + max(0.0, prazo)
+    vivas = [linha for linha in list(_MONTAGENS.values()) if getattr(linha, 'root', None) == raiz]
+    for linha in vivas:
+        linha.join(max(0.0, limite - time.monotonic()))
+    restantes = [linha.name for linha in vivas if linha.is_alive()]
+    if restantes:
+        log.warning('Montagem do exemplo ainda em curso no fechamento do servidor (%s): segue até o fim do processo.',
+                    ', '.join(restantes))
+    return not restantes
 
 
 def _remover(root, conta, com_contas, caso, quem, gerenciador=None):
