@@ -24,6 +24,8 @@ class FakeServer:
     authenticated = True
     closed = False
     modelo = 'modelo-informado-fixture'
+    escopo = 'apuracao'  # what the simulated scope classifier answers (item 13)
+    uso_escopo = {'entrada': 120, 'saida': 2}  # its usage, billed like any call
 
     def __init__(self, root, callback):
         self.callback = callback
@@ -49,6 +51,8 @@ class FakeServer:
         if method == 'turn/interrupt':
             self.emit('turn/completed', {'turn': {'id': params['turnId'], 'status': 'interrupted'}})
             return {}
+        if method == 'scope/classify':  # item 13, camada c: the scope classifier, simulated (escopo set by the test)
+            return {'texto': self.escopo, 'modelo': 'claude-haiku-5-5', 'uso': dict(self.uso_escopo)}
         raise AssertionError(method)
 
     def emit(self, method, params=None, request=None):

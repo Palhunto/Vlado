@@ -84,8 +84,9 @@ class ErroIA(ValueError):
 
     def __init__(self, mensagem: str, codigo: str | None = None, *, uso: dict | None = None, modelo: str | None = None,
                  uso_parcial: bool = False, uso_desconhecido: bool = False, recusa_sem_custo: str | None = None,
-                 uso_estimado: dict | None = None):
+                 uso_estimado: dict | None = None, motivo: str | None = None):
         super().__init__(mensagem)
+        self.motivo = motivo  # what the provider gave as the reason of a refusal, cleaned (item 13, camada e: "Detalhes")
         self.codigo = codigo
         self.uso = uso
         self.modelo = modelo
@@ -387,7 +388,7 @@ class ServidorAPI:
         handlers = {'account/read': self._conta, 'model/list': self._catalogo,
                     'config/read': lambda p: {'config': {}}, 'thread/start': self._iniciar,
                     'thread/resume': self._retomar, 'turn/start': self._turno,
-                    'turn/interrupt': self._interromper}
+                    'turn/interrupt': self._interromper, 'scope/classify': self._classificar}
         if method not in handlers:
             raise ErroIA(f'Método não suportado pela integração de API: {method}')
         return handlers[method](params)
@@ -413,6 +414,24 @@ class ServidorAPI:
                 answer.put_nowait({'error': {'message': 'Servidor encerrado.'}})
             except queue.Full:
                 pass
+
+    # -- the conversation locks: scope classifier (item 13, camada c) -------
+    def _classificar(self, params):
+        """One short call with the provider's cheapest model (custo.modelo_mais_barato), no tools, no reasoning, the
+        question delimited as data (travas_conversa). {texto, modelo, uso}, the text as the model wrote it: the caller bills
+        the usage and only then reads the category (B1 of the Coruja on 2909455). ErroIA when the call itself fails."""
+        import custo
+        import travas_conversa
+        inferencia = ler_inferencia(self.root)
+        modelo = custo.modelo_mais_barato(self.root, inferencia.provedor)
+        chave, _ = self._chave_e_origem(inferencia.provedor, params.get('redacao'))
+        if not chave:
+            raise ErroIA('Chave de API ausente.', codigo='autenticacao')
+        provedor = self.criar_provedor(Inferencia(inferencia.provedor, modelo, 64), chave)
+        resposta = provedor.classificar(
+            modelo=modelo, instrucoes=travas_conversa.INSTRUCOES_DO_CLASSIFICADOR,
+            texto=travas_conversa.texto_do_classificador(params['pergunta'], params.get('sinal') is True), max_tokens=64)
+        return {'texto': resposta.texto, 'modelo': resposta.modelo or modelo, 'uso': resposta.uso}
 
     # -- account and catalog ------------------------------------------------
     def _chave(self, provedor, redacao=None):
@@ -602,6 +621,10 @@ class ServidorAPI:
             status = self._laco(thread, turno)
         except ErroIA as exc:
             status, erro = 'failed', {'message': seguro(exc), 'codexErrorInfo': exc.codigo}
+            if exc.codigo in ('recusa', 'filtro'):  # item 13, camada e: what the screen's "Detalhes" shows of a refusal
+                erro.update({k: seguro(v)[:80] for k, v in (('provedor', thread.provedor),
+                             ('modelo', exc.modelo or thread.modelo_do_turno or thread.modelo), ('motivo', exc.motivo))
+                             if isinstance(v, str) and v})
         except Exception as exc:  # provider SDK bugs must not leave the turn hanging
             status, erro = 'failed', {'message': 'Falha inesperada na API: ' + seguro(exc), 'codexErrorInfo': None}
         try:

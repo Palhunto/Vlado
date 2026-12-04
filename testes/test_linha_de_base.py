@@ -104,17 +104,23 @@ class LinhaDeBaseTest(unittest.TestCase):
     def test_o_esperado_gravado_fecha_consigo_mesmo(self):
         for nome, perfil in base.PERFIS.items():
             esperado = ler_json(base.ESPERADO)[nome]
-            self.assertEqual({e: v['chamadas'] for e, v in esperado['etapas'].items()},
+            # Item 13, camada c: the scope classifier, when the product has it, is one call before the round, out of the
+            # roteiro, in the cheapest model, with a short answer.
+            classificador = [c['numero'] for c in esperado['chamadas'] if c['etapa'] == 'classificador']
+            self.assertEqual({e: v['chamadas'] for e, v in esperado['etapas'].items() if e != 'classificador'},
                              {e: len(c) for e, c in perfil['etapas'].items()})
+            self.assertEqual(esperado['etapas'].get('classificador', {}).get('chamadas', 0), len(classificador))
             self.assertEqual([c['numero'] for c in esperado['chamadas']], list(range(1, esperado['total']['chamadas'] + 1)))
             for c in esperado['chamadas']:
                 estavel, novo = (sum(c['partes'][n].values()) for n in ('estavel', 'novo'))
                 self.assertEqual((estavel + novo, estavel), (c['caracteres'], c['prefixo_estavel']))
-                self.assertEqual((c['modelo'], c['max_tokens']), ('claude-sonnet-5-5', 16000))
+                self.assertEqual((c['modelo'], c['max_tokens']),
+                                 ('claude-haiku-5-5', 64) if c['numero'] in classificador else ('claude-sonnet-5-5', 16000))
 
     def test_o_prefixo_so_quebra_onde_uma_imagem_sai_do_contexto(self):
         for nome in base.PERFIS:
-            chamadas = self.medido[nome]['chamadas']
+            # the scope classifier (item 13, camada c) is a request of its own, before the round: no prefix to keep
+            chamadas = [c for c in self.medido[nome]['chamadas'] if c['etapa'] != 'classificador']
             for a, b in zip(chamadas, chamadas[1:]):
                 imagens = [sum(len(g) for g in c['imagens'].values()) for c in (a, b)]
                 saiu = imagens[1] < imagens[0] + len([x for x in base.PERFIS[nome]['etapas'][a['etapa']][self.passo(chamadas, a)]['acoes']
@@ -149,6 +155,71 @@ class LinhaDeBaseTest(unittest.TestCase):
             with self.subTest(recusa=tipo):
                 self.assertRegex(self.recusadas[tipo], '(?i)' + motivo)
         self.assertFalse([a for c in base.PERFIS['sem_recusa']['etapas'].values() for x in c for a in x['acoes'] if 'recusa' in a])
+
+
+class TravasTest(unittest.TestCase):
+    """Item 13: what the ruler knows of the travas before the product sends them (camadas c e d)."""
+
+    def test_as_marcas_contam_a_parte_e_saem_do_resumo(self):
+        dentro = json.dumps({'resultados': [{'documento_id': 'D001', 'pagina_pdf': 1, 'referencia': 'r'}]})
+
+        def cercado(marca, origem='documento D001, p. 1'):
+            return f'<<<DADOS {marca} \u00b7 origem: {origem}>>>\n{dentro}\n<<<FIM DOS DADOS {marca}>>>'
+        um, outro = cercado('0123456789ab'), cercado('ba9876543210')
+        self.assertEqual(base.sem_marcas(um), (dentro, len(um) - len(dentro)))
+        self.assertEqual(base.sem_marcas(dentro), (dentro, 0), 'sem marcas, o texto fica como está')
+        trocado = um.replace('<<<FIM DOS DADOS 0123456789ab', '<<<FIM DOS DADOS ba9876543210')
+        with self.assertRaisesRegex(AssertionError, 'Fora da régua'):  # o bloco só fecha com a mesma marca
+            base.sem_marcas(trocado)
+        podado = um + base.PODA  # a imagem saiu do contexto: a nota do produto vem depois das marcas, fora delas
+        self.assertEqual(base.sem_marcas(podado), (dentro + base.PODA, len(um) - len(dentro)))
+        self.assertEqual(base.Medidor._resultado(podado, False, 'imagem'),
+                         {'marcas': len(um) - len(dentro), 'leitura': len(dentro + base.PODA)})
+        with self.assertRaisesRegex(AssertionError, 'Fora da régua'):
+            base.sem_marcas(um + '\n[outra nota]')
+        self.assertEqual(base.resumo(um), base.resumo(outro), 'a marca é sorteada a cada rodada')
+        self.assertNotEqual(base.resumo(um), base.resumo(cercado('0123456789ab', 'documento D002, p. 1')), 'a origem conta')
+        self.assertEqual(base.Medidor._resultado(um, False, 'ler'), {'marcas': len(um) - len(dentro), 'leitura': len(dentro)})
+        self.assertEqual(base.Pedido(pedido(('assistant', uso('a')), ('user', resultado('a', um)))).passagem(('D001', 1)), 'r')
+        sistema = ('S\n\nMarca dos dados desta rodada: 0123456789ab. Marcador desta rodada, que nunca aparece em etapa, '
+                   'resposta nem citação: VLD-0123456789abcdef.')
+        self.assertEqual(base.resumo(sistema), base.resumo(sistema.replace('0123456789ab', 'ffffffffffff', 1)
+                                                           .replace('VLD-0123456789abcdef', 'VLD-fedcba9876543210')))
+        self.assertNotEqual(base.resumo(sistema), base.resumo(sistema.replace('Marcador', 'Marca')), 'o texto em volta conta')
+        pergunta = '<<<PERGUNTA 0123456789ab>>>\nP\n<<<FIM DA PERGUNTA 0123456789ab>>>'
+        self.assertEqual(base.resumo(pergunta), base.resumo(pergunta.replace('0123456789ab', 'aaaaaaaaaaaa')))
+
+    def test_o_classificador_e_medido_sem_cache_e_a_forma_dele_e_conferida(self):
+        pedido_classificador = {'model': 'claude-haiku-5-5', 'max_tokens': 64, 'system': 'I' * 100,
+                                'output_config': {'effort': 'low'}, 'thinking': {'type': 'disabled'},
+                                'messages': [{'role': 'user', 'content': 'P' * 40}]}
+        base.conferir_classificador(pedido_classificador)
+        sem_raciocinio = {k: v for k, v in pedido_classificador.items() if k != 'thinking'}
+        for errado in (sem_raciocinio, {**pedido_classificador, 'tools': []}, {**pedido_classificador, 'thinking': {'type': 'adaptive'}},
+                       {**pedido_classificador, 'output_config': {'effort': 'high'}},
+                       {**pedido_classificador, 'cache_control': {'type': 'ephemeral'}},
+                       {**pedido_classificador, 'messages': [{'role': 'user', 'content': [texto('P')]}]}):
+            with self.subTest(chaves=sorted(errado)), self.assertRaisesRegex(AssertionError, 'Fora da régua: classificador'):
+                base.conferir_classificador(errado)
+        medidor = base.Medidor()
+        resposta = base.Cliente({'etapas': {}}, medidor).messages.create(**pedido_classificador)
+        self.assertEqual((resposta.content[0].text, resposta.stop_reason), ('apuracao', 'end_turn'))
+        chamada = medidor.chamadas[0]
+        self.assertEqual((chamada['numero'], chamada['etapa'], chamada['prefixo_estavel'], chamada['caracteres']),
+                         (1, 'classificador', 0, 140))
+        self.assertEqual(chamada['tokens'], {'entrada': 91, 'saida': 5}, '140 caracteres e a palavra, a 2 por token, x 1,3 no Haiku')
+        self.assertEqual((resposta.usage.input_tokens, resposta.usage.cache_read_input_tokens,
+                          resposta.usage.cache_creation_input_tokens), (91, 0, 0))
+        gravado = base.custo.uso_normalizado(provedor_anthropic.uso_da_resposta(resposta.usage))
+        medido = base.resumir(medidor.chamadas, [], {}, {'etapas': {}}, {'classificador': {'tokens': gravado}})
+        self.assertEqual((medido['etapas']['classificador']['entrada'], medido['total']['entrada']), (91, 91))
+        self.assertEqual(medido['total']['usd'], base.custo.custo_da_chamada(base.RAIZ, 'claude-haiku-5-5', gravado)['usd'])
+        for registro in ({'classificador': {'tokens': {**gravado, 'saida': 4}}}, {}, None):
+            with self.subTest(registro=registro), self.assertRaisesRegex(AssertionError, 'não é o medido'):
+                base.resumir(medidor.chamadas, [], {}, {'etapas': {}}, registro)
+        self.assertEqual(base.custo_suposto(medidor.chamadas, base.NOMINAL),
+                         base.custo.custo_usd({'entrada_sem_cache': 91, 'saida': 5, 'cache_leitura': 0, 'cache_escrita_5m': 0},
+                                              base.custo.preco(base.RAIZ, 'claude-haiku-5-5')[1]), 'sem cache e sem raciocínio')
 
 
 class RodadaTest(unittest.TestCase):

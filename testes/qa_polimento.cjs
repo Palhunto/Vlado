@@ -39,7 +39,7 @@ const [origin, output, chrome] = process.argv.slice(2);
     await page.locator('#area-codex:not([hidden])').waitFor();
     await page.locator('#codex-conta').filter({hasText:'Conectado à API'}).waitFor();
     assert.equal(await page.locator('#codex-conexao').evaluate(el => el.open), false);
-    assert.equal(await page.locator('#contexto-caso option[value="fontes"]').textContent(), 'Americanas — fatos relevantes');
+    assert.equal(await page.locator('#contexto-caso option[value="fontes"]').textContent(), 'Empresa Alfa — fatos relevantes');
     await conversation();
     assert.equal(await page.locator('#area-titulo').innerText(), 'Perguntar à IA');
     // With an answer on screen the question composer folds away and keeps its toggle.
@@ -63,7 +63,7 @@ const [origin, output, chrome] = process.argv.slice(2);
     // The citation is a chip with the page; one click opens that page of the original and its source card.
     const citation = page.locator('.codex-answer button.source-citation');
     assert.equal(await citation.innerText(), 'p. 1');
-    assert.equal(await citation.getAttribute('aria-label'), 'Ver página 1 no original: Fato relevante de 11/01/2023');
+    assert.equal(await citation.getAttribute('aria-label'), 'Ver página 1 no original: Fato relevante de 05/06/2005');
     await citation.click();
     await page.locator('#original-dialogo[open]').waitFor();
     assert.match(await page.locator('#original-localizacao').innerText(), /Página física 1 do PDF/);

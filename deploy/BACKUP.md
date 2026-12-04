@@ -184,6 +184,16 @@ a restauração não o toca. A chave das referências do registro fica em `segre
 backup comum (só entra se alguém ligar `VLADO_BACKUP_INCLUIR_SEGREDOS=1`, a decisão consciente de sempre). Para um incidente,
 copie o volume `registro` como evidência (`INCIDENTE.md` 5.2).
 
+O mesmo volume guarda a contagem das **travas da conversa** (item 13, SEG-08): `registro/travas/AAAA-MM.jsonl`, um evento por
+pergunta barrada, com camada, motivo, conta, redação e rodada, **nunca o texto da pergunta**. As recusas da porta (tamanho,
+ritmo, complementos), que não custam nada a quem as manda, ficam ao lado, num arquivo por conta e por mês
+(`registro/travas/AAAA-MM.porta.<resumo>.jsonl`), com teto por conta (`VLADO_TRAVAS_PORTA_CONTA_MES_MB`, 1 MB, cerca de 4 mil
+recusas): a conta que enche o seu deixa de ser gravada até o mês virar, e as outras seguem contando. No pior caso, o volume
+cresce 1 MB por conta e por mês. É dali que o dono da redação lê a contagem do mês e do anterior (`travas-contagem`) e o
+operador tira os totais (`python scripts/travas_conversa.py totais`, que também diz quantas contas chegaram ao teto da porta).
+Como o resto do registro, ela fica fora do backup, de propósito: a restauração não a toca, mas, se o volume `registro` se perder
+(servidor novo, volume apagado), a contagem se perde junto e recomeça do zero. Nada da apuração depende dela.
+
 ### Fila de extração (`casos/.fila/`, CONF-02): entra no backup
 
 A Mesa grava os envios em `casos/.fila/<lote>/` (pedido, estado, originais recebidos, cópias de trabalho) e só depois de lidos

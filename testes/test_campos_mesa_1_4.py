@@ -238,8 +238,8 @@ class DesfechoSemSujeitoTest(unittest.TestCase):
                                ('As falhas foram sanadas no prazo.', 'sanadas'), ('Dano: a empresa foi condenada.', 'condenada'),
                                ('O relator propõe a multa; os débitos foram afastados.', 'afastados'),
                                ('A irregularidade foi mantida [A001@v1].', 'mantida'),
-                               # B1 of the Coruja on b9aa30a: the Sinfra R002 sentence the Lupa pointed out.
-                               ('Tenuta, Zenildo e Nilton alegaram que a revisão de preços não lhes cabia ou seguiu '
+                               # B1 of the Coruja on b9aa30a: the synthetic R002 sentence the Lupa pointed out.
+                               ('Alfredo, Zacarias e Nelson alegaram que a revisão de preços não lhes cabia ou seguiu '
                                 'pareceres, e foram afastados.', 'afastados'),
                                ('A defesa alegou boa-fé e os débitos foram afastados.', 'afastados'),
                                # R1 of the Coruja on ad45ea0: a relative "que" of another clause opens no cover.
@@ -248,7 +248,7 @@ class DesfechoSemSujeitoTest(unittest.TestCase):
                                ('A defesa alegou boa-fé, mas os débitos que foram afastados voltaram.', 'afastados'),
                                ('O MPC opinou que a multa fosse reduzida, mas a sanção foi mantida.', 'mantida'),
                                # The rest of that R1: "e" without comma opening a new predicate.
-                               ('Tenuta, Zenildo e Nilton alegaram que a revisão de preços não lhes cabia e foram '
+                               ('Alfredo, Zacarias e Nelson alegaram que a revisão de preços não lhes cabia e foram '
                                 'afastados.', 'afastados')):
             with self.subTest(frase=frase):
                 self.assertEqual(self.tipos(frase), [('desfecho_sem_sujeito', palavra)])

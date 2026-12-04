@@ -114,7 +114,7 @@ class ExtracaoCadastroPDFTest(unittest.TestCase):
                 conferir_caminho_win32(alvo, 248 if item.is_dir() else 259)
             return shutil.copytree(origem, destino)
 
-        for sufixo, nome_pdf in (('a', 'a.pdf'), ('b', 'B02_braskem_comunicado_2023-12-04.pdf')):
+        for sufixo, nome_pdf in (('a', 'a.pdf'), ('b', 'B02_alfabet_comunicado_2023-12-04.pdf')):
             with self.subTest(nome_pdf=nome_pdf):
                 manager = codex_apuracao.Conversas(self.root, FakeServer)
                 self.addCleanup(manager.close)

@@ -1,4 +1,4 @@
-"""R14 e R7 da Lupa (R002 da Sinfra e de Paranaíta): o mapa de páginas congelado na rodada e devolvido pela cobertura.
+"""R14 e R7 da Lupa (R002 do caso Alfa e do caso Beta): o mapa de páginas congelado na rodada e devolvido pela cobertura.
 
 - R14: as páginas sem palavra no corpo (só cabeçalho e rodapé) e sem OCR sumiam do registro: a cobertura passa a
   listá-las, em todo corpus, novo ou antigo, e avisa quando um PDF foi extraído por uma versão anterior do extrator.
@@ -48,7 +48,7 @@ def _png(largura, altura):
 
 
 def pdf(caminho, paginas):
-    """paginas: 'texto' (texto no corpo); 'so_rodape' (imagem entre margens e só o rodapé nativo, como no TCE-MT);
+    """paginas: 'texto' (texto no corpo); 'so_rodape' (imagem entre margens e só o rodapé nativo, como no tribunal sintético);
     'texto_com_quadro' (texto no corpo e um quadro colado como imagem: 300 x 200 numa página de 480 x 640);
     'digitalizada' (imagem de página inteira sob uma camada de texto no corpo); 'texto_com_logo' (logotipo no
     cabeçalho e texto no corpo)."""
@@ -79,8 +79,8 @@ PAGINAS = ('texto', 'so_rodape', 'texto_com_quadro', 'digitalizada', 'texto_com_
 
 def pdf_com_timbre(caminho):
     """R1 of the Coruja on 6ce883a: pages 1 to 3 carry the same picture in the body (a letterhead banner drawn below
-    the header band, embedded again on each page, as the TCE-MT pieces do); page 2 also has a small table of its own
-    (6% of the page, like Paranaíta D012 p. 13)."""
+    the header band, embedded again on each page, as the tribunal sintético pieces do); page 2 also has a small table of its own
+    (6% of the page, like Beta D002 p. 3)."""
     import pymupdf
     documento = pymupdf.open()
     banner = _png(400, 60)

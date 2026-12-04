@@ -336,6 +336,7 @@ Resolvedor `nenhum`. Toda operação age só sobre a conta da sessão. O id de o
 | `primeiro-uso-estado` | L | sim | sim | sim | sim | — | Primeiro uso (item 8, `CONTRATO_PRIMEIRO_USO.md`): o tour e o exemplo da própria conta, com as capacidades dela no exemplo. |
 | `primeiro-uso-tour` | A | sim | sim | sim | sim | — | Visto, pulado ou reiniciar, da própria conta. |
 | `exemplo-criar`, `exemplo-recriar` | E | sim | sim | sim | sim | — | O exemplo da própria conta, montado do pacote fixo; o convidado legado não tem exemplo. |
+| `travas-contagem` | L | sim | — | — | — | — | Travas da conversa (item 13, T5): a contagem de perguntas barradas por pessoa e motivo, só da própria redação, deste mês ou do anterior; sem texto, apuração, rodada nem hora. Os eventos ficam no volume `registro` (`registro/travas/AAAA-MM.jsonl`), fora do backup: a restauração não os toca, mas se perdem com o volume. |
 | `conta-fator-remover`\* | A | sim | sim | sim | sim | sim | Negada a quem tem o segundo fator obrigatório: hoje, dono e editor no modo `piloto` (403 `operacao_proibida`). No `local-contas`, onde o fator é opcional, todos removem, com a senha. |
 | `conta-sessoes`\* | L | sim | sim | sim | sim | sim | W08, regra 5. |
 | `conta-sessao-encerrar`\*, `conta-sessoes-encerrar-outras`\* | A | sim | sim | sim | sim | sim | Só sessões da própria conta. |

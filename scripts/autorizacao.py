@@ -42,7 +42,8 @@ LOTE_INEXISTENTE = 'Lote não encontrado na fila.'
 # Sobre apuração que está na lixeira só passam estas (seção 4.6).
 DE_LIXEIRA = frozenset({'gerenciar-listar', 'restaurar', 'lixeira-alcance', 'lixeira-apagar'})
 # O que leitor e convidado enviam (os demais campos são do trabalho de mesa).
-CAMPOS_RESTRITOS = {'codex-perguntar': {'caso', 'pergunta', 'conversa'}, 'codex-retomar': {'conversa'}}
+# trava_id: the "Enviar mesmo assim" of the conversation locks (item 13, T2), for every role.
+CAMPOS_RESTRITOS = {'codex-perguntar': {'caso', 'pergunta', 'conversa', 'trava_id'}, 'codex-retomar': {'conversa'}}
 MENSAGEM_CAMPOS = {'codex-perguntar': 'Esta conta envia somente a pergunta e a conversa.',
                    'codex-retomar': 'Esta conta envia somente a conversa a retomar.'}
 # O que uma conta com pendência ainda alcança (seção 4.2): a própria sessão e o que resolve cada pendência.
@@ -111,6 +112,8 @@ _linhas(MATRIZ, 'nenhum', 'B', TODOS, 'conta-exportar')
 _linhas(MATRIZ, 'nenhum', 'L', LEITURA, 'primeiro-uso-estado')
 _linhas(MATRIZ, 'nenhum', 'A', LEITURA, 'primeiro-uso-tour')
 _linhas(MATRIZ, 'nenhum', 'E', LEITURA, 'exemplo-criar exemplo-recriar')
+# Item 13 (T5; Maestro's consent): the newsroom owner reads the stopped-question counts of the own newsroom only.
+_linhas(MATRIZ, 'nenhum', 'L', 'sim|—|—|—|—', 'travas-contagem')
 _linhas(MATRIZ, 'nenhum', 'A', TODOS, 'conta-excluir')
 _linhas(MATRIZ, 'nenhum', 'E', TODOS, 'conta-atualizar')
 # 5.5 A redação.

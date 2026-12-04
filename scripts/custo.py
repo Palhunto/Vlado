@@ -248,6 +248,15 @@ def preco_maximo(tabela) -> dict:
     return maximo
 
 
+def modelo_mais_barato(root, provedor) -> str:
+    """The cheapest model of ``provedor`` in the price table (input plus output, per million tokens), for the scope
+    classifier of the conversation locks (item 13, decision F of the Maestro). ValueError when the provider has none."""
+    modelos = (tabela_precos(root).get('modelos') or {}).get(provedor) or {}
+    if not modelos:
+        raise ValueError(f'{TABELA}: sem modelo do provedor {provedor} para o classificador.')
+    return min(sorted(modelos), key=lambda m: modelos[m]['entrada'] + modelos[m]['saida'])
+
+
 def modelos_permitidos(root) -> list:
     """{'modelo', 'provedor', 'preco_estimado'} of each model the installation allows.
 

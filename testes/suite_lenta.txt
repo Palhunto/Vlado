@@ -32,3 +32,6 @@ test_varredura_queda
 # Varredura de queda do lote (Viga, critério 2): a Mesa morta em 10 pontos do envio pela fila; publicado uma vez,
 # nada pela metade, trava livre, extração órfã termina; cerca de 140 s.
 test_varredura_lote
+# Bateria das travas nos três fluxos do I4 (Trilho, 04/12): legado, mesa 1.5.0 e mesa no mesmo processo, provedor simulado, sem rede.
+# São três vezes o executor (na B7 da Sonda, executor e conteúdo da bateria levaram 194 s no fluxo de sempre), mais as rodadas antigas.
+test_travas_fluxos

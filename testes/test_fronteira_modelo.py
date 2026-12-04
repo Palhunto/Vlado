@@ -21,6 +21,7 @@ import inferencia_api
 from modo_mesa_fixture import ligar_mesa
 from registros_achados import carregar
 import segredos
+from travas_conversa import tirar_delimitadores
 
 ETAPAS = ('inventario', 'plano', 'busca', 'geracao_inicial', 'revisao', 'sintese')
 ECO = {'achados', 'evidencias', 'referencias_por_evidencia'}
@@ -54,12 +55,14 @@ class Base(unittest.TestCase):
         return self.ctx['run'] / 'saidas'
 
     def chamar(self, **args):
-        """(what the model received, success) of one tool call, by the way the provider makes it."""
+        """(what the model received, success) of one tool call, by the way the provider makes it. From the MESA.md 1.6.0
+        on, the result goes between the round's data marks (item 13, camada d, tested in test_travas_conversa); they
+        come off here, and what is left is what the model reads."""
         self.pedidos += 1
         self.manager.rpc.emit('item/tool/call', {'tool': 'consultar_acervo', 'arguments': args, 'callId': f'c{self.pedidos}',
                                                  'turnId': 'turn-fixture'}, request=1000 + self.pedidos)
         resposta = self.manager.rpc.answer(1000 + self.pedidos)['result']
-        return resposta['contentItems'][0]['text'], resposta['success']
+        return tirar_delimitadores(resposta['contentItems'][0]['text']), resposta['success']
 
     def tool(self, args):
         texto, certo = self.chamar(**args)
@@ -533,11 +536,11 @@ class ProvedoresTest(unittest.TestCase):
             with self.subTest(provedor=provedor):
                 historico = self.rodar(provedor)
                 nomes = {c['id']: c['argumentos']['acao'] for m in historico for c in m.get('chamadas') or []}
-                recibos = [json.loads(m['texto']) for m in historico if m['papel'] == 'ferramenta' and nomes[m['id']] == 'guardar']
+                recibos = [json.loads(tirar_delimitadores(m['texto'])) for m in historico if m['papel'] == 'ferramenta' and nomes[m['id']] == 'guardar']
                 self.assertEqual([r['etapa'] for r in recibos], list(ETAPAS))
                 self.assertFalse([r for r in recibos if ECO & set(r)])
                 self.assertEqual(recibos[3]['ids'], {'A001': {'E001': 'suporte'}})
-                buscas = [json.loads(m['texto']) for m in historico if m['papel'] == 'ferramenta' and nomes[m['id']] == 'buscar']
+                buscas = [json.loads(tirar_delimitadores(m['texto'])) for m in historico if m['papel'] == 'ferramenta' and nomes[m['id']] == 'buscar']
                 self.assertTrue(buscas and all('alcance' in b and 'cobertura' not in b for b in buscas))
 
 

@@ -122,6 +122,8 @@ Isso encerra todas as sessões da conta, apaga a senha e emite um link novo (mes
 
 Na Mesa, **Perguntar à IA › Conexão e opções**: provedor, modelo (opcional) e chave. A chave vai para o volume `segredos` e o navegador só vê os 4 últimos caracteres. Alternativa: `ANTHROPIC_API_KEY`/`OPENAI_API_KEY` no `.env` do ambiente. Configure um teto de gasto na conta do provedor; o Vlado tem limites próprios em `configuracao.json` (`limites`).
 
+Travas da conversa (item 13): em `limites`, `perguntas_por_janela` (padrão 6) e `janela_de_perguntas_segundos` (padrão 300) dão o ritmo por conta, e `complementos_por_conversa` (padrão 40), o teto de complementos numa conversa. A pergunta barrada não gasta cota. Os totais da instalação, por motivo e sem conta nem texto, saem pela linha de comando: `docker compose -p vlado-editorial --env-file deploy/ambientes/editorial.env exec -T vlado python scripts/travas_conversa.py totais --mes AAAA-MM`. A contagem fica no volume `registro`, fora do backup (`deploy/BACKUP.md`): a restauração não a toca, mas ela se perde se o volume se perder.
+
 ## 7. Backup, restauração e reversão
 
 O backup leva casos, conversas, rodadas, lixeira, entrada, contas (`acesso/`, com os hashes de senha) e ajustes. As chaves de API só entram com `--incluir-segredos`. **O arquivo é sensível**: contém material de reportagem e os hashes de senha; guarde-o cifrado e fora do servidor.

@@ -1,7 +1,7 @@
 """Leituras puras fora da exclusividade da trava da Mesa (Maestro, 27/11, pensando em produção).
 
 Toda operação genérica, inclusive as leituras dos quadros, passava uma de cada vez por ``cadastro_lock``: uma busca
-lenta num caso grande segurava a Mesa de todas as redações (o mapa de Paranaíta, 8 ms no processo, levou 83 s pelo
+lenta num caso grande segurava a Mesa de todas as redações (o mapa do caso Beta, 8 ms no processo, levou 83 s pelo
 servidor). Agora ``cadastro_lock`` é uma ``trava_cadastro.TravaDaMesa``: as escritas a pegam sozinhas, como antes; as
 leituras de ``interface_pesquisa.LEITURAS_PURAS`` a pegam juntas e só esperam uma escrita. Aqui: (1) cada leitura da
 lista não grava nada (a pasta de dados inteira é comparada antes e depois, também quando a leitura recusa); (2) a

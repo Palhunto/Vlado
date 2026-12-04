@@ -182,7 +182,8 @@
   "tabelas-detalhe",
   "tabelas-exportar",
   "tabelas-historico-celula",
-  "tabelas-listar"
+  "tabelas-listar",
+  "travas-contagem"
  ],
  "editor": [
   "achados-briefing",

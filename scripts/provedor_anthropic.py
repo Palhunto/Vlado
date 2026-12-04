@@ -108,6 +108,22 @@ class ProvedorAnthropic:
             raise erro from exc
         return self._resposta(final, interrompido)
 
+    def classificar(self, *, modelo, instrucoes, texto, max_tokens):
+        """The scope classifier (item 13): one short non-streamed call, no tools. Thinking off where the model accepts it
+        (Claude Haiku 5.5, at effort low; claude-api skill, shared/models.md). A refusal comes back as an empty text with
+        its usage, so it is billed and then read as a failure, never a category (B1 of the Coruja on 2909455)."""
+        pedido = {'model': modelo, 'max_tokens': max_tokens, 'system': instrucoes,
+                  'messages': [{'role': 'user', 'content': texto}], 'output_config': {'effort': 'low'}}
+        if modelo.startswith('claude-haiku-5'):
+            pedido['thinking'] = {'type': 'disabled'}
+        try:
+            final = self.cliente.messages.create(**pedido)
+        except Exception as exc:
+            raise mapear_erro(exc) from exc
+        texto = '' if final.stop_reason == 'refusal' else ''.join(
+            b.text for b in final.content if getattr(b, 'type', None) == 'text')
+        return Resposta(texto, (), uso_da_resposta(final.usage), final.model)
+
     @staticmethod
     def _resposta(final, interrompido):
         texto = ''.join(b.text for b in final.content if getattr(b, 'type', None) == 'text')
@@ -145,13 +161,23 @@ def _erro_da_parada(final) -> ErroIA:
     that the provider does not bill (RECUSA_COBRADA_ANTES_DA_SAIDA): no usage, as before; a category the page does not list
     is also not counted, and the error says there was a refusal without cost."""
     mensagem, codigo = PARADAS_COM_ERRO[final.stop_reason]
+    motivo = _motivo_da_recusa(final)
     if _recusa_nao_cobrada(final):
         categoria = _categoria_da_recusa(final)
         if categoria in RECUSA_NAO_COBRADA_CONHECIDA:
-            return ErroIA(mensagem, codigo=codigo)
+            return ErroIA(mensagem, codigo=codigo, motivo=motivo)
         limpa = re.sub(r'[^A-Za-z0-9_.-]+', '_', categoria)[:60] if isinstance(categoria, str) else 'invalida'
-        return ErroIA(mensagem, codigo=codigo, recusa_sem_custo=limpa or 'vazia')
-    return ErroIA(mensagem, codigo=codigo, **_gasto_da_resposta(final))
+        return ErroIA(mensagem, codigo=codigo, recusa_sem_custo=limpa or 'vazia', motivo=motivo)
+    return ErroIA(mensagem, codigo=codigo, motivo=motivo, **_gasto_da_resposta(final))
+
+
+def _motivo_da_recusa(final) -> str | None:
+    """The category the provider gave for a refusal (``stop_details.category``), cleaned, for the screen's "Detalhes"
+    (item 13, camada e); None for any other stop or without a category."""
+    if getattr(final, 'stop_reason', None) != 'refusal':
+        return None
+    categoria = _categoria_da_recusa(final)
+    return (re.sub(r'[^A-Za-z0-9_.-]+', '_', categoria)[:60] or None) if isinstance(categoria, str) else None
 
 
 def _uso_parcial_do_fluxo(erro, fluxo):
