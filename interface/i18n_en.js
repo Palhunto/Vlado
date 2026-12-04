@@ -697,7 +697,7 @@ window.VLADO_I18N_EN = {
     "Destinatário": "Recipient",
     "Responsável pelo contato": "Person in charge of the contact",
     "Prazo (opcional)": "Deadline (optional)",
-    "Perguntas e pedidos ({n})": "Questions and requests ({n})",
+    "Entrevistas e pedidos ({n})": "Interviews and requests ({n})",
     "Nenhuma pergunta preparada ainda.": "No question prepared yet.",
     "Situação: {situacao}": "Status: {situacao}",
     "prazo {prazo}": "deadline {prazo}",

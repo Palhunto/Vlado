@@ -731,7 +731,7 @@
       blocoLacunas.append(ul);
       const selecionadas = new Set();
       const blocoPerguntas = element('section', undefined, 'redacao-perguntas');
-      blocoPerguntas.append(element('h3', t('Perguntas e pedidos ({n})', {n: perguntas.perguntas.length})));
+      blocoPerguntas.append(element('h3', t('Entrevistas e pedidos ({n})', {n: perguntas.perguntas.length})));
       const lista = element('ul', undefined, 'quadro-lista');
       for (const p of perguntas.perguntas) lista.append(itemPergunta(casoId, p, selecionadas, recarregar));
       if (!perguntas.perguntas.length) lista.append(element('li', t('Nenhuma pergunta preparada ainda.'), 'small quadro-vazio'));

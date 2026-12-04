@@ -23,7 +23,7 @@ for (const desktop of [true, false]) {
     assert.equal(mesa.$('area-descricao').getAttribute('translate'), 'no');
     assert.equal(mesa.$('area-etiqueta'), null, 'sem sobretítulo');
     mesa.janela.showArea('diligencias');
-    assert.equal(mesa.$('area-titulo').textContent, 'Diligências');
+    assert.equal(mesa.$('area-titulo').textContent, 'Pedidos e prazos');
     assert.equal(mesa.$('area-descricao').textContent, 'Pauta Alfa');
     mesa.janela.definirContextoCaso('', {force: true});
     assert.equal(mesa.$('area-descricao').textContent, 'Nenhuma apuração selecionada');
@@ -55,4 +55,14 @@ test('visão geral troca a ilustração por um painel simples de primeiro passo'
   assert.equal(mesa.doc.querySelector('.mesa-paper'), null);
   assert.ok(mesa.$('inicio-nova').closest('.panel'));
   assert.equal(mesa.$('area-inicio').querySelectorAll('.eyebrow').length, 0);
+});
+
+test('o título da página de pedidos é o rótulo do menu, e o título da contagem de entrevistas é o rótulo da aba, em português e no inglês', () => {
+  const ler = nome => require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'interface', nome), 'utf8');
+  assert.match(ler('index.html'), /<button id="ver-diligencias"[^>]*>Pedidos e prazos<\/button>/);
+  assert.match(ler('app.js'), /diligencias:'Pedidos e prazos'/);
+  assert.match(ler('redacao.js'), /rotulo: t\('Entrevistas e pedidos'\)/);
+  assert.match(ler('redacao.js'), /t\('Entrevistas e pedidos \(\{n\}\)'/);
+  assert.match(ler('i18n_en.js'), /"Entrevistas e pedidos": "Interviews and requests",/);
+  assert.match(ler('i18n_en.js'), /"Entrevistas e pedidos \(\{n\}\)": "Interviews and requests \(\{n\}\)",/);
 });

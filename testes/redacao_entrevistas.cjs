@@ -490,7 +490,7 @@ test('em inglês as duas telas aparecem traduzidas', async () => {
   assert.match(painel.textContent, /Overstatement signals \(2\)/);
   assert.match(painel.textContent, /Mark as reviewed by me/); assert.match(painel.textContent, /Request a change/);
   const entrevistas = await f.montar('entrevistas');
-  assert.match(entrevistas.textContent, /Questions and requests \(1\)/);
+  assert.match(entrevistas.textContent, /Interviews and requests \(1\)/);
   assert.match(entrevistas.textContent, /Access-to-information \(LAI\) request/);
 });
 

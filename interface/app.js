@@ -453,7 +453,7 @@ function resetFindings() {
 }
 // Each view opens with its area name as the only h1 and the investigation as context.
 const areaNames = {inicio:'Visão geral',nova:'Nova apuração',documentos:'Documentos',codex:'Perguntar à IA',
-  achados:'Conferir achados',apuracao:'Caderno',caderno:'Caderno',diligencias:'Diligências',quadros:'Quadros de evidência',gerenciar:'Apurações e lixeira',configuracoes:'Configurações'};
+  achados:'Conferir achados',apuracao:'Caderno',caderno:'Caderno',diligencias:'Pedidos e prazos',quadros:'Quadros de evidência',gerenciar:'Apurações e lixeira',configuracoes:'Configurações'};
 let currentArea = 'inicio';
 function areaHeading() {
   if (window.NovaApuracao?.titular()) return;   // os passos 1 e 2 da Nova apuração põem o próprio título
