@@ -514,6 +514,18 @@ class PontaAPontaTest(unittest.TestCase):
     def mes_gravado(self):
         return ler_json(custo._arquivo(self.root))['meses'][custo.mes()]
 
+    def test_o_registro_do_produto_conta_a_estimada_como_estimada(self):
+        """R2 of the Coruja on c76db94: the product's record asks the price of an estimated call as such (custo_da_chamada
+        estimada=True), so a large one goes to the high tier at the dense end; a real call never."""
+        gravados = []
+        with mock.patch.object(custo, 'custo_da_chamada', wraps=custo.custo_da_chamada) as espiao:
+            manager, conversa, _ = self.perguntar(gravados)
+        estimadas = [c.kwargs.get('estimada') for c in espiao.call_args_list]
+        self.assertIn(True, estimadas)
+        run = manager.contexts[conversa]['run']
+        registro, = [ler_json(c) for c in sorted((run / 'saidas').glob('api_uso_*.json'))]
+        self.assertTrue(registro['uso_estimado'])
+
     def test_dois_cortes_seguidos_e_depois_a_rodada_concluida_dizem_o_que_e_estimativa(self):
         """B1 e R3 da Coruja: cortar, retomar e cortar de novo não paga o mesmo pedido a preço cheio; o que soma o uso marca a parte estimada, e a
         faixa da próxima estimativa de custo não a recebe."""

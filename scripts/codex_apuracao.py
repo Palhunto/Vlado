@@ -1427,7 +1427,7 @@ class Conversas:
             if desconhecido or recusa:
                 gasto = None  # nothing to price: no cost is invented for a call whose usage is unknown or that was not billed
             else:
-                gasto = custo.custo_da_chamada(self.root, modelo, uso, ctx.get('modelo_cobrado'))
+                gasto = custo.custo_da_chamada(self.root, modelo, uso, ctx.get('modelo_cobrado'), estimada=estimado)
         except (ValueError, OSError) as exc:
             gasto = None
             self._event(identifier, 'aviso', registrar_falha('Custo da chamada não calculado: ' + str(exc),
