@@ -173,18 +173,56 @@ class ContagemTest(Temporaria):
 
 
 class TetoDaPortaTest(Temporaria):
-    def test_as_recusas_da_porta_param_no_teto_do_mes_e_as_outras_camadas_seguem(self):
-        """N2 da Coruja: a recusa sem custo não enche o volume; passado o teto, uma marca de cheio e mais nada."""
+    """N2 da Coruja e A6 da Tranca: a recusa da porta não custa nada a quem a manda, então tem teto, por conta e por mês.
+    A conta que enche o seu para de ser gravada naquele mês, e as outras seguem contando."""
+
+    def porta(self, conta, organizacao, vezes, momento=None):
+        return [travas.registrar(self.root, camada='b', categoria='ritmo', conta=conta, organizacao=organizacao,
+                                 momento=momento) for _ in range(vezes)]
+
+    def test_uma_conta_enche_o_seu_teto_e_as_outras_seguem_contando(self):
+        mes, pasta = travas._mes(travas._agora()), self.root / 'registro/travas'
         with patch.object(travas, '_teto_da_porta', lambda: 2000):
-            gravados = [travas.registrar(self.root, camada='b', categoria='ritmo', conta='c', organizacao='o') for _ in range(40)]
-            self.assertIsNone(gravados[-1])
-            self.assertLess(sum(1 for g in gravados if g), 40)
-            mes = travas._mes(travas._agora())
-            arquivo = self.root / f'registro/travas/{mes}.jsonl'
-            self.assertLessEqual(arquivo.stat().st_size, 2000)
-            self.assertTrue(arquivo.with_suffix('.cheio').is_file())
-            self.assertIsNotNone(travas.registrar(self.root, camada='c', categoria='manipulacao', conta='c', organizacao='o'))
-        self.assertEqual(travas.contagem(self.root, 'o')['total']['manipulacao'], 1)
+            cheia = self.porta('conta-a', 'org-a', 40)
+            gravadas = sum(1 for g in cheia if g)
+            self.assertIsNone(cheia[-1])
+            self.assertLess(gravadas, 40)
+            arquivos = sorted(pasta.glob(f'{mes}.porta.*.jsonl'))
+            self.assertEqual(len(arquivos), 1)
+            self.assertLessEqual(arquivos[0].stat().st_size, 2000)
+            self.assertTrue(arquivos[0].with_suffix('.cheio').is_file())
+            # quem não encheu o seu segue contando, na mesma redação e em outra
+            self.assertTrue(all(self.porta('conta-b', 'org-a', 5)))
+            self.assertTrue(all(self.porta('conta-c', 'org-b', 3)))
+            # as outras camadas seguem também para a conta que encheu, e a porta dela segue parada
+            self.assertIsNotNone(travas.registrar(self.root, camada='c', categoria='manipulacao', conta='conta-a',
+                                                  organizacao='org-a'))
+            self.assertIsNone(self.porta('conta-a', 'org-a', 1)[0])
+        pessoas = {p['conta']: p for p in travas.contagem(self.root, 'org-a')['pessoas']}
+        self.assertEqual((pessoas['conta-a']['limite'], pessoas['conta-a']['manipulacao'], pessoas['conta-b']['limite']),
+                         (gravadas, 1, 5))
+        self.assertEqual(travas.contagem(self.root, 'org-b')['total']['limite'], 3)
+        self.assertEqual(travas.totais(self.root, mes)['contas_no_teto_da_porta'], 1)
+        # a porta não vai ao arquivo do mês, e o nome dos arquivos não diz quem
+        principal = (pasta / f'{mes}.jsonl').read_text(encoding='utf-8').splitlines()
+        self.assertEqual([json.loads(linha)['camada'] for linha in principal], ['c'])
+        self.assertEqual(len(list(pasta.glob(f'{mes}.porta.*.jsonl'))), 3)
+        for arquivo in pasta.iterdir():
+            self.assertNotRegex(arquivo.name, 'conta|org')
+
+    def test_o_mes_seguinte_comeca_de_novo(self):
+        fim, comeco = datetime(2026, 11, 30, 23, 59, tzinfo=timezone.utc), datetime(2026, 12, 1, 0, 1, tzinfo=timezone.utc)
+        with patch.object(travas, '_teto_da_porta', lambda: 700):
+            self.assertIsNone(self.porta('conta-a', 'org-a', 10, momento=fim)[-1])
+            self.assertTrue(all(self.porta('conta-a', 'org-a', 2, momento=comeco)))
+        self.assertEqual(travas.contagem(self.root, 'org-a', 'atual', momento=comeco)['total']['limite'], 2)
+        self.assertEqual(travas.totais(self.root, '2026-11')['contas_no_teto_da_porta'], 1)
+        self.assertEqual(travas.totais(self.root, '2026-12')['contas_no_teto_da_porta'], 0)
+
+    def test_o_teto_vem_da_variavel_em_mb_por_conta(self):
+        for valor, mb in (('', 1), ('3', 3), ('0', 1), ('x', 1)):
+            with self.subTest(valor=valor), patch.dict('os.environ', {'VLADO_TRAVAS_PORTA_CONTA_MES_MB': valor}):
+                self.assertEqual(travas._teto_da_porta(), mb * 1024 * 1024)
 
 
 class ClassificadorTest(Temporaria):

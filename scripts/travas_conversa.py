@@ -29,7 +29,9 @@ coberta por testes de regressão). Os filtros reduzem custo e ruído, da camada 
 Cada trava acionada vira um evento ``trava_acionada`` num arquivo só de acréscimo por mês, ``travas/AAAA-MM.jsonl`` na
 pasta do registro (``VLADO_REGISTRO``; no Compose, o volume ``registro``, o único gravável para isso com o sistema de
 arquivos somente leitura; sem a variável, ``<raiz>/registro``), com camada, categoria, conta, redação e rodada, **nunca o
-texto da pergunta** (T5).
+texto da pergunta** (T5). As recusas da porta (camada b), que não custam nada a quem as manda, ficam ao lado, num arquivo
+por conta e por mês, ``travas/AAAA-MM.porta.<resumo>.jsonl``, com teto próprio: a conta que enche o seu não para a
+contagem das outras (A6 da Tranca).
 O dono da redação lê só a contagem por pessoa e motivo, da própria redação, deste mês e do anterior (``contagem``); o
 operador vê os totais da instalação pela linha de comando (``python scripts/travas_conversa.py totais``).
 Biblioteca padrão; sem modelo e sem rede.
@@ -40,6 +42,7 @@ import argparse
 from collections import deque
 import os
 from datetime import datetime, timezone
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -354,18 +357,21 @@ COMPLEMENTOS = ('Esta conversa chegou a {n} complementos, o limite por conversa.
                 'para continuar a apuração.')
 
 
-# N2 of the Coruja on 649b8d0: the refusals of the porta (camada b) cost nothing to whoever sends them, so their lines
-# have a monthly ceiling (``VLADO_TRAVAS_PORTA_MES_MB``, 10 MB by default, about 40 thousand lines); past it they are
-# not written, and the month gets one mark ``AAAA-MM.cheio``. The other layers need an accepted question each, which
-# the rate already limits.
-TETO_DA_PORTA_MB = 10
+# N2 of the Coruja on 649b8d0 and A6 of the Tranca: the refusals of the porta (camada b) cost nothing to whoever sends
+# them, so their lines have a ceiling per account and per month (``VLADO_TRAVAS_PORTA_CONTA_MES_MB``, 1 MB by default,
+# about 4 thousand lines). Each account (with its newsroom) writes them in a file of its own,
+# ``AAAA-MM.porta.<resumo>.jsonl``, next to the month's file; past its ceiling they are not written and the file gets one
+# mark ``.cheio``, while every other account goes on counting. The month turns the files over. The other layers need an
+# accepted question each, which the rate already limits, and stay in ``AAAA-MM.jsonl``.
+TETO_DA_PORTA_POR_CONTA_MB = 1
 
 
 def _teto_da_porta() -> int:
+    """Bytes of refusals of the porta per account and per month."""
     try:
-        return max(1, int(os.environ.get('VLADO_TRAVAS_PORTA_MES_MB') or TETO_DA_PORTA_MB)) * 1024 * 1024
+        return max(1, int(os.environ.get('VLADO_TRAVAS_PORTA_CONTA_MES_MB') or TETO_DA_PORTA_POR_CONTA_MB)) * 1024 * 1024
     except ValueError:
-        return TETO_DA_PORTA_MB * 1024 * 1024
+        return TETO_DA_PORTA_POR_CONTA_MB * 1024 * 1024
 
 
 def _agora() -> datetime:
@@ -390,6 +396,19 @@ def _arquivo(root: Path, mes: str) -> Path:
     return Path(base) / PASTA / f'{mes}.jsonl'
 
 
+def _arquivo_da_porta(root: Path, mes: str, conta, organizacao) -> Path:
+    """O arquivo das recusas da porta de uma conta (com a redação) num mês, ao lado do arquivo do mês. O nome leva um
+    resumo da conta e da redação, não os ids: a lista da pasta não diz quem."""
+    resumo = hashlib.sha256(json.dumps([conta, organizacao]).encode('utf-8')).hexdigest()[:32]
+    return _arquivo(root, mes).with_name(f'{mes}.porta.{resumo}.jsonl')
+
+
+def _arquivos_do_mes(root: Path, mes: str) -> list:
+    """O arquivo do mês e os da porta, um por conta."""
+    caminho = _arquivo(root, mes)
+    return [caminho, *sorted(caminho.parent.glob(f'{mes}.porta.*.jsonl'))]
+
+
 def novo_id() -> str:
     return uuid.uuid4().hex
 
@@ -407,7 +426,8 @@ def registrar(root: Path, *, camada: str, categoria: str, conta, organizacao, ro
               'organizacao': organizacao if isinstance(organizacao, str) else None,
               'rodada': rodada if isinstance(rodada, str) else None, 'trava_id': trava_id or novo_id(),
               'enviada_mesmo_assim': enviada_mesmo_assim is True}
-    caminho = _arquivo(root, _mes(momento))
+    caminho = (_arquivo_da_porta(root, _mes(momento), evento['conta'], evento['organizacao']) if camada == 'b'
+               else _arquivo(root, _mes(momento)))
     caminho.parent.mkdir(parents=True, exist_ok=True)
     linha = (json.dumps(evento, ensure_ascii=False, sort_keys=True) + '\n').encode('utf-8')
     with trava_arquivo(caminho):
@@ -422,16 +442,16 @@ def registrar(root: Path, *, camada: str, categoria: str, conta, organizacao, ro
 
 
 def _eventos(root: Path, mes: str):
-    caminho = _arquivo(root, mes)
-    if not caminho.is_file():
-        return
-    for linha in caminho.read_bytes().decode('utf-8').splitlines():
-        try:
-            evento = json.loads(linha)
-        except ValueError:
-            continue  # uma linha cortada (queda no meio da gravação) não derruba a contagem
-        if isinstance(evento, dict) and evento.get('tipo') == 'trava_acionada':
-            yield evento
+    for caminho in _arquivos_do_mes(root, mes):
+        if not caminho.is_file():
+            continue
+        for linha in caminho.read_bytes().decode('utf-8').splitlines():
+            try:
+                evento = json.loads(linha)
+            except ValueError:
+                continue  # uma linha cortada (queda no meio da gravação) não derruba a contagem
+            if isinstance(evento, dict) and evento.get('tipo') == 'trava_acionada':
+                yield evento
 
 
 def _coluna(evento) -> str | None:
@@ -472,10 +492,12 @@ def contagem(root: Path, organizacao, mes: str = 'atual', *, momento: datetime |
 
 
 def totais(root: Path, mes: str) -> dict:
-    """Os totais da instalação num mês, para o operador (linha de comando, nunca rota): por motivo, sem conta."""
+    """Os totais da instalação num mês, para o operador (linha de comando, nunca rota): por motivo, sem conta, e quantas
+    contas chegaram ao teto da porta no mês (A6 da Tranca)."""
     por_conta = _contar(_eventos(root, mes))
     return {'mes': mes, 'total': {c: sum(v[c] for v in por_conta.values()) for c in COLUNAS},
-            'redacoes': len({e.get('organizacao') for e in _eventos(root, mes)})}
+            'redacoes': len({e.get('organizacao') for e in _eventos(root, mes)}),
+            'contas_no_teto_da_porta': len(list(_arquivo(root, mes).parent.glob(f'{mes}.porta.*.cheio')))}
 
 
 # --- camada b: a porta de entrada -----------------------------------------------------------------------------------
