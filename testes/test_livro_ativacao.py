@@ -606,7 +606,7 @@ class AdaptadorDoApagamentoTest(Base):
         self.assertEqual(estados, {CASO: 'ativo', 'beta': 'ativo', 'gama': 'nao_ativado'})
 
     def test_instalacao_nova_sem_lixeira_nem_conversas_ativa_o_livro_ao_criar_a_apuracao(self):
-        """Com a função da Viga de verdade (sem o falso do Base): volume que ainda não existe é «não»; sem isto ``ativar_caso`` lançaria em toda instalação nova."""
+        """Com a função da Tranca de verdade (sem o falso do Base): volume que ainda não existe é «não»; sem isto ``ativar_caso`` lançaria em toda instalação nova."""
         import apagamento
         if not hasattr(apagamento, 'pendente_do_caso'):
             self.skipTest('a função entra no merge com a lancamento/apagamento: este teste vale lá')
@@ -710,9 +710,8 @@ class TresRespostasTest(Base):
 
 
 class ApagamentoDefinitivoTest(Base):
-    @unittest.expectedFailure
     def test_o_apagamento_definitivo_leva_a_ficha_e_nao_sobra_temporario(self):
-        """Vermelho até a Viga pôr a linha em ``apagamento._escopo`` (só entra com o ok dela, depois do conserto do retomar)."""
+        """A ficha está entre as raízes do apagamento da apuração inteira (``apagamento.DE_APOIO``, da Tranca); o temporário de nome fixo, sem id, não."""
         import apagamento
         ativacao.ativar_caso(self.root, CASO, por='caso_criado')
         escopo = apagamento._escopo(self.root, {'tipo': 'caso', 'caso': CASO, 'id': 'a' * 32})

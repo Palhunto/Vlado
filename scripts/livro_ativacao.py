@@ -8,7 +8,8 @@ que fecha o conjunto: o livro não aceita atestado depois dela. Um registro cujo
 ponta: {linhas, hash}}``. Sem o id do caso dentro (o id só está no nome do arquivo) e sem nenhum nome. A ficha prende a linha de ativação do livro: um livro
 trocado por outro, mesmo com a cadeia consistente, não bate com ela **se a troca alcança a linha de ativação ou as anteriores** (o hash dela cobre a cadeia até ela;
 as linhas depois dela e a ``ponta`` da ficha, que se grava e nunca se confere, não são prendidas). Mover ``casos/<caso>`` para fora e devolvê-lo sem ``livro/`` deixa a ficha: «livro ausente».
-O apagamento definitivo leva a ficha junto (uma linha em ``apagamento._escopo``, **da Viga**, ainda não escrita): este módulo nunca apaga ficha.
+O apagamento definitivo da apuração inteira leva a ficha junto (``apagamento.DE_APOIO``, da Tranca), **antes** da pasta da apuração: com uma queda logo
+depois, a apuração fica sem ficha e ``pendente_do_caso`` responde ``sim`` (``em_apagamento``, ver «Apagamento pendente»). Este módulo nunca apaga ficha.
 
 **Estado do caso** (``estado_do_caso``): ``inativo`` (a primeira passada nunca rodou: tudo como antes do livro), ``ativo``, ``nao_ativado`` (sem ficha depois da primeira
 passada: caso que o produto não criou), ``livro_ausente``, ``livro_diferente_da_ficha``, ``ficha_ilegivel``, ``em_apagamento`` e ``apagamento_incerto`` (ver «Apagamento pendente»).

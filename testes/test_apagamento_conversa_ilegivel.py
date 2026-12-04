@@ -252,6 +252,12 @@ class RecusaTest(Base):
 class PartidaTest(Base):
     """A partida espera na dúvida (P83 (b)): nem a conversa nem o manifesto que não se leem a fazem concluir um apagamento."""
 
+    def setUp(self):
+        super().setUp()
+        sem_espera = mock.patch('apagamento.ESPERA_S', 0)  # the manifest that does not read is read again, with a wait
+        sem_espera.start()
+        self.addCleanup(sem_espera.stop)
+
     def cair_com_o_manifesto_quebrado(self, tipo):
         real, vezes = os.rename, []
 
@@ -277,7 +283,7 @@ class PartidaTest(Base):
                     antes = self.tudo()
                     for _ in range(2):
                         with self.assertLogs('vlado.apagamento', 'WARNING'):
-                            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'esperam': 1})
+                            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'por_ler': 1, 'esperam': 1})
                         self.assertEqual(self.tudo(), antes)
                     self.assertIn(self.itens[tipo]['id'], [i['id'] for i in lixeira.ativos(self.root)])
                     self.assertTrue(apagamento.pendente(self.root, self.itens[tipo]))
@@ -296,21 +302,22 @@ class PartidaTest(Base):
         self.cair_com_o_manifesto_quebrado('caso')
         antes = self.tudo()
         with self.assertLogs('vlado.apagamento', 'WARNING'):
-            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'esperam': 1})
+            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'por_ler': 1, 'esperam': 1})
         self.assertEqual(self.tudo(), antes)
 
     def test_o_item_que_espera_nao_segura_o_outro_na_mesma_partida(self):
         manifesto = self.cair_com_o_manifesto_quebrado('caso')
-        for nome in ('0' * 32, 'f' * 32):  # before and after it, in the order they are read
+        outros = {'0' * 32: 'R901', 'f' * 32: 'R902'}  # before and after it, in the order they are read
+        for nome, rodada in outros.items():  # a manifest only counts with the roots of its own item: a round, and its folder
             escrever_json(self.root / apagamento.MANIFESTOS / f'{nome}.json', {
-                'item': {'id': nome, 'tipo': 'rodada', 'caso': 'beta'}, 'fase': 'renomeando',
-                'raizes': [[f'execucoes/beta/{nome}', f'execucoes/{apagamento.QUARENTENA}/{nome}/0']]})
+                'item': {'id': nome, 'tipo': 'rodada', 'caso': 'beta', 'rodada': rodada}, 'fase': 'renomeando',
+                'raizes': [[f'execucoes/beta/{rodada}', f'execucoes/{apagamento.QUARENTENA}/{nome}/0']]})
             (self.root / f'execucoes/{apagamento.QUARENTENA}/{nome}/0').mkdir(parents=True)
         with self.com_conteudo(b'{'), self.assertLogs('vlado.apagamento', 'WARNING'):
             self.assertEqual(apagamento.retomar(self.root)['desfeitos'], 2)
         self.assertTrue(manifesto.exists())
-        for nome in ('0' * 32, 'f' * 32):
-            self.assertTrue((self.root / f'execucoes/beta/{nome}').is_dir())
+        for rodada in outros.values():
+            self.assertTrue((self.root / f'execucoes/beta/{rodada}').is_dir())
 
     def test_o_manifesto_ilegivel_de_item_que_ja_saiu_da_lixeira_tambem_espera(self):
         # P83 (b). Antes: ilegiveis 1, e a quarentena e o manifesto removidos.
@@ -318,7 +325,7 @@ class PartidaTest(Base):
         lixeira.salvar(self.root, [i for i in lixeira.registros(self.root) if i['id'] != self.itens['caso']['id']])
         antes = self.tudo()
         with self.assertLogs('vlado.apagamento', 'WARNING'):
-            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'esperam': 1})
+            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'por_ler': 1, 'esperam': 1})
         self.assertEqual(self.tudo(), antes)
 
 

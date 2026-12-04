@@ -2238,7 +2238,7 @@ window.VLADO_I18N_EN = {
     "A conversa, suas perguntas complementares e rodadas sairão das listas.": "The conversation, its follow-up questions and rounds will leave the lists.",
     "Esta rodada e seus achados sairão das consultas.": "This round and its findings will leave the queries.",
     "Há outra operação em andamento. Aguarde e tente de novo.": "Another operation is in progress. Wait and try again.",
-    "Um apagamento definitivo desta apuração ficou pela metade e só se resolve na próxima partida da Mesa. Até lá, não é possível restaurar nem apagar este item; feche os programas que usem esses arquivos e reinicie a Mesa.": "A permanent deletion in this investigation was left halfway and is only settled the next time the Mesa starts. Until then, this item cannot be restored or deleted; close the programs using those files and restart the Mesa.",
+    "Um apagamento definitivo desta apuração ficou pela metade, e até ele se resolver não é possível restaurar nem apagar este item. Feche os programas que usem esses arquivos e reinicie a Mesa. Se depois de reiniciar continuar, quem opera o Vlado precisa conferir a quarentena do item indicado na partida da Mesa.": "A permanent deletion in this investigation was left halfway, and until it is settled this item cannot be restored or deleted. Close the programs using those files and restart the Mesa. If it goes on after the restart, whoever operates Vlado has to check the quarantine of the item named when the Mesa starts.",
     // Minha conta e Equipe (conta.js, equipe.js) e o diálogo com senha (dialogo.js)
     "Sua senha": "Your password",
     // Nova apuração (passos 1 e 2)
@@ -2833,7 +2833,10 @@ window.VLADO_I18N_EN = {
     lixeira_id_invalido: "Invalid trash item. Refresh the list.",
     conversa_ilegivel: "Nothing was deleted: there is a saved conversation that cannot be read, and without reading it there is no way to know what another conversation still uses. Close the programs using those files and try again. If it goes on, whoever operates Vlado has to see in the server log which one it is, recover it from a backup or move it out of the data folder.",
     apagamento_incompleto: "Some files could not be deleted (in use or no permission). Close them and try again.",
-    apagamento_pendente: "A permanent deletion in this investigation was left halfway and is only settled the next time the Mesa starts. Until then, this item cannot be restored or deleted; close the programs using those files and restart the Mesa.",
+    apagamento_em_conflito: "It could not be deleted, and the place of part of the item was taken before it came back. The original is kept, nothing was deleted, and the item stays pending until a person decides. Tell the administration.",
+    apagamento_confirmado: "The deletion was confirmed and cannot be undone, but it could not be finished now: it is finished the next time the Mesa starts. Until then the item shows as pending in the trash and cannot be restored.",
+    apagamento_incerto: "The deletion could not be finished, and it is not known whether it was confirmed. The next time the Mesa starts, the item goes back whole to the trash or the deletion is finished. Until then it shows as pending and cannot be restored.",
+    apagamento_pendente: "A permanent deletion in this investigation was left halfway, and until it is settled this item cannot be restored or deleted. Close the programs using those files and restart the Mesa. If it goes on after the restart, whoever operates Vlado has to check the quarantine of the item named when the Mesa starts.",
     conferencia_sem_original: "To mark “Checked against the original”, first open the original of each cited excerpt (missing: {faltam}).",
     falha_leitura: "Could not read files on the server.",
     quadro_sem_caso: "Select an investigation for the evidence boards.",

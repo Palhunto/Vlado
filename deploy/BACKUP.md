@@ -51,15 +51,78 @@ resto de `lixeira/` (o índice dos itens que a pessoa ainda pode restaurar) cont
 volta. O que já estava em backups anteriores à
 ordem de apagar continua neles até a retenção vencer (como já diz o aviso da tela de apagamento).
 
-**Na dúvida, a partida não apaga.** Com um manifesto que não se lê, de fase desconhecida, ou uma quarentena sem manifesto, ela
-espera uma pessoa e diz o id de cada item no registro do servidor: o que a pessoa mandou apagar pode ficar no disco até alguém agir.
+**Outra fase: `conflito`.** Uma queda no meio das renomeações, seguida de algo que recrie a pasta antes da retomada, deixa o
+original na quarentena e outra coisa no lugar dele. Nada é apagado, e o item fica pendente até uma pessoa decidir: tire do
+caminho a pasta recriada, e a próxima partida da Mesa devolve o original. **O original está na quarentena e fica de fora do
+backup.** O backup não espera por essa fase e avisa em cada cópia, com o id do item e quantas partes ficaram de fora, sem
+dizer a apuração nem o caminho. Pelo id se acha o resto: em `lixeira/.apagando/<item>.json`, cada par de `raizes` diz o lugar
+(onde está a pasta recriada) e a parte da quarentena (onde está o original). **Antes de restaurar um backup com
+`--substituir`, resolva o conflito ou copie a quarentena**: a restauração troca o conteúdo das pastas, `.apagando` incluído,
+e o original se perde. Enquanto houver um conflito aberto, guarde à parte uma cópia de `<volume>/.apagando/<item>/`. **Não
+retire à mão o manifesto `lixeira/.apagando/<item>.json`**: sem ele, o programa não sabe mais de onde o original guardado
+veio (e uma versão anterior o apaga). **Não volte de versão com um apagamento em conflito**: uma versão anterior não conhece
+a fase e apaga o original. A partida da Mesa diz quantos há.
 
-O que espera na quarentena (`.apagando/<id>/` em `casos/`, `conversas/` e `execucoes/`) **não entra no backup, e o backup não
-avisa**: quando a retenção vencer as cópias antigas, esses arquivos só existem no disco. Na quarentena sem manifesto, restaurar o
-item na tela o tira da lixeira e **não traz a pasta de volta**. A mensagem da tela que manda reiniciar a Mesa não vale para o que
-espera: reiniciar não resolve. O que fazer: olhar no registro da subida os ids que esperam; copiar para fora do servidor, antes de
-qualquer coisa, a quarentena de cada id e o manifesto `lixeira/.apagando/<id>.json`, se houver; e não restaurar nem
-apagar o item, nem outro da mesma apuração: apagar uma conversa leva as rodadas que ela divide com a que espera.
+**Na dúvida, a partida não apaga: o que espera uma pessoa, e o roteiro.** A partida só conclui um apagamento cujo manifesto
+ela lê inteiro e reconhece. O resto espera, e nada dele é apagado: o conflito, o manifesto que não se lê ou não se reconhece
+(de fase desconhecida, ou o que uma versão anterior escreveu para concluir sem ler), a quarentena sem manifesto e, antes do
+ponto sem volta, a parte que não está no lugar nem na quarentena (um volume pode não estar montado: confira isso primeiro).
+**O que a pessoa mandou apagar pode ficar no disco até alguém agir.** O item aparece nos avisos da partida (com o id, se a
+apuração é conhecida ou desconhecida, e o que o registro de apagamentos e a lixeira dizem dele) e no aviso de cada backup; nenhum dos dois diz qual é a
+apuração. **O que espera na quarentena não entra no backup**: o backup avisa, com o id do item, e quando a retenção vencer as
+cópias antigas esses arquivos só existem no disco. **Na lixeira da Mesa aparece só em parte:** marcado, se ainda estiver
+nela; um item que já saiu da lixeira não tem linha para marcar. A nota da linha marcada pede para reiniciar a Mesa e, se
+continuar depois disso, para chamar quem opera o Vlado: para o que espera uma pessoa, reiniciar não resolve. A nota não diz
+o id do item a conferir; a recusa de restaurar ou de apagar diz, e os avisos da partida também. Sabendo-se a
+apuração, os itens dela não se restauram nem se apagam até resolver; sem saber, só o próprio item, e o registro do apagamento
+de uma apuração inteira diz que havia resto sem apuração conhecida. Enquanto houver um item assim, não apague outro que
+possa ser da mesma apuração: apagar uma conversa leva as rodadas que ela divide com a que espera. A quarentena vazia (a
+pasta do item sem nada dentro, que sobra quando a remoção da pasta falha) não espera ninguém nem prende o item: a partida a
+remove, e o backup não avisa dela. **Limite:** depois do ponto sem volta, com um volume que aparece vazio (não montado), o manifesto sai; quando o
+volume volta, a quarentena espera sem manifesto, e o que se mandou apagar fica no disco. Resolver é à mão, com a Mesa parada:
+
+1. **Pare a Mesa e o backup.** Nada abaixo se faz com eles no ar.
+2. **Copie antes de tudo, para fora das pastas de dados**: `<volume>/.apagando/<item>/` dos três volumes (`casos`,
+   `conversas`, `execucoes`), o manifesto `lixeira/.apagando/<item>.json`, `lixeira/registro.json` e
+   `lixeira/apagamentos.jsonl`. Confira que a cópia abre. **Nunca apague nada sem essa cópia.**
+3. **Descubra o que é cada parte** (`<item>/0`, `<item>/1`...): em `casos`, o `manifesto.json` da parte diz o `caso_id`, e o
+   lugar dela é `casos/<caso>`; uma parte de `casos` que é um arquivo, e não uma pasta, é a confirmação do aviso de sigilo da
+   mesma apuração, e o lugar é `casos/.aviso_sigilo/<caso>.json`; em `conversas`, o `conversa.json` diz o `id`, e o lugar é
+   `conversas/<id>`; em `execucoes`, o `registro.json` diz `caso_id` e `rodada`, e o lugar é `execucoes/<caso>/<rodada>`. No
+   apagamento de uma apuração, a parte de `execucoes` é a pasta inteira dela (`execucoes/<caso>`, com as rodadas dentro). Se
+   o manifesto abre, `raizes` diz o mesmo: origem e parte.
+
+   Por exemplo, o apagamento da apuração `apuracao_x`, com duas rodadas e uma conversa, deixa na quarentena:
+
+   ```
+   casos/.apagando/<item>/0        um arquivo: a confirmação do aviso de sigilo  -> casos/.aviso_sigilo/apuracao_x.json
+   casos/.apagando/<item>/1/       tem manifesto.json com "caso_id": "apuracao_x" -> casos/apuracao_x/
+   conversas/.apagando/<item>/2/   tem conversa.json com "id": "c0ff..."          -> conversas/c0ff.../
+   execucoes/.apagando/<item>/3/   tem R001/ e R002/ dentro, e NÃO tem registro.json: é a pasta inteira -> execucoes/apuracao_x/
+   ```
+
+   O `registro.json` está em `3/R001/`. Se ele estivesse direto em `3/`, a parte seria uma rodada só, e o lugar dela seria
+   `execucoes/apuracao_x/R001/` (a rodada que o `registro.json` disser). Os números das partes podem ser outros.
+
+4. **Na dúvida, devolva.** Se o item ainda está em `lixeira/registro.json`, o apagamento não tinha terminado: mova cada parte
+   de volta ao lugar dela. Se o lugar está ocupado, mova antes o que está lá para fora das pastas de dados, sem apagar:
+   alguém vai querer comparar.
+5. **Só trate como já apagado** o item que consta em `apagamentos.jsonl`, não consta em `registro.json` e cujas partes você
+   abriu e reconheceu como o que se mandou apagar. Os dois arquivos são indício, e não prova: a lixeira pode ter voltado
+   atrás. Nesse caso, tire as partes da quarentena depois da cópia, e trate a cópia como dado que a pessoa mandou apagar:
+   apague-a quando tiver certeza. **Na dúvida, copie a quarentena e espere; nunca apague.**
+6. **Com as pastas `<volume>/.apagando/<item>/` vazias nos três volumes**, e só então, tire o manifesto.
+7. **Suba a Mesa e leia os avisos da partida.** O item não pode mais aparecer neles. Se você devolveu as partes, o item está
+   inteiro na lixeira, e pode ser restaurado ou apagado pela Mesa.
+
+**No conflito, para ficar com o que foi recriado. Leia antes de fazer: o resultado é MISTURADO.** O item passa a ter o que
+foi recriado junto com as outras partes originais, e as duas coisas podem não combinar (por exemplo, rodadas antigas de uma
+apuração recriada). Não há como desfazer pela Mesa. **Copie os dois antes, para fora das pastas de dados: o original, que
+está na quarentena, e o recriado, que está no lugar**, e confira que as duas cópias abrem. Só então, depois do passo 2: em
+`raizes` do manifesto ache a parte cujo lugar está ocupado, mova só essa parte da quarentena para fora das pastas de dados, e
+não mexa no que está no lugar nem no manifesto. Na partida seguinte as outras partes do item voltam da quarentena, o que foi
+recriado fica onde está, e o item continua na lixeira, para restaurar ou apagar pela Mesa. Guarde as duas cópias até ter
+certeza.
 
 **Uma exceção: a fase `renomeando`.** No começo de um apagamento, enquanto as pastas do item são movidas para a quarentena (sob as
 travas, e por isso curto), o manifesto em `lixeira/.apagando/<item>.json` está na fase `renomeando`: o item ainda não está inteiro
