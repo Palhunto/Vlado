@@ -140,15 +140,27 @@ class PerfilTest(Base):
     def chamadas(self):
         return custo.ler_orcamento(self.root)['perfil_estimativa']['chamadas']
 
+    def etapas(self):
+        """The calls of the round's stages (the profile may start with the scope classifier's, of a fixed model)."""
+        return [c for c in self.chamadas() if len(c) == 4]
+
+    def fixas(self):
+        """Dollars of the fixed-model calls (the scope classifier): its own model, uncached input, whatever the stages."""
+        return sum((custo.custo_usd({'entrada_sem_cache': c[4], 'cache_leitura': c[1], 'cache_escrita_5m': c[2],
+                                     'saida': c[3]}, custo.preco(self.root, c[5])[1])
+                    for c in self.chamadas() if len(c) == 6), Decimal(0))
+
     def usd(self, modelo, lidos, gravados, saida):
         valor = custo.preco(self.root, modelo)[1]
         return custo.custo_usd({'cache_leitura': lidos, 'cache_escrita_5m': gravados, 'saida': saida}, valor)
 
     def test_o_perfil_e_o_da_regua(self):
-        esperado = ler_json(ROOT / 'testes' / 'linha_de_base.json')['sem_recusa']
-        self.assertEqual(self.chamadas(), [[c['etapa'], c['tokens']['lido'], c['tokens']['gravado'], c['tokens']['saida']]
-                                           for c in esperado['chamadas']])
-        self.assertEqual({c[0] for c in self.chamadas()}, set(ETAPAS))
+        import perfil_estimativa
+        esperado = ler_json(ROOT / 'testes' / 'linha_de_base.json')
+        self.assertEqual(self.chamadas(), perfil_estimativa.perfil_da_regua(esperado))
+        self.assertEqual(len(self.chamadas()), len(esperado['sem_recusa']['chamadas']))
+        self.assertEqual({c[0] for c in self.chamadas() if len(c) == 4}, set(ETAPAS))
+        self.assertLessEqual({c[0] for c in self.chamadas() if len(c) == 6}, {'classificador'})  # fixed model only there
         margem = custo.ler_orcamento(self.root)['margem_estimativa']
         self.assertEqual(margem, 2.0)
         origem = custo.ler_orcamento(self.root)['perfil_estimativa']['origem']
@@ -176,24 +188,46 @@ class PerfilTest(Base):
         minimo, maximo = custo.faixa_por_precos(self.root, SONNET)
         self.assertEqual(custo.em_reais(minimo * custo.MICRO), custo.em_reais(regua * custo.cambio(self.root) * custo.MICRO))
         self.assertEqual(maximo, minimo * 2)
-        self.assertEqual(self.faixa('alpha'), ('precos', '5.56', '11.11', None))
+        self.assertEqual(self.faixa('alpha'), ('precos', *self.reais((minimo, maximo)), None))
+        self.assertEqual(self.faixa('alpha')[1], custo.em_reais(regua * custo.cambio(self.root) * custo.MICRO))
+
+    def test_o_classificador_de_escopo_pelo_proprio_modelo_e_fora_da_retomada(self):
+        # The scope classifier (the conversation's locks) runs before the round, on its own model and uncached.
+        tabela = ler_json(self.root / custo.TABELA)
+        etapas = self.etapas()
+        classificador = ['classificador', 0, 0, 5, 715, HAIKU]
+        tabela['orcamento_padrao']['perfil_estimativa']['chamadas'] = [classificador, *etapas]
+        escrever_json(self.root / custo.TABELA, tabela)
+        so_etapas = custo.faixa_por_precos(self.root, SONNET, etapas=list(ETAPAS))[0]
+        haiku = custo.custo_usd({'entrada_sem_cache': 715, 'saida': 5}, custo.preco(self.root, HAIKU)[1])
+        self.assertEqual(custo.faixa_por_precos(self.root, SONNET)[0], so_etapas + haiku * custo.cambio(self.root))
+        # The stage models do not move it, and a resumption does not run it again.
+        com_haiku = custo.faixa_por_precos(self.root, SONNET, por_etapa={'busca': HAIKU})[0]
+        self.assertEqual(com_haiku - custo.faixa_por_precos(self.root, SONNET, por_etapa={'busca': HAIKU},
+                                                            etapas=list(ETAPAS))[0], haiku * custo.cambio(self.root))
+        for malformado in (['classificador', 0, 0, 5, 715], ['classificador', 0, 0, 5, 715, ''],
+                           ['classificador', 0, 0, 5, -1, HAIKU], ['classificador', 0, 0, 5, 715, HAIKU, 1]):
+            tabela['orcamento_padrao']['perfil_estimativa']['chamadas'] = [malformado, *etapas]
+            escrever_json(self.root / custo.TABELA, tabela)
+            with self.assertRaises(ValueError, msg=malformado):
+                custo.ler_orcamento(self.root)
 
     def test_cada_chamada_do_haiku_na_faixa_do_proprio_prompt(self):
-        chamadas = self.chamadas()
+        chamadas = self.etapas()
         altas = [c for c in chamadas if c[1] + c[2] > 100000]
         self.assertTrue(0 < len(altas) < len(chamadas))  # the ruler's question has both
-        esperado = Decimal(0)
+        esperado = self.fixas()
         for n, (_, lidos, gravados, saida) in enumerate(chamadas):
             esperado += self.usd(HAIKU, 0 if n == 0 else lidos, lidos + gravados if n == 0 else gravados, saida)
-        minimo, _ = custo.faixa_por_precos(self.root, HAIKU)
+        minimo, maximo = custo.faixa_por_precos(self.root, HAIKU)
         self.assertEqual(minimo, esperado * custo.cambio(self.root))
-        self.assertEqual(self.reais(custo.faixa_por_precos(self.root, HAIKU)), ('0.85', '1.71'))
+        self.assertEqual(maximo, minimo * 2)
 
     def test_modelo_por_etapa_e_a_troca_que_grava_tudo(self):
         """Haiku in the conversation and Sonnet in the synthesis: the synthesis' first call reads nothing from the cache
         and writes its whole prompt at Sonnet's prices; the next ones read what it wrote."""
-        chamadas = self.chamadas()
-        esperado, anterior = Decimal(0), None
+        chamadas = self.etapas()
+        esperado, anterior = self.fixas(), None
         for etapa, lidos, gravados, saida in chamadas:
             modelo = SONNET if etapa == 'sintese' else HAIKU
             if modelo != anterior:
@@ -202,7 +236,7 @@ class PerfilTest(Base):
             esperado += self.usd(modelo, lidos, gravados, saida)
         minimo, maximo = custo.faixa_por_precos(self.root, HAIKU, {'sintese': SONNET})
         self.assertEqual(minimo, esperado * custo.cambio(self.root))
-        self.assertEqual(self.reais((minimo, maximo)), ('2.90', '5.80'))
+        self.assertEqual(maximo, minimo * 2)
         so_haiku = custo.faixa_por_precos(self.root, HAIKU)[0]
         so_sonnet = custo.faixa_por_precos(self.root, SONNET)[0]
         self.assertLess(so_haiku, minimo)
@@ -216,7 +250,8 @@ class PerfilTest(Base):
                         for n, c in enumerate(chamadas)), Decimal(0))
         minimo, _ = custo.faixa_por_precos(self.root, SONNET, etapas=['revisao', 'sintese'])
         self.assertEqual(minimo, esperado * custo.cambio(self.root))
-        self.assertEqual(self.faixa('alpha', etapas=['revisao', 'sintese'])[1:3], ('3.83', '7.66'))
+        self.assertEqual(self.faixa('alpha', etapas=['revisao', 'sintese'])[1:3],
+                         self.reais(custo.faixa_por_precos(self.root, SONNET, etapas=['revisao', 'sintese'])))
         # A stage the profile does not know (the continuity's comparison) counts the whole question: an upper bound.
         self.assertEqual(custo.faixa_por_precos(self.root, SONNET, etapas=['comparacao']),
                          custo.faixa_por_precos(self.root, SONNET))
@@ -230,8 +265,8 @@ class PerfilTest(Base):
     def test_a_openai_grava_com_a_validade_que_tem(self):
         """GPT Sol lists 30-minute and 12-hour writes; a question writes the 30-minute one (never the 12-hour price)."""
         valor = custo.preco(self.root, 'gpt-6.1-sol')[1]
-        esperado = Decimal(0)
-        for n, (_, lidos, gravados, saida) in enumerate(self.chamadas()):
+        esperado = self.fixas()  # the scope classifier stays on its own model
+        for n, (_, lidos, gravados, saida) in enumerate(self.etapas()):
             uso = {'cache_leitura': 0 if n == 0 else lidos, 'cache_escrita_30m': lidos + gravados if n == 0 else gravados,
                    'saida': saida}
             esperado += custo.custo_usd(uso, valor)

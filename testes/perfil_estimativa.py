@@ -1,6 +1,8 @@
 """O perfil da estimativa por preços (custo.faixa_por_precos): as chamadas da pergunta típica da régua (perfil sem_recusa de
 testes/linha_de_base.py, gravado em testes/linha_de_base.json), como precos_modelos.json as guarda em
-orcamento_padrao.perfil_estimativa: [etapa, tokens lidos do cache, gravados, saída com o raciocínio suposto].
+orcamento_padrao.perfil_estimativa: [etapa, tokens lidos do cache, gravados, saída com o raciocínio suposto]. A chamada do
+classificador de escopo (as travas da conversa, antes da rodada) tem modelo próprio e só entrada sem cache: vai como
+[etapa, 0, 0, saída, entrada sem cache, modelo].
 
 Fica fora de linha_de_base.py: o código daquele arquivo entra no hash da régua, e o perfil não muda a régua.
 
@@ -21,9 +23,17 @@ PERFIL = re.compile(r'("perfil_estimativa": \{.*?"chamadas": )\[\[.*?\]\](\})', 
 
 
 def perfil_da_regua(esperado=None):
-    """The calls of the typical question (``sem_recusa``): [stage, tokens read from the cache, written, output]."""
+    """The calls of the typical question (``sem_recusa``): [stage, tokens read from the cache, written, output]; a call
+    with uncached input (the scope classifier) also has it and its model: [stage, 0, 0, output, input, model]."""
     chamadas = (esperado or json.loads(ESPERADO.read_text(encoding='utf-8')))['sem_recusa']['chamadas']
-    return [[c['etapa'], c['tokens']['lido'], c['tokens']['gravado'], c['tokens']['saida']] for c in chamadas]
+    perfil = []
+    for c in chamadas:
+        tokens = c['tokens']
+        linha = [c['etapa'], tokens.get('lido', 0), tokens.get('gravado', 0), tokens['saida']]
+        if 'entrada' in tokens:
+            linha += [tokens['entrada'], c['modelo']]
+        perfil.append(linha)
+    return perfil
 
 
 def gravar_perfil(tabela=TABELA, esperado=None) -> bool:

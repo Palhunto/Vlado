@@ -225,10 +225,12 @@ def ler_orcamento(root) -> dict:
     if perfil is not None:
         chamadas = perfil.get('chamadas') if isinstance(perfil, dict) else None
         if (not isinstance(chamadas, list) or not chamadas or set(perfil) - {'chamadas', 'origem'}
-                or not all(isinstance(c, list) and len(c) == 4 and isinstance(c[0], str) and c[0]
-                           and all(type(n) is int and n >= 0 for n in c[1:]) for c in chamadas)):
+                or not all(isinstance(c, list) and len(c) in (4, 6) and isinstance(c[0], str) and c[0]
+                           and all(type(n) is int and n >= 0 for n in c[1:5])
+                           and (len(c) == 4 or isinstance(c[5], str) and c[5]) for c in chamadas)):
             raise ValueError('orcamento.perfil_estimativa: "chamadas" é uma lista de [etapa, lidos do cache, gravados, '
-                             'saída], com tokens inteiros não negativos.')
+                             'saída] (ou, numa chamada de modelo fixo, [etapa, lidos, gravados, saída, entrada sem '
+                             'cache, modelo]), com tokens inteiros não negativos.')
     margem = resultado.get('margem_estimativa')
     if margem is not None and (type(margem) not in (int, float) or not 1 <= margem <= 100):
         raise ValueError('orcamento.margem_estimativa deve ser um número de 1 a 100.')
@@ -446,7 +448,9 @@ def faixa_por_precos(root, modelo, por_etapa=None, etapas=None):
     first call of a resumption (``etapas``: only those stages are counted; the cache of the stop has expired). The
     minimum is that sum; the maximum, that times ``margem_estimativa`` (a safety margin over the ruler, which counts
     neither the real tokenizer nor how many calls the model makes). ``etapas`` with no stage the profile knows counts the
-    whole question (an upper bound).
+    whole question (an upper bound). A call of a fixed model (``[etapa, lidos, gravados, saída, entrada sem cache,
+    modelo]``: the scope classifier of the conversation's locks, before the round) is counted at its own model's prices,
+    with its uncached input, and does not touch the stages' cache; a resumption does not run it again.
 
     Without the profile (``perfil_estimativa`` null): the minimum estimate (uncached, as the refusal before starting) to
     the typical one (``estimativa_tipica_tokens``, with its cached share at the cache-read price)."""
@@ -472,8 +476,14 @@ def _faixa_do_perfil(root, orcamento, tabela, chamadas, modelo, por_etapa, etapa
     if etapas is not None and not any(c[0] in etapas for c in chamadas):
         etapas = None
     total, anterior = Decimal(0), None
-    for etapa, lidos, gravados, saida in chamadas:
+    for etapa, lidos, gravados, saida, *fixo in chamadas:
         if etapas is not None and etapa not in etapas:
+            continue
+        if fixo:  # the scope classifier: its own model, uncached input, no cache of the stages
+            entrada, do_modelo = fixo
+            valor = preco(root, do_modelo, tabela)[1] or preco_maximo(tabela)
+            total += custo_usd({'entrada_sem_cache': entrada, 'cache_leitura': lidos, 'cache_escrita_5m': gravados,
+                                'saida': saida}, valor, tabela)
             continue
         do_modelo = por_etapa.get(etapa) or modelo
         if do_modelo != anterior:  # the first call, the change of model and the resumption: nothing in this cache

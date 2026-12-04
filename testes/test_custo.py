@@ -228,7 +228,8 @@ class FaixasTest(Base):
         self.assertEqual(custo.em_reais(custo.estimativa_minima_brl(self.root, SOL) * custo.MICRO), '1.98')
         # By the ruler's calls (none passes 272 thousand: each at the short tier, as the Sonnet's prices); without the profile,
         # the older range at the high tier.
-        self.assertEqual(tuple(custo.em_reais(v * custo.MICRO) for v in custo.faixa_por_precos(self.root, SOL)), ('5.56', '11.11'))
+        reais = lambda modelo: tuple(custo.em_reais(v * custo.MICRO) for v in custo.faixa_por_precos(self.root, modelo))  # noqa: E731
+        self.assertEqual(reais(SOL), reais(SONNET))  # the ruler's value, whatever the ruler measures today
         self.orcamento(perfil_estimativa=None)
         self.assertEqual(tuple(custo.em_reais(v * custo.MICRO) for v in custo.faixa_por_precos(self.root, SOL)), ('1.98', '2.57'))
         self.assertEqual(custo.em_reais(custo.estimativa_minima_brl(self.root, SONNET) * custo.MICRO), '1.10')  # one tier: unchanged
