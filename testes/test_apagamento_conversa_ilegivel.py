@@ -330,10 +330,10 @@ class ConversaDaMesaTest(unittest.TestCase):
     def test_a_conversa_que_a_mesa_grava_nao_recusa(self):
         gravadas, gravar = [], codex_apuracao._atomico
 
-        def anotar(caminho, dados):
+        def anotar(caminho, dados, **opcoes):  # opcoes: the durability class (viga-duravel)
             if Path(caminho).name == 'conversa.json':
                 gravadas.append(dados)
-            return gravar(caminho, dados)
+            return gravar(caminho, dados, **opcoes)
         with mock.patch.object(codex_apuracao, '_atomico', anotar):
             chat = self.start()
             esperar(lambda: self.manager.contexts[chat]['meta'].get('turn_id'))

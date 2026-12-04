@@ -17,7 +17,8 @@ import re
 import threading
 import uuid
 
-from comum import ler_json
+import comum
+from comum import CORRENTE, ler_json
 from cadastrar_documentos import _atomico
 import segredos
 
@@ -320,7 +321,8 @@ class _Thread:
         mensagens = [dict(m, imagens=[]) if m.get('imagens') else m for m in self.mensagens]
         conteudo = {'versao': 1, 'thread': self.id, 'provedor': self.provedor,
                     'ferramentas': self.ferramentas, 'mensagens': mensagens}
-        _atomico(self.arquivo, (json.dumps(conteudo, ensure_ascii=False, indent=2) + '\n').encode('utf-8'))
+        # CORRENTE (comum): the conversation's closing points keep its durable copy (codex_apuracao._fechar).
+        _atomico(self.arquivo, (json.dumps(conteudo, ensure_ascii=False, indent=2) + '\n').encode('utf-8'), classe=CORRENTE)
 
 
 class ServidorAPI:
@@ -454,8 +456,8 @@ class ServidorAPI:
             self._mesmo_provedor(existente.provedor)
             self._aparar_turno_incompleto(existente)
             return self._preparar(existente, params)
-        try:
-            dados = ler_json(arquivo)
+        try:  # CORRENTE: damaged by a power loss, its last closing copy (comum.ler_corrente)
+            dados, _ = comum.ler_corrente(arquivo)
         except FileNotFoundError as exc:
             raise ErroIA('Esta conversa não tem histórico da integração de API (foi criada com a integração '
                          'anterior ou o histórico se perdeu). Abra uma nova conversa.') from exc
