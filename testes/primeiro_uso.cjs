@@ -124,3 +124,48 @@ test('exemplo em segundo plano: a consulta termina em "erro" (mostra "não ficou
   await new Promise(r => setTimeout(r, 250)); await demora.mesa.esperar(8);
   assert.match(texto(demora.mesa.$('primeiro-uso-aviso')), /não ficou pronta/); assert.deepEqual(demora.mesa.erros, []);
 });
+
+// Quem escolhe durante o preparo fica onde está (decisão do Maestro, 03/12)
+async function emPreparo({url, tour = null} = {}) {
+  let solta; const segura = new Promise(r => { solta = r; });
+  const f = abrir({estado: {tour, exemplo: {estado: 'ausente'}}, casos: [REAL], ...(url ? {url} : {}),
+    criar: async (op, dados, corrente, trocar) => { await segura; corrente.estado = {...pronto(), tour: corrente.estado.tour}; trocar([REAL, EXEMPLO]); return structuredClone(corrente.estado); }});
+  const iniciados = []; f.mesa.janela.Tour = {iniciarSeNovo: estado => iniciados.push(estado?.tour)};
+  await f.mesa.esperar(8); await new Promise(r => setTimeout(r, 25)); await f.mesa.esperar(8);
+  assert.match(texto(f.mesa.$('primeiro-uso-aviso')), /Preparando a apuração de exemplo…/);
+  return {f, iniciados, terminar: async () => { solta(); await espera(f); await espera(f); }};
+}
+const escolher = async (f, caso) => { const alvo = f.mesa.$('contexto-caso'); alvo.value = caso; alvo.dispatchEvent(new Evento('change', {bubbles: true})); await espera(f); };
+
+test('escolher outra apuração durante o preparo: a Mesa fica nela, não abre o tour e o grava como pulado na hora (fica em Ajuda)', async () => {
+  const {f, iniciados, terminar} = await emPreparo();
+  await escolher(f, REAL.id);
+  assert.deepEqual(f.chamadas('primeiro-uso-tour').map(c => c.dados.estado), ['pulado'], 'gravado antes de o preparo terminar');
+  await terminar();
+  assert.equal(f.mesa.janela.contextoCaso(), REAL.id); assert.deepEqual(iniciados, []);
+  assert.equal(f.mesa.janela.PrimeiroUso.estado().tour, 'pulado'); assert.equal(f.mesa.$('primeiro-uso-aviso').hidden, true);
+  f.mesa.$('mesa-ajuda').click(); await espera(f);
+  assert.ok([...f.mesa.doc.querySelectorAll('#mesa-ajuda-menu [role=menuitem]')].some(b => texto(b) === 'Ver o tour de novo'));
+  assert.deepEqual(f.mesa.erros, []);
+});
+
+test('começar uma apuração nova durante o preparo também é escolha: a Mesa não troca para o exemplo nem abre o tour', async () => {
+  const {f, iniciados, terminar} = await emPreparo();
+  f.mesa.$('ver-nova').click(); await espera(f);
+  await terminar();
+  assert.notEqual(f.mesa.janela.contextoCaso(), EXEMPLO.id); assert.deepEqual(iniciados, []);
+  assert.deepEqual(f.chamadas('primeiro-uso-tour').map(c => c.dados.estado), ['pulado']); assert.deepEqual(f.mesa.erros, []);
+});
+
+test('sem escolha, a apuração que a página repõe ao abrir não conta: a Mesa entra no exemplo e o tour começa', async () => {
+  const {f, iniciados, terminar} = await emPreparo({url: 'http://127.0.0.1:8765/?area=inicio&caso=alfa'});
+  await terminar();
+  assert.equal(f.mesa.janela.contextoCaso(), EXEMPLO.id); assert.deepEqual(iniciados, [null]);
+  assert.equal(f.chamadas('primeiro-uso-tour').length, 0); assert.deepEqual(f.mesa.erros, []);
+});
+
+test('recarregada a página no meio do preparo depois da escolha (tour já pulado, apuração no endereço): ela continua na apuração escolhida', async () => {
+  const {f, terminar} = await emPreparo({url: 'http://127.0.0.1:8765/?area=inicio&caso=alfa', tour: 'pulado'});
+  await terminar();
+  assert.equal(f.mesa.janela.contextoCaso(), REAL.id); assert.deepEqual(f.mesa.erros, []);
+});

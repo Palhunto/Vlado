@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from auxiliar_node import requer_navegador_node
 import acesso
 from comum import escrever_json, ler_json
+import exemplo
 from fixture_achados import Ambiente
 from interface_pesquisa import Servidor
 from test_acesso import SENHA, hasher_rapido
@@ -46,16 +47,24 @@ class PrimeiroUsoNoNavegadorTest(unittest.TestCase):
         thread.start()
         self.addCleanup(lambda: (self.server.shutdown(), self.server.server_close(), thread.join(3)))
 
-    def test_exemplo_e_tour_de_ponta_a_ponta(self):
+    def rodar(self, **extra):
         porta = self.server.server_port
-        entrada = {'porta': porta, 'origem': f'http://127.0.0.1:{porta}', 'login': 'editora', 'senha': SENHA}
+        entrada = {'porta': porta, 'origem': f'http://127.0.0.1:{porta}', 'login': 'editora', 'senha': SENHA, **extra}
         if os.environ.get('VLADO_CAPTURAS'):
             entrada['capturas'] = os.environ['VLADO_CAPTURAS']
         with patch.object(acesso, 'TENTATIVAS_IP_MINUTO', 10000):
             processo = subprocess.run(['node', str(Path(__file__).with_name('qa_primeiro_uso.cjs')), json.dumps(entrada)],
                                       capture_output=True, text=True, encoding='utf-8', timeout=420, cwd=RAIZ)
         self.assertEqual(processo.returncode, 0, (processo.stdout + processo.stderr)[-3500:])
-        self.assertEqual(set(json.loads(processo.stdout.strip().splitlines()[-1])), {'1440-light', '375-light'})
+        return json.loads(processo.stdout.strip().splitlines()[-1])
+
+    def test_exemplo_e_tour_de_ponta_a_ponta(self):
+        self.assertEqual(set(self.rodar()), {'1440-light', '375-light'})
+
+    def test_quem_escolhe_outra_apuracao_durante_o_preparo_fica_nela(self):
+        self.assertEqual(self.rodar(escolha=True), {'escolha': 'ok'})
+        estados = ler_json(self.root / exemplo.ESTADO)['contas']
+        self.assertEqual([e.get('tour') for e in estados.values()], ['pulado'])
 
 
 if __name__ == '__main__':
