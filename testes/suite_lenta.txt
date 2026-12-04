@@ -35,3 +35,6 @@ test_varredura_lote
 # Bateria das travas nos três fluxos do I4 (Trilho, 04/12): legado, mesa 1.5.0 e mesa no mesmo processo, provedor simulado, sem rede.
 # São três vezes o executor (na B7 da Sonda, executor e conteúdo da bateria levaram 194 s no fluxo de sempre), mais as rodadas antigas.
 test_travas_fluxos
+# Primeiro uso (item 8): cada montagem do exemplo leva cerca de 16 s no Windows; o módulo inteiro, cerca de 7 min
+# (medido em 04/12). Os testes curtos, sem montagem, ficam na rápida em test_primeiro_uso_rapido.
+test_primeiro_uso
