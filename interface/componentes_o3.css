@@ -738,7 +738,7 @@ button[aria-disabled="true"]{cursor:progress}
 .docs-sigilo-detalhe{display:inline-block;margin-left:var(--espaco-2)}
 .docs-sigilo-detalhe summary{display:inline;color:var(--theme-accent);font-weight:600;text-decoration:underline}
 .docs-sigilo-detalhe[open]{display:block;margin:var(--espaco-2) 0 0}
-@media (max-width:719px){.docs-sigilo-detalhe{display:block;margin:var(--espaco-1) 0 0}}
+@media (max-width:719px){.docs-sigilo-detalhe{display:block;margin:var(--espaco-1) 0 0}.docs-sigilo-detalhe summary{display:flex;align-items:center;min-height:44px}}
 
 /* Rodada 2 do Traço (passo 1): o botão nunca quebra e, sem espaço lado a lado, o principal vai sozinho em largura cheia na linha de baixo; Voltar ao da IA à esquerda; pílulas inteiras que descem */
 .form-pe>button{white-space:nowrap;flex:0 0 auto}
