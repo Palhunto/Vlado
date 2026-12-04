@@ -20,7 +20,7 @@ revisa por aqui. Uma nova versão do texto preserva o histórico (eventos encade
 reabre as afirmações alteradas. Nada aqui chama modelo ou rede.
 """
 import bisect
-from collections import Counter, OrderedDict
+from collections import Counter, OrderedDict, deque
 from copy import deepcopy
 from datetime import datetime, timezone
 import difflib
@@ -28,7 +28,9 @@ from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 import re
+import sys
 import threading
+import time
 import unicodedata
 
 import caderno
@@ -193,24 +195,45 @@ def _para_semelhanca(text):
     return normal[:metade] + normal[-metade:]
 
 
-def _candidatas(i, ancoras_novas, ancoras_antigas, antigas, posicao_das_antigas, total_novo, todos_os_pares):
+def _candidatas(i, ancoras_novas, ancoras_antigas, antigas, posicoes_das_antigas, total_antigo, total_novo, todos_os_pares):
     """As afirmações antigas que a frase ``i`` do texto novo pode reabrir. Nos textos que cabem no teto de pares, todas. Nos grandes, as que estão **entre as
     duas âncoras** que cercam a frase (as frases idênticas que já se pareceram, antes e depois dela: uma frase alterada fica onde a antiga estava, entre
     as mesmas vizinhas, mesmo que um bloco inteiro tenha entrado ou saído antes), e, se esse trecho for longo, a janela em torno da posição proporcional
-    dentro dele. Uma frase que mudou de lugar para longe das vizinhas vira nova."""
+    dentro dele. Uma frase que mudou de lugar para longe das vizinhas vira nova.
+
+    ``posicoes_das_antigas`` é a posição de cada uma de ``antigas`` no texto anterior, na mesma ordem e crescente (as livres seguem a ordem das
+    anteriores): o trecho e a janela saem por busca binária, nas mesmas afirmações e na mesma ordem da varredura de antes, sem percorrer todas as
+    antigas a cada frase (R2 da Coruja no primeiro uso: com 3.500 frases curtas alteradas, a reconciliação levava 8 s). ``total_antigo``: quantas afirmações
+    tinha o texto anterior."""
     if todos_os_pares:
         return antigas
     k = bisect.bisect_left(ancoras_novas, i)  # âncoras antes: [0, k); depois: [k, fim) (a frase ``i`` não é âncora)
     inicio_antigo = ancoras_antigas[k - 1] + 1 if k > 0 else 0
-    fim_antigo = ancoras_antigas[k] if k < len(ancoras_antigas) else max(posicao_das_antigas.values(), default=-1) + 1
+    fim_antigo = ancoras_antigas[k] if k < len(ancoras_antigas) else total_antigo
     inicio_novo = ancoras_novas[k - 1] + 1 if k > 0 else 0
     fim_novo = ancoras_novas[k] if k < len(ancoras_novas) else total_novo
-    entre = [a for a in antigas if inicio_antigo <= posicao_das_antigas[a['id']] < fim_antigo]
-    if len(entre) <= 2 * JANELA_DA_RECONCILIACAO + 1:
-        return entre
+    de, ate = bisect.bisect_left(posicoes_das_antigas, inicio_antigo), bisect.bisect_left(posicoes_das_antigas, fim_antigo)
+    if ate - de <= 2 * JANELA_DA_RECONCILIACAO + 1:
+        return antigas[de:ate]
     proporcao = (i - inicio_novo) / max(1, fim_novo - inicio_novo)
     esperada = inicio_antigo + round(proporcao * max(0, fim_antigo - inicio_antigo - 1))
-    return [a for a in entre if abs(posicao_das_antigas[a['id']] - esperada) <= JANELA_DA_RECONCILIACAO]
+    return antigas[bisect.bisect_left(posicoes_das_antigas, esperada - JANELA_DA_RECONCILIACAO, de, ate):
+                   bisect.bisect_right(posicoes_das_antigas, esperada + JANELA_DA_RECONCILIACAO, de, ate)]
+
+
+# R2 da Coruja no primeiro uso (04/12): um texto montado para custar caro dentro do limite (49 frases de 1.000 caracteres, as mesmas letras em outra
+# ordem) passa nos dois filtros baratos e levava 17 s nas comparações do difflib. A conta roda na prévia, fora da trava, e a gravação a reaproveita;
+# ela só é refeita sob a trava quando a da prévia não serve mais (o estado mudou ou ela saiu do cache), e aí as outras gravações do quadro são
+# recusadas enquanto ela dura. As comparações têm um prazo: passado ele, a frase em comparação e as que faltam entram como novas, o lado seguro (nunca
+# ficam "com fonte" sem ter, e a revisão das antigas que elas reabririam só se perde com a confirmação da prévia). O prazo mede o processador da
+# thread (time.thread_time), não o relógio: a espera pela vez (outras contas na fila do GIL, outros processos) não entra, mas a disputa do núcleo
+# ainda pesa (a mesma conta variou até 2 vezes com a máquina cheia). Em segundos de processador, num texto de 50 mil caracteres: edições no lugar,
+# 0,1; 25% das palavras trocadas em todas as frases, 0,3 a 0,4; 40%, 1,1 a 1,6. Esses ficam abaixo do prazo, com o resultado de antes. Com 60% ou mais
+# das palavras trocadas em todas as frases, 2,5 a 4,6: o prazo corta, e parte das que reabririam entra como nova. Essa reescrita custa tanto quanto o
+# texto montado, e nenhum prazo separa as duas. Se a conta sair do cache entre a prévia e a gravação, um texto cortado pode parar em outro ponto; o
+# token da prévia não muda, porque, reaberta ou removida, a revisão se perde do mesmo jeito.
+PRAZO_DA_RECONCILIACAO = 2.0  # segundos de processador
+_relogio = time.thread_time
 
 
 def _reconciliar(identificador, versao, texto, anteriores):
@@ -218,12 +241,19 @@ def _reconciliar(identificador, versao, texto, anteriores):
 
     O custo importa (a prévia e a gravação o pagam sob trava): cada texto é normalizado uma vez, o cálculo caro da semelhança só roda quando os limites
     baratos (tamanho e letras em comum, que nunca descartam um par que chegaria ao limiar) deixam, e nos textos grandes só se comparam as afirmações da
-    janela em torno da posição. O resultado é o mesmo do cálculo completo nos textos que cabem no teto de pares."""
+    janela em torno da posição. O resultado é o mesmo do cálculo completo nos textos que cabem no teto de pares. As idênticas se acham por um índice
+    do hash do texto (a primeira livre, na ordem das anteriores), sem varrer as anteriores para cada frase. Passado ``PRAZO_DA_RECONCILIACAO``, as
+    afirmações que ainda não se compararam entram como novas."""
     segments = dividir(texto)
     used, result = set(), [None] * len(segments)
+    por_hash = {}  # as anteriores de cada texto, na ordem: a primeira livre é a que a busca de uma em uma acharia
+    for a in anteriores:
+        por_hash.setdefault(a['texto_sha256'], deque()).append(a)
     for i, segment in enumerate(segments):
-        digest = _digest(segment['texto'])
-        same = next((a for a in anteriores if a['texto_sha256'] == digest and a['id'] not in used), None)
+        fila = por_hash.get(_digest(segment['texto']))
+        while fila and fila[0]['id'] in used:
+            fila.popleft()
+        same = fila.popleft() if fila else None
         if same:
             used.add(same['id'])
             result[i] = {**deepcopy(same), 'texto': segment['texto'], 'inicio': segment['inicio'],
@@ -231,11 +261,13 @@ def _reconciliar(identificador, versao, texto, anteriores):
     pendentes = [i for i, r in enumerate(result) if r is None]
     livres = [a for a in anteriores if a['id'] not in used]
     posicao = {a['id']: n for n, a in enumerate(anteriores)}
+    posicoes_livres, total_antigo = [posicao[a['id']] for a in livres], max(posicao.values(), default=-1) + 1
     ancoras = sorted((i, posicao[r['id']]) for i, r in enumerate(result) if r is not None)  # (posição no texto novo, posição no antigo) das idênticas
     ancoras_novas, ancoras_antigas = [x[0] for x in ancoras], [x[1] for x in ancoras]
     normais = {a['id']: _para_semelhanca(a['texto']) for a in livres}
     letras = {k: Counter(v) for k, v in normais.items()}
     todos = len(pendentes) * len(livres) <= TETO_DE_PARES
+    prazo, cortada = _relogio() + PRAZO_DA_RECONCILIACAO, None
     comparador = difflib.SequenceMatcher(None)  # o autojunk padrão: sem ele uma frase longa sem ponto leva dezenas de segundos (50 mil caracteres: 39 s)
     for i in pendentes:
         segment = segments[i]
@@ -243,7 +275,7 @@ def _reconciliar(identificador, versao, texto, anteriores):
         comparador.set_seq2(base)
         letras_base = Counter(base)
         best, score = None, SEMELHANCA_REABERTURA
-        for old in _candidatas(i, ancoras_novas, ancoras_antigas, livres, posicao, len(segments), todos):
+        for old in _candidatas(i, ancoras_novas, ancoras_antigas, livres, posicoes_livres, total_antigo, len(segments), todos):
             if old['id'] in used:
                 continue
             velho = normais[old['id']]
@@ -253,10 +285,15 @@ def _reconciliar(identificador, versao, texto, anteriores):
             menor, maior = (letras_base, letras[old['id']]) if len(letras_base) <= len(letras[old['id']]) else (letras[old['id']], letras_base)
             if 2 * sum(min(v, maior.get(k, 0)) for k, v in menor.items()) < score * soma:
                 continue
+            if _relogio() > prazo:
+                cortada = i  # esta frase também: o melhor achado até aqui pode não ser o melhor de todos
+                break
             comparador.set_seq1(velho)
             ratio = comparador.ratio()
             if ratio >= score:
                 best, score = old, ratio
+        if cortada is not None:
+            break
         if best:
             # Afirmação alterada: os vínculos seguem para conferência; a revisão humana não vale para o texto novo.
             used.add(best['id'])
@@ -264,6 +301,12 @@ def _reconciliar(identificador, versao, texto, anteriores):
                               reaberta=True, anterior_id=best['id'])
         else:
             result[i] = _nova(identificador, versao, i, segment)
+    if cortada is not None:
+        restantes = pendentes[pendentes.index(cortada):]
+        for i in restantes:
+            result[i] = _nova(identificador, versao, i, segments[i])
+        print(f'Conferência da redação: a reconciliação passou do prazo de {PRAZO_DA_RECONCILIACAO:g} s de processador; {len(restantes)} de '
+              f'{len(pendentes)} afirmações alteradas entraram como novas, sem comparar.', file=sys.stderr, flush=True)
     return result
 
 
