@@ -12,6 +12,7 @@ from contextlib import contextmanager
 import shutil
 import stat
 import tempfile
+import threading
 import time
 import uuid
 
@@ -183,10 +184,126 @@ def _fsync_pasta(pasta):
         os.close(descritor)
 
 
-def gravar_atomico(path, content: bytes, tentativas=40):
-    """Publish a file without exposing a partial one, and so that a power loss leaves the old file or the new one whole: the
-    data reaches the disk before the name points to it (the 03/12 power loss left files of the right size with only zero
-    bytes, the rename journaled and the data still in the cache)."""
+# Durability classes (Working/viga-duravel.md, approved by the Maestro on 03/12). A fsync costs 1 ms on a quiet disk and 80 to
+# 96 ms on a busy one (peak 645 ms); a question made 267 of them, 112 with the conversation manager's lock held.
+#   DURAVEL:  fsync on every write (spend, daily use, call records, registration, publication, accounts).
+#   CORRENTE: no fsync (conversa.json, the flow's state, the API history); each has a durable copy, written at every
+#             closing point (``gravar_fecho``), that a damaged file is read from (``ler_corrente``).
+#   NOVO:     a file of the stage in course, written once (tool output, query record, delivery): no fsync when written; the
+#             closing point flushes it (``fechar``) before anything durable says the stage was accepted.
+# So a power loss loses at most what came after the last closing point, and never leaves zeros in a closed file.
+DURAVEL, CORRENTE, NOVO = 'duravel', 'corrente', 'novo'
+_PENDENTES = set()  # NOVO files written since their folder's last closing point (absolute paths)
+_TRAVA_PENDENTES = threading.Lock()
+
+
+def pendente_de_fecho(path):
+    """A NOVO file written without ``gravar_atomico`` (opened in place): the next ``fechar`` of its folder flushes it."""
+    with _TRAVA_PENDENTES:
+        _PENDENTES.add(os.path.abspath(path))
+
+
+def fechar(pasta):
+    """Closing point of ``pasta`` (a round's folder): flush to the disk every NOVO file written under it since the last one,
+    and their folders (POSIX). Run before a durable write says the stage they belong to was accepted."""
+    raiz = os.path.abspath(pasta)
+    with _TRAVA_PENDENTES:
+        escolhidos = sorted(p for p in _PENDENTES if p == raiz or p.startswith(raiz + os.sep))
+        _PENDENTES.difference_update(escolhidos)
+    pastas = set()
+    for numero, caminho in enumerate(escolhidos):
+        try:
+            descritor = os.open(caminho, os.O_RDWR | getattr(os, 'O_BINARY', 0))
+        except FileNotFoundError:
+            continue  # moved or removed since: nothing of it to close
+        except OSError:
+            with _TRAVA_PENDENTES:
+                _PENDENTES.update(escolhidos[numero:])  # the next closing point tries again
+            raise
+        try:
+            _fsync_arquivo(descritor)
+        except OSError:
+            with _TRAVA_PENDENTES:
+                _PENDENTES.update(escolhidos[numero:])
+            raise
+        finally:
+            os.close(descritor)
+        pastas.add(os.path.dirname(caminho))
+    for nome in sorted(pastas):
+        _fsync_pasta(nome)
+    return len(escolhidos)
+
+
+def copia_de_fecho(path) -> Path:
+    """Where the durable copy of a CORRENTE file lives: conversa.json -> conversa.fecho.json."""
+    path = Path(path)
+    return path.with_name(path.stem + '.fecho' + path.suffix)
+
+
+def gravar_fecho(path, content: bytes):
+    """The durable copy of the CORRENTE file ``path`` at a closing point (``content`` is what ``path`` has now). A copy that
+    already has it is left as it is: no fsync for nothing (the flow's state is closed by the stage and by the conversation)."""
+    copia = copia_de_fecho(path)
+    try:
+        if copia.read_bytes() == content:
+            return
+    except OSError:
+        pass
+    gravar_atomico(copia, content)
+
+
+class Danificado(ValueError):
+    """A CORRENTE file and its closing copy are both unusable."""
+
+
+def danificado(conteudo: bytes) -> bool:
+    """What a power loss leaves of a file whose data never reached the disk: nothing, or only zero bytes."""
+    return not conteudo.strip(b'\x00 \t\r\n')
+
+
+def _ler_bytes(path):
+    for tentativa in range(40):
+        try:
+            return Path(path).read_bytes()
+        except PermissionError:  # Windows, while another writer replaces it
+            if tentativa >= 39 or os.path.isdir(path):
+                raise
+            time.sleep(0.025)
+
+
+def ler_corrente(path, valido=lambda dados: isinstance(dados, dict)):
+    """A CORRENTE JSON file, or its closing copy when it is damaged (empty, only zero bytes, not JSON, or not ``valido``):
+    ``(dados, 'atual' | 'fecho')``. FileNotFoundError when the file does not exist (its copy does not bring it back);
+    ``Danificado`` when neither is usable."""
+    defeito = None
+    conteudo = _ler_bytes(path)
+    if danificado(conteudo):
+        defeito = 'vazio ou só bytes zero'
+    else:
+        try:
+            dados = json.loads(conteudo.decode('utf-8-sig'))
+        except ValueError as exc:
+            defeito = f'não é JSON ({type(exc).__name__})'
+        else:
+            if valido(dados):
+                return dados, 'atual'
+            defeito = 'forma inesperada'
+    copia = copia_de_fecho(path)
+    try:
+        dados = json.loads(_ler_bytes(copia).decode('utf-8-sig'))
+    except (OSError, ValueError) as exc:
+        raise Danificado(f'{Path(path).name}: {defeito}; sem cópia de fecho legível ({type(exc).__name__}).') from exc
+    if not valido(dados):
+        raise Danificado(f'{Path(path).name}: {defeito}; a cópia de fecho tem forma inesperada.')
+    log_gravacao.warning('%s danificado (%s): lido do último fecho.', path, defeito)
+    return dados, 'fecho'
+
+
+def gravar_atomico(path, content: bytes, tentativas=40, *, classe=DURAVEL):
+    """Publish a file without exposing a partial one. DURAVEL (the default): a power loss leaves the old file or the new one
+    whole, the data on the disk before the name points to it (the 03/12 power loss left files of the right size with only
+    zero bytes, the rename journaled and the data still in the cache). CORRENTE and NOVO: no fsync (see the classes above);
+    NOVO is flushed by the next ``fechar`` of its folder."""
     path = Path(path)
     stream = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
     temp = Path(stream.name)
@@ -194,7 +311,8 @@ def gravar_atomico(path, content: bytes, tentativas=40):
         with stream:
             stream.write(content)
             stream.flush()
-            _fsync_arquivo(stream.fileno())
+            if classe == DURAVEL:
+                _fsync_arquivo(stream.fileno())
         # Windows refuses os.replace while another writer or an antivirus scan holds the
         # destination for a moment; retry briefly instead of failing the whole operation.
         for tentativa in range(max(1, tentativas)):
@@ -207,22 +325,28 @@ def gravar_atomico(path, content: bytes, tentativas=40):
                 time.sleep(0.025)
     finally:
         temp.unlink(missing_ok=True)
-    _fsync_pasta(path.parent)
+    if classe == DURAVEL:
+        _fsync_pasta(path.parent)
+    elif classe == NOVO:
+        pendente_de_fecho(path)
 
 
-def escrever_json(path: Path, value, exclusivo: bool = False):
+def escrever_json(path: Path, value, exclusivo: bool = False, classe=DURAVEL):
     """JSON with two spaces of indentation. Written whole and durable (R3 of the Coruja on eef3d86): by ``gravar_atomico``; with
     ``exclusivo`` (the file must not exist: receipts and staged records) created in place, flushed to the disk before it
     returns, so a rename after it never points to zeros."""
     path.parent.mkdir(parents=True, exist_ok=True)
     conteudo = (json.dumps(value, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
     if not exclusivo:
-        gravar_atomico(path, conteudo)
+        gravar_atomico(path, conteudo, classe=classe)
         return
     with path.open('xb') as stream:
         stream.write(conteudo)
         stream.flush()
-        _fsync_arquivo(stream.fileno())
+        if classe == DURAVEL:
+            _fsync_arquivo(stream.fileno())
+    if classe == NOVO:
+        pendente_de_fecho(path)
 
 
 @contextmanager

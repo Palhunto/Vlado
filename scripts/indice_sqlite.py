@@ -14,7 +14,7 @@ import uuid
 
 import unicodedata
 
-from comum import ao_sair, dentro, escrever_json, ler_json, memo, sha256, pasta_preparacao
+from comum import NOVO, ao_sair, dentro, escrever_json, ler_json, memo, sha256, pasta_preparacao
 from contextlib import contextmanager
 from comum import documentos_e_capturas  # no network code: keeps the portable banco.py copy working
 
@@ -528,7 +528,7 @@ def _salvar_log(run, result):
     result['executada_em_utc'] = datetime.now(timezone.utc).isoformat()
     result['ferramenta'] = 'scripts/banco.py'
     result['sqlite_consulta'] = sqlite3.sqlite_version
-    escrever_json(dentro(run, relative), result, exclusivo=True)
+    escrever_json(dentro(run, relative), result, exclusivo=True, classe=NOVO)  # flushed at the stage's closing point
     return result
 
 

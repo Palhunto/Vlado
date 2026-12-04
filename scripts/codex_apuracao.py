@@ -16,6 +16,7 @@ import threading
 import time
 import uuid
 
+import comum
 from comum import dentro, escrever_json, ler_json, sha256
 from cadastrar_documentos import _atomico, _bytes, _trava, inventario
 import custo
@@ -564,7 +565,37 @@ class Conversas:
 
     def _save(self, identifier):
         with self.lock:  # stage thread and provider notifications both save the conversation
-            _atomico(self._path(identifier) / 'conversa.json', _bytes(self.contexts[identifier]['meta']))
+            # CORRENTE (comum): no fsync with the manager's lock held; _fechar keeps the durable copy
+            _atomico(self._path(identifier) / 'conversa.json', _bytes(self.contexts[identifier]['meta']),
+                     classe=comum.CORRENTE)
+
+    def _fechar(self, identifier):
+        """A closing point of the conversation (its question frozen, a stage accepted, the end): the round's new files reach
+        the disk, then the durable copies of conversa.json, of the flow's state and of the API history. Never with the
+        manager's lock held (its fsyncs would hold every conversation): called under it, it runs in a thread of its own."""
+        if self.lock._is_owned():
+            threading.Thread(target=self._fechar, args=(identifier,), daemon=True).start()
+            return
+        with self.lock:
+            ctx = self.contexts.get(identifier)
+            if ctx is None:
+                return
+            trava = ctx.setdefault('trava_fecho', threading.Lock())
+        with trava:  # one closing point at a time per conversation: the copy on the disk is never older than the last
+            with self.lock:
+                conteudo, run = _bytes(ctx['meta']), ctx.get('run')
+            try:
+                if run:
+                    comum.fechar(run)
+                    estado = run / 'saidas' / 'codex_fluxo_estado.json'
+                    if estado.is_file():
+                        comum.gravar_fecho(estado, estado.read_bytes())
+                comum.gravar_fecho(self._path(identifier) / 'conversa.json', conteudo)
+                historico = self._path(identifier) / 'api_historico.json'
+                if historico.is_file():
+                    comum.gravar_fecho(historico, historico.read_bytes())
+            except OSError as exc:  # the conversation goes on; a power loss now would bring back the previous closing point
+                registrar_falha('Ponto de fecho da conversa não gravado: ' + str(exc), publica='')
 
     def _event(self, identifier, kind, data):
         with self.condition:
@@ -1213,6 +1244,7 @@ class Conversas:
                 return
             ctx['meta']['estado'] = 'executando'
             self._save(identifier)
+            self._fechar(identifier)  # the question frozen and its thread known: the first closing point
             self._event(identifier, 'escopo', {**{k: ctx['meta'][k] for k in ('caso', 'rodada', 'corpus_id', 'modelo')},
                                                'instrucoes': ctx['meta'].get('instrucoes'),
                                                **({'modelos_por_etapa': ctx['meta']['modelos_por_etapa']}
@@ -1322,6 +1354,7 @@ class Conversas:
             if stage not in pipeline.accepted:
                 self._finish(identifier, 'incompleto')
                 return
+            self._fechar(identifier)  # a stage accepted
         ctx['meta']['estado'] = 'publicando'
         self._save(identifier)
         self._event(identifier, 'estado', {'estado': 'publicando'})
@@ -1609,6 +1642,7 @@ class Conversas:
                             'nao_observavel; contexto de complementos preservado')}, exclusivo=True)
                 if pipeline:
                     pipeline.checkpoint(status)
+        self._fechar(identifier)  # the end of the execution: out of the lock
 
     def _reject_unknown(self, message):
         try:
@@ -1894,7 +1928,8 @@ class Conversas:
         with self.lock:
             ctx['tool_number'] += 1
             path = run / 'saidas' / f'codex_ferramenta_{ctx["tool_number"]:04}.json'
-            escrever_json(path, {'acao': action, 'argumentos': limitar_argumentos(args), 'resultado': result}, exclusivo=True)
+            escrever_json(path, {'acao': action, 'argumentos': limitar_argumentos(args), 'resultado': result}, exclusivo=True,
+                          classe=comum.NOVO)  # flushed at the stage's closing point
             if action != 'guardar' and result.get('estado') != 'erro_consulta':
                 ctx['pipeline'].observed(action)
             if result.get('estado') == 'erro_consulta':
