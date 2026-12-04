@@ -160,6 +160,11 @@ class Fluxo:
         stage's new files reach the disk first, then the state's durable copy that says it was accepted."""
         if fecho:
             comum.fechar(self.run)
+            conversa = self.meta.get('id')
+            if isinstance(conversa, str) and re.fullmatch(r'[a-f0-9]{32}', conversa):
+                # N1 (Coruja on 896375d): the stage's reads are in the conversation's events, from which the resume rebuilds
+                # its references; they reach the disk before the copy that says the stage was accepted.
+                comum.sincronizar(dentro(self.root, f'conversas/{conversa}/eventos.jsonl'))
         conteudo = _bytes({'esquema': 1, 'estado': state,
             'caso': self.meta['caso'], 'rodada': self.meta['rodada'],
             'etapa': self.stage, 'tentativa': self.attempt, 'etapas': self.accepted,

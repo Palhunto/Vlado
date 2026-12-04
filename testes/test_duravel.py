@@ -358,6 +358,26 @@ class ConversaFechoTest(unittest.TestCase):
         self.assertEqual((pasta / 'api_historico.fecho.json').read_bytes(), b'{"versao": 1}')
         self.assertTrue((self.run / 'saidas' / 'codex_fluxo_estado.fecho.json').is_file())
 
+    def test_o_fecho_leva_os_eventos_ao_disco_antes_das_copias(self):
+        """N1 (Coruja on 896375d): eventos.jsonl (the reads the resume rebuilds its references from) reaches the disk at
+        the conversation's closing point, before the copies; and at the flow's own closing point, before the state's copy
+        that says the stage was accepted."""
+        eventos = self.root / 'conversas' / self.id / 'eventos.jsonl'
+        self.manager._event(self.id, 'fonte', {'referencia': 'sintetica'})
+        with Contagem() as c:
+            self.manager._fechar(self.id)
+        self.assertEqual(c.nomes[0], 'eventos.jsonl')  # the first flush of the closing point
+        self.assertEqual(c.nomes.count('eventos.jsonl'), 1)
+        fluxo = Fluxo(self.root, self.run, {'id': self.id, 'caso': 'caso_a', 'rodada': 'R001'}, {}, instrucoes={})
+        fluxo.begin('inventario', 1)
+        ordem = []
+        real_sinc, real_fecho = comum.sincronizar, comum.gravar_fecho
+        with mock.patch.object(comum, 'sincronizar', lambda p: (ordem.append(('eventos', Path(p).name)), real_sinc(p))[1]), \
+                mock.patch.object(comum, 'gravar_fecho', lambda p, c: (ordem.append(('copia', p.name)), real_fecho(p, c))):
+            fluxo.checkpoint(fecho=True)
+        self.assertEqual(ordem, [('eventos', 'eventos.jsonl'), ('copia', 'codex_fluxo_estado.json')])
+        self.assertTrue(eventos.is_file())
+
     def test_com_a_trava_do_gerenciador_presa_o_fecho_roda_fora_dela(self):
         feito = threading.Event()
         real = comum.gravar_fecho

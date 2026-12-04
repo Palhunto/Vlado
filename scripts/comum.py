@@ -203,6 +203,20 @@ def pendente_de_fecho(path):
         _PENDENTES.add(os.path.abspath(path))
 
 
+def sincronizar(path) -> bool:
+    """Flush an append-only file (a conversation's ``eventos.jsonl``) to the disk, at a closing point, before the copy that
+    relies on it (N1 of the Coruja on 896375d). False when it does not exist."""
+    try:
+        descritor = os.open(path, os.O_RDWR | getattr(os, 'O_BINARY', 0))  # Windows flushes only a handle open for writing
+    except FileNotFoundError:
+        return False
+    try:
+        _fsync_arquivo(descritor)
+    finally:
+        os.close(descritor)
+    return True
+
+
 def fechar(pasta):
     """Closing point of ``pasta`` (a round's folder): flush to the disk every NOVO file written under it since the last one,
     and their folders (POSIX). Run before a durable write says the stage they belong to was accepted."""

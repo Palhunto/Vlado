@@ -724,6 +724,7 @@ class Conversas:
             with self.lock:
                 conteudo, run = _bytes(ctx['meta']), ctx.get('run')
             try:
+                comum.sincronizar(self._path(identifier) / 'eventos.jsonl')  # N1: before the copies that rely on it
                 if run:
                     comum.fechar(run)
                     estado = run / 'saidas' / 'codex_fluxo_estado.json'
