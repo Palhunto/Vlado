@@ -33,6 +33,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import secrets
 import stat
 import tempfile
 import threading
@@ -69,6 +70,11 @@ VOLTA_NA_PARTIDA = ('Não foi possível apagar (arquivo em uso ou sem permissão
                     'reinicie a Mesa.')
 LEITURA_FALHOU = ('Falha ao ler arquivos do servidor: não deu para conferir se há um apagamento pela metade. Nada foi feito. '
                   'Tente de novo; se continuar, avise quem opera o Vlado.')
+# What the person reads when the system refuses a read or a write BEFORE anything of the item is moved: until 6d0a0a9 the
+# raw error of the system went to the screen ("[Errno 13] ..."), with an internal path when the error brought one, and
+# nothing said whether something had been done (N2 of the Coruja). The detail goes to the server's log, under the reference.
+NADA_APAGADO = ('Nada foi apagado: o servidor não conseguiu ler ou gravar um arquivo antes de começar, e o item continua na '
+                'lixeira como estava. Tente de novo; se continuar, avise quem opera o Vlado')
 FERRAMENTA_EM_CURSO = ('Nada foi apagado: uma análise desta apuração já parou, mas a última consulta dela aos documentos ainda está '
                        'terminando. Aguarde alguns instantes e tente de novo. Se continuar, avise quem opera o Vlado.')
 PENDENTE = ('Um apagamento definitivo desta apuração ficou pela metade, e até ele se resolver não é possível restaurar nem '
@@ -1072,6 +1078,43 @@ def _limpar_quarentena_vazia(root: Path, item_id: str) -> None:
                 break
 
 
+def _referencia() -> str:
+    """Eight hex, never only digits: the interface gets it as a parameter of the error's code, where a text of digits
+    arrives as a number, without its leading zeros, and no longer the one written in the log."""
+    while True:
+        ref = secrets.token_hex(4)
+        if not ref.isdigit():
+            return ref
+
+
+def _nada_apagado(identificador, exc: OSError, onde: str) -> str:
+    """The fixed refusal for a failure of the system before anything was moved, with a reference; the log gets the same
+    reference, where it failed and the kind of error, never the path the error may carry (it has the case's id)."""
+    ref = _referencia()
+    item = identificador if isinstance(identificador, str) and re.fullmatch(lixeira.ID_CONVERSA, identificador) else '?'
+    numero = errno.errorcode.get(exc.errno, exc.errno) if exc.errno is not None else 'sem número'
+    log.warning('Apagamento definitivo %s não começou (ref %s): falha %s (%s, %s). Nada foi movido.', item, ref, onde,
+                type(exc).__name__, numero)
+    return f'{NADA_APAGADO} (ref. {ref}).'
+
+
+def _quarentena_ocupada(root: Path, relativo: str) -> bool:
+    """Something is there: a file, a link, a folder with something in it. OSError when it cannot be seen, which is not
+    "something is there": a passing failure made ``apagar`` say that a deletion had been left halfway, with none (N3 of
+    the Coruja in 6d0a0a9). For whoever must not act in doubt and can say so; ``_quarentena_livre`` answers False."""
+    pasta = _alvo(root, relativo)
+    try:
+        os.lstat(pasta)
+    except FileNotFoundError:
+        return False
+    if _eh_link(pasta):
+        return True
+    try:
+        return bool(os.listdir(pasta))
+    except NotADirectoryError:
+        return True  # a file where the folder should be
+
+
 def _quarentena_livre(root: Path, relativo: str) -> bool:
     """Nothing there, or a real folder seen to be empty: the renames cannot land on anything. In doubt, False."""
     pasta = _alvo(root, relativo)
@@ -1287,37 +1330,52 @@ def apagar(root, identificador: str, confirmacao: str, *, quem: str, gerenciador
         if gerenciador is not None:
             pilha.enter_context(gerenciador.lock)
         pilha.enter_context(_trava(root))
-        _limpar_temporarios(root)  # what a write that did not end left: with the Mesa up for weeks, not only at the start
-        item = _item(root, identificador)
-        # A new manifest would overwrite the one the next start needs to put the set-aside roots back.
-        conferir_sem_pendencia(root, item)
-        if _ativo(root, item, gerenciador, ativa):
-            raise ValueError('Há uma execução em andamento. Cancele-a e aguarde o encerramento antes de apagar definitivamente.')
-        em_curso = _ferramentas_em_curso(item, gerenciador)
-        if em_curso:
-            # Refused at once, never waited for: the call that ends writes inside the item, and the confirmation given would
-            # no longer hold. The log is for whoever operates the Mesa: a call that never ends asks for a restart.
-            for chamada in em_curso:
-                log.warning('Apagamento definitivo %s recusado: ferramenta em curso na conversa %s (apuração %s) há %d s.',
-                            item['id'], chamada['conversa'], chamada['caso'], chamada['segundos'])
-            raise ValueError(FERRAMENTA_EM_CURSO)
-        atual = alcance(root, identificador)
-        if not hmac.compare_digest(atual['confirmacao'], confirmacao):
-            raise ValueError('O conteúdo do item mudou desde a conferência. Revise o alcance e confirme novamente.')
-        raizes = [r for r in atual['raizes'] if _existe(_alvo(root, r))]
-        # Identities only, like the deletion record: never the title (the manifest stays until the files go).
-        manifesto = {'esquema': 1, 'item': {k: item.get(k) for k in ('id', 'tipo', 'caso', 'conversa', 'rodada')},
-                     'fase': 'renomeando', 'quem': quem.strip()[:120],
-                     'em_utc': datetime.now(timezone.utc).isoformat(),
-                     'raizes': [[r, f'{r.split("/")[0]}/{QUARENTENA}/{item["id"]}/{n}'] for n, r in enumerate(raizes)],
-                     'resumo': {k: atual[k] for k in ('conversas', 'rodadas', 'categorias', 'totais', 'confirmacao')}}
-        for volume in VOLUMES:  # an orphan of this item that waits: the renames would land on it, and may replace a file
-            if not _quarentena_livre(root, f'{volume}/{QUARENTENA}/{item["id"]}'):
-                raise ValueError(f'{PENDENTE} do item {item["id"]}.')
-        _limpar_quarentena_vazia(root, item['id'])  # rmdir only; the empty one that cannot be removed is used as it is
-        if item['tipo'] == 'caso' and None in _casos_de(root, _que_esperam(root)).values():
-            manifesto['resumo']['resto_sem_apuracao_conhecida'] = True
-        _gravar_manifesto(root, manifesto)
+        try:  # nothing is moved in here: what the system refuses is told as that, never as its raw error (``NADA_APAGADO``)
+            _limpar_temporarios(root)  # what a write that did not end left: with the Mesa up for weeks, not only at the start
+            item = _item(root, identificador)
+            # A new manifest would overwrite the one the next start needs to put the set-aside roots back.
+            conferir_sem_pendencia(root, item)
+            if _ativo(root, item, gerenciador, ativa):
+                raise ValueError('Há uma execução em andamento. Cancele-a e aguarde o encerramento antes de apagar definitivamente.')
+            em_curso = _ferramentas_em_curso(item, gerenciador)
+            if em_curso:
+                # Refused at once, never waited for: the call that ends writes inside the item, and the confirmation given
+                # would no longer hold. The log is for whoever operates the Mesa: a call that never ends asks for a restart.
+                for chamada in em_curso:
+                    log.warning('Apagamento definitivo %s recusado: ferramenta em curso na conversa %s (apuração %s) há %d s.',
+                                item['id'], chamada['conversa'], chamada['caso'], chamada['segundos'])
+                raise ValueError(FERRAMENTA_EM_CURSO)
+            atual = alcance(root, identificador)
+            if not hmac.compare_digest(atual['confirmacao'], confirmacao):
+                raise ValueError('O conteúdo do item mudou desde a conferência. Revise o alcance e confirme novamente.')
+            raizes = [r for r in atual['raizes'] if _existe(_alvo(root, r))]
+            # Identities only, like the deletion record: never the title (the manifest stays until the files go).
+            manifesto = {'esquema': 1, 'item': {k: item.get(k) for k in ('id', 'tipo', 'caso', 'conversa', 'rodada')},
+                         'fase': 'renomeando', 'quem': quem.strip()[:120],
+                         'em_utc': datetime.now(timezone.utc).isoformat(),
+                         'raizes': [[r, f'{r.split("/")[0]}/{QUARENTENA}/{item["id"]}/{n}'] for n, r in enumerate(raizes)],
+                         'resumo': {k: atual[k] for k in ('conversas', 'rodadas', 'categorias', 'totais', 'confirmacao')}}
+            for volume in VOLUMES:  # an orphan of this item that waits: the renames would land on it, and may replace a file
+                if _quarentena_ocupada(root, f'{volume}/{QUARENTENA}/{item["id"]}'):  # not seen: OSError, told as that
+                    raise ValueError(f'{PENDENTE} do item {item["id"]}.')
+            _limpar_quarentena_vazia(root, item['id'])  # rmdir only; the empty one that cannot be removed is used as it is
+            if item['tipo'] == 'caso' and None in _casos_de(root, _que_esperam(root)).values():
+                manifesto['resumo']['resto_sem_apuracao_conhecida'] = True
+        except OSError as exc:
+            raise ValueError(_nada_apagado(identificador, exc, 'ao conferir o item')) from exc
+        try:
+            _gravar_manifesto(root, manifesto)
+        except OSError as exc:
+            # Nothing was moved either: the renames come after this. The manifest may have got its name (what failed was the
+            # folder's fsync): it maps nothing, and goes now, so the item is not held until the next start. Only when it
+            # does not go is the person told to wait for the start, which takes it (every root is in its place).
+            try:
+                _manifesto(root, item['id']).unlink(missing_ok=True)
+            except OSError:
+                log.warning('Apagamento definitivo %s: nada foi movido e o manifesto gravado não saiu (%s); a partida o retira.',
+                            item['id'], type(exc).__name__)
+                raise ValueError(VOLTA_NA_PARTIDA) from exc
+            raise ValueError(_nada_apagado(identificador, exc, 'ao gravar o manifesto')) from exc
         try:
             for origem, destino in manifesto['raizes']:
                 _renomear(root, origem, destino)
@@ -1339,7 +1397,14 @@ def apagar(root, identificador: str, confirmacao: str, *, quem: str, gerenciador
                 raise ValueError(VOLTA_NA_PARTIDA) from exc
             else:
                 _limpar_quarentena_vazia(root, item['id'])
-                _manifesto(root, item['id']).unlink(missing_ok=True)
+                try:
+                    _manifesto(root, item['id']).unlink(missing_ok=True)
+                except OSError:
+                    # Every root is back and the manifest could not be removed: it holds the item until the next start
+                    # takes it. Told as that, never as the raw error of the system.
+                    log.warning('Apagamento definitivo %s: tudo voltou ao lugar e o manifesto não saiu; a partida o retira.',
+                                item['id'])
+                    raise ValueError(VOLTA_NA_PARTIDA) from exc
             raise ValueError('Não foi possível apagar tudo (arquivo em uso ou sem permissão). '
                              'O item continua na lixeira; feche programas que usem esses arquivos e tente de novo.') from exc
         manifesto['fase'] = 'removendo'
