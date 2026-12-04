@@ -150,16 +150,21 @@ de leitura), **a conta sai do mesmo jeito** e o exemplo fica **inteiro no disco 
 Mesa: a conta não existe mais, e o dono da redação nunca alcança o exemplo de outra pessoa. **Nada o apaga depois sozinho**:
 não há varredura na partida. É um limite declarado (04/12/2026).
 
-**Como achar.** O registro do contêiner ganha uma linha por exemplo que ficou, com o id do exemplo, o id da conta e o tipo do
-erro (o rastro do erro vem logo abaixo dela):
+**Como achar.** O registro do contêiner ganha uma linha por exemplo que ficou, com o id do exemplo, o id da conta e o erro
+que recusou o apagamento:
 
 ```text
-Exemplo exemplo_<32 hex> da conta excluída <16 hex> ficou no disco: os arquivos não foram apagados (<tipo do erro>). Ninguém o alcança pela Mesa, e nada o apaga depois sozinho; para removê-lo, veja deploy/MONITORAMENTO.md.
+Exemplo exemplo_<32 hex> da conta excluída <16 hex> ficou no disco: os arquivos não foram apagados (<erro>). Ninguém o alcança pela Mesa, e nada o apaga depois sozinho; para removê-lo, veja deploy/MONITORAMENTO.md.
 ```
 
 ```bash
 $DC logs vlado 2>&1 | grep "ficou no disco: os arquivos não foram apagados"
 ```
+
+O `<erro>` vem como nas linhas do exemplo na partida (abaixo, com o que cada nome de erro do sistema quer dizer): o tipo, o
+nome do erro do sistema quando foi ele que recusou, o lugar do código (arquivo do programa e linha) e, quando há, o que o
+causou, como em `ValueError em apagamento.py:1360, causada por PermissionError (EACCES) em apagamento.py:1344`. **O caminho do
+arquivo recusado nunca vem, e a linha não traz rastro do erro abaixo dela.**
 
 **Como remover.** Confira se a pasta existe (`$DC exec vlado ls /app/casos/exemplo_<32 hex>`). Se não existe, não há o que
 fazer: a conta foi excluída enquanto o exemplo ainda era montado, e a montagem descartou o que tinha feito. Se existe,

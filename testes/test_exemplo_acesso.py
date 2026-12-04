@@ -4,17 +4,26 @@ Só a dona alcança o exemplo, e responde por ele em qualquer papel (decisão B(
 a Equipe não o mostra; o convidado legado não tem exemplo; e o exemplo acaba com a conta, sem passar ao dono.
 Sem modelo e sem rede.
 """
+import errno
 from pathlib import Path
+import re
 import sys
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+RAIZ = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(RAIZ / 'scripts'))
 import acesso  # noqa: E402
 import exemplo  # noqa: E402
 from test_acesso import DuasRedacoes, SENHA  # noqa: E402
 
 EXEMPLO = 'exemplo_' + 'a' * 32
+
+
+def ficou(caso, conta, erro):
+    """The pattern of the whole line of the example that stayed on the disk, with the error given as a pattern."""
+    antes, depois = (acesso.EXEMPLO_FICOU % (caso, conta, '\n')).split('\n')
+    return '^' + re.escape(antes) + erro + re.escape(depois) + '$'
 
 
 class AlcanceDoExemploTest(DuasRedacoes):
@@ -110,10 +119,69 @@ class AlcanceDoExemploTest(DuasRedacoes):
         self.assertEqual(resposta, {'id': self.leitor_a, 'situacao': 'excluida'})  # the account went all the same
         self.assertEqual(apagados, [outro])
         mensagens = [registro.getMessage() for registro in log.records]
-        self.assertEqual(mensagens[1:], [acesso.EXEMPLO_FICOU % (EXEMPLO, self.leitor_a, 'ValueError')])
+        (linha,) = mensagens[1:]
+        self.assertRegex(linha, ficou(EXEMPLO, self.leitor_a, r'ValueError em acesso\.py:\d+'))
         self.assertIn(self.leitor_a, mensagens[0])  # the stop that failed is said too, and the deletion went on
         estado = exemplo.estado_da_conta(self.root, self.leitor_a)
         self.assertEqual((estado['tour'], estado['montando']), (None, None))
+
+    def test_a_linha_do_exemplo_que_ficou_diz_o_erro_sem_o_caminho_e_sem_rastro(self):
+        """The rule of the server's log (the Maestro, 04/12/2026, as in the lines of ``vlado.primeiro_uso``): the error by
+        its type, the errno's name and the place in the scripts, then what caused it. Never its text nor a traceback under
+        the line: both carry the path of the file the system refused. The guide of who operates the Mesa quotes the line."""
+        outro, terceiro = 'exemplo_' + 'b' * 32, 'exemplo_' + 'c' * 32
+        for caso in (outro, terceiro):
+            acesso.registrar_exemplo(self.root, caso, self.leitor_a)
+        arquivo = str(self.root / 'casos' / EXEMPLO / 'manifesto.json')
+
+        def negar():
+            raise PermissionError(errno.EACCES, 'Permission denied', arquivo)  # the system's answer for a file in use
+
+        def apagar(root, caso, **_):
+            if caso == EXEMPLO:
+                negar()
+            if caso == outro:
+                try:
+                    negar()
+                except OSError as exc:
+                    raise ValueError('Frase do apagamento, com ' + arquivo) from exc  # the deletion's own sentence
+            raise KeyError(arquivo)
+        with patch.object(exemplo, 'apagar_arquivos', apagar), self.assertLogs('vlado.acesso', level='ERROR') as log:
+            resposta = acesso.remover(self.root, self.leitor_a, self.dono_a, self.a, senha=SENHA)
+        self.assertEqual(resposta, {'id': self.leitor_a, 'situacao': 'excluida'})  # the account went all the same
+        esperado = ((EXEMPLO, r'PermissionError \(EACCES\) em acesso\.py:\d+'),
+                    (outro, r'ValueError em acesso\.py:\d+, causada por PermissionError \(EACCES\)'),
+                    (terceiro, r'KeyError em acesso\.py:\d+'))
+        self.assertEqual(len(log.records), len(esperado))
+        guia = (RAIZ / 'deploy' / 'MONITORAMENTO.md').read_text(encoding='utf-8')
+        titulo = '\n## Exemplo de conta excluída que ficou no disco (limite declarado)\n'
+        self.assertEqual(guia.count(titulo), 1)
+        secao = guia.split(titulo)[1].split('\n## ')[0]
+        (procura,) = re.findall(r'grep "([^"\n]+)"', secao)
+        for registro, saida, (caso, erro) in zip(log.records, log.output, esperado):
+            with self.subTest(caso=caso):
+                linha = registro.getMessage()
+                self.assertRegex(linha, ficou(caso, self.leitor_a, erro))
+                self.assertIsNone(registro.exc_info, 'sem rastro do erro abaixo da linha')
+                self.assertEqual(saida, 'ERROR:vlado.acesso:' + linha)  # one line, as it reaches the log
+                for proibido in ('\n', str(self.root), self.root.name, 'manifesto.json', 'Permission denied', 'Frase do apagamento'):
+                    self.assertNotIn(proibido, saida)
+                self.assertIn(procura, linha)  # the search the guide gives finds it
+        # The guide quotes the line, with the ids and the error as placeholders, and says what the error looks like.
+        self.assertIn('\n' + acesso.EXEMPLO_FICOU % ('exemplo_<32 hex>', '<16 hex>', '<erro>') + '\n', secao)
+        self.assertIn('O `<erro>` vem como nas linhas do exemplo na partida', secao)
+
+    def test_a_linha_sai_so_com_o_tipo_quando_o_erro_nao_pode_ser_descrito(self):
+        """Nothing in the line's making stops the deletion of the account: the type alone, as before, and the rest goes on."""
+        recusa = PermissionError(errno.EACCES, 'Permission denied', str(self.root / 'casos' / EXEMPLO))
+        exemplo.anotar(self.root, self.leitor_a, tour='visto')
+        with patch.object(exemplo, 'apagar_arquivos', side_effect=recusa), \
+                patch.object(exemplo, 'descrever_falha', side_effect=RuntimeError('falha de teste')), \
+                self.assertLogs('vlado.acesso', level='ERROR') as log:
+            resposta = acesso.remover(self.root, self.leitor_a, self.dono_a, self.a, senha=SENHA)
+        self.assertEqual(resposta, {'id': self.leitor_a, 'situacao': 'excluida'})
+        self.assertEqual(log.output, ['ERROR:vlado.acesso:' + acesso.EXEMPLO_FICOU % (EXEMPLO, self.leitor_a, 'PermissionError')])
+        self.assertIsNone(exemplo.estado_da_conta(self.root, self.leitor_a)['tour'])  # the first-use state went all the same
 
     def test_desativar_ou_mudar_o_papel_nao_tira_a_dona_do_exemplo(self):
         """B1 of the Coruja on 66daa76: the owner keeps answering for her example, and it still ends with the account."""

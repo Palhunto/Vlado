@@ -271,7 +271,13 @@ class ExcluirTest(cenario.DuasRedacoes):
         self.assertEqual((status, corpo), (200, {'estado': 'conta_excluida'}))
         self.assertTrue(self.banco('SELECT excluida_em FROM contas WHERE id = ?', cid)[0]['excluida_em'])
         self.assertGreaterEqual(levou, 0.3)
-        self.assertEqual([registro.getMessage() for registro in log.records], [acesso.EXEMPLO_FICOU % (caso, cid, 'ValueError')])
+        # One line, with the error by its type and place and no traceback under it (never the path of a refused file):
+        # here the deletion's own refusal, for the conversation that still runs.
+        (registro,) = log.records
+        antes, depois = (acesso.EXEMPLO_FICOU % (caso, cid, '\n')).split('\n')
+        self.assertRegex(registro.getMessage(), '^' + re.escape(antes) + r'ValueError em apagamento\.py:\d+' + re.escape(depois) + '$')
+        self.assertIsNone(registro.exc_info)
+        self.assertEqual(log.output, ['ERROR:vlado.acesso:' + registro.getMessage()])
         # The stop was asked and the conversation did not end: nothing of the example moved, and it is not in the trash.
         self.assertEqual(self.manager.contexts[conversa]['meta']['estado'], 'cancelando')
         agora = self.do_exemplo(caso, conversa)  # the stop wrote the conversation's state; nothing else changed

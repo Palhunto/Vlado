@@ -87,7 +87,7 @@ LUGAR = r'\w+\.py:\d+'  # where an error was raised, as the log tells it: a scri
 def linhas_do_log(registro, padrao, nivel='WARNING'):
     """The lines of ``vlado.primeiro_uso`` that are exactly ``padrao`` (a regular expression): one line each, so with no
     traceback under it. The error comes as its type and the place that raised it, then the same of what caused it
-    (``rotas_primeiro_uso._falha``)."""
+    (``exemplo.descrever_falha``)."""
     return [linha for linha in registro.output if re.fullmatch(nivel + r':vlado\.primeiro_uso:' + padrao, linha)]
 
 

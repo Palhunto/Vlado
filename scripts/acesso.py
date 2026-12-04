@@ -1599,9 +1599,21 @@ def _apagar_conta(tx: _Tx, conta, por: str, momento: datetime) -> dict:
 
 
 # The line of the log for an example whose files stayed: the example and the account, by id, for whoever operates the Mesa
-# to find it and remove it (deploy/MONITORAMENTO.md quotes the fixed part).
+# to find it and remove it (deploy/MONITORAMENTO.md quotes the fixed part), and the error (``_erro_do_exemplo``).
 EXEMPLO_FICOU = ('Exemplo %s da conta excluída %s ficou no disco: os arquivos não foram apagados (%s). Ninguém o alcança '
                  'pela Mesa, e nada o apaga depois sozinho; para removê-lo, veja deploy/MONITORAMENTO.md.')
+
+
+def _erro_do_exemplo(exc) -> str:
+    """The error in that line: its type, the errno's name and the place in the scripts, then the same of what caused it
+    (``exemplo.descrever_falha``, as in the lines of ``vlado.primeiro_uso``). Never the error's text, and the line goes
+    without a traceback under it: both carry the path of the file the system refused. Only the type when even that
+    cannot be told: the line always goes out, and nothing here stops the deletion of the account."""
+    try:
+        import exemplo
+        return exemplo.descrever_falha(exc)
+    except Exception:  # noqa: BLE001 - the line always goes out
+        return type(exc).__name__
 
 
 def _sem_arquivos_dos_exemplos(root: Path, resultado: dict, gerenciador=None, parar_e_esperar=None) -> dict:
@@ -1628,7 +1640,7 @@ def _sem_arquivos_dos_exemplos(root: Path, resultado: dict, gerenciador=None, pa
             import exemplo
             exemplo.apagar_arquivos(root, caso, quem='conta excluída', gerenciador=gerenciador)
         except Exception as exc:  # noqa: BLE001 - the account is gone either way
-            log.error(EXEMPLO_FICOU, caso, conta, type(exc).__name__, exc_info=True)
+            log.error(EXEMPLO_FICOU, caso, conta, _erro_do_exemplo(exc))
     try:
         import exemplo
         exemplo.esquecer_conta(root, conta)  # the first-use state (tour) goes too

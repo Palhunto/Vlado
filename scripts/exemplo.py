@@ -573,6 +573,40 @@ def devolver_da_lixeira(root: Path, conta: str, com_contas: bool, gerenciador=No
     return devolvidos
 
 
+def _tipo_e_lugar(exc) -> str:
+    """One exception without its text: the type, the errno's name when the system raised it, and the place in the
+    project's scripts that raised it or called what did, as in "PermissionError (EACCES) em apagamento.py:1203"."""
+    import errno
+    import traceback
+    texto = type(exc).__name__
+    if isinstance(exc, OSError) and isinstance(exc.errno, int) and exc.errno in errno.errorcode:
+        texto += f' ({errno.errorcode[exc.errno]})'
+    try:
+        scripts = Path(__file__).resolve().parent
+        for quadro, linha in reversed(list(traceback.walk_tb(exc.__traceback__))):
+            arquivo = Path(quadro.f_code.co_filename)
+            if arquivo.suffix == '.py' and arquivo.resolve().parent == scripts:
+                return f'{texto} em {arquivo.name}:{linha}'
+    except Exception:  # noqa: BLE001 - never raises inside an error handler: the place is left out
+        pass
+    return texto
+
+
+def descrever_falha(exc) -> str:
+    """An exception for the server's log, in the lines that tell of an example (deploy/MONITORAMENTO.md: the one whose
+    removal did not end, in ``rotas_primeiro_uso``, and the one that stayed on the disk when its account was deleted, in
+    ``acesso``): its type and place (``_tipo_e_lugar``), then the same of what it was raised from, the first of the chain.
+    The deletion answers a sentence raised from the system's error, and the system's error is what tells why. Never the
+    error's text (the system's names the file) and no traceback (it carries that text): a file name and a line, never a
+    path."""
+    texto, causa = _tipo_e_lugar(exc), exc.__cause__
+    for _ in range(8):  # a chain is never that long; never a loop without end
+        if causa is None or causa.__cause__ is None:
+            break
+        causa = causa.__cause__
+    return texto if causa is None else f'{texto}, causada por {_tipo_e_lugar(causa)}'
+
+
 # --- first-use state per account (the tour and the example's fate), item 8 ------------------------------------------
 
 ESTADO = 'ajustes/primeiro_uso.json'

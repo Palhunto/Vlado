@@ -143,9 +143,9 @@ class LinhasDoLogTest(unittest.TestCase):
             try:
                 apagamento.caso_confirmado(self.root, self.CASO)
             except PermissionError as exc:
-                texto, dito = str(exc), rotas._falha(exc)
+                texto, dito = str(exc), exemplo.descrever_falha(exc)
                 with patch('traceback.walk_tb', side_effect=RuntimeError('falha de teste')):
-                    sem_lugar = rotas._falha(exc)
+                    sem_lugar = exemplo.descrever_falha(exc)
             else:
                 self.fail('o sistema não recusou a leitura da pasta')
         self.assertIn(self.root.name, texto)  # the text, which names the file, must not reach the log
@@ -163,27 +163,27 @@ class LinhasDoLogTest(unittest.TestCase):
                 try:
                     raise exc
                 except Exception as levantada:  # noqa: BLE001
-                    self.assertEqual(rotas._falha(levantada), esperado)
-        self.assertEqual(rotas._falha(RuntimeError(self.arquivo)), 'RuntimeError')  # never raised: no traceback at all
+                    self.assertEqual(exemplo.descrever_falha(levantada), esperado)
+        self.assertEqual(exemplo.descrever_falha(RuntimeError(self.arquivo)), 'RuntimeError')  # never raised: no traceback at all
 
     def test_a_falha_diz_tambem_o_que_a_causou(self):
         with self.assertRaises(ValueError) as erro:
             self.frase()
-        self.assertEqual(rotas._falha(erro.exception), 'ValueError, causada por PermissionError (EACCES)')
+        self.assertEqual(exemplo.descrever_falha(erro.exception), 'ValueError, causada por PermissionError (EACCES)')
         # The first of the chain, which is the system's answer, never the sentences in the middle.
         with self.assertRaises(ValueError) as erro:
             try:
                 self.frase()
             except ValueError as meio:
                 raise ValueError('outra frase') from meio
-        self.assertEqual(rotas._falha(erro.exception), 'ValueError, causada por PermissionError (EACCES)')
+        self.assertEqual(exemplo.descrever_falha(erro.exception), 'ValueError, causada por PermissionError (EACCES)')
         # Only what it was raised from: an error met while another was handled is not its cause.
         with self.assertRaises(ValueError) as erro:
             try:
                 self.negar()
             except OSError:
                 raise ValueError(self.arquivo)
-        self.assertEqual(rotas._falha(erro.exception), 'ValueError')
+        self.assertEqual(exemplo.descrever_falha(erro.exception), 'ValueError')
         with self.assertRaises(ValueError) as erro:
             try:
                 try:
@@ -192,11 +192,11 @@ class LinhasDoLogTest(unittest.TestCase):
                     self.negar()  # met while the KeyError was handled, and raised from nothing
             except OSError as primeira:
                 raise ValueError(self.arquivo) from primeira
-        self.assertEqual(rotas._falha(erro.exception), 'ValueError, causada por PermissionError (EACCES)')
+        self.assertEqual(exemplo.descrever_falha(erro.exception), 'ValueError, causada por PermissionError (EACCES)')
         # A chain that goes round never holds the log.
         uma, outra = ValueError('uma'), KeyError('outra')
         uma.__cause__, outra.__cause__ = outra, uma
-        self.assertTrue(rotas._falha(uma).startswith('ValueError, causada por '))
+        self.assertTrue(exemplo.descrever_falha(uma).startswith('ValueError, causada por '))
 
     def test_a_remocao_que_falha_por_erro_do_sistema_nao_leva_o_caminho_ao_log(self):
         antes = f'WARNING:vlado.primeiro_uso:Remoção do exemplo {self.CASO} '
