@@ -19,6 +19,7 @@ import os
 import re
 import secrets
 import sys
+import time
 
 import acesso
 import autorizacao
@@ -46,6 +47,11 @@ SEM_SESSAO = 'Sessão expirada ou encerrada. Entre novamente.'
 # Asking and retrying both spend one of the guest's daily questions (given back if refused).
 OPERACOES_COM_COTA = ('codex-perguntar', 'codex-retomar')
 ATIVOS_CONVERSA = frozenset({'preparando', 'executando', 'publicando'})
+# The deletion of an account takes the files of its example, and a conversation of the example may be running: it is
+# stopped first and waited for this long (the stop is asked, not immediate). Past it the account goes all the same, the
+# example stays whole on disk and the log says so (deploy/MONITORAMENTO.md).
+ESPERA_DO_EXEMPLO_S = 10
+PASSO_DA_ESPERA_S = 0.05
 COOKIE_PILOTO ='vlado_sessao'
 # Each person on the own account (contract, 5.4): the account is always the session's, never one named in the body.
 CONTA_PROPRIA = ('conta-ver', 'conta-atualizar', 'conta-senha-trocar', 'conta-sessoes', 'conta-sessao-encerrar',
@@ -128,10 +134,40 @@ def _fator(root, operation, conta, data, ip, atual=None):
     return resposta
 
 
-def conta_propria(root, operation, data, principal, ip=None, origem=None, marca=None, termos=None):
+def parar_exemplos_e_esperar(gerenciador, casos, espera=None) -> bool:
+    """Stop whatever runs in ``casos`` (the examples of an account that was just deleted: nobody else reaches them) and
+    wait up to ``ESPERA_DO_EXEMPLO_S`` for it to end: the conversations, and the tool calls still in course, which go on
+    after their turn ended. It is what the definitive deletion looks at before it takes the files (``apagamento._ativo``
+    and the tool calls): a conversation being stopped stays ``cancelando`` until its turn ends, and the deletion refuses
+    the case meanwhile. True when nothing of ``casos`` runs any more."""
+    from apagamento import ESTADOS_ATIVOS
+    casos = frozenset(casos)
+    with gerenciador.lock:
+        alvos = [identificador for identificador, ctx in gerenciador.contexts.items()
+                 if ctx['meta'].get('caso') in casos and ctx['meta'].get('estado') in ATIVOS_CONVERSA]
+    for identificador in alvos:
+        try:
+            gerenciador.cancelar(identificador)
+        except (ValueError, OSError, KeyError):
+            pass  # already finished or removed: nothing left to stop
+    limite = time.monotonic() + (ESPERA_DO_EXEMPLO_S if espera is None else espera)
+    while True:
+        with gerenciador.lock:
+            ocupado = any(ctx['meta'].get('caso') in casos and (ctx.get('busy') or ctx['meta'].get('estado') in ESTADOS_ATIVOS)
+                          for ctx in gerenciador.contexts.values())
+        if not ocupado and not any(gerenciador.ferramentas_em_curso(caso) for caso in casos):
+            return True
+        if time.monotonic() >= limite:
+            return False
+        time.sleep(PASSO_DA_ESPERA_S)
+
+
+def conta_propria(root, operation, data, principal, ip=None, origem=None, marca=None, termos=None, gerenciador=None,
+                  parar_e_esperar=None):
     """``POST /api/conta-*``: the person on the own account. ``principal`` is the session; nothing here takes the id
     of an account, and the session that asks is told apart by its public id (never the cookie). ``termos`` are the
-    terms in force where the service has them (``acesso.termos_vigentes``, only in the hosted mode)."""
+    terms in force where the service has them (``acesso.termos_vigentes``, only in the hosted mode). ``gerenciador`` and
+    ``parar_e_esperar`` are the server's, for the files of the example of an account that deletes itself."""
     if operation not in CONTA_PROPRIA or not isinstance(data, dict):
         raise ValueError('Operação de conta desconhecida.')
     if set(data) - _CAMPOS_DA_CONTA[operation]:
@@ -146,7 +182,8 @@ def conta_propria(root, operation, data, principal, ip=None, origem=None, marca=
         return Arquivo(f'vlado-meus-dados-{dados["gerado_em"][:10]}.json',
                        json.dumps(dados, ensure_ascii=False, indent=2).encode('utf-8'))
     if operation == 'conta-excluir':  # the own account, for good (contract, 8.4; 4b-3): the handler clears the cookies
-        acesso.excluir_conta(root, conta, data.get('nome'), data.get('senha'), ip)
+        acesso.excluir_conta(root, conta, data.get('nome'), data.get('senha'), ip, gerenciador=gerenciador,
+                             parar_e_esperar=parar_e_esperar)
         _esquecer_avisos(root, conta)
         return {'estado': 'conta_excluida'}
     if operation == 'conta-termos-aceitar':
@@ -571,7 +608,8 @@ class RotasContas:
         try:
             if operation in CONTA_PROPRIA:
                 resposta = conta_propria(self.server.root, operation, data, principal, ip=self._ip(),
-                                         origem=self.server.origin, marca=self._cookie(COOKIE_APARELHO), termos=self._termos())
+                                         origem=self.server.origin, marca=self._cookie(COOKIE_APARELHO), termos=self._termos(),
+                                         gerenciador=self.server.conversas, parar_e_esperar=self._parar_e_esperar)
                 if isinstance(resposta, Arquivo):  # audited as a download by `_send` (SEG-02)
                     self._send(200, resposta.conteudo, resposta.tipo,
                                {'Content-Disposition': f'attachment; filename="{resposta.nome}"'})
@@ -587,7 +625,8 @@ class RotasContas:
             return rotas_equipe.executar(
                 self.server.root, operation, data, principal, ip=self._ip(), parar=self._parar_execucoes,
                 gasto_da_redacao=autorizacao.gasto_da_redacao(self.server.root, self.server.modo, principal),
-                origem=self.server.origin, modo=self.server.modo)
+                origem=self.server.origin, modo=self.server.modo, gerenciador=self.server.conversas,
+                parar_e_esperar=self._parar_e_esperar)
         except (acesso.SenhaIncorreta, acesso.Bloqueado):
             raise  # already audited where the password is checked (`acesso.confirmar_senha`)
         except (ValueError, OSError) as exc:
@@ -595,6 +634,12 @@ class RotasContas:
                                       motivo=getattr(exc, 'motivo', 'validacao'), codigo=getattr(exc, 'codigo', None),
                                       alvo=data.get('conta') if isinstance(data.get('conta'), str) else None)
             raise
+
+    def _parar_e_esperar(self, conta_id, casos):
+        """The account is gone and the files of its examples (``casos``) go next: what the account has running anywhere is
+        stopped now, not after, and what runs in the examples is waited for (``parar_exemplos_e_esperar``)."""
+        self._parar_execucoes(conta_id, ())
+        return parar_exemplos_e_esperar(self.server.conversas, casos)
 
     def _parar_execucoes(self, conta_id, casos_mantidos):
         """A deactivated account, or a case taken away, must not keep spending the API in the background."""

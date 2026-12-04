@@ -1536,10 +1536,12 @@ def mudar_papel(root: Path, cid, papel, por: str, organizacao: str, senha=None, 
         return _publico(tx, tx.um('SELECT * FROM contas WHERE id = ?', cid), momento)
 
 
-def remover(root: Path, cid, por: str, organizacao: str, senha=None, ip=None) -> dict:
+def remover(root: Path, cid, por: str, organizacao: str, senha=None, ip=None, *, gerenciador=None,
+            parar_e_esperar=None) -> dict:
     """Remove a person from the newsroom, for good: sessions, password, e-mail, login, name and participations
     go; only the id stays, never used again (it is what links notes and reviews to their author). Always asks
-    the password of who does it. The own account is not removed here."""
+    the password of who does it. The own account is not removed here. ``gerenciador`` and ``parar_e_esperar`` are the
+    server's, for the files of the person's example (``_sem_arquivos_dos_exemplos``)."""
     if cid == por:
         raise ValueError('Para excluir a sua própria conta, use a página Minha conta.')
     with _bd(root) as tx:
@@ -1547,7 +1549,7 @@ def remover(root: Path, cid, por: str, organizacao: str, senha=None, ip=None) ->
     confirmar_senha(root, por, senha, ip)
     with _bd(root, escrever=True) as tx:
         resultado = _apagar_conta(tx, _conta(tx, cid, organizacao), por, agora())
-    return _sem_arquivos_dos_exemplos(root, resultado)
+    return _sem_arquivos_dos_exemplos(root, resultado, gerenciador, parar_e_esperar)
 
 
 def _ultimo_dono(tx: _Tx, conta) -> bool:
@@ -1596,21 +1598,46 @@ def _apagar_conta(tx: _Tx, conta, por: str, momento: datetime) -> dict:
     return {'id': cid, 'situacao': 'excluida', '_exemplos': exemplos}
 
 
-def _sem_arquivos_dos_exemplos(root: Path, resultado: dict) -> dict:
-    """After the account's transaction: the files of its example investigations go too (item 8). A failure is
-    logged and never undoes the deletion of the account; nobody reaches those cases any more."""
-    casos = resultado.pop('_exemplos', None) or []
+# The line of the log for an example whose files stayed: the example and the account, by id, for whoever operates the Mesa
+# to find it and remove it (deploy/MONITORAMENTO.md quotes the fixed part).
+EXEMPLO_FICOU = ('Exemplo %s da conta excluída %s ficou no disco: os arquivos não foram apagados (%s). Ninguém o alcança '
+                 'pela Mesa, e nada o apaga depois sozinho; para removê-lo, veja deploy/MONITORAMENTO.md.')
+
+
+def _sem_arquivos_dos_exemplos(root: Path, resultado: dict, gerenciador=None, parar_e_esperar=None) -> dict:
+    """After the account's transaction: the files of its example investigations go too (item 8), through the
+    conversations manager when the server has one (``gerenciador``): the definitive deletion then sees a conversation
+    of the example still running, and takes the example's conversations out of the manager's memory with the files
+    (R1 of the Coruja on the Prumo's conversa-memoria: without the manager the conversation stayed alive in memory).
+    ``parar_e_esperar(conta, casos)`` comes first: the server stops what runs there and waits a few seconds for it to
+    end. The stop used to come after the files were gone.
+
+    Nothing here undoes the deletion of the account, and nobody reaches those cases any more. Each example apart, and
+    the first-use state (tour) always goes. An example whose deletion is still refused (a tool call that does not end,
+    a file in use) stays whole on disk and out of the trash, and the log names it and the account: nothing removes it
+    later by itself (a declared limit, with the steps in deploy/MONITORAMENTO.md)."""
+    casos, conta = resultado.pop('_exemplos', None) or [], resultado.get('id')
+    log = logging.getLogger('vlado.acesso')
+    if casos and parar_e_esperar is not None:
+        try:
+            parar_e_esperar(conta, tuple(casos))
+        except Exception:  # noqa: BLE001 - the account is gone either way
+            log.exception('Conversas do exemplo não paradas antes de apagar os arquivos, na exclusão da conta %s.', conta)
+    for caso in casos:
+        try:
+            import exemplo
+            exemplo.apagar_arquivos(root, caso, quem='conta excluída', gerenciador=gerenciador)
+        except Exception as exc:  # noqa: BLE001 - the account is gone either way
+            log.error(EXEMPLO_FICOU, caso, conta, type(exc).__name__, exc_info=True)
     try:
         import exemplo
-        for caso in casos:
-            exemplo.apagar_arquivos(root, caso, quem='conta excluída')
-        exemplo.esquecer_conta(root, resultado.get('id'))  # the first-use state (tour) goes too
+        exemplo.esquecer_conta(root, conta)  # the first-use state (tour) goes too
     except Exception:  # noqa: BLE001 - the account is gone either way
-        logging.getLogger('vlado.acesso').exception('Arquivos do exemplo não apagados com a conta.')
+        log.exception('Estado do primeiro uso não apagado com a conta %s.', conta)
     return resultado
 
 
-def excluir_conta(root: Path, cid, nome, senha, ip=None) -> dict:
+def excluir_conta(root: Path, cid, nome, senha, ip=None, *, gerenciador=None, parar_e_esperar=None) -> dict:
     """`conta-excluir`: the person deletes the own account (contract, 8.4 and the delivery 4b-3), with the same
     effect as `equipe-remover`. The order is the one agreed with the Frontend: the typed name first (the account's
     current name, ignoring the ends' spaces and the case; a wrong one is not a wrong password), then the last dono,
@@ -1625,7 +1652,7 @@ def excluir_conta(root: Path, cid, nome, senha, ip=None) -> dict:
     confirmar_senha(root, cid, senha, ip)
     with _bd(root, escrever=True) as tx:
         resultado = _apagar_conta(tx, _conta(tx, cid), cid, agora())
-    return _sem_arquivos_dos_exemplos(root, resultado)
+    return _sem_arquivos_dos_exemplos(root, resultado, gerenciador, parar_e_esperar)
 
 
 # What the Mesa shows as the author of something made by an account that no longer exists (contract, 8.4 and

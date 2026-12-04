@@ -141,6 +141,44 @@ O que procurar: rajadas de `login_falha` do mesmo `ip` ou do mesmo `login_ref` (
 logo depois de `login_falha`, `recuperacao_emitida` ou `acesso_alterado` que ninguém pediu, `operacao_negada` repetida de um
 convidado, `download` em volume ou fora do horário, `registro_cheio` (alguém está inundando o registro).
 
+## Exemplo de conta excluída que ficou no disco (limite declarado)
+
+Quando uma conta é excluída, pela própria pessoa ou removida pelo dono da redação, a apuração de exemplo dela é apagada
+junto. Antes de apagar os arquivos, a Mesa para as conversas que a conta tem em curso e espera até 10 segundos as do exemplo
+acabarem. Se mesmo assim o apagamento for recusado (uma consulta aos documentos que não termina, um arquivo em uso, uma falha
+de leitura), **a conta sai do mesmo jeito** e o exemplo fica **inteiro no disco e fora da lixeira**. Ninguém o alcança pela
+Mesa: a conta não existe mais, e o dono da redação nunca alcança o exemplo de outra pessoa. **Nada o apaga depois sozinho**:
+não há varredura na partida. É um limite declarado (04/12/2026).
+
+**Como achar.** O registro do contêiner ganha uma linha por exemplo que ficou, com o id do exemplo, o id da conta e o tipo do
+erro (o rastro do erro vem logo abaixo dela):
+
+```text
+Exemplo exemplo_<32 hex> da conta excluída <16 hex> ficou no disco: os arquivos não foram apagados (<tipo do erro>). Ninguém o alcança pela Mesa, e nada o apaga depois sozinho; para removê-lo, veja deploy/MONITORAMENTO.md.
+```
+
+```bash
+$DC logs vlado 2>&1 | grep "ficou no disco: os arquivos não foram apagados"
+```
+
+**Como remover.** Confira se a pasta existe (`$DC exec vlado ls /app/casos/exemplo_<32 hex>`). Se não existe, não há o que
+fazer: a conta foi excluída enquanto o exemplo ainda era montado, e a montagem descartou o que tinha feito. Se existe,
+reinicie a Mesa, o que encerra a consulta presa (depois da partida nenhuma conversa desse exemplo volta a rodar, porque
+ninguém o alcança), e rode o mesmo apagamento definitivo que a Mesa usa. **Não pule o reinício**: o comando roda fora da Mesa
+e não vê o que ela ainda tem em curso; sem ele, apagaria por baixo de uma consulta que ainda grava. O comando só aceita
+apuração de exemplo (o id `exemplo_` e a marca gravada pelo servidor): uma apuração de verdade é recusada.
+
+```bash
+$DC restart vlado
+$DC exec vlado python -c "import sys; sys.path.insert(0, 'scripts'); from pathlib import Path; import exemplo; exemplo.apagar_arquivos(Path(sys.argv[1]), sys.argv[2], quem='operador'); print('apagado')" /app exemplo_<32 hex>
+```
+
+A resposta `apagado` quer dizer que saíram a pasta da apuração, as conversas dela e a linha do catálogo; o apagamento entra em
+`lixeira/apagamentos.jsonl` como os outros, com `quem` igual a `operador`. Um erro no lugar dela é a recusa: a última linha diz
+o motivo. No modo local (sem Docker) vale o mesmo comando sem o `$DC exec vlado`, com o Python que roda a Mesa, da pasta do
+programa (a que tem `scripts/`) e com a pasta de dados da instalação no lugar de `/app`; feche a Mesa antes, em vez de
+reiniciar o contêiner. Cópias em backups já feitos não são apagadas (`BACKUP.md`).
+
 ## IP do cliente atrás do Caddy e de CDN ou WAF (SEG-05, CONF-03): `VLADO_PROXIES_CONFIAVEIS`
 
 O limite de 20 tentativas por minuto, o teto de pedidos por endereço (CONF-03) e o registro de auditoria usam o **IP do cliente**. O par

@@ -57,6 +57,64 @@ class AlcanceDoExemploTest(DuasRedacoes):
         self.assertNotIn(EXEMPLO, acesso.alcance(self.root, self.dono_a)[0])
         self.assertIsNone(acesso.posse(self.root, EXEMPLO)['responsavel'])
 
+    def test_a_exclusao_pede_ao_servidor_que_pare_e_espere_e_so_entao_apaga_pelo_gerenciador(self):
+        """Lot of the accounts (04/12/2026; R1 of the Coruja on the Prumo's conversa-memoria): after the account's
+        transaction the server is asked to stop and wait (``parar_e_esperar``), and only then the files of each example go,
+        through the conversations manager. An account with no example asks nothing of the server."""
+        outro, gerenciador, passos = 'exemplo_' + 'b' * 32, object(), []
+        acesso.registrar_exemplo(self.root, outro, self.leitor_a)
+
+        def esperar(conta, casos):
+            passos.append(('parar', conta, casos, acesso.exemplos_da_conta(self.root, conta)))
+
+        def apagar(root, caso, *, quem, gerenciador=None):
+            passos.append(('apagar', caso, quem, gerenciador))
+        with patch.object(exemplo, 'apagar_arquivos', apagar):
+            acesso.remover(self.root, self.leitor_a, self.dono_a, self.a, senha=SENHA, gerenciador=gerenciador,
+                           parar_e_esperar=esperar)
+            # The account was gone when the server was asked (its examples are no longer its own): nothing new starts there.
+            self.assertEqual(passos, [('parar', self.leitor_a, (EXEMPLO, outro), []),
+                                      ('apagar', EXEMPLO, 'conta excluída', gerenciador),
+                                      ('apagar', outro, 'conta excluída', gerenciador)])
+            del passos[:]
+            do_reporter = 'exemplo_' + 'c' * 32
+            acesso.registrar_exemplo(self.root, do_reporter, self.rep_a)
+            acesso.excluir_conta(self.root, self.rep_a, 'Rep A', SENHA, gerenciador=gerenciador, parar_e_esperar=esperar)
+            self.assertEqual(passos, [('parar', self.rep_a, (do_reporter,), []),
+                                      ('apagar', do_reporter, 'conta excluída', gerenciador)])
+            del passos[:]
+            sem_exemplo = self.pessoa('Sem Exemplo', 'sem.exemplo', 'leitor', self.a)
+            acesso.remover(self.root, sem_exemplo, self.dono_a, self.a, senha=SENHA, gerenciador=gerenciador,
+                           parar_e_esperar=esperar)
+            self.assertEqual(passos, [])
+
+    def test_o_exemplo_que_nao_sai_e_dito_no_registro_e_o_resto_segue(self):
+        """An example whose deletion is refused never undoes the account's, nor stops the rest: the log names it and the
+        account, the next example still goes, and the first-use state goes always. It used to stay, with every example after
+        the first failure; a set-up still running then kept the example of an account that no longer existed, because the
+        set-up discards what it made only when the state no longer names it."""
+        outro = 'exemplo_' + 'b' * 32
+        acesso.registrar_exemplo(self.root, outro, self.leitor_a)
+        exemplo.anotar(self.root, self.leitor_a, tour='visto', montando=outro)
+        apagados = []
+
+        def apagar(root, caso, **_):
+            if caso == EXEMPLO:
+                raise ValueError('Há uma execução em andamento.')
+            apagados.append(caso)
+
+        def esperar(conta, casos):
+            raise RuntimeError('o servidor não parou nada')
+        with patch.object(exemplo, 'apagar_arquivos', apagar), self.assertLogs('vlado.acesso', level='ERROR') as log:
+            resposta = acesso.remover(self.root, self.leitor_a, self.dono_a, self.a, senha=SENHA, parar_e_esperar=esperar)
+        self.assertEqual(resposta, {'id': self.leitor_a, 'situacao': 'excluida'})  # the account went all the same
+        self.assertEqual(apagados, [outro])
+        mensagens = [registro.getMessage() for registro in log.records]
+        self.assertEqual(mensagens[1:], [acesso.EXEMPLO_FICOU % (EXEMPLO, self.leitor_a, 'ValueError')])
+        self.assertIn(self.leitor_a, mensagens[0])  # the stop that failed is said too, and the deletion went on
+        estado = exemplo.estado_da_conta(self.root, self.leitor_a)
+        self.assertEqual((estado['tour'], estado['montando']), (None, None))
+
     def test_desativar_ou_mudar_o_papel_nao_tira_a_dona_do_exemplo(self):
         """B1 of the Coruja on 66daa76: the owner keeps answering for her example, and it still ends with the account."""
         exemplo_rep = 'exemplo_' + 'e' * 32

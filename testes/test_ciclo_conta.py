@@ -14,18 +14,31 @@ import http.client
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import smtplib
 import sqlite3
+import subprocess
 import sys
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+RAIZ = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(RAIZ / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import acesso
+import apagamento
+import cadastrar_documentos as cadastro
 import cenario_redacoes as cenario
 from cenario_redacoes import SENHA
+from comum import escrever_json, ler_json
 import correio
+from criar_caso import criar_caso
+import exemplo
+import lixeira
+import rotas_contas
 import test_acesso  # module import: its TestCases are not collected again here
 
 
@@ -148,6 +161,275 @@ class ExcluirTest(cenario.DuasRedacoes):
         status, corpo, cookies = self.excluir(sessao, {'nome': 'Editor Sem Fator', 'senha': SENHA})
         self.assertEqual((status, corpo.get('codigo'), cookies), (403, 'pendencia_de_conta', []))
         self.assertIsNone(self.banco('SELECT excluida_em FROM contas WHERE id = ?', cid)[0]['excluida_em'])
+
+    # --- the account's example goes with it, through the conversations manager (lot of the accounts, 04/12/2026) ----------
+
+    def exemplo_de(self, cid, estado='pronto'):
+        """An example of ``cid`` as the deletion sees one: a small case with an example's id, the mark that names the account,
+        the register (origin ``exemplo``) and one conversation, in the manager's memory. Not the package: setting it up
+        takes 17 s through the route, and nothing here reads what is inside. ``estado`` is the conversation's; one being
+        answered records the account, as a question does, and has its thread open."""
+        caso = exemplo.novo_id()
+        fonte = self.root / f'{caso}.txt'
+        fonte.write_text('Exemplo sintético. Valor 789.\n', encoding='utf-8')
+        self.addCleanup(fonte.unlink, True)
+        criar_caso(self.root, caso, 'Exemplo sintético', [fonte], 'sinteticos')
+        escrever_json(self.root / 'casos' / caso / exemplo.MARCA, {'esquema': 1, 'conta': cid, 'versao_pacote': None,
+                                                                 'pacote_sha256': None})
+        acesso.registrar_exemplo(self.root, caso, cid)
+        conversa = self._conversa(caso, None)
+        self.manager.eventos(conversa)  # read once: it is in the manager's memory from now on
+        self.addCleanup(self.manager.contexts.pop, conversa, None)
+        self.addCleanup(self.manager.loaded.discard, conversa)
+        if estado != 'pronto':
+            with self.manager.lock:
+                self.manager.contexts[conversa]['meta'].update(estado=estado, conta=cid)
+                self.manager.loaded.add(conversa)
+        return caso, conversa
+
+    def do_exemplo(self, caso, conversa):
+        """What is on disk of the example: every file of its case and of its conversation, with the size."""
+        return sorted((str(arquivo.relative_to(self.root)), arquivo.stat().st_size)
+                      for pasta in (self.root / 'casos' / caso, self.root / 'conversas' / conversa)
+                      for arquivo in pasta.rglob('*') if arquivo.is_file())
+
+    def sem_o_exemplo(self, caso, conversa):
+        """Nothing of the example is left: the files, the conversation on disk and in the manager's memory, the catalog and
+        the trash."""
+        self.assertFalse((self.root / 'casos' / caso).exists())
+        self.assertFalse((self.root / 'conversas' / conversa).exists())
+        self.assertNotIn(conversa, self.manager.contexts)
+        self.assertNotIn(conversa, self.manager.loaded)
+        self.assertNotIn(caso, [c['id'] for c in ler_json(self.root / 'casos/catalogo.json')['casos']])
+        self.assertEqual([item for item in lixeira.registros(self.root) if item['caso'] == caso], [])
+
+    def test_o_exemplo_sai_com_a_conta_pelo_gerenciador_depois_de_parar_e_esperar(self):
+        """R1 of the Coruja on the Prumo's conversa-memoria: the account's deletion took the example's files without the
+        conversations manager, and stopped what the account had running only afterwards: the example's conversation stayed
+        alive in the manager's memory, and one being answered went on over what was deleted. Now the stop comes first, what
+        runs in the example is waited for, and the deletion goes through the manager."""
+        sessao, cid, _ = self.nova(nome='Pessoa Com Exemplo')
+        caso, conversa = self.exemplo_de(cid, 'executando')
+        outra = self._conversa('alpha', None)  # and one of a real case, being answered to her too
+        self.addCleanup(shutil.rmtree, self.root / 'conversas' / outra, True)
+        self.manager.eventos(outra)
+        self.addCleanup(self.manager.contexts.pop, outra, None)
+        with self.manager.lock:
+            self.manager.contexts[outra]['meta'].update(estado='executando', conta=cid)
+        exemplo.anotar(self.root, cid, tour='visto')
+        parar, pedidos = self.manager.cancelar, []
+
+        def acabar(identificador):
+            with self.manager.lock:
+                ctx = self.manager.contexts.get(identificador)
+                if ctx:
+                    ctx['meta']['estado'] = 'cancelado'
+
+        def cancelar(identificador, *args, **kwargs):
+            # As a turn that is interrupted: the stop is asked, and the conversation ends a moment later.
+            resposta = parar(identificador, *args, **kwargs)
+            pedidos.append((identificador, self.manager.contexts[identificador]['meta']['estado'],
+                            (self.root / 'casos' / caso).is_dir()))
+            depois = threading.Timer(0.4, acabar, args=(identificador,))
+            self.addCleanup(depois.join)
+            depois.start()
+            return resposta
+        with patch.object(self.manager, 'cancelar', cancelar), self.assertNoLogs('vlado.acesso', level='ERROR'):
+            inicio = time.monotonic()
+            status, corpo, _ = self.excluir(sessao, {'nome': 'Pessoa Com Exemplo', 'senha': SENHA})
+            levou = time.monotonic() - inicio
+        self.assertEqual((status, corpo), (200, {'estado': 'conta_excluida'}))
+        # Stopped, once each, with the example's files still there: also what she had running in a real case, which
+        # used to be stopped only after the files were gone.
+        self.assertEqual(sorted(pedidos), sorted([(conversa, 'cancelando', True), (outra, 'cancelando', True)]))
+        # ...and waited for, no longer than it took (the timer and the clock of the test do not tick together: a margin).
+        self.assertTrue(0.3 <= levou < rotas_contas.ESPERA_DO_EXEMPLO_S, levou)
+        self.sem_o_exemplo(caso, conversa)
+        self.assertEqual(acesso.exemplos_da_conta(self.root, cid), [])
+        self.assertIsNone(exemplo.estado_da_conta(self.root, cid)['tour'])  # the first-use state went too
+
+    def test_remover_a_pessoa_tambem_leva_o_exemplo_dela_pelo_gerenciador(self):
+        _, cid, _ = self.nova()
+        caso, conversa = self.exemplo_de(cid)  # a conversation that is not running: only in the manager's memory
+        with self.assertNoLogs('vlado.acesso', level='ERROR'):
+            status, corpo, _ = self.post('dono', 'equipe-remover', {'conta': cid, 'senha': SENHA})
+        self.assertEqual((status, corpo.get('conta', {}).get('situacao')), (200, 'excluida'), corpo)
+        self.sem_o_exemplo(caso, conversa)
+
+    def test_o_exemplo_que_nao_para_fica_inteiro_fora_da_lixeira_e_o_guia_diz_como_tirar(self):
+        """The declared limit (the Maestro, 04/12/2026): the account always goes. An example whose conversation does not end
+        in the time given stays whole on disk and out of the trash, the log names it and the account, and nothing removes it
+        later by itself: the guide of who operates the Mesa says how to find it and gives the command, run here as written."""
+        sessao, cid, _ = self.nova(nome='Pessoa Que Nao Para')
+        caso, conversa = self.exemplo_de(cid, 'executando')
+        exemplo.anotar(self.root, cid, tour='visto')
+        inteiro = self.do_exemplo(caso, conversa)
+        with patch.object(rotas_contas, 'ESPERA_DO_EXEMPLO_S', 0.3), self.assertLogs('vlado.acesso', level='ERROR') as log:
+            inicio = time.monotonic()
+            status, corpo, _ = self.excluir(sessao, {'nome': 'Pessoa Que Nao Para', 'senha': SENHA})
+            levou = time.monotonic() - inicio
+        self.assertEqual((status, corpo), (200, {'estado': 'conta_excluida'}))
+        self.assertTrue(self.banco('SELECT excluida_em FROM contas WHERE id = ?', cid)[0]['excluida_em'])
+        self.assertGreaterEqual(levou, 0.3)
+        self.assertEqual([registro.getMessage() for registro in log.records], [acesso.EXEMPLO_FICOU % (caso, cid, 'ValueError')])
+        # The stop was asked and the conversation did not end: nothing of the example moved, and it is not in the trash.
+        self.assertEqual(self.manager.contexts[conversa]['meta']['estado'], 'cancelando')
+        agora = self.do_exemplo(caso, conversa)  # the stop wrote the conversation's state; nothing else changed
+        self.assertEqual([par for par in agora if par[0].startswith('casos')], [par for par in inteiro if par[0].startswith('casos')])
+        self.assertEqual([nome for nome, _ in agora if nome.endswith('conversa.json')],
+                         [nome for nome, _ in inteiro if nome.endswith('conversa.json')])
+        self.assertIsNotNone(exemplo.marca(self.root, caso))
+        self.assertFalse(lixeira.excluido(self.root, caso))
+        self.assertNotIn(caso, acesso.alcance(self.root, self.ids['dono'])[0])  # nobody reaches it
+        self.assertIsNone(exemplo.estado_da_conta(self.root, cid)['tour'])  # the first-use state went all the same
+        # The guide: the line to look for, and the command. The restart it asks for first is done here by hand.
+        guia = (RAIZ / 'deploy' / 'MONITORAMENTO.md').read_text(encoding='utf-8')
+        fixo = 'ficou no disco: os arquivos não foram apagados'
+        self.assertIn(fixo, acesso.EXEMPLO_FICOU)
+        self.assertIn(fixo, guia)
+        comando, = re.findall(r'python -c "([^"\n]+)" /app exemplo_', guia)
+        with self.manager.lock:
+            self.manager.contexts.pop(conversa)
+            self.manager.loaded.discard(conversa)
+        feito = subprocess.run([sys.executable, '-X', 'utf8', '-c', comando, str(self.root), caso], cwd=RAIZ,
+                               capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=120)
+        self.assertEqual((feito.returncode, feito.stdout.strip()), (0, 'apagado'), feito.stderr[-800:])
+        self.sem_o_exemplo(caso, conversa)
+
+    def test_a_remocao_recusada_devolve_o_exemplo_da_lixeira(self):
+        """Item (d) of the queue fix, measured (the Maestro, 04/12/2026): with a conversation of the example being answered,
+        "Remover o exemplo" is refused, and the example stayed in the trash, where its own owner neither opens it nor takes
+        it back, until the next click. Refused before anything moved, it is now as it was."""
+        _, cid, _ = self.nova()
+        caso, conversa = self.exemplo_de(cid, 'executando')
+        inteiro = self.do_exemplo(caso, conversa)
+
+        def remover():
+            exemplo.apagar_arquivos(self.root, caso, quem='teste', gerenciador=self.manager)
+
+        def como_estava():
+            self.assertFalse(lixeira.excluido(self.root, caso))
+            self.assertEqual(self.do_exemplo(caso, conversa), inteiro)
+        with self.assertRaisesRegex(ValueError, 'Há uma execução em andamento'):
+            remover()
+        como_estava()
+        # A tool call still in course after its turn ended: the same.
+        with self.manager.lock:
+            self.manager.contexts[conversa]['meta']['estado'] = 'cancelado'
+        with self.manager._em_ferramenta(caso, conversa), \
+                self.assertRaisesRegex(ValueError, re.escape(apagamento.FERRAMENTA_EM_CURSO[:60])):
+            remover()
+        como_estava()
+        # The reach is asked through the consult of the deletion window (lixeira.alcance): its refusal is the one raised.
+        with patch.object(lixeira, 'alcance', side_effect=ValueError('recusa da janela')), \
+                self.assertRaisesRegex(ValueError, 'recusa da janela'):
+            remover()
+        como_estava()
+        # Left halfway (a part that neither moved nor came back: the manifest waits for the next start), the trash keeps
+        # the example, as the deletion left it: taking it back now would hide that a deletion is to be settled.
+        with patch.object(apagamento, '_renomear', side_effect=OSError('preso')), \
+                patch.object(apagamento, '_desfazer', side_effect=OSError('preso')), self.assertLogs('vlado.apagamento'), \
+                self.assertRaisesRegex(ValueError, re.escape(apagamento.VOLTA_NA_PARTIDA[:40])):
+            remover()
+        self.assertTrue(lixeira.excluido(self.root, caso))
+        self.assertEqual(self.do_exemplo(caso, conversa), inteiro)
+        apagamento.retomar_na_partida(self.root)  # the next start settles it: nothing had moved
+        with self.manager.lock, cadastro._trava(self.root):
+            for item in lixeira.ativos(self.root):
+                if item['caso'] == caso:
+                    lixeira.restaurar(self.root, item['id'])
+        como_estava()
+        # And with nothing in the way it goes, the conversation out of the manager's memory with the files.
+        remover()
+        self.sem_o_exemplo(caso, conversa)
+
+
+class PararExemplosTest(unittest.TestCase):
+    """``rotas_contas.parar_exemplos_e_esperar``: what the deletion of an account does before it takes the files of its
+    examples. With a manager made by hand: the lock, the contexts and the tool calls in course, as the real one has them."""
+
+    class Gerenciador:
+        def __init__(self, **contextos):
+            self.lock = threading.RLock()
+            self.contexts = {identificador: {'meta': {'caso': caso, 'estado': estado}, 'busy': ocupado}
+                             for identificador, (caso, estado, ocupado) in contextos.items()}
+            self.ferramentas, self.cancelados, self.recusa = {}, [], None
+
+        def cancelar(self, identificador):
+            self.cancelados.append(identificador)
+            if self.recusa:
+                raise self.recusa
+            self.contexts[identificador]['meta']['estado'] = 'cancelando'
+
+        def ferramentas_em_curso(self, caso=None, conversa=None):
+            return [{'caso': c, 'conversa': i, 'segundos': 0} for (c, i), n in self.ferramentas.items() if n and c == caso]
+
+        def depois(self, caso_de_teste, segundos, funcao):
+            linha = threading.Timer(segundos, funcao)
+            caso_de_teste.addCleanup(linha.join)
+            linha.start()
+
+    def medir(self, gerenciador, casos, espera=None):
+        inicio = time.monotonic()
+        resposta = rotas_contas.parar_exemplos_e_esperar(gerenciador, casos, espera)
+        return resposta, time.monotonic() - inicio
+
+    def test_nada_em_curso_nao_espera_e_so_para_o_que_e_do_exemplo(self):
+        g = self.Gerenciador(parada=('ex', 'concluido', False), outra=('alpha', 'executando', True))
+        resposta, levou = self.medir(g, ['ex'])
+        self.assertEqual((resposta, g.cancelados), (True, []))  # a conversation of another case is not touched, nor waited for
+        self.assertLess(levou, 0.3)
+        self.assertEqual(self.medir(self.Gerenciador(), [])[0], True)  # no example at all
+
+    def test_para_o_que_roda_e_espera_acabar(self):
+        for estado in sorted(rotas_contas.ATIVOS_CONVERSA):
+            with self.subTest(estado=estado):
+                g = self.Gerenciador(c1=('ex', estado, True), c2=('ex', 'concluido', False), c3=('alpha', estado, True))
+
+                def acabar(g=g):
+                    with g.lock:
+                        g.contexts['c1'].update(busy=False)
+                        g.contexts['c1']['meta']['estado'] = 'cancelado'
+                g.depois(self, 0.3, acabar)
+                resposta, levou = self.medir(g, ('ex',))
+                self.assertEqual((resposta, g.cancelados), (True, ['c1']))
+                self.assertTrue(0.2 <= levou < 3, levou)  # it ends at 0.3 s, by a timer: a margin
+
+    def test_espera_a_que_ja_estava_sendo_parada_a_ocupada_e_a_consulta_em_curso(self):
+        # Being stopped already (nothing more to ask), busy with no active state, and a tool call that goes on after its turn.
+        for nome, contexto, ferramenta in (('cancelando', ('ex', 'cancelando', False), None),
+                                           ('ocupada', ('ex', 'concluido', True), None),
+                                           ('consulta', ('ex', 'concluido', False), ('ex', 'c1'))):
+            with self.subTest(nome):
+                g = self.Gerenciador(c1=contexto)
+                if ferramenta:
+                    g.ferramentas[ferramenta] = [1.0]
+
+                def acabar(g=g):
+                    with g.lock:
+                        g.contexts['c1'].update(busy=False)
+                        g.contexts['c1']['meta']['estado'] = 'concluido'
+                        g.ferramentas.clear()
+                g.depois(self, 0.3, acabar)
+                resposta, levou = self.medir(g, ['ex'])
+                self.assertEqual((resposta, g.cancelados), (True, []))
+                self.assertTrue(0.2 <= levou < 3, levou)
+
+    def test_o_que_nao_acaba_e_esperado_so_ate_o_teto(self):
+        g = self.Gerenciador(c1=('ex', 'executando', True))
+        resposta, levou = self.medir(g, ['ex'], 0.3)
+        self.assertEqual((resposta, g.cancelados, g.contexts['c1']['meta']['estado']), (False, ['c1'], 'cancelando'))
+        self.assertTrue(0.3 <= levou < 3, levou)
+        self.assertEqual(rotas_contas.ESPERA_DO_EXEMPLO_S, 10)  # the ceiling of the request that deletes an account
+        with patch.object(rotas_contas, 'ESPERA_DO_EXEMPLO_S', 0.2):  # read at each call: the default of ``espera``
+            self.assertTrue(0.2 <= self.medir(g, ['ex'])[1] < 3)
+
+    def test_a_conversa_que_ja_acabou_ou_saiu_nao_derruba_a_exclusao(self):
+        for recusa in (ValueError('já acabou'), KeyError('saiu'), OSError('disco')):
+            with self.subTest(recusa=type(recusa).__name__):
+                g = self.Gerenciador(c1=('ex', 'executando', False))
+                g.recusa = recusa
+                self.assertEqual((self.medir(g, ['ex'], 0.1)[0], g.cancelados), (False, ['c1']))
 
 
 class NomePublicoTest(cenario.DuasRedacoes):

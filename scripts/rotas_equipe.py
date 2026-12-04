@@ -161,10 +161,12 @@ def _recuperacao(root, operation, data, redacao, quem, ip, origem, modo):
     return {'estado': 'enviada', 'conta': pessoa['id'], 'envio': envio}
 
 
-def executar(root, operation, data, principal, ip=None, parar=None, gasto_da_redacao=False, origem=None, modo=None):
+def executar(root, operation, data, principal, ip=None, parar=None, gasto_da_redacao=False, origem=None, modo=None,
+             gerenciador=None, parar_e_esperar=None):
     """``principal`` é a conta da sessão: dele vêm a redação e quem faz, nunca do corpo do pedido. ``parar`` é
     chamado com o id de uma conta desativada ou removida, para o servidor parar as execuções dela em curso.
-    ``origem`` é o endereço da própria instalação, para o link do convite."""
+    ``origem`` é o endereço da própria instalação, para o link do convite. ``gerenciador`` (o das conversas) e
+    ``parar_e_esperar`` vão à remoção da conta, para os arquivos do exemplo dela (``acesso.remover``)."""
     if operation not in OPERACOES or not isinstance(data, dict):
         raise ValueError('Operação de equipe desconhecida.')
     if set(data) - _CAMPOS[operation]:
@@ -203,7 +205,8 @@ def executar(root, operation, data, principal, ip=None, parar=None, gasto_da_red
     if operation == 'equipe-desativar':
         registro = acesso.desativar(root, alvo, por=quem, organizacao=redacao, confirmar=True, senha=data.get('senha'), ip=ip)
     else:
-        registro = acesso.remover(root, alvo, quem, redacao, data.get('senha'), ip)
+        registro = acesso.remover(root, alvo, quem, redacao, data.get('senha'), ip, gerenciador=gerenciador,
+                                  parar_e_esperar=parar_e_esperar)
         try:  # the same effect as `conta-excluir`: the confirmations of the notice of secrecy go too
             rotas_documentos.apagar_confirmacoes_da_conta(root, alvo)
         except (OSError, ValueError) as exc:

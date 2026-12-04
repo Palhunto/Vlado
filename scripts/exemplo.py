@@ -436,7 +436,12 @@ def montar(root: Path, conta: str, *, caso: str | None = None, mapear=None, past
 def apagar_arquivos(root: Path, caso: str, *, quem: str, gerenciador=None) -> None:
     """Delete an example investigation for good (item 8: "Remover o exemplo", and the account's deletion), through the
     usual definitive deletion (lixeira and apagamento), without the visible trash. Only a case with an example's id and
-    the example mark: a real case never goes this way. ValueError otherwise."""
+    the example mark: a real case never goes this way. ValueError otherwise.
+
+    A refused deletion never leaves the example in the trash (04/12/2026): there its own owner neither opens it nor
+    takes it back (both are refused in the example), and it stayed so until the next click. Refused before anything was
+    moved (a conversation of it still running, a tool call still in course, a file the system does not let read), it
+    goes back as it was, and the refusal is raised all the same."""
     if not id_de_exemplo(caso) or marca(root, caso) is None:
         raise ValueError('Só a apuração de exemplo é apagada por aqui.')
     import apagamento
@@ -445,8 +450,32 @@ def apagar_arquivos(root: Path, caso: str, *, quem: str, gerenciador=None) -> No
     titulo = pacote()['conteudo']['titulo']
     with cadastro._trava(root):
         item = lixeira.adicionar(root, 'caso', caso, titulo)
-    confirmacao = apagamento.alcance(root, item['id'])['confirmacao']
-    apagamento.apagar(root, item['id'], confirmacao, quem=quem, gerenciador=gerenciador)
+    try:
+        # The consult of the deletion window, not the inner one (decided by the Maestro, 04/12/2026): what the system does
+        # not let read is the window's refusal, never a raw error on its way to the screen.
+        confirmacao = lixeira.alcance(root, item['id'])['confirmacao']
+        apagamento.apagar(root, item['id'], confirmacao, quem=quem, gerenciador=gerenciador)
+    except Exception:
+        _devolver_da_lixeira(root, item['id'], gerenciador)
+        raise
+
+
+def _devolver_da_lixeira(root: Path, item_id: str, gerenciador=None) -> bool:
+    """Take the example of a refused deletion back out of the trash, under the locks of a restore (the manager's, when
+    there is one, then the cadastro's). ``lixeira.restaurar`` itself refuses while a deletion of the item is left halfway
+    (the next start settles it) and finds nothing once the deletion went through: then all stays as the deletion left it."""
+    from contextlib import ExitStack
+    import cadastrar_documentos as cadastro
+    import lixeira
+    try:
+        with ExitStack() as pilha:
+            if gerenciador is not None:
+                pilha.enter_context(gerenciador.lock)
+            pilha.enter_context(cadastro._trava(root))
+            lixeira.restaurar(root, item_id)
+    except (ValueError, OSError):
+        return False
+    return True
 
 
 # --- first-use state per account (the tour and the example's fate), item 8 ------------------------------------------
