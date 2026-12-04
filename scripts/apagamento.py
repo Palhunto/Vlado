@@ -889,6 +889,13 @@ def _contar_por_concluir(root) -> tuple[dict, list[str]]:
             if item['id'] != nome[:-len('.json')] or not re.fullmatch(lixeira.ID_CASO, item['caso']):
                 raise ValueError
             conhecidos.add(item['id'])
+        except FileNotFoundError:
+            # It left between the listing and this read (the removal in the background ended): it waits for no one and is
+            # not one of the count. Counted as unreadable, it gave three false lines in the start's notice (N3 of the
+            # Coruja on e2690a4). What it may have left in a quarantine is seen below, as of an item with no manifest.
+            total['manifestos'] -= 1
+            com_manifesto.discard(nome[:-len('.json')])
+            continue
         except Exception:  # noqa: BLE001 - counted, never raised
             total['ilegiveis'] += 1
             a_resolver.add(nome[:-len('.json')])

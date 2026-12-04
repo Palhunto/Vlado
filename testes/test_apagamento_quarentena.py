@@ -1817,6 +1817,28 @@ class SubidaTest(Base):
             conta = apagamento.contar_por_concluir(self.root)  # it never raises, and what was not recognized waits
         self.assertEqual((conta['manifestos'], conta['conflitos'], conta['ilegiveis']), (1, 0, 1))
 
+    def test_n3_o_manifesto_que_saiu_antes_da_primeira_leitura_nao_e_contado_nem_vira_aviso(self):
+        """N3 da Coruja na e2690a4. A remoção em segundo plano acaba entre a listagem da pasta e a PRIMEIRA leitura: o
+        manifesto que saiu era contado como ilegível, o item dele como um a resolver e como de apuração desconhecida, três
+        linhas falsas no aviso da partida. O que ele tiver deixado na quarentena é visto como de item sem manifesto."""
+        (self.root / apagamento.MANIFESTOS).mkdir(parents=True)
+        item = self.escrever(2)
+        with mock.patch.object(apagamento, '_ler_estrito', side_effect=FileNotFoundError(2, 'x')):
+            conta = apagamento.contar_por_concluir(self.root)
+            avisos = apagamento.avisos_da_subida(self.root)
+        self.assertEqual(({k: v for k, v in conta.items() if v}, avisos), ({}, []))
+        with mock.patch.object(apagamento, '_ler_estrito', side_effect=PermissionError(13, 'x')):
+            conta = apagamento.contar_por_concluir(self.root)  # control: the one that is there and is not read still waits
+        self.assertEqual((conta['manifestos'], conta['ilegiveis']), (1, 1))
+        (self.root / 'casos' / apagamento.QUARENTENA / item / '0').mkdir(parents=True)  # something set aside, and no manifest
+
+        def sai(caminho):
+            caminho.unlink()
+            raise FileNotFoundError(2, 'x')
+        with mock.patch.object(apagamento, '_ler_estrito', sai):
+            conta = apagamento.contar_por_concluir(self.root)
+        self.assertEqual({k: v for k, v in conta.items() if v}, {'quarentenas': 1, 'orfas': 1, 'sem_caso': 1})
+
     def test_n1_o_manifesto_em_conflito_que_a_retomada_nao_reconhece_conta_uma_vez_e_nao_como_conflito(self):
         """Cada manifesto num número só, o da retomada. O que diz «conflito» com uma raiz fora da quarentena do item não é
         desfeito nem guardado por ela (``por_ler``): o aviso não afirma que o original dele está na quarentena."""
