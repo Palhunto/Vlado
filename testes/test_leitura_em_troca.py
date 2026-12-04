@@ -60,15 +60,18 @@ def tentativas(vezes):
 
 
 def primeira_negada(alvo):
-    """Path.read_text that fails once for ``alvo``, as during the os.replace of a write."""
-    ler, negadas = Path.read_text, []
+    """The first read of ``alvo`` fails once, as during the os.replace of a write: by Path.read_text (comum.ler_json) or by
+    Path.read_bytes (comum._ler_bytes, the reading of conversa.json by ler_conversa since the queda-fsync)."""
+    negadas = []
 
-    def read_text(caminho, *args, **kwargs):
-        if caminho == alvo and not negadas:
-            negadas.append(caminho)
-            raise PermissionError(13, 'Permission denied')
-        return ler(caminho, *args, **kwargs)
-    return mock.patch.object(Path, 'read_text', read_text), negadas
+    def negando(ler):
+        def lendo(caminho, *args, **kwargs):
+            if caminho == alvo and not negadas:
+                negadas.append(caminho)
+                raise PermissionError(13, 'Permission denied')
+            return ler(caminho, *args, **kwargs)
+        return lendo
+    return mock.patch.multiple(Path, read_text=negando(Path.read_text), read_bytes=negando(Path.read_bytes)), negadas
 
 
 class LerJsonTest(unittest.TestCase):
@@ -120,6 +123,50 @@ class LerJsonTest(unittest.TestCase):
             comum.ler_json(Caminho(0, texto='{"a": '))
 
 
+class LerBytesTest(unittest.TestCase):
+    """comum._ler_bytes (ler_corrente: conversa.json, os outros arquivos CORRENTES e as cópias de fecho) tenta de novo pela
+    mesma regra de ler_json: só a negação, pelo mesmo número de vezes (TENTATIVAS_DE_LEITURA, só no Windows), nunca uma
+    pasta. Antes da junção com a queda-fsync, eram 40 vezes em qualquer sistema."""
+
+    def setUp(self):
+        pasta = tempfile.TemporaryDirectory()
+        self.addCleanup(pasta.cleanup)
+        self.pasta = Path(pasta.name)
+        self.alvo = self.pasta / 'conversa.json'
+        self.alvo.write_bytes(b'{"a": 1}')
+
+    def negada(self, vezes):
+        ler, lidas = Path.read_bytes, []
+
+        def read_bytes(caminho):
+            lidas.append(caminho)
+            if len(lidas) <= vezes:
+                raise PermissionError(13, 'Permission denied')
+            return ler(caminho)
+        return mock.patch.object(Path, 'read_bytes', read_bytes), lidas
+
+    def test_a_negacao_por_um_instante_e_lida_de_novo_e_a_que_dura_sai_depois_das_tentativas(self):
+        negar, lidas = self.negada(3)
+        with tentativas(4), negar:
+            self.assertEqual(comum._ler_bytes(self.alvo), b'{"a": 1}')
+        self.assertEqual(len(lidas), 4)
+        negar, lidas = self.negada(10)
+        with tentativas(4), negar, self.assertRaises(PermissionError):
+            comum._ler_bytes(self.alvo)
+        self.assertEqual(len(lidas), 4)
+
+    def test_sem_nova_tentativa_sai_na_primeira_e_a_pasta_nao_e_tentada_de_novo(self):
+        negar, lidas = self.negada(1)
+        with tentativas(1), negar, self.assertRaises(PermissionError):
+            comum._ler_bytes(self.alvo)
+        self.assertEqual(len(lidas), 1)
+        negar, lidas = self.negada(10)
+        with tentativas(4), negar, mock.patch.object(comum, 'time') as relogio, self.assertRaises(PermissionError):
+            comum._ler_bytes(self.pasta)
+        self.assertEqual(len(lidas), 1)
+        relogio.sleep.assert_not_called()
+
+
 class ConversaDuranteATrocaTest(unittest.TestCase):
     """The readers of conversa.json outside the conversation's lock, with the first read denied."""
 
@@ -162,6 +209,21 @@ class ConversaDuranteATrocaTest(unittest.TestCase):
                 else:
                     with self.assertRaises((PermissionError, apagamento.ConversaIlegivel)):
                         ler()
+
+
+    def test_a_autorizacao_le_pela_ler_conversa_a_zerada_pelo_fecho_e_a_sem_fecho_e_recusada(self):
+        """A autorização lê a conversa pela ler_conversa (pedido do Maestro, sobre a queda-fsync 1ef9017): a conversa.json que
+        uma queda de energia zerou vale pelo último fecho, sem ser regravada aqui (A8: quem a abre a regrava); sem fecho
+        legível, None, e o pedido é recusado, como antes."""
+        identificador, alvo = self.conversa_encerrada()
+        original = alvo.read_bytes()
+        comum.copia_de_fecho(alvo).write_bytes(original)
+        alvo.write_bytes(b'\0' * len(original))
+        with self.assertLogs('vlado.gravacao', 'WARNING'):
+            self.assertEqual(autorizacao._conversa(self.root, identificador), {'caso': 'alpha', 'dono': None})
+        self.assertEqual(alvo.read_bytes(), b'\0' * len(original))  # só leu
+        comum.copia_de_fecho(alvo).unlink()
+        self.assertIsNone(autorizacao._conversa(self.root, identificador))
 
 
 class LeiturasEmUtf8Test(unittest.TestCase):

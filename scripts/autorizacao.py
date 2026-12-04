@@ -26,7 +26,6 @@ from typing import NamedTuple
 import uuid
 
 import acesso
-from comum import ler_json
 import lixeira
 
 PAPEIS = acesso.PAPEIS  # dono, editor, reporter, leitor, convidado (as colunas D, E, R, L, C do contrato)
@@ -371,12 +370,17 @@ def _conversa_indisponivel(root: Path, principal: dict, caso=None, motivo: str |
 
 
 def _conversa(root: Path, identificador) -> dict | None:
-    """Identidade de uma conversa (apuração e autor restrito), ou None. Só metadados; nenhum conteúdo."""
+    """Identidade de uma conversa (apuração e autor restrito), ou None. Só metadados; nenhum conteúdo.
+
+    Lida por ``codex_apuracao.ler_conversa``, a mesma leitura da lista, da exportação e do apagamento: a conversa que uma
+    queda de energia zerou vale pelo último fecho (só lê, A8 da Tranca: quem a abre a regrava), e a que não se lê de jeito
+    nenhum, nem pelo fecho, dá None, e o pedido é recusado. Uma leitura só por pedido (R3 da Coruja no 496e431)."""
     if not isinstance(identificador, str) or not ID_CONVERSA.fullmatch(identificador):
         return None
+    from codex_apuracao import ler_conversa  # adiado, como as outras leituras do módulo da conversa aqui: ele é pesado
     try:
-        meta = ler_json(Path(root) / 'conversas' / identificador / 'conversa.json')
-    except (OSError, ValueError):
+        meta, _ = ler_conversa(Path(root) / 'conversas' / identificador)
+    except (OSError, ValueError):  # ausente, negada, ou danificada e sem fecho legível (comum.Danificado é ValueError)
         return None
     if not isinstance(meta, dict) or meta.get('id') != identificador or not isinstance(meta.get('caso'), str):
         return None

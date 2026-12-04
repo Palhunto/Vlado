@@ -152,7 +152,9 @@ def dentro(root: Path, relative: str) -> Path:
 # 496e431; it was 40, about 1 s). A folder is denied the same way on Windows and does not stop being one: not tried
 # again. Only on Windows: on POSIX a rename never denies a reader, and the error is real. The stores that decode their
 # JSON as plain UTF-8 (custo, limites, segredos) pass ``encoding``: what they could not read before (a byte order mark
-# included) they still cannot. The deletion tests set ESPERA_DE_LEITURA to 0 by this name.
+# included) they still cannot. The deletion tests set ESPERA_DE_LEITURA to 0 by this name. ``_ler_bytes`` (ler_corrente:
+# conversa.json and the other CORRENTE files, and their closing copies) tries again by the same two numbers: one rule
+# for the same denial (it had its own 40 tries, on every system, before the two branches met).
 TENTATIVAS_DE_LEITURA = 10 if os.name == 'nt' else 1
 ESPERA_DE_LEITURA = 0.025
 
@@ -286,13 +288,15 @@ def danificado(conteudo: bytes) -> bool:
 
 
 def _ler_bytes(path):
-    for tentativa in range(40):
+    """The bytes of a file that another writer may be replacing now: the new try of ``ler_json``, by the same
+    TENTATIVAS_DE_LEITURA and ESPERA_DE_LEITURA (only the denial, only on Windows, never a folder)."""
+    for tentativa in range(max(1, TENTATIVAS_DE_LEITURA)):
         try:
             return Path(path).read_bytes()
         except PermissionError:  # Windows, while another writer replaces it
-            if tentativa >= 39 or os.path.isdir(path):
+            if tentativa >= TENTATIVAS_DE_LEITURA - 1 or os.path.isdir(path):
                 raise
-            time.sleep(0.025)
+            time.sleep(ESPERA_DE_LEITURA)
 
 
 def ler_corrente(path, valido=lambda dados: isinstance(dados, dict)):
