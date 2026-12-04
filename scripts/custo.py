@@ -352,13 +352,20 @@ def cambio(root, tabela=None) -> Decimal:
     return Decimal(str(configurado if configurado is not None else (tabela or tabela_precos(root))['cambio']['brl_por_usd']))
 
 
-def custo_da_chamada(root, modelo, uso, modelo_cobrado=None, *, alta=False) -> dict:
+# The product's estimate of a cut call (P94) counts 3.5 characters per token; at 3, the dense end of its range, the same text is 7/6
+# as many tokens (provedor_openai.CARACTERES_POR_TOKEN and FAIXA_CARACTERES_POR_TOKEN; a test keeps them equal).
+DENSO_DA_ESTIMATIVA = (7, 6)
+
+
+def custo_da_chamada(root, modelo, uso, modelo_cobrado=None, *, alta=False, estimada=False) -> dict:
     """The record of one call's cost: dollars, reais, rate, the price used and the table's date.
 
     The price is that of the model the provider reported; if it is not in the table, that of the
     model the question was started with (``modelo_cobrado``); if neither, the most expensive in the
     table: a cost is never left out. ``alta``: a model of two tiers at the high one, whatever the prompt (a call
-    counted by an estimate, whose real prompt is not known).
+    counted by an estimate, whose real prompt is not known). ``estimada``: a call the product counts by its estimate (P94)
+    goes to the high tier when its prompt at the dense end of the estimate (``DENSO_DA_ESTIMATIVA``) passes the limit: it
+    counts more, never less (R2 of the Coruja on c76db94, Maestro's decision).
     """
     tabela = tabela_precos(root)
     usado, valor = modelo, preco(root, modelo, tabela)[1] if modelo else None
@@ -371,6 +378,9 @@ def custo_da_chamada(root, modelo, uso, modelo_cobrado=None, *, alta=False) -> d
         log.warning('Custo estimado pelo preço mais alto da tabela: o modelo %s não tem preço em %s.',
                     modelo or modelo_cobrado, TABELA)
     taxa = cambio(root, tabela)
+    if estimada and FAIXA_ALTA in valor:
+        vezes, por = DENSO_DA_ESTIMATIVA
+        alta = alta or -(-tokens_prompt(uso) * vezes // por) > valor[FAIXA_ALTA][LIMITE_FAIXA]
     suposto = []
     usd = custo_usd(uso, valor, tabela, suposto, alta=alta)
     estimado = estimado or bool(suposto)
