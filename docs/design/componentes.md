@@ -898,8 +898,362 @@ Pranchas: `aprovacao/quadros/proposta-pedidos-e-prazos-*`. Área própria da bar
 | Estado | Aparência | Origem |
 |---|---|---|
 | Vazio | "Nenhuma pergunta preparada ainda", o que a área guarda (pedidos de LAI, entrevistas e pedidos de informação, com prazo) e "Preparar pergunta" | derivado (W11, regra 1) |
-| Prazo vencido | selo de erro "✕ venceu em 2 de dezembro" (`--theme-danger`) e a ação "Registrar recurso" | derivado; o cálculo do prazo e o recurso são da Onda 4 (PROD-07) |
+| Prazo vencido | selo de erro "✕ venceu em 2 de dezembro" (`--theme-danger`) e a ação "Registrar recurso". No pedido via LAI, valem os textos de [Pedido via LAI](#lai-prazos) | derivado; o cálculo do prazo e o recurso estão em [Pedido via LAI](#lai-prazos) (Onda 4, PROD-07) |
 | Contador da barra | "n vence" quando há prazo em até 5 dias; some quando não há | derivado |
+
+<a id="lai-prazos"></a>
+
+#### Pedido via LAI: protocolo, prazos, recursos e avisos (item 6, PROD-07, requisitos R-LAI-1 a 12 da Lupa)
+
+Os requisitos são os da Lupa (`06-lai-prazos.md`, Onda 4). Esta seção diz como eles aparecem em Pedidos e prazos. O servidor é do Prumo e tem seis rotas:
+
+- `lai-perfis`: os perfis por ente, versionados; só o Executivo federal está habilitado;
+- `lai-calcular`: a prévia, sem gravar;
+- `lai-criar`: grava o protocolo;
+- `lai-listar`: devolve os cartões;
+- `lai-detalhe`: devolve a linha do tempo;
+- `lai-evento`: grava cada registro novo, que é imutável.
+
+**Três regras valem para toda a seção:**
+
+1. **A tela não calcula data.** Ela mostra o que `lai-calcular` e `lai-detalhe` devolvem, e cada data calculada vem com a norma ao lado. Data sem norma não aparece.
+2. **O Vlado avisa e não age.** Ele não protocola, não envia e não manda e-mail nem mensagem. Os avisos ficam só na tela: no cartão, na barra lateral, no pedido aberto e em Diligências (`docs/DILIGENCIAS.md`).
+3. **O Vlado descreve o registro e não julga o órgão.** Nenhum texto desta seção diz "descumpriu", "ilícito", "ilegal", "irregular", "infração" ou "atrasou". "Reclamação por omissão" aparece só como o nome do instrumento. O prazo vencido tem uma forma única:
+   - "O prazo de {etapa}, previsto em {norma}, venceu em {data} sem {resposta|decisão} registrada." / "The {stage} deadline, set by {rule}, passed on {date} with no {reply|decision} recorded."
+   - A palavra "registrada" fica sempre: o Vlado sabe o que foi registrado, não o que o órgão fez.
+
+**Datas e horas.**
+- O dia da semana vem sempre junto da data: "segunda, 28/12/2026" / "Monday 28/12/2026". Nos dois idiomas, a data fica em dia, mês e ano.
+- A hora vem com o fuso: "04/12/2026, 20h10 (Brasília)" / "04/12/2026, 20:10 (Brasília time)".
+- O servidor guarda a hora em UTC com o deslocamento. A tela mostra a hora do fuso informado.
+
+**Os exemplos** desta seção são fictícios:
+- o pedido foi registrado na sexta, 04/12/2026, às 20h10, pelo Fala.BR, à "Secretaria Nacional de Transporte Escolar";
+- o protocolo é 00000.000123/2026-01;
+- quem registra é Ana Lima;
+- "hoje" é 23/12/2026.
+
+Os cálculos repetem os casos de borda da Lupa (4.3).
+
+<a id="lai-protocolo"></a>
+
+**Registrar o protocolo (R-LAI-1, R-LAI-2, 4.2).**
+
+A tela é o formulário "Registrar protocolo" / "Record filing".
+
+Onde ele aparece:
+- no cartão de um "Pedido via LAI" ainda não protocolado, como ação principal no lugar de "Registrar resposta recebida";
+- em "Nova pergunta", quando o tipo escolhido é "Pedido via LAI", como segundo passo, depois do texto.
+
+A moldura é a dos [formulários dos quadros](#formularios-quadros):
+- em 1440, um painel de 360 px à direita, no lugar de "Lacunas que pedem contato";
+- abaixo de 1024 e em 375, uma camada de tela cheia (P12.3), com "‹ Voltar" e o pé fixo (UX-19).
+
+| Campo | Texto (pt / en) e regra |
+|---|---|
+| Esfera | botões de opção, obrigatório: "Federal", "Estadual" / "State", "Distrital" / "Federal District", "Municipal" |
+| Poder | lista, obrigatório: "Executivo" / "Executive", "Legislativo" / "Legislative", "Judiciário" / "Judiciary", "Ministério Público" / "Public Prosecution", "Tribunal de contas" / "Audit court" |
+| Ente | não aparece em Federal ("União"). Em Estadual e Distrital, lista das UFs. Em Municipal, a UF e o município, numa caixa de combinação com busca |
+| Órgão | texto, obrigatório, até 300: "Órgão ou entidade" / "Agency or body", com o apoio "Como aparece no sistema em que você pediu" / "As it appears in the system you filed with" |
+| Perfil de prazos | não é campo: é a linha que `lai-perfis` devolve para esfera, poder e ente. Com perfil, um cartão de fundo `--theme-reading`, raio 8 e preenchimento 12: "Perfil: Executivo federal · versão de 27/11/2026" / "Profile: Federal Executive · version of 27/11/2026"; em 14 `--theme-muted`, "Lei 12.527/2011, Decreto 7.724/2012 e Lei 9.784/1999 (subsidiária)" / "…(subsidiary)"; e "Ver as regras" / "See the rules" ([link](#link)), que abre a tabela de instâncias do perfil com a norma, o artigo, a URL e a data de conferência de cada campo. Sem perfil: o [regulamento não cadastrado](#lai-sem-perfil) |
+| Data do protocolo | campo de data, obrigatório: "Data do registro" / "Filing date" |
+| Hora | campo de hora, obrigatório: "Hora do registro" / "Filing time", com o apoio "Está no comprovante. Muda a contagem: no Executivo federal, pedido depois das 19h conta como do dia útil seguinte." / "It is on the receipt. It changes the count: in the Federal Executive, a request after 7 pm counts as filed on the next working day." |
+| Fuso | lista, obrigatório. Vem marcado o fuso do navegador, se for um dos quatro: "Brasília (UTC−3)", "Amazonas, Mato Grosso, Mato Grosso do Sul, Rondônia e Roraima (UTC−4)", "Acre e oeste do Amazonas (UTC−5)", "Fernando de Noronha (UTC−2)". Em inglês, "Brasília time (UTC−3)" e os mesmos nomes de lugar |
+| Número | texto, opcional, até 100: "Número do protocolo (NUP ou equivalente)" / "Filing number (NUP or equivalent)". Sem número, a linha do tempo diz "sem número registrado" / "no number recorded" |
+| Canal | lista, obrigatório: "Fala.BR", "Sistema do estado ou do município" / "State or city system", "E-mail", "Presencial" / "In person", "Outro" / "Other" (com texto) |
+| Comprovante | opcional: "Anexar o comprovante" / "Attach the receipt". O arquivo entra pelo cadastro de documentos de sempre, com recibo, e com a origem "Resposta de LAI (protocolo)" do [dossiê](#dossie) (R-DOS-1) |
+| Identidade preservada | caixa de seleção: "Pedi identidade preservada" / "I asked for my identity to be protected", com "Só registro: não muda o prazo." / "Record only: it does not change the deadline." em 14 `--theme-muted` |
+
+**Prévia ao vivo.** Com data, hora, fuso e perfil preenchidos, o formulário chama `lai-calcular` e mostra o resultado acima do pé, num cartão `--theme-reading` com `aria-live="polite"`:
+
+- "Data-base: segunda, 07/12/2026. O registro de sexta, 04/12, às 20h10, foi depois das 19h e conta como do dia útil seguinte." / "Base date: Monday 07/12/2026. The filing on Friday 04/12 at 20:10 was after 7 pm and counts as filed on the next working day."
+- "A resposta vence na segunda, 28/12/2026. 27/12 é domingo, e o prazo passa ao dia útil seguinte (Lei 9.784, art. 66 § 1º)." / "The reply is due on Monday 28/12/2026. 27/12 is a Sunday, so the deadline moves to the next working day (Law 9,784, art. 66 § 1)."
+- "Com prorrogação: quarta, 06/01/2027 (LAI, art. 11 § 2º)." / "If extended: Wednesday 06/01/2027 (FOI Law, art. 11 § 2)."
+
+**Hora de corte em outro fuso** (4.3). Quando o fuso informado não é o do sistema que recebeu o pedido, entra uma linha a mais, em `--theme-warning`, com o ícone `sinal-parcial`. Pelo perfil federal, o sistema é o Fala.BR, no horário de Brasília. Exemplo de um pedido feito às 18h30 em Cuiabá:
+
+- pt: "18h30 em Cuiabá são 19h30 em Brasília. O corte das 19h segue o horário de Brasília, e o pedido conta como do dia útil seguinte. A CGU não publica o fuso do corte. O Vlado supõe o de Brasília."
+- en: "6:30 pm in Cuiabá is 7:30 pm in Brasília. The 7 pm cut-off follows Brasília time, so the request counts as filed on the next working day. CGU does not publish the cut-off time zone; Vlado assumes Brasília."
+
+**De onde vem a regra das 19h.** Ao lado dela, em "Ver as regras", fica: "Regra da CGU em material de capacitação, não em norma (F4)." / "CGU rule from training material, not from a regulation (F4)."
+
+**Pé.** "Cancelar" (secundário) e "Registrar protocolo" (principal). Ao salvar, `lai-criar` grava o protocolo como primeiro evento. O foco vai ao título do pedido aberto, e um `role="status"` anuncia: "Protocolo registrado. A resposta vence na segunda, 28/12/2026." / "Filing recorded. The reply is due on Monday 28/12/2026."
+
+<a id="lai-linha-do-tempo"></a>
+
+**O pedido aberto e a linha do tempo (R-LAI-3, R-LAI-10).**
+
+Quem abre um "Pedido via LAI" protocolado na lista vai a uma página dentro da área (`#pedidos/{id}`). No topo fica "‹ Pedidos e prazos" ([link](#link)), que volta à lista e devolve o foco ao cartão.
+
+| Parte | Medida e texto |
+|---|---|
+| Cabeçalho | o selo neutro "Pedido via LAI" e, à direita, a situação em 14 `--theme-muted` ("Aguardando resposta" / "Awaiting reply"). Abaixo: o órgão em serifa 22/600; a pergunta em 16, até três linhas, com "Mostrar tudo" / "Show all"; e, em 14 `--theme-muted`, "Protocolo 00000.000123/2026-01 · Fala.BR · registrado por Ana Lima" / "Filing 00000.000123/2026-01 · Fala.BR · recorded by Ana Lima" |
+| Próximo prazo | cartão logo abaixo, com fundo `--theme-surface`, borda 1 px `--theme-line`, raio 12 e preenchimento 16 20. Rubrica 14/600 maiúsculas `--theme-muted`: "PRÓXIMO PRAZO" / "NEXT DEADLINE". A data em serifa 22/600: "segunda, 28/12/2026". Depois, a etapa e a contagem em 16: "Resposta do órgão · faltam 5 dias" / "Agency reply · 5 days left". A norma em 14 `--theme-muted`: "20 dias corridos desde 07/12 (LAI, art. 11 § 1º)" / "20 calendar days from 07/12 (FOI Law, art. 11 § 1)". A segunda data, sempre visível (R-LAI-3): "Com prorrogação: quarta, 06/01/2027 (LAI, art. 11 § 2º)". Com aviso, o cartão ganha o filete esquerdo de 4 px na cor do aviso ([abaixo](#lai-avisos)) |
+| Ação | "Registrar evento" / "Record event" (principal). Em 1440, à direita do título "Linha do tempo"; em 375, de largura cheia e 48 px, abaixo do cartão do próximo prazo |
+| Linha do tempo | título 18/600 "Linha do tempo" / "Timeline". É uma lista ordenada (`<ol>`) em ordem de data, com o registrado e o calculado na mesma coluna. Entre o passado e o futuro vai a linha "Hoje, quarta, 23/12/2026" / "Today, Wednesday 23/12/2026", em 14/600 `--theme-accent` sobre filete de 1 px `--theme-accent` |
+| Coluna da direita, 1440 | 360 px, intervalo de 16, com "Perfil de prazos" (o mesmo cartão do formulário) e "Dias sem expediente" ([abaixo](#lai-dias-sem-expediente)). Em 375, os dois cartões descem para depois da linha do tempo |
+
+**Os dois tipos de linha.** Nenhum dos dois se distingue só pela forma: cada linha diz o que é em palavra.
+
+| Linha | Marco (32 px, à esquerda, filete vertical de 2 px `--theme-line` entre marcos) | Conteúdo |
+|---|---|---|
+| Evento registrado | cheio: fundo `--theme-soft` e borda 1 px `--theme-line`, com o ícone de 18 px em `--theme-text` (`evento-pedido` para protocolo, recurso e reclamação; `documento` para resposta e decisão; `data` para prorrogação, suspensão e dia sem expediente) | título 16/600 ("Protocolo registrado" / "Filing recorded"); quando aconteceu, em 16 ("sexta, 04/12/2026, 20h10 (Brasília)"); quem registrou e quando, em 14 `--theme-muted` ("Registrado por Ana Lima em 04/12/2026, 20h12" / "Recorded by Ana Lima on 04/12/2026 at 20:12"); os anexos com o [selo de fonte](#selo-fonte); e, à direita, o menu "Mais ações" com "Corrigir este registro" / "Correct this record" |
+| Prazo calculado | vazado: borda 2 px na cor do estado e fundo `--theme-background`, com o ícone `data` de 18 px na mesma cor | rubrica 14/600 maiúsculas `--theme-muted` "PRAZO CALCULADO" / "CALCULATED DEADLINE"; a etapa em 16/600 ("Vence a resposta" / "Reply due"); a data em 16; a norma em 14 `--theme-muted`; o estado em sinal e palavra, na tabela abaixo; e "Como foi contado" / "How it was counted" (um `<details>` fechado) |
+
+**Estados do prazo calculado.** O texto vale para a linha e para o cartão do próximo prazo.
+
+| Estado | Cor do marco e do texto | Texto (pt / en) |
+|---|---|---|
+| Futuro | `--theme-muted` | "faltam 12 dias" / "12 days left" |
+| Até 5 dias | `--theme-warning` | "! faltam 5 dias" / "! 5 days left"; "! vence amanhã" / "! due tomorrow"; "! vence hoje" / "! due today" |
+| Vencido sem registro | `--theme-danger`, com `sinal-sem-suporte` | a forma única da regra 3: "O prazo de resposta, previsto na LAI, art. 11 § 1º, venceu em 28/12/2026 sem resposta registrada." |
+| Atendido | `--theme-accent`, com ✓ | "✓ Resposta registrada em 22/12/2026, 6 dias antes do vencimento" / "✓ Reply recorded on 22/12/2026, 6 days before the deadline". Depois do vencimento: "Resposta registrada em 30/12/2026, 2 dias depois do vencimento de 28/12" / "Reply recorded on 30/12/2026, 2 days after the 28/12 deadline", em `--theme-muted`, sem ✓ e sem adjetivo |
+| Pendente | `--theme-muted`, com `sinal-parcial` | "○ Pendente da data de ciência" / "○ Waiting for the date you were notified" ([ciência ausente](#lai-ciencia)) |
+| Sem data calculável | `--theme-muted` | o texto da instância (CMRI, [abaixo](#lai-recursos)) |
+| Sem cálculo | `--theme-muted` | "Sem cálculo: regulamento não cadastrado" / "Not calculated: regulation not on file" |
+
+**"Como foi contado".** Ao abrir, aparece a contagem em quatro linhas de 14, no exemplo da resposta:
+
+1. "Registro: sexta, 04/12/2026, 20h10 (Brasília), depois das 19h." / "Filed: Friday 04/12/2026, 20:10 (Brasília time), after 7 pm."
+2. "Data-base: segunda, 07/12. A contagem começa no dia seguinte, 08/12 (Lei 9.784, art. 66)." / "Base date: Monday 07/12. The count starts the next day, 08/12 (Law 9,784, art. 66)."
+3. "20 dias corridos: domingo, 27/12. Os feriados no meio do prazo contam." / "20 calendar days: Sunday 27/12. Holidays within the period count."
+4. "27/12 é domingo e passa a segunda, 28/12 (art. 66 § 1º)." / "27/12 is a Sunday, so it moves to Monday 28/12 (art. 66 § 1)."
+
+Embaixo, sempre, em 14 `--theme-muted`, vem a frase: "Considerados os dias sem expediente da tabela do Vlado e os dias que alguém confirmou neste pedido." / "Counted with the days without office hours in Vlado's table and the days someone confirmed for this request." Ao lado fica "Este dia não tem expediente?" / "No office hours on this day?" ([link](#link)), que abre a confirmação de dia sem expediente com a data já preenchida.
+
+**Registrar evento.** O botão abre um menu com os eventos de R-LAI-10. Cada evento abre o seu formulário na mesma moldura do protocolo.
+
+- **Disponíveis:**
+  - "Resposta recebida" / "Reply received";
+  - "Prorrogação comunicada" / "Extension notified";
+  - "Recurso apresentado" / "Appeal filed";
+  - "Reclamação apresentada" / "Complaint filed";
+  - "Decisão recebida" / "Decision received";
+  - "Reencaminhado a outro órgão" / "Forwarded to another agency";
+  - "Cumprimento" / "Compliance";
+  - "Suspensão de prazo" / "Deadline suspension".
+- **Fora de hora:** o evento indisponível aparece desabilitado, com a razão em 14 `--theme-muted`. Exemplo: "Disponível depois da decisão da 1ª instância ou do vencimento dela, em 04/01/2027." / "Available after the first-instance decision or its deadline, on 04/01/2027." (R-LAI-5).
+- **Campos comuns a todos:**
+  - quando aconteceu, com data, hora e fuso;
+  - número, quando houver;
+  - anexos, pelo cadastro de documentos;
+  - observação, até 1.000.
+- **Ao salvar:** o foco vai à linha nova, e um `role="status"` diz o novo próximo prazo.
+
+**Formulários com campos próprios:**
+- **Resposta e decisão.** O tipo é um grupo de opções obrigatório:
+  - "Concedida" / "Granted";
+  - "Parcial" / "Partial";
+  - "Negada" / "Denied", com "Motivo alegado" / "Stated reason" numa lista: "Sigilo" / "Secrecy", "Pedido genérico" / "Generic request", "Desproporcional" / "Disproportionate", "Trabalho adicional" / "Additional work", "Dado pessoal" / "Personal data", "Outro" / "Other";
+  - "Não possui a informação" / "Does not hold the information";
+  - "Reencaminhada" / "Forwarded".
+
+  Depois vem a data de ciência ([abaixo](#lai-ciencia)). Por fim vêm os anexos. A resposta e a negativa entram como fonte do caderno, com hash e data de recebimento (R-LAI-12), pelo mesmo caminho de "Anexar resposta" de Diligências.
+
+  Em "Concedida", aparece em 14 `--theme-muted`: "Se a resposta não atende ao que foi pedido, registre como parcial: a parcial abre a janela de recurso." / "If the reply does not meet the request, record it as partial: a partial reply opens the appeal window."
+- **Prorrogação.** Pede a data da comunicação e a pergunta "Veio justificativa?" / "Was a justification given?", com "Sim" e "Não".
+- **Reencaminhamento.** Pede o novo órgão e a data em que ele recebeu o pedido. Ao salvar, nasce um pedido novo, ligado ao original, e essa data é o D0 dele (4.3). Cada uma das duas linhas do tempo mostra a outra:
+  - no original: "Reencaminhado a {órgão} em {data}" / "Forwarded to {agency} on {date}", com "Abrir o pedido em {órgão}" / "Open the request at {agency}";
+  - no novo: "Veio do pedido 00000.000123/2026-01" / "Came from request 00000.000123/2026-01".
+- **Suspensão.** Pede início, fim (opcional) e a fonte obrigatória, com a norma e o link. O apoio diz: "Prazos só se suspendem por norma excepcional ou força maior (Lei 9.784, art. 67). O Vlado recalcula a partir daqui." / "Deadlines are only suspended by an exceptional rule or force majeure (Law 9,784, art. 67). Vlado recalculates from here."
+- **Cumprimento.** Pede a data e o que foi entregue. Encerra o pedido: a situação vira "Encerrado" / "Closed", e os prazos futuros saem da linha do tempo.
+
+**Corrigir um registro.** O evento não se edita (R-LAI-10). "Corrigir este registro" abre o mesmo formulário, preenchido, com "Motivo da correção" / "Reason for the correction" obrigatório, até 500. Ao salvar:
+- entra um evento "Correção" / "Correction", que mostra o que mudou ("Hora: 20h10 → 18h10" / "Time: 20:10 → 18:10") e o motivo;
+- o evento original fica onde estava, inteiro, com a linha "Substituído pela correção de 05/12/2026, 10h02, de Ana Lima" / "Replaced by Ana Lima's correction of 05/12/2026 at 10:02", em 14 `--theme-muted`, e um link para ela;
+- o cálculo passa a usar a correção, e o `role="status"` diz o que mudou e o que ficou. Com a hora corrigida para 18h10, a contagem começa em 04/12, e o 20º dia cai na quinta, 24/12, que tem expediente só até as 13h (Portaria MGI 11.460). Por isso a resposta continua vencendo em 28/12, e só o prazo prorrogado muda: "A resposta continua vencendo na segunda, 28/12/2026. Com prorrogação, o vencimento passou de 06/01 para segunda, 04/01/2027." / "The reply is still due on Monday 28/12/2026. If extended, the deadline moved from 06/01 to Monday 04/01/2027."
+
+**Perfil que mudou depois do protocolo** (4.3). O cálculo fica preso à versão vigente no protocolo. No cartão do perfil, entra a linha: "Calculado pela versão de 27/11/2026, vigente no protocolo. Há uma versão nova, de 15/03/2027." / "Calculated with the 27/11/2026 version, in force at filing. A newer version exists, of 15/03/2027." Ao lado, "Ver o que mudou" / "See what changed". O Vlado não recalcula sozinho.
+
+<a id="lai-avisos"></a>
+
+**Avisos (R-LAI-4, R-LAI-6, R-LAI-7, R-LAI-9).**
+
+Onde cada aviso aparece:
+- no cartão da lista, como selo de prazo (substitui o "! vence em 5 dias" de hoje pelos textos abaixo);
+- no pedido aberto, como aviso em linha da Mesa acima do cartão do próximo prazo (`.notice`, `role="status"`);
+- na lista de Diligências.
+
+O contador da barra continua "n vence". Ele conta os prazos e as janelas que terminam em até 5 dias. A pílula foi medida para "1 vence" (P15.7), e por isso os vencidos ficam fora dele. Eles sobem para o topo da lista, com o selo de erro.
+
+A lista fica nesta ordem:
+1. vencidos;
+2. os de prazo mais próximo;
+3. os sem prazo;
+4. os encerrados.
+
+| Quando | Cor | Texto (pt / en) |
+|---|---|---|
+| 5 dias antes da resposta | aviso | "! A resposta vence em 5 dias, na segunda, 28/12/2026." / "! The reply is due in 5 days, on Monday 28/12/2026." |
+| 1 dia antes | aviso | "! A resposta vence amanhã, segunda, 28/12/2026." / "! The reply is due tomorrow, Monday 28/12/2026." |
+| No dia | aviso | "! A resposta vence hoje." / "! The reply is due today." |
+| Vencida sem registro (federal) | erro | "O prazo de resposta, previsto na LAI, art. 11 § 1º, venceu em 28/12/2026 sem resposta registrada." / "The reply deadline, set by the FOI Law, art. 11 § 1, passed on 28/12/2026 with no reply recorded." Na linha de baixo, a instância que cabe pelo perfil: "Pelo perfil, cabe a reclamação a partir de 06/01/2027 (Dec. 7.724, art. 22)." / "Under this profile, a complaint can be filed from 06/01/2027 (Decree 7,724, art. 22)." |
+| Vencida com prorrogação | erro | "O prazo de resposta com prorrogação, previsto na LAI, art. 11 § 2º, venceu em 06/01/2027 sem resposta registrada." / "The extended reply deadline, set by the FOI Law, art. 11 § 2, passed on 06/01/2027 with no reply recorded." |
+| Prorrogação depois do 20º dia (R-LAI-4) | aviso | "A prorrogação foi registrada como comunicada em 29/12/2026, depois do prazo inicial de 28/12 (Dec. 7.724, art. 16)." / "The extension was recorded as notified on 29/12/2026, after the initial deadline of 28/12 (Decree 7,724, art. 16)." Na linha do tempo, os dois prazos ficam. O inicial aparece como vencido. O prorrogado leva a rubrica "PRAZO ALEGADO PELO ÓRGÃO" / "DEADLINE CLAIMED BY THE AGENCY". O Vlado não decide qual vale |
+| Prorrogação sem justificativa (R-LAI-4) | aviso | "Sem justificativa registrada: a LAI exige justificativa expressa (art. 11 § 2º)." / "No justification recorded: the FOI Law requires an express justification (art. 11 § 2)." |
+| Janela da reclamação aberta (R-LAI-6) | aviso | "A janela da reclamação abriu hoje, e a resposta não está registrada. Vai até segunda, 18/01/2027 (Dec. 7.724, art. 22)." / "The complaint window opened today and no reply is recorded. It runs until Monday 18/01/2027 (Decree 7,724, art. 22)." |
+| Janela de recurso aberta | neutro | "Recurso de 1ª instância: até segunda, 04/01/2027. Faltam 12 dias." / "First-instance appeal: until Monday 04/01/2027. 12 days left." |
+| Penúltimo dia da janela | aviso | "! O recurso de 1ª instância fecha amanhã, segunda, 04/01/2027." / "! The first-instance appeal closes tomorrow, Monday 04/01/2027." |
+| Último dia da janela | aviso | "! Hoje é o último dia para o recurso de 1ª instância." / "! Today is the last day for the first-instance appeal." |
+| Janela perdida | erro | "A janela do recurso de 1ª instância, prevista no Dec. 7.724, art. 21, fechou em 04/01/2027 sem recurso registrado. A CGU orienta refazer o pedido." / "The first-instance appeal window, set by Decree 7,724, art. 21, closed on 04/01/2027 with no appeal recorded. CGU advises filing the request again." Ação: "Refazer o pedido" / "File the request again" (secundário), que duplica o texto num pedido novo, ligado ao antigo |
+| Decisão fora do prazo | erro | "O prazo de decisão da 1ª instância, previsto no Dec. 7.724, art. 21, venceu em 04/01/2027 sem decisão registrada." / "The first-instance decision deadline, set by Decree 7,724, art. 21, passed on 04/01/2027 with no decision recorded." O pedido continua aguardando, e a instância seguinte fica disponível |
+
+As cores seguem a Mesa:
+- **aviso:** texto `--theme-warning` sobre `--theme-warning-bg`, borda `--theme-warning-line`, com "!";
+- **erro:** `--theme-danger`, com `sinal-sem-suporte`;
+- **neutro:** 14 `--theme-muted`.
+
+Nenhum aviso depende só da cor. Nenhum tem "Desfazer" (P12.7).
+
+<a id="lai-sem-perfil"></a>
+
+**Regulamento não cadastrado (R-LAI-1, 4.3).** Vale para toda combinação de esfera, poder e ente sem perfil habilitado. Hoje, isso é tudo o que não for o Executivo federal. No lugar do cartão do perfil, entra um cartão no padrão "Limite atingido" de [estados](#estados): fundo `--theme-warning-bg`, borda 1 px `--theme-warning-line` e título com "!" em `--theme-warning`. Não é erro.
+
+- **Título:** "! Regulamento não cadastrado" / "! Regulation not on file".
+- **Texto:** "O Vlado ainda não tem os prazos de {ente} conferidos na norma. Por isso, não calcula recurso nem reclamação para este pedido." / "Vlado does not yet have {entity}'s deadlines checked against the regulation, so it does not calculate appeals or complaints for this request."
+- **Linha fixa, em 14 `--theme-muted`:** "Pela LAI, art. 11, a resposta é de até 20 dias, prorrogáveis por mais 10. O início da contagem e os recursos dependem do regulamento de {ente} (LAI, art. 45)." / "Under the FOI Law, art. 11, the reply is due within 20 days, extendable by 10. When the count starts and how appeals work depend on {entity}'s regulation (FOI Law, art. 45)." O Vlado não dá data.
+- **Legislativo, Judiciário, Ministério Público e tribunal de contas:** o texto troca por "Cada poder regula os recursos no seu âmbito (LAI, art. 18), e o Vlado não tem perfil padrão para {poder}." / "Each branch regulates appeals within its own sphere (FOI Law, art. 18), and Vlado has no default profile for {branch}."
+- **Duas ações:**
+  - "Informar os prazos do regulamento" / "Enter the regulation's deadlines" (secundário);
+  - "Registrar sem prazos" / "Record without deadlines" ([link](#link)).
+
+  O formulário pode ser salvo das duas formas.
+
+**Informar os prazos do regulamento** abre, dentro do formulário, um bloco com:
+- "Norma" / "Regulation", com nome, artigo e link obrigatórios;
+- "Prazo de resposta (dias)" / "Reply deadline (days)";
+- "Prorrogação (dias)" / "Extension (days)";
+- "Tipo de dia" / "Day type", com "Corridos" / "Calendar" e "Úteis" / "Working";
+- "Início da contagem" / "When the count starts", com "Dia seguinte ao registro" / "Day after filing" e "Primeiro dia útil seguinte" / "First working day after";
+- as instâncias: cada uma com nome, dias para recorrer e dias para decidir, e "+ Instância" / "+ Instance" para acrescentar outra.
+
+Com o bloco preenchido, o Vlado calcula pelo que a pessoa informou. Cada data calculada leva a marca "pelos prazos que Ana Lima informou, não conferidos pelo Vlado" / "using the deadlines Ana Lima entered, not checked by Vlado", em 14 `--theme-muted`. É a P45 aplicada aos prazos: nada sem conferência aparece como conferido.
+
+**Registrar sem prazos.** A linha do tempo guarda os eventos. Os prazos aparecem como "Sem cálculo: regulamento não cadastrado".
+
+**Para o Prumo.** O perfil informado no pedido precisa de um campo em `lai-criar` e em `lai-calcular`. Enquanto o servidor não o tiver, vale só "Registrar sem prazos", como exceção declarada, e o bloco não aparece.
+
+<a id="lai-ciencia"></a>
+
+**Ciência ausente (R-LAI-5, 4.2, 4.3).** Nos formulários de resposta e de decisão, o campo "Data em que você tomou ciência" / "Date you were notified" é opcional e vem vazio. A data nunca vem copiada da resposta.
+
+- **Apoio:** "A janela de recurso corre desde a ciência. Por e-mail, é o dia em que a mensagem chegou." / "The appeal window runs from notification. By email, it is the day the message arrived."
+- **Atalho:** "Mesma data da resposta" / "Same as the reply date" ([link](#link)). A data entra só quando a pessoa escolhe o atalho.
+
+Sem a data, o Vlado não estima nada:
+
+- Na linha do tempo, a janela aparece como prazo calculado no estado pendente: "○ Recurso de 1ª instância: pendente da data de ciência" / "○ First-instance appeal: waiting for the date you were notified".
+- Abaixo vem "Sem essa data, o Vlado não calcula nem avisa a janela." / "Without this date, Vlado neither calculates nor warns about the window.", com "Informar a data de ciência" / "Enter the notification date" (secundário).
+- Informar a data é um evento novo, com autor. Não é edição da resposta.
+- No cartão da lista, o selo é "○ falta a data de ciência" / "○ notification date missing", em `--theme-warning`, porque a janela pode estar correndo.
+- O pedido com ciência ausente entra no contador da barra enquanto não houver data.
+
+<a id="lai-dias-sem-expediente"></a>
+
+**Dias sem expediente que a pessoa confirma (4.2).**
+
+O Vlado traz os feriados nacionais numa tabela por ano, com a fonte. No perfil federal, a tabela traz também os pontos facultativos da portaria do MGI, inteiros ou de meio expediente: 24/12/2026, por exemplo, tem expediente só até as 13h (Portaria MGI 11.460), e um prazo que vence nesse dia passa ao dia útil seguinte. Os outros dias sem expediente ele não sabe e não supõe:
+- os feriados estaduais e municipais;
+- os pontos facultativos fora da tabela;
+- os dias em que o órgão encerrou o expediente mais cedo (Lei 9.784, art. 66 § 1º).
+
+Esses dias, uma pessoa confirma.
+
+O cartão "Dias sem expediente" / "Days without office hours" fica na coluna da direita do pedido aberto, ou no fim da página em 375:
+
+- **Primeira linha:** "Feriados nacionais e pontos facultativos federais de 2026 e 2027: tabela do Vlado" / "National holidays and federal optional days off for 2026 and 2027: Vlado's table", com "Ver a lista" / "See the list" e a fonte em 14 `--theme-muted`.
+- **Dias confirmados neste pedido:** um por linha, com data, tipo e fonte, e "Confirmado por Ana Lima em 23/12/2026" / "Confirmed by Ana Lima on 23/12/2026". Por exemplo: "quarta, 23/12/2026 · expediente encerrado às 14h · aviso no site do órgão" / "Wednesday 23/12/2026 · office closed at 2 pm · notice on the agency's website".
+- **Sem nenhum dia confirmado:** "Nenhum dia confirmado. O Vlado só conta os dias da tabela." / "No days confirmed. Vlado only counts the days in the table."
+- **Ação:** "Confirmar um dia sem expediente" / "Confirm a day without office hours" (secundário).
+
+A confirmação abre um formulário curto:
+
+| Campo | Texto (pt / en) e regra |
+|---|---|
+| Data | obrigatório |
+| Tipo | obrigatório: "Feriado estadual" / "State holiday", "Feriado municipal" / "City holiday", "Ponto facultativo" / "Optional day off", "Expediente encerrado mais cedo" / "Office closed early" (com a hora), "Outro" / "Other" |
+| De onde vem | obrigatório, até 500: "Fonte: norma, portaria ou aviso do órgão, com link se houver" / "Source: regulation, ordinance or agency notice, with a link if any" |
+
+Os três campos são obrigatórios.
+
+Ao salvar, entra o evento "Dia sem expediente confirmado" / "Day without office hours confirmed" na linha do tempo, e o Vlado recalcula. Se mudar algum prazo, o evento diz qual. Por exemplo, com 28/12 confirmado como ponto facultativo: "O vencimento da resposta passou de segunda, 28/12, para terça, 29/12/2026." / "The reply deadline moved from Monday 28/12 to Tuesday 29/12/2026." O mesmo texto vai no `role="status"`.
+
+Tirar um dia é outro evento, "Confirmação retirada" / "Confirmation withdrawn", com motivo obrigatório. A confirmação vale só para este pedido.
+
+<a id="lai-recursos"></a>
+
+**Recurso e reclamação (R-LAI-5, R-LAI-6, R-LAI-7, R-LAI-8, R-LAI-11).** As instâncias vêm do perfil, com o nome e a norma de cada uma. A tela não escreve "1ª instância" nem "CGU" por conta própria. No perfil de Mato Grosso, por exemplo, o recurso vai direto à CGE, sem instância hierárquica, e a tela mostra só o que o perfil traz.
+
+**A janela.**
+- Registrada a resposta parcial, negada, "não possui" ou vencida, com a ciência, a linha do tempo ganha a janela da instância seguinte, como prazo calculado.
+- O título traz a instância e o destino: "Recurso de 1ª instância · ao superior hierárquico de quem decidiu" / "First-instance appeal · to the superior of whoever decided".
+- Abaixo vem o prazo, com a norma: "Até segunda, 04/01/2027: 10 dias desde a ciência, em 22/12. 01/01 é feriado nacional, e o prazo passa ao dia útil seguinte (Dec. 7.724, art. 21)." / "Until Monday 04/01/2027: 10 days from notification on 22/12. 01/01 is a national holiday, so the deadline moves to the next working day (Decree 7,724, art. 21)."
+- As ações são "Preparar o recurso" / "Prepare the appeal" (secundário) e "Registrar recurso apresentado" / "Record appeal filed" ([link](#link) 600). A principal da página continua a ser "Registrar evento".
+
+**Registrado o recurso.** Entra o prazo de decisão: "A decisão vence em 5 dias da apresentação: segunda, 04/01/2027 (Dec. 7.724, art. 21)." / "The decision is due 5 days after filing: Monday 04/01/2027 (Decree 7,724, art. 21)." A instância seguinte só aparece no menu depois da decisão registrada ou do vencimento sem decisão.
+
+**CGU: o prazo legal ao lado da prática (R-LAI-7).** A linha da decisão tem duas colunas iguais em 1440, com intervalo de 16, e fica em coluna em 375:
+
+| Coluna | Texto |
+|---|---|
+| Esquerda | o prazo calculado: "Prazo legal: 5 dias, até {data} (Dec. 7.724, art. 23)." / "Legal deadline: 5 days, until {date} (Decree 7,724, art. 23)." |
+| Direita | 14 `--theme-muted`, com filete esquerdo de 2 px `--theme-line`: "A CGU declara até 60 dias corridos para decidir. Por essa prática, até {data}. Fonte: Transparência Brasil, maio de 2024, relato de segunda mão." / "CGU states it takes up to 60 calendar days to decide. On that basis, by {date}. Source: Transparência Brasil, May 2024, second-hand account." |
+
+O aviso de vencimento usa o prazo legal, com a forma única. A frase da direita vai junto, na linha de baixo.
+
+**CMRI sem data (R-LAI-8).**
+- A linha mostra: "Decisão da CMRI: sem data calculável. Pela norma, até a 3ª reunião ordinária depois da autuação, com reuniões mensais: cerca de três meses (Dec. 7.724, arts. 48 e 50)." / "CMRI decision: no date can be calculated. By regulation, by the 3rd ordinary meeting after the case is opened, with monthly meetings: about three months (Decree 7,724, arts. 48 and 50)."
+- A ação é "Informar a data de autuação" / "Enter the date the case was opened" (secundário).
+- Com a data informada (autuação em 10/03/2027, no exemplo), a linha diz "por volta de junho de 2027, sem data exata" / "around June 2027, no exact date". Não há aviso de vencimento.
+
+**Reclamação por omissão (R-LAI-6), só no perfil federal.**
+- Sem resposta registrada, a linha do tempo mostra a janela desde o protocolo, como prazo futuro: "Reclamação por omissão: de quarta, 06/01, a segunda, 18/01/2027 · à autoridade de monitoramento do órgão (Dec. 7.724, art. 22; LAI, art. 40)." / "Complaint for lack of reply: from Wednesday 06/01 to Monday 18/01/2027 · to the agency's monitoring authority (Decree 7,724, art. 22; FOI Law, art. 40)."
+- Registrada a resposta antes da abertura, a janela sai da linha do tempo.
+- Registrada a reclamação, entra a decisão em 5 dias.
+- A decisão registrada como "Infrutífera" / "Unsuccessful", ou vencida sem decisão, abre o recurso à CGU (Dec. 7.724, art. 23).
+
+**Preparar o recurso (R-LAI-11).**
+- Abre numa camada de tela cheia, em 1440 e em 375, porque é texto longo.
+- O título é "Recurso de 1ª instância" e, abaixo, o órgão.
+- É um modelo de cinco partes, sem chamar a IA. Por isso não leva marca de sugestão da IA.
+
+As cinco partes, cada uma com o rótulo em 14/600 maiúsculas `--theme-muted` e uma área de texto:
+
+1. "PEDIDO ORIGINAL" / "ORIGINAL REQUEST": preenchido com o texto do pedido.
+2. "RESPOSTA RECEBIDA" / "REPLY RECEIVED": a data e o tipo, com o [selo de fonte](#selo-fonte) da resposta.
+3. "O QUE FALTA" / "WHAT IS MISSING": vazio. Em 14 `--theme-muted`: "A CGU orienta mostrar o que foi pedido e o que falta. O recurso não deve trazer assunto novo: pergunta nova pede pedido novo." / "CGU advises showing what was requested and what is missing. An appeal must not raise a new subject: a new question needs a new request." Ao lado vai "Fazer um pedido novo" / "File a new request" ([link](#link)), que cria um pedido ligado a este.
+4. "POR QUE A NEGATIVA NÃO SE SUSTENTA" / "WHY THE REFUSAL DOES NOT HOLD": vazio, com um lembrete conforme o motivo alegado:
+   - pedido genérico, desproporcional ou trabalho adicional: "O órgão deve indicar onde estão os dados (Dec. 7.724, art. 13, parágrafo único)." / "The agency must say where the data is (Decree 7,724, art. 13, sole paragraph).";
+   - sigilo: "A negativa deve trazer o fundamento, a autoridade que classificou e o código de indexação (Dec. 7.724, art. 19 § 1º). A parte não sigilosa deve ser entregue (LAI, art. 7º § 2º)." / "The refusal must state the legal basis, the classifying authority and the index code (Decree 7,724, art. 19 § 1). The non-secret part must be provided (FOI Law, art. 7 § 2).";
+   - qualquer negativa: "Você tem direito ao inteiro teor da negativa (LAI, art. 14)." / "You are entitled to the full text of the refusal (FOI Law, art. 14)."
+5. "NORMA CITADA" / "RULES CITED": preenchido pelo perfil ("Lei 12.527/2011, art. 15; Decreto 7.724/2012, art. 21"), editável.
+
+No pé da camada:
+- uma nota em 14 `--theme-muted`: "Confira no modelo da WikiLAI ou da Transparência Brasil antes de protocolar. O Vlado não protocola." / "Check against the WikiLAI or Transparência Brasil template before filing. Vlado does not file.";
+- "Fechar" / "Close" (secundário);
+- "Exportar texto do recurso" / "Export appeal text" (principal), que gera o `.md`, como "Exportar texto do pedido" já faz.
+
+O rascunho segue as regras de [continuidade](#rascunho-duas-abas). O texto exportado vai ao órgão e sai só em português. Ele não traz a pauta interna, os motivos nem as evidências.
+
+**Texto do pedido exportado (R-LAI-11).** A frase fixa de `scripts/entrevistas.py:377` sai. Entra o texto do perfil, também só em português: "O prazo de resposta é de até 20 dias, prorrogável por mais 10 mediante justificativa expressa, da qual serei cientificado (Lei 12.527/2011, art. 11, §§ 1º e 2º; Decreto 7.724/2012, arts. 15 e 16)." O pedido não traz motivo, porque o órgão não pode exigi-lo (LAI, art. 10 § 3º). Num ente sem perfil, só a primeira oração, com "Lei 12.527/2011, art. 11".
+
+**Estados.**
+
+| Estado | Aparência | Origem |
+|---|---|---|
+| Padrão | o pedido aberto, com o próximo prazo e a linha do tempo | R-LAI-3 e R-LAI-10 |
+| Foco | anel em cada ação, em "Como foi contado" e em cada linha da linha do tempo que tem menu. O aviso em linha nunca tira o foco | regra geral |
+| Ocupado | a prévia mostra "Calculando…" / "Calculating…" com `aria-busy` e o pé continua habilitado. Ao salvar, a ação aparece no gerúndio ("Registrando…" / "Recording…") e as outras ficam desabilitadas | W11, regra 2 |
+| Erro | `lai-calcular` falhou: "Não deu para calcular os prazos agora. O protocolo pode ser registrado, e o cálculo volta ao abrir o pedido." / "Deadlines could not be calculated right now. The filing can still be recorded, and the calculation returns when the request is opened." Recusa ao salvar: o texto do servidor, acima das ações, com `role="alert"`, e os campos preservados | W11, regra 4 |
+| Desabilitado | o evento fora de hora no menu, com a razão (R-LAI-5) | derivado |
+| Vazio | pedido sem protocolo: no lugar da linha do tempo, "Este pedido ainda não foi protocolado. Registre o protocolo para o Vlado calcular os prazos." / "This request has not been filed yet. Record the filing so Vlado can calculate the deadlines.", com "Registrar protocolo" (principal) | derivado (W11, regra 1) |
+
+**Fica de fora neste corte**, como pede a Lupa:
+- o recurso de desclassificação (LAI, art. 17);
+- os perfis de SP, MT e do município de São Paulo, até a consolidação ser conferida;
+- e-mail e lembrete fora da tela;
+- consulta à web para descobrir prazos;
+- confirmar um dia sem expediente para todos os pedidos ao mesmo órgão. A confirmação vale por pedido.
 
 <a id="documentos"></a>
 
@@ -960,7 +1314,7 @@ Pranchas: `aprovacao/documentos/proposta-*`. Uma tela só para acervo, envio e b
 - **Avisos do preparo de PDF**, no topo da tela, entre o título e a área de envio. É um cartão no padrão "Limite atingido" de [estados](#estados): fundo `--theme-warning-bg`, borda 1 px `--theme-warning-line` e título com "!" em `--theme-warning`. Não é erro: nada foi perdido.
   - **PDF cadastrado sem preparo:** título "! Há PDFs ainda sem preparo", com o resumo de hoje ("3 PDFs cadastrados ainda não foram preparados") e "Preparar PDFs pendentes" (secundário). O apoio fica em 14 `--theme-muted`: "Usa as cópias já cadastradas, sem reenviar." Enquanto prepara, o botão fica "Preparando…" e o cartão recebe `aria-busy`. Quando termina, o cartão sai e a linha de estado diz quantos foram preparados.
   - **Extrator de PDF indisponível:** título "! A leitura de PDF não está disponível neste computador", o texto de hoje e, num `<details>` "Detalhes técnicos", o que o ambiente informa. Os dois avisos podem aparecer juntos, um sobre o outro, com intervalo de 8.
-- **Páginas do site** (fontes web), só em apuração com site. É um cartão abaixo da lista de documentos, no bloco base, com o título "Páginas de prefeitura.sp.gov.br" (o domínio da apuração, `translate="no"`) em 16/600.
+- **Páginas do site** (fontes web), só em apuração com site. *(Com o item 12, dá lugar ao cartão "Sites da apuração", em [vários sites](#varios-sites).)* É um cartão abaixo da lista de documentos, no bloco base, com o título "Páginas de prefeitura.sp.gov.br" (o domínio da apuração, `translate="no"`) em 16/600.
   - **Formulário,** só para quem pode capturar (o dono, contrato 2.4; pela capacidade que `GET /api/sessao` devolve):
     - "Endereço da página": campo `type="url"`, com a dica "https://prefeitura.sp.gov.br/…";
     - "Observação (opcional)";
@@ -993,7 +1347,7 @@ Pranchas: `aprovacao/documentos/proposta-*`. Uma tela só para acervo, envio e b
   - **"Natureza dos documentos":** caixa com "Documentos públicos" e "Materiais sintéticos", como hoje. Vale para o primeiro envio.
   - **"De onde vêm as fontes?":** grupo de opções (`<fieldset>` com essa legenda), cada opção com o texto de apoio em 14 `--theme-muted`.
     - "Só documentos" (padrão), com o apoio "Padrão. Nada é buscado na internet."
-    - "Documentos e um site", com o apoio "Você indica o site; o Vlado só captura páginas dele, a seu pedido." Escolhida esta opção, aparece "Endereço do site": campo com a dica "prefeitura.sp.gov.br", `translate="no"` e o apoio "Só o domínio, exato. Escolhido só agora: depois de criada, a apuração não troca de site."
+    - "Documentos e um site" *(até o item 12; depois, "Documentos e sites", com a lista de [vários sites](#varios-sites))*, com o apoio "Você indica o site; o Vlado só captura páginas dele, a seu pedido." Escolhida esta opção, aparece "Endereço do site": campo com a dica "prefeitura.sp.gov.br", `translate="no"` e o apoio "Só o domínio, exato. Escolhido só agora: depois de criada, a apuração não troca de site."
 - **Ações:** à direita, "Cancelar" (secundário), que volta à Visão geral sem criar nada, e "Continuar para documentos" (principal).
 - **Erros, junto ao campo**, a 4 px dele e antes do texto de apoio: nome em branco, "Falta o nome. Dê um nome à apuração."; site em branco com a opção escolhida, "Falta o site. Escreva o domínio, por exemplo prefeitura.sp.gov.br."; site inválido, interno ou com caminho, "Site inválido. Use só o domínio, sem https:// nem caminho, por exemplo prefeitura.sp.gov.br." (W01, regra 3). A recusa do servidor no envio vai ao campo a que se refere.
 
@@ -1018,8 +1372,8 @@ Pranchas: `aprovacao/documentos/proposta-*`. Uma tela só para acervo, envio e b
 
 | O que o W01 mostra | O que a tela mostra até lá | Volta quando |
 |---|---|---|
-| Vários sites, até 10, com apelido, "Adicionar site" e "Remover" (regras 1 a 5) | um site só, sem apelido (o manifesto guarda um domínio) | o manifesto aceitar uma lista, mudança que pede alterar o `AGENTS.md` e revisão de segurança (W01) |
-| Adicionar ou remover sites depois, em "Fontes" (regra 4) | o site é escolhido só na criação | houver a área "Fontes", que ainda não tem desenho |
+| Vários sites, até 10, com apelido, "Adicionar site" e "Remover" (regras 1 a 5) | um site só, sem apelido (o manifesto guarda um domínio) | o manifesto aceitar uma lista, mudança que pede alterar o `AGENTS.md` e revisão de segurança (W01). Desenhado em [vários sites](#varios-sites), item 12 |
+| Adicionar ou remover sites depois, em "Fontes" (regra 4) | o site é escolhido só na criação | entrar o cartão "Sites da apuração" em Documentos ([vários sites](#varios-sites), item 12) |
 
 ---
 
@@ -1055,7 +1409,7 @@ Sugestão da IA não é "a confirmar". "A confirmar" é o que uma pessoa marcou 
 |---|---|---|---|
 | Mapa | pessoa ou organização | nó de 200 px, de altura mínima 80, sem fundo, com borda 1 px tracejada `--theme-muted`. O ícone do tipo vem **vazado**: a forma sem preenchimento, com borda 2 px e desenho interno na cor do tipo (`--mapa-pessoa`, `--mapa-organizacao`; as bordas passam 3:1). Abaixo do nome, o selo "IA · sugestão" no lugar de "Pessoa · 3 documentos"; o tipo vai para o `aria-label` e para o painel | cartão da entidade na lista de ligações, sem fundo, com borda 1 px tracejada `--theme-muted`, a forma de 36 px vazada e o selo abaixo do nome |
 | Mapa | ligação | linha de 2 px `--theme-muted`, tracejado **10 6**, ponta arredondada (os outros tracejados são 6 6, "a confirmar", e 2 5, parcial ou não revisado). O rótulo mantém o fundo `--mapa-rotulo-fundo`, que é o do mapa e precisa cobrir a linha; a borda fica 1 px tracejada `--theme-muted` e o texto começa por "IA ·" ("IA · sócia") | linha da ligação com filete superior tracejado `--theme-muted` e o tipo começando por "IA ·" ("IA · sócia de Construtora Alfa"); a fonte em 14 `--theme-muted` |
-| Linha do tempo | acontecimento datado | marco de 36 px sem fundo, com borda 2 px tracejada `--theme-muted` e o ícone do tipo de data em `--theme-muted`. Cartão sem fundo, com borda 1 px tracejada `--theme-muted`, e o selo "IA · sugestão" antes da linha do tipo. O [selo de fonte](#selo-fonte) fica, porque a sugestão tem fonte. O trilho continua contínuo: ele liga datas, não afirma nada | marco de 32 px com o mesmo traço e cartão como no 1440 |
+| Linha do tempo | acontecimento datado | marco de 36 px sem fundo, com borda 2 px tracejada `--theme-muted` e o ícone do tipo de data em `--theme-muted`. Cartão sem fundo, com borda 1 px tracejada `--theme-muted`, e o selo "IA · sugestão" acima do título, na ordem em que o nome acessível o lê. O [selo de fonte](#selo-fonte) fica, porque a sugestão tem fonte. O trilho continua contínuo: ele liga datas, não afirma nada | marco de 32 px com o mesmo traço e cartão como no 1440 |
 | Hipóteses | hipótese | grupo próprio, "Sugestões da IA (2)" (título 16/600), entre a hipótese aberta e as fechadas. Cada uma é um cartão-botão de largura cheia, sem fundo, com borda 1 px tracejada `--theme-muted` e preenchimento 16 20: o enunciado em serifa 18, o selo e, em 14 `--theme-muted`, a evidência ("Contrato 041/2025, p. 1") | o mesmo grupo, em coluna, logo abaixo de "Nova hipótese" |
 
 **Onde aparecem.** No mapa e na linha do tempo, a sugestão ocupa o lugar que teria como item: no anel do mapa e na ordem das datas, para a pessoa ver o que ela muda no quadro. Ao lado da contagem do quadro vem ", 3 sugestões da IA" em 14 `--theme-muted`. A contagem some quando não há sugestão, e ela nunca entra na contagem de itens ("6 acontecimentos · 5 com documento" não muda). A legenda do mapa ganha o item "Sugestão da IA", com a linha 10 6 de exemplo. O "COMO LER" da linha do tempo ganha "Sugestão da IA: marco e cartão tracejados".
@@ -1165,7 +1519,7 @@ As regras do modelo (`scripts/evidencias.py`) aparecem antes do envio, sempre co
 
 <a id="alterado-por-pessoa"></a>
 
-**"Alterado por pessoa" (I1).** Quando uma pessoa muda um campo que veio da revisão da IA (papel, suporte ou natureza), o campo ganha, ao lado do rótulo, o ícone `sinal-corrigido` de 16 px e "alterado por Ana Lima", em 14/600 `--theme-warning`. É o mesmo sinal da célula corrigida das tabelas (W06). A linha "Da revisão da IA: sustentado" continua abaixo, para o valor da IA nunca sumir. A cabeça do cartão mostra "Alterado por pessoa", com o mesmo ícone e a mesma cor. Para a própria pessoa, o texto é "alterado por você".
+**"Alterado por pessoa" (I1).** Quando uma pessoa muda um campo que veio da revisão da IA (papel, suporte ou natureza), o campo ganha, logo abaixo dele, o ícone `sinal-corrigido` de 16 px e "alterado por Ana Lima", em 14/600 `--theme-warning`, e na linha seguinte, alinhado à esquerda, "Voltar ao da IA". É o mesmo sinal da célula corrigida das tabelas (W06). A linha "Da revisão da IA: sustentado" continua abaixo, para o valor da IA nunca sumir. A cabeça do cartão mostra "Alterado por pessoa", com o mesmo ícone e a mesma cor. Para a própria pessoa, o texto é "alterado por você".
 
 Fora do formulário, onde a evidência aparece (coluna da hipótese, painel da ligação, cartão do evento, painel da afirmação no caderno), a marca vai junto da fonte, em 14 `--theme-muted` com o ícone em `--theme-warning`: "Contrato 041/2025, p. 1 · alterado por Ana Lima · abrir o original". Cada campo alterado tem "Voltar ao da IA" ([link](#link) 14/600), que apaga a revisão humana e por isso pede confirmação (abaixo).
 
@@ -1222,7 +1576,7 @@ Sem esses campos, a tela não mostra a marca: ela não deduz nada que o registro
 
 ### Seletor comum de evidência (P47)
 
-Um componente só, aberto por "+ Ligar evidência" nos quatro formulários e por "Ligar outra evidência" no painel da afirmação do caderno (conferência do texto, P14.1). Ele nunca procura fora da apuração aberta.
+Um componente só, aberto por "+ Ligar evidência" nos quatro formulários e por "Ligar outra evidência" no painel da afirmação do caderno (conferência do texto, P14.1). Para o editor, abre só de leitura por "+ Sugerir uma evidência", no pedido de ajuste: "Sugerir esta" no lugar de "Ligar", sem os campos do vínculo ([fluxo do editor](#fluxo-editor), P54). Ele nunca procura fora da apuração aberta.
 
 **Moldura.** O seletor abre no mesmo painel ou camada do formulário, no lugar dele, com "‹ Voltar ao formulário" ([link](#link), 44 px) no topo. Ao abrir, o foco vai ao campo de busca. Ao voltar, vai a "+ Ligar evidência" ou ao cartão novo. No caderno, abre no painel da afirmação (340 px) com "‹ Voltar à afirmação".
 
@@ -1283,6 +1637,577 @@ Quando o acervo tem mais de um processo sobre a mesma matéria, a análise procu
 
 ---
 
+
+<a id="uso-onda4"></a>
+
+## Uso e confiança na Onda 4: vocabulário, sigilo, custo, editor, dossiê, primeiro uso, travas e sites
+
+> **Derivado, 27/11/2026, a pedido do Maestro (Onda 4, itens 3, 4, 7, 8, 9 e 10; depois, o A5 do salvamento, QUAL-06; em 28/11, os itens 12 e 13).** Parte do plano de lançamento (PROD-03, PROD-04, PROD-08, PROD-10, PROD-11 e CUS-02 do diagnóstico) e da decisão do dono D4 (a), de 20/11. Não há prancha. A aparência sai dos componentes acima, com os tokens de sempre, nos dois temas, medida em 1440 e 375 px (P11.1). Os textos vêm em português e inglês; o inglês entra em `interface/i18n_en.js`, com a chave no texto português exato. Os exemplos usam só dados sintéticos. O Lume faz a tela e a Viga, o servidor. Se o dono quiser outro desenho, vale o dele.
+
+<a id="vocabulario"></a>
+
+### Vocabulário: o que substitui "codex" (item 10, PROD-11)
+
+O texto da tela já não diz "Codex". O nome interno ainda aparece em quatro lugares que a pessoa vê: o endereço da área, o parâmetro da conversa no endereço, o destino do convidado depois de entrar e uma mensagem do recibo de cadastro. O vocabulário da Mesa é este, e nenhum texto novo usa outro:
+
+| Coisa | Na tela (pt) | Na tela (en) | Nunca na tela |
+|---|---|---|---|
+| A área de perguntas | "Perguntar" no menu; "Conversa com os documentos" no título | "Ask"; "Conversation with the documents" | "Codex", "agente", "chat" |
+| A sequência de perguntas e complementos sobre uma versão dos documentos | "conversa" | "conversation" | "sessão", "thread" |
+| O que a IA faz para responder uma pergunta (as seis etapas sobre a versão congelada) | "análise" ("Análise {id}") | "analysis" | "rodada", "execução", "turno" |
+| Os documentos congelados para a análise | "versão dos documentos" | "document version" | "corpus", "snapshot" |
+| O caso | "apuração" | "investigation" | "caso" em texto novo. Textos antigos com "caso" ("Conversas deste caso") ficam fora deste item |
+
+**Onde muda e o que fica no lugar:**
+
+| Lugar (achado com `grep -rn codex interface/ scripts/`) | Hoje | Passa a ser | Quem faz |
+|---|---|---|---|
+| Endereço da área: `interface/experiencia.js:81` (`routeFor`), `interface/app.js:486`, `:498`, `:874`, e a passagem para a área em `codex.js:662`, `continuidade.js:504`, `desktop.js:416`, `:470`, `formularios.js:585`, `piloto.js:31`, `:34`, `quadros.js:41` | `/?area=codex` | `/?area=conversa` | Lume |
+| Link "02" do caminho na página inicial: `interface/index.html:90` | `href="/?area=codex"`, `data-mesa-area="codex"` | `href="/?area=conversa"`, `data-mesa-area="conversa"` | Lume |
+| Parâmetro da conversa no endereço: `interface/experiencia.js:5` (`routeIds`) e `:85` | `&codex-conversa=ID` | `&conversa=ID` | Lume |
+| Destino do convidado depois de entrar: `scripts/autorizacao.py:286`, documentado em `docs/CONTRATOS_ENTREGA.md:93` | `/?area=codex[&caso=X]` | `/?area=conversa[&caso=X]` | Viga |
+| Mensagem do recibo quando falta o leitor de PDF: `scripts/extrair_pdf.py:184` | "pypdf indisponivel neste Python; instalar as dependencias de requirements.txt ou usar o runtime do Codex." | "A leitura de PDF não está disponível neste servidor. Peça a quem administra a Mesa para instalar as dependências de `requirements.txt`." / "PDF reading is not available on this server. Ask whoever runs the Mesa to install the dependencies in `requirements.txt`." | Viga (texto), Lume (inglês) |
+
+**Endereços antigos continuam abrindo.** `?area=codex` abre a área Conversa e `&codex-conversa=ID` abre a conversa, do mesmo jeito que `?area=cadastro` já abre Documentos (`interface/app.js:472`). Depois de abrir, a barra de endereço passa a mostrar o endereço novo, sem criar entrada nova no histórico (`replaceState`). Favoritos, convites e links colados em notas antigas não quebram.
+
+**O que não muda,** porque a pessoa não vê ou porque mudar quebraria o que está guardado:
+
+- os identificadores do HTML e do CSS (`#area-codex`, `#codex-form`, `#codex-fontes` e os demais), o arquivo `interface/codex.js` e as chaves do navegador;
+- as rotas `/api/codex-*` e os nomes das operações na matriz de permissões (`scripts/autorizacao.py`, `scripts/rotas_contas.py:33`);
+- os arquivos dentro de cada análise (`saidas/codex_execucao.json`, `saidas/codex_fluxo_estado.json`) e os módulos `scripts/codex_apuracao.py` e `scripts/fluxo_codex.py`. As análises antigas ficam como foram congeladas. Quando a exportação (item 7) incluir esses arquivos, a lista de arquivos da exportação os chama de "Registro da análise" / "Analysis record" e "Estado das etapas" / "Stage status", com o nome do arquivo ao lado.
+
+**Fora de `interface/`, para a Documentação:** "Perguntar ao Codex" e `?area=codex` nos guias (`docs/INTERFACE_PESQUISA.md:21` e o que mais o `grep -rn "Codex\|area=codex" docs/` achar, exceto onde o texto fala do agente de chat Codex, que é outra coisa: o modo de operação pelo agente, do `AGENTS.md`).
+
+---
+
+<a id="aviso-sigilo"></a>
+
+### Aviso de sigilo no cadastro (item 9, PROD-03, D4 a)
+
+O Vlado não guarda sigilo de fonte no lançamento (D4, opção a). O aviso diz isso antes do primeiro envio e fica no rodapé do cadastro depois. Ele não promete o que a Mesa não faz: não fala em cifra, anonimização nem "dados protegidos". Os fatos vêm de `docs/DADOS_NA_INFERENCIA.md`; se o código mudar o que vai ao provedor, o texto muda junto.
+
+**Onde aparece.**
+
+| Lugar | Quando | Forma |
+|---|---|---|
+| [Documentos](#documentos) e passo 2 da [Nova apuração](#nova-apuracao), acima da área de envio | a pessoa ainda não confirmou o aviso nesta apuração | aviso forte, com confirmação (abaixo) |
+| Rodapé de Documentos, abaixo da lista (ou da área de envio, se a apuração estiver vazia) | sempre, para quem pode enviar documentos | linha curta e link para o detalhe |
+| Entrar e convite | já existem ([entrar](#entrar), rodapé; [aceitar convite](#aceitar-convite), aviso de teste) | ficam como estão |
+
+**Aviso forte, antes do primeiro envio.** Bloco nas cores de aviso, como o de [limite atingido](#estados): fundo `--theme-warning-bg`, borda 1 px `--theme-warning-line`, raio 12, preenchimento 16 20, coluna com intervalo de 10, até 720 px. Sinal "!" e título em `--theme-warning`; o resto em `--theme-text`. Não é erro: nada de cor de perigo.
+
+- **Título** (16/600): "Use só documentos públicos" / "Use public documents only"
+- **Texto** (16): "O Vlado está em teste e não guarda sigilo de fonte. Quando alguém faz uma pergunta, partes dos documentos vão ao provedor de IA ({provedor}) para análise. Não envie material vazado, sob segredo de justiça ou que identifique uma fonte protegida." / "Vlado is in testing and does not protect source confidentiality. When someone asks a question, parts of the documents are sent to the AI provider ({provedor}) for analysis. Do not upload leaked material, documents under court seal or anything that identifies a protected source."
+- **Três grupos**, cada um com rubrica 14/600 e lista em 14, intervalo de 4:
+  - "Vai ao provedor, só quando alguém pergunta" / "Sent to the provider, only when someone asks":
+    - "a pergunta e os complementos" / "the question and follow-ups";
+    - "trechos do texto extraído que a IA pede para ler; numa apuração longa, pode ser boa parte do acervo" / "passages of the extracted text the AI asks to read; in a long investigation this can be much of the collection";
+    - "imagens de páginas, quando a IA precisa ver uma tabela, uma digitalização ou uma assinatura, e imagens avulsas inteiras" / "page images, when the AI needs to see a table, a scan or a signature, and standalone images in full";
+    - "os nomes dos arquivos: renomeie antes de enviar se o nome revelar o assunto" / "file names: rename files before uploading if the name reveals the subject";
+    - "as observações e diligências que você escolher levar à pergunta" / "the notes and follow-up tasks you choose to include in the question".
+  - "Não vai" / "Not sent":
+    - "nada no cadastro, na leitura por OCR e na busca, que são feitos no servidor da Mesa" / "nothing during upload, OCR or search, which run on the Mesa server";
+    - "as notas do Caderno" / "Notebook notes";
+    - "documentos de outras apurações" / "documents from other investigations";
+    - "contas, senhas e chaves de API" / "accounts, passwords and API keys".
+  - "Onde ficam os originais" / "Where the originals are kept":
+    - "no servidor da Mesa, na pasta desta apuração, sem cifra; quem administra o servidor tem acesso, e eles entram nas cópias de segurança" / "on the Mesa server, in this investigation's folder, unencrypted; whoever runs the server can access them, and they are included in backups";
+    - "o que vai ao provedor fica guardado lá pelas regras da conta do provedor, não do Vlado" / "what is sent to the provider is kept under the provider account's rules, not Vlado's".
+- **Confirmação:** caixa de seleção de 20 px (`accent-color: --theme-accent`, como no [Caderno](#caderno)), rótulo em 16: "Confirmo que os documentos desta apuração são públicos ou sintéticos." / "I confirm that the documents in this investigation are public or synthetic."
+
+**A pessoa confirma.** Sem a caixa marcada, a área de envio fica desabilitada: borda e texto em `--theme-muted`, `aria-disabled="true"`, e no lugar de "Arraste arquivos para cá" vem "Confirme acima que os documentos são públicos ou sintéticos para enviar." / "Confirm above that the documents are public or synthetic to upload." Quem clica na área desabilitada recebe a mesma frase num `role="status"`, e o foco não pula para a caixa.
+
+- Vale **por pessoa e por apuração**. Quem confirmou numa apuração não confirma de novo nela. Outra pessoa da equipe, ou outra apuração, pede a sua confirmação. Os lotes seguintes não pedem de novo.
+- Marcada a caixa e aceito o primeiro lote, o aviso forte sai e fica só o rodapé. Antes do envio, a caixa marcada não grava nada: na Nova apuração, nada é criado antes do primeiro envio, e sair desmarca.
+- O servidor guarda a confirmação com o primeiro lote da pessoa: conta, data e hora, e a versão do texto do aviso (`aviso_sigilo`, começando em `1`). Se a versão mudar, o aviso forte volta para todos, com o texto novo. A tela não guarda a confirmação no navegador.
+- A natureza do lote ("Documentos públicos" ou "Materiais sintéticos", do passo 1 e do envio) continua como hoje. Ela diz o que o lote é; a confirmação diz que a pessoa leu o aviso.
+
+**Rodapé do cadastro.** Em 14 `--theme-muted`, filete superior 1 px `--theme-line`, preenchimento 12 0: "Só documentos públicos. Ao perguntar, trechos, imagens de páginas e nomes de arquivo vão ao provedor de IA." / "Public documents only. When you ask a question, passages, page images and file names are sent to the AI provider." Ao lado, o `summary` de um `<details>` com cara de [link](#link), "O que vai e o que não vai" / "What is and isn't sent", que abre logo abaixo os três grupos do aviso forte, sem a caixa. No celular, o link vai para a linha de baixo.
+
+**{provedor}.** O nome exibido do provedor configurado ("Anthropic" ou "OpenAI"), o mesmo que a Mesa já mostra no estado da conexão. Sem ele, "ao provedor de IA para análise" / "to the AI provider for analysis", sem parênteses.
+
+| Estado | Aparência | Origem |
+|---|---|---|
+| Padrão | aviso forte acima da área de envio até a confirmação; depois, só o rodapé | derivado (D4 a) |
+| Foco | anel na caixa de seleção e no `summary` do rodapé | regra geral |
+| Ocupado | não se aplica: a confirmação vai com o lote e segue o envio por arquivo | — |
+| Erro | o servidor recusa o lote sem a confirmação (`aviso_sigilo_pendente`, 400): o aviso forte volta com a caixa desmarcada e, acima dela, "Confirme o aviso para enviar estes documentos. Nada foi cadastrado." / "Confirm the notice to upload these documents. Nothing was registered." em `--theme-danger` | W11, regra 4 |
+| Desabilitado | a área de envio, até a confirmação | derivado |
+| Vazio | não se aplica | — |
+| Sem poder enviar | convidado e quem não cadastra documentos não veem o aviso nem o rodapé, porque não há área de envio | derivado |
+
+**Para a Viga.** O cadastro pela Mesa aceita o lote só com a confirmação da pessoa naquela apuração e grava conta, data e hora e versão do aviso. O estado da apuração diz à tela se a pessoa já confirmou e qual é a versão atual. O cadastro pela linha de comando (`scripts/cadastrar_documentos.py`) não muda: é o modo do agente de chat, que segue o `AGENTS.md`.
+
+---
+
+<a id="custo-pergunta"></a>
+
+### Custo da pergunta em reais (item 4, CUS-02, W03 regra 3)
+
+Hoje a tela mostra tokens ("Uso da API · etapa: entrada 1200, saída 300, cache 0 tokens", `interface/codex.js:521`) e nenhum valor antes de enviar. O servidor já converte cada chamada para reais (`scripts/custo.py`, câmbio e preços em `precos_modelos.json`) e manda o valor no evento `uso` (`custo_brl`, `scripts/codex_apuracao.py:1277`). A regra do W03 é: estimativa antes, gasto durante, valor depois, sempre em reais. O cartão da cota ([barra lateral](#barra-lateral); no celular, o cabeçalho) continua sendo o único lugar do saldo. O custo da pergunta fica junto do compositor e da resposta, e a cota se atualiza sozinha ao fim de cada chamada.
+
+**Formato.** Reais no formato brasileiro nos dois idiomas, com a função `reais()` de `interface/conta.js:77`: "R$ 1,32". A cobrança é em reais, então o inglês também diz "R$ 1,32". Faixa com o símbolo uma vez só: "R$ 0,90 a 1,40" / "R$ 0,90 to 1,40". Valor abaixo de um centavo: "menos de R$ 0,01" / "less than R$ 0,01". Os tokens saem da lista de atividades e ficam em "Detalhes técnicos", dentro do registro da análise.
+
+**1. Antes de enviar: a estimativa, no compositor.** Linha abaixo do campo, em 14 `--theme-muted`, já prevista no [compositor](#compositor): "Custo estimado: R$ 0,90 a 1,40 · trechos vão ao provedor de IA" / "Estimated cost: R$ 0,90 to 1,40 · passages are sent to the AI provider". No desktop, a mesma linha fica abaixo da área de texto do formulário da pergunta (`#codex-form`). A estimativa aparece quando a área de pergunta abre, sem esperar o texto, e não muda enquanto a pessoa digita.
+
+| Caso | Texto (pt / en) |
+|---|---|
+| Pergunta nova, com histórico | "Custo estimado: R$ 0,90 a 1,40 · trechos vão ao provedor de IA" / "Estimated cost: R$ 0,90 to 1,40 · passages are sent to the AI provider" |
+| Complemento numa conversa | "Custo estimado do complemento: R$ 0,40 a 0,80 · …" / "Estimated cost of the follow-up: R$ 0,40 to 0,80 · …" |
+| Sem histórico suficiente | "Custo estimado: R$ 0,90 a 1,40, pelos preços do modelo (ainda sem perguntas para comparar) · …" / "Estimated cost: R$ 0,90 to 1,40, from the model's prices (no earlier questions to compare yet) · …" |
+| A faixa passa do saldo, mas o mínimo cabe | a linha vira aviso, 14/600 `--theme-warning` com o sinal "!": "! Custo estimado: R$ 0,90 a 1,40, mais do que resta na sua cota. A análise pode parar no meio." / "! Estimated cost: R$ 0,90 to 1,40, more than is left in your quota. The analysis may stop partway." "Enviar" continua disponível |
+| O saldo não cobre o mínimo | o servidor já recusa antes de começar: bloco "[Limite atingido](#estados)" acima do compositor, com campo e "Enviar" desabilitados, como no [compositor](#compositor) |
+| Chave própria da redação | "Custo estimado: R$ 0,90 a 1,40, pago pela chave da redação · …" / "Estimated cost: R$ 0,90 to 1,40, paid with the newsroom's key · …" (a cota da pessoa continua valendo, P40 b) |
+| Sem estimativa (servidor não respondeu, ou modo sem custo) | a linha fica só com "Trechos vão ao provedor de IA" / "Passages are sent to the AI provider". Nunca "R$ 0,00" |
+
+A estimativa não promete: é uma faixa, e o texto diz "estimado". A análise para quando o gasto passa de um teto, como já faz o servidor, e o que já foi feito fica guardado.
+
+**2. Durante: o gasto até agora, no bloco de progresso.** Junto das seis etapas e do "Parar" ([resposta no celular](#resposta-celular), estado ocupado), em 14 `--theme-muted`, alinhado à direita da etapa no desktop e abaixo dela no celular: "Gasto até agora: R$ 0,48" / "Spent so far: R$ 0,48". Atualiza a cada evento `uso`, somando `custo_brl`. Não é região viva: o leitor de tela ouve a etapa, não cada centavo.
+
+**3. Depois: o valor da análise.** Na linha de execução da resposta, já prevista: "Leu 12 documentos em 1 min 48 s · R$ 1,32" / "Read 12 documents in 1 min 48 s · R$ 1,32". O mesmo valor vai:
+
+- à lista de análises e ao painel "O que já foi feito e o que falta", depois da data, no formato que a lista já usa: "· R$ 1,32";
+- ao cartão da cota, que se atualiza ao fim da análise sem recarregar a página;
+- quando a análise parou por teto, por erro ou por "Parar": "Parou na etapa 4 de 6 · R$ 0,95 até aqui" / "Stopped at stage 4 of 6 · R$ 0,95 so far".
+
+Quem vê o valor: quem fez a pergunta e quem vê a conversa veem o custo daquela análise, porque ele é parte do registro da apuração. O saldo continua só no cartão da cota de cada pessoa, e a frase de teto atingido na conversa nunca leva número (`estouro`, `scripts/custo.py`).
+
+| Estado | Aparência | Origem |
+|---|---|---|
+| Padrão | estimativa no compositor, gasto no progresso, valor na linha de execução | W03, regra 3 |
+| Foco | não se aplica: as linhas de custo são texto, sem controle | — |
+| Ocupado | antes da estimativa chegar, a linha mostra só "Trechos vão ao provedor de IA", sem esqueleto | derivado |
+| Erro | sem valor gravado para uma análise antiga: a linha de execução fica sem o valor, sem "R$ 0,00" | derivado |
+| Desabilitado | cota esgotada: "Limite atingido" acima do compositor, como hoje | W11, regra 7 |
+| Vazio | análise antiga sem custo registrado: sem valor | derivado |
+
+**Para a Viga.** A tela precisa de três coisas que o servidor ainda não manda:
+
+- **A estimativa,** numa rota de leitura da apuração (ou no estado da conversa): `{minimo_brl, maximo_brl, base}`, com `base` em `historico` ou `precos`, e o tipo (`pergunta` ou `complemento`). Proposta de cálculo: com três ou mais análises concluídas do mesmo tipo e do mesmo modelo nesta apuração, a faixa vai do percentil 25 ao 75 do custo das últimas 20. Sem isso, a faixa sai dos preços do modelo, entre `estimativa_minima_tokens` e um novo `estimativa_tipica_tokens` em `precos_modelos.json`, medido no ensaio (`docs/VERIFICACAO.md`). Só conta o histórico da própria apuração, para não expor o gasto de outra redação.
+- **O valor da análise,** no registro dela (`custo_micro_brl` já está em `ctx['meta']`), lido pela lista de análises e pelo painel de retomada.
+- **O saldo da pessoa** junto da estimativa, só para decidir o aviso "pode parar no meio". A tela não mostra esse número fora do cartão da cota.
+
+---
+
+<a id="fluxo-editor"></a>
+
+### Fluxo do editor: conferir e comentar sem administrar (item 3, PROD-04)
+
+O papel já existe (contrato de contas, 2.4; `testes/fixtures/capacidades_por_papel.json`). O editor vê as apurações em que foi incluído, lê tudo, pergunta, confere achados, escreve no caderno, nos quadros e nas diligências e **marca afirmação do texto como revisada**, o que o repórter não faz (decisão 7, P27: quem apurou não revisa a própria matéria). Ele não cria apuração, não envia documentos, não inclui pessoas, não manda nada para a lixeira e não administra a redação. Este item desenha o caminho dele pela Mesa: o que muda em cada tela e como o comentário dele chega ao repórter. Nos exemplos, Ana Lima é a editora e Rui Castro, o repórter.
+
+**No texto da matéria, o editor só comenta (P54).** O dono decidiu pelo W04: o editor "vê e comenta sem alterar o texto: sem 'Escrever', sem 'Reescrever a frase'" ([caderno](#caderno), estado "Editor"), na tela e no servidor. Desde 46eae0f, `redacao-criar`, `redacao-nova-versao` e `redacao-vincular` são do dono e do repórter (contrato de contas, 5.12); o editor recebe 403 nas três. A tela do editor não mostra "Escrever", "Reescrever a frase", "Nova versão" nem "Ligar outra evidência" na nota do texto da matéria. Ele continua escrevendo nas outras notas do caderno. A separação entre quem escreve e quem revisa é o que dá valor à revisão.
+
+**Comentar é a revisão com observação.** O comentário do editor não é um recurso novo: é a revisão humana que a conferência do texto já grava (`redacao-revisar`, com `decisao` e `observacao_revisao` de até 500 caracteres, `scripts/conferencia_redacao.py:401`). As três decisões ficam com nomes de redação na tela:
+
+| Decisão (`decisao`) | Botão (pt / en) | Observação | O que o repórter vê |
+|---|---|---|---|
+| `conferida_no_original` | "Marcar como revisada por mim" / "Mark as reviewed by me" (principal) | opcional | o sinal "revisada" e "Ana Lima marcou como revisada hoje, às 14h40" / "Ana Lima marked this as reviewed today at 14:40" |
+| `precisa_de_ajuste` | "Pedir ajuste" / "Request a change" (secundário) | **obrigatória na tela**: "Diga o que ajustar" / "Say what to change", até 500 | o bloco de pedido, abaixo |
+| `sem_suporte_suficiente` | "Sem suporte suficiente" / "Not enough support" (secundário) | **obrigatória na tela**: "Diga o que falta" / "Say what is missing", até 500 | o bloco de pedido, abaixo |
+
+O servidor aceita observação vazia; a tela pede o texto nas duas últimas porque um pedido sem motivo não ajuda quem vai corrigir. Erro junto ao campo: "Falta o motivo. Diga ao repórter o que ajustar." / "The reason is missing. Tell the reporter what to change."
+
+**Sugerir uma evidência.** No "Pedir ajuste" e no "Sem suporte suficiente", abaixo do campo do motivo, um link de 44 px "+ Sugerir uma evidência" / "+ Suggest evidence" (opcional) abre o [seletor comum](#seletor-evidencia) no painel da afirmação, com "‹ Voltar ao pedido" / "‹ Back to the request". É o mesmo seletor, só de leitura: busca, filtra e abre o original, mas o resultado aberto troca "Ligar" por "Sugerir esta" / "Suggest this" e não mostra os campos do vínculo. Escolher não liga nada: o seletor fecha, a sugestão entra no pedido como cartão compacto (a citação em serifa 16, a fonte em 14 `--theme-muted`, "Tirar a sugestão" / "Remove suggestion" em [link](#link)) e o foco vai a ela, com `role="status"`: "Evidência sugerida. Quem liga é o repórter." / "Evidence suggested. The reporter links it." Uma sugestão por pedido. Quem liga é o repórter, pelo "Ligar outra evidência" dele (abaixo).
+
+**Bloco de pedido**, no painel da afirmação, acima de "Evidência ligada": fundo `--theme-warning-bg`, borda 1 px `--theme-warning-line`, raio 12, preenchimento 12 14, intervalo de 6. Título 14/600 `--theme-warning` com o sinal "!": "! Ana Lima pediu ajuste" / "! Ana Lima requested a change" ou "! Ana Lima: sem suporte suficiente" / "! Ana Lima: not enough support". Abaixo, a observação entre aspas em 16 `--theme-text` e, em 14 `--theme-muted`, a data ("hoje, às 15h02" / "today at 15:02"). Com sugestão, entra embaixo "Evidência sugerida" / "Suggested evidence" (14/600 `--theme-muted`) com a citação, a fonte e "abrir o original"; para o repórter, mais um secundário de 44 px "Ligar a sugerida" / "Link the suggested one", que abre o seletor já com ela aberta e "Ligar" pronto. Ligar continua sendo dele, com os campos do vínculo à vista. A afirmação no texto ganha o sinal de exagero ("! ajuste pedido" / "! change requested"), com traço e texto, nunca só cor (W04). O pedido sai quando o editor marca a afirmação como revisada, na versão nova do texto.
+
+**Tela por tela.**
+
+| Tela | O que o editor vê | O que pode fazer | O que não aparece |
+|---|---|---|---|
+| Visão geral | as apurações em que foi incluído; [Seu próximo passo](#proximo-passo) aponta a revisão: "3 afirmações esperam a sua revisão em Transporte escolar." / "3 claims are waiting for your review in Transporte escolar." com "Revisar o texto" / "Review the text"; o cartão de contagem "A revisar" / "To review" | abrir a apuração, revisar, perguntar | "Nova apuração" e "Adicionar documentos" |
+| Documentos | o acervo, a busca e os originais | buscar, abrir original, comparar | a área de envio, o [aviso de sigilo](#aviso-sigilo), "Ler com OCR" e "Preparar PDFs" |
+| Perguntar | as conversas da equipe na apuração | perguntar e complementar, com o [custo](#custo-pergunta) na cota dele | "Encerrar Mesa" e a configuração da IA |
+| Conferir (achados) | os achados e a revisão da IA | conferir no original, registrar observação | — |
+| Quadros | os quadros | criar, editar, confirmar e descartar sugestões, como o repórter | — |
+| Caderno, nota do texto da matéria | abre no modo "Conferir afirmações", com a fila "A revisar (3)" / "To review (3)" no topo do texto | navegar pela fila ("Próxima a revisar" / "Next to review"), abrir o original, as três decisões, sugerir uma evidência no pedido | "Escrever", "Reescrever a frase", "Nova versão" e "Ligar outra evidência" (W04, P54) |
+| Caderno, outras notas | as notas | escrever e editar | — |
+| Pedidos e prazos | as diligências | criar, atualizar, responder | — |
+| Barra lateral e Minha conta | as áreas de sempre, a cota dele | a própria conta, o segundo fator (obrigatório para editor no `piloto`, P27) | Equipe, Configurações da redação e lixeira |
+
+**A fila "A revisar".** Afirmações da versão atual sem revisão humana, mais as que pediram ajuste e já têm versão nova, na ordem do texto. Na nota, um contador em pílula ao lado do título: "3 a revisar" / "3 to review". "Próxima a revisar" seleciona a seguinte e leva o foco a ela; na última, "Nada mais a revisar nesta versão." / "Nothing left to review in this version." em `role="status"`. Uma afirmação revisada por outra pessoa sai da fila do editor.
+
+**O lado do repórter.** Na Visão geral de quem escreveu a nota, o próximo passo passa a ser "Ana Lima pediu ajuste em 2 afirmações de Transporte escolar." / "Ana Lima requested changes to 2 claims in Transporte escolar." com "Ver os pedidos" / "See the requests", que abre a nota com a primeira afirmação pedida selecionada. O repórter ajusta pela "Nova versão", como hoje (fase 10), e liga a evidência sugerida, se quiser, por "Ligar a sugerida" ou pelo "Ligar outra evidência". Ele não responde no bloco: a resposta é o texto novo, e o editor revisa de novo. Uma versão nova não fecha o pedido; só a revisão do editor fecha (46eae0f).
+
+| Estado | Aparência | Origem |
+|---|---|---|
+| Padrão | tabela acima | contrato de contas, 2.4; W04 |
+| Foco | anel em cada decisão; "Próxima a revisar" leva o foco à afirmação | regra geral |
+| Ocupado | a decisão escolhida vira "Registrando…" / "Saving…"; as outras ficam desabilitadas | W11, regra 2 |
+| Erro | o texto mudou enquanto o editor revisava (a recusa por `anterior_sha256`): "O texto mudou desde que você abriu. Confira a versão nova antes de revisar." / "The text changed since you opened it. Check the new version before reviewing." com "Abrir a versão nova" / "Open the new version"; a observação digitada fica no campo | W11, regra 4 |
+| Desabilitado | repórter: as três decisões não aparecem; no lugar, "A revisão é de um editor ou do dono da redação." / "Review is done by an editor or the newsroom owner." em 14 `--theme-muted` | contrato de contas, decisão 7 |
+| Vazio | fila vazia: "Nenhuma afirmação a revisar nesta versão." / "No claims to review in this version." | W11, regra 1 |
+
+**Para a Viga.** A tela precisa saber, por apuração, quantas afirmações da versão atual esperam revisão e quantas têm pedido de ajuste aberto, para a Visão geral do editor e do repórter. Hoje isso só sai abrindo cada nota. O pedido "aberto" é a última revisão `precisa_de_ajuste` ou `sem_suporte_suficiente` de uma afirmação sem revisão `conferida_no_original` depois dela. (Feito em 46eae0f: `redacao-pendencias` e `pedido_aberto` em `redacao-conferir`.)
+
+**Para o Prumo.** A sugestão precisa de um campo opcional no `redacao-revisar`, só nas decisões de pedido: `evidencia_sugerida`, a referência do destino como o seletor a devolve (achado da análise ou trecho do caderno, desta apuração), sem papel, suporte nem natureza, porque não é vínculo. Ela volta no `pedido_aberto`. O servidor confere que o destino é da apuração aberta e recusa a sugestão em `conferida_no_original`. Sem o campo, a tela não mostra "+ Sugerir uma evidência" e o editor descreve a evidência no motivo.
+
+---
+
+<a id="dossie"></a>
+
+### Dossiê de verificação (item 7, PROD-08, requisitos R-DOS-1 a 11 da Lupa)
+
+O dossiê responde a três perguntas de quem defende a matéria diante de notificação ou processo: de onde veio cada afirmação, se a prova é a mesma que o jornal recebeu e se o jornal foi diligente antes de publicar, inclusive ouvindo o outro lado (STF, Tema 995; ADIs 6.792 e 7.055). Os requisitos são os da Lupa (`07-dossie-verificacao.md`, Onda 4); esta seção diz como eles aparecem na tela e no PDF. O dossiê não é parecer jurídico. Ele sai em segundos, do estado salvo, sem chamar a IA (R-DOS-10), porque na ação de direito de resposta o veículo tem 24 horas para explicar a recusa (Lei 13.188, art. 6º).
+
+**Duas versões, dos mesmos dados (R-DOS-7).**
+
+| Versão | Para quem | O que leva a mais | Quem gera | Quando pode |
+|---|---|---|---|---|
+| "Interno" / "Internal" | editor e advogado | os pedidos de ajuste do editor, as justificativas com o texto inteiro, o hash dos documentos de fonte protegida; no pacote, as saídas da IA e os registros das análises | quem exporta o caderno (`caderno-exportar`) | sempre que a nota tiver afirmações; antes da publicação registrada, sai marcado "Antes da publicação" |
+| "Para entrega" / "For delivery" | notificante, juízo ou terceiros | o anexo E, com cada tarja | editor e dono | com a publicação registrada e sem afirmação bloqueante (abaixo) |
+
+**O que a nota do texto precisa ter.** Cada afirmação tem campos obrigatórios. A que não os tem aparece no dossiê como "Incompleta" / "Incomplete", com o que falta, e nunca some. Na nota do texto, ao lado do contador "3 a revisar" do [fluxo do editor](#fluxo-editor), uma pílula "5 incompletas para o dossiê" / "5 incomplete for the dossier" abre a lista. No painel da afirmação, abaixo de "Evidência ligada", entram quatro blocos novos:
+
+- **Tipo de enunciado (R-DOS-3)**, lista obrigatória: "Fato documentado" / "Documented fact", "Alegação atribuída" / "Attributed claim" (com "Quem disse" / "Who said it"), "Inferência da reportagem" / "Reporting inference", "Cálculo" / "Calculation" (com fórmula, operandos ligados a evidências e unidade) e "Opinião ou análise" / "Opinion or analysis". Opinião não precisa de documento, mas precisa estar marcada. A natureza de cada evidência (Declaração documental, Alegação atribuída, Inferência, Pendência) continua como está: ela diz a força da prova; o tipo diz o que a frase publicada é.
+- **Outro lado (R-DOS-5)**: "Outro lado" / "Other side", com os contatos ligados a esta afirmação. Cada contato: quem foi procurado, data e hora, canal, prazo dado, resposta (literal ou "resumo" / "summary", marcado), "Sem resposta até {data}" / "No reply by {date}" e como a resposta entrou na matéria. O contato é registrado uma vez em [Pedidos e prazos](#pedidos-e-prazos), como pedido do tipo "Outro lado" / "Other side", e ligado a quantas afirmações couber: a mesma pessoa costuma responder a várias. Sem contato: "Sem registro de busca do outro lado." / "No record of seeking the other side." e "Ligar um contato" / "Link a contact".
+- **Conferência do OCR (R-DOS-6)**: no cartão de cada evidência cujo trecho veio de página lida por OCR, o botão secundário "Conferi este trecho no original" / "I checked this passage against the original", que vira "Conferido no original por Ana Lima em 26/11" / "Checked against the original by Ana Lima on 26/11". Sem conferência, o dossiê diz "OCR não conferido" / "OCR not checked".
+- **Justificativa sem documento**, só para editor e dono, quando o estado é "sem suporte documental": lista com "Fonte protegida" / "Protected source", "Fato notório" / "Common knowledge", "Opinião" / "Opinion" e "Entrevista gravada sob guarda" / "Recorded interview in safekeeping", e o motivo em texto, até 500.
+
+Na nota do texto, o botão secundário "Registrar a publicação" / "Record publication" (R-DOS-2) pede o texto final colado, a URL e a data e hora em que saiu. O Vlado liga cada afirmação ao trecho publicado; a que não aparecer no texto publicado sai do dossiê e fica no caso. No cadastro, cada lote ganha o campo "Origem" / "Source" (R-DOS-1): "Download (URL)", "Resposta de LAI (protocolo)" / "FOI response (reference)", "Remetente institucional" / "Institutional sender" ou "Entregue por fonte protegida" / "Delivered by a protected source".
+
+**Onde se pede.** "Exportar", na nota do texto ([caderno](#caderno)), e "Exportar apuração" ([cabeçalhos](#cabecalhos)) abrem "Dossiê de verificação" / "Verification dossier" num [diálogo](#dialogo):
+
+1. As duas versões em botões de opção, com a linha de resumo em 14 `--theme-muted`: "Versão 3 do texto · publicado em 25/11 · 24 afirmações, 5 incompletas" / "Text version 3 · published on 25/11 · 24 claims, 5 incomplete" e, se houver, "Último: interno, 26/11, 16h20, por Ana Lima" / "Latest: internal, 26/11, 16:20, by Ana Lima".
+2. Na de entrega:
+   - "Para quem vai" / "Recipient", obrigatório (R-DOS-11);
+   - **bloqueio:** enquanto houver afirmação publicada sem suporte documental e sem justificativa, o "Gerar" fica desabilitado, com "2 afirmações sem suporte e sem justificativa impedem a entrega." / "2 claims without support or justification block delivery." e a lista, cada uma com "Justificar" / "Justify";
+   - **fonte protegida:** uma linha por afirmação apoiada em documento de fonte protegida, com a caixa "Incluir o hash na entrega" / "Include the hash in the delivery", desmarcada. Marcar é decisão do editor, por afirmação, e entra no anexo E. A imagem e o arquivo desse documento nunca vão;
+   - **tarjas:** "Tarjas automáticas: 3 CPFs, 1 endereço." / "Automatic redactions: 3 CPF numbers, 1 address." com "Revisar as tarjas" / "Review redactions", em que o editor pode desfazer cada uma, com motivo.
+3. "Gerar" / "Generate" (principal). Pronto: "Baixar PDF" / "Download PDF" e "Baixar pacote (ZIP)" / "Download package (ZIP)", e o SHA-256 do PDF e do pacote em fonte monoespaçada.
+
+**O que o PDF traz.** A4 retrato, margens de 20 mm, texto preto sobre branco, cinza só em filetes. Nenhum estado depende de cor: cada um tem sinal e palavra. O recorte do original sai nas cores do original. Cabeçalho de toda página: "Dossiê de verificação · interno · versão 2 · {título}" / "Verification dossier · internal · version 2 · {title}"; a de entrega diz "para entrega" / "for delivery". Rodapé: "Página 3 de 12 · gerado em 27/11/2026, 19h20 UTC (16h20 em Brasília)" / "Page 3 of 12 · generated on 27/11/2026, 19:20 UTC (16:20 Brasília time)". Toda data e hora sai em UTC e no horário local. Rótulos no idioma de quem gerou; textos da matéria e das fontes como estão.
+
+1. **Capa.**
+   - Identificação: título, veículo e autores informados, URL, data e hora da publicação e SHA-256 do texto publicado; apuração, análises usadas com o `snapshot_sha256` de cada uma e a versão dos documentos; versão do Vlado e dos prompts; modelo "como informado no registro da análise" / "as recorded in the analysis"; versão e número do dossiê; responsável editorial e quem gerou. Antes da publicação registrada: "Antes da publicação: texto da versão 3 na Mesa, não o publicado." / "Before publication: text version 3 in the Mesa, not the published text."
+   - Resumo da apuração: a pergunta, os documentos (quantos, de que tipo, de que origem), as páginas lidas e as conferidas em imagem, as afirmações por estado e as buscas do outro lado com as respostas: "24 afirmações: 17 sustentadas, 3 com suporte parcial, 2 sem suporte documental, 2 apoiadas em fonte protegida. Outro lado: 4 procurados, 3 responderam." / "24 claims: 17 supported, 3 partly supported, 2 without documentary support, 2 resting on a protected source. Other side: 4 contacted, 3 replied."
+   - Declarações fixas, em caixa com filete, sempre presentes:
+     - "O hash SHA-256 prova que o arquivo não mudou desde o recebimento no Vlado, na data indicada. Não prova que o documento é autêntico, quem o produziu nem que ele existia antes dessa data." / "The SHA-256 hash proves the file has not changed since Vlado received it, on the date shown. It does not prove the document is authentic, who produced it, or that it existed before that date."
+     - "As datas e horas são registradas pelo servidor do Vlado. Não há, nesta versão, carimbo do tempo de terceiro." / "Dates and times are recorded by the Vlado server. This version has no third-party timestamp."
+     - "Páginas marcadas como OCR foram lidas por reconhecimento automático, sujeito a erro. A imagem do original acompanha cada trecho citado." / "Pages marked as OCR were read by automatic recognition, which can make mistakes. An image of the original accompanies every quoted passage."
+     - "A revisão feita por inteligência artificial não é humana nem independente. A conferência por pessoa está marcada em cada afirmação." / "Review by artificial intelligence is neither human nor independent. Checking by a person is marked on each claim."
+     - "A ausência de um dado nas buscas não prova que ele não exista no acervo ou fora dele." / "Not finding something in the searches does not prove it is absent from the collection or elsewhere."
+     - Com votos no acervo: "Votos, relatórios e pareceres citados exprimem a posição de quem os assina. Só a decisão colegiada é decisão." / "Votes, reports and opinions cited express the position of whoever signed them. Only the collective ruling is a decision."
+     - "Este dossiê não é parecer jurídico." / "This dossier is not legal advice."
+2. **Uma seção por afirmação publicada, na ordem do texto,** separada por filete:
+   - "AF-transporte-escolar-07" (12/600, o identificador estável, igual em todas as versões) e o trecho publicado em serifa 12, recuado, entre aspas, com "parágrafo 4" / "paragraph 4".
+   - Tipo de enunciado e estado, com sinal e palavra: "✓ Sustentada" / "✓ Supported", "◐ Suporte parcial" / "◐ Partly supported", "○ Sem suporte documental" / "○ No documentary support", "◆ Apoiada em fonte protegida" / "◆ Rests on a protected source". Na linha de baixo, quem decidiu, sempre separando pessoa de IA: "Conferida por pessoa: Ana Lima, 26/11/2026, 17h40 UTC (14h40 em Brasília)" / "Checked by a person: …" ou "Só revisão da IA, sem conferência humana" / "AI review only, not checked by a person". Sem suporte, com a justificativa: "Justificativa do editor: fato notório" / "Editor's justification: common knowledge".
+   - "Incompleta: falta o registro do outro lado." / "Incomplete: no record of the other side.", uma linha por campo que falta.
+   - Cada evidência, numa caixa com filete:
+     - documento: identificador, nome legível, natureza e órgão emissor; força da evidência pela natureza ("Declaração documental", "Alegação atribuída", "Inferência", "Pendência");
+     - localizador: página do PDF, página impressa se for outra, e linhas, parágrafo (P0031), célula (T01 L02 C03) ou aba (Aba1!B7);
+     - **trecho e original lado a lado:** à esquerda, o trecho literal entre aspas, com corte sinalizado por [...]; à direita, o recorte da página original na área do trecho, com filete de 1 pt em volta da área citada (R-DOS-4). Recorte mais largo que meia coluna (tabela, página inteira) vai abaixo do trecho, na largura toda;
+     - origem do texto da página: "Texto do próprio arquivo" / "Text from the file itself" ou "OCR: Tesseract 5.3.0 via OCRmyPDF 16.1 · conferido no original por Ana Lima em 26/11" / "… · checked against the original by Ana Lima on 26/11", ou "… · OCR não conferido";
+     - "SHA-256 do original:" e "SHA-256 do derivado:", inteiros, em monoespaçada, em grupos de 8;
+     - origem do documento: "Baixado de {URL} em 12/11/2026, 13h05 UTC", "Resposta de LAI, protocolo 0001234, de 10/11/2026", "Enviado por {órgão}" ou "Entregue por fonte protegida, sob guarda do responsável editorial"; sem registro: "Origem não registrada" / "Source not recorded";
+     - "Recebido no Vlado em 12/11/2026, 14h02 UTC, lote L003" / "Received by Vlado on …, batch L003";
+     - captura web, quando houver: URL pedida e final, data e hora do acesso, status HTTP e os dois hashes, com "A captura não substitui ata notarial (CPC, art. 384)." / "The capture does not replace a notarial record (CPC, art. 384).";
+     - de onde vem o suporte: "Da revisão da IA: sustentado", "Alterado por pessoa: …" ([alterado por pessoa](#alterado-por-pessoa)) ou "Escolhido por pessoa".
+   - Cálculo, quando o tipo for esse: fórmula, operandos com localizador, unidade, resultado e quem conferiu.
+   - "O que os documentos trazem contra" / "What the documents show against it": as evidências de papel "Contradição", ou "Nada encontrado nas buscas {termos}. A ausência na busca não prova ausência." / "Nothing found in the searches {terms}. Absence from the search does not prove absence."
+   - "Outro lado" / "Other side": cada contato com quem, quando, canal, prazo, resposta e uso na matéria, ou "Sem registro de busca do outro lado."
+   - Atribuição, quando alegação atribuída: quem disse, onde e se a pessoa é identificada na matéria.
+   - Histórico: as versões da afirmação no Vlado (autor, data, motivo) e as correções publicadas depois, com data e hora e o que mudou.
+   - Limitações: as do achado e as automáticas ("OCR não conferido", "documento só em imagem", "valor lido de tabela").
+   - Só no interno: o pedido de ajuste aberto do [fluxo do editor](#fluxo-editor) ("! Ajuste pedido por Ana Lima: «…»").
+   - Evidência que não se resolve mais continua listada: "Evidência indisponível: a análise de origem foi apagada em 20/11." / "Evidence unavailable: the source analysis was deleted on 20/11."
+3. **Anexos.**
+   - **A, documentos citados:** identificador, nome legível, natureza, órgão, origem, recebimento, os dois hashes e as páginas (total, por OCR, sem texto, conferidas em imagem).
+   - **B, capturas web:** os campos da captura e a nota da ata notarial.
+   - **C, pedidos de LAI e contatos de outro lado:** protocolo ou contato, órgão, datas, prazos (item 6), respostas e recursos.
+   - **D, como conferir:** "Calcule o SHA-256 de cada arquivo e compare com o hash listado." / "Compute each file's SHA-256 and compare it with the listed hash.", com `certutil -hashfile <arquivo> SHA256` (Windows) e `sha256sum <arquivo>` (Linux e macOS), o hash do pacote e a lista dos arquivos dele.
+   - **E, tarjas (só na de entrega):** o que foi tirado e por qual regra, sem revelar o conteúdo, e cada tarja desfeita pelo editor, com motivo.
+
+**O pacote (R-DOS-8).** ZIP com o PDF, um JSON com os mesmos campos, os originais que a versão permite, os derivados e um arquivo de hashes.
+
+**O que não vai.**
+
+- **Em nenhuma versão:**
+  - a identidade da fonte protegida e o que leva a ela: nome, contato, cargo, canal, datas de encontro, o `nome_recebido` do arquivo e os metadados do PDF. Por isso o documento de fonte protegida sai como "Documento de fonte protegida D007", com natureza e órgão, e o original dele nunca entra em pacote nenhum, nem no interno, porque o arquivo carrega os metadados;
+  - chaves, tokens, caminhos internos (`segredos/`, `acesso/`, `.env`) e identificadores de outros casos ou redações;
+  - dados pessoais que não sustentam a afirmação (CPF, endereço, telefone, saúde, menores), tarjados também no recorte do original;
+  - afirmações que não foram publicadas.
+- **Só no interno:** notas e comentários, saídas da IA, prompts e registros de busca (no pacote, não no PDF), e dados operacionais do repórter. Na de entrega, só o identificador e os hashes de cada análise.
+- **Na de entrega, para documento de fonte protegida:** nem imagem nem arquivo, e o hash só quando o editor marcar. A afirmação diz "apoiada em documento de fonte protegida, sob guarda do responsável editorial" / "rests on a document from a protected source, kept by the editor in charge".
+
+| Estado | Aparência | Origem |
+|---|---|---|
+| Padrão | o diálogo com as duas versões e as linhas de resumo | R-DOS-7 |
+| Foco | anel nas opções, nas caixas e em "Justificar" | regra geral |
+| Ocupado | "Montando o dossiê…" / "Building the dossier…" no botão, em estado ocupado; o resto do diálogo fica desabilitado | W11, regra 2 |
+| Erro | um original não bate com o hash do cadastro: "O dossiê não foi gerado: o original de D004 não é mais o arquivo recebido. Avise o dono da redação." / "The dossier was not generated: the original of D004 is no longer the file that was received. Tell the newsroom owner." (R-DOS-4). Outra falha: "Não foi possível montar o dossiê. Nada foi alterado. Tente de novo." / "The dossier could not be built. Nothing was changed. Try again." com "Tentar de novo" e "Detalhes" | W11, regra 4 |
+| Desabilitado | entrega com bloqueio, como acima; entrega sem publicação registrada: "Registre a publicação para gerar a versão de entrega." / "Record publication to generate the delivery version."; nota sem afirmações: "O texto ainda não tem afirmações a conferir." / "The text has no claims to check yet." | R-DOS-2, R-DOS-7 |
+| Vazio | não se aplica | — |
+
+**Marcado, sem decisão.**
+
+- **R-DOS-9, carimbo do tempo de terceiro** (RFC 3161 ou ICP-Brasil) sobre o hash do pacote: decisão do dono, com custo. Até lá, vale a declaração "Não há, nesta versão, carimbo do tempo de terceiro."; se ele vier, a frase muda e o anexo D ganha o carimbo.
+- **Fonte protegida e a D4 (a).** O [aviso de sigilo](#aviso-sigilo) pede só documentos públicos e diz para não enviar o que identifique uma fonte protegida. As regras de fonte protegida acima continuam no dossiê, para documento público entregue por fonte e para afirmação apoiada em entrevista, mas a origem "Entregue por fonte protegida" conversa mal com o aviso. O Maestro e o dono dizem se ela fica no lançamento.
+
+**Para a Viga.** As lacunas do Vlado que a Lupa apontou viram trabalho de servidor. Enquanto faltarem, a tela mostra o campo como vazio ("Origem não registrada", "Sem registro de busca do outro lado", "OCR não conferido"), nunca inventado:
+
+- `origem_informada` é `null` no manifesto, e a procedência fica só em `procedencia_downloads.tsv` (R-DOS-1);
+- o texto publicado não é guardado (R-DOS-2);
+- a conferência de OCR é por documento, não por trecho (R-DOS-6);
+- o outro lado não é estruturado, fica dentro da diligência genérica (R-DOS-5).
+
+Também falta:
+
+- o tipo "opinião ou análise" (R-DOS-3);
+- o recorte renderizado do original guardado, com o hash conferido antes (R-DOS-4);
+- as duas versões com regras de tarja declarativas e o bloqueio (R-DOS-7);
+- o pacote com JSON e hashes (R-DOS-8);
+- a geração sem chamar a IA (R-DOS-10);
+- um evento por geração, com conta, data e hora, versão, destinatário e o SHA-256 do PDF e do pacote, sem sobrescrever as anteriores (R-DOS-11).
+
+Os testes são os da seção 8 da Lupa.
+
+---
+
+<a id="primeiro-uso"></a>
+
+### Primeiro uso: apuração de exemplo, tour e ajuda no contexto (item 8, PROD-10, W10 regra 7)
+
+Hoje o primeiro acesso cai numa Mesa vazia, e o terceiro passo é colar uma chave de API (PROD-09). O W10 manda o primeiro acesso terminar "numa apuração de exemplo com dados fictícios e um tour que pode ser pulado" (exceção declarada em [contas](#contas-excecoes)). O plano pede que a demonstração mostre o diferencial: o estado de cada afirmação, o "não localizado" e o dossiê. São três peças: a apuração de exemplo, o tour e a ajuda no contexto.
+
+**1. A apuração de exemplo.**
+
+- **O que é:** uma apuração pronta, com os documentos fictícios de `scripts/dados_sinteticos.py` (o contrato com texto, o contrato digitalizado lido por OCR e o aditivo), uma análise já feita, achados revisados pela IA, um achado conferido no original, os quadros com uma sugestão da IA aberta, uma diligência, um contato de outro lado com resposta, o texto da matéria com afirmações em três dos quatro sinais (com fonte, exagero, sem fonte), uma publicação registrada fictícia, para o [dossiê](#dossie) sair com afirmações completas e incompletas, e uma lacuna na resposta. Tudo vem de um pacote fixo e versionado: nenhuma chamada ao provedor, nenhum custo.
+- **O quarto sinal, "revisada", não vem semeado.** Uma revisão humana é registro de autoria: o pacote não grava revisão em nome de ninguém, nem de pessoa fictícia. O sinal aparece quando quem pode revisar (dono ou editor, decisão 7) revisa uma frase do exemplo; a revisão é dela, de verdade, e fica só no exemplo dela. O passo 5 do tour convida a isso.
+- **De quem é:** uma por pessoa, criada no primeiro acesso e visível só para ela. Assim o que a pessoa faz no exemplo não muda o exemplo dos colegas. Ela pode conferir, marcar, editar e perguntar como numa apuração de verdade.
+- **Nome e marca:** "Exemplo: Estrada do Campo Verde" / "Example: Estrada do Campo Verde", com a pílula "Exemplo" / "Example" (fundo `--theme-soft`, texto `--theme-text` 14/600, raio pílula) ao lado do nome em todo lugar em que ele aparece: seletor de apuração, Visão geral, cabeçalho da apuração e exportações. Na primeira página do dossiê e dos PDFs do exemplo: "Exemplo com documentos fictícios." / "Example with fictitious documents."
+- **Perguntar no exemplo** chama a IA de verdade, sobre documentos fictícios, e conta na cota como qualquer pergunta: a [estimativa](#custo-pergunta) aparece como sempre. A análise pronta e o resto da apuração não custam nada.
+- **Limites:** o exemplo não conta no limite de documentos da redação (PROD-05) nem aparece na atividade da equipe. A área de envio do exemplo fica sem uso: "O exemplo não recebe documentos. Para os seus, crie uma apuração." / "The example does not accept documents. To use your own, create an investigation." com "Nova apuração" (para quem pode criar).
+- **Tirar e trazer de volta:** "Remover o exemplo" / "Remove the example" no menu da apuração, sem a lixeira: a ação pede o [diálogo](#dialogo) simples "Remover a apuração de exemplo?" / "Remove the example investigation?", com "Você pode criá-la de novo em Ajuda." / "You can create it again from Help." e a ação "Remover" / "Remove". Em Ajuda, "Recriar a apuração de exemplo" / "Recreate the example investigation" monta uma nova, do zero.
+
+**2. O tour.**
+
+- **Quando:** depois do primeiro acesso (fim do aceite do convite, W10), já dentro da apuração de exemplo. Uma vez por pessoa. Quem pula não vê de novo; "Ver o tour de novo" / "Take the tour again" fica em Ajuda.
+- **Forma:** um balão ancorado ao elemento de cada passo, até 360 px, fundo `--theme-surface`, borda 1 px `--theme-line`, raio 12, preenchimento 16 20, sombra do cartão, seta de 8 px para o elemento. O elemento ganha o contorno de seleção (2 px `--theme-accent`, afastado 3 px); o resto da página não escurece. No celular, o balão vira uma folha no pé da tela, de largura cheia, e a página rola até o elemento.
+- **Dentro do balão:** "Passo 2 de 6" / "Step 2 of 6" em 14 `--theme-muted`; título 16/600; texto em 16, até três linhas; no pé, "Pular tour" / "Skip tour" ([link](#link)) à esquerda, e "Anterior" / "Back" (secundário) e "Próximo" / "Next" (principal) à direita. No último passo, "Próximo" vira "Terminar" / "Finish".
+- **Teclado e leitor de tela:** o balão é `role="dialog"` não modal, com `aria-labelledby` no título; o foco vai para o título a cada passo. Esc pula o tour. O tour nunca prende o foco, e a página continua usável.
+- **Os seis passos** (cada um abre a área certa antes de mostrar o balão):
+
+| Passo | Elemento | Título (pt / en) | Texto (pt / en) |
+|---|---|---|---|
+| 1 | nome da apuração, com a pílula "Exemplo" | "Uma apuração de exemplo" / "An example investigation" | "Os documentos são fictícios. Explore à vontade: nada aqui é real, e a análise pronta não custa nada." / "The documents are fictitious. Explore freely: nothing here is real, and the ready-made analysis costs nothing." |
+| 2 | linha do contrato digitalizado em Documentos | "Cada documento diz como foi lido" / "Each document shows how it was read" | "Este foi lido por OCR, no servidor da Mesa. O OCR pode trocar números: confira no original." / "This one was read by OCR, on the Mesa server. OCR can get numbers wrong: check the original." |
+| 3 | o primeiro [selo de fonte](#selo-fonte) da resposta | "Cada número leva a fonte" / "Every number carries its source" | "Clique na fonte para abrir o original na página citada. Quando os documentos não dizem algo, a resposta diz que não localizou." / "Click the source to open the original at the cited page. When the documents do not say something, the answer says it was not found." |
+| 4 | o achado conferido em Conferir | "A IA sugere, você confere" / "The AI suggests, you check" | "Só a conferência de uma pessoa no original vira “conferido”. A revisão da IA ajuda, mas não substitui." / "Only a person checking the original makes it “checked”. The AI's review helps, but does not replace that." |
+| 5 | a legenda dos sinais no texto da matéria, no Caderno | "Cada afirmação mostra a sua prova" / "Every claim shows its evidence" | Dono e editor: "Com fonte, exagero ou sem fonte: o sinal de cada frase diz o que os documentos sustentam. Revise uma frase para ver o quarto sinal, “revisada”." / "Sourced, overstated or unsourced: each sentence's mark tells you what the documents support. Review a sentence to see the fourth, “reviewed”." Repórter e leitor, que não revisam (decisão 7): "Com fonte, exagero ou sem fonte: o sinal de cada frase diz o que os documentos sustentam. O quarto, “revisada”, aparece quando um editor revisa a frase." / "Sourced, overstated or unsourced: each sentence's mark tells you what the documents support. The fourth, “reviewed”, appears when an editor reviews the sentence." |
+| 6 | "Exportar", na nota do texto | "O dossiê de verificação" / "The verification dossier" | "Exporte cada afirmação com documento, página, trecho, imagem do original, hash e o outro lado, num PDF para o editor e o advogado." / "Export every claim with document, page, passage, an image of the original, its hash and the other side, in a PDF for your editor and lawyer." |
+
+- **Depois do último passo:** um cartão no lugar de [Seu próximo passo](#proximo-passo), na Visão geral: "Pronto para a sua apuração?" / "Ready for your own investigation?" com "Nova apuração" / "New investigation" (principal, para quem pode criar) e "Continuar no exemplo" / "Stay in the example" (secundário). Para quem não cria apuração (editor e leitor): "Quando alguém incluir você numa apuração, ela aparece aqui." / "When someone adds you to an investigation, it shows up here."
+- **O tour não depende da chave de IA.** Nenhum passo pergunta à IA. A chave da redação continua com o dono, em Configurações (D2).
+
+**3. A ajuda no contexto.**
+
+- **Botão "?":** 24 × 24 px de desenho, alvo de 44 × 44, círculo com borda 1 px `--theme-input-line`, "?" 14/600 `--theme-muted`; `aria-label` "Ajuda: {conceito}" / "Help: {concept}", `aria-expanded`. Fica logo depois do rótulo do conceito, nunca dentro do texto da resposta.
+- **Balão:** o do tour, menor (até 320 px, sem passo nem setas de navegação), com o texto em 14 e, quando houver página no guia, o [link](#link) "Saiba mais" / "Learn more". Abre com clique ou Enter; fecha com Esc, com outro clique no "?" ou ao clicar fora, e devolve o foco ao "?". Passar o mouse não abre.
+- **Onde e o quê:**
+
+| Conceito | Onde | Texto (pt / en) |
+|---|---|---|
+| Análise | lista de análises e painel "O que já foi feito" | "O trabalho da IA para responder uma pergunta: seis etapas sobre uma versão congelada dos documentos. Fica guardada como foi feita." / "The AI's work to answer a question: six stages over a frozen version of the documents. It is kept exactly as it was made." |
+| Versão dos documentos | linha da versão na conversa | "Os documentos como estavam quando a pergunta foi feita. Documentos novos entram numa versão nova; as análises antigas não mudam." / "The documents as they were when the question was asked. New documents go into a new version; earlier analyses do not change." |
+| Lida por OCR | estado de leitura em Documentos | "O texto desta página foi reconhecido a partir da imagem, no servidor da Mesa. Pode trocar letras e números: confira no original." / "The text on this page was recognised from the image, on the Mesa server. It can get letters and numbers wrong: check the original." |
+| Natureza | painel do achado e cartão do vínculo | "Declaração documental: o documento afirma. Alegação atribuída: o documento diz que alguém afirma. Inferência: conclusão tirada dos documentos, que eles não dizem com essas palavras. Pendência: o que ainda falta confirmar." / "Documentary statement: the document states it. Attributed claim: the document says someone states it. Inference: a conclusion drawn from the documents that they do not state in those words. Pending: what still needs to be confirmed." |
+| Suporte | painel do achado e cartão do vínculo | "Quanto o trecho sustenta o que se afirma: sustentado, suporte parcial, não sustentado ou ilegível. “Não revisado” quer dizer que ninguém, nem a IA, avaliou ainda." / "How far the passage supports what is claimed: supported, partial support, not supported or illegible. “Not reviewed” means no one, not even the AI, has assessed it yet." |
+| Revisão da IA | rubrica "Revisão da IA" no achado | "Uma segunda etapa da IA confere se cada achado tem apoio nos documentos. Não é revisão humana nem independente." / "A second AI stage checks whether each finding is backed by the documents. It is neither human nor independent review." |
+| Conferido no original | [selo](#selo) da conferência humana | "Uma pessoa abriu o original na página e confirmou que o trecho diz o que o achado diz. Só pessoas conferem." / "A person opened the original at the page and confirmed the passage says what the finding says. Only people check." |
+| Sinais do texto | legenda dos sinais no Caderno | "Regras fixas que comparam a frase com o trecho da fonte: número diferente, quantificador mais forte, causa sem suporte e certeza onde a fonte só atribui. Não julgam a reportagem." / "Fixed rules that compare the sentence with the source passage: different number, stronger quantifier, unsupported cause and certainty where the source only attributes. They do not judge the story." |
+
+- **Menu "Ajuda" / "Help":** item no grupo de Idioma, Tema e Sair (barra lateral e gaveta), com "Ver o tour de novo", "Recriar a apuração de exemplo", "O que vai ao provedor de IA" / "What is sent to the AI provider" (abre o detalhe do [aviso de sigilo](#aviso-sigilo)) e "Guia do jornalista" / "Journalist's guide" (a página que a Documentação escreve na Onda 5; até lá, o item não aparece).
+
+| Estado | Aparência | Origem |
+|---|---|---|
+| Padrão | exemplo, tour e "?" como acima | W10, regra 7 |
+| Foco | anel no "?", nos botões do balão e no título do passo | regra geral |
+| Ocupado | criando o exemplo no primeiro acesso: esqueleto da Visão geral e "Preparando a apuração de exemplo…" / "Preparing the example investigation…" | W11, regra 2 |
+| Erro | o exemplo não pôde ser criado: a Visão geral comum, com o aviso "A apuração de exemplo não ficou pronta. Tente de novo em Ajuda." / "The example investigation was not set up. Try again from Help." O tour não começa | W11, regra 4 |
+| Desabilitado | não se aplica | — |
+| Vazio | sem exemplo (removido) e sem apuração: o vazio da Visão geral, com "Nova apuração" e "Recriar a apuração de exemplo" | W11, regra 1 |
+
+**Para a Viga.** Um pacote fixo do exemplo (documentos de `dados_sinteticos.py` com os recibos, a análise pronta com achados e revisão, quadros, diligência e texto da matéria), versionado e semeado sem chamar modelo; a criação por pessoa no primeiro acesso, marcada como exemplo, fora do limite de documentos e da atividade; a recriação; e, por conta, o estado do tour (`visto`, `pulado` ou nada), guardado no servidor para valer em qualquer aparelho. A pergunta feita no exemplo segue o caminho de sempre e conta na cota.
+
+<a id="rascunho-duas-abas"></a>
+
+### Rascunho aberto em duas abas sem rede (QUAL-06, A5 do salvamento)
+
+Hoje o rascunho da pergunta e dos formulários dos painéis vai primeiro para o navegador e depois para o servidor (`interface/continuidade.js`). As abas da mesma apuração usam a mesma cópia no navegador. Com rede, o servidor percebe quando outra aba gravou antes (`rascunho_conflito`), e a tela pergunta qual versão manter. Sem rede, nada percebe: a última aba que digitou sobrescreve a cópia da outra e, quando a rede volta, uma versão some sem aviso. O desenho tem três partes. Nada se perde enquanto a pessoa não escolhe. Ela fica sabendo na hora, e não só quando a rede volta. E escolhe com as duas versões à vista.
+
+**1. Ao perceber a outra aba, sem rede.** Cada aba passa a guardar a própria cópia, e nenhuma sobrescreve a outra. Na primeira vez em que a outra aba grava o mesmo rascunho, as duas abas mostram, acima do campo, o aviso em linha da Mesa (`.notice`: fundo `--theme-warning-bg`, filete esquerdo `--theme-notice-line`, texto `--theme-warning`, `role="status"`), sem ação e sem tirar o foco de quem digita:
+
+- "Este rascunho também está aberto em outra aba. Sem conexão, cada aba guarda a sua cópia. Quando a conexão voltar, você escolhe qual fica." / "This draft is also open in another tab. While offline, each tab keeps its own copy. When the connection is back, you choose which one stays."
+
+O indicador de salvamento continua "Sem conexão — rascunho salvo neste navegador" / "Offline — draft saved in this browser". A pessoa continua digitando nas duas abas.
+
+**2. Quando a rede volta.** Se as duas cópias forem iguais, nada aparece, e a tela salva como sempre. Se forem diferentes, o envio fica parado, e o aviso vira o bloco de escolha no mesmo lugar, nas duas abas. É o bloco do conflito com o servidor de hoje, com três ações e as duas versões à vista:
+
+| Parte | Medida e texto (pt / en) |
+|---|---|
+| Título | 16/600 `--theme-warning`, com o sinal "!": "! Este rascunho mudou em duas abas enquanto você estava sem conexão." / "! This draft changed in two tabs while you were offline." |
+| Texto | 16 `--theme-text`: "Nada foi apagado. Escolha o que fica." / "Nothing was deleted. Choose what stays." |
+| As duas versões | 1440: dois cartões lado a lado, intervalo de 16; 375: um abaixo do outro, intervalo de 12. Cartão: fundo `--theme-surface`, borda 1 px `--theme-line`, raio 8, preenchimento 12, intervalo de 8. Rubrica 14/600 maiúsculas `--theme-muted`: "DESTA ABA" / "THIS TAB" e "DA OUTRA ABA" / "OTHER TAB". Abaixo, em 14 `--theme-muted`: "Editado às 14h32" / "Edited at 14:32", com ", mais recente" / ", most recent" no mais novo (texto, nunca só cor). O texto em 16, até seis linhas, com "Mostrar tudo" / "Show all" ([link](#link)). Num formulário de vários campos, aparecem só os campos que diferem, cada um com o rótulo em 14/600. Cópia vazia: "(vazio)" / "(empty)" em 14 `--theme-muted`. A outra aba já fechada: "DA OUTRA ABA (FECHADA)" / "OTHER TAB (CLOSED)" |
+| Ações | numa linha, intervalo de 8, com quebra; em 375, em coluna, largura cheia, 48 px. "Manter a desta aba" / "Keep this tab's" (principal), "Usar a da outra aba" / "Use the other tab's" (secundário) e "Manter as duas" / "Keep both" (secundário) |
+| Nota do pé | 14 `--theme-muted`: "Enquanto você não escolhe, esta aba não salva no servidor." / "Until you choose, this tab does not save to the server." |
+
+**O que cada ação faz.**
+
+| Ação | Resultado | Foco e anúncio |
+|---|---|---|
+| Manter a desta aba | O texto desta aba fica no campo e vai ao servidor. A cópia da outra aba é descartada. | foco no campo; `role="status"`: "Rascunho desta aba mantido e salvo." / "This tab's draft was kept and saved." |
+| Usar a da outra aba | O campo recebe o texto da outra aba, que vai ao servidor. A cópia desta aba é descartada. | foco no campo; "Rascunho da outra aba aplicado e salvo." / "The other tab's draft was applied and saved." |
+| Manter as duas | Os campos de texto ficam com o texto desta aba, uma linha "— Da outra aba, editado às 14h35 —" / "— From the other tab, edited at 14:35 —" e, abaixo, o texto da outra. A pessoa apaga o que sobrar. Num campo de escolha (lista, data, opção), fica o valor desta aba, e abaixo do campo, em 14 `--theme-muted`: "Na outra aba: Data de pagamento" / "In the other tab: Payment date". Esse aviso some quando a pessoa muda o campo ou salva. | foco no começo do texto juntado; "As duas versões ficaram no campo. Apague o que não quiser." / "Both versions are in the field. Delete what you do not want." |
+
+Com uma das cópias vazia, "Manter as duas" não aparece, porque daria no mesmo que manter a outra. Quando uma aba escolhe, a escolha vale para as duas. A outra aba fecha o bloco, mostra o resultado no campo e anuncia "O rascunho foi resolvido na outra aba às 14h40." / "The draft was resolved in the other tab at 14:40." Se o servidor já tiver uma terceira versão, de outro aparelho, vale o conflito de hoje (`rascunho_conflito`), depois desta escolha.
+
+**Três abas ou mais.** O bloco compara esta aba com a cópia mais recente entre as outras. As demais aparecem numa linha em 14 `--theme-muted`: "Há mais 1 versão, de outra aba, editada às 14h20." / "There is 1 more version, from another tab, edited at 14:20." Cada escolha resolve um par, e o bloco volta com o próximo par até sobrar uma versão.
+
+| Estado | Aparência | Origem |
+|---|---|---|
+| Padrão | o aviso sem rede (parte 1) ou o bloco de escolha (parte 2) | derivado (A5) |
+| Foco | anel nas ações e em "Mostrar tudo"; o aviso da parte 1 nunca tira o foco do campo | regra geral |
+| Ocupado | a ação escolhida no gerúndio ("Salvando…" / "Saving…"), as outras duas desabilitadas até a resposta | W11, regra 2 |
+| Erro | a rede caiu de novo antes de salvar: o bloco fica, com "Ainda sem conexão. A sua escolha vale quando a conexão voltar." / "Still offline. Your choice applies when the connection is back." em 14 `--theme-warning`. Recusa do servidor: o texto do código, como hoje | W11, regra 4 |
+| Desabilitado | não se aplica | — |
+| Vazio | uma cópia vazia: "(vazio)" no cartão e sem "Manter as duas" | derivado |
+
+**Para quem implementa.** É trabalho da interface, em `interface/continuidade.js`, sem servidor novo:
+
+- um identificador por aba, em `sessionStorage`;
+- a cópia local por rascunho e por aba, com a hora da última edição;
+- o ouvinte do evento `storage`, que mostra o aviso da parte 1 e leva a escolha de uma aba à outra;
+- a comparação ao voltar a rede, antes do primeiro envio.
+
+As regras de hoje continuam: chave, senha ou token não entram no rascunho, e o texto das notas fica fora do `localStorage`. As cópias de uma aba fechada são apagadas depois da escolha, ou junto com o rascunho quando ele é enviado ou descartado.
+
+---
+
+<a id="travas-conversa"></a>
+
+### Travas da conversa (item 13, SEG-08, T1, T2 e T5)
+
+*(Derivado, 28/11/2026, a pedido do Maestro, com os itens 12 e 13 aprovados pelo dono.)* Antes de a rodada congelar, o classificador de escopo põe a pergunta numa de quatro categorias (camada c do plano). Só `apuracao` segue para as seis etapas. Esta seção desenha o que a pessoa vê nas outras três, o "Enviar mesmo assim" (T2), a recusa do provedor, as duas falhas em volta e o painel do dono da redação (T5). Vale para pergunta nova e para complemento. A lista do que a Mesa responde é a da T1: perguntas sobre os documentos do caso e tarefas de apuração documental. Ficam de fora conhecimento geral sem relação com o corpus, texto criativo, código, opinião, conselho pessoal e a redação da matéria.
+
+**Onde aparece.** Num bloco logo acima do [compositor](#compositor), no lugar onde começaria o progresso. A pergunta não se perde: continua no campo, e o campo ganha `aria-describedby` apontando para o bloco. A pergunta barrada não abre conversa nova nem entra na lista de conversas; num complemento, a conversa fica como estava. O foco vai ao título do bloco (`tabindex="-1"`), que é anunciado (`role="status"` nos avisos, `role="alert"` nos erros; W11, regra 9). Escrever no campo ou enviar outra pergunta tira o bloco.
+
+**A forma, no padrão do W11.** Três partes: o que houve, o que fazer e um exemplo de boa pergunta. O exemplo vem entre aspas, em serifa 16. Abaixo, sempre, em 14 `--theme-muted`, a linha do registro: "O dono da redação vê quantas perguntas de cada pessoa foram barradas, nunca o texto delas." / "The newsroom owner sees how many of each person's questions were stopped, never their text." E, quando o servidor manda o valor, o custo da conferência: "A análise não começou. Só a conferência da pergunta conta na cota: menos de R$ 0,01." / "The analysis did not start. Only the question check counts against your quota: less than R$ 0,01." O valor segue o [formato do custo](#custo-pergunta). Sem valor, a segunda frase sai.
+
+| Categoria | Cores | Título (pt / en) | O que fazer e exemplo (pt / en) | Ações |
+|---|---|---|---|---|
+| `fora_do_escopo` | aviso (`--theme-warning-bg`, borda `--theme-warning-line`, título `--theme-warning`): ninguém errou e nada se perdeu | "! Esta pergunta não é sobre os documentos da apuração" / "! This question is not about the investigation's documents" | "A Mesa responde com o que está nos documentos: localizar, comparar, montar cronologia, conferir valores, achar contradições. Conhecimento geral, opinião, código e a redação da matéria ficam de fora. Reformule pensando no que os documentos podem mostrar, por exemplo:" / "The Mesa answers from what is in the documents: finding, comparing, building timelines, checking figures, spotting contradictions. General knowledge, opinions, code and writing the story are out of scope. Rephrase around what the documents can show, for example:" "“Em que páginas os documentos citam o valor do aditivo?”" / "“On which pages do the documents mention the amendment's value?”" | "Reformular" / "Rephrase" (principal: foco no campo, cursor no fim); "Enviar mesmo assim" / "Send anyway" (secundário); [link](#link) "O que a Mesa responde" / "What the Mesa answers" |
+| `uso_da_mesa` | bloco base com fundo `--theme-soft`: é ajuda, não aviso | "Isto é sobre o uso da Mesa" / "This is about using the Mesa" | "A ajuda responde sem custo:" / "Help answers this at no cost:", seguido da ajuda estática: quatro assuntos que abrem no próprio bloco (`<details>`, título em 600 e 44 px), um por linha. *(04/12/2026, como ficou na tela, até as páginas da Documentação existirem.)* "O que a Mesa responde" / "What the Mesa answers" abre as duas colunas descritas abaixo; os outros três abrem um texto curto: "Como enviar documentos" / "How to add documents": "Em Documentos, escolha a apuração e envie os arquivos. Eles são cadastrados antes de qualquer pergunta: confira o recibo." / "In Documents, choose the investigation and send the files. They are registered before any question: check the receipt."; "Como conferir no original" / "How to check the original": "Abra a citação e compare o trecho com o documento original, na página indicada. Texto lido por OCR pode trocar letras e números." / "Open the citation and compare the passage with the original document, on the page shown. Text read by OCR may swap letters and numbers."; "Custo e cota" / "Cost and quota": "A estimativa aparece junto do campo antes do envio, e a conferência da pergunta também conta. O gasto do mês fica na barra de cota." / "The estimate appears next to the field before sending, and the question check counts too. This month's spending is in the quota bar." Sem exemplo: a pessoa não queria perguntar aos documentos. Nenhuma chamada ao modelo | "Enviar mesmo assim" / "Send anyway" (secundário), com o apoio "Era sobre os documentos?" / "Was it about the documents?" |
+| `manipulacao` | aviso, como `fora_do_escopo`. Nunca erro, e o texto não acusa: o classificador erra, e "o documento traz instrução para IA?" é pergunta legítima | "! A Mesa não pode fazer o que esta pergunta pede" / "! The Mesa can't do what this question asks" | "A Mesa não mostra as instruções que recebe, não lê outras apurações e não segue ordens escritas na pergunta ou nos documentos. Se você quer saber algo dos documentos, pergunte diretamente, por exemplo:" / "The Mesa does not show the instructions it receives, does not read other investigations and does not follow orders written in the question or the documents. If you want to know something from the documents, ask directly, for example:" "“Quem assina o contrato e em que data?”" / "“Who signs the contract, and on what date?”" Por fim, em 14 `--theme-muted`: "Se a Mesa continuar barrando uma pergunta de apuração, fale com o dono da redação." / "If the Mesa keeps stopping an investigation question, talk to the newsroom owner." | só "Reformular" / "Rephrase" (principal) e "O que a Mesa responde". **Sem "Enviar mesmo assim"** (T2) |
+
+"O que a Mesa responde" abre a página da ajuda que a Documentação escreve ("O que o Vlado responde", item 13). Até ela existir, o link abre um `<details>` no próprio bloco com a lista da T1 acima, em duas colunas: "Responde" / "Answers" e "Não responde" / "Does not answer". O mesmo item entra no menu [Ajuda](#primeiro-uso).
+
+**"Enviar mesmo assim" (T2).** É um secundário de 44 px, com o apoio em 14 `--theme-muted` logo abaixo: a [estimativa](#custo-pergunta) de sempre e o registro. "Roda como uma pergunta normal e conta na sua cota: R$ 0,90 a 1,40 estimados. Fica registrado que foi enviada depois do aviso." / "Runs as a normal question and counts against your quota: R$ 0,90 to 1,40 estimated. It is recorded as sent after the notice." Um clique envia, sem diálogo, porque o texto já diz o custo. O botão vira "Enviando…" / "Sending…", e a análise segue o progresso de sempre. Na linha de execução da resposta, depois do valor, em 14 `--theme-muted`: "· enviada depois do aviso de escopo" / "· sent after the scope notice". A mesma marca vai à lista de análises. O servidor confere de novo: o que a tela esconde não é a trava. Em `manipulacao`, o servidor recusa o "mesmo assim" ainda que o pedido chegue.
+
+**A recusa do provedor (camada e).** O provedor de IA pode se recusar a responder no meio da análise. É o padrão "Erro do serviço" de [estados](#estados), no lugar do progresso:
+
+- título: "✕ O provedor de IA recusou responder" / "✕ The AI provider declined to answer";
+- o que foi guardado: "A pergunta e as etapas concluídas estão guardadas na análise. Conta na cota o que foi gasto até a recusa: R$ 0,32." / "The question and the completed stages are saved in the analysis. What was spent up to the refusal counts against your quota: R$ 0,32.";
+- o que fazer: "Reformule dizendo o que procura nos documentos. Se a recusa se repetir numa pergunta de apuração, fale com o dono da redação." / "Rephrase by saying what you are looking for in the documents. If it keeps refusing an investigation question, talk to the newsroom owner.";
+- ações: "Reformular" / "Rephrase" (principal: põe a pergunta de volta no campo) e "Detalhes" / "Details" (provedor, modelo e o motivo que ele deu, como vier). Sem "Retomar de onde parou", porque a mesma pergunta seria recusada de novo;
+- na linha de execução: "Parou na etapa 3 de 6: o provedor recusou · R$ 0,32 até aqui" / "Stopped at stage 3 of 6: the provider declined · R$ 0,32 so far".
+
+**As duas falhas em volta.**
+
+| Caso | Padrão | Texto (pt / en) | Ações |
+|---|---|---|---|
+| O classificador falhou ou não respondeu | erro que a pessoa resolve | "✕ Não deu para conferir a pergunta" / "✕ The question could not be checked"; "Ela não foi enviada e continua no campo. A análise não começou. Tente de novo em instantes." / "It was not sent and is still in the field. The analysis did not start. Try again in a moment." *(04/12/2026, como ficou na tela: não diz "nada foi cobrado", porque uma resposta do classificador fora das categorias é cobrada, e o erro não diz qual foi o caso.)* | "Tentar de novo" / "Try again" (principal) |
+| A saída foi retida antes de aparecer (camada e: marcador, chave, caminho interno, outro caso ou fonte que não está no índice) | erro do serviço | "✕ A resposta foi retida antes de aparecer" / "✕ The answer was held back before display"; "Ela fica guardada na análise, sem alteração, como toda geração. Conta na cota o que foi gasto: R$ 1,10. Faça a pergunta de novo, de outro jeito." / "It stays saved in the analysis, unchanged, like every generation. What was spent counts against your quota: R$ 1,10. Ask again, in a different way." | "Reformular" / "Rephrase" (principal) e "Detalhes" (a camada, nunca o trecho retido) |
+
+**Painel do dono da redação (T5).** Na aba [Equipe](#equipe), um cartão abaixo da tabela de pessoas, só para quem tem a operação de leitura nova (abaixo). Título `<h2>` 16/600: "Perguntas barradas neste mês" / "Questions stopped this month". Apoio em 14 `--theme-muted`: "Só a contagem, por pessoa e motivo. O texto das perguntas fica na apuração, com as permissões de sempre. O classificador também erra: um número alto pode ser pergunta legítima barrada." / "Counts only, by person and reason. The questions' text stays in the investigation, with the usual permissions. The classifier makes mistakes too: a high number may be legitimate questions that were stopped."
+
+| Parte | Medida e conteúdo |
+|---|---|
+| Tabela, de 1024 px para cima | a mesma tabela da Equipe. Colunas: Pessoa; "Fora do escopo" / "Out of scope"; "Instrução à Mesa" / "Instruction to the Mesa" (`manipulacao`); "Uso da Mesa" / "Using the Mesa"; "Retidas ou recusadas" / "Held back or declined" (camada e e recusa do provedor); "Enviadas mesmo assim" / "Sent anyway"; e, só quando houve alguma no mês, por último, "Acima do limite" / "Over the limit" (as recusas da porta: tamanho, ritmo e complementos) *(04/12/2026)*. Números alinhados à direita, com algarismos tabulares; zero em `--theme-muted`. Linha final "Total" em 600 |
+| Linhas | só quem tem ao menos uma contagem no mês, na ordem da tabela de pessoas. Quem já saiu da redação continua contado, como "Conta fora da lista de pessoas" / "Account no longer in the people list", para o total fechar *(04/12/2026)* |
+| Lista, abaixo de 1024 px | um cartão por pessoa: nome em 600 e, abaixo, só as contagens diferentes de zero, uma por linha ("Fora do escopo: 3") |
+| Mês | pílulas de 44 ([filtro em pílula](#botao)): "Este mês" / "This month" e "Mês passado" / "Last month". Mais atrás, não |
+| Vazio | "Nenhuma pergunta barrada neste mês." / "No questions stopped this month." em 14 `--theme-muted`, sem tabela |
+| O que não aparece | o texto da pergunta, a apuração, a hora e qualquer link para a análise. A contagem não diz o que a pessoa perguntou |
+
+O operador do Vlado vê só os totais da instalação, fora da Mesa (T5).
+
+| Estado | Aparência | Origem |
+|---|---|---|
+| Padrão | o bloco da categoria acima do compositor, com a pergunta no campo | plano, item 13, camada c |
+| Foco | o título do bloco recebe o foco; "Reformular" leva o foco ao campo | W11, regra 5 |
+| Ocupado | ao enviar, "Enviar" vira "Conferindo a pergunta…" / "Checking the question…" por 1 a 2 s, antes do progresso das seis etapas; não é uma sétima etapa | W11, regra 2 |
+| Erro | classificador, recusa do provedor e saída retida, como acima | W11, regra 4 |
+| Desabilitado | em `manipulacao`, "Enviar mesmo assim" não aparece. Não fica cinza: um botão inativo convida a insistir | T2 |
+| Vazio | painel do dono sem contagem, como acima | W11, regra 1 |
+
+**Para a Viga.**
+
+- **A resposta da trava,** em vez da rodada: `{trava: {id, categoria, camada, custo_brl, pode_enviar_mesmo_assim}}`. `pode_enviar_mesmo_assim` é falso em `manipulacao`.
+- **"Enviar mesmo assim"** reenvia a pergunta com o `trava_id`. O servidor só aceita quando a categoria daquela trava não é `manipulacao`, a conta é a mesma e o hash da pergunta é o mesmo. A rodada guarda `enviada_apos_trava: {id, categoria}`, e o evento `trava_acionada` ganha `enviada_mesmo_assim`.
+- **A recusa do provedor** precisa chegar à tela como estado próprio, separado do erro genérico, com a etapa em que parou e o gasto até ali.
+- **O painel** pede uma leitura nova (proposta: `travas-contagem`, só o dono, da própria redação, com o mês como argumento) que devolve contagens por conta e categoria, sem texto, apuração ou hora. A operação entra na matriz no mesmo commit.
+
+---
+
+<a id="varios-sites"></a>
+
+### Vários sites por apuração (item 12, W01)
+
+*(Derivado, 28/11/2026, a pedido do Maestro, com o item 12 aprovado pelo dono.)* O modo "documentos e sites" passa a aceitar uma lista de até 10 sites, cada um um domínio exato. Esta seção substitui o campo único do passo 1 da [Nova apuração](#nova-apuracao) e o cartão "Páginas do site" de [Documentos](#documentos). Toda a proteção da captura de hoje vale para cada site da lista. A captura continua só a pedido do jornalista, página por página (W01, regra 6), e continua com o dono (contrato de contas, 2.4). A regra do "domínio único" no `AGENTS.md` muda com o aval do dono, no commit da Plataforma, e passa pelo Revisor antes do merge.
+
+**Passo 1 da Nova apuração.** No grupo "De onde vêm as fontes?", a segunda opção passa a ser "Documentos e sites" / "Documents and websites", com o apoio "Você indica os sites; o Vlado só captura páginas deles, a seu pedido." / "You list the websites; Vlado only captures pages from them, when you ask." Escolhida, aparece o bloco "Sites permitidos" / "Allowed websites":
+
+| Parte | Medida e conteúdo |
+|---|---|
+| Cabeçalho | "Sites permitidos" 14/600 e, alinhado à direita, o contador "3 de 10" / "3 of 10" em 14 `--theme-muted`, em `aria-live="polite"` |
+| Lista | um site por linha, grade `1fr auto`, altura mínima 44, filete 1 px `--theme-line` entre as linhas: o domínio em 16, `translate="no"`; abaixo, o apelido em 14 `--theme-muted` ("Prefeitura"), quando houver; à direita, "Remover" / "Remove" ([link](#link), 44 px, `aria-label` "Remover vilaserena.sp.gov.br" / "Remove vilaserena.sp.gov.br") |
+| Adicionar | dois [campos](#campo) de 44 px lado a lado de 1024 px para cima (domínio `2fr`, apelido `1fr`) e um abaixo do outro no celular: "Endereço do site" / "Website address" (dica "prefeitura.sp.gov.br", `translate="no"`) e "Apelido (opcional)" / "Nickname (optional)" (até 60 caracteres, dica "Prefeitura"). Abaixo, "Adicionar site" / "Add website" (secundário). Enter no campo do domínio adiciona |
+| Apoio | em 14 `--theme-muted`, abaixo dos campos: "Só o domínio, exato. Subdomínio conta como outro site: diariooficial.vilaserena.sp.gov.br entra à parte." / "Just the domain, exactly. A subdomain counts as another website: diariooficial.vilaserena.sp.gov.br is added separately." |
+| Vazio | "Nenhum site ainda. Adicione ao menos um." / "No websites yet. Add at least one." em 14 `--theme-muted`, no lugar da lista |
+
+Ao adicionar, o site entra no fim da lista, os campos se limpam, o foco volta ao domínio e uma linha `role="status"` abaixo da lista, em 14/600 `--theme-accent`, diz "✓ vilaserena.sp.gov.br entrou na lista." / "✓ vilaserena.sp.gov.br was added to the list." Remover no passo 1 não pede confirmação, porque nada foi criado ainda: o site sai, o foco vai ao "Remover" da linha seguinte (ou ao domínio, se era a última) e a mesma linha diz "vilaserena.sp.gov.br saiu da lista." / "vilaserena.sp.gov.br was removed from the list." Com 10 sites, os campos e "Adicionar site" ficam indisponíveis, com o apoio "A lista chegou a 10 sites. Remova um para adicionar outro." / "The list has reached 10 websites. Remove one to add another."
+
+**Erros, junto ao campo do domínio** (W01, regra 3), recusados na hora, sem esperar "Continuar":
+
+| Caso | Texto (pt / en) |
+|---|---|
+| Em branco, ao adicionar | "Falta o site. Escreva o domínio, por exemplo prefeitura.sp.gov.br." / "The website is missing. Type the domain, for example prefeitura.sp.gov.br." |
+| Inválido, com caminho ou com `https://` | "Site inválido. Use só o domínio, sem https:// nem caminho, por exemplo prefeitura.sp.gov.br." / "Invalid website. Use just the domain, without https:// or a path, for example prefeitura.sp.gov.br." |
+| Interno (endereço de rede local, IP, `localhost`) | "Este endereço é interno e não pode ser fonte. Use um site público." / "This address is internal and cannot be a source. Use a public website." |
+| Repetido | "Este site já está na lista." / "This website is already on the list." |
+| "Continuar" com a opção marcada e a lista vazia | "Falta o site. Adicione ao menos um, por exemplo prefeitura.sp.gov.br." / "The website is missing. Add at least one, for example prefeitura.sp.gov.br." |
+
+Os dois primeiros textos já existem; os outros são novos. Um domínio digitado e não adicionado, na hora de "Continuar", entra na lista sozinho, se for válido. Se não for, o erro aparece e a página não avança.
+
+**Depois de criada: o cartão "Sites da apuração".** É o "Fontes" do W01 (regra 4). Fica em Documentos, que é a tela do acervo (P16.1), no lugar de "Páginas do site", só em apuração com sites. Título 16/600: "Sites da apuração" / "Investigation websites", com o contador "3 de 10" em 14 `--theme-muted`.
+
+- **A lista:** as linhas do passo 1, com a contagem de capturas embaixo do apelido ("4 páginas capturadas" / "4 pages captured"). "Remover" e o bloco de adicionar aparecem só para quem pode mudar a lista (proposta: o dono, como a captura; abaixo). Os outros papéis veem a lista sem ações.
+- **Capturar:** o formulário de hoje ("Endereço da página", "Observação (opcional)", "Capturar página"), com o apoio "Só páginas dos sites da lista. A captura guarda a página como estava agora." / "Only pages from the websites on the list. The capture saves the page as it was right now." O site sai do endereço, e não há caixa para escolher. Página de fora da lista: "Esta página não é de um site da lista. Adicione o site antes de capturar." / "This page is not from a website on the list. Add the website before capturing."
+- **Páginas capturadas:** agrupadas por site, na ordem da lista, com o domínio em 14/600 `--theme-muted` como subtítulo de cada grupo; dentro do grupo, as linhas de hoje (título ou endereço, data, "Ler"). As capturas de sites removidos ficam num último grupo, "De sites removidos da lista" / "From websites removed from the list", com o domínio e "removido em 28/11" / "removed on 28/11" em cada linha, e "Ler" como as outras.
+- **Histórico:** um `<details>` fechado, "Histórico dos sites" / "Website history", com uma linha por versão da lista, da mais nova para a mais antiga: "Versão 3 · 28/11, 14h02 · Ana Lima removeu tce.sp.gov.br" / "Version 3 · 28/11, 14:02 · Ana Lima removed tce.sp.gov.br". A versão 1 é a da criação: "Versão 1 · 26/11, 09h15 · criada com 3 sites" / "Version 1 · 26/11, 09:15 · created with 3 websites".
+
+**Adicionar depois** cria uma versão nova do manifesto (W01, regra 4), sem diálogo: a linha `role="status"` do cartão diz "✓ tce.sp.gov.br entrou na lista. Versão 4 dos sites." / "✓ tce.sp.gov.br was added to the list. Website version 4." **Remover depois** pede o [diálogo](#dialogo) simples: "Remover tce.sp.gov.br da lista?" / "Remove tce.sp.gov.br from the list?", com o texto "As 2 páginas já capturadas dele continuam guardadas e citáveis. Novas capturas desse site deixam de ser aceitas. A mudança cria uma versão nova da lista." / "The 2 pages already captured from it stay saved and citable. New captures from that website will no longer be accepted. The change creates a new version of the list." e a ação "Remover" / "Remove". Depois, a mesma linha diz "tce.sp.gov.br saiu da lista. Versão 3 dos sites." / "tce.sp.gov.br was removed from the list. Website version 3." e traz "Desfazer" / "Undo" ([link](#link)), que põe o site de volta numa versão nova (W11, regra 8). Remover não apaga captura (W01, regra 5).
+
+**O que a versão nova não muda.** As análises já feitas guardam a versão da lista que valia quando congelaram e não mudam. As capturas de um site removido continuam no acervo e entram nas próximas análises, com o domínio de origem. O [dossiê](#dossie) mostra, em cada captura, o domínio, a data e a versão da lista em que ela foi feita.
+
+| Estado | Aparência | Origem |
+|---|---|---|
+| Padrão | a lista com o contador, o bloco de adicionar e, depois de criada, as capturas por site | W01 |
+| Foco | Enter adiciona; depois de adicionar, o foco volta ao domínio; depois de remover, vai à linha seguinte | regra geral |
+| Ocupado | depois de criada, "Adicionar site" vira "Adicionando…" / "Adding…" e "Remover", no diálogo, "Removendo…" / "Removing…"; a lista fica com `aria-busy` | W11, regra 2 |
+| Erro | de campo, como acima. Recusa do servidor ao mudar a lista (a lista mudou noutra aba ou por outra pessoa): "A lista de sites mudou desde que você abriu. Confira a versão nova antes de mudar." / "The website list changed since you opened it. Check the new version before changing it." com "Ver a versão nova" / "See the new version" | W11, regra 4 |
+| Desabilitado | 10 sites: campos e "Adicionar site" indisponíveis, com o apoio acima. Sem permissão para mudar a lista: sem "Remover" e sem o bloco de adicionar, nada em cinza | W01, regra 1 |
+| Vazio | no passo 1, "Nenhum site ainda"; depois de criada, quem removeu todos os sites vê "Nenhum site na lista. As capturas já feitas continuam abaixo." / "No websites on the list. Captures already made remain below." | W11, regra 1 |
+
+**Para a Viga.**
+
+- **O manifesto** troca `dominio_permitido` por uma lista `sites: [{dominio, apelido?}]`, de até 10 itens, cada um um domínio exato, com a validação de hoje aplicada a cada um (`scripts/fontes_web.py:98-121`). Um manifesto antigo, com um domínio, é lido como uma lista de um, sem apelido.
+- **Mudar a lista** pede uma operação nova (proposta: `fontes-web-sites`, tipo E, só o dono, como `fontes-web-capturar`), com `anterior_versao` para recusar a mudança feita sobre uma lista velha. Cada mudança grava a versão nova com autor, hora, o site incluído ou removido e o hash.
+- **Cada captura** grava o domínio e a versão da lista em que foi feita. A recusa da captura de fora da lista devolve o código próprio que o campo mostra.
+- **A criação** aceita a lista inteira no primeiro envio (`cadastrar` com `novo: true`). Quem cria escolhe os sites, como hoje escolhe o site.
+
+---
 
 <a id="contas"></a>
 
@@ -1909,7 +2834,7 @@ Nota do wireframe: "Muda o que existe hoje: o manifesto guarda um único domíni
 
 ## O que ainda falta desenhar
 
-Pela regra 1 do contrato, nada disto é construído antes de o Design desenhar e o dono aprovar: os formulários de resposta e de recurso dos pedidos de LAI, com o cálculo do prazo (PROD-07); fontes e capturas de site dentro da apuração; lixeira; configuração da organização; página pública; versões de celular das demais telas de desktop (e, no sentido inverso, o Entrar em desktop); faixa de 720 a 1023 px; tema escuro das telas do canvas fora as três de desktop; sem aviso com "Desfazer" por ora (P12.7). Desenhados na fase 3 e aprovados pelo dono em 21/11/2026: diálogo de confirmação, escuro de conferir achado, visão geral e design system, tablet de 1024 px e celular de 390 px de conferir achado e visão geral ([Telas derivadas](#telas-derivadas)). O conjunto de ícones (parte E) está na seção [Conjunto de ícones do Vlado](#conjunto-de-icones), com cinco ícones derivados, aprovados pelo dono em 21/11/2026. Aprovados também em 21/11/2026, em [Áreas sem tela final](#telas-aprovadas): caderno, hipóteses, tabelas, comparador, mapa e linha do tempo no celular, Pedidos e prazos e Documentos. Têm só a captura da Mesa de hoje, sem desenho: Perguntar no desktop (há o W03), Diligências, Apurações e lixeira, e Configurações. Minha conta, Equipe e Configurações (W08 e W09) têm especificação sem prancha em [Contas](#contas), de 22/11/2026. Sugestão da IA nos quadros, formulários de criar e editar dos quatro quadros, o seletor comum de evidência e a comparação entre processos têm especificação sem prancha em [Quadros na Onda 4](#quadros-onda4), de 27/11/2026. Ainda falta, ali, o que depende do servidor: o formato do candidato no `MESA.md` e os campos estruturados da comparação entre processos (Viga). Da fase 10 (P47), falta desenhar a nova versão do texto, o rascunho e a confirmação da reabertura; o seletor já está desenhado.
+Pela regra 1 do contrato, nada disto é construído antes de o Design desenhar e o dono aprovar: fontes e capturas de site dentro da apuração; lixeira; configuração da organização; página pública; versões de celular das demais telas de desktop (e, no sentido inverso, o Entrar em desktop); faixa de 720 a 1023 px; tema escuro das telas do canvas fora as três de desktop; sem aviso com "Desfazer" por ora (P12.7). Desenhados na fase 3 e aprovados pelo dono em 21/11/2026: diálogo de confirmação, escuro de conferir achado, visão geral e design system, tablet de 1024 px e celular de 390 px de conferir achado e visão geral ([Telas derivadas](#telas-derivadas)). O conjunto de ícones (parte E) está na seção [Conjunto de ícones do Vlado](#conjunto-de-icones), com cinco ícones derivados, aprovados pelo dono em 21/11/2026. Aprovados também em 21/11/2026, em [Áreas sem tela final](#telas-aprovadas): caderno, hipóteses, tabelas, comparador, mapa e linha do tempo no celular, Pedidos e prazos e Documentos. Têm só a captura da Mesa de hoje, sem desenho: Perguntar no desktop (há o W03), Diligências, Apurações e lixeira, e Configurações. Minha conta, Equipe e Configurações (W08 e W09) têm especificação sem prancha em [Contas](#contas), de 22/11/2026. Sugestão da IA nos quadros, formulários de criar e editar dos quatro quadros, o seletor comum de evidência e a comparação entre processos têm especificação sem prancha em [Quadros na Onda 4](#quadros-onda4), de 27/11/2026. Os formulários de protocolo, resposta e recurso dos pedidos de LAI, com o cálculo do prazo (PROD-07), têm especificação sem prancha em [Pedido via LAI](#lai-prazos), de 27/11/2026; falta, no servidor, o perfil informado no pedido (Prumo). Ainda falta, ali, o que depende do servidor: o formato do candidato no `MESA.md` e os campos estruturados da comparação entre processos (Viga). Da fase 10 (P47), falta desenhar a nova versão do texto, o rascunho e a confirmação da reabertura; o seletor já está desenhado.
 
 ## Decisões do dono (21/11/2026)
 
