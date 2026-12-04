@@ -292,14 +292,22 @@ async function quemJaUsava(browser) {
         assert.match(await texto(page, '.docs-lista .docs-origem .dossie-origem'), /Origem/);
         await capturar(page, 'dossie-origem', rotuloTela, tema);
         // Abaixo de 1280 a nota da versão sai do cabeçalho: os botões ficam encostados na borda direita, sem sobra de barra (medida da Coruja).
-        for (const largura of [1024, 1200, 1279]) {
+        const conferirSobra = async (rotulo, largura) => {
           await page.setViewportSize({width: largura, height: 800});
           const sobra = await page.evaluate(() => {
             const barra = document.querySelector('.app-header'), ultimo = [...barra.querySelectorAll(':scope>button')].filter(b => b.getBoundingClientRect().width).at(-1);
             return Math.round(barra.getBoundingClientRect().right - parseFloat(getComputedStyle(barra).paddingRight) - ultimo.getBoundingClientRect().right);
           });
-          await capturar(page, 'cabecalho', `${largura}`, tema);
-          assert.ok(Math.abs(sobra) <= 1, `sobram ${sobra} px de barra à direita dos botões em ${largura} px`);
+          await capturar(page, rotulo, `${largura}`, tema);
+          assert.ok(Math.abs(sobra) <= 1, `sobram ${sobra} px de barra à direita dos botões em ${largura} px (${rotulo})`);
+        };
+        for (const largura of [1024, 1200, 1279]) await conferirSobra('cabecalho', largura);
+        // No exemplo, com o selo, só 1279 sobrava; numa apuração comum o seletor chega ao teto antes, e em 1200 a sobra já aparecia (medida da Coruja).
+        const doExemplo = await page.evaluate(() => window.contextoCaso());
+        for (const caso of ['alpha', doExemplo]) {
+          await page.evaluate(c => window.definirContextoCaso(c, {force: true}), caso);
+          await page.waitForFunction(c => document.getElementById('mesa-versao').title.startsWith(c), caso, {timeout: LIMITE});
+          if (caso === 'alpha') await conferirSobra('cabecalho-comum', 1200);
         }
         await page.setViewportSize({width: 1440, height: 900});
       }

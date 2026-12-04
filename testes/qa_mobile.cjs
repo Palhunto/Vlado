@@ -6,10 +6,11 @@ const {chromium} = require('playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const {irParaGerenciar} = require('./qa_navegacao.cjs');
 const [origin, output, chrome, chat, capturas] = process.argv.slice(2);
 // 683 px = 1365 px at 200 % browser zoom (WCAG 1.4.4 / 1.4.10).
 const WIDTHS = [320, 360, 390, 683, 768, 1024, 1365];
-const AREAS = ['inicio', 'documentos', 'cadastro', 'codex', 'achados', 'apuracao', 'diligencias', 'gerenciar'];
+const AREAS = ['inicio', 'documentos', 'codex', 'achados', 'apuracao', 'diligencias', 'gerenciar'];
 const PHONE = {width: 390, height: 844};
 const CITED = 'Empresa Sintetica Ltda. recebeu R$ 12.400,00 em marco.';
 
@@ -20,12 +21,13 @@ const settle = page => page.evaluate(async () => {
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
 });
 async function go(page, area) {
-  const narrow = page.viewportSize().width <= 720;
+  const narrow = page.viewportSize().width < 1280;   // abaixo de 1280 px a barra é uma gaveta
   if (narrow && await page.locator('#mesa-menu').getAttribute('aria-expanded') !== 'true') {
     await page.locator('#mesa-menu').click();
     await settle(page);
   }
-  await page.locator('#ver-' + area).click();
+  // "Apurações e lixeira" saiu da barra: chega-se pela Visão geral (qa_navegacao.cjs).
+  if (area === 'gerenciar') await irParaGerenciar(page); else await page.locator('#ver-' + area).click();
   await page.locator('#area-' + area).waitFor({state: area === 'documentos' ? 'attached' : 'visible'});
   await page.waitForTimeout(narrow ? 260 : 60);
   await settle(page);
@@ -35,7 +37,7 @@ async function go(page, area) {
 function overflowProbe() {
   const width = document.documentElement.clientWidth;
   const offenders = [];
-  const drawerClosed = !document.body.classList.contains('mesa-menu-open') && width <= 720;
+  const drawerClosed = !document.body.classList.contains('mesa-menu-open') && matchMedia('(max-width:1279px)').matches;
   const clipped = el => {
     for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
       const style = getComputedStyle(p);
@@ -167,7 +169,7 @@ const noOverflow = async (page, label) => {
     await page.waitForFunction(() => document.getElementById('mesa-menu').getAttribute('aria-expanded') === 'false');
     assert.equal(page.url(), before);
     await page.evaluate(() => document.getElementById('mesa-aba-acervo').click());
-    await page.locator('.mesa-document-name').first().click();
+    await page.locator('#mesa-acervo-lista .docs-abrir').first().click();
     await page.locator('#original-dialogo[open]').waitFor();
     await page.goBack();
     await page.locator('#original-dialogo').waitFor({state: 'hidden'});
@@ -296,6 +298,9 @@ linha=${await page.textContent('#codex-conexao-estado')} status=${await page.tex
     await page.locator('#original-conteudo .pdf-status').filter({hasText: 'não foi localizado automaticamente'}).waitFor({timeout: 20000});
     assert.equal(await page.locator('.pdf-trecho').count(), 0);
     await page.locator('#original-fechar').click();
+    // Fechar desfaz a entrada do histórico depois do clique: navegar antes disso aborta a carga seguinte.
+    await page.locator('#original-dialogo').waitFor({state: 'hidden'});
+    await page.waitForTimeout(500);
     result.checks.push('Página citada do PDF no celular: pdf.js em canvas abre na página 2 de 3 com o trecho destacado; navegação, zoom, paisagem e Baixar original; voltar fecha; trecho ausente não é dado como destacado.');
 
     step('faixa');
