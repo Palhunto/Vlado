@@ -161,10 +161,13 @@ def _item(root: Path, identificador: str) -> dict:
 class ConversaIlegivel(ValueError):
     """A conversation that cannot be read may be of this case, and may use a round that would be deleted with another one:
     nothing is deleted until someone settles it (P71 (a), decided by the owner). Which one goes to the log only: it may be
-    of another newsroom. ``frase``: what the screen reads instead, when the conversation is known to be of this case."""
+    of another newsroom. ``frase``: what the screen reads instead, when the conversation is known to be of this case; then
+    ``conversas`` are the ids of the ones of this case that are not read (as many as the log names), for the screen to say
+    which to open. Ids of the case the person is deleting from, and nothing else: no path, and not how each was told."""
 
-    def __init__(self, qual, motivo, frase=None):
+    def __init__(self, qual, motivo, frase=None, conversas=()):
         log.warning('Apagamento definitivo recusado: %s não se lê (%s).', qual, motivo)
+        self.conversas = list(conversas)
         super().__init__(frase or (
             'Nada foi apagado: há uma conversa gravada que não se lê, e sem lê-la não se sabe o que outra conversa ainda '
             'usa. Feche os programas que usem esses arquivos e tente de novo. Se continuar, quem opera o Vlado precisa '
@@ -273,7 +276,8 @@ def _escopo(root: Path, item: dict) -> dict:
     if danificadas and tipo != 'caso':  # the whole case takes them along, as it takes every round; a part of it cannot
         quais = ', '.join(f'conversas/{c} (pelo {fonte})' for c, fonte in list(danificadas.items())[:NOMEADOS])
         raise ConversaIlegivel(quais + (f' e mais {len(danificadas) - NOMEADOS}' if len(danificadas) > NOMEADOS else ''),
-                               'é desta apuração, e as rodadas que usa não se sabem', POR_RECUPERAR)
+                               'é desta apuração, e as rodadas que usa não se sabem', POR_RECUPERAR,
+                               list(danificadas)[:NOMEADOS])
     raizes, conversas, rodadas, preservadas = [], [], [], []
     if tipo == 'caso':
         raizes += [f'casos/{caso}', *(f'{pasta}/{caso}.json' for pasta in DE_APOIO), f'execucoes/{caso}']

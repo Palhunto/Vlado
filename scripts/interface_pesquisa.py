@@ -1002,7 +1002,10 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
             # Guests get user-facing ValueError messages only; internal errors stay generic.
             mensagem = ('Falha ao processar a requisição no servidor.'
                         if convidado and not isinstance(exc, ValueError) else str(exc))
-            self._json(400, {'estado': 'erro', 'erro': mensagem}, exc)
+            # The damaged conversations of the case the person is deleting from, by id, for the screen to say which to open
+            # (apagamento.ConversaIlegivel; only the dono reaches those routes). Ids only: no path, nor how each was told.
+            quais = exc.conversas if isinstance(exc, apagamento.ConversaIlegivel) else None
+            self._json(400, {'estado': 'erro', 'erro': mensagem, **({'conversas': quais} if quais else {})}, exc)
 
     def _recusado(self, recusa, principal, pagina=False):
         """Answer a refusal of the gate. The real reason goes to the audit log only (`acesso_negado`, with

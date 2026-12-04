@@ -12,6 +12,7 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -295,6 +296,7 @@ class FechoTest(Base):
                     with self.assertRaises(apagamento.ConversaIlegivel):
                         apagamento.apagar(self.root, self.itens[tipo]['id'], self.tokens[tipo], quem='admin')
                 self.assertEqual(erros.codigo_de(str(recusa.exception))[0], 'conversa_ilegivel')
+                self.assertEqual(recusa.exception.conversas, [], 'de quem é não se sabe: nenhum id para a tela')
                 self.assertEqual(self.tudo(), antes, 'nada apagado, movido nem regravado')
 
     def test_a_danificada_de_outra_apuracao_pela_copia_de_fecho_nao_recusa_mais(self):
@@ -374,7 +376,8 @@ class FechoTest(Base):
                         self.assertEqual(erros.codigo_de(str(recusa.exception)), ('conversa_por_recuperar', {}))
                         self.assertEqual(self.tudo(), antes, 'nada apagado, movido nem regravado')
                         self.assertTrue((self.root / 'execucoes/alpha/R002/sintetico.txt').exists())
-                        self.assertNotIn(B, str(recusa.exception), 'qual é fica no registro do servidor')
+                        self.assertNotIn(B, str(recusa.exception), 'a frase não diz qual é')
+                        self.assertEqual(recusa.exception.conversas, [B], 'o id vai à parte, para a tela')
                         self.assertIn(f'conversas/{B} (pelo {fonte}) não se lê (é desta apuração, e as rodadas que usa não se '
                                       'sabem)', '\n'.join(aviso.output))
 
@@ -384,11 +387,72 @@ class FechoTest(Base):
             self.conversa(conversa, [])
             self.fecho(conversa)
             self.danificar(conversa)
-        with self.assertLogs('vlado.apagamento', 'WARNING') as aviso, self.assertRaises(apagamento.ConversaIlegivel):
+        with self.assertLogs('vlado.apagamento', 'WARNING') as aviso, self.assertRaises(apagamento.ConversaIlegivel) as recusa:
             apagamento.alcance(self.root, self.itens['rodada']['id'])
+        self.assertEqual(recusa.exception.conversas, outras[:apagamento.NOMEADOS], 'para a tela, as mesmas que o registro nomeia')
         linha, = aviso.output
         self.assertIn(', '.join(f'conversas/{c} (pelo fecho)' for c in outras[:apagamento.NOMEADOS]) + ' e mais 1 não se lê', linha)
         self.assertNotIn(outras[-1], linha)
+
+    def test_pela_mesa_a_recusa_leva_os_ids_das_conversas_desta_apuracao_e_nenhum_caminho(self):
+        """Pedido da Lume sobre a 2340b95, decidido pelo Maestro: a tela diz qual conversa abrir. A resposta 400 das duas rotas
+        leva ``conversas``, os ids das conversas DESTA apuração que não se leem (até ``NOMEADOS``). A de outra apuração não
+        entra, e nada na resposta traz caminho nem de onde se soube (cópia ou índice): isso segue só no registro do servidor."""
+        import http.client
+        from interface_pesquisa import Servidor
+        desta = [letra * 32 for letra in 'cdef']
+        for conversa in desta:
+            self.conversa(conversa, [])
+            self.fecho(conversa)
+            self.danificar(conversa)
+        outra = '9' * 32
+        self.conversa(outra, [], caso='beta')
+        self.fecho(outra, 'beta')
+        self.danificar(outra)
+        servidor = Servidor(('127.0.0.1', 0), self.root)
+        thread = threading.Thread(target=servidor.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(lambda: (servidor.shutdown(), servidor.server_close(), thread.join(3)))
+
+        def post(operacao, dados):
+            con = http.client.HTTPConnection('127.0.0.1', servidor.server_port, timeout=60)
+            try:
+                con.request('POST', '/api/' + operacao, json.dumps(dados),
+                            {'Content-Type': 'application/json', 'Origin': servidor.origin, 'X-Session-Token': servidor.token})
+                resposta = con.getresponse()
+                return resposta.status, json.loads(resposta.read() or b'{}')
+            finally:
+                con.close()
+        item = self.itens['rodada']
+        pedidos = (('lixeira-alcance', {'item': item['id']}),
+                   ('lixeira-apagar', {'item': item['id'], 'confirmacao': self.tokens['rodada'], 'nome': item['titulo']}))
+        for operacao, dados in pedidos:
+            with self.subTest(operacao=operacao):
+                antes = self.tudo()
+                with self.assertLogs('vlado.apagamento', 'WARNING') as aviso:
+                    status, recusa = post(operacao, dados)
+                self.assertEqual((status, recusa.get('codigo'), recusa.get('erro')),
+                                 (400, 'conversa_por_recuperar', apagamento.POR_RECUPERAR))
+                self.assertEqual(recusa['conversas'], desta[:apagamento.NOMEADOS])
+                self.assertEqual(set(recusa), {'estado', 'erro', 'codigo', 'conversas'})
+                texto = json.dumps(recusa, ensure_ascii=False)
+                for proibido in (outra, desta[-1], 'conversas/', str(self.root), self.root.as_posix(), self.root.name, 'fecho',
+                                 'índice', apagamento.INDICE_POR_CASO):
+                    self.assertNotIn(proibido, texto)
+                # the server's log goes on as it was: the path, and how each one was told
+                self.assertIn(', '.join(f'conversas/{c} (pelo fecho)' for c in desta[:apagamento.NOMEADOS]) + ' e mais 1 não se lê',
+                              '\n'.join(aviso.output))
+                self.assertEqual(self.tudo(), antes, 'nada apagado, movido nem regravado')
+        # The one nobody can say whose it is: the refusal of before, and no id in the answer (it may be of another newsroom)
+        self.conversa('8' * 32, [], caso='beta')
+        self.danificar('8' * 32)
+        for operacao, dados in pedidos:
+            with self.subTest(operacao=operacao, de_quem='ninguém sabe'):
+                with self.assertLogs('vlado.apagamento', 'WARNING'):
+                    status, recusa = post(operacao, dados)
+                self.assertEqual((status, recusa.get('codigo')), (400, 'conversa_ilegivel'))
+                self.assertEqual(set(recusa), {'estado', 'erro', 'codigo'})
+                self.assertNotIn('8' * 32, json.dumps(recusa, ensure_ascii=False))
 
     def test_a_que_nao_se_consegue_ler_recusa_como_antes_mesmo_com_copia_e_indice(self):
         """Não ler (arquivo em uso, disco) não é dano: o arquivo pode abrir daqui a pouco, e a recusa manda tentar de novo."""
