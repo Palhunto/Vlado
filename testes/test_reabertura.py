@@ -314,6 +314,53 @@ class FraseLongaTest(unittest.TestCase):
         self.assertLess(time.time() - t0, 2.0)
 
 
+class AlfabetoGrandeTest(unittest.TestCase):
+    """Coruja: um texto aleatório de 50 mil caracteres levava cerca de 20 s. Com um alfabeto grande, nenhum caractere passa de 1%, o autojunk do
+    difflib não descarta nada e cada par de frases longas custava o quadrado do tamanho. Na semelhança, a frase conta no máximo por
+    TETO_DA_FRASE_NA_SEMELHANCA caracteres (o começo e o fim)."""
+
+    def texto(self, sorteio, letras, tamanho=50000, frase=400):
+        partes = []
+        while sum(map(len, partes)) < tamanho:
+            partes.append(''.join(sorteio.choice(letras) for _ in range(frase)) + '. ')
+        return ''.join(partes)[:tamanho]
+
+    def test_nenhuma_comparacao_passa_do_teto_e_o_texto_de_alfabeto_grande_e_rapido(self):
+        import difflib
+        import random
+        import time
+        from unittest.mock import patch
+        sorteio = random.Random(11)
+        letras = [chr(c) for c in range(0x100, 0x100 + 400) if chr(c).isalpha()]
+        antigo, novo = self.texto(sorteio, letras), self.texto(sorteio, letras)
+        claims = [redacao._nova('Ctexto', 1, i, s) for i, s in enumerate(redacao.dividir(antigo))]
+        self.assertTrue(any(len(c['texto']) > redacao.TETO_DA_FRASE_NA_SEMELHANCA for c in claims), 'a massa tem frases acima do teto')
+        maiores = []
+
+        class Espiao(difflib.SequenceMatcher):
+            def set_seq1(self, a):
+                maiores.append(len(a))
+                super().set_seq1(a)
+
+            def set_seq2(self, b):
+                maiores.append(len(b))
+                super().set_seq2(b)
+        with patch.object(redacao.difflib, 'SequenceMatcher', Espiao):
+            t0 = time.time()
+            redacao._reconciliar('Ctexto', 2, novo, claims)
+            tempo = time.time() - t0
+        self.assertTrue(maiores)
+        self.assertLessEqual(max(maiores), redacao.TETO_DA_FRASE_NA_SEMELHANCA)
+        self.assertLess(tempo, 4.0, 'meta: 2 s; o dobro de folga para a máquina lenta')
+
+    def test_abaixo_do_teto_a_frase_e_comparada_inteira(self):
+        frase = 'Contrato de obra ' * 58  # 986 caracteres
+        self.assertLessEqual(len(redacao._normal(frase)), redacao.TETO_DA_FRASE_NA_SEMELHANCA)
+        self.assertEqual(redacao._para_semelhanca(frase), redacao._normal(frase))
+        longa = 'a' * 600 + 'b' * 600
+        self.assertEqual(redacao._para_semelhanca(longa), 'a' * 500 + 'b' * 500)
+
+
 class UmaContaSoTest(Fixo):
     def test_a_previa_e_a_gravacao_reconciliam_uma_vez_so(self):
         from unittest.mock import patch
