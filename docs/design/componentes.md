@@ -1159,7 +1159,7 @@ As regras do modelo (`scripts/evidencias.py`) aparecem antes do envio, sempre co
 **Preenchimento do vínculo (P47).** De onde vem a evidência decide como o cartão chega:
 
 - **Achado da IA:** papel, suporte e natureza da última revisão da IA, com a linha "Da revisão da IA" visível.
-- **Achado retirado** (destino `retirado`, também nas rodadas antigas em que a síntese retirou um achado sustentado, como os de Paranaíta que levaram à P48): papel e natureza da revisão, mas o suporte nasce **"Não revisado"**, com a linha "Da revisão da IA: IA · sustentado · retirado". O vínculo guarda o destino. Se uma pessoa escolher "Sustentado", o campo leva a marca "alterado por pessoa". Assim o veredito de um achado retirado não deixa, sozinho, a linha do mapa contínua nem "Sustentada" disponível na hipótese.
+- **Achado retirado** (destino `retirado`, também nas rodadas antigas em que a síntese retirou um achado sustentado, como os do caso real que levou à P48): papel e natureza da revisão, mas o suporte nasce **"Não revisado"**, com a linha "Da revisão da IA: IA · sustentado · retirado". O vínculo guarda o destino. Se uma pessoa escolher "Sustentado", o campo leva a marca "alterado por pessoa". Assim o veredito de um achado retirado não deixa, sozinho, a linha do mapa contínua nem "Sustentada" disponível na hipótese.
 - **Fonte do caderno** (trecho com fonte, anotação, achado do jornalista): suporte em "Não revisado" e natureza sem escolha. O erro no envio é "Falta a natureza. Escolha o que a fonte é: declaração documental, alegação atribuída, inferência ou pendência." Sem linha da IA.
 - **Vínculo antigo,** de antes desta marca: sem linha da IA e sem "alterado por pessoa". A tela não deduz nada que o registro não traz.
 

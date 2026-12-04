@@ -18,7 +18,7 @@ MINIMO_ALFANUMERICOS_NATIVO = 10
 # would replace it with a reading that can err.
 # R11 (P51): how much of the page the image covers no longer counts. The 60% minimum was a stand-in for "the
 # body is an image", which the body-word test above now says directly; it let through 4 of the 36 footer-only
-# pages of the TCE-MT corpus, whose pieces paste the image between wide margins (40% to 55% of the page, and
+# pages of a real corpus, whose pieces paste the image between wide margins (40% to 55% of the page, and
 # 25% in a calculation table), and any fixed value would just move the cut to the next layout.
 # Even then the OCR reading replaces the native one only when it brings at least GANHO_MINIMO_OCR more
 # alphanumeric characters (about a sentence), so a page with a large photo and a footer caption keeps its text.
@@ -112,7 +112,7 @@ def mapa_pdf(source: Path) -> dict:
         medidas = [_medir_pagina(pymupdf, pagina, com_chaves=True)[1:] for pagina in documento]
         # R1 of the Coruja on 6ce883a: an image drawn on more than one page of the same document (letterhead, seal,
         # logo, a repeated figure) is part of the layout, not a picture to check: it does not count. Without this,
-        # the TCE-MT letterhead marked 126 pages of the Sinfra corpus.
+        # one letterhead marked 126 pages of a real corpus.
         paginas_por_chave = {}
         for numero, (_, imagens) in enumerate(medidas, 1):
             for chave, _ in imagens:

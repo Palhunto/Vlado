@@ -26,7 +26,7 @@ PARTES = (
 
 # One server request (the boards and the evidence selector; ``pedido``). With a real case, a single
 # evidencia-buscar re-checked the frozen inputs of the round once per evidence: 10,872 checks, 13,176 hashes and
-# 65,892 path resolutions, 86 s on the Sinfra case (Maestro, 27/11). Inside a request: ``dentro`` resolves each
+# 65,892 path resolutions, 86 s on that real case (Maestro, 27/11). Inside a request: ``dentro`` resolves each
 # (root, relative) once, the modules keep their checks in ``memo`` (the round's inputs, the index, each evidence),
 # and ``sha256`` reuses a hash while the file keeps its identity (path, size, mtime_ns, ctime_ns, inode). The hash
 # is kept ONLY inside the request, on every system (P52 of the owner: conferir sempre): each request reads each
