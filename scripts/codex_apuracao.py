@@ -435,7 +435,7 @@ def _regravar_recuperada(pasta: Path, meta):
     try:
         if not comum.danificado(caminho.read_bytes()):
             os.replace(caminho, caminho.with_name(f'conversa.ilegivel-{time.strftime("%Y%m%dT%H%M%S")}.json'))
-        _atomico(caminho, _bytes(meta), classe=comum.CORRENTE)
+        _atomico(caminho, _bytes(meta), classe=comum.CORRENTE, com_trava=True)
     except OSError as exc:  # opened from the copy all the same; the next opening tries again
         log.warning('Conversa %s recuperada do fecho, mas não regravada: %s', pasta.name, exc)
 
@@ -712,7 +712,7 @@ class Conversas:
         with self.lock:  # stage thread and provider notifications both save the conversation
             # CORRENTE (comum): no fsync with the manager's lock held; _fechar keeps the durable copy
             _atomico(self._path(identifier) / 'conversa.json', _bytes(self.contexts[identifier]['meta']),
-                     classe=comum.CORRENTE)
+                     classe=comum.CORRENTE, com_trava=True)  # every conversation waits with it: 1 s at most (comum)
 
     def _fechar(self, identifier):
         """A closing point of the conversation (its question frozen, a stage accepted, the end): the round's new files reach

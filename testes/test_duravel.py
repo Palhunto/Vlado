@@ -2,6 +2,7 @@
 ponto de fecho e a leitura de um arquivo corrente que uma queda de energia deixou só com bytes zero."""
 import json
 import os
+import time
 from pathlib import Path
 import sys
 import tempfile
@@ -346,6 +347,71 @@ class GastoDepoisDaQuedaTest(unittest.TestCase):
         outro._save(self.id)
         conversa = self.root / 'conversas' / self.id / 'conversa.json'
         self.assertEqual(json.loads(conversa.read_text(encoding='utf-8'))['estado'], 'interrompido')
+
+    @unittest.skipUnless(os.name == 'nt', 'só o Windows recusa a troca com um leitor aberto')
+    def test_com_leitores_em_laco_a_trava_espera_no_maximo_1_s_e_o_gasto_nao_se_perde(self):
+        """The Maestro's (a) on 04/12: eight readers of conversa.json in a loop (the measurement made each save wait the 5 s
+        and fail). With the manager's lock held the swap waits 1 s at most; the five calls reach their records and the
+        month's ledger all the same (N6)."""
+        conversa = self.root / 'conversas' / self.id / 'conversa.json'
+        self.manager._save(self.id)
+        parar = threading.Event()
+
+        def ler():
+            while not parar.is_set():
+                try:
+                    conversa.read_bytes()
+                except OSError:
+                    pass
+
+        leitores = [threading.Thread(target=ler, daemon=True) for _ in range(8)]
+        for leitor in leitores:
+            leitor.start()
+        esperas = []
+        real_trocar = comum._trocar
+
+        def trocar(temp, path, prazo, com_trava=False):
+            inicio = time.monotonic()
+            try:
+                return real_trocar(temp, path, prazo, com_trava)
+            finally:
+                if Path(path).name == 'conversa.json':
+                    esperas.append(time.monotonic() - inicio)
+
+        try:
+            with mock.patch.object(comum, '_trocar', trocar):
+                limites = self.chamar(self.manager, 5)
+        finally:
+            parar.set()
+            for leitor in leitores:
+                leitor.join(5)
+        self.assertEqual(len(esperas), 5)
+        self.assertLess(max(esperas), comum.PRAZO_COM_TRAVA + 0.3, esperas)
+        self.assertEqual(sorted(p.name for p in (self.run / 'saidas').glob('api_uso_*.json')),
+                         [f'api_uso_{n:04}.json' for n in range(1, 6)])
+        self.assertEqual(sum(c.args[3]['micro_brl'] for c in limites.call_args_list), 1_250_000)
+        self.manager._save(self.id)  # the readers gone, the file gets the five
+        self.assertEqual(json.loads(conversa.read_text(encoding='utf-8'))['custo_micro_brl'], 1_250_000)
+
+    @unittest.skipUnless(os.name == 'nt', 'só o Windows recusa a troca com um leitor aberto')
+    def test_leitor_que_segura_o_arquivo_prende_a_trava_1_s_e_nao_5(self):
+        conversa = self.root / 'conversas' / self.id / 'conversa.json'
+        self.manager._save(self.id)
+        with open(conversa, 'rb'):
+            inicio = time.monotonic()
+            with self.assertRaises(PermissionError):
+                self.manager._save(self.id)
+            self.assertLess(time.monotonic() - inicio, comum.PRAZO_COM_TRAVA + 0.5)
+
+    @unittest.skipUnless(os.name == 'nt', 'só o Windows recusa a troca com um leitor aberto')
+    def test_espera_longa_com_a_trava_vai_ao_log(self):
+        conversa = self.root / 'conversas' / self.id / 'conversa.json'
+        self.manager._save(self.id)
+        leitor = open(conversa, 'rb')
+        threading.Timer(0.4, leitor.close).start()
+        with self.assertLogs('vlado.gravacao', 'WARNING') as registro:
+            self.manager._save(self.id)
+        self.assertTrue(any('trava das conversas' in linha for linha in registro.output), registro.output)
 
     def test_registro_ilegivel_e_pulado_e_os_outros_somam(self):
         self.chamar(self.manager, 1)
