@@ -1001,6 +1001,7 @@ window.VLADO_I18N_EN = {
     "Esta versão apaga a revisão humana de 1 afirmação. Confirme para continuar.": "This version erases the human review of 1 claim. Confirm to continue.",
     "Esta versão apaga a revisão humana de {n} afirmações. Confirme para continuar.": "This version erases the human review of {n} claims. Confirm to continue.",
     "Só o título mudou: nenhuma afirmação é afetada.": "Only the title changed: no claim is affected.",
+    "O texto mudou muito: algumas frases foram tratadas como novas e precisam de evidência de novo.": "The text changed a lot: some sentences were treated as new and need evidence again.",
     "Voltar a editar": "Back to editing",
     "Confirmar e enviar a nova versão": "Confirm and send the new version",
     "Enviar a nova versão": "Send the new version",

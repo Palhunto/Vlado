@@ -208,3 +208,21 @@ test('R1 da Coruja: na revisão do editor só o CÓDIGO decide o conflito; "Nada
     if (!conflito) assert.match(t, /Nada mudou na revisão desta afirmação\./);
   }
 });
+
+test('prévia com reconciliacao_cortada avisa, antes das listas, que frases entraram como novas e precisam de evidência de novo; sem o corte (ou sem o campo) não há aviso', async () => {
+  const AVISOS = {pt: ['Nova versão do texto', 'Revisar o que muda', 'O texto mudou muito: algumas frases foram tratadas como novas e precisam de evidência de novo.'], en: ['New version of the text', 'Review what changes', 'The text changed a lot: some sentences were treated as new and need evidence again.']};
+  for (const [idioma, [abrirForm, revisar, aviso]] of Object.entries(AVISOS)) {
+    for (const [cortada, previa] of [[true, {...PREVIA, reconciliacao_cortada: true}], [true, {...SEM_REVISAO, reconciliacao_cortada: true}], [false, {...PREVIA, reconciliacao_cortada: false}], [false, PREVIA]]) {
+      const f = await abrir({idioma, previa}); botao(f.painel, abrirForm).click(); await espera(f);
+      f.painel.querySelector('textarea').value = 'Texto outro.';
+      botao(f.painel, revisar).click(); await espera(f);
+      const caixa = f.painel.querySelector('.redacao-previa'), linha = caixa.querySelector('.redacao-previa-corte');
+      if (!cortada) { assert.equal(linha, null, idioma); continue; }
+      assert.equal(texto(linha), aviso, idioma);
+      const filhos = [...caixa.children];
+      assert.equal(filhos.indexOf(linha), filhos.indexOf(caixa.querySelector('.redacao-previa-resumo')) + 1, 'logo depois do resumo, antes das listas');
+      assert.ok(caixa.querySelector('.redacao-previa-acoes button:not(.secondary)'), 'o envio segue possível');
+      assert.deepEqual(f.mesa.erros, []);
+    }
+  }
+});
