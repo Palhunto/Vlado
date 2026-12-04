@@ -71,9 +71,11 @@ ponto sem volta, a parte que não está no lugar nem na quarentena (um volume po
 apuração é conhecida ou desconhecida, e o que o registro de apagamentos e a lixeira dizem dele) e no aviso de cada backup; nenhum dos dois diz qual é a
 apuração. **O que espera na quarentena não entra no backup**: o backup avisa, com o id do item, e quando a retenção vencer as
 cópias antigas esses arquivos só existem no disco. **Na lixeira da Mesa aparece só em parte:** marcado, se ainda estiver
-nela; um item que já saiu da lixeira não tem linha para marcar. A nota da linha marcada pede para reiniciar a Mesa e, se
-continuar depois disso, para chamar quem opera o Vlado: para o que espera uma pessoa, reiniciar não resolve. A nota não diz
-o id do item a conferir; a recusa de restaurar ou de apagar diz, e os avisos da partida também. Sabendo-se a
+nela; um item que já saiu da lixeira não tem linha para marcar. A nota da linha marcada mostra o id inteiro de cada item que
+segura a linha (que pode ser outro da mesma apuração) e o que fazer conforme a fase: `removendo` termina na próxima
+partida; `renomeando` pede para fechar os programas e reiniciar; `conflito` e o manifesto que não se lê dizem que
+reiniciar não resolve e apontam para esta seção. No modo hospedado (`piloto`) a nota só pede para avisar quem opera o
+Vlado e informar o id. A recusa de restaurar ou de apagar e os avisos da partida também dizem o id. Sabendo-se a
 apuração, os itens dela não se restauram nem se apagam até resolver; sem saber, só o próprio item, e o registro do apagamento
 de uma apuração inteira diz que havia resto sem apuração conhecida. Enquanto houver um item assim, não apague outro que
 possa ser da mesma apuração: apagar uma conversa leva as rodadas que ela divide com a que espera. A quarentena vazia (a

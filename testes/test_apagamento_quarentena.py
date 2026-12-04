@@ -520,18 +520,23 @@ class QuedaTest(Base):
         self.assertEqual(erros.codigo_de(texto)[0], 'apagamento_pendente')
         self.assertEqual(erros.codigo_de(f'{apagamento.PENDENTE}.')[0], 'apagamento_pendente')
 
-    def test_a_nota_da_lixeira_na_tela_e_o_texto_do_servidor_e_nao_promete_que_reiniciar_resolve(self):
-        """The screen keeps its own copy of the text (interface/gerenciar.js, with its English in i18n_en.js and a third copy in
-        the node test). When the server's text changed, the screen went on saying that the next start settles it: a copy that
-        is left behind now breaks this test. Where the server names the item that waits, the screen says where it is named."""
-        nota = f'{apagamento.PENDENTE} do item indicado na partida da Mesa.'
+    def test_a_nota_da_lixeira_na_tela_abre_como_o_texto_do_servidor_diz_o_id_e_nao_manda_a_outra_janela(self):
+        """The screen keeps its own copy of the server's first sentence (interface/gerenciar.js, with its English in
+        i18n_en.js and a third copy in the node test); what follows is the screen's: the whole id and what to do for each
+        phase of the manifest. In the local Windows mode the start of the Mesa goes to a hidden window, so the note no longer
+        sends the person there."""
+        nota = apagamento.PENDENTE.split(' Feche os programas')[0]
         copias = {'interface/gerenciar.js': f"  const PENDING = '{nota}';\n", 'interface/i18n_en.js': f'    "{nota}": "',
                   'testes/lixeira_apagar.cjs': f"const PENDENTE = '{nota}';\n"}
         for arquivo, linha in copias.items():
             with self.subTest(arquivo=arquivo):
                 texto = (TESTES.parent / arquivo).read_bytes().decode('utf-8').replace('\r\n', '\n')
                 self.assertIn(linha, texto)
-                self.assertNotIn('só se resolve na próxima partida', texto)
+                self.assertNotIn('indicado na partida da Mesa', texto)
+        tela = (TESTES.parent / 'interface/gerenciar.js').read_text(encoding='utf-8')
+        for fase in ('removendo', 'renomeando', 'conflito', 'manual'):
+            self.assertIn(f"    {fase}: '", tela)
+        self.assertIn('### Quarentena do apagamento', (TESTES.parent / 'deploy/BACKUP.md').read_text(encoding='utf-8'))
 
     def test_a_quarentena_vazia_que_sobrou_nao_prende_a_lixeira(self):
         # P84 (a), R3 (published): the empty folder holds nothing. Here it used to hold the item until the next start.
