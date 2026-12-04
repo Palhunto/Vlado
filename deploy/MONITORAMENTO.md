@@ -215,9 +215,10 @@ confiáveis que a Mesa recebe **sempre começa por ela**: a rede só tem o Caddy
   `(ref. 1a2b3c4d)`, e nunca o erro cru do sistema nem um caminho do servidor. Vale desde a janela de apagar: a consulta do que
   seria apagado e a conferência do nome digitado, que vêm antes do apagamento, respondem com o mesmo texto. O servidor grava no
   log (`vlado.apagamento`, `docker compose logs vlado | grep "ref 1a2b3c4d"`) a mesma referência, o id do item da lixeira, a
-  etapa em que falhou (ao consultar o alcance, ao ler a lixeira, ao conferir o item ou ao gravar o manifesto), o tipo do erro e
-  o nome do número (`EACCES`, `ENOSPC`, `EIO`); o caminho que o erro traz não é gravado, porque leva o id da apuração. Nada foi
-  movido nem apagado: o item segue na lixeira, sem pendência, e a pessoa tenta de novo depois de a causa ser resolvida.
+  etapa em que falhou (ao consultar o alcance, ao ler a lixeira, ao pegar a trava de cadastro, ao conferir o item ou ao gravar o
+  manifesto), o tipo do erro e o nome do número (`EACCES`, `ENOSPC`, `EIO`); o caminho que o erro traz não é gravado, porque
+  leva o id da apuração. Nada foi movido nem apagado: o item segue na lixeira, sem pendência, e a pessoa tenta de novo depois
+  de a causa ser resolvida.
 - **Apagamento definitivo à espera da leitura:** com um envio da apuração ainda na fila de extração, o apagamento definitivo
   dela e a consulta do que seria apagado são recusados com "Nada foi apagado: há arquivos enviados a esta apuração que ainda
   estão sendo lidos...", e o log (`vlado.apagamento`) guarda `Apagamento definitivo <item> recusado: o lote <lote> da apuração

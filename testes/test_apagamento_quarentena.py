@@ -2538,10 +2538,50 @@ class RecusasTest(ComMesa):
         status, resposta = self.post('lixeira-apagar', pedido)  # with the cause gone, the same request goes through
         self.assertEqual(status, 200, resposta)
 
+    def test_n2_a_trava_de_cadastro_que_o_sistema_recusa_tambem_vira_a_recusa_fixa(self):
+        """N2 da Coruja na e2690a4. As 5 respostas cruas que restavam, de 1.578 falhas forçadas, nasciam ao pegar a trava de
+        cadastro, antes do trecho tratado: a pasta casos/ que o sistema não deixa ver, o arquivo da trava que não abre, a pasta
+        da trava antiga que ele não deixa ver. A trava OCUPADA não é erro do sistema: segue com a frase dela."""
+        import erros
+        import trava_cadastro
+        casos = self.root.resolve() / 'casos'
+        criar, existe = Path.mkdir, Path.exists
+
+        def sem_criar(caminho, *a, **k):
+            if caminho == casos:
+                raise PermissionError(errno.EACCES, 'Permission denied', self.CAMINHO)
+            return criar(caminho, *a, **k)
+
+        def sem_ver(caminho, *a, **k):
+            if caminho == casos / trava_cadastro.ANTIGA:
+                raise OSError(errno.EIO, 'Input/output error', self.CAMINHO)
+            return existe(caminho, *a, **k)
+        nao_abre = OSError(errno.ENOSPC, 'No space left on device', self.CAMINHO)
+        falhas = {'a pasta casos/': (mock.patch.object(Path, 'mkdir', sem_criar), 'PermissionError, EACCES'),
+                  'o arquivo da trava': (mock.patch.object(trava_cadastro, '_abrir', side_effect=nao_abre), 'OSError, ENOSPC'),
+                  'a pasta da trava antiga': (mock.patch.object(Path, 'exists', sem_ver), 'OSError, EIO')}
+        for nome, (remendo, tipo) in falhas.items():
+            with self.subTest(nome=nome):
+                texto, aviso = self.recusada(remendo)
+                self.assertIsInstance(self.recusa.__cause__, OSError)
+                ref = texto[len(apagamento.NADA_APAGADO) + len(' (ref. '):-len(').')]
+                self.assertEqual(texto, f'{apagamento.NADA_APAGADO} (ref. {ref}).')
+                self.assertEqual(erros.codigo_de(texto), ('apagamento_nao_comecou', {'ref': ref}))
+                self.assertEqual(aviso, [f"WARNING:vlado.apagamento:Apagamento definitivo {self.item['id']} não começou (ref {ref}): "
+                                         f'falha ao pegar a trava de cadastro ({tipo}). Nada foi movido.'])
+                self.assert_inteiro_na_lixeira()
+        confirmacao = self.token()
+        with trava_cadastro.trava(self.root), self.assertRaises(trava_cadastro.TravaOcupada) as ocupada:
+            apagamento.apagar(self.root, self.item['id'], confirmacao, quem='admin')  # busy: the lock's own sentence
+        self.assertTrue(str(ocupada.exception).startswith('Há um cadastro ou congelamento em andamento'), ocupada.exception)
+        self.assert_inteiro_na_lixeira()
+        self.assertEqual(apagamento.apagar(self.root, self.item['id'], confirmacao, quem='admin')['estado'], 'apagado')
+
     def test_n2_o_guia_diz_onde_quem_opera_acha_a_referencia(self):
         guia = ' '.join((TESTES.parent / 'deploy/MONITORAMENTO.md').read_text(encoding='utf-8').split())
         inicio = apagamento.NADA_APAGADO[:apagamento.NADA_APAGADO.index('. ')]  # the first sentence, as the screen shows it
-        etapas = ('ao consultar o alcance', 'ao ler a lixeira', 'ao conferir o item', 'ao gravar o manifesto')
+        etapas = ('ao consultar o alcance', 'ao ler a lixeira', 'ao pegar a trava de cadastro', 'ao conferir o item',
+                  'ao gravar o manifesto')
         for trecho in (inicio, f'`{apagamento.log.name}`', '`(ref. 1a2b3c4d)`', 'grep "ref 1a2b3c4d"',
                        f'{", ".join(etapas[:-1])} ou {etapas[-1]}', 'o caminho que o erro traz não é gravado',
                        'a consulta do que seria apagado e a conferência do nome digitado'):

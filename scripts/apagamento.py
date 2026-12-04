@@ -1453,7 +1453,10 @@ def apagar(root, identificador: str, confirmacao: str, *, quem: str, gerenciador
     with ExitStack() as pilha:
         if gerenciador is not None:
             pilha.enter_context(gerenciador.lock)
-        pilha.enter_context(_trava(root))
+        try:  # the lock that is busy answers its own sentence (a ValueError); this is the system refusing the lock's file
+            pilha.enter_context(_trava(root))
+        except OSError as exc:  # the last raw answers of the deletion were born here (N2 of the Coruja on e2690a4)
+            raise ValueError(_nada_apagado(identificador, exc, 'ao pegar a trava de cadastro')) from exc
         try:  # nothing is moved in here: what the system refuses is told as that, never as its raw error (``NADA_APAGADO``)
             _limpar_temporarios(root)  # what a write that did not end left: with the Mesa up for weeks, not only at the start
             item = _item(root, identificador)
