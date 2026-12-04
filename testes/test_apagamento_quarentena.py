@@ -1421,6 +1421,8 @@ class PendenteDoCasoTest(Base):
 
     def responde(self, alpha, beta):
         self.assertEqual([apagamento.pendente_do_caso(self.root, c) for c in ('alpha', 'beta')], [alpha, beta])
+        # Asked together, from one reading, each case gets the answer it gets alone: every scenario of this class checks it.
+        self.assertEqual(apagamento.pendente_dos_casos(self.root, ['alpha', 'beta']), {'alpha': alpha, 'beta': beta})
 
     def test_sem_apagamento_e_com_item_so_na_lixeira_nao_ha_pendencia(self):
         self.responde('nao', 'nao')
@@ -1650,8 +1652,11 @@ class PendenteDoCasoTest(Base):
         achados = []
 
         def e_a_chamada(no):
+            if isinstance(no, ast.Subscript):  # pendente_dos_casos(...)[caso]: the answer of one case, taken on the spot
+                no = no.value
             nome = getattr(no, 'func', None)
-            return isinstance(no, ast.Call) and (getattr(nome, 'attr', None) or getattr(nome, 'id', None)) == 'pendente_do_caso'
+            return isinstance(no, ast.Call) and (getattr(nome, 'attr', None) or getattr(nome, 'id', None)) in (
+                'pendente_do_caso', 'pendente_dos_casos')
         for no in ast.walk(ast.parse(fonte)):
             verdades = []
             if isinstance(no, (ast.If, ast.While, ast.IfExp, ast.Assert)):
@@ -1707,6 +1712,13 @@ class PendenteDoCasoTest(Base):
             self.assertTrue(self.usos_booleanos(uso), f'controle: o teste acha {uso!r}')
         for uso in (f'if {chamada} == apagamento.NAO: pass', f'x = {chamada}', f'return_ = f({chamada})', f'x = {chamada} in (a, b)'):
             self.assertEqual(self.usos_booleanos(uso), [], uso)
+        # The same for the answer of several cases: the whole answer is never a truth, and neither is the one of a case.
+        varios = 'apagamento.pendente_dos_casos(r, cs)'
+        for uso in (f'if {varios}: pass', f'if {varios}[c]: pass', f'x = not {varios}[c]', f'x = {varios}[c] or y', f'x = {varios}[c] is True',
+                    'x = [c for c in cs if pendente_dos_casos(r, cs)[c]]'):
+            self.assertTrue(self.usos_booleanos(uso), f'controle: o teste acha {uso!r}')
+        for uso in (f'x = {varios}', f'if {varios}[c] == apagamento.SIM: pass', f'x = {varios}.get(c, apagamento.SIM)'):
+            self.assertEqual(self.usos_booleanos(uso), [], uso)
         for arquivo in (TESTES.parent / 'scripts').glob('*.py'):
             self.assertEqual(self.usos_booleanos(arquivo.read_text(encoding='utf-8-sig')), [], arquivo.name)
 
@@ -1722,8 +1734,12 @@ class PendenteDoCasoTest(Base):
                 lidos.append(caminho.name)
             return ler(caminho, *a, **k)
         with mock.patch.object(Path, 'open', contando):
-            self.responde('nao_sei', 'nao_sei')
+            self.assertEqual([apagamento.pendente_do_caso(self.root, c) for c in ('alpha', 'beta')], ['nao_sei'] * 2)
         self.assertEqual(sorted(lidos), ['apagamentos.jsonl'] * 2 + ['registro.json'] * 2)  # two calls
+        del lidos[:]
+        with mock.patch.object(Path, 'open', contando):  # ...and the two cases asked together: one call, one reading
+            self.assertEqual(apagamento.pendente_dos_casos(self.root, ['alpha', 'beta']), {'alpha': 'nao_sei', 'beta': 'nao_sei'})
+        self.assertEqual(sorted(lidos), ['apagamentos.jsonl', 'registro.json'])
 
     def test_o_custo_nao_cresce_com_a_lixeira(self):
         """Counted, not timed: the same folders listed and the same files read with 1 and with 2000 items in the trash."""
@@ -1748,9 +1764,137 @@ class PendenteDoCasoTest(Base):
         """Um 'sim para todos' não pode recusar cadastro nem edição (exigência do Maestro)."""
         import re
         permitidos = re.compile(r'(apagamento|fonte_protegida|origens|livro\w*|ativar_livro)\.py')
+        chamada = re.compile(r'pendente_dos?_casos?')  # the answer of one case and the one of several: the same rule
+        self.assertEqual([bool(chamada.search(nome)) for nome in ('pendente_do_caso(', 'pendente_dos_casos(', 'pendente(')],
+                         [True, True, False], 'controle: o teste acha as duas funções, e só elas')
         for arquivo in (TESTES.parent / 'scripts').glob('*.py'):
-            if 'pendente_do_caso' in arquivo.read_text(encoding='utf-8'):
+            if chamada.search(arquivo.read_text(encoding='utf-8')):
                 self.assertRegex(arquivo.name, permitidos)
+
+
+class PendenteDosCasosTest(Base):
+    """``pendente_dos_casos``: as respostas de várias apurações com UMA leitura (a passada do livro de registros pergunta uma
+    vez por todas). Que cada resposta é a de ``pendente_do_caso`` está conferido em todos os cenários da classe acima, pelo
+    ``responde`` dela; aqui, o que é próprio da pergunta conjunta."""
+
+    def setUp(self):
+        super().setUp()
+        self.manifestos = self.root / apagamento.MANIFESTOS
+        self.manifestos.mkdir(parents=True, exist_ok=True)
+
+    def manifesto(self, caso, item):
+        escrever_json(self.manifestos / f'{item}.json', {'item': {'id': item, 'caso': caso}, 'fase': 'renomeando', 'raizes': []})
+
+    @contextlib.contextmanager
+    def contando(self):
+        """What a call lists and reads: folders, manifests, the trash's registry and the deletion record."""
+        visto, scandir, ler, abrir = {'pastas': 0, 'manifestos': 0, 'lixeira': [], 'tudo': 0}, os.scandir, Path.read_bytes, Path.open
+
+        def listando(caminho):
+            visto['pastas'] += 1
+            return scandir(caminho)
+
+        def lendo(caminho, *a, **k):
+            visto['manifestos'] += caminho.parent.name == apagamento.QUARENTENA
+            return ler(caminho, *a, **k)
+
+        def abrindo(caminho, *a, **k):
+            visto['tudo'] += 1
+            if caminho.parent.name == 'lixeira':
+                visto['lixeira'].append(caminho.name)
+            return abrir(caminho, *a, **k)
+        with mock.patch.object(apagamento.os, 'scandir', listando), mock.patch.object(Path, 'read_bytes', lendo), \
+                mock.patch.object(Path, 'open', abrindo):
+            yield visto
+
+    def test_muitas_apuracoes_custam_o_mesmo_que_uma(self):
+        """O pior caso que o livro mediu: algo espera sem dizer de quem é, e cada pergunta lia a lixeira de novo. Contado, não
+        cronometrado: com 1 e com 60 apurações, as mesmas pastas listadas e os mesmos arquivos lidos, uma vez cada."""
+        for n in range(30):  # they wait and name no case: the trash and the deletion record have to be read
+            (self.manifestos / f'{n:032x}.json').write_bytes(b'{')
+        self.manifesto('gama', 'a' * 32)
+        (self.root / apagamento.REGISTRO_APAGAMENTOS).write_text(json.dumps({'item_id': f'{3:032x}', 'caso': 'delta'}) + '\n', encoding='utf-8')
+        casos = ['alpha', 'beta', 'gama', 'delta', *(f'caso_{n}' for n in range(56))]
+        with self.contando() as uma:
+            self.assertEqual(apagamento.pendente_dos_casos(self.root, ['alpha']), {'alpha': 'nao_sei'})
+        with self.contando() as muitas:
+            respostas = apagamento.pendente_dos_casos(self.root, casos)
+        self.assertEqual(muitas, uma)
+        self.assertEqual(uma, {'pastas': 1 + len(apagamento.VOLUMES), 'manifestos': 31, 'lixeira': ['registro.json', 'apagamentos.jsonl'],
+                               'tudo': 33})
+        self.assertEqual(respostas, {**dict.fromkeys(casos, 'nao_sei'), 'gama': 'sim', 'delta': 'sim'})
+        self.assertEqual(list(respostas), casos, 'na ordem pedida')
+        with self.contando() as uma_a_uma:  # control: asked one by one, everything is read once for each case
+            self.assertEqual({c: apagamento.pendente_do_caso(self.root, c) for c in casos}, respostas)
+        self.assertEqual(uma_a_uma, {'pastas': 60 * uma['pastas'], 'manifestos': 60 * 31, 'lixeira': uma['lixeira'] * 60, 'tudo': 60 * 33})
+
+    def test_a_lixeira_negada_e_tentada_uma_vez_e_ninguem_recebe_nao(self):
+        (self.manifestos / f"{'b' * 32}.json").write_bytes(b'{')
+        self.manifesto('gama', 'a' * 32)
+        tentativas = []
+
+        def negada(caminho):
+            tentativas.append(caminho.name)
+            raise PermissionError(13, 'Permission denied')
+        with mock.patch.object(apagamento, 'ler_json', negada):
+            respostas = apagamento.pendente_dos_casos(self.root, ['alpha', 'beta', 'gama', 'delta'])
+            self.assertEqual(tentativas, ['registro.json'], 'uma tentativa para as quatro apurações')
+            self.assertEqual([apagamento.pendente_do_caso(self.root, c) for c in respostas], list(respostas.values()))
+        self.assertEqual(tentativas, ['registro.json'] * 5, 'controle: uma a uma, uma tentativa por apuração')
+        self.assertEqual(respostas, {'alpha': 'nao_sei', 'beta': 'nao_sei', 'gama': 'sim', 'delta': 'nao_sei'})
+
+    def test_sem_nada_esperando_a_lixeira_nao_e_lida_e_nada_e_gravado(self):
+        import cadastrar_documentos
+        self.manifesto('gama', 'a' * 32)
+        antes = {p.relative_to(self.root).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns) for p in self.root.rglob('*') if p.is_file()}
+        with mock.patch.object(cadastrar_documentos, '_trava', side_effect=AssertionError('trava')), \
+                mock.patch.object(lixeira, 'ativos', side_effect=AssertionError('lixeira')), \
+                mock.patch.object(lixeira, 'registros', side_effect=AssertionError('lixeira')), self.contando() as visto:
+            self.assertEqual(apagamento.pendente_dos_casos(self.root, ['alpha', 'gama']), {'alpha': 'nao', 'gama': 'sim'})
+        self.assertEqual(visto, {'pastas': 1 + len(apagamento.VOLUMES), 'manifestos': 1, 'lixeira': [], 'tudo': 1})
+        self.assertEqual(antes, {p.relative_to(self.root).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns)
+                                 for p in self.root.rglob('*') if p.is_file()})
+
+    def test_o_que_nao_e_nome_responde_sim_e_sem_nome_nenhum_nada_e_lido(self):
+        self.manifesto('alpha', 'a' * 32)
+        with self.contando() as visto:
+            self.assertEqual(apagamento.pendente_dos_casos(self.root, []), {})
+            self.assertEqual(apagamento.pendente_dos_casos(self.root, [None, '', 3, b'alpha']), {None: 'sim', '': 'sim', 3: 'sim', b'alpha': 'sim'})
+            for nada in (None, 3, object()):  # not a collection of cases: no one was asked about
+                self.assertEqual(apagamento.pendente_dos_casos(self.root, nada), {})
+        self.assertEqual(visto, {'pastas': 0, 'manifestos': 0, 'lixeira': [], 'tudo': 0})
+        # What cannot be a key has no answer; the names next to it have theirs. A name twice is one answer.
+        self.assertEqual(apagamento.pendente_dos_casos(self.root, ['beta', [], {}, 'alpha', None, 'beta']), {'beta': 'nao', 'alpha': 'sim', None: 'sim'})
+        self.assertEqual(apagamento.pendente_dos_casos(self.root, 'alpha'), {'alpha': 'sim'}, 'um nome sozinho é essa apuração, e não as letras dele')
+        self.assertEqual(apagamento.pendente_dos_casos(self.root, (c for c in ('beta', 'alpha'))), {'beta': 'nao', 'alpha': 'sim'})
+        self.assertEqual(apagamento.pendente_dos_casos(self.root, {'alpha': 1, 'beta': 2}), {'alpha': 'sim', 'beta': 'nao'})
+
+        def cai_no_meio():
+            yield 'beta'
+            raise OSError(5, 'x')
+        self.assertEqual(apagamento.pendente_dos_casos(self.root, cai_no_meio()), {'beta': 'nao'}, 'o que foi pedido até ali; não lança')
+
+    def test_a_raiz_que_nao_se_ve_e_sim_para_todos_os_nomes(self):
+        (self.root / 'raiz_arquivo').write_bytes(b'')
+        for raiz in (self.root / 'raiz_ausente', self.root / 'raiz_arquivo', None, 3, object()):
+            self.assertEqual(apagamento.pendente_dos_casos(raiz, ['alpha', 'beta', None]), {'alpha': 'sim', 'beta': 'sim', None: 'sim'})
+        (self.root / 'casos' / apagamento.QUARENTENA).write_bytes(b'')  # a file where a quarantine should be: cannot be listed
+        self.assertEqual(apagamento.pendente_dos_casos(self.root, ['alpha', 'beta']), {'alpha': 'sim', 'beta': 'sim'})
+
+    def test_cada_resposta_compara_como_texto_e_lanca_como_booleano(self):
+        self.manifesto('alpha', 'a' * 32)
+        (self.manifestos / 'sobra.tmp').write_bytes(b'')
+        respostas = apagamento.pendente_dos_casos(self.root, ['alpha', 'beta', None])
+        self.assertEqual(respostas, {'alpha': 'sim', 'beta': 'nao_sei', None: 'sim'})
+        self.assertEqual(json.loads(json.dumps({str(k): v for k, v in respostas.items()})), {'alpha': 'sim', 'beta': 'nao_sei', 'None': 'sim'})
+        for resposta in respostas.values():
+            self.assertIsInstance(resposta, apagamento.Resposta)
+            for uso in (bool, lambda r: not r, lambda r: 1 if r else 2):
+                with self.assertRaises(TypeError):
+                    uso(resposta)
+        # An answer passed back as a case is not a name: SIM, and neither function raises.
+        self.assertEqual(apagamento.pendente_do_caso(self.root, apagamento.NAO), 'sim')
+        self.assertEqual(apagamento.pendente_dos_casos(self.root, [apagamento.NAO]), {'nao': 'sim'})
 
 
 class ComMesa(Base):

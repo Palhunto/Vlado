@@ -605,16 +605,73 @@ def pendente_do_caso(root, caso) -> Resposta:
 
     An absent volume is NAO: a new installation has neither lixeira/ nor conversas/, and another answer there would stop the
     book from the start. What this does NOT detect: a volume that is not mounted and appears as an empty folder (in Docker
-    the four are mount points of the image, so that is how it appears)."""
+    the four are mount points of the image, so that is how it appears).
+
+    Several cases: ``pendente_dos_casos``, which reads once for all of them."""
+    return _resposta(_o_que_espera(root), caso) if _nome(caso) else SIM
+
+
+def pendente_dos_casos(root, casos) -> dict:
+    """``pendente_do_caso`` of several cases from ONE reading: ``{caso: answer}``, each the answer that function gives at
+    that same instant. The folders are listed and each manifest is read once, and the trash's registry and the deletion
+    record at most once, however many cases are asked. For whoever goes through all the cases, as the book of records does
+    at the start: asked one by one, with something waiting that names no case, each question read the trash again (denied
+    on Windows, about a quarter of a second each, under the cadastro lock).
+
+    One instant for all of them. ``apagar`` and ``retomar`` take the cadastro lock, so while the caller holds it no deletion
+    begins and none is undone; the removal in the background may still end (SIM to NAO), and a file that stops being
+    readable takes a NAO to NAO_SEI. Whoever acts on an answer out of that lock, or much later, asks again.
+
+    ``casos``: the names, each once in the answer, in the order given; one name alone is taken as that case. An entry that
+    is not a name (not a text, or an empty one) answers SIM, as there. What cannot be a key has no answer, and neither has
+    a case that was not asked: whoever reads the answer of a case reads its own key, and takes a missing one as SIM. With
+    no name to answer, nothing is read. The limits of ``pendente_do_caso`` are the limits here; the answers refuse to be
+    used as true or false in the same way. Read-only, no lock, never raises."""
+    respostas: dict = {}
+    try:
+        for caso in [casos] if isinstance(casos, str) else casos:
+            try:
+                respostas[caso] = SIM  # what is not a name; and every name, until the folders are seen
+            except TypeError:  # it cannot be a key: no answer
+                continue
+    except Exception:  # noqa: BLE001 - not a collection of cases (or one that fails halfway): what was asked so far
+        pass
+    nomes = [caso for caso in respostas if _nome(caso)]
+    if nomes:
+        visto = _o_que_espera(root)
+        respostas.update((caso, _resposta(visto, caso)) for caso in nomes)
+    return respostas
+
+
+def _nome(caso) -> bool:
+    """A case that can be answered about: a text, not empty. One that refuses to say whether it is empty (an answer of
+    these functions passed back as a case) is not a name."""
+    try:
+        return isinstance(caso, str) and bool(caso)
+    except Exception:  # noqa: BLE001 - the answers never raise
+        return False
+
+
+def _resposta(visto, caso: str) -> Resposta:
+    """The answer for one case from what ``_o_que_espera`` saw."""
+    if visto is None:
+        return SIM
+    dos_casos, incerto = visto
+    return SIM if caso in dos_casos else NAO_SEI if incerto else NAO
+
+
+def _o_que_espera(root) -> tuple[set, bool] | None:
+    """What the answers of ``pendente_do_caso`` come from, read once: the cases something waits for, and whether something
+    waits and no one knows whose. None when the folders themselves cannot be seen. Never raises."""
     try:
         base = Path(root)
-        if not isinstance(caso, str) or not caso or not stat.S_ISDIR(os.stat(base).st_mode):
-            return SIM
+        if not stat.S_ISDIR(os.stat(base).st_mode):
+            return None
         manifestos = _nomes(base / MANIFESTOS)
         quarentenas = {nome for volume in VOLUMES for nome in _nomes(base / volume / QUARENTENA)}
     except Exception:  # noqa: BLE001 - it never raises; what it could not see counts as pending
-        return SIM
-    do_caso, sem_caso, incerto = False, set(), False
+        return None
+    dos_casos, sem_caso, incerto = set(), set(), False
     for nome in manifestos:
         item_id = nome[:-len('.json')]
         if not nome.endswith('.json'):
@@ -625,7 +682,7 @@ def pendente_do_caso(root, caso) -> Resposta:
             item = _json((base / MANIFESTOS / nome).read_bytes())['item']
             if item['id'] != item_id or not re.fullmatch(lixeira.ID_CASO, item['caso']):
                 raise ValueError
-            do_caso = do_caso or item['caso'] == caso
+            dos_casos.add(item['caso'])
         except Exception:  # noqa: BLE001 - not read, or not recognized
             sem_caso.add(item_id)
     for nome in quarentenas:
@@ -638,9 +695,7 @@ def pendente_do_caso(root, caso) -> Resposta:
         _casos_de(base, sem_caso, casos)
     except Exception:  # noqa: BLE001 - read in part: what was found counts (SIM for its case), and no one gets NAO
         incerto = True
-    if do_caso or caso in casos.values():
-        return SIM
-    return NAO_SEI if incerto or None in casos.values() else NAO
+    return dos_casos | {caso for caso in casos.values() if caso is not None}, incerto or None in casos.values()
 
 
 AVISO_POR_CONCLUIR = 100  # pendente_do_caso reads one manifest per deletion not settled
