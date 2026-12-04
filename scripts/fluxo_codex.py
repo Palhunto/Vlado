@@ -158,21 +158,26 @@ class Fluxo:
     def checkpoint(self, state='executando', fecho=False):
         """The flow's state, a CORRENTE file (comum). ``fecho``: a closing point (a stage accepted, the publication): the
         stage's new files reach the disk first, then the state's durable copy that says it was accepted."""
-        if fecho:
+        if not fecho:
+            self._gravar_estado(state)
+            return
+        with comum.trava_de_fecho(self.run):  # N2: never crossed by the conversation's closing point of the same round
             comum.fechar(self.run)
             conversa = self.meta.get('id')
             if isinstance(conversa, str) and re.fullmatch(r'[a-f0-9]{32}', conversa):
                 # N1 (Coruja on 896375d): the stage's reads are in the conversation's events, from which the resume rebuilds
                 # its references; they reach the disk before the copy that says the stage was accepted.
                 comum.sincronizar(dentro(self.root, f'conversas/{conversa}/eventos.jsonl'))
+            comum.gravar_fecho(self.state_path, self._gravar_estado(state))
+
+    def _gravar_estado(self, state):
         conteudo = _bytes({'esquema': 1, 'estado': state,
             'caso': self.meta['caso'], 'rodada': self.meta['rodada'],
             'etapa': self.stage, 'tentativa': self.attempt, 'etapas': self.accepted,
             'ultima_falha': self.last_error, 'publicacao': self.publication,
             'referencias_por_evidencia': self.evidence_refs})
         _atomico(self.state_path, conteudo, classe=comum.CORRENTE)
-        if fecho:
-            comum.gravar_fecho(self.state_path, conteudo)
+        return conteudo
 
     def restaurar(self):
         """Reload accepted stages and canonical revisions from disk after a restart; True when a checkpoint existed.

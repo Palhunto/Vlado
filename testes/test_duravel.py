@@ -358,6 +358,36 @@ class ConversaFechoTest(unittest.TestCase):
         self.assertEqual((pasta / 'api_historico.fecho.json').read_bytes(), b'{"versao": 1}')
         self.assertTrue((self.run / 'saidas' / 'codex_fluxo_estado.fecho.json').is_file())
 
+    def test_o_fecho_da_conversa_e_o_do_fluxo_nao_se_cruzam(self):
+        """N2 (Coruja on 896375d): the conversation's closing point reads the flow's state, and the flow accepts a stage and
+        writes the state and its copy before the conversation writes the copy of what it had read. The copy on the disk
+        was the older one; the round's lock makes the flow wait, and the newest copy stays."""
+        estado = self.run / 'saidas' / 'codex_fluxo_estado.json'
+        leu, seguir = threading.Event(), threading.Event()
+        real_fecho = comum.gravar_fecho
+
+        def gravar_fecho(path, conteudo):
+            if threading.current_thread() is conversa and Path(path).name == estado.name:
+                leu.set()
+                seguir.wait(5)
+            return real_fecho(path, conteudo)
+
+        fluxo = Fluxo(self.root, self.run, {'id': self.id, 'caso': 'caso_a', 'rodada': 'R001'}, {}, instrucoes={})
+        fluxo.accepted['inventario'] = {'arquivo': 'saidas/x.md', 'sha256': '0' * 64}
+        with mock.patch.object(comum, 'gravar_fecho', gravar_fecho):
+            conversa = threading.Thread(target=self.manager._fechar, args=(self.id,))
+            conversa.start()
+            self.assertTrue(leu.wait(5))
+            etapa = threading.Thread(target=fluxo.checkpoint, kwargs={'fecho': True})
+            etapa.start()
+            etapa.join(0.5)
+            seguir.set()
+            conversa.join(5)
+            etapa.join(5)
+        copia = comum.copia_de_fecho(estado)
+        self.assertEqual(copia.read_bytes(), estado.read_bytes())
+        self.assertIn('inventario', json.loads(copia.read_text(encoding='utf-8'))['etapas'])
+
     def test_o_fecho_leva_os_eventos_ao_disco_antes_das_copias(self):
         """N1 (Coruja on 896375d): eventos.jsonl (the reads the resume rebuilds its references from) reaches the disk at
         the conversation's closing point, before the copies; and at the flow's own closing point, before the state's copy

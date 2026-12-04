@@ -726,10 +726,11 @@ class Conversas:
             try:
                 comum.sincronizar(self._path(identifier) / 'eventos.jsonl')  # N1: before the copies that rely on it
                 if run:
-                    comum.fechar(run)
-                    estado = run / 'saidas' / 'codex_fluxo_estado.json'
-                    if estado.is_file():
-                        comum.gravar_fecho(estado, estado.read_bytes())
+                    with comum.trava_de_fecho(run):  # N2: the flow's closing point of this round waits, or is waited for
+                        comum.fechar(run)
+                        estado = run / 'saidas' / 'codex_fluxo_estado.json'
+                        if estado.is_file():
+                            comum.gravar_fecho(estado, estado.read_bytes())
                 comum.gravar_fecho(self._path(identifier) / 'conversa.json', conteudo)
                 historico = self._path(identifier) / 'api_historico.json'
                 if historico.is_file():

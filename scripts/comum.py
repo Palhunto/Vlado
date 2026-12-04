@@ -195,6 +195,18 @@ def _fsync_pasta(pasta):
 DURAVEL, CORRENTE, NOVO = 'duravel', 'corrente', 'novo'
 _PENDENTES = set()  # NOVO files written since their folder's last closing point (absolute paths)
 _TRAVA_PENDENTES = threading.Lock()
+_TRAVAS_DE_FECHO = {}  # N2: one per folder or file whose closing points must not cross (absolute paths)
+_TRAVA_DAS_TRAVAS = threading.Lock()
+
+
+def trava_de_fecho(path):
+    """The lock of the closing points of ``path`` (a round's folder, a CORRENTE file). N2 of the Coruja on 896375d: the
+    flow's closing point and the conversation's ran together; the second ``fechar`` came back before the first one's
+    fsyncs, and the conversation could write the state's durable copy with what it had read before the stage was
+    accepted. Held from the flush to the copy, the copy left on the disk is the newest one. Reentrant."""
+    chave = os.path.abspath(path)
+    with _TRAVA_DAS_TRAVAS:
+        return _TRAVAS_DE_FECHO.setdefault(chave, threading.RLock())
 
 
 def pendente_de_fecho(path):
@@ -220,6 +232,11 @@ def sincronizar(path) -> bool:
 def fechar(pasta):
     """Closing point of ``pasta`` (a round's folder): flush to the disk every NOVO file written under it since the last one,
     and their folders (POSIX). Run before a durable write says the stage they belong to was accepted."""
+    with trava_de_fecho(pasta):  # N2: a second closing point of the folder waits for this one's fsyncs
+        return _fechar(pasta)
+
+
+def _fechar(pasta):
     raiz = os.path.abspath(pasta)
     with _TRAVA_PENDENTES:
         escolhidos = sorted(p for p in _PENDENTES if p == raiz or p.startswith(raiz + os.sep))
