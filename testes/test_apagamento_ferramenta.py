@@ -23,7 +23,7 @@ import apagamento
 import autorizacao
 import codex_apuracao
 from codex_apuracao import ACTIVE, Conversas
-from comum import escrever_json
+from comum import copia_de_fecho, escrever_json
 import erros
 from interface_pesquisa import Servidor
 import lixeira
@@ -54,6 +54,25 @@ class FerramentaEmCursoTest(unittest.TestCase):
         esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ACTIVE)
         self.assertEqual(meta()['estado'], 'executando', meta().get('situacao'))
         return identificador
+
+    def fim(self, identificador, caso='alpha'):
+        """The end of the execution, and of its closing point. That point runs after the state says it ended, out of the
+        manager's lock (its fsyncs would hold every conversation), and writes the closing copies inside the item: a
+        deletion confirmed in that moment answers that the content changed, and asks for the confirmation again. A person
+        confirms again; a test that deletes right after the end would fail by it, now and then."""
+        conversa = aguardar_fim(self.manager, identificador)
+        pasta, rodada = self.root / 'conversas' / identificador, self.manager.contexts[identificador]['meta'].get('rodada')
+        correntes = [pasta / 'conversa.json', pasta / 'api_historico.json']
+        if rodada:
+            correntes.append(self.root / 'execucoes' / caso / rodada / 'saidas/codex_fluxo_estado.json')
+
+        def fechada():
+            try:
+                return all(copia_de_fecho(c).read_bytes() == c.read_bytes() for c in correntes if c.is_file())
+            except OSError:  # a copy that is not there yet, or that is being replaced right now
+                return False
+        esperar(fechada, 30, 'O ponto de fecho do fim da execução não terminou.')
+        return conversa
 
     @contextmanager
     def busca_lenta(self, falha=None):
@@ -92,7 +111,7 @@ class FerramentaEmCursoTest(unittest.TestCase):
         thread, saida = self.em_thread(identificador)
         self.assertTrue(entrou.acquire(timeout=30), 'A busca não começou.')
         self.manager.cancelar(identificador)
-        self.assertNotIn(aguardar_fim(self.manager, identificador)['estado'], ACTIVE)
+        self.assertNotIn(self.fim(identificador)['estado'], ACTIVE)
         self.assertFalse(self.manager.contexts[identificador]['busy'])
         self.assertTrue(thread.is_alive())
         return identificador, thread, saida
@@ -228,7 +247,7 @@ class FerramentaEmCursoTest(unittest.TestCase):
         self.assertEqual(self.manager.ferramentas, {})
         # Cancelled: the call that comes after the end is refused, and counted down too.
         self.manager.cancelar(identificador)
-        aguardar_fim(self.manager, identificador)
+        self.fim(identificador)
         with self.assertRaisesRegex(ValueError, 'Execução encerrada/cancelada'):
             self.manager.ferramenta(identificador, {'acao': 'cobertura'})
         self.assertEqual(self.manager.ferramentas, {})
