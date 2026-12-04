@@ -390,6 +390,7 @@ Resolvedor `caso` em todas.
 | `original` | B | sim | sim | sim | sim | — |
 | `fontes-web-listar`, `fontes-web-abrir` | L | sim | sim | sim | sim | — |
 | `fontes-web-capturar` | E | sim | — | — | — | — |
+| `fontes-web-sites` | E | sim | — | — | — | — |
 
 ### 5.8 Conversa com os documentos
 
