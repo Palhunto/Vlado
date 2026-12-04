@@ -316,6 +316,21 @@ class GastoDepoisDaQuedaTest(unittest.TestCase):
         self.chamar(self.manager, 1)  # the next save carries both calls
         self.assertEqual(json.loads(conversa.read_text(encoding='utf-8'))['custo_micro_brl'], 500_000)
 
+    def test_eventos_que_falham_nao_impedem_o_registro_do_mes_nem_os_limites(self):
+        """R2 (Coruja on c1b0523, her probe: 0 times with a full disk): the events of the call fail; the month's ledger and
+        the limits receive it all the same, and the call goes on."""
+        real_evento = self.manager._event
+
+        def evento(identifier, kind, data):
+            if kind in ('uso', 'aviso'):
+                raise OSError(28, 'Sem espaço no disco')
+            return real_evento(identifier, kind, data)
+
+        with mock.patch.object(self.manager, '_event', evento), self.assertLogs('vlado.conversas', 'WARNING'):
+            limites = self.chamar(self.manager, 2)
+        self.assertEqual([c.args[3]['micro_brl'] for c in limites.call_args_list], [250_000, 250_000])
+        self.assertTrue((self.run / 'saidas' / 'api_uso_0002.json').is_file())
+
     def test_registro_ilegivel_e_pulado_e_os_outros_somam(self):
         self.chamar(self.manager, 1)
         self.manager._fechar(self.id)

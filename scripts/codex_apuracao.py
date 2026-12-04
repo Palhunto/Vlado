@@ -1675,12 +1675,28 @@ class Conversas:
                 log.warning('A rodada %s não existe mais: o registro de uso %04d foi descartado.', run.name, numero)
             except OSError as exc:  # billed usage stays in the totals even if its file cannot be written
                 falha = seguro(exc)
-        if falha:
-            self._event(identifier, 'aviso', registrar_falha(f'Registro de uso da API {numero:04} não gravado: {falha}',
-                                                 publica=f'Registro de uso da API {numero:04} não gravado.'))
-        self._event(identifier, 'uso', {'etapa': registro['etapa'], 'modelo': modelo, 'uso': uso, 'total': total,
-                                        **({'custo_brl': gasto['brl']} if gasto else {}), **({'estimado': True} if estimado else {})})
+        # R2 (Coruja on c1b0523): the month's ledger and the limits right after the call's record, before any event; an
+        # event that fails (disk full) used to stop the spend here, before the month and the limits counted it.
         self._aplicar_limites(identifier, uso, total, gasto, chave_propria=params.get('chavePropria') is True, estimado=estimado)
+        if falha:
+            self._evento_ou_aviso(identifier, 'aviso', registrar_falha(f'Registro de uso da API {numero:04} não gravado: {falha}',
+                                                                  publica=f'Registro de uso da API {numero:04} não gravado.'))
+        self._evento_ou_aviso(identifier, 'uso', {'etapa': registro['etapa'], 'modelo': modelo, 'uso': uso, 'total': total,
+                                                  **({'custo_brl': gasto['brl']} if gasto else {}),
+                                                  **({'estimado': True} if estimado else {})})
+
+    def _evento_ou_aviso(self, identifier, kind, data):
+        """An event that must not stop what comes after it: when it cannot be written, a warning event says so, or, when
+        not even that one can be written, the server's log."""
+        try:
+            self._event(identifier, kind, data)
+        except OSError as exc:
+            falha = seguro(exc)
+            try:
+                self._event(identifier, 'aviso', registrar_falha(f'Evento {kind} não gravado: {falha}',
+                                                                 publica='Um registro da conversa não pôde ser gravado.'))
+            except OSError:
+                log.warning('Conversa %s: evento %s não gravado: %s', identifier, kind, falha)
 
     def _aplicar_limites(self, identifier, uso, total, gasto=None, chave_propria=False, estimado=False):
         """Stop the round when it exceeds the per-question or daily token budget (cache included) or the
