@@ -25,6 +25,7 @@ import fila_extracao
 import trava_cadastro
 from inferencia_api import CHAVES, ErroIA, ServidorAPI, entrada_total_do_uso, seguro, uso_da_estimativa
 from fontes_web import documentos_e_capturas
+import registros_achados
 import tetos_extracao
 from indice_sqlite import _entradas, construir_snapshot, cobertura, ler_passagem, pesquisar
 import mapa_paginas
@@ -48,6 +49,10 @@ MAXIMO_CONTEXTOS = 200
 OCIOSO_CONTEXTO = 30 * 60  # seconds without use
 LIMITE_RESULTADO = 60_000    # characters of one tool result sent back to the model
 LIMITE_ARGUMENTOS = 8_000    # characters of tool arguments kept in the round's records
+# A tool's failure goes to the model as its result, through seguro, which keeps CORTE_DO_SEGURO characters. A refusal of the
+# synthesis is written to reach the model whole up to LIMITE_DA_RECUSA, below that cut: a shorter cut here took it in the
+# middle of the briefing check (2000, regression of 9fb8c6ca found by the Tranca, 04/12/2026). The text is still without paths.
+LIMITE_FALHA_AO_MODELO = registros_achados.CORTE_DO_SEGURO
 # Seconds a question waits for a cadastro in progress before freezing (it holds no other lock
 # meanwhile; cancelling or shutting the Mesa down stops the wait).
 ESPERA_CONGELAMENTO = 600
@@ -2225,7 +2230,7 @@ class Conversas:
                     self._event(identifier, 'aviso', registrar_falha(exc, publica='Falha ao executar a ferramenta de consulta.'))
                 # R2 of the Coruja on 99ca6e9b: the answer goes to the provider and stays in the model's context, which may
                 # repeat it to anyone reading the conversation: never the server's path (an OSError says type and errno).
-                answer = {'success': False, 'contentItems': [{'type': 'inputText', 'text': seguro(comum.texto_da_excecao(exc, 2000))}]}
+                answer = {'success': False, 'contentItems': [{'type': 'inputText', 'text': seguro(comum.texto_da_excecao(exc, LIMITE_FALHA_AO_MODELO))}]}
             try:
                 self.rpc.send({'id': message['id'], 'result': answer})
             except ErroIA:

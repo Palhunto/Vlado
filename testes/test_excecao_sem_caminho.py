@@ -229,5 +229,19 @@ class ExtracaoSemCaminhoTest(unittest.TestCase):
         self.assertEqual(resultado['linhas'], 3)
 
 
+class FalhaAoModeloTest(unittest.TestCase):
+    def test_a_falha_da_ferramenta_cabe_a_recusa_inteira_e_segue_sem_caminho(self):
+        """Regression of 9fb8c6ca found by the Tranca (04/12/2026): the tool's failure was cut at 2000 characters, below
+        the refusal of the synthesis (LIMITE_DA_RECUSA). The cut is seguro's; the path still leaves."""
+        import codex_apuracao
+        import registros_achados
+        self.assertGreater(codex_apuracao.LIMITE_FALHA_AO_MODELO, registros_achados.LIMITE_DA_RECUSA)
+        recusa = 'Frase sintética da recusa. ' * (registros_achados.LIMITE_DA_RECUSA // 27) + 'Fim da conferência.'
+        texto = comum.texto_da_excecao(ValueError(recusa), codex_apuracao.LIMITE_FALHA_AO_MODELO)
+        self.assertEqual(texto, recusa)
+        caminho = comum.texto_da_excecao(ValueError(recusa + r' em D:\Fontes\x.pdf'), codex_apuracao.LIMITE_FALHA_AO_MODELO)
+        self.assertTrue(caminho.endswith('Fim da conferência. em <caminho>'), caminho[-60:])
+
+
 if __name__ == '__main__':
     unittest.main()
