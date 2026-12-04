@@ -1650,7 +1650,18 @@ class Conversas:
             contados = ctx['meta'].get('usos_contados')
             if run and isinstance(contados, dict) and run.name in contados:  # R1: in the totals up to this record
                 contados[run.name] = max(contados[run.name], numero)
-            self._save(identifier)
+            try:
+                self._save(identifier)
+                nao_salva = None
+            except OSError as exc:  # N6 (Coruja on 896375d): a billed call never stops here. Its record and the month's
+                nao_salva = seguro(exc)  # ledger below still get it; the totals stay in memory for the next save
+        if nao_salva:
+            try:
+                self._event(identifier, 'aviso', registrar_falha(f'Conversa não gravada na chamada {numero:04}: {nao_salva}',
+                                                     publica='A conversa não pôde ser gravada agora; o gasto da chamada '
+                                                             'segue registrado.'))
+            except OSError:
+                log.warning('Conversa %s não gravada na chamada %04d: %s', identifier, numero, nao_salva)
         # The call's record is DURAVEL (it is spend) and written out of the manager's lock: its number was reserved in it,
         # so no other call takes it, and its fsync no longer holds every conversation (R of the Coruja on f097a9c).
         falha = None

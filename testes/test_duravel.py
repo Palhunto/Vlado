@@ -279,6 +279,23 @@ class GastoDepoisDaQuedaTest(unittest.TestCase):
         _, ctx = self.abrir_de_novo()
         self.assertEqual(ctx['meta']['custo_micro_brl'], 1)
 
+    def test_conversa_que_nao_grava_nao_perde_o_registro_nem_o_registro_do_mes(self):
+        """N6 (Coruja on 896375d): the conversation's save fails inside _uso (disk full, a lock on Windows). The call was
+        billed: its durable record is written and the month's ledger receives it all the same; the totals stay in
+        memory and reach the file with the next save."""
+        conversa = self.root / 'conversas' / self.id / 'conversa.json'
+        self.manager._save(self.id)
+        with mock.patch.object(self.manager, '_save', side_effect=OSError(28, 'Sem espaço no disco')):
+            limites = self.chamar(self.manager, 1)
+        self.assertTrue((self.run / 'saidas' / 'api_uso_0001.json').is_file())
+        self.assertEqual(limites.call_count, 1)
+        self.assertEqual(limites.call_args.args[3]['micro_brl'], 250_000)  # the spend goes to the month's ledger
+        avisos = [e['dados'] for e in self.manager.contexts[self.id]['events'] if e['tipo'] == 'aviso']
+        self.assertTrue(any('segue registrado' in json.dumps(a, ensure_ascii=False) for a in avisos), avisos)
+        self.assertNotIn('custo_micro_brl', json.loads(conversa.read_text(encoding='utf-8')))
+        self.chamar(self.manager, 1)  # the next save carries both calls
+        self.assertEqual(json.loads(conversa.read_text(encoding='utf-8'))['custo_micro_brl'], 500_000)
+
     def test_registro_ilegivel_e_pulado_e_os_outros_somam(self):
         self.chamar(self.manager, 1)
         self.manager._fechar(self.id)
