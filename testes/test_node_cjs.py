@@ -37,10 +37,11 @@ def orfaos():
 
 class NodeOrfaosTest(unittest.TestCase):
     def test_todo_cjs_com_node_test_tem_executor(self):
-        ja = citados()
-        sem = [p.name for p in com_node_test() if p.name not in ja and p not in orfaos()]
+        # orfaos() relê todos os test_*.py e .cjs: chamada uma vez só (dentro da compreensão eram 112 leituras, cerca de 50 s).
+        ja, todos, orf = citados(), com_node_test(), {p.name for p in orfaos()}
+        sem = [p.name for p in todos if p.name not in ja and p.name not in orf]
         self.assertEqual(sem, [], 'Arquivos com node:test sem executor.')
-        self.assertTrue(set(p.name for p in orfaos()) | ja >= {p.name for p in com_node_test()})
+        self.assertTrue(orf | ja >= {p.name for p in todos})
 
     def test_cjs_sem_outro_executor(self):
         node = localizar_node(self)
