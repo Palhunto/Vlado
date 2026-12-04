@@ -105,8 +105,11 @@ window.Custo = (() => {
   const doRodada = (custos, rodada) => (custos && rodada && custos[rodada]) || null;
   function parou(c) {
     if (!c || c.estado === 'concluido' || valor(c.custo_brl, c.abaixo_de_um_centavo) === '') return '';
-    return c.etapa && c.etapas ? t('Parou na etapa {n} de {m} · {valor} até aqui', {n: c.etapa, m: c.etapas, valor: valor(c.custo_brl, c.abaixo_de_um_centavo)})
-      : t('Parou · {valor} até aqui', {valor: valor(c.custo_brl, c.abaixo_de_um_centavo)});
+    const dados = {n: c.etapa, m: c.etapas, valor: valor(c.custo_brl, c.abaixo_de_um_centavo)};
+    if (c.estado === 'recusa_do_provedor') {   // item 13, camada e: a linha diz quem parou a análise
+      return c.etapa && c.etapas ? t('Parou na etapa {n} de {m}: o provedor recusou · {valor} até aqui', dados) : t('Parou: o provedor recusou · {valor} até aqui', dados);
+    }
+    return c.etapa && c.etapas ? t('Parou na etapa {n} de {m} · {valor} até aqui', dados) : t('Parou · {valor} até aqui', dados);
   }
   function mostrarFinal(run, custos, ativo) {
     const el = document.getElementById('codex-custo-final'); if (!el) return;

@@ -1871,7 +1871,8 @@ main:has(#area-achados:not([hidden])) .intro{margin-bottom:16px}
   background:var(--soft);
 }
 .run-badge:is(.run-interrompido,.run-incompleto,.run-sem_cota){color:var(--warning);background:var(--warning-bg)}
-.run-badge.run-erro{color:var(--theme-danger);background:var(--theme-danger-bg)}
+.run-badge:is(.run-erro,.run-retida,.run-recusa_do_provedor){color:var(--theme-danger);background:var(--theme-danger-bg)}
+#codex-execucao-saida{margin-top:var(--espaco-3)}
 .run-badge.run-cancelado{color:var(--muted);background:transparent;border:1px dashed var(--muted)}
 #codex-execucao-mensagem{margin:10px 0 0;font-size:var(--text-md);max-width:75ch}
 #codex-execucao-causa{margin:4px 0 0;max-width:75ch}

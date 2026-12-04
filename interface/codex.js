@@ -63,7 +63,11 @@
   names.incompleto = 'Fluxo incompleto · saídas preservadas, publicação final não confirmada';
   // Run status of the selected conversation: badge, the question's stages and "Tentar novamente".
   const badges = {em_andamento:'Em execução', cancelando:'Cancelando…', concluido:'Concluída', cancelado:'Cancelada por você',
-    sem_cota:'Limite de uso atingido', interrompido:'Interrompida', erro:'Falhou', incompleto:'Incompleta'};
+    sem_cota:'Limite de uso atingido', interrompido:'Interrompida', erro:'Falhou', incompleto:'Incompleta',
+    retida:'Resposta retida', recusa_do_provedor:'Recusada pelo provedor'};
+  // item 13, camada e: a saída retida e a recusa do provedor têm bloco próprio no lugar do progresso (travas.js), sem "Retomar"
+  const BARRADAS = new Set(['retida', 'recusa_do_provedor']);
+  let vista = {conversa: '', codigo: ''};   // a situação desenhada por último: o foco só vai ao bloco de quem viu a análise parar
   const stageNames = {inventario:'Inventário do acervo', plano:'Plano da apuração', busca:'Busca e leitura das fontes',
     geracao_inicial:'Geração inicial dos achados', revisao:'Revisão do suporte', sintese:'Síntese',
     comparacao:'Comparação com a análise anterior', publicacao:'Publicação'};
@@ -146,10 +150,30 @@
     }));
   }
   const custosDaConversa = () => conversationList.find(c => c.id === conversation)?.custos || null;
+  // "Reformular": a pergunta volta ao campo; o que a pessoa já tiver escrito ali não é trocado
+  function reformularBarrada() {
+    const campo = $('codex-pergunta'), pergunta = run?.pergunta_atual || conversationList.find(c => c.id === conversation)?.pergunta || '';
+    if (!campo.value.trim()) { campo.value = pergunta; campo.dispatchEvent(new Event('input', {bubbles: true})); }
+    else if (campo.value !== pergunta) $('codex-anuncio').textContent = t('O campo já tinha um texto, que foi mantido. A pergunta continua acima, na conversa.');
+    campo.focus(); campo.setSelectionRange?.(campo.value.length, campo.value.length);
+  }
+  function barrada(current) {
+    const mostra = !!current && BARRADAS.has(current.codigo);
+    let dados = null;
+    if (mostra) {
+      const daRodada = window.Custo?.doRodada(custosDaConversa(), run.rodada), de = daRodada || {custo_brl: run.custo_rodada_brl, abaixo_de_um_centavo: run.abaixo_de_um_centavo, inclui_estimativa: run.inclui_estimativa};
+      const valor = de.custo_brl === undefined || de.custo_brl === null ? '' : window.Custo?.comMarca(window.Custo.valor(de.custo_brl, de.abaixo_de_um_centavo), de.inclui_estimativa) || '';
+      dados = {conversa: conversation, situacao: current, valor, aoReformular: reformularBarrada, focar: vista.conversa === conversation && ['em_andamento', 'cancelando'].includes(vista.codigo)};
+    }
+    window.Travas?.saida($('codex-execucao-saida'), dados);
+    vista = {conversa: conversation, codigo: current?.codigo || ''};
+    return mostra;
+  }
   function runBlock() {
     const current = conversation ? situation(run) : null;
     $('codex-execucao').hidden = !current || current.codigo === 'concluido';
     connection($('codex-execucao').hidden ? null : current);
+    const noLugarDoProgresso = barrada(current);
     if ($('codex-execucao').hidden) return;
     $('codex-execucao-selo').textContent = t(badges[current.codigo] || current.codigo);
     $('codex-execucao-selo').className = 'run-badge run-' + current.codigo;
@@ -157,10 +181,10 @@
     $('codex-execucao-pergunta').textContent = question || t('Execução desta conversa');
     $('codex-execucao-pergunta').setAttribute('translate', question ? 'no' : 'yes');
     $('codex-execucao-mensagem').textContent = current.mensagem ? t(current.mensagem) : '';
-    $('codex-execucao-mensagem').hidden = !current.mensagem;
+    $('codex-execucao-mensagem').hidden = !current.mensagem || noLugarDoProgresso;
     const hint = causeHint(current);
     $('codex-execucao-causa').textContent = hint; $('codex-execucao-causa').hidden = !hint;
-    runSteps(run.progresso);
+    runSteps(noLugarDoProgresso ? null : run.progresso);
     const running = ['em_andamento', 'cancelando'].includes(current.codigo);
     window.Custo?.mostrarGasto(run, running, custosDaConversa());
     $('codex-execucao-aviso').textContent = running && resumed ? resumeText(resumed) : '';
@@ -248,7 +272,8 @@
   };
   function state(value) {
     active = busyStates.has(value);
-    $('codex-status').textContent = value === 'executando' && currentStage ? `${t(names[value])} · ${currentStage}` : names[value] || value;
+    const parada = value === 'erro' && BARRADAS.has(situation(run)?.codigo) ? badges[situation(run).codigo] : '';
+    $('codex-status').textContent = parada ? t(parada) : value === 'executando' && currentStage ? `${t(names[value])} · ${currentStage}` : names[value] || value;
     if (value === 'concluido') {
       for (const group of new Set(groups.values())) group.updates.open = false;
       $('codex-andamento').open = false;
@@ -450,12 +475,21 @@
       record = {card, body, raw, label, owner, text:'', round, metadata:{}}; messageMap.set(id, record);
     }
     record.text = delta ? record.text + text : text;
+    record.parcial = delta;   // só pedaços do fluxo até agora: a `resposta` troca o texto inteiro e encerra o parcial
     record.metadata = {...record.metadata, ...metadata};
     record.final = Boolean(metadata.publicada || phase === 'final_answer');
     record.label.textContent = record.final ? 'Resposta' : 'Atualização de andamento';
     if (record.final) { record.owner.answers.append(record.card); record.card.classList.add('codex-answer'); }
     messageText(record); limitations();
     if (!record.final && followUpdates) owner.progress.scrollTop = owner.progress.scrollHeight;
+  }
+  // A saída retida no meio do fluxo: o que a tela já tinha mostrado em pedaços naquela análise sai dela (contrato da camada e)
+  function descartarParciais() {
+    for (const [id, record] of messageMap) {
+      if (!record.parcial || (currentRound && record.round && record.round !== currentRound)) continue;
+      record.card.remove(); messageMap.delete(id);
+    }
+    limitations();
   }
   async function openOriginal(hit, trigger) {
     trigger.disabled = true;
@@ -518,6 +552,7 @@
       const panel=element('section',undefined,'panel corpus-comparison');
       window.mostrarComparativo(panel,data,chatId);owner.answers.append(panel);
     } else if (event.tipo === 'delta') agentMessage(data.item, data.texto, true, '', data.rodada);
+    else if (event.tipo === 'estado' && data.situacao === 'retida') descartarParciais();
     else if (event.tipo === 'resposta') {
       agentMessage(data.item, data.texto, false, data.fase, data.rodada,
         {publicada:data.publicada, arquivo:data.arquivo, sha256:data.sha256, etapa:data.etapa});

@@ -134,7 +134,32 @@ window.Travas = (() => {
     desenhado(); focarTitulo();
   }
 
+  // Camada e (item 13): a saída retida antes de aparecer e a recusa do provedor, no lugar do progresso. O texto da tela segue o desenho, pelo código da
+  // situação; a mensagem do servidor não se repete e o trecho retido não existe aqui. `dados` nulo tira o bloco; o mesmo estado não o redesenha.
+  const PROVEDORES = {anthropic: 'Anthropic', openai: 'OpenAI'};
+  function detalhesDaSaida(s) {
+    if (s.codigo === 'retida') return t('Conferência da resposta antes de ela aparecer (camada e). O trecho retido não é mostrado.');
+    // provedor, modelo e motivo só vêm quando o servidor os tem; o convidado não recebe o motivo
+    return [s.causa === 'filtro' ? t('Filtro de conteúdo do provedor') : '', s.provedor ? t('Provedor: {valor}', {valor: PROVEDORES[s.provedor] || s.provedor}) : '',
+      s.modelo ? t('Modelo: {valor}', {valor: s.modelo}) : '', s.motivo ? t('Motivo informado pelo provedor: {valor}', {valor: s.motivo}) : ''].filter(Boolean).join(' · ')
+      || t('O provedor não informou detalhes.');
+  }
+  function saida(alvo, dados) {
+    if (!alvo) return;
+    const s = dados?.situacao, chave = dados ? JSON.stringify([dados.conversa, s.codigo, s.causa, s.provedor, s.modelo, s.motivo, dados.valor, window.I18N?.idioma?.()]) : '';
+    if ((alvo.dataset.chave || '') === chave) return;
+    alvo.dataset.chave = chave; alvo.hidden = !dados;
+    if (!dados) { alvo.replaceChildren(); return; }
+    const retida = s.codigo === 'retida';
+    const guardado = retida ? t('Ela fica guardada na análise, sem alteração, como toda geração.') : t('A pergunta e as etapas concluídas estão guardadas na análise.');
+    const gasto = !dados.valor ? '' : retida ? t('Conta na cota o que foi gasto: {valor}.', {valor: dados.valor}) : t('Conta na cota o que foi gasto até a recusa: {valor}.', {valor: dados.valor});
+    const bloco = window.Estados.erro(alvo, {titulo: retida ? 'A resposta foi retida antes de aparecer' : 'O provedor de IA recusou responder', texto: [guardado, gasto].filter(Boolean).join(' '),
+      preservado: retida ? 'Faça a pergunta de novo, de outro jeito.' : 'Reformule dizendo o que procura nos documentos. Se a recusa se repetir numa pergunta de apuração, fale com o dono da redação.',
+      acoes: [{rotulo: 'Reformular', aoClicar: dados.aoReformular}], detalhes: detalhesDaSaida(s)});
+    if (dados.focar) { const titulo = bloco.querySelector('.estado-titulo'); titulo.tabIndex = -1; titulo.focus(); }
+  }
+
   window.addEventListener('vlado-idioma', () => desenhado?.());
   document.getElementById('codex-pergunta')?.addEventListener('input', limpar);
-  return {mostrar, falhaDoClassificador, limpar, abrirOQueResponde, aberta: () => !!desenhado};
+  return {mostrar, falhaDoClassificador, limpar, saida, abrirOQueResponde, aberta: () => !!desenhado};
 })();
