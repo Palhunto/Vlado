@@ -264,6 +264,9 @@ def _remover(root: Path, entradas: list[str], pastas: list[str]) -> None:
 def _ativo(root: Path, item: dict, gerenciador, ativa) -> bool:
     if ativa is not None and ativa(item['caso'], item.get('conversa')):
         return True
+    from fidelidade import em_curso  # tardio, como os da lixeira: quem só importa o apagamento não carrega a medida
+    if em_curso(root, item['caso']):  # a medida ligada à publicação lê e grava a rodada depois do fim da conversa
+        return True
     for ctx in (gerenciador.contexts.values() if gerenciador is not None else ()):
         meta = ctx['meta']
         relacionado = meta['caso'] == item['caso'] and (item['tipo'] != 'conversa' or meta['id'] == item['conversa'])

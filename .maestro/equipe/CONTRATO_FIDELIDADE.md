@@ -50,13 +50,23 @@ A tela mostra os dois últimos como "não medido sem pessoa" e nunca como númer
   do hash da medida: o mesmo pedido sobre os mesmos registros devolve o mesmo arquivo, com `gravado_agora: false`
   e o `medido_em_utc` da primeira vez. Uma medida diferente (outra revisão, uma rodada que registrou novas chamadas
   de ferramenta, outra versão de `fidelidade.py`) vira outro arquivo; nenhum arquivo é reescrito.
-- Na Mesa, a publicação já grava a medida da revisão publicada (ver "Ligada à publicação"): o primeiro pedido da
-  tela costuma voltar com `gravado_agora: false` e o `medido_em_utc` da publicação. Se a medida não ficou gravada
-  ali, a rota a grava agora.
+- Na Mesa, a medida da revisão publicada roda sozinha logo depois do fim da conversa (ver "Ligada à publicação"):
+  o pedido da tela costuma voltar com `gravado_agora: false` e o `medido_em_utc` dessa medida. Se ela não ficou
+  gravada ali, a rota a grava agora.
+- Enquanto essa medida roda, a rota responde, para essa revisão, sem medir nem gravar nada:
+
+  ```json
+  {"estado": "medindo", "arquivo": null, "gravado_agora": false, "medida_sha256": null,
+   "medido_em_utc": null, "medida": null, "tentar_de_novo_em_s": 2,
+   "aviso": "A medida desta rodada está sendo feita agora, logo depois da publicação."}
+  ```
+
+  A tela mostra "ainda medindo" e pede de novo depois de `tentar_de_novo_em_s`. Costuma durar menos de 1 s; numa
+  rodada de 200 documentos, uns 8 s; nunca passa do prazo (30 s). Outra revisão da mesma rodada se mede na hora.
 - Se já existe um arquivo com o nome e outro conteúdo, ele é preservado: `arquivo` vem `null` e `aviso` explica.
 - A rota não grava registro de consulta e não muda nenhum outro arquivo da rodada (há teste disso).
-- Chame sob demanda (ao abrir o painel), sem repetir em intervalo: numa rodada em andamento cada nova chamada de
-  ferramenta muda a medida e gera outro arquivo.
+- Chame sob demanda (ao abrir o painel), sem repetir em intervalo, salvo o `medindo` acima: numa rodada em andamento
+  cada nova chamada de ferramenta muda a medida e gera outro arquivo.
 
 Erros (HTTP 400, com a mensagem): revisão ausente, inválida ou inexistente; `registros.json` da revisão divergente
 do hash do seu manifesto; briefing da revisão ausente ou com hash divergente; caso ou rodada inexistente ou na
@@ -215,21 +225,29 @@ Os dois gravam só o que falta: a medida que já está gravada volta com `gravad
 
 ## Ligada à publicação (decisão do Maestro, 03/12)
 
-Na Mesa, a medida da revisão publicada (`r3_sintese`) roda sozinha logo depois da publicação:
+Na Mesa, a medida da revisão publicada (`r3_sintese`) roda sozinha logo depois do fim da conversa:
 
-- quando: depois de gravada a publicação e emitidos os eventos `publicacao` e `resposta` (o briefing já está na
-  tela), e antes de a conversa passar a `concluido`. Nesse intervalo a conversa continua `publicando`. Assim quem
-  espera o fim (a tela, o apagamento, os testes) já encontra a rodada como ela fica;
-- sem modelo e com prazo (`fidelidade.LIMITE_APOS_PUBLICACAO_S`, 30 s): as voltas longas conferem o prazo e as
-  consultas ao índice param nele. Vencido o prazo em qualquer ponto, a medida inteira é descartada: nada se grava;
-- o "parar" da conversa interrompe a medida;
+- quando: depois de gravada a publicação, emitidos os eventos `publicacao` e `resposta` (o briefing já está na
+  tela) e de a conversa passar a `concluido`. O fim não espera a medida: ela roda em seguida, na mesma linha de
+  execução do servidor;
+- enquanto roda, a rota responde `estado: "medindo"` para essa revisão (ver "Resposta") e o apagamento definitivo do
+  caso espera ("Há uma execução em andamento..."), porque a medida lê a rodada e grava nela. A marca
+  (`fidelidade.em_medicao`) entra antes do fim, para quem vê o fim nunca a perder;
+- tempo: menos de 1 s nas rodadas dos testes. Numa rodada sintética grande, no limite real de uma rodada (200
+  documentos, 6000 páginas de PDF e 10 mil linhas, 477 chamadas de ferramenta somando ~250 MB, 480 evidências):
+  8,0 s dentro da Mesa simulada, de 2,5 s a 4,9 s medida sozinha;
+- sem modelo e com prazo (`fidelidade.LIMITE_APOS_PUBLICACAO_S`, 30 s). Como a medida não segura o fim, o prazo só
+  limita o trabalho em segundo plano. As voltas longas conferem o prazo e as consultas ao índice param nele. Vencido
+  o prazo em qualquer ponto, a medida inteira é descartada: nada se grava;
+- só o encerramento do servidor interrompe a medida; o "parar" da conversa vale para a execução seguinte;
 - a publicação não muda: nem o estado da rodada (`codex_fluxo_estado.json`), nem `codex_execucao.json`, nem os
   eventos da publicação, nem o estado final da conversa. Uma falha, o prazo vencido ou a interrupção viram um evento
-  `aviso` (o convidado lê só o texto fixo "A medida de fidelidade desta rodada não foi gravada agora; a resposta
-  publicada não muda, e a medida pode ser refeita depois.") e uma linha no log do servidor com a mesma referência.
-  Deu certo: uma linha no log, sem evento;
+  `aviso` depois do evento `estado` final (o convidado lê só o texto fixo "A medida de fidelidade da rodada R001 não
+  foi gravada agora; a resposta publicada não muda, e a medida pode ser refeita depois.", com o número da rodada) e
+  uma linha no log do servidor com a mesma referência. Deu certo: uma linha no log, sem evento. A tela que parou de
+  ouvir os eventos no fim não vê esse aviso; a rota, chamada depois, grava a medida que faltou;
 - a gravação é atômica: um temporário na mesma pasta ligado ao nome final. Quem lê ao mesmo tempo (a rota) nunca vê
-  o JSON pela metade.
+  o JSON pela metade. Uma rodada apagada no meio da medida não volta: a gravação nunca recria a pasta da rodada.
 
 Fora da Mesa (a rodada do agente de chat) nada mede sozinho: use o comando.
 

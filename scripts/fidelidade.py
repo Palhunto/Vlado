@@ -45,8 +45,10 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from contextlib import contextmanager
 import contextvars
 from datetime import datetime, timezone
+import functools
 import hashlib
 import json
 import os
@@ -55,6 +57,7 @@ import re
 import sqlite3
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 
@@ -84,11 +87,14 @@ _RE_CONSULTA = re.compile(r'"([^"\n]{2,200})"|“([^”\n]{2,200})”')
 _ERROS_DE_LEITURA = (ValueError, KeyError, TypeError, OSError, sqlite3.Error)
 
 # --- prazo da medida ligada à publicação --------------------------------------------------------------------------
-# Decisão do Maestro (03/12): na Mesa, a medida roda logo depois de publicada a resposta, sem poder atrapalhar a
-# publicação e com tempo limitado (``apos_publicacao``). O prazo é cooperativo: as voltas longas conferem
-# ``_no_prazo()`` e as consultas ao índice passam pelo controle de progresso do SQLite; vencido o prazo, a medida para
-# e nada se grava. Fora de ``apos_publicacao`` (a rota, o comando, os testes) não há prazo.
+# Decisão do Maestro (03/12): na Mesa, a medida roda logo depois do fim da conversa publicada, sem segurar esse fim e
+# com tempo limitado (``apos_publicacao``). O prazo é cooperativo: as voltas longas conferem ``_no_prazo()`` e as
+# consultas ao índice passam pelo controle de progresso do SQLite; vencido o prazo, a medida para e nada se grava.
+# Fora de ``apos_publicacao`` (a rota, o comando, os testes) não há prazo. Como a medida não segura o fim, o prazo só
+# limita o trabalho em segundo plano: a rodada sintética grande (200 documentos, 6000 páginas, 477 registros de
+# ferramenta, 480 evidências) mediu 8,0 s no servidor, e 30 s deixam folga para uma máquina mais lenta.
 LIMITE_APOS_PUBLICACAO_S = 30.0
+TENTAR_DE_NOVO_EM_S = 2  # a rota que responde "medindo" diz à tela quando pedir de novo
 _PRAZO = contextvars.ContextVar('fidelidade_prazo', default=None)
 
 
@@ -111,6 +117,45 @@ def _com_prazo(con):
     if _PRAZO.get() is not None:
         con.set_progress_handler(_vencido, 10_000)
     return con
+
+
+# --- medida em curso -----------------------------------------------------------------------------------------------
+# Enquanto a medida ligada à publicação roda neste processo (o servidor da Mesa), a rodada fica marcada: a rota
+# responde "medindo" em vez de medir de novo, o apagamento definitivo espera (a medida lê a rodada e grava nela) e
+# ``aguardar_fim``, nos testes, espera por ela. Quem chama ``apos_publicacao`` põe a marca antes do fim da conversa,
+# para quem vê esse fim nunca a perder.
+_EM_CURSO = Counter()
+_TRAVA_EM_CURSO = threading.Lock()
+
+
+@functools.lru_cache(maxsize=64)
+def _raiz(root):
+    return os.path.normcase(str(Path(root).resolve()))
+
+
+@contextmanager
+def em_medicao(root, caso, rodada, revisao):
+    """Marca como em curso, enquanto o bloco roda, a medida de ``revisao`` da rodada (ver ``em_curso``)."""
+    chave = (_raiz(root), caso, rodada, revisao)
+    with _TRAVA_EM_CURSO:
+        _EM_CURSO[chave] += 1
+    try:
+        yield
+    finally:
+        with _TRAVA_EM_CURSO:
+            _EM_CURSO[chave] -= 1
+            if _EM_CURSO[chave] <= 0:
+                del _EM_CURSO[chave]
+
+
+def em_curso(root, caso, rodada=None, revisao=None):
+    """Se há neste processo medida ligada à publicação em curso no caso (e na rodada e na revisão, quando dadas)."""
+    if not _EM_CURSO:  # quase sempre: nada a resolver
+        return False
+    raiz = _raiz(root)
+    with _TRAVA_EM_CURSO:
+        return any(r == raiz and c == caso and rodada in (None, ro) and revisao in (None, rv)
+                   for r, c, ro, rv in _EM_CURSO)
 
 
 def _taxa(parte, todo):
@@ -933,12 +978,18 @@ def _canonico(valor):
     return json.dumps(valor, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
 
 
-def _gravar_exclusivo(caminho, conteudo):
+def _gravar_exclusivo(caminho, conteudo, rodada):
     """Grava o JSON em ``caminho`` só se o nome ainda não existe, e de uma vez: escreve num temporário da mesma pasta
     e o liga ao nome final (``os.link`` falha com FileExistsError se o nome já existe). Quem lê ao mesmo tempo (a rota
     e a medida da publicação) nunca vê o JSON pela metade, e uma queda no meio não deixa um arquivo cortado com o nome
-    da medida. Num sistema de arquivos sem ligação física, grava direto com criação exclusiva."""
-    caminho.parent.mkdir(parents=True, exist_ok=True)
+    da medida. Num sistema de arquivos sem ligação física, grava direto com criação exclusiva.
+
+    A pasta ``rodada`` tem de existir: as pastas entre ela e ``caminho`` se criam uma a uma, e a rodada que o
+    apagamento tirou no meio da medida não volta (FileNotFoundError)."""
+    pasta = rodada
+    for parte in caminho.parent.relative_to(rodada).parts:
+        pasta = pasta / parte
+        pasta.mkdir(exist_ok=True)
     dados = (json.dumps(conteudo, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
     with tempfile.NamedTemporaryFile(dir=caminho.parent, prefix='.fidelidade-', suffix='.tmp', delete=False) as stream:
         temporario = Path(stream.name)
@@ -962,12 +1013,13 @@ def gravar(root, caso, rodada, revisao):
     medida = json.loads(_canonico(medir(root, caso, rodada, revisao)))
     digest = hashlib.sha256(_canonico(medida).encode('utf-8')).hexdigest()
     relativo = f'{PASTA}/fidelidade_{digest[:20]}.json'
-    caminho = dentro(caminho_rodada(Path(root), caso, rodada), relativo)
+    run = caminho_rodada(Path(root), caso, rodada)
+    caminho = dentro(run, relativo)
     conteudo = {'esquema': ESQUEMA, 'ferramenta': 'scripts/fidelidade.py', 'medida_sha256': digest,
                 'medido_em_utc': datetime.now(timezone.utc).isoformat(), 'medida': medida}
     gravado = True
     try:
-        _gravar_exclusivo(caminho, conteudo)
+        _gravar_exclusivo(caminho, conteudo, run)
     except FileExistsError:
         gravado = False
         try:
@@ -988,16 +1040,24 @@ def gravar(root, caso, rodada, revisao):
 def rota(root, caso, rodada, dados):
     """``achados-fidelidade`` (leitura, L): mede a revisão pedida e devolve a medida com o arquivo derivado que a
     guarda. Caso e rodada já vêm validados e fora da lixeira (interface_pesquisa). O contrato da rota, para a tela,
-    está em .maestro/equipe/CONTRATO_FIDELIDADE.md."""
+    está em .maestro/equipe/CONTRATO_FIDELIDADE.md.
+
+    Enquanto a medida ligada à publicação desta revisão roda (logo depois do fim da conversa), devolve
+    ``estado: "medindo"``, sem medida e sem medir de novo: a tela pede outra vez depois de ``tentar_de_novo_em_s``."""
     revisao = dados.get('revisao') if isinstance(dados, dict) else None
     if not isinstance(revisao, str):
         raise ValueError('Informe a revisão dos achados a medir.')
+    if em_curso(root, caso, rodada, revisao):
+        return {'estado': 'medindo', 'arquivo': None, 'gravado_agora': False, 'medida_sha256': None,
+                'medido_em_utc': None, 'medida': None, 'tentar_de_novo_em_s': TENTAR_DE_NOVO_EM_S,
+                'aviso': 'A medida desta rodada está sendo feita agora, logo depois da publicação.'}
     return gravar(root, caso, rodada, revisao)
 
 
 def apos_publicacao(root, caso, rodada, revisao, limite_s=LIMITE_APOS_PUBLICACAO_S, parar=None):
-    """A medida ligada à publicação da Mesa (decisão do Maestro, 03/12): roda depois de publicada a resposta, sem
-    modelo, com prazo, e não pode atrapalhar. Nunca levanta exceção e não toca o estado da rodada nem a publicação:
+    """A medida ligada à publicação da Mesa (decisão do Maestro, 03/12): roda logo depois do fim da conversa
+    publicada, sem segurar esse fim, sem modelo e com prazo; quem chama marca a rodada com ``em_medicao`` antes do
+    fim. Nunca levanta exceção e não toca o estado da rodada nem a publicação:
     devolve o que houve, para o log e, quando a medida não fica gravada, para um aviso. ``limite_s``: o prazo, em
     segundos; ``parar``: chamada sem argumentos que diz se pediram para parar (o "parar" da conversa).
 

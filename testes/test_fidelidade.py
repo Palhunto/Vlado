@@ -4,14 +4,18 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import sqlite3
 import sys
 import tempfile
+import time
+import types
 import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import apagamento  # noqa: E402
 from comum import PARTES, escrever_json, fluxo_esperado, manifesto_prompts  # noqa: E402
 from criar_caso import criar_caso  # noqa: E402
 from codex_apuracao import Conversas  # noqa: E402
@@ -505,7 +509,7 @@ class RodadaSinteticaTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'divergente do manifesto'):
             fidelidade.medir(self.root, CASO, self.rodada, 'r3_sintese')
 
-    def test_publicacao_grava_a_medida_antes_do_fim_da_conversa(self):
+    def test_publicacao_grava_uma_medida_sem_aviso(self):
         self.assertEqual(self.estado, 'concluido')
         arquivos = sorted(p.relative_to(self.run).as_posix() for p in (self.run / fidelidade.PASTA).iterdir())
         self.assertEqual(len(arquivos), 1, 'uma medida, sem temporário deixado para trás')
@@ -574,6 +578,24 @@ class RodadaSinteticaTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 pedido(revisao)
 
+    def test_rota_responde_medindo_enquanto_a_publicacao_mede(self):
+        """Enquanto a medida ligada à publicação roda (depois do fim da conversa), a rota não mede de novo nem grava:
+        responde "medindo"; outra revisão se mede na hora; o apagamento definitivo espera."""
+        pedido = lambda revisao: rotas_achados.executar(
+            self.root, 'achados-fidelidade', {'caso': CASO, 'rodada': self.rodada, 'revisao': revisao},
+            None, CASO, self.rodada, None)
+        caso_inteiro = {'caso': CASO, 'tipo': 'caso'}
+        antes = self.instantaneo()
+        with fidelidade.em_medicao(self.root, CASO, self.rodada, 'r3_sintese'):
+            medindo = pedido('r3_sintese')
+            self.assertEqual(self.instantaneo(), antes, 'medindo: nada se mede nem se grava')
+            self.assertEqual(pedido('r1_busca')['estado'], 'medido')
+            self.assertTrue(apagamento._ativo(self.root.resolve(), caso_inteiro, None, None))
+        self.assertEqual((medindo['estado'], medindo['medida'], medindo['arquivo'], medindo['gravado_agora'],
+                          medindo['tentar_de_novo_em_s']), ('medindo', None, None, False, fidelidade.TENTAR_DE_NOVO_EM_S))
+        self.assertEqual(pedido('r3_sintese')['estado'], 'medido')
+        self.assertFalse(apagamento._ativo(self.root.resolve(), caso_inteiro, None, None))
+
     def test_comando_mede_a_revisao_final_de_cada_rodada(self):
         saida = io.StringIO()
         with mock.patch.object(fidelidade, 'ROOT', self.root), contextlib.redirect_stdout(saida):
@@ -588,8 +610,72 @@ class RodadaSinteticaTest(unittest.TestCase):
 
 
 class PublicacaoSemPoderAtrapalharTest(unittest.TestCase):
-    """A medida ligada à publicação (decisão do Maestro, 03/12): a falha dela vira aviso e log, e a rodada termina
-    igual. Uma rodada sintética nova, com a medida quebrada de propósito."""
+    """A medida ligada à publicação (decisão do Maestro, 03/12): roda depois do fim da conversa, sem segurá-lo; a
+    falha dela vira aviso e log, e a rodada termina igual. Rodadas sintéticas novas, com a medida mexida de propósito."""
+
+    def test_a_medida_roda_depois_do_fim_e_a_rota_responde_medindo(self):
+        """Quando a medida roda, a conversa já terminou (codex_execucao.json e o estado da rodada gravados); a rota
+        responde "medindo" e o apagamento definitivo espera. aguardar_fim espera a medida: sem isso, o encerramento do
+        gerenciador chegaria durante a pausa abaixo, interromperia a medida e nada se gravaria."""
+        visto = {}
+        gravar = fidelidade.gravar
+
+        def durante(root, caso, rodada, revisao):
+            if not visto:
+                visto['entrou'] = True
+                run = Path(root) / 'execucoes' / caso / rodada
+                visto['fim_gravado'] = (run / 'saidas/codex_execucao.json').is_file()
+                visto['estado_da_rodada'] = json.loads(
+                    (run / 'saidas/codex_fluxo_estado.json').read_text(encoding='utf-8'))['estado']
+                visto['em_curso'] = fidelidade.em_curso(root, caso, rodada, revisao)
+                visto['rota'] = rotas_achados.executar(root, 'achados-fidelidade', {
+                    'caso': caso, 'rodada': rodada, 'revisao': revisao}, None, caso, rodada, None)
+                visto['apagamento_espera'] = apagamento._ativo(Path(root).resolve(), {'caso': caso, 'tipo': 'caso'},
+                                                               None, None)
+                time.sleep(0.3)
+            return gravar(root, caso, rodada, revisao)
+
+        with tempfile.TemporaryDirectory() as pasta, mock.patch.object(fidelidade, 'gravar', side_effect=durante):
+            root = Path(pasta)
+            valor = _rodada_sintetica(root)
+            run = root / 'execucoes' / CASO / valor['rodada']
+            arquivos = sorted(p.name for p in (run / fidelidade.PASTA).iterdir())
+            depois = fidelidade.em_curso(root, CASO)
+        self.assertEqual(valor['estado'], 'concluido')
+        self.assertEqual((visto['fim_gravado'], visto['estado_da_rodada'], visto['em_curso'], visto['apagamento_espera']),
+                         (True, 'concluido', True, True))
+        self.assertEqual((visto['rota']['estado'], visto['rota']['medida']), ('medindo', None))
+        self.assertEqual(len(arquivos), 1, 'aguardar_fim esperou a medida, que gravou')
+        self.assertFalse(depois)
+        self.assertFalse([d for t, d in valor['eventos'] if t == 'aviso' and 'fidelidade' in d['mensagem']])
+
+    def test_conversa_com_medida_em_curso_fica_na_memoria(self):
+        """A conversa terminada cuja medida ainda roda não sai da memória (o aviso de uma falha da medida iria para ela)."""
+        with tempfile.TemporaryDirectory() as pasta:
+            dono = types.SimpleNamespace(root=Path(pasta))
+            ctx = {'busy': False, 'meta': {'estado': 'concluido', 'caso': CASO, 'rodada': 'R001'}}
+            self.assertTrue(Conversas._descartavel(dono, ctx))
+            with fidelidade.em_medicao(pasta, CASO, 'R001', 'r3_sintese'):
+                self.assertFalse(Conversas._descartavel(dono, ctx))
+                self.assertTrue(Conversas._descartavel(dono, {**ctx, 'meta': {**ctx['meta'], 'rodada': 'R002'}}))
+            self.assertTrue(Conversas._descartavel(dono, ctx))
+
+    def test_marca_de_medida_em_curso(self):
+        with tempfile.TemporaryDirectory() as um, tempfile.TemporaryDirectory() as outro:
+            self.assertFalse(fidelidade.em_curso(um, CASO))
+            with fidelidade.em_medicao(Path(um), CASO, 'R001', 'r3_sintese'):
+                with fidelidade.em_medicao(um, CASO, 'R001', 'r3_sintese'):  # a mesma, duas vezes: conta
+                    pass
+                self.assertTrue(fidelidade.em_curso(os.path.join(um, 'x', '..'), CASO))
+                self.assertTrue(fidelidade.em_curso(um, CASO, 'R001'))
+                self.assertTrue(fidelidade.em_curso(um, CASO, 'R001', 'r3_sintese'))
+                for outra in ((um, CASO, 'R002'), (um, CASO, 'R001', 'r1_busca'), (um, 'outro-caso'), (outro, CASO)):
+                    self.assertFalse(fidelidade.em_curso(*outra), outra)
+            self.assertFalse(fidelidade.em_curso(um, CASO))
+            with self.assertRaises(RuntimeError):
+                with fidelidade.em_medicao(um, CASO, 'R001', 'r3_sintese'):
+                    raise RuntimeError('falha sintética no meio')
+            self.assertFalse(fidelidade.em_curso(um, CASO))
 
     def test_falha_da_medida_vira_aviso_e_a_rodada_conclui_igual(self):
         with tempfile.TemporaryDirectory() as pasta, \
@@ -605,30 +691,40 @@ class PublicacaoSemPoderAtrapalharTest(unittest.TestCase):
             execucao = json.loads((run / 'saidas/codex_execucao.json').read_text(encoding='utf-8'))
             self.assertEqual(execucao['publicacao_achados']['revisao'], 'r3_sintese')
         tipos = [tipo for tipo, _ in valor['eventos']]
-        self.assertEqual(tipos[-1], 'estado')
         avisos = [dados for tipo, dados in valor['eventos'] if tipo == 'aviso' and 'fidelidade' in dados['mensagem']]
         self.assertEqual(len(avisos), 1)
         self.assertIn('RuntimeError: falha sintética da medida', avisos[0]['mensagem'])
-        self.assertTrue(avisos[0]['publica'].startswith('A medida de fidelidade desta rodada não foi gravada agora'))
+        self.assertTrue(avisos[0]['publica'].startswith(
+            f'A medida de fidelidade da rodada {valor["rodada"]} não foi gravada agora'))
         self.assertNotIn('RuntimeError', avisos[0]['publica'])
         self.assertTrue(any(avisos[0]['ref'] in linha for linha in logs.output))
-        self.assertLess(tipos.index('publicacao'), tipos.index('aviso', tipos.index('publicacao')))
+        # O fim veio antes da medida, que não o segurou: o aviso dela é o último evento, depois do estado final.
+        self.assertEqual(valor['eventos'][-1], ('aviso', avisos[0]))
+        self.assertEqual(valor['eventos'][-2][0], 'estado')
+        self.assertEqual(valor['eventos'][-2][1]['estado'], 'concluido')
+        self.assertLess(tipos.index('publicacao'), len(tipos) - 2)
 
     def test_gravacao_atomica_e_exclusiva(self):
         with tempfile.TemporaryDirectory() as pasta:
-            caminho = Path(pasta) / 'saidas/fidelidade/fidelidade_x.json'
-            fidelidade._gravar_exclusivo(caminho, {'a': 'é'})
+            rodada = Path(pasta)
+            caminho = rodada / 'saidas/fidelidade/fidelidade_x.json'
+            fidelidade._gravar_exclusivo(caminho, {'a': 'é'}, rodada)
             self.assertEqual(json.loads(caminho.read_text(encoding='utf-8')), {'a': 'é'})
             with self.assertRaises(FileExistsError):
-                fidelidade._gravar_exclusivo(caminho, {'a': 'outro'})
+                fidelidade._gravar_exclusivo(caminho, {'a': 'outro'}, rodada)
             self.assertEqual(json.loads(caminho.read_text(encoding='utf-8')), {'a': 'é'})
             sem_ligacao = caminho.with_name('fidelidade_y.json')
             with mock.patch.object(fidelidade.os, 'link', side_effect=PermissionError('sem ligação física')):
-                fidelidade._gravar_exclusivo(sem_ligacao, {'b': 1})
+                fidelidade._gravar_exclusivo(sem_ligacao, {'b': 1}, rodada)
                 with self.assertRaises(FileExistsError):
-                    fidelidade._gravar_exclusivo(sem_ligacao, {'b': 2})
+                    fidelidade._gravar_exclusivo(sem_ligacao, {'b': 2}, rodada)
             self.assertEqual(json.loads(sem_ligacao.read_text(encoding='utf-8')), {'b': 1})
             self.assertEqual(sorted(p.name for p in caminho.parent.iterdir()), ['fidelidade_x.json', 'fidelidade_y.json'])
+            # A rodada que o apagamento tirou no meio da medida não volta: a gravação falha.
+            apagada = rodada / 'R009'
+            with self.assertRaises(FileNotFoundError):
+                fidelidade._gravar_exclusivo(apagada / 'saidas/fidelidade/fidelidade_z.json', {'c': 1}, apagada)
+            self.assertFalse(apagada.exists())
 
     def test_prazo_interrompe_a_consulta_longa_ao_indice(self):
         longa = 'WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 50000000) SELECT count(*) FROM n'
