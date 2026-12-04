@@ -14,6 +14,10 @@ depois, a apuração fica sem ficha e ``pendente_do_caso`` responde ``sim`` (``e
 **Estado do caso** (``estado_do_caso``): ``inativo`` (sem ficha, e a primeira passada ainda não se completou: tudo como antes do livro), ``ativo``, ``nao_ativado``
 (sem ficha depois da primeira passada: caso que o produto não criou), ``livro_ausente``, ``livro_diferente_da_ficha``, ``ficha_ilegivel``, ``em_apagamento`` e ``apagamento_incerto`` (ver «Apagamento pendente»).
 Todos menos ``inativo`` e ``ativo`` fecham a fonte protegida: protege todos os documentos (``problemas_de``, commit 4).
+**O registro da primeira passada apagado** (C7 da segunda passada da Tranca). Sem ``ajustes/livro.json``, o caso sem ficha vale ``inativo``: quem apaga à mão a
+ficha de uma apuração e esse registro tira o livro dela na resposta seguinte, sem reiniciar (limite (2) de ``livro_registros``). O estado não muda por isso (fechar
+ali protegeria todos os documentos de quem só perdeu um arquivo), mas o log avisa, sem id, quando há fichas e nenhuma ativação pendente: no estado do caso, uma
+vez por processo, e na subida, que nesse caso refaz a primeira passada (a ficha da apuração que tem livro volta a ser a da linha de ativação que ele já tinha).
 
 **Mecanismos ligados** (commit 4: ``origens``). A gravação de um registro deles vai ao livro só num caso ``ativo`` (``ativo``): fora disso grava como antes do
 livro, e quem decide pelo livro decide pelo estado. A fonte protegida pergunta ``problemas_de(root, caso, 'origens')``: ``None`` com o caso ``inativo`` (nada
@@ -66,6 +70,14 @@ AJUSTES_TEMPORARIO = 'ajustes/.livro.tmp'
 # A primeira passada que não se completou (decisão 3 do Maestro, 03/12): desde quando, quantas subidas falharam, as causas; sem id de caso.
 PENDENTE = 'ajustes/livro_pendente.json'
 PENDENTE_TEMPORARIO = 'ajustes/.livro_pendente.tmp'
+# C7 da segunda passada da Tranca: há fichas, ``ajustes/livro.json`` não existe e nenhuma ativação ficou pendente. O estado não muda; o log avisa, sem id.
+AVISO_AJUSTES_SUMIDOS = ('Livro de registros: há fichas de ativação em casos/.livro, mas o registro da primeira passada (ajustes/livro.json) não existe e '
+                         'nenhuma ativação ficou pendente: ele foi apagado ou perdido. {efeito} Se ninguém o apagou, confira o disco e rode '
+                         'scripts/verificar_livro.py.')
+EFEITO_NO_ESTADO = ('As apurações sem ficha valem «inativo», como antes do livro, e a fonte protegida delas não consulta o livro até a próxima subida, '
+                    'que refaz a primeira passada.')
+EFEITO_NA_SUBIDA = 'A primeira passada roda de novo: refaz a ficha das apurações que têm livro e atesta o que estiver no disco nas que não têm.'
+_AJUSTES_SUMIDOS_AVISADOS: set = set()  # as pastas do servidor em que o aviso do estado já foi ao log neste processo (uma linha por processo)
 # As respostas de ``apagamento.pendente_do_caso``, em texto simples (ver «Apagamento pendente» acima).
 SIM, NAO, NAO_SEI = 'sim', 'nao', 'nao_sei'
 # O que a partida NÃO encerra sozinha: a pendência destas coleções fica até uma gravação humana do mesmo registro (``evidencias.Colecao``, por
@@ -245,6 +257,25 @@ def ler_pendente(root: Path):
     return ('ok', pendente) if valido else ('ilegivel', None)
 
 
+def _ajustes_sumidos(root: Path) -> bool:
+    """C7: com ``ajustes/livro.json`` ausente (quem chama já viu), se há alguma ficha em ``casos/.livro`` e nenhuma ativação pendente. A primeira passada que
+    não se completou também deixa fichas sem os ajustes, mas grava a pendência; a instalação nova não tem ficha nenhuma. Nunca lança: é só para o aviso."""
+    try:
+        with os.scandir(dentro(root, FICHAS)) as itens:
+            tem_ficha = any(item.name.endswith('.json') for item in itens)
+        return tem_ficha and ler_pendente(root)[0] == 'ausente'
+    except (OSError, ValueError):
+        return False
+
+
+def _avisar_ajustes_sumidos(root: Path) -> None:
+    """O aviso do estado (C7), uma vez por processo e por pasta do servidor: o estado é lido a cada resposta, e o log não repete a linha a cada uma."""
+    chave = str(root)
+    if chave not in _AJUSTES_SUMIDOS_AVISADOS and _ajustes_sumidos(root):
+        _AJUSTES_SUMIDOS_AVISADOS.add(chave)
+        log.warning(AVISO_AJUSTES_SUMIDOS.format(efeito=EFEITO_NO_ESTADO))
+
+
 def estado_do_caso(root: Path, caso: str) -> dict:
     """``{estado, detalhe}``: ver o docstring do módulo. Só lê. Vê a ficha e o livro **antes** de perguntar pelo apagamento: o que some porque um
     apagamento começou no meio já tem o manifesto gravado quando a pergunta chega, e não vira «livro ausente»."""
@@ -265,6 +296,7 @@ def _visto(root: Path, caso: str) -> dict:
     if ficha_estado == 'ausente':
         ajustes_estado, _ = ler_ajustes(root)
         if ajustes_estado == 'ausente':
+            _avisar_ajustes_sumidos(root)
             return {'estado': 'inativo', 'detalhe': 'a primeira passada do livro ainda não se completou'}
         return {'estado': 'nao_ativado', 'detalhe': 'o caso não tem ficha de ativação'}
     arquivo = livro._pasta(root, caso) / livro.NOME
@@ -460,7 +492,10 @@ def passada_da_subida(root: Path, retomado) -> dict:
     limpar_temporarios(root)
     estado_ajustes, _ = ler_ajustes(root)
     primeira = estado_ajustes == 'ausente'
-    resumo = {'rodou': True, 'primeira': primeira, 'ativados': 0, 'em_apagamento': 0, 'falhas': 0, 'falhas_de_ativacao': 0,
+    sumidos = primeira and _ajustes_sumidos(root)  # C7: antes da passada, que grava as fichas que faltam
+    if sumidos:
+        log.warning(AVISO_AJUSTES_SUMIDOS.format(efeito=EFEITO_NA_SUBIDA))
+    resumo = {'rodou': True, 'primeira': primeira, 'ajustes_sumidos': sumidos, 'ativados': 0, 'em_apagamento': 0, 'falhas': 0, 'falhas_de_ativacao': 0,
               'ajustes_gravados': False, 'pendencias': {'confirmadas': 0, 'abandonadas': 0, 'pendentes': 0, 'falhas': 0}}
     erros = set()
     casos = _casos_no_disco(root)

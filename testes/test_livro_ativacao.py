@@ -357,6 +357,52 @@ class PassadaTest(Base):
         self.assertEqual(sorted(p.name for p in (self.root / 'ajustes').iterdir()), ['livro.json'])
         self.assertIsNone(ativacao.ativacao_pendente(self.root))
 
+    def apagar_a_mao_a_ficha_e_os_ajustes(self):
+        """O cenário do C7 da segunda passada da Tranca: depois da primeira passada, a ficha de CASO e ``ajustes/livro.json`` apagados à mão."""
+        ativacao.passada_da_subida(self.root, retomado={})
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'ativo')
+        self.ficha().unlink()
+        (self.root / 'ajustes' / 'livro.json').unlink()
+
+    def test_c7_ficha_e_ajustes_apagados_a_mao_avisam_no_log_uma_vez_sem_id_e_o_estado_segue_o_de_antes(self):
+        self.apagar_a_mao_a_ficha_e_os_ajustes()
+        with self.assertLogs('vlado.livro', 'WARNING') as aviso:
+            self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'inativo', 'o estado não muda: só o log avisa')
+        self.assertEqual(len(aviso.output), 1)
+        self.assertIn('o registro da primeira passada (ajustes/livro.json) não existe', aviso.output[0])
+        self.assertIn('até a próxima subida', aviso.output[0])
+        for caso in (CASO, 'beta'):
+            self.assertNotIn(caso, aviso.output[0])
+        with self.assertNoLogs('vlado.livro', 'WARNING'):
+            ativacao.estado_do_caso(self.root, CASO)  # uma linha por processo, não por resposta
+        self.assertEqual(ativacao.estado_do_caso(self.root, 'beta')['estado'], 'ativo')
+
+    def test_c7_a_subida_seguinte_avisa_e_refaz_a_ficha_pela_linha_de_ativacao_que_o_livro_tinha(self):
+        ativacao.passada_da_subida(self.root, retomado={})
+        antes = ativacao.ler_ficha(self.root, CASO)[1]
+        self.ficha().unlink()
+        (self.root / 'ajustes' / 'livro.json').unlink()
+        with self.assertLogs('vlado.livro', 'WARNING') as aviso:
+            resumo = ativacao.passada_da_subida(self.root, retomado={})
+        self.assertTrue(resumo['ajustes_sumidos'])
+        self.assertTrue(any('A primeira passada roda de novo' in linha for linha in aviso.output), aviso.output)
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'ativo')
+        self.assertEqual(ativacao.ler_ficha(self.root, CASO)[1]['ativacao'], antes['ativacao'])
+        self.assertFalse(ativacao.passada_da_subida(self.root, retomado={})['ajustes_sumidos'], 'com os ajustes de volta, nada a avisar')
+
+    def test_c7_sem_aviso_na_instalacao_nova_nem_na_primeira_passada_adiada(self):
+        fichas = self.root / 'casos' / '.livro'
+        fichas.mkdir()
+        (fichas / ativacao.FICHA_TEMPORARIA).write_bytes(b'{}')  # a pasta das fichas com só um temporário: ficha nenhuma, nenhum sinal
+        with self.assertNoLogs('vlado.livro', 'WARNING'):
+            self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'inativo')  # instalação nova: nenhuma ficha
+        with self.falhar_na_ativacao(), self.assertLogs('vlado.livro', 'ERROR'):
+            ativacao.passada_da_subida(self.root, retomado={})  # beta ganha ficha, CASO falha: a pendência fica gravada
+        with self.assertNoLogs('vlado.livro', 'WARNING'):
+            self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'inativo')
+            self.assertFalse(ativacao.passada_da_subida(self.root, retomado={})['ajustes_sumidos'])
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'ativo')
+
     def test_cada_subida_com_falha_conta_uma_tentativa_e_o_desde_fica_o_da_primeira(self):
         with self.falhar_na_ativacao(), self.assertLogs('vlado.livro', 'ERROR'):
             ativacao.passada_da_subida(self.root, retomado={})

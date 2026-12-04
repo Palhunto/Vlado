@@ -44,7 +44,11 @@ deixa um livro consistente, que outro processo lê sem estranhar. Num caso ativa
 cobre as linhas até ela, não as que vêm depois) e a ``ponta`` que ela guarda é gravada e **nunca conferida**: o livro reescrito a partir da linha seguinte à
 ativação não é percebido, e o reescrito antes dela só se a ficha não for refeita junto. Quem reescreve também a ficha e o livro, e reinicia, faz o sistema aceitar
 o que está no disco como ponto de partida; o mesmo vale se ``casos/<caso>`` sair do lugar por um instante, com uma leitura no meio: o processo esquece a cadeia
-(``_carregar`` descarta o cache de um caso que não existe), o que equivale a reiniciar. (3) Uma linha de ``reconciliacao`` acrescentada à mão, com a sequência
+(``_carregar`` descarta o cache de um caso que não existe), o que equivale a reiniciar. Mais barato que reescrever: apagar à mão a ficha de uma apuração e o
+registro da primeira passada (``ajustes/livro.json``) faz o livro deixar de valer para ela na resposta seguinte, sem reiniciar e sem calcular hash nenhum (ela volta
+a ``inativo``, como antes do livro); as outras, com ficha, seguem ativas. O log avisa (C7 da segunda passada da Tranca), e a subida seguinte refaz a primeira
+passada: com o livro no lugar, a ficha volta a ser a da linha de ativação que ele tinha; sem ele, o disco vira o ponto de partida, e o que denuncia é a data de
+ativação daquela apuração, mais nova que a das outras. (3) Uma linha de ``reconciliacao`` acrescentada à mão, com a sequência
 seguinte, é aceita como a do operador: o livro a **mostra**, não a distingue. Ela legaliza o acréscimo, não a troca: o evento que o livro tinha visto antes
 de cada reconciliação continua conferido.
 """
