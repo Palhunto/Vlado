@@ -25,7 +25,7 @@ import sugestoes_quadros  # noqa: E402
 class PacoteTest(unittest.TestCase):
     def test_o_pacote_confere_e_a_alteracao_e_recusada(self):
         dados = exemplo.pacote()
-        self.assertEqual(dados['versao'], '1')
+        self.assertEqual(dados['versao'], '2')
         self.assertEqual(dados['conteudo']['titulo'], 'Exemplo: Estrada do Campo Verde')
         with tempfile.TemporaryDirectory() as pasta:
             copia = Path(pasta) / 'pacote'
@@ -100,6 +100,83 @@ class MapaDoPacoteTest(unittest.TestCase):
         self.assertEqual(medidos, ['outro.pdf', 'contrato_041_2025_sintetico.pdf'])
 
 
+class TrechoDoPacoteTest(unittest.TestCase):
+    """B of the Lume's pass on the preview: what the package says the AI suggests, or the boards hold, is in the passage
+    of the evidence it cites. Synthetic package, plain comparison (accents, case and punctuation aside)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.conteudo = exemplo.pacote()['conteudo']
+        evidencias = [v for a in cls.conteudo['achados'] for v in a['evidencias']]  # E001... in the order montar numbers them
+        cls.trechos = {f'E{n:03d}': v['trecho'] for n, v in enumerate(evidencias, 1)}
+
+    def em(self, termo, evidencia):
+        self.assertIn(evidencia, self.trechos, f'{evidencia} não existe no pacote')
+        self.assertTrue(sugestoes_quadros._no_trecho(termo, [self.trechos[evidencia]]),
+                        f'{termo!r} não está no trecho de {evidencia}: {self.trechos[evidencia]!r}')
+
+    def test_toda_sugestao_esta_no_trecho_que_cita(self):
+        sugestoes = [self.conteudo['sugestao']]
+        for sugestao in sugestoes:
+            campos, citadas = sugestao['campos'], sugestao['evidencias']
+            if sugestao['tipo'] in ('pessoa', 'organizacao'):
+                for nome in (campos['nome'], *campos['variantes']):
+                    self.assertTrue(any(sugestoes_quadros._no_trecho(nome, [self.trechos[e]]) for e in citadas),
+                                    f'{nome!r} não está em nenhum trecho citado ({citadas})')
+            elif sugestao['tipo'] == 'acontecimento':
+                for data in campos['datas']:
+                    self.assertTrue(sugestoes_quadros._data_no_trecho(data, self.trechos[citadas[data['fonte']]]), data)
+
+    def test_a_sugestao_antiga_para_a_montagem(self):
+        """The defect itself: the suggestion citing the value's passage (E001) fails this test's comparison, and the
+        set-up refuses it with the rule the model's suggestions pass (nothing reaches the map)."""
+        import hashlib
+        import re
+        self.assertFalse(sugestoes_quadros._no_trecho('Construtora Horizonte Azul Ltda.', [self.trechos['E001']]))
+        with tempfile.TemporaryDirectory() as pasta:
+            copia = Path(pasta) / 'pacote'
+            shutil.copytree(exemplo.PACOTE, copia)
+            conteudo = (copia / 'conteudo.json').read_text(encoding='utf-8')
+            antigo = conteudo.replace('"achado_id": "A005", "evidencias": ["E005"]', '"achado_id": "A001", "evidencias": ["E001"]')
+            self.assertNotEqual(antigo, conteudo)
+            (copia / 'conteudo.json').write_bytes(antigo.encode('utf-8'))
+            descricao = (copia / 'pacote.json').read_text(encoding='utf-8')
+            descricao = re.sub(r'("conteudo.json": ")[0-9a-f]{64}', lambda m: m[1] + hashlib.sha256(antigo.encode('utf-8')).hexdigest(), descricao)
+            (copia / 'pacote.json').write_bytes(descricao.encode('utf-8'))
+            env = Ambiente()
+            self.addCleanup(env.cleanup)
+            with self.assertRaisesRegex(ValueError, r'sugestão recusada \(nome_fora_do_trecho\)'):
+                exemplo.montar(env.root, 'conta-sintetica', mapear=extrair_pdf.mapa_pdf, pasta=copia)
+
+    def test_todo_item_dos_quadros_esta_no_trecho_que_cita(self):
+        quadros = self.conteudo['quadros']
+        self.assertEqual(set(quadros), {'hipotese', 'acontecimento', 'tabela'})
+        texto_do_item = {'hipotese': quadros['hipotese']['enunciado'], 'acontecimento': quadros['acontecimento']['descricao'],
+                         'tabela': ' '.join(c['item']['valor'] for c in (r['celulas'] for r in quadros['tabela']['linhas']))}
+        for nome, item in quadros.items():
+            self.assertTrue(item['evidencias'], nome)
+            for vinculo in item['evidencias']:
+                self.assertTrue(vinculo['termos'], (nome, vinculo['evidencia']))
+                for termo in vinculo['termos']:
+                    self.assertTrue(sugestoes_quadros._no_trecho(termo, [texto_do_item[nome]]),
+                                    f'{termo!r} não está no próprio item ({nome})')
+                    self.em(termo, vinculo['evidencia'])
+        evento = quadros['acontecimento']
+        for data in evento['datas']:
+            self.assertTrue(sugestoes_quadros._data_no_trecho(data, self.trechos[evento['evidencias'][data['fonte']]['evidencia']]), data)
+        tabela = quadros['tabela']
+        for linha in tabela['linhas']:
+            for coluna in tabela['colunas']:
+                celula = linha['celulas'][coluna['id']]
+                evidencia = tabela['evidencias'][celula['fonte']]['evidencia']
+                if coluna['tipo'] == 'monetario':  # 8750000.00 -> 8.750.000,00, as the passage writes it
+                    inteiro, centavos = celula['valor'].split('.')
+                    escrito = f'{int(inteiro):,}'.replace(',', '.') + ',' + centavos
+                    self.assertIn(escrito, self.trechos[evidencia], (celula, evidencia))
+                else:
+                    self.em(celula['valor'], evidencia)
+
+
 class MontagemTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -114,7 +191,7 @@ class MontagemTest(unittest.TestCase):
 
     def test_marca_do_exemplo(self):
         marca = exemplo.marca(self.root, self.caso)
-        self.assertEqual((marca['conta'], marca['versao_pacote']), ('conta-sintetica', '1'))
+        self.assertEqual((marca['conta'], marca['versao_pacote']), ('conta-sintetica', '2'))
         self.assertEqual(marca['pacote_sha256'], exemplo.pacote()['sha256'])
         self.assertIsNone(exemplo.marca(self.root, 'alpha'))  # a real case has no mark
 
@@ -122,9 +199,10 @@ class MontagemTest(unittest.TestCase):
         dados, _ = carregar(self.root, self.caso, 'R001', 'r3_sintese')
         self.assertEqual([(a['id'], a['versoes'][-1]['natureza']) for a in dados['achados']],
                          [('A001', 'declaracao_documental'), ('A002', 'declaracao_documental'),
-                          ('A003', 'alegacao_atribuida'), ('A004', 'pendencia')])
+                          ('A003', 'alegacao_atribuida'), ('A004', 'pendencia'), ('A005', 'declaracao_documental')])
         self.assertEqual([(d['achado_id'], d['destino']) for d in dados['destinos']],
-                         [('A001', 'incluido'), ('A002', 'incluido'), ('A003', 'incluido'), ('A004', 'pendencia')])
+                         [('A001', 'incluido'), ('A002', 'incluido'), ('A003', 'incluido'), ('A004', 'pendencia'),
+                          ('A005', 'incluido')])
         briefing = (self.root / f'execucoes/{self.caso}/R001/saidas/08_briefing.md').read_text(encoding='utf-8')
         self.assertIn('## Lacunas e diligências', briefing)
         self.assertNotIn('{E00', briefing)
@@ -134,6 +212,35 @@ class MontagemTest(unittest.TestCase):
         sugestoes = sugestoes_quadros.listar(self.root, self.caso, {'caso': self.caso, 'quadro': 'mapa'})
         self.assertEqual(sugestoes['contagem']['abertas'], 1)
         self.assertEqual(sugestoes['sugestoes'][0]['estado'], 'aberta')
+        # The evidence the suggestion cites is the passage that names the company (line 4), not the value's (line 6).
+        dados, _ = carregar(self.root, self.caso, 'R001', 'r3_sintese')
+        trechos = {e['id']: (e['trecho'], e['localizador']['linha_inicio']) for e in dados['evidencias']}
+        citada, = exemplo.pacote()['conteudo']['sugestao']['evidencias']
+        self.assertIn('Construtora Horizonte Azul Ltda.', trechos[citada][0])
+        self.assertEqual(trechos[citada][1], 4)
+
+    def test_os_sete_quadros_tem_conteudo_ligado_ao_trecho(self):
+        """Item 12 of the Lume's pass: hypothesis, timeline and table are not empty, each linked to the passage."""
+        import evidencias
+        import hipoteses
+        import linha_tempo
+        import tabelas_apuracao
+        hipotese, = (h['estado'] for h in hipoteses.listar(self.root, self.caso))
+        self.assertIn('chuvas acima da média', hipotese['enunciado'])
+        evento, = (e['estado'] for e in linha_tempo.listar(self.root, self.caso))
+        self.assertEqual([(d['tipo'], d['valor']) for d in evento['datas']], [('assinatura', '2025-03-03')])
+        tabela, = (q['estado'] for q in tabelas_apuracao.listar(self.root, self.caso))
+        self.assertEqual([r['celulas']['valor']['valor'] for r in tabela['linhas']], ['8750000.00', '2187500.00', '10937500.00'])
+        self.assertEqual({r['celulas']['valor']['estado'] for r in tabela['linhas']}, {'extraido'})
+        # Each link resolves against the original, on the line of the passage it cites (the contract's date is line 8).
+        dados, _ = carregar(self.root, self.caso, 'R001', 'r3_sintese')
+        linhas = {e['id']: e['localizador']['linha_inicio'] for e in dados['evidencias']}
+        for item in (hipotese, evento, tabela):
+            lidos = evidencias.conferir_vinculos(self.root, self.caso, item['evidencias'])
+            self.assertEqual({v['estado'] for v in lidos}, {'conferida'}, lidos)
+            for v in lidos:
+                self.assertEqual(v['localizador']['linha_inicio'], linhas[v['referencia']['evidencia_id']])
+        self.assertEqual(linhas[evento['evidencias'][0]['referencia']['evidencia_id']], 8)
         lista = diligencias.listar(self.root, self.caso)
         self.assertEqual(lista['total'], 1)
         self.assertIn('extrato de pagamentos', json.dumps(lista['resultados'][0], ensure_ascii=False))

@@ -243,6 +243,11 @@ def _achados(root: Path, caso: str, conteudo: dict) -> dict:
                                     'motivo': 'Sustentado na revisão.' if incluido else 'Sem suporte no texto pesquisável.',
                                     'briefing': 'saidas/08_briefing.md' if incluido else None,
                                     'revisao_suporte': posicao if incluido else None})
+    # The package's suggestion passes the same passage check as the model's (B of the Lume's pass on the preview: the
+    # name cited a passage that did not name it). A refusal is a broken package: the set-up stops, nothing is hidden.
+    _, recusados = sugestoes_quadros.conferir_pedidos([conteudo['sugestao']], sintese)
+    if recusados:
+        raise ValueError(f'Pacote do exemplo: sugestão recusada ({recusados[0]["codigo"]}).')
     sugestoes_quadros.gravar(run, sintese, [conteudo['sugestao']], VERSAO_MESA)  # before publishing, as the Mesa does
     recibo = publicar(root, caso, 'R001', sintese)
     construir(root, caso, 'R001', 'r3_sintese', 'g1')
@@ -259,6 +264,26 @@ def _diligencia(root, caso, conteudo, publicado, conta=None):
                                          'achado_id': item['achado_id'], 'achado_versao': 1},
                               'acao': item['acao'], 'responsavel': item['responsavel'], 'prazo': item['prazo']},
                        'criar', conta=conta)
+
+
+def _quadros(root, caso, conteudo, publicado):
+    """The hypothesis, the dated event and the small table of the example (item 12 of the Lume's pass: the boards are
+    not empty), by the declared example author, each linked to the published passage that says what it says. The
+    package test holds every word, date and value against the passage it cites."""
+    import hipoteses
+    import linha_tempo
+    import tabelas_apuracao
+
+    def criar(modulo, item, *campos):
+        vinculos = [{'referencia': {'tipo': 'ia', 'caso_id': caso, 'rodada': 'R001', 'revisao': 'r3_sintese',
+                                    'registros_sha256': publicado['registros_sha256'], 'evidencia_id': v['evidencia']},
+                     **{k: v[k] for k in ('papel', 'suporte', 'natureza', 'justificativa')}} for v in item['evidencias']]
+        modulo.salvar(root, {'caso': caso, 'requisicao_id': uuid.uuid4().hex, 'autor': AUTOR, 'evidencias': vinculos,
+                             **{c: item[c] for c in campos}}, 'criar')
+    quadros = conteudo['quadros']
+    criar(hipoteses, quadros['hipotese'], 'enunciado', 'lacunas')
+    criar(linha_tempo, quadros['acontecimento'], 'descricao', 'datas')
+    criar(tabelas_apuracao, quadros['tabela'], 'titulo', 'descricao', 'colunas', 'linhas')
 
 
 def _conferencia(root, caso, conteudo, publicado):
@@ -366,7 +391,7 @@ class Interrompida(Exception):
 
 
 def montar(root: Path, conta: str, *, caso: str | None = None, mapear=None, pasta: Path = PACOTE, parar=None) -> dict:
-    """Seed the example of ``conta`` in ``root``: documents, round, findings, suggestion and follow-up, with its mark.
+    """Seed the example of ``conta`` in ``root``: documents, round, findings, suggestion, boards and follow-up, with its mark.
     No model and no network. Returns {caso, versao_pacote}. ValueError with the reason. ``parar``: a callable checked
     between the steps; when it says True, Interrompida, and nothing more is written (what was made stays for the
     next start to discard, as after a stop of the process)."""
@@ -393,6 +418,8 @@ def montar(root: Path, conta: str, *, caso: str | None = None, mapear=None, past
     _conferencia(root, caso, conteudo, publicado)
     conferir()
     _diligencia(root, caso, conteudo, publicado)
+    conferir()
+    _quadros(root, caso, conteudo, publicado)
     conferir()
     registro = _texto_da_materia(root, caso, conteudo, publicado)
     conferir()
