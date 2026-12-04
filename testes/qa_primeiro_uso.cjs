@@ -45,6 +45,24 @@ async function esperarPasso(page, n, seletorAlvo) {
   }
 }
 async function proximo(page) { await page.click('.tour-balao button:has-text("Próximo")'); }
+// O menu Ajuda aberto, com o tour no passo 1: inteiro dentro da janela, abaixo do cabeçalho, e cada item alcançável, por cima do balão (rolando o menu, se a janela for baixa).
+async function conferirMenuNaJanela(page, rotulo, tema) {
+  await page.click('#mesa-ajuda'); await page.waitForSelector('#mesa-ajuda-menu');
+  await capturar(page, 'menu-ajuda', rotulo, tema);
+  const visto = await page.evaluate(() => {
+    const menu = document.getElementById('mesa-ajuda-menu'), caixa = menu.getBoundingClientRect();
+    const fora = [...menu.querySelectorAll('[role=menuitem]')].filter(item => {
+      item.scrollIntoView({block: 'nearest'});
+      const b = item.getBoundingClientRect();
+      return b.top < 0 || b.bottom > innerHeight || document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) !== item;
+    }).map(item => item.textContent);
+    return {fora, topo: caixa.top, pe: caixa.bottom, esquerda: caixa.left, direita: caixa.right, janela: [innerWidth, innerHeight],
+      cabecalho: document.querySelector('.app-header').getBoundingClientRect().bottom - 1};
+  });
+  assert.deepEqual(visto.fora, [], `item do menu Ajuda fora de alcance em ${rotulo}: ${JSON.stringify(visto)}`);
+  assert.ok(visto.topo >= visto.cabecalho && visto.pe <= visto.janela[1] && visto.esquerda >= 0 && visto.direita <= visto.janela[0], `menu Ajuda fora da janela em ${rotulo}: ${JSON.stringify(visto)}`);
+  await page.keyboard.press('Escape'); await page.waitForSelector('#mesa-ajuda-menu', {state: 'detached'});
+}
 
 // Escolher outra apuração no meio do preparo: nada puxa a pessoa de volta, nem na recarga. O pedido que cria o exemplo fica retido no navegador enquanto ela escolhe.
 async function escolhaDuranteOPreparo(browser) {
@@ -162,6 +180,11 @@ async function quemJaUsava(browser) {
         await page.keyboard.press('Escape'); await page.waitForSelector('#mesa-ajuda-menu', {state: 'detached'});
         assert.equal(await passoAtual(page), 1, 'o Esc do menu Ajuda não pulou o tour');
         assert.equal(await page.evaluate(() => window.PrimeiroUso.estado().tour), null, 'nada gravado como pulado');
+        for (const [largura, altura] of [[1366, 768], [1280, 260], [1440, 900]]) {
+          await page.setViewportSize({width: largura, height: altura});
+          await conferirMenuNaJanela(page, `${largura}x${altura}`, tema);
+        }
+        assert.equal(await passoAtual(page), 1, 'conferir o menu não mexeu no tour');
       }
 
       // 3. Passo 2: a lista de documentos; o texto segue o estado real do documento marcado.
