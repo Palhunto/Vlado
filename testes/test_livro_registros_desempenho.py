@@ -82,15 +82,16 @@ class DesempenhoTest(unittest.TestCase):
         self.assertEqual((ponta['linhas'], achados, [p for p in problemas if p]), (self.linhas, [], []))
         completa, _ = self.medir(lambda: livro.conferir(self.root, CASO))
         registro = 'F' + uuid.uuid4().hex
-        tempos = []
+        tempos, anterior = [], None
         for sequencia in range(1, 51):
             dados = json.dumps({'valor': sequencia}).encode('utf-8')
             destino = self.base / registro / f'{sequencia:08d}_{"b" * 32}.json'
             inicio = time.perf_counter()
-            with livro.gravacao(self.root, CASO, 'falso', registro, sequencia, hashlib.sha256(dados).hexdigest(), destino):
+            with livro.gravacao(self.root, CASO, 'falso', registro, sequencia, hashlib.sha256(dados).hexdigest(), destino, anterior=anterior):
                 destino.parent.mkdir(parents=True, exist_ok=True)
                 destino.write_bytes(dados)
             tempos.append(time.perf_counter() - inicio)
+            anterior = hashlib.sha256(dados).hexdigest()  # o evento que a próxima gravação leu: gravacao o exige (R1 da Coruja)
         gravacao = sum(tempos) / len(tempos)
         base = self.root / 'base_fsync.bin'
         base.write_bytes(b'x' * (livro_tamanho := (self.root / 'casos' / CASO / livro.PASTA / livro.NOME).stat().st_size))
