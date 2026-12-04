@@ -925,6 +925,27 @@ def conferir_sem_pendencia(root, item: dict) -> None:
         raise ValueError(f'{PENDENTE} do item {", ".join(seguram[:NOMEADOS])}.')
 
 
+def caso_confirmado(root, caso) -> bool:
+    """Whether a definitive deletion of the whole case ``caso`` passed the point of no return: a manifest of it says
+    ``removendo`` (the next start concludes it), or the deletion record has its line. By what is on the disk, for who must
+    record the outcome when the deletion answered an error (the example's removal: ``rotas_primeiro_uso``). Only for an
+    id that is never used again, as the example's: a real case's id may be (at the command line), and an old line of the
+    record would then answer for the new case. A manifest that cannot be read says nothing here: its item stays pending
+    and waits. OSError or ValueError when the manifests' folder or the record cannot be read: that is not an answer."""
+    root = Path(root).resolve()
+    for nome in _nomes(dentro(root, MANIFESTOS)):
+        if not nome.endswith('.json'):
+            continue
+        try:
+            manifesto = _ler_manifesto(_alvo(root, f'{MANIFESTOS}/{nome}'))
+        except (FileNotFoundError, ValueError):
+            continue  # gone meanwhile (concluded: the record below has it), or one that says nothing
+        item = manifesto['item']
+        if manifesto['fase'] == 'removendo' and item.get('tipo') == 'caso' and item.get('caso') == caso:
+            return True
+    return any(registro.get('tipo') == 'caso' and registro.get('caso') == caso for registro in _linhas_do_registro(root)[0])
+
+
 PASTA_TEM_FSYNC = os.name != 'nt'
 SEM_FSYNC = (errno.EINVAL, errno.ENOTSUP)  # what a network mount answers when a folder has no fsync
 

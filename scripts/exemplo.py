@@ -460,10 +460,11 @@ def apagar_arquivos(root: Path, caso: str, *, quem: str, gerenciador=None) -> No
         raise
 
 
-def _devolver_da_lixeira(root: Path, item_id: str, gerenciador=None) -> bool:
+def _devolver_da_lixeira(root: Path, item_id: str, gerenciador=None, espera=None) -> bool:
     """Take the example of a refused deletion back out of the trash, under the locks of a restore (the manager's, when
     there is one, then the cadastro's). ``lixeira.restaurar`` itself refuses while a deletion of the item is left halfway
-    (the next start settles it) and finds nothing once the deletion went through: then all stays as the deletion left it."""
+    (the next start settles it) and finds nothing once the deletion went through: then all stays as the deletion left it.
+    ``espera``: how long to wait for the cadastro lock (the default of ``trava_cadastro`` when None)."""
     from contextlib import ExitStack
     import cadastrar_documentos as cadastro
     import lixeira
@@ -471,11 +472,105 @@ def _devolver_da_lixeira(root: Path, item_id: str, gerenciador=None) -> bool:
         with ExitStack() as pilha:
             if gerenciador is not None:
                 pilha.enter_context(gerenciador.lock)
-            pilha.enter_context(cadastro._trava(root))
+            pilha.enter_context(cadastro._trava(root, **({} if espera is None else {'espera': espera})))
             lixeira.restaurar(root, item_id)
     except (ValueError, OSError):
         return False
     return True
+
+
+# --- the example whose removal did not end (04/12/2026, decided by the Maestro) -------------------------------------
+# No route puts an example in the trash (excluding is refused in it, and "Remover o exemplo" deletes it for good at
+# once). One that is there is what a removal that did not end left: the deletion refused after part of the example was
+# set aside, or the server stopped between the two steps. There its owner neither opens it nor takes it back, so the
+# first-use state says so (``remocao_pendente``) and the next start of the Mesa settles it one way or the other
+# (``rotas_primeiro_uso.acertar_exemplos``): back out of the trash, whole, or deleted for good.
+
+def itens_na_lixeira(root: Path, conta: str, com_contas: bool) -> list[dict]:
+    """The trash items that hold the example of ``conta`` (whole-case items of its case); none when it is not there, and
+    none when the trash cannot be read.
+
+    Whose example it is: with accounts, the register (``acesso.exemplos_da_conta``: an account being deleted has none
+    left there before its files go, and neither has a removal already recorded). In local mode, the catalog's
+    ``exemplo: true`` and the mark naming the account; a case with nothing in its place (set aside by the deletion) has
+    no mark to read, and counts while its deletion may still go back. Once confirmed it is gone for good, and there is
+    no register here to say that the removal was recorded: it no longer counts (it would hide the example set up after
+    it until the next start concluded the deletion)."""
+    import lixeira
+    try:
+        itens = [i for i in lixeira.ativos(root) if i.get('tipo') == 'caso' and id_de_exemplo(i.get('caso'))]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+    if not itens:
+        return []
+    if com_contas:
+        import acesso
+        proprios = set(acesso.exemplos_da_conta(root, conta))
+    else:
+        try:
+            catalogo = ler_json(Path(root) / 'casos' / 'catalogo.json')
+            marcados = {e.get('id') for e in catalogo.get('casos', []) if isinstance(e, dict) and e.get('exemplo') is True}
+        except (OSError, ValueError, AttributeError, TypeError):
+            marcados = set()
+        proprios = set()
+        for caso in {i['caso'] for i in itens} & marcados:
+            valor = marca(root, caso)
+            if valor:
+                sua = valor.get('conta') == conta
+            else:
+                sua = not (Path(root) / 'casos' / caso).exists() and not remocao_confirmada(root, caso)
+            if sua:
+                proprios.add(caso)
+    return [i for i in itens if i['caso'] in proprios]
+
+
+def remocao_pendente(root: Path, conta: str, com_contas: bool) -> dict | None:
+    """What the first-use state says of an example that is in the trash (``itens_na_lixeira``); None when it is not there.
+    ``apagamento_seguram``, when a deletion of it is still to settle: what holds it, ``[{item, fase}]`` as in the trash list
+    (``apagamento.marcar_pendentes``): ids and phases, for the person to hand to whoever operates the Mesa. Without the
+    field, nothing holds it (the next start takes it back out of the trash), or what holds it cannot be read."""
+    itens = itens_na_lixeira(root, conta, com_contas)
+    if not itens:
+        return None
+    import apagamento
+    seguram = []
+    for item in apagamento.marcar_pendentes(root, itens):
+        seguram += [quem for quem in item.get('apagamento_seguram') or [] if quem not in seguram]
+    return {'apagamento_seguram': seguram[:apagamento.NOMEADOS]} if seguram else {}
+
+
+def remocao_confirmada(root: Path, caso) -> bool:
+    """Whether the definitive deletion of the example ``caso`` passed its point of no return, by what is on the disk
+    (``apagamento.caso_confirmado``): it will not come back, whatever the deletion answered. False for what is not an
+    example's id, and when that cannot be read: nothing is recorded on a doubt (the next start settles it)."""
+    if not id_de_exemplo(caso):
+        return False
+    import apagamento
+    try:
+        return apagamento.caso_confirmado(root, caso)
+    except (OSError, ValueError):
+        return False
+
+
+def devolver_da_lixeira(root: Path, conta: str, com_contas: bool, gerenciador=None, espera=None) -> list[str]:
+    """Take the example of ``conta`` back out of the trash when it is whole there and nothing of a deletion is left to
+    settle: as before the click (the state says ``pronto`` again, and "Remover o exemplo" works). Returns the cases taken
+    back; one that was not waits (a deletion still to settle, a lock that is busy). Only the example itself, by the rule
+    of ``do_exemplo_da_conta`` (the id, the mark in its place naming the account, and the register): never a real case,
+    never an example the register no longer gives to the account. ``espera``: how long each item waits for the cadastro
+    lock (the default of ``trava_cadastro`` when None)."""
+    import apagamento
+    por_caso: dict = {}
+    for item in itens_na_lixeira(root, conta, com_contas):
+        por_caso.setdefault(item['caso'], []).append(item)
+    devolvidos = []
+    for caso, itens in por_caso.items():
+        if any(apagamento.pendente(root, item) for item in itens) or not do_exemplo_da_conta(root, caso, conta, com_contas):
+            continue
+        # Every item of the case: each removal that did not end left its own, and one that stays keeps it in the trash.
+        if all([_devolver_da_lixeira(root, item['id'], gerenciador, espera) for item in itens]):
+            devolvidos.append(caso)
+    return devolvidos
 
 
 # --- first-use state per account (the tour and the example's fate), item 8 ------------------------------------------
