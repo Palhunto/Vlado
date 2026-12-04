@@ -84,8 +84,8 @@ VOLTA_NA_PARTIDA = ('Não foi possível apagar (arquivo em uso ou sem permissão
 # With nothing set aside: only the manifest stayed, and it holds the item until the next start takes it. Until e2690a4
 # these two cases answered ``VOLTA_NA_PARTIDA``, which says that a part of the item had been set aside (N4 of the Coruja).
 INTEIRO_ATE_A_PARTIDA = ('Não foi possível apagar (arquivo em uso ou sem permissão). Nada foi apagado e o item está inteiro na '
-                         'lixeira, mas só poderá ser restaurado ou apagado depois da próxima partida da Mesa. Feche os '
-                         'programas que usem esses arquivos e reinicie a Mesa.')
+                         'lixeira, mas só poderá ser restaurado ou apagado depois que a Mesa for reiniciada. Feche os '
+                         'programas que usem esses arquivos e reinicie a Mesa; se isso não cabe a você, avise quem opera o Vlado.')
 LEITURA_FALHOU = ('Falha ao ler arquivos do servidor: não deu para conferir se há um apagamento pela metade. Nada foi feito. '
                   'Tente de novo; se continuar, avise quem opera o Vlado.')
 # What the person reads when the system refuses a read or a write BEFORE anything of the item is moved: until 6d0a0a9 the
