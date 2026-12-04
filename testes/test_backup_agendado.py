@@ -451,6 +451,24 @@ class FilaDeExtracaoTest(Base):
         self.assertFalse([n for n in nomes if '.novo_' in n], 'lote em montagem nunca entra')
         self.assertIn(f'casos/.fila/{self.LOTE}/pedido.json', nomes)
 
+    def test_leitura_privada_do_modo_local_e_marcador_fica_fora_e_faz_o_backup_esperar(self):
+        """`.leitura_<pid>_<id>` (fila_extracao.LEITURA_LOCAL): the text of a read in course in the local mode, moved
+        into its batch only if the read still counts. Like `.novo_`: the backup waits, and never copies it."""
+        import fila_extracao  # the image of the backup carries only backup.py: the name is tied here
+        self.assertTrue(fila_extracao.LEITURA_LOCAL.startswith(backup.MARCADORES))
+        fila, _ = self.monta_fila()
+        leitura = fila / f'{fila_extracao.LEITURA_LOCAL}4242_{"c3" * 16}'
+        (leitura / 'derivados/0').mkdir(parents=True)
+        (leitura / 'derivados/0/D001.md').write_text('texto sintético em extração', encoding='utf-8')
+        with self.assertRaises(backup.BackupOcupado):
+            backup.criar(self.root, self.base / 'copias')
+        antigo = backup.MARCADOR_IDADE_MAX_S + 60  # left by a Mesa that fell: out, and only a warning
+        for caminho in (leitura, leitura / 'derivados', leitura / 'derivados/0', leitura / 'derivados/0/D001.md'):
+            os.utime(caminho, (os.stat(caminho).st_atime - antigo, os.stat(caminho).st_mtime - antigo))
+        nomes = self.membros(backup.criar(self.root, self.base / 'copias2'))
+        self.assertFalse([n for n in nomes if '.leitura_' in n], 'leitura privada nunca entra')
+        self.assertIn(f'casos/.fila/{self.LOTE}/pedido.json', nomes)
+
     def test_fila_e_copiada_antes_dos_casos_para_um_lote_publicado_no_meio_nunca_sumir(self):
         """Se a publicação mover um lote da fila para casos/<caso> durante a cópia, ele precisa estar em um dos dois:
         copiando a fila primeiro, no pior caso aparece nos dois (publicar de novo é idempotente), nunca em nenhum."""
