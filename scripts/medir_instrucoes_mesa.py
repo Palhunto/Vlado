@@ -24,6 +24,7 @@ import argparse
 from decimal import Decimal, ROUND_HALF_UP
 import json
 from pathlib import Path
+import re
 import shutil
 import sys
 import tempfile
@@ -38,6 +39,7 @@ FAIXA = (4.0, 3.0)  # menos tokens (4 caracteres por token) e mais tokens (3 por
 # Chamadas ao modelo numa pergunta medida de ponta a ponta (docs/VERIFICACAO.md, pergunta real de 15/11/2026).
 CHAMADAS_POR_PERGUNTA = 22
 MODELOS = ('claude-sonnet-5-5', 'gpt-6.1-sol')  # os permitidos no orçamento padrão de precos_modelos.json
+VALIDADE = re.compile(r'cache_escrita_(\d+)([mh])')  # as chaves de escrita de cache por validade (custo.ESCRITA)
 PERGUNTA = 'Qual foi o valor pago pelo contrato e quem assinou o aditivo?'
 
 
@@ -92,9 +94,20 @@ def montar(root: Path = ROOT, pergunta: str = PERGUNTA) -> dict:
     return textos
 
 
+def _escrita_da_mesa(preco: dict):
+    """O preço da escrita de cache que a Mesa paga: o da validade mais curta da tabela, a padrão do provedor, porque a Mesa
+    não pede outra (na Anthropic, ``cache_control`` sem ``ttl``: 5 minutos; na OpenAI, sem retenção pedida: 30 minutos).
+    A ordem alfabética das chaves, usada antes, dava a de 1 hora (``1h`` < ``5m``) e a de 12 horas."""
+    def minutos(chave: str) -> int:
+        achado = VALIDADE.fullmatch(chave)
+        return int(achado[1]) * (60 if achado[2] == 'h' else 1)
+    return preco[min((k for k in preco if VALIDADE.fullmatch(k)), key=minutos)]
+
+
 def _usd(tokens_por_chamada: int, chamadas: int, preco: dict) -> dict:
-    """Dólares da parte fixa (sistema + ferramenta) numa pergunta: sem cache e com 1 escrita + leituras."""
-    escrita = next(v for k, v in sorted(preco.items()) if k.startswith('cache_escrita'))
+    """Dólares da parte fixa (sistema + ferramenta) numa pergunta: sem cache e com 1 escrita (a da validade que a Mesa
+    pede, ``_escrita_da_mesa``) + leituras."""
+    escrita = _escrita_da_mesa(preco)
     milhao = Decimal(1_000_000)
     sem = Decimal(str(preco['entrada'])) * tokens_por_chamada * chamadas / milhao
     com = (Decimal(str(escrita)) * tokens_por_chamada

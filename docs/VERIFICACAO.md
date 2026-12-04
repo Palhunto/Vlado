@@ -64,7 +64,7 @@ Medida **sem chamar API nenhuma**, numa cópia de `lancamento/integracao-crunch`
 - **Parte fixa por chamada** (a instrução de sistema e a descrição da ferramenta): de 60.664 para 8.434 caracteres, 86,1% a menos (cerca de 17.333 para 2.410 tokens).
 - **Parte fixa por pergunta** (22 chamadas), com `claude-sonnet-5-5` e os preços de `precos_modelos.json`:
   - sem cache: de US$ 0,76 para US$ 0,11;
-  - com cache (uma escrita e as demais leituras): de US$ 0,106 para US$ 0,015.
+  - com cache (uma escrita de 5 minutos, a validade que a Mesa pede, e as demais leituras): de US$ 0,080 para US$ 0,011. A primeira versão desta medida usou o preço da escrita de 1 hora (US$ 0,106 e 0,015); o script foi corrigido.
 - **Os turnos de cada etapa crescem**, porque o formato da etapa saiu do Python e vai no turno (`mesa:controle` e `mesa:formato:<etapa>`). A síntese vai de 1,5 mil para 9,5 mil caracteres (tabela abaixo).
 - **Limites:**
   - os tokens são estimados por caracteres (3,5 por token, faixa de 3,0 a 4,0). A contagem exata depende do tokenizador e só sai pela API de contagem, que não foi chamada;
