@@ -619,6 +619,60 @@ class FilaLocalTest(Base):
             esperar(lambda: not presa.exists(), 10)
             esperar(lambda: not fila.coordenando(), 10)
 
+    def test_a_leitura_abandonada_que_nao_apaga_a_propria_pasta_chama_o_coordenador(self):
+        """R1 of the Coruja on 52d24d65: given up, its folder held longer than its wait, and the coordinator already
+        stopped: it calls the coordinator back, which sweeps the folder."""
+        fila = self.nova_fila()
+        executor = fila_extracao._ExecutorLocal(fila)
+        executor.abandonado = True
+        chamadas = []
+        with mock.patch.object(fila, '_soltar_privado', return_value=False), \
+                mock.patch.object(fila, 'iniciar', lambda: chamadas.append(1)), \
+                mock.patch.object(fila_extracao.cadastro, 'extrair_item', return_value={'resultado': {}}):
+            executor._rodar(self.root, {'destino': str(self.root / 'lote' / 'derivados/0/D001_texto.md')}, False)
+        self.assertEqual(chamadas, [1])
+        with mock.patch.object(fila, '_soltar_privado', return_value=True), \
+                mock.patch.object(fila, 'iniciar', lambda: chamadas.append(2)), \
+                mock.patch.object(fila_extracao.cadastro, 'extrair_item', return_value={'resultado': {}}):
+            executor._rodar(self.root, {'destino': str(self.root / 'lote' / 'derivados/0/D001_texto.md')}, False)
+        self.assertEqual(chamadas, [1], 'a pasta saiu: ninguém é chamado')
+        for pasta in fila_extracao.pasta_fila(self.root).glob(fila_extracao.LEITURA_LOCAL + '*'):
+            fila_extracao._remover(pasta)
+
+    def test_com_sobra_o_coordenador_nao_refaz_a_recuperacao_e_desacelera_com_um_aviso(self):
+        """N1 of the Coruja on 52d24d65: a folder that never leaves kept the coordinator redoing the whole recovery twice a
+        second, without end. It keeps the queue now; after SOBRA_AVISO, one warning and a sweep every SOBRA_ESPERA."""
+        presa, = self.privadas(f'{os.getpid()}_{"8" * 32}')
+        remover, recuperar, voltas, varridas = fila_extracao._remover, fila_extracao.Fila._recuperar, [], []
+        varrer = fila_extracao.Fila._varrer_privadas
+
+        def segura(caminho):
+            if Path(caminho) != presa:
+                remover(caminho)
+
+        def contar(fila):
+            voltas.append(1)
+            return recuperar(fila)
+
+        def contar_varridas(fila):
+            varridas.append(time.monotonic())
+            return varrer(fila)
+        fila = self.nova_fila()
+        with mock.patch.object(fila_extracao, 'OCIOSO', 0.2), mock.patch.object(fila_extracao, 'SOBRA_AVISO', 0.5), \
+                mock.patch.object(fila_extracao, 'SOBRA_ESPERA', 30.0), mock.patch.object(fila_extracao, '_remover', segura), \
+                mock.patch.object(fila_extracao.Fila, '_recuperar', contar), \
+                mock.patch.object(fila_extracao.Fila, '_varrer_privadas', contar_varridas), \
+                self.assertLogs('vlado.fila_extracao', 'WARNING') as registro:
+            fila.iniciar()
+            time.sleep(4.0)
+            self.assertTrue(fila.coordenando())
+            self.assertEqual(len(voltas), 1, 'uma recuperação, na partida')
+            self.assertLessEqual(len(varridas), 3, 'depois do aviso, a varredura espera SOBRA_ESPERA')
+            avisos = [linha for linha in registro.output if 'não sai há mais de' in linha]
+            self.assertEqual(len(avisos), 1)
+            fila.encerrar(5)
+        fila_extracao._remover(presa)
+
     def test_o_resultado_da_falha_que_nao_grava_nao_deixa_o_arquivo_extraindo(self):
         """R2 of the Coruja on 140697c3: the second lost read whose resultado.json cannot be written still turns the file
         into a failure (it used to raise before the state changed: "extraindo" with no reader)."""
