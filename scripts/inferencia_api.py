@@ -32,6 +32,15 @@ VERSAO = 'api-1'
 HISTORICO = 'api_historico.json'
 
 
+# N1 of the Coruja: the masked key and the JWT, in a form linear in a long run with no space (provider error bodies are
+# not under our control). The plain forms, r'[\w\-]*(?:\*{3,}|\u2022{3,})[\w\-]*' and r'eyJ[\w-]+\.[\w-]+\.[\w-]+',
+# restarted at every position of the run: 16 thousand characters took seconds. Same matches (test_inferencia_api
+# compares them): a match starts only where the run starts, or, for the mask, right after the run a previous match took;
+# and the JWT's first 'eyJ' of a run decides for the whole run, since every one of them reaches the same end.
+MASCARA = re.compile(r'(?<![\w\-])[\w\-]*(?:\*{3,}|\u2022{3,})[\w\-]*|(?<=[\w\-])(?:\*{3,}|\u2022{3,})[\w\-]*')
+TOKEN_JWT = re.compile(r'(?<![\w-])(?>([\w-]*?)eyJ)[\w-]+\.[\w-]+\.[\w-]+')
+
+
 def seguro(value) -> str:
     """Remove credentials from any text that may reach events, logs or the browser."""
     text = str(value)
@@ -44,8 +53,8 @@ def seguro(value) -> str:
     # A key the provider echoes masked (OpenAI: 'Incorrect API key provided: sk-proj-****wxyz'): its
     # visible ends are pieces of the key too, and go with the mask; a sentence's final period stays.
     text = re.sub(r'(?<![A-Za-z0-9])sk-[\w\-*\u2022\u2026]*(?:\.{2,}[\w\-*\u2022\u2026]+)*', '[credencial omitida]', text)
-    text = re.sub(r'[\w\-]*(?:\*{3,}|\u2022{3,})[\w\-]*', '[credencial omitida]', text)
-    text = re.sub(r'eyJ[\w-]+\.[\w-]+\.[\w-]+', '[token omitido]', text)
+    text = MASCARA.sub('[credencial omitida]', text)
+    text = TOKEN_JWT.sub(r'\1[token omitido]', text)
     text = re.sub(r'(?i)((?:access_token|refresh_token|id_token|api[_-]?key|x-api-key)["\s:=]+)[^\s",}\[]+',
                   r'\1[omitido]', text)
     return text[:4000]
