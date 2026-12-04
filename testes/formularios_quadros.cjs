@@ -18,7 +18,7 @@ const vinculoSalvo = (extra = {}) => ({referencia: referencia(3), papel: 'suport
   revisao_ia: IA(), preenchimento_ia: {papel: 'suporte', suporte: 'sustentado', natureza: 'declaracao_documental', destino: 'incluido'}, alteracoes: {}, conferencia_humana: null, ...extra});
 const HIP = id => ({id, enunciado: 'A dispensa seguiu o rito legal.', situacao: 'em_aberto', condicao: 'pendencia', natureza: null, situacao_sem_base: false, sustentam: [], contrariam: [], faltam: [], contexto: [], indisponiveis: []});
 
-function montar({permissao = true, sugestoes = [], detalhe = {}, busca = [RESULTADO], entradas = []} = {}) {
+function montar({permissao = true, sugestoes = [], detalhe = {}, busca = [RESULTADO], entradas = [], entidades = 2} = {}) {
   const salvos = [];
   const m = criarMesa({modo: 'conta', scripts: [...PILHA, 'quadros.js', 'sugestoes.js', 'formularios.js', 'analise.js', 'indicador_salvamento.js'], desktop: true,
     catalogo: [{id: 'alpha', titulo: 'Alfa', rodadas: [{id: 'R002', geracoes: ['g1']}]}],
@@ -26,7 +26,7 @@ function montar({permissao = true, sugestoes = [], detalhe = {}, busca = [RESULT
       if (operacao === 'hipoteses-quadro') return {caso: 'alpha', total: 1, divergentes: [], aviso: '', hipoteses: [HIP('H' + '1'.repeat(32))]};
       if (operacao === 'linha-tempo-listar') return {caso: 'alpha', total: 0, divergencias: [], fontes_indisponiveis: [], divergentes: [], tipos_data: TIPOS, aviso: '', entradas};
       if (operacao === 'mapa-ver') return {caso: 'alpha', aviso: '', homonimos: [], relacoes: [], entidades: [
-        {id: ALFA, nome: 'Construtora Alfa Ltda.', tipo: 'organizacao', situacao: 'com_evidencia', identificadores: []}, {id: MARTA, nome: 'Marta Reis', tipo: 'pessoa', situacao: 'com_evidencia', identificadores: []}]};
+        {id: ALFA, nome: 'Construtora Alfa Ltda.', tipo: 'organizacao', situacao: 'com_evidencia', identificadores: []}, {id: MARTA, nome: 'Marta Reis', tipo: 'pessoa', situacao: 'com_evidencia', identificadores: []}].slice(0, entidades)};
       if (operacao === 'sugestoes-listar') return {caso: 'alpha', quadro: dados.quadro, contagem: {}, sugestoes: sugestoes.filter(s => s.quadro === dados.quadro)};
       if (operacao === 'evidencia-buscar') return {caso: 'alpha', analise: {rodada: 'R002', em_utc: '2026-11-26T17:32:00+00:00', pergunta: 'Quem são os sócios?'}, analises: [], total: busca.length, resultados: busca};
       if (operacao.endsWith('-detalhe')) return detalhe[operacao];
@@ -100,7 +100,7 @@ test('seletor dentro do formulário: a evidência liga com papel, suporte e natu
   const campos = [...painel.querySelectorAll('.form-data input[type=text]')];
   digitar(campos[0], '03/03/2025');
   assert.match(texto(painel.querySelector('.form-precisao')), /Precisão: dia/);
-  const fonte = [...painel.querySelectorAll('.form-data select')].pop();
+  const fonte = painel.querySelector('.form-fontes-data select');
   fonte.value = '0'; fonte.dispatchEvent(new Evento('change', {bubbles: true}));
   await clicar(m, por(painel, 'button', 'Salvar'));
   assert.equal(m.salvos.length, 1, texto(painel.querySelector('.form-erro-geral') || painel));
@@ -109,6 +109,44 @@ test('seletor dentro do formulário: a evidência liga com papel, suporte e natu
   assert.equal(dados.descricao, 'Assinatura do Contrato 041/2025');
   assert.equal(JSON.stringify(dados.datas), JSON.stringify([{tipo: 'fato', valor: '2025-03-03', aproximada: false, fonte: 0, observacao: ''}]));
   assert.equal(JSON.stringify(dados.evidencias), JSON.stringify([{referencia: referencia(3), achado_id: 'A002', papel: 'suporte', suporte: 'sustentado', natureza: 'declaracao_documental', justificativa: 'O contrato social lista Marta Reis.'}]));
+});
+
+test('a fonte da data e a do identificador, sem evidência ligada, dizem de onde ela vem; com evidência a linha sai', async () => {
+  const m = montar(); await abrirAba(m, 'tempo');
+  const painel = m.$('quadros-tempo');
+  await clicar(m, por(painel, 'button', 'Adicionar acontecimento'));
+  const apoio = () => texto([...painel.querySelectorAll('.form-fontes-data .form-campo')].find(c => c.querySelector('select') && /Fonte da data/.test(texto(c))).querySelector('.form-ajuda'));
+  assert.equal(apoio(), 'Ainda não há evidência ligada: use «+ Ligar evidência», logo acima, e depois escolha aqui a que documenta a data.');
+  assert.ok(por(painel, 'button', '+ Ligar evidência'), 'o botão que a linha nomeia está no formulário');
+  await ligarEvidencia(m, painel);
+  assert.equal(apoio(), '');
+  const outra = montar(); await abrirAba(outra, 'mapa');
+  const mapa = outra.$('quadros-mapa');
+  await clicar(outra, por(mapa, 'button', '+ Nova entidade'));
+  await clicar(outra, por(mapa, 'button', '+ Identificador'));
+  assert.match(texto(mapa.querySelector('.form-identificador')), /use «\+ Ligar evidência», mais abaixo, e depois escolha aqui aquela em que o identificador aparece\./);
+  await ligarEvidencia(outra, mapa);
+  assert.doesNotMatch(texto(mapa.querySelector('.form-identificador')), /Ainda não há evidência ligada/);
+});
+
+test('o seletor de evidência diz, numa linha abaixo da lista, como registrar no Caderno um trecho que não está nela; quem não registra não vê', async () => {
+  const dica = 'Não está na lista? No Caderno, em «Trechos com fonte e contribuições», use «Registrar trecho com fonte» com a passagem do documento: ela passa a aparecer aqui. Antes de ir: sair de Quadros fecha este formulário, e o que está nele não é guardado.';
+  for (const busca of [[RESULTADO], []]) {
+    const m = montar({busca}); await abrirAba(m, 'tempo');
+    const painel = m.$('quadros-tempo');
+    await clicar(m, por(painel, 'button', 'Adicionar acontecimento'));
+    await clicar(m, por(painel, 'button', '+ Ligar evidência'));
+    const seletor = painel.querySelector('.seletor-evidencia');
+    assert.equal(texto(seletor.querySelector('.seletor-dica')), dica, `${busca.length} resultado(s)`);
+    assert.equal(seletor.children.at(-1), seletor.querySelector('.seletor-dica'), 'depois da lista');
+  }
+  const html = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'interface', 'index.html'), 'utf8');
+  for (const rotulo of ['Trechos com fonte e contribuições', 'Registrar trecho com fonte']) assert.ok(html.includes(rotulo), `${rotulo}: o nome que a linha cita está na tela`);
+  const sem = montar(); await abrirAba(sem, 'tempo');
+  await clicar(sem, por(sem.$('quadros-tempo'), 'button', 'Adicionar acontecimento'));
+  sem.avaliar('window.Sessao = {...window.Sessao, pode: operacao => operacao !== "caderno-salvar"};');
+  await clicar(sem, por(sem.$('quadros-tempo'), 'button', '+ Ligar evidência'));
+  assert.equal(sem.$('quadros-tempo').querySelector('.seletor-dica'), null);
 });
 
 test('acontecimento sem evidência de suporte não sai: a mensagem do Design fica no formulário', async () => {
@@ -163,6 +201,19 @@ test('entidade: CPF com 11 dígitos e CNPJ com 14; salva por mapa-entidade-criar
   assert.equal(operacao, 'mapa-entidade-criar');
   assert.equal(dados.nome, 'Carlos Prado'); assert.equal(dados.tipo, 'pessoa');
   assert.equal(JSON.stringify(dados.identificadores), JSON.stringify([{tipo: 'cpf', valor: '123.456.789-09', fonte: 0}]));
+});
+
+test('nova ligação com menos de duas entidades no mapa diz o motivo antes das listas; com duas a linha não aparece', async () => {
+  for (const [quantas, trecho] of [[0, /ainda não tem nenhuma/], [1, /só tem uma\. Crie a outra com «\+ Nova entidade»/], [2, null]]) {
+    const m = montar({entidades: quantas}); await abrirAba(m, 'mapa');
+    const painel = m.$('quadros-mapa');
+    const abrir = por(painel, 'button', '+ Nova ligação');
+    if (abrir) await clicar(m, abrir);
+    else { m.avaliar('window.Quadros.formularios.abrirNoPainel({tipo: "ligacao", abaId: "mapa", casoId: "alpha", entidades: []})'); await espera(m); }
+    const falta = painel.querySelector('.form-quadro .form-falta-entidade');
+    if (trecho) { assert.match(texto(falta), trecho, `${quantas}`); assert.equal(painel.querySelector('.form-quadro').querySelector('.form-falta-entidade, .form-campo'), falta, 'antes dos campos'); }
+    else assert.equal(falta, null);
+  }
 });
 
 test('ligação: as duas pontas diferentes, tipo e ao menos uma evidência de suporte; salva por mapa-relacao-criar', async () => {
@@ -443,4 +494,49 @@ test('a9264ac: o seletor distingue o mesmo achado e a mesma evidência em papéi
   await espera(m);
   const chaves = JSON.parse(m.janela.__c);
   assert.equal(chaves.length, 2); assert.notEqual(chaves[0], chaves[1]);
+});
+
+test('item 5: de 1024 px para cima o painel com formulário anda com a página, que vai ao começo do formulário e do seletor; abaixo disso a camada não é rolada', async () => {
+  const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'interface', 'componentes_o3.css'), 'utf8');
+  assert.match(css, /\.quadro-lateral:has\(\.form-quadro,\.seletor-evidencia\)\{position:static;max-height:none;overflow:visible\}/);
+  assert.match(css, /\.quadro-lateral \.seletor-evidencia\{min-height:calc\(100dvh - var\(--cabecalho-altura\)\)\}/, 'o seletor tem altura para a página rolar até ele antes dos resultados');
+  assert.doesNotMatch(css, /\.quadro-lateral :is\(\.form-quadro,\.seletor-evidencia\)\{scroll-margin-top/, 'a folga do cabeçalho é a do html (scroll-padding-top); outra somaria');
+  const m = montar(); await abrirAba(m, 'tempo');
+  const painel = m.$('quadros-tempo');
+  const proto = Object.getPrototypeOf(painel), dono = Object.getOwnPropertyDescriptor(proto, 'scrollIntoView') ? proto : Object.getPrototypeOf(proto), original = dono.scrollIntoView, idas = [];
+  dono.scrollIntoView = function (opcoes) { idas.push([this.className, opcoes?.block]); };
+  try {
+    await clicar(m, por(painel, 'button', 'Adicionar acontecimento'));
+    assert.deepEqual(idas.filter(([, b]) => b === 'start'), [['form-quadro', 'start']]);
+    await clicar(m, por(painel, 'button', '+ Ligar evidência'));
+    assert.deepEqual(idas.filter(([, b]) => b === 'start').at(-1), ['seletor-evidencia', 'start']);
+    m.janela.matchMedia = consulta => ({matches: false, media: consulta, addEventListener() {}, removeEventListener() {}});
+    const antes = idas.filter(([, b]) => b === 'start').length;
+    await clicar(m, painel.querySelector('.seletor-voltar'));
+    await clicar(m, por(painel, 'button', '+ Ligar evidência'));
+    assert.equal(idas.filter(([, b]) => b === 'start').length, antes);
+  } finally { dono.scrollIntoView = original; }
+});
+
+test('item 5: no acontecimento a Data vem no topo, a fonte de cada data abaixo das evidências, e com duas datas o número liga uma à outra', async () => {
+  const m = montar(); await abrirAba(m, 'tempo');
+  const painel = m.$('quadros-tempo');
+  await clicar(m, por(painel, 'button', 'Adicionar acontecimento'));
+  const form = () => painel.querySelector('.form-quadro');
+  const ordem = () => [...form().children].map(n => n.className.split(' ')[0]).filter(c => /^form-(datas|campo|evidencias|fontes-data)$/.test(c));
+  assert.deepEqual(ordem(), ['form-datas', 'form-campo', 'form-evidencias', 'form-fontes-data']);
+  const rotulos = () => [...form().querySelectorAll('.form-data .form-rotulo')].map(texto);
+  assert.deepEqual(rotulos(), ['Data', 'Tipo de data', 'Observação']);
+  await clicar(m, por(painel, 'button', '+ Data'));
+  assert.deepEqual(rotulos().filter(r => r.startsWith('Data')), ['Data 1', 'Data 2']);
+  assert.deepEqual([...form().querySelectorAll('.form-fontes-data .form-rotulo')].map(texto), ['Fonte da data 1', 'Fonte da data 2']);
+  assert.equal([...form().querySelectorAll('.form-fontes-data .form-ajuda')].map(texto).filter(Boolean).length, 1, 'a linha de apoio aparece uma vez');
+  await clicar(m, por(painel, 'button', 'Salvar'));
+  assert.equal(texto(painel.querySelector('.form-erro-geral')), 'Data inválida.', 'o primeiro erro é o do topo');
+});
+
+test('item 5: o painel dos quadros tem 360 px de 1024 a 1439 e 440 px a partir de 1440', () => {
+  const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'interface', 'componentes_o3.css'), 'utf8').replace(/\r/g, '');
+  assert.match(css, /@media \(min-width:1024px\)\{\n  \.quadro-grade\.tem-lateral\{display:grid;grid-template-columns:minmax\(0,1fr\) 360px/);
+  assert.match(css, /@media \(min-width:1440px\)\{\n  \.quadro-grade\.tem-lateral\{grid-template-columns:minmax\(0,1fr\) 440px\}\n  \.quadro-lateral\{width:440px\}\n\}/);
 });

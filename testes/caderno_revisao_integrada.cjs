@@ -36,6 +36,19 @@ test('original de texto: abertura antiga e lenta não sobrescreve a nova e liber
   assert.ok(revogados.includes('blob:teste-2'));
 });
 
+test('o «close» atrasado de um fechamento não esvazia o original que já reabriu o diálogo', async () => {
+  const {mesa, revogados} = await mesaOriginal();
+  const texto = conteudo => ({type: 'text/plain', text: async () => conteudo});
+  await mesa.janela.abrirOriginal(texto('PRIMEIRO'), 'a.txt');
+  mesa.$('original-dialogo').close();
+  await mesa.janela.abrirOriginal(texto('SEGUNDO'), 'b.txt');
+  mesa.$('original-dialogo').dispatchEvent(new mesa.janela.Event('close'));   // o do primeiro fechamento, entregue só agora
+  assert.equal(mesa.$('original-conteudo').textContent, 'SEGUNDO');
+  assert.ok(!revogados.includes('blob:teste-2'), 'a URL do original aberto não é solta');
+  mesa.$('original-dialogo').close();
+  assert.ok(revogados.includes('blob:teste-2'), 'fechar de verdade ainda libera');
+});
+
 test('original que falha ao ler libera a URL e avisa quem chamou', async () => {
   const {mesa, revogados} = await mesaOriginal();
   const quebrado = {type: 'text/plain', text: async () => { throw new Error('leitura falhou'); }};

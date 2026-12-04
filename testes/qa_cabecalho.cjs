@@ -22,31 +22,63 @@ const spriteRule = 'body>svg:has(>defs>symbol[id^="vditor-icon-"]){position:abso
       theme:document.documentElement.dataset.theme
     };
   });
+  // O Vditor só carrega quando o editor abre (editor_notas.js), e a recarga o leva embora: abre uma nota nova, espera um ícone desenhado e volta à Visão geral,
+  // onde as medidas do cabeçalho são feitas (as definições dos ícones ficam no corpo da página).
+  const iconeSobMais = async () => {
+    await page.locator('#apuracao-vditor .vditor-toolbar').waitFor({state:'attached'});
+    if (await page.getAttribute('#apuracao-mais','aria-expanded') !== 'true') await page.click('#apuracao-mais');
+    const pronto = await page.waitForFunction(() => {
+      for (const icon of document.querySelectorAll('#apuracao-vditor .vditor-toolbar button svg')) {
+        const box = icon.getBoundingClientRect(), use = icon.querySelector('use');
+        if (box.width>0 && box.height>0 && use) return {width:box.width,height:box.height,reference:use.getAttribute('xlink:href') || use.getAttribute('href')};
+      }
+      return false;
+    });
+    return pronto.jsonValue();
+  };
+  const abrirEditor = async () => {
+    await page.setViewportSize({width:1440,height:1000});
+    await page.selectOption('#contexto-caso','alpha');
+    await page.click('#ver-apuracao');
+    await page.locator('#apuracao-nova:not([disabled])').waitFor();
+    await page.click('#apuracao-nova');
+    const icone = await iconeSobMais();
+    await page.click('#ver-inicio');
+    await page.locator('#area-inicio').waitFor({state:'visible'});
+    await page.evaluate(() => scrollTo(0,0));
+    return icone;
+  };
   try {
     // Reproduce with the same assets and CSP, removing only the fix being checked.
     const body = await fs.readFile(path.join(__dirname,'../interface/style.css'),'utf8');
     assert.ok(body.includes(spriteRule));
-    await page.route('**/style.css', route => route.fulfill({
+    // A folha é pedida com a versão no endereço (/style.css?v=…): o desvio casa pelo caminho.
+    const folhaDoApp = endereco => endereco.pathname === '/style.css';
+    await page.route(folhaDoApp, route => route.fulfill({
       status:200,contentType:'text/css; charset=utf-8',body:body.replace(spriteRule,'')
     }));
     const response = await page.goto(origin);
     assert.ok(response.headers()['content-security-policy'].includes("style-src 'self'"));
     assert.ok(!response.headers()['content-security-policy'].includes('unsafe-inline'));
     await page.locator('#area-inicio').waitFor({state:'visible'});
+    await abrirEditor();
     await page.evaluate(() => document.fonts.ready);
     result.before = await geometry();
     assert.ok(result.before.header.y>=100);
     assert.equal(result.before.sprite.height,150);
     await page.screenshot({path:path.join(output,'antes.png')});
     result.checks.push('Espaço indevido reproduzido com a CSP real: sprite de 150 px no fluxo.');
-    await page.unroute('**/style.css');
+    await page.unroute(folhaDoApp);
     await page.reload();
     await page.locator('#area-inicio').waitFor({state:'visible'});
+    result.editorIcon = await abrirEditor();
+    assert.ok(result.editorIcon.reference);
 
     for (const width of [2301,1440,1024,768,390,320]) {
       await page.setViewportSize({width,height:900});
       for (const theme of ['dark','light']) {
-        if (await page.locator('html').getAttribute('data-theme')!==theme) await page.click('#mesa-tema');
+        // Abaixo de 1024 px o botão do tema está na gaveta fechada: o clique vai direto nele.
+        if (await page.locator('html').getAttribute('data-theme')!==theme) await page.evaluate(() => document.getElementById('mesa-tema').click());
         await page.evaluate(() => scrollTo(0,0));
         const initial = await geometry();
         assert.ok(Math.abs(initial.header.y)<1,`Cabeçalho começa em ${initial.header.y}px: ${width}/${theme}`);
@@ -68,21 +100,8 @@ const spriteRule = 'body>svg:has(>defs>symbol[id^="vditor-icon-"]){position:abso
     result.checks.push('Cabeçalho em y=0 antes e depois da rolagem, nos dois temas e em seis larguras; sem transbordamento.');
 
     await page.setViewportSize({width:1440,height:1000});
-    await page.selectOption('#contexto-caso','alpha');
     await page.click('#ver-apuracao');
-    await page.locator('#apuracao-nova:not([disabled])').waitFor();
-    await page.click('#apuracao-nova');
-    const iconReady = await page.waitForFunction(() => {
-      const icon = document.querySelector('#apuracao-vditor button[data-type=bold] svg');
-      if (!icon) return false;
-      const box = icon.getBoundingClientRect();
-      const use = icon.querySelector('use');
-      return box.width>0 && box.height>0 && use && {
-        width:box.width,height:box.height,reference:use.getAttribute('xlink:href') || use.getAttribute('href')
-      };
-    });
-    result.editorIcon = await iconReady.jsonValue();
-    assert.ok(result.editorIcon.reference);
+    assert.ok((await iconeSobMais()).reference,'o ícone do editor segue desenhado depois da varredura');
     result.checks.push('Ícones do editor continuam visíveis, com definições preservadas.');
     assert.deepEqual(result.errors,[]);
     result.ok = true;

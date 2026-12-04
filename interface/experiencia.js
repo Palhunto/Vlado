@@ -552,7 +552,8 @@ window.abrirOriginal = async (blob, name, page = 1, reference = '') => {
   }
 };
 $('original-fechar').addEventListener('click',()=>$('original-dialogo').close());
-$('original-dialogo').addEventListener('close',()=>window.fecharOriginal?.());
+// No navegador o 'close' chega depois do fechamento: se outro original já reabriu o diálogo, o evento é do anterior e não solta o visor novo.
+$('original-dialogo').addEventListener('close',()=>{if(!$('original-dialogo').open)window.fecharOriginal?.();});
 
 // Markdown exports retain every field and exact reference; JSON stays available.
 window.exportarEditorial = (data, name, format = 'md') => {

@@ -533,6 +533,7 @@ button[aria-disabled="true"]{cursor:progress}
 .form-segmento[aria-pressed=true]{background:var(--theme-accent);color:var(--theme-on-primary);font-weight:600}
 .form-segmento:disabled{background:var(--theme-sidebar);color:var(--theme-disabled-text)}
 .form-lista,.form-datas,.form-identificadores,.form-evidencias{display:flex;flex-direction:column;gap:var(--espaco-3)}
+.form-fontes-data{display:flex;flex-direction:column;gap:var(--espaco-3)}
 .form-linha,.form-data,.form-identificador{display:flex;flex-direction:column;gap:var(--espaco-2);padding:var(--espaco-3);border:1px solid var(--theme-line);border-radius:var(--raio-cartao)}
 .form-linha{padding:0;border:0}
 .form-remover{align-self:flex-start}
@@ -662,8 +663,18 @@ button[aria-disabled="true"]{cursor:progress}
   .quadro-grade.tem-lateral{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:var(--espaco-6);align-items:start}
   .quadro-lateral{position:sticky;top:var(--espaco-4);width:360px;max-height:calc(100dvh - var(--lateral-topo,16px) - var(--espaco-4));overflow:auto;padding:28px 24px;border-left:1px solid var(--theme-line)}
 }
+@media (min-width:1440px){
+  .quadro-grade.tem-lateral{grid-template-columns:minmax(0,1fr) 440px}
+  .quadro-lateral{width:440px}
+}
 @media (max-width:1023px){
   .quadro-lateral:not([hidden]){position:fixed;inset:0;z-index:var(--camada-sobreposicao);overflow:auto;padding:var(--espaco-4);scroll-padding-bottom:96px}
+}
+/* Uma rolagem só: com um formulário (ou o seletor dele) o painel deixa de ter altura e rolagem próprias e anda com a página, que vai até o começo dele. */
+@media (min-width:1024px){
+  .quadro-lateral:has(.form-quadro,.seletor-evidencia){position:static;max-height:none;overflow:visible}
+  /* O seletor entra vazio e os resultados chegam depois: com a altura de uma janela a página já tem para onde rolar até o começo dele. */
+  .quadro-lateral .seletor-evidencia{min-height:calc(100dvh - var(--cabecalho-altura))}
 }
 /* No painel de 360 px o seletor segmentado ocupa a largura toda, sem quebrar. */
 .quadro-lateral .form-segmentado{display:flex;width:100%}
@@ -727,7 +738,7 @@ button[aria-disabled="true"]{cursor:progress}
 .docs-sigilo-detalhe{display:inline-block;margin-left:var(--espaco-2)}
 .docs-sigilo-detalhe summary{display:inline;color:var(--theme-accent);font-weight:600;text-decoration:underline}
 .docs-sigilo-detalhe[open]{display:block;margin:var(--espaco-2) 0 0}
-@media (max-width:719px){.docs-sigilo-detalhe{display:block;margin:var(--espaco-1) 0 0}}
+@media (max-width:719px){.docs-sigilo-detalhe{display:block;margin:var(--espaco-1) 0 0}.docs-sigilo-detalhe summary{display:flex;align-items:center;min-height:44px}}
 
 /* Rodada 2 do Traço (passo 1): o botão nunca quebra e, sem espaço lado a lado, o principal vai sozinho em largura cheia na linha de baixo; Voltar ao da IA à esquerda; pílulas inteiras que descem */
 .form-pe>button{white-space:nowrap;flex:0 0 auto}
@@ -924,7 +935,7 @@ body[data-caso-exemplo="true"] #documentos-zona{display:none}
 .primeiro-uso-cartao h2{margin:0 0 8px}
 
 /* A ajuda no contexto (ajuda.js): o "?" de 24 px com alvo de 44 px e o balão de até 320 px. */
-.ajuda-botao{position:relative;width:24px;height:24px;min-width:24px;padding:0;border-radius:50%;border:1px solid var(--theme-input-line);background:transparent;color:var(--theme-muted);font-size:14px;font-weight:600;line-height:22px;vertical-align:middle}
+.ajuda-botao{position:relative;width:24px;height:24px;min-width:24px;min-height:24px;padding:0;border-radius:50%;border:1px solid var(--theme-input-line);background:transparent;color:var(--theme-muted);font-size:14px;font-weight:600;line-height:22px;vertical-align:middle}
 .ajuda-botao::after{content:"";position:absolute;inset:-10px}
 .ajuda-balao{position:absolute;z-index:45;box-sizing:border-box;max-width:320px;padding:12px 16px;background:var(--theme-surface);border:1px solid var(--theme-line);border-radius:12px;box-shadow:0 8px 24px var(--theme-shadow)}
 .ajuda-texto{margin:0;font-size:14px}

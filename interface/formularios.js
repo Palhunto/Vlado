@@ -238,6 +238,11 @@ window.Quadros.formularios = (() => {
 
   // ---------- Os quatro formulários ----------
   // Cada um recebe `ctx` (estado, mudou, redesenhar, casoId, extras) e devolve {nos, coletar(), validar()}; `validar` marca o erro no campo e devolve a mensagem do primeiro.
+  // Sem nenhuma evidência ligada o campo de fonte nasce sem opção e diz de onde ela vem: a da data fica abaixo das evidências, a do identificador, acima.
+  const FALTA_LIGAR = {
+    data: 'Ainda não há evidência ligada: use «+ Ligar evidência», logo acima, e depois escolha aqui a que documenta a data.',
+    identificador: 'Ainda não há evidência ligada: use «+ Ligar evidência», mais abaixo, e depois escolha aqui aquela em que o identificador aparece.',
+  };
   const temEvidencia = (vs, papel) => vs.some(v => v.papel === papel && v.suporte === 'sustentado' && DOCUMENTAIS.includes(v.natureza));
 
   function formHipotese(ctx) {
@@ -272,19 +277,21 @@ window.Quadros.formularios = (() => {
     const descricao = campo('Acontecimento', area(e.descricao, v => { e.descricao = v; ctx.mudou(); }, 3), {maximo: 1000});
     const datas = element('div', undefined, 'form-datas'); datas.append(element('p', t('Datas'), 'form-rotulo'));
     const campos = [];
+    // A data vem no topo; as fontes das datas ficam abaixo das evidências, de onde saem as opções. Com mais de uma data, o número liga cada fonte à sua.
+    const fontesDatas = element('div', undefined, 'form-fontes-data'), varias = e.datas.length > 1;
     e.datas.forEach((d, i) => {
       const bloco = element('div', undefined, 'form-data');
       const tipo = campo('Tipo de data', selecao(tipos, d.tipo, v => { d.tipo = v; ctx.mudou(); ctx.redesenhar(); }));
-      const valor = campo('Data', texto1(d.texto, v => { d.texto = v; ctx.mudou(); precisao.ajuda(precisaoTexto(normalizaData(v))); }), {ajuda: 'Ano, mês e ano ou dia completo, como o documento traz: 2025, 03/2025 ou 03/03/2025'});
+      const valor = campo(varias ? t('Data {n}', {n: i + 1}) : 'Data', texto1(d.texto, v => { d.texto = v; ctx.mudou(); precisao.ajuda(precisaoTexto(normalizaData(v))); }), {ajuda: 'Ano, mês e ano ou dia completo, como o documento traz: 2025, 03/2025 ou 03/03/2025'});
       const precisao = element('p', precisaoTexto(normalizaData(d.texto)), 'small form-precisao'); precisao.ajuda = x => { precisao.textContent = x; };
       const aprox = element('input'); aprox.type = 'checkbox'; aprox.checked = !!d.aproximada; aprox.id = novoId('aprox'); aprox.addEventListener('change', () => { d.aproximada = aprox.checked; ctx.mudou(); });
       const rotAprox = element('label', undefined, 'form-opcao'); rotAprox.setAttribute('for', aprox.id); rotAprox.append(aprox, element('span', t('Data aproximada')));
       const fontes = e.vinculos.map((v, k) => [String(k), `${v.vista.nome ? v.vista.nome + ', ' : ''}${v.vista.legivel}`]);
-      const fonte = campo('Fonte da data', selecao(fontes, e.vinculos.includes(d.fonteVinculo) ? String(e.vinculos.indexOf(d.fonteVinculo)) : '', v => { d.fonteVinculo = e.vinculos[Number(v)]; ctx.mudou(); }, 'Escolha a evidência'));
+      const fonte = campo(varias ? t('Fonte da data {n}', {n: i + 1}) : 'Fonte da data', selecao(fontes, e.vinculos.includes(d.fonteVinculo) ? String(e.vinculos.indexOf(d.fonteVinculo)) : '', v => { d.fonteVinculo = e.vinculos[Number(v)]; ctx.mudou(); }, 'Escolha a evidência'), {ajuda: fontes.length || i ? '' : FALTA_LIGAR.data});
       const obs = campo('Observação', texto1(d.observacao, v => { d.observacao = v; ctx.mudou(); }, 500), {maximo: 500});
       const remover = linkBotao(t('Remover'), 'form-remover'); remover.disabled = e.datas.length <= 1;
       remover.addEventListener('click', () => { e.datas.splice(i, 1); ctx.mudou(); ctx.redesenhar(); });
-      bloco.append(tipo, valor, precisao, rotAprox, fonte, obs, remover); datas.append(bloco); campos.push({d, valor, fonte});
+      bloco.append(valor, precisao, tipo, rotAprox, obs, remover); datas.append(bloco); fontesDatas.append(fonte); campos.push({d, valor, fonte});
     });
     const mais = linkBotao('+ ' + t('Data'), 'form-mais'); mais.disabled = e.datas.length >= 10;
     mais.addEventListener('click', () => { e.datas.push({tipo: tipos[0]?.[0] || 'fato', texto: '', aproximada: false, fonteVinculo: e.vinculos[0] || null, observacao: ''}); ctx.mudou(); ctx.redesenhar(); });
@@ -295,14 +302,16 @@ window.Quadros.formularios = (() => {
     for (const d of e.datas) { const k = normalizaData(d.texto); if (k) porTipo.set(d.tipo, [...(porTipo.get(d.tipo) || []), k]); }
     for (const [tipo, lista] of porTipo) if (new Set(lista).size > 1) { const p = element('p', undefined, 'notice'); p.setAttribute('role', 'status'); p.textContent = t('Duas datas de {tipo} diferentes: {datas}. As duas ficam na linha do tempo; confira no original.', {tipo: t(ctx.tiposData?.[tipo] || tipo).toLowerCase(), datas: lista.map(mostraData).join(' e ')}); avisos.append(p); }
     const semSuporte = !e.vinculos.some(v => v.papel === 'suporte');
-    return {nos: [descricao, datas, avisos], coletar: () => ({descricao: e.descricao.trim(),
+    return {nos: [datas, avisos, descricao], depois: [fontesDatas], coletar: () => ({descricao: e.descricao.trim(),
       datas: e.datas.map(d => ({tipo: d.tipo, valor: normalizaData(d.texto), aproximada: !!d.aproximada, fonte: Math.max(0, e.vinculos.indexOf(d.fonteVinculo)), observacao: (d.observacao || '').trim()})), evidencias: e.vinculos.map(camposDoVinculo)}),
       validar: () => {
         const falhas = [];
+        for (const {d, valor} of campos) {
+          const ok = /^\d{4}(-\d{2}(-\d{2})?)?$/.test(normalizaData(d.texto)); valor.erro(ok ? '' : 'Use ano, mês e ano ou dia completo: 2025, 03/2025 ou 03/03/2025.'); if (!ok) falhas.push('Data inválida.');
+        }
         descricao.erro(e.descricao.trim() ? '' : 'Escreva o acontecimento.'); if (!e.descricao.trim()) falhas.push('Escreva o acontecimento.');
         if (semSuporte) falhas.push('Falta a evidência. Ligue ao menos um documento que registre o acontecimento.');
-        for (const {d, valor, fonte} of campos) {
-          const ok = /^\d{4}(-\d{2}(-\d{2})?)?$/.test(normalizaData(d.texto)); valor.erro(ok ? '' : 'Use ano, mês e ano ou dia completo: 2025, 03/2025 ou 03/03/2025.'); if (!ok) falhas.push('Data inválida.');
+        for (const {d, fonte} of campos) {
           const fOk = e.vinculos.includes(d.fonteVinculo); fonte.erro(fOk ? '' : 'Escolha a evidência que documenta esta data.'); if (!fOk) falhas.push('Falta a fonte da data.');
         }
         return falhas[0] || '';
@@ -322,7 +331,7 @@ window.Quadros.formularios = (() => {
       const tipo = campo('Tipo de identificador', selecao(TIPOS_ID, id.tipo, v => { id.tipo = v; ctx.mudou(); }));
       const valor = campo('Valor', texto1(id.valor, v => { id.valor = v; ctx.mudou(); }, 100), {maximo: 100});
       const fontes = e.vinculos.map((v, k) => [String(k), `${v.vista.nome ? v.vista.nome + ', ' : ''}${v.vista.legivel}`]);
-      const fonte = campo('Fonte', selecao(fontes, e.vinculos.includes(id.fonteVinculo) ? String(e.vinculos.indexOf(id.fonteVinculo)) : '', v => { id.fonteVinculo = e.vinculos[Number(v)]; ctx.mudou(); }, 'Escolha a evidência'));
+      const fonte = campo('Fonte', selecao(fontes, e.vinculos.includes(id.fonteVinculo) ? String(e.vinculos.indexOf(id.fonteVinculo)) : '', v => { id.fonteVinculo = e.vinculos[Number(v)]; ctx.mudou(); }, 'Escolha a evidência'), {ajuda: fontes.length ? '' : FALTA_LIGAR.identificador});
       const remover = linkBotao(t('Remover'), 'form-remover'); remover.addEventListener('click', () => { e.identificadores.splice(i, 1); ctx.mudou(); ctx.redesenhar(); });
       bloco.append(tipo, valor, fonte, remover); ids.append(bloco); camposId.push({id, valor, fonte});
     });
@@ -352,7 +361,10 @@ window.Quadros.formularios = (() => {
     const tipo = campo('Tipo de relação', tipoIn, {maximo: 120}); tipo.append(lista);
     const descricao = campo('Descrição', area(e.descricao, v => { e.descricao = v; ctx.mudou(); }, 2), {maximo: 2000});
     const nota = element('p', t('A linha fica contínua só com evidência de suporte sustentada. Sem ela, fica pontilhada.'), 'small form-ajuda');
-    return {nos: [de, para, tipo, descricao, nota], coletar: () => ({origem: e.origem || null, destino: e.destino || null, tipo: e.tipo.trim(), descricao: e.descricao.trim(), evidencias: e.vinculos.map(camposDoVinculo)}),
+    // Com menos de duas entidades as listas não têm o que escolher: o formulário diz o motivo antes delas.
+    const falta = entidades.length >= 2 ? null : element('p', t(entidades.length ? 'Uma ligação une duas entidades, e o mapa desta apuração só tem uma. Crie a outra com «+ Nova entidade» ou confirme uma entidade sugerida pela IA, quando houver.'
+      : 'Uma ligação une duas entidades, e o mapa desta apuração ainda não tem nenhuma. Crie-as com «+ Nova entidade» ou confirme uma entidade sugerida pela IA, quando houver.'), 'small form-ajuda form-falta-entidade');
+    return {nos: [...(falta ? [falta] : []), de, para, tipo, descricao, nota], coletar: () => ({origem: e.origem || null, destino: e.destino || null, tipo: e.tipo.trim(), descricao: e.descricao.trim(), evidencias: e.vinculos.map(camposDoVinculo)}),
       validar: () => {
         const falhas = [];
         const mesma = e.origem && e.origem === e.destino;
@@ -846,6 +858,8 @@ window.Quadros.formularios = (() => {
 
   // Abre o formulário no `host`. `item` (detalhe do servidor, com estado, sha256 e evidencias) edita; `sugestao` corrige uma sugestão da IA; sem os dois, cria.
   // opcoes: {tipo, casoId, host, item, sugestao, entidades, tiposData, aoSalvar(resposta), aoCancelar(), aoRetirar(item)}
+  // No painel ao lado (de 1024 px para cima) quem rola é a página: ela vai ao começo do que abriu. Abaixo disso o painel é uma camada com rolagem própria, já no começo.
+  const aoComeco = no => { if (no?.closest?.('.quadro-lateral') && window.matchMedia?.('(min-width:1024px)').matches) no.scrollIntoView?.({block: 'start'}); };
   function abrir(opcoes) {
     const def = QUADROS[opcoes.tipo], {casoId, host, item = null, sugestao = null} = opcoes;
     const estado = item ? def.deDetalhe(item) : sugestao ? def.deSugestao(sugestao) : (opcoes.inicial || def.vazio());
@@ -861,7 +875,7 @@ window.Quadros.formularios = (() => {
     ctx.abrirSeletor = () => {
       const lim = () => ({atingido: estado.vinculos.length >= MAX_VINCULOS, razao: 'Este item já tem 100 evidências, o limite.'});
       const quadroDoItem = {hipotese: 'hipoteses', acontecimento: 'linha_tempo', entidade: 'entidades', ligacao: 'relacoes'}[opcoes.tipo], itemRef = item && quadroDoItem ? {quadro: quadroDoItem, id: item.id} : null;
-      seletor = Q.seletorEvidencia({buscar: Q.buscaEvidencias(casoId, itemRef), limite: lim, rotuloVoltar: 'Voltar ao formulário', aoVoltar: () => { seletor = null; desenhar(); host.querySelector('.form-ligar')?.focus(); },
+      seletor = Q.seletorEvidencia({emFormulario: true, buscar: Q.buscaEvidencias(casoId, itemRef), limite: lim, rotuloVoltar: 'Voltar ao formulário', aoVoltar: () => { seletor = null; desenhar(); host.querySelector('.form-ligar')?.focus(); },
         aoAbrirOriginal: (r, gatilho, retorno) => Q.abrirOriginal(casoId, vinculoDeResultado(r).vista.original, gatilho, retorno),
         aoLigar: r => {
           const v = vinculoDeResultado(r);
@@ -870,7 +884,7 @@ window.Quadros.formularios = (() => {
           const cartoes = host.querySelectorAll('.vinculo-cartao'); const ultimo = cartoes[cartoes.length - 1]; if (ultimo) { ultimo.tabIndex = -1; ultimo.focus(); }
           Q.sugestoes.anunciar(t('Evidência ligada.'));
         }});
-      host.replaceChildren(seletor); seletor.foco();
+      host.replaceChildren(seletor); seletor.foco(); aoComeco(seletor);
     };
     function desenhar() {
       const corpo = corpoAtual = def.construir(ctx);
@@ -885,7 +899,7 @@ window.Quadros.formularios = (() => {
       if (item && def.retirada) { const retirar = botao(t('Retirar…'), 'form-retirar'); retirar.addEventListener('click', () => pedirRetirada(raiz, pe, retirar, autorC)); pe.append(retirar); }
       pe.append(cancelarB, salvar);
       cancelarB.addEventListener('click', () => cancelar());
-      raiz.append(voltar, h, ...corpo.nos, secaoEvidencias({...ctx, abrirSeletor: ctx.abrirSeletor, removerVinculo: ctx.removerVinculo}), ...(autorC ? [autorC] : []), erroGeral, pe);
+      raiz.append(voltar, h, ...corpo.nos, secaoEvidencias({...ctx, abrirSeletor: ctx.abrirSeletor, removerVinculo: ctx.removerVinculo}), ...(corpo.depois || []), ...(autorC ? [autorC] : []), erroGeral, pe);
       raiz.addEventListener('submit', ev => ev.preventDefault());
       salvar.addEventListener('click', async () => {
         if (ocupado) return;
@@ -954,6 +968,7 @@ window.Quadros.formularios = (() => {
     }
     desenhar();
     host.querySelector('.form-titulo')?.focus();
+    aoComeco(host.querySelector('.form-quadro'));
     return {cancelar, sujo: () => sujo};
   }
   // O formulário ocupa o painel da aba do quadro (a camada de tela cheia abaixo de 1024 px é o mesmo painel); ao salvar ou cancelar, a aba recarrega

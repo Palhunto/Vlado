@@ -594,6 +594,14 @@
       });
       return form;
     }
+    // O formulário abre embaixo do botão, muitas vezes fora da janela: abrir leva o foco ao primeiro campo e rola até ele.
+    function abrirAbaixo(abrir, form) {
+      abrir.setAttribute('aria-expanded', 'false');
+      abrir.addEventListener('click', () => {
+        form.hidden = !form.hidden; abrir.setAttribute('aria-expanded', String(!form.hidden));
+        if (!form.hidden) { form.querySelector('select, input, textarea')?.focus(); form.scrollIntoView?.({block: 'nearest'}); }
+      });
+    }
     function itemLacuna(casoId, lacuna, recarregar) {
       const li = element('li', undefined, 'quadro-lacuna');
       li.append(Q.dado('p', lacuna.motivo.lacuna), element('p', t(ORIGENS[lacuna.motivo.origem_lacuna] || lacuna.motivo.origem_lacuna), 'small'),
@@ -602,8 +610,7 @@
       if (lacuna.pergunta_id) li.append(element('p', t('Pergunta preparada · {situacao}', {situacao: t(SITUACOES[lacuna.situacao] || lacuna.situacao)}), 'quadro-selo'));
       else {
         const form = formPreparar(casoId, lacuna, recarregar), abrir = Q.botao(t('Preparar pergunta'));
-        abrir.setAttribute('aria-expanded', 'false');
-        abrir.addEventListener('click', () => { form.hidden = !form.hidden; abrir.setAttribute('aria-expanded', String(!form.hidden)); });
+        abrirAbaixo(abrir, form);
         li.append(abrir, form);
       }
       return li;
@@ -685,8 +692,7 @@
         li.append(caixa);
       }
       const form = formResposta(casoId, p, recarregar), abrir = Q.botao(t('Registrar resposta recebida'));
-      abrir.setAttribute('aria-expanded', 'false');
-      abrir.addEventListener('click', () => { form.hidden = !form.hidden; abrir.setAttribute('aria-expanded', String(!form.hidden)); });
+      abrirAbaixo(abrir, form);
       li.append(escolha, abrir, form);
       return li;
     }
@@ -725,7 +731,7 @@
       blocoLacunas.append(ul);
       const selecionadas = new Set();
       const blocoPerguntas = element('section', undefined, 'redacao-perguntas');
-      blocoPerguntas.append(element('h3', t('Perguntas e pedidos ({n})', {n: perguntas.perguntas.length})));
+      blocoPerguntas.append(element('h3', t('Entrevistas e pedidos ({n})', {n: perguntas.perguntas.length})));
       const lista = element('ul', undefined, 'quadro-lista');
       for (const p of perguntas.perguntas) lista.append(itemPergunta(casoId, p, selecionadas, recarregar));
       if (!perguntas.perguntas.length) lista.append(element('li', t('Nenhuma pergunta preparada ainda.'), 'small quadro-vazio'));

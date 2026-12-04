@@ -2428,7 +2428,6 @@ html{scroll-padding-top:calc(var(--faixa-ambiente) + 96px)}
   .tempo-data-cartao-dia{font-size:var(--text-base);font-weight:600}
   .tempo-fonte{max-width:none}
 }
-}
 /* Analysis boards (analise.js): comparator, verifiable table, relationship map. */
 .comparar-form{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) auto;gap:var(--espaco-3);align-items:end;margin:var(--espaco-4) 0}
 .comparar-resumo{font-weight:700}
@@ -2609,6 +2608,16 @@ ins.comparar-incluido,p.comparar-incluido{
   border-radius:1px;
   transform:rotate(45deg);
   background:currentColor;
+}
+/* Abaixo de 1440 px o aviso do rascunho não cabe na linha do cabeçalho (em 375 o seletor «Apuração» ia a zero, sob o selo «Exemplo»; em 1280 o aviso quebrava em três linhas): vira uma
+   faixa pendurada sob ele, sem mudar a altura do cabeçalho, para a página não pular enquanto a pessoa escreve. */
+@media (max-width:1439px) {
+  .app-header .save-indicator{position:absolute;top:100%;left:0;right:0;justify-content:flex-end;padding:var(--espaco-1) var(--espaco-8);background:inherit;border-bottom:1px solid var(--line)}
+}
+/* No celular o cabeçalho é mais alto: com a faixa à vista, a rolagem até um campo para abaixo dela (a partir de 720 px a folga de sempre já cobre as duas). */
+@media (max-width:719px) {
+  .app-header .save-indicator{padding-inline:18px}
+  html:has(#mesa-salvamento:not([hidden])){scroll-padding-top:calc(var(--faixa-ambiente) + 112px)}
 }
 .quadros-retomada{margin:var(--espaco-3) 0;border:1px solid var(--quadro-borda);border-radius:var(--raio-cartao);padding:0 var(--espaco-4)}
 /* Phones: the map is read as its list; the drawing stays out of the way. */
