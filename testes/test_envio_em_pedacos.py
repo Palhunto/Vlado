@@ -2,16 +2,21 @@
 na memória (ordem do Maestro, formato combinado com o Prumo, 04/12/2026). Handler de verdade, sem socket: a saída é um buffer;
 pedaços sintéticos, sem rede nem navegador."""
 import contextlib
+import hashlib
 import io
 from pathlib import Path
 import sys
+import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import dossies  # noqa: E402
 import interface_pesquisa  # noqa: E402
 import registro_acesso  # noqa: E402
+import rotas_downloads  # noqa: E402
 
 ANEXO = {'Content-Disposition': 'attachment; filename="dossie_sintetico.zip"'}
 
@@ -47,7 +52,7 @@ class Pedacos:
         self.fechado = True
 
 
-class EnvioEmPedacosTest(unittest.TestCase):
+class Base(unittest.TestCase):
     def setUp(self):
         self.auditoria = []
         registrar = mock.patch.object(registro_acesso, 'registrar',
@@ -72,6 +77,8 @@ class EnvioEmPedacosTest(unittest.TestCase):
         cabecalhos, _, corpo = h.wfile.getvalue().partition(b'\r\n\r\n')
         return h, cabecalhos.decode('latin-1'), corpo, erro.getvalue()
 
+
+class EnvioEmPedacosTest(Base):
     def test_os_pedacos_saem_em_ordem_com_o_tamanho_anunciado(self):
         pedacos = Pedacos([b'PK\x03\x04', b'x' * 7, b'fim'])
         h, cabecalhos, corpo, log = self.enviar(pedacos, 14)
@@ -137,6 +144,71 @@ class EnvioEmPedacosTest(unittest.TestCase):
         h = self.handler()
         h._send_pedacos(200, Pedacos([b'{}']), 2, 'application/json')
         self.assertEqual(self.auditoria, [('download', 'ok', 8)])  # not an attachment: no download recorded
+
+
+class RotaDoPacoteTest(Base):
+    """``dossie-baixar``: localizar sob a trava, conferir fora dela (o erro normal, antes dos cabeçalhos) e enviar pelo
+    dossies.pedacos de verdade, que relê e confere outra vez; nunca o dossies.ler, que punha o pacote inteiro na memória."""
+
+    def setUp(self):
+        super().setUp()
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.pacote = Path(temp.name) / 'pacote.zip'
+        self.conteudo = b'PK\x03\x04' + bytes(range(256)) * 9000  # a bit over 2 MB: three pieces of up to 1 MB
+        self.pacote.write_bytes(self.conteudo)
+        localizado = (self.pacote, 'dossie_alpha_Z1_interno.zip', 'application/zip', hashlib.sha256(self.conteudo).hexdigest())
+        for nome, valor in (('localizar', lambda *args: localizado),
+                            ('ler', mock.Mock(side_effect=AssertionError('o pacote inteiro na memória')))):
+            remendo = mock.patch.object(dossies, nome, valor)
+            remendo.start()
+            self.addCleanup(remendo.stop)
+        remendo = mock.patch.object(rotas_downloads, '_caso', lambda root, caso, casos: caso)
+        remendo.start()
+        self.addCleanup(remendo.stop)
+
+    def baixar(self, saida=None):
+        h = self.handler(saida)
+        h.server.root, h.server.cadastro_lock = Path('.'), threading.Lock()
+        erro = io.StringIO()
+        with contextlib.redirect_stderr(erro):
+            h._baixar('dossie-baixar', {'caso': 'alpha', 'id': 'Z1', 'arquivo': 'pacote'}, {'casos': None})
+        cabecalhos, _, corpo = h.wfile.getvalue().partition(b'\r\n\r\n')
+        return h, cabecalhos.decode('latin-1'), corpo, erro.getvalue()
+
+    def test_o_pacote_sai_inteiro_em_pedacos(self):
+        h, cabecalhos, corpo, log = self.baixar()
+        self.assertEqual(corpo, self.conteudo)
+        self.assertIn(f'Content-Length: {len(self.conteudo)}', cabecalhos)
+        self.assertIn('filename="dossie_alpha_Z1_interno.zip"', cabecalhos)
+        self.assertEqual(h.wfile.escritas, 4)  # the headers and three pieces
+        self.assertEqual(self.auditoria, [('download', 'ok', len(self.conteudo))])
+        self.assertEqual(log, '')
+
+    def test_o_pacote_que_ja_nao_bate_recusa_antes_dos_cabecalhos(self):
+        self.pacote.write_bytes(self.conteudo[:-1] + b'!')
+        h = self.handler()
+        h.server.root, h.server.cadastro_lock = Path('.'), threading.Lock()
+        with self.assertRaisesRegex(ValueError, 'mudou ou não está acessível'):  # the caller's normal error answer
+            h._baixar('dossie-baixar', {'caso': 'alpha', 'id': 'Z1', 'arquivo': 'pacote'}, {'casos': None})
+        self.assertEqual(h.wfile.getvalue(), b'')
+        self.assertEqual(self.auditoria, [])
+
+    def test_o_pacote_que_muda_no_meio_do_envio_nunca_sai_inteiro(self):
+        pacote, verdadeiro = self.pacote, dossies.pedacos
+
+        def muda_depois_do_primeiro(conferido):
+            for numero, pedaco in enumerate(verdadeiro(conferido)):
+                if numero == 0:
+                    pacote.write_bytes(self.conteudo[:-1] + b'!')  # same size, other bytes at the end
+                yield pedaco
+        with mock.patch.object(dossies, 'pedacos', muda_depois_do_primeiro):
+            h, cabecalhos, corpo, log = self.baixar()
+        self.assertLess(len(corpo), len(self.conteudo))  # the last piece held back: an incomplete download
+        self.assertTrue(self.conteudo.startswith(corpo))
+        self.assertTrue(h.close_connection)
+        self.assertEqual(self.auditoria, [('download', 'falha', len(corpo))])
+        self.assertIn('falha interna ValueError', log)
 
 
 if __name__ == '__main__':

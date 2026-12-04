@@ -66,12 +66,16 @@ class RotasDownloads:
         elif operation in rotas_dossie.BAIXAR:
             if not isinstance(data, dict) or set(data) - {'caso', 'id', 'arquivo'}:
                 raise ValueError('Campos inválidos no pedido do arquivo do dossiê.')
-            with self.server.cadastro_lock:  # valida dentro da trava; lê, confere o hash e envia fora dela
+            with self.server.cadastro_lock:  # valida dentro da trava; confere o hash e envia fora dela
                 caso = _caso(self.server.root, data.get('caso'), principal['casos'])
                 localizado = dossies.localizar(self.server.root, caso, data.get('id'), data.get('arquivo'),
                                                rotas_dossie.VERSAO_DO_DOWNLOAD[operation])
-            conteudo, nome, mime = dossies.ler(localizado)
-            self._send(200, conteudo, mime, {'Content-Disposition': f'attachment; filename="{nome}"'})
+            # Em pedaços (o pacote vai até 512 MB; antes ia inteiro para a memória a cada download): o conferir lê o hash em pedaços
+            # e, se não bate, dá a resposta de erro normal, antes de qualquer cabeçalho; o pedacos relê e confere outra vez enquanto
+            # envia, e segura o último pedaço até o hash bater (formato combinado com o Prumo, 04/12/2026).
+            conferido = dossies.conferir(localizado)
+            self._send_pedacos(200, dossies.pedacos(conferido), conferido['bytes'], conferido['mime'],
+                               {'Content-Disposition': f'attachment; filename="{conferido["nome"]}"'})
         else:
             raise ValueError('Operação de arquivo desconhecida.')
 
