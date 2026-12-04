@@ -446,6 +446,179 @@ class FilaLocalTest(Base):
         except Exception as exc:  # noqa: BLE001 - the test looks at it
             return exc
 
+    def lote_recusado_com_leitura_em_curso(self, *, apagar_a_pasta):
+        """The Tranca's (b), measured 04/12: in the local mode a batch is refused (b.pdf fails every attempt) while the
+        read of a.pdf, in a thread that cannot be stopped, is still going on, with its original already read. When it
+        ends, it must write nothing: not into the batch folder the queue cleaned, not into one removed meanwhile (what
+        the deletion of the case can do), and no private folder is left. Returns ``(batch folder, what the batch
+        folder held right when the read ended)``: looked at from inside the read, before any later start of a
+        coordinator cleans the parts of a finished batch (``_recuperar``), which in the Mesa may be hours later."""
+        dentro, soltar, original = threading.Event(), threading.Event(), cadastro.extrair_item
+        ao_terminar = {}
+
+        def extrair(tarefa, **kwargs):
+            if Path(tarefa['origem']).name.endswith('b.pdf'):
+                raise RuntimeError('falha sintética')
+            lido = self.arquivos / f'lido_{time.monotonic_ns()}.pdf'  # the read already holds the original
+            shutil.copyfile(tarefa['origem'], lido)
+            dentro.set()
+            if not soltar.wait(30):
+                raise AssertionError('leitura presa além do prazo do teste')
+            try:
+                return original({**tarefa, 'origem': str(lido)}, **kwargs)
+            finally:
+                lote = Path(tarefa['origem']).parents[2]  # .fila/<lote>/originais/<n>/<file>
+                ao_terminar['pasta'] = sorted(x.relative_to(lote).as_posix() for x in lote.rglob('*')) if lote.exists() else None
+
+        fila = self.nova_fila(processos=2)
+        with mock.patch.object(cadastro, 'extrair_item', extrair), self.assertLogs('vlado.fila_extracao', 'WARNING'):
+            lote = fila.receber('alpha', gravador(('a.pdf', pdf(self.arquivos, 'a.pdf', marca='Texto A')),
+                                                  ('b.pdf', pdf(self.arquivos, 'b.pdf', marca='B'))), natureza='sinteticos')
+            self.assertTrue(dentro.wait(20))
+            with self.assertRaisesRegex(ValueError, 'falha inesperada ao ler b.pdf'):
+                fila.aguardar(lote, 30)
+            pasta = fila_extracao.pasta_fila(self.root) / lote
+            # The queue cleans the batch's parts after its final state (_terminar): wait for both, then remove the
+            # folder (on Windows a file the queue is still deleting refuses another delete for a moment).
+            esperar(lambda: not ((pasta / 'derivados').exists() or (pasta / 'originais').exists()), 10)
+            if apagar_a_pasta:
+                esperar(lambda: shutil.rmtree(pasta, ignore_errors=True) or not pasta.exists(), 10)
+            leituras = [linha for linha in threading.enumerate() if linha.name == 'vlado_extracao']  # whichever queue coordinates
+            self.assertTrue(leituras)
+            soltar.set()
+            for linha in leituras:
+                linha.join(30)
+        self.assertEqual(list(fila_extracao.pasta_fila(self.root).glob(f'{fila_extracao.LEITURA_LOCAL}*')), [])
+        return pasta, ao_terminar['pasta']
+
+    def test_leitura_abandonada_do_lote_recusado_nao_grava_na_pasta_dele(self):
+        pasta, ao_terminar = self.lote_recusado_com_leitura_em_curso(apagar_a_pasta=False)
+        self.assertEqual(ao_terminar, ['estado.json', 'pedido.json'])  # the read wrote nothing into it
+        time.sleep(0.3)  # a late message, if any, is handled by the coordinator
+        self.assertFalse((pasta / 'derivados').exists())
+        self.assertEqual(interno(self.root, pasta.name)['estado'], 'falha')
+
+    def test_leitura_abandonada_nao_recria_a_pasta_do_lote_apagada(self):
+        pasta, ao_terminar = self.lote_recusado_com_leitura_em_curso(apagar_a_pasta=True)
+        self.assertIsNone(ao_terminar)  # not made again by the read
+        time.sleep(0.3)
+        self.assertFalse(pasta.exists())
+
+    def privadas(self, *nomes):
+        fila_extracao.pasta_fila(self.root).mkdir(parents=True, exist_ok=True)
+        pastas = [fila_extracao.pasta_fila(self.root) / f'{fila_extracao.LEITURA_LOCAL}{nome}' for nome in nomes]
+        for pasta in pastas:
+            (pasta / 'derivados/0').mkdir(parents=True)
+            (pasta / 'derivados/0/texto.md').write_text('Texto sintético.', encoding='utf-8')
+        return pastas
+
+    def test_a_partida_remove_a_leitura_privada_que_nenhuma_leitura_viva_tem_e_guarda_a_viva(self):
+        """A1 of the Coruja on 153401b5: not by the pid any more. A read of this Mesa whose removal failed (another
+        program held a file) is no longer live and goes too; only a read still going on keeps its folder."""
+        de_outra, desta_largada, viva = self.privadas(f'999999999_{"a" * 32}', f'{os.getpid()}_{"b" * 32}',
+                                                      f'{os.getpid()}_{"c" * 32}')
+        self.fila._privadas.add(viva.name)
+        self.fila._recuperar()
+        self.assertFalse(de_outra.exists())  # a Mesa that fell in the middle of a read
+        self.assertFalse(desta_largada.exists())  # a read of this Mesa that ended and could not remove it
+        self.assertTrue(viva.exists())  # a read still going on
+
+    def test_a_varredura_de_cada_segundo_leva_a_pasta_que_sobrou_e_poupa_a_viva(self):
+        largada, viva = self.privadas(f'{os.getpid()}_{"d" * 32}', f'{os.getpid()}_{"e" * 32}')
+        self.fila._privadas.add(viva.name)
+        self.fila._varrer_privadas()
+        self.assertFalse(largada.exists())
+        self.assertTrue(viva.exists())
+
+    def test_a_leitura_abandonada_tenta_de_novo_a_remocao_que_falhou(self):
+        pasta, = self.privadas(f'{os.getpid()}_{"f" * 32}')
+        self.fila._privadas.add(pasta.name)
+        remover, vezes = fila_extracao._remover, []
+
+        def preso(caminho):  # the first two removals fail, as with a file held without delete sharing
+            vezes.append(caminho)
+            if len(vezes) > 2:
+                remover(caminho)
+        with mock.patch.object(fila_extracao, '_remover', preso):
+            self.assertTrue(self.fila._soltar_privado(pasta, 5))
+        self.assertEqual(len(vezes), 3)
+        self.assertNotIn(pasta.name, self.fila._privadas)
+
+    def lote_e_segundo_envio(self, fila):
+        """Both batches reach a final state, published; the coordinator lives on; no private folder is left."""
+        primeiro = fila.receber('alpha', gravador(('a.pdf', pdf(self.arquivos, 'a.pdf', marca='Texto A'))), natureza='sinteticos')
+        self.assertEqual(fila.aguardar(primeiro, 30)['novos'], 1)
+        self.assertEqual(interno(self.root, primeiro)['estado'], 'publicado')
+        self.assertTrue(fila.coordenando() or not fila._lotes, 'o coordenador segue vivo ou acabou ocioso')
+        segundo = fila.receber('alpha', gravador(('b.pdf', pdf(self.arquivos, 'b.pdf', marca='Texto B'))), natureza='sinteticos')
+        self.assertEqual(fila.aguardar(segundo, 30)['novos'], 1)
+        self.assertEqual(interno(self.root, segundo)['estado'], 'publicado')
+        esperar(lambda: not list(fila_extracao.pasta_fila(self.root).glob(f'{fila_extracao.LEITURA_LOCAL}*')), 10)
+        return primeiro
+
+    @unittest.skipUnless(HAS_PYPDF, 'Instalar requirements.txt para testar extração real')
+    def test_a_troca_recusada_pelo_windows_vira_copia_e_o_lote_publica(self):
+        """B1 of the Coruja on 153401b5 (measured): Windows refuses to move the private folder while another program
+        holds a file in it. The exception left the coordinator's thread, and the batch stayed "processando" until the Mesa
+        opened again. Now the move is tried again and then the folder is copied."""
+        original, recusas = os.replace, []
+
+        def troca(origem, destino, *args, **kwargs):
+            if fila_extracao.LEITURA_LOCAL in str(origem):
+                recusas.append(origem)
+                raise PermissionError(13, 'Access is denied', str(origem))
+            return original(origem, destino, *args, **kwargs)
+        fila = self.nova_fila()
+        with mock.patch.object(fila_extracao.os, 'replace', troca), self.assertLogs('vlado.fila_extracao', 'INFO') as registro:
+            lote = self.lote_e_segundo_envio(fila)
+        self.assertTrue(recusas)
+        self.assertIn('copiada', '\n'.join(registro.output))
+        publicado = interno(self.root, lote)
+        self.assertEqual(publicado['arquivos'][0]['tentativas'], 0)
+
+    @unittest.skipUnless(HAS_PYPDF, 'Instalar requirements.txt para testar extração real')
+    def test_a_copia_que_tambem_falha_devolve_o_arquivo_a_fila_e_ele_e_lido_de_novo(self):
+        original, copiar, falhas = os.replace, shutil.copytree, []
+
+        def troca(origem, destino, *args, **kwargs):
+            if fila_extracao.LEITURA_LOCAL in str(origem):
+                raise PermissionError(13, 'Access is denied', str(origem))
+            return original(origem, destino, *args, **kwargs)
+
+        def copia(*args, **kwargs):
+            if not falhas:
+                falhas.append(1)
+                raise OSError(28, 'No space left on device', str(args[0]))
+            return copiar(*args, **kwargs)
+        fila = self.nova_fila()
+        with mock.patch.object(fila_extracao.os, 'replace', troca), mock.patch.object(fila_extracao.shutil, 'copytree', copia), \
+                self.assertLogs('vlado.fila_extracao', 'WARNING') as registro:
+            lote = self.lote_e_segundo_envio(fila)
+        texto = '\n'.join(registro.output)
+        self.assertIn('OSError (ENOSPC)', texto)
+        self.assertNotIn(str(self.root), texto)
+        self.assertEqual(interno(self.root, lote)['arquivos'][0]['tentativas'], 1)  # read once more
+
+    def test_o_coordenador_morto_e_refeito_e_o_evento_que_falha_nao_o_mata(self):
+        morta = threading.Thread(target=lambda: None)
+        morta.start()
+        morta.join()
+        fila = self.nova_fila()
+        fila._thread = morta  # a coordinator that died: iniciar() used to see "running" and make nothing
+        self.assertFalse(fila.coordenando())
+        eventos, falhou = fila._processar_eventos, []
+
+        def uma_vez(espera):
+            if espera and not falhou:
+                falhou.append(1)
+                raise RuntimeError('falha sintética do evento')
+            return eventos(espera)
+        with mock.patch.object(fila, '_processar_eventos', uma_vez), self.assertLogs('vlado.fila_extracao', 'ERROR'):
+            fila.iniciar()
+            esperar(lambda: falhou, 10)
+            time.sleep(0.2)
+            self.assertTrue(fila.coordenando(), 'a thread nova segue viva depois da falha')
+
 
 @unittest.skipUnless(HAS_PYPDF, 'Instalar requirements.txt para testar extração real')
 class RevisaoCorujaTest(Base):

@@ -66,7 +66,7 @@ PROIBIDOS = (chr(92), ':', chr(0))  # backslash (Windows separator), drive lette
 # staging folders. The current registration lock is NOT a marker: `casos/.cadastro.trava` is a file that always
 # exists and is held with an operating-system lock; see `_trava_cadastro_em_uso`.
 MARCADORES = ('.cadastro.lock', '.trava', '.lote_', '.web_', '.preparacao_', '.indice_', '.r_', '.publicacao_',
-              '.restaurando-', '.antiga-', '.novo_')
+              '.restaurando-', '.antiga-', '.novo_', '.leitura_')
 TRAVA_CADASTRO = '.cadastro.trava'
 # Quarentena do apagamento (apagamento.py, QUARENTENA): `.apagando` na raiz de casos/, conversas/ e execucoes/ (`.apagando/<id>/`, o dado
 # que a pessoa mandou apagar, até a Mesa terminar de removê-lo em segundo plano) e de lixeira/ (`.apagando/<item>.json`, o manifesto de
@@ -86,7 +86,9 @@ FASE_REMOVENDO = 'removendo'
 # Lock files held with an operating-system lock that always exist: not data and never part of a backup.
 # `casos/.fila/.coordenador` is the extraction queue's single-coordinator lock (CONF-02). The queue itself,
 # `casos/.fila/<lote>/` (uploads not yet published: originals, plan, state), IS part of the backup, taken before the
-# cases (see `_entradas`); `.novo_<id>` there (a batch being assembled, renamed when complete) is a marker above.
+# cases (see `_entradas`); `.novo_<id>` there (a batch being assembled, renamed when complete) is a marker above, and so
+# is `.leitura_<pid>_<id>` (fila_extracao.LEITURA_LOCAL: the private folder of a read in the local mode, with the text
+# being extracted, moved into its batch only when the read ends and still counts; never part of a backup).
 ARQUIVOS_DE_TRAVA = (TRAVA_CADASTRO, '.coordenador')
 # The accounts store (scripts/acesso.py: `acesso/contas.sqlite`, SQLite in WAL mode). This image carries only this
 # script and the standard library, so the store is handled here with `sqlite3`, by its file and table names

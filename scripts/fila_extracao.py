@@ -72,6 +72,7 @@ from __future__ import annotations
 
 import base64
 from datetime import datetime, timezone
+import errno
 import json
 import logging
 import os
@@ -342,6 +343,12 @@ def _remover(caminho: Path):
     shutil.rmtree(caminho, ignore_errors=True)
 
 
+def _tipo_e_errno(exc) -> str:
+    """An OSError for the log without its path: "PermissionError (EACCES)"."""
+    nome = errno.errorcode.get(exc.errno) if isinstance(getattr(exc, 'errno', None), int) else None
+    return f'{type(exc).__name__} ({nome})' if nome else type(exc).__name__
+
+
 # --- leitura (qualquer processo) ---------------------------------------------------------------
 
 def lotes(root):
@@ -447,8 +454,22 @@ class _Executor:
         self.ocioso_desde = time.monotonic()
 
 
+LEITURA_LOCAL = '.leitura_'  # + "<pid>_<id>": the private folder of one read of the local mode
+TROCA_ESPERA = 0.5  # seconds the coordinator tries again to move a private folder Windows refuses to move (B1)
+REMOCAO_ESPERA = 10.0  # seconds a read given up tries again to remove its own private folder (A1)
+
+
 class _ExecutorLocal(_Executor):
-    """A thread of the Mesa (local mode): cannot be killed, so it has no time limit."""
+    """A thread of the Mesa (local mode): cannot be killed, so it has no time limit.
+
+    Since it cannot be killed, a read given up (its batch refused, the Mesa shutting down) goes on to the end; it used to
+    write its working copy, with the extracted text, back into the batch folder the queue had just cleaned (the Tranca's
+    (b), measured 04/12: the copy came back after the batch was refused, and after its folder was removed). So it reads
+    into a private folder of the queue (``.leitura_<pid>_<id>``): the coordinator moves the copy into the batch only while
+    the task is still this executor's (``Fila._do_privado``), and a read given up removes its own folder and sends
+    nothing."""
+
+    abandonado = False
 
     def iniciar(self, base, tarefa, paralelo):
         thread = threading.Thread(target=self._rodar, args=(base, tarefa, paralelo), daemon=True,
@@ -459,16 +480,27 @@ class _ExecutorLocal(_Executor):
 
     def _rodar(self, base, tarefa, paralelo):
         def progresso(fase, feitas, total):
-            self.fila._eventos.put(('msg', self, {'tipo': 'progresso', 'fase': fase, 'feitas': feitas, 'total': total}))
+            if not self.abandonado:
+                self.fila._eventos.put(('msg', self, {'tipo': 'progresso', 'fase': fase, 'feitas': feitas, 'total': total}))
+        privado = self.fila.pasta / f'{LEITURA_LOCAL}{os.getpid()}_{uuid.uuid4().hex}'
+        with self.fila._trava:  # live before it exists: the sweep (Fila._varrer_privadas) never takes it
+            self.fila._privadas.add(privado.name)
         try:
-            mensagem = {'tipo': 'resultado', **cadastro.extrair_item(tarefa, base=Path(base), paralelo=paralelo,
-                                                                     progresso=progresso)}
+            privado.mkdir()
+            destino = privado / Path(tarefa['destino']).relative_to(Path(base))
+            mensagem = {'tipo': 'resultado', **cadastro.extrair_item({**tarefa, 'destino': str(destino)}, base=privado,
+                                                                     paralelo=paralelo, progresso=progresso)}
         except Exception as exc:  # noqa: BLE001 - the queue decides
             mensagem = {'tipo': 'erro', 'mensagem': f'{type(exc).__name__}: {str(exc)[:1000]}'}
-        self.fila._eventos.put(('msg', self, mensagem))
+        if self.abandonado or self.fila._parar:  # given up: nothing of this read is kept, nothing is sent
+            # Windows refuses to delete a file another program holds (an editor): tried again for a while; what is still
+            # there after it is no longer live, and the coordinator's sweep removes it (A1 of the Coruja on 153401b5).
+            self.fila._soltar_privado(privado, REMOCAO_ESPERA)
+            return
+        self.fila._eventos.put(('msg', self, {**mensagem, 'privado': str(privado)}))
 
     def matar(self):
-        pass
+        self.abandonado = True
 
     def fechar(self):
         self.fila._eventos.put(('fim', self, 0))
@@ -555,6 +587,7 @@ class Fila:
         self._terminais = set()
         self._executores = []
         self._locais = []  # extraction threads of the local mode
+        self._privadas = set()  # names of the private folders of the local reads not yet handled (A1 of the Coruja on 153401b5)
         self._varrido = 0.0
         self._trava_recepcao = threading.Lock()
         self._reservas = {}  # uploads being written: staging name -> (case, files, bytes)
@@ -729,14 +762,14 @@ class Fila:
             if self._parar:
                 return
             self._pedido = True
-            if self._thread is None:
+            if self._thread is None or not self._thread.is_alive():  # a dead coordinator is made again (B1, 153401b5)
                 self._thread = threading.Thread(target=self._laco, daemon=True, name='vlado_fila')
                 self._thread.start()
         self._eventos.put(('acordar',))
 
     def coordenando(self) -> bool:
         with self._trava:
-            return self._thread is not None
+            return self._thread is not None and self._thread.is_alive()
 
     def encerrar(self, prazo=0.0):
         """Stop: files being read go back to the queue without counting an attempt; publishing ends first.
@@ -767,14 +800,8 @@ class Fila:
                 trabalho = self._passo()
                 self._falhas = 0
             except Exception:  # noqa: BLE001 - the coordinator never dies on one bad batch
-                self._falhas += 1
-                if self._falhas == 1 or self._falhas % 20 == 0:  # the trace once, then now and then (C8)
-                    log.exception('Fila de extração: falha no coordenador (%s seguidas); tentando de novo.',
-                                  self._falhas)
+                self._recuar()
                 trabalho = True
-                fim = time.monotonic() + min(30.0, 0.5 * 2 ** min(self._falhas - 1, 6))  # backoff up to 30 s
-                while time.monotonic() < fim and not self._parar:
-                    time.sleep(0.1)
             if self._parar:
                 with self._trava:
                     self._encerrar_trabalho()
@@ -791,7 +818,19 @@ class Fila:
                         self._encerrar_trabalho()
                         self._thread = None
                         return
-            self._processar_eventos(0.5)
+            try:  # inside the same rule: an event that fails never ends the thread (B1 of the Coruja on 153401b5)
+                self._processar_eventos(0.5)
+            except Exception:  # noqa: BLE001
+                self._recuar()
+
+    def _recuar(self):
+        """One failure of the coordinator: the trace once and then now and then (C8), and a backoff up to 30 s."""
+        self._falhas += 1
+        if self._falhas == 1 or self._falhas % 20 == 0:
+            log.exception('Fila de extração: falha no coordenador (%s seguidas); tentando de novo.', self._falhas)
+        fim = time.monotonic() + min(30.0, 0.5 * 2 ** min(self._falhas - 1, 6))
+        while time.monotonic() < fim and not self._parar:
+            time.sleep(0.1)
 
     def _encerrar_trabalho(self):
         """Coordinator ends (idle or shutdown): running files back to the queue, processes ended."""
@@ -882,7 +921,13 @@ class Fila:
             itens = list(self.pasta.iterdir())
         except OSError:
             return
+        with self._trava:
+            vivas = set(self._privadas)  # after the listing: a folder listed was already live before it existed
         for pasta in itens:
+            if pasta.name.startswith(LEITURA_LOCAL):
+                if pasta.name not in vivas:
+                    _remover(pasta)  # a read of a Mesa that fell, or of this one whose removal failed (A1, 153401b5)
+                continue
             if pasta.name.startswith('.novo_') and pasta.is_dir():
                 if _idade(pasta) > 3600:
                     _remover(pasta)  # an upload cut while being written; never queued
@@ -955,6 +1000,7 @@ class Fila:
 
     def _varrer(self):
         self._varrido = time.monotonic()
+        self._varrer_privadas()
         for pasta, pedido, estado in lotes(self.root):
             nome = pasta.name
             if nome in self._lotes or nome in self._terminais:
@@ -963,6 +1009,32 @@ class Fila:
                 self._terminais.add(nome)
             else:
                 self._registrar(pasta, pedido, estado)
+
+    def _varrer_privadas(self):
+        """The private folders no live read has: the one whose removal Windows refused (another program holding a file),
+        and those of a Mesa that fell. Every second while the queue coordinates (A1 of the Coruja on 153401b5)."""
+        try:
+            achadas = [p for p in self.pasta.iterdir() if p.name.startswith(LEITURA_LOCAL)]
+        except OSError:
+            return
+        with self._trava:
+            vivas = set(self._privadas)  # after the listing, as in _recuperar
+        for pasta in achadas:
+            if pasta.name not in vivas:
+                _remover(pasta)
+
+    def _soltar_privado(self, privado, prazo=0.0) -> bool:
+        """Remove a read's private folder, trying again for ``prazo`` seconds, and forget it: what is still there is left
+        to the sweep. True when it is gone."""
+        fim = time.monotonic() + prazo
+        while True:
+            _remover(privado)
+            if not privado.exists() or time.monotonic() >= fim or self._parar:
+                break
+            time.sleep(0.1)
+        with self._trava:
+            self._privadas.discard(privado.name)
+        return not privado.exists()
 
     def _livre(self):
         for executor in self._executores:
@@ -1023,11 +1095,16 @@ class Fila:
             if falhas:
                 log.warning('Fila de extração: teto do sistema não aplicado no processo %s: %s', executor.pid, falhas)
             return
+        privado = Path(mensagem['privado']) if mensagem.get('privado') else None  # a read of the local mode
         if executor.tarefa is None:
+            if privado:
+                self._soltar_privado(privado)
             return  # a late message of a task already given up
         lote, indice = executor.tarefa
         reg = self._lotes.get(lote)
         if reg is None:
+            if privado:
+                self._soltar_privado(privado)
             self._abandonar(executor)
             return
         arquivo = reg['estado']['arquivos'][indice]
@@ -1039,8 +1116,20 @@ class Fila:
             self._gravar(reg, urgente=False)
         elif tipo == 'resultado':
             self._concluir(executor)
-            _gravar_json(reg['dir'] / f'derivados/{indice}/resultado.json',
-                         {'resultado': mensagem['resultado'], 'derivado': mensagem.get('derivado')})
+            try:
+                if privado and not self._do_privado(reg, indice, privado):
+                    raise OSError('a cópia de trabalho não saiu da pasta privada')
+                _gravar_json(reg['dir'] / f'derivados/{indice}/resultado.json',
+                             {'resultado': mensagem['resultado'], 'derivado': mensagem.get('derivado')})
+            except OSError as exc:
+                # The file never stays "extraindo" without a reader (B1 of the Coruja on 153401b5): it goes back to the queue,
+                # once, as a read that did not finish; the type and the errno to the log, never the path.
+                log.warning('Fila de extração: o resultado do arquivo %s do lote %s não foi guardado (%s); o arquivo volta '
+                            'à fila.', indice, lote, _tipo_e_errno(exc))
+                self._tentativa_perdida(reg, indice, 'A leitura terminou, mas a cópia de trabalho não pôde ser guardada; '
+                                                     'o arquivo é lido de novo.')
+                self._gravar(reg)
+                return
             extracao = (mensagem['resultado'] or {}).get('estado')
             if mensagem.get('teto'):  # over a cap of the whole file: failed, with the reason; no retry
                 arquivo.update(estado='falha', extracao=extracao, etapa=None, motivo=mensagem['teto'], processo=None)
@@ -1053,6 +1142,8 @@ class Fila:
             self._gravar(reg)
         elif tipo == 'erro':
             self._concluir(executor)
+            if privado:
+                self._soltar_privado(privado)
             # The exception text may carry server paths: it goes to the log, the state says a fixed text (C5).
             log.warning('Fila de extração: erro ao ler o arquivo %s do lote %s: %s', indice, lote, mensagem.get('mensagem'))
             arquivo['tentativas'] = arquivo.get('tentativas', 0) + 1
@@ -1065,6 +1156,40 @@ class Fila:
                 self._terminar(reg, 'falha', motivo=f'Lote não cadastrado: falha inesperada ao ler {arquivo["nome"]}. '
                                                     'Nenhum arquivo deste lote foi confirmado; o detalhe está no '
                                                     'registro do servidor. Envie os arquivos de novo.')
+
+    def _do_privado(self, reg, indice, privado) -> bool:
+        """The working copy a read of the local mode made in its private folder goes into the batch (only while the task
+        is still that read's: the caller has checked it), and the private folder goes away. Never raises: False when the
+        copy could not be brought (the caller sends the file back to the queue).
+
+        Windows refuses to move a folder while another program holds a file in it, even one opened to let others read,
+        write and delete, which is how an antivirus looks at a file just written (B1 of the Coruja on 153401b5, measured):
+        the move is tried again for ``TROCA_ESPERA`` seconds, and then the folder is copied instead."""
+        origem = privado / f'derivados/{indice}'
+        try:
+            if not (origem.is_dir() and reg['dir'].is_dir()):
+                return True  # nothing to bring, or the batch folder is gone (never made again here)
+            destino = reg['dir'] / f'derivados/{indice}'
+            destino.parent.mkdir(exist_ok=True)  # never parents: the batch folder itself is never made here
+            _remover(destino)
+            fim = time.monotonic() + TROCA_ESPERA
+            while True:
+                try:
+                    os.replace(origem, destino)
+                    return True
+                except PermissionError:
+                    if time.monotonic() >= fim:
+                        break
+                    time.sleep(0.05)
+            shutil.copytree(origem, destino, dirs_exist_ok=True)
+            log.info('Fila de extração: a pasta da leitura do arquivo %s não pôde ser movida (outro programa a segurava); '
+                     'copiada.', indice)
+            return True
+        except OSError as exc:
+            log.warning('Fila de extração: a cópia de trabalho do arquivo %s não foi trazida (%s).', indice, _tipo_e_errno(exc))
+            return False
+        finally:
+            self._soltar_privado(privado)
 
     def _fim(self, executor, codigo):
         if executor in self._executores:
