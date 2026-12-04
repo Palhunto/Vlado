@@ -685,7 +685,9 @@ class ListaDaExportacaoTest(unittest.TestCase):
         'custo': 'the monthly AI spend by account: left out of the file (the Maestro, 03/12/2026); it would be a new '
                  'field, and the contract of accounts says it is not in',
         'registro_acesso': 'the audit log: it is the part `acessos` of the file, not an item',
-        'travas_conversa': 'the lock events of the conversation (registro/travas/AAAA-MM.jsonl): a security record of '
+        'travas_conversa': 'the lock events of the conversation (registro/travas/AAAA-MM.jsonl and, for the refusals '
+                           'of the door, one file per account and month next to it, '
+                           'registro/travas/AAAA-MM.porta.<resumo>.jsonl): a security record of '
                            'the installation, without the text of the question, that the owner of the newsroom sees '
                            'only as counts (T5); left out of the file (the Maestro, 03/12/2026). Deleting the old '
                            'months and the events of a deleted account is pending with the owner of the project',
