@@ -142,6 +142,14 @@ volume volta, a quarentena espera sem manifesto, e o que se mandou apagar fica n
 7. **Suba a Mesa e leia os avisos da partida.** O item não pode mais aparecer neles. Se você devolveu as partes, o item está
    inteiro na lixeira, e pode ser restaurado ou apagado pela Mesa.
 
+**Um arquivo `.tmp` em `lixeira/.apagando` não é um apagamento.** O de nome `<item>.<8 letras>.tmp` (ou `tmp` seguido de 8
+letras, de versões anteriores) é o resto de uma gravação de manifesto que não terminou: disco cheio, ou queda antes de o
+nome ser trocado. Não guarda nada, e nenhum apagamento depende dele: o estado é o do manifesto `<item>.json`, se houver. A
+partida da Mesa e o apagamento seguinte o removem sozinhos e registram ("temporário(s) de manifesto removido(s)"); com a
+Mesa parada, pode ser removido à mão. Enquanto ele existir, a partida avisa de um arquivo estranho, e o livro de registros
+e a fonte protegida recebem «não sei» de todas as apurações. Qualquer outro arquivo estranho nessas pastas fica onde está:
+o programa não o remove, e quem opera decide.
+
 **No conflito, para ficar com o que foi recriado. Leia antes de fazer: o resultado é MISTURADO.** O item passa a ter o que
 foi recriado junto com as outras partes originais, e as duas coisas podem não combinar (por exemplo, rodadas antigas de uma
 apuração recriada). Não há como desfazer pela Mesa. **Copie os dois antes, para fora das pastas de dados: o original, que

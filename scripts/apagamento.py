@@ -944,18 +944,28 @@ def _fsync_da_pasta(pasta: Path) -> None:
         os.close(descritor)
 
 
+# The manifest is written first to a temporary in the manifests' folder, ``<item>.<8 random>.tmp``. One that stays is what
+# a write that did not end left (a full disk, a crash before the name changed), and it says nothing: the state is the
+# manifest of that item, if there is one. Up to 6d0a0a9 the name was tempfile's own (``tmp`` and 8 random), and a failed
+# write left it there for good: the start counted a stray file every time, and the book got "não sei" for every case (R3
+# of the Coruja). Every writer of a manifest holds the cadastro lock: under it, a temporary is never one being written.
+TEMPORARIO = re.compile(r'[0-9a-f]{32}\.[a-z0-9_]{8}\.tmp')
+TEMPORARIO_ANTIGO = re.compile(r'tmp[a-z0-9_]{8}')
+
+
 def _gravar_manifesto(root: Path, manifesto: dict) -> None:
     """Atomic like ``cadastrar_documentos._atomico``, and on the disk before the name changes: without the fsync a power
-    cut may leave the manifest with its name and only zeros inside."""
+    cut may leave the manifest with its name and only zeros inside. The temporary goes when the write fails too."""
     from cadastrar_documentos import _bytes
     caminho = _manifesto(root, manifesto['item']['id'])
     caminho.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=caminho.parent, delete=False) as stream:
-        novo = Path(stream.name)
-        stream.write(_bytes(manifesto))
-        stream.flush()
-        os.fsync(stream.fileno())
+    stream = tempfile.NamedTemporaryFile(dir=caminho.parent, prefix=f'{caminho.stem}.', suffix='.tmp', delete=False)
+    novo = Path(stream.name)
     try:
+        with stream:
+            stream.write(_bytes(manifesto))
+            stream.flush()
+            os.fsync(stream.fileno())
         for tentativa in range(TENTATIVAS):
             try:
                 os.replace(novo, caminho)
@@ -965,9 +975,38 @@ def _gravar_manifesto(root: Path, manifesto: dict) -> None:
                     raise
                 time.sleep(ESPERA_S)
     finally:
-        novo.unlink(missing_ok=True)
+        try:
+            novo.unlink(missing_ok=True)
+        except OSError:  # in use for a moment: the failure that brought us here is the one to say, and the next start
+            pass         # or the next deletion removes it (``_limpar_temporarios``)
     if PASTA_TEM_FSYNC:  # the new name too
         _fsync_da_pasta(caminho.parent)
+
+
+def _limpar_temporarios(root: Path) -> int:
+    """Removes the temporaries of manifests that a write left behind, and says so in the log; how many. Only under the
+    cadastro lock (every writer holds it, so none of them is being written), only a regular file with one of the two names
+    ``_gravar_manifesto`` has given. Anything else in the folder stays, and still counts as a stray file. Never raises."""
+    try:
+        pasta = dentro(root, MANIFESTOS)
+        nomes = [nome for nome in _nomes(pasta) if TEMPORARIO.fullmatch(nome) or TEMPORARIO_ANTIGO.fullmatch(nome)]
+    except (OSError, ValueError):
+        return 0
+    removidos = 0
+    for nome in sorted(nomes):
+        try:
+            if not stat.S_ISREG(os.lstat(pasta / nome).st_mode):
+                continue  # a folder or a link of that name is not ours
+            os.unlink(pasta / nome)
+            removidos += 1
+        except OSError as exc:
+            log.warning('Apagamento definitivo: temporário de manifesto %s não removido (%s); a próxima partida tenta de novo.',
+                        nome, type(exc).__name__)
+    if removidos:
+        log.warning('Apagamento definitivo: %d temporário(s) de manifesto removido(s) de %s: resto de uma gravação que não '
+                    'terminou (disco cheio, ou queda antes de trocar o nome). Nenhum apagamento dependia dele(s).',
+                    removidos, MANIFESTOS)
+    return removidos
 
 
 def _depois_da_falha(root: Path, item_id: str) -> str:
@@ -1140,6 +1179,7 @@ def retomar(root, *, segundo_plano: bool = False, espera: float | None = None) -
                          'sem_par': 0, 'esperam': 0}, []
     falhas: list = []
     with _trava(root, **({} if espera is None else {'espera': espera})):
+        _limpar_temporarios(root)
         pasta = dentro(root, MANIFESTOS)
         nomes = sorted(n for n in _nomes(pasta) if n.endswith('.json'))  # OSError here stops it all: nothing was seen
         for nome in nomes:
@@ -1247,6 +1287,7 @@ def apagar(root, identificador: str, confirmacao: str, *, quem: str, gerenciador
         if gerenciador is not None:
             pilha.enter_context(gerenciador.lock)
         pilha.enter_context(_trava(root))
+        _limpar_temporarios(root)  # what a write that did not end left: with the Mesa up for weeks, not only at the start
         item = _item(root, identificador)
         # A new manifest would overwrite the one the next start needs to put the set-aside roots back.
         conferir_sem_pendencia(root, item)

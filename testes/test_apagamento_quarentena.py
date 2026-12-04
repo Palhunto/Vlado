@@ -1487,6 +1487,205 @@ class ConflitoTest(Base):
         self.assertTrue(apagamento.pendente(self.root, self.item))
 
 
+class TemporarioTest(Base):
+    """R3 da Coruja na 6d0a0a9: o temporário do manifesto ficava para sempre em ``lixeira/.apagando`` quando a gravação
+    falhava (disco cheio) ou caía antes de trocar o nome. Dali em diante o livro de registros recebia «não sei» de todas as
+    apurações e a partida avisava de um arquivo estranho; nada o limpava, e o guia não dizia o que fazer com ele."""
+
+    ANTIGO = 'tmpk3_9zq0a'  # tempfile's own name, as the versions up to 6d0a0a9 left it
+
+    def setUp(self):
+        super().setUp()
+        self.pasta = self.root / apagamento.MANIFESTOS
+        self.nosso = f'{self.item["id"]}.abcd_123.tmp'
+
+    def nomes(self):
+        return sorted(p.name for p in self.pasta.iterdir()) if self.pasta.is_dir() else []
+
+    def deixar(self, *nomes):
+        self.pasta.mkdir(parents=True, exist_ok=True)
+        for nome in nomes:
+            (self.pasta / nome).write_bytes(b'{"esquema": 1, "item": {"id": "')  # cut in the middle of the write
+
+    def para_o_livro(self):
+        return apagamento.pendente_dos_casos(self.root, ['alpha', 'beta'])
+
+    def apagar(self):
+        return apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')
+
+    @contextlib.contextmanager
+    def disco_cheio(self, na_gravacao):
+        """ENOSPC from the fsync of the temporary of the ``na_gravacao``-th manifest written, as a full disk answers."""
+        gravar, fsync, estado = apagamento._gravar_manifesto, os.fsync, {'gravacoes': 0, 'agora': False, 'falhou': 0}
+
+        def gravando(root, manifesto):
+            estado['gravacoes'] += 1
+            estado['agora'] = estado['gravacoes'] == na_gravacao
+            try:
+                return gravar(root, manifesto)
+            finally:
+                estado['agora'] = False
+
+        def cheio(descritor):
+            if estado['agora'] and not estado['falhou']:
+                estado['falhou'] += 1
+                raise OSError(errno.ENOSPC, 'No space left on device')
+            return fsync(descritor)
+        with mock.patch.object(apagamento, '_gravar_manifesto', gravando), mock.patch('apagamento.os.fsync', side_effect=cheio):
+            yield estado
+
+    def test_o_disco_cheio_na_primeira_gravacao_nao_deixa_temporario_e_o_livro_segue_sabendo(self):
+        with self.disco_cheio(1) as estado:
+            with self.assertRaises((OSError, ValueError)):
+                self.apagar()
+        self.assertEqual(estado['falhou'], 1)
+        self.assertEqual(self.nomes(), [])
+        self.assert_inteiro_na_lixeira()  # nothing was moved: the manifest comes before any rename
+        self.assertEqual(self.para_o_livro(), {'alpha': 'nao', 'beta': 'nao'})
+        self.assertEqual(apagamento.contar_por_concluir(self.root)['estranhos'], 0)
+        self.assertEqual(apagamento.avisos_da_subida(self.root), [])
+        self.apagar()  # with room again
+        self.assert_apagado_sem_sobra()
+
+    def test_o_disco_cheio_no_ponto_sem_volta_nao_deixa_temporario_e_a_partida_devolve(self):
+        with self.disco_cheio(2) as estado:
+            with self.assertRaises(ValueError) as recusa:
+                self.apagar()
+        self.assertEqual(estado['falhou'], 1)
+        self.assertEqual(str(recusa.exception), apagamento.VOLTA_NA_PARTIDA)
+        self.assertEqual(self.nomes(), [f'{self.item["id"]}.json'])  # the manifest of before, and no temporary beside it
+        self.assertEqual([m['fase'] for m in self.manifestos()], ['renomeando'])
+        self.assertEqual(apagamento.contar_por_concluir(self.root)['estranhos'], 0)
+        self.assertEqual(self.para_o_livro(), {'alpha': 'sim', 'beta': 'nao'})  # the case is known: no "não sei" for the others
+        self.assertEqual(apagamento.retomar(self.root)['desfeitos'], 1)
+        self.assert_inteiro_na_lixeira()
+
+    def test_o_temporario_tem_o_nome_que_a_limpeza_reconhece(self):
+        trocar, vistos = os.replace, []
+
+        def anotando(origem, destino):
+            if Path(destino).parent == self.pasta:
+                vistos.append(Path(origem).name)
+            return trocar(origem, destino)
+        with mock.patch('apagamento.os.replace', side_effect=anotando):
+            self.apagar()
+        self.assertEqual(len(vistos), 2)  # renomeando, then the point of no return
+        for nome in vistos:
+            self.assertTrue(apagamento.TEMPORARIO.fullmatch(nome), nome)
+            self.assertTrue(nome.startswith(self.item['id'] + '.'), nome)
+            self.assertFalse(nome.endswith('.json'))  # never taken for a manifest by whoever lists the folder
+        self.assertTrue(apagamento.TEMPORARIO_ANTIGO.fullmatch(Path(tempfile.NamedTemporaryFile().name).name))
+
+    def test_com_so_o_temporario_que_uma_queda_deixou_a_partida_limpa_e_o_livro_volta_a_saber(self):
+        for nome in (self.nosso, self.ANTIGO):
+            with self.subTest(nome=nome):
+                self.deixar(nome)
+                self.assertEqual(self.para_o_livro(), {'alpha': 'nao_sei', 'beta': 'nao_sei'})
+                self.assertTrue([a for a in apagamento.avisos_da_subida(self.root) if '1 arquivo(s) estranho(s)' in a])
+                with self.assertLogs('vlado.apagamento', 'WARNING') as aviso:
+                    self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {})
+                self.assertEqual(len(aviso.output), 1)
+                self.assertIn('1 temporário(s) de manifesto removido(s) de lixeira/.apagando', aviso.output[0])
+                self.assertNotIn('alpha', aviso.output[0])
+                self.assertEqual(self.nomes(), [])
+                self.assertEqual(self.para_o_livro(), {'alpha': 'nao', 'beta': 'nao'})
+                self.assertEqual(apagamento.avisos_da_subida(self.root), [])
+                self.assert_inteiro_na_lixeira()
+
+    def test_a_partida_remove_so_os_seus(self):
+        ficam = ['sobra.tmp', 'tmpcurto', 'tmpABCDEFGH', f'{self.item["id"]}.json.tmp', f'{self.nosso}.bak', f'x{self.nosso}',
+                 f'{"g" * 32}.abcd_123.tmp']  # not the id of an item
+        self.deixar(self.nosso, self.ANTIGO, f'{"b" * 32}.zzzzzzzz.tmp', *ficam)
+        (self.pasta / 'tmpdepasta0').mkdir()  # the old name, on a folder: not ours
+        (self.pasta / f'{"d" * 32}.abcdefgh.tmp').mkdir()
+        ficam = sorted([*ficam, 'tmpdepasta0', f'{"d" * 32}.abcdefgh.tmp'])
+        self.assertEqual(apagamento.contar_por_concluir(self.root)['estranhos'], len(ficam) + 3)
+        with self.assertLogs('vlado.apagamento', 'WARNING') as aviso:
+            apagamento.retomar(self.root)
+        self.assertIn('3 temporário(s) de manifesto removido(s)', ' '.join(aviso.output))
+        self.assertEqual(self.nomes(), ficam)
+        self.assertEqual(apagamento.contar_por_concluir(self.root)['estranhos'], len(ficam))  # what is not ours still counts
+        self.assertEqual(self.para_o_livro(), {'alpha': 'nao_sei', 'beta': 'nao_sei'})
+
+    def test_o_link_com_nome_de_temporario_nao_e_seguido_nem_removido(self):
+        alvo = self.root / 'casos/alpha/derivados_extra'
+        if os.name == 'nt':
+            import _winapi
+            self.pasta.mkdir(parents=True, exist_ok=True)
+            _winapi.CreateJunction(str(alvo), str(self.pasta / self.ANTIGO))
+        else:
+            self.pasta.mkdir(parents=True, exist_ok=True)
+            os.symlink(alvo / 'pagina_000.md', self.pasta / self.ANTIGO)
+        self.addCleanup(lambda: os.path.lexists(self.pasta / self.ANTIGO) and (
+            os.rmdir(self.pasta / self.ANTIGO) if os.name == 'nt' else os.unlink(self.pasta / self.ANTIGO)))
+        self.assertEqual(apagamento._limpar_temporarios(self.root), 0)
+        self.assertEqual(self.nomes(), [self.ANTIGO])
+        self.assertEqual(self.retrato(), self.antes)
+
+    def test_o_proximo_apagamento_tambem_limpa(self):
+        self.deixar(self.nosso, self.ANTIGO)
+        with self.assertLogs('vlado.apagamento', 'WARNING') as aviso:
+            self.apagar()
+        self.assertIn('2 temporário(s) de manifesto removido(s)', ' '.join(aviso.output))
+        self.assertEqual(self.nomes(), [])
+        self.assert_apagado_sem_sobra()
+
+    def test_o_temporario_que_nao_sai_e_dito_e_nao_derruba_a_partida(self):
+        self.deixar(self.nosso, self.ANTIGO)
+        remover = os.unlink
+
+        def em_uso(caminho, *a, **k):
+            if Path(caminho).name == self.ANTIGO:
+                raise PermissionError(13, 'arquivo em uso')
+            return remover(caminho, *a, **k)
+        with mock.patch('apagamento.os.unlink', side_effect=em_uso), self.assertLogs('vlado.apagamento', 'WARNING') as aviso:
+            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {})
+        texto = ' '.join(aviso.output)
+        self.assertIn(f'temporário de manifesto {self.ANTIGO} não removido (PermissionError)', texto)
+        self.assertIn('1 temporário(s) de manifesto removido(s)', texto)
+        self.assertEqual(self.nomes(), [self.ANTIGO])
+        with self.assertLogs('vlado.apagamento', 'WARNING'):
+            apagamento.retomar(self.root)  # the next start
+        self.assertEqual(self.nomes(), [])
+
+    def test_sem_a_pasta_ou_sem_poder_lista_la_a_limpeza_nao_faz_nada_e_nao_lanca(self):
+        self.assertFalse(self.pasta.exists())
+        self.assertEqual(apagamento._limpar_temporarios(self.root), 0)
+        self.deixar(self.nosso)
+        with mock.patch.object(apagamento, '_nomes', side_effect=PermissionError(13, 'negado')):
+            self.assertEqual(apagamento._limpar_temporarios(self.root), 0)
+        self.assertEqual(self.nomes(), [self.nosso])
+
+    def test_o_guia_fala_do_temporario_com_o_nome_e_a_frase_do_registro(self):
+        guia = (TESTES.parent / 'deploy/BACKUP.md').read_text(encoding='utf-8')
+        for trecho in ('**Um arquivo `.tmp` em `lixeira/.apagando` não é um apagamento.**', '`<item>.<8 letras>.tmp`',
+                       '`tmp` seguido de 8', '"temporário(s) de manifesto removido(s)"'):
+            self.assertIn(trecho, guia)
+        self.deixar(self.nosso)
+        with self.assertLogs('vlado.apagamento', 'WARNING') as aviso:
+            apagamento.retomar(self.root)
+        self.assertIn('temporário(s) de manifesto removido(s)', aviso.output[0])  # the words the guide quotes
+
+    def test_se_nem_o_temporario_sai_o_erro_dito_e_o_da_gravacao_e_a_partida_o_remove(self):
+        remover = Path.unlink
+
+        def em_uso(caminho, *a, **k):
+            if caminho.name.endswith('.tmp'):
+                raise PermissionError(13, 'arquivo em uso')
+            return remover(caminho, *a, **k)
+        with self.disco_cheio(1), mock.patch.object(Path, 'unlink', em_uso):
+            with self.assertRaises((OSError, ValueError)) as erro:
+                self.apagar()
+        original = erro.exception if isinstance(erro.exception, OSError) else erro.exception.__cause__
+        self.assertEqual(original.errno, errno.ENOSPC)  # not the "in use" of the temporary
+        sobra, = self.nomes()
+        self.assertTrue(apagamento.TEMPORARIO.fullmatch(sobra), sobra)
+        with self.assertLogs('vlado.apagamento', 'WARNING'):
+            apagamento.retomar(self.root)
+        self.assertEqual(self.nomes(), [])
+        self.assert_inteiro_na_lixeira()
+
+
 class SubidaTest(Base):
     """Os avisos da partida: um arquivo estranho faz pendente_do_caso responder sim para todos, e alguém precisa saber."""
 
