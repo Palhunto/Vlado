@@ -3,9 +3,13 @@ from pathlib import Path
 import json
 import shutil
 import subprocess
+import sys
 import unittest
 
 from auxiliar_node import localizar_node
+
+# A fixture da síntese importa instrucoes_mesa, de scripts/: sem esta linha, o módulo rodado sozinho dá ModuleNotFoundError.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 
 
 class ComportamentosInterfaceTest(unittest.TestCase):
