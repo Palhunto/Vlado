@@ -353,19 +353,25 @@ def _pasta_do_indice(root):
 
 def ler_conversa(pasta: Path):
     """``(meta, recuperada)`` of the conversation in ``pasta`` (conversas/<id>). A power loss can leave conversa.json with only
-    zero bytes (03/12); then it is read from its last closing copy (comum.ler_corrente), written back whole (a damaged file
-    that is not only zeros is kept as conversa.ilegivel-<date>.json) and ``recuperada`` is True. comum.Danificado when
-    neither is usable; FileNotFoundError when it does not exist."""
-    caminho = pasta / 'conversa.json'
-    meta, origem = comum.ler_corrente(caminho, lambda d: isinstance(d, dict) and d.get('id') == pasta.name)
-    if origem == 'fecho':
-        try:
-            if not comum.danificado(caminho.read_bytes()):
-                os.replace(caminho, caminho.with_name(f'conversa.ilegivel-{time.strftime("%Y%m%dT%H%M%S")}.json'))
-            _atomico(caminho, _bytes(meta))
-        except OSError as exc:  # read from the copy all the same; the next reading tries again
-            log.warning('Conversa %s recuperada do fecho, mas não regravada: %s', pasta.name, exc)
+    zero bytes (03/12); then it is read from its last closing copy (comum.ler_corrente) and ``recuperada`` is True. Only
+    reads (A8 of the Tranca: the list, the export and the deletion are readings); ``_regravar_recuperada`` writes it back,
+    on the path of whoever opens or resumes it. comum.Danificado when neither is usable; FileNotFoundError when it does not
+    exist."""
+    meta, origem = comum.ler_corrente(pasta / 'conversa.json', lambda d: isinstance(d, dict) and d.get('id') == pasta.name)
     return meta, origem == 'fecho'
+
+
+def _regravar_recuperada(pasta: Path, meta):
+    """conversa.json written back from its closing copy, when the conversation is opened (under the manager's lock, as every
+    write of it). A damaged file that is not only zeros is kept first as conversa.ilegivel-<date>.json. CORRENTE: the
+    closing copy, durable, is still there."""
+    caminho = pasta / 'conversa.json'
+    try:
+        if not comum.danificado(caminho.read_bytes()):
+            os.replace(caminho, caminho.with_name(f'conversa.ilegivel-{time.strftime("%Y%m%dT%H%M%S")}.json'))
+        _atomico(caminho, _bytes(meta), classe=comum.CORRENTE)
+    except OSError as exc:  # opened from the copy all the same; the next opening tries again
+        log.warning('Conversa %s recuperada do fecho, mas não regravada: %s', pasta.name, exc)
 
 
 def _conversa_no_caso(root, caso, identificador) -> bool:
@@ -593,6 +599,7 @@ class Conversas:
                 events = ler_eventos(path / 'eventos.jsonl')
                 self.contexts[identifier] = {'meta': metadata, 'events': events, 'busy': False}
                 if recuperada:
+                    _regravar_recuperada(path, metadata)
                     self._event(identifier, 'aviso', evento_curado('A conversa parou numa queda de energia e voltou do '
                                                                    'último ponto salvo.'))
                 if metadata['estado'] in ACTIVE:

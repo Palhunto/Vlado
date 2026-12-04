@@ -280,13 +280,18 @@ class ConversaDanificadaTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'queda de energia'):
             self.manager._get(self.ids[1])
 
-    def test_zerada_com_fecho_volta_do_fecho_e_e_regravada_inteira(self):
+    def test_zerada_com_fecho_volta_do_fecho_e_so_quem_abre_a_regrava(self):
         comum.gravar_fecho(self.ruim, self.ruim.read_bytes())
         zerar(self.ruim)
+        antes = self.ruim.read_bytes()
         with self.assertLogs('vlado.gravacao', 'WARNING'):
             self.assertEqual(self.listar()[self.ids[1]], 'interrompido')
-        self.assertEqual(json.loads(self.ruim.read_text())['id'], self.ids[1])
+        self.assertEqual(self.ruim.read_bytes(), antes)  # A8 of the Tranca: the list only reads
+        with self.assertLogs('vlado.gravacao', 'WARNING'):
+            self.manager._get(self.ids[1])
+        self.assertEqual(json.loads(self.ruim.read_text())['id'], self.ids[1])  # opening writes it back
         self.assertEqual(list(self.ruim.parent.glob('conversa.ilegivel-*')), [])  # zeros carry nothing to keep
+        del self.manager.contexts[self.ids[1]]
         self.ruim.write_bytes(b'{"id": "corta')
         with self.assertLogs('vlado.gravacao', 'WARNING'):
             ctx = self.manager._get(self.ids[1])
