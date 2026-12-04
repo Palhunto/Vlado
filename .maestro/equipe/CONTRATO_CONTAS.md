@@ -358,7 +358,7 @@ Resolvedor `nenhum`. Toda operação age só sobre a redação da sessão. O id 
 | `equipe-atividade`\* | L | sim | — | — | — | — | Acessos e ações de administração da redação, sem conteúdo (W09, regra 8). Não inclui `acesso_negado` (seção 4.3). |
 | `ia-config` | L | sim | — | — | — | — | No modo `piloto`: provedor, modelo e a chave da própria redação (presença e quatro últimos caracteres). |
 | `ia-config-salvar` | A | sim | — | — | — | — | No modo `piloto`: só grava ou remove a chave da própria redação, e pede a senha. Provedor e modelo da instalação são do operador. Nos modos locais, como hoje. |
-| `ambiente` | L | sim | — | sim | — | — | No modo `piloto`, sem caminhos do servidor. |
+| `ambiente` | L | sim | — | sim | — | — | No modo `piloto`, sem caminhos do servidor. `ferramentas_em_curso` (apuração, conversa e há quantos segundos, de cada consulta aos documentos que ainda roda; é o que segura um apagamento definitivo) vai só ao dono, e no modo `piloto` a ninguém: lá quem opera lê o registro do servidor. |
 | `codex-status` | L | sim | sim | sim | sim | sim | Estado da conexão com o provedor; não leva dado de redação. |
 | `codex-desligar` | A | sim | — | — | — | — | Só nos modos locais. No `piloto`, recusado a todos (`servico_nao_encerravel`), como hoje. |
 
