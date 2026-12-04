@@ -44,7 +44,8 @@ cobre as linhas até ela, não as que vêm depois) e a ``ponta`` que ela guarda 
 ativação não é percebido, e o reescrito antes dela só se a ficha não for refeita junto. Quem reescreve também a ficha e o livro, e reinicia, faz o sistema aceitar
 o que está no disco como ponto de partida; o mesmo vale se ``casos/<caso>`` sair do lugar por um instante, com uma leitura no meio: o processo esquece a cadeia
 (``_carregar`` descarta o cache de um caso que não existe), o que equivale a reiniciar. (3) Uma linha de ``reconciliacao`` acrescentada à mão, com a sequência
-seguinte, é aceita como a do operador: o livro a **mostra**, não a distingue.
+seguinte, é aceita como a do operador: o livro a **mostra**, não a distingue. Ela legaliza o acréscimo, não a troca: o evento que o livro tinha visto antes
+de cada reconciliação continua conferido.
 """
 from __future__ import annotations
 
@@ -139,7 +140,7 @@ class Livro:
     def __init__(self):
         self.proxima = 1                  # número da próxima linha
         self.ultimo_hash = None           # sha256 da última linha (sem o \n)
-        self.registros: dict[tuple, dict] = {}   # (c, r) -> {s, h, n}: o último evento confirmado, atestado ou reconciliado
+        self.registros: dict[tuple, dict] = {}   # (c, r) -> {s, h, n[, ancoras]}: o último evento confirmado, atestado ou reconciliado
         self.abertas: dict[int, dict] = {}       # n da intenção -> {c, r, s, h}: intenções sem confirmação nem abandono
         self.ativacao = None              # a linha de ativação, se houver
         self.quebrado = None              # {linha, detalhe} na primeira linha que não confere; nada depois dela vale
@@ -205,18 +206,28 @@ class Livro:
             self.abertas[linha['n']] = {k: linha[k] for k in ('c', 'r', 's', 'h')}
         elif tipo == 'confirmacao':
             aberta = self.abertas.pop(linha['de'])
-            self.registros[(aberta['c'], aberta['r'])] = {'s': aberta['s'], 'h': aberta['h'], 'n': linha['de']}
+            self._registrar(aberta['c'], aberta['r'], aberta['s'], aberta['h'], linha['de'])
         elif tipo == 'abandono':
             aberta = self.abertas.pop(linha['de'])
             self.abandonos.append({'n': linha['n'], 'c': aberta['c'], 'r': aberta['r'], 's': aberta['s'], 'por': linha['por']})
         elif tipo in ('atestado', 'reconciliacao'):
-            self.registros[(linha['c'], linha['r'])] = {'s': linha['s'], 'h': linha['h'], 'n': linha['n']}
+            self._registrar(linha['c'], linha['r'], linha['s'], linha['h'], linha['n'], reconciliado=tipo == 'reconciliacao')
             if tipo == 'reconciliacao':
                 self.reconciliacoes.append({'n': linha['n'], 'c': linha['c'], 'r': linha['r'], 's': linha['s'], 'por': linha['por']})
         elif tipo == 'ativacao':
             self.ativacao = {**{k: linha[k] for k in ('n', 'em', 'por', 'registros', 'conjunto')}, 'hash': _sha(bruto)}
         self.proxima = linha['n'] + 1
         self.ultimo_hash = _sha(bruto)
+
+    def _registrar(self, c, r, s, h, n, reconciliado=False) -> None:
+        """O último evento que o livro viu do registro. A reconciliação guarda também o ``{s, h}`` de antes dela, uma **âncora** (R2 da Coruja): a linha
+        de reconciliação posta à mão com a sequência seguinte legaliza o acréscimo, não a troca do que o livro tinha visto, e ``conferir`` abre também o
+        evento da âncora. As âncoras ficam no registro para sempre: uma gravação depois da reconciliação não as tira."""
+        anterior = self.registros.get((c, r))
+        ancoras = list(anterior.get('ancoras', ())) if anterior else []
+        if reconciliado and anterior is not None:
+            ancoras.append({'s': anterior['s'], 'h': anterior['h']})
+        self.registros[(c, r)] = {'s': s, 'h': h, 'n': n, **({'ancoras': ancoras} if ancoras else {})}
 
     def consumir(self, dados: bytes, inicio: int) -> int:
         """Lê as linhas completas de ``dados[inicio:]``; devolve onde parou (a cauda sem \\n não conta). Para na primeira linha que não confere."""
@@ -595,14 +606,19 @@ def _problema(c, r, problema, gravidade, detalhe=''):
     return {'colecao': c, 'id': r, 'problema': problema, 'gravidade': gravidade, 'detalhe': detalhe}
 
 
-def _avaliar(c, r, n, sha_do_ultimo, confirmado, aberta):
+def _avaliar(c, r, n, sha_do_ultimo, confirmado, aberta, sha_do_evento=None):
     """A parte de um registro: ``n`` eventos no disco, ``sha_do_ultimo()`` o hash do último deles (só pedido quando a conta precisa dele),
-    ``confirmado`` o que o livro viu ({s, h}) e ``aberta`` a intenção em aberto ({s, h}) ou None. Devolve a lista de problemas."""
+    ``confirmado`` o que o livro viu ({s, h}, e as âncoras de reconciliação) e ``aberta`` a intenção em aberto ({s, h}) ou None. ``sha_do_evento(k)``: o hash
+    do evento k (de 1), para as âncoras. Devolve a lista de problemas."""
     feitos = confirmado['s'] if confirmado else 0
     if confirmado and n == 0:
         return [_problema(c, r, 'registro_ausente', 'adulteracao', 'a pasta do registro sumiu')]
     if confirmado and n < feitos:
         return [_problema(c, r, 'evento_retirado', 'adulteracao', f'o livro viu {feitos} evento(s); há {n}')]
+    for ancora in (confirmado or {}).get('ancoras', ()) if sha_do_evento is not None else ():
+        if sha_do_evento(ancora['s']) != ancora['h']:
+            return [_problema(c, r, 'evento_diferente', 'adulteracao',
+                              f'o evento {ancora["s"]}, que o livro viu antes de uma reconciliação, não é o mesmo')]
     if aberta:
         if n == aberta['s']:
             if sha_do_ultimo() == aberta['h']:
@@ -643,15 +659,16 @@ class Conferencia:
         aberta = next((v for v in self._livro.abertas.values() if v['c'] == colecao and v['r'] == identificador), None)
         return (dict(confirmado) if confirmado else None), (dict(aberta) if aberta else None)
 
-    def registro(self, colecao: str, identificador: str, eventos: int, sha_do_ultimo) -> list[dict]:
-        """Um registro que **o chamador já leu**: ``eventos`` no disco e o hash do último (valor ou função sem argumentos), sem abrir arquivo."""
+    def registro(self, colecao: str, identificador: str, eventos: int, sha_do_ultimo, sha_do_evento=None) -> list[dict]:
+        """Um registro que **o chamador já leu**: ``eventos`` no disco e o hash do último (valor ou função sem argumentos), sem abrir arquivo.
+        ``sha_do_evento(k)``: o hash do evento k (de 1), pedido só num registro reconciliado, para as âncoras (R2); sem ela, as âncoras não se conferem."""
         if not self.ativo:
             return []
         dado = sha_do_ultimo if callable(sha_do_ultimo) else (lambda: sha_do_ultimo)
         with _MEMO:
             confirmado, aberta = self._do_registro(colecao, identificador)
         try:
-            return _avaliar(colecao, identificador, eventos, dado, confirmado, aberta)
+            return _avaliar(colecao, identificador, eventos, dado, confirmado, aberta, sha_do_evento)
         except OSError:
             return [_problema(colecao, identificador, 'evento_ilegivel', 'adulteracao', 'o último evento do registro não pôde ser lido')]
 
@@ -726,7 +743,8 @@ def _conferir_uma_vez(root: Path, caso, usar_cache: bool = True, mecanismos=None
             conhecidos = {r for (c, r) in conferencia._livro.registros if c == nome} | {v['r'] for v in conferencia._livro.abertas.values() if v['c'] == nome}
         for r in sorted(conhecidos):
             eventos = _eventos(no_disco[r]) if r in no_disco else []
-            achados += conferencia.registro(nome, r, len(eventos), (lambda e=eventos: _sha_do_arquivo(e[-1])))
+            achados += conferencia.registro(nome, r, len(eventos), (lambda e=eventos: _sha_do_arquivo(e[-1])),
+                                            (lambda k, e=eventos: _sha_do_arquivo(e[k - 1])))
         for r in sorted(set(no_disco) - conhecidos):
             if _eventos(no_disco[r]):
                 achados.append(_problema(nome, r, 'registro_sem_linha', 'adulteracao', 'o livro não conhece este registro'))

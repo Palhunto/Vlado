@@ -1,6 +1,7 @@
 """Ressalvas do livro de registros (P66) que não eram barra: o parecer da Coruja sobre 28ef041 a 049f6e6 (R4, R7, R1, R2, N1 a N4)."""
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 import sys
@@ -174,6 +175,38 @@ class AtualizarPorCimaDaTrocaTest(test_livro_origens.Base):
         protegidos, d = self.protecao()
         self.assertTrue(d['todos'], 'a acusação fica')
         self.assertLessEqual(self.todos, protegidos)
+
+
+class ReconciliacaoAMaoTest(test_livro_registros.Base):
+    """R2: a linha de reconciliação posta à mão legaliza o acréscimo, não a troca do que o livro tinha visto: o evento de antes dela segue conferido."""
+
+    def reconciliar_a_mao(self, r, s, h):
+        ponta = livro.ponta(self.root, CASO)
+        linha = {'n': ponta['linhas'] + 1, 'tipo': 'reconciliacao', 'em': '2026-12-04T00:00:00', 'a': ponta['hash'], 'c': 'falso', 'r': r, 's': s,
+                 'h': h, 'por': 'operador'}
+        with open(self.caminho(), 'ab') as arquivo:
+            arquivo.write(livro._serializar(linha) + b'\n')
+
+    def test_trocar_o_evento_visto_e_reconciliar_um_novo_a_mao_continua_acusado(self):
+        r = _id()
+        self.gravar(r, 1, 'x').write_bytes(self.conteudo('trocado'))
+        segundo = self.arquivo(r, 2)
+        segundo.write_bytes(self.conteudo('acrescentado, encadeado ao trocado'))
+        self.reconciliar_a_mao(r, 2, hashlib.sha256(segundo.read_bytes()).hexdigest())
+        self.assertEqual(self.problemas(), [('evento_diferente', 'adulteracao')])
+        self.gravar(r, 3, 'z')  # uma gravação depois da reconciliação (o anterior é o 2, que ela pôs no livro) não tira a âncora
+        self.assertEqual(self.problemas(), [('evento_diferente', 'adulteracao')])
+
+    def test_a_reconciliacao_sem_troca_confere_e_guarda_a_ancora(self):
+        r = _id()
+        self.gravar(r, 1, 'x')
+        segundo = self.arquivo(r, 2)
+        segundo.write_bytes(self.conteudo('de uma versão antiga'))  # evento sem linha: o que a reconciliação do operador aceita
+        self.assertEqual(self.problemas(), [('evento_sem_linha', 'adulteracao')])
+        self.reconciliar_a_mao(r, 2, hashlib.sha256(segundo.read_bytes()).hexdigest())
+        self.assertEqual(self.problemas(), [])
+        registro = livro._carregar(self.caminho())[0].registros[('falso', r)]
+        self.assertEqual(registro['ancoras'], [{'s': 1, 'h': hashlib.sha256(self.conteudo('x')).hexdigest()}])
 
 
 if __name__ == '__main__':
