@@ -2563,8 +2563,39 @@ class Conversas:
 
     def ferramenta(self, identifier, args):
         ctx = self._presente(identifier)
+        run = ctx.get('run')  # the round the call writes in: the context may have another one, or be gone, when it ends
         with self._em_ferramenta(ctx['meta']['caso'], identifier), ctx['tool_lock']:
-            return self._ferramenta(identifier, args)
+            try:
+                return self._ferramenta(identifier, args)
+            finally:
+                self._fechar_tardia(identifier, run)  # still in the count: the definitive deletion waits for it too
+
+    def _fechar_tardia(self, identifier, run):
+        """The closing point of a tool call that ends with no execution of its round in course (V7 of the Tranca, measured
+        04/12/2026). A slow query outlives the execution that asked for it, and what it then writes in its round (its
+        output and the query's record, NOVO files) waited for a closing point that never came: the end's had passed, a new
+        question closes its own round only, and the Mesa closes none when it stops. They stayed in the list until the
+        process ended, and a power loss right after could leave zeros in a round that had ended. So the call closes them
+        itself: the round's new files reach the disk, and, with the conversation there and nothing in course in it, its
+        closing point too, for the event the call left in it. A call that ends with the execution of its round in course
+        costs nothing here (the stage's closing point, or the end's, comes after it); nor does one that left nothing
+        waiting (refused, or failed before its first write). Never raises: it runs where the call ends, and would hide
+        what the call returned or raised; a failure goes to the server's log, type and errno only, and what could not be
+        flushed keeps waiting (a resumption of the round closes it)."""
+        if not run:
+            return
+        try:
+            with self.lock:
+                ctx = self.contexts.get(identifier)
+                parada = ctx is not None and not ctx.get('busy') and ctx['meta'].get('estado') not in ACTIVE
+                outra = ctx is None or ctx.get('run') != run
+            if not (parada or outra) or not comum.fechar(run):
+                return
+            if parada:
+                self._fechar(identifier)
+        except Exception as exc:  # noqa: BLE001
+            log.warning('Ponto de fecho da chamada de ferramenta tardia não gravado na conversa %s (%s).', identifier,
+                        comum.descrever_excecao(exc))
 
     def _ferramenta(self, identifier, args):
         if not isinstance(args, dict):

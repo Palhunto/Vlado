@@ -6,14 +6,24 @@ definitivo recusa enquanto ela está na conta do gerenciador; passada a conta, e
 da mesma conversa espera a vez fora da conta (N1). As duas encontram a conversa fora do gerenciador: são descartadas com uma
 linha no registro do servidor, sem exceção, sem gravar nada no lugar do que foi apagado e sem mandar nada ao modelo. O ponto de
 fecho em curso nesse instante não tem mais o que fechar e não registra falha, e o que esperava fecho debaixo do que foi apagado
-é esquecido. Casos sintéticos, o gerenciador de conversas de verdade e um provedor simulado; sem modelo, rede ou navegador.
+é esquecido.
+
+A consulta que termina depois do fim da execução, com a conversa no lugar ou fora da memória (V7 da Tranca, medida em
+04/12/2026): a saída dela e o registro da consulta esperavam um ponto de fecho que não vinha mais. A chamada que termina sem
+execução em curso na rodada dela fecha ela mesma o que gravou, ainda dentro da conta das ferramentas; a que termina com a
+execução em curso não ganha fsync nenhum.
+
+Casos sintéticos, o gerenciador de conversas de verdade e um provedor simulado; sem modelo, rede ou navegador.
 """
+from contextlib import contextmanager
 import errno
+import json
 import os
 from pathlib import Path
 import sys
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -78,6 +88,8 @@ class ChamadaTardiaTest(unittest.TestCase):
         gancho = patch.object(threading, 'excepthook', lambda args: self.mortes.append(repr(args.exc_value)))
         gancho.start()
         self.addCleanup(gancho.stop)  # the last cleanup to run: the manager's threads end before it
+        # After the manager closed and the folder left: what a test leaves waiting on purpose does not stay in the process.
+        self.addCleanup(lambda: comum.esquecer_pendentes(self.root))
         base.FerramentaEmCursoTest.setUp(self)
 
     def fim(self, identificador):
@@ -113,6 +125,53 @@ class ChamadaTardiaTest(unittest.TestCase):
         self.assertEqual(self.mortes, [])
         self.assertTrue(chegou, f'O pedido {numero} ficou sem resposta.')
         return next(m for m in rpc.sent if m['id'] == numero)
+
+    @contextmanager
+    def espias(self):
+        """What the closing points do meanwhile. ``fechados``: each ``comum.fechar``, with the folder and how many NOVO files
+        it took to the disk; ``na_conta``: whether a tool call was in the manager's count at each of them;
+        ``sincronizados``: each eventos.jsonl flushed, with the type of its last event then; ``conversas``: each closing
+        point of a conversation, by its id."""
+        visto = SimpleNamespace(fechados=[], na_conta=[], sincronizados=[], conversas=[])
+        fechar, sincronizar, da_conversa = comum.fechar, comum.sincronizar, self.manager._fechar
+
+        def fechar_e_anotar(pasta):
+            visto.na_conta.append(bool(self.manager.ferramentas))
+            quantos = fechar(pasta)
+            visto.fechados.append((Path(pasta), quantos))
+            return quantos
+
+        def sincronizar_e_anotar(caminho):
+            linhas = Path(caminho).read_text(encoding='utf-8').splitlines() if Path(caminho).is_file() else []
+            visto.sincronizados.append((Path(caminho), json.loads(linhas[-1])['tipo'] if linhas else None))
+            return sincronizar(caminho)
+
+        def da_conversa_e_anotar(identificador, *args, **kwargs):
+            visto.conversas.append(identificador)
+            return da_conversa(identificador, *args, **kwargs)
+        with patch.object(comum, 'fechar', fechar_e_anotar), patch.object(comum, 'sincronizar', sincronizar_e_anotar), \
+                patch.object(self.manager, '_fechar', da_conversa_e_anotar):
+            yield visto
+
+    def parada_com_pedido_vivo(self, entrou, numero):
+        """A question whose slow search, asked by the provider, is still running after the execution ended, with the closing
+        point of that end done: (the conversation's id, its folder, its round's)."""
+        identificador = self.perguntar()
+        conversa, rodada = self.pastas(identificador)
+        self.manager.rpc.emit('item/tool/call', {**PEDIDO, 'callId': f'c{numero}'}, request=numero)
+        self.assertTrue(entrou.acquire(timeout=30), 'A busca não começou.')
+        self.manager.cancelar(identificador)
+        self.assertNotIn(self.fim(identificador)['estado'], ACTIVE)
+        self.assertEqual(pendentes_sob(rodada), [])  # the closing point of the end took what there was
+        return identificador, conversa, rodada
+
+    def complementar(self, identificador):
+        """Another question in the same conversation, in course: its new round."""
+        self.manager.perguntar({'caso': 'alpha', 'conversa': identificador, 'pergunta': 'Complemento técnico sintético.'})
+        meta = lambda: self.manager.contexts[identificador]['meta']
+        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ACTIVE)
+        self.assertEqual(meta()['estado'], 'executando', meta().get('situacao'))
+        return self.manager.contexts[identificador]['run']
 
     def nada_no_lugar(self, *pastas):
         for pasta in pastas:
@@ -152,7 +211,13 @@ class ChamadaTardiaTest(unittest.TestCase):
             soltar.set()
             self.assertTrue(baixou.wait(30), 'A primeira chamada não terminou.')
             self.assertEqual(self.manager.ferramentas, {})
-            self.assertTrue(pendentes_sob(rodada))  # what the first call wrote after the closing point of its turn's end
+            # What the first call wrote after the closing point of its turn's end, the call closed itself (V7). What a
+            # closing point that failed leaves waiting (``comum.fechar`` puts it back) has no other one to come either.
+            self.assertEqual(pendentes_sob(rodada), [])
+            sobra = rodada / 'saidas' / 'codex_ferramenta_0001.json'
+            self.assertTrue(sobra.is_file())
+            comum.pendente_de_fecho(sobra)
+            self.assertEqual(pendentes_sob(rodada), [os.path.abspath(sobra)])
             with self.assertLogs('vlado.conversas', 'WARNING') as registro:
                 self.assertEqual(self.apagar(item)['estado'], 'apagado')
                 self.assertEqual(pendentes_sob(rodada), [])  # no closing point of it ever comes: forgotten by the deletion
@@ -254,12 +319,16 @@ class ChamadaTardiaTest(unittest.TestCase):
             with self.manager.lock:
                 self.assertTrue(self.manager._descartavel(self.manager.contexts[identificador]))  # nothing in course, it says
                 del self.manager.contexts[identificador]
-            with self.assertLogs('vlado.conversas', 'WARNING') as registro:
+            with self.espias() as visto, self.assertLogs('vlado.conversas', 'WARNING') as registro:
                 soltar.set()
                 self.assertEqual(self.resposta(51)['result'], DESCARTADA)
         self.assertEqual(len(registro.output), 1, registro.output)
         self.assertIn(LINHA.format(identificador), registro.output[0])
         self.assertIn('A chamada tinha falhado (KeyError).', registro.output[0])  # it had no context to record its event in
+        # V7: discarded, and what it wrote in its round (its output and the query's record) reaches the disk all the same,
+        # with the call still in the count; the conversation is not in the manager, and has no closing point to make.
+        self.assertEqual((visto.fechados, visto.na_conta, visto.conversas), ([(rodada, 2)], [True], []))
+        self.assertEqual(pendentes_sob(rodada), [])
         esperar(lambda: not self.manager.ferramentas, 30, 'A conta das ferramentas não baixou.')
         self.assertEqual(self.mortes, [])
         self.assertTrue((conversa / 'conversa.json').is_file())  # out of memory, not deleted: it opens again from the disk
@@ -293,6 +362,136 @@ class ChamadaTardiaTest(unittest.TestCase):
         self.assertEqual(self.manager.ferramentas, {})
         self.assertFalse((self.root / 'conversas' / ausente).exists())
         self.assertEqual(self.mortes, [])
+
+    # --- the closing point of the late call (V7) -------------------------------------------------------------------------
+
+    def test_chamada_que_termina_depois_do_fim_da_execucao_fecha_o_que_gravou_e_a_conversa(self):
+        """The conversation is in the manager, its execution ended, and the search ends after that: what it writes waited
+        for a closing point that never came (the end's had passed, and a new question closes its own round only)."""
+        with self.busca_lenta() as (entrou, soltar):
+            identificador, conversa, rodada = self.parada_com_pedido_vivo(entrou, 71)
+            with self.espias() as visto, self.assertNoLogs('vlado.conversas', 'WARNING'):
+                soltar.set()
+                resposta = self.resposta(71)['result']
+        self.assertTrue(resposta['success'])  # the conversation is in its place: the call is answered as before
+        self.assertTrue((rodada / 'saidas/codex_ferramenta_0001.json').is_file())
+        self.assertEqual(len(list((rodada / 'saidas/consultas_sqlite').glob('*.json'))), 1)
+        # The call's own closing point takes the two to the disk; then the conversation's, which finds nothing left of them.
+        self.assertEqual(visto.fechados, [(rodada, 2), (rodada, 0)])
+        self.assertEqual(visto.na_conta, [True, True])  # in the count: the definitive deletion refuses until it is done
+        self.assertEqual(visto.conversas, [identificador])
+        self.assertEqual(visto.sincronizados, [(conversa / 'eventos.jsonl', 'ferramenta')])  # the event the call left
+        self.assertEqual(pendentes_sob(rodada), [])
+        for corrente in (conversa / 'conversa.json', rodada / 'saidas/codex_fluxo_estado.json'):
+            self.assertEqual(comum.copia_de_fecho(corrente).read_bytes(), corrente.read_bytes(), corrente.name)
+        self.assertEqual(self.manager.ferramentas, {})
+        self.assertEqual(self.mortes, [])
+
+    def test_chamada_que_termina_dentro_de_outra_rodada_fecha_a_rodada_dela_e_nao_a_conversa(self):
+        """The person asks again while the search of the round before is still running, and it ends inside the new round:
+        the execution in course closes the conversation at its own points, and the old round has none to come."""
+        with self.busca_lenta() as (entrou, soltar):
+            identificador, conversa, rodada = self.parada_com_pedido_vivo(entrou, 72)
+            nova = self.complementar(identificador)
+            self.assertNotEqual(nova, rodada)
+            with self.espias() as visto:
+                soltar.set()
+                self.resposta(72)
+        self.assertEqual((visto.fechados, visto.na_conta), ([(rodada, 2)], [True]))
+        self.assertEqual(visto.conversas, [])
+        self.assertEqual(pendentes_sob(rodada), [])
+        self.assertEqual(self.mortes, [])
+
+    def test_chamada_que_termina_com_a_execucao_em_curso_nao_ganha_ponto_de_fecho(self):
+        """The call of every day: the stage's closing point, or the end's, comes after it. No fsync of its own."""
+        identificador = self.perguntar()
+        conversa, rodada = self.pastas(identificador)
+        with self.espias() as visto:
+            self.manager.rpc.emit('item/tool/call', {**PEDIDO, 'callId': 'c1'}, request=73)
+            self.assertTrue(self.resposta(73)['result']['success'])
+        self.assertEqual((visto.fechados, visto.sincronizados, visto.conversas), ([], [], []))
+        self.assertEqual(len(pendentes_sob(rodada)), 2)  # its output and the query's record wait for the stage's
+        self.manager.cancelar(identificador)
+        self.assertNotIn(self.fim(identificador)['estado'], ACTIVE)
+        self.assertEqual(pendentes_sob(rodada), [])
+
+    def test_chamada_recusada_depois_do_fim_nao_fecha_a_conversa_de_novo(self):
+        """A call that arrives after the end is refused and writes nothing in its round: no closing point for it."""
+        identificador = self.perguntar()
+        conversa, rodada = self.pastas(identificador)
+        self.manager.cancelar(identificador)
+        self.assertNotIn(self.fim(identificador)['estado'], ACTIVE)
+        with self.espias() as visto:
+            self.manager.rpc.emit('item/tool/call', {**PEDIDO, 'callId': 'c1'}, request=74)
+            self.assertFalse(self.resposta(74)['result']['success'])
+        self.assertEqual(visto.fechados, [(rodada, 0)])  # it looked: nothing of its round was waiting
+        self.assertEqual((visto.sincronizados, visto.conversas), ([], []))
+        self.assertEqual(list((rodada / 'saidas').glob('codex_ferramenta_*.json')), [])
+        self.assertEqual(self.mortes, [])
+
+    def tardia_com_fecho_que_falha(self, numero, falha):
+        """The late call whose own closing point fails with ``falha``: (the id, the round, the answer, the log's lines)."""
+        with self.busca_lenta() as (entrou, soltar):
+            identificador, conversa, rodada = self.parada_com_pedido_vivo(entrou, numero)
+            with patch.object(comum, 'fechar', side_effect=falha), self.assertLogs('vlado.conversas', 'WARNING') as registro:
+                soltar.set()
+                resposta = self.resposta(numero)['result']
+        self.assertEqual(self.manager.ferramentas, {})
+        self.assertEqual(self.mortes, [])
+        return identificador, rodada, resposta, registro.output
+
+    def test_ponto_de_fecho_tardio_que_o_disco_recusa_nao_esconde_a_resposta_e_diz_o_erro_sem_o_caminho(self):
+        falha = OSError(errno.EIO, 'Input/output error', str(self.root / 'execucoes/alpha/arquivo_sintetico.json'))
+        identificador, rodada, resposta, linhas = self.tardia_com_fecho_que_falha(75, falha)
+        self.assertTrue(resposta['success'])  # what the call returned goes to the provider all the same
+        self.assertEqual(linhas, ['WARNING:vlado.conversas:Ponto de fecho da chamada de ferramenta tardia não gravado na '
+                                  f'conversa {identificador} (OSError (EIO)).'])
+        self.assertEqual(len(pendentes_sob(rodada)), 2)  # still waiting: a resumption of the round closes them
+
+    def test_ponto_de_fecho_tardio_que_falha_por_outro_erro_tambem_nao_levanta(self):
+        identificador, rodada, resposta, linhas = self.tardia_com_fecho_que_falha(76, RuntimeError('falha sintética'))
+        self.assertTrue(resposta['success'])
+        self.assertEqual(linhas, ['WARNING:vlado.conversas:Ponto de fecho da chamada de ferramenta tardia não gravado na '
+                                  f'conversa {identificador} (RuntimeError: falha sintética).'])
+
+    def test_quem_fecha_o_que_ao_fim_da_chamada(self):
+        """The decision of the late closing point, row by row, on a conversation whose execution ended: the round the call
+        wrote in is closed by the call unless an execution of that same round is in course, and the conversation only when
+        it is in the manager with nothing in course."""
+        identificador = self.perguntar()
+        conversa, rodada = self.pastas(identificador)
+        self.manager.cancelar(identificador)
+        self.assertNotIn(self.fim(identificador)['estado'], ACTIVE)
+        contexto, espera = self.manager.contexts[identificador], rodada / '00_pergunta_original.md'
+        self.assertTrue(espera.is_file())
+        encerrada, outra = contexto['meta']['estado'], rodada.with_name('rodada_sintetica_de_depois')
+        linhas = [  # busy, the state and the round of the context -> what comum.fechar took, and the conversations closed
+            ('parada na mesma rodada', False, encerrada, rodada, [(rodada, 1), (rodada, 0)], [identificador]),
+            ('ocupada na mesma rodada', True, encerrada, rodada, [], []),
+            ('em curso na mesma rodada', False, 'executando', rodada, [], []),
+            ('em curso em outra rodada', True, 'executando', outra, [(rodada, 1)], []),
+            ('parada em outra rodada', False, encerrada, outra, [(rodada, 1), (outra, 0)], [identificador]),
+            ('parada e sem rodada', False, encerrada, None, [(rodada, 1)], [identificador]),
+        ]
+        for nome, ocupada, estado, do_contexto, fechados, conversas in linhas:
+            with self.subTest(linha=nome):
+                comum.pendente_de_fecho(espera)  # what the call left waiting in its round
+                with patch.dict(contexto, {'busy': ocupada, 'run': do_contexto}), \
+                        patch.dict(contexto['meta'], {'estado': estado}), self.espias() as visto:
+                    self.manager._fechar_tardia(identificador, rodada)
+                self.assertEqual((visto.fechados, visto.conversas), (fechados, conversas))
+        with self.subTest(linha='fora do gerenciador'):
+            comum.pendente_de_fecho(espera)
+            with patch.dict(self.manager.contexts), self.espias() as visto:
+                del self.manager.contexts[identificador]
+                self.manager._fechar_tardia(identificador, rodada)
+            self.assertEqual((visto.fechados, visto.conversas), ([(rodada, 1)], []))
+        self.assertEqual(pendentes_sob(rodada), [])
+
+    def test_chamada_sem_rodada_nao_tem_o_que_fechar(self):
+        with self.espias() as visto, self.assertNoLogs('vlado.conversas', 'WARNING'):
+            self.manager._fechar_tardia('f' * 32, None)
+        self.assertEqual((visto.fechados, visto.conversas), ([], []))
 
     # --- the closing point -----------------------------------------------------------------------------------------------
 
