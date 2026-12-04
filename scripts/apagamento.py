@@ -69,6 +69,8 @@ VOLTA_NA_PARTIDA = ('Não foi possível apagar (arquivo em uso ou sem permissão
                     'reinicie a Mesa.')
 LEITURA_FALHOU = ('Falha ao ler arquivos do servidor: não deu para conferir se há um apagamento pela metade. Nada foi feito. '
                   'Tente de novo; se continuar, avise quem opera o Vlado.')
+FERRAMENTA_EM_CURSO = ('Nada foi apagado: uma análise desta apuração já parou, mas a última consulta dela aos documentos ainda está '
+                       'terminando. Aguarde alguns instantes e tente de novo. Se continuar, avise quem opera o Vlado.')
 PENDENTE = ('Um apagamento definitivo desta apuração ficou pela metade, e até ele se resolver não é possível restaurar nem '
             'apagar este item. Feche os programas que usem esses arquivos e reinicie a Mesa. Se depois de reiniciar continuar, '
             'quem opera o Vlado precisa conferir a quarentena')
@@ -301,6 +303,16 @@ def _ativo(root: Path, item: dict, gerenciador, ativa) -> bool:
         if relacionado and (ctx.get('busy') or meta.get('estado') in ESTADOS_ATIVOS):
             return True
     return False
+
+
+def _ferramentas_em_curso(item: dict, gerenciador) -> list:
+    """The tool calls of the item's case that are still running (``Conversas.ferramentas_em_curso``). A slow search goes on
+    after its turn ended, when neither ``busy`` nor the state shows it, and what it writes next would land in what is being
+    deleted (A3 of the Tranca). The same reach as ``_ativo``: for a conversation, its own calls; for a case or a loose
+    round, those of any conversation of the case. Without a manager (the command line) there is none to see."""
+    if gerenciador is None:
+        return []
+    return gerenciador.ferramentas_em_curso(item['caso'], item['conversa'] if item['tipo'] == 'conversa' else None)
 
 
 def _atualizar_registros(root: Path, item: dict) -> None:
@@ -1204,6 +1216,14 @@ def apagar(root, identificador: str, confirmacao: str, *, quem: str, gerenciador
         conferir_sem_pendencia(root, item)
         if _ativo(root, item, gerenciador, ativa):
             raise ValueError('Há uma execução em andamento. Cancele-a e aguarde o encerramento antes de apagar definitivamente.')
+        em_curso = _ferramentas_em_curso(item, gerenciador)
+        if em_curso:
+            # Refused at once, never waited for: the call that ends writes inside the item, and the confirmation given would
+            # no longer hold. The log is for whoever operates the Mesa: a call that never ends asks for a restart.
+            for chamada in em_curso:
+                log.warning('Apagamento definitivo %s recusado: ferramenta em curso na conversa %s (apuração %s) há %d s.',
+                            item['id'], chamada['conversa'], chamada['caso'], chamada['segundos'])
+            raise ValueError(FERRAMENTA_EM_CURSO)
         atual = alcance(root, identificador)
         if not hmac.compare_digest(atual['confirmacao'], confirmacao):
             raise ValueError('O conteúdo do item mudou desde a conferência. Revise o alcance e confirme novamente.')

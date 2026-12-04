@@ -18,6 +18,8 @@ const ALCANCE = {item: {id: ITEM.id, tipo: 'conversa', caso: 'alfa', titulo: 'Co
   confirmacao: 'f'.repeat(64)};
 const SUCESSO = {estado: 'apagado', item: ALCANCE.item, categorias: ALCANCE.categorias, totais: ALCANCE.totais};
 const QUARENTENA = 'Parte do item não pôde ser removida agora e volta à lixeira na próxima partida da Mesa. Até lá, não restaure nem apague este item de novo.';
+// apagamento.FERRAMENTA_EM_CURSO: the person waits and presses the same button again, so the dialog must stay as it is.
+const FERRAMENTA_EM_CURSO = 'Nada foi apagado: uma análise desta apuração já parou, mas a última consulta dela aos documentos ainda está terminando. Aguarde alguns instantes e tente de novo. Se continuar, avise quem opera o Vlado.';
 
 // Every lixeira call can be held open to observe the in-flight state. The trash list follows what the server "deleted".
 function abrir({idioma = 'pt', apagar = () => SUCESSO, alcance = () => structuredClone(ALCANCE), modo = 'local'} = {}) {
@@ -175,7 +177,7 @@ test('conteúdo alterado desde a conferência recarrega o alcance, limpa o campo
 });
 
 test('outra recusa fica no diálogo, com o texto inteiro do servidor, e libera os botões; o texto da quarentena não é trocado', async () => {
-  for (const recusa of ['Há uma execução em andamento. Cancele-a e aguarde o encerramento antes de apagar definitivamente.', QUARENTENA]) {
+  for (const recusa of ['Há uma execução em andamento. Cancele-a e aguarde o encerramento antes de apagar definitivamente.', FERRAMENTA_EM_CURSO, QUARENTENA]) {
     const {mesa, liberar} = await abrirDialogo({apagar: () => { throw new Error(recusa); }});
     await liberar();
     digitar(mesa, 'conversa velha');

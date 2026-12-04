@@ -834,6 +834,7 @@ window.VLADO_I18N_EN = {
     "Digite o nome do item exatamente como mostrado para confirmar.": "Type the item’s name exactly as shown to confirm.",
     "O conteúdo do item mudou desde a conferência. Revise o alcance e confirme novamente.": "The item’s contents changed since you checked. Review the scope and confirm again.",
     "Há uma execução em andamento. Cancele-a e aguarde o encerramento antes de apagar definitivamente.": "A run is in progress. Cancel it and wait for it to stop before deleting permanently.",
+    "Nada foi apagado: uma análise desta apuração já parou, mas a última consulta dela aos documentos ainda está terminando. Aguarde alguns instantes e tente de novo. Se continuar, avise quem opera o Vlado.": "Nothing was deleted: an analysis of this investigation has already stopped, but its last query of the documents is still finishing. Wait a moment and try again. If it goes on, tell whoever operates Vlado.",
     "Só é possível apagar definitivamente um item que está na lixeira.": "Only an item that is in the trash can be deleted permanently.",
     "Não foi possível apagar tudo (arquivo em uso ou sem permissão). O item continua na lixeira; feche programas que usem esses arquivos e tente de novo.": "Could not delete everything (a file is in use or access was denied). The item stays in the trash; close any program using those files and try again.",
 
@@ -2832,6 +2833,7 @@ window.VLADO_I18N_EN = {
     item_fora_da_lixeira: "This item is no longer in the trash. Refresh the list.",
     lixeira_id_invalido: "Invalid trash item. Refresh the list.",
     conversa_ilegivel: "Nothing was deleted: there is a saved conversation that cannot be read, and without reading it there is no way to know what another conversation still uses. Close the programs using those files and try again. If it goes on, whoever operates Vlado has to see in the server log which one it is, recover it from a backup or move it out of the data folder.",
+    ferramenta_em_curso: "Nothing was deleted: an analysis of this investigation has already stopped, but its last query of the documents is still finishing. Wait a moment and try again. If it goes on, tell whoever operates Vlado.",
     apagamento_incompleto: "Some files could not be deleted (in use or no permission). Close them and try again.",
     apagamento_em_conflito: "It could not be deleted, and the place of part of the item was taken before it came back. The original is kept, nothing was deleted, and the item stays pending until a person decides. Tell the administration.",
     apagamento_confirmado: "The deletion was confirmed and cannot be undone, but it could not be finished now: it is finished the next time the Mesa starts. Until then the item shows as pending in the trash and cannot be restored.",

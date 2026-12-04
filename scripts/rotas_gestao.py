@@ -70,7 +70,14 @@ class RotasGestao:
 
     def _gestao(self, operation, data, principal, concedido=None):
         if operation == 'ambiente':
-            return self.server.ambiente
+            # The diagnostic the screen prints in "Detalhes técnicos". Its live part, the tool calls still running (which
+            # conversation, for how many seconds), is for whoever can restart the Mesa: a call that never ends holds the
+            # definitive deletion of its case (apagamento.FERRAMENTA_EM_CURSO). In the hosted service every newsroom
+            # reaches this operation, so there it stays in the server's log, written at each refused deletion; elsewhere
+            # the gate hands it to the dono only (autorizacao.filtrar).
+            if self.server.modo == 'piloto':
+                return self.server.ambiente
+            return {**self.server.ambiente, 'ferramentas_em_curso': self.server.conversas.ferramentas_em_curso()}
         # In the hosted service the Mesa shows and saves the key of the caller's own newsroom, never the service's.
         # In the local modes the installation has one key, as ever.
         # A caller of the hosted service without a newsroom gets neither: it fails closed, never on the service's key.

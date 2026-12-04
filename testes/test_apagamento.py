@@ -23,6 +23,9 @@ class Gerenciador:
         self.contexts = {}
         self.loaded = set()
 
+    def ferramentas_em_curso(self, caso=None, conversa=None):
+        return []  # o gerenciador de verdade, com ferramenta em curso, está em test_apagamento_ferramenta
+
 
 class ApagamentoTest(unittest.TestCase):
     def setUp(self):
