@@ -5,7 +5,7 @@ from pathlib import Path
 import sqlite3
 import unicodedata
 
-from comum import dentro, escrever_json, ler_json, sha256, pasta_preparacao
+from comum import dentro, escrever_json, ler_json, pedido, sha256, pasta_preparacao
 from indice_sqlite import caminho_rodada
 from registros_achados import (base, carregar, conferir_evidencia, identificador,
                                listar, recibo, trava, NATUREZAS, SUPORTES, DESTINOS)
@@ -110,8 +110,12 @@ def construir(root, caso, rodada, revisao, geracao):
                             'geracao': geracao, 'registros_sha256': origin['registros_sha256'],
                             'snapshot_sha256': data['snapshot_sha256'], 'banco_sha256': sha256(db)}
                 escrever_json(work / 'manifesto.json', manifest, exclusivo=True)
-                if carregar(root, caso, rodada, revisao)[1] != origin:
-                    raise ValueError('Origem alterada durante construção.')
+                # Checked again from scratch, in a new request scope (comum.pedido), as registros_achados.publicar does:
+                # what the first load kept (hashes, the round's inputs, the index, each evidence) does not count here,
+                # so a source changed during construction is still refused here, and not only by a later check.
+                with pedido(novo=True):
+                    if carregar(root, caso, rodada, revisao)[1] != origin:
+                        raise ValueError('Origem alterada durante construção.')
                 destination.parent.mkdir(exist_ok=True)
                 work.rename(destination)
             return recibo(run, 'construir', estado='indexado', **manifest)
