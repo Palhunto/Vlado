@@ -763,9 +763,6 @@ class PortaNaConversaTest(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in (self.root / 'execucoes/alpha').iterdir()), rodadas, 'nada congelou')
         self.assertEqual([(e['camada'], e['categoria']) for e in self.eventos_sem_a_pergunta()], [('b', 'ritmo')])
 
-if __name__ == '__main__':
-    unittest.main()
-
 
 class ClassificadorNoComplementoTest(unittest.TestCase):
     """Coruja on d8a9e47c: a complement copies the first round's registro.json, and its escopo with it (_congelar); the new
@@ -1367,3 +1364,7 @@ class RecusaDoProvedorTest(unittest.TestCase):
                 servidor._executar(thread, 'u1')
                 falha = next(m['params']['turn']['error'] for m in recebidas if m['method'] == 'turn/completed')
                 self.assertEqual({k: falha[k] for k in ('provedor', 'modelo', 'motivo') if k in falha}, esperado)
+
+
+if __name__ == '__main__':
+    unittest.main()
