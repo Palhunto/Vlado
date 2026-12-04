@@ -21,7 +21,7 @@ Exemplos com dados sintéticos (caso `vila_serena`, conversa `c0…`). Valores e
 
 ## 1. Antes de enviar: a operação `codex-estimativa`
 
-Pedida como `codex-listar` (`api('codex-estimativa', {caso, conversa})`). Campos: `caso` (obrigatório) e `conversa` (opcional); outro campo é recusado. Com `conversa` de uma conversa que já tem rodada, a estimativa é do **complemento**; sem ela, de uma **pergunta nova**. A tela pede uma vez, quando a área de pergunta abre, e de novo quando a conversa muda. A resposta não depende do texto digitado.
+Pedida como `codex-listar` (`api('codex-estimativa', {caso, conversa, retomar})`). Campos: `caso` (obrigatório), `conversa` (opcional) e `retomar` (opcional, booleano, só com `conversa`); outro campo é recusado. Com `conversa` de uma conversa que já tem rodada, a estimativa é do **complemento**; sem ela, de uma **pergunta nova**. Com `retomar: true`, é a de "Tentar novamente a partir de «etapa»": só as etapas que faltam, da primeira não aceita em diante (seção 6); uma conversa que não se retoma é recusada com a frase de `codex-retomar`. A tela pede uma vez, quando a área de pergunta abre, e de novo quando a conversa muda. A resposta não depende do texto digitado.
 
 Capacidade: a mesma linha de leitura de `codex-listar` (`caso`, L), e o convidado também, nos casos liberados para ele. Linha em `autorizacao.py`, `rotas_conversa.py` e `CONTRATO_CONTAS.md` 5.11 com o aval do Maestro. A operação entra em `test_rotas_modulos` e `test_matriz_contas`.
 
@@ -33,22 +33,25 @@ Capacidade: a mesma linha de leitura de `codex-listar` (`caso`, L), e o convidad
    "maximo_brl": "1.40",
    "analises_comparadas": 7,
    "modelo": "claude-sonnet-5-5",
+   "modelos": ["claude-sonnet-5-5"],
    "chave": "servico"},
  "aviso": null}
 ```
 
 - `tipo`: `pergunta` ou `complemento`.
 - `base`: `historico` ou `precos`.
-  - **historico**: há pelo menos 3 análises **concluídas** desta apuração, do mesmo tipo e do mesmo modelo, **entre as das conversas que quem pergunta vê em `codex-listar`** (B1 da Coruja sobre 9cbfcea, decisão do Maestro): a equipe e o leitor, a apuração inteira; o convidado, só as conversas dele. Assim a faixa nunca entrega o custo exato da análise de outra pessoa. A faixa vai do percentil 25 ao 75 do custo das últimas 20, com interpolação linear. `analises_comparadas` diz quantas entraram (de 3 a 20).
-  - **precos**: sem histórico suficiente. A faixa vai do custo de `estimativa_minima_tokens` (aos preços sem cache, como a recusa de hoje) ao de `estimativa_tipica_tokens` (novo, em `precos_modelos.json`, com a fração da entrada em cache ao preço de leitura de cache); modelo sem preço é contado pelo preço mais alto da tabela, como hoje. `analises_comparadas` é `null`. Texto do Traço: "pelos preços do modelo (ainda sem perguntas para comparar)".
+  - **historico**: há pelo menos 3 análises **concluídas** desta apuração, do mesmo tipo e dos mesmos modelos em cada etapa (seção 6), **entre as das conversas que quem pergunta vê em `codex-listar`** (B1 da Coruja sobre 9cbfcea, decisão do Maestro): a equipe e o leitor, a apuração inteira; o convidado, só as conversas dele. Assim a faixa nunca entrega o custo exato da análise de outra pessoa. A faixa vai do percentil 25 ao 75 do custo das últimas 20, com interpolação linear. `analises_comparadas` diz quantas entraram (de 3 a 20).
+  - **precos**: sem histórico suficiente, ou numa retomada. A faixa sai das chamadas da pergunta típica da régua, cada uma pelo modelo da sua etapa, até elas vezes a margem de segurança (seção 6); modelo sem preço é contado pelo preço mais alto da tabela, como hoje. `analises_comparadas` é `null`. Texto do Traço: "pelos preços do modelo (ainda sem perguntas para comparar)"; com mais de um modelo em `modelos`, "dos modelos".
 - `minimo_brl` ≤ `maximo_brl`. **Iguais**, a tela mostra um valor só: "Custo estimado: R$ 1,32".
 - `minimo_abaixo_de_um_centavo` e `maximo_abaixo_de_um_centavo`: o limite da faixa é real e menor que R$ 0,01; ele vem como `"0.00"`, e a tela diz "menos de R$ 0,01" (N1 da Coruja).
 - `modelo`: o que a próxima pergunta vai usar, o mesmo que `codex-perguntar` escolhe.
+- `modelos`: os modelos que entram na conta, na ordem das etapas: o da conversa e o de cada etapa que usa outro (os congelados na conversa, num complemento ou numa retomada; os da configuração, numa conversa nova). Com um modelo só, `[modelo]`.
+- `retomada` e `etapas`: só com `retomar: true`; `retomada` é `true` e `etapas` lista as que faltam.
 - `chave`: `redacao` quando a chave própria da redação paga (só no piloto, P3c), ou `servico`. Com `redacao`, a tela usa "pago pela chave da redação". A cota da pessoa continua valendo (P40 b).
 - `aviso`, sobre a cota de quem pergunta, sem número:
   - `null`: a faixa cabe;
   - `{"codigo": "pode_parar_no_meio"}`: o máximo passa do que resta, mas o mínimo cabe. Linha de aviso do Traço, e "Enviar" continua disponível;
-  - `{"codigo": "limite_atingido", "causa": "limite_cota_conta" | "limite_cota_organizacao" | "limite_cota_instalacao", "mensagem": "…"}`: o mínimo não cabe. É a mesma regra e a mesma frase com que `codex-perguntar` recusaria (`custo.conferir_antes`), com os números só para quem os pode ver (CONTRATO_CONTAS 4.5). A tela mostra "Limite atingido" e desabilita campo e "Enviar".
+  - `{"codigo": "limite_atingido", "causa": "limite_cota_conta" | "limite_cota_organizacao" | "limite_cota_instalacao", "mensagem": "…"}`: a estimativa mínima não cabe. Na base `precos` ela é a de `estimativa_minima_tokens`, não o mínimo da faixa: a tela nunca trava uma pergunta que o servidor aceitaria (uma trava em reais é a P104, do dono); na base `historico`, o p25. É a mesma regra e a mesma frase com que `codex-perguntar` recusaria (`custo.conferir_antes`), com os números só para quem os pode ver (CONTRATO_CONTAS 4.5). A tela mostra "Limite atingido" e desabilita campo e "Enviar".
 
 **Sem estimativa** (nenhum modelo configurado, tabela de preços ilegível, modo sem custo):
 
@@ -107,17 +110,39 @@ O cartão da cota se atualiza ao fim de cada análise pedindo `GET /api/cota` de
 
 Nenhum código de erro novo para a tela: `limite_cota_*` já existem. Os `motivo` da seção 1 não vão a `erros.py`, porque não são mostrados.
 
-## 6. A estimativa típica (base `precos`)
+## 6. A estimativa pelos preços (base `precos`)
 
-`estimativa_tipica_tokens` em `precos_modelos.json`: `{"entrada": 600000, "fracao_cache": 0.9, "saida": 8000}`, com a
-marca "medido antes do MESA.md, a recalibrar no ensaio da Onda 5". Vem da medição real em `docs/VERIFICACAO.md`:
+Recalibrada em 03/12 (CUS-02; proposta da Viga, `Working/viga-estimativa.md`, E1 a E5, aprovada pelo Maestro).
 
-- l. 20: 519.624 tokens de entrada (470.727 em cache) e 6.138 de saída, cerca de US$ 0,25;
-- l. 35: 388.175 de entrada (357.466 em cache) e 4.877 de saída, cerca de US$ 0,18;
-- l. 51: 586.448 de entrada (535.790 em cache) e 5.599 de saída, cerca de US$ 0,25.
+**O perfil.** `orcamento_padrao.perfil_estimativa` em `precos_modelos.json` traz as chamadas da pergunta típica da régua
+sintética (`testes/linha_de_base.py`, perfil `sem_recusa`, gravado em `testes/linha_de_base.json`): 26 chamadas, cada uma
+com etapa, tokens lidos do cache, gravados e de saída com o raciocínio suposto. `python testes/perfil_estimativa.py` o
+refaz do esperado gravado, quando a régua muda; um teste confere que o perfil é igual à régua.
 
-O alto da faixa toma a maior entrada medida, arredondada para cima, com cerca de 90% em cache, e a saída perto de 8 mil.
-No Sonnet 5.5, ao câmbio de 5,50, a faixa por preços vai de R$ 1,10 (60 mil de entrada sem cache e 8 mil de saída, o
-mínimo de hoje) a R$ 1,40 (60 mil sem cache, 540 mil de leitura de cache e 8 mil de saída). As medições são de antes do
-MESA.md, que cortou 85,6% da parte fixa, então o custo real hoje deve ser menor. Isso vale até a apuração ter 3 análises
-do mesmo tipo e do mesmo modelo; daí em diante manda o histórico dela (p25 a p75).
+**A conta** (`custo.faixa_por_precos`):
+- cada chamada vai pelos preços do modelo da sua etapa (o da conversa, ou o da etapa que usa outro), na faixa do próprio
+  prompt nos modelos de duas faixas (Haiku acima de 100 mil tokens, GPT Sol acima de 272 mil);
+- a primeira chamada depois de trocar de modelo não lê nada do cache e grava tudo o que manda; a primeira de uma retomada
+  também (o cache da parada expirou);
+- a gravação conta pela validade mais curta que o modelo lista (5 minutos na Anthropic, 30 na OpenAI);
+- o **mínimo** da faixa é essa soma; o **máximo**, ela vezes `margem_estimativa` (padrão 2,0, em `orcamento_padrao`,
+  configurável em `configuracao.json`): uma margem de segurança sobre a régua, que não mede o tokenizador de verdade
+  nem quantas chamadas o modelo faz, conferida fora do repositório. Nenhum número de rodada paga entra no git (P82 b).
+
+Na régua, ao câmbio de 5,50: Sonnet 5.5 em tudo, R$ 5,56 a 11,11; Haiku 5.5 em tudo, R$ 0,85 a 1,71; Haiku com a síntese
+no Sonnet, R$ 2,90 a 5,80; GPT Sol, R$ 5,56 a 11,11 (nenhuma chamada da régua passa de 272 mil tokens). O fator de tokens
+do Haiku que a régua supõe (+30%) não entra: a fonte pública compara cada modelo com o antecessor, não o Haiku com o
+Sonnet 5.5; a diferença, se houver, fica dentro da margem.
+
+**A retomada** (`retomar: true`): só as etapas que faltam, sempre pelos preços (o histórico tem análises inteiras). Uma
+etapa que o perfil não conhece (a comparação da continuidade) conta a pergunta inteira, um teto.
+
+**O histórico** (base `historico`): entra a análise concluída em que cada chamada com preço rodou no modelo que esta
+pergunta usaria na mesma etapa; um registro sem etapa (de antes do modelo por etapa) só vale para uma pergunta com um
+modelo só. A chamada estimada (P94) fica fora.
+
+**Sem o perfil** (`perfil_estimativa: null` em `configuracao.json`), volta a conta de antes: de `estimativa_minima_tokens`
+(sem cache) a `estimativa_tipica_tokens` (`{"entrada": 600000, "fracao_cache": 0.9, "saida": 8000}`, medida antes do
+MESA.md em `docs/VERIFICACAO.md` l. 20, 35 e 51), R$ 1,10 a 1,40 no Sonnet 5.5. Nos modelos de duas faixas essa conta vai
+pela faixa alta (P101 c): R$ 1,98 a 2,57 no GPT Sol. A estimativa mínima da recusa antes de começar
+(`custo.conferir_antes`) é sempre a de `estimativa_minima_tokens`: R$ 1,10 no Sonnet 5.5, R$ 1,98 no GPT Sol.

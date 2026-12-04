@@ -89,7 +89,11 @@ LIMITE_FAIXA = 'acima_de_tokens_prompt'
 CHAVES_ORCAMENTO = ('mensal_por_conta_brl', 'mensal_organizacao_brl', 'mensal_instalacao_brl',
                     'estimativa_minima_tokens', 'execucoes_simultaneas_por_conta',
                     'execucoes_simultaneas_por_organizacao', 'execucoes_simultaneas', 'modelos_permitidos')
-OPCIONAIS_ORCAMENTO = ('estimativa_tipica_tokens',)  # the high end of the estimate by prices
+# The estimate by prices: the calls of the ruler's typical question and the safety margin of its high end; without the
+# profile (``perfil_estimativa`` null), the older typical question (``estimativa_tipica_tokens``).
+OPCIONAIS_ORCAMENTO = ('estimativa_tipica_tokens', 'perfil_estimativa', 'margem_estimativa')
+# The shortest cache write each provider lists: what a question writes (Anthropic 5 minutes, OpenAI 30 minutes).
+ESCRITAS_CURTAS = ('cache_escrita_5m', 'cache_escrita_30m')
 # Ledger key of the local mode and of the installation's first newsroom (it inherited the installation's spend).
 ORGANIZACAO = 'instalacao'
 CONTA_LOCAL = 'local'  # the single operator of the local mode
@@ -217,6 +221,19 @@ def ler_orcamento(root) -> dict:
         if any(type(tipica[k]) is not int or tipica[k] < 0 for k in ('entrada', 'saida')) or type(
                 tipica['fracao_cache']) not in (int, float) or not 0 <= tipica['fracao_cache'] <= 1:
             raise ValueError('orcamento.estimativa_tipica_tokens: tokens inteiros não negativos e fracao_cache de 0 a 1.')
+    perfil = resultado.get('perfil_estimativa')
+    if perfil is not None:
+        chamadas = perfil.get('chamadas') if isinstance(perfil, dict) else None
+        if (not isinstance(chamadas, list) or not chamadas or set(perfil) - {'chamadas', 'origem'}
+                or not all(isinstance(c, list) and len(c) in (4, 6) and isinstance(c[0], str) and c[0]
+                           and all(type(n) is int and n >= 0 for n in c[1:5])
+                           and (len(c) == 4 or isinstance(c[5], str) and c[5]) for c in chamadas)):
+            raise ValueError('orcamento.perfil_estimativa: "chamadas" é uma lista de [etapa, lidos do cache, gravados, '
+                             'saída] (ou, numa chamada de modelo fixo, [etapa, lidos, gravados, saída, entrada sem '
+                             'cache, modelo]), com tokens inteiros não negativos.')
+    margem = resultado.get('margem_estimativa')
+    if margem is not None and (type(margem) not in (int, float) or not 1 <= margem <= 100):
+        raise ValueError('orcamento.margem_estimativa deve ser um número de 1 a 100.')
     permitidos = resultado['modelos_permitidos']
     if not isinstance(permitidos, list) or not permitidos or not all(isinstance(m, str) and m for m in permitidos):
         raise ValueError('orcamento.modelos_permitidos deve ser uma lista não vazia de nomes de modelo.')
@@ -431,11 +448,25 @@ def valor_publico(micro) -> dict:
     return {'custo_brl': em_reais(micro), 'abaixo_de_um_centavo': 0 < micro < UM_CENTAVO}
 
 
-def faixa_por_precos(root, modelo):
-    """(minimum, maximum) in reais from the model's prices: the minimum estimate (uncached, as the refusal before
-    starting) and the typical one (``estimativa_tipica_tokens``, with its cached share at the cache-read price).
-    An unpriced model is counted at the highest prices of the table."""
+def faixa_por_precos(root, modelo, por_etapa=None, etapas=None):
+    """(minimum, maximum) in reais from the prices. An unpriced model is counted at the highest prices of the table.
+
+    With ``perfil_estimativa`` (the calls of the ruler's typical question, testes/linha_de_base.py): each call at the
+    prices of its stage's model (``por_etapa``, else ``modelo``) and in the tier its own prompt pays. The first call after
+    a change of model reads nothing from the cache and writes all it sends (the new model's cache is empty); so does the
+    first call of a resumption (``etapas``: only those stages are counted; the cache of the stop has expired). The
+    minimum is that sum; the maximum, that times ``margem_estimativa`` (a safety margin over the ruler, which counts
+    neither the real tokenizer nor how many calls the model makes). ``etapas`` with no stage the profile knows counts the
+    whole question (an upper bound). A call of a fixed model (``[etapa, lidos, gravados, saída, entrada sem cache,
+    modelo]``: the scope classifier of the conversation's locks, before the round) is counted at its own model's prices,
+    with its uncached input, and does not touch the stages' cache; a resumption does not run it again.
+
+    Without the profile (``perfil_estimativa`` null): the minimum estimate (uncached, as the refusal before starting) to
+    the typical one (``estimativa_tipica_tokens``, with its cached share at the cache-read price)."""
     orcamento, tabela = ler_orcamento(root), tabela_precos(root)
+    perfil = orcamento.get('perfil_estimativa')
+    if perfil:
+        return _faixa_do_perfil(root, orcamento, tabela, perfil['chamadas'], modelo, por_etapa or {}, etapas)
     valor = preco(root, modelo, tabela)[1] or preco_maximo(tabela)
     taxa = cambio(root, tabela)
     minima = orcamento['estimativa_minima_tokens']
@@ -449,10 +480,37 @@ def faixa_por_precos(root, modelo):
     return minimo, max(minimo, maximo)
 
 
-def custo_da_rodada(run: Path, *, sem_estimativa=False):
+def _faixa_do_perfil(root, orcamento, tabela, chamadas, modelo, por_etapa, etapas):
+    """``faixa_por_precos`` by the ruler's calls (see there)."""
+    if etapas is not None and not any(c[0] in etapas for c in chamadas):
+        etapas = None
+    total, anterior = Decimal(0), None
+    for etapa, lidos, gravados, saida, *fixo in chamadas:
+        if etapas is not None and etapa not in etapas:
+            continue
+        if fixo:  # the scope classifier: its own model, uncached input, no cache of the stages
+            entrada, do_modelo = fixo
+            valor = preco(root, do_modelo, tabela)[1] or preco_maximo(tabela)
+            total += custo_usd({'entrada_sem_cache': entrada, 'cache_leitura': lidos, 'cache_escrita_5m': gravados,
+                                'saida': saida}, valor, tabela)
+            continue
+        do_modelo = por_etapa.get(etapa) or modelo
+        if do_modelo != anterior:  # the first call, the change of model and the resumption: nothing in this cache
+            lidos, gravados = 0, lidos + gravados
+        anterior = do_modelo
+        valor = preco(root, do_modelo, tabela)[1] or preco_maximo(tabela)
+        escrita = next((k for k in ESCRITAS_CURTAS if k in valor), ESCRITAS_CURTAS[0])
+        total += custo_usd({'cache_leitura': lidos, escrita: gravados, 'saida': saida}, valor, tabela)
+    minimo = total * cambio(root, tabela)
+    margem = orcamento.get('margem_estimativa')
+    return minimo, minimo * Decimal(str(margem if margem is not None else 1))
+
+
+def custo_da_rodada(run: Path, *, sem_estimativa=False, pares=False):
     """(micro-reais, models) of a round, from its per-call records (``saidas/api_uso_N.json``); (0, set()) without
-    any priced call. Reads only the cost and the model of each call. ``sem_estimativa``: leaves out the calls counted by
-    an estimate (``uso_estimado``, P94)."""
+    any priced call. Reads only the cost, the model and the stage of each call. ``sem_estimativa``: leaves out the calls
+    counted by an estimate (``uso_estimado``, P94). ``pares``: the models come as (stage, model) pairs, the stage None in
+    a record that has none (older rounds)."""
     micro, modelos = 0, set()
     for caminho in sorted((Path(run) / 'saidas').glob('api_uso_*.json')):
         try:
@@ -465,7 +523,8 @@ def custo_da_rodada(run: Path, *, sem_estimativa=False):
         if type(gasto_da_chamada) is int and gasto_da_chamada >= 0:
             micro += gasto_da_chamada
             if isinstance(registro.get('modelo'), str) and registro['modelo']:
-                modelos.add(registro['modelo'])
+                etapa = registro.get('etapa') if isinstance(registro.get('etapa'), str) else None
+                modelos.add((etapa, registro['modelo']) if pares else registro['modelo'])
     return micro, modelos
 
 
@@ -534,9 +593,12 @@ def custo_por_etapa(root, run: Path) -> dict:
     return {'etapas': etapas, 'trocas': trocas}
 
 
-def historico_do_caso(root, caso, tipo, modelo, rodadas=None) -> list:
+def historico_do_caso(root, caso, tipo, modelo, rodadas=None, por_etapa=None) -> list:
     """Costs (micro-reais) of the latest finished analyses of ``caso`` of the same kind (``pergunta`` or
-    ``complemento``) and the same model, newest first, at most HISTORICO_MAXIMO. Only this case's rounds count:
+    ``complemento``) and the same models, newest first, at most HISTORICO_MAXIMO. Same models: every priced call ran on
+    the model this question would use at its stage (``por_etapa``, else ``modelo``), so an analysis on another
+    combination of models is not a sample of this one. A record without a stage (before the model per stage) ran on
+    one model everywhere: it matches only a question on ``modelo`` in every stage. Only this case's rounds count:
     never another case's or another newsroom's (accounts contract; Maestro's condition). ``rodadas``: when given,
     only those rounds (those of the conversations the asker sees; B1 of the Coruja on 9cbfcea). A round whose
     per-call records were not written (``api_uso_N.json``) has no cost here and is left out (N2 of the Coruja). A call
@@ -546,6 +608,8 @@ def historico_do_caso(root, caso, tipo, modelo, rodadas=None) -> list:
     pasta = Path(root) / 'execucoes' / caso
     if not pasta.is_dir():
         return []
+    por_etapa = por_etapa or {}
+    um_modelo = all(m == modelo for m in por_etapa.values())
     permitidas, rodadas = rodadas, sorted((p for p in pasta.iterdir() if re.fullmatch(r'R[0-9]{3,6}', p.name)),
                                           key=lambda p: int(p.name[1:]), reverse=True)
     custos = []
@@ -561,8 +625,8 @@ def historico_do_caso(root, caso, tipo, modelo, rodadas=None) -> list:
             continue
         if ('complemento' if registro.get('complemento_de') else 'pergunta') != tipo:
             continue
-        micro, modelos = custo_da_rodada(run, sem_estimativa=True)
-        if micro and modelos == {modelo}:
+        micro, pares = custo_da_rodada(run, sem_estimativa=True, pares=True)
+        if micro and pares and all(m == (por_etapa.get(e) or modelo) if e else m == modelo and um_modelo for e, m in pares):
             custos.append(micro)
             if len(custos) == HISTORICO_MAXIMO:
                 break
@@ -578,20 +642,24 @@ def percentil(valores, fracao) -> Decimal:
     return ordenados[baixo] + (ordenados[alto] - ordenados[baixo]) * (posicao - baixo)
 
 
-def estimar(root, caso, tipo, modelo, rodadas=None) -> dict:
+def estimar(root, caso, tipo, modelo, rodadas=None, por_etapa=None, etapas=None) -> dict:
     """The estimate of the contract (section 1) without ``chave``: base, minimum and maximum in reais.
-    ``rodadas``: the rounds the history may use (``historico_do_caso``); None, all of this case's."""
+    ``rodadas``: the rounds the history may use (``historico_do_caso``); None, all of this case's. ``por_etapa``: the
+    model of each stage that does not use ``modelo``. ``etapas``: a resumption, only those stages, always by the prices
+    (the history has whole analyses). ``piso``: what the refusal before starting counts (``conferir_antes``), for the
+    "limit reached" warning; by the history, its minimum, as before."""
     if tipo not in ('pergunta', 'complemento'):
         raise ValueError('Tipo de estimativa: pergunta ou complemento.')
-    custos = historico_do_caso(root, caso, tipo, modelo, rodadas)
+    custos = [] if etapas is not None else historico_do_caso(root, caso, tipo, modelo, rodadas, por_etapa)
     if len(custos) >= HISTORICO_MINIMO:
         minimo, maximo = percentil(custos, 0.25) / MICRO, percentil(custos, 0.75) / MICRO
         base, comparadas = 'historico', len(custos)
     else:
-        minimo, maximo = faixa_por_precos(root, modelo)
+        minimo, maximo = faixa_por_precos(root, modelo, por_etapa, etapas)
         base, comparadas = 'precos', None
+    piso = minimo if base == 'historico' else estimativa_minima_brl(root, modelo)
     return {'tipo': tipo, 'base': base, 'minimo': minimo, 'maximo': maximo, 'analises_comparadas': comparadas,
-            'modelo': modelo}
+            'modelo': modelo, 'piso': piso}
 
 
 def aviso_da_estimativa(root, conta, minimo, maximo, *, convidado, ve_redacao, chave_propria=False):
