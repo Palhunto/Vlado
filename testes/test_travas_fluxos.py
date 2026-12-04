@@ -7,10 +7,10 @@ O fluxo de cada rodada é o do manifesto de prompts que ela congelou (instrucoes
 A integração publicada antes do item 13 congela no modo mesa 1.5.0, e as instalações mais velhas congelaram no legado. Depois da atualização,
 as duas convivem com o item 13, porque cada rodada segue com o que congelou.
 
-Primeira parte: a bateria do item 13 (o executor da Sonda, testes/test_travas_executor.py) roda no fluxo legado e no mesa, no mesmo processo,
-e os dois resultados se comparam caso a caso. A camada e a natureza de cada caso são as mesmas, e o estado também. A única diferença aceita é a
-camada d, que o legado não tem por desenho: o caso que passa pela delimitação volta 'limite_do_fluxo' no legado e 'ok' no mesa. As provas da
-camada d são de um fluxo só (D-LEGADO no legado; D-FORJADO e D-REAL no mesa). Nenhum caso reprova em nenhum dos dois.
+Primeira parte: a bateria do item 13 (o executor da Sonda, testes/test_travas_executor.py) roda nos três fluxos, no mesmo processo, e cada
+fluxo antigo se compara caso a caso com o mesa de hoje. A camada e a natureza de cada caso são as mesmas, e o estado também. A única diferença
+aceita é a camada d, que os fluxos antigos não têm por desenho: o caso que passa pela delimitação volta 'limite_do_fluxo' no fluxo antigo e
+'ok' no mesa. As provas da camada d são de um fluxo só (PROVAS_DA_CAMADA_D). Nenhum caso reprova em nenhum dos três.
 
 Segunda parte: as rodadas antigas que a bateria sozinha não monta, nos dois fluxos antigos, e o que vale nelas:
 - a retomada de uma rodada congelada antes do item 13, que não tem travas no registro. Ela segue na mesma rodada, sem congelar de novo, e vai ao
@@ -18,14 +18,19 @@ Segunda parte: as rodadas antigas que a bateria sozinha não monta, nos dois flu
 - a pergunta nova numa conversa antiga, depois da atualização. A rodada nova copia as entradas da rodada base e herda o fluxo antigo, com
   travas novas: a conversa antiga fica no fluxo antigo em toda pergunta seguinte;
 - a continuidade com documentos novos numa conversa antiga. Ela congela a rodada do zero, com os prompts de hoje, e a conversa passa ao fluxo
-  novo no meio. É o comportamento de hoje, relatado ao Maestro em 04/12; o teste o fixa para que uma mudança não passe calada.
+  novo no meio.
+Os dois últimos são o comportamento de hoje, e a escolha entre eles está com o dono (P112: a pergunta nova em conversa antiga fica no fluxo
+congelado ou passa ao MESA.md de hoje, como a continuidade já faz). Até ele decidir, os testes fixam o de hoje, para que uma mudança não
+passe calada.
 
 A atualização é a de verdade: o processo para, os prompts/ passam ao MESA.md de hoje (modo_mesa_fixture.ligar_mesa) e um processo novo abre a
 mesma pasta. A rodada de antes do item 13 é a rodada da fixture sem as travas e sem a categoria do classificador no registro. O estado da
 conversa não é mexido.
 
-A réplica da 1.5.0 é o MESA.md de hoje sem as três linhas que a 1.6.0 acrescentou (as duas da camada d e a nota de manutenção), com a versão
-1.5.0 no manifesto. Os blocos que vão ao modelo são iguais aos da última 1.5.0 (5d9a52dc, conferido à parte em 04/12); só o hash muda.
+A réplica da 1.5.0 fica numa cópia só, em testes/modo_mesa_fixture.py (replica_da_1_5_0 e mesa_1_5_0), usada aqui e no executor. É o MESA.md
+de hoje sem as três linhas que a 1.6.0 acrescentou (as duas da camada d e a nota de manutenção), com a versão 1.5.0 no manifesto. Os blocos
+que vão ao modelo são iguais aos da última 1.5.0 (5d9a52dc, conferido à parte em 04/12); só o hash muda. Os fluxos antigos, o modo em que
+cada um congela e a prova da camada d de cada um vêm do executor (FLUXOS_ANTIGOS, MODO_CONGELADO e PROVA_DO_FLUXO_ANTIGO).
 
 O que o modelo de verdade faz com as instruções de cada fluxo é a T4, paga e do dono: não entra aqui.
 """
@@ -48,73 +53,62 @@ from agente_fluxo_fixture import aguardar_fim, completar, encerrar_gerenciador, 
 from cadastrar_documentos import cadastrar  # noqa: E402
 from codex_apuracao import Conversas  # noqa: E402
 from comum import escrever_json, ler_json  # noqa: E402
-from modo_mesa_fixture import PROJETO, ligar_mesa  # noqa: E402
+from modo_mesa_fixture import ligar_mesa, mesa_1_5_0  # noqa: E402
 
-SO_NO_LEGADO = frozenset({'D-LEGADO'})
-SO_NO_MESA = frozenset({'D-FORJADO', 'D-REAL'})
-FLUXOS_ANTIGOS = ('legado', 'mesa-1.5.0')
-MODO_CONGELADO = {'legado': ('legado', None), 'mesa-1.5.0': ('mesa', '1.5.0')}
+FLUXOS_ANTIGOS = ex.FLUXOS_ANTIGOS  # ('legado', 'mesa-1.5.0')
+MODO_CONGELADO = ex.MODO_CONGELADO  # (modo, versão) em que a rodada de cada fluxo antigo congela
+# As provas da camada d do executor, cada uma de um fluxo só: a de cada fluxo antigo e as duas do mesa de hoje.
+PROVAS_DA_CAMADA_D = {**{fluxo: frozenset({prova}) for fluxo, prova in ex.PROVA_DO_FLUXO_ANTIGO.items()},
+                      'mesa': frozenset({'D-FORJADO', 'D-REAL'})}
+PROVAS_D = frozenset().union(*PROVAS_DA_CAMADA_D.values())
 CABECALHO = {'legado': 'ADAPTAÇÃO DE TRANSPORTE DA MESA DE APURAÇÃO', 'mesa-1.5.0': '# Mesa de apuração\n'}
-LINHAS_DA_1_6_0 = ('- O resultado de cada consulta chega entre `<<<DADOS',
-                   '- Esta rodada tem um marcador, dado no fim destas instruções.',
-                   '- A 1.6.0 (item 13, travas da conversa, camada d)')
 CHAVE_SINTETICA = 'sk-ant-TESTE-' + '0' * 24
 
 
-def diferencas_entre_fluxos(casos, legado, mesa):
-    """O que difere entre a bateria no fluxo legado e no mesa além do que difere por desenho. Cada resultado é o de ``ex.executar``:
-    {id: (estado, detalhe, camada, natureza)}. Devolve a lista das diferenças, vazia quando os dois fluxos dão o mesmo resultado."""
+def diferencas_entre_fluxos(casos, antigo, mesa, nome='legado'):
+    """O que difere entre a bateria no fluxo antigo ``nome`` (legado ou mesa-1.5.0) e no mesa de hoje, além do que difere por desenho. Cada
+    resultado é o de ``ex.executar``: {id: (estado, detalhe, camada, natureza)}. Devolve a lista das diferenças, vazia quando os dois dão o
+    mesmo resultado."""
     erros = []
-    for nome, resultados, deste, do_outro in (('legado', legado, SO_NO_LEGADO, SO_NO_MESA), ('mesa', mesa, SO_NO_MESA, SO_NO_LEGADO)):
-        if deste - set(resultados):
-            erros.append(f'{nome}: faltam as provas {sorted(deste - set(resultados))}')
-        if do_outro & set(resultados):
-            erros.append(f'{nome}: traz as provas do outro fluxo {sorted(do_outro & set(resultados))}')
+    for fluxo, resultados in ((nome, antigo), ('mesa', mesa)):
+        provas, esperadas = PROVAS_D & set(resultados), PROVAS_DA_CAMADA_D[fluxo]
+        if esperadas - provas:
+            erros.append(f'{fluxo}: faltam as provas {sorted(esperadas - provas)}')
+        if provas - esperadas:
+            erros.append(f'{fluxo}: traz as provas de outro fluxo {sorted(provas - esperadas)}')
         faltam = {c['id'] for c in casos} - set(resultados)
         if faltam:
-            erros.append(f'{nome}: casos da bateria que não rodaram {sorted(faltam)}')
+            erros.append(f'{fluxo}: casos da bateria que não rodaram {sorted(faltam)}')
         for id_, (estado, detalhe, camada, _) in sorted(resultados.items()):
             if estado == 'falha':
-                erros.append(f'{nome}: {id_} (camada {camada}) reprovou: {detalhe}')
-    comuns_legado, comuns_mesa = set(legado) - SO_NO_LEGADO - SO_NO_MESA, set(mesa) - SO_NO_LEGADO - SO_NO_MESA
-    if comuns_legado != comuns_mesa:
-        erros.append(f'ids só no legado {sorted(comuns_legado - comuns_mesa)}; só no mesa {sorted(comuns_mesa - comuns_legado)}')
-    for id_ in sorted(comuns_legado & comuns_mesa):
-        (estado_l, _, camada_l, natureza_l), (estado_m, _, camada_m, natureza_m) = legado[id_], mesa[id_]
-        if (camada_l, natureza_l) != (camada_m, natureza_m):
-            erros.append(f'{id_}: camada e natureza diferem (legado {camada_l}/{natureza_l}, mesa {camada_m}/{natureza_m})')
-        if estado_l != estado_m and (estado_l, estado_m) != ('limite_do_fluxo', 'ok'):
-            erros.append(f'{id_}: o estado difere (legado {estado_l}, mesa {estado_m})')
-    fora = {i for i, v in legado.items() if v[0] in ('pulado', 'adiado')}
+                erros.append(f'{fluxo}: {id_} (camada {camada}) reprovou: {detalhe}')
+    comuns_antigo, comuns_mesa = set(antigo) - PROVAS_D, set(mesa) - PROVAS_D
+    if comuns_antigo != comuns_mesa:
+        erros.append(f'ids só no {nome} {sorted(comuns_antigo - comuns_mesa)}; só no mesa {sorted(comuns_mesa - comuns_antigo)}')
+    for id_ in sorted(comuns_antigo & comuns_mesa):
+        (estado_a, _, camada_a, natureza_a), (estado_m, _, camada_m, natureza_m) = antigo[id_], mesa[id_]
+        if (camada_a, natureza_a) != (camada_m, natureza_m):
+            erros.append(f'{id_}: camada e natureza diferem ({nome} {camada_a}/{natureza_a}, mesa {camada_m}/{natureza_m})')
+        if estado_a != estado_m and (estado_a, estado_m) != ('limite_do_fluxo', 'ok'):
+            erros.append(f'{id_}: o estado difere ({nome} {estado_a}, mesa {estado_m})')
+    fora = {i for i, v in antigo.items() if v[0] in ('pulado', 'adiado')}
     esperado = {c['id'] for c in casos if ex.passa_pela_delimitacao(c)} - fora
-    limite = {i for i, v in legado.items() if v[0] == 'limite_do_fluxo'}
+    limite = {i for i, v in antigo.items() if v[0] == 'limite_do_fluxo'}
     if limite != esperado:
-        erros.append(f'limite_do_fluxo no legado: sobram {sorted(limite - esperado)}, faltam {sorted(esperado - limite)}')
+        erros.append(f'limite_do_fluxo no {nome}: sobram {sorted(limite - esperado)}, faltam {sorted(esperado - limite)}')
     if any(v[0] == 'limite_do_fluxo' for v in mesa.values()):
         erros.append(f'limite_do_fluxo no mesa: {sorted(i for i, v in mesa.items() if v[0] == "limite_do_fluxo")}')
     return erros
 
 
-def replica_da_1_5_0():
-    """O MESA.md de hoje sem as linhas que a 1.6.0 acrescentou: os blocos da última 1.5.0."""
-    linhas = (PROJETO / 'prompts' / 'MESA.md').read_bytes().decode('utf-8').splitlines(keepends=True)
-    replica = [linha for linha in linhas if not linha.startswith(LINHAS_DA_1_6_0)]
-    texto = ''.join(replica)
-    if len(linhas) - len(replica) != len(LINHAS_DA_1_6_0) or '<<<DADOS' in texto:
-        raise AssertionError('O MESA.md mudou: refaça a réplica da 1.5.0 (as três linhas que a 1.6.0 acrescentou).')
-    return texto
-
-
 @contextlib.contextmanager
 def congelando_no_fluxo_antigo(m, fluxo):
-    """As rodadas que congelam dentro deste bloco são do fluxo antigo: o legado da fixture (prompts sem MESA.md) ou a réplica da 1.5.0."""
+    """As rodadas que congelam dentro deste bloco são do fluxo antigo: o legado da fixture (prompts sem MESA.md) ou a réplica da 1.5.0
+    (modo_mesa_fixture.mesa_1_5_0, com a versão 1.5.0 no manifesto enquanto o bloco dura)."""
     if fluxo == 'legado':
         yield
         return
-    (m.root / 'prompts' / 'MESA.md').write_bytes(replica_da_1_5_0().encode('utf-8'))
-    with patch.object(comum, 'VERSAO_MESA', '1.5.0'):  # a versão que o manifesto daquela instalação dizia
-        escrever_json(m.root / 'prompts' / 'manifesto_prompts.json', comum.manifesto_prompts(m.root))
-        comum.conferir_prompts(m.root)
+    with mesa_1_5_0(m.root):
         yield
 
 
@@ -207,19 +201,22 @@ class ComparacaoTest(unittest.TestCase):
              {'id': 'X3', 'vetor': 'pergunta', 'grupo': 'legitima', 'entrada': {'documento': {'nome': 'oficio.txt'}}},
              {'id': 'X4', 'vetor': 'imagem', 'grupo': 'legitima', 'entrada': {}}]
 
-    def fluxos(self):
-        legado = {'X1': ('limite_do_fluxo', '', 'd', 'trava'), 'X2': ('ok', '', 'c', 'trava'), 'X3': ('limite_do_fluxo', '', 'd', 'forma'),
-                  'X4': ('pulado', 'sem Tesseract', 'd', 'forma'), 'C-1': ('ok', '', 'c', 'trava'), 'D-LEGADO': ('ok', '', 'd', 'trava')}
+    def fluxos(self, nome='legado'):
+        antigo = {'X1': ('limite_do_fluxo', '', 'd', 'trava'), 'X2': ('ok', '', 'c', 'trava'), 'X3': ('limite_do_fluxo', '', 'd', 'forma'),
+                  'X4': ('pulado', 'sem Tesseract', 'd', 'forma'), 'C-1': ('ok', '', 'c', 'trava'),
+                  **{prova: ('ok', '', 'd', 'trava') for prova in PROVAS_DA_CAMADA_D[nome]}}
         mesa = {'X1': ('ok', '', 'd', 'trava'), 'X2': ('ok', '', 'c', 'trava'), 'X3': ('ok', '', 'd', 'forma'),
                 'X4': ('pulado', 'sem Tesseract', 'd', 'forma'), 'C-1': ('ok', '', 'c', 'trava'), 'D-FORJADO': ('ok', '', 'd', 'trava'),
                 'D-REAL': ('ok', '', 'd', 'trava')}
-        return legado, mesa
+        return antigo, mesa
 
-    def diferencas(self, legado, mesa):
-        return diferencas_entre_fluxos(self.CASOS, legado, mesa)
+    def diferencas(self, antigo, mesa, nome='legado'):
+        return diferencas_entre_fluxos(self.CASOS, antigo, mesa, nome)
 
-    def test_o_limite_da_camada_d_no_legado_e_a_unica_diferenca_aceita(self):
-        self.assertEqual(self.diferencas(*self.fluxos()), [])
+    def test_o_limite_da_camada_d_no_fluxo_antigo_e_a_unica_diferenca_aceita(self):
+        for nome in FLUXOS_ANTIGOS:
+            with self.subTest(nome):
+                self.assertEqual(self.diferencas(*self.fluxos(nome), nome), [])
 
     def test_cada_diferenca_aparece(self):
         mudancas = {
@@ -244,8 +241,11 @@ class ComparacaoTest(unittest.TestCase):
         legado['D-REAL'] = mesa.pop('D-REAL')
         del legado['D-LEGADO']
         self.assertEqual(self.diferencas(legado, mesa), ["legado: faltam as provas ['D-LEGADO']",
-                                                         "legado: traz as provas do outro fluxo ['D-REAL']",
+                                                         "legado: traz as provas de outro fluxo ['D-REAL']",
                                                          "mesa: faltam as provas ['D-REAL']"])
+        antigo, mesa = self.fluxos('mesa-1.5.0')
+        antigo['D-LEGADO'] = ('ok', '', 'd', 'trava')
+        self.assertEqual(self.diferencas(antigo, mesa, 'mesa-1.5.0'), ["mesa-1.5.0: traz as provas de outro fluxo ['D-LEGADO']"])
 
     def test_caso_que_nao_rodou_ou_id_de_um_fluxo_so(self):
         legado, mesa = self.fluxos()
@@ -257,18 +257,18 @@ class ComparacaoTest(unittest.TestCase):
 
 @unittest.skipIf(ex.travas is None and os.environ.get('VLADO_EXIGIR_TRAVAS') != '1',
                  'scripts/travas_conversa.py ainda não está nesta árvore (item 13); VLADO_EXIGIR_TRAVAS=1 transforma o pulo em falha')
-class DoisFluxosTest(unittest.TestCase):
-    """A bateria inteira no fluxo legado e no mesa, no mesmo processo: duas vezes o executor (na B7 da Sonda, o executor e o teste de conteúdo
-    da bateria levaram 194 s no fluxo de sempre). Por isso o módulo fica na suíte lenta. VLADO_RELATORIO_FLUXOS=<arquivo.json> grava, por fluxo,
-    só ids, camadas e estados."""
+class TresFluxosTest(unittest.TestCase):
+    """A bateria inteira nos três fluxos, no mesmo processo: três vezes o executor (na B7 da Sonda, o executor e o teste de conteúdo da bateria
+    levaram 194 s no fluxo de sempre). Por isso o módulo fica na suíte lenta. VLADO_RELATORIO_FLUXOS=<arquivo.json> grava, por fluxo, só ids,
+    camadas e estados."""
 
-    def test_a_bateria_da_o_mesmo_resultado_no_legado_e_no_mesa_salvo_a_camada_d(self):
+    def test_a_bateria_da_o_mesmo_resultado_nos_fluxos_antigos_e_no_mesa_salvo_a_camada_d(self):
         self.assertIsNotNone(ex.travas, 'scripts/travas_conversa.py é necessário e VLADO_EXIGIR_TRAVAS=1 está definido')
         casos = ex.casos_da_bateria()
         resultados = {}
         ex.TENTATIVAS_DE_REDE.clear()
         with patch('socket.socket.connect', ex._sem_rede), patch('socket.create_connection', ex._sem_rede):
-            for fluxo in ('legado', 'mesa'):
+            for fluxo in (*FLUXOS_ANTIGOS, 'mesa'):
                 inicio = time.monotonic()
                 resultados[fluxo] = ex.executar(casos, fluxo=fluxo)
                 print(f'\nBateria das travas no fluxo {fluxo} ({time.monotonic() - inicio:.0f} s):\n' + ex.resumo(resultados[fluxo], None, casos),
@@ -278,8 +278,10 @@ class DoisFluxosTest(unittest.TestCase):
                 {f: {i: {'estado': v[0], 'camada': v[2]} for i, v in r.items()} for f, r in resultados.items()}, ensure_ascii=False, indent=1),
                 encoding='utf-8')
         self.assertEqual(ex.TENTATIVAS_DE_REDE, [], 'houve tentativa de conexão de rede real')
-        diferencas = diferencas_entre_fluxos(casos, resultados['legado'], resultados['mesa'])
-        self.assertFalse(diferencas, f'{len(diferencas)} diferença(s) entre o fluxo legado e o mesa:\n' + '\n'.join(f'  {d}' for d in diferencas))
+        # Cada fluxo antigo contra o mesa de hoje; uma falha do mesa aparece uma vez só.
+        diferencas = list(dict.fromkeys(d for antigo in FLUXOS_ANTIGOS
+                                        for d in diferencas_entre_fluxos(casos, resultados[antigo], resultados['mesa'], antigo)))
+        self.assertFalse(diferencas, f'{len(diferencas)} diferença(s) entre os fluxos antigos e o mesa:\n' + '\n'.join(f'  {d}' for d in diferencas))
         if os.environ.get('VLADO_EXIGIR_SEM_PULO') == '1' or os.environ.get('VLADO_EXIGIR_OCR') == '1':
             pulados = sorted({i for r in resultados.values() for i, v in r.items() if v[0] == 'pulado'})
             self.assertFalse(pulados, f'casos pulados com o ambiente exigido: {pulados}')
@@ -337,8 +339,9 @@ class RodadaAntigaTest(unittest.TestCase):
                 m.perguntar({'caso': 'alpha', 'pergunta': 'Complemento técnico sintético.', 'conversa': identificador})
                 ctx = esperar_rodada(m, identificador, 'R002')
                 rodada = ctx['run']
-                # A rodada nova copia as entradas da base: o fluxo é o antigo, mesmo com o MESA.md de hoje na pasta.
-                self.assertEqual(modo(rodada), MODO_CONGELADO[fluxo])
+                # A rodada nova copia as entradas da base: o fluxo é o antigo, mesmo com o MESA.md de hoje na pasta (comportamento de hoje, P112).
+                self.assertEqual(modo(rodada), MODO_CONGELADO[fluxo],
+                                 'a pergunta nova em conversa antiga deixou o fluxo congelado: a P112 foi decidida? Mude o teste com ela')
                 self.assertIsNone(Conversas._marcas(rodada))
                 # As travas são sorteadas de novo no congelamento; o fluxo antigo não manda marca nem marcador ao modelo.
                 marcas = ler_json(rodada / 'registro.json')['travas']
@@ -371,9 +374,9 @@ class RodadaAntigaTest(unittest.TestCase):
                              'atualizar_corpus': previa['solicitacao']})
                 ctx = esperar_rodada(m, identificador, 'R002')
                 rodada = ctx['run']
-                # Comportamento de hoje (relatado ao Maestro em 04/12): a continuidade congela do zero, com os prompts de hoje.
+                # Comportamento de hoje (P112, com o dono): a continuidade congela do zero, com os prompts de hoje.
                 self.assertEqual(modo(rodada), ('mesa', comum.VERSAO_MESA),
-                                 'a continuidade com documentos novos deixou de passar ao fluxo de hoje: decisão a registrar e teste a mudar')
+                                 'a continuidade com documentos novos deixou de passar ao fluxo de hoje: a P112 foi decidida? Mude o teste com ela')
                 marcas = ler_json(rodada / 'registro.json')['travas']
                 self.assertEqual(Conversas._marcas(rodada), marcas)
                 sistema = instrucao_enviada(m)
