@@ -29,3 +29,6 @@ test_regua_openai
 # Varredura de queda (Viga, critério 2 do lançamento): a Mesa de verdade morta em 8 pontos de uma pergunta e retomada
 # por outra; reabre interrompida, sem trava, conclui, gasto certo; cerca de 40 s.
 test_varredura_queda
+# Varredura de queda do lote (Viga, critério 2): a Mesa morta em 10 pontos do envio pela fila; publicado uma vez,
+# nada pela metade, trava livre, extração órfã termina; cerca de 140 s.
+test_varredura_lote
