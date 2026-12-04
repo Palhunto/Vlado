@@ -10,12 +10,15 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import logging
 from pathlib import Path
 import sqlite3
 import threading
 
 from cadastrar_documentos import _atomico
 from comum import ler_json, trava_arquivo
+
+log = logging.getLogger('vlado.limites')
 
 # tokens_por_dia is the installation's total; tokens_por_dia_por_organizacao, each newsroom's (null: none
 # of its own, only the total). Its value for a pilot with several newsrooms is the operator's to set.
@@ -112,9 +115,14 @@ def _hoje(root: Path) -> dict:
         return vazio
     try:
         dados = ler_json(arquivo, 'utf-8')  # read again while another write replaces it (Windows)
-    except (OSError, ValueError):
-        return vazio  # a damaged counter must not block the installation; it restarts from zero
-    if not isinstance(dados, dict) or dados.get('dia') != hoje():
+    except (OSError, ValueError) as exc:
+        dados, defeito = None, exc
+    else:
+        defeito = None if isinstance(dados, dict) else 'não é um objeto'
+    if defeito is not None:  # still unreadable after the retries: restarts from zero (never blocks), and says so
+        log.warning('Contador de uso diário ilegível (%s): o dia recomeça do zero na próxima soma.', defeito)
+        return vazio
+    if dados.get('dia') != hoje():
         return vazio
     organizacoes = dados.get('organizacoes')
     organizacoes = {k: _contagem(v) for k, v in organizacoes.items() if isinstance(k, str) and k} \
