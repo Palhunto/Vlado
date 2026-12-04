@@ -19,6 +19,7 @@ RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from auxiliar_node import requer_navegador_node
+from fixture_primeiro_uso import ja_passou
 import acesso
 import sugestoes_quadros as sq
 from interface_pesquisa import Servidor
@@ -42,6 +43,7 @@ class MotivoDaSinteseAoQuadroNoNavegadorTest(pedidos.Sintese):
 
     def setUp(self):
         super().setUp()
+        ja_passou(self.root)  # sem isto a tela monta o exemplo e o tour troca a apuração no meio das voltas
         self.server = Servidor(('127.0.0.1', 0), self.root)
         thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         thread.start()
