@@ -104,7 +104,8 @@ async function quemJaUsava(browser) {
   assert.equal(await balao(page).count(), 0, 'o tour não abre');
   assert.doesNotMatch(await page.evaluate(() => window.contextoCaso()), /^exemplo_/);
   await page.click('#mesa-ajuda'); await page.waitForSelector('#mesa-ajuda-menu');
-  assert.deepEqual(await page.locator('#mesa-ajuda-menu [role=menuitem]').allTextContents(), ['Criar a apuração de exemplo', 'Ver o tour']);
+  const rotulos = await page.locator('#mesa-ajuda-menu [role=menuitem]').allTextContents();
+  assert.deepEqual(rotulos.filter(r => r !== 'O que a Mesa responde'), ['Criar a apuração de exemplo', 'Ver o tour']);   // o item das travas (13) entra quando a página tem travas.js
   await page.click('#mesa-ajuda-menu [role=menuitem]:text-is("Ver o tour")');
   await esperarPasso(page, 1, '#contexto-exemplo');
   assert.equal(criacoes, 1);
