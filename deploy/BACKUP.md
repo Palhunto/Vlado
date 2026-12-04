@@ -85,24 +85,41 @@ volume volta, a quarentena espera sem manifesto, e o que se mandou apagar fica n
 2. **Copie antes de tudo, para fora das pastas de dados**: `<volume>/.apagando/<item>/` dos três volumes (`casos`,
    `conversas`, `execucoes`), o manifesto `lixeira/.apagando/<item>.json`, `lixeira/registro.json` e
    `lixeira/apagamentos.jsonl`. Confira que a cópia abre. **Nunca apague nada sem essa cópia.**
-3. **Descubra o que é cada parte** (`<item>/0`, `<item>/1`...): em `casos`, o `manifesto.json` da parte diz o `caso_id`, e o
-   lugar dela é `casos/<caso>`; uma parte de `casos` que é um arquivo, e não uma pasta, é a confirmação do aviso de sigilo da
-   mesma apuração, e o lugar é `casos/.aviso_sigilo/<caso>.json`; em `conversas`, o `conversa.json` diz o `id`, e o lugar é
+3. **Descubra o que é cada parte** (`<item>/0`, `<item>/1`...): em `casos`, a parte que é uma pasta tem um `manifesto.json`
+   que diz o `caso_id`, e o lugar dela é `casos/<caso>`; em `conversas`, o `conversa.json` diz o `id`, e o lugar é
    `conversas/<id>`; em `execucoes`, o `registro.json` diz `caso_id` e `rodada`, e o lugar é `execucoes/<caso>/<rodada>`. No
    apagamento de uma apuração, a parte de `execucoes` é a pasta inteira dela (`execucoes/<caso>`, com as rodadas dentro). Se
    o manifesto abre, `raizes` diz o mesmo: origem e parte.
 
-   Por exemplo, o apagamento da apuração `apuracao_x`, com duas rodadas e uma conversa, deixa na quarentena:
+   **Uma parte de `casos` que é um arquivo, e não uma pasta, é uma de DUAS coisas da mesma apuração. Abra o arquivo antes
+   de mover: a posição e o número da parte não dizem qual é.**
+
+   - **A confirmação do aviso de sigilo** tem `caso` e `contas` (`{"formato": 1, "caso": "...", "contas": {...}}`). O lugar
+     dela é `casos/.aviso_sigilo/<caso>.json`.
+   - **A ficha do livro de registros** tem `ativado_em`, `por`, `ativacao` e `ponta`, e **não diz a apuração**. O lugar
+     dela é `casos/.livro/<caso>.json`. O `<caso>` é o das outras partes do mesmo item: o `caso_id` da pasta, ou o `caso` da
+     confirmação do aviso. Sem nenhuma delas na quarentena, a linha do item em `lixeira/registro.json` (pelo `id`) ou em
+     `lixeira/apagamentos.jsonl` (pelo `item_id`) diz o `caso`.
+
+   **Nunca ponha um no lugar do outro.** Se o lugar de um deles já está ocupado, abra também o que está lá antes de tirar:
+   pode ser o verdadeiro, posto ali por engano no lugar errado. Uma apuração que nunca teve o livro ativado não tem ficha, e
+   a que nunca recebeu documentos pela Mesa pode não ter a confirmação: a quarentena pode ter os dois arquivos, um só ou
+   nenhum.
+
+   Por exemplo, o apagamento da apuração `apuracao_x`, com o livro ativado, duas rodadas e uma conversa, deixa na
+   quarentena:
 
    ```
-   casos/.apagando/<item>/0        um arquivo: a confirmação do aviso de sigilo  -> casos/.aviso_sigilo/apuracao_x.json
-   casos/.apagando/<item>/1/       tem manifesto.json com "caso_id": "apuracao_x" -> casos/apuracao_x/
-   conversas/.apagando/<item>/2/   tem conversa.json com "id": "c0ff..."          -> conversas/c0ff.../
-   execucoes/.apagando/<item>/3/   tem R001/ e R002/ dentro, e NÃO tem registro.json: é a pasta inteira -> execucoes/apuracao_x/
+   casos/.apagando/<item>/0        um arquivo com "caso" e "contas": a confirmação do aviso de sigilo -> casos/.aviso_sigilo/apuracao_x.json
+   casos/.apagando/<item>/1        um arquivo com "ativado_em" e "ponta": a ficha do livro            -> casos/.livro/apuracao_x.json
+   casos/.apagando/<item>/2/       tem manifesto.json com "caso_id": "apuracao_x" -> casos/apuracao_x/
+   conversas/.apagando/<item>/3/   tem conversa.json com "id": "c0ff..."          -> conversas/c0ff.../
+   execucoes/.apagando/<item>/4/   tem R001/ e R002/ dentro, e NÃO tem registro.json: é a pasta inteira -> execucoes/apuracao_x/
    ```
 
-   O `registro.json` está em `3/R001/`. Se ele estivesse direto em `3/`, a parte seria uma rodada só, e o lugar dela seria
-   `execucoes/apuracao_x/R001/` (a rodada que o `registro.json` disser). Os números das partes podem ser outros.
+   O `registro.json` está em `4/R001/`. Se ele estivesse direto em `4/`, a parte seria uma rodada só, e o lugar dela seria
+   `execucoes/apuracao_x/R001/` (a rodada que o `registro.json` disser). Os números das partes podem ser outros: sem a
+   ficha, por exemplo, a pasta da apuração é a parte `1`.
 
 4. **Na dúvida, devolva.** Se o item ainda está em `lixeira/registro.json`, o apagamento não tinha terminado: mova cada parte
    de volta ao lugar dela. Se o lugar está ocupado, mova antes o que está lá para fora das pastas de dados, sem apagar:
