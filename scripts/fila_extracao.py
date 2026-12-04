@@ -447,8 +447,20 @@ class _Executor:
         self.ocioso_desde = time.monotonic()
 
 
+LEITURA_LOCAL = '.leitura_'  # + "<pid>_<id>": the private folder of one read of the local mode
+
+
 class _ExecutorLocal(_Executor):
-    """A thread of the Mesa (local mode): cannot be killed, so it has no time limit."""
+    """A thread of the Mesa (local mode): cannot be killed, so it has no time limit.
+
+    Since it cannot be killed, a read given up (its batch refused, the Mesa shutting down) goes on to the end; it used to
+    write its working copy, with the extracted text, back into the batch folder the queue had just cleaned (the Tranca's
+    (b), measured 04/12: the copy came back after the batch was refused, and after its folder was removed). So it reads
+    into a private folder of the queue (``.leitura_<pid>_<id>``): the coordinator moves the copy into the batch only while
+    the task is still this executor's (``Fila._do_privado``), and a read given up removes its own folder and sends
+    nothing."""
+
+    abandonado = False
 
     def iniciar(self, base, tarefa, paralelo):
         thread = threading.Thread(target=self._rodar, args=(base, tarefa, paralelo), daemon=True,
@@ -459,16 +471,23 @@ class _ExecutorLocal(_Executor):
 
     def _rodar(self, base, tarefa, paralelo):
         def progresso(fase, feitas, total):
-            self.fila._eventos.put(('msg', self, {'tipo': 'progresso', 'fase': fase, 'feitas': feitas, 'total': total}))
+            if not self.abandonado:
+                self.fila._eventos.put(('msg', self, {'tipo': 'progresso', 'fase': fase, 'feitas': feitas, 'total': total}))
+        privado = self.fila.pasta / f'{LEITURA_LOCAL}{os.getpid()}_{uuid.uuid4().hex}'
         try:
-            mensagem = {'tipo': 'resultado', **cadastro.extrair_item(tarefa, base=Path(base), paralelo=paralelo,
-                                                                     progresso=progresso)}
+            privado.mkdir()
+            destino = privado / Path(tarefa['destino']).relative_to(Path(base))
+            mensagem = {'tipo': 'resultado', **cadastro.extrair_item({**tarefa, 'destino': str(destino)}, base=privado,
+                                                                     paralelo=paralelo, progresso=progresso)}
         except Exception as exc:  # noqa: BLE001 - the queue decides
             mensagem = {'tipo': 'erro', 'mensagem': f'{type(exc).__name__}: {str(exc)[:1000]}'}
-        self.fila._eventos.put(('msg', self, mensagem))
+        if self.abandonado or self.fila._parar:  # given up: nothing of this read is kept, nothing is sent
+            _remover(privado)
+            return
+        self.fila._eventos.put(('msg', self, {**mensagem, 'privado': str(privado)}))
 
     def matar(self):
-        pass
+        self.abandonado = True
 
     def fechar(self):
         self.fila._eventos.put(('fim', self, 0))
@@ -883,6 +902,9 @@ class Fila:
         except OSError:
             return
         for pasta in itens:
+            if pasta.name.startswith(LEITURA_LOCAL) and not pasta.name.startswith(f'{LEITURA_LOCAL}{os.getpid()}_'):
+                _remover(pasta)  # a read of the local mode of a Mesa that fell (the reads of this process clean their own)
+                continue
             if pasta.name.startswith('.novo_') and pasta.is_dir():
                 if _idade(pasta) > 3600:
                     _remover(pasta)  # an upload cut while being written; never queued
@@ -1023,11 +1045,16 @@ class Fila:
             if falhas:
                 log.warning('Fila de extração: teto do sistema não aplicado no processo %s: %s', executor.pid, falhas)
             return
+        privado = Path(mensagem['privado']) if mensagem.get('privado') else None  # a read of the local mode
         if executor.tarefa is None:
+            if privado:
+                _remover(privado)
             return  # a late message of a task already given up
         lote, indice = executor.tarefa
         reg = self._lotes.get(lote)
         if reg is None:
+            if privado:
+                _remover(privado)
             self._abandonar(executor)
             return
         arquivo = reg['estado']['arquivos'][indice]
@@ -1039,6 +1066,8 @@ class Fila:
             self._gravar(reg, urgente=False)
         elif tipo == 'resultado':
             self._concluir(executor)
+            if privado:
+                self._do_privado(reg, indice, privado)
             _gravar_json(reg['dir'] / f'derivados/{indice}/resultado.json',
                          {'resultado': mensagem['resultado'], 'derivado': mensagem.get('derivado')})
             extracao = (mensagem['resultado'] or {}).get('estado')
@@ -1053,6 +1082,8 @@ class Fila:
             self._gravar(reg)
         elif tipo == 'erro':
             self._concluir(executor)
+            if privado:
+                _remover(privado)
             # The exception text may carry server paths: it goes to the log, the state says a fixed text (C5).
             log.warning('Fila de extração: erro ao ler o arquivo %s do lote %s: %s', indice, lote, mensagem.get('mensagem'))
             arquivo['tentativas'] = arquivo.get('tentativas', 0) + 1
@@ -1065,6 +1096,20 @@ class Fila:
                 self._terminar(reg, 'falha', motivo=f'Lote não cadastrado: falha inesperada ao ler {arquivo["nome"]}. '
                                                     'Nenhum arquivo deste lote foi confirmado; o detalhe está no '
                                                     'registro do servidor. Envie os arquivos de novo.')
+
+    @staticmethod
+    def _do_privado(reg, indice, privado):
+        """The working copy a read of the local mode made in its private folder goes into the batch (only while the task
+        is still that read's: the caller has checked it), and the private folder goes away."""
+        try:
+            origem = privado / f'derivados/{indice}'
+            if origem.is_dir() and reg['dir'].is_dir():
+                destino = reg['dir'] / f'derivados/{indice}'
+                destino.parent.mkdir(exist_ok=True)  # never parents: the batch folder itself is never made here
+                _remover(destino)
+                os.replace(origem, destino)
+        finally:
+            _remover(privado)
 
     def _fim(self, executor, codigo):
         if executor in self._executores:
