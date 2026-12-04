@@ -2609,6 +2609,12 @@ ins.comparar-incluido,p.comparar-incluido{
   transform:rotate(45deg);
   background:currentColor;
 }
+/* No celular o aviso do rascunho não cabe na linha do cabeçalho (o seletor «Apuração» ia a zero, sob o selo «Exemplo»): vira uma faixa pendurada sob ele, sem mudar
+   a altura do cabeçalho, para a página não pular enquanto a pessoa escreve; com a faixa à vista, a rolagem até um campo para abaixo dela. */
+@media (max-width:719px) {
+  .app-header .save-indicator{position:absolute;top:100%;left:0;right:0;justify-content:flex-end;padding:var(--espaco-1) 18px;background:inherit;border-bottom:1px solid var(--line)}
+  html:has(#mesa-salvamento:not([hidden])){scroll-padding-top:calc(var(--faixa-ambiente) + 112px)}
+}
 .quadros-retomada{margin:var(--espaco-3) 0;border:1px solid var(--quadro-borda);border-radius:var(--raio-cartao);padding:0 var(--espaco-4)}
 /* Phones: the map is read as its list; the drawing stays out of the way. */
 @media (max-width:719px) {
