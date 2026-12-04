@@ -272,6 +272,7 @@ class PartidaTest(Base):
         with mock.patch('apagamento.os.rename', side_effect=cai_na_segunda), self.assertRaises(Queda):
             apagamento.apagar(self.root, self.itens[tipo]['id'], self.tokens[tipo], quem='admin')
         manifesto = self.root / apagamento.MANIFESTOS / f"{self.itens[tipo]['id']}.json"
+        self.raizes = ler_json(manifesto)['raizes']  # read before it is broken: the place of each part, whichever leaves first
         manifesto.write_bytes(b'{')
         return manifesto
 
@@ -287,15 +288,21 @@ class PartidaTest(Base):
                         self.assertEqual(self.tudo(), antes)
                     self.assertIn(self.itens[tipo]['id'], [i['id'] for i in lixeira.ativos(self.root)])
                     self.assertTrue(apagamento.pendente(self.root, self.itens[tipo]))
-            manifesto.unlink()  # back by hand, for the next kind
+            # Back by hand, for the next kind: each part to the place the manifest gave it, never by its volume or its
+            # number. With the book's card (the case of the fixture is born with it once the book's hooks are in), the
+            # first part to leave is the card, a file, and not the case's folder.
+            manifesto.unlink()
+            voltaram = []
+            for lugar, parte in self.raizes:
+                if os.path.lexists(self.root / parte):
+                    self.assertFalse(os.path.lexists(self.root / lugar), lugar)
+                    (self.root / lugar).parent.mkdir(parents=True, exist_ok=True)
+                    (self.root / parte).rename(self.root / lugar)
+                    voltaram.append(lugar)
+            self.assertEqual(len(voltaram), 1, 'a queda veio na segunda renomeação: uma parte só tinha saído')
             for volume in apagamento.VOLUMES:
-                quarentena = self.root / volume / apagamento.QUARENTENA / self.itens[tipo]['id']
-                for parte in quarentena.iterdir() if quarentena.is_dir() else []:
-                    destino = {'casos': 'casos/alpha', 'conversas': f'conversas/{A}', 'execucoes': 'execucoes/alpha/R001'}[volume]
-                    (self.root / destino).parent.mkdir(parents=True, exist_ok=True)
-                    parte.rename(self.root / destino)
                 with contextlib.suppress(OSError):
-                    quarentena.rmdir()
+                    (self.root / volume / apagamento.QUARENTENA / self.itens[tipo]['id']).rmdir()
 
     def test_com_a_conversa_legivel_o_manifesto_ilegivel_tambem_espera(self):
         # P83 (b). Antes: ilegiveis 1, a raiz que estava no lugar apagada e o item fora da lixeira.
