@@ -40,13 +40,64 @@ class PacoteTest(unittest.TestCase):
             copia = Path(pasta) / 'pacote'
             shutil.copytree(exemplo.PACOTE, copia)
             (copia / 'ocr_medicao.json').write_text('{"linhas": [["texto inventado"]]}', encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'divergente: ocr_medicao.json'):
+                exemplo.pacote(copia)  # the listed reading, altered
+            descricao = json.loads((copia / 'pacote.json').read_text(encoding='utf-8'))
+            del descricao['arquivos']['ocr_medicao.json']
+            (copia / 'pacote.json').write_text(json.dumps(descricao), encoding='utf-8')
             with self.assertRaisesRegex(ValueError, 'ocr_medicao.json fora do pacote.json'):
-                exemplo.pacote(copia)
+                exemplo.pacote(copia)  # a reading that pacote.json does not list
 
     def test_id_novo_a_cada_exemplo(self):
         primeiro, segundo = exemplo.novo_id(), exemplo.novo_id()
         self.assertNotEqual(primeiro, segundo)
         self.assertRegex(primeiro, r'^exemplo_[0-9a-f]{32}$')
+
+
+class MapaDoPacoteTest(unittest.TestCase):
+    """O mapa de páginas vem pronto no pacote (Maestro: o exemplo-criar levava de 43 a 130 s pelo HTTP, medindo cada PDF num
+    processo isolado). Num exemplo fixo o mapa é sempre o mesmo; o que não está no mapa é medido como em qualquer rodada."""
+
+    def test_a_montagem_usa_o_mapa_do_pacote_sem_abrir_processo(self):
+        import nova_rodada
+        from unittest.mock import patch
+        env = Ambiente()
+        self.addCleanup(env.cleanup)
+
+        def proibido(pdf):
+            raise AssertionError(f'mediu {pdf} num processo novo')
+        with patch.object(nova_rodada, 'mapear_paginas', proibido):
+            info = exemplo.montar(env.root, 'conta-sintetica')
+        mapa = json.loads((env.root / f"execucoes/{info['caso']}/R001/entradas/mapa_paginas.json").read_text(encoding='utf-8'))
+        estados = {d['documento_id']: d['mapa_paginas'] for d in mapa['documentos']}
+        self.assertTrue(estados and set(estados.values()) == {'mapeado'}, estados)
+
+    def test_o_mapa_e_o_que_o_medidor_daria_e_entra_no_pacote_com_hash(self):
+        descricao = exemplo.pacote()
+        self.assertIn(exemplo.MAPA_DO_PACOTE, descricao['arquivos'])
+        dados = json.loads((exemplo.PACOTE / exemplo.MAPA_DO_PACOTE).read_text(encoding='utf-8'))
+        self.assertEqual(dados['versao_extrator'], extrair_pdf.VERSAO_EXTRATOR)
+        for arquivo, registro in dados['documentos'].items():
+            with self.subTest(arquivo=arquivo):
+                self.assertEqual(registro['sha256'], sha256(exemplo.PACOTE / arquivo))
+                self.assertEqual(registro['mapa'], extrair_pdf.mapa_pdf(exemplo.PACOTE / arquivo))
+
+    def test_pdf_fora_do_mapa_ou_outra_versao_do_extrator_e_medido(self):
+        from unittest.mock import patch
+        medidos = []
+        medir = lambda pdf: medidos.append(Path(pdf).name) or {'paginas': {'1': {'corpo': True, 'imagem_no_corpo': 0}}}
+        mapear = exemplo.mapeador_do_pacote(medir=medir)
+        contrato = exemplo.PACOTE / 'documentos/contrato_041_2025_sintetico.pdf'
+        self.assertEqual(mapear(contrato)['paginas']['1']['corpo'], True)
+        self.assertEqual(medidos, [], 'o do pacote não é medido')
+        with tempfile.TemporaryDirectory() as pasta:
+            outro = Path(pasta) / 'outro.pdf'
+            outro.write_bytes(contrato.read_bytes() + b'%% fim')
+            mapear(outro)
+        self.assertEqual(medidos, ['outro.pdf'])
+        with patch.object(extrair_pdf, 'VERSAO_EXTRATOR', '99'):
+            exemplo.mapeador_do_pacote(medir=medir)(contrato)
+        self.assertEqual(medidos, ['outro.pdf', 'contrato_041_2025_sintetico.pdf'])
 
 
 class MontagemTest(unittest.TestCase):
@@ -168,13 +219,20 @@ class MontagemTest(unittest.TestCase):
         afirmacao = next(a for a in registro['estado']['afirmacoes'] if a['id'] == convite['afirmacao_id'])
         self.assertEqual(afirmacao['texto'].strip(), 'O novo valor global é de R$ 10.937.500,00.')
 
-    def test_sem_custo_e_sem_ocr_inventado(self):
+    def test_sem_custo_e_o_ocr_e_o_do_pacote(self):
+        """The scanned measurement is read by the OCR frozen in the package (generated inside the Docker image, with
+        Tesseract): its lines are exactly the file's, and the engine is recorded. Never written by hand."""
         run = self.root / f'execucoes/{self.caso}/R001'
         self.assertEqual(list((run / 'saidas').glob('api_uso_*.json')), [])
         manifesto = json.loads((self.root / f'casos/{self.caso}/manifesto.json').read_text(encoding='utf-8'))
         medicao = next(d for d in manifesto['documentos'] if 'medicao' in d['nome_recebido'])
-        self.assertNotIn('ocr', medicao['extracao_pdf']['paginas_origem'].values())  # no frozen OCR in the package yet
-        self.assertEqual(medicao['extracao_pdf']['paginas_ocr'], [])
+        self.assertEqual(set(medicao['extracao_pdf']['paginas_origem'].values()), {'ocr'})
+        self.assertEqual(medicao['extracao_pdf']['paginas_ocr'], [1])
+        congelado = json.loads((exemplo.PACOTE / 'ocr_medicao.json').read_text(encoding='utf-8'))
+        self.assertIn(congelado['motor'], json.dumps(medicao['extracao_pdf'], ensure_ascii=False))
+        derivado = (self.root / medicao['derivados'][0]['arquivo']).read_text(encoding='utf-8')
+        for linha in congelado['linhas'][0]:
+            self.assertIn(linha, derivado)
 
 
 if __name__ == '__main__':

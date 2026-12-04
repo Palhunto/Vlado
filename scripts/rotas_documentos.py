@@ -346,3 +346,16 @@ def catalogo(root):
                                'aviso': 'Sem permissão para listar índices desta rodada.'})
         result.append({'id': identifier, 'titulo': case.get('titulo', identifier), 'rodadas': rounds})
     return {'casos': result}
+
+
+def marcar_exemplo(root, resposta, conta, com_contas):
+    """``exemplo: true`` na entrada do catálogo que é o exemplo da conta que pede (item 8; B1 da Coruja): a tela mostra a
+    pílula "Exemplo" e esconde o envio de documentos. Decide a regra única ``exemplo.do_exemplo_da_conta`` (id, marca e
+    registro); a ``exemplo: true`` gravada no catalogo.json não basta, e nenhuma outra conta recebe o campo."""
+    import exemplo
+    em_montagem = exemplo.estado_da_conta(root, conta)['montando'] if isinstance(conta, str) else None
+    casos = [e for e in resposta.get('casos', []) if e.get('id') != em_montagem]  # not listed until it is ready
+    for entrada in casos:
+        if exemplo.id_de_exemplo(entrada.get('id')) and exemplo.do_exemplo_da_conta(root, entrada['id'], conta, com_contas):
+            entrada['exemplo'] = True
+    return {**resposta, 'casos': casos}

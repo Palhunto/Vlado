@@ -33,6 +33,32 @@ AUTOR = 'Apuração de exemplo'
 FERRAMENTA = 'scripts/exemplo.py (pacote fixo, sem modelo)'
 
 
+MAPA_DO_PACOTE = 'mapa_paginas.json'
+
+
+def mapeador_do_pacote(pasta: Path = PACOTE, medir=None):
+    """The page measurer of the example's round: the map frozen in the package (``mapa_paginas.json``, listed with its
+    hash in pacote.json), by the PDF's hash, instead of a new isolated process per PDF (43 to 130 s by HTTP; Maestro).
+    A PDF that is not in the map, or a map from another extractor version, is measured as in any round (``medir``)."""
+    import extrair_pdf
+    descricao = pacote(pasta)
+    medir = medir or _medir_de_verdade
+    mapas = {}
+    if MAPA_DO_PACOTE in descricao['arquivos']:
+        dados = ler_json(Path(pasta) / MAPA_DO_PACOTE)
+        if dados.get('versao_extrator') == extrair_pdf.VERSAO_EXTRATOR:
+            mapas = {d['sha256']: d['mapa'] for d in dados['documentos'].values()}
+
+    def mapear(pdf):
+        return mapas.get(sha256(Path(pdf))) or medir(pdf)
+    return mapear
+
+
+def _medir_de_verdade(pdf):
+    import nova_rodada
+    return nova_rodada.mapear_paginas(pdf)
+
+
 def pacote(pasta: Path = PACOTE) -> dict:
     """The package, checked file by file against ``pacote.json``. ValueError when a file is missing or differs."""
     pasta = Path(pasta)
@@ -335,24 +361,43 @@ def _conversa(root, caso, conta, conteudo, publicado) -> str:
     return identificador
 
 
-def montar(root: Path, conta: str, *, caso: str | None = None, mapear=None, pasta: Path = PACOTE) -> dict:
+class Interrompida(Exception):
+    """The set-up was told to stop (the server is closing): it stops between two steps and writes nothing more."""
+
+
+def montar(root: Path, conta: str, *, caso: str | None = None, mapear=None, pasta: Path = PACOTE, parar=None) -> dict:
     """Seed the example of ``conta`` in ``root``: documents, round, findings, suggestion and follow-up, with its mark.
-    No model and no network. Returns {caso, versao_pacote}. ValueError with the reason."""
+    No model and no network. Returns {caso, versao_pacote}. ValueError with the reason. ``parar``: a callable checked
+    between the steps; when it says True, Interrompida, and nothing more is written (what was made stays for the
+    next start to discard, as after a stop of the process)."""
     from nova_rodada import criar_rodada
+
+    def conferir():
+        if parar is not None and parar():
+            raise Interrompida(caso)
     dados = pacote(pasta)
     conteudo = dados['conteudo']
     caso = caso or novo_id()
+    conferir()
     _cadastrar(root, caso, dados)
+    conferir()
     escrever_json(root / 'casos' / caso / MARCA, {'esquema': 1, 'conta': conta, 'versao_pacote': dados['versao'],
                                                    'pacote_sha256': dados['sha256'],
                                                    'criado_em_utc': datetime.now(timezone.utc).isoformat()},
                   exclusivo=True)
-    criar_rodada(root, 'R001', conteudo['pergunta'], caso=caso, mapear=mapear)
+    conferir()
+    criar_rodada(root, 'R001', conteudo['pergunta'], caso=caso, mapear=mapear or mapeador_do_pacote(pasta))
+    conferir()
     publicado = _achados(root, caso, conteudo)
+    conferir()
     _conferencia(root, caso, conteudo, publicado)
+    conferir()
     _diligencia(root, caso, conteudo, publicado)
+    conferir()
     registro = _texto_da_materia(root, caso, conteudo, publicado)
+    conferir()
     conversa = _conversa(root, caso, conta, conteudo, publicado)
+    conferir()
     convite = next(f['texto'] for f in conteudo['texto_materia']['frases'] if f.get('convite_a_revisar'))
     afirmacao = next(a['id'] for a in registro['estado']['afirmacoes'] if a['texto'].strip() == convite)
     marcado = {**marca(root, caso), 'conversa': conversa,
@@ -388,7 +433,8 @@ def _caminho_estado(root: Path) -> Path:
 
 
 def estado_da_conta(root: Path, conta: str) -> dict:
-    """{tour: None|visto|pulado, removido: bool, erro: str|None, requisicao: str|None} of ``conta``; empty when unknown."""
+    """{tour: None|visto|pulado, removido: bool, erro: str|None, requisicao: str|None, montando: caso|None} of ``conta``;
+    empty when unknown. ``montando``: the id of the example being set up in the background (Maestro's decision (b))."""
     try:
         dados = ler_json(_caminho_estado(root))
     except (OSError, ValueError):
@@ -397,7 +443,10 @@ def estado_da_conta(root: Path, conta: str) -> dict:
     entrada = entrada if isinstance(entrada, dict) else {}
     return {'tour': entrada.get('tour') if entrada.get('tour') in TOUR else None,
             'removido': entrada.get('removido') is True, 'erro': entrada.get('erro') if isinstance(entrada.get('erro'), str) else None,
-            'requisicao': entrada.get('requisicao') if isinstance(entrada.get('requisicao'), str) else None}
+            'requisicao': entrada.get('requisicao') if isinstance(entrada.get('requisicao'), str) else None,
+            'montando': entrada.get('montando') if id_de_exemplo(entrada.get('montando')) else None,
+            'dispensado': entrada.get('dispensado') is True,
+            'montando_desde': entrada.get('montando_desde') if isinstance(entrada.get('montando_desde'), str) else None}
 
 
 def anotar(root: Path, conta: str, **campos) -> dict:
@@ -416,6 +465,49 @@ def anotar(root: Path, conta: str, **campos) -> dict:
         dados['contas'][conta] = {k: v for k, v in entrada.items() if v not in (None, False)}
         escrever_json(caminho, dados)
     return estado_da_conta(root, conta)
+
+
+def tem_apuracao_real(root: Path) -> bool:
+    """Whether the installation has an investigation that is not an example (the case catalog)."""
+    try:
+        casos = ler_json(Path(root) / 'casos' / 'catalogo.json').get('casos') or []
+    except (OSError, ValueError, AttributeError):
+        return False
+    return any(isinstance(c, dict) and isinstance(c.get('id'), str) and not id_de_exemplo(c['id'])
+               and c.get('exemplo') is not True for c in casos)
+
+
+def primeira_subida(root: Path, contas, *, com_apuracao=None) -> dict:
+    """The first start of this version in ``root`` (the Maestro's decision of 03/12 on W10 rule 7, which is about the first
+    access of a new account): when the installation already has a real investigation, the accounts that already exist
+    (``contas``, with ``local``) are marked ``dispensado``. The example is not set up by itself for them and the tour does
+    not open (recorded as ``pulado``); Ajuda offers both. A new installation, and every account created afterwards, follow
+    rule 7. The mark is recorded once (``primeira_subida`` in the state): later starts change nothing. An account that
+    already has a first-use state is left as it is. ``com_apuracao`` overrides the reading of the catalog (tests)."""
+    from comum import trava_arquivo
+    caminho = _caminho_estado(root)
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    with trava_arquivo(caminho):
+        try:
+            dados = ler_json(caminho)
+        except (OSError, ValueError):
+            dados = {}
+        if not isinstance(dados, dict) or not isinstance(dados.get('contas'), dict):
+            dados = {'esquema': 1, 'contas': {}}
+        if isinstance(dados.get('primeira_subida'), dict):
+            return dados['primeira_subida']
+        com_apuracao = tem_apuracao_real(root) if com_apuracao is None else bool(com_apuracao)
+        marcadas = []
+        if com_apuracao:
+            for conta in dict.fromkeys(contas):
+                if not isinstance(conta, str) or dados['contas'].get(conta):
+                    continue
+                dados['contas'][conta] = {'dispensado': True, 'tour': 'pulado'}
+                marcadas.append(conta)
+        dados['primeira_subida'] = {'em_utc': datetime.now(timezone.utc).isoformat(), 'versao': VERSAO_MESA,
+                                    'com_apuracao': com_apuracao, 'dispensadas': marcadas}
+        escrever_json(caminho, dados)
+        return dados['primeira_subida']
 
 
 def esquecer_conta(root: Path, conta: str) -> None:
@@ -448,6 +540,21 @@ def marcar_no_catalogo(root: Path, caso: str) -> None:
 def id_de_exemplo(caso) -> bool:
     """The id ``novo_id`` makes: ``exemplo_`` and 32 hex digits."""
     return isinstance(caso, str) and re.fullmatch(r'exemplo_[0-9a-f]{32}', caso) is not None
+
+
+def descartar_montagem(root: Path, caso: str, conta: str, *, quem: str, gerenciador=None) -> None:
+    """Delete what an interrupted set-up left (the server stopped in the middle), by the usual definitive deletion. Only
+    the id the account's own state recorded as being set up, and only an example's id. Before the mark existed, it is
+    written now, naming the account, so the deletion goes the same safe way."""
+    if not id_de_exemplo(caso) or estado_da_conta(root, conta)['montando'] != caso:
+        raise ValueError('Só a montagem interrompida do próprio exemplo é descartada por aqui.')
+    pasta = Path(root) / 'casos' / caso
+    if not pasta.is_dir():
+        return
+    if marca(root, caso) is None:
+        escrever_json(pasta / MARCA, {'esquema': 1, 'conta': conta, 'versao_pacote': None, 'pacote_sha256': None,
+                                      'interrompida': True, 'criado_em_utc': datetime.now(timezone.utc).isoformat()})
+    apagar_arquivos(root, caso, quem=quem, gerenciador=gerenciador)
 
 
 def do_exemplo_da_conta(root: Path, caso, conta: str, com_contas: bool) -> bool:

@@ -4,6 +4,9 @@
   python scripts/gerar_pacote_exemplo.py --ocr        # também a leitura por OCR do digitalizado (exige Tesseract)
   python scripts/gerar_pacote_exemplo.py --versao 2   # versão nova (os exemplos já criados guardam a deles)
 
+Sempre refaz também o mapa de páginas dos PDFs do pacote (mapa_paginas.json), medido uma vez no processo isolado da
+extração (SEG-01) e congelado com a versão do extrator: a montagem do exemplo o usa em vez de medir de novo.
+
 O --ocr lê o PDF digitalizado com o mesmo OCR do cadastro (extrair_pdf, com o OCR ligado) e congela o texto e o
 motor em ocr_medicao.json. Sem Tesseract, ele recusa: o OCR do pacote nunca é escrito à mão. Nada aqui chama modelo
 nem rede.
@@ -53,14 +56,27 @@ def ler_ocr(pasta: Path) -> dict:
             'metodo_do_cadastro': resultado['metodo'], 'linhas': paginas}
 
 
+def medir_paginas(pasta: Path, conteudo: dict) -> dict:
+    """The page map of each PDF of the package, by the same isolated measurer as a round (fila_extracao)."""
+    import extrair_pdf
+    import fila_extracao
+    documentos = {}
+    for documento in conteudo['documentos']:
+        caminho = pasta / documento['arquivo']
+        if caminho.suffix.lower() == '.pdf':
+            documentos[documento['arquivo']] = {'sha256': sha256(caminho), 'mapa': fila_extracao.mapear_paginas(caminho)}
+    return {'esquema': 1, 'versao_extrator': extrair_pdf.VERSAO_EXTRATOR, 'documentos': documentos}
+
+
 def gerar(pasta: Path = exemplo.PACOTE, *, versao=None, com_ocr=False) -> dict:
     pasta = Path(pasta)
     conteudo = ler_json(pasta / 'conteudo.json')
     if com_ocr:
         documento = next(d for d in conteudo['documentos'] if d.get('leitura') == 'ocr')
         escrever_json(pasta / documento['ocr'], ler_ocr(pasta))
+    escrever_json(pasta / exemplo.MAPA_DO_PACOTE, medir_paginas(pasta, conteudo))
     atual = ler_json(pasta / 'pacote.json') if (pasta / 'pacote.json').is_file() else {}
-    arquivos = ['conteudo.json', *(d['arquivo'] for d in conteudo['documentos'])]
+    arquivos = ['conteudo.json', exemplo.MAPA_DO_PACOTE, *(d['arquivo'] for d in conteudo['documentos'])]
     arquivos += [d['ocr'] for d in conteudo['documentos'] if d.get('ocr') and (pasta / d['ocr']).is_file()]
     descricao = {'esquema': 1, 'versao': str(versao or atual.get('versao') or '1'),
                  'descricao': 'Apuração de exemplo do primeiro uso (item 8): documentos fictícios de dados_sinteticos.py.',
