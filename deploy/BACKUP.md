@@ -88,7 +88,9 @@ apuração, os itens dela não se restauram nem se apagam até resolver; sem sab
 de uma apuração inteira diz que havia resto sem apuração conhecida. Enquanto houver um item assim, não apague outro que
 possa ser da mesma apuração: apagar uma conversa leva as rodadas que ela divide com a que espera. A quarentena vazia (a
 pasta do item sem nada dentro, que sobra quando a remoção da pasta falha) não espera ninguém nem prende o item: a partida a
-remove, e o backup não avisa dela. **Limite:** depois do ponto sem volta, com um volume que aparece vazio (não montado), o manifesto sai; quando o
+remove, e o backup não avisa dela. Quando a partida não consegue removê-la (pasta em uso, sem permissão), ela diz numa
+linha própria quantos itens estão assim e o id dos três primeiros, e tenta de novo na partida seguinte; enquanto a pasta
+existir, o item conta como apagamento por concluir para o livro de registros e para a fonte protegida. **Limite:** depois do ponto sem volta, com um volume que aparece vazio (não montado), o manifesto sai; quando o
 volume volta, a quarentena espera sem manifesto, e o que se mandou apagar fica no disco. Resolver é à mão, com a Mesa parada:
 
 1. **Pare a Mesa e o backup.** Nada abaixo se faz com eles no ar.

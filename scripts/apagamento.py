@@ -758,13 +758,24 @@ AVISO_POR_CONCLUIR = 100  # pendente_do_caso reads one manifest per deletion not
 
 
 def contar_por_concluir(root) -> dict:
-    """What makes ``pendente_do_caso`` answer, for the start's notice: manifests (how many in conflict, how many that
-    cannot be read or name no case), quarantines, the ones with no manifest, stray files, folders that cannot be listed, and
-    of how many that wait no one knows the case (``sem_caso``: those, and the stray files, make the answer NAO_SEI for every
-    case; a folder that cannot be listed makes it SIM). Read-only; never raises."""
-    total = {'manifestos': 0, 'conflitos': 0, 'ilegiveis': 0, 'quarentenas': 0, 'orfas': 0, 'estranhos': 0, 'nao_listadas': 0,
-             'sem_caso': 0}
-    base, conhecidos, a_resolver = Path(root), set(), set()
+    """What makes ``pendente_do_caso`` answer, for the start's notice: manifests, quarantine folders, stray files, folders
+    that cannot be listed, and of how many that wait no one knows the case (``sem_caso``: those, and the stray files, make
+    the answer NAO_SEI for every case; a folder that cannot be listed makes it SIM). And what waits for a person, counted as
+    the resumption counts it (``retomar``; N1 of the Coruja in 6d0a0a9: an item with parts in two volumes was two here and
+    one there), each manifest in one number only: ``conflitos``, the ones in that phase that the resumption recognizes;
+    ``ilegiveis``, the ones it leaves as they are (``por_ler``: not read, naming no case, or not recognized by
+    ``_ler_manifesto``, whatever phase they say); ``orfas``, the ITEMS with something set aside and no manifest file at all
+    (the quarantine of a manifest that cannot be read is that manifest's). ``vazias`` are the items whose quarantine folders
+    are all real and empty: they hold nothing and wait for no one, and still count for the book until the folder goes.
+    Read-only; never raises."""
+    return _contar_por_concluir(root)[0]
+
+
+def _contar_por_concluir(root) -> tuple[dict, list[str]]:
+    """``contar_por_concluir``, and the items of ``vazias`` for the notice to name."""
+    total = {'manifestos': 0, 'conflitos': 0, 'ilegiveis': 0, 'quarentenas': 0, 'orfas': 0, 'vazias': 0, 'estranhos': 0,
+             'nao_listadas': 0, 'sem_caso': 0}
+    base, conhecidos, com_manifesto, a_resolver = Path(root), set(), set(), set()
 
     def nomes(pasta):
         try:
@@ -772,40 +783,57 @@ def contar_por_concluir(root) -> dict:
         except OSError:
             total['nao_listadas'] += 1
             return []
+
+    def guarda_algo(volume, nome):
+        try:
+            return not _quarentena_livre(base, f'{volume}/{QUARENTENA}/{nome}')
+        except Exception:  # noqa: BLE001 - counted, never raised: what cannot be looked at may hold something
+            return True
     for nome in nomes(base / MANIFESTOS):
         if not nome.endswith('.json'):
             total['estranhos'] += 1
             continue
         total['manifestos'] += 1
+        com_manifesto.add(nome[:-len('.json')])
         try:
-            manifesto = _ler_estrito(base / MANIFESTOS / nome)
-            item = manifesto['item']
+            item = _ler_estrito(base / MANIFESTOS / nome)['item']
             if item['id'] != nome[:-len('.json')] or not re.fullmatch(lixeira.ID_CASO, item['caso']):
                 raise ValueError
             conhecidos.add(item['id'])
-            total['conflitos'] += manifesto.get('fase') == CONFLITO
         except Exception:  # noqa: BLE001 - counted, never raised
             total['ilegiveis'] += 1
             a_resolver.add(nome[:-len('.json')])
+            continue
+        try:  # of a known case: a conflict only when the resumption takes it as one, and never in two numbers
+            total['conflitos'] += _ler_manifesto(base / MANIFESTOS / nome)['fase'] == CONFLITO
+        except FileNotFoundError:
+            pass  # concluded meanwhile
+        except Exception:  # noqa: BLE001 - the resumption undoes or concludes nothing by it: it waits too, whatever it says
+            total['ilegiveis'] += 1
+    sem_manifesto: dict[str, bool] = {}  # item -> whether any of its quarantine folders holds something
     for volume in VOLUMES:
         for nome in nomes(base / volume / QUARENTENA):
             if not re.fullmatch(lixeira.ID_CONVERSA, nome):
                 total['estranhos'] += 1
                 continue
             total['quarentenas'] += 1
-            if nome not in conhecidos:
-                total['orfas'] += 1
-                a_resolver.add(nome)
+            if nome in conhecidos:
+                continue
+            a_resolver.add(nome)  # empty or not: ``_o_que_espera`` does not look inside, and the book's answer comes from it
+            if nome not in com_manifesto:
+                sem_manifesto[nome] = sem_manifesto.get(nome, False) or guarda_algo(volume, nome)
+    vazias = sorted(nome for nome, algo in sem_manifesto.items() if not algo)
+    total['orfas'], total['vazias'] = len(sem_manifesto) - len(vazias), len(vazias)
     try:
         total['sem_caso'] = sum(caso is None for caso in _casos_de(base, a_resolver).values())
     except Exception:  # noqa: BLE001 - could not be looked up: unknown, all of them
         total['sem_caso'] = len(a_resolver)
-    return total
+    return total, vazias
 
 
 def avisos_da_subida(root) -> list[str]:
     """The start's lines about the deletions not settled; none when there is nothing to say."""
-    t = contar_por_concluir(root)
+    t, vazias = _contar_por_concluir(root)
     if not any(t.values()):
         return []
     linhas = [f"Partida: apagamentos definitivos por concluir: {t['manifestos']} manifesto(s), {t['quarentenas']} quarentena(s)."]
@@ -813,12 +841,19 @@ def avisos_da_subida(root) -> list[str]:
         linhas.append(f"Partida: {t['conflitos']} apagamento(s) em CONFLITO: o original está na quarentena, fora do backup, à espera "
                       'de uma pessoa. Não volte de versão enquanto houver: uma versão anterior apaga o original. '
                       + NAO_TIRE_O_MANIFESTO)
-    esperam = [f'{t[k]} {nome}' for k, nome in (('ilegiveis', 'manifesto(s) ilegível(is) ou sem o caso'),
-               ('orfas', 'quarentena(s) sem manifesto'), ('estranhos', 'arquivo(s) estranho(s)'),
+    esperam = [f'{t[k]} {nome}' for k, nome in (('ilegiveis', 'manifesto(s) que não se lê(em) ou não se reconhece(m)'),
+               ('orfas', 'item(ns) com quarentena sem manifesto'), ('estranhos', 'arquivo(s) estranho(s)'),
                ('nao_listadas', 'pasta(s) que não se listam')) if t[k]]
     linhas += _avisos_dos_que_esperam(root)
     if esperam:
         linhas.append('Partida: ' + ', '.join(esperam) + ' nas pastas .apagando.')
+    if vazias:
+        # Its own line, with the id: counted with the ones "sem manifesto" it sent whoever operates the Mesa after an item
+        # that no line named (the lines that name are of what waits, and this waits for no one).
+        quais = ', '.join(vazias[:NOMEADOS]) + (f' e mais {len(vazias) - NOMEADOS}' if len(vazias) > NOMEADOS else '')
+        linhas.append(f'Partida: {len(vazias)} item(ns) com a pasta de quarentena vazia ({quais}): ela não guarda nada e não espera '
+                      'ninguém. A partida a remove quando consegue (pasta em uso ou sem permissão: tenta de novo na próxima). '
+                      'Enquanto existir, conta como apagamento por concluir para o livro de registros e para a fonte protegida.')
     if t['nao_listadas']:
         linhas.append('Partida: com uma pasta que não se lista, todas as apurações contam como em apagamento para o livro de registros '
                       'e para a fonte protegida.')

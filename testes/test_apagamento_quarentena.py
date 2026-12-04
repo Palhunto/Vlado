@@ -624,7 +624,11 @@ class QuedaTest(Base):
         self.assertFalse(apagamento.pendente(self.root, self.item))
         self.assertEqual(apagamento._orfas(self.root.resolve()), [])
         avisos = '\n'.join(apagamento.avisos_da_subida(self.root))
-        self.assertIn('1 quarentena(s) sem manifesto', avisos, 'o livro de registros fecha até a partida tirar a pasta')
+        # Its own line, with the id (N1 of the Coruja in 6d0a0a9: it was counted with the ones "sem manifesto", which wait
+        # for a person and are named one by one, and no line named it).
+        self.assertIn(f"1 item(ns) com a pasta de quarentena vazia ({self.item['id']})", avisos,
+                      'o livro de registros fecha até a partida tirar a pasta')
+        self.assertNotIn('sem manifesto', avisos)
         self.assertNotIn('ESPERA uma pessoa', avisos)
         self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {})
         self.assertFalse(vazia.exists())
@@ -1716,15 +1720,146 @@ class SubidaTest(Base):
         self.escrever(2, fase=apagamento.CONFLITO)
         (self.root / apagamento.MANIFESTOS / f'{3:032x}.json').write_bytes(b'{')
         (self.root / apagamento.MANIFESTOS / 'sobra.tmp').write_bytes(b'')
-        for nome in (com, 'd' * 32, 'Thumbs.db'):
+        for nome in (com, 'd' * 32, 'Thumbs.db'):  # of a manifest that is read; empty, with no manifest; a stray file
             (self.root / 'casos' / apagamento.QUARENTENA / nome).mkdir(parents=True)
-        self.assertEqual(apagamento.contar_por_concluir(self.root), {'manifestos': 3, 'conflitos': 1, 'ilegiveis': 1,
-                         'quarentenas': 2, 'orfas': 1, 'estranhos': 2, 'nao_listadas': 0, 'sem_caso': 2})
-        texto = '\n'.join(apagamento.avisos_da_subida(self.root))
-        for trecho in ('3 manifesto(s), 2 quarentena(s)', '1 apagamento(s) em CONFLITO', 'Não volte de versão',
-                       '1 manifesto(s) ilegível', '1 quarentena(s) sem manifesto', '2 arquivo(s) estranho(s)', 'todas as apurações', '2 de apuração desconhecida', '«não sei»'):
+        for volume in ('casos', 'execucoes'):  # something set aside and no manifest: ONE item, in two volumes
+            (self.root / volume / apagamento.QUARENTENA / ('e' * 32) / '0').mkdir(parents=True)
+        # ilegiveis: the one that is not JSON, and the first (read, of a known case, and not what a manifest in ``removendo``
+        # must be): the resumption leaves both as they are, and both are named below
+        self.assertEqual(apagamento.contar_por_concluir(self.root), {'manifestos': 3, 'conflitos': 1, 'ilegiveis': 2,
+                         'quarentenas': 4, 'orfas': 1, 'vazias': 1, 'estranhos': 2, 'nao_listadas': 0, 'sem_caso': 3})
+        avisos = apagamento.avisos_da_subida(self.root)
+        texto = '\n'.join(avisos)
+        for trecho in ('3 manifesto(s), 4 quarentena(s)', '1 apagamento(s) em CONFLITO', 'Não volte de versão',
+                       '2 manifesto(s) que não se lê(em) ou não se reconhece(m), 1 item(ns) com quarentena sem manifesto, '
+                       '2 arquivo(s) estranho(s) nas pastas .apagando.',
+                       f"1 item(ns) com a pasta de quarentena vazia ({'d' * 32})", 'todas as apurações', '3 de apuração desconhecida',
+                       '«não sei»'):
             self.assertIn(trecho, texto)
         self.assertNotIn('AVISO', texto)
+        # what waits for a person is named, one line each; the empty one is in none of them
+        esperam = [linha for linha in avisos if 'ESPERA uma pessoa' in linha]
+        self.assertEqual(sorted(linha.split()[1] for linha in esperam), [f'{1:032x}', f'{3:032x}', 'e' * 32])
+        with mock.patch('apagamento.ESPERA_S', 0), self.assertLogs('vlado.apagamento', 'WARNING'):
+            resumo = apagamento.retomar(self.root)
+        self.assertEqual((resumo['por_ler'], resumo['orfas']), (2, 1))  # the same two numbers, by the resumption
+        self.assertNotIn('d' * 32, '\n'.join(esperam))
+
+    def test_n1_o_aviso_conta_o_que_espera_como_a_retomada_por_item(self):
+        """A N1 da Coruja na 6d0a0a9: um manifesto que não se lê, com partes em dois volumes, saía como "2 quarentena(s) sem
+        manifesto" no aviso, e a retomada dizia que esperava 1."""
+        (self.root / apagamento.MANIFESTOS).mkdir(parents=True)
+        ilegivel = f'{7:032x}'
+        (self.root / apagamento.MANIFESTOS / f'{ilegivel}.json').write_bytes(b'{')
+        for volume in ('casos', 'conversas'):
+            (self.root / volume / apagamento.QUARENTENA / ilegivel / '0').mkdir(parents=True)
+        with mock.patch('apagamento.ESPERA_S', 0), self.assertLogs('vlado.apagamento', 'WARNING'):
+            resumo = {k: v for k, v in apagamento.retomar(self.root).items() if v}
+        self.assertEqual(resumo, {'por_ler': 1, 'esperam': 1})
+        conta = {k: v for k, v in apagamento.contar_por_concluir(self.root).items() if v}
+        self.assertEqual(conta, {'manifestos': 1, 'ilegiveis': 1, 'quarentenas': 2, 'sem_caso': 1})
+        texto = '\n'.join(apagamento.avisos_da_subida(self.root))
+        self.assertIn('1 manifesto(s) que não se lê(em) ou não se reconhece(m) nas pastas .apagando.', texto)
+        self.assertNotIn('sem manifesto', texto)
+        self.assertEqual(texto.count('ESPERA uma pessoa'), 1)
+        # ...and with one more item, set aside in the three volumes and with no manifest at all: one more, in both counts
+        for volume in apagamento.VOLUMES:
+            (self.root / volume / apagamento.QUARENTENA / ('e' * 32) / '0').mkdir(parents=True)
+        with mock.patch('apagamento.ESPERA_S', 0), self.assertLogs('vlado.apagamento', 'WARNING'):
+            resumo = {k: v for k, v in apagamento.retomar(self.root).items() if v}
+        self.assertEqual(resumo, {'por_ler': 1, 'orfas': 1, 'esperam': 2})
+        conta = apagamento.contar_por_concluir(self.root)
+        self.assertEqual((conta['ilegiveis'], conta['orfas'], conta['vazias'], conta['quarentenas']), (1, 1, 0, 5))
+        self.assertEqual(conta['ilegiveis'] + conta['orfas'], resumo['esperam'])
+        texto = '\n'.join(apagamento.avisos_da_subida(self.root))
+        self.assertIn('1 manifesto(s) que não se lê(em) ou não se reconhece(m), 1 item(ns) com quarentena sem manifesto nas pastas '
+                      '.apagando.', texto)
+        self.assertEqual(texto.count('ESPERA uma pessoa'), 2)
+
+    def test_n1_a_pasta_vazia_e_a_que_guarda_algo_do_mesmo_item_contam_uma_vez_e_como_orfa(self):
+        vazia = self.root / 'casos' / apagamento.QUARENTENA / ('e' * 32)
+        vazia.mkdir(parents=True)
+        (self.root / 'execucoes' / apagamento.QUARENTENA / ('e' * 32) / '0').mkdir(parents=True)
+        # ...and the other way round, the empty one in the last volume looked at: whichever holds something decides
+        (self.root / 'casos' / apagamento.QUARENTENA / ('f' * 32) / '0').mkdir(parents=True)
+        (self.root / 'execucoes' / apagamento.QUARENTENA / ('f' * 32)).mkdir(parents=True)
+        conta = apagamento.contar_por_concluir(self.root)
+        self.assertEqual((conta['orfas'], conta['vazias'], conta['quarentenas']), (2, 0, 4))
+        self.assertEqual(apagamento._orfas(self.root.resolve()), ['e' * 32, 'f' * 32])
+        for volume in ('casos', 'execucoes'):
+            shutil.rmtree(self.root / volume / apagamento.QUARENTENA / ('f' * 32))
+        # what cannot be looked at may hold something: an orphan, never an empty one
+        (self.root / 'execucoes' / apagamento.QUARENTENA / ('e' * 32) / '0').rmdir()
+        self.assertEqual(apagamento.contar_por_concluir(self.root)['vazias'], 1)
+        listdir = os.listdir
+
+        def negado(caminho='.'):
+            if os.fspath(caminho) == os.fspath(vazia.resolve()):
+                raise PermissionError(13, 'Permission denied')
+            return listdir(caminho)
+        with mock.patch.object(apagamento.os, 'listdir', negado):
+            conta = apagamento.contar_por_concluir(self.root)
+            self.assertEqual((conta['orfas'], conta['vazias']), (1, 0))
+        with mock.patch.object(apagamento, '_quarentena_livre', side_effect=ValueError('fora da raiz')):
+            conta = apagamento.contar_por_concluir(self.root)  # it never raises
+            self.assertEqual((conta['orfas'], conta['vazias']), (1, 0))
+
+    def test_n1_o_manifesto_que_saiu_no_meio_da_contagem_nao_e_dos_que_esperam(self):
+        """A remoção em segundo plano acaba entre as duas leituras da contagem: o manifesto que saiu não espera ninguém."""
+        (self.root / apagamento.MANIFESTOS).mkdir(parents=True)
+        self.escrever(2, fase=apagamento.CONFLITO)
+        conta = apagamento.contar_por_concluir(self.root)  # control: there, and a conflict
+        self.assertEqual((conta['manifestos'], conta['conflitos'], conta['ilegiveis']), (1, 1, 0))
+        with mock.patch.object(apagamento, '_ler_manifesto', side_effect=FileNotFoundError(2, 'x')):
+            conta = apagamento.contar_por_concluir(self.root)
+        self.assertEqual((conta['manifestos'], conta['conflitos'], conta['ilegiveis']), (1, 0, 0))
+        with mock.patch.object(apagamento, '_ler_manifesto', side_effect=RuntimeError('qualquer outra coisa')):
+            conta = apagamento.contar_por_concluir(self.root)  # it never raises, and what was not recognized waits
+        self.assertEqual((conta['manifestos'], conta['conflitos'], conta['ilegiveis']), (1, 0, 1))
+
+    def test_n1_o_manifesto_em_conflito_que_a_retomada_nao_reconhece_conta_uma_vez_e_nao_como_conflito(self):
+        """Cada manifesto num número só, o da retomada. O que diz «conflito» com uma raiz fora da quarentena do item não é
+        desfeito nem guardado por ela (``por_ler``): o aviso não afirma que o original dele está na quarentena."""
+        (self.root / apagamento.MANIFESTOS).mkdir(parents=True)
+        self.escrever(2, fase=apagamento.CONFLITO)  # control: one the resumption recognizes
+        item = f'{4:032x}'
+        escrever_json(self.root / apagamento.MANIFESTOS / f'{item}.json', {
+            'item': {'id': item, 'tipo': 'rodada', 'caso': 'x', 'rodada': 'R001'}, 'fase': apagamento.CONFLITO,
+            'raizes': [['execucoes/x/R001', f'casos/{apagamento.QUARENTENA}/{item}/0']]})  # set aside in another volume
+        conta = {k: v for k, v in apagamento.contar_por_concluir(self.root).items() if v}
+        self.assertEqual(conta, {'manifestos': 2, 'conflitos': 1, 'ilegiveis': 1})
+        avisos = apagamento.avisos_da_subida(self.root)
+        texto = '\n'.join(avisos)
+        self.assertIn('1 apagamento(s) em CONFLITO', texto)
+        self.assertIn('1 manifesto(s) que não se lê(em) ou não se reconhece(m) nas pastas .apagando.', texto)
+        self.assertEqual([linha.split()[1] for linha in avisos if 'ESPERA uma pessoa' in linha], [item])
+        with mock.patch('apagamento.ESPERA_S', 0), self.assertLogs('vlado.apagamento', 'WARNING'):
+            resumo = {k: v for k, v in apagamento.retomar(self.root).items() if v}
+        self.assertEqual(resumo, {'desfeitos': 1, 'por_ler': 1, 'esperam': 1})  # the control had nothing set aside: undone
+        conta = {k: v for k, v in apagamento.contar_por_concluir(self.root).items() if v}
+        self.assertEqual(conta, {'manifestos': 1, 'ilegiveis': 1})
+        avisos = apagamento.avisos_da_subida(self.root)
+        self.assertNotIn('em CONFLITO', '\n'.join(avisos))
+        self.assertEqual([linha.split()[1] for linha in avisos if 'ESPERA uma pessoa' in linha], [item])
+
+    def test_n1_mais_pastas_vazias_do_que_o_aviso_nomeia(self):
+        ids = [f'{n:032x}' for n in range(1, apagamento.NOMEADOS + 3)]
+        for item in ids:
+            (self.root / 'conversas' / apagamento.QUARENTENA / item).mkdir(parents=True)
+        texto = '\n'.join(apagamento.avisos_da_subida(self.root))
+        self.assertIn(f"{len(ids)} item(ns) com a pasta de quarentena vazia ({', '.join(ids[:apagamento.NOMEADOS])} e mais 2)", texto)
+        self.assertNotIn(ids[apagamento.NOMEADOS], texto)
+        da_vazia, = [linha for linha in texto.split('\n') if 'pasta de quarentena vazia' in linha]
+        self.assertTrue(da_vazia.endswith('Enquanto existir, conta como apagamento por concluir para o livro de registros e para a '
+                                          'fonte protegida.'), da_vazia)
+        self.assertIn('não guarda nada e não espera ninguém', da_vazia)
+        self.assertIn('tenta de novo na próxima', da_vazia)
+        guia = ' '.join((TESTES.parent / 'deploy/BACKUP.md').read_text(encoding='utf-8').split())
+        self.assertIn('ela diz numa linha própria quantos itens estão assim e o id dos três primeiros', guia)
+        self.assertEqual(apagamento.NOMEADOS, 3, 'o guia diz três')
+        with self.assertNoLogs('vlado.apagamento', 'WARNING'):
+            self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {})  # rmdir: they go
+        self.assertEqual(apagamento.avisos_da_subida(self.root), [])
 
     def test_acima_de_cem_o_custo_vira_aviso(self):
         (self.root / apagamento.MANIFESTOS).mkdir(parents=True)
