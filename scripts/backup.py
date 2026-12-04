@@ -23,7 +23,7 @@ prints or logs what is in it.
 
   python scripts/backup.py criar --destino backups/ [--cifrar-para age1... | ARQUIVO_DE_CHAVES_PUBLICAS]
   python scripts/backup.py criar --destino -  > vlado-dados.tar.gz      (stream, e.g. from a container)
-  python scripts/backup.py restaurar ARQUIVO [--identidade CHAVE_PRIVADA] [--substituir]
+  python scripts/backup.py restaurar ARQUIVO [--identidade CHAVE_PRIVADA] [--substituir [--descartar-quarentena]]
   python scripts/backup.py restaurar --do-destino ultimo|NOME --identidade CHAVE_PRIVADA --substituir
       (refuses to run while the Mesa answers at VLADO_VIGIA_URL, unless --mesmo-com-a-mesa-no-ar)
   python scripts/backup.py verificar ARQUIVO|--do-destino ultimo --identidade CHAVE_PRIVADA
@@ -81,6 +81,8 @@ PASTAS_COM_QUARENTENA = ('casos', 'conversas', 'execucoes', 'lixeira')
 # o backup avisa que o item pode estar incompleto.
 MANIFESTOS_DO_APAGAMENTO = 'lixeira/.apagando'
 FASE_RENOMEANDO = 'renomeando'
+FASE_CONFLITO = 'conflito'  # apagamento.CONFLITO: the original stays in the quarantine until a person decides
+FASE_REMOVENDO = 'removendo'
 # Lock files held with an operating-system lock that always exist: not data and never part of a backup.
 # `casos/.fila/.coordenador` is the extraction queue's single-coordinator lock (CONF-02). The queue itself,
 # `casos/.fila/<lote>/` (uploads not yet published: originals, plan, state), IS part of the backup, taken before the
@@ -213,6 +215,264 @@ def _apagamentos_renomeando(root: Path) -> list[Path]:
         except (OSError, ValueError, AttributeError):
             continue
     return achados
+
+
+def _existe(caminho: Path) -> bool:
+    """Only "not found" is absent; os.path.lexists says so of any error."""
+    try:
+        os.lstat(caminho)
+        return True
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
+def _vazia(pasta: Path) -> bool:
+    """A real folder seen to be empty: the quarantine whose rmdir failed holds nothing, waits for no one and leaves nothing
+    out of the backup (as ``apagamento._quarentena_livre``; the next start removes it). In doubt (a link, a file, a folder
+    that cannot be listed), False."""
+    try:
+        if pasta.is_symlink() or getattr(os.path, 'isjunction', lambda _p: False)(pasta):
+            return False
+        with os.scandir(pasta) as itens:
+            return next(itens, None) is None
+    except OSError:
+        return False
+
+
+def _apuracao_do_item(root: Path, item: str) -> str:
+    """Whether the case of an item that waits is known, never which: this goes to the stderr of the container."""
+    casos = []
+    try:
+        for linha in (root / 'lixeira/apagamentos.jsonl').read_bytes().splitlines():
+            try:
+                registro = json.loads(linha.decode('utf-8'))
+                casos += [registro['caso']] if registro['item_id'] == item else []
+            except (ValueError, KeyError, TypeError, RecursionError):
+                continue
+    except OSError:
+        pass
+    try:
+        casos += [r['caso'] for r in json.loads((root / 'lixeira/registro.json').read_bytes().decode('utf-8-sig'))['itens']
+                  if r['id'] == item]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        pass
+    conhecida = any(isinstance(c, str) and re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,63}', c) for c in casos)
+    return 'apuração conhecida' if conhecida else 'apuração desconhecida'
+
+
+def _por_concluir(root: Path) -> list[dict]:
+    """Each permanent deletion of ``root`` that is not settled and holds, or may hold, what a backup leaves out: as data, in
+    the order the backup says its warnings. By ``tipo``:
+
+    ``nao_lista`` (``pasta``, ``erro``): a folder that cannot be listed (Path.glob would call it empty).
+    ``ilegivel`` (``item``, ``apuracao``, ``erro``): a manifest that cannot be read or recognized; it may be in any phase.
+    ``conflito`` (``item``, ``de``, ``conhecida``, ``guardadas``): the original of that many roots is in the quarantine,
+    and what is in its place was recreated later.
+    ``renomeando`` (``item``, ``conhecida``, ``guardadas``): roots set aside by a deletion that a crash interrupted before
+    it was confirmed; the next start puts them back. Only with something in the quarantine.
+    ``sem_par`` (``item``, ``conhecida``, ``sumidas``): roots that are neither in their place nor in the quarantine.
+    ``orfa`` (``item``, ``volume``, ``apuracao``): a quarantine with no manifest, unless it is a real folder seen to be
+    empty (``_vazia``: it holds nothing and the next start removes it).
+
+    A deletion past the point of no return (``removendo``) is not here: what it set aside was to be deleted. Only the
+    item's id and whether the case is known, never which: a root's path has the case's id. Read-only."""
+    achados, manifestos = [], set()
+
+    def nomes(relativo):
+        try:
+            with os.scandir(root / relativo) as itens:
+                return sorted(item.name for item in itens)
+        except FileNotFoundError:
+            return []
+        except OSError as exc:
+            achados.append({'tipo': 'nao_lista', 'pasta': relativo, 'erro': type(exc).__name__})
+            return None
+    listados = nomes(MANIFESTOS_DO_APAGAMENTO)
+    for nome in [n for n in listados or [] if n.endswith('.json')]:
+        item = nome[:-len('.json')]
+        manifestos.add(item)
+        try:
+            manifesto = json.loads((root / MANIFESTOS_DO_APAGAMENTO / nome).read_bytes().decode('utf-8-sig'))
+            fase, dados, raizes = manifesto['fase'], manifesto['item'], manifesto['raizes']
+            if fase not in (FASE_RENOMEANDO, FASE_CONFLITO, FASE_REMOVENDO) or dados['id'] != item:
+                raise ValueError('fase desconhecida, ou manifesto de outro item')
+            if fase == FASE_REMOVENDO:
+                continue
+            pares = [(_existe(root / origem), _existe(root / destino)) for origem, destino in raizes]
+        except FileNotFoundError:
+            continue  # concluded while the backup looked
+        except (OSError, ValueError, AttributeError, KeyError, TypeError, RecursionError) as exc:
+            achados.append({'tipo': 'ilegivel', 'item': item, 'apuracao': _apuracao_do_item(root, item), 'erro': type(exc).__name__})
+            continue
+        conhecida = 'conhecida' if isinstance(dados.get('caso'), str) and dados['caso'] else 'desconhecida'
+        guardadas = sum(destino for _, destino in pares)
+        if fase == FASE_CONFLITO:
+            achados.append({'tipo': 'conflito', 'item': item, 'de': dados.get('tipo'), 'conhecida': conhecida, 'guardadas': guardadas})
+        elif guardadas:
+            achados.append({'tipo': 'renomeando', 'item': item, 'conhecida': conhecida, 'guardadas': guardadas})
+        sumidas = sum(not origem and not destino for origem, destino in pares)
+        if sumidas:
+            achados.append({'tipo': 'sem_par', 'item': item, 'conhecida': conhecida, 'sumidas': sumidas})
+    for volume in [v for v in PASTAS_COM_QUARENTENA if v != 'lixeira'] if listados is not None else []:
+        for nome in nomes(f'{volume}/{EXCLUIDOS_NA_RAIZ[0]}') or []:
+            if re.fullmatch(r'[a-f0-9]{32}', nome) and nome not in manifestos and not os.path.lexists(
+                    root / MANIFESTOS_DO_APAGAMENTO / f'{nome}.json') and not _vazia(root / volume / EXCLUIDOS_NA_RAIZ[0] / nome):
+                achados.append({'tipo': 'orfa', 'item': nome, 'volume': volume, 'apuracao': _apuracao_do_item(root, nome)})
+    return achados
+
+
+def _conflitos(root: Path) -> list[str]:
+    """One warning for each permanent deletion that waits for a person (``_por_concluir``): in conflict (the item, and how
+    many roots have the original in the quarantine, which the backup leaves out); with a manifest that cannot be read or
+    recognized (it may be in any phase, ``renomeando`` included); with a part that is neither in its place nor in the
+    quarantine; a quarantine with no manifest. And one for each folder that cannot be listed. The deletion interrupted in
+    ``renomeando`` is not one of these: the backup waits for it and warns of it elsewhere (``_apagamentos_renomeando``).
+    It only warns: whether the backup waits is decided elsewhere, as before. Read-only."""
+    avisos = []
+    for a in _por_concluir(root):
+        if a['tipo'] == 'nao_lista':
+            avisos.append(f'a pasta {a["pasta"]} não se lista ({a["erro"]}): não se sabe se há apagamento pela metade, e um '
+                          'item pode estar incompleto neste backup')
+        elif a['tipo'] == 'ilegivel':
+            avisos.append(f'apagamento que espera uma pessoa: o manifesto do item {a["item"]} ({a["apuracao"]}) não se lê ou '
+                          f'não se reconhece ({a["erro"]}): o item pode estar incompleto neste backup, e o que está na '
+                          'quarentena ficou de fora')
+        elif a['tipo'] == 'conflito':
+            avisos.append(f'apagamento em conflito: item {a["item"]} ({a["de"]}, apuração {a["conhecida"]}): o ORIGINAL de '
+                          f'{a["guardadas"] or "alguma"} parte(s) do item ficou de fora deste backup (está na quarentena); o que está no lugar '
+                          'foi recriado depois. Uma pessoa precisa decidir')
+        elif a['tipo'] == 'sem_par':
+            avisos.append(f'apagamento que espera uma pessoa: {a["sumidas"]} parte(s) do item {a["item"]} (apuração {a["conhecida"]}) não está(ão) no '
+                          'lugar nem na quarentena: um volume pode não estar montado, e o item está incompleto neste backup')
+        elif a['tipo'] == 'orfa':
+            avisos.append(f'apagamento que espera uma pessoa: a quarentena {a["volume"]}/{EXCLUIDOS_NA_RAIZ[0]}/{a["item"]} '
+                          f'({a["apuracao"]}) não tem manifesto, pode ter o original de um item, e ficou de fora '
+                          'deste backup')
+    return avisos
+
+
+def _arquivos_em(pasta: Path) -> int:
+    """How many files are under ``pasta``; a link or a junction counts as one and is never followed. OSError when something
+    cannot be listed."""
+    if pasta.is_symlink() or getattr(os.path, 'isjunction', lambda _p: False)(pasta) or not pasta.is_dir():
+        return 1
+    total = 0
+    with os.scandir(pasta) as itens:
+        for item in itens:
+            total += _arquivos_em(Path(item.path))
+    return total
+
+
+def _guardado(root: Path, item: str, volumes) -> str:
+    """"N arquivo(s)" of an item in the quarantines of ``volumes``, for the list of what a restoration would destroy."""
+    total = 0
+    try:
+        for volume in volumes:
+            pasta = root / volume / EXCLUIDOS_NA_RAIZ[0] / item
+            if _existe(pasta):
+                total += _arquivos_em(pasta)
+    except OSError:
+        return 'arquivos que não deu para contar'
+    return f'{total} arquivo(s)'
+
+
+SUBSTITUIR_PERDERIA = ('Nada foi restaurado. Com --substituir a restauração troca todo o conteúdo das pastas de dados, a quarentena '
+                       'do apagamento (.apagando) incluída, e o destino guarda nela o que nenhum backup tem:')
+SUBSTITUIR_COMO_SEGUIR = ('Resolva cada um antes (deploy/BACKUP.md, seção "Quarentena do apagamento") ou copie as pastas .apagando '
+                          'para fora das pastas de dados. Para restaurar assim mesmo e PERDER o que está listado, repita com '
+                          '--descartar-quarentena.')
+
+
+def _perdas_ao_substituir(root: Path, pastas) -> list[str]:
+    """What a restoration that replaces ``pastas`` would destroy for good: what the deletion's quarantine of the destination
+    holds and no backup has, since every backup leaves the quarantines out (R1 of the Coruja in 6d0a0a9: with a conflict
+    open, ``restaurar --substituir`` answered "Restaurado" and the original kept there was gone, 40 files of it).
+    One line for each thing ``_por_concluir`` sees there, with how many files: the original of a conflict, the roots of a
+    deletion interrupted before it was confirmed (which the next start would put back), what a manifest that cannot be
+    read set aside, a quarantine with no manifest; and the manifest that is the only map of roots that are nowhere, and a
+    folder that cannot be listed (nobody knows what is in it, and with the manifests' folder closed nobody looked at the
+    others). The id and whether the case is known, never a path of the case. The files counted are those of the item's
+    whole quarantine, also when the package replaces only some of the folders: an older backup may lack one, and then
+    part of it would be left behind with no manifest, which is no better. Nothing when the restoration replaces no
+    folder that has a quarantine. Read-only."""
+    com_quarentena = [v for v in PASTAS_COM_QUARENTENA if v in pastas]
+    if not com_quarentena:
+        return []
+    volumes = [v for v in PASTAS_COM_QUARENTENA if v != 'lixeira']
+    perdas = []
+    for a in _por_concluir(root):
+        if a['tipo'] == 'nao_lista':
+            perdas.append(f'a pasta {a["pasta"]} não se lista ({a["erro"]}): não dá para saber o que a quarentena guarda')
+        elif a['tipo'] == 'orfa':
+            if a['volume'] in com_quarentena:
+                perdas.append(f'quarentena {a["volume"]}/{EXCLUIDOS_NA_RAIZ[0]}/{a["item"]} ({a["apuracao"]}) sem manifesto: pode ser o '
+                              f'original de um item ({_guardado(root, a["item"], [a["volume"]])})')
+        elif a['tipo'] == 'ilegivel':
+            perdas.append(f'item {a["item"]} ({a["apuracao"]}): manifesto que não se lê ou não se reconhece; não se sabe em que ponto '
+                          f'o apagamento parou, e a quarentena dele guarda {_guardado(root, a["item"], volumes)}')
+        elif a['tipo'] == 'conflito':
+            perdas.append(f'item {a["item"]} ({a["de"]}, apuração {a["conhecida"]}): apagamento em conflito; o original de '
+                          f'{a["guardadas"] or "alguma"} parte(s) está só na quarentena ({_guardado(root, a["item"], volumes)})')
+        elif a['tipo'] == 'renomeando':
+            perdas.append(f'item {a["item"]} (apuração {a["conhecida"]}): apagamento interrompido antes de confirmado; {a["guardadas"]} '
+                          f'parte(s) na quarentena, que a próxima partida da Mesa devolve ao lugar ({_guardado(root, a["item"], volumes)})')
+        elif a['tipo'] == 'sem_par':
+            perdas.append(f'item {a["item"]} (apuração {a["conhecida"]}): {a["sumidas"]} parte(s) fora do lugar e fora da quarentena; '
+                          'um volume pode não estar montado, e o manifesto é o único mapa delas')
+    return perdas
+
+
+def _dizer_avisos(manifesto: dict) -> None:
+    for linha in linhas_dos_avisos(manifesto.get('avisos'), NO_MANIFESTO_DO_PACOTE):
+        _dizer(f'Aviso: {linha}')
+
+
+def _dizer(texto: str) -> None:
+    """A warning in the stderr. Never in the stdout (``criar --destino -`` writes the package there: with no stderr, print
+    would use it), and never a reason for the backup to fail: the warning is in the package's manifest too."""
+    if sys.stderr is None:
+        return
+    try:
+        print(texto, file=sys.stderr, flush=True)
+    except (OSError, ValueError):
+        pass  # closed, or whoever read it is gone
+
+
+# How each warning is said out loud (stderr of `criar`, log of the scheduled backup, `verificar`). Whole: what may keep the
+# accounts from being restored, and what waits for a person (already without the case). The others name a file or a folder,
+# and so the case: only the kind, how many and where the detail is (N2 of the Coruja on fd91262). By the text, because
+# `verificar` reads packages of any version: a text that is not exactly one of these is only counted.
+_ITEM = r'[a-f0-9]{32}'
+_QUARENTENA = r'(casos|conversas|execucoes|lixeira)/\.apagando'
+_APURACAO = r'apuração (?:conhecida|desconhecida)'
+_AVISOS_INTEIROS = [re.compile(padrao) for padrao in (
+    re.escape(f'{SEGREDOS}/{CHAVE_DAS_CONTAS}') + r' ficou de fora, com os segredos: [^\x00-\x1f\x7f]{1,300}',
+    r'acesso/' + re.escape(BANCO_DE_CONTAS) + r': (?:SQLite com falha no quick_check|SQLite ilegível|arquivo mudou durante a leitura|'
+    r'copiado sem o diário de escrita; as últimas mudanças de contas podem faltar)',
+    rf'apagamento em conflito: item {_ITEM} \([a-zA-Z]{{1,12}}, {_APURACAO}\): [^\x00-\x1f\x7f/]{{1,300}}',
+    rf'apagamento que espera uma pessoa: o manifesto do item {_ITEM} \({_APURACAO}\) [^\x00-\x1f\x7f/]{{1,300}}',
+    rf'apagamento que espera uma pessoa: \d{{1,6}} parte\(s\) do item {_ITEM} \({_APURACAO}\) [^\x00-\x1f\x7f/]{{1,300}}',
+    rf'apagamento que espera uma pessoa: a quarentena {_QUARENTENA}/{_ITEM} \({_APURACAO}\) [^\x00-\x1f\x7f/]{{1,300}}',
+    rf'a pasta {_QUARENTENA} não se lista \([A-Za-z]{{1,40}}\): [^\x00-\x1f\x7f/]{{1,300}}')]
+_AVISOS_POR_TIPO = [(re.compile(padrao, re.S), tipo) for padrao, tipo in (
+    (r'apagamento interrompido na renomeação .*', 'apagamento interrompido na renomeação: um item pode estar incompleto neste backup'),
+    (r'pasta de preparo abandonada, fora do backup: .*', 'pasta de preparo abandonada, fora do backup'),
+    (r'.*: arquivo mudou durante a leitura', 'arquivo que mudou durante a leitura, guardado como estava na última tentativa'),
+    (r'.*: (?:JSON ilegível|SQLite ilegível|SQLite com falha no quick_check)', 'arquivo que não passa na própria validação, guardado assim '
+                                                                           'mesmo'))]
+NO_MANIFESTO_DO_PACOTE = f'na lista "avisos" de {MANIFESTO}, dentro do pacote'
+
+
+def linhas_dos_avisos(avisos, onde: str) -> list[str]:
+    """What is said of the warnings, in order: the whole ones, then one line for each other kind."""
+    inteiros, contados = [], {}
+    for aviso in avisos if isinstance(avisos, list) else []:
+        if isinstance(aviso, str) and any(padrao.fullmatch(aviso) for padrao in _AVISOS_INTEIROS):
+            inteiros.append(f'{aviso.rstrip(".")}.')
+            continue
+        tipo = next((tipo for padrao, tipo in _AVISOS_POR_TIPO if isinstance(aviso, str) and padrao.fullmatch(aviso)), 'aviso de outro tipo')
+        contados[tipo] = contados.get(tipo, 0) + 1
+    return inteiros + [f'{quantos}x {tipo}. O detalhe está {onde}.' for tipo, quantos in contados.items()]
 
 
 def _marcadores(root: Path, pastas: tuple[str, ...]) -> list[str]:
@@ -394,6 +654,8 @@ def _escrever_pacote(root: Path, pacote: tarfile.TarFile, incluir_segredos: bool
                           'a Mesa o desfaz na próxima partida')
         else:
             avisos.append(f'pasta de preparo abandonada, fora do backup: {abandonado}')
+    if 'lixeira' in pastas:
+        avisos += _conflitos(root)
     if not incluir_segredos and (root / SEGREDOS / CHAVE_DAS_CONTAS).is_file():  # only whether it exists; never opened
         avisos.append(f'{SEGREDOS}/{CHAVE_DAS_CONTAS} ficou de fora, com os segredos: sem ela, os segundos fatores das contas '
                       'deste backup não abrem depois de restaurar. Guarde uma cópia dela junto dos segredos.')
@@ -571,7 +833,8 @@ def _gravar_arquivo(root: Path, destino: Path, nome: str, incluir_segredos: bool
 
 def criar(root: Path, destino: Path, incluir_segredos: bool = False, destinatarios: list[str] | None = None) -> Path:
     cifra = list(destinatarios or [])
-    arquivo, _ = _gravar_arquivo(Path(root), Path(destino), _nome(None, bool(cifra)), incluir_segredos, cifra, None)
+    arquivo, manifesto = _gravar_arquivo(Path(root), Path(destino), _nome(None, bool(cifra)), incluir_segredos, cifra, None)
+    _dizer_avisos(manifesto)
     return arquivo
 
 
@@ -668,11 +931,16 @@ def _conferir_ambiente(pacote: tarfile.TarFile, membros, outro_ambiente: bool) -
                          'use --outro-ambiente só se a troca for intencional.')
 
 
-def _restaurar_pacote(root: Path, pacote: tarfile.TarFile, substituir: bool, outro_ambiente: bool = False) -> list[str]:
+def _restaurar_pacote(root: Path, pacote: tarfile.TarFile, substituir: bool, outro_ambiente: bool = False,
+                      descartar_quarentena: bool = False) -> list[str]:
     """Extract into a staging folder, then swap the CONTENT of each data folder; any failure restores the previous data.
 
     The data folders themselves are never renamed or removed: in Docker they are volume mount points
-    (renaming one fails with "device busy"), and a new, empty volume must simply receive the files."""
+    (renaming one fails with "device busy"), and a new, empty volume must simply receive the files.
+
+    The swap takes the deletion's quarantine with it, and no backup has what is there: with something in it that was not
+    confirmed for deletion, the restoration is refused with the list (``_perdas_ao_substituir``) before anything is
+    written, unless ``descartar_quarentena``; then it goes on, and says what it discarded once the swap is done."""
     membros = pacote.getmembers()
     for membro in membros:
         _conferir(membro)
@@ -682,6 +950,9 @@ def _restaurar_pacote(root: Path, pacote: tarfile.TarFile, substituir: bool, out
     ocupadas = [p for p in pastas if (root / p).exists() and any((root / p).iterdir())]
     if ocupadas and not substituir:
         raise ValueError(f'O destino já contém dados em {", ".join(ocupadas)}. Use --substituir para trocar por este backup.')
+    perdas = _perdas_ao_substituir(root, pastas) if ocupadas else []
+    if perdas and not descartar_quarentena:
+        raise ValueError('\n'.join([SUBSTITUIR_PERDERIA, *(f'  - {perda}' for perda in perdas), SUBSTITUIR_COMO_SEGUIR]))
     root.mkdir(parents=True, exist_ok=True)
     marca = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%f')
     # Staging and the previous content both live INSIDE each data folder (same volume, and the
@@ -726,6 +997,8 @@ def _restaurar_pacote(root: Path, pacote: tarfile.TarFile, substituir: bool, out
     for _, preparo, guarda, _ in pastas_info:
         shutil.rmtree(preparo, ignore_errors=True)
         shutil.rmtree(guarda, ignore_errors=True)
+    for perda in perdas:  # asked for with --descartar-quarentena: said out loud, for the operator's record
+        _dizer(f'Aviso: descartado com a quarentena do destino: {perda}.')
     if 'acesso' in pastas:
         _encerrar_sessoes_restauradas(root / 'acesso' / 'acesso.json')
     return pastas
@@ -766,20 +1039,20 @@ def _verificar_manifesto(pacote: tarfile.TarFile, membros) -> dict | None:
 
 
 def restaurar(root: Path, arquivo, substituir: bool = False, outro_ambiente: bool = False,
-              identidade: Path | None = None, trabalho: Path | None = None) -> list[str]:
+              identidade: Path | None = None, trabalho: Path | None = None, descartar_quarentena: bool = False) -> list[str]:
     root = Path(root)
     if arquivo == '-':
         # Em fluxo, nunca o arquivo inteiro na memória (I6/J9): vai para um arquivo privado em disco, em blocos de
         # 1 MiB e com teto de tamanho; some ao terminar, com ou sem erro.
         with _entrada_em_disco(sys.stdin.buffer, trabalho) as caminho:
             with tarfile.open(caminho, 'r:gz') as pacote:
-                return _restaurar_pacote(root, pacote, substituir, outro_ambiente)
+                return _restaurar_pacote(root, pacote, substituir, outro_ambiente, descartar_quarentena)
     arquivo = Path(arquivo)
     if arquivo.name.endswith('.age'):
         with _aberto_decifrado(arquivo, identidade, trabalho) as pacote:
-            return _restaurar_pacote(root, pacote, substituir, outro_ambiente)
+            return _restaurar_pacote(root, pacote, substituir, outro_ambiente, descartar_quarentena)
     with tarfile.open(arquivo, 'r:gz') as pacote:
-        return _restaurar_pacote(root, pacote, substituir, outro_ambiente)
+        return _restaurar_pacote(root, pacote, substituir, outro_ambiente, descartar_quarentena)
 
 
 def _limite_stdin_bytes() -> int:
@@ -1068,7 +1341,7 @@ def rodada(cfg: dict, root: Path | None = None) -> dict:
         descartados, aviso_retencao = [], str(exc)
     resultado = {'arquivo': nome, 'bytes': tamanho, 'arquivos_no_backup': len(manifesto['arquivos']),
                  'segredos_incluidos': manifesto['segredos_incluidos'], 'descartados': descartados,
-                 'avisos': manifesto['avisos'] + ([aviso_retencao] if aviso_retencao else []),
+                 'avisos': manifesto['avisos'] + ([aviso_retencao] if aviso_retencao else []), 'aviso_retencao': aviso_retencao,
                  'mudancas_apos_a_leitura': manifesto['mudancas_apos_a_leitura'],
                  'duracao_s': round(time.monotonic() - inicio, 1),
                  'disco_livre_gb': round(shutil.disk_usage(root / 'casos' if (root / 'casos').is_dir() else root).free / 1024 ** 3, 1)}
@@ -1087,6 +1360,13 @@ def _executar_rodada(cfg: dict) -> bool:
     _gravar_estado(cfg, erro=None, ultimo_sucesso_utc=_agora().isoformat(timespec='seconds'), ultimo=resultado)
     _log(f'ok: {resultado["arquivo"]} ({resultado["bytes"]} bytes, {resultado["arquivos_no_backup"]} arquivos, '
          f'{len(resultado["descartados"])} descartado(s) pela retenção, {len(resultado["avisos"])} aviso(s))')
+    # What the count alone does not say. The backup was made and sent: a warning does not make it fail.
+    retencao = resultado['aviso_retencao']
+    for linha in linhas_dos_avisos(resultado['avisos'][:-1] if retencao else resultado['avisos'],
+                                   f'em "ultimo.avisos" de {_estado_caminho(cfg).name}, na pasta de trabalho'):
+        _log(f'aviso: {linha}')
+    if retencao:
+        _log(f'aviso: a retenção não foi aplicada: {retencao[:400]}')
     _avisar(cfg, True)
     return True
 
@@ -1308,7 +1588,8 @@ def _resumo(manifesto: dict | None, membros) -> dict:
     return {'arquivos': sum(1 for m in membros if m.isfile() and m.name != MANIFESTO),
             'criado_em_utc': (manifesto or {}).get('criado_em_utc'), 'ambiente': (manifesto or {}).get('ambiente'),
             'pastas': (manifesto or {}).get('pastas'), 'segredos_incluidos': (manifesto or {}).get('segredos_incluidos'),
-            'hashes_conferidos': bool(manifesto and isinstance(manifesto.get('arquivos'), dict))}
+            'hashes_conferidos': bool(manifesto and isinstance(manifesto.get('arquivos'), dict)),
+            'avisos': linhas_dos_avisos((manifesto or {}).get('avisos'), NO_MANIFESTO_DO_PACOTE)}
 
 
 def _principal() -> int:
@@ -1322,6 +1603,9 @@ def _principal() -> int:
     restaura.add_argument('arquivo', nargs='?', help='Arquivo .tar.gz ou .tar.gz.age, ou - para ler da entrada padrão')
     restaura.add_argument('--do-destino', help='Baixa do destino configurado: ultimo ou o nome do arquivo')
     restaura.add_argument('--substituir', action='store_true', help='Troca os dados atuais pelos do backup')
+    restaura.add_argument('--descartar-quarentena', action='store_true',
+                          help='Com --substituir: restaura mesmo que a quarentena do apagamento do destino guarde o que '
+                               'nenhum backup tem (o original de um conflito, por exemplo), e o perde')
     restaura.add_argument('--mesmo-com-a-mesa-no-ar', action='store_true',
                           help='Restaura mesmo que a Mesa responda em VLADO_VIGIA_URL (confirmação explícita)')
     restaura.add_argument('--outro-ambiente', action='store_true',
@@ -1341,7 +1625,8 @@ def _principal() -> int:
             if destinatarios:
                 raise ValueError('--cifrar-para não vale com --destino -; grave em uma pasta.')
             with tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz') as pacote:
-                _gravar(ROOT, pacote, args.incluir_segredos)
+                manifesto = _gravar(ROOT, pacote, args.incluir_segredos)
+            _dizer_avisos(manifesto)
         else:
             if not destinatarios:
                 print('Aviso: backup SEM cifra. Guarde-o cifrado e fora do servidor (--cifrar-para).', file=sys.stderr)
@@ -1371,7 +1656,7 @@ def _principal() -> int:
             print(json.dumps(verificar(Path(origem), identidade, cfg['trabalho'] / 'tmp'), ensure_ascii=False, indent=2))
         else:
             print('Restaurado:', ', '.join(restaurar(ROOT, origem, args.substituir, args.outro_ambiente, identidade,
-                                                   cfg['trabalho'] / 'tmp')), file=sys.stderr)
+                                                   cfg['trabalho'] / 'tmp', args.descartar_quarentena)), file=sys.stderr)
     finally:
         if apagar:
             apagar.unlink(missing_ok=True)

@@ -437,6 +437,9 @@ class Conversas:
         self.lock = threading.RLock()
         self.condition = threading.Condition(self.lock)
         self.contexts = {}
+        # Tool calls still running, by (case, conversation): the start of each one. A call may outlive its turn (a slow search
+        # that comes back after the execution ended), when neither ``busy`` nor the state shows it (``_em_ferramenta``).
+        self.ferramentas = {}
         self._usos = itertools.count(1)  # order of use: the clock ties within 16 ms on Windows
         self.loaded = set()
         self.stopping = False
@@ -1797,8 +1800,40 @@ class Conversas:
                 self._event(identifier, 'erro', registrar_falha(exc))
                 self._finish(identifier, 'erro')
 
+    @contextmanager
+    def _em_ferramenta(self, caso, identifier):
+        """A tool call counted as running, from before it waits for its turn until after its last write, whatever ends it (an
+        exception, a call refused because the execution was cancelled, a deadline): the definitive deletion refuses the case
+        meanwhile (apagamento, A3 of the Tranca). Kept by the manager: the context may be dropped and loaded again with the
+        call still running, and ``tool_lock`` is replaced by every new round."""
+        chave, inicio = (caso, identifier), time.monotonic()
+        with self.lock:
+            self.ferramentas.setdefault(chave, []).append(inicio)
+        try:
+            yield
+        finally:
+            with self.lock:  # nothing here may raise: it would hide what the tool raised
+                inicios = self.ferramentas.get(chave, [])
+                if inicio in inicios:
+                    inicios.remove(inicio)
+                if not inicios:
+                    self.ferramentas.pop(chave, None)
+
+    def ferramentas_em_curso(self, caso=None, conversa=None) -> list:
+        """The tool calls still running, the oldest first: ``[{caso, conversa, segundos}]``, one line per conversation, with
+        the age of its oldest call. Only those of ``caso``, or of ``conversa``, when given. Ids and a duration, nothing else:
+        it is what the deletion reads and what the operator sees to decide a restart (a call that never ends holds the
+        definitive deletion of its case until the Mesa starts again)."""
+        agora_ = time.monotonic()
+        with self.lock:
+            achadas = [{'caso': c, 'conversa': i, 'segundos': int(agora_ - min(inicios))}
+                       for (c, i), inicios in self.ferramentas.items()
+                       if inicios and (caso is None or c == caso) and (conversa is None or i == conversa)]
+        return sorted(achadas, key=lambda f: (-f['segundos'], f['caso'], f['conversa']))
+
     def ferramenta(self, identifier, args):
-        with self.contexts[identifier]['tool_lock']:
+        ctx = self.contexts[identifier]
+        with self._em_ferramenta(ctx['meta']['caso'], identifier), ctx['tool_lock']:
             return self._ferramenta(identifier, args)
 
     def _ferramenta(self, identifier, args):

@@ -569,8 +569,12 @@ def filtrar(root: Path, modo: str, principal: dict, operacao: str, resposta):
                 raise Recusa(400, {'erro': LOTE_INEXISTENTE}, 'lote_inexistente', 'inexistente')
             return {**resposta, 'lote': lotes[0]}
         return {**resposta, 'lotes': lotes}
-    if operacao == 'ambiente' and modo == 'piloto':
-        return {k: v for k, v in resposta.items() if k != 'python'}
+    if operacao == 'ambiente':
+        # `ferramentas_em_curso` traz ids de conversa da instalação inteira e serve a quem pode reiniciar a Mesa: fora do
+        # serviço hospedado, só o dono o recebe. No serviço hospedado toda redação alcança esta operação: a rota não o põe
+        # na resposta (`rotas_gestao`), aqui fica a segunda trava, e quem opera o lê no registro do servidor.
+        fora = {'python', 'ferramentas_em_curso'} if modo == 'piloto' else (set() if ve_redacao(principal) else {'ferramentas_em_curso'})
+        return {k: v for k, v in resposta.items() if k not in fora}
     if operacao in ('ia-config', 'ia-config-salvar') and modo == 'piloto':
         # A rota já devolve só a chave da própria redação (`rotas_gestao.resumo_da_redacao`). Aqui fica a segunda
         # trava: nada que tenha origem na chave do serviço sai com os quatro últimos caracteres.

@@ -11,6 +11,7 @@ import socket
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -275,6 +276,28 @@ class SessaoLocalTest(LocalContasHttp):
         self.assertEqual((status, [p['login'] for p in equipe['pessoas']]), (200, ['editora']), equipe)
         self.assertEqual(self.post(sessao, 'sessao-sair', {})[0], 200)
         self.assertEqual(self.post(sessao, 'ambiente', {})[0], 401)
+
+    def test_o_dono_ve_no_ambiente_as_ferramentas_ainda_em_curso(self):
+        """The live part of the diagnostic: which conversation still has a tool call running, and for how many seconds. It is
+        what holds a definitive deletion (apagamento.FERRAMENTA_EM_CURSO), and here the dono is who can restart the Mesa."""
+        sessao = self.entrar()
+        status, corpo = self.post(sessao, 'ambiente', {})
+        self.assertEqual((status, corpo['ferramentas_em_curso']), (200, []))
+        with self.manager.lock:
+            self.manager.ferramentas['alpha', 'c' * 32] = [time.monotonic() - 400]
+        self.addCleanup(self.manager.ferramentas.clear)
+        status, corpo = self.post(sessao, 'ambiente', {})
+        self.assertEqual(status, 200)
+        self.assertEqual([(f['caso'], f['conversa']) for f in corpo['ferramentas_em_curso']], [('alpha', 'c' * 32)])
+        self.assertTrue(400 <= corpo['ferramentas_em_curso'][0]['segundos'] <= 460, corpo)
+        self.assertIn('python', corpo)  # the rest of the diagnostic as before: the path is hidden in the hosted service only
+        # Who does not reach the operation gets nothing of it (the guest); who reaches it without being the dono gets the
+        # diagnostic without this part (autorizacao.filtrar, in test_apagamento_ferramenta.QuemVeTest).
+        _, token = acesso.criar_conta(self.root, 'Ana', 'ana', casos=['alpha'], cota_diaria=3)
+        self.assertEqual(self.publico('ativar', {'token': token, 'senha': SENHA})[0], 200)
+        status, corpo = self.post(self.entrar('ana'), 'ambiente', {})
+        self.assertEqual(status, 403)
+        self.assertNotIn('c' * 32, json.dumps(corpo))
 
     def test_logout_apaga_cookie_sem_secure(self):
         cookie, csrf = self.entrar()

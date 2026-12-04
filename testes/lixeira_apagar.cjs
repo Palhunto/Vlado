@@ -18,6 +18,8 @@ const ALCANCE = {item: {id: ITEM.id, tipo: 'conversa', caso: 'alfa', titulo: 'Co
   confirmacao: 'f'.repeat(64)};
 const SUCESSO = {estado: 'apagado', item: ALCANCE.item, categorias: ALCANCE.categorias, totais: ALCANCE.totais};
 const QUARENTENA = 'Parte do item não pôde ser removida agora e volta à lixeira na próxima partida da Mesa. Até lá, não restaure nem apague este item de novo.';
+// apagamento.FERRAMENTA_EM_CURSO: the person waits and presses the same button again, so the dialog must stay as it is.
+const FERRAMENTA_EM_CURSO = 'Nada foi apagado: uma análise desta apuração já parou, mas a última consulta dela aos documentos ainda está terminando. Aguarde alguns instantes e tente de novo. Se continuar, avise quem opera o Vlado.';
 
 // Every lixeira call can be held open to observe the in-flight state. The trash list follows what the server "deleted".
 function abrir({idioma = 'pt', apagar = () => SUCESSO, alcance = () => structuredClone(ALCANCE), modo = 'local'} = {}) {
@@ -175,7 +177,7 @@ test('conteúdo alterado desde a conferência recarrega o alcance, limpa o campo
 });
 
 test('outra recusa fica no diálogo, com o texto inteiro do servidor, e libera os botões; o texto da quarentena não é trocado', async () => {
-  for (const recusa of ['Há uma execução em andamento. Cancele-a e aguarde o encerramento antes de apagar definitivamente.', QUARENTENA]) {
+  for (const recusa of ['Há uma execução em andamento. Cancele-a e aguarde o encerramento antes de apagar definitivamente.', FERRAMENTA_EM_CURSO, QUARENTENA]) {
     const {mesa, liberar} = await abrirDialogo({apagar: () => { throw new Error(recusa); }});
     await liberar();
     digitar(mesa, 'conversa velha');
@@ -219,7 +221,10 @@ test('em inglês o diálogo, as categorias, o total e a linha do item vêm tradu
   assert.match(dlg.textContent, /Copies already in backups/);
 });
 
-const PENDENTE = 'Um apagamento definitivo desta apuração ficou pela metade e só se resolve na próxima partida da Mesa. Até lá, não é possível restaurar nem apagar este item; feche os programas que usem esses arquivos e reinicie a Mesa.';
+// The server's text (apagamento.PENDENTE) with where the item is named in place of its id. It asks for the restart and does not
+// promise that it settles: part of what is left halfway waits for a person. test_apagamento_quarentena ties this copy to the server's.
+const PENDENTE = 'Um apagamento definitivo desta apuração ficou pela metade, e até ele se resolver não é possível restaurar nem apagar este item. Feche os programas que usem esses arquivos e reinicie a Mesa. Se depois de reiniciar continuar, quem opera o Vlado precisa conferir a quarentena do item indicado na partida da Mesa.';
+const PENDENTE_EN = 'A permanent deletion in this investigation was left halfway, and until it is settled this item cannot be restored or deleted. Close the programs using those files and restart the Mesa. If it goes on after the restart, whoever operates Vlado has to check the quarantine of the item named when the Mesa starts.';
 
 test('item com apagamento pela metade: Restaurar e Apagar desabilitados e o texto do servidor junto ao item', async () => {
   const mesa = criarMesa({catalogo: [ALFA], url: 'http://127.0.0.1:8765/?area=gerenciar&caso=alfa', api: operacao => {
@@ -244,6 +249,19 @@ test('alcance de um item com apagamento pela metade: o texto aparece no diálogo
   assert.equal(campo(mesa).disabled, true);
   assert.equal(botoes(mesa)[1].disabled, true);
   assert.equal(dialogo(mesa).querySelector('table'), null, 'sem tabela: não há o que confirmar');
+});
+
+test('em inglês a nota do apagamento pela metade vem traduzida, junto ao item e no diálogo', async () => {
+  // The key of the translation is the whole sentence: one character of difference and the note comes out in Portuguese.
+  const lista = criarMesa({idioma: 'en', armazenamento: {'vlado-idioma': 'en'}, catalogo: [ALFA], url: 'http://127.0.0.1:8765/?area=gerenciar&caso=alfa', api: operacao => {
+    if (operacao === 'gerenciar-listar') return {casos: [ALFA], conversas: [], lixeira: [{...structuredClone(ITEM), apagamento_pendente: true}]};
+    return {};
+  }});
+  await lista.esperar(12);
+  assert.equal(lista.$('gerenciar-lixeira').querySelector('.notice').textContent, PENDENTE_EN);
+  const {mesa, liberar} = await abrirDialogo({idioma: 'en', alcance: () => ({...structuredClone(ALCANCE), apagamento_pendente: true})});
+  await liberar();
+  assert.equal(estadoDoAlcance(mesa).textContent, PENDENTE_EN);
 });
 
 // --- onde há contas (modo piloto ou local-contas): o servidor pede a senha de quem apaga (contrato de contas, 5.15; #dialogo-senha) ---

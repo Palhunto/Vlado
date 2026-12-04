@@ -1068,6 +1068,8 @@ def servir(server, prazo=PRAZO_ENCERRAMENTO):
               file=sys.stderr, flush=True)
     elif apagados['desfeitos'] or apagados['concluidos'] or apagados['ilegiveis']:
         print('Partida: apagamento definitivo interrompido retomado.', flush=True)
+    for aviso in apagamento.avisos_da_subida(server.root):
+        print(aviso, file=sys.stderr, flush=True)
     anteriores = {}
     if threading.current_thread() is threading.main_thread():
         for nome in ('SIGTERM', 'SIGBREAK'):

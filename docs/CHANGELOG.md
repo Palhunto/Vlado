@@ -1,5 +1,13 @@
 # Mudanças
 
+## A publicar
+
+Apagamento definitivo: a retomada não perde mais o original quando algo recria a pasta depois de uma queda. Ele fica guardado na quarentena, em **conflito**, até uma pessoa decidir. O backup deixa o original de fora e avisa, nomeando o item. **Não volte de versão com um apagamento em conflito: a versão anterior apaga o original.** A partida da Mesa diz quantos há, quantos apagamentos estão por concluir e quantos arquivos estranhos há nas pastas `.apagando`.
+
+A partida só conclui um apagamento cujo manifesto ela lê inteiro e reconhece. **O resto espera uma pessoa**: manifesto que não se lê, fase desconhecida e quarentena sem manifesto, que antes eram apagados na partida. **Ao atualizar, a instalação que já tem uma quarentena sem manifesto, ou um manifesto de apuração desconhecida, não conclui sozinha: avisa na partida e no backup**, e o dado que se mandou apagar fica no disco até alguém seguir o roteiro de `deploy/BACKUP.md`. Sem apuração conhecida, só o próprio item fica preso; apagar a apuração inteira pode deixar aquela parte no disco.
+
+O backup diz os avisos em voz alta, e não só dentro do pacote: no `criar` (na saída de erro), no log do backup agendado e no resumo do `verificar`. Sai inteiro o aviso que não diz qual é a apuração (o que espera uma pessoa no apagamento; a chave ou o banco das contas que pode impedir a restauração); dos outros sai o tipo, a quantidade e onde está o detalhe. Quando o apagamento falha depois de confirmado, a recusa diz que ele não volta atrás e se conclui na próxima partida; quando não dá para saber se chegou a ser confirmado, diz isso. Na lixeira, a nota do item com apagamento pela metade não promete mais que reiniciar resolve: pede para reiniciar e, se continuar, para chamar quem opera o Vlado.
+
 ## 2.2.0 — Onda 0 (código; instalador ainda não gerado)
 
 Uma versão por release: `configuracao.json`, `VLADO_VERSAO` e o instalador passam a ter o mesmo número, e `testes/test_versoes_alinhadas.py` exige a igualdade. Nenhum código lê o campo `versao` de `configuracao.json`, mas o arquivo inteiro vai nas instruções enviadas ao modelo (`scripts/codex_apuracao.py:619`), então as rodadas novas mandam `2.2.0`, sem efeito em código. Esse campo não é a versão dos prompts (`1.4.1`, em `scripts/comum.py`). No Windows a igualdade só vale para instalação nova: `configuracao.json` é estado do usuário e o lançador só o copia quando falta (`scripts/vlado_lancador.py`), então quem instalou a 2.1.0 segue com `versao` 1.4.0 nesse arquivo. Só a string de versão do instalador mudou; o `Vlado-Setup.exe` publicado continua o da release 2.1.0.
