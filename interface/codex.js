@@ -753,7 +753,7 @@
   // Empty or blank question: the error stays beside the field (W11 rule 5), not in the browser's own bubble.
   const emptyQuestion = () => window.Estados.erroCampo($('codex-pergunta'), 'Falta a pergunta. Escreva o que quer saber dos documentos.');
   $('codex-pergunta').addEventListener('invalid', e => { e.preventDefault(); emptyQuestion(); });
-  $('codex-form').addEventListener('submit', e => { e.preventDefault(); enviar(); });
+  $('codex-form').addEventListener('submit', e => { e.preventDefault(); return enviar(); });
   // `travaId`: o "Enviar mesmo assim" de uma pergunta que o servidor segurou (item 13, T2); o resto do pedido é o da pergunta normal.
   async function enviar(travaId = null) {
     if (active || submitting || trackingPending || trackingFailed) return;
