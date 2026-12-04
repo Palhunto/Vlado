@@ -4,7 +4,9 @@
 originais permitidos num pacote determinístico (``dossie_pacote``) e **registra a geração**: quem, quando, a versão, o número, o destinatário (na
 versão de entrega) e o SHA-256 do JSON, do PDF e do pacote. Cada geração é um registro novo, com histórico imutável, e os arquivos ficam numa pasta
 própria (``casos/<caso>/dossies/<id>/``): uma geração nunca sobrescreve a anterior. Ler um arquivo confere o hash dele contra o do registro, então um
-arquivo trocado no disco não é entregue como se fosse o gerado. Gera sem modelo de IA e sem rede, em segundos, do estado salvo (R-DOS-10).
+arquivo trocado no disco não é entregue como se fosse o gerado: ``ler`` confere os bytes inteiros na memória; ``conferir`` e ``pedacos``, para o
+envio em pedaços, conferem antes e de novo enquanto enviam, e seguram o último pedaço até o hash bater. Gera sem modelo de IA e sem rede, em
+segundos, do estado salvo (R-DOS-10).
 """
 from __future__ import annotations
 
@@ -81,6 +83,9 @@ COLECAO = ev.Colecao('dossies', 'Z', PADROES, _normalizar, _regras, 'gerações 
 
 MOTIVO_DA_RETIRADA = ('Um documento citado nesta geração passou a ser fonte protegida depois dela. O pacote, o JSON e o PDF não são mais entregues: '
                       'gere o dossiê de novo, que sai sem os arquivos e sem o nome desse documento.')
+ARQUIVO_MUDOU = 'O arquivo desta geração mudou ou não está acessível: gere o dossiê de novo. Nada foi entregue.'
+# Só no log: no envio em pedaços, os cabeçalhos já saíram quando se descobre; o navegador vê o download incompleto.
+MUDOU_NO_ENVIO = 'O arquivo desta geração mudou durante o envio: o download foi interrompido antes do último pedaço.'
 
 
 def _protegidos(root, case) -> frozenset:
@@ -118,8 +123,9 @@ def listar(root, case, texto_id=None, versao=None):
 
 
 def localizar(root, case, identificador, nome, versao=None):
-    """Valida o pedido de um arquivo da geração e diz onde ele está: ``(caminho, nome_do_arquivo, mime, sha256_esperado)``. Não lê o arquivo (o
-    servidor o lê e o envia fora da trava; ``ler`` confere o hash nos bytes que entrega). Nenhum caminho vem do cliente."""
+    """Valida o pedido de um arquivo da geração e diz onde ele está: ``(caminho, nome_do_arquivo, mime, sha256_esperado)``. Não lê o arquivo: o
+    servidor o lê e o envia fora da trava, inteiro por ``ler`` ou em pedaços por ``conferir`` e ``pedacos``, que conferem o hash no que sai.
+    Nenhum caminho vem do cliente."""
     if nome not in ARQUIVOS:
         raise ValueError('Escolha o arquivo: pacote, json ou pdf.')
     registro = COLECAO.detalhe(root, case, identificador)
@@ -134,20 +140,64 @@ def localizar(root, case, identificador, nome, versao=None):
     arquivo_, mime = ARQUIVOS[nome]
     caminho = dentro(_pasta(root, case), f'{identificador}/{arquivo_}')
     if not caminho.is_file():
-        raise ValueError('O arquivo desta geração mudou ou não está acessível: gere o dossiê de novo. Nada foi entregue.')
+        raise ValueError(ARQUIVO_MUDOU)
     return caminho, f'dossie_{case}_{identificador}_{estado["versao_do_dossie"]}{caminho.suffix}', mime, esperado
 
 
 def ler(localizado) -> tuple[bytes, str, str]:
-    """``(bytes, nome_do_arquivo, mime)``, com o hash conferido nos próprios bytes que saem."""
+    """``(bytes, nome_do_arquivo, mime)``, com o hash conferido nos próprios bytes que saem. Lê o arquivo inteiro na memória (um pacote chega a
+    512 MB): o envio em pedaços usa ``conferir`` e ``pedacos``."""
     caminho, nome, mime, esperado = localizado
     try:
         conteudo = caminho.read_bytes()
     except OSError:
         conteudo = None
     if conteudo is None or hashlib.sha256(conteudo).hexdigest() != esperado:
-        raise ValueError('O arquivo desta geração mudou ou não está acessível: gere o dossiê de novo. Nada foi entregue.')
+        raise ValueError(ARQUIVO_MUDOU)
     return conteudo, nome, mime
+
+
+def conferir(localizado) -> dict:
+    """Para o envio em pedaços: ``{caminho, bytes, sha256, nome, mime}`` do arquivo da geração, com o hash conferido numa leitura em pedaços, sem
+    o arquivo inteiro na memória. Recusa com a frase de ``ler`` (código ``dossie_arquivo_mudou``), antes de qualquer cabeçalho: é este passo que
+    dá a resposta de erro normal. Depois, ``pedacos`` lê de novo e confere outra vez enquanto envia."""
+    caminho, nome, mime, esperado = localizado
+    try:
+        sha, tamanho = dossie_pacote.sha256_e_tamanho(caminho)
+    except OSError:
+        sha, tamanho = None, 0
+    if sha != esperado:
+        raise ValueError(ARQUIVO_MUDOU)
+    return {'caminho': caminho, 'bytes': tamanho, 'sha256': sha, 'nome': nome, 'mime': mime}
+
+
+def pedacos(conferido: dict):
+    """Os bytes do arquivo conferido, em pedaços de até ``dossie_pacote.PEDACO`` (1 MB), lidos de novo e conferidos outra vez enquanto saem.
+
+    - O último pedaço só sai depois de o tamanho e o hash baterem com os de ``conferir``. Se o arquivo mudou ou sumiu no meio, o gerador lança
+      (``ValueError`` com ``MUDOU_NO_ENVIO``, ou o ``OSError`` da leitura) antes dele: o navegador vê o download incompleto, nunca um arquivo
+      inteiro e diferente do registrado.
+    - Nunca passa do tamanho conferido: o que cresceu para ali.
+    - O arquivo fica aberto só durante cada leitura. No Windows, apagar a apuração no meio do envio não esbarra num arquivo aberto (o envio
+      para com o ``OSError`` da leitura seguinte)."""
+    soma, lidos, guardado = hashlib.sha256(), 0, None
+    while True:
+        with open(conferido['caminho'], 'rb') as entrada:
+            entrada.seek(lidos)
+            pedaco = entrada.read(min(dossie_pacote.PEDACO, conferido['bytes'] - lidos + 1))
+        if not pedaco:
+            break
+        lidos += len(pedaco)
+        if lidos > conferido['bytes']:
+            raise ValueError(MUDOU_NO_ENVIO)
+        soma.update(pedaco)
+        if guardado is not None:
+            yield guardado
+        guardado = pedaco
+    if lidos != conferido['bytes'] or soma.hexdigest() != conferido['sha256']:
+        raise ValueError(MUDOU_NO_ENVIO)
+    if guardado is not None:
+        yield guardado
 
 
 def arquivo(root, case, identificador, nome, versao=None):

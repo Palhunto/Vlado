@@ -413,5 +413,143 @@ class PacoteEmArquivoTest(Gerar):
         self.assertEqual((list(pasta.glob('Z*')), list(pasta.glob('.preparacao_*'))), ([], []))
 
 
+class DownloadEmPedacosTest(Gerar):
+    """O download em pedaços, combinado com a Viga, que faz o envio no servidor (pedido do Maestro depois do ZIP em arquivo). ``conferir`` confere o
+    hash lendo em pedaços, antes de qualquer cabeçalho. ``pedacos`` lê de novo, confere outra vez e segura o último pedaço até o tamanho e o hash
+    baterem. O arquivo não fica aberto enquanto um pedaço está fora."""
+
+    class Aberturas:
+        """Abre de verdade e anota o tamanho pedido em cada leitura e quantos arquivos estão abertos."""
+
+        def __init__(self):
+            self.leituras, self.abertos = [], 0
+
+        def __call__(self, caminho, modo='r'):
+            anotador, arquivo = self, open(caminho, modo)
+            self.abertos += 1
+
+            class Aberto:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *erro):
+                    anotador.abertos -= 1
+                    arquivo.close()
+
+                def read(self, tamanho=-1):
+                    anotador.leituras.append(tamanho)
+                    return arquivo.read(tamanho)
+
+                def seek(self, posicao):
+                    return arquivo.seek(posicao)
+            return Aberto()
+
+    def localizado(self, nome='pacote'):
+        g = self.gerar()
+        return g, dossies.localizar(self.root, 'alpha', g['id'], nome)
+
+    def enviar(self, conferido):
+        """Os pedaços que saíram e o erro que parou o envio (``None`` se saiu inteiro)."""
+        saidos = []
+        try:
+            for pedaco in dossies.pedacos(conferido):
+                saidos.append(pedaco)
+        except (ValueError, OSError) as erro:
+            return saidos, erro
+        return saidos, None
+
+    def test_conferir_le_em_pedacos_e_devolve_o_caminho_o_tamanho_e_o_hash(self):
+        g, localizado = self.localizado()
+        inteiro = localizado[0].read_bytes()
+        aberturas = self.Aberturas()
+        with patch.object(dossie_pacote, 'PEDACO', 7), patch.object(dossie_pacote, 'open', aberturas, create=True), \
+                patch.object(Path, 'read_bytes', side_effect=AssertionError('leu o arquivo inteiro')):
+            conferido = dossies.conferir(localizado)
+        self.assertEqual(conferido, {'caminho': localizado[0], 'bytes': len(inteiro), 'sha256': g['pacote_sha256'],
+                                     'nome': f'dossie_alpha_{g["id"]}_interno.zip', 'mime': 'application/zip'})
+        self.assertGreater(len(aberturas.leituras), 2)
+        self.assertEqual(max(aberturas.leituras), 7, 'em pedaços de até PEDACO')
+        self.assertEqual(aberturas.abertos, 0)
+
+    def test_os_pedacos_somam_o_arquivo_conferido_sem_passar_do_pedaco_e_sem_arquivo_aberto_entre_eles(self):
+        g = self.gerar()
+        for nome in ('pacote', 'json', 'pdf'):
+            with self.subTest(nome=nome):
+                localizado = dossies.localizar(self.root, 'alpha', g['id'], nome)
+                aberturas, saidos = self.Aberturas(), []
+                with patch.object(dossie_pacote, 'PEDACO', 7), patch.object(dossies, 'open', aberturas, create=True):
+                    for pedaco in dossies.pedacos(dossies.conferir(localizado)):
+                        self.assertEqual(aberturas.abertos, 0, 'nenhum arquivo aberto enquanto o pedaço está fora')
+                        saidos.append(pedaco)
+                self.assertEqual(b''.join(saidos), dossies.ler(localizado)[0])
+                self.assertGreater(len(saidos), 2)
+                self.assertTrue(all(0 < len(pedaco) <= 7 for pedaco in saidos), [len(pedaco) for pedaco in saidos])
+                self.assertLessEqual(max(aberturas.leituras), 8, 'no máximo um byte além do pedaço, para ver se cresceu')
+
+    def test_o_arquivo_trocado_ou_sumido_e_recusado_antes_de_qualquer_pedaco_com_o_codigo_de_sempre(self):
+        import erros
+        g, localizado = self.localizado()
+        trocado = bytearray(localizado[0].read_bytes())
+        trocado[-1] ^= 1
+        localizado[0].write_bytes(bytes(trocado))
+        with self.assertRaises(ValueError) as capturado:
+            dossies.conferir(localizado)
+        self.assertEqual(erros.codigo_de(str(capturado.exception)), ('dossie_arquivo_mudou', {}))
+        localizado[0].unlink()
+        with self.assertRaises(ValueError) as capturado:
+            dossies.conferir(localizado)
+        self.assertEqual(erros.codigo_de(str(capturado.exception)), ('dossie_arquivo_mudou', {}))
+
+    def test_o_que_muda_depois_de_conferido_nunca_sai_inteiro_nem_passa_do_tamanho(self):
+        g, localizado = self.localizado()
+        original = localizado[0].read_bytes()
+
+        def trocado(posicao):
+            conteudo = bytearray(original)
+            conteudo[posicao] ^= 1
+            return bytes(conteudo)
+        casos = {'mudou no começo': trocado(0), 'mudou no fim': trocado(-1), 'cresceu': original + b'x',
+                 'cresceu e mudou': trocado(0) + b'x', 'encolheu': original[:-1]}
+        # Com o pedaço do tamanho do arquivo, o byte a mais chega numa leitura só dele: é aí que parar no que cresceu segura o último pedaço.
+        for pedaco_ in (7, len(original)):
+            with patch.object(dossie_pacote, 'PEDACO', pedaco_):
+                for caso, novo in casos.items():
+                    with self.subTest(caso=caso, pedaco=pedaco_):
+                        localizado[0].write_bytes(original)
+                        conferido = dossies.conferir(localizado)
+                        localizado[0].write_bytes(novo)
+                        saidos, erro = self.enviar(conferido)
+                        self.assertIsInstance(erro, ValueError)
+                        self.assertEqual(str(erro), dossies.MUDOU_NO_ENVIO)
+                        self.assertLess(sum(map(len, saidos)), len(original), 'o último pedaço não sai')
+
+    def test_o_que_muda_no_meio_do_envio_para_antes_do_ultimo_pedaco(self):
+        g, localizado = self.localizado()
+        original = localizado[0].read_bytes()
+        with patch.object(dossie_pacote, 'PEDACO', 7):
+            envio = dossies.pedacos(dossies.conferir(localizado))
+            saidos = [next(envio)]
+            trocado = bytearray(original)
+            trocado[len(original) // 2] ^= 1
+            localizado[0].write_bytes(bytes(trocado))
+            with self.assertRaisesRegex(ValueError, '^O arquivo desta geração mudou durante o envio'):
+                for pedaco in envio:
+                    saidos.append(pedaco)
+        self.assertLess(sum(map(len, saidos)), len(original))
+
+    def test_mover_a_pasta_no_meio_do_envio_nao_esbarra_em_arquivo_aberto_e_o_envio_para(self):
+        """No Windows não se move uma pasta com um arquivo aberto dentro. Entre um pedaço e outro, o apagamento da apuração consegue mover a pasta,
+        e o envio para na leitura seguinte, sem o último pedaço."""
+        g, localizado = self.localizado()
+        with patch.object(dossie_pacote, 'PEDACO', 7):
+            envio = dossies.pedacos(dossies.conferir(localizado))
+            self.assertEqual(len(next(envio)), 7)
+            pasta = localizado[0].parent
+            pasta.rename(pasta.with_name(pasta.name + '_movida'))
+            with self.assertRaises(OSError):
+                for _ in envio:
+                    pass
+
+
 if __name__ == '__main__':
     unittest.main()

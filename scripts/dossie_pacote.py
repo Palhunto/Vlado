@@ -27,7 +27,7 @@ def sha256_de(conteudo: bytes) -> str:
     return hashlib.sha256(conteudo).hexdigest()
 
 
-def _sha256_e_tamanho(caminho) -> tuple[str, int]:
+def sha256_e_tamanho(caminho) -> tuple[str, int]:
     """O hash e o tamanho de um arquivo lido em pedaços, sem tê-lo inteiro na memória."""
     soma, tamanho = hashlib.sha256(), 0
     with open(caminho, 'rb') as entrada:
@@ -99,7 +99,7 @@ def arquivos_dos_documentos(root, case, documentos_citados: set[str], protegidos
         for n, derivado in enumerate(doc.get('derivados') or [], 1):
             try:
                 arquivo = dentro(root, derivado['arquivo'])
-                sha, tamanho = _sha256_e_tamanho(arquivo)
+                sha, tamanho = sha256_e_tamanho(arquivo)
                 if derivado.get('sha256') and sha != derivado['sha256']:
                     raise ValueError('hash')
             except (OSError, ValueError, KeyError, TypeError):
@@ -202,7 +202,7 @@ def gravar_pacote(destino, json_bytes: bytes, pdf_bytes: bytes | None, anexos: l
     arquivos = _arquivos_do_pacote(json_bytes, pdf_bytes, anexos)
     with open(destino, 'xb') as fp:
         _escrever_zip(fp, arquivos)
-    sha, tamanho = _sha256_e_tamanho(destino)
+    sha, tamanho = sha256_e_tamanho(destino)
     return sha, tamanho, _lista(arquivos)
 
 
