@@ -8,7 +8,10 @@ import contextlib
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -19,6 +22,7 @@ from comum import copia_de_fecho, escrever_json, ler_json  # noqa: E402
 from fixture_achados import Ambiente  # noqa: E402
 import test_codex_integracao as fixture  # noqa: E402
 import apagamento  # noqa: E402
+import backup  # noqa: E402
 import codex_apuracao  # noqa: E402
 import erros  # noqa: E402
 import lixeira  # noqa: E402
@@ -679,6 +683,140 @@ class ConversaDaMesaTest(unittest.TestCase):
             apagamento.apagar(self.root, inteira['id'], alcance['confirmacao'], quem='admin')
         self.assertFalse(caminho.parent.exists(), 'a conversa saiu com a apuração')
         self.assertTrue(marca.is_file(), 'a marca do índice fica: a exportação pula a de conversa já apagada')
+
+    CONTA = '0123456789abcdef'  # synthetic
+
+    def secao_do_guia(self):
+        """The section of deploy/BACKUP.md for the conversation a power loss left with no way back, in one line."""
+        guia = ' '.join((TESTES.parent / 'deploy/BACKUP.md').read_text(encoding='utf-8').split())
+        _, achou, resto = guia.partition('## Conversa danificada por uma queda e sem ponto salvo: como tirá-la do caminho ')
+        self.assertTrue(achou, 'a seção do guia')
+        return resto.split(' ## ')[0]
+
+    def conversa_fechada(self):
+        """A conversation the Mesa made, with one round, at rest: ``(id, conversa.json, its closing copy, the round)``."""
+        chat = self.start()
+        completar(self.manager, chat)
+        caminho = self.root / f'conversas/{chat}/conversa.json'
+        copia = copia_de_fecho(caminho)
+        esperar(lambda: copia.is_file() and copia.read_bytes() == caminho.read_bytes(),
+                mensagem='A cópia de fecho do fim da execução não chegou.')
+        rodada, = ler_json(caminho)['rodadas']
+        return chat, caminho, copia, rodada
+
+    def mover_para_fora(self, chat):
+        """Step 4 of the guide: the whole folder out of the data folders, moved and never deleted."""
+        fora = Path(tempfile.mkdtemp(prefix='vlado-fora-'))
+        self.addCleanup(shutil.rmtree, fora, True)
+        movida = fora / f'conversa-danificada-{chat}'
+        shutil.move(str(self.root / 'conversas' / chat), str(movida))
+        return movida
+
+    def test_o_roteiro_do_guia_tira_do_caminho_a_danificada_sem_copia_de_fecho(self):
+        """deploy/BACKUP.md: o que o guia diz que se lê enquanto a pasta da conversa está em conversas/, com as frases da
+        Mesa, e o que ele manda fazer (mover a pasta inteira para fora, sem apagar, e deixar a marca do índice). Depois, a
+        lixeira, o apagamento definitivo e a exportação voltam; as análises dela ficam avulsas; e a pasta movida não sai
+        com o apagamento da apuração."""
+        secao = self.secao_do_guia()
+        chat, caminho, copia, rodada = self.conversa_fechada()
+        marca = self.root / 'conversas' / apagamento.INDICE_POR_CASO / 'alpha' / chat
+        solta = self.root / 'execucoes/alpha/R900'
+        solta.mkdir(parents=True)
+        (solta / 'sintetico.txt').write_text('R900', encoding='utf-8')
+        da_solta = lixeira.adicionar(self.root, 'rodada', 'alpha', 'Rodada', rodada='R900')
+        de_beta = lixeira.adicionar(self.root, 'caso', 'beta', 'Beta')
+        caminho.write_bytes(b'\0' * caminho.stat().st_size)  # the power loss...
+        copia.unlink()  # ...and no closing copy: the case of the guide
+        mesa = self.nova_mesa()
+
+        # How it is recognized: each sentence the guide quotes is the one the Mesa says
+        with self.assertLogs('vlado.conversas', 'WARNING') as registro:
+            listada, = mesa.listar('alpha')['conversas']
+            self.assertEqual(mesa.listar('alpha', dono=self.CONTA)['conversas'], [], 'um convidado não a vê')
+        self.assertEqual((listada['id'], listada['estado'], listada['titulo'], listada['rodadas']), (chat, 'danificada', None, []))
+        self.assertIn(f'Conversa {chat} ilegível na lista', '\n'.join(registro.output))
+        self.assertIn('`Conversa <id> ilegível na lista`', secao)
+        with self.assertRaises(ValueError) as recusa:
+            mesa.eventos(chat)
+        self.assertIn(f'"{recusa.exception}"', secao)
+        for dados in ({'tipo': 'rodada', 'caso': 'alpha', 'rodada': rodada}, {'tipo': 'conversa', 'caso': 'alpha', 'conversa': chat},
+                      {'tipo': 'caso', 'caso': 'alpha'}):
+            with self.subTest(lixeira=dados['tipo']):
+                with self.assertRaises(ValueError) as recusa:
+                    mesa.gerenciar('excluir', dados)
+                self.assertIn(f'"{recusa.exception}"', secao)
+        with self.assertLogs('vlado.apagamento', 'WARNING') as registro, self.assertRaises(apagamento.ConversaIlegivel) as recusa:
+            apagamento.alcance(self.root, da_solta['id'])
+        self.assertEqual(str(recusa.exception), apagamento.POR_RECUPERAR)
+        self.assertIn('"' + apagamento.POR_RECUPERAR.split(' (')[0] + '..."', secao)
+        self.assertIn(f'Apagamento definitivo recusado: conversas/{chat}', '\n'.join(registro.output))
+        self.assertIn('`Apagamento definitivo recusado: conversas/<id>`', secao)
+        self.assertEqual(apagamento.alcance(self.root, de_beta['id'])['conversas'], [], 'o das outras apurações segue normal')
+        with self.assertRaisesRegex(ValueError, 'Conversa ilegível'):
+            codex_apuracao.itens_da_conta(self.root, self.CONTA, ['alpha'])
+        self.assertEqual(backup._valida(caminho, caminho), 'JSON ilegível')
+        tipo, = {tipo for padrao, tipo in backup._AVISOS_POR_TIPO if padrao.fullmatch(f'conversas/{chat}/conversa.json: JSON ilegível')}
+        self.assertIn(f'"{tipo}"', secao)
+
+        # Without the mark in the index nobody says whose it is: in no list, and every deletion of every case is refused
+        marca.unlink()
+        with self.assertLogs('vlado.conversas', 'WARNING'):
+            self.assertEqual(mesa.listar('alpha')['conversas'], [])
+        with self.assertLogs('vlado.apagamento', 'WARNING'), self.assertRaises(apagamento.ConversaIlegivel) as recusa:
+            apagamento.alcance(self.root, de_beta['id'])
+        self.assertEqual(erros.codigo_de(str(recusa.exception))[0], 'conversa_ilegivel')
+        self.assertIn('"' + str(recusa.exception).split(', e sem')[0] + '..."', secao)
+        marca.touch()
+
+        # Steps 4 to 6: the folder out, the mark where it is, the Mesa up
+        movida = self.mover_para_fora(chat)
+        self.assertEqual(sorted(p.name for p in movida.iterdir()), ['conversa.json', 'eventos.jsonl', 'workspace'])
+        self.assertTrue(marca.is_file())
+        mesa = self.nova_mesa()
+        self.assertEqual(mesa.listar('alpha')['conversas'], [])
+        self.assertEqual(codex_apuracao.itens_da_conta(self.root, self.CONTA, ['alpha']), [])
+        self.assertEqual(apagamento.alcance(self.root, da_solta['id'])['rodadas'], ['R900'])
+        # its analyses stay in the case, loose, and the newsroom keeps or deletes them through the Mesa
+        avulsa = mesa.gerenciar('excluir', {'tipo': 'rodada', 'caso': 'alpha', 'rodada': rodada})['item']
+        alcance = apagamento.alcance(self.root, avulsa['id'])
+        apagamento.apagar(self.root, avulsa['id'], alcance['confirmacao'], quem='admin')
+        self.assertFalse((self.root / f'execucoes/alpha/{rodada}').exists())
+        # the moved folder is out of the Mesa's reach: the deletion of the whole case does not take it
+        inteira = mesa.gerenciar('excluir', {'tipo': 'caso', 'caso': 'alpha'})['item']
+        alcance = apagamento.alcance(self.root, inteira['id'])
+        self.assertEqual((alcance['conversas'], alcance['_danificadas']), ([], {}))
+        apagamento.apagar(self.root, inteira['id'], alcance['confirmacao'], quem='admin')
+        self.assertFalse((self.root / 'casos/alpha').exists())
+        self.assertTrue((movida / 'eventos.jsonl').is_file(), 'apagar também a pasta movida é de quem opera, à mão')
+        for frase in ('**Mover, e nunca apagar.**', '**Não mexa na marca do índice**', 'análises avulsas', copia.name,
+                      '**apague também a pasta movida, à mão**', f'`conversas/{apagamento.INDICE_POR_CASO}/<apuração>/<id>`'):
+            self.assertIn(frase, secao)
+        # every support folder of conversas/ the section names is the Mesa's index, each time it names one
+        self.assertEqual(set(re.findall(r'`conversas/(\.[^/`]*)/', secao)), {apagamento.INDICE_POR_CASO})
+
+    def test_o_roteiro_do_guia_quando_a_danificada_ja_estava_na_lixeira(self):
+        """O item da conversa continua na lixeira. Com a pasta fora, a Mesa o apaga com as rodadas que ele registrou quando
+        foi para a lixeira; a pasta movida fica para quem opera."""
+        secao = self.secao_do_guia()
+        chat, caminho, copia, rodada = self.conversa_fechada()
+        item = self.manager.gerenciar('excluir', {'tipo': 'conversa', 'caso': 'alpha', 'conversa': chat})['item']
+        self.assertEqual(item['rodadas'], [rodada])
+        caminho.write_bytes(b'')
+        copia.unlink()
+        with self.assertLogs('vlado.apagamento', 'WARNING'), self.assertRaises(apagamento.ConversaIlegivel) as recusa:
+            apagamento.alcance(self.root, item['id'])
+        self.assertEqual(str(recusa.exception), apagamento.POR_RECUPERAR)
+        with self.assertRaisesRegex(ValueError, 'danificada e sem ponto salvo'):
+            self.nova_mesa().gerenciar('excluir', {'tipo': 'caso', 'caso': 'alpha'})
+        movida = self.mover_para_fora(chat)
+        self.assertEqual([i['id'] for i in lixeira.ativos(self.root)], [item['id']], 'o item continua na lixeira')
+        alcance = apagamento.alcance(self.root, item['id'])
+        self.assertEqual((alcance['conversas'], alcance['rodadas']), ([chat], [rodada]))
+        apagamento.apagar(self.root, item['id'], alcance['confirmacao'], quem='admin')
+        self.assertEqual(lixeira.ativos(self.root), [])
+        self.assertFalse((self.root / f'execucoes/alpha/{rodada}').exists(), 'as rodadas que o item registrou saem')
+        self.assertTrue((movida / 'eventos.jsonl').is_file(), 'a pasta movida, não')
+        self.assertIn('**Se a conversa estava na lixeira, o item dela continua lá.**', secao)
 
 
 if __name__ == '__main__':
