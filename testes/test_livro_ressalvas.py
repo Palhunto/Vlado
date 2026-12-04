@@ -73,5 +73,60 @@ class DeVerdadeiroTest(test_livro_registros.Base):
         self.assertEqual(sorted(lido.abertas), [1])
 
 
+class GravacaoVivaTest(test_livro_registros.Base):
+    """N1: a gravação deste processo fica viva sob o mesmo ``_MEMO`` que pôs a intenção no livro: ninguém a encerra por fora logo depois da intenção."""
+
+    def test_encerrar_logo_depois_da_intencao_e_recusado_e_a_gravacao_confirma(self):
+        r, real, visto = _id(), livro.acrescentar_varias, {}
+        destino = self.arquivo(r, 1)
+
+        def logo_depois(root, caso, linhas, **opcoes):
+            numeros = real(root, caso, linhas, **opcoes)
+            if linhas[0][0] == 'intencao' and 'encerrar' not in visto:  # o instante entre a intenção no livro e o resto da gravação
+                try:
+                    visto['encerrar'] = livro.encerrar_pendencia(root, caso, numeros[0], destino, por='partida')
+                except ValueError as erro:
+                    visto['encerrar'] = str(erro)
+            return numeros
+        with mock.patch.object(livro, 'acrescentar_varias', logo_depois):
+            self.gravar(r, 1, 'x')
+        self.assertIn('em andamento', visto['encerrar'])
+        self.assertEqual(livro._carregar(self.caminho())[0].abandonos, [])
+        self.assertEqual(self.problemas(), [])
+        self.assertEqual(livro.gravacoes_vivas(self.root, CASO), set())
+
+
+class LoteQueFalhaTest(test_livro_registros.Base):
+    """N4: o ``write`` de um lote que falha tira só a linha pela metade; as linhas completas, que outro processo pode já ter lido, ficam."""
+
+    def test_quem_leu_a_linha_completa_de_um_lote_que_falhou_nao_ve_livro_reescrito(self):
+        livro.acrescentar(self.root, CASO, 'intencao', c='falso', r=_id(), s=1, h='1' * 64)
+        caminho, real, retrato = self.caminho(), os.write, {}
+
+        def falha_no_meio(descritor, dados):
+            if 'lido' in retrato:
+                raise OSError(28, 'disco cheio')
+            primeira = bytes(dados).index(b'\n') + 1
+            gravados = real(descritor, bytes(dados[:primeira + 20]))  # a primeira linha inteira e o começo da segunda
+            retrato['lido'] = caminho.read_bytes()  # o que outro processo leria neste instante
+            return gravados
+        lote = [('intencao', {'c': 'falso', 'r': _id(), 's': 1, 'h': '2' * 64}), ('intencao', {'c': 'falso', 'r': _id(), 's': 1, 'h': '3' * 64})]
+        with mock.patch.object(livro.os, 'write', falha_no_meio), self.assertRaises(OSError):
+            livro.acrescentar_varias(self.root, CASO, lote)
+        lido = retrato['lido']
+        self.assertEqual(caminho.read_bytes(), lido[:lido.rindex(b'\n') + 1], 'a linha completa do lote fica; a pela metade sai')
+        outro = livro._Cache()  # o outro processo: a cadeia dele vai até a linha completa do lote, que ele leu
+        parou = outro.livro.consumir(lido, 0)
+        outro.corrente.update(lido[:parou])
+        outro.comprimento = parou
+        with livro._MEMO:
+            livro._CACHE[livro._chave(caminho)] = outro
+        registro, reescrito = livro._carregar(caminho)
+        self.assertFalse(reescrito)
+        self.assertEqual(registro.proxima, 3)
+        self.assertEqual(len(livro.pendencias(self.root, CASO)), 2)
+        self.assertEqual(livro.acrescentar(self.root, CASO, 'intencao', c='falso', r=_id(), s=1, h='4' * 64), 3, 'e a cadeia continua')
+
+
 if __name__ == '__main__':
     unittest.main()

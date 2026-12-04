@@ -410,7 +410,9 @@ def _cauda_sem_quebra(caminho: Path, comprimento: int) -> None:
 
 def _gravar_tudo(descritor: int, dados: bytes, comprimento_antes: int) -> None:
     """Grava **até o fim**: ``os.write`` pode devolver menos do que o pedido (disco quase cheio) e quem ignora o número deixa meia linha e acha que gravou.
-    Se não der (erro, ou o ``write`` não avança), volta o arquivo ao comprimento de antes e relança: nada do lote fica no livro."""
+    Se não der (erro, ou o ``write`` não avança), tira **só a linha pela metade** e relança. As linhas completas do lote ficam, como numa queda (quem grava
+    em lote é reentrante): outro processo pode já tê-las lido e guardado na cadeia dele, e tirá-las o deixaria em «livro reescrito» até reiniciar (N4 da
+    Coruja)."""
     escritos = 0
     try:
         while escritos < len(dados):
@@ -421,16 +423,18 @@ def _gravar_tudo(descritor: int, dados: bytes, comprimento_antes: int) -> None:
         os.fsync(descritor)
     except BaseException:
         try:
-            os.ftruncate(descritor, comprimento_antes)
+            os.ftruncate(descritor, comprimento_antes + dados.rfind(b'\n', 0, escritos) + 1)  # o fim da última linha completa que foi gravada
             os.fsync(descritor)
         except OSError:
-            pass  # a cauda que sobrar é descartada pela próxima gravação (sem \n) ou acusada na leitura (linhas completas a mais)
+            pass  # a cauda que sobrar é descartada pela próxima gravação (sem \n)
         raise
 
 
-def acrescentar_varias(root: Path, caso, linhas: list) -> list[int]:
+def acrescentar_varias(root: Path, caso, linhas: list, *, viva: bool = False) -> list[int]:
     """Grava várias linhas ``[(tipo, campos)]`` no fim do livro, sob a trava, em **um** ``write`` e um ``fsync``. Devolve os números. Uma queda no meio
-    do ``write`` deixa um prefixo de linhas completas (a cauda quebrada é descartada depois): quem usa isto precisa ser reentrante (a ativação é)."""
+    do ``write``, ou um ``write`` que falha, deixa um prefixo de linhas completas (a cauda quebrada sai): quem usa isto precisa ser reentrante (a ativação é).
+    ``viva``: as linhas são intenções de uma ``gravacao`` deste processo, que ficam em ``_VIVAS`` sob o mesmo ``_MEMO`` que as pôs no livro (N1 da Coruja:
+    sem janela em que ``encerrar_pendencia`` as veja abertas e não vivas)."""
     pasta = _pasta(root, caso)
     caminho = pasta / NOME
     with _travado(pasta):
@@ -473,6 +477,8 @@ def acrescentar_varias(root: Path, caso, linhas: list) -> list[int]:
             guardado.corrente.update(b''.join(brutos))
             guardado.comprimento += sum(len(b) for b in brutos)
             guardado.marca = _marca(caminho)
+            if viva:
+                _VIVAS.update((_chave(caminho), numero) for numero in numeros)
             return numeros
 
 
@@ -495,10 +501,8 @@ def _estado_do_evento(caminho: Path, sha_esperado: str) -> str:
 def gravacao(root: Path, caso, colecao: str, identificador: str, sequencia: int, sha_evento: str, caminho_do_evento: Path):
     """Envolve a gravação de um evento: intenção antes, confirmação depois. Se o bloco falhar, o que se viu no disco decide: evento ausente =
     ``abandono`` (por ``gravacao``); evento presente com o hash da intenção = ``confirmacao``; outro conteúdo = nada (fica pendente, visível)."""
-    n = acrescentar(root, caso, 'intencao', c=colecao, r=identificador, s=sequencia, h=sha_evento)
+    n = acrescentar_varias(root, caso, [('intencao', {'c': colecao, 'r': identificador, 's': sequencia, 'h': sha_evento})], viva=True)[0]
     viva = (_chave(_pasta(root, caso) / NOME), n)
-    with _MEMO:
-        _VIVAS.add(viva)
     try:
         try:
             yield n

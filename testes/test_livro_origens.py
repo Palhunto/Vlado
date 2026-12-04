@@ -94,11 +94,11 @@ class GravacaoNoLivroTest(Base):
         """R4 da Coruja no 9d9424e: o evento e a pasta dele no disco antes da confirmação (uma queda de energia não deixa confirmação sem evento),
         e a intenção antes da troca de nome."""
         ordem = []
-        acrescentar, renomear, fsync_do_arquivo = livro.acrescentar, Path.rename, comum._fsync_arquivo
+        acrescentar, renomear, fsync_do_arquivo = livro.acrescentar_varias, Path.rename, comum._fsync_arquivo
 
-        def no_livro(root, caso, tipo, **campos):
-            ordem.append(tipo)
-            return acrescentar(root, caso, tipo, **campos)
+        def no_livro(root, caso, linhas, **opcoes):  # por onde passa toda linha (a intenção da gravação vai direto, viva: N1 da Coruja)
+            ordem.extend(tipo for tipo, _ in linhas)
+            return acrescentar(root, caso, linhas, **opcoes)
 
         def troca(caminho, destino):
             ordem.append('troca')
@@ -107,7 +107,7 @@ class GravacaoNoLivroTest(Base):
         def fsync_do_evento(descritor):
             ordem.append('fsync do evento')
             return fsync_do_arquivo(descritor)
-        with mock.patch.object(livro, 'acrescentar', no_livro), mock.patch.object(Path, 'rename', troca), \
+        with mock.patch.object(livro, 'acrescentar_varias', no_livro), mock.patch.object(Path, 'rename', troca), \
                 mock.patch.object(comum, '_fsync_arquivo', fsync_do_evento), \
                 mock.patch.object(evidencias, '_fsync_pasta', lambda pasta: ordem.append(f'fsync da pasta {Path(pasta).name}')):
             criado = self.registrar()
