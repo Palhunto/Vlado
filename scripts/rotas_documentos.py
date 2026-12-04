@@ -353,7 +353,9 @@ def marcar_exemplo(root, resposta, conta, com_contas):
     pílula "Exemplo" e esconde o envio de documentos. Decide a regra única ``exemplo.do_exemplo_da_conta`` (id, marca e
     registro); a ``exemplo: true`` gravada no catalogo.json não basta, e nenhuma outra conta recebe o campo."""
     import exemplo
-    for entrada in resposta.get('casos', []):
+    em_montagem = exemplo.estado_da_conta(root, conta)['montando'] if isinstance(conta, str) else None
+    casos = [e for e in resposta.get('casos', []) if e.get('id') != em_montagem]  # not listed until it is ready
+    for entrada in casos:
         if exemplo.id_de_exemplo(entrada.get('id')) and exemplo.do_exemplo_da_conta(root, entrada['id'], conta, com_contas):
             entrada['exemplo'] = True
-    return resposta
+    return {**resposta, 'casos': casos}

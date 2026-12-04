@@ -29,12 +29,15 @@ _TRAVAS: dict = {}
 _TRAVA = threading.Lock()
 _MONTAGENS: dict = {}  # conta -> the thread setting its example up, in this process
 INTERROMPIDA = 'A montagem do exemplo foi interrompida antes de terminar (o servidor reiniciou). Tente de novo.'
+DEMORADA = 'A montagem do exemplo passou do prazo e foi abandonada. Tente de novo.'
+PRAZO_DA_MONTAGEM_S = 600  # N3 of the Coruja on af75265: a set-up that hangs never leaves the account in 'montando'
 log = logging.getLogger('vlado.primeiro_uso')
 
 
 def _trava_da_conta(conta):
+    # Reentrant: the check of a set-up in progress takes it inside the creation (B1 of the Coruja on af75265).
     with _TRAVA:
-        return _TRAVAS.setdefault(conta, threading.Lock())
+        return _TRAVAS.setdefault(conta, threading.RLock())
 
 
 def _conta(principal, com_contas) -> str:
@@ -65,28 +68,40 @@ def _capacidades(root, modo, principal, caso) -> list:
     return permitidas
 
 
-def _em_montagem(root, conta, com_contas, gerenciador=None) -> bool:
-    """Whether the example of ``conta`` is being set up now. A set-up recorded in the state with no live thread in this
-    process was interrupted (the server stopped): what it left is discarded and the state says erro."""
-    if not exemplo.estado_da_conta(root, conta)['montando']:
-        return False
-    viva = _MONTAGENS.get(conta)
-    if viva is not None and viva.is_alive():
+def _vencida(desde, agora=None) -> bool:
+    from datetime import datetime, timezone
+    try:
+        inicio = datetime.fromisoformat(desde)
+    except (TypeError, ValueError):
         return True
+    return ((agora or datetime.now(timezone.utc)) - inicio).total_seconds() > PRAZO_DA_MONTAGEM_S
+
+
+def _em_montagem(root, conta, com_contas, gerenciador=None) -> bool:
+    """Whether the example of ``conta`` is being set up now, decided under the account's lock (B1 of the Coruja).
+
+    A set-up recorded in the state with no live thread in this process was interrupted (the server stopped): what it
+    left is discarded and the state says erro. One past ``PRAZO_DA_MONTAGEM_S`` is abandoned even with its thread alive
+    (N3): the state says erro, and the thread, if it ever ends, deletes what it made (``_montar``)."""
     with _trava_da_conta(conta):
-        caso = exemplo.estado_da_conta(root, conta)['montando']  # the thread clears it before it ends
+        proprio = exemplo.estado_da_conta(root, conta)
+        caso = proprio['montando']  # the thread clears it before it ends
+        if not caso:
+            return False
         viva = _MONTAGENS.get(conta)
-        if not caso or (viva is not None and viva.is_alive()):
-            return bool(caso)
+        if viva is not None and viva.is_alive() and not _vencida(proprio['montando_desde']):
+            return True
+        motivo = INTERROMPIDA if viva is None or not viva.is_alive() else DEMORADA
         try:
-            exemplo.descartar_montagem(root, caso, conta, quem='primeiro uso', gerenciador=gerenciador)
+            if motivo == INTERROMPIDA:
+                exemplo.descartar_montagem(root, caso, conta, quem='primeiro uso', gerenciador=gerenciador)
         except Exception:  # noqa: BLE001 - the state still goes to erro; the leftover is logged
             log.exception('Montagem interrompida do exemplo não descartada.')
         finally:
-            if com_contas:
+            if com_contas and motivo == INTERROMPIDA:
                 import acesso
                 acesso.marcar_caso_apagado(root, caso)
-            exemplo.anotar(root, conta, montando=None, erro=INTERROMPIDA, removido=False)
+            exemplo.anotar(root, conta, montando=None, montando_desde=None, erro=motivo, removido=False)
     return False
 
 
@@ -124,7 +139,20 @@ def _montar(root, conta, com_contas, caso, gerenciador=None):
         if com_contas:
             acesso.registrar_exemplo(root, caso, conta)
         exemplo.montar(root, conta, caso=caso)
-        exemplo.marcar_no_catalogo(root, caso)
+        with _trava_da_conta(conta):
+            if exemplo.estado_da_conta(root, conta)['montando'] != caso:
+                # Abandoned past the deadline (N3): the account moved on; what this thread made goes away.
+                raise _Abandonada()
+            exemplo.marcar_no_catalogo(root, caso)
+            exemplo.anotar(root, conta, erro=None, removido=False, montando=None, montando_desde=None)
+        return caso
+    except _Abandonada:
+        try:
+            exemplo.apagar_arquivos(root, caso, quem='primeiro uso', gerenciador=gerenciador)
+        finally:
+            if com_contas:
+                acesso.marcar_caso_apagado(root, caso)
+        return None
     except Exception as exc:  # noqa: BLE001 - the page says it was not set up; nothing half-made stays
         log.exception('Apuração de exemplo não montada.')
         try:
@@ -133,16 +161,23 @@ def _montar(root, conta, com_contas, caso, gerenciador=None):
         finally:
             if com_contas:
                 acesso.marcar_caso_apagado(root, caso)
-            exemplo.anotar(root, conta, erro=f'{type(exc).__name__}: {str(exc)[:200]}', removido=False, montando=None)
+            with _trava_da_conta(conta):
+                if exemplo.estado_da_conta(root, conta)['montando'] == caso:
+                    exemplo.anotar(root, conta, erro=f'{type(exc).__name__}: {str(exc)[:200]}', removido=False,
+                                   montando=None, montando_desde=None)
         return None
-    exemplo.anotar(root, conta, erro=None, removido=False, montando=None)
-    return caso
+
+
+class _Abandonada(Exception):
+    pass
 
 
 def _iniciar_montagem(root, conta, com_contas, gerenciador=None):
     """Record the set-up and start it in the background. The caller holds the account's lock."""
+    from datetime import datetime, timezone
     caso = exemplo.novo_id()
-    exemplo.anotar(root, conta, montando=caso, erro=None, removido=False)
+    exemplo.anotar(root, conta, montando=caso, montando_desde=datetime.now(timezone.utc).isoformat(), erro=None,
+                   removido=False)
     linha = threading.Thread(target=_montar, args=(root, conta, com_contas, caso, gerenciador), daemon=True,
                              name=f'exemplo-{conta}')
     _MONTAGENS[conta] = linha
@@ -182,11 +217,12 @@ def executar(root, modo, principal, operation, data, *, com_contas, gerenciador=
         exemplo.anotar(root, conta, tour=None if valor == 'reiniciar' else valor)
         return estado(root, modo, principal, com_contas)
     requisicao = _requisicao(data)
-    if _em_montagem(root, conta, com_contas, gerenciador):
-        if operation == 'exemplo-remover':
-            raise ValueError('O exemplo ainda está sendo montado. Espere ficar pronto para removê-lo.')
-        return estado(root, modo, principal, com_contas, gerenciador)  # a second click while it is being set up
     with _trava_da_conta(conta):
+        # Under the lock (B1 of the Coruja on af75265): two tabs asking at once see the first set-up and open no second.
+        if _em_montagem(root, conta, com_contas, gerenciador):
+            if operation == 'exemplo-remover':
+                raise ValueError('O exemplo ainda está sendo montado. Espere ficar pronto para removê-lo.')
+            return estado(root, modo, principal, com_contas, gerenciador)  # a second click while it is being set up
         atual = exemplo.caso_da_conta(root, conta, com_contas)
         if operation == 'exemplo-remover':
             caso = data.get('caso')

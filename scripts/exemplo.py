@@ -425,7 +425,8 @@ def estado_da_conta(root: Path, conta: str) -> dict:
     return {'tour': entrada.get('tour') if entrada.get('tour') in TOUR else None,
             'removido': entrada.get('removido') is True, 'erro': entrada.get('erro') if isinstance(entrada.get('erro'), str) else None,
             'requisicao': entrada.get('requisicao') if isinstance(entrada.get('requisicao'), str) else None,
-            'montando': entrada.get('montando') if id_de_exemplo(entrada.get('montando')) else None}
+            'montando': entrada.get('montando') if id_de_exemplo(entrada.get('montando')) else None,
+            'montando_desde': entrada.get('montando_desde') if isinstance(entrada.get('montando_desde'), str) else None}
 
 
 def anotar(root: Path, conta: str, **campos) -> dict:

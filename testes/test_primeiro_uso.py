@@ -178,6 +178,70 @@ class PrimeiroUsoTest(DuasRedacoes):
         self.assertEqual(self.chamar('leitora.a', 'primeiro-uso-estado', {})['exemplo']['estado'], 'pronto')
         self.assertEqual(len(acesso.exemplos_da_conta(self.root, self.leitora)), 1, 'um só, apesar do segundo clique')
 
+    def test_duas_criacoes_ao_mesmo_tempo_fazem_um_exemplo_so_e_o_catalogo_espera(self):
+        """B1 da Coruja sobre af75265: duas abas mandam exemplo-criar juntas; o 'montando' é conferido sob a trava da conta.
+        Enquanto monta, o catálogo não lista o exemplo."""
+        import threading
+        import rotas_documentos
+        from unittest.mock import patch
+        liberar, comecou = threading.Event(), threading.Event()
+        original = exemplo.montar
+
+        def lento(*args, **kwargs):
+            comecou.set()
+            liberar.wait(60)
+            return original(*args, **kwargs)
+        principal = self.principal('leitora.a')
+        largada, respostas = threading.Barrier(2), []
+
+        def aba():
+            largada.wait()
+            respostas.append(rotas.executar(self.root, MODO, principal, 'exemplo-criar', {'requisicao_id': pedido()},
+                                            com_contas=True))
+        with patch.object(exemplo, 'montar', lento):
+            abas = [threading.Thread(target=aba) for _ in range(2)]
+            for linha in abas:
+                linha.start()
+            for linha in abas:
+                linha.join(60)
+            self.assertTrue(comecou.wait(30))
+            self.assertEqual([r['exemplo']['estado'] for r in respostas], ['montando', 'montando'])
+            caso = exemplo.estado_da_conta(self.root, self.leitora)['montando']
+            visivel = rotas_documentos.marcar_exemplo(self.root, {'casos': [{'id': caso, 'titulo': 't', 'rodadas': []}]},
+                                                      self.leitora, True)
+            self.assertEqual(visivel['casos'], [], 'em montagem, o catálogo não lista o exemplo')
+            liberar.set()
+            rotas.aguardar_montagem(self.leitora, 120)
+        self.assertEqual(len(acesso.exemplos_da_conta(self.root, self.leitora)), 1, 'um exemplo só')
+        self.assertEqual(self.chamar('leitora.a', 'primeiro-uso-estado', {})['exemplo']['estado'], 'pronto')
+
+    def test_a_montagem_que_passa_do_prazo_vira_erro_e_a_linha_abandonada_apaga_o_que_fez(self):
+        """N3 da Coruja: a montagem que trava não deixa a conta em 'montando'; se terminar depois, não fica exemplo."""
+        import threading
+        from unittest.mock import patch
+        liberar, comecou = threading.Event(), threading.Event()
+        original = exemplo.montar
+
+        def travada(*args, **kwargs):
+            comecou.set()
+            liberar.wait(60)
+            return original(*args, **kwargs)
+        principal = self.principal('leitora.a')
+        with patch.object(exemplo, 'montar', travada):
+            rotas.executar(self.root, MODO, principal, 'exemplo-criar', {'requisicao_id': pedido()}, com_contas=True)
+            self.assertTrue(comecou.wait(30))
+            abandonado = exemplo.estado_da_conta(self.root, self.leitora)['montando']
+            with patch.object(rotas, 'PRAZO_DA_MONTAGEM_S', -1):
+                estado = self.chamar('leitora.a', 'primeiro-uso-estado', {})['exemplo']
+            self.assertEqual(estado['estado'], 'erro')
+            self.assertIn('passou do prazo', estado['motivo'])
+            liberar.set()
+            rotas.aguardar_montagem(self.leitora, 120)
+        self.assertFalse((self.root / 'casos' / abandonado).exists(), 'a linha abandonada apagou o que fez')
+        self.assertEqual(acesso.exemplos_da_conta(self.root, self.leitora), [])
+        self.assertEqual(self.chamar('leitora.a', 'primeiro-uso-estado', {})['exemplo']['estado'], 'erro')
+        self.assertEqual(self.chamar('leitora.a', 'exemplo-recriar', {'requisicao_id': pedido()})['exemplo']['estado'], 'pronto')
+
     def test_a_montagem_interrompida_vira_erro_e_e_descartada(self):
         """O servidor parou no meio: o estado diz montando, mas não há linha de execução viva neste processo."""
         caso = exemplo.novo_id()
