@@ -20,24 +20,24 @@ test('servidor sem a regra da união: um registro divergente de um documento: o 
   const extra = {origens_divergentes: [{id: 'O1', erro: ERRO, documento_id: 'D002'}], origens_divergentes_sem_documento: false};
   const mesa = abrir(extra); await mesa.esperar(14);
   const alvo = mesa.$('documentos-origens'); assert.equal(alvo.hidden, false);
-  assert.equal(texto(alvo.querySelector('.docs-origens-aviso')), 'Há um registro de origem com problema; o documento fica protegido até alguém conferir.');
+  assert.equal(texto(alvo.querySelector('.docs-origens-aviso')), 'Há um problema nos registros de origem; o documento fica protegido até alguém conferir.');
   assert.ok(alvo.querySelector('svg'), 'sinal junto da palavra'); assert.equal(alvo.querySelector('.docs-origens-aviso').getAttribute('role'), 'status');
   assert.doesNotMatch(texto(alvo), /Palha|segredos|jsonl/);
   const en = abrir(extra, 'en'); await en.esperar(14);
-  assert.equal(texto(en.$('documentos-origens').querySelector('.docs-origens-aviso')), 'There is a source record with a problem; the document stays protected until someone checks it.');
+  assert.equal(texto(en.$('documentos-origens').querySelector('.docs-origens-aviso')), 'There is a problem in the source records; the document stays protected until someone checks it.');
   assert.deepEqual([mesa.erros, en.erros], [[], []]);
 });
 
 test('regra da união (Prumo c09ee7a): qualquer divergência protege TODOS os documentos; o aviso diz que todos ficam protegidos, no singular e no plural, em português e em inglês; sem divergência, nada aparece', async () => {
   const uniao = (n, ...ids) => ({origens_divergentes: ids.slice(0, n).map((id, i) => ({id, erro: ERRO, documento_id: i ? 'D001' : null})), origens_divergentes_sem_documento: true});
   const um = abrir(uniao(1, 'O1')); await um.esperar(14);
-  assert.equal(texto(um.$('documentos-origens').querySelector('.docs-origens-aviso')), 'Há um registro de origem com problema; todos os documentos desta apuração ficam protegidos até alguém conferir.');
+  assert.equal(texto(um.$('documentos-origens').querySelector('.docs-origens-aviso')), 'Há um problema nos registros de origem; todos os documentos desta apuração ficam protegidos até alguém conferir.');
   const varios = abrir(uniao(2, 'O1', 'O2')); await varios.esperar(14);
-  assert.equal(texto(varios.$('documentos-origens')), 'Há 2 registros de origem com problema; todos os documentos desta apuração ficam protegidos até alguém conferir.');
+  assert.equal(texto(varios.$('documentos-origens')), 'Há 2 problemas nos registros de origem; todos os documentos desta apuração ficam protegidos até alguém conferir.');
   const en = abrir(uniao(2, 'O1', 'O2'), 'en'); await en.esperar(14);
-  assert.equal(texto(en.$('documentos-origens')), 'There are 2 source records with a problem; all documents in this investigation stay protected until someone checks them.');
+  assert.equal(texto(en.$('documentos-origens')), 'There are 2 problems in the source records; all documents in this investigation stay protected until someone checks them.');
   const en1 = abrir(uniao(1, 'O1'), 'en'); await en1.esperar(14);
-  assert.equal(texto(en1.$('documentos-origens')), 'There is a source record with a problem; all documents in this investigation stay protected until someone checks it.');
+  assert.equal(texto(en1.$('documentos-origens')), 'There is a problem with the source records; all documents in this investigation stay protected until someone checks.');
   for (const extra of [{}, {origens_divergentes: [], origens_divergentes_sem_documento: false}]) { const m = abrir(extra); await m.esperar(14); assert.equal(m.$('documentos-origens').hidden, true); assert.equal(m.$('documentos-origens').children.length, 0); }
   assert.doesNotMatch(texto(um.$('documentos-origens')), /Palha|segredos|jsonl/);
 });
