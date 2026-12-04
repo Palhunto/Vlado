@@ -246,19 +246,52 @@ class LeiturasEmUtf8Test(unittest.TestCase):
 
 @unittest.skipUnless(os.name == 'nt', 'só o Windows nega a leitura durante a troca')
 class TrocaDeVerdadeTest(unittest.TestCase):
+    # The writer swaps until Windows denied NEGADAS reads (each one tried again by comum.ler_json) and it swapped TROCAS times,
+    # never past PRAZO. A fixed second depended on the disk: with the fsync of the durable write (lancamento/queda-fsync) one swap
+    # took 83 ms under load, and the second had only 4 swaps. Counting the denials measures the race itself (03/12, on Windows:
+    # 3 to 10 in each run of 1 to 3 s with a fast disk, 14 to 36 in 20 swaps of 80 or 250 ms).
+    NEGADAS, TROCAS, PRAZO = 5, 5, 10.0
+
     def test_quem_le_enquanto_outro_troca_o_arquivo_nunca_recebe_a_negacao(self):
         with tempfile.TemporaryDirectory() as pasta:
-            caminho = Path(pasta) / 'conversa.json'
+            conta = {'trocas': 0, 'trocas_negadas': 0, 'leituras': 0, 'leituras_negadas': 0}
+
+            class Contada(type(Path())):  # counts the reads that Windows denies; comum.ler_json tries them again
+                def read_text(self, *args, **kwargs):
+                    try:
+                        return super().read_text(*args, **kwargs)
+                    except PermissionError:
+                        conta['leituras_negadas'] += 1
+                        raise
+
+            caminho = Contada(pasta) / 'conversa.json'
             _atomico(caminho, _bytes({'n': 0}))
-            fim, conta, erros = time.monotonic() + 1.0, {'trocas': 0, 'leituras': 0}, []
+            inicio, parou, erros = time.monotonic(), threading.Event(), []
+
+            def trocando():
+                if time.monotonic() - inicio >= self.PRAZO:
+                    return False
+                return conta['leituras_negadas'] < self.NEGADAS or conta['trocas'] < self.TROCAS
 
             def trocar():
-                while time.monotonic() < fim:
-                    _atomico(caminho, _bytes({'n': conta['trocas'] + 1, 'texto': 'x' * 2000}))
-                    conta['trocas'] += 1
+                try:
+                    while trocando():
+                        try:
+                            _atomico(caminho, _bytes({'n': conta['trocas'] + 1, 'texto': 'x' * 2000}))
+                        except PermissionError:
+                            # Two readers in a tight loop keep the file open almost all the time, and the 40 tries of one swap
+                            # (1 s) can run out. The test is about the readers: count it and swap again (before, the exception
+                            # died in this thread and the swaps stopped).
+                            conta['trocas_negadas'] += 1
+                            continue
+                        conta['trocas'] += 1
+                except Exception as exc:  # noqa: BLE001 - a writer that dies is asserted, not lost in its thread
+                    erros.append('troca: ' + repr(exc))
+                finally:
+                    parou.set()
 
             def ler():
-                while time.monotonic() < fim:
+                while not parou.is_set():
                     try:
                         comum.ler_json(caminho)
                         conta['leituras'] += 1
@@ -271,8 +304,9 @@ class TrocaDeVerdadeTest(unittest.TestCase):
             for thread in threads:
                 thread.join()
         self.assertEqual(erros[:3], [])
-        self.assertGreater(conta['trocas'], 5)  # the race was there: before, a second like this denied dozens of reads
-        self.assertGreater(conta['leituras'], 100)
+        # The race was there, whatever the speed of the disk: Windows denied reads during the swaps, and every one was tried
+        # again (before the retry, one second of this denied dozens of reads).
+        self.assertGreater(conta['leituras_negadas'], 0, conta)
 
 
 if __name__ == '__main__':
