@@ -29,7 +29,7 @@ import time
 from urllib.parse import parse_qs, urlsplit
 import webbrowser
 
-from comum import ROOT, dentro, ler_json, pedido, sem_caminho, sha256
+from comum import ROOT, conhecer_raiz, dentro, ler_json, pedido, sem_caminho, sha256
 from cadastrar_documentos import inventario, preparar_pdfs
 from ambiente import diagnostico
 import fontes_web
@@ -429,6 +429,7 @@ class Servidor(ThreadingHTTPServer):
         self.modo = modo
         self.origem_publica = (origem or '').rstrip('/')
         self.root = Path(root).resolve()
+        conhecer_raiz(self.root)  # the data folder: taken out of every text that leaves the server (comum.sem_caminho)
         try:  # W10 rule 7 is for new accounts: who already used the Mesa gets the example only by asking (Maestro, 03/12)
             rotas_primeiro_uso.primeira_subida(self.root)
         except Exception:  # noqa: BLE001 - never stops the start; the next start tries again

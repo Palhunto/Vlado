@@ -230,7 +230,9 @@ class AvisosComTextoDeExcecaoTest(Base):
         self.addCleanup(setattr, self.manager, 'ferramenta', original)
         self.manager.rpc.emit('item/tool/call', {'tool': 'consultar_acervo', 'arguments': {'acao': 'cobertura'},
                                                  'callId': 'c1', 'turnId': 'turn-1'}, request=321)
-        self.manager.rpc.answer(321)
+        resposta = self.manager.rpc.answer(321)
+        # R2 of the Coruja on 99ca6e9b: what goes back to the model (and to the provider) is the type and the errno.
+        self.assertEqual(resposta['result']['contentItems'], [{'type': 'inputText', 'text': 'FileNotFoundError (ENOENT)'}])
         mensagem = self.assertAvisoSeguro(identifier, 'Falha ao executar a ferramenta de consulta.')
         self.assertIn('(ref. ', mensagem)
         self.manager.cancelar(identifier)
@@ -282,7 +284,7 @@ class AvisosComTextoDeExcecaoTest(Base):
         self.addCleanup(setattr, limites, 'ler', ler)
         self.manager.rpc.emit('item/usage', {'turnId': 'turn-1', 'modelo': 'm', 'uso': {'entrada': 7}})
         self.manager.rpc.emit('warning', {'message': 'proxy interno ' + CAMINHO + ' recusou'})
-        esperados = ('Custo da chamada não calculado: ValueError: tabela ilegível em <caminho>',
+        esperados = ('Custo da chamada não calculado: tabela ilegível em <caminho>',  # R3: a ValueError keeps its sentence
                      'Limites de tokens não conferidos: PermissionError (EACCES)', 'proxy interno <caminho> recusou')
         esperar(lambda: all(any(e['dados']['mensagem'] == x for e in self.avisos(identifier, None)) for x in esperados))
         self.assertNotIn(CAMINHO, self.texto_de_tudo(self.avisos(identifier, None)), 'o caminho não chega a papel nenhum')

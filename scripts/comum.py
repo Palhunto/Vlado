@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextvars
 import errno
+import functools
 import hashlib
 import json
 import logging
@@ -12,6 +13,7 @@ import re
 from contextlib import contextmanager
 import shutil
 import stat
+import sys
 import tempfile
 import threading
 import time
@@ -148,16 +150,112 @@ def dentro(root: Path, relative: str) -> Path:
 # server: an OSError says its type and its errno's name; another exception, its type and its text without absolute paths.
 # The whole text goes only to the server's log (A1 to A3 of the Coruja on 7cc2bc68, decided by the Maestro, 04/12/2026).
 _CAMINHO_ENTRE_ASPAS = re.compile(r"""(['"])(?:[A-Za-z]:[\\/]|\\\\|~?/)(?:(?!\1).)*\1""")
+_PARTE = r"[\w.$@+~-]+"
+_PARTE_WINDOWS = r"[^\s'\"<>|\\/:*?]+"  # what a Windows name may hold (never ":", "*", "?")
+# A part with spaces ("Program Files", "dados da redacao") counts only when a separator comes after it, with eight words
+# at most, and no word before a space looks like a file ("x.pdf ao ler a página 3 de 10 e/ou": the path ends at "x.pdf";
+# N1 of the Coruja on 9fb8c6ca, R2 on 1c662ddd).
+# A file's extension begins with a letter ("x.pdf"; not "v1.2" nor "2026.12.03", which are folder names).
+_SEM_EXTENSAO = r"(?<!\.[A-Za-z])(?<!\.[A-Za-z][A-Za-z0-9])(?<!\.[A-Za-z][A-Za-z0-9]{2})(?<!\.[A-Za-z][A-Za-z0-9]{3})"
+
+
+def _com_espaco(parte):
+    return rf"(?:{parte}{_SEM_EXTENSAO} ){{0,7}}{parte}"
+
+
 _CAMINHO_SOLTO = re.compile(
-    r"(?<![\w])[A-Za-z]:[\\/][^\s'\"<>|]*"            # C:\dados\x, C:/dados/x (and the doubled backslashes of a repr)
-    r"|\\\\[\w.$-]+\\[^\s'\"<>|]*"               # \\servidor\pasta
-    r"|(?<![\w.:/~])(?:~|/[\w.$@+~-]+)/[\w.$@+~/-]*")  # /dados/vlado/x, ~/x (two parts at least: not "e/ou", not a URL)
+    r"file://\S*"                                                              # file:///dados/vlado/x
+    rf"|(?<![\w])[A-Za-z]:[\\/](?:{_com_espaco(_PARTE_WINDOWS)}[\\/])*[^\s'\"<>|:*?]*"  # C:\Program Files\x.exe
+    r"|\\\\[\w.$?-]+\\[^\s'\"<>|]*"                                        # \\servidor\pasta, \\?\C:\x
+    # /dados/vlado/x, /srv/dados da redacao/x, Erro:/dados/x, ~/x: two parts at least (not "e/ou", not "/tmp"), never a
+    # URL (the "//" of "https://"), never a route of an API ("/v1/messages", "/api/inventario": N1 of the Coruja on 99ca6e9b),
+    # never what comes after a known root already taken out ("<caminho>/tmpab12/p.png" keeps its relative rest).
+    rf"|(?<![\w.~/])(?<!<caminho>)(?!/(?:api|v[0-9]+)/)(?:~|/{_com_espaco(_PARTE)}(?=/))"
+    rf"(?:/{_com_espaco(_PARTE)}(?=/))*/[\w.$@+~-]*")
 CAMINHO_OMITIDO = '<caminho>'
+_RAIZES_REGISTRADAS = set()
+
+
+def conhecer_raiz(caminho) -> None:
+    """A folder of this server that sem_caminho takes out by equality, spaces and all: the data folder (the server
+    registers its root when it starts)."""
+    _RAIZES_REGISTRADAS.add(str(Path(caminho)))
+
+
+@functools.lru_cache(maxsize=1)
+def _pastas_dos_motores() -> tuple:
+    achadas = []
+    for nome in ('tesseract', 'ocrmypdf', 'gswin64c', 'gs', 'qpdf'):
+        caminho = shutil.which(nome)
+        if caminho:
+            achadas.append(str(Path(caminho).parent))
+    return tuple(achadas)
+
+
+def _raizes_do_servidor() -> tuple:
+    """The folders the server knows, longest first, in every way a text writes them: the program's, Python's, the
+    temporary one, the home, the data folder and the OCR engines' (R1 of the Coruja on 99ca6e9b: the Tesseract prints
+    the temporary file without quotes, and on Windows the user's folder often has a space)."""
+    raizes = set(_RAIZES_REGISTRADAS)
+    # Each source on its own: sem_caminho runs inside the error handlers, and gettempdir() or Path.home() raise on a
+    # machine without a usable temporary folder or home (R2 of the Coruja on 9fb8c6ca).
+    fontes = [lambda: (str(ROOT), sys.prefix, sys.base_prefix), lambda: (tempfile.gettempdir(),),
+              lambda: (str(Path.home()),), _pastas_dos_motores]
+    for nome in ('VLADO_DADOS', 'VLADO_TESSERACT', 'VLADO_TESSDATA', 'VLADO_GHOSTSCRIPT', 'TESSDATA_PREFIX'):
+        fontes.append(lambda nome=nome: _raiz_do_ambiente(nome))
+    for fonte in fontes:
+        try:
+            raizes.update(r for r in fonte() if r)
+        except Exception:  # noqa: BLE001 - a root that cannot be known is simply not taken out by equality
+            continue
+    return _formas_das_raizes(tuple(sorted(raizes)))
+
+
+def _raiz_do_ambiente(nome) -> tuple:
+    valor = (os.environ.get(nome) or '').strip()
+    if not valor:
+        return ()
+    return (str(Path(valor).parent if Path(valor).suffix else Path(valor)),)
+
+
+@functools.lru_cache(maxsize=8)
+def _formas_das_raizes(raizes: tuple) -> tuple:
+    raizes = set(raizes)
+    for raiz in list(raizes):
+        try:
+            raizes.add(str(Path(raiz).resolve()))  # the long form of a Windows short name (PESSOA~1), a link's target
+        except (OSError, RuntimeError, ValueError):
+            pass
+    formas = set()
+    for raiz in raizes:
+        raiz = raiz.rstrip('\\/')
+        # Never "/", "C:\\", "/tmp" or "/app": a root of one short part is left to the expressions, which keep "em /tmp"
+        # and take "/tmp/x/y" whole (R1 of the Coruja on 9fb8c6ca: the CI is Linux).
+        if len(raiz) > 4:
+            formas.update({raiz, raiz.replace('\\', '/'), raiz.replace('\\', '\\\\')})
+    return tuple(sorted(formas, key=len, reverse=True))
+
+
+@functools.lru_cache(maxsize=8)
+def _expressao_das_raizes(formas: tuple):
+    if not formas:
+        return None
+    return re.compile(r"(?<![\w.$~-])(?:" + '|'.join(re.escape(f) for f in formas) + r")(?![\w.$~-])",
+                      re.IGNORECASE if os.name == 'nt' else 0)
 
 
 def sem_caminho(texto) -> str:
-    """The text with each absolute path (Windows, UNC, POSIX, quoted or not) replaced by ``<caminho>``."""
-    return _CAMINHO_SOLTO.sub(CAMINHO_OMITIDO, _CAMINHO_ENTRE_ASPAS.sub(CAMINHO_OMITIDO, str(texto)))
+    """The text with each absolute path replaced by ``<caminho>``: first the folders the server knows, by equality
+    (what comes after one, relative, stays); then any other path, Windows, UNC, POSIX or file://, quoted or not."""
+    # The quoted path goes first, whole, even when it begins at a known root (N2 of the Coruja on 9fb8c6ca).
+    texto = _CAMINHO_ENTRE_ASPAS.sub(CAMINHO_OMITIDO, str(texto))
+    try:
+        expressao = _expressao_das_raizes(_raizes_do_servidor())
+    except Exception:  # noqa: BLE001 - never raise inside an error handler: the expressions still run
+        expressao = None
+    if expressao is not None:
+        texto = expressao.sub(CAMINHO_OMITIDO, texto)
+    return _CAMINHO_SOLTO.sub(CAMINHO_OMITIDO, texto)
 
 
 def descrever_excecao(exc, limite=300) -> str:
@@ -168,6 +266,14 @@ def descrever_excecao(exc, limite=300) -> str:
         return f'{type(exc).__name__} ({nome})' if nome else type(exc).__name__
     texto = sem_caminho(str(exc))[:limite]
     return f'{type(exc).__name__}: {texto}' if texto else type(exc).__name__
+
+
+def texto_da_excecao(exc, limite=300) -> str:
+    """What a person or the model reads of an exception: a ValueError is how the project speaks (its own sentence, without
+    paths and without the type's name: R3 of the Coruja on 99ca6e9b); any other, descrever_excecao."""
+    if isinstance(exc, ValueError):
+        return sem_caminho(str(exc))[:limite] or type(exc).__name__
+    return descrever_excecao(exc, limite)
 
 
 # A JSON file that another thread or process replaces with os.replace (cadastrar_documentos._atomico and the other
