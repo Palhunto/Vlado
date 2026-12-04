@@ -36,6 +36,7 @@ import test_diligencias as diligencias_fixture
 import test_lai_registro as lai_fixture
 import test_origens as origens_fixture
 
+CONTRATO = Path(__file__).resolve().parents[1] / '.maestro' / 'equipe' / 'CONTRATO_CONTAS.md'
 CONTA = {'id': '0123456789abcdef', 'nome': 'Marina Sintética'}
 OUTRA = {'id': 'fedcba9876543210', 'nome': 'Outra Pessoa Sintética'}
 CHAVES = {'tipo', 'caso', 'criado_em', 'id'}
@@ -604,22 +605,73 @@ class ConversasTest(redacoes.Redacoes, unittest.TestCase):
 
 
 class ListaDaExportacaoTest(unittest.TestCase):
-    """Every module of ``scripts/`` that records which account did something answers the export (it is in
-    ``rotas_contas.MODULOS_DE_ITENS``, or in ``evidencias.QUADROS``, which ``evidencias`` answers for), or is named
-    in ``FORA`` with the reason it does not. The dossier's collections and the LAI requests came after the list was
-    first made, nobody added them, and the file went on saying it was whole: a module in neither list fails here."""
+    """Every module of ``scripts/`` that records which account did something, in one of the ways this test sees
+    (``JEITOS``), answers the export (it is in ``rotas_contas.MODULOS_DE_ITENS``, or in ``evidencias.QUADROS``, which
+    ``evidencias`` answers for), or is named in ``FORA`` with the reason it does not. The dossier's collections and the
+    LAI requests came after the list was first made, nobody added them, and the file went on saying it was whole: a
+    module in neither list fails here. What the test does not see is said too (``NAO_VE``), here and in the contract."""
 
     SCRIPTS = Path(__file__).resolve().parents[1] / 'scripts'
-    # How a module records the account: a collection of events, the author of a record resolved with the account,
-    # the account's id written in a record, taken from the account to name a file or a key, or written under the key
-    # `conta` of a record. The last one came on 03/12/2026: the lock events of the conversation write the account
-    # that way, and the marks before it did not see them (nor the spend, nor the audit log).
-    MARCAS = re.compile(r"""Colecao\(|\bautoria\(|conta_id|criad[oa]_por|conta\[['"]id['"]\]|conta\.get\(['"]id['"]\)"""
-                        r"""|['"]conta['"]\s*:""")
+    # How a module records the account, as this test sees it: the way, by the name the contract of accounts gives it
+    # (4b-2b, "Guarda"; a test below holds the two lists equal), and the mark that finds it. `'conta':` came on
+    # 03/12/2026 (the lock events of the conversation write the account that way, and so do the spend and the audit
+    # log); `autor_id`, the assignment to the field, the column of the database and the name of a folder came on
+    # 04/12/2026 (R2 of the Coruja on af8be03: of ten synthetic modules, one per way, five were not seen).
+    JEITOS = {
+        'Colecao(': r"""Colecao\(""",  # a collection of events
+        'autoria(': r"""\bautoria\(""",  # the author of a record resolved with the account
+        'conta_id': r"""conta_id""",  # the account's id under the name of a field
+        'criado_por': r"""criado_por""",
+        'criada_por': r"""criada_por""",
+        'autor_id': r"""\bautor_id\b""",
+        "conta['id']": r"""conta\[['"]id['"]\]""",  # the id taken from the account: to name a file, a key, a field
+        "conta.get('id')": r"""conta\.get\(['"]id['"]\)""",
+        "'conta':": r"""['"]conta['"]\s*:""",  # the field `conta` of a record
+        "['conta'] =": r"""\[['"]conta['"]\]\s*=(?!=)""",
+        'conta TEXT': r"""\bconta\s+TEXT\b""",  # the column of the database: the line that declares it, or writes it
+        'INSERT INTO': r"""(?i:\binsert\s+(?:or\s+\w+\s+)?into\s+\w+\s*\([^)\n]*\bconta\b)""",
+        'UPDATE ... SET': r"""(?i:\bupdate\s+\w+\s+set\b[^'"\n]*\bconta\s*=)""",
+        '/ conta': r"""/\s+conta\b(?!\s*\()""",  # the account as text in the name of a folder or of a file
+        '/{conta}': r"""/\{conta\}""",
+    }
+    MARCAS = re.compile('|'.join(JEITOS.values()))
+    # One line of code per way, with that way alone in it.
+    EXEMPLOS = {
+        'Colecao(': "COLECAO = ev.Colecao('novos', 'N', set(), None)",
+        'autoria(': "quem = caderno.autoria(pessoa, data.get('autor'), 'Autor')",
+        'conta_id': "registro = {'conta_id': quem, 'em_utc': agora}",
+        'criado_por': "registro = {'criado_por': quem, 'em_utc': agora}",
+        'criada_por': "meta['criada_por'] = quem",
+        'autor_id': "registro = {'autor_id': quem, 'texto': texto}",
+        "conta['id']": "dono = conta['id']",
+        "conta.get('id')": "dono = conta.get('id')",
+        "'conta':": "registro = {'evento': evento, 'conta': quem}",
+        "['conta'] =": "registro['conta'] = quem",
+        'conta TEXT': '    caso TEXT NOT NULL, conta TEXT NOT NULL REFERENCES contas(id),',
+        'INSERT INTO': "tx.executar('INSERT INTO favoritos (caso, conta) VALUES (?, ?)', caso, quem)",
+        'UPDATE ... SET': "tx.executar('UPDATE favoritos SET conta = ? WHERE caso = ?', quem, caso)",
+        '/ conta': "alvo = root / 'casos' / caso / 'novo' / conta / 'nota.json'",
+        '/{conta}': "alvo = f'{pasta}/{conta}/nota.json'",
+    }
+    # Not seen: what records the account in one of these ways is named by hand, in a list or in FORA. The account as the
+    # key of a dictionary has the shape of the locks and of the work in course that a module keeps in memory by account
+    # (`rotas_primeiro_uso` keeps its locks so): the mark would fail for modules that store nothing. The account under
+    # another name, and who did it kept by the name, are not told apart from any other field. And the list is by module:
+    # one already in it that starts keeping something else by account is not seen, so a reason in FORA says all of it.
+    NAO_VE = {
+        'livro[conta]': 'livro[conta] += valor',
+        '.setdefault(conta': 'trava = _TRAVAS.setdefault(conta, threading.RLock())',
+        'dono': "registro = {'dono': dono, 'em_utc': agora}",
+        'quem': "registro = {'quem': quem, 'em_utc': agora}",
+        'por': "entrada = {'versao': versao, 'por': por}",
+    }
     FORA = {
         'autorizacao': 'decides who may call what; it stores nothing',
         'exemplo': "seeds the person's example: the case is the item `apuracao` (acesso) and its conversation the item "
-                   '`conversa` (codex_apuracao); the records inside are signed by the example, not by the account',
+                   '`conversa` (codex_apuracao); the records inside are signed by the example, not by the account. It '
+                   'also keeps the state of the first use by account id (ajustes/primeiro_uso.json: the tour seen or '
+                   'skipped, the example removed), as the key of a dictionary, which no mark sees: not a record the '
+                   'account created, and it leaves with the account when it is deleted',
         'exportar_apuracao': "reads the author of a note to print it in the case's own export; it stores nothing",
         'fontes_web': "who added or removed a site of the case's list is kept in the history of the case manifest, by "
                       'the name (by the id only when the account has no name): changing a record of the newsroom is '
@@ -637,6 +689,10 @@ class ListaDaExportacaoTest(unittest.TestCase):
                            'the installation, without the text of the question, that the owner of the newsroom sees '
                            'only as counts (T5); left out of the file (the Maestro, 03/12/2026). Deleting the old '
                            'months and the events of a deleted account is pending with the owner of the project',
+        # Who did it is kept by the name, which no mark sees: named by hand, so the reason is on record.
+        'apagamento': 'who confirmed each deletion for good is kept by the name (lixeira/apagamentos.jsonl, and the '
+                      'manifest of a deletion in course): a record of an operation of the installation, not '
+                      'something the account created (the Maestro, 04/12/2026; R2 of the Coruja on af8be03)',
     }
     # Named here before they are in this tree: the module reaches it with another branch of the same work
     # (lancamento/travas-conversa). Absent, the name is allowed; present, the marks must find it.
@@ -662,6 +718,38 @@ class ListaDaExportacaoTest(unittest.TestCase):
         # spend, the audit log and the team's routes only through the key `conta`).
         self.assertTrue({'dossies', 'lai_registro', 'apuracao', 'acesso', 'rascunhos', 'rotas_documentos',
                          'custo', 'registro_acesso', 'rotas_equipe'} <= marcados)
+
+    def test_cada_jeito_que_a_guarda_ve_tem_a_marca_e_e_o_que_o_contrato_diz(self):
+        """R2 of the Coruja on af8be03: the contract said the guard fails for "a module that records the account", which
+        is more than it does. The ways it sees are a list, each with its mark and a line of code that has that way alone;
+        the ways it does not see are another; and the contract of accounts names the same two lists, no more, no less."""
+        self.assertEqual(set(self.EXEMPLOS), set(self.JEITOS))
+        for jeito, linha in self.EXEMPLOS.items():
+            with self.subTest(ve=jeito):
+                self.assertIsNotNone(re.search(self.JEITOS[jeito], linha), linha)
+                self.assertEqual(len(self.MARCAS.findall(linha)), 1, linha)  # that way alone, once
+        for jeito, linha in self.NAO_VE.items():
+            with self.subTest(nao_ve=jeito):
+                self.assertIsNone(self.MARCAS.search(linha), linha)
+        # Never an alarm: the name of who did it, a statement whose column is in the next line, an address, a
+        # comparison, a division, a function of the same name, a route in a docstring.
+        for outro in ("por = str(pessoa.get('nome') or 'conta')",
+                      "tx.executar('INSERT INTO favoritos (caso,'\n            ' conta) VALUES (?, ?)', caso, quem)",
+                      "PAGINA = {'termos': '/conta/termos'}", "'/conta.js': ('conta.js', 'text/javascript'),",
+                      "if evento['conta'] == quem:", 'media = total / contagem', 'parte = soma / conta(itens)',
+                      '``POST /api/conta-*``: the person on the own account'):
+            self.assertIsNone(self.MARCAS.search(outro), outro)
+
+        def entre_crases(texto):
+            return set(re.findall(r'`([^`]+)`', texto))
+        guardas = [linha for linha in CONTRATO.read_text(encoding='utf-8').splitlines() if linha.startswith('  - Guarda: ')]
+        self.assertEqual(len(guardas), 1, 'o parágrafo da guarda, no contrato de contas')
+        _, primeira, resto = guardas[0].partition('Os jeitos que o teste vê')
+        ve, segunda, resto = resto.partition('O que o teste não vê')
+        nao_ve, terceira, _ = resto.partition('O que grava a conta de um desses jeitos')
+        self.assertTrue(primeira and segunda and terceira, 'as três partes do parágrafo da guarda')
+        self.assertEqual(entre_crases(ve), set(self.JEITOS), 'o contrato diz os jeitos que o teste vê, e só eles')
+        self.assertEqual(entre_crases(nao_ve), set(self.NAO_VE), 'e os que o teste não vê')
 
     def test_as_marcas_acham_a_conta_gravada_no_campo_conta(self):
         """The record of a lock event, as ``travas_conversa.registrar`` writes it (lancamento/travas-conversa): the
