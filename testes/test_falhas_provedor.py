@@ -13,6 +13,10 @@ sobre um transporte HTTP falso, e o próprio SDK escolhe a exceção e refaz o p
   ``enforced_spend_limit_reached``) na Anthropic; cota esgotada (429 ``insufficient_quota``) e conta
   inativa (403 ``billing_not_active``) na OpenAI: causa própria, que não manda tentar de novo mais
   tarde; o gasto das chamadas feitas fica; retomar segue da etapa certa;
+- o limite de gasto que o administrador da conta pôs no painel do provedor (o 400 "You have reached your specified
+  (workspace) API usage limits" da Anthropic; o 429 organization/project/api_key_spend_limit_exceeded da OpenAI):
+  cobrança, com a mensagem do painel, sem nova tentativa da Mesa; o crédito pré-pago acabado da OpenAI (429
+  credit_balance_exhausted) é cobrança como a cota esgotada;
 - limite de uso (429): causa de limite, depois das novas tentativas do SDK;
 - tempo esgotado: causa de conexão, depois das novas tentativas do SDK;
 - queda no meio da etapa: o processo da Mesa é morto de verdade; outra Mesa na mesma pasta marca a
@@ -64,6 +68,7 @@ class Base:
     provedor = None
     CHAVE_INVALIDA = None
     COBRANCAS = {}
+    PAINEL = {}  # nome: (status, corpo, pedidos feitos: o SDK refaz um 429 duas vezes por conta própria)
     LIMITE = None
 
     def setUp(self):
@@ -156,6 +161,20 @@ class Base:
                 self.assertEqual(self.gasto(), agente.respondidas * self.custo_por_chamada())
                 encerrar_gerenciador(manager)
 
+    def test_limite_de_gasto_do_painel_do_provedor_e_cobranca_com_a_mensagem_do_painel(self):
+        for vez, (nome, (status, corpo, esperados)) in enumerate(self.PAINEL.items()):
+            with self.subTest(nome):
+                if vez:
+                    self.setUp()  # a fresh folder for each case
+                agente, manager, conversa, final, pedidos = self.falhar('plano', status=status, corpo=corpo,
+                                                                        cabecalhos={'retry-after': '0'})
+                self.assertEqual(self.situacao(final), ('erro', 'sem_cota', 'cobranca_api'))
+                self.assertIn('painel do provedor', final['situacao']['mensagem'])
+                self.assertNotIn('Tente novamente', final['situacao']['mensagem'])
+                self.assertEqual(len(pedidos), esperados)  # the Mesa does not try again
+                self.assertEqual(self.gasto(), agente.respondidas * self.custo_por_chamada())
+                encerrar_gerenciador(manager)
+
     def test_limite_de_uso_vira_sem_cota_depois_das_novas_tentativas_do_sdk(self):
         status, corpo = self.LIMITE
         _, _, _, final, pedidos = self.falhar('plano', status=status, corpo=corpo, cabecalhos={'retry-after': '0'})
@@ -179,6 +198,13 @@ class FalhasAnthropicTest(Base, unittest.TestCase):
                                                 'purchase credits.')),
         '429 teto de gasto': (429, erro_anthropic('rate_limit_error', 'You have reached your monthly spend limit.',
                                                   'enforced_spend_limit_reached')),
+    }
+    PAINEL = {  # the texts of platform.claude.com/docs/en/api/rate-limits ("Setting your own spend limit"), read on 04/12
+        '400 limite da organização': (400, erro_anthropic('invalid_request_error', 'You have reached your specified API '
+                                                          'usage limits. You will regain access on 2027-01-01.'), 1),
+        '400 limite do workspace': (400, erro_anthropic('invalid_request_error', 'You have reached your specified '
+                                                        'workspace API usage limits. You will regain access on '
+                                                        '2027-01-01.'), 1),
     }
     LIMITE = (429, erro_anthropic('rate_limit_error', 'Number of request tokens has exceeded your rate limit.'))
 
@@ -222,6 +248,19 @@ class FalhasOpenAITest(Base, unittest.TestCase):
         '403 billing_not_active': (403, erro_openai('billing_not_active', 'Your account is not active, please '
                                                     'check your billing details on our website.',
                                                     'billing_not_active')),
+        '429 credit_balance_exhausted': (429, erro_openai('insufficient_quota', 'Your organization has no prepaid '
+                                                          'credits remaining.', 'credit_balance_exhausted')),
+    }
+    PAINEL = {  # error.code of developers.openai.com/api/docs/guides/error-codes, read on 04/12 (error.type may be
+        # the broader insufficient_quota: the code decides)
+        '429 organization_spend_limit_exceeded': (429, erro_openai('insufficient_quota', 'Your organization reached its '
+                                                                   'enforced spend limit.',
+                                                                   'organization_spend_limit_exceeded'), 3),
+        '429 project_spend_limit_exceeded': (429, erro_openai('insufficient_quota', 'Your project reached its enforced '
+                                                              'spend limit.', 'project_spend_limit_exceeded'), 3),
+        '429 api_key_spend_limit_exceeded': (429, erro_openai('insufficient_quota', 'Your project API key reached its '
+                                                              'monthly hard spend limit.',
+                                                              'api_key_spend_limit_exceeded'), 3),
     }
     LIMITE = (429, erro_openai('requests', 'Rate limit reached for requests.', 'rate_limit_exceeded'))
 
@@ -231,6 +270,10 @@ class FalhasOpenAITest(Base, unittest.TestCase):
         import provedor_openai
         falha = lambda codigo: provedor_openai._falha(SimpleNamespace(code=codigo, message='Falha sintética.'))  # noqa: E731
         self.assertEqual(falha('insufficient_quota').codigo, 'cobranca')
+        self.assertEqual(falha('credit_balance_exhausted').codigo, 'cobranca')
+        for codigo in ('organization_spend_limit_exceeded', 'project_spend_limit_exceeded', 'api_key_spend_limit_exceeded'):
+            self.assertEqual(falha(codigo).codigo, 'limite_painel', codigo)
+            self.assertIn('painel do provedor', str(falha(codigo)))
         self.assertEqual(falha('rate_limit_exceeded').codigo, 'limite')
         self.assertIsNone(falha('server_error').codigo)
 

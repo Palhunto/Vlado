@@ -6,7 +6,8 @@ import json
 import math
 import struct
 
-from inferencia_api import CODIGOS_COBRANCA, MENSAGEM_COBRANCA, ErroIA, Resposta, mapear_erro, seguro
+from inferencia_api import (CODIGOS_COBRANCA, CODIGOS_LIMITE_PAINEL, MENSAGEM_COBRANCA, MENSAGEM_LIMITE_PAINEL, ErroIA,
+                            Resposta, mapear_erro, seguro)
 
 NOME = 'openai'
 TIMEOUT = 600
@@ -135,6 +136,8 @@ def _falha(erro, resposta=None):
     mensagem = seguro(getattr(erro, 'message', None) or 'Falha informada pela API.')
     uso = getattr(resposta, 'usage', None)
     gasto = ({'uso': uso_da_resposta(uso), 'modelo': getattr(resposta, 'model', None)} if uso is not None else {})
+    if codigo in CODIGOS_LIMITE_PAINEL:  # the spend limit set in the provider's panel (inferencia_api)
+        return ErroIA(f'{MENSAGEM_LIMITE_PAINEL} Detalhe: {mensagem}', codigo='limite_painel', **gasto)
     if codigo in CODIGOS_COBRANCA:
         return ErroIA(f'{MENSAGEM_COBRANCA} Detalhe: {mensagem}', codigo='cobranca', **gasto)
     return ErroIA('Falha na API: ' + mensagem, codigo='limite' if codigo in CODIGOS_LIMITE else None, **gasto)

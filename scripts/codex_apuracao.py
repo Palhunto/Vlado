@@ -72,6 +72,10 @@ CAUSAS_ERRO = {
     'cobranca': ('sem_cota', 'cobranca_api', 'A conta do provedor da IA está sem crédito ou chegou ao teto de gasto '
                  'dela. Tentar de novo não resolve até a cobrança ser regularizada na conta do provedor; avise quem '
                  'administra a Mesa. O que já foi concluído foi preservado.'),
+    # The spend limit set in the provider's panel (inferencia_api.CODIGOS_LIMITE_PAINEL): billing, with its own words.
+    'limite_painel': ('sem_cota', 'cobranca_api', 'O limite de gasto definido no painel do provedor da IA foi atingido. '
+                      'Tentar de novo não resolve até quem administra a conta do provedor aumentar o limite no painel '
+                      'ou o mês virar; avise quem administra a Mesa. O que já foi concluído foi preservado.'),
     'conexao': ('erro', 'conexao', 'Falha de conexão com a API ou prazo esgotado. Verifique a rede e tente novamente.'),
     'servidor': ('erro', 'servidor', 'Erro temporário no servidor do provedor. Tente novamente.'),
     'max_tokens': ('erro', 'max_tokens', 'A resposta foi truncada pelo limite de tokens de saída. Aumente max_tokens_saida em configuracao.json e tente novamente.'),
