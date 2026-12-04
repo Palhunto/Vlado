@@ -226,8 +226,8 @@ const PENDENTE = 'Um apagamento definitivo desta apuração ficou pela metade, e
 const PENDENTE_EN = 'A permanent deletion in this investigation was left halfway, and until it is settled this item cannot be restored or deleted.';
 const REMOVENDO = 'A exclusão já estava confirmada e termina sozinha: feche e abra a Mesa.';
 const RENOMEANDO = 'Feche os programas que usem esses arquivos e feche e abra a Mesa: o item volta inteiro à lixeira. Se continuar, avise quem opera o Vlado e informe este id.';
-const CONFLITO = 'Reiniciar não resolve: há uma pasta recriada no lugar do original. Com a Mesa parada, quem opera o Vlado move essa pasta para fora, sem apagar, e abre a Mesa de novo. O manifesto em lixeira/.apagando não pode ser retirado. Roteiro: deploy/BACKUP.md, seção «Quarentena do apagamento».';
-const MANUAL = 'Reiniciar não resolve: quem opera o Vlado precisa seguir o roteiro de deploy/BACKUP.md, seção «Quarentena do apagamento», copiando tudo antes e sem apagar na dúvida.';
+const CONFLITO = id => `Com a Mesa fechada, mova para fora da pasta de dados (sem apagar) o que foi recriado no lugar do original e abra a Mesa: ela devolve o original. O arquivo lixeira/.apagando/${id}.json lista o lugar de cada parte; o que foi recriado está no lugar de uma parte que continua guardada em .apagando. Não altere nem apague nada em lixeira/.apagando.`;
+const MANUAL = id => `Não apague nada. As partes deste item estão guardadas em casos/.apagando/${id}, conversas/.apagando/${id} e execucoes/.apagando/${id}; o arquivo lixeira/.apagando/${id}.json, se existir e abrir, diz de onde veio cada uma. Peça ajuda a quem instalou o Vlado.`;
 const HOSPEDADO = 'Avise quem opera o Vlado e informe o id.';
 const SEM_DADOS = 'A Mesa não informou o que ficou pendente. Feche os programas que usem os arquivos e feche e abra a Mesa. Se continuar, avise quem opera o Vlado e informe o id deste item.';
 const SEM_DADOS_HOSPEDADO = 'A Mesa não informou o que ficou pendente. Avise quem opera o Vlado e informe o id deste item.';
@@ -285,11 +285,13 @@ async function listaPendente(seguram, {modo = 'local', idioma = 'pt'} = {}) {
 
 test('apagamento_seguram: a nota mostra cada id inteiro, que pode não ser o da linha, e o que fazer conforme a fase; sem comando e sem mandar à janela da partida', async () => {
   const {mesa, nota} = await listaPendente(SEGURAM);
-  assert.deepEqual(linhas(nota), [PENDENTE, `Id pendente: ${ID(1)}`, REMOVENDO, `Id pendente: ${ID(2)}`, RENOMEANDO, `Id pendente: ${ID(3)}`, CONFLITO]);
+  assert.deepEqual(linhas(nota), [PENDENTE, `Id pendente: ${ID(1)}`, REMOVENDO, `Id pendente: ${ID(2)}`, RENOMEANDO, `Id pendente: ${ID(3)}`, CONFLITO(ID(3))]);
   assert.deepEqual([...nota.querySelectorAll('code.pending-id')].map(c => [c.textContent, c.getAttribute('translate')]), [[ID(1), 'no'], [ID(2), 'no'], [ID(3), 'no']]);
   assert.doesNotMatch(nota.textContent, /partida da Mesa|python/);
-  const manual = await listaPendente([{item: ID(4), fase: null}, {item: ID(5), fase: 'fase_nova'}]);
-  assert.deepEqual(linhas(manual.nota), [PENDENTE, `Id pendente: ${ID(4)}`, MANUAL, `Id pendente: ${ID(5)}`, MANUAL], 'sem manifesto legível, ou fase desconhecida: nunca promete que reiniciar resolve');
+  assert.doesNotMatch(nota.textContent, /deploy|BACKUP/, 'fora do hospedado a nota não cita roteiro que o instalador não leva');
+  const manual = await listaPendente([{item: ID(4), fase: null}, {item: ID(5), fase: 'fase_nova'}, {item: ID(6), fase: 'constructor'}]);
+  assert.deepEqual(linhas(manual.nota), [PENDENTE, `Id pendente: ${ID(4)}`, MANUAL(ID(4)), `Id pendente: ${ID(5)}`, MANUAL(ID(5)), `Id pendente: ${ID(6)}`, MANUAL(ID(6))], 'sem manifesto legível, ou fase desconhecida (nome herdado de objeto também): o arquivo do id de cada uma, sem prometer que reiniciar resolve');
+  assert.doesNotMatch(manual.nota.textContent, /deploy|BACKUP/);
   assert.deepEqual([mesa.erros, manual.mesa.erros], [[], []]);
 });
 
@@ -305,7 +307,7 @@ test('no diálogo de apagar, o alcance pendente mostra os mesmos ids e instruç�
   await liberar();
   assert.equal(estadoDoAlcance(mesa).textContent, PENDENTE);
   assert.deepEqual([...dialogo(mesa).querySelectorAll('code.pending-id')].map(c => c.textContent), [ID(3)]);
-  assert.ok(dialogo(mesa).textContent.includes(CONFLITO));
+  assert.ok(dialogo(mesa).textContent.includes(CONFLITO(ID(3))));
   assert.equal(campo(mesa).disabled, true);
   const en = await listaPendente(SEGURAM, {idioma: 'en'});
   const textos = linhas(en.nota);

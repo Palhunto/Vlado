@@ -13,11 +13,12 @@
   // It is the server's text (apagamento.PENDENTE); where the server names the item that waits, the screen says where it is named.
   const PENDING = 'Um apagamento definitivo desta apuração ficou pela metade, e até ele se resolver não é possível restaurar nem apagar este item.';
   // O que fazer com o que ficou pela metade, por fase do manifesto (a resposta traz apagamento_seguram: [{item, fase}]; o id que segura pode ser o de outro item da mesma apuração). Nenhum comando em fase nenhuma.
+  // Estes textos são os de fora do hospedado, onde não há deploy/ (o instalador do Windows não o leva): dizem em palavras o que fazer, sem citar roteiro.
   const PENDING_PHASES = {
     removendo: 'A exclusão já estava confirmada e termina sozinha: feche e abra a Mesa.',
     renomeando: 'Feche os programas que usem esses arquivos e feche e abra a Mesa: o item volta inteiro à lixeira. Se continuar, avise quem opera o Vlado e informe este id.',
-    conflito: 'Reiniciar não resolve: há uma pasta recriada no lugar do original. Com a Mesa parada, quem opera o Vlado move essa pasta para fora, sem apagar, e abre a Mesa de novo. O manifesto em lixeira/.apagando não pode ser retirado. Roteiro: deploy/BACKUP.md, seção «Quarentena do apagamento».',
-    manual: 'Reiniciar não resolve: quem opera o Vlado precisa seguir o roteiro de deploy/BACKUP.md, seção «Quarentena do apagamento», copiando tudo antes e sem apagar na dúvida.',
+    conflito: 'Com a Mesa fechada, mova para fora da pasta de dados (sem apagar) o que foi recriado no lugar do original e abra a Mesa: ela devolve o original. O arquivo lixeira/.apagando/{id}.json lista o lugar de cada parte; o que foi recriado está no lugar de uma parte que continua guardada em .apagando. Não altere nem apague nada em lixeira/.apagando.',
+    manual: 'Não apague nada. As partes deste item estão guardadas em casos/.apagando/{id}, conversas/.apagando/{id} e execucoes/.apagando/{id}; o arquivo lixeira/.apagando/{id}.json, se existir e abrir, diz de onde veio cada uma. Peça ajuda a quem instalou o Vlado.',
   };
   const PENDING_HOSTED = 'Avise quem opera o Vlado e informe o id.';
   const PENDING_UNKNOWN = 'A Mesa não informou o que ficou pendente. Feche os programas que usem os arquivos e feche e abra a Mesa. Se continuar, avise quem opera o Vlado e informe o id deste item.';
@@ -68,7 +69,7 @@
     const known = (Array.isArray(held) ? held : []).filter(entry => typeof entry?.item === 'string' && entry.item);
     if (!known.length) return [idLine('Id deste item:', rowId), element('p', t(hosted ? PENDING_UNKNOWN_HOSTED : PENDING_UNKNOWN))];
     if (hosted) return [...known.map(entry => idLine('Id pendente:', entry.item)), element('p', t(PENDING_HOSTED))];
-    return known.flatMap(entry => [idLine('Id pendente:', entry.item), element('p', t(PENDING_PHASES[entry.fase] || PENDING_PHASES.manual))]);
+    return known.flatMap(entry => [idLine('Id pendente:', entry.item), element('p', t(Object.hasOwn(PENDING_PHASES, entry.fase) ? PENDING_PHASES[entry.fase] : PENDING_PHASES.manual, {id: entry.item}))]);
   }
   function trashTitle(item) {
     return item.tipo === 'rodada' ? `Rodada ${parseInt(item.rodada.slice(1), 10)}` : `${labels[item.tipo]} · ${item.titulo}`;

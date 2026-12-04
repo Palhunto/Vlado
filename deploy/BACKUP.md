@@ -73,8 +73,10 @@ apuração. **O que espera na quarentena não entra no backup**: o backup avisa,
 cópias antigas esses arquivos só existem no disco. **Na lixeira da Mesa aparece só em parte:** marcado, se ainda estiver
 nela; um item que já saiu da lixeira não tem linha para marcar. A nota da linha marcada mostra o id inteiro de cada item que
 segura a linha (que pode ser outro da mesma apuração) e o que fazer conforme a fase: `removendo` termina na próxima
-partida; `renomeando` pede para fechar os programas e reiniciar; `conflito` e o manifesto que não se lê dizem que
-reiniciar não resolve e apontam para esta seção. No modo hospedado (`piloto`) a nota só pede para avisar quem opera o
+partida; `renomeando` pede para fechar os programas e reiniciar; fora do hospedado, `conflito` diz em palavras para mover
+o que foi recriado para fora dos dados com a Mesa fechada, e o manifesto que não se lê pede para não apagar nada, diz onde
+as partes estão guardadas e manda procurar quem instalou (o instalador do Windows não leva a pasta `deploy/`). No modo
+hospedado (`piloto`) a nota só pede para avisar quem opera o
 Vlado e informar o id. A recusa de restaurar ou de apagar e os avisos da partida também dizem o id. Sabendo-se a
 apuração, os itens dela não se restauram nem se apagam até resolver; sem saber, só o próprio item, e o registro do apagamento
 de uma apuração inteira diz que havia resto sem apuração conhecida. Enquanto houver um item assim, não apague outro que

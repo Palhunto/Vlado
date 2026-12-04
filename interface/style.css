@@ -292,7 +292,7 @@ footer{font-size:var(--text-md);line-height:1.7;color:var(--muted);margin-top:38
 .manage-list li>div{min-width:0;overflow-wrap:anywhere}
 .manage-list h4{margin:0}
 .manage-list p{margin:6px 0 0}
-.pending-id{overflow-wrap:anywhere;user-select:all}
+.pending-id{overflow-wrap:anywhere;user-select:all;font-family:var(--fonte-mono);font-size:var(--text-md)}
 .manage-list button,.manage-case button{flex-shrink:0}
 .manage-list .manage-empty{display:block;border:1px dashed var(--line);padding:20px;border-radius:var(--raio-cartao);color:var(--muted)}
 #gerenciar-erro{
