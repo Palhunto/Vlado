@@ -187,7 +187,7 @@ class Livro:
             if tipo == 'reconciliacao' and not (isinstance(linha['por'], str) and linha['por'] in POR):
                 return 'campos inválidos'
         elif tipo in ('confirmacao', 'abandono'):
-            if not isinstance(linha['de'], int) or linha['de'] not in self.abertas:
+            if not _inteiro(linha['de'], 1) or linha['de'] not in self.abertas:  # N3 da Coruja: ``true`` é um int em Python e valia como a intenção 1
                 return 'não há intenção aberta com esse número'
             if tipo == 'abandono' and not (isinstance(linha['por'], str) and linha['por'] in POR):
                 return 'campos inválidos'

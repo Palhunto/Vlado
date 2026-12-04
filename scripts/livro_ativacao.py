@@ -160,13 +160,21 @@ def _bytes(valor: dict) -> bytes:
 
 
 def _escrever(destino: Path, temporario: Path, valor: dict) -> None:
-    """Escrita atômica com temporário de **nome fixo, sem id** (uma queda deixa um arquivo sem id; a próxima escrita ou a partida o apaga)."""
+    """Escrita atômica com temporário de **nome fixo, sem id** (uma queda deixa um arquivo sem id; a próxima escrita ou a partida o apaga). Grava o
+    temporário **até o fim** antes de pô-lo no lugar (R4 da Coruja): ``os.write`` pode gravar menos que o pedido (disco quase cheio), e uma ficha pela
+    metade no lugar seria «ilegível» (protege todos), uns ajustes pela metade fariam de toda apuração sem ficha «não ativada». O que não avança lança
+    ``OSError``, e o destino fica como estava."""
     destino.parent.mkdir(parents=True, exist_ok=True)
     if temporario.exists():
         temporario.unlink()
     descritor = os.open(temporario, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0))
     try:
-        os.write(descritor, _bytes(valor))
+        dados, escritos = _bytes(valor), 0
+        while escritos < len(dados):
+            gravados = os.write(descritor, dados[escritos:])
+            if not gravados or gravados < 0:
+                raise OSError('o sistema não gravou o arquivo inteiro')
+            escritos += gravados
         os.fsync(descritor)
     finally:
         os.close(descritor)
