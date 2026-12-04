@@ -289,6 +289,23 @@ class PassadaTest(Base):
     def test_antes_da_primeira_passada_o_estado_e_inativo(self):
         self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'inativo')
 
+    def test_uma_apuracao_que_falha_nao_para_as_outras_e_vai_ao_log_sem_o_id(self):
+        """R5: antes, a exceção de uma apuração parava a passada inteira, e os ajustes da primeira passada não eram gravados."""
+        ativar = ativacao.ativar_caso
+
+        def ativar_ou_falhar(root, caso, **opcoes):
+            if caso == CASO:
+                raise RuntimeError('disco')
+            return ativar(root, caso, **opcoes)
+        with mock.patch.object(ativacao, 'ativar_caso', ativar_ou_falhar), self.assertLogs('vlado.livro', 'ERROR') as erro:
+            resumo = ativacao.passada_da_subida(self.root, retomado={})
+        self.assertEqual((resumo['ativados'], resumo['falhas']), (1, 1))
+        self.assertTrue((self.root / 'ajustes' / 'livro.json').exists())
+        self.assertEqual(ativacao.estado_do_caso(self.root, 'beta')['estado'], 'ativo')
+        self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'nao_ativado')  # sem ficha: fechado até o produto ou o operador
+        self.assertIn('RuntimeError', erro.output[0])
+        self.assertNotIn(CASO, erro.output[0])
+
     def test_a_primeira_passada_ativa_os_casos_e_grava_os_ajustes_sem_id_de_caso(self):
         resumo = ativacao.passada_da_subida(self.root, retomado={})
         self.assertEqual((resumo['rodou'], resumo['primeira'], resumo['ativados']), (True, True, 2))
@@ -359,13 +376,29 @@ class PendenciaNaSubidaTest(Base):
         for nome in ('falso', 'origens'):
             self.intencao(nome, _id(), 'x', True)
         resumo = ativacao.resolver_pendencias_da_subida(self.root, CASO)
-        self.assertEqual(resumo, {'confirmadas': 2, 'abandonadas': 0, 'pendentes': 0})
+        self.assertEqual(resumo, {'confirmadas': 2, 'abandonadas': 0, 'pendentes': 0, 'falhas': 0})
         self.assertEqual(self.problemas(), [])
+
+    def test_um_registro_que_falha_nao_para_os_outros(self):
+        """R5: a falha de um registro (aqui, o disco ao encerrar) conta em ``falhas`` e a pendência dele fica aberta; o outro é encerrado."""
+        for _ in range(2):
+            self.intencao('falso', _id(), 'x', True)
+        encerrar, chamadas = livro.encerrar_pendencia, []
+
+        def encerrar_ou_falhar(*args, **opcoes):
+            chamadas.append(1)
+            if len(chamadas) == 1:
+                raise OSError('disco')
+            return encerrar(*args, **opcoes)
+        with mock.patch.object(livro, 'encerrar_pendencia', encerrar_ou_falhar):
+            resumo = ativacao.resolver_pendencias_da_subida(self.root, CASO)
+        self.assertEqual(resumo, {'confirmadas': 1, 'abandonadas': 0, 'pendentes': 0, 'falhas': 1})
+        self.assertEqual(len(livro.pendencias(self.root, CASO)), 1)
 
     def test_intencao_sem_evento_vira_abandono_da_partida_fora_de_origens(self):
         self.intencao('falso', _id(), 'x', False)
         resumo = ativacao.resolver_pendencias_da_subida(self.root, CASO)
-        self.assertEqual(resumo, {'confirmadas': 0, 'abandonadas': 1, 'pendentes': 0})
+        self.assertEqual(resumo, {'confirmadas': 0, 'abandonadas': 1, 'pendentes': 0, 'falhas': 0})
         self.assertEqual(livro._carregar(self.livro_do())[0].abandonos[-1]['por'], 'partida')
         self.assertEqual(self.problemas(), [])
 
@@ -373,7 +406,7 @@ class PendenciaNaSubidaTest(Base):
         r = _id()
         self.intencao('origens', r, 'x', False)
         resumo = ativacao.resolver_pendencias_da_subida(self.root, CASO)
-        self.assertEqual(resumo, {'confirmadas': 0, 'abandonadas': 0, 'pendentes': 1})
+        self.assertEqual(resumo, {'confirmadas': 0, 'abandonadas': 0, 'pendentes': 1, 'falhas': 0})
         self.assertEqual(self.problemas(), [('pendente', 'pendencia')])
         resumo = ativacao.passada_da_subida(self.root, retomado={})  # reiniciar não muda nada
         self.assertEqual(resumo['pendencias']['pendentes'], 1)

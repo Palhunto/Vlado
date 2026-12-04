@@ -324,41 +324,56 @@ def _caminho_do_evento(root: Path, caso: str, colecao: str, registro: str, seque
 
 def resolver_pendencias_da_subida(root: Path, caso: str) -> dict:
     """Na partida: intenção com evento que bate ganha a confirmação; intenção sem evento vira ``abandono`` (por ``partida``), **menos** nas coleções de
-    ``PROTEGEM_ATE_HUMANO``, que ficam pendentes. Devolve contagens."""
-    resultado = {'confirmadas': 0, 'abandonadas': 0, 'pendentes': 0}
+    ``PROTEGEM_ATE_HUMANO``, que ficam pendentes. Devolve contagens. Um registro que falha (disco, livro) não para os outros (R5): conta em ``falhas`` e
+    a pendência dele continua aberta, visível."""
+    resultado = {'confirmadas': 0, 'abandonadas': 0, 'pendentes': 0, 'falhas': 0}
     for p in livro.pendencias(root, caso):
-        caminho = _caminho_do_evento(root, caso, p['c'], p['r'], p['s'])
         try:
+            caminho = _caminho_do_evento(root, caso, p['c'], p['r'], p['s'])
             r = livro.encerrar_pendencia(root, caso, p['n'], caminho, por='partida', abandonar=p['c'] not in PROTEGEM_ATE_HUMANO)
         except ValueError:
-            r = 'pendente'
-        resultado[{'confirmada': 'confirmadas', 'abandonada': 'abandonadas'}.get(r, 'pendentes')] += 1
+            r = 'pendente'  # evento com outro conteúdo, ilegível ou livro ocupado: a pendência fica, visível
+        except Exception:  # noqa: BLE001 - R5: a falha de um registro não para os outros; quem chama a conta
+            r = 'falha'
+        resultado[{'confirmada': 'confirmadas', 'abandonada': 'abandonadas', 'falha': 'falhas'}.get(r, 'pendentes')] += 1
     return resultado
 
 
 def passada_da_subida(root: Path, retomado) -> dict:
     """O passo da subida do servidor, **sob a trava do cadastro** (quem chama a segura) e **só depois de ``apagamento.retomar_na_partida`` devolver algo que
     não seja ``None``** (``retomado``): sem isso não faz nada, porque um caso com apagamento no meio não pode ganhar ficha. Só ativa casos na **primeira** passada
-    do servidor (``ajustes/livro.json`` ausente); depois, só resolve pendências. Devolve contagens, nunca ids."""
+    do servidor (``ajustes/livro.json`` ausente); depois, só resolve pendências. Devolve contagens, nunca ids. Uma apuração que falha não para as outras
+    (R5): conta em ``falhas``, vai ao log pelo tipo do erro (sem o id) e fica como estava: sem ficha, fechada; com pendência, visível. Os ajustes da primeira
+    passada são gravados mesmo assim: a partida seguinte não ativa o que falhou (só o produto ou o operador, como todo caso sem ficha)."""
     if retomado is None:
         return {'rodou': False, 'motivo': 'o apagamento ainda não foi retomado'}
     carregar_mecanismos()
     limpar_temporarios(root)
     estado_ajustes, _ = ler_ajustes(root)
     primeira = estado_ajustes == 'ausente'
-    resumo = {'rodou': True, 'primeira': primeira, 'ativados': 0, 'em_apagamento': 0, 'pendencias': {'confirmadas': 0, 'abandonadas': 0, 'pendentes': 0}}
+    resumo = {'rodou': True, 'primeira': primeira, 'ativados': 0, 'em_apagamento': 0, 'falhas': 0,
+              'pendencias': {'confirmadas': 0, 'abandonadas': 0, 'pendentes': 0, 'falhas': 0}}
+    erros = set()
     for caso in _casos_no_disco(root):
-        pendente = _pendente_do_caso(root, caso)  # uma pergunta por apuração: cada uma pode ler a lixeira (aviso da Tranca)
-        if pendente == SIM:
-            resumo['em_apagamento'] += 1
-            continue
-        estado, _ = ler_ficha(root, caso)
-        if estado == 'ausente' and primeira:
-            ativar_caso(root, caso, por='primeira_passada', pendente=pendente)
-            resumo['ativados'] += 1
-        elif estado == 'ok':
-            for chave, valor in resolver_pendencias_da_subida(root, caso).items():
-                resumo['pendencias'][chave] += valor
+        try:
+            pendente = _pendente_do_caso(root, caso)  # uma pergunta por apuração: cada uma pode ler a lixeira (aviso da Tranca)
+            if pendente == SIM:
+                resumo['em_apagamento'] += 1
+                continue
+            estado, _ = ler_ficha(root, caso)
+            if estado == 'ausente' and primeira:
+                ativar_caso(root, caso, por='primeira_passada', pendente=pendente)
+                resumo['ativados'] += 1
+            elif estado == 'ok':
+                for chave, valor in resolver_pendencias_da_subida(root, caso).items():
+                    resumo['pendencias'][chave] += valor
+        except Exception as erro:  # noqa: BLE001 - R5: uma apuração que falha não para as outras
+            resumo['falhas'] += 1
+            erros.add(type(erro).__name__)
+    if resumo['falhas'] or resumo['pendencias']['falhas']:
+        log.error('Livro de registros: na passada da subida, %d apuração(ões) e %d pendência(s) falharam (%s). O que falhou fica como estava (sem ficha, '
+                  'fechado; com pendência, visível) até o operador conferir com scripts/verificar_livro.py.', resumo['falhas'],
+                  resumo['pendencias']['falhas'], ', '.join(sorted(erros)) or 'ver as pendências')
     if primeira:
         agora = _agora()
         _escrever(dentro(root, AJUSTES), dentro(root, AJUSTES_TEMPORARIO), {'formato': 1, 'ativado_em': agora, 'primeira_passada_em': agora})
