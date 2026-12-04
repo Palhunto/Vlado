@@ -909,7 +909,8 @@ class Conversas:
             batch = ctx['events'][after:after + 100]
             conversa = {**ctx['meta'], 'situacao': situacao_de(ctx['meta']), 'retomavel': retomavel(ctx['meta']),
                         'progresso': self._progresso(ctx['meta'])}
-            conversa.pop('custo_por_rodada', None)
+            for interno in ('custo_por_rodada', 'usos_contados'):  # bookkeeping of the totals (R1), not for the screen
+                conversa.pop(interno, None)
             da_rodada = (ctx['meta'].get('custo_por_rodada') or {}).get(ctx['meta'].get('rodada'))
             if da_rodada and da_rodada.get('micro'):
                 valor = custo.valor_publico(da_rodada['micro'])

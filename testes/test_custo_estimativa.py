@@ -184,6 +184,8 @@ class EstimativaNaMesaTest(unittest.TestCase):
         conversa = self.manager.eventos(identifier)['conversa']
         self.assertEqual(conversa['custo_rodada_brl'], '1.16')
         self.assertNotIn('custo_por_rodada', conversa)
+        self.assertIn('usos_contados', self.manager.contexts[identifier]['meta'])  # N1 (Coruja on c1b0523): kept inside,
+        self.assertNotIn('usos_contados', conversa)  # never in codex-eventos
         self.assertEqual(self.manager.listar('alpha')['conversas'][0]['custos'], {})  # in course: no value yet
         self.finish()
         custos = self.manager.listar('alpha')['conversas'][0]['custos']
