@@ -236,6 +236,15 @@ button[aria-disabled="true"]{cursor:progress}
 .equipe-tabela th{padding:var(--espaco-3) var(--espaco-4);text-align:left;font-size:var(--text-md);font-weight:600;color:var(--theme-muted);background:var(--theme-reading)}
 .equipe-tabela td{padding:var(--espaco-3) var(--espaco-4);border-top:1px solid var(--theme-line);vertical-align:middle}
 .equipe-tabela tbody tr:first-child td{border-top:0}
+/* Perguntas barradas (item 13, T5): a tabela da Equipe, com números à direita em algarismos tabulares, zero apagado e o total em 600. */
+.equipe-barradas-meses{display:flex;flex-wrap:wrap;gap:var(--espaco-2)}
+.equipe-barradas-rolagem{overflow-x:auto}
+.equipe-barradas-tabela tbody th,.equipe-barradas-tabela tfoot th,.equipe-barradas-tabela tfoot td{padding:var(--espaco-3) var(--espaco-4);border-top:1px solid var(--theme-line);text-align:left;background:none;color:var(--theme-text);font-size:var(--text-base)}
+.equipe-barradas-tabela tbody th{font-weight:400}
+.equipe-barradas-tabela tfoot th,.equipe-barradas-tabela tfoot td{font-weight:600}
+.equipe-barradas-tabela .equipe-numero{text-align:right;font-variant-numeric:tabular-nums}
+.equipe-barradas-tabela .equipe-zero{color:var(--theme-muted)}
+.equipe-barradas-lista{list-style:none;margin:0;padding:0}
 .equipe-pessoa{display:flex;flex-direction:column;gap:var(--espaco-1);min-width:0}
 .equipe-pessoa p{margin:0}
 .equipe-pessoa-nome{font-size:var(--text-base);overflow-wrap:anywhere}
@@ -533,6 +542,29 @@ button[aria-disabled="true"]{cursor:progress}
 .form-linha-nova>legend{padding:0 var(--espaco-1)}
 .form-celula{display:flex;flex-direction:column;gap:var(--espaco-3);margin-top:var(--espaco-3)}
 .tabela-corrigir{align-self:flex-start;margin-top:var(--espaco-2)}
+/* Travas da conversa (componentes.md#travas-conversa): o bloco acima do campo, nas cores de aviso; o "uso da Mesa" é ajuda, em fundo suave. */
+#codex-trava:empty{display:none}
+#codex-trava .estado-bloco{margin:0 0 var(--espaco-3)}
+.trava-uso{background:var(--theme-soft)}
+.trava-exemplo{font-family:var(--fonte-titulo);font-size:var(--text-base)}
+.trava-apoio{color:var(--theme-muted)}
+.trava-insistir{min-height:44px}
+.trava-ajuda>summary{display:flex;align-items:center;min-height:44px;font-weight:600;cursor:pointer}
+.trava-colunas{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:var(--espaco-3)}
+.trava-colunas ul{margin:var(--espaco-1) 0 0;padding-left:var(--espaco-5)}
+.trava-coluna-titulo{font-weight:600}
+/* Declarar um cálculo (formularios.js): o formulário da célula, com a lista de linhas numa caixa que rola e a conta pedida ao servidor antes do pé. */
+.tabela-declarar{margin-top:var(--espaco-3)}
+.tabela-declarar>p{margin:var(--espaco-1) 0 0}
+.form-calculo>*,.form-calculo-campos>p,.form-calculo-conta>p{margin:0}
+.form-calculo-campos,.form-calculo-conta{display:flex;flex-direction:column;gap:var(--espaco-3)}
+.form-calculo-conta{gap:var(--espaco-1)}
+.form-calculo-conta:empty{display:none}
+.form-calculo-linhas{display:flex;flex-direction:column;margin:0;padding:var(--espaco-3);max-height:320px;overflow:auto;min-width:0;border:1px solid var(--theme-line);border-radius:var(--raio-cartao)}
+.form-calculo-linhas[hidden]{display:none}
+.form-calculo-linhas>p{margin:0}
+.form-calculo-linha{display:flex;align-items:center;gap:var(--espaco-2);min-height:44px;overflow-wrap:anywhere}
+.form-calculo-linha>input{flex:0 0 auto;width:20px;height:20px}
 /* Ação de lacuna: botão de contorno nas cores de aviso (componentes.md, ação de lacuna). */
 .lacuna-virar{display:flex;flex-direction:column;gap:var(--espaco-2);margin-top:var(--espaco-2)}
 .lacuna-virar-botao{align-self:flex-start;min-height:44px;padding:0 var(--espaco-3);background:var(--theme-surface);color:var(--theme-warning);border:1px solid var(--theme-warning);border-radius:var(--raio-controle)}

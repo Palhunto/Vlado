@@ -175,11 +175,14 @@ window.PrimeiroUso = (() => {
   function itens() {
     const lista = [];
     const est = exemplo()?.estado;
-    if (est === 'montando') return lista;   // ainda sendo montado: nada a recriar nem a remover (o servidor recusa)
-    if (est === 'pronto') lista.push([t('Ver o tour de novo'), reiniciarTour]);
-    if (est === 'dispensado') lista.push([t('Criar a apuração de exemplo'), () => criar({pedido: true})], [t('Ver o tour'), verTourPelaPrimeiraVez]);
-    else if (est && est !== 'pronto') lista.push([t('Recriar a apuração de exemplo'), recriar]);
-    if (est === 'pronto') { lista.push([t('Recriar a apuração de exemplo'), recriar]); lista.push([t('Remover a apuração de exemplo'), remover]); }
+    if (est !== 'montando') {   // ainda sendo montado: nada a recriar nem a remover (o servidor recusa)
+      if (est === 'pronto') lista.push([t('Ver o tour de novo'), reiniciarTour]);
+      if (est === 'dispensado') lista.push([t('Criar a apuração de exemplo'), () => criar({pedido: true})], [t('Ver o tour'), verTourPelaPrimeiraVez]);
+      else if (est && est !== 'pronto') lista.push([t('Recriar a apuração de exemplo'), recriar]);
+      if (est === 'pronto') { lista.push([t('Recriar a apuração de exemplo'), recriar]); lista.push([t('Remover a apuração de exemplo'), remover]); }
+    }
+    // item 13: o que a Mesa responde e o que recusa (travas.js); não depende do exemplo
+    if (window.Travas) lista.push([t('O que a Mesa responde'), () => window.Travas.abrirOQueResponde($('mesa-ajuda'))]);
     return lista;
   }
   function abrirMenu() {
@@ -187,7 +190,8 @@ window.PrimeiroUso = (() => {
     const botao = $('mesa-ajuda'); if (!botao) return;
     const menu = no('div', 'mesa-ajuda-menu'); menu.id = 'mesa-ajuda-menu'; menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', t('Ajuda'));
     const lista = itens();
-    if (!lista.length) menu.append(no('p', 'small', t(montando() || s.criando ? 'Preparando a apuração de exemplo…' : 'Nada por aqui ainda.')));
+    if (montando() || s.criando) menu.append(no('p', 'small', t('Preparando a apuração de exemplo…')));
+    else if (!lista.length) menu.append(no('p', 'small', t('Nada por aqui ainda.')));
     for (const [rotulo, acao] of lista) {
       const item = no('button', 'mesa-ajuda-item', rotulo); item.type = 'button'; item.setAttribute('role', 'menuitem');
       item.addEventListener('click', async () => { fecharMenu(false); await acao(); });

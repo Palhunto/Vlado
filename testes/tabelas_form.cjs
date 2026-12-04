@@ -23,15 +23,22 @@ const TABELA = () => ({caso: 'alpha', id: ID, sha256: SHA, versao: {sequencia: 1
     {id: 'L0002', celulas: {data: celula(null, 'pendente', null), valor: celula('1145.50', 'pendente', null)}}],
   evidencias: [vinculoSalvo()], calculos: [], celulas_por_estado: {extraido: 2, corrigido_manual: 0, pendente: 2}, retirado: false, motivo_retirada: '', historico: []});
 
-function montar({permissao = true, tabelas = [], detalhe = TABELA(), recusa = null} = {}) {
-  const salvos = [];
+// A conta na forma de tabelas-calcular (e de cada item de `calculos` em tabelas-detalhe): soma da coluna Valor, com uma célula sem fonte.
+const CONTA = (def, extra = {}) => ({id: def.id || 'avulso', nome: def.nome || '', operacao: def.operacao, definicao: def,
+  celulas: [{linha: 'L0001', coluna: 'valor', nome_coluna: 'Valor', valor: '1200.00', fonte_legivel: 'D003 · Pagamentos!B2'},
+    {linha: 'L0002', coluna: 'valor', nome_coluna: 'Valor', valor: '1145.50', fonte_legivel: null}],
+  grandeza: {tipo: 'monetario', moeda: 'BRL', unidade: null}, expressao: '1200.00 + 1145.50', resultado: '2345.50', arredondamento: null, estado: 'pendente', ...extra});
+
+function montar({permissao = true, tabelas = [], detalhe = TABELA(), recusa = null, recusaConta = null} = {}) {
+  const salvos = [], contas = [];
   const m = criarMesa({modo: 'conta', scripts: [...PILHA, 'quadros.js', 'sugestoes.js', 'formularios.js', 'analise.js', 'indicador_salvamento.js'], desktop: true,
     api: (operacao, dados) => {
       if (operacao === 'tabelas-listar') return {caso: 'alpha', total: tabelas.length, divergentes: [], aviso: '', tabelas: tabelas.map(id => ({id, titulo: detalhe.titulo, total_linhas: detalhe.linhas.length}))};
       if (operacao === 'tabelas-detalhe') return detalhe;
+      if (operacao === 'tabelas-calcular') { contas.push(dados); if (recusaConta) throw new Error(recusaConta); return CONTA(dados.calculo); }
       if (operacao === 'sugestoes-listar') return {caso: 'alpha', quadro: dados.quadro, contagem: {}, sugestoes: []};
       if (operacao === 'evidencia-buscar') return {caso: 'alpha', analise: {rodada: 'R002', em_utc: '2026-11-26T17:32:00+00:00', pergunta: 'Quanto foi pago?'}, analises: [], total: 1, resultados: [RESULTADO]};
-      if (/^tabelas-(criar|atualizar|corrigir)$/.test(operacao)) { if (recusa) throw new Error(recusa); salvos.push({operacao, dados}); return {id: ID, sha256: 'f'.repeat(64)}; }
+      if (/^tabelas-(criar|atualizar|corrigir)$/.test(operacao)) { if (recusa) throw new Error(recusa); salvos.push({operacao, dados}); if (dados.calculos) detalhe = {...detalhe, calculos: dados.calculos.map(d => CONTA(d))}; return {id: ID, sha256: 'f'.repeat(64)}; }
       return {};
     },
     preparar: janela => {
@@ -40,7 +47,7 @@ function montar({permissao = true, tabelas = [], detalhe = TABELA(), recusa = nu
     }});
   m.avaliar('window.contextoCaso = () => "alpha";');
   if (!permissao) m.avaliar('window.Sessao = {pode: () => false, pronta: Promise.resolve()};');
-  return {...m, salvos};
+  return {...m, salvos, contas};
 }
 const espera = async m => { await new Promise(r => setTimeout(r, 12)); await m.esperar(10); };
 const texto = no => no.textContent.replace(/\s+/g, ' ').trim();
@@ -198,6 +205,7 @@ test('sem a capacidade de atualizar tabelas, nem "Nova tabela", nem "Editar", ne
   assert.ok(!por(painel, 'button', 'Editar'));
   assert.ok(!por(painel, 'button', '+ Nova tabela'));
   assert.ok(!por(painel, 'button', 'Criar a primeira tabela'));
+  assert.ok(!por(painel, 'button', 'Declarar cálculo'));
   painel.querySelectorAll('td.tabela-celula')[0].dispatchEvent(new Evento('focus'));
   assert.ok(!por(painel.querySelector('#tabela-fonte'), 'button', 'Corrigir esta célula'));
 });
@@ -299,4 +307,115 @@ test('rodada 2 (2): depois de "Salvar correção" a seleção e o foco ficam na 
   const ativa = m.doc.activeElement;
   assert.ok(ativa === celula('L0002', 'valor'), 'o foco voltou à célula corrigida');
   assert.match(texto(painel.querySelector('#tabela-fonte .tabela-rubrica')), /L0002 · Valor/, 'e o painel mostra a mesma célula');
+});
+
+// Declarar um cálculo (Onda 4, item 1): a tela monta a definição, pede a conta ao servidor e grava por tabelas-atualizar só a lista de cálculos.
+async function abrirDeclaracao(opcoes = {}) {
+  const m = montar({tabelas: [ID], ...opcoes}); await abrirAba(m);
+  const painel = m.$('quadros-tabelas');
+  await clicar(m, por(painel, 'button', 'Declarar cálculo'));
+  const form = () => painel.querySelector('.form-calculo');
+  const selects = () => [...form().querySelectorAll('select')];
+  const caixas = () => [...form().querySelectorAll('.form-calculo-linhas input')];
+  const marcar = async (no, v) => { no.checked = v; no.dispatchEvent(new Evento('change', {bubbles: true})); await espera(m); };
+  const botao = rotulo => por(form(), 'button', rotulo);
+  return {m, painel, form, selects, caixas, marcar, botao};
+}
+
+test('declarar soma: a única coluna numérica já vem escolhida; "Ver a conta" só calcula; "Salvar cálculo" grava por tabelas-atualizar só a lista de cálculos', async () => {
+  const {m, painel, form, selects, botao} = await abrirDeclaracao();
+  assert.equal(texto(form().querySelector('.form-titulo')), 'Declarar cálculo');
+  assert.ok(m.doc.activeElement === form().querySelector('.form-titulo'), 'o foco vai ao título do formulário');
+  assert.deepEqual([...selects()[0].querySelectorAll('option')].map(o => o.value), ['soma', 'diferenca', 'contagem', 'media']);
+  assert.deepEqual([...selects()[1].querySelectorAll('option')].map(o => o.value), ['', 'valor'], 'a soma só oferece coluna numérica ou monetária');
+  assert.equal(selects()[1].value, 'valor');
+  await clicar(m, botao('Ver a conta'));
+  assert.equal(m.salvos.length, 0);
+  assert.deepEqual(JSON.parse(JSON.stringify(m.contas[0])), {caso: 'alpha', id: ID, calculo: {operacao: 'soma', nome: '', coluna: 'valor'}});
+  const conta = () => texto(form().querySelector('.form-calculo-conta'));
+  assert.match(conta(), /1\.200,00 \+ 1\.145,50 = 2\.345,50 BRL/);
+  assert.match(conta(), /resultado provisório/);
+  digitar(form().querySelector('input[type=text]'), 'Total pago');
+  assert.equal(conta(), '', 'mudou o que está escrito: a conta antiga some');
+  await clicar(m, botao('Salvar cálculo'));
+  assert.equal(m.contas.length, 2, 'pede a conta de novo antes de gravar');
+  assert.equal(m.salvos.length, 1);
+  const {operacao, dados} = m.salvos[0];
+  assert.equal(operacao, 'tabelas-atualizar');
+  assert.match(dados.requisicao_id, /^[0-9a-f]{32}$/);
+  assert.deepEqual(Object.keys(dados).sort(), ['anterior_sha256', 'calculos', 'caso', 'id', 'requisicao_id'], 'nada do resto da tabela vai junto');
+  assert.equal(dados.anterior_sha256, SHA);
+  assert.deepEqual(JSON.parse(JSON.stringify(dados.calculos)), [{id: 'total_pago', operacao: 'soma', nome: 'Total pago', coluna: 'valor'}]);
+  assert.ok(!form(), 'o formulário fecha');
+  assert.ok(m.doc.activeElement === painel.querySelector('.tabela-calculo h5'), 'o foco vai ao cálculo declarado');
+});
+
+test('declarar só em algumas linhas: vêm marcadas as que têm valor; sem nenhuma, a tela pede ao menos uma', async () => {
+  const detalhe = TABELA(); detalhe.linhas.push({id: 'L0003', celulas: {data: celula(null, 'pendente', null), valor: celula(null, 'pendente', null)}});
+  const {m, form, caixas, marcar, botao} = await abrirDeclaracao({detalhe});
+  assert.ok(form().querySelector('.form-calculo-linhas').hidden, '"Todas as linhas" é o começo');
+  await clicar(m, botao('Só estas linhas'));
+  assert.deepEqual(caixas().map(c => [c.value, c.checked]), [['L0001', true], ['L0002', true], ['L0003', false]]);
+  await marcar(caixas()[0], false); await marcar(caixas()[1], false);
+  await clicar(m, botao('Salvar cálculo'));
+  assert.equal(m.contas.length + m.salvos.length, 0);
+  assert.match(texto(form()), /Escolha ao menos uma linha\./);
+  await marcar(caixas()[1], true);
+  await clicar(m, botao('Salvar cálculo'));
+  assert.deepEqual(JSON.parse(JSON.stringify(m.salvos[0].dados.calculos[0])), {id: 'soma', operacao: 'soma', nome: '', coluna: 'valor', linhas: ['L0002']});
+});
+
+test('declarar média e contagem: casas de 0 a 12 só na média; a contagem aceita qualquer coluna', async () => {
+  const {m, form, selects, botao} = await abrirDeclaracao();
+  escolher(selects()[0], 'contagem'); await espera(m);
+  assert.deepEqual([...selects()[1].querySelectorAll('option')].map(o => o.value), ['', 'data', 'valor']);
+  assert.equal(selects()[1].value, '', 'com duas colunas, a pessoa escolhe');
+  await clicar(m, botao('Salvar cálculo'));
+  assert.equal(m.contas.length, 0);
+  assert.match(texto(form()), /Escolha a coluna\./);
+  escolher(selects()[0], 'media'); await espera(m);
+  const casas = () => [...form().querySelectorAll('input[type=text]')][1];
+  digitar(casas(), '13');
+  await clicar(m, botao('Salvar cálculo'));
+  assert.equal(m.contas.length, 0);
+  assert.match(texto(form()), /Escreva um número de 0 a 12\./);
+  digitar(casas(), '2');
+  await clicar(m, botao('Salvar cálculo'));
+  assert.deepEqual(JSON.parse(JSON.stringify(m.salvos[0].dados.calculos[0])), {id: 'media', operacao: 'media', nome: '', coluna: 'valor', casas_decimais: 2});
+});
+
+test('declarar diferença: duas células preenchidas e diferentes, na ordem "De" e "Subtrair"', async () => {
+  const {m, form, selects, botao} = await abrirDeclaracao();
+  escolher(selects()[0], 'diferenca'); await espera(m);
+  assert.deepEqual([...selects()[1].querySelectorAll('option')].map(o => o.value), ['', 'L0001|valor', 'L0002|valor']);
+  assert.match(texto(selects()[1]), /L0001 · Valor \(BRL\): 1200,00/);
+  escolher(selects()[1], 'L0002|valor'); escolher(selects()[2], 'L0002|valor');
+  await clicar(m, botao('Salvar cálculo'));
+  assert.equal(m.contas.length, 0);
+  assert.match(texto(form()), /Escolha duas células diferentes\./);
+  escolher(selects()[2], 'L0001|valor');
+  await clicar(m, botao('Salvar cálculo'));
+  assert.deepEqual(JSON.parse(JSON.stringify(m.salvos[0].dados.calculos[0])),
+    {id: 'diferenca', operacao: 'diferenca', nome: '', celulas: [{linha: 'L0002', coluna: 'valor'}, {linha: 'L0001', coluna: 'valor'}]});
+});
+
+test('o servidor recusa a conta: o motivo fica no formulário e nada é gravado; "Cancelar" devolve o botão e o foco', async () => {
+  const motivo = 'Cálculo recusado: célula sem valor (L0002/valor); preencha a célula ou escolha as células do cálculo.';
+  const {m, painel, form, botao} = await abrirDeclaracao({recusaConta: motivo});
+  await clicar(m, botao('Salvar cálculo'));
+  assert.equal(m.salvos.length, 0);
+  assert.equal(texto(form().querySelector('.form-erro-geral')), motivo);
+  assert.ok(!botao('Salvar cálculo').disabled, 'dá para corrigir e tentar de novo');
+  await clicar(m, botao('Cancelar'));
+  assert.ok(!form());
+  assert.ok(m.doc.activeElement === por(painel, 'button', 'Declarar cálculo'));
+});
+
+test('cálculos já declarados voltam como o servidor os guarda, o id novo não repete, e o arredondamento mostra as casas', async () => {
+  const antiga = {id: 'soma', nome: '', operacao: 'media', coluna: 'valor', linhas: null, celulas: null, casas_decimais: null};
+  const detalhe = TABELA(); detalhe.calculos = [CONTA(antiga, {arredondamento: {casas_decimais: 6, regra: 'meio_para_cima', casas_declaradas: false, descricao: ''}})];
+  const {m, painel, botao} = await abrirDeclaracao({detalhe});
+  assert.match(texto(painel.querySelector('.tabela-calculo')), /Arredondado para 6 casas\./);
+  await clicar(m, botao('Salvar cálculo'));
+  assert.deepEqual(JSON.parse(JSON.stringify(m.salvos[0].dados.calculos)), [antiga, {id: 'soma_2', operacao: 'soma', nome: '', coluna: 'valor'}]);
 });

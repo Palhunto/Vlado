@@ -215,19 +215,41 @@
     wrap.prepend(element('p', t('A tabela rola para o lado dentro da caixa.'), 'small tabela-aviso-rolagem'));
     return {wrap, celulas};
   }
-  function painelCalculo(tabela, celulas) {
+  // A conta por extenso, com o resultado e a grandeza: a mesma linha no cartão do cálculo e na prévia do formulário (formularios.js).
+  function textoDaConta(calc) {
+    const grandeza = [calc.grandeza?.moeda, calc.grandeza?.unidade].filter(Boolean).join(' '), conta = contaFormatada(calc);
+    return `${conta.expressao} = ${conta.resultado}${grandeza ? ' ' + grandeza : ''}`;
+  }
+  Q.textoDaConta = textoDaConta;
+  const MAX_CALCULOS = 50;
+  // "Declarar cálculo" (só para quem pode mudar a tabela): o formulário abre no lugar do botão; "Cancelar" devolve o botão e o foco.
+  function blocoDeclarar(tabela, ctx) {
+    if (!Q.formularios?.podeAtualizar('tabelas')) return null;
+    const caixa = element('div', undefined, 'tabela-declarar');
+    const abrir = botao(t('Declarar cálculo'), 'tabela-declarar-abrir');
+    const motivo = !tabela.linhas.length ? 'Acrescente uma linha antes de declarar um cálculo.' : tabela.calculos.length >= MAX_CALCULOS ? 'Esta tabela já tem 50 cálculos, o limite.' : '';
+    abrir.disabled = !!motivo;
+    abrir.addEventListener('click', () => {
+      const form = Q.formularios.declararCalculo({tabela, casoId: ctx.casoId, aoCancelar: () => { caixa.replaceChildren(abrir); abrir.focus(); },
+        aoSalvar: async id => { Q.sugestoes?.anunciar(t('Cálculo declarado.')); await ctx.recarregar(id); }});
+      caixa.replaceChildren(form); form.querySelector('.form-titulo')?.focus();
+    });
+    caixa.append(abrir, ...(motivo ? [element('p', t(motivo), 'small')] : []));
+    return caixa;
+  }
+  function painelCalculo(tabela, celulas, ctx) {
     const secao = element('section', undefined, 'tabela-calculos');
     secao.append(element('h4', t('Cálculos declarados')));
-    if (!tabela.calculos.length) { secao.append(element('p', t('Nenhum cálculo declarado nesta tabela.'), 'small')); return secao; }
+    const declarar = blocoDeclarar(tabela, ctx);
+    if (!tabela.calculos.length) { secao.append(element('p', t('Nenhum cálculo declarado nesta tabela.'), 'small'), ...(declarar ? [declarar] : [])); return secao; }
     const OPER = {soma: 'Soma', diferenca: 'Diferença', contagem: 'Contagem', media: 'Média'};
     for (const calc of tabela.calculos) {
       const art = element('article', undefined, `tabela-calculo estado-${calc.estado}`);
+      art.dataset.calculo = calc.id;
       art.append(dado('h5', calc.nome || calc.id), element('p', t('Operação: {op}', {op: t(OPER[calc.operacao] || calc.operacao)}), 'small'));
       if (calc.estado === 'recusado') { art.append(element('p', t('Cálculo recusado: {erro}', {erro: calc.erro}), 'notice')); secao.append(art); continue; }
-      const g = calc.grandeza || {};
-      const conta = contaFormatada(calc);
-      art.append(dado('p', `${conta.expressao} = ${conta.resultado}${[g.moeda, g.unidade].filter(Boolean).length ? ' ' + [g.moeda, g.unidade].filter(Boolean).join(' ') : ''}`, 'tabela-expressao'));
-      if (calc.arredondamento) art.append(element('p', t('Arredondado para {casas} casas.', {casas: calc.arredondamento.casas}), 'small'));
+      art.append(dado('p', textoDaConta(calc), 'tabela-expressao'));
+      if (calc.arredondamento) art.append(element('p', t('Arredondado para {casas} casas.', {casas: calc.arredondamento.casas_decimais}), 'small'));
       art.append(element('p', calc.estado === 'com_fonte' ? t('Todas as células têm fonte.') : t('Há células pendentes ou fontes indisponíveis: resultado provisório.'), calc.estado === 'com_fonte' ? 'small' : 'notice'));
       const lista = element('ul', undefined, 'tabela-usadas');
       for (const c of calc.celulas || []) {
@@ -245,6 +267,7 @@
       art.append(element('p', t('Células usadas ({n})', {n: (calc.celulas || []).length}), 'small'), lista, ver);
       secao.append(art);
     }
+    if (declarar) secao.append(declarar);
     return secao;
   }
   Q.registrarAba({id: 'tabelas', rotulo: t('Tabelas'), carregar: Q.quadro('tabelas_apuracao', async (painel, casoId, vigente) => {
@@ -262,7 +285,7 @@
     // duas escolhas seguidas com o servidor lento: só a última resposta é pintada
     let pedidoAbrir = 0;
     const selecao = {atual: null};   // a célula escolhida (tabela, linha e coluna); depois de salvar uma correção o foco volta a ela
-    async function abrir({focarSelecao = false} = {}) {
+    async function abrir({focarSelecao = false, focarCalculo = null} = {}) {
       const pedido = ++pedidoAbrir;
       Q.estado(area, 'carregando', t('Carregando…'));
       try {
@@ -277,7 +300,8 @@
           contar(n.pendente || 0, '{n} pendente', '{n} pendentes')].join(' · '), 'small'),
           element('p', t('Use as setas para andar pelas células.'), 'small'), element('div', undefined, 'tabela-layout'));
         area.lastChild.append(wrap, fonte);
-        area.append(painelCalculo(tabela, celulas), element('p', t(tabela.aviso || ''), 'small quadro-aviso'));
+        area.append(painelCalculo(tabela, celulas, {casoId, recarregar: id => abrir({focarCalculo: id})}), element('p', t(tabela.aviso || ''), 'small quadro-aviso'));
+        if (focarCalculo) { const titulo = [...area.querySelectorAll('.tabela-calculo')].find(a => a.dataset.calculo === focarCalculo)?.querySelector('h5'); if (titulo) { titulo.tabIndex = -1; titulo.focus(); } }
         if (focarSelecao && selecao.atual?.id === tabela.id) {
           const alvo = celulas.flat().find(td => td.dataset.linha === selecao.atual.linha && td.dataset.coluna === selecao.atual.coluna);
           if (alvo) { for (const td of celulas.flat()) td.tabIndex = -1; alvo.tabIndex = 0; alvo.focus(); alvo.mostrarPainel?.(); }   // o painel mostra a célula, com ou sem o evento de foco

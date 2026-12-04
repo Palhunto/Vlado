@@ -61,15 +61,31 @@ test('removido não se recria sozinho; erro mostra "Tente de novo em Ajuda" e n�
   assert.match(texto(falha.mesa.$('primeiro-uso-aviso')), /não ficou pronta/); assert.deepEqual(falha.mesa.erros, []);
 });
 
-test('o menu Ajuda: três itens com o exemplo pronto; só "Recriar" sem exemplo; Esc fecha e devolve o foco', async () => {
+test('o menu Ajuda: os três itens do exemplo pronto e "O que a Mesa responde"; sem exemplo, "Recriar" e a ajuda; Esc fecha e devolve o foco', async () => {
   const f = abrir({estado: pronto()}); await espera(f);
   f.mesa.$('mesa-ajuda').click(); await espera(f);
   const itens = m => [...m.mesa.doc.querySelectorAll('#mesa-ajuda-menu [role=menuitem]')].map(texto);
-  assert.deepEqual(itens(f), ['Ver o tour de novo', 'Recriar a apuração de exemplo', 'Remover a apuração de exemplo']); assert.equal(f.mesa.$('mesa-ajuda').getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(itens(f), ['Ver o tour de novo', 'Recriar a apuração de exemplo', 'Remover a apuração de exemplo', 'O que a Mesa responde']); assert.equal(f.mesa.$('mesa-ajuda').getAttribute('aria-expanded'), 'true');
   f.mesa.$('mesa-ajuda-menu').dispatchEvent(new Evento('keydown', {key: 'Escape', bubbles: true, cancelable: true})); await espera(f);
   assert.equal(f.mesa.$('mesa-ajuda-menu'), null); assert.equal(f.mesa.$('mesa-ajuda').getAttribute('aria-expanded'), 'false');
   const sem = abrir({estado: {tour: 'visto', exemplo: {estado: 'removido'}}, casos: [REAL]}); await espera(sem); sem.mesa.$('mesa-ajuda').click(); await espera(sem);
-  assert.deepEqual(itens(sem), ['Recriar a apuração de exemplo']);
+  assert.deepEqual(itens(sem), ['Recriar a apuração de exemplo', 'O que a Mesa responde']);
+});
+
+test('"O que a Mesa responde" no menu Ajuda: o diálogo com o que responde e o que não responde; "Fechar" fecha e devolve o foco à Ajuda; sem chamada nenhuma; em inglês também', async () => {
+  const f = abrir({estado: pronto()}); await espera(f);
+  const clica = async m => { m.mesa.$('mesa-ajuda').click(); await espera(m); [...m.mesa.doc.querySelectorAll('#mesa-ajuda-menu [role=menuitem]')].at(-1).click(); await espera(m); };
+  const antes = f.mesa.chamadas.length; await clica(f);
+  const caixa = f.mesa.doc.querySelector('dialog[open]'); assert.ok(caixa, 'o diálogo abre');
+  assert.deepEqual([...caixa.querySelectorAll('.trava-coluna-titulo')].map(texto), ['Responde', 'Não responde']);
+  assert.match(texto(caixa), /O que a Mesa responde.*Perguntas sobre os documentos do caso.*Conhecimento geral sem relação com os documentos.*A redação da matéria/);
+  const fechar = caixa.querySelector('.trava-fechar'); assert.equal(f.mesa.doc.activeElement, fechar, 'o foco no único botão');
+  fechar.click(); await espera(f); assert.equal(f.mesa.doc.querySelector('dialog[open]'), null);
+  assert.equal(f.mesa.doc.activeElement, f.mesa.$('mesa-ajuda'));
+  assert.equal(f.mesa.chamadas.length, antes, 'nada vai ao servidor');
+  const en = abrir({estado: pronto(), idioma: 'en'}); await espera(en); await clica(en);
+  const dialogo = en.mesa.doc.querySelector('dialog[open]'); assert.match(texto(dialogo), /What the Mesa answers.*Answers.*Does not answer/); assert.doesNotMatch(texto(dialogo), /[ãçõ]/);
+  assert.deepEqual(f.mesa.erros, []); assert.deepEqual(en.mesa.erros, []);
 });
 
 test('"Ver o tour de novo" manda reiniciar e abre o exemplo; "Remover" confirma no diálogo, manda exemplo-remover e tira a pílula', async () => {
@@ -120,7 +136,7 @@ test('exemplo em segundo plano: a consulta termina em "erro" (mostra "não ficou
   await demora.mesa.esperar(8); await new Promise(r => setTimeout(r, 40));
   assert.equal(demora.chamadas('exemplo-criar').length, 0, 'já montando: só espera, não cria outro');
   demora.mesa.$('mesa-ajuda').click(); await demora.mesa.esperar(8);
-  assert.deepEqual([...demora.mesa.doc.querySelectorAll('#mesa-ajuda-menu [role=menuitem]')], [], 'sem itens enquanto monta (o servidor recusa remover)'); demora.mesa.$('mesa-ajuda').click();
+  assert.deepEqual([...demora.mesa.doc.querySelectorAll('#mesa-ajuda-menu [role=menuitem]')].map(texto), ['O que a Mesa responde'], 'sem itens do exemplo enquanto monta (o servidor recusa remover)'); demora.mesa.$('mesa-ajuda').click();
   await new Promise(r => setTimeout(r, 250)); await demora.mesa.esperar(8);
   assert.match(texto(demora.mesa.$('primeiro-uso-aviso')), /não ficou pronta/); assert.deepEqual(demora.mesa.erros, []);
 });

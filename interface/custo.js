@@ -24,7 +24,7 @@ window.Custo = (() => {
   };
 
   const LINHA = 'Trechos vão ao provedor de IA';
-  let ultima = '', bloqueado = false, pedido = 0;
+  let ultima = '', bloqueado = false, pedido = 0, faixaDaEstimativa = '';
   const linha = () => document.getElementById('codex-custo');
   const caixaDoLimite = () => document.getElementById('codex-custo-limite');
   const capaz = () => !window.Sessao?.pode || window.Sessao.pode('codex-estimativa');
@@ -34,6 +34,7 @@ window.Custo = (() => {
   function desenhar(r) {
     const el = linha(), caixa = caixaDoLimite(); if (!el) return;
     const e = r?.estimativa, aviso = r?.aviso;
+    faixaDaEstimativa = e ? faixa(e.minimo_brl, e.maximo_brl, e.minimo_abaixo_de_um_centavo === true, e.maximo_abaixo_de_um_centavo === true) : '';
     const limite = aviso?.codigo === 'limite_atingido';
     if (caixa) { caixa.hidden = !limite; caixa.replaceChildren(); }
     if (limite && caixa) {
@@ -104,15 +105,21 @@ window.Custo = (() => {
   const doRodada = (custos, rodada) => (custos && rodada && custos[rodada]) || null;
   function parou(c) {
     if (!c || c.estado === 'concluido' || valor(c.custo_brl, c.abaixo_de_um_centavo) === '') return '';
-    return c.etapa && c.etapas ? t('Parou na etapa {n} de {m} · {valor} até aqui', {n: c.etapa, m: c.etapas, valor: valor(c.custo_brl, c.abaixo_de_um_centavo)})
-      : t('Parou · {valor} até aqui', {valor: valor(c.custo_brl, c.abaixo_de_um_centavo)});
+    const dados = {n: c.etapa, m: c.etapas, valor: valor(c.custo_brl, c.abaixo_de_um_centavo)};
+    if (c.estado === 'recusa_do_provedor') {   // item 13, camada e: a linha diz quem parou a análise
+      return c.etapa && c.etapas ? t('Parou na etapa {n} de {m}: o provedor recusou · {valor} até aqui', dados) : t('Parou: o provedor recusou · {valor} até aqui', dados);
+    }
+    return c.etapa && c.etapas ? t('Parou na etapa {n} de {m} · {valor} até aqui', dados) : t('Parou · {valor} até aqui', dados);
   }
   function mostrarFinal(run, custos, ativo) {
     const el = document.getElementById('codex-custo-final'); if (!el) return;
     const c = doRodada(custos, run?.rodada), v = c ? valor(c.custo_brl, c.abaixo_de_um_centavo) : run?.custo_rodada_brl !== undefined && run?.custo_rodada_brl !== null ? valor(run.custo_rodada_brl, run.abaixo_de_um_centavo) : '';
     const concluida = !ativo && (c ? c.estado === 'concluido' : run?.estado === 'concluido');
-    escrever(el, concluida && v ? t('Custo desta análise: {valor}', {valor: v}) : '', c?.inclui_estimativa === true || run?.inclui_estimativa === true); el.hidden = !(concluida && v);
+    // item 13: a análise enviada depois do aviso de escopo leva a marca na linha de execução, depois do valor
+    const insistida = !ativo && c?.estado === 'concluido' && c.enviada_apos_trava === true;
+    const partes = [concluida && v ? t('Custo desta análise: {valor}', {valor: v}) : '', insistida ? t('enviada depois do aviso de escopo') : ''].filter(Boolean);
+    escrever(el, partes.join(' · '), !!(concluida && v) && (c?.inclui_estimativa === true || run?.inclui_estimativa === true)); el.hidden = !partes.length;
   }
 
-  return {atualizar, bloqueado: () => bloqueado, desenhar, somarUso, zerarSoma, marcarUso, comMarca, selo, explicacao, mostrarGasto, mostrarFinal, doRodada, parou, valor, faixa, reais};
+  return {atualizar, bloqueado: () => bloqueado, faixaAtual: () => faixaDaEstimativa, desenhar, somarUso, zerarSoma, marcarUso, comMarca, selo, explicacao, mostrarGasto, mostrarFinal, doRodada, parou, valor, faixa, reais};
 })();
