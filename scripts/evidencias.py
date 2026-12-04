@@ -515,14 +515,15 @@ class Colecao:
                 livro_registros.encerrar_pendencia(root, case, p['n'], caminho, por='pessoa', abandonar=abandonar)
 
     @contextmanager
-    def _no_livro(self, root, case, identifier, sequence, staged, final, records):
+    def _no_livro(self, root, case, identifier, sequence, staged, final, records, anterior):
         """A gravação de um evento no livro (P66): encerra o que uma queda deixou em aberto neste registro, anuncia a intenção com o hash do arquivo
-        preparado e, se o bloco (troca de nome e fsync da pasta) terminar, confirma. Se o bloco falhar, o livro decide pelo disco (``gravacao``)."""
+        preparado e, se o bloco (troca de nome e fsync da pasta) terminar, confirma. Se o bloco falhar, o livro decide pelo disco (``gravacao``).
+        ``anterior``: o hash do evento anterior como este salvamento o leu; o livro recusa se ele não viu esse (R1 da Coruja)."""
         self._encerrar_pendencias(root, case, identifier, records, abandonar=True)
         with ExitStack() as pilha:
             with _para_quem_salva():  # a intenção recusada (o registro está no disco e não no livro): nada foi salvo
                 pilha.enter_context(livro_registros.gravacao(root, case, self.nome, identifier, sequence,
-                                                             livro_registros._sha_do_arquivo(staged), final))
+                                                             livro_registros._sha_do_arquivo(staged), final, anterior=anterior))
             yield
 
     def salvar(self, root, data, operation='criar', conta=None):
@@ -593,7 +594,8 @@ class Colecao:
             with pasta_preparacao(folder, '.preparacao_') as staging:
                 staged = staging / 'evento.json'; escrever_json(staged, event, exclusivo=True)
                 final = records / filename
-                with (self._no_livro(root, case, identifier, event['sequencia'], staged, final, records) if no_livro else nullcontext()):
+                with (self._no_livro(root, case, identifier, event['sequencia'], staged, final, records, event['anterior_sha256'])
+                      if no_livro else nullcontext()):
                     if current:
                         staged.rename(dentro(records, filename))
                     else:

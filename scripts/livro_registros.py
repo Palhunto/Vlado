@@ -430,11 +430,12 @@ def _gravar_tudo(descritor: int, dados: bytes, comprimento_antes: int) -> None:
         raise
 
 
-def acrescentar_varias(root: Path, caso, linhas: list, *, viva: bool = False) -> list[int]:
+def acrescentar_varias(root: Path, caso, linhas: list, *, viva: bool = False, condicao=None) -> list[int]:
     """Grava várias linhas ``[(tipo, campos)]`` no fim do livro, sob a trava, em **um** ``write`` e um ``fsync``. Devolve os números. Uma queda no meio
     do ``write``, ou um ``write`` que falha, deixa um prefixo de linhas completas (a cauda quebrada sai): quem usa isto precisa ser reentrante (a ativação é).
     ``viva``: as linhas são intenções de uma ``gravacao`` deste processo, que ficam em ``_VIVAS`` sob o mesmo ``_MEMO`` que as pôs no livro (N1 da Coruja:
-    sem janela em que ``encerrar_pendencia`` as veja abertas e não vivas)."""
+    sem janela em que ``encerrar_pendencia`` as veja abertas e não vivas). ``condicao(livro)``: conferida sob a trava, com o mapa que vale, antes de
+    qualquer linha; devolve o motivo de recusar (``ValueError``, nada gravado) ou ``None``."""
     pasta = _pasta(root, caso)
     caminho = pasta / NOME
     with _travado(pasta):
@@ -447,6 +448,9 @@ def acrescentar_varias(root: Path, caso, linhas: list, *, viva: bool = False) ->
         with _MEMO:
             guardado = _CACHE[_chave(caminho)]
             _cauda_sem_quebra(caminho, guardado.comprimento)
+            motivo = condicao(livro) if condicao is not None else None
+            if motivo:
+                raise ValueError(f'Linha recusada pelo livro de registros: {motivo}.')
             brutos, numeros, aplicadas = [], [], []
             try:
                 for tipo, campos in linhas:
@@ -498,10 +502,17 @@ def _estado_do_evento(caminho: Path, sha_esperado: str) -> str:
 
 
 @contextmanager
-def gravacao(root: Path, caso, colecao: str, identificador: str, sequencia: int, sha_evento: str, caminho_do_evento: Path):
+def gravacao(root: Path, caso, colecao: str, identificador: str, sequencia: int, sha_evento: str, caminho_do_evento: Path, *, anterior):
     """Envolve a gravação de um evento: intenção antes, confirmação depois. Se o bloco falhar, o que se viu no disco decide: evento ausente =
-    ``abandono`` (por ``gravacao``); evento presente com o hash da intenção = ``confirmacao``; outro conteúdo = nada (fica pendente, visível)."""
-    n = acrescentar_varias(root, caso, [('intencao', {'c': colecao, 'r': identificador, 's': sequencia, 'h': sha_evento})], viva=True)[0]
+    ``abandono`` (por ``gravacao``); evento presente com o hash da intenção = ``confirmacao``; outro conteúdo = nada (fica pendente, visível).
+
+    ``anterior``: o sha256 do evento anterior **como quem grava o leu** (``None`` no primeiro evento). Se não é o ``h`` que o livro viu, a intenção é
+    recusada (R1 da Coruja): o livro só confere o último evento, e o evento novo, encadeado a um último trocado, faria a troca conferir para sempre."""
+    def _o_anterior_e_o_que_o_livro_viu(registro):
+        visto = registro.registros.get((colecao, identificador))
+        return None if (visto['h'] if visto else None) == anterior else 'o evento anterior não é o que o livro viu'
+    n = acrescentar_varias(root, caso, [('intencao', {'c': colecao, 'r': identificador, 's': sequencia, 'h': sha_evento})], viva=True,
+                           condicao=_o_anterior_e_o_que_o_livro_viu)[0]
     viva = (_chave(_pasta(root, caso) / NOME), n)
     try:
         try:

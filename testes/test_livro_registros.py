@@ -56,10 +56,12 @@ class Base(unittest.TestCase):
         return json.dumps({'valor': valor}, sort_keys=True).encode('utf-8')
 
     def gravar(self, registro, sequencia, valor):
-        """Grava um evento como o produto vai gravar: intenção, rename, confirmação."""
+        """Grava um evento como o produto vai gravar: intenção (com o hash do evento anterior, como quem grava o leu), rename, confirmação."""
         dados = self.conteudo(valor)
         destino = self.arquivo(registro, sequencia)
-        with livro.gravacao(self.root, CASO, 'falso', registro, sequencia, hashlib.sha256(dados).hexdigest(), destino):
+        anterior = self.arquivo(registro, sequencia - 1)
+        anterior = hashlib.sha256(anterior.read_bytes()).hexdigest() if sequencia > 1 and anterior.exists() else None
+        with livro.gravacao(self.root, CASO, 'falso', registro, sequencia, hashlib.sha256(dados).hexdigest(), destino, anterior=anterior):
             destino.parent.mkdir(parents=True, exist_ok=True)
             temporario = destino.with_suffix('.tmp')  # o evento entra por rename, como no produto: ninguém o vê pela metade
             temporario.write_bytes(dados)
@@ -190,7 +192,7 @@ class QuedaTest(Base):
 
     def test_falha_no_bloco_antes_do_rename_vira_abandono_da_gravacao(self):
         r = _id()
-        with self.assertRaises(RuntimeError), livro.gravacao(self.root, CASO, 'falso', r, 1, '1' * 64, self.arquivo(r, 1)):
+        with self.assertRaises(RuntimeError), livro.gravacao(self.root, CASO, 'falso', r, 1, '1' * 64, self.arquivo(r, 1), anterior=None):
             raise RuntimeError('disco cheio')
         self.assertEqual(self.problemas(), [])
         self.assertEqual([(a['por'], a['s']) for a in livro._carregar(self.caminho())[0].abandonos], [('gravacao', 1)])
@@ -198,7 +200,8 @@ class QuedaTest(Base):
     def test_falha_no_bloco_depois_do_rename_vira_confirmacao(self):
         r = _id()
         dados = self.conteudo('x')
-        with self.assertRaises(RuntimeError), livro.gravacao(self.root, CASO, 'falso', r, 1, hashlib.sha256(dados).hexdigest(), self.arquivo(r, 1)):
+        with self.assertRaises(RuntimeError), livro.gravacao(self.root, CASO, 'falso', r, 1, hashlib.sha256(dados).hexdigest(), self.arquivo(r, 1),
+                                                             anterior=None):
             self.arquivo(r, 1).parent.mkdir(parents=True)
             self.arquivo(r, 1).write_bytes(dados)
             raise RuntimeError('falhou depois')
@@ -554,7 +557,7 @@ class CasoApagadoTest(Base):
         with self.assertRaisesRegex(ValueError, 'não encontrada'):
             livro.acrescentar(self.root, 'beta', 'intencao', c='falso', r=_id(), s=1, h='1' * 64)
         with self.assertRaises(ValueError):
-            with livro.gravacao(self.root, 'beta', 'falso', _id(), 1, '1' * 64, self.root / 'x.json'):
+            with livro.gravacao(self.root, 'beta', 'falso', _id(), 1, '1' * 64, self.root / 'x.json', anterior=None):
                 pass
         self.assertFalse((self.root / 'casos' / 'beta').exists())
         self.assertFalse((self.root / 'casos' / CASO / 'beta').exists())
@@ -644,7 +647,7 @@ class CorridaTest(Base):
         r = _id()
         dados = self.conteudo('x')
         destino = self.arquivo(r, 1)
-        with livro.gravacao(self.root, CASO, 'falso', r, 1, hashlib.sha256(dados).hexdigest(), destino) as n:
+        with livro.gravacao(self.root, CASO, 'falso', r, 1, hashlib.sha256(dados).hexdigest(), destino, anterior=None) as n:
             with self.assertRaisesRegex(ValueError, 'em andamento'):
                 livro.encerrar_pendencia(self.root, CASO, n, destino, por='partida')
             destino.parent.mkdir(parents=True)

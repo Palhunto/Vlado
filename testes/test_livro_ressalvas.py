@@ -14,7 +14,10 @@ sys.path.insert(0, str(TESTES))
 
 import livro_ativacao  # noqa: E402
 import livro_registros as livro  # noqa: E402
+import origens  # noqa: E402
+import test_livro_origens  # noqa: E402
 import test_livro_registros  # noqa: E402
+import test_origens  # noqa: E402
 from test_livro_registros import CASO, _id  # noqa: E402
 
 
@@ -126,6 +129,51 @@ class LoteQueFalhaTest(test_livro_registros.Base):
         self.assertEqual(registro.proxima, 3)
         self.assertEqual(len(livro.pendencias(self.root, CASO)), 2)
         self.assertEqual(livro.acrescentar(self.root, CASO, 'intencao', c='falso', r=_id(), s=1, h='4' * 64), 3, 'e a cadeia continua')
+
+
+class GravacaoPorCimaDaTrocaTest(test_livro_registros.Base):
+    """R1: a gravação seguinte não apaga a acusação. ``gravacao`` recebe o hash do evento anterior como quem grava o leu e recusa se não é o que o
+    livro viu."""
+
+    def test_gravar_por_cima_de_um_evento_trocado_e_recusado_e_a_acusacao_fica(self):
+        r = _id()
+        self.gravar(r, 1, 'x').write_bytes(self.conteudo('trocado'))  # alguém troca o único evento por outro válido
+        self.assertEqual(self.problemas(), [('evento_diferente', 'adulteracao')])
+        linhas = len(self.linhas())
+        with self.assertRaisesRegex(ValueError, 'o evento anterior não é o que o livro viu'):
+            self.gravar(r, 2, 'y')  # quem atualiza leu o evento trocado: é esse o anterior que ele encadeia
+        self.assertEqual(len(self.linhas()), linhas, 'nada foi para o livro')
+        self.assertFalse(self.arquivo(r, 2).exists())
+        self.assertEqual(self.problemas(), [('evento_diferente', 'adulteracao')], 'a acusação fica')
+
+    def test_o_anterior_que_o_livro_viu_grava_e_o_registro_novo_nao_tem_anterior(self):
+        r = _id()
+        self.gravar(r, 1, 'x')
+        self.gravar(r, 2, 'y')
+        self.assertEqual(self.problemas(), [])
+        with self.assertRaisesRegex(ValueError, 'o evento anterior não é o que o livro viu'):
+            with livro.gravacao(self.root, CASO, 'falso', _id(), 1, '1' * 64, self.root / 'x.json', anterior='2' * 64):
+                pass
+        self.assertEqual(livro.pendencias(self.root, CASO), [])
+
+
+class AtualizarPorCimaDaTrocaTest(test_livro_origens.Base):
+    """R1 pelo caminho do produto: a origem trocada à mão (fonte protegida por download) não volta a conferir quando a pessoa atualiza o registro."""
+
+    def test_a_atualizacao_por_cima_da_troca_e_recusada_e_a_protecao_fica(self):
+        r = self.registrar(**test_livro_origens.PROTEGIDA)
+        self.trocar_o_ultimo(r['id'], tipo='download', url='https://tce.example/doc/1', baixado_em=test_origens.QUANDO)
+        self.assertTrue(self.protecao()[1]['todos'], 'controle: o livro acusa a troca e a fonte protegida fecha')
+        atual = origens.COLECAO.detalhe(self.root, CASO, r['id'])
+        self.assertEqual(atual['estado']['tipo'], 'download', 'controle: a leitura do mecanismo aceita o evento trocado')
+        linhas = len(self.linhas())
+        with self.assertRaisesRegex(ValueError, 'não confere com o livro de registros'):
+            self.corrigir(atual, tipo='download', url='https://tce.example/doc/2', baixado_em=test_origens.QUANDO)
+        self.assertEqual(len(origens.COLECAO.detalhe(self.root, CASO, r['id'])['historico']), 1, 'nada foi salvo')
+        self.assertEqual(len(self.linhas()), linhas, 'nada foi para o livro')
+        protegidos, d = self.protecao()
+        self.assertTrue(d['todos'], 'a acusação fica')
+        self.assertLessEqual(self.todos, protegidos)
 
 
 if __name__ == '__main__':
