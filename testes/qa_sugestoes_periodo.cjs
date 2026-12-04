@@ -1,8 +1,8 @@
 'use strict';
 // P98 (a), a tela das sugestões num navegador de verdade contra o servidor de verdade (test_sugestoes_periodo_navegador.py o chama):
 //  1. uma sugestão de acontecimento com PERÍODO (duas datas, a segunda só o ano e aproximada) mostra as duas, cada uma com o tipo, no cartão da linha do tempo e no painel;
-//  2. o estado vazio dos três quadros (mapa, hipóteses, linha do tempo) diz por que a IA não sugeriu nada (o campo sem_candidatos de sugestoes-listar, que o servidor desta
-//     branch ainda não manda: a rota do navegador o põe na resposta, e o motivo traz HTML de propósito: tem de aparecer como letras);
+//  2. o estado vazio dos três quadros (mapa, hipóteses, linha do tempo) diz por que a IA não sugeriu nada (o campo sem_candidatos de sugestoes-listar, que aqui a rota do
+//     navegador põe na resposta, com uma entrada mais antiga e HTML de propósito no motivo: tem de aparecer como letras; pelo servidor, ver qa_sugestoes_motivo.cjs);
 //  3. nos dois temas: contraste AA (4,5:1) do texto novo, sem rolagem horizontal a 375 px, e nenhum link nem elemento dentro do motivo.
 // Uso: node qa_sugestoes_periodo.cjs '<json>' com {porta, caso, saida?}. `saida` é uma pasta onde ficam as capturas (claro e escuro). Sem argumento não faz nada. Dados sintéticos, sem rede.
 const assert = require('node:assert/strict');

@@ -1,14 +1,16 @@
 """Regra: nenhum teste de navegador pula em silêncio no CI.
 
 Em 623a620 o `test_dados_conta_navegador` falhava e o CI não acusou: ele pulava sem o Playwright do Node em
-`.ferramentas/node`, que o CI não instalava. A regra tem três partes:
+`.ferramentas/node`, que o CI não instalava. A regra tem quatro partes:
 
 1. o decorador `auxiliar_node.requer_navegador_node` pula na máquina de quem desenvolve e FALHA com
    `VLADO_EXIGIR_PLAYWRIGHT=1` (o CI, como no portão de contraste);
 2. todo módulo de teste que abre um navegador usa esse decorador (ou `VLADO_EXIGIR_PLAYWRIGHT` por conta própria);
    um teste novo que pule por outro caminho reprova aqui, antes de chegar ao CI;
 3. `executar_suite.py`, com `VLADO_EXIGIR_PLAYWRIGHT=1`, reprova a execução se qualquer teste pular citando
-   Playwright ou Chromium.
+   Playwright ou Chromium;
+4. navegador do Node não vai para a suíte lenta: no CI só o job rápido instala o Playwright do Node (o lento
+   instala o do Python, para o portão de contraste), e um módulo desses na lenta deixaria o job vermelho.
 
 Sem navegador, sem rede e sem modelo.
 """
@@ -31,6 +33,18 @@ DECORADOR = re.compile(r"^\s*@requer_navegador_node\b", re.M)
 LEITURA = re.compile(r"os\.environ\.get\(\s*['\"]VLADO_EXIGIR_PLAYWRIGHT['\"]")
 # Pulo condicional que testa o navegador sem a exigência do CI (na mesma linha: skipUnless, skipIf ou skipTest).
 PULO_SOLTO = re.compile(r"skip(?:Unless|If|Test)\([^\n]*(node|playwright|chromium|ferramentas)", re.I)
+# Sinais do navegador do Node (o Playwright do Python, `sync_playwright`, não conta: o job lento o instala).
+NAVEGADOR_NODE = re.compile(r"^\s*@requer_navegador_node\b|qa_\w+\.cjs|['\"]\.ferramentas['\"]|\bPLAYWRIGHT_NODE\b|\bnavegador_node_disponivel\b", re.M)
+
+
+def do_node_na_lenta(lentos, ler):
+    """Os módulos de `lentos` cujo texto (`ler(nome)`; None se o arquivo não existe) dirige o navegador do Node."""
+    return sorted(nome for nome in lentos if NAVEGADOR_NODE.search(ler(nome) or ''))
+
+
+def texto_do_modulo(nome):
+    caminho = TESTES / f'{nome}.py'
+    return caminho.read_text(encoding='utf-8') if caminho.is_file() else None
 
 
 def modulos_de_navegador():
@@ -57,6 +71,12 @@ class RegraNoCodigoTest(unittest.TestCase):
                   if PULO_SOLTO.search(texto) and not LEITURA.search(texto)]
         self.assertEqual(soltos, [], 'use @requer_navegador_node em vez de skipUnless de Node/Playwright')
 
+    def test_nenhum_navegador_do_node_na_suite_lenta(self):
+        lentos = executar_suite.modulos_lentos()
+        self.assertTrue(lentos, 'suite_lenta.txt não foi lida')
+        self.assertEqual(do_node_na_lenta(lentos, texto_do_modulo), [], 'o job "Suíte lenta" do CI não instala o '
+                         'Playwright do Node (só o rápido instala): deixe o módulo na suíte rápida')
+
 
 class PadroesDaRegraTest(unittest.TestCase):
     """A marca e o pulo da regra pegam o que devem e só isso."""
@@ -80,6 +100,13 @@ class PadroesDaRegraTest(unittest.TestCase):
             self.assertTrue(PULO_SOLTO.search(linha), linha)
         for linha in ("self.skipTest('sem linha de base')", "@unittest.skipUnless(find_spec('pypdf'), 'extrator')"):
             self.assertFalse(PULO_SOLTO.search(linha), linha)
+
+
+    def test_o_navegador_do_node_na_lenta_e_apontado_e_o_do_python_nao(self):
+        textos = {'com_decorador': '@requer_navegador_node\nclass A: pass', 'com_roteiro': "subprocess.run(['node', 'qa_x.cjs'])",
+                  'com_a_pasta': "RAIZ / '.ferramentas' / 'node'", 'do_python': 'from playwright.sync_api import sync_playwright',
+                  'sem_navegador': '# fala de navegador sem abrir nenhum'}
+        self.assertEqual(do_node_na_lenta({*textos, 'sem_arquivo'}, textos.get), ['com_a_pasta', 'com_decorador', 'com_roteiro'])
 
 
 class DecoradorTest(unittest.TestCase):
