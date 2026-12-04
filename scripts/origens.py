@@ -19,6 +19,7 @@ import caderno
 from comum import dentro
 import evidencias as ev
 import lai
+import livro_registros
 
 TIPOS = ('download', 'resposta_lai', 'remetente_institucional', 'fonte_protegida')
 ROTULOS = {'download': 'Download (URL)', 'resposta_lai': 'Resposta de LAI (protocolo)', 'remetente_institucional': 'Remetente institucional',
@@ -124,7 +125,25 @@ def _normalizar(root, case, data, atual, identificador):
     return state
 
 
-COLECAO = ev.Colecao('origens', 'O', PADROES, _normalizar, _regras, 'origens dos documentos')
+COLECAO = ev.Colecao('origens', 'O', PADROES, _normalizar, _regras, 'origens dos documentos', livro=True)
+
+
+def _pastas_do_livro(root, case) -> dict:
+    """Para o livro de registros (P66): ``{id: pasta}`` dos registros de origem da apuração, só pelos nomes (quem conta os eventos é o livro). Sem a
+    conferência da lixeira de ``COLECAO.pasta``: o livro confere a apuração que existir. Pasta ausente: ``{}``; a listagem que falha lança ``OSError``, e
+    quem confere fecha."""
+    pasta = dentro(root, f'casos/{case}/quadros/{COLECAO.nome}')
+    if not pasta.is_dir():
+        return {}
+    return {p.name: p for p in pasta.iterdir() if re.fullmatch(COLECAO.id, p.name) and p.is_dir()}
+
+
+def _leitura_do_livro(root, case, identificador):
+    """A leitura do próprio mecanismo, para a ativação só atestar o histórico que ela aceita: ``ValueError`` se ele é divergente."""
+    COLECAO.detalhe(root, case, identificador)
+
+
+livro_registros.registrar_mecanismo(COLECAO.nome, _pastas_do_livro, _leitura_do_livro)
 
 
 def _visao(record):

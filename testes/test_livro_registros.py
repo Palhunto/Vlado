@@ -24,6 +24,14 @@ def _id():
     return 'F' + uuid.uuid4().hex
 
 
+def _devolver(guardados):
+    """Devolve o registro de mecanismos que o teste trocou (o «origens» de verdade, commit 4, fica para os outros testes do mesmo processo)."""
+    livro._MECANISMOS.clear()
+    livro._MECANISMOS.update(guardados[0])
+    livro._LEITORES.clear()
+    livro._LEITORES.update(guardados[1])
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -31,8 +39,10 @@ class Base(unittest.TestCase):
         self.root = Path(self.tmp.name)
         livro.esquecer_cache()
         self.addCleanup(livro.esquecer_cache)
+        self.addCleanup(_devolver, (dict(livro._MECANISMOS), dict(livro._LEITORES)))
+        livro._MECANISMOS.clear()  # só o de mentira: o núcleo se testa sem o «origens» de verdade, que se registra ao ser importado
+        livro._LEITORES.clear()
         livro.registrar_mecanismo('falso', self.pastas)
-        self.addCleanup(livro._MECANISMOS.pop, 'falso', None)
         self.base = self.root / 'casos' / CASO / 'quadros' / 'falso'
         (self.root / 'casos' / CASO).mkdir(parents=True)
 

@@ -13,7 +13,11 @@ depois, a apuração fica sem ficha e ``pendente_do_caso`` responde ``sim`` (``e
 
 **Estado do caso** (``estado_do_caso``): ``inativo`` (a primeira passada nunca rodou: tudo como antes do livro), ``ativo``, ``nao_ativado`` (sem ficha depois da primeira
 passada: caso que o produto não criou), ``livro_ausente``, ``livro_diferente_da_ficha``, ``ficha_ilegivel``, ``em_apagamento`` e ``apagamento_incerto`` (ver «Apagamento pendente»).
-Todos menos ``inativo`` e ``ativo`` fecham a fonte protegida (o commit 4 a liga): protege todos os documentos.
+Todos menos ``inativo`` e ``ativo`` fecham a fonte protegida: protege todos os documentos (``problemas_de``, commit 4).
+
+**Mecanismos ligados** (commit 4: ``origens``). A gravação de um registro deles vai ao livro só num caso ``ativo`` (``ativo``): fora disso grava como antes do
+livro, e quem decide pelo livro decide pelo estado. A fonte protegida pergunta ``problemas_de(root, caso, 'origens')``: ``None`` com o caso ``inativo`` (nada
+muda), um problema sem registro num estado que fecha, e, ativo, o livro contra o disco só de ``origens``.
 
 **Sem texto livre no livro nem na ficha.** Quem ativa é um código (``livro.ATIVADORES``: ``primeira_passada``, ``caso_criado``, ``operador``) e o motivo de um ato do
 operador, um código de ``livro.RAZOES``. Quem operou (o usuário do sistema) e a razão em palavras não são gravados aqui: o livro e a ficha nunca guardam nome.
@@ -56,13 +60,14 @@ AJUSTES = 'ajustes/livro.json'
 AJUSTES_TEMPORARIO = 'ajustes/.livro.tmp'
 # As respostas de ``apagamento.pendente_do_caso``, em texto simples (ver «Apagamento pendente» acima).
 SIM, NAO, NAO_SEI = 'sim', 'nao', 'nao_sei'
-# O que a partida NÃO encerra sozinha: a pendência destas coleções fica até uma gravação humana (ou o operador). O commit 4 liga 'origens'.
+# O que a partida NÃO encerra sozinha: a pendência destas coleções fica até uma gravação humana do mesmo registro (``evidencias.Colecao``, por
+# ``pessoa``) ou o operador.
 PROTEGEM_ATE_HUMANO = frozenset({'origens'})
 ESTADOS_QUE_FECHAM = frozenset({'nao_ativado', 'livro_ausente', 'livro_diferente_da_ficha', 'ficha_ilegivel', 'em_apagamento',
                                 'apagamento_incerto'})
 HASH = re.compile(r'[a-f0-9]{64}')
-# Os módulos cujos registros o livro cobre; cada um chama ``livro_registros.registrar_mecanismo`` ao ser importado. O commit 4 acrescenta 'origens'.
-MECANISMOS_LIGADOS: tuple = ()
+# Os módulos cujos registros o livro cobre; cada um chama ``livro_registros.registrar_mecanismo`` ao ser importado.
+MECANISMOS_LIGADOS: tuple = ('origens',)
 
 
 def carregar_mecanismos() -> None:
@@ -238,6 +243,43 @@ def _visto(root: Path, caso: str) -> dict:
     if ativacao is None or (ativacao['n'], ativacao['hash']) != (ficha['ativacao']['n'], ficha['ativacao']['hash']):
         return {'estado': 'livro_diferente_da_ficha', 'detalhe': 'a linha de ativação do livro não é a que a ficha guardou'}
     return {'estado': 'ativo', 'detalhe': ''}
+
+
+def ativo(root: Path, caso: str) -> bool:
+    """O livro vale neste caso: ficha e livro batendo (``_visto``, sem perguntar pelo apagamento). É o que a gravação de um mecanismo ligado pergunta antes
+    de escrever no livro: fora disso (``inativo``, ou um estado que fecha) ela grava como antes do livro. Caso que não se lê: ``False``."""
+    try:
+        return _visto(root, caso)['estado'] == 'ativo'
+    except (ValueError, OSError):
+        return False
+
+
+def problemas_de(root: Path, caso: str, nome: str):
+    """O que o livro diz dos registros do mecanismo ``nome``, para quem decide por eles (commit 4: a fonte protegida, com ``origens``).
+
+    - ``None``: o livro ainda não vale (``inativo``: a primeira passada nunca rodou); quem chama segue como antes do livro.
+    - Um estado que fecha (``ESTADOS_QUE_FECHAM``): um problema sem registro (``id`` None, ``problema`` = o estado, gravidade ``fechado``).
+    - ``ativo``: o livro contra o disco só desse mecanismo (registro sumido, evento retirado, trocado ou sem linha, registro sem linha, gravação pendente),
+      com a segunda leitura sob a trava do livro. A gravação que este processo está fazendo agora não conta como pendente: ela termina com a confirmação
+      ou o abandono (``livro_registros.gravacoes_vivas``).
+
+    ``[]``: tudo confere. Sem perguntar pelo apagamento (pode ler a lixeira, e isto roda a cada resposta): o estado vem da ficha e do livro (``_visto``); um
+    apagamento que já tirou alguma coisa aparece como o que tirou. Nunca lança: o que não se lê vira problema, e fecha."""
+    try:
+        visto = _visto(root, caso)
+        if visto['estado'] == 'inativo':
+            return None
+        if visto['estado'] != 'ativo':
+            return [livro._problema(nome, None, visto['estado'], 'fechado', visto['detalhe'])]
+        problemas = livro.conferir(root, caso, mecanismos={nome})
+        vivas = livro.gravacoes_vivas(root, caso)
+        if vivas:
+            em_curso = {(p['c'], p['r']) for p in livro.pendencias(root, caso) if p['n'] in vivas}
+            problemas = [p for p in problemas if not (p['gravidade'] == 'pendencia' and (p['colecao'], p['id']) in em_curso)]
+        return problemas
+    except Exception as erro:  # noqa: BLE001 - quem protege não pode cair: o que não se lê fecha
+        log.error('Livro de registros: a conferência de %s falhou (%s); a fonte protegida fecha.', nome, type(erro).__name__)
+        return [livro._problema(nome, None, 'livro_ilegivel', 'adulteracao', 'o livro de registros da apuração não pôde ser conferido')]
 
 
 def _conjunto(atestados: list) -> str:

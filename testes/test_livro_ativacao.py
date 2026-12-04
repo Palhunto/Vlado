@@ -1,6 +1,7 @@
 """Ativação do livro de registros (P66, commit 3): ficha, estado do caso, primeira passada, pendências na subida e o que o operador faz.
 
-Mecanismos de mentira: «falso» e «origens» (o commit 4 liga o de verdade), com registros em casos/<caso>/quadros/<nome>/<id>/NNNNNNNN_x.json.
+Mecanismos de mentira: «falso» e «origens», com registros em casos/<caso>/quadros/<nome>/<id>/NNNNNNNN_x.json. O «origens» de verdade (commit 4) é
+carregado antes, guardado, trocado pelo de mentira e devolvido no fim de cada teste (``Base``); os testes dele estão em test_livro_origens.
 O adaptador de ``apagamento.pendente_do_caso`` é trocado por um falso que responde ``nao`` (ver os testes do adaptador e das três respostas).
 """
 import contextlib
@@ -29,6 +30,14 @@ def _id():
     return 'F' + uuid.uuid4().hex
 
 
+def _devolver(guardados):
+    """Devolve o registro de mecanismos que o teste trocou: o «origens» de verdade fica para os outros testes do mesmo processo."""
+    livro._MECANISMOS.clear()
+    livro._MECANISMOS.update(guardados[0])
+    livro._LEITORES.clear()
+    livro._LEITORES.update(guardados[1])
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -37,10 +46,13 @@ class Base(unittest.TestCase):
         livro.esquecer_cache()
         self.addCleanup(livro.esquecer_cache)
         self.divergentes = set()
+        # O «origens» de verdade se registra ao ser importado: carregado antes, a passada (que carrega os mecanismos) não o põe de volta no meio do teste.
+        ativacao.carregar_mecanismos()
+        self.addCleanup(_devolver, (dict(livro._MECANISMOS), dict(livro._LEITORES)))
+        livro._MECANISMOS.clear()
+        livro._LEITORES.clear()
         for nome in ('falso', 'origens'):
             livro.registrar_mecanismo(nome, self.pastas_de(nome), self.leitor)
-            self.addCleanup(livro._MECANISMOS.pop, nome, None)
-            self.addCleanup(livro._LEITORES.pop, nome, None)
         self.pendente = mock.patch.object(ativacao, '_pendente_do_caso', return_value=ativacao.NAO)
         self.pendente.start()
         self.addCleanup(self.pendente.stop)

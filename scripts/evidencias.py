@@ -13,17 +13,19 @@ O contrato publicado para a equipe está em ``.maestro/equipe/CONTRATO_EVIDENCIA
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 import contextvars
 from copy import deepcopy
 from datetime import datetime, timezone
 import re
 
-from comum import dentro, escrever_json, ler_json, pasta_preparacao, sha256
+from comum import _fsync_pasta, dentro, escrever_json, ler_json, pasta_preparacao, sha256
 from indice_sqlite import ID_DOCUMENTO, ID_GERACAO, _entradas, caminho_rodada
 from registros_achados import NATUREZAS, SCHEMA, SUPORTES, carregar, conferir_evidencia
 import caderno
 import lixeira
+import livro_ativacao
+import livro_registros
 import vinculo_ia
 
 ESQUEMA = 1
@@ -365,6 +367,22 @@ def retirada(state):
     return state['retirado'], reason if state['retirado'] else ''
 
 
+# Para a pessoa que salva um registro de coleção ligada ao livro (P66), quando o livro recusa: o registro no disco não é o que o livro viu
+# (gravação anterior com outro conteúdo, registro que o livro não conhece). O livro ocupado ou quebrado já se diz nas palavras dele.
+FORA_DO_LIVRO = ('Este registro não confere com o livro de registros da apuração; nada foi salvo. Quem cuida do servidor precisa conferir '
+                 'a apuração.')
+
+
+@contextmanager
+def _para_quem_salva():
+    try:
+        yield
+    except ValueError as exc:
+        if str(exc) in (livro_registros.MENSAGEM_OCUPADO, livro_registros.MENSAGEM_QUEBRADO, 'Apuração não encontrada.'):
+            raise
+        raise ValueError(FORA_DO_LIVRO) from exc
+
+
 @contextmanager
 def _trava(folder, nome):
     folder.mkdir(parents=True, exist_ok=True)
@@ -386,11 +404,17 @@ class Colecao:
     ``normalizar(root, case, data, atual, identificador)`` devolve o estado editável validado.
     ``campos`` lista os campos editáveis aceitos no pedido. ``validar`` (opcional) é uma
     função pura ``validar(estado)`` que reaplica as regras do quadro a cada evento lido.
+
+    ``livro``: a coleção está ligada ao livro de registros (P66, ``origens``). Num caso com o livro
+    ativo (``livro_ativacao.ativo``), cada gravação vai ao livro: a intenção, com o hash do evento já
+    gravado e com fsync na preparação, antes da troca de nome; a confirmação depois da troca e do
+    fsync da pasta (R4 da Coruja). E a gravação de uma pessoa encerra o que uma queda deixou em
+    aberto no mesmo registro (``_encerrar_pendencias``). Fora do caso ativo, grava como antes.
     """
 
-    def __init__(self, nome, prefixo, campos, normalizar, validar=None, rotulo=None):
+    def __init__(self, nome, prefixo, campos, normalizar, validar=None, rotulo=None, livro=False):
         self.nome, self.prefixo, self.campos, self.normalizar = nome, prefixo, set(campos), normalizar
-        self.validar, self.rotulo = validar, rotulo or nome
+        self.validar, self.rotulo, self.livro = validar, rotulo or nome, livro
         self.id = prefixo + r'[a-f0-9]{32}'
 
     def pasta(self, root, case):
@@ -477,6 +501,30 @@ class Colecao:
         result.sort(key=lambda item: (item['estado']['atualizado_em_utc'], item['id']), reverse=True)
         return result + broken
 
+    def _encerrar_pendencias(self, root, case, identifier, records, *, abandonar):
+        """O que uma queda deixou em aberto no livro (P66) para este registro, encerrado por uma nova gravação de **pessoa** (em ``origens``, só ela ou o
+        operador encerra): o evento no lugar que bate com a intenção ganha a confirmação; a intenção que não virou evento é abandonada (``por: pessoa``),
+        mas só com ``abandonar``, logo antes de gravar o evento novo e depois de toda a validação: uma tentativa recusada não tira a pendência. Evento
+        com outro conteúdo, ou ilegível: o ``ValueError`` do livro sobe, e nada é salvo (é adulteração: o operador confere)."""
+        for p in livro_registros.pendencias(root, case):
+            if (p['c'], p['r']) != (self.nome, identifier):
+                continue
+            eventos = sorted(records.glob('*.json')) if records.is_dir() else []
+            caminho = eventos[p['s'] - 1] if len(eventos) >= p['s'] else records / f'{p["s"]:08d}_ausente.json'
+            with _para_quem_salva():
+                livro_registros.encerrar_pendencia(root, case, p['n'], caminho, por='pessoa', abandonar=abandonar)
+
+    @contextmanager
+    def _no_livro(self, root, case, identifier, sequence, staged, final, records):
+        """A gravação de um evento no livro (P66): encerra o que uma queda deixou em aberto neste registro, anuncia a intenção com o hash do arquivo
+        preparado e, se o bloco (troca de nome e fsync da pasta) terminar, confirma. Se o bloco falhar, o livro decide pelo disco (``gravacao``)."""
+        self._encerrar_pendencias(root, case, identifier, records, abandonar=True)
+        with ExitStack() as pilha:
+            with _para_quem_salva():  # a intenção recusada (o registro está no disco e não no livro): nada foi salvo
+                pilha.enter_context(livro_registros.gravacao(root, case, self.nome, identifier, sequence,
+                                                             livro_registros._sha_do_arquivo(staged), final))
+            yield
+
     def salvar(self, root, data, operation='criar', conta=None):
         fields = {'caso', 'requisicao_id', 'autor', 'observacao'} | self.campos
         if operation == 'atualizar':
@@ -496,11 +544,14 @@ class Colecao:
         with _trava(folder, self.rotulo):
             records = dentro(folder, identifier)
             current = self.detalhe(root, case, identifier) if records.is_dir() else None
+            no_livro = self.livro and livro_ativacao.ativo(root, case)
             if current:
                 for event in current['historico']:
                     if event['requisicao_id'] == rid:
                         if event['solicitacao_sha256'] != request_hash:
                             raise ValueError('Esta tentativa já foi usada com outro conteúdo. Atualize o registro.')
+                        if no_livro:  # a mesma tentativa refeita: o evento que a queda deixou sem confirmação está no lugar e a ganha
+                            self._encerrar_pendencias(root, case, identifier, records, abandonar=False)
                         return current
             if operation == 'criar' and current:
                 raise ValueError('Registro já existe.')
@@ -541,11 +592,17 @@ class Colecao:
             folder.mkdir(parents=True, exist_ok=True)
             with pasta_preparacao(folder, '.preparacao_') as staging:
                 staged = staging / 'evento.json'; escrever_json(staged, event, exclusivo=True)
-                if current:
-                    staged.rename(dentro(records, filename))
-                else:
-                    staged_folder = staging / identifier; staged_folder.mkdir()
-                    staged.rename(staged_folder / filename); staged_folder.rename(records)
+                final = records / filename
+                with (self._no_livro(root, case, identifier, event['sequencia'], staged, final, records) if no_livro else nullcontext()):
+                    if current:
+                        staged.rename(dentro(records, filename))
+                    else:
+                        staged_folder = staging / identifier; staged_folder.mkdir()
+                        staged.rename(staged_folder / filename); staged_folder.rename(records)
+                    if no_livro:  # R4 da Coruja: o evento (fsync no escrever_json) e a pasta no disco antes da confirmação
+                        _fsync_pasta(records)
+                        if not current:
+                            _fsync_pasta(folder)
             return self.detalhe(root, case, identifier)
 
 

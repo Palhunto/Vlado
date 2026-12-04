@@ -7,6 +7,7 @@ from apoio_historicos import Historico, construtor, trocar_observacao
 import conferencia_redacao as redacao
 import dossies
 import hipoteses
+import livro_ativacao
 import ocr_conferido
 import origens
 import outro_lado
@@ -47,6 +48,7 @@ def _historico(nome, c, colecao, identificador):
 @construtor('origens')
 def _origens(eventos):
     c = _preparar(test_origens.Base)
+    livro_ativacao.ativar_caso(c.root, 'alpha', por='caso_criado')  # como o produto ao criar a apuração (P66, commit 4): as gravações vão ao livro
     r = c.registrar()
     if eventos == 2:
         origens.registrar(c.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'id': r['id'], 'anterior_sha256': r['sha256'],

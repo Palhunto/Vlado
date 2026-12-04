@@ -681,20 +681,31 @@ def com_segunda_leitura(root: Path, caso, conferir_uma_vez) -> list[dict]:
     return achados
 
 
-def conferir(root: Path, caso, *, usar_cache: bool = True) -> list[dict]:
+def conferir(root: Path, caso, *, usar_cache: bool = True, mecanismos=None) -> list[dict]:
     """O livro contra o disco inteiro, por mecanismo registrado, abrindo o último evento de cada registro: o que o verificador e os testes
     usam. Devolve ``[{colecao, id, problema, gravidade, detalhe}]``; vazio quando tudo confere. ``gravidade``: ``adulteracao`` (o disco não é
     o que o livro viu) ou ``pendencia`` (gravação em curso ou interrompida). Caso sem livro: nada a conferir. A adulteração só vale se resiste a uma
-    segunda leitura sob a trava (``com_segunda_leitura``)."""
-    return com_segunda_leitura(root, caso, lambda: _conferir_uma_vez(root, caso, usar_cache))
+    segunda leitura sob a trava (``com_segunda_leitura``). ``mecanismos``: só os registros desses nomes (a fonte protegida confere só ``origens``); o
+    que o próprio livro diz (cadeia quebrada, arquivo reescrito) vem sempre."""
+    return com_segunda_leitura(root, caso, lambda: _conferir_uma_vez(root, caso, usar_cache, mecanismos))
 
 
-def _conferir_uma_vez(root: Path, caso, usar_cache: bool = True) -> list[dict]:
+def gravacoes_vivas(root: Path, caso) -> set:
+    """Os números das intenções que este processo está gravando agora no livro do caso (``gravacao`` em curso): terminam com a confirmação ou o
+    abandono. Quem decide por uma pendência pode deixá-las de fora (a fonte protegida, que não deve fechar tudo a cada gravação)."""
+    chave = _chave(_pasta(root, caso) / NOME)
+    with _MEMO:
+        return {n for (k, n) in _VIVAS if k == chave}
+
+
+def _conferir_uma_vez(root: Path, caso, usar_cache: bool = True, mecanismos=None) -> list[dict]:
     conferencia = Conferencia(root, caso, usar_cache)
     achados = list(conferencia.achados)
     if not conferencia.ativo:
         return achados
-    for nome, pastas in _MECANISMOS.items():
+    for nome, pastas in list(_MECANISMOS.items()):
+        if mecanismos is not None and nome not in mecanismos:
+            continue
         no_disco = pastas(root, caso)
         with _MEMO:
             conhecidos = {r for (c, r) in conferencia._livro.registros if c == nome} | {v['r'] for v in conferencia._livro.abertas.values() if v['c'] == nome}

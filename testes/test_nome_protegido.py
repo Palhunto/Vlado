@@ -357,6 +357,19 @@ class UniaoDeRegistrosTest(Base):
         (origens.COLECAO.pasta(self.root, 'alpha') / '.preparacao_abc').mkdir()
         self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset({'D001'}))
 
+    def test_a_trava_vazia_de_uma_gravacao_em_curso_nao_conta_como_registro_e_com_algo_dentro_conta(self):
+        """A pasta ``.trava`` (``evidencias._trava``) existe durante toda gravação de origem: contada como registro fora do padrão, toda resposta no meio de
+        uma gravação protegia todos os documentos. Vazia, não esconde nada; com algo dentro (um registro com esse nome), protege todos."""
+        registro = self.registrar()
+        pasta = origens.COLECAO.pasta(self.root, 'alpha')
+        (pasta / '.trava').mkdir()
+        self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset({'D001'}))
+        self.assertFalse(fonte_protegida.divergencias(self.root, 'alpha')['todos'])
+        (pasta / '.trava').rmdir()
+        (pasta / registro['id']).rename(pasta / '.trava')
+        self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset(self.todos))
+        self.assertEqual([r['id'] for r in fonte_protegida.divergencias(self.root, 'alpha')['registros']], ['.trava'])
+
     def test_sem_nenhum_registro_nada_e_protegido(self):
         self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset())
 

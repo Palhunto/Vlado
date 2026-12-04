@@ -27,8 +27,9 @@ MECANISMOS = frozenset({'origens', 'ocr', 'outro_lado', 'publicacoes', 'dossies'
 CONSTRUTORES = apoio_historicos.CONSTRUTORES
 eventos_da = apoio_historicos.eventos_da
 
-# Mecanismos ainda sem o livro (vermelhos hoje). O commit que liga cada um ao livro o retira desta lista.
-AINDA_VERMELHOS = set() if os.environ.get('VLADO_VER_VERMELHOS') else set(CONSTRUTORES)  # VLADO_VER_VERMELHOS=1: roda sem a marca, para ver a falha
+# Mecanismos ainda sem o livro (vermelhos hoje). O commit que liga cada um ao livro o retira desta lista: o 4 (P66) ligou «origens».
+LIGADOS_AO_LIVRO = frozenset({'origens'})
+AINDA_VERMELHOS = set() if os.environ.get('VLADO_VER_VERMELHOS') else set(CONSTRUTORES) - LIGADOS_AO_LIVRO  # VLADO_VER_VERMELHOS=1: sem a marca
 
 
 def _livro():
