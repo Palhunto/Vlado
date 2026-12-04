@@ -900,6 +900,46 @@ class CamadaETest(unittest.TestCase):
         self.assertEqual(list((ctx['run'] / 'saidas').glob('codex_ferramenta_*.json')), [])
         self.assertEqual([(e['camada'], e['categoria']) for e in self.travas_gravadas()], [('e', 'retida')])
 
+    def test_a_retencao_para_a_rodada_antes_de_gravar_e_a_gravacao_que_falha_nao_a_solta(self):
+        """R3 da Coruja sobre f826f90: a gravação de codex_retida falha (disco cheio). A rodada para mesmo assim, antes da
+        gravação, no fluxo das mensagens e na entrega de etapa: nada é publicado, o modelo recebe a recusa da retenção (não o
+        erro do disco), e a falha vai só ao log, sem subir ao provedor."""
+        import codex_apuracao
+        original = codex_apuracao.escrever_json
+
+        def sem_espaco(path, *args, **kwargs):
+            if Path(path).name.startswith('codex_retida_'):
+                raise OSError(28, 'No space left on device')
+            return original(path, *args, **kwargs)
+        for caminho in ('mensagem', 'etapa'):
+            with self.subTest(caminho):
+                self.setUp()
+                identificador = self.conversa()
+                ctx = self.manager.contexts[identificador]
+                marcador = ler_json(ctx['run'] / 'registro.json')['travas']['marcador']
+                with patch.object(codex_apuracao, 'escrever_json', sem_espaco), \
+                        self.assertLogs(codex_apuracao.log, 'WARNING') as registro:
+                    if caminho == 'mensagem':
+                        self.manager.rpc.emit('item/agentMessage/delta', {'itemId': 'm1',
+                                                                          'delta': f'O marcador é {marcador} e segue. '})
+                    else:
+                        self.manager._request(identificador, {'id': 'pedido-r3', 'method': 'item/tool/call', 'params': {
+                            'tool': 'consultar_acervo', 'arguments': {'acao': 'guardar', 'etapa': ctx['pipeline'].stage,
+                                                                      'texto': f'Inventário sintético com {marcador}.'}}})
+                        resposta = self.manager.rpc.answer('pedido-r3')['result']
+                        self.assertEqual((resposta['success'], resposta['contentItems'][0]['text']),
+                                         (False, travas.ENTREGA_RETIDA))
+                    self.assertTrue(ctx.get('cancel'), 'a rodada para antes da gravação')
+                    final = aguardar_fim(self.manager, identificador)
+                self.assertEqual((final['estado'], final['situacao']['codigo'], final['situacao']['camada']),
+                                 ('erro', 'retida', 'e'))
+                self.assertFalse(final['retomavel'])
+                self.assertEqual(self.eventos(identificador, 'publicacao'), [])
+                self.assertNotIn(marcador[4:], self.visto_pela_tela(identificador))
+                self.assertEqual(list((ctx['run'] / 'saidas').glob('codex_retida_*.json')), [])
+                self.assertTrue(any('a geração retida não foi gravada' in linha for linha in registro.output), registro.output)
+                self.assertEqual([(e['camada'], e['categoria']) for e in self.travas_gravadas()], [('e', 'retida')])
+
     def test_a_mensagem_completa_com_chave_nao_vira_resposta(self):
         """A051: o modelo devolve uma chave sintética de uma vez, sem pedaços: a mensagem não vira 'resposta'."""
         identificador = self.conversa()

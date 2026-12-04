@@ -1835,28 +1835,35 @@ class Conversas:
     def _reter(self, identifier, motivo, origem, etapa=None, bruto=None):
         """The text does not reach the screen: the round stops as 'retida' (never resumed), what came stays as it came in
         the round's outputs, and the trava_acionada event carries only the layer and the category. The held text goes to
-        no event, log or screen; ``motivo`` (its category) goes only to the round's own file and to the log."""
+        no event, log or screen; ``motivo`` (its category) goes only to the round's own file and to the log.
+
+        The round stops FIRST (R3 of the Coruja on f826f90, the recipe of the brake, R1 on b73342c): the file, the log
+        and the event come after the stop, and one that fails is only logged. A full disk never lets a held round go on
+        through the other stages and publish."""
         ctx = self.contexts[identifier]
         with self.condition:
             if ctx.get('retida'):
                 return
             ctx['retida'] = {'motivo': motivo, 'origem': origem}
+        ctx['cancel'] = True
+        # Never from the provider's own callback: the interrupt goes in a thread of its own.
+        threading.Thread(target=self._interrupt, args=(identifier,), daemon=True).start()
+        log.warning('Camada e: saída retida (%s, %s).', motivo, origem)
         meta, run = ctx['meta'], ctx.get('run')
         if run is not None and isinstance(bruto, str):
-            numero = len(list((run / 'saidas').glob('codex_retida_*.json'))) + 1
-            escrever_json(run / 'saidas' / f'codex_retida_{numero:04}.json', {
-                'origem': origem, 'etapa': etapa or meta.get('etapa'), 'motivo': motivo, 'em_utc': agora(),
-                'conteudo_recebido': bruto}, exclusivo=True)
-        log.warning('Camada e: saída retida (%s, %s).', motivo, origem)
+            try:
+                numero = len(list((run / 'saidas').glob('codex_retida_*.json'))) + 1
+                escrever_json(run / 'saidas' / f'codex_retida_{numero:04}.json', {
+                    'origem': origem, 'etapa': etapa or meta.get('etapa'), 'motivo': motivo, 'em_utc': agora(),
+                    'conteudo_recebido': bruto}, exclusivo=True)
+            except Exception as exc:  # noqa: BLE001 - the round has already stopped, and nothing here may undo that
+                log.warning('Camada e: a geração retida não foi gravada (%s).', seguro(exc))
         conta = meta.get('conta')
         try:
             travas_conversa.registrar(self.root, camada='e', categoria='retida', conta=conta or meta.get('dono'),
                                       organizacao=custo.redacao_do_gasto(self.root, conta), rodada=meta.get('rodada'))
         except (OSError, ValueError):
             log.warning('Camada e: o evento da trava não foi gravado.')
-        ctx['cancel'] = True
-        # Never from the provider's own callback: the interrupt goes in a thread of its own.
-        threading.Thread(target=self._interrupt, args=(identifier,), daemon=True).start()
 
     def _recusa_do_provedor(self, identifier, erro):
         """The provider declined (refusal or content filter): what "Detalhes" shows, and one trava_acionada event."""
