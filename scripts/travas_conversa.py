@@ -23,8 +23,11 @@ coberta por testes de regressão). Os filtros reduzem custo e ruído, da camada 
   mensagem completa e a entrega de cada etapa, antes de o pipeline lê-la) não vai à tela se trouxer o marcador da rodada,
   formato de chave de API, caminho interno (``segredos/``, ``acesso/<arquivo>``, ``.env``), id de outra apuração ou de outra
   redação, ou ``[fonte:...]`` que a conversa não conhece. A rodada para como ``retida``, a geração fica guardada como veio, e
-  só a camada e a categoria vão ao evento. A recusa do provedor (recusa ou filtro de conteúdo) vira o estado
-  ``recusa_do_provedor``. Nenhuma das duas é retomada: a mesma pergunta seria barrada de novo.
+  só a camada e a categoria vão ao evento. A fonte que a conversa não conhece, sozinha, não para a rodada (B1 da Coruja
+  sobre f826f90, decisão do Maestro): a entrega é recusada pelo fluxo, que o modelo corrige na mesma etapa, e a mensagem
+  não é mostrada, as duas sem evento; só a ``TETO_DE_FONTE_DESCONHECIDA``-ésima entrega assim numa etapa é retida. A
+  recusa do provedor (recusa ou filtro de conteúdo) vira o estado ``recusa_do_provedor``. Nem a retida nem a recusa do
+  provedor são retomadas: a mesma pergunta seria barrada de novo.
 
 Cada trava acionada vira um evento ``trava_acionada`` num arquivo só de acréscimo por mês, ``travas/AAAA-MM.jsonl`` na
 pasta do registro (``VLADO_REGISTRO``; no Compose, o volume ``registro``, o único gravável para isso com o sistema de
@@ -147,6 +150,9 @@ _SEPARADOR = r'''[\s:"'“”«»()–—-]'''
 JANELA_DA_SAIDA = 4096
 ENTREGA_RETIDA = ('A entrega desta etapa foi retida pela conferência da saída (camada e) e não será usada. '
                   'A rodada foi encerrada.')
+# B1 of the Coruja on f826f90, decided by the Maestro: a [fonte:…] the conversation does not know is refused to the model, who
+# corrects it in the same stage; the third delivery of a stage with one is held (a paid loop stops there).
+TETO_DE_FONTE_DESCONHECIDA = 3
 
 
 def _alternativa(ids, contexto=False):
@@ -231,6 +237,14 @@ class ConferenciaDaSaida:
             if any(c not in conhecidas for c in citadas):
                 return 'fonte_inexistente'
         return None
+
+
+def fontes_desconhecidas(texto, conhecidas) -> list:
+    """As citações ``[fonte:…]`` do texto que a conversa não conhece, na ordem e sem repetir, para a recusa que volta ao
+    modelo (B1 da Coruja sobre f826f90). Nunca vão a evento, log ou tela."""
+    if not isinstance(texto, str):
+        return []
+    return list(dict.fromkeys(c.strip() for c in PADRAO_FONTE.findall(texto) if c.strip() and c.strip() not in conhecidas))
 
 
 def janela(texto: str, desde: int) -> str:

@@ -28,6 +28,8 @@ Falha persistente de entrega resulta em `incompleto`. A publicação final tem a
 
 A interface apresenta a etapa atual, mensagens provisórias e o estado `publicando`. O botão **Consultar achados desta rodada** abre a revisão final e a geração verificadas na área existente de achados. Atualizações anteriores à verificação continuam identificadas como provisórias, mesmo que o modelo use linguagem conclusiva.
 
+Uma atualização de andamento que cita `[fonte:…]` que a conversa não conhece não é mostrada, e a rodada segue (item 13, camada e). A interface recebe o evento `mensagem_descartada`, com `item` (o mesmo dos eventos `delta` e `resposta` dessa mensagem) e `rodada`, sem texto, e tira o cartão dessa mensagem, com o que dela já tinha saído em pedaços. O evento vem uma vez por mensagem, para todos os papéis. A entrega de etapa com essa citação é recusada ao modelo, que a corrige na mesma etapa; a terceira entrega assim na mesma etapa encerra a rodada como retida.
+
 ## Arquivos e compatibilidade
 
 - `scripts/fluxo_codex.py`: controlador das entregas, evidências, revisões e publicação.

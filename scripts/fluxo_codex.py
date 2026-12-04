@@ -123,6 +123,19 @@ def texto(value, label):
     return value
 
 
+def falta_sem_leitura(citacoes, etapa):
+    """The refusal part for [fonte:…] without a reading registered in this round: the first 16 characters of a reference,
+    or that it is out of the form, never the whole of what the model wrote. The synthesis keeps its words (the ruler's
+    'fonte' refusal); any other stage says "A entrega" and, before the evidences exist, no referencias_por_evidencia."""
+    escritas = (f'[fonte:{c[:16]}...]' if re.fullmatch(r'[0-9a-f]+', c) else '[fonte:...] fora da forma' for c in citacoes)
+    if etapa == 'sintese':
+        return falta(lambda a: f'Síntese contém referência sem leitura registrada nesta rodada: {a}. Use só as '
+                               'referências devolvidas pela ferramenta nesta rodada (referencias_por_evidencia).',
+                     escritas, vezes=(ENCOLHE_PRIMEIRO,))
+    return falta(lambda a: f'A entrega contém referência sem leitura registrada nesta rodada: {a}. Use só as referências '
+                           'devolvidas pela ferramenta nesta rodada.', escritas, vezes=(ENCOLHE_PRIMEIRO,))
+
+
 REVISAO_DA_ETAPA = {'geracao_inicial': 'r1_busca', 'revisao': 'r2_revisao', 'sintese': 'r3_sintese'}
 CONTINUIDADE = ('CONTINUIDADE AUTORIZADA: esta rodada incorpora documentos novos na mesma conversa. '
     'Priorize a leitura e o confronto dos documentos novos. Reexamine conclusões e pendências '
@@ -507,7 +520,7 @@ class Fluxo:
         receipt = self.publish(data)
         self.data, self.receipt, self.evidence_refs, self.ids = data, receipt, ref_map, ids
 
-    def synthesis(self, payload):
+    def synthesis(self, payload, fontes_desconhecidas=()):
         data = deepcopy(self.data)
         data.update(revisao='r3_sintese', anterior={'revisao': self.data['revisao'],
                     'registros_sha256': self.receipt['manifesto']['registros_sha256']})
@@ -528,11 +541,12 @@ class Fluxo:
         # From here on every refusal the model can correct is collected and sent at once: each one costs a call.
         faltas = []
         sem_leitura = [c for c in citations if c not in self.references]
+        # Item 13, camada e (B1 of the Coruja on f826f90): one the conversation does not know elsewhere in the delivery (a
+        # destination, a candidate) is named in the same part, so nothing of this delivery is published.
+        citadas = {c.strip() for c in citations}
+        sem_leitura += [c for c in fontes_desconhecidas if c not in citadas]
         if sem_leitura:
-            escritas = (f'[fonte:{c[:16]}...]' if re.fullmatch(r'[0-9a-f]+', c) else '[fonte:...] fora da forma' for c in sem_leitura)
-            faltas.append(falta(lambda a: f'Síntese contém referência sem leitura registrada nesta rodada: {a}. Use só as '
-                                          'referências devolvidas pela ferramenta nesta rodada (referencias_por_evidencia).',
-                                escritas, vezes=(ENCOLHE_PRIMEIRO,)))
+            faltas.append(falta_sem_leitura(sem_leitura, 'sintese'))
         event = self.provenance('sintese')
         # 'fora_do_briefing' (P48): supported, but listed after the main text instead of cited in it.
         included = any(d.get('destino') in COM_BRIEFING for d in decisions)
@@ -643,7 +657,11 @@ class Fluxo:
         receipt = self.publish(data)
         self.data, self.receipt, self.briefing = data, receipt, content
 
-    def submit(self, stage, raw):
+    def submit(self, stage, raw, fontes_desconhecidas=()):
+        """``fontes_desconhecidas``: the [fonte:…] of the delivery that the conversation does not know (item 13, camada e;
+        B1 of the Coruja on f826f90). The delivery is refused with them and kept as a try, like any refused one: the
+        synthesis names them in its own part of the references without a reading, with its other faltas; any other stage,
+        before its checks."""
         if stage != self.stage or stage in self.accepted:
             raise ValueError(f'Etapa atual: {self.stage}. Não pule nem repita etapas já aceitas.')
         texto(raw, 'Entrega da etapa')
@@ -654,6 +672,8 @@ class Fluxo:
                           classe=comum.NOVO, raiz=self.run)  # never recreates a deleted round (A3 of the Tranca)
         self.ids = {}
         try:
+            if fontes_desconhecidas and stage != 'sintese':
+                raise ValueError(juntar([falta_sem_leitura(fontes_desconhecidas, stage)]))
             if stage == 'comparacao':
                 self.comparativo = evolucao.comparar(self.continuidade, self.data,
                     self.references, self.evidence_refs, json.loads(raw))
@@ -693,7 +713,10 @@ class Fluxo:
                                      'nao_se_aplica (a pergunta não trata de uma decisão).')
                 content = texto(payload.get('texto'), 'Texto da etapa')
                 artifact = self.artifact(stage, content)
-                {'geracao_inicial': self.generation, 'revisao': self.review, 'sintese': self.synthesis}[stage](payload)
+                if stage == 'sintese':
+                    self.synthesis(payload, fontes_desconhecidas)
+                else:
+                    {'geracao_inicial': self.generation, 'revisao': self.review}[stage](payload)
             self.accepted[stage] = artifact
             self.last_error = ''
             self.checkpoint(fecho=True)

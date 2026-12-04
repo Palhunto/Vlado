@@ -146,7 +146,7 @@ class LinhaDeBaseTest(unittest.TestCase):
             'nao_reaberta': 'Reabra nesta etapa', 'falta_revisao': 'uma revisão para cada achado', 'suporte': 'Suporte/ação',
             'correcao': 'exige correcao', 'buscas': 'informe buscas', 'comparacoes': 'Comparações entre processos', 'sem_decisao': 'Informe decisao_colegiada',
             'decisao': 'use ha, nao_ha', 'falta_destino': 'um destino para cada achado', 'destino': 'Destino inválido',
-            'sem_citacao': 'Incluído sem citação', 'numero': 'sem achado revisado',
+            'fonte': 'referência sem leitura', 'sem_citacao': 'Incluído sem citação', 'numero': 'sem achado revisado',
             'marca': 'sem destino correspondente', 'candidatos': 'candidat'}
         previstas = [a.partition(':')[2] for p in base.PERFIS.values() for c in p['etapas'].values() for x in c for a in x['acoes']
                      if a.startswith('recusa:')]

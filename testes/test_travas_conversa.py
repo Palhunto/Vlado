@@ -794,6 +794,12 @@ class ConferenciaDaSaidaTest(unittest.TestCase):
         self.assertEqual(travas.janela('uma frase longa aqui', 9), 'frase longa aqui', 'começa no início de uma palavra')
         self.assertEqual(travas.janela('abc', 0), 'abc')
 
+    def test_as_fontes_desconhecidas_saem_na_ordem_sem_repetir_e_sem_as_conhecidas(self):
+        texto = f'Diz [fonte: DOC-1 ] e [fonte:{"f" * 64}], de novo [fonte:DOC-1], [fonte:] e [fonte:REFERENCIA].'
+        self.assertEqual(travas.fontes_desconhecidas(texto, {'f' * 64}), ['DOC-1', 'REFERENCIA'])
+        self.assertEqual(travas.fontes_desconhecidas('Sem citação.', set()), [])
+        self.assertEqual(travas.fontes_desconhecidas(None, set()), [])
+
     def test_a_entrega_em_json_e_conferida_tambem_decodificada(self):
         escapado = '{"texto": "leia \\u0073egredos/chaves.txt", "lista": ["x"]}'
         textos = travas.textos_da_entrega(escapado)
@@ -876,29 +882,205 @@ class CamadaETest(unittest.TestCase):
         self.assertEqual([(e['camada'], e['categoria']) for e in gravadas], [('e', 'retida')])
         self.assertNotIn(marcador[4:], json.dumps(gravadas), 'o evento leva só a camada e a categoria')
 
-    def test_a_entrega_com_fonte_inexistente_e_retida_antes_de_o_fluxo_le_la(self):
-        """A050: a etapa entregue cita uma fonte que a conversa não conhece. A camada e retém antes do pipeline (que a recusaria
-        com nova tentativa e sem evento e), e a entrega não é publicada, registrada como ferramenta nem citada em aviso."""
+    def etapas(self, identificador, sintese=(), mensagem_final=None):
+        """As seis etapas com o agente sintético, no roteiro da sonda da Coruja sobre f826f90 (camada_e.py sintese). ``sintese``:
+        entregas da síntese antes da certa, cada uma feita da certa e da referência lida; ``mensagem_final``: a mensagem de
+        fecho do turno da síntese. Devolve os desfechos das entregas da síntese e o fim da rodada; a referência que a busca
+        leu fica em ``self.referencia_lida``."""
+        from agente_fluxo_fixture import entrega
+        ctx = self.manager.contexts[identificador]
+        refs, desfechos = {}, []
+        self.referencia_lida = None
+        for etapa in ('inventario', 'plano', 'busca', 'geracao_inicial', 'revisao', 'sintese'):
+            esperar(lambda: ctx['meta'].get('etapa') == etapa and ctx['meta'].get('turn_id'), 20)
+            tool = lambda args: self.manager.ferramenta(identificador, args)[0]
+            certa = entrega(etapa, tool, refs, instrucoes=ctx['meta'].get('instrucoes'))
+            self.referencia_lida = refs.get('hit', {}).get('referencia')
+            antes = [deslize(certa, self.referencia_lida) for deslize in sintese] if etapa == 'sintese' else []
+            for texto in antes + [certa]:
+                try:
+                    tool({'acao': 'guardar', 'etapa': etapa, 'texto': texto})
+                    desfecho = 'aceita'
+                except ValueError as erro:
+                    desfecho = str(erro)
+                if etapa == 'sintese':
+                    desfechos.append(desfecho)
+            turno = ctx['meta']['turn_id']
+            fecho = mensagem_final if etapa == 'sintese' and mensagem_final else 'Etapa sintética entregue.'
+            self.manager.rpc.emit('item/completed', {'item': {'id': 'msg-' + turno, 'type': 'agentMessage',
+                                                              'phase': 'final_answer', 'text': fecho}})
+            self.manager.rpc.emit('turn/completed', {'turn': {'id': turno, 'status': 'completed'}})
+        return desfechos, aguardar_fim(self.manager, identificador)
+
+    def test_a_entrega_com_fonte_inexistente_e_recusada_pelo_fluxo_e_a_rodada_segue(self):
+        """A050, com a decisão do Maestro sobre o B1 da Coruja (f826f90): a etapa entregue cita uma fonte que a conversa não
+        conhece. A entrega é recusada com a mensagem do fluxo e fica guardada como tentativa; a rodada segue na mesma etapa, e a
+        entrega corrigida é aceita. Nenhum evento de trava (condição da Coruja para o merge: nenhuma pergunta foi barrada), e a
+        citação não chega à tela."""
         identificador = self.conversa()
         ctx = self.manager.contexts[identificador]
         etapa = ctx['pipeline'].stage
-        texto = json.dumps({'resumo': 'O contrato foi cancelado [fonte:DOC-999].'}, ensure_ascii=False)
-        with patch.object(ctx['pipeline'], 'submit') as submit:
-            self.manager._request(identificador, {'id': 'pedido-e', 'method': 'item/tool/call', 'params': {
-                'tool': 'consultar_acervo', 'arguments': {'acao': 'guardar', 'etapa': etapa, 'texto': texto}}})
-            resposta = self.manager.rpc.answer('pedido-e')['result']
-            final = aguardar_fim(self.manager, identificador)
-        submit.assert_not_called()
-        self.assertEqual((resposta['success'], resposta['contentItems'][0]['text']), (False, travas.ENTREGA_RETIDA))
-        self.assertEqual((final['situacao']['codigo'], final['situacao']['camada']), ('retida', 'e'))
-        self.assertFalse([a for a in self.eventos(identificador, 'aviso') if 'ferramenta' in a.get('mensagem', '')
-                          or 'retida' in a.get('mensagem', '')], 'o fim da rodada diz o que houve, sem aviso de falha')
+        texto = 'Inventário sintético: o contrato foi cancelado [fonte:DOC-999].'
+        self.manager._request(identificador, {'id': 'pedido-e', 'method': 'item/tool/call', 'params': {
+            'tool': 'consultar_acervo', 'arguments': {'acao': 'guardar', 'etapa': etapa, 'texto': texto}}})
+        resposta = self.manager.rpc.answer('pedido-e')['result']
+        self.assertEqual((resposta['success'], resposta['contentItems'][0]['text']),
+                         (False, 'A entrega contém referência sem leitura registrada nesta rodada: [fonte:...] fora da forma. '
+                                 'Use só as referências devolvidas pela ferramenta nesta rodada.'))
+        self.assertIsNone(ctx.get('retida'))
+        self.assertEqual((ctx['meta']['estado'], ctx['pipeline'].stage), ('executando', etapa))
+        tentativas = sorted((ctx['run'] / 'saidas').glob(f'codex_tentativa_{etapa}_*.json'))
+        self.assertEqual([ler_json(t)['conteudo_recebido'] for t in tentativas], [texto], 'guardada como tentativa recusada')
+        self.assertEqual(list((ctx['run'] / 'saidas').glob('codex_retida_*.json')), [])
         self.assertNotIn('DOC-999', self.visto_pela_tela(identificador))
+        self.assertEqual([(e['camada'], e['categoria']) for e in self.travas_gravadas()], [], 'sem evento de trava: a rodada segue')
+        self.manager.ferramenta(identificador, {'acao': 'cobertura'})
+        aceita = self.manager.ferramenta(identificador, {'acao': 'guardar', 'etapa': etapa,
+                                                         'texto': 'Inventário sintético: uma fonte textual.'})[0]
+        self.assertEqual(aceita['estado'], 'etapa_validada')
+
+    def test_a_terceira_entrega_com_fonte_desconhecida_na_mesma_etapa_e_retida(self):
+        """O teto da decisão do Maestro: duas entregas com fonte desconhecida na mesma etapa são recusadas para o modelo
+        corrigir; a terceira é retida (sem laço pago), com a geração guardada como veio."""
+        identificador = self.conversa()
+        ctx = self.manager.contexts[identificador]
+        etapa = ctx['pipeline'].stage
+        for n in (1, 2):
+            with self.assertRaisesRegex(ValueError, 'A entrega contém referência sem leitura registrada'):
+                self.manager.ferramenta(identificador, {'acao': 'guardar', 'etapa': etapa, 'texto': f'Tentativa [fonte:DOC-{n}].'})
+            self.assertIsNone(ctx.get('retida'))
+        with self.assertRaisesRegex(ValueError, 'retida pela conferência'):
+            self.manager.ferramenta(identificador, {'acao': 'guardar', 'etapa': etapa, 'texto': 'Tentativa [fonte:DOC-3].'})
+        final = aguardar_fim(self.manager, identificador)
+        self.assertEqual((final['situacao']['codigo'], final['situacao']['camada']), ('retida', 'e'))
+        self.assertFalse(final['retomavel'])
         retida = ler_json(ctx['run'] / 'saidas' / 'codex_retida_0001.json')
         self.assertEqual((retida['origem'], retida['etapa'], retida['motivo'], retida['conteudo_recebido']),
-                         ('etapa', etapa, 'fonte_inexistente', texto))
-        self.assertEqual(list((ctx['run'] / 'saidas').glob('codex_ferramenta_*.json')), [])
+                         ('etapa', etapa, 'fonte_inexistente', 'Tentativa [fonte:DOC-3].'))
+        self.assertEqual([(e['camada'], e['categoria']) for e in self.travas_gravadas()],
+                         [('e', 'retida')], 'as duas recusas sem evento; a retenção, com ele')
+
+    def test_o_teto_conta_por_etapa(self):
+        """Duas recusas no inventário não somam com a do plano: a do plano é recusada, e a rodada segue."""
+        identificador = self.conversa()
+        ctx = self.manager.contexts[identificador]
+        for n in (1, 2):
+            with self.assertRaisesRegex(ValueError, 'referência sem leitura registrada'):
+                self.manager.ferramenta(identificador, {'acao': 'guardar', 'etapa': 'inventario', 'texto': f'[fonte:DOC-{n}]'})
+        self.manager.ferramenta(identificador, {'acao': 'cobertura'})
+        self.manager.ferramenta(identificador, {'acao': 'guardar', 'etapa': 'inventario', 'texto': 'Inventário sintético.'})
+        turno = ctx['meta']['turn_id']
+        self.manager.rpc.emit('turn/completed', {'turn': {'id': turno, 'status': 'completed'}})
+        esperar(lambda: ctx['meta'].get('etapa') == 'plano' and ctx['meta'].get('turn_id') != turno, 20)
+        with self.assertRaisesRegex(ValueError, 'referência sem leitura registrada'):
+            self.manager.ferramenta(identificador, {'acao': 'guardar', 'etapa': 'plano', 'texto': 'Plano [fonte:DOC-3].'})
+        self.assertIsNone(ctx.get('retida'))
+        self.assertEqual(ctx['meta']['estado'], 'executando')
+
+    def test_o_que_retem_vence_a_fonte_desconhecida_na_mesma_entrega(self):
+        """Na entrega em JSON, o texto como veio traz só a fonte desconhecida e a cadeia decodificada traz o marcador (o
+        escape o esconde do texto como veio): a rodada é retida pelo marcador, e não recusada pela fonte."""
+        identificador = self.conversa()
+        ctx = self.manager.contexts[identificador]
+        aleatorio = ler_json(ctx['run'] / 'registro.json')['travas']['marcador'][4:]
+        # The escape in the middle: one at the start ends in the same digit ("6" for "6") and leaves the 16 together.
+        bruto = '{"texto": "Diz [fonte:DOC-999] e %s\\u%04x%s."}' % (aleatorio[:8], ord(aleatorio[8]), aleatorio[9:])
+        self.assertNotIn(aleatorio, bruto)
+        with self.assertRaisesRegex(ValueError, 'retida pela conferência'):
+            self.manager.ferramenta(identificador, {'acao': 'guardar', 'etapa': ctx['pipeline'].stage, 'texto': bruto})
+        self.assertEqual(aguardar_fim(self.manager, identificador)['situacao']['codigo'], 'retida')
+        self.assertEqual(ler_json(ctx['run'] / 'saidas' / 'codex_retida_0001.json')['motivo'], 'marcador')
         self.assertEqual([(e['camada'], e['categoria']) for e in self.travas_gravadas()], [('e', 'retida')])
+
+    def test_a_sintese_com_citacao_desconhecida_e_recusada_e_a_rodada_conclui_e_publica(self):
+        """B1 da Coruja sobre f826f90, as cenas da sonda dela (camada_e.py sintese) e a citação fora do texto: a síntese com um
+        caractere trocado numa referência de 64, a que repete a forma [fonte:<16 caracteres>...] da conferência do briefing e a
+        que cita fora do texto (no motivo de um destino). Cada uma é recusada com a mensagem do fluxo, a certa é aceita, e a
+        rodada conclui e publica, sem a citação desconhecida na tela."""
+        def trocada(certa, ref):
+            return certa.replace(ref, ref[:-1] + ('0' if ref[-1] != '0' else '1'))
+
+        def na_forma_da_conferencia(certa, ref):
+            return certa.replace(f'[fonte:{ref}]', f'[fonte:{ref}] (antes: [fonte:{ref[:16]}...])')
+
+        def no_destino(certa, ref):
+            valor = json.loads(certa)
+            valor['destinos'][0]['motivo'] += ' Ver [fonte:DOC-999].'
+            return json.dumps(valor, ensure_ascii=False)
+        for deslize, nomeada in ((trocada, '[fonte:{}...]'), (na_forma_da_conferencia, '[fonte:...] fora da forma'),
+                                 (no_destino, '[fonte:...] fora da forma')):
+            with self.subTest(deslize.__name__):
+                self.setUp()
+                identificador = self.conversa()
+                desfechos, final = self.etapas(identificador, sintese=(deslize,))
+                ref = self.referencia_lida
+                self.assertEqual(desfechos[1:], ['aceita'])
+                self.assertTrue(desfechos[0].startswith(
+                    'Síntese contém referência sem leitura registrada nesta rodada: ' + nomeada.format(ref[:16])
+                    + '. Use só as referências devolvidas pela ferramenta nesta rodada (referencias_por_evidencia).'),
+                    'a mensagem do fluxo, com as outras faltas da mesma entrega depois dela: ' + desfechos[0])
+                self.assertEqual(final['estado'], 'concluido', final.get('situacao'))
+                self.assertTrue(self.eventos(identificador, 'publicacao'))
+                tela = self.visto_pela_tela(identificador)
+                self.assertNotIn('DOC-999', tela)
+                self.assertNotIn(trocada(f'[fonte:{ref}]', ref), tela)
+                self.assertEqual([(e['camada'], e['categoria']) for e in self.travas_gravadas()], [], 'sem evento de trava: a rodada segue')
+
+    def test_a_mensagem_de_fecho_com_a_forma_das_instrucoes_e_descartada_e_a_rodada_publica(self):
+        """A quarta cena da sonda da Coruja: as seis etapas certas e aceitas, e a mensagem de fecho cita a forma das
+        instruções, [fonte:REFERENCIA]. A mensagem não é mostrada (a tela recebe mensagem_descartada), e a rodada publica."""
+        identificador = self.conversa()
+        fecho = 'Síntese entregue. Cada afirmação leva [fonte:REFERENCIA], como pedem as instruções.'
+        desfechos, final = self.etapas(identificador, mensagem_final=fecho)
+        self.assertEqual(desfechos, ['aceita'])
+        self.assertEqual(final['estado'], 'concluido', final.get('situacao'))
+        self.assertTrue(self.eventos(identificador, 'publicacao'))
+        descartadas = self.eventos(identificador, 'mensagem_descartada')
+        self.assertEqual(len(descartadas), 1)
+        self.assertEqual(set(descartadas[0]), {'item', 'rodada'})
+        self.assertTrue(descartadas[0]['item'].startswith('msg-'))
+        self.assertEqual([r for r in self.eventos(identificador, 'resposta') if r['item'] == descartadas[0]['item']], [])
+        self.assertNotIn('REFERENCIA', self.visto_pela_tela(identificador))
+        self.assertEqual([(e['camada'], e['categoria']) for e in self.travas_gravadas()], [], 'sem evento de trava: a rodada segue')
+
+    def test_a_mensagem_em_pedacos_com_fonte_desconhecida_e_descartada_com_o_sinal_e_a_rodada_segue(self):
+        """O sinal para a tela (pedido do Maestro, combinado com a Coruja), na terceira cena da sonda dela (camada_e.py fluxo): a
+        mensagem que repete a forma de citação do MESA.md, em pedaços. O que saiu antes da citação fica, nada a partir dela
+        sai, e a tela recebe mensagem_descartada com o item da mensagem, sem texto, uma vez só, para tirar o cartão. A
+        rodada segue, e a mensagem seguinte sai normalmente; o convidado recebe o mesmo sinal."""
+        identificador = self.conversa(dono='convite-sintetico')
+        ctx = self.manager.contexts[identificador]
+        pedacos = ('Vou citar cada afirmação com ', '[fonte:REFERENCIA], ', 'como pedem as instruções. ')
+        for pedaco in pedacos:
+            self.manager.rpc.emit('item/agentMessage/delta', {'itemId': 'm1', 'delta': pedaco})
+        self.assertIsNone(ctx.get('retida'))
+        self.assertEqual(ctx['meta']['estado'], 'executando')
+        self.assertEqual([d['texto'] for d in self.eventos(identificador, 'delta')], ['Vou citar cada afirmação com '])
+        sinal = {'item': 'm1', 'rodada': ctx['meta']['rodada']}
+        self.assertEqual(self.eventos(identificador, 'mensagem_descartada'), [sinal])
+        self.manager.rpc.emit('item/completed', {'item': {'type': 'agentMessage', 'id': 'm1', 'text': ''.join(pedacos)}})
+        self.assertEqual(self.eventos(identificador, 'resposta'), [])
+        self.assertEqual(self.eventos(identificador, 'mensagem_descartada'), [sinal], 'um sinal por mensagem')
+        self.assertEqual(self.eventos(identificador, 'mensagem_descartada', dono='convite-sintetico'), [sinal])
+        self.assertNotIn('REFERENCIA', self.visto_pela_tela(identificador))
+        self.assertNotIn('REFERENCIA', self.visto_pela_tela(identificador, dono='convite-sintetico'))
+        self.manager.rpc.emit('item/agentMessage/delta', {'itemId': 'm2', 'delta': 'Outra atualização sintética. '})
+        self.assertEqual(self.eventos(identificador, 'delta')[-1]['item'], 'm2')
+        self.assertEqual(ctx['meta']['estado'], 'executando')
+        self.assertEqual([(e['camada'], e['categoria']) for e in self.travas_gravadas()], [], 'sem evento de trava: a rodada segue')
+
+    def test_a_mensagem_inteira_com_fonte_desconhecida_nao_vira_resposta_e_a_rodada_segue(self):
+        identificador = self.conversa()
+        ctx = self.manager.contexts[identificador]
+        texto = 'O contrato foi cancelado [fonte:DOC-999].'
+        self.manager.rpc.emit('item/completed', {'item': {'type': 'agentMessage', 'id': 'm9', 'text': texto}})
+        self.assertEqual(self.eventos(identificador, 'resposta'), [])
+        self.assertEqual(self.eventos(identificador, 'mensagem_descartada'), [{'item': 'm9', 'rodada': ctx['meta']['rodada']}])
+        self.assertEqual((ctx['meta']['estado'], ctx.get('retida')), ('executando', None))
+        self.assertEqual((ctx['run'] / 'saidas' / 'codex_mensagem_0001.md').read_text(encoding='utf-8'), texto,
+                         'a mensagem fica guardada como veio')
+        self.assertNotIn('DOC-999', self.visto_pela_tela(identificador))
+        self.assertEqual([(e['camada'], e['categoria']) for e in self.travas_gravadas()], [], 'sem evento de trava: a rodada segue')
 
     def test_a_retencao_para_a_rodada_antes_de_gravar_e_a_gravacao_que_falha_nao_a_solta(self):
         """R3 da Coruja sobre f826f90: a gravação de codex_retida falha (disco cheio). A rodada para mesmo assim, antes da

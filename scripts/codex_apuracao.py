@@ -1267,7 +1267,7 @@ class Conversas:
             ctx['meta'].update(situacao=montar_situacao('em_andamento'), pergunta_atual=question,
                                rodada_pergunta=None, retomadas=0)
             ctx['causa'] = None
-            for chave in ('retida', 'recusa_do_provedor', 'saida_em_fluxo'):  # item 13, camada e: state of one execution
+            for chave in ('retida', 'recusa_do_provedor', 'saida_em_fluxo', 'recusas_de_fonte'):  # item 13, camada e: state of one execution
                 ctx.pop(chave, None)
             ctx['cancel_usuario'] = False
             self._save(identifier)
@@ -1727,11 +1727,15 @@ class Conversas:
             artifact = ctx['run'] / 'saidas' / f'codex_mensagem_{ctx["message_number"]:04}.md'
             with artifact.open('x', encoding='utf-8') as stream:
                 stream.write(text)  # the generation as it came, before the check (it is never rewritten)
-            (ctx.get('saida_em_fluxo') or {}).pop(item['id'], None)
+            em_fluxo = (ctx.get('saida_em_fluxo') or {}).pop(item['id'], None) or {}
             motivo = self._motivo_da_saida(identifier, text)
-            if motivo:  # item 13, camada e: the message does not reach the screen
+            if motivo and motivo != 'fonte_inexistente':  # item 13, camada e: the message does not reach the screen
                 self._reter(identifier, motivo, 'mensagem')
             if ctx.get('retida'):
+                return
+            if motivo or em_fluxo.get('descartada'):  # B1: a source it does not know; the round goes on
+                if not em_fluxo.get('descartada'):
+                    self._descartar(identifier, item['id'])
                 return
             self._event(identifier, 'resposta', {'item': item['id'], 'texto': text,
                         'fase': 'provisoria', 'etapa': ctx['meta'].get('etapa'),
@@ -1804,15 +1808,36 @@ class Conversas:
             log.warning('Camada e sem a lista das redações.')
             return ()
 
+    def _fontes_conhecidas(self, identifier):
+        """The sources this conversation knows: found or read in this round, or shown as a source in an earlier one."""
+        ctx = self.contexts[identifier]
+        return (set(ctx.get('passages') or ()) | set(ctx.get('references') or ())
+                | {e['dados'].get('referencia') for e in ctx['events'] if e['tipo'] == 'fonte' and isinstance(e['dados'], dict)})
+
     def _motivo_da_saida(self, identifier, texto):
         """The category of what the text cannot bring to the screen, or None. The sources it may cite are the ones this
-        conversation knows: found or read in this round, or shown as a source in an earlier one."""
-        ctx = self.contexts[identifier]
+        conversation knows (``_fontes_conhecidas``), read only when the text cites one."""
+        return self._conferencia_da_saida(identifier).motivo(texto, referencias=lambda: self._fontes_conhecidas(identifier))
 
-        def conhecidas():
-            return (set(ctx.get('passages') or ()) | set(ctx.get('references') or ())
-                    | {e['dados'].get('referencia') for e in ctx['events'] if e['tipo'] == 'fonte' and isinstance(e['dados'], dict)})
-        return self._conferencia_da_saida(identifier).motivo(texto, referencias=conhecidas)
+    def _fontes_desconhecidas(self, identifier, bruto):
+        """The [fonte:…] of a delivery that the conversation does not know, for the flow's refusal: from the decoded strings
+        of a JSON delivery (what the model meant), or from the text as it came."""
+        conhecidas = self._fontes_conhecidas(identifier)
+        for texto in reversed(travas_conversa.textos_da_entrega(bruto)):
+            desconhecidas = travas_conversa.fontes_desconhecidas(texto, conhecidas)
+            if desconhecidas:
+                return desconhecidas
+        return []
+
+    def _descartar(self, identifier, item):
+        """A message that cites a source this conversation does not know is not shown, and the round goes on (B1 of the
+        Coruja on f826f90; the Maestro's decision). The screen gets ``mensagem_descartada`` with the message's ``item``, the
+        same of its ``delta`` and ``resposta`` events, and the ``rodada``, never a text: it takes off the card and what of
+        the message already came in pieces. No trava_acionada: no question was barred, and only a held round leaves one (the
+        Coruja's condition for the merge)."""
+        log.warning('Camada e: mensagem com fonte que a conversa não conhece, não mostrada.')
+        self._evento_ou_aviso(identifier, 'mensagem_descartada', {'item': item,
+                                                                  'rodada': self.contexts[identifier]['meta'].get('rodada')})
 
     def _saida_em_fluxo(self, identifier, item, delta):
         """The streamed message goes to the screen only checked, and only up to its last whole word (a trigger split
@@ -1821,9 +1846,15 @@ class Conversas:
         if ctx.get('retida'):
             return
         em_fluxo = ctx.setdefault('saida_em_fluxo', {}).setdefault(item, {'texto': '', 'enviado': 0})
+        if em_fluxo.get('descartada'):  # B1: nothing more of it goes; the whole message is still checked at its end
+            return
         em_fluxo['texto'] += delta if isinstance(delta, str) else ''
         texto, enviado = em_fluxo['texto'], em_fluxo['enviado']
         motivo = self._motivo_da_saida(identifier, travas_conversa.janela(texto, enviado - travas_conversa.JANELA_DA_SAIDA))
+        if motivo == 'fonte_inexistente':
+            em_fluxo['descartada'] = True
+            self._descartar(identifier, item)
+            return
         if motivo:
             self._reter(identifier, motivo, 'mensagem', bruto=texto)
             return
@@ -2293,7 +2324,7 @@ class Conversas:
             ctx['cancel_usuario'] = False
             ctx['busy'] = True
             ctx['causa'] = None
-            for chave in ('retida', 'recusa_do_provedor', 'saida_em_fluxo'):  # item 13, camada e: state of one execution
+            for chave in ('retida', 'recusa_do_provedor', 'saida_em_fluxo', 'recusas_de_fonte'):  # item 13, camada e: state of one execution
                 ctx.pop(chave, None)
             ctx['turn_result'] = None
             meta['retomadas'] = meta.get('retomadas', 0) + 1
@@ -2458,13 +2489,25 @@ class Conversas:
             if ctx['pipeline'].stage == 'comparacao' and stage == 'sintese':
                 stage = 'comparacao'
             # Item 13, camada e: the delivery is checked before the pipeline reads it, so nothing of it is published,
-            # quoted in a notice or shown. Held, it stays as it came, and the round stops.
-            motivo = next(filter(None, (self._motivo_da_saida(identifier, texto)
-                                        for texto in travas_conversa.textos_da_entrega(args.get('texto')))), None)
+            # quoted in a notice or shown. Held, it stays as it came, and the round stops. Every text of it is checked (as it
+            # came and decoded), and what holds wins over a source the conversation does not know.
+            motivos = {self._motivo_da_saida(identifier, texto) for texto in travas_conversa.textos_da_entrega(args.get('texto'))}
+            motivo = next((m for m in travas_conversa.MOTIVOS_DA_SAIDA if m in motivos and m != 'fonte_inexistente'), None)
+            desconhecidas = ()
+            if motivo is None and 'fonte_inexistente' in motivos:
+                # B1 of the Coruja on f826f90, decided by the Maestro: the round goes on. The flow refuses the delivery
+                # with its own message, and the model corrects it in the same stage, with no trava_acionada; the stage's
+                # third delivery with a source the conversation does not know is held, and that one leaves the event.
+                recusas = ctx.setdefault('recusas_de_fonte', {})
+                recusas[ctx['pipeline'].stage] = recusas.get(ctx['pipeline'].stage, 0) + 1
+                if recusas[ctx['pipeline'].stage] >= travas_conversa.TETO_DE_FONTE_DESCONHECIDA:
+                    motivo = 'fonte_inexistente'
+                else:
+                    desconhecidas = self._fontes_desconhecidas(identifier, args.get('texto'))
             if motivo:
                 self._reter(identifier, motivo, 'etapa', etapa=stage, bruto=args.get('texto'))
                 raise ValueError(travas_conversa.ENTREGA_RETIDA)
-            result = ctx['pipeline'].submit(stage, args.get('texto'))
+            result = ctx['pipeline'].submit(stage, args.get('texto'), fontes_desconhecidas=desconhecidas)
             result['arquivo'] = str((run / result['arquivo']).relative_to(self.root))
         else:
             raise ValueError('Ação não autorizada.')
