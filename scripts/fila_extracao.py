@@ -457,6 +457,8 @@ class _Executor:
 LEITURA_LOCAL = '.leitura_'  # + "<pid>_<id>": the private folder of one read of the local mode
 TROCA_ESPERA = 0.5  # seconds the coordinator tries again to move a private folder Windows refuses to move (B1)
 REMOCAO_ESPERA = 10.0  # seconds a read given up tries again to remove its own private folder (A1)
+SOBRA_AVISO = 60.0  # a private folder left over this long: one warning in the log, and the sweep slows down (N1, 52d24d65)
+SOBRA_ESPERA = 30.0  # seconds between sweeps after that
 
 
 class _ExecutorLocal(_Executor):
@@ -495,7 +497,10 @@ class _ExecutorLocal(_Executor):
         if self.abandonado or self.fila._parar:  # given up: nothing of this read is kept, nothing is sent
             # Windows refuses to delete a file another program holds (an editor): tried again for a while; what is still
             # there after it is no longer live, and the coordinator's sweep removes it (A1 of the Coruja on 153401b5).
-            self.fila._soltar_privado(privado, REMOCAO_ESPERA)
+            if not self.fila._soltar_privado(privado, REMOCAO_ESPERA):
+                # Still there (held longer than the wait): the coordinator may have stopped meanwhile; called back, it
+                # sweeps the folder and does not stop while it is left (R1 of the Coruja on 52d24d65).
+                self.fila.iniciar()
             return
         self.fila._eventos.put(('msg', self, {**mensagem, 'privado': str(privado)}))
 
@@ -588,6 +593,8 @@ class Fila:
         self._executores = []
         self._locais = []  # extraction threads of the local mode
         self._sobras = False  # a private folder no live read has is still on disk: the coordinator does not stop (R1)
+        self._sobras_desde = None
+        self._sobras_avisadas = False
         self._privadas = set()  # names of the private folders of the local reads not yet handled (A1 of the Coruja on 153401b5)
         self._varrido = 0.0
         self._trava_recepcao = threading.Lock()
@@ -867,14 +874,16 @@ class Fila:
             if not self._dono.tentar():
                 return bool(pendentes(self.root))  # another Mesa coordinates; take over if it dies
             self._recuperar()
-        if time.monotonic() - self._varrido > 1.0:
+        if time.monotonic() - self._varrido > self._intervalo_da_varredura():
             self._varrer()
         self._prazos()
         self._despachar()
         self._publicar_prontos()
         self._gravar_atrasados()
         trabalho = bool(self._lotes) or any(e.tarefa for e in self._executores)
-        if not trabalho:
+        if not trabalho and not self._sobras:
+            # While a private folder is left over the coordinator keeps the queue: letting it go made every turn take it
+            # again and redo the whole recovery, twice a second (N1 of the Coruja on 52d24d65).
             self._dono.soltar()
         return trabalho
 
@@ -974,7 +983,7 @@ class Fila:
                 estado['estado'], mudou = 'processando', True  # files went back to the queue: read them first
             if mudou:
                 self._gravar(reg)
-        self._sobras = sobras  # R1 of the Coruja on 140697c3: the coordinator does not stop while one is left
+        self._marcar_sobras(sobras)  # R1 of the Coruja on 140697c3: the coordinator does not stop while one is left
         self._varrido = time.monotonic()
 
     def _ja_publicado(self, reg) -> bool:
@@ -1031,7 +1040,25 @@ class Fila:
             if pasta.name not in vivas:
                 _remover(pasta)
                 sobras = sobras or pasta.exists()
+        self._marcar_sobras(sobras)
+
+    def _marcar_sobras(self, sobras):
+        """Whether a private folder is left over; after SOBRA_AVISO, one warning (N1 of the Coruja on 52d24d65)."""
+        if not sobras:
+            self._sobras_desde, self._sobras_avisadas = None, False
+        elif self._sobras_desde is None:
+            self._sobras_desde = time.monotonic()
+        elif not self._sobras_avisadas and time.monotonic() - self._sobras_desde > SOBRA_AVISO:
+            self._sobras_avisadas = True
+            log.warning('Fila de extração: uma pasta privada de leitura não sai há mais de %.0f s (outro programa segura um '
+                        'arquivo dela?); nova tentativa a cada %.0f s.', SOBRA_AVISO, SOBRA_ESPERA)
         self._sobras = sobras
+
+    def _intervalo_da_varredura(self) -> float:
+        """1 s; 30 s while only a long left-over folder keeps the coordinator up (N1 of the Coruja on 52d24d65)."""
+        if self._sobras_avisadas and not self._lotes:
+            return SOBRA_ESPERA
+        return 1.0
 
     def _soltar_privado(self, privado, prazo=0.0) -> bool:
         """Remove a read's private folder, trying again for ``prazo`` seconds, and forget it: what is still there is left
@@ -1134,9 +1161,10 @@ class Fila:
             except OSError as exc:
                 # The file never stays "extraindo" without a reader (B1 of the Coruja on 153401b5): it goes back to the queue,
                 # once, as a read that did not finish; the type and the errno to the log, never the path.
-                log.warning('Fila de extração: o resultado do arquivo %s do lote %s não foi guardado (%s); o arquivo volta '
-                            'à fila.', indice, lote, _tipo_e_errno(exc))
                 self._tentativa_perdida(reg, indice, 'A leitura terminou, mas a cópia de trabalho não pôde ser guardada.')
+                volta = reg['estado']['arquivos'][indice]['estado'] == 'enfileirado'  # N2 of the Coruja on 52d24d65
+                log.warning('Fila de extração: o resultado do arquivo %s do lote %s não foi guardado (%s); %s', indice, lote,
+                            _tipo_e_errno(exc), 'o arquivo volta à fila.' if volta else 'o arquivo fica em falha.')
                 self._gravar(reg)
                 return
             extracao = (mensagem['resultado'] or {}).get('estado')
