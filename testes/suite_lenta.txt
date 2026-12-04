@@ -29,3 +29,6 @@ test_regua_openai
 # Varredura de queda (Viga, critério 2 do lançamento): a Mesa de verdade morta em 8 pontos de uma pergunta e retomada
 # por outra; reabre interrompida, sem trava, conclui, gasto certo; cerca de 40 s.
 test_varredura_queda
+# Bateria das travas nos dois fluxos do I4 (Trilho, 04/12): legado e mesa no mesmo processo, provedor simulado, sem rede. São duas vezes o
+# executor (na B7 da Sonda, executor e conteúdo da bateria levaram 194 s no fluxo de sempre), mais as rodadas antigas (29 s medidos).
+test_travas_fluxos
