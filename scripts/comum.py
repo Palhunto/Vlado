@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 import time
+import weakref
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -355,7 +356,9 @@ def _fsync_pasta(pasta):
 DURAVEL, CORRENTE, NOVO = 'duravel', 'corrente', 'novo'
 _PENDENTES = set()  # NOVO files written since their folder's last closing point (absolute paths)
 _TRAVA_PENDENTES = threading.Lock()
-_TRAVAS_DE_FECHO = {}  # N2: one per folder or file whose closing points must not cross (absolute paths)
+# N2: one per folder or file whose closing points must not cross (absolute paths). Weak: a lock lives while someone holds
+# or waits on it, and a round deleted, or closed long ago, leaves no entry behind (V2 of the Tranca, 04/12/2026).
+_TRAVAS_DE_FECHO = weakref.WeakValueDictionary()
 _TRAVA_DAS_TRAVAS = threading.Lock()
 
 
@@ -366,7 +369,10 @@ def trava_de_fecho(path):
     accepted. Held from the flush to the copy, the copy left on the disk is the newest one. Reentrant."""
     chave = os.path.abspath(path)
     with _TRAVA_DAS_TRAVAS:
-        return _TRAVAS_DE_FECHO.setdefault(chave, threading.RLock())
+        trava = _TRAVAS_DE_FECHO.get(chave)
+        if trava is None:
+            trava = _TRAVAS_DE_FECHO[chave] = threading.RLock()
+        return trava
 
 
 def pendente_de_fecho(path):

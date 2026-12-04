@@ -754,8 +754,11 @@ class Conversas:
         """Drop idle conversations from memory (CONF-03): unused for OCIOSO_CONTEXTO, and the least
         recently used past MAXIMO_CONTEXTOS. ``manter`` is the one being used now. Caller holds the lock."""
         agora_ = time.monotonic()
+        # A conversation with a tool call still running stays (V5 of the Tranca, measured 04/12/2026: the context left with
+        # the call in course, which then wrote into a context nobody had any more, or into a second one loaded meanwhile).
         livres = sorted((ctx.get('uso', 0), ctx.get('usado_em', 0.0), ident)
-                        for ident, ctx in self.contexts.items() if ident != manter and self._descartavel(ctx))
+                        for ident, ctx in self.contexts.items() if ident != manter and self._descartavel(ctx)
+                        and (ctx['meta'].get('caso'), ident) not in self.ferramentas)
         excesso = len(self.contexts) - MAXIMO_CONTEXTOS
         for _, usado_em, ident in livres:
             if excesso > 0 or agora_ - usado_em > OCIOSO_CONTEXTO:
@@ -768,16 +771,18 @@ class Conversas:
             _atomico(self._path(identifier) / 'conversa.json', _bytes(self.contexts[identifier]['meta']),
                      classe=comum.CORRENTE, com_trava=True)  # every conversation waits with it: 1 s at most (comum)
 
-    def _fechar(self, identifier):
+    def _fechar(self, identifier, ctx=None):
         """A closing point of the conversation (its question frozen, a stage accepted, the end): the round's new files reach
         the disk, then the durable copies of conversa.json, of the flow's state and of the API history. Never with the
         manager's lock held (its fsyncs would hold every conversation): called under it, it runs in a thread of its own.
         A conversation deleted for good meanwhile has nothing left to close: no failure line for the files that left."""
         if self.lock._is_owned():
-            threading.Thread(target=self._fechar, args=(identifier,), daemon=True).start()
+            # The context goes with the thread: dropped from memory while idle before the thread starts, the closing point
+            # of the end of the execution was skipped (V1 of the Tranca, 04/12/2026).
+            threading.Thread(target=self._fechar, args=(identifier, self.contexts.get(identifier)), daemon=True).start()
             return
         with self.lock:
-            ctx = self.contexts.get(identifier)
+            ctx = ctx if ctx is not None else self.contexts.get(identifier)
             if ctx is None:
                 return
             trava = ctx.setdefault('trava_fecho', threading.Lock())
@@ -1773,11 +1778,13 @@ class Conversas:
                     self._finish(identifier, 'erro')
             return
         identifier = self._find_thread(params.get('threadId'))
-        if identifier is None:
+        # The conversation may leave the manager between the search and this look (V6 of the Tranca, measured 04/12/2026: a
+        # bare KeyError, which the provider's layer swallowed, or gave the model as the tool's failure, with the id).
+        ctx = self.contexts.get(identifier) if identifier is not None else None
+        if ctx is None:
             if 'id' in message:
                 threading.Thread(target=self._reject_unknown, args=(message,), daemon=True).start()
             return
-        ctx = self.contexts[identifier]
         if 'id' in message:
             threading.Thread(target=self._request, args=(identifier, message), daemon=True).start()
         elif method == 'turn/started':
@@ -2262,14 +2269,14 @@ class Conversas:
                 if result.get('estado') == 'etapa_validada':
                     answer['fecho'] = True  # N4: the API history is copied to the disk with this answer, not at the turn's end
                 self._presente(identifier)  # deleted since the call left the count: what it read does not go to the model
-            except ConversaAusente:
+            except (ConversaAusente, comum.RodadaAusente):  # V4 of the Tranca: the round deleted for good meanwhile, too
                 answer = self._descartar_chamada(identifier)
             except Exception as exc:
                 with self.lock:  # the conversation does not leave the manager between this look and the notice
                     ctx = self.contexts.get(identifier)
                     if ctx is not None and not ctx.get('retida'):  # item 13, camada e: the round's end says it
-                        self._event(identifier, 'aviso',
-                                    registrar_falha(exc, publica='Falha ao executar a ferramenta de consulta.'))
+                        self._aviso_sem_levantar(identifier, registrar_falha(
+                            exc, publica='Falha ao executar a ferramenta de consulta.'))
                 if ctx is None:  # the call failed late and the conversation is gone: no notice to write, and no error
                     answer = self._descartar_chamada(identifier, exc)
                 else:
@@ -2284,8 +2291,17 @@ class Conversas:
         # Only consultar_acervo exists; any other server request widens nothing and is refused.
         with self.lock:
             if identifier in self.contexts:  # a conversation that left the manager has no place for the notice
-                self._event(identifier, 'aviso', {'mensagem': f'Solicitação não suportada recusada: {seguro(method)}'})
+                self._aviso_sem_levantar(identifier, {'mensagem': f'Solicitação não suportada recusada: {seguro(method)}'})
         self._reject_unknown(message)
+
+    def _aviso_sem_levantar(self, identifier, dados):
+        """A notice of the provider's request thread, which must answer the provider whatever happens: a notice that cannot
+        be written (eventos.jsonl on a full disk) killed the thread with no answer, and the turn waited for the tool until
+        ESPERA_FERRAMENTA (V3 of the Tranca, measured 04/12/2026: 300 s). It goes to the server's log, type and errno only."""
+        try:
+            self._event(identifier, 'aviso', dados)
+        except Exception as exc:  # noqa: BLE001
+            log.warning('Conversa %s: aviso da ferramenta não gravado (%s).', identifier, comum.descrever_excecao(exc))
 
     @staticmethod
     def _recibo(run, nome, ignorar):
@@ -2669,7 +2685,8 @@ class Conversas:
         except comum.RodadaAusente:
             log.warning('A rodada %s não existe mais (apagada durante a ferramenta): a saída da ferramenta foi descartada.',
                         run.name)
-            return result, images
+            # Nothing of it goes to the model either (V4 of the Tranca, 04/12/2026): _request discards the call.
+            raise
         with self.lock:
             if action != 'guardar' and result.get('estado') != 'erro_consulta':
                 ctx['pipeline'].observed(action)
