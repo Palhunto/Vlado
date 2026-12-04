@@ -183,3 +183,10 @@ test('as chaves de cada folha fecham: uma chave a mais faz o navegador descartar
     assert.equal(nivel, 0, `${nome}: chave sem fechar`);
   }
 });
+
+test('o "?" da ajuda é um círculo de 24 px: o mínimo de 44 dos botões não o estica (o alvo de 44 vem do ::after)', () => {
+  const folha = ler('componentes_o3.css');
+  const regra = /\.ajuda-botao\{([^}]*)\}/.exec(folha)?.[1] || '';
+  for (const medida of ['width:24px', 'height:24px', 'min-width:24px', 'min-height:24px']) assert.ok(regra.split(';').includes(medida), medida);
+  assert.match(folha, /\.ajuda-botao::after\{content:"";position:absolute;inset:-10px\}/);
+});
