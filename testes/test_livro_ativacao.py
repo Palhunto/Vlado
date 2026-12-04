@@ -44,6 +44,10 @@ class Base(unittest.TestCase):
         self.pendente = mock.patch.object(ativacao, '_pendente_do_caso', return_value=ativacao.NAO)
         self.pendente.start()
         self.addCleanup(self.pendente.stop)
+        # A passada pergunta por todas as apurações de uma vez; aqui cada resposta é a do falso acima, e o teste que o troca dirige também a passada.
+        self.pendentes = mock.patch.object(ativacao, '_pendentes_dos_casos', lambda root, casos: {c: ativacao._pendente_do_caso(root, c) for c in casos})
+        self.pendentes.start()
+        self.addCleanup(self.pendentes.stop)
         (self.root / 'casos' / CASO).mkdir(parents=True)
 
     def pastas_de(self, nome):
@@ -512,8 +516,9 @@ class AdaptadorDoApagamentoTest(Base):
     """R6: ``apagamento.pendente_do_caso`` responde ``sim``, ``nao`` ou ``nao_sei`` e lança ``TypeError`` se usada como booleano."""
 
     def sem_falso(self):
-        self.pendente.stop()
-        self.addCleanup(self.pendente.start)
+        for falso in (self.pendente, self.pendentes):
+            falso.stop()
+            self.addCleanup(falso.start)
 
     def test_sem_a_funcao_o_adaptador_fecha_e_avisa_uma_vez(self):
         self.sem_falso()
@@ -538,6 +543,46 @@ class AdaptadorDoApagamentoTest(Base):
                     mock.patch.object(apagamento, 'pendente_do_caso', return_value=Resposta(texto), create=True):
                 resposta = ativacao._pendente_do_caso(self.root, CASO)
             self.assertEqual((resposta, type(resposta)), (texto, str))
+
+    def test_a_pergunta_de_todas_as_apuracoes_compara_cada_resposta_e_a_que_falta_fecha(self):
+        """Pedido da Tranca: cada resposta de ``pendente_dos_casos`` é comparada com sim, nao e nao_sei, nunca usada como booleano; a apuração sem
+        resposta vale ``sim``; um valor desconhecido fecha só a sua apuração e vai ao log."""
+        self.sem_falso()
+        import apagamento
+
+        class Resposta(str):  # como a do apagamento: sem valor de verdade
+            def __bool__(self):
+                raise TypeError('compare com SIM, NAO ou NAO_SEI')
+        respostas = {'a': Resposta('sim'), 'b': Resposta('nao'), 'c': Resposta('nao_sei'), 'd': 'talvez'}
+        with mock.patch.object(apagamento, 'pendente_dos_casos', return_value=respostas, create=True), \
+                self.assertLogs('vlado.livro', 'ERROR') as erro:
+            obtidas = ativacao._pendentes_dos_casos(self.root, ['a', 'b', 'c', 'd', 'e'])
+        self.assertEqual(obtidas, {'a': 'sim', 'b': 'nao', 'c': 'nao_sei', 'd': 'sim', 'e': 'sim'})
+        self.assertEqual({type(v) for v in obtidas.values()}, {str})
+        self.assertEqual(len(erro.output), 1, erro.output)
+        self.assertIn('apagamento.pendente_dos_casos', erro.output[0])
+
+    def test_a_pergunta_de_todas_as_apuracoes_que_lanca_ou_nao_devolve_dicionario_fecha_todas(self):
+        self.sem_falso()
+        import apagamento
+        for nome, efeito in (('lança', {'side_effect': RuntimeError('x')}), ('lista', {'return_value': ['nao']}), ('None', {'return_value': None})):
+            with self.subTest(resposta=nome), mock.patch.object(apagamento, 'pendente_dos_casos', create=True, **efeito), \
+                    self.assertLogs('vlado.livro', 'ERROR') as erro:
+                self.assertEqual(ativacao._pendentes_dos_casos(self.root, [CASO, 'beta']), {CASO: 'sim', 'beta': 'sim'})
+            self.assertIn('apagamento.pendente_dos_casos', erro.output[0])
+
+    def test_sem_a_pergunta_de_todas_as_apuracoes_pergunta_uma_a_uma(self):
+        self.sem_falso()
+        import apagamento
+        perguntas = []
+
+        def pendente_do_caso(root, caso):
+            perguntas.append(caso)
+            return ativacao.NAO
+        with mock.patch.object(apagamento, 'pendente_dos_casos', None, create=True), \
+                mock.patch.object(apagamento, 'pendente_do_caso', pendente_do_caso, create=True):
+            self.assertEqual(ativacao._pendentes_dos_casos(self.root, [CASO, 'beta']), {CASO: 'nao', 'beta': 'nao'})
+        self.assertEqual(perguntas, [CASO, 'beta'])
 
     def com_a_funcao_de_verdade(self):
         """Sem o falso do Base: ``apagamento.pendente_do_caso`` de verdade, com as pastas em disco. Pulado enquanto a função não existe (no merge, o
@@ -677,21 +722,29 @@ class TresRespostasTest(Base):
             self.assertEqual(ativacao.estado_do_caso(self.root, CASO)['estado'], 'ativo')
         self.assertIn('apagamento_incerto', ativacao.ESTADOS_QUE_FECHAM)
 
-    def test_a_passada_pergunta_uma_vez_por_apuracao_e_a_ativacao_usa_a_resposta(self):
-        """Aviso da Tranca: cada pergunta pode ler a lixeira (até cerca de 0,25 s com ela negada no Windows). Antes, a ativação perguntava de novo."""
+    def test_a_passada_pergunta_uma_vez_por_todas_as_apuracoes_e_a_ativacao_usa_a_resposta(self):
+        """Pedido da Tranca: UMA chamada a ``pendente_dos_casos`` antes do laço (cada pergunta pode ler a lixeira, até cerca de 0,25 s com ela negada no
+        Windows). Nem a passada nem a ativação perguntam caso a caso."""
         (self.root / 'casos' / 'beta').mkdir()
-        self.pendente.stop()
-        self.addCleanup(self.pendente.start)
+        for falso in (self.pendente, self.pendentes):
+            falso.stop()
+            self.addCleanup(falso.start)
         import apagamento
-        perguntas = []
+        todas, uma_a_uma = [], []
+
+        def pendente_dos_casos(root, casos):
+            todas.append(sorted(casos))
+            return {caso: ativacao.NAO for caso in casos}
 
         def pendente_do_caso(root, caso):
-            perguntas.append(caso)
+            uma_a_uma.append(caso)
             return ativacao.NAO
-        with mock.patch.object(apagamento, 'pendente_do_caso', pendente_do_caso, create=True):
+        with mock.patch.object(apagamento, 'pendente_dos_casos', pendente_dos_casos, create=True), \
+                mock.patch.object(apagamento, 'pendente_do_caso', pendente_do_caso, create=True):
             resumo = ativacao.passada_da_subida(self.root, retomado={})
         self.assertEqual(resumo['ativados'], 2)
-        self.assertEqual(sorted(perguntas), [CASO, 'beta'])
+        self.assertEqual(todas, [sorted([CASO, 'beta'])])
+        self.assertEqual(uma_a_uma, [])
 
     def test_o_estado_ve_o_que_falta_antes_de_perguntar(self):
         """O apagamento grava o manifesto antes de tirar qualquer coisa: perguntando depois de ver, o livro que some porque um apagamento começou no

@@ -32,8 +32,9 @@ como booleano: o adaptador a compara com cada uma e devolve o texto. Sem a funç
 o nome da função. ``sim`` fecha sempre (``em_apagamento``; a ativação é recusada). ``nao_sei`` vale ``nao`` na criação, na primeira passada e para o operador; no estado do
 caso, o caso com ficha e livro batendo segue ``ativo``, e o caso sem ficha depois da primeira passada fica ``apagamento_incerto`` (fecha). Quem pergunta porque algo falta
 pergunta **depois** de ver que falta (o apagamento grava o manifesto antes de tirar qualquer coisa): o estado do caso lê a ficha e o livro antes de perguntar. Cada pergunta
-pode ler a lixeira (quando algo espera sem apuração conhecida; com a lixeira negada no Windows, até cerca de 0,25 s): a passada pergunta uma vez por apuração e leva a
-resposta à ativação, sem perguntar de novo.
+pode ler a lixeira (quando algo espera sem apuração conhecida; com a lixeira negada no Windows, até cerca de 0,25 s): a passada pergunta **uma vez por todas** as apurações
+(``apagamento.pendente_dos_casos``, uma leitura só; a apuração sem resposta vale ``sim``) e leva a resposta de cada uma à ativação, sem perguntar de novo. A resposta é de
+um instante e vale para a passada porque ela segura a trava do cadastro, que apagar e retomar também pegam: nenhum apagamento começa nem é desfeito no meio.
 """
 from __future__ import annotations
 
@@ -98,13 +99,40 @@ def _pendente_do_caso(root: Path, caso: str) -> str:
     except Exception as erro:  # noqa: BLE001 - a função promete não lançar: se lançar, fecha e vai ao log
         log.error('Livro de registros: apagamento.pendente_do_caso lançou %s; o caso fica fechado («sim»).', type(erro).__name__)
         return SIM
+    return _como_texto(resposta, 'pendente_do_caso')
+
+
+def _como_texto(resposta, funcao: str) -> str:
+    """A resposta de ``apagamento.<funcao>`` comparada com ``SIM``, ``NAO`` e ``NAO_SEI`` pela comparação do próprio ``str``: nenhum valor de verdade dela é
+    pedido. Valor desconhecido: ``SIM`` (fecha), e o log diz o nome da função."""
     if isinstance(resposta, str):
         for valor in (SIM, NAO, NAO_SEI):
-            if str.__eq__(resposta, valor) is True:  # a comparação do próprio str: nenhum valor de verdade da resposta é pedido
+            if str.__eq__(resposta, valor) is True:
                 return valor
-    log.error('Livro de registros: apagamento.pendente_do_caso respondeu um valor desconhecido (%s); o caso fica fechado («sim»).',
-              type(resposta).__name__)
+    log.error('Livro de registros: apagamento.%s respondeu um valor desconhecido (%s); o caso fica fechado («sim»).', funcao, type(resposta).__name__)
     return SIM
+
+
+def _pendentes_dos_casos(root: Path, casos: list) -> dict:
+    """``_pendente_do_caso`` de várias apurações com **uma** pergunta a ``apagamento.pendente_dos_casos`` (a lixeira e o registro de apagamentos são lidos
+    no máximo uma vez, para quantas forem). Cada resposta passa por ``_como_texto``; a apuração sem resposta vale ``SIM`` (o contrato da função). Sem a
+    função, pergunta uma a uma; se ela lança ou não devolve um dicionário, ``SIM`` para todas (fecha), e o log diz o nome da função. A resposta é de um
+    instante: vale para quem segura a trava do cadastro, como a passada. Nunca lança."""
+    try:
+        import apagamento
+        funcao = getattr(apagamento, 'pendente_dos_casos', None)
+    except Exception:  # noqa: BLE001 - _pendente_do_caso diz no log por que o módulo não carrega, e fecha
+        funcao = None
+    if funcao is None:
+        return {caso: _pendente_do_caso(root, caso) for caso in casos}
+    try:
+        respostas = funcao(root, list(casos))
+        obtidas = [(caso, respostas.get(caso, SIM)) for caso in casos]
+    except Exception as erro:  # noqa: BLE001 - a função promete não lançar e devolver um dicionário: se não, fecha todas e vai ao log
+        log.error('Livro de registros: apagamento.pendente_dos_casos lançou ou não devolveu um dicionário (%s); todas as apurações ficam fechadas («sim»).',
+                  type(erro).__name__)
+        return {caso: SIM for caso in casos}
+    return {caso: _como_texto(resposta, 'pendente_dos_casos') for caso, resposta in obtidas}
 
 
 def _bytes(valor: dict) -> bytes:
@@ -355,9 +383,11 @@ def passada_da_subida(root: Path, retomado) -> dict:
     resumo = {'rodou': True, 'primeira': primeira, 'ativados': 0, 'em_apagamento': 0, 'falhas': 0,
               'pendencias': {'confirmadas': 0, 'abandonadas': 0, 'pendentes': 0, 'falhas': 0}}
     erros = set()
-    for caso in _casos_no_disco(root):
+    casos = _casos_no_disco(root)
+    pendentes = _pendentes_dos_casos(root, casos)  # uma pergunta por todas, que vale porque a passada segura a trava do cadastro
+    for caso in casos:
         try:
-            pendente = _pendente_do_caso(root, caso)  # uma pergunta por apuração: cada uma pode ler a lixeira (aviso da Tranca)
+            pendente = pendentes.get(caso, SIM)
             if pendente == SIM:
                 resumo['em_apagamento'] += 1
                 continue
