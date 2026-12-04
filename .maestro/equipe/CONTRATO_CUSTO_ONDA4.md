@@ -143,7 +143,7 @@ etapa que o perfil não conhece (a comparação da continuidade) conta a pergunt
 pergunta usaria na mesma etapa; um registro sem etapa (de antes do modelo por etapa) só vale para uma pergunta com um
 modelo só. A chamada estimada (P94) fica fora.
 
-**Sem o perfil** (`perfil_estimativa: null` em `configuracao.json`), volta a conta de antes: de `estimativa_minima_tokens`
+**Sem o perfil** (`orcamento.perfil_estimativa: null` em `configuracao.json`), volta a conta de antes: de `estimativa_minima_tokens`
 (sem cache) a `estimativa_tipica_tokens` (`{"entrada": 600000, "fracao_cache": 0.9, "saida": 8000}`, medida antes do
 MESA.md em `docs/VERIFICACAO.md` l. 20, 35 e 51), R$ 1,10 a 1,40 no Sonnet 5.5. Nos modelos de duas faixas essa conta vai
 pela faixa alta (P101 c): R$ 1,98 a 2,57 no GPT Sol. A estimativa mínima da recusa antes de começar
