@@ -867,7 +867,9 @@ class Conversas:
                 try:
                     metas.append(ler_conversa(p.parent)[0])
                 except comum.Danificado as exc:  # only this case's own damaged conversation stops the management
-                    if _conversa_no_caso(self.root, case, p.parent.name):
+                    # ... of a part of it. The whole case goes to the trash with it, by the case's index (the Maestro's
+                    # decision on the Tranca's apagamento-fecho, 04/12), as the deletion already treats it.
+                    if tipo != 'caso' and _conversa_no_caso(self.root, case, p.parent.name):
                         raise ValueError('Uma conversa desta apuração está danificada e sem ponto salvo legível; '
                                          'nada foi alterado.') from exc
             metas = [m for m in metas if m.get('caso') == case]

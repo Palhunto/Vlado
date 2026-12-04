@@ -675,6 +675,27 @@ class ConversaDanificadaTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'queda de energia'):
             self.manager._get(self.ids[1])
 
+    def test_com_uma_conversa_danificada_so_a_apuracao_inteira_vai_a_lixeira(self):
+        """The Maestro's decision on the Tranca's apagamento-fecho (04/12): a damaged conversation without a readable copy
+        stops moving a part of its case to the trash (nothing changes), but not the whole case: the damaged one goes with it
+        by the case's index."""
+        import lixeira
+        comum.escrever_json(self.root / 'casos' / 'catalogo.json',
+                            {'casos': [{'id': 'caso_a', 'titulo': 'Caso sintético', 'manifesto': 'casos/caso_a/manifesto.json',
+                                        'exemplo': False, 'documentos': 0}]})
+        (self.root / 'casos' / 'caso_a').mkdir(parents=True)
+        zerar(self.ruim)
+        with self.assertLogs('vlado.conversas', 'WARNING'):
+            self.manager.listar('caso_a', None)  # the damaged one is seen once, as the screen does
+        with self.assertRaisesRegex(ValueError, 'danificada e sem ponto salvo'):
+            self.manager.gerenciar('excluir', {'tipo': 'conversa', 'caso': 'caso_a', 'conversa': self.ids[0]})
+        self.assertEqual(lixeira.ativos(self.root), [])  # nothing changed
+        resposta = self.manager.gerenciar('excluir', {'tipo': 'caso', 'caso': 'caso_a'})
+        self.assertEqual((resposta['estado'], resposta['item']['tipo'], resposta['item']['caso']), ('excluido', 'caso', 'caso_a'))
+        self.assertTrue(lixeira.excluido(self.root, 'caso_a', conversa=self.ids[1]))  # the damaged one goes with the case
+        with self.assertRaises(ValueError):  # the case is in the trash: nothing of it is managed any more
+            self.manager.gerenciar('excluir', {'tipo': 'conversa', 'caso': 'caso_a', 'conversa': self.ids[0]})
+
     def test_zerada_com_fecho_volta_do_fecho_e_so_quem_abre_a_regrava(self):
         comum.gravar_fecho(self.ruim, self.ruim.read_bytes())
         zerar(self.ruim)
