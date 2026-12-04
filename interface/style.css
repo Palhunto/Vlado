@@ -2428,7 +2428,6 @@ html{scroll-padding-top:calc(var(--faixa-ambiente) + 96px)}
   .tempo-data-cartao-dia{font-size:var(--text-base);font-weight:600}
   .tempo-fonte{max-width:none}
 }
-}
 /* Analysis boards (analise.js): comparator, verifiable table, relationship map. */
 .comparar-form{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) auto;gap:var(--espaco-3);align-items:end;margin:var(--espaco-4) 0}
 .comparar-resumo{font-weight:700}

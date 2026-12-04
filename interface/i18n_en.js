@@ -2089,6 +2089,7 @@ window.VLADO_I18N_EN = {
     "Diferença calculada ({operacao}): {diferenca} {unidade}": "Computed difference ({operacao}): {diferenca} {unidade}",
     "Os textos são idênticos.": "The texts are identical.",
     "{n} diferenças · semelhança de {s}%": "{n} differences · {s}% similar",
+    "1 diferença · semelhança de {s}%": "1 difference · {s}% similar",
     "Há mais diferenças do que as mostradas. Compare trechos menores.": "There are more differences than shown. Compare smaller passages.",
     "{doc}: páginas sem texto ({p}) não entram na comparação; confira no original.": "{doc}: pages without text ({p}) are not compared; check the original.",
     "Comparador": "Comparator",

@@ -58,7 +58,8 @@
   function resultadoComparacao(dados, nomes) {
     const caixa = element('div', undefined, 'comparar-resultado');
     caixa.setAttribute('aria-live', 'polite');
-    caixa.append(element('p', dados.identicos ? t('Os textos são idênticos.') : t('{n} diferenças · semelhança de {s}%', {n: dados.total_alteracoes ?? dados.alteracoes.length, s: Math.round((dados.semelhanca || 0) * 100)}), 'comparar-resumo'),
+    const n = dados.total_alteracoes ?? dados.alteracoes.length, s = Math.round((dados.semelhanca || 0) * 100);
+    caixa.append(element('p', dados.identicos ? t('Os textos são idênticos.') : n === 1 ? t('1 diferença · semelhança de {s}%', {s}) : t('{n} diferenças · semelhança de {s}%', {n, s}), 'comparar-resumo'),
       element('p', t(dados.aviso || ''), 'small quadro-aviso'));
     if (dados.truncado) caixa.append(element('p', t('Há mais diferenças do que as mostradas. Compare trechos menores.'), 'notice'));
     for (const lado of ['a', 'b']) if (dados[lado]?.paginas_sem_texto?.length) caixa.append(element('p', t('{doc}: páginas sem texto ({p}) não entram na comparação; confira no original.', {doc: nomes[lado], p: dados[lado].paginas_sem_texto.join(', ')}), 'notice'));

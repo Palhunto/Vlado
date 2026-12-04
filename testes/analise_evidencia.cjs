@@ -85,9 +85,19 @@ test('comparador destaca a diferença com o contexto dos dois lados, sem rótulo
   assert.equal(alt.querySelector('ins').textContent, 'R$ 10.937.500,00.');
   assert.equal(alt.querySelectorAll('.comparar-contexto').length, 2, 'linha anterior nos dois lados');
   assert.match(alt.textContent, /linha 6/);
+  assert.equal(painel.querySelector('.comparar-resumo').textContent, '1 diferença · semelhança de 80%', 'uma diferença no singular');
   assert.match(alt.textContent, /Diferença calculada \(b - a\): 2\.187\.500 R\$/);
   assert.match(painel.textContent, /páginas sem texto \(3\)/);
   assert.doesNotMatch(painel.textContent, /fraude|culpa|irregular/i);
+});
+
+test('comparador: duas ou mais diferenças no plural', async () => {
+  const antes = COMPARACAO.total_alteracoes; COMPARACAO.total_alteracoes = 3;
+  try {
+    const m = mesa(); const painel = await aba(m, 'comparador');
+    painel.querySelector('form').requestSubmit(); await m.esperar(8);
+    assert.equal(painel.querySelector('.comparar-resumo').textContent, '3 diferenças · semelhança de 80%');
+  } finally { COMPARACAO.total_alteracoes = antes; }
 });
 
 test('tabela conferível: fonte da célula no foco, célula corrigida marcada e navegação por setas', async () => {
