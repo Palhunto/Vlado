@@ -528,9 +528,43 @@ def custo_da_rodada(run: Path, *, sem_estimativa=False, pares=False):
     return micro, modelos
 
 
+def _chamada_do_classificador(root, run: Path):
+    """The scope classifier's call of the round's question (item 13, camada c), as the round's record keeps it
+    (``registro.json``, ``escopo.classificador``: the model, the reais billed and the tokens), in the form of the calls of
+    ``custo_por_etapa``, at the stage ``classificador``. None when the question did not call it (the "Enviar mesmo assim", a
+    round from before the item 13) or the record cannot be read. Reais that cannot be read count nothing, as in the calls'
+    records; the tier is the one the price table gives its tokens, as when it was billed."""
+    try:
+        chamada = (ler_json(Path(run) / 'registro.json').get('escopo') or {}).get('classificador')
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(chamada, dict) or not isinstance(chamada.get('modelo'), str):
+        return None
+    tokens = uso_normalizado(chamada.get('tokens') if isinstance(chamada.get('tokens'), dict) else {})
+    gasto = {}
+    try:
+        reais = Decimal(str(chamada.get('custo_brl')))
+        if reais.is_finite() and reais >= 0:
+            gasto['micro_brl'] = int((reais * MICRO).to_integral_value(ROUND_HALF_UP))
+    except ArithmeticError:  # decimal.InvalidOperation: not a number
+        pass
+    try:
+        valor = preco(root, chamada['modelo'])[1]
+        if valor is not None:
+            gasto['faixa'] = faixa(valor, tokens)[1]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return {'modelo': chamada['modelo'], 'gasto': gasto, 'etapa': 'classificador', 'tokens': tokens}
+
+
 def custo_por_etapa(root, run: Path) -> dict:
     """The cost report of a round with a model per stage: per stage, its models, calls, reais and calls in the high tier;
     and each change of model, with what it cost MORE than staying on one model. Unreadable records are left out.
+
+    The scope classifier's call (item 13, camada c) is out of the choice per stage (always the cheapest model), but it is
+    a call of the question, billed like the others: it counts too, as the stage ``classificador``, first (it is the first
+    call, before the round), from the round's record (``_chamada_do_classificador``). It is no change of model: its prompt
+    is its own and has no cache, so the round's first call had nothing of it to read.
 
     How the change is priced. The first call of the new model reads nothing from the cache and writes what it sends
     (``tokens_gravados``). Without the change it would read part of that from the cache and write the rest. How much is not
@@ -554,7 +588,8 @@ def custo_por_etapa(root, run: Path) -> dict:
                          'etapa': registro.get('etapa') if isinstance(registro.get('etapa'), str) else None,
                          'tokens': uso_normalizado(registro.get('uso') if isinstance(registro.get('uso'), dict) else {})})
     etapas, trocas = {}, []
-    for c in chamadas:
+    classificador = _chamada_do_classificador(root, run)
+    for c in ([classificador] if classificador else []) + chamadas:  # the changes below see only the round's calls
         micro = c['gasto'].get('micro_brl') if type(c['gasto'].get('micro_brl')) is int and c['gasto']['micro_brl'] >= 0 else 0
         dados = etapas.setdefault(c['etapa'] or 'sem_etapa', {'modelos': [], 'chamadas': 0, 'micro_brl': 0, 'chamadas_faixa_alta': 0})
         if c['modelo'] not in dados['modelos']:

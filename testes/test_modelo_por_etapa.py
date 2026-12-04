@@ -2,6 +2,7 @@
 
 Provedor simulado e cliente simulado da régua; sem rede, sem chave real, sem chamada paga.
 """
+from decimal import Decimal
 import json
 from pathlib import Path
 import sys
@@ -167,7 +168,8 @@ class PerguntaTest(unittest.TestCase):
 
         def guardar(root, run):
             relatorio = por_etapa_original(root, run)
-            relatorios.append((relatorio, ler_json(run / 'saidas/codex_execucao.json') if (run / 'saidas/codex_execucao.json').exists() else None))
+            relatorios.append((relatorio, ler_json(run / 'saidas/codex_execucao.json') if (run / 'saidas/codex_execucao.json').exists() else None,
+                               ler_json(run / 'registro.json').get('escopo')))
             return relatorio
         evento = base.codex_apuracao.Conversas._event
 
@@ -185,13 +187,18 @@ class PerguntaTest(unittest.TestCase):
         modelos = {}
         for c in medida['chamadas']:
             modelos.setdefault(c['etapa'], set()).add(c['modelo'])
-        self.assertEqual(modelos, {'inventario': {HAIKU}, 'plano': {HAIKU}, 'busca': {HAIKU}, 'geracao_inicial': {SONNET},
-                                   'revisao': {SONNET}, 'sintese': {SONNET}})
+        # The scope classifier (item 13, camada c) is out of the choice per stage: the cheapest model, before the round.
+        self.assertEqual(modelos, {'classificador': {HAIKU}, 'inventario': {HAIKU}, 'plano': {HAIKU}, 'busca': {HAIKU},
+                                   'geracao_inicial': {SONNET}, 'revisao': {SONNET}, 'sintese': {SONNET}})
         self.assertEqual(escopos[0]['modelos_por_etapa'], C)
         self.assertEqual(len(relatorios), 1)
-        relatorio = relatorios[0][0]
+        relatorio, _, escopo = relatorios[0]
+        # Every call of the question in the report, each in its stage, the classifier's too, at the reais the round recorded.
         self.assertEqual({e: d['modelos'] for e, d in relatorio['etapas'].items()},
                          {e: sorted(m) for e, m in modelos.items()})
+        self.assertEqual(relatorio['etapas']['classificador'], {'modelos': [HAIKU], 'chamadas': 1, 'chamadas_faixa_alta': 0,
+                                                                'micro_brl': int(Decimal(escopo['classificador']['custo_brl']) * 1000000)})
+        self.assertGreater(relatorio['etapas']['classificador']['micro_brl'], 0)
         [troca] = relatorio['trocas']
         self.assertEqual((troca['etapa'], troca['de'], troca['para']), ('geracao_inicial', HAIKU, SONNET))
         primeira = next(c for c in medida['chamadas'] if c['etapa'] == 'geracao_inicial')
@@ -199,8 +206,10 @@ class PerguntaTest(unittest.TestCase):
         self.assertEqual(primeira['prefixo_estavel'], 0)  # the new model read nothing: everything was written again
         # Without the change it would read what the call before had in its prompt, and write only the rest.
         anterior = medida['chamadas'][medida['chamadas'].index(primeira) - 1]
-        # Estimated from this round's turns of stage on one model (inventario > plano > busca, geracao > revisao > sintese).
-        mesmas = [(c['tokens']['lido'], c['tokens']['lido'] + c['tokens']['gravado']) for a, c in zip(medida['chamadas'], medida['chamadas'][1:])
+        # Estimated from this round's turns of stage on one model (inventario > plano > busca, geracao > revisao > sintese); the
+        # classifier's call, before the round and with no cache, is not one of them.
+        rodada = [c for c in medida['chamadas'] if c['etapa'] != 'classificador']
+        mesmas = [(c['tokens']['lido'], c['tokens']['lido'] + c['tokens']['gravado']) for a, c in zip(rodada, rodada[1:])
                   if c['etapa'] != a['etapa'] and c['modelo'] == a['modelo']]
         self.assertEqual(len(mesmas), 4)
         prompt = primeira['tokens']['lido'] + primeira['tokens']['gravado']
@@ -214,7 +223,11 @@ class PerguntaTest(unittest.TestCase):
 
     def test_sem_modelo_por_etapa_nada_muda_nem_aparece(self):
         medida, relatorios, escopos = self.rodar(None)
-        self.assertEqual({c['modelo'] for c in medida['chamadas']}, {SONNET})
+        modelos = {}
+        for c in medida['chamadas']:
+            modelos.setdefault(c['etapa'], set()).add(c['modelo'])
+        # Only the six stages: the scope classifier (item 13, camada c) is out of the choice per stage.
+        self.assertEqual({e: m for e, m in modelos.items() if e != 'classificador'}, dict.fromkeys(fluxo_codex.ETAPAS, {SONNET}))
         self.assertEqual(relatorios, [])
         self.assertNotIn('modelos_por_etapa', escopos[0])
 
@@ -341,6 +354,42 @@ class RelatorioTest(unittest.TestCase):
         # The one turn of stage on one model read 800 of 1000: without the change, 8000 of these 10000 would be read. At the Haiku's
         # low tier, 8000 x (0.125 - 0.01) per million, at 5.5 reais.
         self.assertEqual((troca['tokens_que_leria_sem_troca'], troca['base'], troca['micro_brl_a_mais']), (8000, 'viradas_sem_troca', 5060))
+
+    def test_o_classificador_conta_na_etapa_dele_e_fica_fora_das_trocas(self):
+        """Item 13: the scope classifier's call, before the round, counts from the round's record, first, at the reais it was
+        billed. The round's first call, on another model, is no change: the classifier's prompt is its own, with no cache."""
+        classificador = {'modelo': HAIKU, 'categoria': 'apuracao', 'custo_brl': '0.001234',
+                         'tokens': {'entrada_sem_cache': 300, 'saida': 2}}
+        with tempfile.TemporaryDirectory() as pasta:
+            run = Path(pasta) / 'execucoes/c/R001'
+            (run / 'saidas').mkdir(parents=True)
+            escrever_json(run / 'saidas/api_uso_0001.json', {'etapa': 'inventario', 'modelo': SONNET, 'uso': {'cache_escrita_5m': 1000},
+                                                              'custo': {'micro_brl': 5, 'cambio_brl_por_usd': '5.5'}})
+
+            def relatorio(escopo):
+                escrever_json(run / 'registro.json', {'rodada': 'R001', 'escopo': escopo})
+                return custo.custo_por_etapa(ROOT, run)
+            feito = relatorio({'sinal_da_porta': False, 'classificador': classificador})
+            self.assertEqual(list(feito['etapas']), ['classificador', 'inventario'])
+            self.assertEqual(feito['etapas']['classificador'], {'modelos': [HAIKU], 'chamadas': 1, 'micro_brl': 1234,
+                                                                'chamadas_faixa_alta': 0})
+            self.assertEqual(feito['trocas'], [])
+            # The tier is the one the table gives its tokens (the Haiku's high one starts above 100 thousand). Reais that cannot be
+            # read count nothing, and the call still counts.
+            alta = relatorio({'classificador': {**classificador, 'tokens': {'entrada_sem_cache': 100001, 'saida': 2}}})
+            self.assertEqual(alta['etapas']['classificador']['chamadas_faixa_alta'], 1)
+            for ruim in ('x', '-0.000001', 'NaN', None):
+                with self.subTest(custo_brl=ruim):
+                    self.assertEqual(relatorio({'classificador': {**classificador, 'custo_brl': ruim}})['etapas']['classificador'],
+                                     {'modelos': [HAIKU], 'chamadas': 1, 'micro_brl': 0, 'chamadas_faixa_alta': 0})
+            # A question that did not call it ("Enviar mesmo assim"), a record without its model, one that cannot be read: no
+            # such stage.
+            for escopo in ({'sinal_da_porta': False, 'enviada_apos_trava': {'id': 'trava-sintetica', 'categoria': 'fora_do_escopo'}},
+                           {'classificador': {**classificador, 'modelo': None}}, {'classificador': 'x'}, None, 'x'):
+                with self.subTest(escopo=escopo):
+                    self.assertEqual(list(relatorio(escopo)['etapas']), ['inventario'])
+            (run / 'registro.json').write_text('{', encoding='utf-8')
+            self.assertEqual(list(custo.custo_por_etapa(ROOT, run)['etapas']), ['inventario'])
 
 
 if __name__ == '__main__':
