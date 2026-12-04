@@ -56,3 +56,26 @@ Branch `entrega-intercept`. Tudo com dados sintéticos; nenhum dado de reportage
 O verificador de projeto confere a integridade dos prompts e o estado inicial do catálogo. Os testes automatizados usam dados sintéticos e um runtime simulado. Veja os comandos em [README.md](../README.md). O `INSTALAR_NO_NOTEBOOK.md` citado antes não existe mais; a instalação está na seção Instalação do README.
 
 A cópia de migração de 13/11/2026 passou na integridade inicial, em 165 testes automatizados e na abertura HTTP com catálogo vazio, sem iniciar o modelo. O ensaio usou o Python disponível na estação de preparação. Instalação e login na estação de destino precisam ser verificados após a transferência.
+
+## Medida sem API: a instrução da Mesa (`prompts/MESA.md`, T3; item 0b da Onda 4), 04/12/2026
+
+Medida **sem chamar API nenhuma**, numa cópia de `lancamento/integracao-crunch` em 365324e, com `python scripts/medir_instrucoes_mesa.py` (e `--json`). O script monta de verdade o que a Mesa mandaria ao modelo em cada etapa, numa rodada temporária, nos dois modos. **Antes** é o legado: `AGENTS.md`, `prompts/FLUXO_COMPLETO.md` e `README.md` inteiros. **Depois** são os blocos do `MESA.md`. Nada do projeto é gravado, e esta seção não usa número de rodada paga.
+
+- **Parte fixa por chamada** (a instrução de sistema e a descrição da ferramenta): de 60.664 para 8.434 caracteres, 86,1% a menos (cerca de 17.333 para 2.410 tokens).
+- **Parte fixa por pergunta** (22 chamadas), com `claude-sonnet-5-5` e os preços de `precos_modelos.json`:
+  - sem cache: de US$ 0,76 para US$ 0,11;
+  - com cache (uma escrita e as demais leituras): de US$ 0,106 para US$ 0,015.
+- **Os turnos de cada etapa crescem**, porque o formato da etapa saiu do Python e vai no turno (`mesa:controle` e `mesa:formato:<etapa>`). A síntese vai de 1,5 mil para 9,5 mil caracteres (tabela abaixo).
+- **Limites:**
+  - os tokens são estimados por caracteres (3,5 por token, faixa de 3,0 a 4,0). A contagem exata depende do tokenizador e só sai pela API de contagem, que não foi chamada;
+  - os dados das etapas anteriores ficam fora da comparação, porque crescem igual nos dois modos;
+  - o custo inteiro de uma pergunta (a saída, os dados das etapas, as ferramentas chamadas) não foi medido. Isso pede uma rodada paga, que é decisão do dono.
+
+| Turno | Antes (caracteres) | Depois (caracteres) |
+|---|---|---|
+| inventário | 940 | 1.547 |
+| plano | 947 | 969 |
+| busca | 988 | 2.585 |
+| geração inicial | 1.747 | 1.892 |
+| revisão | 1.687 | 3.625 |
+| síntese | 1.502 | 9.542 |
