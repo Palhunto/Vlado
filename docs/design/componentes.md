@@ -782,6 +782,8 @@ Cabeçalho: o do celular do canvas (60 px: "Abrir menu", "Apuração" sobre o no
 
 **De 720 a 1023 px** (decidido pelo Maestro em 04/12/2026): "Configurações", Idioma, Tema e Sair também ficam na gaveta; Ajuda continua no cabeçalho. Com os cinco botões na linha, o seletor "Apuração" ficava com 55 px até perto de 800 px.
 
+**Aviso do rascunho** (decidido pelo Maestro em 04/12/2026): a partir de 1280 px, na linha do cabeçalho, como antes; abaixo disso, numa faixa pendurada sob o cabeçalho, alinhada à direita, sem mudar a altura dele. Na linha, o seletor "Apuração" ficava com 76 px em 1024 e sumia em 375.
+
 Prova: Visão geral e Minha conta a 320, 375 e 430 px, nos dois temas, com um nome de apuração longo, e a gaveta aberta a 375 px.
 
 **Conferir achado, 390.** Coluna única: título de 28 px com o progresso, caixa "Sua pergunta", lista de achados. No achado aberto, as ações ficam empilhadas em botões de 48 px de largura cheia, nesta ordem: "Ver o trecho no original" (secundário), "Confere com o original" (principal), "Precisa de ajuste" (secundário), "Sem suporte" (recusa).
