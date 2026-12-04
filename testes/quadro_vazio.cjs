@@ -53,6 +53,13 @@ for (const [aba, titulo, criar, formulario] of CASOS) {
   });
 }
 
+test('linha do tempo vazia e sem filtro: o estado vazio vem sem filtros, legenda, nota nem contagem acima', async () => {
+  const m = montar(); await abrirAba(m, 'tempo');
+  const painel = m.$('quadros-tempo');
+  assert.ok(painel.querySelector('.estado-bloco'));
+  for (const seletor of ['.tempo-filtro', '.tempo-como-ler', '.quadro-aviso', '.quadro-conta']) assert.equal(painel.querySelector(seletor), null, seletor);
+});
+
 test('linha do tempo: sem análise na apuração não há de onde ligar evidência, então só "Fazer uma pergunta"', async () => {
   const m = montar({rodadas: []}); await abrirAba(m, 'tempo');
   assert.deepEqual(acoes(m.$('quadros-tempo')).map(texto), ['Fazer uma pergunta']);

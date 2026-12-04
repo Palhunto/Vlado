@@ -503,7 +503,7 @@ Onde: Linha do tempo. Conteúdo com preenchimento 28 40; painel de filtros de 36
 | Ocupado | esqueleto de três cartões | derivado de W11 (regra 2) |
 | Erro | não se aplica ao evento; falha ao carregar a lista usa o bloco de erro do serviço | derivado |
 | Desabilitado | não se aplica | — |
-| Vazio | "Nenhum acontecimento com data ainda", com "Adicionar acontecimento" e "Fazer uma pergunta"; com filtro ligado, "Nenhum acontecimento com esses tipos de data" e "Mostrar tudo" ([textos](#estados-vazios)) | derivado de W11 (regra 1) |
+| Vazio | "Nenhum acontecimento com data ainda", com "Adicionar acontecimento" e "Fazer uma pergunta", sem filtros, legenda, nota nem contagem acima (nada registrado nem sugerido); com filtro ligado, "Nenhum acontecimento com esses tipos de data" e "Mostrar tudo" ([textos](#estados-vazios)) | derivado de W11 (regra 1) |
 
 **Painel de filtros e resumo** (`<aside aria-label="Filtros e resumo">`): largura 360, fundo `--theme-surface`, borda esquerda 1 px `--theme-line`, preenchimento 28 24, intervalo de 20.
 

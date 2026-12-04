@@ -32,13 +32,13 @@ const hip = (id, situacao) => ({id, enunciado: `Hipótese ${id}`, situacao, cond
 
 const FONTE_HUMANA = {referencia: referencia(3), papel: 'suporte', suporte: 'sustentado', natureza: 'declaracao_documental', justificativa: 'Conferida por pessoa.', documento_id: 'D001', estado: 'conferida',
   evidencia: {documento: {nome: 'edital.pdf'}, trecho: 'Edital publicado.', localizador: {pagina_pdf: 2, legivel: 'D001 · p. 2'}}, localizador: {legivel: 'D001 · p. 2'}};
-function montar({sugestoes, quando = {}, permissao = true, listarFalha = false, confirmarFalha = null, comFonte = false, vazio = false, semCandidatos, idioma = 'pt'} = {}) {
+function montar({sugestoes, quando = {}, permissao = true, listarFalha = false, confirmarFalha = null, comFonte = false, vazio = false, filtroSemItens = false, semCandidatos, idioma = 'pt'} = {}) {
   const estado = sugestoes.map(s => ({...s}));
   const m = criarMesa({scripts: [...PILHA, 'quadros.js', 'sugestoes.js', 'analise.js', 'indicador_salvamento.js'], desktop: true, idioma,
     api: (operacao, dados) => {
       if (operacao === 'mapa-ver') return vazio ? {...MAPA, entidades: []} : MAPA;
       if (operacao === 'linha-tempo-listar') return {caso: 'alpha', total: 2, divergencias: [], fontes_indisponiveis: [], divergentes: [], tipos_data: TIPOS, aviso: '',
-        entradas: vazio ? [] : [entrada('T1', 'fato', '2025-02-10', 'dia'), entrada('T2', 'fato', '2025-06-01', 'dia')].map(e => (comFonte && e.evento_id === 'T1' ? {...e, fonte_da_data: FONTE_HUMANA} : e))};
+        entradas: vazio || (filtroSemItens && dados.tipos) ? [] : [entrada('T1', 'fato', '2025-02-10', 'dia'), entrada('T2', 'fato', '2025-06-01', 'dia')].map(e => (comFonte && e.evento_id === 'T1' ? {...e, fonte_da_data: FONTE_HUMANA} : e))};
       if (operacao === 'hipoteses-quadro') return {caso: 'alpha', total: 2, divergentes: [], aviso: '', hipoteses: vazio ? [] : [hip('H1', 'sustentada'), hip('H2', 'em_aberto')]};
       if (operacao === 'sugestoes-listar') {
         if (listarFalha) throw Object.assign(new Error('Operação desconhecida.'), {result: {erro: 'Operação desconhecida.', codigo: 'operacao_desconhecida'}});
@@ -390,7 +390,7 @@ test('o motivo só aparece com o quadro vazio de sugestões: com sugestão abert
   const aberta = montar({sugestoes: [PESSOA()], vazio: true, semCandidatos: sem}); await abrirAba(aberta, 'mapa'); assert.equal(linha(aberta, 'mapa').length, 0);
   const descartada = montar({sugestoes: [{...PESSOA(), estado: 'descartada'}], vazio: true, semCandidatos: sem}); await abrirAba(descartada, 'mapa'); assert.equal(linha(descartada, 'mapa').length, 0);
   for (const aba of ['mapa', 'hipoteses', 'tempo']) { const cheio = montar({sugestoes: [], semCandidatos: sem}); await abrirAba(cheio, aba); assert.equal(linha(cheio, aba).length, 0, `${aba} com itens`); }
-  const filtrado = montar({sugestoes: [], vazio: true, semCandidatos: sem}); await abrirAba(filtrado, 'tempo');
+  const filtrado = montar({sugestoes: [], filtroSemItens: true, semCandidatos: sem}); await abrirAba(filtrado, 'tempo');
   const caixa = filtrado.$('quadros-tempo').querySelector('#tempo-tipo-fato'); caixa.checked = true; caixa.dispatchEvent(new Evento('change', {bubbles: true})); await espera(filtrado);
   assert.match(texto(filtrado.$('quadros-tempo')), /Nenhum acontecimento tem os tipos de data escolhidos/, 'o filtro valeu');
   assert.equal(linha(filtrado, 'tempo').length, 0, 'com filtro de tipos a mensagem é outra: o motivo não se aplica');

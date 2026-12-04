@@ -534,7 +534,7 @@ window.Quadros = (() => {
   const anoDe = data => String(data.valor).slice(0, 4);
   let tipos = null, escolhidos = null;
   // Filtro por tipo de data (componentes.md#linha-do-tempo): "Tudo" fica ligado enquanto nenhum tipo foi escolhido e os tipos ficam desligados;
-  // ligar um tipo desliga "Tudo"; desligar o último volta a "Tudo". As pílulas ficam sempre à vista, no celular também.
+  // ligar um tipo desliga "Tudo"; desligar o último volta a "Tudo". Com a linha preenchida ou filtrada as pílulas ficam sempre à vista, no celular também.
   function filtro(painel, casoId, carregar) {
     const campo = element('fieldset', undefined, 'tempo-filtro');
     campo.append(element('legend', t('Tipos de data')));
@@ -691,7 +691,8 @@ window.Quadros = (() => {
     const conta = element('p', undefined, 'small quadro-conta');
     conta.append(t(reais === 1 ? '{n} acontecimento' : '{n} acontecimentos', {n: reais}));
     if (S.abertas.length) conta.append(element('span', Q.sugestoes.contagemTexto(S.abertas.length), 'quadro-conta-sugestoes'));
-    const corpo = [...(novo ? [novo] : []), filtro(painel, casoId, carregar), comoLer(S.abertas.length > 0), element('p', t(dados.aviso || ''), 'small quadro-aviso'), conta];
+    // Sem nada na linha (nem sugestão aberta) e sem filtro ligado não há o que filtrar, ler nem contar: o estado vazio vem primeiro.
+    const corpo = vazioSemFiltro ? [] : [...(novo ? [novo] : []), filtro(painel, casoId, carregar), comoLer(S.abertas.length > 0), element('p', t(dados.aviso || ''), 'small quadro-aviso'), conta];
     if (!entradas.length) corpo.push(escolhidos ? Q.estado(element('div'), 'vazio', t('Nenhum acontecimento tem os tipos de data escolhidos.'), {titulo: t('Nenhum acontecimento com esses tipos de data'), acao: {rotulo: t('Mostrar tudo'), aoClicar: () => { escolhidos = null; carregar(painel, casoId); }}})
       : Q.estado(element('div'), 'vazio', t('A linha do tempo reúne os acontecimentos datados que os documentos registram.'), {titulo: t('Nenhum acontecimento com data ainda'), acao: primeiro ? [{no: primeiro}, {...Q.perguntar(), secundaria: true}] : Q.perguntar()}));
     else {
