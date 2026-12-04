@@ -379,10 +379,13 @@ def _conversa(root: Path, identificador, conversas=None) -> dict | None:
     ``codex_apuracao.ler_conversa``, a mesma leitura da lista, da exportação e do apagamento: a conversa que uma queda de
     energia zerou vale pelo último fecho (só lê, A8 da Tranca: quem a abre a regrava), e a que não se lê de jeito nenhum,
     nem pelo fecho, dá None, e o pedido é recusado. Pelos dois caminhos, as mesmas conferências e o mesmo resultado; uma
-    leitura só por pedido (R3 da Coruja no 496e431)."""
+    leitura só por pedido (R3 da Coruja no 496e431). Da memória, só com a pasta da conversa no lugar (um is_dir, sem abrir
+    o arquivo): a que saiu do disco sem passar pelo gerenciador é recusada como pelo disco (R1 da Coruja no eeee2886)."""
     if not isinstance(identificador, str) or not ID_CONVERSA.fullmatch(identificador):
         return None
     meta = _carregada(conversas, identificador)
+    if meta is not None and not _no_lugar(Path(root) / 'conversas' / identificador):
+        return None
     if meta is None:
         from codex_apuracao import ler_conversa  # adiado, como as outras leituras do módulo da conversa aqui: ele é pesado
         try:
@@ -401,14 +404,23 @@ def _carregada(conversas, identificador: str) -> dict | None:
     Sem a trava do gerenciador, de propósito: o portão nunca esperou por ela, e ela fica presa por segundos numa gestão ou
     num apagamento. Basta para o que se lê aqui: ``id``, ``caso`` e ``dono`` entram na memória com a conversa (ao abri-la,
     depois de conferido o ``id``; ao criá-la, prontos antes de ela entrar) e não mudam mais, e cada consulta a um
-    dicionário é uma operação só. O apagamento definitivo tira a conversa da memória (sob a trava, depois de tirá-la do
-    lugar): entre uma coisa e outra a memória ainda responde, como antes respondia a leitura do disco feita um instante
-    antes de ela sair do lugar; o pedido que passa aqui não acha a conversa adiante."""
+    dicionário é uma operação só. O apagamento definitivo tira a conversa do lugar e depois da memória (sob a trava), mas
+    quem tira a pasta do disco sem passar pelo gerenciador (o apagamento do exemplo na exclusão da conta) não a tira da
+    memória: por isso ``_conversa`` confere também que a pasta existe (``_no_lugar``), e sem ela a memória não responde."""
     contextos = getattr(conversas, 'contexts', None)
     if not isinstance(contextos, dict):
         return None
     contexto = contextos.get(identificador)
     return contexto.get('meta') if isinstance(contexto, dict) else None
+
+
+def _no_lugar(pasta: Path) -> bool:
+    """A pasta da conversa existe: um stat, sem abrir arquivo nenhum (a troca do conversa.json não é segurada). O que não
+    se consegue conferir conta como fora do lugar, e o pedido é recusado, como pelo disco."""
+    try:
+        return pasta.is_dir()
+    except OSError:
+        return False
 
 
 def _item_da_lixeira(root: Path, identificador) -> dict | None:

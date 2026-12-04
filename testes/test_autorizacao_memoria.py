@@ -138,6 +138,21 @@ class MemoriaEDiscoTest(DuasRedacoes):
         self.assertEqual(recusas[0], recusas[1])
         self.assertEqual((recusas[0][0], recusas[0][1], recusas[0][3]), ('recusa', 400, 'conversa_indisponivel'))
 
+    def test_a_que_saiu_do_disco_sem_o_gerenciador_nao_responde_pela_memoria(self):
+        """A cena da sonda da Coruja (R1 no eeee2886): a pasta da conversa sai do disco sem passar pelo gerenciador (como no
+        apagamento do exemplo na exclusão da conta) e a conversa continua na memória dele. Antes, quem alcançava a apuração
+        recebia o acesso e, no servidor, o evento guardado, onde o disco dava 400. Agora a memória só responde com a pasta no
+        lugar (um is_dir, sem abrir o arquivo), e os dois caminhos recusam igual, para todo papel."""
+        conversa = self.conversas['equipe_a']
+        shutil.rmtree(self.root / 'conversas' / conversa)
+        self.assertIn(conversa, self.manager.contexts)  # ninguém avisou o gerenciador
+        with mock.patch.object(codex_apuracao, 'ler_conversa', wraps=codex_apuracao.ler_conversa) as leitura:
+            da_memoria = {login: self.desfecho(login, 'codex-eventos', {'conversa': conversa}, self.manager) for login in LOGINS}
+        leitura.assert_not_called()  # pela memória, o arquivo nunca é aberto: basta a pasta não estar lá
+        do_disco = {login: self.desfecho(login, 'codex-eventos', {'conversa': conversa}, None) for login in LOGINS}
+        self.assertEqual(da_memoria, do_disco)
+        self.assertEqual({(d[0], d[1], d[3]) for d in da_memoria.values()}, {('recusa', 400, 'conversa_indisponivel')})
+
 
 class ServidorTest(unittest.TestCase):
     """O servidor entrega ao portão o gerenciador dele: a conversa que alguém abriu é lida da memória."""
