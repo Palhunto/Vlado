@@ -23,7 +23,9 @@ Antes de tudo, em cada árvore: o provedor da pasta de dados, cada modelo na lis
 provedor presente (só se ela existe, como o servidor a acharia; o valor não é lido aqui). Nada é gasto se algo falhar.
 Cada configuração vira uma conversa nova, que congela os seus modelos por etapa (o ajuste global da instalação não muda). O teto
 é conferido ANTES de cada chamada: atingido, a chamada seguinte não sai, a rodada para e o lote também (a última chamada pode
-passar do teto pelo próprio valor). Recusa ou erro de uma rodada ficam anotados e o lote segue. A chamada da OpenAI cortada depois
+passar do teto pelo próprio valor). A chamada do classificador de escopo (item 13), antes da rodada, passa pelo teto como as
+outras; o custo da configuração soma o que a rodada gravou dela, e os modelos da linha são os da rodada. Recusa ou erro de uma rodada
+ficam anotados e o lote segue, e também a pergunta que o classificador barra (recusada antes). A chamada da OpenAI cortada depois
 do primeiro evento não tem uso (P94): entra no teto pela estimativa do produto contada pelo lado caro (a entrada a 3 caracteres
 por token, toda como gravação de cache, na faixa alta do modelo, e a saída pelo teto da chamada), e a linha e a tabela dizem "inclui
 estimativa, pelo lado caro"; o registro do produto fica como a P94 decidiu. Uma resposta sem uso, ou com tudo zero, para o lote (uma chamada de verdade sempre tem entrada). O nome datado
@@ -234,7 +236,8 @@ class ProvedorComTeto:
     error with its usage (P95): it is added before the error goes up. An OpenAI call cut after its first event reports no
     usage but carries the product's estimate (P94): it is added by the estimate at its dearest (``_lado_caro``, never less than
     the product records), and the round says so. Any other failure or answer whose usage is not known, or only in part, stops the
-    batch: the ceiling cannot be held without knowing what was spent."""
+    batch: the ceiling cannot be held without knowing what was spent. The scope classifier's call (item 13, camada c), before the
+    round, is paid like the others and goes through the ceiling the same way (``classificar``)."""
 
     def __init__(self, provedor, teto):
         self.provedor, self.teto = provedor, teto
@@ -244,9 +247,16 @@ class ProvedorComTeto:
             teto.tentativas_do_sdk = 'desligadas'
 
     def gerar(self, **pedido):
+        return self._pelo_teto(self.provedor.gerar, pedido)
+
+    def classificar(self, **pedido):
+        return self._pelo_teto(self.provedor.classificar, pedido)
+
+    def _pelo_teto(self, chamar, pedido):
+        """One call of the provider: the ceiling checked before it, and what it cost added after it (or the batch stopped)."""
         self.teto.antes()
         try:
-            resposta = self.provedor.gerar(**pedido)
+            resposta = chamar(**pedido)
         except ErroIA as erro:
             if not self._estimada(erro, pedido):
                 if not _sem_uso(getattr(erro, 'uso', None)):
@@ -315,6 +325,19 @@ def custo_por_etapa(root, run):
     return {'etapas': etapas, 'trocas': []}
 
 
+def _classificador_gravado(run) -> int:
+    """Micro-reais of the scope classifier's call (item 13, camada c), before the round, as the round's record keeps it
+    (``registro.json``, ``escopo.classificador.custo_brl``, the reais it was billed); 0 without it (a tree from before the item
+    13, the "Enviar mesmo assim") or when it cannot be read. Read from the record, and not from the tree's report, because the
+    report of another tree may not count it."""
+    try:
+        escopo = comum.ler_json(Path(run) / 'registro.json').get('escopo') or {}
+        reais = Decimal(str((escopo.get('classificador') or {}).get('custo_brl')))
+    except (OSError, ValueError, AttributeError, ArithmeticError):
+        return 0
+    return int((reais * 1_000_000).to_integral_value(ROUND_HALF_UP)) if reais.is_finite() and reais >= 0 else 0
+
+
 def _aguardar(manager, identificador, espera):
     limite = time.monotonic() + espera
     cursor = 0
@@ -337,9 +360,14 @@ def rodar_uma(root, caso, pergunta, nome, por_etapa, criar_provedor, classe, sai
     manager = codex_apuracao.Conversas(root, fabrica)
     try:
         try:
-            identificador = manager.perguntar({'caso': caso, 'pergunta': pergunta})['conversa']
+            resposta = manager.perguntar({'caso': caso, 'pergunta': pergunta})
         except (ValueError, ErroIA) as exc:
             return {**linha, 'estado': 'recusada_antes', 'motivo': str(exc)[:500]}
+        if 'conversa' not in resposta:  # the scope classifier kept the question out (item 13, camada c): no round to wait for
+            categoria = (resposta.get('trava') or {}).get('categoria')
+            return {**linha, 'estado': 'recusada_antes',
+                    'motivo': f'o classificador de escopo não deixou a pergunta seguir ({categoria}); a chamada dele está no gasto do lote'}
+        identificador = resposta['conversa']
         conversa = _aguardar(manager, identificador, espera)
         ctx = manager.contexts[identificador]
         run = ctx.get('run')
@@ -349,7 +377,10 @@ def rodar_uma(root, caso, pergunta, nome, por_etapa, criar_provedor, classe, sai
                      mesa=ctx['meta'].get('instrucoes'))  # what the round froze from the prompts of its data folder
         if run:
             micro, modelos = custo.custo_da_rodada(run)
-            linha.update(custo_micro_brl=micro, modelos=sorted(modelos), por_etapa=custo_por_etapa(root, run))
+            # The scope classifier's call (item 13), before the round, is paid and in the ceiling: the configuration's cost has it
+            # too, as the round recorded it. The models stay the round's: the classifier is out of the choice per stage.
+            linha.update(custo_micro_brl=micro + _classificador_gravado(run), modelos=sorted(modelos),
+                         por_etapa=custo_por_etapa(root, run))
             if (run / 'saidas').is_dir():
                 try:
                     shutil.copytree(run / 'saidas', saida / nome / 'saidas')

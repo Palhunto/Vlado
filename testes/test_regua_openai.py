@@ -2,7 +2,8 @@
 
 Sem rede, sem chave, sem chamada paga. O que se prova: a pergunta inteira passa pelo adaptador da OpenAI e é publicada; cada uso
 gravado é o medido; o que a chamada lê é o mesmo que a linha de base mede (só o cache muda); a regra de cache (mínimo de 1.024
-tokens, prefixo exato do mesmo modelo, o novo gravado); a forma do pedido que a régua não saberia contar a faz parar.
+tokens, prefixo exato do mesmo modelo, o novo gravado); a forma do pedido que a régua não saberia contar a faz parar; o classificador
+de escopo (item 13), antes da rodada, medido como na linha de base, com o uso gravado igual ao medido.
 """
 import json
 from pathlib import Path
@@ -74,6 +75,32 @@ class FormaTest(unittest.TestCase):
             with self.subTest(p=str(p)[-120:]), self.assertRaisesRegex(AssertionError, 'Fora da régua da OpenAI'):
                 regua_openai.conferir_forma(p)
 
+    def test_o_classificador_e_a_chamada_sem_stream_com_a_forma_dele(self):
+        """Item 13: the one call the adapter makes without stream (provedor_openai.classificar), measured as the classifier and
+        answered whole, all of it uncached input; anything out of its form stops the measure."""
+        def base():
+            return {'model': SOL, 'instructions': 'x', 'input': [{'role': 'user', 'content': 'pergunta'}], 'max_output_tokens': 256,
+                    'store': False}
+        regua_openai.conferir_classificador(base())
+        for mudar in (lambda p: p.update(tools=[]), lambda p: p.update(store=True), lambda p: p.update(max_output_tokens='256'),
+                      lambda p: p['input'].append({'role': 'user', 'content': 'outra'}), lambda p: p['input'][0].update(role='assistant'),
+                      lambda p: p['input'][0].update(content=[{'type': 'input_text', 'text': 'pergunta'}])):
+            p = base()
+            mudar(p)
+            with self.subTest(p=str(p)[-120:]), self.assertRaisesRegex(AssertionError, 'Fora da régua da OpenAI: classificador'):
+                regua_openai.conferir_classificador(p)
+        cliente = regua_openai.ClienteOpenAI(regua.PERFIS['sem_recusa'])
+        resposta = cliente.responses.create(**base())
+        medida = cliente.medidor.chamadas[-1]
+        self.assertEqual((medida['etapa'], medida['modelo']), ('classificador', SOL))
+        self.assertEqual(resposta.output[0].content[0].text, regua.RESPOSTA_DO_CLASSIFICADOR)
+        detalhes = resposta.usage.input_tokens_details
+        self.assertEqual((resposta.usage.input_tokens, detalhes.cached_tokens, detalhes.cache_write_tokens, resposta.usage.output_tokens),
+                         (medida['tokens']['entrada'], 0, 0, medida['tokens']['saida']))
+        with self.assertRaisesRegex(AssertionError, 'classificador guardado'):
+            cliente.responses.create(**{**base(), 'store': True})
+        self.assertEqual(len(cliente.falhas), 1)
+
     def test_o_erro_da_ferramenta_e_as_imagens_voltam_a_forma_do_roteiro(self):
         p = self.base()
         p['input'] += [{'type': 'function_call', 'call_id': 'busca-0-0', 'name': 'consultar_acervo', 'arguments': '{"acao": "buscar"}'},
@@ -92,10 +119,11 @@ class FormaTest(unittest.TestCase):
 class PerguntaTest(unittest.TestCase):
     def test_a_pergunta_inteira_pela_openai(self):
         """Published; each recorded usage is the measured one; what each call reads is what the linha de base measures (the
-        same script, the same history): only the cache differs."""
+        same script, the same history): only the cache differs. The scope classifier (item 13) is the first call, before the
+        round, in both rulers."""
         feito = regua_openai.rodar(regua.PERFIS['sem_recusa'])
         self.assertEqual(feito['conversa']['estado'], 'concluido')
-        chamadas, usos = feito['chamadas'], feito['usos']
+        (classificador, *chamadas), usos = feito['chamadas'], feito['usos']
         self.assertEqual(len(chamadas), sum(len(c) for c in regua.PERFIS['sem_recusa']['etapas'].values()))
         for c, uso in zip(chamadas, usos):
             t = c['tokens']
@@ -107,7 +135,7 @@ class PerguntaTest(unittest.TestCase):
             self.assertNotIn('cache_escrita_30m_suposto', uso['uso'])
         self.assertEqual(chamadas[0]['tokens']['lido'], 0)
         self.assertTrue(all(c['tokens']['lido'] > 0 for c in chamadas[1:]))
-        anthropic = regua.rodar(regua.PERFIS['sem_recusa'])['chamadas']
+        classificador_anthropic, *anthropic = regua.rodar(regua.PERFIS['sem_recusa'])['chamadas']
 
         def partes(c):
             return {p: c['partes']['estavel'][p] + c['partes']['novo'][p] for p in regua.PARTES}
@@ -122,6 +150,16 @@ class PerguntaTest(unittest.TestCase):
                                    a['tokens']['lido'] + a['tokens']['gravado'] + a_mais, delta=1)
         self.assertEqual([c['tokens']['saida'] for c in chamadas], [c['tokens']['saida'] for c in anthropic])
         self.assertEqual(json.dumps([c['etapa'] for c in chamadas]), json.dumps([c['etapa'] for c in anthropic]))
+        # The classifier reads what it reads in the linha de base (its instructions and the question; the question's mark, drawn
+        # each time, has one length and stays out of the summary), on the cheapest OpenAI model of the table, the one it has; the
+        # round records the usage measured, all of it uncached input.
+        iguais = ('etapa', 'caracteres', 'partes', 'resumo_novo', 'resumo_sistema')
+        self.assertEqual({k: classificador[k] for k in iguais}, {k: classificador_anthropic[k] for k in iguais})
+        self.assertEqual((classificador['etapa'], classificador['modelo']), ('classificador', SOL))
+        gravado = feito['escopo']['classificador']
+        self.assertEqual((gravado['modelo'], gravado['categoria']), (SOL, 'apuracao'))
+        self.assertEqual((gravado['tokens']['entrada_sem_cache'], gravado['tokens']['cache_leitura'], gravado['tokens']['saida']),
+                         (classificador['tokens']['entrada'], 0, classificador['tokens']['saida']))
 
 
 if __name__ == '__main__':

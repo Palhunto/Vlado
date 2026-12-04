@@ -6,6 +6,10 @@ da prova (scripts/prova_modelos.py --simulado) com "provedor": "openai". Sem red
   chamada do roteiro e devolve eventos de stream da Responses API (texto, argumentos de ferramenta, ``response.completed`` com o uso).
 - ``MedidorOpenAI``: as mesmas partes e os mesmos caracteres por token da linha de base, com a regra de cache da OpenAI no lugar da
   da Anthropic.
+- A chamada do classificador de escopo (item 13, camada c), antes da rodada, é a única que o adaptador faz sem stream
+  (provedor_openai.ProvedorOpenAI.classificar). ``conferir_classificador`` confere a forma dela; o medidor a mede como a linha de base
+  mede a da Anthropic (a etapa ``classificador``: sem ferramentas e sem cache, tudo o que ela lê é entrada sem cache); a resposta vem
+  inteira, como a Responses API responde sem stream, com a palavra que deixa a pergunta seguir.
 
 A regra de cache, da página https://developers.openai.com/api/docs/guides/prompt-caching (lida em 03/12/2026, sem data na página),
 para o GPT-5.6 e depois (o GPT-6.1 Sol da tabela de preços): cache ligado por padrão (modo implícito, validade padrão de 30 minutos);
@@ -15,7 +19,9 @@ match"; a busca vai do ponto de corte mais longo ao mais curto; a leitura inform
 reads and excludes tokens charged as writes", e a entrada comum é input_tokens - cached_tokens - cache_write_tokens.
 SUPOSIÇÃO, não medida: os pontos de corte implícitos ficam no fim de cada item do pedido (a página não diz onde ficam no GPT-5.6 e
 depois); tudo o que a chamada traz de novo, num pedido de 1.024 tokens ou mais, é gravado; abaixo disso, nada se lê nem se grava; os
-tokens são os da linha de base (o tokenizador da OpenAI não é medido); o relógio não anda (nada expira em 30 minutos).
+tokens são os da linha de base (o tokenizador da OpenAI não é medido); o relógio não anda (nada expira em 30 minutos); o classificador
+escreve só a palavra, sem raciocínio, como na régua da Anthropic (o adaptador da OpenAI não desliga o raciocínio do modelo, e a sobra
+de max_output_tokens é para ele: a régua não a mede).
 """
 from __future__ import annotations
 
@@ -33,7 +39,24 @@ import linha_de_base as regua
 MINIMO = 1024  # tokens: the shortest prompt the cache takes (GPT-5.6 and later)
 CHAVES_DO_PEDIDO = {'model', 'input', 'max_output_tokens', 'store', 'stream', 'include', 'tools', 'instructions'}
 CHAVES_DA_FERRAMENTA = {'type', 'name', 'description', 'parameters', 'strict'}
+CHAVES_DO_CLASSIFICADOR = {'model', 'instructions', 'input', 'max_output_tokens', 'store'}  # provedor_openai.classificar
 ERRO = 'ERRO: '  # how the adapter marks a tool's failure in its output (provedor_openai._saida_ferramenta)
+
+
+def conferir_classificador(pedido):
+    """The scope classifier's request (item 13, camada c) as the OpenAI adapter sends it: anything else stops the measure."""
+    def parar(motivo):
+        raise AssertionError('Fora da régua da OpenAI: classificador ' + motivo + '. Ensine a régua antes, num commit próprio.')
+    if not isinstance(pedido, dict) or set(pedido) != CHAVES_DO_CLASSIFICADOR:
+        parar(f'com {sorted(pedido) if isinstance(pedido, dict) else type(pedido).__name__}')
+    if pedido['store'] is not False:
+        parar('guardado (store)')
+    if type(pedido['max_output_tokens']) is not int or not isinstance(pedido['model'], str) or not isinstance(pedido['instructions'], str):
+        parar('com max_output_tokens, modelo ou instruções de outro tipo')
+    entrada = pedido['input']
+    if (not isinstance(entrada, list) or len(entrada) != 1 or not isinstance(entrada[0], dict)
+            or set(entrada[0]) != {'role', 'content'} or entrada[0]['role'] != 'user' or not isinstance(entrada[0]['content'], str)):
+        parar('com outra entrada')
 
 
 def conferir_forma(pedido):
@@ -164,6 +187,8 @@ class ClienteOpenAI:
         self.responses = self
 
     def create(self, **pedido):
+        if 'stream' not in pedido:  # the scope classifier (item 13, camada c): the one call the adapter makes without stream
+            return self._classificar(pedido)
         try:
             conferir_forma(pedido)
             final = self.roteiro._responder(para_o_roteiro(pedido))
@@ -190,6 +215,25 @@ class ClienteOpenAI:
         eventos.append(NS(type='response.incomplete' if incompleta else 'response.completed', response=resposta))
         return _Eventos(eventos)
 
+    def _classificar(self, pedido):
+        """The classifier's call, measured as the linha de base measures the Anthropic one (``Medidor.medir_classificador``: the
+        stage ``classificador``, all it reads is uncached input, it writes only the word that lets the question go on), and
+        answered whole, as the Responses API answers without stream."""
+        try:
+            conferir_classificador(pedido)
+            entrada, saida = self.medidor.medir_classificador(
+                {'model': pedido['model'], 'max_tokens': pedido['max_output_tokens'], 'system': pedido['instructions'],
+                 'messages': [{'role': 'user', 'content': pedido['input'][0]['content']}]}, regua.RESPOSTA_DO_CLASSIFICADOR)
+        except Exception as exc:
+            self.falhas.append(exc)
+            raise
+        uso = NS(input_tokens=entrada, output_tokens=saida,
+                 input_tokens_details=NS(cached_tokens=0, cache_write_tokens=0,
+                                         cache_write_tokens_details=NS(ttl_30m_tokens=0, ttl_12h_tokens=0)),
+                 output_tokens_details=NS(reasoning_tokens=0))
+        mensagem = NS(type='message', content=[NS(type='output_text', text=regua.RESPOSTA_DO_CLASSIFICADOR)])
+        return NS(output=[mensagem], usage=uso, model=pedido['model'], incomplete_details=None)
+
 
 def montar(root, modelo='gpt-6.1-sol'):
     """The linha de base's synthetic case, in a data folder whose provider is OpenAI and whose list allows ``modelo``."""
@@ -200,7 +244,8 @@ def montar(root, modelo='gpt-6.1-sol'):
 
 
 def rodar(perfil, modelo='gpt-6.1-sol'):
-    """One question of the linha de base through the OpenAI adapter, measured: {'chamadas', 'usos', 'conversa'}."""
+    """One question of the linha de base through the OpenAI adapter, measured: {'chamadas', 'usos', 'conversa', 'escopo'}; ``escopo``,
+    what the round's record keeps of the scope classifier (item 13), whose call is the first of ``chamadas``."""
     import provedor_openai
     cliente = ClienteOpenAI(perfil)
     criar = lambda inferencia, chave: provedor_openai.ProvedorOpenAI(chave, cliente=cliente)  # noqa: E731
@@ -220,8 +265,9 @@ def rodar(perfil, modelo='gpt-6.1-sol'):
             regua.aguardar_threads(manager)
             run = manager.contexts[identificador]['run']
             usos = [regua.ler_json(p) for p in sorted((run / 'saidas').glob('api_uso_*.json'))]
+            escopo = regua.ler_json(run / 'registro.json').get('escopo')
         finally:
             regua.encerrar_gerenciador(manager)
     if cliente.falhas:
         raise AssertionError(f'A régua da OpenAI parou: {cliente.falhas[0]}') from cliente.falhas[0]
-    return {'chamadas': cliente.medidor.chamadas, 'usos': usos, 'conversa': conversa}
+    return {'chamadas': cliente.medidor.chamadas, 'usos': usos, 'conversa': conversa, 'escopo': escopo}

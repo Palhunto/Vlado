@@ -1,8 +1,10 @@
 """O comando da prova de modelo por etapa (passo 4, item 3), só no ensaio: provedor simulado da régua, sem chave, sem rede.
 
 A prova de verdade é paga e é do dono; aqui só o caminho: lote, conferência antes de gastar, uma rodada nova por configuração,
-teto do lote antes de cada chamada, recusa anotada e o lote seguindo, tabela e publicações guardadas.
+teto do lote antes de cada chamada (também a do classificador de escopo, item 13, antes da rodada), recusa anotada e o lote
+seguindo, tabela e publicações guardadas.
 """
+from decimal import Decimal
 import json
 import os  # noqa: F401 (the child's ruler uses it)
 from pathlib import Path
@@ -460,6 +462,71 @@ class AdaptadorNoTetoTest(Pasta):
                       'estimado pelo lado caro', texto)
 
 
+class ClassificadorNoTetoTest(Pasta):
+    """Item 13 (camada c): the scope classifier's call, before the round, is paid; it goes through the ceiling like the round's
+    calls (``ProvedorComTeto.classificar``): checked before, its usage added after, and what cannot be counted stops the batch."""
+
+    def test_com_os_adaptadores_reais_conta_e_o_teto_atingido_barra_antes(self):
+        """The REAL adapters with the rulers' clients in the place of the SDKs: no key, no network."""
+        import regua_openai
+        anthropic, openai = regua.Cliente(regua.PERFIS['sem_recusa'], regua.Medidor()), regua_openai.ClienteOpenAI(regua.PERFIS['sem_recusa'])
+        for modelo, adaptador, cliente in ((HAIKU, provedor_anthropic.ProvedorAnthropic('sem-chave', cliente=anthropic), anthropic),
+                                           (SOL, prova_openai.ProvedorOpenAI('sem-chave', cliente=openai), openai)):
+            with self.subTest(modelo=modelo):
+                teto = prova.Teto(TESTES.parent, 10_000_000)
+                provedor = prova.ProvedorComTeto(adaptador, teto)
+                pedido = dict(modelo=modelo, instrucoes='Classifique a pergunta (sintético).', texto='Pergunta sintética.', max_tokens=64)
+                resposta = provedor.classificar(**pedido)
+                self.assertEqual(resposta.texto, regua.RESPOSTA_DO_CLASSIFICADOR)
+                self.assertEqual([c['etapa'] for c in cliente.medidor.chamadas], ['classificador'])
+                gasto = prova.custo.custo_da_chamada(TESTES.parent, modelo, resposta.uso)['micro_brl']
+                self.assertGreater(gasto, 0)
+                self.assertEqual((teto.gasto, teto.parar), (gasto, None))
+                teto.gasto = teto.limite
+                with self.assertRaisesRegex(prova.ErroIA, 'Teto do lote da prova atingido'):
+                    provedor.classificar(**pedido)
+                self.assertEqual(len(cliente.medidor.chamadas), 1)  # checked BEFORE the call: the second did not go out
+
+    def test_a_falha_cobrada_conta_e_a_sem_uso_conhecido_para_o_lote(self):
+        teto = prova.Teto(TESTES.parent, 10_000_000)
+        cobrada = prova.ErroIA('Recusada depois de escrever (sintético).', codigo='recusa', uso={'entrada_sem_cache': 900, 'saida': 2})
+        falhas = iter([cobrada, RuntimeError('a conexão caiu (sintético)')])
+
+        def classificar(**pedido):
+            raise next(falhas)
+        provedor = prova.ProvedorComTeto(SimpleNamespace(classificar=classificar), teto)
+        pedido = dict(modelo=HAIKU, instrucoes='i', texto='t', max_tokens=64)
+        with self.assertRaises(prova.ErroIA):
+            provedor.classificar(**pedido)
+        self.assertEqual((teto.gasto, teto.parar), (prova.custo.custo_da_chamada(TESTES.parent, HAIKU, cobrada.uso)['micro_brl'], None))
+        with self.assertRaises(RuntimeError):
+            provedor.classificar(**pedido)
+        self.assertIn('erro inesperado', teto.parar)
+        with self.assertRaisesRegex(prova.ErroIA, 'O lote da prova parou'):
+            provedor.classificar(**pedido)
+
+
+class ClassificadorGravadoTest(Pasta):
+    def test_os_reais_que_a_rodada_gravou_e_zero_no_que_nao_se_le(self):
+        """The classifier's reais as the round recorded them (registro.json); 0 for a round without it (a tree from before the
+        item 13, the "Enviar mesmo assim") and for what cannot be read: the configuration's cost never takes a made-up value."""
+        run = self.pasta / 'rodada'
+        run.mkdir()
+        self.assertEqual(prova._classificador_gravado(run), 0)  # no registro.json
+        for escopo, micro in (({'classificador': {'modelo': HAIKU, 'categoria': 'apuracao', 'custo_brl': '0.001234'}}, 1234),
+                              ({'classificador': {'custo_brl': '0.0000005'}}, 1), ({'classificador': {'custo_brl': 0.25}}, 250_000),
+                              ({'sinal_da_porta': False, 'enviada_apos_trava': {'id': 'trava-sintetica', 'categoria': 'fora_do_escopo'}}, 0),
+                              *(({'classificador': {'custo_brl': ruim}}, 0) for ruim in ('x', '-0.000001', 'NaN', 'sNaN', 'Infinity', None, [])),
+                              ({'classificador': 'x'}, 0), ('x', 0), (None, 0)):
+            with self.subTest(escopo=escopo):
+                escrever_json(run / 'registro.json', {'escopo': escopo})
+                self.assertEqual(prova._classificador_gravado(run), micro)
+        for texto in ('{', '[]', '"x"'):
+            with self.subTest(texto=texto):
+                (run / 'registro.json').write_text(texto, encoding='utf-8')
+                self.assertEqual(prova._classificador_gravado(run), 0)
+
+
 class TetoTest(Pasta):
     def test_o_que_barra_a_chamada_seguinte(self):
         teto = prova.Teto(None, 10, 0, self.pasta / 'gasto.json')
@@ -617,8 +684,8 @@ def cortada(pedido):
 
 
 class EnsaioTest(Pasta):
-    def ensaio(self, itens, teto='100', *extra):
-        saida = self.pasta / 'saida'
+    def ensaio(self, itens, teto='100', *extra, pasta='saida'):
+        saida = self.pasta / pasta
         with mock.patch('codex_apuracao.log'), mock.patch('sys.stdout'):
             resultado = prova.main(['--lote', str(self.lote(itens)), '--teto-brl', teto, '--saida', str(saida), '--simulado', *extra])
         return resultado, saida
@@ -665,20 +732,30 @@ class EnsaioTest(Pasta):
         resultado, saida = self.ensaio([{'nome': 'base', 'modelos_por_etapa': {}}, {'nome': 'c', 'modelos_por_etapa': C}])
         base, c = resultado['configuracoes']
         self.assertEqual((base['estado'], c['estado'], resultado['teto_atingido']), ('concluido', 'concluido', False))
-        self.assertEqual((base['modelos'], c['modelos']), ([SONNET], [HAIKU, SONNET]))
+        self.assertEqual((base['modelos'], c['modelos']), ([SONNET], [HAIKU, SONNET]))  # the round's: not the classifier's Haiku
         self.assertEqual(base['por_etapa']['trocas'], [])
         [troca] = c['por_etapa']['trocas']
         self.assertEqual((troca['etapa'], troca['de'], troca['para']), ('geracao_inicial', HAIKU, SONNET))
         self.assertGreater(troca['tokens_gravados'], troca['tokens_que_leria_sem_troca'])
         self.assertGreater(troca['micro_brl_gravado'], troca['micro_brl_a_mais'])
         self.assertEqual({e: d['modelos'] for e, d in c['por_etapa']['etapas'].items()},
-                         {**{e: [HAIKU] for e in C}, **{e: [SONNET] for e in ('geracao_inicial', 'revisao', 'sintese')}})
+                         {'classificador': [HAIKU], **{e: [HAIKU] for e in C},
+                          **{e: [SONNET] for e in ('geracao_inicial', 'revisao', 'sintese')}})
+        # The scope classifier (item 13), before the round, in the product's report: a stage of its own, first, on the cheapest
+        # model of the provider. Its call is in the configuration's cost as the round recorded it: the Total adds up the rows.
+        for linha in (base, c):
+            etapas = linha['por_etapa']['etapas']
+            self.assertEqual(next(iter(etapas)), 'classificador')
+            self.assertEqual((etapas['classificador']['modelos'], etapas['classificador']['chamadas']), ([HAIKU], 1))
+            self.assertGreater(etapas['classificador']['micro_brl'], 0)
+            self.assertEqual(sum(d['micro_brl'] for d in etapas.values()), linha['custo_micro_brl'])
         # The batch's own count is the product's record of each call.
         self.assertEqual(resultado['gasto_micro_brl'], base['custo_micro_brl'] + c['custo_micro_brl'])
         self.assertLess(c['custo_micro_brl'], base['custo_micro_brl'])
         self.assertEqual(ler_json(saida / 'resultado.json'), json.loads(json.dumps(resultado)))
         texto = (saida / 'tabela.md').read_text(encoding='utf-8')
         self.assertIn('## c: concluido', texto)
+        self.assertIn(f'| etapa | modelos | chamadas | faixa alta | R$ |\n|---|---|---|---|---|\n| classificador | {HAIKU} | 1 | 0 | ', texto)
         self.assertIn(f'Troca em geracao_inicial: {HAIKU} -> {SONNET}; custo a mais R$ ', texto)
         self.assertIn('estimado pelas viradas de etapa sem troca desta rodada', texto)
         for nome in ('base', 'c'):
@@ -698,18 +775,29 @@ class EnsaioTest(Pasta):
                 self.assertNotIn('sem-chave-linha-de-base', arquivo.read_text(encoding='utf-8', errors='replace'), arquivo)
 
     def test_o_teto_para_antes_da_chamada_seguinte_e_o_lote_para(self):
-        chamadas = []
-        responder = regua.Cliente._responder
-        with mock.patch.object(regua.Cliente, '_responder', lambda cliente, pedido: chamadas.append(1) or responder(cliente, pedido)):
-            resultado, saida = self.ensaio([{'nome': 'a', 'modelos_por_etapa': {}}, {'nome': 'b', 'modelos_por_etapa': {}}], teto='0.000001')
-        self.assertEqual(len(chamadas), 1)  # the provider was asked once: the ceiling is checked BEFORE the next call
-        a, b = resultado['configuracoes']
-        self.assertTrue(resultado['teto_atingido'])
-        self.assertEqual(a['estado'], 'erro')
-        self.assertEqual(len(list((saida / 'a/saidas').glob('api_uso_*.json'))), 1)  # the first call went out, the second did not
-        self.assertEqual(resultado['gasto_micro_brl'], a['custo_micro_brl'])
-        self.assertEqual((b['estado'], b['motivo']), ('nao_rodou', 'teto do lote atingido'))
-        self.assertIn('(teto atingido)', (saida / 'tabela.md').read_text(encoding='utf-8'))
+        """The scope classifier (item 13) is the first call of each question, before the round, and paid: at one micro-real it
+        goes out and the round's first call does not; with the ceiling right past its cost, one call more goes out (the round's
+        first) and the second does not."""
+        def ensaio(teto, pasta):
+            chamadas = []
+            responder, classificar = regua.Cliente._responder, regua.Cliente.create
+            with mock.patch.object(regua.Cliente, '_responder', lambda cliente, pedido: chamadas.append('rodada') or responder(cliente, pedido)), \
+                    mock.patch.object(regua.Cliente, 'create', lambda cliente, **pedido: chamadas.append('classificador') or classificar(cliente, **pedido)):
+                resultado, saida = self.ensaio([{'nome': 'a', 'modelos_por_etapa': {}}, {'nome': 'b', 'modelos_por_etapa': {}}], teto, pasta=pasta)
+            a, b = resultado['configuracoes']
+            self.assertTrue(resultado['teto_atingido'])
+            self.assertEqual(a['estado'], 'erro')
+            self.assertEqual(resultado['gasto_micro_brl'], a['custo_micro_brl'])  # what the product recorded, the classifier included
+            self.assertEqual((b['estado'], b['motivo']), ('nao_rodou', 'teto do lote atingido'))
+            self.assertIn('(teto atingido)', (saida / 'tabela.md').read_text(encoding='utf-8'))
+            return chamadas, a, len(list((saida / 'a/saidas').glob('api_uso_*.json')))
+        chamadas, a, registradas = ensaio('0.000001', 'saida')
+        self.assertEqual((chamadas, registradas), (['classificador'], 0))  # asked once: the ceiling is checked BEFORE the next call
+        self.assertGreater(a['custo_micro_brl'], 0)  # the classifier's call alone, as the round recorded it
+        classificador = a['custo_micro_brl']
+        chamadas, a, registradas = ensaio(str(Decimal(classificador + 1) / 1_000_000), 'saida_2')
+        self.assertEqual((chamadas, registradas), (['classificador', 'rodada'], 1))  # the round's first call went out, the second did not
+        self.assertGreater(a['custo_micro_brl'], classificador)
 
     def test_o_teto_no_meio_de_uma_rodada_a_para_ali(self):
         """The ceiling at R$ 2, inside the cost of one round (about R$ 5.50): the round stops at the call after it, and the batch
@@ -817,8 +905,9 @@ class EnsaioTest(Pasta):
         self.assertEqual((registro['modelo'], registro['custo']['preco_estimado']), ('gpt-6.1-sol', False))
 
     def test_a_chamada_da_openai_cortada_no_ensaio_entra_pela_estimativa(self):
-        """P94 end to end: the stream of the 2nd call breaks after its first event; the product estimates it, the ceiling takes
-        the estimate, the round fails, the batch goes on and says the spend includes an estimate."""
+        """P94 end to end: the stream of the round's 2nd call (the 3rd ``create``: the scope classifier's is the first, item 13)
+        breaks after its first event; the product estimates it, the ceiling takes the estimate, the round fails, the batch goes on
+        and says the spend includes an estimate."""
         import regua_openai
         criar = regua_openai.ClienteOpenAI.create
         vezes = []
@@ -833,15 +922,15 @@ class EnsaioTest(Pasta):
 
         def create(cliente, **pedido):
             vezes.append(pedido['model'])
-            return Cortado() if len(vezes) == 2 else criar(cliente, **pedido)
+            return Cortado() if len(vezes) == 3 else criar(cliente, **pedido)
         with mock.patch.object(regua_openai.ClienteOpenAI, 'create', create):
             resultado, saida = self.ensaio([{'nome': 'o', 'modelos_por_etapa': {}, 'provedor': 'openai'},
                                             {'nome': 'b', 'modelos_por_etapa': {}, 'provedor': 'openai'}])
         o, b = resultado['configuracoes']
         self.assertEqual((o['estado'], b['estado'], resultado.get('parou')), ('erro', 'concluido', None))
         self.assertTrue(o['gasto_inclui_estimativa'] and resultado['inclui_estimativa'])
-        estimados = [r for r in map(ler_json, (saida / 'o/saidas').glob('api_uso_*.json')) if r.get('uso_estimado')]
-        self.assertEqual(len(estimados), 1)
+        registros = list(map(ler_json, (saida / 'o/saidas').glob('api_uso_*.json')))
+        self.assertEqual((len(registros), len([r for r in registros if r.get('uso_estimado')])), (2, 1))  # the round's 1st, then the cut
         self.assertGreaterEqual(resultado['gasto_micro_brl'], o['custo_micro_brl'] + b['custo_micro_brl'])
         self.assertIn('Gasto: inclui estimativa', (saida / 'tabela.md').read_text(encoding='utf-8'))
 
@@ -915,6 +1004,21 @@ class EnsaioTest(Pasta):
             self.ensaio([{'nome': 'a', 'modelos_por_etapa': {}}, {'nome': 'b', 'modelos_por_etapa': {}}])
         self.assertEqual(vistos[0], ['concluido', 'nao_rodou'])
         self.assertEqual(vistos[-1], ['concluido', 'concluido'])
+
+    def test_a_pergunta_que_o_classificador_barra_fica_anotada_e_o_lote_segue(self):
+        """Item 13: a question the scope classifier keeps out opens no round. The line says why; its paid call is in the batch's
+        spend (the line has no round to cost); the batch goes on."""
+        with mock.patch.object(regua, 'RESPOSTA_DO_CLASSIFICADOR', 'fora_do_escopo'):
+            resultado, saida = self.ensaio([{'nome': 'a', 'modelos_por_etapa': {}}, {'nome': 'b', 'modelos_por_etapa': {}}])
+        a, b = resultado['configuracoes']
+        self.assertEqual((a['estado'], b['estado'], resultado['teto_atingido'], resultado.get('parou')),
+                         ('recusada_antes', 'recusada_antes', False, None))
+        self.assertEqual(a['motivo'], 'o classificador de escopo não deixou a pergunta seguir (fora_do_escopo); a chamada dele está no '
+                                      'gasto do lote')
+        self.assertNotIn('custo_micro_brl', a)
+        self.assertGreater(resultado['gasto_micro_brl'], 0)  # the two classifier calls
+        self.assertFalse((saida / 'a/saidas').exists())
+        self.assertIn('## a: recusada_antes', (saida / 'tabela.md').read_text(encoding='utf-8'))
 
     def test_a_recusa_fica_anotada_e_o_lote_segue(self):
         criados = []
