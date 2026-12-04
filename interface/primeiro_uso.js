@@ -1,6 +1,6 @@
 'use strict';
 // Primeiro uso: a apuração de exemplo, o menu Ajuda e o estado do tour (Onda 4, item 8, PROD-10; docs/design/componentes.md#primeiro-uso; contrato: CONTRATO_PRIMEIRO_USO, Viga).
-// O servidor é a fonte: `primeiro-uso-estado` diz se o exemplo existe (pronto, ausente, removido ou erro), `exemplo-criar`/`-recriar`/`-remover` o mexem e `primeiro-uso-tour` guarda o tour por conta.
+// O servidor é a fonte: `primeiro-uso-estado` diz se o exemplo existe (pronto, montando, erro, removido, dispensado ou ausente), `exemplo-criar`/`-recriar`/`-remover` o mexem e `primeiro-uso-tour` guarda o tour por conta.
 // A tela nunca decide que um caso é exemplo: ela lê `exemplo: true` do catálogo. Nada aqui chama o provedor de IA nem gasta.
 window.PrimeiroUso = (() => {
   const t = (texto, vars) => window.I18N ? window.I18N.t(texto, vars)
@@ -8,7 +8,9 @@ window.PrimeiroUso = (() => {
   const $ = id => document.getElementById(id);
   const no = (tag, classe, texto) => { const n = document.createElement(tag); if (classe) n.className = classe; if (texto !== undefined) n.textContent = texto; return n; };
   const rid = () => window.crypto.randomUUID().replace(/-/g, '').slice(0, 32);
-  const s = {estado: null, criando: false, falhou: false, menuAberto: false, consulta: 0};
+  const s = {estado: null, criando: false, falhou: false, menuAberto: false, consulta: 0, partida: '', daPagina: '', escolheu: false};
+  // A apuração que a própria página repõe ao abrir (a do endereço ou a última usada, como em experiencia.js): ela não é uma escolha feita durante o preparo.
+  const reposta = (() => { try { const p = new URL(window.location.href).searchParams; return (p.has('area') || p.has('caso') ? p.get('caso') : window.localStorage.getItem('mesa-apuracao')) || ''; } catch { return ''; } })();
   // A montagem do exemplo é em segundo plano (contrato da Viga, 28/11): `exemplo-criar`/`-recriar` respondem `montando` na hora e a tela consulta `primeiro-uso-estado` (a cada 1 s, por até 2 minutos)
   // até `pronto` ou `erro`. `configurar` existe para os testes.
   let intervalo = 1000, limite = 120000;
@@ -32,22 +34,22 @@ window.PrimeiroUso = (() => {
     if (exemplo()?.estado === 'ausente') await criar({primeiroAcesso: true});
     else if (montando()) await aguardar({primeiroAcesso: true});
     desenhar(); window.dispatchEvent(new Event('primeiro-uso-estado'));
-    window.Tour?.iniciarSeNovo?.(s.estado);   // tour nunca visto e exemplo pronto: começa já dentro do exemplo
+    if (!s.escolheu) window.Tour?.iniciarSeNovo?.(s.estado);   // tour nunca visto e exemplo pronto: começa já dentro do exemplo
     return s.estado;
   }
-  async function criar({primeiroAcesso = false, recriar = false} = {}) {
-    s.criando = true; s.falhou = false; desenhar();
+  async function criar({primeiroAcesso = false, recriar = false, pedido = false} = {}) {
+    vigiar(primeiroAcesso); s.criando = true; s.falhou = false; desenhar();
     try {
       s.estado = await api(recriar ? 'exemplo-recriar' : 'exemplo-criar', {requisicao_id: rid()});
       if (montando()) await consultar();
-      await concluir({primeiroAcesso, recriar});
+      await concluir({primeiroAcesso, recriar, pedido});
     } catch { s.falhou = true; }
     s.criando = false; desenhar(); window.dispatchEvent(new Event('primeiro-uso-estado'));
     return !s.falhou && exemplo()?.estado !== 'erro';
   }
   // Espera uma montagem que outra aba (ou esta página, antes de recarregar) começou.
   async function aguardar({primeiroAcesso = false} = {}) {
-    s.criando = true; s.falhou = false; desenhar();
+    vigiar(primeiroAcesso); s.criando = true; s.falhou = false; desenhar();
     try { await consultar(); await concluir({primeiroAcesso}); } catch { s.falhou = true; }
     s.criando = false; desenhar(); window.dispatchEvent(new Event('primeiro-uso-estado'));
   }
@@ -61,9 +63,29 @@ window.PrimeiroUso = (() => {
       s.estado = await api('primeiro-uso-estado', {});
     }
   }
-  async function concluir({primeiroAcesso = false, recriar = false} = {}) {
+  async function concluir({primeiroAcesso = false, recriar = false, pedido = false} = {}) {
     await recarregarCatalogo();
-    if (casoDoExemplo() && (primeiroAcesso || recriar) && typeof window.definirContextoCaso === 'function') window.definirContextoCaso(casoDoExemplo(), {force: true});
+    if (emNovaApuracao()) escolher();
+    if (s.escolheu && s.estado && s.estado.tour === null) s.estado.tour = 'pulado';   // a resposta da montagem pode ter saído antes da gravação
+    // Quem escolheu fica onde está. Recarregada a página no meio do preparo, a escolha é o que ficou: tour já pulado e uma apuração de verdade no topo.
+    const atual = window.contextoCaso?.() || '', fica = s.escolheu || (primeiroAcesso && s.estado?.tour === 'pulado' && !!atual && !ehExemplo(atual));
+    if (!fica && casoDoExemplo() && (primeiroAcesso || recriar || pedido) && typeof window.definirContextoCaso === 'function') window.definirContextoCaso(casoDoExemplo(), {force: true});
+  }
+  // ---------- A escolha da pessoa durante o preparo ----------
+  // Quem escolhe outra apuração (ou começa uma nova) enquanto o exemplo é preparado não é puxado para ele nem recebe o tour, que fica em Ajuda (decisão do Maestro, 03/12): o tour é gravado
+  // como pulado na hora, para não voltar a abrir sozinho numa recarga.
+  function vigiar(primeiroAcesso) { s.partida = window.contextoCaso?.() || ''; s.daPagina = primeiroAcesso ? reposta : ''; s.escolheu = false; }
+  const emNovaApuracao = () => (typeof currentArea === 'string' && currentArea === 'nova') || !!window.NovaApuracao?.ativa?.();
+  function escolher() {
+    if (s.escolheu) return;
+    s.escolheu = true;
+    if (s.estado?.tour === null) api('primeiro-uso-tour', {estado: 'pulado', requisicao_id: rid()}).catch(() => { /* nesta página o tour já não abre */ });
+  }
+  function aoTrocarDeApuracao() {
+    marcarContexto();
+    if (!s.criando) return;
+    const caso = window.contextoCaso?.() || '';
+    if (caso && caso !== s.partida && caso !== s.daPagina && !ehExemplo(caso)) escolher();
   }
   async function remover() {
     const caso = casoDoExemplo(); if (!caso) return false;
@@ -80,6 +102,13 @@ window.PrimeiroUso = (() => {
       if (!ok) return false;
     }
     return criar({recriar: true});
+  }
+  // `dispensado` (quem já usava a Mesa quando o primeiro uso chegou): nada abre sozinho; a Ajuda cria o exemplo ou mostra o tour. O tour acontece dentro do exemplo, então pedi-lo cria o exemplo antes.
+  async function verTourPelaPrimeiraVez() {
+    try { s.estado = await api('primeiro-uso-tour', {estado: 'reiniciar', requisicao_id: rid()}); } catch { return false; }
+    if (!await criar({pedido: true}) || s.escolheu) return false;   // não ficou pronto, ou a pessoa foi para outra apuração no meio
+    window.Tour?.iniciar?.();
+    return true;
   }
   async function reiniciarTour() {
     try { s.estado = await api('primeiro-uso-tour', {estado: 'reiniciar', requisicao_id: rid()}); } catch { return false; }
@@ -148,7 +177,8 @@ window.PrimeiroUso = (() => {
     const est = exemplo()?.estado;
     if (est === 'montando') return lista;   // ainda sendo montado: nada a recriar nem a remover (o servidor recusa)
     if (est === 'pronto') lista.push([t('Ver o tour de novo'), reiniciarTour]);
-    if (est && est !== 'pronto') lista.push([t('Recriar a apuração de exemplo'), recriar]);
+    if (est === 'dispensado') lista.push([t('Criar a apuração de exemplo'), () => criar({pedido: true})], [t('Ver o tour'), verTourPelaPrimeiraVez]);
+    else if (est && est !== 'pronto') lista.push([t('Recriar a apuração de exemplo'), recriar]);
     if (est === 'pronto') { lista.push([t('Recriar a apuração de exemplo'), recriar]); lista.push([t('Remover a apuração de exemplo'), remover]); }
     return lista;
   }
@@ -177,7 +207,7 @@ window.PrimeiroUso = (() => {
     document.addEventListener('click', ev => { if (s.menuAberto && !ev.target.closest?.('#mesa-ajuda-menu, #mesa-ajuda')) fecharMenu(false); });
     // O tour grava visto/pulado no servidor; o estado daqui acompanha, para ninguém ler "nunca visto" depois de terminar.
     window.addEventListener('tour-terminado', ev => { if (s.estado && (ev.detail === 'visto' || ev.detail === 'pulado')) s.estado.tour = ev.detail; if (ev.detail === 'visto') { window.showArea?.('inicio'); cartaoFinal(); } });
-    window.addEventListener('mesa-contexto-alterado', marcarContexto);
+    window.addEventListener('mesa-contexto-alterado', aoTrocarDeApuracao);
     window.addEventListener('catalogo-carregado', marcarContexto);
     window.addEventListener('vlado-idioma', () => { desenhar(); if (s.menuAberto) fecharMenu(false); });
     carregar();

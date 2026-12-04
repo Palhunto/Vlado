@@ -1116,6 +1116,8 @@ window.VLADO_I18N_EN = {
     "O exemplo não recebe documentos. Para os seus, crie uma apuração.": "The example does not accept documents. To use your own, create an investigation.",
     "Nada por aqui ainda.": "Nothing here yet.",
     "Ver o tour de novo": "Take the tour again",
+    "Criar a apuração de exemplo": "Create the example investigation",
+    "Ver o tour": "Take the tour",
     "Recriar a apuração de exemplo": "Recreate the example investigation",
     "Remover a apuração de exemplo": "Remove the example investigation",
     "Remover a apuração de exemplo?": "Remove the example investigation?",
@@ -1198,10 +1200,9 @@ window.VLADO_I18N_EN = {
     "Revise esta frase para ver o quarto sinal.": "Review this sentence to see the fourth mark.",
     // A proteção falha fechada (documentos.js; CONTRATO_DOSSIE)
     "Há um problema nos registros de origem; todos os documentos desta apuração ficam protegidos até alguém conferir.": "There is a problem with the source records; all documents in this investigation stay protected until someone checks.",
-    "Há um registro de origem com problema; o documento fica protegido até alguém conferir.": "There is a source record with a problem; the document stays protected until someone checks it.",
-    "Há {n} registros de origem com problema; os documentos ficam protegidos até alguém conferir.": "There are {n} source records with a problem; the documents stay protected until someone checks them.",
-    "Há um registro de origem com problema; todos os documentos desta apuração ficam protegidos até alguém conferir.": "There is a source record with a problem; all documents in this investigation stay protected until someone checks it.",
-    "Há {n} registros de origem com problema; todos os documentos desta apuração ficam protegidos até alguém conferir.": "There are {n} source records with a problem; all documents in this investigation stay protected until someone checks them.",
+    "Há um problema nos registros de origem; o documento fica protegido até alguém conferir.": "There is a problem in the source records; the document stays protected until someone checks it.",
+    "Há {n} problemas nos registros de origem; os documentos ficam protegidos até alguém conferir.": "There are {n} problems in the source records; the documents stay protected until someone checks them.",
+    "Há {n} problemas nos registros de origem; todos os documentos desta apuração ficam protegidos até alguém conferir.": "There are {n} problems in the source records; all documents in this investigation stay protected until someone checks them.",
     "Protegido até alguém conferir o registro de origem": "Protected until someone checks the source record",
     // O limite de documentos por apuração (documentos.js; PROD-05)
     "{usados} de {limite} documentos": "{usados} of {limite} documents",

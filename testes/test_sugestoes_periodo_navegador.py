@@ -23,6 +23,7 @@ import acesso
 import registros_achados
 import sugestoes_quadros as sq
 from fixture_achados import Ambiente
+from fixture_primeiro_uso import ja_passou
 from interface_pesquisa import Servidor
 from test_sugestoes_quadros import CANDIDATOS
 
@@ -41,6 +42,7 @@ class SugestoesPeriodoEMotivoNoNavegadorTest(unittest.TestCase):
         self.root = env.root
         dados, _ = registros_achados.carregar(self.root, CASO, 'R001', 'r2')
         sq.gravar(env.run(), dados, [*CANDIDATOS, PERIODO], '1.3.0')
+        ja_passou(self.root)
         ambiente = patch.dict(os.environ, {'VLADO_ACESSO': '', 'VLADO_AMBIENTE': '', 'VLADO_CONFIAR_PROXY': '', 'VLADO_SEGREDOS': ''})
         ambiente.start()
         self.addCleanup(ambiente.stop)

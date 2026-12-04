@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from auxiliar_node import requer_navegador_node
 import acesso
 from comum import escrever_json
+from fixture_primeiro_uso import ja_passou
 from interface_pesquisa import Servidor
 import segredos
 from test_acesso import SENHA, hasher_rapido
@@ -41,7 +42,7 @@ class IaComSenhaNoNavegadorTest(unittest.TestCase):
         self.addCleanup(env.stop)
         hasher_rapido(self)
         acesso.limpar_limites()
-        acesso.criar_primeiro_admin(self.root, 'Editora', 'editora', SENHA)
+        ja_passou(self.root, acesso.criar_primeiro_admin(self.root, 'Editora', 'editora', SENHA)['id'])
         self.server = Servidor(('127.0.0.1', 0), self.root, modo='local-contas')
         thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         thread.start()

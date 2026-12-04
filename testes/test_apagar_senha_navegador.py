@@ -24,6 +24,7 @@ from auxiliar_node import requer_navegador_node
 import acesso
 import apagamento
 from criar_caso import criar_caso
+from fixture_primeiro_uso import ja_passou
 from interface_pesquisa import Servidor
 import lixeira
 from test_acesso import SENHA, hasher_rapido
@@ -45,6 +46,7 @@ class ApagarComSenhaNoNavegadorTest(unittest.TestCase):
         hasher_rapido(self)
         acesso.limpar_limites()
         conta = acesso.criar_primeiro_admin(self.root, 'Editora', 'editora', SENHA)
+        ja_passou(self.root, conta['id'])
         arquivo = self.root / 'alfa.txt'
         arquivo.write_text('Alfa sintético. Valor 123.\n', encoding='utf-8')
         criar_caso(self.root, 'alfa', 'Pauta Alfa', [arquivo], 'sinteticos')

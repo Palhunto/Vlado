@@ -43,7 +43,7 @@ Pedido `{}` (a própria conta; resolvedor `nenhum`, todos os papéis menos o con
 - `convite_a_revisar`: a identidade da frase do passo 5 (seção 6), que não depende do texto dela.
 - `capacidades`: as operações que a pessoa tem **no caso do exemplo**, calculadas pelo portão. Dentro do próprio exemplo, ela age como responsável em qualquer papel (decisão B(a)). A tela decide por esta lista, nunca pelo papel. Por exemplo, o convite do passo 5 só aparece quando `redacao-revisar` está nela.
 
-- `tour`: `null` (nunca visto), `"visto"` ou `"pulado"`. A tela começa o tour com `null`, depois do primeiro acesso, já dentro do exemplo.
+- `tour`: `null` (nunca visto), `"visto"` ou `"pulado"`. A tela começa o tour com `null`, depois do primeiro acesso, já dentro do exemplo. Quem escolhe outra apuração (ou começa uma nova) durante o preparo fica onde está: a tela não troca para o exemplo, grava `pulado` e o tour fica em Ajuda (decisão do Maestro, 03/12).
 - `exemplo.estado`:
   - `pronto`: o exemplo existe, com `caso`;
   - `ausente`: a pessoa ainda não tem exemplo. A tela chama `exemplo-criar` e mostra "Preparando a apuração de exemplo…" enquanto espera;

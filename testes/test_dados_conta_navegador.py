@@ -23,6 +23,7 @@ import acesso
 import cenario_redacoes as cenario
 import correio
 import fator_de_teste
+from fixture_primeiro_uso import ja_passou
 from test_acesso import SENHA
 
 VERSAO, ENDERECO = '2026-12-01', 'https://vlado.test/termos'
@@ -39,6 +40,7 @@ class SeusDadosNoNavegadorTest(cenario.DuasRedacoes):
 
     def test_exportar_e_excluir_pelo_navegador(self):
         acesso.limpar_limites()
+        ja_passou(self.root, self.ids['reporter'], self.ids['dono'])
         vigentes = acesso.termos_vigentes()
         for chave in ('reporter', 'dono'):  # quem já aceitou a versão vigente não tem a pendência dos termos
             acesso.aceitar_termos(self.root, self.ids[chave], VERSAO, vigentes)

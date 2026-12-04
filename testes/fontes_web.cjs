@@ -328,3 +328,24 @@ test('a captura recusada depois da volta diz a recusa; com uma captura nova em c
   terceiro.soltar({captura: {id: 'W002'}, corpus_id: 'alfa_v3'}); await mesa.esperar(12);
   assert.equal(texto(mesa.$('fontes-web-status')), 'Captura W002 registrada. Corpus: alfa_v3.');
 });
+
+test('reler o acervo da mesma apuração não apaga o site que a pessoa está digitando, não fecha a captura aberta nem perde a resposta de um site em envio', async () => {
+  let soltar; const presa = new Promise(r => { soltar = r; });
+  const mesa = abrir({sites: () => presa});
+  await mesa.esperar(12); await selecionar(mesa, 'alfa');
+  mesa.$('fontes-web-lista').querySelector('button').click(); await mesa.esperar(6);
+  mesa.$('sites-dominio').value = 'novo.exemplo.gov.br'; mesa.$('sites-apelido').value = 'Novo';
+  const reler = async () => { mesa.$('mesa-atualizar-acervo').click(); await mesa.esperar(12); };
+  await reler();
+  assert.equal(mesa.$('sites-dominio').value, 'novo.exemplo.gov.br'); assert.equal(mesa.$('sites-apelido').value, 'Novo');
+  assert.equal(mesa.$('fontes-web-leitura').hidden, false);
+  mesa.doc.querySelector('#fontes-web-sites .sites-adicionar').click(); await mesa.esperar(4);
+  await reler();
+  soltar({...LISTA(), versao_dos_sites: 3, sites: [...LISTA().sites, NOVO]}); await mesa.esperar(12);
+  assert.match(texto(mesa.doc.querySelector('#fontes-web-sites .sites-status')), /Versão 3 dos sites/);
+  // outra apuração continua começando limpa
+  mesa.$('sites-dominio').value = 'meio.digitado';
+  await selecionar(mesa, 'beta'); await selecionar(mesa, 'alfa');
+  assert.equal(mesa.$('sites-dominio').value, ''); assert.equal(mesa.$('fontes-web-leitura').hidden, true);
+  assert.deepEqual(mesa.erros, []);
+});
