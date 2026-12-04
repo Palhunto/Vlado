@@ -15,6 +15,7 @@ import errno
 import io
 import os
 from pathlib import Path
+import re
 import sys
 import threading
 import unittest
@@ -78,6 +79,16 @@ def manifesto_preso():
 def sem_concluir():
     """The deletion passes its point of no return and cannot conclude: catalog, trash and record wait for the start."""
     return patch.object(apagamento, '_concluir_registros', side_effect=OSError(errno.EIO, 'Input/output error'))
+
+
+LUGAR = r'\w+\.py:\d+'  # where an error was raised, as the log tells it: a script's name and a line, never a path
+
+
+def linhas_do_log(registro, padrao, nivel='WARNING'):
+    """The lines of ``vlado.primeiro_uso`` that are exactly ``padrao`` (a regular expression): one line each, so with no
+    traceback under it. The error comes as its type and the place that raised it, then the same of what caused it
+    (``rotas_primeiro_uso._falha``)."""
+    return [linha for linha in registro.output if re.fullmatch(nivel + r':vlado\.primeiro_uso:' + padrao, linha)]
 
 
 def na_lixeira(root, caso):
@@ -151,8 +162,10 @@ class ExemploNaPartidaTest(DuasRedacoes):
         self.assertEqual(str(recusa.exception), rotas.REMOCAO_PENDENTE)
         self.assertIn(f'casos/{caso}', separadas)
         self.assertFalse((self.root / 'casos' / caso).exists(), 'a pasta do exemplo ficou separada para apagar')
-        self.assertIn(f'WARNING:vlado.primeiro_uso:Remoção do exemplo {caso} não terminou (ValueError): ele espera a próxima '
-                      'partida, que o devolve ou conclui.', registro.output)
+        # The log tells the system's error under the deletion's sentence, by type and errno, in one line.
+        self.assertTrue(linhas_do_log(registro, rf'Remoção do exemplo {caso} não terminou \(ValueError em {LUGAR}, causada por '
+                                                rf'PermissionError \(EACCES\) em {LUGAR}\): ele espera a próxima partida, que o '
+                                                r'devolve ou conclui\.'), registro.output)
         (item,) = na_lixeira(self.root, caso)
         # The state says so, with what holds it: neither pronto (every click would answer the trash's sentence) nor
         # ausente (the page would set another example up by itself).
@@ -191,8 +204,9 @@ class ExemploNaPartidaTest(DuasRedacoes):
             with self.assertRaises(ValueError) as recusa:
                 self.remover(caso)
         self.assertEqual(str(recusa.exception), rotas.REMOCAO_PENDENTE)
-        self.assertTrue([linha for linha in registro.output
-                         if linha.startswith(f'WARNING:vlado.primeiro_uso:Remoção do exemplo {caso} não terminou (')])
+        self.assertTrue(linhas_do_log(registro, rf'Remoção do exemplo {caso} não terminou \(PermissionError \(EACCES\) em '
+                                                rf'{LUGAR}\): ele espera a próxima partida, que o devolve ou conclui\.'),
+                        registro.output)
         self.assertTrue((self.root / 'casos' / caso / exemplo.MARCA).is_file(), 'nada foi separado')
         (item,) = na_lixeira(self.root, caso)
         pendente = {'estado': 'remocao_pendente', 'apagamento_seguram': [{'item': item['id'], 'fase': 'renomeando'}]}
@@ -215,8 +229,9 @@ class ExemploNaPartidaTest(DuasRedacoes):
         with sem_concluir(), self.assertLogs('vlado', 'WARNING') as registro:
             resposta = self.remover(caso)  # no error: the example will not come back
         self.assertEqual(resposta['exemplo'], {'estado': 'removido'})
-        self.assertIn(f'WARNING:vlado.primeiro_uso:Remoção do exemplo {caso} confirmada e não concluída (ValueError): fica '
-                      'registrada como removida, e a próxima partida conclui o apagamento.', registro.output)
+        self.assertTrue(linhas_do_log(registro, rf'Remoção do exemplo {caso} confirmada e não concluída \(ValueError em {LUGAR}, '
+                                                rf'causada por OSError \(EIO\) em {LUGAR}\): fica registrada como removida, e a '
+                                                r'próxima partida conclui o apagamento\.'), registro.output)
         self.assertFalse((self.root / 'casos' / caso).exists())
         self.assertIsNotNone(acesso.posse(self.root, caso)['apagada_em'])
         self.assertEqual(acesso.exemplos_da_conta(self.root, self.leitora), [])
@@ -304,11 +319,16 @@ class ExemploNaPartidaTest(DuasRedacoes):
         with patch.object(exemplo, 'itens_na_lixeira', side_effect=RuntimeError('falha de teste')), \
                 self.assertLogs('vlado.primeiro_uso', 'ERROR') as registro:
             self.assertEqual(self.acertar(), {'devolvidos': 0, 'removidos': 0})
-        self.assertTrue(all('não acertado na partida' in linha.splitlines()[0] for linha in registro.output), registro.output)
+        self.assertEqual(linhas_do_log(registro, r'Exemplo da conta \w+ não acertado na partida \(RuntimeError em '
+                                                 r'rotas_primeiro_uso\.py:\d+\); a próxima tenta de novo\.', 'ERROR'),
+                         registro.output)
+        self.assertTrue(registro.output)
         with patch.object(acesso, 'listar', side_effect=OSError(errno.EIO, 'Input/output error')), \
                 self.assertLogs('vlado.primeiro_uso', 'ERROR') as registro:
             self.assertEqual(self.acertar(), {'devolvidos': 0, 'removidos': 0})
-        self.assertIn('as contas não foram lidas', registro.output[0])
+        self.assertEqual(linhas_do_log(registro, r'Exemplos não acertados na partida: as contas não foram lidas \(OSError '
+                                                 r'\(EIO\) em rotas_primeiro_uso\.py:\d+\)\.', 'ERROR'), registro.output)
+        self.assertEqual(len(registro.output), 1)
         self.assertEqual(len(na_lixeira(self.root, caso)), 2)
         # By the server's start itself, with accounts: both items leave the trash, and the real case stays there.
         registro = partida(self, self.root, modo=MODO)

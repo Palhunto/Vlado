@@ -179,6 +179,61 @@ o motivo. No modo local (sem Docker) vale o mesmo comando sem o `$DC exec vlado`
 programa (a que tem `scripts/`) e com a pasta de dados da instalação no lugar de `/app`; feche a Mesa antes, em vez de
 reiniciar o contêiner. Cópias em backups já feitos não são apagadas (`BACKUP.md`).
 
+### O exemplo na partida (`vlado.primeiro_uso`)
+
+Isto é do exemplo de uma conta **que existe** (o da conta excluída é o caso acima). Quando "Remover o exemplo" falha no meio
+do apagamento, ou a Mesa para entre os dois passos dele, o exemplo fica na lixeira, onde a dona não o abre nem o restaura, e
+a Mesa não o remove, não o recria nem monta outro para essa conta. **Quem resolve é a partida da Mesa**: depois de retomar os
+apagamentos interrompidos, ela acerta o exemplo pelo que está no disco e, quando acerta algum, escreve
+`Partida: apuração de exemplo com a remoção interrompida acertada.`. No registro do contêiner isso aparece em seis linhas:
+quatro na partida e duas na hora da remoção.
+
+```bash
+$DC logs vlado 2>&1 | grep -E "devolvido da lixeira na partida|apagado de vez sem registro na conta|não acertados? na partida|Remoção do exemplo"
+```
+
+O que o log `vlado.primeiro_uso` diz na partida:
+
+- `Exemplo exemplo_<32 hex> devolvido da lixeira na partida: a remoção dele não tinha terminado.` O exemplo voltou inteiro,
+  como antes do clique, e "Remover o exemplo" funciona de novo. Nada a fazer. Se a remoção falhar outra vez, o motivo está
+  na linha da remoção (abaixo).
+- `Exemplo exemplo_<32 hex> apagado de vez sem registro na conta: registrado como removido na partida.` O apagamento tinha
+  passado do ponto sem volta e a conta não tinha ficado sabendo (a Mesa parou antes de gravar). Agora a conta consta com o
+  exemplo removido, e a tela não monta outro sozinha. Nada a fazer.
+- `Exemplo da conta <16 hex> não acertado na partida (<erro>); a próxima tenta de novo.` O acerto falhou para essa conta. As
+  outras contas seguem, e a partida não para. O exemplo dela fica como estava: se estava na lixeira, continua lá. Resolva o
+  que o `<erro>` aponta e reinicie a Mesa (`$DC restart vlado`).
+- `Exemplos não acertados na partida: as contas não foram lidas (<erro>).` O registro de contas (`acesso/contas.sqlite`) não
+  foi lido, e nenhum exemplo foi acertado nesta partida. Resolva o que o `<erro>` aponta e reinicie a Mesa.
+
+E na hora da remoção ("Remover o exemplo" ou "Recriar"):
+
+- `Remoção do exemplo exemplo_<32 hex> não terminou (<erro>): ele espera a próxima partida, que o devolve ou conclui.` O
+  exemplo ficou na lixeira, e a pessoa leu que a remoção se resolve na próxima partida e que deve avisar quem opera o Vlado.
+  Resolva o que o `<erro>` aponta e reinicie a Mesa: a partida escreve uma das duas primeiras linhas acima. Se ela escrever
+  `Apagamento definitivo: retomada na partida não concluída`, o exemplo só é acertado na partida seguinte: espere
+  `retomada concluída em segundo plano` e reinicie de novo. Se mesmo assim nenhuma das duas vier, há um apagamento que a
+  partida não resolve sozinha: veja as linhas `Apagamento definitivo` e o roteiro "Na dúvida, a partida não apaga", em
+  `BACKUP.md`.
+- `Remoção do exemplo exemplo_<32 hex> confirmada e não concluída (<erro>): fica registrada como removida, e a próxima partida conclui o apagamento.`
+  Para a pessoa o exemplo já foi removido, e não volta. A próxima partida conclui o apagamento: tira o que restou dele (a
+  quarentena, a linha do catálogo e o item da lixeira) e grava a linha em `lixeira/apagamentos.jsonl`. Reinicie a Mesa
+  quando puder.
+
+O `<erro>` é o tipo do erro e o lugar do código em que ele apareceu (arquivo do programa e linha), como em
+`KeyError em exemplo.py:210`. Quando foi o sistema que recusou, o tipo vem com o nome do erro do sistema:
+`PermissionError (EACCES) em apagamento.py:1344`. O apagamento responde com uma frase própria (`ValueError`), e então a linha
+traz também o que a causou: `ValueError em apagamento.py:1360, causada por PermissionError (EACCES) em apagamento.py:1344`.
+**O caminho do arquivo recusado nunca vem, e nenhuma dessas seis linhas traz rastro do erro abaixo dela.** `EACCES` e
+`EPERM`: permissão na pasta de dados, ou arquivo em uso por outro programa; `ENOSPC`: disco cheio; `EIO` e `EROFS`: disco com
+defeito, ou volume montado só para leitura. Sem erro do sistema na linha (um `ValueError` sem causa, um `KeyError`, um
+`TypeError`), reinicie a Mesa uma vez; se a linha voltar, mande-a a quem mantém o Vlado: o arquivo e a linha dizem de onde
+ela vem.
+
+No modo local (sem contas) a conta aparece como `local`, e a segunda linha não existe: ali não há registro de contas que diga
+que a instalação teve um exemplo, e a remoção confirmada que a Mesa não chegou a gravar faz a tela montar outro (limite
+declarado no contrato do primeiro uso).
+
 ## IP do cliente atrás do Caddy e de CDN ou WAF (SEG-05, CONF-03): `VLADO_PROXIES_CONFIAVEIS`
 
 O limite de 20 tentativas por minuto, o teto de pedidos por endereço (CONF-03) e o registro de auditoria usam o **IP do cliente**. O par

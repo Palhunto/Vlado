@@ -226,6 +226,39 @@ def primeira_subida(root) -> dict:
     return exemplo.primeira_subida(root, [*contas, CONTA_LOCAL])
 
 
+def _tipo_e_lugar(exc) -> str:
+    """One exception without its text: the type, the errno's name when the system raised it, and the place in the
+    project's scripts that raised it or called what did, as in "PermissionError (EACCES) em apagamento.py:1203"."""
+    import errno
+    import traceback
+    from pathlib import Path
+    texto = type(exc).__name__
+    if isinstance(exc, OSError) and isinstance(exc.errno, int) and exc.errno in errno.errorcode:
+        texto += f' ({errno.errorcode[exc.errno]})'
+    try:
+        scripts = Path(__file__).resolve().parent
+        for quadro, linha in reversed(list(traceback.walk_tb(exc.__traceback__))):
+            arquivo = Path(quadro.f_code.co_filename)
+            if arquivo.suffix == '.py' and arquivo.resolve().parent == scripts:
+                return f'{texto} em {arquivo.name}:{linha}'
+    except Exception:  # noqa: BLE001 - never raises inside an error handler: the place is left out
+        pass
+    return texto
+
+
+def _falha(exc) -> str:
+    """An exception for the server's log, in the lines of the example whose removal did not end (deploy/MONITORAMENTO.md):
+    its type and place (``_tipo_e_lugar``), then the same of what it was raised from, the first of the chain: the deletion
+    answers a sentence raised from the system's error, and the system's error is what tells why. Never the error's text
+    (the system's names the file) and no traceback (it carries that text): a file name and a line, never a path."""
+    texto, causa = _tipo_e_lugar(exc), exc.__cause__
+    for _ in range(8):  # a chain is never that long; never a loop without end
+        if causa is None or causa.__cause__ is None:
+            break
+        causa = causa.__cause__
+    return texto if causa is None else f'{texto}, causada por {_tipo_e_lugar(causa)}'
+
+
 def acertar_exemplos(root, com_contas, gerenciador=None, espera=2.0) -> dict:
     """At the server's start, after the deletions a stop left were settled (``apagamento.retomar_na_partida``): the
     example whose removal did not end is settled too, by what is on the disk (04/12/2026, decided by the Maestro).
@@ -251,15 +284,15 @@ def acertar_exemplos(root, com_contas, gerenciador=None, espera=2.0) -> dict:
             contas = [c['id'] for c in acesso.listar(root)] if acesso.caminho_bd(root).exists() else []
         else:
             contas = [CONTA_LOCAL]
-    except Exception:  # noqa: BLE001 - never stops the start
-        log.exception('Exemplos não acertados na partida: as contas não foram lidas.')
+    except Exception as exc:  # noqa: BLE001 - never stops the start
+        log.error('Exemplos não acertados na partida: as contas não foram lidas (%s).', _falha(exc))
         return resumo
     for conta in contas:
         try:
             with _trava_da_conta(conta):
                 _acertar_exemplo(root, conta, com_contas, gerenciador, resumo, espera)
-        except Exception:  # noqa: BLE001 - never stops the start, nor the other accounts
-            log.exception('Exemplo da conta %s não acertado na partida; a próxima tenta de novo.', conta)
+        except Exception as exc:  # noqa: BLE001 - never stops the start, nor the other accounts
+            log.error('Exemplo da conta %s não acertado na partida (%s); a próxima tenta de novo.', conta, _falha(exc))
     return resumo
 
 
@@ -345,10 +378,10 @@ def _remover(root, conta, com_contas, caso, quem, gerenciador=None):
     except Exception as exc:  # noqa: BLE001 - decided below by what the deletion left; raised again when nothing says otherwise
         if exemplo.remocao_confirmada(root, caso):
             log.warning('Remoção do exemplo %s confirmada e não concluída (%s): fica registrada como removida, e a próxima '
-                        'partida conclui o apagamento.', caso, type(exc).__name__)
+                        'partida conclui o apagamento.', caso, _falha(exc))
         elif exemplo.itens_na_lixeira(root, conta, com_contas):
             log.warning('Remoção do exemplo %s não terminou (%s): ele espera a próxima partida, que o devolve ou conclui.',
-                        caso, type(exc).__name__, exc_info=not isinstance(exc, ValueError))
+                        caso, _falha(exc))
             raise ValueError(REMOCAO_PENDENTE) from exc
         else:
             raise
