@@ -111,6 +111,24 @@ test('seletor dentro do formulário: a evidência liga com papel, suporte e natu
   assert.equal(JSON.stringify(dados.evidencias), JSON.stringify([{referencia: referencia(3), achado_id: 'A002', papel: 'suporte', suporte: 'sustentado', natureza: 'declaracao_documental', justificativa: 'O contrato social lista Marta Reis.'}]));
 });
 
+test('a fonte da data e a do identificador, sem evidência ligada, dizem de onde ela vem; com evidência a linha sai', async () => {
+  const m = montar(); await abrirAba(m, 'tempo');
+  const painel = m.$('quadros-tempo');
+  await clicar(m, por(painel, 'button', 'Adicionar acontecimento'));
+  const apoio = () => texto([...painel.querySelectorAll('.form-data .form-campo')].find(c => c.querySelector('select') && /Fonte da data/.test(texto(c))).querySelector('.form-ajuda'));
+  assert.equal(apoio(), 'Ainda não há evidência ligada: use «+ Ligar evidência», mais abaixo, e depois escolha aqui a que documenta a data.');
+  assert.ok(por(painel, 'button', '+ Ligar evidência'), 'o botão que a linha nomeia está no formulário');
+  await ligarEvidencia(m, painel);
+  assert.equal(apoio(), '');
+  const outra = montar(); await abrirAba(outra, 'mapa');
+  const mapa = outra.$('quadros-mapa');
+  await clicar(outra, por(mapa, 'button', '+ Nova entidade'));
+  await clicar(outra, por(mapa, 'button', '+ Identificador'));
+  assert.match(texto(mapa.querySelector('.form-identificador')), /use «\+ Ligar evidência», mais abaixo, e depois escolha aqui aquela em que o identificador aparece\./);
+  await ligarEvidencia(outra, mapa);
+  assert.doesNotMatch(texto(mapa.querySelector('.form-identificador')), /Ainda não há evidência ligada/);
+});
+
 test('acontecimento sem evidência de suporte não sai: a mensagem do Design fica no formulário', async () => {
   const m = montar(); await abrirAba(m, 'tempo');
   const painel = m.$('quadros-tempo');

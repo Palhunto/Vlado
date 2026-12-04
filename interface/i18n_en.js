@@ -1707,6 +1707,8 @@ window.VLADO_I18N_EN = {
     "{n} de {max}": "{n} of {max}",
     "Escolha a natureza": "Choose the nature",
     "Escolha a evidência": "Choose the evidence",
+    "Ainda não há evidência ligada: use «+ Ligar evidência», mais abaixo, e depois escolha aqui a que documenta a data.": "No evidence linked yet: use “+ Link evidence”, further down, then pick here the one that documents the date.",
+    "Ainda não há evidência ligada: use «+ Ligar evidência», mais abaixo, e depois escolha aqui aquela em que o identificador aparece.": "No evidence linked yet: use “+ Link evidence”, further down, then pick here the one in which the identifier appears.",
     "Escolha a entidade": "Choose the entity",
     "Justificativa": "Justification",
     "Alterado por você": "Changed by you",

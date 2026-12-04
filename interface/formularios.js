@@ -238,6 +238,11 @@ window.Quadros.formularios = (() => {
 
   // ---------- Os quatro formulários ----------
   // Cada um recebe `ctx` (estado, mudou, redesenhar, casoId, extras) e devolve {nos, coletar(), validar()}; `validar` marca o erro no campo e devolve a mensagem do primeiro.
+  // O campo de fonte vem acima da seção de evidências: sem nenhuma ligada, ele nasce sem opção e diz de onde ela vem.
+  const FALTA_LIGAR = {
+    data: 'Ainda não há evidência ligada: use «+ Ligar evidência», mais abaixo, e depois escolha aqui a que documenta a data.',
+    identificador: 'Ainda não há evidência ligada: use «+ Ligar evidência», mais abaixo, e depois escolha aqui aquela em que o identificador aparece.',
+  };
   const temEvidencia = (vs, papel) => vs.some(v => v.papel === papel && v.suporte === 'sustentado' && DOCUMENTAIS.includes(v.natureza));
 
   function formHipotese(ctx) {
@@ -280,7 +285,7 @@ window.Quadros.formularios = (() => {
       const aprox = element('input'); aprox.type = 'checkbox'; aprox.checked = !!d.aproximada; aprox.id = novoId('aprox'); aprox.addEventListener('change', () => { d.aproximada = aprox.checked; ctx.mudou(); });
       const rotAprox = element('label', undefined, 'form-opcao'); rotAprox.setAttribute('for', aprox.id); rotAprox.append(aprox, element('span', t('Data aproximada')));
       const fontes = e.vinculos.map((v, k) => [String(k), `${v.vista.nome ? v.vista.nome + ', ' : ''}${v.vista.legivel}`]);
-      const fonte = campo('Fonte da data', selecao(fontes, e.vinculos.includes(d.fonteVinculo) ? String(e.vinculos.indexOf(d.fonteVinculo)) : '', v => { d.fonteVinculo = e.vinculos[Number(v)]; ctx.mudou(); }, 'Escolha a evidência'));
+      const fonte = campo('Fonte da data', selecao(fontes, e.vinculos.includes(d.fonteVinculo) ? String(e.vinculos.indexOf(d.fonteVinculo)) : '', v => { d.fonteVinculo = e.vinculos[Number(v)]; ctx.mudou(); }, 'Escolha a evidência'), {ajuda: fontes.length ? '' : FALTA_LIGAR.data});
       const obs = campo('Observação', texto1(d.observacao, v => { d.observacao = v; ctx.mudou(); }, 500), {maximo: 500});
       const remover = linkBotao(t('Remover'), 'form-remover'); remover.disabled = e.datas.length <= 1;
       remover.addEventListener('click', () => { e.datas.splice(i, 1); ctx.mudou(); ctx.redesenhar(); });
@@ -322,7 +327,7 @@ window.Quadros.formularios = (() => {
       const tipo = campo('Tipo de identificador', selecao(TIPOS_ID, id.tipo, v => { id.tipo = v; ctx.mudou(); }));
       const valor = campo('Valor', texto1(id.valor, v => { id.valor = v; ctx.mudou(); }, 100), {maximo: 100});
       const fontes = e.vinculos.map((v, k) => [String(k), `${v.vista.nome ? v.vista.nome + ', ' : ''}${v.vista.legivel}`]);
-      const fonte = campo('Fonte', selecao(fontes, e.vinculos.includes(id.fonteVinculo) ? String(e.vinculos.indexOf(id.fonteVinculo)) : '', v => { id.fonteVinculo = e.vinculos[Number(v)]; ctx.mudou(); }, 'Escolha a evidência'));
+      const fonte = campo('Fonte', selecao(fontes, e.vinculos.includes(id.fonteVinculo) ? String(e.vinculos.indexOf(id.fonteVinculo)) : '', v => { id.fonteVinculo = e.vinculos[Number(v)]; ctx.mudou(); }, 'Escolha a evidência'), {ajuda: fontes.length ? '' : FALTA_LIGAR.identificador});
       const remover = linkBotao(t('Remover'), 'form-remover'); remover.addEventListener('click', () => { e.identificadores.splice(i, 1); ctx.mudou(); ctx.redesenhar(); });
       bloco.append(tipo, valor, fonte, remover); ids.append(bloco); camposId.push({id, valor, fonte});
     });
