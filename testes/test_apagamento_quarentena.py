@@ -10,6 +10,7 @@
 Casos sintéticos; sem modelo, rede ou navegador.
 """
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -189,6 +190,89 @@ class QuedaTest(Base):
         self.assertEqual([m['fase'] for m in self.manifestos()], ['renomeando'])
         apagamento.retomar(self.root)  # the next start
         self.assert_inteiro_na_lixeira()
+
+    def move_e_responde_erro(self, na_raiz, ao_voltar=None, recriar=False):
+        """os.rename that really moves the ``na_raiz``-th root to the quarantine and then answers an error, as a network mount
+        that loses the reply does (R2 of the Coruja in 6d0a0a9). ``ao_voltar``: 'falha' answers an error and moves nothing
+        when a root is put back, 'move_e_falha' puts it back and answers an error. ``recriar``: something takes the place
+        of that root before the answer comes."""
+        real, idas = os.rename, [0]
+
+        def renomear(origem, destino):
+            if na_quarentena(origem):  # a root being put back
+                if ao_voltar != 'falha':
+                    real(origem, destino)
+                if ao_voltar:
+                    raise OSError(errno.EIO, 'resposta perdida')
+                return
+            idas[0] += 1
+            real(origem, destino)
+            if idas[0] == na_raiz:
+                if recriar:
+                    os.mkdir(origem)
+                    (Path(origem) / 'recriado.txt').write_text('recriado', encoding='utf-8')
+                raise OSError(errno.EIO, 'resposta perdida')
+        return mock.patch('apagamento.os.rename', side_effect=renomear)
+
+    def raizes_do_item(self):
+        return [r for r in apagamento.alcance(self.root, self.item['id'])['raizes'] if (self.root / r).exists()]
+
+    def test_r2_a_renomeacao_que_move_e_responde_erro_devolve_a_raiz_antes_de_tirar_o_manifesto(self):
+        """Antes: a raiz ficava na quarentena, o manifesto saía (o único mapa dela) e a pessoa lia "O item continua na
+        lixeira". O item ficava pendente e só o roteiro manual resolvia."""
+        total = len(self.raizes_do_item())
+        self.assertGreater(total, 1)
+        for na_raiz in range(1, total + 1):
+            with self.subTest(na_raiz=na_raiz):
+                with self.move_e_responde_erro(na_raiz) as renomeios:
+                    with self.assertRaisesRegex(ValueError, 'O item continua na lixeira'):
+                        apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')
+                self.assertEqual(renomeios.call_count, 2 * na_raiz)  # each root that went came back, the last one included
+                self.assert_inteiro_na_lixeira()
+                self.assertEqual(apagamento.marcar_pendentes(self.root, lixeira.ativos(self.root))[0]['apagamento_pendente'], False)
+                self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {})  # nothing left for the start
+        apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')  # asked again, it goes through
+        self.assert_apagado_sem_sobra()
+
+    def test_r2_se_a_volta_tambem_responde_erro_o_manifesto_fica_e_a_partida_devolve(self):
+        total = len(self.raizes_do_item())
+        for ao_voltar in ('falha', 'move_e_falha'):
+            for na_raiz in (1, total):
+                with self.subTest(ao_voltar=ao_voltar, na_raiz=na_raiz):
+                    with self.move_e_responde_erro(na_raiz, ao_voltar=ao_voltar), self.assertLogs('vlado.apagamento', 'WARNING'):
+                        with self.assertRaises(ValueError) as recusa:
+                            apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')
+                    self.assertEqual(str(recusa.exception), apagamento.VOLTA_NA_PARTIDA)
+                    self.assertEqual([m['fase'] for m in self.manifestos()], ['renomeando'])  # the map of what moved stays
+                    partes = [p for p in self.quarentena() if p.parent.name == self.item['id']]
+                    # The undoing stops at the first answer that is an error: the roots it did not reach stay set aside.
+                    self.assertEqual(len(partes), na_raiz if ao_voltar == 'falha' else na_raiz - 1)
+                    self.assertTrue(apagamento.marcar_pendentes(self.root, lixeira.ativos(self.root))[0]['apagamento_pendente'])
+                    self.assertEqual(apagamento.retomar(self.root)['desfeitos'], 1)  # the next start
+                    self.assert_inteiro_na_lixeira()
+
+    def test_r2_se_o_lugar_da_raiz_que_foi_e_ocupado_fica_em_conflito_com_o_manifesto(self):
+        total = len(self.raizes_do_item())
+        for na_raiz in range(1, total + 1):
+            with self.subTest(na_raiz=na_raiz):
+                origem = self.raizes_do_item()[na_raiz - 1]
+                if not (self.root / origem).is_dir():
+                    continue  # a file: the scene recreates a folder
+                with self.move_e_responde_erro(na_raiz, recriar=True), self.assertLogs('vlado.apagamento', 'WARNING') as aviso:
+                    with self.assertRaises(ValueError) as recusa:
+                        apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')
+                self.assertEqual(str(recusa.exception), apagamento.CONFLITO_NO_APAGAR)
+                self.assertIn(apagamento.NAO_TIRE_O_MANIFESTO, ' '.join(aviso.output))
+                manifesto, = self.manifestos()
+                self.assertEqual(manifesto['fase'], apagamento.CONFLITO)
+                guardada = self.root / dict(map(tuple, manifesto['raizes']))[origem]
+                self.assertTrue(guardada.is_dir())  # the original, kept; every other root went back
+                self.assertEqual([p for p in self.quarentena() if p.parent.name == self.item['id']], [guardada])
+                self.assertEqual(sorted(p.name for p in (self.root / origem).iterdir()), ['recriado.txt'])
+                (self.root / origem / 'recriado.txt').unlink()
+                (self.root / origem).rmdir()
+                self.assertEqual(apagamento.retomar(self.root)['desfeitos'], 1)  # out of the way: the start puts the original back
+                self.assert_inteiro_na_lixeira()
 
     def registrado_com_a_quarentena_cheia(self):
         """The process dies right after the deletion record: the phase is ``removendo`` and no file was removed yet."""

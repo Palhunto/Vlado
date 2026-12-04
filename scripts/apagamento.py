@@ -1277,15 +1277,17 @@ def apagar(root, identificador: str, confirmacao: str, *, quem: str, gerenciador
         if item['tipo'] == 'caso' and None in _casos_de(root, _que_esperam(root)).values():
             manifesto['resumo']['resto_sem_apuracao_conhecida'] = True
         _gravar_manifesto(root, manifesto)
-        feitas = []
         try:
             for origem, destino in manifesto['raizes']:
                 _renomear(root, origem, destino)
-                feitas.append((origem, destino))
         except OSError as exc:
             try:
-                _desfazer(root, feitas)
-                if _sobrou(root, feitas):
+                # Every root of the manifest, as the next start does, never only the renames that answered: a rename may
+                # move the root and still answer an error (a network mount that loses the reply). Counting the answers,
+                # that root stayed in the quarantine, the manifest was removed, and the person read "continua na lixeira"
+                # (R2 of the Coruja in 6d0a0a9). Now it goes back, or the manifest, the only map of it, stays.
+                _desfazer(root, manifesto['raizes'])
+                if _sobrou(root, manifesto['raizes']):
                     _guardar_conflito(root, manifesto)
                     raise ValueError(CONFLITO_NO_APAGAR) from exc
                 if _sem_par(root, manifesto['raizes']):
