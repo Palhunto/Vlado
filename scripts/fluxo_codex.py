@@ -331,7 +331,11 @@ class Fluxo:
         path = dentro(self.run, relative)
         if path.exists():
             if sha256(path) != digest:
-                raise ValueError('Artefato existente divergente; sobrescrita recusada.')
+                if not comum.danificado(path.read_bytes()):
+                    raise ValueError('Artefato existente divergente; sobrescrita recusada.')
+                # N3 (Coruja on 896375d): zeroed by a power loss (NOVO: its data never reached the disk). Its name is the
+                # hash of its content, so the same delivery, redone, puts back exactly what it was; anything else is refused.
+                comum.gravar_atomico(path, content.encode('utf-8'), classe=comum.NOVO)
         else:
             with path.open('x', encoding='utf-8', newline='\n') as stream:
                 stream.write(content)

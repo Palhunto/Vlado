@@ -143,6 +143,26 @@ class FluxoTest(unittest.TestCase):
     def fluxo(self):
         return Fluxo(Path(self._pasta.name), self.run, self.meta, {}, instrucoes={})
 
+    def test_artefato_zerado_pela_queda_e_regravado_pela_mesma_entrega(self):
+        """N3 (Coruja on 896375d, artefato_zerado.py): the stage's artifact zeroed by a power loss before its closing point.
+        The stage is redone, and the same text, delivered again, puts the file back (it was refused as 'divergente'). An
+        artifact that differs without being damaged is still refused."""
+        fluxo = self.fluxo()
+        fluxo.begin('inventario', 1)
+        artefato = fluxo.artifact('inventario', 'texto da etapa')
+        caminho = self.run / artefato['arquivo']
+        zerar(caminho)  # the power loss
+        novo = self.fluxo()
+        novo.restaurar()
+        self.assertNotIn('inventario', novo.accepted)
+        novo.begin('inventario', 1)
+        self.assertEqual(novo.artifact('inventario', 'texto da etapa'), artefato)
+        self.assertEqual(caminho.read_bytes(), 'texto da etapa'.encode('utf-8'))
+        self.assertEqual(comum.sha256(caminho), artefato['sha256'])
+        caminho.write_bytes(b'outro texto, inteiro')
+        with self.assertRaisesRegex(ValueError, 'divergente'):
+            novo.artifact('inventario', 'texto da etapa')
+
     def test_a_etapa_aceita_fecha_os_novos_antes_da_copia_que_a_aceita(self):
         fluxo = self.fluxo()
         fluxo.begin('inventario', 1)
