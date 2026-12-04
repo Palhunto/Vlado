@@ -7,6 +7,7 @@ Sem modelo e sem rede.
 import errno
 from pathlib import Path
 import re
+import subprocess
 import sys
 import unittest
 from unittest.mock import patch
@@ -26,11 +27,26 @@ def ficou(caso, conta, erro):
     return '^' + re.escape(antes) + erro + re.escape(depois) + '$'
 
 
+def vizinha(modelo, conta, erro):
+    """The same for the two lines beside it: the stop that failed (``acesso.EXEMPLO_NAO_PARADO``) and the first-use state
+    that stayed (``acesso.ESTADO_FICOU``)."""
+    antes, depois = (modelo % (conta, '\n')).split('\n')
+    return '^' + re.escape(antes) + erro + re.escape(depois) + '$'
+
+
 class AlcanceDoExemploTest(DuasRedacoes):
     def setUp(self):
         super().setUp()
         self.leitor_a = self.pessoa('Leitora A', 'leitora.a', 'leitor', self.a)
         acesso.registrar_exemplo(self.root, EXEMPLO, self.leitor_a)
+
+    def secao_do_guia(self):
+        """What the guide of who operates the Mesa says of the example of a deleted account, up to the part of the example
+        at the start, which has its own lines and its own search."""
+        guia = (RAIZ / 'deploy' / 'MONITORAMENTO.md').read_text(encoding='utf-8')
+        titulo = '\n## Exemplo de conta excluída que ficou no disco (limite declarado)\n'
+        self.assertEqual(guia.count(titulo), 1)
+        return guia.split(titulo)[1].split('\n## ')[0].split('\n### ')[0]
 
     def test_so_a_dona_alcanca_e_responde_em_qualquer_papel(self):
         self.assertEqual(acesso.alcance(self.root, self.leitor_a), (frozenset({EXEMPLO}), frozenset({EXEMPLO})))
@@ -121,7 +137,8 @@ class AlcanceDoExemploTest(DuasRedacoes):
         mensagens = [registro.getMessage() for registro in log.records]
         (linha,) = mensagens[1:]
         self.assertRegex(linha, ficou(EXEMPLO, self.leitor_a, r'ValueError em acesso\.py:\d+'))
-        self.assertIn(self.leitor_a, mensagens[0])  # the stop that failed is said too, and the deletion went on
+        # The stop that failed is said too, and the deletion went on.
+        self.assertRegex(mensagens[0], vizinha(acesso.EXEMPLO_NAO_PARADO, self.leitor_a, r'RuntimeError em acesso\.py:\d+'))
         estado = exemplo.estado_da_conta(self.root, self.leitor_a)
         self.assertEqual((estado['tour'], estado['montando']), (None, None))
 
@@ -153,10 +170,7 @@ class AlcanceDoExemploTest(DuasRedacoes):
                     (outro, r'ValueError em acesso\.py:\d+, causada por PermissionError \(EACCES\)'),
                     (terceiro, r'KeyError em acesso\.py:\d+'))
         self.assertEqual(len(log.records), len(esperado))
-        guia = (RAIZ / 'deploy' / 'MONITORAMENTO.md').read_text(encoding='utf-8')
-        titulo = '\n## Exemplo de conta excluída que ficou no disco (limite declarado)\n'
-        self.assertEqual(guia.count(titulo), 1)
-        secao = guia.split(titulo)[1].split('\n## ')[0]
+        secao = self.secao_do_guia()
         (procura,) = re.findall(r'grep "([^"\n]+)"', secao)
         for registro, saida, (caso, erro) in zip(log.records, log.output, esperado):
             with self.subTest(caso=caso):
@@ -182,6 +196,82 @@ class AlcanceDoExemploTest(DuasRedacoes):
         self.assertEqual(resposta, {'id': self.leitor_a, 'situacao': 'excluida'})
         self.assertEqual(log.output, ['ERROR:vlado.acesso:' + acesso.EXEMPLO_FICOU % (EXEMPLO, self.leitor_a, 'PermissionError')])
         self.assertIsNone(exemplo.estado_da_conta(self.root, self.leitor_a)['tour'])  # the first-use state went all the same
+        # The two lines beside it, the same.
+        outra = self.pessoa('Leitora B', 'leitora.b', 'leitor', self.a)
+        acesso.registrar_exemplo(self.root, 'exemplo_' + 'b' * 32, outra)
+
+        def recusar(*args, **kwargs):
+            raise recusa
+        with patch.object(exemplo, 'apagar_arquivos', lambda *args, **kwargs: None), \
+                patch.object(exemplo, 'esquecer_conta', recusar), \
+                patch.object(exemplo, 'descrever_falha', side_effect=RuntimeError('falha de teste')), \
+                self.assertLogs('vlado.acesso', level='ERROR') as log:
+            resposta = acesso.remover(self.root, outra, self.dono_a, self.a, senha=SENHA, parar_e_esperar=recusar)
+        self.assertEqual(resposta, {'id': outra, 'situacao': 'excluida'})
+        self.assertEqual(log.output, ['ERROR:vlado.acesso:' + modelo % (outra, 'PermissionError')
+                                      for modelo in (acesso.EXEMPLO_NAO_PARADO, acesso.ESTADO_FICOU)])
+
+    def test_as_duas_linhas_vizinhas_dizem_o_erro_sem_o_caminho_e_sem_rastro(self):
+        """The same rule for the two lines beside it (the Maestro, 04/12/2026): the stop before the files that failed, and
+        the first-use state that did not go with the account. One line each, with the error by its type, the errno's name
+        and the place, then what caused it; never its text nor a traceback. The guide quotes both, and its search finds
+        them."""
+        arquivo = str(self.root / 'ajustes' / 'primeiro_uso.json')
+
+        def negar(*args, **kwargs):
+            raise PermissionError(errno.EACCES, 'Permission denied', arquivo)  # the system's answer for a file in use
+
+        def frase(*args, **kwargs):
+            try:
+                negar()
+            except OSError as exc:
+                raise ValueError('Frase de quem chamou, com ' + arquivo) from exc
+
+        def chave(*args, **kwargs):
+            raise KeyError(arquivo)
+        secao = self.secao_do_guia()
+        (procura,) = re.findall(r'grep -E "([^"\n]+)"', secao)
+        contas = ((self.leitor_a, negar, r'PermissionError \(EACCES\) em acesso\.py:\d+'),
+                  (self.pessoa('Leitora B', 'leitora.b', 'leitor', self.a), frase,
+                   r'ValueError em acesso\.py:\d+, causada por PermissionError \(EACCES\)'),
+                  (self.pessoa('Leitora C', 'leitora.c', 'leitor', self.a), chave, r'KeyError em acesso\.py:\d+'))
+        for letra, (conta, falha, erro) in zip('bcd', contas):
+            with self.subTest(erro=erro):
+                acesso.registrar_exemplo(self.root, 'exemplo_' + letra * 32, conta)  # the stop is only asked with an example
+                with patch.object(exemplo, 'apagar_arquivos', lambda *args, **kwargs: None), \
+                        patch.object(exemplo, 'esquecer_conta', falha), \
+                        self.assertLogs('vlado.acesso', level='ERROR') as log:
+                    resposta = acesso.remover(self.root, conta, self.dono_a, self.a, senha=SENHA, parar_e_esperar=falha)
+                self.assertEqual(resposta, {'id': conta, 'situacao': 'excluida'})  # the account went all the same
+                self.assertEqual(len(log.records), 2)
+                for registro, saida, modelo in zip(log.records, log.output, (acesso.EXEMPLO_NAO_PARADO, acesso.ESTADO_FICOU)):
+                    linha = registro.getMessage()
+                    self.assertRegex(linha, vizinha(modelo, conta, erro))
+                    self.assertIsNone(registro.exc_info, 'sem rastro do erro abaixo da linha')
+                    self.assertEqual(saida, 'ERROR:vlado.acesso:' + linha)  # one line, as it reaches the log
+                    for proibido in ('\n', str(self.root), self.root.name, 'primeiro_uso.json', 'Permission denied', 'Frase de quem'):
+                        self.assertNotIn(proibido, saida)
+                    self.assertRegex(linha, procura)  # the search the guide gives finds it
+                    self.assertIn(f'- `{modelo % ("<16 hex>", "<erro>")}`', secao)  # and the guide quotes it
+
+    def test_o_estado_do_primeiro_uso_que_ficou_sai_pelo_comando_do_guia(self):
+        """The first-use state that did not go with the account stays in ajustes/primeiro_uso.json, and nothing removes it
+        later by itself: the guide of who operates the Mesa gives the command, run here as written."""
+        exemplo.anotar(self.root, self.leitor_a, tour='visto')
+        exemplo.anotar(self.root, self.rep_a, tour='pulado')  # another account's, which stays
+        with patch.object(exemplo, 'apagar_arquivos', lambda *args, **kwargs: None), \
+                patch.object(exemplo, 'esquecer_conta', side_effect=OSError(errno.EIO, 'Input/output error')), \
+                self.assertLogs('vlado.acesso', level='ERROR') as log:
+            acesso.remover(self.root, self.leitor_a, self.dono_a, self.a, senha=SENHA)
+        (linha,) = [registro.getMessage() for registro in log.records]
+        self.assertRegex(linha, vizinha(acesso.ESTADO_FICOU, self.leitor_a, r'OSError \(EIO\) em acesso\.py:\d+'))
+        self.assertEqual(exemplo.estado_da_conta(self.root, self.leitor_a)['tour'], 'visto')  # it stayed
+        (comando,) = re.findall(r'python -c "([^"\n]+)" /app <16 hex>', self.secao_do_guia())
+        feito = subprocess.run([sys.executable, '-X', 'utf8', '-c', comando, str(self.root), self.leitor_a], cwd=RAIZ,
+                               capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=120)
+        self.assertEqual((feito.returncode, feito.stdout.strip()), (0, 'esquecida'), feito.stderr[-800:])
+        self.assertIsNone(exemplo.estado_da_conta(self.root, self.leitor_a)['tour'])
+        self.assertEqual(exemplo.estado_da_conta(self.root, self.rep_a)['tour'], 'pulado')
 
     def test_desativar_ou_mudar_o_papel_nao_tira_a_dona_do_exemplo(self):
         """B1 of the Coruja on 66daa76: the owner keeps answering for her example, and it still ends with the account."""

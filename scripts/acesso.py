@@ -1602,12 +1602,16 @@ def _apagar_conta(tx: _Tx, conta, por: str, momento: datetime) -> dict:
 # to find it and remove it (deploy/MONITORAMENTO.md quotes the fixed part), and the error (``_erro_do_exemplo``).
 EXEMPLO_FICOU = ('Exemplo %s da conta excluída %s ficou no disco: os arquivos não foram apagados (%s). Ninguém o alcança '
                  'pela Mesa, e nada o apaga depois sozinho; para removê-lo, veja deploy/MONITORAMENTO.md.')
+# The two lines beside it, of the same deletion: the stop before the files that failed, and the first-use state that
+# did not go. The account, by id, and the error (deploy/MONITORAMENTO.md quotes both, with what to do).
+EXEMPLO_NAO_PARADO = 'Conversas do exemplo não paradas antes de apagar os arquivos, na exclusão da conta %s (%s).'
+ESTADO_FICOU = 'Estado do primeiro uso não apagado com a conta %s (%s).'
 
 
 def _erro_do_exemplo(exc) -> str:
-    """The error in that line: its type, the errno's name and the place in the scripts, then the same of what caused it
-    (``exemplo.descrever_falha``, as in the lines of ``vlado.primeiro_uso``). Never the error's text, and the line goes
-    without a traceback under it: both carry the path of the file the system refused. Only the type when even that
+    """The error in those lines: its type, the errno's name and the place in the scripts, then the same of what caused it
+    (``exemplo.descrever_falha``, as in the lines of ``vlado.primeiro_uso``). Never the error's text, and the lines go
+    without a traceback under them: both carry the path of the file the system refused. Only the type when even that
     cannot be told: the line always goes out, and nothing here stops the deletion of the account."""
     try:
         import exemplo
@@ -1633,8 +1637,8 @@ def _sem_arquivos_dos_exemplos(root: Path, resultado: dict, gerenciador=None, pa
     if casos and parar_e_esperar is not None:
         try:
             parar_e_esperar(conta, tuple(casos))
-        except Exception:  # noqa: BLE001 - the account is gone either way
-            log.exception('Conversas do exemplo não paradas antes de apagar os arquivos, na exclusão da conta %s.', conta)
+        except Exception as exc:  # noqa: BLE001 - the account is gone either way
+            log.error(EXEMPLO_NAO_PARADO, conta, _erro_do_exemplo(exc))
     for caso in casos:
         try:
             import exemplo
@@ -1644,8 +1648,8 @@ def _sem_arquivos_dos_exemplos(root: Path, resultado: dict, gerenciador=None, pa
     try:
         import exemplo
         exemplo.esquecer_conta(root, conta)  # the first-use state (tour) goes too
-    except Exception:  # noqa: BLE001 - the account is gone either way
-        log.exception('Estado do primeiro uso não apagado com a conta %s.', conta)
+    except Exception as exc:  # noqa: BLE001 - the account is gone either way
+        log.error(ESTADO_FICOU, conta, _erro_do_exemplo(exc))
     return resultado
 
 

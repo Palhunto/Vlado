@@ -184,6 +184,28 @@ o motivo. No modo local (sem Docker) vale o mesmo comando sem o `$DC exec vlado`
 programa (a que tem `scripts/`) e com a pasta de dados da instalação no lugar de `/app`; feche a Mesa antes, em vez de
 reiniciar o contêiner. Cópias em backups já feitos não são apagadas (`BACKUP.md`).
 
+**Duas outras linhas da mesma exclusão**, com o `<erro>` no mesmo formato, sem o caminho e sem rastro:
+
+```bash
+$DC logs vlado 2>&1 | grep -E "não paradas antes de apagar os arquivos|Estado do primeiro uso não apagado"
+```
+
+- `Conversas do exemplo não paradas antes de apagar os arquivos, na exclusão da conta <16 hex> (<erro>).` A Mesa não
+  conseguiu parar o que a conta tinha em curso nem esperar as conversas do exemplo. A conta saiu, e o apagamento dos arquivos
+  foi tentado do mesmo jeito: se o exemplo ficou, a linha `ficou no disco` vem logo depois desta, e vale o roteiro acima. Sem
+  ela, nada a fazer.
+- `Estado do primeiro uso não apagado com a conta <16 hex> (<erro>).` A conta saiu, e ficou em `ajustes/primeiro_uso.json` a
+  entrada dela: o id da conta e o estado do primeiro uso (o passeio visto ou pulado, o exemplo removido, a falha da última
+  montagem). A conta não existe mais, e essa entrada não muda nada para ninguém; nada a apaga depois sozinho. Para retirá-la,
+  com a Mesa de pé ou parada (o comando usa a mesma trava de arquivo que a Mesa):
+
+```bash
+$DC exec vlado python -c "import sys; sys.path.insert(0, 'scripts'); from pathlib import Path; import exemplo; exemplo.esquecer_conta(Path(sys.argv[1]), sys.argv[2]); print('esquecida')" /app <16 hex>
+```
+
+A resposta `esquecida` quer dizer que a entrada não está mais no arquivo; o comando pode ser repetido. No modo local vale o
+que está dito do comando de cima: sem o `$DC exec vlado`, da pasta do programa e com a pasta de dados no lugar de `/app`.
+
 ### O exemplo na partida (`vlado.primeiro_uso`)
 
 Isto é do exemplo de uma conta **que existe** (o da conta excluída é o caso acima). Quando "Remover o exemplo" falha no meio
