@@ -1987,7 +1987,7 @@ Hoje o primeiro acesso cai numa Mesa vazia, e o terceiro passo é colar uma chav
 - **Quando:** depois do primeiro acesso (fim do aceite do convite, W10), já dentro da apuração de exemplo. Uma vez por pessoa. Quem pula não vê de novo; "Ver o tour de novo" / "Take the tour again" fica em Ajuda.
 - **Forma:** um balão ancorado ao elemento de cada passo, até 360 px, fundo `--theme-surface`, borda 1 px `--theme-line`, raio 12, preenchimento 16 20, sombra do cartão, seta de 8 px para o elemento. O elemento ganha o contorno de seleção (2 px `--theme-accent`, afastado 3 px); o resto da página não escurece. No celular, o balão vira uma folha no pé da tela, de largura cheia, e a página rola até o elemento.
 - **Dentro do balão:** "Passo 2 de 6" / "Step 2 of 6" em 14 `--theme-muted`; título 16/600; texto em 16, até três linhas; no pé, "Pular tour" / "Skip tour" ([link](#link)) à esquerda, e "Anterior" / "Back" (secundário) e "Próximo" / "Next" (principal) à direita. No último passo, "Próximo" vira "Terminar" / "Finish".
-- **Teclado e leitor de tela:** o balão é `role="dialog"` não modal, com `aria-labelledby` no título; o foco vai para o título a cada passo. Esc pula o tour. O tour nunca prende o foco, e a página continua usável.
+- **Teclado e leitor de tela:** o balão é `role="dialog"` não modal, com `aria-labelledby` no título; o foco vai para o título a cada passo. Esc pula o tour. O tour nunca prende o foco, e a página continua usável. Abaixo de 1280 px, com a [gaveta](#tablet) aberta, o balão fica sob o véu dela, o Esc e o foco são da gaveta, e o tour pedido de dentro dela a fecha.
 - **Os seis passos** (cada um abre a área certa antes de mostrar o balão):
 
 | Passo | Elemento | Título (pt / en) | Texto (pt / en) |

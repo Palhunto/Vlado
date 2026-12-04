@@ -10,14 +10,14 @@ const EXEMPLO = {id: 'exemplo_6e97', titulo: 'Exemplo: Estrada do Campo Verde', 
 const estado = (tour, capacidades = ['redacao-revisar']) => ({tour, exemplo: {estado: 'pronto', caso: EXEMPLO.id, versao_pacote: '1', titulo: EXEMPLO.titulo, conversa: 'c1',
   convite_a_revisar: {redacao_id: 'C1', afirmacao_id: 'F' + '4'.repeat(32)}, capacidades}});
 
-async function abrir({tour = null, capacidades, idioma = 'pt', caso = 'exemplo_6e97'} = {}) {
+async function abrir({tour = null, capacidades, idioma = 'pt', caso = 'exemplo_6e97', desktop = true} = {}) {
   const corrente = {estado: estado(tour, capacidades)};
-  const mesa = criarMesa({papel: 'admin', modo: 'piloto', desktop: true, idioma, url: `http://127.0.0.1:8765/?area=inicio&caso=${caso}`, catalogo: [REAL, EXEMPLO],
+  const mesa = criarMesa({papel: 'admin', modo: 'piloto', desktop, idioma, url: `http://127.0.0.1:8765/?area=inicio&caso=${caso}`, catalogo: [REAL, EXEMPLO],
     scripts: [...PILHA, 'ajuda.js', 'tour.js', 'primeiro_uso.js'], armazenamento: {'vlado-idioma': idioma},
     api: (operacao, dados) => {
       if (operacao === 'primeiro-uso-estado') return structuredClone(corrente.estado);
       if (operacao === 'primeiro-uso-tour') { corrente.estado = {...corrente.estado, tour: dados.estado === 'reiniciar' ? null : dados.estado}; return structuredClone(corrente.estado); }
-      return {};
+      return operacao === 'codex-listar' ? {conversas: []} : {};
     }});
   mesa.janela.Tour.configurar({espera: 30});
   return {mesa, corrente, chamadas: op => mesa.chamadas.filter(c => c.operacao === op)};
@@ -152,6 +152,22 @@ test('o Esc do menu Ajuda e o do balão de ajuda são deles: o tour não é pula
   // o tour ainda pula com Esc quando nada mais está aberto
   f.mesa.doc.dispatchEvent(new Evento('keydown', {key: 'Escape', bubbles: true, cancelable: true})); await espera(f, 80);
   assert.equal(balao(f), null); assert.equal(f.chamadas('primeiro-uso-tour')[0].dados.estado, 'pulado');
+});
+
+test('com a gaveta aberta o Esc é dela, o balão não toma o foco, e o tour pedido com ela aberta a fecha', async () => {
+  const f = await abrir({desktop: false}); await espera(f, 200); assert.ok(balao(f));
+  const aberta = () => f.mesa.doc.body.classList.contains('mesa-menu-open'), esc = () => f.mesa.doc.activeElement.dispatchEvent(new Evento('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+  f.mesa.$('mesa-menu').click(); assert.ok(aberta());
+  const dentro = f.mesa.doc.activeElement; assert.ok(f.mesa.$('mesa-sidebar').contains(dentro), 'o foco está na gaveta');
+  f.mesa.janela.dispatchEvent(new f.mesa.janela.Event('vlado-idioma')); await espera(f);
+  assert.ok(balao(f), 'o balão foi redesenhado'); assert.ok(f.mesa.$('mesa-sidebar').contains(f.mesa.doc.activeElement), 'o balão redesenhado não tira o foco da gaveta');
+  esc(); await espera(f, 80);
+  assert.equal(aberta(), false, 'o Esc fechou a gaveta'); assert.ok(balao(f), 'o tour segue'); assert.equal(f.chamadas('primeiro-uso-tour').length, 0, 'nada de pulado no servidor');
+  esc(); await espera(f, 80); assert.equal(balao(f), null, 'sem a gaveta, o Esc é do tour');
+  f.mesa.$('mesa-menu').click(); assert.ok(aberta());
+  f.mesa.janela.Tour.iniciar(); await espera(f, 200);
+  assert.equal(aberta(), false, 'o tour pedido fecha a gaveta'); assert.ok(balao(f)); assert.equal(f.mesa.doc.activeElement, balao(f).querySelector('h3'));
+  assert.deepEqual(f.mesa.erros, []);
 });
 
 test('o tour é dentro do exemplo: com o exemplo pronto e a pessoa em outra apuração, ele a leva ao exemplo antes do passo 1 (R2 da Coruja)', async () => {

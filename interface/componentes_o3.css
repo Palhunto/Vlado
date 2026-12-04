@@ -916,6 +916,8 @@ body[data-caso-exemplo="true"] #documentos-zona{display:none}
 .tour-acoes{display:flex;gap:8px}
 .tour-pular{background:transparent;border:0;padding:8px 0;color:var(--theme-accent);text-decoration:underline;font-weight:400}
 .tour-alvo,.tour-alvo-convite{outline:2px solid var(--theme-accent);outline-offset:3px}
+/* Com a gaveta aberta (abaixo de 1280) o balão fica sob o véu dela, como o resto do que está atrás: no celular a folha do pé cobria o Ajuda e os controles de baixo. */
+.mesa-menu-open .tour-balao{z-index:calc(var(--camada-gaveta) - 2)}
 
 /* O cartão depois do último passo do tour (primeiro_uso.js): "Pronto para a sua apuração?". */
 .primeiro-uso-cartao{margin:0 0 16px}

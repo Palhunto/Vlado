@@ -64,6 +64,25 @@ async function conferirMenuNaJanela(page, rotulo, tema) {
   await page.keyboard.press('Escape'); await page.waitForSelector('#mesa-ajuda-menu', {state: 'detached'});
 }
 
+// No celular, com o tour no passo 1 (a folha no pé da tela): a gaveta aberta passa por cima dela, cada controle da gaveta e do menu Ajuda é o que se alcança no ponto dele, e o Esc é da gaveta.
+async function conferirGavetaComOTour(page, tema) {
+  const cobertos = seletor => page.evaluate(s => [...document.querySelectorAll(s)].filter(item => {
+    item.scrollIntoView({block: 'nearest'});
+    const b = item.getBoundingClientRect(), topo = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+    return topo !== item && !item.contains(topo);
+  }).map(item => item.textContent.trim()), seletor);
+  for (const altura of [667, 812]) {
+    await page.setViewportSize({width: 375, height: altura});
+    await page.click('#mesa-menu'); await page.waitForTimeout(400);
+    assert.deepEqual(await cobertos('#mesa-sidebar .areas button:not([hidden]), .mesa-drawer-controls>button:not([hidden])'), [], `controle da gaveta coberto em 375x${altura}`);
+    await page.click('#mesa-ajuda'); await page.waitForSelector('#mesa-ajuda-menu');
+    assert.deepEqual(await cobertos('#mesa-ajuda-menu [role=menuitem]'), [], `item do menu Ajuda coberto na gaveta, 375x${altura}`);
+    await capturar(page, `gaveta-tour-${altura}`, '375', tema);
+    await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.body.classList.contains('mesa-menu-open'), null, {timeout: LIMITE});
+    assert.equal(await passoAtual(page), 1, 'o Esc fechou o menu e a gaveta, não o tour');
+  }
+}
+
 // Escolher outra apuração no meio do preparo: nada puxa a pessoa de volta, nem na recarga. O pedido que cria o exemplo fica retido no navegador enquanto ela escolhe.
 async function escolhaDuranteOPreparo(browser) {
   const ctx = await contexto(browser, {width: 1440, height: 900}, 'light');
@@ -172,6 +191,7 @@ async function quemJaUsava(browser) {
       // Com ou sem `exemplo: true` no catálogo (o servidor da Viga o põe numa correção ainda a mesclar), a tela reconhece o exemplo pelo estado do servidor (exemplo.caso): B1 da Coruja.
       assert.equal(await page.evaluate(() => window.PrimeiroUso.ehExemplo(window.contextoCaso())), true);
       await capturar(page, 'tour-1-exemplo', rotuloTela, tema);
+      if (rotuloTela === '375') await conferirGavetaComOTour(page, tema);
 
       // 2. O Esc do menu Ajuda é do menu: o tour não é pulado. (Em 375 px o botão Ajuda mora na gaveta de navegação: o menu é conferido só no desktop.)
       const desktop = rotuloTela === '1440';

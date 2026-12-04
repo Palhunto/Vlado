@@ -100,7 +100,8 @@ window.Tour = (() => {
     const ultimo = s.passo === PASSOS.length - 1, proximo = no('button', '', t(ultimo ? 'Terminar' : 'Próximo')); proximo.type = 'button';
     proximo.addEventListener('click', () => (ultimo ? terminar('visto') : mostrar(s.passo + 1))); acoes.append(proximo);
     pe.append(pular, acoes); balao.append(pe);
-    document.body.append(balao); posicionar(balao, alvo); titulo.focus({preventScroll: true});
+    document.body.append(balao); posicionar(balao, alvo);
+    if (!gavetaAberta()) titulo.focus({preventScroll: true});   // com a gaveta aberta (a troca de idioma é feita nela) o foco fica com ela
   }
   async function terminar(estado) {
     if (!s.ativo) return;
@@ -108,8 +109,10 @@ window.Tour = (() => {
     await gravar(estado);
     window.dispatchEvent(new CustomEvent('tour-terminado', {detail: estado}));
   }
-  // Esc pula o tour, mas só quando é o Esc do tour: com um diálogo aberto, o menu Ajuda ou um balão de ajuda aberto, o Esc é deles (R1 da Coruja)
-  const escDeOutro = () => !!document.querySelector('dialog[open]') || !!document.getElementById('mesa-ajuda-menu') || !!window.Ajuda?.aberto?.();
+  // Abaixo de 1280 a navegação é uma gaveta por cima da página (desktop.js)
+  const gavetaAberta = () => document.body.classList.contains('mesa-menu-open');
+  // Esc pula o tour, mas só quando é o Esc do tour: com um diálogo aberto, a gaveta, o menu Ajuda ou um balão de ajuda aberto, o Esc é deles (R1 da Coruja)
+  const escDeOutro = () => !!document.querySelector('dialog[open]') || gavetaAberta() || !!document.getElementById('mesa-ajuda-menu') || !!window.Ajuda?.aberto?.();
   function teclas(ev) { if (ev.key === 'Escape' && s.ativo && !ev.defaultPrevented && !escDeOutro()) { ev.preventDefault(); terminar('pulado'); } }
   function iniciar() {
     if (s.ativo) return false;
@@ -117,6 +120,7 @@ window.Tour = (() => {
     // O tour é DENTRO do exemplo (R2 da Coruja): com o exemplo pronto e a pessoa em outra apuração (a aba foi fechada durante o "Preparando", por exemplo), ele a leva ao exemplo primeiro.
     const caso = estadoDoExemplo().caso;
     if (caso && window.contextoCaso?.() !== caso) window.definirContextoCaso?.(caso, {force: true});
+    if (gavetaAberta()) document.getElementById('mesa-menu')?.click();   // o tour pedido de dentro da gaveta aparece sem ela por cima
     s.ativo = true; document.addEventListener('keydown', teclas, true); mostrar(0);
     return true;
   }
