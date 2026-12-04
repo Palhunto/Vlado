@@ -203,6 +203,31 @@ class ExportarTest(cenario.DuasRedacoes):
         self.assertTrue(all(item['caso'] in cenario.CASOS_A for item in dados['itens_criados']))
         self.sem_sentinela(corpo)
 
+    def test_a_apuracao_que_a_conta_criou_sai_como_item(self):
+        # The store of accounts records who created each case: that case is the first thing the person created.
+        sessao, cid = self.nova()
+        outra = self.nova()[1]
+        criada, atribuida, apagada = (f'{nome}{ExportarTest._n}' for nome in ('criada', 'atribuida', 'apagada'))
+        acesso.registrar_caso(self.root, criada, cid)
+        acesso.registrar_caso(self.root, apagada, cid)
+        acesso.atribuir_caso(self.root, atribuida, self.a, responsavel=cid)  # the operator's act: nobody created it
+        self.banco('UPDATE casos SET apagada_em = ? WHERE caso = ?', acesso._iso(acesso.agora()), apagada, escrever=True)
+        (criado_em,), = self.banco('SELECT criado_em FROM casos WHERE caso = ?', criada)
+        item = {'tipo': 'apuracao', 'caso': criada, 'criado_em': criado_em, 'id': criada}
+        todos = [criada, atribuida, apagada, 'alpha']
+        self.assertEqual(acesso.itens_da_conta(self.root, cid, todos), [item])
+        self.assertEqual(acesso.itens_da_conta(self.root, cid, ['alpha']), [])  # only among the cases passed
+        self.assertEqual(acesso.itens_da_conta(self.root, outra, todos), [])  # of the same newsroom: not hers
+        self.assertEqual(acesso.itens_da_conta(self.root, self.ids['dono_b'], todos), [])  # nor of the other newsroom
+        for conta, casos in ((None, todos), ('convite-123', todos), (cid, criada), (cid, ['../alpha']), (cid, [7])):
+            with self.subTest(conta=conta, casos=casos), self.assertRaises(ValueError):
+                acesso.itens_da_conta(self.root, conta, casos)
+        dados = json.loads(self.exportar(sessao)[2])
+        self.assertIn(item, dados['itens_criados'])
+        self.assertNotIn('itens_criados', dados['incompleto'])
+        self.assertEqual([i for i in dados['itens_criados'] if i['tipo'] == 'apuracao'], [item])
+        self.assertNotIn(criada, self.exportar(self.sessoes['dono'])[2].decode('utf-8'))  # nobody else's file names it
+
     def test_modulo_sem_funcao_propria_responde_pela_colecao(self):
         # The dossier's records live in one collection of events per module, and those modules have no
         # `itens_da_conta`: the junction asks the collection. A module's own function, when there is one, answers.
