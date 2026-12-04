@@ -1166,7 +1166,11 @@ class Conversas:
             log.warning('Classificador de escopo falhou: %s', type(exc).__name__)
             raise travas_conversa.FalhaDoClassificador() from exc
         uso = classificado.get('uso') or {}
-        gasto = custo.custo_da_chamada(self.root, classificado.get('modelo') or 'classificador', uso)
+        # The reported model's price; a name the table does not have (the dated name of the model asked for) goes at the
+        # price of the model asked for, as the round's calls do (modelo_cobrado), and not at the dearest of the table.
+        pedido = classificado.get('modelo_pedido')
+        gasto = custo.custo_da_chamada(self.root, classificado.get('modelo') or 'classificador', uso,
+                                       pedido if isinstance(pedido, str) and pedido else None)
         chave_propria = bool(estado.get('chave_propria'))
         custo.somar_gasto(self.root, conta, gasto['micro_brl'], custo.chaves_orcamento(conta, self.root),
                           chave_propria=chave_propria)
