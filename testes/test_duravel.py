@@ -215,13 +215,36 @@ class ConversaFechoTest(unittest.TestCase):
         def gravar(p, c):
             self.assertFalse(self.manager.lock._is_owned())
             real(p, c)
-            if p.name == 'conversa.json':
+            if p.name == 'api_historico.json':  # the last copy: the thread is done
                 feito.set()
         with mock.patch.object(comum, 'gravar_fecho', gravar):
             with self.manager.lock:
                 self.manager._fechar(self.id)
                 self.assertFalse(feito.wait(0.2))  # waits for the lock instead of fsync-ing with it held
             self.assertTrue(feito.wait(10))
+
+
+    def test_o_registro_da_chamada_e_gravado_fora_da_trava_com_o_numero_reservado_nela(self):
+        """(b) of viga-duravel: the call's record is spend (DURAVEL, with fsync) and its fsync no longer holds every
+        conversation; two calls at the same time never take the same number."""
+        import codex_apuracao
+        dentro_da_trava = []
+        real = codex_apuracao.escrever_json
+
+        def escrever(caminho, *a, **k):
+            dentro_da_trava.append((Path(caminho).name, self.manager.lock._is_owned()))
+            return real(caminho, *a, **k)
+        with mock.patch.object(codex_apuracao, 'escrever_json', escrever),                 mock.patch.object(self.manager, '_aplicar_limites'), Contagem() as c:
+            chamadas = [threading.Thread(target=self.manager._uso, args=(self.id, {'uso': {'entrada': 10, 'saida': 2},
+                                                                                     'recusaSemCusto': 'teste'}))
+                        for _ in range(4)]
+            for t in chamadas:
+                t.start()
+            for t in chamadas:
+                t.join()
+        self.assertEqual(sorted(dentro_da_trava), [(f'api_uso_{n:04}.json', False) for n in range(1, 5)])
+        self.assertEqual(sorted(n for n in c.nomes if n.startswith('api_uso')), [f'api_uso_{n:04}.json' for n in range(1, 5)])
+        self.assertEqual(self.manager.contexts[self.id]['meta']['uso_tokens'], {'entrada': 40, 'saida': 8})
 
 
 if __name__ == '__main__':

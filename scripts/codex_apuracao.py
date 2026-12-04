@@ -1499,13 +1499,16 @@ class Conversas:
                     if estimado:  # how much of the round's value is an estimate: the screen says so (inclui_estimativa)
                         da_rodada['estimado_micro'] = da_rodada.get('estimado_micro', 0) + gasto['micro_brl']
             total = dict(totais)
-            falha = None
-            if ctx.get('run'):
-                try:
-                    escrever_json(ctx['run'] / 'saidas' / f'api_uso_{numero:04}.json', registro, exclusivo=True)
-                except OSError as exc:  # billed usage stays in the totals even if its file cannot be written
-                    falha = seguro(exc)
+            run = ctx.get('run')
             self._save(identifier)
+        # The call's record is DURAVEL (it is spend) and written out of the manager's lock: its number was reserved in it,
+        # so no other call takes it, and its fsync no longer holds every conversation (R of the Coruja on f097a9c).
+        falha = None
+        if run:
+            try:
+                escrever_json(run / 'saidas' / f'api_uso_{numero:04}.json', registro, exclusivo=True)
+            except OSError as exc:  # billed usage stays in the totals even if its file cannot be written
+                falha = seguro(exc)
         if falha:
             self._event(identifier, 'aviso', registrar_falha(f'Registro de uso da API {numero:04} não gravado: {falha}',
                                                  publica=f'Registro de uso da API {numero:04} não gravado.'))
@@ -1924,12 +1927,14 @@ class Conversas:
             result['arquivo'] = str((run / result['arquivo']).relative_to(self.root))
         else:
             raise ValueError('Ação não autorizada.')
-        # Persist actual tool use before returning; do not record base64 images or auth.
+        # Persist actual tool use before returning; do not record base64 images or auth. The number is reserved under the
+        # manager's lock and the file written out of it (NOVO: flushed at the stage's closing point).
         with self.lock:
             ctx['tool_number'] += 1
             path = run / 'saidas' / f'codex_ferramenta_{ctx["tool_number"]:04}.json'
-            escrever_json(path, {'acao': action, 'argumentos': limitar_argumentos(args), 'resultado': result}, exclusivo=True,
-                          classe=comum.NOVO)  # flushed at the stage's closing point
+        escrever_json(path, {'acao': action, 'argumentos': limitar_argumentos(args), 'resultado': result}, exclusivo=True,
+                      classe=comum.NOVO)
+        with self.lock:
             if action != 'guardar' and result.get('estado') != 'erro_consulta':
                 ctx['pipeline'].observed(action)
             if result.get('estado') == 'erro_consulta':
