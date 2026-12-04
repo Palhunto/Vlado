@@ -129,6 +129,26 @@ test('a fonte da data e a do identificador, sem evidência ligada, dizem de onde
   assert.doesNotMatch(texto(mapa.querySelector('.form-identificador')), /Ainda não há evidência ligada/);
 });
 
+test('o seletor de evidência diz, numa linha abaixo da lista, como registrar no Caderno um trecho que não está nela; quem não registra não vê', async () => {
+  const dica = 'Não está na lista? No Caderno, em «Trechos com fonte e contribuições», use «Registrar trecho com fonte» com a passagem do documento: ela passa a aparecer aqui.';
+  for (const busca of [[RESULTADO], []]) {
+    const m = montar({busca}); await abrirAba(m, 'tempo');
+    const painel = m.$('quadros-tempo');
+    await clicar(m, por(painel, 'button', 'Adicionar acontecimento'));
+    await clicar(m, por(painel, 'button', '+ Ligar evidência'));
+    const seletor = painel.querySelector('.seletor-evidencia');
+    assert.equal(texto(seletor.querySelector('.seletor-dica')), dica, `${busca.length} resultado(s)`);
+    assert.equal(seletor.children.at(-1), seletor.querySelector('.seletor-dica'), 'depois da lista');
+  }
+  const html = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'interface', 'index.html'), 'utf8');
+  for (const rotulo of ['Trechos com fonte e contribuições', 'Registrar trecho com fonte']) assert.ok(html.includes(rotulo), `${rotulo}: o nome que a linha cita está na tela`);
+  const sem = montar(); await abrirAba(sem, 'tempo');
+  await clicar(sem, por(sem.$('quadros-tempo'), 'button', 'Adicionar acontecimento'));
+  sem.avaliar('window.Sessao = {...window.Sessao, pode: operacao => operacao !== "caderno-salvar"};');
+  await clicar(sem, por(sem.$('quadros-tempo'), 'button', '+ Ligar evidência'));
+  assert.equal(sem.$('quadros-tempo').querySelector('.seletor-dica'), null);
+});
+
 test('acontecimento sem evidência de suporte não sai: a mensagem do Design fica no formulário', async () => {
   const m = montar(); await abrirAba(m, 'tempo');
   const painel = m.$('quadros-tempo');
