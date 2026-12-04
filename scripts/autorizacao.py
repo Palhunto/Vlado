@@ -369,22 +369,46 @@ def _conversa_indisponivel(root: Path, principal: dict, caso=None, motivo: str |
                   motivo or _motivo(root, principal, caso))
 
 
-def _conversa(root: Path, identificador) -> dict | None:
+def _conversa(root: Path, identificador, conversas=None) -> dict | None:
     """Identidade de uma conversa (apuração e autor restrito), ou None. Só metadados; nenhum conteúdo.
 
-    Lida por ``codex_apuracao.ler_conversa``, a mesma leitura da lista, da exportação e do apagamento: a conversa que uma
-    queda de energia zerou vale pelo último fecho (só lê, A8 da Tranca: quem a abre a regrava), e a que não se lê de jeito
-    nenhum, nem pelo fecho, dá None, e o pedido é recusado. Uma leitura só por pedido (R3 da Coruja no 496e431)."""
+    Carregada no gerenciador ``conversas`` (o ``codex_apuracao.Conversas`` do servidor), vale a memória dele, sem abrir o
+    conversa.json (pedido do Maestro, item (c) da Viga): o gerenciador regrava esse arquivo com a trava dele presa e, no
+    Windows, quem o lê nesse instante segura a troca (medida da Viga: com 8 leitores, cada gravação levava 5 s e 28 de 30
+    falhavam); o portão, a cada pedido, era o leitor mais frequente. Fora da memória, lida por
+    ``codex_apuracao.ler_conversa``, a mesma leitura da lista, da exportação e do apagamento: a conversa que uma queda de
+    energia zerou vale pelo último fecho (só lê, A8 da Tranca: quem a abre a regrava), e a que não se lê de jeito nenhum,
+    nem pelo fecho, dá None, e o pedido é recusado. Pelos dois caminhos, as mesmas conferências e o mesmo resultado; uma
+    leitura só por pedido (R3 da Coruja no 496e431)."""
     if not isinstance(identificador, str) or not ID_CONVERSA.fullmatch(identificador):
         return None
-    from codex_apuracao import ler_conversa  # adiado, como as outras leituras do módulo da conversa aqui: ele é pesado
-    try:
-        meta, _ = ler_conversa(Path(root) / 'conversas' / identificador)
-    except (OSError, ValueError):  # ausente, negada, ou danificada e sem fecho legível (comum.Danificado é ValueError)
-        return None
+    meta = _carregada(conversas, identificador)
+    if meta is None:
+        from codex_apuracao import ler_conversa  # adiado, como as outras leituras do módulo da conversa aqui: ele é pesado
+        try:
+            meta, _ = ler_conversa(Path(root) / 'conversas' / identificador)
+        except (OSError, ValueError):  # ausente, negada, ou danificada e sem fecho legível (comum.Danificado é ValueError)
+            return None
     if not isinstance(meta, dict) or meta.get('id') != identificador or not isinstance(meta.get('caso'), str):
         return None
     return {'caso': meta['caso'], 'dono': meta.get('dono')}
+
+
+def _carregada(conversas, identificador: str) -> dict | None:
+    """Os metadados da conversa carregada no gerenciador, ou None (não carregada, ou sem gerenciador: a linha de comando e
+    os testes do portão leem do disco).
+
+    Sem a trava do gerenciador, de propósito: o portão nunca esperou por ela, e ela fica presa por segundos numa gestão ou
+    num apagamento. Basta para o que se lê aqui: ``id``, ``caso`` e ``dono`` entram na memória com a conversa (ao abri-la,
+    depois de conferido o ``id``; ao criá-la, prontos antes de ela entrar) e não mudam mais, e cada consulta a um
+    dicionário é uma operação só. O apagamento definitivo tira a conversa da memória (sob a trava, depois de tirá-la do
+    lugar): entre uma coisa e outra a memória ainda responde, como antes respondia a leitura do disco feita um instante
+    antes de ela sair do lugar; o pedido que passa aqui não acha a conversa adiante."""
+    contextos = getattr(conversas, 'contexts', None)
+    if not isinstance(contextos, dict):
+        return None
+    contexto = contextos.get(identificador)
+    return contexto.get('meta') if isinstance(contexto, dict) else None
 
 
 def _item_da_lixeira(root: Path, identificador) -> dict | None:
@@ -419,9 +443,11 @@ def _recusa_do_modo(root: Path, modo: str, papel, operacao: str) -> Recusa | Non
     return None
 
 
-def conferir(root: Path, modo: str, principal: dict, operacao: str, dados: dict) -> Acesso:
+def conferir(root: Path, modo: str, principal: dict, operacao: str, dados: dict, *, conversas=None) -> Acesso:
     """Decide um pedido. Levanta ``Recusa`` (a resposta pronta) ou ``ValueError`` (apuração na lixeira, com a
-    mensagem de sempre). Não grava nada: quem registra a posse de uma apuração nova é ``registrar_novo``."""
+    mensagem de sempre). Não grava nada: quem registra a posse de uma apuração nova é ``registrar_novo``.
+    ``conversas``: o gerenciador do servidor; a conversa do pedido que está carregada nele é lida da memória dele
+    (``_conversa``)."""
     root = Path(root)
     if modo == 'local' or operacao == 'codex-desligar':
         # O modo local não tem contas; e encerrar o serviço hospedado é recusado a todo papel com a mesma resposta,
@@ -451,7 +477,7 @@ def conferir(root: Path, modo: str, principal: dict, operacao: str, dados: dict)
     # below (R3 of the Coruja on 496e431). Read twice, a first reading that failed (no case: not the example, so the
     # account's own column and none of the example's refusals) and a second that worked let the request through.
     pede_conversa = 'conversa' in regra.resolvedor and _pede_conversa(operacao, dados)
-    lida = _conversa(root, dados.get('conversa')) if pede_conversa else None
+    lida = _conversa(root, dados.get('conversa'), conversas) if pede_conversa else None
     alvo = dados.get('caso') if 'caso' in regra.resolvedor or 'lote' in regra.resolvedor else None
     if alvo is None and pede_conversa:
         alvo = (lida or {}).get('caso')

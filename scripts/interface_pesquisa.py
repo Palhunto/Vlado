@@ -907,7 +907,8 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
             registro_acesso.referenciar_caso(data.get('caso'))  # só uma referência com chave: o nome do caso não vai ao registro
             # The gate: role, newsroom and participation, in one place (scripts/autorizacao.py), before any route.
             try:
-                concedido = autorizacao.conferir(self.server.root, self.server.modo, principal, operation, data)
+                concedido = autorizacao.conferir(self.server.root, self.server.modo, principal, operation, data,
+                                                 conversas=self.server.conversas)  # a conversa carregada: da memória dele
             except autorizacao.Recusa as recusa:
                 self._recusado(recusa, principal)
                 return
