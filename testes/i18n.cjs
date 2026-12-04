@@ -82,7 +82,7 @@ test('cabeçalho, navegação e área Perguntar à IA estão completamente tradu
 
 test('a falha interna do servidor sai só em inglês, com a referência: pelo código e na frase solta; em português fica a do servidor', () => {
   const frase = 'Falha ao processar a requisição no servidor. Tente de novo; se continuar, avise quem administra a Mesa (ref. 0a1b2c3d).';
-  const ingles = 'The server could not process the request. Try again; if it goes on, tell whoever manages Vlado (ref. 0a1b2c3d).';
+  const ingles = 'The server could not process the request. Try again; if it goes on, tell whoever operates Vlado (ref. 0a1b2c3d).';
   const resposta = {estado: 'erro', erro: frase, codigo: 'falha_interna', parametros: {ref: '0a1b2c3d'}};
   const en = carregar({padrao: 'en'}).I18N;
   assert.equal(en.erro(resposta), ingles);
