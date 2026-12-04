@@ -384,11 +384,11 @@ conserta sozinha: sem ler a conversa, não sabe quais análises são dela.
 ela não abre: "Esta conversa foi danificada por uma queda de energia e não tem um ponto salvo legível." Enquanto a pasta
 dela estiver em `conversas/`:
 
-- nada dessa apuração vai para a lixeira: "Uma conversa desta apuração está danificada e sem ponto salvo legível; nada foi
-  alterado.";
+- uma conversa ou uma rodada dessa apuração não vai para a lixeira: "Uma conversa desta apuração está danificada e sem
+  ponto salvo legível; nada foi alterado.". **A apuração inteira vai**, e a conversa danificada vai com ela;
 - o apagamento definitivo de uma conversa ou de uma rodada dessa apuração é recusado: "Nada foi apagado: uma conversa
-  desta apuração não se lê...". O da apuração inteira, se ela já estava na lixeira, não é recusado, e leva a conversa
-  junto. O das outras apurações segue normal;
+  desta apuração não se lê...". **O da apuração inteira não é recusado, e leva a conversa danificada junto.** O das
+  outras apurações segue normal;
 - a exportação dos dados de quem alcança essa apuração sai marcada como incompleta nos itens criados;
 - cada backup guarda o arquivo como está e avisa de um "arquivo que não passa na própria validação, guardado assim mesmo".
 
@@ -398,6 +398,11 @@ definitivo, de qualquer apuração, é recusado ("Nada foi apagado: há uma conv
 
 O id está no registro do servidor: `Conversa <id> ilegível na lista`, a cada vez que alguém abre a lista da apuração, e
 `Apagamento definitivo recusado: conversas/<id>`, a cada recusa.
+
+**Se a redação vai apagar a apuração inteira, este roteiro não é preciso**, desde que a marca do índice exista: pela Mesa,
+ela manda a apuração para a lixeira e a apaga definitivamente, e a conversa danificada sai junto. O registro do servidor
+guarda a linha `Apagamento definitivo <item>: a conversa <id> não se lia e saiu com a apuração inteira`. O roteiro é para a
+apuração que fica, e para a conversa sem marca.
 
 Resolver é à mão, com a Mesa parada. **Nada é apagado: a pasta sai do caminho e fica guardada.**
 
@@ -415,8 +420,8 @@ Resolver é à mão, com a Mesa parada. **Nada é apagado: a pasta sai do caminh
    as respostas): **é dado da redação, sob o mesmo sigilo, esteja onde estiver.**
 5. **Não mexa na marca do índice** (`conversas/.por_caso/<apuração>/<id>`): a Mesa não lê a marca de uma conversa que não
    existe mais, e ela guarda a resposta do passo 3.
-6. **Suba a Mesa.** A conversa não está mais na lista, e a lixeira, o apagamento definitivo e a exportação voltam a
-   funcionar nessa apuração.
+6. **Suba a Mesa.** A conversa não está mais na lista. As conversas e as rodadas dessa apuração voltam a ir para a lixeira
+   e a ser apagadas definitivamente, e a exportação deixa de sair incompleta por causa dela.
 
 **O que fica, e de quem é a decisão:**
 

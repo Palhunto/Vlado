@@ -803,8 +803,8 @@ class ConversaDaMesaTest(unittest.TestCase):
         with self.assertRaises(ValueError) as recusa:
             mesa.eventos(chat)
         self.assertIn(f'"{recusa.exception}"', secao)
-        for dados in ({'tipo': 'rodada', 'caso': 'alpha', 'rodada': rodada}, {'tipo': 'conversa', 'caso': 'alpha', 'conversa': chat},
-                      {'tipo': 'caso', 'caso': 'alpha'}):
+        # a part of the case does not go to the trash; the whole case does, and that is the test of the way with no script
+        for dados in ({'tipo': 'rodada', 'caso': 'alpha', 'rodada': rodada}, {'tipo': 'conversa', 'caso': 'alpha', 'conversa': chat}):
             with self.subTest(lixeira=dados['tipo']):
                 with self.assertRaises(ValueError) as recusa:
                     mesa.gerenciar('excluir', dados)
@@ -870,8 +870,6 @@ class ConversaDaMesaTest(unittest.TestCase):
         with self.assertLogs('vlado.apagamento', 'WARNING'), self.assertRaises(apagamento.ConversaIlegivel) as recusa:
             apagamento.alcance(self.root, item['id'])
         self.assertEqual(str(recusa.exception), apagamento.POR_RECUPERAR)
-        with self.assertRaisesRegex(ValueError, 'danificada e sem ponto salvo'):
-            self.nova_mesa().gerenciar('excluir', {'tipo': 'caso', 'caso': 'alpha'})
         movida = self.mover_para_fora(chat)
         self.assertEqual([i['id'] for i in lixeira.ativos(self.root)], [item['id']], 'o item continua na lixeira')
         alcance = apagamento.alcance(self.root, item['id'])
@@ -881,6 +879,62 @@ class ConversaDaMesaTest(unittest.TestCase):
         self.assertFalse((self.root / f'execucoes/alpha/{rodada}').exists(), 'as rodadas que o item registrou saem')
         self.assertTrue((movida / 'eventos.jsonl').is_file(), 'a pasta movida, não')
         self.assertIn('**Se a conversa estava na lixeira, o item dela continua lá.**', secao)
+
+    def danificar_sem_copia(self, caminho, copia):
+        """The case of the guide: the power loss, and no closing copy. Gives the Mesa started again after it."""
+        caminho.write_bytes(b'\0' * caminho.stat().st_size)
+        copia.unlink()
+        return self.nova_mesa()
+
+    def test_o_guia_dispensa_o_roteiro_quando_a_apuracao_inteira_sai_e_leva_a_danificada(self):
+        """Decisão do Maestro (04/12) sobre o achado do fecho: a apuração inteira vai à lixeira mesmo com a conversa danificada
+        e sem cópia (54d799e8 da Viga, do lado da lixeira), e o apagamento definitivo a leva junto, pelo índice. Só a parte da
+        apuração (conversa, rodada) segue recusada, na lixeira e no apagamento. É o que o guia diz antes do roteiro: quem vai
+        apagar a apuração inteira não precisa dele."""
+        secao = self.secao_do_guia()
+        chat, caminho, copia, rodada = self.conversa_fechada()
+        marca = self.root / 'conversas' / apagamento.INDICE_POR_CASO / 'alpha' / chat
+        mesa = self.danificar_sem_copia(caminho, copia)
+        for dados in ({'tipo': 'rodada', 'caso': 'alpha', 'rodada': rodada}, {'tipo': 'conversa', 'caso': 'alpha', 'conversa': chat}):
+            with self.subTest(lixeira=dados['tipo']), self.assertRaisesRegex(ValueError, 'danificada e sem ponto salvo'):
+                mesa.gerenciar('excluir', dados)
+        self.assertEqual(lixeira.ativos(self.root), [], 'a parte é recusada, e nada mudou')
+        inteira = mesa.gerenciar('excluir', {'tipo': 'caso', 'caso': 'alpha'})['item']  # the whole case goes
+        self.assertTrue(lixeira.excluido(self.root, 'alpha', conversa=chat), 'e a danificada vai com ela')
+        alcance = apagamento.alcance(self.root, inteira['id'])
+        self.assertEqual((alcance['conversas'], alcance['_danificadas']), ([chat], {chat: 'índice'}))
+        with self.assertLogs('vlado.apagamento', 'WARNING') as registro:
+            apagamento.apagar(self.root, inteira['id'], alcance['confirmacao'], quem='admin', gerenciador=mesa)
+        self.assertIn(f'Apagamento definitivo {inteira["id"]}: a conversa {chat} não se lia e saiu com a apuração inteira',
+                      '\n'.join(registro.output))
+        self.assertIn('`Apagamento definitivo <item>: a conversa <id> não se lia e saiu com a apuração inteira`', secao)
+        for sobra in (caminho.parent, self.root / 'casos/alpha', self.root / 'execucoes/alpha'):
+            self.assertFalse(sobra.exists(), sobra.name)
+        self.assertEqual(lixeira.ativos(self.root), [])
+        self.assertTrue(marca.is_file(), 'a marca do índice fica: a exportação pula a de conversa já apagada')
+        for frase in ('**A apuração inteira vai**', '**O da apuração inteira não é recusado, e leva a conversa danificada junto.**',
+                      '**Se a redação vai apagar a apuração inteira, este roteiro não é preciso**', 'O roteiro é para a apuração que '
+                      'fica, e para a conversa sem marca.'):
+            self.assertIn(frase, secao)
+
+    def test_a_danificada_que_ja_estava_na_lixeira_tambem_sai_com_a_apuracao_inteira(self):
+        """O item da própria conversa segue recusado (as rodadas dela estão no arquivo que não se lê); a apuração inteira
+        vai à lixeira, e o apagamento leva a conversa, as rodadas e o item que ela já tinha na lixeira."""
+        chat, caminho, copia, rodada = self.conversa_fechada()
+        item = self.manager.gerenciar('excluir', {'tipo': 'conversa', 'caso': 'alpha', 'conversa': chat})['item']
+        mesa = self.danificar_sem_copia(caminho, copia)
+        with self.assertLogs('vlado.apagamento', 'WARNING'), self.assertRaises(apagamento.ConversaIlegivel) as recusa:
+            apagamento.alcance(self.root, item['id'])
+        self.assertEqual((str(recusa.exception), recusa.exception.conversas), (apagamento.POR_RECUPERAR, [chat]))
+        inteira = mesa.gerenciar('excluir', {'tipo': 'caso', 'caso': 'alpha'})['item']
+        alcance = apagamento.alcance(self.root, inteira['id'])
+        self.assertEqual((alcance['conversas'], alcance['_danificadas'], alcance['registros']['lixeira']),
+                         ([chat], {chat: 'índice'}, 2))
+        with self.assertLogs('vlado.apagamento', 'WARNING'):
+            apagamento.apagar(self.root, inteira['id'], alcance['confirmacao'], quem='admin', gerenciador=mesa)
+        self.assertEqual(lixeira.ativos(self.root), [], 'o item da conversa sai com o da apuração')
+        for sobra in (caminho.parent, self.root / 'casos/alpha', self.root / f'execucoes/alpha/{rodada}'):
+            self.assertFalse(sobra.exists(), sobra.name)
 
 
 if __name__ == '__main__':
