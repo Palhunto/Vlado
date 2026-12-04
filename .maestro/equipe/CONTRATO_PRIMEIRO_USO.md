@@ -47,8 +47,9 @@ Pedido `{}` (a própria conta; resolvedor `nenhum`, todos os papéis menos o con
 - `exemplo.estado`:
   - `pronto`: o exemplo existe, com `caso`;
   - `ausente`: a pessoa ainda não tem exemplo. A tela chama `exemplo-criar` e mostra "Preparando a apuração de exemplo…" enquanto espera;
+  - `montando`: o exemplo está sendo montado em segundo plano (decisão (b) do Maestro, 28/11). Vem só `{"estado": "montando"}`, sem `caso`. A tela mantém "Preparando a apuração de exemplo…" e consulta `primeiro-uso-estado` de novo (sugestão: a cada 1 s, por até 2 minutos) até `pronto` ou `erro`. A montagem leva de alguns segundos a cerca de 20 s, conforme a máquina;
   - `removido`: a pessoa removeu o exemplo. A tela não o recria sozinha, e em Ajuda há "Recriar a apuração de exemplo";
-  - `erro`: a última criação falhou, e vem `motivo`. A tela mostra "A apuração de exemplo não ficou pronta. Tente de novo em Ajuda.", e o tour não começa.
+  - `erro`: a última criação falhou, e vem `motivo`. A tela mostra "A apuração de exemplo não ficou pronta. Tente de novo em Ajuda.", e o tour não começa. Também é `erro` a montagem interrompida (o servidor parou no meio): a consulta seguinte descarta o que ficou pela metade e diz o motivo.
 
 ## 2. O tour: `primeiro-uso-tour`
 
@@ -60,9 +61,9 @@ O estado fica no servidor, por conta (`ajustes/primeiro_uso.json`), e vale em qu
 
 ## 3. Criar, remover e recriar
 
-- `exemplo-criar` `{"requisicao_id"}`: cria o exemplo, se a pessoa não tiver um, e devolve o estado da seção 1 com `pronto`. Repetir com o mesmo `requisicao_id` devolve o mesmo resultado. O estado guarda só o último `requisicao_id`: depois de um `exemplo-remover`, a idempotência daquele pedido acaba, e repetir o mesmo `exemplo-criar` monta um exemplo novo. É pedida no primeiro acesso, quando o estado é `ausente`; nenhum `GET` cria nada.
-- `exemplo-remover` `{"caso", "requisicao_id"}`: apaga o exemplo de vez, sem lixeira, depois do diálogo "Remover a apuração de exemplo?". Só a dona pode pedir; para outra pessoa, ou para um caso real, a resposta é `operacao_proibida` (403). O estado passa a `removido`.
-- `exemplo-recriar` `{"requisicao_id"}`: remove o exemplo atual, se houver, e monta um novo, do zero, com outro `caso`. Os registros do anterior não voltam.
+- `exemplo-criar` `{"requisicao_id"}`: começa a montar o exemplo, se a pessoa não tiver um, e responde **na hora** com o estado da seção 1 em `montando`; a tela consulta `primeiro-uso-estado` até `pronto` ou `erro`. Um segundo pedido durante a montagem (outro clique, outra aba) não abre outra: responde `montando`. Repetir com o mesmo `requisicao_id` devolve o mesmo resultado. O estado guarda só o último `requisicao_id`: depois de um `exemplo-remover`, a idempotência daquele pedido acaba, e repetir o mesmo `exemplo-criar` monta um exemplo novo. É pedida no primeiro acesso, quando o estado é `ausente`; nenhum `GET` cria nada.
+- `exemplo-remover` `{"caso", "requisicao_id"}`: apaga o exemplo de vez, sem lixeira, depois do diálogo "Remover a apuração de exemplo?". Durante a montagem, é recusado com "O exemplo ainda está sendo montado. Espere ficar pronto para removê-lo." (400). Só a dona pode pedir; para outra pessoa, ou para um caso real, a resposta é `operacao_proibida` (403). O estado passa a `removido`.
+- `exemplo-recriar` `{"requisicao_id"}`: remove o exemplo atual, se houver, e monta um novo, do zero, com outro `caso`, também em segundo plano (responde `montando`). Os registros do anterior não voltam.
 
 A montagem leva alguns segundos (cadastro, rodada e índice). A tela espera a resposta.
 

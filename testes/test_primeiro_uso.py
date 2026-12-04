@@ -26,6 +26,15 @@ def pedido():
     return uuid.uuid4().hex
 
 
+def executar(root, modo, principal, operacao, dados, *, com_contas):
+    """The route, and for exemplo-criar/recriar the wait for the background set-up (decision (b)): then the state."""
+    resposta = rotas.executar(root, modo, principal, operacao, dados, com_contas=com_contas)
+    if operacao in ('exemplo-criar', 'exemplo-recriar'):
+        rotas.aguardar_montagem(rotas._conta(principal, com_contas), 120)
+        return rotas.executar(root, modo, principal, 'primeiro-uso-estado', {}, com_contas=com_contas)
+    return resposta
+
+
 class PrimeiroUsoTest(DuasRedacoes):
     def setUp(self):
         super().setUp()
@@ -35,7 +44,7 @@ class PrimeiroUsoTest(DuasRedacoes):
     def chamar(self, login, operacao, dados):
         principal = self.principal(login)
         autorizacao.conferir(self.root, MODO, principal, operacao, dados)
-        return rotas.executar(self.root, MODO, principal, operacao, dados, com_contas=True)
+        return executar(self.root, MODO, principal, operacao, dados, com_contas=True)
 
     def test_primeiro_acesso_cria_o_exemplo_pronto(self):
         inicio = self.chamar('leitora.a', 'primeiro-uso-estado', {})
@@ -141,6 +150,47 @@ class PrimeiroUsoTest(DuasRedacoes):
                 self.assertNotIn(caso, [c['id'] for c in catalogo(login)])
                 self.assertFalse([c for c in catalogo(login, filtrar=False) if 'exemplo' in c], 'nem sem o filtro do portão')
 
+    def test_a_criacao_responde_na_hora_e_monta_em_segundo_plano(self):
+        """Decisão (b) do Maestro: exemplo-criar responde montando; a tela consulta o estado até pronto. Um segundo clique
+        durante a montagem não abre outra, e remover espera."""
+        import threading
+        from unittest.mock import patch
+        liberar, comecou = threading.Event(), threading.Event()
+        original = exemplo.montar
+
+        def lento(*args, **kwargs):
+            comecou.set()
+            liberar.wait(60)
+            return original(*args, **kwargs)
+        principal = self.principal('leitora.a')
+        with patch.object(exemplo, 'montar', lento):
+            primeira = rotas.executar(self.root, MODO, principal, 'exemplo-criar', {'requisicao_id': pedido()}, com_contas=True)
+            self.assertEqual(primeira['exemplo'], {'estado': 'montando'})
+            self.assertTrue(comecou.wait(30))
+            segunda = rotas.executar(self.root, MODO, principal, 'exemplo-criar', {'requisicao_id': pedido()}, com_contas=True)
+            self.assertEqual(segunda['exemplo'], {'estado': 'montando'})
+            with self.assertRaisesRegex(ValueError, 'ainda está sendo montado'):
+                rotas.executar(self.root, MODO, principal, 'exemplo-remover', {'caso': 'exemplo_' + 'a' * 32,
+                                                                                'requisicao_id': pedido()}, com_contas=True)
+            self.assertEqual(self.chamar('leitora.a', 'primeiro-uso-estado', {})['exemplo'], {'estado': 'montando'})
+            liberar.set()
+            rotas.aguardar_montagem(self.leitora, 120)
+        self.assertEqual(self.chamar('leitora.a', 'primeiro-uso-estado', {})['exemplo']['estado'], 'pronto')
+        self.assertEqual(len(acesso.exemplos_da_conta(self.root, self.leitora)), 1, 'um só, apesar do segundo clique')
+
+    def test_a_montagem_interrompida_vira_erro_e_e_descartada(self):
+        """O servidor parou no meio: o estado diz montando, mas não há linha de execução viva neste processo."""
+        caso = exemplo.novo_id()
+        acesso.registrar_exemplo(self.root, caso, self.leitora)
+        exemplo._cadastrar(self.root, caso, exemplo.pacote())  # o que a montagem deixou antes da marca
+        exemplo.anotar(self.root, self.leitora, montando=caso)
+        estado = self.chamar('leitora.a', 'primeiro-uso-estado', {})['exemplo']
+        self.assertEqual(estado['estado'], 'erro')
+        self.assertIn('interrompida', estado['motivo'])
+        self.assertFalse((self.root / 'casos' / caso).exists(), 'o que ficou pela metade foi apagado')
+        self.assertEqual(acesso.exemplos_da_conta(self.root, self.leitora), [])
+        self.assertEqual(self.chamar('leitora.a', 'exemplo-recriar', {'requisicao_id': pedido()})['exemplo']['estado'], 'pronto')
+
     def test_o_convidado_legado_nao_tem_primeiro_uso(self):
         self.pessoa('Convidada', 'convidada.a', 'convidado', self.a, casos=['caso_a'])
         with self.assertRaises(autorizacao.Recusa):
@@ -152,7 +202,7 @@ class PrimeiroUsoLocalTest(unittest.TestCase):
         env = Ambiente()
         self.addCleanup(env.cleanup)
         principal = {'papel': 'dono', 'conta': None, 'casos': None}
-        estado = rotas.executar(env.root, 'local', principal, 'exemplo-criar', {'requisicao_id': pedido()}, com_contas=False)
+        estado = executar(env.root, 'local', principal, 'exemplo-criar', {'requisicao_id': pedido()}, com_contas=False)
         self.assertEqual(estado['exemplo']['estado'], 'pronto')
         self.assertEqual(exemplo.marca(env.root, estado['exemplo']['caso'])['conta'], 'local')
         self.assertIn('redacao-revisar', estado['exemplo']['capacidades'])
@@ -165,7 +215,7 @@ class PrimeiroUsoLocalTest(unittest.TestCase):
         from interface_pesquisa import Servidor
         env = Ambiente()
         self.addCleanup(env.cleanup)
-        caso = rotas.executar(env.root, 'local', {'papel': 'dono', 'conta': None, 'casos': None}, 'exemplo-criar',
+        caso = executar(env.root, 'local', {'papel': 'dono', 'conta': None, 'casos': None}, 'exemplo-criar',
                               {'requisicao_id': pedido()}, com_contas=False)['exemplo']['caso']
         server = Servidor(('127.0.0.1', 0), env.root)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -189,7 +239,7 @@ class PrimeiroUsoLocalTest(unittest.TestCase):
         principal = {'papel': 'dono', 'conta': None, 'casos': None}
 
         def chamar(operacao, dados):
-            return rotas.executar(env.root, 'local', principal, operacao, dados, com_contas=False)
+            return executar(env.root, 'local', principal, operacao, dados, com_contas=False)
         caso = chamar('exemplo-criar', {'requisicao_id': pedido()})['exemplo']['caso']
         shutil.copyfile(env.root / 'casos' / caso / exemplo.MARCA, env.root / 'casos/alpha' / exemplo.MARCA)
         falso = 'exemplo_' + 'd' * 32  # the right format, a copied mark, but not in the catalog

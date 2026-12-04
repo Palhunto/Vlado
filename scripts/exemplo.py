@@ -33,6 +33,32 @@ AUTOR = 'Apuração de exemplo'
 FERRAMENTA = 'scripts/exemplo.py (pacote fixo, sem modelo)'
 
 
+MAPA_DO_PACOTE = 'mapa_paginas.json'
+
+
+def mapeador_do_pacote(pasta: Path = PACOTE, medir=None):
+    """The page measurer of the example's round: the map frozen in the package (``mapa_paginas.json``, listed with its
+    hash in pacote.json), by the PDF's hash, instead of a new isolated process per PDF (43 to 130 s by HTTP; Maestro).
+    A PDF that is not in the map, or a map from another extractor version, is measured as in any round (``medir``)."""
+    import extrair_pdf
+    descricao = pacote(pasta)
+    medir = medir or _medir_de_verdade
+    mapas = {}
+    if MAPA_DO_PACOTE in descricao['arquivos']:
+        dados = ler_json(Path(pasta) / MAPA_DO_PACOTE)
+        if dados.get('versao_extrator') == extrair_pdf.VERSAO_EXTRATOR:
+            mapas = {d['sha256']: d['mapa'] for d in dados['documentos'].values()}
+
+    def mapear(pdf):
+        return mapas.get(sha256(Path(pdf))) or medir(pdf)
+    return mapear
+
+
+def _medir_de_verdade(pdf):
+    import nova_rodada
+    return nova_rodada.mapear_paginas(pdf)
+
+
 def pacote(pasta: Path = PACOTE) -> dict:
     """The package, checked file by file against ``pacote.json``. ValueError when a file is missing or differs."""
     pasta = Path(pasta)
@@ -347,7 +373,7 @@ def montar(root: Path, conta: str, *, caso: str | None = None, mapear=None, past
                                                    'pacote_sha256': dados['sha256'],
                                                    'criado_em_utc': datetime.now(timezone.utc).isoformat()},
                   exclusivo=True)
-    criar_rodada(root, 'R001', conteudo['pergunta'], caso=caso, mapear=mapear)
+    criar_rodada(root, 'R001', conteudo['pergunta'], caso=caso, mapear=mapear or mapeador_do_pacote(pasta))
     publicado = _achados(root, caso, conteudo)
     _conferencia(root, caso, conteudo, publicado)
     _diligencia(root, caso, conteudo, publicado)
@@ -388,7 +414,8 @@ def _caminho_estado(root: Path) -> Path:
 
 
 def estado_da_conta(root: Path, conta: str) -> dict:
-    """{tour: None|visto|pulado, removido: bool, erro: str|None, requisicao: str|None} of ``conta``; empty when unknown."""
+    """{tour: None|visto|pulado, removido: bool, erro: str|None, requisicao: str|None, montando: caso|None} of ``conta``;
+    empty when unknown. ``montando``: the id of the example being set up in the background (Maestro's decision (b))."""
     try:
         dados = ler_json(_caminho_estado(root))
     except (OSError, ValueError):
@@ -397,7 +424,8 @@ def estado_da_conta(root: Path, conta: str) -> dict:
     entrada = entrada if isinstance(entrada, dict) else {}
     return {'tour': entrada.get('tour') if entrada.get('tour') in TOUR else None,
             'removido': entrada.get('removido') is True, 'erro': entrada.get('erro') if isinstance(entrada.get('erro'), str) else None,
-            'requisicao': entrada.get('requisicao') if isinstance(entrada.get('requisicao'), str) else None}
+            'requisicao': entrada.get('requisicao') if isinstance(entrada.get('requisicao'), str) else None,
+            'montando': entrada.get('montando') if id_de_exemplo(entrada.get('montando')) else None}
 
 
 def anotar(root: Path, conta: str, **campos) -> dict:
@@ -448,6 +476,21 @@ def marcar_no_catalogo(root: Path, caso: str) -> None:
 def id_de_exemplo(caso) -> bool:
     """The id ``novo_id`` makes: ``exemplo_`` and 32 hex digits."""
     return isinstance(caso, str) and re.fullmatch(r'exemplo_[0-9a-f]{32}', caso) is not None
+
+
+def descartar_montagem(root: Path, caso: str, conta: str, *, quem: str, gerenciador=None) -> None:
+    """Delete what an interrupted set-up left (the server stopped in the middle), by the usual definitive deletion. Only
+    the id the account's own state recorded as being set up, and only an example's id. Before the mark existed, it is
+    written now, naming the account, so the deletion goes the same safe way."""
+    if not id_de_exemplo(caso) or estado_da_conta(root, conta)['montando'] != caso:
+        raise ValueError('Só a montagem interrompida do próprio exemplo é descartada por aqui.')
+    pasta = Path(root) / 'casos' / caso
+    if not pasta.is_dir():
+        return
+    if marca(root, caso) is None:
+        escrever_json(pasta / MARCA, {'esquema': 1, 'conta': conta, 'versao_pacote': None, 'pacote_sha256': None,
+                                      'interrompida': True, 'criado_em_utc': datetime.now(timezone.utc).isoformat()})
+    apagar_arquivos(root, caso, quem=quem, gerenciador=gerenciador)
 
 
 def do_exemplo_da_conta(root: Path, caso, conta: str, com_contas: bool) -> bool:
