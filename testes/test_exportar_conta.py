@@ -356,6 +356,31 @@ class ExportarTest(cenario.DuasRedacoes):
                 dados = json.loads(self.exportar(sessao)[2])
             self.assertEqual((dados['itens_criados'], dados['incompleto']), (None, ['itens_criados']))
 
+    def test_o_corte_no_teto_de_itens_e_dito_em_incompleto(self):
+        # N2 of the Coruja on af8be03: past the ceiling the oldest items were left out and the file said it was whole.
+        sessao, _ = self.nova()
+
+        def exportar(quantos):
+            falso = types.ModuleType('modulo_de_itens_falso')
+            falso.itens_da_conta = lambda root, conta, casos: [
+                {'tipo': 'nota', 'caso': 'alpha', 'criado_em': f'2026-11-{dia:02d}T10:00:00Z', 'id': f'E{dia}'}
+                for dia in range(quantos, 0, -1)]  # the newest first: the order of the file is the junction's
+            with patch.dict(sys.modules, {'modulo_de_itens_falso': falso}), \
+                    patch.object(rotas_contas, 'MODULOS_DE_ITENS', ('modulo_de_itens_falso',)), \
+                    patch.object(rotas_contas, 'MAX_ITENS_CRIADOS', 3), \
+                    patch.object(registro_acesso, 'acessos_da_conta', lambda root, conta: [], create=True), \
+                    self.sem_criador(lambda root, casos: None), patch('sys.stderr') as log:
+                dados = json.loads(self.exportar(sessao)[2])
+            return dados, ''.join(str(c.args[0]) for c in log.write.call_args_list if c.args)
+        dados, escrito = exportar(5)
+        self.assertEqual([item['id'] for item in dados['itens_criados']], ['E3', 'E4', 'E5'])  # the newest ones stay
+        self.assertEqual(dados['incompleto'], ['itens_criados'])
+        self.assertIn('2 item(ns) além do teto de 3', escrito)
+        dados, escrito = exportar(3)  # at the ceiling nothing is left out, and nothing is said
+        self.assertEqual(([item['id'] for item in dados['itens_criados']], dados['incompleto']), (['E1', 'E2', 'E3'], []))
+        self.assertNotIn('além do teto', escrito)
+        self.assertEqual(rotas_contas.MAX_ITENS_CRIADOS, 20000)  # the number the contract of accounts gives
+
     def test_parte_que_falha_de_qualquer_jeito_nao_derruba_o_arquivo(self):
         # B1 of the review: a KeyError in one module answered 400 with the exception's text and no file. Now each part
         # stands apart: the failing one is left out, said in `incompleto`, and the others still come in.

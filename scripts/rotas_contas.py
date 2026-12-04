@@ -226,7 +226,8 @@ def _itens_criados(root, conta) -> tuple[list | None, bool]:
     whose function is missing, that fails in any way, or that sends an item out of shape or of another newsroom
     (counted and logged), leaves the list not whole, and the others still come in;
     the items are None only when no module answered. Each item is checked here too: the four fields only, as short
-    text, and a case of the own newsroom."""
+    text, and a case of the own newsroom. Past ``MAX_ITENS_CRIADOS`` the newest ones stay, how many were left out goes
+    to the log, and the list is not whole either (N2 of the Coruja on af8be03: the cut was silent)."""
     casos = acesso.casos_da_redacao_da_conta(root, conta)
     permitidos, itens, respondeu, inteira = set(casos), [], False, True
     for nome in MODULOS_DE_ITENS:
@@ -254,7 +255,11 @@ def _itens_criados(root, conta) -> tuple[list | None, bool]:
                   ' a parte sai como incompleta.', file=sys.stderr, flush=True)
             inteira = False
     itens.sort(key=lambda item: (item['criado_em'], item['tipo'], item['id']))
-    return (itens[-MAX_ITENS_CRIADOS:] if respondeu else None), inteira
+    if len(itens) > MAX_ITENS_CRIADOS:  # the oldest ones are left out, and the file never says it is whole
+        print(f'Exportação de dados: {len(itens) - MAX_ITENS_CRIADOS} item(ns) além do teto de {MAX_ITENS_CRIADOS} ficaram '
+              'de fora (os mais antigos); a parte sai como incompleta.', file=sys.stderr, flush=True)
+        itens, inteira = itens[-MAX_ITENS_CRIADOS:], False
+    return (itens if respondeu else None), inteira
 
 
 def _acessos(root, conta) -> list | None:
