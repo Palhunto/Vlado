@@ -1738,6 +1738,7 @@ window.VLADO_I18N_EN = {
     "Evidências": "Evidence",
     "Este item já tem 100 evidências, o limite.": "This item already has 100 pieces of evidence, the limit.",
     "Ligar evidência": "Link evidence",
+    "Antes de ir: sair de Quadros fecha este formulário, e o que está nele não é guardado.": "Before you go: leaving Boards closes this form, and what is in it is not kept.",
     "Não está na lista? No Caderno, em «Trechos com fonte e contribuições», use «Registrar trecho com fonte» com a passagem do documento: ela passa a aparecer aqui.": "Not in the list? In the Notebook, under “Sourced excerpts and contributions”, use “Save sourced excerpt” with the passage from the document: it then shows up here.",
     "Situação": "Status",
     "O que falta": "What is missing",

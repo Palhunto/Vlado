@@ -270,7 +270,9 @@ window.Quadros = (() => {
     const lista = element('div', undefined, 'seletor-resultados');
     raiz.append(voltar, titulo, rotuloBusca, busca, origens, analise, avancado, status, lista);
     // O seletor liga achados e trechos do caderno; um documento ainda não citado entra por lá (citar o documento direto daqui mudaria a P47).
-    if (window.Sessao?.pode?.('caderno-salvar') !== false) raiz.append(element('p', t('Não está na lista? No Caderno, em «Trechos com fonte e contribuições», use «Registrar trecho com fonte» com a passagem do documento: ela passa a aparecer aqui.'), 'small seletor-nota seletor-dica'));
+    // Dentro de um formulário a ida ao Caderno perde o que foi digitado (trocar de área o fecha): a dica diz isso antes da ida.
+    if (window.Sessao?.pode?.('caderno-salvar') !== false) raiz.append(element('p', [t('Não está na lista? No Caderno, em «Trechos com fonte e contribuições», use «Registrar trecho com fonte» com a passagem do documento: ela passa a aparecer aqui.'),
+      ...(opcoes.emFormulario ? [t('Antes de ir: sair de Quadros fecha este formulário, e o que está nele não é guardado.')] : [])].join(' '), 'small seletor-nota seletor-dica'));
 
     let origem = 'tudo', analiseEscolhida = null, sequencia = 0, adiar = null, aberto = null;
     const consulta = () => ({texto: busca.value.trim(), origem, analise: analiseEscolhida});

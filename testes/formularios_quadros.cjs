@@ -130,7 +130,7 @@ test('a fonte da data e a do identificador, sem evidência ligada, dizem de onde
 });
 
 test('o seletor de evidência diz, numa linha abaixo da lista, como registrar no Caderno um trecho que não está nela; quem não registra não vê', async () => {
-  const dica = 'Não está na lista? No Caderno, em «Trechos com fonte e contribuições», use «Registrar trecho com fonte» com a passagem do documento: ela passa a aparecer aqui.';
+  const dica = 'Não está na lista? No Caderno, em «Trechos com fonte e contribuições», use «Registrar trecho com fonte» com a passagem do documento: ela passa a aparecer aqui. Antes de ir: sair de Quadros fecha este formulário, e o que está nele não é guardado.';
   for (const busca of [[RESULTADO], []]) {
     const m = montar({busca}); await abrirAba(m, 'tempo');
     const painel = m.$('quadros-tempo');
