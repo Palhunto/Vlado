@@ -211,8 +211,6 @@ class UniaoDeRegistrosTest(Base):
 
     def sem_nome(self, onde):
         for operacao, extra in OPERACOES:
-            if operacao == 'origem-listar':
-                continue
             try:
                 resposta = interface_pesquisa.executar(self.root, operacao, {'caso': 'alpha', **extra})
             except ValueError:
@@ -253,6 +251,47 @@ class UniaoDeRegistrosTest(Base):
         self.assertEqual(fonte_protegida.protegidos(self.root, 'alpha'), frozenset({'D001'}))
         self.assertEqual(origens.por_documento(self.root, 'alpha')['D001']['tipo'], 'fonte_protegida')
         self.sem_nome('B2 inverso')
+
+    def dois_registros_do_d001(self, velho: dict, novo: dict):
+        """Dois registros legíveis do D001, como no B2: o velho fica divergente enquanto o novo é criado (a regra de uma origem por documento não
+        o vê) e depois volta ao que era."""
+        antigo = self.registrar(**velho)
+        arquivo = self.eventos(antigo)[0]
+        original = arquivo.read_text(encoding='utf-8')
+        arquivo.write_text(original.replace(f'"tipo": "{velho["tipo"]}"', '"tipo": "adulterado"'), encoding='utf-8')
+        self.assertEqual([d['id'] for d in origens.listar(self.root, 'alpha')['divergentes']], [antigo['id']], 'enquanto diverge, a tela o lista')
+        recente = self.registrar(**novo)
+        arquivo.write_text(original, encoding='utf-8')
+        self.assertEqual(len([i for i in origens.COLECAO.listar(self.root, 'alpha') if not i['divergente']]), 2)
+        return antigo, recente
+
+    def linha_do_d001(self, resposta):
+        return next(linha for linha in resposta['documentos'] if linha['documento_id'] == 'D001')
+
+    DOWNLOAD = {'tipo': 'download', 'url': 'https://exemplo.gov.br/arquivo', 'baixado_em': {'data': '2026-11-20', 'hora': '09:00', 'fuso': 'America/Sao_Paulo'}}
+
+    def test_c10_a_tela_das_origens_mostra_o_protegido_mais_novo_e_nao_o_download_mais_velho(self):
+        """C10 da segunda passada da Tranca: com dois registros legíveis do mesmo documento, ``origens.listar`` ficava com o mais velho e calculava
+        ``protegida`` por ele. Agora mostra o mesmo registro de ``por_documento``: o de fonte protegida, senão o mais novo."""
+        _, recente = self.dois_registros_do_d001(self.DOWNLOAD, {'tipo': 'fonte_protegida'})
+        linha = self.linha_do_d001(origens.listar(self.root, 'alpha'))
+        self.assertEqual(linha['origem'], origens.por_documento(self.root, 'alpha')['D001'])
+        self.assertEqual((linha['origem']['id'], linha['origem']['tipo'], linha['nome_recebido']), (recente['id'], 'fonte_protegida', None))
+        pela_rota = self.linha_do_d001(interface_pesquisa.executar(self.root, 'origem-listar', {'caso': 'alpha'}))
+        self.assertEqual((pela_rota['origem']['id'], pela_rota['origem']['tipo']), (recente['id'], 'fonte_protegida'))
+
+    def test_c10_sem_protegido_a_tela_das_origens_mostra_o_mais_novo(self):
+        antigo, recente = self.dois_registros_do_d001(self.DOWNLOAD, {'tipo': 'remetente_institucional', 'remetente': 'Órgão X'})
+        linha = self.linha_do_d001(origens.listar(self.root, 'alpha'))
+        self.assertEqual(linha['origem'], origens.por_documento(self.root, 'alpha')['D001'])
+        self.assertEqual((linha['origem']['id'], linha['origem']['tipo']), (recente['id'], 'remetente_institucional'), f'não o mais velho ({antigo["id"]})')
+        self.assertEqual(linha['nome_recebido'], self.nome, 'sem fonte protegida, o nome aparece como antes')
+
+    def test_c10_o_protegido_mais_velho_continua_na_tela_se_um_registro_novo_diz_outra_coisa(self):
+        antigo, _ = self.dois_registros_do_d001({'tipo': 'fonte_protegida'}, {'tipo': 'remetente_institucional', 'remetente': 'Órgão X'})
+        linha = self.linha_do_d001(origens.listar(self.root, 'alpha'))
+        self.assertEqual(linha['origem'], origens.por_documento(self.root, 'alpha')['D001'])
+        self.assertEqual((linha['origem']['id'], linha['origem']['tipo'], linha['nome_recebido']), (antigo['id'], 'fonte_protegida', None))
 
     def test_r3_a_correcao_de_fonte_protegida_para_outra_origem_e_recusada_com_codigo_estavel(self):
         """Coruja (R3): a marca nunca sai; aceitar a correção a mostraria como feita, sem efeito nenhum."""

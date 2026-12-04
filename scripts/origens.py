@@ -139,8 +139,14 @@ def por_documento(root, case) -> dict:
     """``{documento_id: registro da origem}`` das origens legíveis da apuração (para mostrar a origem de cada documento). Com mais de um registro legível para
     o mesmo documento (criados durante uma divergência e depois restaurados), vale o de **fonte protegida**, se houver; senão o mais novo. Nunca "o mais
     velho" nem "o primeiro". Quem protege usa ``fonte_protegida.protegidos`` (a união dos registros), não este dicionário."""
+    return _por_documento(COLECAO.listar(root, case))
+
+
+def _por_documento(itens) -> dict:
+    """A escolha de ``por_documento`` sobre os itens já lidos (do mais novo para o mais velho). ``listar`` usa a mesma (C10 da segunda passada da
+    Tranca): antes, a tela das origens ficava com o registro mais velho e calculava ``protegida`` por ele."""
     saida = {}
-    for item in COLECAO.listar(root, case):  # do mais novo para o mais velho
+    for item in itens:
         if item['divergente']:
             continue
         doc = item['estado']['documento_id']
@@ -170,13 +176,9 @@ def sugestoes_de_download(root, case) -> dict:
 
 def listar(root, case):
     """Cada documento da apuração com a origem registrada (ou ``None``) e, quando não há registro, a sugestão do TSV de downloads."""
-    registros = {}
-    broken = []
-    for item in COLECAO.listar(root, case):
-        if item['divergente']:
-            broken.append({'id': item['id'], 'erro': item['erro']})
-        else:
-            registros[item['estado']['documento_id']] = _visao(item)
+    itens = COLECAO.listar(root, case)
+    registros = _por_documento(itens)  # o mesmo registro que por_documento mostra: o de fonte protegida, senão o mais novo (C10)
+    broken = [{'id': item['id'], 'erro': item['erro']} for item in itens if item['divergente']]
     sugestoes = sugestoes_de_download(root, case)
     linhas = []
     for doc in caderno.documentos(root, case)['documentos']:
