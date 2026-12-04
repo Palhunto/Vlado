@@ -1347,9 +1347,19 @@ def apagar(root, identificador: str, confirmacao: str, *, quem: str, gerenciador
             _gravar_manifesto(root, manifesto)  # the point of no return: a crash from here on concludes
         except OSError as exc:
             raise ValueError(_depois_da_falha(root, item['id'])) from exc
+        # No closing point of a deleted folder ever comes: the NOVO files written under it (by a tool call that went on
+        # after its turn, for one) stop waiting for it; their paths stayed in the process until its end. Nothing here
+        # may raise, past the point of no return: no path is resolved, ``root`` already is.
+        from comum import esquecer_pendentes
+        for origem, _ in manifesto['raizes']:
+            esquecer_pendentes(root / origem)
         for conversa in atual['conversas']:
             if gerenciador is not None:
-                gerenciador.contexts.pop(conversa, None)
+                contexto = gerenciador.contexts.pop(conversa, None)
+                if isinstance(contexto, dict):
+                    # What is still on its way holds this same context and reads the mark (codex_apuracao): a closing
+                    # point in course has nothing left to close, and writes no failure line for the files that left.
+                    contexto['apagada'] = True
                 gerenciador.loaded.discard(conversa)
         try:
             _concluir_registros(root, manifesto)

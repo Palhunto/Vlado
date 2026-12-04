@@ -425,6 +425,18 @@ def _fechar(pasta):
     return len(escolhidos)
 
 
+def esquecer_pendentes(pasta) -> int:
+    """The NOVO files under ``pasta`` wait for no closing point any more: it was deleted for good (``apagamento``, past its
+    point of no return). No closing point of a deleted folder ever comes, and their paths stayed here until the process
+    ended: what a tool call that went on after its turn had written, for one. By the path as written, like ``fechar``;
+    touches no file and raises nothing. How many were forgotten."""
+    raiz = os.path.abspath(pasta)
+    with _TRAVA_PENDENTES:
+        escolhidos = [p for p in _PENDENTES if p == raiz or p.startswith(raiz + os.sep)]
+        _PENDENTES.difference_update(escolhidos)
+    return len(escolhidos)
+
+
 def copia_de_fecho(path) -> Path:
     """Where the durable copy of a CORRENTE file lives: conversa.json -> conversa.fecho.json."""
     path = Path(path)

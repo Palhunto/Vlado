@@ -225,6 +225,11 @@ confiáveis que a Mesa recebe **sempre começa por ela**: a rede só tem o Caddy
   isso o desenho é um **teto por rodada**: `VLADO_CONSULTAS_MAX_ARQUIVOS` (2000) ou `VLADO_CONSULTAS_MAX_MB` (256). Passado o teto, a
   consulta é recusada com a mensagem "Teto do registro de consultas desta rodada atingido... Abra uma nova rodada", nada é apagado e
   o registro já feito fica preservado. Uma rodada normal não chega perto.
+- **Consulta que termina depois da conversa:** cada consulta ao acervo roda numa thread própria e pode terminar, ou receber a
+  vez, depois que a conversa foi apagada de vez ou saiu da memória da Mesa por ociosidade. O resultado é descartado: nada dele
+  vai ao modelo e nada é gravado no lugar do que foi apagado. O log (`vlado.conversas`) guarda `Chamada de ferramenta tardia
+  descartada: a conversa <id> não está mais no gerenciador`, só com o id da conversa e, se a chamada tinha falhado, o tipo
+  do erro, sem o texto. Não pede ação.
 
 ## Pendências que dependem de pessoa
 

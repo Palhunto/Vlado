@@ -573,6 +573,15 @@ def conversas_sem_criador(root, casos):
     return mais_recente
 
 
+# What the provider's layer gets for a tool call whose conversation is no longer in the manager (``Conversas._request``).
+CHAMADA_DESCARTADA = 'A conversa foi apagada ou saiu da memória da Mesa; a chamada foi descartada.'
+
+
+class ConversaAusente(KeyError):
+    """The conversation is not in the manager: deleted for good (``apagamento``), or dropped from memory while idle. It is
+    what a tool call that comes late finds (N2 of the Coruja on 4374694). A KeyError still, for whoever caught that one."""
+
+
 class _LoteNaFila(Exception):
     """A batch of the case reached the extraction queue while the freeze took the cadastro lock."""
 
@@ -685,6 +694,13 @@ class Conversas:
             raise ValueError('Conversa inválida.')
         return dentro(self.folder, identifier)
 
+    def _presente(self, identifier):
+        """The context of a conversation that is in the manager; ``ConversaAusente`` when it is not. Never loads it."""
+        ctx = self.contexts.get(identifier)
+        if ctx is None:
+            raise ConversaAusente(identifier)
+        return ctx
+
     def _get(self, identifier):
         path = self._path(identifier)
         with self.lock:
@@ -752,7 +768,8 @@ class Conversas:
     def _fechar(self, identifier):
         """A closing point of the conversation (its question frozen, a stage accepted, the end): the round's new files reach
         the disk, then the durable copies of conversa.json, of the flow's state and of the API history. Never with the
-        manager's lock held (its fsyncs would hold every conversation): called under it, it runs in a thread of its own."""
+        manager's lock held (its fsyncs would hold every conversation): called under it, it runs in a thread of its own.
+        A conversation deleted for good meanwhile has nothing left to close: no failure line for the files that left."""
         if self.lock._is_owned():
             threading.Thread(target=self._fechar, args=(identifier,), daemon=True).start()
             return
@@ -763,6 +780,8 @@ class Conversas:
             trava = ctx.setdefault('trava_fecho', threading.Lock())
         with trava:  # one closing point at a time per conversation: the copy on the disk is never older than the last
             with self.lock:
+                if ctx.get('apagada'):  # deleted for good while this one waited its turn: nothing left to close
+                    return
                 conteudo, run = _bytes(ctx['meta']), ctx.get('run')
             try:
                 comum.sincronizar(self._path(identifier) / 'eventos.jsonl')  # N1: before the copies that rely on it
@@ -778,6 +797,14 @@ class Conversas:
                     if historico.is_file():
                         comum.gravar_fecho(historico, historico.read_bytes())
             except OSError as exc:  # the conversation goes on; a power loss now would bring back the previous closing point
+                with self.lock:  # a deletion in course ends first: it holds this lock from its first rename to the mark
+                    apagada = ctx.get('apagada')
+                if apagada:
+                    # Deleted for good while this closing point was on its way (``apagamento`` marks the context it takes
+                    # out of the manager): its files left their place, and that is what failed here. Nothing is left to
+                    # close and nothing was lost; the line below would name a failure that did not happen, with the path
+                    # of what was deleted. A deletion that did not go through leaves no mark, and the line is written.
+                    return
                 registrar_falha('Ponto de fecho da conversa não gravado: ' + str(exc), publica='')
 
     def _event(self, identifier, kind, data):
@@ -2195,17 +2222,32 @@ class Conversas:
         except ErroIA:
             pass
 
+    def _descartar_chamada(self, identifier, falha=None):
+        """A tool call that ends, or gets its turn, after its conversation left the manager (deleted for good, or dropped
+        from memory while idle): nothing more of it is recorded, nothing of it goes to the model, and nothing is raised.
+        One line in the server's log, with the id and no text; of a call that had failed, the type of the failure and
+        never its message (it may carry a path). Until 04/12/2026 the thread died there of the KeyError of the id, and
+        nothing was lost by accident only (N2 of the Coruja on 4374694)."""
+        log.warning('Chamada de ferramenta tardia descartada: a conversa %s não está mais no gerenciador (apagada, ou fora '
+                    'da memória). O resultado não vai ao modelo.%s', identifier,
+                    '' if falha is None else f' A chamada tinha falhado ({type(falha).__name__}).')
+        return {'success': False, 'contentItems': [{'type': 'inputText', 'text': CHAMADA_DESCARTADA}]}
+
     def _request(self, identifier, message):
         method, params = message['method'], message['params']
         if method == 'item/tool/call':
             try:
                 if params.get('tool') != 'consultar_acervo' or params.get('namespace'):
                     raise ValueError('Ferramenta não autorizada.')
-                ctx = self.contexts[identifier]
+                ctx = self._presente(identifier)
                 run = ctx.get('run')
                 # Item 13, camada d: read the marks BEFORE the tool runs; in a round that froze them and cannot read them,
                 # the call is refused here (MarcasIlegiveis, R6 of the Coruja on 78eb963), and nothing is read for the model.
                 marcas = self._marcas(run) if run is not None else None
+                # This wait is outside the count of ``_em_ferramenta`` (N1 of the Coruja on 4374694): while one call of
+                # the conversation holds the turn, a second one waits here uncounted, and the definitive deletion may go
+                # through as soon as the first has ended. No harm: the one that waited finds the conversation absent
+                # (``ferramenta``) and is discarded below.
                 with ctx['tool_lock']:  # the pipeline's receipt is that of this call, not of another one
                     result, images = self.ferramenta(identifier, params['arguments'])
                     enviado = para_o_modelo(result, params['arguments'].get('acao'), ctx.get('pipeline'))
@@ -2216,19 +2258,30 @@ class Conversas:
                 answer = {'success': result.get('estado') != 'erro_consulta', 'contentItems': content}
                 if result.get('estado') == 'etapa_validada':
                     answer['fecho'] = True  # N4: the API history is copied to the disk with this answer, not at the turn's end
+                self._presente(identifier)  # deleted since the call left the count: what it read does not go to the model
+            except ConversaAusente:
+                answer = self._descartar_chamada(identifier)
             except Exception as exc:
-                if not (self.contexts.get(identifier) or {}).get('retida'):  # item 13, camada e: the round's end says it
-                    self._event(identifier, 'aviso', registrar_falha(exc, publica='Falha ao executar a ferramenta de consulta.'))
-                # R2 of the Coruja on 99ca6e9b: the answer goes to the provider and stays in the model's context, which may
-                # repeat it to anyone reading the conversation: never the server's path (an OSError says type and errno).
-                answer = {'success': False, 'contentItems': [{'type': 'inputText', 'text': seguro(comum.texto_da_excecao(exc, 2000))}]}
+                with self.lock:  # the conversation does not leave the manager between this look and the notice
+                    ctx = self.contexts.get(identifier)
+                    if ctx is not None and not ctx.get('retida'):  # item 13, camada e: the round's end says it
+                        self._event(identifier, 'aviso',
+                                    registrar_falha(exc, publica='Falha ao executar a ferramenta de consulta.'))
+                if ctx is None:  # the call failed late and the conversation is gone: no notice to write, and no error
+                    answer = self._descartar_chamada(identifier, exc)
+                else:
+                    # R2 of the Coruja on 99ca6e9b: the answer goes to the provider and stays in the model's context, which may
+                    # repeat it to anyone reading the conversation: never the server's path (an OSError says type and errno).
+                    answer = {'success': False, 'contentItems': [{'type': 'inputText', 'text': seguro(comum.texto_da_excecao(exc, 2000))}]}
             try:
                 self.rpc.send({'id': message['id'], 'result': answer})
             except ErroIA:
                 pass
             return
         # Only consultar_acervo exists; any other server request widens nothing and is refused.
-        self._event(identifier, 'aviso', {'mensagem': f'Solicitação não suportada recusada: {seguro(method)}'})
+        with self.lock:
+            if identifier in self.contexts:  # a conversation that left the manager has no place for the notice
+                self._event(identifier, 'aviso', {'mensagem': f'Solicitação não suportada recusada: {seguro(method)}'})
         self._reject_unknown(message)
 
     @staticmethod
@@ -2437,7 +2490,7 @@ class Conversas:
         return sorted(achadas, key=lambda f: (-f['segundos'], f['caso'], f['conversa']))
 
     def ferramenta(self, identifier, args):
-        ctx = self.contexts[identifier]
+        ctx = self._presente(identifier)
         with self._em_ferramenta(ctx['meta']['caso'], identifier), ctx['tool_lock']:
             return self._ferramenta(identifier, args)
 
