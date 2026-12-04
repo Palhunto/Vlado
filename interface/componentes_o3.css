@@ -893,7 +893,7 @@ button[aria-disabled="true"]{cursor:progress}
 .mesa-ajuda-menu{position:absolute;z-index:30;display:flex;flex-direction:column;min-width:240px;margin-top:4px;padding:6px;background:var(--theme-surface);border:1px solid var(--theme-line);border-radius:var(--raio-cartao)}
 /* No cabeçalho o menu abre abaixo da barra (o lado vem de primeiro_uso.js) e rola em janela baixa; na gaveta entra no fluxo, e quem rola é a gaveta. */
 .app-header>.mesa-ajuda-menu{top:100%;max-height:calc(100dvh - var(--cabecalho-altura) - var(--faixa-ambiente,0px) - 12px);overflow-y:auto}
-.app-header:has(>.mesa-ajuda-menu){z-index:var(--camada-sobreposicao)}   /* o menu aberto passa por cima do balão do tour */
+.app-header:has(>.mesa-ajuda-menu){z-index:calc(var(--camada-sobreposicao) - 1)}   /* o menu aberto passa por cima do balão do tour e fica sob o atalho de pular */
 .mesa-drawer-controls>.mesa-ajuda-menu{position:static;flex:1 0 100%;min-width:0;margin-top:0}
 .mesa-ajuda-item{display:block;flex-shrink:0;width:100%;padding:10px 12px;text-align:left;background:transparent;color:var(--theme-text);border:0;border-radius:var(--raio-controle);font-weight:400}
 .docs-exemplo{display:flex;flex-direction:column;gap:8px;align-items:flex-start;margin:8px 0}
