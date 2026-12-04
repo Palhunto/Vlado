@@ -2083,6 +2083,9 @@ main:has(#area-achados:not([hidden])) .intro{margin-bottom:16px}
 /* Com a gaveta (abaixo de 1280) o cabeçalho é do seletor de apuração; a versão dos documentos fica em Documentos. */
 @media (max-width:1279px) {
   .app-header .header-note{display:none}
+  /* Sem a nota, o primeiro botão visível da direita leva o grupo até a borda. */
+  .app-header>.header-note~button:not([hidden]):not([data-sem-capacidade]){margin-left:auto}
+  .app-header>.header-note~button:not([hidden]):not([data-sem-capacidade])~button{margin-left:0}
 }
 /* A partir de 1280 o seletor tem largura mínima, e é a nota que cede, quebrando a linha. */
 @media (min-width:1280px) {

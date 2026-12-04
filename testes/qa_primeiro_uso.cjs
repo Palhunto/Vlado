@@ -45,7 +45,7 @@ async function esperarPasso(page, n, seletorAlvo) {
   }
 }
 async function proximo(page) { await page.click('.tour-balao button:has-text("Próximo")'); }
-// O menu Ajuda aberto, com o tour no passo 1: inteiro dentro da janela, abaixo do cabeçalho, e cada item alcançável, por cima do balão (rolando o menu, se a janela for baixa).
+// O menu Ajuda aberto, com o tour no passo 1: inteiro dentro da janela, abaixo do cabeçalho, cada item alcançável, por cima do balão (rolando o menu, se a janela for baixa), e o atalho de pular à vista.
 async function conferirMenuNaJanela(page, rotulo, tema) {
   await page.click('#mesa-ajuda'); await page.waitForSelector('#mesa-ajuda-menu');
   await capturar(page, 'menu-ajuda', rotulo, tema);
@@ -60,6 +60,13 @@ async function conferirMenuNaJanela(page, rotulo, tema) {
       cabecalho: document.querySelector('.app-header').getBoundingClientRect().bottom - 1};
   });
   assert.deepEqual(visto.fora, [], `item do menu Ajuda fora de alcance em ${rotulo}: ${JSON.stringify(visto)}`);
+  // Com o menu aberto, o atalho de pular, quando focado, aparece por cima da barra (N1 da Coruja: em 1024 ficava sob ela)
+  const atalho = await page.evaluate(() => {
+    const a = document.querySelector('.skip-link'), antes = document.activeElement; a.focus();
+    const b = a.getBoundingClientRect(), visto = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) === a; antes.focus();
+    return visto;
+  });
+  assert.ok(atalho, `o atalho de pular fica coberto com o menu Ajuda aberto em ${rotulo}`);
   assert.ok(visto.topo >= visto.cabecalho && visto.pe <= visto.janela[1] && visto.esquerda >= 0 && visto.direita <= visto.janela[0], `menu Ajuda fora da janela em ${rotulo}: ${JSON.stringify(visto)}`);
   await page.keyboard.press('Escape'); await page.waitForSelector('#mesa-ajuda-menu', {state: 'detached'});
 }
@@ -200,7 +207,7 @@ async function quemJaUsava(browser) {
         await page.keyboard.press('Escape'); await page.waitForSelector('#mesa-ajuda-menu', {state: 'detached'});
         assert.equal(await passoAtual(page), 1, 'o Esc do menu Ajuda não pulou o tour');
         assert.equal(await page.evaluate(() => window.PrimeiroUso.estado().tour), null, 'nada gravado como pulado');
-        for (const [largura, altura] of [[1366, 768], [1280, 260], [1440, 900]]) {
+        for (const [largura, altura] of [[1366, 768], [1280, 260], [1024, 768], [1440, 900]]) {
           await page.setViewportSize({width: largura, height: altura});
           await conferirMenuNaJanela(page, `${largura}x${altura}`, tema);
         }
@@ -284,6 +291,17 @@ async function quemJaUsava(browser) {
         await page.waitForSelector('.docs-lista .docs-origem .dossie-origem', {timeout: LIMITE});
         assert.match(await texto(page, '.docs-lista .docs-origem .dossie-origem'), /Origem/);
         await capturar(page, 'dossie-origem', rotuloTela, tema);
+        // Abaixo de 1280 a nota da versão sai do cabeçalho: os botões ficam encostados na borda direita, sem sobra de barra (medida da Coruja).
+        for (const largura of [1024, 1200, 1279]) {
+          await page.setViewportSize({width: largura, height: 800});
+          const sobra = await page.evaluate(() => {
+            const barra = document.querySelector('.app-header'), ultimo = [...barra.querySelectorAll(':scope>button')].filter(b => b.getBoundingClientRect().width).at(-1);
+            return Math.round(barra.getBoundingClientRect().right - parseFloat(getComputedStyle(barra).paddingRight) - ultimo.getBoundingClientRect().right);
+          });
+          await capturar(page, 'cabecalho', `${largura}`, tema);
+          assert.ok(Math.abs(sobra) <= 1, `sobram ${sobra} px de barra à direita dos botões em ${largura} px`);
+        }
+        await page.setViewportSize({width: 1440, height: 900});
       }
 
       assert.deepEqual(erros, [], `sem erro de script na página (${marca})`);
