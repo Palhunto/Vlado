@@ -225,25 +225,27 @@ def _candidatas(i, ancoras_novas, ancoras_antigas, antigas, posicoes_das_antigas
 # ordem) passa nos dois filtros baratos e levava 17 s nas comparações do difflib. A conta roda na prévia, fora da trava, e a gravação a reaproveita;
 # ela só é refeita sob a trava quando a da prévia não serve mais (o estado mudou ou ela saiu do cache), e aí as outras gravações do quadro são
 # recusadas enquanto ela dura. As comparações têm um prazo: passado ele, a frase em comparação e as que faltam entram como novas, o lado seguro (nunca
-# ficam "com fonte" sem ter, e a revisão das antigas que elas reabririam só se perde com a confirmação da prévia). O prazo mede o processador da
-# thread (time.thread_time), não o relógio: a espera pela vez (outras contas na fila do GIL, outros processos) não entra, mas a disputa do núcleo
-# ainda pesa (a mesma conta variou até 2 vezes com a máquina cheia). Em segundos de processador, num texto de 50 mil caracteres: edições no lugar,
-# 0,1; 25% das palavras trocadas em todas as frases, 0,3 a 0,4; 40%, 1,1 a 1,6. Esses ficam abaixo do prazo, com o resultado de antes. Com 60% ou mais
-# das palavras trocadas em todas as frases, 2,5 a 4,6: o prazo corta, e parte das que reabririam entra como nova. Essa reescrita custa tanto quanto o
-# texto montado, e nenhum prazo separa as duas. Se a conta sair do cache entre a prévia e a gravação, um texto cortado pode parar em outro ponto; o
+# ficam "com fonte" sem ter, e a revisão das antigas que elas reabririam só se perde com a confirmação da prévia), e a prévia diz que houve corte
+# (reconciliacao_cortada), para a tela avisar. O prazo mede o processador da thread (time.thread_time), não o relógio: a espera pela vez (outras
+# contas na fila do GIL, outros processos) não entra, mas a disputa do núcleo ainda pesa (a mesma conta variou até 2 vezes com a máquina cheia). O
+# valor é 5 s (decisão do Maestro, 04/12): como a conta não segura a trava, o custo de um prazo longo é processador, e as reescritas legítimas pesadas
+# passam inteiras. Em segundos de processador, num texto de 50 mil caracteres e 461 frases: edições no lugar, 0,1; palavras trocadas em todas as
+# frases, 25%: 0,3 a 0,4; 40%: 1,1 a 1,6; 60%: 2,5 a 3,2; 70%: 3,7 a 4,0; 100%: 4,5 a 4,6. Com a máquina mais cheia, as mais pesadas podem chegar ao
+# prazo. O texto montado da Coruja para nele. Se a conta sair do cache entre a prévia e a gravação, um texto cortado pode parar em outro ponto; o
 # token da prévia não muda, porque, reaberta ou removida, a revisão se perde do mesmo jeito.
-PRAZO_DA_RECONCILIACAO = 2.0  # segundos de processador
+PRAZO_DA_RECONCILIACAO = 5.0  # segundos de processador
 _relogio = time.thread_time
 
 
-def _reconciliar(identificador, versao, texto, anteriores):
+def _reconciliar(identificador, versao, texto, anteriores, corte=None):
     """Afirmações da nova versão: as idênticas mantêm identidade, vínculos e revisão; as alteradas reabrem.
 
-    O custo importa (a prévia e a gravação o pagam sob trava): cada texto é normalizado uma vez, o cálculo caro da semelhança só roda quando os limites
-    baratos (tamanho e letras em comum, que nunca descartam um par que chegaria ao limiar) deixam, e nos textos grandes só se comparam as afirmações da
-    janela em torno da posição. O resultado é o mesmo do cálculo completo nos textos que cabem no teto de pares. As idênticas se acham por um índice
+    O custo importa (a prévia o paga, e a gravação também, sob a trava, quando a conta da prévia não serve mais): cada texto é normalizado uma vez, o
+    cálculo caro da semelhança só roda quando os limites baratos (tamanho e letras em comum, que nunca descartam um par que chegaria ao limiar)
+    deixam, e nos textos grandes só se comparam as afirmações da janela em torno da posição. O resultado é o mesmo do cálculo completo nos textos que cabem no teto de pares. As idênticas se acham por um índice
     do hash do texto (a primeira livre, na ordem das anteriores), sem varrer as anteriores para cada frase. Passado ``PRAZO_DA_RECONCILIACAO``, as
-    afirmações que ainda não se compararam entram como novas."""
+    afirmações que ainda não se compararam entram como novas; ``corte``, se vier um dicionário, recebe em ``cortadas`` quantas foram assim (0 sem
+    corte)."""
     segments = dividir(texto)
     used, result = set(), [None] * len(segments)
     por_hash = {}  # as anteriores de cada texto, na ordem: a primeira livre é a que a busca de uma em uma acharia
@@ -301,12 +303,14 @@ def _reconciliar(identificador, versao, texto, anteriores):
                               reaberta=True, anterior_id=best['id'])
         else:
             result[i] = _nova(identificador, versao, i, segment)
-    if cortada is not None:
-        restantes = pendentes[pendentes.index(cortada):]
-        for i in restantes:
-            result[i] = _nova(identificador, versao, i, segments[i])
+    restantes = pendentes[pendentes.index(cortada):] if cortada is not None else []
+    for i in restantes:
+        result[i] = _nova(identificador, versao, i, segments[i])
+    if restantes:
         print(f'Conferência da redação: a reconciliação passou do prazo de {PRAZO_DA_RECONCILIACAO:g} s de processador; {len(restantes)} de '
               f'{len(pendentes)} afirmações alteradas entraram como novas, sem comparar.', file=sys.stderr, flush=True)
+    if corte is not None:
+        corte['cortadas'] = len(restantes)
     return result
 
 
@@ -314,20 +318,28 @@ _RECONCILIACOES: 'OrderedDict' = OrderedDict()
 _TRAVA_DAS_RECONCILIACOES = threading.Lock()
 
 
-def _reconciliar_uma_vez(identificador, versao, texto, anteriores):
+def _reconciliar_uma_vez(identificador, versao, texto, anteriores, corte=None):
     """A reconciliação, feita uma vez só para a prévia e para a gravação: o resultado fica guardado, pela chave (texto, versão, o estado de onde
-    parte e o texto novo), e quem pede depois o recebe pronto, sem refazer a conta sob a trava exclusiva."""
+    parte e o texto novo), e quem pede depois o recebe pronto, sem refazer a conta sob a trava exclusiva. O corte do prazo fica guardado junto:
+    ``corte``, se vier um dicionário, recebe em ``cortadas`` quantas alteradas entraram como novas sem comparar."""
     chave = (identificador, versao, hashlib.sha256(texto.encode('utf-8')).hexdigest(),
              hashlib.sha256(json.dumps(anteriores, sort_keys=True, default=str).encode('utf-8')).hexdigest())  # as afirmações inteiras: vínculos e revisão entram na conta
     with _TRAVA_DAS_RECONCILIACOES:
         if chave in _RECONCILIACOES:
             _RECONCILIACOES.move_to_end(chave)
-            return deepcopy(_RECONCILIACOES[chave])
-    resultado = _reconciliar(identificador, versao, texto, anteriores)
+            guardado, cortadas = _RECONCILIACOES[chave]
+            if corte is not None:
+                corte['cortadas'] = cortadas
+            return deepcopy(guardado)
+    contagem = {}
+    resultado = _reconciliar(identificador, versao, texto, anteriores, corte=contagem)
+    cortadas = contagem.get('cortadas', 0)
     with _TRAVA_DAS_RECONCILIACOES:
-        _RECONCILIACOES[chave] = deepcopy(resultado)
+        _RECONCILIACOES[chave] = (deepcopy(resultado), cortadas)
         while len(_RECONCILIACOES) > 6:
             _RECONCILIACOES.popitem(last=False)
+    if corte is not None:
+        corte['cortadas'] = cortadas
     return resultado
 
 
@@ -738,7 +750,8 @@ def previa_nova_versao(root, case, texto_id, texto, titulo=None) -> dict:
     (iguais: mantêm vínculos e revisão), as **reabertas** (alteradas: os vínculos seguem, a revisão humana não vale para o texto novo), as
     **novas** e as **removidas** (a revisão delas se perde, e o pedido de ajuste aberto também, porque a frase sai). ``revisoes_afetadas`` é o número a
     mostrar; ``confirmar_reabertura`` é o **token** a mandar de volta para confirmar (``None`` se nenhuma revisão se perde): vale só para este texto, este
-    título e este conjunto de revisões. ``titulo``: o que vai ser gravado (o atual, se omitido)."""
+    título e este conjunto de revisões. ``titulo``: o que vai ser gravado (o atual, se omitido). ``reconciliacao_cortada``: o prazo da reconciliação
+    passou, e parte das alteradas entrou como nova sem comparar; a tela avisa a pessoa (o campo é só verdadeiro ou falso, sem texto)."""
     record = detalhe(root, case, texto_id)
     atual = record['estado']
     historico = record['historico']
@@ -746,7 +759,11 @@ def previa_nova_versao(root, case, texto_id, texto, titulo=None) -> dict:
     identificadores = _identificadores(case, _ordem_do_texto(root, case, texto_id), historico)
     pedidos, _ = _pedidos_abertos(historico, atual)
     antigas = {a['id']: a for a in atual['afirmacoes']}
-    novas = _reconciliar_uma_vez(texto_id, atual['versao'] + 1, novo_texto, atual['afirmacoes']) if novo_texto != atual['texto'] else deepcopy(atual['afirmacoes'])
+    corte = {'cortadas': 0}  # quantas alteradas o prazo da reconciliação deu como novas, sem comparar
+    if novo_texto != atual['texto']:
+        novas = _reconciliar_uma_vez(texto_id, atual['versao'] + 1, novo_texto, atual['afirmacoes'], corte)
+    else:
+        novas = deepcopy(atual['afirmacoes'])
     ficam, reabertas, inseridas, ids_novos, revisoes = [], [], [], set(), []
     titulo_final = atual['titulo'] if titulo is None else ev.texto(titulo, 'Título do texto', 300)
     for n in novas:
@@ -770,7 +787,7 @@ def previa_nova_versao(root, case, texto_id, texto, titulo=None) -> dict:
     afetadas = sum(1 for x in (*reabertas, *removidas) if x['perde_a_revisao'])
     return {'caso': case, 'id': texto_id, 'versao_atual': atual['versao'], 'versao_nova': atual['versao'] + (1 if novo_texto != atual['texto'] else 0),
             'texto_mudou': novo_texto != atual['texto'], 'ficam': ficam, 'reabertas': reabertas, 'novas': inseridas, 'removidas': removidas,
-            'revisoes_afetadas': afetadas, 'precisa_confirmar': afetadas > 0,
+            'revisoes_afetadas': afetadas, 'precisa_confirmar': afetadas > 0, 'reconciliacao_cortada': corte['cortadas'] > 0,
             'confirmar_reabertura': token_da_reabertura(texto_id, atual['versao'], revisoes, novo_texto, titulo_final.strip()) if afetadas else None}
 
 

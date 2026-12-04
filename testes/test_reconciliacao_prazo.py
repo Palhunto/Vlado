@@ -1,9 +1,10 @@
 """O prazo da reconciliação da nova versão (R2 da Coruja no primeiro uso, 04/12/2026).
 
 Um texto montado para custar caro dentro do limite de 50 mil caracteres (49 frases de 1.000 caracteres, as mesmas letras em outra ordem) levava
-17 s nas comparações, sob a trava da prévia e da gravação. Agora as comparações têm prazo: passado ele, a frase em comparação e as que faltam entram
-como novas, o lado seguro. As idênticas se acham por índice do hash, e as candidatas por busca binária. Nos textos normais o resultado é exatamente o
-de antes: a referência é a reconciliação de antes desta mudança, copiada aqui. Textos sintéticos; sem modelo e sem rede.
+17 s nas comparações, na prévia (e sob a trava da gravação, quando a conta da prévia não serve mais). Agora as comparações têm prazo, de 5 s de
+processador: passado ele, a frase em comparação e as que faltam entram como novas, o lado seguro, e a prévia diz que houve corte. As idênticas se
+acham por índice do hash, e as candidatas por busca binária. Nos textos normais o resultado é exatamente o de antes: a referência é a reconciliação
+de antes desta mudança, copiada aqui. Textos sintéticos; sem modelo e sem rede.
 """
 import bisect
 from collections import Counter
@@ -21,6 +22,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import conferencia_redacao as redacao  # noqa: E402
+import test_reabertura  # noqa: E402
 from test_reabertura import PALAVRAS, texto_com_edicoes  # noqa: E402
 
 
@@ -311,9 +313,24 @@ class PrazoTest(unittest.TestCase):
         redacao._RECONCILIACOES.clear()
 
 
+def reescrita_de_todas_as_frases(fracao):
+    """Um texto de 50 mil caracteres e a versão seguinte com ``fracao`` das palavras trocadas em todas as frases, no lugar."""
+    sorteio = random.Random(11)
+    antigo, _ = texto_com_edicoes(random.Random(5), 50000)
+    novas = []
+    for frase in (s['texto'] for s in redacao.dividir(antigo)):
+        corpo, ano = frase.rsplit(' em ', 1)
+        palavras = corpo.split(' ')
+        for k in sorteio.sample(range(len(palavras)), max(1, round(fracao * len(palavras)))):
+            palavras[k] = sorteio.choice(PALAVRAS)
+        novas.append(' '.join(palavras).capitalize() + ' em ' + ano)
+    return antigo, ' '.join(novas)
+
+
 class TempoTest(unittest.TestCase):
     """Os tempos, com o relógio de verdade do prazo (o processador da thread), medidos também em processador: a espera pela vez, com a máquina
-    carregada pelos outros testes, não entra. A disputa do núcleo ainda pesa (até 2 vezes), e as folgas daqui a cobrem."""
+    carregada pelos outros testes, não entra. A disputa do núcleo ainda pesa (até 2 vezes), e as folgas daqui a cobrem. A cena da Coruja roda com
+    um prazo de 1 s: o mecanismo é o do prazo de 5 s, sem gastar 5 s na suíte."""
 
     def test_edicoes_normais_em_cinquenta_mil_caracteres_nao_chegam_ao_prazo(self):
         antigo, novo = texto_com_edicoes(random.Random(5), 50000)
@@ -327,30 +344,73 @@ class TempoTest(unittest.TestCase):
         claims = afirmacoes(antigo)
         self.assertEqual(len(claims), 49)
         self.assertLessEqual(max(len(antigo), len(novo)), redacao.LIMITE_TEXTO, 'cabe no limite da Mesa')
-        inicio = time.process_time()
-        resultado, aviso = reconciliar(novo, claims)
-        gasto = time.process_time() - inicio
-        self.assertLess(gasto, redacao.PRAZO_DA_RECONCILIACAO + 1.0, 'antes: 17 s na máquina parada da Coruja')
-        self.assertIn('passou do prazo', aviso)
+        with patch.object(redacao, 'PRAZO_DA_RECONCILIACAO', 1.0):
+            inicio = time.process_time()
+            resultado, aviso = reconciliar(novo, claims)
+            gasto = time.process_time() - inicio
+        self.assertLess(gasto, 1.0 + 1.0, 'antes: 17 s na máquina parada da Coruja')
+        self.assertIn('passou do prazo de 1 s', aviso)
         self.assertFalse(any(r['reaberta'] for r in resultado), 'nenhuma frase dela se parece com outra: todas novas, como antes')
 
-    def test_milhares_de_frases_curtas_terminam_antes_do_prazo(self):
-        """Antes: 8 s com 3.500 frases curtas alteradas (a varredura das candidatas) e 2 s com 5 mil iguais (a busca das idênticas)."""
+    def test_a_reescrita_de_quarenta_por_cento_das_palavras_em_todas_as_frases_passa_inteira(self):
+        """Reescrita legítima pesada: 1,1 a 1,6 s de processador, longe dos 5 s, mesmo com a máquina cheia (com 60%, 2,5 a 3,2 s; com 70%, 3,7 a 4,0 s,
+        medidos à parte: com o prazo de 2 s, essas perdiam parte das reabertas)."""
+        antigo, novo = reescrita_de_todas_as_frases(0.4)
+        claims = afirmacoes(antigo)
+        resultado, aviso = reconciliar(novo, claims)
+        self.assertEqual(aviso, '', 'sem corte: o resultado é o da conta inteira, que o EquivalenciaTest compara com o de antes')
+        self.assertGreater(sum(r['reaberta'] for r in resultado), 0.9 * len(resultado), 'quase todas reabrem')
+
+    def test_milhares_de_frases_curtas_terminam_em_menos_de_dois_segundos(self):
+        """Antes: 8 s com 3.500 frases curtas alteradas (a varredura das candidatas) e 2 s com 5 mil iguais (a busca das idênticas). Os 2 s são a meta
+        do b76a08c, não o prazo: a guarda é do índice e da busca binária."""
         antigo = ' '.join(f'Ab{k:04d} cd ef.' for k in range(3500))
         novo = ' '.join(f'Ab{k:04d} cd eg.' for k in range(3500))
         claims = afirmacoes(antigo)
         inicio = time.process_time()
         resultado, aviso = reconciliar(novo, claims)
-        self.assertLess(time.process_time() - inicio, redacao.PRAZO_DA_RECONCILIACAO)
+        self.assertLess(time.process_time() - inicio, 2.0)
         self.assertEqual(aviso, '')
         self.assertEqual([r['anterior_id'] for r in resultado], [c['id'] for c in claims], 'cada uma reabre a sua')
         iguais = ' '.join('Aa bb cc.' for _ in range(4999))
         claims = afirmacoes(iguais)
         inicio = time.process_time()
         resultado, aviso = reconciliar(iguais + ' Dd ee ff.', claims)
-        self.assertLess(time.process_time() - inicio, redacao.PRAZO_DA_RECONCILIACAO)
+        self.assertLess(time.process_time() - inicio, 2.0)
         self.assertEqual(aviso, '')
         self.assertEqual([r['id'] for r in resultado[:-1]], [c['id'] for c in claims], 'as iguais ficam, na ordem')
+
+
+class AvisoDoCorteTest(test_reabertura.Fixo):
+    """A prévia diz se o prazo cortou a reconciliação (``reconciliacao_cortada``, verdadeiro ou falso, sem texto), para a tela avisar a pessoa
+    (decisão do Maestro, 04/12). Pela rota de verdade, com o registro do test_reabertura: a frase 1 reescrita, a 2 igual, a 3 removida."""
+
+    def setUp(self):
+        super().setUp()
+        redacao._RECONCILIACOES.clear()  # a conta guardada de outro teste, com a mesma chave, não serve aqui; e a cortada daqui não vaza
+        self.addCleanup(redacao._RECONCILIACOES.clear)
+
+    def test_sem_corte_o_campo_e_falso(self):
+        p = self.previa(test_reabertura.TEXTO_V2)
+        self.assertIs(p['reconciliacao_cortada'], False)
+        self.assertEqual([x['identificador'] for x in p['reabertas']], ['AF-alpha-01'])
+
+    def test_texto_igual_nao_reconcilia_e_o_campo_e_falso(self):
+        self.assertIs(self.previa(self.record['estado']['texto'])['reconciliacao_cortada'], False)
+
+    def test_com_corte_o_campo_e_verdadeiro_e_o_token_nao_muda(self):
+        erro = io.StringIO()
+        with patch.object(redacao, '_relogio', Relogio(1)), redirect_stderr(erro):
+            cortada = self.previa(test_reabertura.TEXTO_V2)
+        self.assertIs(cortada['reconciliacao_cortada'], True)
+        self.assertEqual((cortada['reabertas'], [x['frase'] for x in cortada['novas']]), ([], ['A fonte declara valor 12 milhões.']))
+        self.assertEqual(sorted(x['identificador'] for x in cortada['removidas']), ['AF-alpha-01', 'AF-alpha-03'], 'a antiga sai, com os vínculos')
+        self.assertIn('passou do prazo', erro.getvalue())
+        self.assertIs(self.previa(test_reabertura.TEXTO_V2)['reconciliacao_cortada'], True, 'a conta guardada guarda o corte junto')
+        redacao._RECONCILIACOES.clear()
+        inteira = self.previa(test_reabertura.TEXTO_V2)
+        self.assertIs(inteira['reconciliacao_cortada'], False)
+        self.assertEqual(inteira['confirmar_reabertura'], cortada['confirmar_reabertura'], 'reaberta ou removida, a revisão se perde igual')
 
 
 if __name__ == '__main__':
