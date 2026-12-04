@@ -1654,24 +1654,15 @@ class Conversas:
                 registro['recusa_sem_custo'] = recusa
             if gasto:
                 registro['custo'] = gasto
-            somar_uso(ctx['meta'], registro, ctx['meta'].get('rodada'))
-            total = dict(ctx['meta']['uso_tokens'])
+            total = dict(ctx['meta'].get('uso_tokens') or {})  # the question's tokens with this call (the token limit)
+            for chave, valor in uso.items():
+                total[chave] = total.get(chave, 0) + valor
             run = ctx.get('run')
-            contados = ctx['meta'].get('usos_contados')
-            if run and isinstance(contados, dict) and run.name in contados:  # R1: in the totals up to this record
-                contados[run.name] = max(contados[run.name], numero)
-            try:
-                self._save(identifier)
-                nao_salva = None
-            except OSError as exc:  # N6 (Coruja on 896375d): a billed call never stops here. Its record and the month's
-                nao_salva = seguro(exc)  # ledger below still get it; the totals stay in memory for the next save
-        if nao_salva:
-            try:
-                self._event(identifier, 'aviso', registrar_falha(f'Conversa não gravada na chamada {numero:04}: {nao_salva}',
-                                                     publica='A conversa não pôde ser gravada agora; o gasto da chamada '
-                                                             'segue registrado.'))
-            except OSError:
-                log.warning('Conversa %s não gravada na chamada %04d: %s', identifier, numero, nao_salva)
+        # The order of a billed call (the Maestro's decision on the kill sweep, 04/12): the month's ledger and the limits
+        # FIRST, then the call's record, then the conversation's totals. A process killed between them leaves the ceiling
+        # with the call (the spend was real) and, at most, the record or the conversation's total short of it: the safe side
+        # for the money. Killed before the month, nothing of the call is anywhere (as when it dies inside the provider).
+        self._aplicar_limites(identifier, uso, total, gasto, chave_propria=params.get('chavePropria') is True, estimado=estimado)
         # The call's record is DURAVEL (it is spend) and written out of the manager's lock: its number was reserved in it,
         # so no other call takes it, and its fsync no longer holds every conversation (R of the Coruja on f097a9c).
         falha = None
@@ -1682,9 +1673,22 @@ class Conversas:
                 log.warning('A rodada %s não existe mais: o registro de uso %04d foi descartado.', run.name, numero)
             except OSError as exc:  # billed usage stays in the totals even if its file cannot be written
                 falha = seguro(exc)
-        # R2 (Coruja on c1b0523): the month's ledger and the limits right after the call's record, before any event; an
-        # event that fails (disk full) used to stop the spend here, before the month and the limits counted it.
-        self._aplicar_limites(identifier, uso, total, gasto, chave_propria=params.get('chavePropria') is True, estimado=estimado)
+        with self.lock:  # after its record: a process killed before this sum gets it back from the record (R1)
+            somar_uso(ctx['meta'], registro, registro['rodada'])
+            contados = ctx['meta'].get('usos_contados')
+            if run and isinstance(contados, dict) and run.name in contados:  # R1: in the totals up to this record
+                contados[run.name] = max(contados[run.name], numero)
+            try:
+                self._save(identifier)
+                nao_salva = None
+            except OSError as exc:  # N6 (Coruja on 896375d): a billed call never stops here; the month and its record
+                nao_salva = seguro(exc)  # already have it, and the totals stay in memory for the next save
+        # R2 (Coruja on c1b0523): no event before the month's ledger, the limits and the record; one that fails (disk full)
+        # becomes a warning and stops nothing.
+        if nao_salva:
+            self._evento_ou_aviso(identifier, 'aviso', registrar_falha(
+                f'Conversa não gravada na chamada {numero:04}: {nao_salva}',
+                publica='A conversa não pôde ser gravada agora; o gasto da chamada segue registrado.'))
         if falha:
             self._evento_ou_aviso(identifier, 'aviso', registrar_falha(f'Registro de uso da API {numero:04} não gravado: {falha}',
                                                                   publica=f'Registro de uso da API {numero:04} não gravado.'))
