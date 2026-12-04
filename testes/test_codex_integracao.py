@@ -245,6 +245,26 @@ class CodexIntegrationTest(unittest.TestCase):
         self.assertEqual(self.manager.eventos(identifier)['conversa']['estado'], 'executando')
         self.manager.cancelar(identifier)
 
+    def test_conversa_nova_tem_copia_de_fecho_desde_a_primeira_gravacao(self):
+        """R2 (Coruja on 896375d): the new conversation's copy is written right after its first save, before the freeze
+        (which may wait for the registration lock); a power loss in that window brings it back instead of leaving it
+        'danificada' for good."""
+        import threading
+        from unittest import mock
+        import codex_apuracao
+        import comum
+        segura = threading.Event()
+        self.addCleanup(segura.set)
+        with mock.patch.object(Conversas, '_run', lambda manager, ident, pergunta: segura.wait(30)):  # never freezes
+            identifier = self.manager.perguntar({'caso': 'alpha', 'pergunta': 'Pergunta técnica sintética.'})['conversa']
+            conversa = self.manager._path(identifier) / 'conversa.json'
+            esperar(lambda: comum.copia_de_fecho(conversa).is_file())
+            self.assertEqual(json.loads(comum.copia_de_fecho(conversa).read_text(encoding='utf-8'))['estado'], 'preparando')
+            conversa.write_bytes(b'\x00' * conversa.stat().st_size)  # the power loss
+            meta, recuperada = codex_apuracao.ler_conversa(conversa.parent)
+        self.assertTrue(recuperada)
+        self.assertEqual((meta['id'], meta['caso']), (identifier, 'alpha'))
+
     def test_falha_ao_gravar_uso_vira_aviso_e_mantem_totais(self):
         identifier = self.start()
         run = self.manager.contexts[identifier]['run']

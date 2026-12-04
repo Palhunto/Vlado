@@ -1089,6 +1089,7 @@ class Conversas:
                 # change it before the freeze (and the round would be refused). Ask once they are in.
                 raise ValueError('Há documentos desta apuração em processamento. Envie a pergunta quando o '
                                  'cadastro terminar.')
+            nova = not identifier
             if not identifier:
                 inventory = {'corpus_id': feedback['corpus_id']} if feedback else inventario(self.root, case)
                 identifier = uuid.uuid4().hex
@@ -1153,6 +1154,8 @@ class Conversas:
             ctx['causa'] = None
             ctx['cancel_usuario'] = False
             self._save(identifier)
+            if nova:  # R2 (Coruja on 896375d): a closing copy from the first write on; the freeze may wait for the
+                self._fechar(identifier)  # registration lock, and a power loss then left a 'danificada' with no way out
             self._event(identifier, 'pergunta', {'texto': question})
             self._event(identifier, 'estado', {'estado': 'preparando'})
         worker = threading.Thread(target=self._run, args=(identifier, question), daemon=True)
