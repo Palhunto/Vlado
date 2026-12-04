@@ -972,9 +972,8 @@ def _gravar_estado(cfg: dict, **campos) -> dict:
     estado.update(campos)
     caminho = _estado_caminho(cfg)
     caminho.parent.mkdir(parents=True, exist_ok=True)
-    temporario = caminho.with_suffix('.tmp')
-    temporario.write_text(json.dumps(estado, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
-    os.replace(temporario, caminho)
+    from comum import gravar_atomico  # the data on the disk before the name (R3 of the Coruja on eef3d86)
+    gravar_atomico(caminho, (json.dumps(estado, indent=2, ensure_ascii=False) + '\n').encode('utf-8'))
     return estado
 
 
