@@ -125,7 +125,7 @@ CONSULTA_OPERACOES = ('analises', 'buscar', 'ler', 'cobertura', 'original', 'cad
 # whole data folder) and share cadastro_lock (trava_cadastro.TravaDaMesa), waiting only for a write in course; a
 # slow read of a large case no longer holds the Mesa of every newsroom. Any other operation keeps the lock alone.
 LEITURAS_PURAS = frozenset({
-    *rotas_evidencia.LEITURA, *rotas_tabelas.LEITURA, *rotas_lai.LEITURA, *rotas_dossie.LEITURA, 'diligencias-listar',
+    *rotas_evidencia.LEITURA, *rotas_tabelas.LEITURA, *rotas_lai.LEITURA, *rotas_dossie.LEITURA, *fontes_web.LEITURA, 'diligencias-listar',
     'entrevistas-listar', 'entrevistas-detalhe', 'entrevistas-lacunas', 'redacao-listar', 'redacao-pendencias', 'redacao-nova-versao-previa',
     'continuidade-resumo'})  # this one is served in rotas_gestao, with the same shared lock
 CADASTRO_NA_FILA = ('cadastrar', 'preparar-pdfs')
