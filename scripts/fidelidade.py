@@ -157,6 +157,43 @@ def _ler_revisao(run, caso, rodada, revisao):
     return data, manifesto
 
 
+# Registro de ferramenta acima deste tamanho passa pelo caminho curto de ``_registro_de_ferramenta``. A busca guarda
+# a cobertura do corpus inteiro (num corpus de 200 documentos e 6000 páginas, ~1,4 MB por registro, 96% dele), que a
+# medida não usa; interpretar centenas de registros assim custava a maior parte do tempo da medida.
+REGISTRO_GRANDE = 256 * 1024
+_DO_RESULTADO = {'buscar': ('consulta_recebida', 'resultados'), 'ler': ('passagem',),
+                 'texto': ('referencia', 'localizador', 'documento_id'), 'imagem': ('referencia', 'documento_id')}
+
+
+def _registro_de_ferramenta(texto):
+    """O registro como o backend o grava (``comum.escrever_json``: indentação de 2 espaços; chaves ``acao``,
+    ``argumentos`` e ``resultado``, nessa ordem). O pequeno é lido inteiro. O grande, pelo caminho curto: só os
+    valores de que a medida precisa (``_DO_RESULTADO``), cada um decodificado a partir da sua chave, achada pela
+    indentação. Dentro de um texto JSON não há quebra de linha crua, então "quebra, 2 espaços e a chave" só pode ser
+    chave do primeiro nível, e "quebra, 4 espaços e a chave" depois da chave ``resultado`` só pode ser chave dele
+    (os argumentos do modelo vêm antes e não forjam nada). Sem as âncoras (outro formato), lê o registro inteiro."""
+    if len(texto) < REGISTRO_GRANDE:
+        return json.loads(texto)
+    decodificar = json.JSONDecoder().raw_decode
+
+    def valor(chave, nivel, desde):
+        ancora = '\n' + '  ' * nivel + json.dumps(chave) + ': '
+        posicao = texto.find(ancora, desde)
+        return (None, False) if posicao < 0 else (decodificar(texto, posicao + len(ancora))[0], True)
+
+    inicio = texto.find('\n  "resultado": ')
+    acao, achou = valor('acao', 1, 0)
+    if inicio < 0 or not achou or not isinstance(acao, str):
+        return json.loads(texto)
+    argumentos, _ = valor('argumentos', 1, 0)
+    resultado = {}
+    for chave in _DO_RESULTADO.get(acao, ()):
+        conteudo, achou = valor(chave, 2, inicio)
+        if achou:
+            resultado[chave] = conteudo
+    return {'acao': acao, 'argumentos': argumentos, 'resultado': resultado}
+
+
 def ferramentas_da_rodada(run):
     """O que as chamadas de ferramenta do modelo desta rodada devolveram, dos registros que o backend grava
     (``saidas/codex_ferramenta_N.json``). Só a chamada que deu certo tem registro; uma busca com erro de consulta
@@ -172,7 +209,7 @@ def ferramentas_da_rodada(run):
         bruto = caminho.read_bytes()
         resumo.update(caminho.name.encode('utf-8') + b'\0' + hashlib.sha256(bruto).digest())
         try:
-            registro = json.loads(bruto.decode('utf-8-sig'))
+            registro = _registro_de_ferramenta(bruto.decode('utf-8-sig'))
         except ValueError:
             info['ilegiveis'] += 1
             continue
@@ -495,13 +532,20 @@ def consulta_feita(planejada, buscas):
     """A consulta do plano foi feita quando todas as palavras dela estão numa mesma busca da rodada (a ordem, as aspas
     e os operadores da busca não contam)."""
     palavras = _palavras(planejada)
-    return any(palavras <= _palavras(b) for b in buscas)
+    return any(palavras <= (b if isinstance(b, frozenset) else _palavras(b)) for b in buscas)
+
+
+def _buscas_normais(buscas):
+    """As palavras de cada busca distinta, normalizadas uma vez só: ``consulta_feita`` as recebe prontas (o plano
+    compara cada consulta planejada com todas as buscas da rodada)."""
+    return None if buscas is None else list(dict.fromkeys(frozenset(_palavras(b)) for b in buscas))
 
 
 def medir_plano(texto, documentos, achados_por_documento, no_briefing, buscas, lidos):
     """Aderência ao plano. ``documentos``: de ``nomes_dos_documentos``. ``achados_por_documento``: {doc: {A-ID}} pelas
     evidências; ``no_briefing``: os A-ID incluídos ou fora do briefing; ``buscas``: as consultas da rodada (None sem
     registro de ferramentas); ``lidos``: os documentos com alguma leitura registrada (None sem registro)."""
+    buscas = _buscas_normais(buscas)
     frentes = []
     for numero, bloco in enumerate(frentes_do_plano(texto), 1):
         docs = documentos_citados(bloco, documentos)

@@ -201,6 +201,38 @@ class ConferenciasTest(unittest.TestCase):
                                                       lambda referencia: {})
         self.assertNotIn('localizador', sem_localizador['itens'][0])
 
+    def test_registro_grande_pelo_caminho_curto_igual_ao_inteiro(self):
+        """A busca guarda a cobertura do corpus inteiro: o registro grande é lido só no que a medida usa, com o mesmo
+        resultado da leitura inteira, e os argumentos do modelo (que vêm antes do resultado) não forjam nada."""
+        hit = {'referencia': A, 'referencia_sqlite': 'n1', 'documento_id': 'D001', 'pagina_pdf': 3, 'trecho': 'x\ny'}
+        falso = {'referencia': F, 'referencia_sqlite': 'n9', 'documento_id': 'D009'}
+        cobertura = {'documentos': [{'id': f'D{i:03d}', 'paginas': list(range(200))} for i in range(400)]}
+        registros = [
+            {'acao': 'buscar', 'argumentos': {'acao': 'buscar', 'consulta': 'alfa', 'resultados': [falso],
+                                              'resultado': {'resultados': [falso], 'consulta_recebida': 'forjada'}},
+             'resultado': {'estado': 'ok', 'consulta_recebida': 'alfa beta', 'resultados': [hit],
+                           'cobertura': cobertura}},
+            {'acao': 'ler', 'argumentos': {'acao': 'ler', 'referencia': B},
+             'resultado': {'passagem': {'referencia': B, 'documento_id': 'D002', 'pagina_pdf': None,
+                                        'referencia_sqlite': 'n2'},
+                           'unidade_completa': [{'linha': n, 'texto': 'z' * 200} for n in range(2000)]}},
+            {'acao': 'cobertura', 'argumentos': {'acao': 'cobertura'}, 'resultado': {'cobertura': cobertura}}]
+        with tempfile.TemporaryDirectory() as pasta:
+            run = Path(pasta)
+            for numero, registro in enumerate(registros, 1):
+                escrever_json(run / f'saidas/codex_ferramenta_{numero:04d}.json', registro)
+            self.assertTrue(all(p.stat().st_size > fidelidade.REGISTRO_GRANDE for p in (run / 'saidas').iterdir()))
+            curto = fidelidade.ferramentas_da_rodada(run)
+            with mock.patch.object(fidelidade, 'REGISTRO_GRANDE', 1 << 40):
+                inteiro = fidelidade.ferramentas_da_rodada(run)
+        self.assertEqual(curto, inteiro)
+        self.assertEqual((curto['buscas'], set(curto['devolvidas'])), (['alfa beta'], {A}))
+        self.assertEqual(curto['lidas'][B]['documento_id'], 'D002')
+        # Sem as âncoras (outro formato de gravação), o registro grande é lido inteiro.
+        compacto = json.dumps(registros[0], separators=(',', ':'))
+        self.assertGreater(len(compacto), fidelidade.REGISTRO_GRANDE)
+        self.assertEqual(fidelidade._registro_de_ferramenta(compacto), registros[0])
+
     def test_cobertura_por_pagina_e_por_linha(self):
         self.assertEqual(fidelidade._juntar([[5, 6], [1, 2], [3, 4], [9, 9]]), [[1, 6], [9, 9]])
         self.assertEqual(fidelidade._juntar([[1, 2], [3, 3], [5, 6]]), [[1, 3], [5, 6]])
