@@ -115,8 +115,9 @@ Nenhum código de erro novo para a tela: `limite_cota_*` já existem. Os `motivo
 Recalibrada em 03/12 (CUS-02; proposta da Viga, `Working/viga-estimativa.md`, E1 a E5, aprovada pelo Maestro).
 
 **O perfil.** `orcamento_padrao.perfil_estimativa` em `precos_modelos.json` traz as chamadas da pergunta típica da régua
-sintética (`testes/linha_de_base.py`, perfil `sem_recusa`, gravado em `testes/linha_de_base.json`): 26 chamadas, cada uma
-com etapa, tokens lidos do cache, gravados e de saída com o raciocínio suposto. `python testes/perfil_estimativa.py` o
+sintética (`testes/linha_de_base.py`, perfil `sem_recusa`, gravado em `testes/linha_de_base.json`): 27 chamadas. A primeira
+é a do classificador de escopo (as travas da conversa, antes da rodada), com modelo próprio e só entrada sem cache; as outras
+26 têm etapa, tokens lidos do cache, gravados e de saída com o raciocínio suposto. `python testes/perfil_estimativa.py` o
 refaz do esperado gravado, quando a régua muda; um teste confere que o perfil é igual à régua.
 
 **A conta** (`custo.faixa_por_precos`):
@@ -129,8 +130,9 @@ refaz do esperado gravado, quando a régua muda; um teste confere que o perfil �
   configurável em `configuracao.json`): uma margem de segurança sobre a régua, que não mede o tokenizador de verdade
   nem quantas chamadas o modelo faz, conferida fora do repositório. Nenhum número de rodada paga entra no git (P82 b).
 
-Na régua, ao câmbio de 5,50: Sonnet 5.5 em tudo, R$ 5,56 a 11,11; Haiku 5.5 em tudo, R$ 0,85 a 1,71; Haiku com a síntese
-no Sonnet, R$ 2,90 a 5,80; GPT Sol, R$ 5,56 a 11,11 (nenhuma chamada da régua passa de 272 mil tokens). O fator de tokens
+Na régua do item 13 (com o classificador), ao câmbio de 5,50: Sonnet 5.5 em tudo, R$ 5,62 a 11,25; Haiku 5.5 em tudo,
+R$ 0,93 a 1,86; Haiku com a síntese no Sonnet, R$ 3,00 a 6,00; GPT Sol, R$ 5,62 a 11,25 (o classificador vai sempre no
+seu modelo; nenhuma chamada da régua passa de 272 mil tokens). O fator de tokens
 do Haiku que a régua supõe (+30%) não entra: a fonte pública compara cada modelo com o antecessor, não o Haiku com o
 Sonnet 5.5; a diferença, se houver, fica dentro da margem.
 
