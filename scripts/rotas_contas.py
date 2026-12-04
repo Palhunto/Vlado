@@ -174,8 +174,15 @@ def conta_propria(root, operation, data, principal, ip=None, origem=None, marca=
 # something answers `itens_da_conta(root, conta, casos)` with `[{tipo, caso, criado_em, id}]`; the audit log answers
 # `registro_acesso.acessos_da_conta(root, conta)`. A part that is missing (its function does not exist yet) or cannot
 # be read leaves its code in `incompleto`, and the rest of the file still leaves.
+# A module that keeps its records in one collection of events (`COLECAO`, an `evidencias.Colecao`) and has no function
+# of its own answers by the collection (`_leitor_de_itens`): the records of the verification dossier, which came
+# after this list was first made. Each module is a part of its own, so a record of one that cannot be read never
+# takes another's items out of the file. `testes/test_itens_da_conta.py` fails when a module that records the account
+# is neither here nor in its list of what stays out.
 MODULOS_DE_ITENS = ('apuracao', 'caderno', 'revisao_humana', 'conferencia_redacao', 'codex_apuracao', 'diligencias',
-                    'evidencias', 'sugestoes_quadros')
+                    'evidencias', 'sugestoes_quadros',
+                    'dossies', 'dossie_tarjas', 'ocr_conferido', 'origens', 'outro_lado', 'publicacao',
+                    'lai_registro', 'acesso', 'rotas_documentos', 'rascunhos')
 _CAMPOS_DO_ITEM = ('tipo', 'caso', 'criado_em', 'id')
 MAX_ITENS_CRIADOS = 20000
 
@@ -204,16 +211,27 @@ def _funcao(modulo: str, nome: str):
         return None
 
 
+def _leitor_de_itens(nome: str):
+    """The module's answer to "what did this account create": its own `itens_da_conta` or, when it has none, that of
+    its collection of events (`COLECAO.itens_da_conta`: the records whose first event is of the account). None when
+    the module does not load or has neither."""
+    ler = _funcao(nome, 'itens_da_conta')
+    if ler is None and nome in sys.modules:  # it loaded and has no function of its own: the collection answers
+        ler = getattr(getattr(sys.modules[nome], 'COLECAO', None), 'itens_da_conta', None)
+    return ler
+
+
 def _itens_criados(root, conta) -> tuple[list | None, bool]:
     """(items, whole): what the person created in the cases of the own newsroom, from each module apart. A module
     whose function is missing, that fails in any way, or that sends an item out of shape or of another newsroom
     (counted and logged), leaves the list not whole, and the others still come in;
     the items are None only when no module answered. Each item is checked here too: the four fields only, as short
-    text, and a case of the own newsroom."""
+    text, and a case of the own newsroom. Past ``MAX_ITENS_CRIADOS`` the newest ones stay, how many were left out goes
+    to the log, and the list is not whole either (N2 of the Coruja on af8be03: the cut was silent)."""
     casos = acesso.casos_da_redacao_da_conta(root, conta)
     permitidos, itens, respondeu, inteira = set(casos), [], False, True
     for nome in MODULOS_DE_ITENS:
-        ler = _funcao(nome, 'itens_da_conta')
+        ler = _leitor_de_itens(nome)
         if ler is None:
             inteira = False
             continue
@@ -237,7 +255,11 @@ def _itens_criados(root, conta) -> tuple[list | None, bool]:
                   ' a parte sai como incompleta.', file=sys.stderr, flush=True)
             inteira = False
     itens.sort(key=lambda item: (item['criado_em'], item['tipo'], item['id']))
-    return (itens[-MAX_ITENS_CRIADOS:] if respondeu else None), inteira
+    if len(itens) > MAX_ITENS_CRIADOS:  # the oldest ones are left out, and the file never says it is whole
+        print(f'Exportação de dados: {len(itens) - MAX_ITENS_CRIADOS} item(ns) além do teto de {MAX_ITENS_CRIADOS} ficaram '
+              'de fora (os mais antigos); a parte sai como incompleta.', file=sys.stderr, flush=True)
+        itens, inteira = itens[-MAX_ITENS_CRIADOS:], False
+    return (itens if respondeu else None), inteira
 
 
 def _acessos(root, conta) -> list | None:

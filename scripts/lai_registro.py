@@ -747,6 +747,29 @@ def listar(root, case, hoje: date | None = None) -> dict:
                        'vencidos': sum(1 for c in cartoes if c['vencido'] and c['situacao'] != 'encerrado'), 'ilegiveis': len(ilegiveis)}}
 
 
+@lixeira.leitura_da_exportacao
+def itens_da_conta(root, conta, casos):
+    """O que a conta registrou nos pedidos de LAI, para a exportação dos próprios dados (E4b-2b de Contas), no padrão das diligências:
+    ``[{tipo, caso, criado_em, id}]``, só em ``casos`` (os que quem chama diz que ela alcança): ``pedido_lai`` para o pedido que ela criou (o
+    protocolo é dela; id: o do pedido) e ``evento_lai`` para cada registro que ela fez depois na linha do tempo, também no pedido criado por
+    outra pessoa (id: ``<pedido>:<sequência>``). A correção é um registro como os outros. Nunca o órgão, o número, a observação nem um nome.
+    Apuração na lixeira fica de fora. O pedido que não se lê levanta ValueError ou OSError (a exportação diz que está incompleta): não se
+    sabe de quem são os registros dele, e por isso não é pulado, como na lista da tela."""
+    casos, _ = lixeira.casos_da_exportacao(root, conta, casos)
+    itens = []
+    for case in casos:
+        folder = _pasta(root, case)
+        for nome in sorted(p.name for p in folder.glob('L*') if re.fullmatch(ID, p.name) and p.is_dir()) if folder.is_dir() else []:
+            for sequencia, evento in enumerate(_ler_cadeia(root, case, nome)[0], 1):
+                if evento.get('conta_id') != conta or evento.get('origem_autoria') != caderno.AUTORIA_CONTA:
+                    continue
+                if sequencia == 1:
+                    itens.append(lixeira.item_exportado('pedido_lai', case, evento.get('em_utc'), nome))
+                else:
+                    itens.append(lixeira.item_exportado('evento_lai', case, evento.get('em_utc'), f'{nome}:{sequencia}'))
+    return itens
+
+
 # --------------------------------------------------------------------------------------------------------- gravação
 
 def _gravar(root, case, identificador, folder, sequencia, anterior, rid, solicitacao, quem, tipo, dados, observacao, primeiro=False,

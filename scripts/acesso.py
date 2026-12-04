@@ -3320,6 +3320,26 @@ def casos_da_redacao_da_conta(root: Path, cid) -> list[str]:
             ' WHERE a.id = ? AND a.excluida_em IS NULL AND c.apagada_em IS NULL ORDER BY c.caso', cid)]
 
 
+def itens_da_conta(root: Path, cid, casos) -> list[dict]:
+    """The cases the account itself created, for its own data export (4b-2b): `[{tipo: 'apuracao', caso, criado_em,
+    id}]` (the id is the case's own), only among `casos` (those of its newsroom, as the caller says) and only those
+    whose `criado_por` is this account: one created in the Mesa, or its own example. A case the operator assigned, or
+    one that came with the migration, has no creating account. Never the title, which is the newsroom's. A deleted
+    case stays out; one in the trash is still a case and is listed, as in `participacoes`. ValueError for an account
+    or a list of cases out of shape."""
+    if not isinstance(cid, str) or not ID_CONTA.fullmatch(cid):
+        raise ValueError('Conta inválida para exportar os itens.')
+    if not isinstance(casos, (list, tuple, set, frozenset)) or not all(isinstance(c, str) and ID_CASO.fullmatch(c) for c in casos):
+        raise ValueError('Lista de apurações inválida.')
+    pedidos = set(casos)
+    with _bd(root) as tx:
+        return [{'tipo': 'apuracao', 'caso': linha['caso'], 'criado_em': linha['criado_em'], 'id': linha['caso']}
+                for linha in tx.todos(
+                    'SELECT c.caso, c.criado_em FROM casos c JOIN contas a ON a.organizacao = c.organizacao'
+                    ' WHERE a.id = ? AND c.criado_por = ? AND c.apagada_em IS NULL ORDER BY c.caso', cid, cid)
+                if linha['caso'] in pedidos]
+
+
 def exportar_conta(root: Path, cid) -> dict:
     """`conta-exportar`: what the store keeps about the person, for the person (contract, 8.4). Nothing of anybody
     else, and never a secret: no password hash, token, ticket, seed, reserve code, csrf, session id or cookie, device
