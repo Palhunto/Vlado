@@ -1,5 +1,5 @@
 'use strict';
-// O aviso do rascunho no cabeçalho abaixo de 1280 px: fora da linha (o seletor «Apuração» não disputa largura com ele), pendurado sob o cabeçalho, sem mudar a altura dele.
+// O aviso do rascunho no cabeçalho abaixo de 1440 px: fora da linha (o seletor «Apuração» não disputa largura com ele), pendurado sob o cabeçalho, sem mudar a altura dele.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -7,8 +7,8 @@ const path = require('node:path');
 
 const css = fs.readFileSync(path.join(__dirname, '..', 'interface', 'style.css'), 'utf8').replace(/\r\n/g, '\n');
 
-test('abaixo de 1280 px o aviso do rascunho sai da linha do cabeçalho e vira faixa sob ele; de 1280 para cima fica na linha', () => {
-  const bloco = /@media \(max-width:1279px\) \{\n {2}\.app-header \.save-indicator\{([^}]*)\}\n\}/.exec(css);
+test('abaixo de 1440 px o aviso do rascunho sai da linha do cabeçalho e vira faixa sob ele; de 1440 para cima fica na linha', () => {
+  const bloco = /@media \(max-width:1439px\) \{\n {2}\.app-header \.save-indicator\{([^}]*)\}\n\}/.exec(css);
   assert.ok(bloco);
   for (const regra of ['position:absolute', 'top:100%', 'left:0', 'right:0', 'background:inherit', 'padding:var(--espaco-1) var(--espaco-8)']) assert.ok(bloco[1].split(';').includes(regra), regra);
 });
