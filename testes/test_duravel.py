@@ -442,5 +442,60 @@ class TrocaEPermissoesTest(unittest.TestCase):
         self.assertTrue(os.path.islink(dados / 'ajustes' / 'segredo.json'))
 
 
+class ModoPedidoTest(unittest.TestCase):
+    """A1 of the Tranca (barra): the keys' file is never, not even while it is written, more open than 0600."""
+
+    def setUp(self):
+        self._pasta = tempfile.TemporaryDirectory()
+        self.addCleanup(self._pasta.cleanup)
+        self.pasta = Path(self._pasta.name)
+
+    def test_o_temporario_nasce_com_o_modo_pedido_e_o_modo_vem_antes_do_conteudo(self):
+        criados, aplicados, abrir, aplicar = [], [], os.open, comum._aplicar_modo
+
+        def abrir_espiando(caminho, flags, modo=0o777, *a, **k):
+            if Path(caminho).name.startswith('tmp'):
+                criados.append(modo)
+            return abrir(caminho, flags, modo, *a, **k)
+
+        def aplicar_espiando(descritor, modo, anterior):
+            aplicados.append((modo, os.fstat(descritor).st_size))  # still empty when the mode is set
+            aplicar(descritor, modo, anterior)
+        with mock.patch.object(comum.os, 'open', abrir_espiando), mock.patch.object(comum, '_aplicar_modo', aplicar_espiando):
+            comum.gravar_atomico(self.pasta / 'chaves.json', b'{"k": "sintetica"}', modo=0o600)
+            comum.gravar_atomico(self.pasta / 'chaves.json', b'{"k": "outra"}', modo=0o600)
+            comum.gravar_atomico(self.pasta / 'comum.json', b'{}')
+        self.assertEqual(criados, [0o600, 0o600, 0o666])
+        self.assertEqual(aplicados, [(0o600, 0), (0o600, 0), (None, 0)])
+
+    def test_segredos_e_o_estado_do_backup_pedem_0600(self):
+        import backup
+        import segredos
+        with mock.patch.object(segredos, '_atomico', wraps=segredos._atomico) as espiao:
+            segredos._gravar(self.pasta, {'sintetico': True}, self.pasta / 'segredos' / 'chaves.json')
+        self.assertEqual(espiao.call_args.kwargs.get('modo'), 0o600)
+        with mock.patch.object(comum, 'gravar_atomico', wraps=comum.gravar_atomico) as espiao:
+            backup._gravar_estado({'trabalho': self.pasta}, ultimo='sintetico')
+        self.assertEqual(espiao.call_args.kwargs.get('modo'), 0o600)
+
+    @unittest.skipIf(os.name == 'nt', 'modos POSIX')
+    def test_com_umask_022_nada_aparece_mais_aberto_que_0600(self):
+        vistos, fsync = [], comum._fsync_arquivo
+
+        def olhar(descritor):
+            vistos.append(os.fstat(descritor).st_mode & 0o777)
+            fsync(descritor)
+        anterior = os.umask(0o022)
+        try:
+            with mock.patch.object(comum, '_fsync_arquivo', olhar):
+                comum.gravar_atomico(self.pasta / 'chaves.json', b'{"k": 1}', modo=0o600)
+                os.chmod(self.pasta / 'chaves.json', 0o644)  # a rewrite asked 0600 closes it again, before the content
+                comum.gravar_atomico(self.pasta / 'chaves.json', b'{"k": 2}', modo=0o600)
+        finally:
+            os.umask(anterior)
+        self.assertEqual(vistos, [0o600, 0o600])
+        self.assertEqual((self.pasta / 'chaves.json').stat().st_mode & 0o777, 0o600)
+
+
 if __name__ == '__main__':
     unittest.main()

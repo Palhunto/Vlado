@@ -130,9 +130,10 @@ def _da_redacao(root: Path, provedor: str, redacao) -> str | None:
 def _gravar(root: Path, dados: dict, arquivo: Path | None = None) -> None:
     arquivo = arquivo or caminho(root)
     arquivo.parent.mkdir(parents=True, exist_ok=True)
-    _atomico(arquivo, (json.dumps(dados, indent=2) + '\n').encode('utf-8'))
+    # Born 0600 (A1 of the Tranca): the temporary file never holds the keys with a wider mode, not even during the fsync.
+    _atomico(arquivo, (json.dumps(dados, indent=2) + '\n').encode('utf-8'), modo=0o600)
     try:
-        os.chmod(arquivo, 0o600)  # best effort; Windows keeps the folder ACL
+        os.chmod(arquivo, 0o600)  # reinforcement only; Windows keeps the folder ACL
     except OSError:
         pass
 

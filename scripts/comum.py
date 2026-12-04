@@ -341,21 +341,33 @@ def _destino_real(path: Path) -> Path:
     return Path(real)
 
 
-def _temporario(pasta: Path):
-    """A new file next to the destination, created with mode 0o666 so the kernel applies the umask: the mode an ordinary
-    ``open`` would give (mkstemp gave 0600; reading the umask with os.umask changes it for the whole process)."""
+def _temporario(pasta: Path, modo=None):
+    """A new file next to the destination. Without ``modo``, created with 0o666 so the kernel applies the umask: the mode an
+    ordinary ``open`` would give (mkstemp gave 0600; reading the umask with os.umask changes it for the whole process).
+    With ``modo`` (0o600 for keys), created with it: never more open than asked, not even for an instant."""
     for _ in range(100):
         temp = pasta / f'tmp{uuid.uuid4().hex[:12]}'
         try:
-            return temp, os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0), 0o666)
+            return temp, os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0),
+                                 0o666 if modo is None else modo)
         except FileExistsError:
             continue
     raise FileExistsError(errno.EEXIST, 'Sem nome livre para o arquivo temporário', str(pasta))
 
 
+def _aplicar_modo(descritor, modo, anterior):
+    """The temporary file's mode and owner, applied while it is still empty, before any content (A1 of the Tranca): ``modo``
+    when asked, else the previous file's mode; the previous file's owner and group when the process may (POSIX only;
+    Windows has no such mode)."""
+    if os.name == 'nt' or (modo is None and anterior is None):
+        return
+    os.fchmod(descritor, modo if modo is not None else stat.S_IMODE(anterior.st_mode))
+    if anterior is not None:
+        _herdar_dono(descritor, anterior)
+
+
 def _herdar_dono(descritor, anterior):
-    """A rewrite keeps the previous file's mode and, when the process may, its owner and group (POSIX)."""
-    os.fchmod(descritor, stat.S_IMODE(anterior.st_mode))
+    """The previous file's owner and group, when the process may (POSIX)."""
     if (anterior.st_uid, anterior.st_gid) != (os.geteuid(), os.getegid()):
         try:
             os.fchown(descritor, anterior.st_uid, anterior.st_gid)
@@ -382,14 +394,15 @@ def _trocar(temp: Path, path: Path, prazo: float):
             espera = min(espera * 2, 0.025)
 
 
-def gravar_atomico(path, content: bytes, tentativas=None, *, classe=DURAVEL, prazo=None):
+def gravar_atomico(path, content: bytes, tentativas=None, *, classe=DURAVEL, prazo=None, modo=None):
     """Publish a file without exposing a partial one. DURAVEL (the default): a power loss leaves the old file or the new one
     whole, the data on the disk before the name points to it (the 03/12 power loss left files of the right size with only
     zero bytes, the rename journaled and the data still in the cache). CORRENTE and NOVO: no fsync (see the classes above);
     NOVO is flushed by the next ``fechar`` of its folder.
 
-    Permissions (d of viga-duravel): a new file has the mode an ordinary ``open`` gives (umask); a rewrite keeps the
-    previous file's mode and tries its owner; a file without write permission for its owner is refused, the old one left
+    Permissions (d of viga-duravel): a new file has the mode an ordinary ``open`` gives (umask), or ``modo`` when asked
+    (0o600 for keys: the temporary file is born with it and never holds content with a wider one); a rewrite keeps the
+    previous file's mode (or ``modo``) and tries its owner, both applied before the content; a file without write permission for its owner is refused, the old one left
     as it is; a symbolic link is followed inside the data folder (``_destino_real``). The replacement is retried until
     ``prazo`` seconds (PRAZO_DA_TROCA; ``tentativas``, from before, counts 25 ms each)."""
     if prazo is None:
@@ -402,13 +415,12 @@ def gravar_atomico(path, content: bytes, tentativas=None, *, classe=DURAVEL, pra
     if anterior is not None and stat.S_ISREG(anterior.st_mode) and not anterior.st_mode & stat.S_IWUSR:
         raise PermissionError(errno.EACCES, 'Arquivo somente leitura: gravação recusada; a versão anterior está inteira',
                               str(path))
-    temp, descritor = _temporario(path.parent)
+    temp, descritor = _temporario(path.parent, modo)
     try:
         with os.fdopen(descritor, 'wb') as stream:
+            _aplicar_modo(stream.fileno(), modo, anterior)  # empty yet: nobody reads the content with a wider mode
             stream.write(content)
             stream.flush()
-            if anterior is not None and os.name != 'nt':
-                _herdar_dono(stream.fileno(), anterior)
             if classe == DURAVEL:
                 _fsync_arquivo(stream.fileno())  # before the replacement loop, never inside it
         _trocar(temp, path, prazo)

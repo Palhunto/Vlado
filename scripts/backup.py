@@ -973,7 +973,8 @@ def _gravar_estado(cfg: dict, **campos) -> dict:
     caminho = _estado_caminho(cfg)
     caminho.parent.mkdir(parents=True, exist_ok=True)
     from comum import gravar_atomico  # the data on the disk before the name (R3 of the Coruja on eef3d86)
-    gravar_atomico(caminho, (json.dumps(estado, indent=2, ensure_ascii=False) + '\n').encode('utf-8'))
+    gravar_atomico(caminho, (json.dumps(estado, indent=2, ensure_ascii=False) + '\n').encode('utf-8'),
+                   modo=0o600)  # the backup's own files are 0600 (A1 of the Tranca)
     return estado
 
 
