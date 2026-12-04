@@ -687,20 +687,7 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
         self.send_header('Date', self.date_time_string())
 
     def _send(self, status, content, content_type='application/json; charset=utf-8', extra=None, cache='no-store'):
-        self.send_response(status)
-        self.send_header('Content-Type', content_type)
-        self.send_header('Content-Length', str(len(content)))
-        self.send_header('Cache-Control', cache)
-        self.send_header('X-Content-Type-Options', 'nosniff')
-        self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; worker-src 'self'; manifest-src 'self'; frame-src 'self' blob:; img-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
-        self.send_header('Referrer-Policy', 'no-referrer')
-        if self.server.modo == 'piloto':
-            # One year, subdomains included; no `preload` (hard to undo: see deploy/MONITORAMENTO.md).
-            self.send_header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
-        for key, value in (extra or {}).items():
-            for cada in (value if isinstance(value, (list, tuple)) else (value,)):  # more than one Set-Cookie
-                self.send_header(key, cada)
-        baixando = status == 200 and str((extra or {}).get('Content-Disposition', '')).startswith('attachment')
+        baixando = self._cabecalhos(status, len(content), content_type, extra, cache)
         try:
             self.end_headers()
             self.wfile.write(content)
@@ -713,6 +700,58 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
             return
         if baixando:
             self._auditar_download('ok', len(content))
+
+    def _send_pedacos(self, status, pedacos, tamanho, content_type, extra=None, cache='no-store'):
+        """A file sent in pieces (the dossier's package, up to 512 MB, read and checked by dossies.pedacos while it goes; format
+        agreed with the Prumo, 04/12/2026): never the whole file in memory. Content-Length is ``tamanho``, and never more is
+        written. Once the headers are out no other answer can be given: a piece that fails (the file changed or left, ValueError
+        or OSError of the iterable), or a file longer or shorter than announced, closes the connection, so the browser sees an
+        incomplete download, and goes to the log and to the audit as 'falha'. The iterable is closed at the end, whatever happens."""
+        baixando = self._cabecalhos(status, tamanho, content_type, extra, cache)
+        enviados = 0
+        try:
+            self.end_headers()
+            for pedaco in pedacos:
+                if enviados + len(pedaco) > tamanho:
+                    raise ValueError('O arquivo passou do tamanho anunciado.')
+                self.wfile.write(pedaco)
+                enviados += len(pedaco)
+            if enviados != tamanho:
+                raise ValueError('O arquivo terminou antes do tamanho anunciado.')
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
+            if baixando:
+                self._auditar_download('interrompido', enviados)
+            return
+        except (ValueError, OSError) as exc:
+            self.close_connection = True
+            falha_interna(registro_acesso.valor_do_contexto('operacao') or 'download', exc)  # the line in the log, with a reference
+            if baixando:
+                self._auditar_download('falha', enviados)
+            return
+        finally:
+            fechar = getattr(pedacos, 'close', None)
+            if fechar is not None:
+                fechar()
+        if baixando:
+            self._auditar_download('ok', enviados)
+
+    def _cabecalhos(self, status, tamanho, content_type, extra, cache) -> bool:
+        """The status line and the headers of every answer, short of end_headers; True when it is a download (an attachment)."""
+        self.send_response(status)
+        self.send_header('Content-Type', content_type)
+        self.send_header('Content-Length', str(tamanho))
+        self.send_header('Cache-Control', cache)
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; worker-src 'self'; manifest-src 'self'; frame-src 'self' blob:; img-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        self.send_header('Referrer-Policy', 'no-referrer')
+        if self.server.modo == 'piloto':
+            # One year, subdomains included; no `preload` (hard to undo: see deploy/MONITORAMENTO.md).
+            self.send_header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
+        for key, value in (extra or {}).items():
+            for cada in (value if isinstance(value, (list, tuple)) else (value,)):  # more than one Set-Cookie
+                self.send_header(key, cada)
+        return status == 200 and str((extra or {}).get('Content-Disposition', '')).startswith('attachment')
 
     def _auditar_download(self, resultado, tamanho=None):
         """SEG-02: who downloaded what kind of file, when and from where; never the name, the case or the content."""

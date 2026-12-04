@@ -63,6 +63,12 @@ MENSAGEM = 'Há um cadastro ou congelamento em andamento{detalhe}; tente novamen
 LIVRE = {'estado': 'livre', 'versao': 1}
 # Pastas de preparo criadas só por quem segura a trava (comum.pasta_preparacao + uuid4().hex).
 PREPARO = (('casos', re.compile(r'\.lote_[0-9a-f]{32}')), ('execucoes', re.compile(r'\.r_[0-9a-f]{32}')))
+# A generation of the dossier stages its package (up to 512 MB) in casos/<case>/dossies/.preparacao_<uuid4 hex>, and stages it
+# WITHOUT the lock (ordered by the Maestro, 04/12/2026, with the Prumo's dossies): a crash in the middle of the ZIP leaves it
+# there, and nothing else removes it. Swept only at the start, before anything is served: never by _recuperar_abandonada, which
+# runs while this process may be generating one. (Another Mesa on the same root, in the middle of one, sees it gone and asks
+# for the generation again: a Mesa installed is one per Windows user.)
+PREPARO_DO_DOSSIE = re.compile(r'\.preparacao_[0-9a-f]{32}')
 
 log = logging.getLogger('vlado.trava_cadastro')
 
@@ -384,11 +390,38 @@ def _recuperar_abandonada(root: Path, anterior):
     _limpar_preparo(root)
 
 
-def _limpar_preparo(root: Path):
-    """Remove staging folders that only a lock holder creates. Caller holds the lock."""
+def _ligacao(caminho: Path) -> bool:
+    return caminho.is_symlink() or (os.name == 'nt' and caminho.is_junction())
+
+
+def _pastas_de_dossie(root: Path):
+    """``(nome, pasta)`` of each casos/<case>/dossies, never through a link (a case or a dossies folder that is a junction or
+    a symlink is skipped, not followed)."""
+    casos = root / 'casos'
+    try:
+        itens = sorted(casos.iterdir()) if casos.is_dir() and not _ligacao(casos) else []
+    except OSError:
+        return []
+    pastas = []
+    for caso in itens:
+        dossies = caso / 'dossies'
+        try:
+            if caso.name.startswith('.') or _ligacao(caso) or not caso.is_dir() or _ligacao(dossies) or not dossies.is_dir():
+                continue
+        except OSError:
+            continue
+        pastas.append((f'casos/{caso.name}/dossies', dossies))
+    return pastas
+
+
+def _limpar_preparo(root: Path, na_partida=False):
+    """Remove staging folders that only a lock holder creates. Caller holds the lock. ``na_partida``: also the dossier's,
+    staged without the lock (PREPARO_DO_DOSSIE), which only the start may remove."""
     removidas = []
-    for nome_pasta, padrao in PREPARO:
-        pasta = root / nome_pasta
+    alvos = [(nome_pasta, root / nome_pasta, padrao) for nome_pasta, padrao in PREPARO]
+    if na_partida:
+        alvos += [(nome_pasta, pasta, PREPARO_DO_DOSSIE) for nome_pasta, pasta in _pastas_de_dossie(root)]
+    for nome_pasta, pasta, padrao in alvos:
         try:
             itens = list(pasta.iterdir()) if pasta.is_dir() else []
         except OSError:
@@ -398,7 +431,7 @@ def _limpar_preparo(root: Path):
                 continue
             try:
                 # A junction or symlink is unlinked, never followed.
-                if item.is_symlink() or (os.name == 'nt' and item.is_junction()):
+                if _ligacao(item):
                     item.unlink()
                 elif item.is_dir():
                     shutil.rmtree(item, onexc=_liberar_somente_leitura)
@@ -465,7 +498,7 @@ def recuperar(root, espera=2.0):
                         log.warning('Partida: trava antiga casos/.cadastro.lock removida (versão anterior, sem dono).')
                     except OSError as exc:
                         log.warning('Partida: trava antiga casos/.cadastro.lock não removida: %s', exc.strerror or exc)
-                resumo['preparo_removido'] = _limpar_preparo(root)
+                resumo['preparo_removido'] = _limpar_preparo(root, na_partida=True)
                 if anterior is not None and anterior != LIVRE:
                     _gravar(fd, LIVRE)  # a clean start writes nothing: the file stays as it was
                 resumo['estado'] = 'livre'
