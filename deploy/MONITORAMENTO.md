@@ -230,6 +230,15 @@ confiáveis que a Mesa recebe **sempre começa por ela**: a rede só tem o Caddy
   vai ao modelo e nada é gravado no lugar do que foi apagado. O log (`vlado.conversas`) guarda `Chamada de ferramenta tardia
   descartada: a conversa <id> não está mais no gerenciador`, só com o id da conversa e, se a chamada tinha falhado, o tipo
   do erro, sem o texto. Não pede ação.
+- **Consulta que não termina:** quando uma consulta ao acervo passa de 10 minutos em curso, o log (`vlado.conversas`) guarda
+  `Ferramenta em curso na conversa <id> (apuração <caso>) há <n> s`, e repete a linha a cada 10 minutos enquanto ela durar
+  (a conferência é de minuto em minuto), sem o texto da consulta. A linha não espera ninguém tentar apagar nada: no serviço
+  hospedado, sem ela, a consulta presa só apareceria na recusa de um apagamento, porque lá a lista das consultas em curso
+  não é mostrada a ninguém (fora dele, o dono a vê em "Detalhes técnicos"). A essa altura o provedor já deixou de esperar
+  a resposta; o que resta é a thread da consulta, presa numa leitura sem prazo ou à espera de uma trava. Enquanto durar, o
+  apagamento definitivo dessa apuração é recusado ("...a última consulta dela aos documentos ainda está terminando...").
+  Se a linha se repetir, o provável é que a consulta não termine sozinha: reiniciar a Mesa a encerra (e interrompe as
+  análises em andamento, como qualquer reinício).
 
 ## Pendências que dependem de pessoa
 

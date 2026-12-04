@@ -611,6 +611,9 @@ class Conversas:
         # Tool calls still running, by (case, conversation): the start of each one. A call may outlive its turn (a slow search
         # that comes back after the execution ended), when neither ``busy`` nor the state shows it (``_em_ferramenta``).
         self.ferramentas = {}
+        # The watcher of those calls (``_vigiar_ferramentas``): its thread, alive only while some call is in course; when the
+        # last "still in course" line of each (case, conversation) went to the log; and what ends it when the manager closes.
+        self.vigia, self.avisadas, self.fim_da_vigia = None, {}, threading.Event()
         self._usos = itertools.count(1)  # order of use: the clock ties within 16 ms on Windows
         self.loaded = set()
         self.stopping = False
@@ -2467,6 +2470,7 @@ class Conversas:
         chave, inicio = (caso, identifier), time.monotonic()
         with self.lock:
             self.ferramentas.setdefault(chave, []).append(inicio)
+            self._vigiar_ferramentas()
         try:
             yield
         finally:
@@ -2488,6 +2492,58 @@ class Conversas:
                        for (c, i), inicios in self.ferramentas.items()
                        if inicios and (caso is None or c == caso) and (conversa is None or i == conversa)]
         return sorted(achadas, key=lambda f: (-f['segundos'], f['caso'], f['conversa']))
+
+    # A tool call in course for FERRAMENTA_LONGA seconds goes to the server's log, and again at each such interval while it
+    # lasts (decided by the Maestro, 04/12/2026). In the hosted service nobody is shown the calls in course (the diagnostic
+    # hides them there), and the deletion's own line only comes when somebody tries to delete: this one waits for no
+    # attempt. A call gets there when it hangs (a query with no deadline, a wait for a lock); the provider stopped waiting
+    # for it long before, and the definitive deletion of its case is refused for as long as it lasts.
+    FERRAMENTA_LONGA = 600
+    VIGIA_FERRAMENTAS = 60  # seconds between two looks of the watcher
+
+    def _vigiar_ferramentas(self):
+        """The watcher of the calls in course, started by the first one. Caller holds the lock. It lives only while there is
+        a call: it ends at the look that finds none (the next call starts another one), and when the manager closes (one
+        started after that ends at once: what ends it is already set). Never raises: the call it would watch is already
+        counted, and goes on unwatched when the system has no thread to give; the next call tries again."""
+        if self.vigia is None:
+            vigia = threading.Thread(target=self._vigia_das_ferramentas, name='vlado-ferramentas-em-curso', daemon=True)
+            try:
+                vigia.start()
+            except Exception as exc:  # noqa: BLE001 - a line for the operator never fails a tool call
+                log.warning('Vigia das ferramentas em curso não iniciada (%s); a próxima chamada tenta de novo.',
+                            type(exc).__name__)
+                return
+            self.vigia = vigia
+
+    def _vigia_das_ferramentas(self):
+        while not self.fim_da_vigia.wait(self.VIGIA_FERRAMENTAS):
+            with self.lock:
+                if not self.ferramentas:
+                    self.vigia = None
+                    self.avisadas.clear()
+                    return
+            self._avisar_ferramentas_longas()
+
+    def _avisar_ferramentas_longas(self, agora_=None) -> list:
+        """One line in the server's log for each conversation whose oldest call in course has run for FERRAMENTA_LONGA and
+        that had no such line in the last FERRAMENTA_LONGA: case, conversation and seconds, never the query. Returns what
+        was written now, the oldest first (``agora_``: the clock, for the tests)."""
+        agora_ = time.monotonic() if agora_ is None else agora_
+        longas = []
+        with self.lock:
+            for chave in [c for c in self.avisadas if not self.ferramentas.get(c)]:
+                del self.avisadas[chave]  # its calls ended: the next one of the conversation starts its own count
+            for chave, inicios in self.ferramentas.items():
+                segundos, ultima = (agora_ - min(inicios) if inicios else 0), self.avisadas.get(chave)
+                if segundos >= self.FERRAMENTA_LONGA and (ultima is None or agora_ - ultima >= self.FERRAMENTA_LONGA):
+                    self.avisadas[chave] = agora_
+                    longas.append({'caso': chave[0], 'conversa': chave[1], 'segundos': int(segundos)})
+        longas.sort(key=lambda f: (-f['segundos'], f['caso'], f['conversa']))
+        for longa in longas:
+            log.warning('Ferramenta em curso na conversa %s (apuração %s) há %d s: enquanto durar, o apagamento definitivo '
+                        'dessa apuração é recusado.', longa['conversa'], longa['caso'], longa['segundos'])
+        return longas
 
     def ferramenta(self, identifier, args):
         ctx = self._presente(identifier)
@@ -2655,6 +2711,7 @@ class Conversas:
         """Stop every execution and wait for their threads: up to 5 s each, or ``prazo`` in total."""
         with self.lock:
             self.stopping = True
+            self.fim_da_vigia.set()  # the watcher of the tool calls in course ends now, whatever is still running
             for ctx in self.contexts.values():
                 ctx['cancel'] = True
                 if ctx.get('turn_done'):
