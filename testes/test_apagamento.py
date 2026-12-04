@@ -181,6 +181,32 @@ class ApagamentoTest(unittest.TestCase):
         self.assertNotIn('casos/.aviso_sigilo/alpha.json', alc['_entradas'])
         self.assertEqual(apagamento.apagar(self.root, item['id'], alc['confirmacao'], quem='gestor')['estado'], 'apagado')
 
+    def test_apagar_o_caso_leva_a_ficha_do_livro_de_registros_e_so_a_dele(self):
+        # The activation card of the book of records: one file by case outside its folder, like the notice of secrecy.
+        # Written here by hand, as livro_ativacao writes it (no id inside): that module arrives with the book.
+        fichas = self.root / 'casos/.livro'
+        for caso in ('alpha', 'beta'):
+            escrever_json(fichas / f'{caso}.json', {'formato': 1, 'ativado_em': '2026-01-01T00:00:00', 'por': 'caso_criado',
+                                                   'ativacao': {'n': 1, 'hash': 'a' * 64}, 'ponta': {'linhas': 1, 'hash': 'a' * 64}})
+        (fichas / '.ficha.tmp').write_bytes(b'{}')  # what a crash while writing a card leaves: a fixed name, of no case
+        item = self.lixo('caso')
+        alc = apagamento.alcance(self.root, item['id'])
+        self.assertEqual([r for r in alc['raizes'] if '.livro' in r], ['casos/.livro/alpha.json'])
+        self.assertEqual([e for e in alc['_entradas'] if '.livro' in e], ['casos/.livro/alpha.json'])
+        self.assertEqual(apagamento.apagar(self.root, item['id'], alc['confirmacao'], quem='gestor')['estado'], 'apagado')
+        self.assertEqual(sorted(p.name for p in fichas.iterdir()), ['.ficha.tmp', 'beta.json'])
+        self.assertFalse(apagamento.pendente(self.root, item))
+
+    def test_apagar_o_caso_sem_ficha_do_livro_segue_igual(self):
+        item = self.lixo('caso')
+        alc = apagamento.alcance(self.root, item['id'])
+        self.assertIn('casos/.livro/alpha.json', alc['raizes'])  # named by the id alone: nothing is read or created to list it
+        self.assertFalse([e for e in alc['_entradas'] if '.livro' in e])
+        self.assertEqual(apagamento.apagar(self.root, item['id'], alc['confirmacao'], quem='gestor')['estado'], 'apagado')
+        self.assertFalse((self.root / 'casos/.livro').exists())
+        self.assertFalse([linha for linha in (self.root / apagamento.REGISTRO_APAGAMENTOS).read_text(encoding='utf-8').splitlines()
+                          if '.livro' in linha], 'o registro do apagamento guarda contagens, nunca os caminhos')
+
     def test_apagar_conversa_remove_pasta_e_rodadas_sem_afetar_o_caso(self):
         item = self.lixo('conversa', conversa=CHAT, rodadas=['R001'])
         ger = Gerenciador()

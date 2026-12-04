@@ -45,6 +45,12 @@ REGISTRO_APAGAMENTOS = 'lixeira/apagamentos.jsonl'
 QUARENTENA = '.apagando'  # <volume>/.apagando/<item>/<n>: roots being removed
 MANIFESTOS = 'lixeira/.apagando'  # <item>.json: the phase and the roots of each deletion in course
 VOLUMES = ('casos', 'conversas', 'execucoes')
+# What is kept of a case OUTSIDE its folder, one file by case named by its id (``<pasta>/<caso>.json``), and goes with it:
+# the confirmations of the notice of secrecy (rotas_documentos.PASTA_AVISOS: the batch that creates a case confirms it
+# before its folder exists) and the activation card of the book of records (livro_ativacao.FICHAS). By the name only:
+# nothing is read to list them, and the one that is not there is no root of the deletion. The card's temporary file has
+# a fixed name with no id (``.ficha.tmp``): it is of no case, and no deletion takes it.
+DE_APOIO = ('casos/.aviso_sigilo', 'casos/.livro')
 log = logging.getLogger('vlado.apagamento')
 _remocoes: dict = {}  # (root, item) -> thread removing its quarantine
 _remocoes_trava = threading.Lock()
@@ -195,9 +201,7 @@ def _escopo(root: Path, item: dict) -> dict:
     metas = _conversas_do_caso(root, caso)
     raizes, conversas, rodadas, preservadas = [], [], [], []
     if tipo == 'caso':
-        # The confirmations of the notice of secrecy live outside the case folder (rotas_documentos.PASTA_AVISOS):
-        # the batch that creates a case confirms it before its folder exists.
-        raizes += [f'casos/{caso}', f'casos/.aviso_sigilo/{caso}.json', f'execucoes/{caso}']
+        raizes += [f'casos/{caso}', *(f'{pasta}/{caso}.json' for pasta in DE_APOIO), f'execucoes/{caso}']
         conversas = [m['id'] for m in metas]
     elif tipo == 'conversa':
         conversa = item['conversa']

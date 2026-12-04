@@ -874,16 +874,64 @@ class ConflitoTest(Base):
         def lendo(root, manifesto):
             gravar(root, manifesto)
             gravados.append((manifesto['item']['tipo'], apagamento._ler_manifesto(apagamento._manifesto(root, manifesto['item']['id']))))
-        (self.root / 'casos/.aviso_sigilo').mkdir()
-        (self.root / 'casos/.aviso_sigilo/alpha.json').write_text('{}', encoding='utf-8')
+        for pasta in apagamento.DE_APOIO:  # each file kept of the case outside its folder: the notice of secrecy, the book's card
+            (self.root / pasta).mkdir()
+            (self.root / pasta / 'alpha.json').write_text('{}', encoding='utf-8')
         itens = [lixeira.adicionar(self.root, 'rodada', 'alpha', 'Rodada', rodada='R001'),
                  lixeira.adicionar(self.root, 'conversa', 'alpha', 'Conversa', conversa=CHAT, rodadas=['R001']), self.item]
         with mock.patch.object(apagamento, '_gravar_manifesto', lendo):
             for item in itens:
                 apagamento.apagar(self.root, item['id'], apagamento.alcance(self.root, item['id'])['confirmacao'], quem='Admin')
         self.assertEqual([tipo for tipo, _ in gravados], [t for t in ('rodada', 'conversa', 'caso') for _ in range(2)])
-        self.assertIn('casos/.aviso_sigilo/alpha.json', [o for o, _ in gravados[-1][1]['raizes']])
+        self.assertEqual(apagamento.DE_APOIO, ('casos/.aviso_sigilo', 'casos/.livro'))
+        for pasta in apagamento.DE_APOIO:
+            self.assertIn(f'{pasta}/alpha.json', [o for o, _ in gravados[-1][1]['raizes']])
+            self.assertEqual(list((self.root / pasta).iterdir()), [], 'foi com a apuração')
+        for tipo, manifesto in gravados[:4]:  # only the whole case takes them: a round or a conversation of it does not
+            self.assertFalse([o for o, _ in manifesto['raizes'] if o.startswith('casos/')], tipo)
         self.assertEqual(self.retrato(), {})
+
+    def test_a_ficha_do_livro_sai_antes_da_pasta_e_recriada_no_meio_nao_custa_a_original(self):
+        """A condição da Viga para a ficha entrar em ``_escopo`` (plano do livro de registros, v3.1): queda em cada renomeação,
+        com e sem a ficha recriada no meio. A ficha sai antes da pasta: com a queda logo depois, a apuração está no lugar e sem
+        ficha, e a resposta para o livro tem de ser «sim» (em apagamento), nunca a de uma apuração que nunca foi ativada.
+        Recriada antes da retomada, a original ficava na quarentena, o manifesto saía, e a partida seguinte a apagava como
+        órfã: agora o apagamento fica em conflito, com a original guardada, até uma pessoa tirar a recriada do caminho."""
+        ficha = self.root / 'casos/.livro/alpha.json'
+        ficha.parent.mkdir()
+        ficha.write_text('{"ficha": "original"}', encoding='utf-8')
+        (ficha.parent / 'beta.json').write_text('{"ficha": "de outra apuração"}', encoding='utf-8')
+        (ficha.parent / '.ficha.tmp').write_text('{}', encoding='utf-8')  # the card's temporary file: of no case
+        total = len([r for r in apagamento.alcance(self.root, self.item['id'])['raizes'] if (self.root / r).exists()])
+        self.assertEqual(total, 4, 'controle: a ficha, a pasta, a conversa e as rodadas')
+        for quantas in range(1, total + 1):
+            for recriada in (False, True):
+                with self.subTest(quantas=quantas, recriada=recriada):
+                    feitas = self.cair_depois_da(quantas)
+                    self.assertEqual(feitas[0], 'casos/.livro/alpha.json', 'a ficha é a primeira a sair')
+                    self.assertFalse(ficha.exists())
+                    self.assertEqual((self.root / 'casos/alpha').is_dir(), quantas == 1, 'com uma só, a apuração segue no lugar')
+                    self.assertEqual(apagamento.pendente_do_caso(self.root, 'alpha'), 'sim')
+                    self.assertEqual(apagamento.pendente_dos_casos(self.root, ['alpha', 'beta']), {'alpha': 'sim', 'beta': 'nao'})
+                    if recriada:
+                        ficha.write_text('{"ficha": "recriada"}', encoding='utf-8')
+                        for _ in range(2):
+                            with self.assertLogs('vlado.apagamento', 'WARNING'):
+                                self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'conflitos': 1, 'esperam': 1})
+                            guardada, manifesto = self.guardado('casos/.livro/alpha.json')
+                            self.assertEqual(guardada.read_text(encoding='utf-8'), '{"ficha": "original"}')
+                            self.assertEqual(manifesto['fase'], apagamento.CONFLITO)
+                            self.assertEqual(ficha.read_text(encoding='utf-8'), '{"ficha": "recriada"}')
+                            self.assertEqual(self.retrato(), self.antes, 'o resto da apuração voltou ao lugar')
+                            self.assertEqual(apagamento.pendente_do_caso(self.root, 'alpha'), 'sim')
+                        ficha.unlink()  # a person takes the recreated card out of the way: the next start puts the original back
+                    self.assertEqual(apagamento.retomar(self.root)['desfeitos'], 1)
+                    self.assertEqual(ficha.read_text(encoding='utf-8'), '{"ficha": "original"}')
+                    self.assert_inteiro_na_lixeira()
+                    self.assertEqual(apagamento.pendente_do_caso(self.root, 'alpha'), 'nao')
+        self.assertEqual(apagamento.apagar(self.root, self.item['id'], self.token(), quem='Admin')['estado'], 'apagado')
+        self.assert_apagado_sem_sobra()
+        self.assertEqual(sorted(p.name for p in ficha.parent.iterdir()), ['.ficha.tmp', 'beta.json'], 'só a ficha da apuração apagada')
 
     def test_r2_um_manifesto_que_nao_se_desfaz_nao_segura_os_outros(self):
         self.cair_depois_da(1)
