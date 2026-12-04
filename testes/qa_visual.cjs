@@ -38,7 +38,7 @@ const [origin,out,chat]=process.argv.slice(2);
   assert.equal(await page.locator('#contexto-caso').inputValue(),'');
   assert.doesNotMatch(await page.locator('#mesa-retomada').innerText(),/Transporte escolar|12 meses/);
   await shot('inicio-vazio');
-  await page.selectOption('#contexto-caso','alpha');await page.locator('#mesa-versao').filter({hasText:'alpha'}).waitFor();
+  await page.selectOption('#contexto-caso','alpha');await page.locator('#mesa-versao[title^="alpha"]').waitFor();
   assert.match(await page.locator('#mesa-retomada').innerText(),/3 documentos/);await shot('inicio');
   result.checks.push('Início vazio e retomada usam somente o contexto escolhido e o inventário real.');
   await go('documentos');await page.locator('#mesa-acervo-lista tbody tr').first().waitFor();assert.equal(await page.locator('#mesa-acervo-lista tbody tr').count(),3);

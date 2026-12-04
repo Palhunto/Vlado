@@ -2080,9 +2080,14 @@ main:has(#area-achados:not([hidden])) .intro{margin-bottom:16px}
   #achados-form>.actions label select{max-width:280px}
 }
 /* Sidebar group labels at 12px keep to one line in the narrow sidebar. */
-/* On a tablet the header belongs to the investigation selector; the document version stays in Documentos. */
-@media (max-width:1023px) {
+/* Com a gaveta (abaixo de 1280) o cabeçalho é do seletor de apuração; a versão dos documentos fica em Documentos. */
+@media (max-width:1279px) {
   .app-header .header-note{display:none}
+}
+/* A partir de 1280 o seletor tem largura mínima, e é a nota que cede, quebrando a linha. */
+@media (min-width:1280px) {
+  .app-header .persistent-context{min-width:220px}
+  .app-header .header-note{flex:0 1 auto;min-width:0;max-height:var(--cabecalho-altura);overflow:hidden;padding-left:0}
 }
 /* Frente C — Mesa em tela estreita (320–390 px), toque, teclado virtual e página citada do PDF. */
 :root{--faixa-ambiente:0px}

@@ -68,3 +68,24 @@ test('a cota curta no cabeçalho: "R$ 18,40 de 50", "! Cota esgotada" no teto, e
   assert.equal(sem.$('mesa-cota-cabecalho').hidden, true, 'sem a rota, sem cota no cabeçalho como no cartão');
   assert.equal(sem.$('mesa-cota').hidden, true);
 });
+
+test('a nota da versão no cabeçalho não repete o identificador da apuração; o inteiro fica no title, e sai com a apuração', async () => {
+  const id = 'exemplo_' + '0123456789abcdef'.repeat(2);
+  const comVersao = async (corpus, idioma = 'pt') => {
+    const mesa = criarMesa({desktop: true, modo: 'piloto', papel: 'admin', idioma, url: `http://127.0.0.1:8765/?area=inicio&caso=${id}`, catalogo: [{id, titulo: 'Exemplo sintético', rodadas: []}],
+      api: operacao => ({inventario: {caso_id: id, corpus_id: corpus, documentos: [], total_documentos: 0}, 'diligencias-listar': {resultados: []}}[operacao] || {})});
+    await mesa.esperar(20);
+    return mesa;
+  };
+  const curta = await comVersao(`${id}_v3`), nota = curta.$('mesa-versao');
+  assert.equal(nota.textContent, 'Versão dos documentos: v3');
+  assert.equal(nota.title, `${id}_v3`);
+  const outra = await comVersao('lote-sem-o-prefixo');
+  assert.equal(outra.$('mesa-versao').textContent, 'Versão dos documentos: lote-sem-o-prefixo', 'sem o prefixo da apuração, a versão sai inteira');
+  const ingles = await comVersao(`${id}_v3`, 'en');
+  ingles.janela.I18N.aplicar(ingles.$('mesa-versao'));
+  assert.equal(ingles.$('mesa-versao').textContent, 'Document version: v3');
+  curta.janela.definirContextoCaso('', {force: true}); await curta.esperar(12);
+  assert.equal(nota.textContent, 'Documentos, achados e fontes');
+  assert.equal(nota.title, '', 'o identificador da apuração anterior não fica para trás');
+});
