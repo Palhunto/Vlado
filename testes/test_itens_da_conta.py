@@ -621,6 +621,9 @@ class ListaDaExportacaoTest(unittest.TestCase):
         'exemplo': "seeds the person's example: the case is the item `apuracao` (acesso) and its conversation the item "
                    '`conversa` (codex_apuracao); the records inside are signed by the example, not by the account',
         'exportar_apuracao': "reads the author of a note to print it in the case's own export; it stores nothing",
+        'fontes_web': "who added or removed a site of the case's list is kept in the history of the case manifest, by "
+                      'the name (by the id only when the account has no name): changing a record of the newsroom is '
+                      'not creating one (the Maestro, 03/12/2026; R1 of the Coruja on af8be03)',
         'rotas_contas': 'the junction of the export itself',
         'rotas_equipe': "the team's routes: `conta` is a field of what they answer; what they record goes through "
                         '`acesso`, which answers the export',
