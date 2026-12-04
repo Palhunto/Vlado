@@ -22,6 +22,8 @@
   const PENDING_HOSTED = 'Avise quem opera o Vlado e informe o id.';
   const PENDING_UNKNOWN = 'A Mesa não informou o que ficou pendente. Feche os programas que usem os arquivos e feche e abra a Mesa. Se continuar, avise quem opera o Vlado e informe o id deste item.';
   const PENDING_UNKNOWN_HOSTED = 'A Mesa não informou o que ficou pendente. Avise quem opera o Vlado e informe o id deste item.';
+  // Recusa `ferramenta_em_curso` (A3): fora do hospedado quem opera é a própria pessoa, e fechar a Mesa encerra a consulta que ficou.
+  const TOOL_RUNNING_LOCAL = 'Se demorar, fechar e abrir a Mesa encerra a consulta.';
   const t = (text, vars) => window.I18N ? window.I18N.t(text, vars) : text;
   let data = null, sequence = 0, busy = false;
   function fail(message = '') {
@@ -214,6 +216,7 @@
               ctx.limparCampo(); await loadScope(ctx);
               throw new Error('O conteúdo mudou desde a conferência. Confira o alcance atualizado e digite o nome de novo.');
             }
+            if (error.result?.codigo === 'ferramenta_em_curso' && document.body.dataset.modo !== 'piloto') throw new Error(`${error.message} ${t(TOOL_RUNNING_LOCAL)}`);
             // Wrong password: the error goes to the password field (cleared, focused; the name typed stays); a block leaves only Cancel; any other refusal
             // stays in the dialog, with the server's own text.
             throw withPassword ? window.Dialogo.recusaDaSenha(error) : error;

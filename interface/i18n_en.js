@@ -2249,6 +2249,7 @@ window.VLADO_I18N_EN = {
     "A Mesa não informou o que ficou pendente. Avise quem opera o Vlado e informe o id deste item.": "The Mesa did not say what is pending. Tell whoever operates Vlado and give them the id of this item.",
     "Id pendente:": "Pending id:",
     "Id deste item:": "Id of this item:",
+    "Se demorar, fechar e abrir a Mesa encerra a consulta.": "If it takes long, closing and reopening the Mesa ends the query.",
     // Minha conta e Equipe (conta.js, equipe.js) e o diálogo com senha (dialogo.js)
     "Sua senha": "Your password",
     // Nova apuração (passos 1 e 2)

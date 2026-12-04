@@ -313,6 +313,25 @@ test('no diálogo de apagar, o alcance pendente mostra os mesmos ids e instruç�
   assert.doesNotMatch(textos.join(' '), /Mesa de novo|apagar|Reiniciar/);
 });
 
+const FECHAR_E_ABRIR = 'Se demorar, fechar e abrir a Mesa encerra a consulta.';
+async function recusaDeFerramenta({modo, idioma = 'pt'}) {
+  const {mesa, liberar} = await abrirDialogo({modo, idioma, apagar: () => { throw recusaDoServidor('ferramenta_em_curso', FERRAMENTA_EM_CURSO, 'erro'); }});
+  await liberar();
+  digitar(mesa, 'Conversa velha');
+  if (modo !== 'local') { senhaDe(mesa).value = 'segredo sintético'; senhaDe(mesa).dispatchEvent(new Evento('input', {bubbles: true})); }
+  botoes(mesa)[1].click(); await mesa.esperar(4); await liberar();
+  assert.ok(dialogo(mesa)); if (modo === 'local') assert.equal(botoes(mesa)[1].disabled, false, 'a pessoa tenta de novo no mesmo botão');   // com contas a senha é pedida de novo
+  return erro(mesa).textContent;
+}
+
+test('ferramenta ainda em curso: fora do hospedado a janela diz também que fechar e abrir a Mesa encerra a consulta; no hospedado fica o texto do servidor', async () => {
+  for (const modo of ['local', 'local-contas']) assert.equal(await recusaDeFerramenta({modo}), `${FERRAMENTA_EM_CURSO} ${FECHAR_E_ABRIR}`, modo);
+  assert.equal(await recusaDeFerramenta({modo: 'piloto'}), FERRAMENTA_EM_CURSO);
+  const ingles = await recusaDeFerramenta({modo: 'local', idioma: 'en'});   // a recusa já chega em inglês pelo código
+  assert.match(ingles, /^Nothing was deleted: .* If it takes long, closing and reopening the Mesa ends the query\.$/);
+  assert.doesNotMatch(ingles, /Nada foi apagado|Se demorar/);
+});
+
 // --- onde há contas (modo piloto ou local-contas): o servidor pede a senha de quem apaga (contrato de contas, 5.15; #dialogo-senha) ---
 const senhaDe = mesa => dialogo(mesa).querySelector('input[type="password"]');
 const mensagemDoCampoDeSenha = mesa => [...dialogo(mesa).querySelectorAll('.dialogo-erro-campo')].filter(p => !p.hidden).map(p => p.textContent);
