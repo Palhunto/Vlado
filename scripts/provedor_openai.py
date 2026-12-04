@@ -238,6 +238,24 @@ class ProvedorOpenAI:
                          uso_estimado=estimativa_da_chamada(pedido, recebido) if comecou else None)
         return self._resposta(final)
 
+    def classificar(self, *, modelo, instrucoes, texto, max_tokens):
+        """The scope classifier (item 13): one short call, no tools, not stored, with the request shape of ``gerar``.
+        There is no reasoning control here (N2 of the Coruja): the request carries none, as ``gerar`` does not, so a
+        reasoning model uses its default; the room in max_output_tokens is for that."""
+        try:
+            final = self.cliente.responses.create(model=modelo, instructions=instrucoes,
+                                                  input=[{'role': 'user', 'content': texto}],
+                                                  max_output_tokens=max(max_tokens, 256), store=False)
+        except Exception as exc:
+            raise mapear_erro(exc) from exc
+        # R2 of the Coruja on 69fb20a: an incomplete answer (max_output_tokens, content_filter) comes back as an empty
+        # text with its usage, as the Anthropic refusal does: billed, then read as a failure, never a category.
+        if getattr(getattr(final, 'incomplete_details', None), 'reason', None):
+            return Resposta('', (), uso_da_resposta(final.usage), getattr(final, 'model', None) or modelo)
+        textos = [c.text for item in (final.output or []) if getattr(item, 'type', None) == 'message'
+                  for c in item.content if getattr(c, 'type', None) == 'output_text']
+        return Resposta(''.join(textos), (), uso_da_resposta(final.usage), getattr(final, 'model', None) or modelo)
+
     @staticmethod
     def _resposta(final):
         textos, chamadas, opaco = [], [], []
@@ -259,7 +277,8 @@ class ProvedorOpenAI:
                 raise ErroIA('Resposta truncada pelo limite max_tokens_saida. Aumente max_tokens_saida em '
                              'configuracao.json.', codigo='max_tokens', **gasto)
             if motivo == 'content_filter':
-                raise ErroIA('A resposta foi interrompida pelo filtro de conteúdo do provedor.', codigo='filtro', **gasto)
+                raise ErroIA('A resposta foi interrompida pelo filtro de conteúdo do provedor.', codigo='filtro',
+                             motivo='content_filter', **gasto)
             raise ErroIA(f'A API devolveu uma resposta incompleta ({seguro(motivo)}).', codigo='incompleta', **gasto)
         return Resposta(''.join(textos), tuple(chamadas), uso_da_resposta(final.usage), final.model, tuple(opaco))
 

@@ -196,6 +196,60 @@ class FaixasTest(Base):
                 self.assertEqual((registro['faixa'], registro['tokens_prompt']), (faixa, entrada + lidos + escritos_5m + escritos_1h))
                 self.assertEqual(Decimal(registro['usd']), self.usd(precos, uso).quantize(Decimal('0.000001'), ROUND_HALF_UP))
 
+    def test_o_gpt_sol_tem_a_faixa_de_contexto_longo_da_pagina_publica(self):
+        """developers.openai.com/api/docs/pricing, read on 2026-12-03: above 272K input tokens (the cached ones included),
+        4.00 / 0.20 / 5.00 / 10.00 / 15.00. The page does not say whether the whole call pays it: the whole call does (the safe
+        side), as for the Haiku."""
+        tabela = ler_json(ROOT / custo.TABELA)
+        sol = tabela['modelos']['openai'][SOL]
+        self.assertEqual(sol['faixa_alta'], {'acima_de_tokens_prompt': 272000, 'entrada': 4.0, 'cache_leitura': 0.2,
+                                             'cache_escrita_30m': 5.0, 'cache_escrita_12h': 10.0, 'saida': 15.0})
+        self.assertIn('developers.openai.com/api/docs/pricing', tabela['fonte'])
+        baixa = {'entrada': 2.0, 'cache_leitura': 0.1, 'cache_escrita_30m': 2.5, 'cache_escrita_12h': 5.0, 'saida': 10.0}
+        alta = {k: v for k, v in sol['faixa_alta'].items() if k != 'acima_de_tokens_prompt'}
+        for uso, faixa in (({'entrada_sem_cache': 2000, 'cache_leitura': 270000, 'saida': 2000}, 'baixa'),
+                           ({'entrada_sem_cache': 2001, 'cache_leitura': 270000, 'saida': 2000}, 'alta'),
+                           ({'cache_leitura': 290000, 'cache_escrita_30m': 10000, 'saida': 2000}, 'alta'),
+                           ({'cache_escrita_12h': 272001, 'saida': 1}, 'alta')):
+            with self.subTest(uso=uso):
+                registro = custo.custo_da_chamada(self.root, SOL, uso)
+                precos = alta if faixa == 'alta' else baixa
+                self.assertEqual(registro['faixa'], faixa)
+                self.assertEqual(Decimal(registro['usd']), self.usd(precos, uso).quantize(Decimal('0.000001'), ROUND_HALF_UP))
+        # The Coruja's scenario: 290 thousand read, 10 thousand written, 2 thousand out: R$ 0.759 (it was R$ 0.41).
+        self.assertEqual(custo.custo_da_chamada(self.root, SOL, {'cache_leitura': 290000, 'cache_escrita_30m': 10000,
+                                                                  'saida': 2000})['brl'], '0.759000')
+
+    def test_a_estimativa_do_sol_vai_pela_faixa_alta(self):
+        """R1 of the Coruja on c76db94 (Maestro's decision, P101 c: the safe side): with its long-context tier in the table, the Sol
+        is estimated at the high tier as the Haiku. The minimum that refuses before starting: 60k in at 4.00 and 8k out at 15.00,
+        at 5.50 = R$ 1.98 (was 1.10); the range without history, R$ 1.98 to 2.57 (was 1.10 to 1.40). The estimate per stage of
+        the ruler (lancamento/estimativa-etapas) replaces the range."""
+        self.assertEqual(custo.em_reais(custo.estimativa_minima_brl(self.root, SOL) * custo.MICRO), '1.98')
+        self.assertEqual(tuple(custo.em_reais(v * custo.MICRO) for v in custo.faixa_por_precos(self.root, SOL)), ('1.98', '2.57'))
+        self.assertEqual(custo.em_reais(custo.estimativa_minima_brl(self.root, SONNET) * custo.MICRO), '1.10')  # one tier: unchanged
+
+    def test_a_chamada_estimada_vai_a_faixa_alta_pela_ponta_densa(self):
+        """R2 of the Coruja on c76db94 (Maestro): an estimated call (P94) pays the high tier when its prompt x 7/6 passes the limit
+        (272,000 for the Sol): estimates from 233,143 tokens on. A real call of the same size stays at its own tier."""
+        import provedor_openai
+        self.assertEqual(custo.DENSO_DA_ESTIMATIVA[0] / custo.DENSO_DA_ESTIMATIVA[1],
+                         provedor_openai.CARACTERES_POR_TOKEN / provedor_openai.FAIXA_CARACTERES_POR_TOKEN[0])
+        for entrada, faixa in ((233_142, 'baixa'), (233_143, 'alta'), (272_000, 'alta'), (1000, 'baixa')):
+            with self.subTest(entrada=entrada):
+                uso = {'entrada_sem_cache': entrada - 1000 if entrada > 1000 else entrada, 'cache_leitura': 1000 if entrada > 1000 else 0,
+                       'saida': 100}
+                self.assertEqual(custo.custo_da_chamada(self.root, SOL, uso, estimada=True)['faixa'], faixa)
+                self.assertEqual(custo.custo_da_chamada(self.root, SOL, uso)['faixa'], 'alta' if entrada > 272_000 else 'baixa')
+        self.assertNotIn('faixa', custo.custo_da_chamada(self.root, SONNET, {'entrada_sem_cache': 500_000, 'saida': 1}, estimada=True))
+
+    def test_a_chamada_estimada_pode_ir_a_faixa_alta(self):
+        pequeno = {'cache_escrita_30m': 1000, 'saida': 100}
+        self.assertEqual(custo.custo_da_chamada(self.root, SOL, pequeno)['faixa'], 'baixa')
+        alta = custo.custo_da_chamada(self.root, SOL, pequeno, alta=True)
+        self.assertEqual((alta['faixa'], alta['usd']), ('alta', '0.006500'))  # 1000 x 5.00 + 100 x 15.00
+        self.assertNotIn('faixa', custo.custo_da_chamada(self.root, SONNET, pequeno | {'cache_escrita_5m': 1}, alta=True))
+
     def test_o_modelo_de_uma_faixa_nao_muda_nem_ganha_campo(self):
         registro = custo.custo_da_chamada(self.root, SONNET, uso_anthropic(lidos=500000))
         self.assertNotIn('faixa', registro)
@@ -516,6 +570,11 @@ class PerguntaTest(unittest.TestCase):
     def setUp(self):
         integracao.CodexIntegrationTest.setUp(self)
         self.config = ler_json(self.root / 'configuracao.json')
+        # These tests add up the cost of each call of the turns, to the micro-real: the scope classifier (item 13), billed
+        # like any call and tested in test_travas_conversa, answers here with no usage.
+        sem_custo = mock.patch.object(integracao.FakeServer, 'uso_escopo', {})
+        sem_custo.start()
+        self.addCleanup(sem_custo.stop)
 
     def orcamento(self, **valores):
         escrever_json(self.root / 'configuracao.json', {**self.config, 'orcamento': valores})

@@ -46,10 +46,84 @@ async function esperarPasso(page, n, seletorAlvo) {
 }
 async function proximo(page) { await page.click('.tour-balao button:has-text("Próximo")'); }
 
+// Escolher outra apuração no meio do preparo: nada puxa a pessoa de volta, nem na recarga. O pedido que cria o exemplo fica retido no navegador enquanto ela escolhe.
+async function escolhaDuranteOPreparo(browser) {
+  const ctx = await contexto(browser, {width: 1440, height: 900}, 'light');
+  const page = await ctx.newPage();
+  const erros = [];
+  page.on('pageerror', erro => erros.push(erro.message));
+  let soltar, pedidos = 0; const retido = new Promise(r => { soltar = r; });
+  await page.route(`${args.origem}/api/exemplo-criar`, async rota => { pedidos += 1; await retido; await rota.fallback(); });
+  await page.goto(`${args.origem}/entrar`);
+  await page.fill('#entrar-login', args.login);
+  await page.fill('#entrar-senha', args.senha);
+  await Promise.all([page.waitForURL(url => url.pathname === '/' || url.pathname === '/index.html'), page.click('#entrar-enviar')]);
+  const preparando = () => page.waitForFunction(() => /Preparando a apuração de exemplo/.test(document.getElementById('primeiro-uso-aviso')?.textContent || ''), null, {timeout: LIMITE});
+  await preparando();
+  await page.waitForFunction(() => [...document.getElementById('contexto-caso').options].some(o => o.value === 'alpha'), null, {timeout: LIMITE});
+  await page.selectOption('#contexto-caso', 'alpha');
+  await page.waitForFunction(() => window.contextoCaso() === 'alpha', null, {timeout: LIMITE});
+  // recarregar ainda no meio do preparo: o primeiro pedido nunca chega ao servidor, e a página nova pede de novo, também retido
+  await page.reload();
+  await preparando();
+  assert.equal(await page.evaluate(() => window.contextoCaso()), 'alpha', 'a escolha sobrevive à recarga');
+  soltar();
+  await page.waitForFunction(() => window.PrimeiroUso?.estado?.()?.exemplo?.estado === 'pronto', null, {timeout: LIMITE});
+  await page.waitForTimeout(2500);   // o tempo de o tour abrir e de a Mesa trocar de apuração, se fossem fazê-lo
+  const conferir = async quando => {
+    assert.equal(await page.evaluate(() => window.contextoCaso()), 'alpha', `${quando}: continua na apuração escolhida`);
+    assert.equal(await page.inputValue('#contexto-caso'), 'alpha');
+    assert.equal(await balao(page).count(), 0, `${quando}: o tour não abre`);
+    assert.equal(await page.evaluate(() => window.PrimeiroUso.estado().tour), 'pulado');
+  };
+  await conferir('preparo concluído');
+  await page.reload();
+  await page.waitForFunction(() => window.PrimeiroUso?.estado?.()?.exemplo?.estado === 'pronto', null, {timeout: LIMITE});
+  await page.waitForTimeout(1500);
+  await conferir('na recarga');
+  await page.click('#mesa-ajuda'); await page.waitForSelector('#mesa-ajuda-menu >> text=Ver o tour de novo', {timeout: LIMITE});
+  assert.ok(pedidos >= 2, 'o pedido que cria o exemplo passou pela retenção');
+  assert.deepEqual(erros, [], 'sem erro de script na página');
+  await ctx.close();
+}
+
+// Quem já usava a Mesa ("dispensado"): nada é criado, trocado nem aberto; a Ajuda oferece as duas coisas, e "Ver o tour" cria o exemplo e o abre.
+async function quemJaUsava(browser) {
+  const ctx = await contexto(browser, {width: 1440, height: 900}, 'light');
+  const page = await ctx.newPage();
+  const erros = []; let criacoes = 0;
+  page.on('pageerror', erro => erros.push(erro.message));
+  page.on('request', pedido => { if (pedido.url().endsWith('/api/exemplo-criar')) criacoes += 1; });
+  await page.goto(`${args.origem}/entrar`);
+  await page.fill('#entrar-login', args.login);
+  await page.fill('#entrar-senha', args.senha);
+  await Promise.all([page.waitForURL(url => url.pathname === '/' || url.pathname === '/index.html'), page.click('#entrar-enviar')]);
+  await page.waitForFunction(() => window.PrimeiroUso?.estado?.()?.exemplo?.estado === 'dispensado', null, {timeout: LIMITE});
+  await page.waitForTimeout(1500);
+  assert.equal(criacoes, 0, 'nada é criado sozinho');
+  assert.equal(await balao(page).count(), 0, 'o tour não abre');
+  assert.doesNotMatch(await page.evaluate(() => window.contextoCaso()), /^exemplo_/);
+  await page.click('#mesa-ajuda'); await page.waitForSelector('#mesa-ajuda-menu');
+  const rotulos = await page.locator('#mesa-ajuda-menu [role=menuitem]').allTextContents();
+  assert.deepEqual(rotulos.filter(r => r !== 'O que a Mesa responde'), ['Criar a apuração de exemplo', 'Ver o tour']);   // o item das travas (13) entra quando a página tem travas.js
+  await page.click('#mesa-ajuda-menu [role=menuitem]:text-is("Ver o tour")');
+  await esperarPasso(page, 1, '#contexto-exemplo');
+  assert.equal(criacoes, 1);
+  assert.equal(await page.evaluate(() => window.contextoCaso()), await page.evaluate(() => window.PrimeiroUso.estado().exemplo.caso), 'o tour abre dentro do exemplo');
+  await page.keyboard.press('Escape'); await page.waitForSelector('.tour-balao', {state: 'detached'});
+  await page.waitForFunction(() => window.PrimeiroUso.estado().tour === 'pulado', null, {timeout: LIMITE});
+  await page.reload(); await page.waitForFunction(() => window.PrimeiroUso?.estado?.()?.exemplo?.estado === 'pronto', null, {timeout: LIMITE});
+  await page.waitForTimeout(800); assert.equal(await balao(page).count(), 0);
+  assert.deepEqual(erros, [], 'sem erro de script na página');
+  await ctx.close();
+}
+
 (async () => {
   const browser = await chromium.launch();
   const resultado = {};
   try {
+    if (args.escolha) { await escolhaDuranteOPreparo(browser); console.log(JSON.stringify({escolha: 'ok'})); return; }
+    if (args.dispensado) { await quemJaUsava(browser); console.log(JSON.stringify({dispensado: 'ok'})); return; }
     for (const [rotuloTela, tela] of [['1440', {width: 1440, height: 900}], ['375', {width: 375, height: 812}]]) {
       const tema = 'light', marca = `${rotuloTela}-${tema}`;
       const ctx = await contexto(browser, tela, tema);

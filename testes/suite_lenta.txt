@@ -24,3 +24,8 @@ test_contraste_wcag_navegador
 test_mesa_ao_quadro
 # Caminho inteiro da Mesa ao quadro nos dois modos de instrução (Viga, T3/P48): modo mesa e modo legado, servidor real e provedor simulado, sem rede; cerca de 55 s.
 test_mesa_ao_quadro_modos
+# A régua da OpenAI (Viga, 03/12): a pergunta inteira pela OpenAI e pela Anthropic, para comparar; cerca de 60 s.
+test_regua_openai
+# Varredura de queda (Viga, critério 2 do lançamento): a Mesa de verdade morta em 8 pontos de uma pergunta e retomada
+# por outra; reabre interrompida, sem trava, conclui, gasto certo; cerca de 40 s.
+test_varredura_queda

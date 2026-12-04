@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
+import logging
 import os
 from pathlib import Path
 import queue
@@ -17,9 +18,12 @@ import re
 import threading
 import uuid
 
-from comum import ler_json
+import comum
+from comum import CORRENTE, ler_json
 from cadastrar_documentos import _atomico
 import segredos
+
+log = logging.getLogger(__name__)
 
 MODELOS_PADRAO = {'anthropic': 'claude-sonnet-5-5', 'openai': 'gpt-6.1-sol'}
 CHAVES = {'anthropic': 'ANTHROPIC_API_KEY', 'openai': 'OPENAI_API_KEY'}
@@ -30,6 +34,15 @@ ESPERA_ENCERRAMENTO = 15
 MAX_IMAGENS_CONTEXTO = 3
 VERSAO = 'api-1'
 HISTORICO = 'api_historico.json'
+
+
+# N1 of the Coruja: the masked key and the JWT, in a form linear in a long run with no space (provider error bodies are
+# not under our control). The plain forms, r'[\w\-]*(?:\*{3,}|\u2022{3,})[\w\-]*' and r'eyJ[\w-]+\.[\w-]+\.[\w-]+',
+# restarted at every position of the run: 16 thousand characters took seconds. Same matches (test_inferencia_api
+# compares them): a match starts only where the run starts, or, for the mask, right after the run a previous match took;
+# and the JWT's first 'eyJ' of a run decides for the whole run, since every one of them reaches the same end.
+MASCARA = re.compile(r'(?<![\w\-])[\w\-]*(?:\*{3,}|\u2022{3,})[\w\-]*|(?<=[\w\-])(?:\*{3,}|\u2022{3,})[\w\-]*')
+TOKEN_JWT = re.compile(r'(?<![\w-])(?>([\w-]*?)eyJ)[\w-]+\.[\w-]+\.[\w-]+')
 
 
 def seguro(value) -> str:
@@ -44,8 +57,8 @@ def seguro(value) -> str:
     # A key the provider echoes masked (OpenAI: 'Incorrect API key provided: sk-proj-****wxyz'): its
     # visible ends are pieces of the key too, and go with the mask; a sentence's final period stays.
     text = re.sub(r'(?<![A-Za-z0-9])sk-[\w\-*\u2022\u2026]*(?:\.{2,}[\w\-*\u2022\u2026]+)*', '[credencial omitida]', text)
-    text = re.sub(r'[\w\-]*(?:\*{3,}|\u2022{3,})[\w\-]*', '[credencial omitida]', text)
-    text = re.sub(r'eyJ[\w-]+\.[\w-]+\.[\w-]+', '[token omitido]', text)
+    text = MASCARA.sub('[credencial omitida]', text)
+    text = TOKEN_JWT.sub(r'\1[token omitido]', text)
     text = re.sub(r'(?i)((?:access_token|refresh_token|id_token|api[_-]?key|x-api-key)["\s:=]+)[^\s",}\[]+',
                   r'\1[omitido]', text)
     return text[:4000]
@@ -71,8 +84,9 @@ class ErroIA(ValueError):
 
     def __init__(self, mensagem: str, codigo: str | None = None, *, uso: dict | None = None, modelo: str | None = None,
                  uso_parcial: bool = False, uso_desconhecido: bool = False, recusa_sem_custo: str | None = None,
-                 uso_estimado: dict | None = None):
+                 uso_estimado: dict | None = None, motivo: str | None = None):
         super().__init__(mensagem)
+        self.motivo = motivo  # what the provider gave as the reason of a refusal, cleaned (item 13, camada e: "Detalhes")
         self.codigo = codigo
         self.uso = uso
         self.modelo = modelo
@@ -316,11 +330,40 @@ class _Thread:
         self.ocioso = threading.Event()  # set when no worker is running for this thread
         self.ocioso.set()
 
-    def persistir(self):
-        mensagens = [dict(m, imagens=[]) if m.get('imagens') else m for m in self.mensagens]
+    def _conteudo(self, mensagens):
+        mensagens = [dict(m, imagens=[]) if m.get('imagens') else m for m in mensagens]
         conteudo = {'versao': 1, 'thread': self.id, 'provedor': self.provedor,
                     'ferramentas': self.ferramentas, 'mensagens': mensagens}
-        _atomico(self.arquivo, (json.dumps(conteudo, ensure_ascii=False, indent=2) + '\n').encode('utf-8'))
+        return (json.dumps(conteudo, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+
+    def persistir(self):
+        # CORRENTE (comum): the conversation's closing points keep its durable copy (codex_apuracao._fechar).
+        with comum.trava_de_fecho(self.arquivo):  # N2/N4: never between the read and the write of that copy
+            _atomico(self.arquivo, self._conteudo(self.mensagens), classe=CORRENTE)
+
+    def fechar_no_meio_do_turno(self):
+        """N4 of the Coruja on 896375d: a stage was accepted in this turn (its state's durable copy already says so), and
+        the history had no copy of it until the turn ended, seconds later. A power loss then resumed the next stage with
+        a model that had not seen the turn before. Now the history up to the delivery's answer is written and copied to
+        the disk at once; the calls of the same answer not run yet are closed as an interrupted turn closes them, so a
+        resume from this copy is a valid history. The end of the turn writes the whole one, as always."""
+        conteudo = self._conteudo(_com_chamadas_fechadas(self.mensagens))
+        with comum.trava_de_fecho(self.arquivo):
+            _atomico(self.arquivo, conteudo, classe=CORRENTE)
+            comum.gravar_fecho(self.arquivo, conteudo)
+
+
+def _com_chamadas_fechadas(mensagens):
+    """``mensagens`` plus a result for every requested call that has none, so the next turn is a valid provider history."""
+    mensagens = list(mensagens)
+    respondidas = {m['id'] for m in mensagens if m.get('papel') == 'ferramenta'}
+    for mensagem in list(mensagens):
+        for chamada in mensagem.get('chamadas') or []:
+            if chamada['id'] not in respondidas:
+                mensagens.append({'papel': 'ferramenta', 'id': chamada['id'], 'erro': True,
+                                  'texto': 'Chamada não executada: turno interrompido.', 'imagens': []})
+                respondidas.add(chamada['id'])
+    return mensagens
 
 
 class ServidorAPI:
@@ -345,7 +388,7 @@ class ServidorAPI:
         handlers = {'account/read': self._conta, 'model/list': self._catalogo,
                     'config/read': lambda p: {'config': {}}, 'thread/start': self._iniciar,
                     'thread/resume': self._retomar, 'turn/start': self._turno,
-                    'turn/interrupt': self._interromper}
+                    'turn/interrupt': self._interromper, 'scope/classify': self._classificar}
         if method not in handlers:
             raise ErroIA(f'Método não suportado pela integração de API: {method}')
         return handlers[method](params)
@@ -371,6 +414,24 @@ class ServidorAPI:
                 answer.put_nowait({'error': {'message': 'Servidor encerrado.'}})
             except queue.Full:
                 pass
+
+    # -- the conversation locks: scope classifier (item 13, camada c) -------
+    def _classificar(self, params):
+        """One short call with the provider's cheapest model (custo.modelo_mais_barato), no tools, no reasoning, the
+        question delimited as data (travas_conversa). {texto, modelo, uso}, the text as the model wrote it: the caller bills
+        the usage and only then reads the category (B1 of the Coruja on 2909455). ErroIA when the call itself fails."""
+        import custo
+        import travas_conversa
+        inferencia = ler_inferencia(self.root)
+        modelo = custo.modelo_mais_barato(self.root, inferencia.provedor)
+        chave, _ = self._chave_e_origem(inferencia.provedor, params.get('redacao'))
+        if not chave:
+            raise ErroIA('Chave de API ausente.', codigo='autenticacao')
+        provedor = self.criar_provedor(Inferencia(inferencia.provedor, modelo, 64), chave)
+        resposta = provedor.classificar(
+            modelo=modelo, instrucoes=travas_conversa.INSTRUCOES_DO_CLASSIFICADOR,
+            texto=travas_conversa.texto_do_classificador(params['pergunta'], params.get('sinal') is True), max_tokens=64)
+        return {'texto': resposta.texto, 'modelo': resposta.modelo or modelo, 'uso': resposta.uso}
 
     # -- account and catalog ------------------------------------------------
     def _chave(self, provedor, redacao=None):
@@ -454,8 +515,8 @@ class ServidorAPI:
             self._mesmo_provedor(existente.provedor)
             self._aparar_turno_incompleto(existente)
             return self._preparar(existente, params)
-        try:
-            dados = ler_json(arquivo)
+        try:  # CORRENTE: damaged by a power loss, its last closing copy (comum.ler_corrente)
+            dados, _ = comum.ler_corrente(arquivo)
         except FileNotFoundError as exc:
             raise ErroIA('Esta conversa não tem histórico da integração de API (foi criada com a integração '
                          'anterior ou o histórico se perdeu). Abra uma nova conversa.') from exc
@@ -560,6 +621,10 @@ class ServidorAPI:
             status = self._laco(thread, turno)
         except ErroIA as exc:
             status, erro = 'failed', {'message': seguro(exc), 'codexErrorInfo': exc.codigo}
+            if exc.codigo in ('recusa', 'filtro'):  # item 13, camada e: what the screen's "Detalhes" shows of a refusal
+                erro.update({k: seguro(v)[:80] for k, v in (('provedor', thread.provedor),
+                             ('modelo', exc.modelo or thread.modelo_do_turno or thread.modelo), ('motivo', exc.motivo))
+                             if isinstance(v, str) and v})
         except Exception as exc:  # provider SDK bugs must not leave the turn hanging
             status, erro = 'failed', {'message': 'Falha inesperada na API: ' + seguro(exc), 'codexErrorInfo': None}
         try:
@@ -623,8 +688,14 @@ class ServidorAPI:
             for chamada in chamadas:
                 if thread.cancelar.is_set():
                     return 'interrupted'
-                thread.mensagens.append(self._ferramenta(thread, turno, chamada))
+                resposta_da_ferramenta, fecho = self._ferramenta(thread, turno, chamada)
+                thread.mensagens.append(resposta_da_ferramenta)
                 self._podar_imagens(thread)
+                if fecho:  # the backend accepted a stage with this call: its closing point reaches the history now (N4)
+                    try:
+                        thread.fechar_no_meio_do_turno()
+                    except OSError as exc:  # the turn goes on; the end of the turn writes the history again
+                        log.warning('Cópia do histórico não gravada na etapa aceita: %s', seguro(exc))
         raise ErroIA(f'Limite de {MAX_PASSOS} passos por etapa atingido sem resposta final.', codigo='passos')
 
     def _emitir_uso(self, thread, turno, uso, modelo, propria, *, parcial=False, desconhecido=False, recusa_sem_custo=None,
@@ -681,7 +752,7 @@ class ServidorAPI:
                 self.pendentes.pop(chave, None)
         if 'error' in message:
             return {'papel': 'ferramenta', 'id': chamada['id'], 'texto': seguro(message['error'].get('message')),
-                    'erro': True, 'imagens': []}
+                    'erro': True, 'imagens': []}, False
         result = message.get('result') or {}
         textos, imagens = [], []
         for item in result.get('contentItems') or []:
@@ -690,7 +761,7 @@ class ServidorAPI:
             elif item.get('type') == 'inputImage' and (imagem := _imagem(item.get('imageUrl'))):
                 imagens.append(imagem)
         return {'papel': 'ferramenta', 'id': chamada['id'], 'texto': '\n'.join(textos),
-                'erro': not result.get('success', False), 'imagens': imagens}
+                'erro': not result.get('success', False), 'imagens': imagens}, result.get('fecho') is True
 
     @staticmethod
     def _podar_imagens(thread):
@@ -707,10 +778,4 @@ class ServidorAPI:
     @staticmethod
     def _fechar_chamadas(thread):
         """Every requested call gets a result, so the next turn is a valid provider history."""
-        respondidas = {m['id'] for m in thread.mensagens if m.get('papel') == 'ferramenta'}
-        for mensagem in list(thread.mensagens):
-            for chamada in mensagem.get('chamadas') or []:
-                if chamada['id'] not in respondidas:
-                    thread.mensagens.append({'papel': 'ferramenta', 'id': chamada['id'], 'erro': True,
-                                             'texto': 'Chamada não executada: turno interrompido.', 'imagens': []})
-                    respondidas.add(chamada['id'])
+        thread.mensagens[:] = _com_chamadas_fechadas(thread.mensagens)

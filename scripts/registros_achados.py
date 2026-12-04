@@ -46,6 +46,201 @@ def citado_na_lista(lista, achado_id, versao):
     return bool(lista) and re.search(r'(?<![\w@\[])' + re.escape(achado_id) + r'[ \t]+v' + str(versao) + r'(?!\d)', lista) is not None
 
 
+# A refusal of a briefing goes back to the model as the tool's result, and each one costs a whole call with the whole context:
+# it names everything that failed, not the first item, and what would be accepted. Only IDs, versions and destination names.
+LIMITE_NA_RECUSA = 20  # items named in each list of a refusal; the rest is counted
+# The tool's error reaches the model through inferencia_api.seguro, which cuts it at 4000 characters, in the middle of a
+# sentence and without saying so (R1 of the Coruja on 5481b2a). A refusal is written to fit below that, measured as the model
+# reads it, after what seguro rewrites (``_lido``): every part whole, its lists naming fewer items when they must.
+LIMITE_DA_RECUSA = 3800
+# What seguro keeps of any text; ``_lido`` does not call it on a longer one (B1 of the Coruja on 507c8d7).
+CORTE_DO_SEGURO = 4000
+# The ID and the version of a mark have at most ALGARISMOS_DA_MARCA digits each (N2 and N3 of the Coruja on 507c8d7). A
+# longer number, as in a mark copied from a hostile document, is not a mark: the refusal counts it and asks for it to leave
+# the text without naming it (named, it alone did not fit the refusal, which said only "E mais 1 falha(s)"), and int()
+# never reads it (above 4300 digits Python refuses it, in English). conferencia_briefing reads marks with the same limit.
+ALGARISMOS_DA_MARCA = 9
+_MARCA = re.compile(r'\[(A[0-9]{3,%d})@v([1-9][0-9]{0,%d})\]' % (ALGARISMOS_DA_MARCA, ALGARISMOS_DA_MARCA - 1))
+_FORMA_DE_MARCA = re.compile(r'\[A([0-9]{3,})@v([0-9]+)\]')
+# The turns in which the lists of a refusal that does not fit name fewer items (R1 of the Coruja on 6c872e4). First the lists
+# the model fixes without them, because the refusal says what counts: the marks without an included destination (it lists the
+# ones that count) and the references without a reading (it says to use only the ones the tool returned). Then the others, the
+# longest part first. The briefing check last: each sentence it does not name may cost another refusal.
+ENCOLHE_PRIMEIRO, ENCOLHE_DEPOIS, ENCOLHE_POR_ULTIMO = 0, 1, 2
+
+
+def enumerar(itens, limite=LIMITE_NA_RECUSA):
+    """The distinct ``itens``, in order, up to ``limite``, with the rest counted; 'nenhum' when there is none."""
+    itens = list(dict.fromkeys(itens))
+    resto = len(itens) - limite
+    return ', '.join(itens[:limite]) + (f' e mais {resto}' if resto > 0 else '') if itens else 'nenhum'
+
+
+class Falta(str):
+    """One part of a refusal: its text, and how to write it again naming fewer items. ``escrever`` takes how many items
+    each of its lists names, ``mostrar`` is how many each names now, ``vezes`` the turn in which each list names fewer
+    (``ENCOLHE_*``; ``ENCOLHE_DEPOIS`` when not given). ``fixa``: never left out of a refusal (the briefing check, which
+    says what in the text is wrong)."""
+
+    def __new__(cls, escrever, *mostrar, fixa=False, vezes=None):
+        parte = super().__new__(cls, escrever(*mostrar))
+        parte.escrever, parte.mostrar, parte.fixa = escrever, mostrar, fixa
+        parte.vezes = tuple(vezes) if vezes is not None else (ENCOLHE_DEPOIS,) * len(mostrar)
+        return parte
+
+    def encurtada(self, vez=None):
+        """The same part, shorter, naming fewer items of one list (the rest counted), or None when no list can. Only the
+        lists of the turn ``vez`` (all of them with None). Each list names as many as it can: the first item fewer may not
+        shorten it (" e mais 1" is longer than a short ID)."""
+        menores = []
+        for i, n in enumerate(self.mostrar):
+            if vez is not None and self.vezes[i] != vez:
+                continue
+            for k in range(n - 1, 0, -1):
+                menor = Falta(self.escrever, *(k if j == i else m for j, m in enumerate(self.mostrar)), fixa=self.fixa,
+                              vezes=self.vezes)
+                if len(menor) < len(self):
+                    menores.append(menor)
+                    break
+        return min(menores, key=len, default=None)
+
+
+def falta(modelo, *listas, vezes=None):
+    """A refusal part whose text is ``modelo`` of its lists as ``enumerar`` writes them; ``vezes`` as in ``Falta``."""
+    listas = [list(dict.fromkeys(lista)) for lista in listas]
+    return Falta(lambda *n: modelo(*(enumerar(lista, k) for lista, k in zip(listas, n))),
+                 *(max(1, min(len(lista), LIMITE_NA_RECUSA)) for lista in listas), vezes=vezes)
+
+
+def _lido(texto):
+    """How many characters of ``texto`` the model reads. A refusal reaches it through inferencia_api.seguro, which rewrites
+    what looks like a credential before its cut, sometimes longer: three asterisks, as in the Markdown bold-italic of a
+    sentence the briefing check quotes, become '[credencial omitida]' (N1 of the Coruja on 6c872e4; with the check quoting
+    more sentences, her probe's refusal reached the model cut).
+
+    A text longer than the cut is answered by its own length, without seguro (B1 of the Coruja on 507c8d7): seguro is
+    quadratic in a run without spaces, and a mark with thousands of digits copied from a hostile document took the refusal
+    from 0.3 s to 43.6 s, with the other threads of the server stopped for up to 13 s. Above the cut the refusal does not fit
+    anyway (seguro would keep CORTE_DO_SEGURO characters, more than LIMITE_DA_RECUSA); what seguro would have shortened only
+    makes the refusal name fewer items."""
+    if len(texto) > CORTE_DO_SEGURO:
+        return len(texto)
+    try:
+        from inferencia_api import seguro  # here, not at the top: it imports the registry of documents, and this module
+    except ImportError:  # is imported where that is not needed
+        return len(texto)
+    return len(seguro(texto))
+
+
+def juntar(faltas, limite=None):
+    """The parts of a refusal in one message of at most ``limite`` characters (LIMITE_DA_RECUSA, below the cut of seguro)
+    as the model reads it (``_lido``), every part whole. While it does not fit, the lists name fewer items, the rest
+    counted, turn by turn (``ENCOLHE_*``): in each turn, the longest part with a list of that turn that can get shorter.
+    Only when no list can name fewer, the last parts that are not ``fixa`` are left out, and counted."""
+    limite = LIMITE_DA_RECUSA if limite is None else limite
+    partes = list(faltas)
+    for vez in (ENCOLHE_PRIMEIRO, ENCOLHE_DEPOIS, ENCOLHE_POR_ULTIMO):
+        while _lido(' '.join(partes)) > limite:
+            for i in sorted(range(len(partes)), key=lambda i: -len(partes[i])):
+                curta = partes[i].encurtada(vez) if isinstance(partes[i], Falta) else None
+                if curta is not None:
+                    partes[i] = curta
+                    break
+            else:
+                break
+    deixadas = 0
+    while True:
+        mensagem = ' '.join(partes + ([f'E mais {deixadas} falha(s) que não couberam nesta resposta; corrija estas e envie '
+                                       'de novo.'] if deixadas else []))
+        soltas = [i for i, parte in enumerate(partes) if not getattr(parte, 'fixa', False)]
+        if _lido(mensagem) <= limite or not soltas:
+            return mensagem
+        del partes[soltas[-1]]
+        deixadas += 1
+
+
+def par(chave):
+    return f'{chave[0]} v{chave[1]}'
+
+
+def marca(chave):
+    return f'[{chave[0]}@v{chave[1]}]'
+
+
+def pares_sustentados(achados, revisoes):
+    """The current versions whose last review is 'sustentado', written 'A001 v2': the ones a briefing may include."""
+    ultima = {(r['achado_id'], r['versao']): r['suporte'] for r in revisoes}
+    atuais = ((c['id'], c['versoes'][-1]['versao']) for c in achados)
+    return [par(k) for k in atuais if ultima.get(k) == 'sustentado']
+
+
+def faltas_de_marcas(content, destinos, briefing, achados, recusados=()):
+    """Where the text ``content`` of the briefing ``briefing`` and the destinations that point at it disagree about the
+    inclusion marks: at most one part for the included findings without their mark and one for the marks without an
+    included destination; ``[]`` when they agree. ``recusados``: (finding, version, briefing) of the destinations the
+    same answer refuses. Their marks are not asked for and are not listed among the ones that count; written in the text,
+    they are not refused a second time (R2 of the Coruja on 5481b2a)."""
+    incluidas = list(dict.fromkeys((d['achado_id'], d['versao']) for d in destinos
+                                   if d['destino'] == 'incluido' and d['briefing'] == briefing))
+    recusadas = [k for k in incluidas if (*k, briefing) in set(recusados)]
+    validas = [k for k in incluidas if k not in recusadas]
+    citadas = list(dict.fromkeys((i, int(v)) for i, v in _MARCA.findall(content)))
+    faltas = []
+    sem_marca = [k for k in validas if marca(k) not in content]
+    if sem_marca:
+        faltas.append(falta(lambda a: 'ID/versão ausente do briefing: o texto não traz a marca de achado com destino incluido: '
+                                      f'{a}. Escreva cada marca exatamente assim, uma por colchete, junto da afirmação; se a '
+                                      'afirmação não está no texto principal, mude o destino do achado.', map(marca, sem_marca)))
+    longas = sum(1 for a, v in _FORMA_DE_MARCA.findall(content) if max(len(a), len(v)) > ALGARISMOS_DA_MARCA)
+    if longas:  # never named: one of them alone may be longer than the whole refusal (N2 of the Coruja on 507c8d7)
+        faltas.append(f'Marca com número longo demais: o texto tem {longas} marca(s) com mais de {ALGARISMOS_DA_MARCA} '
+                      'algarismos no ID ou na versão, que não é marca de achado (copiada de um documento?). Tire-a(s) do '
+                      'texto; a marca de um achado tem a forma [A001@v1].')
+    orfas = [k for k in citadas if k not in set(incluidas)]
+    if not orfas:
+        return faltas
+    ids = {c['id'] for c in achados}
+    ultimo = {(d['achado_id'], d['versao']): d['destino'] for d in destinos}
+
+    def porque(chave):
+        valem = [v for i, v in validas if i == chave[0]]
+        if valem:
+            return f'o destino incluido de {chave[0]} é o da v{max(valem)}: escreva {marca((chave[0], max(valem)))}'
+        recusada = [v for i, v in recusadas if i == chave[0]]
+        if recusada:
+            return f'a inclusão de {par((chave[0], max(recusada)))} é recusada nesta resposta'
+        if chave[0] not in ids:
+            return f'{chave[0]} não é achado deste conjunto'
+        destino = ultimo.get(chave) or next((x for (i, _), x in reversed(list(ultimo.items())) if i == chave[0]), None)
+        if destino is None:
+            return f'{chave[0]} não tem destino'
+        return f'{chave[0]} está como {destino}' + (' em outro briefing' if destino == 'incluido' else '')
+
+    faltas.append(falta(lambda a, b: 'Referência do briefing sem destino correspondente. Marcas do texto sem destino incluido '
+                                     f'para este briefing: {a}. Marcas que valem (destino incluido neste briefing): {b}. Tire as '
+                                     'outras do texto, ou dê destino incluido ao achado cuja versão atual tem a última revisão '
+                                     'sustentado; para citar achado sem esse destino, use só o [fonte:...] da evidência dele.',
+                        [f'{marca(k)} ({porque(k)})' for k in orfas], map(marca, validas), vezes=(ENCOLHE_PRIMEIRO, ENCOLHE_DEPOIS)))
+    return faltas
+
+
+def falta_das_marcas_recusadas(content, destinos, briefing, sem_conserto=()):
+    """The marks, still in the text ``content`` of the briefing ``briefing``, of the inclusions that the same answer refuses
+    and that no fix of the destination alone makes valid (``sem_conserto``: finding, version, briefing; the version's last
+    review is not 'sustentado', or it is not a version of this set). ``faltas_de_marcas`` does not refuse them (not a wrong
+    mark: no receipt either), but each must leave the text with the fix of its destination: the first refusal says so,
+    instead of a second refusal once the destination changes (R2 of the Coruja on 6c872e4). Not for an inclusion that the
+    destination can fix (another review or briefing pointed at, a withdrawal appended): its mark may stay. ``None`` when
+    there is none."""
+    sem_conserto = set(sem_conserto)
+    marcas = [marca(k) for k in dict.fromkeys((d['achado_id'], d['versao']) for d in destinos
+                                              if d['destino'] == 'incluido' and d['briefing'] == briefing)
+              if (*k, briefing) in sem_conserto and marca(k) in content]
+    if not marcas:
+        return None
+    return falta(lambda a: f'Tire do texto a marca de inclusão que esta resposta recusa: {a}.', marcas)
+
+
 def validar_esquema(value, schema=None, at='$'):
     """The deliberately small JSON Schema subset used by the shipped contract."""
     schema = ler_json(SCHEMA) if schema is None else schema
@@ -411,35 +606,66 @@ def validar(root, caso, rodada, data, anterior=None, *, conteudo_sha256=None):
         _arquivo(run, relative, artifact['sha256'])
         artifacts[relative] = artifact
     decisions = {}
+    orfaos, sem_inclusao, fora_da_lista = [], [], []
+    recusados = set()  # (finding, version, briefing) of the destinations refused below: not a mark that counts (R2)
+    sem_conserto = set()  # the refused ones that no fix of the destination alone makes valid: the mark leaves the text
     for decision in data['destinos']:
         key = (decision['achado_id'], decision['versao'])
         if key not in versions:
-            raise ValueError('Destino editorial órfão.')
+            orfaos.append(key)
+            recusados.add((*key, decision['briefing']))
+            sem_conserto.add((*key, decision['briefing']))
+            continue
         if decision['destino'] in COM_BRIEFING:
             artifact = artifacts.get(decision['briefing'])
             ordinal = decision['revisao_suporte']
             support = data['revisoes_assistidas'][ordinal-1] if type(ordinal) is int and 1 <= ordinal <= len(data['revisoes_assistidas']) else {}
             if (not artifact or artifact['tipo'] != 'briefing' or support.get('suporte') != 'sustentado'
                     or (support.get('achado_id'), support.get('versao')) != key):
-                raise ValueError('Inclusão exige redação sustentada e briefing identificado.')
-            content = dentro(run, decision['briefing']).read_text(encoding='utf-8-sig')
-            if decision['destino'] == 'incluido':
-                if f'[{key[0]}@v{key[1]}]' not in content:
-                    raise ValueError('ID/versão ausente do briefing.')
-            elif not citado_na_lista(secao_fora_do_briefing(content)[1], *key):
-                raise ValueError('Achado fora do briefing ausente da lista "Outros achados sustentados" do briefing.')
+                motivo = ('o destino não aponta um briefing registrado' if not artifact or artifact['tipo'] != 'briefing'
+                          else 'a última revisão dessa versão não é sustentado'
+                          if reviewed.get(key, {}).get('suporte') != 'sustentado'
+                          else 'revisao_suporte não aponta uma revisão sustentado dessa versão')
+                sem_inclusao.append(f'{par(key)} ({motivo})')
+                recusados.add((*key, decision['briefing']))
+                if reviewed.get(key, {}).get('suporte') != 'sustentado':
+                    sem_conserto.add((*key, decision['briefing']))
+                continue
+            if decision['destino'] == 'fora_do_briefing':
+                content = dentro(run, decision['briefing']).read_text(encoding='utf-8-sig')
+                if not citado_na_lista(secao_fora_do_briefing(content)[1], *key):
+                    fora_da_lista.append(par(key))
         elif decision['briefing'] is not None or decision['revisao_suporte'] is not None:
             raise ValueError('Destino sem inclusão não recebe briefing/revisão de suporte.')
         decisions[key] = decision
-    for key, decision in decisions.items():
-        if decision['destino'] in COM_BRIEFING and reviewed.get(key, {}).get('suporte') != 'sustentado':
-            raise ValueError('Suporte mudou: acrescentar retirada/substituição do destino antes de publicar.')
+    sustentados = pares_sustentados(data['achados'], data['revisoes_assistidas'])
+    faltas = []
+    if orfaos:
+        atuais = [par((c['id'], c['versoes'][-1]['versao'])) for c in claims.values()]
+        faltas.append(falta(lambda a, b: f'Destino editorial órfão: {a} não é achado e versão deste conjunto. '
+                                         f'Achados e versões atuais: {b}.', map(par, orfaos), atuais))
+    if sem_inclusao:
+        faltas.append(falta(lambda a, b: f'Inclusão exige redação sustentada e briefing identificado: {a}. Achados cuja versão '
+                                         f'atual tem a última revisão sustentado: {b}.', sem_inclusao, sustentados))
+    if fora_da_lista:
+        faltas.append(falta(lambda a: f'Achado fora do briefing ausente da lista "{TITULOS_FORA_DO_BRIEFING[0]}" do briefing: '
+                                      f'falta escrever na lista, por extenso, {a}.', fora_da_lista))
+    mudaram = [key for key, decision in decisions.items()
+               if decision['destino'] in COM_BRIEFING and reviewed.get(key, {}).get('suporte') != 'sustentado']
+    recusados.update((*key, decisions[key]['briefing']) for key in mudaram)
+    if mudaram:
+        faltas.append(falta(lambda a, b: f'Suporte mudou: acrescentar retirada/substituição do destino antes de publicar: {a} não '
+                                         'tem mais a última revisão sustentado. Achados cuja versão atual tem a última revisão '
+                                         f'sustentado: {b}.', map(par, mudaram), sustentados))
     for artifact in artifacts.values():
         content = dentro(run, artifact['arquivo']).read_text(encoding='utf-8-sig')
         if artifact['tipo'] == 'briefing':
-            for identifier, number in re.findall(r'\[(A[0-9]{3,})@v([1-9][0-9]*)\]', content):
-                if not any(d['achado_id'] == identifier and d['versao'] == int(number) and d['destino'] == 'incluido' and d['briefing'] == artifact['arquivo'] for d in data['destinos']):
-                    raise ValueError('Referência do briefing sem destino correspondente.')
+            faltas += faltas_de_marcas(content, data['destinos'], artifact['arquivo'], data['achados'], recusados)
+            tirar = falta_das_marcas_recusadas(content, data['destinos'], artifact['arquivo'], sem_conserto)
+            if tirar is not None:
+                faltas.append(tirar)
+    if faltas:
+        raise ValueError(juntar(faltas))
     for feedback in data['conferencias_humanas']:
         if (feedback['achado_id'], feedback['versao']) not in versions:
             raise ValueError('Conferência humana órfã.')

@@ -27,6 +27,7 @@ from agente_api_sintetico import AgenteSintetico
 from agente_fluxo_fixture import aguardar_fim, encerrar_gerenciador
 from codex_apuracao import Conversas
 from comum import escrever_json, ler_json
+from fixture_primeiro_uso import ja_passou
 from inferencia_api import ServidorAPI
 from interface_pesquisa import Servidor
 from modelo_pasta import copiar
@@ -59,6 +60,7 @@ class CustoComEstimativaNoNavegadorTest(unittest.TestCase):
                                            'OPENAI_API_KEY': 'sk-sintetica-QZ7W', 'ANTHROPIC_API_KEY': ''})
         ambiente.start()
         self.addCleanup(ambiente.stop)
+        ja_passou(self.root)
         self.server = Servidor(('127.0.0.1', 0), self.root)
         self.agente = AgenteSintetico('openai')
         self.server.conversas.close()
@@ -118,6 +120,7 @@ class GastoComEstimativaDaRedacaoNoNavegadorTest(unittest.TestCase):
         self.dona = acesso.criar_primeiro_admin(self.root, 'Editora Sintética', 'editora', SENHA)['id']
         self.rui = acesso.criar_conta(self.root, 'Rui Sintético', 'rui', 'reporter', por=self.dona)[0]['id']
         self.eva = acesso.criar_conta(self.root, 'Eva Sintética', 'eva', 'leitor', por=self.dona)[0]['id']
+        ja_passou(self.root, self.dona, self.rui, self.eva)
         custo.somar_gasto(self.root, self.dona, 1_230_000, estimado=True)
         custo.somar_gasto(self.root, self.rui, 2_000_000)
         custo.somar_gasto(self.root, self.rui, 500_000, chave_propria=True, estimado=True)

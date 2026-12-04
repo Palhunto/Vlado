@@ -50,7 +50,8 @@ def achado(historico):
         if mensagem['papel'] != 'ferramenta' or mensagem.get('erro'):
             continue
         try:
-            dados = json.loads(mensagem['texto'])
+            from travas_conversa import tirar_delimitadores
+            dados = json.loads(tirar_delimitadores(mensagem['texto']))
         except ValueError:
             continue
         if isinstance(dados, dict) and dados.get('resultados'):
@@ -87,6 +88,10 @@ class AgenteSintetico:
         self.respondidas = 0
         self.achado_do_historico = []  # whether the hit came from the history, per call that needed it
         self.lock = threading.Lock()
+
+    def classificar(self, *, modelo, instrucoes, texto, max_tokens):
+        """The scope classifier of the conversation locks (item 13): the synthetic run is always an investigation."""
+        return Resposta('apuracao', (), {}, modelo)
 
     def gerar(self, *, modelo, instrucoes, historico, ferramentas, max_tokens, ao_texto, cancelado):
         etapa, passo = turno(historico)

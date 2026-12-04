@@ -87,3 +87,4 @@ Falha encontrada e corrigida neste teste: no Windows o OCRmyPDF recebia `nul` (`
 
 - Certificado de assinatura de código (SmartScreen).
 - O link de ativação de convidados usa a porta do momento; se a porta mudar (8765 ocupada), gere um novo link.
+- Queda de energia: no Windows a troca de nome de um arquivo não é forçada ao disco. Um registro gravado logo antes da queda (conversa, estado da rodada, registro do mês) pode voltar na versão anterior, sempre inteiro, nunca pela metade nem zerado; o servidor Linux não tem esse limite (N5 da Coruja, `scripts/comum.py`).

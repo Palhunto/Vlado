@@ -248,6 +248,15 @@ def preco_maximo(tabela) -> dict:
     return maximo
 
 
+def modelo_mais_barato(root, provedor) -> str:
+    """The cheapest model of ``provedor`` in the price table (input plus output, per million tokens), for the scope
+    classifier of the conversation locks (item 13, decision F of the Maestro). ValueError when the provider has none."""
+    modelos = (tabela_precos(root).get('modelos') or {}).get(provedor) or {}
+    if not modelos:
+        raise ValueError(f'{TABELA}: sem modelo do provedor {provedor} para o classificador.')
+    return min(sorted(modelos), key=lambda m: modelos[m]['entrada'] + modelos[m]['saida'])
+
+
 def modelos_permitidos(root) -> list:
     """{'modelo', 'provedor', 'preco_estimado'} of each model the installation allows.
 
@@ -352,12 +361,20 @@ def cambio(root, tabela=None) -> Decimal:
     return Decimal(str(configurado if configurado is not None else (tabela or tabela_precos(root))['cambio']['brl_por_usd']))
 
 
-def custo_da_chamada(root, modelo, uso, modelo_cobrado=None) -> dict:
+# The product's estimate of a cut call (P94) counts 3.5 characters per token; at 3, the dense end of its range, the same text is 7/6
+# as many tokens (provedor_openai.CARACTERES_POR_TOKEN and FAIXA_CARACTERES_POR_TOKEN; a test keeps them equal).
+DENSO_DA_ESTIMATIVA = (7, 6)
+
+
+def custo_da_chamada(root, modelo, uso, modelo_cobrado=None, *, alta=False, estimada=False) -> dict:
     """The record of one call's cost: dollars, reais, rate, the price used and the table's date.
 
     The price is that of the model the provider reported; if it is not in the table, that of the
     model the question was started with (``modelo_cobrado``); if neither, the most expensive in the
-    table: a cost is never left out.
+    table: a cost is never left out. ``alta``: a model of two tiers at the high one, whatever the prompt (a call
+    counted by an estimate, whose real prompt is not known). ``estimada``: a call the product counts by its estimate (P94)
+    goes to the high tier when its prompt at the dense end of the estimate (``DENSO_DA_ESTIMATIVA``) passes the limit: it
+    counts more, never less (R2 of the Coruja on c76db94, Maestro's decision).
     """
     tabela = tabela_precos(root)
     usado, valor = modelo, preco(root, modelo, tabela)[1] if modelo else None
@@ -370,11 +387,14 @@ def custo_da_chamada(root, modelo, uso, modelo_cobrado=None) -> dict:
         log.warning('Custo estimado pelo preço mais alto da tabela: o modelo %s não tem preço em %s.',
                     modelo or modelo_cobrado, TABELA)
     taxa = cambio(root, tabela)
+    if estimada and FAIXA_ALTA in valor:
+        vezes, por = DENSO_DA_ESTIMATIVA
+        alta = alta or -(-tokens_prompt(uso) * vezes // por) > valor[FAIXA_ALTA][LIMITE_FAIXA]
     suposto = []
-    usd = custo_usd(uso, valor, tabela, suposto)
+    usd = custo_usd(uso, valor, tabela, suposto, alta=alta)
     estimado = estimado or bool(suposto)
     brl = usd * taxa
-    paga = faixa(valor, uso)[1]
+    paga = faixa(valor, uso, alta=alta)[1]
     return {'usd': str(usd.quantize(Decimal('0.000001'), ROUND_HALF_UP)),
             'brl': str(brl.quantize(Decimal('0.000001'), ROUND_HALF_UP)),
             'micro_brl': int((brl * MICRO).to_integral_value(ROUND_HALF_UP)),
@@ -669,7 +689,7 @@ def _geracao(dados) -> int:
 def _geracao_minima(root):
     """None without the mark; else the generation a copy needs (an unreadable mark: no copy is read)."""
     try:
-        marca = json.loads(_marca(root).read_text(encoding='utf-8'))
+        marca = ler_json(_marca(root), 'utf-8')  # read again while another write replaces it (Windows)
     except FileNotFoundError:
         return None
     except (OSError, ValueError):
@@ -685,7 +705,7 @@ def _vazio():
 def _registro(caminho):
     """The ledger at ``caminho``; None when absent; ValueError when unreadable or malformed."""
     try:
-        dados = json.loads(caminho.read_text(encoding='utf-8'))
+        dados = ler_json(caminho, 'utf-8')  # read again while another write replaces it (Windows)
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as exc:

@@ -26,7 +26,6 @@ from typing import NamedTuple
 import uuid
 
 import acesso
-from comum import ler_json
 import lixeira
 
 PAPEIS = acesso.PAPEIS  # dono, editor, reporter, leitor, convidado (as colunas D, E, R, L, C do contrato)
@@ -43,7 +42,8 @@ LOTE_INEXISTENTE = 'Lote não encontrado na fila.'
 # Sobre apuração que está na lixeira só passam estas (seção 4.6).
 DE_LIXEIRA = frozenset({'gerenciar-listar', 'restaurar', 'lixeira-alcance', 'lixeira-apagar'})
 # O que leitor e convidado enviam (os demais campos são do trabalho de mesa).
-CAMPOS_RESTRITOS = {'codex-perguntar': {'caso', 'pergunta', 'conversa'}, 'codex-retomar': {'conversa'}}
+# trava_id: the "Enviar mesmo assim" of the conversation locks (item 13, T2), for every role.
+CAMPOS_RESTRITOS = {'codex-perguntar': {'caso', 'pergunta', 'conversa', 'trava_id'}, 'codex-retomar': {'conversa'}}
 MENSAGEM_CAMPOS = {'codex-perguntar': 'Esta conta envia somente a pergunta e a conversa.',
                    'codex-retomar': 'Esta conta envia somente a conversa a retomar.'}
 # O que uma conta com pendência ainda alcança (seção 4.2): a própria sessão e o que resolve cada pendência.
@@ -112,6 +112,8 @@ _linhas(MATRIZ, 'nenhum', 'B', TODOS, 'conta-exportar')
 _linhas(MATRIZ, 'nenhum', 'L', LEITURA, 'primeiro-uso-estado')
 _linhas(MATRIZ, 'nenhum', 'A', LEITURA, 'primeiro-uso-tour')
 _linhas(MATRIZ, 'nenhum', 'E', LEITURA, 'exemplo-criar exemplo-recriar')
+# Item 13 (T5; Maestro's consent): the newsroom owner reads the stopped-question counts of the own newsroom only.
+_linhas(MATRIZ, 'nenhum', 'L', 'sim|—|—|—|—', 'travas-contagem')
 _linhas(MATRIZ, 'nenhum', 'A', TODOS, 'conta-excluir')
 _linhas(MATRIZ, 'nenhum', 'E', TODOS, 'conta-atualizar')
 # 5.5 A redação.
@@ -371,12 +373,17 @@ def _conversa_indisponivel(root: Path, principal: dict, caso=None, motivo: str |
 
 
 def _conversa(root: Path, identificador) -> dict | None:
-    """Identidade de uma conversa (apuração e autor restrito), ou None. Só metadados; nenhum conteúdo."""
+    """Identidade de uma conversa (apuração e autor restrito), ou None. Só metadados; nenhum conteúdo.
+
+    Lida por ``codex_apuracao.ler_conversa``, a mesma leitura da lista, da exportação e do apagamento: a conversa que uma
+    queda de energia zerou vale pelo último fecho (só lê, A8 da Tranca: quem a abre a regrava), e a que não se lê de jeito
+    nenhum, nem pelo fecho, dá None, e o pedido é recusado. Uma leitura só por pedido (R3 da Coruja no 496e431)."""
     if not isinstance(identificador, str) or not ID_CONVERSA.fullmatch(identificador):
         return None
+    from codex_apuracao import ler_conversa  # adiado, como as outras leituras do módulo da conversa aqui: ele é pesado
     try:
-        meta = ler_json(Path(root) / 'conversas' / identificador / 'conversa.json')
-    except (OSError, ValueError):
+        meta, _ = ler_conversa(Path(root) / 'conversas' / identificador)
+    except (OSError, ValueError):  # ausente, negada, ou danificada e sem fecho legível (comum.Danificado é ValueError)
         return None
     if not isinstance(meta, dict) or meta.get('id') != identificador or not isinstance(meta.get('caso'), str):
         return None
@@ -443,9 +450,14 @@ def conferir(root: Path, modo: str, principal: dict, operacao: str, dados: dict)
     regra = _REGRAS.get(_variante(operacao, dados))
     if regra is None:
         raise Recusa(404, {'erro': 'Operação não encontrada.'}, 'operacao_inexistente', 'inexistente')
+    # The conversation is read once, and that reading answers both whether the request is in the example and the access
+    # below (R3 of the Coruja on 496e431). Read twice, a first reading that failed (no case: not the example, so the
+    # account's own column and none of the example's refusals) and a second that worked let the request through.
+    pede_conversa = 'conversa' in regra.resolvedor and _pede_conversa(operacao, dados)
+    lida = _conversa(root, dados.get('conversa')) if pede_conversa else None
     alvo = dados.get('caso') if 'caso' in regra.resolvedor or 'lote' in regra.resolvedor else None
-    if alvo is None and 'conversa' in regra.resolvedor and _pede_conversa(operacao, dados):
-        alvo = (_conversa(root, dados.get('conversa')) or {}).get('caso')
+    if alvo is None and pede_conversa:
+        alvo = (lida or {}).get('caso')
     no_exemplo = papel != 'convidado' and isinstance(alvo, str) and alvo in casos and exemplo_da_conta(root, alvo, conta)
     if no_exemplo:
         if operacao in DOCUMENTOS_NO_EXEMPLO:
@@ -469,8 +481,8 @@ def conferir(root: Path, modo: str, principal: dict, operacao: str, dados: dict)
         caso = dados.get('caso')
         if not isinstance(caso, str) or not acesso.ID_CASO.fullmatch(caso) or caso not in casos:
             raise _caso_indisponivel(root, principal, caso)
-    if 'conversa' in regra.resolvedor and _pede_conversa(operacao, dados):
-        conversa = _conversa(root, dados.get('conversa'))
+    if pede_conversa:
+        conversa = lida
         if conversa is None or conversa['caso'] not in casos:
             raise _conversa_indisponivel(root, principal, conversa['caso'] if conversa else None)
         if caso is not None and conversa['caso'] != caso:
@@ -564,8 +576,12 @@ def filtrar(root: Path, modo: str, principal: dict, operacao: str, resposta):
                 raise Recusa(400, {'erro': LOTE_INEXISTENTE}, 'lote_inexistente', 'inexistente')
             return {**resposta, 'lote': lotes[0]}
         return {**resposta, 'lotes': lotes}
-    if operacao == 'ambiente' and modo == 'piloto':
-        return {k: v for k, v in resposta.items() if k != 'python'}
+    if operacao == 'ambiente':
+        # `ferramentas_em_curso` traz ids de conversa da instalação inteira e serve a quem pode reiniciar a Mesa: fora do
+        # serviço hospedado, só o dono o recebe. No serviço hospedado toda redação alcança esta operação: a rota não o põe
+        # na resposta (`rotas_gestao`), aqui fica a segunda trava, e quem opera o lê no registro do servidor.
+        fora = {'python', 'ferramentas_em_curso'} if modo == 'piloto' else (set() if ve_redacao(principal) else {'ferramentas_em_curso'})
+        return {k: v for k, v in resposta.items() if k not in fora}
     if operacao in ('ia-config', 'ia-config-salvar') and modo == 'piloto':
         # A rota já devolve só a chave da própria redação (`rotas_gestao.resumo_da_redacao`). Aqui fica a segunda
         # trava: nada que tenha origem na chave do serviço sai com os quatro últimos caracteres.

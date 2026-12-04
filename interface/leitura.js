@@ -133,11 +133,12 @@ window.Leitura = (() => {
     flush();
   }
   // Padrão: link http(s) inerte (o texto pode ter vindo de um modelo: a resposta do Codex). `opcoes.linksAtivos: true` é a exceção pedida, só para o texto da própria pessoa (a prévia do caderno).
+  // Mesmo ali, o link dentro de citação (`> …`) fica inerte: é onde «Inserir na nota» grava o trecho de um achado (redação do modelo) ou de um documento.
   function markdown(target, text, citation, opcoes = {}) {
     target.setAttribute('translate', 'no');  // model/human text keeps its own language
     const fragment = document.createDocumentFragment(), lines = String(text).replace(/\r\n?/g, '\n').split('\n');
-    const appendInline = (tag, value, parent = fragment) => {
-      const item = node(tag); inline(item, value, citation, 0, !opcoes.linksAtivos); parent.append(item); return item;
+    const appendInline = (tag, value, parent = fragment, inertes = !opcoes.linksAtivos) => {
+      const item = node(tag); inline(item, value, citation, 0, inertes); parent.append(item); return item;
     };
     const cells = line => line.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(c => c.trim().replace(/\\\|/g, '|'));
     const separator = line => line.includes('|') && cells(line).every(c => /^:?-{3,}:?$/.test(c));
@@ -177,7 +178,7 @@ window.Leitura = (() => {
       if (/^>\s?/.test(line)) {
         const quote = [];
         while (i < lines.length && /^>\s?/.test(lines[i])) quote.push(lines[i++].replace(/^>\s?/, ''));
-        appendInline('blockquote', quote.join('\n')); continue;
+        appendInline('blockquote', quote.join('\n'), fragment, true); continue;
       }
       if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) { fragment.append(node('hr')); i++; continue; }
       const paragraph = [line]; i++;

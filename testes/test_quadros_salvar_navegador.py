@@ -32,6 +32,7 @@ import rotas_evidencia
 import sugestoes_quadros as sq
 import tabelas_apuracao as tabelas
 from fixture_achados import Ambiente
+from fixture_primeiro_uso import ja_passou
 from interface_pesquisa import Servidor
 from test_acesso import RAPIDO, SENHA
 from test_sugestoes_quadros import CANDIDATOS
@@ -100,6 +101,7 @@ class SalvarQuadrosModoLocalTest(SalvarQuadrosNoNavegadorTest):
     modo = 'local'
 
     def test_cada_quadro_salva_pela_tela_com_o_autor_declarado(self):
+        ja_passou(self.root)
         self.servir()
         self.navegar(origem=self.server.origin, autor=AUTOR)
         self.conferir_autoria(AUTOR, caderno.AUTORIA_DECLARADA)
@@ -118,6 +120,7 @@ class SalvarQuadrosModoPilotoTest(SalvarQuadrosNoNavegadorTest):
         conta, token = acesso.criar_conta(self.root, 'Rita Reporter', 'rita.reporter', papel='reporter', casos=[CASO], organizacao=redacao, por='operador')
         acesso.ativar(self.root, token, SENHA)
         acesso.definir_responsavel(self.root, CASO, conta['id'], 'operador', redacao)
+        ja_passou(self.root, conta['id'])
         self.servir(modo='piloto', origem=ORIGEM_PILOTO)
         self.navegar(origem=ORIGEM_PILOTO, login='rita.reporter', senha=SENHA)
         self.conferir_autoria('Rita Reporter', caderno.AUTORIA_CONTA, conta['id'])

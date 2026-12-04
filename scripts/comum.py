@@ -2,21 +2,25 @@
 from __future__ import annotations
 
 import contextvars
+import errno
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 from contextlib import contextmanager
 import shutil
 import stat
+import tempfile
+import threading
 import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSAO_PROMPTS = '1.6.2'
+VERSAO_PROMPTS = '1.7.0'
 # prompts/MESA.md: the Mesa's own instruction (T3). Each round chooses it by its frozen manifest
 # (scripts/instrucoes_mesa.py); the chat agent keeps FLUXO_COMPLETO.md, assembled from PARTES only.
-VERSAO_MESA = '1.5.0'
+VERSAO_MESA = '1.6.0'
 PARTES = (
     '00_REGRAS.md', '01_DESCREVER_CORPUS.md', '02_PLANEJAR.md',
     '03_BUSCAR_E_CRUZAR.md', '04_REVISAR_SUPORTE.md',
@@ -26,7 +30,7 @@ PARTES = (
 
 # One server request (the boards and the evidence selector; ``pedido``). With a real case, a single
 # evidencia-buscar re-checked the frozen inputs of the round once per evidence: 10,872 checks, 13,176 hashes and
-# 65,892 path resolutions, 86 s on the Sinfra case (Maestro, 27/11). Inside a request: ``dentro`` resolves each
+# 65,892 path resolutions, 86 s on that real case (Maestro, 27/11). Inside a request: ``dentro`` resolves each
 # (root, relative) once, the modules keep their checks in ``memo`` (the round's inputs, the index, each evidence),
 # and ``sha256`` reuses a hash while the file keeps its identity (path, size, mtime_ns, ctime_ns, inode). The hash
 # is kept ONLY inside the request, on every system (P52 of the owner: conferir sempre): each request reads each
@@ -138,15 +142,404 @@ def dentro(root: Path, relative: str) -> Path:
     return target
 
 
-def ler_json(path: Path):
-    return json.loads(path.read_text(encoding='utf-8-sig'))
+# A JSON file that another thread or process replaces with os.replace (cadastrar_documentos._atomico and the other
+# atomic writers: conversa.json, the spend ledger, the trash, the catalog) cannot be opened on Windows while the
+# replacement runs: the open fails with PermissionError for an instant. Whoever read it outside the writer's lock got
+# that error now and then: the conversation list, the authorization of a conversation (it answered "not found"), the
+# export, another instance of the conversations. The read is tried again, briefly: at most 10 times 25 ms. Measured
+# under a real replacement, no read needed more than 2 new tries; and a loop that swallows the error (the conversations,
+# under their lock) pays the whole wait for each file that is really denied, so it stays short (R1 of the Coruja on
+# 496e431; it was 40, about 1 s). A folder is denied the same way on Windows and does not stop being one: not tried
+# again. Only on Windows: on POSIX a rename never denies a reader, and the error is real. The stores that decode their
+# JSON as plain UTF-8 (custo, limites, segredos) pass ``encoding``: what they could not read before (a byte order mark
+# included) they still cannot. The deletion tests set ESPERA_DE_LEITURA to 0 by this name. ``_ler_bytes`` (ler_corrente:
+# conversa.json and the other CORRENTE files, and their closing copies) tries again by the same two numbers: one rule
+# for the same denial (it had its own 40 tries, on every system, before the two branches met).
+TENTATIVAS_DE_LEITURA = 10 if os.name == 'nt' else 1
+ESPERA_DE_LEITURA = 0.025
 
 
-def escrever_json(path: Path, value, exclusivo: bool = False):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open('x' if exclusivo else 'w', encoding='utf-8', newline='\n') as stream:
-        json.dump(value, stream, ensure_ascii=False, indent=2)
-        stream.write('\n')
+def ler_json(path: Path, encoding: str = 'utf-8-sig'):
+    for tentativa in range(max(1, TENTATIVAS_DE_LEITURA)):
+        try:
+            texto = path.read_text(encoding=encoding)
+            break
+        except PermissionError:
+            # os.path.isdir answers False on an OSError; Path.is_dir (3.12) would raise it
+            if tentativa >= TENTATIVAS_DE_LEITURA - 1 or os.path.isdir(path):
+                raise
+            time.sleep(ESPERA_DE_LEITURA)
+    return json.loads(texto)
+
+
+log_gravacao = logging.getLogger('vlado.gravacao')
+# The rename makes a folder entry durable only after the folder itself is flushed (POSIX). On Windows a folder cannot be opened
+# with os.open, and NTFS journals the rename: once the data is flushed, a power loss leaves the old file or the new one, whole.
+SINCRONIZA_PASTA = os.name != 'nt'
+# A file system that does not do fsync at all (some network and virtual disks) says so with one of these: the write goes on
+# without the barrier, as it did before 03/12, and the server's log says it once (N1 of the Coruja on eef3d86). Any other
+# error of the fsync (EIO: the disk failed) stops the write, which publishes nothing.
+SEM_FSYNC = frozenset(n for n in (errno.EINVAL, getattr(errno, 'ENOTSUP', None), getattr(errno, 'EOPNOTSUPP', None)) if n)
+AVISOS_SEM_FSYNC = set()  # what was already said in this process ('arquivo')
+
+
+def _fsync_arquivo(descritor):
+    try:
+        os.fsync(descritor)
+    except OSError as exc:
+        if exc.errno not in SEM_FSYNC:
+            raise
+        if 'arquivo' not in AVISOS_SEM_FSYNC:
+            AVISOS_SEM_FSYNC.add('arquivo')
+            log_gravacao.warning('O disco recusa fsync de arquivo (%s): as gravações seguem sem a barreira contra queda de '
+                                 'energia.', exc)
+
+
+def _fsync_pasta(pasta):
+    if not SINCRONIZA_PASTA:
+        return
+    try:
+        descritor = os.open(pasta, os.O_RDONLY)
+    except OSError:
+        return  # the file is durable already; at worst a power loss brings back the previous one, which is whole
+    try:
+        os.fsync(descritor)
+    except OSError:
+        pass  # some file systems refuse fsync on a folder: same as above
+    finally:
+        os.close(descritor)
+
+
+# Durability classes (Working/viga-duravel.md, approved by the Maestro on 03/12). A fsync costs 1 ms on a quiet disk and 80 to
+# 96 ms on a busy one (peak 645 ms); a question made 267 of them, 112 with the conversation manager's lock held.
+#   DURAVEL:  fsync on every write (spend, daily use, call records, registration, publication, accounts).
+#   CORRENTE: no fsync (conversa.json, the flow's state, the API history); each has a durable copy, written at every
+#             closing point (``gravar_fecho``), that a damaged file is read from (``ler_corrente``).
+#   NOVO:     a file of the stage in course, written once (tool output, query record, delivery): no fsync when written; the
+#             closing point flushes it (``fechar``) before anything durable says the stage was accepted.
+# So a power loss loses at most what came after the last closing point, and never leaves zeros in a closed file.
+DURAVEL, CORRENTE, NOVO = 'duravel', 'corrente', 'novo'
+_PENDENTES = set()  # NOVO files written since their folder's last closing point (absolute paths)
+_TRAVA_PENDENTES = threading.Lock()
+_TRAVAS_DE_FECHO = {}  # N2: one per folder or file whose closing points must not cross (absolute paths)
+_TRAVA_DAS_TRAVAS = threading.Lock()
+
+
+def trava_de_fecho(path):
+    """The lock of the closing points of ``path`` (a round's folder, a CORRENTE file). N2 of the Coruja on 896375d: the
+    flow's closing point and the conversation's ran together; the second ``fechar`` came back before the first one's
+    fsyncs, and the conversation could write the state's durable copy with what it had read before the stage was
+    accepted. Held from the flush to the copy, the copy left on the disk is the newest one. Reentrant."""
+    chave = os.path.abspath(path)
+    with _TRAVA_DAS_TRAVAS:
+        return _TRAVAS_DE_FECHO.setdefault(chave, threading.RLock())
+
+
+def pendente_de_fecho(path):
+    """A NOVO file written without ``gravar_atomico`` (opened in place): the next ``fechar`` of its folder flushes it."""
+    with _TRAVA_PENDENTES:
+        _PENDENTES.add(os.path.abspath(path))
+
+
+def sincronizar(path) -> bool:
+    """Flush an append-only file (a conversation's ``eventos.jsonl``) to the disk, at a closing point, before the copy that
+    relies on it (N1 of the Coruja on 896375d). False when it does not exist."""
+    try:
+        descritor = os.open(path, os.O_RDWR | getattr(os, 'O_BINARY', 0))  # Windows flushes only a handle open for writing
+    except FileNotFoundError:
+        return False
+    try:
+        _fsync_arquivo(descritor)
+    finally:
+        os.close(descritor)
+    return True
+
+
+def fechar(pasta):
+    """Closing point of ``pasta`` (a round's folder): flush to the disk every NOVO file written under it since the last one,
+    and their folders (POSIX). Run before a durable write says the stage they belong to was accepted."""
+    with trava_de_fecho(pasta):  # N2: a second closing point of the folder waits for this one's fsyncs
+        return _fechar(pasta)
+
+
+def _fechar(pasta):
+    raiz = os.path.abspath(pasta)
+    with _TRAVA_PENDENTES:
+        escolhidos = sorted(p for p in _PENDENTES if p == raiz or p.startswith(raiz + os.sep))
+        _PENDENTES.difference_update(escolhidos)
+    pastas = set()
+    for numero, caminho in enumerate(escolhidos):
+        try:
+            descritor = os.open(caminho, os.O_RDWR | getattr(os, 'O_BINARY', 0))
+        except FileNotFoundError:
+            continue  # moved or removed since: nothing of it to close
+        except OSError:
+            with _TRAVA_PENDENTES:
+                _PENDENTES.update(escolhidos[numero:])  # the next closing point tries again
+            raise
+        try:
+            _fsync_arquivo(descritor)
+        except OSError:
+            with _TRAVA_PENDENTES:
+                _PENDENTES.update(escolhidos[numero:])
+            raise
+        finally:
+            os.close(descritor)
+        pastas.add(os.path.dirname(caminho))
+    for nome in sorted(pastas):
+        _fsync_pasta(nome)
+    return len(escolhidos)
+
+
+def copia_de_fecho(path) -> Path:
+    """Where the durable copy of a CORRENTE file lives: conversa.json -> conversa.fecho.json."""
+    path = Path(path)
+    return path.with_name(path.stem + '.fecho' + path.suffix)
+
+
+def gravar_fecho(path, content: bytes):
+    """The durable copy of the CORRENTE file ``path`` at a closing point (``content`` is what ``path`` has now). A copy that
+    already has it is left as it is: no fsync for nothing (the flow's state is closed by the stage and by the conversation)."""
+    copia = copia_de_fecho(path)
+    try:
+        if copia.read_bytes() == content:
+            return
+    except OSError:
+        pass
+    gravar_atomico(copia, content)
+
+
+class Danificado(ValueError):
+    """A CORRENTE file and its closing copy are both unusable."""
+
+
+def danificado(conteudo: bytes) -> bool:
+    """What a power loss leaves of a file whose data never reached the disk: nothing, or only zero bytes."""
+    return not conteudo.strip(b'\x00 \t\r\n')
+
+
+def _ler_bytes(path):
+    """The bytes of a file that another writer may be replacing now: the new try of ``ler_json``, by the same
+    TENTATIVAS_DE_LEITURA and ESPERA_DE_LEITURA (only the denial, only on Windows, never a folder)."""
+    for tentativa in range(max(1, TENTATIVAS_DE_LEITURA)):
+        try:
+            return Path(path).read_bytes()
+        except PermissionError:  # Windows, while another writer replaces it
+            if tentativa >= TENTATIVAS_DE_LEITURA - 1 or os.path.isdir(path):
+                raise
+            time.sleep(ESPERA_DE_LEITURA)
+
+
+def ler_corrente(path, valido=lambda dados: isinstance(dados, dict)):
+    """A CORRENTE JSON file, or its closing copy when it is damaged (empty, only zero bytes, not JSON, or not ``valido``):
+    ``(dados, 'atual' | 'fecho')``. FileNotFoundError when the file does not exist (its copy does not bring it back);
+    ``Danificado`` when neither is usable."""
+    defeito = None
+    conteudo = _ler_bytes(path)
+    if danificado(conteudo):
+        defeito = 'vazio ou só bytes zero'
+    else:
+        try:
+            dados = json.loads(conteudo.decode('utf-8-sig'))
+        except ValueError as exc:
+            defeito = f'não é JSON ({type(exc).__name__})'
+        else:
+            if valido(dados):
+                return dados, 'atual'
+            defeito = 'forma inesperada'
+    copia = copia_de_fecho(path)
+    try:
+        dados = json.loads(_ler_bytes(copia).decode('utf-8-sig'))
+    except PermissionError:
+        # The copy being replaced right now (Windows), past the reading's retries: not damaged, only busy. Raised as it
+        # is, so no caller takes it for Danificado (Fluxo.restaurar would start the round over from nothing).
+        raise
+    except (OSError, ValueError) as exc:
+        raise Danificado(f'{Path(path).name}: {defeito}; sem cópia de fecho legível ({type(exc).__name__}).') from exc
+    if not valido(dados):
+        raise Danificado(f'{Path(path).name}: {defeito}; a cópia de fecho tem forma inesperada.')
+    log_gravacao.warning('%s danificado (%s): lido do último fecho.', path, defeito)
+    return dados, 'fecho'
+
+
+def afastar_danificado(path) -> Path:
+    """Move a damaged file (what a power loss left of it) to ``danificados/`` of its folder, never deleting it: the query
+    records are what the AGENTS.md says to keep. Returns where it went."""
+    path = Path(path)
+    destino = path.parent / 'danificados' / f'{path.name}.{time.strftime("%Y%m%dT%H%M%S")}-{uuid.uuid4().hex[:6]}'
+    destino.parent.mkdir(exist_ok=True)
+    os.replace(path, destino)
+    log_gravacao.warning('%s danificado: movido para %s.', path, destino)
+    return destino
+
+
+# Windows refuses os.replace while a reader holds the destination open (the screen asks for the conversation and the flow's
+# state often, several requests at once). The writer retries until this deadline, with short and growing waits so it takes
+# the gaps between readings; at the end the old file is whole and the caller gets a clear PermissionError, never a silent
+# loss. The temporary file's fsync comes before this loop, never inside it.
+PRAZO_DA_TROCA = float(os.environ.get('VLADO_PRAZO_TROCA') or 5.0)
+# With the conversations' manager lock held (``com_trava``), every conversation waits with the writer: 1 s, as before
+# 896375d (measured on 04/12: a reader holding the file kept the lock 5 s per write; eight readers in a loop made each
+# save take the 5 s and fail). A wait longer than AVISO_DA_ESPERA with the lock held goes to the log, to see in
+# production whether readers dispute it (then: write out of the lock, the Maestro's (b)).
+PRAZO_COM_TRAVA = float(os.environ.get('VLADO_PRAZO_TROCA_TRAVA') or 1.0)
+AVISO_DA_ESPERA = 0.25
+def _recusar_link(path: Path):
+    """A symbolic link in the last component of the path is refused, never followed nor replaced (A7 of the Tranca, the
+    Maestro's decision): the data folder holds keys, accounts and other investigations, and a planted link would make a
+    conversation's write land on one of them. Folders with a link in the middle of the path resolve as the system does."""
+    if os.path.islink(path):
+        raise PermissionError(errno.EACCES, 'O arquivo é um link simbólico: gravação recusada (o link e o destino ficam '
+                              'como estão)', str(path))
+
+
+def _temporario(pasta: Path, modo=None):
+    """A new file next to the destination. Without ``modo``, created with 0o666 so the kernel applies the umask: the mode an
+    ordinary ``open`` would give (mkstemp gave 0600; reading the umask with os.umask changes it for the whole process).
+    With ``modo`` (0o600 for keys), created with it: never more open than asked, not even for an instant."""
+    for _ in range(100):
+        temp = pasta / f'tmp{uuid.uuid4().hex[:12]}'
+        try:
+            return temp, os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0),
+                                 0o666 if modo is None else modo)
+        except FileExistsError:
+            continue
+    raise FileExistsError(errno.EEXIST, 'Sem nome livre para o arquivo temporário', str(pasta))
+
+
+def _aplicar_modo(descritor, modo, anterior):
+    """The temporary file's mode and owner, applied while it is still empty, before any content (A1 of the Tranca): ``modo``
+    when asked, else the previous file's mode; the previous file's owner and group when the process may (POSIX only;
+    Windows has no such mode)."""
+    if os.name == 'nt' or (modo is None and anterior is None):
+        return
+    os.fchmod(descritor, modo if modo is not None else stat.S_IMODE(anterior.st_mode))
+    if anterior is not None:
+        _herdar_dono(descritor, anterior)
+
+
+def _herdar_dono(descritor, anterior):
+    """The previous file's owner and group, when the process may (POSIX)."""
+    if (anterior.st_uid, anterior.st_gid) != (os.geteuid(), os.getegid()):
+        try:
+            os.fchown(descritor, anterior.st_uid, anterior.st_gid)
+        except PermissionError as exc:
+            if 'dono' not in AVISOS_SEM_FSYNC:
+                AVISOS_SEM_FSYNC.add('dono')
+                log_gravacao.warning('Regravação sem permissão para manter o dono do arquivo (%s): o arquivo novo fica com o '
+                                     'dono deste processo.', exc)
+
+
+def _trocar(temp: Path, path: Path, prazo: float, com_trava=False):
+    inicio = time.monotonic()
+    limite, espera = inicio + prazo, 0.001
+    while True:
+        try:
+            os.replace(temp, path)
+            if com_trava and time.monotonic() - inicio > AVISO_DA_ESPERA:
+                log_gravacao.warning('%s: a troca esperou %.2f s com a trava das conversas presa (leitor em disputa).',
+                                     path, time.monotonic() - inicio)
+            return
+        except PermissionError as exc:
+            # Only Windows refuses for a moment (a reader, an antivirus); on POSIX a refusal is the folder's permission.
+            if os.name != 'nt' or time.monotonic() >= limite or os.path.isdir(path):
+                log_gravacao.warning('%s não foi substituído: %s', path, exc)
+                raise PermissionError(exc.errno, f'{path.name} não foi substituído em {prazo:g} s: outro processo o mantém '
+                                      'aberto ou a pasta não permite; a versão anterior está inteira', str(path)) from exc
+            time.sleep(espera)
+            espera = min(espera * 2, 0.025)
+
+
+def gravar_atomico(path, content: bytes, tentativas=None, *, classe=DURAVEL, prazo=None, modo=None, com_trava=False):
+    """Publish a file without exposing a partial one. DURAVEL (the default): a power loss leaves the old file or the new one
+    whole, the data on the disk before the name points to it (the 03/12 power loss left files of the right size with only
+    zero bytes, the rename journaled and the data still in the cache). CORRENTE and NOVO: no fsync (see the classes above);
+    NOVO is flushed by the next ``fechar`` of its folder.
+
+    Permissions (d of viga-duravel): a new file has the mode an ordinary ``open`` gives (umask), or ``modo`` when asked
+    (0o600 for keys: the temporary file is born with it and never holds content with a wider one); a rewrite keeps the
+    previous file's mode (or ``modo``) and tries its owner, both applied before the content; a file without write permission for its owner is refused, the old one left
+    as it is; a symbolic link in the last component is refused (``_recusar_link``). The replacement is retried until
+    ``prazo`` seconds (PRAZO_DA_TROCA; ``tentativas``, from before, counts 25 ms each). ``com_trava``: written with the
+    conversations' manager lock held: PRAZO_COM_TRAVA, and a long wait goes to the log."""
+    if prazo is None:
+        prazo = (PRAZO_COM_TRAVA if com_trava else PRAZO_DA_TROCA) if tentativas is None else max(1, tentativas) * 0.025
+    path = Path(path)
+    _recusar_link(path)
+    try:
+        anterior = os.stat(path)
+    except FileNotFoundError:
+        anterior = None
+    if anterior is not None and stat.S_ISREG(anterior.st_mode) and not anterior.st_mode & stat.S_IWUSR:
+        raise PermissionError(errno.EACCES, 'Arquivo somente leitura: gravação recusada; a versão anterior está inteira',
+                              str(path))
+    temp, descritor = _temporario(path.parent, modo)
+    try:
+        with os.fdopen(descritor, 'wb') as stream:
+            _aplicar_modo(stream.fileno(), modo, anterior)  # empty yet: nobody reads the content with a wider mode
+            stream.write(content)
+            stream.flush()
+            if classe == DURAVEL:
+                _fsync_arquivo(stream.fileno())  # before the replacement loop, never inside it
+        _trocar(temp, path, prazo, com_trava)
+    finally:
+        temp.unlink(missing_ok=True)
+    if classe == DURAVEL:
+        _fsync_pasta(path.parent)
+    elif classe == NOVO:
+        pendente_de_fecho(path)
+
+
+class RodadaAusente(FileNotFoundError):
+    """The round (or other folder) a late write belongs to no longer exists: deleted while the write was on its way."""
+
+
+def criar_abaixo(raiz, pasta):
+    """Create ``pasta`` only below ``raiz``, which must exist: one level at a time, never its parents (A3 of the Tranca). A
+    round deleted for good while a tool, a call record or a query was on its way is not created again with document
+    excerpts inside: RodadaAusente instead. ``pasta`` outside ``raiz`` is a ValueError."""
+    raiz, pasta = Path(os.path.realpath(raiz)), Path(os.path.realpath(pasta))
+    if not pasta.is_relative_to(raiz):
+        raise ValueError(f'{pasta} fora de {raiz}.')
+    if not raiz.is_dir():
+        raise RodadaAusente(errno.ENOENT, 'A pasta não existe mais; nada foi gravado', str(raiz))
+    atual = raiz
+    for parte in pasta.relative_to(raiz).parts:
+        atual = atual / parte
+        try:
+            atual.mkdir()  # no parents: if raiz went away in between, this fails instead of creating it
+        except FileExistsError:
+            pass
+        except FileNotFoundError as exc:
+            raise RodadaAusente(errno.ENOENT, 'A pasta não existe mais; nada foi gravado', str(raiz)) from exc
+
+
+def escrever_json(path: Path, value, exclusivo: bool = False, classe=DURAVEL, raiz=None):
+    """JSON with two spaces of indentation. Written whole and durable (R3 of the Coruja on eef3d86): by ``gravar_atomico``; with
+    ``exclusivo`` (the file must not exist: receipts and staged records) created in place, flushed to the disk before it
+    returns, so a rename after it never points to zeros. ``raiz``: the folders missing are created only below it, and only
+    while it exists (``criar_abaixo``); without it, all the missing folders, as always."""
+    if raiz is not None:
+        criar_abaixo(raiz, path.parent)
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    conteudo = (json.dumps(value, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+    if not exclusivo:
+        gravar_atomico(path, conteudo, classe=classe)
+        return
+    try:
+        stream = path.open('xb')
+    except FileNotFoundError as exc:
+        if raiz is None:
+            raise
+        raise RodadaAusente(errno.ENOENT, 'A pasta não existe mais; nada foi gravado', str(raiz)) from exc
+    with stream:
+        stream.write(conteudo)
+        stream.flush()
+        if classe == DURAVEL:
+            _fsync_arquivo(stream.fileno())
+    if classe == NOVO:
+        pendente_de_fecho(path)
 
 
 @contextmanager

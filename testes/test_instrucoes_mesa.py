@@ -103,11 +103,16 @@ class ModoDaRodadaTest(unittest.TestCase):
 
     def test_sistema_e_turno_no_modo_mesa(self):
         run = rodada(self.pasta)
+        marcas = {'marca_dados': '0123456789ab', 'marcador': 'VLD-0123456789abcdef'}
+        escrever_json(run / 'registro.json', {'travas': marcas})  # nova_rodada grava as marcas (item 13, camada d)
         sistema = Conversas._instructions(self.falso(), 'x', run)
         blocos = instrucoes_mesa.blocos_mesa(MESA.read_text(encoding='utf-8'))
-        self.assertEqual(sistema, blocos['sistema'] + '\n\n' + json.dumps(
+        esperado = blocos['sistema'] + '\n\n' + json.dumps(
             {'caso': 'c', 'rodada': 'R001', 'geracao': 'v1', 'corpus_id': 'k', 'configuracao': {'provedor': 'anthropic'}},
-            ensure_ascii=False))
+            ensure_ascii=False)
+        self.assertTrue(sistema.startswith(esperado + '\n\n'), sistema[-300:])
+        self.assertEqual(re.findall(r'0123456789ab|VLD-0123456789abcdef', sistema[len(esperado):]),
+                         [marcas['marca_dados'], marcas['marcador']])  # o texto das marcas: test_travas_conversa
         self.assertNotIn(AGENTS_SINTETICO, sistema)
         self.assertNotIn('ADAPTAÇÃO DE TRANSPORTE', sistema)
         pipeline = Fluxo(self.pasta, run, {'caso': 'c', 'rodada': 'R001'}, {})

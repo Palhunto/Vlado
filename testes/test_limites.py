@@ -29,7 +29,9 @@ class LimitesTest(unittest.TestCase):
     def test_padroes_e_validacao(self):
         escrever_json(self.root / 'configuracao.json', {})
         padroes = {'tokens_por_consulta': 3_000_000, 'tokens_por_dia': 30_000_000, 'tokens_por_dia_por_organizacao': None,
-                   'documentos_por_apuracao': 200, 'documentos_por_apuracao_por_organizacao': {}}  # PROD-05: os documentos por apuração moram aqui também
+                   'documentos_por_apuracao': 200, 'documentos_por_apuracao_por_organizacao': {},  # PROD-05: os documentos por apuração moram aqui também
+                   # Item 13, camada b: o ritmo por conta e o teto de complementos por conversa.
+                   'perguntas_por_janela': 6, 'janela_de_perguntas_segundos': 300, 'complementos_por_conversa': 40}
         self.assertEqual(limites.ler(self.root), padroes)
         self.configurar({'tokens_por_consulta': None, 'tokens_por_dia': 500, 'tokens_por_dia_por_organizacao': 100})
         self.assertEqual(limites.ler(self.root), {**padroes, 'tokens_por_consulta': None, 'tokens_por_dia': 500, 'tokens_por_dia_por_organizacao': 100})
@@ -94,6 +96,16 @@ class LimitesTest(unittest.TestCase):
         (self.root / 'ajustes').mkdir()
         (self.root / 'ajustes/uso_diario.json').write_text(json.dumps({'dia': limites.hoje(), 'tokens': 'x'}), encoding='utf-8')
         self.assertEqual(limites.somar_dia(self.root, 5), 5)
+        # What the 03/12 power loss left (84 bytes of zeros), or a file that is not an object: the day restarts from zero,
+        # and says so in the server's log (Q5); after the next sum the counter is whole again and nothing is said.
+        for conteudo in (bytes(84), b'[1, 2]'):
+            with self.subTest(conteudo=conteudo[:8]):
+                (self.root / 'ajustes/uso_diario.json').write_bytes(conteudo)
+                with self.assertLogs('vlado.limites', 'WARNING') as avisos:
+                    self.assertEqual(limites.somar_dia(self.root, 3), 3)
+                self.assertIn('Contador de uso diário ilegível', avisos.output[0])
+                with self.assertNoLogs('vlado.limites', 'WARNING'):
+                    self.assertEqual(limites.somar_dia(self.root, 2), 5)
         # A counter from before the newsrooms (no "organizacoes") or with a damaged one goes on from its total.
         for organizacoes in (None, 'x', {'redacao-1': 'x', '': 3}):
             with self.subTest(organizacoes=organizacoes):
@@ -101,6 +113,20 @@ class LimitesTest(unittest.TestCase):
                 (self.root / 'ajustes/uso_diario.json').write_text(json.dumps(dados), encoding='utf-8')
                 self.assertEqual(limites.somar_dia(self.root, 5, 'redacao-1'), 12)
                 self.assertEqual(limites.dia_da_organizacao(self.root, 'redacao-1'), 5)
+
+    def test_quem_le_sem_a_trava_nao_avisa(self):
+        """R1 of the Coruja on eef3d86: a reader without the lock may catch the file in the middle of a rename on Windows; it
+        reads zero (as before) but the day does not restart, so it says nothing. Only the sum, under the lock, warns."""
+        (self.root / 'ajustes').mkdir()
+        (self.root / 'ajustes/uso_diario.json').write_bytes(bytes(84))
+        with self.assertNoLogs('vlado.limites', 'WARNING'):
+            self.assertEqual(limites.dia_da_organizacao(self.root, 'redacao-sintetica'), 0)
+            self.assertEqual(limites._total(self.root), 0)
+        with patch.object(Path, 'read_text', side_effect=PermissionError(13, 'negado (sintético)')), \
+                self.assertNoLogs('vlado.limites', 'WARNING'):
+            self.assertEqual(limites._total(self.root), 0)
+        with self.assertLogs('vlado.limites', 'WARNING'):
+            self.assertEqual(limites.somar_dia(self.root, 4), 4)
 
     def test_texto_e_argumentos_grandes_sao_truncados_com_aviso(self):
         curto = 'abc'
@@ -119,6 +145,11 @@ class LimitesConversaTest(unittest.TestCase):
         integracao.CodexIntegrationTest.setUp(self)
         config = json.loads((self.root / 'configuracao.json').read_text(encoding='utf-8'))
         escrever_json(self.root / 'configuracao.json', {**config, 'limites': {'tokens_por_consulta': 100, 'tokens_por_dia': 1000}})
+        # These tests count the turns' tokens exactly; the scope classifier (item 13) answers here with no usage.
+        from unittest import mock
+        sem_uso = mock.patch.object(integracao.FakeServer, 'uso_escopo', {})
+        sem_uso.start()
+        self.addCleanup(sem_uso.stop)
 
     start = integracao.CodexIntegrationTest.start
 

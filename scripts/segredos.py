@@ -19,7 +19,7 @@ import re
 import threading
 
 from cadastrar_documentos import _atomico
-from comum import trava_arquivo
+from comum import ler_json, trava_arquivo
 
 CHAVES_AMBIENTE = {'anthropic': 'ANTHROPIC_API_KEY', 'openai': 'OPENAI_API_KEY'}
 FORMATO = re.compile(r'[A-Za-z0-9_\-.]{20,300}')
@@ -56,7 +56,7 @@ def _ler(root: Path) -> dict:
     if not arquivo.is_file():
         return {}
     try:
-        dados = json.loads(arquivo.read_text(encoding='utf-8'))
+        dados = ler_json(arquivo, 'utf-8')  # read again while a save replaces it (Windows)
     except (OSError, ValueError) as exc:
         raise ValueError('O arquivo de chaves salvas está ilegível; salve a chave novamente.') from exc
     return {k: v for k, v in dados.items() if k in CHAVES_AMBIENTE and isinstance(v, str)} if isinstance(dados, dict) else {}
@@ -114,7 +114,7 @@ def _ler_redacoes(root: Path) -> dict:
     if not arquivo.is_file():
         return {}
     try:
-        dados = json.loads(arquivo.read_text(encoding='utf-8'))
+        dados = ler_json(arquivo, 'utf-8')  # read again while a save replaces it (Windows)
     except (OSError, ValueError):
         dados = None
     if not isinstance(dados, dict) or not all(_bem_formada(r, c) for r, c in dados.items()):
@@ -130,9 +130,10 @@ def _da_redacao(root: Path, provedor: str, redacao) -> str | None:
 def _gravar(root: Path, dados: dict, arquivo: Path | None = None) -> None:
     arquivo = arquivo or caminho(root)
     arquivo.parent.mkdir(parents=True, exist_ok=True)
-    _atomico(arquivo, (json.dumps(dados, indent=2) + '\n').encode('utf-8'))
+    # Born 0600 (A1 of the Tranca): the temporary file never holds the keys with a wider mode, not even during the fsync.
+    _atomico(arquivo, (json.dumps(dados, indent=2) + '\n').encode('utf-8'), modo=0o600)
     try:
-        os.chmod(arquivo, 0o600)  # best effort; Windows keeps the folder ACL
+        os.chmod(arquivo, 0o600)  # reinforcement only; Windows keeps the folder ACL
     except OSError:
         pass
 

@@ -336,6 +336,7 @@ Resolvedor `nenhum`. Toda operação age só sobre a conta da sessão. O id de o
 | `primeiro-uso-estado` | L | sim | sim | sim | sim | — | Primeiro uso (item 8, `CONTRATO_PRIMEIRO_USO.md`): o tour e o exemplo da própria conta, com as capacidades dela no exemplo. |
 | `primeiro-uso-tour` | A | sim | sim | sim | sim | — | Visto, pulado ou reiniciar, da própria conta. |
 | `exemplo-criar`, `exemplo-recriar` | E | sim | sim | sim | sim | — | O exemplo da própria conta, montado do pacote fixo; o convidado legado não tem exemplo. |
+| `travas-contagem` | L | sim | — | — | — | — | Travas da conversa (item 13, T5): a contagem de perguntas barradas por pessoa e motivo, só da própria redação, deste mês ou do anterior; sem texto, apuração, rodada nem hora. Os eventos ficam no volume `registro` (`registro/travas/AAAA-MM.jsonl`), fora do backup: a restauração não os toca, mas se perdem com o volume. |
 | `conta-fator-remover`\* | A | sim | sim | sim | sim | sim | Negada a quem tem o segundo fator obrigatório: hoje, dono e editor no modo `piloto` (403 `operacao_proibida`). No `local-contas`, onde o fator é opcional, todos removem, com a senha. |
 | `conta-sessoes`\* | L | sim | sim | sim | sim | sim | W08, regra 5. |
 | `conta-sessao-encerrar`\*, `conta-sessoes-encerrar-outras`\* | A | sim | sim | sim | sim | sim | Só sessões da própria conta. |
@@ -358,7 +359,7 @@ Resolvedor `nenhum`. Toda operação age só sobre a redação da sessão. O id 
 | `equipe-atividade`\* | L | sim | — | — | — | — | Acessos e ações de administração da redação, sem conteúdo (W09, regra 8). Não inclui `acesso_negado` (seção 4.3). |
 | `ia-config` | L | sim | — | — | — | — | No modo `piloto`: provedor, modelo e a chave da própria redação (presença e quatro últimos caracteres). |
 | `ia-config-salvar` | A | sim | — | — | — | — | No modo `piloto`: só grava ou remove a chave da própria redação, e pede a senha. Provedor e modelo da instalação são do operador. Nos modos locais, como hoje. |
-| `ambiente` | L | sim | — | sim | — | — | No modo `piloto`, sem caminhos do servidor. |
+| `ambiente` | L | sim | — | sim | — | — | No modo `piloto`, sem caminhos do servidor. `ferramentas_em_curso` (apuração, conversa e há quantos segundos, de cada consulta aos documentos que ainda roda; é o que segura um apagamento definitivo) vai só ao dono, e no modo `piloto` a ninguém: lá quem opera lê o registro do servidor. |
 | `codex-status` | L | sim | sim | sim | sim | sim | Estado da conexão com o provedor; não leva dado de redação. |
 | `codex-desligar` | A | sim | — | — | — | — | Só nos modos locais. No `piloto`, recusado a todos (`servico_nao_encerravel`), como hoje. |
 
@@ -390,6 +391,7 @@ Resolvedor `caso` em todas.
 | `original` | B | sim | sim | sim | sim | — |
 | `fontes-web-listar`, `fontes-web-abrir` | L | sim | sim | sim | sim | — |
 | `fontes-web-capturar` | E | sim | — | — | — | — |
+| `fontes-web-sites` | E | sim | — | — | — | — |
 
 ### 5.8 Conversa com os documentos
 
@@ -709,7 +711,7 @@ As duas decisões foram tomadas em 19/11/2026, quando todo administrador via e p
 - O risco de S2 é o conteúdo de um site externo levar texto que a pessoa não vê e o modelo lê. Ele não depende de confiança entre contas.
 - A captura continua sendo ação de uma pessoa, com endereço dado por ela, e fica com o dono no lançamento (seção 2.4). Um repórter mal-intencionado já pode pôr texto escondido num PDF que ele mesmo envia; a captura não lhe dá poder novo.
 - O efeito fica preso à apuração em que a captura entrou.
-- A condição da decisão original continua: se as capturas passarem a alimentar o modelo sem leitura humana, S2 é revista. A varredura "contém texto que parece instrução para IA" da Onda 4 (item 13, camada d) reduz o risco restante.
+- A condição da decisão original continua: se as capturas passarem a alimentar o modelo sem leitura humana, S2 é revista. Uma versão anterior deste contrato contava com a varredura "contém texto que parece instrução para IA" (parte da camada d do item 13) para reduzir o risco restante; a varredura saiu do lançamento, e a delimitação dos documentos ficou (P69, 29/11/2026), e S2 foi mantida sem ela (P73): o risco restante fica sem essa redução.
 - Reabrir S2 quando a captura for liberada a repórteres, depois do lançamento.
 
 **S6, `innerHTML` do editor de notas. Recomendação: manter a exceção, com condições novas, conferidas antes do portão da Onda 2.**

@@ -510,6 +510,26 @@ class TravessiaTest(cenario.DuasRedacoes):
         self.assertNotIn('python', corpo)
         self.assertNotIn(str(self.root), bruto.decode('utf-8'))
 
+    def test_ferramenta_em_curso_nao_vai_ao_ambiente_de_nenhuma_redacao(self):
+        """As chamadas de ferramenta ainda em curso (conversa e há quantos segundos) são de quem opera a Mesa, que no
+        serviço hospedado as lê no registro do servidor: aqui toda redação alcança ``ambiente``."""
+        import time
+        da_beta, da_alfa = self.conversas['equipe', 'beta'], self.conversas['equipe', 'alpha']
+        for chave in ((cenario.CASO_B, da_beta), ('alpha', da_alfa)):
+            self.manager.ferramentas[chave] = [time.monotonic() - 90]
+            self.addCleanup(self.manager.ferramentas.pop, chave, None)
+        self.assertEqual({f['conversa'] for f in self.manager.ferramentas_em_curso()}, {da_beta, da_alfa})
+        for quem in ('dono', 'reporter', 'dono_b', 'reporter_b'):
+            status, corpo, bruto = self.post(quem, 'ambiente', {})
+            self.assertEqual(status, 200, quem)
+            self.assertNotIn('ferramentas_em_curso', corpo, quem)
+            for conversa in (da_beta, da_alfa):  # not even the own newsroom's: nobody here restarts the Mesa
+                self.assertNotIn(conversa, bruto.decode('utf-8'), quem)
+        # The second lock, alone: the gate drops it even if a route put it there.
+        cheia = {'pronto': True, 'python': 'C:/x/python.exe', 'ferramentas_em_curso': [{'conversa': da_beta, 'segundos': 90}]}
+        self.assertEqual(autorizacao.filtrar(self.root, 'piloto', {'papel': 'dono', 'casos': ()}, 'ambiente', cheia),
+                         {'pronto': True})
+
     # --- invariantes -----------------------------------------------------------------------------
 
     def test_fora_do_modo_local_ninguem_tem_todas_as_apuracoes(self):

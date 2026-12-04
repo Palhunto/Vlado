@@ -17,10 +17,11 @@ import re
 import shutil
 import sys
 import tempfile
-import time
 import uuid
 
 from comum import ROOT, arquivos_do_corpus, dentro, escrever_json, ler_json, sha256, pasta_preparacao
+# The durable write lives in comum since escrever_json uses it too (R3 of the Coruja on eef3d86); the old name stays here.
+from comum import gravar_atomico as _atomico  # noqa: E402,F401
 from criar_caso import EXTENSOES
 import ocr
 from extrair_office import EXTENSOES as EXTENSOES_OFFICE, EXTENSOES_MACRO, extrair_office, formato_office
@@ -41,26 +42,6 @@ def _trava(root, **opcoes):
     and its half-done staging removed. Options: ``espera``, ``operacao``, ``cancelar``.
     """
     return trava_cadastro.trava(root, **opcoes)
-
-
-def _atomico(path, content, tentativas=40):
-    """Publish a metadata file without exposing partial JSON."""
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
-        temp = Path(stream.name)
-        stream.write(content)
-    try:
-        # Windows refuses os.replace while another writer or an antivirus scan holds the
-        # destination for a moment; retry briefly instead of failing the whole operation.
-        for tentativa in range(max(1, tentativas)):
-            try:
-                os.replace(temp, path)
-                break
-            except PermissionError:
-                if tentativa >= tentativas - 1:
-                    raise
-                time.sleep(0.025)
-    finally:
-        temp.unlink(missing_ok=True)
 
 
 def _bytes(value):

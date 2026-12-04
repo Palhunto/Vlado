@@ -46,6 +46,7 @@ import rotas_evidencia
 import rotas_gestao
 import rotas_lai
 import rotas_primeiro_uso
+import rotas_travas
 import rotas_redacao
 import rotas_tabelas
 import rascunhos
@@ -132,7 +133,7 @@ OPERACOES_API = (*rotas_conversa.OPERACOES, *apuracao.OPERACOES, *apuracao.OPERA
                  *DILIGENCIAS_OPERACOES, *rotas_evidencia.OPERACOES, *rotas_tabelas.OPERACOES, *rotas_redacao.OPERACOES,
                  *rotas_lai.OPERACOES, *rotas_dossie.OPERACOES, *rascunhos.OPERACOES, *fontes_web.OPERACOES, *rotas_gestao.OPERACOES, 'sessao-sair',
                  *rotas_achados.OPERACOES, *CONSULTA_OPERACOES, *rotas_equipe.OPERACOES, *CONTA_PROPRIA,
-                 *rotas_primeiro_uso.OPERACOES)
+                 *rotas_primeiro_uso.OPERACOES, *rotas_travas.OPERACOES)
 registro_acesso.permitir_operacoes((*OPERACOES_API, *OPERACOES_PUBLICAS))  # SEG-02: o registro só aceita nomes que existem
 
 
@@ -387,6 +388,10 @@ class Servidor(ThreadingHTTPServer):
         self.modo = modo
         self.origem_publica = (origem or '').rstrip('/')
         self.root = Path(root).resolve()
+        try:  # W10 rule 7 is for new accounts: who already used the Mesa gets the example only by asking (Maestro, 03/12)
+            rotas_primeiro_uso.primeira_subida(self.root)
+        except Exception:  # noqa: BLE001 - never stops the start; the next start tries again
+            rotas_primeiro_uso.log.exception('Primeira subida do primeiro uso não registrada.')
         self.token = secrets.token_urlsafe(32)
         self.ambiente = diagnostico()
         self.cadastro_lock = trava_cadastro.TravaDaMesa()
@@ -431,8 +436,11 @@ class Servidor(ThreadingHTTPServer):
         # After encerrar() the threads already had their time: do not wait again. Otherwise the
         # queue's coordinator gets a few seconds, so nothing writes in casos/.fila after the close.
         encerrado = getattr(self, '_encerrado', False)
+        # The example's set-ups too (Sonda): told to stop between two steps, a few seconds to do it, then the close.
+        rotas_primeiro_uso.parar_montagens(self.root)
         self.fila.encerrar(0 if encerrado else PRAZO_FECHAR_FILA)
         self.conversas.close(prazo=0 if encerrado else None)
+        rotas_primeiro_uso.encerrar_montagens(self.root, 0 if encerrado else PRAZO_FECHAR_FILA)
         super().server_close()
 
     def pedir_encerramento(self):
@@ -451,6 +459,7 @@ class Servidor(ThreadingHTTPServer):
         """
         limite = time.monotonic() + prazo
         self._encerrado = True
+        rotas_primeiro_uso.parar_montagens(self.root)  # the example's set-ups stop at their next step
         trava_cadastro.encerrar(self.root)
         try:
             self.socket.close()
@@ -460,8 +469,9 @@ class Servidor(ThreadingHTTPServer):
         self.fila.encerrar(prazo=max(0.0, limite - time.monotonic()))
         self.conversas.close(prazo=max(0.0, limite - time.monotonic()))
         livre = trava_cadastro.aguardar_livre(self.root, max(0.0, limite - time.monotonic()))
+        montagens = rotas_primeiro_uso.encerrar_montagens(self.root, max(0.0, limite - time.monotonic()))
         # Then the answers of the requests that were running (a finished cadastro reaches the browser).
-        return self.requisicoes.aguardar(max(0.0, limite - time.monotonic())) and livre
+        return self.requisicoes.aguardar(max(0.0, limite - time.monotonic())) and livre and montagens
 
     @property
     def origin(self):
@@ -793,8 +803,12 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
             principal = self._principal()
             try:
                 autorizacao.conferir(self.server.root, self.server.modo, principal, 'GET:/api/catalogo', {})
-                self._json(200, autorizacao.filtrar(self.server.root, self.server.modo, principal, 'GET:/api/catalogo',
-                                                    catalogo(self.server.root)))
+                visivel = autorizacao.filtrar(self.server.root, self.server.modo, principal, 'GET:/api/catalogo',
+                                              catalogo(self.server.root))
+                # Item 8 (B1 da Coruja): a pílula do exemplo, só no exemplo da própria conta (modo local: a conta 'local').
+                self._json(200, rotas_documentos.marcar_exemplo(
+                    self.server.root, visivel, principal.get('conta') if self.server.com_contas else 'local',
+                    self.server.com_contas))
             except autorizacao.Recusa as recusa:
                 self._recusado(recusa, principal)
             except (ValueError, OSError, KeyError) as exc:
@@ -922,6 +936,8 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
                 result = self._cadastro_na_fila(operation, data, principal)
             elif operation in rotas_gestao.OPERACOES:
                 result = self._gestao(operation, data, principal, concedido)
+            elif operation in rotas_travas.OPERACOES:  # item 13, T5 (Viga, with the Maestro's consent)
+                result = rotas_travas.executar(self.server.root, principal, operation, data)
             elif operation in rotas_primeiro_uso.OPERACOES:  # item 8 (Viga, with the Maestro's consent)
                 result = rotas_primeiro_uso.executar(self.server.root, self.server.modo, principal, operation, data,
                                                      com_contas=self.server.com_contas, gerenciador=self.server.conversas)
@@ -1068,6 +1084,8 @@ def servir(server, prazo=PRAZO_ENCERRAMENTO):
               file=sys.stderr, flush=True)
     elif apagados['desfeitos'] or apagados['concluidos'] or apagados['ilegiveis']:
         print('Partida: apagamento definitivo interrompido retomado.', flush=True)
+    for aviso in apagamento.avisos_da_subida(server.root):
+        print(aviso, file=sys.stderr, flush=True)
     anteriores = {}
     if threading.current_thread() is threading.main_thread():
         for nome in ('SIGTERM', 'SIGBREAK'):

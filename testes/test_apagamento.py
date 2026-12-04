@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import threading
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from fixture_achados import Ambiente
@@ -22,6 +23,9 @@ class Gerenciador:
         self.lock = threading.RLock()
         self.contexts = {}
         self.loaded = set()
+
+    def ferramentas_em_curso(self, caso=None, conversa=None):
+        return []  # o gerenciador de verdade, com ferramenta em curso, está em test_apagamento_ferramenta
 
 
 class ApagamentoTest(unittest.TestCase):
@@ -180,6 +184,73 @@ class ApagamentoTest(unittest.TestCase):
         alc = apagamento.alcance(self.root, item['id'])
         self.assertNotIn('casos/.aviso_sigilo/alpha.json', alc['_entradas'])
         self.assertEqual(apagamento.apagar(self.root, item['id'], alc['confirmacao'], quem='gestor')['estado'], 'apagado')
+
+    def test_apagar_o_caso_leva_a_ficha_do_livro_de_registros_e_so_a_dele(self):
+        # The activation card of the book of records: one file by case outside its folder, like the notice of secrecy.
+        # Written here by hand, as livro_ativacao writes it (no id inside): that module arrives with the book.
+        fichas = self.root / 'casos/.livro'
+        for caso in ('alpha', 'beta'):
+            escrever_json(fichas / f'{caso}.json', {'formato': 1, 'ativado_em': '2026-01-01T00:00:00', 'por': 'caso_criado',
+                                                   'ativacao': {'n': 1, 'hash': 'a' * 64}, 'ponta': {'linhas': 1, 'hash': 'a' * 64}})
+        (fichas / '.ficha.tmp').write_bytes(b'{}')  # what a crash while writing a card leaves: a fixed name, of no case
+        item = self.lixo('caso')
+        alc = apagamento.alcance(self.root, item['id'])
+        self.assertEqual([r for r in alc['raizes'] if '.livro' in r], ['casos/.livro/alpha.json'])
+        self.assertEqual([e for e in alc['_entradas'] if '.livro' in e], ['casos/.livro/alpha.json'])
+        self.assertEqual(apagamento.apagar(self.root, item['id'], alc['confirmacao'], quem='gestor')['estado'], 'apagado')
+        self.assertEqual(sorted(p.name for p in fichas.iterdir()), ['.ficha.tmp', 'beta.json'])
+        self.assertFalse(apagamento.pendente(self.root, item))
+
+    def test_apagar_o_caso_sem_ficha_do_livro_segue_igual(self):
+        item = self.lixo('caso')
+        alc = apagamento.alcance(self.root, item['id'])
+        self.assertIn('casos/.livro/alpha.json', alc['raizes'])  # named by the id alone: nothing is read or created to list it
+        self.assertFalse([e for e in alc['_entradas'] if '.livro' in e])
+        self.assertEqual(apagamento.apagar(self.root, item['id'], alc['confirmacao'], quem='gestor')['estado'], 'apagado')
+        self.assertFalse((self.root / 'casos/.livro').exists())
+        self.assertFalse([linha for linha in (self.root / apagamento.REGISTRO_APAGAMENTOS).read_text(encoding='utf-8').splitlines()
+                          if '.livro' in linha], 'o registro do apagamento guarda contagens, nunca os caminhos')
+
+    def test_o_roteiro_manual_descreve_as_partes_da_quarentena_como_elas_ficam(self):
+        """R4 of the Coruja in 6d0a0a9. Step 3 of deploy/BACKUP.md is what a person follows with no manifest to read, and it
+        said that the part of ``casos`` that is a file is the notice of secrecy. With the book there are two files, and
+        whoever followed it put the card in the notice's place. Here: the quarantine of a real deletion, held before the
+        removal, against what the script says of each part."""
+        import rotas_documentos
+        rotas_documentos._gravar_confirmacao(self.root, 'alpha', 'abc123')
+        escrever_json(self.root / 'casos/.livro/alpha.json', {'formato': 1, 'ativado_em': '2026-01-01T00:00:00', 'por': 'caso_criado',
+                                                             'ativacao': {'n': 1, 'hash': 'a' * 64}, 'ponta': {'linhas': 1, 'hash': 'a' * 64}})
+        item = self.lixo('caso')
+        confirmacao = apagamento.alcance(self.root, item['id'])['confirmacao']
+        with mock.patch.object(apagamento, '_remover_quarentena', return_value=False):  # the parts stay where the deletion put them
+            apagamento.apagar(self.root, item['id'], confirmacao, quem='gestor')
+        partes = sorted((int(parte.name), volume, parte) for volume in ('casos', 'conversas', 'execucoes')
+                        for parte in (self.root / volume / apagamento.QUARENTENA / item['id']).iterdir())
+        self.assertEqual([(numero, volume) for numero, volume, _ in partes],
+                         [(0, 'casos'), (1, 'casos'), (2, 'casos'), (3, 'conversas'), (4, 'execucoes')])  # the script's example
+        aviso, ficha, pasta, conversa, rodadas = (parte for _, _, parte in partes)
+        self.assertTrue(aviso.is_file() and ficha.is_file() and pasta.is_dir())
+        # The two files are told apart by what is inside, never by the number; the card does not say its case.
+        self.assertEqual((ler_json(aviso)['caso'], set(ler_json(aviso)['contas'])), ('alpha', {'abc123'}))
+        self.assertEqual(set(ler_json(ficha)), {'formato', 'ativado_em', 'por', 'ativacao', 'ponta'})
+        self.assertNotIn('alpha', ficha.read_text(encoding='utf-8'))
+        self.assertFalse(set(ler_json(aviso)) & {'ativado_em', 'por', 'ativacao', 'ponta'})
+        # Where the script sends the person for the case, and for the place of each of the other parts.
+        self.assertEqual(ler_json(pasta / 'manifesto.json')['caso_id'], 'alpha')
+        self.assertEqual(ler_json(conversa / 'conversa.json')['id'], CHAT)
+        self.assertFalse((rodadas / 'registro.json').exists())  # the whole folder of the case, with the rounds inside
+        registro = ler_json(rodadas / 'R001/registro.json')
+        self.assertEqual((registro['caso_id'], registro['rodada']), ('alpha', 'R001'))
+        self.assertEqual([r['caso'] for r in apagamento._linhas_do_registro(self.root)[0] if r['item_id'] == item['id']], ['alpha'])
+        roteiro = (Path(__file__).resolve().parents[1] / 'deploy/BACKUP.md').read_text(encoding='utf-8')
+        passo = roteiro[roteiro.index('3. **Descubra o que é cada parte**'):roteiro.index('4. **Na dúvida, devolva.**')]
+        for apoio in apagamento.DE_APOIO:  # a support file that enters the deletion of a case enters the script too
+            self.assertIn(f'`{apoio}/<caso>.json`', passo, apoio)
+            self.assertIn(f'-> {apoio}/apuracao_x.json', passo, apoio)
+        for campo in ('caso', 'contas', 'ativado_em', 'por', 'ativacao', 'ponta', 'caso_id', 'item_id'):
+            self.assertIn(f'`{campo}`', passo, campo)
+        self.assertIn('**não diz a apuração**', passo)
+        self.assertIn('Nunca ponha um no lugar do outro', passo)
 
     def test_apagar_conversa_remove_pasta_e_rodadas_sem_afetar_o_caso(self):
         item = self.lixo('conversa', conversa=CHAT, rodadas=['R001'])

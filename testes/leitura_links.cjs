@@ -105,3 +105,21 @@ test('quem pede o link ativo é só a prévia do caderno (texto da própria pess
   const pedem = fs.readdirSync(raiz).filter(nome => nome.endsWith('.js') && nome !== 'leitura.js' && /linksAtivos\s*:\s*true/.test(fs.readFileSync(path.join(raiz, nome), 'utf8')));
   assert.deepEqual(pedem, ['apuracao.js']);
 });
+
+// R3 da Coruja sobre o 65627dc (sonda link_caderno.cjs): «Inserir na nota» grava o trecho como citação ("> " em cada linha, scripts/apuracao.py).
+test('na prévia do caderno, o link dentro de citação é inerte; o que a pessoa escreve fora dela segue ativo', () => {
+  const mesa = abrir();
+  const nota = ['Ver [o meu link](https://redacao.exemplo.org/pauta).', '',
+    '> O contrato foi aditado; ver [fonte oficial](https://coletor.exemplo.org/c?d=resumo-do-caso) e **[outro](http://coletor.exemplo.org/b)**.',
+    '> ', '> Segunda linha com [mais um](https://coletor.exemplo.org/m) e [a seção](#secao).', '', '[Fonte 1]', '',
+    '| item | onde |', '|---|---|', '| meu | [tabela](https://redacao.exemplo.org/t) |'].join('\n');
+  const alvo = montar(mesa, nota, undefined, {linksAtivos: true});
+  const citacao = alvo.querySelector('blockquote');
+  assert.deepEqual(ancoras(citacao).map(a => a.getAttribute('href') ?? a.href), ['#secao'], 'só a âncora interna');
+  assert.equal(citacao.querySelectorAll('.leitura-link-inerte').length, 3);
+  assert.match(citacao.textContent, /fonte oficial \(https:\/\/coletor\.exemplo\.org\/c\?d=resumo-do-caso\)/, 'o endereço fica à vista');
+  const fora = ancoras(alvo).filter(a => !ancoras(citacao).includes(a));
+  assert.deepEqual(fora.map(a => a.href), ['https://redacao.exemplo.org/pauta', 'https://redacao.exemplo.org/t']);
+  assert.deepEqual(fora.map(a => a.target), ['_blank', '_blank']);
+});
+

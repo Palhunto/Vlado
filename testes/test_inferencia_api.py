@@ -6,12 +6,17 @@ import queue
 import sys
 import tempfile
 import threading
+import random
+import time
+import re
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import comum  # noqa: E402
 from comum import escrever_json
 from inferencia_api import ErroIA, Resposta, ServidorAPI, ler_inferencia, seguro
+import inferencia_api  # noqa: E402
 
 TOOLS = [{'type': 'function', 'name': 'consultar_acervo', 'description': 'Ferramenta sintética.',
           'inputSchema': {'type': 'object', 'properties': {'acao': {'type': 'string'}}, 'required': ['acao']}}]
@@ -246,6 +251,44 @@ class ImagensTest(Base):
 
 
 class PersistenciaTest(Base):
+    def test_etapa_aceita_no_meio_do_turno_ja_tem_copia_do_historico(self):
+        """N4 (Coruja on 896375d): the backend answers the delivery with ``fecho``. Before the turn ends (here, before the
+        next call is answered), the history up to that answer is on the disk with its durable copy, the call of the
+        same answer not run yet closed as an interrupted turn closes it; a resume from the copy is a valid history."""
+        entrega = {'id': 'call-1', 'nome': 'consultar_acervo', 'argumentos': {'acao': 'guardar'}}
+        outra = {'id': 'call-2', 'nome': 'consultar_acervo', 'argumentos': {'acao': 'listar'}}
+        self.provedor.roteiro = [Resposta('', (entrega, outra), {}, 'm'), Resposta('Fim.', (), {}, 'm')]
+        thread = self.iniciar_thread()
+        self.turno(thread)
+        pedido = self.proxima('item/tool/call')
+        self.servidor.send({'id': pedido['id'], 'result': {'success': True, 'fecho': True, 'contentItems': [
+            {'type': 'inputText', 'text': 'etapa_validada'}]}})
+        segundo = self.proxima('item/tool/call')  # the turn is still running
+        arquivo = self.workspace.parent / 'api_historico.json'
+        copia = comum.copia_de_fecho(arquivo)
+        self.assertTrue(copia.is_file())
+        self.assertEqual(copia.read_bytes(), arquivo.read_bytes())
+        mensagens = json.loads(copia.read_text(encoding='utf-8'))['mensagens']
+        self.assertEqual([m.get('texto') for m in mensagens if m.get('papel') == 'ferramenta'],
+                         ['etapa_validada', 'Chamada não executada: turno interrompido.'])
+        self.servidor.send({'id': segundo['id'], 'result': {'success': True, 'contentItems': [
+            {'type': 'inputText', 'text': 'lista'}]}})
+        self.proxima('turn/completed')
+        final = json.loads(arquivo.read_text(encoding='utf-8'))['mensagens']
+        self.assertEqual([m.get('texto') for m in final if m.get('papel') == 'ferramenta'], ['etapa_validada', 'lista'])
+
+    def test_resposta_sem_fecho_nao_grava_copia_no_meio_do_turno(self):
+        chamada = {'id': 'call-1', 'nome': 'consultar_acervo', 'argumentos': {'acao': 'listar'}}
+        self.provedor.roteiro = [Resposta('', (chamada, dict(chamada, id='call-2')), {}, 'm'), Resposta('Fim.', (), {}, 'm')]
+        thread = self.iniciar_thread()
+        self.turno(thread)
+        pedido = self.proxima('item/tool/call')
+        self.servidor.send({'id': pedido['id'], 'result': {'success': True, 'contentItems': []}})
+        segundo = self.proxima('item/tool/call')
+        self.assertFalse(comum.copia_de_fecho(self.workspace.parent / 'api_historico.json').exists())
+        self.servidor.send({'id': segundo['id'], 'result': {'success': True, 'contentItems': []}})
+        self.proxima('turn/completed')
+
     def test_historico_persiste_sem_imagens_e_e_retomado_por_outro_processo(self):
         chamada = {'id': 'call-9', 'nome': 'consultar_acervo', 'argumentos': {'acao': 'imagem'}}
         self.provedor.roteiro = [Resposta('', (chamada,), {}, 'm'), Resposta('Primeira.', (), {}, 'm')]
@@ -385,6 +428,43 @@ class RobustezTest(Base):
         with self.assertRaisesRegex(ErroIA, 'nova conversa'):
             self.servidor.call('thread/resume', {'threadId': 'c' * 32, 'cwd': str(self.workspace),
                                'model': 'gpt-5.6-sol', 'developerInstructions': ''})
+
+
+class SeguroLinearTest(unittest.TestCase):
+    """N1 of the Coruja: the masked key and the JWT of ``seguro`` in a linear form, with the same matches as before."""
+    VELHA_MASCARA = re.compile(r'[\w\-]*(?:\*{3,}|\u2022{3,})[\w\-]*')
+    VELHO_JWT = re.compile(r'eyJ[\w-]+\.[\w-]+\.[\w-]+')
+    PEDACOS = ['a', 'b', '_', '-', 'é', '1', '*', '**', '***', '\u2022', '\u2022\u2022\u2022', ' ', '.', '..', 'eyJ', 'ey',
+               'J', 'sk-', '\n', ':']
+
+    def test_as_mesmas_trocas_da_forma_anterior(self):
+        """Seeded random texts built to hit the edges (runs, short and long masks, both kinds, a mask right after a
+        match, 'eyJ' repeated in a run). 300 thousand were compared once (0 differences); here a sample, every run."""
+        sorteio = random.Random(3)
+        for _ in range(30_000):
+            texto = ''.join(sorteio.choice(self.PEDACOS) for _ in range(sorteio.randint(0, 30)))
+            self.assertEqual(inferencia_api.MASCARA.sub('X', texto), self.VELHA_MASCARA.sub('X', texto), repr(texto))
+            self.assertEqual(inferencia_api.TOKEN_JWT.sub(r'\1T', texto), self.VELHO_JWT.sub('T', texto), repr(texto))
+        for texto in ('a***b\u2022\u2022\u2022c', 'chave sk-proj-****wxyz.', 'xeyJabc.def.ghi fim', 'eyJeyJa.b.c', 'ab**cd***ef'):
+            self.assertEqual(inferencia_api.MASCARA.sub('X', texto), self.VELHA_MASCARA.sub('X', texto), texto)
+            self.assertEqual(inferencia_api.TOKEN_JWT.sub(r'\1T', texto), self.VELHO_JWT.sub('T', texto), texto)
+
+    def test_texto_longo_sem_espaco_e_linear(self):
+        """What took seconds for 16 thousand characters: 100 thousand, each hostile form, in less than 2 s (N5 of the Coruja
+        on d3506e2: 100 thousand keep the clock far from a slow machine's noise and still catch the quadratic form)."""
+        for hostil in ('a' * 100_000, 'eyJ' * 33_334, 'a*' * 50_000, 'eyJa.' * 20_000, 'sk-' + '..a' * 33_333,
+                       'api_key:' * 12_500):
+            inicio = time.perf_counter()
+            saida = inferencia_api.seguro(hostil)
+            self.assertLess(time.perf_counter() - inicio, 2.0, hostil[:12])
+            self.assertLessEqual(len(saida), 4000)
+
+    def test_o_que_era_omitido_segue_omitido(self):
+        jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJh'
+        self.assertEqual(inferencia_api.seguro(f'token {jwt} fim'), 'token [token omitido] fim')
+        self.assertEqual(inferencia_api.seguro(f'xx{jwt}'), 'xx[token omitido]')
+        self.assertEqual(inferencia_api.seguro('Incorrect API key provided: ab-****wxyz.'),
+                         'Incorrect API key provided: [credencial omitida].')
 
 
 if __name__ == '__main__':

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import logging
 from pathlib import Path
 import sqlite3
 import threading
@@ -17,12 +18,17 @@ import threading
 from cadastrar_documentos import _atomico
 from comum import ler_json, trava_arquivo
 
+log = logging.getLogger('vlado.limites')
+
 # tokens_por_dia is the installation's total; tokens_por_dia_por_organizacao, each newsroom's (null: none
 # of its own, only the total). Its value for a pilot with several newsrooms is the operator's to set.
 PADROES = {'tokens_por_consulta': 3_000_000, 'tokens_por_dia': 30_000_000, 'tokens_por_dia_por_organizacao': None,
            # Documentos por apuração (PROD-05): o padrão da instalação e, redação por redação, o que o operador ajusta ({"<id da redação>": n}). O dono da
            # redação não aumenta o próprio limite: o ajuste é do operador, em configuracao.json.
-           'documentos_por_apuracao': 200, 'documentos_por_apuracao_por_organizacao': {}}
+           'documentos_por_apuracao': 200, 'documentos_por_apuracao_por_organizacao': {},
+           # Travas da conversa, camada b (item 13): o ritmo por conta (perguntas aceitas na janela) e o teto de
+           # complementos por conversa. O operador ajusta em configuracao.json ("limites").
+           'perguntas_por_janela': 6, 'janela_de_perguntas_segundos': 300, 'complementos_por_conversa': 40}
 PADRAO_DE_DOCUMENTOS = 200
 # Bytes of the canonical JSON of a draft's fields, per draft and summed over every open draft of a case.
 RASCUNHOS = {'bytes_por_rascunho': 1024 * 1024, 'bytes_rascunhos_por_caso': 16 * 1024 * 1024,
@@ -104,17 +110,25 @@ def _contagem(valor) -> int:
     return valor if type(valor) is int and valor >= 0 else 0
 
 
-def _hoje(root: Path) -> dict:
-    """Today's counter: {'tokens': installation total, 'organizacoes': {organization: tokens}}."""
+def _hoje(root: Path, avisar: bool = False) -> dict:
+    """Today's counter: {'tokens': installation total, 'organizacoes': {organization: tokens}}. ``avisar``: only inside the sum,
+    under the lock, where an unreadable counter really restarts from zero; a reader without the lock may catch the file in the
+    middle of a rename on Windows and the next sum reads it whole (R1 of the Coruja on eef3d86: 484 false warnings under load)."""
     arquivo = _arquivo(root)
     vazio = {'tokens': 0, 'organizacoes': {}}
     if not arquivo.is_file():
         return vazio
     try:
-        dados = json.loads(arquivo.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return vazio  # a damaged counter must not block the installation; it restarts from zero
-    if not isinstance(dados, dict) or dados.get('dia') != hoje():
+        dados = ler_json(arquivo, 'utf-8')  # read again while another write replaces it (Windows)
+    except (OSError, ValueError) as exc:
+        dados, defeito = None, exc
+    else:
+        defeito = None if isinstance(dados, dict) else 'não é um objeto'
+    if defeito is not None:  # a damaged counter must not block the installation; it restarts from zero, and says so
+        if avisar:
+            log.warning('Contador de uso diário ilegível (%s): o dia recomeça do zero na próxima soma.', defeito)
+        return vazio
+    if dados.get('dia') != hoje():
         return vazio
     organizacoes = dados.get('organizacoes')
     organizacoes = {k: _contagem(v) for k, v in organizacoes.items() if isinstance(k, str) and k} \
@@ -137,7 +151,7 @@ def somar_dia(root: Path, tokens: int, organizacao: str | None = None, *, instal
     ``instalacao=False``: a call paid with the newsroom's own key (P40): it counts in its newsroom's day, not in the
     installation's total, which the service pays."""
     with _TRAVA, trava_arquivo(_arquivo(root)):
-        atual, somar = _hoje(root), max(0, int(tokens))
+        atual, somar = _hoje(root, avisar=True), max(0, int(tokens))
         if instalacao:
             atual['tokens'] += somar
         if isinstance(organizacao, str) and organizacao:

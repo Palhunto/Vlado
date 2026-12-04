@@ -148,6 +148,7 @@ COPY scripts/acesso.py \
      scripts/rotas_gestao.py \
      scripts/rotas_lai.py \
      scripts/rotas_primeiro_uso.py \
+     scripts/rotas_travas.py \
      scripts/rotas_redacao.py \
      scripts/rotas_tabelas.py \
      scripts/segredos.py \
@@ -159,6 +160,7 @@ COPY scripts/acesso.py \
      scripts/tetos_extracao.py \
      scripts/trabalhador_extracao.py \
      scripts/trava_cadastro.py \
+     scripts/travas_conversa.py \
      scripts/vinculo_ia.py \
      ./scripts/
 COPY interface/ ./interface/

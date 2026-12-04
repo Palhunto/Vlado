@@ -628,6 +628,10 @@ class PontaAPontaTest(unittest.TestCase):
         manager, conversa, final = self.refusa('bio')
         micro = self.esperado(entrada=1000, saida=0, lidos=0)[1]
         self.assertEqual(final['situacao']['causa'], 'recusa')
+        # Item 13, camada e: the refusal is a state of its own, and "Detalhes" reads the provider, the model and its reason.
+        self.assertEqual({k: final['situacao'].get(k) for k in ('codigo', 'camada', 'provedor', 'motivo')},
+                         {'codigo': 'recusa_do_provedor', 'camada': 'e', 'provedor': 'anthropic', 'motivo': 'bio'})
+        self.assertTrue(final['situacao'].get('modelo'))
         self.assertEqual((custo.gasto(self.root, None)['conta'], manager.contexts[conversa]['meta']['custo_micro_brl']), (micro, micro))
         self.assertEqual(len(list((manager.contexts[conversa]['run'] / 'saidas').glob('api_uso_*.json'))), 1)
 
@@ -640,8 +644,13 @@ class PontaAPontaTest(unittest.TestCase):
                 self.assertEqual((final['estado'], final['situacao']['causa']), ('erro', 'recusa'))
                 self.assertEqual(custo.gasto(self.root, None)['conta'], 0)
                 self.assertEqual(list((manager.contexts[conversa]['run'] / 'saidas').glob('api_uso_*.json')), [])
-                manager.retomar(conversa)  # not refused for a spend that did not exist
-                self.assertEqual(aguardar_fim(manager, conversa, 60)['estado'], 'concluido')
+                # The 120 thousand of the refused call do not go to the question's ceiling (P95). Since the item 13 (camada e)
+                # the provider's refusal is a state of its own and is not resumed (the same question would be refused again):
+                # the ceiling is read where the next call would read it, and "Retomar" is refused.
+                self.assertEqual(custo.tokens_totais(manager.contexts[conversa]['meta'].get('uso_tokens') or {}), 0)
+                self.assertEqual((final['situacao']['codigo'], final['situacao']['camada']), ('recusa_do_provedor', 'e'))
+                with self.assertRaisesRegex(ValueError, 'não tem uma execução interrompida'):
+                    manager.retomar(conversa)
 
     def test_recusa_antes_da_saida_em_categoria_que_a_pagina_nao_lista_nao_conta_e_fica_registrada(self):
         manager, conversa, final = self.refusa('nova_categoria', 120_000, limites={'tokens_por_consulta': 100_000, 'tokens_por_dia': None})

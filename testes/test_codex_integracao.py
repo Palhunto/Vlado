@@ -24,6 +24,8 @@ class FakeServer:
     authenticated = True
     closed = False
     modelo = 'modelo-informado-fixture'
+    escopo = 'apuracao'  # what the simulated scope classifier answers (item 13)
+    uso_escopo = {'entrada': 120, 'saida': 2}  # its usage, billed like any call
 
     def __init__(self, root, callback):
         self.callback = callback
@@ -49,6 +51,8 @@ class FakeServer:
         if method == 'turn/interrupt':
             self.emit('turn/completed', {'turn': {'id': params['turnId'], 'status': 'interrupted'}})
             return {}
+        if method == 'scope/classify':  # item 13, camada c: the scope classifier, simulated (escopo set by the test)
+            return {'texto': self.escopo, 'modelo': 'claude-haiku-5-5', 'uso': dict(self.uso_escopo)}
         raise AssertionError(method)
 
     def emit(self, method, params=None, request=None):
@@ -245,6 +249,26 @@ class CodexIntegrationTest(unittest.TestCase):
         self.assertEqual(self.manager.eventos(identifier)['conversa']['estado'], 'executando')
         self.manager.cancelar(identifier)
 
+    def test_conversa_nova_tem_copia_de_fecho_desde_a_primeira_gravacao(self):
+        """R2 (Coruja on 896375d): the new conversation's copy is written right after its first save, before the freeze
+        (which may wait for the registration lock); a power loss in that window brings it back instead of leaving it
+        'danificada' for good."""
+        import threading
+        from unittest import mock
+        import codex_apuracao
+        import comum
+        segura = threading.Event()
+        self.addCleanup(segura.set)
+        with mock.patch.object(Conversas, '_run', lambda manager, ident, pergunta: segura.wait(30)):  # never freezes
+            identifier = self.manager.perguntar({'caso': 'alpha', 'pergunta': 'Pergunta técnica sintética.'})['conversa']
+            conversa = self.manager._path(identifier) / 'conversa.json'
+            esperar(lambda: comum.copia_de_fecho(conversa).is_file())
+            self.assertEqual(json.loads(comum.copia_de_fecho(conversa).read_text(encoding='utf-8'))['estado'], 'preparando')
+            conversa.write_bytes(b'\x00' * conversa.stat().st_size)  # the power loss
+            meta, recuperada = codex_apuracao.ler_conversa(conversa.parent)
+        self.assertTrue(recuperada)
+        self.assertEqual((meta['id'], meta['caso']), (identifier, 'alpha'))
+
     def test_falha_ao_gravar_uso_vira_aviso_e_mantem_totais(self):
         identifier = self.start()
         run = self.manager.contexts[identifier]['run']
@@ -278,6 +302,8 @@ class CodexIntegrationTest(unittest.TestCase):
         self.assertEqual((primeiro['modelo'], primeiro['uso']['entrada']), ('modelo-datado-fixture', 100))
         self.assertEqual(self.manager.contexts[identifier]['meta']['uso_tokens'],
                          {'entrada': 150, 'saida': 20, 'cache_leitura': 10})
+        # R1 (Coruja on 896375d): the frozen round counts its records, so a reload after a power loss sums the lost ones
+        self.assertEqual(self.manager.contexts[identifier]['meta']['usos_contados'], {run.name: 2})
         self.assertTrue(any(e['tipo'] == 'uso' for e in self.manager.eventos(identifier)['eventos']))
         self.finish()
         record = json.loads((run / 'saidas/codex_execucao.json').read_text(encoding='utf-8'))

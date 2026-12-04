@@ -6,10 +6,13 @@ import hashlib
 import json
 import re
 
+import comum
 from comum import dentro, escrever_json, ler_json, sha256
 from cadastrar_documentos import _atomico, _bytes
-from registros_achados import (publicar, carregar, validar, COM_BRIEFING, TITULOS_FORA_DO_BRIEFING,
-                               citado_na_lista, secao_fora_do_briefing)
+from registros_achados import (publicar, carregar, validar, COM_BRIEFING, LIMITE_NA_RECUSA, TITULOS_FORA_DO_BRIEFING,
+                               citado_na_lista, recibo, secao_fora_do_briefing,
+                               ENCOLHE_PRIMEIRO, ENCOLHE_POR_ULTIMO, Falta, enumerar, falta, falta_das_marcas_recusadas,
+                               faltas_de_marcas, juntar, marca, par, pares_sustentados)
 import conferencia_briefing
 import indice_achados
 import instrucoes_mesa
@@ -120,6 +123,19 @@ def texto(value, label):
     return value
 
 
+def falta_sem_leitura(citacoes, etapa):
+    """The refusal part for [fonte:…] without a reading registered in this round: the first 16 characters of a reference,
+    or that it is out of the form, never the whole of what the model wrote. The synthesis keeps its words (the ruler's
+    'fonte' refusal); any other stage says "A entrega" and, before the evidences exist, no referencias_por_evidencia."""
+    escritas = (f'[fonte:{c[:16]}...]' if re.fullmatch(r'[0-9a-f]+', c) else '[fonte:...] fora da forma' for c in citacoes)
+    if etapa == 'sintese':
+        return falta(lambda a: f'Síntese contém referência sem leitura registrada nesta rodada: {a}. Use só as '
+                               'referências devolvidas pela ferramenta nesta rodada (referencias_por_evidencia).',
+                     escritas, vezes=(ENCOLHE_PRIMEIRO,))
+    return falta(lambda a: f'A entrega contém referência sem leitura registrada nesta rodada: {a}. Use só as referências '
+                           'devolvidas pela ferramenta nesta rodada.', escritas, vezes=(ENCOLHE_PRIMEIRO,))
+
+
 REVISAO_DA_ETAPA = {'geracao_inicial': 'r1_busca', 'revisao': 'r2_revisao', 'sintese': 'r3_sintese'}
 CONTINUIDADE = ('CONTINUIDADE AUTORIZADA: esta rodada incorpora documentos novos na mesma conversa. '
     'Priorize a leitura e o confronto dos documentos novos. Reexamine conclusões e pendências '
@@ -154,12 +170,29 @@ class Fluxo:
         self.comparativo_recibo = None
         self.state_path = run / 'saidas/codex_fluxo_estado.json'
 
-    def checkpoint(self, state='executando'):
-        _atomico(self.state_path, _bytes({'esquema': 1, 'estado': state,
+    def checkpoint(self, state='executando', fecho=False):
+        """The flow's state, a CORRENTE file (comum). ``fecho``: a closing point (a stage accepted, the publication): the
+        stage's new files reach the disk first, then the state's durable copy that says it was accepted."""
+        if not fecho:
+            self._gravar_estado(state)
+            return
+        with comum.trava_de_fecho(self.run):  # N2: never crossed by the conversation's closing point of the same round
+            comum.fechar(self.run)
+            conversa = self.meta.get('id')
+            if isinstance(conversa, str) and re.fullmatch(r'[a-f0-9]{32}', conversa):
+                # N1 (Coruja on 896375d): the stage's reads are in the conversation's events, from which the resume rebuilds
+                # its references; they reach the disk before the copy that says the stage was accepted.
+                comum.sincronizar(dentro(self.root, f'conversas/{conversa}/eventos.jsonl'))
+            comum.gravar_fecho(self.state_path, self._gravar_estado(state))
+
+    def _gravar_estado(self, state):
+        conteudo = _bytes({'esquema': 1, 'estado': state,
             'caso': self.meta['caso'], 'rodada': self.meta['rodada'],
             'etapa': self.stage, 'tentativa': self.attempt, 'etapas': self.accepted,
             'ultima_falha': self.last_error, 'publicacao': self.publication,
-            'referencias_por_evidencia': self.evidence_refs}))
+            'referencias_por_evidencia': self.evidence_refs})
+        _atomico(self.state_path, conteudo, classe=comum.CORRENTE)
+        return conteudo
 
     def restaurar(self):
         """Reload accepted stages and canonical revisions from disk after a restart; True when a checkpoint existed.
@@ -168,7 +201,14 @@ class Fluxo:
         tail is redone instead of trusted."""
         if not self.state_path.is_file():
             return False
-        saved = ler_json(self.state_path)
+        try:  # damaged by a power loss: its last closing copy (comum.ler_corrente)
+            saved, _ = comum.ler_corrente(self.state_path)
+        except comum.Danificado:
+            # Nothing was closed: no stage was accepted on the disk, so none is trusted (the published-revision check below
+            # still refuses what cannot be redone).
+            comum.log_gravacao.warning('Estado do fluxo de %s danificado e sem fecho: a rodada recomeça da primeira etapa.',
+                                       self.meta['rodada'])
+            saved = {'caso': self.meta['caso'], 'rodada': self.meta['rodada'], 'etapas': {}}
         if saved.get('caso') != self.meta['caso'] or saved.get('rodada') != self.meta['rodada']:
             raise ValueError('Estado do fluxo pertence a outra rodada.')
         accepted = {}
@@ -316,10 +356,15 @@ class Fluxo:
         path = dentro(self.run, relative)
         if path.exists():
             if sha256(path) != digest:
-                raise ValueError('Artefato existente divergente; sobrescrita recusada.')
+                if not comum.danificado(path.read_bytes()):
+                    raise ValueError('Artefato existente divergente; sobrescrita recusada.')
+                # N3 (Coruja on 896375d): zeroed by a power loss (NOVO: its data never reached the disk). Its name is the
+                # hash of its content, so the same delivery, redone, puts back exactly what it was; anything else is refused.
+                comum.gravar_atomico(path, content.encode('utf-8'), classe=comum.NOVO)
         else:
             with path.open('x', encoding='utf-8', newline='\n') as stream:
                 stream.write(content)
+            comum.pendente_de_fecho(path)  # NOVO: reaches the disk at the stage's closing point, before the state says accepted
         return {'arquivo': relative, 'sha256': digest}
 
     def add_artifact(self, data, label, kind, content, event):
@@ -475,7 +520,7 @@ class Fluxo:
         receipt = self.publish(data)
         self.data, self.receipt, self.evidence_refs, self.ids = data, receipt, ref_map, ids
 
-    def synthesis(self, payload):
+    def synthesis(self, payload, fontes_desconhecidas=()):
         data = deepcopy(self.data)
         data.update(revisao='r3_sintese', anterior={'revisao': self.data['revisao'],
                     'registros_sha256': self.receipt['manifesto']['registros_sha256']})
@@ -490,53 +535,94 @@ class Fluxo:
         decisions = payload.get('destinos')
         if (not isinstance(decisions, list) or len(decisions) != len(claims)
                 or {d.get('achado_id') for d in decisions} != set(claims)):
-            raise ValueError('Inclua exatamente um destino para cada achado.')
+            raise ValueError(f'Inclua exatamente um destino para cada achado: {enumerar(claims)}.')
         content = payload['texto']
         citations = re.findall(r'\[fonte:([^\]\n]+)\]', content)
-        if not set(citations) <= self.references.keys():
-            raise ValueError('Síntese contém referência sem leitura registrada nesta rodada.')
+        # From here on every refusal the model can correct is collected and sent at once: each one costs a call.
+        faltas = []
+        sem_leitura = [c for c in citations if c not in self.references]
+        # Item 13, camada e (B1 of the Coruja on f826f90): one the conversation does not know elsewhere in the delivery (a
+        # destination, a candidate) is named in the same part, so nothing of this delivery is published.
+        citadas = {c.strip() for c in citations}
+        sem_leitura += [c for c in fontes_desconhecidas if c not in citadas]
+        if sem_leitura:
+            faltas.append(falta_sem_leitura(sem_leitura, 'sintese'))
         event = self.provenance('sintese')
         # 'fora_do_briefing' (P48): supported, but listed after the main text instead of cited in it.
         included = any(d.get('destino') in COM_BRIEFING for d in decisions)
         lista = secao_fora_do_briefing(content)[1]
         listed_citations = set(re.findall(r'\[fonte:([^\]\n]+)\]', lista or ''))
         artifact = self.add_artifact(data, 'briefing', 'briefing' if included else 'insuficiencia', content, event)
+        nao_sustentados, sem_citacao, com_marca, sem_secao, fora_da_lista, sem_citacao_na_lista = [], [], [], [], [], []
+        recusados = set()  # (finding, version, briefing) whose destination this answer refuses: its mark does not count (R2)
         for decision in decisions:
             claim = claims[decision['achado_id']]
             version = claim['versoes'][-1]['versao']
             kind = decision.get('destino')
             if kind not in ('incluido', 'fora_do_briefing', 'pendencia', 'retirado'):
-                raise ValueError('Destino inválido.')
+                raise ValueError(f'Destino inválido em {claim["id"]}: use incluido, fora_do_briefing, pendencia ou retirado.')
             entries = [(i + 1, r) for i, r in enumerate(data['revisoes_assistidas'])
                        if (r['achado_id'], r['versao']) == (claim['id'], version)]
             support = entries[-1] if entries else None
             if kind in COM_BRIEFING:
+                chave = (claim['id'], version)
+                links = [v['evidencia_id'] for v in data['vinculos']
+                         if (v['achado_id'], v['versao'], v['papel']) == (*chave, 'suporte')]
+                supported = {self.evidence_refs[e] for e in links}
+                com_suporte = f'{par(chave)} (evidências de suporte: {enumerar(links)})'
                 if not support or support[1]['suporte'] != 'sustentado':
-                    raise ValueError('A síntese só pode incluir a redação com última revisão sustentado'
-                                     + (' (também na lista fora do briefing).' if kind != 'incluido' else '.'))
-                supported = {self.evidence_refs[v['evidencia_id']] for v in data['vinculos']
-                    if (v['achado_id'], v['versao'], v['papel']) == (claim['id'], version, 'suporte')}
-                if kind == 'incluido' and not supported.intersection(citations):
-                    raise ValueError('Incluído sem citação de sua evidência de suporte na síntese.')
-                if kind == 'fora_do_briefing':
-                    name = f'{claim["id"]} v{version}'
-                    if f'[{claim["id"]}@v{version}]' in content:
-                        raise ValueError(f'{name} está fora do briefing: liste-o sem a marca [{claim["id"]}@v{version}], '
-                                         'que é só dos incluídos no texto principal.')
+                    nao_sustentados.append(f'{par(chave)} ({support[1]["suporte"] if support else "sem revisão"}, '
+                                           f'destino {kind})')
+                    recusados.add((*chave, artifact['arquivo']))
+                elif kind == 'incluido':
+                    if not supported.intersection(citations):
+                        sem_citacao.append(com_suporte)
+                else:
+                    if marca(chave) in content:
+                        com_marca.append(chave)
                     if lista is None:
-                        raise ValueError(f'{name} está fora do briefing: depois do texto principal, abra a seção '
-                                         f'"{TITULOS_FORA_DO_BRIEFING[0]}" ("{TITULOS_FORA_DO_BRIEFING[1]}" em inglês) '
-                                         'numa linha própria e liste o achado nela.')
-                    if not citado_na_lista(lista, claim['id'], version):
-                        raise ValueError(f'{name} está fora do briefing, mas não aparece como "{name}" na seção '
-                                         f'"{TITULOS_FORA_DO_BRIEFING[0]}".')
-                    if not supported.intersection(listed_citations):
-                        raise ValueError(f'{name} está fora do briefing sem a citação [fonte:...] da sua evidência '
-                                         f'de suporte na seção "{TITULOS_FORA_DO_BRIEFING[0]}".')
+                        sem_secao.append(par(chave))
+                    else:
+                        if not citado_na_lista(lista, *chave):
+                            fora_da_lista.append(par(chave))
+                        if not supported.intersection(listed_citations):
+                            sem_citacao_na_lista.append(com_suporte)
             data['destinos'].append({'achado_id': claim['id'], 'versao': version,
                 'destino': kind, 'motivo': texto(decision.get('motivo'), 'Motivo do destino'),
                 'briefing': artifact['arquivo'] if kind in COM_BRIEFING else None,
-                'revisao_suporte': support[0] if kind in COM_BRIEFING else None})
+                'revisao_suporte': support[0] if kind in COM_BRIEFING and support else None})
+        secao = f'"{TITULOS_FORA_DO_BRIEFING[0]}"'
+        if nao_sustentados:
+            faltas.append(falta(lambda a, b: 'A síntese só pode incluir a redação com última revisão sustentado (também na lista '
+                                             f'fora do briefing): {a}. Achados cuja versão atual tem a última revisão sustentado: '
+                                             f'{b}; aos outros dê pendencia ou retirado.',
+                                nao_sustentados, pares_sustentados(data['achados'], data['revisoes_assistidas'])))
+        if sem_citacao:
+            faltas.append(falta(lambda a: f'Incluído sem citação de sua evidência de suporte na síntese: {a}. Ponha junto da '
+                                          'afirmação o [fonte:...] de uma delas, pela referencias_por_evidencia.', sem_citacao))
+        if com_marca:  # one list written twice: the pairs and their marks
+            faltas.append(Falta(lambda n: f'{enumerar(map(par, com_marca), n)} está fora do briefing: liste sem a marca '
+                                          f'{enumerar(map(marca, com_marca), n)}, que é só dos incluídos no texto principal.',
+                                min(len(com_marca), LIMITE_NA_RECUSA)))
+        if sem_secao:
+            faltas.append(falta(lambda a: f'{a} está fora do briefing: depois do texto principal, abra a seção {secao} '
+                                          f'("{TITULOS_FORA_DO_BRIEFING[1]}" em inglês) numa linha própria e liste nela.',
+                                sem_secao))
+        if fora_da_lista:
+            faltas.append(falta(lambda a: f'Fora do briefing, mas sem aparecer na seção {secao} pelo ID e versão por extenso: '
+                                          f'{a}.', fora_da_lista))
+        if sem_citacao_na_lista:
+            faltas.append(falta(lambda a: f'Fora do briefing sem a citação [fonte:...] da sua evidência de suporte na seção '
+                                          f'{secao}: {a}.', sem_citacao_na_lista))
+        marcas_erradas = faltas_de_marcas(content, data['destinos'], artifact['arquivo'], data['achados'],
+                                          recusados) if included else []
+        faltas += marcas_erradas
+        # R2 of the Coruja on 6c872e4: the mark of a refused inclusion leaves the text with the fix of the destination (not a
+        # wrong mark: no receipt, see R3 below). Here every refused one is so: its current version has no last review
+        # 'sustentado'.
+        tirar = falta_das_marcas_recusadas(content, data['destinos'], artifact['arquivo'], recusados) if included else None
+        if tirar is not None:
+            faltas.append(tirar)
         # L5: before publishing, every factual sentence must be covered by a reviewed finding (no model).
         # Only for rounds frozen with the 1.5.0 prompts or later (R3): a legacy round, resumed or not, goes without it.
         if conferencia_briefing.aplica(self.instrucoes):
@@ -546,10 +632,20 @@ class Fluxo:
                 payload.get('decisao_colegiada') if instrucoes_mesa.desde(self.instrucoes, (1, 4, 0)) else None)
             self.artifact('conferencia_briefing', json.dumps({'briefing_sha256': artifact['sha256'], **checked},
                                                              ensure_ascii=False, indent=2), 'json')
-            if checked['recusas']:
-                raise ValueError(conferencia_briefing.mensagem(checked))
+            # A reference without a reading is already named above: the check's complaint about it would only quote the block.
+            ja_ditas = tuple(f'[fonte:{c[:16]}...]' for c in sem_leitura)
+            novas = [r for r in checked['recusas'] if not (r['tipo'] == 'fonte_sem_achado' and r['motivo'].startswith(ja_ditas))]
+            if novas:  # always in the refusal, with fewer sentences if it must (R1 of the Coruja on 5481b2a)
+                faltas.append(Falta(lambda n: conferencia_briefing.mensagem({**checked, 'recusas': novas}, n),
+                                    min(len(novas), conferencia_briefing.LIMITE_MOTIVOS), fixa=True, vezes=(ENCOLHE_POR_ULTIMO,)))
         if not included and not re.search(r'insufici|não (?:foi|há|foram)|sem (?:suporte|evidência|achados)', content, re.I):
-            raise ValueError('Sem achados incluídos, declare explicitamente a insuficiência do suporte.')
+            faltas.append('Sem achados incluídos, declare explicitamente a insuficiência do suporte.')
+        if faltas:
+            if marcas_erradas:  # R3 of the Coruja on 5481b2a: publicar left this receipt when it refused the mark, and who
+                # counts the refusals by the receipts must not count fewer now that the mark is refused before publishing
+                recibo(self.run, 'registrar', estado='falha', caso_id=self.meta['caso'], rodada=self.meta['rodada'],
+                       erro=juntar(marcas_erradas))
+            raise ValueError(juntar(faltas))  # every part whole, below the cut of the tool's error (R1)
         data['procedencia'].append(event)
         if asked:  # before publishing (N2): a failed write leaves nothing published
             self.candidatos = sugestoes_quadros.contagem(sugestoes_quadros.gravar(
@@ -561,16 +657,23 @@ class Fluxo:
         receipt = self.publish(data)
         self.data, self.receipt, self.briefing = data, receipt, content
 
-    def submit(self, stage, raw):
+    def submit(self, stage, raw, fontes_desconhecidas=()):
+        """``fontes_desconhecidas``: the [fonte:…] of the delivery that the conversation does not know (item 13, camada e;
+        B1 of the Coruja on f826f90). The delivery is refused with them and kept as a try, like any refused one: the
+        synthesis names them in its own part of the references without a reading, with its other faltas; any other stage,
+        before its checks."""
         if stage != self.stage or stage in self.accepted:
             raise ValueError(f'Etapa atual: {self.stage}. Não pule nem repita etapas já aceitas.')
         texto(raw, 'Entrega da etapa')
         # Preserve even invalid candidates; never turn failed prose into fake stages.
         candidate = self.run / 'saidas' / f'codex_tentativa_{stage}_{self.attempt}_{hashlib.sha256(raw.encode()).hexdigest()[:20]}.json'
         if not candidate.exists():
-            escrever_json(candidate, {'etapa': stage, 'tentativa': self.attempt, 'conteudo_recebido': raw}, exclusivo=True)
+            escrever_json(candidate, {'etapa': stage, 'tentativa': self.attempt, 'conteudo_recebido': raw}, exclusivo=True,
+                          classe=comum.NOVO, raiz=self.run)  # never recreates a deleted round (A3 of the Tranca)
         self.ids = {}
         try:
+            if fontes_desconhecidas and stage != 'sintese':
+                raise ValueError(juntar([falta_sem_leitura(fontes_desconhecidas, stage)]))
             if stage == 'comparacao':
                 self.comparativo = evolucao.comparar(self.continuidade, self.data,
                     self.references, self.evidence_refs, json.loads(raw))
@@ -610,10 +713,13 @@ class Fluxo:
                                      'nao_se_aplica (a pergunta não trata de uma decisão).')
                 content = texto(payload.get('texto'), 'Texto da etapa')
                 artifact = self.artifact(stage, content)
-                {'geracao_inicial': self.generation, 'revisao': self.review, 'sintese': self.synthesis}[stage](payload)
+                if stage == 'sintese':
+                    self.synthesis(payload, fontes_desconhecidas)
+                else:
+                    {'geracao_inicial': self.generation, 'revisao': self.review}[stage](payload)
             self.accepted[stage] = artifact
             self.last_error = ''
-            self.checkpoint()
+            self.checkpoint(fecho=True)
             return {**artifact, 'etapa': stage, 'estado': 'etapa_validada',
                     'achados': self.data['achados'] if self.data else [],
                     'evidencias': self.data['evidencias'] if self.data else [],
@@ -643,5 +749,5 @@ class Fluxo:
         self.publication = {'caso': case, 'rodada': run, 'revisao': self.data['revisao'],
             'geracao': 'g1', 'achados': verified['achados'], 'estado': 'verificado',
             'registros_sha256': manifest['registros_sha256']}
-        self.checkpoint('concluido')
+        self.checkpoint('concluido', fecho=True)
         return self.publication

@@ -139,6 +139,23 @@ class ResumoCasoTest(unittest.TestCase):
         self.assertEqual((rodada['revisao_publicada'], rodada['estado_da_mesa']), ('r3_sintese', 'executando'))
         self.assertIn(('rodada', ETAPAS[5]), [(p['tipo'], p['motivo']) for p in resumo['pendencias']])
 
+    def test_estado_zerado_pela_queda_e_lido_da_copia_de_fecho(self):
+        """J2 (Coruja on 896375d): the synthesis published, the state zeroed by a power loss and its closing copy saying the
+        Mesa was in the synthesis. Read like the flow reads it (comum.ler_corrente): not 'finished outside the Mesa'."""
+        import comum
+        arquivo = self.estado_da_mesa('executando', ETAPAS[:5], 'sintese')
+        comum.gravar_fecho(arquivo, arquivo.read_bytes())
+        self.addCleanup(comum.copia_de_fecho(arquivo).unlink, missing_ok=True)
+        self.publicar_revisao('r3_sintese')
+        arquivo.write_bytes(b'\x00' * arquivo.stat().st_size)  # the power loss
+        rodada = continuidade.resumo_caso(self.root, 'alpha')['rodada']
+        self.assertEqual((rodada['estado_legivel'], rodada['estado_da_mesa']), (True, 'executando'))
+        self.assertEqual((rodada['concluida'], rodada['feita_fora_da_mesa'], rodada['proxima_etapa']), (False, False, ETAPAS[5]))
+        # with no readable copy either, as before: unreadable, and nothing claims the stages pending
+        comum.copia_de_fecho(arquivo).unlink()
+        rodada = continuidade.resumo_caso(self.root, 'alpha')['rodada']
+        self.assertEqual((rodada['estado_legivel'], rodada['feita_fora_da_mesa']), (False, True))
+
     def test_a_mesa_interrompida_com_a_sintese_publicada_tambem_mantem_a_proxima_etapa(self):
         for estado in ('interrompido', 'falha', 'cancelado'):
             with self.subTest(estado=estado):

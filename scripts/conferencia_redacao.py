@@ -179,6 +179,18 @@ def _nova(identificador, versao, indice, segment, **extra):
 
 JANELA_DA_RECONCILIACAO = 12  # quantas afirmações para cada lado se comparam, nos textos grandes, quando o trecho entre duas âncoras é longo
 TETO_DE_PARES = 3_000  # até aqui (afirmações novas sem par × antigas livres) compara tudo; passado disso, só o trecho entre as âncoras
+# Na semelhança, uma frase conta no máximo por este tanto de caracteres: a metade do começo e a do fim (a identidade continua pelo hash do texto
+# inteiro). Sem o teto, um texto de alfabeto grande, em que nenhum caractere passa de 1% e o autojunk do difflib não descarta nada, custa o quadrado
+# do tamanho em cada par (Coruja: 50 mil caracteres, cerca de 20 s). Frase de até este tamanho: o mesmo resultado de antes.
+TETO_DA_FRASE_NA_SEMELHANCA = 1_000
+
+
+def _para_semelhanca(text):
+    normal = _normal(text)
+    if len(normal) <= TETO_DA_FRASE_NA_SEMELHANCA:
+        return normal
+    metade = TETO_DA_FRASE_NA_SEMELHANCA // 2
+    return normal[:metade] + normal[-metade:]
 
 
 def _candidatas(i, ancoras_novas, ancoras_antigas, antigas, posicao_das_antigas, total_novo, todos_os_pares):
@@ -221,13 +233,13 @@ def _reconciliar(identificador, versao, texto, anteriores):
     posicao = {a['id']: n for n, a in enumerate(anteriores)}
     ancoras = sorted((i, posicao[r['id']]) for i, r in enumerate(result) if r is not None)  # (posição no texto novo, posição no antigo) das idênticas
     ancoras_novas, ancoras_antigas = [x[0] for x in ancoras], [x[1] for x in ancoras]
-    normais = {a['id']: _normal(a['texto']) for a in livres}
+    normais = {a['id']: _para_semelhanca(a['texto']) for a in livres}
     letras = {k: Counter(v) for k, v in normais.items()}
     todos = len(pendentes) * len(livres) <= TETO_DE_PARES
     comparador = difflib.SequenceMatcher(None)  # o autojunk padrão: sem ele uma frase longa sem ponto leva dezenas de segundos (50 mil caracteres: 39 s)
     for i in pendentes:
         segment = segments[i]
-        base = _normal(segment['texto'])
+        base = _para_semelhanca(segment['texto'])
         comparador.set_seq2(base)
         letras_base = Counter(base)
         best, score = None, SEMELHANCA_REABERTURA

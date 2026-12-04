@@ -209,6 +209,9 @@ class PortaoFilaTest(unittest.TestCase):
         # time (CUS-01, tested in test_custo) are opened for its ten simultaneous questions.
         config = json.loads((self.root / 'configuracao.json').read_text(encoding='utf-8'))
         config['orcamento'] = {'execucoes_simultaneas_por_conta': SESSOES, 'execucoes_simultaneas': SESSOES}
+        # The same for the rate per account of the conversation locks (item 13, camada b; tested in test_travas_conversa):
+        # the ten sessions of the local mode are one operator.
+        config['limites'] = {'perguntas_por_janela': 10 * SESSOES}
         config['maximo_documentos_inicial'] = 50  # the reference uploads go into the same case
         (self.root / 'configuracao.json').write_text(json.dumps(config), encoding='utf-8')
         self.server = Servidor(('127.0.0.1', 0), self.root, extracao='processos')
