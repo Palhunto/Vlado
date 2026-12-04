@@ -25,6 +25,7 @@ import errno
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import threading
@@ -50,6 +51,15 @@ DESCARTADA_DE_OUTRA = {'success': False,
                        'contentItems': [{'type': 'inputText', 'text': codex_apuracao.CHAMADA_DE_OUTRA_RODADA}]}
 LINHA_DE_OUTRA = 'Chamada de ferramenta tardia descartada: a conversa {} já está em outra rodada (a chamada era da rodada {})'
 GUIA = Path(__file__).resolve().parents[1] / 'deploy/MONITORAMENTO.md'
+# The two lines of a closing point the disk refused, as the guide quotes them, and the search it gives for both.
+FECHO_DA_CONVERSA = 'falha da conversa (ref <ref>): Ponto de fecho da conversa não gravado: <erro>'
+FECHO_TARDIO = 'Ponto de fecho da chamada de ferramenta tardia não gravado na conversa <id> (<erro>)'
+TERMO_DA_BUSCA = 'Ponto de fecho'
+BUSCA_DO_FECHO = f'docker compose logs vlado | grep "{TERMO_DA_BUSCA}"'
+
+
+def guia_numa_linha():
+    return ' '.join(GUIA.read_text(encoding='utf-8').split())
 
 
 def pendentes_sob(pasta):
@@ -368,7 +378,9 @@ class ChamadaTardiaTest(unittest.TestCase):
                 self.assertEqual(self.resposta(51)['result'], DESCARTADA)
         self.assertEqual(len(registro.output), 1, registro.output)
         self.assertIn(LINHA.format(identificador), registro.output[0])
-        self.assertIn('A chamada tinha falhado (KeyError).', registro.output[0])  # it had no context to record its event in
+        # It had no context to record its event in: that is the absence itself, and the line does not call it a failure of
+        # the call (until 04/12/2026 it said «A chamada tinha falhado (KeyError)»).
+        self.assertNotIn('tinha falhado', registro.output[0])
         # V7: discarded, and what it wrote in its round (its output and the query's record) reaches the disk all the same,
         # with the call still in the count; the conversation is not in the manager, and has no closing point to make.
         self.assertEqual((visto.fechados, visto.na_conta, visto.conversas), ([(rodada, 2)], [True], []))
@@ -378,6 +390,42 @@ class ChamadaTardiaTest(unittest.TestCase):
         self.assertTrue((conversa / 'conversa.json').is_file())  # out of memory, not deleted: it opens again from the disk
         self.assertTrue(rodada.is_dir())
         self.assertEqual(self.manager.eventos(identificador)['conversa']['id'], identificador)
+
+    def fora_da_memoria_com_busca_que_falha(self, numero, falha):
+        """The conversation dropped from memory by hand with its search still running, which then raises what ``falha``
+        makes of the conversation's id: (the id, the answer, the log's lines)."""
+        identificador = self.perguntar()
+        with self.busca_lenta(falha(identificador)) as (entrou, soltar):
+            self.manager.rpc.emit('item/tool/call', {**PEDIDO, 'callId': f'c{numero}'}, request=numero)
+            self.assertTrue(entrou.acquire(timeout=30), 'A busca não começou.')
+            self.manager.cancelar(identificador)
+            self.assertNotIn(self.fim(identificador)['estado'], ACTIVE)
+            with self.manager.lock:
+                del self.manager.contexts[identificador]
+            with self.assertLogs('vlado.conversas', 'WARNING') as registro:
+                soltar.set()
+                resposta = self.resposta(numero)['result']
+        esperar(lambda: not self.manager.ferramentas, 30, 'A conta das ferramentas não baixou.')
+        self.assertEqual(self.mortes, [])
+        return identificador, resposta, registro.output
+
+    def test_falha_de_verdade_com_a_conversa_fora_da_memoria_segue_dita_na_linha(self):
+        """Only the KeyError of the conversation's own id is its absence: a KeyError of something else is a failure of the
+        call, said in the line by its type and never by its text."""
+        identificador, resposta, linhas = self.fora_da_memoria_com_busca_que_falha(
+            52, lambda identificador: KeyError('campo_sintetico'))
+        self.assertEqual(resposta, DESCARTADA)
+        self.assertEqual(len(linhas), 1, linhas)
+        self.assertIn(LINHA.format(identificador), linhas[0])
+        self.assertIn('A chamada tinha falhado (KeyError).', linhas[0])
+        self.assertNotIn('campo_sintetico', linhas[0])
+
+    def test_erro_de_outro_tipo_com_o_id_da_conversa_no_texto_nao_passa_por_ausencia(self):
+        identificador, resposta, linhas = self.fora_da_memoria_com_busca_que_falha(53, RuntimeError)
+        self.assertEqual(resposta, DESCARTADA)
+        self.assertEqual(len(linhas), 1, linhas)
+        self.assertIn(LINHA.format(identificador), linhas[0])
+        self.assertIn('A chamada tinha falhado (RuntimeError).', linhas[0])
 
     def test_pedido_de_conversa_ausente_e_descartado_na_entrada_e_o_que_nao_e_ferramenta_segue_recusado(self):
         identificador, ausente = self.perguntar(), 'f' * 32
@@ -493,6 +541,16 @@ class ChamadaTardiaTest(unittest.TestCase):
         self.assertEqual(linhas, ['WARNING:vlado.conversas:Ponto de fecho da chamada de ferramenta tardia não gravado na '
                                   f'conversa {identificador} (OSError (EIO)).'])
         self.assertEqual(len(pendentes_sob(rodada)), 2)  # still waiting: a resumption of the round closes them
+        # The line the operator's guide quotes is this one, and the search the guide gives finds it.
+        self.assertEqual(linhas[0], 'WARNING:vlado.conversas:'
+                         + FECHO_TARDIO.replace('<id>', identificador).replace('<erro>', 'OSError (EIO)') + '.')
+        self.assertIn(f'`{FECHO_TARDIO}`', guia_numa_linha())
+        self.assertIn(f'`{BUSCA_DO_FECHO}`', guia_numa_linha())
+        self.assertIn(TERMO_DA_BUSCA, linhas[0])
+        # The example the guide gives of what stands for <erro> is what the code writes for a full disk.
+        cheio = comum.descrever_excecao(OSError(errno.ENOSPC, 'No space left on device', str(self.root / 'sintetico.json')))
+        self.assertEqual(cheio, 'OSError (ENOSPC)')
+        self.assertIn(f'(`{cheio}`)', guia_numa_linha())
 
     def test_ponto_de_fecho_tardio_que_falha_por_outro_erro_tambem_nao_levanta(self):
         identificador, rodada, resposta, linhas = self.tardia_com_fecho_que_falha(76, RuntimeError('falha sintética'))
@@ -816,6 +874,13 @@ class ChamadaTardiaTest(unittest.TestCase):
             self.manager._fechar(identificador)
         self.assertEqual(len(registro.output), 1, registro.output)
         self.assertIn('Ponto de fecho da conversa não gravado', registro.output[0])
+        # The line the operator's guide quotes is this one, with the reference and the whole text of the error in their
+        # places, and the search the guide gives finds it.
+        forma = re.escape(FECHO_DA_CONVERSA).replace(re.escape('<ref>'), '[0-9a-f]{8}').replace(re.escape('<erro>'), '.+')
+        self.assertRegex(registro.output[0], '^WARNING:vlado\\.conversas:' + forma + '$')
+        self.assertIn('No space left on device', registro.output[0])
+        self.assertIn(f'`{FECHO_DA_CONVERSA}`', guia_numa_linha())
+        self.assertIn(TERMO_DA_BUSCA, registro.output[0])
         # Two closing points on their way when the conversation is deleted: one held in its first step, one waiting its turn.
         entrou, segundo_espera, soltar = threading.Event(), threading.Event(), threading.Event()
         self.addCleanup(soltar.set)

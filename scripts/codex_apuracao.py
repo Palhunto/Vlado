@@ -2316,7 +2316,10 @@ class Conversas:
                         self._aviso_sem_levantar(identifier, registrar_falha(
                             exc, publica='Falha ao executar a ferramenta de consulta.'))
                 if ctx is None:  # the call failed late and the conversation is gone: no notice to write, and no error
-                    answer = self._descartar_chamada(identifier, exc)
+                    # The KeyError of the conversation's own id is that absence, met where the call went to record something
+                    # in the conversation (``_event``), and not a failure of the call: the line does not say it had failed.
+                    ausencia = isinstance(exc, KeyError) and exc.args == (identifier,)
+                    answer = self._descartar_chamada(identifier, None if ausencia else exc)
                 elif outra:
                     answer = self._descartar_chamada(identifier, exc, rodada=run)
                 else:

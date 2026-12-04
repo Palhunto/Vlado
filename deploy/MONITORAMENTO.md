@@ -234,6 +234,19 @@ confiáveis que a Mesa recebe **sempre começa por ela**: a rede só tem o Caddy
   evento ou aviso), e a linha é `Chamada de ferramenta tardia descartada: a conversa <id> já está em outra rodada (a
   chamada era da rodada <rodada>)`. O registro bruto de uma consulta que chegou a rodar fica na rodada dela. Nenhuma das
   duas linhas pede ação.
+- **Ponto de fecho que o disco recusa:** a Mesa não força ao disco cada arquivo que uma análise grava: de tempos em tempos
+  (pergunta congelada, etapa aceita, fim da execução) um ponto de fecho leva ao disco o que a rodada gravou e refaz as
+  cópias duráveis da conversa. Se o sistema recusa essa gravação (disco cheio ou erro de entrada e saída, por exemplo), a
+  análise segue, sem aviso na tela, e o log (`vlado.conversas`) guarda `falha da conversa (ref <ref>): Ponto de fecho da
+  conversa não gravado: <erro>`, com o texto inteiro do erro. A consulta ao acervo que termina sem execução em curso na
+  rodada dela (depois do fim da execução, por exemplo) faz ela mesma o ponto de fecho do que gravou; se ele falha, a
+  linha é `Ponto de fecho da chamada de ferramenta tardia não gravado na conversa <id> (<erro>)`, com o tipo do erro e o
+  nome do errno (`OSError (ENOSPC)`) ou, num erro que não é do sistema, o tipo e o texto sem caminho absoluto. Nenhuma
+  das duas quer dizer que algo se perdeu: os arquivos da análise foram gravados, e o que não se fez foi forçá-los ao
+  disco ou refazer as cópias duráveis; uma queda de energia logo em seguida é que pode trazer de volta o estado do ponto
+  de fecho anterior. As duas linhas saem em `docker compose logs vlado | grep "Ponto de fecho"`. O que fazer: ver o
+  disco do servidor (`INCIDENTE.md` > Disco cheio); se a linha se repetir com espaço livre, é o disco ou o volume que
+  pede atenção.
 - **Consulta que não termina:** quando uma consulta ao acervo passa de 10 minutos em curso, o log (`vlado.conversas`) guarda
   `Ferramenta em curso na conversa <id> (apuração <caso>) há <n> s`, e repete a linha a cada 10 minutos enquanto ela durar
   (a conferência é de minuto em minuto), sem o texto da consulta. A linha não espera ninguém tentar apagar nada: no serviço
