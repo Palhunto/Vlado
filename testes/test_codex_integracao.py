@@ -278,6 +278,8 @@ class CodexIntegrationTest(unittest.TestCase):
         self.assertEqual((primeiro['modelo'], primeiro['uso']['entrada']), ('modelo-datado-fixture', 100))
         self.assertEqual(self.manager.contexts[identifier]['meta']['uso_tokens'],
                          {'entrada': 150, 'saida': 20, 'cache_leitura': 10})
+        # R1 (Coruja on 896375d): the frozen round counts its records, so a reload after a power loss sums the lost ones
+        self.assertEqual(self.manager.contexts[identifier]['meta']['usos_contados'], {run.name: 2})
         self.assertTrue(any(e['tipo'] == 'uso' for e in self.manager.eventos(identifier)['eventos']))
         self.finish()
         record = json.loads((run / 'saidas/codex_execucao.json').read_text(encoding='utf-8'))

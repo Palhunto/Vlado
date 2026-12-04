@@ -351,6 +351,72 @@ def _pasta_do_indice(root):
     return dentro(root, f'conversas/{INDICE_POR_CASO}')
 
 
+def somar_uso(meta, registro, rodada, *, tokens=True):
+    """One call's record (``api_uso_NNNN.json``) into the conversation's totals: the tokens and models of the current
+    question (``tokens``), the conversation's spend and the value of its round. The same sum for a call as it happens
+    (``Conversas._uso``) and for one replayed from its durable record after a power loss (``refazer_totais``)."""
+    uso = registro.get('uso') or {}
+    estimado = registro.get('uso_estimado') is True
+    if tokens:
+        totais = meta.setdefault('uso_tokens', {})
+        for chave, valor in uso.items():
+            totais[chave] = totais.get(chave, 0) + valor
+        if estimado:  # the part of ``uso_tokens`` that is an estimate, never to be read as real usage (P94)
+            marcados = meta.setdefault('uso_tokens_estimados', {})
+            for chave, valor in uso.items():
+                marcados[chave] = marcados.get(chave, 0) + valor
+        modelos = meta.setdefault('modelos_informados', [])
+        if registro.get('modelo') and registro['modelo'] not in modelos:
+            modelos.append(registro['modelo'])
+    gasto = registro.get('custo')
+    if gasto:
+        meta['custo_micro_brl'] = meta.get('custo_micro_brl', 0) + gasto['micro_brl']
+        if rodada:  # the value of each analysis (CONTRATO_CUSTO_ONDA4, section 3)
+            da_rodada = meta.setdefault('custo_por_rodada', {}).setdefault(rodada, {'micro': 0})
+            da_rodada['micro'] += gasto['micro_brl']
+            if estimado:  # how much of the round's value is an estimate: the screen says so (inclui_estimativa)
+                da_rodada['estimado_micro'] = da_rodada.get('estimado_micro', 0) + gasto['micro_brl']
+
+
+def _registro_de_uso(caminho):
+    """A call's durable record, or None when it is not one this replay can sum (logged)."""
+    try:
+        registro = comum.ler_json(caminho)
+        uso, gasto = registro.get('uso') or {}, registro.get('custo')
+        if (isinstance(uso, dict) and all(type(v) is int and v >= 0 for v in uso.values())
+                and (gasto is None or isinstance(gasto, dict) and type(gasto.get('micro_brl')) is int)):
+            return registro
+    except (OSError, ValueError, AttributeError):
+        pass
+    log.warning('Registro de uso ilegível na reconstrução dos totais: %s', caminho.name)
+    return None
+
+
+def refazer_totais(root, meta) -> int:
+    """R1 of the Coruja on 896375d: ``conversa.json`` has no fsync, and after a power loss it comes back from its last
+    closing point, without the calls made after it. Each call's ``api_uso_NNNN.json`` is durable, and ``usos_contados``
+    (per round frozen by this version: the highest record already in the totals) says which are missing: those are
+    summed again, in order, by ``somar_uso``. The screen, the continuity and the per-question token ceiling then read
+    one value. A round with no entry (a conversation from before this version) is left as it was. Returns how many."""
+    contados = meta.get('usos_contados')
+    if not isinstance(contados, dict):
+        return 0
+    somadas = 0
+    for rodada, ultimo in list(contados.items()):
+        if not (isinstance(rodada, str) and re.fullmatch(r'R\d{3,}', rodada) and type(ultimo) is int):
+            continue
+        saidas = Path(root, 'execucoes', meta['caso'], rodada, 'saidas')
+        novos = sorted((int(m[1]), p) for p in (saidas.glob('api_uso_*.json') if saidas.is_dir() else ())
+                       if (m := re.fullmatch(r'api_uso_(\d{4,})\.json', p.name)) and int(m[1]) > ultimo)
+        for numero, caminho in novos:
+            registro = _registro_de_uso(caminho)
+            if registro is not None:
+                somar_uso(meta, registro, rodada, tokens=rodada == meta.get('rodada'))
+                somadas += 1
+            contados[rodada] = numero
+    return somadas
+
+
 def ler_conversa(pasta: Path):
     """``(meta, recuperada)`` of the conversation in ``pasta`` (conversas/<id>). A power loss can leave conversa.json with only
     zero bytes (03/12); then it is read from its last closing copy (comum.ler_corrente) and ``recuperada`` is True. Only
@@ -597,7 +663,12 @@ class Conversas:
                     raise ValueError('Identidade de conversa divergente.')
                 lixeira.conferir_disponivel(self.root, metadata['caso'], conversa=identifier)
                 events = ler_eventos(path / 'eventos.jsonl')
+                # R1: calls made after the file's last write (a closing copy, or a rename the power loss undid) are in
+                # their durable records; summed back before anything reads the totals.
+                somadas = refazer_totais(self.root, metadata)
                 self.contexts[identifier] = {'meta': metadata, 'events': events, 'busy': False}
+                if somadas and not recuperada:
+                    self._save(identifier)
                 if recuperada:
                     _regravar_recuperada(path, metadata)
                     self._event(identifier, 'aviso', evento_curado('A conversa parou numa queda de energia e voltou do '
@@ -1242,6 +1313,7 @@ class Conversas:
             ctx['tool_number'] = 0
             ctx['message_number'] = 0
             ctx['uso_numero'] = 0
+            meta.setdefault('usos_contados', {})[run_id] = 0  # R1: no record of this new round is in the totals yet
             meta['uso_tokens'] = {}
             meta.pop('uso_tokens_estimados', None)
             meta['modelos_informados'] = []
@@ -1556,16 +1628,6 @@ class Conversas:
         with self.lock:
             ctx['uso_numero'] = ctx.get('uso_numero', 0) + 1
             numero = ctx['uso_numero']
-            totais = ctx['meta'].setdefault('uso_tokens', {})
-            for chave, valor in uso.items():
-                totais[chave] = totais.get(chave, 0) + valor
-            if estimado:  # the part of ``uso_tokens`` that is an estimate, never to be read as real usage (P94)
-                marcados = ctx['meta'].setdefault('uso_tokens_estimados', {})
-                for chave, valor in uso.items():
-                    marcados[chave] = marcados.get(chave, 0) + valor
-            modelos = ctx['meta'].setdefault('modelos_informados', [])
-            if modelo and modelo not in modelos:
-                modelos.append(modelo)
             registro = {'numero': numero, 'etapa': ctx['meta'].get('etapa'), 'rodada': ctx['meta'].get('rodada'),
                         'turno': params.get('turnId'), 'modelo': modelo, 'uso': uso, 'registrado_em_utc': agora(),
                         'chave': 'redacao' if params.get('chavePropria') is True else 'servico'}
@@ -1579,15 +1641,12 @@ class Conversas:
                 registro['recusa_sem_custo'] = recusa
             if gasto:
                 registro['custo'] = gasto
-                ctx['meta']['custo_micro_brl'] = ctx['meta'].get('custo_micro_brl', 0) + gasto['micro_brl']
-                rodada = ctx['meta'].get('rodada')
-                if rodada:  # the value of each analysis (CONTRATO_CUSTO_ONDA4, section 3)
-                    da_rodada = ctx['meta'].setdefault('custo_por_rodada', {}).setdefault(rodada, {'micro': 0})
-                    da_rodada['micro'] += gasto['micro_brl']
-                    if estimado:  # how much of the round's value is an estimate: the screen says so (inclui_estimativa)
-                        da_rodada['estimado_micro'] = da_rodada.get('estimado_micro', 0) + gasto['micro_brl']
-            total = dict(totais)
+            somar_uso(ctx['meta'], registro, ctx['meta'].get('rodada'))
+            total = dict(ctx['meta']['uso_tokens'])
             run = ctx.get('run')
+            contados = ctx['meta'].get('usos_contados')
+            if run and isinstance(contados, dict) and run.name in contados:  # R1: in the totals up to this record
+                contados[run.name] = max(contados[run.name], numero)
             self._save(identifier)
         # The call's record is DURAVEL (it is spend) and written out of the manager's lock: its number was reserved in it,
         # so no other call takes it, and its fsync no longer holds every conversation (R of the Coruja on f097a9c).
