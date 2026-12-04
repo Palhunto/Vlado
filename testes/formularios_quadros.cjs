@@ -499,6 +499,8 @@ test('a9264ac: o seletor distingue o mesmo achado e a mesma evidência em papéi
 test('item 5: de 1024 px para cima o painel com formulário anda com a página, que vai ao começo do formulário e do seletor; abaixo disso a camada não é rolada', async () => {
   const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'interface', 'componentes_o3.css'), 'utf8');
   assert.match(css, /\.quadro-lateral:has\(\.form-quadro,\.seletor-evidencia\)\{position:static;max-height:none;overflow:visible\}/);
+  assert.match(css, /\.quadro-lateral \.seletor-evidencia\{min-height:calc\(100dvh - var\(--cabecalho-altura\)\)\}/, 'o seletor tem altura para a página rolar até ele antes dos resultados');
+  assert.doesNotMatch(css, /\.quadro-lateral :is\(\.form-quadro,\.seletor-evidencia\)\{scroll-margin-top/, 'a folga do cabeçalho é a do html (scroll-padding-top); outra somaria');
   const m = montar(); await abrirAba(m, 'tempo');
   const painel = m.$('quadros-tempo');
   const proto = Object.getPrototypeOf(painel), dono = Object.getOwnPropertyDescriptor(proto, 'scrollIntoView') ? proto : Object.getPrototypeOf(proto), original = dono.scrollIntoView, idas = [];

@@ -673,7 +673,8 @@ button[aria-disabled="true"]{cursor:progress}
 /* Uma rolagem só: com um formulário (ou o seletor dele) o painel deixa de ter altura e rolagem próprias e anda com a página, que vai até o começo dele. */
 @media (min-width:1024px){
   .quadro-lateral:has(.form-quadro,.seletor-evidencia){position:static;max-height:none;overflow:visible}
-  .quadro-lateral :is(.form-quadro,.seletor-evidencia){scroll-margin-top:calc(var(--cabecalho-altura) + var(--espaco-4))}
+  /* O seletor entra vazio e os resultados chegam depois: com a altura de uma janela a página já tem para onde rolar até o começo dele. */
+  .quadro-lateral .seletor-evidencia{min-height:calc(100dvh - var(--cabecalho-altura))}
 }
 /* No painel de 360 px o seletor segmentado ocupa a largura toda, sem quebrar. */
 .quadro-lateral .form-segmentado{display:flex;width:100%}
