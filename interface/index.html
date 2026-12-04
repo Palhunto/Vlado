@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="/tokens.css?v=__V:tokens.css__">
   <link rel="stylesheet" href="/style.css?v=__V:style.css__">
   <link rel="stylesheet" href="/componentes_o3.css?v=__V:componentes_o3.css__">
+  <link rel="stylesheet" href="/dossie.css?v=__V:dossie.css__">
   <link rel="stylesheet" href="/caderno.css?v=__V:caderno.css__">
   <link rel="preload" href="/fonts/SourceSans3-latin.woff2?v=__V:SourceSans3-latin.woff2__" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/SourceSerif4-latin.woff2?v=__V:SourceSerif4-latin.woff2__" as="font" type="font/woff2" crossorigin>
@@ -20,8 +21,10 @@
   <script src="/tema.js?v=__V:tema.js__"></script>
   <script src="/i18n.js?v=__V:i18n.js__" defer></script>
   <script src="/leitura.js?v=__V:leitura.js__" defer></script>
+  <script src="/ajuda.js?v=__V:ajuda.js__" defer></script>
   <script src="/dialogo.js?v=__V:dialogo.js__" defer></script>
   <script src="/estados.js?v=__V:estados.js__" defer></script>
+  <script src="/sites.js?v=__V:sites.js__" defer></script>
   <script src="/envio.js?v=__V:envio.js__" defer></script>
   <script src="/documentos.js?v=__V:documentos.js__" defer></script>
   <script src="/app.js?v=__V:app.js__" defer></script>
@@ -36,6 +39,13 @@
   <script src="/lai_pedido.js?v=__V:lai_pedido.js__" defer></script>
   <script src="/lai_eventos.js?v=__V:lai_eventos.js__" defer></script>
   <script src="/lai_recurso.js?v=__V:lai_recurso.js__" defer></script>
+  <script src="/dossie.js?v=__V:dossie.js__" defer></script>
+  <script src="/dossie_gerar.js?v=__V:dossie_gerar.js__" defer></script>
+  <script src="/dossie_publicacao.js?v=__V:dossie_publicacao.js__" defer></script>
+  <script src="/dossie_entrega.js?v=__V:dossie_entrega.js__" defer></script>
+  <script src="/dossie_origem.js?v=__V:dossie_origem.js__" defer></script>
+  <script src="/dossie_ocr.js?v=__V:dossie_ocr.js__" defer></script>
+  <script src="/dossie_outro_lado.js?v=__V:dossie_outro_lado.js__" defer></script>
   <script src="/diligencias.js?v=__V:diligencias.js__" defer></script>
   <script src="/quadros.js?v=__V:quadros.js__" defer></script>
   <script src="/sugestoes.js?v=__V:sugestoes.js__" defer></script>
@@ -55,11 +65,13 @@
   <script src="/experiencia.js?v=__V:experiencia.js__" defer></script>
   <script src="/desktop.js?v=__V:desktop.js__" defer></script>
   <script src="/redacao.js?v=__V:redacao.js__" defer></script>
+  <script src="/tour.js?v=__V:tour.js__" defer></script>
+  <script src="/primeiro_uso.js?v=__V:primeiro_uso.js__" defer></script>
 </head>
 <body data-idioma-padrao="__IDIOMA_PADRAO__" data-papel="__PAPEL__" data-modo="__MODO__">
   <a class="skip-link" href="#conteudo">Pular para o conteúdo</a>
   <p id="mesa-ambiente" class="env-banner" role="note" hidden></p>
-  <header class="app-header"><button id="mesa-menu" type="button" class="secondary" aria-label="Abrir navegação" aria-expanded="false" aria-controls="mesa-sidebar">☰</button><span class="brand mobile-brand">Vlado<span>.</span></span><label class="persistent-context"><span>Apuração</span><select id="contexto-caso"><option value="">Escolha uma apuração</option></select></label><span id="mesa-cota-cabecalho" class="mesa-cota-cabecalho" role="img" hidden></span><span id="mesa-versao" class="header-note">Documentos, achados e fontes</span><button id="mesa-idioma" class="secondary" type="button" translate="no" aria-label="Switch to English">English</button><button id="mesa-configuracoes" class="secondary" type="button" aria-pressed="false" data-requer="ia-config" hidden>Configurações</button><button id="mesa-sair" class="secondary" type="button" hidden>Sair</button><button id="mesa-tema" class="secondary" type="button" aria-label="Ativar modo claro">Modo claro</button></header>
+  <header class="app-header"><button id="mesa-menu" type="button" class="secondary" aria-label="Abrir navegação" aria-expanded="false" aria-controls="mesa-sidebar">☰</button><span class="brand mobile-brand">Vlado<span>.</span></span><label class="persistent-context"><span>Apuração</span><select id="contexto-caso"><option value="">Escolha uma apuração</option></select></label><span id="contexto-exemplo" class="exemplo-pilula" hidden>Exemplo</span><span id="mesa-cota-cabecalho" class="mesa-cota-cabecalho" role="img" hidden></span><span id="mesa-versao" class="header-note">Documentos, achados e fontes</span><button id="mesa-ajuda" class="secondary" type="button" aria-haspopup="menu" aria-expanded="false" hidden>Ajuda</button><button id="mesa-idioma" class="secondary" type="button" translate="no" aria-label="Switch to English">English</button><button id="mesa-configuracoes" class="secondary" type="button" aria-pressed="false" data-requer="ia-config" hidden>Configurações</button><button id="mesa-sair" class="secondary" type="button" hidden>Sair</button><button id="mesa-tema" class="secondary" type="button" aria-label="Ativar modo claro">Modo claro</button></header>
   <div class="app-layout">
   <aside class="sidebar" id="mesa-sidebar">
     <a class="brand sidebar-brand" href="/?area=inicio" data-mesa-area="inicio">Vlado<span>.</span></a>
@@ -92,6 +104,8 @@
     <div class="intro"><h1 id="area-titulo">Visão geral</h1><p id="area-descricao">Nenhuma apuração selecionada</p></div>
     <nav id="mesa-etapas" aria-label="Etapas da apuração" hidden></nav>
     <section id="area-inicio" aria-label="Começar ou retomar" hidden>
+      <div id="primeiro-uso-aviso" class="primeiro-uso-aviso" hidden></div>
+      <section id="primeiro-uso-cartao" class="panel primeiro-uso-cartao" hidden></section>
       <div class="panel mesa-primeiro-passo"><div><h2 id="mesa-primeiro-titulo">Nova apuração</h2><p id="mesa-primeiro-texto">Cadastre os documentos da pauta, pergunte à IA e confira cada achado na página do original.</p></div><div class="start-actions"><button id="inicio-trocar" data-requer="gerenciar-listar" type="button" class="secondary">Trocar de apuração</button><button id="inicio-nova" data-requer="cadastrar" type="button">Nova apuração</button></div></div>
       <section id="mesa-continuar" class="mesa-home-section"><div class="section-heading"><h2>Continue de onde parou</h2><a href="/?area=gerenciar" data-mesa-area="gerenciar" data-requer="gerenciar-listar">Ver apurações →</a></div><div id="mesa-retomada" class="panel"><h3>Escolha sua próxima história.</h3><p>Selecione uma apuração no topo da mesa para retomar seu trabalho.</p></div><div class="start-actions"><button id="inicio-adicionar" data-requer="cadastrar" type="button" class="secondary">Adicionar documentos</button><button id="inicio-retomar" type="button" class="secondary">Retomar trabalho</button></div></section>
       <section class="mesa-home-section"><h2>Um caminho claro para cada pauta</h2><div class="mesa-workflow"><a href="/?area=documentos" data-mesa-area="documentos"><span>01</span><h3>Reúna os documentos →</h3><p>Cadastre os arquivos e confira o recibo.</p></a><a href="/?area=conversa" data-mesa-area="conversa"><span>02</span><h3>Faça sua pergunta →</h3><p>Explore o acervo com a ajuda da IA.</p></a><a href="/?area=achados" data-mesa-area="achados"><span>03</span><h3>Confira cada achado →</h3><p>Leia a fonte e registre sua avaliação.</p></a><a href="/?area=apuracao" data-mesa-area="apuracao"><span>04</span><h3>Construa sua história →</h3><p>Reúna notas e trechos no caderno.</p></a></div></section>
@@ -155,7 +169,7 @@
     <section id="area-apuracao" aria-labelledby="apuracao-titulo" hidden>
       <h2 id="apuracao-titulo" class="sr-only">Caderno editável</h2>
       <div class="notebook-toolbar">
-        <div class="actions"><button id="apuracao-nova" data-requer="apuracao-nota-salvar" type="button" disabled>Nova nota</button><button id="apuracao-inserir" data-requer="apuracao-nota-inserir" type="button" class="secondary" aria-expanded="false" aria-controls="apuracao-inserir-ajuda" disabled>Inserir trecho com fonte</button><label>Formato de exportação<select id="apuracao-formato"><option value="md">Markdown</option><option value="pdf">PDF</option><option value="docx">DOCX editável</option></select></label><button id="apuracao-exportar" type="button" class="secondary" disabled>Exportar</button><button id="apuracao-atualizar" type="button" class="secondary">Reabrir notas salvas</button></div>
+        <div class="actions"><button id="apuracao-nova" data-requer="apuracao-nota-salvar" type="button" disabled>Nova nota</button><button id="apuracao-inserir" data-requer="apuracao-nota-inserir" type="button" class="secondary" aria-expanded="false" aria-controls="apuracao-inserir-ajuda" disabled>Inserir trecho com fonte</button><label>Formato de exportação<select id="apuracao-formato"><option value="md">Markdown</option><option value="pdf">PDF</option><option value="docx">DOCX editável</option></select></label><button id="apuracao-exportar" type="button" class="secondary" disabled>Exportar</button><button id="apuracao-dossie" type="button" class="secondary" data-requer="dossie-resumo" disabled>Dossiê de verificação</button><button id="apuracao-atualizar" type="button" class="secondary">Reabrir notas salvas</button></div>
       </div>
       <div class="filters"><label>Apuração selecionada<select id="apuracao-caso"><option value="">Selecione uma apuração</option></select></label></div>
       <div id="apuracao-inserir-ajuda" class="notice notebook-insert-help" hidden><p>Selecione um trecho em Pesquisar documentos ou em Achados da IA e use Inserir em nota. O trecho entra na nota aberta com a fonte.</p><div class="actions"><button id="apuracao-ir-documentos" type="button" class="secondary">Pesquisar documentos</button><button id="apuracao-ir-achados" type="button" class="secondary">Achados da IA</button></div></div>
@@ -206,9 +220,9 @@
         <fieldset class="nova-fontes">
           <legend>De onde vêm as fontes?</legend>
           <label class="nova-opcao"><input type="radio" name="nova-fontes" value="somente_documental" checked><span class="nova-opcao-texto">Só documentos<span class="small">Padrão. Nada é buscado na internet.</span></span></label>
-          <label class="nova-opcao"><input type="radio" name="nova-fontes" value="documentos_web"><span class="nova-opcao-texto">Documentos e um site<span class="small">Você indica o site; o Vlado só captura páginas dele, a seu pedido.</span></span></label>
+          <label class="nova-opcao"><input type="radio" name="nova-fontes" value="documentos_web"><span class="nova-opcao-texto">Documentos e sites<span class="small">Você indica os sites; o Vlado só captura páginas deles, a seu pedido.</span></span></label>
         </fieldset>
-        <div id="nova-site-campo" hidden><label>Endereço do site<input id="nova-site" maxlength="253" placeholder="prefeitura.sp.gov.br" translate="no" autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="nova-site-dica"></label><p id="nova-site-dica" class="small nova-dica">Só o domínio, exato. Escolhido só agora: depois de criada, a apuração não troca de site.</p></div>
+        <div id="nova-sites" class="nova-sites" hidden></div>
         <div class="actions nova-acoes"><button id="nova-cancelar" type="button" class="secondary">Cancelar</button><button id="nova-continuar" type="submit">Continuar para documentos</button></div>
       </form>
     </section>
@@ -271,18 +285,20 @@
 <p class="estado-nota">Usa as cópias já cadastradas, sem reenviar.</p>
 <div class="estado-acoes"><button id="docs-pdf-preparar" type="button" class="secondary">Preparar PDFs pendentes</button></div>
 </section>
-</div><div id="nova-aviso" class="nova-aviso" hidden><p class="small">A apuração é criada no primeiro envio. Antes disso, nada fica guardado.</p><button id="nova-voltar" type="button" class="nova-voltar">‹ Nome e fontes</button></div><p id="nova-incerto" class="nova-incerto" role="alert" hidden></p><p id="nova-recomecar-linha" class="nova-recomecar" hidden><button id="nova-recomecar" type="button" class="secondary">Recomeçar</button></p><div id="documentos-aviso" data-requer="cadastrar"></div><div id="documentos-origens" class="docs-origens" hidden></div><div id="documentos-limite" class="docs-limite" hidden></div><div id="documentos-ocr" class="docs-ocr" data-requer="cadastrar" hidden></div><div id="documentos-zona" data-requer="cadastrar"></div><div id="documentos-envio"></div><div id="documentos-recibo" class="docs-recibo" tabindex="-1" hidden></div><div class="mesa-acervo-toolbar"><label>Leitura<select id="mesa-filtrar-leitura"><option value="todos">Todos os documentos</option><option value="limitacoes">Com limitações de extração</option></select></label><button id="mesa-atualizar-acervo" type="button" class="secondary">Atualizar acervo</button></div><p id="mesa-acervo-status" role="status" aria-live="polite"></p><p id="mesa-acervo-erro" role="alert" hidden></p><div id="mesa-acervo-lista"></div><div id="documentos-sigilo-rodape" data-requer="cadastrar"></div><section id="fontes-web" class="estado-bloco docs-paginas" aria-labelledby="fontes-web-titulo" hidden>
+</div><div id="nova-aviso" class="nova-aviso" hidden><p class="small">A apuração é criada no primeiro envio. Antes disso, nada fica guardado.</p><button id="nova-voltar" type="button" class="nova-voltar">‹ Nome e fontes</button></div><p id="nova-incerto" class="nova-incerto" role="alert" hidden></p><p id="nova-recomecar-linha" class="nova-recomecar" hidden><button id="nova-recomecar" type="button" class="secondary">Recomeçar</button></p><div id="documentos-aviso" data-requer="cadastrar"></div><div id="documentos-exemplo" class="docs-exemplo" hidden></div><div id="documentos-origens" class="docs-origens" hidden></div><div id="documentos-limite" class="docs-limite" hidden></div><div id="documentos-ocr" class="docs-ocr" data-requer="cadastrar" hidden></div><div id="documentos-zona" data-requer="cadastrar"></div><div id="documentos-envio"></div><div id="documentos-recibo" class="docs-recibo" tabindex="-1" hidden></div><div class="mesa-acervo-toolbar"><label>Leitura<select id="mesa-filtrar-leitura"><option value="todos">Todos os documentos</option><option value="limitacoes">Com limitações de extração</option></select></label><button id="mesa-atualizar-acervo" type="button" class="secondary">Atualizar acervo</button></div><p id="mesa-acervo-status" role="status" aria-live="polite"></p><p id="mesa-acervo-erro" role="alert" hidden></p><div id="mesa-acervo-lista"></div><div id="documentos-sigilo-rodape" data-requer="cadastrar"></div><section id="fontes-web" class="estado-bloco docs-paginas" aria-labelledby="fontes-web-titulo" hidden>
 <h2 id="fontes-web-titulo" class="estado-titulo"></h2>
+<div id="fontes-web-sites" class="sites-cartao"></div>
 <form id="fontes-web-form" data-requer="fontes-web-capturar" novalidate>
 <label>Endereço da página<input id="fontes-web-url" type="url" maxlength="4096" placeholder="https://prefeitura.sp.gov.br/…" required autocomplete="off" spellcheck="false" translate="no"></label>
 <label>Observação (opcional)<input id="fontes-web-observacao" maxlength="500"></label>
-<p class="estado-nota">Só páginas deste site. A captura guarda a página como estava agora.</p>
+<p class="estado-nota">Só páginas dos sites da lista. A captura guarda a página como estava agora.</p>
 <div class="estado-acoes"><button id="fontes-web-capturar" class="secondary">Capturar página</button></div>
 </form>
 <h3 class="docs-paginas-lista-titulo">Páginas capturadas</h3>
 <p id="fontes-web-status" role="status" aria-live="polite" class="estado-nota"></p>
 <p id="fontes-web-erro" role="alert" hidden></p>
-<ul id="fontes-web-lista" class="docs-paginas-lista"></ul>
+<div id="fontes-web-lista" class="sites-capturas"></div>
+<details id="fontes-web-historico" class="sites-historico" hidden><summary class="link-resumo">Histórico dos sites</summary><ol id="fontes-web-historico-lista" class="small"></ol></details>
 <div id="fontes-web-leitura" hidden>
 <h4 id="fontes-web-leitura-titulo" tabindex="-1"></h4>
 <p id="fontes-web-leitura-meta" class="small" translate="no"></p>

@@ -49,6 +49,7 @@
     if (estado.sinal) celula.append(window.Estados.sinal(estado.sinal));
     else if (estado.marca) { const marca = no('span', 'docs-marca', estado.marca); marca.setAttribute('aria-hidden', 'true'); celula.append(marca); }
     celula.append(estado.texto);
+    if (estado.chave === 'ocr') { const ajuda = window.Ajuda?.botao('ocr'); if (ajuda) celula.append(' ', ajuda); }   // "?" depois do rótulo, nunca dentro do texto
     return celula;
   }
 
@@ -60,6 +61,7 @@
     for (const [rotulo, valor] of linhas) {
       if (!valor) continue;
       const termo = no('dt', '', rotulo), definicao = no('dd', '', String(valor)); definicao.setAttribute('translate', 'no');
+      if (valor === inventario.corpus_id && rotulo === t('Versão dos documentos')) { const ajuda = window.Ajuda?.botao('versao'); if (ajuda) termo.append(' ', ajuda); }
       dados.append(termo, definicao);
     }
     caixa.append(dados);
@@ -86,9 +88,16 @@
     for (const doc of docs) {
       const estado = leitura(doc);
       const linha = no('tr'); linha.dataset.leitura = estado.chave;
+      if (['ocr', 'sem-texto', 'sem-leitura'].includes(estado.chave)) linha.dataset.tour = 'documento-ocr';   // o passo 2 do tour aponta para o primeiro documento que não veio do texto do arquivo
       const colNome = no('td', 'docs-nome'), colPaginas = no('td', 'docs-paginas'), colLeitura = no('td'), colAcao = no('td', 'docs-acao');
       const titulo = no('span', 'docs-titulo', nomeDe(doc)); titulo.setAttribute('translate', 'no');
       colNome.append(titulo, tecnicos(doc, inventario));
+      // O campo «Origem» (Prumo; dossie_origem.js): "Origem não registrada" ou a origem registrada, com «Registrar a origem». Chega depois da rede (uma consulta por apuração); o módulo
+      // devolve null quando o documento não está na lista ou falta a capacidade, e uma falha do gancho não quebra a tabela.
+      if (window.Dossie?.campoOrigem) {
+        const lugarOrigem = no('div', 'docs-origem'); colNome.append(lugarOrigem);
+        Promise.resolve().then(() => window.Dossie.campoOrigem({caso: inventario.caso_id, documento: doc})).then(campo => { if (campo && lugarOrigem.isConnected !== false) lugarOrigem.append(campo); }).catch(() => {});
+      }
       if (doc.origem_divergente || inventario.origens_divergentes_sem_documento === true) {
         const marca = no('span', 'small docs-protegido', ''); marca.append(window.Estados.sinal('parcial'), t('Protegido até alguém conferir o registro de origem')); colNome.append(marca);
       }
@@ -193,6 +202,8 @@
         desenhar(); avisar();
       },
       redesenhar: desenhar,
+      // Uma Nova apuração que começa do zero: a caixa marcada da anterior (abandonada) não vale para esta. `definir` só desmarca ao mudar de apuração ou de versão, e aqui ambas são as mesmas.
+      reiniciar() { s.marcada = false; s.erro = false; desenhar(); avisar(); },
       // O servidor anunciou a versão do aviso (/api/integracao): quem está na Nova apuração passa a vê-la já, sem esperar uma recusa
       anunciada(versao) { if (!Number.isInteger(versao)) return; versaoAnunciada = versao; if (!s.caso) this.definir(null, ''); },
       // O servidor recusou o lote (aviso_sigilo_pendente): o aviso forte volta, com a caixa desmarcada e o erro acima dela

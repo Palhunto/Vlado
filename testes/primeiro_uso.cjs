@@ -1,54 +1,126 @@
 'use strict';
-// With no investigation registered, the overview shows one first step instead of "continue".
+// Primeiro uso, parte 1 (interface/primeiro_uso.js; CONTRATO_PRIMEIRO_USO, Viga): o estado do servidor decide; no primeiro acesso (ausente) a tela cria o exemplo e mostra "Preparando…"; removido não recria sozinho;
+// a pílula "Exemplo" vem de `exemplo: true` do catálogo; o menu Ajuda tem "Ver o tour de novo", "Recriar" e "Remover" (com o diálogo); a área de envio do exemplo diz que ele não recebe documentos.
+// Servidor simulado pelo contrato. Dados sintéticos.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {criarMesa} = require('./dom_minimo.cjs');
+const {criarMesa, Evento, PILHA} = require('./dom_minimo.cjs');
 
-const ALFA = {id: 'alfa', titulo: 'Pauta Alfa', rodadas: []};
-const api = operacao => ({'codex-listar': {conversas: []}, inventario: {caso_id: 'alfa', corpus_id: 'c1', documentos: [], total_documentos: 0}}[operacao] || {});
-const TITULO = 'Comece sua primeira apuração';
-const PROXIMO = 'Dê um nome à pauta e envie os arquivos. Cada um recebe um recibo, e você já pode perguntar à IA sobre eles.';
+const REAL = {id: 'alfa', titulo: 'Pauta Alfa', rodadas: []};
+const EXEMPLO = {id: 'exemplo_6e97', titulo: 'Exemplo: Estrada do Campo Verde', rodadas: [], exemplo: true};
+const pronto = (extra = {}) => ({tour: 'visto', exemplo: {estado: 'pronto', caso: EXEMPLO.id, versao_pacote: '1', titulo: EXEMPLO.titulo, titulo_en: 'Example: Estrada do Campo Verde', conversa: 'c1',
+  convite_a_revisar: {redacao_id: 'C1', afirmacao_id: 'F1'}, capacidades: ['redacao-revisar'], ...extra}});
 
-async function abrir(catalogo, {desktop = true, idioma = 'pt'} = {}) {
-  const mesa = criarMesa({api, desktop, idioma, armazenamento: {'vlado-idioma': idioma}, catalogo, url: 'http://127.0.0.1:8765/'});
-  await mesa.esperar(12);
-  return mesa;
+function abrir({estado, casos = [REAL, EXEMPLO], idioma = 'pt', criar = null, url = 'http://127.0.0.1:8765/?area=inicio'} = {}) {
+  const corrente = {estado: structuredClone(estado)}, catalogo = structuredClone(casos);
+  const trocar = novo => catalogo.splice(0, catalogo.length, ...structuredClone(novo));   // o catálogo é lido pelo harness na hora de cada /api/catalogo
+  const mesa = criarMesa({papel: 'admin', modo: 'piloto', desktop: true, idioma, url, scripts: [...PILHA, 'primeiro_uso.js'], armazenamento: {'vlado-idioma': idioma}, catalogo,
+    api: (operacao, dados) => {
+      if (operacao === 'primeiro-uso-estado') return structuredClone(corrente.estado);
+      if (operacao === 'exemplo-criar' || operacao === 'exemplo-recriar') {
+        if (criar) return criar(operacao, dados, corrente, trocar);
+        corrente.estado = pronto({tour: null}); trocar([REAL, EXEMPLO]); return structuredClone(corrente.estado);
+      }
+      if (operacao === 'exemplo-remover') { corrente.estado = {tour: 'visto', exemplo: {estado: 'removido'}}; trocar([REAL]); return structuredClone(corrente.estado); }
+      if (operacao === 'primeiro-uso-tour') { corrente.estado = {...corrente.estado, tour: dados.estado === 'reiniciar' ? null : dados.estado}; return structuredClone(corrente.estado); }
+      return {};
+    }});
+  return {mesa, corrente, trocar, chamadas: op => mesa.chamadas.filter(c => c.operacao === op)};
 }
+const texto = no => no.textContent.replace(/\s+/g, ' ').trim();
+const espera = async f => { await new Promise(r => setTimeout(r, 25)); await f.mesa.esperar(10); };
 
-for (const desktop of [true, false]) {
-  test(`sem apurações, a visão geral mostra o primeiro passo e esconde "continue" (${desktop ? 'desktop' : 'celular'})`, async () => {
-    const mesa = await abrir([], {desktop});
-    assert.deepEqual(mesa.erros, []);
-    assert.equal(mesa.$('area-inicio').hidden, false);
-    assert.equal(mesa.$('mesa-continuar').hidden, true);
-    assert.equal(mesa.$('mesa-primeiro-titulo').textContent, TITULO);
-    assert.equal(mesa.$('mesa-primeiro-texto').textContent, PROXIMO);
-    const visiveis = [...mesa.$('area-inicio').querySelectorAll('button')].filter(botao => !botao.closest('[hidden]'));
-    assert.deepEqual(visiveis.map(botao => botao.id), ['inicio-nova'], 'uma única ação');
-    assert.equal(mesa.$('inicio-nova').classList.contains('secondary'), false);
-    mesa.$('inicio-nova').click();
-    assert.equal(mesa.$('area-nova').hidden, false, 'abre o passo 1 da Nova apuração (R4)');
-    assert.equal(mesa.$('area-cadastro'), null);
-    assert.equal(mesa.doc.activeElement, mesa.$('nova-nome'));
-  });
-}
-
-test('com apurações, "continue de onde parou" aparece e o primeiro passo volta ao texto comum', async () => {
-  const mesa = await abrir([ALFA]);
-  assert.equal(mesa.$('mesa-continuar').hidden, false);
-  assert.equal(mesa.$('mesa-primeiro-titulo').textContent, 'Nova apuração');
-  assert.notEqual(mesa.$('mesa-primeiro-texto').textContent, PROXIMO);
+test('estado pronto: nada é criado; o botão Ajuda aparece; a pílula "Exemplo" só no caso com exemplo: true', async () => {
+  const f = abrir({estado: pronto(), url: 'http://127.0.0.1:8765/?area=inicio&caso=exemplo_6e97'}); await espera(f);
+  assert.equal(f.chamadas('primeiro-uso-estado').length, 1); assert.equal(f.chamadas('exemplo-criar').length, 0);
+  assert.equal(f.mesa.$('mesa-ajuda').hidden, false);
+  assert.equal(f.mesa.$('contexto-exemplo').hidden, false); assert.equal(texto(f.mesa.$('contexto-exemplo')), 'Exemplo');
+  const real = abrir({estado: pronto(), url: 'http://127.0.0.1:8765/?area=inicio&caso=alfa'}); await espera(real);
+  assert.equal(real.mesa.$('contexto-exemplo').hidden, true); assert.equal(real.mesa.$('area-descricao').querySelector('.exemplo-pilula'), null);
+  assert.deepEqual([f.mesa.erros, real.mesa.erros], [[], []]);
 });
 
-test('antes de o catálogo carregar, a tela não afirma que não há apurações', () => {
-  const mesa = criarMesa({api, catalogo: [], url: 'http://127.0.0.1:8765/'});
-  assert.equal(mesa.$('mesa-primeiro-titulo').textContent, 'Nova apuração');
-  assert.equal(mesa.$('mesa-continuar').hidden, false);
+test('primeiro acesso (ausente): cria o exemplo, mostra "Preparando…" enquanto espera e seleciona o exemplo; a criação leva requisicao_id', async () => {
+  let solta; const segura = new Promise(r => { solta = r; });
+  const f = abrir({estado: {tour: null, exemplo: {estado: 'ausente'}}, casos: [REAL],
+    criar: async (op, dados, corrente, trocar) => { await segura; corrente.estado = pronto({tour: null}); trocar([REAL, EXEMPLO]); return structuredClone(corrente.estado); }});
+  await f.mesa.esperar(8); await new Promise(r => setTimeout(r, 15));
+  assert.equal(f.mesa.$('primeiro-uso-aviso').hidden, false); assert.match(texto(f.mesa.$('primeiro-uso-aviso')), /Preparando a apuração de exemplo…/);
+  solta(); await espera(f); await espera(f);
+  assert.equal(f.chamadas('exemplo-criar').length, 1); assert.match(f.chamadas('exemplo-criar')[0].dados.requisicao_id, /^[0-9a-f]{32}$/);
+  assert.equal(f.mesa.$('primeiro-uso-aviso').hidden, true);
+  assert.equal(f.mesa.janela.contextoCaso(), EXEMPLO.id, 'já dentro do exemplo');
 });
 
-test('em inglês o primeiro passo sai traduzido', async () => {
-  const mesa = await abrir([], {idioma: 'en'});
-  mesa.janela.I18N.aplicar(mesa.doc.body);
-  assert.equal(mesa.$('mesa-primeiro-titulo').textContent, 'Start your first investigation');
-  assert.notEqual(mesa.janela.I18N.traduzir(PROXIMO), null);
+test('removido não se recria sozinho; erro mostra "Tente de novo em Ajuda" e não cria; falha na criação também', async () => {
+  const removido = abrir({estado: {tour: 'visto', exemplo: {estado: 'removido'}}, casos: [REAL]}); await espera(removido);
+  assert.equal(removido.chamadas('exemplo-criar').length, 0); assert.equal(removido.mesa.$('primeiro-uso-aviso').hidden, true);
+  const erro = abrir({estado: {tour: null, exemplo: {estado: 'erro', motivo: 'x'}}, casos: [REAL]}); await espera(erro);
+  assert.equal(erro.chamadas('exemplo-criar').length, 0); assert.match(texto(erro.mesa.$('primeiro-uso-aviso')), /A apuração de exemplo não ficou pronta\. Tente de novo em Ajuda\./);
+  const falha = abrir({estado: {tour: null, exemplo: {estado: 'ausente'}}, casos: [REAL], criar: () => { throw Object.assign(new Error('x'), {result: {erro: 'x'}}); }}); await espera(falha); await espera(falha);
+  assert.match(texto(falha.mesa.$('primeiro-uso-aviso')), /não ficou pronta/); assert.deepEqual(falha.mesa.erros, []);
+});
+
+test('o menu Ajuda: três itens com o exemplo pronto; só "Recriar" sem exemplo; Esc fecha e devolve o foco', async () => {
+  const f = abrir({estado: pronto()}); await espera(f);
+  f.mesa.$('mesa-ajuda').click(); await espera(f);
+  const itens = m => [...m.mesa.doc.querySelectorAll('#mesa-ajuda-menu [role=menuitem]')].map(texto);
+  assert.deepEqual(itens(f), ['Ver o tour de novo', 'Recriar a apuração de exemplo', 'Remover a apuração de exemplo']); assert.equal(f.mesa.$('mesa-ajuda').getAttribute('aria-expanded'), 'true');
+  f.mesa.$('mesa-ajuda-menu').dispatchEvent(new Evento('keydown', {key: 'Escape', bubbles: true, cancelable: true})); await espera(f);
+  assert.equal(f.mesa.$('mesa-ajuda-menu'), null); assert.equal(f.mesa.$('mesa-ajuda').getAttribute('aria-expanded'), 'false');
+  const sem = abrir({estado: {tour: 'visto', exemplo: {estado: 'removido'}}, casos: [REAL]}); await espera(sem); sem.mesa.$('mesa-ajuda').click(); await espera(sem);
+  assert.deepEqual(itens(sem), ['Recriar a apuração de exemplo']);
+});
+
+test('"Ver o tour de novo" manda reiniciar e abre o exemplo; "Remover" confirma no diálogo, manda exemplo-remover e tira a pílula', async () => {
+  const f = abrir({estado: pronto(), url: 'http://127.0.0.1:8765/?area=inicio&caso=alfa'}); await espera(f);
+  const abreMenu = async () => { f.mesa.$('mesa-ajuda').click(); await espera(f); };
+  const clica = async rotulo => { [...f.mesa.doc.querySelectorAll('#mesa-ajuda-menu [role=menuitem]')].find(b => texto(b) === rotulo).click(); await espera(f); };
+  await abreMenu(); await clica('Ver o tour de novo');
+  assert.equal(f.chamadas('primeiro-uso-tour')[0].dados.estado, 'reiniciar'); assert.equal(f.mesa.janela.contextoCaso(), EXEMPLO.id);
+  await abreMenu(); await clica('Remover a apuração de exemplo');
+  const caixa = f.mesa.doc.querySelector('dialog[open]'); assert.ok(caixa, 'o diálogo abre'); assert.match(texto(caixa), /Remover a apuração de exemplo\?/); assert.match(texto(caixa), /Você pode criá-la de novo em Ajuda\./);
+  assert.equal(f.chamadas('exemplo-remover').length, 0, 'nada antes de confirmar');
+  [...caixa.querySelectorAll('button')].find(b => texto(b) === 'Remover').click(); await espera(f); await espera(f);
+  const r = f.chamadas('exemplo-remover'); assert.equal(r.length, 1); assert.equal(r[0].dados.caso, EXEMPLO.id); assert.match(r[0].dados.requisicao_id, /^[0-9a-f]{32}$/);
+  assert.equal(f.mesa.$('contexto-exemplo').hidden, true, 'sem o exemplo, sem a pílula');
+});
+
+test('a área de envio do exemplo: "O exemplo não recebe documentos. Para os seus, crie uma apuração." com "Nova apuração"; em inglês também', async () => {
+  const f = abrir({estado: pronto(), url: 'http://127.0.0.1:8765/?area=documentos&caso=exemplo_6e97'}); await espera(f);
+  assert.equal(f.mesa.$('documentos-exemplo').hidden, false); assert.match(texto(f.mesa.$('documentos-exemplo')), /O exemplo não recebe documentos\. Para os seus, crie uma apuração\./);
+  assert.ok([...f.mesa.$('documentos-exemplo').querySelectorAll('button')].some(b => texto(b) === 'Nova apuração')); assert.equal(f.mesa.doc.body.dataset.casoExemplo, 'true');
+  const en = abrir({estado: pronto(), idioma: 'en', url: 'http://127.0.0.1:8765/?area=documentos&caso=exemplo_6e97'}); await espera(en);
+  assert.match(texto(en.mesa.$('documentos-exemplo')), /The example does not accept documents\. To use your own, create an investigation\./); assert.equal(texto(en.mesa.$('contexto-exemplo')), 'Example');
+  const real = abrir({estado: pronto(), url: 'http://127.0.0.1:8765/?area=documentos&caso=alfa'}); await espera(real); assert.equal(real.mesa.$('documentos-exemplo').hidden, true);
+});
+
+
+test('exemplo em segundo plano: exemplo-criar responde "montando", a tela segue em "Preparando…", consulta o estado até "pronto" e só então entra no exemplo e inicia o tour', async () => {
+  const f = abrir({estado: {tour: null, exemplo: {estado: 'ausente'}}, casos: [REAL],
+    criar: (op, dados, corrente) => { corrente.estado = {tour: null, exemplo: {estado: 'montando'}}; return structuredClone(corrente.estado); }});
+  f.mesa.janela.PrimeiroUso.configurar({intervalo: 20, limite: 5000});
+  await f.mesa.esperar(8); await new Promise(r => setTimeout(r, 60));
+  assert.equal(f.chamadas('exemplo-criar').length, 1); assert.equal(f.mesa.$('primeiro-uso-aviso').hidden, false); assert.match(texto(f.mesa.$('primeiro-uso-aviso')), /Preparando a apuração de exemplo…/);
+  assert.ok(f.chamadas('primeiro-uso-estado').length >= 2, 'consultou de novo');
+  assert.notEqual(f.mesa.janela.contextoCaso(), EXEMPLO.id, 'ainda montando: não entrou no exemplo');
+  f.corrente.estado = pronto({tour: null}); f.trocar([REAL, EXEMPLO]); await espera(f); await espera(f);
+  assert.equal(f.chamadas('exemplo-criar').length, 1, 'não cria outro'); assert.equal(f.mesa.$('primeiro-uso-aviso').hidden, true);
+  assert.equal(f.mesa.janela.contextoCaso(), EXEMPLO.id); assert.deepEqual(f.mesa.erros, []);
+});
+
+test('exemplo em segundo plano: a consulta termina em "erro" (mostra "não ficou pronta") e, depois do limite, também; o menu Ajuda não oferece nada enquanto monta', async () => {
+  const erro = abrir({estado: {tour: null, exemplo: {estado: 'ausente'}}, casos: [REAL],
+    criar: (op, dados, corrente) => { corrente.estado = {tour: null, exemplo: {estado: 'montando'}}; return structuredClone(corrente.estado); }});
+  erro.mesa.janela.PrimeiroUso.configurar({intervalo: 20, limite: 5000});
+  await erro.mesa.esperar(8); await new Promise(r => setTimeout(r, 50)); erro.corrente.estado = {tour: null, exemplo: {estado: 'erro', motivo: 'x'}}; await espera(erro); await espera(erro);
+  assert.match(texto(erro.mesa.$('primeiro-uso-aviso')), /A apuração de exemplo não ficou pronta\. Tente de novo em Ajuda\./); assert.equal(erro.chamadas('exemplo-criar').length, 1);
+  const demora = abrir({estado: {tour: null, exemplo: {estado: 'montando'}}, casos: [REAL]});
+  demora.mesa.janela.PrimeiroUso.configurar({intervalo: 15, limite: 120});
+  await demora.mesa.esperar(8); await new Promise(r => setTimeout(r, 40));
+  assert.equal(demora.chamadas('exemplo-criar').length, 0, 'já montando: só espera, não cria outro');
+  demora.mesa.$('mesa-ajuda').click(); await demora.mesa.esperar(8);
+  assert.deepEqual([...demora.mesa.doc.querySelectorAll('#mesa-ajuda-menu [role=menuitem]')], [], 'sem itens enquanto monta (o servidor recusa remover)'); demora.mesa.$('mesa-ajuda').click();
+  await new Promise(r => setTimeout(r, 250)); await demora.mesa.esperar(8);
+  assert.match(texto(demora.mesa.$('primeiro-uso-aviso')), /não ficou pronta/); assert.deepEqual(demora.mesa.erros, []);
 });

@@ -1,0 +1,125 @@
+{
+ "caso": "alpha",
+ "faltas": {
+  "justificativa": "sem suporte documental e sem a justificativa do editor",
+  "ocr_nao_conferido": "há trecho de página lida por OCR que ninguém conferiu no original",
+  "outro_lado": "falta o registro do outro lado",
+  "tipo_de_enunciado": "falta o tipo de enunciado"
+ },
+ "textos": [
+  {
+   "apoiadas_em_fonte_protegida": [],
+   "bloqueios_da_entrega": [
+    {
+     "bloqueia_a_entrega": true,
+     "faltam": [
+      "tipo_de_enunciado",
+      "outro_lado",
+      "justificativa"
+     ],
+     "faltam_rotulos": [
+      "falta o tipo de enunciado",
+      "falta o registro do outro lado",
+      "sem suporte documental e sem a justificativa do editor"
+     ],
+     "identificador": "AF-alpha-03",
+     "trecho_na_entrega": "A obra parou em março."
+    }
+   ],
+   "entrega_liberada": false,
+   "incompletas": [
+    {
+     "bloqueia_a_entrega": false,
+     "faltam": [
+      "tipo_de_enunciado",
+      "outro_lado",
+      "ocr_nao_conferido"
+     ],
+     "faltam_rotulos": [
+      "falta o tipo de enunciado",
+      "falta o registro do outro lado",
+      "há trecho de página lida por OCR que ninguém conferiu no original"
+     ],
+     "identificador": "AF-alpha-01",
+     "trecho": "A fonte declara valor 12.",
+     "trecho_na_entrega": "A fonte declara valor 12."
+    },
+    {
+     "bloqueia_a_entrega": false,
+     "faltam": [
+      "tipo_de_enunciado",
+      "outro_lado",
+      "ocr_nao_conferido"
+     ],
+     "faltam_rotulos": [
+      "falta o tipo de enunciado",
+      "falta o registro do outro lado",
+      "há trecho de página lida por OCR que ninguém conferiu no original"
+     ],
+     "identificador": "AF-alpha-02",
+     "trecho": "O valor foi pago em 2021.",
+     "trecho_na_entrega": "O valor foi pago em 2021."
+    },
+    {
+     "bloqueia_a_entrega": true,
+     "faltam": [
+      "tipo_de_enunciado",
+      "outro_lado",
+      "justificativa"
+     ],
+     "faltam_rotulos": [
+      "falta o tipo de enunciado",
+      "falta o registro do outro lado",
+      "sem suporte documental e sem a justificativa do editor"
+     ],
+     "identificador": "AF-alpha-03",
+     "trecho": "A obra parou em março.",
+     "trecho_na_entrega": "A obra parou em março."
+    }
+   ],
+   "motivo_da_entrega_bloqueada": "Registre a publicação para gerar a versão de entrega.",
+   "ocr_pendentes": [
+    {
+     "documento_id": "D001",
+     "documento_sha256": "9603b236cc216910f21b120ca3a0ded51d91f21b61c96d34a640852c70560ed8",
+     "identificador": "AF-alpha-01",
+     "pagina_pdf": 2,
+     "trecho": "Valor do aditivo: R$ 1.234,56 (um mil duzentos e trinta e quatro reais)."
+    },
+    {
+     "documento_id": "D001",
+     "documento_sha256": "9603b236cc216910f21b120ca3a0ded51d91f21b61c96d34a640852c70560ed8",
+     "identificador": "AF-alpha-02",
+     "pagina_pdf": 2,
+     "trecho": "Valor do aditivo: R$ 1.234,56 (um mil duzentos e trinta e quatro reais)."
+    }
+   ],
+   "publicacao_registrada": false,
+   "publicado_em": null,
+   "resumo": {
+    "afirmacoes": 3,
+    "bloqueiam_a_entrega": 1,
+    "documentos_usados": 1,
+    "fora_da_publicacao": 0,
+    "incompletas": 3,
+    "outro_lado": {
+     "procurados": 0,
+     "responderam": 0
+    },
+    "paginas_citadas": 0,
+    "paginas_conferidas_no_original": 0,
+    "por_estado": {
+     "ajuste_pedido": 0,
+     "apoiada_em_fonte_protegida": 0,
+     "parcial": 1,
+     "sem_suporte_documental": 1,
+     "sustentada": 1
+    }
+   },
+   "texto_id": "C50d627a1863f4deab3337b466a1d409f",
+   "titulo": "Reportagem sintética",
+   "versao_do_texto": 1
+  }
+ ],
+ "total": 1
+}

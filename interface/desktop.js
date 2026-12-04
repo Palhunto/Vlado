@@ -208,8 +208,8 @@
   const phone = matchMedia('(max-width:719px)');
   const header = document.querySelector('.app-header');
   // In the drawer Configurações comes first; in the header it keeps its place between language and sign-out.
-  const inDrawer = ['mesa-configuracoes','mesa-idioma','mesa-sair','mesa-tema'].map(id => $(id));
-  const inHeader = ['mesa-idioma','mesa-configuracoes','mesa-sair','mesa-tema'].map(id => $(id));
+  const inDrawer = ['mesa-ajuda','mesa-configuracoes','mesa-idioma','mesa-sair','mesa-tema'].map(id => $(id));
+  const inHeader = ['mesa-ajuda','mesa-idioma','mesa-configuracoes','mesa-sair','mesa-tema'].map(id => $(id));
   const drawer = element('div', undefined, 'mesa-drawer-controls');
   function place() {
     if (phone.matches) { drawer.append(...inDrawer); $('mesa-sidebar').querySelector('.areas').after(drawer); }
@@ -487,6 +487,8 @@
   window.addEventListener('mesa-rota-alterada',sync);
   window.addEventListener('catalogo-carregado',()=>{home();sync();});
   window.addEventListener('acervo-alterado',()=>{loadedCase=null;if(['inicio','documentos'].includes(active()))loadInventory(true);});
+  // Marcar um documento como fonte protegida (campo «Origem», dossie_origem.js) tira o nome do arquivo de toda a Mesa: a lista de documentos é relida para já não mostrá-lo.
+  window.addEventListener('dossie-origem-mudou',ev=>{if(ev.detail?.tipo==='fonte_protegida'&&ev.detail.caso===current()&&['inicio','documentos'].includes(active()))loadInventory(true);});
   $('contexto-caso').addEventListener('change',()=>{loadedCase=null;loadInventory();});
   const preview=$('apuracao-previa'),previewHeading=preview.previousElementSibling;
   const previewDetails=element('details',undefined,'mesa-note-preview');

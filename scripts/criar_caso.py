@@ -48,10 +48,14 @@ def main():
     parser.add_argument('--documentos',nargs='+',required=True)
     parser.add_argument('--natureza',choices=['publicos','sinteticos','nao_informada'],default='nao_informada')
     parser.add_argument('--modo-fontes',choices=['somente_documental','documentos_web'],default=None)
-    parser.add_argument('--dominio-permitido',help='Dominio unico permitido no modo documentos_web.')
+    parser.add_argument('--dominio-permitido',help='Dominio permitido no modo documentos_web (um so; para varios, repita --site).')
+    parser.add_argument('--site',action='append',help='Um site permitido no modo documentos_web; ate 10, repetindo a opcao. Apelido opcional: --site dominio=Apelido.')
     args=parser.parse_args()
+    if args.site and args.dominio_permitido:
+        parser.error('Use --dominio-permitido ou --site, nao os dois.')
+    sites=[{'dominio':s.partition('=')[0],'apelido':s.partition('=')[2] or None} for s in args.site] if args.site else args.dominio_permitido
     print(criar_caso(ROOT,args.id,args.titulo,[Path(p) for p in args.documentos],args.natureza,
-                     args.modo_fontes,args.dominio_permitido))
+                     args.modo_fontes,sites))
     print('Caso cadastrado e inativo; selecionar explicitamente antes de apurar.')
 
 

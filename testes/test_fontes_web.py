@@ -182,7 +182,7 @@ class ModoDoCasoTest(_Base):
         self.assertEqual(self.manifesto('doc')['fontes_web'], {'modo': 'somente_documental', 'dominio_permitido': None})
         # sem os campos de modo, o mesmo lote entra, e o modo do caso segue o da criação
         resposta = rotas_documentos.receber_documentos(self.root, {'caso': 'web', 'novo': False, 'aviso_sigilo': 1, 'arquivos': [arquivo]})
-        self.assertEqual(self.manifesto('web')['fontes_web']['dominio_permitido'], 'exemplo.gov.br', resposta)
+        self.assertEqual([s['dominio'] for s in self.manifesto('web')['fontes_web']['sites']], ['exemplo.gov.br'], resposta)
 
     def test_dominio_permitido_precisa_ser_um_nome_de_site(self):
         for invalid in ('', 'http://exemplo.gov.br', 'exemplo.gov.br/pagina', '*.exemplo.gov.br',
@@ -416,7 +416,8 @@ class CapturaTest(_Base):
         result = fontes_web.capturar(self.root, 'web', url, observacao='Extrato publicado')
         capture = result['captura']
         manifest = self.manifesto()
-        self.assertEqual(manifest['fontes_web']['dominio_permitido'], '127.0.0.1')
+        self.assertEqual([s['dominio'] for s in manifest['fontes_web']['sites']], ['127.0.0.1'])
+        self.assertEqual((manifest['fontes_web']['versao_dos_sites'], manifest['capturas_web'][0]['dominio_permitido'], manifest['capturas_web'][0]['versao_dos_sites']), (1, '127.0.0.1', 1))
         self.assertEqual(manifest['capturas_web'][0]['id'], 'W001')
         self.assertEqual((capture['url_solicitada'], capture['url_final']), (url, url))
         self.assertEqual(datetime.fromisoformat(capture['acessado_em_utc']).utcoffset().total_seconds(), 0)
@@ -699,10 +700,11 @@ class InterfaceTest(unittest.TestCase):
                 self.assertEqual(erros.codigo_de(mensagem, ValueError(mensagem))[0], codigo)
         self.assertEqual(erros.codigo_de('O site respondeu 404; captura não realizada.', ValueError())[1],
                          {'status': 404})
-        traducoes = (Path(__file__).resolve().parents[1] / 'interface/i18n_en.js').read_text(encoding='utf-8')
+        interface = Path(__file__).resolve().parents[1] / 'interface'
+        traducoes = (interface / 'i18n_en.js').read_text(encoding='utf-8') + (interface / 'dossie_en.js').read_text(encoding='utf-8')  # a lista de sites: o inglês vem do dossie_en.js, que o i18n.js junta
         for codigo, _ in erros.PADROES:
             if codigo.startswith('fontes_web_'):
-                self.assertIn(f'    {codigo}: "', traducoes, codigo)
+                self.assertRegex(traducoes, rf'(?m)^    {codigo}: "', codigo)
 
 
 if __name__ == '__main__':

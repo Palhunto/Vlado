@@ -34,7 +34,8 @@ async function criarApuracao(pagina, {nome, natureza = 'publicos', fontes = 'som
   await pagina.selectOption('#nova-natureza', natureza);
   if (fontes === 'documentos_web') {
     await pagina.check('input[name="nova-fontes"][value="documentos_web"]');
-    await pagina.fill('#nova-site', site);
+    await pagina.fill('#nova-sites-dominio', site);
+    await pagina.click('.sites-adicionar');
   }
   await pagina.click('#nova-continuar');
   await pagina.locator('#area-documentos:not([hidden])').waitFor();

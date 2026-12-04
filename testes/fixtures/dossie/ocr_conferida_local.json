@@ -1,0 +1,20 @@
+{
+ "conferido_em_utc": "2026-11-29T15:00:00+00:00",
+ "conferido_por": "Ana Lima",
+ "documento_id": "D001",
+ "id": "V1e245a611fbf4ccf9927dad50794e098",
+ "observacao": null,
+ "ocr_motor": {
+  "motor": "ocrmypdf",
+  "versoes": {
+   "ocrmypdf": "16.1",
+   "tesseract": "5.3.0"
+  }
+ },
+ "origem_autoria": "humana_declarada_na_interface",
+ "origem_da_pagina": "ocr",
+ "pagina_pdf": 2,
+ "sha256": "db93a0ee5751b33edf2582b67ba77625a9f161a97f1870a5cdaeb596b1924288",
+ "trecho": "Outro trecho lido por OCR na mesma página.",
+ "trecho_sha256": "123a68e759d3240e17dccaffecc1af1695e8dd015047093cd4e9f1d0d606416a"
+}

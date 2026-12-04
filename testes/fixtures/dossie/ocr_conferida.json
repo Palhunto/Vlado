@@ -1,0 +1,20 @@
+{
+ "conferido_em_utc": "2026-11-29T15:00:00+00:00",
+ "conferido_por": "Ana Lima",
+ "documento_id": "D001",
+ "id": "Va04953558a4346398e6eacdd59c01d91",
+ "observacao": null,
+ "ocr_motor": {
+  "motor": "ocrmypdf",
+  "versoes": {
+   "ocrmypdf": "16.1",
+   "tesseract": "5.3.0"
+  }
+ },
+ "origem_autoria": "humana_autenticada_pela_conta_da_mesa",
+ "origem_da_pagina": "ocr",
+ "pagina_pdf": 2,
+ "sha256": "3d2f9a3668472dfb9bd144caddc0c4638e52b334f357a0adb27b653fa849288c",
+ "trecho": "Valor do aditivo: R$ 1.234,56 (um mil duzentos e trinta e quatro reais).",
+ "trecho_sha256": "8e100d67ed3defd58eb46759c2c16e58af5615426f3b0d1d8e47054f5a4dc211"
+}

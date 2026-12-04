@@ -803,6 +803,7 @@ button[aria-disabled="true"]{cursor:progress}
 .redacao-pedido-titulo{font-size:14px;font-weight:600;color:var(--theme-warning)}
 .redacao-sinal-pedido{margin-left:4px;font-size:14px;font-weight:600;color:var(--theme-warning);border-bottom:2px solid var(--theme-warning-line)}
 .redacao-fila{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:8px 0}
+.redacao-dossie-pilula:empty{display:none}
 .redacao-fila-contador{display:inline-block;padding:2px 10px;border-radius:999px;border:1px solid var(--theme-line);font-size:14px;font-weight:600}
 .redacao-sem-frase{display:flex;flex-direction:column;gap:8px;margin:8px 0}
 .redacao-decisoes{display:flex;flex-wrap:wrap;gap:8px}
@@ -852,3 +853,66 @@ button[aria-disabled="true"]{cursor:progress}
 .docs-origens p{margin:0}
 .docs-protegido{color:var(--theme-muted)}
 .docs-protegido{display:block}
+
+/* Primeiro uso (primeiro_uso.js; componentes.md#primeiro-uso): a pílula "Exemplo", o aviso da criação, o menu Ajuda e a área de envio do exemplo. */
+.exemplo-pilula{display:inline-block;padding:2px 10px;border-radius:999px;background:var(--theme-soft);color:var(--theme-text);font-size:14px;font-weight:600;line-height:20px;vertical-align:middle}
+.primeiro-uso-aviso{margin:0 0 16px}
+.primeiro-uso-aviso p{margin:0}
+.mesa-ajuda-menu{position:absolute;z-index:30;display:flex;flex-direction:column;min-width:240px;margin-top:4px;padding:6px;background:var(--theme-surface);border:1px solid var(--theme-line);border-radius:var(--raio-cartao)}
+.mesa-ajuda-item{display:block;width:100%;padding:10px 12px;text-align:left;background:transparent;color:var(--theme-text);border:0;border-radius:var(--raio-controle);font-weight:400}
+.docs-exemplo{display:flex;flex-direction:column;gap:8px;align-items:flex-start;margin:8px 0}
+.docs-exemplo p{margin:0}
+body[data-caso-exemplo="true"] #documentos-zona{display:none}
+#mesa-ajuda{position:relative}
+
+/* O tour do primeiro uso (tour.js; componentes.md#primeiro-uso): balão até 360 px, não modal, com o elemento contornado; no celular vira folha no pé da tela. */
+.tour-balao{position:absolute;z-index:40;box-sizing:border-box;max-width:360px;padding:16px 20px;background:var(--theme-surface);border:1px solid var(--theme-line);border-radius:12px;box-shadow:0 8px 24px var(--theme-shadow)}
+.tour-balao[data-lado="pe"],.tour-balao[data-lado="folha"]{position:fixed;left:16px;right:16px;bottom:16px;top:auto;width:auto;max-width:none}
+.tour-seta{display:none;position:absolute;width:12px;height:12px;background:var(--theme-surface);border:1px solid var(--theme-line);transform:rotate(45deg)}
+.tour-balao[data-lado="abaixo"] .tour-seta,.tour-balao[data-lado="acima"] .tour-seta{display:block}
+.tour-balao[data-lado="abaixo"] .tour-seta{top:-7px;border-right:0;border-bottom:0}
+.tour-balao[data-lado="acima"] .tour-seta{bottom:-7px;border-left:0;border-top:0}
+.tour-passo{margin:0 0 4px;color:var(--theme-muted)}
+.tour-titulo{margin:0 0 6px;font-size:16px;font-weight:600}
+.tour-texto,.tour-convite{margin:0 0 8px;font-size:16px}
+.tour-convite{font-weight:600}
+.tour-pe{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:8px}
+.tour-acoes{display:flex;gap:8px}
+.tour-pular{background:transparent;border:0;padding:8px 0;color:var(--theme-accent);text-decoration:underline;font-weight:400}
+.tour-alvo,.tour-alvo-convite{outline:2px solid var(--theme-accent);outline-offset:3px}
+
+/* O cartão depois do último passo do tour (primeiro_uso.js): "Pronto para a sua apuração?". */
+.primeiro-uso-cartao{margin:0 0 16px}
+.primeiro-uso-cartao h2{margin:0 0 8px}
+
+/* A ajuda no contexto (ajuda.js): o "?" de 24 px com alvo de 44 px e o balão de até 320 px. */
+.ajuda-botao{position:relative;width:24px;height:24px;min-width:24px;padding:0;border-radius:50%;border:1px solid var(--theme-input-line);background:transparent;color:var(--theme-muted);font-size:14px;font-weight:600;line-height:22px;vertical-align:middle}
+.ajuda-botao::after{content:"";position:absolute;inset:-10px}
+.ajuda-balao{position:absolute;z-index:45;box-sizing:border-box;max-width:320px;padding:12px 16px;background:var(--theme-surface);border:1px solid var(--theme-line);border-radius:12px;box-shadow:0 8px 24px var(--theme-shadow)}
+.ajuda-texto{margin:0;font-size:14px}
+.ajuda-saiba{display:inline-block;margin-top:8px;font-size:14px}
+.redacao-legenda-ajuda{display:inline-flex;align-items:center;gap:4px}
+
+/* Vários sites por apuração (item 12; componentes.md#varios-sites): o editor da lista, no passo 1 da Nova apuração e no cartão «Sites da apuração» */
+.nova-sites{margin-top:var(--espaco-3)}
+.sites-editor{display:flex;flex-direction:column;gap:var(--espaco-2)}
+.sites-cabeca{display:flex;justify-content:space-between;align-items:baseline;gap:var(--espaco-3)}
+.sites-titulo{margin:0;font-size:14px;font-weight:600}
+.sites-contador{font-size:14px;color:var(--theme-muted)}
+.sites-lista{list-style:none;margin:0;padding:0}
+.sites-linha{display:grid;grid-template-columns:1fr auto;align-items:center;gap:var(--espaco-2);min-height:44px;border-bottom:1px solid var(--theme-line)}
+.sites-linha:last-child{border-bottom:0}
+.sites-texto{display:flex;flex-direction:column}
+.sites-dominio{font-size:16px;overflow-wrap:anywhere}
+.sites-apelido,.sites-capturas{font-size:14px;color:var(--theme-muted)}
+.sites-remover,.sites-desfazer{background:none;border:0;color:var(--theme-accent);text-decoration:underline;min-height:44px;min-width:44px;padding:0 var(--espaco-2);cursor:pointer;font:inherit}
+.sites-status{margin:0;font-size:14px;font-weight:600;color:var(--theme-accent)}
+.sites-status:empty{display:none}
+.sites-novo{display:flex;flex-direction:column;gap:var(--espaco-2);align-items:flex-start}
+.sites-campos{display:grid;grid-template-columns:1fr;gap:var(--espaco-2);width:100%}
+@media (min-width:1024px){.sites-campos{grid-template-columns:2fr 1fr}}
+.sites-apoio{margin:0;font-size:14px;color:var(--theme-muted)}
+.sites-grupo-titulo{margin:var(--espaco-3) 0 var(--espaco-1);font-size:14px;font-weight:600;color:var(--theme-muted)}
+.sites-historico{margin-top:var(--espaco-3)}
+.sites-cartao{margin:var(--espaco-2) 0}
+.sites-historico ol{list-style:none;margin:var(--espaco-2) 0 0;padding:0}

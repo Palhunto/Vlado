@@ -11,6 +11,9 @@ const {criarMesa} = require('./dom_minimo.cjs');
 const DICIONARIO = {textos: {'Visão geral': 'Overview'}, padroes: [], erros: {}};
 const scriptsDoDicionario = mesa => [...mesa.doc.querySelectorAll('script')].filter(no => String(no.src || no.getAttribute?.('src') || '').includes('i18n_en.js'));
 
+// Desde o b9dc8c6 o i18n.js baixa o dossie_en.js depois do dicionário e só então o junta: o teste responde a esse segundo script como o navegador, senão a promessa nunca resolve.
+const scriptsDoDossie = mesa => [...mesa.doc.querySelectorAll('script')].filter(no => String(no.src || no.getAttribute?.('src') || '').includes('dossie_en.js'));
+
 async function abrir(idioma = 'pt') {
   const mesa = criarMesa({idioma, scripts: ['i18n.js'], url: 'http://127.0.0.1:8765/?area=inicio'});
   await mesa.esperar(6);
@@ -34,9 +37,16 @@ test('ao passar para o inglês, injeta o script, espera o carregamento e então 
   assert.equal(mesa.janela.I18N.idioma(), 'pt', 'ainda em português até o dicionário chegar');
   mesa.janela.VLADO_I18N_EN = DICIONARIO;   // o que o i18n_en.js faz ao executar
   tags[0].onload();
+  const dossie = scriptsDoDossie(mesa);
+  assert.equal(dossie.length, 1, 'o arquivo do dossiê é pedido depois do dicionário');
+  assert.match(dossie[0].src, /^\/dossie_en\.js(\?v=.+)?$/);
+  assert.equal(mesa.janela.I18N.idioma(), 'pt', 'ainda em português até o arquivo do dossiê chegar também');
+  mesa.janela.VLADO_I18N_EN_DOSSIE = {textos: {'Frase do dossiê': 'Dossier phrase'}, erros: {}, padroes: []};   // o que o dossie_en.js faz ao executar
+  dossie[0].onload();
   await promessa;
   assert.equal(mesa.janela.I18N.idioma(), 'en');
   assert.equal(rotulo.textContent, 'Overview');
+  assert.equal(mesa.janela.I18N.t('Frase do dossiê'), 'Dossier phrase', 'o inglês do dossiê se junta ao dicionário');
   // Voltar e ir de novo não baixa outra vez.
   mesa.janela.I18N.definir('pt');
   mesa.janela.I18N.definir('en');

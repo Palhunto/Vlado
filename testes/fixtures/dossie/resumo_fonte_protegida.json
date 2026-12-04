@@ -1,0 +1,102 @@
+{
+ "caso": "alpha",
+ "faltas": {
+  "justificativa": "sem suporte documental e sem a justificativa do editor",
+  "ocr_nao_conferido": "há trecho de página lida por OCR que ninguém conferiu no original",
+  "outro_lado": "falta o registro do outro lado",
+  "tipo_de_enunciado": "falta o tipo de enunciado"
+ },
+ "textos": [
+  {
+   "apoiadas_em_fonte_protegida": [
+    {
+     "documentos": [
+      "D001"
+     ],
+     "identificador": "AF-alpha-01",
+     "trecho_na_entrega": "A fonte declara valor 12."
+    },
+    {
+     "documentos": [
+      "D001"
+     ],
+     "identificador": "AF-alpha-02",
+     "trecho_na_entrega": "O valor foi pago em 2021."
+    }
+   ],
+   "bloqueios_da_entrega": [],
+   "entrega_liberada": true,
+   "incompletas": [
+    {
+     "bloqueia_a_entrega": false,
+     "faltam": [
+      "outro_lado"
+     ],
+     "faltam_rotulos": [
+      "falta o registro do outro lado"
+     ],
+     "identificador": "AF-alpha-01",
+     "trecho": "A fonte declara valor 12.",
+     "trecho_na_entrega": "A fonte declara valor 12."
+    },
+    {
+     "bloqueia_a_entrega": false,
+     "faltam": [
+      "outro_lado"
+     ],
+     "faltam_rotulos": [
+      "falta o registro do outro lado"
+     ],
+     "identificador": "AF-alpha-02",
+     "trecho": "O valor foi pago em 2021.",
+     "trecho_na_entrega": "O valor foi pago em 2021."
+    },
+    {
+     "bloqueia_a_entrega": false,
+     "faltam": [
+      "outro_lado"
+     ],
+     "faltam_rotulos": [
+      "falta o registro do outro lado"
+     ],
+     "identificador": "AF-alpha-03",
+     "trecho": "A obra parou em março.",
+     "trecho_na_entrega": "A obra parou em março."
+    }
+   ],
+   "motivo_da_entrega_bloqueada": null,
+   "ocr_pendentes": [],
+   "publicacao_registrada": true,
+   "publicado_em": {
+    "data": "2026-11-25",
+    "fuso": "America/Sao_Paulo",
+    "hora": "14:30",
+    "utc": "2026-11-25T17:30:00+00:00"
+   },
+   "resumo": {
+    "afirmacoes": 3,
+    "bloqueiam_a_entrega": 0,
+    "documentos_usados": 1,
+    "fora_da_publicacao": 0,
+    "incompletas": 3,
+    "outro_lado": {
+     "procurados": 0,
+     "responderam": 0
+    },
+    "paginas_citadas": 0,
+    "paginas_conferidas_no_original": 0,
+    "por_estado": {
+     "ajuste_pedido": 0,
+     "apoiada_em_fonte_protegida": 2,
+     "parcial": 0,
+     "sem_suporte_documental": 1,
+     "sustentada": 0
+    }
+   },
+   "texto_id": "C962ee33fb96e4320a7fb3c488f64e3b4",
+   "titulo": "Reportagem sintética",
+   "versao_do_texto": 1
+  }
+ ],
+ "total": 1
+}

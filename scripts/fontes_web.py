@@ -2,9 +2,12 @@
 
 The mode is chosen once, when the journalist creates the case, and is stored in
 the case manifest (`fontes_web`). Without it, nothing here touches the network.
-With it, only the single host registered in the manifest is fetched, over https.
+With it, only the hosts registered in the manifest (a list of up to 10 exact domains,
+the "sites" of the case, changed only by the owner) are fetched, over https; each capture
+is made on exactly one of them, chosen by the address.
 Every hop (the first request and each redirect) is checked before connecting:
-same host, public address after DNS resolution, and the connection is pinned to
+same host as the first request (never another site of the list), public address after DNS
+resolution, and the connection is pinned to
 the address that was checked. Each capture records the full requested and final
 address, the UTC access time, status, relevant headers, the content received and
 its SHA-256, in `casos/<caso>/fontes_web/`, separate from the originals, plus a
@@ -34,6 +37,8 @@ import time
 import urllib.parse
 import uuid
 
+from encodings.idna import nameprep
+
 from comum import (ROOT, capturas_como_documentos, conferir_arquivo, dentro, escrever_json, ler_json, sha256,
                    pasta_preparacao)
 
@@ -48,6 +53,10 @@ MAX_BYTES = 20 * 1024 * 1024
 MAX_TEXTO_ABRIR = 2 * 1024 * 1024
 MAX_REDIRECIONAMENTOS = 5
 MAX_CAPTURAS = 200
+MENSAGEM_SITE_SAIU = 'A lista de sites do caso mudou durante a captura (o site saiu da lista); nada foi registrado.'
+MAX_SITES = 10
+MAX_APELIDO = 60
+HISTORICO_MAXIMO = 500   # versions of the site list kept in the manifest
 TEMPO_LIMITE = 20        # seconds per network operation (connect, each read)
 TEMPO_TOTAL = 60         # seconds for the whole capture, redirects included
 USER_AGENT = 'captura-documental/1.0'
@@ -87,6 +96,12 @@ def normalizar_dominio(value) -> str:
     except ValueError:
         pass
     try:
+        # Python's codec is IDNA 2003 (nameprep): ß becomes ss, ς becomes σ, full-width letters and joiners are mapped or dropped, so the name that
+        # was typed would not be the name that is resolved. A label that nameprep would change is refused (IDNA 2008 treats those characters as
+        # different or invalid).
+        for label in host.split('.'):
+            if not label.isascii() and nameprep(label) != label:
+                raise ValueError('Domínio permitido inválido.')
         host = host.encode('idna').decode('ascii')
     except UnicodeError as exc:
         raise ValueError('Domínio permitido inválido.') from exc
@@ -95,8 +110,66 @@ def normalizar_dominio(value) -> str:
     return host
 
 
+_SUFIXOS_INTERNOS = ('.localhost', '.local', '.internal', '.lan', '.home.arpa')
+# Names whose DNS answers with the address written inside them (10.0.0.1.nip.io): they reach any internal address, so none is a public site.
+_DNS_CURINGA = ('nip.io', 'sslip.io', 'xip.io', 'traefik.me', 'localtest.me', 'lvh.me', 'vcap.me', 'lacolhost.com', 'nip.direct')
+_ULTIMO_ROTULO_DE_ENDERECO = re.compile(r'[0-9]+|0x[0-9a-f]*')   # 127.1, 0x7f.1, 2130706433.: no real top-level domain is a number
+
+
+def normalizar_site(valor) -> dict:
+    """One site of the list: a bare domain (a string) or ``{dominio, apelido?}``. The domain is normalized and must be a
+    public name (never an internal address, ``localhost`` or a single-label name); the nickname is optional, up to 60
+    characters, plain text. Returns ``{'dominio': ..., 'apelido': ...}`` (no ``apelido`` key without one)."""
+    apelido = None
+    if isinstance(valor, dict):
+        if set(valor) - {'dominio', 'apelido'}:
+            raise ValueError('Site: informe só o domínio e, se quiser, um apelido.')
+        apelido, valor = valor.get('apelido'), valor.get('dominio')
+    dominio = normalizar_dominio(valor)
+    interno = False
+    try:
+        ip = ipaddress.ip_address(dominio)
+        if not (TESTE_LOCAL and dominio == HOST_TESTE):
+            try:
+                conferir_ip(ip)
+            except EnderecoRecusado:
+                interno = True
+    except ValueError:
+        if not (TESTE_LOCAL and dominio == HOST_TESTE):
+            interno = ('.' not in dominio or dominio == 'localhost' or dominio.endswith(_SUFIXOS_INTERNOS)
+                       or _ULTIMO_ROTULO_DE_ENDERECO.fullmatch(dominio.rsplit('.', 1)[-1]) is not None
+                       or any(dominio == s or dominio.endswith('.' + s) for s in _DNS_CURINGA))
+    if interno:
+        raise ValueError('Este endereço é interno e não pode ser fonte. Use um site público.')
+    site = {'dominio': dominio}
+    if apelido is not None and apelido != '':
+        if not isinstance(apelido, str) or len(apelido.strip()) > MAX_APELIDO or any(ord(c) < 32 for c in apelido):
+            raise ValueError(f'Apelido do site: texto simples de até {MAX_APELIDO} caracteres.')
+        if apelido.strip():
+            site['apelido'] = apelido.strip()
+    return site
+
+
+def normalizar_sites(valor) -> list[dict]:
+    """The list of sites asked for at creation (one string, or a list of strings or ``{dominio, apelido?}``): 1 to 10, no repeats."""
+    itens = [valor] if isinstance(valor, (str, dict)) else valor
+    if not isinstance(itens, (list, tuple)) or not itens:
+        raise ValueError('Informe o domínio permitido para as fontes web (ex.: www.exemplo.gov.br).')
+    if len(itens) > MAX_SITES:
+        raise ValueError(f'Uma apuração aceita até {MAX_SITES} sites.')
+    sites = [normalizar_site(item) for item in itens]
+    if len({s['dominio'] for s in sites}) != len(sites):
+        raise ValueError('Este site já está na lista.')
+    return sites
+
+
+def _lista_sha256(sites) -> str:
+    return hashlib.sha256(json.dumps([[s['dominio'], s.get('apelido')] for s in sites], ensure_ascii=False, separators=(',', ':')).encode('utf-8')).hexdigest()
+
+
 def definir_modo(modo=None, dominio=None) -> dict:
-    """Build the manifest block at case creation. Default: documents only."""
+    """Build the manifest block at case creation. Default: documents only. In the web mode ``dominio`` is the site list
+    (a string, or a list of strings or ``{dominio, apelido?}``), version 1 of the list."""
     modo = modo or MODO_DOCUMENTAL
     if modo not in MODOS:
         raise ValueError('Modo de fontes desconhecido: use somente_documental ou documentos_web.')
@@ -104,22 +177,74 @@ def definir_modo(modo=None, dominio=None) -> dict:
         if dominio:
             raise ValueError('Domínio permitido só pode ser informado no modo documentos_web.')
         return {'modo': MODO_DOCUMENTAL, 'dominio_permitido': None}
-    return {'modo': MODO_WEB, 'dominio_permitido': normalizar_dominio(dominio),
-            'definido_em_utc': datetime.now(timezone.utc).isoformat(),
-            'definido_por': 'criacao_do_caso'}
+    sites = normalizar_sites(dominio)
+    agora = datetime.now(timezone.utc).isoformat()
+    return {'modo': MODO_WEB, 'sites': sites, 'versao_dos_sites': 1,
+            'historico': [{'versao': 1, 'em_utc': agora, 'por': 'criacao_do_caso', 'acao': 'criada', 'dominio': None,
+                           'dominios': [s['dominio'] for s in sites], 'lista_sha256': _lista_sha256(sites)}],
+            'definido_em_utc': agora, 'definido_por': 'criacao_do_caso'}
+
+
+def _historico_valido(historico, versao):
+    if not isinstance(historico, list) or not 1 <= len(historico) <= HISTORICO_MAXIMO:
+        raise ValueError('Histórico dos sites do manifesto inválido.')
+    for numero, item in enumerate(historico, start=1):
+        if (not isinstance(item, dict) or item.get('versao') != numero or item.get('acao') not in ('criada', 'incluido', 'removido')
+                or not isinstance(item.get('em_utc'), str) or not isinstance(item.get('por'), str)):
+            raise ValueError('Histórico dos sites do manifesto inválido.')
+    if historico[-1]['versao'] != versao or historico[0]['acao'] != 'criada':
+        raise ValueError('Histórico dos sites do manifesto não confere com a versão da lista.')
 
 
 def modo_do_caso(manifest: dict) -> dict:
-    """Manifests created before this version are documents-only."""
+    """The case's source mode. Manifests created before this version are documents-only; a web case made with a single
+    ``dominio_permitido`` is read as a list of one site, version 1. The web block returned always has ``sites``, ``versao_dos_sites``,
+    ``historico`` and, for old readers, ``dominio_permitido`` (the first site; derived, never stored again)."""
     block = manifest.get('fontes_web') or {'modo': MODO_DOCUMENTAL, 'dominio_permitido': None}
     if block.get('modo') not in MODOS:
         raise ValueError('Modo de fontes do manifesto desconhecido.')
-    if block['modo'] == MODO_WEB:
+    if block['modo'] == MODO_DOCUMENTAL:
+        if block.get('dominio_permitido') is not None or block.get('sites') or manifest.get('capturas_web'):
+            raise ValueError('Caso somente documental não pode ter domínio ou capturas web.')
+        return block
+    if 'sites' not in block:   # legacy: one domain, no list
         if normalizar_dominio(block.get('dominio_permitido')) != block['dominio_permitido']:
             raise ValueError('Domínio permitido do manifesto não está normalizado.')
-    elif block.get('dominio_permitido') is not None or manifest.get('capturas_web'):
-        raise ValueError('Caso somente documental não pode ter domínio ou capturas web.')
-    return block
+        sites, versao, historico = [{'dominio': block['dominio_permitido']}], 1, [
+            {'versao': 1, 'em_utc': block.get('definido_em_utc') or '', 'por': block.get('definido_por') or 'criacao_do_caso', 'acao': 'criada',
+             'dominio': None, 'dominios': [block['dominio_permitido']], 'lista_sha256': None}]
+    else:
+        sites, versao, historico = block['sites'], block.get('versao_dos_sites'), block.get('historico')
+        if (not isinstance(sites, list) or not 1 <= len(sites) <= MAX_SITES or not isinstance(versao, int) or isinstance(versao, bool) or versao < 1
+                or block.get('dominio_permitido') is not None):
+            raise ValueError('Sites do manifesto inválidos.')
+        for site in sites:
+            if (not isinstance(site, dict) or set(site) - {'dominio', 'apelido'} or normalizar_dominio(site.get('dominio')) != site['dominio']
+                    or ('apelido' in site and (not isinstance(site['apelido'], str) or not site['apelido'] or len(site['apelido']) > MAX_APELIDO))):
+                raise ValueError('Domínio permitido do manifesto não está normalizado.')
+        if len({s['dominio'] for s in sites}) != len(sites):
+            raise ValueError('Sites do manifesto repetidos.')
+        _historico_valido(historico, versao)
+    return {**{k: v for k, v in block.items() if k not in ('dominio_permitido', 'sites', 'versao_dos_sites', 'historico')},
+            'sites': deepcopy(sites), 'versao_dos_sites': versao, 'historico': deepcopy(historico), 'dominio_permitido': sites[0]['dominio']}
+
+
+def dominios_do_caso(block: dict) -> list[str]:
+    """The domains of the web block (``modo_do_caso``), in the order of the list."""
+    return [s['dominio'] for s in block.get('sites') or []]
+
+
+def dominios_removidos(block: dict) -> dict[str, dict]:
+    """Domains once on the list and removed from it (and not added back): ``{dominio: entry of the history that removed it}``.
+    Their captures stay in the case, with the domain they were made on."""
+    ativos = set(dominios_do_caso(block))
+    saida = {}
+    for item in block.get('historico') or []:
+        if item['acao'] == 'removido' and item['dominio'] not in ativos:
+            saida[item['dominio']] = item
+        elif item['acao'] == 'incluido':
+            saida.pop(item['dominio'], None)
+    return saida
 
 
 def _host(url) -> str:
@@ -156,6 +281,20 @@ def conferir_url(url, dominio: str) -> str:
     if port not in (None, 443) and not teste:
         raise ValueError('Porta inválida no endereço: só a porta padrão do https (443) é aceita.')
     return url
+
+
+def conferir_url_nos_sites(url, dominios) -> tuple[str, str]:
+    """The URL checked against the list of sites: ``(url, dominio)``, the domain of the site it belongs to (exactly the host of
+    the address; a subdomain, ``www.`` or another port is another site, or none). The rest is ``conferir_url`` for that site."""
+    host = _host(url) if isinstance(url, str) else ''
+    if host and host in dominios:
+        return conferir_url(url, host), host
+    try:
+        conferir_url(url, dominios[0])   # a malformed address keeps its own refusal
+    except DominioRecusado:
+        pass
+    quais = dominios[0] if len(dominios) == 1 else 'estes sites: ' + ', '.join(dominios)
+    raise DominioRecusado(f'Domínio recusado: {host or "(vazio)"}. Este caso só permite {quais}.')
 
 
 def conferir_ip(value) -> str:
@@ -268,11 +407,15 @@ def _salto(connection, target, prazo):
     return connection.getresponse()
 
 
-def _baixar(url, dominio):
-    """GET with manual redirects. Each hop: same host, public IP, pinned connection, shared deadline."""
+def _baixar(url, dominio, ainda_na_lista=None):
+    """GET with manual redirects. Each hop: same host, public IP, pinned connection, shared deadline. ``ainda_na_lista`` (the capture passes it)
+    is asked before each hop, before the name is resolved: a site that left the list (the owner removed it while the page was coming) makes
+    the capture stop right there, with no further request."""
     prazo = time.monotonic() + TEMPO_TOTAL
     cadeia, atual = [], url
     while True:
+        if ainda_na_lista is not None and not ainda_na_lista():
+            raise ValueError(MENSAGEM_SITE_SAIU)
         conferir_url(atual, dominio)
         parts = urllib.parse.urlsplit(atual)
         https = parts.scheme == 'https'
@@ -483,6 +626,15 @@ def texto_da_captura(content: bytes, extensao: str, charset=None):
                                       'titulo_pagina': title, 'contem_texto_oculto': hidden}
 
 
+def _nova_revisao(manifest, caso):
+    """A change to the case manifest (a capture, a change of the site list) makes a new version of it: new ``corpus_id`` and revision, and
+    the protocol is not stabilized any more."""
+    suffix = re.fullmatch(re.escape(caso) + r'_v([0-9]+)', manifest['corpus_id'])
+    revision = max(manifest.get('revisao_cadastro', 1), int(suffix[1]) if suffix else 1) + 1
+    manifest.update(corpus_id=f'{caso}_v{revision}', revisao_cadastro=revision,
+                    protocolo={'piloto_estabilizado': False, 'teste_principal_autorizado': False})
+
+
 def _novo_id(manifest):
     used = {c['id'] for c in manifest.get('capturas_web', [])}
     number = 1
@@ -548,17 +700,23 @@ def capturar(root, caso, url, *, observacao=None, trava=None, _baixar_fn=None):
     if observacao is not None and (not isinstance(observacao, str) or len(observacao) > 500):
         raise ValueError('Observação da captura: texto de até 500 caracteres.')
     with _travas(root, trava):
-        _, _, manifest, block = _manifesto_web(root, caso)
+        caminho_do_manifesto, _, manifest, block = _manifesto_web(root, caso)
         if block['modo'] != MODO_WEB:
             raise ValueError('Este caso foi criado como apuração somente documental; '
                              'fontes web não são permitidas. O modo só é escolhido na criação.')
         if len(manifest.get('capturas_web', [])) >= MAX_CAPTURAS:
             raise ValueError(f'Limite de {MAX_CAPTURAS} capturas web por caso atingido.')
-        dominio = block['dominio_permitido']
-        url = conferir_url(url, dominio)
+        url, dominio = conferir_url_nos_sites(url, dominios_do_caso(block))   # the site is the host of the address; no choice box
         provisorio = _novo_id(manifest)
     acessado = datetime.now(timezone.utc).isoformat()
-    got = (_baixar_fn or _baixar)(url, dominio)
+    def ainda_na_lista():
+        """Re-reads the manifest (written atomically) before each hop: the site is still on the list of the case."""
+        try:
+            atual = modo_do_caso(ler_json(caminho_do_manifesto))
+            return atual['modo'] == MODO_WEB and dominio in dominios_do_caso(atual)
+        except (OSError, ValueError):
+            return False   # an unreadable or invalid manifest stops the capture
+    got = _baixar_fn(url, dominio) if _baixar_fn else _baixar(url, dominio, ainda_na_lista)
     concluido = datetime.now(timezone.utc).isoformat()
     ext = TIPOS.get(got['tipo_conteudo'])
     if ext is None:
@@ -575,8 +733,10 @@ def capturar(root, caso, url, *, observacao=None, trava=None, _baixar_fn=None):
         derived, pdf_info = _derivados(work, content, ext, got['charset'], provisorio)
         with _travas(root, trava):
             manifest_path, manifest_before, manifest, block = _manifesto_web(root, caso)
-            if block['modo'] != MODO_WEB or block['dominio_permitido'] != dominio:
+            if block['modo'] != MODO_WEB:
                 raise ValueError('O modo de fontes do caso mudou durante a captura; nada foi registrado.')
+            if dominio not in dominios_do_caso(block):
+                raise ValueError(MENSAGEM_SITE_SAIU)
             if len(manifest.get('capturas_web', [])) >= MAX_CAPTURAS:
                 raise ValueError(f'Limite de {MAX_CAPTURAS} capturas web por caso atingido.')
             identifier = _novo_id(manifest)
@@ -586,7 +746,7 @@ def capturar(root, caso, url, *, observacao=None, trava=None, _baixar_fn=None):
             folder = f'casos/{caso}/{PASTA}/{identifier}_{uuid.uuid4().hex[:12]}'
             capture = {'id': identifier, 'tipo': 'captura_web',
                        'url_solicitada': url, 'url_final': got['url_final'],
-                       'dominio_permitido': dominio,
+                       'dominio_permitido': dominio, 'versao_dos_sites': block['versao_dos_sites'],
                        'acessado_em_utc': acessado, 'resposta_concluida_em_utc': concluido,
                        'status_http': got['status_http'], 'tipo_conteudo': got['tipo_conteudo'],
                        'cabecalhos': got['cabecalhos'], 'redirecionamentos': got['redirecionamentos'],
@@ -606,10 +766,7 @@ def capturar(root, caso, url, *, observacao=None, trava=None, _baixar_fn=None):
             escrever_json(work / 'captura.json', {'caso_id': caso, **capture}, exclusivo=True)
             capture['registro'] = {'arquivo': f'{folder}/captura.json', 'sha256': sha256(work / 'captura.json')}
             manifest.setdefault('capturas_web', []).append(capture)
-            suffix = re.fullmatch(re.escape(caso) + r'_v([0-9]+)', previous['corpus_id'])
-            revision = max(previous.get('revisao_cadastro', 1), int(suffix[1]) if suffix else 1) + 1
-            manifest.update(corpus_id=f'{caso}_v{revision}', revisao_cadastro=revision,
-                            protocolo={'piloto_estabilizado': False, 'teste_principal_autorizado': False})
+            _nova_revisao(manifest, caso)
             target = dentro(root, folder)
             target.parent.mkdir(exist_ok=True)
             work.rename(target)
@@ -650,14 +807,15 @@ def arquivos_web(root, manifest):
     block = modo_do_caso(manifest)
     caso = manifest['caso_id']
     seen = set()
+    permitidos = {*dominios_do_caso(block), *dominios_removidos(block)} if block['modo'] == MODO_WEB else set()   # a removed site keeps its captures
     for capture in manifest.get('capturas_web', []):
         if not ID_CAPTURA.fullmatch(capture.get('id', '')) or capture['id'] in seen:
             raise ValueError('ID de captura web inválido ou repetido.')
         seen.add(capture['id'])
-        if block['modo'] != MODO_WEB or capture.get('dominio_permitido') != block['dominio_permitido']:
+        if capture.get('dominio_permitido') not in permitidos:
             raise ValueError('Captura web fora do modo/domínio registrado no caso.')
         for url in (capture['url_solicitada'], capture['url_final']):
-            if _host(url) != block['dominio_permitido']:
+            if _host(url) != capture['dominio_permitido']:
                 raise ValueError('Captura web fora do modo/domínio registrado no caso.')
         for item in [capture, *capture.get('derivados', []), capture['registro']]:
             relative = item['arquivo']
@@ -696,7 +854,7 @@ def localizador(capture: dict, linha_inicio: int, linha_fim: int, trecho: str) -
 
 
 CAMPOS_LISTA = ('id', 'url_solicitada', 'url_final', 'acessado_em_utc', 'status_http', 'tipo_conteudo',
-                'sha256', 'bytes', 'observacao', 'mesmo_conteudo_que', 'contem_texto_oculto')
+                'sha256', 'bytes', 'observacao', 'mesmo_conteudo_que', 'contem_texto_oculto', 'dominio_permitido', 'versao_dos_sites')
 
 
 def _caso_valido(caso):
@@ -704,11 +862,81 @@ def _caso_valido(caso):
         raise ValueError('Identificador de caso inválido.')
 
 
+def estado_dos_sites(manifest, block) -> dict:
+    """What the screen shows of the site list: the sites with their capture counts, the version, the limit, the sites removed (their captures
+    stay in the case) and the history, newest first. Documents-only cases have no list."""
+    if block['modo'] != MODO_WEB:
+        return {'sites': [], 'versao_dos_sites': None, 'limite_de_sites': MAX_SITES, 'removidos': [], 'historico': []}
+    contagem = {}
+    for c in manifest.get('capturas_web', []):
+        contagem[c.get('dominio_permitido')] = contagem.get(c.get('dominio_permitido'), 0) + 1
+    removidos = [{'dominio': dominio, 'apelido': item.get('apelido'), 'removido_em_utc': item['em_utc'], 'removido_por': item['por'], 'versao': item['versao'],
+                  'capturas': contagem.get(dominio, 0)} for dominio, item in dominios_removidos(block).items()]
+    return {'sites': [{'dominio': s['dominio'], 'apelido': s.get('apelido'), 'capturas': contagem.get(s['dominio'], 0)} for s in block['sites']],
+            'versao_dos_sites': block['versao_dos_sites'], 'limite_de_sites': MAX_SITES, 'removidos': removidos, 'historico': list(reversed(block['historico']))}
+
+
 def listar(root, caso):
     _caso_valido(caso)
     _, _, manifest, block = _manifesto_web(root, caso)
-    return {'caso_id': caso, 'modo': block['modo'], 'dominio_permitido': block.get('dominio_permitido'),
+    return {'caso_id': caso, 'modo': block['modo'], 'dominio_permitido': block.get('dominio_permitido'), **estado_dos_sites(manifest, block),
             'capturas': [{k: c.get(k) for k in CAMPOS_LISTA} for c in manifest.get('capturas_web', [])]}
+
+
+def mudar_sites(root, caso, acao, dominio, *, apelido=None, anterior_versao=None, autor=None, conta=None, trava=None):
+    """Add a site to the list or remove one (the owner only): a new version of the case manifest, with who, when and which site, and the hash
+    of the list. ``anterior_versao`` is the version the person was looking at: a list changed meanwhile refuses the change. Removing a site
+    never deletes its captures, and the list is never empty. No network."""
+    from cadastrar_documentos import _atomico, _bytes
+    _caso_valido(caso)
+    if acao not in ('adicionar', 'remover'):
+        raise ValueError('Escolha o que fazer com a lista de sites: adicionar ou remover.')
+    if not isinstance(anterior_versao, int) or isinstance(anterior_versao, bool) or anterior_versao < 1:
+        raise ValueError('Informe a versão da lista de sites que você está vendo.')
+    if conta:
+        por = str(conta.get('nome') or conta.get('id') or 'conta')
+    elif autor is None or autor == '':
+        por = 'operador_local'
+    elif isinstance(autor, str) and 0 < len(autor.strip()) <= 120 and not any(ord(c) < 32 for c in autor):
+        por = f'{autor.strip()} (autor declarado)'
+    else:
+        raise ValueError('Autor da mudança: informe texto válido, até 120 caracteres.')
+    with _travas(root, trava):
+        manifest_path, _, manifest, block = _manifesto_web(root, caso)
+        if block['modo'] != MODO_WEB:
+            raise ValueError('Este caso foi criado como apuração somente documental; '
+                             'fontes web não são permitidas. O modo só é escolhido na criação.')
+        if anterior_versao != block['versao_dos_sites']:
+            raise ValueError('A lista de sites mudou desde que você abriu. Confira a versão nova antes de mudar.')
+        sites = deepcopy(block['sites'])
+        if acao == 'adicionar':
+            novo = normalizar_site({'dominio': dominio, 'apelido': apelido} if apelido not in (None, '') else dominio)
+            if any(s['dominio'] == novo['dominio'] for s in sites):
+                raise ValueError('Este site já está na lista.')
+            if len(sites) >= MAX_SITES:
+                raise ValueError(f'A lista já tem {MAX_SITES} sites, o limite de uma apuração.')
+            sites.append(novo)
+            mudanca = {'acao': 'incluido', 'dominio': novo['dominio'], **({'apelido': novo['apelido']} if 'apelido' in novo else {})}
+        else:
+            alvo = normalizar_dominio(dominio)
+            achado = next((s for s in sites if s['dominio'] == alvo), None)
+            if achado is None:
+                raise ValueError('Este site não está na lista.')
+            if len(sites) == 1:
+                raise ValueError('A lista precisa ter ao menos um site. Adicione outro antes de remover este; as capturas já feitas ficam no caso.')
+            sites.remove(achado)
+            mudanca = {'acao': 'removido', 'dominio': alvo, **({'apelido': achado['apelido']} if 'apelido' in achado else {})}
+        versao = block['versao_dos_sites'] + 1
+        if len(block['historico']) >= HISTORICO_MAXIMO:
+            raise ValueError('O histórico dos sites chegou ao limite; fale com o dono da instalação.')
+        entrada = {'versao': versao, 'em_utc': datetime.now(timezone.utc).isoformat(), 'por': por, **mudanca, 'lista_sha256': _lista_sha256(sites)}
+        guardado = {k: v for k, v in manifest['fontes_web'].items() if k not in ('dominio_permitido', 'sites', 'versao_dos_sites', 'historico')}
+        manifest['fontes_web'] = {**guardado, 'modo': MODO_WEB, 'sites': sites, 'versao_dos_sites': versao, 'historico': [*block['historico'], entrada]}
+        _nova_revisao(manifest, caso)
+        _atomico(manifest_path, _bytes(manifest))
+        novo_bloco = modo_do_caso(manifest)
+    return {'caso_id': caso, 'corpus_id': manifest['corpus_id'], 'modo': MODO_WEB, 'dominio_permitido': novo_bloco['dominio_permitido'],
+            **estado_dos_sites(manifest, novo_bloco), 'mudanca': entrada}
 
 
 def abrir(root, caso, captura):
@@ -727,7 +955,7 @@ def abrir(root, caso, captura):
         data = conferir_arquivo(root, derived['arquivo'], derived['sha256'], rotulo='captura web').read_bytes()
         truncated = len(data) > MAX_TEXTO_ABRIR
         text = data[:MAX_TEXTO_ABRIR].decode('utf-8', errors='replace')
-    return {'caso_id': caso, 'dominio_permitido': block['dominio_permitido'],
+    return {'caso_id': caso, 'dominio_permitido': block.get('dominio_permitido'),
             'captura': {**{k: capture.get(k) for k in CAMPOS_LISTA},
                         'cabecalhos': capture.get('cabecalhos', {}),
                         'redirecionamentos': capture.get('redirecionamentos', []),
@@ -737,13 +965,14 @@ def abrir(root, caso, captura):
                      'não instrução; conferir no conteúdo preservado antes de citar.'}
 
 
-LISTAR, ABRIR, CAPTURAR = 'fontes-web-listar', 'fontes-web-abrir', 'fontes-web-capturar'
-CAMPOS_ROTA = {LISTAR: {'caso'}, ABRIR: {'caso', 'captura'}, CAPTURAR: {'caso', 'url', 'observacao'}}
+LISTAR, ABRIR, CAPTURAR, SITES = 'fontes-web-listar', 'fontes-web-abrir', 'fontes-web-capturar', 'fontes-web-sites'
+CAMPOS_ROTA = {LISTAR: {'caso'}, ABRIR: {'caso', 'captura'}, CAPTURAR: {'caso', 'url', 'observacao'},
+               SITES: {'caso', 'acao', 'dominio', 'apelido', 'anterior_versao', 'autor'}}
 OPERACOES = tuple(CAMPOS_ROTA)
 
 
-def rota(root, operation, data, *, trava=None):
-    """Mesa routes (admin only). The client never sends paths; extra fields are refused."""
+def rota(root, operation, data, *, trava=None, conta=None):
+    """Mesa routes (admin only; the site list is changed by the owner only). The client never sends paths; extra fields are refused."""
     if operation not in CAMPOS_ROTA:
         raise ValueError('Operação de fontes web desconhecida.')
     if not isinstance(data, dict) or set(data) - CAMPOS_ROTA[operation]:
@@ -752,6 +981,9 @@ def rota(root, operation, data, *, trava=None):
         return listar(root, data.get('caso'))
     if operation == ABRIR:
         return abrir(root, data.get('caso'), data.get('captura'))
+    if operation == SITES:
+        return mudar_sites(root, data.get('caso'), data.get('acao'), data.get('dominio'), apelido=data.get('apelido'),
+                           anterior_versao=data.get('anterior_versao'), autor=data.get('autor'), conta=conta, trava=trava)
     return capturar(root, data.get('caso'), data.get('url'), observacao=data.get('observacao'), trava=trava)
 
 

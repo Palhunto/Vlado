@@ -503,7 +503,9 @@ test('todo texto de interface de redacao.js tem tradução, e o dicionário não
   for (const m of fonte.matchAll(/contagem\([^,]+,\s*'([^']*)',\s*'([^']*)'\)/g)) { literais.add(m[1]); literais.add(m[2]); }
   const mesa = criarMesa({scripts: ['i18n_en.js']});
   const textos = mesa.janela.VLADO_I18N_EN.textos;
-  const ausentes = [...literais].filter(l => !(l in textos));
+  // os textos do dossiê (ligações no cabeçalho da nota) têm o inglês em dossie_en.js, que o i18n.js junta ao principal
+  const doDossie = (() => { const c = {window: {}}; new Function('window', fs.readFileSync(path.join(__dirname, '..', 'interface', 'dossie_en.js'), 'utf8'))(c.window); return c.window.VLADO_I18N_EN_DOSSIE.textos; })();
+  const ausentes = [...literais].filter(l => !(l in textos) && !(l in doDossie));
   assert.ok(literais.size > 60, `literais lidos: ${literais.size}`);
   assert.deepEqual(ausentes, []);
   const dicionario = fs.readFileSync(path.join(__dirname, '..', 'interface', 'i18n_en.js'), 'utf8');

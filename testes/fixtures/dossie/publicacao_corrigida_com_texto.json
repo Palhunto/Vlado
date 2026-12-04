@@ -1,0 +1,82 @@
+{
+ "afirmacoes_fora_da_publicacao": 0,
+ "afirmacoes_ligadas": 3,
+ "alteradas": 0,
+ "autores": [
+  "Rita Souza",
+  "Paulo Reis"
+ ],
+ "aviso": "O Vlado guarda o texto que a pessoa informou, com o hash tirado no registro: não confere o texto com a página no ar. A captura da página publicada só se faz a pedido do jornalista.",
+ "caso": "alpha",
+ "correcoes": [
+  {
+   "afirmacoes": [
+    "AF-alpha-02"
+   ],
+   "em": {
+    "data": "2026-11-26",
+    "fuso": "America/Sao_Paulo",
+    "hora": "09:10",
+    "utc": "2026-11-26T12:10:00+00:00"
+   },
+   "o_que_mudou": "Voltamos ao ano de 2021.",
+   "registrada_em_utc": "2026-11-29T15:00:00+00:00",
+   "registrada_por": "Ana Lima",
+   "texto_sha256": "e3cc587dc6cd60007905beaee8b5536ec258a74ee9722db24e5e62660e7b39ff"
+  }
+ ],
+ "fora_da_publicacao": [],
+ "id": "Ub71a88523f884e4091beba9aa52c9d9c",
+ "publicado_em": {
+  "data": "2026-11-25",
+  "fuso": "America/Sao_Paulo",
+  "hora": "14:30",
+  "utc": "2026-11-25T17:30:00+00:00"
+ },
+ "registrada_em_utc": "2026-11-29T15:00:00+00:00",
+ "registrada_por": "Ana Lima",
+ "sha256": "c4b3a2c6c0f060732cbd3a72710c601cd27583a48c8791c26b2a7be1790cc23c",
+ "texto": "A fonte declara valor 12. O valor foi pago em 2021. A obra parou em março.",
+ "texto_da_mesa": {
+  "mudou_desde_o_registro": false,
+  "versao_atual": 1
+ },
+ "texto_id": "C02cf31e8fe3b40a5b9d52d18e382dce5",
+ "texto_sha256": "e3cc587dc6cd60007905beaee8b5536ec258a74ee9722db24e5e62660e7b39ff",
+ "titulo": "A obra parada",
+ "url": "https://jornal.example/obra-parada",
+ "veiculo": "Jornal da Vila",
+ "versao_mesa": 1,
+ "vinculos": [
+  {
+   "afirmacao_id": "F2a0caffdd4626ca0543c84f242d99271",
+   "estado": "identica",
+   "fim": 25,
+   "identificador": "AF-alpha-01",
+   "inicio": 0,
+   "paragrafo": 1,
+   "semelhanca": 1.0,
+   "trecho": "A fonte declara valor 12."
+  },
+  {
+   "afirmacao_id": "F8deaa1cc3b6f39d46660f1e5776c2932",
+   "estado": "identica",
+   "fim": 51,
+   "identificador": "AF-alpha-02",
+   "inicio": 26,
+   "paragrafo": 1,
+   "semelhanca": 1.0,
+   "trecho": "O valor foi pago em 2021."
+  },
+  {
+   "afirmacao_id": "Fe089009c7bb78519283977943eb8b7f8",
+   "estado": "identica",
+   "fim": 74,
+   "identificador": "AF-alpha-03",
+   "inicio": 52,
+   "paragrafo": 1,
+   "semelhanca": 1.0,
+   "trecho": "A obra parou em março."
+  }
+ ]
+}

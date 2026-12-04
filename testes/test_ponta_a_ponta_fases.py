@@ -113,8 +113,8 @@ class PontaAPontaTest(unittest.TestCase):
     def test_fluxo_completo_do_caso(self):
         # 1. Caso no modo web e captura com trecho oculto marcado e fora do texto de trabalho.
         manifest = ler_json(self.root / 'casos/alpha/manifesto.json')
-        self.assertEqual((manifest['fontes_web']['modo'], manifest['fontes_web']['dominio_permitido']),
-                         ('documentos_web', '127.0.0.1'))
+        self.assertEqual((manifest['fontes_web']['modo'], [s['dominio'] for s in manifest['fontes_web']['sites']]),
+                         ('documentos_web', ['127.0.0.1']))
         captura = self.env.captura
         self.assertEqual(captura['id'], 'W001')
         self.assertTrue(captura['contem_texto_oculto'])

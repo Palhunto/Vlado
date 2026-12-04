@@ -177,3 +177,14 @@ test('modo local (sem /api/sessao): a versão do aviso vem de /api/integracao; n
   antigo.avaliar("window.definirContextoCaso('', {force: true});"); await antigo.esperar(8);
   assert.equal(antigo.$('documentos-aviso').children.length, 0); assert.equal(antigo.$('documentos-zona').getAttribute('aria-disabled'), null);
 });
+
+
+test('uma Nova apuração abandonada e outra começada do zero: a caixa marcada na primeira não vale para a segunda (R1 da Coruja)', async () => {
+  const mesa = abrir({aviso: null}); await mesa.esperar(14);
+  mesa.avaliar("window.definirContextoCaso('', {force: true});"); await mesa.esperar(8);
+  mesa.avaliar("window.Sessao.dados = () => ({aviso_sigilo: {versao: 1}}); window.dispatchEvent(new Event('sessao-pronta'));"); await mesa.esperar(8);
+  marcar(mesa, true); assert.equal(mesa.$('docs-sigilo-caixa').checked, true); assert.equal(mesa.$('documentos-zona').getAttribute('aria-disabled'), null);
+  mesa.avaliar("window.NovaApuracao.abrir();"); await mesa.esperar(8);   // a pessoa abandonou e começou outra
+  assert.equal(mesa.$('docs-sigilo-caixa').checked, false, 'a caixa volta desmarcada'); assert.equal(mesa.$('documentos-zona').getAttribute('aria-disabled'), 'true', 'e a área bloqueada');
+  assert.deepEqual(mesa.erros, []);
+});
