@@ -24,6 +24,7 @@ import hipoteses  # noqa: E402
 import lai_registro  # noqa: E402
 import lixeira  # noqa: E402
 import origens  # noqa: E402
+import rascunhos  # noqa: E402
 import revisao_humana as human  # noqa: E402
 import rotas_contas  # noqa: E402
 import rotas_documentos  # noqa: E402
@@ -459,6 +460,49 @@ class AvisoDeSigiloTest(Comum, unittest.TestCase):
 
     def test_entradas_invalidas(self):
         self.conferir_entradas(rotas_documentos.itens_da_conta)
+
+
+class RascunhosTest(Comum, unittest.TestCase):
+    def setUp(self):
+        self.fx, _ = Ambiente.copia_completa(); self.addCleanup(self.fx.cleanup)
+        self.root = self.fx.root
+
+    def test_os_rascunhos_abertos_da_conta_sem_o_conteudo(self):
+        aberto = rascunhos.salvar(self.root, 'alpha', CONTA, 'caderno/N0001', 0, {'texto': 'TEXTO-DO-RASCUNHO'})
+        aberto = rascunhos.salvar(self.root, 'alpha', CONTA, 'caderno/N0001', aberto['versao'], {'texto': 'TEXTO-DO-RASCUNHO 2'})
+        descartado = rascunhos.salvar(self.root, 'alpha', CONTA, 'pergunta', 0, {'texto': 'Pergunta que ela desistiu de fazer'})
+        rascunhos.descartar(self.root, 'alpha', CONTA, 'pergunta', descartado['versao'])
+        rascunhos.salvar(self.root, 'alpha', OUTRA, 'pergunta', 0, {'texto': 'De outra pessoa'})
+        rascunhos.salvar(self.root, 'alpha', None, 'pergunta', 0, {'texto': 'Do modo local, sem conta'})
+        itens = rascunhos.itens_da_conta(self.root, CONTA['id'], ['alpha'])
+        # one item a screen, with the date of the stored version; the discarded one left only its mark: not an item
+        self.assertEqual(itens, [{'tipo': 'rascunho', 'caso': 'alpha', 'criado_em': aberto['atualizado_em_utc'],
+                                  'id': 'caderno/N0001'}])
+        self.conferir_forma(itens, 'rascunho')
+        self.assertNotIn('TEXTO-DO-RASCUNHO', str(itens))
+        self.assertEqual([i['id'] for i in rascunhos.itens_da_conta(self.root, OUTRA['id'], ['alpha'])], ['pergunta'])
+        self.assertEqual(rascunhos.itens_da_conta(self.root, CONTA['id'], []), [])  # only the cases passed
+        lixeira.adicionar(self.root, 'caso', 'alpha', 'Alpha')
+        self.assertEqual(rascunhos.itens_da_conta(self.root, CONTA['id'], ['alpha']), [])
+
+    def test_rascunho_que_nao_se_le_levanta_e_nao_e_pulado(self):
+        rascunhos.salvar(self.root, 'alpha', CONTA, 'pergunta', 0, {'texto': 'Texto sintético'})
+        arquivo, = (self.root / 'casos/alpha/rascunhos' / CONTA['id']).glob('*.json')
+        bom = ler_json(arquivo)
+        estragos = (b'{ilegivel', json.dumps({**bom, 'formato': 99}).encode(), json.dumps({**bom, 'tela': 'revisao/A1'}).encode(),
+                    json.dumps({**bom, 'conta': OUTRA['id']}).encode(), json.dumps({**bom, 'caso': 'gama'}).encode(),
+                    json.dumps({k: v for k, v in bom.items() if k != 'atualizado_em_utc'}).encode())
+        for estrago in estragos:
+            with self.subTest(estrago=estrago[:40]):
+                arquivo.write_bytes(estrago)
+                with self.assertRaises(ValueError):
+                    rascunhos.itens_da_conta(self.root, CONTA['id'], ['alpha'])
+        # The screen's list skips such a file and goes on: the person can still discard it there.
+        arquivo.write_bytes(estragos[0])
+        self.assertEqual(rascunhos.listar(self.root, 'alpha', CONTA)['rascunhos'], [])
+
+    def test_entradas_invalidas(self):
+        self.conferir_entradas(rascunhos.itens_da_conta)
 
 
 class ConversasTest(redacoes.Redacoes, unittest.TestCase):

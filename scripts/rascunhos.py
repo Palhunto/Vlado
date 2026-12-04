@@ -240,6 +240,33 @@ def listar(root, caso, conta) -> dict:
     return {'caso': caso, 'rascunhos': itens}
 
 
+@lixeira.leitura_da_exportacao
+def itens_da_conta(root, conta, casos) -> list:
+    """Para a exportação dos próprios dados (E4b-2b de Contas): os rascunhos abertos da conta,
+    ``[{tipo: 'rascunho', caso, criado_em, id}]``, só em ``casos`` (os que quem chama diz que ela alcança). O id é a
+    tela do rascunho (``pergunta``, ``caderno/<nota>``...) e a data é a da versão gravada, a única que o rascunho
+    guarda. Nunca o conteúdo. A marca do rascunho descartado não tem conteúdo e não é item; apuração na lixeira fica
+    de fora. O arquivo que não se lê, ou que não está onde a tela dele diz, levanta ValueError (a exportação diz que
+    está incompleta), em vez de ser pulado, como na lista da tela."""
+    root = Path(root)
+    casos, _ = lixeira.casos_da_exportacao(root, conta, casos)
+    itens = []
+    for caso in casos:
+        pasta = dentro(root, f'casos/{caso}/rascunhos')
+        dono = pasta / conta
+        with _TRAVA:  # a gravação troca o arquivo: lido sob a mesma trava, nunca no meio da troca
+            for path in sorted(dono.glob('*.json')) if dono.is_dir() else []:
+                if not path.is_file() or path.is_symlink():
+                    continue
+                dados = _ler(path)
+                if (not dados or not isinstance(dados.get('tela'), str) or path != _arquivo(pasta, conta, dados['tela'])
+                        or dados.get('conta') != conta or dados.get('caso') != caso):
+                    raise ValueError('Rascunho fora do esperado no servidor.')
+                if not dados.get('descartado'):
+                    itens.append(lixeira.item_exportado('rascunho', caso, dados.get('atualizado_em_utc'), dados['tela']))
+    return itens
+
+
 def _gravar(root: Path, caso, conta, tela, versao, conteudo, *, descartar: bool, convidado: bool = False) -> dict:
     tela = _tela(tela)
     dono = _conta(conta)
