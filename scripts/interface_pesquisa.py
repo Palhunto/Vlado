@@ -793,8 +793,12 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
             principal = self._principal()
             try:
                 autorizacao.conferir(self.server.root, self.server.modo, principal, 'GET:/api/catalogo', {})
-                self._json(200, autorizacao.filtrar(self.server.root, self.server.modo, principal, 'GET:/api/catalogo',
-                                                    catalogo(self.server.root)))
+                visivel = autorizacao.filtrar(self.server.root, self.server.modo, principal, 'GET:/api/catalogo',
+                                              catalogo(self.server.root))
+                # Item 8 (B1 da Coruja): a pílula do exemplo, só no exemplo da própria conta (modo local: a conta 'local').
+                self._json(200, rotas_documentos.marcar_exemplo(
+                    self.server.root, visivel, principal.get('conta') if self.server.com_contas else 'local',
+                    self.server.com_contas))
             except autorizacao.Recusa as recusa:
                 self._recusado(recusa, principal)
             except (ValueError, OSError, KeyError) as exc:

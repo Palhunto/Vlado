@@ -123,6 +123,24 @@ class PrimeiroUsoTest(DuasRedacoes):
             self.assertEqual(marca['por'], revisao_humana.PESSOA_DO_EXEMPLO)
             self.assertIn('(conferência fictícia)', marca['rotulo'])
 
+    def test_o_catalogo_marca_o_exemplo_so_para_a_dona(self):
+        """B1 da Coruja: /api/catalogo leva exemplo: true no exemplo da própria conta, e nenhuma outra conta recebe o campo."""
+        import rotas_documentos
+        caso = self.chamar('leitora.a', 'exemplo-criar', {'requisicao_id': pedido()})['exemplo']['caso']
+
+        def catalogo(login, filtrar=True):
+            principal = self.principal(login)
+            bruto = rotas_documentos.catalogo(self.root)
+            visivel = autorizacao.filtrar(self.root, MODO, principal, 'GET:/api/catalogo', bruto) if filtrar else bruto
+            return rotas_documentos.marcar_exemplo(self.root, visivel, principal['conta'], True)['casos']
+        da_dona = {c['id']: c for c in catalogo('leitora.a')}
+        self.assertIs(da_dona[caso].get('exemplo'), True)
+        self.assertFalse([c for c in da_dona.values() if c['id'] != caso and 'exemplo' in c])
+        for login in ('dona.a', 'rep.a', 'dono.b'):
+            with self.subTest(login=login):
+                self.assertNotIn(caso, [c['id'] for c in catalogo(login)])
+                self.assertFalse([c for c in catalogo(login, filtrar=False) if 'exemplo' in c], 'nem sem o filtro do portão')
+
     def test_o_convidado_legado_nao_tem_primeiro_uso(self):
         self.pessoa('Convidada', 'convidada.a', 'convidado', self.a, casos=['caso_a'])
         with self.assertRaises(autorizacao.Recusa):
@@ -139,6 +157,28 @@ class PrimeiroUsoLocalTest(unittest.TestCase):
         self.assertEqual(exemplo.marca(env.root, estado['exemplo']['caso'])['conta'], 'local')
         self.assertIn('redacao-revisar', estado['exemplo']['capacidades'])
         self.assertNotIn('cadastrar', estado['exemplo']['capacidades'])
+
+    def test_o_catalogo_do_servidor_mostra_a_pilula_do_exemplo(self):
+        import http.client
+        import json
+        import threading
+        from interface_pesquisa import Servidor
+        env = Ambiente()
+        self.addCleanup(env.cleanup)
+        caso = rotas.executar(env.root, 'local', {'papel': 'dono', 'conta': None, 'casos': None}, 'exemplo-criar',
+                              {'requisicao_id': pedido()}, com_contas=False)['exemplo']['caso']
+        server = Servidor(('127.0.0.1', 0), env.root)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(lambda: (server.shutdown(), server.server_close(), thread.join(3)))
+        con = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=10)
+        con.request('GET', '/api/catalogo', headers={'X-Session-Token': server.token, 'Origin': server.origin})
+        resposta = con.getresponse()
+        casos = {c['id']: c for c in json.loads(resposta.read())['casos']}
+        con.close()
+        self.assertEqual(resposta.status, 200)
+        self.assertIs(casos[caso].get('exemplo'), True)
+        self.assertNotIn('exemplo', casos['alpha'])
 
     def test_marca_copiada_num_caso_real_nunca_o_apaga(self):
         """R1 da Coruja sobre 3b8abdc: um exemplo.json de conta 'local' copiado para um caso real não o torna exemplo, e o exemplo-remover
