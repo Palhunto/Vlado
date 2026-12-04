@@ -413,6 +413,10 @@ def _sem_caminho_do_servidor(valor, arquivos, base):
         relativo = arquivo.relative_to(base).as_posix() if base and arquivo.is_relative_to(base) else arquivo.name
         for forma in sorted({str(arquivo), arquivo.as_posix(), repr(str(arquivo))[1:-1]}, key=len, reverse=True):
             valor = valor.replace(forma, relativo)
+    if base:  # another file of the batch: its path relative to it (R1 of the Coruja on 99ca6e9b)
+        pasta = Path(base)
+        for forma, separador in {(str(pasta), os.sep), (pasta.as_posix(), '/'), (repr(str(pasta))[1:-1], '\\\\')}:
+            valor = valor.replace(forma + separador, '')
     return sem_caminho(valor)
 
 

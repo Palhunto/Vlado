@@ -200,7 +200,7 @@ def registrar_falha(erro, codigo=None, publica=None, excecao=None) -> dict:
     bruto = seguro(erro if excecao is None else f'{erro}{excecao}')
     log.warning('falha da conversa (ref %s): %s', ref, bruto)
     if excecao is not None:
-        sem_detalhe = f'{erro}{comum.descrever_excecao(excecao, 2000)}'
+        sem_detalhe = f'{erro}{comum.texto_da_excecao(excecao, 2000)}'
     elif isinstance(erro, OSError):
         sem_detalhe = comum.descrever_excecao(erro)
     else:
@@ -1693,8 +1693,8 @@ class Conversas:
                     break
                 pipeline.last_error = pipeline.last_error or f'A etapa {stage} terminou sem uma entrega validada por guardar.'
                 continuacao = ' Nova tentativa automática.' if attempt == 1 else ' Limite de tentativas atingido.'
-                # last_error é o texto de QUALQUER exceção ao guardar a etapa (caminho, trecho de documento): vai inteiro para o
-                # administrador e para o log; o convidado lê só o texto fixo.
+                # last_error é o texto de QUALQUER exceção ao guardar a etapa (caminho, trecho de documento): vai inteiro só para o
+                # log; o evento leva o texto sem caminho (registrar_falha), e o convidado lê só o texto fixo.
                 self._event(identifier, 'aviso', registrar_falha(pipeline.last_error + continuacao,
                                                                  publica=f'A etapa {stage} terminou sem uma entrega validada.' + continuacao))
             if stage not in pipeline.accepted:
@@ -2219,7 +2219,9 @@ class Conversas:
             except Exception as exc:
                 if not (self.contexts.get(identifier) or {}).get('retida'):  # item 13, camada e: the round's end says it
                     self._event(identifier, 'aviso', registrar_falha(exc, publica='Falha ao executar a ferramenta de consulta.'))
-                answer = {'success': False, 'contentItems': [{'type': 'inputText', 'text': seguro(exc)}]}
+                # R2 of the Coruja on 99ca6e9b: the answer goes to the provider and stays in the model's context, which may
+                # repeat it to anyone reading the conversation: never the server's path (an OSError says type and errno).
+                answer = {'success': False, 'contentItems': [{'type': 'inputText', 'text': seguro(comum.texto_da_excecao(exc, 2000))}]}
             try:
                 self.rpc.send({'id': message['id'], 'result': answer})
             except ErroIA:

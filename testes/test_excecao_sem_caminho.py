@@ -9,6 +9,7 @@ temporária própria, sem OCR, sem modelo e sem rede.
 import builtins
 import errno
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -41,10 +42,45 @@ class SemCaminhoTest(unittest.TestCase):
         for texto, esperado in casos.items():
             with self.subTest(texto=texto):
                 self.assertEqual(comum.sem_caminho(texto), esperado)
-        # What is not an absolute path stays: relative paths of the project (decided by the Maestro), "e/ou", a URL.
-        for texto in ('ajustes/inferencia.json ilegível', 'e/ou', 'https://api.example.com/v1/messages', 'em /tmp'):
+        # R1 of the Coruja on 99ca6e9b: a part with a space when a separator comes after it, glued to a colon, file://, the
+        # long-path prefix of Windows.
+        mais = {
+            'cannot read input file C:\\Users\\Pessoa Sintetica\\AppData\\Local\\Temp\\tmp1\\p_3.png: No such file':
+                'cannot read input file <caminho> No such file',
+            'nao encontrado em C:\\Program Files\\Vlado\\tesseract\\tesseract.exe': 'nao encontrado em <caminho>',
+            'lendo /srv/dados da redacao/vlado/casos/x.json agora': 'lendo <caminho> agora',
+            'OCRmyPDF falhou: InputFileError:/dados/vlado/casos/x.pdf': 'OCRmyPDF falhou: InputFileError:<caminho>',
+            'unable to open file:///dados/vlado/acesso/contas.db': 'unable to open <caminho>',
+            'falha em \\\\?\\C:\\dados\\vlado\\x.pdf': 'falha em <caminho>',
+        }
+        for texto, esperado in mais.items():
+            with self.subTest(texto=texto):
+                self.assertEqual(comum.sem_caminho(texto), esperado)
+        # What is not an absolute path stays: relative paths of the project (decided by the Maestro), "e/ou", a URL, a
+        # route of an API (N1), a date.
+        for texto in ('ajustes/inferencia.json ilegível', 'e/ou', 'https://api.example.com/v1/messages', 'em /tmp',
+                      'O provedor devolveu 529 em POST /v1/messages', 'Rota /api/inventario indisponível', '03/12/2026'):
             with self.subTest(texto=texto):
                 self.assertEqual(comum.sem_caminho(texto), texto)
+
+    def test_as_raizes_que_o_servidor_conhece_saem_por_igualdade_com_espaco_e_tudo(self):
+        with tempfile.TemporaryDirectory(prefix='raiz com espaco ') as temp:
+            dados = Path(temp).resolve() / 'dados da redacao'
+            comum.conhecer_raiz(dados)
+            self.addCleanup(comum._RAIZES_REGISTRADAS.discard, str(dados))
+            for grafia in (str(dados / 'casos' / 'x.pdf'), (dados / 'casos' / 'x.pdf').as_posix()):
+                with self.subTest(grafia=grafia):
+                    limpo = comum.sem_caminho(f'Tesseract falhou lendo {grafia} agora')
+                    self.assertNotIn('redacao', limpo)
+                    self.assertNotIn('espaco', limpo)
+                    self.assertTrue(limpo.startswith('Tesseract falhou lendo <caminho>'), limpo)
+            temporaria = tempfile.gettempdir()
+            self.assertEqual(comum.sem_caminho(f'em {temporaria}{os.sep}tmpab12{os.sep}p.png'), f'em <caminho>{os.sep}tmpab12{os.sep}p.png')
+
+    def test_texto_da_excecao(self):
+        self.assertEqual(comum.texto_da_excecao(ValueError('tabela ilegível em /a/b/c.json')), 'tabela ilegível em <caminho>')
+        self.assertEqual(comum.texto_da_excecao(PermissionError(13, 'Permission denied', '/a/b')), 'PermissionError (EACCES)')
+        self.assertEqual(comum.texto_da_excecao(KeyError('x')), "KeyError: 'x'")
 
     def test_descrever_excecao(self):
         self.assertEqual(comum.descrever_excecao(PermissionError(errno.EACCES, 'Permission denied', '/a/b/c.pdf')),
@@ -136,7 +172,10 @@ class ExtracaoSemCaminhoTest(unittest.TestCase):
             self.assertNotIn(forma, texto)
         relativo = f'originais/{NOME}.docx'
         self.assertEqual(resultado['mensagem'], f"Falhou em {relativo} e em '{relativo}'; cópia derivados/5/D005_texto.md.")
-        self.assertEqual(resultado['avisos'], ['motor <caminho> não executou', {'parte': 'em <caminho>'}])
+        self.assertEqual(resultado['avisos'][0], 'motor <caminho> não executou')
+        # The batch is under the temporary folder here, which the server knows: it goes by equality, and what comes after a
+        # known root (relative) stays (R1 of the Coruja on 99ca6e9b).
+        self.assertTrue(resultado['avisos'][1]['parte'].startswith('em <caminho>'), resultado['avisos'][1])
         self.assertEqual(resultado['linhas'], 3)
 
 
