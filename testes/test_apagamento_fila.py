@@ -150,6 +150,11 @@ class LotesDaFilaTest(ComFila, q.Base):
         guia = ' '.join((TESTES.parent / 'deploy/BACKUP.md').read_text(encoding='utf-8').split())
         self.assertIn('**Lixeira e apagamento definitivo:** a apuração só vai para a lixeira depois que a leitura dos envios dela '
                       'termina, e o apagamento definitivo da apuração leva junto os lotes dela que ficaram na fila', guia)
+        # ...and the two limits the Maestro declared (04/12): the upload still arriving, and the cleaning of the 24 hours
+        for trecho in ('**Dois limites declarados**', f'`{apagamento.FILA}/.novo_<id>`', 'não segura a lixeira',
+                       'a limpeza só roda quando a fila volta a trabalhar', 'ficam além das 24 h',
+                       'O apagamento definitivo da apuração não depende dessa limpeza: ele leva os lotes dela.'):
+            self.assertIn(trecho, guia)
 
     def test_com_um_lote_em_curso_o_apagamento_e_recusado_e_nada_e_movido(self):
         confirmacao = self.token()

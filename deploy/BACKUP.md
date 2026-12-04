@@ -201,6 +201,12 @@ Restaurar um lote pendente faz a Mesa processá-lo de novo, sem dano (publicar d
 - **Lixeira e apagamento definitivo:** a apuração só vai para a lixeira depois que a leitura dos envios dela termina, e o
   apagamento definitivo da apuração leva junto os lotes dela que ficaram na fila (com os nomes dos arquivos enviados). Os
   backups feitos antes continuam com eles até a retenção vencer, como o resto da apuração.
+- **Dois limites declarados** (04/12/2026). O envio que ainda está sendo recebido (`casos/.fila/.novo_<id>`, de um a três
+  segundos) não segura a lixeira: se a apuração for para a lixeira nesse instante, o lote é recusado quando a leitura termina,
+  quem enviou vê a recusa e a apuração volta da lixeira sem esse documento. E as 24 h dos lotes terminados contam do estado
+  final, mas a limpeza só roda quando a fila volta a trabalhar (o envio seguinte, ou a partida da Mesa com lote pendente):
+  numa Mesa sem envios, `pedido.json` e `estado.json`, com os nomes dos arquivos, ficam além das 24 h. O apagamento definitivo
+  da apuração não depende dessa limpeza: ele leva os lotes dela.
 
 Quem quiser incluir as chaves de API precisa montar `segredos` no serviço e definir `VLADO_BACKUP_INCLUIR_SEGREDOS=1`
 (decisão consciente; o manifesto registra `segredos_incluidos`).
