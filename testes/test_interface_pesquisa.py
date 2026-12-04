@@ -1,7 +1,9 @@
 """HTTP integration with temporary synthetic cases; no editorial evaluation."""
 import http.client
 import base64
+import errno
 import json
+import re
 from pathlib import Path
 import sys
 import threading
@@ -67,6 +69,56 @@ class InterfaceTest(unittest.TestCase):
 
     def query(self, **kwargs):
         return {'caso': 'alpha', 'rodada': 'R001', 'geracao': 'v1', 'consulta': 'Alfabeto', **kwargs}
+
+    def test_falha_interna_nao_leva_caminho_a_tela_e_o_registro_tem_tipo_e_errno(self):
+        """The Tranca's (ii): an OSError (or KeyError, TypeError) of any route reached the screen of whoever is not a
+        guest with its text, the server's path included. Forged in three branches of the dispatch: an operation of
+        the generic executor, the management of the trash and the conversations."""
+        import contextlib
+        import io
+        import interface_pesquisa
+        import lixeira
+        caminho = str(self.root / 'lixeira' / 'registro.json')
+        presa = OSError(errno.EACCES, 'Permission denied', caminho)
+        casos = (
+            ('inventario', {'caso': 'alpha'}, patch.object(interface_pesquisa, 'executar', side_effect=presa), '(EACCES)'),
+            ('excluir', {'tipo': 'caso', 'caso': 'alpha'}, patch.object(lixeira, 'adicionar', side_effect=presa), '(EACCES)'),
+            ('codex-listar', {'caso': 'alpha'}, patch.object(self.server.conversas, 'listar',
+                                                             side_effect=KeyError(caminho)), 'KeyError'),
+        )
+        for operacao, corpo, falha, esperado in casos:
+            with self.subTest(operacao=operacao), falha, contextlib.redirect_stderr(io.StringIO()) as registro:
+                status, _, resposta = self.request(f'/api/{operacao}', corpo)
+                self.assertEqual(status, 400)
+                texto = json.dumps(resposta, ensure_ascii=False)
+                for pedaco in (caminho, 'registro.json', 'lixeira', 'Errno', 'Permission', str(self.root)):
+                    self.assertNotIn(pedaco, texto)
+                self.assertTrue(resposta['erro'].startswith('Falha ao processar a requisição no servidor.'), resposta)
+                ref = re.search(r'\(ref\. ([0-9a-f]{8})\)', resposta['erro']).group(1)
+                linha = registro.getvalue()
+                self.assertIn(f'Rota {operacao}: falha interna', linha)
+                self.assertIn(ref, linha)
+                self.assertIn(esperado, linha)
+                self.assertNotIn('registro.json', linha)
+                self.assertNotIn(str(self.root), linha)
+        # The two other places that wrote the text of the exception: the warning of one analysis and the catalog.
+        with patch.object(interface_pesquisa, 'ler_json', side_effect=presa), \
+                contextlib.redirect_stderr(io.StringIO()) as registro:
+            status, _, resposta = self.request('/api/analises', {'caso': 'alpha'})
+        self.assertEqual(status, 200)
+        aviso = resposta['analises'][0]['aviso']
+        self.assertTrue(aviso.startswith('Falha ao processar'), aviso)
+        self.assertNotIn('registro.json', aviso)
+        self.assertIn('Rota analises: falha interna PermissionError (EACCES)', registro.getvalue())
+        with patch.object(interface_pesquisa, 'catalogo', side_effect=presa), contextlib.redirect_stderr(io.StringIO()):
+            status, _, resposta = self.request('/api/catalogo')
+        self.assertEqual(status, 400)
+        self.assertNotIn('registro.json', json.dumps(resposta, ensure_ascii=False))
+        self.assertTrue(resposta['erro'].startswith('Falha ao processar'), resposta)
+        # A ValueError is still the route's own message to the person.
+        status, _, resposta = self.request('/api/inventario', {'caso': '../beta'})
+        self.assertEqual(status, 400)
+        self.assertNotIn('Falha ao processar', resposta['erro'])
 
     def test_vditor_local_integridade_e_rotas_fechadas(self):
         vendor = Path(__file__).resolve().parents[1] / 'interface/vendor/vditor'

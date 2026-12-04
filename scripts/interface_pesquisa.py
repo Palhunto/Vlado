@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hashlib
@@ -136,6 +137,23 @@ OPERACOES_API = (*rotas_conversa.OPERACOES, *apuracao.OPERACOES, *apuracao.OPERA
 registro_acesso.permitir_operacoes((*OPERACOES_API, *OPERACOES_PUBLICAS))  # SEG-02: o registro só aceita nomes que existem
 
 
+FALHA_INTERNA = 'Falha ao processar a requisição no servidor.'
+
+
+def falha_interna(operacao, exc) -> str:
+    """The answer to a failure the route did not write for the person (an OSError, a KeyError, a TypeError, a
+    sqlite3.Error): a fixed sentence with a reference, for every role. Its text can carry a path of the server (the
+    Tranca's (ii), 04/12: «mandar à lixeira» with lixeira/registro.json held open answered the dono with the path);
+    the server's log gets, with the same reference, the operation, the type and the errno's name, and never the
+    text. A ValueError keeps its own message: that is how the routes speak to the person."""
+    ref = secrets.token_hex(4)
+    numero = getattr(exc, 'errno', None)
+    nome = errno.errorcode.get(numero) if isinstance(numero, int) else None
+    print(f'Rota {operacao}: falha interna {type(exc).__name__}{f" ({nome})" if nome else ""} (ref. {ref}).',
+          file=sys.stderr, flush=True)
+    return f'{FALHA_INTERNA} Tente de novo; se continuar, avise quem administra a Mesa (ref. {ref}).'
+
+
 def executar(root, operation, data, conta=None, originais_abertos=None, casos=None, restrito=False):
     """A resposta da operação, sem o nome recebido nem o nome do arquivo de documento de fonte protegida (``fonte_protegida``): em nenhum papel."""
     resposta = _executar(root, operation, data, conta, originais_abertos, casos, restrito)
@@ -193,7 +211,8 @@ def _executar(root, operation, data, conta=None, originais_abertos=None, casos=N
                 result.append({**item, 'pergunta': question.read_text(encoding='utf-8'),
                     'data': record.get('criada_em_utc'), 'documentos': record.get('corpus_id')})
             except (ValueError, OSError, KeyError, StopIteration, TypeError) as exc:
-                result.append({**item, 'aviso': str(exc)})
+                # The same rule as the routes' handler: only a ValueError's own text; the rest, a fixed sentence.
+                result.append({**item, 'aviso': str(exc) if isinstance(exc, ValueError) else falha_interna(operation, exc)})
         return {'caso': case, 'analises': result}
     if operation.startswith(rotas_caderno.PREFIXOS):
         # Investigation notebook, notes, follow-ups and the human notebook (rotas_caderno).
@@ -811,7 +830,8 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
             except autorizacao.Recusa as recusa:
                 self._recusado(recusa, principal)
             except (ValueError, OSError, KeyError) as exc:
-                self._json(400, {'erro': str(exc)})
+                self._json(400, {'erro': str(exc) if isinstance(exc, ValueError) else falha_interna('GET:/api/catalogo', exc)},
+                           exc)
             return
         self._estatico(path)
 
@@ -999,10 +1019,9 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
                 self._auditar_download('falha')
             if caso_novo:
                 autorizacao.desfazer_novo(self.server.root, caso_novo)
-            convidado = autorizacao.restrito(principal)
-            # Guests get user-facing ValueError messages only; internal errors stay generic.
-            mensagem = ('Falha ao processar a requisição no servidor.'
-                        if convidado and not isinstance(exc, ValueError) else str(exc))
+            # A ValueError is the route's message to the person; anything else may carry a path of the server: a
+            # fixed sentence with a reference, for every role (falha_interna; the Tranca's (ii)).
+            mensagem = str(exc) if isinstance(exc, ValueError) else falha_interna(operation, exc)
             self._json(400, {'estado': 'erro', 'erro': mensagem}, exc)
 
     def _recusado(self, recusa, principal, pagina=False):
