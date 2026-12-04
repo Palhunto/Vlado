@@ -209,5 +209,46 @@ class ReconciliacaoAMaoTest(test_livro_registros.Base):
         self.assertEqual(registro['ancoras'], [{'s': 1, 'h': hashlib.sha256(self.conteudo('x')).hexdigest()}])
 
 
+class AdulteracaoQuePersisteTest(test_livro_registros.Base):
+    """N2: a adulteração que já resistiu à segunda leitura sob a trava não pega a trava de novo enquanto o livro não muda."""
+
+    def contar_travas(self):
+        real, travas = livro._travado, []
+
+        def contando(pasta):
+            travas.append(pasta)
+            return real(pasta)
+        self.enterContext(mock.patch.object(livro, '_travado', contando))
+        return travas
+
+    def test_a_mesma_adulteracao_com_o_livro_parado_nao_pega_a_trava_de_novo(self):
+        self.gravar(_id(), 1, 'x').write_bytes(self.conteudo('trocado'))
+        travas, esperado = self.contar_travas(), [('evento_diferente', 'adulteracao')]
+        self.assertEqual(self.problemas(), esperado)
+        self.assertEqual(len(travas), 1, 'a primeira vez confere sob a trava')
+        for _ in range(3):
+            self.assertEqual(self.problemas(), esperado)
+        self.assertEqual(len(travas), 1, 'as seguintes, com o livro parado, não pegam a trava')
+        self.gravar(_id(), 1, 'outro')  # o livro mudou
+        del travas[:]
+        self.assertEqual(self.problemas(), esperado)
+        self.assertEqual(self.problemas(), esperado)
+        self.assertEqual(len(travas), 1, 'com o livro mudado, confere sob a trava uma vez')
+
+    def test_a_adulteracao_nova_pega_a_trava_e_o_verificador_do_operador_sempre(self):
+        self.gravar(_id(), 1, 'x').write_bytes(self.conteudo('trocado'))
+        segundo = self.gravar(_id(), 1, 'y')
+        travas = self.contar_travas()
+        self.problemas()
+        segundo.write_bytes(self.conteudo('também trocado'))  # outra adulteração, com o livro parado
+        del travas[:]
+        self.assertEqual(self.problemas(), [('evento_diferente', 'adulteracao')] * 2)
+        self.assertEqual(len(travas), 1, 'o que não estava lembrado confere sob a trava')
+        del travas[:]
+        for _ in range(2):
+            self.assertEqual(len(livro.verificar(self.root, CASO)['problemas']), 2)
+        self.assertEqual(len(travas), 2, 'o verificador do operador (sem cache) confere sob a trava toda vez')
+
+
 if __name__ == '__main__':
     unittest.main()

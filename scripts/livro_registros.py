@@ -95,6 +95,7 @@ _CACHE: dict[str, '_Cache'] = {}
 _TRAVAS: dict[str, threading.Lock] = {}
 _VIVAS: set = set()  # (livro, n) das gravações deste processo entre a intenção e a confirmação: ninguém as encerra por fora
 _MECANISMOS: dict[str, object] = {}
+_CONFIRMADAS: dict[str, tuple] = {}  # livro -> (estado do livro, adulterações que resistiram à segunda leitura sob a trava): N2 da Coruja
 _LEITORES: dict[str, object] = {}
 
 
@@ -333,6 +334,7 @@ def esquecer_cache() -> None:
     """Só para testes: esquece o que este processo guarda."""
     with _MEMO:
         _CACHE.clear()
+        _CONFIRMADAS.clear()
 
 
 def esquecer_caso(root: Path, caso) -> None:
@@ -340,6 +342,7 @@ def esquecer_caso(root: Path, caso) -> None:
     recriado com o mesmo id não herda a cadeia do que existiu."""
     with _MEMO:
         _CACHE.pop(_chave(_pasta(root, caso) / NOME), None)
+        _CONFIRMADAS.pop(_chave(_pasta(root, caso) / NOME), None)
 
 
 @contextmanager
@@ -698,18 +701,56 @@ def conferir_conjunto(root: Path, caso, colecao: str, ids_no_disco) -> list[dict
     return conferencia.achados + conferencia.conjunto(colecao, ids_no_disco)
 
 
-def com_segunda_leitura(root: Path, caso, conferir_uma_vez) -> list[dict]:
+def _adulteracoes(achados) -> frozenset:
+    return frozenset((a['colecao'], a['id'], a['problema']) for a in achados if a['gravidade'] == 'adulteracao')
+
+
+def _estado_do_livro(caminho: Path) -> tuple:
+    """``(próxima linha, hash da última, reescrito)``: se isto não mudou, ninguém acrescentou linha ao livro."""
+    registro, reescrito = _carregar(caminho)
+    with _MEMO:
+        return (registro.proxima, registro.ultimo_hash, reescrito)
+
+
+def com_segunda_leitura(root: Path, caso, conferir_uma_vez, *, lembrar: bool = True) -> list[dict]:
     """Roda ``conferir_uma_vez()`` e, se ela achar **adulteração**, roda de novo **sob a trava do livro**: o livro e o disco são lidos em instantes diferentes e
     quem grava entre uma leitura e a outra (uma gravação em curso) parece adulteração. Sob a trava ninguém acrescenta linha durante a segunda passada: só o
     que continua errado sobra. Se a trava não vier (ocupada, ou o sistema nega abri-la: pasta no lugar do arquivo, volume só para leitura, sem permissão) ou o
-    caso não existir mais, vale a primeira leitura: o verificador devolve problema, nunca lança. **Não** chame de dentro de uma ``gravacao``."""
+    caso não existir mais, vale a primeira leitura: o verificador devolve problema, nunca lança. **Não** chame de dentro de uma ``gravacao``.
+
+    ``lembrar`` (N2 da Coruja): o que resistiu à segunda leitura fica lembrado com o estado do livro. Enquanto o livro não muda e a primeira leitura não
+    acha adulteração além da lembrada, ela vale sem pegar a trava: uma gravação em curso teria mudado o livro (a intenção vem antes do evento). Sem isso, a
+    adulteração que persiste fazia cada leitura segurar a trava durante a varredura inteira, e as gravações do caso esperavam até 20 s. O verificador do
+    operador (sem cache) não lembra: confere sob a trava toda vez."""
     achados = conferir_uma_vez()
-    if any(a['gravidade'] == 'adulteracao' for a in achados):
-        try:
-            with _travado(_pasta(root, caso)):
-                achados = conferir_uma_vez()
-        except (ValueError, OSError):
-            pass  # trava ocupada, caso sumido, trava que é pasta, volume só para leitura (o backup), sem permissão: vale a primeira leitura
+    vistas = _adulteracoes(achados)
+    if not vistas:
+        return achados
+    try:
+        caminho = _pasta(root, caso) / NOME
+    except ValueError:
+        return achados
+    chave = _chave(caminho)
+    if lembrar:
+        with _MEMO:
+            lembrado = _CONFIRMADAS.get(chave)
+        if lembrado is not None and vistas <= lembrado[1] and _estado_do_livro(caminho) == lembrado[0]:
+            return achados
+    try:
+        with _travado(caminho.parent):
+            achados = conferir_uma_vez()
+            if lembrar:
+                resistiram, estado = _adulteracoes(achados), _estado_do_livro(caminho)
+                with _MEMO:
+                    anterior = _CONFIRMADAS.get(chave)
+                    if anterior is not None and anterior[0] == estado:
+                        resistiram |= anterior[1]  # outra leitura (de outro mecanismo) confirmou o resto, com o livro no mesmo estado
+                    if resistiram:
+                        _CONFIRMADAS[chave] = (estado, resistiram)
+                    else:
+                        _CONFIRMADAS.pop(chave, None)
+    except (ValueError, OSError):
+        pass  # trava ocupada, caso sumido, trava que é pasta, volume só para leitura (o backup), sem permissão: vale a primeira leitura
     return achados
 
 
@@ -719,7 +760,7 @@ def conferir(root: Path, caso, *, usar_cache: bool = True, mecanismos=None) -> l
     o que o livro viu) ou ``pendencia`` (gravação em curso ou interrompida). Caso sem livro: nada a conferir. A adulteração só vale se resiste a uma
     segunda leitura sob a trava (``com_segunda_leitura``). ``mecanismos``: só os registros desses nomes (a fonte protegida confere só ``origens``); o
     que o próprio livro diz (cadeia quebrada, arquivo reescrito) vem sempre."""
-    return com_segunda_leitura(root, caso, lambda: _conferir_uma_vez(root, caso, usar_cache, mecanismos))
+    return com_segunda_leitura(root, caso, lambda: _conferir_uma_vez(root, caso, usar_cache, mecanismos), lembrar=usar_cache)
 
 
 def gravacoes_vivas(root: Path, caso) -> set:
