@@ -331,6 +331,22 @@ class GastoDepoisDaQuedaTest(unittest.TestCase):
         self.assertEqual([c.args[3]['micro_brl'] for c in limites.call_args_list], [250_000, 250_000])
         self.assertTrue((self.run / 'saidas' / 'api_uso_0002.json').is_file())
 
+    def test_conversa_reaberta_que_nao_grava_fica_interrompida_e_nao_executando(self):
+        """R1 (Coruja on c1b0523): reopened after a restart, with calls to sum back, and the save fails. The conversation
+        is 'interrompido' (nothing runs any more), not 'executando' until the next restart; the spend is summed."""
+        self.chamar(self.manager, 2)
+        with mock.patch.object(self.manager, '_save'):  # the third call's record is on the disk, the file is behind
+            self.chamar(self.manager, 1)
+        outro = self.ca.Conversas(self.root)
+        with mock.patch.object(outro, '_save', side_effect=OSError(28, 'Sem espaço no disco')), \
+                self.assertLogs('vlado.conversas', 'WARNING'):
+            ctx = outro._get(self.id)
+        self.assertEqual(ctx['meta']['estado'], 'interrompido')
+        self.assertEqual(ctx['meta']['custo_micro_brl'], 750_000)
+        outro._save(self.id)
+        conversa = self.root / 'conversas' / self.id / 'conversa.json'
+        self.assertEqual(json.loads(conversa.read_text(encoding='utf-8'))['estado'], 'interrompido')
+
     def test_registro_ilegivel_e_pulado_e_os_outros_somam(self):
         self.chamar(self.manager, 1)
         self.manager._fechar(self.id)

@@ -667,18 +667,24 @@ class Conversas:
                 # their durable records; summed back before anything reads the totals.
                 somadas = refazer_totais(self.root, metadata)
                 self.contexts[identifier] = {'meta': metadata, 'events': events, 'busy': False}
-                if somadas and not recuperada:
-                    self._save(identifier)
+                # R1 (Coruja on c1b0523): nothing runs after a restart, so the state says so before any write; a write that
+                # failed first left it 'executando' with nothing running, and only a restart got it out.
+                interrompida = metadata['estado'] in ACTIVE
+                if interrompida:
+                    metadata['estado'] = 'interrompido'
+                    metadata['situacao'] = montar_situacao('interrompido', 'O backend foi reiniciado durante a execução. '
+                        'O que já foi concluído foi preservado; você pode tentar novamente.', 'reinicio')
                 if recuperada:
                     _regravar_recuperada(path, metadata)
                     self._event(identifier, 'aviso', evento_curado('A conversa parou numa queda de energia e voltou do '
                                                                    'último ponto salvo.'))
-                if metadata['estado'] in ACTIVE:
-                    metadata['estado'] = 'interrompido'
-                    metadata['situacao'] = montar_situacao('interrompido', 'O backend foi reiniciado durante a execução. '
-                        'O que já foi concluído foi preservado; você pode tentar novamente.', 'reinicio')
+                if interrompida:
                     self._event(identifier, 'erro', evento_curado('Backend reiniciado durante a execução; saída parcial preservada.'))
-                    self._save(identifier)
+                if interrompida or (somadas and not recuperada):
+                    try:
+                        self._save(identifier)
+                    except OSError as exc:  # opened all the same; the next save carries it (as in N6)
+                        log.warning('Conversa %s reaberta, mas não regravada: %s', identifier, seguro(exc))
             ctx = self.contexts[identifier]
             ctx['usado_em'], ctx['uso'] = time.monotonic(), next(self._usos)
             self._descartar_ociosos(identifier)
