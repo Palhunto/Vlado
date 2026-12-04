@@ -171,6 +171,7 @@ test('recarregada a página no meio do preparo depois da escolha (tour já pulad
 });
 
 // `dispensado`: quem já usava a Mesa quando o primeiro uso chegou (CONTRATO_PRIMEIRO_USO, seção 1)
+const doExemplo = rotulos => rotulos.filter(r => !['O que a Mesa responde', 'What the Mesa answers'].includes(r));   // o item das travas (13) entra no menu quando a página tem travas.js
 const DISPENSADO = {tour: 'pulado', exemplo: {estado: 'dispensado'}};
 async function dispensado(idioma = 'pt') {
   const f = abrir({estado: DISPENSADO, idioma, casos: [REAL], url: 'http://127.0.0.1:8765/?area=inicio&caso=alfa',
@@ -188,9 +189,9 @@ test('dispensado: nada é criado, trocado nem aberto; a Ajuda oferece "Criar a a
   assert.equal(f.mesa.janela.contextoCaso(), REAL.id); assert.equal(f.mesa.$('primeiro-uso-aviso').hidden, true);
   assert.deepEqual(iniciados.filter(i => i === 'pedido'), []);
   f.mesa.$('mesa-ajuda').click(); await espera(f);
-  assert.deepEqual(itens().map(texto), ['Criar a apuração de exemplo', 'Ver o tour']);
+  assert.deepEqual(doExemplo(itens().map(texto)), ['Criar a apuração de exemplo', 'Ver o tour']);
   const en = await dispensado('en'); en.f.mesa.$('mesa-ajuda').click(); await espera(en.f);
-  assert.deepEqual(en.itens().map(texto), ['Create the example investigation', 'Take the tour']);
+  assert.deepEqual(doExemplo(en.itens().map(texto)), ['Create the example investigation', 'Take the tour']);
   assert.deepEqual([f.mesa.erros, en.f.mesa.erros], [[], []]);
 });
 
