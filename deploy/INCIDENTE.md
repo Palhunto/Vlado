@@ -205,6 +205,8 @@ completo e ensaio: `deploy/BACKUP.md`. Resumo:
 4. Restaurar (com a variável já informada como no passo 2): `$DC --profile restauracao run --rm -T restauracao`
    (o último), ou `... restaurar --do-destino NOME --identidade-env VLADO_BACKUP_CHAVE_PRIVADA --substituir`.
    **Antes de substituir dados em uso, preserve uma cópia do estado atual** (5.2): a restauração troca o conteúdo.
+   Se ela se recusar por causa da quarentena do apagamento (`.apagando`), nada foi restaurado: leia a lista e a seção
+   "Quarentena do apagamento" do `deploy/BACKUP.md` antes de repetir com `--descartar-quarentena`, que perde o que foi listado.
 5. `$DC up -d`; confira `/saude`, as contas (todas entram de novo: as sessões são apagadas) e abra um caso.
 6. Perda máxima: o que foi gravado desde o backup escolhido. Informe os usuários do que precisa ser refeito.
 

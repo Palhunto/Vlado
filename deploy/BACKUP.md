@@ -58,7 +58,17 @@ backup.** O backup não espera por essa fase e avisa em cada cópia, com o id do
 dizer a apuração nem o caminho. Pelo id se acha o resto: em `lixeira/.apagando/<item>.json`, cada par de `raizes` diz o lugar
 (onde está a pasta recriada) e a parte da quarentena (onde está o original). **Antes de restaurar um backup com
 `--substituir`, resolva o conflito ou copie a quarentena**: a restauração troca o conteúdo das pastas, `.apagando` incluído,
-e o original se perde. Enquanto houver um conflito aberto, guarde à parte uma cópia de `<volume>/.apagando/<item>/`. **Não
+e o original se perderia. **Por isso ela se recusa** enquanto a quarentena do destino guardar o que nenhum backup tem, e
+lista o que é, com o id de cada item, a situação e quantos arquivos, sem dizer a apuração: o original de um conflito, as
+partes de um apagamento interrompido antes de confirmado (que a próxima partida devolveria ao lugar), a quarentena de um
+manifesto que não se lê, a quarentena sem manifesto, a parte que não está em lugar nenhum e a pasta que não se lista. A
+recusa vem antes de qualquer escrita: nada muda no destino. Resolvido cada um (o roteiro está abaixo), ou com as pastas
+`.apagando` copiadas para fora das pastas de dados, a restauração passa. Só se a decisão for perder o que está na lista,
+repita o comando com `--descartar-quarentena` junto do `--substituir` (no serviço `restauracao` do Compose, escreva o
+comando inteiro: `... run --rm -T restauracao python scripts/backup.py restaurar --do-destino ultimo --identidade-env
+VLADO_BACKUP_CHAVE_PRIVADA --substituir --descartar-quarentena`): ela restaura e diz, um por um, o que descartou. O
+apagamento já confirmado (fase `removendo`) não segura a restauração: o que ele pôs de lado era para apagar. Enquanto
+houver um conflito aberto, guarde à parte uma cópia de `<volume>/.apagando/<item>/`. **Não
 retire à mão o manifesto `lixeira/.apagando/<item>.json`**: sem ele, o programa não sabe mais de onde o original guardado
 veio (e uma versão anterior o apaga). **Não volte de versão com um apagamento em conflito**: uma versão anterior não conhece
 a fase e apaga o original. A partida da Mesa diz quantos há.
