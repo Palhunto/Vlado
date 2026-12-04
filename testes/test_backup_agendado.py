@@ -470,10 +470,11 @@ class FilaDeExtracaoTest(Base):
         self.assertFalse([n for n in nomes if '.leitura_' in n], 'leitura privada nunca entra')
         self.assertIn(f'casos/.fila/{self.LOTE}/pedido.json', nomes)
 
-    def test_arquivo_enviado_com_nome_de_marcador_e_dado_entra_na_copia_e_nao_faz_esperar(self):
-        """N3 of the Coruja on 153401b5: the names a person sends are kept while the batch waits in the queue
-        (originais/<n>/<name>). One that only began like a marker (".trava_x.pdf", ".leitura_x.pdf") held every backup
-        ("Há operação em andamento") and was left out of the copy. Only the names the application makes are markers."""
+    def test_nome_que_so_comeca_como_marcador_e_dado_entra_na_copia_e_nao_faz_esperar(self):
+        """N3 of the Coruja on 153401b5, N1 on 38cbb158: a name that only begins like a marker (".trava_x.pdf",
+        ".leitura_x.pdf") is data, wherever it comes from: it is copied and makes no backup wait. Only the names the
+        application makes are markers. (The queue does not keep the name a person sends: PROVISORIO<hex>_<stem>; the
+        files here are placed by hand.)"""
         fila, arquivos = self.monta_fila()
         enviados = ('.trava_x.pdf', '.leitura_x.pdf', '.lote_relatorio.pdf', '.novo_' + 'b2' * 16 + '.pdf',
                     '.restaurando-20261204T120000000000.pdf')

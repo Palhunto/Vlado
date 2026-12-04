@@ -69,8 +69,8 @@ MARCADORES = ('.cadastro.lock', '.trava', '.lote_', '.web_', '.preparacao_', '.i
               '.restaurando-', '.antiga-', '.novo_', '.leitura_')
 # Each marker only as the application names it: the exact name, or the prefix followed by the id it puts there
 # (comum.pasta_preparacao and the queue: uuid4().hex; the local read: "<pid>_<hex>"; the restore: the UTC time). A name
-# that only BEGINS like one is data: a file a person sent, waiting in casos/.fila/<lote>/originais/<n>/ under its own
-# name (".trava_x.pdf", ".leitura_x.pdf"), is copied and makes no backup wait (N3 of the Coruja on 153401b5, 04/12/2026).
+# that only BEGINS like one (".trava_x.pdf", ".leitura_x.pdf") is data, wherever it comes from: it is copied and makes no
+# backup wait (N3 of the Coruja on 153401b5 and N1 on 38cbb158, 04/12/2026).
 _HEX = '[0-9a-f]{32}'
 NOMES_DE_MARCADOR = re.compile(
     r'\.cadastro\.lock|\.trava'
