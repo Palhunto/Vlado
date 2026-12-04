@@ -324,6 +324,21 @@ class GeracaoDaEntregaTest(Entrega):
         self.assertEqual((outra['numero'], outra['id'] != primeira['id']), (2, True))
         self.assertEqual([g['id'] for g in dossies.listar(self.root, 'alpha', self.record['id'], 'entrega')['geracoes']], [outra['id'], primeira['id']])
 
+    def test_c11_o_id_de_uma_entrega_pedido_como_versao_interna_e_recusado_sem_devolver_a_entrega(self):
+        """C11 da segunda passada da Tranca: a versão interna é de quem trabalha na apuração; a entrega e a lista delas, só do dono e do editor.
+        Repetir como interna o requisicao_id de uma entrega devolvia o registro dela (para quem vai, hashes, contagens). O contrário também recusa."""
+        rid = uuid.uuid4().hex
+        entrega = self.entrega(requisicao_id=rid)
+        corpo = {'caso': 'alpha', 'requisicao_id': rid, 'autor': 'x', 'texto_id': self.record['id']}
+        with self.assertRaisesRegex(ValueError, r'^Identidade de salvamento inválida\.$'):
+            dossies.gerar_interno(self.root, corpo, CONTA, AGORA, recortador=None)
+        self.assertEqual(dossies.listar(self.root, 'alpha', None, 'interno')['total'], 0)
+        self.assertEqual(self.entrega(requisicao_id=rid)['id'], entrega['id'], 'a mesma tentativa de entrega segue devolvendo a entrega')
+        interno = dossies.gerar_interno(self.root, {**corpo, 'requisicao_id': uuid.uuid4().hex}, CONTA, AGORA, recortador=None)
+        with self.assertRaisesRegex(ValueError, r'^Identidade de salvamento inválida\.$'):
+            self.entrega(requisicao_id=interno['id'][1:])
+        self.assertEqual(dossies.listar(self.root, 'alpha', None, 'entrega')['total'], 1)
+
     def test_a_entrega_e_o_interno_ficam_em_listas_e_downloads_separados(self):
         entrega = self.entrega()
         interno = dossies.gerar_interno(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'texto_id': self.record['id']}, CONTA, AGORA,

@@ -393,7 +393,8 @@ def declaracao_do_ocr(c: dict) -> str:
 
 
 def gerar_interno(root, data, conta=None, agora: datetime | None = None, pdf=None, recortador='padrao') -> dict:
-    """``dossie-gerar-interno``: ``{caso, requisicao_id, autor?, texto_id}``. Repetir a mesma tentativa devolve a geração que ela fez."""
+    """``dossie-gerar-interno``: ``{caso, requisicao_id, autor?, texto_id}``. Repetir a mesma tentativa devolve a geração que ela fez; o mesmo
+    ``requisicao_id`` com outro texto, ou o de uma versão de entrega, é recusado (C11)."""
     if not isinstance(data, dict) or set(data) - {'caso', 'requisicao_id', 'autor', 'texto_id'}:
         raise ValueError('Campos inválidos na geração do dossiê.')
     return _gerar(root, data, conta, 'interno', None, agora, pdf, recortador)
@@ -425,7 +426,12 @@ def _gerar(root, data, conta, versao, destinatario, agora, pdf_da_geracao, recor
         raise ValueError('Identidade de salvamento inválida.')
     identificador = 'Z' + rid
     if dentro(pasta, identificador).exists():
-        return detalhe(root, case, identificador)  # a mesma tentativa: devolve a geração que ela fez
+        feita = detalhe(root, case, identificador)
+        # C11 da segunda passada da Tranca: só é a mesma tentativa se a geração achada é da mesma versão e do mesmo texto. Com o id de outra (o de
+        # uma entrega pedido como versão interna, por quem não pode ver entregas), recusa sem devolver nada dela.
+        if (feita['versao_do_dossie'], feita['texto_id']) != (versao, texto_id):
+            raise ValueError('Identidade de salvamento inválida.')
+        return feita  # a mesma tentativa: devolve a geração que ela fez
     quem = caderno.autoria(conta, data.get('autor'), 'Autor da geração')
     indisponiveis = []
     modelo = dossie.montar(root, case, texto_id, conferir_hashes=True, agora=agora, indisponiveis=indisponiveis)

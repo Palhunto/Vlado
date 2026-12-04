@@ -89,6 +89,15 @@ class GeracaoTest(Gerar):
         lista = dossies.listar(self.root, 'alpha', self.record['id'])
         self.assertEqual((lista['total'], [g['numero'] for g in lista['geracoes']]), (2, [2, 1]))
 
+    def test_c11_o_mesmo_id_com_outro_texto_e_recusado_sem_devolver_a_geracao(self):
+        """C11 da segunda passada da Tranca: só é a mesma tentativa a da mesma versão e do mesmo texto."""
+        corpo = {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'texto_id': self.record['id']}
+        primeira = dossies.gerar_interno(self.root, corpo, CONTA, AGORA)
+        with self.assertRaisesRegex(ValueError, r'^Identidade de salvamento inválida\.$'):
+            dossies.gerar_interno(self.root, {**corpo, 'texto_id': self.record['id'] + 'x'}, CONTA, AGORA)
+        self.assertEqual(dossies.listar(self.root, 'alpha')['total'], 1)
+        self.assertEqual(dossies.gerar_interno(self.root, corpo, CONTA, AGORA)['id'], primeira['id'], 'a mesma tentativa segue devolvendo a geração')
+
     def test_sem_mudanca_devolve_a_geracao_existente_e_nao_grava_outra(self):
         primeira = self.gerar()
         de_novo = self.gerar()  # outra tentativa, mesmo conteúdo
