@@ -68,13 +68,14 @@ O estado fica no servidor, por conta (`ajustes/primeiro_uso.json`), e vale em qu
 
 A montagem leva alguns segundos (cadastro, rodada e índice). A tela espera a resposta.
 
-## 4. O que há no exemplo (pacote versão 1)
+## 4. O que há no exemplo (pacote versão 2)
 
 - Três documentos fictícios: o contrato com texto nativo, o boletim de medição digitalizado e o aditivo. O boletim depende de OCR: até o pacote trazer a leitura congelada, gerada com Tesseract, ele aparece como página sem texto, e o passo 2 do tour aponta para ele assim. O OCR nunca é inventado.
-- Uma análise pronta, a R001, com quatro achados revisados pela IA: três incluídos e uma pendência, o valor pago. O briefing tem a lacuna, e o índice de achados é o g1.
+- Uma análise pronta, a R001, com cinco achados revisados pela IA: quatro incluídos e uma pendência, o valor pago. O quinto (A005, versão 2 do pacote) é a contratada e a data de assinatura, com os trechos das linhas 4 e 8 do contrato. O briefing tem a lacuna, e o índice de achados é o g1.
 - A conversa dessa análise, concluída: `estado` e `situacao` concluido, `rodada` R001, `rodadas` [R001], a pergunta e a resposta, que é o briefing com as citações abrindo o original pela conversa, como numa análise real. Ela não tem entrada em `custos`, porque nada foi cobrado: nunca "R$ 0,00" (pedido do Lume).
 - O achado A001 conferido no original pela **Revisora fictícia do exemplo**, com a origem `pacote_de_exemplo`.
-- Uma sugestão da IA aberta no mapa: a Construtora Horizonte Azul.
+- Uma sugestão da IA aberta no mapa: a Construtora Horizonte Azul, citando o trecho que a nomeia (E005, linha 4 do contrato). Na montagem, a sugestão passa pela mesma conferência de trecho que as do modelo (`sugestoes_quadros.conferir_pedidos`): se o nome não estiver no trecho citado, a montagem para com erro. O teste do pacote compara cada nome, data e valor com o trecho que ele cita.
+- Nos quadros, feitos pela autoria declarada do exemplo ("Apuração de exemplo"), cada um ligado ao trecho publicado que diz o que ele diz: uma hipótese em aberto (o acréscimo se deve só às chuvas e à drenagem, com a justificativa do aditivo como suporte parcial e uma lacuna), o acontecimento datado da assinatura (3 de março de 2025, data de assinatura) e uma tabela com o valor global, o acréscimo e o novo valor. Assim os sete quadros abrem com conteúdo.
 - Uma diligência a solicitar, sobre a pendência.
 - O texto da matéria, com três sinais semeados (com fonte, exagero e sem fonte) e uma quarta frase com fonte, deixada para a pessoa revisar.
 

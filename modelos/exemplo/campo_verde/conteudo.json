@@ -31,13 +31,21 @@
     {"id": "A004", "subquestao": "Quanto já foi pago?",
      "redacao": "O valor já pago não está estabelecido no texto pesquisável dos documentos.",
      "natureza": "pendencia", "limitacoes": "O boletim de medição é digitalizado: conferir o original na página 1.",
-     "evidencias": []}
+     "evidencias": []},
+    {"id": "A005", "subquestao": "Quem é a contratada e quando o contrato foi assinado?",
+     "redacao": "O Contrato 041/2025 foi assinado em 3 de março de 2025, com a Construtora Horizonte Azul Ltda. como contratada.",
+     "natureza": "declaracao_documental", "limitacoes": "O contrato não diz quem são os sócios da contratada.",
+     "evidencias": [{"busca": "Contratada", "documento": 0, "trecho": "Contratada: Construtora Horizonte Azul Ltda. (ficticia), CNPJ 00.000.000/0001-00.", "papel": "suporte",
+                     "justificativa": "O contrato nomeia a contratada.", "atribuicao": "Contrato 041/2025 (fictício)"},
+                    {"busca": "Data de assinatura", "documento": 0, "trecho": "Data de assinatura: 3 de marco de 2025.", "papel": "suporte",
+                     "justificativa": "O contrato declara a data de assinatura.", "atribuicao": "Contrato 041/2025 (fictício)"}]}
   ],
   "revisoes": [
     {"achado_id": "A001", "suporte": "sustentado", "motivo": "O trecho do contrato traz o valor exato.", "acao": "manter"},
     {"achado_id": "A002", "suporte": "sustentado", "motivo": "Os dois trechos do aditivo trazem o acréscimo e o novo valor.", "acao": "manter"},
     {"achado_id": "A003", "suporte": "sustentado", "motivo": "A justificativa está atribuída ao aditivo, como a redação diz.", "acao": "manter"},
-    {"achado_id": "A004", "suporte": "nao_sustentado", "motivo": "Nenhum trecho pesquisável traz o valor pago.", "acao": "pendencia"}
+    {"achado_id": "A004", "suporte": "nao_sustentado", "motivo": "Nenhum trecho pesquisável traz o valor pago.", "acao": "pendencia"},
+    {"achado_id": "A005", "suporte": "sustentado", "motivo": "Os dois trechos do contrato trazem a contratada e a data de assinatura.", "acao": "manter"}
   ],
   "briefing": [
     "Rodada R001 da apuração de exemplo, com documentos fictícios.",
@@ -50,12 +58,45 @@
     "",
     "Segundo o aditivo, o acréscimo se justifica por chuvas acima da média e pela revisão do projeto de drenagem. [A003@v1] [fonte:{E004}]",
     "",
+    "O contrato foi assinado em 3 de março de 2025, com a Construtora Horizonte Azul Ltda. como contratada. [A005@v1] [fonte:{E005}] [fonte:{E006}]",
+    "",
     "## Lacunas e diligências",
     "",
     "O valor já pago não foi localizado no texto pesquisável (A004 v1, pendência). O boletim de medição é digitalizado: conferir o original. Pedir à Secretaria de Obras o extrato de pagamentos do contrato."
   ],
-  "sugestao": {"chave": "C1", "tipo": "organizacao", "achado_id": "A001", "evidencias": ["E001"],
+  "sugestao": {"chave": "C1", "tipo": "organizacao", "achado_id": "A005", "evidencias": ["E005"],
                "campos": {"nome": "Construtora Horizonte Azul Ltda.", "variantes": ["Construtora Horizonte Azul"]}},
+  "quadros": {
+    "hipotese": {
+      "enunciado": "O acréscimo de 25% se deve só às chuvas acima da média e à revisão do projeto de drenagem.",
+      "lacunas": [{"descricao": "Comparar com os registros de chuva do período e com o projeto de drenagem revisado."}],
+      "evidencias": [
+        {"evidencia": "E004", "termos": ["chuvas acima da média", "drenagem"], "papel": "suporte", "suporte": "parcial", "natureza": "alegacao_atribuida",
+         "justificativa": "O aditivo atribui o acréscimo às chuvas e à drenagem; é a justificativa da Prefeitura, ainda sem confirmação."},
+        {"evidencia": "E002", "termos": ["25%"], "papel": "contexto", "suporte": "nao_revisado", "natureza": "declaracao_documental",
+         "justificativa": "O aditivo traz o tamanho do acréscimo."}]},
+    "acontecimento": {
+      "descricao": "Assinatura do Contrato 041/2025.",
+      "datas": [{"tipo": "assinatura", "valor": "2025-03-03", "aproximada": false, "fonte": 0, "observacao": ""}],
+      "evidencias": [
+        {"evidencia": "E006", "termos": ["assinatura"], "papel": "suporte", "suporte": "sustentado", "natureza": "declaracao_documental",
+         "justificativa": "O contrato declara a data de assinatura."}]},
+    "tabela": {
+      "titulo": "Valores do Contrato 041/2025",
+      "descricao": "O valor contratado, o acréscimo do primeiro aditivo e o novo valor global, cada um com a sua fonte.",
+      "colunas": [{"id": "item", "nome": "Item", "tipo": "texto"}, {"id": "valor", "nome": "Valor", "tipo": "monetario", "moeda": "BRL"}],
+      "linhas": [
+        {"celulas": {"item": {"valor": "Valor global", "fonte": 0}, "valor": {"valor": "8750000.00", "fonte": 0}}},
+        {"celulas": {"item": {"valor": "Acréscimo de valor", "fonte": 1}, "valor": {"valor": "2187500.00", "fonte": 1}}},
+        {"celulas": {"item": {"valor": "Novo valor global", "fonte": 2}, "valor": {"valor": "10937500.00", "fonte": 2}}}],
+      "evidencias": [
+        {"evidencia": "E001", "termos": ["Valor global"], "papel": "suporte", "suporte": "sustentado", "natureza": "declaracao_documental",
+         "justificativa": "O contrato declara o valor global."},
+        {"evidencia": "E002", "termos": ["Acréscimo de valor"], "papel": "suporte", "suporte": "sustentado", "natureza": "declaracao_documental",
+         "justificativa": "O aditivo declara o acréscimo."},
+        {"evidencia": "E003", "termos": ["Novo valor global"], "papel": "suporte", "suporte": "sustentado", "natureza": "declaracao_documental",
+         "justificativa": "O aditivo declara o novo valor."}]}
+  },
   "conferencia": {"achado_id": "A001", "observacao": "Conferido no original: página 1 do contrato fictício."},
   "diligencia": {"achado_id": "A004", "acao": "Pedir à Secretaria de Obras de Vila Serena o extrato de pagamentos do Contrato 041/2025.",
                  "responsavel": "Pessoa da apuração", "prazo": null},
