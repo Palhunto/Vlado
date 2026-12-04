@@ -15,7 +15,6 @@ from criar_caso import criar_caso
 from selecionar_caso import selecionar
 from nova_rodada import criar_rodada
 from interface_pesquisa import Servidor
-from indice_sqlite import registro_da_consulta
 from modelo_pasta import copiar
 
 
@@ -257,7 +256,10 @@ class InterfaceTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertGreater(result['total_correspondencias'], 1)
         self.assertEqual(result['proximo_deslocamento'], 1)
-        self.assertEqual(json.loads((run / result['arquivo_log']).read_text(encoding='utf-8')), registro_da_consulta(run, result))
+        # The screen gets the search as its record keeps it: the coverage by the index's reference, not the whole.
+        self.assertEqual(json.loads((run / result['arquivo_log']).read_text(encoding='utf-8')), result)
+        self.assertNotIn('cobertura', result)
+        self.assertEqual(result['cobertura_no_indice']['arquivo'], 'indice/v1/manifesto.json')
         hit = result['resultados'][0]
         self.assertIn('<script>', hit['trecho'])  # JSON data, rendered via textContent in the client.
         status, _, next_page = self.request('/api/buscar', self.query(limite=1, deslocamento=1))
@@ -283,6 +285,8 @@ class InterfaceTest(unittest.TestCase):
         status, _, result = self.request('/api/buscar', self.query(consulta='NEAR(', modo='fts'))
         self.assertEqual(status, 400)
         self.assertEqual(result['estado'], 'erro_consulta')
+        self.assertNotIn('cobertura', result)
+        self.assertTrue(result['arquivo_log'])
         status, _, result = self.request('/api/cobertura', self.query())
         self.assertEqual(status, 200)
         self.assertEqual(result['cobertura']['documentos_pesquisaveis'], 1)
@@ -296,6 +300,23 @@ class InterfaceTest(unittest.TestCase):
         for data in ([], self.query(caso='../beta'), self.query(documentos=[{}]), self.query(limite='10')):
             self.assertEqual(self.request('/api/buscar', data)[0], 400)
         self.assertEqual(self.request('/api/original', self.query(referencia='../../AGENTS.md'))[0], 400)
+
+    def test_busca_em_indice_de_versao_anterior_vai_sem_cobertura_e_o_registro_a_guarda(self):
+        """Índice cuja cobertura no manifesto difere da calculada (construído por versão anterior): o registro guarda a
+        cobertura inteira, como antes, e a tela recebe a busca sem ela; banco.py e a Mesa recebem o retorno inteiro."""
+        run = self.root / 'execucoes/alpha/R001'
+        caminho = run / 'indice/v1/manifesto.json'
+        manifesto = json.loads(caminho.read_text(encoding='utf-8'))
+        for documento in manifesto['cobertura']['documentos']:
+            documento.pop('pesquisavel')
+        caminho.write_text(json.dumps(manifesto, ensure_ascii=False, indent=2), encoding='utf-8')
+        status, _, result = self.request('/api/buscar', self.query())
+        self.assertEqual(status, 200)
+        self.assertGreater(result['retornados'], 0)
+        self.assertFalse({'cobertura', 'cobertura_no_indice'} & set(result))
+        registro = json.loads((run / result['arquivo_log']).read_text(encoding='utf-8'))
+        self.assertIn('documentos', registro['cobertura'])
+        self.assertEqual({k: v for k, v in registro.items() if k != 'cobertura'}, result)
 
     def test_falha_de_integridade_e_indice_ausente_nao_sao_ausencia(self):
         status, _, result = self.request('/api/buscar', self.query(geracao='v2'))
