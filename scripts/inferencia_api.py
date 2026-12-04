@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
+import logging
 import os
 from pathlib import Path
 import queue
@@ -21,6 +22,8 @@ import comum
 from comum import CORRENTE, ler_json
 from cadastrar_documentos import _atomico
 import segredos
+
+log = logging.getLogger(__name__)
 
 MODELOS_PADRAO = {'anthropic': 'claude-sonnet-5-5', 'openai': 'gpt-6.1-sol'}
 CHAVES = {'anthropic': 'ANTHROPIC_API_KEY', 'openai': 'OPENAI_API_KEY'}
@@ -326,12 +329,40 @@ class _Thread:
         self.ocioso = threading.Event()  # set when no worker is running for this thread
         self.ocioso.set()
 
-    def persistir(self):
-        mensagens = [dict(m, imagens=[]) if m.get('imagens') else m for m in self.mensagens]
+    def _conteudo(self, mensagens):
+        mensagens = [dict(m, imagens=[]) if m.get('imagens') else m for m in mensagens]
         conteudo = {'versao': 1, 'thread': self.id, 'provedor': self.provedor,
                     'ferramentas': self.ferramentas, 'mensagens': mensagens}
+        return (json.dumps(conteudo, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+
+    def persistir(self):
         # CORRENTE (comum): the conversation's closing points keep its durable copy (codex_apuracao._fechar).
-        _atomico(self.arquivo, (json.dumps(conteudo, ensure_ascii=False, indent=2) + '\n').encode('utf-8'), classe=CORRENTE)
+        with comum.trava_de_fecho(self.arquivo):  # N2/N4: never between the read and the write of that copy
+            _atomico(self.arquivo, self._conteudo(self.mensagens), classe=CORRENTE)
+
+    def fechar_no_meio_do_turno(self):
+        """N4 of the Coruja on 896375d: a stage was accepted in this turn (its state's durable copy already says so), and
+        the history had no copy of it until the turn ended, seconds later. A power loss then resumed the next stage with
+        a model that had not seen the turn before. Now the history up to the delivery's answer is written and copied to
+        the disk at once; the calls of the same answer not run yet are closed as an interrupted turn closes them, so a
+        resume from this copy is a valid history. The end of the turn writes the whole one, as always."""
+        conteudo = self._conteudo(_com_chamadas_fechadas(self.mensagens))
+        with comum.trava_de_fecho(self.arquivo):
+            _atomico(self.arquivo, conteudo, classe=CORRENTE)
+            comum.gravar_fecho(self.arquivo, conteudo)
+
+
+def _com_chamadas_fechadas(mensagens):
+    """``mensagens`` plus a result for every requested call that has none, so the next turn is a valid provider history."""
+    mensagens = list(mensagens)
+    respondidas = {m['id'] for m in mensagens if m.get('papel') == 'ferramenta'}
+    for mensagem in list(mensagens):
+        for chamada in mensagem.get('chamadas') or []:
+            if chamada['id'] not in respondidas:
+                mensagens.append({'papel': 'ferramenta', 'id': chamada['id'], 'erro': True,
+                                  'texto': 'Chamada não executada: turno interrompido.', 'imagens': []})
+                respondidas.add(chamada['id'])
+    return mensagens
 
 
 class ServidorAPI:
@@ -634,8 +665,14 @@ class ServidorAPI:
             for chamada in chamadas:
                 if thread.cancelar.is_set():
                     return 'interrupted'
-                thread.mensagens.append(self._ferramenta(thread, turno, chamada))
+                resposta_da_ferramenta, fecho = self._ferramenta(thread, turno, chamada)
+                thread.mensagens.append(resposta_da_ferramenta)
                 self._podar_imagens(thread)
+                if fecho:  # the backend accepted a stage with this call: its closing point reaches the history now (N4)
+                    try:
+                        thread.fechar_no_meio_do_turno()
+                    except OSError as exc:  # the turn goes on; the end of the turn writes the history again
+                        log.warning('Cópia do histórico não gravada na etapa aceita: %s', seguro(exc))
         raise ErroIA(f'Limite de {MAX_PASSOS} passos por etapa atingido sem resposta final.', codigo='passos')
 
     def _emitir_uso(self, thread, turno, uso, modelo, propria, *, parcial=False, desconhecido=False, recusa_sem_custo=None,
@@ -692,7 +729,7 @@ class ServidorAPI:
                 self.pendentes.pop(chave, None)
         if 'error' in message:
             return {'papel': 'ferramenta', 'id': chamada['id'], 'texto': seguro(message['error'].get('message')),
-                    'erro': True, 'imagens': []}
+                    'erro': True, 'imagens': []}, False
         result = message.get('result') or {}
         textos, imagens = [], []
         for item in result.get('contentItems') or []:
@@ -701,7 +738,7 @@ class ServidorAPI:
             elif item.get('type') == 'inputImage' and (imagem := _imagem(item.get('imageUrl'))):
                 imagens.append(imagem)
         return {'papel': 'ferramenta', 'id': chamada['id'], 'texto': '\n'.join(textos),
-                'erro': not result.get('success', False), 'imagens': imagens}
+                'erro': not result.get('success', False), 'imagens': imagens}, result.get('fecho') is True
 
     @staticmethod
     def _podar_imagens(thread):
@@ -718,10 +755,4 @@ class ServidorAPI:
     @staticmethod
     def _fechar_chamadas(thread):
         """Every requested call gets a result, so the next turn is a valid provider history."""
-        respondidas = {m['id'] for m in thread.mensagens if m.get('papel') == 'ferramenta'}
-        for mensagem in list(thread.mensagens):
-            for chamada in mensagem.get('chamadas') or []:
-                if chamada['id'] not in respondidas:
-                    thread.mensagens.append({'papel': 'ferramenta', 'id': chamada['id'], 'erro': True,
-                                             'texto': 'Chamada não executada: turno interrompido.', 'imagens': []})
-                    respondidas.add(chamada['id'])
+        thread.mensagens[:] = _com_chamadas_fechadas(thread.mensagens)

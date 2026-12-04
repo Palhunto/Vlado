@@ -378,6 +378,12 @@ def afastar_danificado(path) -> Path:
 # the gaps between readings; at the end the old file is whole and the caller gets a clear PermissionError, never a silent
 # loss. The temporary file's fsync comes before this loop, never inside it.
 PRAZO_DA_TROCA = float(os.environ.get('VLADO_PRAZO_TROCA') or 5.0)
+# With the conversations' manager lock held (``com_trava``), every conversation waits with the writer: 1 s, as before
+# 896375d (measured on 04/12: a reader holding the file kept the lock 5 s per write; eight readers in a loop made each
+# save take the 5 s and fail). A wait longer than AVISO_DA_ESPERA with the lock held goes to the log, to see in
+# production whether readers dispute it (then: write out of the lock, the Maestro's (b)).
+PRAZO_COM_TRAVA = float(os.environ.get('VLADO_PRAZO_TROCA_TRAVA') or 1.0)
+AVISO_DA_ESPERA = 0.25
 def _recusar_link(path: Path):
     """A symbolic link in the last component of the path is refused, never followed nor replaced (A7 of the Tranca, the
     Maestro's decision): the data folder holds keys, accounts and other investigations, and a planted link would make a
@@ -424,11 +430,15 @@ def _herdar_dono(descritor, anterior):
                                      'dono deste processo.', exc)
 
 
-def _trocar(temp: Path, path: Path, prazo: float):
-    limite, espera = time.monotonic() + prazo, 0.001
+def _trocar(temp: Path, path: Path, prazo: float, com_trava=False):
+    inicio = time.monotonic()
+    limite, espera = inicio + prazo, 0.001
     while True:
         try:
             os.replace(temp, path)
+            if com_trava and time.monotonic() - inicio > AVISO_DA_ESPERA:
+                log_gravacao.warning('%s: a troca esperou %.2f s com a trava das conversas presa (leitor em disputa).',
+                                     path, time.monotonic() - inicio)
             return
         except PermissionError as exc:
             # Only Windows refuses for a moment (a reader, an antivirus); on POSIX a refusal is the folder's permission.
@@ -440,7 +450,7 @@ def _trocar(temp: Path, path: Path, prazo: float):
             espera = min(espera * 2, 0.025)
 
 
-def gravar_atomico(path, content: bytes, tentativas=None, *, classe=DURAVEL, prazo=None, modo=None):
+def gravar_atomico(path, content: bytes, tentativas=None, *, classe=DURAVEL, prazo=None, modo=None, com_trava=False):
     """Publish a file without exposing a partial one. DURAVEL (the default): a power loss leaves the old file or the new one
     whole, the data on the disk before the name points to it (the 03/12 power loss left files of the right size with only
     zero bytes, the rename journaled and the data still in the cache). CORRENTE and NOVO: no fsync (see the classes above);
@@ -450,9 +460,10 @@ def gravar_atomico(path, content: bytes, tentativas=None, *, classe=DURAVEL, pra
     (0o600 for keys: the temporary file is born with it and never holds content with a wider one); a rewrite keeps the
     previous file's mode (or ``modo``) and tries its owner, both applied before the content; a file without write permission for its owner is refused, the old one left
     as it is; a symbolic link in the last component is refused (``_recusar_link``). The replacement is retried until
-    ``prazo`` seconds (PRAZO_DA_TROCA; ``tentativas``, from before, counts 25 ms each)."""
+    ``prazo`` seconds (PRAZO_DA_TROCA; ``tentativas``, from before, counts 25 ms each). ``com_trava``: written with the
+    conversations' manager lock held: PRAZO_COM_TRAVA, and a long wait goes to the log."""
     if prazo is None:
-        prazo = PRAZO_DA_TROCA if tentativas is None else max(1, tentativas) * 0.025
+        prazo = (PRAZO_COM_TRAVA if com_trava else PRAZO_DA_TROCA) if tentativas is None else max(1, tentativas) * 0.025
     path = Path(path)
     _recusar_link(path)
     try:
@@ -470,7 +481,7 @@ def gravar_atomico(path, content: bytes, tentativas=None, *, classe=DURAVEL, pra
             stream.flush()
             if classe == DURAVEL:
                 _fsync_arquivo(stream.fileno())  # before the replacement loop, never inside it
-        _trocar(temp, path, prazo)
+        _trocar(temp, path, prazo, com_trava)
     finally:
         temp.unlink(missing_ok=True)
     if classe == DURAVEL:

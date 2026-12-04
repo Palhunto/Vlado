@@ -435,7 +435,7 @@ def _regravar_recuperada(pasta: Path, meta):
     try:
         if not comum.danificado(caminho.read_bytes()):
             os.replace(caminho, caminho.with_name(f'conversa.ilegivel-{time.strftime("%Y%m%dT%H%M%S")}.json'))
-        _atomico(caminho, _bytes(meta), classe=comum.CORRENTE)
+        _atomico(caminho, _bytes(meta), classe=comum.CORRENTE, com_trava=True)
     except OSError as exc:  # opened from the copy all the same; the next opening tries again
         log.warning('Conversa %s recuperada do fecho, mas não regravada: %s', pasta.name, exc)
 
@@ -670,18 +670,24 @@ class Conversas:
                 # their durable records; summed back before anything reads the totals.
                 somadas = refazer_totais(self.root, metadata)
                 self.contexts[identifier] = {'meta': metadata, 'events': events, 'busy': False}
-                if somadas and not recuperada:
-                    self._save(identifier)
+                # R1 (Coruja on c1b0523): nothing runs after a restart, so the state says so before any write; a write that
+                # failed first left it 'executando' with nothing running, and only a restart got it out.
+                interrompida = metadata['estado'] in ACTIVE
+                if interrompida:
+                    metadata['estado'] = 'interrompido'
+                    metadata['situacao'] = montar_situacao('interrompido', 'O backend foi reiniciado durante a execução. '
+                        'O que já foi concluído foi preservado; você pode tentar novamente.', 'reinicio')
                 if recuperada:
                     _regravar_recuperada(path, metadata)
                     self._event(identifier, 'aviso', evento_curado('A conversa parou numa queda de energia e voltou do '
                                                                    'último ponto salvo.'))
-                if metadata['estado'] in ACTIVE:
-                    metadata['estado'] = 'interrompido'
-                    metadata['situacao'] = montar_situacao('interrompido', 'O backend foi reiniciado durante a execução. '
-                        'O que já foi concluído foi preservado; você pode tentar novamente.', 'reinicio')
+                if interrompida:
                     self._event(identifier, 'erro', evento_curado('Backend reiniciado durante a execução; saída parcial preservada.'))
-                    self._save(identifier)
+                if interrompida or (somadas and not recuperada):
+                    try:
+                        self._save(identifier)
+                    except OSError as exc:  # opened all the same; the next save carries it (as in N6)
+                        log.warning('Conversa %s reaberta, mas não regravada: %s', identifier, seguro(exc))
             ctx = self.contexts[identifier]
             ctx['usado_em'], ctx['uso'] = time.monotonic(), next(self._usos)
             self._descartar_ociosos(identifier)
@@ -709,7 +715,7 @@ class Conversas:
         with self.lock:  # stage thread and provider notifications both save the conversation
             # CORRENTE (comum): no fsync with the manager's lock held; _fechar keeps the durable copy
             _atomico(self._path(identifier) / 'conversa.json', _bytes(self.contexts[identifier]['meta']),
-                     classe=comum.CORRENTE)
+                     classe=comum.CORRENTE, com_trava=True)  # every conversation waits with it: 1 s at most (comum)
 
     def _fechar(self, identifier):
         """A closing point of the conversation (its question frozen, a stage accepted, the end): the round's new files reach
@@ -736,8 +742,9 @@ class Conversas:
                             comum.gravar_fecho(estado, estado.read_bytes())
                 comum.gravar_fecho(self._path(identifier) / 'conversa.json', conteudo)
                 historico = self._path(identifier) / 'api_historico.json'
-                if historico.is_file():
-                    comum.gravar_fecho(historico, historico.read_bytes())
+                with comum.trava_de_fecho(historico):  # N4: the turn's own copy of it is never overwritten by an older one
+                    if historico.is_file():
+                        comum.gravar_fecho(historico, historico.read_bytes())
             except OSError as exc:  # the conversation goes on; a power loss now would bring back the previous closing point
                 registrar_falha('Ponto de fecho da conversa não gravado: ' + str(exc), publica='')
 
@@ -905,7 +912,8 @@ class Conversas:
             batch = ctx['events'][after:after + 100]
             conversa = {**ctx['meta'], 'situacao': situacao_de(ctx['meta']), 'retomavel': retomavel(ctx['meta']),
                         'progresso': self._progresso(ctx['meta'])}
-            conversa.pop('custo_por_rodada', None)
+            for interno in ('custo_por_rodada', 'usos_contados'):  # bookkeeping of the totals (R1), not for the screen
+                conversa.pop(interno, None)
             da_rodada = (ctx['meta'].get('custo_por_rodada') or {}).get(ctx['meta'].get('rodada'))
             if da_rodada and da_rodada.get('micro'):
                 valor = custo.valor_publico(da_rodada['micro'])
@@ -1631,8 +1639,8 @@ class Conversas:
                 gasto = custo.custo_da_chamada(self.root, modelo, uso, ctx.get('modelo_cobrado'), estimada=estimado)
         except (ValueError, OSError) as exc:
             gasto = None
-            self._event(identifier, 'aviso', registrar_falha('Custo da chamada não calculado: ' + str(exc),
-                                                 publica='Custo da chamada não calculado.'))
+            self._evento_ou_aviso(identifier, 'aviso', registrar_falha('Custo da chamada não calculado: ' + str(exc),
+                                                                  publica='Custo da chamada não calculado.'))
         with self.lock:
             ctx['uso_numero'] = ctx.get('uso_numero', 0) + 1
             numero = ctx['uso_numero']
@@ -1649,40 +1657,62 @@ class Conversas:
                 registro['recusa_sem_custo'] = recusa
             if gasto:
                 registro['custo'] = gasto
-            somar_uso(ctx['meta'], registro, ctx['meta'].get('rodada'))
-            total = dict(ctx['meta']['uso_tokens'])
+            total = dict(ctx['meta'].get('uso_tokens') or {})  # the question's tokens with this call (the token limit)
+            for chave, valor in uso.items():
+                total[chave] = total.get(chave, 0) + valor
             run = ctx.get('run')
-            contados = ctx['meta'].get('usos_contados')
-            if run and isinstance(contados, dict) and run.name in contados:  # R1: in the totals up to this record
-                contados[run.name] = max(contados[run.name], numero)
-            try:
-                self._save(identifier)
-                nao_salva = None
-            except OSError as exc:  # N6 (Coruja on 896375d): a billed call never stops here. Its record and the month's
-                nao_salva = seguro(exc)  # ledger below still get it; the totals stay in memory for the next save
+        # The order of a billed call (the Maestro's decision on the kill sweep, 04/12): the month's ledger and the limits
+        # FIRST, then the call's record, then the conversation's totals. A process killed between them leaves the ceiling
+        # with the call (the spend was real) and, at most, the record or the conversation's total short of it: the safe side
+        # for the money. Killed before the month, nothing of the call is anywhere (as when it dies inside the provider).
+        falha = nao_salva = None
+        try:
+            self._aplicar_limites(identifier, uso, total, gasto, chave_propria=params.get('chavePropria') is True,
+                                  estimado=estimado)
+        finally:  # R1 (Coruja on b73342c): whatever the limits raise, the billed call keeps its record and its sum
+            # The call's record is DURAVEL (it is spend) and written out of the manager's lock: its number was reserved in
+            # it, so no other call takes it, and its fsync no longer holds every conversation (R of the Coruja on f097a9c).
+            if run:
+                try:
+                    escrever_json(run / 'saidas' / f'api_uso_{numero:04}.json', registro, exclusivo=True, raiz=run)
+                except comum.RodadaAusente:  # deleted for good meanwhile: the spend is in the month's ledger; nothing recreated
+                    log.warning('A rodada %s não existe mais: o registro de uso %04d foi descartado.', run.name, numero)
+                except OSError as exc:  # billed usage stays in the totals even if its file cannot be written
+                    falha = seguro(exc)
+            with self.lock:  # after its record: a process killed before this sum gets it back from the record (R1)
+                somar_uso(ctx['meta'], registro, registro['rodada'])
+                contados = ctx['meta'].get('usos_contados')
+                if run and isinstance(contados, dict) and run.name in contados:  # R1: in the totals up to this record
+                    contados[run.name] = max(contados[run.name], numero)
+                try:
+                    self._save(identifier)
+                except OSError as exc:  # N6 (Coruja on 896375d): a billed call never stops here; the month and its
+                    nao_salva = seguro(exc)  # record already have it, and the totals stay in memory for the next save
+        # R2 (Coruja on c1b0523): no event before the month's ledger, the limits and the record; one that fails (disk full)
+        # becomes a warning and stops nothing.
         if nao_salva:
-            try:
-                self._event(identifier, 'aviso', registrar_falha(f'Conversa não gravada na chamada {numero:04}: {nao_salva}',
-                                                     publica='A conversa não pôde ser gravada agora; o gasto da chamada '
-                                                             'segue registrado.'))
-            except OSError:
-                log.warning('Conversa %s não gravada na chamada %04d: %s', identifier, numero, nao_salva)
-        # The call's record is DURAVEL (it is spend) and written out of the manager's lock: its number was reserved in it,
-        # so no other call takes it, and its fsync no longer holds every conversation (R of the Coruja on f097a9c).
-        falha = None
-        if run:
-            try:
-                escrever_json(run / 'saidas' / f'api_uso_{numero:04}.json', registro, exclusivo=True, raiz=run)
-            except comum.RodadaAusente:  # deleted for good meanwhile: the spend is in the month's ledger; nothing recreated
-                log.warning('A rodada %s não existe mais: o registro de uso %04d foi descartado.', run.name, numero)
-            except OSError as exc:  # billed usage stays in the totals even if its file cannot be written
-                falha = seguro(exc)
+            self._evento_ou_aviso(identifier, 'aviso', registrar_falha(
+                f'Conversa não gravada na chamada {numero:04}: {nao_salva}',
+                publica='A conversa não pôde ser gravada agora; o gasto da chamada segue registrado.'))
         if falha:
-            self._event(identifier, 'aviso', registrar_falha(f'Registro de uso da API {numero:04} não gravado: {falha}',
-                                                 publica=f'Registro de uso da API {numero:04} não gravado.'))
-        self._event(identifier, 'uso', {'etapa': registro['etapa'], 'modelo': modelo, 'uso': uso, 'total': total,
-                                        **({'custo_brl': gasto['brl']} if gasto else {}), **({'estimado': True} if estimado else {})})
-        self._aplicar_limites(identifier, uso, total, gasto, chave_propria=params.get('chavePropria') is True, estimado=estimado)
+            self._evento_ou_aviso(identifier, 'aviso', registrar_falha(f'Registro de uso da API {numero:04} não gravado: {falha}',
+                                                                  publica=f'Registro de uso da API {numero:04} não gravado.'))
+        self._evento_ou_aviso(identifier, 'uso', {'etapa': registro['etapa'], 'modelo': modelo, 'uso': uso, 'total': total,
+                                                  **({'custo_brl': gasto['brl']} if gasto else {}),
+                                                  **({'estimado': True} if estimado else {})})
+
+    def _evento_ou_aviso(self, identifier, kind, data):
+        """An event that must not stop what comes after it: when it cannot be written, a warning event says so, or, when
+        not even that one can be written, the server's log."""
+        try:
+            self._event(identifier, kind, data)
+        except OSError as exc:
+            falha = seguro(exc)
+            try:
+                self._event(identifier, 'aviso', registrar_falha(f'Evento {kind} não gravado: {falha}',
+                                                                 publica='Um registro da conversa não pôde ser gravado.'))
+            except OSError:
+                log.warning('Conversa %s: evento %s não gravado: %s', identifier, kind, falha)
 
     def _aplicar_limites(self, identifier, uso, total, gasto=None, chave_propria=False, estimado=False):
         """Stop the round when it exceeds the per-question or daily token budget (cache included) or the
@@ -1709,8 +1739,8 @@ class Conversas:
             dia = limites.somar_dia(self.root, custo.tokens_totais(uso), organizacao, instalacao=not chave_propria)
             dia_organizacao = limites.dia_da_organizacao(self.root, organizacao)
         except (ValueError, OSError) as exc:
-            self._event(identifier, 'aviso', registrar_falha('Limites de tokens não conferidos: ' + str(exc),
-                                                 publica='Limites de tokens não conferidos.'))
+            self._evento_ou_aviso(identifier, 'aviso', registrar_falha('Limites de tokens não conferidos: ' + str(exc),
+                                                                  publica='Limites de tokens não conferidos.'))
             valores, dia = {'tokens_por_consulta': None, 'tokens_por_dia': None}, 0
         teto_organizacao = valores.get('tokens_por_dia_por_organizacao')  # absent when the limits were unreadable
         consulta = custo.tokens_totais(total)
@@ -1738,10 +1768,13 @@ class Conversas:
         if not motivo or ctx.get('cancel'):
             return
         self._registrar_causa(ctx, causa, motivo + ' O que já foi concluído foi preservado.')
-        self._event(identifier, 'erro', evento_curado(motivo + ' A execução foi interrompida; saídas parciais preservadas.'))
+        # R1 (Coruja on b73342c): the brake never depends on an event being written. The cancel and the interruption first;
+        # the event of the cut after them, and one that fails (disk full, a locked file) becomes a warning.
         ctx['cancel'] = True
         # Interrupt outside the provider worker that delivered this usage notification.
         threading.Thread(target=self._interrupt, args=(identifier,), daemon=True).start()
+        self._evento_ou_aviso(identifier, 'erro', evento_curado(motivo + ' A execução foi interrompida; saídas parciais '
+                                                                         'preservadas.'))
 
     def _situacao_final(self, ctx, status):
         causa = ctx.get('causa')
@@ -1833,6 +1866,8 @@ class Conversas:
                     enviado = para_o_modelo(result, params['arguments'].get('acao'), ctx.get('pipeline'))
                 content = [{'type': 'inputText', 'text': limitar_texto(json.dumps(enviado, ensure_ascii=False))}] + images
                 answer = {'success': result.get('estado') != 'erro_consulta', 'contentItems': content}
+                if result.get('estado') == 'etapa_validada':
+                    answer['fecho'] = True  # N4: the API history is copied to the disk with this answer, not at the turn's end
             except Exception as exc:
                 self._event(identifier, 'aviso', registrar_falha(exc, publica='Falha ao executar a ferramenta de consulta.'))
                 answer = {'success': False, 'contentItems': [{'type': 'inputText', 'text': seguro(exc)}]}

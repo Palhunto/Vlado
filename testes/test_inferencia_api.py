@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import comum  # noqa: E402
 from comum import escrever_json
 from inferencia_api import ErroIA, Resposta, ServidorAPI, ler_inferencia, seguro
 import inferencia_api  # noqa: E402
@@ -250,6 +251,44 @@ class ImagensTest(Base):
 
 
 class PersistenciaTest(Base):
+    def test_etapa_aceita_no_meio_do_turno_ja_tem_copia_do_historico(self):
+        """N4 (Coruja on 896375d): the backend answers the delivery with ``fecho``. Before the turn ends (here, before the
+        next call is answered), the history up to that answer is on the disk with its durable copy, the call of the
+        same answer not run yet closed as an interrupted turn closes it; a resume from the copy is a valid history."""
+        entrega = {'id': 'call-1', 'nome': 'consultar_acervo', 'argumentos': {'acao': 'guardar'}}
+        outra = {'id': 'call-2', 'nome': 'consultar_acervo', 'argumentos': {'acao': 'listar'}}
+        self.provedor.roteiro = [Resposta('', (entrega, outra), {}, 'm'), Resposta('Fim.', (), {}, 'm')]
+        thread = self.iniciar_thread()
+        self.turno(thread)
+        pedido = self.proxima('item/tool/call')
+        self.servidor.send({'id': pedido['id'], 'result': {'success': True, 'fecho': True, 'contentItems': [
+            {'type': 'inputText', 'text': 'etapa_validada'}]}})
+        segundo = self.proxima('item/tool/call')  # the turn is still running
+        arquivo = self.workspace.parent / 'api_historico.json'
+        copia = comum.copia_de_fecho(arquivo)
+        self.assertTrue(copia.is_file())
+        self.assertEqual(copia.read_bytes(), arquivo.read_bytes())
+        mensagens = json.loads(copia.read_text(encoding='utf-8'))['mensagens']
+        self.assertEqual([m.get('texto') for m in mensagens if m.get('papel') == 'ferramenta'],
+                         ['etapa_validada', 'Chamada não executada: turno interrompido.'])
+        self.servidor.send({'id': segundo['id'], 'result': {'success': True, 'contentItems': [
+            {'type': 'inputText', 'text': 'lista'}]}})
+        self.proxima('turn/completed')
+        final = json.loads(arquivo.read_text(encoding='utf-8'))['mensagens']
+        self.assertEqual([m.get('texto') for m in final if m.get('papel') == 'ferramenta'], ['etapa_validada', 'lista'])
+
+    def test_resposta_sem_fecho_nao_grava_copia_no_meio_do_turno(self):
+        chamada = {'id': 'call-1', 'nome': 'consultar_acervo', 'argumentos': {'acao': 'listar'}}
+        self.provedor.roteiro = [Resposta('', (chamada, dict(chamada, id='call-2')), {}, 'm'), Resposta('Fim.', (), {}, 'm')]
+        thread = self.iniciar_thread()
+        self.turno(thread)
+        pedido = self.proxima('item/tool/call')
+        self.servidor.send({'id': pedido['id'], 'result': {'success': True, 'contentItems': []}})
+        segundo = self.proxima('item/tool/call')
+        self.assertFalse(comum.copia_de_fecho(self.workspace.parent / 'api_historico.json').exists())
+        self.servidor.send({'id': segundo['id'], 'result': {'success': True, 'contentItems': []}})
+        self.proxima('turn/completed')
+
     def test_historico_persiste_sem_imagens_e_e_retomado_por_outro_processo(self):
         chamada = {'id': 'call-9', 'nome': 'consultar_acervo', 'argumentos': {'acao': 'imagem'}}
         self.provedor.roteiro = [Resposta('', (chamada,), {}, 'm'), Resposta('Primeira.', (), {}, 'm')]
