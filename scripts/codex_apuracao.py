@@ -733,8 +733,9 @@ class Conversas:
                             comum.gravar_fecho(estado, estado.read_bytes())
                 comum.gravar_fecho(self._path(identifier) / 'conversa.json', conteudo)
                 historico = self._path(identifier) / 'api_historico.json'
-                if historico.is_file():
-                    comum.gravar_fecho(historico, historico.read_bytes())
+                with comum.trava_de_fecho(historico):  # N4: the turn's own copy of it is never overwritten by an older one
+                    if historico.is_file():
+                        comum.gravar_fecho(historico, historico.read_bytes())
             except OSError as exc:  # the conversation goes on; a power loss now would bring back the previous closing point
                 registrar_falha('Ponto de fecho da conversa não gravado: ' + str(exc), publica='')
 
@@ -1830,6 +1831,8 @@ class Conversas:
                     enviado = para_o_modelo(result, params['arguments'].get('acao'), ctx.get('pipeline'))
                 content = [{'type': 'inputText', 'text': limitar_texto(json.dumps(enviado, ensure_ascii=False))}] + images
                 answer = {'success': result.get('estado') != 'erro_consulta', 'contentItems': content}
+                if result.get('estado') == 'etapa_validada':
+                    answer['fecho'] = True  # N4: the API history is copied to the disk with this answer, not at the turn's end
             except Exception as exc:
                 self._event(identifier, 'aviso', registrar_falha(exc, publica='Falha ao executar a ferramenta de consulta.'))
                 answer = {'success': False, 'contentItems': [{'type': 'inputText', 'text': seguro(exc)}]}

@@ -388,6 +388,20 @@ class ConversaFechoTest(unittest.TestCase):
         self.assertEqual(copia.read_bytes(), estado.read_bytes())
         self.assertIn('inventario', json.loads(copia.read_text(encoding='utf-8'))['etapas'])
 
+    def test_a_entrega_aceita_vai_ao_servidor_da_api_com_fecho(self):
+        """N4 (Coruja on 896375d): the answer to the call that has a stage accepted carries ``fecho``, so the API server
+        copies its history at once; any other answer does not."""
+        enviados = []
+        self.manager.rpc = mock.Mock(send=enviados.append)
+        self.manager.contexts[self.id]['tool_lock'] = threading.Lock()
+        pedido = {'id': 'x', 'method': 'item/tool/call',
+                  'params': {'tool': 'consultar_acervo', 'arguments': {'acao': 'guardar'}}}
+        for estado, esperado in (('etapa_validada', True), ('lido', None)):
+            with mock.patch.object(self.manager, 'ferramenta', return_value=({'estado': estado}, [])), \
+                    mock.patch('codex_apuracao.para_o_modelo', lambda resultado, acao, pipeline: resultado):
+                self.manager._request(self.id, pedido)
+            self.assertEqual(enviados.pop()['result'].get('fecho'), esperado, estado)
+
     def test_o_fecho_leva_os_eventos_ao_disco_antes_das_copias(self):
         """N1 (Coruja on 896375d): eventos.jsonl (the reads the resume rebuilds its references from) reaches the disk at
         the conversation's closing point, before the copies; and at the flow's own closing point, before the state's copy
