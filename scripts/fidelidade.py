@@ -51,6 +51,7 @@ from datetime import datetime, timezone
 import functools
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -68,7 +69,8 @@ from registros_achados import (COM_BRIEFING, _fontes, base, citado_na_lista, con
                                listar, secao_fora_do_briefing, validar_esquema)
 
 ESQUEMA = 1
-IMPLEMENTACAO = 'fidelidade-1.2.0'  # 1.1.0: cobertura do corpus (0c3); 1.2.0: localizadores para a tela (Lume)
+IMPLEMENTACAO = 'fidelidade-1.3.0'  # 1.1.0: cobertura do corpus (0c3); 1.2.0: localizadores para a tela (Lume);
+# 1.3.0: sem o texto cru das exceções (revisão de segurança da Tranca, A4): texto fixo com referência, detalhe no log
 PASTA = 'saidas/fidelidade'
 MAXIMO_ITENS = 200  # itens listados por conferência; as contagens são sempre inteiras
 GERACAO_PADRAO = 'v1'
@@ -85,6 +87,19 @@ _RE_INICIO_FRENTE = re.compile(r'^\s{0,3}(?:#{1,6}\s*|[-*+]\s+|[0-9]+[.)]\s+)?(?
 _RE_ITEM_NUMERADO = re.compile(r'^[0-9]+[.)]\s+\S')
 _RE_CONSULTA = re.compile(r'"([^"\n]{2,200})"|“([^”\n]{2,200})”')
 _ERROS_DE_LEITURA = (ValueError, KeyError, TypeError, OSError, sqlite3.Error)
+
+# SEG-06 (revisão de segurança da Tranca, A4): o texto cru de uma exceção (caminho do servidor, nome de arquivo, erro
+# do SQLite) não vai na medida, que a rota devolve e a rodada guarda. Vai um texto fixo com uma referência curta
+# ("ref. 1a2b3c4d"); o detalhe fica no log do servidor, com a mesma referência.
+log = logging.getLogger('vlado.fidelidade')
+DETALHE_DA_RECUSA = 'A conferência técnica recusou esta evidência; o detalhe está no registro do servidor'
+ERRO_DO_INDICE = 'O índice desta rodada não abriu para a conferência; o detalhe está no registro do servidor'
+
+
+def _referencia(exc) -> str:
+    """A referência do erro no log. Sai do próprio texto, e não do acaso, porque a medida é nomeada pelo hash dela: o
+    mesmo erro dá a mesma referência, e a mesma rodada, a mesma medida (e o mesmo arquivo)."""
+    return hashlib.sha256(f'{type(exc).__name__}: {exc}'.encode('utf-8', 'replace')).hexdigest()[:8]
 
 # --- prazo da medida ligada à publicação --------------------------------------------------------------------------
 # Decisão do Maestro (03/12): na Mesa, a medida roda logo depois do fim da conversa publicada, sem segurar esse fim e
@@ -425,6 +440,7 @@ def medir_evidencias(evidencias, conferir, ler, indice_disponivel=True, achados_
     {E-ID: {A-ID}}, pelos vínculos da revisão)."""
     achados_por_evidencia = achados_por_evidencia or {}
     itens, validas, visuais, nao_conferidas = [], 0, 0, 0
+    recusas = {}  # ref -> (o texto cru, as evidências): uma linha de log por erro distinto, não por evidência
     for evidencia in evidencias:
         _no_prazo()
         if evidencia.get('modo') == 'indexada' and not indice_disponivel:
@@ -433,9 +449,11 @@ def medir_evidencias(evidencias, conferir, ler, indice_disponivel=True, achados_
         try:
             conferir(evidencia)
         except _ERROS_DE_LEITURA as exc:
+            ref = _referencia(exc)
+            recusas.setdefault(ref, (f'{type(exc).__name__}: {exc}', []))[1].append(evidencia.get('id'))
             item = {'evidencia_id': evidencia.get('id'), 'documento_id': evidencia.get('documento_id'),
-                    'motivo': motivo_da_evidencia(evidencia, exc, ler), 'detalhe': str(exc)[:200],
-                    'achados': sorted(achados_por_evidencia.get(evidencia.get('id'), ()))}
+                    'motivo': motivo_da_evidencia(evidencia, exc, ler), 'detalhe': f'{DETALHE_DA_RECUSA} (ref. {ref}).',
+                    'ref': ref, 'achados': sorted(achados_por_evidencia.get(evidencia.get('id'), ()))}
             localizador = localizador_da_evidencia(evidencia)
             if localizador is not None:
                 item['localizador'] = localizador
@@ -443,6 +461,9 @@ def medir_evidencias(evidencias, conferir, ler, indice_disponivel=True, achados_
             continue
         validas += 1
         visuais += evidencia.get('modo') == 'visual'
+    for ref, (texto, ids) in recusas.items():
+        log.warning('fidelidade: %d evidência(s) recusada(s) na conferência (ref %s; %s): %s',
+                    len(ids), ref, ', '.join(map(str, ids[:5])) + (' e outras' if len(ids) > 5 else ''), texto)
     conferidas = len(evidencias) - nao_conferidas
     return {'total': len(evidencias), 'conferidas': conferidas, 'validas': validas, 'invalidas': len(itens),
             'taxa_invalida': _taxa(len(itens), conferidas), 'visuais': visuais, 'nao_conferidas': nao_conferidas,
@@ -897,7 +918,10 @@ def _medir(root, caso, rodada, revisao):
             indice = {'geracao': geracao, 'indice_id': manifesto_indice['indice_id'],
                       'banco_sha256': manifesto_indice['banco_sha256']}
     except (ValueError, OSError, sqlite3.Error) as exc:
-        indice = {'geracao': geracao, 'erro': str(exc)[:200]}
+        ref = _referencia(exc)
+        log.warning('fidelidade: índice %s de %s/%s indisponível para a conferência (ref %s): %s: %s',
+                    geracao, caso, rodada, ref, type(exc).__name__, exc)
+        indice = {'geracao': geracao, 'erro': f'{ERRO_DO_INDICE} (ref. {ref}).', 'ref': ref}
     indice_ok = 'erro' not in indice
 
     def existe_no_indice(nativa):

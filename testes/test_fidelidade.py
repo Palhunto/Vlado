@@ -187,23 +187,46 @@ class ConferenciasTest(unittest.TestCase):
         evidencias = [{'id': 'E001', 'modo': 'indexada', 'documento_id': 'D001', 'indice': {'referencia': 'n1'}},
                       {'id': 'E002', 'modo': 'direta', 'documento_id': 'D001', 'indice': None, 'localizador': localizador},
                       {'id': 'E003', 'modo': 'visual', 'documento_id': 'D002'}]
-        medida = fidelidade.medir_evidencias(evidencias, conferir, lambda referencia: {},
-                                             achados_por_evidencia={'E002': {'A002', 'A001'}, 'E001': {'A003'}})
+        with self.assertLogs('vlado.fidelidade', 'WARNING') as logs:
+            medida = fidelidade.medir_evidencias(evidencias, conferir, lambda referencia: {},
+                                                 achados_por_evidencia={'E002': {'A002', 'A001'}, 'E001': {'A003'}})
         self.assertEqual((medida['total'], medida['conferidas'], medida['validas'], medida['invalidas'],
                           medida['visuais'], medida['taxa_invalida']), (3, 3, 2, 1, 1, 0.3333))
         self.assertEqual([(i['evidencia_id'], i['motivo']) for i in medida['itens']], [('E002', 'trecho_fora_da_passagem')])
         self.assertEqual(medida['itens'][0]['achados'], ['A001', 'A002'])
         self.assertEqual(medida['itens'][0]['localizador'], {'tipo': 'linhas', 'pagina_pdf': None, 'linha_inicio': 3,
                                                              'linha_fim': 4, 'descricao': 'x' * 500})
-        sem_indice = fidelidade.medir_evidencias(evidencias, conferir, lambda referencia: {}, indice_disponivel=False)
+        # SEG-06 (Tranca, A4): na medida, texto fixo com a referência; o texto cru só no log, com a mesma referência.
+        ref = fidelidade._referencia(ValueError('Trecho literal não corresponde ao intervalo autorizado.'))
+        self.assertEqual((medida['itens'][0]['detalhe'], medida['itens'][0]['ref']),
+                         (f'{fidelidade.DETALHE_DA_RECUSA} (ref. {ref}).', ref))
+        self.assertNotIn('Trecho literal', json.dumps(medida, ensure_ascii=False))
+        self.assertEqual(len(logs.output), 1)
+        for parte in (f'ref {ref}', 'E002', 'ValueError: Trecho literal não corresponde ao intervalo autorizado.'):
+            self.assertIn(parte, logs.output[0])
+        with self.assertLogs('vlado.fidelidade', 'WARNING'):
+            sem_indice = fidelidade.medir_evidencias(evidencias, conferir, lambda referencia: {}, indice_disponivel=False)
         self.assertEqual((sem_indice['nao_conferidas'], sem_indice['conferidas'], sem_indice['taxa_invalida']), (1, 2, 0.5))
         self.assertEqual(sem_indice['itens'][0]['achados'], [])
 
         def recusar(evidencia):
             raise ValueError('outra coisa')
-        sem_localizador = fidelidade.medir_evidencias([{'id': 'E009', 'modo': 'direta', 'indice': None}], recusar,
-                                                      lambda referencia: {})
+        with self.assertLogs('vlado.fidelidade', 'WARNING'):
+            sem_localizador = fidelidade.medir_evidencias([{'id': 'E009', 'modo': 'direta', 'indice': None}], recusar,
+                                                          lambda referencia: {})
         self.assertNotIn('localizador', sem_localizador['itens'][0])
+
+    def test_o_mesmo_erro_em_varias_evidencias_vira_uma_linha_de_log(self):
+        def recusar(evidencia):
+            raise ValueError(f'Original fora do snapshot: C:/servidor/execucoes/x/{evidencia["id"][:2]}.txt')
+        evidencias = [{'id': f'E{n:03}', 'modo': 'direta', 'indice': None} for n in range(1, 8)]
+        with self.assertLogs('vlado.fidelidade', 'WARNING') as logs:
+            medida = fidelidade.medir_evidencias(evidencias, recusar, lambda referencia: {})
+        self.assertEqual(len({item['ref'] for item in medida['itens']}), 1)
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn('7 evidência(s)', logs.output[0])
+        self.assertIn('E001, E002, E003, E004, E005 e outras', logs.output[0])
+        self.assertNotIn('C:/servidor', json.dumps(medida, ensure_ascii=False))
 
     def test_registro_grande_pelo_caminho_curto_igual_ao_inteiro(self):
         """A busca guarda a cobertura do corpus inteiro: o registro grande é lido só no que a medida usa, com o mesmo
@@ -463,9 +486,14 @@ class RodadaSinteticaTest(unittest.TestCase):
                                    {**original, 'id': 'E004', 'indice': {**original['indice'], 'referencia': '0' * 64}}]
             data['vinculos'].append({**data['vinculos'][0], 'evidencia_id': 'E003'})
         self.adulterar('r3_sintese', mudar)
-        evidencias = fidelidade.medir(self.root, CASO, self.rodada, 'r3_sintese')['citacoes']['evidencias']
+        with self.assertLogs('vlado.fidelidade', 'WARNING') as logs:
+            evidencias = fidelidade.medir(self.root, CASO, self.rodada, 'r3_sintese')['citacoes']['evidencias']
         self.assertEqual((evidencias['total'], evidencias['validas'], evidencias['invalidas'], evidencias['taxa_invalida']),
                          (4, 1, 3, 0.75))
+        # Cada recusa com o texto fixo e a referência; o texto cru, no log com a mesma referência.
+        for item in evidencias['itens']:
+            self.assertEqual(item['detalhe'], f'{fidelidade.DETALHE_DA_RECUSA} (ref. {item["ref"]}).')
+            self.assertTrue(any(f'ref {item["ref"]}; {item["evidencia_id"]})' in linha for linha in logs.output))
         self.assertEqual({i['evidencia_id']: i['motivo'] for i in evidencias['itens']},
                          {'E002': 'trecho_fora_da_passagem', 'E003': 'localizador_fora_da_passagem',
                           'E004': 'passagem_inexistente'})
@@ -502,6 +530,21 @@ class RodadaSinteticaTest(unittest.TestCase):
         self.assertNotIn('pagina_pdf', fontes['itens'][0], 'TXT não tem página')
         self.assertEqual(medida['citacoes']['documentos_no_texto']['itens'][0]['documento_id'], 'D009')
         self.assertEqual((medida['citacoes']['total'], medida['citacoes']['invalidas']), (4, 2))
+
+    def test_indice_que_nao_abre_vai_com_texto_fixo_e_referencia(self):
+        banco = self.run / 'indice/v1/apuracao.sqlite'
+        banco.write_bytes(banco.read_bytes() + b'adulterado')
+        with self.assertLogs('vlado.fidelidade', 'WARNING') as logs:
+            medida = fidelidade.medir(self.root, CASO, self.rodada, 'r3_sintese')
+        indice = medida['entrada']['indice']
+        self.assertEqual(set(indice), {'geracao', 'erro', 'ref'})
+        self.assertEqual(indice['erro'], f'{fidelidade.ERRO_DO_INDICE} (ref. {indice["ref"]}).')
+        self.assertGreater(medida['citacoes']['evidencias']['nao_conferidas'], 0)
+        [linha] = [l for l in logs.output if 'índice v1' in l]
+        self.assertIn(f'ref {indice["ref"]}', linha)
+        cru = linha.split(f'ref {indice["ref"]}): ', 1)[1]
+        self.assertTrue(cru)
+        self.assertNotIn(cru, json.dumps(medida, ensure_ascii=False))
 
     def test_registros_divergentes_do_manifesto_nao_sao_medidos(self):
         caminho = base(self.run) / 'revisoes/r3_sintese/registros.json'

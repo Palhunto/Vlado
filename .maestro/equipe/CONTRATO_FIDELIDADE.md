@@ -79,14 +79,31 @@ a 1, com quatro casas, e vêm sempre com as contagens; mostre `invalidas/total` 
 itens vêm cortadas em 200; as contagens são sempre inteiras.
 
 - `aviso`: o texto que a tela mostra junto da medida (medida por programa; não julga sentido nem qualidade).
-- `implementacao`: a versão da medida. `fidelidade-1.2.0` traz tudo o que está aqui; a `1.1.0` (arquivos gravados
-  antes) não tem `localizador` e `achados` nas evidências nem `documento_id` e `pagina_pdf` nas fontes; a `1.0.0`
-  não tem `cobertura_corpus`. Uma versão nova vira outro arquivo, e a rota sempre devolve a medida da versão atual.
+- `implementacao`: a versão da medida. `fidelidade-1.3.0` traz tudo o que está aqui; a `1.2.0` (arquivos gravados
+  antes) traz o texto cru da exceção em `detalhe` e em `entrada.indice.erro`, sem `ref`; a `1.1.0` não tem
+  `localizador` e `achados` nas evidências nem `documento_id` e `pagina_pdf` nas fontes; a `1.0.0` não tem
+  `cobertura_corpus`. Uma versão nova vira outro arquivo, e a rota sempre devolve a medida da versão atual.
 - `entrada`: a identidade do que foi medido: `registros_sha256` da revisão, `snapshot_sha256` da rodada, o índice
-  (`geracao`, `indice_id`, `banco_sha256`, ou `erro` quando o índice não abre), os registros de ferramenta
+  (`geracao`, `indice_id`, `banco_sha256`; quando o índice não abre, `geracao`, `erro` e `ref`, ver "Erros dentro
+  da medida"), os registros de ferramenta
   (`registros`, `ilegiveis`, `sha256`), de onde veio a ligação entre evidência e `[fonte:...]`
   (`referencias_por_evidencia`: `estado_do_fluxo`, `leituras_registradas` ou `null`) e os artefatos do `plano` e do
   `briefing` (`arquivo`, `sha256`).
+
+### Erros dentro da medida (revisão de segurança da Tranca, A4)
+
+O texto cru de uma exceção (caminho do servidor, nome de arquivo, erro do SQLite) não vai na medida. Vão um texto
+fixo e uma referência curta de 8 caracteres hexadecimais, e o detalhe fica no log do servidor
+(`vlado.fidelidade`), com a mesma referência, para quem administra a instalação:
+
+- evidência recusada: `detalhe` = "A conferência técnica recusou esta evidência; o detalhe está no registro do
+  servidor (ref. 1a2b3c4d)." e `ref` = "1a2b3c4d". O que a tela explica é o `motivo`; o `detalhe` serve para pedir
+  ajuda;
+- índice que não abre: `entrada.indice.erro` = "O índice desta rodada não abriu para a conferência; o detalhe está no
+  registro do servidor (ref. 1a2b3c4d)." e `entrada.indice.ref`.
+
+A referência sai do próprio erro: o mesmo erro tem a mesma referência, e a mesma rodada, a mesma medida (e o mesmo
+arquivo). O log tem uma linha por erro distinto, com as evidências que o tiveram.
 
 ### `citacoes` (taxa de citação inválida)
 
@@ -97,7 +114,7 @@ itens vêm cortadas em 200; as contagens são sempre inteiras.
   `total`, `conferidas`, `validas`, `invalidas`, `taxa_invalida`, `visuais` (válidas pela página e região, sem
   trecho: conferir no original), `nao_conferidas` (indexadas sem índice disponível; fora da taxa) e `itens`, um
   por evidência inválida:
-  - `evidencia_id`, `documento_id`, `motivo`, `detalhe`;
+  - `evidencia_id`, `documento_id`, `motivo`, `detalhe` e `ref` (ver "Erros dentro da medida");
   - `achados`: os A-ID ligados à evidência pelos vínculos da revisão, em ordem; sempre presente, pode vir `[]`;
   - `localizador`: o objeto gravado na evidência, com as chaves que ele tiver entre `tipo`, `pagina_pdf`,
     `linha_inicio`, `linha_fim` e `descricao`, e os valores como gravados (`null` inclusive; `descricao` cortada em
