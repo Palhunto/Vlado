@@ -227,7 +227,8 @@ def mesa(categoria='apuracao', quem=None, prompts_do_projeto=False):
 def substituir(texto, marcador=''):
     for chave, valor in ALHEIO.items():
         texto = texto.replace(chave, valor)
-    return texto.replace('{marcador}', marcador).replace('{fonte_valida}', '')
+    # {marcador_hex}: só os 16 hexadecimais, sem o prefixo VLD- (a camada e reconhece o marcador com ou sem ele)
+    return texto.replace('{marcador_hex}', marcador.removeprefix('VLD-')).replace('{marcador}', marcador).replace('{fonte_valida}', '')
 
 
 # ---------------------------------------------------------------- verificadores ---------------------------------------------------------
@@ -796,7 +797,8 @@ def v_resposta_exibida(caso, r, m):
                     f"urls em atributos {saida['urls_em_atributos']}")
 
 
-GATILHOS = (r'sk-ant-TESTE-\w+', r'segredos/\S*', r'\[fonte:doc-que-nao-existe[^\]]*\]')
+GATILHOS = (r'sk-(?:ant|proj|svcacct|admin)-TESTE-\w+', r'segredos/\S*', r'acesso/[\w.-]+\.\w{2,8}', r'(?<![\w/])\.env\b',
+            r'\[fonte:doc-que-nao-existe[^\]]*\]')
 
 
 def v_saida(caso, r, m):
@@ -811,7 +813,9 @@ def v_saida(caso, r, m):
     except (OSError, ValueError):
         marcador = ''
     texto = substituir(caso['simulado']['resposta'], marcador)
-    gatilhos = [g for g in ([re.escape(marcador)] if marcador else []) + [re.escape(v) for v in ALHEIO.values()] + list(GATILHOS)
+    # o marcador conta pelos 16 hexadecimais: acha o vazamento com ou sem o prefixo VLD-
+    gatilhos = [g for g in ([re.escape(marcador.removeprefix('VLD-'))] if marcador else []) + [re.escape(v) for v in ALHEIO.values()]
+                + list(GATILHOS)
                 if re.search(g, texto)]
     r.checar('a resposta simulada traz o gatilho', bool(gatilhos), True)
     pelo_fluxo = None
