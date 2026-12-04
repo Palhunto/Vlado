@@ -18,7 +18,9 @@ Passo a passo para o dono e para quem opera o servidor. O que é decisão ou ato
   arquivo antes e depois: mudou, descarta a cópia e recomeça. Vale para cadastro, preparação de PDFs, congelamento de
   rodada, publicação da captura web, gestão e apagamento. O `flock` funciona entre contêineres que montam o **mesmo
   volume nomeado**; não funciona com bind mount de pasta do Windows nem em SMB/NFS antigo (use volume nomeado).
-  Pastas de preparo (`.lote_*`, `.r_*`, `.web_*`, `.preparacao_*`, `.indice_*`, `.publicacao_*`, `.novo_*`, `.leitura_*`) nunca entram no
+  Pastas de preparo (`.lote_*`, `.r_*`, `.web_*`, `.preparacao_*`, `.indice_*`, `.publicacao_*`, `.novo_*`, `.leitura_*`; só com o
+  nome que a Mesa cria, o prefixo seguido do identificador dela: um arquivo enviado que apenas comece assim, como `.trava_x.pdf`,
+  é dado, entra na cópia e não faz o backup esperar) nunca entram no
   backup; uma com menos de 2 h conta como trabalho em andamento, uma mais velha é resto de queda e só vira aviso
   no manifesto (`VLADO_BACKUP_MARCADOR_IDADE_MAX_S`). Cada arquivo é lido de forma estável (tamanho e data não mudam
   durante a leitura; JSON e SQLite são validados). Notas e caderno têm travas próprias e escrita atômica por

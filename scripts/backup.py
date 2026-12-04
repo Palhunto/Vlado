@@ -67,6 +67,16 @@ PROIBIDOS = (chr(92), ':', chr(0))  # backslash (Windows separator), drive lette
 # exists and is held with an operating-system lock; see `_trava_cadastro_em_uso`.
 MARCADORES = ('.cadastro.lock', '.trava', '.lote_', '.web_', '.preparacao_', '.indice_', '.r_', '.publicacao_',
               '.restaurando-', '.antiga-', '.novo_', '.leitura_')
+# Each marker only as the application names it: the exact name, or the prefix followed by the id it puts there
+# (comum.pasta_preparacao and the queue: uuid4().hex; the local read: "<pid>_<hex>"; the restore: the UTC time). A name
+# that only BEGINS like one is data: a file a person sent, waiting in casos/.fila/<lote>/originais/<n>/ under its own
+# name (".trava_x.pdf", ".leitura_x.pdf"), is copied and makes no backup wait (N3 of the Coruja on 153401b5, 04/12/2026).
+_HEX = '[0-9a-f]{32}'
+NOMES_DE_MARCADOR = re.compile(
+    r'\.cadastro\.lock|\.trava'
+    rf'|\.(?:lote|web|preparacao|indice|r|publicacao|novo)_{_HEX}'
+    rf'|\.leitura_[0-9]+_{_HEX}'
+    r'|\.(?:restaurando|antiga)-[0-9]{8}T[0-9]{12}')
 TRAVA_CADASTRO = '.cadastro.trava'
 # Quarentena do apagamento (apagamento.py, QUARENTENA): `.apagando` na raiz de casos/, conversas/ e execucoes/ (`.apagando/<id>/`, o dado
 # que a pessoa mandou apagar, até a Mesa terminar de removê-lo em segundo plano) e de lixeira/ (`.apagando/<item>.json`, o manifesto de
@@ -122,7 +132,7 @@ def _agora() -> datetime:
 
 
 def _marcador(nome: str) -> bool:
-    return nome.startswith(MARCADORES)
+    return NOMES_DE_MARCADOR.fullmatch(nome) is not None
 
 
 def _trava_cadastro_em_uso(root: Path) -> bool:
