@@ -169,3 +169,41 @@ test('recarregada a página no meio do preparo depois da escolha (tour já pulad
   await terminar();
   assert.equal(f.mesa.janela.contextoCaso(), REAL.id); assert.deepEqual(f.mesa.erros, []);
 });
+
+// `dispensado`: quem já usava a Mesa quando o primeiro uso chegou (CONTRATO_PRIMEIRO_USO, seção 1)
+const DISPENSADO = {tour: 'pulado', exemplo: {estado: 'dispensado'}};
+async function dispensado(idioma = 'pt') {
+  const f = abrir({estado: DISPENSADO, idioma, casos: [REAL], url: 'http://127.0.0.1:8765/?area=inicio&caso=alfa',
+    criar: (op, dados, corrente, trocar) => { corrente.estado = {...pronto(), tour: corrente.estado.tour}; trocar([REAL, EXEMPLO]); return structuredClone(corrente.estado); }});
+  const iniciados = []; f.mesa.janela.Tour = {iniciarSeNovo: estado => iniciados.push(`sozinho:${estado?.tour}`), iniciar: () => iniciados.push('pedido')};
+  await espera(f);
+  const itens = () => [...f.mesa.doc.querySelectorAll('#mesa-ajuda-menu [role=menuitem]')];
+  const escolher = async rotulo => { f.mesa.$('mesa-ajuda').click(); await espera(f); itens().find(b => texto(b) === rotulo).click(); await espera(f); await espera(f); };
+  return {f, iniciados, itens, escolher};
+}
+
+test('dispensado: nada é criado, trocado nem aberto; a Ajuda oferece "Criar a apuração de exemplo" e "Ver o tour"', async () => {
+  const {f, iniciados, itens} = await dispensado();
+  assert.equal(f.chamadas('exemplo-criar').length, 0); assert.equal(f.chamadas('primeiro-uso-tour').length, 0);
+  assert.equal(f.mesa.janela.contextoCaso(), REAL.id); assert.equal(f.mesa.$('primeiro-uso-aviso').hidden, true);
+  assert.deepEqual(iniciados.filter(i => i === 'pedido'), []);
+  f.mesa.$('mesa-ajuda').click(); await espera(f);
+  assert.deepEqual(itens().map(texto), ['Criar a apuração de exemplo', 'Ver o tour']);
+  const en = await dispensado('en'); en.f.mesa.$('mesa-ajuda').click(); await espera(en.f);
+  assert.deepEqual(en.itens().map(texto), ['Create the example investigation', 'Take the tour']);
+  assert.deepEqual([f.mesa.erros, en.f.mesa.erros], [[], []]);
+});
+
+test('dispensado, "Criar a apuração de exemplo": manda exemplo-criar, entra no exemplo e não abre o tour', async () => {
+  const {f, iniciados, escolher} = await dispensado();
+  await escolher('Criar a apuração de exemplo');
+  assert.equal(f.chamadas('exemplo-criar').length, 1); assert.equal(f.chamadas('exemplo-recriar').length, 0); assert.equal(f.chamadas('primeiro-uso-tour').length, 0);
+  assert.equal(f.mesa.janela.contextoCaso(), EXEMPLO.id); assert.deepEqual(iniciados.filter(i => i === 'pedido'), []); assert.deepEqual(f.mesa.erros, []);
+});
+
+test('dispensado, "Ver o tour": reinicia o tour, cria o exemplo (o tour é dentro dele), entra nele e abre o tour', async () => {
+  const {f, iniciados, escolher} = await dispensado();
+  await escolher('Ver o tour');
+  assert.deepEqual(f.mesa.chamadas.filter(c => ['primeiro-uso-tour', 'exemplo-criar'].includes(c.operacao)).map(c => c.dados.estado || c.operacao), ['reiniciar', 'exemplo-criar']);
+  assert.equal(f.mesa.janela.contextoCaso(), EXEMPLO.id); assert.deepEqual(iniciados.filter(i => i === 'pedido'), ['pedido']); assert.deepEqual(f.mesa.erros, []);
+});

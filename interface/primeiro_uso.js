@@ -1,6 +1,6 @@
 'use strict';
 // Primeiro uso: a apuração de exemplo, o menu Ajuda e o estado do tour (Onda 4, item 8, PROD-10; docs/design/componentes.md#primeiro-uso; contrato: CONTRATO_PRIMEIRO_USO, Viga).
-// O servidor é a fonte: `primeiro-uso-estado` diz se o exemplo existe (pronto, ausente, removido ou erro), `exemplo-criar`/`-recriar`/`-remover` o mexem e `primeiro-uso-tour` guarda o tour por conta.
+// O servidor é a fonte: `primeiro-uso-estado` diz se o exemplo existe (pronto, montando, erro, removido, dispensado ou ausente), `exemplo-criar`/`-recriar`/`-remover` o mexem e `primeiro-uso-tour` guarda o tour por conta.
 // A tela nunca decide que um caso é exemplo: ela lê `exemplo: true` do catálogo. Nada aqui chama o provedor de IA nem gasta.
 window.PrimeiroUso = (() => {
   const t = (texto, vars) => window.I18N ? window.I18N.t(texto, vars)
@@ -37,12 +37,12 @@ window.PrimeiroUso = (() => {
     if (!s.escolheu) window.Tour?.iniciarSeNovo?.(s.estado);   // tour nunca visto e exemplo pronto: começa já dentro do exemplo
     return s.estado;
   }
-  async function criar({primeiroAcesso = false, recriar = false} = {}) {
+  async function criar({primeiroAcesso = false, recriar = false, pedido = false} = {}) {
     vigiar(primeiroAcesso); s.criando = true; s.falhou = false; desenhar();
     try {
       s.estado = await api(recriar ? 'exemplo-recriar' : 'exemplo-criar', {requisicao_id: rid()});
       if (montando()) await consultar();
-      await concluir({primeiroAcesso, recriar});
+      await concluir({primeiroAcesso, recriar, pedido});
     } catch { s.falhou = true; }
     s.criando = false; desenhar(); window.dispatchEvent(new Event('primeiro-uso-estado'));
     return !s.falhou && exemplo()?.estado !== 'erro';
@@ -63,13 +63,13 @@ window.PrimeiroUso = (() => {
       s.estado = await api('primeiro-uso-estado', {});
     }
   }
-  async function concluir({primeiroAcesso = false, recriar = false} = {}) {
+  async function concluir({primeiroAcesso = false, recriar = false, pedido = false} = {}) {
     await recarregarCatalogo();
     if (emNovaApuracao()) escolher();
     if (s.escolheu && s.estado && s.estado.tour === null) s.estado.tour = 'pulado';   // a resposta da montagem pode ter saído antes da gravação
     // Quem escolheu fica onde está. Recarregada a página no meio do preparo, a escolha é o que ficou: tour já pulado e uma apuração de verdade no topo.
     const atual = window.contextoCaso?.() || '', fica = s.escolheu || (primeiroAcesso && s.estado?.tour === 'pulado' && !!atual && !ehExemplo(atual));
-    if (!fica && casoDoExemplo() && (primeiroAcesso || recriar) && typeof window.definirContextoCaso === 'function') window.definirContextoCaso(casoDoExemplo(), {force: true});
+    if (!fica && casoDoExemplo() && (primeiroAcesso || recriar || pedido) && typeof window.definirContextoCaso === 'function') window.definirContextoCaso(casoDoExemplo(), {force: true});
   }
   // ---------- A escolha da pessoa durante o preparo ----------
   // Quem escolhe outra apuração (ou começa uma nova) enquanto o exemplo é preparado não é puxado para ele nem recebe o tour, que fica em Ajuda (decisão do Maestro, 03/12): o tour é gravado
@@ -102,6 +102,13 @@ window.PrimeiroUso = (() => {
       if (!ok) return false;
     }
     return criar({recriar: true});
+  }
+  // `dispensado` (quem já usava a Mesa quando o primeiro uso chegou): nada abre sozinho; a Ajuda cria o exemplo ou mostra o tour. O tour acontece dentro do exemplo, então pedi-lo cria o exemplo antes.
+  async function verTourPelaPrimeiraVez() {
+    try { s.estado = await api('primeiro-uso-tour', {estado: 'reiniciar', requisicao_id: rid()}); } catch { return false; }
+    if (!await criar({pedido: true}) || s.escolheu) return false;   // não ficou pronto, ou a pessoa foi para outra apuração no meio
+    window.Tour?.iniciar?.();
+    return true;
   }
   async function reiniciarTour() {
     try { s.estado = await api('primeiro-uso-tour', {estado: 'reiniciar', requisicao_id: rid()}); } catch { return false; }
@@ -170,7 +177,8 @@ window.PrimeiroUso = (() => {
     const est = exemplo()?.estado;
     if (est === 'montando') return lista;   // ainda sendo montado: nada a recriar nem a remover (o servidor recusa)
     if (est === 'pronto') lista.push([t('Ver o tour de novo'), reiniciarTour]);
-    if (est && est !== 'pronto') lista.push([t('Recriar a apuração de exemplo'), recriar]);
+    if (est === 'dispensado') lista.push([t('Criar a apuração de exemplo'), () => criar({pedido: true})], [t('Ver o tour'), verTourPelaPrimeiraVez]);
+    else if (est && est !== 'pronto') lista.push([t('Recriar a apuração de exemplo'), recriar]);
     if (est === 'pronto') { lista.push([t('Recriar a apuração de exemplo'), recriar]); lista.push([t('Remover a apuração de exemplo'), remover]); }
     return lista;
   }

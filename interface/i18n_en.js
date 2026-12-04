@@ -1115,6 +1115,8 @@ window.VLADO_I18N_EN = {
     "O exemplo não recebe documentos. Para os seus, crie uma apuração.": "The example does not accept documents. To use your own, create an investigation.",
     "Nada por aqui ainda.": "Nothing here yet.",
     "Ver o tour de novo": "Take the tour again",
+    "Criar a apuração de exemplo": "Create the example investigation",
+    "Ver o tour": "Take the tour",
     "Recriar a apuração de exemplo": "Recreate the example investigation",
     "Remover a apuração de exemplo": "Remove the example investigation",
     "Remover a apuração de exemplo?": "Remove the example investigation?",
