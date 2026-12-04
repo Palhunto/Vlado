@@ -582,6 +582,16 @@ class ConversaAusente(KeyError):
     what a tool call that comes late finds (N2 of the Coruja on 4374694). A KeyError still, for whoever caught that one."""
 
 
+# The same, for a tool call whose conversation is in its place but already in another round than the one it was asked in.
+CHAMADA_DE_OUTRA_RODADA = 'A conversa já está em outra rodada; a chamada foi descartada.'
+_NAO_DITA = object()  # the round of a tool call, when whoever calls does not say it
+
+
+class OutraRodada(Exception):
+    """The conversation's round is no longer the one a tool call was asked in: the person asked again while the call was
+    running, or waiting its turn. Nothing of the call enters the round in course (``Conversas._da_rodada``)."""
+
+
 class _LoteNaFila(Exception):
     """A batch of the case reached the extraction queue while the freeze took the cadastro lock."""
 
@@ -2232,20 +2242,41 @@ class Conversas:
         except ErroIA:
             pass
 
-    def _descartar_chamada(self, identifier, falha=None):
+    def _descartar_chamada(self, identifier, falha=None, rodada=_NAO_DITA):
         """A tool call that ends, or gets its turn, after its conversation left the manager (deleted for good, or dropped
         from memory while idle): nothing more of it is recorded, nothing of it goes to the model, and nothing is raised.
         One line in the server's log, with the id and no text; of a call that had failed, the type of the failure and
         never its message (it may carry a path). Until 04/12/2026 the thread died there of the KeyError of the id, and
-        nothing was lost by accident only (N2 of the Coruja on 4374694)."""
+        nothing was lost by accident only (N2 of the Coruja on 4374694). ``rodada``: the round the call was asked in, when
+        the conversation is in its place and already in another one (``OutraRodada``): the same discard, with a line and
+        an answer of its own, and the round's name."""
+        falhou = '' if falha is None else f' A chamada tinha falhado ({type(falha).__name__}).'
+        if rodada is not _NAO_DITA:
+            nome = getattr(rodada, 'name', None)
+            log.warning('Chamada de ferramenta tardia descartada: a conversa %s já está em outra rodada (a chamada era %s). '
+                        'O resultado não vai ao modelo.%s', identifier, f'da rodada {nome}' if nome else 'de antes dela',
+                        falhou)
+            return {'success': False, 'contentItems': [{'type': 'inputText', 'text': CHAMADA_DE_OUTRA_RODADA}]}
         log.warning('Chamada de ferramenta tardia descartada: a conversa %s não está mais no gerenciador (apagada, ou fora '
-                    'da memória). O resultado não vai ao modelo.%s', identifier,
-                    '' if falha is None else f' A chamada tinha falhado ({type(falha).__name__}).')
+                    'da memória). O resultado não vai ao modelo.%s', identifier, falhou)
         return {'success': False, 'contentItems': [{'type': 'inputText', 'text': CHAMADA_DESCARTADA}]}
+
+    @staticmethod
+    def _da_rodada(ctx, run):
+        """A tool call belongs to the round it was asked in. The person may ask again while a call of the round before is
+        still running, or waiting its turn (the count of the calls in course holds the definitive deletion only), and
+        until 04/12/2026 that call ended, or ran whole, inside the new round: its action counted in the stage in course
+        there, it took an output number of the new round, and it left an event and its passages in it (cena D of the
+        Tranca, measured). Checked wherever a call is about to touch the conversation, with the manager's lock held where
+        it writes: raises OutraRodada, and ``_request`` discards the call. A resumption in the same process keeps the
+        round, and a call of before it is still that round's."""
+        if ctx.get('run') != run:
+            raise OutraRodada()
 
     def _request(self, identifier, message):
         method, params = message['method'], message['params']
         if method == 'item/tool/call':
+            run = _NAO_DITA  # the round of the request: not read yet when it is refused before its conversation is looked up
             try:
                 if params.get('tool') != 'consultar_acervo' or params.get('namespace'):
                     raise ValueError('Ferramenta não autorizada.')
@@ -2257,9 +2288,10 @@ class Conversas:
                 # This wait is outside the count of ``_em_ferramenta`` (N1 of the Coruja on 4374694): while one call of
                 # the conversation holds the turn, a second one waits here uncounted, and the definitive deletion may go
                 # through as soon as the first has ended. No harm: the one that waited finds the conversation absent
-                # (``ferramenta``) and is discarded below.
+                # (``ferramenta``) and is discarded below. So is the one that gets its turn after the person asked again:
+                # the round read above, before the wait, goes with the call, which finds the conversation in another.
                 with ctx['tool_lock']:  # the pipeline's receipt is that of this call, not of another one
-                    result, images = self.ferramenta(identifier, params['arguments'])
+                    result, images = self.ferramenta(identifier, params['arguments'], rodada=run)
                     enviado = para_o_modelo(result, params['arguments'].get('acao'), ctx.get('pipeline'))
                 texto = limitar_texto(json.dumps(enviado, ensure_ascii=False))
                 if marcas:  # item 13, camada d: what goes to the model goes between marks, with its origin
@@ -2268,17 +2300,25 @@ class Conversas:
                 answer = {'success': result.get('estado') != 'erro_consulta', 'contentItems': content}
                 if result.get('estado') == 'etapa_validada':
                     answer['fecho'] = True  # N4: the API history is copied to the disk with this answer, not at the turn's end
-                self._presente(identifier)  # deleted since the call left the count: what it read does not go to the model
+                # Deleted, or in another round, since the call left the count: what it read does not go to the model.
+                self._da_rodada(self._presente(identifier), run)
             except (ConversaAusente, comum.RodadaAusente):  # V4 of the Tranca: the round deleted for good meanwhile, too
                 answer = self._descartar_chamada(identifier)
+            except OutraRodada:
+                answer = self._descartar_chamada(identifier, rodada=run)
             except Exception as exc:
-                with self.lock:  # the conversation does not leave the manager between this look and the notice
+                with self.lock:  # the conversation neither leaves the manager nor changes round between this look and the notice
                     ctx = self.contexts.get(identifier)
-                    if ctx is not None and not ctx.get('retida'):  # item 13, camada e: the round's end says it
+                    # A call that failed with the conversation already in another round: the failure is not of the round in
+                    # course, and its notice would show there.
+                    outra = ctx is not None and run is not _NAO_DITA and ctx.get('run') != run
+                    if ctx is not None and not outra and not ctx.get('retida'):  # item 13, camada e: the round's end says it
                         self._aviso_sem_levantar(identifier, registrar_falha(
                             exc, publica='Falha ao executar a ferramenta de consulta.'))
                 if ctx is None:  # the call failed late and the conversation is gone: no notice to write, and no error
                     answer = self._descartar_chamada(identifier, exc)
+                elif outra:
+                    answer = self._descartar_chamada(identifier, exc, rodada=run)
                 else:
                     # R2 of the Coruja on 99ca6e9b: the answer goes to the provider and stays in the model's context, which may
                     # repeat it to anyone reading the conversation: never the server's path (an OSError says type and errno).
@@ -2561,12 +2601,17 @@ class Conversas:
                         'dessa apuração é recusado.', longa['conversa'], longa['caso'], longa['segundos'])
         return longas
 
-    def ferramenta(self, identifier, args):
+    def ferramenta(self, identifier, args, rodada=_NAO_DITA):
+        """``rodada``: the round the call was asked in, when whoever calls read it before a wait (``_request``, before the
+        wait for the turn); without it, the round the conversation has now."""
         ctx = self._presente(identifier)
-        run = ctx.get('run')  # the round the call writes in: the context may have another one, or be gone, when it ends
+        # The round the call belongs to and writes in: the context may have another one, or be gone, when the call gets its
+        # turn, or ends.
+        run = ctx.get('run') if rodada is _NAO_DITA else rodada
+        self._da_rodada(ctx, run)  # before the count and the wait: it does not take the turn of a round that is not its own
         with self._em_ferramenta(ctx['meta']['caso'], identifier), ctx['tool_lock']:
             try:
-                return self._ferramenta(identifier, args)
+                return self._ferramenta(identifier, args, run)
             finally:
                 self._fechar_tardia(identifier, run)  # still in the count: the definitive deletion waits for it too
 
@@ -2597,14 +2642,18 @@ class Conversas:
             log.warning('Ponto de fecho da chamada de ferramenta tardia não gravado na conversa %s (%s).', identifier,
                         comum.descrever_excecao(exc))
 
-    def _ferramenta(self, identifier, args):
+    def _ferramenta(self, identifier, args, run):
+        """``run``: the round the call was asked in (``ferramenta``). The call reads from it and writes in it, and touches
+        the conversation only while that is still the conversation's round (``_da_rodada``)."""
         if not isinstance(args, dict):
             raise ValueError('Argumentos de ferramenta inválidos.')
-        ctx = self.contexts[identifier]
-        if ctx['meta']['estado'] not in ACTIVE or ctx.get('cancel'):
-            raise ValueError('Execução encerrada/cancelada; ferramenta recusada.')
-        meta, run = ctx['meta'], ctx['run']
-        case, round_id = meta['caso'], meta['rodada']
+        with self.lock:  # a new question changes the round and its id together, under this lock
+            ctx = self.contexts[identifier]
+            self._da_rodada(ctx, run)  # asked in a round and given its turn in another: it does not run in this one
+            if ctx['meta']['estado'] not in ACTIVE or ctx.get('cancel'):
+                raise ValueError('Execução encerrada/cancelada; ferramenta recusada.')
+            meta = ctx['meta']
+            case, round_id = meta['caso'], meta['rodada']
         manifest, _ = _entradas(run, case, round_id)
         action = args.get('acao')
         images = []
@@ -2616,11 +2665,13 @@ class Conversas:
                      pagina=args.get('pagina'), limite=args.get('limite', 10), deslocamento=args.get('deslocamento', 0))
             # The existing SQLite passage identity is stable across rounds. Give
             # conversation citations an explicit round identity as well.
-            for hit in result.get('resultados', []):
-                native = hit['referencia']
-                scoped = hashlib.sha256(f'{case}/{round_id}/sqlite/{native}'.encode()).hexdigest()
-                ctx['passages'][scoped] = native
-                hit.update(referencia=scoped, referencia_sqlite=native, rodada=round_id)
+            with self.lock:
+                self._da_rodada(ctx, run)  # the search ended in another round: its passages are not that round's
+                for hit in result.get('resultados', []):
+                    native = hit['referencia']
+                    scoped = hashlib.sha256(f'{case}/{round_id}/sqlite/{native}'.encode()).hexdigest()
+                    ctx['passages'][scoped] = native
+                    hit.update(referencia=scoped, referencia_sqlite=native, rodada=round_id)
         elif action == 'ler':
             reference = args.get('referencia')
             if not isinstance(reference, str) or not re.fullmatch(r'[a-f0-9]{64}', reference):
@@ -2631,7 +2682,7 @@ class Conversas:
             result = ler_passagem(self.root, case, round_id, native)
             hit = result['passagem']
             hit.update(referencia=reference, referencia_sqlite=native, rodada=round_id)
-            self._reference(identifier, {**hit, 'rodada': round_id, 'geracao': 'v1',
+            self._reference(identifier, run, {**hit, 'rodada': round_id, 'geracao': 'v1',
                             'indice_id': result['indice_id'], 'banco_sha256': result['banco_sha256']})
         elif action in ('texto', 'imagem'):
             document = next((d for d in documentos_e_capturas(manifest) if d['id'] == args.get('documento')), None)
@@ -2671,7 +2722,7 @@ class Conversas:
                 result = {'localizador': locator, 'aviso': excerpt}
             ref = hashlib.sha256(f'{case}/{round_id}/{document["id"]}/{action}/{locator}/{document["sha256"]}'.encode()).hexdigest()
             result.update(referencia=ref, documento_id=document['id'], sha256=document['sha256'])
-            self._reference(identifier, {'referencia': ref, 'documento_id': document['id'], 'caso_id': case,
+            self._reference(identifier, run, {'referencia': ref, 'documento_id': document['id'], 'caso_id': case,
                     'rodada': round_id, 'geracao': 'v1', 'original': 'entradas/' + document['arquivo'],
                     'original_sha256': document['sha256'], 'localizador': locator,
                     'pagina_pdf': page if action == 'imagem' else None, 'trecho': excerpt,
@@ -2708,6 +2759,7 @@ class Conversas:
         # Persist actual tool use before returning; do not record base64 images or auth. The number is reserved under the
         # manager's lock and the file written out of it (NOVO: flushed at the stage's closing point).
         with self.lock:
+            self._da_rodada(ctx, run)  # the call ended in another round: no output number of that one, and no output
             ctx['tool_number'] += 1
             path = run / 'saidas' / f'codex_ferramenta_{ctx["tool_number"]:04}.json'
         try:  # never creates the round's folder again (A3 of the Tranca)
@@ -2719,6 +2771,7 @@ class Conversas:
             # Nothing of it goes to the model either (V4 of the Tranca, 04/12/2026): _request discards the call.
             raise
         with self.lock:
+            self._da_rodada(ctx, run)  # the round changed while the output was written: no action counted, no event
             if action != 'guardar' and result.get('estado') != 'erro_consulta':
                 ctx['pipeline'].observed(action)
             if result.get('estado') == 'erro_consulta':
@@ -2729,16 +2782,19 @@ class Conversas:
                         **({'candidatos': result['candidatos']} if action == 'guardar' and 'candidatos' in result else {})})
         return result, images
 
-    def _reference(self, identifier, hit):
+    def _reference(self, identifier, run, hit):
         manifest = self.contexts[identifier].get('manifest', {})
         document = next((d for d in documentos_e_capturas(manifest) if d['id'] == hit['documento_id']), None)
         if document:
             hit['nome_documento'] = fonte_protegida.nome_publico(
                 self.root, manifest.get('caso_id'), document['id'], document.get('nome_recebido') or Path(document['arquivo']).name)
-        self.contexts[identifier]['references'][hit['referencia']] = hit
-        if self.contexts[identifier].get('pipeline'):
-            self.contexts[identifier]['pipeline'].observed('leitura', hit['referencia'])
-        self._event(identifier, 'fonte', hit)
+        with self.lock:
+            ctx = self.contexts[identifier]
+            self._da_rodada(ctx, run)  # read in a round that is no longer the conversation's: not a reading of this one
+            ctx['references'][hit['referencia']] = hit
+            if ctx.get('pipeline'):
+                ctx['pipeline'].observed('leitura', hit['referencia'])
+            self._event(identifier, 'fonte', hit)
 
     def fonte(self, identifier, reference, dono=None, casos=None):
         self._conferir_dono(identifier, dono, casos)

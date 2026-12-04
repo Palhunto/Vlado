@@ -13,6 +13,11 @@ A consulta que termina depois do fim da execução, com a conversa no lugar ou f
 execução em curso na rodada dela fecha ela mesma o que gravou, ainda dentro da conta das ferramentas; a que termina com a
 execução em curso não ganha fsync nenhum.
 
+A consulta que termina, ou recebe a vez, depois que a pessoa mandou outra pergunta na mesma conversa (cena D da Tranca, medida
+em 04/12/2026; decisão do Maestro): a chamada pertence à rodada em que foi pedida. Fora dela é descartada com uma linha no
+registro, e nada dela entra na rodada nova: nem ação contada, nem número de saída, nem passagem, leitura ou evento, nem o
+aviso da falha dela. O registro bruto da consulta que chegou a rodar fica na rodada dela.
+
 Casos sintéticos, o gerenciador de conversas de verdade e um provedor simulado; sem modelo, rede ou navegador.
 """
 from contextlib import contextmanager
@@ -40,6 +45,10 @@ PEDIDO = {'tool': 'consultar_acervo', 'arguments': {'acao': 'buscar', 'consulta'
 DESCARTADA = {'success': False, 'contentItems': [{'type': 'inputText', 'text': codex_apuracao.CHAMADA_DESCARTADA}]}
 # The line of the server's log, as the operator's guide (deploy/MONITORAMENTO.md) quotes it with <id>.
 LINHA = 'Chamada de ferramenta tardia descartada: a conversa {} não está mais no gerenciador'
+# The same for the call of a round the conversation has left: the conversation's id and the round's name.
+DESCARTADA_DE_OUTRA = {'success': False,
+                       'contentItems': [{'type': 'inputText', 'text': codex_apuracao.CHAMADA_DE_OUTRA_RODADA}]}
+LINHA_DE_OUTRA = 'Chamada de ferramenta tardia descartada: a conversa {} já está em outra rodada (a chamada era da rodada {})'
 GUIA = Path(__file__).resolve().parents[1] / 'deploy/MONITORAMENTO.md'
 
 
@@ -164,6 +173,41 @@ class ChamadaTardiaTest(unittest.TestCase):
         self.assertNotIn(self.fim(identificador)['estado'], ACTIVE)
         self.assertEqual(pendentes_sob(rodada), [])  # the closing point of the end took what there was
         return identificador, conversa, rodada
+
+    @contextmanager
+    def presa(self, nome):
+        """``codex_apuracao.<nome>`` (the reading of a passage, the coverage) held until ``soltar``, as ``busca_lenta``
+        holds the search."""
+        entrou, soltar, verdadeira = threading.Semaphore(0), threading.Event(), getattr(codex_apuracao, nome)
+        self.addCleanup(soltar.set)  # a failed test never leaves a thread waiting
+
+        def lenta(*args, **kwargs):
+            entrou.release()
+            if not soltar.wait(60):
+                raise AssertionError('A consulta lenta não foi solta pelo teste.')
+            return verdadeira(*args, **kwargs)
+        with patch.object(codex_apuracao, nome, lenta):
+            yield entrou, soltar
+
+    def da_rodada_em_curso(self, identificador):
+        """What a call of the round before must leave as it is in the round in course: the actions and the readings of its
+        stage, its output number, its passages and references, the conversation's events, and its tool outputs."""
+        contexto = self.manager.contexts[identificador]
+        fluxo = contexto['pipeline']
+        return {'acoes': list(fluxo.actions), 'todas_as_acoes': list(fluxo.all_actions), 'leituras': sorted(fluxo.reads),
+                'numero_de_saida': contexto['tool_number'], 'passagens': dict(contexto['passages']),
+                'referencias': dict(contexto['references']), 'eventos': len(contexto['events']),
+                'saidas': sorted(p.name for p in (contexto['run'] / 'saidas').glob('codex_ferramenta_*.json')),
+                'consultas': len(list((contexto['run'] / 'saidas/consultas_sqlite').glob('*.json')))}
+
+    def uma_linha_de_outra_rodada(self, linhas, identificador, rodada, falhou=None):
+        self.assertEqual(len(linhas), 1, linhas)
+        self.assertIn(LINHA_DE_OUTRA.format(identificador, rodada.name), linhas[0])
+        self.assertIn('O resultado não vai ao modelo.', linhas[0])
+        if falhou:
+            self.assertIn(f'A chamada tinha falhado ({falhou}).', linhas[0])
+        else:
+            self.assertNotIn('tinha falhado', linhas[0])
 
     def complementar(self, identificador):
         """Another question in the same conversation, in course: its new round."""
@@ -389,17 +433,19 @@ class ChamadaTardiaTest(unittest.TestCase):
 
     def test_chamada_que_termina_dentro_de_outra_rodada_fecha_a_rodada_dela_e_nao_a_conversa(self):
         """The person asks again while the search of the round before is still running, and it ends inside the new round:
-        the execution in course closes the conversation at its own points, and the old round has none to come."""
+        the execution in course closes the conversation at its own points, and the old round has none to come. The call
+        is discarded there (cena D, below); the record of the query that did run stays in its round, and is closed."""
         with self.busca_lenta() as (entrou, soltar):
             identificador, conversa, rodada = self.parada_com_pedido_vivo(entrou, 72)
             nova = self.complementar(identificador)
             self.assertNotEqual(nova, rodada)
-            with self.espias() as visto:
+            with self.espias() as visto, self.assertLogs('vlado.conversas', 'WARNING'):
                 soltar.set()
                 self.resposta(72)
-        self.assertEqual((visto.fechados, visto.na_conta), ([(rodada, 2)], [True]))
+        self.assertEqual((visto.fechados, visto.na_conta), ([(rodada, 1)], [True]))
         self.assertEqual(visto.conversas, [])
         self.assertEqual(pendentes_sob(rodada), [])
+        self.assertEqual(len(list((rodada / 'saidas/consultas_sqlite').glob('*.json'))), 1)
         self.assertEqual(self.mortes, [])
 
     def test_chamada_que_termina_com_a_execucao_em_curso_nao_ganha_ponto_de_fecho(self):
@@ -492,6 +538,270 @@ class ChamadaTardiaTest(unittest.TestCase):
         with self.espias() as visto, self.assertNoLogs('vlado.conversas', 'WARNING'):
             self.manager._fechar_tardia('f' * 32, None)
         self.assertEqual((visto.fechados, visto.conversas), ([], []))
+
+    # --- the call of a round the conversation has left (cena D) ----------------------------------------------------------
+
+    def test_busca_que_termina_dentro_de_outra_rodada_e_descartada_e_nada_dela_entra_na_rodada_nova(self):
+        """Measured 04/12/2026: the follow-up is accepted with the search of the round before still running, and that
+        search ended inside the new round. Its action counted in the stage in course there, the new round's output number
+        went from 0 to 1 (the output itself in the old round's folder), and an event of it entered the conversation."""
+        with self.busca_lenta() as (entrou, soltar):
+            identificador, conversa, rodada = self.parada_com_pedido_vivo(entrou, 81)
+            nova = self.complementar(identificador)
+            antes = self.da_rodada_em_curso(identificador)
+            self.assertEqual((antes['acoes'], antes['numero_de_saida'], antes['passagens'], antes['saidas']), ([], 0, {}, []))
+            with self.assertLogs('vlado.conversas', 'WARNING') as registro:
+                soltar.set()
+                resposta = self.resposta(81)['result']
+        self.assertEqual(resposta, DESCARTADA_DE_OUTRA)  # nothing of what it read from the old round goes to the model
+        self.assertNotEqual(DESCARTADA_DE_OUTRA, DESCARTADA)  # the conversation was not deleted, and the answer does not say so
+        self.uma_linha_de_outra_rodada(registro.output, identificador, rodada)
+        self.assertEqual(self.da_rodada_em_curso(identificador), antes)
+        # No output anywhere: the number it would take is the new round's. The raw record of the query stays, in its round.
+        self.assertEqual(list((rodada / 'saidas').glob('codex_ferramenta_*.json')), [])
+        self.assertEqual(len(list((rodada / 'saidas/consultas_sqlite').glob('*.json'))), 1)
+        self.assertEqual(self.manager.contexts[identificador]['meta']['estado'], 'executando')  # the new round goes on
+        self.assertEqual(self.manager.ferramentas, {})
+        self.assertEqual(self.mortes, [])
+        # The line the operator's guide quotes is this one.
+        self.assertIn(LINHA_DE_OUTRA.format('<id>', '<rodada>'), ' '.join(GUIA.read_text(encoding='utf-8').split()))
+
+    def test_chamada_que_recebe_a_vez_em_outra_rodada_nao_roda_nela(self):
+        """A second call of the round before waits its turn behind the slow one, outside the count (N1), and gets it after
+        the person asked again: it ran whole as a call of the new round (its index searched, its number, its action). It
+        is discarded without waiting for the turn of the new round either, which a call of that round may hold for long."""
+        identificador = self.perguntar()
+        conversa, rodada = self.pastas(identificador)
+        contexto, rpc = self.manager.contexts[identificador], self.manager.rpc
+        segunda_espera = threading.Event()
+        # The first call asks for the turn twice (_request, then ferramenta); the third request is the second call's.
+        contexto['tool_lock'] = Vez(contexto['tool_lock'], ao_pedir=lambda numero: numero == 3 and segunda_espera.set())
+        with self.busca_lenta() as (entrou, soltar):
+            rpc.emit('item/tool/call', {**PEDIDO, 'callId': 'c1'}, request=82)
+            self.assertTrue(entrou.acquire(timeout=30), 'A busca não começou.')
+            rpc.emit('item/tool/call', {**PEDIDO, 'callId': 'c2'}, request=83)
+            self.assertTrue(segunda_espera.wait(30), 'A segunda chamada não chegou à espera da vez.')
+            self.manager.cancelar(identificador)
+            self.assertNotIn(self.fim(identificador)['estado'], ACTIVE)
+            self.complementar(identificador)
+            antes = self.da_rodada_em_curso(identificador)
+            self.assertNotIsInstance(contexto['tool_lock'], Vez)  # the new round has a turn of its own
+            with contexto['tool_lock'], self.assertLogs('vlado.conversas', 'WARNING') as registro:  # that turn, taken
+                soltar.set()
+                respostas = [self.resposta(82)['result'], self.resposta(83)['result']]
+            self.assertFalse(entrou.acquire(blocking=False))  # the one that waited searched nothing, in either round
+        self.assertEqual(respostas, [DESCARTADA_DE_OUTRA, DESCARTADA_DE_OUTRA])
+        self.assertEqual(len(registro.output), 2, registro.output)
+        for linha in registro.output:
+            self.uma_linha_de_outra_rodada([linha], identificador, rodada)
+        self.assertEqual(self.da_rodada_em_curso(identificador), antes)
+        self.assertEqual(len(list((rodada / 'saidas/consultas_sqlite').glob('*.json'))), 1)  # the first one's, in its round
+        self.assertEqual(self.manager.ferramentas, {})
+        self.assertEqual(self.mortes, [])
+
+    def test_leitura_que_termina_dentro_de_outra_rodada_nao_vira_leitura_dela(self):
+        """The reading of a passage records a reference, counts as a reading of the stage and leaves an event: none of it
+        in the round that came after."""
+        identificador = self.perguntar()
+        conversa, rodada = self.pastas(identificador)
+        contexto, rpc = self.manager.contexts[identificador], self.manager.rpc
+        rpc.emit('item/tool/call', {**PEDIDO, 'callId': 'c1'}, request=84)
+        self.assertTrue(self.resposta(84)['result']['success'])
+        referencia = next(iter(contexto['passages']))  # a passage the round's own search brought
+        with self.presa('ler_passagem') as (entrou, soltar):
+            rpc.emit('item/tool/call', {**PEDIDO, 'arguments': {'acao': 'ler', 'referencia': referencia}, 'callId': 'c2'},
+                     request=85)
+            self.assertTrue(entrou.acquire(timeout=30), 'A leitura não começou.')
+            self.manager.cancelar(identificador)
+            self.assertNotIn(self.fim(identificador)['estado'], ACTIVE)
+            self.complementar(identificador)
+            antes = self.da_rodada_em_curso(identificador)
+            self.assertEqual((antes['referencias'], antes['leituras']), ({}, []))
+            with self.assertLogs('vlado.conversas', 'WARNING') as registro:
+                soltar.set()
+                resposta = self.resposta(85)['result']
+        self.assertEqual(resposta, DESCARTADA_DE_OUTRA)
+        self.uma_linha_de_outra_rodada(registro.output, identificador, rodada)
+        self.assertEqual(self.da_rodada_em_curso(identificador), antes)
+        self.assertEqual(sorted(p.name for p in (rodada / 'saidas').glob('codex_ferramenta_*.json')),
+                         ['codex_ferramenta_0001.json'])  # the search of before, made in its round; no output of the reading
+        self.assertEqual(self.mortes, [])
+
+    def test_cobertura_que_termina_dentro_de_outra_rodada_nao_toma_numero_de_saida_dela(self):
+        """A call with nothing to record before its output: the output number is the first thing it would take."""
+        identificador = self.perguntar()
+        conversa, rodada = self.pastas(identificador)
+        with self.presa('cobertura') as (entrou, soltar):
+            self.manager.rpc.emit('item/tool/call', {**PEDIDO, 'arguments': {'acao': 'cobertura'}, 'callId': 'c1'}, request=86)
+            self.assertTrue(entrou.acquire(timeout=30), 'A cobertura não começou.')
+            self.manager.cancelar(identificador)
+            self.assertNotIn(self.fim(identificador)['estado'], ACTIVE)
+            self.complementar(identificador)
+            antes = self.da_rodada_em_curso(identificador)
+            with self.assertLogs('vlado.conversas', 'WARNING') as registro:
+                soltar.set()
+                resposta = self.resposta(86)['result']
+        self.assertEqual(resposta, DESCARTADA_DE_OUTRA)
+        self.uma_linha_de_outra_rodada(registro.output, identificador, rodada)
+        self.assertEqual(self.da_rodada_em_curso(identificador), antes)
+        self.assertEqual(list((rodada / 'saidas').glob('codex_ferramenta_*.json')), [])
+        self.assertEqual(self.mortes, [])
+
+    def test_chamada_que_falha_dentro_de_outra_rodada_nao_deixa_aviso_nela(self):
+        """The failure of a call of the round before is not of the round in course: no notice in it, and no failure line."""
+        with self.busca_lenta(RuntimeError('falha tardia sintética ao ler arquivo_sintetico.txt')) as (entrou, soltar):
+            identificador, conversa, rodada = self.parada_com_pedido_vivo(entrou, 87)
+            self.complementar(identificador)
+            antes = self.da_rodada_em_curso(identificador)
+            with self.assertLogs('vlado.conversas', 'WARNING') as registro:
+                soltar.set()
+                resposta = self.resposta(87)['result']
+        self.assertEqual(resposta, DESCARTADA_DE_OUTRA)
+        self.uma_linha_de_outra_rodada(registro.output, identificador, rodada, falhou='RuntimeError')
+        self.assertNotIn('arquivo_sintetico', registro.output[0])  # the type of the failure, never its message
+        self.assertEqual(self.da_rodada_em_curso(identificador), antes)  # no notice among the events
+        self.assertEqual(self.mortes, [])
+
+    def test_rodada_que_muda_enquanto_a_saida_e_gravada_nao_ganha_acao_nem_evento(self):
+        """The output is written out of the manager's lock: a new question that takes the round there finds the number
+        taken and the output in the old round's folder, and nothing else. The round is changed by hand, at that point."""
+        identificador = self.perguntar()
+        conversa, rodada = self.pastas(identificador)
+        contexto, outra = self.manager.contexts[identificador], rodada.with_name('rodada_sintetica_de_depois')
+        self.addCleanup(contexto.__setitem__, 'run', rodada)  # the manager closes the conversation it knows
+        verdadeira = codex_apuracao.escrever_json
+
+        def grava_e_muda(caminho, *args, **kwargs):
+            saida = verdadeira(caminho, *args, **kwargs)
+            if Path(caminho).name.startswith('codex_ferramenta_'):
+                with self.manager.lock:  # what a new question does, under this lock
+                    contexto['run'] = outra
+            return saida
+        eventos = len(contexto['events'])
+        with patch.object(codex_apuracao, 'escrever_json', grava_e_muda), \
+                self.assertLogs('vlado.conversas', 'WARNING') as registro:
+            self.manager.rpc.emit('item/tool/call', {**PEDIDO, 'callId': 'c1'}, request=88)
+            resposta = self.resposta(88)['result']
+        self.assertEqual(resposta, DESCARTADA_DE_OUTRA)
+        self.uma_linha_de_outra_rodada(registro.output, identificador, rodada)
+        self.assertTrue((rodada / 'saidas/codex_ferramenta_0001.json').is_file())  # written while the round was its own
+        self.assertEqual((contexto['pipeline'].actions, len(contexto['events'])), ([], eventos))
+        self.assertEqual(self.mortes, [])
+
+    def test_rodada_que_muda_depois_da_chamada_e_antes_da_resposta_nao_leva_o_resultado_ao_modelo(self):
+        """The call ended in its round, and left there what it had to; the answer is made after that, out of the count."""
+        identificador = self.perguntar()
+        conversa, rodada = self.pastas(identificador)
+        contexto, outra = self.manager.contexts[identificador], rodada.with_name('rodada_sintetica_de_depois')
+        self.addCleanup(contexto.__setitem__, 'run', rodada)
+        verdadeira = codex_apuracao.para_o_modelo
+
+        def muda_e_monta(*args, **kwargs):  # _request calls it with the call ended and the turn still held
+            with self.manager.lock:
+                contexto['run'] = outra
+            return verdadeira(*args, **kwargs)
+        with patch.object(codex_apuracao, 'para_o_modelo', muda_e_monta), \
+                self.assertLogs('vlado.conversas', 'WARNING') as registro:
+            self.manager.rpc.emit('item/tool/call', {**PEDIDO, 'callId': 'c1'}, request=89)
+            resposta = self.resposta(89)['result']
+        self.assertEqual(resposta, DESCARTADA_DE_OUTRA)
+        self.uma_linha_de_outra_rodada(registro.output, identificador, rodada)
+        self.assertEqual(contexto['pipeline'].actions, ['buscar'])  # recorded in its own round, while it was the round
+        self.assertEqual(contexto['events'][-1]['tipo'], 'ferramenta')
+        self.assertEqual(self.mortes, [])
+
+    def test_retomada_da_mesma_rodada_nao_descarta_a_chamada_de_antes(self):
+        """A resumption in the same process keeps the round and its live objects: the call that was running is still a
+        call of that round, and is recorded and answered as before."""
+        with self.busca_lenta() as (entrou, soltar):
+            identificador, conversa, rodada = self.parada_com_pedido_vivo(entrou, 90)
+            contexto = self.manager.contexts[identificador]
+            self.manager.retomar(identificador)
+            esperar(lambda: contexto['meta'].get('turn_id') or contexto['meta']['estado'] not in ACTIVE)
+            self.assertEqual(contexto['meta']['estado'], 'executando', contexto['meta'].get('situacao'))
+            self.assertEqual(contexto['run'], rodada)
+            with self.assertNoLogs('vlado.conversas', 'WARNING'):
+                soltar.set()
+                resposta = self.resposta(90)['result']
+        self.assertTrue(resposta['success'])
+        self.assertTrue((rodada / 'saidas/codex_ferramenta_0001.json').is_file())
+        self.assertEqual(contexto['events'][-1]['tipo'], 'ferramenta')
+        self.assertEqual(self.mortes, [])
+
+    def test_rodada_que_muda_durante_a_espera_da_vez_nao_deixa_a_chamada_rodar(self):
+        """The round is checked before the wait for the turn and again, with the manager's lock, when the turn comes: what
+        changes during the wait is seen by the second check. The round is changed by hand, as the turn is asked for."""
+        identificador = self.perguntar()
+        conversa, rodada = self.pastas(identificador)
+        contexto, outra = self.manager.contexts[identificador], rodada.with_name('rodada_sintetica_de_depois')
+        self.addCleanup(contexto.__setitem__, 'run', rodada)  # the manager closes the conversation it knows
+        contexto['tool_lock'] = Vez(contexto['tool_lock'], ao_pedir=lambda numero: contexto.__setitem__('run', outra))
+        antes = (contexto['tool_number'], len(contexto['events']), dict(contexto['passages']), list(contexto['pipeline'].actions))
+        with self.busca_lenta() as (entrou, soltar):
+            soltar.set()
+            with self.assertRaises(codex_apuracao.OutraRodada):
+                self.manager.ferramenta(identificador, dict(PEDIDO['arguments']))
+            self.assertFalse(entrou.acquire(blocking=False))  # it searched nothing
+        self.assertEqual((contexto['tool_number'], len(contexto['events']), dict(contexto['passages']),
+                          list(contexto['pipeline'].actions)), antes)
+        self.assertEqual(list((rodada / 'saidas/consultas_sqlite').glob('*.json')), [])
+        self.assertEqual(self.manager.ferramentas, {})
+        self.assertEqual(self.mortes, [])
+
+    def test_chamada_feita_sem_dizer_a_rodada_e_da_rodada_em_curso(self):
+        """Who calls the tool with no wait of its own does not say the round: the call is of the round the conversation has
+        when it comes in, and is recorded there as before."""
+        identificador = self.perguntar()
+        conversa, rodada = self.pastas(identificador)
+        contexto = self.manager.contexts[identificador]
+        with self.assertNoLogs('vlado.conversas', 'WARNING'):
+            resultado, imagens = self.manager.ferramenta(identificador, dict(PEDIDO['arguments']))
+        self.assertTrue(resultado['resultados'])
+        self.assertEqual((contexto['pipeline'].actions, contexto['tool_number']), (['buscar'], 1))
+        self.assertTrue((rodada / 'saidas/codex_ferramenta_0001.json').is_file())
+        self.assertEqual(contexto['events'][-1]['tipo'], 'ferramenta')
+        self.assertEqual(self.mortes, [])
+
+    def test_falha_de_chamada_da_rodada_em_curso_segue_com_o_aviso_e_a_resposta_de_falha(self):
+        """What the discard of another round's call must not take with it: the failure of a call of the round in course is
+        said in the conversation and answered to the model as a failure, as before."""
+        identificador = self.perguntar()
+        contexto = self.manager.contexts[identificador]
+        eventos = len(contexto['events'])
+        with self.busca_lenta(RuntimeError('falha sintética da busca')) as (entrou, soltar):
+            soltar.set()
+            self.manager.rpc.emit('item/tool/call', {**PEDIDO, 'callId': 'c1'}, request=91)
+            resposta = self.resposta(91)['result']
+        self.assertFalse(resposta['success'])
+        self.assertEqual(len(resposta['contentItems']), 1)
+        self.assertIn('falha sintética da busca', resposta['contentItems'][0]['text'])
+        novos = contexto['events'][eventos:]
+        self.assertEqual([e['tipo'] for e in novos], ['aviso'])
+        self.assertTrue(novos[0]['dados']['publica'].startswith('Falha ao executar a ferramenta de consulta. (ref. '),
+                        novos[0]['dados'])
+        self.assertEqual(self.mortes, [])
+
+    def test_pedido_recusado_antes_de_achar_a_conversa_nao_e_de_outra_rodada(self):
+        """A request refused before its conversation is looked up has read no round: it is a failure of the round in
+        course, with its notice, and not a discard."""
+        identificador = self.perguntar()
+        contexto = self.manager.contexts[identificador]
+        eventos = len(contexto['events'])
+        self.manager.rpc.emit('item/tool/call', {**PEDIDO, 'tool': 'outra_ferramenta', 'callId': 'c1'}, request=92)
+        resposta = self.resposta(92)['result']
+        self.assertEqual(resposta, {'success': False,
+                                    'contentItems': [{'type': 'inputText', 'text': 'Ferramenta não autorizada.'}]})
+        self.assertEqual([e['tipo'] for e in contexto['events'][eventos:]], ['aviso'])
+        self.assertEqual(self.mortes, [])
+
+    def test_descarte_de_chamada_pedida_antes_de_haver_rodada(self):
+        """A request that arrives between two rounds reads no round; the line says so, with no name to give."""
+        with self.assertLogs('vlado.conversas', 'WARNING') as registro:
+            resposta = self.manager._descartar_chamada('a' * 32, rodada=None)
+        self.assertEqual(resposta, DESCARTADA_DE_OUTRA)
+        self.assertEqual(registro.output, ['WARNING:vlado.conversas:Chamada de ferramenta tardia descartada: a conversa '
+                                           + 'a' * 32 + ' já está em outra rodada (a chamada era de antes dela). O resultado '
+                                           'não vai ao modelo.'])
 
     # --- the closing point -----------------------------------------------------------------------------------------------
 

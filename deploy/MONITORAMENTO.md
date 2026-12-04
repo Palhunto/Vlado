@@ -229,7 +229,11 @@ confiáveis que a Mesa recebe **sempre começa por ela**: a rede só tem o Caddy
   vez, depois que a conversa foi apagada de vez ou saiu da memória da Mesa por ociosidade. O resultado é descartado: nada dele
   vai ao modelo e nada é gravado no lugar do que foi apagado. O log (`vlado.conversas`) guarda `Chamada de ferramenta tardia
   descartada: a conversa <id> não está mais no gerenciador`, só com o id da conversa e, se a chamada tinha falhado, o tipo
-  do erro, sem o texto. Não pede ação.
+  do erro, sem o texto. O mesmo vale quando a pessoa manda outra pergunta na mesma conversa com uma consulta da pergunta
+  anterior ainda em curso, ou à espera da vez: nada dela entra na rodada nova (nem ação contada, nem número de saída, nem
+  evento ou aviso), e a linha é `Chamada de ferramenta tardia descartada: a conversa <id> já está em outra rodada (a
+  chamada era da rodada <rodada>)`. O registro bruto de uma consulta que chegou a rodar fica na rodada dela. Nenhuma das
+  duas linhas pede ação.
 - **Consulta que não termina:** quando uma consulta ao acervo passa de 10 minutos em curso, o log (`vlado.conversas`) guarda
   `Ferramenta em curso na conversa <id> (apuração <caso>) há <n> s`, e repete a linha a cada 10 minutos enquanto ela durar
   (a conferência é de minuto em minuto), sem o texto da consulta. A linha não espera ninguém tentar apagar nada: no serviço
