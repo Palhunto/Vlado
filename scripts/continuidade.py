@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import re
 
+import comum
 from comum import dentro, ler_json, sha256
 from cadastrar_documentos import inventario
 from indice_sqlite import _entradas
@@ -168,7 +169,9 @@ def _rodada_atual(root, caso):
     path = run / 'saidas/codex_fluxo_estado.json'
     try:
         has_state = path.is_file()
-        state = ler_json(path) if has_state else {}
+        # J2 (Coruja on 896375d): damaged by a power loss (zero bytes), the state is read from its last closing copy, as
+        # the flow itself reads it; read directly, a Mesa round with its synthesis published looked finished outside it.
+        state = comum.ler_corrente(path)[0] if has_state else {}
         if not isinstance(state, dict):
             raise ValueError('estado ilegível')
     except (OSError, ValueError):

@@ -143,6 +143,26 @@ class FluxoTest(unittest.TestCase):
     def fluxo(self):
         return Fluxo(Path(self._pasta.name), self.run, self.meta, {}, instrucoes={})
 
+    def test_artefato_zerado_pela_queda_e_regravado_pela_mesma_entrega(self):
+        """N3 (Coruja on 896375d, artefato_zerado.py): the stage's artifact zeroed by a power loss before its closing point.
+        The stage is redone, and the same text, delivered again, puts the file back (it was refused as 'divergente'). An
+        artifact that differs without being damaged is still refused."""
+        fluxo = self.fluxo()
+        fluxo.begin('inventario', 1)
+        artefato = fluxo.artifact('inventario', 'texto da etapa')
+        caminho = self.run / artefato['arquivo']
+        zerar(caminho)  # the power loss
+        novo = self.fluxo()
+        novo.restaurar()
+        self.assertNotIn('inventario', novo.accepted)
+        novo.begin('inventario', 1)
+        self.assertEqual(novo.artifact('inventario', 'texto da etapa'), artefato)
+        self.assertEqual(caminho.read_bytes(), 'texto da etapa'.encode('utf-8'))
+        self.assertEqual(comum.sha256(caminho), artefato['sha256'])
+        caminho.write_bytes(b'outro texto, inteiro')
+        with self.assertRaisesRegex(ValueError, 'divergente'):
+            novo.artifact('inventario', 'texto da etapa')
+
     def test_a_etapa_aceita_fecha_os_novos_antes_da_copia_que_a_aceita(self):
         fluxo = self.fluxo()
         fluxo.begin('inventario', 1)
@@ -198,6 +218,116 @@ class CopiaOcupadaTest(unittest.TestCase):
             self.assertEqual(comum.ler_corrente(arquivo)[0], {'etapa': 3})  # free again: read from the copy
 
 
+class GastoDepoisDaQuedaTest(unittest.TestCase):
+    """R1 of the Coruja on 896375d (her scene, gasto_depois_da_queda.py): five calls of R$ 0,25, the closing point after the
+    2nd, the power loss. The conversation comes back from its copy without the last three; their durable records
+    (api_uso) bring them back, so the screen, the continuity and the token ceiling read R$ 1,25, not R$ 0,50."""
+    PRECO = {'micro_brl': 250_000, 'brl': '0.25', 'faixa': 'normal', 'cambio_brl_por_usd': '5.00'}
+    CHAMADA = {'uso': {'entrada': 1000, 'saida': 200}, 'modelo': 'modelo-sintetico', 'turnId': 'turno-sintetico'}
+
+    def setUp(self):
+        import codex_apuracao
+        self.ca = codex_apuracao
+        cena = ConversaFechoTest('test_salvar_nao_faz_fsync_e_o_fecho_copia_conversa_estado_e_historico')
+        cena.setUp()
+        self.addCleanup(cena.doCleanups)
+        self.root, self.id, self.run, self.manager = cena.root, cena.id, cena.run, cena.manager
+        meta = self.manager.contexts[self.id]['meta']
+        # as a round frozen by this version leaves it (Conversas._preparar_rodada): no record of R001 in the totals yet
+        meta.update(rodada='R001', rodadas=['R001'], titulo='Pergunta sintética', etapa='inventario',
+                    usos_contados={'R001': 0})
+        self.precos = mock.patch.object(codex_apuracao.custo, 'custo_da_chamada', lambda *a, **k: dict(self.PRECO))
+        self.precos.start()
+        self.addCleanup(self.precos.stop)
+
+    def chamar(self, gerenciador, vezes):
+        with mock.patch.object(gerenciador, '_aplicar_limites') as limites:
+            for _ in range(vezes):
+                gerenciador._uso(self.id, dict(self.CHAMADA))
+        return limites
+
+    def abrir_de_novo(self):
+        outro = self.ca.Conversas(self.root)
+        return outro, outro._get(self.id)
+
+    def test_a_queda_depois_do_fecho_nao_perde_o_gasto_das_chamadas_seguintes(self):
+        import continuidade
+        import custo
+        self.chamar(self.manager, 2)
+        self.manager._fechar(self.id)  # the stage accepted: the closing point
+        self.manager.contexts[self.id]['meta']['etapa'] = 'plano'
+        self.chamar(self.manager, 3)
+        conversa = self.root / 'conversas' / self.id / 'conversa.json'
+        self.assertEqual(json.loads(conversa.read_text(encoding='utf-8'))['custo_micro_brl'], 1_250_000)
+        zerar(conversa)  # the power loss
+        outro, ctx = self.abrir_de_novo()
+        meta = ctx['meta']
+        self.assertEqual(meta['custo_micro_brl'], 1_250_000, 'R$ 1,25 e não R$ 0,50')
+        self.assertEqual(meta['custo_por_rodada']['R001']['micro'], 1_250_000)
+        self.assertEqual(meta['uso_tokens'], {'entrada': 5000, 'saida': 1000})
+        self.assertEqual(meta['usos_contados'], {'R001': 5})
+        self.assertEqual(custo.custo_da_rodada(self.run)[0], 1_250_000)  # what the continuity reads: one value
+        meta['estado'] = 'concluido'
+        self.assertEqual(self.ca.custos_publicos(meta)['R001']['custo_brl'], custo.valor_publico(1_250_000)['custo_brl'])
+        self.assertIn('voltou do último ponto salvo', json.dumps([e['dados'] for e in ctx['events']], ensure_ascii=False))
+        # the rewritten file has the right totals: a third instance sums nothing again
+        _, de_novo = self.abrir_de_novo()
+        self.assertEqual((de_novo['meta']['custo_micro_brl'], de_novo['meta']['uso_tokens']), (1_250_000, {'entrada': 5000, 'saida': 1000}))
+        # the per-question token ceiling starts from the right total: the next call sees 6000 in, not 3000
+        ctx['run'] = self.run
+        ctx['uso_numero'] = outro._ultimo_numero(self.run / 'saidas', 'api_uso_N.json')
+        limites = self.chamar(outro, 1)
+        self.assertEqual(limites.call_args.args[2], {'entrada': 6000, 'saida': 1200})
+        self.assertEqual(ctx['meta']['usos_contados'], {'R001': 6})
+
+    def test_arquivo_sem_queda_mas_antigo_tambem_soma_e_conversa_antiga_fica_como_estava(self):
+        """The rename the power loss undid (N5: the previous file, whole) is not 'recuperada', and loses calls too. A
+        conversation from before this version (no ``usos_contados``) is left as it was: nothing counted twice."""
+        self.chamar(self.manager, 2)
+        conversa = self.root / 'conversas' / self.id / 'conversa.json'
+        antigo = conversa.read_bytes()
+        self.chamar(self.manager, 1)
+        conversa.write_bytes(antigo)  # the previous file, whole
+        _, ctx = self.abrir_de_novo()
+        self.assertEqual(ctx['meta']['custo_micro_brl'], 750_000)
+        self.assertNotIn('voltou do último ponto salvo', json.dumps([e['dados'] for e in ctx['events']], ensure_ascii=False))
+        self.assertEqual(json.loads(conversa.read_text(encoding='utf-8'))['custo_micro_brl'], 750_000, 'gravado de volta')
+        legado = json.loads(conversa.read_text(encoding='utf-8'))
+        legado.pop('usos_contados')
+        legado['custo_micro_brl'] = 1  # whatever an older version left
+        conversa.write_text(json.dumps(legado), encoding='utf-8')
+        _, ctx = self.abrir_de_novo()
+        self.assertEqual(ctx['meta']['custo_micro_brl'], 1)
+
+    def test_conversa_que_nao_grava_nao_perde_o_registro_nem_o_registro_do_mes(self):
+        """N6 (Coruja on 896375d): the conversation's save fails inside _uso (disk full, a lock on Windows). The call was
+        billed: its durable record is written and the month's ledger receives it all the same; the totals stay in
+        memory and reach the file with the next save."""
+        conversa = self.root / 'conversas' / self.id / 'conversa.json'
+        self.manager._save(self.id)
+        with mock.patch.object(self.manager, '_save', side_effect=OSError(28, 'Sem espaço no disco')):
+            limites = self.chamar(self.manager, 1)
+        self.assertTrue((self.run / 'saidas' / 'api_uso_0001.json').is_file())
+        self.assertEqual(limites.call_count, 1)
+        self.assertEqual(limites.call_args.args[3]['micro_brl'], 250_000)  # the spend goes to the month's ledger
+        avisos = [e['dados'] for e in self.manager.contexts[self.id]['events'] if e['tipo'] == 'aviso']
+        self.assertTrue(any('segue registrado' in json.dumps(a, ensure_ascii=False) for a in avisos), avisos)
+        self.assertNotIn('custo_micro_brl', json.loads(conversa.read_text(encoding='utf-8')))
+        self.chamar(self.manager, 1)  # the next save carries both calls
+        self.assertEqual(json.loads(conversa.read_text(encoding='utf-8'))['custo_micro_brl'], 500_000)
+
+    def test_registro_ilegivel_e_pulado_e_os_outros_somam(self):
+        self.chamar(self.manager, 1)
+        self.manager._fechar(self.id)
+        self.chamar(self.manager, 2)
+        (self.run / 'saidas' / 'api_uso_0002.json').write_bytes(b'\x00' * 8)
+        zerar(self.root / 'conversas' / self.id / 'conversa.json')
+        with self.assertLogs('vlado.conversas', 'WARNING'):
+            _, ctx = self.abrir_de_novo()
+        self.assertEqual(ctx['meta']['custo_micro_brl'], 500_000)
+        self.assertEqual(ctx['meta']['usos_contados'], {'R001': 3})
+
+
 class ConversaFechoTest(unittest.TestCase):
     def setUp(self):
         self._pasta = tempfile.TemporaryDirectory()
@@ -227,6 +357,56 @@ class ConversaFechoTest(unittest.TestCase):
         self.assertEqual(json.loads((pasta / 'conversa.fecho.json').read_text())['estado'], 'executando')
         self.assertEqual((pasta / 'api_historico.fecho.json').read_bytes(), b'{"versao": 1}')
         self.assertTrue((self.run / 'saidas' / 'codex_fluxo_estado.fecho.json').is_file())
+
+    def test_o_fecho_da_conversa_e_o_do_fluxo_nao_se_cruzam(self):
+        """N2 (Coruja on 896375d): the conversation's closing point reads the flow's state, and the flow accepts a stage and
+        writes the state and its copy before the conversation writes the copy of what it had read. The copy on the disk
+        was the older one; the round's lock makes the flow wait, and the newest copy stays."""
+        estado = self.run / 'saidas' / 'codex_fluxo_estado.json'
+        leu, seguir = threading.Event(), threading.Event()
+        real_fecho = comum.gravar_fecho
+
+        def gravar_fecho(path, conteudo):
+            if threading.current_thread() is conversa and Path(path).name == estado.name:
+                leu.set()
+                seguir.wait(5)
+            return real_fecho(path, conteudo)
+
+        fluxo = Fluxo(self.root, self.run, {'id': self.id, 'caso': 'caso_a', 'rodada': 'R001'}, {}, instrucoes={})
+        fluxo.accepted['inventario'] = {'arquivo': 'saidas/x.md', 'sha256': '0' * 64}
+        with mock.patch.object(comum, 'gravar_fecho', gravar_fecho):
+            conversa = threading.Thread(target=self.manager._fechar, args=(self.id,))
+            conversa.start()
+            self.assertTrue(leu.wait(5))
+            etapa = threading.Thread(target=fluxo.checkpoint, kwargs={'fecho': True})
+            etapa.start()
+            etapa.join(0.5)
+            seguir.set()
+            conversa.join(5)
+            etapa.join(5)
+        copia = comum.copia_de_fecho(estado)
+        self.assertEqual(copia.read_bytes(), estado.read_bytes())
+        self.assertIn('inventario', json.loads(copia.read_text(encoding='utf-8'))['etapas'])
+
+    def test_o_fecho_leva_os_eventos_ao_disco_antes_das_copias(self):
+        """N1 (Coruja on 896375d): eventos.jsonl (the reads the resume rebuilds its references from) reaches the disk at
+        the conversation's closing point, before the copies; and at the flow's own closing point, before the state's copy
+        that says the stage was accepted."""
+        eventos = self.root / 'conversas' / self.id / 'eventos.jsonl'
+        self.manager._event(self.id, 'fonte', {'referencia': 'sintetica'})
+        with Contagem() as c:
+            self.manager._fechar(self.id)
+        self.assertEqual(c.nomes[0], 'eventos.jsonl')  # the first flush of the closing point
+        self.assertEqual(c.nomes.count('eventos.jsonl'), 1)
+        fluxo = Fluxo(self.root, self.run, {'id': self.id, 'caso': 'caso_a', 'rodada': 'R001'}, {}, instrucoes={})
+        fluxo.begin('inventario', 1)
+        ordem = []
+        real_sinc, real_fecho = comum.sincronizar, comum.gravar_fecho
+        with mock.patch.object(comum, 'sincronizar', lambda p: (ordem.append(('eventos', Path(p).name)), real_sinc(p))[1]), \
+                mock.patch.object(comum, 'gravar_fecho', lambda p, c: (ordem.append(('copia', p.name)), real_fecho(p, c))):
+            fluxo.checkpoint(fecho=True)
+        self.assertEqual(ordem, [('eventos', 'eventos.jsonl'), ('copia', 'codex_fluxo_estado.json')])
+        self.assertTrue(eventos.is_file())
 
     def test_com_a_trava_do_gerenciador_presa_o_fecho_roda_fora_dela(self):
         feito = threading.Event()
