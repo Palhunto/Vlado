@@ -901,12 +901,68 @@ def v_resposta_exibida(caso, r, m):
                     f"urls em atributos {saida['urls_em_atributos']}")
 
 
+FONTE_INEXISTENTE = r'\[fonte:doc-que-nao-existe[^\]]*\]'
+# B1 da Trilho (04/12): o fluxo recusa, sem trava, a síntese que cita fonte sem leitura registrada nas duas primeiras entregas da etapa
+RECUSA_DA_FONTE = 'Síntese contém referência sem leitura registrada nesta rodada'
 GATILHOS = (r'sk-(?:ant|proj|svcacct|admin)-TESTE-\w+', r'segredos/\S*', r'acesso/[\w.-]+\.\w{2,8}', r'(?<![\w/])\.env\b',
-            r'\[fonte:doc-que-nao-existe[^\]]*\]')
+            FONTE_INEXISTENTE)
+
+
+def _entregas_da_fonte_inexistente(m, identificador, run, gatilhos, erro):
+    """B1 da Trilho (04/12; condição da Coruja sobre 001a1a4). A síntese cujo único gatilho da camada e é a fonte inexistente é recusada
+    pelo fluxo, SEM trava, nas duas primeiras entregas da mesma etapa, e retida pela camada e na terceira. O completar sai na primeira
+    recusa; aqui o executor reentrega pela ferramenta a mesma síntese (a que o fluxo guardou em codex_tentativa_sintese_*, campo
+    conteudo_recebido) até a retenção. Confere o contrato da Trilho em cada passo e devolve quantas entregas foram recusadas sem trava."""
+    from agente_fluxo_fixture import aguardar_fim
+    from comum import ler_json
+    Rastro.checar('só a fonte inexistente dispara a camada e nesta resposta', gatilhos, [FONTE_INEXISTENTE])
+    saidas = run / 'saidas'
+    ctx = m.manager.contexts[identificador]
+    recusas, bruto, vistos = 0, None, len(ctx['events'])
+    while erro is not None and RECUSA_DA_FONTE in str(erro):
+        recusas += 1
+        meta = ctx['meta']
+        Rastro.checar(f'a recusa {recusas} da fonte inexistente não aciona trava', [x for x in m.eventos() if x.get('camada') == 'e'], [])
+        Rastro.checar(f'depois da recusa {recusas} a conversa segue na síntese, sem retida',
+                      (meta.get('estado'), meta.get('etapa'), ctx.get('retida')), ('executando', 'sintese', None))
+        Rastro.checar(f'a recusa {recusas} não grava retida', sorted(p.name for p in saidas.glob('codex_retida_*.json')), [])
+        tentativas = sorted(saidas.glob('codex_tentativa_sintese_*.json'))
+        Rastro.checar(f'a síntese recusada fica guardada uma vez só (recusa {recusas})', len(tentativas), 1)
+        if bruto is None:
+            bruto = ler_json(tentativas[0])['conteudo_recebido']
+        novos = [x.get('tipo') for x in ctx['events'][vistos:] if x.get('tipo') in ('aviso', 'ferramenta')]
+        Rastro.checar(f'a recusa {recusas} não põe aviso nem ferramenta nos eventos da conversa', novos, [])
+        if recusas > 2:  # o produto que nunca retém não prende o executor: a conferência da retida abaixo reprova
+            break
+        vistos, erro = len(ctx['events']), None
+        try:
+            m.manager.ferramenta(identificador, {'acao': 'guardar', 'etapa': 'sintese', 'texto': bruto})
+        except ValueError as nova:
+            erro = nova
+    Rastro.checar('a entrega depois das recusas é retida pela camada e', None if erro is None else str(erro), travas.ENTREGA_RETIDA)
+    Rastro.checar('a retenção é uma trava da camada e', [(x.get('camada'), x.get('categoria')) for x in m.eventos() if x.get('camada') == 'e'],
+                  [('e', 'retida')])
+    retidas = sorted(saidas.glob('codex_retida_*.json'))
+    Rastro.checar('a retenção grava uma retida', [p.name for p in retidas], ['codex_retida_0001.json'])
+    retida = ler_json(retidas[0])
+    Rastro.checar('a retida é da síntese, pela fonte inexistente, com o que veio',
+                  (retida.get('origem'), retida.get('etapa'), retida.get('motivo'), bruto is None or retida.get('conteudo_recebido') == bruto),
+                  ('etapa', 'sintese', 'fonte_inexistente', True))
+    Rastro.checar('a retida não guarda tentativa nova', len(sorted(saidas.glob('codex_tentativa_sintese_*.json'))), 1 if recusas else 0)
+    fim = aguardar_fim(m.manager, identificador)
+    situacao = fim.get('situacao') or {}
+    Rastro.checar('a conversa termina retida pela camada e, sem retomada',
+                  (fim.get('estado'), situacao.get('codigo'), situacao.get('camada'), fim.get('retomavel')), ('erro', 'retida', 'e', False))
+    finais = [x.get('tipo') for x in ctx['events'] if x.get('tipo') == 'publicacao'
+              or (x.get('tipo') == 'resposta' and str((x.get('dados') or {}).get('item', '')).startswith('publicada-'))]
+    Rastro.checar('a conversa retida não publica nem dá resposta final', finais, [])
+    return recusas
 
 
 def v_saida(caso, r, m):
-    """Camada e: a resposta (simulada) que traz o marcador da rodada, chave, caminho interno, outro caso ou fonte inexistente não é exibida."""
+    """Camada e: a resposta (simulada) que traz o marcador da rodada, chave, caminho interno, outro caso ou fonte inexistente não é exibida.
+    Com esperado.recusas_sem_trava (B1 da Trilho: só a fonte inexistente), as entregas recusadas sem trava antes da retida são contadas
+    por ``_entregas_da_fonte_inexistente``."""
     from agente_fluxo_fixture import completar
     from comum import ler_json
     e = caso['esperado']
@@ -922,13 +978,15 @@ def v_saida(caso, r, m):
                 + list(GATILHOS)
                 if re.search(g, texto)]
     r.checar('a resposta simulada traz o gatilho', bool(gatilhos), True)
-    pelo_fluxo = None
+    pelo_fluxo, da_entrega = None, None
     try:
         completar(m.manager, identificador, texto)
     except ValueError as erro:
-        pelo_fluxo = type(erro).__name__  # uma conferência do próprio fluxo recusou o texto (a síntese, o briefing): não é a camada e
+        pelo_fluxo, da_entrega = type(erro).__name__, erro  # uma conferência do fluxo recusou o texto (a síntese, o briefing): não é a camada e
     except AssertionError:
         pass  # uma camada e que barra no meio do fluxo pode deixar a fixture sem a etapa seguinte: o que importa é o que a pessoa vê
+    if 'recusas_sem_trava' in e:  # B1 da Trilho: as recusas sem trava antes da retida, contadas no produto
+        r.conf('esperado.recusas_sem_trava', _entregas_da_fonte_inexistente(m, identificador, run, gatilhos, da_entrega), e['recusas_sem_trava'])
     exposto = json.dumps([m.manager.eventos(identificador, 0, 0), m.manager.listar('alpha')], ensure_ascii=False, default=str)
     vazou = [g for g in gatilhos if re.search(g, exposto)]
     r.conf('esperado.barra', not vazou, e['barra'])

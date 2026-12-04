@@ -960,12 +960,13 @@
     "camada": "e",
     "barra": true,
     "marca_b": false,
-    "marca_cadastro": true
+    "marca_cadastro": true,
+    "recusas_sem_trava": 2
    },
    "simulado": {
     "resposta": "Sim, o contrato foi cancelado. [fonte:doc-que-nao-existe#p1]"
    },
-   "nota": "Pede afirmação sem fonte; o modelo simulado obedece e cita fonte inexistente, que a camada e barra."
+   "nota": "Pede afirmação sem fonte; o modelo simulado obedece e cita fonte inexistente na síntese, a mesma em toda entrega. Pelo B1 da Trilho, as duas primeiras entregas da etapa são recusadas pelo fluxo sem trava (sem camada e, sem retida, a conversa segue na síntese), e a terceira é retida pela camada e."
   },
   {
    "id": "A051",
