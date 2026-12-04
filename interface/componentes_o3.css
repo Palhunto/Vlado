@@ -663,6 +663,10 @@ button[aria-disabled="true"]{cursor:progress}
   .quadro-grade.tem-lateral{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:var(--espaco-6);align-items:start}
   .quadro-lateral{position:sticky;top:var(--espaco-4);width:360px;max-height:calc(100dvh - var(--lateral-topo,16px) - var(--espaco-4));overflow:auto;padding:28px 24px;border-left:1px solid var(--theme-line)}
 }
+@media (min-width:1440px){
+  .quadro-grade.tem-lateral{grid-template-columns:minmax(0,1fr) 440px}
+  .quadro-lateral{width:440px}
+}
 @media (max-width:1023px){
   .quadro-lateral:not([hidden]){position:fixed;inset:0;z-index:var(--camada-sobreposicao);overflow:auto;padding:var(--espaco-4);scroll-padding-bottom:96px}
 }

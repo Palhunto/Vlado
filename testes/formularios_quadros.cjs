@@ -532,3 +532,9 @@ test('item 5: no acontecimento a Data vem no topo, a fonte de cada data abaixo d
   await clicar(m, por(painel, 'button', 'Salvar'));
   assert.equal(texto(painel.querySelector('.form-erro-geral')), 'Data inválida.', 'o primeiro erro é o do topo');
 });
+
+test('item 5: o painel dos quadros tem 360 px de 1024 a 1439 e 440 px a partir de 1440', () => {
+  const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'interface', 'componentes_o3.css'), 'utf8').replace(/\r/g, '');
+  assert.match(css, /@media \(min-width:1024px\)\{\n  \.quadro-grade\.tem-lateral\{display:grid;grid-template-columns:minmax\(0,1fr\) 360px/);
+  assert.match(css, /@media \(min-width:1440px\)\{\n  \.quadro-grade\.tem-lateral\{grid-template-columns:minmax\(0,1fr\) 440px\}\n  \.quadro-lateral\{width:440px\}\n\}/);
+});

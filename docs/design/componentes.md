@@ -1469,7 +1469,7 @@ Sugestão da IA não é "a confirmar". "A confirmar" é o que uma pessoa marcou 
 
 ### Formulários de criar e editar dos quatro quadros
 
-**Moldura.** Em 1440, o formulário ocupa o painel da direita do quadro (360 px; [padrão](#telas-aprovadas)), no lugar do painel do item selecionado. Enquanto os quadros ficam no cartão com abas sem painel (mapa e linha do tempo), o formulário abre como uma coluna de 360 px à direita, dentro do cartão. Abaixo de 1024 px, e em 375, é uma camada de tela cheia (P12.3). No topo da camada vem "‹ Voltar" (secundário, 44 px) e o título. As ações ficam no pé fixo, que nunca cobre o campo com foco (`scroll-padding-bottom` na altura do pé, UX-19).
+**Moldura.** Em 1440, o formulário ocupa o painel da direita do quadro (440 px a partir de 1440 e 360 px de 1024 a 1439, decidido pelo Maestro em 04/12/2026; [padrão](#telas-aprovadas)), no lugar do painel do item selecionado. Com formulário ou seletor de evidência aberto, o painel não tem altura nem rolagem próprias: rola com a página, que vai ao começo dele. Enquanto os quadros ficam no cartão com abas sem painel (mapa e linha do tempo), o formulário abre como uma coluna de 360 px à direita, dentro do cartão. Abaixo de 1024 px, e em 375, é uma camada de tela cheia (P12.3). No topo da camada vem "‹ Voltar" (secundário, 44 px) e o título. As ações ficam no pé fixo, que nunca cobre o campo com foco (`scroll-padding-bottom` na altura do pé, UX-19).
 
 | Parte | Medida e token |
 |---|---|
