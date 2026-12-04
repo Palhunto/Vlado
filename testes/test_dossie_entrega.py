@@ -97,6 +97,60 @@ class TarjasTest(unittest.TestCase):
         self.assertEqual(anexo['por_tipo'], {'marcada pelo editor': 2})
         self.assertEqual([(r['tipo'], r['motivo'], r['revertida_por']) for r in anexo['revertidas']], [('email', 'E-mail institucional público.', 'Eda Editora')])
 
+    @staticmethod
+    def editor(*termos):
+        return [{'origem': 'editor', 'tipo': 'editor', 'termo': t, 'situacao': 'tarjada', 'motivo': None, 'chave': dossie_tarjas.chave_de('editor', t)}
+                for t in termos]
+
+    def tarjar(self, textos, *termos):
+        """Os ``textos`` numa afirmação de um modelo mínimo, tarjados com os ``termos`` do editor: ``(textos tarjados, anexo E)``."""
+        modelo = {'afirmacoes': [{'identificador': 'AF-sintetico-1', 'textos': list(textos)}], 'cabecalho': {}, 'anexos': {}}
+        saida, anexo = dossie_tarjas.aplicar(modelo, self.editor(*termos))
+        return saida['afirmacoes'][0]['textos'], anexo
+
+    def test_o_termo_do_editor_casa_com_o_nome_escrito_de_outro_modo(self):
+        """C5 da segunda passada da Tranca, com os casos da sonda dela (nomes fictícios): antes, cinco destes saíam com o nome, e nada avisava."""
+        import unicodedata
+        nome = 'João Exemplo Fictício'
+        casos = {'igual': (nome, nome), 'maiúsculas': (nome, nome.upper()), 'espaços e quebra de linha': (nome, 'João  Exemplo\nFictício'),
+                 'espaço que não quebra': (nome, 'João\u00a0Exemplo Fictício'), 'acentos decompostos (NFD)': (nome, unicodedata.normalize('NFD', nome)),
+                 'hífen na quebra de linha': (nome, 'João Exem-\nplo Fictício'), 'quebra de linha sem hífen': (nome, 'João Exem\nplo Fictício'),
+                 'hífen invisível': (nome, 'João Exem\u00adplo Fictício'), 'espaço de largura zero': (nome, 'João\u200b Exemplo Fictício'),
+                 'ligadura fi do PDF': ('Josefina Exemplo', 'Jose\ufb01na Exemplo'), 'o termo com acento decomposto': (unicodedata.normalize('NFD', nome), nome)}
+        # NFKC além da diferença de caixa: letras de largura total (fonte asiática no PDF), que o casefold sozinho não iguala (a ligadura fi ele iguala)
+        casos['letras de largura total'] = (nome, ''.join(chr(ord(c) + 0xFEE0) if c.isascii() and c.isalpha() else c for c in nome))
+        for caso, (termo, escrito) in casos.items():
+            with self.subTest(caso):
+                textos, anexo = self.tarjar([f'Segundo {escrito}, o contrato foi assinado.'], termo)
+                self.assertEqual(textos, ['Segundo [tarja: marcada pelo editor], o contrato foi assinado.'])
+                self.assertEqual(anexo['por_tipo'], {'marcada pelo editor': 1})
+
+    def test_o_texto_fora_do_termo_sai_byte_a_byte_como_estava(self):
+        """A forma normalizada serve só para achar: o que não é o termo não muda (nem a forma decomposta, nem os invisíveis)."""
+        import unicodedata
+        textos = [unicodedata.normalize('NFD', 'Ação de improbidade na secretaria'), '\ufb01scalização\u200b do contrato', 'Exem-\nplo de outra coisa',
+                  unicodedata.normalize('NFD', 'Antes, João Exemplo Fictício; depois, a ação.')]
+        tarjados, _ = self.tarjar(textos, 'João Exemplo Fictício')
+        self.assertEqual(tarjados[:3], textos[:3])
+        self.assertEqual(tarjados[3], unicodedata.normalize('NFD', 'Antes, ') + '[tarja: marcada pelo editor]' + unicodedata.normalize('NFD', '; depois, a ação.'))
+        # «ß» vira «ss» sem a diferença de caixa: a forma de busca fica mais longa que o texto, e o trecho tarjado ainda é o do nome
+        tarjados, _ = self.tarjar(['Na Straße Nova, João Exemplo Fictício falou.'], 'João Exemplo Fictício')
+        self.assertEqual(tarjados, ['Na Straße Nova, [tarja: marcada pelo editor] falou.'])
+
+    def test_um_termo_nao_casa_no_rotulo_de_outra_tarja_e_o_mais_longo_cobre_o_contido(self):
+        """Os termos são achados todos no texto de entrada: «editor» não tarja o rótulo «[tarja: marcada pelo editor]», e «Ana Lima» cobre o «Lima»
+        de dentro dele, que não conta de novo."""
+        textos, anexo = self.tarjar(['Ana Lima falou com o editor. Lima confirmou.'], 'Lima', 'editor', 'Ana Lima')
+        self.assertEqual(textos, ['[tarja: marcada pelo editor] falou com o [tarja: marcada pelo editor]. [tarja: marcada pelo editor] confirmou.'])
+        self.assertEqual(anexo['por_tipo'], {'marcada pelo editor': 3})
+
+    def test_ocorrencias_de_cada_termo_do_editor_contam_cada_um_por_si_e_zero_quando_nao_aparece(self):
+        modelo = {'afirmacoes': [{'identificador': 'AF-1', 'texto': 'Ana Lima falou. Lima confirmou.', 'sha256': 'Lima Lima'}],
+                  'cabecalho': {'t': 'JOSE\ufb01NA'}, 'anexos': {}}
+        termos = ('Lima', 'Ana Lima', 'Josefina', 'Beltrano Sicrano')
+        contagem = dossie_tarjas.ocorrencias_do_editor(modelo, self.editor(*termos))
+        self.assertEqual([contagem[dossie_tarjas.chave_de('editor', t)] for t in termos], [2, 1, 1, 0], 'hashes e caminhos não contam')
+
 
 class Entrega(Base):
     def setUp(self):
@@ -384,6 +438,14 @@ class DecisoesDasTarjasTest(Entrega):
         self.assertEqual(j['anexos']['tarjas']['por_tipo'].get('marcada pelo editor'), 1)
         with self.assertRaisesRegex(ValueError, 'já está tarjado'):
             self.tarja(acao='marcar', termo='mariana souza')
+
+    def test_a_lista_diz_quantas_vezes_cada_termo_do_editor_aparece_e_zero_quando_nao_aparece(self):
+        """C5: o termo que não aparece no texto não tarja nada; a lista diz 0 e a tela avisa (o nome pode estar escrito de outro modo)."""
+        self.tarja(acao='marcar', termo='Mariana Souza')
+        self.tarja(acao='marcar', termo='Beltrano Sicrano')
+        vezes = {e['termo']: e['ocorrencias'] for e in self.lista()['do_editor']}
+        self.assertGreaterEqual(vezes.pop('Mariana Souza'), 1)
+        self.assertEqual(vezes, {'Beltrano Sicrano': 0})
 
     def test_desfazer_uma_automatica_exige_motivo_e_fica_no_anexo_e_ela_pode_voltar(self):
         chave = next(a['chave'] for a in self.lista()['automaticas'] if a['tipo'] == 'email')

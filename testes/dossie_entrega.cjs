@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const {ler, montar, Erro, texto, por} = require('./dossie_apoio.cjs');
 
 const FX = Object.fromEntries(['resumo_antes_da_publicacao', 'resumo_entrega_bloqueada', 'resumo_liberado', 'resumo_fonte_protegida', 'geracoes_vazia', 'tarjas', 'tarja_marcar', 'tarja_reverter', 'tarjas_depois',
-  'gerar_entrega', 'gerar_entrega_hash_marcado', 'entregas', 'erro_entrega_sem_destinatario', 'erro_entrega_sem_publicacao'].map(n => [n, ler(n)]));
+  'gerar_entrega', 'gerar_entrega_hash_marcado', 'entregas', 'erro_entrega_sem_destinatario', 'erro_entrega_sem_publicacao', 'tarjas_termo_ausente'].map(n => [n, ler(n)]));
 const TEXTO = FX.resumo_liberado.textos[0].texto_id;
 const HEX32 = /^[0-9a-f]{32}$/;
 
@@ -107,13 +107,29 @@ test('«Revisar as tarjas»: o que foi achado, onde, desfazer com motivo, voltar
   assert.match(c.requisicao_id, HEX32);
   assert.equal(texto(d.querySelector('.dossie-tarjas-resumo')), 'Nenhuma tarja automática. Marcada por você: 1 termo.', 'a linha de resumo se atualiza com o que o servidor devolveu');
   const itens = [...d.querySelectorAll('.dossie-revisao .dossie-tarja')].map(texto);
-  assert.match(itens[0], /! Desfeita por Ana Lima: É o telefone da assessoria, público\./); assert.match(itens[1], /^Marcada por você Secretário de Obras por Ana Lima ✓ Tarjada/);
+  assert.match(itens[0], /! Desfeita por Ana Lima: É o telefone da assessoria, público\./); const vezes = FX.tarjas_depois.do_editor[0].ocorrencias; assert.ok(vezes > 0, 'o termo aparece no texto da fixture');
+  assert.ok(itens[1].startsWith(`Marcada por você Secretário de Obras ${vezes} vez(es) · por Ana Lima ✓ Tarjada`), itens[1]);
   por(d.querySelector('.dossie-tarja-desfeita'), 'Voltar a tarjar').click(); await m.esperar(10);
   assert.equal(m.de('dossie-tarja')[1].dados.acao, 'restaurar');
   const termo = campoPor(d, 'Marcar um termo para tarjar'); digitar(m, termo, 'ab'); por(d, 'Marcar').click(); await m.esperar(4);
   assert.match(texto(termo.querySelector('.dossie-erro-campo')), /^✕ O termo tem de 3 a 200 caracteres\.$/); assert.equal(m.de('dossie-tarja').length, 2);
   digitar(m, termo, '  Secretário   de Obras '); por(d, 'Marcar').click(); await m.esperar(10);
   const marcar = m.de('dossie-tarja')[2].dados; assert.equal(marcar.acao, 'marcar'); assert.equal(marcar.termo, 'Secretário de Obras');
+  assert.deepEqual(m.erros, []);
+});
+
+test('C5: o termo marcado que não aparece no texto avisa na linha, no lugar de «✓ Tarjada», e na linha de resumo', async () => {
+  const ausente = FX.tarjas_termo_ausente.do_editor.find(e => e.termo === 'Beltrano Sicrano');
+  assert.equal(ausente.ocorrencias, 0, 'o servidor diz quantas vezes cada termo aparece');
+  const m = iniciar({extras: {'dossie-tarjas': FX.tarjas_termo_ausente}}); const d = await paraEntrega(m);
+  assert.match(texto(d.querySelector('.dossie-tarjas-resumo')), /Marcadas por você: 2 termos\. Atenção: 1 termo marcado não aparece no texto\.$/);
+  por(d, 'Revisar as tarjas').click(); await m.esperar(8);
+  const linhas = [...d.querySelectorAll('.dossie-revisao .dossie-tarja')];
+  const semAchado = linhas.find(li => texto(li).includes('Beltrano Sicrano')), comAchado = linhas.find(li => texto(li).includes('Secretário de Obras'));
+  assert.match(texto(semAchado), /^Marcada por você Beltrano Sicrano 0 vez\(es\) · por Ana Lima ! Não aparece no texto do dossiê: nada foi tarjado com este termo\./);
+  assert.equal(semAchado.querySelector('.dossie-estado-ok'), null, 'sem «✓ Tarjada» para o que não tarjou nada');
+  assert.ok(semAchado.querySelector('.dossie-estado-aviso'));
+  assert.match(texto(comAchado), /✓ Tarjada/);
   assert.deepEqual(m.erros, []);
 });
 

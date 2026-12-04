@@ -95,6 +95,9 @@ class Gerar(Base):
         self.recusa('erro_entrega_sem_destinatario', lambda: self.entrega(destinatario=''))
         gravar('gerar_entrega', self.entrega())
         gravar('entregas', self.rota('dossie-entregas', {'texto_id': texto_id}))
+        # C5: um termo que não aparece no texto (a lista diz 0 vezes e a tela avisa, em vez de «✓ Tarjada»).
+        self.rota('dossie-tarja', {**self.rid(), 'texto_id': texto_id, 'acao': 'marcar', 'termo': 'Beltrano Sicrano'})
+        gravar('tarjas_termo_ausente', self.rota('dossie-tarjas', {'texto_id': texto_id}))
 
     def test_gerar_com_fonte_protegida(self):
         texto_id = self.record['id']

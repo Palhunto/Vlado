@@ -14,6 +14,7 @@ from __future__ import annotations
 from copy import deepcopy
 import hashlib
 import re
+import unicodedata
 
 import caderno
 import evidencias as ev
@@ -153,13 +154,74 @@ def _marcas(decisoes: list[dict]) -> tuple[dict, dict]:
     return editor, revertidas
 
 
-def _substituir(texto: str, editor: dict, revertidas: dict, contagem: dict, tipos: dict) -> str:
-    """O texto com as tarjas: primeiro os termos do editor, depois os padrões objetivos que ele não reverteu."""
-    for chave, termo in editor.items():
-        padrao = re.compile(r'\s+'.join(re.escape(p) for p in termo.split()), re.I)
-        texto, n = padrao.subn('[tarja: marcada pelo editor]', texto)
-        if n:
-            contagem[chave] = contagem.get(chave, 0) + n
+# C5 da segunda passada da Tranca: o termo do editor casa com o mesmo nome escrito de outro modo, como ele chega do texto de um PDF (acentos
+# decompostos, ligadura «fi» (U+FB01), hífen invisível, espaço de largura zero, palavra partida por hífen na quebra de linha). Os dois lados são comparados
+# numa forma só para achar; o que se tarja é o trecho do texto como ele está, que não muda.
+_INVISIVEIS = frozenset('\u00ad\u200b\u200c\u200d\u2060\ufeff')   # hífen invisível, largura zero (espaço, não-junção, junção), junção de palavra, BOM
+_DENTRO_DA_PALAVRA = r'-?\s*'   # entre dois caracteres de uma palavra do termo: a palavra partida na quebra de linha, com ou sem hífen
+_MARCAS = re.compile('[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]')   # acentos soltos (marcas que combinam)
+ROTULO_DO_EDITOR = '[tarja: marcada pelo editor]'
+
+
+def _forma_de_busca(texto: str) -> tuple[str, list[tuple[int, int]] | None]:
+    """``(forma, origem)``: o texto em NFKC e sem diferença de caixa, sem os invisíveis. ``origem[k]`` é o trecho ``(início, fim)`` do texto
+    de onde veio o caractere ``k`` da forma (a letra e os acentos soltos que a seguem são um trecho só); None quando é o mesmo ``k``."""
+    if _INVISIVEIS.isdisjoint(texto) and not _MARCAS.search(texto) and unicodedata.is_normalized('NFKC', texto):
+        forma = texto.casefold()
+        if len(forma) == len(texto):
+            return forma, None
+    forma, origem = [], []
+    i, n = 0, len(texto)
+    while i < n:
+        if texto[i] in _INVISIVEIS:
+            i += 1
+            continue
+        j = i + 1
+        while j < n and (unicodedata.combining(texto[j]) or texto[j] in _INVISIVEIS):
+            j += 1
+        for c in unicodedata.normalize('NFKC', ''.join(c for c in texto[i:j] if c not in _INVISIVEIS)).casefold():
+            forma.append(c)
+            origem.append((i, j))
+        i = j
+    return ''.join(forma), origem
+
+
+def _padrao_do_termo(termo: str):
+    """A expressão que acha o termo na forma de busca: as palavras com qualquer espaço entre elas (ou nenhum) e, dentro de cada palavra,
+    a quebra de linha com ou sem hífen. None para termo vazio."""
+    palavras = _forma_de_busca(termo)[0].split()
+    return re.compile(r'\s*'.join(_DENTRO_DA_PALAVRA.join(re.escape(c) for c in p) for p in palavras)) if palavras else None
+
+
+def _padroes_do_editor(editor: dict) -> list:
+    """``[(chave, expressão)]`` dos termos do editor, o de forma mais longa primeiro (cobre o trecho antes de um termo contido nele)."""
+    padroes = [(len(_forma_de_busca(termo)[0]), chave, _padrao_do_termo(termo)) for chave, termo in editor.items()]
+    return [(chave, padrao) for _, chave, padrao in sorted(padroes, key=lambda x: (-x[0], x[1])) if padrao is not None]
+
+
+def _trechos_do_editor(texto: str, padroes: list) -> list[tuple[int, int, str]]:
+    """Os trechos do texto que os termos do editor cobrem, ``[(início, fim, chave)]`` em ordem e sem sobreposição: o achado que cai num trecho
+    já coberto não conta de novo."""
+    forma, origem = _forma_de_busca(texto)
+    trechos = []
+    for chave, padrao in padroes:
+        for m in padrao.finditer(forma):
+            inicio, fim = (m.start(), m.end()) if origem is None else (origem[m.start()][0], origem[m.end() - 1][1])
+            if all(fim <= a or inicio >= b for a, b, _ in trechos):
+                trechos.append((inicio, fim, chave))
+    return sorted(trechos)
+
+
+def _substituir(texto: str, padroes: list, revertidas: dict, contagem: dict, tipos: dict) -> str:
+    """O texto com as tarjas: primeiro os termos do editor (``padroes``, de ``_padroes_do_editor``), depois os padrões objetivos que ele não
+    reverteu. Os termos são achados todos no texto de entrada, e nenhum casa dentro do rótulo de outra tarja."""
+    if padroes:
+        partes, cursor = [], 0
+        for inicio, fim, chave in _trechos_do_editor(texto, padroes):
+            partes += [texto[cursor:inicio], ROTULO_DO_EDITOR]
+            cursor = fim
+            contagem[chave] = contagem.get(chave, 0) + 1
+        texto = ''.join(partes) + texto[cursor:]
     partes, cursor = [], 0
     for inicio, fim, tipo in _achados(texto):
         chave = chave_de(tipo, texto[inicio:fim])
@@ -179,10 +241,11 @@ def aplicar(modelo: dict, decisoes: list[dict]) -> tuple[dict, dict]:
     não muda. O anexo E conta as tarjas por tipo e lista as revertidas, com o motivo; nunca traz o que foi tarjado."""
     saida = deepcopy(modelo)
     editor, revertidas = _marcas(decisoes)
+    padroes = _padroes_do_editor(editor)
     contagem: dict = {}
     tipos: dict = {}  # o tipo de cada tarja automática, visto onde ela foi aplicada
     for pai, chave, texto in list(_varrer(saida)):
-        novo = _substituir(texto, editor, revertidas, contagem, tipos)
+        novo = _substituir(texto, padroes, revertidas, contagem, tipos)
         if novo != texto:
             pai[chave] = novo
     por_chave = {d['chave']: d for d in decisoes}
@@ -310,6 +373,20 @@ def _visao(record) -> dict:
     return {'id': record['id'], 'sha256': record['sha256'], **estado, 'rotulo': TIPOS[estado['tipo']], 'por': ultimo['autor'], 'em_utc': ultimo['em_utc']}
 
 
+def ocorrencias_do_editor(modelo: dict, decisoes_do_texto) -> dict:
+    """Quantas vezes cada termo marcado pelo editor aparece no texto do modelo, cada termo por si (``{chave: n}``). Zero quer dizer que a
+    tarja não cobre nada: o nome pode estar escrito de um modo que a busca não alcança (C5), e a tela avisa."""
+    padroes = {d['chave']: _padrao_do_termo(d['termo']) for d in decisoes_do_texto if d['origem'] == 'editor' and d.get('termo')}
+    contagem = dict.fromkeys(padroes, 0)
+    vivos = [(chave, padrao) for chave, padrao in padroes.items() if padrao is not None]
+    if vivos:
+        for _, _, texto in _varrer(modelo):
+            forma = _forma_de_busca(texto)[0]
+            for chave, padrao in vivos:
+                contagem[chave] += sum(1 for _ in padrao.finditer(forma))
+    return contagem
+
+
 def listar(root, case, texto_id, modelo) -> dict:
     """``dossie-tarjas``: o que a versão de entrega tarjaria neste texto, para o editor conferir: as automáticas (com o que foi achado e onde,
     e se o editor as desfez), as que o editor marcou e quantas ocorrências cada uma cobre."""
@@ -319,7 +396,8 @@ def listar(root, case, texto_id, modelo) -> dict:
         r = registradas.get(d['chave'])
         automaticas.append({**d, 'rotulo': TIPOS[d['tipo']], 'situacao': r['situacao'] if r else 'tarjada', 'motivo': r['motivo'] if r else None,
                             'decidida_por': r['por'] if r else None})
-    editor = [{**d, 'rotulo': TIPOS['editor']} for d in registradas.values() if d['origem'] == 'editor']
+    ocorrencias = ocorrencias_do_editor(modelo, registradas.values())
+    editor = [{**d, 'rotulo': TIPOS['editor'], 'ocorrencias': ocorrencias.get(d['chave'], 0)} for d in registradas.values() if d['origem'] == 'editor']
     return {'caso': case, 'texto_id': texto_id, 'automaticas': automaticas, 'do_editor': editor, 'total': len(automaticas) + len(editor),
             'tipos_automaticos': ['cpf', 'telefone', 'email', 'endereco'],
             'aviso': 'Saem sozinhos só CPF, telefone, e-mail e endereço com CEP. O que mais identifica alguém, o editor marca aqui.'}
