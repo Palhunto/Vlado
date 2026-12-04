@@ -2018,7 +2018,12 @@ class Conversas:
             stage = args.get('etapa')
             if ctx['pipeline'].stage == 'comparacao' and stage == 'sintese':
                 stage = 'comparacao'
-            result = ctx['pipeline'].submit(stage, args.get('texto'))
+            try:
+                result = ctx['pipeline'].submit(stage, args.get('texto'))
+            except comum.RodadaAusente:  # A3 of the Tranca: the publication never creates a deleted round again
+                log.warning('A rodada %s não existe mais (apagada durante o guardar): a entrega da etapa %s foi descartada.',
+                            run.name, stage)
+                raise ValueError('A apuração não existe mais; a entrega desta etapa não foi gravada.') from None
             result['arquivo'] = str((run / result['arquivo']).relative_to(self.root))
         else:
             raise ValueError('Ação não autorizada.')

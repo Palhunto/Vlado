@@ -10,7 +10,7 @@ import comum
 from comum import dentro, escrever_json, ler_json, sha256
 from cadastrar_documentos import _atomico, _bytes
 from registros_achados import (publicar, carregar, validar, COM_BRIEFING, TITULOS_FORA_DO_BRIEFING,
-                               citado_na_lista, secao_fora_do_briefing)
+                               citado_na_lista, rodada_ausente, secao_fora_do_briefing)
 import conferencia_briefing
 import indice_achados
 import instrucoes_mesa
@@ -640,6 +640,10 @@ class Fluxo:
                     'mensagem': 'Entrega aceita. Encerre este turno. O backend iniciará a próxima etapa automaticamente.'}
         except Exception as exc:
             self.last_error = str(exc)
+            if isinstance(exc, comum.RodadaAusente):
+                raise  # deleted for good meanwhile (A3 of the Tranca): not even the state is written
+            if not self.run.is_dir():
+                raise rodada_ausente(self.run) from exc
             self.checkpoint()
             raise
 
