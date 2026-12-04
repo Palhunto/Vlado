@@ -5,6 +5,7 @@ title, a text or a name, without what is in the trash. Synthetic data, through t
 """
 import json
 from pathlib import Path
+import re
 import sys
 import unittest
 from unittest import mock
@@ -600,6 +601,52 @@ class ConversasTest(redacoes.Redacoes, unittest.TestCase):
         (pasta / 'conversa.json').write_bytes(b'{ilegivel')
         with self.assertRaises(ValueError):
             codex_apuracao.itens_da_conta(self.root, self.bia, ['alpha'])
+
+
+class ListaDaExportacaoTest(unittest.TestCase):
+    """Every module of ``scripts/`` that records which account did something answers the export (it is in
+    ``rotas_contas.MODULOS_DE_ITENS``, or in ``evidencias.QUADROS``, which ``evidencias`` answers for), or is named
+    in ``FORA`` with the reason it does not. The dossier's collections and the LAI requests came after the list was
+    first made, nobody added them, and the file went on saying it was whole: a module in neither list fails here."""
+
+    SCRIPTS = Path(__file__).resolve().parents[1] / 'scripts'
+    # How a module records the account: a collection of events, the author of a record resolved with the account,
+    # the account's id written in a record, or taken from the account to name a file or a key.
+    MARCAS = re.compile(r"""Colecao\(|\bautoria\(|conta_id|criad[oa]_por|conta\[['"]id['"]\]|conta\.get\(['"]id['"]\)""")
+    FORA = {
+        'autorizacao': 'decides who may call what; it stores nothing',
+        'exemplo': "seeds the person's example: the case is the item `apuracao` (acesso) and its conversation the item "
+                   '`conversa` (codex_apuracao); the records inside are signed by the example, not by the account',
+        'exportar_apuracao': "reads the author of a note to print it in the case's own export; it stores nothing",
+        'rotas_contas': 'the junction of the export itself',
+        'vinculo_ia': 'who changed a link is kept inside a record of the newsroom check: changing a record is not '
+                      'creating one (the Maestro, 03/12/2026: only what the account created)',
+        # Kept by account and left out of the file, though no mark above finds them: named so the reason is on record.
+        'custo': 'the monthly AI spend by account: left out of the file (the Maestro, 03/12/2026); it would be a new '
+                 'field, and the contract of accounts says it is not in',
+        'registro_acesso': 'the audit log: it is the part `acessos` of the file, not an item',
+    }
+
+    def test_todo_modulo_que_grava_a_conta_responde_ou_tem_o_motivo_de_ficar_de_fora(self):
+        marcados = {p.stem for p in self.SCRIPTS.glob('*.py')
+                    if self.MARCAS.search(p.read_text(encoding='utf-8', errors='replace'))}
+        respondem = set(rotas_contas.MODULOS_DE_ITENS) | set(evidencias.QUADROS)
+        self.assertEqual(marcados - respondem - set(self.FORA), set(),
+                         'módulo que grava a conta e não está na exportação: ponha-o em rotas_contas.MODULOS_DE_ITENS '
+                         '(com itens_da_conta, ou com a COLECAO dele) ou em FORA, com o motivo')
+        # Neither list rots: every name is a module that exists, none is in both, and a reason is a sentence.
+        self.assertEqual({nome for nome in respondem | set(self.FORA) if not (self.SCRIPTS / f'{nome}.py').is_file()}, set())
+        self.assertEqual(respondem & set(self.FORA), set())
+        self.assertTrue(all(isinstance(motivo, str) and len(motivo) > 20 for motivo in self.FORA.values()))
+        # The marks still find the modules they were written for (one of each way of recording the account).
+        self.assertTrue({'dossies', 'lai_registro', 'apuracao', 'acesso', 'rascunhos', 'rotas_documentos'} <= marcados)
+
+    def test_cada_nome_da_lista_tem_quem_responda_e_nenhum_se_repete(self):
+        self.assertEqual(len(set(rotas_contas.MODULOS_DE_ITENS)), len(rotas_contas.MODULOS_DE_ITENS))
+        for nome in rotas_contas.MODULOS_DE_ITENS:
+            self.assertTrue(callable(rotas_contas._leitor_de_itens(nome)), nome)
+        # A board of `evidencias.QUADROS` is answered by `evidencias`: never a second time on its own.
+        self.assertEqual(set(evidencias.QUADROS) & set(rotas_contas.MODULOS_DE_ITENS), set())
 
 
 if __name__ == '__main__':
