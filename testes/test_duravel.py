@@ -324,5 +324,123 @@ class ConversaDanificadaTest(unittest.TestCase):
         self.assertEqual(destino.read_bytes(), b'\x00' * 64)
 
 
+class TrocaEPermissoesTest(unittest.TestCase):
+    """(d) of viga-duravel, and the Prumo's datum: on Windows a reader that holds the destination open blocks the replacement;
+    the writer retries until a deadline (the fsync before the loop) and, when it runs out, the old file is whole and the error
+    is clear."""
+
+    def setUp(self):
+        self._pasta = tempfile.TemporaryDirectory()
+        self.addCleanup(self._pasta.cleanup)
+        self.pasta = Path(self._pasta.name)
+        self.alvo = self.pasta / 'conversa.json'
+        comum.gravar_atomico(self.alvo, b'{"n": 0}')
+
+    def test_dois_leitores_em_laco_e_o_escritor_grava_todas(self):
+        fim, erros, leituras = threading.Event(), [], [0]
+
+        def ler():
+            while not fim.is_set():
+                try:
+                    with open(self.alvo, 'rb') as stream:  # holds the file open as the screen's requests do
+                        json.loads(stream.read())
+                    leituras[0] += 1
+                except PermissionError:
+                    pass  # the reader's own retry is the leitura-em-troca's (Prumo); here the writer is the point
+                except Exception as exc:  # noqa: BLE001 - counted, then asserted
+                    erros.append(repr(exc))
+        leitores = [threading.Thread(target=ler) for _ in range(2)]
+        for leitor in leitores:
+            leitor.start()
+        try:
+            for n in range(1, 31):
+                comum.gravar_atomico(self.alvo, json.dumps({'n': n, 'texto': 'x' * 2000}).encode())
+        finally:
+            fim.set()
+            for leitor in leitores:
+                leitor.join()
+        self.assertEqual(erros, [])
+        self.assertEqual(json.loads(self.alvo.read_bytes())['n'], 30)
+        self.assertGreater(leituras[0], 30)
+        self.assertEqual(list(self.pasta.glob('tmp*')), [])
+
+    def test_o_fsync_vem_antes_do_laco_de_troca(self):
+        ordem, trocar = [], os.replace
+
+        def troca(origem, destino):
+            ordem.append('troca')
+            trocar(origem, destino)
+        with mock.patch.object(comum, '_fsync_arquivo', lambda d: ordem.append('fsync')),                 mock.patch.object(comum.os, 'replace', troca):
+            comum.gravar_atomico(self.alvo, b'{"n": 1}')
+        self.assertEqual(ordem[:2], ['fsync', 'troca'])
+
+    @unittest.skipUnless(os.name == 'nt', 'só o Windows recusa a troca de um arquivo aberto')
+    def test_esgotado_o_prazo_o_velho_fica_inteiro_e_o_erro_e_claro(self):
+        with open(self.alvo, 'rb'):  # held for the whole deadline
+            with self.assertLogs('vlado.gravacao', 'WARNING'), \
+                    self.assertRaisesRegex(PermissionError, r'não foi substituído em 0\.3 s.*versão anterior está inteira'):
+                comum.gravar_atomico(self.alvo, b'{"n": 9}', prazo=0.3)
+        self.assertEqual(json.loads(self.alvo.read_bytes()), {'n': 0})
+        self.assertEqual(list(self.pasta.glob('tmp*')), [])
+
+    def test_somente_leitura_e_recusado_e_o_velho_fica(self):
+        os.chmod(self.alvo, 0o444)
+        self.addCleanup(os.chmod, self.alvo, 0o644)
+        with self.assertRaisesRegex(PermissionError, 'somente leitura'):
+            comum.gravar_atomico(self.alvo, b'{"n": 9}')
+        self.assertEqual(json.loads(self.alvo.read_bytes()), {'n': 0})
+        self.assertEqual(list(self.pasta.glob('tmp*')), [])
+
+    @unittest.skipIf(os.name == 'nt', 'modos POSIX')
+    def test_modo_pelo_umask_e_a_regravacao_mantem_o_modo(self):
+        anterior = os.umask(0o027)
+        try:
+            comum.gravar_atomico(self.pasta / 'novo.json', b'{}')
+        finally:
+            os.umask(anterior)
+        self.assertEqual((self.pasta / 'novo.json').stat().st_mode & 0o777, 0o640)
+        os.chmod(self.alvo, 0o604)
+        comum.gravar_atomico(self.alvo, b'{"n": 1}')
+        self.assertEqual(self.alvo.stat().st_mode & 0o777, 0o604)
+
+    @unittest.skipIf(os.name == 'nt', 'dono POSIX')
+    def test_sem_permissao_de_manter_o_dono_avisa_e_grava(self):
+        estado = os.stat(self.alvo)
+        falso = os.stat_result((estado.st_mode, estado.st_ino, estado.st_dev, estado.st_nlink, estado.st_uid + 1,
+                                estado.st_gid, estado.st_size, estado.st_atime, estado.st_mtime, estado.st_ctime))
+        comum.AVISOS_SEM_FSYNC.discard('dono')
+        with mock.patch.object(comum.os, 'fchown', side_effect=PermissionError(1, 'EPERM')), \
+                self.assertLogs('vlado.gravacao', 'WARNING'):
+            descritor = os.open(self.pasta / 'outro', os.O_WRONLY | os.O_CREAT)
+            try:
+                comum._herdar_dono(descritor, falso)
+            finally:
+                os.close(descritor)
+
+    def ligar(self, link, destino):
+        try:
+            os.symlink(destino, link)
+        except (OSError, NotImplementedError) as exc:  # Windows without the privilege of creating links
+            self.skipTest(f'sem link simbólico aqui: {exc}')
+
+    def test_link_dentro_da_pasta_de_dados_e_seguido_e_para_fora_e_recusado(self):
+        dados, fora = self.pasta / 'dados', self.pasta / 'fora'
+        (dados / 'ajustes').mkdir(parents=True)
+        fora.mkdir()
+        (dados / 'config_real.json').write_bytes(b'{"v": 0}')
+        (fora / 'alheio.json').write_bytes(b'{"v": 0}')
+        self.ligar(dados / 'ajustes' / 'config.json', dados / 'config_real.json')
+        self.ligar(dados / 'ajustes' / 'segredo.json', fora / 'alheio.json')
+        with mock.patch.object(comum, '_RAIZES_DE_DADOS', {os.path.realpath(dados)}), \
+                mock.patch.dict(os.environ, {'VLADO_DADOS': ''}):
+            comum.gravar_atomico(dados / 'ajustes' / 'config.json', b'{"v": 1}')
+            self.assertTrue(os.path.islink(dados / 'ajustes' / 'config.json'))  # still a link
+            self.assertEqual((dados / 'config_real.json').read_bytes(), b'{"v": 1}')
+            with self.assertRaisesRegex(PermissionError, 'fora da pasta de dados'):
+                comum.gravar_atomico(dados / 'ajustes' / 'segredo.json', b'{"v": 1}')
+        self.assertEqual((fora / 'alheio.json').read_bytes(), b'{"v": 0}')
+        self.assertTrue(os.path.islink(dados / 'ajustes' / 'segredo.json'))
+
+
 if __name__ == '__main__':
     unittest.main()

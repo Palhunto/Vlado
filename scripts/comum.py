@@ -310,30 +310,108 @@ def afastar_danificado(path) -> Path:
     return destino
 
 
-def gravar_atomico(path, content: bytes, tentativas=40, *, classe=DURAVEL):
+# Windows refuses os.replace while a reader holds the destination open (the screen asks for the conversation and the flow's
+# state often, several requests at once). The writer retries until this deadline, with short and growing waits so it takes
+# the gaps between readings; at the end the old file is whole and the caller gets a clear PermissionError, never a silent
+# loss. The temporary file's fsync comes before this loop, never inside it.
+PRAZO_DA_TROCA = float(os.environ.get('VLADO_PRAZO_TROCA') or 5.0)
+_RAIZES_DE_DADOS = set()  # where a symbolic link may point to (``definir_raiz_de_dados``)
+
+
+def definir_raiz_de_dados(root):
+    """The data folder of this process (the Mesa's root): a symbolic link written through ``gravar_atomico`` may point
+    anywhere inside it, never outside."""
+    _RAIZES_DE_DADOS.add(os.path.realpath(root))
+
+
+def _destino_real(path: Path) -> Path:
+    """A symbolic link is followed (as ``open('w')`` did before 03/12: whoever links a configuration file keeps the link),
+    with the temporary file in the real destination's folder; a link whose destination falls outside the data folder is
+    refused. Without a data folder set (``definir_raiz_de_dados`` or VLADO_DADOS), the link's own folder is the limit."""
+    if not os.path.islink(path):
+        return path
+    real = os.path.realpath(path)
+    raizes = set(_RAIZES_DE_DADOS)
+    if os.environ.get('VLADO_DADOS', '').strip():
+        raizes.add(os.path.realpath(os.environ['VLADO_DADOS'].strip()))
+    if not raizes:
+        raizes.add(os.path.realpath(path.parent))
+    if not any(real == raiz or real.startswith(raiz.rstrip(os.sep) + os.sep) for raiz in raizes):
+        raise PermissionError(errno.EACCES, 'Link simbólico para fora da pasta de dados: gravação recusada', str(path))
+    return Path(real)
+
+
+def _temporario(pasta: Path):
+    """A new file next to the destination, created with mode 0o666 so the kernel applies the umask: the mode an ordinary
+    ``open`` would give (mkstemp gave 0600; reading the umask with os.umask changes it for the whole process)."""
+    for _ in range(100):
+        temp = pasta / f'tmp{uuid.uuid4().hex[:12]}'
+        try:
+            return temp, os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0), 0o666)
+        except FileExistsError:
+            continue
+    raise FileExistsError(errno.EEXIST, 'Sem nome livre para o arquivo temporário', str(pasta))
+
+
+def _herdar_dono(descritor, anterior):
+    """A rewrite keeps the previous file's mode and, when the process may, its owner and group (POSIX)."""
+    os.fchmod(descritor, stat.S_IMODE(anterior.st_mode))
+    if (anterior.st_uid, anterior.st_gid) != (os.geteuid(), os.getegid()):
+        try:
+            os.fchown(descritor, anterior.st_uid, anterior.st_gid)
+        except PermissionError as exc:
+            if 'dono' not in AVISOS_SEM_FSYNC:
+                AVISOS_SEM_FSYNC.add('dono')
+                log_gravacao.warning('Regravação sem permissão para manter o dono do arquivo (%s): o arquivo novo fica com o '
+                                     'dono deste processo.', exc)
+
+
+def _trocar(temp: Path, path: Path, prazo: float):
+    limite, espera = time.monotonic() + prazo, 0.001
+    while True:
+        try:
+            os.replace(temp, path)
+            return
+        except PermissionError as exc:
+            # Only Windows refuses for a moment (a reader, an antivirus); on POSIX a refusal is the folder's permission.
+            if os.name != 'nt' or time.monotonic() >= limite or os.path.isdir(path):
+                log_gravacao.warning('%s não foi substituído: %s', path, exc)
+                raise PermissionError(exc.errno, f'{path.name} não foi substituído em {prazo:g} s: outro processo o mantém '
+                                      'aberto ou a pasta não permite; a versão anterior está inteira', str(path)) from exc
+            time.sleep(espera)
+            espera = min(espera * 2, 0.025)
+
+
+def gravar_atomico(path, content: bytes, tentativas=None, *, classe=DURAVEL, prazo=None):
     """Publish a file without exposing a partial one. DURAVEL (the default): a power loss leaves the old file or the new one
     whole, the data on the disk before the name points to it (the 03/12 power loss left files of the right size with only
     zero bytes, the rename journaled and the data still in the cache). CORRENTE and NOVO: no fsync (see the classes above);
-    NOVO is flushed by the next ``fechar`` of its folder."""
-    path = Path(path)
-    stream = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
-    temp = Path(stream.name)
+    NOVO is flushed by the next ``fechar`` of its folder.
+
+    Permissions (d of viga-duravel): a new file has the mode an ordinary ``open`` gives (umask); a rewrite keeps the
+    previous file's mode and tries its owner; a file without write permission for its owner is refused, the old one left
+    as it is; a symbolic link is followed inside the data folder (``_destino_real``). The replacement is retried until
+    ``prazo`` seconds (PRAZO_DA_TROCA; ``tentativas``, from before, counts 25 ms each)."""
+    if prazo is None:
+        prazo = PRAZO_DA_TROCA if tentativas is None else max(1, tentativas) * 0.025
+    path = _destino_real(Path(path))
     try:
-        with stream:
+        anterior = os.stat(path)
+    except FileNotFoundError:
+        anterior = None
+    if anterior is not None and stat.S_ISREG(anterior.st_mode) and not anterior.st_mode & stat.S_IWUSR:
+        raise PermissionError(errno.EACCES, 'Arquivo somente leitura: gravação recusada; a versão anterior está inteira',
+                              str(path))
+    temp, descritor = _temporario(path.parent)
+    try:
+        with os.fdopen(descritor, 'wb') as stream:
             stream.write(content)
             stream.flush()
+            if anterior is not None and os.name != 'nt':
+                _herdar_dono(stream.fileno(), anterior)
             if classe == DURAVEL:
-                _fsync_arquivo(stream.fileno())
-        # Windows refuses os.replace while another writer or an antivirus scan holds the
-        # destination for a moment; retry briefly instead of failing the whole operation.
-        for tentativa in range(max(1, tentativas)):
-            try:
-                os.replace(temp, path)
-                break
-            except PermissionError:
-                if tentativa >= tentativas - 1:
-                    raise
-                time.sleep(0.025)
+                _fsync_arquivo(stream.fileno())  # before the replacement loop, never inside it
+        _trocar(temp, path, prazo)
     finally:
         temp.unlink(missing_ok=True)
     if classe == DURAVEL:
