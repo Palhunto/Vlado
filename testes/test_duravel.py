@@ -178,6 +178,26 @@ class FluxoTest(unittest.TestCase):
         self.assertEqual(novo.accepted, {})
 
 
+class CopiaOcupadaTest(unittest.TestCase):
+    def test_copia_de_fecho_ocupada_nao_vira_danificado(self):
+        """The copy being replaced (Windows) when the file itself is damaged: PermissionError, never Danificado, which
+        would make Fluxo.restaurar start the round over from nothing."""
+        with tempfile.TemporaryDirectory() as pasta:
+            arquivo = Path(pasta) / 'estado_fluxo.json'
+            comum.gravar_fecho(arquivo, b'{"etapa": 3}')
+            arquivo.write_bytes(b'\x00' * 16)
+            ler = comum._ler_bytes
+
+            def ocupada(caminho):
+                if Path(caminho) == comum.copia_de_fecho(arquivo):
+                    raise PermissionError(13, 'em troca', str(caminho))
+                return ler(caminho)
+            with mock.patch.object(comum, '_ler_bytes', ocupada), self.assertRaises(PermissionError) as erro:
+                comum.ler_corrente(arquivo)
+            self.assertNotIsInstance(erro.exception, comum.Danificado)
+            self.assertEqual(comum.ler_corrente(arquivo)[0], {'etapa': 3})  # free again: read from the copy
+
+
 class ConversaFechoTest(unittest.TestCase):
     def setUp(self):
         self._pasta = tempfile.TemporaryDirectory()

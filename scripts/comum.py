@@ -319,6 +319,10 @@ def ler_corrente(path, valido=lambda dados: isinstance(dados, dict)):
     copia = copia_de_fecho(path)
     try:
         dados = json.loads(_ler_bytes(copia).decode('utf-8-sig'))
+    except PermissionError:
+        # The copy being replaced right now (Windows), past the reading's retries: not damaged, only busy. Raised as it
+        # is, so no caller takes it for Danificado (Fluxo.restaurar would start the round over from nothing).
+        raise
     except (OSError, ValueError) as exc:
         raise Danificado(f'{Path(path).name}: {defeito}; sem cópia de fecho legível ({type(exc).__name__}).') from exc
     if not valido(dados):
