@@ -513,3 +513,20 @@ test('todo texto de interface de redacao.js tem tradução, e o dicionário não
   const repetidas = chaves.filter((c, i) => chaves.indexOf(c) !== i);
   assert.deepEqual(repetidas.filter(c => literais.has(JSON.parse(c))), [], 'nenhuma chave da fase 08 repetida');
 });
+
+test('«Preparar pergunta» e «Registrar resposta recebida» levam o foco ao primeiro campo do formulário que abrem e rolam até ele; fechar não rola', async () => {
+  const f = await abrir();
+  const painel = await f.montar('entrevistas');
+  for (const rotulo of ['Preparar pergunta', 'Registrar resposta recebida']) {
+    const botao = [...painel.querySelectorAll('button[aria-expanded]')].find(b => b.textContent === rotulo);
+    const form = botao.parentElement.querySelector('form.redacao-form');
+    const rolagens = []; form.scrollIntoView = opcoes => rolagens.push(opcoes);
+    botao.click(); await f.mesa.esperar(2);
+    assert.equal(form.hidden, false, rotulo);
+    assert.equal(f.mesa.doc.activeElement, form.querySelector('select'), `${rotulo}: o foco vai ao primeiro campo`);
+    assert.equal(JSON.stringify(rolagens), JSON.stringify([{block: 'nearest'}]), rotulo);
+    botao.click(); await f.mesa.esperar(2);
+    assert.equal(form.hidden, true);
+    assert.equal(rolagens.length, 1, 'fechar não rola');
+  }
+});
