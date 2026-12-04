@@ -87,11 +87,42 @@ async function escolhaDuranteOPreparo(browser) {
   await ctx.close();
 }
 
+// Quem já usava a Mesa ("dispensado"): nada é criado, trocado nem aberto; a Ajuda oferece as duas coisas, e "Ver o tour" cria o exemplo e o abre.
+async function quemJaUsava(browser) {
+  const ctx = await contexto(browser, {width: 1440, height: 900}, 'light');
+  const page = await ctx.newPage();
+  const erros = []; let criacoes = 0;
+  page.on('pageerror', erro => erros.push(erro.message));
+  page.on('request', pedido => { if (pedido.url().endsWith('/api/exemplo-criar')) criacoes += 1; });
+  await page.goto(`${args.origem}/entrar`);
+  await page.fill('#entrar-login', args.login);
+  await page.fill('#entrar-senha', args.senha);
+  await Promise.all([page.waitForURL(url => url.pathname === '/' || url.pathname === '/index.html'), page.click('#entrar-enviar')]);
+  await page.waitForFunction(() => window.PrimeiroUso?.estado?.()?.exemplo?.estado === 'dispensado', null, {timeout: LIMITE});
+  await page.waitForTimeout(1500);
+  assert.equal(criacoes, 0, 'nada é criado sozinho');
+  assert.equal(await balao(page).count(), 0, 'o tour não abre');
+  assert.doesNotMatch(await page.evaluate(() => window.contextoCaso()), /^exemplo_/);
+  await page.click('#mesa-ajuda'); await page.waitForSelector('#mesa-ajuda-menu');
+  assert.deepEqual(await page.locator('#mesa-ajuda-menu [role=menuitem]').allTextContents(), ['Criar a apuração de exemplo', 'Ver o tour']);
+  await page.click('#mesa-ajuda-menu [role=menuitem]:text-is("Ver o tour")');
+  await esperarPasso(page, 1, '#contexto-exemplo');
+  assert.equal(criacoes, 1);
+  assert.equal(await page.evaluate(() => window.contextoCaso()), await page.evaluate(() => window.PrimeiroUso.estado().exemplo.caso), 'o tour abre dentro do exemplo');
+  await page.keyboard.press('Escape'); await page.waitForSelector('.tour-balao', {state: 'detached'});
+  await page.waitForFunction(() => window.PrimeiroUso.estado().tour === 'pulado', null, {timeout: LIMITE});
+  await page.reload(); await page.waitForFunction(() => window.PrimeiroUso?.estado?.()?.exemplo?.estado === 'pronto', null, {timeout: LIMITE});
+  await page.waitForTimeout(800); assert.equal(await balao(page).count(), 0);
+  assert.deepEqual(erros, [], 'sem erro de script na página');
+  await ctx.close();
+}
+
 (async () => {
   const browser = await chromium.launch();
   const resultado = {};
   try {
     if (args.escolha) { await escolhaDuranteOPreparo(browser); console.log(JSON.stringify({escolha: 'ok'})); return; }
+    if (args.dispensado) { await quemJaUsava(browser); console.log(JSON.stringify({dispensado: 'ok'})); return; }
     for (const [rotuloTela, tela] of [['1440', {width: 1440, height: 900}], ['375', {width: 375, height: 812}]]) {
       const tema = 'light', marca = `${rotuloTela}-${tema}`;
       const ctx = await contexto(browser, tela, tema);

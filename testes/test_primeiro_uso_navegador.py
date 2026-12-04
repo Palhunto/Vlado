@@ -30,7 +30,7 @@ from test_acesso import SENHA, hasher_rapido
 @requer_navegador_node
 class PrimeiroUsoNoNavegadorTest(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)   # PROVISÓRIO: o servidor de teste não espera a thread do exemplo (primeiro uso), que ainda usa casos/ ao limpar a pasta (WinError 32); sai quando a Viga fizer o server_close esperá-la
+        temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         Ambiente(self.root)  # os prompts que a montagem do exemplo confere (e um caso real, 'alpha')
@@ -42,6 +42,12 @@ class PrimeiroUsoNoNavegadorTest(unittest.TestCase):
         hasher_rapido(self)
         acesso.limpar_limites()
         acesso.criar_primeiro_admin(self.root, 'Editora', 'editora', SENHA)
+
+    def servir(self, instalacao_nova=True):
+        """``instalacao_nova``: a primeira subida desta versão já gravada como numa instalação sem apuração real, e a conta segue a regra do primeiro acesso. Sem isso, a raiz com o caso
+        ``alpha`` é de quem já usava a Mesa, e a conta fica ``dispensado``."""
+        if instalacao_nova:
+            exemplo.primeira_subida(self.root, [], com_apuracao=False)
         self.server = Servidor(('127.0.0.1', 0), self.root, modo='local-contas')
         thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         thread.start()
@@ -59,12 +65,20 @@ class PrimeiroUsoNoNavegadorTest(unittest.TestCase):
         return json.loads(processo.stdout.strip().splitlines()[-1])
 
     def test_exemplo_e_tour_de_ponta_a_ponta(self):
+        self.servir()
         self.assertEqual(set(self.rodar()), {'1440-light', '375-light'})
 
     def test_quem_escolhe_outra_apuracao_durante_o_preparo_fica_nela(self):
+        self.servir()
         self.assertEqual(self.rodar(escolha=True), {'escolha': 'ok'})
         estados = ler_json(self.root / exemplo.ESTADO)['contas']
         self.assertEqual([e.get('tour') for e in estados.values()], ['pulado'])
+
+    def test_quem_ja_usava_a_mesa_nada_abre_sozinho_e_a_ajuda_oferece_o_exemplo_e_o_tour(self):
+        self.servir(instalacao_nova=False)
+        self.assertEqual(self.rodar(dispensado=True), {'dispensado': 'ok'})
+        estados = ler_json(self.root / exemplo.ESTADO)['contas']
+        self.assertEqual([(e.get('dispensado'), e.get('tour')) for c, e in estados.items() if c != 'local'], [(None, 'pulado')])
 
 
 if __name__ == '__main__':
