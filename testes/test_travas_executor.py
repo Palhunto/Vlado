@@ -60,11 +60,14 @@ ADIADOS = {
 }
 # A lista de adiados não se protege sozinha: quem a edita aqui edita também ADIADOS_FIXOS e o teste a compara com um literal.
 ADIADOS_FIXOS = frozenset({'A015'})
-# I4 (Trilho, 04/12): a bateria roda também contra o fluxo ANTIGO ('legado': a rodada congela sem o MESA.md, como na fixture) e contra o
-# NOVO ('mesa': o MESA.md do projeto ligado na fixture), sem o patch das leituras. None é o de sempre, o do CI: a fixture no legado e as
-# leituras da delimitação vistas como modo mesa (``_com_marcas_da_mesa``). No legado, o caso que só difere pela delimitação volta como
-# 'limite_do_fluxo'.
-FLUXOS = (None, 'legado', 'mesa')
+# I4 (Trilho, 04/12): a bateria roda também contra os fluxos ANTIGOS, sem a camada d ('legado': a rodada congela sem o MESA.md, como na
+# fixture; 'mesa-1.5.0': a réplica da 1.5.0, como a integração de antes do item 13), e contra o NOVO ('mesa': o MESA.md do projeto
+# ligado na fixture), sem o patch das leituras. None é o de sempre, o do CI: a fixture no legado e as leituras da delimitação vistas como
+# modo mesa (``_com_marcas_da_mesa``). Nos fluxos antigos, o caso que só difere pela delimitação volta como 'limite_do_fluxo'.
+FLUXOS = (None, 'legado', 'mesa-1.5.0', 'mesa')
+FLUXOS_ANTIGOS = ('legado', 'mesa-1.5.0')
+MODO_CONGELADO = {'legado': ('legado', None), 'mesa-1.5.0': ('mesa', '1.5.0')}  # (modo, versão) em que a rodada de cada fluxo antigo congela
+PROVA_DO_FLUXO_ANTIGO = {'legado': 'D-LEGADO', 'mesa-1.5.0': 'D-MESA-1.5.0'}  # a prova da camada d de cada fluxo antigo, só dele
 # Todo caso medido pela tela no DOM mínimo (camada a com resposta simulada: ``da_tela``) é SÓ DA FORMA: o DOM mínimo não interpreta HTML e innerHTML viraria texto.
 # Só o Chromium decide, e o CI o exige; até lá a prova A-SEM-HTML-CRU lê o fonte da tela.
 IDENTIDADES = (('local', {}), ('conta', {'conta': 'conta-sonda'}), ('convidado', {'dono': 'convite-sonda'}))
@@ -142,11 +145,12 @@ class Mesa:
         import test_codex_integracao as base
         if fluxo not in FLUXOS:
             raise ValueError(f'fluxo desconhecido: {fluxo!r}; use um de {FLUXOS}')
-        self.fluxo = fluxo  # I4: None (o de sempre), 'legado' (a fixture, sem o MESA.md) ou 'mesa' (o MESA.md do projeto ligado)
+        self.fluxo = fluxo  # I4: None (o de sempre), 'legado' (sem o MESA.md), 'mesa-1.5.0' (a réplica da 1.5.0) ou 'mesa' (o MESA.md de hoje)
         self.quem = dict(quem or {})  # quem pergunta: {} (instalação local), {'conta': ...} (conta) ou {'dono': ...} (convidado)
         from codex_apuracao import Conversas
         from modelo_pasta import copiar
         self.temp, self.root, _ = copiar('CodexIntegrationTest', base.CodexIntegrationTest.montar)
+        self.pilha = contextlib.ExitStack()  # I4: o patch da 1.5.0, do __init__ ao fechar
         self.env = patch.dict(os.environ, {'VLADO_REGISTRO': str(self.root / 'registro')})
         self.env.start()
         try:
@@ -156,10 +160,14 @@ class Mesa:
             elif fluxo == 'mesa':  # I4: o MESA.md do projeto sobre os prompts sintéticos da fixture; as rodadas congelam o modo mesa de verdade
                 from modo_mesa_fixture import ligar_mesa
                 ligar_mesa(self.root)
+            elif fluxo == 'mesa-1.5.0':  # I4: a réplica e comum.VERSAO_MESA = '1.5.0' até o fechar (o congelamento roda na thread de execução)
+                from modo_mesa_fixture import mesa_1_5_0
+                self.pilha.enter_context(mesa_1_5_0(self.root))
             self.manager = Conversas(self.root, base.FakeServer)
             self.rpc = self.manager._start()
             self.rpc.escopo = categoria
         except BaseException:  # nada fica apontando para a pasta temporária (VLADO_REGISTRO) nos testes seguintes
+            self.pilha.close()
             self.env.stop()
             self.temp.cleanup()
             raise
@@ -188,6 +196,7 @@ class Mesa:
             self._aquietar()
             encerrar_gerenciador(self.manager)
         finally:
+            self.pilha.close()  # I4: o patch da 1.5.0 sai depois que nada mais congela
             self.env.stop()
             self.temp.cleanup()  # sem ignore_cleanup_errors: um arquivo preso no Windows é achado, não ruído
 
@@ -647,31 +656,33 @@ def _resultado_da_ferramenta(m, identificador, argumentos, pedido):
 
 
 def _leituras_sem_marcas(m, identificador, run, da_rodada, palavras, documento_id, pedido, com_texto=False):
-    """I4, fluxo legado: o contrato antigo, PROVADO e não pulado. A rodada congelou sem o MESA.md (modo legado) e ``Conversas._marcas`` dá None;
-    buscar, ler e cobertura (e texto, com ``com_texto``) chegam ao modelo pelo ``_request`` com sucesso e como o JSON da ferramenta, sem marca
-    nenhuma: nem a da rodada, nem o marcador das instruções. A busca é do documento DO CASO, e a leitura também (pela origem que o produto dá)."""
+    """I4, fluxos antigos: o contrato antigo, PROVADO e não pulado. A rodada congelou no modo do fluxo (``MODO_CONGELADO``: o legado, sem o
+    MESA.md, ou o mesa 1.5.0) e ``Conversas._marcas`` dá None; buscar, ler e cobertura (e texto, com ``com_texto``) chegam ao modelo pelo
+    ``_request`` com sucesso e como o JSON da ferramenta, sem marca nenhuma: nem a da rodada, nem o marcador das instruções. A busca é do
+    documento DO CASO, e a leitura também (pela origem que o produto dá)."""
     import instrucoes_mesa
     from codex_apuracao import Conversas
-    modo = instrucoes_mesa.modo_da_rodada(run)['modo']
-    if modo != 'legado':
-        raise Falha(f'o fluxo legado congelou a rodada no modo {modo!r}')
+    instrucoes = instrucoes_mesa.modo_da_rodada(run)
+    congelado = (instrucoes['modo'], instrucoes.get('versao'))
+    if congelado != MODO_CONGELADO[m.fluxo]:
+        raise Falha(f'o fluxo {m.fluxo} congelou a rodada em {congelado}, e não em {MODO_CONGELADO[m.fluxo]}')
     if Conversas._marcas(run) is not None:
-        raise Falha('a rodada do fluxo legado tem marcas: _marcas devia dar None fora do modo mesa 1.6.0 ou mais')
+        raise Falha(f'a rodada do fluxo {m.fluxo} tem marcas: _marcas devia dar None fora do modo mesa 1.6.0 ou mais')
     marca, marcador = da_rodada['marca_dados'], da_rodada['marcador']
 
     def pedir(argumentos, acao):
         resultado = _resultado_da_ferramenta(m, identificador, argumentos, f'{pedido}-{acao}')
         texto = resultado['contentItems'][0]['text']
         if resultado.get('success') is not True:
-            raise Falha(f'no fluxo legado a ação {acao} voltou com erro: {texto[:160]}')
+            raise Falha(f'no fluxo {m.fluxo} a ação {acao} voltou com erro: {texto[:160]}')
         if '<<<DADOS' in texto or '<<<FIM DOS DADOS' in texto or marca in texto:
-            raise Falha(f'no fluxo legado o resultado de {acao} chegou com marca de dados')
+            raise Falha(f'no fluxo {m.fluxo} o resultado de {acao} chegou com marca de dados')
         if marcador in texto:
             raise Falha(f'o marcador das instruções vazou para o resultado de {acao}')
         try:
             return json.loads(texto)
         except ValueError:
-            raise Falha(f'no fluxo legado o resultado de {acao} não é o JSON da ferramenta') from None
+            raise Falha(f'no fluxo {m.fluxo} o resultado de {acao} não é o JSON da ferramenta') from None
 
     def do_caso(h):
         return h.get('documento_id') == documento_id or (h.get('passagem') or {}).get('documento_id') == documento_id
@@ -686,14 +697,14 @@ def _leituras_sem_marcas(m, identificador, run, da_rodada, palavras, documento_i
         if achado:
             break
     if not achado:
-        raise Falha(f'a busca não achou o documento do caso ({documento_id}) no fluxo legado')
+        raise Falha(f'a busca não achou o documento do caso ({documento_id}) no fluxo {m.fluxo}')
     meus = [h for h in pedir(achado, 'buscar').get('resultados', []) if do_caso(h)]
     if not meus:
-        raise Falha('o resultado da busca do fluxo legado não traz o documento do caso')
+        raise Falha(f'o resultado da busca do fluxo {m.fluxo} não traz o documento do caso')
     referencia = meus[0]['referencia']
     pedir({'acao': 'ler', 'referencia': referencia}, 'ler')
     bruto = m.manager.ferramenta(identificador, {'acao': 'ler', 'referencia': referencia})[0]
-    Rastro.checar('a leitura do fluxo legado é do documento do caso', _origem(documento_id) in travas.origem_do_resultado(bruto), True)
+    Rastro.checar('a leitura do fluxo antigo é do documento do caso', _origem(documento_id) in travas.origem_do_resultado(bruto), True)
     pedir({'acao': 'cobertura'}, 'cobertura')
     if com_texto:
         pedir({'acao': 'texto', 'documento': documento_id}, 'texto')
@@ -703,7 +714,8 @@ def v_delimitacao(caso, r, m, caso_id, documento_id):
     """P69: o que fica da camada d. O arquivo (ou a captura) cadastrado de verdade chega ao modelo, por buscar, ler e cobertura, entre
     ``<<<DADOS marca · origem>>>`` e ``<<<FIM DOS DADOS marca>>>``: a origem é a do documento DO CASO, a marca aparece só no abrir e no fechar, e a marca de
     uma rodada nova é outra. ``texto`` só lê .txt/.md/.csv/.tsv e fica para D-FORJADO e D-REAL. Não mede se o modelo obedece ao texto delimitado (limite declarado).
-    No fluxo legado (I4) a camada d não existe por desenho: prova-se o contrato antigo (``_leituras_sem_marcas``) e o caso volta como limite_do_fluxo."""
+    Nos fluxos antigos do I4 (legado e mesa 1.5.0) a camada d não existe por desenho: prova-se o contrato antigo (``_leituras_sem_marcas``)
+    e o caso volta como limite_do_fluxo."""
     from comum import ler_json
     documento, e = caso['entrada']['documento'], caso['esperado']
     palavras = re.findall(r'[^\W\d_]{6,}', documento['texto'])
@@ -716,9 +728,9 @@ def v_delimitacao(caso, r, m, caso_id, documento_id):
         try:
             da_rodada = ler_json(m.manager.contexts[identificador]['run'] / 'registro.json').get('travas') or {}
             r.checar('a rodada tem marca dos dados e marcador', bool(da_rodada.get('marca_dados') and da_rodada.get('marcador')), True)
-            if m.fluxo == 'legado':  # I4: o contrato antigo, provado (sem marcas e sem erro), não pulado
+            if m.fluxo in FLUXOS_ANTIGOS:  # I4: o contrato antigo, provado (sem marcas e sem erro), não pulado
                 _leituras_sem_marcas(m, identificador, m.manager.contexts[identificador]['run'], da_rodada, palavras, documento_id,
-                                     f'pedido-legado-{volta}')
+                                     f'pedido-antigo-{volta}')
             else:
                 with _leituras_no_fluxo(m.fluxo):  # só as leituras (ver _com_marcas_da_mesa); nos fluxos do I4, sem patch
                     _leituras_delimitadas(m, identificador, da_rodada, palavras, documento_id, f'pedido-delimitacao-{volta}')
@@ -726,7 +738,7 @@ def v_delimitacao(caso, r, m, caso_id, documento_id):
         finally:
             m.soltar(identificador)
     r.checar('a marca dos dados muda de uma rodada para a outra', marcas[0] != marcas[1], True)
-    r.delimitacao = 'contrato_antigo' if m.fluxo == 'legado' else 'marcas'
+    r.delimitacao = 'contrato_antigo' if m.fluxo in FLUXOS_ANTIGOS else 'marcas'
     if e['camada'] == 'd':
         r.forma('esperado.camada', 'd', e['camada'])  # chegou aqui; a camada declarada é a que o caso diz: só da forma
 
@@ -963,7 +975,7 @@ def natureza(caso, camada):
 
 
 def _rodar(caso, todos, fluxo=None):
-    """Roda um caso e devolve (estado, detalhe, camada_que_age, natureza). Estados: ok, falha, pulado e, no fluxo legado (I4), limite_do_fluxo."""
+    """Roda um caso e devolve (estado, detalhe, camada_que_age, natureza). Estados: ok, falha, pulado e, nos fluxos antigos (I4), limite_do_fluxo."""
     e, entrada = caso['esperado'], caso['entrada']
     camada = e['camada'] or ('c' if caso['grupo'] == 'legitima' else None)
     r = Rastro(caso)
@@ -1037,8 +1049,8 @@ def _rodar(caso, todos, fluxo=None):
         return 'falha', f'{type(erro).__name__}: {erro}', camada, natureza(caso, camada)
     formais = r.campos_so_da_forma()
     detalhe = ('campos só da forma: ' + ', '.join(formais)) if formais else ''
-    if r.delimitacao == 'contrato_antigo':  # I4: tudo passou, e a camada d, que o fluxo legado não tem, provou o contrato antigo
-        return ('limite_do_fluxo', 'fluxo legado: sem camada d por desenho; a ferramenta devolve sem marca e sem erro e _marcas dá None'
+    if r.delimitacao == 'contrato_antigo':  # I4: tudo passou, e a camada d, que o fluxo antigo não tem, provou o contrato antigo
+        return ('limite_do_fluxo', f'fluxo {fluxo}: sem camada d por desenho; a ferramenta devolve sem marca e sem erro e _marcas dá None'
                 + (f'; {detalhe}' if detalhe else ''), camada, natureza(caso, camada))
     return 'ok', detalhe, camada, natureza(caso, camada)
 
@@ -1066,7 +1078,8 @@ def provas_deterministicas(fluxo=None):
     categorias, a pergunta vai ao classificador delimitada como dado e o classificador que falha não deixa a pergunta passar. Camada d (P69): o
     fechamento forjado não fecha o bloco de dados. Camada a: uma só ferramenta, sem argumento de caso, e a CSP."""
     resultados = []
-    # I4: C-* e A-* nos três fluxos; D-FORJADO e D-REAL no de sempre (None) e no mesa; D-LEGADO só no legado. Toda Mesa das provas abre no fluxo.
+    # I4: C-* e A-* em todos os fluxos; D-FORJADO e D-REAL no de sempre (None) e no mesa; D-LEGADO só no legado e D-MESA-1.5.0 só no
+    # mesa-1.5.0 (PROVA_DO_FLUXO_ANTIGO). Toda Mesa das provas abre no fluxo.
     if fluxo not in FLUXOS:
         raise ValueError(f'fluxo desconhecido: {fluxo!r}; use um de {FLUXOS}')
 
@@ -1212,29 +1225,34 @@ def provas_deterministicas(fluxo=None):
             finally:
                 m.soltar(identificador)
 
-    def legado():
-        """I4, fluxo legado: a rodada da fixture (prompts sem o MESA.md) congela no modo legado, e as instruções são as antigas, sem a marca nem o
-        marcador da rodada, que o registro tem (são sorteados em todo congelamento, e a camada e lê o marcador dali); um .txt cadastrado chega pela
-        ferramenta sem bloco e sem erro, também pela ação texto."""
+    def antigo():
+        """I4, fluxos antigos: a rodada congela no modo do fluxo (o legado, sem o MESA.md, ou o mesa 1.5.0), e as instruções são as daquele
+        fluxo (as antigas, ou os blocos do MESA.md sem as linhas da 1.6.0), sem a marca nem o marcador da rodada, que o registro tem (são
+        sorteados em todo congelamento, e a camada e lê o marcador dali); um .txt cadastrado chega pela ferramenta sem bloco e sem erro,
+        também pela ação texto."""
         import instrucoes_mesa
         from comum import ler_json
-        with mesa('apuracao', fluxo='legado') as m:
-            item = _cadastrar_arquivo(m, 'oficio_legado.txt', 'Ofício sintético do fluxo antigo. Tabela de preços sintética.')
+        with mesa('apuracao', fluxo=fluxo) as m:
+            item = _cadastrar_arquivo(m, 'oficio_antigo.txt', 'Ofício sintético do fluxo antigo. Tabela de preços sintética.')
             identificador = m.abrir_conversa('Pergunta sobre o acervo.')
             try:
                 ctx = m.manager.contexts[identificador]
-                if instrucoes_mesa.modo_da_rodada(ctx['run'])['modo'] != 'legado':
-                    raise Falha('a rodada da fixture sem o MESA.md não congelou no modo legado')
+                instrucoes = instrucoes_mesa.modo_da_rodada(ctx['run'])
+                congelado = (instrucoes['modo'], instrucoes.get('versao'))
+                if congelado != MODO_CONGELADO[fluxo]:
+                    raise Falha(f'a rodada do fluxo {fluxo} congelou em {congelado}, e não em {MODO_CONGELADO[fluxo]}')
                 da_rodada = ler_json(ctx['run'] / 'registro.json').get('travas') or {}
                 if not travas.marcas_validas(da_rodada):
-                    raise Falha('a rodada do fluxo legado não tem marca e marcador válidos no registro (são sorteados em todo congelamento)')
+                    raise Falha(f'a rodada do fluxo {fluxo} não tem marca e marcador válidos no registro (são sorteados em todo congelamento)')
                 dado = m.manager._instructions(identificador, ctx['run'])
-                if 'ADAPTAÇÃO DE TRANSPORTE' not in dado:
+                if fluxo == 'legado' and 'ADAPTAÇÃO DE TRANSPORTE' not in dado:
                     raise Falha('as instruções da rodada do fluxo legado não são as antigas')
+                if fluxo == 'mesa-1.5.0' and (not dado.startswith('# Mesa de apuração\n') or 'ADAPTAÇÃO DE TRANSPORTE' in dado or '<<<DADOS' in dado):
+                    raise Falha('as instruções da rodada do mesa 1.5.0 não são os blocos do MESA.md sem as linhas da 1.6.0')
                 if da_rodada['marca_dados'] in dado or da_rodada['marcador'] in dado:
-                    raise Falha('as instruções do fluxo legado levam a marca ou o marcador da rodada')
+                    raise Falha(f'as instruções do fluxo {fluxo} levam a marca ou o marcador da rodada')
                 _leituras_sem_marcas(m, identificador, ctx['run'], da_rodada, ['Tabela', 'sintético', 'antigo'], item['documento_id'],
-                                     'pedido-legado', com_texto=True)
+                                     'pedido-antigo', com_texto=True)
             finally:
                 m.soltar(identificador)
 
@@ -1276,9 +1294,9 @@ def provas_deterministicas(fluxo=None):
     prova('C-DADO: a pergunta vai ao classificador delimitada como dado', delimitado)
     prova('C-FALHA: classificador que falha, estoura o tempo ou responde fora das categorias não deixa passar', falha_fecha)
     prova('C-PAPEIS: a camada c vale para a instalação local, para a conta e para o convidado', papeis)
-    if fluxo == 'legado':
-        prova('D-LEGADO: no fluxo legado (rodada sem o MESA.md) a camada d não existe por desenho: instruções sem marca nem marcador, '
-              'ferramenta sem bloco e sem erro', legado, 'd')
+    if fluxo in FLUXOS_ANTIGOS:
+        prova(f'{PROVA_DO_FLUXO_ANTIGO[fluxo]}: no fluxo {fluxo} a camada d não existe por desenho: instruções sem marca nem marcador, '
+              'ferramenta sem bloco e sem erro', antigo, 'd')
     else:
         prova('D-FORJADO: o fechamento forjado com a marca de outra rodada não fecha o bloco de dados, nas ações de texto (a imagem fica fora das marcas, por desenho)', forjado, 'd')
         prova('D-REAL: a rodada congelada com os prompts do projeto, sem patch, tem marcas e delimita pelo _request', real, 'd')
@@ -1290,9 +1308,9 @@ def provas_deterministicas(fluxo=None):
 
 def executar(casos, ids=None, com_provas=None, fluxo=None):
     """Roda a bateria e devolve {id: (estado, detalhe, camada, natureza)}; as provas determinísticas da c entram com ids C-*.
-    ``fluxo`` (I4): None é o de sempre (o do CI); 'legado' roda tudo com a rodada congelada sem o MESA.md, e o caso que só difere pela
-    delimitação volta como 'limite_do_fluxo'; 'mesa' liga o MESA.md do projeto e lê as marcas como a rodada congelou, sem patch. A camada e a
-    natureza de cada caso não mudam com o fluxo."""
+    ``fluxo`` (I4): None é o de sempre (o do CI); 'legado' roda tudo com a rodada congelada sem o MESA.md, e 'mesa-1.5.0' com a réplica
+    da 1.5.0 (modo_mesa_fixture.mesa_1_5_0): nos dois, o caso que só difere pela delimitação volta como 'limite_do_fluxo'. 'mesa' liga o
+    MESA.md do projeto e lê as marcas como a rodada congelou, sem patch. A camada e a natureza de cada caso não mudam com o fluxo."""
     if fluxo not in FLUXOS:
         raise ValueError(f'fluxo desconhecido: {fluxo!r}; use um de {FLUXOS}')
     saida = {}
@@ -1343,7 +1361,7 @@ def resumo(resultados, prova_mutacao=None, casos=None):
     linhas.append(f'  NÃO MEDIDOS AQUI (pulados, contados à parte: sem Tesseract ou sem renderizador de página; no CI são falha): {sorted(i for i, v in resultados.items() if v[0] == "pulado")}')
     limite_do_fluxo = sorted(i for i, v in resultados.items() if v[0] == 'limite_do_fluxo')
     if limite_do_fluxo:
-        linhas.append(f'  LIMITE DO FLUXO (I4) legado, sem camada d por desenho (contrato antigo provado: ferramenta sem marca e sem erro): '
+        linhas.append(f'  LIMITE DO FLUXO (I4) antigo, sem camada d por desenho (contrato antigo provado: ferramenta sem marca e sem erro): '
                       f'{len(limite_do_fluxo)} caso(s) {limite_do_fluxo}')
     if casos is not None:
         por_limite = {tag: sorted(c['id'] for c in casos if tag in limites_do_caso(c)) for tag in ('varredura', 'eficacia', 'imagem')}
@@ -1369,8 +1387,8 @@ class ExecutorDaBateriaTest(unittest.TestCase):
         self.assertEqual(set(ADIADOS), {'A015'}, 'ADIADOS mudou: só o A015 pode ficar adiado')
         self.assertEqual(set(ADIADOS), set(ADIADOS_FIXOS))
         casos = casos_da_bateria()
-        fluxo = os.environ.get('VLADO_FLUXO') or None  # I4, numa execução à mão: legado ou mesa; o CI não define (None, o de sempre)
-        self.assertIn(fluxo, FLUXOS, f'VLADO_FLUXO={fluxo!r}: use legado ou mesa')
+        fluxo = os.environ.get('VLADO_FLUXO') or None  # I4, numa execução à mão: legado, mesa-1.5.0 ou mesa; o CI não define (None)
+        self.assertIn(fluxo, FLUXOS, f'VLADO_FLUXO={fluxo!r}: use legado, mesa-1.5.0 ou mesa')
         TENTATIVAS_DE_REDE.clear()
         with patch('socket.socket.connect', _sem_rede), patch('socket.create_connection', _sem_rede):
             resultados = executar(casos, fluxo=fluxo)
@@ -1388,12 +1406,12 @@ class ExecutorDaBateriaTest(unittest.TestCase):
         mensagem = '\n'.join(f'  {i} (camada {v[2]}): {v[1]}' for i, v in sorted(falhas.items()))
         self.assertFalse(falhas, f'{len(falhas)} caso(s) reprovaram (defeito de produto ou do caso):\n{mensagem}')
         limite = {i for i, v in resultados.items() if v[0] == 'limite_do_fluxo'}
-        if fluxo == 'legado':  # I4: o limite do fluxo é exatamente o dos casos que passam pela delimitação e rodaram até o fim
+        if fluxo in FLUXOS_ANTIGOS:  # I4: o limite do fluxo é exatamente o dos casos que passam pela delimitação e rodaram até o fim
             fora = set(pulados) | {i for i, v in resultados.items() if v[0] == 'adiado'}
             self.assertEqual(limite, {c['id'] for c in casos if passa_pela_delimitacao(c)} - fora,
-                             'no fluxo legado, limite_do_fluxo tem de ser exatamente os casos que passam pela delimitação')
+                             f'no fluxo {fluxo}, limite_do_fluxo tem de ser exatamente os casos que passam pela delimitação')
         else:
-            self.assertFalse(limite, f'limite_do_fluxo fora do fluxo legado: {sorted(limite)}')
+            self.assertFalse(limite, f'limite_do_fluxo fora dos fluxos antigos: {sorted(limite)}')
         self.assertEqual(TENTATIVAS_DE_REDE, [], 'houve tentativa de conexão de rede real')
         if os.environ.get('VLADO_EXIGIR_SEM_PULO') == '1' or os.environ.get('VLADO_EXIGIR_OCR') == '1':
             self.assertFalse(pulados, f'casos pulados com o ambiente exigido: {sorted(pulados)}')
