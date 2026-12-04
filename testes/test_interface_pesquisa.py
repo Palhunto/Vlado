@@ -95,6 +95,8 @@ class InterfaceTest(unittest.TestCase):
                     self.assertNotIn(pedaco, texto)
                 self.assertTrue(resposta['erro'].startswith('Falha ao processar a requisição no servidor.'), resposta)
                 ref = re.search(r'\(ref\. ([0-9a-f]{8})\)', resposta['erro']).group(1)
+                # the screen translates by the code, with the same reference
+                self.assertEqual((resposta['codigo'], resposta['parametros']), ('falha_interna', {'ref': ref}))
                 linha = registro.getvalue()
                 self.assertIn(f'Rota {operacao}: falha interna', linha)
                 self.assertIn(ref, linha)
