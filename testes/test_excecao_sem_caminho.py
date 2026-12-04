@@ -46,7 +46,7 @@ class SemCaminhoTest(unittest.TestCase):
         # long-path prefix of Windows.
         mais = {
             'cannot read input file C:\\Users\\Pessoa Sintetica\\AppData\\Local\\Temp\\tmp1\\p_3.png: No such file':
-                'cannot read input file <caminho> No such file',
+                'cannot read input file <caminho>: No such file',  # a Windows name never holds ":"
             'nao encontrado em C:\\Program Files\\Vlado\\tesseract\\tesseract.exe': 'nao encontrado em <caminho>',
             'lendo /srv/dados da redacao/vlado/casos/x.json agora': 'lendo <caminho> agora',
             'OCRmyPDF falhou: InputFileError:/dados/vlado/casos/x.pdf': 'OCRmyPDF falhou: InputFileError:<caminho>',
@@ -74,8 +74,53 @@ class SemCaminhoTest(unittest.TestCase):
                     self.assertNotIn('redacao', limpo)
                     self.assertNotIn('espaco', limpo)
                     self.assertTrue(limpo.startswith('Tesseract falhou lendo <caminho>'), limpo)
+            # The temporary folder: by equality, keeping the relative rest, when it is longer than one short part; "/tmp"
+            # (Linux, the CI) is left to the expression, which takes the whole path.
             temporaria = tempfile.gettempdir()
-            self.assertEqual(comum.sem_caminho(f'em {temporaria}{os.sep}tmpab12{os.sep}p.png'), f'em <caminho>{os.sep}tmpab12{os.sep}p.png')
+            esperado = f'em <caminho>{os.sep}tmpab12{os.sep}p.png' if len(temporaria.rstrip('/\\')) > 4 else 'em <caminho>'
+            self.assertEqual(comum.sem_caminho(f'em {temporaria}{os.sep}tmpab12{os.sep}p.png'), esperado)
+
+    def test_linux_raizes_curtas_ficam_para_as_expressoes(self):
+        """R1 of the Coruja on 9fb8c6ca: the roots of a Linux, given by hand (the CI is Linux)."""
+        formas = comum._formas_das_raizes(('/tmp', '/app', '/usr/local', '/root', '/srv/dados da redacao'))
+        self.assertNotIn('/tmp', formas)
+        self.assertIn('/usr/local', formas)
+        with patch.object(comum, '_raizes_do_servidor', lambda: formas):
+            self.assertEqual(comum.sem_caminho('em /tmp'), 'em /tmp')
+            self.assertEqual(comum.sem_caminho('em /tmp/tmpab12/p.png'), 'em <caminho>')
+            self.assertEqual(comum.sem_caminho('em /usr/local/bin/tesseract agora'), 'em <caminho>/bin/tesseract agora')
+            self.assertEqual(comum.sem_caminho('lendo /srv/dados da redacao/casos/x.pdf'), 'lendo <caminho>/casos/x.pdf')
+
+    def test_sem_temporaria_nem_home_nao_levanta(self):
+        """R2 of the Coruja on 9fb8c6ca: sem_caminho runs inside the error handlers."""
+        with patch.object(comum.tempfile, 'gettempdir', side_effect=FileNotFoundError(2, 'No usable temporary directory')), \
+                patch.object(Path, 'home', side_effect=RuntimeError('Could not determine home directory.')):
+            self.assertEqual(comum.sem_caminho('falhou em C:/dados/x.pdf'), 'falhou em <caminho>')
+        with patch.object(comum, '_raizes_do_servidor', side_effect=RuntimeError('sintético')):
+            self.assertEqual(comum.sem_caminho('falhou em C:/dados/x.pdf'), 'falhou em <caminho>')
+
+    def test_a_frase_depois_do_caminho_fica(self):
+        """N1 of the Coruja on 9fb8c6ca: the path ends at the part that looks like a file."""
+        casos = {
+            'falha em C:\\dados\\x.pdf ao ler a página 3 de 10 e/ou a seguinte':
+                'falha em <caminho> ao ler a página 3 de 10 e/ou a seguinte',
+            'Tesseract falhou em C:\\arquivos\\p.png: erro na página 3/10, tente de novo':
+                'Tesseract falhou em <caminho>: erro na página 3/10, tente de novo',
+            'cópia de C:\\dados\\a.pdf para o lote falhou em 03/12/2026 às 10h':
+                'cópia de <caminho> para o lote falhou em 03/12/2026 às 10h',
+            'arquivo /dados/vlado/x.pdf nao existe desde 03/12/2026': 'arquivo <caminho> nao existe desde 03/12/2026',
+            'arquivo /dados/vlado/x.pdf: nao existe desde 03/12/2026': 'arquivo <caminho>: nao existe desde 03/12/2026',
+        }
+        for texto, esperado in casos.items():
+            with self.subTest(texto=texto):
+                self.assertEqual(comum.sem_caminho(texto), esperado)
+
+    def test_o_caminho_entre_aspas_sai_inteiro_mesmo_numa_raiz_conhecida(self):
+        """N2 of the Coruja on 9fb8c6ca: the quotes go first."""
+        usuario = 'C:\\Users\\Pessoa Sintetica'
+        texto = f"[WinError 5] Acesso negado: '{usuario}\\AppData\\Local\\Vlado\\casos\\alpha\\originais\\x.pdf'"
+        with patch.object(comum, '_raizes_do_servidor', lambda: comum._formas_das_raizes((usuario,))):
+            self.assertEqual(comum.sem_caminho(texto), '[WinError 5] Acesso negado: <caminho>')
 
     def test_texto_da_excecao(self):
         self.assertEqual(comum.texto_da_excecao(ValueError('tabela ilegível em /a/b/c.json')), 'tabela ilegível em <caminho>')
