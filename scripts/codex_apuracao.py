@@ -490,7 +490,6 @@ class Conversas:
         # The page map of a new round (R14 and R7): measured in an isolated extraction process (SEG-01).
         self.mapear_paginas = mapear_paginas
         self.folder = dentro(self.root, 'conversas')
-        comum.definir_raiz_de_dados(self.root)  # where a symbolic link of the data may point (comum.gravar_atomico)
         self.factory = factory
         self.rpc = None
         self.lock = threading.RLock()

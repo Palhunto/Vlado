@@ -423,7 +423,8 @@ class TrocaEPermissoesTest(unittest.TestCase):
         except (OSError, NotImplementedError) as exc:  # Windows without the privilege of creating links
             self.skipTest(f'sem link simbólico aqui: {exc}')
 
-    def test_link_dentro_da_pasta_de_dados_e_seguido_e_para_fora_e_recusado(self):
+    def test_link_no_ultimo_componente_e_recusado_dentro_ou_fora_e_pasta_com_link_no_meio_segue(self):
+        """A7 of the Tranca (the Maestro's decision): never followed nor replaced, wherever it points."""
         dados, fora = self.pasta / 'dados', self.pasta / 'fora'
         (dados / 'ajustes').mkdir(parents=True)
         fora.mkdir()
@@ -431,16 +432,25 @@ class TrocaEPermissoesTest(unittest.TestCase):
         (fora / 'alheio.json').write_bytes(b'{"v": 0}')
         self.ligar(dados / 'ajustes' / 'config.json', dados / 'config_real.json')
         self.ligar(dados / 'ajustes' / 'segredo.json', fora / 'alheio.json')
-        with mock.patch.object(comum, '_RAIZES_DE_DADOS', {os.path.realpath(dados)}), \
-                mock.patch.dict(os.environ, {'VLADO_DADOS': ''}):
-            comum.gravar_atomico(dados / 'ajustes' / 'config.json', b'{"v": 1}')
-            self.assertTrue(os.path.islink(dados / 'ajustes' / 'config.json'))  # still a link
-            self.assertEqual((dados / 'config_real.json').read_bytes(), b'{"v": 1}')
-            with self.assertRaisesRegex(PermissionError, 'fora da pasta de dados'):
-                comum.gravar_atomico(dados / 'ajustes' / 'segredo.json', b'{"v": 1}')
+        for link in ('config.json', 'segredo.json'):
+            with self.subTest(link=link), self.assertRaisesRegex(PermissionError, 'link simbólico'):
+                comum.gravar_atomico(dados / 'ajustes' / link, b'{"v": 1}')
+            self.assertTrue(os.path.islink(dados / 'ajustes' / link))
+        self.assertEqual((dados / 'config_real.json').read_bytes(), b'{"v": 0}')
         self.assertEqual((fora / 'alheio.json').read_bytes(), b'{"v": 0}')
-        self.assertTrue(os.path.islink(dados / 'ajustes' / 'segredo.json'))
+        self.assertEqual(list((dados / 'ajustes').glob('tmp*')), [])
+        self.ligar(self.pasta / 'atalho', dados / 'ajustes')  # a folder link in the middle: as the system resolves it
+        comum.gravar_atomico(self.pasta / 'atalho' / 'novo.json', b'{"v": 2}')
+        self.assertEqual((dados / 'ajustes' / 'novo.json').read_bytes(), b'{"v": 2}')
 
+    def test_link_e_recusado_sem_precisar_criar_um(self):
+        """Windows here cannot create links without a privilege: the refusal itself, by what os.path.islink says."""
+        alvo = self.pasta / 'conversa.json'
+        with mock.patch.object(comum.os.path, 'islink', lambda p: Path(p) == alvo):
+            with self.assertRaisesRegex(PermissionError, 'link simbólico'):
+                comum.gravar_atomico(alvo, b'{"n": 9}')
+        self.assertEqual(json.loads(alvo.read_bytes()), {'n': 0})
+        self.assertEqual(list(self.pasta.glob('tmp*')), [])
 
 class ModoPedidoTest(unittest.TestCase):
     """A1 of the Tranca (barra): the keys' file is never, not even while it is written, more open than 0600."""

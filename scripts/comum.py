@@ -315,30 +315,13 @@ def afastar_danificado(path) -> Path:
 # the gaps between readings; at the end the old file is whole and the caller gets a clear PermissionError, never a silent
 # loss. The temporary file's fsync comes before this loop, never inside it.
 PRAZO_DA_TROCA = float(os.environ.get('VLADO_PRAZO_TROCA') or 5.0)
-_RAIZES_DE_DADOS = set()  # where a symbolic link may point to (``definir_raiz_de_dados``)
-
-
-def definir_raiz_de_dados(root):
-    """The data folder of this process (the Mesa's root): a symbolic link written through ``gravar_atomico`` may point
-    anywhere inside it, never outside."""
-    _RAIZES_DE_DADOS.add(os.path.realpath(root))
-
-
-def _destino_real(path: Path) -> Path:
-    """A symbolic link is followed (as ``open('w')`` did before 03/12: whoever links a configuration file keeps the link),
-    with the temporary file in the real destination's folder; a link whose destination falls outside the data folder is
-    refused. Without a data folder set (``definir_raiz_de_dados`` or VLADO_DADOS), the link's own folder is the limit."""
-    if not os.path.islink(path):
-        return path
-    real = os.path.realpath(path)
-    raizes = set(_RAIZES_DE_DADOS)
-    if os.environ.get('VLADO_DADOS', '').strip():
-        raizes.add(os.path.realpath(os.environ['VLADO_DADOS'].strip()))
-    if not raizes:
-        raizes.add(os.path.realpath(path.parent))
-    if not any(real == raiz or real.startswith(raiz.rstrip(os.sep) + os.sep) for raiz in raizes):
-        raise PermissionError(errno.EACCES, 'Link simbólico para fora da pasta de dados: gravação recusada', str(path))
-    return Path(real)
+def _recusar_link(path: Path):
+    """A symbolic link in the last component of the path is refused, never followed nor replaced (A7 of the Tranca, the
+    Maestro's decision): the data folder holds keys, accounts and other investigations, and a planted link would make a
+    conversation's write land on one of them. Folders with a link in the middle of the path resolve as the system does."""
+    if os.path.islink(path):
+        raise PermissionError(errno.EACCES, 'O arquivo é um link simbólico: gravação recusada (o link e o destino ficam '
+                              'como estão)', str(path))
 
 
 def _temporario(pasta: Path, modo=None):
@@ -403,11 +386,12 @@ def gravar_atomico(path, content: bytes, tentativas=None, *, classe=DURAVEL, pra
     Permissions (d of viga-duravel): a new file has the mode an ordinary ``open`` gives (umask), or ``modo`` when asked
     (0o600 for keys: the temporary file is born with it and never holds content with a wider one); a rewrite keeps the
     previous file's mode (or ``modo``) and tries its owner, both applied before the content; a file without write permission for its owner is refused, the old one left
-    as it is; a symbolic link is followed inside the data folder (``_destino_real``). The replacement is retried until
+    as it is; a symbolic link in the last component is refused (``_recusar_link``). The replacement is retried until
     ``prazo`` seconds (PRAZO_DA_TROCA; ``tentativas``, from before, counts 25 ms each)."""
     if prazo is None:
         prazo = PRAZO_DA_TROCA if tentativas is None else max(1, tentativas) * 0.025
-    path = _destino_real(Path(path))
+    path = Path(path)
+    _recusar_link(path)
     try:
         anterior = os.stat(path)
     except FileNotFoundError:
