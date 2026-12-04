@@ -14,7 +14,7 @@ const falha = (codigo, erro) => Object.assign(new Error(erro), {result: {estado:
 const texto = no => no.textContent.replace(/\s+/g, ' ').trim();
 
 // `respostas`: uma por chamada de codex-perguntar, na ordem (um Error é lançado; uma função é aguardada)
-async function abrir(respostas, {idioma = 'pt', conversa = {estado: 'concluido'}, custos, eventos = []} = {}) {
+async function abrir(respostas, {idioma = 'pt', conversa = {estado: 'concluido'}, custos, eventos = [], consulta} = {}) {
   const fila = [...respostas];
   let aberta = false;   // o servidor só lista a conversa que a pergunta aceita abriu
   const m = criarMesa({idioma, armazenamento: {'vlado-idioma': idioma}, catalogo: [ALFA], url: 'http://127.0.0.1:8765/?area=codex&caso=alfa',
@@ -22,7 +22,7 @@ async function abrir(respostas, {idioma = 'pt', conversa = {estado: 'concluido'}
       if (operacao === 'codex-perguntar') { const r = fila.shift(); if (r instanceof Error) throw r; aberta ||= !!r?.conversa; return typeof r === 'function' ? r() : r; }
       if (operacao === 'codex-listar') return {conversas: aberta ? [{id: 'chat1', titulo: 'Conversa', estado: conversa.estado, rodadas: ['R001'], custos}] : []};
       if (operacao === 'codex-estimativa') return {estimativa: {minimo_brl: '0.90', maximo_brl: '1.40', tipo: 'pergunta'}, aviso: null};
-      if (operacao === 'codex-eventos') return {conversa, eventos, cursor: eventos.length, acervos: {}};
+      if (operacao === 'codex-eventos') return consulta ? consulta() : {conversa, eventos, cursor: eventos.length, acervos: {}};
       if (operacao === 'inventario') return {caso_id: 'alfa', corpus_id: 'c1', documentos: [], total_documentos: 0};
       return {};
     }});
@@ -200,6 +200,34 @@ test('saída retida: o parcial mostrado em pedaços sai da tela, a resposta já 
   assert.equal(texto(t.m.$('codex-execucao-selo')), 'Resposta retida');
   assert.equal(texto(t.m.$('codex-execucao-gasto')), 'Parou na etapa 3 de 6 · R$ 0,32 até aqui');
   assert.equal(t.m.$('codex-retomar').hidden, true);
+});
+
+test('mensagem descartada: o cartão com os pedaços já mostrados sai da tela, os outros ficam e a rodada segue; sem cartão, o sinal não faz nada', async () => {
+  const delta = (item, texto) => ({tipo: 'delta', dados: {item, texto, rodada: 'R001'}});
+  const descartada = item => ({tipo: 'mensagem_descartada', dados: {item, rodada: 'R001'}});
+  let sinal; const chegou = new Promise(resolve => { sinal = resolve; });
+  const lotes = [
+    {conversa: {estado: 'executando'}, eventos: [{tipo: 'pergunta', dados: {texto: PERGUNTA}}, {tipo: 'escopo', dados: {caso: 'alfa', rodada: 'R001', corpus_id: 'c1'}},
+      {tipo: 'resposta', dados: {item: 'a', texto: 'Inventário conferido e inteiro.', rodada: 'R001', fase: ''}}, delta('b', 'Vou citar cada afirmação com '), delta('c', 'Leitura em andamento. ')]},
+    chegou.then(() => ({conversa: {estado: 'concluido'}, eventos: [descartada('b'), descartada('nunca-saiu'), delta('c', 'Segue a leitura.')]})),
+  ];
+  let feitas = 0;
+  const t = await abrir([SEGUE], {consulta: async () => ({cursor: feitas + 1, acervos: {}, ...(await (lotes[feitas++] || {conversa: {estado: 'concluido'}, eventos: []}))})});
+  await t.enviar();
+  const mensagens = () => texto(t.m.$('codex-mensagens'));
+  const cartoes = () => t.m.$('codex-mensagens').querySelectorAll('article.panel').length;
+  assert.match(mensagens(), /Vou citar cada afirmação com/, 'os pedaços já tinham saído');
+  assert.equal(cartoes(), 3);
+  const cartaoB = [...t.m.$('codex-mensagens').querySelectorAll('article.panel')].find(c => /Vou citar/.test(texto(c)));
+  cartaoB.querySelector('summary').focus();
+  sinal(); await t.esperar();
+  assert.equal(t.m.doc.activeElement?.getAttribute('aria-label'), 'Atualizações de andamento da IA', 'o foco que estava no cartão não se perde');
+  assert.deepEqual(t.m.erros, []);
+  assert.doesNotMatch(mensagens(), /Vou citar cada afirmação com/);
+  assert.equal(cartoes(), 2, 'sai só o cartão desse item');
+  assert.match(mensagens(), /Inventário conferido e inteiro\./);
+  assert.match(mensagens(), /Leitura em andamento\. Segue a leitura\./);
+  assert.equal(blocoDaSaida(t).hidden, true, 'a rodada segue: nada de bloco de saída retida');
 });
 
 test('filtro de conteúdo, sem motivo (convidado) e sem valor: a frase do gasto sai e os detalhes dizem só o que veio; em inglês, no dicionário', async () => {
