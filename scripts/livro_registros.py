@@ -13,8 +13,9 @@ apagar a pasta do registro passa sem aviso (``.maestro/equipe/LEVANTAMENTO_ANCOR
 - ``abandono`` (de, por): a intenção ``de`` não virou evento. ``por``: ``gravacao`` (a falha foi vista na própria chamada), ``partida``,
   ``pessoa`` (uma nova gravação humana do mesmo registro) ou ``operador``.
 
-**Nada de texto livre (B4).** A coleção (``c``) é um dos nomes fechados de ``COLECOES`` (ou um mecanismo registrado); o id do registro (``r``) é o formato das
-coleções (uma letra e 32 hexadecimais); ``por`` é um código (``POR``; na ativação, ``ATIVADORES``); o motivo de um ato do operador (``razao``) é um código de
+**Nada de texto livre (B4).** A coleção (``c``) é um dos nomes fechados de ``COLECOES`` (ou um mecanismo registrado); o id do registro (``r``) é o formato da
+coleção dele (a letra de ``PREFIXOS`` e 32 hexadecimais, ou o formato que o mecanismo registrou); ``por`` é um código (``POR``; na ativação, ``ATIVADORES``);
+o motivo de um ato do operador (``razao``) é um código de
 ``RAZOES``; ``em`` é uma data UTC completa e válida. Nome de pessoa, de fonte ou de arquivo e frase digitada **não cabem**: o livro recusa a linha. A razão
 em palavras de quem opera fica fora do livro.
 - ``ativacao`` (por, registros, conjunto), ``atestado`` (c, r, s, h), ``reconciliacao`` (c, r, s, h, por): o que o commit 3 usa; o núcleo já os lê.
@@ -70,8 +71,16 @@ ID_REGISTRO = re.compile(r'[A-Z][a-f0-9]{32}')  # o formato dos ids das coleçõ
 HASH = re.compile(r'[a-f0-9]{64}')
 UTC = re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}')
 # Nada de texto livre no livro (B4): coleção, motivo e quem agiu são códigos fechados; o resto é número, hash e id no formato do mecanismo.
-COLECOES = frozenset({'origens', 'conferencias_ocr', 'contatos_outro_lado', 'publicacoes', 'dossies', 'redacao', 'hipoteses', 'perguntas', 'linha_do_tempo',
-                      'entidades', 'relacoes', 'sugestoes', 'tabelas', 'tarjas', 'lai', 'diligencias', 'revisao_humana'})  # mais as registradas por ``registrar_mecanismo``
+# As coleções do produto e a letra dos ids de cada uma (R7 da Coruja). O nome é o de ``evidencias.Colecao`` (a pasta em ``casos/<caso>/quadros/``), não o
+# do módulo: ``linha_tempo`` grava ``linha_do_tempo``, ``mapa_relacoes`` grava ``entidades`` e ``relacoes``, ``tabelas_apuracao`` grava ``tabelas``;
+# ``lai`` e ``diligencias`` ficam em ``casos/<caso>/lai`` e ``casos/<caso>/diligencias``. Um teste confere esta tabela contra as declarações do produto.
+# ``revisao_humana`` não está aqui: o registro dela é a pasta ``saidas/revisao_humana/<revisão>/eventos`` de uma execução, não de uma apuração, e o id
+# não é uma letra e 32 hexadecimais. Ela entra quando se registrar com o formato dela (``registrar_mecanismo``).
+PREFIXOS = {'origens': 'O', 'conferencias_ocr': 'V', 'contatos_outro_lado': 'Y', 'publicacoes': 'U', 'dossies': 'Z', 'redacao': 'C', 'hipoteses': 'H',
+            'perguntas': 'J', 'linha_do_tempo': 'T', 'entidades': 'P', 'relacoes': 'L', 'sugestoes': 'K', 'tabelas': 'Q', 'tarjas': 'W', 'lai': 'L',
+            'diligencias': 'G'}
+COLECOES = frozenset(PREFIXOS)  # mais as registradas por ``registrar_mecanismo``
+_FORMATOS = {nome: re.compile(prefixo + r'[a-f0-9]{32}') for nome, prefixo in PREFIXOS.items()}
 POR = frozenset({'gravacao', 'partida', 'pessoa', 'operador', 'sistema'})  # quem encerrou uma intenção ou reconciliou
 ATIVADORES = frozenset({'primeira_passada', 'caso_criado', 'operador'})    # quem ativou o livro do caso
 RAZOES = frozenset({'ficha_perdida', 'livro_perdido', 'versao_antiga', 'queda_na_gravacao', 'conferido_a_mao', 'outra'})  # o motivo de um ato do operador
@@ -97,6 +106,7 @@ _VIVAS: set = set()  # (livro, n) das gravações deste processo entre a intenç
 _MECANISMOS: dict[str, object] = {}
 _CONFIRMADAS: dict[str, tuple] = {}  # livro -> (estado do livro, adulterações que resistiram à segunda leitura sob a trava): N2 da Coruja
 _LEITORES: dict[str, object] = {}
+_FORMATOS_REGISTRADOS: dict[str, object] = {}  # o formato dos ids de um mecanismo que não é coleção do produto (sem ele, ``ID_REGISTRO``): R7 da Coruja
 
 
 def _agora() -> str:
@@ -116,6 +126,16 @@ def _data_valida(valor) -> bool:
     except ValueError:
         return False
     return True
+
+
+def _formato_de(c):
+    """O formato do id de um registro da coleção ``c`` (R7 da Coruja): o do produto (``PREFIXOS``), o que o mecanismo registrou (``ID_REGISTRO``, se ele
+    não registrou nenhum) ou ``None``, se ``c`` não é coleção nem mecanismo."""
+    if not isinstance(c, str):
+        return None
+    if c in _FORMATOS:
+        return _FORMATOS[c]
+    return _FORMATOS_REGISTRADOS.get(c, ID_REGISTRO) if c in _MECANISMOS else None
 
 
 def _inteiro(valor, minimo: int) -> bool:
@@ -169,8 +189,8 @@ class Livro:
             return 'campos inválidos'
         if tipo in ('intencao', 'atestado', 'reconciliacao'):
             c, r, s, h = linha['c'], linha['r'], linha['s'], linha['h']
-            if not (isinstance(c, str) and (c in COLECOES or c in _MECANISMOS) and isinstance(r, str) and ID_REGISTRO.fullmatch(r)
-                    and _inteiro(s, 1) and isinstance(h, str) and HASH.fullmatch(h)):
+            formato = _formato_de(c)  # R7 da Coruja: o id no formato da coleção dele (``origens`` só aceita ``O`` e 32 hexadecimais)
+            if not (formato is not None and isinstance(r, str) and formato.fullmatch(r) and _inteiro(s, 1) and isinstance(h, str) and HASH.fullmatch(h)):
                 return 'campos inválidos'
             atual = self.registros.get((c, r))
             aberta = any(v['c'] == c and v['r'] == r for v in self.abertas.values())
@@ -587,11 +607,19 @@ def ponta(root: Path, caso) -> dict:
         return {'linhas': livro.proxima - 1, 'hash': livro.ultimo_hash}
 
 
-def registrar_mecanismo(nome: str, pastas, leitor=None) -> None:
+def registrar_mecanismo(nome: str, pastas, leitor=None, formato=None) -> None:
     """Diz ao livro onde estão os registros de um mecanismo: ``pastas(root, caso) -> {id: Path da pasta do registro}``. O nome é o da coleção.
     ``leitor(root, caso, id)`` (opcional) é a leitura do próprio mecanismo: levanta ``ValueError`` se o histórico do registro for divergente; a ativação
-    e a reconciliação só atestam o que ele aceita."""
+    e a reconciliação só atestam o que ele aceita. ``formato`` (opcional, R7 da Coruja): o ``re.Pattern`` dos ids de um mecanismo que **não** é coleção
+    do produto (sem ele, uma letra e 32 hexadecimais); tem de ser um código, nunca nome nem frase (B4). As coleções do produto têm o formato de
+    ``PREFIXOS``: dar outro a uma delas é erro, e nada muda."""
+    if formato is not None and (nome in COLECOES or not isinstance(formato, re.Pattern)):
+        raise ValueError(f'O formato dos ids de {nome} não se troca: é o do produto.' if nome in COLECOES else 'O formato é um re.Pattern.')
     _MECANISMOS[nome] = pastas
+    if formato is not None:
+        _FORMATOS_REGISTRADOS[nome] = formato
+    else:
+        _FORMATOS_REGISTRADOS.pop(nome, None)
     if leitor is not None:
         _LEITORES[nome] = leitor
     else:

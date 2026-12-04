@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -248,6 +249,44 @@ class AdulteracaoQuePersisteTest(test_livro_registros.Base):
         for _ in range(2):
             self.assertEqual(len(livro.verificar(self.root, CASO)['problemas']), 2)
         self.assertEqual(len(travas), 2, 'o verificador do operador (sem cache) confere sob a trava toda vez')
+
+
+class FormatoDaColecaoTest(test_livro_registros.Base):
+    """R7: as coleções do livro são as do produto, cada uma com a letra dos ids dela; ``revisao_humana`` não cabe no formato e sai da lista fixa."""
+
+    def test_a_tabela_do_livro_e_a_das_declaracoes_do_produto(self):
+        scripts, declaradas = TESTES.parent / 'scripts', {}
+        for arquivo in sorted(scripts.glob('*.py')):
+            for nome, prefixo in re.findall(r"\bColecao\(\s*'([a-z_]+)',\s*'([A-Z])'", arquivo.read_text(encoding='utf-8')):
+                self.assertNotIn(nome, declaradas, f'{nome} declarada duas vezes')
+                declaradas[nome] = prefixo
+        for nome, modulo in (('lai', 'lai_registro.py'), ('diligencias', 'diligencias.py')):
+            achado = re.search(r"^ID = r'([A-Z])\[a-f0-9\]\{32\}'$", (scripts / modulo).read_text(encoding='utf-8'), re.M)
+            declaradas[nome] = achado.group(1)
+        self.assertEqual(declaradas, livro.PREFIXOS)
+        self.assertEqual(livro.COLECOES, frozenset(declaradas))
+        self.assertNotIn('revisao_humana', livro.COLECOES)
+
+    def test_o_id_fora_do_formato_da_colecao_e_recusado(self):
+        for c, r in (('origens', 'F' + 'a' * 32), ('relacoes', 'P' + 'a' * 32), ('revisao_humana', 'r2'), ('revisao_humana', 'O' + 'a' * 32),
+                     (['origens'], 'O' + 'a' * 32)):
+            with self.subTest(c=c, r=r), self.assertRaisesRegex(ValueError, 'campos inválidos'):
+                livro.acrescentar(self.root, CASO, 'intencao', c=c, r=r, s=1, h='1' * 64)
+        for c, r in (('origens', 'O' + 'a' * 32), ('relacoes', 'L' + 'a' * 32), ('lai', 'L' + 'a' * 32), ('falso', _id())):
+            livro.acrescentar(self.root, CASO, 'intencao', c=c, r=r, s=1, h='1' * 64)
+        self.assertEqual([(l['c'], l['r'][0]) for l in self.linhas()], [('origens', 'O'), ('relacoes', 'L'), ('lai', 'L'), ('falso', 'F')])
+
+    def test_o_formato_do_produto_e_fixo_e_um_mecanismo_novo_registra_o_seu(self):
+        antes = dict(livro._MECANISMOS)
+        with self.assertRaisesRegex(ValueError, 'formato'):
+            livro.registrar_mecanismo('origens', lambda root, caso: {}, formato=re.compile(r'r[0-9]{1,6}'))
+        self.assertEqual(livro._MECANISMOS, antes, 'nada muda')
+        self.addCleanup(livro._MECANISMOS.pop, 'revisao_humana', None)
+        self.addCleanup(livro._FORMATOS_REGISTRADOS.pop, 'revisao_humana', None)
+        livro.registrar_mecanismo('revisao_humana', lambda root, caso: {}, formato=re.compile(r'r[0-9]{1,6}'))
+        livro.acrescentar(self.root, CASO, 'intencao', c='revisao_humana', r='r2', s=1, h='1' * 64)
+        with self.assertRaisesRegex(ValueError, 'campos inválidos'):
+            livro.acrescentar(self.root, CASO, 'intencao', c='revisao_humana', r='nome de uma pessoa', s=1, h='2' * 64)
 
 
 if __name__ == '__main__':

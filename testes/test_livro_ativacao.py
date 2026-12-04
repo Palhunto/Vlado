@@ -31,6 +31,11 @@ def _id():
     return 'F' + uuid.uuid4().hex
 
 
+def _id_de(nome):
+    """Um id no formato da coleção (R7 da Coruja: ``origens`` só aceita ``O`` e 32 hexadecimais)."""
+    return livro.PREFIXOS.get(nome, 'F') + uuid.uuid4().hex
+
+
 def _devolver(guardados):
     """Devolve o registro de mecanismos que o teste trocou: o «origens» de verdade fica para os outros testes do mesmo processo."""
     livro._MECANISMOS.clear()
@@ -66,7 +71,7 @@ class Base(unittest.TestCase):
     def pastas_de(self, nome):
         def pastas(root, caso):
             base = root / 'casos' / caso / 'quadros' / nome
-            return {p.name: p for p in sorted(base.glob('F*'))} if base.is_dir() else {}
+            return {p.name: p for p in sorted(base.glob(livro.PREFIXOS.get(nome, 'F') + '*'))} if base.is_dir() else {}
         return pastas
 
     def leitor(self, root, caso, registro):
@@ -210,7 +215,7 @@ class AtivarCasoTest(Base):
                     elif chave == 'c':
                         self.assertIn(valor, livro.COLECOES | set(livro._MECANISMOS))
                     elif chave == 'r':
-                        self.assertTrue(livro.ID_REGISTRO.fullmatch(valor))
+                        self.assertTrue(livro._formato_de(linha['c']).fullmatch(valor))
                     elif chave == 'por':
                         self.assertIn(valor, livro.POR | livro.ATIVADORES)
                     elif chave == 'razao':
@@ -521,7 +526,7 @@ class PendenciaNaSubidaTest(Base):
 
     def test_intencao_com_evento_que_bate_ganha_a_confirmacao(self):
         for nome in ('falso', 'origens'):
-            self.intencao(nome, _id(), 'x', True)
+            self.intencao(nome, _id_de(nome), 'x', True)
         resumo = ativacao.resolver_pendencias_da_subida(self.root, CASO)
         self.assertEqual(resumo, {'confirmadas': 2, 'abandonadas': 0, 'pendentes': 0, 'falhas': 0})
         self.assertEqual(self.problemas(), [])
@@ -550,7 +555,7 @@ class PendenciaNaSubidaTest(Base):
         self.assertEqual(self.problemas(), [])
 
     def test_em_origens_a_partida_nao_tira_a_pendencia_e_continua_protegendo_todos(self):
-        r = _id()
+        r = _id_de('origens')
         self.intencao('origens', r, 'x', False)
         resumo = ativacao.resolver_pendencias_da_subida(self.root, CASO)
         self.assertEqual(resumo, {'confirmadas': 0, 'abandonadas': 0, 'pendentes': 1, 'falhas': 0})
@@ -568,7 +573,7 @@ class PendenciaNaSubidaTest(Base):
         self.assertEqual(self.problemas(), [('evento_diferente', 'adulteracao')])
 
     def test_o_operador_encerra_a_pendencia_de_origens_com_razao_e_fica_no_livro(self):
-        r = _id()
+        r = _id_de('origens')
         self.intencao('origens', r, 'x', False)
         with self.assertRaisesRegex(ValueError, 'razão'):
             ativacao.encerrar_pendencia_do_operador(self.root, CASO, r, razao=' ')
