@@ -611,21 +611,33 @@ class ListaDaExportacaoTest(unittest.TestCase):
 
     SCRIPTS = Path(__file__).resolve().parents[1] / 'scripts'
     # How a module records the account: a collection of events, the author of a record resolved with the account,
-    # the account's id written in a record, or taken from the account to name a file or a key.
-    MARCAS = re.compile(r"""Colecao\(|\bautoria\(|conta_id|criad[oa]_por|conta\[['"]id['"]\]|conta\.get\(['"]id['"]\)""")
+    # the account's id written in a record, taken from the account to name a file or a key, or written under the key
+    # `conta` of a record. The last one came on 03/12/2026: the lock events of the conversation write the account
+    # that way, and the marks before it did not see them (nor the spend, nor the audit log).
+    MARCAS = re.compile(r"""Colecao\(|\bautoria\(|conta_id|criad[oa]_por|conta\[['"]id['"]\]|conta\.get\(['"]id['"]\)"""
+                        r"""|['"]conta['"]\s*:""")
     FORA = {
         'autorizacao': 'decides who may call what; it stores nothing',
         'exemplo': "seeds the person's example: the case is the item `apuracao` (acesso) and its conversation the item "
                    '`conversa` (codex_apuracao); the records inside are signed by the example, not by the account',
         'exportar_apuracao': "reads the author of a note to print it in the case's own export; it stores nothing",
         'rotas_contas': 'the junction of the export itself',
+        'rotas_equipe': "the team's routes: `conta` is a field of what they answer; what they record goes through "
+                        '`acesso`, which answers the export',
         'vinculo_ia': 'who changed a link is kept inside a record of the newsroom check: changing a record is not '
                       'creating one (the Maestro, 03/12/2026: only what the account created)',
-        # Kept by account and left out of the file, though no mark above finds them: named so the reason is on record.
+        # Kept by account and left out of the file: named so the reason is on record.
         'custo': 'the monthly AI spend by account: left out of the file (the Maestro, 03/12/2026); it would be a new '
                  'field, and the contract of accounts says it is not in',
         'registro_acesso': 'the audit log: it is the part `acessos` of the file, not an item',
+        'travas_conversa': 'the lock events of the conversation (registro/travas/AAAA-MM.jsonl): a security record of '
+                           'the installation, without the text of the question, that the owner of the newsroom sees '
+                           'only as counts (T5); left out of the file (the Maestro, 03/12/2026). Deleting the old '
+                           'months and the events of a deleted account is pending with the owner of the project',
     }
+    # Named here before they are in this tree: the module reaches it with another branch of the same work
+    # (lancamento/travas-conversa). Absent, the name is allowed; present, the marks must find it.
+    CHEGAM_COM_OUTRA_BRANCH = frozenset({'travas_conversa'})
 
     def test_todo_modulo_que_grava_a_conta_responde_ou_tem_o_motivo_de_ficar_de_fora(self):
         marcados = {p.stem for p in self.SCRIPTS.glob('*.py')
@@ -634,12 +646,32 @@ class ListaDaExportacaoTest(unittest.TestCase):
         self.assertEqual(marcados - respondem - set(self.FORA), set(),
                          'módulo que grava a conta e não está na exportação: ponha-o em rotas_contas.MODULOS_DE_ITENS '
                          '(com itens_da_conta, ou com a COLECAO dele) ou em FORA, com o motivo')
-        # Neither list rots: every name is a module that exists, none is in both, and a reason is a sentence.
-        self.assertEqual({nome for nome in respondem | set(self.FORA) if not (self.SCRIPTS / f'{nome}.py').is_file()}, set())
+        # Neither list rots: every name is a module that exists (or one that comes with another branch, by name), none
+        # is in both, and a reason is a sentence.
+        ausentes = {nome for nome in respondem | set(self.FORA) if not (self.SCRIPTS / f'{nome}.py').is_file()}
+        self.assertEqual(ausentes - self.CHEGAM_COM_OUTRA_BRANCH, set())
+        self.assertTrue(self.CHEGAM_COM_OUTRA_BRANCH <= set(self.FORA))
+        self.assertEqual(self.CHEGAM_COM_OUTRA_BRANCH - ausentes - marcados, set(),
+                         'o módulo chegou à árvore e as marcas não o acham: a guarda não veria o próximo como ele')
         self.assertEqual(respondem & set(self.FORA), set())
         self.assertTrue(all(isinstance(motivo, str) and len(motivo) > 20 for motivo in self.FORA.values()))
-        # The marks still find the modules they were written for (one of each way of recording the account).
-        self.assertTrue({'dossies', 'lai_registro', 'apuracao', 'acesso', 'rascunhos', 'rotas_documentos'} <= marcados)
+        # The marks still find the modules they were written for (one of each way of recording the account; the
+        # spend, the audit log and the team's routes only through the key `conta`).
+        self.assertTrue({'dossies', 'lai_registro', 'apuracao', 'acesso', 'rascunhos', 'rotas_documentos',
+                         'custo', 'registro_acesso', 'rotas_equipe'} <= marcados)
+
+    def test_as_marcas_acham_a_conta_gravada_no_campo_conta(self):
+        """The record of a lock event, as ``travas_conversa.registrar`` writes it (lancamento/travas-conversa): the
+        account goes under the key ``conta``, with none of the older marks in the line."""
+        evento = ("evento = {'tipo': 'trava_acionada', 'em': momento.isoformat(), 'camada': camada,\n"
+                  "          'conta': conta if isinstance(conta, str) else None,\n"
+                  "          'organizacao': organizacao if isinstance(organizacao, str) else None}\n")
+        self.assertIsNotNone(self.MARCAS.search(evento))
+        self.assertIsNotNone(self.MARCAS.search('linha = {"conta" : quem, "mes": mes}'))
+        # Not the account: a count of accounts, a word that ends the same way, the argument of a call.
+        for outro in ("total = {'contas': 3}", "dados = {'desconta': valor}", 'registrar(root, conta=conta)',
+                      "if chave == 'conta' and valor:"):
+            self.assertIsNone(self.MARCAS.search(outro), outro)
 
     def test_cada_nome_da_lista_tem_quem_responda_e_nenhum_se_repete(self):
         self.assertEqual(len(set(rotas_contas.MODULOS_DE_ITENS)), len(rotas_contas.MODULOS_DE_ITENS))
