@@ -10,7 +10,8 @@ from comum import dentro, escrever_json, ler_json, sha256
 from cadastrar_documentos import _atomico, _bytes
 from registros_achados import (publicar, carregar, validar, COM_BRIEFING, LIMITE_NA_RECUSA, TITULOS_FORA_DO_BRIEFING,
                                citado_na_lista, recibo, secao_fora_do_briefing,
-                               Falta, enumerar, falta, faltas_de_marcas, juntar, marca, par, pares_sustentados)
+                               ENCOLHE_PRIMEIRO, ENCOLHE_POR_ULTIMO, Falta, enumerar, falta, falta_das_marcas_recusadas,
+                               faltas_de_marcas, juntar, marca, par, pares_sustentados)
 import conferencia_briefing
 import indice_achados
 import instrucoes_mesa
@@ -501,7 +502,7 @@ class Fluxo:
             escritas = (f'[fonte:{c[:16]}...]' if re.fullmatch(r'[0-9a-f]+', c) else '[fonte:...] fora da forma' for c in sem_leitura)
             faltas.append(falta(lambda a: f'Síntese contém referência sem leitura registrada nesta rodada: {a}. Use só as '
                                           'referências devolvidas pela ferramenta nesta rodada (referencias_por_evidencia).',
-                                escritas))
+                                escritas, vezes=(ENCOLHE_PRIMEIRO,)))
         event = self.provenance('sintese')
         # 'fora_do_briefing' (P48): supported, but listed after the main text instead of cited in it.
         included = any(d.get('destino') in COM_BRIEFING for d in decisions)
@@ -572,6 +573,12 @@ class Fluxo:
         marcas_erradas = faltas_de_marcas(content, data['destinos'], artifact['arquivo'], data['achados'],
                                           recusados) if included else []
         faltas += marcas_erradas
+        # R2 of the Coruja on 6c872e4: the mark of a refused inclusion leaves the text with the fix of the destination (not a
+        # wrong mark: no receipt, see R3 below). Here every refused one is so: its current version has no last review
+        # 'sustentado'.
+        tirar = falta_das_marcas_recusadas(content, data['destinos'], artifact['arquivo'], recusados) if included else None
+        if tirar is not None:
+            faltas.append(tirar)
         # L5: before publishing, every factual sentence must be covered by a reviewed finding (no model).
         # Only for rounds frozen with the 1.5.0 prompts or later (R3): a legacy round, resumed or not, goes without it.
         if conferencia_briefing.aplica(self.instrucoes):
@@ -586,7 +593,7 @@ class Fluxo:
             novas = [r for r in checked['recusas'] if not (r['tipo'] == 'fonte_sem_achado' and r['motivo'].startswith(ja_ditas))]
             if novas:  # always in the refusal, with fewer sentences if it must (R1 of the Coruja on 5481b2a)
                 faltas.append(Falta(lambda n: conferencia_briefing.mensagem({**checked, 'recusas': novas}, n),
-                                    min(len(novas), conferencia_briefing.LIMITE_MOTIVOS), fixa=True))
+                                    min(len(novas), conferencia_briefing.LIMITE_MOTIVOS), fixa=True, vezes=(ENCOLHE_POR_ULTIMO,)))
         if not included and not re.search(r'insufici|não (?:foi|há|foram)|sem (?:suporte|evidência|achados)', content, re.I):
             faltas.append('Sem achados incluídos, declare explicitamente a insuficiência do suporte.')
         if faltas:

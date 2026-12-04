@@ -21,7 +21,8 @@ from fixture_achados import Ambiente
 import conferencia_briefing
 import inferencia_api
 import registros_achados
-from registros_achados import LIMITE_DA_RECUSA, LIMITE_NA_RECUSA, Falta, falta, juntar, publicar, validar
+from registros_achados import (ENCOLHE_PRIMEIRO, ENCOLHE_POR_ULTIMO, LIMITE_DA_RECUSA, LIMITE_NA_RECUSA, Falta, falta, juntar,
+                               publicar, validar)
 
 INDEVIDOS = ('saidas', 'execucoes', '.md', 'A fonte declara', 'A fonte sintética')
 
@@ -95,16 +96,20 @@ class MensagensDoValidadorTest(unittest.TestCase):
         self.assertIn('Inclusão exige redação sustentada e briefing identificado: A001 v2 '
                       '(revisao_suporte não aponta uma revisão sustentado dessa versão).', mensagem)
         self.assertIn('Achados cuja versão atual tem a última revisão sustentado: A001 v2.', mensagem)
+        self.assertNotIn('Tire do texto', mensagem)  # R2 of the Coruja on 6c872e4: the destination fixes it, the mark stays
         self.dados['destinos'][-1]['revisao_suporte'] = 2
         self.dados['revisoes_assistidas'].pop()
         mensagem = self.recusa()
         self.assertIn('A001 v2 (a última revisão dessa versão não é sustentado)', mensagem)
         self.assertIn('última revisão sustentado: nenhum.', mensagem)
+        # No fix of the destination includes A001 v2 now: the mark leaves the text (R2 of the Coruja on 6c872e4).
+        self.assertIn('Tire do texto a marca de inclusão que esta resposta recusa: [A001@v2].', mensagem)
 
     def test_suporte_que_mudou_diz_qual(self):
         self.dados['revisoes_assistidas'].append({**self.dados['revisoes_assistidas'][-1], 'suporte': 'parcial'})
         mensagem = self.recusa()
         self.assertIn('Suporte mudou: acrescentar retirada/substituição do destino antes de publicar: A001 v2 não tem mais', mensagem)
+        self.assertNotIn('Tire do texto', mensagem)  # a withdrawal appended fixes it: the briefing already written keeps its mark
 
     def test_fora_da_lista_diz_todos(self):
         self.dados['destinos'][-1]['destino'] = 'fora_do_briefing'
@@ -137,8 +142,12 @@ class MensagensDoValidadorTest(unittest.TestCase):
         self.assertIn('Marcas que valem (destino incluido neste briefing): [A001@v2].', mensagem)
         self.assertIn('[A002@v9] (a inclusão de A002 v1 é recusada nesta resposta)', mensagem)  # before: "escreva [A002@v1]"
         self.assertNotIn('[A002@v1] (', mensagem)
+        # R2 of the Coruja on 6c872e4: the first refusal says that the mark leaves the text with the fix of the destination.
+        self.assertIn('Tire do texto a marca de inclusão que esta resposta recusa: [A002@v1].', mensagem)
         self.texto('[A001@v2] valor.\n')
-        self.assertNotIn('ID/versão ausente', self.recusa())  # the mark of the refused inclusion is not asked for
+        mensagem = self.recusa()
+        self.assertNotIn('ID/versão ausente', mensagem)  # the mark of the refused inclusion is not asked for
+        self.assertNotIn('Tire do texto', mensagem)  # and, once out of the text, not named
 
 
 class CorteDaRecusaTest(unittest.TestCase):
@@ -177,6 +186,13 @@ class CorteDaRecusaTest(unittest.TestCase):
                 self.assertEqual(self.nomeados_e_resto(re.search(r'Segunda falta: (.*?)\. Valem', mensagem)[1]), 60)
                 self.assertIn(' e mais ', mensagem)
 
+    def test_cabe_no_que_o_modelo_le_depois_do_que_o_seguro_reescreve(self):
+        """N1 da Coruja no 6c872e4: ``seguro`` troca três asteriscos (negrito-itálico de Markdown) por '[credencial
+        omitida]', mais longo. A recusa cabe no que o modelo lê, depois dessa troca."""
+        mensagem = juntar([falta(lambda a: f'Frases: {a}.', [f'***frase*** {n}' for n in range(60)])], 600)
+        self.assertGreater(len(inferencia_api.seguro(mensagem)), len(mensagem))
+        self.assertLessEqual(len(inferencia_api.seguro(mensagem)), 600)
+
     def test_itens_curtos_tambem_encurtam(self):
         # Naming one item fewer adds " e mais 1", longer than a short ID: the list goes on to name fewer still.
         parte = falta(lambda a: f'Lista: {a}.', ['A1', 'A2', 'A3', 'A4'])
@@ -198,6 +214,33 @@ class CorteDaRecusaTest(unittest.TestCase):
         self.assertTrue(texto.endswith('... e mais 6 frase(s) com o mesmo problema.'))
         self.assertEqual(conferencia_briefing.mensagem(recusas),
                          conferencia_briefing.mensagem(recusas, conferencia_briefing.LIMITE_MOTIVOS))
+
+    def test_encolhem_primeiro_as_listas_que_o_modelo_conserta_sem_elas_e_a_conferencia_por_ultimo(self):
+        """R1 da Coruja no 6c872e4: a regra era «a parte mais longa nomeia menos», e a conferência costuma ser a mais longa.
+        Agora a lista que o modelo conserta sem ela (marcas sem destino, referências sem leitura) nomeia menos antes das
+        outras, e a conferência só nomeia menos frases quando nenhuma outra lista pode encurtar."""
+        def partes():
+            return [falta(lambda a: f'Destinos: {a}. Fim dos destinos.', self.IDS),
+                    falta(lambda a: f'Marcas sem destino: {a}. Fim das marcas.', self.IDS, vezes=(ENCOLHE_PRIMEIRO,)),
+                    Falta(lambda n: f'Conferência: {n} motivo(s).' + ' Motivo longo da conferência.' * n, 6, fixa=True,
+                          vezes=(ENCOLHE_POR_ULTIMO,))]
+
+        def no_minimo(parte):
+            while parte.encurtada() is not None:
+                parte = parte.encurtada()
+            return parte
+        destinos, marcas, conferencia = partes()
+        # Room for the marks naming one item: only they name fewer.
+        cabe = ' '.join((destinos, no_minimo(marcas), conferencia))
+        self.assertEqual(juntar(partes(), len(cabe)), cabe)
+        # Room for both lists naming one item: the check still names its six sentences.
+        piso = ' '.join((no_minimo(destinos), no_minimo(marcas), conferencia))
+        self.assertEqual(juntar(partes(), len(piso)), piso)
+        self.assertIn('Destinos: A100 v1 e mais 59.', piso)
+        # Only below that the check names fewer sentences, and it stays in the refusal.
+        mensagem = juntar(partes(), len(piso) - 1)
+        self.assertLessEqual(len(mensagem), len(piso) - 1)
+        self.assertIn('Conferência: 5 motivo(s).', mensagem)
 
 
 class RecusaDaSinteseNoFluxoTest(unittest.TestCase):
@@ -356,6 +399,66 @@ class RecusaDaSinteseNoFluxoTest(unittest.TestCase):
         self.assertLessEqual(len(inteira), LIMITE_DA_RECUSA)
         self.manager.cancelar(self.identifier)
         self.terminal()
+
+    def recusa_longa(self, frases):
+        """A recusa da sonda da Coruja no 6c872e4, tudo errado de uma vez: A001 incluído sem citação e sem marca, A002 incluído
+        com revisão parcial, 40 marcas inventadas, 40 referências inventadas, a marca de outra versão e as ``frases``."""
+        self.ate_a_sintese(suporte_a002='parcial')
+        texto = ('Resposta sintética.\n[A001@v9] A fonte sintética declara valor 123.\n[A002@v9] outra versão.\n'
+                 + ' '.join(f'[A{n:03}@v1]' for n in range(100, 140)) + ' inventados.\n'
+                 + ' '.join(f'[fonte:{format(n, "016x") + "a" * 48}]' for n in range(1, 41)) + '\n' + '\n'.join(frases) + '\n')
+        aceito, mensagem = self.pelo_modelo(self.entrega(texto, ('A001', 'incluido'), ('A002', 'incluido')))
+        self.assertFalse(aceito)
+        self.manager.cancelar(self.identifier)
+        self.terminal()
+        return mensagem
+
+    def test_a_recusa_longa_com_negrito_italico_nas_frases_citadas_chega_inteira(self):
+        """N1 da Coruja no 6c872e4, caso 5 da sonda dela: com a conferência nomeando mais frases, o ``***`` delas, que o
+        ``seguro`` reescreve mais longo, levava a recusa ao corte de 4000 caracteres, no meio da conferência."""
+        mensagem = self.recusa_longa([f'O ***repasse*** do ***convênio*** sintético ***número*** {n} foi de ***{900 + n}*** mil '
+                                      f'***reais*** ao ***município*** de ***Vila*** Sintética em ***{2000 + n}***.'
+                                      for n in range(1, 11)])
+        self.assertLessEqual(len(mensagem), LIMITE_DA_RECUSA)
+        self.assertRegex(mensagem, r'\.\.\. e mais \d+ frase\(s\) com o mesmo problema\.$')
+
+    def test_a_recusa_longa_de_verdade_encolhe_marcas_e_referencias_antes_da_conferencia(self):
+        """R1 da Coruja no 6c872e4, sobre a sonda dela, com o limite de verdade: tudo errado de uma vez. As marcas sem destino e
+        as referências sem leitura nomeiam menos primeiro (o modelo as conserta sem a lista, porque a recusa diz quais valem);
+        a conferência, por último. Antes, ela nomeava 2 frases de 11, e as duas listas, 19 e 20 itens."""
+        mensagem = self.recusa_longa([f'O repasse do convênio sintético número {n} foi de {900 + n} mil reais ao município de '
+                                      f'Vila Sintética no exercício de {2000 + n}, segundo a planilha inventada.' for n in range(1, 11)])
+        self.assertLessEqual(len(mensagem), LIMITE_DA_RECUSA)
+        for lista, item, total in ((r'sem destino incluido para este briefing: (.*?)\. Marcas que valem', r'\[A\d+@v\d+\] \(', 42),
+                                   (r'sem leitura registrada nesta rodada: (.*?)\. Use só', r'\[fonte:[0-9a-f]{16}\.\.\.\]', 40)):
+            trecho = re.search(lista, mensagem)[1]
+            self.assertEqual(len(re.findall(item, trecho)), 1, trecho)
+            self.assertTrue(trecho.endswith(f' e mais {total - 1}'), trecho)
+        for inteira in ('(referencias_por_evidencia).', 'use só o [fonte:...] da evidência dele.', 'aos outros dê pendencia ou retirado.'):
+            self.assertIn(inteira, mensagem)
+        conferencia = mensagem[mensagem.index('Conferência do briefing contra os achados'):]
+        self.assertGreater(len(re.findall(r'(?<![0-9])[0-9]+\) "', conferencia)), 2, conferencia)
+        self.assertRegex(conferencia, r'\.\.\. e mais \d+ frase\(s\) com o mesmo problema\.$')
+
+    def test_a_inclusao_recusada_com_a_marca_no_texto_pede_na_primeira_recusa_que_a_marca_saia(self):
+        """R2 da Coruja no 6c872e4, sobre a sonda dela: A002 com revisão parcial enviado como incluido, com a marca no texto. A
+        primeira recusa já diz para tirar a marca, e quem faz só o que ela diz publica na chamada seguinte. Antes, trocado só
+        o destino, a segunda recusava a marca, e só a terceira publicava."""
+        self.ate_a_sintese(suporte_a002='parcial')
+        ref = self.refs['hit']['referencia']
+        texto = (f'Resposta sintética.\n[A001@v1] A fonte sintética declara valor 123. [fonte:{ref}]\n'
+                 f'[A002@v1] A fonte sintética traz uma marcação de script. [fonte:{ref}]\n')
+        antes = len(self.falhas_registradas())
+        aceito, mensagem = self.pelo_modelo(self.entrega(texto, ('A001', 'incluido'), ('A002', 'incluido')))
+        self.assertFalse(aceito)
+        self.assertIn('A002 v1 (parcial, destino incluido)', mensagem)
+        self.assertIn('Tire do texto a marca de inclusão que esta resposta recusa: [A002@v1].', mensagem)
+        self.assertEqual(len(self.falhas_registradas()), antes)  # not a wrong mark: no receipt (R3 of the Coruja on 5481b2a)
+        aceito, resposta = self.pelo_modelo(self.entrega(texto.replace('[A002@v1] ', ''), ('A001', 'incluido'), ('A002', 'pendencia')))
+        self.assertTrue(aceito, resposta)
+        self.end()
+        self.terminal()
+        self.assertEqual(self.ctx['meta']['estado'], 'concluido', self.ctx['meta'].get('situacao'))
 
 
 if __name__ == '__main__':
