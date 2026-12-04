@@ -11,7 +11,20 @@
   // A permanent delete left half done: until it is settled the server refuses to restore or delete the item (and the other items of the
   // same investigation). A restart settles some of them and others wait for a person, so the text asks for the restart and promises nothing.
   // It is the server's text (apagamento.PENDENTE); where the server names the item that waits, the screen says where it is named.
-  const PENDING = 'Um apagamento definitivo desta apuração ficou pela metade, e até ele se resolver não é possível restaurar nem apagar este item. Feche os programas que usem esses arquivos e reinicie a Mesa. Se depois de reiniciar continuar, quem opera o Vlado precisa conferir a quarentena do item indicado na partida da Mesa.';
+  const PENDING = 'Um apagamento definitivo desta apuração ficou pela metade, e até ele se resolver não é possível restaurar nem apagar este item.';
+  // O que fazer com o que ficou pela metade, por fase do manifesto (a resposta traz apagamento_seguram: [{item, fase}]; o id que segura pode ser o de outro item da mesma apuração). Nenhum comando em fase nenhuma.
+  // Estes textos são os de fora do hospedado, onde não há deploy/ (o instalador do Windows não o leva): dizem em palavras o que fazer, sem citar roteiro.
+  const PENDING_PHASES = {
+    removendo: 'A exclusão já estava confirmada e termina sozinha: feche e abra a Mesa.',
+    renomeando: 'Feche os programas que usem esses arquivos e feche e abra a Mesa: o item volta inteiro à lixeira. Se continuar, avise quem opera o Vlado e informe este id.',
+    conflito: 'Com a Mesa fechada, mova para fora da pasta de dados (sem apagar) o que foi recriado no lugar do original e abra a Mesa: ela devolve o original. O arquivo lixeira/.apagando/{id}.json lista o lugar de cada parte; o que foi recriado está no lugar de uma parte que continua guardada em .apagando. Não altere nem apague nada em lixeira/.apagando.',
+    manual: 'Não apague nada. As partes deste item estão guardadas em casos/.apagando/{id}, conversas/.apagando/{id} e execucoes/.apagando/{id}; o arquivo lixeira/.apagando/{id}.json, se existir e abrir, diz de onde veio cada uma. Peça ajuda a quem instalou o Vlado.',
+  };
+  const PENDING_HOSTED = 'Avise quem opera o Vlado e informe o id.';
+  const PENDING_UNKNOWN = 'A Mesa não informou o que ficou pendente. Feche os programas que usem os arquivos e feche e abra a Mesa. Se continuar, avise quem opera o Vlado e informe o id deste item.';
+  const PENDING_UNKNOWN_HOSTED = 'A Mesa não informou o que ficou pendente. Avise quem opera o Vlado e informe o id deste item.';
+  // Recusa `ferramenta_em_curso` (A3): fora do hospedado quem opera é a própria pessoa, e fechar a Mesa encerra a consulta que ficou.
+  const TOOL_RUNNING_LOCAL = 'Se demorar, fechar e abrir a Mesa encerra a consulta.';
   const t = (text, vars) => window.I18N ? window.I18N.t(text, vars) : text;
   let data = null, sequence = 0, busy = false;
   function fail(message = '') {
@@ -44,6 +57,19 @@
   }
   function emptyList(id, message) {
     if (!$(id).children.length) $(id).append(element('li', message, 'manage-empty'));
+  }
+  // O id inteiro à vista, selecionável. No hospedado (piloto) a pessoa não mexe em nada: avisa quem opera e informa o id.
+  function idLine(label, id) {
+    const line = element('p'), code = element('code', id, 'pending-id');
+    code.setAttribute('translate', 'no'); line.append(`${t(label)} `, code);
+    return line;
+  }
+  function pendingDetails(held, rowId) {
+    const hosted = document.body.dataset.modo === 'piloto';
+    const known = (Array.isArray(held) ? held : []).filter(entry => typeof entry?.item === 'string' && entry.item);
+    if (!known.length) return [idLine('Id deste item:', rowId), element('p', t(hosted ? PENDING_UNKNOWN_HOSTED : PENDING_UNKNOWN))];
+    if (hosted) return [...known.map(entry => idLine('Id pendente:', entry.item)), element('p', t(PENDING_HOSTED))];
+    return known.flatMap(entry => [idLine('Id pendente:', entry.item), element('p', t(Object.hasOwn(PENDING_PHASES, entry.fase) ? PENDING_PHASES[entry.fase] : PENDING_PHASES.manual, {id: entry.item}))]);
   }
   function trashTitle(item) {
     return item.tipo === 'rodada' ? `Rodada ${parseInt(item.rodada.slice(1), 10)}` : `${labels[item.tipo]} · ${item.titulo}`;
@@ -85,7 +111,10 @@
       const actions = [{text:'Restaurar', kind:'secondary', blocked:blocked || pending, run:() => mutate('restaurar', {item:item.id})}];
       if (window.Sessao.pode('lixeira-apagar')) actions.push({text:'Apagar definitivamente…', kind:'danger', blocked:pending, run:button => openDelete(item, title, button)});
       const line = row(title, `${caseTitle} · Excluído em ${date}${blocked ? ' · Restaure a apuração primeiro' : ''}`, actions, item);
-      if (pending) { const note = element('p', t(PENDING), 'notice'); note.setAttribute('role', 'status'); line.firstChild.append(note); }
+      if (pending) {
+        const note = element('div', undefined, 'notice'); note.setAttribute('role', 'status');
+        note.append(element('p', t(PENDING)), ...pendingDetails(item.apagamento_seguram, item.id)); line.firstChild.append(note);
+      }
       $('gerenciar-lixeira').append(line);
     }
     emptyList('gerenciar-lixeira', 'A lixeira está vazia.');
@@ -155,16 +184,19 @@
   async function openDelete(item, title, opener) {
     if (busy || deleting) return;
     deleting = true;
-    let scope = null, failed = false, result = null;
+    let scope = null, held = null, failed = false, result = null;
     // Onde há contas (todo modo que não é o local) o servidor pede a senha de quem apaga, no mesmo corpo (contrato de contas, 5.15; #dialogo-senha): o campo "Sua senha"
     // fica abaixo do campo do nome, e a ação só se habilita com o nome conferido e a senha preenchida.
     const withPassword = document.body.dataset.modo !== 'local';
     const loadScope = async ctx => {
-      scope = null; ctx.nome(null); ctx.corpo.replaceChildren(); ctx.estado('Calculando o que será apagado…');
+      scope = null; held = null; ctx.nome(null); ctx.corpo.replaceChildren(); ctx.estado('Calculando o que será apagado…');
       try {
         const found = await api('lixeira-alcance', {item:item.id});
         if (ctx.fechou()) return;
-        if (found.apagamento_pendente === true) { ctx.estado(PENDING); return; }   // nothing to confirm: the field stays off; a reason, not an error
+        if (found.apagamento_pendente === true) {   // nothing to confirm: the field stays off; a reason, not an error
+          held = found.apagamento_seguram || item.apagamento_seguram || [];
+          ctx.corpo.replaceChildren(...pendingDetails(held, item.id)); ctx.estado(PENDING); return;
+        }
         scope = found; ctx.corpo.replaceChildren(...scopeNodes(found)); ctx.estado(''); ctx.nome(found.nome_para_confirmar);
       } catch (error) { if (ctx.fechou()) return; ctx.estado(''); ctx.erro(error.message); }
     };
@@ -175,7 +207,7 @@
         acao:'Apagar definitivamente', ocupado:'Apagando…', gatilho:opener,
         campos: withPassword ? [{id:'senha', rotulo:'Sua senha', apoio:'A senha com que você entra na Mesa.', autocomplete:'current-password', exigido:true}] : [],
         preparar:loadScope,
-        aoIdioma:ctx => { if (scope) ctx.corpo.replaceChildren(...scopeNodes(scope)); },
+        aoIdioma:ctx => { if (scope) ctx.corpo.replaceChildren(...scopeNodes(scope)); else if (held) ctx.corpo.replaceChildren(...pendingDetails(held, item.id)); },
         executar:async ctx => {
           try { result = await api('lixeira-apagar', {item:item.id, nome:ctx.valor(), confirmacao:scope.confirmacao, ...(withPassword ? {senha:ctx.valores().senha} : {})}); }
           catch (error) {
@@ -185,6 +217,7 @@
               ctx.limparCampo(); await loadScope(ctx);
               throw new Error('O conteúdo mudou desde a conferência. Confira o alcance atualizado e digite o nome de novo.');
             }
+            if (error.result?.codigo === 'ferramenta_em_curso' && document.body.dataset.modo !== 'piloto') throw new Error(`${error.message} ${t(TOOL_RUNNING_LOCAL)}`);
             // Wrong password: the error goes to the password field (cleared, focused; the name typed stays); a block leaves only Cancel; any other refusal
             // stays in the dialog, with the server's own text.
             throw withPassword ? window.Dialogo.recusaDaSenha(error) : error;
