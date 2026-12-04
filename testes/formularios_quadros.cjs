@@ -495,3 +495,23 @@ test('a9264ac: o seletor distingue o mesmo achado e a mesma evidência em papéi
   const chaves = JSON.parse(m.janela.__c);
   assert.equal(chaves.length, 2); assert.notEqual(chaves[0], chaves[1]);
 });
+
+test('item 5: de 1024 px para cima o painel com formulário anda com a página, que vai ao começo do formulário e do seletor; abaixo disso a camada não é rolada', async () => {
+  const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'interface', 'componentes_o3.css'), 'utf8');
+  assert.match(css, /\.quadro-lateral:has\(\.form-quadro,\.seletor-evidencia\)\{position:static;max-height:none;overflow:visible\}/);
+  const m = montar(); await abrirAba(m, 'tempo');
+  const painel = m.$('quadros-tempo');
+  const proto = Object.getPrototypeOf(painel), dono = Object.getOwnPropertyDescriptor(proto, 'scrollIntoView') ? proto : Object.getPrototypeOf(proto), original = dono.scrollIntoView, idas = [];
+  dono.scrollIntoView = function (opcoes) { idas.push([this.className, opcoes?.block]); };
+  try {
+    await clicar(m, por(painel, 'button', 'Adicionar acontecimento'));
+    assert.deepEqual(idas.filter(([, b]) => b === 'start'), [['form-quadro', 'start']]);
+    await clicar(m, por(painel, 'button', '+ Ligar evidência'));
+    assert.deepEqual(idas.filter(([, b]) => b === 'start').at(-1), ['seletor-evidencia', 'start']);
+    m.janela.matchMedia = consulta => ({matches: false, media: consulta, addEventListener() {}, removeEventListener() {}});
+    const antes = idas.filter(([, b]) => b === 'start').length;
+    await clicar(m, painel.querySelector('.seletor-voltar'));
+    await clicar(m, por(painel, 'button', '+ Ligar evidência'));
+    assert.equal(idas.filter(([, b]) => b === 'start').length, antes);
+  } finally { dono.scrollIntoView = original; }
+});

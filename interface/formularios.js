@@ -854,6 +854,8 @@ window.Quadros.formularios = (() => {
 
   // Abre o formulário no `host`. `item` (detalhe do servidor, com estado, sha256 e evidencias) edita; `sugestao` corrige uma sugestão da IA; sem os dois, cria.
   // opcoes: {tipo, casoId, host, item, sugestao, entidades, tiposData, aoSalvar(resposta), aoCancelar(), aoRetirar(item)}
+  // No painel ao lado (de 1024 px para cima) quem rola é a página: ela vai ao começo do que abriu. Abaixo disso o painel é uma camada com rolagem própria, já no começo.
+  const aoComeco = no => { if (no?.closest?.('.quadro-lateral') && window.matchMedia?.('(min-width:1024px)').matches) no.scrollIntoView?.({block: 'start'}); };
   function abrir(opcoes) {
     const def = QUADROS[opcoes.tipo], {casoId, host, item = null, sugestao = null} = opcoes;
     const estado = item ? def.deDetalhe(item) : sugestao ? def.deSugestao(sugestao) : (opcoes.inicial || def.vazio());
@@ -878,7 +880,7 @@ window.Quadros.formularios = (() => {
           const cartoes = host.querySelectorAll('.vinculo-cartao'); const ultimo = cartoes[cartoes.length - 1]; if (ultimo) { ultimo.tabIndex = -1; ultimo.focus(); }
           Q.sugestoes.anunciar(t('Evidência ligada.'));
         }});
-      host.replaceChildren(seletor); seletor.foco();
+      host.replaceChildren(seletor); seletor.foco(); aoComeco(seletor);
     };
     function desenhar() {
       const corpo = corpoAtual = def.construir(ctx);
@@ -962,6 +964,7 @@ window.Quadros.formularios = (() => {
     }
     desenhar();
     host.querySelector('.form-titulo')?.focus();
+    aoComeco(host.querySelector('.form-quadro'));
     return {cancelar, sujo: () => sujo};
   }
   // O formulário ocupa o painel da aba do quadro (a camada de tela cheia abaixo de 1024 px é o mesmo painel); ao salvar ou cancelar, a aba recarrega
