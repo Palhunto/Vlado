@@ -253,7 +253,7 @@ def alcance(root, identificador: str) -> dict:
             'raizes': sorted(escopo['raizes']), 'conversas': escopo['conversas'],
             'rodadas': escopo['rodadas'], 'rodadas_preservadas': escopo['preservadas'],
             'registros': registros, 'aviso_backup': AVISO_BACKUP,
-            'apagamento_pendente': pendente(root, item),
+            **_marca(root, item),
             'confirmacao': _token(item, entradas, pastas),
             '_entradas': sorted(entradas), '_pastas': sorted(pastas)}
 
@@ -521,14 +521,17 @@ def _casos_de(root: Path, ids, achados: dict | None = None) -> dict[str, str | N
     return achados
 
 
-def _interrompidos(root: Path) -> dict[str, str | None]:
+def _interrompidos(root: Path, fases: dict | None = None) -> dict[str, str | None]:
     """Item id -> case of each deletion still to settle. A manifest in "renomeando" or "conflito" outside `apagar` is a
     rename undone only in part: its case too (an item of the same case may hold roots in that quarantine). One that cannot
     be read or recognized, and a quarantine with no manifest, may be any of them: the case is the one the trash or the
     deletion record says (``_caso_de``), and with none, its id only, like a good manifest in "removendo". OSError when a
-    folder cannot be listed (it is not an empty one, as Path.glob would say) or a case cannot be looked up."""
+    folder cannot be listed (it is not an empty one, as Path.glob would say) or a case cannot be looked up.
+    ``fases``, when given, gets item id -> the phase its manifest says, or None for what has no manifest that can be read
+    (one that cannot be read or recognized, a quarantine with none): from the same reading, for whoever names what holds."""
     achados: dict[str, str | None] = {}
     sem_caso: set[str] = set()
+    fases = {} if fases is None else fases
     for nome in _nomes(dentro(root, MANIFESTOS)):
         item_id = nome[:-len('.json')]
         if not nome.endswith('.json'):
@@ -539,7 +542,9 @@ def _interrompidos(root: Path) -> dict[str, str | None]:
             continue
         except ValueError:
             sem_caso.add(item_id)
+            fases[item_id] = None
             continue
+        fases[item_id] = manifesto['fase']
         caso = manifesto['item'].get('caso')
         if manifesto['fase'] == 'removendo':
             achados[item_id] = None
@@ -547,7 +552,10 @@ def _interrompidos(root: Path) -> dict[str, str | None]:
             achados[item_id] = caso
         else:
             sem_caso.add(item_id)
-    sem_caso.update(_orfas(root))
+    orfas = _orfas(root)
+    sem_caso.update(orfas)
+    for item_id in orfas:
+        fases.setdefault(item_id, None)
     return {**achados, **_casos_de(root, sem_caso)}  # the trash and the deletion record: read once, however many wait
 
 
@@ -589,6 +597,32 @@ def pendente(root, item: dict, interrompidos: dict | None = None) -> bool:
 
 def _que_seguram(item: dict, interrompidos: dict) -> list[str]:
     return sorted(i for i, caso in interrompidos.items() if i == item['id'] or (caso and caso == item.get('caso')))
+
+
+NOMEADOS = 3  # how many of those that hold an item are named: in the refusal, in the trash list and in the reach
+
+
+def _marca(root, item: dict, lido: tuple | None = None) -> dict:
+    """What the trash list and the reach say of one item: ``apagamento_pendente`` and, on a pending one,
+    ``apagamento_seguram``: what holds it, ``[{item, fase}]``, the same ones the refusal names (``conferir_sem_pendencia``).
+    ``item``: the id of the deletion not settled, which is not always the item's own (a rename undone in part, a conflict
+    and what waits with a known case hold every item of the case; a confirmed deletion holds itself only). ``fase``: the
+    manifest's, ``renomeando``, ``conflito`` or ``removendo``; None when there is no manifest that can be read for that id
+    (it waits for a person). Ids and phases, never a name or a path: the person on the screen hands the id to whoever
+    operates the Mesa (R5 of the Coruja in 6d0a0a9: the note sent to a notice of the start that nobody sees).
+    When the folders cannot be read the item is pending and nobody knows by what: no ``apagamento_seguram`` then.
+    ``lido``: ``(interrompidos, fases)`` of a reading already made, for a whole list."""
+    if lido is None:
+        fases: dict = {}
+        try:
+            lido = _interrompidos(Path(root).resolve(), fases), fases
+        except (OSError, ValueError, KeyError, TypeError):
+            return {'apagamento_pendente': True}
+    interrompidos, fases = lido
+    seguram = _que_seguram(item, interrompidos)
+    if not seguram:
+        return {'apagamento_pendente': False}
+    return {'apagamento_pendente': True, 'apagamento_seguram': [{'item': i, 'fase': fases.get(i)} for i in seguram[:NOMEADOS]]}
 
 
 class Resposta(str):
@@ -872,12 +906,14 @@ def _nomes(pasta: Path) -> list[str]:
 
 
 def marcar_pendentes(root, itens: list[dict]) -> list[dict]:
-    """The trash list with ``apagamento_pendente`` on each item (the interface disables its buttons)."""
+    """The trash list with ``apagamento_pendente`` on each item (the interface disables its buttons) and, on the pending
+    ones, ``apagamento_seguram``: what holds each, for the note of the line to say (``_marca``). One reading for all."""
+    fases: dict = {}
     try:
-        interrompidos = _interrompidos(Path(root).resolve())
+        lido = _interrompidos(Path(root).resolve(), fases), fases
     except (OSError, ValueError, KeyError, TypeError):
         return [{**item, 'apagamento_pendente': True} for item in itens]
-    return [{**item, 'apagamento_pendente': pendente(root, item, interrompidos)} for item in itens]
+    return [{**item, **_marca(root, item, lido)} for item in itens]
 
 
 def conferir_sem_pendencia(root, item: dict) -> None:
@@ -886,7 +922,7 @@ def conferir_sem_pendencia(root, item: dict) -> None:
     except (OSError, ValueError, KeyError, TypeError):
         raise ValueError(LEITURA_FALHOU) from None  # not PENDENTE: whether a deletion was left halfway is what is not known
     if seguram:
-        raise ValueError(f'{PENDENTE} do item {", ".join(seguram[:3])}.')
+        raise ValueError(f'{PENDENTE} do item {", ".join(seguram[:NOMEADOS])}.')
 
 
 PASTA_TEM_FSYNC = os.name != 'nt'

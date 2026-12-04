@@ -2030,14 +2030,123 @@ class PendenteTest(ComMesa):
         self.assertEqual(self.pendentes(), {self.item['id']: False, conversa['id']: False, outra['id']: False})
         self.assertEqual(self.retrato(), self.antes)
 
+    # --- what holds the item, and in which phase (R5 of the Coruja in 6d0a0a9) ------------------------------------------
+    # The note of the pending line sent the person to a notice of the start, which nobody sees when the Mesa is opened by
+    # its shortcut, and the buttons that would refuse with the id are off. The list says the id and the phase.
+
+    def seguram(self):
+        return {i['id']: i.get('apagamento_seguram') for i in apagamento.marcar_pendentes(self.root, lixeira.ativos(self.root))}
+
+    def test_a_lista_e_o_alcance_dizem_o_id_que_segura_e_a_fase(self):
+        conversa = lixeira.adicionar(self.root, 'conversa', 'alpha', 'Pergunta sintética', conversa=CHAT, rodadas=['R001'])
+        outra = lixeira.adicionar(self.root, 'caso', 'beta', 'Título beta')
+        self.assertEqual(self.seguram(), {self.item['id']: None, conversa['id']: None, outra['id']: None})
+        self.assertNotIn('apagamento_seguram', lixeira.alcance(self.root, self.item['id']))
+        # A rename undone only in part: the next start puts it back. It holds every item of the case, so on the line of
+        # the conversation the id is not the line's own; the other case has nothing to say.
+        self.pela_metade()
+        do_caso = [{'item': self.item['id'], 'fase': 'renomeando'}]
+        self.assertEqual(self.seguram(), {self.item['id']: do_caso, conversa['id']: do_caso, outra['id']: None})
+        marcados = {i['id']: i for i in apagamento.marcar_pendentes(self.root, lixeira.ativos(self.root))}
+        self.assertNotIn('apagamento_seguram', marcados[outra['id']])  # absent, not empty: nothing holds it
+        self.assertEqual(set(marcados[conversa['id']]) - set(conversa), {'apagamento_pendente', 'apagamento_seguram'})
+        for item in (self.item, conversa):
+            alcance = lixeira.alcance(self.root, item['id'])
+            self.assertEqual((alcance['apagamento_pendente'], alcance['apagamento_seguram']), (True, do_caso), item['tipo'])
+        self.assertNotIn('apagamento_seguram', lixeira.alcance(self.root, outra['id']))
+        # Ids and phases only: no title, no case, no path of what waits.
+        self.assertEqual({chave for entrada in do_caso for chave in entrada}, {'item', 'fase'})
+        # The place taken before the original went back: the start cannot settle it, and says so in the phase.
+        (self.root / 'casos/alpha').mkdir()
+        with self.assertLogs('vlado.apagamento', 'WARNING'):
+            self.assertEqual(apagamento.retomar(self.root)['conflitos'], 1)
+        em_conflito = [{'item': self.item['id'], 'fase': 'conflito'}]
+        self.assertEqual(self.seguram(), {self.item['id']: em_conflito, conversa['id']: em_conflito, outra['id']: None})
+        self.assertEqual(lixeira.alcance(self.root, conversa['id'])['apagamento_seguram'], em_conflito)
+        # The person takes the recreated folder out of the way and the next start settles it: nothing is said any more.
+        (self.root / 'casos/alpha').rmdir()
+        apagamento.retomar(self.root)
+        self.assertEqual(self.seguram(), {self.item['id']: None, conversa['id']: None, outra['id']: None})
+        self.assertEqual(self.retrato(), self.antes)
+
+    def test_o_apagamento_confirmado_que_nao_concluiu_segura_so_o_proprio_item(self):
+        conversa = lixeira.adicionar(self.root, 'conversa', 'alpha', 'Pergunta sintética', conversa=CHAT, rodadas=['R001'])
+        with mock.patch.object(apagamento, '_atualizar_registros', side_effect=PermissionError(13, 'x')), \
+                self.assertLogs('vlado.apagamento', 'WARNING'), self.assertRaises(ValueError) as recusa:
+            apagamento.apagar(self.root, self.item['id'], self.token(), quem='admin')
+        self.assertEqual(str(recusa.exception), apagamento.CONFIRMADO_SEM_CONCLUIR)
+        self.assertEqual([m['fase'] for m in self.manifestos()], ['removendo'])
+        self.assertEqual(self.seguram(), {self.item['id']: [{'item': self.item['id'], 'fase': 'removendo'}], conversa['id']: None})
+        apagamento.retomar(self.root)  # the next start concludes by itself
+        self.assertEqual(self.seguram(), {})
+        self.assert_apagado_sem_sobra()
+
+    def test_o_que_espera_uma_pessoa_vem_sem_fase(self):
+        """No manifest that can be read for the id: one that cannot be read, a quarantine with none. ``fase`` is None."""
+        conversa = lixeira.adicionar(self.root, 'conversa', 'alpha', 'Pergunta sintética', conversa=CHAT, rodadas=['R001'])
+        outra = lixeira.adicionar(self.root, 'caso', 'beta', 'Título beta')
+        manifesto = self.root / apagamento.MANIFESTOS / f"{self.item['id']}.json"
+        manifesto.parent.mkdir(parents=True)
+        manifesto.write_bytes(b'{"esquema": 1, "fase": "renom')  # cut short
+        sem_fase = [{'item': self.item['id'], 'fase': None}]
+        self.assertEqual(self.seguram(), {self.item['id']: sem_fase, conversa['id']: sem_fase, outra['id']: None})
+        manifesto.write_bytes(json.dumps({'esquema': 1, 'item': {'id': self.item['id'], 'tipo': 'caso', 'caso': 'alpha'},
+                                          'fase': 'de outra versão', 'raizes': []}).encode('utf-8'))  # a phase nobody knows
+        self.assertEqual(self.seguram()[self.item['id']], sem_fase)
+        manifesto.unlink()
+        self.assertEqual(self.seguram()[self.item['id']], None)
+        orfa = self.root / 'casos' / apagamento.QUARENTENA / outra['id'] / '0'
+        orfa.mkdir(parents=True)
+        (orfa / 'manifesto.json').write_text('{}', encoding='utf-8')  # a quarantine with no manifest: may be an original
+        da_outra = [{'item': outra['id'], 'fase': None}]
+        self.assertEqual(self.seguram(), {self.item['id']: None, conversa['id']: None, outra['id']: da_outra})
+        self.assertEqual(lixeira.alcance(self.root, outra['id'])['apagamento_seguram'], da_outra)
+
+    def test_a_lista_nomeia_os_mesmos_tres_que_a_recusa(self):
+        ids = sorted(f'{n:x}' * 32 for n in (9, 3, 12, 5))
+        (self.root / apagamento.MANIFESTOS).mkdir(parents=True)
+        with (self.root / apagamento.REGISTRO_APAGAMENTOS).open('a', encoding='utf-8') as registro:
+            for item_id in ids:  # the deletion record says their case: each holds every item of it
+                registro.write(json.dumps({'item_id': item_id, 'caso': 'alpha'}) + '\n')
+                (self.root / apagamento.MANIFESTOS / f'{item_id}.json').write_bytes(b'{')
+        self.assertEqual(apagamento.NOMEADOS, 3)
+        self.assertEqual(self.seguram()[self.item['id']], [{'item': i, 'fase': None} for i in ids[:3]])
+        with self.assertRaises(ValueError) as recusa:
+            lixeira.restaurar(self.root, self.item['id'])
+        self.assertEqual(str(recusa.exception), f"{apagamento.PENDENTE} do item {', '.join(ids[:3])}.")
+
+    def test_sem_conseguir_ler_as_pastas_tudo_fica_pendente_e_ninguem_diz_por_que(self):
+        outra = lixeira.adicionar(self.root, 'caso', 'beta', 'Título beta')
+        with mock.patch.object(apagamento, '_nomes', side_effect=PermissionError(13, 'negado')):
+            marcados = apagamento.marcar_pendentes(self.root, lixeira.ativos(self.root))
+            self.assertEqual(apagamento._marca(self.root, self.item), {'apagamento_pendente': True})
+        self.assertEqual({i['id']: i['apagamento_pendente'] for i in marcados}, {self.item['id']: True, outra['id']: True})
+        self.assertFalse([i for i in marcados if 'apagamento_seguram' in i])
+
+    def test_o_portao_do_servico_hospedado_so_entrega_o_que_segura_itens_da_propria_redacao(self):
+        import autorizacao
+        outra = lixeira.adicionar(self.root, 'caso', 'beta', 'Título beta')
+        self.pela_metade()
+        orfa = self.root / 'casos' / apagamento.QUARENTENA / outra['id'] / '0'
+        orfa.mkdir(parents=True)
+        (orfa / 'x').write_text('x', encoding='utf-8')
+        resposta = {'casos': [], 'conversas': [], 'lixeira': apagamento.marcar_pendentes(self.root, lixeira.ativos(self.root))}
+        for casos, ids in ((('alpha',), {self.item['id']}), (('beta',), {outra['id']}), ((), set())):
+            vista = autorizacao.filtrar(self.root, 'piloto', {'papel': 'dono', 'casos': casos}, 'gerenciar-listar', resposta)
+            self.assertEqual({i['id'] for i in vista['lixeira']}, ids, casos)
+            # What holds an item of a case is of that case (or the item itself): no id of another newsroom's deletion.
+            self.assertEqual({s['item'] for i in vista['lixeira'] for s in i['apagamento_seguram']}, ids, casos)
+
     def test_pela_mesa_o_sinal_e_as_recusas_com_codigo(self):
         self.subir_mesa()
         self.pela_metade()
         status, lista = self.post('gerenciar-listar', {})
         self.assertEqual((status, [(i['id'], i['apagamento_pendente']) for i in lista['lixeira']]),
                          (200, [(self.item['id'], True)]))
+        self.assertEqual(lista['lixeira'][0]['apagamento_seguram'], [{'item': self.item['id'], 'fase': 'renomeando'}])
         status, alcance = self.post('lixeira-alcance', {'item': self.item['id']})
         self.assertEqual((status, alcance['apagamento_pendente']), (200, True))
+        self.assertEqual(alcance['apagamento_seguram'], [{'item': self.item['id'], 'fase': 'renomeando'}])
         esperado = (400, f"{apagamento.PENDENTE} do item {self.item['id']}.", 'apagamento_pendente')
         status, recusa = self.post('restaurar', {'item': self.item['id']})
         self.assertEqual((status, recusa.get('erro'), recusa.get('codigo')), esperado)
