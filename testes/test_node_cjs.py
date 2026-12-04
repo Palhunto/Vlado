@@ -13,6 +13,10 @@ from auxiliar_node import localizar_node
 
 TESTES = Path(__file__).resolve().parent
 RAIZ = TESTES.parent
+# Limite de cada `node --test`. Medido em 03/12/2026 no Windows com a máquina em 100% de CPU (outros testes rodando ao lado):
+# dossie_entrega.cjs levou 124,0 s e dossie_gerar.cjs 121,6 s sozinhos e sem limite, e os dois passaram dos 120 s de antes
+# dentro da suíte rápida. 240 s é o dobro do pior caso medido.
+LIMITE_POR_ARQUIVO = 240
 
 
 def citados():
@@ -44,8 +48,11 @@ class NodeOrfaosTest(unittest.TestCase):
         self.assertTrue(arquivos, 'Nenhum .cjs órfão encontrado; o descobridor quebrou.')
         for arquivo in arquivos:
             with self.subTest(arquivo=arquivo.name):
-                resultado = subprocess.run([node, '--test', str(arquivo)], cwd=RAIZ, capture_output=True,
-                                           text=True, encoding='utf-8', timeout=120)
+                try:
+                    resultado = subprocess.run([node, '--test', str(arquivo)], cwd=RAIZ, capture_output=True,
+                                               text=True, encoding='utf-8', timeout=LIMITE_POR_ARQUIVO)
+                except subprocess.TimeoutExpired:
+                    self.fail(f'{arquivo.name} passou de {LIMITE_POR_ARQUIVO} s (o limite por arquivo).')
                 self.assertEqual(resultado.returncode, 0, resultado.stdout + resultado.stderr)
 
 
