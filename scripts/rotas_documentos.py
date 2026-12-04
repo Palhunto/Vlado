@@ -176,6 +176,34 @@ def apagar_confirmacoes_da_conta(root: Path, conta) -> int:
     return apuracoes
 
 
+@lixeira.leitura_da_exportacao
+def itens_da_conta(root: Path, conta, casos) -> list:
+    """Para a exportação dos próprios dados (E4b-2b de Contas): as confirmações do aviso de sigilo que a conta fez,
+    ``[{tipo: 'aviso_sigilo', caso, criado_em, id}]`` (id: ``versao-<n>``, a versão do aviso que ela confirmou), só em
+    ``casos`` (os que quem chama diz que ela alcança). É o que ``apagar_confirmacoes_da_conta`` apaga quando a conta
+    sai: o que se guarda da pessoa aqui, ela leva. Apuração na lixeira fica de fora. O registro que não se lê, ou de
+    forma inesperada, levanta ValueError ou OSError (a exportação diz que está incompleta), em vez de valer por "não
+    confirmou", como na tela do envio."""
+    casos, _ = lixeira.casos_da_exportacao(root, conta, casos)
+    itens = []
+    with _TRAVA_AVISOS:  # a gravação troca o arquivo: lido sob a mesma trava, nunca no meio da troca
+        for caso in casos:
+            arquivo = _arquivo_do_aviso(root, caso)
+            if not arquivo.is_file():
+                continue
+            registro = ler_json(arquivo)
+            contas = registro.get('contas') if isinstance(registro, dict) else None
+            if not isinstance(contas, dict):
+                raise ValueError('Registro do aviso de sigilo fora do esperado.')
+            feita = contas.get(conta)
+            if feita is None:
+                continue
+            if not isinstance(feita, dict) or type(feita.get('versao')) is not int:
+                raise ValueError('Confirmação do aviso de sigilo fora do esperado.')
+            itens.append(lixeira.item_exportado('aviso_sigilo', caso, feita.get('confirmado_em_utc'), f"versao-{feita['versao']}"))
+    return itens
+
+
 def _conferir_aviso(root: Path, caso, data, conta) -> bool:
     """Se o lote exige gravar a confirmação (a pessoa ainda não a tinha); recusa o que veio sem ela."""
     if not (isinstance(caso, str) and _APURACAO.fullmatch(caso)):

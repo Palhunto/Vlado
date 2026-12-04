@@ -26,6 +26,7 @@ import lixeira  # noqa: E402
 import origens  # noqa: E402
 import revisao_humana as human  # noqa: E402
 import rotas_contas  # noqa: E402
+import rotas_documentos  # noqa: E402
 import test_caderno as notebook_fixture  # module imports: their TestCases are not re-collected here
 import test_conferencia_redacao as conferencia_fixture
 import test_custo_redacoes as redacoes
@@ -414,6 +415,50 @@ class LaiTest(Comum, unittest.TestCase):
 
     def test_entradas_invalidas(self):
         self.conferir_entradas(lai_registro.itens_da_conta)
+
+
+class AvisoDeSigiloTest(Comum, unittest.TestCase):
+    def setUp(self):
+        self.fx, _ = Ambiente.copia_completa(); self.addCleanup(self.fx.cleanup)
+        self.root = self.fx.root
+        self.arquivo = self.root / 'casos/.aviso_sigilo/alpha.json'
+
+    def test_a_confirmacao_da_conta_e_o_que_a_exclusao_dela_apaga(self):
+        for conta in (CONTA, OUTRA, None):  # None: the operator of the local mode
+            rotas_documentos._gravar_confirmacao(self.root, 'alpha', conta)
+        quando = rotas_documentos.estado_do_aviso(self.root, 'alpha', CONTA)['confirmado_em_utc']
+        itens = rotas_documentos.itens_da_conta(self.root, CONTA['id'], ['alpha'])
+        self.assertEqual(itens, [{'tipo': 'aviso_sigilo', 'caso': 'alpha', 'criado_em': quando,
+                                  'id': f'versao-{rotas_documentos.VERSAO_AVISO}'}])
+        self.conferir_forma(itens, 'aviso_sigilo')
+        self.assertNotIn(OUTRA['id'], str(itens))
+        self.assertEqual(rotas_documentos.itens_da_conta(self.root, CONTA['id'], []), [])  # only the cases passed
+        # What the store keeps about the person here, the person takes: it is what leaving erases.
+        self.assertEqual(rotas_documentos.apagar_confirmacoes_da_conta(self.root, CONTA['id']), 1)
+        self.assertEqual(rotas_documentos.itens_da_conta(self.root, CONTA['id'], ['alpha']), [])
+        self.assertEqual(len(rotas_documentos.itens_da_conta(self.root, OUTRA['id'], ['alpha'])), 1)
+        lixeira.adicionar(self.root, 'caso', 'alpha', 'Alpha')
+        self.assertEqual(rotas_documentos.itens_da_conta(self.root, OUTRA['id'], ['alpha']), [])
+
+    def test_registro_que_nao_se_le_levanta_e_nao_vale_por_nao_confirmou(self):
+        rotas_documentos._gravar_confirmacao(self.root, 'alpha', CONTA)
+        bom = ler_json(self.arquivo)
+        estragos = (b'{ilegivel', json.dumps([1]).encode(), json.dumps({**bom, 'contas': []}).encode(),
+                    json.dumps({**bom, 'contas': {CONTA['id']: 'sim'}}).encode(),
+                    json.dumps({**bom, 'contas': {CONTA['id']: {'versao': '1', 'confirmado_em_utc': 'x'}}}).encode(),
+                    json.dumps({**bom, 'contas': {CONTA['id']: {'versao': 1}}}).encode())  # an entry with no date
+        for estrago in estragos:
+            with self.subTest(estrago=estrago[:40]):
+                self.arquivo.write_bytes(estrago)
+                with self.assertRaises(ValueError):
+                    rotas_documentos.itens_da_conta(self.root, CONTA['id'], ['alpha'])
+        # The screen of the upload reads the same broken file as "not confirmed yet" and asks again; the export
+        # cannot: it would say the person confirmed nothing.
+        self.arquivo.write_bytes(estragos[0])
+        self.assertFalse(rotas_documentos.estado_do_aviso(self.root, 'alpha', CONTA)['confirmado'])
+
+    def test_entradas_invalidas(self):
+        self.conferir_entradas(rotas_documentos.itens_da_conta)
 
 
 class ConversasTest(redacoes.Redacoes, unittest.TestCase):

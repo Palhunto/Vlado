@@ -182,7 +182,7 @@ def conta_propria(root, operation, data, principal, ip=None, origem=None, marca=
 MODULOS_DE_ITENS = ('apuracao', 'caderno', 'revisao_humana', 'conferencia_redacao', 'codex_apuracao', 'diligencias',
                     'evidencias', 'sugestoes_quadros',
                     'dossies', 'dossie_tarjas', 'ocr_conferido', 'origens', 'outro_lado', 'publicacao',
-                    'lai_registro', 'acesso')
+                    'lai_registro', 'acesso', 'rotas_documentos')
 _CAMPOS_DO_ITEM = ('tipo', 'caso', 'criado_em', 'id')
 MAX_ITENS_CRIADOS = 20000
 
