@@ -16,7 +16,7 @@ from criar_caso import criar_caso
 from nova_rodada import criar_rodada
 from selecionar_caso import selecionar
 import indice_sqlite
-from indice_sqlite import cobertura, ler_passagem, pesquisar
+from indice_sqlite import cobertura, cobertura_do_registro, ler_passagem, pesquisar, registro_da_consulta
 
 
 class Base(unittest.TestCase):
@@ -54,8 +54,10 @@ class TetoPorArquivosTest(Base):
         with patch.dict(os.environ, {'VLADO_CONSULTAS_MAX_ARQUIVOS': '5'}):
             respostas = self.consultar(5)
         self.assertEqual(len(self.registros()), 5)
-        for resposta in respostas:  # o contrato de antes: o registro é a resposta, na íntegra
-            self.assertEqual(json.loads((self.run_dir / resposta['arquivo_log']).read_text(encoding='utf-8')), resposta)
+        for resposta in respostas:  # o registro é a resposta, na íntegra, com a cobertura do índice por referência
+            registro = json.loads((self.run_dir / resposta['arquivo_log']).read_text(encoding='utf-8'))
+            self.assertEqual(registro, registro_da_consulta(self.run_dir, resposta))
+            self.assertEqual(cobertura_do_registro(self.run_dir, registro), resposta['cobertura'])
 
     def test_passado_o_teto_a_consulta_e_recusada_e_nada_e_apagado_nem_gravado(self):
         with patch.dict(os.environ, {'VLADO_CONSULTAS_MAX_ARQUIVOS': '3'}):

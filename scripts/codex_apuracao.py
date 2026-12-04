@@ -24,7 +24,7 @@ import trava_cadastro
 from inferencia_api import CHAVES, ErroIA, ServidorAPI, entrada_total_do_uso, seguro, uso_da_estimativa
 from fontes_web import documentos_e_capturas
 import tetos_extracao
-from indice_sqlite import _entradas, construir_snapshot, cobertura, ler_passagem, pesquisar
+from indice_sqlite import _entradas, construir_snapshot, cobertura, ler_passagem, pesquisar, registro_da_consulta
 import mapa_paginas
 import nova_rodada
 from nova_rodada import _criar_rodada, mapear_paginas, preparar_pasta_rodada
@@ -298,7 +298,8 @@ def alcance_da_busca(cobertura):
 
 def para_o_modelo(resultado, acao, pipeline):
     """What the model receives of a tool's result (P93), in a round frozen with MESA.md 1.5.0 or later; before it, the whole
-    result. Only here, on the way to the model: the round's record, the screen, the index and the checks keep the whole."""
+    result. Only here, on the way to the model: the screen, the index and the checks keep the whole, and the round's record
+    too (a search's coverage by the index's reference: indice_sqlite.registro_da_consulta, resultado_do_registro)."""
     if pipeline is None or not pipeline.enxuto():
         return resultado
     if acao == 'guardar':
@@ -1890,11 +1891,13 @@ class Conversas:
             result['arquivo'] = str((run / result['arquivo']).relative_to(self.root))
         else:
             raise ValueError('Ação não autorizada.')
-        # Persist actual tool use before returning; do not record base64 images or auth.
+        # Persist actual tool use before returning; do not record base64 images or auth. A search records the index's
+        # coverage by reference (indice_sqlite.registro_da_consulta); the model and the checks get the whole result.
         with self.lock:
             ctx['tool_number'] += 1
             path = run / 'saidas' / f'codex_ferramenta_{ctx["tool_number"]:04}.json'
-            escrever_json(path, {'acao': action, 'argumentos': limitar_argumentos(args), 'resultado': result}, exclusivo=True)
+            escrever_json(path, {'acao': action, 'argumentos': limitar_argumentos(args),
+                                 'resultado': registro_da_consulta(run, result)}, exclusivo=True)
             if action != 'guardar' and result.get('estado') != 'erro_consulta':
                 ctx['pipeline'].observed(action)
             if result.get('estado') == 'erro_consulta':

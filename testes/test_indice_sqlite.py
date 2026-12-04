@@ -15,7 +15,7 @@ from criar_caso import criar_caso
 from selecionar_caso import selecionar
 from nova_rodada import criar_rodada
 from indice_sqlite import (construir_indice, pesquisar, ler_passagem, cobertura,
-                           verificar_indice, _validar_banco)
+                           verificar_indice, _validar_banco, cobertura_do_registro, registro_da_consulta)
 
 
 class IndiceTest(unittest.TestCase):
@@ -52,7 +52,11 @@ class IndiceTest(unittest.TestCase):
         self.assertIsNone(hit['pagina_pdf'])
         self.assertEqual(hit['linha_inicio'], 1)
         self.assertIn('Ação técnica', hit['trecho'])
-        self.assertEqual(json.loads((run / response['arquivo_log']).read_text(encoding='utf-8')), response)
+        log = json.loads((run / response['arquivo_log']).read_text(encoding='utf-8'))
+        # The search record keeps the index's coverage by reference; it reads back as the coverage returned.
+        self.assertEqual(log, registro_da_consulta(run, response))
+        self.assertNotIn('cobertura', log)
+        self.assertEqual(cobertura_do_registro(run, log), response['cobertura'])
         read = ler_passagem(self.root, 'alpha', 'R001', hit['referencia'])
         self.assertEqual(read['unidade_completa'][1], {'linha': 2, 'texto': 'Segunda linha.'})
         self.assertTrue((run / hit['original']).is_file())
@@ -272,6 +276,10 @@ class IndiceTest(unittest.TestCase):
         response = json.loads(result.stdout)
         self.assertEqual(response['total_correspondencias'], 1)
         self.assertTrue((self.root/'execucoes/alpha/R001'/response['arquivo_log']).is_file())
+        # The chat agent's output keeps the whole coverage; only the record keeps it by the index's reference.
+        self.assertIn('documentos', response['cobertura'])
+        log = json.loads((self.root/'execucoes/alpha/R001'/response['arquivo_log']).read_text(encoding='utf-8'))
+        self.assertEqual(log['cobertura_no_indice']['arquivo'], 'indice/v1/manifesto.json')
 
 
 if __name__ == '__main__':

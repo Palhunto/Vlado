@@ -15,6 +15,7 @@ from criar_caso import criar_caso
 from selecionar_caso import selecionar
 from nova_rodada import criar_rodada
 from interface_pesquisa import Servidor
+from indice_sqlite import registro_da_consulta
 from modelo_pasta import copiar
 
 
@@ -256,7 +257,7 @@ class InterfaceTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertGreater(result['total_correspondencias'], 1)
         self.assertEqual(result['proximo_deslocamento'], 1)
-        self.assertEqual(json.loads((run / result['arquivo_log']).read_text(encoding='utf-8')), result)
+        self.assertEqual(json.loads((run / result['arquivo_log']).read_text(encoding='utf-8')), registro_da_consulta(run, result))
         hit = result['resultados'][0]
         self.assertIn('<script>', hit['trecho'])  # JSON data, rendered via textContent in the client.
         status, _, next_page = self.request('/api/buscar', self.query(limite=1, deslocamento=1))
