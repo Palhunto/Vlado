@@ -339,6 +339,58 @@ class PersistenciaTest(Base):
             self.servidor.call('account/login/start', {'type': 'chatgpt'})
 
 
+class FecharTest(Base):
+    """close() waits for the turns still running (they write the history at their end), PRAZO_FECHAR in all; past
+    that, a warning. The Sonda's finding in test_gasto_truncado: the turn wrote in conversas/<id> after the close."""
+
+    def turno_preso(self):
+        self.provedor.bloqueio = threading.Event()
+        self.provedor.roteiro = [Resposta('Resposta sintética.', (), {}, 'm')]
+        thread = self.iniciar_thread()
+        self.turno(thread)
+        self.assertTrue(self.provedor.entrou.wait(5))
+        return thread, self.servidor.threads[thread]
+
+    def test_fechar_espera_o_turno_terminar_e_gravar(self):
+        thread, registro = self.turno_preso()
+        threading.Timer(0.4, self.provedor.bloqueio.set).start()  # the provider answers a moment later
+        inicio = time.monotonic()
+        with self.assertNoLogs('inferencia_api', 'WARNING'):
+            self.servidor.close()
+        self.assertGreaterEqual(time.monotonic() - inicio, 0.3)
+        self.assertTrue(registro.ocioso.is_set())  # the turn ended, its history written, before close() returned
+        self.assertIsNone(registro.turno)
+
+    def test_turno_que_passa_do_prazo_vira_aviso(self):
+        thread, registro = self.turno_preso()
+        self.addCleanup(self.provedor.bloqueio.set)
+        inicio = time.monotonic()
+        with patch.object(inferencia_api, 'PRAZO_FECHAR', 0.3), self.assertLogs('inferencia_api', 'WARNING') as aviso:
+            self.servidor.close()
+        self.assertLess(time.monotonic() - inicio, 3)
+        self.assertIn(thread, '\n'.join(aviso.output))
+        self.assertFalse(registro.ocioso.is_set())
+
+    def test_fechar_de_dentro_do_proprio_turno_nao_espera_por_ele(self):
+        fechou = {}
+
+        def callback(mensagem):
+            if mensagem.get('method') == 'turn/started':
+                inicio = time.monotonic()
+                servidor.close()
+                fechou['duracao'] = time.monotonic() - inicio
+
+        servidor = ServidorAPI(self.root, callback, criar_provedor=lambda inf, chave: self.provedor)
+        self.addCleanup(servidor.close)
+        self.provedor.roteiro = [Resposta('Ok.', (), {}, 'm')]
+        thread = self.iniciar_thread(servidor)
+        with self.assertNoLogs('inferencia_api', 'WARNING'):
+            self.turno(thread, servidor=servidor)
+            registro = servidor.threads[thread]
+            self.assertTrue(registro.ocioso.wait(5))
+        self.assertLess(fechou['duracao'], 1)
+
+
 class RobustezTest(Base):
     def test_retomar_reutiliza_thread_e_novo_turno_aguarda_turno_cancelado_encerrar(self):
         self.provedor.bloqueio = threading.Event()
