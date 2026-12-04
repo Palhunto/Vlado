@@ -8,6 +8,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 from contextlib import contextmanager
 import shutil
 import stat
@@ -140,6 +141,33 @@ def dentro(root: Path, relative: str) -> Path:
     if resolved is not None:
         resolved[key] = target
     return target
+
+
+# What leaves the server (the result of an extraction, kept in the document's block and returned by /api/inventario; the
+# state of the first use; the events and the situation of a conversation, for every role) never carries a path of the
+# server: an OSError says its type and its errno's name; another exception, its type and its text without absolute paths.
+# The whole text goes only to the server's log (A1 to A3 of the Coruja on 7cc2bc68, decided by the Maestro, 04/12/2026).
+_CAMINHO_ENTRE_ASPAS = re.compile(r"""(['"])(?:[A-Za-z]:[\\/]|\\\\|~?/)(?:(?!\1).)*\1""")
+_CAMINHO_SOLTO = re.compile(
+    r"(?<![\w])[A-Za-z]:[\\/][^\s'\"<>|]*"            # C:\dados\x, C:/dados/x (and the doubled backslashes of a repr)
+    r"|\\\\[\w.$-]+\\[^\s'\"<>|]*"               # \\servidor\pasta
+    r"|(?<![\w.:/~])(?:~|/[\w.$@+~-]+)/[\w.$@+~/-]*")  # /dados/vlado/x, ~/x (two parts at least: not "e/ou", not a URL)
+CAMINHO_OMITIDO = '<caminho>'
+
+
+def sem_caminho(texto) -> str:
+    """The text with each absolute path (Windows, UNC, POSIX, quoted or not) replaced by ``<caminho>``."""
+    return _CAMINHO_SOLTO.sub(CAMINHO_OMITIDO, _CAMINHO_ENTRE_ASPAS.sub(CAMINHO_OMITIDO, str(texto)))
+
+
+def descrever_excecao(exc, limite=300) -> str:
+    """An exception as it may leave the server: "PermissionError (EACCES)" for an OSError (never its text, which names
+    the file), else the type and the text without absolute paths, cut at ``limite``."""
+    if isinstance(exc, OSError):
+        nome = errno.errorcode.get(exc.errno) if isinstance(exc.errno, int) else None
+        return f'{type(exc).__name__} ({nome})' if nome else type(exc).__name__
+    texto = sem_caminho(str(exc))[:limite]
+    return f'{type(exc).__name__}: {texto}' if texto else type(exc).__name__
 
 
 # A JSON file that another thread or process replaces with os.replace (cadastrar_documentos._atomico and the other

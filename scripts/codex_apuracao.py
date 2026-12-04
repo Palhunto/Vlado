@@ -166,8 +166,10 @@ def montar_situacao(codigo, mensagem=None, causa=None):
 
 
 # SEG-06: o texto cru de uma exceção (caminho do servidor, nome de arquivo, corpo do provedor) nunca chega a um convidado, nem pelos
-# eventos nem pela situação da conversa. Fica gravado como está (o administrador vê o detalhe) e no log do servidor, ligados por uma
-# referência curta ("ref. 1a2b3c4d") que o convidado pode passar ao administrador. Para o convidado, na leitura:
+# eventos nem pela situação da conversa. O caminho do servidor não chega a papel nenhum (A3 da Coruja sobre a 7cc2bc68, decisão do
+# Maestro, 04/12/2026): o evento guarda o tipo, o nome do errno e o texto sem caminho absoluto (comum.descrever_excecao e
+# comum.sem_caminho), e o texto inteiro vai só ao log do servidor, ligados por uma referência curta ("ref. 1a2b3c4d") que quem lê
+# pode passar a quem administra. Para o convidado, na leitura:
 #   - ErroIA com código conhecido: o texto em português de CAUSAS_ERRO (ou, nos códigos sem texto, a mensagem curada do próprio
 #     módulo de custo, cortada em " Detalhe:");
 #   - qualquer outra exceção, e ErroIA sem código: um texto fixo.
@@ -190,13 +192,20 @@ def mensagem_publica(erro, codigo=None) -> str:
     return FALHA_INTERNA
 
 
-def registrar_falha(erro, codigo=None, publica=None) -> dict:
-    """Dados do evento de falha: `mensagem` (o texto completo, para o administrador), `publica` (o que o convidado lê) e `ref`.
-    O detalhe vai também para o log do servidor, com a mesma referência."""
+def registrar_falha(erro, codigo=None, publica=None, excecao=None) -> dict:
+    """Dados do evento de falha: `mensagem` (para quem não é convidado: sem caminho do servidor; o OSError, só tipo e errno),
+    `publica` (o que o convidado lê) e `ref`. O texto inteiro vai só ao log do servidor, com a mesma referência. `excecao`: a
+    exceção que o texto `erro` apresenta ("Custo da chamada não calculado: "); o log recebe o texto dela, o evento o tipo e o errno."""
     ref = secrets.token_hex(4)
-    bruto = seguro(erro)
+    bruto = seguro(erro if excecao is None else f'{erro}{excecao}')
     log.warning('falha da conversa (ref %s): %s', ref, bruto)
-    return {'mensagem': bruto, 'publica': f'{publica or mensagem_publica(erro, codigo)} (ref. {ref})', 'ref': ref}
+    if excecao is not None:
+        sem_detalhe = f'{erro}{comum.descrever_excecao(excecao, 2000)}'
+    elif isinstance(erro, OSError):
+        sem_detalhe = comum.descrever_excecao(erro)
+    else:
+        sem_detalhe = comum.sem_caminho(bruto)
+    return {'mensagem': seguro(sem_detalhe), 'publica': f'{publica or mensagem_publica(erro, codigo)} (ref. {ref})', 'ref': ref}
 
 
 def evento_curado(texto):
@@ -1701,7 +1710,7 @@ class Conversas:
                 publication = pipeline.finalize()
                 break
             except (ValueError, OSError, KeyError) as exc:
-                self._event(identifier, 'aviso', registrar_falha('Falha na verificação/publicação: ' + str(exc),
+                self._event(identifier, 'aviso', registrar_falha('Falha na verificação/publicação: ', excecao=exc,
                                                  publica='Falha na verificação ou na publicação da resposta.'))
                 if attempt == 2:
                     raise
@@ -1962,7 +1971,7 @@ class Conversas:
                 gasto = custo.custo_da_chamada(self.root, modelo, uso, ctx.get('modelo_cobrado'), estimada=estimado)
         except (ValueError, OSError) as exc:
             gasto = None
-            self._evento_ou_aviso(identifier, 'aviso', registrar_falha('Custo da chamada não calculado: ' + str(exc),
+            self._evento_ou_aviso(identifier, 'aviso', registrar_falha('Custo da chamada não calculado: ', excecao=exc,
                                                                   publica='Custo da chamada não calculado.'))
         with self.lock:
             ctx['uso_numero'] = ctx.get('uso_numero', 0) + 1
@@ -2001,7 +2010,7 @@ class Conversas:
                 except comum.RodadaAusente:  # deleted for good meanwhile: the spend is in the month's ledger; nothing recreated
                     log.warning('A rodada %s não existe mais: o registro de uso %04d foi descartado.', run.name, numero)
                 except OSError as exc:  # billed usage stays in the totals even if its file cannot be written
-                    falha = seguro(exc)
+                    falha = exc  # its text only to the log (A3); the event, type and errno
             with self.lock:  # after its record: a process killed before this sum gets it back from the record (R1)
                 somar_uso(ctx['meta'], registro, registro['rodada'])
                 contados = ctx['meta'].get('usos_contados')
@@ -2010,15 +2019,15 @@ class Conversas:
                 try:
                     self._save(identifier)
                 except OSError as exc:  # N6 (Coruja on 896375d): a billed call never stops here; the month and its
-                    nao_salva = seguro(exc)  # record already have it, and the totals stay in memory for the next save
+                    nao_salva = exc  # record already have it, and the totals stay in memory for the next save
         # R2 (Coruja on c1b0523): no event before the month's ledger, the limits and the record; one that fails (disk full)
         # becomes a warning and stops nothing.
         if nao_salva:
             self._evento_ou_aviso(identifier, 'aviso', registrar_falha(
-                f'Conversa não gravada na chamada {numero:04}: {nao_salva}',
+                f'Conversa não gravada na chamada {numero:04}: ', excecao=nao_salva,
                 publica='A conversa não pôde ser gravada agora; o gasto da chamada segue registrado.'))
         if falha:
-            self._evento_ou_aviso(identifier, 'aviso', registrar_falha(f'Registro de uso da API {numero:04} não gravado: {falha}',
+            self._evento_ou_aviso(identifier, 'aviso', registrar_falha(f'Registro de uso da API {numero:04} não gravado: ', excecao=falha,
                                                                   publica=f'Registro de uso da API {numero:04} não gravado.'))
         self._evento_ou_aviso(identifier, 'uso', {'etapa': registro['etapa'], 'modelo': modelo, 'uso': uso, 'total': total,
                                                   **({'custo_brl': gasto['brl']} if gasto else {}),
@@ -2032,7 +2041,7 @@ class Conversas:
         except OSError as exc:
             falha = seguro(exc)
             try:
-                self._event(identifier, 'aviso', registrar_falha(f'Evento {kind} não gravado: {falha}',
+                self._event(identifier, 'aviso', registrar_falha(f'Evento {kind} não gravado: ', excecao=exc,
                                                                  publica='Um registro da conversa não pôde ser gravado.'))
             except OSError:
                 log.warning('Conversa %s: evento %s não gravado: %s', identifier, kind, falha)
@@ -2062,7 +2071,7 @@ class Conversas:
             dia = limites.somar_dia(self.root, custo.tokens_totais(uso), organizacao, instalacao=not chave_propria)
             dia_organizacao = limites.dia_da_organizacao(self.root, organizacao)
         except (ValueError, OSError) as exc:
-            self._evento_ou_aviso(identifier, 'aviso', registrar_falha('Limites de tokens não conferidos: ' + str(exc),
+            self._evento_ou_aviso(identifier, 'aviso', registrar_falha('Limites de tokens não conferidos: ', excecao=exc,
                                                                   publica='Limites de tokens não conferidos.'))
             valores, dia = {'tokens_por_consulta': None, 'tokens_por_dia': None}, 0
         teto_organizacao = valores.get('tokens_por_dia_por_organizacao')  # absent when the limits were unreadable

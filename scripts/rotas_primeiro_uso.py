@@ -17,6 +17,7 @@ import logging
 import re
 import threading
 
+from comum import descrever_excecao
 import exemplo
 
 OPERACOES = ('primeiro-uso-estado', 'primeiro-uso-tour', 'exemplo-criar', 'exemplo-remover', 'exemplo-recriar')
@@ -179,7 +180,7 @@ def _montar(root, conta, com_contas, caso, gerenciador=None, parar=None):
                 acesso.marcar_caso_apagado(root, caso)
             with _trava_da_conta(conta):
                 if exemplo.estado_da_conta(root, conta)['montando'] == caso:
-                    exemplo.anotar(root, conta, erro=f'{type(exc).__name__}: {str(exc)[:200]}', removido=False,
+                    exemplo.anotar(root, conta, erro=descrever_excecao(exc, 200), removido=False,  # the path only in the log (A2)
                                    montando=None, montando_desde=None)
         return None
 

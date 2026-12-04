@@ -1,7 +1,7 @@
 """Extract a PDF to page/line text: native text first, local OCR only for pages without usable text."""
 import argparse
 from pathlib import Path
-from comum import sha256
+from comum import descrever_excecao, sha256
 import ocr
 import tetos_extracao as tetos
 
@@ -246,7 +246,7 @@ def extrair_pdf(source: Path, identifier: str, target: Path, *, ocr_ativo: bool 
         result['mensagem'] = 'A leitura de PDF não está disponível neste servidor. Peça a quem administra a Mesa para instalar as dependências de `requirements.txt`.'
         return result
     except Exception as exc:
-        result['mensagem'] = f'{type(exc).__name__}: {str(exc)[:1000]}'
+        result['mensagem'] = descrever_excecao(exc, 1000)  # an OSError names the file: type and errno only
         return result
 
     native, native_errors = {}, {}

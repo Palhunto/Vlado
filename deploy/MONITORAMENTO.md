@@ -206,9 +206,17 @@ confiáveis que a Mesa recebe **sempre começa por ela**: a rede só tem o Caddy
   com um upstream que fecha aos 10 s: 1 conexão mantida aos 2 s e nenhuma aos 8 s.
 - **Detalhe das falhas de conversa:** o texto cru de uma exceção (caminho do servidor, nome de arquivo, corpo do provedor) não chega
   a um convidado, nem pelos eventos nem pela situação da conversa. O convidado lê o texto em português do código de erro conhecido
-  ou um **texto fixo** ("A execução falhou por um erro interno..."), mais uma referência curta, `(ref. 1a2b3c4d)`. O administrador vê o
-  detalhe completo nos eventos e o servidor o grava no log (`vlado.conversas`, `docker compose logs vlado | grep "ref 1a2b3c4d"`),
-  com a mesma referência: peça-a ao convidado. Conversas gravadas antes desta versão não são reescritas.
+  ou um **texto fixo** ("A execução falhou por um erro interno..."), mais uma referência curta, `(ref. 1a2b3c4d)`. Quem não é
+  convidado lê nos eventos o tipo do erro, o nome do errno (`PermissionError (EACCES)`) e o texto sem caminho absoluto
+  (`<caminho>` no lugar), com a mesma referência. O **caminho do servidor não chega a papel nenhum** (desde 04/12/2026): o texto
+  inteiro fica só no log (`vlado.conversas`, `docker compose logs vlado | grep "ref 1a2b3c4d"`); peça a referência a quem viu a
+  falha. Conversas gravadas antes desta versão não são reescritas.
+- **Falha de uma rota:** a tela recebe uma frase fixa com referência (`falha_interna`). A linha do log (`Rota <operação>: falha
+  interna ...`) traz o tipo, o nome do errno, o `strerror` (texto do sistema ou explicação do projeto, sem o caminho) e o ponto do
+  código que levantou (`arquivo.py:linha`, mais o da biblioteca quando foi ela), com a mesma referência.
+- **Resultado da extração:** o resultado de cada arquivo, guardado no bloco do documento e devolvido por `/api/inventario`, não
+  leva caminho do servidor: o original e a cópia aparecem pelo caminho relativo ao lote, e o erro de sistema pelo tipo e errno.
+  O estado do exemplo do primeiro uso (`motivo`) segue a mesma regra.
 - **Registro bruto das consultas ao índice:** cada busca, leitura de contexto e cobertura grava um JSON em
   `execucoes/<caso>/<rodada>/saidas/consultas_sqlite/` (é o registro editorial das consultas, que o AGENTS.md manda preservar).
   Ele **continua guardando o texto da busca e as passagens devolvidas**: mora dentro da pasta da rodada, com o mesmo acesso, o mesmo

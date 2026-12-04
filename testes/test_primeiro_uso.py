@@ -9,6 +9,7 @@ Na suíte lenta (cada montagem do exemplo leva cerca de 16 s no Windows; o módu
 curtos, sem montagem (o tour, a recusa de remover um caso real, o convidado legado e a instalação vazia), estão em
 test_primeiro_uso_rapido, na suíte rápida.
 """
+import errno
 from pathlib import Path
 import sys
 import unittest
@@ -94,10 +95,12 @@ class PrimeiroUsoTest(PrimeiroUsoBase):
         self.assertNotEqual(novo['caso'], caso)
 
     def test_falha_na_montagem_nao_deixa_nada(self):
-        with patch.object(exemplo, '_conversa', side_effect=OSError('Disco cheio (sintético).')):
+        cheio = OSError(errno.ENOSPC, 'No space left on device', str(self.root / 'casos' / 'sintetico' / 'conversa.json'))
+        with patch.object(exemplo, '_conversa', side_effect=cheio):
             erro = self.chamar('leitora.a', 'exemplo-criar', {'requisicao_id': pedido()})['exemplo']
         self.assertEqual(erro['estado'], 'erro')
-        self.assertIn('Disco cheio', erro['motivo'])
+        # A2 of the Coruja on 7cc2bc68: the type and the errno's name; the path only in the server's log.
+        self.assertEqual(erro['motivo'], 'OSError (ENOSPC)')
         self.assertEqual(acesso.exemplos_da_conta(self.root, self.leitora), [])
         self.assertEqual(list((self.root / 'casos').glob('exemplo_*')), [])
         pronto = self.chamar('leitora.a', 'exemplo-recriar', {'requisicao_id': pedido()})['exemplo']
