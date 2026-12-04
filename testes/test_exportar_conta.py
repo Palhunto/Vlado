@@ -9,12 +9,14 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sqlite3
 import contextlib
 import sys
 import time
 import types
 import unittest
+import uuid
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
@@ -80,8 +82,8 @@ class ExportarTest(cenario.DuasRedacoes):
                          ('vlado-meus-dados', 1, ['itens_criados', 'registro_de_acesso']))
         self.assertEqual(set(dados), {'formato', 'versao', 'gerado_em', 'conta', 'redacao', 'segundo_fator', 'termos',
                                       'sessoes', 'aparelhos', 'participacoes', 'eventos', 'itens_criados', 'acessos',
-                                      'conversas_desde', 'incompleto'})
-        self.assertEqual((dados['itens_criados'], dados['acessos']), (None, None))
+                                      'conversas_desde', 'nao_incluidos', 'incompleto'})
+        self.assertEqual((dados['itens_criados'], dados['acessos'], dados['nao_incluidos']), (None, None, []))
         self.assertEqual((dados['conta']['id'], dados['conta']['papel'], dados['redacao']['id'], dados['participacoes']),
                          (cid, 'reporter', self.a, ['alpha']))
         self.assertTrue(dados['sessoes'] and dados['aparelhos'])
@@ -256,7 +258,7 @@ class ExportarTest(cenario.DuasRedacoes):
                                                itens_da_conta=lambda root, conta, casos: [nota])}
         with patch.dict(sys.modules, falsos), patch.object(rotas_contas, 'MODULOS_DE_ITENS', tuple(falsos)), \
                 patch.object(registro_acesso, 'acessos_da_conta', lambda root, conta: [], create=True), \
-                self.sem_criador(lambda root, casos: None):
+                self.sem_criador(lambda root, casos, **mais: None):
             dados = json.loads(self.exportar(sessao)[2])
         self.assertEqual((dados['itens_criados'], dados['incompleto']), ([nota, item], []))
         (conta, casos), = pedidos  # the collection was asked once: by the module with no function of its own
@@ -266,7 +268,7 @@ class ExportarTest(cenario.DuasRedacoes):
         falsos['modulo_de_colecao'] = modulo('modulo_de_colecao', COLECAO=Colecao(ValueError('SEGREDO-DO-REGISTRO')))
         with patch.dict(sys.modules, falsos), patch.object(rotas_contas, 'MODULOS_DE_ITENS', tuple(falsos)), \
                 patch.object(registro_acesso, 'acessos_da_conta', lambda root, conta: [], create=True), \
-                self.sem_criador(lambda root, casos: None), patch('sys.stderr') as log:
+                self.sem_criador(lambda root, casos, **mais: None), patch('sys.stderr') as log:
             corpo = self.exportar(sessao)[2]
         dados = json.loads(corpo)
         self.assertEqual((dados['itens_criados'], dados['incompleto']), ([nota], ['itens_criados']))
@@ -277,7 +279,7 @@ class ExportarTest(cenario.DuasRedacoes):
         falsos['modulo_de_colecao'] = modulo('modulo_de_colecao', COLECAO='não é uma coleção')
         with patch.dict(sys.modules, falsos), patch.object(rotas_contas, 'MODULOS_DE_ITENS', tuple(falsos)), \
                 patch.object(registro_acesso, 'acessos_da_conta', lambda root, conta: [], create=True), \
-                self.sem_criador(lambda root, casos: None):
+                self.sem_criador(lambda root, casos, **mais: None):
             dados = json.loads(self.exportar(sessao)[2])
         self.assertEqual((dados['itens_criados'], dados['incompleto']), ([nota], ['itens_criados']))
 
@@ -328,7 +330,7 @@ class ExportarTest(cenario.DuasRedacoes):
         with patch.dict(sys.modules, {'modulo_de_itens_falso': falso}), \
                 patch.object(rotas_contas, 'MODULOS_DE_ITENS', ('modulo_de_itens_falso',)), \
                 patch.object(registro_acesso, 'acessos_da_conta', lambda root, conta: [], create=True), \
-                self.sem_criador(lambda root, casos: None), patch('sys.stderr') as log:
+                self.sem_criador(lambda root, casos, **mais: None), patch('sys.stderr') as log:
             dados = json.loads(self.exportar(sessao)[2])
         self.assertIn('3 item(ns) de modulo_de_itens_falso', ''.join(str(c.args[0]) for c in log.write.call_args_list if c.args))
         limpo = types.ModuleType('modulo_de_itens_falso')
@@ -337,7 +339,7 @@ class ExportarTest(cenario.DuasRedacoes):
         with patch.dict(sys.modules, {'modulo_de_itens_falso': limpo}), \
                 patch.object(rotas_contas, 'MODULOS_DE_ITENS', ('modulo_de_itens_falso',)), \
                 patch.object(registro_acesso, 'acessos_da_conta', lambda root, conta: [], create=True), \
-                self.sem_criador(lambda root, casos: None):
+                self.sem_criador(lambda root, casos, **mais: None):
             self.assertEqual(json.loads(self.exportar(sessao)[2])['incompleto'], [])  # whole: every part in, none left out
         self.assertEqual(dados['itens_criados'], [{'tipo': 'nota', 'caso': 'alpha', 'criado_em': '2026-11-20T10:00:00Z', 'id': 'E1'}])
         # R3 of the review: three items were left out (another newsroom, no date, not a dict): never said whole
@@ -352,7 +354,7 @@ class ExportarTest(cenario.DuasRedacoes):
                     patch.object(rotas_contas, 'MODULOS_DE_ITENS', ('modulo_de_itens_falso',)), \
                     patch.object(falso, 'itens_da_conta', side_effect=OSError('ilegível')), \
                     patch.object(registro_acesso, 'acessos_da_conta', lambda root, conta: [], create=True), \
-                    self.sem_criador(lambda root, casos: None):
+                    self.sem_criador(lambda root, casos, **mais: None):
                 dados = json.loads(self.exportar(sessao)[2])
             self.assertEqual((dados['itens_criados'], dados['incompleto']), (None, ['itens_criados']))
 
@@ -369,7 +371,7 @@ class ExportarTest(cenario.DuasRedacoes):
                     patch.object(rotas_contas, 'MODULOS_DE_ITENS', ('modulo_de_itens_falso',)), \
                     patch.object(rotas_contas, 'MAX_ITENS_CRIADOS', 3), \
                     patch.object(registro_acesso, 'acessos_da_conta', lambda root, conta: [], create=True), \
-                    self.sem_criador(lambda root, casos: None), patch('sys.stderr') as log:
+                    self.sem_criador(lambda root, casos, **mais: None), patch('sys.stderr') as log:
                 dados = json.loads(self.exportar(sessao)[2])
             return dados, ''.join(str(c.args[0]) for c in log.write.call_args_list if c.args)
         dados, escrito = exportar(5)
@@ -407,7 +409,7 @@ class ExportarTest(cenario.DuasRedacoes):
         self.assertIn('KeyError', escrito)  # the server's log says which part and what kind of error
         self.assertNotIn('SEGREDO', escrito)
         # A module that does not even load, a conversations' function that fails, and a part that is not a list.
-        def conversas_quebradas(root, casos):
+        def conversas_quebradas(root, casos, **mais):
             raise RuntimeError('SEGREDO')
         bom2 = types.ModuleType('modulo_bom')
         bom2.itens_da_conta = lambda root, conta, casos: []
@@ -426,7 +428,8 @@ class ExportarTest(cenario.DuasRedacoes):
 
     @staticmethod
     def sem_criador(funcao):
-        """`codex_apuracao.conversas_sem_criador` as the Platform's commit brings it (or None: not there yet)."""
+        """`codex_apuracao.conversas_sem_criador` as the Platform's commit brings it (or None: not there yet). The export
+        asks it with ``ilegiveis`` (7aa865e7), so a function in its place takes the keyword too."""
         import codex_apuracao
         return patch.object(codex_apuracao, 'conversas_sem_criador', funcao, create=True)
 
@@ -437,11 +440,12 @@ class ExportarTest(cenario.DuasRedacoes):
         falso = types.ModuleType('modulo_de_itens_falso')
         falso.itens_da_conta = lambda root, conta, casos: []
         pedidos = []
-        def sem_criador(root, casos):
+        def sem_criador(root, casos, **mais):
             pedidos.append(sorted(casos))
             return '2026-11-24T09:00:00+00:00'
         casos = [(None, (False, None)), (sem_criador, (False, '2026-11-24T09:00:00+00:00')),
-                 (lambda root, casos: None, (True, None)), (lambda root, casos: (_ for _ in ()).throw(OSError()), (False, None))]
+                 (lambda root, casos, **mais: None, (True, None)),
+                 (lambda root, casos, **mais: (_ for _ in ()).throw(OSError()), (False, None))]
         for funcao, (inteiras, desde) in casos:
             with patch.dict(sys.modules, {'modulo_de_itens_falso': falso}), \
                     patch.object(rotas_contas, 'MODULOS_DE_ITENS', ('modulo_de_itens_falso',)), \
@@ -456,6 +460,151 @@ class ExportarTest(cenario.DuasRedacoes):
                 self.sem_criador(sem_criador), self.sem_modulos():
             dados = json.loads(self.exportar(sessao)[2])
         self.assertEqual((dados['conversas_desde'], dados['incompleto']), (None, ['itens_criados']))
+
+    def conversa_gravada(self, caso, *, criada_por, marca=True, zerada=False):
+        """A conversation on disk, with or without its mark in the index by case; ``zerada``: what a power loss leaves, with
+        no closing copy. It goes away with the test: the scenario is the class's."""
+        import codex_apuracao
+        from comum import escrever_json
+        identificador = uuid.uuid4().hex
+        pasta = self.root / 'conversas' / identificador
+        self.addCleanup(shutil.rmtree, pasta, ignore_errors=True)
+        escrever_json(pasta / 'conversa.json', {'id': identificador, 'caso': caso, 'criada_por': criada_por,
+                                               'criada_em_utc': '2026-12-01T10:00:00+00:00'})
+        if zerada:
+            (pasta / 'conversa.json').write_bytes(b'\x00' * (pasta / 'conversa.json').stat().st_size)
+        if marca:
+            codex_apuracao.indexar_conversa(self.root, caso, identificador)
+            self.addCleanup((self.root / 'conversas' / codex_apuracao.INDICE_POR_CASO / caso / identificador).unlink, True)
+        return identificador
+
+    def sem_o_indice_completo(self):
+        """The index by case as before it was ever completed, for the old conversations to be read; put back afterwards."""
+        import codex_apuracao
+        completo = self.root / 'conversas' / codex_apuracao.INDICE_POR_CASO / '.completo'
+        if completo.exists():
+            completo.unlink()
+            self.addCleanup(completo.touch)
+        return completo
+
+    def test_a_conversa_que_nao_se_le_fica_em_nao_incluidos_com_o_motivo_e_o_resto_sai(self):
+        # The conversations' module gives the ones it cannot read apart (7aa865e7 of the Plataforma); before, one zeroed
+        # conversation of the newsroom left every person's file without the conversations they created. The real modules.
+        sessao, cid = self.nova()  # a reporter who takes part in alpha only
+        completo = self.sem_o_indice_completo()
+        boa = self.conversa_gravada('alpha', criada_por=cid)
+        ruim = self.conversa_gravada('alpha', criada_por=cid, zerada=True)
+        de_gama = self.conversa_gravada('gama', criada_por=cid, zerada=True)  # of the newsroom, in a case she is not in
+        de_beta = self.conversa_gravada(cenario.CASO_B, criada_por=cid, zerada=True)  # of the other newsroom
+        antiga = self.conversa_gravada('alpha', criada_por=cid, marca=False, zerada=True)  # says no case at all
+        marcas = sorted(str(p) for p in completo.parent.rglob('*'))
+        with patch('sys.stderr') as log:
+            status, _, corpo = self.exportar(sessao)
+        self.assertEqual(status, 200, corpo[:300])
+        dados, texto = json.loads(corpo), corpo.decode('utf-8')
+        self.assertIn({'tipo': 'conversa', 'caso': 'alpha', 'criado_em': '2026-12-01T10:00:00+00:00', 'id': boa},
+                      dados['itens_criados'])  # the rest leaves
+        self.assertEqual(dados['nao_incluidos'], [
+            {'caso': 'alpha', 'conversa': ruim, 'motivo': 'conversa_ilegivel', 'texto': rotas_contas.CONVERSA_ILEGIVEL},
+            {'motivo': 'conversa_ilegivel_fora_do_alcance', 'quantidade': 1, 'texto': rotas_contas.ILEGIVEIS_FORA_DO_ALCANCE},
+            {'motivo': 'conversa_ilegivel_sem_apuracao', 'quantidade': 1, 'texto': rotas_contas.ILEGIVEIS_SEM_APURACAO}])
+        # The file never says it is whole, and no part fell: every module answered, and the date the list of conversations
+        # is whole from is still known (the scenario has one from before the creator was recorded).
+        self.assertEqual(dados['incompleto'], ['conversas_anteriores', 'conversas_ilegiveis'])
+        self.assertRegex(dados['conversas_desde'] or '', r'^2026-11-')
+        for fora in (de_gama, de_beta, antiga):  # by id only where she takes part today; never the other newsroom's
+            self.assertNotIn(fora, texto)
+        self.assertEqual(dados['participacoes'], ['alpha'])
+        self.assertNotIn('gama', json.dumps(dados['nao_incluidos']))
+        self.sem_sentinela(corpo)
+        escrito = ''.join(str(c.args[0]) for c in log.write.call_args_list if c.args)
+        self.assertIn('2 conversa(s) que não se lê(em) e 1 antiga(s) sem apuração ficaram de fora', escrito)
+        for nomeada in (f'{ruim} (apuração alpha)', f'{de_gama} (apuração gama)'):  # for whoever operates: ids only
+            self.assertIn(nomeada, escrito)
+        self.assertNotIn(de_beta, escrito)
+        self.assertEqual(sorted(str(p) for p in completo.parent.rglob('*')), marcas)  # only read: the index is as it was
+        # The dono of the newsroom reaches every case of it: both by id. Never the other newsroom's.
+        dados = json.loads(self.exportar(self.nova('dono')[0])[2])
+        self.assertEqual([(f.get('caso'), f.get('conversa'), f['motivo'], f.get('quantidade')) for f in dados['nao_incluidos']],
+                         [*sorted([('alpha', ruim, 'conversa_ilegivel', None), ('gama', de_gama, 'conversa_ilegivel', None)]),
+                          (None, None, 'conversa_ilegivel_sem_apuracao', 1)])
+        # In the trash, or deleted for good, it is no longer left out of anything.
+        shutil.rmtree(self.root / 'conversas' / ruim)
+        shutil.rmtree(self.root / 'conversas' / antiga)
+        shutil.rmtree(self.root / 'conversas' / de_gama)
+        dados = json.loads(self.exportar(sessao)[2])
+        self.assertEqual((dados['nao_incluidos'], 'conversas_ilegiveis' in dados['incompleto']), ([], False))
+
+    def test_as_ilegiveis_das_duas_leituras_contam_uma_vez_e_so_entra_o_que_tem_forma(self):
+        sessao, cid = self.nova()
+        ruim, de_gama, de_beta = 'a' * 32, 'b' * 32, 'c' * 32
+        pedidos = []
+
+        def itens(root, conta, casos, *, ilegiveis=None):
+            pedidos.append(('itens', ilegiveis))
+            ilegiveis.update(conversas=[{'caso': 'alpha', 'id': ruim}, {'caso': 'alpha', 'id': ruim}, {'caso': 'gama', 'id': de_gama},
+                                        {'caso': cenario.CASO_B, 'id': de_beta}, {'caso': 'alpha', 'id': '../fora'},
+                                        {'caso': 'alpha'}, 'lixo', None], sem_apuracao=2)
+            return []
+
+        def sem_criador(root, casos, *, ilegiveis=None):
+            pedidos.append(('datas', ilegiveis))
+            ilegiveis.update(conversas=[{'caso': 'alpha', 'id': ruim}], sem_apuracao=3)
+            return None
+        falso = types.ModuleType('modulo_de_itens_falso')
+        falso.itens_da_conta = itens
+        outro = types.ModuleType('modulo_sem_conversas')
+        outro.itens_da_conta = lambda root, conta, casos: []  # any other module is asked as always: three arguments
+
+        @contextlib.contextmanager
+        def exportando(funcao=sem_criador):
+            with patch.dict(sys.modules, {'modulo_de_itens_falso': falso, 'modulo_sem_conversas': outro}), \
+                    patch.object(rotas_contas, 'MODULOS_DE_ITENS', ('modulo_de_itens_falso', 'modulo_sem_conversas')), \
+                    patch.object(rotas_contas, 'MODULO_DAS_CONVERSAS', 'modulo_de_itens_falso'), \
+                    patch.object(registro_acesso, 'acessos_da_conta', lambda root, conta: [], create=True), \
+                    self.sem_criador(funcao), patch('sys.stderr') as log:
+                yield log
+        with exportando():
+            dados = json.loads(self.exportar(sessao)[2])
+        self.assertEqual(dados['nao_incluidos'], [
+            {'caso': 'alpha', 'conversa': ruim, 'motivo': 'conversa_ilegivel', 'texto': rotas_contas.CONVERSA_ILEGIVEL},
+            {'motivo': 'conversa_ilegivel_fora_do_alcance', 'quantidade': 1, 'texto': rotas_contas.ILEGIVEIS_FORA_DO_ALCANCE},
+            {'motivo': 'conversa_ilegivel_sem_apuracao', 'quantidade': 3, 'texto': rotas_contas.ILEGIVEIS_SEM_APURACAO}])
+        self.assertEqual(dados['incompleto'], ['conversas_ilegiveis'])
+        self.assertNotIn(de_beta, json.dumps(dados))  # of the other newsroom: not even counted
+        (_, dos_itens), (_, das_datas) = pedidos
+        self.assertIsNot(dos_itens, das_datas)  # each call fills its own: the same ones are never counted twice
+        # Without the reach (the store fails at that moment) nothing is named: only how many, and still never the other
+        # newsroom's.
+        with exportando(), patch.object(rotas_contas.acesso, 'alcance', side_effect=OSError('SEGREDO')):
+            status, _, corpo = self.exportar(sessao)
+        dados = json.loads(corpo)
+        self.assertEqual((status, [(f['motivo'], f.get('quantidade')) for f in dados['nao_incluidos']]),
+                         (200, [('conversa_ilegivel_fora_do_alcance', 2), ('conversa_ilegivel_sem_apuracao', 3)]))
+        self.assertNotIn(b'SEGREDO', corpo)
+        self.assertNotIn(ruim.encode(), corpo)
+        # A conversations' function that fails for another reason is still the part that fails, with what was found.
+        def quebrada(root, casos, *, ilegiveis=None):
+            ilegiveis.update(conversas=[{'caso': 'alpha', 'id': ruim}], sem_apuracao=0)
+            raise RuntimeError('SEGREDO')
+        pedidos.clear()
+        with exportando(quebrada):
+            dados = json.loads(self.exportar(sessao)[2])
+        self.assertEqual(dados['incompleto'], ['conversas_anteriores', 'conversas_ilegiveis'])
+        # With nothing that cannot be read, the field is there and empty, and the file is whole.
+        falso.itens_da_conta = lambda root, conta, casos, *, ilegiveis=None: []
+        with exportando(lambda root, casos, *, ilegiveis=None: None) as log:
+            dados = json.loads(self.exportar(sessao)[2])
+        self.assertEqual((dados['nao_incluidos'], dados['incompleto']), ([], []))
+        self.assertNotIn('Exportação de dados', ''.join(str(c.args[0]) for c in log.write.call_args_list if c.args))
+        # The line of the log does not grow with the damage: twenty by id, the others by how many. The file has them all.
+        muitas = [{'caso': 'alpha', 'id': f'{n:032x}'} for n in range(23)]
+        falso.itens_da_conta = lambda root, conta, casos, *, ilegiveis=None: ilegiveis.update(conversas=muitas) or []
+        with exportando(lambda root, casos, *, ilegiveis=None: None) as log:
+            dados = json.loads(self.exportar(self.nova()[0])[2])
+        escrito = ''.join(str(c.args[0]) for c in log.write.call_args_list if c.args)
+        self.assertEqual([f['conversa'] for f in dados['nao_incluidos']], [f'{n:032x}' for n in range(23)])
+        self.assertEqual((escrito.count('(apuração alpha)'), 'E outras 3.' in escrito), (20, True))
 
     @staticmethod
     def downloads(registrar):

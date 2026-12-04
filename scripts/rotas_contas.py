@@ -16,6 +16,7 @@ import importlib
 import ipaddress
 import json
 import os
+import re
 import secrets
 import sys
 
@@ -185,6 +186,20 @@ MODULOS_DE_ITENS = ('apuracao', 'caderno', 'revisao_humana', 'conferencia_redaca
                     'lai_registro', 'acesso', 'rotas_documentos', 'rascunhos')
 _CAMPOS_DO_ITEM = ('tipo', 'caso', 'criado_em', 'id')
 MAX_ITENS_CRIADOS = 20000
+# A conversation that is recorded and cannot be read (zeroed by a power loss, with no closing copy): nobody knows who
+# created it, so the file cannot say whether it is the person's. It never takes the export down (decided by the Maestro,
+# 04/12/2026): the conversations' module gives the ones it cannot read apart (`ilegiveis`, 7aa865e7 of the Plataforma),
+# and the file lists them in `nao_incluidos`, each with `motivo` and `texto`, in the words of a case's own export
+# (`exportar_caso`), with `conversas_ilegiveis` in `incompleto`. By case and id only in a case the account reaches
+# today: the cases asked are all of the newsroom (what the person created in a case it left is still its own), and the
+# id of a case the person does not take part in is not the person's to know; those are only counted.
+MODULO_DAS_CONVERSAS = 'codex_apuracao'
+ID_DA_CONVERSA = r'[a-f0-9]{32}'
+CONVERSA_ILEGIVEL = 'Esta conversa não se lê: não se sabe quem a criou. Se era sua, ela não entra.'
+ILEGIVEIS_FORA_DO_ALCANCE = ('Conversas que não se leem, de apurações da redação de que você não participa: se alguma era sua, '
+                             'ela não entra.')
+ILEGIVEIS_SEM_APURACAO = ('Conversas antigas da instalação que não se leem e, por isso, não dizem de que apuração são: se '
+                          'alguma era sua, ela não entra.')
 
 
 def _esquecer_avisos(root, conta) -> None:
@@ -221,13 +236,14 @@ def _leitor_de_itens(nome: str):
     return ler
 
 
-def _itens_criados(root, conta) -> tuple[list | None, bool]:
+def _itens_criados(root, conta, ilegiveis=None) -> tuple[list | None, bool]:
     """(items, whole): what the person created in the cases of the own newsroom, from each module apart. A module
     whose function is missing, that fails in any way, or that sends an item out of shape or of another newsroom
     (counted and logged), leaves the list not whole, and the others still come in;
     the items are None only when no module answered. Each item is checked here too: the four fields only, as short
     text, and a case of the own newsroom. Past ``MAX_ITENS_CRIADOS`` the newest ones stay, how many were left out goes
-    to the log, and the list is not whole either (N2 of the Coruja on af8be03: the cut was silent)."""
+    to the log, and the list is not whole either (N2 of the Coruja on af8be03: the cut was silent). ``ilegiveis`` (a
+    dict) is handed to the conversations' module, which fills it with the ones it cannot read instead of failing."""
     casos = acesso.casos_da_redacao_da_conta(root, conta)
     permitidos, itens, respondeu, inteira = set(casos), [], False, True
     for nome in MODULOS_DE_ITENS:
@@ -236,7 +252,8 @@ def _itens_criados(root, conta) -> tuple[list | None, bool]:
             inteira = False
             continue
         try:
-            lidos = ler(root, conta, list(casos))
+            a_parte = {'ilegiveis': ilegiveis} if ilegiveis is not None and nome == MODULO_DAS_CONVERSAS else {}
+            lidos = ler(root, conta, list(casos), **a_parte)
             if not isinstance(lidos, list):
                 raise TypeError('itens_da_conta não devolveu uma lista')
         except Exception as exc:  # noqa: BLE001 - one module's fault never takes the whole file down (B1)
@@ -276,16 +293,17 @@ def _acessos(root, conta) -> list | None:
         return None
 
 
-def _conversas_desde(root, conta) -> tuple[bool, str | None]:
+def _conversas_desde(root, conta, ilegiveis=None) -> tuple[bool, str | None]:
     """(whole, since): whether every conversation of the newsroom's cases records who created it. Conversations
     record `criada_por` only from the version that brought it; `codex_apuracao.conversas_sem_criador(root, casos)`
     gives the creation time of the newest one without it (None: there is none). The list of conversations is whole
-    from that moment on. Without the function, or when it fails: not whole, since unknown."""
+    from that moment on. Without the function, or when it fails: not whole, since unknown. With ``ilegiveis`` (a dict),
+    a conversation that cannot be read goes there instead of failing the part: its date is not known."""
     ler = _funcao('codex_apuracao', 'conversas_sem_criador')
     if ler is None:
         return False, None
     try:
-        desde = ler(root, acesso.casos_da_redacao_da_conta(root, conta))
+        desde = ler(root, acesso.casos_da_redacao_da_conta(root, conta), **({} if ilegiveis is None else {'ilegiveis': ilegiveis}))
     except Exception as exc:  # noqa: BLE001 - see `_itens_criados`
         _parte_falhou('conversas_anteriores', exc)
         return False, None
@@ -294,17 +312,59 @@ def _conversas_desde(root, conta) -> tuple[bool, str | None]:
     return False, desde if isinstance(desde, str) and 0 < len(desde) <= 40 else None
 
 
+def _nao_incluidos(root, conta, *achados) -> list:
+    """What the file leaves out knowing it, each with ``motivo`` and ``texto``: the conversations of the newsroom's cases
+    that cannot be read, as each call of the conversations' module gave them (``{'conversas': [{caso, id}],
+    'sem_apuracao': n}``; the two calls see the same ones, counted once). By case and id only where the account reaches
+    the case today; the others, and the old ones that say no case, by how many. The server's log names every one of the
+    newsroom (ids only), for whoever operates the Mesa to recover it from a backup."""
+    da_redacao, alcanca = None, frozenset()
+    try:
+        da_redacao = set(acesso.casos_da_redacao_da_conta(root, conta))
+        alcanca = acesso.alcance(root, conta)[0]
+    except Exception as exc:  # noqa: BLE001 - see `_itens_criados`: without the reach nothing is named, only counted
+        _parte_falhou('nao_incluidos', exc)
+    vistas, sem_apuracao = set(), 0
+    for achado in achados:
+        for conversa in (achado.get('conversas') or []) if isinstance(achado, dict) else []:
+            caso, identificador = (conversa.get('caso'), conversa.get('id')) if isinstance(conversa, dict) else (None, None)
+            if (isinstance(caso, str) and isinstance(identificador, str) and re.fullmatch(ID_DA_CONVERSA, identificador)
+                    and (da_redacao is None or caso in da_redacao)):  # never a case of another newsroom
+                vistas.add((caso, identificador))
+        quantas = achado.get('sem_apuracao') if isinstance(achado, dict) else None
+        if isinstance(quantas, int) and not isinstance(quantas, bool):
+            sem_apuracao = max(sem_apuracao, quantas)
+    fora = [{'caso': caso, 'conversa': identificador, 'motivo': 'conversa_ilegivel', 'texto': CONVERSA_ILEGIVEL}
+            for caso, identificador in sorted(vistas) if caso in alcanca]
+    if len(vistas) > len(fora):
+        fora.append({'motivo': 'conversa_ilegivel_fora_do_alcance', 'quantidade': len(vistas) - len(fora),
+                     'texto': ILEGIVEIS_FORA_DO_ALCANCE})
+    if sem_apuracao:
+        fora.append({'motivo': 'conversa_ilegivel_sem_apuracao', 'quantidade': sem_apuracao, 'texto': ILEGIVEIS_SEM_APURACAO})
+    if fora:
+        nomes = ', '.join(f'{identificador} (apuração {caso})' for caso, identificador in sorted(vistas)[:20])
+        print(f'Exportação de dados: {len(vistas)} conversa(s) que não se lê(em) e {sem_apuracao} antiga(s) sem apuração '
+              f'ficaram de fora; a parte sai como incompleta.{" Conversas: " + nomes + "." if nomes else ""}'
+              f'{" E outras " + str(len(vistas) - 20) + "." if len(vistas) > 20 else ""}', file=sys.stderr, flush=True)
+    return fora
+
+
 def partes_de_outros_donos(root, conta) -> dict:
-    """`itens_criados` and `acessos` of the export, each one a list or None, `conversas_desde`, and `incompleto` with
-    the codes of what the file does not carry: `itens_criados` and `registro_de_acesso` (the whole part), and
-    `conversas_anteriores` (the items are in, but the conversations before `conversas_desde`, or of a time not known
-    when it is None, are not). Empty when the file is whole."""
-    (itens, itens_inteiros), acessos, inteiras, desde = _itens_criados(root, conta), _acessos(root, conta), True, None
+    """`itens_criados` and `acessos` of the export, each one a list or None, `conversas_desde`, `nao_incluidos` (what the
+    file leaves out knowing it, with the reason: the conversations that cannot be read), and `incompleto` with the codes
+    of what the file does not carry: `itens_criados` and `registro_de_acesso` (the whole part), `conversas_anteriores`
+    (the items are in, but the conversations before `conversas_desde`, or of a time not known when it is None, are not)
+    and `conversas_ilegiveis` (the ones in `nao_incluidos`: nobody knows who created them). Empty when the file is whole."""
+    dos_itens, das_datas = {}, {}
+    (itens, itens_inteiros), acessos, inteiras, desde = _itens_criados(root, conta, dos_itens), _acessos(root, conta), True, None
     if itens_inteiros:  # the conversations only matter once every module answered: otherwise `itens_criados` says it
-        inteiras, desde = _conversas_desde(root, conta)
+        inteiras, desde = _conversas_desde(root, conta, das_datas)
+    fora = _nao_incluidos(root, conta, dos_itens, das_datas)
     incompleto = [codigo for codigo, falta in (('itens_criados', not itens_inteiros), ('conversas_anteriores', not inteiras),
+                                               ('conversas_ilegiveis', bool(fora)),
                                                ('registro_de_acesso', acessos is None)) if falta]
-    return {'itens_criados': itens, 'acessos': acessos, 'conversas_desde': desde, 'incompleto': incompleto}
+    return {'itens_criados': itens, 'acessos': acessos, 'conversas_desde': desde, 'nao_incluidos': fora,
+            'incompleto': incompleto}
 
 
 class RotasContas:
