@@ -411,9 +411,10 @@ class SeguroLinearTest(unittest.TestCase):
             self.assertEqual(inferencia_api.TOKEN_JWT.sub(r'\1T', texto), self.VELHO_JWT.sub('T', texto), texto)
 
     def test_texto_longo_sem_espaco_e_linear(self):
-        """What took seconds for 16 thousand characters: 400 thousand, each hostile form, well under a second."""
-        for hostil in ('a' * 400_000, 'eyJ' * 133_334, 'a*' * 200_000, 'eyJa.' * 80_000, 'sk-' + '..a' * 133_333,
-                       'api_key:' * 50_000):
+        """What took seconds for 16 thousand characters: 100 thousand, each hostile form, in less than 2 s (N5 of the Coruja
+        on d3506e2: 100 thousand keep the clock far from a slow machine's noise and still catch the quadratic form)."""
+        for hostil in ('a' * 100_000, 'eyJ' * 33_334, 'a*' * 50_000, 'eyJa.' * 20_000, 'sk-' + '..a' * 33_333,
+                       'api_key:' * 12_500):
             inicio = time.perf_counter()
             saida = inferencia_api.seguro(hostil)
             self.assertLess(time.perf_counter() - inicio, 2.0, hostil[:12])
