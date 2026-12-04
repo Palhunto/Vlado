@@ -17,6 +17,7 @@ import re
 import threading
 import uuid
 
+import comum
 from comum import CORRENTE, ler_json
 from cadastrar_documentos import _atomico
 import segredos
@@ -455,8 +456,8 @@ class ServidorAPI:
             self._mesmo_provedor(existente.provedor)
             self._aparar_turno_incompleto(existente)
             return self._preparar(existente, params)
-        try:
-            dados = ler_json(arquivo)
+        try:  # CORRENTE: damaged by a power loss, its last closing copy (comum.ler_corrente)
+            dados, _ = comum.ler_corrente(arquivo)
         except FileNotFoundError as exc:
             raise ErroIA('Esta conversa não tem histórico da integração de API (foi criada com a integração '
                          'anterior ou o histórico se perdeu). Abra uma nova conversa.') from exc

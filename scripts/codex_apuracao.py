@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import itertools
 import json
 import logging
+import os
 from pathlib import Path
 import re
 import secrets
@@ -350,6 +351,56 @@ def _pasta_do_indice(root):
     return dentro(root, f'conversas/{INDICE_POR_CASO}')
 
 
+def ler_conversa(pasta: Path):
+    """``(meta, recuperada)`` of the conversation in ``pasta`` (conversas/<id>). A power loss can leave conversa.json with only
+    zero bytes (03/12); then it is read from its last closing copy (comum.ler_corrente), written back whole (a damaged file
+    that is not only zeros is kept as conversa.ilegivel-<date>.json) and ``recuperada`` is True. comum.Danificado when
+    neither is usable; FileNotFoundError when it does not exist."""
+    caminho = pasta / 'conversa.json'
+    meta, origem = comum.ler_corrente(caminho, lambda d: isinstance(d, dict) and d.get('id') == pasta.name)
+    if origem == 'fecho':
+        try:
+            if not comum.danificado(caminho.read_bytes()):
+                os.replace(caminho, caminho.with_name(f'conversa.ilegivel-{time.strftime("%Y%m%dT%H%M%S")}.json'))
+            _atomico(caminho, _bytes(meta))
+        except OSError as exc:  # read from the copy all the same; the next reading tries again
+            log.warning('Conversa %s recuperada do fecho, mas não regravada: %s', pasta.name, exc)
+    return meta, origem == 'fecho'
+
+
+def _conversa_no_caso(root, caso, identificador) -> bool:
+    return (_pasta_do_indice(root) / caso / identificador).is_file()
+
+
+def ler_eventos(arquivo: Path) -> list:
+    """The conversation's events (eventos.jsonl, appended without fsync). A power loss can leave its tail with zero bytes or
+    a cut line: that tail is dropped and the file rewritten without it (a tail that is not only zeros is kept as
+    eventos.ilegivel-<date>.jsonl). A bad line before a good one is not a power loss: ValueError, as always."""
+    if not arquivo.exists():
+        return []
+    conteudo = arquivo.read_bytes()
+    linhas = conteudo.split(b'\n')
+    eventos, ruins = [], []
+    for numero, linha in enumerate(linhas):
+        if not linha.strip():
+            continue
+        try:
+            eventos.append((numero, json.loads(linha.decode('utf-8'))))
+        except ValueError:
+            ruins.append(numero)
+    if not ruins:
+        return [e for _, e in eventos]
+    ultimo_bom = eventos[-1][0] if eventos else -1
+    if any(n < ultimo_bom for n in ruins):
+        raise ValueError(f'{arquivo.name}: linha {ruins[0] + 1} ilegível no meio do registro.')
+    cauda = b'\n'.join(linhas[ultimo_bom + 1:])
+    if not comum.danificado(cauda):
+        comum.gravar_atomico(arquivo.with_name(f'eventos.ilegivel-{time.strftime("%Y%m%dT%H%M%S")}.jsonl'), cauda)
+    comum.gravar_atomico(arquivo, b''.join(linha + b'\n' for linha in linhas[:ultimo_bom + 1] if linha.strip()))
+    log.warning('%s: cauda danificada (%s linha(s)) descartada; %s eventos mantidos.', arquivo, len(ruins), len(eventos))
+    return [e for _, e in eventos]
+
+
 def indexar_conversa(root, caso, identificador):
     pasta = _pasta_do_indice(root) / caso
     pasta.mkdir(parents=True, exist_ok=True)
@@ -362,7 +413,10 @@ def _indexar_antigas(root):
         return
     pasta = dentro(root, 'conversas')
     for path in sorted(pasta.glob('*/conversa.json')) if pasta.is_dir() else []:
-        meta = ler_json(path)
+        try:
+            meta, _ = ler_conversa(path.parent)
+        except comum.Danificado as exc:
+            raise ValueError('Conversa ilegível.') from exc
         if (not isinstance(meta, dict) or meta.get('id') != path.parent.name
                 or not re.fullmatch(lixeira.ID_CONVERSA, path.parent.name)
                 or not isinstance(meta.get('caso'), str) or not re.fullmatch(lixeira.ID_CASO, meta['caso'])):
@@ -383,7 +437,10 @@ def _conversas_dos_casos(root, casos, removidos):
             path = dentro(root, f'conversas/{marca.name}/conversa.json')
             if not path.exists():  # deleted for good (or never saved): nothing of it is left to export
                 continue
-            meta = ler_json(path)
+            try:
+                meta, _ = ler_conversa(path.parent)
+            except comum.Danificado as exc:
+                raise ValueError('Conversa ilegível ou fora do índice.') from exc
             if not isinstance(meta, dict) or meta.get('id') != marca.name or meta.get('caso') != caso:
                 raise ValueError('Conversa ilegível ou fora do índice.')
             if not lixeira.excluido(root, caso, conversa=marca.name, itens=removidos):
@@ -525,15 +582,19 @@ class Conversas:
         path = self._path(identifier)
         with self.lock:
             if identifier not in self.contexts:
-                metadata = ler_json(path / 'conversa.json')
+                try:
+                    metadata, recuperada = ler_conversa(path)
+                except comum.Danificado as exc:
+                    raise ValueError('Esta conversa foi danificada por uma queda de energia e não tem um ponto salvo '
+                                     'legível.') from exc
                 if metadata.get('id') != identifier:
                     raise ValueError('Identidade de conversa divergente.')
                 lixeira.conferir_disponivel(self.root, metadata['caso'], conversa=identifier)
-                events = []
-                if (path / 'eventos.jsonl').exists():
-                    for line in (path / 'eventos.jsonl').read_text(encoding='utf-8').splitlines():
-                        events.append(json.loads(line))
+                events = ler_eventos(path / 'eventos.jsonl')
                 self.contexts[identifier] = {'meta': metadata, 'events': events, 'busy': False}
+                if recuperada:
+                    self._event(identifier, 'aviso', evento_curado('A conversa parou numa queda de energia e voltou do '
+                                                                   'último ponto salvo.'))
                 if metadata['estado'] in ACTIVE:
                     metadata['estado'] = 'interrompido'
                     metadata['situacao'] = montar_situacao('interrompido', 'O backend foi reiniciado durante a execução. '
@@ -665,7 +726,20 @@ class Conversas:
         removed = lixeira.ativos(self.root)
         result = []
         for path in sorted(self.folder.glob('*/conversa.json')) if self.folder.exists() else []:
-            meta = ler_json(path)
+            try:
+                meta, _ = ler_conversa(path.parent)
+            except FileNotFoundError:
+                continue  # deleted while listing
+            except comum.Danificado as exc:
+                # One damaged conversation never takes the case's list with it (it did until 03/12). The team sees it as
+                # damaged, in the case the index puts it in; a guest does not (its owner cannot be read).
+                log.warning('Conversa %s ilegível na lista: %s', path.parent.name, exc)
+                if dono is None and _conversa_no_caso(self.root, caso, path.parent.name) and not lixeira.excluido(
+                        self.root, caso, conversa=path.parent.name, itens=removed):
+                    result.append({'id': path.parent.name, 'caso': caso, 'titulo': None, 'corpus_id': None,
+                                   'estado': 'danificada', 'criada_em_utc': None, 'rodadas': [], 'situacao': None,
+                                   'retomavel': False, 'pergunta': None, 'rodada': None, 'custos': None})
+                continue
             if dono is not None and meta.get('dono') != dono:
                 continue
             if meta.get('caso') == caso and not lixeira.excluido(self.root, caso, conversa=meta['id'], itens=removed):
@@ -698,7 +772,14 @@ class Conversas:
             if not entry:
                 raise ValueError('Apuração não encontrada.')
             # Read identities and ownership only; never source documents or outputs.
-            metas = [ler_json(p) for p in self.folder.glob('*/conversa.json')]
+            metas = []
+            for p in self.folder.glob('*/conversa.json'):
+                try:
+                    metas.append(ler_conversa(p.parent)[0])
+                except comum.Danificado as exc:  # only this case's own damaged conversation stops the management
+                    if _conversa_no_caso(self.root, case, p.parent.name):
+                        raise ValueError('Uma conversa desta apuração está danificada e sem ponto salvo legível; '
+                                         'nada foi alterado.') from exc
             metas = [m for m in metas if m.get('caso') == case]
             selected = next((m for m in metas if m['id'] == chat), None)
             if tipo == 'conversa' and not selected:
@@ -1713,7 +1794,12 @@ class Conversas:
             for path in sorted(saidas.glob('codex_ferramenta_*.json')):
                 try:
                     record = ler_json(path)
-                except (OSError, ValueError):
+                except ValueError:
+                    # NOVO, flushed only at its stage's closing point: zeros mean a stage that was never accepted, which
+                    # the resumption redoes. Kept aside, never deleted.
+                    comum.afastar_danificado(path)
+                    continue
+                except OSError:
                     continue
                 if record.get('acao') == 'buscar':
                     for hit in (record.get('resultado') or {}).get('resultados', []):

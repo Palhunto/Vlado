@@ -247,5 +247,82 @@ class ConversaFechoTest(unittest.TestCase):
         self.assertEqual(self.manager.contexts[self.id]['meta']['uso_tokens'], {'entrada': 40, 'saida': 8})
 
 
+class ConversaDanificadaTest(unittest.TestCase):
+    """(c) of viga-duravel: a conversa.json a power loss left with zeros never takes the case's list with it."""
+
+    def setUp(self):
+        import codex_apuracao
+        self._pasta = tempfile.TemporaryDirectory()
+        self.addCleanup(self._pasta.cleanup)
+        self.root = Path(self._pasta.name)
+        self.manager = Conversas(self.root)
+        self.ids = ['a' * 32, 'b' * 32]
+        for identificador in self.ids:
+            pasta = self.root / 'conversas' / identificador
+            pasta.mkdir(parents=True)
+            meta = {'id': identificador, 'caso': 'caso_a', 'titulo': 'Pergunta sintética', 'estado': 'executando',
+                    'rodadas': [], 'dono': 'conta_x', 'criada_em_utc': '2026-12-03T00:00:00+00:00'}
+            comum.gravar_atomico(pasta / 'conversa.json', json.dumps(meta).encode(), classe=comum.CORRENTE)
+            codex_apuracao.indexar_conversa(self.root, 'caso_a', identificador)
+        self.ruim = self.root / 'conversas' / self.ids[1] / 'conversa.json'
+
+    def listar(self, dono=None, caso='caso_a'):
+        return {c['id']: c['estado'] for c in self.manager.listar(caso, dono)['conversas']}
+
+    def test_zerada_sem_fecho_aparece_danificada_para_a_equipe_e_some_para_o_convidado(self):
+        zerar(self.ruim)
+        with self.assertLogs('vlado.conversas', 'WARNING'):
+            self.assertEqual(self.listar(), {self.ids[0]: 'interrompido', self.ids[1]: 'danificada'})
+        with self.assertLogs('vlado.conversas', 'WARNING'):
+            self.assertEqual(self.listar('conta_x'), {self.ids[0]: 'interrompido'})
+        with self.assertLogs('vlado.conversas', 'WARNING'):
+            self.assertEqual(self.listar(caso='caso_b'), {})  # not in the index of another case
+        with self.assertRaisesRegex(ValueError, 'queda de energia'):
+            self.manager._get(self.ids[1])
+
+    def test_zerada_com_fecho_volta_do_fecho_e_e_regravada_inteira(self):
+        comum.gravar_fecho(self.ruim, self.ruim.read_bytes())
+        zerar(self.ruim)
+        with self.assertLogs('vlado.gravacao', 'WARNING'):
+            self.assertEqual(self.listar()[self.ids[1]], 'interrompido')
+        self.assertEqual(json.loads(self.ruim.read_text())['id'], self.ids[1])
+        self.assertEqual(list(self.ruim.parent.glob('conversa.ilegivel-*')), [])  # zeros carry nothing to keep
+        self.ruim.write_bytes(b'{"id": "corta')
+        with self.assertLogs('vlado.gravacao', 'WARNING'):
+            ctx = self.manager._get(self.ids[1])
+        self.assertEqual(ctx['meta']['estado'], 'interrompido')
+        self.assertTrue(any('queda de energia' in json.dumps(e['dados'], ensure_ascii=False) for e in ctx['events']))
+        guardado, = self.ruim.parent.glob('conversa.ilegivel-*')
+        self.assertEqual(guardado.read_bytes(), b'{"id": "corta')
+
+    def test_cauda_zerada_de_eventos_e_descartada_e_o_meio_ruim_nao(self):
+        import codex_apuracao
+        arquivo = self.root / 'eventos.jsonl'
+        bons = [{'seq': 1, 'tipo': 'pergunta'}, {'seq': 2, 'tipo': 'estado'}]
+        corpo = b''.join(json.dumps(e).encode() + b'\n' for e in bons)
+        arquivo.write_bytes(corpo + b'\x00' * 300)
+        with self.assertLogs('vlado.conversas', 'WARNING'):
+            self.assertEqual(codex_apuracao.ler_eventos(arquivo), bons)
+        self.assertEqual(arquivo.read_bytes(), corpo)
+        self.assertEqual(list(self.root.glob('eventos.ilegivel-*')), [])
+        arquivo.write_bytes(corpo + b'{"seq": 3, "ti')
+        with self.assertLogs('vlado.conversas', 'WARNING'):
+            self.assertEqual(codex_apuracao.ler_eventos(arquivo), bons)
+        self.assertEqual(next(self.root.glob('eventos.ilegivel-*')).read_bytes(), b'{"seq": 3, "ti')
+        arquivo.write_bytes(b'{"seq": 1\n' + corpo)
+        with self.assertRaisesRegex(ValueError, 'linha 1'):
+            codex_apuracao.ler_eventos(arquivo)
+
+    def test_saida_zerada_vai_para_danificados_sem_ser_apagada(self):
+        saida = self.root / 'saidas' / 'codex_ferramenta_0003.json'
+        saida.parent.mkdir()
+        saida.write_bytes(b'\x00' * 64)
+        with self.assertLogs('vlado.gravacao', 'WARNING'):
+            destino = comum.afastar_danificado(saida)
+        self.assertFalse(saida.exists())
+        self.assertEqual(destino.parent, self.root / 'saidas' / 'danificados')
+        self.assertEqual(destino.read_bytes(), b'\x00' * 64)
+
+
 if __name__ == '__main__':
     unittest.main()

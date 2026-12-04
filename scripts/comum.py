@@ -299,6 +299,17 @@ def ler_corrente(path, valido=lambda dados: isinstance(dados, dict)):
     return dados, 'fecho'
 
 
+def afastar_danificado(path) -> Path:
+    """Move a damaged file (what a power loss left of it) to ``danificados/`` of its folder, never deleting it: the query
+    records are what the AGENTS.md says to keep. Returns where it went."""
+    path = Path(path)
+    destino = path.parent / 'danificados' / f'{path.name}.{time.strftime("%Y%m%dT%H%M%S")}-{uuid.uuid4().hex[:6]}'
+    destino.parent.mkdir(exist_ok=True)
+    os.replace(path, destino)
+    log_gravacao.warning('%s danificado: movido para %s.', path, destino)
+    return destino
+
+
 def gravar_atomico(path, content: bytes, tentativas=40, *, classe=DURAVEL):
     """Publish a file without exposing a partial one. DURAVEL (the default): a power loss leaves the old file or the new one
     whole, the data on the disk before the name points to it (the 03/12 power loss left files of the right size with only
