@@ -1,5 +1,6 @@
 """Atomic metadata writes must survive concurrent writers on Windows (os.replace races) and a power loss (the 03/12 one left
 the month's spend, its copy and the daily counter with the right size and only zero bytes: Working/viga-queda.md)."""
+import errno
 import json
 import os
 from pathlib import Path
@@ -10,8 +11,10 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import backup  # noqa: E402
 import cadastrar_documentos  # noqa: E402
 from cadastrar_documentos import _atomico  # noqa: E402
+import comum  # noqa: E402
 import custo  # noqa: E402
 
 
@@ -73,7 +76,7 @@ class Ordem:
                       mock.patch.object(cadastrar_documentos.os, 'replace', self.fazer_replace),
                       mock.patch.object(cadastrar_documentos.os, 'open', self.fazer_open),
                       mock.patch.object(cadastrar_documentos.os, 'close', lambda d: None if d in self.pastas else FECHAR(d)),
-                      mock.patch.object(cadastrar_documentos, 'SINCRONIZA_PASTA', True)]
+                      mock.patch.object(comum, 'SINCRONIZA_PASTA', True)]
         for p in self.pilha:
             p.start()
         return self
@@ -103,7 +106,7 @@ class QuedaDeEnergiaTest(unittest.TestCase):
         self.assertEqual([p.name for p in self.pasta.iterdir()], ['gasto_mensal.json'])
 
     def test_no_windows_a_pasta_nao_e_aberta(self):
-        with Ordem(self.pasta) as ordem, mock.patch.object(cadastrar_documentos, 'SINCRONIZA_PASTA', False):
+        with Ordem(self.pasta) as ordem, mock.patch.object(comum, 'SINCRONIZA_PASTA', False):
             _atomico(self.pasta / 'a.json', b'{}')
         self.assertEqual(ordem.tipos(), ['fsync', ('replace', 'a.json')])
 
@@ -135,6 +138,54 @@ class QuedaDeEnergiaTest(unittest.TestCase):
         self.assertEqual(ordem.passos[1][2], ordem.passos[4][2])
         self.assertEqual(ordem.passos[3][1], [ordem.passos[4][2]])  # the copy's temporary is the only one: the ledger's is gone
         self.assertEqual(totais['conta'], 1500)
+
+    def test_o_disco_que_nao_faz_fsync_de_arquivo_nao_impede_e_avisa_uma_vez(self):
+        """N1 of the Coruja on eef3d86: EINVAL or ENOTSUP is a file system without fsync, as the folder's (R5 of the Tranca)."""
+        comum.AVISOS_SEM_FSYNC.clear()
+        self.addCleanup(comum.AVISOS_SEM_FSYNC.clear)
+        for numero in comum.SEM_FSYNC:
+            with self.subTest(errno=numero):
+                comum.AVISOS_SEM_FSYNC.clear()
+                with mock.patch.object(comum.os, 'fsync', side_effect=OSError(numero, 'not supported')), \
+                        self.assertLogs('vlado.gravacao', 'WARNING') as avisos:
+                    _atomico(self.pasta / 'a.json', b'{"um": 1}')
+                    comum.escrever_json(self.pasta / 'b.json', {'dois': 2})
+                    comum.escrever_json(self.pasta / f'c{numero}.json', {'tres': 3}, exclusivo=True)
+                self.assertEqual(len(avisos.output), 1)
+                self.assertEqual((self.pasta / 'a.json').read_bytes(), b'{"um": 1}')
+                self.assertEqual(comum.ler_json(self.pasta / 'b.json'), {'dois': 2})
+        with mock.patch.object(comum.os, 'fsync', side_effect=OSError(errno.EIO, 'I/O error')), self.assertRaises(OSError):
+            comum.escrever_json(self.pasta / 'b.json', {'dois': 'novo'})
+        self.assertEqual(comum.ler_json(self.pasta / 'b.json'), {'dois': 2})
+
+    def test_escrever_json_passa_pela_gravacao_atomica(self):
+        """R3 of the Coruja on eef3d86: escrever_json wrote in place, without fsync; now as _atomico."""
+        alvo = self.pasta / 'registro.json'
+        alvo.write_bytes(b'{"velho": 1}\n')
+        with Ordem(self.pasta) as ordem:
+            comum.escrever_json(alvo, {'novo': 1})
+        self.assertEqual(ordem.tipos(), ['fsync', ('replace', 'registro.json'), 'fsync_pasta'])
+        self.assertEqual(ordem.passos[0][1], [b'{\n  "novo": 1\n}\n'])
+        self.assertEqual(alvo.read_bytes(), b'{\n  "novo": 1\n}\n')  # the same bytes as before (two spaces, a final newline)
+        self.assertEqual([p.name for p in self.pasta.iterdir()], ['registro.json'])
+
+    def test_escrever_json_exclusivo_cria_no_lugar_e_vai_ao_disco(self):
+        """Receipts and staged records: the file must not exist; it is created in place and flushed before it returns."""
+        alvo = self.pasta / 'recibo.json'
+        with Ordem(self.pasta) as ordem:
+            comum.escrever_json(alvo, {'id': 'sintetico'}, exclusivo=True)
+        self.assertEqual([p[0] for p in ordem.passos], ['fsync'])
+        self.assertEqual(comum.ler_json(alvo), {'id': 'sintetico'})
+        with self.assertRaises(FileExistsError):
+            comum.escrever_json(alvo, {'id': 'outro'}, exclusivo=True)
+        self.assertEqual(comum.ler_json(alvo), {'id': 'sintetico'})
+
+    def test_o_estado_do_backup_vai_ao_disco_antes_do_nome(self):
+        with Ordem(self.pasta) as ordem:
+            backup._gravar_estado({'trabalho': self.pasta}, ultimo='sintetico')
+        self.assertEqual(ordem.tipos(), ['fsync', ('replace', 'estado.json'), 'fsync_pasta'])
+        self.assertEqual(json.loads((self.pasta / 'estado.json').read_text(encoding='utf-8')), {'ultimo': 'sintetico'})
+        self.assertEqual([p.name for p in self.pasta.iterdir()], ['estado.json'])
 
     def test_registro_e_copia_zerados_pela_queda_tratam_a_cota_como_esgotada(self):
         """What the 03/12 power loss left (278 bytes of zeros in both): the quota is exhausted, never restarted from zero."""

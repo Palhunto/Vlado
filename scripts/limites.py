@@ -107,8 +107,10 @@ def _contagem(valor) -> int:
     return valor if type(valor) is int and valor >= 0 else 0
 
 
-def _hoje(root: Path) -> dict:
-    """Today's counter: {'tokens': installation total, 'organizacoes': {organization: tokens}}."""
+def _hoje(root: Path, avisar: bool = False) -> dict:
+    """Today's counter: {'tokens': installation total, 'organizacoes': {organization: tokens}}. ``avisar``: only inside the sum,
+    under the lock, where an unreadable counter really restarts from zero; a reader without the lock may catch the file in the
+    middle of a rename on Windows and the next sum reads it whole (R1 of the Coruja on eef3d86: 484 false warnings under load)."""
     arquivo = _arquivo(root)
     vazio = {'tokens': 0, 'organizacoes': {}}
     if not arquivo.is_file():
@@ -120,7 +122,8 @@ def _hoje(root: Path) -> dict:
     else:
         defeito = None if isinstance(dados, dict) else 'não é um objeto'
     if defeito is not None:  # a damaged counter must not block the installation; it restarts from zero, and says so
-        log.warning('Contador de uso diário ilegível (%s): o dia recomeça do zero na próxima soma.', defeito)
+        if avisar:
+            log.warning('Contador de uso diário ilegível (%s): o dia recomeça do zero na próxima soma.', defeito)
         return vazio
     if dados.get('dia') != hoje():
         return vazio
@@ -145,7 +148,7 @@ def somar_dia(root: Path, tokens: int, organizacao: str | None = None, *, instal
     ``instalacao=False``: a call paid with the newsroom's own key (P40): it counts in its newsroom's day, not in the
     installation's total, which the service pays."""
     with _TRAVA, trava_arquivo(_arquivo(root)):
-        atual, somar = _hoje(root), max(0, int(tokens))
+        atual, somar = _hoje(root, avisar=True), max(0, int(tokens))
         if instalacao:
             atual['tokens'] += somar
         if isinstance(organizacao, str) and organizacao:

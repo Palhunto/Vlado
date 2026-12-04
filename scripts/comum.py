@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 import contextvars
+import errno
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 from contextlib import contextmanager
 import shutil
 import stat
+import tempfile
 import time
 import uuid
 
@@ -142,11 +145,84 @@ def ler_json(path: Path):
     return json.loads(path.read_text(encoding='utf-8-sig'))
 
 
+log_gravacao = logging.getLogger('vlado.gravacao')
+# The rename makes a folder entry durable only after the folder itself is flushed (POSIX). On Windows a folder cannot be opened
+# with os.open, and NTFS journals the rename: once the data is flushed, a power loss leaves the old file or the new one, whole.
+SINCRONIZA_PASTA = os.name != 'nt'
+# A file system that does not do fsync at all (some network and virtual disks) says so with one of these: the write goes on
+# without the barrier, as it did before 03/12, and the server's log says it once (N1 of the Coruja on eef3d86). Any other
+# error of the fsync (EIO: the disk failed) stops the write, which publishes nothing.
+SEM_FSYNC = frozenset(n for n in (errno.EINVAL, getattr(errno, 'ENOTSUP', None), getattr(errno, 'EOPNOTSUPP', None)) if n)
+AVISOS_SEM_FSYNC = set()  # what was already said in this process ('arquivo')
+
+
+def _fsync_arquivo(descritor):
+    try:
+        os.fsync(descritor)
+    except OSError as exc:
+        if exc.errno not in SEM_FSYNC:
+            raise
+        if 'arquivo' not in AVISOS_SEM_FSYNC:
+            AVISOS_SEM_FSYNC.add('arquivo')
+            log_gravacao.warning('O disco recusa fsync de arquivo (%s): as gravações seguem sem a barreira contra queda de '
+                                 'energia.', exc)
+
+
+def _fsync_pasta(pasta):
+    if not SINCRONIZA_PASTA:
+        return
+    try:
+        descritor = os.open(pasta, os.O_RDONLY)
+    except OSError:
+        return  # the file is durable already; at worst a power loss brings back the previous one, which is whole
+    try:
+        os.fsync(descritor)
+    except OSError:
+        pass  # some file systems refuse fsync on a folder: same as above
+    finally:
+        os.close(descritor)
+
+
+def gravar_atomico(path, content: bytes, tentativas=40):
+    """Publish a file without exposing a partial one, and so that a power loss leaves the old file or the new one whole: the
+    data reaches the disk before the name points to it (the 03/12 power loss left files of the right size with only zero
+    bytes, the rename journaled and the data still in the cache)."""
+    path = Path(path)
+    stream = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    temp = Path(stream.name)
+    try:
+        with stream:
+            stream.write(content)
+            stream.flush()
+            _fsync_arquivo(stream.fileno())
+        # Windows refuses os.replace while another writer or an antivirus scan holds the
+        # destination for a moment; retry briefly instead of failing the whole operation.
+        for tentativa in range(max(1, tentativas)):
+            try:
+                os.replace(temp, path)
+                break
+            except PermissionError:
+                if tentativa >= tentativas - 1:
+                    raise
+                time.sleep(0.025)
+    finally:
+        temp.unlink(missing_ok=True)
+    _fsync_pasta(path.parent)
+
+
 def escrever_json(path: Path, value, exclusivo: bool = False):
+    """JSON with two spaces of indentation. Written whole and durable (R3 of the Coruja on eef3d86): by ``gravar_atomico``; with
+    ``exclusivo`` (the file must not exist: receipts and staged records) created in place, flushed to the disk before it
+    returns, so a rename after it never points to zeros."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open('x' if exclusivo else 'w', encoding='utf-8', newline='\n') as stream:
-        json.dump(value, stream, ensure_ascii=False, indent=2)
-        stream.write('\n')
+    conteudo = (json.dumps(value, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+    if not exclusivo:
+        gravar_atomico(path, conteudo)
+        return
+    with path.open('xb') as stream:
+        stream.write(conteudo)
+        stream.flush()
+        _fsync_arquivo(stream.fileno())
 
 
 @contextmanager
