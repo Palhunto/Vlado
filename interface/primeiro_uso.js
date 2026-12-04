@@ -185,6 +185,15 @@ window.PrimeiroUso = (() => {
     if (window.Travas) lista.push([t('O que a Mesa responde'), () => window.Travas.abrirOQueResponde($('mesa-ajuda'))]);
     return lista;
   }
+  // No cabeçalho, a direita do menu acompanha a do botão sem sair pela esquerda (na gaveta ele segue o fluxo: componentes_o3.css).
+  function alinharMenu(menu, botao) {
+    if (!menu.parentElement?.classList.contains('app-header')) return;
+    menu.style.left = `${Math.max(8, botao.offsetLeft + botao.offsetWidth - menu.offsetWidth)}px`;
+  }
+  // Outra largura muda o botão de lugar (ou do cabeçalho para a gaveta): o menu fecha, e o foco que estava nele volta ao botão.
+  function aoMudarDeLargura() {
+    if (s.menuAberto && window.innerWidth !== s.larguraDoMenu) fecharMenu(!!$('mesa-ajuda-menu')?.contains(document.activeElement));
+  }
   function abrirMenu() {
     if (s.menuAberto) { fecharMenu(); return; }
     const botao = $('mesa-ajuda'); if (!botao) return;
@@ -204,6 +213,7 @@ window.PrimeiroUso = (() => {
       else if (ev.key === 'ArrowUp') { ev.preventDefault(); itensDoMenu[(i - 1 + itensDoMenu.length) % itensDoMenu.length]?.focus(); }
     });
     botao.after(menu); botao.setAttribute('aria-expanded', 'true'); s.menuAberto = true;
+    s.larguraDoMenu = window.innerWidth; alinharMenu(menu, botao);
     menu.querySelector('[role=menuitem]')?.focus();
   }
   function ligar() {
@@ -214,6 +224,7 @@ window.PrimeiroUso = (() => {
     window.addEventListener('mesa-contexto-alterado', aoTrocarDeApuracao);
     window.addEventListener('catalogo-carregado', marcarContexto);
     window.addEventListener('vlado-idioma', () => { desenhar(); if (s.menuAberto) fecharMenu(false); });
+    window.addEventListener('resize', aoMudarDeLargura);
     carregar();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ligar); else ligar();
