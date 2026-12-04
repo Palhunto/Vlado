@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from auxiliar_node import requer_navegador_node
 from comum import escrever_json, ler_json
 from fixture_achados import Ambiente
+from fixture_primeiro_uso import ja_passou
 from interface_pesquisa import Servidor
 
 
@@ -34,6 +35,7 @@ class AvisoDeSigiloLocalNoNavegadorTest(unittest.TestCase):
         env = patch.dict(os.environ, {'VLADO_ACESSO': '', 'VLADO_AMBIENTE': '', 'VLADO_CONFIAR_PROXY': '', 'ANTHROPIC_API_KEY': '', 'OPENAI_API_KEY': '', 'VLADO_SEGREDOS': ''})
         env.start()
         self.addCleanup(env.stop)
+        ja_passou(self.root)
         self.server = Servidor(('127.0.0.1', 0), self.root)
         thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         thread.start()

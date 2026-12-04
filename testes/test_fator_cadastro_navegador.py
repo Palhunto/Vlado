@@ -23,6 +23,7 @@ import acesso
 import cenario_redacoes as cenario
 import correio
 import fator_de_teste
+from fixture_primeiro_uso import ja_passou
 import segundo_fator as fator
 from test_acesso import SENHA
 
@@ -57,6 +58,7 @@ class CadastroDoFatorNoNavegadorTest(cenario.DuasRedacoes):
 
     def test_cadastrar_gerar_e_remover_pelo_navegador(self):
         acesso.limpar_limites()
+        ja_passou(self.root, self.ids['reporter'], self.ids['dono'])
         entrada = {'porta': self.server.server_port, 'origem': cenario.ORIGEM, 'senha': SENHA,
                    'reporter': {'login': 'rita.reporter'},
                    # A dona já tem o segundo fator (obrigatório para o dono no piloto; o cenário o cadastra): ela entra com um código de reserva

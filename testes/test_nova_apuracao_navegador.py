@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from auxiliar_node import requer_navegador_node
 import acesso
 import cenario_redacoes as cenario
+from fixture_primeiro_uso import ja_passou
 from test_acesso import SENHA
 
 
@@ -26,6 +27,7 @@ from test_acesso import SENHA
 class NovaApuracaoNoNavegadorTest(cenario.DuasRedacoes):
     def test_o_cabecalho_diz_o_nome_da_apuracao_nova_no_passo_3(self):
         acesso.limpar_limites()
+        ja_passou(self.root, self.ids['reporter'])
         entrada = {'porta': self.server.server_port, 'origem': cenario.ORIGEM, 'login': 'rita.reporter', 'senha': SENHA}
         with patch.object(acesso, 'TENTATIVAS_IP_MINUTO', 10000):
             processo = subprocess.run(['node', str(Path(__file__).with_name('qa_nova_apuracao_hospedada.cjs')), json.dumps(entrada)],
