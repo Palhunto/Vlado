@@ -81,10 +81,13 @@ class InterfaceTest(unittest.TestCase):
         caminho = str(self.root / 'lixeira' / 'registro.json')
         presa = OSError(errno.EACCES, 'Permission denied', caminho)
         casos = (
-            ('inventario', {'caso': 'alpha'}, patch.object(interface_pesquisa, 'executar', side_effect=presa), '(EACCES)'),
-            ('excluir', {'tipo': 'caso', 'caso': 'alpha'}, patch.object(lixeira, 'adicionar', side_effect=presa), '(EACCES)'),
+            # R1: the strerror and the place that raised (arquivo.py:linha), never the path.
+            ('inventario', {'caso': 'alpha'}, patch.object(interface_pesquisa, 'executar', side_effect=presa),
+             r'PermissionError \(EACCES\): Permission denied em interface_pesquisa\.py:\d+'),
+            ('excluir', {'tipo': 'caso', 'caso': 'alpha'}, patch.object(lixeira, 'adicionar', side_effect=presa),
+             r'\(EACCES\): Permission denied em interface_pesquisa\.py:\d+'),
             ('codex-listar', {'caso': 'alpha'}, patch.object(self.server.conversas, 'listar',
-                                                             side_effect=KeyError(caminho)), 'KeyError'),
+                                                             side_effect=KeyError(caminho)), r'KeyError em rotas_conversa\.py:\d+ -> mock\.py:\d+'),
         )
         for operacao, corpo, falha, esperado in casos:
             with self.subTest(operacao=operacao), falha, contextlib.redirect_stderr(io.StringIO()) as registro:
@@ -95,10 +98,12 @@ class InterfaceTest(unittest.TestCase):
                     self.assertNotIn(pedaco, texto)
                 self.assertTrue(resposta['erro'].startswith('Falha ao processar a requisição no servidor.'), resposta)
                 ref = re.search(r'\(ref\. ([0-9a-f]{8})\)', resposta['erro']).group(1)
+                # the screen translates by the code, with the same reference
+                self.assertEqual((resposta['codigo'], resposta['parametros']), ('falha_interna', {'ref': ref}))
                 linha = registro.getvalue()
                 self.assertIn(f'Rota {operacao}: falha interna', linha)
                 self.assertIn(ref, linha)
-                self.assertIn(esperado, linha)
+                self.assertRegex(linha, esperado)
                 self.assertNotIn('registro.json', linha)
                 self.assertNotIn(str(self.root), linha)
         # The two other places that wrote the text of the exception: the warning of one analysis and the catalog.

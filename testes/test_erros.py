@@ -78,6 +78,15 @@ class CodigosTest(unittest.TestCase):
         self.assertEqual(erros.codigo_de('Chave de API ausente: cole a chave.', ErroIA('x', codigo='autenticacao')),
                          ('chave_ausente', {}))
 
+    def test_a_falha_interna_tem_codigo_e_a_referencia_chega_inteira(self):
+        from unittest import mock
+        import interface_pesquisa
+        # a reference of digits only would reach the screen as a number, without its leading zeros: another is drawn
+        with mock.patch.object(interface_pesquisa.secrets, 'token_hex', side_effect=['01234567', '0a1b2c3d']), \
+                mock.patch('sys.stderr'):
+            mensagem = interface_pesquisa.falha_interna('inventario', OSError('x'))
+        self.assertEqual(erros.codigo_de(mensagem), ('falha_interna', {'ref': '0a1b2c3d'}))
+
     def test_codigos_sao_unicos_e_estaveis(self):
         nomes = [codigo for codigo, _ in erros.PADROES]
         self.assertEqual(len(nomes), len(set(nomes)))

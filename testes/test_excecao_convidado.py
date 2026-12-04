@@ -1,6 +1,7 @@
 """SEG-06: o texto cru de uma exceção (caminho do servidor, nome de arquivo, corpo do provedor) não chega a um convidado, nem pelos
-eventos nem pela situação da conversa (eventos() e listar()). O administrador continua vendo o detalhe; o servidor o registra com
-uma referência curta ("ref. 1a2b3c4d") que o convidado pode informar.
+eventos nem pela situação da conversa (eventos() e listar()). O caminho do servidor não chega a papel nenhum (A3 da Coruja sobre a
+7cc2bc68, decisão do Maestro em 04/12/2026): quem não é convidado lê o tipo, o nome do errno e o texto sem caminho absoluto; o texto
+inteiro fica só no registro do servidor, com uma referência curta ("ref. 1a2b3c4d") que quem lê pode informar.
 
 Reaproveita a fixture de test_codex_integracao (importada por módulo, sem alterá-la): dois casos sintéticos e um provedor de mentira."""
 import json
@@ -89,23 +90,30 @@ class ExcecaoInternaTest(Base):
         self.assertIn(f'ref {no_evento}', log)
         self.assertIn(CAMINHO, log, 'o detalhe fica no log do servidor, para o administrador')
 
-    def test_o_administrador_continua_vendo_o_detalhe_completo(self):
-        identifier = self.falhar_ao_iniciar(OSError(2, 'No such file or directory', CAMINHO))
+    def test_o_administrador_le_o_tipo_o_errno_e_a_referencia_sem_o_caminho(self):
+        with self.assertLogs('vlado.conversas', level='WARNING') as capturado:
+            identifier = self.falhar_ao_iniciar(OSError(2, 'No such file or directory', CAMINHO))
         admin = self.manager.eventos(identifier)  # dono=None: administrador
         erro = [e for e in admin['eventos'] if e['tipo'] == 'erro'][0]['dados']
-        self.assertIn(CAMINHO, erro['mensagem'])
+        self.assertEqual(erro['mensagem'], 'FileNotFoundError (ENOENT)')  # OSError(2, ...) is born a FileNotFoundError
         self.assertRegex(erro['ref'], r'^[0-9a-f]{8}$')
         self.assertIn(f'(ref. {erro["ref"]})', erro['publica'])
-        self.assertIn('Detalhe:', admin['conversa']['situacao']['mensagem'])
-        self.assertIn(CAMINHO, admin['conversa']['situacao']['mensagem'])
-        self.assertIn(CAMINHO, self.manager.listar('alpha')['conversas'][0]['situacao']['mensagem'])
+        situacao = admin['conversa']['situacao']['mensagem']
+        self.assertIn('Detalhe: FileNotFoundError (ENOENT)', situacao)
+        self.assertIn(f'[ref {erro["ref"]}]', situacao)
+        for texto in (self.texto_de_tudo(admin), self.texto_de_tudo(self.manager.listar('alpha'))):
+            for proibido in (CAMINHO, 'vila_serena', 'relatorio_confidencial', 'Errno'):
+                self.assertNotIn(proibido, texto)
+        self.assertIn(CAMINHO, '\n'.join(capturado.output), 'o texto inteiro fica no registro do servidor')
 
     def test_ler_como_convidado_nao_altera_o_que_o_administrador_ve(self):
         identifier = self.falhar_ao_iniciar(OSError(2, 'No such file or directory', CAMINHO))
         self.manager.eventos(identifier, dono=CONVIDADO)
         self.manager.listar('alpha', dono=CONVIDADO)
-        admin = self.manager.eventos(identifier)
-        self.assertIn(CAMINHO, self.texto_de_tudo(admin), 'a leitura do convidado não mexeu nos dados guardados')
+        antes = self.texto_de_tudo(self.manager.eventos(identifier))
+        self.manager.eventos(identifier, dono=CONVIDADO)
+        self.assertEqual(self.texto_de_tudo(self.manager.eventos(identifier)), antes,
+                         'a leitura do convidado não mexeu nos dados guardados')
 
     def test_outro_convidado_nao_alcanca_a_conversa(self):
         identifier = self.falhar_ao_iniciar(OSError(2, 'x', CAMINHO))
@@ -151,7 +159,9 @@ class ErroDoProvedorTest(Base):
         self.assertSemVazamento(resposta, 'turn/completed')
         erro = [e for e in resposta['eventos'] if e['tipo'] == 'erro'][0]['dados']
         self.assertTrue(erro['mensagem'].startswith(ca.FALHA_INTERNA), erro)
-        self.assertIn(CAMINHO, self.texto_de_tudo(self.manager.eventos(identifier)), 'o administrador vê o detalhe')
+        admin = self.texto_de_tudo(self.manager.eventos(identifier))
+        self.assertIn('upstream falhou lendo <caminho> (req_abc123)', admin, 'o administrador lê o texto sem o caminho')
+        self.assertNotIn(CAMINHO, admin)
 
     def test_turno_com_codigo_conhecido_mostra_o_texto_curado(self):
         identifier = self.manager.perguntar({'caso': 'alpha', 'pergunta': 'Pergunta técnica sintética.'}, dono=CONVIDADO)['conversa']
@@ -203,8 +213,11 @@ class AvisosComTextoDeExcecaoTest(Base):
         self.assertEqual(len(convidado), 1, [e['dados'] for e in self.avisos(identifier, CONVIDADO)])
         self.assertSemVazamento(convidado, comeco)
         self.assertRegex(convidado[0]['dados']['mensagem'], REF)
-        admin = [e for e in self.avisos(identifier, None) if CAMINHO in e['dados']['mensagem'] or 'vila_serena' in e['dados']['mensagem']]
-        self.assertTrue(admin, 'o administrador vê o detalhe completo')
+        ref = REF.search(convidado[0]['dados']['mensagem']).group(1)
+        admin = [e for e in self.avisos(identifier, None) if e['dados'].get('ref') == ref]
+        self.assertEqual(len(admin), 1, 'o administrador lê o mesmo aviso, com a mesma referência')
+        for proibido in (CAMINHO, 'vila_serena', 'relatorio_confidencial', 'Errno'):
+            self.assertNotIn(proibido, self.texto_de_tudo(self.avisos(identifier, None)), proibido)
         return convidado[0]['dados']['mensagem']
 
     def test_falha_ao_executar_a_ferramenta(self):
@@ -254,7 +267,9 @@ class AvisosComTextoDeExcecaoTest(Base):
         avisos = [e for e in self.avisos(identifier, CONVIDADO) if e['dados']['mensagem'].startswith('Falha na verificação ou na publicação')]
         self.assertEqual(len(avisos), 2, 'duas tentativas')
         self.assertSemVazamento(self.manager.eventos(identifier, dono=CONVIDADO), 'publicação')
-        self.assertTrue(any(CAMINHO in e['dados']['mensagem'] for e in self.avisos(identifier, None)), 'o administrador vê o detalhe')
+        admin = [e['dados']['mensagem'] for e in self.avisos(identifier, None)]
+        self.assertIn('Falha na verificação/publicação: OSError (EIO)', admin, 'o administrador lê o tipo e o errno')
+        self.assertNotIn(CAMINHO, self.texto_de_tudo(admin))
 
     def test_custo_nao_calculado_e_limites_nao_conferidos_e_aviso_do_provedor(self):
         import custo
@@ -267,7 +282,10 @@ class AvisosComTextoDeExcecaoTest(Base):
         self.addCleanup(setattr, limites, 'ler', ler)
         self.manager.rpc.emit('item/usage', {'turnId': 'turn-1', 'modelo': 'm', 'uso': {'entrada': 7}})
         self.manager.rpc.emit('warning', {'message': 'proxy interno ' + CAMINHO + ' recusou'})
-        esperar(lambda: len([e for e in self.avisos(identifier, None) if CAMINHO in e['dados']['mensagem']]) >= 3)
+        esperados = ('Custo da chamada não calculado: ValueError: tabela ilegível em <caminho>',
+                     'Limites de tokens não conferidos: PermissionError (EACCES)', 'proxy interno <caminho> recusou')
+        esperar(lambda: all(any(e['dados']['mensagem'] == x for e in self.avisos(identifier, None)) for x in esperados))
+        self.assertNotIn(CAMINHO, self.texto_de_tudo(self.avisos(identifier, None)), 'o caminho não chega a papel nenhum')
         textos = [e['dados']['mensagem'] for e in self.avisos(identifier, CONVIDADO)]
         for comeco in ('Custo da chamada não calculado.', 'Limites de tokens não conferidos.', 'Aviso do provedor recebido'):
             self.assertTrue(any(t.startswith(comeco) for t in textos), (comeco, textos))
@@ -352,7 +370,8 @@ class EtapaSemEntregaTest(Base):
         for proibido in (caminho, '/dados/', 'vlado', 'No space left', 'Errno', 'inventario.json', 'alpha'):
             self.assertNotIn(proibido, self.texto_de_tudo(convidado), proibido)
         admin = [e['dados'] for e in self.manager.eventos(identifier)['eventos'] if sem_entrega(e)]
-        self.assertIn(caminho, admin[0]['mensagem'], 'o administrador vê o detalhe completo')
+        self.assertNotIn(caminho, admin[0]['mensagem'])
+        self.assertIn('No space left on device: <caminho>', admin[0]['mensagem'], 'o administrador lê o erro sem o caminho')
         self.assertEqual(admin[0]['ref'], REF.search(mensagem).group(1))
         self.manager.cancelar(identifier)
 

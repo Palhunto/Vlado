@@ -19,7 +19,7 @@ import sys
 import tempfile
 import uuid
 
-from comum import ROOT, arquivos_do_corpus, dentro, escrever_json, ler_json, sha256, pasta_preparacao
+from comum import ROOT, arquivos_do_corpus, dentro, escrever_json, ler_json, sem_caminho, sha256, pasta_preparacao
 # The durable write lives in comum since escrever_json uses it too (R3 of the Coruja on eef3d86); the old name stays here.
 from comum import gravar_atomico as _atomico  # noqa: E402,F401
 from criar_caso import EXTENSOES
@@ -386,6 +386,7 @@ def extrair_item(tarefa, *, base=None, paralelo=None, progresso=None):
                 'O original está preservado; o texto não foi extraído.')
         return {'resultado': {**resultado_sem_extracao(tarefa['tipo'], origem.suffix.lower(), teto), 'teto': teto},
                 'derivado': None, 'teto': teto}
+    resultado = _sem_caminho_do_servidor(resultado, (origem, destino), base)
     teto = resultado.get('teto') if isinstance(resultado, dict) else None
     if teto:
         destino.unlink(missing_ok=True)
@@ -394,6 +395,25 @@ def extrair_item(tarefa, *, base=None, paralelo=None, progresso=None):
     if destino.is_file():
         derivado = destino.relative_to(base).as_posix() if base else str(destino)
     return {'resultado': resultado, 'derivado': derivado}
+
+
+def _sem_caminho_do_servidor(valor, arquivos, base):
+    """The outcome without the server's paths (A1 of the Coruja on 7cc2bc68): it is kept whole in the document's block
+    and /api/inventario returns it. The original and the copy become their path relative to ``base`` (their name, out
+    of it), in every form an exception writes them (``repr`` doubles the backslashes on Windows); any other absolute
+    path (the OCR engine's, a temporary folder) becomes ``<caminho>``. Each extractor's catch-all already writes type and
+    errno only (comum.descrever_excecao); this is the net under all of them."""
+    if isinstance(valor, dict):
+        return {k: _sem_caminho_do_servidor(v, arquivos, base) for k, v in valor.items()}
+    if isinstance(valor, list):
+        return [_sem_caminho_do_servidor(v, arquivos, base) for v in valor]
+    if not isinstance(valor, str):
+        return valor
+    for arquivo in arquivos:
+        relativo = arquivo.relative_to(base).as_posix() if base and arquivo.is_relative_to(base) else arquivo.name
+        for forma in sorted({str(arquivo), arquivo.as_posix(), repr(str(arquivo))[1:-1]}, key=len, reverse=True):
+            valor = valor.replace(forma, relativo)
+    return sem_caminho(valor)
 
 
 def resultado_sem_extracao(tipo, sufixo, mensagem):

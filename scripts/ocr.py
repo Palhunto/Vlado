@@ -38,7 +38,7 @@ import sys
 import tempfile
 import threading
 
-from comum import sha256
+from comum import descrever_excecao, sha256
 
 IDIOMAS_PADRAO = 'por+eng'
 TESSERACT_WINDOWS = r'C:\Program Files\Tesseract-OCR\tesseract.exe'
@@ -438,7 +438,7 @@ def _sidecar_ocrmypdf(pdf: Path, paginas: list, total: int, config: dict) -> dic
         except subprocess.TimeoutExpired as exc:
             raise OcrFalha(f'OCRmyPDF excedeu {timeout}s.') from exc
         except OSError as exc:
-            raise OcrFalha(f'OCRmyPDF nao executou: {exc}') from exc
+            raise OcrFalha(f'OCRmyPDF nao executou: {descrever_excecao(exc)}') from exc
         if processo.returncode != 0:
             raise OcrFalha(f'OCRmyPDF falhou: {_erro_curto(processo)}')
         if not lado.is_file():
@@ -545,7 +545,7 @@ def _reconhecer_imagem(imagem: Path, config) -> str:
     except subprocess.TimeoutExpired as exc:
         raise OcrFalha(f'Tesseract excedeu {config["timeout_pagina"]}s.') from exc
     except OSError as exc:
-        raise OcrFalha(f'Tesseract nao executou: {exc}') from exc
+        raise OcrFalha(f'Tesseract nao executou: {descrever_excecao(exc)}') from exc
     if processo.returncode != 0:
         raise OcrFalha(f'Tesseract falhou: {_erro_curto(processo)}')
     return _limpar(_texto(processo))
@@ -583,7 +583,7 @@ def _ler_com_medida(imagem: Path, config) -> tuple:
     except subprocess.TimeoutExpired as exc:
         raise OcrFalha(f'Tesseract excedeu {config["timeout_pagina"]}s.') from exc
     except OSError as exc:
-        raise OcrFalha(f'Tesseract nao executou: {exc}') from exc
+        raise OcrFalha(f'Tesseract nao executou: {descrever_excecao(exc)}') from exc
     if processo.returncode != 0:
         raise OcrFalha(f'Tesseract falhou: {_erro_curto(processo)}')
     txt, tsv = Path(f'{base}.txt'), Path(f'{base}.tsv')
@@ -653,7 +653,7 @@ def _motor_tesseract(pdf: Path, paginas: list, config: dict) -> dict:
     except OcrFalha:
         raise
     except Exception as exc:
-        raise OcrFalha(f'PyMuPDF nao abriu o PDF: {type(exc).__name__}: {str(exc)[:300]}') from exc
+        raise OcrFalha(f'PyMuPDF nao abriu o PDF: {descrever_excecao(exc)}') from exc
     total = len(documento)
 
     def ler(numero):

@@ -23,12 +23,13 @@ import sqlite3
 import queue
 import socket
 import sys
+import traceback
 import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 import webbrowser
 
-from comum import ROOT, dentro, ler_json, pedido, sha256
+from comum import ROOT, dentro, ler_json, pedido, sem_caminho, sha256
 from cadastrar_documentos import inventario, preparar_pdfs
 from ambiente import diagnostico
 import fontes_web
@@ -145,14 +146,35 @@ def falha_interna(operacao, exc) -> str:
     """The answer to a failure the route did not write for the person (an OSError, a KeyError, a TypeError, a
     sqlite3.Error): a fixed sentence with a reference, for every role. Its text can carry a path of the server (the
     Tranca's (ii), 04/12: «mandar à lixeira» with lixeira/registro.json held open answered the dono with the path);
-    the server's log gets, with the same reference, the operation, the type and the errno's name, and never the
-    text. A ValueError keeps its own message: that is how the routes speak to the person."""
+    the server's log gets, with the same reference, the operation, the type and the errno's name, the strerror (the
+    system's text or the project's explanation, without the path, which lives in ``filename``) and the place that raised
+    (``arquivo.py:linha``: R1 of the Coruja on 7cc2bc68), and never the rest of the text. A ValueError keeps its own
+    message: that is how the routes speak to the person."""
     ref = secrets.token_hex(4)
+    while ref.isdigit():  # a text of digits reaches the screen as a number, without its leading zeros (erros.codigo_de)
+        ref = secrets.token_hex(4)
     numero = getattr(exc, 'errno', None)
     nome = errno.errorcode.get(numero) if isinstance(numero, int) else None
-    print(f'Rota {operacao}: falha interna {type(exc).__name__}{f" ({nome})" if nome else ""} (ref. {ref}).',
-          file=sys.stderr, flush=True)
+    explicacao = getattr(exc, 'strerror', None)
+    explicacao = f': {sem_caminho(explicacao)[:200]}' if isinstance(explicacao, str) and explicacao else ''
+    print(f'Rota {operacao}: falha interna {type(exc).__name__}{f" ({nome})" if nome else ""}{explicacao}'
+          f'{_onde(exc)} (ref. {ref}).', file=sys.stderr, flush=True)
     return f'{FALHA_INTERNA} Tente de novo; se continuar, avise quem administra a Mesa (ref. {ref}).'
+
+
+_SCRIPTS = Path(__file__).resolve().parent
+
+
+def _onde(exc) -> str:
+    """" em arquivo.py:linha": the innermost frame of the project's scripts in the traceback (the place in the code that
+    raised, or that called the library that did), with the library's own frame after it when it is the one that raised. Only
+    file names and line numbers: no path, no value."""
+    quadros = traceback.extract_tb(exc.__traceback__) if exc.__traceback__ else []
+    if not quadros:
+        return ''
+    nosso = next((q for q in reversed(quadros) if Path(q.filename).resolve().parent == _SCRIPTS), None)
+    partes = [f'{Path(q.filename).name}:{q.lineno}' for q in (nosso, quadros[-1]) if q is not None]
+    return ' em ' + ' -> '.join(dict.fromkeys(partes))
 
 
 def executar(root, operation, data, conta=None, originais_abertos=None, casos=None, restrito=False):

@@ -12,7 +12,6 @@ No network, no model calls, no XML DTD or entity resolution.
 """
 import argparse
 import datetime as _dt
-import errno
 import json
 import re
 import zipfile
@@ -20,7 +19,7 @@ import xml.etree.ElementTree as ET
 from decimal import Context, Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path, PurePosixPath
 
-from comum import sha256
+from comum import descrever_excecao, sha256
 
 VERSAO_EXTRATOR = '1'
 SEM_TEXTO = '[SEM TEXTO EXTRAIVEL NESTE DOCUMENTO]'
@@ -131,8 +130,7 @@ class _Pacote:
                 raise Recusa('protegido', f'Parte {name} criptografada; conteúdo não extraído.') from exc
             # The text of an OSError carries the path of the file on the server (the zip reads from it): the type and
             # the errno's name only. The other errors speak of the part itself (zlib, a truncated member).
-            detalhe = (f'{type(exc).__name__} ({errno.errorcode.get(exc.errno, "sem código")})' if isinstance(exc, OSError)
-                       else f'{type(exc).__name__}: {str(exc)[:300]}')
+            detalhe = descrever_excecao(exc)
             raise Recusa('corrompido', f'Parte {name} corrompida: {detalhe}') from exc
         self.restante -= lido
         return b''.join(partes)
@@ -710,7 +708,7 @@ def extrair_office(source: Path, identifier: str, target: Path, *,
         if not source.is_file():
             raise
         result.update(recusa='corrompido',
-                      mensagem=f'Leitura interrompida ({type(exc).__name__}: {str(exc)[:500]}). O original fica preservado.')
+                      mensagem=f'Leitura interrompida ({descrever_excecao(exc, 500)}). O original fica preservado.')
         return result
 
     result['contagens'] = lido['contagens']
