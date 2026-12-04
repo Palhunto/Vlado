@@ -512,5 +512,65 @@ class ModoPedidoTest(unittest.TestCase):
         self.assertEqual((self.pasta / 'chaves.json').stat().st_mode & 0o777, 0o600)
 
 
+class RodadaApagadaTest(unittest.TestCase):
+    """A3 of the Tranca: a late write (tool, call record, query) never creates again a round deleted for good."""
+
+    def setUp(self):
+        import shutil
+        self.rmtree = shutil.rmtree
+        self._pasta = tempfile.TemporaryDirectory()
+        self.addCleanup(self._pasta.cleanup)
+        self.root = Path(self._pasta.name)
+        self.run = self.root / 'execucoes' / 'caso_a' / 'R001'
+        (self.run / 'saidas').mkdir(parents=True)
+
+    def test_rodada_apagada_antes_nada_e_recriado(self):
+        self.rmtree(self.root / 'execucoes' / 'caso_a')
+        for exclusivo in (True, False):
+            with self.subTest(exclusivo=exclusivo), self.assertRaises(comum.RodadaAusente):
+                comum.escrever_json(self.run / 'saidas' / 'consultas_sqlite' / 'x.json', {'trecho': 'sintético'},
+                                    exclusivo=exclusivo, raiz=self.run)
+        self.assertFalse((self.root / 'execucoes' / 'caso_a').exists())
+
+    def test_rodada_apagada_no_meio_nada_e_recriado(self):
+        """Deleted between the check and the folders: one level at a time, never the parents."""
+        criar, apagou = Path.mkdir, []
+
+        def criar_e_apagar(pasta, *a, **k):
+            if not apagou:
+                apagou.append(True)
+                self.rmtree(self.run)  # the deletion lands right now
+            return criar(pasta, *a, **k)
+        with mock.patch.object(Path, 'mkdir', criar_e_apagar), self.assertRaises(comum.RodadaAusente):
+            comum.escrever_json(self.run / 'saidas' / 'consultas_sqlite' / 'x.json', {}, exclusivo=True, raiz=self.run)
+        self.assertFalse(self.run.exists())
+
+    def test_rodada_que_existe_ganha_so_as_pastas_de_baixo(self):
+        comum.escrever_json(self.run / 'saidas' / 'consultas_sqlite' / 'x.json', {}, exclusivo=True, raiz=self.run)
+        self.assertTrue((self.run / 'saidas' / 'consultas_sqlite' / 'x.json').is_file())
+        with self.assertRaises(ValueError):
+            comum.escrever_json(self.root / 'fora.json', {}, raiz=self.run)
+
+    def test_o_registro_da_chamada_de_uma_rodada_apagada_e_descartado_com_log(self):
+        manager = Conversas(self.root)
+        identificador = 'c' * 32
+        (self.root / 'conversas' / identificador).mkdir(parents=True)
+        manager.contexts[identificador] = {'meta': {'id': identificador, 'caso': 'caso_a', 'estado': 'executando'},
+                                           'events': [], 'busy': True, 'run': self.run}
+        self.rmtree(self.root / 'execucoes')
+        with mock.patch.object(manager, '_aplicar_limites'), self.assertLogs('vlado.conversas', 'WARNING') as registro:
+            manager._uso(identificador, {'uso': {'entrada': 10, 'saida': 2}, 'recusaSemCusto': 'teste'})
+        self.assertIn('não existe mais', '\n'.join(registro.output))
+        self.assertFalse((self.root / 'execucoes').exists())
+        self.assertEqual(manager.contexts[identificador]['meta']['uso_tokens'], {'entrada': 10, 'saida': 2})
+
+    def test_a_consulta_de_uma_rodada_apagada_nao_a_recria(self):
+        import indice_sqlite
+        self.rmtree(self.run)
+        with self.assertRaises(FileNotFoundError):
+            indice_sqlite._salvar_log(self.run, {'consulta': 'sintética', 'resultados': []})
+        self.assertFalse(self.run.exists())
+
+
 if __name__ == '__main__':
     unittest.main()

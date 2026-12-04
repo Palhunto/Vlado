@@ -528,7 +528,8 @@ def _salvar_log(run, result):
     result['executada_em_utc'] = datetime.now(timezone.utc).isoformat()
     result['ferramenta'] = 'scripts/banco.py'
     result['sqlite_consulta'] = sqlite3.sqlite_version
-    escrever_json(dentro(run, relative), result, exclusivo=True, classe=NOVO)  # flushed at the stage's closing point
+    # NOVO: flushed at the stage's closing point; never recreates a deleted round (A3 of the Tranca)
+    escrever_json(dentro(run, relative), result, exclusivo=True, classe=NOVO, raiz=run)
     return result
 
 

@@ -585,7 +585,7 @@ class Fluxo:
         candidate = self.run / 'saidas' / f'codex_tentativa_{stage}_{self.attempt}_{hashlib.sha256(raw.encode()).hexdigest()[:20]}.json'
         if not candidate.exists():
             escrever_json(candidate, {'etapa': stage, 'tentativa': self.attempt, 'conteudo_recebido': raw}, exclusivo=True,
-                          classe=comum.NOVO)
+                          classe=comum.NOVO, raiz=self.run)  # never recreates a deleted round (A3 of the Tranca)
         self.ids = {}
         try:
             if stage == 'comparacao':

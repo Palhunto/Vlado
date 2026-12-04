@@ -416,16 +416,50 @@ def gravar_atomico(path, content: bytes, tentativas=None, *, classe=DURAVEL, pra
         pendente_de_fecho(path)
 
 
-def escrever_json(path: Path, value, exclusivo: bool = False, classe=DURAVEL):
+class RodadaAusente(FileNotFoundError):
+    """The round (or other folder) a late write belongs to no longer exists: deleted while the write was on its way."""
+
+
+def criar_abaixo(raiz, pasta):
+    """Create ``pasta`` only below ``raiz``, which must exist: one level at a time, never its parents (A3 of the Tranca). A
+    round deleted for good while a tool, a call record or a query was on its way is not created again with document
+    excerpts inside: RodadaAusente instead. ``pasta`` outside ``raiz`` is a ValueError."""
+    raiz, pasta = Path(os.path.realpath(raiz)), Path(os.path.realpath(pasta))
+    if not pasta.is_relative_to(raiz):
+        raise ValueError(f'{pasta} fora de {raiz}.')
+    if not raiz.is_dir():
+        raise RodadaAusente(errno.ENOENT, 'A pasta não existe mais; nada foi gravado', str(raiz))
+    atual = raiz
+    for parte in pasta.relative_to(raiz).parts:
+        atual = atual / parte
+        try:
+            atual.mkdir()  # no parents: if raiz went away in between, this fails instead of creating it
+        except FileExistsError:
+            pass
+        except FileNotFoundError as exc:
+            raise RodadaAusente(errno.ENOENT, 'A pasta não existe mais; nada foi gravado', str(raiz)) from exc
+
+
+def escrever_json(path: Path, value, exclusivo: bool = False, classe=DURAVEL, raiz=None):
     """JSON with two spaces of indentation. Written whole and durable (R3 of the Coruja on eef3d86): by ``gravar_atomico``; with
     ``exclusivo`` (the file must not exist: receipts and staged records) created in place, flushed to the disk before it
-    returns, so a rename after it never points to zeros."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+    returns, so a rename after it never points to zeros. ``raiz``: the folders missing are created only below it, and only
+    while it exists (``criar_abaixo``); without it, all the missing folders, as always."""
+    if raiz is not None:
+        criar_abaixo(raiz, path.parent)
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
     conteudo = (json.dumps(value, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
     if not exclusivo:
         gravar_atomico(path, conteudo, classe=classe)
         return
-    with path.open('xb') as stream:
+    try:
+        stream = path.open('xb')
+    except FileNotFoundError as exc:
+        if raiz is None:
+            raise
+        raise RodadaAusente(errno.ENOENT, 'A pasta não existe mais; nada foi gravado', str(raiz)) from exc
+    with stream:
         stream.write(conteudo)
         stream.flush()
         if classe == DURAVEL:

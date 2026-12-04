@@ -1594,7 +1594,9 @@ class Conversas:
         falha = None
         if run:
             try:
-                escrever_json(run / 'saidas' / f'api_uso_{numero:04}.json', registro, exclusivo=True)
+                escrever_json(run / 'saidas' / f'api_uso_{numero:04}.json', registro, exclusivo=True, raiz=run)
+            except comum.RodadaAusente:  # deleted for good meanwhile: the spend is in the month's ledger; nothing recreated
+                log.warning('A rodada %s não existe mais: o registro de uso %04d foi descartado.', run.name, numero)
             except OSError as exc:  # billed usage stays in the totals even if its file cannot be written
                 falha = seguro(exc)
         if falha:
@@ -1714,7 +1716,7 @@ class Conversas:
                 if status == 'concluido' and unresolved:
                     self._event(identifier, 'aviso', {'mensagem': f'{len(unresolved)} referência(s) da resposta sem leitura registrada nesta rodada. Conferência pendente.'})
                 output = ctx['run'] / 'saidas/codex_execucao.json'
-                if not output.exists():
+                if ctx['run'].is_dir() and not output.exists():  # a round deleted meanwhile is not created again (A3)
                     escrever_json(output, {**ctx['meta'], 'finalizada_em_utc': agora(),
                         'referencias_lidas': list(ctx.get('references', {}).values()),
                         'etapas_sem_registro': missing,
@@ -1730,8 +1732,8 @@ class Conversas:
                             'nao e geracao experimental limpa' if ctx['meta'].get('retorno_humano_no_contexto')
                             else 'historico analitico anterior fornecido para comparacao; nao e geracao experimental limpa'
                             if ctx['meta'].get('historico_analitico_no_contexto') else
-                            'nao_observavel; contexto de complementos preservado')}, exclusivo=True)
-                if pipeline:
+                            'nao_observavel; contexto de complementos preservado')}, exclusivo=True, raiz=ctx['run'])
+                if pipeline and ctx['run'].is_dir():
                     pipeline.checkpoint(status)
         self._fechar(identifier)  # the end of the execution: out of the lock
 
@@ -2025,8 +2027,13 @@ class Conversas:
         with self.lock:
             ctx['tool_number'] += 1
             path = run / 'saidas' / f'codex_ferramenta_{ctx["tool_number"]:04}.json'
-        escrever_json(path, {'acao': action, 'argumentos': limitar_argumentos(args), 'resultado': result}, exclusivo=True,
-                      classe=comum.NOVO)
+        try:  # never creates the round's folder again (A3 of the Tranca)
+            escrever_json(path, {'acao': action, 'argumentos': limitar_argumentos(args), 'resultado': result}, exclusivo=True,
+                          classe=comum.NOVO, raiz=run)
+        except comum.RodadaAusente:
+            log.warning('A rodada %s não existe mais (apagada durante a ferramenta): a saída da ferramenta foi descartada.',
+                        run.name)
+            return result, images
         with self.lock:
             if action != 'guardar' and result.get('estado') != 'erro_consulta':
                 ctx['pipeline'].observed(action)
