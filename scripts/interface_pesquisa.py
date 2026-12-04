@@ -147,6 +147,8 @@ def falha_interna(operacao, exc) -> str:
     the server's log gets, with the same reference, the operation, the type and the errno's name, and never the
     text. A ValueError keeps its own message: that is how the routes speak to the person."""
     ref = secrets.token_hex(4)
+    while ref.isdigit():  # a text of digits reaches the screen as a number, without its leading zeros (erros.codigo_de)
+        ref = secrets.token_hex(4)
     numero = getattr(exc, 'errno', None)
     nome = errno.errorcode.get(numero) if isinstance(numero, int) else None
     print(f'Rota {operacao}: falha interna {type(exc).__name__}{f" ({nome})" if nome else ""} (ref. {ref}).',

@@ -2777,6 +2777,8 @@ window.VLADO_I18N_EN = {
     "A redação precisa de ao menos um dono ativo. Antes de excluir a sua conta, torne outra pessoa dono na Equipe.": "The newsroom needs at least one active owner. Before deleting your account, make someone else an owner in Team.",
   },
   padroes: [
+    // A frase fixa de falha interna onde a tela a mostra sem passar pelo código (catálogo, aviso de uma análise)
+    ["^Falha ao processar a requisição no servidor\\. Tente de novo; se continuar, avise quem administra a Mesa \\(ref\\. ([0-9a-f]{8})\\)\\.$", "The server could not process the request. Try again; if it goes on, tell whoever manages Vlado (ref. $1)."],
     // Cota do mês na barra lateral
     ["^R\\$ ([\\d.,]+) de R\\$ ([\\d.,]+)$", "R$ $1 of R$ $2"],
     ["^R\\$ ([\\d.,]+) de ([\\d.,]+)$", "R$ $1 of $2"],
@@ -2940,6 +2942,7 @@ window.VLADO_I18N_EN = {
     apagamento_pendente: "A permanent deletion in this investigation was left halfway, and until it is settled this item cannot be restored or deleted. Close the programs using those files and restart the Mesa. If it goes on after the restart, whoever operates Vlado has to check the quarantine of the item named when the Mesa starts.",
     conferencia_sem_original: "To mark “Checked against the original”, first open the original of each cited excerpt (missing: {faltam}).",
     falha_leitura: "Could not read files on the server.",
+    falha_interna: "The server could not process the request. Try again; if it goes on, tell whoever manages Vlado (ref. {ref}).",
     quadro_sem_caso: "Select an investigation for the evidence boards.",
     pedido_da_origem_existe: "Another request already exists for this origin ({pedido}); open it instead of reopening this one. Nothing was changed.",
     aviso_sigilo_pendente: "Confirm the confidentiality notice (version {versao}) to upload these documents. Nothing was registered.",

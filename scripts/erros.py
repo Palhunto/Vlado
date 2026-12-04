@@ -65,6 +65,8 @@ PADROES: tuple[tuple[str, str], ...] = (
     ('apagamento_pendente', r'^Um apagamento definitivo desta apuração ficou pela metade'),
     ('conferencia_sem_original', r'^Para marcar “Conferida no original”'),
     ('falha_leitura', r'^Falha ao ler arquivos do servidor'),
+    # A failure of a route that was not written for the person (interface_pesquisa.falha_interna): the reference is the parameter.
+    ('falha_interna', r'^Falha ao processar a requisição no servidor\..{0,120}\(ref\. (?P<ref>[0-9a-f]{8})\)'),
     # Evidence boards (hipoteses, linha_tempo, comparador, mapa_relacoes via rotas_evidencia).
     ('quadro_sem_caso', r'^Selecione uma apuração para os quadros'),
     ('quadro_campos_invalidos', r'^Campos inválidos no (registro|pedido do quadro)'),
