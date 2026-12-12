@@ -165,8 +165,15 @@ class DocumentosNaConversaTest(Base):
 
         def pausa(*args, **kwargs):
             dentro.set()
-            seguir.wait(LONGE)
+            seguir.wait(2 * LONGE)  # longer than the requests below: the batch cannot be released by its own deadline first
             return original(*args, **kwargs)
+
+        def sem_esperar_o_lote(operacao, dados):
+            try:
+                return self.post(server, operacao, dados, prazo=LONGE)
+            except TimeoutError:
+                self.fail(f'{operacao} ficou {LONGE} s sem resposta com o lote parado em receber_documentos: '
+                          'a rota esperou o lote')
         resultado = {}
         with mock.patch.object(rotas_conversa, 'receber_documentos', pausa):
             envio = threading.Thread(target=lambda: resultado.update(r=self.post(server, 'codex-documentos-cadastrar',
@@ -176,10 +183,10 @@ class DocumentosNaConversaTest(Base):
             # Conversas.lock is free while the batch is registered: other conversations move on. Proved by the order,
             # not by the clock (the 3 s bound failed under load, 12/12): the batch stays stopped until the test lets it
             # go, so these answers came while it was still being registered.
-            self.assertTrue(self.manager.lock.acquire(timeout=LONGE))
+            self.assertTrue(self.manager.lock.acquire(timeout=LONGE), 'o lote parado segura o Conversas.lock')
             self.manager.lock.release()
-            self.assertEqual(self.post(server, 'codex-eventos', {'conversa': self.chat}, prazo=LONGE)[0], 200)
-            status, outra = self.post(server, 'codex-perguntar', {'caso': 'beta', 'pergunta': 'Outra apuração.'}, prazo=LONGE)
+            self.assertEqual(sem_esperar_o_lote('codex-eventos', {'conversa': self.chat})[0], 200)
+            status, outra = sem_esperar_o_lote('codex-perguntar', {'caso': 'beta', 'pergunta': 'Outra apuração.'})
             self.assertEqual(status, 200, outra)
             self.assertFalse(seguir.is_set() or 'r' in resultado, 'o lote não estava mais parado')
             # The checked conversation stays as checked: no new question until the batch is in.
