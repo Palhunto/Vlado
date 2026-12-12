@@ -24,9 +24,13 @@ import lixeira  # noqa: E402
 
 RAIZ = Path(__file__).resolve().parents[1]
 A, B, C, D, E, F = ('a' * 32, 'b' * 32, 'c' * 32, 'd' * 32, 'e' * 32, 'f' * 32)
+ZERO = '0' * 32
 NAO_SAIU = 'WARNING:vlado.apagamento:Apagamento definitivo {}: marcas das conversas no índice não removidas ({}); ninguém as lê, e elas ficam.'
 FICOU = ('WARNING:vlado.apagamento:Apagamento definitivo {}: a pasta do índice das conversas desta apuração ficou, com {} '
          'item(ns) que não são marca de conversa apagada.')
+DE_FORA = ('WARNING:vlado.apagamento:Apagamento definitivo {}: saíram do índice {} marca(s) de conversa que não estava(m) '
+           'neste apagamento (apagada antes dele, ou com a pasta movida à mão): {}. Pasta movida à mão não volta para a Mesa: '
+           'a apuração dela não existe mais.')
 LIGACAO = 'WARNING:vlado.apagamento:Apagamento definitivo {}: a pasta do índice das conversas é uma ligação; nada dela foi removido.'
 
 
@@ -96,8 +100,10 @@ class MarcasDoIndiceTest(unittest.TestCase):
         self.assertEqual(self.no_indice(), {'.completo': 0, 'alpha': None, f'alpha/{A}': 0, f'alpha/{B}': 0, f'alpha/{C}': 0,
                                             'beta': None, f'beta/{D}': 0})
         item, confirmacao = self.na_lixeira()
-        with self.assertNoLogs('vlado.apagamento', 'WARNING'):
+        with self.assertLogs('vlado.apagamento', 'WARNING') as registro:
             self.assertEqual(self.apagar(item, confirmacao)['estado'], 'apagado')
+        # The log names the mark that was of no conversation in this deletion, and only it: A and B went with the case.
+        self.assertEqual(registro.output, [DE_FORA.format(item['id'], 1, C)])
         self.apagada(item)
         # The marks of its conversations, the one of the conversation that was gone before, and the folder named by the
         # case. The other case's mark and the Mesa's own are as they were.
@@ -125,7 +131,7 @@ class MarcasDoIndiceTest(unittest.TestCase):
         item, confirmacao = self.na_lixeira()
         with self.assertLogs('vlado.apagamento', 'WARNING') as registro:
             self.assertEqual(self.apagar(item, confirmacao)['estado'], 'apagado')
-        self.assertEqual(registro.output, [FICOU.format(item['id'], 1)])
+        self.assertEqual(registro.output, [FICOU.format(item['id'], 1), DE_FORA.format(item['id'], 1, C)])
         self.apagada(item)
         self.assertEqual(self.no_indice(), {'.completo': 0, 'alpha': None, f'alpha/{D}': 0, 'beta': None, f'beta/{D}': 0})
 
@@ -137,7 +143,7 @@ class MarcasDoIndiceTest(unittest.TestCase):
         item, confirmacao = self.na_lixeira()
         with self.assertLogs('vlado.apagamento', 'WARNING') as registro:
             self.assertEqual(self.apagar(item, confirmacao)['estado'], 'apagado')
-        self.assertEqual(registro.output, [FICOU.format(item['id'], 3)])
+        self.assertEqual(registro.output, [FICOU.format(item['id'], 3), DE_FORA.format(item['id'], 1, C)])
         self.apagada(item)
         self.assertEqual(sorted(p.name for p in pasta.iterdir()), sorted([E, F, 'anotacao.txt']))
         self.assertEqual((pasta / E).read_text(encoding='utf-8'), 'não é marca: tem conteúdo')
@@ -172,6 +178,36 @@ class MarcasDoIndiceTest(unittest.TestCase):
         self.apagada(item)
         self.assertEqual(self.no_indice(), antes)
 
+    def test_a_marca_que_saiu_antes_da_falha_e_dita_mesmo_assim(self):
+        real = os.unlink
+        codex_apuracao.indexar_conversa(self.root, 'alpha', ZERO)  # sorts before the case's own: it leaves first
+
+        def negar(caminho, *args, **kwargs):  # C, the other one that was not in this deletion: it does not leave
+            if Path(caminho) == self.indice / 'alpha' / C:
+                raise PermissionError(errno.EACCES, 'Permission denied', str(caminho))
+            return real(caminho, *args, **kwargs)
+        item, confirmacao = self.na_lixeira()
+        with mock.patch.object(os, 'unlink', negar), self.assertLogs('vlado.apagamento', 'WARNING') as registro:
+            self.assertEqual(self.apagar(item, confirmacao)['estado'], 'apagado')
+        self.assertEqual(registro.output, [NAO_SAIU.format(item['id'], 'PermissionError (EACCES)'),
+                                           DE_FORA.format(item['id'], 1, ZERO)])
+        self.assertEqual(sorted(p.name for p in (self.indice / 'alpha').iterdir()), [C], 'a que não saiu não é dita')
+
+    def test_muitas_marcas_de_fora_saem_em_linhas_de_vinte(self):
+        outras = [f'{n:032x}' for n in range(1, 22)]  # 21 more, with C: 22 that were not in this deletion
+        for outra in outras:
+            codex_apuracao.indexar_conversa(self.root, 'alpha', outra)
+        item, confirmacao = self.na_lixeira()
+        with self.assertLogs('vlado.apagamento', 'WARNING') as registro:
+            self.assertEqual(self.apagar(item, confirmacao)['estado'], 'apagado')
+        self.assertEqual(apagamento.MARCAS_POR_LINHA, 20)
+        self.assertEqual(registro.output, [DE_FORA.format(item['id'], 22, ', '.join(outras[:20])),
+                                           DE_FORA.format(item['id'], 22, ', '.join([outras[20], C]))])
+        for linha in registro.output:
+            for proibido in (str(self.root), self.root.name, 'alpha', apagamento.INDICE_POR_CASO):
+                self.assertNotIn(proibido, linha)
+        self.assertFalse((self.indice / 'alpha').exists())
+
     def test_a_queda_antes_de_concluir_deixa_as_marcas_para_a_partida(self):
         real, vezes = apagamento._atualizar_registros, []
 
@@ -186,8 +222,10 @@ class MarcasDoIndiceTest(unittest.TestCase):
             with self.assertLogs('vlado.apagamento', 'WARNING'), self.assertRaisesRegex(ValueError, 'não volta atrás'):
                 self.apagar(item, confirmacao)
             self.assertEqual(self.no_indice(), antes)  # confirmed and not concluded: the marks wait with the rest
-            with self.assertNoLogs('vlado.apagamento', 'WARNING'):
+            with self.assertLogs('vlado.apagamento', 'WARNING') as registro:
                 self.assertEqual(apagamento.retomar(self.root)['concluidos'], 1)
+            # At the start the manifest read from the disk says which conversations were in the deletion: only C is told.
+            self.assertEqual(registro.output, [DE_FORA.format(item['id'], 1, C)])
         self.apagada(item)
         self.assertEqual(self.no_indice(), {'.completo': 0, 'beta': None, f'beta/{D}': 0})
 
@@ -242,7 +280,8 @@ class MarcasDoIndiceTest(unittest.TestCase):
     def test_o_roteiro_de_quem_opera_diz_que_a_marca_sai_com_a_apuracao_inteira(self):
         guia = (RAIZ / 'deploy' / 'BACKUP.md').read_text(encoding='utf-8')
         for frase in ('**Não mexa na marca do índice**', '**o apagamento definitivo da apuração inteira leva as marcas dela**',
-                      '**A marca não guarda mais a resposta do passo 3 depois que a apuração inteira é apagada.**'):
+                      '**A marca não guarda mais a resposta do passo 3 depois que a apuração inteira é apagada.**',
+                      '**Só se devolve enquanto a apuração dela\n  existir.**', 'procure por `saíram do índice`'):
             self.assertEqual(guia.count(frase), 1, frase)
 
 

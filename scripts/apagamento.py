@@ -208,6 +208,7 @@ class ConversaIlegivel(ValueError):
 # The index of the conversations by case that the Mesa keeps: conversas/.por_caso/<case>/<id>, an empty file made when the
 # conversation is created (codex_apuracao.INDICE_POR_CASO; a test holds the two names equal).
 INDICE_POR_CASO = '.por_caso'
+MARCAS_POR_LINHA = 20  # ids of marks told in one line of the log
 # (c) of the plan: the damaged conversation is of this case, and the item is a conversation or a round. Which rounds it
 # uses is in the file that does not read (the closing copy may be one closing point behind): P71 (a) still refuses.
 POR_RECUPERAR = ('Nada foi apagado: uma conversa desta apuração não se lê (é o que uma queda de energia deixa), e sem lê-la não '
@@ -1381,10 +1382,10 @@ def _concluir_registros(root: Path, manifesto: dict) -> None:
     _atualizar_registros(root, item)
     if not _registrado(root, item['id'], resumo['confirmacao']):
         _registrar(root, item, manifesto['quem'], resumo)
-    _tirar_do_indice(root, item)
+    _tirar_do_indice(root, item, manifesto.get('raizes') or ())
 
 
-def _tirar_do_indice(root: Path, item: dict) -> None:
+def _tirar_do_indice(root: Path, item: dict, raizes=()) -> None:
     """After the point of no return of a whole case's deletion, what the index of the conversations by case kept of it
     leaves too: the marks ``conversas/.por_caso/<case>/<id>`` and their folder, which has the case's name. Before, they
     stayed for ever: the export skips the mark of a conversation that is gone, and nothing else read them.
@@ -1399,10 +1400,17 @@ def _tirar_do_indice(root: Path, item: dict) -> None:
     It never fails the deletion, which is already confirmed: what does not leave is logged, by the type of the error
     and never by its path (which has the case's id), and stays as it stayed before, read by nobody. Under the cadastro
     lock, as all of ``_concluir_registros``: no case of the same id is created meanwhile. One try at each mark, and the
-    first failure ends it: the locks are held. Idempotent, and done again at every start while the manifest is there."""
+    first failure ends it: the locks are held. Idempotent, and done again at every start while the manifest is there.
+
+    The log tells the ids of the marks that left and were not of a conversation in this deletion (``raizes``, the
+    manifest's): it is the last place that says a conversation moved out by hand was of this case. Put back after it,
+    that folder has no case, and the Mesa refuses deletions of other cases for it (deploy/BACKUP.md, "Para devolver")."""
     caso = item.get('caso')
     if item.get('tipo') != 'caso' or not isinstance(caso, str) or not re.fullmatch(lixeira.ID_CASO, caso):
         return
+    deste = {par[0][len('conversas/'):] for par in raizes
+             if isinstance(par, (list, tuple)) and par and isinstance(par[0], str) and par[0].startswith('conversas/')}
+    de_fora = []
     try:
         conversas = root / 'conversas'
         pasta = conversas / INDICE_POR_CASO / caso
@@ -1418,6 +1426,8 @@ def _tirar_do_indice(root: Path, item: dict) -> None:
             dados = os.lstat(pasta / nome)
             if stat.S_ISREG(dados.st_mode) and dados.st_size == 0 and not _existe(conversas / nome):
                 os.unlink(pasta / nome)
+                if nome not in deste:
+                    de_fora.append(nome)
         sobra = len(os.listdir(pasta))
         if sobra:
             log.warning('Apagamento definitivo %s: a pasta do índice das conversas desta apuração ficou, com %d item(ns) que '
@@ -1430,6 +1440,12 @@ def _tirar_do_indice(root: Path, item: dict) -> None:
         nome = errno.errorcode.get(exc.errno) if isinstance(exc.errno, int) else None
         log.warning('Apagamento definitivo %s: marcas das conversas no índice não removidas (%s); ninguém as lê, e elas '
                     'ficam.', item['id'], f'{type(exc).__name__} ({nome})' if nome else type(exc).__name__)
+    finally:  # what left is told even when a later mark failed
+        for inicio in range(0, len(de_fora), MARCAS_POR_LINHA):
+            log.warning('Apagamento definitivo %s: saíram do índice %d marca(s) de conversa que não estava(m) neste apagamento '
+                        '(apagada antes dele, ou com a pasta movida à mão): %s. Pasta movida à mão não volta para a Mesa: a '
+                        'apuração dela não existe mais.', item['id'], len(de_fora),
+                        ', '.join(de_fora[inicio:inicio + MARCAS_POR_LINHA]))
 
 
 def _remover_quarentena(root: Path, manifesto: dict) -> bool:

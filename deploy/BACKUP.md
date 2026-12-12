@@ -461,7 +461,10 @@ Resolver é à mão, com a Mesa parada. **Nada é apagado: a pasta sai do caminh
   não a alcança mais. Os backups feitos antes de movê-la continuam com ela até a retenção vencer.
   **A marca não guarda mais a resposta do passo 3 depois que a apuração inteira é apagada.** Para saber de qual apuração
   era a pasta movida, vale a sua anotação.
-- **Para devolver**: com a Mesa parada, a pasta volta para `conversas/<id>/`.
+- **Para devolver**: com a Mesa parada, a pasta volta para `conversas/<id>/`. **Só se devolve enquanto a apuração dela
+  existir.** Depois do apagamento definitivo da apuração inteira, a marca saiu e a pasta devolvida fica sem apuração: a
+  Mesa passa a recusar o apagamento definitivo de conversa de outra apuração (`conversa_ilegivel`), até a pasta sair de
+  novo. O log do apagamento diz os ids das marcas que saíram sem a conversa estar nele: procure por `saíram do índice`.
 
 ## Limitações conhecidas (declaradas, sem mudança de código)
 
