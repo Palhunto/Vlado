@@ -371,6 +371,40 @@ class FecharTest(Base):
         self.assertIn(thread, '\n'.join(aviso.output))
         self.assertFalse(registro.ocioso.is_set())
 
+    def test_o_turno_que_esperava_o_cancelado_nao_comeca_depois_do_close(self):
+        """R1 of the Coruja on 7381d6e3: a turn asked before the close, waiting for the cancelled one to end, started after
+        close() returned and called the provider with nobody to hear it (its usage never reached the Mesa)."""
+        thread, registro = self.turno_preso()
+        self.servidor.call('turn/interrupt', {'threadId': thread})
+        self.provedor.roteiro.append(Resposta('Tardia.', (), {}, 'm'))
+        esperando, espera = threading.Event(), registro.ocioso.wait
+
+        def esperar_o_cancelado(timeout=None):
+            esperando.set()
+            return espera(timeout)
+        registro.ocioso.wait = esperar_o_cancelado
+        resultado = {}
+
+        def pedir():
+            try:
+                resultado['turno'] = self.turno(thread, 'Pergunta sintética tardia.')
+            except ErroIA as exc:
+                resultado['erro'] = exc
+        pedido = threading.Thread(target=pedir, daemon=True)
+        pedido.start()
+        self.assertTrue(esperando.wait(5), 'o turno novo não chegou a esperar o cancelado')
+        threading.Timer(0.3, self.provedor.bloqueio.set).start()  # the cancelled one ends a moment later
+        self.servidor.close()
+        pedido.join(10)
+        chamadas = len(self.provedor.chamadas)
+        time.sleep(1)
+        self.assertEqual(len(self.provedor.chamadas), chamadas, 'o provedor foi chamado depois do close')
+        self.assertEqual(chamadas, 1)  # only the turn that was already running
+        self.assertNotIn('turno', resultado)
+        self.assertEqual(resultado['erro'].codigo, 'conexao')
+        self.assertIsNone(registro.turno)
+        self.assertEqual([m['texto'] for m in registro.mensagens if m.get('papel') == 'usuario'], ['Pergunta sintética.'])
+
     def test_fechar_de_dentro_do_proprio_turno_nao_espera_por_ele(self):
         fechou = {}
 
