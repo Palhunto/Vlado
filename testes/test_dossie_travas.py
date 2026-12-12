@@ -19,14 +19,27 @@ import trava_cadastro  # noqa: E402
 from test_dossie import Base, CONTA  # noqa: E402
 
 
+PASSOS = ('planejar', 'preparar', 'gravar')
+
+
 class GerarComTravasTest(Base):
     def setUp(self):
         super().setUp()
+        verdadeiros = {nome: getattr(dossies, nome) for nome in PASSOS}
+        self.addCleanup(self.nada_fica_remendado, verdadeiros)  # the first cleanup registered: it runs after all the others
         self.trava = trava_cadastro.TravaDaMesa()
         sem_recortador = patch.object(dossies, '_recortador_padrao', return_value=None)  # no isolated process in these tests
         sem_recortador.start()
         self.addCleanup(sem_recortador.stop)
         self.passos = []  # (passo, trava, escopo do pedido)
+
+    def nada_fica_remendado(self, verdadeiros):
+        """A patch of a step of dossies left behind would follow into the next modules of the same process (it did: test_dossies, 15 tests,
+        after test_o_preparo_nao_segura_aberto_o_indice_da_rodada; full suite on the candidate, 12/12)."""
+        sobrando = [nome for nome in PASSOS if getattr(dossies, nome) is not verdadeiros[nome]]
+        for nome in sobrando:
+            setattr(dossies, nome, verdadeiros[nome])  # put back, so that only this test fails
+        self.assertEqual(sobrando, [], 'remendo de dossies que sobrou depois do teste')
 
     def estado(self):
         return 'exclusiva' if self.trava.locked() else 'compartilhada' if self.trava._leitores else 'nenhuma'
@@ -34,7 +47,7 @@ class GerarComTravasTest(Base):
     def observar(self, falhas_no_gravar=0, ao_preparar=None):
         """Each step of dossies records the lock held when it runs and the request scope it runs in; the first ``falhas_no_gravar`` records
         meet a case that changed meanwhile."""
-        verdadeiros = {nome: getattr(dossies, nome) for nome in ('planejar', 'preparar', 'gravar')}
+        verdadeiros = {nome: getattr(dossies, nome) for nome in PASSOS}
         falhas = [falhas_no_gravar]
 
         def planejar(*args, **kwargs):
@@ -53,7 +66,7 @@ class GerarComTravasTest(Base):
                 falhas[0] -= 1
                 raise dossies.GeracaoDesatualizada('sintética: o número da geração mudou')
             return verdadeiros['gravar'](*args, **kwargs)
-        for nome, funcao in (('planejar', planejar), ('preparar', preparar), ('gravar', gravar)):
+        for nome, funcao in zip(PASSOS, (planejar, preparar, gravar)):
             remendo = patch.object(dossies, nome, funcao)
             remendo.start()
             self.addCleanup(remendo.stop)
@@ -194,9 +207,12 @@ class GerarComTravasTest(Base):
                 os.replace(indice, fora)  # PermissionError on Windows while the Mesa holds it open
                 os.replace(fora, indice)
 
-        with patch.object(dossies, 'planejar', planejar):
-            self.observar(ao_preparar=no_preparo)
-            self.assertTrue(self.gerar(self.pedido())['pacote_sha256'])  # gravar opens the index again if it needs it
+        contando = patch.object(dossies, 'planejar', planejar)
+        contando.start()
+        self.addCleanup(contando.stop)  # a cleanup, not a with: observar's patch on top of it stops in a cleanup too, and must stop first (it
+        # put back this wrapper in dossies, for the modules after this one: test_dossies, full suite on the candidate, 12/12)
+        self.observar(ao_preparar=no_preparo)
+        self.assertTrue(self.gerar(self.pedido())['pacote_sha256'])  # gravar opens the index again if it needs it
         self.assertEqual(abertas_no_plano, [1])  # the plan did open it (the test is not empty)
         self.assertEqual(durante, [([], False)])
 
