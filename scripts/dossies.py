@@ -7,22 +7,29 @@ própria (``casos/<caso>/dossies/<id>/``): uma geração nunca sobrescreve a ant
 arquivo trocado no disco não é entregue como se fosse o gerado: ``ler`` confere os bytes inteiros na memória; ``conferir`` e ``pedacos``, para o
 envio em pedaços, conferem antes e de novo enquanto enviam, e seguram o último pedaço até o hash bater. Gera sem modelo de IA e sem rede, em
 segundos, do estado salvo (R-DOS-10).
+
+A geração tem três passos, que o servidor chama em separado, cada um com a sua trava: ``planejar`` só lê (trava compartilhada), ``preparar``
+faz a parte lenta, os recortes, o PDF e o pacote, sem trava nenhuma, e ``gravar`` confere que a apuração não mudou e grava (trava exclusiva);
+se mudou, ``GeracaoDesatualizada``. ``gerar_interno`` e ``gerar_entrega`` fazem os três de uma vez.
 """
 from __future__ import annotations
 
 from collections import OrderedDict
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
 import logging
 import os
+from pathlib import Path
 import re
 import shutil
 import threading
+import uuid
 
 import caderno
 import comum
-from comum import dentro, ler_json, pasta_preparacao, sha256
+from comum import dentro, ler_json, sha256
 import dossie
 import dossie_entrega
 import dossie_pacote
@@ -358,18 +365,27 @@ def _sha_do_trecho(trecho_normalizado) -> str:
 
 
 def obter_recortes(root, case, modelo, recortador, somente_cache=False) -> tuple[dict, list[dict]]:
-    """O recorte do original de cada evidência citada com página de PDF, pelo ``recortador(pdf, pagina, trecho)`` (processo isolado: SEG-01). Usa o
-    que o servidor já pediu fora da trava (``aquecer_recortes``) e só chama o recortador para o que faltar (fora do servidor, nos testes e na linha
-    de comando). Onde o recortador falta ou o processo isolado não sobe, a evidência sai sem a imagem e o PDF o diz. Devolve ``(png por chave,
-    metadados)``; o recorte que não achou o trecho inteiro entra nos metadados com ``motivo`` (``so_inicio`` ou ``nenhum``) e sem imagem.
+    """Os recortes do dossiê de uma vez: ``planejar_recortes`` (lê o estado da apuração) e ``_recortes_dos_pedidos`` (não lê). A geração faz os
+    dois em passos separados, no ``planejar`` e no ``preparar``; este é o caminho de quem quer só os recortes (os testes)."""
+    if recortador is None:
+        return {}, []
+    return _recortes_dos_pedidos(planejar_recortes(root, case, modelo), recortador, somente_cache)
 
-    ``somente_cache``: só usa o que já estava pronto e **nunca chama o recortador** (nem espera vaga no teto de simultaneidade): é como o servidor
-    gera, segurando a trava exclusiva, depois de pedir os recortes sem trava nenhuma. O que não estava pronto sai sem imagem, com o motivo
+
+def _recortes_dos_pedidos(pedidos, recortador, somente_cache=False) -> tuple[dict, list[dict]]:
+    """O recorte do original de cada evidência citada com página de PDF, pelo ``recortador(pdf, pagina, trecho)`` (processo isolado: SEG-01), para os
+    pedidos que ``planejar_recortes`` fez no ``planejar``. Aqui não se lê o estado da apuração, só os originais que os pedidos apontam: é o ``preparar``
+    que chama, sem trava nenhuma. Usa o que já estiver no cache (``aquecer_recortes``) e chama o recortador para o que faltar. Onde o recortador falta
+    ou o processo isolado não sobe, a evidência sai sem a imagem e o PDF o diz. Devolve ``(png por chave, metadados)``; o recorte que não achou o
+    trecho inteiro entra nos metadados com ``motivo`` (``so_inicio`` ou ``nenhum``) e sem imagem.
+
+    ``somente_cache``: só usa o que já estava pronto e **nunca chama o recortador** (nem espera vaga no teto de simultaneidade): é como gera a rota que
+    segura a trava exclusiva do começo ao fim, depois de pedir os recortes sem trava. O que não estava pronto sai sem imagem, com o motivo
     ``nao_pronto`` (a geração com recorte assim não é reaproveitada como "nada mudou")."""
     if recortador is None:
         return {}, []
     recortes, metadados = {}, []
-    for pedido in planejar_recortes(root, case, modelo):
+    for pedido in pedidos:
         achado, resposta = _do_cache(_chave_do_cache(recortador, pedido))  # a geração não retira do cache: a resposta é a mesma para quem pedir de novo
         if not achado and somente_cache:
             metadados.append({'documento_id': pedido['documento_id'], 'pagina_pdf': pedido['pagina'], 'trecho_sha256': _sha_do_trecho(pedido['chave'][2]),
@@ -442,19 +458,54 @@ def declaracao_do_ocr(c: dict) -> str:
     return texto + (' Sem imagem: ' + '; '.join(motivos) + '.' if motivos else ' Todos trazem a imagem do original.')
 
 
+class GeracaoDesatualizada(Exception):
+    """A apuração mudou entre ``planejar`` (trava compartilhada) e ``gravar`` (trava exclusiva): o conteúdo do dossiê, o número da geração, as fontes
+    protegidas ou o lugar da pasta de preparo. Nada foi gravado. Não é ``ValueError``, porque não é erro de quem pede: o servidor planeja de novo (até
+    três vezes, na ``interface_pesquisa``) e, se não der, responde ``MUDOU_DURANTE_A_GERACAO``."""
+
+
+MUDOU_DURANTE_A_GERACAO = 'A apuração mudou durante a geração do dossiê; gere de novo.'
+
+
 def gerar_interno(root, data, conta=None, agora: datetime | None = None, pdf=None, recortador='padrao') -> dict:
     """``dossie-gerar-interno``: ``{caso, requisicao_id, autor?, texto_id}``. Repetir a mesma tentativa devolve a geração que ela fez; o mesmo
-    ``requisicao_id`` com outro texto, ou o de uma versão de entrega, é recusado (C11)."""
-    if not isinstance(data, dict) or set(data) - {'caso', 'requisicao_id', 'autor', 'texto_id'}:
-        raise ValueError('Campos inválidos na geração do dossiê.')
-    return _gerar(root, data, conta, 'interno', None, agora, pdf, recortador)
+    ``requisicao_id`` com outro texto, ou o de uma versão de entrega, é recusado (C11). Faz os três passos de uma vez (``planejar``, ``preparar`` e
+    ``gravar``), como os testes e a linha de comando; o servidor os chama em separado, cada um com a sua trava."""
+    return _de_uma_vez(root, data, conta, 'interno', agora, pdf, recortador)
 
 
 def gerar_entrega(root, data, conta=None, agora: datetime | None = None, pdf=None) -> dict:
     """``dossie-gerar-entrega``: ``{caso, requisicao_id, autor?, texto_id, destinatario, incluir_originais?, hash_de_fonte_protegida?}``. A versão de
     entrega vai a quem não é da redação: exige o destinatário, a publicação registrada e nenhuma afirmação publicada sem suporte e sem
     justificativa; sai tarjada, sem imagem do original e (salvo ``incluir_originais``) sem os arquivos originais. ``hash_de_fonte_protegida``: os
-    identificadores das afirmações em que o editor marcou o hash do documento de fonte protegida (sem a marca, ele sai sem hash)."""
+    identificadores das afirmações em que o editor marcou o hash do documento de fonte protegida (sem a marca, ele sai sem hash). Faz os três
+    passos de uma vez, como ``gerar_interno``."""
+    return _de_uma_vez(root, data, conta, 'entrega', agora, pdf)
+
+
+def _de_uma_vez(root, data, conta, versao, agora, pdf, recortador='padrao'):
+    """Os três passos seguidos, num só ``comum.pedido`` (o de fora, se houver): o hash de cada original é lido uma vez no ``planejar`` e o ``gravar``
+    o confere pela identidade do arquivo (P52). Aqui ninguém muda a apuração no meio; se mudar (a linha de comando ao lado do servidor), recusa com
+    ``MUDOU_DURANTE_A_GERACAO``, sem tentar de novo."""
+    with comum.pedido():
+        plano = planejar(root, data, conta, versao, agora, pdf, recortador)
+        if 'feita' in plano:
+            return plano['feita']
+        try:
+            with preparar(root, plano) as preparado:
+                return gravar(root, preparado, conta)
+        except GeracaoDesatualizada as exc:
+            raise ValueError(MUDOU_DURANTE_A_GERACAO) from exc
+
+
+def _campos(data, versao) -> tuple:
+    """Os campos do pedido de cada versão, conferidos como sempre: ``(destinatario, entrega)``."""
+    if versao == 'interno':
+        if not isinstance(data, dict) or set(data) - {'caso', 'requisicao_id', 'autor', 'texto_id'}:
+            raise ValueError('Campos inválidos na geração do dossiê.')
+        return None, None
+    if versao != 'entrega':
+        raise ValueError('Versão do dossiê inválida.')
     campos = {'caso', 'requisicao_id', 'autor', 'texto_id', 'destinatario', 'incluir_originais', 'hash_de_fonte_protegida'}
     if not isinstance(data, dict) or set(data) - campos:
         raise ValueError('Campos inválidos na geração da versão de entrega.')
@@ -465,30 +516,63 @@ def gerar_entrega(root, data, conta=None, agora: datetime | None = None, pdf=Non
         raise ValueError('Incluir os originais: escolha sim ou não.')
     if not isinstance(marcadas, list) or len(marcadas) > 500 or any(not isinstance(m, str) or not re.fullmatch(r'AF-[A-Za-z0-9_.-]+-\d+(?:-T\d+)?', m) for m in marcadas):
         raise ValueError('Hash de fonte protegida: informe os identificadores das afirmações.')
-    return _gerar(root, data, conta, 'entrega', destinatario, agora, pdf, None, {'incluir_originais': incluir, 'hash': sorted(set(marcadas))})
+    return destinatario, {'incluir_originais': incluir, 'hash': sorted(set(marcadas))}
 
 
-def _gerar(root, data, conta, versao, destinatario, agora, pdf_da_geracao, recortador='padrao', entrega=None):
+def _a_mesma_tentativa(root, case, pasta, identificador, versao, texto_id):
+    """A geração que esta mesma tentativa (o mesmo ``requisicao_id``) já fez, ou ``None``. C11 da segunda passada da Tranca: só é a mesma tentativa se
+    a geração achada é da mesma versão e do mesmo texto; com o id de outra (o de uma entrega pedido como versão interna, por quem não pode ver
+    entregas), recusa sem devolver nada dela."""
+    if not dentro(pasta, identificador).exists():
+        return None
+    feita = detalhe(root, case, identificador)
+    if (feita['versao_do_dossie'], feita['texto_id']) != (versao, texto_id):
+        raise ValueError('Identidade de salvamento inválida.')
+    return feita
+
+
+def planejar(root, data, conta=None, versao='interno', agora: datetime | None = None, pdf=None, recortador='padrao') -> dict:
+    """Primeiro passo da geração, que **só lê**: o servidor o chama sob a trava compartilhada. Confere o pedido, monta o modelo do dossiê com o hash de
+    cada original citado recalculado (se algum mudou, não gera), escolhe os anexos e os recortes, conta o número da geração e tira o
+    ``conteudo_sha256``. Devolve ``{'feita': geração}`` quando não há o que gerar (a mesma tentativa já gerou, ou nada mudou desde a última geração do
+    mesmo texto), ou o plano que ``preparar`` executa sem trava e ``gravar`` confere sob a trava exclusiva.
+
+    ``recortador``, só na versão interna (a de entrega não traz imagem): ``'padrao'``, o processo isolado, chamado no ``preparar``; ``'so_o_pronto'``,
+    só o que já está no cache (a rota que segura a trava exclusiva do começo ao fim); ou uma função (testes). ``pdf``: o PDF pronto, ou uma função do
+    modelo que o faz (testes)."""
+    destinatario, entrega = _campos(data, versao)
     agora = agora or datetime.now(timezone.utc)
     case, rid, texto_id = data.get('caso'), data.get('requisicao_id'), data.get('texto_id')
     pasta = _pasta(root, case)
     if not isinstance(rid, str) or not re.fullmatch(r'[a-f0-9]{32}', rid):
         raise ValueError('Identidade de salvamento inválida.')
     identificador = 'Z' + rid
-    if dentro(pasta, identificador).exists():
-        feita = detalhe(root, case, identificador)
-        # C11 da segunda passada da Tranca: só é a mesma tentativa se a geração achada é da mesma versão e do mesmo texto. Com o id de outra (o de
-        # uma entrega pedido como versão interna, por quem não pode ver entregas), recusa sem devolver nada dela.
-        if (feita['versao_do_dossie'], feita['texto_id']) != (versao, texto_id):
-            raise ValueError('Identidade de salvamento inválida.')
-        return feita  # a mesma tentativa: devolve a geração que ela fez
+    feita = _a_mesma_tentativa(root, case, pasta, identificador, versao, texto_id)
+    if feita is not None:
+        return {'feita': feita}  # a mesma tentativa: devolve a geração que ela fez
     quem = caderno.autoria(conta, data.get('autor'), 'Autor da geração')
+    efetivo = None if versao == 'entrega' else _recortador_padrao() if recortador in ('padrao', 'so_o_pronto') else recortador
+    plano = {'caso': case, 'pasta': pasta, 'texto_id': texto_id, 'versao': versao, 'identificador': identificador, 'requisicao_id': rid,
+             'autor': data.get('autor'), 'gerado_por': quem['autor'], 'destinatario': destinatario, 'entrega': entrega, 'agora': agora, 'pdf': pdf,
+             'recortador': efetivo, 'somente_cache': recortador == 'so_o_pronto'}
+    plano.update(_retrato(root, plano, avisar=True))
+    if plano['igual'] is not None:
+        return {'feita': detalhe(root, case, plano['igual'])}
+    plano['pedidos_de_recorte'] = planejar_recortes(root, case, plano['modelo']) if efetivo is not None and pdf is None else []
+    return plano
+
+
+def _retrato(root, plano, avisar=False) -> dict:
+    """O que a geração tira do estado salvo, e que ``gravar`` tira de novo, sob a trava exclusiva, para ver se algo mudou: o modelo (sem os recortes),
+    os anexos, os documentos mencionados, as fontes protegidas, o número, o ``conteudo_sha256`` e o id da geração igual, se houver. Só lê. ``avisar``:
+    põe no log as evidências indisponíveis (no planejamento; na conferência, a linha não se repete)."""
+    case, texto_id, versao, entrega, agora = plano['caso'], plano['texto_id'], plano['versao'], plano['entrega'], plano['agora']
     indisponiveis = []
     modelo = dossie.montar(root, case, texto_id, conferir_hashes=True, agora=agora, indisponiveis=indisponiveis)
-    if indisponiveis:  # C1: o motivo cru fica no log de quem opera, sem o nome de arquivo de fonte protegida; o dossiê só leva o motivo fechado
+    if indisponiveis and avisar:  # C1: o motivo cru fica no log de quem opera, sem o nome de arquivo de fonte protegida; o dossiê só leva o motivo fechado
         log.warning('dossiê da apuração %s, texto %s: %d evidência(s) indisponível(is): %s', case, texto_id, len(indisponiveis),
                     fonte_protegida.ocultar(root, case, '; '.join(f'{documento}: {erro}' for documento, erro in dict.fromkeys(indisponiveis))))
-    protegidos = set(fonte_protegida.protegidos(root, case))
+    protegidos = _protegidos(root, case)
     citados = {e['documento_id'] for a in modelo['afirmacoes'] for e in a['evidencias'] if e.get('disponivel')}
     # Os documentos que a geração cita, com ou sem evidência disponível: se um deles vira fonte protegida depois, a geração é retirada (C1).
     mencionados = citados | {e['documento_id'] for a in modelo['afirmacoes'] for e in a['evidencias'] if isinstance(e.get('documento_id'), str)}
@@ -504,65 +588,139 @@ def _gerar(root, data, conta, versao, destinatario, agora, pdf_da_geracao, recor
         incluidos, nao_incluidos = dossie_pacote.arquivos_dos_documentos(root, case, citados if entrega['incluir_originais'] else citados & protegidos, protegidos)
     else:
         incluidos, nao_incluidos = dossie_pacote.arquivos_dos_documentos(root, case, citados, protegidos)
-    with caderno._trava(pasta):
-        do_texto = [i for i in COLECAO.listar(root, case) if not i['divergente'] and i['estado']['texto_id'] == texto_id]
-        if len(do_texto) >= LIMITE_POR_TEXTO:
-            raise ValueError(f'Este texto já tem {LIMITE_POR_TEXTO} gerações do dossiê, o limite. Use a mais recente, ou peça ao dono da redação '
-                             'para arquivar a apuração.')
-        existentes = [i for i in do_texto if i['estado']['versao_do_dossie'] == versao]
-        numero = len(existentes) + 1
-        publicacao = modelo['cabecalho']['publicacao']
-        modelo['pacote'] = {**modelo.get('pacote', {}), 'arquivos': [{k: a[k] for k in ('caminho', 'sha256', 'bytes', 'documento_id', 'tipo')} for a in incluidos],
-                            'nao_incluidos': nao_incluidos}
-        modelo['geracao'] = {'id': identificador, 'numero': numero, 'versao': versao, 'destinatario': destinatario, 'gerado_por': quem['autor'],
-                             'gerado_em_utc': agora.isoformat(timespec='seconds')}
-        modelo['vlado'] = {'versao_dos_prompts': comum.VERSAO_PROMPTS, 'commit': _commit_do_vlado()}
-        modelo['cabecalho']['ia_como_informada_no_registro_da_rodada'] = {
-            r: _ia_da_rodada(root, case, r.split('/')[0]) for r in modelo['cabecalho']['rodadas_usadas']}
-        # C1, em reforço: os arquivos do dossiê passam pelo mesmo filtro das respostas do servidor; nenhum texto (justificativa, observação,
-        # motivo) leva o nome recebido nem o nome do arquivo de documento de fonte protegida.
-        modelo = fonte_protegida.ocultar(root, case, modelo)
-        # Nada mudou desde a última geração do mesmo texto: devolve a que existe, sem gravar outra. O conteúdo é o do modelo sem o que é só desta
-        # geração (o identificador, o número, quem e quando).
-        somente_cache = recortador == 'so_o_pronto'
-        efetivo = _recortador_padrao() if recortador in ('padrao', 'so_o_pronto') else recortador
-        conteudo_sha256 = dossie_pacote.sha256_de(dossie_pacote.json_do_dossie(
-            {**{k: v for k, v in modelo.items() if k not in ('geracao', 'gerado_em_utc')}, 'com_recortador': efetivo is not None}))
-        protegidos_hoje = _protegidos(root, case)
-        igual = next((i for i in sorted(existentes, key=lambda x: x['historico'][0]['em_utc'], reverse=True)
-                      if i['estado']['conteudo_sha256'] == conteudo_sha256 and i['estado']['destinatario'] == destinatario
-                      and i['estado']['recortes_nao_prontos'] == 0  # a geração que saiu sem recortes por não estarem prontos não vale como "igual"
-                      and not set(i['estado']['documentos_expostos']) & protegidos_hoje), None)
-        if igual is not None:
-            return detalhe(root, case, igual['id'])
-        recortes, metadados_dos_recortes = ({}, []) if pdf_da_geracao is not None or versao == 'entrega' else obter_recortes(
-            root, case, modelo, efetivo, somente_cache=somente_cache)
-        modelo['pacote']['recortes'] = metadados_dos_recortes
-        if versao != 'entrega':  # a entrega não traz imagem nenhuma e diz isso na própria declaração (dossie_entrega)
-            modelo['declaracoes_fixas'] = [{**d, 'texto': declaracao_do_ocr(contar_imagens(modelo, recortes, metadados_dos_recortes))} if d['codigo'] == 'ocr' else d
-                                           for d in modelo['declaracoes_fixas']]
-        json_bytes = dossie_pacote.json_do_dossie(modelo)
-        pdf_bytes = (pdf_da_geracao(modelo) if callable(pdf_da_geracao) else pdf_da_geracao) if pdf_da_geracao is not None else dossie_pdf.gerar_pdf(modelo, recortes)
-        with pasta_preparacao(pasta, '.preparacao_') as staging:
-            destino = staging / identificador
+    do_texto = [i for i in COLECAO.listar(root, case) if not i['divergente'] and i['estado']['texto_id'] == texto_id]
+    if len(do_texto) >= LIMITE_POR_TEXTO:
+        raise ValueError(f'Este texto já tem {LIMITE_POR_TEXTO} gerações do dossiê, o limite. Use a mais recente, ou peça ao dono da redação '
+                         'para arquivar a apuração.')
+    existentes = [i for i in do_texto if i['estado']['versao_do_dossie'] == versao]
+    numero = len(existentes) + 1
+    modelo['pacote'] = {**modelo.get('pacote', {}), 'arquivos': [{k: a[k] for k in ('caminho', 'sha256', 'bytes', 'documento_id', 'tipo')} for a in incluidos],
+                        'nao_incluidos': nao_incluidos}
+    modelo['geracao'] = {'id': plano['identificador'], 'numero': numero, 'versao': versao, 'destinatario': plano['destinatario'],
+                         'gerado_por': plano['gerado_por'], 'gerado_em_utc': agora.isoformat(timespec='seconds')}
+    modelo['vlado'] = {'versao_dos_prompts': comum.VERSAO_PROMPTS, 'commit': _commit_do_vlado()}
+    modelo['cabecalho']['ia_como_informada_no_registro_da_rodada'] = {
+        r: _ia_da_rodada(root, case, r.split('/')[0]) for r in modelo['cabecalho']['rodadas_usadas']}
+    # C1, em reforço: os arquivos do dossiê passam pelo mesmo filtro das respostas do servidor; nenhum texto (justificativa, observação, motivo) leva
+    # o nome recebido nem o nome do arquivo de documento de fonte protegida.
+    modelo = fonte_protegida.ocultar(root, case, modelo)
+    # Nada mudou desde a última geração do mesmo texto: devolve a que existe, sem gravar outra. O conteúdo é o do modelo sem o que é só desta geração
+    # (o identificador, o número, quem e quando).
+    conteudo_sha256 = dossie_pacote.sha256_de(dossie_pacote.json_do_dossie(
+        {**{k: v for k, v in modelo.items() if k not in ('geracao', 'gerado_em_utc')}, 'com_recortador': plano['recortador'] is not None}))
+    igual = next((i['id'] for i in sorted(existentes, key=lambda x: x['historico'][0]['em_utc'], reverse=True)
+                  if i['estado']['conteudo_sha256'] == conteudo_sha256 and i['estado']['destinatario'] == plano['destinatario']
+                  and i['estado']['recortes_nao_prontos'] == 0  # a geração que saiu sem recortes por não estarem prontos não vale como "igual"
+                  and not set(i['estado']['documentos_expostos']) & protegidos), None)
+    return {'modelo': modelo, 'incluidos': incluidos, 'nao_incluidos': nao_incluidos, 'mencionados': mencionados, 'protegidos': protegidos,
+            'numero': numero, 'conteudo_sha256': conteudo_sha256, 'igual': igual}
+
+
+@contextmanager
+def preparar(root, plano):
+    """Segundo passo, **sem trava nenhuma**, que é a parte lenta. Pede ao processo isolado os recortes que o plano lista, monta o JSON e o PDF e grava o
+    pacote na pasta de preparo ``casos/<caso>/dossies/.preparacao_<32 hex>/<id>/``, conferindo cada pedaço de cada anexo contra o hash do plano (o
+    anexo que mudou interrompe a geração, como antes). Não lê o estado da apuração: só o plano e os arquivos que ele aponta. Entrega o preparado a
+    ``gravar``.
+
+    Ao sair do ``with``, a pasta de preparo sai com o que tiver (depois de ``gravar``, vazia); a que uma queda deixa, a partida varre
+    (``trava_cadastro``). A pasta dos dossiês é criada sem ``parents``: se a apuração saiu do lugar antes da pasta de preparo existir, levanta
+    ``GeracaoDesatualizada``, e a apuração apagada não volta como pasta vazia. A apuração apagada no meio do preparo, ou um arquivo do plano que
+    sai do lugar, também levanta ``GeracaoDesatualizada``: o servidor planeja de novo, e o planejar dá a recusa de sempre."""
+    if 'feita' in plano:
+        raise ValueError('Não há o que preparar: a geração já existe.')
+    versao, pdf_da_geracao = plano['versao'], plano['pdf']
+    recortes, metadados = _recortes_dos_pedidos(plano['pedidos_de_recorte'], plano['recortador'], plano['somente_cache'])
+    modelo = {**plano['modelo'], 'pacote': {**plano['modelo']['pacote'], 'recortes': metadados}}  # o modelo do plano fica como estava
+    if versao != 'entrega':  # a entrega não traz imagem nenhuma e diz isso na própria declaração (dossie_entrega)
+        modelo['declaracoes_fixas'] = [{**d, 'texto': declaracao_do_ocr(contar_imagens(modelo, recortes, metadados))} if d['codigo'] == 'ocr' else d
+                                       for d in modelo['declaracoes_fixas']]
+    json_bytes = dossie_pacote.json_do_dossie(modelo)
+    pdf_bytes = (pdf_da_geracao(modelo) if callable(pdf_da_geracao) else pdf_da_geracao) if pdf_da_geracao is not None else dossie_pdf.gerar_pdf(modelo, recortes)
+    pasta = plano['pasta']
+    preparo = pasta / f'.preparacao_{uuid.uuid4().hex}'  # o nome que a partida varre (trava_cadastro)
+    try:
+        pasta.mkdir(exist_ok=True)  # a primeira geração da apuração
+        preparo.mkdir()
+    except FileNotFoundError as exc:
+        raise GeracaoDesatualizada('A apuração saiu do lugar antes da pasta de preparo.') from exc
+    try:
+        try:
+            destino = preparo / plano['identificador']
             destino.mkdir()
-            # O ZIP vai direto para o arquivo, um anexo por vez e em pedaços: nem os originais nem o pacote ficam inteiros na memória (antes,
-            # cerca de 2,8 vezes o pacote). O original que mudou depois de conferido interrompe aqui, e a pasta de preparo sai com o que tinha.
-            pacote_sha256, pacote_bytes, arquivos = dossie_pacote.gravar_pacote(destino / 'pacote.zip', json_bytes, pdf_bytes, incluidos)
-            estado = {'texto_id': texto_id, 'versao_do_dossie': versao, 'numero': numero, 'destinatario': destinatario,
-                      'publicacao_id': publicacao and publicacao['id'], 'texto_publicado_sha256': publicacao and publicacao['texto_sha256'],
-                      'json_sha256': dossie_pacote.sha256_de(json_bytes), 'pdf_sha256': pdf_bytes is not None and dossie_pacote.sha256_de(pdf_bytes) or None,
-                      'pacote_sha256': pacote_sha256, 'pacote_bytes': pacote_bytes, 'arquivos': arquivos,
-                      'afirmacoes': modelo['resumo']['afirmacoes'], 'incompletas': modelo['resumo']['incompletas'],
-                      'bloqueiam_a_entrega': modelo['resumo']['bloqueiam_a_entrega'], 'antes_da_publicacao': modelo['cabecalho']['antes_da_publicacao'],
-                      'documentos_expostos': sorted(mencionados - protegidos), 'conteudo_sha256': conteudo_sha256,
-                      'recortes_nao_prontos': sum(1 for m in metadados_dos_recortes if m.get('motivo') == 'nao_pronto')}
+            # O ZIP vai direto para o arquivo, um anexo por vez e em pedaços: nem os originais nem o pacote ficam inteiros na memória.
+            pacote_sha256, pacote_bytes, arquivos = dossie_pacote.gravar_pacote(destino / 'pacote.zip', json_bytes, pdf_bytes, plano['incluidos'])
             (destino / 'dossie.json').write_bytes(json_bytes)
             if pdf_bytes is not None:
                 (destino / 'dossie.pdf').write_bytes(pdf_bytes)
-            destino.rename(dentro(pasta, identificador))
+        except OSError as exc:
+            # Sem trava, a apuração pode ser apagada no meio (no Windows, só entre duas escritas: com um arquivo aberto dentro dela, o
+            # apagamento recusa e pede para tentar de novo), e um arquivo do plano pode sair do lugar. O servidor planeja de novo, e o
+            # planejar dá a recusa de sempre, em vez de um erro interno. O resto (disco cheio, permissão) sobe como antes.
+            if isinstance(exc, FileNotFoundError) or not _no_lugar(root, plano['caso'], preparo):
+                raise GeracaoDesatualizada('Um arquivo do plano saiu do lugar durante o preparo.') from exc
+            raise
+        publicacao = modelo['cabecalho']['publicacao']
+        estado = {'texto_id': plano['texto_id'], 'versao_do_dossie': versao, 'numero': plano['numero'], 'destinatario': plano['destinatario'],
+                  'publicacao_id': publicacao and publicacao['id'], 'texto_publicado_sha256': publicacao and publicacao['texto_sha256'],
+                  'json_sha256': dossie_pacote.sha256_de(json_bytes), 'pdf_sha256': pdf_bytes is not None and dossie_pacote.sha256_de(pdf_bytes) or None,
+                  'pacote_sha256': pacote_sha256, 'pacote_bytes': pacote_bytes, 'arquivos': arquivos,
+                  'afirmacoes': modelo['resumo']['afirmacoes'], 'incompletas': modelo['resumo']['incompletas'],
+                  'bloqueiam_a_entrega': modelo['resumo']['bloqueiam_a_entrega'], 'antes_da_publicacao': modelo['cabecalho']['antes_da_publicacao'],
+                  'documentos_expostos': sorted(plano['mencionados'] - plano['protegidos']), 'conteudo_sha256': plano['conteudo_sha256'],
+                  'recortes_nao_prontos': sum(1 for m in metadados if m.get('motivo') == 'nao_pronto')}
+        yield {'plano': plano, 'preparo': preparo, 'destino': destino, 'estado': estado}
+    finally:
+        _tirar_o_preparo(pasta, preparo)
+
+
+def _tirar_o_preparo(pasta, preparo):
+    """Tira a pasta de preparo se ela ainda está direto na pasta dos dossiês, sem seguir junção. A que saiu do lugar com a apuração (apagada no meio,
+    onde o sistema deixa mover a pasta com o pacote sendo escrito) fica onde foi parar, com a apuração."""
+    try:
+        if preparo.resolve(strict=True).parent != pasta.resolve(strict=True):
+            return
+    except OSError:
+        return
+    shutil.rmtree(preparo, ignore_errors=True)
+
+
+def _no_lugar(root, case, preparo) -> bool:
+    """A pasta de preparo ainda está direto na pasta dos dossiês da apuração, com os caminhos resolvidos agora, e não os guardados no pedido: a
+    apuração não foi apagada, movida nem trocada por uma ligação no meio da geração."""
+    try:
+        return preparo.resolve(strict=True).parent == (Path(root) / 'casos' / case / 'dossies').resolve(strict=True)
+    except OSError:
+        return False
+
+
+def gravar(root, preparado, conta=None) -> dict:
+    """Terceiro passo, sob a trava exclusiva, que o servidor toma só para isto. Tira de novo o retrato do estado salvo e, se nada mudou desde o
+    ``planejar`` (o conteúdo, o número, as fontes protegidas, e a pasta de preparo ainda direto na pasta dos dossiês da apuração), leva a geração
+    para o lugar e salva o registro. Não recorta nem monta PDF ou pacote. No mesmo ``comum.pedido`` dos três passos, o hash de cada original vem do
+    que o ``planejar`` já conferiu, com um ``stat`` por arquivo (P52).
+
+    Devolve, descartando o preparado, a geração que a mesma tentativa já fez (outra janela com o mesmo pedido) ou uma igual feita no meio tempo. Se
+    algo mudou, levanta ``GeracaoDesatualizada`` e nada é gravado; a pasta de preparo sai ao fim do ``with`` do ``preparar``."""
+    plano = preparado['plano']
+    case, identificador = plano['caso'], plano['identificador']
+    pasta = _pasta(root, case)  # a apuração apagada no meio: a recusa de sempre ("Apuração não encontrada." ou a da lixeira)
+    with caderno._trava(pasta):
+        feita = _a_mesma_tentativa(root, case, pasta, identificador, plano['versao'], plano['texto_id'])
+        if feita is not None:
+            return feita
+        de_novo = _retrato(root, plano)
+        if de_novo['igual'] is not None:
+            return detalhe(root, case, de_novo['igual'])
+        mudou = [o_que for o_que, igual in (('o conteúdo', de_novo['conteudo_sha256'] == plano['conteudo_sha256']),
+                                            ('o número', de_novo['numero'] == plano['numero']),
+                                            ('as fontes protegidas', de_novo['protegidos'] == plano['protegidos']),
+                                            ('o lugar da pasta de preparo', _no_lugar(root, case, preparado['preparo']))) if not igual]
+        if mudou:
+            raise GeracaoDesatualizada('Mudou desde o planejamento: ' + ', '.join(mudou) + '.')
+        preparado['destino'].rename(dentro(pasta, identificador))
         try:
-            COLECAO.salvar(root, {'caso': case, 'requisicao_id': rid, 'autor': data.get('autor'), **estado}, 'criar', conta)
+            COLECAO.salvar(root, {'caso': case, 'requisicao_id': plano['requisicao_id'], 'autor': plano['autor'], **preparado['estado']}, 'criar', conta)
         except Exception:
             shutil.rmtree(dentro(pasta, identificador), ignore_errors=True)  # sem registro não fica arquivo órfão
             raise

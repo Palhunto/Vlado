@@ -334,17 +334,18 @@ class RecorteTest(Modelo):
     def test_a_geracao_com_recorte_nao_pronto_nao_e_devolvida_como_igual(self):
         from unittest.mock import patch
         corpo = {'caso': 'alpha', 'autor': 'x', 'texto_id': self.record['id']}
-        faltando = lambda root, case, modelo, rec, somente_cache=False: ({}, [{'documento_id': 'D001', 'pagina_pdf': 1, 'trecho_sha256': 'a' * 64, 'achou': False, 'retangulo': None,
-                                                                              'png_sha256': None, 'motivo': 'nao_pronto'}])
-        pronto = lambda root, case, modelo, rec, somente_cache=False: ({}, [])
-        with patch.object(dossies, 'obter_recortes', side_effect=faltando):
+        # A geração recorta no preparar, com os pedidos que o planejar fez (_recortes_dos_pedidos).
+        faltando = lambda pedidos, rec, somente_cache=False: ({}, [{'documento_id': 'D001', 'pagina_pdf': 1, 'trecho_sha256': 'a' * 64, 'achou': False, 'retangulo': None,
+                                                                    'png_sha256': None, 'motivo': 'nao_pronto'}])
+        pronto = lambda pedidos, rec, somente_cache=False: ({}, [])
+        with patch.object(dossies, '_recortes_dos_pedidos', side_effect=faltando):
             primeira = dossies.gerar_interno(self.root, {**corpo, 'requisicao_id': uuid.uuid4().hex}, CONTA, AGORA, recortador='so_o_pronto')
         self.assertEqual(primeira['recortes_nao_prontos'], 1)
-        with patch.object(dossies, 'obter_recortes', side_effect=pronto):
+        with patch.object(dossies, '_recortes_dos_pedidos', side_effect=pronto):
             segunda = dossies.gerar_interno(self.root, {**corpo, 'requisicao_id': uuid.uuid4().hex}, CONTA, AGORA, recortador='so_o_pronto')
         self.assertNotEqual(segunda['id'], primeira['id'], 'sem mudança, mas a anterior saiu com recorte que faltou: gera outra')
         self.assertEqual((segunda['numero'], segunda['recortes_nao_prontos']), (2, 0))
-        with patch.object(dossies, 'obter_recortes', side_effect=pronto):
+        with patch.object(dossies, '_recortes_dos_pedidos', side_effect=pronto):
             terceira = dossies.gerar_interno(self.root, {**corpo, 'requisicao_id': uuid.uuid4().hex}, CONTA, AGORA, recortador='so_o_pronto')
         self.assertEqual(terceira['id'], segunda['id'], 'agora sim: nada mudou e a anterior estava completa')
 
@@ -566,8 +567,8 @@ class GeracaoComPdfTest(Modelo):
         modelo_base = dossie.montar(self.root, 'alpha', self.record['id'], agora=AGORA)
         self.assertTrue(modelo_base['afirmacoes'])
 
-        with patch.object(dossies, 'obter_recortes', side_effect=lambda r, c, m, rec, **k: ({}, [{'documento_id': 'D001', 'pagina_pdf': 2, 'achou': True, 'retangulo': [1, 2, 3, 4],
-                                                                                           'png_sha256': 'c' * 64}])):
+        with patch.object(dossies, '_recortes_dos_pedidos', side_effect=lambda pedidos, rec, *a, **k: ({}, [{'documento_id': 'D001', 'pagina_pdf': 2, 'achou': True, 'retangulo': [1, 2, 3, 4],
+                                                                                                      'png_sha256': 'c' * 64}])):
             g = dossies.gerar_interno(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'texto_id': self.record['id']}, CONTA, AGORA)
         z = zipfile.ZipFile(io.BytesIO(dossies.arquivo(self.root, 'alpha', g['id'], 'pacote')[0]))
         self.assertEqual(json.loads(z.read('dossie.json'))['pacote']['recortes'][0]['png_sha256'], 'c' * 64)

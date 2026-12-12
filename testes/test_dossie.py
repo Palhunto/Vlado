@@ -290,6 +290,13 @@ class HashDosOriginaisTest(Base):
         with self.assertRaisesRegex(ValueError, 'O dossiê não foi gerado'):
             dossie.verificar_originais(self.root, 'alpha', {'D001'})
 
+    def test_o_original_que_sumiu_da_a_mesma_recusa_e_nao_um_erro_interno(self):
+        origem, _ = caderno.contexto(self.root, 'alpha')
+        doc = next(d for d in origem['manifesto']['documentos'] if d['id'] == 'D001')
+        caderno._original(self.root, origem, 'D001', doc['sha256'])[0].unlink()
+        with self.assertRaisesRegex(ValueError, 'O dossiê não foi gerado: o original de D001 não é mais o arquivo recebido'):
+            self.modelo(conferir_hashes=True)
+
 
 if __name__ == '__main__':
     unittest.main()

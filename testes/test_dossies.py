@@ -6,8 +6,10 @@ nunca entra no pacote. Sem modelo e sem rede.
 """
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import sys
+import time
 import unittest
 from unittest.mock import patch
 import uuid
@@ -16,9 +18,12 @@ import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import caderno
+import comum
 import dossie
 import dossie_pacote
+import dossie_pdf
 import dossies
+import fonte_protegida
 import origens
 import rotas_dossie
 from test_dossie import Base, CONTA, QUANDO
@@ -549,6 +554,245 @@ class DownloadEmPedacosTest(Gerar):
             with self.assertRaises(OSError):
                 for _ in envio:
                     pass
+
+
+class GeracaoEmTresPassosTest(Gerar):
+    """A geração em três passos, combinada com a Viga, que toma as travas no servidor (pedido do Maestro a partir do ZIP em arquivo). ``planejar``
+    só lê (trava compartilhada). ``preparar`` faz a parte lenta sem trava e sem ler o estado da apuração. ``gravar`` confere sob a trava exclusiva
+    que nada mudou, ou levanta ``GeracaoDesatualizada`` sem gravar nada."""
+
+    def corpo(self, **mudancas):
+        return {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'Nome do navegador', 'texto_id': self.record['id'], **mudancas}
+
+    def planejar(self, corpo=None, **opcoes):
+        return dossies.planejar(self.root, corpo or self.corpo(), CONTA, 'interno', AGORA, **opcoes)
+
+    def arvore(self):
+        """Cada caminho sob a raiz, com o tamanho (dos arquivos) e a data de modificação."""
+        saida = {}
+        for pasta, subpastas, arquivos in os.walk(self.root):
+            for nome in subpastas + arquivos:
+                info = (Path(pasta) / nome).lstat()
+                saida[(Path(pasta) / nome).relative_to(self.root).as_posix()] = (info.st_size if nome in arquivos else None, info.st_mtime_ns)
+        return saida
+
+    def ids(self):
+        """As gerações registradas e as pastas de geração no disco."""
+        pasta = self.root / 'casos/alpha/dossies'
+        return (sorted(g['id'] for g in dossies.listar(self.root, 'alpha')['geracoes']), sorted(p.name for p in pasta.glob('Z*')) if pasta.is_dir() else [])
+
+    def preparos(self):
+        pasta = self.root / 'casos/alpha/dossies'
+        return sorted(p.name for p in pasta.glob('.preparacao_*')) if pasta.is_dir() else []
+
+    def original(self):
+        origem, _ = caderno.contexto(self.root, 'alpha')
+        doc = next(d for d in origem['manifesto']['documentos'] if d['id'] == 'D001')
+        caminho = caderno._original(self.root, origem, 'D001', doc['sha256'])[0]
+        velho = time.time() - 3600
+        os.utime(caminho, (velho, velho))  # fora da folga de 2 s do cache por identidade (comum.FOLGA_HASH_NS)
+        return caminho.resolve()
+
+    def desatualizada(self, no_meio, **opcoes):
+        """Planeja, prepara, faz ``no_meio(preparado)`` e grava. Devolve a mensagem da ``GeracaoDesatualizada``, depois de conferir que nada foi gravado
+        e que a pasta de preparo saiu."""
+        plano = self.planejar(**opcoes)
+        with self.assertRaises(dossies.GeracaoDesatualizada) as capturado:
+            with dossies.preparar(self.root, plano) as preparado:
+                no_meio(preparado)
+                depois_do_meio = self.ids()
+                dossies.gravar(self.root, preparado, CONTA)
+        self.assertEqual(self.ids(), depois_do_meio, 'nada foi gravado')
+        self.assertNotIn(plano['identificador'], depois_do_meio[1])
+        self.assertEqual(self.preparos(), [])
+        return str(capturado.exception)
+
+    def test_planejar_so_le_e_os_tres_passos_dao_a_geracao_que_sai_de_uma_vez(self):
+        antes = self.arvore()
+        plano = self.planejar()
+        self.assertEqual(self.arvore(), antes, 'o planejar não escreve nada: nem a pasta dos dossiês, nem a trava')
+        self.assertEqual((plano['numero'], plano['versao'], plano['igual']), (1, 'interno', None))
+        with dossies.preparar(self.root, plano) as preparado:
+            g = dossies.gravar(self.root, preparado, CONTA)
+        self.assertEqual((g['id'], g['numero'], g['conteudo_sha256']), (plano['identificador'], 1, plano['conteudo_sha256']))
+        self.assertEqual(dossie_pacote.sha256_de(dossies.arquivo(self.root, 'alpha', g['id'], 'pacote')[0]), g['pacote_sha256'])
+        self.assertEqual(self.gerar()['id'], g['id'], 'de uma vez, com o mesmo conteúdo, devolve a dos três passos como igual')
+        self.assertEqual(self.preparos(), [])
+
+    def test_preparar_nao_le_o_estado_e_a_pasta_de_preparo_so_dura_o_with(self):
+        recortador = lambda *a, **k: None
+        plano = self.planejar(recortador=recortador)
+        self.assertIs(plano['recortador'], recortador)
+        leu = AssertionError('o preparar leu o estado da apuração')
+        with patch.object(dossie, 'montar', side_effect=leu), patch.object(dossies.COLECAO, 'listar', side_effect=leu), \
+                patch.object(caderno, 'contexto', side_effect=leu), patch.object(fonte_protegida, 'protegidos', side_effect=leu), \
+                patch.object(dossies, 'planejar_recortes', side_effect=leu), patch.object(dossie_pacote, 'arquivos_dos_documentos', side_effect=leu):
+            with dossies.preparar(self.root, plano) as preparado:
+                preparo = preparado['preparo']
+                self.assertRegex(preparo.name, r'^\.preparacao_[0-9a-f]{32}$')
+                self.assertEqual(preparo.parent, (self.root / 'casos/alpha/dossies').resolve())
+                self.assertEqual(sorted(p.name for p in (preparo / plano['identificador']).iterdir()), ['dossie.json', 'dossie.pdf', 'pacote.zip'])
+                self.assertFalse((self.root / 'casos/alpha/dossies' / plano['identificador']).exists(), 'ainda não está no lugar')
+        self.assertFalse(preparo.exists(), 'saiu do with sem gravar: a pasta de preparo sai inteira')
+        self.assertEqual(self.ids(), ([], []))
+
+    def test_gravar_nao_recorta_nem_monta_pdf_ou_pacote_e_no_mesmo_pedido_nao_rele_os_originais(self):
+        original, lidos, real = self.original(), [], comum._hash_do_arquivo
+        lento = AssertionError('trabalho lento sob a trava exclusiva')
+        with patch.object(comum, '_hash_do_arquivo', side_effect=lambda caminho: lidos.append(Path(caminho).resolve()) or real(caminho)), comum.pedido():
+            plano = self.planejar(recortador=lambda *a, **k: None)
+            self.assertEqual(lidos.count(original), 1, 'o planejar lê o original uma vez')
+            with dossies.preparar(self.root, plano) as preparado:
+                lidos.clear()
+                with patch.object(dossie_pdf, 'gerar_pdf', side_effect=lento), patch.object(dossie_pacote, 'gravar_pacote', side_effect=lento), \
+                        patch.object(dossies, '_recortes_dos_pedidos', side_effect=lento):
+                    g = dossies.gravar(self.root, preparado, CONTA)
+                self.assertNotIn(original, lidos, 'o gravar confere o original pela identidade, sem relê-lo')
+                self.assertEqual(list(preparado['preparo'].iterdir()), [], 'a geração saiu da pasta de preparo para o lugar')
+        self.assertEqual(sorted(p.name for p in (self.root / 'casos/alpha/dossies' / g['id']).iterdir()), ['dossie.json', 'dossie.pdf', 'pacote.zip'])
+        self.assertEqual(self.preparos(), [])
+
+    def test_de_uma_vez_le_cada_original_uma_vez_so(self):
+        original, lidos, real = self.original(), [], comum._hash_do_arquivo
+        with patch.object(comum, '_hash_do_arquivo', side_effect=lambda caminho: lidos.append(Path(caminho).resolve()) or real(caminho)):
+            self.gerar()
+        self.assertEqual(lidos.count(original), 1)
+
+    def test_o_conteudo_que_muda_no_meio_nao_e_gravado(self):
+        self.assertEqual(self.desatualizada(lambda preparado: self.classificar(0)), 'Mudou desde o planejamento: o conteúdo.')
+        self.assertEqual(self.gerar()['numero'], 1, 'planejada de novo, sai')
+
+    def test_outra_geracao_do_mesmo_texto_gravada_no_meio_tira_o_numero_do_plano(self):
+        # com_recortador entra no conteudo_sha256: a geração sem recortador gravada no meio tem outro conteúdo e leva o número 1.
+        meio = lambda preparado: dossies.gerar_interno(self.root, self.corpo(), CONTA, AGORA, recortador=None)
+        self.assertEqual(self.desatualizada(meio, recortador=lambda *a, **k: None), 'Mudou desde o planejamento: o número.')
+
+    def test_as_fontes_protegidas_que_mudam_no_meio_tiram_o_plano(self):
+        real = dossies._protegidos
+        with patch.object(dossies, '_protegidos', side_effect=real) as protegidos:
+            mensagem = self.desatualizada(lambda preparado: setattr(protegidos, 'side_effect', lambda root, case: real(root, case) | {'D999'}))
+        self.assertEqual(mensagem, 'Mudou desde o planejamento: as fontes protegidas.')
+
+    def test_o_documento_citado_que_vira_fonte_protegida_no_meio_nao_sai_no_pacote(self):
+        doc = caderno.documentos(self.root, 'alpha')['documentos'][0]
+        proteger = lambda preparado: origens.registrar(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'documento_id': 'D001',
+                                                                   'documento_sha256': doc['sha256'], 'tipo': 'fonte_protegida'}, CONTA)
+        mensagem = self.desatualizada(proteger)
+        self.assertIn('o conteúdo', mensagem)
+        self.assertIn('as fontes protegidas', mensagem)
+        nova = self.gerar()
+        self.assertEqual(sorted(self.zip_da(nova)[0].namelist()), ['COMO_CONFERIR.txt', 'dossie.json', 'dossie.pdf', 'hashes.txt'], 'planejada de novo, sem o original')
+
+    def test_a_pasta_de_preparo_que_sai_do_lugar_no_meio_tira_o_plano(self):
+        mover = lambda preparado: preparado['preparo'].rename(preparado['preparo'].with_name('.movida_' + uuid.uuid4().hex))
+        self.assertEqual(self.desatualizada(mover), 'Mudou desde o planejamento: o lugar da pasta de preparo.')
+
+    def test_a_apuracao_apagada_no_meio_nao_volta_como_pasta_vazia(self):
+        apuracao = self.root / 'casos/alpha'
+        plano = self.planejar()
+        apuracao.rename(self.root / 'apagada_1')
+        with self.assertRaises(dossies.GeracaoDesatualizada):  # antes de a pasta de preparo existir
+            with dossies.preparar(self.root, plano):
+                self.fail('preparou sem a apuração')
+        self.assertFalse(apuracao.exists(), 'o preparar não recria a apuração')
+        (self.root / 'apagada_1').rename(apuracao)
+        plano = self.planejar()
+        with self.assertRaisesRegex(ValueError, r'^Apuração não encontrada'):  # depois do preparo, antes do gravar: a recusa de sempre
+            with dossies.preparar(self.root, plano) as preparado:
+                apuracao.rename(self.root / 'apagada_2')
+                dossies.gravar(self.root, preparado, CONTA)
+        self.assertFalse(apuracao.exists(), 'o gravar não recria a apuração')
+        self.assertEqual([p.name for p in (self.root / 'apagada_2/dossies').glob('.preparacao_*')], [preparado['preparo'].name], 'foi com a apuração')
+
+    def test_a_apuracao_apagada_durante_o_pacote_tira_o_plano_sem_erro_interno(self):
+        apuracao, real = self.root / 'casos/alpha', dossie_pacote.gravar_pacote
+
+        def apagar_e_gravar(*args, **kwargs):
+            apuracao.rename(self.root / 'apagada')  # entre duas escritas: nada aberto na pasta, o sistema deixa mover
+            return real(*args, **kwargs)
+        plano = self.planejar()
+        with patch.object(dossie_pacote, 'gravar_pacote', side_effect=apagar_e_gravar), self.assertRaises(dossies.GeracaoDesatualizada):
+            with dossies.preparar(self.root, plano):
+                self.fail('preparou sem a apuração')
+        self.assertFalse(apuracao.exists(), 'o preparar não recria a apuração')
+        with self.assertRaisesRegex(ValueError, r'^Apuração não encontrada'):
+            self.planejar()  # o servidor planeja de novo e dá a recusa de sempre
+
+    def test_outro_erro_do_disco_com_a_apuracao_fora_do_lugar_tambem_tira_o_plano(self):
+        apuracao = self.root / 'casos/alpha'
+
+        def apagar_e_recusar(*args, **kwargs):
+            apuracao.rename(self.root / 'apagada')
+            raise PermissionError(13, 'pasta sendo apagada')  # como o Windows responde numa pasta que está sendo removida
+        with patch.object(dossie_pacote, 'gravar_pacote', side_effect=apagar_e_recusar), self.assertRaises(dossies.GeracaoDesatualizada):
+            with dossies.preparar(self.root, self.planejar()):
+                self.fail('preparou sem a apuração')
+
+    def test_o_disco_cheio_com_tudo_no_lugar_sobe_como_antes_e_o_preparado_sai(self):
+        cheio = OSError(28, 'No space left on device')
+        with patch.object(dossie_pacote, 'gravar_pacote', side_effect=cheio), self.assertRaises(OSError) as capturado:
+            with dossies.preparar(self.root, self.planejar()):
+                self.fail('preparou com o disco cheio')
+        self.assertIs(capturado.exception, cheio, 'não vira GeracaoDesatualizada: tentar de novo não resolve')
+        self.assertEqual(self.preparos(), [])
+
+    def test_o_original_que_sai_do_lugar_durante_o_pacote_tira_o_plano_e_a_tentativa_seguinte_grava(self):
+        caminho, real = self.original(), dossie_pacote.gravar_pacote
+        fora = caminho.with_name(caminho.name + '.fora')
+
+        def tirar_e_gravar(*args, **kwargs):
+            caminho.rename(fora)
+            return real(*args, **kwargs)
+        plano = self.planejar()
+        self.assertIn(('D001', 'original'), [(a['documento_id'], a['tipo']) for a in plano['incluidos']])
+        with patch.object(dossie_pacote, 'gravar_pacote', side_effect=tirar_e_gravar), self.assertRaises(dossies.GeracaoDesatualizada):
+            with dossies.preparar(self.root, plano):
+                self.fail('preparou sem o original')
+        self.assertEqual(self.preparos(), [], 'a pasta de preparo, que ficou no lugar, saiu')
+        with self.assertRaisesRegex(ValueError, r'o original de D001 não é mais o arquivo recebido'):
+            self.planejar()  # o servidor planeja de novo, e o planejar diz o que houve, sem erro interno
+        fora.rename(caminho)
+        with dossies.preparar(self.root, self.planejar()) as preparado:  # o original de volta: a tentativa seguinte grava
+            self.assertEqual(dossies.gravar(self.root, preparado, CONTA)['numero'], 1)
+
+    def test_a_mesma_tentativa_gravada_no_meio_e_devolvida_e_o_preparado_sai(self):
+        corpo = self.corpo()
+        plano = self.planejar(corpo, recortador=lambda *a, **k: None)
+        with dossies.preparar(self.root, plano) as preparado:
+            # A mesma tentativa, por outra janela, gravada no meio e com outro conteúdo (sem recortador): é ela que volta.
+            feita = dossies.gerar_interno(self.root, corpo, CONTA, AGORA, recortador=None)
+            self.assertEqual(dossies.gravar(self.root, preparado, CONTA)['id'], feita['id'])
+        self.assertEqual((self.ids(), self.preparos()), (([feita['id']], [feita['id']]), []))
+
+    def test_uma_geracao_igual_gravada_no_meio_e_devolvida_e_o_preparado_sai(self):
+        plano = self.planejar()
+        with dossies.preparar(self.root, plano) as preparado:
+            igual = self.gerar()  # outra tentativa, o mesmo conteúdo
+            self.assertEqual(dossies.gravar(self.root, preparado, CONTA)['id'], igual['id'])
+        self.assertEqual((self.ids(), self.preparos()), (([igual['id']], [igual['id']]), []))
+
+    def test_a_desatualizada_nao_e_valueerror_e_de_uma_vez_vira_a_mensagem_de_gerar_de_novo(self):
+        self.assertFalse(issubclass(dossies.GeracaoDesatualizada, ValueError))
+        real, avisos = dossies._retrato, []
+
+        def mudou_na_segunda(root, plano, avisar=False):
+            avisos.append(avisar)
+            retrato = real(root, plano, avisar)
+            return {**retrato, 'conteudo_sha256': '0' * 64} if len(avisos) == 2 else retrato
+        with patch.object(dossies, '_retrato', side_effect=mudou_na_segunda), self.assertRaises(ValueError) as capturado:
+            self.gerar()
+        self.assertEqual(str(capturado.exception), dossies.MUDOU_DURANTE_A_GERACAO)
+        self.assertEqual(avisos, [True, False], 'o gravar tira o retrato de novo, sem repetir o aviso no log')
+        self.assertEqual((self.ids(), self.preparos()), (([], []), []))
+
+    def test_o_planejar_devolve_a_feita_e_a_igual_sem_plano_e_o_preparar_as_recusa(self):
+        corpo = self.corpo()
+        g = dossies.gerar_interno(self.root, corpo, CONTA, AGORA)
+        self.assertEqual(self.planejar(corpo), {'feita': g}, 'a mesma tentativa')
+        self.assertEqual(self.planejar(), {'feita': g}, 'outra tentativa, nada mudou')
+        with self.assertRaisesRegex(ValueError, '^Não há o que preparar'):
+            with dossies.preparar(self.root, {'feita': g}):
+                self.fail('preparou a feita')
 
 
 if __name__ == '__main__':

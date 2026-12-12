@@ -270,7 +270,7 @@ def _contexto(root, case, manifesto, *, com_documentos=True) -> dict:
 
 
 def verificar_originais(root, case, documentos_citados: set[str]) -> None:
-    """R-DOS-4: recalcula o hash de cada original citado. Se algum não bate com o do cadastro, o dossiê não é gerado."""
+    """R-DOS-4: recalcula o hash de cada original citado. Se algum não bate com o do cadastro, ou sumiu, o dossiê não é gerado."""
     origem, _ = caderno.contexto(root, case)
     cache = {}
     for identificador in sorted(documentos_citados):
@@ -279,7 +279,7 @@ def verificar_originais(root, case, documentos_citados: set[str]) -> None:
             continue  # captura web: o hash dela é conferido pelo modo de fontes web
         try:
             caderno._original(root, origem, identificador, doc['sha256'], cache)
-        except ValueError as exc:
+        except (ValueError, OSError) as exc:  # o que sumiu também: a mesma recusa, não um erro interno
             raise ValueError(f'O dossiê não foi gerado: o original de {identificador} não é mais o arquivo recebido. '
                              'Avise o dono da redação.') from exc
 
