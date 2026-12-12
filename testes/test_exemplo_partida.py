@@ -213,9 +213,11 @@ class ExemploNaPartidaTest(DuasRedacoes):
             with self.assertRaises(ValueError) as recusa:
                 self.remover(caso)
         self.assertEqual(str(recusa.exception), rotas.REMOCAO_PENDENTE)
-        self.assertTrue(linhas_do_log(registro, rf'Remoção do exemplo {caso} não terminou \(PermissionError \(EACCES\) em '
-                                                rf'{LUGAR}\): ele espera a próxima partida, que o devolve ou conclui\.'),
-                        registro.output)
+        # The deletion answers a sentence of its own for the manifest that does not leave (apagamento, 16cc8d3c): the log
+        # tells the system's error under it, as in the removal that stays halfway (above).
+        self.assertTrue(linhas_do_log(registro, rf'Remoção do exemplo {caso} não terminou \(ValueError em {LUGAR}, causada por '
+                                                rf'PermissionError \(EACCES\) em {LUGAR}\): ele espera a próxima partida, que o '
+                                                r'devolve ou conclui\.'), registro.output)
         self.assertTrue((self.root / 'casos' / caso / exemplo.MARCA).is_file(), 'nada foi separado')
         (item,) = na_lixeira(self.root, caso)
         pendente = {'estado': 'remocao_pendente', 'apagamento_seguram': [{'item': item['id'], 'fase': 'renomeando'}]}
