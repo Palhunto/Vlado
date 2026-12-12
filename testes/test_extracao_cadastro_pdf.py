@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import cadastrar_documentos as cadastro
 import codex_apuracao
 import nova_rodada
-from agente_fluxo_fixture import completar, esperar
+from agente_fluxo_fixture import completar, esperar, PRAZO_DA_PREPARACAO_S
 from comum import escrever_json, ler_json, sha256
 from criar_caso import criar_caso
 from extrair_pdf import extrair_pdf
@@ -133,7 +133,7 @@ class ExtracaoCadastroPDFTest(unittest.TestCase):
                         conversa = manager.perguntar(dados)['conversa']
                         ctx = manager.contexts[conversa]
                         esperar(lambda: not ctx['busy'] or
-                                (ctx['meta']['rodada_pergunta'] == rodada and ctx['meta'].get('turn_id')))
+                                (ctx['meta']['rodada_pergunta'] == rodada and ctx['meta'].get('turn_id')), PRAZO_DA_PREPARACAO_S)
                         self.assertEqual(ctx['meta']['estado'], 'executando', ctx['meta']['situacao'])
                         completar(manager, conversa)
                         self.assertEqual(ctx['meta']['estado'], 'concluido', ctx['meta']['situacao'])

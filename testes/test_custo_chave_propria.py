@@ -233,7 +233,7 @@ class ConversaNaRedacaoTest(redacoes.Redacoes, unittest.TestCase):
     def test_o_turno_leva_a_redacao_e_o_uso_da_chave_propria_cai_no_lancamento_separado(self):
         identificador = self.manager.perguntar(self.pergunta(), conta=self.dona)['conversa']
         meta = lambda: self.manager.contexts[identificador]['meta']  # noqa: E731
-        redacoes.esperar(lambda: meta().get('turn_id'))
+        redacoes.esperar(lambda: meta().get('turn_id'), redacoes.PRAZO_DA_PREPARACAO_S)
         turnos = [p for m, p in self.manager.rpc.calls if m == 'turn/start']
         self.assertEqual(turnos[0]['redacao'], self.outra)
         uso = redacoes.test_custo.uso_anthropic()
@@ -252,7 +252,7 @@ class ConversaNaRedacaoTest(redacoes.Redacoes, unittest.TestCase):
         escrever_json(self.root / 'configuracao.json', {**config, 'limites': {'tokens_por_dia': 1000}})
         identificador = self.manager.perguntar(self.pergunta(), conta=self.dona)['conversa']
         meta = lambda: self.manager.contexts[identificador]['meta']  # noqa: E731
-        redacoes.esperar(lambda: meta().get('turn_id'))
+        redacoes.esperar(lambda: meta().get('turn_id'), redacoes.PRAZO_DA_PREPARACAO_S)
         uso = redacoes.test_custo.uso_anthropic()  # far over the installation's 1000 tokens of the day
         self.manager.rpc.emit('item/usage', {'turnId': 'turn-1', 'modelo': SONNET, 'uso': uso, 'chavePropria': True})
         redacoes.esperar(lambda: meta().get('custo_micro_brl'))
@@ -284,7 +284,7 @@ class LocalContasTest(redacoes.Redacoes, unittest.TestCase):
     def pergunta_sem_redacao(self):
         identificador = self.manager.perguntar(redacoes.PerguntaNaRedacaoTest.pergunta(self), conta=self.dona)['conversa']
         meta = lambda: self.manager.contexts[identificador]['meta']  # noqa: E731
-        redacoes.esperar(lambda: meta().get('turn_id'))
+        redacoes.esperar(lambda: meta().get('turn_id'), redacoes.PRAZO_DA_PREPARACAO_S)
         self.manager.cancelar(identificador)
         leituras = [p for m, p in self.manager.rpc.calls if m == 'account/read']
         turnos = [p for m, p in self.manager.rpc.calls if m == 'turn/start']

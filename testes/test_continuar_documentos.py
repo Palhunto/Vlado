@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import test_codex_integracao as fixture
-from agente_fluxo_fixture import aguardar_fim, completar, encerrar_gerenciador, entrega, esperar
+from agente_fluxo_fixture import aguardar_fim, completar, encerrar_gerenciador, entrega, esperar, PRAZO_DA_PREPARACAO_S
 from cadastrar_documentos import cadastrar
 from codex_apuracao import Conversas
 from comum import ler_json, sha256
@@ -20,7 +20,8 @@ import revisao_humana
 def completar_expansao(manager, identifier, *, tipo='alterada', parar_antes=None):
     refs={}
     for stage in manager.contexts[identifier]['pipeline'].etapas:
-        esperar(lambda: manager.contexts[identifier]['meta'].get('etapa')==stage and manager.contexts[identifier]['meta'].get('turn_id'))
+        esperar(lambda: manager.contexts[identifier]['meta'].get('etapa')==stage and manager.contexts[identifier]['meta'].get('turn_id'),
+                PRAZO_DA_PREPARACAO_S if stage==manager.contexts[identifier]['pipeline'].etapas[0] else 30)
         if stage==parar_antes:return
         tool=lambda args:manager.ferramenta(identifier,args)[0]
         if stage=='busca':
@@ -87,7 +88,7 @@ class ContinuarDocumentosTest(unittest.TestCase):
         encerrar_gerenciador(self.manager)
         other=Conversas(self.root,fixture.FakeServer);self.addCleanup(encerrar_gerenciador,other)
         response=other.perguntar({'caso':'alpha','conversa':self.chat,'pergunta':'Complemento técnico.'})
-        esperar(lambda:other.contexts[response['conversa']]['meta'].get('turn_id'))
+        esperar(lambda:other.contexts[response['conversa']]['meta'].get('turn_id'), PRAZO_DA_PREPARACAO_S)
         completar(other,self.chat)
         self.assertEqual([d['id'] for d in other.contexts[self.chat]['manifest']['documentos']],['D001','D002'])
         self.assertEqual(other.contexts[self.chat]['meta']['corpus_id'],'alpha_v2')
@@ -185,7 +186,7 @@ class ContinuarDocumentosTest(unittest.TestCase):
         refs={}
         for stage in ('inventario','plano','busca','geracao_inicial','revisao','sintese'):
             ctx=self.manager.contexts[self.chat]
-            esperar(lambda:ctx['meta'].get('etapa')==stage and ctx['meta'].get('turn_id'))
+            esperar(lambda:ctx['meta'].get('etapa')==stage and ctx['meta'].get('turn_id'),PRAZO_DA_PREPARACAO_S if stage=='inventario' else 30)
             tool=lambda args:self.manager.ferramenta(self.chat,args)[0]
             if stage=='geracao_inicial':raw=json.dumps({'texto':'Insuficiência documental sintética.','achados':[{
                 'subquestao':'O contrato foi localizado?','redacao':'Falta o contrato complementar.',
