@@ -34,6 +34,7 @@ o item está inteiro na lixeira, ou não está em lugar nenhum. As pastas ``.apa
 """
 from __future__ import annotations
 
+import contextlib
 from datetime import datetime, timezone
 import errno
 import hashlib
@@ -1141,6 +1142,23 @@ def marcar_pendentes(root, itens: list[dict]) -> list[dict]:
     return [{**item, **_marca(root, item, lido)} for item in itens]
 
 
+_PEDIDO = threading.local()
+
+
+@contextlib.contextmanager
+def um_pedido():
+    """A request that asks more than once whether a deletion was left halfway writes the line of
+    ``conferir_sem_pendencia`` once for each kind of error, not once for each asking (N1 of the Coruja on 8efb1eb4). The
+    example's removal is one: the deletion asks, and so does the restore of what the deletion refused. Of this thread
+    only, and nothing is kept after the request."""
+    anterior = getattr(_PEDIDO, 'ditas', None)
+    _PEDIDO.ditas = set() if anterior is None else anterior
+    try:
+        yield
+    finally:
+        _PEDIDO.ditas = anterior
+
+
 def conferir_sem_pendencia(root, item: dict) -> None:
     try:
         seguram = _que_seguram(item, _interrompidos(Path(root).resolve()))
@@ -1149,8 +1167,13 @@ def conferir_sem_pendencia(root, item: dict) -> None:
         # The kind of the error and its errno, never its text nor its path (they carry ids). Once for each request: the
         # deletion and the trash's restore call this once; ``pendente``, which the lists call at every reading, is silent.
         numero = errno.errorcode.get(exc.errno) if isinstance(getattr(exc, 'errno', None), int) else None
-        log.warning('Apagamento ou restauração recusados: não deu para conferir se há um apagamento pela metade (%s). Nada '
-                    'foi feito.', f'{type(exc).__name__} ({numero})' if numero else type(exc).__name__)
+        erro = f'{type(exc).__name__} ({numero})' if numero else type(exc).__name__
+        ditas = getattr(_PEDIDO, 'ditas', None)  # the request that asks twice (``um_pedido``): the same line once
+        if ditas is None or erro not in ditas:
+            log.warning('Apagamento ou restauração recusados: não deu para conferir se há um apagamento pela metade (%s). '
+                        'Nada foi feito.', erro)
+        if ditas is not None:
+            ditas.add(erro)
         raise ValueError(LEITURA_FALHOU) from None  # not PENDENTE: whether a deletion was left halfway is what is not known
     if seguram:
         raise ValueError(f'{PENDENTE} do item {", ".join(seguram[:NOMEADOS])}.')
