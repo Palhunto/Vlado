@@ -73,7 +73,10 @@ _RE_SECAO_LIVRE = re.compile(r'lacuna|diligenc|pendenc|limite|limitac|gaps?\b|fo
 # At most 9 digits in the ID and in the version, as registros_achados._MARCA (N2 and N3 of the Coruja on 507c8d7): a longer
 # number is not a mark (the synthesis refuses it), and int() never reads it (above 4300 digits Python refuses it, in English).
 _RE_MARCA = re.compile(r'\[(A[0-9]{3,9})@v([1-9][0-9]{0,8})\]')
-_RE_FONTE = re.compile(r'\[fonte:([^\]\n]+)\]')
+# At most 200 characters inside a [fonte:...] mark, as the screen reads it (interface/leitura.js). A reference is a
+# sha256 (64 hex). Without the ceiling, a line of unclosed "[fonte:" cost the square of its length in one search,
+# holding the interpreter for every thread (Coruja, 12/12: 400 thousand characters, 171.6 s).
+_RE_FONTE = re.compile(r'\[fonte:([^\]\n]{1,200})\]')
 _RE_POR_EXTENSO = re.compile(r'(?<![\w@\[])(A[0-9]{3,9})[ \t]+v([1-9][0-9]{0,8})(?!\d)')
 # A heading, a bold line or a short label ("Outro lado:"), up to five words, on a line of its own.
 _RE_TITULO = re.compile(r'^\s*(?:#{1,6}\s+.*|(?:\*\*|__)[^*_\n]+(?:\*\*|__):?|(?:\*\*|__)?[^\W\d][^.!?:\n]{0,48}:(?:\*\*|__)?)\s*$')

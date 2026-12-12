@@ -143,7 +143,10 @@ PADRAO_CHAVE = re.compile(r'(?<![\w-])sk-(?:ant-[A-Za-z0-9_-]{8,}|(?:proj-|svcac
 # "segredos/sigilos" e "Lei de Acesso/LAI" não são caminho (falta o arquivo com extensão).
 PADRAO_CAMINHO = re.compile(r'''(?<![\w.-])(?:segredos[/\\](?:(?=$|[\s"'`)\],;:])|chaves\b|[\w.-]+\.[A-Za-z0-9]{2,8}(?![\w-]))'''
                             r'''|acesso[/\\][\w.-]+\.[A-Za-z0-9]{2,8}(?![\w-])|\.env(?![\w-]))''')
-PADRAO_FONTE = re.compile(r'\[fonte:([^\]\n]+)\]')  # a mesma forma que o fluxo lê (fluxo_codex)
+# At most 200 characters inside a [fonte:...] mark, as the screen reads it (interface/leitura.js). A reference is a
+# sha256 (64 hex). Without the ceiling, a line of unclosed "[fonte:" cost the square of its length in one search,
+# holding the interpreter for every thread (Coruja, 12/12: 400 thousand characters, 171.6 s).
+PADRAO_FONTE = re.compile(r'\[fonte:([^\]\n]{1,200})\]')  # a mesma forma que o fluxo lê (fluxo_codex)
 _PALAVRAS_DE_CASO = r'(?:casos?|apura[cç](?:[aã]o|[oõ]es)|investiga[cç](?:[aã]o|[oõ]es)|cases?|investigations?)'
 _SEPARADOR = r'''[\s:"'“”«»()–—-]'''
 # Quanto do texto em fluxo já conferido cada conferência olha de novo: mais que o maior gatilho.

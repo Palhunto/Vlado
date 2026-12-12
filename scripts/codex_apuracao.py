@@ -190,6 +190,10 @@ FALHA_INTERNA = 'A execução falhou por um erro interno. O que já foi concluí
 ERRO_DE_CONSULTA = 'Erro ao consultar o índice desta rodada.'
 DETALHE = ' Detalhe:'
 REFERENCIA = re.compile(r' ?\[ref ([0-9a-f]{8})\]')
+# At most 200 characters inside a [fonte:...] mark, as the screen reads it (interface/leitura.js). A reference is a
+# sha256 (64 hex). Without the ceiling, a line of unclosed "[fonte:" cost the square of its length in one search,
+# holding the interpreter for every thread (Coruja, 12/12: 400 thousand characters, 171.6 s).
+_RE_FONTE = re.compile(r'\[fonte:([^\]\n]{1,200})\]')
 
 
 def mensagem_publica(erro, codigo=None) -> str:
@@ -2365,7 +2369,7 @@ class Conversas:
                     self._event(identifier, 'aviso', {'mensagem': 'Fluxo editorial incompleto; etapas não registradas: ' + ', '.join(missing)})
                 messages = [pipeline.briefing] if pipeline and pipeline.publication else ctx.get('messages', {}).values()
                 unresolved = sorted({ref for text in messages
-                                     for ref in re.findall(r'\[fonte:([^\]\n]+)\]', text)
+                                     for ref in _RE_FONTE.findall(text)
                                      if ref not in ctx.get('references', {})})
                 if status == 'concluido' and unresolved:
                     self._event(identifier, 'aviso', {'mensagem': f'{len(unresolved)} referência(s) da resposta sem leitura registrada nesta rodada. Conferência pendente.'})

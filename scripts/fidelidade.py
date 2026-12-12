@@ -81,7 +81,10 @@ AVISO = ('Medida por programa, sem modelo, sobre os registros desta rodada: cont
          'Não julga se o trecho sustenta a redação nem a qualidade jornalística; a conferência humana continua.')
 
 _RE_MARCA = re.compile(r'\[(A[0-9]{3,})@v([1-9][0-9]*)\]')
-_RE_FONTE = re.compile(r'\[fonte:([^\]\n]*)\]')
+# At most 200 characters inside a [fonte:...] mark, as the screen reads it (interface/leitura.js). A reference is a
+# sha256 (64 hex). Without the ceiling, a line of unclosed "[fonte:" cost the square of its length in one search,
+# holding the interpreter for every thread (Coruja, 12/12: 400 thousand characters, 171.6 s).
+_RE_FONTE = re.compile(r'\[fonte:([^\]\n]{0,200})\]')
 _RE_ID_FORMATO = re.compile(r'[A-Z][0-9]{3,}')
 _RE_TITULO_MD = re.compile(r'^\s{0,3}(#{1,6})\s')
 # Possessive quantifiers (Python 3.12, the project's minimum): the spaces after the marker are never given back to the

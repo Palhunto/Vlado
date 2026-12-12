@@ -27,6 +27,10 @@ DECISOES_COLEGIADAS = ('ha', 'nao_ha', 'nao_se_aplica')
 CLASSES_DE_RESULTADO = ('relevante', 'irrelevante', 'ja_usado')
 RESULTADOS_POR_CONSULTA = 20
 MAXIMO_CONSULTAS_POR_PENDENCIA = 10
+# At most 200 characters inside a [fonte:...] mark, as the screen reads it (interface/leitura.js). A reference is a
+# sha256 (64 hex). Without the ceiling, a line of unclosed "[fonte:" cost the square of its length in one search,
+# holding the interpreter for every thread (Coruja, 12/12: 400 thousand characters, 171.6 s).
+_RE_FONTE = re.compile(r'\[fonte:([^\]\n]{1,200})\]')
 ECO_MAXIMO = 120  # characters of a reference echoed in a refusal (N1 of the Coruja on b9aa30a: it may be invented)
 
 
@@ -537,7 +541,7 @@ class Fluxo:
                 or {d.get('achado_id') for d in decisions} != set(claims)):
             raise ValueError(f'Inclua exatamente um destino para cada achado: {enumerar(claims)}.')
         content = payload['texto']
-        citations = re.findall(r'\[fonte:([^\]\n]+)\]', content)
+        citations = _RE_FONTE.findall(content)
         # From here on every refusal the model can correct is collected and sent at once: each one costs a call.
         faltas = []
         sem_leitura = [c for c in citations if c not in self.references]
@@ -551,7 +555,7 @@ class Fluxo:
         # 'fora_do_briefing' (P48): supported, but listed after the main text instead of cited in it.
         included = any(d.get('destino') in COM_BRIEFING for d in decisions)
         lista = secao_fora_do_briefing(content)[1]
-        listed_citations = set(re.findall(r'\[fonte:([^\]\n]+)\]', lista or ''))
+        listed_citations = set(_RE_FONTE.findall(lista or ''))
         artifact = self.add_artifact(data, 'briefing', 'briefing' if included else 'insuficiencia', content, event)
         nao_sustentados, sem_citacao, com_marca, sem_secao, fora_da_lista, sem_citacao_na_lista = [], [], [], [], [], []
         recusados = set()  # (finding, version, briefing) whose destination this answer refuses: its mark does not count (R2)
