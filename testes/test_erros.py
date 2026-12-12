@@ -133,6 +133,7 @@ class CodigosDaExportacaoTest(unittest.TestCase):
             exportar_caso.MUDOU: ('apuracao_inteira_mudou', {}),
             exportar_caso.NAO_MONTOU: ('apuracao_inteira_nao_montada', {}),
             'Campos inválidos no pedido da exportação da apuração.': ('apuracao_inteira_campos_invalidos', {}),
+            exportar_caso.SEM_VAGA: ('apuracao_inteira_sem_vaga', {'limite': exportar_caso.VAGAS}),
         }
         for mensagem, esperado in casos.items():
             with self.subTest(mensagem=mensagem[:50]):

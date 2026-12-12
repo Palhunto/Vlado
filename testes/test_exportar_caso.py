@@ -10,8 +10,10 @@ import io
 import os
 from pathlib import Path
 import shutil
+import socket
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -412,8 +414,46 @@ class LigacaoTest(Apuracao):
         self.sem(abrir(self.exportar()[1]), 'LIGACAO-SEGREDO', 'ligacao')
 
 
+class VagaTest(unittest.TestCase):
+    """B1 da Coruja no 20577e64: no máximo ``VAGAS`` exportações ao mesmo tempo nesta Mesa; a seguinte é recusada na hora."""
+
+    def test_a_terceira_e_recusada_na_hora_e_a_vaga_volta_tambem_depois_de_erro(self):
+        self.assertEqual(exportar_caso.VAGAS, 2)
+        with exportar_caso.vaga(), exportar_caso.vaga():
+            inicio = time.monotonic()
+            with self.assertRaises(ValueError) as erro, exportar_caso.vaga():
+                pass
+            self.assertLess(time.monotonic() - inicio, 0.5)  # não espera a vaga
+            self.assertEqual(str(erro.exception), exportar_caso.SEM_VAGA)
+        with self.assertRaises(RuntimeError), exportar_caso.vaga(), exportar_caso.vaga():
+            raise RuntimeError('a montagem caiu')
+        with exportar_caso.vaga(), exportar_caso.vaga():  # as duas voltaram
+            pass
+
+    def test_os_pedacos_sao_o_arquivo_inteiro_do_comeco_em_blocos(self):
+        conteudo = os.urandom(exportar_caso.BLOCO * 2 + 7)
+        with tempfile.TemporaryFile() as arquivo:
+            arquivo.write(conteudo)  # a posição fica no fim, como depois de montar
+            blocos = list(exportar_caso.pedacos(arquivo))
+        self.assertEqual([len(b) for b in blocos], [exportar_caso.BLOCO, exportar_caso.BLOCO, 7])
+        self.assertEqual(b''.join(blocos), conteudo)
+
+
 class RotaTest(cenario.DuasRedacoes):
     """Pelo servidor, com as duas redações: só o dono baixa, o ZIP sai inteiro e nada da outra redação entra."""
+
+    def vagas_de_volta(self):
+        """Espera o servidor terminar o pedido anterior (o cliente acaba de ler antes de ele registrar o envio e soltar a vaga) e confere
+        que as duas vagas voltaram: o teste seguinte não vê o fim do pedido deste."""
+        prazo = time.monotonic() + 10
+        while True:
+            tomadas = [exportar_caso._VAGAS.acquire(blocking=False) for _ in range(exportar_caso.VAGAS)]
+            for tomada in filter(None, tomadas):
+                exportar_caso._VAGAS.release()
+            if all(tomadas) or time.monotonic() > prazo:
+                break
+            time.sleep(0.02)
+        self.assertTrue(all(tomadas), 'a vaga não voltou')
 
     def test_so_o_dono_baixa_e_o_zip_sai_inteiro(self):
         criados, auditados, original = [], [], tempfile.TemporaryFile
@@ -449,6 +489,63 @@ class RotaTest(cenario.DuasRedacoes):
                     self.assertNotIn(str(sentinela).encode('utf-8'), conteudo)
         self.assertEqual({n for n in arquivos if n.startswith('conversas/')},
                          {f'conversas/{self.conversas[c]}.json' for c in self.conversas if c[1] == 'alpha'})
+        self.vagas_de_volta()
+
+    def test_sem_vaga_a_rota_recusa_na_hora_sem_montar_e_com_a_vaga_de_volta_baixa(self):
+        """B1 da Coruja no 20577e64: com as vagas tomadas, o dono ouve a recusa com a frase própria, e nenhum temporário é aberto."""
+        criados, original = [], tempfile.TemporaryFile
+
+        def temporario(*args, **kwargs):
+            criados.append(original(*args, **kwargs))
+            return criados[-1]
+        with mock.patch.object(rotas_downloads.tempfile, 'TemporaryFile', side_effect=temporario):
+            with exportar_caso.vaga(), exportar_caso.vaga():  # duas exportações em andamento
+                status, corpo, bruto = self.post('dono', 'apuracao-exportar-inteira', {'caso': 'alpha'})
+            self.assertEqual((status, corpo.get('erro'), corpo.get('codigo')), (400, exportar_caso.SEM_VAGA, 'apuracao_inteira_sem_vaga'))
+            self.assertEqual(criados, [])
+            status, _, bruto = self.post('dono', 'apuracao-exportar-inteira', {'caso': 'alpha'})
+        self.assertEqual((status, bruto[:2]), (200, b'PK'))
+        self.vagas_de_volta()
+
+    def test_o_cliente_que_para_de_ler_e_envio_interrompido_e_nao_falha_interna(self):
+        """R1 da Coruja no 20577e64: o envio vai pelo ``_send_pedacos``; o cliente que para de ler até o tempo do socket acabar fica
+        «interrompido» na auditoria, sem linha de falha interna no log, e o temporário fecha e a vaga volta."""
+        grande = self.root / 'casos' / 'alpha' / 'quadros' / 'grande.bin'
+        grande.parent.mkdir(parents=True, exist_ok=True)
+        grande.write_bytes(os.urandom(20 * 1024 * 1024))  # não comprime: o ZIP passa de 20 MB, mais do que cabe nos buffers
+        self.addCleanup(grande.unlink)
+        auditados, falhas, criados, original = [], [], [], tempfile.TemporaryFile
+
+        def temporario(*args, **kwargs):
+            criados.append(original(*args, **kwargs))
+            return criados[-1]
+
+        def auditar(handler, resultado, tamanho=None):
+            auditados.append((resultado, tamanho))
+        cookie, csrf = self.sessoes['dono']
+        corpo = json.dumps({'caso': 'alpha'}).encode()
+        cabecalhos = {'Content-Type': 'application/json', 'Cookie': cookie, 'X-Session-Token': csrf, 'Origin': cenario.ORIGEM}
+        pedido = ('POST /api/apuracao-exportar-inteira HTTP/1.1\r\nHost: vlado.test\r\n'
+                  + ''.join(f'{k}: {v}\r\n' for k, v in cabecalhos.items()) + f'Content-Length: {len(corpo)}\r\n\r\n').encode() + corpo
+        with mock.patch.object(interface_pesquisa.Handler, 'timeout', 1), \
+                mock.patch.object(rotas_downloads.tempfile, 'TemporaryFile', side_effect=temporario), \
+                mock.patch.object(interface_pesquisa.Handler, '_auditar_download', auditar), \
+                mock.patch.object(interface_pesquisa, 'falha_interna', side_effect=lambda op, exc: falhas.append((op, type(exc).__name__)) or 'ref'):
+            with socket.socket() as cliente:
+                cliente.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+                cliente.settimeout(30)
+                cliente.connect(('127.0.0.1', self.server.server_port))
+                cliente.sendall(pedido)
+                self.assertTrue(cliente.recv(600).startswith(b'HTTP/1.'))
+                prazo = time.monotonic() + 30  # o cliente não lê mais nada
+                while time.monotonic() < prazo and not (auditados and all(a.closed for a in criados)):
+                    time.sleep(0.05)
+        self.assertEqual(falhas, [])
+        self.assertEqual(len(auditados), 1, auditados)
+        self.assertEqual(auditados[0][0], 'interrompido')
+        self.assertLess(auditados[0][1], 20 * 1024 * 1024)
+        self.assertTrue(criados and all(a.closed for a in criados))
+        self.vagas_de_volta()
 
     def test_os_outros_papeis_e_a_outra_redacao_sao_recusados(self):
         for quem in ('editor', 'reporter', 'leitor', 'convidado', 'dono_b', 'reporter_b'):

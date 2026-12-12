@@ -14,14 +14,17 @@ pare cadastro, gestão, lixeira e tudo que passa por ``executar``.
   dentro dela. O envio corre fora.
 - ``apuracao-exportar-inteira`` (PROD-08, ``exportar_caso``): o ZIP da apuração inteira é montado
   num arquivo temporário em disco sob a trava **compartilhada** (só lê; pode levar segundos: as
-  outras leituras seguem, a gestão e o cadastro esperam) e enviado fora dela, em blocos, sem
-  passar inteiro pela memória. O temporário some ao fechar, entregue ou não.
+  outras leituras seguem, a gestão e o cadastro esperam) e enviado fora dela, em blocos, pelo
+  ``_send_pedacos`` (o cliente que para de ler é envio interrompido, não falha interna; R1 da
+  Coruja no 20577e64). O temporário some ao fechar, entregue ou não. No máximo
+  ``exportar_caso.VAGAS`` ao mesmo tempo, da montagem ao fim do envio (B1 da Coruja no 20577e64).
 
 Ler dentro da trava garante que a exclusão definitiva (que corre na mesma trava) não apaga nem
 troca o arquivo entre a validação e a leitura.
 """
 from __future__ import annotations
 
+import os
 import tempfile
 
 from comum import dentro, pedido
@@ -87,12 +90,13 @@ class RotasDownloads:
         elif operation == INTEIRA:
             if not isinstance(data, dict) or set(data) - {'caso'}:
                 raise ValueError('Campos inválidos no pedido da exportação da apuração.')
-            with tempfile.TemporaryFile() as arquivo:  # em disco (TMPDIR; no contêiner, o volume tmp_vlado), apagado ao fechar
+            # A vaga antes do temporário e até o fim do envio: sem vaga, a recusa sai na hora, sem disco nem trava (B1 da Coruja no 20577e64).
+            with exportar_caso.vaga(), tempfile.TemporaryFile() as arquivo:  # em disco (TMPDIR; no contêiner, o volume tmp_vlado), apagado ao fechar
                 with self.server.cadastro_lock.leitura(), pedido():
                     caso = _caso(self.server.root, data.get('caso'), principal['casos'])
                     nome = exportar_caso.montar(self.server.root, caso, arquivo)['nome']
-                arquivo.seek(0)
-                self._send(200, arquivo, 'application/zip', {'Content-Disposition': f'attachment; filename="{nome}"'})
+                self._send_pedacos(200, exportar_caso.pedacos(arquivo), os.fstat(arquivo.fileno()).st_size, 'application/zip',
+                                   {'Content-Disposition': f'attachment; filename="{nome}"'})
         else:
             raise ValueError('Operação de arquivo desconhecida.')
 

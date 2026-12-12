@@ -309,6 +309,7 @@ window.VLADO_I18N_EN_DOSSIE = {
     apuracao_inteira_grande_demais: "The whole investigation would go over {limite} MB and cannot be downloaded here. Ask the Vlado administrator for a full copy (they use the backup, backup.py).",
     apuracao_inteira_mudou: "The investigation changed during the export. Export again; nothing was delivered.",
     apuracao_inteira_nao_montada: "The export could not be built (a file of the investigation did not open, or the server disk is full). Nothing was delivered; try again or talk to the administrator.",
-    apuracao_inteira_campos_invalidos: "Invalid fields in the request to export the investigation."
+    apuracao_inteira_campos_invalidos: "Invalid fields in the request to export the investigation.",
+    apuracao_inteira_sem_vaga: "There are already {limite} exports of the whole investigation in progress on this Mesa: wait for one to finish and try again. Nothing was built or delivered."
   }
 };

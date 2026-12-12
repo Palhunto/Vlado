@@ -25,6 +25,10 @@ exemplo e os arquivos de apoio (travas, temporários, cópias de fecho, quarente
 do cliente; nenhuma ligação é seguida. A rodada que não estava concluída quando a trava foi pega não entra (a pergunta dela fica na
 conversa); a que recomeça durante a exportação, também não.
 
+Vagas (B1 da Coruja no 20577e64): no máximo ``VAGAS`` exportações ao mesmo tempo nesta Mesa, da montagem ao fim do envio (cada uma tem
+um temporário de até 512 MB no disco do servidor e segura a trava de leitura enquanto monta); a seguinte é recusada na hora, com
+``SEM_VAGA``, antes de abrir o temporário. A vaga é da instalação (um processo), não de quem pede.
+
 Tamanho: até ``dossie_pacote.LIMITE_DO_PACOTE`` (512 MB de conteúdo); acima disso, recusa (a cópia completa é do administrador, com
 ``backup.py``). O ZIP é montado no arquivo aberto que quem chama passa (temporário, em disco), um arquivo da apuração por vez; os já
 comprimidos não são comprimidos de novo. Determinístico como o pacote do dossiê: datas fixas, ordem fixa (os mesmos arquivos e a mesma
@@ -33,6 +37,7 @@ trava. Só lê: nada se grava na instalação. Sem modelo e sem rede.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import itertools
@@ -40,6 +45,7 @@ import json
 import os
 from pathlib import Path
 import re
+import threading
 import zipfile
 
 import apuracao
@@ -55,6 +61,8 @@ import lixeira
 FORMATO = 1
 LIMITE = dossie_pacote.LIMITE_DO_PACOTE
 BLOCO = 1024 * 1024
+VAGAS = 2  # exportações ao mesmo tempo nesta Mesa (B1 da Coruja no 20577e64): no pior caso, 2 temporários de 512 MB no disco do servidor
+_VAGAS = threading.BoundedSemaphore(VAGAS)
 COMO_CONFERIR, HASHES, MANIFESTO, CADERNO = 'COMO_CONFERIR.txt', 'hashes.txt', 'manifesto_da_exportacao.json', 'leitura/caderno.md'
 # Na pasta da apuração, o que entra (pastas e arquivos de primeiro nível). ``dossies`` entra à parte: só o que ainda se entrega.
 ENTRADAS = frozenset({'apuracao', 'caderno', 'cadastros', 'diligencias', 'fontes_web', 'lai', 'livro', 'manifesto.json',
@@ -78,6 +86,8 @@ NAO_CONCLUIDA = ('A rodada não estava concluída quando a exportação começou
                  'entra. A pergunta dela, se ela é de uma conversa, está no arquivo da conversa.')
 RECOMECOU = 'A rodada recomeçou durante a exportação: não entra pela metade. Exporte de novo quando ela terminar.'
 CONVERSA_ILEGIVEL = 'Esta conversa não se lê: ela não entra.'
+SEM_VAGA = (f'Já há {VAGAS} exportações da apuração inteira em andamento nesta Mesa: espere uma terminar e tente de novo. Nada foi '
+            'montado nem entregue.')
 SEM_APURACAO = ('Conversas antigas da instalação que não se leem e, por isso, não dizem de que apuração são: se alguma era desta, '
                 'ela não entra.')
 SEMPRE_DE_FORA = (
@@ -89,6 +99,25 @@ SEMPRE_DE_FORA = (
     'A rodada que não estava concluída quando a exportação começou (a pergunta dela fica na conversa).',
     'Arquivos de apoio do servidor: travas, temporários e cópias internas.',
 )
+
+
+@contextmanager
+def vaga():
+    """Uma das ``VAGAS``, do começo da montagem ao fim do envio, ou ``ValueError`` com ``SEM_VAGA`` na hora (sem esperar). Volta ao
+    sair, também por erro ou interrupção."""
+    if not _VAGAS.acquire(blocking=False):
+        raise ValueError(SEM_VAGA)
+    try:
+        yield
+    finally:
+        _VAGAS.release()
+
+
+def pedacos(arquivo):
+    """O ZIP montado em ``arquivo``, do começo, em blocos de ``BLOCO``: o envio (``_send_pedacos``) nunca o lê inteiro para a memória."""
+    arquivo.seek(0)
+    while bloco := arquivo.read(BLOCO):
+        yield bloco
 
 
 def montar(root, caso: str, destino, *, agora: datetime | None = None) -> dict:
