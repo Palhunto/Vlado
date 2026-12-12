@@ -190,3 +190,11 @@ test('«Último» aparece e se atualiza quando uma geração sai, sem reabrir o 
   assert.equal(d.querySelector('.dossie-ultimo').hidden, false);
   assert.equal(texto(d.querySelector('.dossie-ultimo')), 'Último: interno, 29/11, 12h00, por Ana Lima');
 });
+
+// Os botões de opção «Interno» e «Para entrega» são os da casa (como .nova-opcao): em linha com o texto, 20 px e na cor de acento; a regra geral de `label` é em coluna e peso 600.
+test('os botões de opção das duas versões ficam ao lado do texto, no tamanho e na cor dos outros da Mesa (QA final, E)', () => {
+  const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'interface', 'dossie.css'), 'utf8');
+  const regra = seletor => (new RegExp(`^\\${seletor}\\{([^}]*)\\}`, 'm').exec(css)?.[1] || '').split(';');
+  for (const d of ['flex-direction:row', 'align-items:flex-start', 'font-weight:400', 'min-height:44px']) assert.ok(regra('.dossie-opcao').includes(d), d);
+  for (const d of ['flex:none', 'width:var(--espaco-5)', 'height:var(--espaco-5)', 'min-height:0', 'accent-color:var(--theme-accent)']) assert.ok(regra('.dossie-opcao input').includes(d), d);
+});
