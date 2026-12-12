@@ -7,7 +7,7 @@ import json
 import re
 
 import comum
-from comum import dentro, escrever_json, ler_json, sha256
+from comum import dentro, escrever_json, ler_json, pedido, sha256
 from cadastrar_documentos import _atomico, _bytes
 from registros_achados import (publicar, carregar, validar, COM_BRIEFING, LIMITE_NA_RECUSA, TITULOS_FORA_DO_BRIEFING,
                                citado_na_lista, recibo, secao_fora_do_briefing,
@@ -739,13 +739,20 @@ class Fluxo:
             if sha256(dentro(self.run, artifact['arquivo'])) != artifact['sha256']:
                 raise ValueError('Artefato de etapa ausente ou com hash divergente.')
         case, run = self.meta['caso'], self.meta['rodada']
-        # Load/validate canonical revisions again before indexing or exposing completion.
-        saved, manifest = carregar(self.root, case, run, self.data['revisao'])
+        # Load/validate canonical revisions again before indexing or exposing completion. Each validation is its own
+        # request scope (comum.pedido), a new one each time, as in registros_achados.publicar: inside it the round's
+        # inputs, its index and each evidence are checked once, and not once per evidence and per revision of the
+        # chain (13 documents and 480 evidences took about 470 s to publish that way); between validations nothing is
+        # kept, so each one still checks from scratch, as before. indice_achados.construir re-checks in a new one too.
+        with pedido(novo=True):
+            saved, manifest = carregar(self.root, case, run, self.data['revisao'])
         if saved != self.data:
             raise ValueError('Revisão publicada diverge do fluxo.')
         if not (self.run / 'saidas/achados/indices/g1').exists():
-            indice_achados.construir(self.root, case, run, self.data['revisao'], 'g1')
-        verified = indice_achados.verificar(self.root, case, run, self.data['revisao'], 'g1')
+            with pedido(novo=True):
+                indice_achados.construir(self.root, case, run, self.data['revisao'], 'g1')
+        with pedido(novo=True):
+            verified = indice_achados.verificar(self.root, case, run, self.data['revisao'], 'g1')
         self.publication = {'caso': case, 'rodada': run, 'revisao': self.data['revisao'],
             'geracao': 'g1', 'achados': verified['achados'], 'estado': 'verificado',
             'registros_sha256': manifest['registros_sha256']}
