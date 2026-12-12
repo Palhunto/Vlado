@@ -2,15 +2,15 @@
  "atualizado_em_utc": "2026-11-29T15:00:00+00:00",
  "chave": "be313ef8d70a4f5ab4b13e98d1031ada9d8735cc55f421c1e7ab25b24600310a",
  "em_utc": "2026-11-29T15:00:00+00:00",
- "id": "Wdfc3c3a33c2045e694b0d1c302a3c0cb",
+ "id": "W29c9072f93544d7ba833e8f68dd7e7b1",
  "motivo": "É o telefone da assessoria, público.",
  "origem": "automatica",
  "origem_autoria": "humana_autenticada_pela_conta_da_mesa",
  "por": "Ana Lima",
  "rotulo": "telefone",
- "sha256": "be220ed057c7f58212f682d490fec679e4cedb41d6f3d59057408e697d0a94de",
+ "sha256": "50ecf2c983b9de6480d6232af5a1033768d70c098ef7e577f9390d2aed0c40a7",
  "situacao": "revertida",
  "termo": null,
- "texto_id": "Ca42bce9e72c0406f8fdb93933aa9e95b",
+ "texto_id": "C8286ab0829724f799b05da399989d075",
  "tipo": "telefone"
 }

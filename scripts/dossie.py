@@ -127,14 +127,36 @@ def _caso_de_exemplo(root, case) -> bool:
         return False
 
 
+# C1 da segunda passada da Tranca: a evidência que não se resolve leva um motivo fechado, nunca o texto da exceção. Esse texto pode trazer o
+# caminho interno, com o id da apuração, e o nome do arquivo de um documento de fonte protegida, e o dossiê é feito para sair da redação.
+# Só as frases fixas de ``evidencias`` e da lixeira, que não têm caminho nem nome, ganham motivo próprio; qualquer outra vira o genérico.
+INDISPONIVEL = {'na_lixeira': 'A rodada de onde ela vem está na lixeira.',
+                'original_mudou': 'O original mudou desde o vínculo.',
+                'fonte_ausente': 'A fonte não está mais nesta apuração (rodada, revisão, registro ou original).',
+                'nao_se_resolve': 'A fonte de origem não se resolve mais.'}  # o PDF põe antes «Evidência indisponível:»
+_MOTIVO_DA_FRASE = {'Este item está na lixeira. Restaure-o em Gerenciar para continuar.': 'na_lixeira',
+                    'O original da evidência mudou desde o vínculo.': 'original_mudou',
+                    'Fonte da evidência ausente nesta apuração (rodada, revisão, registro ou original).': 'fonte_ausente'}
+
+
+def motivo_da_indisponibilidade(erro) -> str:
+    """O código fechado (chave de ``INDISPONIVEL``) do erro com que o vínculo não se resolveu."""
+    return _MOTIVO_DA_FRASE.get(erro, 'nao_se_resolve') if isinstance(erro, str) else 'nao_se_resolve'
+
+
 def _evidencia(root, case, vinculo: dict, contexto: dict, claim_id=None) -> dict:
-    """Uma evidência ligada à afirmação, com tudo o que o dossiê mostra dela. A que não se resolve mais continua listada, com o motivo."""
+    """Uma evidência ligada à afirmação, com tudo o que o dossiê mostra dela. A que não se resolve mais continua listada, com o motivo
+    fechado e a marca de documento protegido (a versão de entrega a trata como protegida)."""
     docs, recebimentos, origens_por_doc = contexto['documentos'], contexto['recebimentos'], contexto['origens']
     base = {'papel': vinculo.get('papel'), 'suporte': vinculo.get('suporte'), 'natureza': vinculo.get('natureza'),
             'forca': FORCA_DA_EVIDENCIA.get(vinculo.get('natureza')), 'justificativa': vinculo.get('justificativa'),
             'documento_id': vinculo.get('documento_id'), 'estado': vinculo.get('estado')}
     if vinculo.get('estado') != 'conferida' or not vinculo.get('evidencia'):
-        return {**base, 'disponivel': False, 'erro': vinculo.get('erro') or 'Evidência indisponível: a fonte de origem não se resolve mais.'}
+        motivo = motivo_da_indisponibilidade(vinculo.get('erro'))
+        if contexto.get('indisponiveis') is not None:  # o texto cru vai ao log de quem gera (dossies._gerar), nunca ao modelo
+            contexto['indisponiveis'].append((vinculo.get('documento_id'), vinculo.get('erro')))
+        return {**base, 'disponivel': False, 'motivo': motivo, 'erro': INDISPONIVEL[motivo],
+                'documento_protegido': vinculo.get('documento_id') in contexto['protegidos']}
     evidencia = vinculo['evidencia']
     doc = docs.get(vinculo['documento_id']) or {}
     origem = origens_por_doc.get(vinculo['documento_id'])
@@ -248,7 +270,7 @@ def _contexto(root, case, manifesto, *, com_documentos=True) -> dict:
 
 
 def verificar_originais(root, case, documentos_citados: set[str]) -> None:
-    """R-DOS-4: recalcula o hash de cada original citado. Se algum não bate com o do cadastro, o dossiê não é gerado."""
+    """R-DOS-4: recalcula o hash de cada original citado. Se algum não bate com o do cadastro, ou sumiu, o dossiê não é gerado."""
     origem, _ = caderno.contexto(root, case)
     cache = {}
     for identificador in sorted(documentos_citados):
@@ -257,14 +279,15 @@ def verificar_originais(root, case, documentos_citados: set[str]) -> None:
             continue  # captura web: o hash dela é conferido pelo modo de fontes web
         try:
             caderno._original(root, origem, identificador, doc['sha256'], cache)
-        except ValueError as exc:
+        except (ValueError, OSError) as exc:  # o que sumiu também: a mesma recusa, não um erro interno
             raise ValueError(f'O dossiê não foi gerado: o original de {identificador} não é mais o arquivo recebido. '
                              'Avise o dono da redação.') from exc
 
 
-def montar(root, case, texto_id, *, conferir_hashes=False, agora: datetime | None = None) -> dict:
+def montar(root, case, texto_id, *, conferir_hashes=False, agora: datetime | None = None, indisponiveis: list | None = None) -> dict:
     """O modelo do dossiê (versão interna) do texto ``texto_id`` da apuração. ``conferir_hashes``: recalcula o hash dos originais citados
-    antes (a geração do pacote o liga; o resumo, que só conta, não)."""
+    antes (a geração do pacote o liga; o resumo, que só conta, não). ``indisponiveis``: lista que recebe ``(documento_id, erro cru)`` de cada
+    evidência que não se resolve, para o log de quem gera; o modelo só leva o motivo fechado."""
     agora = agora or datetime.now(timezone.utc)
     registro = redacao.detalhe(root, case, texto_id)
     visao = redacao.conferencia(root, case, texto_id)
@@ -272,6 +295,7 @@ def montar(root, case, texto_id, *, conferir_hashes=False, agora: datetime | Non
     manifesto = origem['manifesto']
     contexto = _contexto(root, case, manifesto)
     contexto['ligacoes'] = _ligacoes(registro['historico'])
+    contexto['indisponiveis'] = indisponiveis
     publicado = next((p for p in publicacao.COLECAO.listar(root, case) if not p['divergente'] and p['estado']['texto_id'] == texto_id), None)
     estado_pub = publicado['estado'] if publicado else None
     por_afirmacao_publicada = {v['afirmacao_id']: v for v in estado_pub['vinculos']} if estado_pub else {}

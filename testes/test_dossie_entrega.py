@@ -97,6 +97,60 @@ class TarjasTest(unittest.TestCase):
         self.assertEqual(anexo['por_tipo'], {'marcada pelo editor': 2})
         self.assertEqual([(r['tipo'], r['motivo'], r['revertida_por']) for r in anexo['revertidas']], [('email', 'E-mail institucional público.', 'Eda Editora')])
 
+    @staticmethod
+    def editor(*termos):
+        return [{'origem': 'editor', 'tipo': 'editor', 'termo': t, 'situacao': 'tarjada', 'motivo': None, 'chave': dossie_tarjas.chave_de('editor', t)}
+                for t in termos]
+
+    def tarjar(self, textos, *termos):
+        """Os ``textos`` numa afirmação de um modelo mínimo, tarjados com os ``termos`` do editor: ``(textos tarjados, anexo E)``."""
+        modelo = {'afirmacoes': [{'identificador': 'AF-sintetico-1', 'textos': list(textos)}], 'cabecalho': {}, 'anexos': {}}
+        saida, anexo = dossie_tarjas.aplicar(modelo, self.editor(*termos))
+        return saida['afirmacoes'][0]['textos'], anexo
+
+    def test_o_termo_do_editor_casa_com_o_nome_escrito_de_outro_modo(self):
+        """C5 da segunda passada da Tranca, com os casos da sonda dela (nomes fictícios): antes, cinco destes saíam com o nome, e nada avisava."""
+        import unicodedata
+        nome = 'João Exemplo Fictício'
+        casos = {'igual': (nome, nome), 'maiúsculas': (nome, nome.upper()), 'espaços e quebra de linha': (nome, 'João  Exemplo\nFictício'),
+                 'espaço que não quebra': (nome, 'João\u00a0Exemplo Fictício'), 'acentos decompostos (NFD)': (nome, unicodedata.normalize('NFD', nome)),
+                 'hífen na quebra de linha': (nome, 'João Exem-\nplo Fictício'), 'quebra de linha sem hífen': (nome, 'João Exem\nplo Fictício'),
+                 'hífen invisível': (nome, 'João Exem\u00adplo Fictício'), 'espaço de largura zero': (nome, 'João\u200b Exemplo Fictício'),
+                 'ligadura fi do PDF': ('Josefina Exemplo', 'Jose\ufb01na Exemplo'), 'o termo com acento decomposto': (unicodedata.normalize('NFD', nome), nome)}
+        # NFKC além da diferença de caixa: letras de largura total (fonte asiática no PDF), que o casefold sozinho não iguala (a ligadura fi ele iguala)
+        casos['letras de largura total'] = (nome, ''.join(chr(ord(c) + 0xFEE0) if c.isascii() and c.isalpha() else c for c in nome))
+        for caso, (termo, escrito) in casos.items():
+            with self.subTest(caso):
+                textos, anexo = self.tarjar([f'Segundo {escrito}, o contrato foi assinado.'], termo)
+                self.assertEqual(textos, ['Segundo [tarja: marcada pelo editor], o contrato foi assinado.'])
+                self.assertEqual(anexo['por_tipo'], {'marcada pelo editor': 1})
+
+    def test_o_texto_fora_do_termo_sai_byte_a_byte_como_estava(self):
+        """A forma normalizada serve só para achar: o que não é o termo não muda (nem a forma decomposta, nem os invisíveis)."""
+        import unicodedata
+        textos = [unicodedata.normalize('NFD', 'Ação de improbidade na secretaria'), '\ufb01scalização\u200b do contrato', 'Exem-\nplo de outra coisa',
+                  unicodedata.normalize('NFD', 'Antes, João Exemplo Fictício; depois, a ação.')]
+        tarjados, _ = self.tarjar(textos, 'João Exemplo Fictício')
+        self.assertEqual(tarjados[:3], textos[:3])
+        self.assertEqual(tarjados[3], unicodedata.normalize('NFD', 'Antes, ') + '[tarja: marcada pelo editor]' + unicodedata.normalize('NFD', '; depois, a ação.'))
+        # «ß» vira «ss» sem a diferença de caixa: a forma de busca fica mais longa que o texto, e o trecho tarjado ainda é o do nome
+        tarjados, _ = self.tarjar(['Na Straße Nova, João Exemplo Fictício falou.'], 'João Exemplo Fictício')
+        self.assertEqual(tarjados, ['Na Straße Nova, [tarja: marcada pelo editor] falou.'])
+
+    def test_um_termo_nao_casa_no_rotulo_de_outra_tarja_e_o_mais_longo_cobre_o_contido(self):
+        """Os termos são achados todos no texto de entrada: «editor» não tarja o rótulo «[tarja: marcada pelo editor]», e «Ana Lima» cobre o «Lima»
+        de dentro dele, que não conta de novo."""
+        textos, anexo = self.tarjar(['Ana Lima falou com o editor. Lima confirmou.'], 'Lima', 'editor', 'Ana Lima')
+        self.assertEqual(textos, ['[tarja: marcada pelo editor] falou com o [tarja: marcada pelo editor]. [tarja: marcada pelo editor] confirmou.'])
+        self.assertEqual(anexo['por_tipo'], {'marcada pelo editor': 3})
+
+    def test_ocorrencias_de_cada_termo_do_editor_contam_cada_um_por_si_e_zero_quando_nao_aparece(self):
+        modelo = {'afirmacoes': [{'identificador': 'AF-1', 'texto': 'Ana Lima falou. Lima confirmou.', 'sha256': 'Lima Lima'}],
+                  'cabecalho': {'t': 'JOSE\ufb01NA'}, 'anexos': {}}
+        termos = ('Lima', 'Ana Lima', 'Josefina', 'Beltrano Sicrano')
+        contagem = dossie_tarjas.ocorrencias_do_editor(modelo, self.editor(*termos))
+        self.assertEqual([contagem[dossie_tarjas.chave_de('editor', t)] for t in termos], [2, 1, 1, 0], 'hashes e caminhos não contam')
+
 
 class Entrega(Base):
     def setUp(self):
@@ -270,6 +324,21 @@ class GeracaoDaEntregaTest(Entrega):
         self.assertEqual((outra['numero'], outra['id'] != primeira['id']), (2, True))
         self.assertEqual([g['id'] for g in dossies.listar(self.root, 'alpha', self.record['id'], 'entrega')['geracoes']], [outra['id'], primeira['id']])
 
+    def test_c11_o_id_de_uma_entrega_pedido_como_versao_interna_e_recusado_sem_devolver_a_entrega(self):
+        """C11 da segunda passada da Tranca: a versão interna é de quem trabalha na apuração; a entrega e a lista delas, só do dono e do editor.
+        Repetir como interna o requisicao_id de uma entrega devolvia o registro dela (para quem vai, hashes, contagens). O contrário também recusa."""
+        rid = uuid.uuid4().hex
+        entrega = self.entrega(requisicao_id=rid)
+        corpo = {'caso': 'alpha', 'requisicao_id': rid, 'autor': 'x', 'texto_id': self.record['id']}
+        with self.assertRaisesRegex(ValueError, r'^Identidade de salvamento inválida\.$'):
+            dossies.gerar_interno(self.root, corpo, CONTA, AGORA, recortador=None)
+        self.assertEqual(dossies.listar(self.root, 'alpha', None, 'interno')['total'], 0)
+        self.assertEqual(self.entrega(requisicao_id=rid)['id'], entrega['id'], 'a mesma tentativa de entrega segue devolvendo a entrega')
+        interno = dossies.gerar_interno(self.root, {**corpo, 'requisicao_id': uuid.uuid4().hex}, CONTA, AGORA, recortador=None)
+        with self.assertRaisesRegex(ValueError, r'^Identidade de salvamento inválida\.$'):
+            self.entrega(requisicao_id=interno['id'][1:])
+        self.assertEqual(dossies.listar(self.root, 'alpha', None, 'entrega')['total'], 1)
+
     def test_a_entrega_e_o_interno_ficam_em_listas_e_downloads_separados(self):
         entrega = self.entrega()
         interno = dossies.gerar_interno(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'texto_id': self.record['id']}, CONTA, AGORA,
@@ -385,6 +454,14 @@ class DecisoesDasTarjasTest(Entrega):
         with self.assertRaisesRegex(ValueError, 'já está tarjado'):
             self.tarja(acao='marcar', termo='mariana souza')
 
+    def test_a_lista_diz_quantas_vezes_cada_termo_do_editor_aparece_e_zero_quando_nao_aparece(self):
+        """C5: o termo que não aparece no texto não tarja nada; a lista diz 0 e a tela avisa (o nome pode estar escrito de outro modo)."""
+        self.tarja(acao='marcar', termo='Mariana Souza')
+        self.tarja(acao='marcar', termo='Beltrano Sicrano')
+        vezes = {e['termo']: e['ocorrencias'] for e in self.lista()['do_editor']}
+        self.assertGreaterEqual(vezes.pop('Mariana Souza'), 1)
+        self.assertEqual(vezes, {'Beltrano Sicrano': 0})
+
     def test_desfazer_uma_automatica_exige_motivo_e_fica_no_anexo_e_ela_pode_voltar(self):
         chave = next(a['chave'] for a in self.lista()['automaticas'] if a['tipo'] == 'email')
         with self.assertRaisesRegex(ValueError, 'motivo'):
@@ -449,6 +526,113 @@ class RetiradaDaEntregaTest(Entrega):
         with self.assertRaisesRegex(ValueError, 'passou a ser fonte protegida'):
             dossies.arquivo(self.root, 'alpha', g['id'], 'pacote', 'entrega')
         self.assertTrue(dossies.listar(self.root, 'alpha', None, 'entrega')['geracoes'][0]['retirada'])
+
+
+class EvidenciaIndisponivelDeFonteProtegidaTest(Entrega):
+    """C1 da segunda passada da Tranca, pelo fluxo: D001 é fonte protegida e a cópia congelada dele some da rodada (antivírus, disco,
+    restauração parcial). A conferência da rodada para dizendo o caminho do arquivo, que termina no nome com que ele chegou, e as
+    evidências da rodada ficam indisponíveis. Nem o JSON nem o PDF das duas versões levam esse nome ou o caminho interno."""
+
+    def setUp(self):
+        super().setUp()
+        self.publicar()
+        do_manifesto = caderno.contexto(self.root, 'alpha')[0]['manifesto']['documentos'][0]
+        self.arquivo, self.recebido = Path(do_manifesto['arquivo']).name, do_manifesto['nome_recebido']
+        self.assertEqual((do_manifesto['id'], self.arquivo), ('D001', f'D001_{self.recebido}'))
+
+    def proteger(self):
+        doc = caderno.documentos(self.root, 'alpha')['documentos'][0]
+        origens.registrar(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'documento_id': 'D001',
+                                      'documento_sha256': doc['sha256'], 'tipo': 'fonte_protegida'}, CONTA)
+
+    def tirar_a_copia_congelada(self):
+        copias = [p for p in (self.root / 'execucoes' / 'alpha').rglob(self.arquivo) if p.is_file()]
+        self.assertTrue(copias)
+        for copia in copias:
+            copia.unlink()
+
+    def justificar_as_duas(self, motivo='Documento recebido de fonte protegida.'):
+        for indice in (0, 1):  # sem evidência disponível, as duas ficam sem suporte: a justificativa de fonte protegida libera a entrega
+            self.record = redacao.justificar(self.root, self.base(id=self.record['id'], anterior_sha256=self.record['sha256'],
+                                                                  afirmacao_id=self.record['estado']['afirmacoes'][indice]['id'],
+                                                                  justificativa={'tipo': 'fonte_protegida', 'motivo': motivo}), CONTA)
+
+    def interno(self):
+        return dossies.gerar_interno(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'texto_id': self.record['id']},
+                                     CONTA, AGORA)
+
+    def arquivos(self, g, versao):
+        j = dossies.arquivo(self.root, 'alpha', g['id'], 'json', versao)[0].decode('utf-8')
+        return j, limpo(texto_do_pdf(dossies.arquivo(self.root, 'alpha', g['id'], 'pdf', versao)[0]))
+
+    def sem_nome_nem_caminho(self, j, pdf):
+        for proibido in (self.arquivo, self.recebido, 'casos/', 'cadastros/', 'entradas/'):
+            self.assertNotIn(proibido, j)
+            self.assertNotIn(limpo(proibido), pdf)
+
+    def evidencias(self, j):
+        return [e for a in json.loads(j)['afirmacoes'] for e in a['evidencias']]
+
+    def test_a_versao_interna_lista_a_evidencia_com_motivo_fechado_e_o_texto_cru_vai_ao_log_sem_o_nome(self):
+        self.proteger()
+        self.tirar_a_copia_congelada()
+        with self.assertLogs('vlado.dossies', 'WARNING') as registro:
+            g = self.interno()
+        j, pdf = self.arquivos(g, 'interno')
+        self.sem_nome_nem_caminho(j, pdf)
+        self.assertEqual({(e['documento_id'], e['disponivel'], e['motivo'], e['erro'], e['documento_protegido']) for e in self.evidencias(j)},
+                         {('D001', False, 'nao_se_resolve', dossie.INDISPONIVEL['nao_se_resolve'], True)})
+        self.assertIn(limpo('Evidência indisponível: ' + dossie.INDISPONIVEL['nao_se_resolve']), pdf)
+        self.assertIn(limpo('Documento de fonte protegida D001'), pdf)
+        log = '\n'.join(registro.output)
+        self.assertIn('Arquivo nao congelado', log)  # quem opera vê o motivo cru, com o nome do arquivo trocado pelo id do documento
+        self.assertNotIn(self.recebido, log)
+
+    def test_a_versao_de_entrega_trata_a_evidencia_indisponivel_como_protegida(self):
+        self.proteger()
+        self.tirar_a_copia_congelada()
+        self.justificar_as_duas()
+        j, pdf = self.arquivos(self.entrega(), 'entrega')
+        self.sem_nome_nem_caminho(j, pdf)
+        evidencias = self.evidencias(j)
+        self.assertEqual(len(evidencias), 2)
+        for e in evidencias:
+            self.assertEqual(set(e), set(dossie_entrega.CAMPOS_DA_INDISPONIVEL_PROTEGIDA) | {'motivo', 'erro'})
+            self.assertEqual((e['documento_id'], e['motivo'], e['erro']), ('D001', 'fonte_protegida', dossie_entrega.INDISPONIVEL_PROTEGIDA))
+        self.assertIn(limpo(dossie_entrega.INDISPONIVEL_PROTEGIDA), pdf)
+
+    def test_o_nome_do_arquivo_escrito_numa_justificativa_sai_trocado_nos_arquivos_do_dossie(self):
+        """Em reforço: os arquivos do dossiê passam por ``fonte_protegida.ocultar``, como as respostas do servidor."""
+        self.proteger()
+        self.tirar_a_copia_congelada()
+        self.justificar_as_duas(motivo=f'Chegou como {self.arquivo}, de quem pediu sigilo.')
+        for g, versao in ((self.interno(), 'interno'), (self.entrega(), 'entrega')):
+            with self.subTest(versao=versao):
+                j, pdf = self.arquivos(g, versao)
+                self.sem_nome_nem_caminho(j, pdf)
+                self.assertIn('Chegou como D001, de quem pediu sigilo.', j)
+                self.assertIn(limpo('Chegou como D001, de quem pediu sigilo.'), pdf)
+
+    def test_a_geracao_que_cita_o_documento_so_por_evidencia_indisponivel_e_retirada_quando_ele_vira_protegido(self):
+        self.tirar_a_copia_congelada()
+        g = self.interno()
+        self.assertEqual(g['documentos_expostos'], ['D001'])
+        self.proteger()
+        with self.assertRaisesRegex(ValueError, 'passou a ser fonte protegida'):
+            dossies.arquivo(self.root, 'alpha', g['id'], 'json', 'interno')
+        self.assertTrue(dossies.detalhe(self.root, 'alpha', g['id'])['retirada'])
+
+    def test_so_as_frases_fixas_ganham_motivo_proprio_e_qualquer_outro_texto_vira_o_generico(self):
+        import evidencias
+        import lixeira
+        fontes = Path(evidencias.__file__).read_text(encoding='utf-8') + Path(lixeira.__file__).read_text(encoding='utf-8')
+        for frase, motivo in dossie._MOTIVO_DA_FRASE.items():
+            self.assertIn(frase, fontes)  # a frase ainda é a que esses módulos levantam
+            self.assertEqual(dossie.motivo_da_indisponibilidade(frase), motivo)
+            self.assertIn(motivo, dossie.INDISPONIVEL)
+        for cru in (f'Arquivo nao congelado, ausente ou hash divergente: entradas/casos/alpha/originais/0001/{self.arquivo}',
+                    'Fonte/artefato indisponível ou hash divergente: x', '', None, 42):
+            self.assertEqual(dossie.motivo_da_indisponibilidade(cru), 'nao_se_resolve')
 
 
 if __name__ == '__main__':

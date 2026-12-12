@@ -1,0 +1,64 @@
+{
+ "automaticas": [
+  {
+   "chave": "be313ef8d70a4f5ab4b13e98d1031ada9d8735cc55f421c1e7ab25b24600310a",
+   "decidida_por": "Ana Lima",
+   "exemplo": "(11) 98765-4321",
+   "motivo": "É o telefone da assessoria, público.",
+   "ocorrencias": 4,
+   "onde": [
+    "AF-alpha-01",
+    "anexos"
+   ],
+   "rotulo": "telefone",
+   "situacao": "revertida",
+   "tipo": "telefone"
+  }
+ ],
+ "aviso": "Saem sozinhos só CPF, telefone, e-mail e endereço com CEP. O que mais identifica alguém, o editor marca aqui.",
+ "caso": "alpha",
+ "do_editor": [
+  {
+   "atualizado_em_utc": "2026-11-29T15:00:00+00:00",
+   "chave": "5c8e39a4c5e0c7742bfe0a448ca9dba344450296887b9ebb57ebf7569f79010a",
+   "em_utc": "2026-11-29T15:00:00+00:00",
+   "id": "Wd58e4b1e2a5c482f8a6e466c64cd97ec",
+   "motivo": null,
+   "ocorrencias": 2,
+   "origem": "editor",
+   "origem_autoria": "humana_autenticada_pela_conta_da_mesa",
+   "por": "Ana Lima",
+   "rotulo": "marcada pelo editor",
+   "sha256": "b8527c626bbd8d4d3f2aab6c23615c5a3d2e3b4c0916e9d3ffb309a06ef0691e",
+   "situacao": "tarjada",
+   "termo": "Secretário de Obras",
+   "texto_id": "C8286ab0829724f799b05da399989d075",
+   "tipo": "editor"
+  },
+  {
+   "atualizado_em_utc": "2026-11-29T15:00:00+00:00",
+   "chave": "ea097bf3b9f6562bf5fed72a991305ec8f67c0eb05100a6d4841fed388daaac8",
+   "em_utc": "2026-11-29T15:00:00+00:00",
+   "id": "Wd3eb62f6a905478484c99dabd74aa16a",
+   "motivo": null,
+   "ocorrencias": 0,
+   "origem": "editor",
+   "origem_autoria": "humana_autenticada_pela_conta_da_mesa",
+   "por": "Ana Lima",
+   "rotulo": "marcada pelo editor",
+   "sha256": "47b0f54d6ad5dd1a33b56b099e5ee944b91ebcdd5343af6bd3b53a446702cce6",
+   "situacao": "tarjada",
+   "termo": "Beltrano Sicrano",
+   "texto_id": "C8286ab0829724f799b05da399989d075",
+   "tipo": "editor"
+  }
+ ],
+ "texto_id": "C8286ab0829724f799b05da399989d075",
+ "tipos_automaticos": [
+  "cpf",
+  "telefone",
+  "email",
+  "endereco"
+ ],
+ "total": 3
+}

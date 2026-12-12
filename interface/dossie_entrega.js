@@ -26,8 +26,10 @@
     for (const a of tarjas.automaticas || []) if (a.situacao === 'tarjada') soma[a.tipo] = (soma[a.tipo] || 0) + (a.ocorrencias || 0);
     const partes = Object.entries(soma).filter(([, n]) => n > 0).map(([tipo, n]) => descrever(tipo, n));
     const editor = (tarjas.do_editor || []).filter(x => x.situacao === 'tarjada').length;
+    const semAchado = (tarjas.do_editor || []).filter(x => x.situacao === 'tarjada' && x.ocorrencias === 0).length;  // C5
     const linha = partes.length ? t('Tarjas automáticas: {lista}.', {lista: partes.join(', ')}) : t('Nenhuma tarja automática.');
-    return editor ? `${linha} ${plural(editor, 'Marcada por você: {n} termo.', 'Marcadas por você: {n} termos.')}` : linha;
+    const comEditor = editor ? `${linha} ${plural(editor, 'Marcada por você: {n} termo.', 'Marcadas por você: {n} termos.')}` : linha;
+    return semAchado ? `${comEditor} ${plural(semAchado, 'Atenção: {n} termo marcado não aparece no texto.', 'Atenção: {n} termos marcados não aparecem no texto.')}` : comEditor;
   }
 
   // ---------- A revisão das tarjas ----------
@@ -81,7 +83,13 @@
       lista.replaceChildren(no('p', t('Saem sozinhos só CPF, telefone, e-mail e endereço com CEP. O que mais identifica alguém, você marca aqui.'), 'small dossie-nota'));
       const ul = no('ul', undefined, 'dossie-vinculos');
       for (const a of tarjas.automaticas || []) ul.append(linha(rotuloDoTipo(a.tipo), a.exemplo, `${t('{n} vez(es)', {n: a.ocorrencias})} · ${ondeDe(a.onde)}`, a, a.chave));
-      for (const e of tarjas.do_editor || []) ul.append(linha(t('Marcada por você'), e.termo, t('por {quem}', {quem: e.por || '—'}), e, e.chave));
+      for (const e of tarjas.do_editor || []) {
+        const vezes = typeof e.ocorrencias === 'number' ? `${t('{n} vez(es)', {n: e.ocorrencias})} · ` : '';
+        const li = linha(t('Marcada por você'), e.termo, `${vezes}${t('por {quem}', {quem: e.por || '—'})}`, e, e.chave);
+        // C5: o termo que não aparece no texto não tarjou nada; «✓ Tarjada» daria a entender que o nome saiu da entrega.
+        if (e.situacao === 'tarjada' && e.ocorrencias === 0) li.querySelector('.dossie-estado-ok')?.replaceWith(no('p', t('! Não aparece no texto do dossiê: nada foi tarjado com este termo. Se o nome está escrito de outro jeito no texto (abreviado, com outra grafia), marque também esse jeito.'), 'dossie-estado-aviso'));
+        ul.append(li);
+      }
       if (!ul.children.length) lista.append(no('p', t('Nada para tarjar neste texto, além do que você marcar.'), 'small'));
       else lista.append(ul);
     }

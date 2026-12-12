@@ -8,7 +8,7 @@ um destinatário dito antes. Ela sai do mesmo modelo, com o que muda aqui:
 * sem imagem do original (o recorte mostra a página inteira, com o que há nela fora do trecho) e sem os arquivos originais, a menos que o editor
   mande incluí-los (as tarjas não alcançam o que está dentro de um arquivo);
 * **fonte protegida**: o original nunca vai em pacote nenhum; na entrega, também sem o hash, o órgão e a data de recebimento do documento, a menos
-  que o editor marque o hash afirmação por afirmação;
+  que o editor marque o hash afirmação por afirmação; a evidência dele que não se resolve sai só com o papel, o vínculo e uma frase fixa;
 * as tarjas de ``dossie_tarjas`` sobre todo o texto, e o anexo E que as conta.
 
 Sem modelo e sem rede. Nada aqui lê arquivo: recebe o modelo de ``dossie.montar``.
@@ -42,8 +42,18 @@ def bloqueios(modelo: dict) -> list[str]:
     return motivos
 
 
+INDISPONIVEL_PROTEGIDA = 'O documento é de fonte protegida: esta versão não traz mais nada dele.'  # o PDF põe antes «Evidência indisponível:»
+# O que sai da evidência indisponível de documento protegido (C1): só estes campos, e a frase fixa no lugar do motivo.
+CAMPOS_DA_INDISPONIVEL_PROTEGIDA = ('papel', 'suporte', 'natureza', 'forca', 'justificativa', 'documento_id', 'estado', 'disponivel', 'documento_protegido')
+
+
 def _protegida(e: dict) -> bool:
     return bool(e.get('disponivel') and e['documento']['rotulo'])
+
+
+def _indisponivel_protegida(e: dict) -> bool:
+    """A evidência que não se resolve, de documento que é fonte protegida (a marca vem de ``dossie._evidencia``). A entrega a trata como protegida."""
+    return not e.get('disponivel') and bool(e.get('documento_protegido'))
 
 
 def preparar(modelo: dict, decisoes: list[dict], hash_de_fonte_protegida=(), incluir_originais=False) -> dict:
@@ -56,7 +66,10 @@ def preparar(modelo: dict, decisoes: list[dict], hash_de_fonte_protegida=(), inc
     for a in saida['afirmacoes']:
         a['pedido_de_ajuste_aberto'] = None
         a['quem_decidiu']['observacao'] = None
-        for e in a['evidencias']:
+        for i, e in enumerate(a['evidencias']):
+            if _indisponivel_protegida(e):
+                a['evidencias'][i] = {**{k: e.get(k) for k in CAMPOS_DA_INDISPONIVEL_PROTEGIDA}, 'motivo': 'fonte_protegida', 'erro': INDISPONIVEL_PROTEGIDA}
+                continue
             if not _protegida(e):
                 continue
             e['documento']['orgao_emissor'] = None

@@ -18,7 +18,7 @@
  "aviso": "Saem sozinhos só CPF, telefone, e-mail e endereço com CEP. O que mais identifica alguém, o editor marca aqui.",
  "caso": "alpha",
  "do_editor": [],
- "texto_id": "Ca42bce9e72c0406f8fdb93933aa9e95b",
+ "texto_id": "C8286ab0829724f799b05da399989d075",
  "tipos_automaticos": [
   "cpf",
   "telefone",
