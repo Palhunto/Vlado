@@ -595,6 +595,13 @@ class ServidorAPI:
             raise ErroIA('O turno anterior ainda está sendo encerrado pela API. Tente novamente em instantes.',
                          codigo='ocupado')
         with self.lock:
+            # Checked again under the lock where the turn starts, the one close() takes to mark the server closed: a turn
+            # asked before the close, waiting above for the cancelled one to end, used to start after close() returned, with
+            # ``cancelar`` cleared below. Its call to the provider went on with nobody to hear its events, so its usage never
+            # reached the Mesa (R1 of the Coruja on 7381d6e3). Either the turn starts before the close, and close() cancels it
+            # and waits for it, or it is refused here.
+            if self.closed:
+                raise ErroIA('Conexão com a API encerrada. Tente novamente.', codigo='conexao')
             if thread.turno is not None or not thread.ocioso.is_set():
                 raise ErroIA('Já há um turno em andamento nesta conversa.')
             turno = uuid.uuid4().hex
