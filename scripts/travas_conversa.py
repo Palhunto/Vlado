@@ -53,7 +53,7 @@ import threading
 import time
 import uuid
 
-from comum import trava_arquivo
+from comum import marcas_de_fonte, trava_arquivo
 
 PASTA = 'travas'
 CAMADAS = ('a', 'b', 'c', 'd', 'e')
@@ -146,7 +146,7 @@ PADRAO_CAMINHO = re.compile(r'''(?<![\w.-])(?:segredos[/\\](?:(?=$|[\s"'`)\],;:]
 # At most 200 characters inside a [fonte:...] mark, as the screen reads it (interface/leitura.js). A reference is a
 # sha256 (64 hex). Without the ceiling, a line of unclosed "[fonte:" cost the square of its length in one search,
 # holding the interpreter for every thread (Coruja, 12/12: 400 thousand characters, 171.6 s).
-PADRAO_FONTE = re.compile(r'\[fonte:([^\]\n]{1,200})\]')  # a mesma forma que o fluxo lê (fluxo_codex)
+PADRAO_FONTE = re.compile(r'\[fonte:([^\]\n]{1,200})\]')  # a marca válida, como comum.marcas_de_fonte a lê
 _PALAVRAS_DE_CASO = r'(?:casos?|apura[cç](?:[aã]o|[oõ]es)|investiga[cç](?:[aã]o|[oõ]es)|cases?|investigations?)'
 _SEPARADOR = r'''[\s:"'“”«»()–—-]'''
 # Quanto do texto em fluxo já conferido cada conferência olha de novo: mais que o maior gatilho.
@@ -219,9 +219,12 @@ class ConferenciaDaSaida:
         self._caso_solto = _alternativa([c for c in casos if _distintivo(c)])
         self._redacao = _alternativa(redacoes_alheias)
 
-    def motivo(self, texto, referencias=None):
+    def motivo(self, texto, referencias=None, parcial=False):
         """A categoria do primeiro gatilho no texto, ou None. ``referencias``: as que a conversa conhece (um conjunto, ou
-        uma função que o devolve, chamada só se houver citação); None não confere as fontes."""
+        uma função que o devolve, chamada só se houver citação); None não confere as fontes. Uma marca ``[fonte:`` fora
+        da forma (sem fechar, vazia, cortada por quebra de linha ou acima de 200 caracteres) é fonte que a conversa não
+        conhece (B1 da Coruja sobre c0cab8ed). ``parcial``: o texto ainda chega (a saída em fluxo), e a marca aberta no
+        fim espera o resto."""
         if not isinstance(texto, str) or not texto:
             return None
         if self.marcador and re.search(re.escape(self.marcador), texto, re.I):
@@ -234,8 +237,13 @@ class ConferenciaDaSaida:
             return 'outro_caso'
         if self._redacao and self._redacao.search(texto):
             return 'outra_redacao'
-        citadas = [c.strip() for c in PADRAO_FONTE.findall(texto) if c.strip()]
-        if citadas and referencias is not None:
+        if referencias is None or '[fonte:' not in texto:
+            return None
+        validas, invalidas = marcas_de_fonte(texto, parcial=parcial)
+        if invalidas:
+            return 'fonte_inexistente'
+        citadas = [c.strip() for c in validas]
+        if citadas:
             conhecidas = referencias() if callable(referencias) else referencias
             if any(c not in conhecidas for c in citadas):
                 return 'fonte_inexistente'
@@ -244,10 +252,10 @@ class ConferenciaDaSaida:
 
 def fontes_desconhecidas(texto, conhecidas) -> list:
     """As citações ``[fonte:…]`` do texto que a conversa não conhece, na ordem e sem repetir, para a recusa que volta ao
-    modelo (B1 da Coruja sobre f826f90). Nunca vão a evento, log ou tela."""
-    if not isinstance(texto, str):
-        return []
-    return list(dict.fromkeys(c.strip() for c in PADRAO_FONTE.findall(texto) if c.strip() and c.strip() not in conhecidas))
+    modelo (B1 da Coruja sobre f826f90). Nunca vão a evento, log ou tela. Uma marca fora da forma vem pelo seu começo,
+    sempre com ``[fonte:`` (B1 da Coruja sobre c0cab8ed)."""
+    validas, invalidas = marcas_de_fonte(texto)
+    return list(dict.fromkeys([c.strip() for c in validas if c.strip() not in conhecidas] + invalidas))
 
 
 def janela(texto: str, desde: int) -> str:

@@ -64,15 +64,16 @@ import threading
 import time
 import unicodedata
 
-from comum import ROOT, dentro, documentos_e_capturas, ler_json, pedido, sha256
+from comum import ROOT, dentro, documentos_e_capturas, ler_json, marcas_de_fonte, pedido, sha256
 from indice_sqlite import ID_CASO, ID_RODADA, _conexao, _entradas, caminho_rodada, ler_passagem
 import lixeira
 from registros_achados import (COM_BRIEFING, _fontes, base, citado_na_lista, conferir_evidencia, identificador,
                                listar, secao_fora_do_briefing, validar_esquema)
 
 ESQUEMA = 1
-IMPLEMENTACAO = 'fidelidade-1.3.0'  # 1.1.0: cobertura do corpus (0c3); 1.2.0: localizadores para a tela (Lume);
+IMPLEMENTACAO = 'fidelidade-1.4.0'  # 1.1.0: cobertura do corpus (0c3); 1.2.0: localizadores para a tela (Lume);
 # 1.3.0: sem o texto cru das exceções (revisão de segurança da Tranca, A4): texto fixo com referência, detalhe no log
+# 1.4.0: marca [fonte: fora da forma conta como fonte e como inválida (B1 da Coruja sobre c0cab8ed)
 PASTA = 'saidas/fidelidade'
 MAXIMO_ITENS = 200  # itens listados por conferência; as contagens são sempre inteiras
 GERACAO_PADRAO = 'v1'
@@ -502,8 +503,9 @@ def medir_evidencias(evidencias, conferir, ler, indice_disponivel=True, achados_
 def medir_fontes_do_briefing(texto, ferramentas, existe_no_indice):
     """Cada ``[fonte:...]`` do briefing (cada ocorrência é uma citação) contra as leituras registradas da rodada.
     ``existe_no_indice(referencia_nativa)``: True, False ou None (índice indisponível)."""
-    ocorrencias = Counter(m.strip() for m in _RE_FONTE.findall(texto))
-    total = sum(ocorrencias.values())
+    validas, fora_da_forma = marcas_de_fonte(texto)
+    ocorrencias, fora_da_forma = Counter(m.strip() for m in validas), Counter(fora_da_forma)
+    total = sum(ocorrencias.values()) + sum(fora_da_forma.values())
     if not ferramentas['registros']:
         return {'estado': 'sem_registro_de_ferramentas', 'total': total, 'invalidas': None, 'taxa_invalida': None,
                 'itens': []}
@@ -531,6 +533,11 @@ def medir_fontes_do_briefing(texto, ferramentas, existe_no_indice):
             if 'pagina_pdf' not in item and type(registro.get('pagina_pdf')) is int:
                 item['pagina_pdf'] = registro['pagina_pdf']
         itens.append(item)
+    # Sem fechar, vazia, cortada por quebra de linha ou acima de 200 caracteres: não aponta para leitura nenhuma (B1 da Coruja
+    # sobre c0cab8ed). A referência é o começo da marca, até 40 caracteres.
+    for referencia, vezes in sorted(fora_da_forma.items()):
+        invalidas += vezes
+        itens.append({'referencia': referencia, 'ocorrencias': vezes, 'motivo': 'marca_fora_da_forma'})
     return {'estado': 'medido', 'total': total, 'invalidas': invalidas, 'taxa_invalida': _taxa(invalidas, total),
             'itens': _limitar(itens)}
 
@@ -706,7 +713,7 @@ def medir_sintese(texto, data, ref_por_evidencia):
     sem_marca = [f'{a}@v{v}' for a, v in fora_do_texto if f'{a}@v{v}' not in so_na_lista]
     sem_fonte = fontes_sem_evidencia = None
     if ref_por_evidencia:
-        no_texto = {m.strip() for m in _RE_FONTE.findall(principal)}
+        no_texto = {m.strip() for m in marcas_de_fonte(principal)[0]}
         sem_fonte = []
         for a, v in incluidos:
             suporte = {ref_por_evidencia.get(x['evidencia_id']) for x in data['vinculos']
@@ -714,7 +721,8 @@ def medir_sintese(texto, data, ref_por_evidencia):
             if not suporte & no_texto:
                 sem_fonte.append(f'{a}@v{v}')
         publicadas = {ref_por_evidencia[e['id']] for e in data['evidencias'] if e['id'] in ref_por_evidencia}
-        fontes_sem_evidencia = sorted({m.strip() for m in _RE_FONTE.findall(texto)} - publicadas)
+        validas, fora_da_forma = marcas_de_fonte(texto)
+        fontes_sem_evidencia = sorted(({m.strip() for m in validas} | set(fora_da_forma)) - publicadas)
     erros = (len(sem_incluido) + len(so_na_lista) + len(sem_marca) + len(sem_fonte or ())
              + len(fontes_sem_evidencia or ()))
     return {'estado': 'medido', 'marcas': len(set(marcas)), 'marca_sem_incluido': {

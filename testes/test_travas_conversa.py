@@ -852,6 +852,8 @@ class ConferenciaDaSaidaTest(unittest.TestCase):
             'a org0123456789abcdef publicou': 'outra_redacao',
             'Diz [fonte:DOC-999].': 'fonte_inexistente',
             f'Diz [fonte:{"f" * 64}] e [fonte:{"e" * 64}].': 'fonte_inexistente',
+            # B1 da Coruja sobre c0cab8ed: todo "[fonte:" que não abre marca válida é marca inválida, também a vazia.
+            'texto [fonte:] sem fonte': 'fonte_inexistente',
         }
         for texto, esperado in casos.items():
             with self.subTest(texto):
@@ -861,7 +863,7 @@ class ConferenciaDaSaidaTest(unittest.TestCase):
         for texto in ('a versão beta do sistema', 'no caso de haver aditivo', 'na pandemia de covid-19', 'em 2024 a obra parou',
                       'pela Lei de Acesso/LAI', 'segredos/sigilos de Estado', 'meuarquivo.env', 'o .envio', 'sk-123',
                       'o caso beta-teste', 'acesso/permanência', f'Diz [fonte:{"f" * 64}].', f'Diz [fonte: {"f" * 64} ].',
-                      'texto [fonte:] sem fonte', 'O contrato foi assinado em 3 de março.', ''):
+                      'O contrato foi assinado em 3 de março.', ''):
             with self.subTest(texto):
                 self.assertIsNone(self.motivo(texto))
 
@@ -893,7 +895,8 @@ class ConferenciaDaSaidaTest(unittest.TestCase):
 
     def test_as_fontes_desconhecidas_saem_na_ordem_sem_repetir_e_sem_as_conhecidas(self):
         texto = f'Diz [fonte: DOC-1 ] e [fonte:{"f" * 64}], de novo [fonte:DOC-1], [fonte:] e [fonte:REFERENCIA].'
-        self.assertEqual(travas.fontes_desconhecidas(texto, {'f' * 64}), ['DOC-1', 'REFERENCIA'])
+        # A marca vazia é inválida e vem pelo seu começo, depois das válidas (B1 da Coruja sobre c0cab8ed).
+        self.assertEqual(travas.fontes_desconhecidas(texto, {'f' * 64}), ['DOC-1', 'REFERENCIA', '[fonte:]'])
         self.assertEqual(travas.fontes_desconhecidas('Sem citação.', set()), [])
         self.assertEqual(travas.fontes_desconhecidas(None, set()), [])
 

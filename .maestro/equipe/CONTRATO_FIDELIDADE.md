@@ -185,7 +185,9 @@ arquivo). O log tem uma linha por erro distinto, com as evidências que o tivera
 - `fontes_no_briefing`: cada `[fonte:...]` do briefing (cada ocorrência conta) contra as leituras que a rodada
   registrou (`ler`, `texto`, `imagem`). `estado`: `medido`, `sem_sintese` ou `sem_registro_de_ferramentas` (rodada
   sem registros das chamadas: `invalidas` e `taxa_invalida` vêm `null`). Motivos: `fonte_so_devolvida_pela_busca`
-  (a busca devolveu, ninguém leu), `fonte_inexistente`, `passagem_inexistente`. Cada item (uma referência
+  (a busca devolveu, ninguém leu), `fonte_inexistente`, `passagem_inexistente`, `marca_fora_da_forma` (um `[fonte:`
+  sem fechar, vazio, cortado por quebra de linha ou com mais de 200 caracteres; `referencia` é o começo da marca, até 40
+  caracteres; desde fidelidade-1.4.0). Cada item (uma referência
   inválida): `referencia` (até 80 caracteres), `ocorrencias`, `motivo` e, quando a rodada viu a referência (lida ou
   devolvida pela busca; vale o registro da leitura, e sem ela o da busca), `documento_id` e `pagina_pdf`.
   `pagina_pdf` só vem quando é número (TXT, MD e afins não têm página); com `fonte_inexistente`, as duas chaves não

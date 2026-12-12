@@ -9,6 +9,8 @@ e com os trechos das evidências deles. A síntese é recusada, com o motivo de 
 - ``afirmacao_sem_achado``: a frase traz número, data ou valor (em qualquer seção, também numa frase negativa) ou
   um quantificador forte, e nenhum achado a cobre;
 - ``fonte_sem_achado``: o ``[fonte:...]`` é uma leitura da rodada que não sustenta nenhum achado publicado;
+- ``fonte_fora_da_forma``: um ``[fonte:`` que não abre marca válida (sem fechar, vazia, cortada por quebra de linha ou
+  com mais de 200 caracteres), que não aponta para leitura nenhuma (B1 da Coruja sobre c0cab8ed);
 - ``numero_fora_do_achado``: número, data ou valor que não está na redação nem nos trechos dos achados citados
   (o resultado de uma conta escrita por extenso, depois do ``=``, é derivado e não precisa estar);
 - ``quantificador_mais_forte``: "tudo", "todos", "integralmente", "sempre"... sem correspondente no achado;
@@ -51,6 +53,7 @@ from decimal import Decimal, InvalidOperation
 import re
 import unicodedata
 
+from comum import ABRE_FONTE, marcas_de_fonte
 import comparador
 import conferencia_redacao
 
@@ -169,7 +172,7 @@ def _blocos(texto):
         if not linha.strip():
             fechar()
         elif (_RE_TITULO.match(linha) and len(linha.split()) <= 6 and not _RE_MARCA.search(linha)
-              and not _RE_FONTE.search(linha)):
+              and ABRE_FONTE not in linha):
             fechar()
             titulo = linha.strip().strip('#*_: ')
         elif _RE_ITEM.match(linha):
@@ -186,7 +189,8 @@ def _citacoes(texto, lista):
     marcas = {(a, int(v)) for a, v in _RE_MARCA.findall(texto)}
     if lista:
         marcas |= {(a, int(v)) for a, v in _RE_POR_EXTENSO.findall(texto)}
-    return marcas, set(_RE_FONTE.findall(texto))
+    validas, fora_da_forma = marcas_de_fonte(texto)
+    return marcas, set(validas), fora_da_forma
 
 
 def _resumo(frase):
@@ -250,7 +254,12 @@ def conferir(texto, data, evidence_refs, pergunta='', decisao_colegiada=None):
     principal, lista = secao_fora_do_briefing(texto)
     partes = [(False, b) for b in _blocos(principal)] + [(True, b) for b in _blocos(lista or '')]
     for na_lista, (titulo, bloco) in partes:
-        marcas, fontes = _citacoes(bloco, na_lista)
+        marcas, fontes, fora_da_forma = _citacoes(bloco, na_lista)
+        if fora_da_forma:
+            recusas.append({'tipo': 'fonte_fora_da_forma', 'frase': _resumo(bloco),
+                            'motivo': 'Marca [fonte:...] fora da forma (sem fechar, vazia, cortada por quebra de linha ou com '
+                                      'mais de 200 caracteres): escreva [fonte:REFERENCIA] com a referência de uma evidência '
+                                      'de achado revisado, ou retire a marca.'})
         for ref in sorted(fontes - set(por_referencia)):
             recusas.append({'tipo': 'fonte_sem_achado', 'frase': _resumo(bloco),
                             'motivo': f'[fonte:{ref[:16]}...] não sustenta nenhum achado revisado desta rodada; a '
