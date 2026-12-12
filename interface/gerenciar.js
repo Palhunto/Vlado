@@ -263,6 +263,11 @@
     try { await window.excluirItem({tipo:'caso', caso:selected.id}, selected.titulo, $('gerenciar-excluir-caso')); }
     catch (error) { fail(error.message); }
   });
+  // A apuração inteira num ZIP (PROD-08): o diálogo é de apuracao_inteira.js; o botão some de quem não alcança a rota (data-requer).
+  $('gerenciar-baixar-inteira').addEventListener('click', () => {
+    const selected = data?.casos.find(c => c.id === $('gerenciar-caso').value);
+    if (selected) window.ApuracaoInteira?.abrir({caso:selected.id, titulo:selected.titulo, gatilho:$('gerenciar-baixar-inteira')});
+  });
   $('gerenciar-atualizar').addEventListener('click', load);
   $('gerenciar-caso').addEventListener('change', () => {
     // Do not leave actions for the previous case available during the request.
