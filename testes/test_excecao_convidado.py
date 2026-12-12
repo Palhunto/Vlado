@@ -356,7 +356,7 @@ class EtapaSemEntregaTest(Base):
         self.addCleanup(setattr, fluxo_codex.Fluxo, 'artifact', original)
         identifier = self.manager.perguntar({'caso': 'alpha', 'pergunta': 'Pergunta técnica sintética.'}, dono=CONVIDADO)['conversa']
         meta = lambda: self.manager.contexts[identifier]['meta']
-        esperar(lambda: meta().get('etapa') == 'inventario' and meta().get('turn_id'), PRAZO_DA_PREPARACAO_S)
+        esperar(lambda: (meta().get('etapa') == 'inventario' and meta().get('turn_id')) or meta()['estado'] not in ca.ACTIVE, PRAZO_DA_PREPARACAO_S)
         self.manager.ferramenta(identifier, {'acao': 'cobertura'})  # sem ela o inventário é recusado antes de gravar
         try:
             self.manager.ferramenta(identifier, {'acao': 'guardar', 'etapa': 'inventario', 'texto': 'x'})

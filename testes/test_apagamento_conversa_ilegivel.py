@@ -13,7 +13,7 @@ from unittest import mock
 
 TESTES = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTES.parent / 'scripts'))
-from agente_fluxo_fixture import aguardar_fim, completar, esperar, PRAZO_DA_PREPARACAO_S  # noqa: E402
+from agente_fluxo_fixture import aguardar_fim, completar, esperar, PRAZO_DA_PREPARACAO_S, terminou  # noqa: E402
 from comum import escrever_json, ler_json  # noqa: E402
 from fixture_achados import Ambiente  # noqa: E402
 import test_codex_integracao as fixture  # noqa: E402
@@ -379,11 +379,12 @@ class ConversaDaMesaTest(unittest.TestCase):
             return gravar(caminho, dados, **opcoes)
         with mock.patch.object(codex_apuracao, '_atomico', anotar):
             chat = self.start()
-            esperar(lambda: self.manager.contexts[chat]['meta'].get('turn_id'), PRAZO_DA_PREPARACAO_S)
+            esperar(lambda: self.manager.contexts[chat]['meta'].get('turn_id') or terminou(self.manager.contexts[chat]['meta']), PRAZO_DA_PREPARACAO_S)
             completar(self.manager, chat)
             self.manager.rpc.ready.clear()
             self.start(conversa=chat, pergunta='Complemento técnico sintético.')
-            esperar(lambda: len(self.manager.contexts[chat]['meta']['rodadas']) == 2 and self.manager.contexts[chat]['meta'].get('turn_id'), PRAZO_DA_PREPARACAO_S)
+            esperar(lambda: (len(self.manager.contexts[chat]['meta']['rodadas']) == 2 and self.manager.contexts[chat]['meta'].get('turn_id'))
+                    or terminou(self.manager.contexts[chat]['meta']), PRAZO_DA_PREPARACAO_S)
             self.manager.cancelar(chat)
             aguardar_fim(self.manager, chat)
         self.assertEqual({len(json.loads(g)['rodadas']) for g in gravadas}, {0, 1, 2}, 'todas as fases foram gravadas')

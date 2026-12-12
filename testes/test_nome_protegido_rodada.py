@@ -22,7 +22,7 @@ from comum import ler_json, sha256
 import fonte_protegida
 import nova_rodada
 import origens
-from agente_fluxo_fixture import aguardar_fim, completar, esperar
+from agente_fluxo_fixture import aguardar_fim, completar, esperar, PRAZO_DA_PREPARACAO_S
 import test_codex_integracao as base
 
 CONTA = {'id': 'conta-ana', 'nome': 'Ana Lima'}
@@ -46,7 +46,7 @@ class NomeProtegidoNaRodadaTest(unittest.TestCase):
     def perguntar(self, **extra):
         identificador = self.manager.perguntar({'caso': 'alpha', 'pergunta': 'Pergunta técnica sintética.', **extra})['conversa']
         meta = lambda: self.manager.contexts[identificador]['meta']
-        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ACTIVE)
+        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ACTIVE, PRAZO_DA_PREPARACAO_S)
         return identificador
 
     def sem_nome(self, run, respostas, segredos):
