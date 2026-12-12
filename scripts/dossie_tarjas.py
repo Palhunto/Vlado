@@ -158,7 +158,9 @@ def _marcas(decisoes: list[dict]) -> tuple[dict, dict]:
 # decompostos, ligadura «fi» (U+FB01), hífen invisível, espaço de largura zero, palavra partida por hífen na quebra de linha). Os dois lados são comparados
 # numa forma só para achar; o que se tarja é o trecho do texto como ele está, que não muda.
 _INVISIVEIS = frozenset('\u00ad\u200b\u200c\u200d\u2060\ufeff')   # hífen invisível, largura zero (espaço, não-junção, junção), junção de palavra, BOM
-_DENTRO_DA_PALAVRA = r'-?\s*'   # entre dois caracteres de uma palavra do termo: a palavra partida na quebra de linha, com ou sem hífen
+# Entre dois caracteres de uma palavra do termo: a palavra partida na quebra de linha, com ou sem hífen, ou só o hífen. O espaço sozinho não: com ele,
+# «Ana» casava atravessando palavras («par[a na]ção», «inteir[a na]», N1 da Coruja no c0af8f62).
+_DENTRO_DA_PALAVRA = r'(?:-?[^\S\n]*\n\s*|-)?'
 _MARCAS = re.compile('[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]')   # acentos soltos (marcas que combinam)
 ROTULO_DO_EDITOR = '[tarja: marcada pelo editor]'
 
@@ -188,7 +190,7 @@ def _forma_de_busca(texto: str) -> tuple[str, list[tuple[int, int]] | None]:
 
 def _padrao_do_termo(termo: str):
     """A expressão que acha o termo na forma de busca: as palavras com qualquer espaço entre elas (ou nenhum) e, dentro de cada palavra,
-    a quebra de linha com ou sem hífen. None para termo vazio."""
+    a quebra de linha com ou sem hífen (o espaço só junto da quebra). None para termo vazio."""
     palavras = _forma_de_busca(termo)[0].split()
     return re.compile(r'\s*'.join(_DENTRO_DA_PALAVRA.join(re.escape(c) for c in p) for p in palavras)) if palavras else None
 

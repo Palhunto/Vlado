@@ -125,6 +125,17 @@ class TarjasTest(unittest.TestCase):
                 self.assertEqual(textos, ['Segundo [tarja: marcada pelo editor], o contrato foi assinado.'])
                 self.assertEqual(anexo['por_tipo'], {'marcada pelo editor': 1})
 
+    def test_o_termo_curto_nao_casa_atravessando_palavras(self):
+        """N1 da Coruja no c0af8f62: com qualquer espaço dentro da palavra, «Ana» tarjava 6 trechos em cinco frases («para [tarja]ção inteir[tarja]
+        sem[tarja]»). Dentro da palavra, o espaço só vale junto da quebra de linha."""
+        textos = ['A ministra Ana falou cedo.', 'O plano para nação inteira não saiu.', 'Uma\tnação\u00a0nasce assim.', 'Segundo A-\nna, o prazo venceu.',
+                  'Depois An\na confirmou.', 'Ninguém viu a nau.']
+        tarjados, anexo = self.tarjar(textos, 'Ana')
+        rotulo = '[tarja: marcada pelo editor]'
+        self.assertEqual(tarjados, [f'A ministra {rotulo} falou cedo.', textos[1], textos[2], f'Segundo {rotulo}, o prazo venceu.',
+                                    f'Depois {rotulo} confirmou.', textos[5]])
+        self.assertEqual(anexo['por_tipo'], {'marcada pelo editor': 3})
+
     def test_o_texto_fora_do_termo_sai_byte_a_byte_como_estava(self):
         """A forma normalizada serve só para achar: o que não é o termo não muda (nem a forma decomposta, nem os invisíveis)."""
         import unicodedata
