@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
@@ -1311,6 +1312,92 @@ class CamadaETest(unittest.TestCase):
         self.assertEqual((situacao['codigo'], situacao['causa'], situacao['provedor']), ('recusa_do_provedor', 'filtro', 'openai'))
         self.assertNotIn('modelo', situacao)
         self.assertNotIn('motivo', situacao)
+
+
+class RetencaoTardiaTest(unittest.TestCase):
+    """C6 da Tranca, o resto do A3: o ``_reter`` é uma gravação tardia. O pedaço de saída que o provedor entrega depois
+    do fim da rodada e cai na camada e nunca recria a pasta de uma rodada apagada com o texto retido dentro. No modelo dos
+    testes do A3 (test_duravel, RodadaApagadaTest): o gerenciador com uma conversa já terminada na memória, sem provedor."""
+
+    def setUp(self):
+        from codex_apuracao import Conversas
+        pasta = tempfile.TemporaryDirectory()
+        self.addCleanup(pasta.cleanup)
+        self.root = Path(pasta.name)
+        env = patch.dict('os.environ', {'VLADO_REGISTRO': str(self.root / 'registro_teste')})
+        env.start()
+        self.addCleanup(env.stop)
+        escrever_json(self.root / 'casos' / 'catalogo.json', {'casos': [{'id': 'alpha'}, {'id': 'beta'}]})
+        self.run = self.root / 'execucoes' / 'alpha' / 'R001'
+        (self.run / 'saidas').mkdir(parents=True)
+        self.identificador = 'c' * 32
+        self.ctx = {'meta': {'id': self.identificador, 'caso': 'alpha', 'estado': 'interrompido', 'rodada': 'R001'},
+                    'events': [], 'busy': False, 'run': self.run}
+        self.manager = Conversas(self.root)
+        self.manager.contexts[self.identificador] = self.ctx
+
+    def pedaco_atrasado(self):
+        """O pedaço atrasado traz o id de outra apuração da instalação: a camada e o retém (outro_caso)."""
+        self.manager._saida_em_fluxo(self.identificador, 'm9', 'Veja o caso beta agora. ')
+
+    def travas_gravadas(self):
+        return [json.loads(linha) for arquivo in sorted((self.root / 'registro_teste' / 'travas').glob('*.jsonl'))
+                for linha in arquivo.read_text(encoding='utf-8').splitlines()]
+
+    def test_o_pedaco_que_espera_o_apagamento_nao_grava_nada(self):
+        """O pedaço lê a conversa e pede a trava do gerenciador. O apagamento definitivo segura essa trava da conferência
+        até tirar a conversa da memória (apagamento.apagar), com a rodada já na quarentena. Quando a trava vem, a conversa
+        não é mais a mesma: nada é gravado (nem a pasta da rodada, recriada com o texto retido, nem o evento da trava) e a
+        conversa que se foi não fica marcada como retida."""
+        pedida = threading.Event()
+        atrasado = threading.Thread(target=self.pedaco_atrasado, daemon=True)
+
+        class Condicao:
+            """A condição do gerenciador, que avisa quando o pedaço a pede (a conversa ele já leu)."""
+            def __init__(self, real):
+                self.real = real
+
+            def __enter__(self):
+                if threading.current_thread() is atrasado:
+                    pedida.set()
+                return self.real.__enter__()
+
+            def __exit__(self, *erro):
+                return self.real.__exit__(*erro)
+
+            def __getattr__(self, nome):
+                return getattr(self.real, nome)
+
+        quarentena = self.root / 'quarentena_sintetica'
+        quarentena.mkdir()
+        with patch.object(self.manager, 'condition', Condicao(self.manager.condition)):
+            with self.manager.lock:  # a do apagamento, da conferência até tirar a conversa da memória
+                atrasado.start()
+                self.assertTrue(pedida.wait(5), 'o pedaço pede a trava')
+                self.run.rename(quarentena / self.run.name)
+                self.manager.contexts.pop(self.identificador)
+                self.manager.loaded.discard(self.identificador)
+            atrasado.join(5)
+        self.assertFalse(atrasado.is_alive())
+        self.assertFalse(self.run.exists(), 'a rodada apagada não volta, nem com o texto retido')
+        self.assertEqual(list(self.root.rglob('codex_retida_*.json')), [])
+        self.assertEqual(self.travas_gravadas(), [], 'nenhum evento de trava de uma conversa apagada')
+        self.assertNotIn('retida', self.ctx)
+
+    def test_a_pasta_da_rodada_que_sumiu_nao_e_criada_de_novo(self):
+        """A outra metade: a pasta da rodada sumiu e a conversa segue a mesma na memória. A rodada para como retida do
+        mesmo jeito e o evento da trava fica; a geração retida não é gravada, e a falha vai só ao log, como a do disco
+        cheio."""
+        import codex_apuracao
+        import shutil
+        shutil.rmtree(self.run)
+        with self.assertLogs(codex_apuracao.log, 'WARNING') as registro:
+            self.pedaco_atrasado()
+        self.assertEqual((self.ctx.get('retida'), self.ctx.get('cancel')),
+                         ({'motivo': 'outro_caso', 'origem': 'mensagem'}, True), 'a rodada para do mesmo jeito')
+        self.assertFalse(self.run.exists(), 'a pasta da rodada não é criada de novo')
+        self.assertTrue(any('a geração retida não foi gravada' in linha for linha in registro.output), registro.output)
+        self.assertEqual([(e['camada'], e['categoria']) for e in self.travas_gravadas()], [('e', 'retida')])
 
 
 class RecusaDoProvedorTest(unittest.TestCase):

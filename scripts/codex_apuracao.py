@@ -1965,7 +1965,9 @@ class Conversas:
         through the other stages and publish."""
         ctx = self.contexts[identifier]
         with self.condition:
-            if ctx.get('retida'):
+            # C6 of the Tranca (the rest of A3): a late piece waits here for the lock that the deletion holds until the
+            # conversation is out of memory. Another context, or none, is a conversation gone meanwhile: nothing is written.
+            if self.contexts.get(identifier) is not ctx or ctx.get('retida'):
                 return
             ctx['retida'] = {'motivo': motivo, 'origem': origem}
         ctx['cancel'] = True
@@ -1978,7 +1980,7 @@ class Conversas:
                 numero = len(list((run / 'saidas').glob('codex_retida_*.json'))) + 1
                 escrever_json(run / 'saidas' / f'codex_retida_{numero:04}.json', {
                     'origem': origem, 'etapa': etapa or meta.get('etapa'), 'motivo': motivo, 'em_utc': agora(),
-                    'conteudo_recebido': bruto}, exclusivo=True)
+                    'conteudo_recebido': bruto}, exclusivo=True, raiz=run)  # never creates the round's folder again (A3)
             except Exception as exc:  # noqa: BLE001 - the round has already stopped, and nothing here may undo that
                 log.warning('Camada e: a geração retida não foi gravada (%s).', seguro(exc))
         conta = meta.get('conta')
