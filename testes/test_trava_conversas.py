@@ -34,7 +34,12 @@ import interface_pesquisa  # noqa: E402
 from interface_pesquisa import Servidor  # noqa: E402
 import rotas_conversa  # noqa: E402
 import rotas_downloads  # noqa: E402
+import trava_cadastro  # noqa: E402
 
+
+# Deadline for waits whose order is what the tests check: long, because under load (another suite beside it) the
+# freeze and the batch take tens of seconds; they only run out when a lock is really held by both sides.
+LONGE = 120
 
 class Base(unittest.TestCase):
     start = integracao.CodexIntegrationTest.start
@@ -108,30 +113,41 @@ class CongelamentoTest(Base):
         self.assertFalse((self.root / 'execucoes/alpha/R001').exists())
 
     def test_congelamento_e_quem_segura_conversas_esperando_a_trava_nao_se_impedem(self):
+        # Proved by the order of events, not by the clock (it failed under load with the 3 s bound, 12/12). The
+        # freeze stops inside the cadastro lock until the test lets it go; the management thread takes Conversas.lock
+        # before that and keeps it. If the freeze asked for Conversas.lock inside the cadastro lock, the management
+        # thread would never get the cadastro lock: it gets it, holding Conversas.lock, with the round already created.
         dentro, seguir = threading.Event(), threading.Event()
         original = codex_apuracao._criar_rodada
 
         def pausa(*args, **kwargs):
             dentro.set()
-            seguir.wait(10)
+            seguir.wait(LONGE)
             return original(*args, **kwargs)
         with mock.patch.object(codex_apuracao, '_criar_rodada', pausa):
             identifier = self.manager.perguntar({'caso': 'alpha', 'pergunta': 'Pergunta técnica sintética.'})['conversa']
-            self.assertTrue(dentro.wait(5))
-            feito = threading.Event()
+            self.assertTrue(dentro.wait(LONGE))
+            com_lock, feito, visto = threading.Event(), threading.Event(), {}
 
             def gestao():  # same order as gerenciar and the trash: Conversas.lock, then the cadastro lock
-                with self.manager.lock, _trava(self.root, espera=10):
-                    feito.set()
+                try:
+                    with self.manager.lock:
+                        visto['dono_da_trava'] = (trava_cadastro.ler_dono(self.root) or {}).get('operacao')
+                        com_lock.set()
+                        with _trava(self.root, espera=LONGE):
+                            visto['rodada_criada'] = (self.root / 'execucoes/alpha/R001').is_dir()
+                            feito.set()
+                except Exception as exc:  # noqa: BLE001 - shown by the assertion below
+                    visto['erro'] = repr(exc)
             outra = threading.Thread(target=gestao, daemon=True)
             outra.start()
-            time.sleep(0.3)
-            inicio = time.monotonic()
+            self.assertTrue(com_lock.wait(LONGE))
+            self.assertEqual(visto['dono_da_trava'], 'congelamento')  # it will have to wait for the freeze's lock
             seguir.set()
-            self.assertTrue(feito.wait(5))
-            esperar(lambda: self.manager.contexts[identifier]['meta'].get('turn_id'), 5)
-            self.assertLess(time.monotonic() - inicio, 3, 'congelamento e gestão ficaram esperando um pelo outro')
-            outra.join(5)
+            self.assertTrue(feito.wait(LONGE), f'congelamento e gestão ficaram esperando um pelo outro: {visto}')
+            self.assertTrue(visto['rodada_criada'], 'a gestão pegou a trava antes de o congelamento criar a rodada')
+            outra.join(LONGE)
+            esperar_primeiro_turno(self.manager, identifier)
 
 
 class DocumentosNaConversaTest(Base):
@@ -149,29 +165,38 @@ class DocumentosNaConversaTest(Base):
 
         def pausa(*args, **kwargs):
             dentro.set()
-            seguir.wait(10)
+            seguir.wait(2 * LONGE)  # longer than the requests below: the batch cannot be released by its own deadline first
             return original(*args, **kwargs)
+
+        def sem_esperar_o_lote(operacao, dados):
+            try:
+                return self.post(server, operacao, dados, prazo=LONGE)
+            except TimeoutError:
+                self.fail(f'{operacao} ficou {LONGE} s sem resposta com o lote parado em receber_documentos: '
+                          'a rota esperou o lote')
         resultado = {}
         with mock.patch.object(rotas_conversa, 'receber_documentos', pausa):
             envio = threading.Thread(target=lambda: resultado.update(r=self.post(server, 'codex-documentos-cadastrar',
-                                                                                 self.lote, prazo=30)), daemon=True)
+                                                                                 self.lote, prazo=LONGE)), daemon=True)
             envio.start()
-            self.assertTrue(dentro.wait(5))
-            # Conversas.lock is free while the batch is registered: other conversations move on.
-            self.assertTrue(self.manager.lock.acquire(timeout=1))
+            self.assertTrue(dentro.wait(LONGE))
+            # Conversas.lock is free while the batch is registered: other conversations move on. Proved by the order,
+            # not by the clock (the 3 s bound failed under load, 12/12): the batch stays stopped until the test lets it
+            # go, so these answers came while it was still being registered.
+            self.assertTrue(self.manager.lock.acquire(timeout=LONGE), 'o lote parado segura o Conversas.lock')
             self.manager.lock.release()
-            inicio = time.monotonic()
-            self.assertEqual(self.post(server, 'codex-eventos', {'conversa': self.chat})[0], 200)
-            status, outra = self.post(server, 'codex-perguntar', {'caso': 'beta', 'pergunta': 'Outra apuração.'})
+            self.assertEqual(sem_esperar_o_lote('codex-eventos', {'conversa': self.chat})[0], 200)
+            status, outra = sem_esperar_o_lote('codex-perguntar', {'caso': 'beta', 'pergunta': 'Outra apuração.'})
             self.assertEqual(status, 200, outra)
-            self.assertLess(time.monotonic() - inicio, 3)
+            self.assertFalse(seguir.is_set() or 'r' in resultado, 'o lote não estava mais parado')
             # The checked conversation stays as checked: no new question until the batch is in.
             status, recusa = self.post(server, 'codex-perguntar', {'caso': 'alpha', 'conversa': self.chat,
                                                                    'pergunta': 'Pergunta no meio do cadastro.'})
             self.assertEqual(status, 400)
             self.assertIn('recebendo documentos', recusa['erro'])
             seguir.set()
-            envio.join(10)
+            envio.join(LONGE)
+        self.assertIn('r', resultado, 'o envio do lote não terminou')
         status, recibo = resultado['r']
         self.assertEqual((status, recibo['novos'], recibo['corpus_id']), (200, 1, 'alpha_v2'))
         self.assertEqual(self.manager.contexts[self.chat]['documentos_em_cadastro'], 0)
