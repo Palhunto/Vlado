@@ -268,6 +268,31 @@ class ListaERotasTest(Gerar):
         g = dossies.gerar_interno(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'Repórter Local', 'texto_id': self.record['id']}, None, AGORA)
         self.assertEqual(g['gerado_por'], 'Repórter Local')
 
+    def arquivos(self):
+        return sorted(p.as_posix() for p in (self.root / 'casos').rglob('*') if p.is_file())
+
+    def test_no_modo_local_sem_o_nome_a_geracao_e_recusada_com_a_frase_propria_e_nada_e_gravado(self):
+        # QA da Sonda (1692831f): a tela dizia «Seu nome (opcional)» e o servidor recusava. O lado certo é o do servidor (CONTRATO_DOSSIE: no modo
+        # local o registro guarda o autor declarado; a geração diz «por X»): sem conta, o nome é obrigatório nas duas versões, a recusa tem código
+        # próprio (a tela a mostra e não diz «tente de novo») e nada é gravado, nem com nome em branco.
+        antes = self.arquivos()
+        for operacao, extra in (('dossie-gerar-interno', {}), ('dossie-gerar-entrega', {'destinatario': 'Marina Costa, advogada'})):
+            for autor in ({}, {'autor': ''}, {'autor': '   '}, {'autor': None}):
+                with self.subTest(operacao=operacao, autor=autor):
+                    corpo = {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'texto_id': self.record['id'], **extra, **autor}
+                    with self.assertRaises(ValueError) as recusa:
+                        rotas_dossie.executar(self.root, operacao, corpo, None)
+                    self.assertEqual(str(recusa.exception), 'Autor da geração: informe texto válido, até 120 caracteres.')
+                    self.assertEqual(__import__('erros').codigo_de(str(recusa.exception)), ('dossie_autor_invalido', {}))
+        self.assertEqual(self.arquivos(), antes, 'a recusa não grava nada')
+        self.assertEqual(dossies.listar(self.root, 'alpha')['total'], 0)
+
+    def test_com_conta_o_autor_vem_da_conta_sem_campo_nenhum(self):
+        # o modo com contas: o navegador não manda nome (a tela esconde o campo) e a geração sai com o nome da conta
+        g = rotas_dossie.executar(self.root, 'dossie-gerar-interno', {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'texto_id': self.record['id']}, CONTA)
+        self.assertEqual(g['gerado_por'], CONTA['nome'])
+        self.assertEqual(dossies.listar(self.root, 'alpha')['geracoes'][0]['gerado_por'], CONTA['nome'])
+
 
 class TamanhoDoPacoteTest(Gerar):
     """C2 da segunda passada da Tranca: o pacote que passaria do limite é recusado pelo tamanho no disco (``stat``), antes de ler ou de calcular o
@@ -554,6 +579,83 @@ class DownloadEmPedacosTest(Gerar):
             with self.assertRaises(OSError):
                 for _ in envio:
                     pass
+
+
+class ArquivoDanificadoPorHttpTest(Gerar):
+    """B2 da Coruja em 5e3c03a0: com um arquivo da apuração danificado, a geração respondia pela rota HTTP o texto do Python («Expecting value: line 1
+    column 1 (char 0)», «'utf-8' codec can't decode byte 0xff…»), que a tela mostrava; em inglês, «The request is not valid JSON», que é falso. E um
+    ``manifesto.json`` ou ``recibo.json`` com ``[]`` levantava AttributeError, que o servidor não tratava. Agora: o JSON que não se lê vira a frase fixa de
+    arquivo danificado, e o ``[]`` a frase fixa da falha interna, as duas com a referência e o código ``falha_interna``; o texto cru só vai ao registro do
+    servidor, sem caminho. O JSON inválido no próprio pedido continua ``json_invalido``. Modo local (o padrão da Mesa), com o nome."""
+
+    def setUp(self):
+        super().setUp()
+        import threading
+        from interface_pesquisa import Servidor
+        self.server = Servidor(('127.0.0.1', 0), self.root)
+        linha = threading.Thread(target=self.server.serve_forever, daemon=True)
+        linha.start()
+
+        def parar():
+            self.server.shutdown()
+            self.server.server_close()
+            linha.join(timeout=3)
+        self.addCleanup(parar)
+
+    def pedir(self, operacao, corpo):
+        import http.client
+        conexao = http.client.HTTPConnection('127.0.0.1', self.server.server_port, timeout=30)
+        try:
+            conexao.request('POST', f'/api/{operacao}', body=corpo if isinstance(corpo, bytes) else json.dumps(corpo),
+                            headers={'Content-Type': 'application/json', 'X-Session-Token': self.server.token, 'Origin': self.server.origin})
+            resposta = conexao.getresponse()
+            return resposta.status, json.loads(resposta.read())
+        finally:
+            conexao.close()
+
+    def test_arquivo_danificado_responde_a_frase_fixa_com_referencia_e_nunca_o_texto_do_python(self):
+        import contextlib
+        import io
+        import re
+        import interface_pesquisa
+        manifesto = self.root / 'casos/alpha/manifesto.json'
+        recibo = sorted((self.root / 'casos/alpha/cadastros').glob('*/recibo.json'))[0]
+        danos = ((manifesto, b'', interface_pesquisa.ARQUIVO_DANIFICADO, 'JSONDecodeError'),
+                 (manifesto, b'{"caso_id": "al', interface_pesquisa.ARQUIVO_DANIFICADO, 'JSONDecodeError'),
+                 (manifesto, b'\xff\xfe{', interface_pesquisa.ARQUIVO_DANIFICADO, 'UnicodeDecodeError'),
+                 (manifesto, b'[]', 'Tente de novo; se continuar', 'AttributeError'),
+                 (recibo, b'[]', 'Tente de novo; se continuar', 'AttributeError'))
+        for arquivo, dano, frase, tipo in danos:
+            bom = arquivo.read_bytes()
+            arquivo.write_bytes(dano)
+            try:
+                for operacao, extra in (('dossie-gerar-interno', {}), ('dossie-gerar-entrega', {'destinatario': 'Marina Costa, advogada'})):
+                    with self.subTest(arquivo=arquivo.name, dano=dano, operacao=operacao), contextlib.redirect_stderr(io.StringIO()) as registro:
+                        status, r = self.pedir(operacao, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'Ana Lima',
+                                                          'texto_id': self.record['id'], **extra})
+                        self.assertEqual(status, 400)
+                        self.assertTrue(r['erro'].startswith(interface_pesquisa.FALHA_INTERNA), r)
+                        self.assertIn(frase, r['erro'])
+                        ref = re.search(r'\(ref\. ([0-9a-f]{8})\)', r['erro']).group(1)
+                        self.assertEqual((r['codigo'], r['parametros']), ('falha_interna', {'ref': ref}))
+                        for cru in ('Expecting', 'codec', 'line 1', 'char 0', 'object has no', "'list'", 'JSON', str(self.root), 'manifesto', 'recibo'):
+                            self.assertNotIn(cru, r['erro'])
+                        linha = registro.getvalue()
+                        self.assertIn(f'Rota {operacao}: falha interna {tipo}', linha)
+                        self.assertIn(ref, linha)
+                        self.assertNotIn(str(self.root), linha)
+            finally:
+                arquivo.write_bytes(bom)
+        self.assertEqual(dossies.listar(self.root, 'alpha')['total'], 0, 'nada foi gravado')
+        # com os arquivos de volta, a mesma rota gera; e o pedido que não é JSON continua sendo o pedido inválido, não um arquivo danificado
+        status, g = self.pedir('dossie-gerar-interno', {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'Ana Lima', 'texto_id': self.record['id']})
+        self.assertEqual((status, g['gerado_por']), (200, 'Ana Lima'))
+        for corpo in (b'{', b'\xff\xfe{'):
+            with self.subTest(corpo=corpo):
+                status, r = self.pedir('dossie-gerar-interno', corpo)
+                self.assertEqual(status, 400)
+                self.assertNotEqual(r['codigo'], 'falha_interna')
+                self.assertNotIn(interface_pesquisa.ARQUIVO_DANIFICADO, r['erro'])
 
 
 class GeracaoEmTresPassosTest(Gerar):

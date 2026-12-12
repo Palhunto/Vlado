@@ -163,6 +163,7 @@ PADROES: tuple[tuple[str, str], ...] = (
     ('dossie_geracao_retirada', r'^Um documento citado nesta geração passou a ser fonte protegida depois dela'),
     ('dossie_entrega_nao_gerada', r'^A versão de entrega não foi gerada\.'),
     ('dossie_destinatario_invalido', r'^Para quem vai: '),
+    ('dossie_autor_invalido', r'^Autor da geração: informe'),
     ('tarja_motivo_obrigatorio', r'^Diga o motivo de desfazer a tarja'),
     ('tarja_termo_invalido', r'^Informe o termo a tarjar, com (?P<minimo>\d+) a (?P<maximo>\d+) caracteres'),
     ('tarja_termo_repetido', r'^Este termo já está tarjado'),

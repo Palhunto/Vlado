@@ -39,7 +39,7 @@
       if (!pendente) return null;
       caixa.append(no('p', t('OCR não conferido'), 'small dossie-nota'));
       if (!pode('ocr-conferir')) return caixa;
-      const autor = campoAutor({obrigatorio: true});
+      const autor = campoAutor();
       const estado = no('div', undefined, 'dossie-estado'); estado.setAttribute('aria-live', 'polite');
       const confirmar = botao(t('Conferi este trecho no original'), 'secondary', () => enviar());
       const local = D.modoLocal();

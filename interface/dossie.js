@@ -56,17 +56,43 @@ window.Dossie = (() => {
   const hash8 = valor => { const c = no('code', String(valor || '').replace(/(.{8})(?=.)/g, '$1 '), 'dossie-hash'); c.setAttribute('translate', 'no'); return c; };
   const linhaDeHash = (rotulo, valor) => { const p = no('p', undefined, 'dossie-linha-hash'); p.append(no('span', rotulo, 'small'), ' ', hash8(valor)); return p; };
 
-  // O campo «Seu nome»: só no modo local (sem contas), onde quem age é o nome declarado; com conta, o servidor usa o nome da conta.
-  function campoAutor({obrigatorio = false} = {}) {
-    const caixa = no('label', undefined, 'dossie-campo');
-    const entrada = no('input'); entrada.type = 'text'; entrada.maxLength = 120; entrada.autocomplete = 'name';
+  // O campo «Seu nome»: só no modo local (sem contas), onde quem age é o nome declarado; com conta, o servidor usa o nome da conta e o campo não aparece.
+  // No modo local o nome é OBRIGATÓRIO em toda gravação do dossiê (gerar, entregar, tarjar, origem, outro lado, publicação, OCR): o servidor recusa sem ele
+  // (caderno.autoria: «Autor…: informe texto válido, até 120 caracteres.»), porque o registro guarda quem fez. `conferir()` mostra a falta no próprio campo,
+  // antes de qualquer pedido, e devolve true quando falta.
+  function campoAutor() {
+    const caixa = no('label', undefined, 'dossie-campo'), msg = no('span', undefined, 'dossie-erro-campo');
+    msg.hidden = true; msg.setAttribute('role', 'alert');
+    const entrada = no('input'); entrada.type = 'text'; entrada.maxLength = 120; entrada.autocomplete = 'name'; entrada.setAttribute('aria-required', 'true');
     let guardado = '';
     try { guardado = window.localStorage?.getItem('vlado-autor') || ''; } catch (_) { guardado = ''; }
     entrada.value = guardado;
-    caixa.append(no('span', obrigatorio ? t('Seu nome') : t('Seu nome (opcional)'), 'dossie-rotulo'), entrada);
+    caixa.append(no('span', t('Seu nome'), 'dossie-rotulo'), entrada, msg);
     caixa.hidden = !modoLocal();
+    const erro = texto => { msg.textContent = texto ? `✕ ${texto}` : ''; msg.hidden = !texto; entrada.setAttribute('aria-invalid', texto ? 'true' : 'false'); };
+    entrada.addEventListener('input', () => { if (entrada.value.trim()) erro(''); });
     entrada.addEventListener('change', () => { try { window.localStorage?.setItem('vlado-autor', entrada.value.trim()); } catch (_) { /* sem armazenamento, segue */ } });
-    return {elemento: caixa, entrada, valor: () => (modoLocal() ? entrada.value.trim() : ''), falta: () => obrigatorio && modoLocal() && !entrada.value.trim()};
+    const falta = () => modoLocal() && !entrada.value.trim();
+    const conferir = () => { if (!falta()) { erro(''); return false; } erro(t('Informe o seu nome.')); entrada.focus?.(); return true; };
+    return {elemento: caixa, entrada, valor: () => (modoLocal() ? entrada.value.trim() : ''), falta, conferir};
+  }
+  // O nome para os botões que gravam num clique, sem formulário («Confirmar o download», «Ligar a esta afirmação»; B1 da Coruja em 5e3c03a0). Cada botão
+  // cria o seu com o lugar onde o campo aparece. `nome()` devolve: `undefined` com conta (o pedido não leva autor); o nome guardado nesta Mesa, no modo
+  // local; e, sem nome guardado, `null`: o campo «Seu nome» aparece no lugar, com a falta, e o pedido não sai. No clique seguinte vale o que a pessoa
+  // escreveu, que fica guardado.
+  function nomeNoLugar(lugar) {
+    let campo = null;
+    const guardado = () => { try { return (window.localStorage?.getItem('vlado-autor') || '').trim(); } catch (_) { return ''; } };
+    return {nome() {
+      if (!modoLocal()) return undefined;
+      if (!campo) {
+        const nome = guardado(); if (nome) return nome;
+        campo = campoAutor(); lugar.append(campo.elemento);
+      }
+      if (campo.conferir()) return null;
+      try { window.localStorage?.setItem('vlado-autor', campo.valor()); } catch (_) { /* sem armazenamento, segue */ }
+      return campo.valor();
+    }};
   }
 
   // A frase de uma falha, na língua da tela: o servidor traz `erro` e, quando conhece, o `codigo`; sem conexão, a de sempre.
@@ -74,6 +100,12 @@ window.Dossie = (() => {
     if (erro?.rede) return t('Sem conexão com o servidor.');
     return erro?.message || t('Não foi possível completar a operação.');
   };
+  // A recusa da geração por um dado do pedido, que a pessoa resolve (falta o nome ou o destinatário, o original mudou, o limite, a entrega bloqueada): a tela
+  // mostra a frase dela e nunca «Tente de novo», porque repetir o mesmo pedido dá a mesma recusa. Só passa à vista o que está nesta LISTA de códigos (B2 da
+  // Coruja em 5e3c03a0): qualquer outra resposta, mesmo com frase, é falha («Tente de novo», com a frase em Detalhes), porque pode ser texto interno.
+  const RECUSAS_DA_GERACAO = new Set(['dossie_autor_invalido', 'dossie_destinatario_invalido', 'dossie_original_mudou', 'dossie_limite_de_geracoes',
+    'dossie_entrega_nao_gerada', 'operacao_proibida']);
+  const eRecusa = erro => !erro?.rede && RECUSAS_DA_GERACAO.has(erro?.result?.codigo);
 
   // O que falta em cada afirmação, por código (o rótulo do servidor vem em português; o código é estável).
   const FALTAS = {
@@ -264,6 +296,6 @@ window.Dossie = (() => {
     } catch (_) { return null; }
   }
 
-  return {t, ingles, rid, modoLocal, pode, no, botao, link, aviso, plural, hash8, linhaDeHash, campoAutor, falhaDe, faltaDe, FALTAS, FUSOS, entrada, area, lista, campo, dialogo, dataBr, dataCurta, dataHoraCurta, dataHoraCompleta, quandoDe, horaBr, emBrasilia,
+  return {t, ingles, rid, modoLocal, pode, no, botao, link, aviso, plural, hash8, linhaDeHash, campoAutor, nomeNoLugar, falhaDe, eRecusa, faltaDe, FALTAS, FUSOS, entrada, area, lista, campo, dialogo, dataBr, dataCurta, dataHoraCurta, dataHoraCompleta, quandoDe, horaBr, emBrasilia,
     resumo, geracoes, entregas, baixar, mudou, registrarVersao, abrir, abrirIncompletas, pilula, linhaDeResumo, versoes};
 })();

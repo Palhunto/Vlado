@@ -86,6 +86,7 @@
       erros.push(f.url.erro(!endereco ? t('Preencha este campo.') : /^https?:\/\/\S+$/.test(endereco) ? '' : t('Use um endereço que comece com http:// ou https://.')));
       const texto = f.texto.controle.value;
       erros.push(f.texto.erro(!texto.trim() ? t('Preencha este campo.') : texto.length > LIMITE_TEXTO ? t('O texto passa de {n} caracteres.', {n: '50.000'}) : ''));
+      erros.push(autor.conferir());   // modo local: o nome é obrigatório (o servidor recusa sem ele)
       return {ok: !erros.some(Boolean), nomes};
     };
     let tentativa = null;
@@ -135,6 +136,7 @@
     async function corrigir() {
       if (enviar.getAttribute('aria-disabled') === 'true') return;
       const erros = [obrigatorio(f.mudou), obrigatorio(f.data), obrigatorio(f.hora), f.texto.erro(f.texto.controle.value.length > LIMITE_TEXTO ? t('O texto passa de {n} caracteres.', {n: '50.000'}) : '')];
+      erros.push(autor.conferir());   // modo local: o nome é obrigatório (o servidor recusa sem ele)
       if (erros.some(Boolean)) { form.querySelector('[aria-invalid="true"]')?.focus?.(); return; }
       tentativa = tentativa || rid();
       enviar.setAttribute('aria-disabled', 'true'); enviar.setAttribute('aria-busy', 'true'); enviar.textContent = t('Registrando…'); estado.replaceChildren();

@@ -6,7 +6,7 @@
 (() => {
   const D = window.Dossie;
   if (!D) return;
-  const {t, no, botao, aviso, campo, entrada, area, lista, FUSOS, campoAutor, falhaDe, quandoDe, dataBr, emBrasilia, rid, pode} = D;
+  const {t, no, botao, aviso, campo, entrada, area, lista, FUSOS, campoAutor, nomeNoLugar, falhaDe, quandoDe, dataBr, emBrasilia, rid, pode} = D;
 
   // O que a lista de origens do servidor diz de cada documento: uma chamada por apuração, repetida só quando algo muda.
   const guardado = new Map();
@@ -82,6 +82,7 @@
       if (t0 === 'resposta_lai') erros.push(vazio(f.protocolo), vazio(f.respondido_em));
       if (t0 === 'remetente_institucional') erros.push(vazio(f.remetente));
       if (t0 === 'fonte_protegida' && !linhaCiente.hidden && !ciente.checked) { erroCiente.textContent = `✕ ${t('Confirme para marcar a fonte como protegida.')}`; erroCiente.hidden = false; erros.push(true); } else erroCiente.hidden = true;
+      erros.push(autor.conferir());   // modo local: o nome é obrigatório (o servidor recusa sem ele)
       if (erros.some(Boolean)) { form.querySelector('[aria-invalid="true"]')?.focus?.(); return; }
       const valor = c => c.controle.value.trim();
       const corpo = {caso, requisicao_id: (tentativa = tentativa || rid()), tipo: t0};
@@ -136,9 +137,15 @@
         if (sugestao && podeRegistrar) {
           const quando = emBrasilia(sugestao.baixado_em_utc);
           caixa.append(no('p', t('Sugestão do registro de downloads: baixado de {url} em {quando}. Confirme para registrar; a sugestão sozinha não é registro.', {url: sugestao.url, quando: quando ? quandoDe(quando) : sugestao.baixado_em_utc}), 'small dossie-nota'));
+          // modo local: o registro guarda quem confirmou; vai o nome guardado e, sem ele, o campo «Seu nome» aparece aqui (B1 da Coruja em 5e3c03a0)
+          const lugarDoNome = no('div', undefined, 'dossie-nome-no-lugar'), quem = nomeNoLugar(lugarDoNome);
+          caixa.append(lugarDoNome);
           if (quando) acoes.append(botao(t('Confirmar o download'), 'secondary', async () => {
+            const nome = quem.nome(); if (nome === null) return;
             try {
-              const registrada = await api('origem-registrar', {caso, requisicao_id: rid(), documento_id: linha.documento_id, documento_sha256: linha.sha256, tipo: 'download', url: sugestao.url, baixado_em: quando});
+              const corpo = {caso, requisicao_id: rid(), documento_id: linha.documento_id, documento_sha256: linha.sha256, tipo: 'download', url: sugestao.url, baixado_em: quando};
+              if (nome) corpo.autor = nome;
+              const registrada = await api('origem-registrar', corpo);
               window.dispatchEvent(new CustomEvent('dossie-origem-mudou', {detail: {caso, documentoId: id, tipo: registrada.tipo}})); D.mudou(caso, null);
               await desenhar(true);
             } catch (erro) { caixa.append(aviso(falhaDe(erro), 'erro')); }
