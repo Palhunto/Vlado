@@ -104,7 +104,7 @@ test('remoção que espera a partida: nada é criado nem aberto, o tour não com
     assert.equal(avisoDe(f).replace(/^\W+/, ''), 'A remoção da apuração de exemplo não terminou. Na próxima partida da Mesa o exemplo volta ou a remoção se conclui. Reinicie a Mesa; se isso não cabe a você, avise quem opera o Vlado.');
     assert.deepEqual(botoesDoAviso(f), [], 'o que a partida resolve não pede Gerenciar');
     assert.ok(!f.mesa.doc.querySelector('.tour-balao'));
-    assert.deepEqual(await itensDaAjuda(f), ['Ver o aviso sobre o exemplo']); assert.deepEqual(f.mesa.erros, []);
+    assert.deepEqual(doExemplo(await itensDaAjuda(f)), ['Ver o aviso sobre o exemplo']); assert.deepEqual(f.mesa.erros, []);
   }
 });
 
@@ -119,7 +119,7 @@ test('remoção que espera uma pessoa (conflito ou sem fase): o aviso mostra os 
   }
   const en = abrir({estado: naPartida([{item: SEGURA, fase: 'conflito'}]), casos: [REAL], idioma: 'en'}); await espera(en);
   assert.match(avisoDe(en), /did not finish, and restarting Vlado alone will not settle it.*Pending id: a{32}.*See it in Manage/);
-  assert.deepEqual(await itensDaAjuda(en), ['See the notice about the example']);
+  assert.deepEqual(doExemplo(await itensDaAjuda(en)), ['See the notice about the example']);
 });
 
 test('remover ou recriar que deixa o exemplo na lixeira: o estado é relido, o diálogo fecha, o exemplo sai do topo, nada é montado e o aviso aparece na Visão geral', async () => {
@@ -137,7 +137,7 @@ test('remover ou recriar que deixa o exemplo na lixeira: o estado é relido, o d
     assert.match(avisoDe(f), /A remoção da apuração de exemplo não terminou\./, acao);
     assert.doesNotMatch(avisoDe(f), /não ficou pronta/, acao);
     assert.equal(f.chamadas('exemplo-criar').length, 0, acao); assert.deepEqual(f.mesa.erros, [], acao);
-    assert.deepEqual(await itensDaAjuda(f), ['Ver o aviso sobre o exemplo'], acao);
+    assert.deepEqual(doExemplo(await itensDaAjuda(f)), ['Ver o aviso sobre o exemplo'], acao);
   }
 });
 
