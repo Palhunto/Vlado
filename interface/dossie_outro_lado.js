@@ -7,7 +7,7 @@
 (() => {
   const D = window.Dossie;
   if (!D) return;
-  const {t, no, botao, aviso, campo, entrada, area, lista, FUSOS, campoAutor, falhaDe, quandoDe, dataBr, rid, pode} = D;
+  const {t, no, botao, aviso, campo, entrada, area, lista, FUSOS, campoAutor, nomeNoLugar, falhaDe, quandoDe, dataBr, rid, pode} = D;
 
   const CANAIS = () => [['email', t('E-mail')], ['telefone', t('Telefone')], ['mensagem', t('Mensagem')], ['presencial', t('Presencial')], ['oficio', t('Ofício')], ['formulario', t('Formulário')], ['outro', t('Outro')]];
   const canalDe = c => { const achado = CANAIS().find(x => x[0] === c.canal); return c.canal === 'outro' ? (c.canal_outro || t('Outro')) : achado ? achado[1] : String(c.canal || ''); };
@@ -152,9 +152,14 @@
     const ul = no('ul', undefined, 'dossie-vinculos'), estado = no('div', undefined, 'dossie-estado'); estado.setAttribute('aria-live', 'polite');
     for (const c of contatos) {
       const li = no('li', undefined, 'dossie-vinculo');
+      // modo local: a correção guarda quem ligou; vai o nome guardado e, sem ele, o campo «Seu nome» aparece nesta linha (B1 da Coruja em 5e3c03a0)
+      const quem = nomeNoLugar(li);
       li.append(no('strong', c.contato?.quem || '—'), no('span', `${canalDe(c)} · ${t('Procurado em {quando}', {quando: quandoDe(c.contatado_em)})}`, 'small dossie-nota'),
         botao(t('Ligar a esta afirmação'), 'secondary', async () => {
-          try { await api('outro-lado-registrar', {caso, requisicao_id: rid(), id: c.id, anterior_sha256: c.sha256, afirmacoes: [...(c.afirmacoes || []), id]}); avisarMudanca(caso); voltar(); }
+          const nome = quem.nome(); if (nome === null) return;
+          const corpo = {caso, requisicao_id: rid(), id: c.id, anterior_sha256: c.sha256, afirmacoes: [...(c.afirmacoes || []), id]};
+          if (nome) corpo.autor = nome;
+          try { await api('outro-lado-registrar', corpo); avisarMudanca(caso); voltar(); }
           catch (erro) { estado.replaceChildren(aviso(falhaDe(erro), 'erro')); }
         }));
       ul.append(li);

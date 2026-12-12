@@ -214,9 +214,8 @@
         desenharLista(nova.id); c.aoMudar();
       } catch (erro) {
         estado.replaceChildren();
-        const codigo = erro?.result?.codigo;
-        // a recusa por um dado do pedido diz a frase dela (repetir dá a mesma recusa); «Tente de novo» só para a falha interna e a queda de rede
-        if (!erro?.rede && !eRecusa(erro) && !['dossie_original_mudou', 'dossie_limite_de_geracoes', 'dossie_entrega_nao_gerada', 'dossie_destinatario_invalido'].includes(codigo)) {
+        // a recusa conhecida (D.eRecusa: a lista de códigos) diz a frase dela, porque repetir dá a mesma recusa; o resto é falha, com «Tentar de novo» e a frase em Detalhes
+        if (!erro?.rede && !eRecusa(erro)) {
           const bloco = no('div', undefined, 'dossie-falha'), detalhes = no('p', falhaDe(erro), 'small dossie-detalhes'); detalhes.hidden = true;
           bloco.append(aviso(t('Não foi possível montar o dossiê. Nada foi alterado. Tente de novo.'), 'erro'), Object.assign(no('div', undefined, 'dossie-acoes'), {}));
           bloco.lastChild.append(botao(t('Tentar de novo'), 'secondary', () => pedir(null)), link(t('Detalhes'), () => { detalhes.hidden = !detalhes.hidden; })); bloco.append(detalhes); estado.append(bloco);

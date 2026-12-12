@@ -173,6 +173,15 @@ test('a recusa do servidor pelo nome, na entrega: a frase dela, sem «Tentar de 
   assert.equal(por(d, 'Tentar de novo'), undefined); assert.equal(d.querySelector('.dossie-falha'), null);
 });
 
+// B2 da Coruja em 5e3c03a0: na entrega também, o código fora da lista de recusas é falha, com a frase só em Detalhes.
+test('na entrega, resposta com código fora da lista de recusas: «Tentar de novo», e o texto interno só em Detalhes', async () => {
+  const m = iniciar({extras: {'dossie-gerar-entrega': () => { throw Erro('Expecting value: line 1 column 1 (char 0)', 'json_invalido'); }}}); const d = await paraEntrega(m);
+  digitar(m, campoPor(d, 'Para quem vai'), 'Marina Costa, advogada'); por(d, 'Gerar').click(); await m.esperar(14);
+  const falha = d.querySelector('.dossie-falha'); assert.ok(falha);
+  assert.match(texto(falha), /^✕ Não foi possível montar o dossiê\. Nada foi alterado\. Tente de novo\./); assert.ok(por(falha, 'Tentar de novo'));
+  assert.equal(falha.querySelector('.dossie-detalhes').hidden, true);
+});
+
 test('quem só lê a entrega não a gera: vê a lista e o aviso', async () => {
   const m = iniciar({entregas: FX.entregas, pode: op => op !== 'dossie-gerar-entrega'}); const d = await paraEntrega(m);
   assert.match(texto(d.querySelector('.dossie-avisos')), /Gerar a versão de entrega é do dono e do editor\./);

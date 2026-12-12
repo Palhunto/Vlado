@@ -69,10 +69,9 @@
     if (!podeGerar) desabilitar('papel');
 
     function mostrarFalha(erro) {
-      const codigo = erro?.result?.codigo;
       estado.replaceChildren();
-      // a recusa por um dado do pedido (o nome que falta, o original que mudou, o limite) diz a frase dela, nunca «Tente de novo»
-      if (eRecusa(erro) || codigo === 'dossie_original_mudou' || codigo === 'dossie_limite_de_geracoes') { estado.append(aviso(falhaDe(erro), 'erro')); return; }
+      // a recusa conhecida (o nome que falta, o original que mudou, o limite) diz a frase dela, nunca «Tente de novo»; o resto é falha, com a frase em Detalhes
+      if (eRecusa(erro)) { estado.append(aviso(falhaDe(erro), 'erro')); return; }
       const bloco = no('div', undefined, 'dossie-falha');
       const detalhes = no('p', falhaDe(erro), 'small dossie-detalhes'); detalhes.hidden = true;
       bloco.append(aviso(t('Não foi possível montar o dossiê. Nada foi alterado. Tente de novo.'), 'erro'),

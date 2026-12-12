@@ -76,16 +76,36 @@ window.Dossie = (() => {
     const conferir = () => { if (!falta()) { erro(''); return false; } erro(t('Informe o seu nome.')); entrada.focus?.(); return true; };
     return {elemento: caixa, entrada, valor: () => (modoLocal() ? entrada.value.trim() : ''), falta, conferir};
   }
+  // O nome para os botões que gravam num clique, sem formulário («Confirmar o download», «Ligar a esta afirmação»; B1 da Coruja em 5e3c03a0). Cada botão
+  // cria o seu com o lugar onde o campo aparece. `nome()` devolve: `undefined` com conta (o pedido não leva autor); o nome guardado nesta Mesa, no modo
+  // local; e, sem nome guardado, `null`: o campo «Seu nome» aparece no lugar, com a falta, e o pedido não sai. No clique seguinte vale o que a pessoa
+  // escreveu, que fica guardado.
+  function nomeNoLugar(lugar) {
+    let campo = null;
+    const guardado = () => { try { return (window.localStorage?.getItem('vlado-autor') || '').trim(); } catch (_) { return ''; } };
+    return {nome() {
+      if (!modoLocal()) return undefined;
+      if (!campo) {
+        const nome = guardado(); if (nome) return nome;
+        campo = campoAutor(); lugar.append(campo.elemento);
+      }
+      if (campo.conferir()) return null;
+      try { window.localStorage?.setItem('vlado-autor', campo.valor()); } catch (_) { /* sem armazenamento, segue */ }
+      return campo.valor();
+    }};
+  }
 
   // A frase de uma falha, na língua da tela: o servidor traz `erro` e, quando conhece, o `codigo`; sem conexão, a de sempre.
   const falhaDe = erro => {
     if (erro?.rede) return t('Sem conexão com o servidor.');
     return erro?.message || t('Não foi possível completar a operação.');
   };
-  // A recusa do servidor por um dado do pedido (a resposta traz a frase da rota em `erro`: falta o nome, o destinatário, o original mudou…): a tela mostra a
-  // frase dela e nunca «Tente de novo», porque repetir o mesmo pedido dá a mesma recusa. Só a queda de rede, a falha interna (`falha_interna`, a frase fixa
-  // com a referência) e o 5xx são «tente de novo».
-  const eRecusa = erro => !erro?.rede && typeof erro?.result?.erro === 'string' && erro.result.codigo !== 'falha_interna' && !(erro.status >= 500);
+  // A recusa da geração por um dado do pedido, que a pessoa resolve (falta o nome ou o destinatário, o original mudou, o limite, a entrega bloqueada): a tela
+  // mostra a frase dela e nunca «Tente de novo», porque repetir o mesmo pedido dá a mesma recusa. Só passa à vista o que está nesta LISTA de códigos (B2 da
+  // Coruja em 5e3c03a0): qualquer outra resposta, mesmo com frase, é falha («Tente de novo», com a frase em Detalhes), porque pode ser texto interno.
+  const RECUSAS_DA_GERACAO = new Set(['dossie_autor_invalido', 'dossie_destinatario_invalido', 'dossie_original_mudou', 'dossie_limite_de_geracoes',
+    'dossie_entrega_nao_gerada', 'operacao_proibida']);
+  const eRecusa = erro => !erro?.rede && RECUSAS_DA_GERACAO.has(erro?.result?.codigo);
 
   // O que falta em cada afirmação, por código (o rótulo do servidor vem em português; o código é estável).
   const FALTAS = {
@@ -276,6 +296,6 @@ window.Dossie = (() => {
     } catch (_) { return null; }
   }
 
-  return {t, ingles, rid, modoLocal, pode, no, botao, link, aviso, plural, hash8, linhaDeHash, campoAutor, falhaDe, eRecusa, faltaDe, FALTAS, FUSOS, entrada, area, lista, campo, dialogo, dataBr, dataCurta, dataHoraCurta, dataHoraCompleta, quandoDe, horaBr, emBrasilia,
+  return {t, ingles, rid, modoLocal, pode, no, botao, link, aviso, plural, hash8, linhaDeHash, campoAutor, nomeNoLugar, falhaDe, eRecusa, faltaDe, FALTAS, FUSOS, entrada, area, lista, campo, dialogo, dataBr, dataCurta, dataHoraCurta, dataHoraCompleta, quandoDe, horaBr, emBrasilia,
     resumo, geracoes, entregas, baixar, mudou, registrarVersao, abrir, abrirIncompletas, pilula, linhaDeResumo, versoes};
 })();

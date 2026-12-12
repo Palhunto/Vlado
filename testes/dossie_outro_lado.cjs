@@ -140,3 +140,21 @@ test('modo local: «Seu nome» é obrigatório para salvar o contato; sem ele na
   digitar(m, campoPor(b, 'Seu nome'), 'Ana Lima'); por(b, 'Salvar o contato').click(); await m.esperar(14);
   assert.equal(m.de('outro-lado-registrar')[0].dados.autor, 'Ana Lima');
 });
+
+// B1 da Coruja em 5e3c03a0: «Ligar a esta afirmação» grava num clique, sem formulário; no modo local saía sem autor e o servidor recusava, sem saída na tela.
+test('modo local: «Ligar a esta afirmação» leva o nome guardado; sem nome guardado, pede «Seu nome» na linha e só então grava', async () => {
+  for (const guardado of ['Ana Lima', null]) {
+    const m = iniciar({modo: 'local', listar: FX.outro_lado_listar, porAfirmacao: () => FX.outro_lado_listar_af01_vazio, extras: {'outro-lado-registrar': FX.outro_lado_ligado}});
+    if (guardado) m.janela.localStorage.setItem('vlado-autor', guardado);
+    const b = await bloco(m); por(b, 'Ligar um contato').click(); await m.esperar(14);
+    const linha = () => [...b.querySelectorAll('.dossie-vinculo')][0];
+    por(linha(), 'Ligar a esta afirmação').click(); await m.esperar(14);
+    if (guardado) { assert.equal(m.de('outro-lado-registrar')[0].dados.autor, 'Ana Lima'); continue; }
+    assert.equal(m.de('outro-lado-registrar').length, 0, 'sem nome, nenhum pedido');
+    const nome = campoPor(linha(), 'Seu nome'); assert.ok(nome, 'o campo aparece na linha do contato');
+    assert.equal(texto(nome.querySelector('.dossie-erro-campo')), '✕ Informe o seu nome.');
+    digitar(m, nome, 'Rui Prado'); por(linha(), 'Ligar a esta afirmação').click(); await m.esperar(14);
+    assert.equal(m.de('outro-lado-registrar')[0].dados.autor, 'Rui Prado');
+    assert.deepEqual(m.erros, []);
+  }
+});

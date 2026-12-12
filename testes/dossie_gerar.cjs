@@ -169,11 +169,18 @@ test('com conta o campo do nome não aparece e o pedido não leva autor (o servi
   assert.equal(m.de('dossie-gerar-interno').length, 1); assert.equal('autor' in m.de('dossie-gerar-interno')[0].dados, false);
 });
 
-test('qualquer recusa com a frase do servidor (código desconhecido também) não vira «Tente de novo»', async () => {
-  const m = abrir({extras: {'dossie-gerar-interno': () => { throw Erro('O caderno está sendo salvo em outra janela. Tente novamente.', 'erro'); }}}); const d = await aberto(m);
-  por(d, 'Gerar').click(); await m.esperar(14);
-  assert.match(texto(d.querySelector('.dossie-estado')), /^✕ O caderno está sendo salvo em outra janela\. Tente novamente\.$/);
-  assert.equal(d.querySelector('.dossie-falha'), null);
+// B2 da Coruja em 5e3c03a0: só passa à vista a recusa com código da lista (D.eRecusa); qualquer outra resposta, mesmo com frase, pode ser texto interno
+// («Expecting value…», «'utf-8' codec…», e em inglês «The request is not valid JSON», que é falso): «Tente de novo», com a frase em Detalhes.
+test('resposta com código fora da lista de recusas não vai ao aviso: «Tente de novo», com a frase só em Detalhes, nas duas línguas', async () => {
+  for (const [idioma, codigo, frase] of [['pt', 'json_invalido', 'Expecting value: line 1 column 1 (char 0)'], ['pt', 'erro', "'utf-8' codec can't decode byte 0xff in position 0"],
+    ['en', 'json_invalido', 'Expecting value: line 1 column 1 (char 0)']]) {
+    const m = abrir({idioma, extras: {'dossie-gerar-interno': () => { throw Erro(frase, codigo); }}}); const d = await aberto(m);
+    por(d, idioma === 'pt' ? 'Gerar' : 'Generate').click(); await m.esperar(14);
+    const falha = d.querySelector('.dossie-falha'); assert.ok(falha, `${idioma} ${codigo}`);
+    const aviso = texto(falha.querySelector('.dossie-aviso'));
+    assert.doesNotMatch(aviso, /Expecting|codec|not valid JSON/, `${idioma} ${codigo}: o texto interno não vai ao aviso`);
+    assert.ok(por(falha, idioma === 'pt' ? 'Tentar de novo' : 'Try again')); assert.equal(falha.querySelector('.dossie-detalhes').hidden, true);
+  }
 });
 
 test('geração retirada (um documento virou fonte protegida): sem downloads e com a explicação', async () => {

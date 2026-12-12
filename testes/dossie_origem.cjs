@@ -135,3 +135,20 @@ test('modo local: «Seu nome» é obrigatório para salvar a origem; sem ele nad
   digitar(m, campoPor(e, 'Seu nome'), 'Ana Lima'); por(e, 'Salvar a origem').click(); await m.esperar(10);
   assert.equal(m.de('origem-registrar')[0].dados.autor, 'Ana Lima');
 });
+
+// B1 da Coruja em 5e3c03a0: «Confirmar o download» grava num clique, sem formulário; no modo local saía sem autor e o servidor recusava, sem saída na tela.
+test('modo local: «Confirmar o download» leva o nome guardado; sem nome guardado, pede «Seu nome» ali e só então grava', async () => {
+  for (const guardado of ['Ana Lima', null]) {
+    const m = iniciar({modo: 'local', lista: FX.origem_listar_sugestao, extras: {'origem-registrar': FX.origem_download}});
+    if (guardado) m.janela.localStorage.setItem('vlado-autor', guardado);
+    const e = await campo(m, {id: D1.documento_id});
+    por(e, 'Confirmar o download').click(); await m.esperar(10);
+    if (guardado) { assert.equal(m.de('origem-registrar')[0].dados.autor, 'Ana Lima'); assert.equal(campoPor(e, 'Seu nome'), undefined, 'com o nome guardado, nada a pedir'); continue; }
+    assert.equal(m.de('origem-registrar').length, 0, 'sem nome, nenhum pedido');
+    const nome = campoPor(e, 'Seu nome'); assert.ok(nome, 'o campo aparece no lugar'); assert.equal(nome.hidden, false);
+    assert.equal(texto(nome.querySelector('.dossie-erro-campo')), '✕ Informe o seu nome.');
+    digitar(m, nome, 'Rui Prado'); por(e, 'Confirmar o download').click(); await m.esperar(10);
+    assert.equal(m.de('origem-registrar')[0].dados.autor, 'Rui Prado'); assert.equal(m.janela.localStorage.getItem('vlado-autor'), 'Rui Prado', 'fica guardado');
+    assert.deepEqual(m.erros, []);
+  }
+});

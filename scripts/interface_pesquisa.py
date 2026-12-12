@@ -147,6 +147,10 @@ registro_acesso.permitir_operacoes((*OPERACOES_API, *OPERACOES_PUBLICAS))  # SEG
 
 
 FALHA_INTERNA = 'Falha ao processar a requisição no servidor.'
+# A JSON file of the installation that does not parse (empty, cut, invalid bytes): the fixed sentence for a damaged file, with the reference. Its text
+# ("Expecting value…", "'utf-8' codec can't decode byte 0xff…") is internal and never reaches the screen (B2 of the Coruja on 5e3c03a0). It keeps the
+# prefix of FALHA_INTERNA, so the code is still `falha_interna` with the reference (erros.py) and the English is the one of an internal failure.
+ARQUIVO_DANIFICADO = 'Um arquivo gravado nesta Mesa está danificado e não pôde ser lido; avise quem administra a Mesa'
 
 
 class PrazoDoEnvio(TimeoutError):
@@ -171,6 +175,8 @@ def falha_interna(operacao, exc) -> str:
     explicacao = f': {sem_caminho(explicacao)[:200]}' if isinstance(explicacao, str) and explicacao else ''
     print(f'Rota {operacao}: falha interna {type(exc).__name__}{f" ({nome})" if nome else ""}{explicacao}'
           f'{_onde(exc)} (ref. {ref}).', file=sys.stderr, flush=True)
+    if isinstance(exc, (json.JSONDecodeError, UnicodeDecodeError)):
+        return f'{FALHA_INTERNA} {ARQUIVO_DANIFICADO} (ref. {ref}).'
     return f'{FALHA_INTERNA} Tente de novo; se continuar, avise quem administra a Mesa (ref. {ref}).'
 
 
@@ -1025,8 +1031,10 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
             self._json(404, {'erro': 'Operação não encontrada.'})
             return
         caso_novo = None  # a case whose ownership this request registered, undone if the creation is refused
+        corpo_lido = False  # past the request's own JSON: a decoding error after it comes from a file of the installation
         try:
             data = json.loads(body)
+            corpo_lido = True
             if not isinstance(data, dict):
                 raise ValueError('Requisição deve ser um objeto JSON.')
             registro_acesso.definir(operacao=operation)
@@ -1120,14 +1128,18 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
         except acesso.Recusada as exc:  # a refusal with its own status and code (password asked again, last dono)
             self._json(exc.status, {'estado': {403: 'proibido', 503: 'indisponivel'}.get(exc.status, 'erro'), 'codigo': exc.codigo,
                                     'erro': str(exc)})
-        except (ValueError, OSError, KeyError, TypeError, sqlite3.Error) as exc:
+        except (ValueError, OSError, KeyError, TypeError, AttributeError, sqlite3.Error) as exc:
             if operation in DOWNLOADS:
                 self._auditar_download('falha')
             if caso_novo:
                 autorizacao.desfazer_novo(self.server.root, caso_novo)
             # A ValueError is the route's message to the person; anything else may carry a path of the server: a
             # fixed sentence with a reference, for every role (falha_interna; the Tranca's (ii)).
-            mensagem = str(exc) if isinstance(exc, ValueError) else falha_interna(operation, exc)
+            # A JSONDecodeError or UnicodeDecodeError is a ValueError, but past the request's body it is a stored file that does not parse:
+            # the fixed sentence of a damaged file (B2 of the Coruja on 5e3c03a0). An AttributeError is a stored JSON of the wrong shape
+            # (manifesto.json or recibo.json with "[]"), which before fell out of this handler: an internal failure, like KeyError and TypeError.
+            de_arquivo = corpo_lido and isinstance(exc, (json.JSONDecodeError, UnicodeDecodeError))
+            mensagem = str(exc) if isinstance(exc, ValueError) and not de_arquivo else falha_interna(operation, exc)
             # The damaged conversations of the case the person is deleting from, by id, for the screen to say which to open
             # (apagamento.ConversaIlegivel; only the dono reaches those routes). Ids only: no path, nor how each was told.
             quais = exc.conversas if isinstance(exc, apagamento.ConversaIlegivel) else None
