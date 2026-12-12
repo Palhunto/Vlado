@@ -39,6 +39,7 @@ PADROES: tuple[tuple[str, str], ...] = (
     ('conversa_em_execucao', r'^(Esta conversa está em execução|Esta conversa já tem uma execução ativa|'
                              r'A conversa de origem está em execução)'),
     ('execucao_em_andamento', r'^Há uma execução em andamento'),
+    ('leitura_em_andamento', r'^Há arquivos desta apuração ainda sendo lidos'),
     ('conversa_concluida', r'^Esta pergunta já foi concluída e publicada'),
     ('conversa_nao_retomavel', r'^(Esta conversa não tem uma execução interrompida|A pergunta não chegou a ser congelada|'
                                r'A etapa \w+ publicou a revisão)'),
@@ -61,12 +62,17 @@ PADROES: tuple[tuple[str, str], ...] = (
     ('item_fora_da_lixeira', r'^Só é possível apagar definitivamente um item que está na lixeira'),
     ('lixeira_id_invalido', r'^Identificador da lixeira inválido'),
     ('apagamento_incompleto', r'^Não foi possível apagar tudo'),
+    ('apagamento_volta_na_partida', r'^Não foi possível apagar \(arquivo em uso ou sem permissão\), e parte do item'),
+    ('apagamento_inteiro_ate_a_partida', r'^Não foi possível apagar \(arquivo em uso ou sem permissão\)\. Nada foi apagado e o item'),
+    ('apagamento_nao_comecou', r'^Nada foi apagado: o servidor não conseguiu ler ou gravar um arquivo antes de começar'
+                               r'.{0,200}\(ref\. (?P<ref>[0-9a-f]{8})\)'),
     ('conversa_ilegivel', r'^Nada foi apagado: há uma conversa gravada que não se lê'),
     ('ferramenta_em_curso', r'^Nada foi apagado: uma análise desta apuração já parou'),
     ('apagamento_em_conflito', r'^Não foi possível apagar, e o lugar'),
     ('apagamento_confirmado', r'^O apagamento foi confirmado e não volta atrás'),
     ('apagamento_incerto', r'^Não deu para concluir o apagamento, e não se sabe'),
     ('apagamento_pendente', r'^Um apagamento definitivo desta apuração ficou pela metade'),
+    ('leitura_em_curso', r'^Nada foi apagado: há arquivos enviados a esta apuração'),
     ('conferencia_sem_original', r'^Para marcar “Conferida no original”'),
     ('falha_leitura', r'^Falha ao ler arquivos do servidor'),
     # A failure of a route that was not written for the person (interface_pesquisa.falha_interna): the reference is the parameter.

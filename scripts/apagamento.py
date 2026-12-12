@@ -6,6 +6,13 @@ recusa execuções ativas e remove somente dentro da raiz do projeto, sem seguir
 ou junções. O registro de apagamento (lixeira/apagamentos.jsonl, somente acréscimo) guarda
 identificadores, contagens e bytes; nunca conteúdo de documentos nem títulos.
 
+**Fila de extração.** Um envio fica em ``casos/.fila/<lote>/`` desde que é recebido até pelo menos 24 horas
+depois de lido: o plano e o estado guardam os nomes dos arquivos, e durante a leitura a pasta guarda os
+próprios arquivos. A apuração inteira leva os lotes dela que não estão em curso (publicados, recusados ou de
+estado que não se lê), pela quarentena como o resto. Com um lote dela em curso, o apagamento é recusado antes
+de mover qualquer coisa (``LEITURA_EM_CURSO``): a fila ainda escreve ali. Mandar a apuração à lixeira já é
+recusado enquanto houver lote pendente (``Conversas.gerenciar``, ``lixeira.LEITURA_EM_ANDAMENTO``).
+
 **Quarentena** (a Mesa segue respondendo durante um apagamento grande). Sob as travas (a de cadastro
 e a das conversas) só o que é rápido: conferir o item e o alcance e renomear cada raiz para
 ``<casos|conversas|execucoes>/.apagando/<item>/<n>``, no mesmo volume (no Compose cada pasta é um
@@ -33,6 +40,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import secrets
 import stat
 import tempfile
 import threading
@@ -51,6 +59,12 @@ VOLUMES = ('casos', 'conversas', 'execucoes')
 # nothing is read to list them, and the one that is not there is no root of the deletion. The card's temporary file has
 # a fixed name with no id (``.ficha.tmp``): it is of no case, and no deletion takes it.
 DE_APOIO = ('casos/.aviso_sigilo', 'casos/.livro')
+# The extraction queue (fila_extracao.PASTA, in the volume of the cases): one folder by batch sent, of the case its plan
+# names. The names are the queue's, and a test holds them equal: the queue's module is not imported here, because it
+# brings the whole registration with it, and this module reads identities only.
+FILA = 'casos/.fila'
+ID_LOTE = r'[0-9a-f]{32}'
+LOTES_TERMINADOS = ('publicado', 'falha')
 log = logging.getLogger('vlado.apagamento')
 _remocoes: dict = {}  # (root, item) -> thread removing its quarantine
 _remocoes_trava = threading.Lock()
@@ -63,17 +77,32 @@ CONFIRMADO_SEM_CONCLUIR = ('O apagamento foi confirmado e não volta atrás, mas
                            'partida da Mesa. Até lá o item aparece pendente na lixeira e não se restaura.')
 FALHA_SEM_SABER = ('Não deu para concluir o apagamento, e não se sabe se ele chegou a ser confirmado. Na próxima partida da Mesa o item '
                    'volta inteiro à lixeira ou o apagamento se conclui. Até lá ele aparece pendente e não se restaura.')
+# The three sentences that tell the person to restart the Mesa (this one, the next and ``PENDENTE``) end the same way: in
+# the hosted installation the restart is not hers to do, and they stopped there (sentence review of 04/12/2026).
 VOLTA_NA_PARTIDA = ('Não foi possível apagar (arquivo em uso ou sem permissão), e parte do item já tinha '
                     'sido separada para apagar: ela volta à lixeira na próxima partida da Mesa. Até lá, '
-                    'não restaure nem apague este item; feche os programas que usem esses arquivos e '
-                    'reinicie a Mesa.')
+                    'não restaure nem apague este item. Feche os programas que usem esses arquivos e '
+                    'reinicie a Mesa; se isso não cabe a você, avise quem opera o Vlado.')
+# With nothing set aside: only the manifest stayed, and it holds the item until the next start takes it. Until e2690a4
+# these two cases answered ``VOLTA_NA_PARTIDA``, which says that a part of the item had been set aside (N4 of the Coruja).
+INTEIRO_ATE_A_PARTIDA = ('Não foi possível apagar (arquivo em uso ou sem permissão). Nada foi apagado e o item está inteiro na '
+                         'lixeira, mas só poderá ser restaurado ou apagado depois que a Mesa for reiniciada. Feche os '
+                         'programas que usem esses arquivos e reinicie a Mesa; se isso não cabe a você, avise quem opera o Vlado.')
 LEITURA_FALHOU = ('Falha ao ler arquivos do servidor: não deu para conferir se há um apagamento pela metade. Nada foi feito. '
                   'Tente de novo; se continuar, avise quem opera o Vlado.')
+# What the person reads when the system refuses a read or a write BEFORE anything of the item is moved: until 6d0a0a9 the
+# raw error of the system went to the screen ("[Errno 13] ..."), with an internal path when the error brought one, and
+# nothing said whether something had been done (N2 of the Coruja). The detail goes to the server's log, under the reference.
+# The same before ``apagar`` is called: the reach the window asks for and the name the route checks (N1 of her on e2690a4).
+NADA_APAGADO = ('Nada foi apagado: o servidor não conseguiu ler ou gravar um arquivo antes de começar, e o item continua na '
+                'lixeira como estava. Tente de novo; se continuar, avise quem opera o Vlado')
 FERRAMENTA_EM_CURSO = ('Nada foi apagado: uma análise desta apuração já parou, mas a última consulta dela aos documentos ainda está '
                        'terminando. Aguarde alguns instantes e tente de novo. Se continuar, avise quem opera o Vlado.')
+LEITURA_EM_CURSO = ('Nada foi apagado: há arquivos enviados a esta apuração que ainda estão sendo lidos. Aguarde a leitura '
+                    'terminar e tente de novo. Se continuar, avise quem opera o Vlado.')
 PENDENTE = ('Um apagamento definitivo desta apuração ficou pela metade, e até ele se resolver não é possível restaurar nem '
-            'apagar este item. Feche os programas que usem esses arquivos e reinicie a Mesa. Se depois de reiniciar continuar, '
-            'quem opera o Vlado precisa conferir a quarentena')
+            'apagar este item. Feche os programas que usem esses arquivos e reinicie a Mesa; se isso não cabe a você, avise '
+            'quem opera o Vlado. Se depois de reiniciar continuar, quem opera o Vlado precisa conferir a quarentena')
 
 
 def _eh_link(path: Path) -> bool:
@@ -103,6 +132,8 @@ def _categoria(partes: tuple[str, ...]) -> str:
         return 'conversas'
     if raiz == 'casos':
         resto = partes[2:]
+        if partes[1:2] == (FILA.split('/')[1],):  # casos/.fila/<lote>/...: what was sent and its readings, while they are there
+            return resto[1] if len(resto) > 2 and resto[1] in ('originais', 'derivados') else 'corpus'
         if resto[:1] == ('cadastros',) and len(resto) > 3 and resto[2] in ('originais', 'derivados'):
             return resto[2]
         return {'caderno': 'caderno', 'diligencias': 'diligencias', 'apuracao': 'notas',
@@ -197,6 +228,64 @@ def _conversas_do_caso(root: Path, caso: str) -> list[dict]:
     return metas
 
 
+def _lotes_da_fila(root: Path, caso: str) -> tuple[list[str], dict[str, str]]:
+    """The batches of ``caso`` in the extraction queue, by id: ``(the ones that go with it, {the ones in course: state})``.
+
+    An upload lives in ``casos/.fila/<lote>/`` from the moment it is received until at least 24 hours after it was read:
+    the plan says whose it is and names its files (``pedido.json``), the state names them too (``estado.json``), and while
+    it is read the folder holds the files themselves. None of it is under the case's folder, and no deletion saw it: the
+    case was "apagado" with the file sent still whole in the queue (the Coruja's finding, measured, 04/12/2026).
+
+    In course: the state is read and is not a final one. The queue is writing there, or will at its next start, and
+    nothing is moved from under it: the deletion waits (``LEITURA_EM_CURSO``). Every other batch of the case goes with it:
+    the one that ended (published or refused), and the one whose state does not read. A coordinator that is alive
+    rewrites the state whole, by a swap of the file, so a state that does not read is of a batch nobody is working on.
+
+    The batch whose plan does not read is of no case anyone can tell: it stays with the queue, which removes at its
+    start the ones it cannot read, and the log says so. A link is never a batch. What the system does not let be listed
+    or read is an OSError, never "no batch": the swap of a state, for a moment on Windows, is one of them."""
+    pasta = dentro(root, FILA)
+    try:
+        with os.scandir(pasta) as itens:
+            nomes = sorted(item.name for item in itens if re.fullmatch(ID_LOTE, item.name) and not item.is_symlink()
+                           and not getattr(item, 'is_junction', lambda: False)() and item.is_dir(follow_symlinks=False))
+    except FileNotFoundError:
+        if os.path.lexists(root / FILA):  # not `pasta`, resolved: a link with no target is not "no queue"
+            raise
+        return [], {}
+    terminados, em_curso = [], {}
+    for nome in nomes:
+        try:
+            de_quem = ler_json(pasta / nome / 'pedido.json')['caso']
+        except (FileNotFoundError, NotADirectoryError, ValueError, KeyError, TypeError, RecursionError) as exc:
+            log.warning('Apagamento definitivo: o lote %s da fila de extração não tem plano que se leia (%s). Não se sabe de '
+                        'qual apuração é: fica com a fila, que o remove ao partir.', nome, type(exc).__name__)
+            continue
+        if de_quem != caso:
+            continue
+        try:
+            estado = ler_json(pasta / nome / 'estado.json')['estado']
+        except (FileNotFoundError, NotADirectoryError, ValueError, KeyError, TypeError, RecursionError):
+            estado = None
+        if isinstance(estado, str) and estado not in LOTES_TERMINADOS:
+            em_curso[nome] = estado if re.fullmatch(r'[a-z_]{1,24}', estado) else 'estado fora do esperado'
+        else:
+            terminados.append(nome)
+    return terminados, em_curso
+
+
+def _raizes_da_fila(root: Path, item: dict) -> list[str]:
+    """The roots the whole case takes from the extraction queue: its batches that are not in course. With one in
+    course, nothing of the case is deleted yet; the log names the batch and its state, for whoever operates the Mesa."""
+    terminados, em_curso = _lotes_da_fila(root, item['caso'])
+    for lote, estado in em_curso.items():
+        log.warning('Apagamento definitivo %s recusado: o lote %s da apuração %s ainda está na fila de extração (%s).',
+                    item['id'], lote, item['caso'], estado)
+    if em_curso:
+        raise ValueError(LEITURA_EM_CURSO)
+    return [f'{FILA}/{lote}' for lote in terminados]
+
+
 def _escopo(root: Path, item: dict) -> dict:
     """Define pastas, conversas e rodadas do item. Lê apenas identidades, nunca documentos."""
     tipo, caso = item['tipo'], item['caso']
@@ -205,6 +294,7 @@ def _escopo(root: Path, item: dict) -> dict:
     if tipo == 'caso':
         raizes += [f'casos/{caso}', *(f'{pasta}/{caso}.json' for pasta in DE_APOIO), f'execucoes/{caso}']
         conversas = [m['id'] for m in metas]
+        raizes += _raizes_da_fila(root, item)  # its batches in the extraction queue; refused while one is in course
     elif tipo == 'conversa':
         conversa = item['conversa']
         meta = next((m for m in metas if m['id'] == conversa), {})
@@ -259,8 +349,14 @@ def alcance(root, identificador: str) -> dict:
 
 
 def alcance_publico(root, identificador: str) -> dict:
-    """Mesmo resultado de `alcance`, sem as listas internas de caminhos (para JSON da interface)."""
-    return {k: v for k, v in alcance(root, identificador).items() if not k.startswith('_')}
+    """Mesmo resultado de `alcance`, sem as listas internas de caminhos (para JSON da interface). É a consulta da janela
+    de apagar, que vem antes do `apagar`: a falha do sistema ao ler a lixeira ou ao varrer o item vira a recusa fixa com
+    referência (`_nada_apagado`), nunca o erro cru com o caminho do servidor (N1 da Coruja na e2690a4)."""
+    try:
+        completo = alcance(root, identificador)
+    except OSError as exc:
+        raise ValueError(_nada_apagado(identificador, exc, 'ao consultar o alcance')) from exc
+    return {k: v for k, v in completo.items() if not k.startswith('_')}
 
 
 def _tentar(operacao, caminho: Path) -> None:
@@ -360,8 +456,13 @@ def _registrar(root: Path, item: dict, quem: str, resumo: dict) -> dict:
 
 
 def nome_para_confirmar(root, identificador: str) -> str:
-    """O nome que a pessoa digita para confirmar, sem varrer os arquivos do item."""
-    item = _item(Path(root).resolve(), identificador)
+    """O nome que a pessoa digita para confirmar, sem varrer os arquivos do item. A rota o lê duas vezes antes de chamar
+    o `apagar`: a lixeira que não se lê nesse instante (um antivírus, um backup) vira a recusa fixa com referência, como
+    na consulta do alcance (N1 da Coruja na e2690a4)."""
+    try:
+        item = _item(Path(root).resolve(), identificador)
+    except OSError as exc:
+        raise ValueError(_nada_apagado(identificador, exc, 'ao ler a lixeira')) from exc
     return item.get('titulo') or item['caso']
 
 
@@ -398,7 +499,8 @@ def _origens_do_item(item: dict) -> str:
         raise ValueError('caso do item fora do formato')
     if tipo == 'caso':
         de_apoio = rf'casos/\.(?!{QUARENTENA[1:]}/)[a-z_]{{1,40}}/{caso}\.json'  # one file by case, as the notice of secrecy
-        return rf'(?:casos|execucoes)/{caso}|{de_apoio}|conversas/{lixeira.ID_CONVERSA}'
+        da_fila = rf'{re.escape(FILA)}/{ID_LOTE}'  # a batch of the queue: whose it is stands in its plan, so only the form
+        return rf'(?:casos|execucoes)/{caso}|{de_apoio}|{da_fila}|conversas/{lixeira.ID_CONVERSA}'
     if tipo == 'conversa' and re.fullmatch(lixeira.ID_CONVERSA, item['conversa']):
         return rf'execucoes/{caso}/{lixeira.ID_RODADA}|conversas/{item["conversa"]}'
     if tipo == 'rodada' and re.fullmatch(lixeira.ID_RODADA, item['rodada']):
@@ -752,13 +854,24 @@ AVISO_POR_CONCLUIR = 100  # pendente_do_caso reads one manifest per deletion not
 
 
 def contar_por_concluir(root) -> dict:
-    """What makes ``pendente_do_caso`` answer, for the start's notice: manifests (how many in conflict, how many that
-    cannot be read or name no case), quarantines, the ones with no manifest, stray files, folders that cannot be listed, and
-    of how many that wait no one knows the case (``sem_caso``: those, and the stray files, make the answer NAO_SEI for every
-    case; a folder that cannot be listed makes it SIM). Read-only; never raises."""
-    total = {'manifestos': 0, 'conflitos': 0, 'ilegiveis': 0, 'quarentenas': 0, 'orfas': 0, 'estranhos': 0, 'nao_listadas': 0,
-             'sem_caso': 0}
-    base, conhecidos, a_resolver = Path(root), set(), set()
+    """What makes ``pendente_do_caso`` answer, for the start's notice: manifests, quarantine folders, stray files, folders
+    that cannot be listed, and of how many that wait no one knows the case (``sem_caso``: those, and the stray files, make
+    the answer NAO_SEI for every case; a folder that cannot be listed makes it SIM). And what waits for a person, counted as
+    the resumption counts it (``retomar``; N1 of the Coruja in 6d0a0a9: an item with parts in two volumes was two here and
+    one there), each manifest in one number only: ``conflitos``, the ones in that phase that the resumption recognizes;
+    ``ilegiveis``, the ones it leaves as they are (``por_ler``: not read, naming no case, or not recognized by
+    ``_ler_manifesto``, whatever phase they say); ``orfas``, the ITEMS with something set aside and no manifest file at all
+    (the quarantine of a manifest that cannot be read is that manifest's). ``vazias`` are the items whose quarantine folders
+    are all real and empty: they hold nothing and wait for no one, and still count for the book until the folder goes.
+    Read-only; never raises."""
+    return _contar_por_concluir(root)[0]
+
+
+def _contar_por_concluir(root) -> tuple[dict, list[str]]:
+    """``contar_por_concluir``, and the items of ``vazias`` for the notice to name."""
+    total = {'manifestos': 0, 'conflitos': 0, 'ilegiveis': 0, 'quarentenas': 0, 'orfas': 0, 'vazias': 0, 'estranhos': 0,
+             'nao_listadas': 0, 'sem_caso': 0}
+    base, conhecidos, com_manifesto, a_resolver = Path(root), set(), set(), set()
 
     def nomes(pasta):
         try:
@@ -766,40 +879,64 @@ def contar_por_concluir(root) -> dict:
         except OSError:
             total['nao_listadas'] += 1
             return []
+
+    def guarda_algo(volume, nome):
+        try:
+            return not _quarentena_livre(base, f'{volume}/{QUARENTENA}/{nome}')
+        except Exception:  # noqa: BLE001 - counted, never raised: what cannot be looked at may hold something
+            return True
     for nome in nomes(base / MANIFESTOS):
         if not nome.endswith('.json'):
             total['estranhos'] += 1
             continue
         total['manifestos'] += 1
+        com_manifesto.add(nome[:-len('.json')])
         try:
-            manifesto = _ler_estrito(base / MANIFESTOS / nome)
-            item = manifesto['item']
+            item = _ler_estrito(base / MANIFESTOS / nome)['item']
             if item['id'] != nome[:-len('.json')] or not re.fullmatch(lixeira.ID_CASO, item['caso']):
                 raise ValueError
             conhecidos.add(item['id'])
-            total['conflitos'] += manifesto.get('fase') == CONFLITO
+        except FileNotFoundError:
+            # It left between the listing and this read (the removal in the background ended): it waits for no one and is
+            # not one of the count. Counted as unreadable, it gave three false lines in the start's notice (N3 of the
+            # Coruja on e2690a4). What it may have left in a quarantine is seen below, as of an item with no manifest.
+            total['manifestos'] -= 1
+            com_manifesto.discard(nome[:-len('.json')])
+            continue
         except Exception:  # noqa: BLE001 - counted, never raised
             total['ilegiveis'] += 1
             a_resolver.add(nome[:-len('.json')])
+            continue
+        try:  # of a known case: a conflict only when the resumption takes it as one, and never in two numbers
+            total['conflitos'] += _ler_manifesto(base / MANIFESTOS / nome)['fase'] == CONFLITO
+        except FileNotFoundError:
+            pass  # concluded meanwhile
+        except Exception:  # noqa: BLE001 - the resumption undoes or concludes nothing by it: it waits too, whatever it says
+            total['ilegiveis'] += 1
+    sem_manifesto: dict[str, bool] = {}  # item -> whether any of its quarantine folders holds something
     for volume in VOLUMES:
         for nome in nomes(base / volume / QUARENTENA):
             if not re.fullmatch(lixeira.ID_CONVERSA, nome):
                 total['estranhos'] += 1
                 continue
             total['quarentenas'] += 1
-            if nome not in conhecidos:
-                total['orfas'] += 1
-                a_resolver.add(nome)
+            if nome in conhecidos:
+                continue
+            a_resolver.add(nome)  # empty or not: ``_o_que_espera`` does not look inside, and the book's answer comes from it
+            if nome not in com_manifesto:
+                sem_manifesto[nome] = sem_manifesto.get(nome, False) or guarda_algo(volume, nome)
+    vazias = sorted(nome for nome, algo in sem_manifesto.items() if not algo)
+    total['orfas'], total['vazias'] = len(sem_manifesto) - len(vazias), len(vazias)
     try:
         total['sem_caso'] = sum(caso is None for caso in _casos_de(base, a_resolver).values())
     except Exception:  # noqa: BLE001 - could not be looked up: unknown, all of them
         total['sem_caso'] = len(a_resolver)
-    return total
+    return total, vazias
 
 
 def avisos_da_subida(root) -> list[str]:
     """The start's lines about the deletions not settled; none when there is nothing to say."""
-    t = contar_por_concluir(root)
+    t, vazias = _contar_por_concluir(root)
     if not any(t.values()):
         return []
     linhas = [f"Partida: apagamentos definitivos por concluir: {t['manifestos']} manifesto(s), {t['quarentenas']} quarentena(s)."]
@@ -807,12 +944,19 @@ def avisos_da_subida(root) -> list[str]:
         linhas.append(f"Partida: {t['conflitos']} apagamento(s) em CONFLITO: o original está na quarentena, fora do backup, à espera "
                       'de uma pessoa. Não volte de versão enquanto houver: uma versão anterior apaga o original. '
                       + NAO_TIRE_O_MANIFESTO)
-    esperam = [f'{t[k]} {nome}' for k, nome in (('ilegiveis', 'manifesto(s) ilegível(is) ou sem o caso'),
-               ('orfas', 'quarentena(s) sem manifesto'), ('estranhos', 'arquivo(s) estranho(s)'),
+    esperam = [f'{t[k]} {nome}' for k, nome in (('ilegiveis', 'manifesto(s) que não se lê(em) ou não se reconhece(m)'),
+               ('orfas', 'item(ns) com quarentena sem manifesto'), ('estranhos', 'arquivo(s) estranho(s)'),
                ('nao_listadas', 'pasta(s) que não se listam')) if t[k]]
     linhas += _avisos_dos_que_esperam(root)
     if esperam:
         linhas.append('Partida: ' + ', '.join(esperam) + ' nas pastas .apagando.')
+    if vazias:
+        # Its own line, with the id: counted with the ones "sem manifesto" it sent whoever operates the Mesa after an item
+        # that no line named (the lines that name are of what waits, and this waits for no one).
+        quais = ', '.join(vazias[:NOMEADOS]) + (f' e mais {len(vazias) - NOMEADOS}' if len(vazias) > NOMEADOS else '')
+        linhas.append(f'Partida: {len(vazias)} item(ns) com a pasta de quarentena vazia ({quais}): ela não guarda nada e não espera '
+                      'ninguém. A partida a remove quando consegue (pasta em uso ou sem permissão: tenta de novo na próxima). '
+                      'Enquanto existir, conta como apagamento por concluir para o livro de registros e para a fonte protegida.')
     if t['nao_listadas']:
         linhas.append('Partida: com uma pasta que não se lista, todas as apurações contam como em apagamento para o livro de registros '
                       'e para a fonte protegida.')
@@ -1093,6 +1237,43 @@ def _limpar_quarentena_vazia(root: Path, item_id: str) -> None:
                 break
 
 
+def _referencia() -> str:
+    """Eight hex, never only digits: the interface gets it as a parameter of the error's code, where a text of digits
+    arrives as a number, without its leading zeros, and no longer the one written in the log."""
+    while True:
+        ref = secrets.token_hex(4)
+        if not ref.isdigit():
+            return ref
+
+
+def _nada_apagado(identificador, exc: OSError, onde: str) -> str:
+    """The fixed refusal for a failure of the system before anything was moved, with a reference; the log gets the same
+    reference, where it failed and the kind of error, never the path the error may carry (it has the case's id)."""
+    ref = _referencia()
+    item = identificador if isinstance(identificador, str) and re.fullmatch(lixeira.ID_CONVERSA, identificador) else '?'
+    numero = errno.errorcode.get(exc.errno, exc.errno) if exc.errno is not None else 'sem número'
+    log.warning('Apagamento definitivo %s não começou (ref %s): falha %s (%s, %s). Nada foi movido.', item, ref, onde,
+                type(exc).__name__, numero)
+    return f'{NADA_APAGADO} (ref. {ref}).'
+
+
+def _quarentena_ocupada(root: Path, relativo: str) -> bool:
+    """Something is there: a file, a link, a folder with something in it. OSError when it cannot be seen, which is not
+    "something is there": a passing failure made ``apagar`` say that a deletion had been left halfway, with none (N3 of
+    the Coruja in 6d0a0a9). For whoever must not act in doubt and can say so; ``_quarentena_livre`` answers False."""
+    pasta = _alvo(root, relativo)
+    try:
+        os.lstat(pasta)
+    except FileNotFoundError:
+        return False
+    if _eh_link(pasta):
+        return True
+    try:
+        return bool(os.listdir(pasta))
+    except NotADirectoryError:
+        return True  # a file where the folder should be
+
+
 def _quarentena_livre(root: Path, relativo: str) -> bool:
     """Nothing there, or a real folder seen to be empty: the renames cannot land on anything. In doubt, False."""
     pasta = _alvo(root, relativo)
@@ -1307,38 +1488,56 @@ def apagar(root, identificador: str, confirmacao: str, *, quem: str, gerenciador
     with ExitStack() as pilha:
         if gerenciador is not None:
             pilha.enter_context(gerenciador.lock)
-        pilha.enter_context(_trava(root))
-        _limpar_temporarios(root)  # what a write that did not end left: with the Mesa up for weeks, not only at the start
-        item = _item(root, identificador)
-        # A new manifest would overwrite the one the next start needs to put the set-aside roots back.
-        conferir_sem_pendencia(root, item)
-        if _ativo(root, item, gerenciador, ativa):
-            raise ValueError('Há uma execução em andamento. Cancele-a e aguarde o encerramento antes de apagar definitivamente.')
-        em_curso = _ferramentas_em_curso(item, gerenciador)
-        if em_curso:
-            # Refused at once, never waited for: the call that ends writes inside the item, and the confirmation given would
-            # no longer hold. The log is for whoever operates the Mesa: a call that never ends asks for a restart.
-            for chamada in em_curso:
-                log.warning('Apagamento definitivo %s recusado: ferramenta em curso na conversa %s (apuração %s) há %d s.',
-                            item['id'], chamada['conversa'], chamada['caso'], chamada['segundos'])
-            raise ValueError(FERRAMENTA_EM_CURSO)
-        atual = alcance(root, identificador)
-        if not hmac.compare_digest(atual['confirmacao'], confirmacao):
-            raise ValueError('O conteúdo do item mudou desde a conferência. Revise o alcance e confirme novamente.')
-        raizes = [r for r in atual['raizes'] if _existe(_alvo(root, r))]
-        # Identities only, like the deletion record: never the title (the manifest stays until the files go).
-        manifesto = {'esquema': 1, 'item': {k: item.get(k) for k in ('id', 'tipo', 'caso', 'conversa', 'rodada')},
-                     'fase': 'renomeando', 'quem': quem.strip()[:120],
-                     'em_utc': datetime.now(timezone.utc).isoformat(),
-                     'raizes': [[r, f'{r.split("/")[0]}/{QUARENTENA}/{item["id"]}/{n}'] for n, r in enumerate(raizes)],
-                     'resumo': {k: atual[k] for k in ('conversas', 'rodadas', 'categorias', 'totais', 'confirmacao')}}
-        for volume in VOLUMES:  # an orphan of this item that waits: the renames would land on it, and may replace a file
-            if not _quarentena_livre(root, f'{volume}/{QUARENTENA}/{item["id"]}'):
-                raise ValueError(f'{PENDENTE} do item {item["id"]}.')
-        _limpar_quarentena_vazia(root, item['id'])  # rmdir only; the empty one that cannot be removed is used as it is
-        if item['tipo'] == 'caso' and None in _casos_de(root, _que_esperam(root)).values():
-            manifesto['resumo']['resto_sem_apuracao_conhecida'] = True
-        _gravar_manifesto(root, manifesto)
+        try:  # the lock that is busy answers its own sentence (a ValueError); this is the system refusing the lock's file
+            pilha.enter_context(_trava(root))
+        except OSError as exc:  # the last raw answers of the deletion were born here (N2 of the Coruja on e2690a4)
+            raise ValueError(_nada_apagado(identificador, exc, 'ao pegar a trava de cadastro')) from exc
+        try:  # nothing is moved in here: what the system refuses is told as that, never as its raw error (``NADA_APAGADO``)
+            _limpar_temporarios(root)  # what a write that did not end left: with the Mesa up for weeks, not only at the start
+            item = _item(root, identificador)
+            # A new manifest would overwrite the one the next start needs to put the set-aside roots back.
+            conferir_sem_pendencia(root, item)
+            if _ativo(root, item, gerenciador, ativa):
+                raise ValueError('Há uma execução em andamento. Cancele-a e aguarde o encerramento antes de apagar definitivamente.')
+            em_curso = _ferramentas_em_curso(item, gerenciador)
+            if em_curso:
+                # Refused at once, never waited for: the call that ends writes inside the item, and the confirmation given
+                # would no longer hold. The log is for whoever operates the Mesa: a call that never ends asks for a restart.
+                for chamada in em_curso:
+                    log.warning('Apagamento definitivo %s recusado: ferramenta em curso na conversa %s (apuração %s) há %d s.',
+                                item['id'], chamada['conversa'], chamada['caso'], chamada['segundos'])
+                raise ValueError(FERRAMENTA_EM_CURSO)
+            atual = alcance(root, identificador)
+            if not hmac.compare_digest(atual['confirmacao'], confirmacao):
+                raise ValueError('O conteúdo do item mudou desde a conferência. Revise o alcance e confirme novamente.')
+            raizes = [r for r in atual['raizes'] if _existe(_alvo(root, r))]
+            # Identities only, like the deletion record: never the title (the manifest stays until the files go).
+            manifesto = {'esquema': 1, 'item': {k: item.get(k) for k in ('id', 'tipo', 'caso', 'conversa', 'rodada')},
+                         'fase': 'renomeando', 'quem': quem.strip()[:120],
+                         'em_utc': datetime.now(timezone.utc).isoformat(),
+                         'raizes': [[r, f'{r.split("/")[0]}/{QUARENTENA}/{item["id"]}/{n}'] for n, r in enumerate(raizes)],
+                         'resumo': {k: atual[k] for k in ('conversas', 'rodadas', 'categorias', 'totais', 'confirmacao')}}
+            for volume in VOLUMES:  # an orphan of this item that waits: the renames would land on it, and may replace a file
+                if _quarentena_ocupada(root, f'{volume}/{QUARENTENA}/{item["id"]}'):  # not seen: OSError, told as that
+                    raise ValueError(f'{PENDENTE} do item {item["id"]}.')
+            _limpar_quarentena_vazia(root, item['id'])  # rmdir only; the empty one that cannot be removed is used as it is
+            if item['tipo'] == 'caso' and None in _casos_de(root, _que_esperam(root)).values():
+                manifesto['resumo']['resto_sem_apuracao_conhecida'] = True
+        except OSError as exc:
+            raise ValueError(_nada_apagado(identificador, exc, 'ao conferir o item')) from exc
+        try:
+            _gravar_manifesto(root, manifesto)
+        except OSError as exc:
+            # Nothing was moved either: the renames come after this. The manifest may have got its name (what failed was the
+            # folder's fsync): it maps nothing, and goes now, so the item is not held until the next start. Only when it
+            # does not go is the person told to wait for the start, which takes it (every root is in its place).
+            try:
+                _manifesto(root, item['id']).unlink(missing_ok=True)
+            except OSError:
+                log.warning('Apagamento definitivo %s: nada foi movido e o manifesto gravado não saiu (%s); a partida o retira.',
+                            item['id'], type(exc).__name__)
+                raise ValueError(INTEIRO_ATE_A_PARTIDA) from exc
+            raise ValueError(_nada_apagado(identificador, exc, 'ao gravar o manifesto')) from exc
         try:
             for origem, destino in manifesto['raizes']:
                 _renomear(root, origem, destino)
@@ -1360,7 +1559,14 @@ def apagar(root, identificador: str, confirmacao: str, *, quem: str, gerenciador
                 raise ValueError(VOLTA_NA_PARTIDA) from exc
             else:
                 _limpar_quarentena_vazia(root, item['id'])
-                _manifesto(root, item['id']).unlink(missing_ok=True)
+                try:
+                    _manifesto(root, item['id']).unlink(missing_ok=True)
+                except OSError:
+                    # Every root is back and the manifest could not be removed: it holds the item until the next start
+                    # takes it. Told as that, never as the raw error of the system.
+                    log.warning('Apagamento definitivo %s: tudo voltou ao lugar e o manifesto não saiu; a partida o retira.',
+                                item['id'])
+                    raise ValueError(INTEIRO_ATE_A_PARTIDA) from exc
             raise ValueError('Não foi possível apagar tudo (arquivo em uso ou sem permissão). '
                              'O item continua na lixeira; feche programas que usem esses arquivos e tente de novo.') from exc
         manifesto['fase'] = 'removendo'

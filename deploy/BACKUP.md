@@ -94,7 +94,9 @@ apuração, os itens dela não se restauram nem se apagam até resolver; sem sab
 de uma apuração inteira diz que havia resto sem apuração conhecida. Enquanto houver um item assim, não apague outro que
 possa ser da mesma apuração: apagar uma conversa leva as rodadas que ela divide com a que espera. A quarentena vazia (a
 pasta do item sem nada dentro, que sobra quando a remoção da pasta falha) não espera ninguém nem prende o item: a partida a
-remove, e o backup não avisa dela. **Limite:** depois do ponto sem volta, com um volume que aparece vazio (não montado), o manifesto sai; quando o
+remove, e o backup não avisa dela. Quando a partida não consegue removê-la (pasta em uso, sem permissão), ela diz numa
+linha própria quantos itens estão assim e o id dos três primeiros, e tenta de novo na partida seguinte; enquanto a pasta
+existir, o item conta como apagamento por concluir para o livro de registros e para a fonte protegida. **Limite:** depois do ponto sem volta, com um volume que aparece vazio (não montado), o manifesto sai; quando o
 volume volta, a quarentena espera sem manifesto, e o que se mandou apagar fica no disco. Resolver é à mão, com a Mesa parada:
 
 1. **Pare a Mesa e o backup.** Nada abaixo se faz com eles no ar.
@@ -213,6 +215,15 @@ Restaurar um lote pendente faz a Mesa processá-lo de novo, sem dano (publicar d
 - **Depois de publicado**, `pedido.json`, `estado.json` e `resposta.json` ficam 24 h na fila e vão junto: são pequenos.
 - **Custo:** originais e cópias de trabalho de lotes pendentes entram no arquivo do backup; com muitos envios grandes
   ao mesmo tempo, o backup daquela hora fica maior (e um arquivo que muda durante a leitura vira aviso no manifesto, não falha).
+- **Lixeira e apagamento definitivo:** a apuração só vai para a lixeira depois que a leitura dos envios dela termina, e o
+  apagamento definitivo da apuração leva junto os lotes dela que ficaram na fila (com os nomes dos arquivos enviados). Os
+  backups feitos antes continuam com eles até a retenção vencer, como o resto da apuração.
+- **Dois limites declarados** (04/12/2026). O envio que ainda está sendo recebido (`casos/.fila/.novo_<id>`, de um a três
+  segundos) não segura a lixeira: se a apuração for para a lixeira nesse instante, o lote é recusado quando a leitura termina,
+  quem enviou vê a recusa e a apuração volta da lixeira sem esse documento. E as 24 h dos lotes terminados contam do estado
+  final, mas a limpeza só roda quando a fila volta a trabalhar (o envio seguinte, ou a partida da Mesa com lote pendente):
+  numa Mesa sem envios, `pedido.json` e `estado.json`, com os nomes dos arquivos, ficam além das 24 h. O apagamento definitivo
+  da apuração não depende dessa limpeza: ele leva os lotes dela.
 
 Quem quiser incluir as chaves de API precisa montar `segredos` no serviço e definir `VLADO_BACKUP_INCLUIR_SEGREDOS=1`
 (decisão consciente; o manifesto registra `segredos_incluidos`).
