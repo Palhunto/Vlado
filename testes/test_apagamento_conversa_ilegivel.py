@@ -4,7 +4,10 @@ A Mesa lia as conversas com glob e pulava a que não abria: com A e B usando R00
 B; e apagar a apuração deixava a B no disco. Sem ler não se sabe de que apuração a conversa é: recusa em todas.
 A exceção (``FechoTest``): a conversa danificada por uma queda, de que a cópia de fecho ou o índice por apuração dizem a
 apuração. Dados sintéticos; sem rede."""
+import builtins
 import contextlib
+import errno
+import io
 import json
 import os
 from pathlib import Path
@@ -29,6 +32,8 @@ import erros  # noqa: E402
 import lixeira  # noqa: E402
 
 A, B = 'a' * 32, 'b' * 32
+SEM_CONFERIR = ('WARNING:vlado.apagamento:Apagamento ou restauração recusados: não deu para conferir se há um apagamento pela '
+                'metade ({}). Nada foi feito.')
 
 
 SCANDIR = os.scandir
@@ -50,6 +55,42 @@ def ligacao(link, alvo):
         yield
     finally:
         os.rmdir(link) if os.name == 'nt' else link.unlink()
+
+
+@contextlib.contextmanager
+def sem_permissao(alvo):
+    """``alvo`` as POSIX gives it with mode 0 to who is not root, simulated at the calls of the system (EACCES): a folder
+    cannot be listed, and nothing inside it can be seen or opened, though the folder itself is seen; a file is seen and
+    cannot be opened. For where the real permission is not to be had (Windows, root). Only reading and looking up."""
+    alvo = Path(alvo)
+    pasta = alvo.is_dir()
+
+    def negado(caminho, a_propria):
+        try:
+            caminho = Path(os.fspath(caminho))
+        except TypeError:  # a descriptor
+            return False
+        return (alvo in caminho.parents) if pasta and not a_propria else (caminho == alvo or pasta and alvo in caminho.parents)
+
+    def negando(real, a_propria, falso=False):
+        def troca(caminho, *args, **kwargs):
+            if negado(caminho, a_propria):
+                if falso:
+                    return False
+                raise PermissionError(errno.EACCES, 'Permission denied', str(caminho))
+            return real(caminho, *args, **kwargs)
+        return troca
+    with contextlib.ExitStack() as pilha:
+        if pasta:
+            for nome in ('scandir', 'listdir'):  # the folder itself is not listed
+                pilha.enter_context(mock.patch.object(os, nome, negando(getattr(os, nome), True)))
+            for nome in ('stat', 'lstat'):  # and what is inside is not seen
+                pilha.enter_context(mock.patch.object(os, nome, negando(getattr(os, nome), False)))
+            for nome in ('exists', 'lexists', 'isdir', 'isfile'):  # these answer False to any error
+                pilha.enter_context(mock.patch.object(os.path, nome, negando(getattr(os.path, nome), False, falso=True)))
+        for modulo in (builtins, io, os):  # a file is opened by none of them: the target itself, or one inside it
+            pilha.enter_context(mock.patch.object(modulo, 'open', negando(modulo.open, not pasta)))
+        yield
 
 
 class Base(unittest.TestCase):
@@ -237,19 +278,81 @@ class RecusaTest(Base):
                 apagamento.alcance(self.root, self.itens['caso']['id'])
             caminho.unlink()
 
+    def sem_permissao_para(self):
+        """What the system may refuse: B's file, B's folder, and the whole conversas/."""
+        return self.root / f'conversas/{B}/conversa.json', self.root / f'conversas/{B}', self.root / 'conversas'
+
+    def recusa_sem_permissao(self, alvo):
+        """The deletion of the conversation A while the system refuses ``alvo``. B's file or B's folder: a conversation
+        that is not read (``ConversaIlegivel``, and the log says which). The whole conversas/: refused before that, by
+        the check of the deletions left halfway, which looks at conversas/.apagando and comes first because a new
+        manifest would overwrite the one the next start needs. Its sentence is the true one there (a failure to read the
+        server's files, nothing done, try again, tell whoever operates): no conversation is to be recovered or moved out.
+        Whoever operates finds one line for it in the log, by the kind of the error and with no path."""
+        with self.assertLogs('vlado.apagamento', 'WARNING') as registro, self.assertRaises(ValueError) as recusa:
+            apagamento.apagar(self.root, self.itens['conversa']['id'], self.tokens['conversa'], quem='admin')
+        if alvo.name == 'conversas':
+            self.assertNotIsInstance(recusa.exception, apagamento.ConversaIlegivel)
+            self.assertEqual(str(recusa.exception), apagamento.LEITURA_FALHOU)
+            self.linha_sem_conferir(registro.output)
+        else:
+            self.assertIsInstance(recusa.exception, apagamento.ConversaIlegivel)
+
+    def linha_sem_conferir(self, saida, erro='PermissionError (EACCES)'):
+        """The line of the check that could not be made: once, and nothing in the log says where the data is."""
+        self.assertEqual(saida.count(SEM_CONFERIR.format(erro)), 1, saida)
+        for linha in saida:
+            for proibido in (str(self.root), self.root.name, 'Permission denied', A, B):
+                self.assertNotIn(proibido, linha)
+
     def test_permissao_negada_de_verdade(self):
         if os.name == 'nt' or os.geteuid() == 0:
             self.skipTest('Permissões POSIX, sem ser root.')
-        for alvo in (self.root / f'conversas/{B}/conversa.json', self.root / f'conversas/{B}', self.root / 'conversas'):
+        for alvo in self.sem_permissao_para():
             with self.subTest(alvo=alvo.name):
+                antes = self.tudo()
                 modo = alvo.stat().st_mode
                 alvo.chmod(0)
                 try:
-                    with self.assertLogs('vlado.apagamento', 'WARNING'), self.assertRaises(apagamento.ConversaIlegivel):
-                        apagamento.apagar(self.root, self.itens['conversa']['id'], self.tokens['conversa'], quem='admin')
+                    self.recusa_sem_permissao(alvo)
                 finally:
                     alvo.chmod(modo)
-                self.assertTrue((self.root / 'execucoes/alpha/R002/sintetico.txt').exists())
+                self.assertEqual(self.tudo(), antes)
+
+    def test_permissao_negada_simulada(self):
+        # The same three, where the real permission is not to be had: this is the one that runs on Windows and as root.
+        for alvo in self.sem_permissao_para():
+            with self.subTest(alvo=alvo.name):
+                antes = self.tudo()
+                with sem_permissao(alvo):
+                    self.recusa_sem_permissao(alvo)
+                self.assertEqual(self.tudo(), antes)
+
+    def test_a_restauracao_recusada_por_nao_conferir_deixa_a_mesma_linha_e_a_lista_nao(self):
+        antes = self.tudo()
+        with sem_permissao(self.root / 'conversas'):
+            with self.assertLogs('vlado.apagamento', 'WARNING') as registro, self.assertRaises(ValueError) as recusa:
+                lixeira.restaurar(self.root, self.itens['caso']['id'])
+            self.assertEqual(str(recusa.exception), apagamento.LEITURA_FALHOU)
+            self.assertEqual(registro.output, [SEM_CONFERIR.format('PermissionError (EACCES)')], 'uma linha, e só ela')
+            # What the lists ask at every reading says "pending" and writes nothing: the line is of the request refused.
+            with self.assertNoLogs('vlado.apagamento', 'WARNING'):
+                self.assertTrue(apagamento.pendente(self.root, self.itens['conversa']))
+                self.assertTrue(apagamento.marcar_pendentes(self.root, [self.itens['conversa']])[0]['apagamento_pendente'])
+        self.assertEqual(self.tudo(), antes)
+        self.assertTrue(lixeira.restaurar(self.root, self.itens['caso']['id'])['restaurado_em_utc'], 'com a pasta de volta, restaura')
+
+    def test_a_linha_diz_o_tipo_do_erro_e_o_errno_quando_ha_e_nunca_o_texto_dele(self):
+        erros_e_linhas = ((OSError(errno.EIO, 'Input/output error', str(self.root / 'conversas')), 'OSError (EIO)'),
+                          (OSError('sem número, em ' + str(self.root)), 'OSError'),
+                          (KeyError(A), 'KeyError'), (ValueError(f'conversas/{B}'), 'ValueError'), (TypeError(B), 'TypeError'))
+        for erro, linha in erros_e_linhas:
+            with self.subTest(linha=linha), mock.patch.object(apagamento, '_interrompidos', side_effect=erro):
+                with self.assertLogs('vlado.apagamento', 'WARNING') as registro, self.assertRaises(ValueError) as recusa:
+                    apagamento.conferir_sem_pendencia(self.root, self.itens['conversa'])
+                self.assertEqual(str(recusa.exception), apagamento.LEITURA_FALHOU)
+                self.assertEqual(len(registro.output), 1)
+                self.linha_sem_conferir(registro.output, linha)
 
     def test_o_codigo_tem_ingles(self):
         self.assertIn('    conversa_ilegivel: "', (TESTES.parent / 'interface/i18n_en.js').read_text(encoding='utf-8'))
