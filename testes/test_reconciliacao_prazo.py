@@ -22,6 +22,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import conferencia_redacao as redacao  # noqa: E402
+import erros  # noqa: E402
 import test_reabertura  # noqa: E402
 from test_reabertura import PALAVRAS, texto_com_edicoes  # noqa: E402
 
@@ -411,6 +412,73 @@ class AvisoDoCorteTest(test_reabertura.Fixo):
         inteira = self.previa(test_reabertura.TEXTO_V2)
         self.assertIs(inteira['reconciliacao_cortada'], False)
         self.assertEqual(inteira['confirmar_reabertura'], cortada['confirmar_reabertura'], 'reaberta ou removida, a revisão se perde igual')
+
+
+
+class ContaRefeitaNaGravacaoTest(test_reabertura.Fixo):
+    """B1 da Coruja sobre 105f4582: a conta sai da memória entre a prévia e a gravação (a Mesa reinicia, ou seis outras prévias a empurram), a
+    gravação a refaz, e o prazo corta onde a prévia não cortou. Sem a guarda, a frase 1, que a prévia mostrou reaberta com 1 vínculo, era gravada
+    como nova, sem vínculos, com o mesmo token (a revisão se perde igual) e sem falar em corte. Com a guarda, a gravação é recusada
+    (``reconciliacao_refeita``) e nada é gravado; a prévia pedida de novo mostra o que vai ser gravado. O relógio falso é o da casa."""
+
+    def setUp(self):
+        super().setUp()
+        redacao._RECONCILIACOES.clear()
+        self.addCleanup(redacao._RECONCILIACOES.clear)
+
+    def empurrar_da_memoria(self):
+        for i in range(6):  # seis prévias de outros textos: a conta da primeira sai do cache
+            self.previa(f'{test_reabertura.TEXTO_V2} Fato novo número {i}.')
+
+    def vinculos_da_primeira(self):
+        estado = redacao.detalhe(self.root, 'alpha', self.record['id'])['estado']
+        return estado['versao'], len(estado['afirmacoes'][0]['evidencias'])
+
+    def test_a_cena_da_coruja_a_gravacao_cortada_e_recusada_e_nada_e_gravado(self):
+        previa = self.previa(test_reabertura.TEXTO_V2)
+        self.assertIs(previa['reconciliacao_cortada'], False)
+        self.assertEqual([(x['identificador'], x['vinculos_que_seguem']) for x in previa['reabertas']], [('AF-alpha-01', 1)])
+        self.empurrar_da_memoria()
+        antes, historico = self.vinculos_da_primeira(), self.historico()
+        with patch.object(redacao, '_relogio', Relogio(1)), redirect_stderr(io.StringIO()), self.assertRaises(ValueError) as recusa:
+            self.nova(test_reabertura.TEXTO_V2, confirmar_reabertura=previa['confirmar_reabertura'])
+        self.assertEqual(erros.codigo_de(str(recusa.exception)), ('reconciliacao_refeita', {}))
+        self.assertIn('Nada foi gravado', str(recusa.exception))
+        self.assertEqual((self.vinculos_da_primeira(), self.historico()), (antes, historico), 'nada foi gravado')
+        # A prévia pedida de novo acha a conta guardada pela gravação recusada: mostra o corte, e o que ela mostra é o que se grava.
+        de_novo = self.previa(test_reabertura.TEXTO_V2)
+        self.assertIs(de_novo['reconciliacao_cortada'], True)
+        self.assertEqual(de_novo['reabertas'], [])
+        gravado = self.nova(test_reabertura.TEXTO_V2, confirmar_reabertura=de_novo['confirmar_reabertura'])
+        self.assertEqual(gravado['estado']['versao'], 2)
+        self.assertEqual([a['texto'] for a in gravado['estado']['afirmacoes'] if not a['evidencias']][:1], ['A fonte declara valor 12 milhões.'])
+
+    def test_refeita_sem_corte_a_gravacao_aplica_o_que_a_previa_mostrou(self):
+        previa = self.previa(test_reabertura.TEXTO_V2)
+        self.empurrar_da_memoria()
+        gravado = self.nova(test_reabertura.TEXTO_V2, confirmar_reabertura=previa['confirmar_reabertura'])
+        primeira = gravado['estado']['afirmacoes'][0]
+        self.assertEqual((primeira['texto'], len(primeira['evidencias']), primeira['reaberta']), ('A fonte declara valor 12 milhões.', 1, True))
+
+    def test_a_conta_que_sai_da_memoria_ja_dentro_da_gravacao_tambem_e_recusada(self):
+        """A janela entre a prévia que a própria gravação faz (fora da trava) e a conta sob a trava: a guarda vale nos dois pontos."""
+        previa = self.previa(test_reabertura.TEXTO_V2)
+        original, chamadas = redacao._reconciliar_uma_vez, []
+
+        def sai_da_memoria_na_segunda(*args, **kwargs):
+            chamadas.append(1)
+            if len(chamadas) == 2:  # a da trava: a conta saiu da memória e, refeita, o prazo corta
+                redacao._RECONCILIACOES.clear()
+                with patch.object(redacao, '_relogio', Relogio(1)), redirect_stderr(io.StringIO()):
+                    return original(*args, **kwargs)
+            return original(*args, **kwargs)
+
+        historico = self.historico()
+        with patch.object(redacao, '_reconciliar_uma_vez', sai_da_memoria_na_segunda), self.assertRaises(ValueError) as recusa:
+            self.nova(test_reabertura.TEXTO_V2, confirmar_reabertura=previa['confirmar_reabertura'])
+        self.assertEqual(len(chamadas), 2)
+        self.assertEqual(erros.codigo_de(str(recusa.exception)), ('reconciliacao_refeita', {}))
+        self.assertEqual(self.historico(), historico)
 
 
 if __name__ == '__main__':
