@@ -164,3 +164,57 @@ test('o nome do arquivo e o tamanho', () => {
   assert.deepEqual([0, 1, 1024, 1536, MEGA - 1, MEGA, 3.5 * MEGA, 512 * MEGA].map(A.tamanho),
     ['1 KB', '1 KB', '1 KB', '2 KB', '1 MB', '1 MB', '3,5 MB', '512 MB']);
 });
+
+// O botão em «Apurações e conversas» (gerenciar.js): a tela só chega ao diálogo se o index.html carrega o módulo, então a pilha do teste é a dele.
+const fs = require('node:fs');
+const path = require('node:path');
+const {criarMesa, PILHA} = require('./dom_minimo.cjs');
+const INDEX = fs.readFileSync(path.join(__dirname, '..', 'interface', 'index.html'), 'utf8');
+const PEDE = INDEX.indexOf('<script src="/apuracao_inteira.js?v=') >= 0;
+async function gerenciador({idioma = 'pt', resposta = () => ({size: MEGA})} = {}) {
+  const m = criarMesa({idioma, armazenamento: {'vlado-idioma': idioma}, catalogo: [{id: 'alfa', titulo: 'Alfa', rodadas: []}],
+    scripts: PILHA.flatMap(n => (n === 'gerenciar.js' && PEDE ? ['apuracao_inteira.js', n] : [n])),
+    api: (operacao, dados) => {
+      if (operacao === 'gerenciar-listar') return {casos: [{id: 'alfa', titulo: 'Alfa', rodadas: []}], conversas: [], lixeira: []};
+      if (operacao === OPERACAO) return resposta(dados);
+      return operacao === 'codex-listar' ? {conversas: []} : {};
+    }});
+  m.avaliar('globalThis.baixados = []; globalThis.download = (arquivo, nome) => { baixados.push(nome); };');
+  m.janela.definirContextoCaso('alfa'); m.janela.showArea('gerenciar'); await m.esperar(16);
+  return m;
+}
+
+test('gerenciar: o botão «Baixar a apuração inteira» fica ao lado de «Excluir apuração», pede a capacidade da rota e abre o diálogo sem pedir o ZIP', async () => {
+  const m = await gerenciador();
+  const botao = m.$('gerenciar-baixar-inteira');
+  assert.ok(botao, 'o botão existe');
+  assert.equal(botao.dataset.requer, OPERACAO);
+  assert.equal(botao.parentNode, m.$('gerenciar-excluir-caso').parentNode);
+  botao.click(); await m.esperar(10);
+  const corpo = m.doc.querySelector('.apuracao-inteira');
+  assert.ok(corpo, 'o diálogo abre');
+  assert.match(texto(corpo.closest('dialog')), /^Baixar a apuração inteira Apuração · Alfa /);
+  assert.equal(m.chamadas.filter(c => c.operacao === OPERACAO).length, 0);
+  por(corpo, 'Baixar (ZIP)').click(); await m.esperar(10);
+  assert.deepEqual(m.chamadas.filter(c => c.operacao === OPERACAO).map(c => c.dados), [{caso: 'alfa'}]);
+  assert.deepEqual([...m.avaliar('baixados')], [hoje('alfa')]);
+  assert.deepEqual(m.erros, []);
+});
+
+test('gerenciar: sem a capacidade da rota o botão some (data-requer)', async () => {
+  const m = await gerenciador();
+  m.avaliar(`window.Sessao = Object.assign({}, window.Sessao, {pode: operacao => operacao !== '${OPERACAO}'});`);
+  for (const no of m.doc.querySelectorAll('[data-requer]')) if (!no.dataset.requer.split(/\s+/).some(m.janela.Sessao.pode)) no.setAttribute('data-sem-capacidade', '');
+  assert.equal(m.$('gerenciar-baixar-inteira').hasAttribute('data-sem-capacidade'), true);
+  assert.equal(m.$('gerenciar-excluir-caso').hasAttribute('data-sem-capacidade'), false);
+});
+
+test('o 403 da rota tem frase própria, em pt e en', async () => {
+  const PROIBIDA = 'Operação não permitida para esta conta.';
+  for (const [idioma, frase] of [['pt', '✕ Só o dono da redação baixa a apuração inteira.'], ['en', '✕ Only the newsroom owner downloads the whole investigation.']]) {
+    const m = mesa({idioma, resposta: () => { throw Erro(PROIBIDA, 'operacao_proibida'); }});
+    const corpo = await abrir(m);
+    por(corpo, idioma === 'en' ? 'Download (ZIP)' : 'Baixar (ZIP)').click(); await m.esperar(10);
+    assert.equal(texto(corpo.querySelector('[role="alert"]')), frase, idioma);
+  }
+});

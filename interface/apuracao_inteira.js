@@ -38,6 +38,8 @@ window.ApuracaoInteira = (() => {
   // A frase da falha, na língua da tela: a do servidor vem com o `codigo`, que app.js já traduz; sem conexão, uma frase que diz o que fazer;
   // qualquer outra coisa (um erro da própria página) vira a frase genérica, nunca um texto técnico.
   const falhaDe = erro => {
+    // o 403 desta rota quer dizer uma coisa só (a capacidade mudou com a tela aberta): a frase diz quem baixa, não a recusa genérica
+    if (erro?.result?.codigo === 'operacao_proibida') return t('Só o dono da redação baixa a apuração inteira.');
     if (erro?.rede) return t('Sem conexão com o servidor. Tente de novo; se a apuração for muito grande, peça ao administrador da Mesa uma cópia completa.');
     return (erro?.result || erro?.status) && erro.message ? erro.message : t('Não foi possível completar a operação.');
   };

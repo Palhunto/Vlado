@@ -96,13 +96,18 @@
     rede: 'Conexão perdida — a execução continua no servidor; reconectando…',
     offline: 'Sem conexão neste aparelho — a execução continua no servidor; reconectando quando a rede voltar…',
     andamento: 'Em andamento — acompanhando a execução.',
-    retomavel: 'Interrompida — retomar com o botão abaixo.'};
+    retomavel: 'Interrompida — retomar com o botão abaixo.',
+    cobranca: 'Parada pelo limite de gasto ou pelo crédito da conta do provedor da IA. Depois que quem administra essa conta aumentar o limite no painel ou regularizar a cobrança (ou o mês virar), use o botão abaixo para retomar; antes disso, a nova tentativa é recusada de novo, sem gasto.'};
+  // Limite de gasto ou crédito da conta do provedor: o que destrava acontece fora da Mesa. A frase do servidor diz que tentar não resolve, e a tela oferece tentar:
+  // com o botão à vista, a situação diz quando ele serve, e a mensagem do servidor não se repete (QA final, D; resposta da Viga).
+  const porCobranca = current => current?.codigo === 'sem_cota' && current.causa === 'cobranca_api' && run?.retomavel === true;
+  const ERROS_DE_COBRANCA = new Set(['cobranca', 'limite_painel']);   // o mesmo, no evento da falha: a explicação está no bloco da execução
   function connection(current) {
     const line = $('codex-conexao-estado');
     if (!line) return;
     const running = current && ['em_andamento', 'cancelando'].includes(current.codigo);
     const mode = !current ? '' : reconnecting ? (offline() ? 'offline' : 'rede') : running ? 'andamento'
-      : run?.retomavel === true && current.causa !== 'contexto' ? 'retomavel' : '';
+      : porCobranca(current) ? 'cobranca' : run?.retomavel === true && current.causa !== 'contexto' ? 'retomavel' : '';
     if (line.dataset.conexao === mode) return;
     line.dataset.conexao = mode;
     $('codex-execucao').dataset.conexao = mode;
@@ -123,6 +128,7 @@
     return current ? t(badges[current.codigo] || current.codigo) : t(names[record?.estado] || record?.estado || '');
   }
   function causeHint(current) {
+    if (porCobranca(current)) return t('Avise quem administra a Mesa; o que já foi concluído foi preservado.');
     if (current.causa === 'reinicio') return t('Causa: o servidor foi reiniciado.');
     if (current.causa === 'contexto') return t('Abra uma nova conversa para continuar.');
     if (current.causa === 'autenticacao') return guest() ? t('A API recusou a chave. Avise a administração.')
@@ -181,7 +187,7 @@
     $('codex-execucao-pergunta').textContent = question || t('Execução desta conversa');
     $('codex-execucao-pergunta').setAttribute('translate', question ? 'no' : 'yes');
     $('codex-execucao-mensagem').textContent = current.mensagem ? t(current.mensagem) : '';
-    $('codex-execucao-mensagem').hidden = !current.mensagem || noLugarDoProgresso;
+    $('codex-execucao-mensagem').hidden = !current.mensagem || noLugarDoProgresso || porCobranca(current);
     const hint = causeHint(current);
     $('codex-execucao-causa').textContent = hint; $('codex-execucao-causa').hidden = !hint;
     runSteps(noLugarDoProgresso ? null : run.progresso);
@@ -571,7 +577,7 @@
     }
     else if (event.tipo === 'fonte') source(data, chatId);
     else if (event.tipo === 'erro') {
-      fail(data.mensagem);
+      if (!ERROS_DE_COBRANCA.has(data.codigo)) fail(data.mensagem);
       $('codex-atividades').append(element('li', `Erro: ${data.mensagem}${data.codigo ? ' · ' + data.codigo : ''}`));
     } else if (event.tipo === 'escopo') {
       currentRound = data.rodada;

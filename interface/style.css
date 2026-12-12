@@ -2271,7 +2271,8 @@ body[data-ambiente] .sidebar{top:var(--faixa-ambiente);height:calc(100dvh - var(
   background:var(--theme-warning-bg);
   color:var(--theme-warning);
 }
-.run-connection[data-conexao=retomavel]{border-left-color:var(--theme-notice-line)}
+.run-connection[data-conexao=retomavel],.run-connection[data-conexao=cobranca]{border-left-color:var(--theme-notice-line)}
+.run-connection[data-conexao=cobranca]{font-weight:400}
 @media (prefers-reduced-motion:reduce) {
   .sidebar{transition:none}
 }
@@ -2613,6 +2614,11 @@ ins.comparar-incluido,p.comparar-incluido{
    faixa pendurada sob ele, sem mudar a altura do cabeçalho, para a página não pular enquanto a pessoa escreve. */
 @media (max-width:1535px) {
   .app-header .save-indicator{position:absolute;top:100%;left:0;right:0;justify-content:flex-end;padding:var(--espaco-1) var(--espaco-8);background:inherit;border-bottom:1px solid var(--line)}
+}
+/* As frases de falha são longas: de 1536 a 1855 px, com a pílula «Exemplo» e os cinco botões, quebravam o aviso e a versão dos documentos em duas linhas; a mais comprida só cabe a partir de ~1800.
+   Só elas descem para a faixa nessas larguras; «salvando» e «salvo» cabem e seguem na linha (QA final, C). */
+@media (min-width:1536px) and (max-width:1855px) {
+  .app-header .save-indicator:is([data-tipo=sem_rede],[data-tipo=erro],[data-tipo=sem_chave],[data-tipo=decidir]){position:absolute;top:100%;left:0;right:0;justify-content:flex-end;padding:var(--espaco-1) var(--espaco-8);background:inherit;border-bottom:1px solid var(--line)}
 }
 /* No celular o cabeçalho é mais alto: com a faixa à vista, a rolagem até um campo para abaixo dela (a partir de 720 px a folga de sempre já cobre as duas). */
 @media (max-width:719px) {

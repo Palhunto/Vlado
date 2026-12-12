@@ -9,8 +9,8 @@
 .dossie-aviso-erro{color:var(--theme-danger);background:var(--theme-danger-bg);border-color:var(--theme-danger-line)}
 .dossie-versoes{display:flex;flex-direction:column;gap:var(--espaco-2);margin:0;padding:var(--espaco-3);border:1px solid var(--theme-line);border-radius:var(--raio-cartao)}
 .dossie-versoes legend{padding:0 var(--espaco-1);font-weight:600}
-.dossie-opcao{display:flex;align-items:flex-start;gap:var(--espaco-2);min-height:44px}
-.dossie-opcao input{margin-top:var(--espaco-1)}
+.dossie-opcao{display:flex;flex-direction:row;align-items:flex-start;gap:var(--espaco-3);min-height:44px;font-weight:400}
+.dossie-opcao input{flex:none;width:var(--espaco-5);height:var(--espaco-5);min-height:0;margin:var(--espaco-1) 0 0;accent-color:var(--theme-accent)}
 .dossie-opcao-texto{display:flex;flex-direction:column;gap:var(--espaco-1)}
 .dossie-painel{padding-top:var(--espaco-1)}
 .dossie-acoes{display:flex;flex-wrap:wrap;gap:var(--espaco-2);align-items:center}
@@ -66,3 +66,6 @@
 .dossie-contato{display:flex;flex-direction:column;gap:var(--espaco-1);padding:var(--espaco-3);border:1px solid var(--theme-line);border-radius:var(--raio-cartao);list-style:none}
 .dossie-contato-titulo{margin:0;overflow-wrap:anywhere}
 .dossie-resposta{margin:0;padding-left:var(--espaco-3);border-left:3px solid var(--theme-line)}
+/* O diálogo «Baixar a apuração inteira» (apuracao_inteira.js): o corpo é em coluna com intervalo, e as margens de fábrica do título e da lista se somavam a ele. */
+.apuracao-inteira-titulo,.apuracao-inteira-lista{margin:0}
+.apuracao-inteira-lista{padding-left:var(--espaco-5)}
