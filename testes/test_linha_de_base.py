@@ -303,8 +303,16 @@ class RodadaTest(unittest.TestCase):
             if data['revisao'] == 'r3_sintese':
                 data = {**data, 'destinos': [{**d, 'motivo': 'R' + d['motivo'][1:]} for d in data['destinos']]}
             return publicar(root, caso, rodada, data)
-        with mock.patch.object(fluxo_codex, 'publicar', trocada), mock.patch.object(fluxo_codex.Fluxo, 'finalize', lambda f: f.__dict__.update(
-                publication={'caso': base.CASO}) or f.publication), sem_log():
+
+        def finalize_sem_conferir(fluxo):
+            """The real finalize would refuse the changed record (it diverges from the flow): this one skips that check and
+            returns what the real one returns, the publication with caso, rodada and revisao, which the end of _run reads
+            for the fidelity measure (since 2982315f)."""
+            fluxo.publication = {'caso': fluxo.meta['caso'], 'rodada': fluxo.meta['rodada'], 'revisao': fluxo.data['revisao'],
+                                 'geracao': 'g1', 'achados': 0, 'estado': 'verificado', 'registros_sha256': None}
+            return fluxo.publication
+        with mock.patch.object(fluxo_codex, 'publicar', trocada), \
+                mock.patch.object(fluxo_codex.Fluxo, 'finalize', finalize_sem_conferir), sem_log():
             medido = base.rodar(base.PERFIS['com_recusa'])
         esperado = ler_json(base.ESPERADO)['com_recusa']
         self.assertEqual([d.split(':')[0] for d in base.diferencas(esperado, medido)], ['/publicado/r3_sintese/resumo'])
