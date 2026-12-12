@@ -102,7 +102,7 @@ class ProvedorAnthropic:
                         ao_texto(evento.text)
                 final = stream.current_message_snapshot if interrompido else stream.get_final_message()
         except Exception as exc:
-            erro = mapear_erro(exc)
+            erro = mapear_erro(exc, NOME)
             if erro.uso is None and not erro.uso_desconhecido:
                 _uso_parcial_do_fluxo(erro, fluxo)  # the stream broke after it began: what was already billed
             raise erro from exc
@@ -119,7 +119,7 @@ class ProvedorAnthropic:
         try:
             final = self.cliente.messages.create(**pedido)
         except Exception as exc:
-            raise mapear_erro(exc) from exc
+            raise mapear_erro(exc, NOME) from exc
         texto = '' if final.stop_reason == 'refusal' else ''.join(
             b.text for b in final.content if getattr(b, 'type', None) == 'text')
         return Resposta(texto, (), uso_da_resposta(final.usage), final.model)

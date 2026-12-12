@@ -425,37 +425,44 @@ terceiro fica **fora da Mesa**: é o limite mensal no painel do provedor da IA. 
 Mesa errar a conta, se a chave vazar ou se outro programa usar a mesma chave. Este roteiro põe o terceiro. **O valor é
 decisão do dono (P17, D2) e não está aqui.** A trava em reais da Mesa é a P104, também do dono.
 
-Os painéis mudam de lugar. Os nomes abaixo são os da documentação oficial lida em 04/12/2026. Se um caminho não abrir,
-procure pelo nome da tela no menu de cobrança.
+Os painéis mudam de lugar. Os nomes abaixo, em inglês como na tela, são os da documentação oficial lida em 12/12/2026,
+na página citada em cada passo. Se um caminho não abrir, procure pelo nome da tela no menu de cobrança.
 
 ### 1. [Dono] Anthropic (Claude Console)
 
 1. Entre em `platform.claude.com` com a conta que administra a organização.
-2. Abra **Spend limits** (`platform.claude.com/spending/spend-limits`). Ao lado de **Monthly spend limit**, use **Set
-   limit** (ou **Adjust limit**). O limite não pode passar do teto do nível (tier) da conta.
+2. Abra **Spend limits** (`platform.claude.com/spending/spend-limits`). Ao lado de **Monthly spend limit**, da
+   organização, use **Set limit** (ou **Adjust limit**). O limite não pode passar do teto do nível (tier) da conta.
+   Página: `platform.claude.com/docs/en/api/rate-limits`, "Setting your own spend limit".
 3. Recomendado: a chave da Mesa sai de um **workspace** só dela, um por ambiente (produção e homologação). Na mesma
-   tela, em **Workspace limits**, escolha esse workspace e ponha o limite dele. Ele só pode ser menor que o da
-   organização. O limite da organização vale sempre, também para o que não passa pelo workspace (o playground do
-   Console, por exemplo).
-4. Em **Email notifications**, use **Add notification**: um aviso antes do limite, para quem atende os alertas. Só
-   aparece quando a Anthropic cobra a organização diretamente.
+   tela, em **Workspace limits**, escolha esse workspace e use **Set limit** (ou **Adjust limit**) ao lado de **Monthly
+   spend limit**. O limite do workspace serve para mantê-lo abaixo do da organização e não o aumenta. O limite da
+   organização vale sempre, mesmo que os dos workspaces somem mais. Página: `platform.claude.com/docs/en/manage-claude/
+   workspaces`, "Setting workspace limits" (e a de rate limits, "Setting lower limits for workspaces").
+4. Na mesma seção dos limites do workspace, em **Email notifications**, use **Add notification**: um aviso por e-mail
+   quando o gasto chega ao valor escolhido, para quem atende os alertas. Só existe quando a Anthropic cobra a
+   organização diretamente. Página: a dos workspaces, acima.
 
-Atingido o limite, a API recusa com **400** `invalid_request_error`, "You have reached your specified API usage
-limits" ou "... specified workspace API usage limits". O teto do tier, que a Anthropic põe e o cliente não escolhe,
-recusa com **429** `enforced_spend_limit_reached`.
+Atingido o limite, a API recusa com **400** `invalid_request_error`, com a mensagem começando por "You have reached your
+specified API usage limits" (o da organização) ou "You have reached your specified workspace API usage limits" (o do
+workspace). O teto do tier, que a Anthropic põe e o cliente não escolhe, recusa com **429** `enforced_spend_limit_reached`.
 
 ### 2. [Dono] OpenAI (platform)
 
 1. Entre em `platform.openai.com` com uma conta **Owner** da organização.
-2. Abra **Limits** da organização (`platform.openai.com/settings/organization/limits`) e ponha o limite mensal de gasto.
-   **Ligue o bloqueio (hard limit).** Sem ele, o limite só avisa e as chamadas seguem.
-3. Recomendado: um **projeto** só para a Mesa, um por ambiente. Nas configurações do projeto, em **Limits**, ponha o
-   limite de bloqueio do projeto. A chave da Mesa tem de ser desse projeto. A chave também aceita um limite próprio
-   (**API keys**).
-4. Ponha os avisos (**Alert when spend reaches**) para quem atende os alertas. O aviso sozinho não para nada.
-5. Na cobrança pré-paga, deixar a **recarga automática desligada** faz do crédito comprado mais um teto.
+2. Abra os limites da organização (`platform.openai.com/settings/organization/limits`). Em **Spend**, use **Edit spend
+   limit**, ponha o **Monthly spend limit**, **ligue Enforce a hard limit** e salve (**Save**). Sem o hard limit, o
+   limite não para as chamadas. Página: `developers.openai.com/api/docs/guides/spend-limits`.
+3. Recomendado: um **projeto** só para a Mesa, um por ambiente. Nas configurações do projeto, em **Limits** e depois
+   **Spend**, use **Edit spend limit**, ponha o **Monthly spend limit**, ligue **Enforce a hard limit** e salve. A chave
+   da Mesa tem de ser desse projeto. A chave também aceita um limite próprio: em **API keys**, edite a chave e, em
+   **Monthly spend limit**, use **Set hard limit**. Página: a dos spend limits, acima.
+4. Ponha os avisos para quem atende os alertas: no projeto, o valor de **Alert when spend reaches**. O limite do projeto
+   já cria um aviso em 100% dele; **Add Alert** acrescenta outros. O aviso sozinho não para nada. Página:
+   `help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform`, "Set spend limits and alerts".
 
-Atingido o limite, a API recusa com **429**, e o `error.code` diz qual:
+Atingido o limite, a API recusa com **429**, e o `error.code` diz qual (página: `developers.openai.com/api/docs/guides/
+error-codes`):
 - `organization_spend_limit_exceeded`;
 - `project_spend_limit_exceeded`;
 - `api_key_spend_limit_exceeded`;

@@ -26,9 +26,11 @@ sobre um transporte HTTP falso, e o próprio SDK escolhe a exceção e refaz o p
 import json
 import os
 from pathlib import Path
+import queue
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -51,6 +53,9 @@ CHAVES = {'ANTHROPIC_API_KEY': 'sk-ant-sintetica-XK4P', 'OPENAI_API_KEY': 'sk-si
 ECO = {'anthropic': 'invalid x-api-key: sk-ant-' + '*' * 12 + 'XK4P',
        'openai': 'Incorrect API key provided: sk-sint' + '*' * 20 + 'QZ7W. You can find your API key at '
                  'https://platform.openai.com/account/api-keys.'}
+
+
+PRAZO_DA_OUTRA_MESA = 90  # seconds for the other process to print the conversation's id
 
 
 def erro_anthropic(tipo, mensagem, codigo=None):
@@ -175,6 +180,19 @@ class Base:
                 self.assertEqual(self.gasto(), agente.respondidas * self.custo_por_chamada())
                 encerrar_gerenciador(manager)
 
+    def test_a_frase_do_painel_fora_do_lugar_nao_e_o_limite_do_painel(self):
+        """Note of the Coruja on 20af1a68: the Anthropic panel's phrase made any 400 of any provider the panel's limit.
+        Only the Anthropic says it, and only at the start of error.message; quoted elsewhere it is an ordinary refusal."""
+        for vez, (nome, (status, corpo)) in enumerate(self.FRASE_FORA_DO_LUGAR.items()):
+            with self.subTest(nome):
+                if vez:
+                    self.setUp()  # a fresh folder for each case
+                agente, manager, conversa, final, pedidos = self.falhar('plano', status=status, corpo=corpo)
+                self.assertEqual(final['estado'], 'erro', final.get('situacao'))
+                self.assertNotEqual(final['situacao']['causa'], 'cobranca_api')
+                self.assertNotIn('painel do provedor', final['situacao']['mensagem'])
+                encerrar_gerenciador(manager)
+
     def test_limite_de_uso_vira_sem_cota_depois_das_novas_tentativas_do_sdk(self):
         status, corpo = self.LIMITE
         _, _, _, final, pedidos = self.falhar('plano', status=status, corpo=corpo, cabecalhos={'retry-after': '0'})
@@ -206,6 +224,10 @@ class FalhasAnthropicTest(Base, unittest.TestCase):
                                                         'workspace API usage limits. You will regain access on '
                                                         '2027-01-01.'), 1),
     }
+    FRASE_FORA_DO_LUGAR = {
+        '400 que cita a frase no meio': (400, erro_anthropic('invalid_request_error', 'messages.0: the text "You have '
+                                                             'reached your specified API usage limits" is not allowed.')),
+    }
     LIMITE = (429, erro_anthropic('rate_limit_error', 'Number of request tokens has exceeded your rate limit.'))
 
     def test_queda_no_meio_da_etapa_retoma_noutro_processo_com_o_historico_salvo(self):
@@ -217,8 +239,15 @@ class FalhasAnthropicTest(Base, unittest.TestCase):
         self.addCleanup(lambda: processo.poll() is None and (processo.kill(), processo.communicate(timeout=15)))
         # The conversation's id first: the other Mesa prints it when perguntar returns, but its execution thread may
         # reach the stop and write the mark before that print; killed then, the output was empty and the test fell with
-        # an IndexError (seen once in 7 runs under load, 04/12). readline returns at the line or when the process ends.
-        linha = processo.stdout.readline()
+        # an IndexError (seen once in 7 runs under load, 04/12). readline returns at the line or when the process ends;
+        # read in a thread, with a deadline: a Mesa stuck without printing fails the test instead of holding it (NOTA 2
+        # of the Coruja on 0fd727b4).
+        linhas = queue.Queue()
+        threading.Thread(target=lambda: linhas.put(processo.stdout.readline()), daemon=True).start()
+        try:
+            linha = linhas.get(timeout=PRAZO_DA_OUTRA_MESA)
+        except queue.Empty:
+            self.fail(f'a Mesa do outro processo não disse a conversa em {PRAZO_DA_OUTRA_MESA} s')
         self.assertTrue(linha, 'a Mesa do outro processo terminou sem dizer a conversa')
         conversa = json.loads(linha)['conversa']
         esperar(lambda: marca.exists() or processo.poll() is not None, 90, 'a Mesa não chegou à etapa')
@@ -266,6 +295,11 @@ class FalhasOpenAITest(Base, unittest.TestCase):
         '429 api_key_spend_limit_exceeded': (429, erro_openai('insufficient_quota', 'Your project API key reached its '
                                                               'monthly hard spend limit.',
                                                               'api_key_spend_limit_exceeded'), 3),
+    }
+    FRASE_FORA_DO_LUGAR = {  # the Anthropic's words, at the start of a 400 of the OpenAI: not the OpenAI's panel (a 429 code)
+        '400 da OpenAI com a frase da Anthropic': (400, erro_openai('invalid_request_error', 'You have reached your '
+                                                                    'specified API usage limits. You will regain access '
+                                                                    'on 2027-01-01.', None)),
     }
     LIMITE = (429, erro_openai('requests', 'Rate limit reached for requests.', 'rate_limit_exceeded'))
 
