@@ -2564,8 +2564,10 @@ class Conversas:
         """The watcher of the calls in course, started by the first one. Caller holds the lock. It lives only while there is
         a call: it ends at the look that finds none (the next call starts another one), and when the manager closes (one
         started after that ends at once: what ends it is already set). Never raises: the call it would watch is already
-        counted, and goes on unwatched when the system has no thread to give; the next call tries again."""
-        if self.vigia is None:
+        counted, and goes on unwatched when the system has no thread to give; the next call tries again. A watcher that
+        died of an exception left its thread in ``vigia``: the next call starts another one (N1 of the Coruja on cd365ab3;
+        until then no call did, and no line came until the Mesa started again)."""
+        if self.vigia is None or not self.vigia.is_alive():
             vigia = threading.Thread(target=self._vigia_das_ferramentas, name='vlado-ferramentas-em-curso', daemon=True)
             try:
                 vigia.start()

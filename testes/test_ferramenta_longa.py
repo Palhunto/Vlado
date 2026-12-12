@@ -154,6 +154,53 @@ class FerramentaLongaTest(unittest.TestCase):
             thread.join(30)
         self.assertNotIn('erro', saida, saida.get('erro'))
 
+    def test_a_vigia_que_morre_por_excecao_e_trocada_pela_chamada_seguinte(self):
+        """N1 of the Coruja on cd365ab3: the watcher's thread dies of an exception in a look, and its field keeps pointing
+        to the dead thread. The next call starts another one, and the line comes again."""
+        identificador = self.perguntar()
+        olhar_de_verdade, quedas, mortes = Conversas._avisar_ferramentas_longas, [], []
+
+        def olhar(gerenciador, agora_=None):
+            if not quedas:
+                quedas.append(threading.current_thread())
+                raise RuntimeError('falha sintética do olhar')
+            return olhar_de_verdade(gerenciador, agora_)
+        with patch.object(Conversas, 'FERRAMENTA_LONGA', .2), patch.object(Conversas, 'VIGIA_FERRAMENTAS', .05), \
+                patch.object(Conversas, '_avisar_ferramentas_longas', olhar), \
+                patch.object(threading, 'excepthook', lambda args: mortes.append(args.exc_type)), \
+                self.busca_lenta() as (entrou, soltar):
+            with self.assertLogs('vlado.conversas', 'WARNING') as registro:
+                thread, saida = self.em_thread(identificador)
+                self.assertTrue(entrou.acquire(timeout=30), 'A busca não começou.')
+                morta = self.manager.vigia
+                morta.join(30)
+                self.assertFalse(morta.is_alive())
+                self.assertEqual((quedas, mortes), ([morta], [RuntimeError]))
+                with self.manager.lock:
+                    self.assertIs(self.manager.vigia, morta)  # nobody took it out of the field: it did not end by itself
+                self.assertEqual(len(self.manager.ferramentas_em_curso()), 1)  # the call goes on, with nobody watching
+                # The next call of the conversation, waiting its turn: counted, and it starts another watcher.
+                segunda, _ = self.em_thread(identificador)
+                esperar(lambda: len(self.manager.ferramentas.get(('alpha', identificador), [])) == 2, 30, 'A segunda não entrou.')
+                with self.manager.lock:
+                    nova = self.manager.vigia
+                self.assertIsNot(nova, morta)
+                self.assertTrue(nova.is_alive() and nova.daemon)
+                self.assertEqual(nova.name, 'vlado-ferramentas-em-curso')
+                esperar(lambda: len(registro.output) >= 1, 30, 'A linha da ferramenta em curso não veio com a vigia nova.')
+                soltar.set()
+                thread.join(30)
+                segunda.join(30)
+                esperar(lambda: self.manager.vigia is None, 30, 'A vigia nova não acabou com a última chamada.')
+            esperada = re.escape(LINHA.format(identificador, 'alpha', '@')).replace('@', r'\d+')
+            for linha in registro.output:
+                self.assertRegex(linha, r'^WARNING:vlado\.conversas:' + esperada + ': ')
+            nova.join(30)
+            self.assertFalse(nova.is_alive())
+        self.assertEqual(mortes, [RuntimeError])  # only the first one died
+        self.assertNotIn('erro', saida, saida.get('erro'))
+        self.assertEqual(self.manager.ferramentas, {})
+
 
 if __name__ == '__main__':
     unittest.main()
