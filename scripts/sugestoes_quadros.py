@@ -22,9 +22,9 @@ import re
 import uuid
 import unicodedata
 
-from comum import dentro, escrever_json, ler_json
+from comum import RodadaAusente, criar_abaixo, dentro, escrever_json, ler_json
 from indice_sqlite import caminho_rodada
-from registros_achados import base as base_achados
+from registros_achados import base as base_achados, rodada_ausente
 import caderno
 import comparador
 import evidencias as ev
@@ -480,11 +480,17 @@ def gravar(run, data, lista, versao_mesa, *, pasta=PASTA, chave='candidatos', co
         if ler_json(path) != record:
             raise ValueError('Candidatos para os quadros já gravados com outro conteúdo; sobrescrita recusada.')
         return record
-    path.parent.mkdir(parents=True, exist_ok=True)
+    # The folders only below a round that exists (A3 of the Tranca): this runs in the tool's thread ('guardar'), and a
+    # round deleted for good meanwhile is not created again with the candidates' excerpts inside.
+    criar_abaixo(run, path.parent)
     staged = path.with_name(f'.{path.stem}.{uuid.uuid4().hex}.tmp')
     try:
-        escrever_json(staged, record, exclusivo=True)
+        escrever_json(staged, record, exclusivo=True, raiz=run)
         os.replace(staged, path)
+    except FileNotFoundError as exc:
+        if isinstance(exc, RodadaAusente) or os.path.isdir(run):
+            raise
+        raise rodada_ausente(run) from exc
     finally:
         if staged.exists():
             staged.unlink()

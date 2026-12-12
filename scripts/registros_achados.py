@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import copy
+import errno
 import hashlib
 from datetime import datetime, timezone
 import json
@@ -12,7 +13,8 @@ import re
 import sys
 import uuid
 
-from comum import dentro, em_pedido, escrever_json, ler_json, memo, pedido, sha256, pasta_preparacao
+from comum import (RodadaAusente, criar_abaixo, dentro, em_pedido, escrever_json, ler_json, memo, pedido, sha256,
+                   pasta_preparacao)
 from indice_sqlite import (_entradas, _adaptar, caminho_rodada, ler_passagem,
                            ID_GERACAO)
 
@@ -289,28 +291,44 @@ def base(run):
     return dentro(run, 'saidas/achados')
 
 
+def rodada_ausente(run):
+    """The error of a write that found its round deleted for good meanwhile (A3 of the Tranca): nothing was written, and
+    nothing is created again. The publication of a stage ('guardar') runs in the tool's thread, which a deletion for good
+    does not wait for."""
+    return RodadaAusente(errno.ENOENT, 'A pasta não existe mais; nada foi gravado', str(run))
+
+
 @contextmanager
 def trava(run):
     folder = base(run)
-    folder.mkdir(parents=True, exist_ok=True)
+    criar_abaixo(run, folder)  # only below a round that exists: a round deleted for good is not created again
     path = dentro(folder, '.trava')
     try:
         stream = path.open('x', encoding='utf-8')
     except FileExistsError as exc:
         raise ValueError('Operação concorrente ou interrompida: trava de achados existente; investigar antes de remover.') from exc
+    except FileNotFoundError as exc:
+        if Path(run).is_dir():
+            raise
+        raise rodada_ausente(run) from exc
     try:
         with stream:
             stream.write(str(uuid.uuid4()))
         yield
     finally:
-        path.unlink()
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            if Path(run).is_dir():
+                raise
+            # deleted for good with its round while held: nothing to release, and the round's own error goes on
 
 
 def recibo(run, operation, **values):
     relative = f'saidas/achados/operacoes/{uuid.uuid4().hex}.json'
     result = {'operacao': operation, 'em_utc': datetime.now(timezone.utc).isoformat(),
               'arquivo_recibo': relative, **values}
-    escrever_json(dentro(run, relative), result, exclusivo=True)
+    escrever_json(dentro(run, relative), result, exclusivo=True, raiz=run)  # never creates a deleted round again
     return result
 
 
@@ -802,21 +820,25 @@ def _publicar(root, caso, rodada, data):
             with pasta_preparacao(base(run), '.publicacao_') as temp:
                 work = Path(temp) / 'revisao'
                 work.mkdir()
-                escrever_json(work / 'registros.json', data, exclusivo=True)
+                escrever_json(work / 'registros.json', data, exclusivo=True, raiz=run)
                 manifest = {'esquema': 1, 'caso_id': caso, 'rodada': rodada, 'revisao': data['revisao'],
                             'snapshot_sha256': data['snapshot_sha256'], 'anterior': previous,
                             'registros_sha256': sha256(work / 'registros.json'), 'artefatos': data['artefatos'],
                             'criado_em_utc': datetime.now(timezone.utc).isoformat()}
-                escrever_json(work / 'manifesto.json', manifest, exclusivo=True)
+                escrever_json(work / 'manifesto.json', manifest, exclusivo=True, raiz=run)
                 # Checked again from scratch, in a new scope: what the first validation kept (hashes, the round's
                 # inputs, the index, each evidence) does not count here, so a source changed while the revision
                 # was being written is refused, as before 67cbbbc (B1 of the Coruja). One more hash per file.
                 with pedido(novo=True):
                     validar(root, caso, rodada, data, old)
-                destination.parent.mkdir(exist_ok=True)
+                criar_abaixo(run, destination.parent)
                 work.rename(destination)
             return recibo(run, 'registrar', estado='publicado_sem_indice', caso_id=caso, rodada=rodada,
                           revisao=data['revisao'], manifesto=manifest)
         except (ValueError, OSError, KeyError, TypeError) as exc:
+            if isinstance(exc, RodadaAusente):
+                raise
+            if not run.is_dir():  # deleted for good meanwhile: no failure receipt, which would need the round
+                raise rodada_ausente(run) from exc
             recibo(run, 'registrar', estado='falha', caso_id=caso, rodada=rodada, erro=str(exc))
             raise
