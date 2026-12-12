@@ -31,6 +31,10 @@ _TRAVA = threading.Lock()
 _MONTAGENS: dict = {}  # conta -> the thread setting its example up, in this process (with .root and .parar)
 INTERROMPIDA = 'A montagem do exemplo foi interrompida antes de terminar (o servidor reiniciou). Tente de novo.'
 DEMORADA = 'A montagem do exemplo passou do prazo e foi abandonada. Tente de novo.'
+# The example whose removal did not end and waits for the next start of the Mesa (the state ``remocao_pendente``): what
+# "Remover" and "Recriar" answer meanwhile. The page has its own sentence for the state (Lume).
+REMOCAO_PENDENTE = ('A remoção da apuração de exemplo não terminou, e se resolve na próxima partida da Mesa: até lá não dá para '
+                    'removê-la nem recriá-la. Reinicie a Mesa; se isso não cabe a você, avise quem opera o Vlado.')
 PRAZO_DA_MONTAGEM_S = 600  # N3 of the Coruja on af75265: a set-up that hangs never leaves the account in 'montando'
 log = logging.getLogger('vlado.primeiro_uso')
 
@@ -111,6 +115,12 @@ def estado(root, modo, principal, com_contas, gerenciador=None) -> dict:
     if _em_montagem(root, conta, com_contas, gerenciador):
         return {'tour': exemplo.estado_da_conta(root, conta)['tour'], 'exemplo': {'estado': 'montando'}}
     proprio = exemplo.estado_da_conta(root, conta)
+    pendente = exemplo.remocao_pendente(root, conta, com_contas)
+    if pendente is not None:
+        # In the trash, where its owner neither opens it nor takes it back: a removal that did not end, and waits for the
+        # next start (``acertar_exemplos``). Neither ``pronto`` (every click would answer the trash's sentence) nor
+        # ``ausente`` (the page would set another one up by itself).
+        return {'tour': proprio['tour'], 'exemplo': {'estado': 'remocao_pendente', **pendente}}
     caso = exemplo.caso_da_conta(root, conta, com_contas)
     marca = exemplo.marca(root, caso) if caso else None
     if marca:
@@ -217,6 +227,70 @@ def primeira_subida(root) -> dict:
     return exemplo.primeira_subida(root, [*contas, CONTA_LOCAL])
 
 
+def acertar_exemplos(root, com_contas, gerenciador=None, espera=2.0) -> dict:
+    """At the server's start, after the deletions a stop left were settled (``apagamento.retomar_na_partida``): the
+    example whose removal did not end is settled too, by what is on the disk (04/12/2026, decided by the Maestro).
+
+    - Whole in the trash, with no deletion of it left to settle: back out of the trash, as before the click (``pronto``,
+      and "Remover o exemplo" works). In the trash its owner neither opens it nor takes it back.
+    - Deleted for good with the account not told (the deletion passed its point of no return and answered an error that
+      could not be read then, or the server stopped before the removal was recorded): the register marks the case
+      deleted and the state says ``removido``. The state read ``ausente`` otherwise, with which the page sets the example
+      up again by itself: the person asked to remove it, and got a new one. Only with accounts: in local mode there is no
+      register to say that the installation had an example (a limit: there the state reads ``ausente``).
+
+    Only the example of an account that exists: the one the register still gives to it (the account's own deletion takes
+    its examples out of the register before their files go); in local mode, the installation's. One with a deletion still
+    to settle waits, and so does the account with a set-up running or interrupted. Never raises: each account apart, a
+    failure is logged and the next start tries again. Never hangs the start either: each item waits ``espera`` seconds
+    for the cadastro lock (2 s, as ``apagamento.retomar_na_partida``), and waits for the next start when it is busy.
+    Returns how many: ``{'devolvidos', 'removidos'}``."""
+    resumo = {'devolvidos': 0, 'removidos': 0}
+    try:
+        if com_contas:
+            import acesso
+            contas = [c['id'] for c in acesso.listar(root)] if acesso.caminho_bd(root).exists() else []
+        else:
+            contas = [CONTA_LOCAL]
+    except Exception as exc:  # noqa: BLE001 - never stops the start
+        log.error('Exemplos não acertados na partida: as contas não foram lidas (%s).', exemplo.descrever_falha(exc))
+        return resumo
+    for conta in contas:
+        try:
+            with _trava_da_conta(conta):
+                _acertar_exemplo(root, conta, com_contas, gerenciador, resumo, espera)
+        except Exception as exc:  # noqa: BLE001 - never stops the start, nor the other accounts
+            log.error('Exemplo da conta %s não acertado na partida (%s); a próxima tenta de novo.', conta,
+                      exemplo.descrever_falha(exc))
+    return resumo
+
+
+def _acertar_exemplo(root, conta, com_contas, gerenciador, resumo, espera) -> None:
+    """``acertar_exemplos`` for one account. The caller holds the account's lock."""
+    if exemplo.estado_da_conta(root, conta)['montando']:
+        # A set-up running (its own steps settle what it makes), or one the server's stop interrupted (the next reading of
+        # the state discards what it left: ``_em_montagem``).
+        return
+    if exemplo.itens_na_lixeira(root, conta, com_contas):
+        for caso in exemplo.devolver_da_lixeira(root, conta, com_contas, gerenciador, espera):
+            resumo['devolvidos'] += 1
+            log.warning('Exemplo %s devolvido da lixeira na partida: a remoção dele não tinha terminado.', caso)
+        return
+    if not com_contas:
+        return
+    import os
+    import acesso
+    for caso in acesso.exemplos_da_conta(root, conta):
+        # Only what the deletion took away for good: never an example with its folder in its place.
+        if os.path.lexists(os.path.join(root, 'casos', caso)) or not exemplo.remocao_confirmada(root, caso):
+            continue
+        acesso.marcar_caso_apagado(root, caso)
+        # Read only when nothing newer says otherwise: an example set up since then (``pronto``) and an error come first.
+        exemplo.anotar(root, conta, removido=True)
+        resumo['removidos'] += 1
+        log.warning('Exemplo %s apagado de vez sem registro na conta: registrado como removido na partida.', caso)
+
+
 def aguardar_montagem(conta, prazo=None) -> None:
     """Wait for the background set-up of ``conta`` (tests)."""
     linha = _MONTAGENS.get(conta)
@@ -249,12 +323,38 @@ def encerrar_montagens(root, prazo) -> bool:
     return not restantes
 
 
-def _remover(root, conta, com_contas, caso, quem, gerenciador=None):
-    import acesso
-    exemplo.apagar_arquivos(root, caso, quem=quem, gerenciador=gerenciador)
+def _anotar_removido(root, conta, com_contas, caso):
+    """The removal as the person's choice: the register marks the case deleted and the state says ``removido`` (the page
+    does not set the example up again by itself)."""
     if com_contas:
+        import acesso
         acesso.marcar_caso_apagado(root, caso)
     exemplo.anotar(root, conta, removido=True, erro=None)
+
+
+def _remover(root, conta, com_contas, caso, quem, gerenciador=None):
+    """Delete the example for good and record the removal. A deletion that answers an error is settled by what is on the
+    disk, never by its sentence (04/12/2026, decided by the Maestro):
+
+    - past its point of no return (confirmed; the next start concludes it): the example will not come back, so the
+      removal is recorded now, and the route answers ``removido``. The error stays in the server's log. It used to be
+      raised with nothing recorded: the state then read ``ausente``, with which the page sets the example up again;
+    - with the example left in the trash (part of it set aside, to go back at the next start): ``REMOCAO_PENDENTE``, the
+      sentence of the state the account is in from now on (``remocao_pendente``);
+    - refused before anything was moved: the deletion's own refusal, and the example as it was."""
+    try:
+        exemplo.apagar_arquivos(root, caso, quem=quem, gerenciador=gerenciador)
+    except Exception as exc:  # noqa: BLE001 - decided below by what the deletion left; raised again when nothing says otherwise
+        if exemplo.remocao_confirmada(root, caso):
+            log.warning('Remoção do exemplo %s confirmada e não concluída (%s): fica registrada como removida, e a próxima '
+                        'partida conclui o apagamento.', caso, exemplo.descrever_falha(exc))
+        elif exemplo.itens_na_lixeira(root, conta, com_contas):
+            log.warning('Remoção do exemplo %s não terminou (%s): ele espera a próxima partida, que o devolve ou conclui.',
+                        caso, exemplo.descrever_falha(exc))
+            raise ValueError(REMOCAO_PENDENTE) from exc
+        else:
+            raise
+    _anotar_removido(root, conta, com_contas, caso)
 
 
 def executar(root, modo, principal, operation, data, *, com_contas, gerenciador=None):
@@ -282,11 +382,21 @@ def executar(root, modo, principal, operation, data, *, com_contas, gerenciador=
                 raise ValueError('O exemplo ainda está sendo montado. Espere ficar pronto para removê-lo.')
             return estado(root, modo, principal, com_contas, gerenciador)  # a second click while it is being set up
         atual = exemplo.caso_da_conta(root, conta, com_contas)
+        # In the trash: a removal that did not end, and waits for the next start (``remocao_pendente``). Nothing is removed
+        # again nor set up meanwhile: another removal would be refused by the one still to settle, and a new example would
+        # live beside the old one when the start takes it back.
+        na_lixeira = bool(exemplo.itens_na_lixeira(root, conta, com_contas))
         if operation == 'exemplo-remover':
             caso = data.get('caso')
             if not isinstance(caso, str) or caso != atual or not autorizacao_da_dona(root, caso, conta, com_contas):
                 raise autorizacao._proibida()
+            if na_lixeira:
+                raise ValueError(REMOCAO_PENDENTE)
             _remover(root, conta, com_contas, caso, quem, gerenciador)
+        elif na_lixeira:
+            if operation == 'exemplo-recriar':
+                raise ValueError(REMOCAO_PENDENTE)
+            return estado(root, modo, principal, com_contas, gerenciador)  # exemplo-criar: the state says why not
         elif operation == 'exemplo-criar':
             if atual is None and exemplo.estado_da_conta(root, conta)['requisicao'] != requisicao:
                 _iniciar_montagem(root, conta, com_contas, gerenciador)

@@ -16,8 +16,10 @@ import importlib
 import ipaddress
 import json
 import os
+import re
 import secrets
 import sys
+import time
 
 import acesso
 import autorizacao
@@ -45,6 +47,11 @@ SEM_SESSAO = 'Sessão expirada ou encerrada. Entre novamente.'
 # Asking and retrying both spend one of the guest's daily questions (given back if refused).
 OPERACOES_COM_COTA = ('codex-perguntar', 'codex-retomar')
 ATIVOS_CONVERSA = frozenset({'preparando', 'executando', 'publicando'})
+# The deletion of an account takes the files of its example, and a conversation of the example may be running: it is
+# stopped first and waited for this long (the stop is asked, not immediate). Past it the account goes all the same, the
+# example stays whole on disk and the log says so (deploy/MONITORAMENTO.md).
+ESPERA_DO_EXEMPLO_S = 10
+PASSO_DA_ESPERA_S = 0.05
 COOKIE_PILOTO ='vlado_sessao'
 # Each person on the own account (contract, 5.4): the account is always the session's, never one named in the body.
 CONTA_PROPRIA = ('conta-ver', 'conta-atualizar', 'conta-senha-trocar', 'conta-sessoes', 'conta-sessao-encerrar',
@@ -127,10 +134,40 @@ def _fator(root, operation, conta, data, ip, atual=None):
     return resposta
 
 
-def conta_propria(root, operation, data, principal, ip=None, origem=None, marca=None, termos=None):
+def parar_exemplos_e_esperar(gerenciador, casos, espera=None) -> bool:
+    """Stop whatever runs in ``casos`` (the examples of an account that was just deleted: nobody else reaches them) and
+    wait up to ``ESPERA_DO_EXEMPLO_S`` for it to end: the conversations, and the tool calls still in course, which go on
+    after their turn ended. It is what the definitive deletion looks at before it takes the files (``apagamento._ativo``
+    and the tool calls): a conversation being stopped stays ``cancelando`` until its turn ends, and the deletion refuses
+    the case meanwhile. True when nothing of ``casos`` runs any more."""
+    from apagamento import ESTADOS_ATIVOS
+    casos = frozenset(casos)
+    with gerenciador.lock:
+        alvos = [identificador for identificador, ctx in gerenciador.contexts.items()
+                 if ctx['meta'].get('caso') in casos and ctx['meta'].get('estado') in ATIVOS_CONVERSA]
+    for identificador in alvos:
+        try:
+            gerenciador.cancelar(identificador)
+        except (ValueError, OSError, KeyError):
+            pass  # already finished or removed: nothing left to stop
+    limite = time.monotonic() + (ESPERA_DO_EXEMPLO_S if espera is None else espera)
+    while True:
+        with gerenciador.lock:
+            ocupado = any(ctx['meta'].get('caso') in casos and (ctx.get('busy') or ctx['meta'].get('estado') in ESTADOS_ATIVOS)
+                          for ctx in gerenciador.contexts.values())
+        if not ocupado and not any(gerenciador.ferramentas_em_curso(caso) for caso in casos):
+            return True
+        if time.monotonic() >= limite:
+            return False
+        time.sleep(PASSO_DA_ESPERA_S)
+
+
+def conta_propria(root, operation, data, principal, ip=None, origem=None, marca=None, termos=None, gerenciador=None,
+                  parar_e_esperar=None):
     """``POST /api/conta-*``: the person on the own account. ``principal`` is the session; nothing here takes the id
     of an account, and the session that asks is told apart by its public id (never the cookie). ``termos`` are the
-    terms in force where the service has them (``acesso.termos_vigentes``, only in the hosted mode)."""
+    terms in force where the service has them (``acesso.termos_vigentes``, only in the hosted mode). ``gerenciador`` and
+    ``parar_e_esperar`` are the server's, for the files of the example of an account that deletes itself."""
     if operation not in CONTA_PROPRIA or not isinstance(data, dict):
         raise ValueError('Operação de conta desconhecida.')
     if set(data) - _CAMPOS_DA_CONTA[operation]:
@@ -145,7 +182,8 @@ def conta_propria(root, operation, data, principal, ip=None, origem=None, marca=
         return Arquivo(f'vlado-meus-dados-{dados["gerado_em"][:10]}.json',
                        json.dumps(dados, ensure_ascii=False, indent=2).encode('utf-8'))
     if operation == 'conta-excluir':  # the own account, for good (contract, 8.4; 4b-3): the handler clears the cookies
-        acesso.excluir_conta(root, conta, data.get('nome'), data.get('senha'), ip)
+        acesso.excluir_conta(root, conta, data.get('nome'), data.get('senha'), ip, gerenciador=gerenciador,
+                             parar_e_esperar=parar_e_esperar)
         _esquecer_avisos(root, conta)
         return {'estado': 'conta_excluida'}
     if operation == 'conta-termos-aceitar':
@@ -174,10 +212,31 @@ def conta_propria(root, operation, data, principal, ip=None, origem=None, marca=
 # something answers `itens_da_conta(root, conta, casos)` with `[{tipo, caso, criado_em, id}]`; the audit log answers
 # `registro_acesso.acessos_da_conta(root, conta)`. A part that is missing (its function does not exist yet) or cannot
 # be read leaves its code in `incompleto`, and the rest of the file still leaves.
+# A module that keeps its records in one collection of events (`COLECAO`, an `evidencias.Colecao`) and has no function
+# of its own answers by the collection (`_leitor_de_itens`): the records of the verification dossier, which came
+# after this list was first made. Each module is a part of its own, so a record of one that cannot be read never
+# takes another's items out of the file. `testes/test_itens_da_conta.py` fails when a module that records the account
+# is neither here nor in its list of what stays out.
 MODULOS_DE_ITENS = ('apuracao', 'caderno', 'revisao_humana', 'conferencia_redacao', 'codex_apuracao', 'diligencias',
-                    'evidencias', 'sugestoes_quadros')
+                    'evidencias', 'sugestoes_quadros',
+                    'dossies', 'dossie_tarjas', 'ocr_conferido', 'origens', 'outro_lado', 'publicacao',
+                    'lai_registro', 'acesso', 'rotas_documentos', 'rascunhos')
 _CAMPOS_DO_ITEM = ('tipo', 'caso', 'criado_em', 'id')
 MAX_ITENS_CRIADOS = 20000
+# A conversation that is recorded and cannot be read (zeroed by a power loss, with no closing copy): nobody knows who
+# created it, so the file cannot say whether it is the person's. It never takes the export down (decided by the Maestro,
+# 04/12/2026): the conversations' module gives the ones it cannot read apart (`ilegiveis`, 7aa865e7 of the Plataforma),
+# and the file lists them in `nao_incluidos`, each with `motivo` and `texto`, in the words of a case's own export
+# (`exportar_caso`), with `conversas_ilegiveis` in `incompleto`. By case and id only in a case the account reaches
+# today: the cases asked are all of the newsroom (what the person created in a case it left is still its own), and the
+# id of a case the person does not take part in is not the person's to know; those are only counted.
+MODULO_DAS_CONVERSAS = 'codex_apuracao'
+ID_DA_CONVERSA = r'[a-f0-9]{32}'
+CONVERSA_ILEGIVEL = 'Esta conversa não se lê: não se sabe quem a criou. Se era sua, ela não entra.'
+ILEGIVEIS_FORA_DO_ALCANCE = ('Conversas que não se leem, de apurações da redação de que você não participa: se alguma era sua, '
+                             'ela não entra.')
+ILEGIVEIS_SEM_APURACAO = ('Conversas antigas da instalação que não se leem e, por isso, não dizem de que apuração são: se '
+                          'alguma era sua, ela não entra.')
 
 
 def _esquecer_avisos(root, conta) -> None:
@@ -204,21 +263,34 @@ def _funcao(modulo: str, nome: str):
         return None
 
 
-def _itens_criados(root, conta) -> tuple[list | None, bool]:
+def _leitor_de_itens(nome: str):
+    """The module's answer to "what did this account create": its own `itens_da_conta` or, when it has none, that of
+    its collection of events (`COLECAO.itens_da_conta`: the records whose first event is of the account). None when
+    the module does not load or has neither."""
+    ler = _funcao(nome, 'itens_da_conta')
+    if ler is None and nome in sys.modules:  # it loaded and has no function of its own: the collection answers
+        ler = getattr(getattr(sys.modules[nome], 'COLECAO', None), 'itens_da_conta', None)
+    return ler
+
+
+def _itens_criados(root, conta, ilegiveis=None) -> tuple[list | None, bool]:
     """(items, whole): what the person created in the cases of the own newsroom, from each module apart. A module
     whose function is missing, that fails in any way, or that sends an item out of shape or of another newsroom
     (counted and logged), leaves the list not whole, and the others still come in;
     the items are None only when no module answered. Each item is checked here too: the four fields only, as short
-    text, and a case of the own newsroom."""
+    text, and a case of the own newsroom. Past ``MAX_ITENS_CRIADOS`` the newest ones stay, how many were left out goes
+    to the log, and the list is not whole either (N2 of the Coruja on af8be03: the cut was silent). ``ilegiveis`` (a
+    dict) is handed to the conversations' module, which fills it with the ones it cannot read instead of failing."""
     casos = acesso.casos_da_redacao_da_conta(root, conta)
     permitidos, itens, respondeu, inteira = set(casos), [], False, True
     for nome in MODULOS_DE_ITENS:
-        ler = _funcao(nome, 'itens_da_conta')
+        ler = _leitor_de_itens(nome)
         if ler is None:
             inteira = False
             continue
         try:
-            lidos = ler(root, conta, list(casos))
+            a_parte = {'ilegiveis': ilegiveis} if ilegiveis is not None and nome == MODULO_DAS_CONVERSAS else {}
+            lidos = ler(root, conta, list(casos), **a_parte)
             if not isinstance(lidos, list):
                 raise TypeError('itens_da_conta não devolveu uma lista')
         except Exception as exc:  # noqa: BLE001 - one module's fault never takes the whole file down (B1)
@@ -237,7 +309,11 @@ def _itens_criados(root, conta) -> tuple[list | None, bool]:
                   ' a parte sai como incompleta.', file=sys.stderr, flush=True)
             inteira = False
     itens.sort(key=lambda item: (item['criado_em'], item['tipo'], item['id']))
-    return (itens[-MAX_ITENS_CRIADOS:] if respondeu else None), inteira
+    if len(itens) > MAX_ITENS_CRIADOS:  # the oldest ones are left out, and the file never says it is whole
+        print(f'Exportação de dados: {len(itens) - MAX_ITENS_CRIADOS} item(ns) além do teto de {MAX_ITENS_CRIADOS} ficaram '
+              'de fora (os mais antigos); a parte sai como incompleta.', file=sys.stderr, flush=True)
+        itens, inteira = itens[-MAX_ITENS_CRIADOS:], False
+    return (itens if respondeu else None), inteira
 
 
 def _acessos(root, conta) -> list | None:
@@ -254,16 +330,17 @@ def _acessos(root, conta) -> list | None:
         return None
 
 
-def _conversas_desde(root, conta) -> tuple[bool, str | None]:
+def _conversas_desde(root, conta, ilegiveis=None) -> tuple[bool, str | None]:
     """(whole, since): whether every conversation of the newsroom's cases records who created it. Conversations
     record `criada_por` only from the version that brought it; `codex_apuracao.conversas_sem_criador(root, casos)`
     gives the creation time of the newest one without it (None: there is none). The list of conversations is whole
-    from that moment on. Without the function, or when it fails: not whole, since unknown."""
+    from that moment on. Without the function, or when it fails: not whole, since unknown. With ``ilegiveis`` (a dict),
+    a conversation that cannot be read goes there instead of failing the part: its date is not known."""
     ler = _funcao('codex_apuracao', 'conversas_sem_criador')
     if ler is None:
         return False, None
     try:
-        desde = ler(root, acesso.casos_da_redacao_da_conta(root, conta))
+        desde = ler(root, acesso.casos_da_redacao_da_conta(root, conta), **({} if ilegiveis is None else {'ilegiveis': ilegiveis}))
     except Exception as exc:  # noqa: BLE001 - see `_itens_criados`
         _parte_falhou('conversas_anteriores', exc)
         return False, None
@@ -272,17 +349,59 @@ def _conversas_desde(root, conta) -> tuple[bool, str | None]:
     return False, desde if isinstance(desde, str) and 0 < len(desde) <= 40 else None
 
 
+def _nao_incluidos(root, conta, *achados) -> list:
+    """What the file leaves out knowing it, each with ``motivo`` and ``texto``: the conversations of the newsroom's cases
+    that cannot be read, as each call of the conversations' module gave them (``{'conversas': [{caso, id}],
+    'sem_apuracao': n}``; the two calls see the same ones, counted once). By case and id only where the account reaches
+    the case today; the others, and the old ones that say no case, by how many. The server's log names every one of the
+    newsroom (ids only), for whoever operates the Mesa to recover it from a backup."""
+    da_redacao, alcanca = None, frozenset()
+    try:
+        da_redacao = set(acesso.casos_da_redacao_da_conta(root, conta))
+        alcanca = acesso.alcance(root, conta)[0]
+    except Exception as exc:  # noqa: BLE001 - see `_itens_criados`: without the reach nothing is named, only counted
+        _parte_falhou('nao_incluidos', exc)
+    vistas, sem_apuracao = set(), 0
+    for achado in achados:
+        for conversa in (achado.get('conversas') or []) if isinstance(achado, dict) else []:
+            caso, identificador = (conversa.get('caso'), conversa.get('id')) if isinstance(conversa, dict) else (None, None)
+            if (isinstance(caso, str) and isinstance(identificador, str) and re.fullmatch(ID_DA_CONVERSA, identificador)
+                    and (da_redacao is None or caso in da_redacao)):  # never a case of another newsroom
+                vistas.add((caso, identificador))
+        quantas = achado.get('sem_apuracao') if isinstance(achado, dict) else None
+        if isinstance(quantas, int) and not isinstance(quantas, bool):
+            sem_apuracao = max(sem_apuracao, quantas)
+    fora = [{'caso': caso, 'conversa': identificador, 'motivo': 'conversa_ilegivel', 'texto': CONVERSA_ILEGIVEL}
+            for caso, identificador in sorted(vistas) if caso in alcanca]
+    if len(vistas) > len(fora):
+        fora.append({'motivo': 'conversa_ilegivel_fora_do_alcance', 'quantidade': len(vistas) - len(fora),
+                     'texto': ILEGIVEIS_FORA_DO_ALCANCE})
+    if sem_apuracao:
+        fora.append({'motivo': 'conversa_ilegivel_sem_apuracao', 'quantidade': sem_apuracao, 'texto': ILEGIVEIS_SEM_APURACAO})
+    if fora:
+        nomes = ', '.join(f'{identificador} (apuração {caso})' for caso, identificador in sorted(vistas)[:20])
+        print(f'Exportação de dados: {len(vistas)} conversa(s) que não se lê(em) e {sem_apuracao} antiga(s) sem apuração '
+              f'ficaram de fora; a parte sai como incompleta.{" Conversas: " + nomes + "." if nomes else ""}'
+              f'{" E outras " + str(len(vistas) - 20) + "." if len(vistas) > 20 else ""}', file=sys.stderr, flush=True)
+    return fora
+
+
 def partes_de_outros_donos(root, conta) -> dict:
-    """`itens_criados` and `acessos` of the export, each one a list or None, `conversas_desde`, and `incompleto` with
-    the codes of what the file does not carry: `itens_criados` and `registro_de_acesso` (the whole part), and
-    `conversas_anteriores` (the items are in, but the conversations before `conversas_desde`, or of a time not known
-    when it is None, are not). Empty when the file is whole."""
-    (itens, itens_inteiros), acessos, inteiras, desde = _itens_criados(root, conta), _acessos(root, conta), True, None
+    """`itens_criados` and `acessos` of the export, each one a list or None, `conversas_desde`, `nao_incluidos` (what the
+    file leaves out knowing it, with the reason: the conversations that cannot be read), and `incompleto` with the codes
+    of what the file does not carry: `itens_criados` and `registro_de_acesso` (the whole part), `conversas_anteriores`
+    (the items are in, but the conversations before `conversas_desde`, or of a time not known when it is None, are not)
+    and `conversas_ilegiveis` (the ones in `nao_incluidos`: nobody knows who created them). Empty when the file is whole."""
+    dos_itens, das_datas = {}, {}
+    (itens, itens_inteiros), acessos, inteiras, desde = _itens_criados(root, conta, dos_itens), _acessos(root, conta), True, None
     if itens_inteiros:  # the conversations only matter once every module answered: otherwise `itens_criados` says it
-        inteiras, desde = _conversas_desde(root, conta)
+        inteiras, desde = _conversas_desde(root, conta, das_datas)
+    fora = _nao_incluidos(root, conta, dos_itens, das_datas)
     incompleto = [codigo for codigo, falta in (('itens_criados', not itens_inteiros), ('conversas_anteriores', not inteiras),
+                                               ('conversas_ilegiveis', bool(fora)),
                                                ('registro_de_acesso', acessos is None)) if falta]
-    return {'itens_criados': itens, 'acessos': acessos, 'conversas_desde': desde, 'incompleto': incompleto}
+    return {'itens_criados': itens, 'acessos': acessos, 'conversas_desde': desde, 'nao_incluidos': fora,
+            'incompleto': incompleto}
 
 
 class RotasContas:
@@ -489,7 +608,8 @@ class RotasContas:
         try:
             if operation in CONTA_PROPRIA:
                 resposta = conta_propria(self.server.root, operation, data, principal, ip=self._ip(),
-                                         origem=self.server.origin, marca=self._cookie(COOKIE_APARELHO), termos=self._termos())
+                                         origem=self.server.origin, marca=self._cookie(COOKIE_APARELHO), termos=self._termos(),
+                                         gerenciador=self.server.conversas, parar_e_esperar=self._parar_e_esperar)
                 if isinstance(resposta, Arquivo):  # audited as a download by `_send` (SEG-02)
                     self._send(200, resposta.conteudo, resposta.tipo,
                                {'Content-Disposition': f'attachment; filename="{resposta.nome}"'})
@@ -505,7 +625,8 @@ class RotasContas:
             return rotas_equipe.executar(
                 self.server.root, operation, data, principal, ip=self._ip(), parar=self._parar_execucoes,
                 gasto_da_redacao=autorizacao.gasto_da_redacao(self.server.root, self.server.modo, principal),
-                origem=self.server.origin, modo=self.server.modo)
+                origem=self.server.origin, modo=self.server.modo, gerenciador=self.server.conversas,
+                parar_e_esperar=self._parar_e_esperar)
         except (acesso.SenhaIncorreta, acesso.Bloqueado):
             raise  # already audited where the password is checked (`acesso.confirmar_senha`)
         except (ValueError, OSError) as exc:
@@ -513,6 +634,12 @@ class RotasContas:
                                       motivo=getattr(exc, 'motivo', 'validacao'), codigo=getattr(exc, 'codigo', None),
                                       alvo=data.get('conta') if isinstance(data.get('conta'), str) else None)
             raise
+
+    def _parar_e_esperar(self, conta_id, casos):
+        """The account is gone and the files of its examples (``casos``) go next: what the account has running anywhere is
+        stopped now, not after, and what runs in the examples is waited for (``parar_exemplos_e_esperar``)."""
+        self._parar_execucoes(conta_id, ())
+        return parar_exemplos_e_esperar(self.server.conversas, casos)
 
     def _parar_execucoes(self, conta_id, casos_mantidos):
         """A deactivated account, or a case taken away, must not keep spending the API in the background."""

@@ -1168,6 +1168,11 @@ def servir(server, prazo=PRAZO_ENCERRAMENTO):
               file=sys.stderr, flush=True)
     elif apagados['desfeitos'] or apagados['concluidos'] or apagados['ilegiveis']:
         print('Partida: apagamento definitivo interrompido retomado.', flush=True)
+    # The example whose removal did not end, after the deletions above were settled: back out of the trash, whole, or
+    # recorded as removed (rotas_primeiro_uso.acertar_exemplos). It never stops the start either.
+    acertados = rotas_primeiro_uso.acertar_exemplos(server.root, server.com_contas, server.conversas)
+    if acertados['devolvidos'] or acertados['removidos']:
+        print('Partida: apuração de exemplo com a remoção interrompida acertada.', flush=True)
     for aviso in apagamento.avisos_da_subida(server.root):
         print(aviso, file=sys.stderr, flush=True)
     # The livro de registros (P66): the first start of this version activates the apurações that exist, later starts settle what
