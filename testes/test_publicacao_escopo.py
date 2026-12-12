@@ -1,6 +1,8 @@
 """A publicação da Mesa (Fluxo.finalize) valida a cadeia de revisões em escopos de pedido (comum.pedido), um novo por
 validação: aceita e recusa o mesmo que sem escopo (o caminho de antes), com a mesma primeira recusa e o mesmo efeito
-no índice de achados. Rodada sintética do test_codex_integracao: sem rede, sem chave e sem modelo."""
+no índice de achados. A exceção: um arquivo adulterado no meio da última validação, depois de a primeira evidência ser
+conferida nela, não é mais recusado ali. A leitura seguinte, num pedido novo, recusa (P52); ver o último teste. Rodada
+sintética do test_codex_integracao: sem rede, sem chave e sem modelo."""
 import contextlib
 import shutil
 import unittest
@@ -8,9 +10,11 @@ from unittest import mock
 
 import test_codex_integracao as fixture
 from agente_fluxo_fixture import completar
+import comum
 from comum import ler_json
 import fluxo_codex
 import indice_achados
+import registros_achados
 from registros_achados import base, carregar
 
 
@@ -108,6 +112,62 @@ class PublicacaoEmEscopoTest(unittest.TestCase):
             return mock.patch.object(indice_achados, 'construir', e_depois)
         resultado = self.comparar('recusa', durante=durante)
         self.assertTrue(resultado[3], 'recusada na verificação, com o índice já construído')
+
+    def no_meio_da_ultima_validacao(self, alvo, visto):
+        """Adultera ``alvo(evidencia)`` logo depois de a primeira evidência ser conferida em indice_achados.verificar, a
+        última validação da publicação. Com a adulteração ainda no lugar, guarda em ``visto`` o que a leitura seguinte
+        (carregar, num pedido novo) responde."""
+        def durante(desfazer):
+            estado = {'verificando': False, 'feito': False}
+            verificar, conferir = indice_achados.verificar, registros_achados._conferir_evidencia
+
+            def na_verificacao(*args):
+                estado['verificando'] = True
+                try:
+                    return verificar(*args)
+                finally:
+                    estado['verificando'] = False
+
+            def conferida(root, caso, rodada, run, evidencia, fontes, registrar):
+                resultado = conferir(root, caso, rodada, run, evidencia, fontes, registrar)
+                if estado['verificando'] and not estado['feito']:
+                    estado['feito'] = True
+                    desfazer.append(self.adulterar(alvo(evidencia)))
+                return resultado
+
+            @contextlib.contextmanager
+            def cena():
+                with mock.patch.object(indice_achados, 'verificar', na_verificacao), \
+                        mock.patch.object(registros_achados, '_conferir_evidencia', conferida):
+                    try:
+                        yield
+                    finally:
+                        visto['adulterado'] = estado['feito']
+                        try:
+                            with comum.pedido(novo=True):
+                                carregar(self.root, 'alpha', self.run.name, 'r3_sintese')
+                            visto['leitura'] = 'aceita'
+                        except ValueError as exc:
+                            visto['leitura'] = f'recusa: {exc}'
+            return cena()
+        return durante
+
+    def test_adulterado_no_meio_da_ultima_validacao_a_publicacao_aceita_e_a_leitura_seguinte_recusa(self):
+        """A exceção à regra de que o que se confere não muda (Coruja, 12/12): dentro de um pedido, o arquivo já conferido
+        não é conferido de novo. Sem escopo, a evidência seguinte via a adulteração e a publicação era recusada. Agora a
+        publicação é aceita e a leitura seguinte, num pedido novo, recusa (P52): nada adulterado é servido."""
+        for nome, alvo in (('a fonte da evidência', lambda evidencia: self.run / evidencia['original']),
+                           ('o banco do índice da rodada', lambda evidencia: self.run / 'indice/v1/apuracao.sqlite')):
+            with self.subTest(nome):
+                visto_antes, visto = {}, {}
+                antes = self.publicar(False, durante=self.no_meio_da_ultima_validacao(alvo, visto_antes))
+                self.assertTrue(visto_antes['adulterado'])
+                self.assertEqual(antes[0], 'recusa', antes)
+                agora = self.publicar(True, durante=self.no_meio_da_ultima_validacao(alvo, visto))
+                self.assertTrue(visto['adulterado'])
+                self.assertEqual(agora[0], 'aceita', agora)
+                self.assertTrue(visto['leitura'].startswith('recusa'), visto)
+                self.assertTrue(visto_antes['leitura'].startswith('recusa'), visto_antes)
 
 
 if __name__ == '__main__':

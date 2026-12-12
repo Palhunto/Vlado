@@ -744,6 +744,11 @@ class Fluxo:
         # inputs, its index and each evidence are checked once, and not once per evidence and per revision of the
         # chain (13 documents and 480 evidences took about 470 s to publish that way); between validations nothing is
         # kept, so each one still checks from scratch, as before. indice_achados.construir re-checks in a new one too.
+        # The exception (Coruja, 12/12): inside one validation, a file checked once is not checked again, so a file
+        # changed in the middle of the LAST one (indice_achados.verificar), after its first evidence was checked, is no
+        # longer refused there and the publication is accepted. Without scopes, the next evidence saw it. As in P52, the
+        # change is seen by the next request: the next read (carregar in a new scope) refuses it, so nothing changed is
+        # served. test_publicacao_escopo fixes this case.
         with pedido(novo=True):
             saved, manifest = carregar(self.root, case, run, self.data['revisao'])
         if saved != self.data:
