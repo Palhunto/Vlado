@@ -1144,7 +1144,13 @@ def marcar_pendentes(root, itens: list[dict]) -> list[dict]:
 def conferir_sem_pendencia(root, item: dict) -> None:
     try:
         seguram = _que_seguram(item, _interrompidos(Path(root).resolve()))
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        # A line for whoever operates the Mesa, whom the sentence tells the person to warn: until now the log had none.
+        # The kind of the error and its errno, never its text nor its path (they carry ids). Once for each request: the
+        # deletion and the trash's restore call this once; ``pendente``, which the lists call at every reading, is silent.
+        numero = errno.errorcode.get(exc.errno) if isinstance(getattr(exc, 'errno', None), int) else None
+        log.warning('Apagamento ou restauração recusados: não deu para conferir se há um apagamento pela metade (%s). Nada '
+                    'foi feito.', f'{type(exc).__name__} ({numero})' if numero else type(exc).__name__)
         raise ValueError(LEITURA_FALHOU) from None  # not PENDENTE: whether a deletion was left halfway is what is not known
     if seguram:
         raise ValueError(f'{PENDENTE} do item {", ".join(seguram[:NOMEADOS])}.')
