@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import codex_apuracao  # noqa: E402
 import interface_pesquisa  # noqa: E402
 from codex_apuracao import ACTIVE  # noqa: E402
-from agente_fluxo_fixture import esperar  # noqa: E402
+from agente_fluxo_fixture import esperar, PRAZO_DA_PREPARACAO_S  # noqa: E402
 import test_codex_integracao as base  # noqa: E402
 
 ACOES = {'cobertura', 'buscar', 'ler', 'texto', 'imagem', 'guardar'}
@@ -55,7 +55,7 @@ class SessaoTest(unittest.TestCase):
     def test_caso_e_rodada_vem_da_sessao_nunca_dos_argumentos(self):
         identificador = self.manager.perguntar({'caso': 'alpha', 'pergunta': 'Pergunta técnica sintética.'})['conversa']
         meta = lambda: self.manager.contexts[identificador]['meta']
-        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ACTIVE)
+        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ACTIVE, PRAZO_DA_PREPARACAO_S)
         self.assertEqual(self.tool(identificador, 'buscar', consulta='Betabetico')['retornados'], 0)
         for extra in ({'caso': 'beta'}, {'rodada': 'R001', 'caso': 'beta'}, {'caso': '../beta'}):
             with self.subTest(extra=extra):

@@ -5,7 +5,7 @@ import unittest
 
 import test_codex_integracao as fixture
 import test_inferencia_api as api
-from agente_fluxo_fixture import aguardar_fim, aguardar_threads, encerrar_gerenciador, entrega, esperar
+from agente_fluxo_fixture import aguardar_fim, aguardar_threads, encerrar_gerenciador, entrega, esperar, PRAZO_DA_PREPARACAO_S, terminou
 from codex_apuracao import Conversas, classificar_erro, retomavel
 from comum import escrever_json, ler_json
 from inferencia_api import ErroIA, Resposta, ServidorAPI
@@ -122,7 +122,8 @@ class QuedaEReinicioTest(Base):
     def test_dono_e_convite_unico_valem_para_a_retomada(self):
         identifier = self.manager.perguntar(
             {'caso': 'alpha', 'pergunta': 'Pergunta do convite.'}, dono='convite-1')['conversa']
-        esperar(lambda: self.manager.contexts[identifier]['meta'].get('turn_id'))
+        esperar(lambda: self.manager.contexts[identifier]['meta'].get('turn_id') or terminou(self.manager.contexts[identifier]['meta']),
+                PRAZO_DA_PREPARACAO_S)
         self.travar_como_queda(self.manager, identifier)
         novo = self.novo_backend()
         with self.assertRaisesRegex(ValueError, 'indisponível'):
@@ -255,7 +256,8 @@ class SituacoesTest(Base):
 
     def test_retomada_recusada_em_execucao_para_outro_dono_e_apos_concluir(self):
         identifier = self.manager.perguntar({'caso': 'alpha', 'pergunta': 'Pergunta.'}, dono='convite-1')['conversa']
-        esperar(lambda: self.manager.contexts[identifier]['meta'].get('turn_id'))
+        esperar(lambda: self.manager.contexts[identifier]['meta'].get('turn_id') or terminou(self.manager.contexts[identifier]['meta']),
+                PRAZO_DA_PREPARACAO_S)
         with self.assertRaisesRegex(ValueError, 'em execução'):
             self.manager.retomar(identifier, dono='convite-1')
         with self.assertRaisesRegex(ValueError, 'indisponível'):

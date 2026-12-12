@@ -16,7 +16,7 @@ import caderno
 import fonte_protegida
 import interface_pesquisa
 import origens
-from agente_fluxo_fixture import encerrar_gerenciador, esperar
+from agente_fluxo_fixture import encerrar_gerenciador, esperar, PRAZO_DA_PREPARACAO_S
 from codex_apuracao import ACTIVE, Conversas
 import test_codex_integracao as base
 
@@ -31,7 +31,7 @@ class NomeProtegidoNaConversaTest(unittest.TestCase):
     def conversa_do_convidado(self):
         identificador = self.manager.perguntar({'caso': 'alpha', 'pergunta': 'Pergunta técnica sintética.'}, dono=CONVIDADO)['conversa']
         meta = lambda: self.manager.contexts[identificador]['meta']
-        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ACTIVE)
+        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ACTIVE, PRAZO_DA_PREPARACAO_S)
         return identificador
 
     def test_eventos_acervo_e_retomada_saem_sem_o_nome_depois_da_marcacao_inclusive_ao_convidado(self):
