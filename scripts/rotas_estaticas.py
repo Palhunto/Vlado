@@ -87,6 +87,7 @@ ARQUIVOS = {'/': ('index.html', 'text/html; charset=utf-8'),
             '/dossie_ocr.js': ('dossie_ocr.js', 'text/javascript; charset=utf-8'),
             '/dossie_outro_lado.js': ('dossie_outro_lado.js', 'text/javascript; charset=utf-8'),
             '/dossie_en.js': ('dossie_en.js', 'text/javascript; charset=utf-8'),
+            '/apuracao_inteira.js': ('apuracao_inteira.js', 'text/javascript; charset=utf-8'),  # PROD-08: o download da apuração inteira
             '/dossie.css': ('dossie.css', 'text/css; charset=utf-8'),
             '/tour.js': ('tour.js', 'text/javascript; charset=utf-8'),
             '/primeiro_uso.js': ('primeiro_uso.js', 'text/javascript; charset=utf-8'),

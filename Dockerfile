@@ -103,6 +103,7 @@ COPY scripts/acesso.py \
      scripts/evidencias.py \
      scripts/exemplo.py \
      scripts/exportar_apuracao.py \
+     scripts/exportar_caso.py \
      scripts/extrair_office.py \
      scripts/extrair_pdf.py \
      scripts/fila_extracao.py \

@@ -31,7 +31,7 @@ import rotas_tabelas  # noqa: E402
 OPERACOES = {
     'achados-briefing', 'achados-buscar', 'achados-catalogo', 'achados-detalhe', 'achados-evidencia',
     'achados-exportar', 'achados-original', 'achados-revisao-salvar', 'ambiente', 'analises',
-    'apuracao-adicionar', 'apuracao-excluir', 'apuracao-exportar', 'apuracao-listar', 'apuracao-nota',
+    'apuracao-adicionar', 'apuracao-excluir', 'apuracao-exportar', 'apuracao-exportar-inteira', 'apuracao-listar', 'apuracao-nota',
     'apuracao-nota-excluir', 'apuracao-nota-inserir', 'apuracao-nota-salvar', 'apuracao-notas',
     'apuracao-original', 'apuracao-salvar', 'buscar', 'cadastrar', 'caderno-cruzar', 'caderno-detalhe',
     'caso-incluir', 'caso-participantes', 'caso-responsavel', 'caso-retirar',
@@ -88,9 +88,9 @@ class RotasModulosTest(unittest.TestCase):
         # `redacao-classificar`, `redacao-justificar`, `redacao-nova-versao-previa`, the four `publicacao-*`, the two
         # `origem-*`, the two `ocr-*`, the two `outro-lado-*`, `dossie-resumo`, the three of the generations, the five
         # of the delivery version, `codex-estimativa` (item 4), the five of the first use (item 8), `fontes-web-sites` (item 12)
-        # and `travas-contagem` (item 13).
-        self.assertEqual(len(OPERACOES), 185)
-        self.assertEqual(len(interface_pesquisa.OPERACOES_API), 185, 'operação repetida na lista branca')
+        # `travas-contagem` (item 13) and `apuracao-exportar-inteira` (PROD-08).
+        self.assertEqual(len(OPERACOES), 186)
+        self.assertEqual(len(interface_pesquisa.OPERACOES_API), 186, 'operação repetida na lista branca')
         self.assertFalse([o for o in interface_pesquisa.OPERACOES_API if o.startswith('contas-')])
         self.assertEqual(set(interface_pesquisa.OPERACOES_API), OPERACOES)
 

@@ -163,6 +163,9 @@ _linhas(MATRIZ, 'caso', 'L', LEITURA, 'apuracao-listar apuracao-notas apuracao-n
                                       'caderno-detalhe diligencias-listar')
 _linhas(MATRIZ, 'caso', 'B', LEITURA, 'apuracao-exportar apuracao-original caderno-exportar caderno-original '
                                       'diligencias-original')
+# PROD-08: a apuração inteira num ZIP (exportar_caso). Só o dono por enquanto: quem mais exporta está pendente de decisão do dono
+# do produto. No modo local, quem opera a Mesa.
+_linhas(MATRIZ, 'caso', 'B', SO_DONO, 'apuracao-exportar-inteira')
 _linhas(MATRIZ, 'caso', 'E', MESA, 'apuracao-salvar apuracao-adicionar apuracao-excluir apuracao-nota-salvar '
                                    'apuracao-nota-inserir apuracao-nota-excluir caderno-salvar caderno-cruzar '
                                    'diligencias-criar diligencias-atualizar diligencias-responder')

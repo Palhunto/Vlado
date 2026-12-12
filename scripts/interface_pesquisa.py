@@ -136,7 +136,8 @@ OPERACOES_API = (*rotas_conversa.OPERACOES, *apuracao.OPERACOES, *apuracao.OPERA
                  *DILIGENCIAS_OPERACOES, *rotas_evidencia.OPERACOES, *rotas_tabelas.OPERACOES, *rotas_redacao.OPERACOES,
                  *rotas_lai.OPERACOES, *rotas_dossie.OPERACOES, *rascunhos.OPERACOES, *fontes_web.OPERACOES, *rotas_gestao.OPERACOES, 'sessao-sair',
                  *rotas_achados.OPERACOES, *CONSULTA_OPERACOES, *rotas_equipe.OPERACOES, *CONTA_PROPRIA,
-                 *rotas_primeiro_uso.OPERACOES, *rotas_travas.OPERACOES)
+                 *rotas_primeiro_uso.OPERACOES, *rotas_travas.OPERACOES,
+                 rotas_downloads.INTEIRA)  # INTEIRA: a apuração inteira num ZIP (PROD-08)
 registro_acesso.permitir_operacoes((*OPERACOES_API, *OPERACOES_PUBLICAS))  # SEG-02: o registro só aceita nomes que existem
 
 

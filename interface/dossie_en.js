@@ -1,5 +1,6 @@
 'use strict';
 // English UI strings of the verification dossier screens (dossie*.js), keyed by the exact Portuguese text. Data never goes here.
+// Also the strings and error codes of the download of the whole investigation (apuracao_inteira.js, PROD-08), which ride on this file.
 // Not a <script> of index.html: i18n.js loads it with the English dictionary and joins it to it, without overwriting a key the main dictionary already has.
 window.VLADO_I18N_EN_DOSSIE = {
   textos: {
@@ -249,7 +250,32 @@ window.VLADO_I18N_EN_DOSSIE = {
     "O texto ainda não tem afirmações a conferir.": "The text has no claims to check yet.",
     "Gerações deste texto": "Generations of this text",
     "Não foi possível montar o dossiê. Nada foi alterado. Tente de novo.": "The dossier could not be built. Nothing was changed. Try again.",
-    "Nada mudou desde o dossiê número {n}: esta é a geração que já existia.": "Nothing changed since dossier number {n}: this is the generation that already existed."
+    "Nada mudou desde o dossiê número {n}: esta é a geração que já existia.": "Nothing changed since dossier number {n}: this is the generation that already existed.",
+    // Download of the whole investigation (apuracao_inteira.js, PROD-08)
+    "Baixar a apuração inteira": "Download the whole investigation",
+    "Baixar (ZIP)": "Download (ZIP)",
+    "Montando o arquivo…": "Building the file…",
+    "Um arquivo ZIP com tudo o que a Mesa guarda desta apuração, para levar com você ou guardar fora dela.": "A ZIP file with everything the Mesa keeps for this investigation, to take with you or store outside it.",
+    "O que vai": "What goes in",
+    "os documentos originais, as páginas da web capturadas e o texto extraído de cada um;": "the original documents, the captured web pages and the text extracted from each;",
+    "os quadros, o caderno e as notas;": "the evidence boards, the notebook and the notes;",
+    "os pedidos de LAI e as diligências;": "the access-to-information (LAI) requests and the follow-ups;",
+    "os dossiês de verificação;": "the verification dossiers;",
+    "as perguntas feitas à IA e as respostas das rodadas concluídas;": "the questions asked to the AI and the answers of completed rounds;",
+    "o SHA-256 de cada arquivo, para conferir.": "the SHA-256 of each file, for checking.",
+    "O que fica de fora": "What stays out",
+    "o documento de fonte protegida: o original não vai, e o nome dele é trocado em todo o texto;": "a protected-source document: the original does not go, and its name is replaced throughout the text;",
+    "as respostas da pergunta que ainda estava em andamento;": "the answers to a question that was still running;",
+    "o que está na lixeira;": "what is in the trash;",
+    "contas, senhas, chaves, rascunhos e o gasto com a IA.": "accounts, passwords, keys, drafts and AI spending.",
+    "O arquivo leva os documentos originais. Guarde-o como guardaria os próprios documentos.": "The file carries the original documents. Keep it as you would keep the documents themselves.",
+    "Dentro dele, COMO_CONFERIR.txt explica como conferir os arquivos, e o manifesto lista o que ficou de fora e por quê.": "Inside it, COMO_CONFERIR.txt explains how to check the files, and the manifest lists what was left out and why.",
+    "Até 512 MB. Acima disso, o administrador da Mesa faz uma cópia completa.": "Up to 512 MB. Above that, the Mesa administrator makes a full copy.",
+    "Só o dono da redação baixa a apuração inteira.": "Only the newsroom owner downloads the whole investigation.",
+    "Montando o arquivo. Numa apuração grande, isso leva alguns minutos, e o download começa sozinho. Não feche a Mesa até ele começar.": "Building the file. For a large investigation this takes a few minutes, and the download starts by itself. Do not close the Mesa until it starts.",
+    "Outra apuração está sendo montada nesta janela. Espere ela terminar para baixar esta.": "Another investigation is being built in this window. Wait for it to finish to download this one.",
+    "Pronto: {nome} ({tamanho}). Para conferir os arquivos, abra COMO_CONFERIR.txt, que vai dentro dele.": "Done: {nome} ({tamanho}). To check the files, open COMO_CONFERIR.txt, which is inside it.",
+    "Sem conexão com o servidor. Tente de novo; se a apuração for muito grande, peça ao administrador da Mesa uma cópia completa.": "No connection to the server. Try again; if the investigation is very large, ask the Mesa administrator for a full copy."
   },
   padroes: [],
   // Server errors by stable code (scripts/erros.py); {name} takes `parametros`.
@@ -279,6 +305,10 @@ window.VLADO_I18N_EN_DOSSIE = {
     tarja_termo_repetido: "This term is already redacted.",
     fontes_web_texto_demorado: "The page took more than {segundos} seconds to become text (its code is malformed or too large): nothing was recorded. Capture another page of the site or ask the agency for the document.",
     fontes_web_pagina_malformada: "The page’s code is malformed (more than 100,000 elements open at once): nothing was recorded. Capture another page of the site or ask the agency for the document.",
-    fontes_web_sem_vaga: "There are already {limite} captures in progress on this Mesa: wait for one to finish and try again. Nothing was downloaded or recorded."
+    fontes_web_sem_vaga: "There are already {limite} captures in progress on this Mesa: wait for one to finish and try again. Nothing was downloaded or recorded.",
+    apuracao_inteira_grande_demais: "The whole investigation would go over {limite} MB and cannot be downloaded here. Ask the Vlado administrator for a full copy (they use the backup, backup.py).",
+    apuracao_inteira_mudou: "The investigation changed during the export. Export again; nothing was delivered.",
+    apuracao_inteira_nao_montada: "The export could not be built (a file of the investigation did not open, or the server disk is full). Nothing was delivered; try again or talk to the administrator.",
+    apuracao_inteira_campos_invalidos: "Invalid fields in the request to export the investigation."
   }
 };
