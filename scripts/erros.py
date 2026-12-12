@@ -180,6 +180,7 @@ PADROES: tuple[tuple[str, str], ...] = (
     ('outro_lado_sem_resposta_antes_do_contato', r'^"Sem resposta até" não pode ser antes do contato \((?P<data>[\d/]+)\)'),
     ('outro_lado_diligencia_de_outro_tipo', r'^A diligência indicada não é do tipo "Outro lado"'),
     ('confirmacao_invalida', r'^Confirmação da reabertura inválida: envie o token que a prévia devolveu'),
+    ('reconciliacao_refeita', r'^Reconciliação refeita na gravação: '),
     ('reabertura_pendente', r'^Reabertura pendente: esta versão apaga a revisão de (?P<afetadas>\d{1,4}) afirmação.{1,300}confirmar_reabertura = (?P<token>[a-f0-9]{64})'),
     ('justificativa_com_suporte_documental', r'^A justificativa do editor vale só para afirmação sem suporte documental'),
     ('redacao_sem_alteracao', r'^Nada mudou (no texto|nos vínculos desta afirmação|na revisão desta afirmação)'),

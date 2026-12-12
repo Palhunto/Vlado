@@ -3141,6 +3141,7 @@ window.VLADO_I18N_EN = {
      limite_de_documentos: "Batch not registered: the investigation has {usados} of {limite} documents, and this batch needs {faltam} more slot(s) than are free. No file in this batch was confirmed. Split the batch or ask the operator to raise the limit.",
     reabertura_pendente: "Reopening pending: this version erases the review of {afetadas} claim(s). Confirm it before sending. Nothing was saved.",
     confirmacao_invalida: "The confirmation is not valid for this text. Review what changes again before sending.",
+    reconciliacao_refeita: "The reconciliation was redone on saving and may not match the preview (the time limit cut one of them). Ask for the preview again and confirm. Nothing was saved.",
     protecao_nao_se_retira: "Source protection cannot be removed in this version.",
     exemplo_sem_documentos: "The example does not accept documents. To use your own, create an investigation.",
     afirmacao_sem_suporte_vinculado: "This claim has no linked supporting evidence. Record an adjustment or insufficient support, as you judge.",

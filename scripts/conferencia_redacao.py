@@ -20,7 +20,7 @@ revisa por aqui. Uma nova versão do texto preserva o histórico (eventos encade
 reabre as afirmações alteradas. Nada aqui chama modelo ou rede.
 """
 import bisect
-from collections import Counter, OrderedDict
+from collections import Counter, OrderedDict, deque
 from copy import deepcopy
 from datetime import datetime, timezone
 import difflib
@@ -28,7 +28,9 @@ from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 import re
+import sys
 import threading
+import time
 import unicodedata
 
 import caderno
@@ -193,37 +195,74 @@ def _para_semelhanca(text):
     return normal[:metade] + normal[-metade:]
 
 
-def _candidatas(i, ancoras_novas, ancoras_antigas, antigas, posicao_das_antigas, total_novo, todos_os_pares):
+def _candidatas(i, ancoras_novas, ancoras_antigas, antigas, posicoes_das_antigas, total_antigo, total_novo, todos_os_pares):
     """As afirmações antigas que a frase ``i`` do texto novo pode reabrir. Nos textos que cabem no teto de pares, todas. Nos grandes, as que estão **entre as
     duas âncoras** que cercam a frase (as frases idênticas que já se pareceram, antes e depois dela: uma frase alterada fica onde a antiga estava, entre
     as mesmas vizinhas, mesmo que um bloco inteiro tenha entrado ou saído antes), e, se esse trecho for longo, a janela em torno da posição proporcional
-    dentro dele. Uma frase que mudou de lugar para longe das vizinhas vira nova."""
+    dentro dele. Uma frase que mudou de lugar para longe das vizinhas vira nova.
+
+    ``posicoes_das_antigas`` é a posição de cada uma de ``antigas`` no texto anterior, na mesma ordem e crescente (as livres seguem a ordem das
+    anteriores): o trecho e a janela saem por busca binária, nas mesmas afirmações e na mesma ordem da varredura de antes, sem percorrer todas as
+    antigas a cada frase (R2 da Coruja no primeiro uso: com 3.500 frases curtas alteradas, a reconciliação levava 8 s). ``total_antigo``: quantas afirmações
+    tinha o texto anterior."""
     if todos_os_pares:
         return antigas
     k = bisect.bisect_left(ancoras_novas, i)  # âncoras antes: [0, k); depois: [k, fim) (a frase ``i`` não é âncora)
     inicio_antigo = ancoras_antigas[k - 1] + 1 if k > 0 else 0
-    fim_antigo = ancoras_antigas[k] if k < len(ancoras_antigas) else max(posicao_das_antigas.values(), default=-1) + 1
+    fim_antigo = ancoras_antigas[k] if k < len(ancoras_antigas) else total_antigo
     inicio_novo = ancoras_novas[k - 1] + 1 if k > 0 else 0
     fim_novo = ancoras_novas[k] if k < len(ancoras_novas) else total_novo
-    entre = [a for a in antigas if inicio_antigo <= posicao_das_antigas[a['id']] < fim_antigo]
-    if len(entre) <= 2 * JANELA_DA_RECONCILIACAO + 1:
-        return entre
+    de, ate = bisect.bisect_left(posicoes_das_antigas, inicio_antigo), bisect.bisect_left(posicoes_das_antigas, fim_antigo)
+    if ate - de <= 2 * JANELA_DA_RECONCILIACAO + 1:
+        return antigas[de:ate]
     proporcao = (i - inicio_novo) / max(1, fim_novo - inicio_novo)
     esperada = inicio_antigo + round(proporcao * max(0, fim_antigo - inicio_antigo - 1))
-    return [a for a in entre if abs(posicao_das_antigas[a['id']] - esperada) <= JANELA_DA_RECONCILIACAO]
+    return antigas[bisect.bisect_left(posicoes_das_antigas, esperada - JANELA_DA_RECONCILIACAO, de, ate):
+                   bisect.bisect_right(posicoes_das_antigas, esperada + JANELA_DA_RECONCILIACAO, de, ate)]
 
 
-def _reconciliar(identificador, versao, texto, anteriores):
+# R2 da Coruja no primeiro uso (04/12): um texto montado para custar caro dentro do limite (49 frases de 1.000 caracteres, as mesmas letras em outra
+# ordem) passa nos dois filtros baratos e levava 17 s nas comparações do difflib. A conta roda na prévia, fora da trava, e a gravação a reaproveita;
+# ela só é refeita sob a trava quando a da prévia não serve mais (o estado mudou ou ela saiu do cache), e aí as outras gravações do quadro são
+# recusadas enquanto ela dura. As comparações têm um prazo: passado ele, a frase em comparação e as que faltam entram como novas, o lado seguro (nunca
+# ficam "com fonte" sem ter, e a revisão das antigas que elas reabririam só se perde com a confirmação da prévia), e a prévia diz que houve corte
+# (reconciliacao_cortada), para a tela avisar. O prazo mede o processador da thread (time.thread_time), não o relógio: a espera pela vez (outras
+# contas na fila do GIL, outros processos) não entra, mas a disputa do núcleo ainda pesa (a mesma conta variou até 2 vezes com a máquina cheia). O
+# valor é 5 s (decisão do Maestro, 04/12): como a conta não segura a trava, o custo de um prazo longo é processador, e as reescritas legítimas pesadas
+# passam inteiras. Em segundos de processador, num texto de 50 mil caracteres e 461 frases: edições no lugar, 0,1; palavras trocadas em todas as
+# frases, 25%: 0,3 a 0,4; 40%: 1,1 a 1,6; 60%: 2,5 a 3,2; 70%: 3,7 a 4,0; 100%: 4,5 a 4,6. Com a máquina mais cheia, as mais pesadas podem chegar ao
+# prazo. O texto montado da Coruja para nele. Se a conta sair do cache entre a prévia e a gravação (a Mesa reinicia, ou seis outras prévias a
+# empurram), a gravação a refaz, e um corte ali pode parar em outro ponto: uma frase que a prévia mostrou reaberta, com os vínculos, seria gravada
+# como nova, sem eles. O token da prévia não pega isso (reaberta ou removida, a revisão se perde igual), e sem revisão nem há token. Por isso a
+# gravação que refez a conta e foi cortada é recusada (``reconciliacao_refeita``), e nada é gravado: a prévia pedida de novo acha a conta guardada e
+# mostra o que vai ser gravado (B1 da Coruja sobre 105f4582). O contrário também é recusado (nota da Coruja sobre cf340c05): a prévia saiu
+# cortada, a conta saiu da memória, e a gravação a refaz inteira, gravando mais do que a prévia mostrou. Para saber que a prévia foi cortada, a
+# chave da conta cortada fica numa lista à parte (_CONTAS_CORTADAS, maior que o cache e só de hashes), e o token da prévia cortada leva o corte,
+# o que vale mesmo depois de a Mesa reiniciar. Fica de fora só a prévia cortada sem revisão afetada (sem token) seguida de um reinício da Mesa:
+# a gravação refeita inteira grava mais vínculos do que a prévia mostrou, e nenhuma revisão se perde por isso.
+PRAZO_DA_RECONCILIACAO = 5.0  # segundos de processador
+_relogio = time.thread_time
+
+
+def _reconciliar(identificador, versao, texto, anteriores, corte=None):
     """Afirmações da nova versão: as idênticas mantêm identidade, vínculos e revisão; as alteradas reabrem.
 
-    O custo importa (a prévia e a gravação o pagam sob trava): cada texto é normalizado uma vez, o cálculo caro da semelhança só roda quando os limites
-    baratos (tamanho e letras em comum, que nunca descartam um par que chegaria ao limiar) deixam, e nos textos grandes só se comparam as afirmações da
-    janela em torno da posição. O resultado é o mesmo do cálculo completo nos textos que cabem no teto de pares."""
+    O custo importa (a prévia o paga, e a gravação também, sob a trava, quando a conta da prévia não serve mais): cada texto é normalizado uma vez, o
+    cálculo caro da semelhança só roda quando os limites baratos (tamanho e letras em comum, que nunca descartam um par que chegaria ao limiar)
+    deixam, e nos textos grandes só se comparam as afirmações da janela em torno da posição. O resultado é o mesmo do cálculo completo nos textos que cabem no teto de pares. As idênticas se acham por um índice
+    do hash do texto (a primeira livre, na ordem das anteriores), sem varrer as anteriores para cada frase. Passado ``PRAZO_DA_RECONCILIACAO``, as
+    afirmações que ainda não se compararam entram como novas; ``corte``, se vier um dicionário, recebe em ``cortadas`` quantas foram assim (0 sem
+    corte)."""
     segments = dividir(texto)
     used, result = set(), [None] * len(segments)
+    por_hash = {}  # as anteriores de cada texto, na ordem: a primeira livre é a que a busca de uma em uma acharia
+    for a in anteriores:
+        por_hash.setdefault(a['texto_sha256'], deque()).append(a)
     for i, segment in enumerate(segments):
-        digest = _digest(segment['texto'])
-        same = next((a for a in anteriores if a['texto_sha256'] == digest and a['id'] not in used), None)
+        fila = por_hash.get(_digest(segment['texto']))
+        while fila and fila[0]['id'] in used:
+            fila.popleft()
+        same = fila.popleft() if fila else None
         if same:
             used.add(same['id'])
             result[i] = {**deepcopy(same), 'texto': segment['texto'], 'inicio': segment['inicio'],
@@ -231,11 +270,13 @@ def _reconciliar(identificador, versao, texto, anteriores):
     pendentes = [i for i, r in enumerate(result) if r is None]
     livres = [a for a in anteriores if a['id'] not in used]
     posicao = {a['id']: n for n, a in enumerate(anteriores)}
+    posicoes_livres, total_antigo = [posicao[a['id']] for a in livres], max(posicao.values(), default=-1) + 1
     ancoras = sorted((i, posicao[r['id']]) for i, r in enumerate(result) if r is not None)  # (posição no texto novo, posição no antigo) das idênticas
     ancoras_novas, ancoras_antigas = [x[0] for x in ancoras], [x[1] for x in ancoras]
     normais = {a['id']: _para_semelhanca(a['texto']) for a in livres}
     letras = {k: Counter(v) for k, v in normais.items()}
     todos = len(pendentes) * len(livres) <= TETO_DE_PARES
+    prazo, cortada = _relogio() + PRAZO_DA_RECONCILIACAO, None
     comparador = difflib.SequenceMatcher(None)  # o autojunk padrão: sem ele uma frase longa sem ponto leva dezenas de segundos (50 mil caracteres: 39 s)
     for i in pendentes:
         segment = segments[i]
@@ -243,7 +284,7 @@ def _reconciliar(identificador, versao, texto, anteriores):
         comparador.set_seq2(base)
         letras_base = Counter(base)
         best, score = None, SEMELHANCA_REABERTURA
-        for old in _candidatas(i, ancoras_novas, ancoras_antigas, livres, posicao, len(segments), todos):
+        for old in _candidatas(i, ancoras_novas, ancoras_antigas, livres, posicoes_livres, total_antigo, len(segments), todos):
             if old['id'] in used:
                 continue
             velho = normais[old['id']]
@@ -253,10 +294,15 @@ def _reconciliar(identificador, versao, texto, anteriores):
             menor, maior = (letras_base, letras[old['id']]) if len(letras_base) <= len(letras[old['id']]) else (letras[old['id']], letras_base)
             if 2 * sum(min(v, maior.get(k, 0)) for k, v in menor.items()) < score * soma:
                 continue
+            if _relogio() > prazo:
+                cortada = i  # esta frase também: o melhor achado até aqui pode não ser o melhor de todos
+                break
             comparador.set_seq1(velho)
             ratio = comparador.ratio()
             if ratio >= score:
                 best, score = old, ratio
+        if cortada is not None:
+            break
         if best:
             # Afirmação alterada: os vínculos seguem para conferência; a revisão humana não vale para o texto novo.
             used.add(best['id'])
@@ -264,28 +310,59 @@ def _reconciliar(identificador, versao, texto, anteriores):
                               reaberta=True, anterior_id=best['id'])
         else:
             result[i] = _nova(identificador, versao, i, segment)
+    restantes = pendentes[pendentes.index(cortada):] if cortada is not None else []
+    for i in restantes:
+        result[i] = _nova(identificador, versao, i, segments[i])
+    if restantes:
+        print(f'Conferência da redação: a reconciliação passou do prazo de {PRAZO_DA_RECONCILIACAO:g} s de processador; {len(restantes)} de '
+              f'{len(pendentes)} afirmações alteradas entraram como novas, sem comparar.', file=sys.stderr, flush=True)
+    if corte is not None:
+        corte['cortadas'] = len(restantes)
     return result
 
 
 _RECONCILIACOES: 'OrderedDict' = OrderedDict()
 _TRAVA_DAS_RECONCILIACOES = threading.Lock()
+_CONTAS_CORTADAS: OrderedDict = OrderedDict()  # as chaves das contas cortadas: a gravação que refaz a conta sabe que a prévia foi
 
 
-def _reconciliar_uma_vez(identificador, versao, texto, anteriores):
+def _reconciliar_uma_vez(identificador, versao, texto, anteriores, corte=None):
     """A reconciliação, feita uma vez só para a prévia e para a gravação: o resultado fica guardado, pela chave (texto, versão, o estado de onde
-    parte e o texto novo), e quem pede depois o recebe pronto, sem refazer a conta sob a trava exclusiva."""
+    parte e o texto novo), e quem pede depois o recebe pronto, sem refazer a conta sob a trava exclusiva. O corte do prazo fica guardado junto:
+    ``corte``, se vier um dicionário, recebe em ``cortadas`` quantas alteradas entraram como novas sem comparar e em ``refeita`` se a conta foi feita
+    agora (``False`` quando veio guardada); refeita, ``cortada_antes`` diz se uma conta anterior com a mesma chave tinha sido cortada."""
     chave = (identificador, versao, hashlib.sha256(texto.encode('utf-8')).hexdigest(),
              hashlib.sha256(json.dumps(anteriores, sort_keys=True, default=str).encode('utf-8')).hexdigest())  # as afirmações inteiras: vínculos e revisão entram na conta
     with _TRAVA_DAS_RECONCILIACOES:
         if chave in _RECONCILIACOES:
             _RECONCILIACOES.move_to_end(chave)
-            return deepcopy(_RECONCILIACOES[chave])
-    resultado = _reconciliar(identificador, versao, texto, anteriores)
+            guardado, cortadas = _RECONCILIACOES[chave]
+            if corte is not None:
+                corte.update(cortadas=cortadas, refeita=False)
+            return deepcopy(guardado)
+    contagem = {}
+    resultado = _reconciliar(identificador, versao, texto, anteriores, corte=contagem)
+    cortadas = contagem.get('cortadas', 0)
     with _TRAVA_DAS_RECONCILIACOES:
-        _RECONCILIACOES[chave] = deepcopy(resultado)
+        _RECONCILIACOES[chave] = (deepcopy(resultado), cortadas)
         while len(_RECONCILIACOES) > 6:
             _RECONCILIACOES.popitem(last=False)
+        cortada_antes = _CONTAS_CORTADAS.pop(chave, False)
+        if cortadas:  # a guardada agora é a cortada; uma inteira guardada tira a marca, e a próxima prévia já a mostra
+            _CONTAS_CORTADAS[chave] = True
+            while len(_CONTAS_CORTADAS) > 512:
+                _CONTAS_CORTADAS.popitem(last=False)
+    if corte is not None:
+        corte.update(cortadas=cortadas, refeita=True, cortada_antes=cortada_antes)
     return resultado
+
+
+def _recusar_conta_refeita_e_cortada(corte, previa_cortada=False):
+    """A gravação não grava uma reconciliação que ela mesma refez quando o prazo cortou a refeita ou a da prévia: uma pode não ser a outra (B1 da
+    Coruja e a nota dela sobre cf340c05). ``previa_cortada``: o token que a pessoa mandou é o da prévia cortada."""
+    if corte.get('refeita') and (corte.get('cortadas') or corte.get('cortada_antes') or previa_cortada):
+        raise ValueError('Reconciliação refeita na gravação: a conta desta versão saiu da memória depois da prévia, e a refeita pode não ser o que '
+                         'a prévia mostrou (o prazo cortou uma delas). Peça a prévia de novo e confirme. Nada foi gravado.')
 
 
 PEDIDOS = ('precisa_de_ajuste', 'sem_suporte_suficiente')
@@ -503,7 +580,9 @@ def _normalizar(root, case, data, atual, identificador):
         if 'texto' in data and _texto_integral(data['texto'], 'Texto da reportagem', LIMITE_TEXTO) != atual['texto']:
             state['versao'] = atual['versao'] + 1
             state['texto'] = data['texto']
-            state['afirmacoes'] = _reconciliar_uma_vez(identificador, state['versao'], data['texto'], atual['afirmacoes'])
+            corte = {}
+            state['afirmacoes'] = _reconciliar_uma_vez(identificador, state['versao'], data['texto'], atual['afirmacoes'], corte)
+            _recusar_conta_refeita_e_cortada(corte)  # saiu da memória entre a prévia da gravação e a trava
         if state == {**atual, 'revisao': None}:
             raise ValueError('Nada mudou no texto: envie uma nova versão ou outro título.')
     elif keys == {'afirmacoes'}:
@@ -680,22 +759,26 @@ def _revisao_perdida(claim, historico):
     return {'decisao': revisao['decisao'], 'por': revisao.get('responsavel'), 'em_utc': evento['em_utc'], 'observacao': revisao.get('observacao') or None}
 
 
-def token_da_reabertura(texto_id, versao_atual, revisoes, texto, titulo) -> str:
+def token_da_reabertura(texto_id, versao_atual, revisoes, texto, titulo, cortada=False) -> str:
     """A confirmação da reabertura: o hash do conjunto **ordenado** das revisões que a nova versão apaga (cada uma pelo id da afirmação e a sequência do
     evento da revisão), mais o texto e o título que vão ser gravados. A prévia o devolve; a gravação o recalcula sobre o que de fato vai gravar e exige
-    igualdade: uma prévia velha (outro texto, outro título, outras revisões) nunca confirma o que não mostrou."""
+    igualdade: uma prévia velha (outro texto, outro título, outras revisões) nunca confirma o que não mostrou. A prévia que o prazo cortou leva o
+    corte (``cortada``): a gravação que refaz a conta inteira não a confirma (nota da Coruja sobre cf340c05)."""
     corpo = json.dumps({'texto_id': texto_id, 'versao': versao_atual, 'revisoes': sorted(revisoes),
                         'texto_sha256': hashlib.sha256(texto.encode('utf-8')).hexdigest(),
-                        'titulo_sha256': hashlib.sha256(titulo.encode('utf-8')).hexdigest()}, sort_keys=True)
+                        'titulo_sha256': hashlib.sha256(titulo.encode('utf-8')).hexdigest(),
+                        **({'reconciliacao_cortada': True} if cortada else {})}, sort_keys=True)
     return hashlib.sha256(corpo.encode('utf-8')).hexdigest()
 
 
-def previa_nova_versao(root, case, texto_id, texto, titulo=None) -> dict:
+def previa_nova_versao(root, case, texto_id, texto, titulo=None, *, _reconciliacao=None) -> dict:
     """``redacao-nova-versao-previa``: o que acontece com cada afirmação se este texto virar a próxima versão, sem gravar nada: as que **ficam**
     (iguais: mantêm vínculos e revisão), as **reabertas** (alteradas: os vínculos seguem, a revisão humana não vale para o texto novo), as
     **novas** e as **removidas** (a revisão delas se perde, e o pedido de ajuste aberto também, porque a frase sai). ``revisoes_afetadas`` é o número a
     mostrar; ``confirmar_reabertura`` é o **token** a mandar de volta para confirmar (``None`` se nenhuma revisão se perde): vale só para este texto, este
-    título e este conjunto de revisões. ``titulo``: o que vai ser gravado (o atual, se omitido)."""
+    título e este conjunto de revisões. ``titulo``: o que vai ser gravado (o atual, se omitido). ``reconciliacao_cortada``: o prazo da reconciliação
+    passou, e parte das alteradas entrou como nova sem comparar; a tela avisa a pessoa (o campo é só verdadeiro ou falso, sem texto).
+    ``_reconciliacao`` (só da gravação, fora da resposta): recebe ``cortadas`` e ``refeita`` da conta."""
     record = detalhe(root, case, texto_id)
     atual = record['estado']
     historico = record['historico']
@@ -703,7 +786,12 @@ def previa_nova_versao(root, case, texto_id, texto, titulo=None) -> dict:
     identificadores = _identificadores(case, _ordem_do_texto(root, case, texto_id), historico)
     pedidos, _ = _pedidos_abertos(historico, atual)
     antigas = {a['id']: a for a in atual['afirmacoes']}
-    novas = _reconciliar_uma_vez(texto_id, atual['versao'] + 1, novo_texto, atual['afirmacoes']) if novo_texto != atual['texto'] else deepcopy(atual['afirmacoes'])
+    corte = {'cortadas': 0, 'refeita': False} if _reconciliacao is None else _reconciliacao
+    corte.update(cortadas=0, refeita=False)  # quantas alteradas o prazo da reconciliação deu como novas, sem comparar; e se a conta foi feita agora
+    if novo_texto != atual['texto']:
+        novas = _reconciliar_uma_vez(texto_id, atual['versao'] + 1, novo_texto, atual['afirmacoes'], corte)
+    else:
+        novas = deepcopy(atual['afirmacoes'])
     ficam, reabertas, inseridas, ids_novos, revisoes = [], [], [], set(), []
     titulo_final = atual['titulo'] if titulo is None else ev.texto(titulo, 'Título do texto', 300)
     for n in novas:
@@ -725,10 +813,12 @@ def previa_nova_versao(root, case, texto_id, texto, titulo=None) -> dict:
                   'pedido_de_ajuste_aberto': a['id'] in pedidos} for i, a in antigas.items() if i not in ids_novos]
     revisoes += [f'{a["id"]}#{a["revisao_humana"]["sequencia"]}' for i, a in antigas.items() if i not in ids_novos and a.get('revisao_humana')]
     afetadas = sum(1 for x in (*reabertas, *removidas) if x['perde_a_revisao'])
+    corte['token_se_cortada'] = token_da_reabertura(texto_id, atual['versao'], revisoes, novo_texto, titulo_final.strip(), True) if afetadas else None
     return {'caso': case, 'id': texto_id, 'versao_atual': atual['versao'], 'versao_nova': atual['versao'] + (1 if novo_texto != atual['texto'] else 0),
             'texto_mudou': novo_texto != atual['texto'], 'ficam': ficam, 'reabertas': reabertas, 'novas': inseridas, 'removidas': removidas,
-            'revisoes_afetadas': afetadas, 'precisa_confirmar': afetadas > 0,
-            'confirmar_reabertura': token_da_reabertura(texto_id, atual['versao'], revisoes, novo_texto, titulo_final.strip()) if afetadas else None}
+            'revisoes_afetadas': afetadas, 'precisa_confirmar': afetadas > 0, 'reconciliacao_cortada': corte['cortadas'] > 0,
+            'confirmar_reabertura': token_da_reabertura(texto_id, atual['versao'], revisoes, novo_texto, titulo_final.strip(), corte['cortadas'] > 0)
+            if afetadas else None}
 
 
 def nova_versao(root, data, conta=None):
@@ -743,7 +833,9 @@ def nova_versao(root, data, conta=None):
     if isinstance(corpo.get('texto'), str):
         # A conta é feita sobre o que de fato vai ser gravado (o texto e o título deste pedido, o estado de agora): o token da prévia só serve se nada
         # disso mudou desde que a pessoa a viu.
-        previa = previa_nova_versao(root, data.get('caso'), data.get('id'), corpo['texto'], corpo.get('titulo'))
+        conta_da_previa = {}
+        previa = previa_nova_versao(root, data.get('caso'), data.get('id'), corpo['texto'], corpo.get('titulo'), _reconciliacao=conta_da_previa)
+        _recusar_conta_refeita_e_cortada(conta_da_previa, confirmada is not None and confirmada == conta_da_previa.get('token_se_cortada'))
         if previa['precisa_confirmar'] and confirmada != previa['confirmar_reabertura']:
             raise ValueError(f'Reabertura pendente: esta versão apaga a revisão de {previa["revisoes_afetadas"]} afirmação(ões) já revisada(s) '
                              f'(as reabertas e as que saem do texto). Confira a lista e confirme enviando confirmar_reabertura = '
