@@ -1,6 +1,7 @@
 """O exemplo cuja remoção não terminou (decisão do Maestro de 04/12/2026; CONTRATO_PRIMEIRO_USO, seções 1 e 3), nos
 testes curtos: o apagamento confirmado de um caso (``apagamento.caso_confirmado`` e ``exemplo.remocao_confirmada``) e o
-que as linhas de ``vlado.primeiro_uso`` dizem de um erro (deploy/MONITORAMENTO.md).
+que as linhas de ``vlado.primeiro_uso`` dizem de um erro (deploy/MONITORAMENTO.md), entre elas a do exemplo que fica
+na lixeira depois da partida, com o motivo (R1 da Coruja na d0b1a026, 12/12/2026).
 
 Os testes curtos, sem montagem do exemplo, ficam aqui, na suíte rápida. Os que montam o exemplo (cerca de 16 s cada no
 Windows) estão em ``test_exemplo_partida``, na suíte lenta. Só dados sintéticos, sem modelo e sem rede.
@@ -11,13 +12,17 @@ from pathlib import Path
 import re
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import acesso  # noqa: E402
 import apagamento  # noqa: E402
+import cadastrar_documentos as cadastro  # noqa: E402
+from comum import escrever_json  # noqa: E402
 import exemplo  # noqa: E402
+import lixeira  # noqa: E402
 import rotas_primeiro_uso as rotas  # noqa: E402
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -260,7 +265,149 @@ class LinhasDoLogTest(unittest.TestCase):
         partida = 'Partida: apuração de exemplo com a remoção interrompida acertada.'
         self.assertIn(f"print('{partida}', flush=True)", (RAIZ / 'scripts' / 'interface_pesquisa.py').read_text(encoding='utf-8'))
         self.assertIn(f'`{partida}`', self.guia)
-        self.assertEqual(len(re.findall(r'^- `', self.guia, re.M)), 6, 'seis linhas, cada uma com o que fazer')
+        self.assertEqual(len(re.findall(r'^- `', self.guia, re.M)), 7, 'sete linhas, cada uma com o que fazer')
+
+
+class FicaNaLixeiraTest(unittest.TestCase):
+    """R1 of the Coruja on d0b1a026 (12/12/2026): the example that the start does not take back out of the trash gets
+    one line in ``vlado.primeiro_uso`` at every start, with the reason by kind, and the guide of who operates the Mesa
+    explains each reason. Before, it stayed ``remocao_pendente`` at every start with nothing in the log: the person read
+    that the removal settles at the next start, restarted, and nothing changed.
+
+    The scene is made by hand, with no set-up of the example: its folder with the mark, the item in the trash, and the
+    register of accounts answered by the test (one account, which has this example)."""
+
+    CASO = 'exemplo_' + 'e' * 32
+    CONTA = 'a' * 16
+    NADA = {'devolvidos': 0, 'removidos': 0}
+    FICA = 'WARNING:vlado.primeiro_uso:Exemplo {} da conta {} segue na lixeira depois da partida ({}): a remoção dele continua pendente.'
+    DEVOLVIDO = 'WARNING:vlado.primeiro_uso:Exemplo {} devolvido da lixeira na partida: a remoção dele não tinha terminado.'
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.marca = self.root / 'casos' / self.CASO / exemplo.MARCA
+        self.marcar(self.CONTA)
+        (self.marca.parent / 'sintetico.txt').write_text('sintético', encoding='utf-8')
+        self.item = lixeira.adicionar(self.root, 'caso', self.CASO, 'Exemplo')
+        self.posse = {'origem': acesso.ORIGEM_EXEMPLO, 'criado_por': self.CONTA}
+        registro = {'caminho_bd': lambda root: self.root, 'listar': lambda root: [{'id': self.CONTA}],
+                    'exemplos_da_conta': lambda root, conta: [self.CASO] if conta == self.CONTA else [],
+                    'posse': lambda root, caso: self.posse}
+        for nome, resposta in registro.items():
+            troca = patch.object(acesso, nome, resposta)
+            troca.start()
+            self.addCleanup(troca.stop)
+        guia = (RAIZ / 'deploy' / 'MONITORAMENTO.md').read_text(encoding='utf-8')
+        self.guia = guia.split(LinhasDoLogTest.TITULO)[1].split('\n## ')[0]
+        (self.procura,) = re.findall(r'grep -E "([^"\n]+)"', self.guia)
+
+    def marcar(self, conta, esquema=1):
+        escrever_json(self.marca, {'esquema': esquema, 'conta': conta, 'versao_pacote': 'sintética', 'pacote_sha256': '0' * 64})
+
+    def na_lixeira(self):
+        return [i['id'] for i in lixeira.ativos(self.root) if i['caso'] == self.CASO]
+
+    @staticmethod
+    def com_erro(modelo, erro):
+        """The reason that carries an error, as a regular expression: the sentence to the letter, and ``erro`` (one too)."""
+        return re.escape(modelo.format('@')).replace('@', erro)
+
+    def fica(self, motivo, conta=None, com_contas=True, **argumentos):
+        """The start takes nothing back, and says so in one line with ``motivo`` (a regular expression): the only line,
+        with no path in it, found by the guide's own search; the example goes on in the trash and ``remocao_pendente``."""
+        conta = conta or self.CONTA
+        antes = self.na_lixeira()
+        with self.assertLogs('vlado.primeiro_uso', 'WARNING') as registro:
+            self.assertEqual(rotas.acertar_exemplos(self.root, com_contas, **argumentos), self.NADA)
+        (linha,) = registro.output
+        self.assertRegex(linha, '^' + re.escape(self.FICA.format(self.CASO, conta, '@')).replace('@', motivo) + '$')
+        for proibido in ('\n', str(self.root), self.root.name, exemplo.MARCA, 'Permission denied'):
+            self.assertNotIn(proibido, linha)
+        self.assertRegex(linha, self.procura)
+        self.assertEqual(self.na_lixeira(), antes)
+        self.assertIsNotNone(exemplo.remocao_pendente(self.root, conta, com_contas))
+        return linha
+
+    def test_controle_o_exemplo_inteiro_volta_e_nenhuma_linha_diz_que_ficou(self):
+        with self.assertLogs('vlado.primeiro_uso', 'WARNING') as registro:
+            self.assertEqual(rotas.acertar_exemplos(self.root, True), {'devolvidos': 1, 'removidos': 0})
+        self.assertEqual(registro.output, [self.DEVOLVIDO.format(self.CASO)])
+        self.assertEqual(self.na_lixeira(), [])
+        with self.assertNoLogs('vlado.primeiro_uso', 'WARNING'):  # out of the trash, the next start has nothing to say
+            self.assertEqual(rotas.acertar_exemplos(self.root, True), self.NADA)
+
+    def test_a_marca_ilegivel_ganha_a_linha_em_toda_partida_uma_por_exemplo(self):
+        # What the Coruja measured: zero lines, at every start.
+        lixeira.adicionar(self.root, 'caso', self.CASO, 'Exemplo')  # each removal that did not end left its own item
+        for conteudo in (b'{', b'', b'[]', b'\xff\xfe'):
+            self.marca.write_bytes(conteudo)
+            with self.subTest(conteudo=conteudo):
+                for _ in range(2):
+                    self.fica(re.escape(exemplo.FICA_MARCA_ILEGIVEL))
+        self.marcar(self.CONTA, esquema=2)  # a mark this version does not know is not the server's mark
+        self.fica(re.escape(exemplo.FICA_MARCA_ILEGIVEL))
+
+    def test_a_marca_que_nao_esta_la_e_a_de_outra_conta(self):
+        guardada = self.marca.with_suffix('.fora')
+        self.marca.rename(guardada)
+        self.fica(re.escape(exemplo.FICA_SEM_MARCA))
+        guardada.rename(self.marca)
+        self.marcar('b' * 16)
+        self.fica(re.escape(exemplo.FICA_MARCA_DE_OUTRA))
+
+    def test_a_marca_que_o_sistema_nao_deixa_ler_vem_pelo_tipo_e_pelo_errno_sem_o_caminho(self):
+        ler = exemplo.ler_json
+
+        def negar(caminho):
+            if Path(caminho) == self.marca:
+                raise PermissionError(errno.EACCES, 'Permission denied', str(self.marca))
+            return ler(caminho)
+        with patch.object(exemplo, 'ler_json', negar):
+            self.fica(self.com_erro(exemplo.FICA_MARCA_NAO_LIDA, r'PermissionError \(EACCES\) em exemplo\.py:\d+'))
+
+    def test_o_apagamento_por_acertar_e_o_registro_que_nao_confirma(self):
+        with patch.object(apagamento, 'pendente', return_value=True):
+            self.fica(re.escape(exemplo.FICA_POR_APAGAMENTO))
+        self.posse = None  # the register gave the example to the account and no longer has it, in the same start
+        self.fica(re.escape(exemplo.FICA_SEM_CONFIRMAR))
+
+    def test_a_devolucao_que_falha_diz_a_falha_pelo_tipo_e_pelo_lugar(self):
+        def cheio(root, identificador):
+            raise OSError(errno.ENOSPC, 'No space left on device', str(self.root / 'lixeira' / 'registro.json'))
+        with patch.object(lixeira, 'restaurar', cheio):
+            linha = self.fica(self.com_erro(exemplo.FICA_POR_FALHA, r'OSError \(ENOSPC\) em exemplo\.py:\d+'))
+        self.assertNotIn('No space left', linha)
+        # The cadastro lock held by another operation: the start does not hang on it, and the line names the kind the guide names.
+        ocupada = self.com_erro(exemplo.FICA_POR_FALHA, r'TravaOcupada em trava_cadastro\.py:\d+')
+        conferidas = []  # a check that fails in the other thread leaves this empty
+        with cadastro._trava(self.root):
+            outra = threading.Thread(target=lambda: conferidas.append(self.fica(ocupada, espera=0.1)), daemon=True)
+            outra.start()
+            outra.join(15)
+            self.assertFalse(outra.is_alive(), 'o acerto ficou esperando a trava de cadastro')
+        self.assertEqual(len(conferidas), 1)
+        self.assertIn('`TravaOcupada`', self.guia)
+
+    def test_no_modo_local_a_linha_traz_a_conta_local(self):
+        escrever_json(self.root / 'casos' / 'catalogo.json', {'casos': [{'id': self.CASO, 'exemplo': True}]})
+        self.marcar(rotas.CONTA_LOCAL)
+        with patch.object(apagamento, 'pendente', return_value=True):
+            self.fica(re.escape(exemplo.FICA_POR_APAGAMENTO), conta=rotas.CONTA_LOCAL, com_contas=False)
+
+    def test_o_guia_cita_a_linha_e_explica_cada_motivo(self):
+        fonte = inspect.getsource(rotas._acertar_exemplo)
+        modelo = self.FICA.split(':', 2)[2]
+        self.assertIn("log.warning('" + modelo.format('%s', '%s', '%s') + "',", fonte)
+        self.assertIn('`' + modelo.format('exemplo_<32 hex>', '<16 hex>', '<motivo>') + '`', self.guia)
+        motivos = {nome: valor for nome, valor in vars(exemplo).items() if nome.startswith('FICA_')}
+        self.assertEqual(len(motivos), 7, 'cada motivo novo entra aqui e no guia')
+        for nome, motivo in motivos.items():
+            with self.subTest(motivo=nome):
+                self.assertIn('`' + motivo.format('<erro>') + '`', self.guia)
+                self.assertNotIn('\n', motivo)
+        self.assertNotIn('nenhuma das duas vier', self.guia)  # the guide sent to lines of a deletion that were not there
 
 
 if __name__ == '__main__':

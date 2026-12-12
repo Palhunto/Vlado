@@ -212,11 +212,11 @@ Isto é do exemplo de uma conta **que existe** (o da conta excluída é o caso a
 do apagamento, ou a Mesa para entre os dois passos dele, o exemplo fica na lixeira, onde a dona não o abre nem o restaura, e
 a Mesa não o remove, não o recria nem monta outro para essa conta. **Quem resolve é a partida da Mesa**: depois de retomar os
 apagamentos interrompidos, ela acerta o exemplo pelo que está no disco e, quando acerta algum, escreve
-`Partida: apuração de exemplo com a remoção interrompida acertada.`. No registro do contêiner isso aparece em seis linhas:
-quatro na partida e duas na hora da remoção.
+`Partida: apuração de exemplo com a remoção interrompida acertada.`. No registro do contêiner isso aparece em sete linhas:
+cinco na partida e duas na hora da remoção.
 
 ```bash
-$DC logs vlado 2>&1 | grep -E "devolvido da lixeira na partida|apagado de vez sem registro na conta|não acertados? na partida|Remoção do exemplo"
+$DC logs vlado 2>&1 | grep -E "devolvido da lixeira na partida|apagado de vez sem registro na conta|segue na lixeira depois da partida|não acertados? na partida|Remoção do exemplo"
 ```
 
 O que o log `vlado.primeiro_uso` diz na partida:
@@ -227,6 +227,27 @@ O que o log `vlado.primeiro_uso` diz na partida:
 - `Exemplo exemplo_<32 hex> apagado de vez sem registro na conta: registrado como removido na partida.` O apagamento tinha
   passado do ponto sem volta e a conta não tinha ficado sabendo (a Mesa parou antes de gravar). Agora a conta consta com o
   exemplo removido, e a tela não monta outro sozinha. Nada a fazer.
+- `Exemplo exemplo_<32 hex> da conta <16 hex> segue na lixeira depois da partida (<motivo>): a remoção dele continua pendente.`
+  A partida não devolveu o exemplo. A pessoa continua lendo que a remoção se resolve na próxima partida, e não consegue
+  removê-lo nem recriá-lo. A linha vem em toda partida enquanto o exemplo estiver na lixeira, uma por exemplo.
+  **Reiniciar de novo só adianta depois de tratar o `<motivo>`:**
+  - `há apagamento dele por acertar, ou não deu para ver se há`: um apagamento do exemplo ficou no meio e a partida não o
+    resolveu, ou a pasta dos apagamentos em curso não foi lida. Veja as linhas `Apagamento definitivo` desta partida e o
+    roteiro "Na dúvida, a partida não apaga", em `BACKUP.md`. Se a linha for `retomada na partida não concluída`, espere
+    `retomada concluída em segundo plano` e reinicie a Mesa.
+  - `a marca do exemplo não está na pasta dele`, `a marca do exemplo está ilegível` ou `a marca do exemplo é de outra conta`:
+    a marca é o arquivo `exemplo.json` que o servidor grava na pasta do exemplo (`casos/exemplo_<32 hex>/`) quando o monta.
+    Ela sumiu, está danificada ou nomeia outra conta. Sem a marca desta conta, a partida não trata a pasta como exemplo
+    dela: não devolve nem apaga por suposição. Traga o arquivo de volta do backup (`BACKUP.md`) e reinicie a Mesa. Sem
+    backup, mande a linha a quem mantém o Vlado.
+  - `a marca do exemplo não foi lida: <erro>`: o sistema recusou a leitura do arquivo. Resolva o que o `<erro>` aponta
+    (abaixo) e reinicie a Mesa.
+  - `a devolução falhou: <erro>`: o exemplo está inteiro e é da conta, mas a devolução não se completou. Com `TravaOcupada`
+    no `<erro>`, outra operação segurava o cadastro na hora da partida: reinicie a Mesa. Com erro do sistema, resolva o
+    que ele aponta e reinicie.
+  - `o registro não o confirma como exemplo da conta`: a marca está boa, e o registro de contas (no modo local, o
+    catálogo de apurações) deixou de dar o exemplo à conta durante a partida. Reinicie a Mesa uma vez; se a linha voltar,
+    mande-a a quem mantém o Vlado.
 - `Exemplo da conta <16 hex> não acertado na partida (<erro>); a próxima tenta de novo.` O acerto falhou para essa conta. As
   outras contas seguem, e a partida não para. O exemplo dela fica como estava: se estava na lixeira, continua lá. Resolva o
   que o `<erro>` aponta e reinicie a Mesa (`$DC restart vlado`).
@@ -239,9 +260,8 @@ E na hora da remoção ("Remover o exemplo" ou "Recriar"):
   exemplo ficou na lixeira, e a pessoa leu que a remoção se resolve na próxima partida e que deve avisar quem opera o Vlado.
   Resolva o que o `<erro>` aponta e reinicie a Mesa: a partida escreve uma das duas primeiras linhas acima. Se ela escrever
   `Apagamento definitivo: retomada na partida não concluída`, o exemplo só é acertado na partida seguinte: espere
-  `retomada concluída em segundo plano` e reinicie de novo. Se mesmo assim nenhuma das duas vier, há um apagamento que a
-  partida não resolve sozinha: veja as linhas `Apagamento definitivo` e o roteiro "Na dúvida, a partida não apaga", em
-  `BACKUP.md`.
+  `retomada concluída em segundo plano` e reinicie de novo. Se o exemplo continuar na lixeira, a partida escreve a
+  terceira linha acima, `segue na lixeira depois da partida`, com o motivo e o que fazer em cada um.
 - `Remoção do exemplo exemplo_<32 hex> confirmada e não concluída (<erro>): fica registrada como removida, e a próxima partida conclui o apagamento.`
   Para a pessoa o exemplo já foi removido, e não volta. A próxima partida conclui o apagamento: tira o que restou dele (a
   quarentena, a linha do catálogo e o item da lixeira) e grava a linha em `lixeira/apagamentos.jsonl`. Reinicie a Mesa
@@ -251,7 +271,7 @@ O `<erro>` é o tipo do erro e o lugar do código em que ele apareceu (arquivo d
 `KeyError em exemplo.py:210`. Quando foi o sistema que recusou, o tipo vem com o nome do erro do sistema:
 `PermissionError (EACCES) em apagamento.py:1344`. O apagamento responde com uma frase própria (`ValueError`), e então a linha
 traz também o que a causou: `ValueError em apagamento.py:1360, causada por PermissionError (EACCES) em apagamento.py:1344`.
-**O caminho do arquivo recusado nunca vem, e nenhuma dessas seis linhas traz rastro do erro abaixo dela.** `EACCES` e
+**O caminho do arquivo recusado nunca vem, e nenhuma dessas sete linhas traz rastro do erro abaixo dela.** `EACCES` e
 `EPERM`: permissão na pasta de dados, ou arquivo em uso por outro programa; `ENOSPC`: disco cheio; `EIO` e `EROFS`: disco com
 defeito, ou volume montado só para leitura. Sem erro do sistema na linha (um `ValueError` sem causa, um `KeyError`, um
 `TypeError`), reinicie a Mesa uma vez; se a linha voltar, mande-a a quem mantém o Vlado: o arquivo e a linha dizem de onde

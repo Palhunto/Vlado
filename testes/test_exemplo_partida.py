@@ -39,6 +39,7 @@ import test_primeiro_uso as base  # noqa: E402 - module import: its TestCases ar
 MODO, pedido = base.MODO, base.pedido
 NA_LIXEIRA = 'Este item está na lixeira. Restaure-o em Gerenciar para continuar.'  # the gate's, for a case in the trash
 DEVOLVIDO = 'Exemplo {} devolvido da lixeira na partida'
+FICA = 'WARNING:vlado.primeiro_uso:Exemplo {} da conta {} segue na lixeira depois da partida ({}): a remoção dele continua pendente.'
 ACERTADA = 'Partida: apuração de exemplo com a remoção interrompida acertada.'
 
 
@@ -152,6 +153,14 @@ class ExemploNaPartidaTest(DuasRedacoes):
 
     def acertar(self, **argumentos):
         return rotas.acertar_exemplos(self.root, True, **argumentos)
+
+    def fica(self, caso, motivo):
+        """The start takes nothing back, and says so in one line for the example, with the reason (R1 of the Coruja on
+        d0b1a026): the only line of the log; its owner goes on reading ``remocao_pendente``."""
+        with self.assertLogs('vlado.primeiro_uso', 'WARNING') as registro:
+            self.assertEqual(self.acertar(), {'devolvidos': 0, 'removidos': 0})
+        self.assertEqual(registro.output, [FICA.format(caso, self.leitora, motivo)])
+        self.assertEqual(self.estado(), {'estado': 'remocao_pendente'})
 
     def test_a_remocao_que_fica_a_meio_espera_a_partida_e_a_partida_devolve_o_exemplo(self):
         pronto = self.criar()
@@ -297,14 +306,18 @@ class ExemploNaPartidaTest(DuasRedacoes):
         exemplo.anotar(self.root, self.leitora, montando=caso)
         self.assertEqual(self.acertar(), {'devolvidos': 0, 'removidos': 0})
         exemplo.anotar(self.root, self.leitora, montando=None)
-        # Without its mark in its place it is not whole.
+        # Without its mark in its place it is not whole, and neither with a mark that does not read (what the Coruja
+        # measured, with the real register of accounts): one line for the example, which has two items in the trash.
         marca = self.root / 'casos' / caso / exemplo.MARCA
         marca.rename(marca.with_suffix('.fora'))
-        self.assertEqual(self.acertar(), {'devolvidos': 0, 'removidos': 0})
+        self.fica(caso, exemplo.FICA_SEM_MARCA)
+        marca.write_bytes(b'{')
+        self.fica(caso, exemplo.FICA_MARCA_ILEGIVEL)
+        marca.unlink()
         marca.with_suffix('.fora').rename(marca)
         # With a deletion of it still to settle it waits.
         with patch.object(apagamento, 'pendente', return_value=True):
-            self.assertEqual(self.acertar(), {'devolvidos': 0, 'removidos': 0})
+            self.fica(caso, exemplo.FICA_POR_APAGAMENTO)
         # With the cadastro lock busy (another operation, another process) it waits too, and the start does not hang on
         # it: each item gives up after the wait it was told, never the 20 s of an operation.
         resposta = {}
