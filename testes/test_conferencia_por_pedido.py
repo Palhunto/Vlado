@@ -302,8 +302,8 @@ class ConferenciaPorPedidoTest(unittest.TestCase):
         nova.update(revisao='r3', anterior={'revisao': 'r2', 'registros_sha256': manifest['registros_sha256']})
         original = registros_achados.escrever_json
 
-        def espiao(path, value, exclusivo=False):
-            original(path, value, exclusivo)
+        def espiao(path, value, *args, **kwargs):  # passes on what the product sends (raiz= since 2330b0b6)
+            original(path, value, *args, **kwargs)
             if Path(path).name == 'manifesto.json' and '.publicacao_' in str(path):
                 with self.fonte.open('ab') as stream:  # after the first validation, before the second
                     stream.write(b' ')
