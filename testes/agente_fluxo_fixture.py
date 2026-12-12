@@ -46,8 +46,13 @@ def aguardar_fim(manager, identifier, timeout=30):
     saidas/codex_execucao.json and the round checkpoint, all under manager.lock. Reading
     estado or busy without that lock can therefore see the end before the record exists.
     eventos() takes the lock, so an inactive estado read through it means _finish has
-    returned. It uses the interface's long poll, which wakes on each new event."""
+    returned. It uses the interface's long poll, which wakes on each new event.
+
+    A published round's fidelity measure runs right after that end (fidelidade.em_medicao, set
+    before it): this also waits for the measure, so the round is as it stays, and no measure is
+    still reading the folder that the test cleanup removes."""
     from codex_apuracao import ACTIVE  # scripts/ is on sys.path once a test module is loaded
+    import fidelidade
     deadline = time.monotonic() + timeout
     cursor = 0
     while True:
@@ -59,6 +64,9 @@ def aguardar_fim(manager, identifier, timeout=30):
             raise AssertionError(f'A execução não terminou em {timeout} s '
                                  f'(estado {conversa["estado"]}, etapa {conversa.get("etapa")}).')
         cursor = resposta['cursor']
+    meta = manager.contexts[identifier]['meta']
+    esperar(lambda: not fidelidade.em_curso(manager.root, meta['caso'], meta.get('rodada')),
+            fidelidade.LIMITE_APOS_PUBLICACAO_S + 10, 'A medida de fidelidade da publicação não terminou.')
     run = manager.contexts[identifier].get('run')
     if run is not None and not (run / 'saidas/codex_execucao.json').is_file():
         raise AssertionError('Execução encerrada sem saidas/codex_execucao.json na rodada atual.')

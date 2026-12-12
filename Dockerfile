@@ -106,6 +106,7 @@ COPY scripts/acesso.py \
      scripts/exportar_caso.py \
      scripts/extrair_office.py \
      scripts/extrair_pdf.py \
+     scripts/fidelidade.py \
      scripts/fila_extracao.py \
      scripts/fluxo_codex.py \
      scripts/fonte_protegida.py \
