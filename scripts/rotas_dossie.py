@@ -5,6 +5,10 @@ leitura para quem lê (dono, editor, repórter e leitor), escrita para quem trab
 campos e o despacho; as regras estão nos módulos (``publicacao.py``: a matéria como foi publicada, R-DOS-2; ``origens.py``: de onde veio cada documento, R-DOS-1; ``ocr_conferido.py``: o OCR conferido por trecho, R-DOS-6; ``outro_lado.py``: o outro lado estruturado, R-DOS-5; ``dossie.py``: o modelo do dossiê; ``dossies.py``: as gerações). Nada aqui chama modelo ou rede,
 e nenhum caminho vem do cliente.
 """
+import logging
+import threading
+
+import comum
 from rotas_evidencia import _caso
 import dossie
 import dossie_tarjas
@@ -30,9 +34,62 @@ _CAMPOS = {'publicacao-listar': {'caso'}, 'publicacao-ver': {'caso', 'id'}, 'ori
 _SALVAR = {'publicacao-registrar': publicacao.registrar, 'publicacao-corrigir': publicacao.corrigir}
 
 
+log = logging.getLogger('vlado.rotas_dossie')
+
+# As gerações que o servidor faz em três passos, cada um com a sua trava (``gerar``): a versão de cada operação.
+GERAR = {'dossie-gerar-interno': 'interno', 'dossie-gerar-entrega': 'entrega'}
+TENTATIVAS_DE_GERAR = 3
+# Preparos ao mesmo tempo neste processo (nota da Coruja sobre a c0af8f62): sem trava, nada mais os limitava, e cada um escreve até 512 MB na pasta
+# de preparo e monta o PDF na memória. Passado o teto, a geração é recusada na hora, com a frase abaixo; nada é planejado de novo nem fica no disco.
+PREPAROS_SIMULTANEOS = 2
+_VAGAS_DE_PREPARO = threading.BoundedSemaphore(PREPAROS_SIMULTANEOS)
+MESA_OCUPADA = ('Outras gerações do dossiê estão sendo preparadas nesta Mesa agora. Nada foi gerado; tente de novo em alguns minutos.')
+
+
+def gerar(root, operation, data, conta, casos, trava):
+    """``dossie-gerar-interno`` e ``dossie-gerar-entrega`` pelo servidor (ordem do Maestro, 04/12/2026; os passos são os de ``dossies``, do Prumo).
+    Antes, a geração inteira (a leitura dos originais, os recortes, o PDF e o ZIP de até 512 MB) corria sob a trava exclusiva da Mesa. Agora:
+
+    - ``planejar`` sob a trava compartilhada (``trava.leitura()``), que só espera uma escrita em curso: confere o pedido e o alcance da conta,
+      monta o modelo e diz o que gravar, ou devolve a geração que já existe;
+    - ``preparar`` sem trava nenhuma: recortes no processo isolado, PDF e ZIP na pasta de preparo, conferidos pedaço a pedaço;
+    - ``gravar`` sob a trava exclusiva (``with trava``), dentro do preparo: confere que nada mudou, renomeia a pasta e salva o registro.
+
+    No máximo ``PREPAROS_SIMULTANEOS`` preparos ao mesmo tempo; com o teto cheio, ``MESA_OCUPADA`` na hora. A pasta de preparo que uma queda deixa
+    (``casos/<caso>/dossies/.preparacao_<32 hex>``) sai na partida seguinte (``trava_cadastro.recuperar``).
+
+    Se a apuração mudou no meio (``GeracaoDesatualizada``, do ``preparar`` ou do ``gravar``), nada foi gravado e o laço planeja de novo, até
+    ``TENTATIVAS_DE_GERAR`` vezes; depois, ``MUDOU_DURANTE_A_GERACAO``. Cada tentativa é um ``comum.pedido`` só seu: o hash de cada original, lido
+    no ``planejar``, fica guardado pela identidade do arquivo, e o ``gravar`` não relê os originais sob a trava exclusiva (P52); a tentativa
+    seguinte confere tudo de novo. A apuração apagada no meio cai, na tentativa seguinte, na recusa de sempre do ``planejar``."""
+    if not isinstance(data, dict):
+        raise ValueError('Operação do dossiê desconhecida.')
+    versao = GERAR[operation]
+    for tentativa in range(1, TENTATIVAS_DE_GERAR + 1):
+        with comum.pedido(novo=True):
+            try:
+                with trava.leitura():
+                    _caso(root, data.get('caso'), casos)  # the account's reach, checked again under the lock (as in executar)
+                    plano = dossies.planejar(root, data, conta, versao)
+                if 'feita' in plano:
+                    return plano['feita']
+                if not _VAGAS_DE_PREPARO.acquire(blocking=False):
+                    raise ValueError(MESA_OCUPADA)
+                try:
+                    with dossies.preparar(root, plano) as preparado:
+                        with trava:
+                            return dossies.gravar(root, preparado, conta)
+                finally:
+                    _VAGAS_DE_PREPARO.release()  # after the preparation folder is gone (the end of the with)
+            except dossies.GeracaoDesatualizada as exc:
+                log.warning('Rota %s: a apuração mudou durante a geração do dossiê (tentativa %d de %d): %s', operation, tentativa,
+                            TENTATIVAS_DE_GERAR, comum.descrever_excecao(exc))
+    raise ValueError(dossies.MUDOU_DURANTE_A_GERACAO)
+
+
 def planejar_recortes(root, data, casos=None) -> list[dict]:
-    """Os recortes do original que ``dossie-gerar-interno`` vai pedir ao processo isolado, planejados do estado salvo (**só lê**: o servidor a chama
-    sob a trava compartilhada e a solta antes de pedir). Vazio onde não há recortador (a Mesa congelada do Windows) ou se o pedido está errado: a
+    """Os recortes do original que ``dossie-gerar-interno`` vai pedir ao processo isolado, planejados do estado salvo (**só lê**). O servidor não a
+    chama mais desde ``gerar`` (o ``preparar`` recorta sem trava); fica para os testes que a usam, e sai com eles. Vazio onde não há recortador (a Mesa congelada do Windows) ou se o pedido está errado: a
     própria operação, depois, diz o que há de errado."""
     try:
         if dossies._recortador_padrao() is None or not isinstance(data, dict):
@@ -44,7 +101,8 @@ def planejar_recortes(root, data, casos=None) -> list[dict]:
 
 
 def aquecer_recortes(pedidos) -> int:
-    """Pede os recortes ao processo isolado (cerca de meio segundo cada) **sem trava nenhuma**; a geração, depois, os encontra prontos e só grava."""
+    """Pede os recortes ao processo isolado (cerca de meio segundo cada) **sem trava nenhuma**; a geração, depois, os encontra prontos e só grava. Como
+    ``planejar_recortes``: o servidor não a chama mais desde ``gerar``; fica para os testes que a usam."""
     return dossies.aquecer_recortes(pedidos, dossies._recortador_padrao())
 
 
@@ -58,7 +116,7 @@ def executar(root, operation, data, conta=None, casos=None):
     if operation == 'outro-lado-registrar':
         return outro_lado.detalhe(root, case, outro_lado.registrar(root, data, conta)['id'])
     if operation == 'dossie-gerar-interno':
-        # Os recortes já foram pedidos fora das travas (``planejar_recortes`` e ``aquecer_recortes``, no servidor): aqui, com a trava exclusiva, só se usa o pronto.
+        # Fora do servidor (testes, linha de comando), os três passos de uma vez, só com o recorte pronto. O servidor gera por ``gerar``, cada passo com a sua trava.
         return dossies.gerar_interno(root, data, conta, recortador='so_o_pronto')
     if operation == 'dossie-gerar-entrega':
         return dossies.gerar_entrega(root, data, conta)

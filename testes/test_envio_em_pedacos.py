@@ -24,14 +24,14 @@ ANEXO = {'Content-Disposition': 'attachment; filename="dossie_sintetico.zip"'}
 class Saida(io.BytesIO):
     """The socket's file: ``cai_em`` makes the n-th write of the body fail as a client that left."""
 
-    def __init__(self, cai_em=None):
+    def __init__(self, cai_em=None, erro=ConnectionResetError):
         super().__init__()
-        self.escritas, self.cai_em = 0, cai_em
+        self.escritas, self.cai_em, self.erro = 0, cai_em, erro
 
     def write(self, dados):
         self.escritas += 1
         if self.cai_em is not None and self.escritas >= self.cai_em:
-            raise ConnectionResetError('o cliente saiu')
+            raise self.erro('o cliente saiu')
         return super().write(dados)
 
 
@@ -130,6 +130,17 @@ class EnvioEmPedacosTest(Base):
         self.assertTrue(pedacos.fechado)
         self.assertLess(pedacos.lidos, 3)  # nothing more read after the client left
         self.assertEqual(log, '')
+
+    def test_o_cliente_que_para_de_ler_e_interrompido_e_nao_falha(self):
+        """Note of the Coruja on 6a22fc53: a client that stops reading runs out the socket's 60 s; the write raises TimeoutError (an OSError),
+        which went to 'falha' with a line of internal failure, as a tampered package does. It is a client that left."""
+        pedacos = Pedacos([b'a' * 5, b'b' * 5, b'c' * 5])
+        h, cabecalhos, corpo, log = self.enviar(pedacos, 15, Saida(cai_em=3, erro=TimeoutError))
+        self.assertEqual(corpo, b'a' * 5)
+        self.assertTrue(h.close_connection)
+        self.assertEqual(self.auditoria, [('download', 'interrompido', 5)])
+        self.assertTrue(pedacos.fechado)
+        self.assertEqual(log, '')  # no line of internal failure
 
     def test_uma_resposta_que_nao_e_anexo_nao_vai_a_auditoria_e_o_send_segue_igual(self):
         h = self.handler()
