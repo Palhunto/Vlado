@@ -17,6 +17,7 @@ import comum
 from agente_fluxo_fixture import aguardar_fim, decisao_da_rodada, encerrar_gerenciador, entrega, esperar
 from codex_apuracao import Conversas, alcance_da_busca, limitar_texto, para_o_modelo
 from comum import escrever_json, ler_json
+from indice_sqlite import cobertura_do_registro, resultado_do_registro
 import inferencia_api
 from modo_mesa_fixture import ligar_mesa
 from registros_achados import carregar
@@ -257,15 +258,19 @@ class AlcanceDaBuscaTest(Base):
             texto, certo = self.chamar(acao='buscar', consulta=consulta)
             enviado, gravado = json.loads(texto), self.registro()['resultado']
             with self.subTest(consulta=consulta):
-                self.assertEqual({k: v for k, v in enviado.items() if k != 'alcance'}, {k: v for k, v in gravado.items() if k != 'cobertura'})
-                self.assertEqual(enviado['alcance'], alcance_da_busca(gravado['cobertura']))
+                # The record keeps the index's coverage by reference (indice_sqlite.registro_da_consulta).
+                self.assertNotIn('cobertura', gravado)
+                self.assertEqual({k: v for k, v in enviado.items() if k != 'alcance'},
+                                 {k: v for k, v in gravado.items() if k != 'cobertura_no_indice'})
+                self.assertEqual(enviado['alcance'], alcance_da_busca(cobertura_do_registro(self.ctx['run'], gravado)))
                 self.assertEqual(certo, consulta != ' ')
 
     def test_a_busca_cortada_no_teto_ainda_diz_o_alcance(self):
         self.wait_stage('inventario')
         with mock.patch('codex_apuracao.limitar_texto', lambda t: limitar_texto(t, 1800)):
             texto, _ = self.chamar(acao='buscar', consulta='Alfabeto')
-        inteiro = json.dumps(para_o_modelo(self.registro()['resultado'], 'buscar', self.ctx['pipeline']), ensure_ascii=False)
+        inteiro = json.dumps(para_o_modelo(resultado_do_registro(self.ctx['run'], self.registro()['resultado']), 'buscar',
+                                           self.ctx['pipeline']), ensure_ascii=False)
         self.assertGreater(len(inteiro), 1800)
         self.assertIn('[resultado truncado:', texto)
         self.assertIn('"documentos_pesquisaveis"', texto[:1800])
@@ -290,7 +295,9 @@ class AlcanceDaBuscaTest(Base):
         self.wait_stage('inventario')
         hit = self.tool({'acao': 'buscar', 'consulta': 'Alfabeto'})['resultados'][0]
         self.assertEqual(buscas_da_rodada(self.ctx['run']), {'Alfabeto': [hit['referencia']]})
-        self.assertIn('cobertura', self.registro()['resultado'])
+        # The record keeps the coverage by the index's reference (indice_sqlite.registro_da_consulta), and it reads back.
+        self.assertIn('cobertura_no_indice', self.registro()['resultado'])
+        self.assertEqual(cobertura_do_registro(self.ctx['run'], self.registro()['resultado'])['total_documentos'], 1)
 
     def test_a_busca_da_tela_nao_muda(self):
         from indice_sqlite import pesquisar
@@ -304,7 +311,8 @@ class RodadaDeAntesTest(Base):
     versao = '1.4.2'
 
     def inteiro(self):
-        return limitar_texto(json.dumps(self.registro()['resultado'], ensure_ascii=False))
+        """The whole result, from the round's record (a search's coverage comes back from the index's reference)."""
+        return limitar_texto(json.dumps(resultado_do_registro(self.ctx['run'], self.registro()['resultado']), ensure_ascii=False))
 
     def test_cada_resultado_vai_inteiro(self):
         self.passar('inventario', 'plano', 'busca')

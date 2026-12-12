@@ -63,7 +63,7 @@ import lixeira
 import livro_ativacao
 import segredos
 import trava_cadastro
-from indice_sqlite import ID_CASO, caminho_rodada, cobertura, ler_passagem, pesquisar
+from indice_sqlite import ID_CASO, caminho_rodada, cobertura, ler_passagem, pesquisar, registro_da_consulta
 # Names also imported from here by the launcher, the tests and older callers.
 from rotas_caderno import CADERNO_OPERACOES, DILIGENCIAS_OPERACOES
 from rotas_contas import (RotasContas, avisar_bloqueio_do_fator, OPERACOES_CONVIDADO, OPERACOES_CONVERSA,  # noqa: F401
@@ -205,6 +205,14 @@ def _caso_da_resposta(data, resposta):
     return caso
 
 
+def _busca_para_a_tela(run_dir, result):
+    """A busca como a tela a recebe: sem a cobertura do corpus inteiro, que ela não usa (o caminho dela é a ação
+    cobertura) e que numa rodada grande passa de 1 MB por busca. Vai como o registro da consulta a guarda, com a
+    cobertura por referência ao manifesto do índice (indice_sqlite.registro_da_consulta); no índice de versão anterior,
+    em que o registro a guarda inteira, vai sem ela. banco.py buscar e a Mesa continuam recebendo o retorno inteiro."""
+    return {k: v for k, v in registro_da_consulta(run_dir, result).items() if k != 'cobertura'}
+
+
 def _executar(root, operation, data, conta=None, originais_abertos=None, casos=None, restrito=False):
     """`conta` is the authenticated account ({'id', 'nome'}); None in local mode.
 
@@ -295,10 +303,11 @@ def _executar(root, operation, data, conta=None, originais_abertos=None, casos=N
             value = data.get(key)
             if value is not None and type(value) is not int:
                 raise ValueError('Página, limite e deslocamento devem ser números inteiros.')
-        return pesquisar(root, case, run, data.get('consulta'), modo=data.get('modo', 'comum'),
-                         documentos=documents, pagina=data.get('pagina'),
-                         limite=data.get('limite', 10), deslocamento=data.get('deslocamento', 0),
-                         geracao=generation)
+        return _busca_para_a_tela(caminho_rodada(root, case, run),
+                                  pesquisar(root, case, run, data.get('consulta'), modo=data.get('modo', 'comum'),
+                                            documentos=documents, pagina=data.get('pagina'),
+                                            limite=data.get('limite', 10), deslocamento=data.get('deslocamento', 0),
+                                            geracao=generation))
     raise ValueError('Operação desconhecida.')
 
 
