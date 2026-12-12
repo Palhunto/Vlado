@@ -134,6 +134,15 @@ class BatimentoDeDisponibilidadeTest(unittest.TestCase):
         patch.object(backup, 'ROOT', self.base / 'dados').start()
         self.visitas = []
         patch.object(backup, '_visitar', lambda url, corpo=None: self.visitas.append((url, corpo)) or b'').start()
+        # The disk is simulated: the space of the machine that runs the suite never decides the test (on 12/12 the healthy Mesa
+        # "failed" with 4.2 GB free on C:, under the 5 GB minimum). Each test sets `self.livre_gb`; `self.discos` keeps the paths asked.
+        self.livre_gb, self.discos = 50.0, []
+        patch.object(backup.shutil, 'disk_usage', self.disco).start()
+
+    def disco(self, caminho):
+        self.discos.append(Path(caminho))
+        livre, total = int(self.livre_gb * 1024 ** 3), 100 * 1024 ** 3
+        return type('U', (), {'free': livre, 'total': total, 'used': total - livre})
 
     def cfg(self, **env):
         ambiente = {'VLADO_AMBIENTE': 'homologacao', 'VLADO_BACKUP_TRABALHO': str(self.base / 'trabalho'),
@@ -151,6 +160,17 @@ class BatimentoDeDisponibilidadeTest(unittest.TestCase):
         with self.app((200, b'{"ok": true}')):
             backup.batimento(self.cfg())
         self.assertEqual(self.visitas, [('https://ping.exemplo/vigia-uuid', None)])
+        self.assertEqual(set(self.discos), {self.base / 'dados' / 'casos'})  # the space measured is the data's, simulated
+
+    def test_o_disco_no_minimo_passa_e_logo_abaixo_falha(self):
+        cfg = self.cfg(VLADO_VIGIA_DISCO_MIN_GB='5')
+        with self.app((200, b'{"ok": true}')):
+            self.livre_gb = 5.0
+            self.assertEqual(backup.verificar_disponibilidade(cfg), (True, 'ok'))
+            self.livre_gb = 4.9
+            ok, texto = backup.verificar_disponibilidade(cfg)
+        self.assertFalse(ok)
+        self.assertEqual(texto, 'Pouco disco livre: 4.9 GB (mínimo 5 GB).')
 
     def test_mesa_fora_do_ar_envia_falha_com_o_motivo(self):
         def cai(url):
