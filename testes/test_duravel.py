@@ -902,21 +902,28 @@ class ModoPedidoTest(unittest.TestCase):
         self.pasta = Path(self._pasta.name)
 
     def test_o_temporario_nasce_com_o_modo_pedido_e_o_modo_vem_antes_do_conteudo(self):
-        criados, aplicados, abrir, aplicar = [], [], os.open, comum._aplicar_modo
+        criados, outros, aplicados, abrir, aplicar = [], [], [], os.open, comum._aplicar_modo
 
         def abrir_espiando(caminho, flags, modo=0o777, *a, **k):
-            if Path(caminho).name.startswith('tmp'):
+            # Only the temporary file inside the folder: on Linux the folder itself (/tmp/tmpXXXX) is opened too, for its
+            # fsync, and its name also starts with tmp.
+            if Path(caminho).parent == self.pasta and Path(caminho).name.startswith('tmp'):
                 criados.append(modo)
+            else:
+                outros.append(Path(caminho))
             return abrir(caminho, flags, modo, *a, **k)
 
         def aplicar_espiando(descritor, modo, anterior):
             aplicados.append((modo, os.fstat(descritor).st_size))  # still empty when the mode is set
             aplicar(descritor, modo, anterior)
-        with mock.patch.object(comum.os, 'open', abrir_espiando), mock.patch.object(comum, '_aplicar_modo', aplicar_espiando):
+        # The folder's fsync on, as on Linux, on every system: Windows has none, and there a failing open of a folder is ignored.
+        with mock.patch.object(comum.os, 'open', abrir_espiando), mock.patch.object(comum, '_aplicar_modo', aplicar_espiando), \
+                mock.patch.object(comum, 'SINCRONIZA_PASTA', True):
             comum.gravar_atomico(self.pasta / 'chaves.json', b'{"k": "sintetica"}', modo=0o600)
             comum.gravar_atomico(self.pasta / 'chaves.json', b'{"k": "outra"}', modo=0o600)
             comum.gravar_atomico(self.pasta / 'comum.json', b'{}')
         self.assertEqual(criados, [0o600, 0o600, 0o666])
+        self.assertEqual(outros, [self.pasta] * 3)  # the Linux case happened here: the folder opened once per write
         self.assertEqual(aplicados, [(0o600, 0), (0o600, 0), (None, 0)])
 
     def test_segredos_e_o_estado_do_backup_pedem_0600(self):

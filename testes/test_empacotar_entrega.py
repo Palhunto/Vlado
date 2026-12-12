@@ -1,9 +1,13 @@
 import hashlib
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+
+from auxiliar_node import pular_ou_falhar
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import empacotar_entrega as emp  # noqa: E402
@@ -21,6 +25,11 @@ class EmpacotarEntregaTest(unittest.TestCase):
         self.assertEqual(emp.proibidos(bons), [])
 
     def test_zip_reproduzivel_com_manifesto(self):
+        # The package comes out of the repository through git; the production image has no git, on purpose.
+        if shutil.which('git') is None:
+            pular_ou_falhar(self, 'VLADO_EXIGIR_GIT', 'git indisponível (a imagem de produção não tem git): o pacote sai do repositório pelo git')
+        if subprocess.run(['git', '-C', str(emp.ROOT), 'rev-parse', '--verify', '-q', 'HEAD'], capture_output=True).returncode:
+            pular_ou_falhar(self, 'VLADO_EXIGIR_GIT', 'a árvore não é um repositório git com commit (ex.: cópia por git archive)')
         with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
             r1 = emp.empacotar('HEAD', Path(a))
             r2 = emp.empacotar('HEAD', Path(b))
