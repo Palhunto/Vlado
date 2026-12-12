@@ -258,25 +258,50 @@ class PartidaTest(Base):
         sem_espera.start()
         self.addCleanup(sem_espera.stop)
 
-    def cair_com_o_manifesto_quebrado(self, tipo):
+    def cair_com_o_manifesto_quebrado(self, tipo, queda=2):
+        """The deletion falls at the ``queda``-th root it would move (the ones before it are in the quarantine, the others in
+        their places), and the manifest is broken. What the manifest said of the roots is kept for ``devolver``."""
         real, vezes = os.rename, []
 
         class Queda(BaseException):
             pass
 
-        def cai_na_segunda(origem, destino):
+        def cai_na_vez(origem, destino):
             vezes.append(1)
-            if len(vezes) == 2:
+            if len(vezes) == queda:
                 raise Queda
             return real(origem, destino)
-        with mock.patch('apagamento.os.rename', side_effect=cai_na_segunda), self.assertRaises(Queda):
+        with mock.patch('apagamento.os.rename', side_effect=cai_na_vez), self.assertRaises(Queda):
             apagamento.apagar(self.root, self.itens[tipo]['id'], self.tokens[tipo], quem='admin')
         manifesto = self.root / apagamento.MANIFESTOS / f"{self.itens[tipo]['id']}.json"
+        self.raizes = [tuple(par) for par in ler_json(manifesto)['raizes']]  # (where it was, where it goes) of each root
         manifesto.write_bytes(b'{')
         return manifesto
 
+    def devolver(self, manifesto):
+        """Back by hand: each root that went returns to where the manifest said it was, and the manifest leaves.
+
+        By the manifest, and not by a fixed place for each volume: the roots go in the order of their names, and the case
+        that has the card of the book of records (``casos/.livro/<caso>.json``) has it before its own folder. The way back
+        that supposed the case's folder first renamed the card over the folder that was in its place (WinError 183).
+        Returns the places of the roots it put back, in the order they had gone."""
+        manifesto.unlink()
+        voltaram = []
+        for origem, parte in self.raizes:
+            if (self.root / parte).exists():
+                (self.root / parte).rename(self.root / origem)
+                voltaram.append(origem)
+            with contextlib.suppress(OSError):
+                (self.root / parte).parent.rmdir()
+        return voltaram
+
+    def sem_quarentena(self):
+        """``tudo`` without the folders of the quarantine and of the manifests, which a deletion creates and leaves empty."""
+        return {nome: conteudo for nome, conteudo in self.tudo().items() if apagamento.QUARENTENA not in nome.split('/')}
+
     def test_a_partida_com_manifesto_e_conversa_ilegiveis_nao_conclui(self):
         for tipo in ('caso', 'conversa'):
+            inteiro = self.sem_quarentena()
             manifesto = self.cair_com_o_manifesto_quebrado(tipo)
             for nome, modo in self.modos():
                 with modo, self.subTest(tipo=tipo, modo=nome):
@@ -287,15 +312,26 @@ class PartidaTest(Base):
                         self.assertEqual(self.tudo(), antes)
                     self.assertIn(self.itens[tipo]['id'], [i['id'] for i in lixeira.ativos(self.root)])
                     self.assertTrue(apagamento.pendente(self.root, self.itens[tipo]))
-            manifesto.unlink()  # back by hand, for the next kind
-            for volume in apagamento.VOLUMES:
-                quarentena = self.root / volume / apagamento.QUARENTENA / self.itens[tipo]['id']
-                for parte in quarentena.iterdir() if quarentena.is_dir() else []:
-                    destino = {'casos': 'casos/alpha', 'conversas': f'conversas/{A}', 'execucoes': 'execucoes/alpha/R001'}[volume]
-                    (self.root / destino).parent.mkdir(parents=True, exist_ok=True)
-                    parte.rename(self.root / destino)
-                with contextlib.suppress(OSError):
-                    quarentena.rmdir()
+            # Back by hand, for the next kind. The fall was at the second root: only the first one had gone.
+            self.assertEqual(self.devolver(manifesto), [self.raizes[0][0]])
+            self.assertEqual(self.sem_quarentena(), inteiro)
+
+    def test_a_queda_depois_da_pasta_da_apuracao_tambem_espera(self):
+        # The card of the book of records goes before the case's folder (``casos/.livro`` comes first in the order of the
+        # names): the fall at the second root leaves the folder in its place. This one falls at the third, with the folder
+        # itself in the quarantine, which is where a deletion concluded by mistake loses the most.
+        inteiro = self.sem_quarentena()
+        manifesto = self.cair_com_o_manifesto_quebrado('caso', queda=3)
+        self.assertFalse((self.root / 'casos/alpha').exists())
+        for nome, modo in (('conversa legível', contextlib.nullcontext()), ('conversa ilegível', self.com_conteudo(b'{'))):
+            with modo, self.subTest(modo=nome):
+                antes = self.tudo()
+                with self.assertLogs('vlado.apagamento', 'WARNING'):
+                    self.assertEqual({k: v for k, v in apagamento.retomar(self.root).items() if v}, {'por_ler': 1, 'esperam': 1})
+                self.assertEqual(self.tudo(), antes)
+                self.assertIn(self.itens['caso']['id'], [i['id'] for i in lixeira.ativos(self.root)])
+        self.assertEqual(self.devolver(manifesto), ['casos/.livro/alpha.json', 'casos/alpha'])
+        self.assertEqual(self.sem_quarentena(), inteiro)
 
     def test_com_a_conversa_legivel_o_manifesto_ilegivel_tambem_espera(self):
         # P83 (b). Antes: ilegiveis 1, a raiz que estava no lugar apagada e o item fora da lixeira.
