@@ -718,7 +718,10 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
                 enviados += len(pedaco)
             if enviados != tamanho:
                 raise ValueError('O arquivo terminou antes do tamanho anunciado.')
-        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
+            # The client left, or stopped reading until the socket's timeout ran out (TimeoutError is an OSError: it went to the 'falha' below,
+            # with a line of internal failure, like a tampered package; note of the Coruja on 6a22fc53). The iterable reads a local file and
+            # never times out.
             self.close_connection = True
             if baixando:
                 self._auditar_download('interrompido', enviados)
@@ -1045,13 +1048,11 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
                     with self.server.cadastro_lock.leitura(), pedido():
                         result = executar(self.server.root, operation, data, conta, abertos,
                                           casos=principal['casos'], restrito=concedido.restrito)
+                elif operation in rotas_dossie.GERAR:
+                    # The dossier's generation takes each lock only for its own step: plan under the shared one, prepare the PDF and the
+                    # package (up to 512 MB) under none, record under the exclusive one; planned again if the case changed meanwhile.
+                    result = rotas_dossie.gerar(self.server.root, operation, data, conta, principal['casos'], self.server.cadastro_lock)
                 else:
-                    if operation == 'dossie-gerar-interno':
-                        # Os recortes do original levam cerca de meio segundo cada, no processo isolado: planeja sob a trava compartilhada, pede sem
-                        # trava nenhuma e só então toma a trava exclusiva para gravar (a geração acha os recortes prontos).
-                        with self.server.cadastro_lock.leitura(), pedido():
-                            pedidos_de_recorte = rotas_dossie.planejar_recortes(self.server.root, data, casos=principal['casos'])
-                        rotas_dossie.aquecer_recortes(pedidos_de_recorte)
                     with self.server.cadastro_lock:
                         result = executar(self.server.root, operation, data, conta, abertos, casos=principal['casos'],
                                           restrito=concedido.restrito)
