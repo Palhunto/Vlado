@@ -521,6 +521,100 @@ def _conferir_teto_do_registro(pasta: Path) -> None:
                          'registro bruto das consultas anteriores foi preservado.')
 
 
+# A cobertura do corpus inteiro em cada busca (lancamento/consultas-enxutas, Maestro 03/12). A busca a devolve, e quem
+# a recebe continua igual (o modelo recebe o alcance calculado dela; a rodada de antes de MESA 1.5.0, o resultado
+# inteiro). Mas ela é a do manifesto do índice (indice/<geracao>/manifesto.json, congelado com o banco): no que se GRAVA
+# (o registro de consultas e o registro de ferramenta da Mesa), a busca guarda só a referência a ela, com o hash. Numa
+# rodada de 200 documentos e 6000 páginas cada busca gravava ~1,4 MB, quase tudo cobertura, e o teto do registro de
+# consultas acabava em ~190 buscas.
+_COBERTURAS_DOS_INDICES: dict = {}
+
+
+def _hash_da_cobertura(cobertura) -> str:
+    return hashlib.sha256(json.dumps(cobertura, ensure_ascii=False, sort_keys=True,
+                                     separators=(',', ':')).encode('utf-8')).hexdigest()
+
+
+def _cobertura_do_manifesto(run, geracao, banco_sha256):
+    """(cobertura, hash) do manifesto do índice da rodada, se ele é o do banco consultado; senão (None, None). O
+    manifesto é lido a cada vez; só a análise dele fica guardada no processo, pela chave do conteúdo lido (o hash dos
+    bytes), que não envelhece: um manifesto trocado é outra chave."""
+    if not isinstance(geracao, str) or not re.fullmatch(ID_GERACAO, geracao):
+        return None, None
+    try:
+        bruto = dentro(run, f'indice/{geracao}/manifesto.json').read_bytes()
+    except OSError:
+        return None, None
+    chave = hashlib.sha256(bruto).hexdigest()
+    guardada = _COBERTURAS_DOS_INDICES.get(chave)
+    if guardada is None:
+        try:
+            manifesto = json.loads(bruto.decode('utf-8-sig'))
+        except ValueError:
+            return None, None
+        if not isinstance(manifesto, dict) or not isinstance(manifesto.get('cobertura'), dict):
+            return None, None
+        guardada = (manifesto.get('banco_sha256'), manifesto['cobertura'], _hash_da_cobertura(manifesto['cobertura']))
+        if len(_COBERTURAS_DOS_INDICES) >= 4:  # uma cobertura grande ocupa dezenas de MB em memória
+            _COBERTURAS_DOS_INDICES.clear()
+        _COBERTURAS_DOS_INDICES[chave] = guardada
+    banco, cobertura, digest = guardada
+    return (cobertura, digest) if banco == banco_sha256 else (None, None)
+
+
+def registro_da_consulta(run, result):
+    """O que se grava de um resultado de consulta: ele mesmo, salvo a busca cuja cobertura é a do manifesto do índice,
+    que grava ``cobertura_no_indice`` (o arquivo, o hash da cobertura e os dois totais) no lugar dela. Uma cobertura
+    diferente (índice construído por versão antiga) fica inteira, como antes. ``cobertura_do_registro`` lê as duas."""
+    cobertura = result.get('cobertura')
+    if result.get('operacao') != 'buscar' or not isinstance(cobertura, dict):
+        return result
+    guardada, digest = _cobertura_do_manifesto(run, result.get('geracao'), result.get('banco_sha256'))
+    if guardada is None or cobertura != guardada:
+        return result
+    referencia = {'arquivo': f'indice/{result["geracao"]}/manifesto.json', 'sha256': digest,
+                  'documentos_pesquisaveis': cobertura.get('documentos_pesquisaveis'),
+                  'total_documentos': cobertura.get('total_documentos')}
+    return {('cobertura_no_indice' if k == 'cobertura' else k): (referencia if k == 'cobertura' else v)
+            for k, v in result.items()}
+
+
+def cobertura_do_registro(run, resultado):
+    """A cobertura que uma busca devolveu, lida do registro dela (de consultas ou de ferramenta) nas duas formas: a de
+    antes, inteira no registro; a de agora, ``cobertura_no_indice``, do manifesto do índice, conferida pelo hash.
+    None quando o registro não traz cobertura (outra operação)."""
+    if not isinstance(resultado, dict):
+        return None
+    if isinstance(resultado.get('cobertura'), dict):
+        return resultado['cobertura']
+    referencia = resultado.get('cobertura_no_indice')
+    if referencia is None:
+        return None
+    arquivo = referencia.get('arquivo') if isinstance(referencia, dict) else None
+    partes = arquivo.split('/') if isinstance(arquivo, str) else []
+    if (len(partes) != 3 or partes[0] != 'indice' or partes[2] != 'manifesto.json'
+            or not re.fullmatch(ID_GERACAO, partes[1])):
+        raise ValueError('Referência de cobertura inválida no registro da consulta.')
+    try:
+        manifesto = ler_json(dentro(run, arquivo))
+    except OSError as exc:
+        raise ValueError('O manifesto do índice citado pelo registro da consulta não está na rodada.') from exc
+    cobertura = manifesto.get('cobertura') if isinstance(manifesto, dict) else None
+    if not isinstance(cobertura, dict) or _hash_da_cobertura(cobertura) != referencia.get('sha256'):
+        raise ValueError('A cobertura do registro da consulta diverge do manifesto do índice.')
+    return cobertura
+
+
+def resultado_do_registro(run, resultado):
+    """O resultado de uma consulta como ela o devolveu, a partir do registro: a cobertura por referência volta inteira,
+    no mesmo lugar. O registro de antes, e o de outra operação, voltam iguais."""
+    if not isinstance(resultado, dict) or 'cobertura_no_indice' not in resultado:
+        return resultado
+    cobertura = cobertura_do_registro(run, resultado)
+    return {('cobertura' if k == 'cobertura_no_indice' else k): (cobertura if k == 'cobertura_no_indice' else v)
+            for k, v in resultado.items()}
+
+
 def _salvar_log(run, result):
     _conferir_teto_do_registro(dentro(run, 'saidas/consultas_sqlite'))
     relative = f'saidas/consultas_sqlite/{uuid.uuid4().hex}.json'
@@ -528,8 +622,9 @@ def _salvar_log(run, result):
     result['executada_em_utc'] = datetime.now(timezone.utc).isoformat()
     result['ferramenta'] = 'scripts/banco.py'
     result['sqlite_consulta'] = sqlite3.sqlite_version
-    # NOVO: flushed at the stage's closing point; never recreates a deleted round (A3 of the Tranca)
-    escrever_json(dentro(run, relative), result, exclusivo=True, classe=NOVO, raiz=run)
+    # NOVO: flushed at the stage's closing point; never recreates a deleted round (A3 of the Tranca). A search records the
+    # index's coverage by reference (registro_da_consulta).
+    escrever_json(dentro(run, relative), registro_da_consulta(run, result), exclusivo=True, classe=NOVO, raiz=run)
     return result
 
 
