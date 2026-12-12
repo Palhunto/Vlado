@@ -4,8 +4,9 @@ Achado da Sonda em 12/12, investigando duas falhas intermitentes de login no QA 
 (qa_custo_estimativa.cjs e qa_primeiro_uso.cjs): `entrar.js` só ligava o envio do `#entrar-form` depois de
 esperar /api/sessao e /api/entrada, e o form não tinha `method`. Quem enviava antes disso (o teste, ou uma pessoa
 rápida ou o preenchimento automático com o servidor lento) disparava o envio nativo do navegador, um GET para
-`/entrar?username=...&password=...`: a senha ia para a URL (histórico, log de acesso, Referer) e o login não
-acontecia. O `#ativar-form` tinha a mesma corrida, atrás de /api/ativacao-consultar.
+`/entrar?username=...&password=...`: a senha ia para a URL e ficava no histórico do navegador, e o login não
+acontecia. Log de acesso e Referer não a guardavam: o Caddy apaga a URI do log, a Mesa não escreve a linha do pedido
+e a página usa Referrer-Policy no-referrer. O `#ativar-form` tinha a mesma corrida, atrás de /api/ativacao-consultar.
 
 `qa_entrar_corrida.cjs` serve a interface/ do disco numa origem sintética, simula a API com a rota da página
 atrasada e envia logo, como a pessoa rápida. Em cada cenário: nenhum segredo em URL nenhuma (final, navegação
