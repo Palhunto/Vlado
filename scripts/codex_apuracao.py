@@ -2878,7 +2878,12 @@ class Conversas:
             if motivo:
                 self._reter(identifier, motivo, 'etapa', etapa=stage, bruto=args.get('texto'))
                 raise ValueError(travas_conversa.ENTREGA_RETIDA)
-            result = ctx['pipeline'].submit(stage, args.get('texto'), fontes_desconhecidas=desconhecidas)
+            try:
+                result = ctx['pipeline'].submit(stage, args.get('texto'), fontes_desconhecidas=desconhecidas)
+            except comum.RodadaAusente:  # A3 of the Tranca: the publication never creates a deleted round again
+                log.warning('A rodada %s não existe mais (apagada durante o guardar): a entrega da etapa %s foi descartada.',
+                            run.name, stage)
+                raise ValueError('A apuração não existe mais; a entrega desta etapa não foi gravada.') from None
             result['arquivo'] = str((run / result['arquivo']).relative_to(self.root))
         else:
             raise ValueError('Ação não autorizada.')
