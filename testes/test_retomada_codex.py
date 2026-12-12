@@ -5,7 +5,7 @@ import unittest
 
 import test_codex_integracao as fixture
 import test_inferencia_api as api
-from agente_fluxo_fixture import aguardar_fim, aguardar_threads, encerrar_gerenciador, entrega, esperar, PRAZO_DA_PREPARACAO_S, terminou
+from agente_fluxo_fixture import aguardar_fim, aguardar_threads, encerrar_gerenciador, entrega, esperar, esperar_primeiro_turno
 from codex_apuracao import Conversas, classificar_erro, retomavel
 from comum import escrever_json, ler_json
 from inferencia_api import ErroIA, Resposta, ServidorAPI
@@ -29,7 +29,11 @@ class Base(unittest.TestCase):
     def etapa(self, manager, identifier, stage, entregar=True, encerrar=True):
         """Drive one stage like the model would: wait for its turn, deliver, end the turn."""
         ctx = manager.contexts[identifier]
-        esperar(lambda: ctx['meta'].get('etapa') == stage and ctx['meta'].get('turn_id'))
+        pronto = lambda c: c['meta'].get('etapa') == stage and c['meta'].get('turn_id')  # noqa: E731
+        if ctx['meta']['estado'] == 'preparando':  # the first turn after start or retomar: the round is prepared again
+            esperar_primeiro_turno(manager, identifier, pronto)
+        else:
+            esperar(lambda: pronto(ctx))
         if not entregar:
             return
         tool = lambda args: manager.ferramenta(identifier, args)[0]
@@ -122,8 +126,7 @@ class QuedaEReinicioTest(Base):
     def test_dono_e_convite_unico_valem_para_a_retomada(self):
         identifier = self.manager.perguntar(
             {'caso': 'alpha', 'pergunta': 'Pergunta do convite.'}, dono='convite-1')['conversa']
-        esperar(lambda: self.manager.contexts[identifier]['meta'].get('turn_id') or terminou(self.manager.contexts[identifier]['meta']),
-                PRAZO_DA_PREPARACAO_S)
+        esperar_primeiro_turno(self.manager, identifier)
         self.travar_como_queda(self.manager, identifier)
         novo = self.novo_backend()
         with self.assertRaisesRegex(ValueError, 'indisponível'):
@@ -256,8 +259,7 @@ class SituacoesTest(Base):
 
     def test_retomada_recusada_em_execucao_para_outro_dono_e_apos_concluir(self):
         identifier = self.manager.perguntar({'caso': 'alpha', 'pergunta': 'Pergunta.'}, dono='convite-1')['conversa']
-        esperar(lambda: self.manager.contexts[identifier]['meta'].get('turn_id') or terminou(self.manager.contexts[identifier]['meta']),
-                PRAZO_DA_PREPARACAO_S)
+        esperar_primeiro_turno(self.manager, identifier)
         with self.assertRaisesRegex(ValueError, 'em execução'):
             self.manager.retomar(identifier, dono='convite-1')
         with self.assertRaisesRegex(ValueError, 'indisponível'):

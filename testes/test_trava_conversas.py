@@ -23,7 +23,7 @@ from unittest import mock
 TESTES = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTES.parent / 'scripts'))
 import test_codex_integracao as integracao  # noqa: E402
-from agente_fluxo_fixture import aguardar_fim, completar, esperar  # noqa: E402
+from agente_fluxo_fixture import aguardar_fim, completar, esperar, esperar_primeiro_turno  # noqa: E402
 import apuracao  # noqa: E402
 import caderno  # noqa: E402
 from cadastrar_documentos import _trava  # noqa: E402
@@ -92,7 +92,7 @@ class CongelamentoTest(Base):
         self.assertLess(time.monotonic() - inicio, 1, 'a espera do congelamento prendeu Conversas.lock')
         self.assertFalse((self.root / 'execucoes/alpha/R001').exists())
         soltar.set()
-        esperar(lambda: ctx['meta'].get('turn_id'), 10)
+        esperar_primeiro_turno(self.manager, identifier)  # the round is frozen and indexed only now
         self.assertEqual(ctx['meta']['estado'], 'executando')
         self.assertEqual(ctx['meta']['rodada'], 'R001')
 
