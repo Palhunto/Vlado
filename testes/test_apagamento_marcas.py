@@ -29,8 +29,8 @@ NAO_SAIU = 'WARNING:vlado.apagamento:Apagamento definitivo {}: marcas das conver
 FICOU = ('WARNING:vlado.apagamento:Apagamento definitivo {}: a pasta do índice das conversas desta apuração ficou, com {} '
          'item(ns) que não são marca de conversa apagada.')
 DE_FORA = ('WARNING:vlado.apagamento:Apagamento definitivo {}: saíram do índice {} marca(s) de conversa que não estava(m) '
-           'neste apagamento (apagada antes dele, ou com a pasta movida à mão): {}. Pasta movida à mão não volta para a Mesa: '
-           'a apuração dela não existe mais.')
+           'neste apagamento: {}. É o esperado para conversa apagada antes dele; nada a fazer. Só se uma delas teve a pasta '
+           'movida à mão (deploy/BACKUP.md): apague a pasta movida, que não volta para a Mesa.')
 LIGACAO = 'WARNING:vlado.apagamento:Apagamento definitivo {}: a pasta do índice das conversas é uma ligação; nada dela foi removido.'
 
 

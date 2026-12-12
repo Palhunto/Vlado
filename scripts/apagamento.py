@@ -1442,9 +1442,9 @@ def _tirar_do_indice(root: Path, item: dict, raizes=()) -> None:
                     'ficam.', item['id'], f'{type(exc).__name__} ({nome})' if nome else type(exc).__name__)
     finally:  # what left is told even when a later mark failed
         for inicio in range(0, len(de_fora), MARCAS_POR_LINHA):
-            log.warning('Apagamento definitivo %s: saíram do índice %d marca(s) de conversa que não estava(m) neste apagamento '
-                        '(apagada antes dele, ou com a pasta movida à mão): %s. Pasta movida à mão não volta para a Mesa: a '
-                        'apuração dela não existe mais.', item['id'], len(de_fora),
+            log.warning('Apagamento definitivo %s: saíram do índice %d marca(s) de conversa que não estava(m) neste apagamento: '
+                        '%s. É o esperado para conversa apagada antes dele; nada a fazer. Só se uma delas teve a pasta movida '
+                        'à mão (deploy/BACKUP.md): apague a pasta movida, que não volta para a Mesa.', item['id'], len(de_fora),
                         ', '.join(de_fora[inicio:inicio + MARCAS_POR_LINHA]))
 
 
