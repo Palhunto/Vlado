@@ -130,6 +130,8 @@ MENSAGEM_COBRANCA = ('A conta do provedor da IA está sem crédito ou chegou ao 
 # - Anthropic: 400 invalid_request_error whose message begins "You have reached your specified API usage limits" (the
 #   organization's) or "You have reached your specified workspace API usage limits" (platform.claude.com/docs/en/api/
 #   rate-limits, "Setting your own spend limit"; the 429 enforced_spend_limit_reached is the tier's cap, CODIGOS_COBRANCA).
+#   Only from the Anthropic, and only at the start of error.message in the body the SDK parsed: before, any 400 of any
+#   provider whose text quoted the phrase became the panel's limit (note of the Coruja on 20af1a68).
 # Billing, not capacity: the Mesa never tries again (the OpenAI SDK still asks a 429 three times by itself, as CONF-04
 # accepted above; refused requests cost nothing).
 CODIGOS_LIMITE_PAINEL = ('organization_spend_limit_exceeded', 'project_spend_limit_exceeded',
@@ -149,18 +151,28 @@ def _cobranca(exc, nomes) -> bool:
     return any(getattr(exc, campo, None) in CODIGOS_COBRANCA for campo in ('type', 'code', 'error_code'))
 
 
-def _limite_painel(exc) -> bool:
-    if getattr(exc, 'status_code', None) == 400 and any(texto in str(exc).lower() for texto in LIMITE_PAINEL):
+def _mensagem_do_corpo(exc) -> str:
+    """``error.message`` of the body the SDK parsed (``exc.body``, in both SDKs), or '' when there is none."""
+    corpo = getattr(exc, 'body', None)
+    erro = corpo.get('error') if isinstance(corpo, dict) else None
+    mensagem = erro.get('message') if isinstance(erro, dict) else None
+    return mensagem if isinstance(mensagem, str) else ''
+
+
+def _limite_painel(exc, provedor=None) -> bool:
+    if (provedor == 'anthropic' and getattr(exc, 'status_code', None) == 400
+            and _mensagem_do_corpo(exc).strip().lower().startswith(LIMITE_PAINEL)):
         return True
     return any(getattr(exc, campo, None) in CODIGOS_LIMITE_PAINEL for campo in ('type', 'code', 'error_code'))
 
 
-def mapear_erro(exc: Exception) -> ErroIA:
-    """Classify SDK errors by class name (both SDKs share them) without importing the SDKs."""
+def mapear_erro(exc: Exception, provedor=None) -> ErroIA:
+    """Classify SDK errors by class name (both SDKs share them) without importing the SDKs. ``provedor``: who raised it,
+    for what only one provider says in words (the Anthropic panel's spend limit)."""
     if isinstance(exc, ErroIA):
         return exc
     nomes = {cls.__name__ for cls in type(exc).__mro__}
-    if _limite_painel(exc):
+    if _limite_painel(exc, provedor):
         return ErroIA(f'{MENSAGEM_LIMITE_PAINEL} Detalhe: {seguro(exc)}', codigo='limite_painel')
     if _cobranca(exc, nomes):
         return ErroIA(f'{MENSAGEM_COBRANCA} Detalhe: {seguro(exc)}', codigo='cobranca')
