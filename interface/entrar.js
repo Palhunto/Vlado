@@ -345,20 +345,8 @@
 
   async function iniciarEntrar() {
     $('entrar-secao').hidden = false; $('entrar-teste').hidden = false;
-    try {  // Already signed in: go straight to the desk.
-      const sessao = await fetch('/api/sessao', {credentials: 'same-origin'});
-      if (sessao.ok) { window.location.replace('/'); return; }
-    } catch (_) { /* Offline: the form still shows. */ }
-    try {  // "Esqueci a senha" só existe com envio de e-mail de verdade; sem ele (ou se a leitura falhar) fica o texto.
-      const entrada = await fetch('/api/entrada', {credentials: 'same-origin'});
-      const ligado = entrada.ok && (await entrada.json()).esqueci_senha === true;
-      $('entrar-esqueci').hidden = !ligado; $('entrar-esqueci-texto').hidden = ligado;
-    } catch (_) { /* O texto continua. */ }
-    if (new URLSearchParams(window.location.search).get('aviso') === 'conta_excluida') {   // a exclusão da conta leva aqui (termos.js, conta.js)
-      mostrar('aviso_conta_excluida', true, false);
-      esconderToken('/entrar');
-    }
-    $('entrar-login').focus();
+    // O ouvinte do envio entra no mesmo passo em que o formulário aparece, antes de qualquer espera: sem ele, o Enter ou o clique de quem é mais rápido que o
+    // servidor faria o envio nativo do navegador, que recarrega a página com o que foi digitado.
     $('entrar-form').addEventListener('submit', async evento => {
       evento.preventDefault();
       const login = $('entrar-login').value.trim(), senha = $('entrar-senha').value;
@@ -381,17 +369,27 @@
       }
       ocupado(botao, false);
     });
+    if (new URLSearchParams(window.location.search).get('aviso') === 'conta_excluida') {   // a exclusão da conta leva aqui (termos.js, conta.js)
+      mostrar('aviso_conta_excluida', true, false);
+      esconderToken('/entrar');
+    }
+    $('entrar-login').focus();
+    try {  // Already signed in: go straight to the desk.
+      const sessao = await fetch('/api/sessao', {credentials: 'same-origin'});
+      if (sessao.ok) { window.location.replace('/'); return; }
+    } catch (_) { /* Offline: the form still shows. */ }
+    try {  // "Esqueci a senha" só existe com envio de e-mail de verdade; sem ele (ou se a leitura falhar) fica o texto.
+      const entrada = await fetch('/api/entrada', {credentials: 'same-origin'});
+      const ligado = entrada.ok && (await entrada.json()).esqueci_senha === true;
+      $('entrar-esqueci').hidden = !ligado; $('entrar-esqueci-texto').hidden = ligado;
+    } catch (_) { /* O texto continua. */ }
   }
 
   async function iniciarAtivar(token) {
     $('ativar-secao').hidden = false;
     const botao = $('ativar-enviar');
-    try {
-      const {status, corpo} = await enviar('ativacao-consultar', {token});
-      if (status !== 200) { $('ativar-form').hidden = true; mostrar(erroPara(status, corpo)); $('ativar-pronto').hidden = false; return; }
-      $('ativar-login').value = corpo.login;
-    } catch (_) { mostrar('erro_rede'); }
-    $('ativar-senha').focus();
+    let definida = false;
+    // Como no Entrar: o ouvinte antes de qualquer espera, para o envio nativo do navegador nunca acontecer.
     $('ativar-form').addEventListener('submit', async evento => {
       evento.preventDefault();
       const senha = $('ativar-senha').value;
@@ -401,6 +399,7 @@
       try {
         const {status, corpo} = await enviar('ativar', {token, senha});
         if (status === 200) {
+          definida = true;
           $('ativar-form').hidden = true;
           $('ativar-pronto').hidden = false;
           mostrar('senha_definida', true);
@@ -412,6 +411,13 @@
       }
       ocupado(botao, false);
     });
+    $('ativar-senha').focus();
+    try {
+      const {status, corpo} = await enviar('ativacao-consultar', {token});
+      if (definida) return;   // a senha foi definida enquanto a consulta não voltava
+      if (status !== 200) { $('ativar-form').hidden = true; mostrar(erroPara(status, corpo)); $('ativar-pronto').hidden = false; return; }
+      $('ativar-login').value = corpo.login;
+    } catch (_) { if (!definida) mostrar('erro_rede'); }
   }
 
   function iniciarPrimeiro() {

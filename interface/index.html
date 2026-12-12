@@ -230,7 +230,7 @@
     </section>
     <section id="area-configuracoes" aria-labelledby="area-titulo" hidden>
       <div class="panel" id="ia-painel"><h2 id="ia-titulo" tabindex="-1">Provedor e chave da IA</h2>
-            <form id="ia-config" class="ia-config" autocomplete="off" data-somente-admin>
+            <form id="ia-config" method="post" class="ia-config" autocomplete="off" data-somente-admin>
               <label>Provedor<select id="ia-provedor"><option value="anthropic">Anthropic (Claude)</option><option value="openai">OpenAI (GPT)</option></select></label>
               <label>Modelo (opcional)<input id="ia-modelo" type="text" maxlength="100" spellcheck="false" placeholder="Padrão: claude-sonnet-5-5"></label>
               <p class="small">Deixe em branco para usar o modelo padrão do provedor.</p>
