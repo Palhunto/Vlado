@@ -1621,6 +1621,8 @@ window.VLADO_I18N_EN = {
     "Sem conexão neste aparelho — a execução continua no servidor; reconectando quando a rede voltar…": "No connection on this device — the run continues on the server; reconnecting when the network returns…",
     "Em andamento — acompanhando a execução.": "In progress — following the run.",
     "Interrompida — retomar com o botão abaixo.": "Interrupted — resume with the button below.",
+    "Parada pelo limite de gasto ou pelo crédito da conta do provedor da IA. Depois que quem administra essa conta aumentar o limite no painel ou regularizar a cobrança (ou o mês virar), use o botão abaixo para retomar; antes disso, a nova tentativa é recusada de novo, sem gasto.": "Stopped by the spending limit or the credit of the AI provider account. Once whoever administers that account raises the limit in its panel or settles the billing (or the month turns), use the button below to resume; before that, a new attempt is refused again, at no cost.",
+    "Avise quem administra a Mesa; o que já foi concluído foi preservado.": "Tell whoever administers Vlado; the work already completed was kept.",
     "Conexão restabelecida. Acompanhamento retomado.": "Connection restored. Tracking resumed.",
     "Sem conexão com o servidor.": "No connection to the server.",
     "Página e zoom do PDF": "PDF page and zoom",

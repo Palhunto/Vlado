@@ -22,8 +22,8 @@ function deferido() {
 }
 
 // codex-eventos answers from a queue; an empty queue holds the request (a long poll).
-async function abrir({estado = conversa(), papel = 'admin', modo = 'local', idioma = 'pt', retomar} = {}) {
-  const fila = [{conversa: estado, eventos: [], cursor: 0, acervos: {}}];
+async function abrir({estado = conversa(), papel = 'admin', modo = 'local', idioma = 'pt', retomar, eventos = []} = {}) {
+  const fila = [{conversa: estado, eventos, cursor: eventos.length, acervos: {}}];   // os eventos guardados chegam na leitura que abre a conversa
   const espera = [];
   const mesa = criarMesa({papel, modo, idioma, armazenamento: idioma === 'en' ? {'vlado-idioma': 'en'} : {}, catalogo: [ALFA],
     url: 'http://127.0.0.1:8765/?area=codex&caso=alfa', api: (operacao, dados) => {
@@ -167,4 +167,41 @@ test('em inglês o bloco de execução e o botão saem traduzidos', async () => 
   mesa.janela.I18N.definir('pt');
   assert.equal(botao(mesa).textContent, 'Tentar novamente a partir de «Busca e leitura das fontes»');
   assert.equal(mesa.$('codex-execucao-selo').textContent, 'Interrompida');
+});
+
+// Limite de gasto ou crédito da conta do provedor (causa cobranca_api): o que destrava acontece fora da Mesa. A tela não pode dizer «retomar com o botão abaixo»
+// e, logo abaixo, «tentar de novo não resolve»: a situação diz quando o botão serve, e a mensagem do servidor e o alerta do topo não repetem a recusa (QA final, D).
+const SERVIDOR_PAINEL = 'O limite de gasto definido no painel do provedor da IA foi atingido. Tentar de novo não resolve até quem administra a conta do provedor aumentar o limite no painel ou o mês virar; avise quem administra a Mesa. O que já foi concluído foi preservado.';
+const PARADA = {codigo: 'sem_cota', causa: 'cobranca_api', mensagem: SERVIDOR_PAINEL};
+for (const [idioma, R] of Object.entries({
+  pt: {situacao: 'Parada pelo limite de gasto ou pelo crédito da conta do provedor da IA. Depois que quem administra essa conta aumentar o limite no painel ou regularizar a cobrança (ou o mês virar), use o botão abaixo para retomar; antes disso, a nova tentativa é recusada de novo, sem gasto.', dica: 'Avise quem administra a Mesa; o que já foi concluído foi preservado.', nunca: /Tentar de novo não resolve|Interrompida — retomar/},
+  en: {situacao: 'Stopped by the spending limit or the credit of the AI provider account. Once whoever administers that account raises the limit in its panel or settles the billing (or the month turns), use the button below to resume; before that, a new attempt is refused again, at no cost.', dica: 'Tell whoever administers Vlado; the work already completed was kept.', nunca: /Trying again|will not help|Interrupted — resume/}}))
+  test(`cobranca_api (${idioma}): a situação diz quando o botão serve, a dica é uma frase só e a recusa do servidor não se repete`, async () => {
+    const {mesa} = await abrir({idioma, estado: conversa({estado: 'erro', situacao: PARADA}),
+      eventos: [{tipo: 'erro', dados: {mensagem: SERVIDOR_PAINEL, codigo: 'limite_painel'}}]});
+    assert.match(mesa.$('codex-atividades').textContent, /^Erro: /, 'o evento chegou à tela e fica no andamento');
+    mesa.janela.I18N.aplicar(mesa.doc.body);
+    assert.equal(mesa.$('codex-conexao-estado').textContent, R.situacao);
+    assert.equal(mesa.$('codex-conexao-estado').dataset.conexao, 'cobranca');
+    assert.equal(mesa.$('codex-execucao-causa').textContent, R.dica);
+    assert.equal(mesa.$('codex-execucao-causa').hidden, false);
+    assert.equal(mesa.$('codex-execucao-mensagem').hidden, true);
+    assert.equal(mesa.$('codex-erro').hidden, true, 'o alerta do topo não repete a recusa');
+    assert.equal(botao(mesa).hidden, false, 'o botão continua: a Mesa só descobre que destravou tentando');
+    const visivel = ['codex-conexao-estado', 'codex-execucao-causa'].map(id => mesa.$(id).textContent).join(' ');
+    assert.doesNotMatch(visivel, R.nunca);
+    assert.deepEqual(mesa.erros, []);
+  });
+
+test('cobranca_api que o servidor não deixa retomar: sem botão, fica a mensagem do servidor como veio', async () => {
+  const {mesa} = await abrir({estado: conversa({estado: 'erro', retomavel: false, situacao: PARADA})});
+  assert.equal(botao(mesa).hidden, true);
+  assert.equal(mesa.$('codex-conexao-estado').textContent, '');
+  assert.equal(mesa.$('codex-execucao-mensagem').hidden, false);
+  assert.equal(mesa.$('codex-execucao-mensagem').textContent, SERVIDOR_PAINEL);
+});
+
+test('outra falha continua no alerta do topo', async () => {
+  const {mesa} = await abrir({eventos: [{tipo: 'erro', dados: {mensagem: 'Falha sintética de rede.', codigo: 'conexao'}}]});
+  assert.equal(mesa.$('codex-erro').textContent, 'Falha sintética de rede.');
 });
