@@ -278,6 +278,7 @@ window.VLADO_I18N_EN_DOSSIE = {
     tarja_termo_invalido: "Enter the term to redact, from {minimo} to {maximo} characters.",
     tarja_termo_repetido: "This term is already redacted.",
     fontes_web_texto_demorado: "The page took more than {segundos} seconds to become text (its code is malformed or too large): nothing was recorded. Capture another page of the site or ask the agency for the document.",
-    fontes_web_pagina_malformada: "The page’s code is malformed (more than 100,000 elements open at once): nothing was recorded. Capture another page of the site or ask the agency for the document."
+    fontes_web_pagina_malformada: "The page’s code is malformed (more than 100,000 elements open at once): nothing was recorded. Capture another page of the site or ask the agency for the document.",
+    fontes_web_sem_vaga: "There are already {limite} captures in progress on this Mesa: wait for one to finish and try again. Nothing was downloaded or recorded."
   }
 };

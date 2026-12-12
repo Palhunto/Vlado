@@ -222,6 +222,7 @@ PADROES: tuple[tuple[str, str], ...] = (
     # Turning the page into text (C3 of the second security pass): its own deadline and a ceiling of elements open at once.
     ('fontes_web_texto_demorado', r'^A página demorou mais de (?P<segundos>\d+) segundos para virar texto'),
     ('fontes_web_pagina_malformada', r'^A página tem o código malformado'),
+    ('fontes_web_sem_vaga', r'^Já há (?P<limite>\d+) capturas em andamento nesta Mesa'),
     ('fontes_web_campos_invalidos', r'^Campos não permitidos na operação de fontes web'),
     # Extraction queue (scripts/fila_extracao.py): W11 'limite' block; onde = 'desta apuração' or 'na Mesa'.
     ('fila_limite_envios', r'^Limite de envios em processamento\. Há (?P<arquivos>\d+) arquivos? '

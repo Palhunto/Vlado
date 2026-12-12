@@ -66,6 +66,12 @@ TEMPO_DO_TEXTO = 120
 MAX_ELEMENTOS_ABERTOS = 100_000
 MENSAGEM_TEXTO_DEMORADO = (f'A página demorou mais de {TEMPO_DO_TEXTO} segundos para virar texto (o código dela está malformado ou é '
                            'grande demais): nada foi registrado. Capture outra página do site ou peça o documento ao órgão.')
+# N2 da Coruja no 9394bcd7: o download e a passagem a texto (até TEMPO_DO_TEXTO de um núcleo) correm no processo da Mesa, fora das travas.
+# Cada captura ocupa uma vaga; com todas ocupadas, a próxima é recusada na hora, antes de baixar, em vez de esperar sem dizer nada.
+VAGAS_DE_CAPTURA = 2
+_VAGAS = threading.BoundedSemaphore(VAGAS_DE_CAPTURA)
+MENSAGEM_SEM_VAGA = (f'Já há {VAGAS_DE_CAPTURA} capturas em andamento nesta Mesa: espere uma terminar e tente de novo. Nada foi baixado '
+                     'nem registrado.')
 MENSAGEM_PAGINA_MALFORMADA = (f'A página tem o código malformado (mais de {MAX_ELEMENTOS_ABERTOS // 1000} mil elementos abertos ao mesmo '
                               'tempo): nada foi registrado. Capture outra página do site ou peça o documento ao órgão.')
 USER_AGENT = 'captura-documental/1.0'
@@ -768,18 +774,52 @@ def _derivados(work, content, ext, charset, identifier):
              'origem_sha256': digest, 'metodo': info['metodo'], 'paginas_origem': info['paginas_origem']}], info
 
 
+@contextmanager
+def _vaga():
+    """Uma das VAGAS_DE_CAPTURA, ou ValueError com MENSAGEM_SEM_VAGA na hora (sem esperar)."""
+    if not _VAGAS.acquire(blocking=False):
+        raise ValueError(MENSAGEM_SEM_VAGA)
+    try:
+        yield
+    finally:
+        _VAGAS.release()
+
+
+def _renomear_texto_pdf(work, derived, de, para):
+    """O texto do PDF com outro identificador, como ``extrair_pdf`` o escreveria com ele: o identificador está só na primeira linha
+    (``# <id> - copia textual de trabalho``) e no título de cada página (``## <id> - pagina PDF <n>``); as linhas do texto começam por
+    ``[L0001]``, e as de página sem texto são frases fixas. Rápido, sob as travas (N3 da Coruja: antes, o PDF inteiro era extraído de novo,
+    OCR incluído, sob a trava exclusiva)."""
+    alvo = work / 'texto_pdf.md'
+    if not any(d['nome'] == 'texto_pdf.md' for d in derived):
+        return derived
+    cabeca, pagina = f'# {de} - copia textual de trabalho', f'## {de} - pagina PDF '
+    linhas = alvo.read_bytes().decode('utf-8').split('\n')
+    linhas = [f'# {para} - copia textual de trabalho' if i == 0 and linha == cabeca
+              else f'## {para} - pagina PDF ' + linha[len(pagina):] if linha.startswith(pagina) else linha
+              for i, linha in enumerate(linhas)]
+    alvo.write_bytes('\n'.join(linhas).encode('utf-8'))
+    return [{**d, 'sha256': sha256(alvo)} if d['nome'] == 'texto_pdf.md' else d for d in derived]
+
+
 def capturar(root, caso, url, *, observacao=None, trava=None, _baixar_fn=None):
     """Fetch one page of the case's permitted domain and publish it as a new capture.
 
     The network fetch and the text extraction run outside the locks; `trava` is an optional
     outer lock (the Mesa's cadastro lock) taken together with the project lock to check and
-    to publish.
+    to publish. Each capture holds one of VAGAS_DE_CAPTURA from the first check to the publication; with none free, it is refused at
+    once (MENSAGEM_SEM_VAGA), before anything is fetched.
     """
-    from cadastrar_documentos import _atomico, _bytes
     if not isinstance(caso, str) or not re.fullmatch(ID_CASO, caso):
         raise ValueError('Identificador de caso inválido.')
     if observacao is not None and (not isinstance(observacao, str) or len(observacao) > 500):
         raise ValueError('Observação da captura: texto de até 500 caracteres.')
+    with _vaga():
+        return _capturar(root, caso, url, observacao, trava, _baixar_fn)
+
+
+def _capturar(root, caso, url, observacao, trava, _baixar_fn):
+    from cadastrar_documentos import _atomico, _bytes
     with _travas(root, trava):
         # Before the network only the manifest is checked; the hash of every capture is recomputed once, before publishing (C4).
         caminho_do_manifesto, _, manifest, block = _manifesto_web(root, caso, conferir=None)
@@ -823,8 +863,8 @@ def capturar(root, caso, url, *, observacao=None, trava=None, _baixar_fn=None):
                 raise ValueError(f'Limite de {MAX_CAPTURAS} capturas web por caso atingido.')
             identifier = _novo_id(manifest)
             if identifier != provisorio and ext == '.pdf':
-                # Another capture took the provisional ID meanwhile; the PDF text names its ID, so redo it.
-                derived, pdf_info = _derivados(work, content, ext, got['charset'], identifier)
+                # Another capture took the provisional ID meanwhile; the PDF text names its ID in its headings only, so rename them.
+                derived = _renomear_texto_pdf(work, derived, provisorio, identifier)
             folder = f'casos/{caso}/{PASTA}/{identifier}_{uuid.uuid4().hex[:12]}'
             capture = {'id': identifier, 'tipo': 'captura_web',
                        'url_solicitada': url, 'url_final': got['url_final'],
