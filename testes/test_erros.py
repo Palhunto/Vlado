@@ -102,6 +102,7 @@ class CodigosDoDossieTest(unittest.TestCase):
             'Um documento citado nesta geração passou a ser fonte protegida depois dela. O pacote, o JSON e o PDF não são mais entregues: gere o dossiê de novo.': ('dossie_geracao_retirada', {}),
             'A versão de entrega não foi gerada. Registre a publicação para gerar a versão de entrega.': ('dossie_entrega_nao_gerada', {}),
             'Para quem vai: informe texto válido, até 200 caracteres.': ('dossie_destinatario_invalido', {}),
+            'Autor da geração: informe texto válido, até 120 caracteres.': ('dossie_autor_invalido', {}),
             'Diga o motivo de desfazer a tarja.': ('tarja_motivo_obrigatorio', {}),
             'Informe o termo a tarjar, com 3 a 200 caracteres.': ('tarja_termo_invalido', {'minimo': 3, 'maximo': 200}),
             'Este termo já está tarjado.': ('tarja_termo_repetido', {}),

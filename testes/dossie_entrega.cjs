@@ -141,6 +141,38 @@ test('as recusas do servidor: a frase aparece, sem «Tentar de novo» nas que a 
   assert.match(texto(d.querySelector('.dossie-estado')), /^✕ Para quem vai: informe texto válido, até 200 caracteres\.$/); assert.equal(por(d, 'Tentar de novo'), undefined);
 });
 
+// QA da Sonda (1692831f): no modo local o nome é obrigatório também na entrega e nas tarjas (o servidor grava quem gerou e quem decidiu a tarja).
+test('modo local: «Seu nome» é obrigatório para gerar a entrega e para decidir uma tarja; sem ele nada vai ao servidor', async () => {
+  const m = iniciar({modo: 'local', extras: {'dossie-gerar-entrega': FX.gerar_entrega, 'dossie-tarja': FX.tarja_reverter}}); const d = await paraEntrega(m);
+  const nome = campoPor(d, 'Seu nome'); assert.ok(nome, 'o rótulo é «Seu nome», sem «(opcional)»'); assert.equal(nome.hidden, false);
+  digitar(m, campoPor(d, 'Para quem vai'), 'Marina Costa, advogada');
+  por(d, 'Gerar').click(); await m.esperar(14);
+  assert.equal(m.de('dossie-gerar-entrega').length, 0);
+  assert.equal(texto(nome.querySelector('.dossie-erro-campo')), '✕ Informe o seu nome.'); assert.equal(d.querySelector('.dossie-falha'), null);
+  por(d, 'Revisar as tarjas').click(); await m.esperar(8);
+  const item = d.querySelector('.dossie-revisao .dossie-tarja');
+  por(item, 'Desfazer…').click(); digitar(m, campoPor(item, 'Motivo de desfazer'), 'É o telefone da assessoria, público.');
+  por(item, 'Desfazer a tarja').click(); await m.esperar(14);
+  assert.equal(m.de('dossie-tarja').length, 0, 'a tarja também grava quem decidiu');
+  assert.match(texto(d.querySelector('.dossie-revisao .dossie-estado')), /^✕ Informe o seu nome\.$/);
+  digitar(m, nome, 'Ana Lima');
+  por(item, 'Desfazer a tarja').click(); await m.esperar(14);
+  assert.equal(m.de('dossie-tarja')[0].dados.autor, 'Ana Lima');
+  por(d, 'Gerar').click(); await m.esperar(14);
+  assert.equal(m.de('dossie-gerar-entrega')[0].dados.autor, 'Ana Lima');
+  assert.deepEqual(m.erros, []);
+});
+
+test('a recusa do servidor pelo nome, na entrega: a frase dela, sem «Tentar de novo»', async () => {
+  const m = iniciar({modo: 'local', extras: {'dossie-gerar-entrega': () => { throw Erro('Autor da geração: informe texto válido, até 120 caracteres.', 'dossie_autor_invalido'); }}});
+  const d = await paraEntrega(m);
+  digitar(m, campoPor(d, 'Seu nome'), 'Ana Lima'); digitar(m, campoPor(d, 'Para quem vai'), 'Marina Costa, advogada');
+  por(d, 'Gerar').click(); await m.esperar(14);
+  assert.equal(m.de('dossie-gerar-entrega').length, 1);
+  assert.match(texto(d.querySelector('.dossie-estado')), /^✕ Autor da geração: informe texto válido, até 120 caracteres\.$/);
+  assert.equal(por(d, 'Tentar de novo'), undefined); assert.equal(d.querySelector('.dossie-falha'), null);
+});
+
 test('quem só lê a entrega não a gera: vê a lista e o aviso', async () => {
   const m = iniciar({entregas: FX.entregas, pode: op => op !== 'dossie-gerar-entrega'}); const d = await paraEntrega(m);
   assert.match(texto(d.querySelector('.dossie-avisos')), /Gerar a versão de entrega é do dono e do editor\./);

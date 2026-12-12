@@ -85,7 +85,8 @@ test('o original que não bate com o hash: a frase do servidor, sem «Tentar de 
   const m = abrir({extras: {'dossie-gerar-interno': () => {
     vez++;
     if (vez === 1) throw Erro('O dossiê não foi gerado: o original de D004 não é mais o arquivo recebido. Avise o dono da redação.', 'dossie_original_mudou', {parametros: {documento: 'D004'}});
-    throw Erro('Falha interna.', 'erro');
+    // a falha interna do servidor (interface_pesquisa.falha_interna): a frase fixa com a referência; esta, sim, é «tente de novo»
+    throw Erro('Falha ao processar a requisição no servidor. Tente de novo; se continuar, avise quem administra a Mesa (ref. 0a1b2c3d).', 'falha_interna', {parametros: {ref: '0a1b2c3d'}});
   }}});
   const d = await aberto(m);
   por(d, 'Gerar').click(); await m.esperar(14);
@@ -95,7 +96,7 @@ test('o original que não bate com o hash: a frase do servidor, sem «Tentar de 
   const falha = d.querySelector('.dossie-falha');
   assert.match(texto(falha), /^✕ Não foi possível montar o dossiê\. Nada foi alterado\. Tente de novo\./);
   assert.ok(por(falha, 'Tentar de novo')); const detalhes = por(falha, 'Detalhes'); assert.equal(falha.querySelector('.dossie-detalhes').hidden, true);
-  detalhes.click(); assert.equal(falha.querySelector('.dossie-detalhes').hidden, false); assert.match(texto(falha.querySelector('.dossie-detalhes')), /Falha interna/);
+  detalhes.click(); assert.equal(falha.querySelector('.dossie-detalhes').hidden, false); assert.match(texto(falha.querySelector('.dossie-detalhes')), /\(ref\. 0a1b2c3d\)/);
   assert.notEqual(m.de('dossie-gerar-interno')[0].dados.requisicao_id, m.de('dossie-gerar-interno')[1].dados.requisicao_id, 'outra tentativa é outra geração');
 });
 
@@ -128,12 +129,51 @@ test('o leitor baixa o que já foi gerado, mas não gera', async () => {
   assert.ok(por(d.querySelector('.dossie-geracao'), 'Baixar PDF'));
 });
 
-test('no modo local o nome é opcional e vai como autor', async () => {
+// QA da Sonda (1692831f): a tela dizia «Seu nome (opcional)» e o servidor recusava sem o nome (caderno.autoria), com «Tente de novo» e a causa em Detalhes.
+// O lado certo é o do servidor (CONTRATO_DOSSIE: no modo local o registro guarda o autor declarado): o nome é obrigatório e a falta aparece antes de pedir.
+test('no modo local «Seu nome» é obrigatório: sem ele nada vai ao servidor e o campo diz o que falta; com ele, vai como autor e fica lembrado', async () => {
   const m = abrir({modo: 'local', extras: {'dossie-gerar-interno': FX.gerar_interno}}); const d = await aberto(m);
-  const campo = d.querySelector('.dossie-campo'); assert.equal(campo.hidden, false); assert.match(texto(campo), /^Seu nome \(opcional\)/);
-  const entrada = campo.querySelector('input'); entrada.value = 'Ana Lima'; entrada.dispatchEvent(new m.janela.Event('change'));
+  const campo = d.querySelector('.dossie-campo'); assert.equal(campo.hidden, false);
+  assert.equal(texto(campo.querySelector('.dossie-rotulo')), 'Seu nome'); assert.doesNotMatch(texto(d), /opcional/);
+  const entrada = campo.querySelector('input'); assert.equal(entrada.value, ''); assert.equal(entrada.getAttribute('aria-required'), 'true');
+  por(d, 'Gerar').click(); await m.esperar(14);
+  assert.equal(m.de('dossie-gerar-interno').length, 0, 'sem o nome, nenhum pedido');
+  assert.equal(texto(campo.querySelector('.dossie-erro-campo')), '✕ Informe o seu nome.'); assert.equal(entrada.getAttribute('aria-invalid'), 'true');
+  assert.equal(d.querySelector('.dossie-falha'), null, 'nada de «Tente de novo»');
+  entrada.value = '   '; entrada.dispatchEvent(new m.janela.Event('input')); por(d, 'Gerar').click(); await m.esperar(14);
+  assert.equal(m.de('dossie-gerar-interno').length, 0, 'só espaços também não é nome');
+  entrada.value = 'Ana Lima'; entrada.dispatchEvent(new m.janela.Event('input')); entrada.dispatchEvent(new m.janela.Event('change'));
+  assert.equal(campo.querySelector('.dossie-erro-campo').hidden, true, 'a mensagem some quando a pessoa escreve');
   por(d, 'Gerar').click(); await m.esperar(14);
   assert.equal(m.de('dossie-gerar-interno')[0].dados.autor, 'Ana Lima');
+  assert.equal(m.janela.localStorage.getItem('vlado-autor'), 'Ana Lima');
+  assert.deepEqual(m.erros, []);
+});
+
+test('a recusa do servidor pelo nome mostra a frase dela, sem «Tente de novo» nem Detalhes, nas duas línguas', async () => {
+  for (const [idioma, frase] of [['pt', /^✕ Autor da geração: informe texto válido, até 120 caracteres\.$/], ['en', /^✕ Author of the generation: enter valid text, up to 120 characters\.$/]]) {
+    const m = abrir({modo: 'local', idioma, extras: {'dossie-gerar-interno': () => { throw Erro('Autor da geração: informe texto válido, até 120 caracteres.', 'dossie_autor_invalido'); }}});
+    const d = await aberto(m);
+    const entrada = d.querySelector('.dossie-campo input'); entrada.value = 'Ana Lima'; entrada.dispatchEvent(new m.janela.Event('input'));
+    por(d, idioma === 'pt' ? 'Gerar' : 'Generate').click(); await m.esperar(14);
+    assert.equal(m.de('dossie-gerar-interno').length, 1);
+    assert.match(texto(d.querySelector('.dossie-estado')), frase, idioma);
+    assert.equal(d.querySelector('.dossie-falha'), null, idioma); assert.equal(por(d, 'Tentar de novo'), undefined); assert.equal(por(d, 'Try again'), undefined);
+  }
+});
+
+test('com conta o campo do nome não aparece e o pedido não leva autor (o servidor usa o nome da conta)', async () => {
+  const m = abrir({extras: {'dossie-gerar-interno': FX.gerar_interno}}); const d = await aberto(m);
+  assert.equal(d.querySelector('.dossie-campo').hidden, true);
+  por(d, 'Gerar').click(); await m.esperar(14);
+  assert.equal(m.de('dossie-gerar-interno').length, 1); assert.equal('autor' in m.de('dossie-gerar-interno')[0].dados, false);
+});
+
+test('qualquer recusa com a frase do servidor (código desconhecido também) não vira «Tente de novo»', async () => {
+  const m = abrir({extras: {'dossie-gerar-interno': () => { throw Erro('O caderno está sendo salvo em outra janela. Tente novamente.', 'erro'); }}}); const d = await aberto(m);
+  por(d, 'Gerar').click(); await m.esperar(14);
+  assert.match(texto(d.querySelector('.dossie-estado')), /^✕ O caderno está sendo salvo em outra janela\. Tente novamente\.$/);
+  assert.equal(d.querySelector('.dossie-falha'), null);
 });
 
 test('geração retirada (um documento virou fonte protegida): sem downloads e com a explicação', async () => {

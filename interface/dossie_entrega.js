@@ -6,7 +6,7 @@
 (() => {
   const D = window.Dossie;
   if (!D) return;
-  const {t, no, botao, link, aviso, campo, entrada, area, campoAutor, falhaDe, plural, rid, pode, hash8} = D;
+  const {t, no, botao, link, aviso, campo, entrada, area, campoAutor, falhaDe, eRecusa, plural, rid, pode, hash8} = D;
 
   // "3 CPFs", "1 endereço": o que a tarja automática achou, por tipo
   function descrever(tipo, n) {
@@ -39,6 +39,8 @@
     let tarjas = null;
     const agir = async corpo => {
       estado.replaceChildren();
+      // modo local: a tarja grava quem decidiu; sem o nome o servidor recusa, então nada sai e o campo «Seu nome» (no alto do painel) mostra a falta
+      if (autor.conferir()) { estado.replaceChildren(aviso(t('Informe o seu nome.'), 'erro')); return false; }
       try {
         const base = {caso, requisicao_id: rid(), texto_id: textoId, ...corpo}; if (autor.valor()) base.autor = autor.valor();
         await api('dossie-tarja', base);
@@ -193,7 +195,9 @@
     let tentativa = null;
     async function pedir(repetir = null) {
       if (gerar.getAttribute('aria-disabled') === 'true') return;
-      if (quem.erro(quem.controle.value.trim() ? '' : t('Preencha este campo.'))) { quem.controle.focus?.(); return; }
+      const semNome = autor.conferir();   // modo local: o nome é obrigatório (o servidor recusa sem ele); a falta aparece no campo
+      if (quem.erro(quem.controle.value.trim() ? '' : t('Preencha este campo.'))) { if (!semNome) quem.controle.focus?.(); return; }
+      if (semNome) return;
       const requisicao = repetir?.rid || rid(); tentativa = {rid: requisicao};
       gerar.setAttribute('aria-disabled', 'true'); gerar.setAttribute('aria-busy', 'true'); gerar.textContent = t('Montando o dossiê…');
       c.aoOcupar(true); estado.replaceChildren(); resultado.replaceChildren();
@@ -211,7 +215,8 @@
       } catch (erro) {
         estado.replaceChildren();
         const codigo = erro?.result?.codigo;
-        if (!erro?.rede && !['dossie_original_mudou', 'dossie_limite_de_geracoes', 'dossie_entrega_nao_gerada', 'dossie_destinatario_invalido'].includes(codigo)) {
+        // a recusa por um dado do pedido diz a frase dela (repetir dá a mesma recusa); «Tente de novo» só para a falha interna e a queda de rede
+        if (!erro?.rede && !eRecusa(erro) && !['dossie_original_mudou', 'dossie_limite_de_geracoes', 'dossie_entrega_nao_gerada', 'dossie_destinatario_invalido'].includes(codigo)) {
           const bloco = no('div', undefined, 'dossie-falha'), detalhes = no('p', falhaDe(erro), 'small dossie-detalhes'); detalhes.hidden = true;
           bloco.append(aviso(t('Não foi possível montar o dossiê. Nada foi alterado. Tente de novo.'), 'erro'), Object.assign(no('div', undefined, 'dossie-acoes'), {}));
           bloco.lastChild.append(botao(t('Tentar de novo'), 'secondary', () => pedir(null)), link(t('Detalhes'), () => { detalhes.hidden = !detalhes.hidden; })); bloco.append(detalhes); estado.append(bloco);

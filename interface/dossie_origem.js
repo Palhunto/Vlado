@@ -82,6 +82,7 @@
       if (t0 === 'resposta_lai') erros.push(vazio(f.protocolo), vazio(f.respondido_em));
       if (t0 === 'remetente_institucional') erros.push(vazio(f.remetente));
       if (t0 === 'fonte_protegida' && !linhaCiente.hidden && !ciente.checked) { erroCiente.textContent = `✕ ${t('Confirme para marcar a fonte como protegida.')}`; erroCiente.hidden = false; erros.push(true); } else erroCiente.hidden = true;
+      erros.push(autor.conferir());   // modo local: o nome é obrigatório (o servidor recusa sem ele)
       if (erros.some(Boolean)) { form.querySelector('[aria-invalid="true"]')?.focus?.(); return; }
       const valor = c => c.controle.value.trim();
       const corpo = {caso, requisicao_id: (tentativa = tentativa || rid()), tipo: t0};

@@ -180,3 +180,13 @@ test('em inglês: botões, rótulos, erros de campo e o cartão', async () => {
   por(d, 'Record publication').click(); await v.esperar(4);
   assert.equal(texto([...d.querySelectorAll('.dossie-erro-campo')].find(e => !e.hidden)), '✕ Fill in this field.');
 });
+
+// QA da Sonda (1692831f): no modo local o servidor grava o autor declarado e recusa sem ele; a tela pede o nome antes de enviar.
+test('modo local: «Seu nome» é obrigatório para registrar a publicação; sem ele nada vai ao servidor', async () => {
+  const m = iniciar({modo: 'local', extras: {'publicacao-registrar': FX.publicacao_com_alteradas}}); const d = await abrirFormulario(m);
+  preencher(m, d, ENTRADA);
+  por(d, 'Registrar a publicação').click(); await m.esperar(6);
+  assert.equal(m.de('publicacao-registrar').length, 0); assert.equal(texto(campoPor(d, 'Seu nome').querySelector('.dossie-erro-campo')), '✕ Informe o seu nome.');
+  preencher(m, d, {'Seu nome': 'Ana Lima'}); por(d, 'Registrar a publicação').click(); await m.esperar(14);
+  assert.equal(m.de('publicacao-registrar')[0].dados.autor, 'Ana Lima');
+});

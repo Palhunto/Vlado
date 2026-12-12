@@ -5,7 +5,7 @@
 (() => {
   const D = window.Dossie;
   if (!D) return;
-  const {t, no, botao, link, aviso, hash8, linhaDeHash, campoAutor, falhaDe, dataHoraCurta} = D;
+  const {t, no, botao, link, aviso, hash8, linhaDeHash, campoAutor, falhaDe, eRecusa, dataHoraCurta} = D;
 
   // Uma geração em uma linha, com o que se baixa dela. `completa` põe também os SHA-256 do PDF e do pacote (a que acabou de ser gerada).
   function cartaoDaGeracao(caso, geracao, {completa = false} = {}) {
@@ -71,7 +71,8 @@
     function mostrarFalha(erro) {
       const codigo = erro?.result?.codigo;
       estado.replaceChildren();
-      if (codigo === 'dossie_original_mudou' || codigo === 'dossie_limite_de_geracoes') { estado.append(aviso(falhaDe(erro), 'erro')); return; }
+      // a recusa por um dado do pedido (o nome que falta, o original que mudou, o limite) diz a frase dela, nunca «Tente de novo»
+      if (eRecusa(erro) || codigo === 'dossie_original_mudou' || codigo === 'dossie_limite_de_geracoes') { estado.append(aviso(falhaDe(erro), 'erro')); return; }
       const bloco = no('div', undefined, 'dossie-falha');
       const detalhes = no('p', falhaDe(erro), 'small dossie-detalhes'); detalhes.hidden = true;
       bloco.append(aviso(t('Não foi possível montar o dossiê. Nada foi alterado. Tente de novo.'), 'erro'),
@@ -84,7 +85,7 @@
 
     async function pedir(repetir = null) {
       if (gerar.getAttribute('aria-disabled') === 'true') return;
-      if (autor.falta()) return;
+      if (autor.conferir()) return;   // modo local: sem o nome o servidor recusa; a falta aparece no campo e nada vai ao servidor
       const requisicao = repetir?.rid || c.rid();   // a mesma tentativa devolve a mesma geração: «Tentar de novo» depois de uma queda de rede a repete
       tentativa = {rid: requisicao};
       gerar.setAttribute('aria-disabled', 'true'); gerar.setAttribute('aria-busy', 'true'); gerar.textContent = t('Montando o dossiê…');

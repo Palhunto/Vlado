@@ -268,6 +268,31 @@ class ListaERotasTest(Gerar):
         g = dossies.gerar_interno(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'Repórter Local', 'texto_id': self.record['id']}, None, AGORA)
         self.assertEqual(g['gerado_por'], 'Repórter Local')
 
+    def arquivos(self):
+        return sorted(p.as_posix() for p in (self.root / 'casos').rglob('*') if p.is_file())
+
+    def test_no_modo_local_sem_o_nome_a_geracao_e_recusada_com_a_frase_propria_e_nada_e_gravado(self):
+        # QA da Sonda (1692831f): a tela dizia «Seu nome (opcional)» e o servidor recusava. O lado certo é o do servidor (CONTRATO_DOSSIE: no modo
+        # local o registro guarda o autor declarado; a geração diz «por X»): sem conta, o nome é obrigatório nas duas versões, a recusa tem código
+        # próprio (a tela a mostra e não diz «tente de novo») e nada é gravado, nem com nome em branco.
+        antes = self.arquivos()
+        for operacao, extra in (('dossie-gerar-interno', {}), ('dossie-gerar-entrega', {'destinatario': 'Marina Costa, advogada'})):
+            for autor in ({}, {'autor': ''}, {'autor': '   '}, {'autor': None}):
+                with self.subTest(operacao=operacao, autor=autor):
+                    corpo = {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'texto_id': self.record['id'], **extra, **autor}
+                    with self.assertRaises(ValueError) as recusa:
+                        rotas_dossie.executar(self.root, operacao, corpo, None)
+                    self.assertEqual(str(recusa.exception), 'Autor da geração: informe texto válido, até 120 caracteres.')
+                    self.assertEqual(__import__('erros').codigo_de(str(recusa.exception)), ('dossie_autor_invalido', {}))
+        self.assertEqual(self.arquivos(), antes, 'a recusa não grava nada')
+        self.assertEqual(dossies.listar(self.root, 'alpha')['total'], 0)
+
+    def test_com_conta_o_autor_vem_da_conta_sem_campo_nenhum(self):
+        # o modo com contas: o navegador não manda nome (a tela esconde o campo) e a geração sai com o nome da conta
+        g = rotas_dossie.executar(self.root, 'dossie-gerar-interno', {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'texto_id': self.record['id']}, CONTA)
+        self.assertEqual(g['gerado_por'], CONTA['nome'])
+        self.assertEqual(dossies.listar(self.root, 'alpha')['geracoes'][0]['gerado_por'], CONTA['nome'])
+
 
 class TamanhoDoPacoteTest(Gerar):
     """C2 da segunda passada da Tranca: o pacote que passaria do limite é recusado pelo tamanho no disco (``stat``), antes de ler ou de calcular o

@@ -71,6 +71,7 @@
       if (s === 'sem_resposta') erros.push(vazio(f.semResposta)); else f.semResposta.erro('');
       if (f.data.controle.value && s === 'respondeu' && f.recebida.controle.value && f.recebida.controle.value < f.data.controle.value) erros.push(f.recebida.erro(t('A resposta não pode ter chegado antes do contato.')));
       if (f.data.controle.value && s === 'sem_resposta' && f.semResposta.controle.value && f.semResposta.controle.value < f.data.controle.value) erros.push(f.semResposta.erro(t('Esta data não pode ser antes do contato.')));
+      erros.push(autor.conferir());   // modo local: o nome é obrigatório (o servidor recusa sem ele)
       if (erros.some(Boolean)) { form.querySelector('[aria-invalid="true"]')?.focus?.(); return; }
       const contatado = {data: f.data.controle.value, hora: f.hora.controle.value, fuso: f.fuso.controle.value};
       const nova = s === 'respondeu' ? {forma: f.forma.controle.value, texto: f.texto.controle.value.trim(), recebida_em: f.recebida.controle.value} : null;

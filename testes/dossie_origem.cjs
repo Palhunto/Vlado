@@ -124,3 +124,14 @@ test('em inglês: rótulos, tipos e a frase da origem não registrada', async ()
   const tipos = [...campoPor(e, 'Source type').querySelectorAll('option')].map(o => texto(o)); assert.deepEqual(tipos, ['Download (URL)', 'FOI response (reference)', 'Institutional sender', 'Protected source']);
   const r = iniciar({idioma: 'en', lista: FX.origem_listar_registradas}); assert.match(texto(await campo(r, {id: 'D002'})), /^Source: FOI response \(reference\) · reference 00000\.000123\/2026-01 · answered on 10\/11\/2026 Correct the source$/);
 });
+
+// QA da Sonda (1692831f): no modo local o servidor grava o autor declarado e recusa sem ele; a tela pede o nome antes de enviar.
+test('modo local: «Seu nome» é obrigatório para salvar a origem; sem ele nada vai ao servidor', async () => {
+  const m = iniciar({modo: 'local', extras: {'origem-registrar': FX.origem_download}}); const e = await campo(m, {id: 'D001'});
+  por(e, 'Registrar a origem').click(); await m.esperar(4);
+  digitar(m, campoPor(e, 'Endereço de onde foi baixado'), 'https://tce.example/doc/9'); digitar(m, campoPor(e, 'Data do download'), '2026-11-25'); digitar(m, campoPor(e, 'Hora do download'), '10:00');
+  por(e, 'Salvar a origem').click(); await m.esperar(6);
+  assert.equal(m.de('origem-registrar').length, 0); assert.equal(texto(campoPor(e, 'Seu nome').querySelector('.dossie-erro-campo')), '✕ Informe o seu nome.');
+  digitar(m, campoPor(e, 'Seu nome'), 'Ana Lima'); por(e, 'Salvar a origem').click(); await m.esperar(10);
+  assert.equal(m.de('origem-registrar')[0].dados.autor, 'Ana Lima');
+});
