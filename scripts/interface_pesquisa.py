@@ -1089,7 +1089,10 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
             # A ValueError is the route's message to the person; anything else may carry a path of the server: a
             # fixed sentence with a reference, for every role (falha_interna; the Tranca's (ii)).
             mensagem = str(exc) if isinstance(exc, ValueError) else falha_interna(operation, exc)
-            self._json(400, {'estado': 'erro', 'erro': mensagem}, exc)
+            # The damaged conversations of the case the person is deleting from, by id, for the screen to say which to open
+            # (apagamento.ConversaIlegivel; only the dono reaches those routes). Ids only: no path, nor how each was told.
+            quais = exc.conversas if isinstance(exc, apagamento.ConversaIlegivel) else None
+            self._json(400, {'estado': 'erro', 'erro': mensagem, **({'conversas': quais} if quais else {})}, exc)
 
     def _recusado(self, recusa, principal, pagina=False):
         """Answer a refusal of the gate. The real reason goes to the audit log only (`acesso_negado`, with

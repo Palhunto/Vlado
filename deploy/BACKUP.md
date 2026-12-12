@@ -395,6 +395,71 @@ tiver certeza de que ninguém está usando e o endereço aponta para outro lugar
 Perda máxima esperada: o que foi gravado desde o último backup (até 24 h). Para reduzir, rode `rodada` à mão antes de
 uma atualização e depois de um cadastro grande.
 
+## Conversa danificada por uma queda e sem ponto salvo: como tirá-la do caminho
+
+Uma queda de energia pode devolver `conversas/<id>/conversa.json` vazio, só com bytes zero ou cortado. A Mesa então lê a
+conversa da cópia de fecho, `conversas/<id>/conversa.fecho.json` (gravada a cada ponto salvo e, numa conversa nova, logo
+depois da primeira gravação), e a regrava quando alguém a abre. **Este roteiro é só para a conversa que ficou sem essa
+saída**: o `conversa.json` não se lê, e a cópia de fecho não existe, não se lê ou não traz o `id` da pasta. É raro (uma
+conversa criada numa versão anterior, que ainda não tinha tido um ponto salvo; uma cópia que se perdeu), e a Mesa não a
+conserta sozinha: sem ler a conversa, não sabe quais análises são dela.
+
+**Como se reconhece.** Na lista da apuração, a equipe vê a conversa sem título e sem rodadas (um convidado não a vê), e
+ela não abre: "Esta conversa foi danificada por uma queda de energia e não tem um ponto salvo legível." Enquanto a pasta
+dela estiver em `conversas/`:
+
+- uma conversa ou uma rodada dessa apuração não vai para a lixeira: "Uma conversa desta apuração está danificada e sem
+  ponto salvo legível; nada foi alterado.". **A apuração inteira vai**, e a conversa danificada vai com ela;
+- o apagamento definitivo de uma conversa ou de uma rodada dessa apuração é recusado: "Nada foi apagado: uma conversa
+  desta apuração não se lê...". **O da apuração inteira não é recusado, e leva a conversa danificada junto.** O das
+  outras apurações segue normal;
+- a exportação dos dados de quem alcança essa apuração sai marcada como incompleta nos itens criados;
+- cada backup guarda o arquivo como está e avisa de um "arquivo que não passa na própria validação, guardado assim mesmo".
+
+A Mesa sabe de qual apuração a conversa é pelo índice: `conversas/.por_caso/<apuração>/<id>`, um arquivo vazio feito quando
+a conversa é criada. **Sem essa marca, ninguém sabe de qual é**: a conversa não aparece em lista nenhuma, e todo apagamento
+definitivo, de qualquer apuração, é recusado ("Nada foi apagado: há uma conversa gravada que não se lê...").
+
+O id está no registro do servidor: `Conversa <id> ilegível na lista`, a cada vez que alguém abre a lista da apuração, e
+`Apagamento definitivo recusado: conversas/<id>`, a cada recusa.
+
+**Se a redação vai apagar a apuração inteira, este roteiro não é preciso**, desde que a marca do índice exista: pela Mesa,
+ela manda a apuração para a lixeira e a apaga definitivamente, e a conversa danificada sai junto. O registro do servidor
+guarda a linha `Apagamento definitivo <item>: a conversa <id> não se lia e saiu com a apuração inteira`. O roteiro é para a
+apuração que fica, e para a conversa sem marca.
+
+Resolver é à mão, com a Mesa parada. **Nada é apagado: a pasta sai do caminho e fica guardada.**
+
+1. **Pare a Mesa e o backup.**
+2. **Confira que é este o caso.** Em `conversas/<id>/`, o `conversa.json` está vazio, só com zeros ou cortado, e o
+   `conversa.fecho.json` não existe ou está do mesmo jeito. **Se o `conversa.fecho.json` abre e traz o `id` da pasta, pare
+   aqui: não é este roteiro.** Suba a Mesa e abra a conversa (se ela estiver na lixeira, restaure antes): ela volta do
+   último ponto salvo.
+3. **Anote de qual apuração ela é**: o nome da pasta de `conversas/.por_caso/` que tem um arquivo com o id da conversa. Sem
+   essa marca, a apuração não se sabe por aqui.
+4. **Mova a pasta `conversas/<id>/` inteira para fora das pastas de dados**: um lugar que a Mesa não monta e que o backup
+   não copia, com um nome que diga o que é e de quando (por exemplo, `conversa-danificada-<id>-<data>/`). **Mover, e nunca
+   apagar.** Se o destino fica em outro disco ou volume, mover é copiar e depois remover: confira a cópia (os mesmos
+   arquivos, os mesmos tamanhos) antes de remover a de origem. O `eventos.jsonl` dessa pasta é a conversa (as perguntas e
+   as respostas): **é dado da redação, sob o mesmo sigilo, esteja onde estiver.**
+5. **Não mexa na marca do índice** (`conversas/.por_caso/<apuração>/<id>`): a Mesa não lê a marca de uma conversa que não
+   existe mais, e ela guarda a resposta do passo 3.
+6. **Suba a Mesa.** A conversa não está mais na lista. As conversas e as rodadas dessa apuração voltam a ir para a lixeira
+   e a ser apagadas definitivamente, e a exportação deixa de sair incompleta por causa dela.
+
+**O que fica, e de quem é a decisão:**
+
+- **As análises dessa conversa continuam na apuração**, em `execucoes/<apuração>/`. Na tela de gerenciar elas aparecem como
+  análises avulsas, e a redação as guarda ou apaga pela Mesa.
+- **Se a conversa estava na lixeira, o item dela continua lá.** Apagado definitivamente pela Mesa, ele leva as rodadas que
+  registrou quando foi para a lixeira; a pasta movida, não.
+- **A conversa não volta sozinha, e este roteiro não a recupera.** O que se lê dela está no `eventos.jsonl` da pasta
+  movida. Trazer o `conversa.json` de um backup anterior à queda é outro caminho, que este roteiro não cobre.
+- **A pasta movida saiu do backup e do alcance da Mesa.** Diga à redação que ela existe e onde está. Quando a redação
+  apagar definitivamente a conversa ou a apuração, ou pedir, **apague também a pasta movida, à mão**: o apagamento da Mesa
+  não a alcança mais. Os backups feitos antes de movê-la continuam com ela até a retenção vencer.
+- **Para devolver**: com a Mesa parada, a pasta volta para `conversas/<id>/`.
+
 ## Limitações conhecidas (declaradas, sem mudança de código)
 
 São riscos pequenos, medidos ou raciocinados na revisão da fase 2, que ficam como estão por ora. Cada um diz o que

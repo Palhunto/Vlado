@@ -2,22 +2,28 @@
 
 A Mesa lia as conversas com glob e pulava a que não abria: com A e B usando R002, apagar A com a B ilegível levava a R002 da
 B; e apagar a apuração deixava a B no disco. Sem ler não se sabe de que apuração a conversa é: recusa em todas.
-Dados sintéticos; sem rede."""
+A exceção (``FechoTest``): a conversa danificada por uma queda, de que a cópia de fecho ou o índice por apuração dizem a
+apuração. Dados sintéticos; sem rede."""
 import contextlib
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import sys
+import tempfile
+import threading
 import unittest
 from unittest import mock
 
 TESTES = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTES.parent / 'scripts'))
-from agente_fluxo_fixture import aguardar_fim, completar, esperar, PRAZO_DA_PREPARACAO_S  # noqa: E402
-from comum import escrever_json, ler_json  # noqa: E402
+from agente_fluxo_fixture import aguardar_fim, completar, encerrar_gerenciador, esperar, PRAZO_DA_PREPARACAO_S  # noqa: E402
+from comum import copia_de_fecho, escrever_json, ler_json  # noqa: E402
 from fixture_achados import Ambiente  # noqa: E402
 import test_codex_integracao as fixture  # noqa: E402
 import apagamento  # noqa: E402
+import backup  # noqa: E402
 import codex_apuracao  # noqa: E402
 import erros  # noqa: E402
 import lixeira  # noqa: E402
@@ -249,6 +255,340 @@ class RecusaTest(Base):
         self.assertIn('    conversa_ilegivel: "', (TESTES.parent / 'interface/i18n_en.js').read_text(encoding='utf-8'))
 
 
+class FechoTest(Base):
+    """O apagamento lê a conversa danificada pelo que a Mesa guarda à parte dela (J1 da Coruja na 896375d). Depois de uma queda
+    de energia com perguntas em curso, cada conversa zerada recusava o apagamento de qualquer apuração até alguém abri-la; e,
+    com a que não tem cópia de fecho, para sempre. A cópia de fecho, ou o índice por apuração, dizem de qual apuração ela é:
+    a de outra apuração não impede nada (a), a da mesma sai com a apuração inteira (b) e ainda recusa a conversa e a rodada
+    (c, P71 (a)); sem cópia que diga, vale o índice (d). Leitura pura: nada é regravado."""
+    C = 'c' * 32
+    # What the Mesa itself reads from the closing copy (codex_apuracao.ler_conversa): what is not JSON, or does not say its id.
+    DANOS = (b'', b'\0' * 80, b' \n', b'{', b'{"id": "', b'\xff\xfe', b'[]', b'null', b'"texto"', b'3', b'{}', b'{"caso": null}',
+             b'{"caso": 3, "id": "x"}')
+
+    def fecho(self, identificador, caso='alpha', rodadas=(), **mudanca):
+        """The closing copy, as the Mesa writes it: the whole conversa.json of the last closing point."""
+        copia = copia_de_fecho(self.root / f'conversas/{identificador}/conversa.json')
+        escrever_json(copia, {'id': identificador, 'caso': caso, 'titulo': 'Sintética', 'rodadas': list(rodadas), **mudanca})
+        return copia
+
+    def marca(self, identificador, caso='alpha'):
+        """The mark the Mesa makes in the index by case when the conversation is created: an empty file."""
+        marca = self.root / 'conversas' / apagamento.INDICE_POR_CASO / caso / identificador
+        marca.parent.mkdir(parents=True, exist_ok=True)
+        marca.touch()
+        return marca
+
+    def danificar(self, identificador, conteudo=b'\0' * 80):
+        (self.root / f'conversas/{identificador}/conversa.json').write_bytes(conteudo)
+
+    def da(self, identificador):
+        """The files of one conversation, and its marks: what a pure reading leaves as it was."""
+        return {nome: conteudo for nome, conteudo in self.tudo().items() if identificador in nome}
+
+    def assert_recusa_como_antes(self, tipos=('rodada', 'conversa', 'caso')):
+        for tipo in tipos:
+            with self.subTest(tipo=tipo):
+                antes = self.tudo()
+                with self.assertLogs('vlado.apagamento', 'WARNING'):
+                    with self.assertRaises(apagamento.ConversaIlegivel) as recusa:
+                        apagamento.alcance(self.root, self.itens[tipo]['id'])
+                    with self.assertRaises(apagamento.ConversaIlegivel):
+                        apagamento.apagar(self.root, self.itens[tipo]['id'], self.tokens[tipo], quem='admin')
+                self.assertEqual(erros.codigo_de(str(recusa.exception))[0], 'conversa_ilegivel')
+                self.assertEqual(recusa.exception.conversas, [], 'de quem é não se sabe: nenhum id para a tela')
+                self.assertEqual(self.tudo(), antes, 'nada apagado, movido nem regravado')
+
+    def test_a_danificada_de_outra_apuracao_pela_copia_de_fecho_nao_recusa_mais(self):
+        self.conversa(self.C, ['R001'], caso='beta')
+        self.fecho(self.C, 'beta', ['R001'])
+        for dano in self.DANOS:
+            self.danificar(self.C, dano)
+            antes = self.tudo()
+            for tipo, item in self.itens.items():
+                with self.subTest(dano=dano[:24], tipo=tipo), self.assertNoLogs('vlado.apagamento', 'WARNING'):
+                    self.assertEqual(apagamento.alcance(self.root, item['id'])['confirmacao'], self.tokens[tipo])
+            self.assertEqual(self.tudo(), antes, 'leitura pura: nada regravado nem renomeado')
+        # ...and the deletion goes on as with every conversation readable: what another one uses is preserved
+        da_outra = self.da(self.C)
+        apagamento.apagar(self.root, self.itens['conversa']['id'], self.tokens['conversa'], quem='admin')
+        self.assertFalse((self.root / 'execucoes/alpha/R001').exists())
+        self.assertTrue((self.root / 'execucoes/alpha/R002/sintetico.txt').exists())
+        self.assertEqual(self.da(self.C), da_outra, 'a danificada da outra apuração fica como estava')
+
+    def test_sem_copia_de_fecho_o_indice_por_apuracao_diz_de_qual_e(self):
+        self.conversa(self.C, ['R001'], caso='beta')
+        marca = self.marca(self.C, 'beta')
+        (marca.parent.parent / '.completo').touch()  # the Mesa's own mark in that folder: not a case
+        for dano in self.DANOS:
+            self.danificar(self.C, dano)
+            antes = self.tudo()
+            for tipo, item in self.itens.items():
+                with self.subTest(dano=dano[:24], tipo=tipo), self.assertNoLogs('vlado.apagamento', 'WARNING'):
+                    self.assertEqual(apagamento.alcance(self.root, item['id'])['confirmacao'], self.tokens[tipo])
+            self.assertEqual(self.tudo(), antes)
+        marca.unlink()  # nobody says whose it is: refused as before, by the same sentence
+        self.assert_recusa_como_antes()
+
+    def sai_com_a_apuracao(self, fonte):
+        self.fecho(B, rodadas=['R003']) if fonte == 'fecho' else self.marca(B)
+        self.danificar(B)
+        alcance = apagamento.alcance(self.root, self.itens['caso']['id'])
+        self.assertEqual(alcance['conversas'], [A, B])
+        self.assertIn(f'conversas/{B}', alcance['raizes'])
+        self.assertEqual(alcance['_danificadas'], {B: fonte})
+        self.assertNotIn('_danificadas', apagamento.alcance_publico(self.root, self.itens['caso']['id']))
+        with self.assertLogs('vlado.apagamento', 'WARNING') as aviso:
+            apagamento.apagar(self.root, self.itens['caso']['id'], alcance['confirmacao'], quem='admin')
+        self.assertEqual([linha.split(':', 2)[2].strip() for linha in aviso.output], [
+            f"Apagamento definitivo {self.itens['caso']['id']}: a conversa {B} não se lia e saiu com a apuração inteira (é dela "
+            f'pelo {fonte}).'])
+        for resto in ('casos/alpha', 'execucoes/alpha', f'conversas/{A}', f'conversas/{B}'):
+            self.assertFalse((self.root / resto).exists(), resto)
+        registro = json.loads((self.root / apagamento.REGISTRO_APAGAMENTOS).read_text(encoding='utf-8').splitlines()[-1])
+        self.assertEqual(registro['conversas'], [A, B], 'o registro do apagamento diz as duas')
+
+    def test_a_danificada_da_mesma_apuracao_sai_com_a_apuracao_inteira_pela_copia_de_fecho(self):
+        self.sai_com_a_apuracao('fecho')
+
+    def test_a_danificada_da_mesma_apuracao_sai_com_a_apuracao_inteira_pelo_indice(self):
+        self.sai_com_a_apuracao('índice')
+
+    def test_a_danificada_da_mesma_apuracao_ainda_recusa_a_conversa_e_a_rodada(self):
+        """P71 (a): quais rodadas ela usa está no arquivo que não se lê. A cópia pode estar um ponto atrás: aqui ela diz só
+        R003, e a conversa usa também a R002, que sairia com a conversa A se a lista da cópia valesse."""
+        copia = self.fecho(B, rodadas=['R003'])
+        for fonte in ('fecho', 'índice'):
+            if fonte == 'índice':
+                copia.unlink()
+                self.marca(B)
+            for dano in (b'', b'\0' * 80, b'{'):
+                self.danificar(B, dano)
+                for tipo in ('conversa', 'rodada'):
+                    with self.subTest(fonte=fonte, dano=dano[:8], tipo=tipo):
+                        antes = self.tudo()
+                        with self.assertLogs('vlado.apagamento', 'WARNING') as aviso:
+                            with self.assertRaises(apagamento.ConversaIlegivel) as recusa:
+                                apagamento.alcance(self.root, self.itens[tipo]['id'])
+                            with self.assertRaises(apagamento.ConversaIlegivel):
+                                apagamento.apagar(self.root, self.itens[tipo]['id'], self.tokens[tipo], quem='admin')
+                        self.assertEqual(str(recusa.exception), apagamento.POR_RECUPERAR)
+                        self.assertEqual(erros.codigo_de(str(recusa.exception)), ('conversa_por_recuperar', {}))
+                        self.assertEqual(self.tudo(), antes, 'nada apagado, movido nem regravado')
+                        self.assertTrue((self.root / 'execucoes/alpha/R002/sintetico.txt').exists())
+                        self.assertNotIn(B, str(recusa.exception), 'a frase não diz qual é')
+                        self.assertEqual(recusa.exception.conversas, [B], 'o id vai à parte, para a tela')
+                        self.assertIn(f'conversas/{B} (pelo {fonte}) não se lê (é desta apuração, e as rodadas que usa não se '
+                                      'sabem)', '\n'.join(aviso.output))
+
+    def test_a_recusa_nomeia_no_registro_ate_tres_e_conta_o_resto(self):
+        outras = [letra * 32 for letra in 'cdef']
+        for conversa in outras:
+            self.conversa(conversa, [])
+            self.fecho(conversa)
+            self.danificar(conversa)
+        with self.assertLogs('vlado.apagamento', 'WARNING') as aviso, self.assertRaises(apagamento.ConversaIlegivel) as recusa:
+            apagamento.alcance(self.root, self.itens['rodada']['id'])
+        self.assertEqual(recusa.exception.conversas, outras[:apagamento.NOMEADOS], 'para a tela, as mesmas que o registro nomeia')
+        linha, = aviso.output
+        self.assertIn(', '.join(f'conversas/{c} (pelo fecho)' for c in outras[:apagamento.NOMEADOS]) + ' e mais 1 não se lê', linha)
+        self.assertNotIn(outras[-1], linha)
+
+    def test_pela_mesa_a_recusa_leva_os_ids_das_conversas_desta_apuracao_e_nenhum_caminho(self):
+        """Pedido da Lume sobre a 2340b95, decidido pelo Maestro: a tela diz qual conversa abrir. A resposta 400 das duas rotas
+        leva ``conversas``, os ids das conversas DESTA apuração que não se leem (até ``NOMEADOS``). A de outra apuração não
+        entra, e nada na resposta traz caminho nem de onde se soube (cópia ou índice): isso segue só no registro do servidor."""
+        import http.client
+        from interface_pesquisa import Servidor
+        desta = [letra * 32 for letra in 'cdef']
+        for conversa in desta:
+            self.conversa(conversa, [])
+            self.fecho(conversa)
+            self.danificar(conversa)
+        outra = '9' * 32
+        self.conversa(outra, [], caso='beta')
+        self.fecho(outra, 'beta')
+        self.danificar(outra)
+        servidor = Servidor(('127.0.0.1', 0), self.root)
+        thread = threading.Thread(target=servidor.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(lambda: (servidor.shutdown(), servidor.server_close(), thread.join(3)))
+
+        def post(operacao, dados):
+            con = http.client.HTTPConnection('127.0.0.1', servidor.server_port, timeout=60)
+            try:
+                con.request('POST', '/api/' + operacao, json.dumps(dados),
+                            {'Content-Type': 'application/json', 'Origin': servidor.origin, 'X-Session-Token': servidor.token})
+                resposta = con.getresponse()
+                return resposta.status, json.loads(resposta.read() or b'{}')
+            finally:
+                con.close()
+        item = self.itens['rodada']
+        pedidos = (('lixeira-alcance', {'item': item['id']}),
+                   ('lixeira-apagar', {'item': item['id'], 'confirmacao': self.tokens['rodada'], 'nome': item['titulo']}))
+        for operacao, dados in pedidos:
+            with self.subTest(operacao=operacao):
+                antes = self.tudo()
+                with self.assertLogs('vlado.apagamento', 'WARNING') as aviso:
+                    status, recusa = post(operacao, dados)
+                self.assertEqual((status, recusa.get('codigo'), recusa.get('erro')),
+                                 (400, 'conversa_por_recuperar', apagamento.POR_RECUPERAR))
+                self.assertEqual(recusa['conversas'], desta[:apagamento.NOMEADOS])
+                self.assertEqual(set(recusa), {'estado', 'erro', 'codigo', 'conversas'})
+                texto = json.dumps(recusa, ensure_ascii=False)
+                for proibido in (outra, desta[-1], 'conversas/', str(self.root), self.root.as_posix(), self.root.name, 'fecho',
+                                 'índice', apagamento.INDICE_POR_CASO):
+                    self.assertNotIn(proibido, texto)
+                # the server's log goes on as it was: the path, and how each one was told
+                self.assertIn(', '.join(f'conversas/{c} (pelo fecho)' for c in desta[:apagamento.NOMEADOS]) + ' e mais 1 não se lê',
+                              '\n'.join(aviso.output))
+                self.assertEqual(self.tudo(), antes, 'nada apagado, movido nem regravado')
+        # The one nobody can say whose it is: the refusal of before, and no id in the answer (it may be of another newsroom)
+        self.conversa('8' * 32, [], caso='beta')
+        self.danificar('8' * 32)
+        for operacao, dados in pedidos:
+            with self.subTest(operacao=operacao, de_quem='ninguém sabe'):
+                with self.assertLogs('vlado.apagamento', 'WARNING'):
+                    status, recusa = post(operacao, dados)
+                self.assertEqual((status, recusa.get('codigo')), (400, 'conversa_ilegivel'))
+                self.assertEqual(set(recusa), {'estado', 'erro', 'codigo'})
+                self.assertNotIn('8' * 32, json.dumps(recusa, ensure_ascii=False))
+
+    def test_a_que_nao_se_consegue_ler_recusa_como_antes_mesmo_com_copia_e_indice(self):
+        """Não ler (arquivo em uso, disco) não é dano: o arquivo pode abrir daqui a pouco, e a recusa manda tentar de novo."""
+        self.conversa(self.C, ['R001'], caso='beta')
+        for conversa, caso in ((B, 'alpha'), (self.C, 'beta')):
+            self.fecho(conversa, caso)
+            self.marca(conversa, caso)
+        self.tokens = {tipo: apagamento.alcance(self.root, item['id'])['confirmacao'] for tipo, item in self.itens.items()}
+        for conversa in (B, self.C):
+            for erro in (PermissionError(13, 'Permission denied'), OSError(5, 'Input/output error'),
+                         FileNotFoundError(2, 'No such file'), NotADirectoryError(20, 'Not a directory')):
+                with self.subTest(conversa=conversa[0], erro=type(erro).__name__):
+                    with self.lendo(erro, self.root / f'conversas/{conversa}/conversa.json'):
+                        self.assert_recusa_como_antes()
+
+    def test_o_arquivo_que_a_mesa_tem_por_bom_nao_e_lido_da_copia(self):
+        """Com o próprio id, a Mesa abre o arquivo como está e nunca lê a cópia: abrir não recupera nada. Rodadas ou apuração
+        fora do formato não são o que uma queda deixa, e a recusa é a de antes."""
+        self.conversa(self.C, ['R001'], caso='beta')
+        for conversa, caso in ((B, 'alpha'), (self.C, 'beta')):
+            self.fecho(conversa, caso)
+            self.marca(conversa, caso)
+            caminho = self.root / f'conversas/{conversa}/conversa.json'
+            bom = caminho.read_bytes()
+            for mudanca in ({'rodadas': 3}, {'rodadas': ['r002']}, {'rodadas': None}, {'rodadas': 'R002'}, {'caso': 'ALPHA'},
+                            {'caso': 3}, {'caso': None}):
+                with self.subTest(conversa=conversa[0], mudanca=mudanca):
+                    escrever_json(caminho, {'id': conversa, 'caso': caso, 'titulo': 'Sintética', 'rodadas': ['R002'], **mudanca})
+                    self.assert_recusa_como_antes(('rodada', 'conversa', 'caso') if 'rodadas' in mudanca else ('caso',))
+            with self.subTest(conversa=conversa[0], mudanca='sem rodadas'):
+                escrever_json(caminho, {'id': conversa, 'caso': caso})
+                self.assert_recusa_como_antes(('caso',))
+            caminho.write_bytes(bom)
+
+    def test_a_copia_que_nao_diz_de_quem_e_nao_vale_e_o_indice_responde(self):
+        self.conversa(self.C, ['R001'], caso='beta')
+        self.danificar(self.C)
+        copia = copia_de_fecho(self.root / f'conversas/{self.C}/conversa.json')
+        ruins = [b'', b'\0' * 40, b'{', b'\xff\xfe', b'[]', b'null', b'3', b'{}'] + [json.dumps(c).encode() for c in (
+            {'id': A, 'caso': 'beta', 'rodadas': []}, {'id': self.C}, {'id': self.C, 'caso': 'BETA!'}, {'id': self.C, 'caso': 3},
+            {'id': self.C, 'caso': None}, {'id': self.C, 'caso': ['beta']}, {'caso': 'beta'}, [self.C, 'beta'])]
+        for conteudo in ruins:
+            copia.write_bytes(conteudo)
+            with self.subTest('sem índice', copia=conteudo[:48]):
+                self.assert_recusa_como_antes(('caso',) if conteudo != ruins[0] else ('rodada', 'conversa', 'caso'))
+        self.marca(self.C, 'beta')
+        for conteudo in ruins:
+            copia.write_bytes(conteudo)
+            with self.subTest('com índice', copia=conteudo[:48]), self.assertNoLogs('vlado.apagamento', 'WARNING'):
+                self.assertEqual(apagamento.alcance(self.root, self.itens['caso']['id'])['confirmacao'], self.tokens['caso'])
+        # ...and the copy that cannot be read at all (in use, a bad disk): the index answers too
+        escrever_json(copia, {'id': self.C, 'caso': 'alpha', 'rodadas': []})
+        for erro in (PermissionError(13, 'Permission denied'), OSError(5, 'Input/output error'), RecursionError()):
+            with self.subTest(erro=type(erro).__name__), self.lendo(erro, copia):
+                self.assertEqual(apagamento.alcance(self.root, self.itens['caso']['id'])['confirmacao'], self.tokens['caso'])
+
+    def test_a_copia_de_fecho_vale_antes_do_indice(self):
+        """Como na Mesa, que lê a conversa da cópia e não olha o índice: a apuração é a que a cópia diz."""
+        self.conversa(self.C, [], caso='beta')
+        self.danificar(self.C)
+        copia = self.fecho(self.C, 'beta')
+        self.marca(self.C, 'alpha')
+        self.assertEqual(apagamento.alcance(self.root, self.itens['conversa']['id'])['confirmacao'], self.tokens['conversa'])
+        escrever_json(copia, {'id': self.C, 'caso': 'alpha', 'rodadas': []})
+        (self.root / 'conversas' / apagamento.INDICE_POR_CASO / 'alpha' / self.C).unlink()
+        self.marca(self.C, 'beta')
+        with self.assertLogs('vlado.apagamento', 'WARNING') as aviso, self.assertRaises(apagamento.ConversaIlegivel) as recusa:
+            apagamento.alcance(self.root, self.itens['conversa']['id'])
+        self.assertEqual(str(recusa.exception), apagamento.POR_RECUPERAR)
+        self.assertIn(f'conversas/{self.C} (pelo fecho)', '\n'.join(aviso.output))
+
+    def test_o_indice_que_diz_duas_apuracoes_ou_nao_se_ve_nao_diz_nada(self):
+        self.conversa(self.C, ['R001'], caso='beta')
+        self.danificar(self.C)
+        marca, outra = self.marca(self.C, 'beta'), self.marca(self.C, 'gama')
+        indice = (self.root / 'conversas' / apagamento.INDICE_POR_CASO).resolve()
+        with self.subTest('duas apurações'):
+            self.assert_recusa_como_antes()
+        outra.unlink()
+        self.assertEqual(apagamento.alcance(self.root, self.itens['caso']['id'])['confirmacao'], self.tokens['caso'])  # control
+        with self.subTest('uma pasta com o nome da conversa não é marca'):
+            marca.unlink()
+            marca.mkdir()
+            self.assert_recusa_como_antes()
+            marca.rmdir()
+            marca.touch()
+        with self.subTest('a marca em pasta que não tem nome de apuração'):
+            marca.unlink()
+            fora = indice / 'BETA!' / self.C
+            fora.parent.mkdir()
+            fora.touch()
+            self.assert_recusa_como_antes()
+            fora.unlink()
+            fora.parent.rmdir()
+            marca.touch()
+        scandir, lstat = os.scandir, os.lstat
+
+        def sem_listar(caminho='.'):
+            if Path(caminho) == indice:
+                raise PermissionError(13, 'Permission denied')
+            return scandir(caminho)
+
+        def sem_ver(caminho, *a, **k):
+            if Path(caminho) == indice / 'beta' / self.C:
+                raise PermissionError(13, 'Permission denied')
+            return lstat(caminho, *a, **k)
+        for nome, remendo in (('o índice que não se lista', mock.patch.object(apagamento.os, 'scandir', sem_listar)),
+                              ('a marca que não se vê', mock.patch.object(apagamento.os, 'lstat', sem_ver))):
+            for tipo, item in self.itens.items():
+                with self.subTest(nome, tipo=tipo), self.assertLogs('vlado.apagamento', 'WARNING'):
+                    with remendo, self.assertRaises(apagamento.ConversaIlegivel) as recusa:
+                        apagamento.alcance(self.root, item['id'])
+                    self.assertEqual(erros.codigo_de(str(recusa.exception))[0], 'conversa_ilegivel')
+        self.assertEqual(apagamento.alcance(self.root, self.itens['caso']['id'])['confirmacao'], self.tokens['caso'])  # control
+
+    def test_a_pasta_que_nao_tem_nome_de_conversa_nao_e_lida_da_copia(self):
+        pasta = self.root / 'conversas/solta'
+        pasta.mkdir()
+        (pasta / 'conversa.json').write_bytes(b'')
+        escrever_json(pasta / 'conversa.fecho.json', {'id': 'solta', 'caso': 'beta', 'rodadas': []})
+        self.marca('solta', 'beta')
+        self.assert_recusa_como_antes()
+
+    def test_os_nomes_sao_os_da_mesa_e_a_recusa_nova_tem_codigo_e_ingles(self):
+        self.assertEqual(apagamento.INDICE_POR_CASO, codex_apuracao.INDICE_POR_CASO)
+        self.assertEqual(copia_de_fecho(Path('conversas/x/conversa.json')).name, 'conversa.fecho.json')
+        self.assertEqual(erros.codigo_de(apagamento.POR_RECUPERAR), ('conversa_por_recuperar', {}))
+        ingles = (TESTES.parent / 'interface/i18n_en.js').read_text(encoding='utf-8')
+        self.assertEqual(ingles.count('    conversa_por_recuperar: "Nothing was deleted: a conversation in this investigation '), 1)
+        # each refusal its own code: the old sentence is not taken for the new one, nor the other way round
+        with self.assertLogs('vlado.apagamento', 'WARNING'):
+            antiga = str(apagamento.ConversaIlegivel('conversas/x', 'sintético'))
+        self.assertEqual(erros.codigo_de(antiga)[0], 'conversa_ilegivel')
+        self.assertNotEqual(antiga, apagamento.POR_RECUPERAR)
+
+
 class PartidaTest(Base):
     """A partida espera na dúvida (P83 (b)): nem a conversa nem o manifesto que não se leem a fazem concluir um apagamento."""
 
@@ -392,6 +732,245 @@ class ConversaDaMesaTest(unittest.TestCase):
         for conteudo in sorted(set(gravadas)):
             caminho.write_bytes(conteudo)
             self.assertEqual(apagamento.alcance(self.root, item['id'])['conversas'], [chat])
+
+    def nova_mesa(self):
+        """The Mesa started again, with nothing in memory: what follows a power loss."""
+        mesa = codex_apuracao.Conversas(self.root, fixture.FakeServer)
+        self.addCleanup(encerrar_gerenciador, mesa)
+        return mesa
+
+    def test_a_zerada_que_a_mesa_gravou_e_dita_pela_copia_e_pela_marca_dela_e_abrir_a_recupera(self):
+        """Com a Mesa de verdade: a cópia de fecho e a marca do índice são as que ela grava. A recusa promete que abrir a
+        conversa a recupera, e é o que acontece. Sem a cópia, vale a marca feita quando a conversa foi criada, e essa ninguém
+        recupera abrindo: sai com a apuração inteira, ou pelo roteiro de quem opera."""
+        chat = self.start()
+        completar(self.manager, chat)
+        caminho = self.root / f'conversas/{chat}/conversa.json'
+        copia, marca = copia_de_fecho(caminho), self.root / 'conversas' / apagamento.INDICE_POR_CASO / 'alpha' / chat
+        esperar(lambda: copia.is_file() and copia.read_bytes() == caminho.read_bytes(),
+                mensagem='A cópia de fecho do fim da execução não chegou.')
+        self.assertTrue(marca.is_file(), 'a Mesa marca a conversa no índice ao criá-la')
+        rodada = self.root / 'execucoes/alpha/R900'
+        rodada.mkdir(parents=True)
+        (rodada / 'sintetico.txt').write_text('R900', encoding='utf-8')
+        solta = lixeira.adicionar(self.root, 'rodada', 'alpha', 'Rodada', rodada='R900')
+        de_beta = lixeira.adicionar(self.root, 'caso', 'beta', 'Beta')
+        self.assertEqual(apagamento.alcance(self.root, solta['id'])['rodadas'], ['R900'])  # control: everything reads
+        zerada = b'\0' * caminho.stat().st_size
+        caminho.write_bytes(zerada)  # what a power loss leaves of a file written without fsync
+
+        def recusada(fonte):
+            with self.assertLogs('vlado.apagamento', 'WARNING') as aviso, self.assertRaises(apagamento.ConversaIlegivel) as recusa:
+                apagamento.alcance(self.root, solta['id'])
+            self.assertEqual(str(recusa.exception), apagamento.POR_RECUPERAR)
+            self.assertIn(f'conversas/{chat} (pelo {fonte})', '\n'.join(aviso.output))
+            # (a): for another case it stops nothing
+            self.assertEqual(apagamento.alcance(self.root, de_beta['id'])['conversas'], [])
+        recusada('fecho')
+        self.assertEqual(caminho.read_bytes(), zerada, 'leitura pura: a conversa segue como a queda a deixou')
+        self.nova_mesa().eventos(chat)  # someone opens it: the Mesa writes it back from the closing copy
+        self.assertEqual(ler_json(caminho)['id'], chat)
+        self.assertEqual(apagamento.alcance(self.root, solta['id'])['rodadas'], ['R900'], 'o que a recusa prometeu')
+        caminho.write_bytes(b'')  # another power loss, and this time there is no closing copy
+        copia.unlink()
+        recusada('índice')
+        with self.assertRaisesRegex(ValueError, 'não tem um ponto salvo'):
+            self.nova_mesa().eventos(chat)  # nobody recovers this one by opening it
+        inteira = lixeira.adicionar(self.root, 'caso', 'alpha', 'Alpha')
+        alcance = apagamento.alcance(self.root, inteira['id'])
+        self.assertEqual((alcance['conversas'], alcance['_danificadas']), ([chat], {chat: 'índice'}))
+        with self.assertLogs('vlado.apagamento', 'WARNING'):
+            apagamento.apagar(self.root, inteira['id'], alcance['confirmacao'], quem='admin')
+        self.assertFalse(caminho.parent.exists(), 'a conversa saiu com a apuração')
+        self.assertTrue(marca.is_file(), 'a marca do índice fica: a exportação pula a de conversa já apagada')
+
+    CONTA = '0123456789abcdef'  # synthetic
+
+    def secao_do_guia(self):
+        """The section of deploy/BACKUP.md for the conversation a power loss left with no way back, in one line."""
+        guia = ' '.join((TESTES.parent / 'deploy/BACKUP.md').read_text(encoding='utf-8').split())
+        _, achou, resto = guia.partition('## Conversa danificada por uma queda e sem ponto salvo: como tirá-la do caminho ')
+        self.assertTrue(achou, 'a seção do guia')
+        return resto.split(' ## ')[0]
+
+    def conversa_fechada(self):
+        """A conversation the Mesa made, with one round, at rest: ``(id, conversa.json, its closing copy, the round)``."""
+        chat = self.start()
+        completar(self.manager, chat)
+        caminho = self.root / f'conversas/{chat}/conversa.json'
+        copia = copia_de_fecho(caminho)
+        esperar(lambda: copia.is_file() and copia.read_bytes() == caminho.read_bytes(),
+                mensagem='A cópia de fecho do fim da execução não chegou.')
+        rodada, = ler_json(caminho)['rodadas']
+        return chat, caminho, copia, rodada
+
+    def mover_para_fora(self, chat):
+        """Step 4 of the guide: the whole folder out of the data folders, moved and never deleted."""
+        fora = Path(tempfile.mkdtemp(prefix='vlado-fora-'))
+        self.addCleanup(shutil.rmtree, fora, True)
+        movida = fora / f'conversa-danificada-{chat}'
+        shutil.move(str(self.root / 'conversas' / chat), str(movida))
+        return movida
+
+    def test_o_roteiro_do_guia_tira_do_caminho_a_danificada_sem_copia_de_fecho(self):
+        """deploy/BACKUP.md: o que o guia diz que se lê enquanto a pasta da conversa está em conversas/, com as frases da
+        Mesa, e o que ele manda fazer (mover a pasta inteira para fora, sem apagar, e deixar a marca do índice). Depois, a
+        lixeira, o apagamento definitivo e a exportação voltam; as análises dela ficam avulsas; e a pasta movida não sai
+        com o apagamento da apuração."""
+        secao = self.secao_do_guia()
+        chat, caminho, copia, rodada = self.conversa_fechada()
+        marca = self.root / 'conversas' / apagamento.INDICE_POR_CASO / 'alpha' / chat
+        solta = self.root / 'execucoes/alpha/R900'
+        solta.mkdir(parents=True)
+        (solta / 'sintetico.txt').write_text('R900', encoding='utf-8')
+        da_solta = lixeira.adicionar(self.root, 'rodada', 'alpha', 'Rodada', rodada='R900')
+        de_beta = lixeira.adicionar(self.root, 'caso', 'beta', 'Beta')
+        caminho.write_bytes(b'\0' * caminho.stat().st_size)  # the power loss...
+        copia.unlink()  # ...and no closing copy: the case of the guide
+        mesa = self.nova_mesa()
+
+        # How it is recognized: each sentence the guide quotes is the one the Mesa says
+        with self.assertLogs('vlado.conversas', 'WARNING') as registro:
+            listada, = mesa.listar('alpha')['conversas']
+            self.assertEqual(mesa.listar('alpha', dono=self.CONTA)['conversas'], [], 'um convidado não a vê')
+        self.assertEqual((listada['id'], listada['estado'], listada['titulo'], listada['rodadas']), (chat, 'danificada', None, []))
+        self.assertIn(f'Conversa {chat} ilegível na lista', '\n'.join(registro.output))
+        self.assertIn('`Conversa <id> ilegível na lista`', secao)
+        with self.assertRaises(ValueError) as recusa:
+            mesa.eventos(chat)
+        self.assertIn(f'"{recusa.exception}"', secao)
+        # a part of the case does not go to the trash; the whole case does, and that is the test of the way with no script
+        for dados in ({'tipo': 'rodada', 'caso': 'alpha', 'rodada': rodada}, {'tipo': 'conversa', 'caso': 'alpha', 'conversa': chat}):
+            with self.subTest(lixeira=dados['tipo']):
+                with self.assertRaises(ValueError) as recusa:
+                    mesa.gerenciar('excluir', dados)
+                self.assertIn(f'"{recusa.exception}"', secao)
+        with self.assertLogs('vlado.apagamento', 'WARNING') as registro, self.assertRaises(apagamento.ConversaIlegivel) as recusa:
+            apagamento.alcance(self.root, da_solta['id'])
+        self.assertEqual(str(recusa.exception), apagamento.POR_RECUPERAR)
+        self.assertIn('"' + apagamento.POR_RECUPERAR.split(' (')[0] + '..."', secao)
+        self.assertIn(f'Apagamento definitivo recusado: conversas/{chat}', '\n'.join(registro.output))
+        self.assertIn('`Apagamento definitivo recusado: conversas/<id>`', secao)
+        self.assertEqual(apagamento.alcance(self.root, de_beta['id'])['conversas'], [], 'o das outras apurações segue normal')
+        with self.assertRaisesRegex(ValueError, 'Conversa ilegível'):
+            codex_apuracao.itens_da_conta(self.root, self.CONTA, ['alpha'])
+        self.assertEqual(backup._valida(caminho, caminho), 'JSON ilegível')
+        tipo, = {tipo for padrao, tipo in backup._AVISOS_POR_TIPO if padrao.fullmatch(f'conversas/{chat}/conversa.json: JSON ilegível')}
+        self.assertIn(f'"{tipo}"', secao)
+
+        # Without the mark in the index nobody says whose it is: in no list, and every deletion of every case is refused
+        marca.unlink()
+        with self.assertLogs('vlado.conversas', 'WARNING'):
+            self.assertEqual(mesa.listar('alpha')['conversas'], [])
+        with self.assertLogs('vlado.apagamento', 'WARNING'), self.assertRaises(apagamento.ConversaIlegivel) as recusa:
+            apagamento.alcance(self.root, de_beta['id'])
+        self.assertEqual(erros.codigo_de(str(recusa.exception))[0], 'conversa_ilegivel')
+        self.assertIn('"' + str(recusa.exception).split(', e sem')[0] + '..."', secao)
+        marca.touch()
+
+        # Steps 4 to 6: the folder out, the mark where it is, the Mesa up
+        movida = self.mover_para_fora(chat)
+        self.assertEqual(sorted(p.name for p in movida.iterdir()), ['conversa.json', 'eventos.jsonl', 'workspace'])
+        self.assertTrue(marca.is_file())
+        mesa = self.nova_mesa()
+        self.assertEqual(mesa.listar('alpha')['conversas'], [])
+        self.assertEqual(codex_apuracao.itens_da_conta(self.root, self.CONTA, ['alpha']), [])
+        self.assertEqual(apagamento.alcance(self.root, da_solta['id'])['rodadas'], ['R900'])
+        # its analyses stay in the case, loose, and the newsroom keeps or deletes them through the Mesa
+        avulsa = mesa.gerenciar('excluir', {'tipo': 'rodada', 'caso': 'alpha', 'rodada': rodada})['item']
+        alcance = apagamento.alcance(self.root, avulsa['id'])
+        apagamento.apagar(self.root, avulsa['id'], alcance['confirmacao'], quem='admin')
+        self.assertFalse((self.root / f'execucoes/alpha/{rodada}').exists())
+        # the moved folder is out of the Mesa's reach: the deletion of the whole case does not take it
+        inteira = mesa.gerenciar('excluir', {'tipo': 'caso', 'caso': 'alpha'})['item']
+        alcance = apagamento.alcance(self.root, inteira['id'])
+        self.assertEqual((alcance['conversas'], alcance['_danificadas']), ([], {}))
+        apagamento.apagar(self.root, inteira['id'], alcance['confirmacao'], quem='admin')
+        self.assertFalse((self.root / 'casos/alpha').exists())
+        self.assertTrue((movida / 'eventos.jsonl').is_file(), 'apagar também a pasta movida é de quem opera, à mão')
+        for frase in ('**Mover, e nunca apagar.**', '**Não mexa na marca do índice**', 'análises avulsas', copia.name,
+                      '**apague também a pasta movida, à mão**', f'`conversas/{apagamento.INDICE_POR_CASO}/<apuração>/<id>`'):
+            self.assertIn(frase, secao)
+        # every support folder of conversas/ the section names is the Mesa's index, each time it names one
+        self.assertEqual(set(re.findall(r'`conversas/(\.[^/`]*)/', secao)), {apagamento.INDICE_POR_CASO})
+
+    def test_o_roteiro_do_guia_quando_a_danificada_ja_estava_na_lixeira(self):
+        """O item da conversa continua na lixeira. Com a pasta fora, a Mesa o apaga com as rodadas que ele registrou quando
+        foi para a lixeira; a pasta movida fica para quem opera."""
+        secao = self.secao_do_guia()
+        chat, caminho, copia, rodada = self.conversa_fechada()
+        item = self.manager.gerenciar('excluir', {'tipo': 'conversa', 'caso': 'alpha', 'conversa': chat})['item']
+        self.assertEqual(item['rodadas'], [rodada])
+        caminho.write_bytes(b'')
+        copia.unlink()
+        with self.assertLogs('vlado.apagamento', 'WARNING'), self.assertRaises(apagamento.ConversaIlegivel) as recusa:
+            apagamento.alcance(self.root, item['id'])
+        self.assertEqual(str(recusa.exception), apagamento.POR_RECUPERAR)
+        movida = self.mover_para_fora(chat)
+        self.assertEqual([i['id'] for i in lixeira.ativos(self.root)], [item['id']], 'o item continua na lixeira')
+        alcance = apagamento.alcance(self.root, item['id'])
+        self.assertEqual((alcance['conversas'], alcance['rodadas']), ([chat], [rodada]))
+        apagamento.apagar(self.root, item['id'], alcance['confirmacao'], quem='admin')
+        self.assertEqual(lixeira.ativos(self.root), [])
+        self.assertFalse((self.root / f'execucoes/alpha/{rodada}').exists(), 'as rodadas que o item registrou saem')
+        self.assertTrue((movida / 'eventos.jsonl').is_file(), 'a pasta movida, não')
+        self.assertIn('**Se a conversa estava na lixeira, o item dela continua lá.**', secao)
+
+    def danificar_sem_copia(self, caminho, copia):
+        """The case of the guide: the power loss, and no closing copy. Gives the Mesa started again after it."""
+        caminho.write_bytes(b'\0' * caminho.stat().st_size)
+        copia.unlink()
+        return self.nova_mesa()
+
+    def test_o_guia_dispensa_o_roteiro_quando_a_apuracao_inteira_sai_e_leva_a_danificada(self):
+        """Decisão do Maestro (04/12) sobre o achado do fecho: a apuração inteira vai à lixeira mesmo com a conversa danificada
+        e sem cópia (54d799e8 da Viga, do lado da lixeira), e o apagamento definitivo a leva junto, pelo índice. Só a parte da
+        apuração (conversa, rodada) segue recusada, na lixeira e no apagamento. É o que o guia diz antes do roteiro: quem vai
+        apagar a apuração inteira não precisa dele."""
+        secao = self.secao_do_guia()
+        chat, caminho, copia, rodada = self.conversa_fechada()
+        marca = self.root / 'conversas' / apagamento.INDICE_POR_CASO / 'alpha' / chat
+        mesa = self.danificar_sem_copia(caminho, copia)
+        for dados in ({'tipo': 'rodada', 'caso': 'alpha', 'rodada': rodada}, {'tipo': 'conversa', 'caso': 'alpha', 'conversa': chat}):
+            with self.subTest(lixeira=dados['tipo']), self.assertRaisesRegex(ValueError, 'danificada e sem ponto salvo'):
+                mesa.gerenciar('excluir', dados)
+        self.assertEqual(lixeira.ativos(self.root), [], 'a parte é recusada, e nada mudou')
+        inteira = mesa.gerenciar('excluir', {'tipo': 'caso', 'caso': 'alpha'})['item']  # the whole case goes
+        self.assertTrue(lixeira.excluido(self.root, 'alpha', conversa=chat), 'e a danificada vai com ela')
+        alcance = apagamento.alcance(self.root, inteira['id'])
+        self.assertEqual((alcance['conversas'], alcance['_danificadas']), ([chat], {chat: 'índice'}))
+        with self.assertLogs('vlado.apagamento', 'WARNING') as registro:
+            apagamento.apagar(self.root, inteira['id'], alcance['confirmacao'], quem='admin', gerenciador=mesa)
+        self.assertIn(f'Apagamento definitivo {inteira["id"]}: a conversa {chat} não se lia e saiu com a apuração inteira',
+                      '\n'.join(registro.output))
+        self.assertIn('`Apagamento definitivo <item>: a conversa <id> não se lia e saiu com a apuração inteira`', secao)
+        for sobra in (caminho.parent, self.root / 'casos/alpha', self.root / 'execucoes/alpha'):
+            self.assertFalse(sobra.exists(), sobra.name)
+        self.assertEqual(lixeira.ativos(self.root), [])
+        self.assertTrue(marca.is_file(), 'a marca do índice fica: a exportação pula a de conversa já apagada')
+        for frase in ('**A apuração inteira vai**', '**O da apuração inteira não é recusado, e leva a conversa danificada junto.**',
+                      '**Se a redação vai apagar a apuração inteira, este roteiro não é preciso**', 'O roteiro é para a apuração que '
+                      'fica, e para a conversa sem marca.'):
+            self.assertIn(frase, secao)
+
+    def test_a_danificada_que_ja_estava_na_lixeira_tambem_sai_com_a_apuracao_inteira(self):
+        """O item da própria conversa segue recusado (as rodadas dela estão no arquivo que não se lê); a apuração inteira
+        vai à lixeira, e o apagamento leva a conversa, as rodadas e o item que ela já tinha na lixeira."""
+        chat, caminho, copia, rodada = self.conversa_fechada()
+        item = self.manager.gerenciar('excluir', {'tipo': 'conversa', 'caso': 'alpha', 'conversa': chat})['item']
+        mesa = self.danificar_sem_copia(caminho, copia)
+        with self.assertLogs('vlado.apagamento', 'WARNING'), self.assertRaises(apagamento.ConversaIlegivel) as recusa:
+            apagamento.alcance(self.root, item['id'])
+        self.assertEqual((str(recusa.exception), recusa.exception.conversas), (apagamento.POR_RECUPERAR, [chat]))
+        inteira = mesa.gerenciar('excluir', {'tipo': 'caso', 'caso': 'alpha'})['item']
+        alcance = apagamento.alcance(self.root, inteira['id'])
+        self.assertEqual((alcance['conversas'], alcance['_danificadas'], alcance['registros']['lixeira']),
+                         ([chat], {chat: 'índice'}, 2))
+        with self.assertLogs('vlado.apagamento', 'WARNING'):
+            apagamento.apagar(self.root, inteira['id'], alcance['confirmacao'], quem='admin', gerenciador=mesa)
+        self.assertEqual(lixeira.ativos(self.root), [], 'o item da conversa sai com o da apuração')
+        for sobra in (caminho.parent, self.root / 'casos/alpha', self.root / f'execucoes/alpha/{rodada}'):
+            self.assertFalse(sobra.exists(), sobra.name)
 
 
 if __name__ == '__main__':
