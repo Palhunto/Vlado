@@ -782,7 +782,7 @@ Cabeçalho: o do celular do canvas (60 px: "Abrir menu", "Apuração" sobre o no
 
 **De 720 a 1023 px** (decidido pelo Maestro em 04/12/2026): "Configurações", Idioma, Tema e Sair também ficam na gaveta; Ajuda continua no cabeçalho. Com os cinco botões na linha, o seletor "Apuração" ficava com 55 px até perto de 800 px.
 
-**Aviso do rascunho** (decidido pelo Maestro em 04/12/2026): a partir de 1440 px, na linha do cabeçalho, como antes; abaixo disso, numa faixa pendurada sob o cabeçalho, alinhada à direita, sem mudar a altura dele. Na linha, o seletor "Apuração" sumia em 375 e ficava com 76 px em 1024, e em 1280 o aviso quebrava em três linhas.
+**Aviso do rascunho** (decidido pelo Maestro em 04/12/2026; o corte subiu de 1440 para 1536 px em 12/12, porque no exemplo o aviso quebrava em três linhas em 1440 e 1472): a partir de 1536 px, na linha do cabeçalho, como antes; abaixo disso, numa faixa pendurada sob o cabeçalho, alinhada à direita, sem mudar a altura dele. Na linha, o seletor "Apuração" sumia em 375 e ficava com 76 px em 1024, e em 1280 o aviso quebrava em três linhas.
 
 Prova: Visão geral e Minha conta a 320, 375 e 430 px, nos dois temas, com um nome de apuração longo, e a gaveta aberta a 375 px.
 
