@@ -340,6 +340,8 @@
       caixa.append(element('h4', t('O que muda com esta versão')));
       caixa.append(element('p', t('Versão {de} → versão {para}: {ficam} ficam, {reabertas} reabertas, {novas} novas, {removidas} removidas.', {de: p.versao_atual, para: p.versao_nova,
         ficam: (p.ficam || []).length, reabertas: (p.reabertas || []).length, novas: (p.novas || []).length, removidas: (p.removidas || []).length}), 'small redacao-previa-resumo'));
+      // o servidor parou de comparar antes do fim (prazo): parte das alteradas está em Novas, e as antigas delas em Removidas; o aviso vem antes das listas
+      if (p.reconciliacao_cortada) caixa.append(element('p', t('O texto mudou muito: algumas frases foram tratadas como novas e precisam de evidência de novo.'), 'notice redacao-previa-corte'));
       const g = [
         listaDaPrevia(t('Reabertas'), p.reabertas, r => { const li = element('li'); li.append(element('strong', r.identificador || ''), ' ', Q.dado('span', `“${r.frase_anterior}” → “${r.frase_nova}”`), element('br'), element('span', perda(r.perde_a_revisao), 'small'));
           if (r.vinculos_que_seguem) li.append(element('br'), element('span', t(r.vinculos_que_seguem === 1 ? '1 vínculo segue.' : '{n} vínculos seguem.', {n: r.vinculos_que_seguem}), 'small'));
@@ -426,6 +428,9 @@
           } else if (e.result?.codigo === 'confirmacao_invalida') {
             // o token não é o da prévia (formato errado ou de outro texto): a confirmação não vale; a prévia é pedida de novo, sem o nome do campo na frase
             descartarPrevia(); await pedirPrevia(t('A confirmação não vale para este texto. Revise o que muda de novo antes de enviar.'));
+          } else if (e.result?.codigo === 'reconciliacao_refeita') {
+            // a gravação refez a conta e o prazo cortou (B1 da Coruja sobre 105f4582): a prévia nova mostra o corte, e o que ela mostra é o que se grava
+            descartarPrevia(); await pedirPrevia(t('Ao gravar, a comparação dos textos foi refeita e parou no limite de tempo, por isso nada foi gravado. Confira a prévia abaixo e envie de novo.'));
           } else if (['registro_mudou', 'conflito'].includes(e.result?.codigo)) {
             // outra pessoa gravou uma versão no meio (N1 da Coruja): a versão é recarregada, o texto e o título do rascunho ficam, e a prévia é pedida de novo contra a versão nova
             descartarPrevia();

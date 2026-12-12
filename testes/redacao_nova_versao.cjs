@@ -208,3 +208,49 @@ test('R1 da Coruja: na revisão do editor só o CÓDIGO decide o conflito; "Nada
     if (!conflito) assert.match(t, /Nada mudou na revisão desta afirmação\./);
   }
 });
+
+test('prévia com reconciliacao_cortada avisa, antes das listas, que frases entraram como novas e precisam de evidência de novo; sem o corte (ou sem o campo) não há aviso', async () => {
+  const AVISOS = {pt: ['Nova versão do texto', 'Revisar o que muda', 'O texto mudou muito: algumas frases foram tratadas como novas e precisam de evidência de novo.'], en: ['New version of the text', 'Review what changes', 'The text changed a lot: some sentences were treated as new and need evidence again.']};
+  for (const [idioma, [abrirForm, revisar, aviso]] of Object.entries(AVISOS)) {
+    for (const [cortada, previa] of [[true, {...PREVIA, reconciliacao_cortada: true}], [true, {...SEM_REVISAO, reconciliacao_cortada: true}], [false, {...PREVIA, reconciliacao_cortada: false}], [false, PREVIA]]) {
+      const f = await abrir({idioma, previa}); botao(f.painel, abrirForm).click(); await espera(f);
+      f.painel.querySelector('textarea').value = 'Texto outro.';
+      botao(f.painel, revisar).click(); await espera(f);
+      const caixa = f.painel.querySelector('.redacao-previa'), linha = caixa.querySelector('.redacao-previa-corte');
+      if (!cortada) { assert.equal(linha, null, idioma); continue; }
+      assert.equal(texto(linha), aviso, idioma);
+      const filhos = [...caixa.children];
+      assert.equal(filhos.indexOf(linha), filhos.indexOf(caixa.querySelector('.redacao-previa-resumo')) + 1, 'logo depois do resumo, antes das listas');
+      assert.ok(caixa.querySelector('.redacao-previa-acoes button:not(.secondary)'), 'o envio segue possível');
+      assert.deepEqual(f.mesa.erros, []);
+    }
+  }
+});
+
+const REFEITA = 'Reconciliação refeita na gravação: a conta desta versão saiu da memória depois da prévia e, refeita, passou do prazo; o resultado pode não ser o que a prévia mostrou. Peça a prévia de novo e confirme. Nada foi gravado.';
+const TOKEN_B = 'b2'.repeat(32);
+for (const [idioma, R] of Object.entries({
+  pt: {nova: 'Nova versão do texto', revisar: 'Revisar o que muda', confirmar: 'Confirmar e enviar a nova versão', enviar: 'Enviar a nova versão',
+    aviso: 'Ao gravar, a comparação dos textos foi refeita e parou no limite de tempo, por isso nada foi gravado. Confira a prévia abaixo e envie de novo.', corte: 'O texto mudou muito: algumas frases foram tratadas como novas e precisam de evidência de novo.'},
+  en: {nova: 'New version of the text', revisar: 'Review what changes', confirmar: 'Confirm and send the new version', enviar: 'Send the new version',
+    aviso: 'On saving, the texts were compared again and the comparison hit the time limit, so nothing was saved. Check the preview below and send again.', corte: 'The text changed a lot: some sentences were treated as new and need evidence again.'}}))
+  test(`reconciliacao_refeita (cf340c05, ${idioma}): a prévia é pedida de novo sozinha, com aviso e o corte à vista; só o envio seguinte, pela prévia nova, grava`, async () => {
+    for (const [depois, rotulo, token] of [[{...PREVIA, confirmar_reabertura: TOKEN_B, reconciliacao_cortada: true}, R.confirmar, TOKEN_B], [{...SEM_REVISAO, reconciliacao_cortada: true}, R.enviar, undefined]]) {
+      let previas = 0, gravacoes = 0;
+      const f = await abrir({idioma, previa: () => structuredClone(previas++ ? depois : PREVIA),
+        gravar: () => { if (!gravacoes++) throw Object.assign(new Error(REFEITA), {result: {estado: 'erro', codigo: 'reconciliacao_refeita', erro: REFEITA}}); return structuredClone(NOVA); }});
+      botao(f.painel, R.nova).click(); await espera(f); f.painel.querySelector('textarea').value = 'Texto novo.';
+      botao(f.painel, R.revisar).click(); await espera(f);
+      assert.equal(f.painel.querySelector('.redacao-previa-corte'), null, 'a primeira prévia não cortou');
+      botao(f.painel, R.confirmar).click(); await espera(f); await espera(f);
+      assert.equal(f.chamadas('redacao-nova-versao').length, 1, 'nada é reenviado sem a pessoa');
+      assert.equal(f.chamadas('redacao-nova-versao-previa').length, 2, 'a prévia foi pedida de novo');
+      assert.ok([...f.painel.querySelectorAll('p')].some(p => texto(p) === R.aviso && p.getAttribute('role') === 'alert'), 'aviso anunciado');
+      assert.equal(texto(f.painel.querySelector('.redacao-previa-corte')), R.corte);
+      assert.equal(f.painel.querySelector('textarea').value, 'Texto novo.'); assert.equal(f.painel.querySelector('textarea').readOnly, true, 'o texto segue o da prévia');
+      botao(f.painel, rotulo).click(); await espera(f);
+      const g = f.chamadas('redacao-nova-versao'); assert.equal(g.length, 2); assert.equal(g[1].dados.texto, 'Texto novo.');
+      assert.equal(g[1].dados.confirmar_reabertura, token, 'o token é o da prévia nova');
+      assert.deepEqual(f.mesa.erros, []);
+    }
+  });
