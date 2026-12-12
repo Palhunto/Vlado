@@ -443,7 +443,8 @@ Resolver é à mão, com a Mesa parada. **Nada é apagado: a pasta sai do caminh
    arquivos, os mesmos tamanhos) antes de remover a de origem. O `eventos.jsonl` dessa pasta é a conversa (as perguntas e
    as respostas): **é dado da redação, sob o mesmo sigilo, esteja onde estiver.**
 5. **Não mexa na marca do índice** (`conversas/.por_caso/<apuração>/<id>`): a Mesa não lê a marca de uma conversa que não
-   existe mais, e ela guarda a resposta do passo 3.
+   existe mais, e ela guarda a resposta do passo 3 enquanto a apuração existir. Guarde também a sua anotação do passo 3:
+   **o apagamento definitivo da apuração inteira leva as marcas dela**, e esta vai junto.
 6. **Suba a Mesa.** A conversa não está mais na lista. As conversas e as rodadas dessa apuração voltam a ir para a lixeira
    e a ser apagadas definitivamente, e a exportação deixa de sair incompleta por causa dela.
 
@@ -458,7 +459,12 @@ Resolver é à mão, com a Mesa parada. **Nada é apagado: a pasta sai do caminh
 - **A pasta movida saiu do backup e do alcance da Mesa.** Diga à redação que ela existe e onde está. Quando a redação
   apagar definitivamente a conversa ou a apuração, ou pedir, **apague também a pasta movida, à mão**: o apagamento da Mesa
   não a alcança mais. Os backups feitos antes de movê-la continuam com ela até a retenção vencer.
-- **Para devolver**: com a Mesa parada, a pasta volta para `conversas/<id>/`.
+  **A marca não guarda mais a resposta do passo 3 depois que a apuração inteira é apagada.** Para saber de qual apuração
+  era a pasta movida, vale a sua anotação.
+- **Para devolver**: com a Mesa parada, a pasta volta para `conversas/<id>/`. **Só se devolve enquanto a apuração dela
+  existir.** Depois do apagamento definitivo da apuração inteira, a marca saiu e a pasta devolvida fica sem apuração: a
+  Mesa passa a recusar o apagamento definitivo de conversa de outra apuração (`conversa_ilegivel`), até a pasta sair de
+  novo. O log do apagamento diz os ids das marcas que saíram sem a conversa estar nele: procure por `saíram do índice`.
 
 ## Limitações conhecidas (declaradas, sem mudança de código)
 
