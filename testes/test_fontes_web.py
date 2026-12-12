@@ -774,6 +774,75 @@ class CapturaTest(_Base):
         self.assertEqual(list((self.root / 'casos').glob('.web_*')), [])
 
 
+    def ocupar_as_vagas(self):
+        """Toma todas as vagas de captura, como capturas em andamento; devolve quem as solta."""
+        for _ in range(fontes_web.VAGAS_DE_CAPTURA):
+            self.assertTrue(fontes_web._VAGAS.acquire(blocking=False))
+
+        def soltar():
+            for _ in range(fontes_web.VAGAS_DE_CAPTURA):
+                fontes_web._VAGAS.release()
+        return soltar
+
+    def test_sem_vaga_a_captura_e_recusada_na_hora_antes_de_baixar(self):
+        """N2 da Coruja no 9394bcd7: o download e a passagem a texto correm no processo da Mesa; com todas as vagas ocupadas, a próxima
+        captura é recusada na hora, sem baixar nem registrar nada, e volta a funcionar quando uma vaga sai."""
+        self.criar_web()
+        antes, baixados = self.manifesto_bytes(), []
+        soltar = self.ocupar_as_vagas()
+        try:
+            inicio = time.monotonic()
+            with self.assertRaises(ValueError) as recusa:
+                fontes_web.capturar(self.root, 'web', self.base + '/pagina', _baixar_fn=lambda *a: baixados.append(a))
+            self.assertLess(time.monotonic() - inicio, 1, 'recusa na hora, sem esperar uma vaga')
+        finally:
+            soltar()
+        self.assertEqual(str(recusa.exception), fontes_web.MENSAGEM_SEM_VAGA)
+        self.assertEqual((baixados, self.manifesto_bytes(), self.server.pedidos), ([], antes, []))
+        self.assertEqual(fontes_web.capturar(self.root, 'web', self.base + '/pagina')['captura']['id'], 'W001')
+
+    def test_a_vaga_volta_depois_de_uma_captura_que_falha(self):
+        self.criar_web()
+
+        def falha(url, dominio):
+            raise ValueError('Tempo limite da captura esgotado; captura não realizada.')
+        for _ in range(fontes_web.VAGAS_DE_CAPTURA + 1):
+            with self.assertRaisesRegex(ValueError, 'Tempo limite'):
+                fontes_web.capturar(self.root, 'web', self.base + '/pagina', _baixar_fn=falha)
+        self.ocupar_as_vagas()()  # todas livres de novo
+
+    def test_o_pdf_que_perde_o_numero_provisorio_so_troca_o_nome_sob_a_trava(self):
+        """N3 da Coruja: quando outra captura pega o número provisório no meio, o texto do PDF não é extraído de novo sob a trava exclusiva;
+        só o nome no cabeçalho e nos títulos das páginas muda, e o texto sai igual ao que a extração com o número final daria."""
+        from test_extracao_cadastro_pdf import pdf_sintetico
+        import extrair_pdf
+        self.criar_web()
+        pdf = pdf_sintetico(self.root / 'sintetico.pdf', ('Pagina um do PDF sintetico.', None, 'W001 citado no texto.'))
+        conteudo, extracoes, real = pdf.read_bytes(), [], extrair_pdf.extrair_pdf
+
+        def baixar_com_outra_no_meio(url, dominio):
+            fontes_web.capturar(self.root, 'web', self.base + '/pagina')  # pega o W001, provisório desta
+            return {'url_final': url, 'status_http': 200, 'cabecalhos': {}, 'redirecionamentos': [], 'conteudo': conteudo,
+                    'tipo_conteudo': 'application/pdf', 'charset': None, 'endereco_ip': '127.0.0.1'}
+
+        def extrair(origem, identificador, alvo, **opcoes):
+            extracoes.append(identificador)
+            return real(origem, identificador, alvo, **opcoes)
+        with mock.patch.object(extrair_pdf, 'extrair_pdf', side_effect=extrair):
+            captura = fontes_web.capturar(self.root, 'web', self.base + '/doc.pdf', _baixar_fn=baixar_com_outra_no_meio)['captura']
+        self.assertEqual((captura['id'], extracoes), ('W002', ['W001']), 'uma extração só, fora das travas')
+        derivado = next(d for d in captura['derivados'] if d['tipo'] == 'texto_extraido_pdf')
+        texto = (self.root / derivado['arquivo']).read_bytes()
+        direto = self.root / 'direto' / 'texto_pdf.md'
+        copia = self.root / 'direto' / 'conteudo.pdf'
+        copia.parent.mkdir()
+        copia.write_bytes(conteudo)
+        real(copia, 'W002', direto)
+        self.assertEqual(texto, direto.read_bytes())
+        self.assertIn(b'[L0001] W001 citado no texto.', texto, 'o texto do PDF não muda, mesmo citando o número antigo')
+        self.assertEqual(derivado['sha256'], hashlib.sha256(texto).hexdigest())
+
+
 def _http_de_teste(url, dominio):
     """Accept http for the mocked site name in the pinning test only (port of the local server)."""
     import urllib.parse
@@ -846,12 +915,14 @@ class InterfaceTest(unittest.TestCase):
             'fontes_web_inacessivel': 'Não foi possível resolver o nome do site; captura não realizada.',
             'fontes_web_texto_demorado': fontes_web.MENSAGEM_TEXTO_DEMORADO,
             'fontes_web_pagina_malformada': fontes_web.MENSAGEM_PAGINA_MALFORMADA,
+            'fontes_web_sem_vaga': fontes_web.MENSAGEM_SEM_VAGA,
         }
         for codigo, mensagem in mensagens.items():
             with self.subTest(codigo=codigo):
                 self.assertEqual(erros.codigo_de(mensagem, ValueError(mensagem))[0], codigo)
         self.assertEqual(erros.codigo_de('O site respondeu 404; captura não realizada.', ValueError())[1],
                          {'status': 404})
+        self.assertEqual(erros.codigo_de(fontes_web.MENSAGEM_SEM_VAGA, ValueError())[1], {'limite': fontes_web.VAGAS_DE_CAPTURA})
         interface = Path(__file__).resolve().parents[1] / 'interface'
         traducoes = (interface / 'i18n_en.js').read_text(encoding='utf-8') + (interface / 'dossie_en.js').read_text(encoding='utf-8')  # a lista de sites: o inglês vem do dossie_en.js, que o i18n.js junta
         for codigo, _ in erros.PADROES:
