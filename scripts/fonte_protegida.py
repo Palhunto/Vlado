@@ -34,8 +34,15 @@ _ERRO_DO_LIVRO = {
     'evento_sem_linha': 'O registro de origem tem um evento que o livro de registros não viu.',
     'registro_sem_linha': 'O registro de origem não está no livro de registros da apuração.',
     'evento_ilegivel': 'O último evento do registro de origem não pôde ser lido.',
-    'pendente': 'Uma gravação do registro de origem não terminou; salvar o registro de novo encerra a pendência.',
+    'pendente': 'Uma gravação do registro de origem não terminou; salvar esse mesmo registro de novo encerra a pendência.',
 }
+# A pendência do PRIMEIRO evento de um registro que não chegou a existir (R1 da Coruja no 6bcf92df): não há registro para salvar de novo. Só a mesma
+# tentativa da tela a encerra (o identificador do registro vem dela); a página recarregada ou a sugestão usada de novo fazem outro registro, que
+# não a encerra. Fora disso, só quem administra a instalação, com a Mesa parada. O ato de abandonar essa gravação pela tela é decisão do dono.
+_PENDENTE_SEM_REGISTRO = ('Uma gravação de registro de origem não terminou, e o registro não chegou a existir. Repetir o envio na mesma tela, '
+                          'sem recarregar a página, encerra a pendência; um registro salvo depois de recarregar a página ou de usar a sugestão '
+                          'de novo é outro e não a encerra. Nesse caso, quem administra a instalação a encerra com a Mesa parada: '
+                          'python scripts/ativar_livro.py --servidor-parado --encerrar-pendencia {caso} {registro} --razao queda_na_gravacao')
 
 
 def _pasta_vazia(caminho) -> bool:
@@ -122,7 +129,7 @@ def _conferir_no_livro(root, case, saida, por_registro) -> None:
     """O livro de registros (P66, commit 4) contra a pasta das origens. Antes dele, trocar o único evento de um registro de fonte protegida por outro
     **válido** (um ``remetente_institucional``, com a mesma cadeia), retirar o último evento ou apagar a pasta do registro passava pela leitura acima, e o
     documento perdia a proteção. Agora qualquer problema do livro põe **todos** os documentos em proteção, como o registro divergente: o registro que
-    sumiu, o evento retirado, trocado ou que o livro não viu, a gravação que não terminou (até a pessoa salvar o registro de novo, ou o operador) e o
+    sumiu, o evento retirado, trocado ou que o livro não viu, a gravação que não terminou (até a pessoa salvar o mesmo registro de novo, ou repetir a mesma tentativa, ou o operador) e o
     estado do livro que fecha (apuração que o produto não ativou, livro ausente ou diferente da ficha). Com o livro ``inativo`` (a primeira passada nunca
     rodou), nada muda. Um registro já listado acima não entra duas vezes."""
     import livro_ativacao  # adiado, como origens: só quem confere precisa dele
@@ -135,7 +142,10 @@ def _conferir_no_livro(root, case, saida, por_registro) -> None:
         if p['id'] is not None and p['id'] in listados:
             continue
         citados = por_registro.get(p['id']) or set()
-        erro = _ERRO_DO_LIVRO.get(p['problema']) or f'O livro de registros da apuração não deixa conferir as origens ({p["problema"]}).'
+        if p['problema'] == 'pendente' and p['id'] is not None and p['id'] not in por_registro:
+            erro = _PENDENTE_SEM_REGISTRO.format(caso=case, registro=p['id'])
+        else:
+            erro = _ERRO_DO_LIVRO.get(p['problema']) or f'O livro de registros da apuração não deixa conferir as origens ({p["problema"]}).'
         saida['registros'].append({'id': p['id'], 'erro': erro, 'documento_id': sorted(citados)[0] if len(citados) == 1 else None})
         listados.add(p['id'])
 

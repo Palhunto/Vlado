@@ -210,6 +210,32 @@ class PendenciaPorPessoaTest(Base):
         protegidos, d = self.protecao()
         self.assertEqual((d['todos'], protegidos), (False, frozenset({self.doc['documento_id']})))
 
+    def test_o_aviso_da_pendencia_sem_registro_diz_o_que_a_encerra_de_fato(self):
+        """R1 da Coruja no 6bcf92df: a queda no primeiro evento deixa a pendência sem registro no disco. O aviso não manda salvar um registro que não
+        existe: diz que só a mesma tentativa a encerra e, fora dela, o comando de quem administra a instalação, com a apuração e o registro."""
+        corpo = self.corpo(**PROTEGIDA)
+        identificador = 'O' + corpo['requisicao_id']
+        livro.acrescentar(self.root, CASO, 'intencao', c='origens', r=identificador, s=1, h='0' * 64)
+        [registro] = fonte_protegida.divergencias(self.root, CASO)['registros']
+        self.assertEqual(registro['id'], identificador)
+        self.assertEqual(registro['erro'], fonte_protegida._PENDENTE_SEM_REGISTRO.format(caso=CASO, registro=identificador))
+        self.assertNotIn('salvar esse mesmo registro', registro['erro'])
+        self.assertTrue(registro['erro'].endswith(
+            f'python scripts/ativar_livro.py --servidor-parado --encerrar-pendencia {CASO} {identificador} --razao queda_na_gravacao'))
+        import contextlib, io
+        import ativar_livro  # o comando do aviso existe e encerra a pendência, como o aviso diz
+        with contextlib.redirect_stdout(io.StringIO()) as saida:
+            self.assertEqual(ativar_livro.main(['--raiz', str(self.root), '--servidor-parado', '--encerrar-pendencia', CASO, identificador,
+                                                '--razao', 'queda_na_gravacao']), 0)
+        self.assertEqual(saida.getvalue().strip(), '"abandonada"')
+        self.assertEqual(livro.pendencias(self.root, CASO), [])
+
+    def test_com_o_registro_no_disco_o_aviso_da_pendencia_segue_mandando_salvar_o_mesmo_registro(self):
+        corpo = self.corpo(**PROTEGIDA)
+        self.queda_depois_da_troca(corpo)
+        [registro] = fonte_protegida.divergencias(self.root, CASO)['registros']
+        self.assertEqual(registro['erro'], fonte_protegida._ERRO_DO_LIVRO['pendente'])
+
     def test_a_tentativa_recusada_nao_tira_a_pendencia(self):
         corpo = self.corpo(**PROTEGIDA)
         livro.acrescentar(self.root, CASO, 'intencao', c='origens', r='O' + corpo['requisicao_id'], s=1, h='0' * 64)
