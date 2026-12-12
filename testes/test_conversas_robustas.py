@@ -34,6 +34,7 @@ class ConversasRobustasTest(unittest.TestCase):
     busca_lenta = base.FerramentaEmCursoTest.busca_lenta
     em_thread = base.FerramentaEmCursoTest.em_thread
     parada_com_busca_viva = base.FerramentaEmCursoTest.parada_com_busca_viva
+    fim = base.FerramentaEmCursoTest.fim  # parada_com_busca_viva calls it since 5b249011
 
     def setUp(self):
         self.mortes = []  # a thread that dies of an exception nobody caught
