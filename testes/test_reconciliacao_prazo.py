@@ -178,6 +178,12 @@ class Relogio:
         return 1e9
 
 
+def limpar_contas():
+    """As contas guardadas e as marcas de corte (o processo é um só para os testes): uma de outro teste, com a mesma chave, não vaza."""
+    redacao._RECONCILIACOES.clear()
+    redacao._CONTAS_CORTADAS.clear()
+
+
 class EquivalenciaTest(unittest.TestCase):
     """Sem o corte, o resultado é exatamente o de antes, campo a campo (identidade, vínculos, revisão, reabertura e anterior), com as mesmas
     comparações caras: o índice das idênticas e a busca binária das candidatas não mudam nada. O prazo fica desligado aqui; que os textos normais não
@@ -303,7 +309,7 @@ class PrazoTest(unittest.TestCase):
 
     def test_a_previa_e_a_gravacao_usam_a_mesma_conta_cortada(self):
         """A gravação reaproveita a reconciliação da prévia (_reconciliar_uma_vez): o que a pessoa viu na prévia é o que se grava, mesmo cortado."""
-        redacao._RECONCILIACOES.clear()
+        limpar_contas()
         with patch.object(redacao, '_relogio', Relogio(1)):
             erro = io.StringIO()
             with redirect_stderr(erro):
@@ -311,7 +317,7 @@ class PrazoTest(unittest.TestCase):
         gravacao = redacao._reconciliar_uma_vez('Ctexto', 2, self.novo, self.claims)  # relógio de verdade: viria inteira se refizesse a conta
         self.assertEqual(gravacao, previa)
         self.assertNotEqual(gravacao, self.completo)
-        redacao._RECONCILIACOES.clear()
+        limpar_contas()
 
 
 def reescrita_de_todas_as_frases(fracao):
@@ -388,8 +394,8 @@ class AvisoDoCorteTest(test_reabertura.Fixo):
 
     def setUp(self):
         super().setUp()
-        redacao._RECONCILIACOES.clear()  # a conta guardada de outro teste, com a mesma chave, não serve aqui; e a cortada daqui não vaza
-        self.addCleanup(redacao._RECONCILIACOES.clear)
+        limpar_contas()  # a conta guardada de outro teste, com a mesma chave, não serve aqui; e a cortada daqui não vaza
+        self.addCleanup(limpar_contas)
 
     def test_sem_corte_o_campo_e_falso(self):
         p = self.previa(test_reabertura.TEXTO_V2)
@@ -399,7 +405,7 @@ class AvisoDoCorteTest(test_reabertura.Fixo):
     def test_texto_igual_nao_reconcilia_e_o_campo_e_falso(self):
         self.assertIs(self.previa(self.record['estado']['texto'])['reconciliacao_cortada'], False)
 
-    def test_com_corte_o_campo_e_verdadeiro_e_o_token_nao_muda(self):
+    def test_com_corte_o_campo_e_verdadeiro_e_o_token_leva_o_corte(self):
         erro = io.StringIO()
         with patch.object(redacao, '_relogio', Relogio(1)), redirect_stderr(erro):
             cortada = self.previa(test_reabertura.TEXTO_V2)
@@ -408,10 +414,16 @@ class AvisoDoCorteTest(test_reabertura.Fixo):
         self.assertEqual(sorted(x['identificador'] for x in cortada['removidas']), ['AF-alpha-01', 'AF-alpha-03'], 'a antiga sai, com os vínculos')
         self.assertIn('passou do prazo', erro.getvalue())
         self.assertIs(self.previa(test_reabertura.TEXTO_V2)['reconciliacao_cortada'], True, 'a conta guardada guarda o corte junto')
-        redacao._RECONCILIACOES.clear()
+        limpar_contas()
         inteira = self.previa(test_reabertura.TEXTO_V2)
         self.assertIs(inteira['reconciliacao_cortada'], False)
-        self.assertEqual(inteira['confirmar_reabertura'], cortada['confirmar_reabertura'], 'reaberta ou removida, a revisão se perde igual')
+        # Reaberta ou removida, a revisão se perde igual, mas o token da prévia cortada leva o corte: a gravação que refaz a conta inteira não o
+        # confirma (nota da Coruja sobre cf340c05). O da inteira é o de antes do corte entrar no token.
+        self.assertNotEqual(inteira['confirmar_reabertura'], cortada['confirmar_reabertura'])
+        r = redacao.detalhe(self.root, 'alpha', self.record['id'])
+        self.assertEqual(inteira['confirmar_reabertura'], redacao.token_da_reabertura(
+            self.record['id'], 1, [f'{r["estado"]["afirmacoes"][0]["id"]}#{r["estado"]["afirmacoes"][0]["revisao_humana"]["sequencia"]}'],
+            test_reabertura.TEXTO_V2, r['estado']['titulo']))
 
 
 
@@ -423,8 +435,8 @@ class ContaRefeitaNaGravacaoTest(test_reabertura.Fixo):
 
     def setUp(self):
         super().setUp()
-        redacao._RECONCILIACOES.clear()
-        self.addCleanup(redacao._RECONCILIACOES.clear)
+        limpar_contas()
+        self.addCleanup(limpar_contas)
 
     def empurrar_da_memoria(self):
         for i in range(6):  # seis prévias de outros textos: a conta da primeira sai do cache
@@ -468,9 +480,60 @@ class ContaRefeitaNaGravacaoTest(test_reabertura.Fixo):
         def sai_da_memoria_na_segunda(*args, **kwargs):
             chamadas.append(1)
             if len(chamadas) == 2:  # a da trava: a conta saiu da memória e, refeita, o prazo corta
-                redacao._RECONCILIACOES.clear()
+                limpar_contas()
                 with patch.object(redacao, '_relogio', Relogio(1)), redirect_stderr(io.StringIO()):
                     return original(*args, **kwargs)
+            return original(*args, **kwargs)
+
+        historico = self.historico()
+        with patch.object(redacao, '_reconciliar_uma_vez', sai_da_memoria_na_segunda), self.assertRaises(ValueError) as recusa:
+            self.nova(test_reabertura.TEXTO_V2, confirmar_reabertura=previa['confirmar_reabertura'])
+        self.assertEqual(len(chamadas), 2)
+        self.assertEqual(erros.codigo_de(str(recusa.exception)), ('reconciliacao_refeita', {}))
+        self.assertEqual(self.historico(), historico)
+
+
+    # A nota da Coruja sobre cf340c05, o contrário: a prévia sai cortada (a frase 1 como nova, sem vínculo), a conta sai da memória, e a gravação
+    # a refaz inteira (a frase reaberta, com o vínculo). Grava mais do que a prévia mostrou: também é recusado.
+
+    def cortada_e_inteira_na_gravacao(self, previa, mesa_reiniciada):
+        if mesa_reiniciada:  # a memória inteira some: só o token da prévia sabe do corte
+            limpar_contas()
+        else:
+            self.empurrar_da_memoria()
+        antes, historico = self.vinculos_da_primeira(), self.historico()
+        with self.assertRaises(ValueError) as recusa:
+            self.nova(test_reabertura.TEXTO_V2, confirmar_reabertura=previa['confirmar_reabertura'])  # o relógio de verdade: a conta vem inteira
+        self.assertEqual(erros.codigo_de(str(recusa.exception)), ('reconciliacao_refeita', {}))
+        self.assertEqual((self.vinculos_da_primeira(), self.historico()), (antes, historico), 'nada foi gravado')
+
+    def previa_cortada(self):
+        with patch.object(redacao, '_relogio', Relogio(1)), redirect_stderr(io.StringIO()):
+            previa = self.previa(test_reabertura.TEXTO_V2)
+        self.assertIs(previa['reconciliacao_cortada'], True)
+        self.assertEqual(previa['reabertas'], [])
+        return previa
+
+    def test_o_contrario_a_previa_cortada_e_a_gravacao_inteira_e_recusada(self):
+        self.cortada_e_inteira_na_gravacao(self.previa_cortada(), mesa_reiniciada=False)
+        de_novo = self.previa(test_reabertura.TEXTO_V2)  # acha a conta inteira guardada pela gravação recusada
+        self.assertIs(de_novo['reconciliacao_cortada'], False)
+        self.assertEqual([(x['identificador'], x['vinculos_que_seguem']) for x in de_novo['reabertas']], [('AF-alpha-01', 1)])
+        primeira = self.nova(test_reabertura.TEXTO_V2, confirmar_reabertura=de_novo['confirmar_reabertura'])['estado']['afirmacoes'][0]
+        self.assertEqual((primeira['texto'], len(primeira['evidencias'])), ('A fonte declara valor 12 milhões.', 1))
+
+    def test_o_contrario_depois_de_a_mesa_reiniciar_o_token_da_previa_cortada_nao_confirma(self):
+        self.cortada_e_inteira_na_gravacao(self.previa_cortada(), mesa_reiniciada=True)
+
+    def test_o_contrario_ja_dentro_da_gravacao_tambem_e_recusado(self):
+        """A prévia que a gravação faz acha a cortada guardada (é o que a pessoa viu); a conta sai da memória antes da trava e volta inteira."""
+        previa = self.previa_cortada()
+        original, chamadas = redacao._reconciliar_uma_vez, []
+
+        def sai_da_memoria_na_segunda(*args, **kwargs):
+            chamadas.append(1)
+            if len(chamadas) == 2:
+                redacao._RECONCILIACOES.clear()  # só a conta: a marca do corte fica
             return original(*args, **kwargs)
 
         historico = self.historico()

@@ -235,7 +235,11 @@ def _candidatas(i, ancoras_novas, ancoras_antigas, antigas, posicoes_das_antigas
 # empurram), a gravação a refaz, e um corte ali pode parar em outro ponto: uma frase que a prévia mostrou reaberta, com os vínculos, seria gravada
 # como nova, sem eles. O token da prévia não pega isso (reaberta ou removida, a revisão se perde igual), e sem revisão nem há token. Por isso a
 # gravação que refez a conta e foi cortada é recusada (``reconciliacao_refeita``), e nada é gravado: a prévia pedida de novo acha a conta guardada e
-# mostra o que vai ser gravado. Refeita sem corte, a conta é a inteira, a mesma de uma prévia sem corte (B1 da Coruja sobre 105f4582).
+# mostra o que vai ser gravado (B1 da Coruja sobre 105f4582). O contrário também é recusado (nota da Coruja sobre cf340c05): a prévia saiu
+# cortada, a conta saiu da memória, e a gravação a refaz inteira, gravando mais do que a prévia mostrou. Para saber que a prévia foi cortada, a
+# chave da conta cortada fica numa lista à parte (_CONTAS_CORTADAS, maior que o cache e só de hashes), e o token da prévia cortada leva o corte,
+# o que vale mesmo depois de a Mesa reiniciar. Fica de fora só a prévia cortada sem revisão afetada (sem token) seguida de um reinício da Mesa:
+# a gravação refeita inteira grava mais vínculos do que a prévia mostrou, e nenhuma revisão se perde por isso.
 PRAZO_DA_RECONCILIACAO = 5.0  # segundos de processador
 _relogio = time.thread_time
 
@@ -319,13 +323,14 @@ def _reconciliar(identificador, versao, texto, anteriores, corte=None):
 
 _RECONCILIACOES: 'OrderedDict' = OrderedDict()
 _TRAVA_DAS_RECONCILIACOES = threading.Lock()
+_CONTAS_CORTADAS: OrderedDict = OrderedDict()  # as chaves das contas cortadas: a gravação que refaz a conta sabe que a prévia foi
 
 
 def _reconciliar_uma_vez(identificador, versao, texto, anteriores, corte=None):
     """A reconciliação, feita uma vez só para a prévia e para a gravação: o resultado fica guardado, pela chave (texto, versão, o estado de onde
     parte e o texto novo), e quem pede depois o recebe pronto, sem refazer a conta sob a trava exclusiva. O corte do prazo fica guardado junto:
     ``corte``, se vier um dicionário, recebe em ``cortadas`` quantas alteradas entraram como novas sem comparar e em ``refeita`` se a conta foi feita
-    agora (``False`` quando veio guardada)."""
+    agora (``False`` quando veio guardada); refeita, ``cortada_antes`` diz se uma conta anterior com a mesma chave tinha sido cortada."""
     chave = (identificador, versao, hashlib.sha256(texto.encode('utf-8')).hexdigest(),
              hashlib.sha256(json.dumps(anteriores, sort_keys=True, default=str).encode('utf-8')).hexdigest())  # as afirmações inteiras: vínculos e revisão entram na conta
     with _TRAVA_DAS_RECONCILIACOES:
@@ -342,16 +347,22 @@ def _reconciliar_uma_vez(identificador, versao, texto, anteriores, corte=None):
         _RECONCILIACOES[chave] = (deepcopy(resultado), cortadas)
         while len(_RECONCILIACOES) > 6:
             _RECONCILIACOES.popitem(last=False)
+        cortada_antes = _CONTAS_CORTADAS.pop(chave, False)
+        if cortadas:  # a guardada agora é a cortada; uma inteira guardada tira a marca, e a próxima prévia já a mostra
+            _CONTAS_CORTADAS[chave] = True
+            while len(_CONTAS_CORTADAS) > 512:
+                _CONTAS_CORTADAS.popitem(last=False)
     if corte is not None:
-        corte.update(cortadas=cortadas, refeita=True)
+        corte.update(cortadas=cortadas, refeita=True, cortada_antes=cortada_antes)
     return resultado
 
 
-def _recusar_conta_refeita_e_cortada(corte):
-    """A gravação não grava uma reconciliação que ela mesma refez e o prazo cortou: pode não ser a que a prévia mostrou (B1 da Coruja)."""
-    if corte.get('refeita') and corte.get('cortadas'):
-        raise ValueError('Reconciliação refeita na gravação: a conta desta versão saiu da memória depois da prévia e, refeita, passou do prazo; '
-                         'o resultado pode não ser o que a prévia mostrou. Peça a prévia de novo e confirme. Nada foi gravado.')
+def _recusar_conta_refeita_e_cortada(corte, previa_cortada=False):
+    """A gravação não grava uma reconciliação que ela mesma refez quando o prazo cortou a refeita ou a da prévia: uma pode não ser a outra (B1 da
+    Coruja e a nota dela sobre cf340c05). ``previa_cortada``: o token que a pessoa mandou é o da prévia cortada."""
+    if corte.get('refeita') and (corte.get('cortadas') or corte.get('cortada_antes') or previa_cortada):
+        raise ValueError('Reconciliação refeita na gravação: a conta desta versão saiu da memória depois da prévia, e a refeita pode não ser o que '
+                         'a prévia mostrou (o prazo cortou uma delas). Peça a prévia de novo e confirme. Nada foi gravado.')
 
 
 PEDIDOS = ('precisa_de_ajuste', 'sem_suporte_suficiente')
@@ -748,13 +759,15 @@ def _revisao_perdida(claim, historico):
     return {'decisao': revisao['decisao'], 'por': revisao.get('responsavel'), 'em_utc': evento['em_utc'], 'observacao': revisao.get('observacao') or None}
 
 
-def token_da_reabertura(texto_id, versao_atual, revisoes, texto, titulo) -> str:
+def token_da_reabertura(texto_id, versao_atual, revisoes, texto, titulo, cortada=False) -> str:
     """A confirmação da reabertura: o hash do conjunto **ordenado** das revisões que a nova versão apaga (cada uma pelo id da afirmação e a sequência do
     evento da revisão), mais o texto e o título que vão ser gravados. A prévia o devolve; a gravação o recalcula sobre o que de fato vai gravar e exige
-    igualdade: uma prévia velha (outro texto, outro título, outras revisões) nunca confirma o que não mostrou."""
+    igualdade: uma prévia velha (outro texto, outro título, outras revisões) nunca confirma o que não mostrou. A prévia que o prazo cortou leva o
+    corte (``cortada``): a gravação que refaz a conta inteira não a confirma (nota da Coruja sobre cf340c05)."""
     corpo = json.dumps({'texto_id': texto_id, 'versao': versao_atual, 'revisoes': sorted(revisoes),
                         'texto_sha256': hashlib.sha256(texto.encode('utf-8')).hexdigest(),
-                        'titulo_sha256': hashlib.sha256(titulo.encode('utf-8')).hexdigest()}, sort_keys=True)
+                        'titulo_sha256': hashlib.sha256(titulo.encode('utf-8')).hexdigest(),
+                        **({'reconciliacao_cortada': True} if cortada else {})}, sort_keys=True)
     return hashlib.sha256(corpo.encode('utf-8')).hexdigest()
 
 
@@ -800,10 +813,12 @@ def previa_nova_versao(root, case, texto_id, texto, titulo=None, *, _reconciliac
                   'pedido_de_ajuste_aberto': a['id'] in pedidos} for i, a in antigas.items() if i not in ids_novos]
     revisoes += [f'{a["id"]}#{a["revisao_humana"]["sequencia"]}' for i, a in antigas.items() if i not in ids_novos and a.get('revisao_humana')]
     afetadas = sum(1 for x in (*reabertas, *removidas) if x['perde_a_revisao'])
+    corte['token_se_cortada'] = token_da_reabertura(texto_id, atual['versao'], revisoes, novo_texto, titulo_final.strip(), True) if afetadas else None
     return {'caso': case, 'id': texto_id, 'versao_atual': atual['versao'], 'versao_nova': atual['versao'] + (1 if novo_texto != atual['texto'] else 0),
             'texto_mudou': novo_texto != atual['texto'], 'ficam': ficam, 'reabertas': reabertas, 'novas': inseridas, 'removidas': removidas,
             'revisoes_afetadas': afetadas, 'precisa_confirmar': afetadas > 0, 'reconciliacao_cortada': corte['cortadas'] > 0,
-            'confirmar_reabertura': token_da_reabertura(texto_id, atual['versao'], revisoes, novo_texto, titulo_final.strip()) if afetadas else None}
+            'confirmar_reabertura': token_da_reabertura(texto_id, atual['versao'], revisoes, novo_texto, titulo_final.strip(), corte['cortadas'] > 0)
+            if afetadas else None}
 
 
 def nova_versao(root, data, conta=None):
@@ -820,7 +835,7 @@ def nova_versao(root, data, conta=None):
         # disso mudou desde que a pessoa a viu.
         conta_da_previa = {}
         previa = previa_nova_versao(root, data.get('caso'), data.get('id'), corpo['texto'], corpo.get('titulo'), _reconciliacao=conta_da_previa)
-        _recusar_conta_refeita_e_cortada(conta_da_previa)
+        _recusar_conta_refeita_e_cortada(conta_da_previa, confirmada is not None and confirmada == conta_da_previa.get('token_se_cortada'))
         if previa['precisa_confirmar'] and confirmada != previa['confirmar_reabertura']:
             raise ValueError(f'Reabertura pendente: esta versão apaga a revisão de {previa["revisoes_afetadas"]} afirmação(ões) já revisada(s) '
                              f'(as reabertas e as que saem do texto). Confira a lista e confirme enviando confirmar_reabertura = '
