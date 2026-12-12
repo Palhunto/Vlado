@@ -28,7 +28,7 @@ Para a tela (Lume) e para o Frontend. Cada entrega acrescenta uma seção.
 
 **Convenção do rascunho da nova versão** (sem código): a tela `rascunhos-salvar` com `tela: "redacao-texto/<id do texto>"` e, dentro de `conteudo`, o `anterior_sha256` do registro em que o rascunho começou (e o `texto`, o `titulo`). Ao reabrir o rascunho, compare esse `anterior_sha256` com o `sha256` atual do registro: se mudou, avise «o texto mudou desde o seu rascunho» antes de enviar (o servidor já recusa o envio com o `anterior_sha256` velho, com a mensagem de conflito). O rascunho cabe até 1 MB (o texto vai a 50 mil caracteres).
 
-**Códigos novos para o i18n**: `reabertura_pendente` (`afetadas`, `token`) e `confirmacao_invalida`.
+**Códigos novos para o i18n**: `reabertura_pendente` (`afetadas`, `token`) e `confirmacao_invalida`. Depois veio **`reconciliacao_refeita`** (400, nada gravado): a gravação refez a reconciliação e o prazo cortou; como em `confirmacao_invalida`, a tela pede a prévia de novo sozinha, com aviso, e a pessoa envia de novo pela prévia nova.
 
 ## PROD-05 O limite de documentos por apuração
 

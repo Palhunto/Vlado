@@ -428,6 +428,9 @@
           } else if (e.result?.codigo === 'confirmacao_invalida') {
             // o token não é o da prévia (formato errado ou de outro texto): a confirmação não vale; a prévia é pedida de novo, sem o nome do campo na frase
             descartarPrevia(); await pedirPrevia(t('A confirmação não vale para este texto. Revise o que muda de novo antes de enviar.'));
+          } else if (e.result?.codigo === 'reconciliacao_refeita') {
+            // a gravação refez a conta e o prazo cortou (B1 da Coruja sobre 105f4582): a prévia nova mostra o corte, e o que ela mostra é o que se grava
+            descartarPrevia(); await pedirPrevia(t('Ao gravar, a comparação dos textos foi refeita e parou no limite de tempo, por isso nada foi gravado. Confira a prévia abaixo e envie de novo.'));
           } else if (['registro_mudou', 'conflito'].includes(e.result?.codigo)) {
             // outra pessoa gravou uma versão no meio (N1 da Coruja): a versão é recarregada, o texto e o título do rascunho ficam, e a prévia é pedida de novo contra a versão nova
             descartarPrevia();
