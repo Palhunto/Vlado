@@ -37,11 +37,14 @@ _ERRO_DO_LIVRO = {
     'pendente': 'Uma gravação do registro de origem não terminou; salvar esse mesmo registro de novo encerra a pendência.',
 }
 # A pendência do PRIMEIRO evento de um registro que não chegou a existir (R1 da Coruja no 6bcf92df): não há registro para salvar de novo. Só a mesma
-# tentativa da tela a encerra (o identificador do registro vem dela); a página recarregada ou a sugestão usada de novo fazem outro registro, que
-# não a encerra. Fora disso, só quem administra a instalação, com a Mesa parada. O ato de abandonar essa gravação pela tela é decisão do dono.
-_PENDENTE_SEM_REGISTRO = ('Uma gravação de registro de origem não terminou, e o registro não chegou a existir. Repetir o envio na mesma tela, '
-                          'sem recarregar a página, encerra a pendência; um registro salvo depois de recarregar a página ou de usar a sugestão '
-                          'de novo é outro e não a encerra. Nesse caso, quem administra a instalação a encerra com a Mesa parada: '
+# tentativa da tela a encerra (o identificador do registro vem dela), e só numa Mesa com contas: sem contas, o token da página é sorteado a cada
+# partida, e a mesma tela ouve 403 depois que a Mesa volta (barra da Coruja no cfc8ca73, medida com duas Mesas na mesma pasta). A página recarregada
+# ou a sugestão usada de novo fazem outro registro, que não a encerra. Fora disso, só quem administra a instalação, com a Mesa parada. O ato de
+# abandonar essa gravação pela tela é decisão do dono.
+_PENDENTE_SEM_REGISTRO = ('Uma gravação de registro de origem não terminou, e o registro não chegou a existir. Numa Mesa com contas, repetir o '
+                          'envio na mesma tela, sem recarregar a página, encerra a pendência; recarregar a página ou usar a sugestão de novo '
+                          'cria outro registro, que não a encerra. Numa Mesa sem contas, e em qualquer outro caso, quem administra a '
+                          'instalação encerra a pendência com a Mesa parada: '
                           'python scripts/ativar_livro.py --servidor-parado --encerrar-pendencia {caso} {registro} --razao queda_na_gravacao')
 
 

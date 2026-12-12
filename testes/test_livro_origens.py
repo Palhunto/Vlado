@@ -220,6 +220,11 @@ class PendenciaPorPessoaTest(Base):
         self.assertEqual(registro['id'], identificador)
         self.assertEqual(registro['erro'], fonte_protegida._PENDENTE_SEM_REGISTRO.format(caso=CASO, registro=identificador))
         self.assertNotIn('salvar esse mesmo registro', registro['erro'])
+        # Os dois casos (barra da Coruja no cfc8ca73): a mesma tela só encerra numa Mesa com contas; sem contas, o caminho é o comando do administrador.
+        self.assertIn('Numa Mesa com contas, repetir o envio na mesma tela, sem recarregar a página, encerra a pendência', registro['erro'])
+        self.assertIn('Numa Mesa sem contas, e em qualquer outro caso, quem administra a instalação encerra a pendência com a Mesa parada: python',
+                      registro['erro'])
+        self.assertNotRegex(registro['erro'], r'(?<!contas, )[Rr]epetir o envio na mesma tela', 'a mesma tela nunca aparece sem a condição das contas')
         self.assertTrue(registro['erro'].endswith(
             f'python scripts/ativar_livro.py --servidor-parado --encerrar-pendencia {CASO} {identificador} --razao queda_na_gravacao'))
         import contextlib, io
