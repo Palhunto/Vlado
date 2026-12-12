@@ -18,6 +18,12 @@ def esperar(predicate, timeout=30, mensagem='Estado esperado não foi atingido p
         time.sleep(.01)
 
 
+def terminou(meta):
+    """True once the conversation left the active states: a wait for its turn can stop at once instead of using up its deadline."""
+    from codex_apuracao import ACTIVE  # here: the fixture does not put scripts/ on the path, whoever calls it has
+    return meta['estado'] not in ACTIVE
+
+
 def aguardar_fim(manager, identifier, timeout=30):
     """Wait until the conversation's current execution has ended and return its final state.
 
@@ -96,8 +102,10 @@ def entrega(stage, tool, refs, answer='Resposta técnica sintética.', *, valor=
 def completar(manager, identifier, answer='Resposta técnica sintética.'):
     refs = {}
     for stage in ('inventario', 'plano', 'busca', 'geracao_inicial', 'revisao', 'sintese'):
-        esperar(lambda: manager.contexts[identifier]['meta'].get('etapa') == stage and
-                manager.contexts[identifier]['meta'].get('turn_id'), PRAZO_DA_PREPARACAO_S if stage == 'inventario' else 30)
+        esperar(lambda: (manager.contexts[identifier]['meta'].get('etapa') == stage and
+                         manager.contexts[identifier]['meta'].get('turn_id')) or
+                (stage == 'inventario' and terminou(manager.contexts[identifier]['meta'])),
+                PRAZO_DA_PREPARACAO_S if stage == 'inventario' else 30)
         tool = lambda args: manager.ferramenta(identifier, args)[0]
         raw = entrega(stage, tool, refs, answer, instrucoes=manager.contexts[identifier]['meta'].get('instrucoes'))
         tool({'acao': 'guardar', 'etapa': stage, 'texto': raw})

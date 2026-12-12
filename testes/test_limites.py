@@ -14,7 +14,7 @@ import erros
 import limites
 from codex_apuracao import ACTIVE, limitar_texto, limitar_argumentos
 import test_codex_integracao as integracao  # module import: its TestCase is not re-collected here
-from agente_fluxo_fixture import aguardar_fim, esperar
+from agente_fluxo_fixture import aguardar_fim, esperar, PRAZO_DA_PREPARACAO_S
 
 
 class LimitesTest(unittest.TestCase):
@@ -185,7 +185,7 @@ class LimitesConversaTest(unittest.TestCase):
         dados = {'caso': 'alpha', 'pergunta': 'Pergunta técnica sintética.'}
         identifier = self.manager.perguntar(dados, dono=dono, conta=dono and 'convidado-sintetico')['conversa']
         meta = self.manager.contexts[identifier]['meta']
-        esperar(lambda: meta.get('turn_id') or meta['estado'] not in ACTIVE)
+        esperar(lambda: meta.get('turn_id') or meta['estado'] not in ACTIVE, PRAZO_DA_PREPARACAO_S)
         self.manager.rpc.emit('item/usage', {'turnId': 'turn-1', 'modelo': 'm', 'uso': {'entrada': 80, 'saida': 30}})
         aguardar_fim(self.manager, identifier)
         mensagens = [e['dados']['mensagem'] for e in self.manager.eventos(identifier)['eventos'] if e['tipo'] == 'erro']

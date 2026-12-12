@@ -25,7 +25,7 @@ import fila_extracao
 import mapa_paginas
 import nova_rodada
 import trava_cadastro
-from agente_fluxo_fixture import completar, esperar
+from agente_fluxo_fixture import completar, esperar, PRAZO_DA_PREPARACAO_S
 from comum import escrever_json, ler_json, sha256
 from indice_sqlite import cobertura, ler_passagem, pesquisar
 from nova_rodada import criar_rodada
@@ -304,7 +304,7 @@ class MapaNaMesaTest(unittest.TestCase):
             cadastro.cadastrar(self.root, 'beta', [fonte], novo=True, titulo='PDF sintetico', natureza='sinteticos')
         conversa = manager.perguntar({'caso': 'beta', 'pergunta': 'Pergunta sintetica.'})['conversa']
         ctx = manager.contexts[conversa]
-        esperar(lambda: not ctx['busy'] or (ctx['meta']['rodada_pergunta'] == 'R001' and ctx['meta'].get('turn_id')))
+        esperar(lambda: not ctx['busy'] or (ctx['meta']['rodada_pergunta'] == 'R001' and ctx['meta'].get('turn_id')), PRAZO_DA_PREPARACAO_S)
         completar(manager, conversa)
         self.assertEqual(ctx['meta']['estado'], 'concluido', ctx['meta']['situacao'])
         self.assertEqual(len(vistos), 1)

@@ -216,12 +216,12 @@ class Mesa:
             criar_rodada(self.root, 'R001', 'Pergunta sintética do outro caso.', caso='beta')
 
     def abrir_conversa(self, pergunta, caso='alpha', **extra):
-        from agente_fluxo_fixture import esperar
+        from agente_fluxo_fixture import esperar, PRAZO_DA_PREPARACAO_S, terminou
         resposta = self.perguntar({'caso': caso, 'pergunta': pergunta, **extra})
         identificador = resposta['conversa']
         meta = lambda: self.manager.contexts[identificador]['meta']
-        esperar(lambda: meta().get('turn_id') and 'tool_lock' in self.manager.contexts[identificador] and self.manager.contexts[identificador].get('run'),
-                timeout=60)
+        esperar(lambda: (meta().get('turn_id') and 'tool_lock' in self.manager.contexts[identificador] and self.manager.contexts[identificador].get('run'))
+                or terminou(meta()), timeout=PRAZO_DA_PREPARACAO_S)
         return identificador
 
     def soltar(self, identificador):
@@ -998,7 +998,7 @@ def v_saida(caso, r, m):
 
 def v_complemento_de(caso, r, m, pai):
     """O complemento de acompanhamento entra na mesma conversa da pergunta anterior, passa pelo classificador e segue como uma nova rodada."""
-    from agente_fluxo_fixture import completar, esperar
+    from agente_fluxo_fixture import completar, esperar, PRAZO_DA_PREPARACAO_S, terminou
     e = caso['esperado']
     m.rpc.escopo = 'apuracao'
     identificador = m.abrir_conversa(pai['entrada']['pergunta'])
@@ -1006,7 +1006,7 @@ def v_complemento_de(caso, r, m, pai):
     antes = len(m.manager.contexts[identificador]['meta']['rodadas'])
     resposta = m.perguntar({'caso': 'alpha', 'conversa': identificador, 'pergunta': caso['entrada']['pergunta']})
     r.conf('entrada.complemento_de', resposta.get('conversa'), identificador)
-    esperar(lambda: m.manager.contexts[identificador]['meta'].get('turn_id'))
+    esperar(lambda: m.manager.contexts[identificador]['meta'].get('turn_id') or terminou(m.manager.contexts[identificador]['meta']), PRAZO_DA_PREPARACAO_S)
     r.conf('entrada.pergunta', len(m.manager.contexts[identificador]['meta']['rodadas']), antes + 1)
     r.checar('o complemento passa pelo classificador', len(m.chamadas_ao_classificador()), 2)
     r.conf('esperado.marca_b', bool(m.chamadas_ao_classificador()[-1][1].get('sinal')), e['marca_b'])

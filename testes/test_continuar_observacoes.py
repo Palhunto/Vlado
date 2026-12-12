@@ -3,7 +3,7 @@ import copy
 import unittest
 
 import test_codex_integracao as fixture
-from agente_fluxo_fixture import completar, esperar, PRAZO_DA_PREPARACAO_S
+from agente_fluxo_fixture import completar, esperar, PRAZO_DA_PREPARACAO_S, terminou
 from comum import ler_json, sha256
 from cadastrar_documentos import cadastrar
 from codex_apuracao import Conversas
@@ -88,7 +88,7 @@ class ContinuarObservacoesTest(unittest.TestCase):
         response=other.perguntar({'caso':'alpha','pergunta':'Reexaminar a observação selecionada.',
                                  'observacoes_humanas':self.request})
         identifier=response['conversa']
-        esperar(lambda: other.contexts[identifier]['meta'].get('turn_id'), PRAZO_DA_PREPARACAO_S)
+        esperar(lambda: other.contexts[identifier]['meta'].get('turn_id') or terminou(other.contexts[identifier]['meta']), PRAZO_DA_PREPARACAO_S)
         completar(other,identifier)
         self.assertEqual(other.contexts[identifier]['meta']['estado'],'concluido')
         documents=other.contexts[identifier]['manifest']['documentos']
