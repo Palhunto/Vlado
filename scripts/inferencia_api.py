@@ -16,6 +16,7 @@ from pathlib import Path
 import queue
 import re
 import threading
+import time
 import uuid
 
 import comum
@@ -31,6 +32,7 @@ MAX_TOKENS_PADRAO = 16000
 MAX_PASSOS = 60
 ESPERA_FERRAMENTA = 300
 ESPERA_ENCERRAMENTO = 15
+PRAZO_FECHAR = 5.0  # seconds close() waits, in all, for the turns still running (they write the history at their end)
 MAX_IMAGENS_CONTEXTO = 3
 VERSAO = 'api-1'
 HISTORICO = 'api_historico.json'
@@ -329,6 +331,7 @@ class _Thread:
         self.cancelar = threading.Event()
         self.ocioso = threading.Event()  # set when no worker is running for this thread
         self.ocioso.set()
+        self.trabalhador = None  # the worker of the last turn (close() never waits for itself)
 
     def _conteudo(self, mensagens):
         mensagens = [dict(m, imagens=[]) if m.get('imagens') else m for m in mensagens]
@@ -414,6 +417,16 @@ class ServidorAPI:
                 answer.put_nowait({'error': {'message': 'Servidor encerrado.'}})
             except queue.Full:
                 pass
+        # A cancelled turn still ends: it closes its calls and writes the history (conversas/<id>). close() used to
+        # return before that, and the turn went on writing after the server, or a test, had moved on (the Sonda, in
+        # test_gasto_truncado). It waits for them now, PRAZO_FECHAR seconds in all; past that, a warning in the log.
+        limite, atual = time.monotonic() + PRAZO_FECHAR, threading.current_thread()
+        for thread in threads:
+            if thread.trabalhador is atual:
+                continue  # closed from inside its own turn (through the callback): it cannot wait for itself
+            if not thread.ocioso.wait(max(0.0, limite - time.monotonic())):
+                log.warning('Encerramento da API: o turno da conversa %s não terminou em %s s e pode ainda gravar o '
+                            'histórico.', thread.id, PRAZO_FECHAR)
 
     # -- the conversation locks: scope classifier (item 13, camada c) -------
     def _classificar(self, params):
@@ -591,7 +604,9 @@ class ServidorAPI:
             thread.ocioso.clear()
             thread.cancelar.clear()
             thread.mensagens.append({'papel': 'usuario', 'texto': texto})
-        threading.Thread(target=self._executar, args=(thread, turno), daemon=True).start()
+        trabalhador = threading.Thread(target=self._executar, args=(thread, turno), daemon=True)
+        thread.trabalhador = trabalhador
+        trabalhador.start()
         return {'turn': {'id': turno, 'status': 'inProgress'}}
 
     def _interromper(self, params):
