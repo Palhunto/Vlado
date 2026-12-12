@@ -33,6 +33,7 @@ import webbrowser
 from comum import ROOT, conhecer_raiz, dentro, ler_json, pedido, sem_caminho, sha256
 from cadastrar_documentos import inventario, preparar_pdfs
 from ambiente import diagnostico
+import fidelidade
 import fontes_web
 import revisao_humana
 import apuracao
@@ -129,7 +130,10 @@ CONSULTA_OPERACOES = ('analises', 'buscar', 'ler', 'cobertura', 'original', 'cad
 LEITURAS_PURAS = frozenset({
     *rotas_evidencia.LEITURA, *rotas_tabelas.LEITURA, *rotas_lai.LEITURA, *rotas_dossie.LEITURA, *fontes_web.LEITURA, 'diligencias-listar',
     'entrevistas-listar', 'entrevistas-detalhe', 'entrevistas-lacunas', 'redacao-listar', 'redacao-pendencias', 'redacao-nova-versao-previa',
-    'continuidade-resumo'})  # this one is served in rotas_gestao, with the same shared lock
+    'continuidade-resumo',  # this one is served in rotas_gestao, with the same shared lock
+    # Tranca, A2: it answers only the recorded measure; a missing one is measured in the background, outside the lock
+    # (fidelidade.rota). "Medir de novo" (achados-fidelidade-medir) is a write and keeps the lock alone, briefly.
+    'achados-fidelidade'})
 CADASTRO_NA_FILA = ('cadastrar', 'preparar-pdfs')
 ROTAS_GET_COM_PARAMETROS = ('/api/catalogo', '/api/fila', '/api/cota')  # each one calls the gate where it is served
 # Every POST operation behind a session; anything else is 404 before the body is parsed.
@@ -500,6 +504,7 @@ class Servidor(ThreadingHTTPServer):
         self.fila.encerrar(0 if encerrado else PRAZO_FECHAR_FILA)
         self.conversas.close(prazo=0 if encerrado else None)
         rotas_primeiro_uso.encerrar_montagens(self.root, 0 if encerrado else PRAZO_FECHAR_FILA)
+        fidelidade.encerrar(self.root, 0 if encerrado else fidelidade.PRAZO_ENCERRAR_S)  # the measures asked by the screen
         super().server_close()
 
     def pedir_encerramento(self):
@@ -527,6 +532,7 @@ class Servidor(ThreadingHTTPServer):
         # Files being read go back to the queue (no attempt counted); a publication in course ends.
         self.fila.encerrar(prazo=max(0.0, limite - time.monotonic()))
         self.conversas.close(prazo=max(0.0, limite - time.monotonic()))
+        fidelidade.encerrar(self.root, max(0.0, limite - time.monotonic()))  # the measures asked by the screen stop
         livre = trava_cadastro.aguardar_livre(self.root, max(0.0, limite - time.monotonic()))
         montagens = rotas_primeiro_uso.encerrar_montagens(self.root, max(0.0, limite - time.monotonic()))
         # Then the answers of the requests that were running (a finished cadastro reaches the browser).
