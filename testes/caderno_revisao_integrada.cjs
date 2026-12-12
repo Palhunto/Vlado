@@ -49,6 +49,32 @@ test('o «close» atrasado de um fechamento não esvazia o original que já reab
   assert.ok(revogados.includes('blob:teste-2'), 'fechar de verdade ainda libera');
 });
 
+test('o «close» atrasado que chega enquanto o texto seguinte ainda é lido não cancela a abertura', async () => {
+  const {mesa, revogados} = await mesaOriginal();
+  const dialogo = mesa.$('original-dialogo');
+  await mesa.janela.abrirOriginal({type: 'text/plain', text: async () => 'PRIMEIRO'}, 'a.txt');
+  dialogo.close();
+  let liberar;
+  const segunda = mesa.janela.abrirOriginal({type: 'text/plain', text: () => new Promise(ok => { liberar = () => ok('SEGUNDO'); })}, 'b.txt');
+  dialogo.dispatchEvent(new mesa.janela.Event('close'));   // o do primeiro fechamento, com o diálogo ainda fechado
+  liberar(); await segunda;
+  assert.equal(mesa.$('original-conteudo').textContent, 'SEGUNDO');
+  assert.ok(dialogo.open, 'o segundo abre');
+  assert.ok(!revogados.includes('blob:teste-2'));
+});
+
+test('fechar o diálogo aberto enquanto o texto seguinte ainda é lido cancela essa abertura', async () => {
+  const {mesa, revogados} = await mesaOriginal();
+  const dialogo = mesa.$('original-dialogo');
+  await mesa.janela.abrirOriginal({type: 'text/plain', text: async () => 'PRIMEIRO'}, 'a.txt');
+  let liberar;
+  const segunda = mesa.janela.abrirOriginal({type: 'text/plain', text: () => new Promise(ok => { liberar = () => ok('SEGUNDO'); })}, 'b.txt');
+  dialogo.close();
+  liberar(); await segunda;
+  assert.ok(!dialogo.open, 'o diálogo fechado pela pessoa não reabre');
+  assert.ok(revogados.includes('blob:teste-2'));
+});
+
 test('original que falha ao ler libera a URL e avisa quem chamou', async () => {
   const {mesa, revogados} = await mesaOriginal();
   const quebrado = {type: 'text/plain', text: async () => { throw new Error('leitura falhou'); }};

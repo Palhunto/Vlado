@@ -510,10 +510,13 @@ const LeitorPdf = (() => {
 // The original is fetched by the existing hash/scope-validated endpoints.
 // Each opening gets a ticket; an older one that resumes after an await stops there.
 let originalSequence = 0;
+// Uma abertura que achou o diálogo fechado ainda não o abriu: um «close» que chegue até lá é do fechamento anterior (no navegador ele chega depois) e não a cancela.
+let originalAbrindo = false;
 window.abrirOriginal = async (blob, name, page = 1, reference = '') => {
   const dialog=$('original-dialogo'), body=$('original-conteudo');
   window.fecharOriginal?.();
   const ticket = ++originalSequence;
+  originalAbrindo = !dialog.open;
   const pdf = /\.pdf$/i.test(name) || blob.type === 'application/pdf';
   const imageFile = /\.(png|jpe?g|gif|webp)$/i.test(name);
   const safeImageType = {'png':'image/png','jpg':'image/jpeg','jpeg':'image/jpeg','gif':'image/gif','webp':'image/webp'}[name.split('.').pop().toLowerCase()];
@@ -545,6 +548,7 @@ window.abrirOriginal = async (blob, name, page = 1, reference = '') => {
   else body.append(element('p','Este formato precisa de um aplicativo compatível. Baixe o original para conferir.'));
   $('original-baixar').onclick=()=>download(blob,name);
   if(!dialog.open)dialog.showModal();
+  originalAbrindo = false;
   } catch (failure) {
     // Nothing was shown: release the URL (closing is idempotent) and report to the caller.
     if (!closed) window.fecharOriginal?.();
@@ -553,7 +557,7 @@ window.abrirOriginal = async (blob, name, page = 1, reference = '') => {
 };
 $('original-fechar').addEventListener('click',()=>$('original-dialogo').close());
 // No navegador o 'close' chega depois do fechamento: se outro original já reabriu o diálogo, o evento é do anterior e não solta o visor novo.
-$('original-dialogo').addEventListener('close',()=>{if(!$('original-dialogo').open)window.fecharOriginal?.();});
+$('original-dialogo').addEventListener('close',()=>{if(!$('original-dialogo').open && !originalAbrindo)window.fecharOriginal?.();});
 
 // Markdown exports retain every field and exact reference; JSON stays available.
 window.exportarEditorial = (data, name, format = 'md') => {
