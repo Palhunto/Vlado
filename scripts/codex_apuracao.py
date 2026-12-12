@@ -21,6 +21,7 @@ import comum
 from comum import dentro, escrever_json, ler_json, sha256
 from cadastrar_documentos import _atomico, _bytes, _trava, inventario
 import custo
+import fidelidade
 import fila_extracao
 import trava_cadastro
 from inferencia_api import CHAVES, ErroIA, ServidorAPI, entrada_total_do_uso, seguro, uso_da_estimativa
@@ -857,10 +858,12 @@ class Conversas:
             lixeira.conferir_disponivel(self.root, ctx['meta']['caso'], conversa=identifier)
             return ctx
 
-    @staticmethod
-    def _descartavel(ctx) -> bool:
-        """A context whose reload from disk gives the state a restart gives: nothing in course."""
-        return not (ctx.get('busy') or ctx['meta'].get('estado') in ACTIVE or ctx.get('documentos_em_cadastro'))
+    def _descartavel(self, ctx) -> bool:
+        """A context whose reload from disk gives the state a restart gives: nothing in course, not even the
+        fidelity measure of its round, which runs after the end and may still add a warning event to it."""
+        meta = ctx['meta']
+        return not (ctx.get('busy') or meta.get('estado') in ACTIVE or ctx.get('documentos_em_cadastro')
+                    or fidelidade.em_curso(self.root, meta.get('caso'), meta.get('rodada')))
 
     def _descartar_ociosos(self, manter=None):
         """Drop idle conversations from memory (CONF-03): unused for OCIOSO_CONTEXTO, and the least
@@ -1888,7 +1891,38 @@ class Conversas:
             'arquivo': str((ctx['run'] / pipeline.accepted['sintese']['arquivo']).relative_to(self.root))})
         if pipeline.comparativo:
             self._event(identifier, 'comparativo', pipeline.comparativo)
-        self._finish(identifier, 'concluido')
+        # A medida de fidelidade roda depois do fim, sem segurá-lo. A marca entra antes do fim, para quem o vê (a rota
+        # achados-fidelidade, o apagamento, aguardar_fim nos testes) saber que a medida ainda roda.
+        with fidelidade.em_medicao(self.root, publication['caso'], publication['rodada'], publication['revisao']):
+            self._finish(identifier, 'concluido')
+            self._medir_fidelidade(identifier, publication)
+
+    def _medir_fidelidade(self, identifier, publication):
+        """A medida de fidelidade (Onda 4, 0c1 e 0c3) ligada à publicação, por decisão do Maestro (03/12): roda
+        depois do fim da conversa, sem segurá-lo, sem modelo e com prazo. A publicação, o estado da rodada e o fim da
+        conversa já estão gravados e não mudam. Enquanto ela roda, a rota achados-fidelidade responde "medindo" e o
+        apagamento definitivo espera (``fidelidade.em_medicao``, posta por ``_run``). Só o encerramento do servidor a
+        interrompe: o "parar" da conversa é da execução seguinte, não da medida da anterior. Qualquer falha vira aviso
+        e log, nunca erro da rodada; a rota e o comando ``scripts/fidelidade.py --todas --gravar`` refazem a que
+        faltar."""
+        caso, rodada = publication['caso'], publication['rodada']
+        try:
+            resultado = fidelidade.apos_publicacao(self.root, caso, rodada, publication['revisao'],
+                                                   parar=lambda: self.stopping)
+            if resultado['estado'] in ('gravada', 'ja_gravada'):
+                log.info('medida de fidelidade de %s/%s: %s em %.2f s', caso, rodada, resultado['estado'],
+                         resultado['duracao_s'])
+                return
+            motivo = {'tempo_esgotado': f'passou do prazo de {resultado["limite_s"]:g} s',
+                      'interrompida': 'interrompida pelo encerramento do servidor'}.get(resultado['estado'],
+                                                                                        resultado['erro'])
+            self._event(identifier, 'aviso', registrar_falha(
+                f'Medida de fidelidade de {caso}/{rodada} não gravada ({resultado["estado"]}, '
+                f'{resultado["duracao_s"]:.2f} s): {motivo}',
+                publica=f'A medida de fidelidade da rodada {rodada} não foi gravada agora; a resposta publicada não '
+                        'muda, e a medida pode ser refeita depois.'))
+        except Exception as exc:  # noqa: BLE001 (a medida nunca muda o fim da rodada)
+            log.warning('medida de fidelidade: o registro da falha também falhou: %s', seguro(exc))
 
     def _find_thread(self, thread):
         return next((key for key, ctx in list(self.contexts.items())
