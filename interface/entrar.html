@@ -23,7 +23,7 @@
 
     <section id="entrar-secao" hidden aria-labelledby="entrar-titulo">
       <h1 id="entrar-titulo" data-t="titulo_entrar">Entrar na Mesa de apuração</h1>
-      <form id="entrar-form" novalidate>
+      <form id="entrar-form" method="post" novalidate>
         <label for="entrar-login"><span data-t="rotulo_email_login">E-mail ou login</span>
           <input id="entrar-login" name="username" type="text" autocomplete="username" autocapitalize="none"
                  autocorrect="off" spellcheck="false" inputmode="text" maxlength="64" required>
@@ -47,7 +47,7 @@
     <section id="ativar-secao" hidden aria-labelledby="ativar-titulo">
       <h1 id="ativar-titulo" data-t="titulo_ativar">Definir sua senha</h1>
       <p class="small" data-t="intro_ativar">Este link vale uma única vez. Escolha uma senha com pelo menos 12 caracteres.</p>
-      <form id="ativar-form" novalidate>
+      <form id="ativar-form" method="post" novalidate>
         <label for="ativar-login"><span data-t="rotulo_login">Login</span>
           <input id="ativar-login" name="username" type="text" autocomplete="username" readonly translate="no">
         </label>
@@ -72,7 +72,7 @@
     <section id="primeiro-secao" hidden aria-labelledby="primeiro-titulo">
       <h1 id="primeiro-titulo" data-t="titulo_primeiro">Criar administrador</h1>
       <p class="small" data-t="intro_primeiro">Primeira abertura do Vlado neste computador. Crie a conta de administração; depois, a Mesa sempre pedirá login e senha.</p>
-      <form id="primeiro-form" novalidate>
+      <form id="primeiro-form" method="post" novalidate>
         <label for="primeiro-nome"><span data-t="rotulo_nome">Nome</span>
           <input id="primeiro-nome" name="name" type="text" autocomplete="name" maxlength="120" required>
         </label>
@@ -101,7 +101,7 @@
 
     <section id="esqueci-secao" hidden aria-labelledby="esqueci-titulo">
       <h1 id="esqueci-titulo" data-t="esqueci_titulo">Criar uma senha nova</h1>
-      <form id="esqueci-form" novalidate>
+      <form id="esqueci-form" method="post" novalidate>
         <label for="esqueci-email"><span data-t="rotulo_email">E-mail</span>
           <input id="esqueci-email" name="email" type="email" autocomplete="email" autocapitalize="none" autocorrect="off"
                  spellcheck="false" inputmode="email" maxlength="254" required>
@@ -120,7 +120,7 @@
     <section id="fator-secao" hidden aria-labelledby="fator-titulo">
       <h1 id="fator-titulo" data-t="fator_titulo">Confirme que é você</h1>
       <p id="fator-texto" data-t="fator_texto">Digite o código de 6 dígitos do aplicativo autenticador.</p>
-      <form id="fator-form" novalidate>
+      <form id="fator-form" method="post" novalidate>
         <div class="entrar-grupo">
         <label for="fator-codigo"><span id="fator-rotulo" data-t="fator_rotulo">Código do aplicativo</span>
           <input id="fator-codigo" name="otp" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none"
@@ -141,7 +141,7 @@
         <h1 id="aceitar-titulo"></h1>
         <p id="aceitar-texto"></p>
         <p id="aceitar-validade" class="small"></p>
-        <form id="aceitar-form" novalidate>
+        <form id="aceitar-form" method="post" novalidate>
           <input id="aceitar-email" class="sr-only" name="username" type="text" autocomplete="username" readonly tabindex="-1" aria-hidden="true" translate="no">
           <label for="aceitar-nome"><span data-t="rotulo_seu_nome">Seu nome</span>
             <input id="aceitar-nome" name="name" type="text" autocomplete="name" maxlength="120" required>
@@ -170,7 +170,7 @@
 
     <section id="redefinir-secao" hidden aria-labelledby="redefinir-titulo">
       <h1 id="redefinir-titulo" data-t="titulo_redefinir">Crie uma senha nova</h1>
-      <form id="redefinir-form" novalidate>
+      <form id="redefinir-form" method="post" novalidate>
         <input id="redefinir-usuario" class="sr-only" name="username" type="text" autocomplete="username" readonly tabindex="-1" aria-hidden="true" translate="no">
         <label for="redefinir-senha"><span data-t="rotulo_senha_nova">Senha nova</span>
           <span class="entrar-senha-linha">

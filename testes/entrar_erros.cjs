@@ -9,9 +9,9 @@ const {criarMesa, Evento} = require('./dom_minimo.cjs');
 
 const HTML = fs.readFileSync(path.join(__dirname, '..', 'interface', 'entrar.html'), 'utf8');
 
-async function abrir({url = 'http://127.0.0.1:8765/entrar', idioma = 'pt', api} = {}) {
+async function abrir({url = 'http://127.0.0.1:8765/entrar', idioma = 'pt', api, preparar} = {}) {
   const resposta = (status, corpo) => { const erro = new Error(corpo.erro || 'erro'); erro.result = corpo; return erro; };
-  const mesa = criarMesa({html: HTML, url, armazenamento: {'vlado-idioma': idioma}, scripts: ['estados.js', 'entrar.js'],
+  const mesa = criarMesa({html: HTML, url, armazenamento: {'vlado-idioma': idioma}, scripts: ['estados.js', 'entrar.js'], preparar,
     api: api || (operacao => { throw resposta(401, {erro: 'sem sessao'}); })});
   await mesa.esperar(8);
   return mesa;
@@ -116,4 +116,43 @@ test('?aviso=conta_excluida: o Entrar diz "A sua conta foi excluída." na caixa 
   assert.equal(ingles.$('entrar-mensagem').textContent, 'Your account was deleted.');
   const sem = await abrir({url: 'http://127.0.0.1:8765/entrar?aviso=outro'});
   assert.equal(sem.$('entrar-mensagem').hidden, true, 'só o aviso conhecido aparece');
+});
+
+// ---------- A senha nunca vai no endereço: o envio nativo do navegador (GET com os campos na URL) não pode acontecer ----------
+const PAGINAS = ['entrar.html', 'index.html'].map(nome => fs.readFileSync(path.join(__dirname, '..', 'interface', nome), 'utf8'));
+
+test('todo formulário do Entrar, e todo formulário da Mesa com senha ou chave, declara method="post"', () => {
+  const formularios = html => html.match(/<form\b[\s\S]*?<\/form>/g) || [];
+  const doEntrar = formularios(PAGINAS[0]), comSegredo = formularios(PAGINAS[1]).filter(f => /type="password"/.test(f));
+  assert.equal(doEntrar.length, 7); assert.equal(comSegredo.length, 1, 'o da chave de IA');
+  for (const form of [...doEntrar, ...comSegredo]) assert.match(form.slice(0, form.indexOf('>') + 1), /\bmethod="post"/);
+  assert.equal(PAGINAS.join('').match(/type="password"/g).length, [...doEntrar, ...comSegredo].join('').match(/type="password"/g).length, 'nenhuma senha fora desses formulários');
+});
+
+test('entrar antes de o servidor responder à sessão e à entrada: a página trata o envio, sem o envio nativo do navegador', async () => {
+  const pedidos = [];
+  const mesa = await abrir({api: (operacao, dados) => { pedidos.push([operacao, dados]); return new Promise(() => {}); }});
+  assert.ok(mesa.doc.activeElement === mesa.$('entrar-login'), 'o foco já está no login: a resposta atrasada não o tira de quem está digitando a senha');
+  mesa.$('entrar-login').value = 'ana'; mesa.$('entrar-senha').value = 'senha-sintetica-123';
+  const seguiu = mesa.$('entrar-form').dispatchEvent(new Evento('submit', {bubbles: true, cancelable: true}));
+  await mesa.esperar(8);
+  assert.equal(seguiu, false, 'o envio nativo é barrado');
+  assert.ok(pedidos.some(([operacao, dados]) => operacao === 'entrar' && dados.senha === 'senha-sintetica-123'), 'e a entrada é pedida pela página');
+});
+
+test('ativar antes de a consulta do link voltar: a página trata o envio, e a resposta atrasada da consulta não desfaz a senha definida', async () => {
+  let responder;
+  const mesa = await abrir({url: 'http://127.0.0.1:8765/ativar/token-sintetico',
+    api: operacao => operacao === 'ativacao-consultar' ? new Promise((_, falha) => { responder = falha; }) : {estado: 'ok'},
+    preparar: janela => { const original = janela.fetch; janela.fetch = async (...pedido) => { const r = await original(...pedido); r.status = r.ok ? 200 : 400; return r; }; }});
+  mesa.$('ativar-senha').value = 'senha-sintetica-123'; mesa.$('ativar-confirmar').value = 'senha-sintetica-123';
+  const seguiu = mesa.$('ativar-form').dispatchEvent(new Evento('submit', {bubbles: true, cancelable: true}));
+  await mesa.esperar(8);
+  assert.equal(seguiu, false, 'o envio nativo é barrado');
+  const aviso = mesa.$('entrar-mensagem').textContent;
+  responder(Object.assign(new Error('usado'), {result: {codigo: 'ativacao_invalida'}}));
+  await mesa.esperar(8);
+  assert.equal(mesa.$('entrar-mensagem').textContent, aviso, 'o aviso de senha definida fica');
+  assert.equal(mesa.$('ativar-pronto').hidden, false);
+  assert.equal(aviso, 'Senha definida. Agora entre com seu login e a nova senha.');
 });
