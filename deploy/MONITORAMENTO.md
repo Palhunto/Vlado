@@ -80,6 +80,8 @@ Anote data, quem recebeu e em quanto tempo no registro de verificação do ambie
 | `vigia` sem batimento (silêncio) | servidor desligado, rede ou Docker parados | INCIDENTE.md > Mesa fora do ar (comece pelo painel do provedor) |
 | UptimeRobot alerta e a `vigia` está verde | o problema é de fora: DNS, certificado, firewall, provedor | INCIDENTE.md > Certificado vencido |
 | `backup` vermelho ou em atraso | backup falhou ou não rodou | INCIDENTE.md > Backup falhando |
+| E-mail de aviso de gasto do provedor (Anthropic ou OpenAI) | o gasto do mês na conta do provedor chegou ao aviso posto no painel | Seção "Teto de gasto no painel do provedor" abaixo: confira o custo na Mesa e decida, com o dono, se o limite sobe |
+| Perguntas param com "O limite de gasto definido no painel do provedor da IA foi atingido" | o provedor recusou as chamadas: o limite do painel foi atingido | Mesma seção: só o dono sobe o limite; o que foi concluído fica e a retomada segue da etapa |
 
 ## Registro de acesso (para investigar, não para monitorar)
 
@@ -415,6 +417,69 @@ confiáveis que a Mesa recebe **sempre começa por ela**: a rede só tem o Caddy
   Se a linha se repetir, o provável é que a consulta não termine sozinha: reiniciar a Mesa a encerra (e interrompe as
   análises em andamento, como qualquer reinício).
 
+## Teto de gasto no painel do provedor (o terceiro nível)
+
+O gasto com a IA tem três tetos. Os dois primeiros ficam na própria Mesa, em reais: o da conta de cada pessoa e o da
+redação (`scripts/custo.py`). A Mesa recusa a pergunta antes de começar e para no meio quando o teto é atingido. O
+terceiro fica **fora da Mesa**: é o limite mensal no painel do provedor da IA. É o último freio. Ele vale mesmo se a
+Mesa errar a conta, se a chave vazar ou se outro programa usar a mesma chave. Este roteiro põe o terceiro. **O valor é
+decisão do dono (P17, D2) e não está aqui.** A trava em reais da Mesa é a P104, também do dono.
+
+Os painéis mudam de lugar. Os nomes abaixo são os da documentação oficial lida em 04/12/2026. Se um caminho não abrir,
+procure pelo nome da tela no menu de cobrança.
+
+### 1. [Dono] Anthropic (Claude Console)
+
+1. Entre em `platform.claude.com` com a conta que administra a organização.
+2. Abra **Spend limits** (`platform.claude.com/spending/spend-limits`). Ao lado de **Monthly spend limit**, use **Set
+   limit** (ou **Adjust limit**). O limite não pode passar do teto do nível (tier) da conta.
+3. Recomendado: a chave da Mesa sai de um **workspace** só dela, um por ambiente (produção e homologação). Na mesma
+   tela, em **Workspace limits**, escolha esse workspace e ponha o limite dele. Ele só pode ser menor que o da
+   organização. O limite da organização vale sempre, também para o que não passa pelo workspace (o playground do
+   Console, por exemplo).
+4. Em **Email notifications**, use **Add notification**: um aviso antes do limite, para quem atende os alertas. Só
+   aparece quando a Anthropic cobra a organização diretamente.
+
+Atingido o limite, a API recusa com **400** `invalid_request_error`, "You have reached your specified API usage
+limits" ou "... specified workspace API usage limits". O teto do tier, que a Anthropic põe e o cliente não escolhe,
+recusa com **429** `enforced_spend_limit_reached`.
+
+### 2. [Dono] OpenAI (platform)
+
+1. Entre em `platform.openai.com` com uma conta **Owner** da organização.
+2. Abra **Limits** da organização (`platform.openai.com/settings/organization/limits`) e ponha o limite mensal de gasto.
+   **Ligue o bloqueio (hard limit).** Sem ele, o limite só avisa e as chamadas seguem.
+3. Recomendado: um **projeto** só para a Mesa, um por ambiente. Nas configurações do projeto, em **Limits**, ponha o
+   limite de bloqueio do projeto. A chave da Mesa tem de ser desse projeto. A chave também aceita um limite próprio
+   (**API keys**).
+4. Ponha os avisos (**Alert when spend reaches**) para quem atende os alertas. O aviso sozinho não para nada.
+5. Na cobrança pré-paga, deixar a **recarga automática desligada** faz do crédito comprado mais um teto.
+
+Atingido o limite, a API recusa com **429**, e o `error.code` diz qual:
+- `organization_spend_limit_exceeded`;
+- `project_spend_limit_exceeded`;
+- `api_key_spend_limit_exceeded`;
+- `credit_balance_exhausted`, o crédito pré-pago acabado.
+
+### 3. O que a Mesa faz quando o painel recusa
+
+- Para a pergunta com a causa de cobrança (`cobranca_api`, situação "sem cota") e a mensagem "O limite de gasto definido
+  no painel do provedor da IA foi atingido. Tentar de novo não resolve até quem administra a conta do provedor aumentar
+  o limite no painel ou o mês virar". Com o crédito pré-pago acabado, a mensagem é a de conta sem crédito.
+- **A Mesa não tenta de novo.** Na OpenAI, o próprio SDK refaz um 429 duas vezes em cerca de 1,5 s antes de a Mesa vê-lo,
+  limite aceito na CONF-04. Pedido recusado não custa.
+- O que já foi concluído fica, e o gasto das chamadas feitas está contado. Depois que o limite subir ou o mês virar, a
+  pergunta é retomada da etapa em que parou.
+- Os códigos e textos que a Mesa reconhece estão em `scripts/inferencia_api.py` (`CODIGOS_LIMITE_PAINEL`,
+  `LIMITE_PAINEL`, `CODIGOS_COBRANCA`) e são testados sem rede em `testes/test_falhas_provedor.py`. Se o provedor mudar
+  o código ou o texto, a Mesa mostra uma falha genérica. Atualize ali, conferindo a documentação oficial.
+
+### 4. Conferir (no teste do alerta, a cada trimestre)
+
+- No painel de cada provedor: o limite existe e é **de bloqueio**, e o aviso chega a quem atende.
+- A chave da Mesa de cada ambiente pertence ao workspace ou projeto que tem o limite.
+- Nunca teste estourando o limite com gasto real. A reação da Mesa já está coberta pelo teste acima.
+
 ## Pendências que dependem de pessoa
 
 | | Quem |
@@ -424,5 +489,6 @@ confiáveis que a Mesa recebe **sempre começa por ela**: a rede só tem o Caddy
 | Colocar `VLADO_VIGIA_PING_URL` e `VLADO_BACKUP_PING_URL` no servidor | Dono digita, operador conduz |
 | Fazer e registrar o teste do alerta (tabela acima) | Operador, com o dono |
 | Decidir quem atende o alerta fora do horário comercial | Dono |
+| Pôr o limite mensal de gasto, de bloqueio e com aviso, no painel da Anthropic e da OpenAI (seção "Teto de gasto no painel do provedor"; o valor é a P17/D2) | Dono |
 | Informar a retenção de 30 dias do registro de auditoria (IP de pessoas) na política de privacidade | Dono |
 | Atrás de CDN ou WAF: preencher `VLADO_PROXIES_CONFIAVEIS` e o `trusted_proxies` do Caddy com as faixas dela | Operador, com o dono |

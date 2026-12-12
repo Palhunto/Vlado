@@ -117,10 +117,27 @@ _CODIGOS_SDK = (
 # Accepted (CONF-04): the SDK retries a 429 by itself (max_retries=2 in the adapters), so a billing 429
 # is asked three times, in about 1.5 s, before the Mesa sees it; refused requests cost nothing, and the
 # SDK's retry loop is not rewritten for this.
-CODIGOS_COBRANCA = ('billing_error', 'enforced_spend_limit_reached', 'insufficient_quota', 'billing_not_active')
+# OpenAI also: 429 credit_balance_exhausted, the prepaid credits are over (official error codes, read on 04/12).
+CODIGOS_COBRANCA = ('billing_error', 'enforced_spend_limit_reached', 'insufficient_quota', 'billing_not_active',
+                    'credit_balance_exhausted')
 SALDO_BAIXO = 'credit balance is too low'
 MENSAGEM_COBRANCA = ('A conta do provedor da IA está sem crédito ou chegou ao teto de gasto dela; tentar de novo '
                      'não resolve até a cobrança ser regularizada na conta do provedor.')
+# The spend limit that whoever administers the provider account set in its panel (the third level of the ceilings, the
+# Maestro's (4) on 04/12; the official documentation read on 04/12, no API call):
+# - OpenAI: 429 with error.code organization_spend_limit_exceeded, project_spend_limit_exceeded or
+#   api_key_spend_limit_exceeded (developers.openai.com/api/docs/guides/error-codes), when the limit is enforced;
+# - Anthropic: 400 invalid_request_error whose message begins "You have reached your specified API usage limits" (the
+#   organization's) or "You have reached your specified workspace API usage limits" (platform.claude.com/docs/en/api/
+#   rate-limits, "Setting your own spend limit"; the 429 enforced_spend_limit_reached is the tier's cap, CODIGOS_COBRANCA).
+# Billing, not capacity: the Mesa never tries again (the OpenAI SDK still asks a 429 three times by itself, as CONF-04
+# accepted above; refused requests cost nothing).
+CODIGOS_LIMITE_PAINEL = ('organization_spend_limit_exceeded', 'project_spend_limit_exceeded',
+                         'api_key_spend_limit_exceeded')
+LIMITE_PAINEL = ('you have reached your specified api usage limits',
+                 'you have reached your specified workspace api usage limits')
+MENSAGEM_LIMITE_PAINEL = ('O limite de gasto definido no painel do provedor da IA foi atingido; tentar de novo não '
+                          'resolve até o limite ser aumentado no painel do provedor ou o mês virar.')
 
 
 def _cobranca(exc, nomes) -> bool:
@@ -132,11 +149,19 @@ def _cobranca(exc, nomes) -> bool:
     return any(getattr(exc, campo, None) in CODIGOS_COBRANCA for campo in ('type', 'code', 'error_code'))
 
 
+def _limite_painel(exc) -> bool:
+    if getattr(exc, 'status_code', None) == 400 and any(texto in str(exc).lower() for texto in LIMITE_PAINEL):
+        return True
+    return any(getattr(exc, campo, None) in CODIGOS_LIMITE_PAINEL for campo in ('type', 'code', 'error_code'))
+
+
 def mapear_erro(exc: Exception) -> ErroIA:
     """Classify SDK errors by class name (both SDKs share them) without importing the SDKs."""
     if isinstance(exc, ErroIA):
         return exc
     nomes = {cls.__name__ for cls in type(exc).__mro__}
+    if _limite_painel(exc):
+        return ErroIA(f'{MENSAGEM_LIMITE_PAINEL} Detalhe: {seguro(exc)}', codigo='limite_painel')
     if _cobranca(exc, nomes):
         return ErroIA(f'{MENSAGEM_COBRANCA} Detalhe: {seguro(exc)}', codigo='cobranca')
     for classes, codigo, mensagem in _CODIGOS_SDK:
