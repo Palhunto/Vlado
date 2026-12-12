@@ -28,7 +28,11 @@ import trava_cadastro  # noqa: E402
 
 
 class Servidor:
-    """O mínimo que ``servir`` usa: serve uma vez e encerra."""
+    """O mínimo que ``servir`` usa: serve uma vez e encerra. Sem contas e sem gerenciador de conversas, que a partida
+    passa ao acerto do exemplo de primeiro uso (``rotas_primeiro_uso.acertar_exemplos``)."""
+
+    com_contas = False
+    conversas = None
 
     def __init__(self, root, ordem):
         self.root, self.ordem = root, ordem
