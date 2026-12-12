@@ -191,6 +191,29 @@ class TravaCadastroTest(unittest.TestCase):
         self.assertEqual(trava_cadastro.ler_dono(self.root)['estado'], 'livre')
         self.assertIsNone(trava_cadastro.recuperar(self.root)['abandonada'])
 
+    def test_o_preparo_do_dossie_so_sai_na_partida(self):
+        """A generation of the dossier stages its package (up to 512 MB) without the lock, in casos/<case>/dossies/: a crash
+        in the middle of the ZIP left it there for good. The start removes it; the recovery of an abandoned lock, which runs
+        while this process may be generating one, does not (Maestro and Prumo, 04/12/2026)."""
+        dossies = self.root / 'casos/alpha/dossies'
+        preparo = dossies / f'.preparacao_{HEX}'
+        (preparo / f'Z{HEX}').mkdir(parents=True)
+        (preparo / f'Z{HEX}/pacote.zip').write_bytes(b'PK sintetico pela metade')
+        gerada = dossies / f'Z{HEX}'  # a generation already made: data
+        outra = dossies / '.preparacao_nao_e_uuid'
+        fora = self.root / f'casos/alpha/.preparacao_{HEX}'  # the case's own folder is not the dossier's
+        for pasta in (gerada, outra, fora):
+            pasta.mkdir(parents=True)
+        self.assertEqual(trava_cadastro._limpar_preparo(self.root), [])  # what _recuperar_abandonada calls
+        self.assertTrue(preparo.is_dir())
+        with self.assertLogs('vlado.trava_cadastro', 'WARNING') as registro:
+            resumo = trava_cadastro.recuperar(self.root)
+        self.assertEqual(resumo['preparo_removido'], [f'casos/alpha/dossies/.preparacao_{HEX}'])
+        self.assertIn('Preparo abandonado removido', '\n'.join(registro.output))
+        self.assertFalse(preparo.exists())
+        self.assertTrue(gerada.is_dir() and outra.is_dir() and fora.is_dir())
+        self.assertEqual(trava_cadastro.recuperar(self.root)['preparo_removido'], [])
+
     def test_trava_antiga_recusa_na_hora_e_a_partida_a_remove(self):
         antiga = self.root / 'casos/.cadastro.lock'
         antiga.mkdir()
