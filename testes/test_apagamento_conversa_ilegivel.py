@@ -4,7 +4,10 @@ A Mesa lia as conversas com glob e pulava a que não abria: com A e B usando R00
 B; e apagar a apuração deixava a B no disco. Sem ler não se sabe de que apuração a conversa é: recusa em todas.
 A exceção (``FechoTest``): a conversa danificada por uma queda, de que a cópia de fecho ou o índice por apuração dizem a
 apuração. Dados sintéticos; sem rede."""
+import builtins
 import contextlib
+import errno
+import io
 import json
 import os
 from pathlib import Path
@@ -50,6 +53,42 @@ def ligacao(link, alvo):
         yield
     finally:
         os.rmdir(link) if os.name == 'nt' else link.unlink()
+
+
+@contextlib.contextmanager
+def sem_permissao(alvo):
+    """``alvo`` as POSIX gives it with mode 0 to who is not root, simulated at the calls of the system (EACCES): a folder
+    cannot be listed, and nothing inside it can be seen or opened, though the folder itself is seen; a file is seen and
+    cannot be opened. For where the real permission is not to be had (Windows, root). Only reading and looking up."""
+    alvo = Path(alvo)
+    pasta = alvo.is_dir()
+
+    def negado(caminho, a_propria):
+        try:
+            caminho = Path(os.fspath(caminho))
+        except TypeError:  # a descriptor
+            return False
+        return (alvo in caminho.parents) if pasta and not a_propria else (caminho == alvo or pasta and alvo in caminho.parents)
+
+    def negando(real, a_propria, falso=False):
+        def troca(caminho, *args, **kwargs):
+            if negado(caminho, a_propria):
+                if falso:
+                    return False
+                raise PermissionError(errno.EACCES, 'Permission denied', str(caminho))
+            return real(caminho, *args, **kwargs)
+        return troca
+    with contextlib.ExitStack() as pilha:
+        if pasta:
+            for nome in ('scandir', 'listdir'):  # the folder itself is not listed
+                pilha.enter_context(mock.patch.object(os, nome, negando(getattr(os, nome), True)))
+            for nome in ('stat', 'lstat'):  # and what is inside is not seen
+                pilha.enter_context(mock.patch.object(os, nome, negando(getattr(os, nome), False)))
+            for nome in ('exists', 'lexists', 'isdir', 'isfile'):  # these answer False to any error
+                pilha.enter_context(mock.patch.object(os.path, nome, negando(getattr(os.path, nome), False, falso=True)))
+        for modulo in (builtins, io, os):  # a file is opened by none of them: the target itself, or one inside it
+            pilha.enter_context(mock.patch.object(modulo, 'open', negando(modulo.open, not pasta)))
+        yield
 
 
 class Base(unittest.TestCase):
@@ -237,19 +276,49 @@ class RecusaTest(Base):
                 apagamento.alcance(self.root, self.itens['caso']['id'])
             caminho.unlink()
 
+    def sem_permissao_para(self):
+        """What the system may refuse: B's file, B's folder, and the whole conversas/."""
+        return self.root / f'conversas/{B}/conversa.json', self.root / f'conversas/{B}', self.root / 'conversas'
+
+    def recusa_sem_permissao(self, alvo):
+        """The deletion of the conversation A while the system refuses ``alvo``. B's file or B's folder: a conversation
+        that is not read (``ConversaIlegivel``, and the log says which). The whole conversas/: refused before that, by
+        the check of the deletions left halfway, which looks at conversas/.apagando and comes first because a new
+        manifest would overwrite the one the next start needs. Its sentence is the true one there (a failure to read the
+        server's files, nothing done, try again, tell whoever operates): no conversation is to be recovered or moved out."""
+        with contextlib.ExitStack() as pilha:
+            if alvo.name != 'conversas':
+                pilha.enter_context(self.assertLogs('vlado.apagamento', 'WARNING'))
+            recusa = pilha.enter_context(self.assertRaises(ValueError))
+            apagamento.apagar(self.root, self.itens['conversa']['id'], self.tokens['conversa'], quem='admin')
+        if alvo.name == 'conversas':
+            self.assertNotIsInstance(recusa.exception, apagamento.ConversaIlegivel)
+            self.assertEqual(str(recusa.exception), apagamento.LEITURA_FALHOU)
+        else:
+            self.assertIsInstance(recusa.exception, apagamento.ConversaIlegivel)
+
     def test_permissao_negada_de_verdade(self):
         if os.name == 'nt' or os.geteuid() == 0:
             self.skipTest('Permissões POSIX, sem ser root.')
-        for alvo in (self.root / f'conversas/{B}/conversa.json', self.root / f'conversas/{B}', self.root / 'conversas'):
+        for alvo in self.sem_permissao_para():
             with self.subTest(alvo=alvo.name):
+                antes = self.tudo()
                 modo = alvo.stat().st_mode
                 alvo.chmod(0)
                 try:
-                    with self.assertLogs('vlado.apagamento', 'WARNING'), self.assertRaises(apagamento.ConversaIlegivel):
-                        apagamento.apagar(self.root, self.itens['conversa']['id'], self.tokens['conversa'], quem='admin')
+                    self.recusa_sem_permissao(alvo)
                 finally:
                     alvo.chmod(modo)
-                self.assertTrue((self.root / 'execucoes/alpha/R002/sintetico.txt').exists())
+                self.assertEqual(self.tudo(), antes)
+
+    def test_permissao_negada_simulada(self):
+        # The same three, where the real permission is not to be had: this is the one that runs on Windows and as root.
+        for alvo in self.sem_permissao_para():
+            with self.subTest(alvo=alvo.name):
+                antes = self.tudo()
+                with sem_permissao(alvo):
+                    self.recusa_sem_permissao(alvo)
+                self.assertEqual(self.tudo(), antes)
 
     def test_o_codigo_tem_ingles(self):
         self.assertIn('    conversa_ilegivel: "', (TESTES.parent / 'interface/i18n_en.js').read_text(encoding='utf-8'))
