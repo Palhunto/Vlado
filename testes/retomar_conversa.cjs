@@ -205,3 +205,36 @@ test('outra falha continua no alerta do topo', async () => {
   const {mesa} = await abrir({eventos: [{tipo: 'erro', dados: {mensagem: 'Falha sintética de rede.', codigo: 'conexao'}}]});
   assert.equal(mesa.$('codex-erro').textContent, 'Falha sintética de rede.');
 });
+
+// R1 da Coruja sobre a 2574cb28: o alerta do topo só se cala quando a situação mostrada é a de cobrança. A gravada pode ser outra (a primeira causa da execução,
+// ou o cancelamento da pessoa), e aí a recusa só aparecia em Detalhes técnicos, fechado.
+const RECUSA = {tipo: 'erro', dados: {mensagem: SERVIDOR_PAINEL, codigo: 'limite_painel'}};
+const OUTRAS = {
+  'a primeira causa foi outra': {codigo: 'erro', causa: 'tempo_etapa', mensagem: 'Tempo máximo de 10 minutos para a etapa excedido.'},
+  'a pessoa cancelou': {codigo: 'cancelado', causa: null, mensagem: 'Cancelada por você.'},
+};
+const EM_CURSO = {codigo: 'em_andamento', mensagem: 'Em execução.', causa: null};
+for (const [nome, situacao] of Object.entries(OUTRAS))
+  test(`recusa de cobrança com outra situação gravada (${nome}): a frase fica no alerta do topo`, async () => {
+    const {mesa} = await abrir({estado: conversa({estado: 'erro', situacao}), eventos: [RECUSA]});
+    assert.equal(mesa.$('codex-erro').hidden, false);
+    assert.equal(mesa.$('codex-erro').textContent, SERVIDOR_PAINEL);
+    assert.equal(mesa.$('codex-conexao-estado').dataset.conexao, 'retomavel');
+    assert.deepEqual(mesa.erros, []);
+  });
+
+test('o evento da recusa chega com a análise ainda em curso: a decisão espera a situação parada', async () => {
+  for (const [final, alerta] of [[{estado: 'erro', situacao: PARADA}, ''], [{estado: 'erro', situacao: OUTRAS['a primeira causa foi outra']}, SERVIDOR_PAINEL]]) {
+    const {mesa, entregar} = await abrir({estado: conversa({estado: 'executando', retomavel: false, situacao: EM_CURSO}), eventos: [RECUSA]});
+    assert.equal(mesa.$('codex-erro').hidden, true, 'ainda em curso');
+    await entregar({conversa: conversa(final), eventos: [], cursor: 1, acervos: {}});
+    assert.equal(mesa.$('codex-erro').textContent, alerta);
+    assert.equal(mesa.$('codex-erro').hidden, !alerta);
+  }
+});
+
+test('cobrança sem retomada: a mensagem já está no bloco, e o alerta não a repete', async () => {
+  const {mesa} = await abrir({estado: conversa({estado: 'erro', retomavel: false, situacao: PARADA}), eventos: [RECUSA]});
+  assert.equal(mesa.$('codex-execucao-mensagem').textContent, SERVIDOR_PAINEL);
+  assert.equal(mesa.$('codex-erro').hidden, true);
+});
