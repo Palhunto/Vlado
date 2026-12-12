@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import codex_apuracao as ca
 import test_codex_integracao as integracao
-from agente_fluxo_fixture import aguardar_fim, esperar
+from agente_fluxo_fixture import aguardar_fim, esperar, PRAZO_DA_PREPARACAO_S
 from inferencia_api import ErroIA
 
 CAMINHO = '/app/casos/vila_serena/originais/relatorio_confidencial_041.pdf'
@@ -150,7 +150,7 @@ class ErroDoProvedorTest(Base):
     def test_turno_que_falha_no_provedor_com_mensagem_crua(self):
         identifier = self.manager.perguntar({'caso': 'alpha', 'pergunta': 'Pergunta técnica sintética.'}, dono=CONVIDADO)['conversa']
         meta = lambda: self.manager.contexts[identifier]['meta']
-        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ca.ACTIVE)
+        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ca.ACTIVE, PRAZO_DA_PREPARACAO_S)
         turno = meta()['turn_id']
         self.manager.rpc.emit('turn/completed', {'turn': {'id': turno, 'status': 'failed',
                                                           'error': {'message': f'upstream falhou lendo {CAMINHO} (req_abc123)'}}})
@@ -166,7 +166,7 @@ class ErroDoProvedorTest(Base):
     def test_turno_com_codigo_conhecido_mostra_o_texto_curado(self):
         identifier = self.manager.perguntar({'caso': 'alpha', 'pergunta': 'Pergunta técnica sintética.'}, dono=CONVIDADO)['conversa']
         meta = lambda: self.manager.contexts[identifier]['meta']
-        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ca.ACTIVE)
+        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ca.ACTIVE, PRAZO_DA_PREPARACAO_S)
         self.manager.rpc.emit('turn/completed', {'turn': {'id': meta()['turn_id'], 'status': 'failed', 'error': {
             'message': 'chave sk-ant-NaoDeveAparecer inválida para ' + CAMINHO, 'codexErrorInfo': 'autenticacao'}}})
         aguardar_fim(self.manager, identifier)
@@ -181,7 +181,7 @@ class ErroDeConsultaDaFerramentaTest(Base):
     def test_aviso_de_erro_de_consulta_nao_leva_o_texto_do_erro_ao_convidado(self):
         identifier = self.manager.perguntar({'caso': 'alpha', 'pergunta': 'Pergunta técnica sintética.'}, dono=CONVIDADO)['conversa']
         meta = lambda: self.manager.contexts[identifier]['meta']
-        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ca.ACTIVE)
+        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ca.ACTIVE, PRAZO_DA_PREPARACAO_S)
         resultado = self.manager.ferramenta(identifier, {'acao': 'buscar', 'consulta': '"aspas abertas'})[0]
         self.assertEqual(resultado['estado'], 'erro_consulta')
         avisos = [e for e in self.manager.eventos(identifier, dono=CONVIDADO)['eventos']
@@ -202,7 +202,7 @@ class AvisosComTextoDeExcecaoTest(Base):
     def conversa_em_curso(self):
         identifier = self.manager.perguntar({'caso': 'alpha', 'pergunta': 'Pergunta técnica sintética.'}, dono=CONVIDADO)['conversa']
         meta = lambda: self.manager.contexts[identifier]['meta']
-        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ca.ACTIVE)
+        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ca.ACTIVE, PRAZO_DA_PREPARACAO_S)
         return identifier
 
     def avisos(self, identifier, dono):
@@ -301,7 +301,7 @@ class EventoDeErroSemPublicaTest(Base):
     def conversa_com_eventos(self):
         identifier = self.manager.perguntar({'caso': 'alpha', 'pergunta': 'Pergunta técnica sintética.'}, dono=CONVIDADO)['conversa']
         meta = lambda: self.manager.contexts[identifier]['meta']
-        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ca.ACTIVE)
+        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ca.ACTIVE, PRAZO_DA_PREPARACAO_S)
         return identifier
 
     def test_evento_de_erro_antigo_sem_publica_vira_falha_interna(self):
@@ -356,7 +356,7 @@ class EtapaSemEntregaTest(Base):
         self.addCleanup(setattr, fluxo_codex.Fluxo, 'artifact', original)
         identifier = self.manager.perguntar({'caso': 'alpha', 'pergunta': 'Pergunta técnica sintética.'}, dono=CONVIDADO)['conversa']
         meta = lambda: self.manager.contexts[identifier]['meta']
-        esperar(lambda: meta().get('etapa') == 'inventario' and meta().get('turn_id'))
+        esperar(lambda: meta().get('etapa') == 'inventario' and meta().get('turn_id'), PRAZO_DA_PREPARACAO_S)
         self.manager.ferramenta(identifier, {'acao': 'cobertura'})  # sem ela o inventário é recusado antes de gravar
         try:
             self.manager.ferramenta(identifier, {'acao': 'guardar', 'etapa': 'inventario', 'texto': 'x'})

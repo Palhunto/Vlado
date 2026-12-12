@@ -27,7 +27,7 @@ from comum import escrever_json
 import erros
 from interface_pesquisa import Servidor
 import lixeira
-from agente_fluxo_fixture import aguardar_fim, encerrar_gerenciador, esperar
+from agente_fluxo_fixture import aguardar_fim, encerrar_gerenciador, esperar, PRAZO_DA_PREPARACAO_S
 from modelo_pasta import copiar
 import test_codex_integracao as integracao  # module import: its TestCase is not re-collected here
 
@@ -51,7 +51,7 @@ class FerramentaEmCursoTest(unittest.TestCase):
     def perguntar(self, caso='alpha'):
         identificador = self.manager.perguntar({'caso': caso, 'pergunta': 'Pergunta técnica sintética.'})['conversa']
         meta = lambda: self.manager.contexts[identificador]['meta']
-        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ACTIVE)
+        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ACTIVE, PRAZO_DA_PREPARACAO_S)
         self.assertEqual(meta()['estado'], 'executando', meta().get('situacao'))
         return identificador
 

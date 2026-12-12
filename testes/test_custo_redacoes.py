@@ -29,7 +29,7 @@ import erros  # noqa: E402
 import test_codex_integracao as integracao  # noqa: E402
 import test_custo  # noqa: E402
 from codex_apuracao import ACTIVE  # noqa: E402
-from agente_fluxo_fixture import aguardar_fim, esperar  # noqa: E402
+from agente_fluxo_fixture import aguardar_fim, esperar, PRAZO_DA_PREPARACAO_S  # noqa: E402
 
 SONNET = 'claude-sonnet-5-5'
 
@@ -226,7 +226,7 @@ class PerguntaNaRedacaoTest(Redacoes, unittest.TestCase):
         self.orcamento(estimativa_minima_tokens={'entrada': 1000, 'saida': 100})
         identificador = self.manager.perguntar(self.pergunta(), conta=conta, ve_gasto_da_redacao=True)['conversa']
         meta = lambda: self.manager.contexts[identificador]['meta']  # noqa: E731
-        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ACTIVE)  # as integracao.start
+        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ACTIVE, PRAZO_DA_PREPARACAO_S)  # as integracao.start
         self.assertEqual(meta()['estado'], 'executando', meta().get('situacao'))
         uso = test_custo.uso_anthropic()  # R$ 0,6435 at Sonnet 5.5
         self.manager.rpc.emit('item/usage', {'turnId': 'turn-1', 'modelo': SONNET, 'uso': uso})

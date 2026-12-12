@@ -39,7 +39,7 @@ import apagamento
 import codex_apuracao
 from codex_apuracao import ACTIVE
 import comum
-from agente_fluxo_fixture import aguardar_fim, esperar
+from agente_fluxo_fixture import aguardar_fim, esperar, PRAZO_DA_PREPARACAO_S
 import test_apagamento_ferramenta as base  # module import: its TestCases are not re-collected here
 
 PEDIDO = {'tool': 'consultar_acervo', 'arguments': {'acao': 'buscar', 'consulta': 'Alfabeto'}, 'turnId': 'turn-fixture'}
@@ -223,7 +223,7 @@ class ChamadaTardiaTest(unittest.TestCase):
         """Another question in the same conversation, in course: its new round."""
         self.manager.perguntar({'caso': 'alpha', 'conversa': identificador, 'pergunta': 'Complemento técnico sintético.'})
         meta = lambda: self.manager.contexts[identificador]['meta']
-        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ACTIVE)
+        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ACTIVE, PRAZO_DA_PREPARACAO_S)
         self.assertEqual(meta()['estado'], 'executando', meta().get('situacao'))
         return self.manager.contexts[identificador]['run']
 
@@ -775,7 +775,7 @@ class ChamadaTardiaTest(unittest.TestCase):
             identificador, conversa, rodada = self.parada_com_pedido_vivo(entrou, 90)
             contexto = self.manager.contexts[identificador]
             self.manager.retomar(identificador)
-            esperar(lambda: contexto['meta'].get('turn_id') or contexto['meta']['estado'] not in ACTIVE)
+            esperar(lambda: contexto['meta'].get('turn_id') or contexto['meta']['estado'] not in ACTIVE, PRAZO_DA_PREPARACAO_S)
             self.assertEqual(contexto['meta']['estado'], 'executando', contexto['meta'].get('situacao'))
             self.assertEqual(contexto['run'], rodada)
             with self.assertNoLogs('vlado.conversas', 'WARNING'):
