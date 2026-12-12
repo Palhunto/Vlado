@@ -32,6 +32,8 @@ import erros  # noqa: E402
 import lixeira  # noqa: E402
 
 A, B = 'a' * 32, 'b' * 32
+SEM_CONFERIR = ('WARNING:vlado.apagamento:Apagamento ou restauração recusados: não deu para conferir se há um apagamento pela '
+                'metade ({}). Nada foi feito.')
 
 
 SCANDIR = os.scandir
@@ -285,17 +287,23 @@ class RecusaTest(Base):
         that is not read (``ConversaIlegivel``, and the log says which). The whole conversas/: refused before that, by
         the check of the deletions left halfway, which looks at conversas/.apagando and comes first because a new
         manifest would overwrite the one the next start needs. Its sentence is the true one there (a failure to read the
-        server's files, nothing done, try again, tell whoever operates): no conversation is to be recovered or moved out."""
-        with contextlib.ExitStack() as pilha:
-            if alvo.name != 'conversas':
-                pilha.enter_context(self.assertLogs('vlado.apagamento', 'WARNING'))
-            recusa = pilha.enter_context(self.assertRaises(ValueError))
+        server's files, nothing done, try again, tell whoever operates): no conversation is to be recovered or moved out.
+        Whoever operates finds one line for it in the log, by the kind of the error and with no path."""
+        with self.assertLogs('vlado.apagamento', 'WARNING') as registro, self.assertRaises(ValueError) as recusa:
             apagamento.apagar(self.root, self.itens['conversa']['id'], self.tokens['conversa'], quem='admin')
         if alvo.name == 'conversas':
             self.assertNotIsInstance(recusa.exception, apagamento.ConversaIlegivel)
             self.assertEqual(str(recusa.exception), apagamento.LEITURA_FALHOU)
+            self.linha_sem_conferir(registro.output)
         else:
             self.assertIsInstance(recusa.exception, apagamento.ConversaIlegivel)
+
+    def linha_sem_conferir(self, saida, erro='PermissionError (EACCES)'):
+        """The line of the check that could not be made: once, and nothing in the log says where the data is."""
+        self.assertEqual(saida.count(SEM_CONFERIR.format(erro)), 1, saida)
+        for linha in saida:
+            for proibido in (str(self.root), self.root.name, 'Permission denied', A, B):
+                self.assertNotIn(proibido, linha)
 
     def test_permissao_negada_de_verdade(self):
         if os.name == 'nt' or os.geteuid() == 0:
@@ -319,6 +327,32 @@ class RecusaTest(Base):
                 with sem_permissao(alvo):
                     self.recusa_sem_permissao(alvo)
                 self.assertEqual(self.tudo(), antes)
+
+    def test_a_restauracao_recusada_por_nao_conferir_deixa_a_mesma_linha_e_a_lista_nao(self):
+        antes = self.tudo()
+        with sem_permissao(self.root / 'conversas'):
+            with self.assertLogs('vlado.apagamento', 'WARNING') as registro, self.assertRaises(ValueError) as recusa:
+                lixeira.restaurar(self.root, self.itens['caso']['id'])
+            self.assertEqual(str(recusa.exception), apagamento.LEITURA_FALHOU)
+            self.assertEqual(registro.output, [SEM_CONFERIR.format('PermissionError (EACCES)')], 'uma linha, e só ela')
+            # What the lists ask at every reading says "pending" and writes nothing: the line is of the request refused.
+            with self.assertNoLogs('vlado.apagamento', 'WARNING'):
+                self.assertTrue(apagamento.pendente(self.root, self.itens['conversa']))
+                self.assertTrue(apagamento.marcar_pendentes(self.root, [self.itens['conversa']])[0]['apagamento_pendente'])
+        self.assertEqual(self.tudo(), antes)
+        self.assertTrue(lixeira.restaurar(self.root, self.itens['caso']['id'])['restaurado_em_utc'], 'com a pasta de volta, restaura')
+
+    def test_a_linha_diz_o_tipo_do_erro_e_o_errno_quando_ha_e_nunca_o_texto_dele(self):
+        erros_e_linhas = ((OSError(errno.EIO, 'Input/output error', str(self.root / 'conversas')), 'OSError (EIO)'),
+                          (OSError('sem número, em ' + str(self.root)), 'OSError'),
+                          (KeyError(A), 'KeyError'), (ValueError(f'conversas/{B}'), 'ValueError'), (TypeError(B), 'TypeError'))
+        for erro, linha in erros_e_linhas:
+            with self.subTest(linha=linha), mock.patch.object(apagamento, '_interrompidos', side_effect=erro):
+                with self.assertLogs('vlado.apagamento', 'WARNING') as registro, self.assertRaises(ValueError) as recusa:
+                    apagamento.conferir_sem_pendencia(self.root, self.itens['conversa'])
+                self.assertEqual(str(recusa.exception), apagamento.LEITURA_FALHOU)
+                self.assertEqual(len(registro.output), 1)
+                self.linha_sem_conferir(registro.output, linha)
 
     def test_o_codigo_tem_ingles(self):
         self.assertIn('    conversa_ilegivel: "', (TESTES.parent / 'interface/i18n_en.js').read_text(encoding='utf-8'))
