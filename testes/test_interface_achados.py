@@ -52,7 +52,7 @@ class InterfaceAchadosTest(unittest.TestCase):
         self.assertEqual(self.request('achados-buscar',self.scope(revisao='r1',geracao_achados='g1'))[1]['revisoes_sucessoras'],['r2'])
 
     def test_origem_sessao_caminhos_injecao_e_erro_distinto_de_vazio(self):
-        for op in ('achados-buscar','achados-exportar','achados-original','achados-evidencia','achados-catalogo','achados-detalhe','achados-briefing','achados-revisao-salvar','codex-observacoes'):
+        for op in ('achados-buscar','achados-exportar','achados-original','achados-evidencia','achados-catalogo','achados-detalhe','achados-briefing','achados-fidelidade','achados-fidelidade-medir','achados-revisao-salvar','codex-observacoes'):
             for headers in ({'X-Session-Token':'errado'},{'Origin':'https://fora.test'},{'Host':'fora.test'}):
                 self.assertEqual(self.request(op,headers=headers)[0],403)
         for body in (self.scope(caso='../beta'),self.scope(revisao='../r1'),self.scope(geracao_achados='../indice'),
