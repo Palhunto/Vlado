@@ -100,8 +100,18 @@
     cobranca: 'Parada pelo limite de gasto ou pelo crédito da conta do provedor da IA. Depois que quem administra essa conta aumentar o limite no painel ou regularizar a cobrança (ou o mês virar), use o botão abaixo para retomar; antes disso, a nova tentativa é recusada de novo, sem gasto.'};
   // Limite de gasto ou crédito da conta do provedor: o que destrava acontece fora da Mesa. A frase do servidor diz que tentar não resolve, e a tela oferece tentar:
   // com o botão à vista, a situação diz quando ele serve, e a mensagem do servidor não se repete (QA final, D; resposta da Viga).
-  const porCobranca = current => current?.codigo === 'sem_cota' && current.causa === 'cobranca_api' && run?.retomavel === true;
-  const ERROS_DE_COBRANCA = new Set(['cobranca', 'limite_painel']);   // o mesmo, no evento da falha: a explicação está no bloco da execução
+  const deCobranca = current => current?.codigo === 'sem_cota' && current.causa === 'cobranca_api';
+  const porCobranca = current => deCobranca(current) && run?.retomavel === true;
+  // O evento da mesma recusa chega antes de a situação parar, e a situação gravada pode ser outra (a primeira causa da execução, ou o cancelamento da pessoa):
+  // a frase espera a situação parada e só se cala quando o bloco mostra a de cobrança (R1 da Coruja sobre a 2574cb28).
+  const ERROS_DE_COBRANCA = new Set(['cobranca', 'limite_painel']);
+  let recusaDeCobranca = '';
+  function avisarRecusaDeCobranca() {
+    const mostrada = situation(run);
+    if (!recusaDeCobranca || !mostrada || ['em_andamento', 'cancelando'].includes(mostrada.codigo)) return;
+    if (!deCobranca(mostrada)) fail(recusaDeCobranca);
+    recusaDeCobranca = '';
+  }
   function connection(current) {
     const line = $('codex-conexao-estado');
     if (!line) return;
@@ -296,7 +306,7 @@
     pendingDiligences = null; diligencePreview();
     ++view; conversation = ''; cursor = 0; active = false;
     trackingFailed = false; trackingPending = false; reconnecting = false; wake?.();
-    run = null; resumed = null; retrying = false; window.Custo?.zerarSoma();
+    run = null; resumed = null; retrying = false; recusaDeCobranca = ''; window.Custo?.zerarSoma();
     switchDraft($('codex-caso').value, '');
     currentStage = '';
     currentGroup = null; currentRound = ''; groups.clear(); frozenInventories.clear();
@@ -541,7 +551,7 @@
   function event(event, chatId) {
     const data = event.dados;
     if (event.tipo === 'pergunta') {
-      window.Custo?.zerarSoma(); group(data.texto);
+      window.Custo?.zerarSoma(); group(data.texto); recusaDeCobranca = '';   // pergunta nova: a recusa guardada era da anterior
     } else if (event.tipo === 'observacoes_humanas') {
       const owner = currentGroup || group(), details = element('details',undefined,'feedback-history');
       details.append(element('summary', Leitura.quantidade(data.quantidade, 'observação humana anexada', 'observações humanas anexadas') + ' à pergunta'));
@@ -577,7 +587,7 @@
     }
     else if (event.tipo === 'fonte') source(data, chatId);
     else if (event.tipo === 'erro') {
-      if (!ERROS_DE_COBRANCA.has(data.codigo)) fail(data.mensagem);
+      if (ERROS_DE_COBRANCA.has(data.codigo)) recusaDeCobranca = data.mensagem; else fail(data.mensagem);
       $('codex-atividades').append(element('li', `Erro: ${data.mensagem}${data.codigo ? ' · ' + data.codigo : ''}`));
     } else if (event.tipo === 'escopo') {
       currentRound = data.rodada;
@@ -606,7 +616,7 @@
       window.Custo?.marcarUso(linhaDoUso, data.estimado);   // a chamada cortada no meio (estimada) nunca se lê como uso real
       $('codex-atividades').append(linhaDoUso);
     } else if (event.tipo === 'retomada') {
-      resumed = data;
+      resumed = data; recusaDeCobranca = '';   // a recusa era da tentativa anterior
       $('codex-atividades').append(element('li', resumeText(data)));
     } else if (event.tipo === 'aviso') $('codex-atividades').append(element('li', data.mensagem));
   }
@@ -639,6 +649,7 @@
         for (const entry of data.eventos) { try { event(entry, chatId); } catch (failure) { renderFailure ??= failure; } }
         cursor = data.cursor;
         run = data.conversa;
+        avisarRecusaDeCobranca();
         state(data.conversa.estado);
         limitations();
         if (renderFailure) throw renderFailure;
