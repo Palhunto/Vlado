@@ -450,14 +450,17 @@ def apagar_arquivos(root: Path, caso: str, *, quem: str, gerenciador=None) -> No
     titulo = pacote()['conteudo']['titulo']
     with cadastro._trava(root):
         item = lixeira.adicionar(root, 'caso', caso, titulo)
-    try:
-        # The consult of the deletion window, not the inner one (decided by the Maestro, 04/12/2026): what the system does
-        # not let read is the window's refusal, never a raw error on its way to the screen.
-        confirmacao = lixeira.alcance(root, item['id'])['confirmacao']
-        apagamento.apagar(root, item['id'], confirmacao, quem=quem, gerenciador=gerenciador)
-    except Exception:
-        _devolver_da_lixeira(root, item['id'], gerenciador)
-        raise
+    # One request: the deletion and the restore of what it refused both ask whether a deletion was left halfway, and what
+    # cannot be read is told in the log once, not twice (N1 of the Coruja on 8efb1eb4).
+    with apagamento.um_pedido():
+        try:
+            # The consult of the deletion window, not the inner one (decided by the Maestro, 04/12/2026): what the system
+            # does not let read is the window's refusal, never a raw error on its way to the screen.
+            confirmacao = lixeira.alcance(root, item['id'])['confirmacao']
+            apagamento.apagar(root, item['id'], confirmacao, quem=quem, gerenciador=gerenciador)
+        except Exception:
+            _devolver_da_lixeira(root, item['id'], gerenciador)
+            raise
 
 
 def _devolver_da_lixeira(root: Path, item_id: str, gerenciador=None, espera=None, falhas=None) -> bool:

@@ -369,6 +369,21 @@ confiáveis que a Mesa recebe **sempre começa por ela**: a rede só tem o Caddy
   manifesto), o tipo do erro e o nome do número (`EACCES`, `ENOSPC`, `EIO`); o caminho que o erro traz não é gravado, porque
   leva o id da apuração. Nada foi movido nem apagado: o item segue na lixeira, sem pendência, e a pessoa tenta de novo depois
   de a causa ser resolvida.
+- **Recusa por não conseguir conferir o apagamento pela metade:** antes de apagar definitivamente um item da lixeira, e antes
+  de restaurá-lo, a Mesa confere se algum apagamento ficou pela metade: lê os manifestos em `lixeira/.apagando/`, a pasta
+  `.apagando/` de `casos/`, de `conversas/` e de `execucoes/`, o registro da lixeira e o registro de apagamentos. Quando o
+  sistema não deixa ler um deles, o pedido é recusado com "Falha ao ler arquivos do servidor: não deu para conferir se há um
+  apagamento pela metade. Nada foi feito. Tente de novo; se continuar, avise quem opera o Vlado.", e o log (`vlado.apagamento`,
+  `docker compose logs vlado | grep "não deu para conferir"`) guarda uma linha por pedido recusado:
+  `Apagamento ou restauração recusados: não deu para conferir se há um apagamento pela metade (PermissionError (EACCES)). Nada foi feito.`
+  Entre parênteses vêm só o tipo do erro e o nome do número; a linha não traz caminho nem id. **Nada foi apagado, movido nem
+  restaurado**: o item segue na lixeira como estava. **O que conferir:** com `EACCES` ou `EPERM`, a permissão e o dono dessas
+  pastas e desses arquivos para o usuário que roda a Mesa (por exemplo, depois de uma cópia ou de um backup restaurado com
+  outro dono);
+  com `EIO`, `ENOSPC`, `ESTALE` ou outro número, o disco e o volume montado; um tipo sem número (`ValueError`, `KeyError`,
+  `TypeError`) diz que um desses arquivos abriu e o conteúdo não é o esperado. Resolvida a causa, a pessoa pede de novo, sem
+  reiniciar a Mesa. Enquanto durar, a lista da lixeira mostra o item como pendente e não escreve esta linha; ela é de cada
+  pedido recusado, uma por pedido (a remoção do exemplo, que apaga e depois devolve, escreve uma só).
 - **Apagamento definitivo à espera da leitura:** com um envio da apuração ainda na fila de extração, o apagamento definitivo
   dela e a consulta do que seria apagado são recusados com "Nada foi apagado: há arquivos enviados a esta apuração que ainda
   estão sendo lidos...", e o log (`vlado.apagamento`) guarda `Apagamento definitivo <item> recusado: o lote <lote> da apuração

@@ -342,6 +342,17 @@ class RecusaTest(Base):
         self.assertEqual(self.tudo(), antes)
         self.assertTrue(lixeira.restaurar(self.root, self.itens['caso']['id'])['restaurado_em_utc'], 'com a pasta de volta, restaura')
 
+    def test_o_guia_de_quem_opera_explica_a_linha_e_a_recusa(self):
+        # R1 of the Coruja on 8efb1eb4: the guide had neither the line nor the refusal's sentence.
+        guia = ' '.join((TESTES.parent / 'deploy/MONITORAMENTO.md').read_text(encoding='utf-8').split())
+        (item,) = [parte for parte in guia.split(' - **') if parte.startswith('Recusa por não conseguir conferir')]
+        linha = SEM_CONFERIR.split(':', 2)[2].format('PermissionError (EACCES)')
+        for frase in ('`' + linha + '`', '"' + apagamento.LEITURA_FALHOU + '"', 'grep "não deu para conferir"',
+                      '**Nada foi apagado, movido nem restaurado**', '**O que conferir:**', 'a permissão e o dono',
+                      'o disco e o volume montado', 'não traz caminho nem id', 'uma por pedido'):
+            self.assertEqual(item.count(frase), 1, frase)
+        self.assertIn('não deu para conferir', linha)  # what the guide's search looks for is in the line
+
     def test_a_linha_diz_o_tipo_do_erro_e_o_errno_quando_ha_e_nunca_o_texto_dele(self):
         erros_e_linhas = ((OSError(errno.EIO, 'Input/output error', str(self.root / 'conversas')), 'OSError (EIO)'),
                           (OSError('sem número, em ' + str(self.root)), 'OSError'),

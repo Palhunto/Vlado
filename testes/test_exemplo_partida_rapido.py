@@ -410,5 +410,90 @@ class FicaNaLixeiraTest(unittest.TestCase):
         self.assertNotIn('nenhuma das duas vier', self.guia)  # the guide sent to lines of a deletion that were not there
 
 
+class UmaLinhaPorPedidoTest(unittest.TestCase):
+    """N1 of the Coruja on 8efb1eb4 (12/12/2026): the example's removal asks twice whether a deletion was left halfway,
+    in the deletion and in the restore of what the deletion refused. With the reading failing, the request left the same
+    line twice in ``vlado.apagamento``. One request, one line for each kind of error.
+
+    The scene is made by hand: the example's folder with its mark, and nothing in the trash."""
+
+    CASO = 'exemplo_' + 'd' * 32
+    LINHA = ('WARNING:vlado.apagamento:Apagamento ou restauração recusados: não deu para conferir se há um apagamento pela '
+             'metade ({}). Nada foi feito.')
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        pasta = self.root / 'casos' / self.CASO
+        escrever_json(pasta / exemplo.MARCA, {'esquema': 1, 'conta': 'a' * 16, 'versao_pacote': 'sintética',
+                                               'pacote_sha256': '0' * 64})
+        (pasta / 'sintetico.txt').write_text('sintético', encoding='utf-8')
+
+    def negado(self, numero=errno.EACCES):
+        return PermissionError(numero, 'Permission denied', str(self.root / 'conversas')) if numero == errno.EACCES \
+            else OSError(numero, 'Input/output error', str(self.root / 'conversas'))
+
+    def remover(self, conferencia):
+        """The removal with the check of the deletions left halfway failing as ``conferencia`` says: the refusal it
+        raises, the lines of the log, and how many times the check was asked."""
+        with patch.object(apagamento, '_interrompidos', side_effect=conferencia) as perguntas, \
+                self.assertLogs('vlado.apagamento', 'WARNING') as registro, self.assertRaises(ValueError) as recusa:
+            exemplo.apagar_arquivos(self.root, self.CASO, quem='teste')
+        for linha in registro.output:
+            for proibido in (str(self.root), self.root.name, self.CASO, 'Permission denied', 'Input/output'):
+                self.assertNotIn(proibido, linha)
+        return str(recusa.exception), registro.output, perguntas.call_count
+
+    def test_a_remocao_do_exemplo_recusada_por_nao_conferir_escreve_a_linha_uma_vez(self):
+        recusa, linhas, perguntas = self.remover(lambda root, *a, **k: (_ for _ in ()).throw(self.negado()))
+        self.assertEqual(recusa, apagamento.LEITURA_FALHOU)
+        # The window's consult asks first (and says nothing), then the deletion, then the restore of what it refused.
+        self.assertEqual(perguntas, 3)
+        self.assertEqual(linhas, [self.LINHA.format('PermissionError (EACCES)')])
+        # The restore was refused too: the example waits in the trash for the next start, as before.
+        self.assertEqual([i['caso'] for i in lixeira.ativos(self.root)], [self.CASO])
+
+    def test_dois_erros_diferentes_no_mesmo_pedido_sao_duas_linhas(self):
+        recusa, linhas, perguntas = self.remover([self.negado(), self.negado(), self.negado(errno.EIO)])
+        self.assertEqual((recusa, perguntas), (apagamento.LEITURA_FALHOU, 3))
+        self.assertEqual(linhas, [self.LINHA.format('PermissionError (EACCES)'), self.LINHA.format('OSError (EIO)')])
+
+    def test_a_devolucao_que_nao_confere_depois_de_outra_recusa_escreve_a_linha(self):
+        with patch.object(apagamento, 'apagar', side_effect=ValueError('Há uma execução em andamento.')):
+            recusa, linhas, perguntas = self.remover(lambda root, *a, **k: (_ for _ in ()).throw(self.negado()))
+        self.assertEqual((recusa, perguntas), ('Há uma execução em andamento.', 2))  # the consult, and the restore
+        self.assertEqual(linhas, [self.LINHA.format('PermissionError (EACCES)')])
+
+    def test_o_pedido_seguinte_escreve_de_novo_e_nada_fica_guardado(self):
+        item = {'id': 'f' * 32, 'tipo': 'caso', 'caso': self.CASO}
+        self.remover(lambda root, *a, **k: (_ for _ in ()).throw(self.negado()))
+        for _ in range(2):  # outside the removal each asking is a request of its own: the trash's restore, the deletion
+            with patch.object(apagamento, '_interrompidos', side_effect=self.negado()), \
+                    self.assertLogs('vlado.apagamento', 'WARNING') as registro, self.assertRaises(ValueError):
+                apagamento.conferir_sem_pendencia(self.root, item)
+            self.assertEqual(registro.output, [self.LINHA.format('PermissionError (EACCES)')])
+
+    def test_a_linha_dita_num_pedido_nao_cala_o_pedido_de_outra_thread(self):
+        item, vistas = {'id': 'f' * 32, 'tipo': 'caso', 'caso': self.CASO}, []
+
+        def outro_pedido():
+            try:
+                apagamento.conferir_sem_pendencia(self.root, item)
+            except ValueError as recusa:
+                vistas.append(str(recusa))
+        with patch.object(apagamento, '_interrompidos', side_effect=lambda root, *a, **k: (_ for _ in ()).throw(self.negado())):
+            with apagamento.um_pedido(), self.assertLogs('vlado.apagamento', 'WARNING') as registro:
+                for _ in range(2):
+                    with self.assertRaises(ValueError):
+                        apagamento.conferir_sem_pendencia(self.root, item)
+                outra = threading.Thread(target=outro_pedido)
+                outra.start()
+                outra.join()
+        self.assertEqual(vistas, [apagamento.LEITURA_FALHOU])
+        # Two askings of this request, one line; the other thread's request, its own line.
+        self.assertEqual(registro.output, [self.LINHA.format('PermissionError (EACCES)')] * 2)
+
+
 if __name__ == '__main__':
     unittest.main()
