@@ -50,7 +50,7 @@ class PortaoNoExemploTest(DuasRedacoes):
                 self.assertEqual(self.recusa('leitora.a', operacao, {'caso': 'caso_a'}).status, 403)
 
     def test_o_que_tiraria_o_exemplo_da_dona_e_recusado_e_sem_documentos(self):
-        for operacao in ('caso-incluir', 'caso-retirar', 'caso-responsavel', 'excluir', 'fontes-web-capturar'):
+        for operacao in ('caso-incluir', 'caso-retirar', 'caso-responsavel', 'excluir', 'fontes-web-capturar', 'fontes-web-sites'):
             with self.subTest(operacao=operacao):
                 self.assertEqual(self.recusa('leitora.a', operacao, {'caso': EXEMPLO}).status, 403)
         for operacao in ('cadastrar', 'preparar-pdfs'):

@@ -21,7 +21,8 @@ de rodadas, a captura web (para conferir e publicar), a gestão de apurações e
   do sistema. A mesma thread pedindo de novo falha na hora: seria esperar por si mesma.
 - **Partida.** ``recuperar`` limpa o que um processo morto deixou: dono gravado, a pasta
   antiga ``casos/.cadastro.lock`` e as pastas de preparo que só existem dentro desta trava
-  (``casos/.lote_*`` do cadastro e ``execucoes/.r_*`` do congelamento). Só age quando consegue
+  (``casos/.lote_*`` do cadastro e ``execucoes/.r_*`` do congelamento), mais a ``casos/.web_*`` da
+  captura web, que nasce fora dela: só a parada há mais de uma hora. Só age quando consegue
   a trava; se ela está viva em outro processo (um cadastro pela linha de comando), não toca em
   nada. A pasta antiga não tem dono para conferir: em funcionamento ela é recusada na hora,
   como antes, e só a partida a remove (a partida pressupõe que não há processo da versão
@@ -69,6 +70,10 @@ PREPARO = (('casos', re.compile(r'\.lote_[0-9a-f]{32}')), ('execucoes', re.compi
 # runs while this process may be generating one. (Another Mesa on the same root, in the middle of one, sees it gone and asks
 # for the generation again: a Mesa installed is one per Windows user.)
 PREPARO_DO_DOSSIE = re.compile(r'\.preparacao_[0-9a-f]{32}')
+# A captura web prepara fora da trava (a rede não segura ninguém; C12 da segunda passada da Tranca): a pasta dela pode ser de uma
+# captura em curso, nesta Mesa ou pela linha de comando. Só sai a parada há mais de uma hora (a captura dura minutos), como as
+# sobras da fila de extração; a mais nova fica para a próxima partida.
+PREPARO_FORA_DA_TRAVA = (('casos', re.compile(r'\.web_[0-9a-f]{32}'), 3600.0),)
 
 log = logging.getLogger('vlado.trava_cadastro')
 
@@ -418,10 +423,12 @@ def _limpar_preparo(root: Path, na_partida=False):
     """Remove staging folders that only a lock holder creates. Caller holds the lock. ``na_partida``: also the dossier's,
     staged without the lock (PREPARO_DO_DOSSIE), which only the start may remove."""
     removidas = []
-    alvos = [(nome_pasta, root / nome_pasta, padrao) for nome_pasta, padrao in PREPARO]
+    agora = time.time()
+    alvos = [(nome_pasta, root / nome_pasta, padrao, 0.0) for nome_pasta, padrao in PREPARO]
+    alvos += [(nome_pasta, root / nome_pasta, padrao, idade) for nome_pasta, padrao, idade in PREPARO_FORA_DA_TRAVA]
     if na_partida:
-        alvos += [(nome_pasta, pasta, PREPARO_DO_DOSSIE) for nome_pasta, pasta in _pastas_de_dossie(root)]
-    for nome_pasta, pasta, padrao in alvos:
+        alvos += [(nome_pasta, pasta, PREPARO_DO_DOSSIE, 0.0) for nome_pasta, pasta in _pastas_de_dossie(root)]
+    for nome_pasta, pasta, padrao, idade_minima in alvos:
         try:
             itens = list(pasta.iterdir()) if pasta.is_dir() else []
         except OSError:
@@ -430,6 +437,8 @@ def _limpar_preparo(root: Path, na_partida=False):
             if not padrao.fullmatch(item.name):
                 continue
             try:
+                if idade_minima and agora - item.lstat().st_mtime < idade_minima:
+                    continue  # it may be a capture still running
                 # A junction or symlink is unlinked, never followed.
                 if _ligacao(item):
                     item.unlink()

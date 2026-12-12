@@ -59,6 +59,15 @@ MAX_APELIDO = 60
 HISTORICO_MAXIMO = 500   # versions of the site list kept in the manifest
 TEMPO_LIMITE = 20        # seconds per network operation (connect, each read)
 TEMPO_TOTAL = 60         # seconds for the whole capture, redirects included
+# C3 of the second security pass: turning a captured page into text runs after the network deadline, so it has its own deadline and a
+# ceiling of elements open at once (browsers stop nesting at a few hundred; past the ceiling the page is malformed, and the stack would
+# only cost memory).
+TEMPO_DO_TEXTO = 120
+MAX_ELEMENTOS_ABERTOS = 100_000
+MENSAGEM_TEXTO_DEMORADO = (f'A página demorou mais de {TEMPO_DO_TEXTO} segundos para virar texto (o código dela está malformado ou é '
+                           'grande demais): nada foi registrado. Capture outra página do site ou peça o documento ao órgão.')
+MENSAGEM_PAGINA_MALFORMADA = (f'A página tem o código malformado (mais de {MAX_ELEMENTOS_ABERTOS // 1000} mil elementos abertos ao mesmo '
+                              'tempo): nada foi registrado. Capture outra página do site ou peça o documento ao órgão.')
 USER_AGENT = 'captura-documental/1.0'
 REDIRECIONAMENTOS = (301, 302, 303, 307, 308)
 TIPOS = {'text/html': '.html', 'application/xhtml+xml': '.html', 'text/plain': '.txt',
@@ -329,6 +338,30 @@ def resolver(host: str, port: int) -> str:
     return checked[0]
 
 
+def _resolver_no_prazo(host: str, port: int, prazo: float) -> str:
+    """``resolver`` within the capture's deadline. ``socket.getaddrinfo`` has no timeout of its own and runs before the connection watchdog
+    exists, so a slow name server stretched the capture past its deadline, once per hop (C12 of the second security pass). The resolution
+    runs in a daemon thread and the capture waits at most what is left of its deadline (``TEMPO_LIMITE`` at most); one that never ends keeps
+    only that thread, until the system gives up."""
+    espera = _restante(prazo)
+    resultado = {}
+
+    def resolver_nome():
+        try:
+            resultado['ip'] = resolver(host, port)
+        except Exception as exc:  # handed to the capture below
+            resultado['erro'] = exc
+
+    linha = threading.Thread(target=resolver_nome, name='fontes-web-nome', daemon=True)
+    linha.start()
+    linha.join(espera)
+    if linha.is_alive():
+        raise ValueError('Não foi possível resolver o nome do site no prazo; captura não realizada.')
+    if 'erro' in resultado:
+        raise resultado['erro']
+    return resultado['ip']
+
+
 class _HTTPFixada(http.client.HTTPConnection):
     """Connect to the already checked address; Host header keeps the site name."""
 
@@ -421,7 +454,7 @@ def _baixar(url, dominio, ainda_na_lista=None):
         https = parts.scheme == 'https'
         port = parts.port or (443 if https else 80)
         # Connect, SNI and Host use the normalized permitted name (the one that was compared).
-        ip = resolver(dominio, port)
+        ip = _resolver_no_prazo(dominio, port, prazo)
         connection = (_HTTPSFixada if https else _HTTPFixada)(dominio, port, ip, _restante(prazo))
         target = (parts.path or '/') + (f'?{parts.query}' if parts.query else '')
         vigia = _Vigia(connection, prazo)
@@ -512,11 +545,17 @@ class _Texto(HTMLParser):
         'option': ({'option'}, {'select', 'datalist', 'optgroup'} | _ESCOPO),
     }
 
-    def __init__(self):
+    def __init__(self, prazo=None):
         super().__init__(convert_charrefs=True)
         self.partes, self.titulo, self._no_titulo = [], None, False
         self.pilha = []             # open elements: [(tag, motivo)], motivo None, 'tag' or 'atributo'
         self.texto_oculto = False   # some text was dropped because an attribute or style hid it
+        # C3 of the second security pass: what the stack holds is kept as it changes, so no step walks the whole stack. A page with tens
+        # of thousands of elements opened and never closed cost quadratic time (32 thousand <div>: 58 s of one core); now an element
+        # costs the same at any depth.
+        self._posicoes = {}         # tag -> the stack indexes where it is open, bottom to top
+        self._ocultos = {'tag': 0, 'atributo': 0}
+        self._prazo, self._passos = prazo, 0   # monotonic deadline of the extraction (None: none)
 
     @staticmethod
     def _escondido(attrs):
@@ -525,15 +564,50 @@ class _Texto(HTMLParser):
         return ('hidden' in values or values.get('aria-hidden', '').strip().lower() == 'true'
                 or 'display:none' in style or 'visibility:hidden' in style)
 
+    def conferir_prazo(self):
+        if self._prazo is not None and time.monotonic() > self._prazo:
+            raise ValueError(MENSAGEM_TEXTO_DEMORADO)
+
+    def _passo(self):
+        self._passos += 1
+        if not self._passos % 1000:
+            self.conferir_prazo()
+
     def _motivo(self):
-        motivos = {m for _, m in self.pilha if m}
-        return 'tag' if 'tag' in motivos else ('atributo' if motivos else None)
+        return 'tag' if self._ocultos['tag'] else ('atributo' if self._ocultos['atributo'] else None)
+
+    def _abrir(self, tag, motivo):
+        if len(self.pilha) >= MAX_ELEMENTOS_ABERTOS:
+            raise ValueError(MENSAGEM_PAGINA_MALFORMADA)
+        self._posicoes.setdefault(tag, []).append(len(self.pilha))
+        self.pilha.append((tag, motivo))
+        if motivo:
+            self._ocultos[motivo] += 1
+
+    def _cortar(self, indice):
+        """Close the element at `indice` of the stack and everything opened inside it."""
+        for tag, motivo in self.pilha[indice:]:
+            posicoes = self._posicoes[tag]
+            posicoes.pop()
+            if not posicoes:
+                del self._posicoes[tag]
+            if motivo:
+                self._ocultos[motivo] -= 1
+        del self.pilha[indice:]
+
+    def _topo(self, tags):
+        """The stack index of the topmost open element in `tags`, or -1."""
+        abertos = self._posicoes
+        if len(tags) <= len(abertos):
+            return max((abertos[t][-1] for t in tags if t in abertos), default=-1)
+        return max((posicoes[-1] for t, posicoes in abertos.items() if t in tags), default=-1)
 
     def _quebra(self, tag):
         if self._motivo() is None and (tag in self.BLOCOS or tag in ('td', 'th')):
             self.partes.append('\n' if tag in self.BLOCOS else ' | ')
 
     def handle_starttag(self, tag, attrs):
+        self._passo()
         if tag == 'title':
             self._no_titulo = True
             return
@@ -543,19 +617,16 @@ class _Texto(HTMLParser):
             if tag in self.IRMAOS:
                 self._fechar(*self.IRMAOS[tag])
             motivo = 'tag' if tag in self.OCULTOS else ('atributo' if self._escondido(attrs) else None)
-            self.pilha.append((tag, motivo))
+            self._abrir(tag, motivo)
         self._quebra(tag)
 
     def _fechar(self, alvos, limites):
         """Close the nearest open element in `alvos` (and everything opened inside it), searching
-        down the stack past inline elements, but stopping at the first element in `limites`."""
-        for index in range(len(self.pilha) - 1, -1, -1):
-            aberto = self.pilha[index][0]
-            if aberto in alvos:
-                del self.pilha[index:]
-                return
-            if aberto in limites:
-                return
+        down the stack past inline elements, but stopping at the first element in `limites`
+        (an element in both sets closes, as when the search looked at `alvos` first)."""
+        alvo = self._topo(alvos)
+        if alvo >= 0 and alvo >= self._topo(limites):
+            self._cortar(alvo)
 
     def _fechar_p(self):
         """Implicit end of an open <p> when a block element starts, even with inline elements
@@ -568,16 +639,17 @@ class _Texto(HTMLParser):
         self.handle_starttag(tag, attrs)
 
     def handle_endtag(self, tag):
+        self._passo()
         if tag == 'title':
             self._no_titulo = False
             return
-        if any(aberto == tag for aberto, _ in self.pilha):
-            while self.pilha and self.pilha.pop()[0] != tag:
-                pass
+        if tag in self._posicoes:
+            self._cortar(self._posicoes[tag][-1])
         if self._motivo() is None and tag in self.BLOCOS:
             self.partes.append('\n')
 
     def handle_data(self, data):
+        self._passo()
         if self._no_titulo:
             self.titulo = ((self.titulo or '') + data.strip())[:500]
             return
@@ -603,16 +675,18 @@ def _decodificar(content, charset):
     return content.decode('utf-8', errors='replace'), 'utf-8', True
 
 
-def texto_da_captura(content: bytes, extensao: str, charset=None):
-    """Plain UTF-8 working copy; lines are the observable locator. Not an editorial reading."""
+def texto_da_captura(content: bytes, extensao: str, charset=None, prazo=None):
+    """Plain UTF-8 working copy; lines are the observable locator. Not an editorial reading. ``prazo``: monotonic deadline of the HTML
+    reading; past it, ValueError with ``MENSAGEM_TEXTO_DEMORADO``."""
     if extensao == '.html':
         charset = charset or _charset_html(content)
     text, used, replaced = _decodificar(content, charset)
     title, hidden = None, False
     if extensao == '.html':
-        parser = _Texto()
+        parser = _Texto(prazo)
         parser.feed(text)
         parser.close()
+        parser.conferir_prazo()
         title, hidden = parser.titulo, parser.texto_oculto
         text = ''.join(parser.partes)
     lines = [re.sub(r'[ \t\r\f\v]+', ' ', line).strip() for line in text.splitlines()]
@@ -643,8 +717,13 @@ def _novo_id(manifest):
     return f'W{number:03d}'
 
 
-def _manifesto_web(root, caso):
-    """Read and check the case manifest and its captures; return (path, bytes, manifest, block)."""
+TODAS = object()   # _manifesto_web: recompute the hash of every capture file
+
+
+def _manifesto_web(root, caso, conferir=TODAS):
+    """Read and check the case manifest and its captures; return (path, bytes, manifest, block). The structure of every capture entry is
+    always checked. ``conferir``: whose files have their hash recomputed: ``TODAS`` (the new capture and the site list, which write), the id
+    of one capture (``abrir``) or None (``listar``). C4 of the second security pass: the reads no longer rehash up to 4 GB of captures."""
     from lixeira import conferir_disponivel
     conferir_disponivel(root, caso)
     manifest_path = dentro(root, f'casos/{caso}/manifesto.json')
@@ -653,7 +732,9 @@ def _manifesto_web(root, caso):
     if manifest.get('caso_id') != caso:
         raise ValueError('Manifesto pertence a outro caso.')
     block = modo_do_caso(manifest)
-    list(arquivos_web(root, manifest))
+    for capture, relative, item in _itens_web(manifest):
+        if conferir is TODAS or capture['id'] == conferir:
+            conferir_arquivo(root, relative, item['sha256'], rotulo='captura web')
     return manifest_path, before, manifest, block
 
 
@@ -673,7 +754,7 @@ def _derivados(work, content, ext, charset, identifier):
     for stale in ('texto.txt', 'texto_pdf.md'):
         (work / stale).unlink(missing_ok=True)
     if ext in TEXTUAIS:
-        text, info = texto_da_captura(content, ext, charset)
+        text, info = texto_da_captura(content, ext, charset, prazo=time.monotonic() + TEMPO_DO_TEXTO)
         (work / 'texto.txt').write_bytes(text.encode('utf-8'))
         return [{'nome': 'texto.txt', 'sha256': sha256(work / 'texto.txt'), 'tipo': 'texto_extraido_web',
                  'origem_sha256': digest,
@@ -700,7 +781,8 @@ def capturar(root, caso, url, *, observacao=None, trava=None, _baixar_fn=None):
     if observacao is not None and (not isinstance(observacao, str) or len(observacao) > 500):
         raise ValueError('Observação da captura: texto de até 500 caracteres.')
     with _travas(root, trava):
-        caminho_do_manifesto, _, manifest, block = _manifesto_web(root, caso)
+        # Before the network only the manifest is checked; the hash of every capture is recomputed once, before publishing (C4).
+        caminho_do_manifesto, _, manifest, block = _manifesto_web(root, caso, conferir=None)
         if block['modo'] != MODO_WEB:
             raise ValueError('Este caso foi criado como apuração somente documental; '
                              'fontes web não são permitidas. O modo só é escolhido na criação.')
@@ -802,8 +884,9 @@ def capturar(root, caso, url, *, observacao=None, trava=None, _baixar_fn=None):
     return result
 
 
-def arquivos_web(root, manifest):
-    """Verify every capture file of the case; yields (relative, path) like the document corpus."""
+def _itens_web(manifest):
+    """Check the structure of every capture entry of the case (id, domain, the folder of each file) without reading any file; yields
+    (capture, relative, item) for each file entry: the content, each derived file and the access record."""
     block = modo_do_caso(manifest)
     caso = manifest['caso_id']
     seen = set()
@@ -821,7 +904,13 @@ def arquivos_web(root, manifest):
             relative = item['arquivo']
             if Path(relative).parts[:3] != ('casos', caso, PASTA) or '..' in Path(relative).parts:
                 raise ValueError('Captura web fora da pasta de fontes web do caso.')
-            yield relative, conferir_arquivo(root, relative, item['sha256'], rotulo='captura web')
+            yield capture, relative, item
+
+
+def arquivos_web(root, manifest):
+    """Verify every capture file of the case; yields (relative, path) like the document corpus."""
+    for _, relative, item in _itens_web(manifest):
+        yield relative, conferir_arquivo(root, relative, item['sha256'], rotulo='captura web')
 
 
 def como_documentos(manifest) -> list[dict]:
@@ -877,8 +966,10 @@ def estado_dos_sites(manifest, block) -> dict:
 
 
 def listar(root, caso):
+    """The captures and the site list. Only the manifest is checked (C4): opening a capture checks its files, and a new capture or the
+    freezing of a run checks all of them."""
     _caso_valido(caso)
-    _, _, manifest, block = _manifesto_web(root, caso)
+    _, _, manifest, block = _manifesto_web(root, caso, conferir=None)
     return {'caso_id': caso, 'modo': block['modo'], 'dominio_permitido': block.get('dominio_permitido'), **estado_dos_sites(manifest, block),
             'capturas': [{k: c.get(k) for k in CAMPOS_LISTA} for c in manifest.get('capturas_web', [])]}
 
@@ -944,7 +1035,7 @@ def abrir(root, caso, captura):
     _caso_valido(caso)
     if not isinstance(captura, str) or not ID_CAPTURA.fullmatch(captura):
         raise ValueError('Captura web inexistente neste caso.')
-    _, _, manifest, block = _manifesto_web(root, caso)
+    _, _, manifest, block = _manifesto_web(root, caso, conferir=captura)   # the files of this capture only (C4)
     capture = next((c for c in manifest.get('capturas_web', []) if c['id'] == captura), None)
     if capture is None:
         raise ValueError('Captura web inexistente neste caso.')
@@ -966,6 +1057,7 @@ def abrir(root, caso, captura):
 
 
 LISTAR, ABRIR, CAPTURAR, SITES = 'fontes-web-listar', 'fontes-web-abrir', 'fontes-web-capturar', 'fontes-web-sites'
+LEITURA = frozenset({LISTAR, ABRIR})   # pure reads: the Mesa serves them under its shared lock (interface_pesquisa.LEITURAS_PURAS, C4)
 CAMPOS_ROTA = {LISTAR: {'caso'}, ABRIR: {'caso', 'captura'}, CAPTURAR: {'caso', 'url', 'observacao'},
                SITES: {'caso', 'acao', 'dominio', 'apelido', 'anterior_versao', 'autor'}}
 OPERACOES = tuple(CAMPOS_ROTA)
