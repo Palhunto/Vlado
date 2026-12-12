@@ -32,6 +32,7 @@ import rotas_documentos  # noqa: E402
 import test_caderno as notebook_fixture  # module imports: their TestCases are not re-collected here
 import test_conferencia_redacao as conferencia_fixture
 import test_custo_redacoes as redacoes
+from agente_fluxo_fixture import esperar_primeiro_turno
 import test_diligencias as diligencias_fixture
 import test_lai_registro as lai_fixture
 import test_origens as origens_fixture
@@ -584,8 +585,7 @@ class ConversasTest(redacoes.Redacoes, unittest.TestCase):
 
     def test_criada_por_so_na_criacao_e_so_as_da_conta(self):
         identificador = self.manager.perguntar(self.pergunta(), conta=self.bia)['conversa']
-        redacoes.esperar(lambda: self.manager.contexts[identificador]['meta'].get('turn_id')
-                         or self.manager.contexts[identificador]['meta']['estado'] not in redacoes.ACTIVE, redacoes.PRAZO_DA_PREPARACAO_S)
+        esperar_primeiro_turno(self.manager, identificador)
         self.manager.cancelar(identificador)
         redacoes.aguardar_fim(self.manager, identificador)
         meta = ler_json(self.root / f'conversas/{identificador}/conversa.json')
@@ -601,8 +601,7 @@ class ConversasTest(redacoes.Redacoes, unittest.TestCase):
 
     def test_sem_criada_por_a_antiga_fica_de_fora(self):
         identificador = self.manager.perguntar(self.pergunta(), conta=self.bia)['conversa']
-        redacoes.esperar(lambda: self.manager.contexts[identificador]['meta'].get('turn_id')
-                         or self.manager.contexts[identificador]['meta']['estado'] not in redacoes.ACTIVE, redacoes.PRAZO_DA_PREPARACAO_S)
+        esperar_primeiro_turno(self.manager, identificador)
         self.manager.cancelar(identificador)
         redacoes.aguardar_fim(self.manager, identificador)
         caminho = self.root / f'conversas/{identificador}/conversa.json'
@@ -621,8 +620,7 @@ class ConversasTest(redacoes.Redacoes, unittest.TestCase):
 
     def conversa_feita(self, conta):
         identificador = self.manager.perguntar(self.pergunta(), conta=conta)['conversa']
-        redacoes.esperar(lambda: self.manager.contexts[identificador]['meta'].get('turn_id')
-                         or self.manager.contexts[identificador]['meta']['estado'] not in redacoes.ACTIVE, redacoes.PRAZO_DA_PREPARACAO_S)
+        esperar_primeiro_turno(self.manager, identificador)
         self.manager.cancelar(identificador)
         redacoes.aguardar_fim(self.manager, identificador)
         return identificador

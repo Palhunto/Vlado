@@ -49,7 +49,7 @@ import test_travas_executor as ex
 import comum  # noqa: E402
 import instrucoes_mesa  # noqa: E402
 import test_codex_integracao as base  # noqa: E402
-from agente_fluxo_fixture import aguardar_fim, completar, encerrar_gerenciador, entrega, esperar  # noqa: E402
+from agente_fluxo_fixture import aguardar_fim, completar, encerrar_gerenciador, entrega, esperar, esperar_primeiro_turno  # noqa: E402
 from cadastrar_documentos import cadastrar  # noqa: E402
 from codex_apuracao import Conversas  # noqa: E402
 from comum import escrever_json, ler_json  # noqa: E402
@@ -155,10 +155,8 @@ def falhar_por_limite(m, identificador):
 
 def esperar_rodada(m, identificador, nome):
     """A pergunta congelou a rodada ``nome`` e o primeiro turno dela começou; devolve o contexto da conversa."""
-    esperar(lambda: identificador in m.manager.contexts and m.manager.contexts[identificador].get('run') is not None
-            and m.manager.contexts[identificador]['run'].name == nome and m.manager.contexts[identificador].get('pipeline') is not None
-            and m.manager.contexts[identificador]['meta'].get('turn_id'), timeout=60)
-    return m.manager.contexts[identificador]
+    return esperar_primeiro_turno(m.manager, identificador, lambda ctx: ctx.get('run') is not None and ctx['run'].name == nome
+                                  and ctx.get('pipeline') is not None and ctx['meta'].get('turn_id'))
 
 
 def completar_continuidade(manager, identificador):

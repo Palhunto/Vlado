@@ -24,6 +24,21 @@ def terminou(meta):
     return meta['estado'] not in ACTIVE
 
 
+def esperar_primeiro_turno(manager, identifier, pronto=lambda ctx: ctx['meta'].get('turn_id')):
+    """The first turn of a question, a follow-up or a resumption: waits up to PRAZO_DA_PREPARACAO_S for ``pronto(ctx)``.
+
+    Stops at once if the conversation ended before it, then checks that it is executing, as test_codex_integracao.start
+    does: a test whose first turn is only a waiting point cannot pass without that turn. Returns the conversation context."""
+    ctx = lambda: manager.contexts.get(identifier)  # reread: the manager may replace it
+    esperar(lambda: ctx() is not None and (pronto(ctx()) or terminou(ctx()['meta'])), PRAZO_DA_PREPARACAO_S,
+            f'O primeiro turno da conversa {identifier} não começou no prazo.')
+    meta = ctx()['meta']
+    if meta['estado'] != 'executando' or not pronto(ctx()):
+        raise AssertionError(f"O primeiro turno da conversa {identifier} não começou: estado {meta['estado']}, "
+                             f"situação {meta.get('situacao')}")
+    return ctx()
+
+
 def aguardar_fim(manager, identifier, timeout=30):
     """Wait until the conversation's current execution has ended and return its final state.
 
@@ -102,10 +117,11 @@ def entrega(stage, tool, refs, answer='Resposta técnica sintética.', *, valor=
 def completar(manager, identifier, answer='Resposta técnica sintética.'):
     refs = {}
     for stage in ('inventario', 'plano', 'busca', 'geracao_inicial', 'revisao', 'sintese'):
-        esperar(lambda: (manager.contexts[identifier]['meta'].get('etapa') == stage and
-                         manager.contexts[identifier]['meta'].get('turn_id')) or
-                (stage == 'inventario' and terminou(manager.contexts[identifier]['meta'])),
-                PRAZO_DA_PREPARACAO_S if stage == 'inventario' else 30)
+        if stage == 'inventario':
+            esperar_primeiro_turno(manager, identifier, lambda ctx: ctx['meta'].get('etapa') == stage and ctx['meta'].get('turn_id'))
+        else:
+            esperar(lambda: manager.contexts[identifier]['meta'].get('etapa') == stage and
+                    manager.contexts[identifier]['meta'].get('turn_id'))
         tool = lambda args: manager.ferramenta(identifier, args)[0]
         raw = entrega(stage, tool, refs, answer, instrucoes=manager.contexts[identifier]['meta'].get('instrucoes'))
         tool({'acao': 'guardar', 'etapa': stage, 'texto': raw})

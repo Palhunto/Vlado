@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dados_sinteticos
 import indice_achados
-from agente_fluxo_fixture import aguardar_fim, encerrar_gerenciador, esperar
+from agente_fluxo_fixture import aguardar_fim, encerrar_gerenciador, esperar, PRAZO_DA_PREPARACAO_S
 from codex_apuracao import ACTIVE, Conversas
 from comum import sha256
 from criar_caso import criar_caso
@@ -63,6 +63,7 @@ def agente(manager, identificador, ao_entregar=None, ate='sintese'):
     for etapa in ETAPAS[:ETAPAS.index(ate) + 1]:
         meta = lambda: manager.contexts[identificador]['meta']  # relido: o gerenciador troca o dicionário
         esperar(lambda: (meta().get('etapa') == etapa and meta().get('turn_id')) or meta()['estado'] not in ACTIVE,
+                PRAZO_DA_PREPARACAO_S if etapa == 'inventario' else 30,  # the first turn waits for the preparation
                 mensagem=f'A etapa {etapa} não começou: {meta().get("estado")} / {meta().get("etapa")} / '
                          f'{meta().get("situacao")}')
         assert meta().get('etapa') == etapa, (etapa, meta().get('estado'), meta().get('situacao'))

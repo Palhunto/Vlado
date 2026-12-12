@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import test_codex_integracao as fixture
-from agente_fluxo_fixture import aguardar_fim, completar, encerrar_gerenciador, entrega, esperar, PRAZO_DA_PREPARACAO_S, terminou
+from agente_fluxo_fixture import aguardar_fim, completar, encerrar_gerenciador, entrega, esperar, esperar_primeiro_turno
 from cadastrar_documentos import cadastrar
 from codex_apuracao import Conversas
 from comum import ler_json, sha256
@@ -20,9 +20,9 @@ import revisao_humana
 def completar_expansao(manager, identifier, *, tipo='alterada', parar_antes=None):
     refs={}
     for stage in manager.contexts[identifier]['pipeline'].etapas:
-        primeira=stage==manager.contexts[identifier]['pipeline'].etapas[0]
-        esperar(lambda: (manager.contexts[identifier]['meta'].get('etapa')==stage and manager.contexts[identifier]['meta'].get('turn_id'))
-                or (primeira and terminou(manager.contexts[identifier]['meta'])), PRAZO_DA_PREPARACAO_S if primeira else 30)
+        pronto=lambda ctx: ctx['meta'].get('etapa')==stage and ctx['meta'].get('turn_id')
+        if stage==manager.contexts[identifier]['pipeline'].etapas[0]:esperar_primeiro_turno(manager,identifier,pronto)
+        else:esperar(lambda: pronto(manager.contexts[identifier]))
         if stage==parar_antes:return
         tool=lambda args:manager.ferramenta(identifier,args)[0]
         if stage=='busca':
@@ -89,7 +89,7 @@ class ContinuarDocumentosTest(unittest.TestCase):
         encerrar_gerenciador(self.manager)
         other=Conversas(self.root,fixture.FakeServer);self.addCleanup(encerrar_gerenciador,other)
         response=other.perguntar({'caso':'alpha','conversa':self.chat,'pergunta':'Complemento técnico.'})
-        esperar(lambda:other.contexts[response['conversa']]['meta'].get('turn_id') or terminou(other.contexts[response['conversa']]['meta']), PRAZO_DA_PREPARACAO_S)
+        esperar_primeiro_turno(other,response['conversa'])
         completar(other,self.chat)
         self.assertEqual([d['id'] for d in other.contexts[self.chat]['manifest']['documentos']],['D001','D002'])
         self.assertEqual(other.contexts[self.chat]['meta']['corpus_id'],'alpha_v2')
@@ -187,7 +187,9 @@ class ContinuarDocumentosTest(unittest.TestCase):
         refs={}
         for stage in ('inventario','plano','busca','geracao_inicial','revisao','sintese'):
             ctx=self.manager.contexts[self.chat]
-            esperar(lambda:(ctx['meta'].get('etapa')==stage and ctx['meta'].get('turn_id')) or (stage=='inventario' and terminou(ctx['meta'])),PRAZO_DA_PREPARACAO_S if stage=='inventario' else 30)
+            pronto=lambda c:c['meta'].get('etapa')==stage and c['meta'].get('turn_id')
+            if stage=='inventario':esperar_primeiro_turno(self.manager,self.chat,pronto)
+            else:esperar(lambda:pronto(ctx))
             tool=lambda args:self.manager.ferramenta(self.chat,args)[0]
             if stage=='geracao_inicial':raw=json.dumps({'texto':'Insuficiência documental sintética.','achados':[{
                 'subquestao':'O contrato foi localizado?','redacao':'Falta o contrato complementar.',

@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import codex_apuracao as ca
 import test_codex_integracao as integracao
-from agente_fluxo_fixture import aguardar_fim, esperar, PRAZO_DA_PREPARACAO_S
+from agente_fluxo_fixture import aguardar_fim, esperar, PRAZO_DA_PREPARACAO_S, esperar_primeiro_turno
 from inferencia_api import ErroIA
 
 CAMINHO = '/app/casos/vila_serena/originais/relatorio_confidencial_041.pdf'
@@ -356,7 +356,7 @@ class EtapaSemEntregaTest(Base):
         self.addCleanup(setattr, fluxo_codex.Fluxo, 'artifact', original)
         identifier = self.manager.perguntar({'caso': 'alpha', 'pergunta': 'Pergunta técnica sintética.'}, dono=CONVIDADO)['conversa']
         meta = lambda: self.manager.contexts[identifier]['meta']
-        esperar(lambda: (meta().get('etapa') == 'inventario' and meta().get('turn_id')) or meta()['estado'] not in ca.ACTIVE, PRAZO_DA_PREPARACAO_S)
+        esperar_primeiro_turno(self.manager, identifier, lambda ctx: ctx['meta'].get('etapa') == 'inventario' and ctx['meta'].get('turn_id'))
         self.manager.ferramenta(identifier, {'acao': 'cobertura'})  # sem ela o inventário é recusado antes de gravar
         try:
             self.manager.ferramenta(identifier, {'acao': 'guardar', 'etapa': 'inventario', 'texto': 'x'})
