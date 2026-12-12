@@ -66,15 +66,16 @@ RUN pip install --no-cache-dir --require-hashes -r deploy/requirements.lock
 # alguém afrouxe o .dockerignore. Arquivo novo que a aplicação precise ler em execução: acrescente aqui
 # (testes/test_dockerfile_endurecido.py confere a lista).
 # Scripts: lista de inclusão por arquivo (I5). Entram os módulos que a Mesa importa em execução (o fecho de imports
-# de interface_pesquisa.py, que testes/test_dockerfile_endurecido.py recalcula) e os dois que o operador roda dentro
-# do contêiner (semear_ambiente.py e o seu dados_sinteticos.py; acesso.py já faz parte do fecho). Ficam de fora as
+# de interface_pesquisa.py, que testes/test_dockerfile_endurecido.py recalcula) e as ferramentas que o operador roda dentro
+# do contêiner, com o que elas importam: semear_ambiente.py (e o seu dados_sinteticos.py) e as duas do livro de registros,
+# ativar_livro.py e verificar_livro.py (com livro_ativacao.py e livro_registros.py); acesso.py já faz parte do fecho. Ficam de fora as
 # ferramentas de desenvolvimento e do Windows: gerar_instalador, vlado_lancador, demo_evidencias, preparar_notebook,
 # empacotar_entrega, verificar_projeto, montar_fluxo, selecionar_caso, achados (CLI do agente de chat); e backup.py, que vive na imagem `backup`.
 # Módulo novo que a Mesa importe: o teste acusa, e basta acrescentá-lo aqui.
 COPY scripts/acesso.py \
      scripts/ambiente.py \
      scripts/apagamento.py \
-     scripts/apuracao.py \
+     scripts/apuracao.py      scripts/ativar_livro.py \
      scripts/autorizacao.py \
      scripts/banco.py \
      scripts/cadastrar_documentos.py \
@@ -118,7 +119,7 @@ COPY scripts/acesso.py \
      scripts/lai_registro.py \
      scripts/lai_texto.py \
      scripts/limites.py \
-     scripts/linha_tempo.py \
+     scripts/linha_tempo.py      scripts/livro_ativacao.py      scripts/livro_registros.py \
      scripts/lixeira.py \
      scripts/mapa_paginas.py \
      scripts/mapa_relacoes.py \
@@ -161,6 +162,7 @@ COPY scripts/acesso.py \
      scripts/trabalhador_extracao.py \
      scripts/trava_cadastro.py \
      scripts/travas_conversa.py \
+     scripts/verificar_livro.py \
      scripts/vinculo_ia.py \
      ./scripts/
 COPY interface/ ./interface/

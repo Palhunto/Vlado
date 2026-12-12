@@ -41,3 +41,7 @@ test_primeiro_uso
 # Prova de modelo por etapa (Viga; passo 4, item 3): o ensaio do lote, com rodadas inteiras pelo provedor simulado, sem rede.
 # Com o classificador do item 13, o módulo inteiro levou cerca de 690 s no Windows (04/12); o job rápido do CI tem 25 min.
 test_prova_modelos
+# Adulteração de histórico nos 17 mecanismos (P66, item F); cerca de 2 min. A fumaça de três mecanismos está na suíte rápida (test_adulteracao_historico_fumaca).
+test_adulteracao_historico
+# Custo do livro de registros em 20 mil eventos (P66, commit 2): leitura, caminho quente e gravacao com fsync; varios minutos no Windows (cria 20 mil arquivos).
+test_livro_registros_desempenho

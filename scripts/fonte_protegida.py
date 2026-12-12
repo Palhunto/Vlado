@@ -26,6 +26,23 @@ def rotulo(documento_id) -> str:
 
 ARQUIVOS_DO_SISTEMA = frozenset({'.DS_Store', 'desktop.ini'})  # só estes dois nomes de arquivo; qualquer outro, e qualquer pasta, não se atribui
 _EVENTO = re.compile(r'\d{8}_[a-f0-9]{32}\.json')
+# O que o livro de registros (P66) diz de um registro de origem, para quem confere (a tela mostra só quantos são). Sem registro: o livro da apuração.
+_ERRO_DO_LIVRO = {
+    'registro_ausente': 'O registro de origem sumiu; o livro de registros da apuração o tinha.',
+    'evento_retirado': 'O registro de origem perdeu um evento que o livro de registros viu.',
+    'evento_diferente': 'O último evento do registro de origem não é o que o livro de registros viu.',
+    'evento_sem_linha': 'O registro de origem tem um evento que o livro de registros não viu.',
+    'registro_sem_linha': 'O registro de origem não está no livro de registros da apuração.',
+    'evento_ilegivel': 'O último evento do registro de origem não pôde ser lido.',
+    'pendente': 'Uma gravação do registro de origem não terminou; salvar o registro de novo encerra a pendência.',
+}
+
+
+def _pasta_vazia(caminho) -> bool:
+    try:
+        return caminho.is_dir() and not any(caminho.iterdir())
+    except OSError:
+        return False
 
 
 def _varrer_origens(root, case) -> dict:
@@ -35,7 +52,8 @@ def _varrer_origens(root, case) -> dict:
 
     O que não se atribui com certeza a um documento põe **todos** os documentos da apuração em proteção até alguém conferir: registro divergente (histórico
     que não fecha), arquivo ilegível ou sem documento, tipo desconhecido, pasta ou arquivo com nome fora do padrão (sufixo, maiúsculas, arquivo no lugar
-    de pasta) e a listagem que falha. Devolve ``{marcados, citados, registros, todos}``."""
+    de pasta) e a listagem que falha. E o que o livro de registros acusa (``_conferir_no_livro``): o evento trocado por outro **válido**, que a leitura
+    daqui aceita, o retirado, o registro que sumiu. Devolve ``{marcados, citados, registros, todos}``."""
     saida = {'marcados': set(), 'citados': set(), 'registros': [], 'todos': False}
     try:
         import origens  # adiado: origens importa o caderno, que usa este módulo
@@ -51,9 +69,12 @@ def _varrer_origens(root, case) -> dict:
         saida['registros'].append({'id': 'origens', 'erro': 'A pasta dos registros de origem não se lê (virou arquivo ou a listagem falhou): não se atribui a nenhum documento.',
                                    'documento_id': None})  # o inventário diz por que todos estão protegidos
         return saida
+    por_registro = {}
     for entrada in entradas:
         if entrada.name.startswith('.preparacao_'):
             continue  # a preparação de uma gravação em curso (``pasta_preparacao``): ainda não é registro
+        if entrada.name == '.trava' and _pasta_vazia(entrada):
+            continue  # a trava de uma gravação em curso (``evidencias._trava``), vazia: não esconde registro (com algo dentro, é registro fora do padrão)
         if entrada.is_file() and entrada.name in ARQUIVOS_DO_SISTEMA:
             continue  # o que o sistema de arquivos deixa para trás: não é registro nem o esconde (só estes dois nomes, e só arquivo, nunca pasta)
         if not entrada.is_dir() or not re.fullmatch(padrao_id, entrada.name):
@@ -88,11 +109,35 @@ def _varrer_origens(root, case) -> dict:
         if not arquivos:
             certo = False
         saida['citados'] |= citados
+        por_registro[entrada.name] = citados
         if entrada.name in divergentes or not certo:
             saida['todos'] = True
             saida['registros'].append({'id': entrada.name, 'erro': divergentes.get(entrada.name) or 'Registro de origem ilegível ou fora do padrão.',
                                        'documento_id': sorted(citados)[0] if len(citados) == 1 else None})
+    _conferir_no_livro(root, case, saida, por_registro)
     return saida
+
+
+def _conferir_no_livro(root, case, saida, por_registro) -> None:
+    """O livro de registros (P66, commit 4) contra a pasta das origens. Antes dele, trocar o único evento de um registro de fonte protegida por outro
+    **válido** (um ``remetente_institucional``, com a mesma cadeia), retirar o último evento ou apagar a pasta do registro passava pela leitura acima, e o
+    documento perdia a proteção. Agora qualquer problema do livro põe **todos** os documentos em proteção, como o registro divergente: o registro que
+    sumiu, o evento retirado, trocado ou que o livro não viu, a gravação que não terminou (até a pessoa salvar o registro de novo, ou o operador) e o
+    estado do livro que fecha (apuração que o produto não ativou, livro ausente ou diferente da ficha). Com o livro ``inativo`` (a primeira passada nunca
+    rodou), nada muda. Um registro já listado acima não entra duas vezes."""
+    import livro_ativacao  # adiado, como origens: só quem confere precisa dele
+    problemas = livro_ativacao.problemas_de(root, case, 'origens')
+    if not problemas:
+        return
+    saida['todos'] = True
+    listados = {r['id'] for r in saida['registros']}
+    for p in problemas:
+        if p['id'] is not None and p['id'] in listados:
+            continue
+        citados = por_registro.get(p['id']) or set()
+        erro = _ERRO_DO_LIVRO.get(p['problema']) or f'O livro de registros da apuração não deixa conferir as origens ({p["problema"]}).'
+        saida['registros'].append({'id': p['id'], 'erro': erro, 'documento_id': sorted(citados)[0] if len(citados) == 1 else None})
+        listados.add(p['id'])
 
 
 def divergencias(root, case) -> dict:
@@ -105,7 +150,8 @@ def divergencias(root, case) -> dict:
 
 def protegidos(root, case) -> frozenset:
     """Os documentos da apuração tratados como fonte protegida, pela regra da **união** (``_varrer_origens``): os marcados em qualquer registro, versão ou
-    evento, e, se algum registro não se atribui com certeza, **todos** os documentos da apuração. Vazio se a apuração não tem origem registrada."""
+    evento, e, se algum registro não se atribui com certeza ou o livro de registros acusa alguma coisa, **todos** os documentos da apuração. Vazio se a
+    apuração não tem origem registrada e o livro não acusa nada."""
     v = _varrer_origens(root, case)
     ids = set(v['marcados'])
     if v['todos']:
