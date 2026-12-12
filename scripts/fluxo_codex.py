@@ -27,6 +27,11 @@ DECISOES_COLEGIADAS = ('ha', 'nao_ha', 'nao_se_aplica')
 CLASSES_DE_RESULTADO = ('relevante', 'irrelevante', 'ja_usado')
 RESULTADOS_POR_CONSULTA = 20
 MAXIMO_CONSULTAS_POR_PENDENCIA = 10
+# A [fonte:...] mark is read by comum.marcas_de_fonte: linear, and every "[fonte:" that does not open a valid one is an
+# invalid mark, which the synthesis refuses (B1 of the Coruja on c0cab8ed).
+MARCA_DE_FONTE_INVALIDA = ('Síntese contém marca [fonte:...] fora da forma (sem fechar, vazia, cortada por quebra '
+                           'de linha ou com mais de 200 caracteres). Escreva [fonte:REFERENCIA] só com a referência '
+                           'devolvida pela ferramenta nesta rodada (referencias_por_evidencia), ou retire a marca.')
 ECO_MAXIMO = 120  # characters of a reference echoed in a refusal (N1 of the Coruja on b9aa30a: it may be invented)
 
 
@@ -537,21 +542,26 @@ class Fluxo:
                 or {d.get('achado_id') for d in decisions} != set(claims)):
             raise ValueError(f'Inclua exatamente um destino para cada achado: {enumerar(claims)}.')
         content = payload['texto']
-        citations = re.findall(r'\[fonte:([^\]\n]+)\]', content)
+        citations, malformadas = comum.marcas_de_fonte(content)
         # From here on every refusal the model can correct is collected and sent at once: each one costs a call.
         faltas = []
+        # B1 of the Coruja on c0cab8ed: an invalid mark, in the briefing or elsewhere in the delivery (the camada e names it
+        # by its start, "[fonte:..."), is never published as text; nothing of what the model wrote is echoed.
+        if malformadas or any(c.startswith(comum.ABRE_FONTE) for c in fontes_desconhecidas):
+            faltas.append(Falta(lambda: MARCA_DE_FONTE_INVALIDA))
         sem_leitura = [c for c in citations if c not in self.references]
         # Item 13, camada e (B1 of the Coruja on f826f90): one the conversation does not know elsewhere in the delivery (a
-        # destination, a candidate) is named in the same part, so nothing of this delivery is published.
+        # destination, a candidate) is named in the same part, so nothing of this delivery is published. An invalid mark
+        # (the camada e names it by its start, "[fonte:...") already has the sentence above.
         citadas = {c.strip() for c in citations}
-        sem_leitura += [c for c in fontes_desconhecidas if c not in citadas]
+        sem_leitura += [c for c in fontes_desconhecidas if c not in citadas and not c.startswith(comum.ABRE_FONTE)]
         if sem_leitura:
             faltas.append(falta_sem_leitura(sem_leitura, 'sintese'))
         event = self.provenance('sintese')
         # 'fora_do_briefing' (P48): supported, but listed after the main text instead of cited in it.
         included = any(d.get('destino') in COM_BRIEFING for d in decisions)
         lista = secao_fora_do_briefing(content)[1]
-        listed_citations = set(re.findall(r'\[fonte:([^\]\n]+)\]', lista or ''))
+        listed_citations = set(comum.marcas_de_fonte(lista or '')[0])
         artifact = self.add_artifact(data, 'briefing', 'briefing' if included else 'insuficiencia', content, event)
         nao_sustentados, sem_citacao, com_marca, sem_secao, fora_da_lista, sem_citacao_na_lista = [], [], [], [], [], []
         recusados = set()  # (finding, version, briefing) whose destination this answer refuses: its mark does not count (R2)
@@ -634,7 +644,8 @@ class Fluxo:
                                                              ensure_ascii=False, indent=2), 'json')
             # A reference without a reading is already named above: the check's complaint about it would only quote the block.
             ja_ditas = tuple(f'[fonte:{c[:16]}...]' for c in sem_leitura)
-            novas = [r for r in checked['recusas'] if not (r['tipo'] == 'fonte_sem_achado' and r['motivo'].startswith(ja_ditas))]
+            novas = [r for r in checked['recusas'] if not (r['tipo'] == 'fonte_sem_achado' and r['motivo'].startswith(ja_ditas))
+                     and r['tipo'] != 'fonte_fora_da_forma']  # the sentence above already says it (B1 on c0cab8ed)
             if novas:  # always in the refusal, with fewer sentences if it must (R1 of the Coruja on 5481b2a)
                 faltas.append(Falta(lambda n: conferencia_briefing.mensagem({**checked, 'recusas': novas}, n),
                                     min(len(novas), conferencia_briefing.LIMITE_MOTIVOS), fixa=True, vezes=(ENCOLHE_POR_ULTIMO,)))

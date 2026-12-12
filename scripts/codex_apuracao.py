@@ -706,6 +706,17 @@ class _LoteNaFila(Exception):
 META_PRIVADA = ('custo_por_rodada', 'escopo', 'usos_contados')
 
 
+def referencias_sem_leitura(textos, conhecidas):
+    """The [fonte:…] of the texts without a reading registered in the round, for the notice at the end of the conversation.
+    An invalid mark (comum.marcas_de_fonte: unclosed, empty, cut by a line break or over 200 characters) counts as one, by
+    its start (B1 of the Coruja on c0cab8ed)."""
+    sem_leitura = set()
+    for texto in textos:
+        validas, invalidas = comum.marcas_de_fonte(texto)
+        sem_leitura.update(ref for ref in validas + invalidas if ref not in conhecidas)
+    return sorted(sem_leitura)
+
+
 class Conversas:
     def __init__(self, root, factory=ServidorAPI):
         self.root = Path(root).resolve()
@@ -2050,10 +2061,12 @@ class Conversas:
         return (set(ctx.get('passages') or ()) | set(ctx.get('references') or ())
                 | {e['dados'].get('referencia') for e in ctx['events'] if e['tipo'] == 'fonte' and isinstance(e['dados'], dict)})
 
-    def _motivo_da_saida(self, identifier, texto):
+    def _motivo_da_saida(self, identifier, texto, parcial=False):
         """The category of what the text cannot bring to the screen, or None. The sources it may cite are the ones this
-        conversation knows (``_fontes_conhecidas``), read only when the text cites one."""
-        return self._conferencia_da_saida(identifier).motivo(texto, referencias=lambda: self._fontes_conhecidas(identifier))
+        conversation knows (``_fontes_conhecidas``), read only when the text cites one. ``parcial``: the streamed text, whose
+        mark still open at its end waits for the rest."""
+        return self._conferencia_da_saida(identifier).motivo(texto, referencias=lambda: self._fontes_conhecidas(identifier),
+                                                             parcial=parcial)
 
     def _fontes_desconhecidas(self, identifier, bruto):
         """The [fonte:…] of a delivery that the conversation does not know, for the flow's refusal: from the decoded strings
@@ -2086,7 +2099,8 @@ class Conversas:
             return
         em_fluxo['texto'] += delta if isinstance(delta, str) else ''
         texto, enviado = em_fluxo['texto'], em_fluxo['enviado']
-        motivo = self._motivo_da_saida(identifier, travas_conversa.janela(texto, enviado - travas_conversa.JANELA_DA_SAIDA))
+        motivo = self._motivo_da_saida(identifier, travas_conversa.janela(texto, enviado - travas_conversa.JANELA_DA_SAIDA),
+                                       parcial=True)
         if motivo == 'fonte_inexistente':
             em_fluxo['descartada'] = True
             self._descartar(identifier, item)
@@ -2364,9 +2378,7 @@ class Conversas:
                 if status == 'concluido' and missing:
                     self._event(identifier, 'aviso', {'mensagem': 'Fluxo editorial incompleto; etapas não registradas: ' + ', '.join(missing)})
                 messages = [pipeline.briefing] if pipeline and pipeline.publication else ctx.get('messages', {}).values()
-                unresolved = sorted({ref for text in messages
-                                     for ref in re.findall(r'\[fonte:([^\]\n]+)\]', text)
-                                     if ref not in ctx.get('references', {})})
+                unresolved = referencias_sem_leitura(messages, ctx.get('references', {}))
                 if status == 'concluido' and unresolved:
                     self._event(identifier, 'aviso', {'mensagem': f'{len(unresolved)} referência(s) da resposta sem leitura registrada nesta rodada. Conferência pendente.'})
                 output = ctx['run'] / 'saidas/codex_execucao.json'

@@ -661,6 +661,40 @@ def gravar_atomico(path, content: bytes, tentativas=None, *, classe=DURAVEL, pra
         pendente_de_fecho(path)
 
 
+# The [fonte:REFERENCIA] mark the model writes in its texts. The reference is a sha256 (64 hex); at most 200 characters,
+# as the screen reads it (interface/leitura.js). Every "[fonte:" opens either a valid mark or an invalid one (B1 of the
+# Coruja on c0cab8ed): a mark over 200 characters, empty, cut by a line break or never closed is not text that passes
+# unchecked, it is a mark the flow refuses and the checks count. Found by position, never searching for the "]" to the end
+# of the line: linear, also on a line of thousands of unclosed "[fonte:" (171.6 s with 400 thousand characters before).
+ABRE_FONTE = '[fonte:'
+MIOLO_MAXIMO_DA_FONTE = 200
+_MARCA_DE_FONTE = re.compile(r'\[fonte:([^\]\n]{1,%d})\]' % MIOLO_MAXIMO_DA_FONTE)
+
+
+def marcas_de_fonte(texto, parcial=False):
+    """([miolo de cada marca válida], [início de cada marca inválida]), na ordem do texto, cada ocorrência uma vez. O
+    início de uma inválida é ela até 40 caracteres, até a quebra de linha e até o primeiro "]", sempre começando por
+    ``[fonte:``.
+    ``parcial``: o texto ainda chega (a saída em fluxo); uma marca aberta no fim, sem "]" nem quebra de linha e ainda
+    dentro do teto, espera o resto e não conta."""
+    validas, invalidas = [], []
+    if not isinstance(texto, str):
+        return validas, invalidas
+    pos = texto.find(ABRE_FONTE)
+    while pos != -1:
+        marca = _MARCA_DE_FONTE.match(texto, pos)
+        if marca and marca.group(1).strip():  # só espaços dentro não é referência: é inválida
+            validas.append(marca.group(1))
+            pos = texto.find(ABRE_FONTE, marca.end())
+            continue
+        resto = texto[pos + len(ABRE_FONTE):pos + len(ABRE_FONTE) + MIOLO_MAXIMO_DA_FONTE + 1]
+        if not (parcial and ']' not in resto and '\n' not in resto and len(resto) <= MIOLO_MAXIMO_DA_FONTE):
+            inicio = texto[pos:pos + 40].split('\n', 1)[0]
+            invalidas.append(inicio[:inicio.find(']') + 1] if ']' in inicio else inicio)
+        pos = texto.find(ABRE_FONTE, pos + len(ABRE_FONTE))
+    return validas, invalidas
+
+
 class RodadaAusente(FileNotFoundError):
     """The round (or other folder) a late write belongs to no longer exists: deleted while the write was on its way."""
 
