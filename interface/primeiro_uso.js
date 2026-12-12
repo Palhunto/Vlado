@@ -18,6 +18,7 @@ window.PrimeiroUso = (() => {
   const exemplo = () => s.estado?.exemplo || null;
   const casoDoExemplo = () => (exemplo()?.estado === 'pronto' ? exemplo().caso : null);
   const montando = () => exemplo()?.estado === 'montando';
+  const pendente = () => exemplo()?.estado === 'remocao_pendente';
   const doCatalogo = id => window.Catalogo?.caso?.(id) || null;
   // Exemplo é o caso do estado do servidor (exemplo.caso) OU o que o catálogo marca com exemplo: true; a tela não confia só no catálogo (B1 da Coruja: ele pode vir sem a marca)
   const ehExemplo = id => !!id && (id === casoDoExemplo() || doCatalogo(id)?.exemplo === true);
@@ -38,14 +39,16 @@ window.PrimeiroUso = (() => {
     return s.estado;
   }
   async function criar({primeiroAcesso = false, recriar = false, pedido = false} = {}) {
+    const antes = casoDoExemplo();
     vigiar(primeiroAcesso); s.criando = true; s.falhou = false; desenhar();
     try {
       s.estado = await api(recriar ? 'exemplo-recriar' : 'exemplo-criar', {requisicao_id: rid()});
       if (montando()) await consultar();
       await concluir({primeiroAcesso, recriar, pedido});
-    } catch { s.falhou = true; }
+    } catch { if (!await lerPendente()) s.falhou = true; }
     s.criando = false; desenhar(); window.dispatchEvent(new Event('primeiro-uso-estado'));
-    return !s.falhou && exemplo()?.estado !== 'erro';
+    if (pendente() && (recriar || pedido)) await mostrarPendente(antes);   // quem pediu vê o aviso
+    return !s.falhou && exemplo()?.estado !== 'erro' && !pendente();
   }
   // Espera uma montagem que outra aba (ou esta página, antes de recarregar) começou.
   async function aguardar({primeiroAcesso = false} = {}) {
@@ -87,11 +90,38 @@ window.PrimeiroUso = (() => {
     const caso = window.contextoCaso?.() || '';
     if (caso && caso !== s.partida && caso !== s.daPagina && !ehExemplo(caso)) escolher();
   }
+  // ---------- A remoção que não terminou (estado remocao_pendente; CONTRATO_PRIMEIRO_USO, Tranca) ----------
+  // O exemplo está na lixeira, sem caso, até a próxima partida da Mesa: não há o que abrir, remover nem recriar, e a tela não monta outro nem começa o tour.
+  const PENDENTE = 'A remoção da apuração de exemplo não terminou. Na próxima partida da Mesa o exemplo volta ou a remoção se conclui. Reinicie a Mesa; se isso não cabe a você, avise quem opera o Vlado.';
+  const PENDENTE_DE_PESSOA = 'A remoção da apuração de exemplo não terminou, e só reiniciar a Mesa não resolve: avise quem opera o Vlado e informe o id abaixo.';
+  // As fases que a partida resolve sozinha; as outras (conflito, sem fase) esperam uma pessoa
+  const presos = () => (exemplo()?.apagamento_seguram || []).filter(x => x.fase !== 'renomeando' && x.fase !== 'removendo');
+  function desenharPendente(alvo) {
+    const caixa = no('div', 'notice'), frase = no('p', ''), seguram = presos(); caixa.setAttribute('role', 'status');
+    frase.append(window.Estados?.sinal?.('parcial') || '', t(seguram.length ? PENDENTE_DE_PESSOA : PENDENTE)); caixa.append(frase);
+    for (const preso of seguram) { const linha = no('p', 'small', `${t('Id pendente:')} `), id = no('code', '', preso.item); id.setAttribute('translate', 'no'); linha.append(id); caixa.append(linha); }
+    if (seguram.length && window.Sessao?.pode?.('gerenciar-listar') !== false) {
+      const abrir = no('button', 'secondary', t('Ver em Gerenciar')); abrir.type = 'button'; abrir.addEventListener('click', () => window.showArea?.('gerenciar')); caixa.append(abrir);
+    }
+    alvo.append(caixa);
+  }
+  // A recusa de remover ou de recriar pode ter deixado o exemplo na lixeira: quem diz é o estado, relido na hora (a frase do servidor não decide).
+  async function lerPendente() {
+    try { const lido = await api('primeiro-uso-estado', {}); if (lido?.exemplo?.estado !== 'remocao_pendente') return false; s.estado = lido; return true; } catch { return false; }
+  }
+  // O exemplo sai do topo (lá todo clique responderia a frase da lixeira) e a pessoa vai à Visão geral, onde está o aviso
+  async function mostrarPendente(caso) {
+    if (caso && window.contextoCaso?.() === caso) window.definirContextoCaso?.('', {force: true});
+    await recarregarCatalogo(); window.showArea?.('inicio'); desenhar(); window.dispatchEvent(new Event('primeiro-uso-estado'));
+  }
+  function verAviso() { window.showArea?.('inicio'); const a = aviso(); if (a) { a.tabIndex = -1; a.focus(); } }
   async function remover() {
     const caso = casoDoExemplo(); if (!caso) return false;
+    let ficou = false;
     const ok = await window.Dialogo.confirmar({variante: 'simples', titulo: 'Remover a apuração de exemplo?', texto: 'Você pode criá-la de novo em Ajuda.', acao: 'Remover', ocupado: 'Removendo…', gatilho: $('mesa-ajuda'),
-      executar: async () => { s.estado = await api('exemplo-remover', {caso, requisicao_id: rid()}); }});
+      executar: async () => { try { s.estado = await api('exemplo-remover', {caso, requisicao_id: rid()}); } catch (falha) { if (!await lerPendente()) throw falha; ficou = true; } }});
     if (!ok) return false;
+    if (ficou) { await mostrarPendente(caso); return false; }   // a remoção não terminou: o diálogo fecha e o aviso diz o que fazer
     if (window.contextoCaso?.() === caso) window.definirContextoCaso?.('', {force: true});
     await recarregarCatalogo(); desenhar(); window.dispatchEvent(new Event('primeiro-uso-estado'));
     return true;
@@ -123,9 +153,10 @@ window.PrimeiroUso = (() => {
   function desenhar() {
     const a = aviso();
     if (a) {
-      a.replaceChildren(); const ocupado = s.criando, erro = !ocupado && (s.falhou || exemplo()?.estado === 'erro');
-      a.hidden = !(ocupado || erro);
+      a.replaceChildren(); const ocupado = s.criando, espera = !ocupado && pendente(), erro = !ocupado && !espera && (s.falhou || exemplo()?.estado === 'erro');
+      a.hidden = !(ocupado || espera || erro);
       if (ocupado) { const p = no('p', 'estado-texto', t('Preparando a apuração de exemplo…')); p.setAttribute('role', 'status'); a.dataset.estado = 'ocupado'; a.append(p); }
+      else if (espera) { a.dataset.estado = 'pendente'; desenharPendente(a); }
       else if (erro) { const p = no('p', 'notice', ''); p.setAttribute('role', 'status'); a.dataset.estado = 'erro'; p.append(window.Estados?.sinal?.('parcial') || '', t('A apuração de exemplo não ficou pronta. Tente de novo em Ajuda.')); a.append(p); }
       else delete a.dataset.estado;
     }
@@ -178,6 +209,7 @@ window.PrimeiroUso = (() => {
     if (est === 'montando') return lista;   // ainda sendo montado: nada a recriar nem a remover (o servidor recusa)
     if (est === 'pronto') lista.push([t('Ver o tour de novo'), reiniciarTour]);
     if (est === 'dispensado') lista.push([t('Criar a apuração de exemplo'), () => criar({pedido: true})], [t('Ver o tour'), verTourPelaPrimeiraVez]);
+    else if (est === 'remocao_pendente') lista.push([t('Ver o aviso sobre o exemplo'), verAviso]);   // nem Remover nem Recriar até a partida
     else if (est && est !== 'pronto') lista.push([t('Recriar a apuração de exemplo'), recriar]);
     if (est === 'pronto') { lista.push([t('Recriar a apuração de exemplo'), recriar]); lista.push([t('Remover a apuração de exemplo'), remover]); }
     return lista;

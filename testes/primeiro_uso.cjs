@@ -14,6 +14,7 @@ const pronto = (extra = {}) => ({tour: 'visto', exemplo: {estado: 'pronto', caso
 function abrir({estado, casos = [REAL, EXEMPLO], idioma = 'pt', criar = null, url = 'http://127.0.0.1:8765/?area=inicio'} = {}) {
   const corrente = {estado: structuredClone(estado)}, catalogo = structuredClone(casos);
   const trocar = novo => catalogo.splice(0, catalogo.length, ...structuredClone(novo));   // o catálogo é lido pelo harness na hora de cada /api/catalogo
+  let remocao = null;   // a recusa pedida por falharRemocao: deixa o exemplo na lixeira, ou (fica) como estava
   const mesa = criarMesa({papel: 'admin', modo: 'piloto', desktop: true, idioma, url, scripts: [...PILHA, 'primeiro_uso.js'], armazenamento: {'vlado-idioma': idioma}, catalogo,
     api: (operacao, dados) => {
       if (operacao === 'primeiro-uso-estado') return structuredClone(corrente.estado);
@@ -21,11 +22,14 @@ function abrir({estado, casos = [REAL, EXEMPLO], idioma = 'pt', criar = null, ur
         if (criar) return criar(operacao, dados, corrente, trocar);
         corrente.estado = pronto({tour: null}); trocar([REAL, EXEMPLO]); return structuredClone(corrente.estado);
       }
-      if (operacao === 'exemplo-remover') { corrente.estado = {tour: 'visto', exemplo: {estado: 'removido'}}; trocar([REAL]); return structuredClone(corrente.estado); }
+      if (operacao === 'exemplo-remover') {
+        if (remocao) { if (!remocao.fica) { corrente.estado = naPartida(); trocar([REAL]); } throw Object.assign(new Error('recusa sintética'), {result: {erro: 'recusa sintética'}}); }
+        corrente.estado = {tour: 'visto', exemplo: {estado: 'removido'}}; trocar([REAL]); return structuredClone(corrente.estado);
+      }
       if (operacao === 'primeiro-uso-tour') { corrente.estado = {...corrente.estado, tour: dados.estado === 'reiniciar' ? null : dados.estado}; return structuredClone(corrente.estado); }
       return {};
     }});
-  return {mesa, corrente, trocar, chamadas: op => mesa.chamadas.filter(c => c.operacao === op)};
+  return {mesa, corrente, trocar, chamadas: op => mesa.chamadas.filter(c => c.operacao === op), falharRemocao: (como = {}) => { remocao = como; }};
 }
 const texto = no => no.textContent.replace(/\s+/g, ' ').trim();
 const espera = async f => { await new Promise(r => setTimeout(r, 25)); await f.mesa.esperar(10); };
@@ -84,6 +88,69 @@ test('"Ver o tour de novo" manda reiniciar e abre o exemplo; "Remover" confirma 
   [...caixa.querySelectorAll('button')].find(b => texto(b) === 'Remover').click(); await espera(f); await espera(f);
   const r = f.chamadas('exemplo-remover'); assert.equal(r.length, 1); assert.equal(r[0].dados.caso, EXEMPLO.id); assert.match(r[0].dados.requisicao_id, /^[0-9a-f]{32}$/);
   assert.equal(f.mesa.$('contexto-exemplo').hidden, true, 'sem o exemplo, sem a pílula');
+});
+
+const SEGURA = 'a'.repeat(32), OUTRO = 'b'.repeat(32);
+const naPartida = seguram => ({tour: null, exemplo: {estado: 'remocao_pendente', ...(seguram ? {apagamento_seguram: seguram} : {})}});
+const avisoDe = f => texto(f.mesa.$('primeiro-uso-aviso'));
+const itensDaAjuda = async f => { f.mesa.$('mesa-ajuda').click(); await espera(f); return [...f.mesa.doc.querySelectorAll('#mesa-ajuda-menu [role=menuitem]')].map(texto); };
+const botoesDoAviso = f => [...f.mesa.$('primeiro-uso-aviso').querySelectorAll('button')].map(texto);
+
+test('remoção que espera a partida: nada é criado nem aberto, o tour não começa, a Ajuda não oferece Remover nem Recriar e o aviso diz o que fazer', async () => {
+  for (const seguram of [null, [{item: SEGURA, fase: 'removendo'}, {item: OUTRO, fase: 'renomeando'}]]) {
+    const f = abrir({estado: naPartida(seguram), casos: [REAL]}); await espera(f); await espera(f);
+    assert.deepEqual(f.mesa.chamadas.filter(c => /^exemplo-|primeiro-uso-tour/.test(c.operacao)), []);
+    assert.equal(f.mesa.$('primeiro-uso-aviso').hidden, false);
+    assert.equal(avisoDe(f).replace(/^\W+/, ''), 'A remoção da apuração de exemplo não terminou. Na próxima partida da Mesa o exemplo volta ou a remoção se conclui. Reinicie a Mesa; se isso não cabe a você, avise quem opera o Vlado.');
+    assert.deepEqual(botoesDoAviso(f), [], 'o que a partida resolve não pede Gerenciar');
+    assert.ok(!f.mesa.doc.querySelector('.tour-balao'));
+    assert.deepEqual(await itensDaAjuda(f), ['Ver o aviso sobre o exemplo']); assert.deepEqual(f.mesa.erros, []);
+  }
+});
+
+test('remoção que espera uma pessoa (conflito ou sem fase): o aviso mostra os ids e leva a Gerenciar; em inglês também', async () => {
+  for (const fase of ['conflito', null]) {
+    const f = abrir({estado: naPartida([{item: SEGURA, fase}, {item: OUTRO, fase: 'removendo'}]), casos: [REAL]}); await espera(f);
+    assert.match(avisoDe(f), /só reiniciar a Mesa não resolve: avise quem opera o Vlado e informe o id abaixo\./);
+    assert.ok(avisoDe(f).includes(SEGURA) && !avisoDe(f).includes(OUTRO), 'só o que espera uma pessoa');
+    assert.deepEqual(botoesDoAviso(f), ['Ver em Gerenciar']);
+    [...f.mesa.$('primeiro-uso-aviso').querySelectorAll('button')][0].click(); await espera(f);
+    assert.equal(f.mesa.$('area-gerenciar').hidden, false); assert.deepEqual(f.mesa.erros, []);
+  }
+  const en = abrir({estado: naPartida([{item: SEGURA, fase: 'conflito'}]), casos: [REAL], idioma: 'en'}); await espera(en);
+  assert.match(avisoDe(en), /did not finish, and restarting Vlado alone will not settle it.*Pending id: a{32}.*See it in Manage/);
+  assert.deepEqual(await itensDaAjuda(en), ['See the notice about the example']);
+});
+
+test('remover ou recriar que deixa o exemplo na lixeira: o estado é relido, o diálogo fecha, o exemplo sai do topo, nada é montado e o aviso aparece na Visão geral', async () => {
+  for (const acao of ['Remover a apuração de exemplo', 'Recriar a apuração de exemplo']) {
+    const f = abrir({estado: pronto(), url: 'http://127.0.0.1:8765/?area=documentos&caso=exemplo_6e97',
+      criar: (op, dados, corrente, trocar) => { corrente.estado = naPartida(); trocar([REAL]); throw Object.assign(new Error('recusa'), {result: {erro: 'recusa'}}); }});
+    await espera(f);
+    f.falharRemocao();
+    f.mesa.$('mesa-ajuda').click(); await espera(f);
+    [...f.mesa.doc.querySelectorAll('#mesa-ajuda-menu [role=menuitem]')].find(b => texto(b) === acao).click(); await espera(f);
+    const caixa = f.mesa.doc.querySelector('dialog[open]');
+    [...caixa.querySelectorAll('button')].find(b => texto(b) === acao.split(' ')[0]).click(); await espera(f); await espera(f); await espera(f);
+    assert.ok(!f.mesa.doc.querySelector('dialog[open]'), `${acao}: o diálogo fecha`);   // ok, não equal: a diferença de um nó estoura a memória
+    assert.equal(f.mesa.janela.contextoCaso(), '', acao); assert.equal(f.mesa.$('area-inicio').hidden, false, acao);
+    assert.match(avisoDe(f), /A remoção da apuração de exemplo não terminou\./, acao);
+    assert.doesNotMatch(avisoDe(f), /não ficou pronta/, acao);
+    assert.equal(f.chamadas('exemplo-criar').length, 0, acao); assert.deepEqual(f.mesa.erros, [], acao);
+    assert.deepEqual(await itensDaAjuda(f), ['Ver o aviso sobre o exemplo'], acao);
+  }
+});
+
+test('remover recusado sem deixar nada na lixeira segue como era; e a remoção respondida como removido não monta outro exemplo', async () => {
+  const recusa = abrir({estado: pronto(), url: 'http://127.0.0.1:8765/?area=inicio&caso=exemplo_6e97'}); await espera(recusa);
+  recusa.falharRemocao({fica: true});
+  const confirmar = async f => { f.mesa.$('mesa-ajuda').click(); await espera(f); [...f.mesa.doc.querySelectorAll('#mesa-ajuda-menu [role=menuitem]')].find(b => texto(b) === 'Remover a apuração de exemplo').click(); await espera(f);
+    [...f.mesa.doc.querySelector('dialog[open]').querySelectorAll('button')].find(b => texto(b) === 'Remover').click(); await espera(f); await espera(f); };
+  await confirmar(recusa);
+  assert.match(texto(recusa.mesa.doc.querySelector('dialog[open]')), /recusa sintética/); assert.equal(recusa.mesa.janela.contextoCaso(), EXEMPLO.id); assert.equal(recusa.mesa.$('primeiro-uso-aviso').hidden, true);
+  const feito = abrir({estado: pronto(), url: 'http://127.0.0.1:8765/?area=inicio&caso=exemplo_6e97'}); await espera(feito); await confirmar(feito);
+  await feito.mesa.janela.PrimeiroUso.carregar(); await espera(feito);
+  assert.equal(feito.chamadas('exemplo-criar').length + feito.chamadas('exemplo-recriar').length, 0); assert.equal(feito.mesa.$('primeiro-uso-aviso').hidden, true);
 });
 
 test('a área de envio do exemplo: "O exemplo não recebe documentos. Para os seus, crie uma apuração." com "Nova apuração"; em inglês também', async () => {
