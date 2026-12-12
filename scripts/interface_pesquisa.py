@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import errno
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -142,6 +143,11 @@ registro_acesso.permitir_operacoes((*OPERACOES_API, *OPERACOES_PUBLICAS))  # SEG
 
 
 FALHA_INTERNA = 'Falha ao processar a requisição no servidor.'
+
+
+class PrazoDoEnvio(TimeoutError):
+    """The whole of a download sent in pieces ran past its total deadline (``_send_pedacos(prazo=...)``): a client that reads too slowly.
+    A TimeoutError, so it is what a client that stops reading is: an interrupted download, never an internal failure."""
 
 
 def falha_interna(operacao, exc) -> str:
@@ -712,27 +718,41 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
         if baixando:
             self._auditar_download('ok', len(content))
 
-    def _send_pedacos(self, status, pedacos, tamanho, content_type, extra=None, cache='no-store'):
+    def _send_pedacos(self, status, pedacos, tamanho, content_type, extra=None, cache='no-store', prazo=None):
         """A file sent in pieces (the dossier's package, up to 512 MB, read and checked by dossies.pedacos while it goes; format
         agreed with the Prumo, 04/12/2026): never the whole file in memory. Content-Length is ``tamanho``, and never more is
         written. Once the headers are out no other answer can be given: a piece that fails (the file changed or left, ValueError
         or OSError of the iterable), or a file longer or shorter than announced, closes the connection, so the browser sees an
-        incomplete download, and goes to the log and to the audit as 'falha'. The iterable is closed at the end, whatever happens."""
+        incomplete download, and goes to the log and to the audit as 'falha'. The iterable is closed at the end, whatever happens.
+
+        ``prazo``: seconds for the whole body (rotas_downloads.prazo_do_envio). The socket's timeout bounds each write (60 s in
+        production), never the whole: a client that reads a little every minute held the thread, and the export's slot, for hours (8 h
+        and a half for 512 MB at 17 KB/s; note of the Coruja on 06dbb272). With ``prazo``, each write gets the smaller of the socket's
+        timeout and the time left, and past the deadline the download ends as interrupted (PrazoDoEnvio, a TimeoutError): the
+        connection closes, the audit says 'interrompido', no line of internal failure, and the caller's ``with`` lets go of what it
+        held."""
         baixando = self._cabecalhos(status, tamanho, content_type, extra, cache)
         enviados = 0
+        limite = None if prazo is None else time.monotonic() + prazo
+        normal = self.connection.gettimeout() if limite is not None else None
         try:
             self.end_headers()
             for pedaco in pedacos:
                 if enviados + len(pedaco) > tamanho:
                     raise ValueError('O arquivo passou do tamanho anunciado.')
+                if limite is not None:
+                    resta = limite - time.monotonic()
+                    if resta <= 0:
+                        raise PrazoDoEnvio(f'O envio passou do prazo total de {prazo:.0f} s.')
+                    self.connection.settimeout(resta if normal is None else min(normal, resta))
                 self.wfile.write(pedaco)
                 enviados += len(pedaco)
             if enviados != tamanho:
                 raise ValueError('O arquivo terminou antes do tamanho anunciado.')
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
             # The client left, or stopped reading until the socket's timeout ran out (TimeoutError is an OSError: it went to the 'falha' below,
-            # with a line of internal failure, like a tampered package; note of the Coruja on 6a22fc53). The iterable reads a local file and
-            # never times out.
+            # with a line of internal failure, like a tampered package; note of the Coruja on 6a22fc53), or read too slowly for the total
+            # deadline (PrazoDoEnvio). The iterable reads a local file and never times out.
             self.close_connection = True
             if baixando:
                 self._auditar_download('interrompido', enviados)
@@ -747,6 +767,9 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
             fechar = getattr(pedacos, 'close', None)
             if fechar is not None:
                 fechar()
+            if limite is not None and not self.close_connection:
+                with contextlib.suppress(OSError):
+                    self.connection.settimeout(normal)  # the connection goes on (keep-alive): the socket's own timeout again
         if baixando:
             self._auditar_download('ok', enviados)
 

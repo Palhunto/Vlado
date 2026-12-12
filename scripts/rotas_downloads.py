@@ -41,6 +41,19 @@ from rotas_evidencia import _caso
 from indice_sqlite import caminho_rodada
 
 ORIGINAIS = ('apuracao-original', 'diligencias-original', 'caderno-original')
+# The total deadline of a download sent in pieces (Handler._send_pedacos; note of the Coruja on 06dbb272): the time to send it at
+# PISO_DO_ENVIO plus FOLGA_DO_ENVIO. PISO_DO_ENVIO is 128 KiB/s, about 1 Mbit/s, a slow connection that is still a person downloading;
+# the 10 min of FOLGA_DO_ENVIO cover a pause of the network. A 512 MB package: 4096 s + 600 s, 78 min (before, up to 8 h and a half at
+# 17 KB/s, holding an export slot). Who reads slower than that sees the download cut, as when the connection drops, and asks again.
+PISO_DO_ENVIO = 128 * 1024
+FOLGA_DO_ENVIO = 600
+
+
+def prazo_do_envio(tamanho: int) -> float:
+    """Seconds for a download of ``tamanho`` bytes (see PISO_DO_ENVIO)."""
+    return FOLGA_DO_ENVIO + tamanho / PISO_DO_ENVIO
+
+
 INTEIRA = 'apuracao-exportar-inteira'  # PROD-08: a apuração inteira num ZIP (só o dono, por enquanto: autorizacao.MATRIZ)
 OPERACOES = ('apuracao-exportar', INTEIRA, rotas_tabelas.EXPORTAR, *ORIGINAIS, *rotas_dossie.BAIXAR)
 # Answered by ``executar`` with a validated passage or evidence; the file goes out here.
@@ -86,7 +99,8 @@ class RotasDownloads:
             # envia, e segura o último pedaço até o hash bater (formato combinado com o Prumo, 04/12/2026).
             conferido = dossies.conferir(localizado)
             self._send_pedacos(200, dossies.pedacos(conferido), conferido['bytes'], conferido['mime'],
-                               {'Content-Disposition': f'attachment; filename="{conferido["nome"]}"'})
+                               {'Content-Disposition': f'attachment; filename="{conferido["nome"]}"'},
+                               prazo=prazo_do_envio(conferido['bytes']))
         elif operation == INTEIRA:
             if not isinstance(data, dict) or set(data) - {'caso'}:
                 raise ValueError('Campos inválidos no pedido da exportação da apuração.')
@@ -95,8 +109,9 @@ class RotasDownloads:
                 with self.server.cadastro_lock.leitura(), pedido():
                     caso = _caso(self.server.root, data.get('caso'), principal['casos'])
                     nome = exportar_caso.montar(self.server.root, caso, arquivo)['nome']
-                self._send_pedacos(200, exportar_caso.pedacos(arquivo), os.fstat(arquivo.fileno()).st_size, 'application/zip',
-                                   {'Content-Disposition': f'attachment; filename="{nome}"'})
+                tamanho = os.fstat(arquivo.fileno()).st_size
+                self._send_pedacos(200, exportar_caso.pedacos(arquivo), tamanho, 'application/zip',
+                                   {'Content-Disposition': f'attachment; filename="{nome}"'}, prazo=prazo_do_envio(tamanho))
         else:
             raise ValueError('Operação de arquivo desconhecida.')
 

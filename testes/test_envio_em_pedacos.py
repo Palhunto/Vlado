@@ -8,15 +8,18 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import dossies  # noqa: E402
+import exportar_caso  # noqa: E402
 import interface_pesquisa  # noqa: E402
 import registro_acesso  # noqa: E402
 import rotas_downloads  # noqa: E402
+import trava_cadastro  # noqa: E402
 
 ANEXO = {'Content-Disposition': 'attachment; filename="dossie_sintetico.zip"'}
 
@@ -35,15 +38,31 @@ class Saida(io.BytesIO):
         return super().write(dados)
 
 
-class Pedacos:
-    """An iterable that says whether it was closed and how far it was read."""
+class Soquete:
+    """The connection's socket, for its timeout only: says each value it was given."""
 
-    def __init__(self, pedacos, erro=None):
-        self.pedacos, self.erro, self.fechado, self.lidos = list(pedacos), erro, False, 0
+    def __init__(self, normal=60.0):
+        self.atual, self.dados = normal, []
+
+    def gettimeout(self):
+        return self.atual
+
+    def settimeout(self, valor):
+        self.atual = valor
+        self.dados.append(valor)
+
+
+class Pedacos:
+    """An iterable that says whether it was closed and how far it was read; ``demora``: seconds before each piece (a slow client
+    is the same: the time between one piece and the next)."""
+
+    def __init__(self, pedacos, erro=None, demora=0):
+        self.pedacos, self.erro, self.fechado, self.lidos, self.demora = list(pedacos), erro, False, 0, demora
 
     def __iter__(self):
         for pedaco in self.pedacos:
             self.lidos += 1
+            time.sleep(self.demora)
             yield pedaco
         if self.erro is not None:
             raise self.erro
@@ -67,13 +86,16 @@ class Base(unittest.TestCase):
         h.client_address = ('127.0.0.1', 0)
         h.close_connection = False
         h.wfile = saida if saida is not None else Saida()
+        h.connection = Soquete()
         return h
 
-    def enviar(self, pedacos, tamanho, saida=None):
+    def enviar(self, pedacos, tamanho, saida=None, prazo=None, soquete=None):
         h = self.handler(saida)
+        if soquete is not None:
+            h.connection = soquete
         erro = io.StringIO()
         with contextlib.redirect_stderr(erro):
-            h._send_pedacos(200, pedacos, tamanho, 'application/zip', ANEXO)
+            h._send_pedacos(200, pedacos, tamanho, 'application/zip', ANEXO, prazo=prazo)
         cabecalhos, _, corpo = h.wfile.getvalue().partition(b'\r\n\r\n')
         return h, cabecalhos.decode('latin-1'), corpo, erro.getvalue()
 
@@ -142,6 +164,44 @@ class EnvioEmPedacosTest(Base):
         self.assertTrue(pedacos.fechado)
         self.assertEqual(log, '')  # no line of internal failure
 
+    def test_o_envio_que_passa_do_prazo_total_e_interrompido_e_nao_falha(self):
+        """Note of the Coruja on 06dbb272: the socket's 60 s bound each write, never the whole; a client that reads a little every
+        minute held the thread, and the export's slot, for hours. Past the total deadline: interrupted, never an internal failure."""
+        pedacos = Pedacos([b'a' * 5, b'b' * 5, b'c' * 5, b'd' * 5], demora=0.15)
+        h, cabecalhos, corpo, log = self.enviar(pedacos, 20, prazo=0.4)
+        self.assertLess(len(corpo), 20)
+        self.assertGreater(len(corpo), 0)
+        self.assertTrue(h.close_connection)
+        self.assertEqual(self.auditoria, [('download', 'interrompido', len(corpo))])
+        self.assertTrue(pedacos.fechado)
+        self.assertLess(pedacos.lidos, 4)
+        self.assertEqual(log, '')  # no line of internal failure
+
+    def test_cada_escrita_tem_o_menor_entre_o_tempo_do_soquete_e_o_que_resta(self):
+        soquete = Soquete(normal=60.0)
+        h, _, corpo, _ = self.enviar(Pedacos([b'a' * 5, b'b' * 5]), 10, prazo=30, soquete=soquete)
+        self.assertEqual(corpo, b'a' * 5 + b'b' * 5)
+        self.assertEqual(self.auditoria, [('download', 'ok', 10)])
+        *por_escrita, de_volta = soquete.dados
+        self.assertEqual(len(por_escrita), 2)
+        self.assertTrue(all(0 < valor <= 30 for valor in por_escrita), por_escrita)  # the time left, below the socket's 60 s
+        self.assertEqual(de_volta, 60.0)  # the connection goes on with the socket's own timeout
+        soquete = Soquete(normal=0.5)
+        self.enviar(Pedacos([b'a' * 5]), 5, prazo=30, soquete=soquete)
+        self.assertEqual(soquete.dados, [0.5, 0.5])  # the socket's timeout, when it is the smaller
+
+    def test_sem_prazo_o_tempo_do_soquete_nao_muda(self):
+        soquete = Soquete()
+        self.enviar(Pedacos([b'a' * 5]), 5, soquete=soquete)
+        self.assertEqual(soquete.dados, [])
+
+    def test_o_prazo_pelo_tamanho_cabe_um_download_lento_e_corta_o_que_segura_a_vaga(self):
+        quinhentos_mb = 512 * 1024 * 1024
+        prazo = rotas_downloads.prazo_do_envio(quinhentos_mb)
+        self.assertGreaterEqual(prazo, quinhentos_mb / (128 * 1024))  # 1 Mbit/s still downloads the whole package
+        self.assertLess(prazo, 2 * 3600)  # the 8 h and a half at 17 KB/s of the note are cut well before
+        self.assertGreaterEqual(rotas_downloads.prazo_do_envio(0), 600)  # a small file has the 10 min of the network's pause
+
     def test_uma_resposta_que_nao_e_anexo_nao_vai_a_auditoria_e_o_send_segue_igual(self):
         h = self.handler()
         h._send(200, b'{"ok": true}')
@@ -187,6 +247,13 @@ class RotaDoPacoteTest(Base):
         cabecalhos, _, corpo = h.wfile.getvalue().partition(b'\r\n\r\n')
         return h, cabecalhos.decode('latin-1'), corpo, erro.getvalue()
 
+    def test_o_pacote_sai_com_o_prazo_pelo_tamanho(self):
+        h = self.handler()
+        h.server.root, h.server.cadastro_lock = Path('.'), threading.Lock()
+        with mock.patch.object(h, '_send_pedacos') as enviar, contextlib.redirect_stderr(io.StringIO()):
+            h._baixar('dossie-baixar', {'caso': 'alpha', 'id': 'Z1', 'arquivo': 'pacote'}, {'casos': None})
+        self.assertEqual(enviar.call_args.kwargs['prazo'], rotas_downloads.prazo_do_envio(len(self.conteudo)))
+
     def test_o_pacote_sai_inteiro_em_pedacos(self):
         h, cabecalhos, corpo, log = self.baixar()
         self.assertEqual(corpo, self.conteudo)
@@ -224,3 +291,54 @@ class RotaDoPacoteTest(Base):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class RotaDaExportacaoTest(Base):
+    """``apuracao-exportar-inteira``: o ZIP montado sai com o prazo total pelo tamanho; passado o prazo, o envio é interrompido e a vaga
+    da exportação volta (nota da Coruja sobre a 06dbb272)."""
+
+    def setUp(self):
+        super().setUp()
+        self.conteudo = b'PK\x03\x04' + bytes(range(256)) * 9000
+
+        def montar(root, caso, destino, **kw):
+            destino.write(self.conteudo)
+            return {'nome': 'apuracao_alpha.zip'}
+        for alvo, nome, valor in ((exportar_caso, 'montar', montar), (rotas_downloads, '_caso', lambda root, caso, casos: caso)):
+            remendo = mock.patch.object(alvo, nome, valor)
+            remendo.start()
+            self.addCleanup(remendo.stop)
+
+    def exportar(self, prazo=None):
+        h = self.handler()
+        h.server.root, h.server.cadastro_lock = Path('.'), trava_cadastro.TravaDaMesa()
+        remendos = [mock.patch.object(rotas_downloads, 'prazo_do_envio', lambda tamanho: prazo)] if prazo is not None else []
+        with contextlib.ExitStack() as pilha, contextlib.redirect_stderr(io.StringIO()) as erro:
+            for remendo in remendos:
+                pilha.enter_context(remendo)
+            h._baixar(rotas_downloads.INTEIRA, {'caso': 'alpha'}, {'casos': None})
+        return h, h.wfile.getvalue().partition(b'\r\n\r\n')[2], erro.getvalue()
+
+    def vagas_livres(self):
+        livres = 0
+        while exportar_caso._VAGAS.acquire(blocking=False):
+            livres += 1
+        for _ in range(livres):
+            exportar_caso._VAGAS.release()
+        return livres
+
+    def test_a_exportacao_sai_com_o_prazo_pelo_tamanho(self):
+        h = self.handler()
+        h.server.root, h.server.cadastro_lock = Path('.'), trava_cadastro.TravaDaMesa()
+        with mock.patch.object(h, '_send_pedacos') as enviar, contextlib.redirect_stderr(io.StringIO()):
+            h._baixar(rotas_downloads.INTEIRA, {'caso': 'alpha'}, {'casos': None})
+        self.assertEqual(enviar.call_args.kwargs['prazo'], rotas_downloads.prazo_do_envio(len(self.conteudo)))
+
+    def test_passado_o_prazo_a_exportacao_e_interrompida_e_a_vaga_volta(self):
+        antes = self.vagas_livres()
+        h, corpo, log = self.exportar(prazo=0)
+        self.assertEqual(corpo, b'')
+        self.assertTrue(h.close_connection)
+        self.assertEqual(self.auditoria, [('download', 'interrompido', 0)])
+        self.assertEqual(log, '')
+        self.assertEqual(self.vagas_livres(), antes)
