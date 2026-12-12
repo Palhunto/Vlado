@@ -11,10 +11,12 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import zipfile
 
 import caderno
+import comum
 from comum import dentro
 
 DATA_FIXA = (1980, 1, 1, 0, 0, 0)
@@ -99,7 +101,11 @@ def arquivos_dos_documentos(root, case, documentos_citados: set[str], protegidos
         for n, derivado in enumerate(doc.get('derivados') or [], 1):
             try:
                 arquivo = dentro(root, derivado['arquivo'])
-                sha, tamanho = sha256_e_tamanho(arquivo)
+                # Como o do original: dentro de um comum.pedido, o hash fica pela identidade do arquivo (P52). O gravar, que tira o retrato de novo
+                # sob a trava exclusiva, confere o derivado sem relê-lo (N2 da Coruja no c0af8f62); o que mudou tem outra identidade e é relido. O
+                # tamanho e o hash tirados em dois momentos não deixam passar um arquivo trocado no meio: a cópia para o pacote confere os dois.
+                tamanho = os.stat(arquivo).st_size
+                sha = comum.sha256(arquivo)
                 if derivado.get('sha256') and sha != derivado['sha256']:
                     raise ValueError('hash')
             except (OSError, ValueError, KeyError, TypeError):
