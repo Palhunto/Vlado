@@ -652,6 +652,46 @@ class GeracaoEmTresPassosTest(Gerar):
         self.assertEqual(sorted(p.name for p in (self.root / 'casos/alpha/dossies' / g['id']).iterdir()), ['dossie.json', 'dossie.pdf', 'pacote.zip'])
         self.assertEqual(self.preparos(), [])
 
+    def derivado(self):
+        """Um derivado sintético do D001 no manifesto (o caderno.contexto de verdade, com a identidade de verdade, mais o derivado), com a data
+        fora da folga de 2 s do cache por identidade. Devolve ``(caminho, troca do contexto)``."""
+        caminho = self.root / 'casos/alpha/derivado_sintetico.txt'
+        caminho.write_bytes(b'texto do derivado, primeira versao')
+        velho = time.time() - 3600
+        os.utime(caminho, (velho, velho))
+        real = caderno.contexto
+
+        def com_o_derivado(*args, **kwargs):
+            origem, identidade = real(*args, **kwargs)
+            origem = json.loads(json.dumps(origem))
+            next(d for d in origem['manifesto']['documentos'] if d['id'] == 'D001')['derivados'] = [{'arquivo': 'casos/alpha/derivado_sintetico.txt'}]
+            return origem, identidade
+        return caminho.resolve(), patch.object(caderno, 'contexto', side_effect=com_o_derivado)
+
+    def test_o_gravar_confere_o_derivado_pela_identidade_sem_rele_lo_e_o_pacote_o_leva(self):
+        derivado, contexto = self.derivado()
+        lidos, real = [], comum._hash_do_arquivo
+        with contexto, patch.object(comum, '_hash_do_arquivo', side_effect=lambda caminho: lidos.append(Path(caminho).resolve()) or real(caminho)), \
+                comum.pedido():
+            plano = self.planejar(recortador=lambda *a, **k: None)
+            self.assertIn(('D001', 'derivado'), [(a['documento_id'], a['tipo']) for a in plano['incluidos']])
+            self.assertEqual(lidos.count(derivado), 1, 'o planejar lê o derivado uma vez')
+            with dossies.preparar(self.root, plano) as preparado:
+                lidos.clear()
+                g = dossies.gravar(self.root, preparado, CONTA)
+        self.assertNotIn(derivado, lidos, 'o gravar confere o derivado pela identidade, sem relê-lo sob a trava exclusiva')
+        self.assertIn('derivados/D001/01.txt', [a['caminho'] for a in g['arquivos']])
+
+    def test_o_derivado_que_muda_entre_o_planejar_e_o_gravar_tira_o_plano(self):
+        derivado, contexto = self.derivado()
+
+        def refazer(preparado):  # o derivado refeito (outro OCR) depois do pacote pronto: outro tamanho, outra data, ambos fora da folga
+            derivado.write_bytes(b'texto do derivado, segunda versao, refeita')
+            velho = time.time() - 1800
+            os.utime(derivado, (velho, velho))
+        with contexto, comum.pedido():
+            self.assertEqual(self.desatualizada(refazer, recortador=lambda *a, **k: None), 'Mudou desde o planejamento: o conteúdo.')
+
     def test_de_uma_vez_le_cada_original_uma_vez_so(self):
         original, lidos, real = self.original(), [], comum._hash_do_arquivo
         with patch.object(comum, '_hash_do_arquivo', side_effect=lambda caminho: lidos.append(Path(caminho).resolve()) or real(caminho)):
