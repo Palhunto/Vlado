@@ -48,7 +48,9 @@ tmp/
 .claude/
 
 # Coordenação da equipe de agentes (Maestri). Planos e diagnósticos ficam fora
-# do git; só os contratos (CONTRATO_*.md) são versionados.
+# do git; só os contratos (CONTRATO_*.md) são versionados. Nunca `git add -f`
+# aqui: o -f passa por cima destas linhas (foi assim que quatro planos entraram
+# em 29/11), e quem barra depois é o empacotador (test_empacotar_entrega).
 /.maestri/
 /.maestro/*
 !/.maestro/equipe/
