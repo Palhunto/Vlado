@@ -43,6 +43,8 @@ TENTATIVAS_DE_GERAR = 3
 # de preparo e monta o PDF na memória. Passado o teto, a geração é recusada na hora, com a frase abaixo; nada é planejado de novo nem fica no disco.
 PREPAROS_SIMULTANEOS = 2
 _VAGAS_DE_PREPARO = threading.BoundedSemaphore(PREPAROS_SIMULTANEOS)
+# The memo where indice_sqlite._conexao keeps the request's connections (the test ties the name to it).
+CONEXOES_DO_INDICE = 'indice_conexoes'
 MESA_OCUPADA = ('Outras gerações do dossiê estão sendo preparadas nesta Mesa agora. Nada foi gerado; tente de novo em alguns minutos.')
 
 
@@ -55,36 +57,48 @@ def gerar(root, operation, data, conta, casos, trava):
     - ``preparar`` sem trava nenhuma: recortes no processo isolado, PDF e ZIP na pasta de preparo, conferidos pedaço a pedaço;
     - ``gravar`` sob a trava exclusiva (``with trava``), dentro do preparo: confere que nada mudou, renomeia a pasta e salva o registro.
 
-    No máximo ``PREPAROS_SIMULTANEOS`` preparos ao mesmo tempo; com o teto cheio, ``MESA_OCUPADA`` na hora. A pasta de preparo que uma queda deixa
-    (``casos/<caso>/dossies/.preparacao_<32 hex>``) sai na partida seguinte (``trava_cadastro.recuperar``).
+    No máximo ``PREPAROS_SIMULTANEOS`` gerações ao mesmo tempo; com o teto cheio, ``MESA_OCUPADA`` na hora, antes de planejar (N3 da Coruja sobre a
+    d1bddebb: antes, a recusa vinha depois de um plano inteiro). A vaga vale para as tentativas todas. Com o teto cheio, até a repetição de uma geração
+    já feita é recusada: tentar de novo depois a devolve. A pasta de preparo que uma queda deixa (``casos/<caso>/dossies/.preparacao_<32 hex>``)
+    sai na partida seguinte (``trava_cadastro.recuperar``).
 
     Se a apuração mudou no meio (``GeracaoDesatualizada``, do ``preparar`` ou do ``gravar``), nada foi gravado e o laço planeja de novo, até
     ``TENTATIVAS_DE_GERAR`` vezes; depois, ``MUDOU_DURANTE_A_GERACAO``. Cada tentativa é um ``comum.pedido`` só seu: o hash de cada original, lido
     no ``planejar``, fica guardado pela identidade do arquivo, e o ``gravar`` não relê os originais sob a trava exclusiva (P52); a tentativa
-    seguinte confere tudo de novo. A apuração apagada no meio cai, na tentativa seguinte, na recusa de sempre do ``planejar``."""
+    seguinte confere tudo de novo. A apuração apagada no meio cai, na tentativa seguinte, na recusa de sempre do ``planejar``.
+
+    Ao sair da trava compartilhada, as conexões que o pedido abriu no índice da rodada fecham (``comum.fechar_agora``), e o ``gravar`` abre de novo
+    se precisar: no Windows, a conexão aberta durante o preparo recusava o apagamento definitivo daquela apuração com «arquivo em uso», e o
+    programa era a própria Mesa (N1 da Coruja sobre a d1bddebb).
+
+    Limite (N2 da Coruja sobre a d1bddebb): o pedido dura o preparo. Os hashes de originais e derivados são conferidos pela identidade do arquivo,
+    mas a conferência de cada evidência contra a rodada congelada (``registros_achados``) fica guardada no pedido sem identidade: o ``gravar``
+    confia no que o ``planejar`` conferiu. A rodada congelada não muda depois de fechada; o que muda no meio (a apuração, um original, a fonte
+    protegida) o ``gravar`` vê pela ``GeracaoDesatualizada``. A abertura do índice não fica mais guardada através do preparo (acima)."""
     if not isinstance(data, dict):
         raise ValueError('Operação do dossiê desconhecida.')
     versao = GERAR[operation]
-    for tentativa in range(1, TENTATIVAS_DE_GERAR + 1):
-        with comum.pedido(novo=True):
-            try:
-                with trava.leitura():
-                    _caso(root, data.get('caso'), casos)  # the account's reach, checked again under the lock (as in executar)
-                    plano = dossies.planejar(root, data, conta, versao)
-                if 'feita' in plano:
-                    return plano['feita']
-                if not _VAGAS_DE_PREPARO.acquire(blocking=False):
-                    raise ValueError(MESA_OCUPADA)
+    if not _VAGAS_DE_PREPARO.acquire(blocking=False):
+        raise ValueError(MESA_OCUPADA)
+    try:
+        for tentativa in range(1, TENTATIVAS_DE_GERAR + 1):
+            with comum.pedido(novo=True):
                 try:
+                    with trava.leitura():
+                        _caso(root, data.get('caso'), casos)  # the account's reach, checked again under the lock (as in executar)
+                        plano = dossies.planejar(root, data, conta, versao)
+                    comum.fechar_agora(CONEXOES_DO_INDICE)  # nothing of the round's index stays open through the preparation (N1)
+                    if 'feita' in plano:
+                        return plano['feita']
                     with dossies.preparar(root, plano) as preparado:
                         with trava:
                             return dossies.gravar(root, preparado, conta)
-                finally:
-                    _VAGAS_DE_PREPARO.release()  # after the preparation folder is gone (the end of the with)
-            except dossies.GeracaoDesatualizada as exc:
-                log.warning('Rota %s: a apuração mudou durante a geração do dossiê (tentativa %d de %d): %s', operation, tentativa,
-                            TENTATIVAS_DE_GERAR, comum.descrever_excecao(exc))
-    raise ValueError(dossies.MUDOU_DURANTE_A_GERACAO)
+                except dossies.GeracaoDesatualizada as exc:
+                    log.warning('Rota %s: a apuração mudou durante a geração do dossiê (tentativa %d de %d): %s', operation, tentativa,
+                                TENTATIVAS_DE_GERAR, comum.descrever_excecao(exc))
+        raise ValueError(dossies.MUDOU_DURANTE_A_GERACAO)
+    finally:
+        _VAGAS_DE_PREPARO.release()  # after the preparation folder is gone (the end of the with)
 
 
 def planejar_recortes(root, data, casos=None) -> list[dict]:

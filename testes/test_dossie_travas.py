@@ -6,12 +6,14 @@ import sys
 import threading
 import unittest
 from unittest.mock import patch
+import os
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import comum  # noqa: E402
 import dossies  # noqa: E402
+import indice_sqlite  # noqa: E402
 import rotas_dossie  # noqa: E402
 import trava_cadastro  # noqa: E402
 from test_dossie import Base, CONTA  # noqa: E402
@@ -152,7 +154,7 @@ class GerarComTravasTest(Base):
             self.assertEqual(tomadas, rotas_dossie.PREPAROS_SIMULTANEOS)
             with self.assertRaisesRegex(ValueError, 'Outras gerações do dossiê estão sendo preparadas'):
                 self.gerar(self.pedido())
-            self.assertEqual([p for p, _, _ in self.passos], ['planejar'])  # refused before preparing anything
+            self.assertEqual(self.passos, [])  # refused before planning (N3 of the Coruja on d1bddebb)
             self.assertEqual(self.preparos(), [])
             self.assertEqual(dossies.listar(self.root, 'alpha', self.record['id'], 'interno')['total'], 0)
         finally:
@@ -168,6 +170,43 @@ class GerarComTravasTest(Base):
         for _ in range(livres):
             rotas_dossie._VAGAS_DE_PREPARO.release()
         self.assertEqual(livres, rotas_dossie.PREPAROS_SIMULTANEOS)
+
+    def test_o_preparo_nao_segura_aberto_o_indice_da_rodada(self):
+        """N1 of the Coruja on d1bddebb (measured on Windows): the request of the attempt kept the connection to the round's index open through the
+        preparation, and the definitive deletion of that apuração meanwhile was refused with "arquivo em uso". Here the index file is moved away
+        and back during the preparation: on Windows that fails while a connection is open."""
+        abertas_no_plano, durante = [], []
+        real = dossies.planejar
+
+        def planejar(*args, **kwargs):
+            plano = real(*args, **kwargs)
+            abertas_no_plano.append(len(comum._PEDIDO.get().get(rotas_dossie.CONEXOES_DO_INDICE, {})))
+            return plano
+
+        indices = sorted((self.root / 'execucoes').rglob('apuracao.sqlite'))
+        self.assertTrue(indices)
+
+        def no_preparo():
+            escopo = comum._PEDIDO.get()
+            durante.append((escopo.get('ao_sair'), rotas_dossie.CONEXOES_DO_INDICE in escopo))
+            for indice in indices:
+                fora = indice.with_name('fora.sqlite')
+                os.replace(indice, fora)  # PermissionError on Windows while the Mesa holds it open
+                os.replace(fora, indice)
+
+        with patch.object(dossies, 'planejar', planejar):
+            self.observar(ao_preparar=no_preparo)
+            self.assertTrue(self.gerar(self.pedido())['pacote_sha256'])  # gravar opens the index again if it needs it
+        self.assertEqual(abertas_no_plano, [1])  # the plan did open it (the test is not empty)
+        self.assertEqual(durante, [([], False)])
+
+    def test_o_nome_das_conexoes_e_o_do_indice(self):
+        """``rotas_dossie.CONEXOES_DO_INDICE`` names the memo where ``indice_sqlite`` keeps the request's connections, and ``indice_sqlite`` is the
+        only one that leaves something open in the request (``comum.ao_sair``): ``comum.fechar_agora`` forgets only the memos it is told."""
+        self.assertIn(f"memo('{rotas_dossie.CONEXOES_DO_INDICE}')", Path(indice_sqlite.__file__).read_text(encoding='utf-8'))
+        scripts = Path(comum.__file__).parent
+        quem = sorted(p.name for p in scripts.glob('*.py') if 'ao_sair(' in p.read_text(encoding='utf-8') and p.name != 'comum.py')
+        self.assertEqual(quem, ['indice_sqlite.py'])
 
     def test_a_apuracao_fora_do_alcance_da_conta_nao_planeja(self):
         self.observar()
