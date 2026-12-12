@@ -231,8 +231,11 @@ def _candidatas(i, ancoras_novas, ancoras_antigas, antigas, posicoes_das_antigas
 # valor é 5 s (decisão do Maestro, 04/12): como a conta não segura a trava, o custo de um prazo longo é processador, e as reescritas legítimas pesadas
 # passam inteiras. Em segundos de processador, num texto de 50 mil caracteres e 461 frases: edições no lugar, 0,1; palavras trocadas em todas as
 # frases, 25%: 0,3 a 0,4; 40%: 1,1 a 1,6; 60%: 2,5 a 3,2; 70%: 3,7 a 4,0; 100%: 4,5 a 4,6. Com a máquina mais cheia, as mais pesadas podem chegar ao
-# prazo. O texto montado da Coruja para nele. Se a conta sair do cache entre a prévia e a gravação, um texto cortado pode parar em outro ponto; o
-# token da prévia não muda, porque, reaberta ou removida, a revisão se perde do mesmo jeito.
+# prazo. O texto montado da Coruja para nele. Se a conta sair do cache entre a prévia e a gravação (a Mesa reinicia, ou seis outras prévias a
+# empurram), a gravação a refaz, e um corte ali pode parar em outro ponto: uma frase que a prévia mostrou reaberta, com os vínculos, seria gravada
+# como nova, sem eles. O token da prévia não pega isso (reaberta ou removida, a revisão se perde igual), e sem revisão nem há token. Por isso a
+# gravação que refez a conta e foi cortada é recusada (``reconciliacao_refeita``), e nada é gravado: a prévia pedida de novo acha a conta guardada e
+# mostra o que vai ser gravado. Refeita sem corte, a conta é a inteira, a mesma de uma prévia sem corte (B1 da Coruja sobre 105f4582).
 PRAZO_DA_RECONCILIACAO = 5.0  # segundos de processador
 _relogio = time.thread_time
 
@@ -321,7 +324,8 @@ _TRAVA_DAS_RECONCILIACOES = threading.Lock()
 def _reconciliar_uma_vez(identificador, versao, texto, anteriores, corte=None):
     """A reconciliação, feita uma vez só para a prévia e para a gravação: o resultado fica guardado, pela chave (texto, versão, o estado de onde
     parte e o texto novo), e quem pede depois o recebe pronto, sem refazer a conta sob a trava exclusiva. O corte do prazo fica guardado junto:
-    ``corte``, se vier um dicionário, recebe em ``cortadas`` quantas alteradas entraram como novas sem comparar."""
+    ``corte``, se vier um dicionário, recebe em ``cortadas`` quantas alteradas entraram como novas sem comparar e em ``refeita`` se a conta foi feita
+    agora (``False`` quando veio guardada)."""
     chave = (identificador, versao, hashlib.sha256(texto.encode('utf-8')).hexdigest(),
              hashlib.sha256(json.dumps(anteriores, sort_keys=True, default=str).encode('utf-8')).hexdigest())  # as afirmações inteiras: vínculos e revisão entram na conta
     with _TRAVA_DAS_RECONCILIACOES:
@@ -329,7 +333,7 @@ def _reconciliar_uma_vez(identificador, versao, texto, anteriores, corte=None):
             _RECONCILIACOES.move_to_end(chave)
             guardado, cortadas = _RECONCILIACOES[chave]
             if corte is not None:
-                corte['cortadas'] = cortadas
+                corte.update(cortadas=cortadas, refeita=False)
             return deepcopy(guardado)
     contagem = {}
     resultado = _reconciliar(identificador, versao, texto, anteriores, corte=contagem)
@@ -339,8 +343,15 @@ def _reconciliar_uma_vez(identificador, versao, texto, anteriores, corte=None):
         while len(_RECONCILIACOES) > 6:
             _RECONCILIACOES.popitem(last=False)
     if corte is not None:
-        corte['cortadas'] = cortadas
+        corte.update(cortadas=cortadas, refeita=True)
     return resultado
+
+
+def _recusar_conta_refeita_e_cortada(corte):
+    """A gravação não grava uma reconciliação que ela mesma refez e o prazo cortou: pode não ser a que a prévia mostrou (B1 da Coruja)."""
+    if corte.get('refeita') and corte.get('cortadas'):
+        raise ValueError('Reconciliação refeita na gravação: a conta desta versão saiu da memória depois da prévia e, refeita, passou do prazo; '
+                         'o resultado pode não ser o que a prévia mostrou. Peça a prévia de novo e confirme. Nada foi gravado.')
 
 
 PEDIDOS = ('precisa_de_ajuste', 'sem_suporte_suficiente')
@@ -558,7 +569,9 @@ def _normalizar(root, case, data, atual, identificador):
         if 'texto' in data and _texto_integral(data['texto'], 'Texto da reportagem', LIMITE_TEXTO) != atual['texto']:
             state['versao'] = atual['versao'] + 1
             state['texto'] = data['texto']
-            state['afirmacoes'] = _reconciliar_uma_vez(identificador, state['versao'], data['texto'], atual['afirmacoes'])
+            corte = {}
+            state['afirmacoes'] = _reconciliar_uma_vez(identificador, state['versao'], data['texto'], atual['afirmacoes'], corte)
+            _recusar_conta_refeita_e_cortada(corte)  # saiu da memória entre a prévia da gravação e a trava
         if state == {**atual, 'revisao': None}:
             raise ValueError('Nada mudou no texto: envie uma nova versão ou outro título.')
     elif keys == {'afirmacoes'}:
@@ -745,13 +758,14 @@ def token_da_reabertura(texto_id, versao_atual, revisoes, texto, titulo) -> str:
     return hashlib.sha256(corpo.encode('utf-8')).hexdigest()
 
 
-def previa_nova_versao(root, case, texto_id, texto, titulo=None) -> dict:
+def previa_nova_versao(root, case, texto_id, texto, titulo=None, *, _reconciliacao=None) -> dict:
     """``redacao-nova-versao-previa``: o que acontece com cada afirmação se este texto virar a próxima versão, sem gravar nada: as que **ficam**
     (iguais: mantêm vínculos e revisão), as **reabertas** (alteradas: os vínculos seguem, a revisão humana não vale para o texto novo), as
     **novas** e as **removidas** (a revisão delas se perde, e o pedido de ajuste aberto também, porque a frase sai). ``revisoes_afetadas`` é o número a
     mostrar; ``confirmar_reabertura`` é o **token** a mandar de volta para confirmar (``None`` se nenhuma revisão se perde): vale só para este texto, este
     título e este conjunto de revisões. ``titulo``: o que vai ser gravado (o atual, se omitido). ``reconciliacao_cortada``: o prazo da reconciliação
-    passou, e parte das alteradas entrou como nova sem comparar; a tela avisa a pessoa (o campo é só verdadeiro ou falso, sem texto)."""
+    passou, e parte das alteradas entrou como nova sem comparar; a tela avisa a pessoa (o campo é só verdadeiro ou falso, sem texto).
+    ``_reconciliacao`` (só da gravação, fora da resposta): recebe ``cortadas`` e ``refeita`` da conta."""
     record = detalhe(root, case, texto_id)
     atual = record['estado']
     historico = record['historico']
@@ -759,7 +773,8 @@ def previa_nova_versao(root, case, texto_id, texto, titulo=None) -> dict:
     identificadores = _identificadores(case, _ordem_do_texto(root, case, texto_id), historico)
     pedidos, _ = _pedidos_abertos(historico, atual)
     antigas = {a['id']: a for a in atual['afirmacoes']}
-    corte = {'cortadas': 0}  # quantas alteradas o prazo da reconciliação deu como novas, sem comparar
+    corte = {'cortadas': 0, 'refeita': False} if _reconciliacao is None else _reconciliacao
+    corte.update(cortadas=0, refeita=False)  # quantas alteradas o prazo da reconciliação deu como novas, sem comparar; e se a conta foi feita agora
     if novo_texto != atual['texto']:
         novas = _reconciliar_uma_vez(texto_id, atual['versao'] + 1, novo_texto, atual['afirmacoes'], corte)
     else:
@@ -803,7 +818,9 @@ def nova_versao(root, data, conta=None):
     if isinstance(corpo.get('texto'), str):
         # A conta é feita sobre o que de fato vai ser gravado (o texto e o título deste pedido, o estado de agora): o token da prévia só serve se nada
         # disso mudou desde que a pessoa a viu.
-        previa = previa_nova_versao(root, data.get('caso'), data.get('id'), corpo['texto'], corpo.get('titulo'))
+        conta_da_previa = {}
+        previa = previa_nova_versao(root, data.get('caso'), data.get('id'), corpo['texto'], corpo.get('titulo'), _reconciliacao=conta_da_previa)
+        _recusar_conta_refeita_e_cortada(conta_da_previa)
         if previa['precisa_confirmar'] and confirmada != previa['confirmar_reabertura']:
             raise ValueError(f'Reabertura pendente: esta versão apaga a revisão de {previa["revisoes_afetadas"]} afirmação(ões) já revisada(s) '
                              f'(as reabertas e as que saem do texto). Confira a lista e confirme enviando confirmar_reabertura = '
