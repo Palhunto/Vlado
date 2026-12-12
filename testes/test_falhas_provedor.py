@@ -215,11 +215,16 @@ class FalhasAnthropicTest(Base, unittest.TestCase):
         processo = subprocess.Popen([sys.executable, str(AUXILIAR), str(self.root), str(marca), 'geracao_inicial'],
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding='utf-8')
         self.addCleanup(lambda: processo.poll() is None and (processo.kill(), processo.communicate(timeout=15)))
+        # The conversation's id first: the other Mesa prints it when perguntar returns, but its execution thread may
+        # reach the stop and write the mark before that print; killed then, the output was empty and the test fell with
+        # an IndexError (seen once in 7 runs under load, 04/12). readline returns at the line or when the process ends.
+        linha = processo.stdout.readline()
+        self.assertTrue(linha, 'a Mesa do outro processo terminou sem dizer a conversa')
+        conversa = json.loads(linha)['conversa']
         esperar(lambda: marca.exists() or processo.poll() is not None, 90, 'a Mesa não chegou à etapa')
         self.assertIsNone(processo.poll(), 'a Mesa do outro processo terminou antes da queda')
         processo.kill()  # TerminateProcess / SIGKILL: no orderly shutdown
-        saida, _ = processo.communicate(timeout=15)
-        conversa = json.loads(saida.splitlines()[0])['conversa']
+        processo.communicate(timeout=15)
         antes = json.loads(marca.read_text(encoding='utf-8'))['respondidas']
         self.assertGreater(antes, 0)
         self.assertEqual(self.gasto(), antes * self.custo_por_chamada())  # each answered call counted before the crash
