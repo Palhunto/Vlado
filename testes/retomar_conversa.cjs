@@ -238,3 +238,19 @@ test('cobrança sem retomada: a mensagem já está no bloco, e o alerta não a r
   assert.equal(mesa.$('codex-execucao-mensagem').textContent, SERVIDOR_PAINEL);
   assert.equal(mesa.$('codex-erro').hidden, true);
 });
+
+// R2 da Coruja sobre a cfd7217a: parada por cobrança, outra pergunta na mesma conversa, e a página reaberta relê tudo. A recusa antiga não pode tomar o lugar da
+// falha nova no alerta, nem aparecer quando a pergunta nova terminou concluída.
+test('pergunta nova na mesma conversa: a recusa de cobrança da anterior não volta ao alerta', async () => {
+  const antes = [{tipo: 'pergunta', dados: {texto: 'Pergunta sintética antiga?'}}, RECUSA, {tipo: 'pergunta', dados: {texto: 'Pergunta sintética nova?'}}];
+  const falha = {tipo: 'erro', dados: {mensagem: 'Falha sintética de rede.', codigo: 'conexao'}};
+  const CONCLUIDA = {codigo: 'concluido', mensagem: 'Concluída.', causa: null};
+  for (const [estado, eventos, alerta] of [
+    [{estado: 'erro', situacao: {codigo: 'erro', causa: 'conexao', mensagem: 'Falha sintética de rede.'}}, [...antes, falha], 'Falha sintética de rede.'],
+    [{estado: 'concluido', situacao: CONCLUIDA, retomavel: false}, antes, '']]) {
+    const {mesa} = await abrir({estado: conversa(estado), eventos});
+    assert.equal(mesa.$('codex-erro').textContent, alerta);
+    assert.equal(mesa.$('codex-erro').hidden, !alerta);
+    assert.deepEqual(mesa.erros, []);
+  }
+});

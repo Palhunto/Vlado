@@ -551,7 +551,7 @@
   function event(event, chatId) {
     const data = event.dados;
     if (event.tipo === 'pergunta') {
-      window.Custo?.zerarSoma(); group(data.texto);
+      window.Custo?.zerarSoma(); group(data.texto); recusaDeCobranca = '';   // pergunta nova: a recusa guardada era da anterior
     } else if (event.tipo === 'observacoes_humanas') {
       const owner = currentGroup || group(), details = element('details',undefined,'feedback-history');
       details.append(element('summary', Leitura.quantidade(data.quantidade, 'observação humana anexada', 'observações humanas anexadas') + ' à pergunta'));
