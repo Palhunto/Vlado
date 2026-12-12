@@ -241,7 +241,8 @@ def acertar_exemplos(root, com_contas, gerenciador=None, espera=2.0) -> dict:
 
     Only the example of an account that exists: the one the register still gives to it (the account's own deletion takes
     its examples out of the register before their files go); in local mode, the installation's. One with a deletion still
-    to settle waits, and so does the account with a set-up running or interrupted. Never raises: each account apart, a
+    to settle waits, and so does the account with a set-up running or interrupted. The example that stays in the trash
+    gets a line in the log with the reason, at every start (``exemplo.devolver_da_lixeira``). Never raises: each account apart, a
     failure is logged and the next start tries again. Never hangs the start either: each item waits ``espera`` seconds
     for the cadastro lock (2 s, as ``apagamento.retomar_na_partida``), and waits for the next start when it is busy.
     Returns how many: ``{'devolvidos', 'removidos'}``."""
@@ -272,9 +273,15 @@ def _acertar_exemplo(root, conta, com_contas, gerenciador, resumo, espera) -> No
         # the state discards what it left: ``_em_montagem``).
         return
     if exemplo.itens_na_lixeira(root, conta, com_contas):
-        for caso in exemplo.devolver_da_lixeira(root, conta, com_contas, gerenciador, espera):
+        ficam: dict = {}
+        for caso in exemplo.devolver_da_lixeira(root, conta, com_contas, gerenciador, espera, ficam):
             resumo['devolvidos'] += 1
             log.warning('Exemplo %s devolvido da lixeira na partida: a remoção dele não tinha terminado.', caso)
+        # The one that stays: its owner goes on reading that the removal settles at the next start, and this line is all
+        # that tells who operates the Mesa why it did not (R1 of the Coruja on d0b1a026). One line for each, at every start.
+        for caso, motivo in ficam.items():
+            log.warning('Exemplo %s da conta %s segue na lixeira depois da partida (%s): a remoção dele continua pendente.',
+                        caso, conta, motivo)
         return
     if not com_contas:
         return

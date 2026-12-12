@@ -460,11 +460,12 @@ def apagar_arquivos(root: Path, caso: str, *, quem: str, gerenciador=None) -> No
         raise
 
 
-def _devolver_da_lixeira(root: Path, item_id: str, gerenciador=None, espera=None) -> bool:
+def _devolver_da_lixeira(root: Path, item_id: str, gerenciador=None, espera=None, falhas=None) -> bool:
     """Take the example of a refused deletion back out of the trash, under the locks of a restore (the manager's, when
     there is one, then the cadastro's). ``lixeira.restaurar`` itself refuses while a deletion of the item is left halfway
     (the next start settles it) and finds nothing once the deletion went through: then all stays as the deletion left it.
-    ``espera``: how long to wait for the cadastro lock (the default of ``trava_cadastro`` when None)."""
+    ``espera``: how long to wait for the cadastro lock (the default of ``trava_cadastro`` when None). ``falhas``: a list
+    that gets the error when it answers False, for who tells why (the start's line)."""
     from contextlib import ExitStack
     import cadastrar_documentos as cadastro
     import lixeira
@@ -474,7 +475,9 @@ def _devolver_da_lixeira(root: Path, item_id: str, gerenciador=None, espera=None
                 pilha.enter_context(gerenciador.lock)
             pilha.enter_context(cadastro._trava(root, **({} if espera is None else {'espera': espera})))
             lixeira.restaurar(root, item_id)
-    except (ValueError, OSError):
+    except (ValueError, OSError) as exc:
+        if falhas is not None:
+            falhas.append(exc)
         return False
     return True
 
@@ -552,24 +555,63 @@ def remocao_confirmada(root: Path, caso) -> bool:
         return False
 
 
-def devolver_da_lixeira(root: Path, conta: str, com_contas: bool, gerenciador=None, espera=None) -> list[str]:
+# Why an example that is in the trash stays there (R1 of the Coruja on d0b1a026, 12/12/2026): one reason by kind, in
+# words for the server's log, each explained in deploy/MONITORAMENTO.md. Never a path, and never the text of an error.
+FICA_POR_APAGAMENTO = 'há apagamento dele por acertar, ou não deu para ver se há'
+FICA_SEM_MARCA = 'a marca do exemplo não está na pasta dele'
+FICA_MARCA_NAO_LIDA = 'a marca do exemplo não foi lida: {}'
+FICA_MARCA_ILEGIVEL = 'a marca do exemplo está ilegível'
+FICA_MARCA_DE_OUTRA = 'a marca do exemplo é de outra conta'
+FICA_SEM_CONFIRMAR = 'o registro não o confirma como exemplo da conta'
+FICA_POR_FALHA = 'a devolução falhou: {}'
+
+
+def _por_que_nao_e_da_conta(root: Path, caso: str, conta: str) -> str:
+    """Why ``do_exemplo_da_conta`` answered no for an example that is in the trash, for the line of the start. A reading
+    of its own, made after that answer: it tells, and decides nothing. The mark first, which is what a damaged disk or a
+    hand takes away; with the mark good and of the account, what is left is the register (with accounts) or the catalog
+    (local mode), and that is also what it says when what was wrong is no longer there."""
+    try:
+        valor = ler_json(dentro(root, f'casos/{caso}/{MARCA}'))
+    except FileNotFoundError:
+        return FICA_SEM_MARCA
+    except OSError as exc:
+        return FICA_MARCA_NAO_LIDA.format(_tipo_e_lugar(exc))
+    except ValueError:
+        return FICA_MARCA_ILEGIVEL
+    if not isinstance(valor, dict) or valor.get('esquema') != 1:
+        return FICA_MARCA_ILEGIVEL
+    return FICA_MARCA_DE_OUTRA if valor.get('conta') != conta else FICA_SEM_CONFIRMAR
+
+
+def devolver_da_lixeira(root: Path, conta: str, com_contas: bool, gerenciador=None, espera=None, ficam=None) -> list[str]:
     """Take the example of ``conta`` back out of the trash when it is whole there and nothing of a deletion is left to
     settle: as before the click (the state says ``pronto`` again, and "Remover o exemplo" works). Returns the cases taken
     back; one that was not waits (a deletion still to settle, a lock that is busy). Only the example itself, by the rule
     of ``do_exemplo_da_conta`` (the id, the mark in its place naming the account, and the register): never a real case,
     never an example the register no longer gives to the account. ``espera``: how long each item waits for the cadastro
-    lock (the default of ``trava_cadastro`` when None)."""
+    lock (the default of ``trava_cadastro`` when None). ``ficam``: a dict that gets ``{caso: reason}`` of each example
+    that was not taken back (the ``FICA_`` sentences above), for the start to say it in the log: a person who reads that
+    the removal settles at the next start must not restart forever with nothing written anywhere."""
     import apagamento
     por_caso: dict = {}
     for item in itens_na_lixeira(root, conta, com_contas):
         por_caso.setdefault(item['caso'], []).append(item)
     devolvidos = []
     for caso, itens in por_caso.items():
-        if any(apagamento.pendente(root, item) for item in itens) or not do_exemplo_da_conta(root, caso, conta, com_contas):
-            continue
+        falhas: list = []
+        if any(apagamento.pendente(root, item) for item in itens):
+            motivo = FICA_POR_APAGAMENTO
+        elif not do_exemplo_da_conta(root, caso, conta, com_contas):
+            motivo = _por_que_nao_e_da_conta(root, caso, conta)
         # Every item of the case: each removal that did not end left its own, and one that stays keeps it in the trash.
-        if all([_devolver_da_lixeira(root, item['id'], gerenciador, espera) for item in itens]):
+        elif all([_devolver_da_lixeira(root, item['id'], gerenciador, espera, falhas) for item in itens]):
             devolvidos.append(caso)
+            continue
+        else:
+            motivo = FICA_POR_FALHA.format(descrever_falha(falhas[0]))
+        if ficam is not None:
+            ficam[caso] = motivo
     return devolvidos
 
 
