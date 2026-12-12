@@ -372,6 +372,9 @@ def _entrega(etapa, ferramenta, vistas, instrucoes):
                        **decisao_da_rodada(instrucoes)}, ensure_ascii=False)
 
 
+PRAZO_DA_PREPARACAO_S = 180
+
+
 def _rodada_sintetica(root):
     """Monta o projeto sintético, roda as seis etapas com o agente acima e devolve as referências que ele viu."""
     (root / 'prompts').mkdir()
@@ -396,8 +399,11 @@ def _rodada_sintetica(root):
         identificador = manager.perguntar({'caso': CASO, 'pergunta': 'Pergunta técnica sintética.'})['conversa']
         vistas = {}
         for etapa in ('inventario', 'plano', 'busca', 'geracao_inicial', 'revisao', 'sintese'):
+            # The first stage waits for the round to be frozen and indexed (estado "preparando"): a few seconds alone,
+            # up to 95 s measured with the machine loaded (another suite beside it). The other stages take under 2 s.
             esperar(lambda: manager.contexts[identificador]['meta'].get('etapa') == etapa
-                    and manager.contexts[identificador]['meta'].get('turn_id'))
+                    and manager.contexts[identificador]['meta'].get('turn_id'),
+                    PRAZO_DA_PREPARACAO_S if etapa == 'inventario' else 30, f'A etapa {etapa} não começou no prazo.')
             ferramenta = lambda args: manager.ferramenta(identificador, args)[0]
             bruto = _entrega(etapa, ferramenta, vistas, manager.contexts[identificador]['meta'].get('instrucoes'))
             ferramenta({'acao': 'guardar', 'etapa': etapa, 'texto': bruto})
