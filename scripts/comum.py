@@ -77,6 +77,25 @@ def ao_sair(fechar):
     _PEDIDO.get().setdefault('ao_sair', []).append(fechar)
 
 
+def fechar_agora(*memos):
+    """Close now what the current request keeps open (its ``ao_sair``: the read-only SQLite connections of ``indice_sqlite``) and forget the
+    memos ``memos`` that hold them, so a later reading in the same request opens again. The rest of the request stays: the hashes kept by the
+    file's identity (P52) and the other memos. Outside a request, nothing. The dossier's generation calls it when it leaves the shared lock,
+    before the long preparation: on Windows a connection left open to a round's index made the definitive deletion of that apuração refuse
+    with "arquivo em uso", and the program using the file was the Mesa itself (N1 of the Coruja on d1bddebb)."""
+    scope = _PEDIDO.get()
+    if scope is None:
+        return
+    for nome in memos:
+        scope.pop(nome, None)
+    fechar, scope['ao_sair'] = scope.get('ao_sair', []), []
+    for um in fechar:
+        try:
+            um()
+        except Exception:  # noqa: BLE001 - as at the end of the request
+            pass
+
+
 def em_pedido() -> bool:
     return _PEDIDO.get() is not None
 
