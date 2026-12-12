@@ -44,7 +44,7 @@ que foi ao modelo saiu cortado no limite de caracteres da resposta da ferramenta
 from __future__ import annotations
 
 import argparse
-from collections import Counter
+from collections import Counter, deque
 from contextlib import contextmanager
 import contextvars
 from datetime import datetime, timezone
@@ -84,7 +84,11 @@ _RE_MARCA = re.compile(r'\[(A[0-9]{3,})@v([1-9][0-9]*)\]')
 _RE_FONTE = re.compile(r'\[fonte:([^\]\n]*)\]')
 _RE_ID_FORMATO = re.compile(r'[A-Z][0-9]{3,}')
 _RE_TITULO_MD = re.compile(r'^\s{0,3}(#{1,6})\s')
-_RE_INICIO_FRENTE = re.compile(r'^\s{0,3}(?:#{1,6}\s*|[-*+]\s+|[0-9]+[.)]\s+)?(?:\*\*|__)?\s*'
+# Possessive quantifiers (Python 3.12, the project's minimum): the spaces after the marker are never given back to the
+# ``\s*`` that follows. With two runs of spaces in a row, a line with a list marker and a long run of spaces that does
+# not open a front cost the square of its length, holding the interpreter for every thread (Coruja, B1 of d2a1d6a6:
+# 45 thousand spaces, 56.8 s). It matches the same lines: what follows the marker never needs a space back.
+_RE_INICIO_FRENTE = re.compile(r'^\s{0,3}(?:#{1,6}\s*+|[-*+]\s++|[0-9]+[.)]\s++)?(?:\*\*|__)?\s*'
                                r'(?:frente|front|search front|linha de busca)\b', re.I)
 _RE_ITEM_NUMERADO = re.compile(r'^[0-9]+[.)]\s+\S')
 _RE_CONSULTA = re.compile(r'"([^"\n]{2,200})"|“([^”\n]{2,200})”')
@@ -127,6 +131,12 @@ def _vencido():
 def _no_prazo():
     if _vencido():
         raise TempoEsgotado()
+
+
+def _no_prazo_e(valor):
+    """``_no_prazo`` inside a comprehension: checks the deadline and returns ``valor``."""
+    _no_prazo()
+    return valor
 
 
 def _com_prazo(con):
@@ -546,9 +556,9 @@ def frentes_do_plano(texto):
     bloco só. Um bloco termina na frente seguinte ou, antes dela, num título de nível igual ou maior que o dele (ou
     em qualquer título, quando a frente abriu num item de lista)."""
     linhas = texto.splitlines()
-    inicios = [i for i, linha in enumerate(linhas) if _RE_INICIO_FRENTE.match(linha)]
+    inicios = [i for i, linha in enumerate(linhas) if _no_prazo_e(_RE_INICIO_FRENTE.match(linha))]
     if not inicios:
-        inicios = [i for i, linha in enumerate(linhas) if _RE_ITEM_NUMERADO.match(linha)]
+        inicios = [i for i, linha in enumerate(linhas) if _no_prazo_e(_RE_ITEM_NUMERADO.match(linha))]
     if not inicios:
         return [texto] if texto.strip() else []
     blocos = []
@@ -556,6 +566,7 @@ def frentes_do_plano(texto):
         fim = inicios[n + 1] if n + 1 < len(inicios) else len(linhas)
         proprio = _RE_TITULO_MD.match(linhas[inicio])
         for j in range(inicio + 1, fim):
+            _no_prazo()
             titulo = _RE_TITULO_MD.match(linhas[j])
             if titulo and (proprio is None or len(titulo.group(1)) <= len(proprio.group(1))):
                 fim = j
@@ -629,6 +640,7 @@ def medir_plano(texto, documentos, achados_por_documento, no_briefing, buscas, l
     buscas = _buscas_normais(buscas)
     frentes = []
     for numero, bloco in enumerate(frentes_do_plano(texto), 1):
+        _no_prazo()  # a plan with thousands of fronts: the deadline is checked on each one
         docs = documentos_citados(bloco, documentos)
         achados = sorted(set().union(*(achados_por_documento.get(d, set()) for d in docs))) if docs else []
         planejadas = consultas_planejadas(bloco)
@@ -1124,6 +1136,10 @@ INTERVALO_MEDIR_DE_NOVO_S = 60
 PRAZO_ENCERRAR_S = 5.0  # o fechamento do servidor espera até aqui que as medidas pedidas pela tela parem
 GRAVADAS = ('gravada', 'ja_gravada')
 _VEZ = threading.Semaphore(1)  # uma medida pedida pela tela por vez no processo
+# As medidas pedidas pela tela esperam a vez numa fila, com uma thread só a atendê-la (Coruja, N1 da d2a1d6a6: antes,
+# cada revisão pedida era uma thread à espera, sem teto). A thread sai quando a fila esvazia; o pedido seguinte a cria.
+_FILA = deque()
+_ATENDENDO = [False]
 _PEDIDAS = Counter()        # raiz -> medidas pedidas pela tela, na fila ou rodando
 _DA_TELA = set()            # as chaves dessas medidas (o aviso de "medindo" diz qual das duas roda)
 _ENCERRAMENTOS = Counter()  # raiz -> encerramentos do servidor dela: a medida pedida antes de um encerramento para
@@ -1224,14 +1240,32 @@ def _disparar(root, caso, rodada, revisao, atual):
         _PEDIDAS[chave[0]] += 1
         _DA_TELA.add(chave)
         encerramentos = _ENCERRAMENTOS[chave[0]]
-    linha = threading.Thread(target=_em_segundo_plano, args=(Path(root), caso, rodada, revisao, atual, chave, encerramentos),
-                             name=f'fidelidade {caso}/{rodada}/{revisao}', daemon=True)
+        _FILA.append((Path(root), caso, rodada, revisao, atual, chave, encerramentos))
+        if _ATENDENDO[0]:
+            return True
+        _ATENDENDO[0] = True
     try:
-        linha.start()
+        threading.Thread(target=_atender, name='fidelidade: medidas pedidas pela tela', daemon=True).start()
     except BaseException:
-        _concluir(chave, atual, None)
+        with _CONDICAO:
+            _ATENDENDO[0] = False
+            pendentes = list(_FILA)
+            _FILA.clear()
+        for item in pendentes:
+            _concluir(item[5], item[4], None)
         raise
     return True
+
+
+def _atender():
+    """A thread da fila: mede uma revisão pedida pela tela por vez, até a fila esvaziar."""
+    while True:
+        with _CONDICAO:
+            if not _FILA:
+                _ATENDENDO[0] = False
+                return
+            item = _FILA.popleft()
+        _em_segundo_plano(*item)
 
 
 def _em_segundo_plano(root, caso, rodada, revisao, atual, chave, encerramentos):

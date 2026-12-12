@@ -95,6 +95,49 @@ class ConferenciasTest(unittest.TestCase):
         self.assertIsNone(sem_registro['documentos_sem_leitura'])
         self.assertEqual(sem_registro['frentes_sem_achado'], 2)
 
+    def test_linha_com_muitos_espacos_nao_segura_a_mesa(self):
+        """Coruja, B1 da d2a1d6a6: um item de lista seguido de 45 mil espaços no plano levava 56,8 s, sem as outras threads
+        rodarem, porque a expressão do começo de frente custava o quadrado do comprimento da linha. Agora 100 mil espaços,
+        depois de cada marcador, ficam abaixo de 1 s, na separação das frentes e na medida do plano."""
+        docs = [{'id': 'D001', 'nomes': ['alpha.txt']}]
+        for marcador in ('- ', '* ', '+ ', '1. ', '2) ', '# ', '### ', '- **', '1. __', '   - ', ''):
+            with self.subTest(marcador=marcador):
+                plano = '## Frente 1\nDocumentos: D001.\n' + marcador + ' ' * 100_000 + 'x\n- **Frente 2**: D001\n'
+                inicio = time.monotonic()
+                self.assertEqual(len(fidelidade.frentes_do_plano(plano)), 2)
+                medida = fidelidade.medir_plano(plano, docs, {}, set(), None, None)
+                self.assertLess(time.monotonic() - inicio, 1)
+                self.assertEqual(medida['frentes_total'], 2)
+
+    def test_a_expressao_sem_retrocesso_casa_as_mesmas_linhas(self):
+        import random
+        import re
+        antiga = re.compile(r'^\s{0,3}(?:#{1,6}\s*|[-*+]\s+|[0-9]+[.)]\s+)?(?:\*\*|__)?\s*'
+                            r'(?:frente|front|search front|linha de busca)\b', re.I)
+        pedacos = [' ', '  ', '\t', '-', '*', '+', '#', '##', '1', '12', '.', ')', '**', '__', 'frente', 'Front', 'search front',
+                   'linha de busca', 'x', 'frentes', ':']
+        sorteio = random.Random(20261212)
+        linhas = [''.join(sorteio.choice(pedacos) for _ in range(sorteio.randint(1, 7))) for _ in range(20_000)]
+        linhas += ['- Frente 1', '1. **Frente A**', '#### frente', '    frente', '-frente', '- ** frente', '#frente']
+        casadas = 0
+        for linha in linhas:
+            esperado = bool(antiga.match(linha))
+            casadas += esperado
+            self.assertEqual(bool(fidelidade._RE_INICIO_FRENTE.match(linha)), esperado, repr(linha))
+        self.assertGreater(casadas, 100)
+
+    def test_o_plano_confere_o_prazo(self):
+        """Junto com o B1: a separação das frentes e a medida do plano conferem o prazo nas voltas, e não só no fim."""
+        plano = ''.join(f'{n}. Conferir D001.\n' for n in range(1, 2000))
+        token = fidelidade._PRAZO.set(lambda: True)
+        try:
+            with self.assertRaises(fidelidade.TempoEsgotado):
+                fidelidade.frentes_do_plano(plano)
+            with self.assertRaises(fidelidade.TempoEsgotado):
+                fidelidade.medir_plano(plano, [{'id': 'D001', 'nomes': []}], {}, set(), None, None)
+        finally:
+            fidelidade._PRAZO.reset(token)
+
     def test_erros_que_nascem_na_sintese(self):
         texto = (f'Texto principal [A001@v1] [fonte:{A}]. Pendência [A003@v2]. Inexistente [A009@v1]. '
                  f'Versão antiga [A003@v1]. Fonte solta [fonte:{F}].\n\n'
@@ -745,6 +788,21 @@ class RodadaSinteticaTest(unittest.TestCase):
             self.esperar_medida()
         self.assertEqual(maximo[0], 1)
         self.assertEqual({self.pedido(r)['estado'] for r in revisoes}, {'medido'})
+
+    def test_as_medidas_pedidas_esperam_numa_fila_com_uma_thread_so(self):
+        """Coruja, N1 da d2a1d6a6: antes, cada revisão pedida era uma thread à espera da vez, sem teto."""
+        self.apagar_medidas()
+        revisoes = sorted(p.name for p in (base(self.run) / 'revisoes').iterdir())
+        self.assertGreaterEqual(len(revisoes), 3)
+        das_medidas = lambda: [t for t in threading.enumerate() if t.name.startswith('fidelidade')]  # noqa: E731
+        with fidelidade._VEZ:  # a primeira espera a vez; as outras, na fila
+            for revisao in revisoes:
+                self.assertEqual(self.pedido(revisao)['estado'], 'medindo')
+            self.assertEqual(len(das_medidas()), 1, das_medidas())
+            self.assertEqual(len(fidelidade._FILA), len(revisoes) - 1)
+        self.esperar_medida()
+        self.assertEqual({self.pedido(r)['estado'] for r in revisoes}, {'medido'})
+        esperar(lambda: not das_medidas(), 10, 'a thread da fila não saiu com a fila vazia')
 
     def test_encerramento_do_servidor_para_a_medida_pedida_pela_tela(self):
         self.apagar_medidas()
