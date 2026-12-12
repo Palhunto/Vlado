@@ -1381,6 +1381,55 @@ def _concluir_registros(root: Path, manifesto: dict) -> None:
     _atualizar_registros(root, item)
     if not _registrado(root, item['id'], resumo['confirmacao']):
         _registrar(root, item, manifesto['quem'], resumo)
+    _tirar_do_indice(root, item)
+
+
+def _tirar_do_indice(root: Path, item: dict) -> None:
+    """After the point of no return of a whole case's deletion, what the index of the conversations by case kept of it
+    leaves too: the marks ``conversas/.por_caso/<case>/<id>`` and their folder, which has the case's name. Before, they
+    stayed for ever: the export skips the mark of a conversation that is gone, and nothing else read them.
+
+    Only what is a mark and marks nothing: an empty regular file, named as a conversation whose folder is no longer in
+    ``conversas/``. The case's own conversations are in the quarantine by now; the ones deleted before it are gone, and
+    so is one that whoever operates the Mesa moved out by hand (deploy/BACKUP.md). The mark of a conversation that is
+    there stays (the Mesa makes a conversation's folder before its mark, so a mark never comes before its
+    conversation), and so does anything that is not a mark. The folder leaves only when empty, and a folder that is a
+    link is not ours to empty.
+
+    It never fails the deletion, which is already confirmed: what does not leave is logged, by the type of the error
+    and never by its path (which has the case's id), and stays as it stayed before, read by nobody. Under the cadastro
+    lock, as all of ``_concluir_registros``: no case of the same id is created meanwhile. One try at each mark, and the
+    first failure ends it: the locks are held. Idempotent, and done again at every start while the manifest is there."""
+    caso = item.get('caso')
+    if item.get('tipo') != 'caso' or not isinstance(caso, str) or not re.fullmatch(lixeira.ID_CASO, caso):
+        return
+    try:
+        conversas = root / 'conversas'
+        pasta = conversas / INDICE_POR_CASO / caso
+        if any(_eh_link(parte) for parte in (conversas, pasta.parent, pasta)):
+            log.warning('Apagamento definitivo %s: a pasta do índice das conversas é uma ligação; nada dela foi removido.',
+                        item['id'])
+            return
+        with os.scandir(pasta) as itens:
+            nomes = sorted(entrada.name for entrada in itens)
+        for nome in nomes:
+            if not re.fullmatch(lixeira.ID_CONVERSA, nome):
+                continue
+            dados = os.lstat(pasta / nome)
+            if stat.S_ISREG(dados.st_mode) and dados.st_size == 0 and not _existe(conversas / nome):
+                os.unlink(pasta / nome)
+        sobra = len(os.listdir(pasta))
+        if sobra:
+            log.warning('Apagamento definitivo %s: a pasta do índice das conversas desta apuração ficou, com %d item(ns) que '
+                        'não são marca de conversa apagada.', item['id'], sobra)
+            return
+        os.rmdir(pasta)
+    except FileNotFoundError:
+        return  # no conversation of this case was ever marked, or it all left already
+    except OSError as exc:
+        nome = errno.errorcode.get(exc.errno) if isinstance(exc.errno, int) else None
+        log.warning('Apagamento definitivo %s: marcas das conversas no índice não removidas (%s); ninguém as lê, e elas '
+                    'ficam.', item['id'], f'{type(exc).__name__} ({nome})' if nome else type(exc).__name__)
 
 
 def _remover_quarentena(root: Path, manifesto: dict) -> bool:

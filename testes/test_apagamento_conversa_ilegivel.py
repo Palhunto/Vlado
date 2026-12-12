@@ -782,7 +782,7 @@ class ConversaDaMesaTest(unittest.TestCase):
         with self.assertLogs('vlado.apagamento', 'WARNING'):
             apagamento.apagar(self.root, inteira['id'], alcance['confirmacao'], quem='admin')
         self.assertFalse(caminho.parent.exists(), 'a conversa saiu com a apuração')
-        self.assertTrue(marca.is_file(), 'a marca do índice fica: a exportação pula a de conversa já apagada')
+        self.assertFalse(marca.parent.exists(), 'a marca do índice sai com a apuração inteira, e a pasta com o nome dela')
 
     CONTA = '0123456789abcdef'  # synthetic
 
@@ -947,7 +947,7 @@ class ConversaDaMesaTest(unittest.TestCase):
         for sobra in (caminho.parent, self.root / 'casos/alpha', self.root / 'execucoes/alpha'):
             self.assertFalse(sobra.exists(), sobra.name)
         self.assertEqual(lixeira.ativos(self.root), [])
-        self.assertTrue(marca.is_file(), 'a marca do índice fica: a exportação pula a de conversa já apagada')
+        self.assertFalse(marca.parent.exists(), 'a marca do índice sai com a apuração inteira, e a pasta com o nome dela')
         for frase in ('**A apuração inteira vai**', '**O da apuração inteira não é recusado, e leva a conversa danificada junto.**',
                       '**Se a redação vai apagar a apuração inteira, este roteiro não é preciso**', 'O roteiro é para a apuração que '
                       'fica, e para a conversa sem marca.'):
