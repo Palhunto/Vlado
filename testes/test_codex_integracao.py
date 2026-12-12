@@ -14,7 +14,7 @@ from cadastrar_documentos import cadastrar
 from codex_apuracao import ACTIVE, Conversas
 from inferencia_api import seguro
 from interface_pesquisa import Servidor
-from agente_fluxo_fixture import aguardar_fim, completar, encerrar_gerenciador, esperar
+from agente_fluxo_fixture import aguardar_fim, completar, encerrar_gerenciador, esperar, PRAZO_DA_PREPARACAO_S
 from modelo_pasta import copiar
 
 
@@ -104,7 +104,7 @@ class CodexIntegrationTest(unittest.TestCase):
         identifier = result['conversa']
         meta = lambda: self.manager.contexts[identifier]['meta']
         # The first turn of this question was sent, or the execution already ended (shown below).
-        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ACTIVE)
+        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ACTIVE, PRAZO_DA_PREPARACAO_S)
         self.assertEqual(meta()['estado'], 'executando', meta().get('situacao'))
         return identifier
 

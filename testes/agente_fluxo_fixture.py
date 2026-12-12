@@ -3,6 +3,12 @@ import json
 import time
 
 
+# The first turn of a question (or of a follow-up, or of a resumed conversation) waits for the round to be frozen and
+# indexed (estado "preparando"): a few seconds alone, up to 95 s measured with the machine loaded (another suite beside
+# it; test_fidelidade, 12/12). The waits for the following stages keep the 30 s of ``esperar``.
+PRAZO_DA_PREPARACAO_S = 180
+
+
 def esperar(predicate, timeout=30, mensagem='Estado esperado não foi atingido pela fixture.'):
     """Wait for a condition with a deadline; the condition is checked once more at the deadline."""
     deadline = time.monotonic() + timeout
@@ -91,7 +97,7 @@ def completar(manager, identifier, answer='Resposta técnica sintética.'):
     refs = {}
     for stage in ('inventario', 'plano', 'busca', 'geracao_inicial', 'revisao', 'sintese'):
         esperar(lambda: manager.contexts[identifier]['meta'].get('etapa') == stage and
-                manager.contexts[identifier]['meta'].get('turn_id'))
+                manager.contexts[identifier]['meta'].get('turn_id'), PRAZO_DA_PREPARACAO_S if stage == 'inventario' else 30)
         tool = lambda args: manager.ferramenta(identifier, args)[0]
         raw = entrega(stage, tool, refs, answer, instrucoes=manager.contexts[identifier]['meta'].get('instrucoes'))
         tool({'acao': 'guardar', 'etapa': stage, 'texto': raw})
