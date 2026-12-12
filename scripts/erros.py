@@ -270,6 +270,12 @@ PADROES: tuple[tuple[str, str], ...] = (
     # Resume summary of the active case (continuidade.resumo_caso).
     ('resumo_campos_invalidos', r'^Campos inválidos no resumo de retomada'),
     ('resumo_sem_caso', r'^Selecione uma apuração para o resumo de retomada'),
+    # The whole investigation in one ZIP (exportar_caso, route apuracao-exportar-inteira; PROD-08). English in interface/dossie_en.js.
+    ('apuracao_inteira_grande_demais', r'^A apuração inteira passaria de (?P<limite>\d+) MB'),
+    ('apuracao_inteira_mudou', r'^A apuração mudou durante a exportação'),
+    ('apuracao_inteira_nao_montada', r'^A exportação não pôde ser montada'),
+    ('apuracao_inteira_campos_invalidos', r'^Campos inválidos no pedido da exportação da apuração'),
+    ('apuracao_inteira_sem_vaga', r'^Já há (?P<limite>\d+) exportações da apuração inteira em andamento nesta Mesa'),
 )
 _COMPILADOS = tuple((codigo, re.compile(padrao)) for codigo, padrao in PADROES)
 

@@ -12,26 +12,37 @@ pare cadastro, gestão, lixeira e tudo que passa por ``executar``.
   trava e ``_ler_original`` lê o arquivo ainda dentro dela; ``_enviar_original`` envia fora.
 - Exportações: o caderno só lê o estado dentro da trava e converte fora; a tabela monta o CSV
   dentro dela. O envio corre fora.
+- ``apuracao-exportar-inteira`` (PROD-08, ``exportar_caso``): o ZIP da apuração inteira é montado
+  num arquivo temporário em disco sob a trava **compartilhada** (só lê; pode levar segundos: as
+  outras leituras seguem, a gestão e o cadastro esperam) e enviado fora dela, em blocos, pelo
+  ``_send_pedacos`` (o cliente que para de ler é envio interrompido, não falha interna; R1 da
+  Coruja no 20577e64). O temporário some ao fechar, entregue ou não. No máximo
+  ``exportar_caso.VAGAS`` ao mesmo tempo, da montagem ao fim do envio (B1 da Coruja no 20577e64).
 
 Ler dentro da trava garante que a exclusão definitiva (que corre na mesma trava) não apaga nem
 troca o arquivo entre a validação e a leitura.
 """
 from __future__ import annotations
 
-from comum import dentro
+import os
+import tempfile
+
+from comum import dentro, pedido
 import apuracao
 import caderno
 import diligencias
 import dossies
 import fonte_protegida
 import exportar_apuracao
+import exportar_caso
 import rotas_dossie
 import rotas_tabelas
 from rotas_evidencia import _caso
 from indice_sqlite import caminho_rodada
 
 ORIGINAIS = ('apuracao-original', 'diligencias-original', 'caderno-original')
-OPERACOES = ('apuracao-exportar', rotas_tabelas.EXPORTAR, *ORIGINAIS, *rotas_dossie.BAIXAR)
+INTEIRA = 'apuracao-exportar-inteira'  # PROD-08: a apuração inteira num ZIP (só o dono, por enquanto: autorizacao.MATRIZ)
+OPERACOES = ('apuracao-exportar', INTEIRA, rotas_tabelas.EXPORTAR, *ORIGINAIS, *rotas_dossie.BAIXAR)
 # Answered by ``executar`` with a validated passage or evidence; the file goes out here.
 ORIGINAIS_PASSAGEM = ('original', 'achados-original')
 
@@ -76,6 +87,16 @@ class RotasDownloads:
             conferido = dossies.conferir(localizado)
             self._send_pedacos(200, dossies.pedacos(conferido), conferido['bytes'], conferido['mime'],
                                {'Content-Disposition': f'attachment; filename="{conferido["nome"]}"'})
+        elif operation == INTEIRA:
+            if not isinstance(data, dict) or set(data) - {'caso'}:
+                raise ValueError('Campos inválidos no pedido da exportação da apuração.')
+            # A vaga antes do temporário e até o fim do envio: sem vaga, a recusa sai na hora, sem disco nem trava (B1 da Coruja no 20577e64).
+            with exportar_caso.vaga(), tempfile.TemporaryFile() as arquivo:  # em disco (TMPDIR; no contêiner, o volume tmp_vlado), apagado ao fechar
+                with self.server.cadastro_lock.leitura(), pedido():
+                    caso = _caso(self.server.root, data.get('caso'), principal['casos'])
+                    nome = exportar_caso.montar(self.server.root, caso, arquivo)['nome']
+                self._send_pedacos(200, exportar_caso.pedacos(arquivo), os.fstat(arquivo.fileno()).st_size, 'application/zip',
+                                   {'Content-Disposition': f'attachment; filename="{nome}"'})
         else:
             raise ValueError('Operação de arquivo desconhecida.')
 

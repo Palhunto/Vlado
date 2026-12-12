@@ -125,5 +125,20 @@ class CodigosDoDossieTest(unittest.TestCase):
                 self.assertEqual(erros.codigo_de(mensagem), esperado)
 
 
+class CodigosDaExportacaoTest(unittest.TestCase):
+    def test_a_apuracao_inteira_tem_codigo_para_a_tela_traduzir(self):
+        import exportar_caso  # as frases do servidor (PROD-08), lidas do próprio módulo para não se desencontrarem
+        casos = {
+            exportar_caso.GRANDE: ('apuracao_inteira_grande_demais', {'limite': 512}),
+            exportar_caso.MUDOU: ('apuracao_inteira_mudou', {}),
+            exportar_caso.NAO_MONTOU: ('apuracao_inteira_nao_montada', {}),
+            'Campos inválidos no pedido da exportação da apuração.': ('apuracao_inteira_campos_invalidos', {}),
+            exportar_caso.SEM_VAGA: ('apuracao_inteira_sem_vaga', {'limite': exportar_caso.VAGAS}),
+        }
+        for mensagem, esperado in casos.items():
+            with self.subTest(mensagem=mensagem[:50]):
+                self.assertEqual(erros.codigo_de(mensagem), esperado)
+
+
 if __name__ == '__main__':
     unittest.main()

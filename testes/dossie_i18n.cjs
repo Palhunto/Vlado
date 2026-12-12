@@ -15,7 +15,8 @@ function dicionario(nome, variavel) {
   return contexto.window[variavel];
 }
 const principal = dicionario('i18n_en.js', 'VLADO_I18N_EN'), dossie = dicionario('dossie_en.js', 'VLADO_I18N_EN_DOSSIE');
-const modulos = fs.readdirSync(interfaces).filter(n => /^dossie_.*\.js$/.test(n) && n !== 'dossie_en.js').concat(['dossie.js']);
+// mais o download da apuração inteira (apuracao_inteira.js, PROD-08), cujo inglês também mora em dossie_en.js
+const modulos = fs.readdirSync(interfaces).filter(n => /^dossie_.*\.js$/.test(n) && n !== 'dossie_en.js').concat(['dossie.js', 'apuracao_inteira.js']);
 
 // os literais de t('...') e t("...") (com escapes simples), de todos os módulos do dossiê
 function literais(fonte) {
@@ -44,7 +45,7 @@ test('dossie_en.js não guarda tradução de texto que ninguém usa', () => {
 
 test('todo código de erro do dossiê e das tarjas em scripts/erros.py tem a frase em inglês', () => {
   const erros = ler(path.resolve(__dirname, '..', 'scripts'), 'erros.py');
-  const codigos = [...erros.matchAll(/\(\s*'((?:dossie|tarja|publicacao|origem|ocr|outro_lado|protecao|fontes_web)_[a-z_]+)'/g)].map(m => m[1]);
+  const codigos = [...erros.matchAll(/\(\s*'((?:dossie|tarja|publicacao|origem|ocr|outro_lado|protecao|fontes_web|apuracao_inteira)_[a-z_]+)'/g)].map(m => m[1]);
   assert.ok(codigos.length >= 9, 'os códigos do dossiê existem');
   const faltam = codigos.filter(c => !(c in dossie.erros) && !(c in (principal.erros || {})));
   assert.deepEqual(faltam, []);

@@ -7,7 +7,8 @@ ao provedor de IA: onde se mostra o documento, mostra-se «Documento de fonte pr
 Este módulo é a regra única: ``protegidos`` diz quais documentos de uma apuração são protegidos; ``nome_publico`` dá o nome a mostrar de um documento;
 ``ocultar`` varre uma resposta ou um texto montado para o modelo e troca, em todo texto, o nome recebido e o nome do arquivo pelo nome público (as
 respostas do servidor passam por ela, nas leituras de todo papel); ``ocultar_campos_de_nome`` troca só os campos de nome de quem tem ``documento_id``
-protegido (o que vai ao modelo, onde os caminhos que o corpus congelado confere não podem mudar). Sem modelo e sem rede.
+protegido (o que vai ao modelo, onde os caminhos que o corpus congelado confere não podem mudar). ``Trocador`` é a troca de ``ocultar`` com a
+leitura feita uma vez, para quem passa muitos valores seguidos (a exportação da apuração inteira, ``exportar_caso``). Sem modelo e sem rede.
 """
 from __future__ import annotations
 
@@ -222,15 +223,32 @@ def _trocar(valor, pares):
     return valor
 
 
+class Trocador:
+    """A troca de ``ocultar`` com os protegidos e os pares lidos **uma vez**, para quem passa muitos valores da mesma apuração seguidos (a exportação
+    da apuração inteira, PROD-08, sob a trava de leitura do cadastro, em que as origens não mudam). Mesma regra e mesmo resultado que ``ocultar`` a
+    cada valor. ``protegidos``: o conjunto lido, o mesmo que decide o que fica de fora; ``protegidos_do_caso``: o conjunto já lido por quem chama."""
+
+    def __init__(self, root, case, protegidos_do_caso=None):
+        self.protegidos = frozenset(protegidos(root, case) if protegidos_do_caso is None else protegidos_do_caso)
+        self.pares = tuple(_pares(root, case, self.protegidos)) if self.protegidos else ()
+
+    def __call__(self, valor):
+        return _trocar(valor, self.pares) if self.protegidos else valor
+
+    def restou(self, texto: str) -> bool:
+        """Se ``texto`` ainda traz um nome que a troca esconde: o que ela não alcança (a chave de um dicionário, por exemplo). O rótulo que já
+        substituiu um nome não conta (o nome recebido pode estar dentro dele: «fonte», «D001»). Quem exporta deixa de fora o que isso pega."""
+        for _, novo in self.pares:
+            texto = texto.replace(novo, '\x00')  # um separador: o nome não se forma juntando o que vem antes e depois do rótulo
+        return any(velho in texto for velho, _ in self.pares)
+
+
 def ocultar(root, case, valor):
     """``valor`` (resposta, texto, estrutura) sem o nome recebido nem o nome do arquivo de nenhum documento protegido da apuração ``case``. O que não
     tem apuração, ou não tem documento protegido, volta como está (e sem custo: só lê a lista de origens)."""
     if not isinstance(case, str) or not case:
         return valor
-    ids = protegidos(root, case)
-    if not ids:
-        return valor
-    return _trocar(valor, _pares(root, case, ids))
+    return Trocador(root, case)(valor)
 
 
 def ocultar_campos_de_nome(root, case, valor):

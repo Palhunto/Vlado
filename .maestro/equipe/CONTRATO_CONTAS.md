@@ -440,6 +440,7 @@ Resolvedor `caso` em todas.
 |---|---|---|---|---|---|---|
 | `apuracao-listar`, `apuracao-notas`, `apuracao-nota`, `caderno-documentos`, `caderno-listar`, `caderno-detalhe`, `diligencias-listar` | L | sim | sim | sim | sim | — |
 | `apuracao-exportar`, `apuracao-original`, `caderno-exportar`, `caderno-original`, `diligencias-original` | B | sim | sim | sim | sim | — |
+| `apuracao-exportar-inteira` | B | sim | — | — | — | — |
 | `apuracao-salvar`, `apuracao-adicionar`, `apuracao-excluir`, `apuracao-nota-salvar`, `apuracao-nota-inserir`, `apuracao-nota-excluir`, `caderno-salvar`, `caderno-cruzar`, `diligencias-criar`, `diligencias-atualizar`, `diligencias-responder` | E | sim | sim | sim | — | — |
 
 ### 5.11 Quadros de evidência e tabelas
