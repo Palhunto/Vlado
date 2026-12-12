@@ -15,6 +15,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from auxiliar_node import pular_ou_falhar
+
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / 'scripts'))
 import backup
@@ -951,8 +953,13 @@ class ComposeDoBackupTest(unittest.TestCase):
         self.assertTrue((RAIZ / 'deploy' / 'BACKUP.md').is_file())
 
     def test_nenhum_arquivo_rastreado_contem_chave_privada_age(self):
+        # "Versioned" is git's list; the production image has no git, on purpose.
+        if shutil.which('git') is None:
+            pular_ou_falhar(self, 'VLADO_EXIGIR_GIT', 'git indisponível (a imagem de produção não tem git): sem ele não há lista de arquivos versionados')
         saida = subprocess.run(['git', 'grep', '-l', 'AGE-SECRET-KEY-1[0-9A-Z]\\{20,\\}', '--', '.'], cwd=RAIZ,
                                capture_output=True, text=True)
+        if saida.returncode not in (0, 1):  # 1 is "no match"; an error (not a repository) would pass here with an empty list
+            pular_ou_falhar(self, 'VLADO_EXIGIR_GIT', f'git grep falhou aqui (código {saida.returncode}; ex.: cópia por git archive, sem repositório)')
         arquivos = [a for a in saida.stdout.split() if a != 'testes/test_backup_agendado.py']
         self.assertEqual(arquivos, [], 'chave privada do age em arquivo versionado')
 
