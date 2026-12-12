@@ -225,6 +225,37 @@ confiáveis que a Mesa recebe **sempre começa por ela**: a rede só tem o Caddy
   isso o desenho é um **teto por rodada**: `VLADO_CONSULTAS_MAX_ARQUIVOS` (2000) ou `VLADO_CONSULTAS_MAX_MB` (256). Passado o teto, a
   consulta é recusada com a mensagem "Teto do registro de consultas desta rodada atingido... Abra uma nova rodada", nada é apagado e
   o registro já feito fica preservado. Uma rodada normal não chega perto.
+- **Consulta que termina depois da conversa:** cada consulta ao acervo roda numa thread própria e pode terminar, ou receber a
+  vez, depois que a conversa foi apagada de vez ou saiu da memória da Mesa por ociosidade. O resultado é descartado: nada dele
+  vai ao modelo e nada é gravado no lugar do que foi apagado. O log (`vlado.conversas`) guarda `Chamada de ferramenta tardia
+  descartada: a conversa <id> não está mais no gerenciador`, só com o id da conversa e, se a chamada tinha falhado, o tipo
+  do erro, sem o texto. O mesmo vale quando a pessoa manda outra pergunta na mesma conversa com uma consulta da pergunta
+  anterior ainda em curso, ou à espera da vez: nada dela entra na rodada nova (nem ação contada, nem número de saída, nem
+  evento ou aviso), e a linha é `Chamada de ferramenta tardia descartada: a conversa <id> já está em outra rodada (a
+  chamada era da rodada <rodada>)`. O registro bruto de uma consulta que chegou a rodar fica na rodada dela. Nenhuma das
+  duas linhas pede ação.
+- **Ponto de fecho que o disco recusa:** a Mesa não força ao disco cada arquivo que uma análise grava: de tempos em tempos
+  (pergunta congelada, etapa aceita, fim da execução) um ponto de fecho leva ao disco o que a rodada gravou e refaz as
+  cópias duráveis da conversa. Se o sistema recusa essa gravação (disco cheio ou erro de entrada e saída, por exemplo), a
+  análise segue, sem aviso na tela, e o log (`vlado.conversas`) guarda `falha da conversa (ref <ref>): Ponto de fecho da
+  conversa não gravado: <erro>`, com o texto inteiro do erro. A consulta ao acervo que termina sem execução em curso na
+  rodada dela (depois do fim da execução, por exemplo) faz ela mesma o ponto de fecho do que gravou; se ele falha, a
+  linha é `Ponto de fecho da chamada de ferramenta tardia não gravado na conversa <id> (<erro>)`, com o tipo do erro e o
+  nome do errno (`OSError (ENOSPC)`) ou, num erro que não é do sistema, o tipo e o texto sem caminho absoluto. Nenhuma
+  das duas quer dizer que algo se perdeu: os arquivos da análise foram gravados, e o que não se fez foi forçá-los ao
+  disco ou refazer as cópias duráveis; uma queda de energia logo em seguida é que pode trazer de volta o estado do ponto
+  de fecho anterior. As duas linhas saem em `docker compose logs vlado | grep "Ponto de fecho"`. O que fazer: ver o
+  disco do servidor (`INCIDENTE.md` > Disco cheio); se a linha se repetir com espaço livre, é o disco ou o volume que
+  pede atenção.
+- **Consulta que não termina:** quando uma consulta ao acervo passa de 10 minutos em curso, o log (`vlado.conversas`) guarda
+  `Ferramenta em curso na conversa <id> (apuração <caso>) há <n> s`, e repete a linha a cada 10 minutos enquanto ela durar
+  (a conferência é de minuto em minuto), sem o texto da consulta. A linha não espera ninguém tentar apagar nada: no serviço
+  hospedado, sem ela, a consulta presa só apareceria na recusa de um apagamento, porque lá a lista das consultas em curso
+  não é mostrada a ninguém (fora dele, o dono a vê em "Detalhes técnicos"). A essa altura o provedor já deixou de esperar
+  a resposta; o que resta é a thread da consulta, presa numa leitura sem prazo ou à espera de uma trava. Enquanto durar, o
+  apagamento definitivo dessa apuração é recusado ("...a última consulta dela aos documentos ainda está terminando...").
+  Se a linha se repetir, o provável é que a consulta não termine sozinha: reiniciar a Mesa a encerra (e interrompe as
+  análises em andamento, como qualquer reinício).
 
 ## Pendências que dependem de pessoa
 

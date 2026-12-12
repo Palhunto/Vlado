@@ -224,7 +224,7 @@ class AvisosComTextoDeExcecaoTest(Base):
         identifier = self.conversa_em_curso()
         original = self.manager.ferramenta
 
-        def quebra(ident, args):
+        def quebra(ident, args, rodada=None):  # the round the request was made in, which _request says since the cena D
             raise OSError(2, 'No such file or directory', CAMINHO)
         self.manager.ferramenta = quebra
         self.addCleanup(setattr, self.manager, 'ferramenta', original)

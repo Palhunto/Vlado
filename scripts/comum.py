@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 import time
+import weakref
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -355,7 +356,9 @@ def _fsync_pasta(pasta):
 DURAVEL, CORRENTE, NOVO = 'duravel', 'corrente', 'novo'
 _PENDENTES = set()  # NOVO files written since their folder's last closing point (absolute paths)
 _TRAVA_PENDENTES = threading.Lock()
-_TRAVAS_DE_FECHO = {}  # N2: one per folder or file whose closing points must not cross (absolute paths)
+# N2: one per folder or file whose closing points must not cross (absolute paths). Weak: a lock lives while someone holds
+# or waits on it, and a round deleted, or closed long ago, leaves no entry behind (V2 of the Tranca, 04/12/2026).
+_TRAVAS_DE_FECHO = weakref.WeakValueDictionary()
 _TRAVA_DAS_TRAVAS = threading.Lock()
 
 
@@ -366,7 +369,10 @@ def trava_de_fecho(path):
     accepted. Held from the flush to the copy, the copy left on the disk is the newest one. Reentrant."""
     chave = os.path.abspath(path)
     with _TRAVA_DAS_TRAVAS:
-        return _TRAVAS_DE_FECHO.setdefault(chave, threading.RLock())
+        trava = _TRAVAS_DE_FECHO.get(chave)
+        if trava is None:
+            trava = _TRAVAS_DE_FECHO[chave] = threading.RLock()
+        return trava
 
 
 def pendente_de_fecho(path):
@@ -422,6 +428,18 @@ def _fechar(pasta):
         pastas.add(os.path.dirname(caminho))
     for nome in sorted(pastas):
         _fsync_pasta(nome)
+    return len(escolhidos)
+
+
+def esquecer_pendentes(pasta) -> int:
+    """The NOVO files under ``pasta`` wait for no closing point any more: it was deleted for good (``apagamento``, past its
+    point of no return). No closing point of a deleted folder ever comes, and their paths stayed here until the process
+    ended: what a tool call that went on after its turn had written, for one. By the path as written, like ``fechar``;
+    touches no file and raises nothing. How many were forgotten."""
+    raiz = os.path.abspath(pasta)
+    with _TRAVA_PENDENTES:
+        escolhidos = [p for p in _PENDENTES if p == raiz or p.startswith(raiz + os.sep)]
+        _PENDENTES.difference_update(escolhidos)
     return len(escolhidos)
 
 
