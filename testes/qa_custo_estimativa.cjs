@@ -34,6 +34,23 @@ const medir = seletor => {
   });
 };
 const plano = texto => texto.replace(/\s+/g, ' ').trim();
+// A calma antes de medir: a Mesa redesenha o bloco da execução depois de mostrar os eventos (codex.js: o poll espera codex-listar e chama runBlock, e
+// custo.js troca o nó da explicação a cada desenho). Espera 500 ms sem mudança em #area-codex; a medida em si é feita numa só page.evaluate, no mesmo nó.
+const QUIETO_MS = 500;
+async function esperarCalma(page) {
+  await page.evaluate(() => {
+    if (window.__qaCalma) return;
+    const calma = window.__qaCalma = {ultima: performance.now()};
+    new MutationObserver(() => { calma.ultima = performance.now(); })
+      .observe(document.getElementById('area-codex'), {subtree: true, childList: true, characterData: true, attributes: true});
+  });
+  await page.waitForFunction(ms => performance.now() - window.__qaCalma.ultima >= ms, QUIETO_MS, {timeout: 20000, polling: 100});
+}
+// Cada explicação visível, medida de uma vez: a caixa e se um ancestral a esconde do leitor de tela, no mesmo nó (sem .all() seguido de boundingBox()).
+const medirNotas = () => [...document.querySelectorAll('.custo-estimativa-nota')].filter(e => {
+  const r = e.getBoundingClientRect();
+  return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden';
+}).map(e => { const r = e.getBoundingClientRect(); return {x: r.x, largura: r.width, escondida: !!e.closest('[aria-hidden="true"], [inert]'), texto: (e.textContent || '').trim().slice(0, 40)}; });
 const VOLTAS = [{tema: 'light', largura: 1440}, {tema: 'dark', largura: 1440}, {tema: 'light', largura: 375}, {tema: 'dark', largura: 375}, {tema: 'light', largura: 1440, en: true}];
 const sufixo = ({tema, largura}) => `${largura}-${tema === 'light' ? 'claro' : 'escuro'}`;
 async function novaPagina(browser, {tema, largura, en}, erros) {
@@ -65,7 +82,7 @@ async function conferirCota(page, volta, resultado) {
     await cabecalho.waitFor({state: 'visible'});
     assert.match(plano(await cabecalho.innerText()), new RegExp(`^R\\$ [\\d.,]+ (?:de|of) 50 ${marca}$`), onde);
     assert.equal(await cabecalho.getAttribute('aria-describedby'), 'mesa-cota-estimativa mesa-cota-nota');
-    const [c, s, m] = await Promise.all([cabecalho.boundingBox(), page.locator('#contexto-caso').boundingBox(), page.locator('#mesa-menu').boundingBox()]);
+    const [c, s, m] = await page.evaluate(ids => ids.map(id => { const r = document.getElementById(id).getBoundingClientRect(); return {x: r.x, width: r.width}; }), ['mesa-cota-cabecalho', 'contexto-caso', 'mesa-menu']);
     assert.ok(c.x + c.width <= largura && s.x + s.width <= c.x + 0.5 && m.x + m.width <= s.x + 0.5, `${onde}: o cabeçalho cabe sem sobrepor (${JSON.stringify({m, s, c})})`);
     resultado.contrastes.push(...await page.evaluate(medir, '#mesa-cota-cabecalho, #mesa-cota-cabecalho .custo-estimativa-marca'));
     await semRolagem(page, onde);
@@ -160,13 +177,15 @@ async function comContas(browser) {
       const usos = async () => (await page.locator('#codex-atividades li').allTextContents()).map(plano).filter(x => /^(Uso da API|API usage)/.test(x));
       const conferir = async (alvo, nome) => {
         await page.evaluate(() => { document.getElementById('codex-andamento').open = true; });
+        await esperarCalma(page);
         resultado.contrastes.push(...await page.evaluate(medir, '#codex-execucao-gasto, #codex-custo-final, .custo-estimativa-nota, .custo-estimativa-marca'));
         const rolagem = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
         assert.ok(rolagem <= 0, `${nome} ${onde}: rolagem horizontal de ${rolagem} px`);
-        for (const nota of await page.locator('.custo-estimativa-nota:visible').all()) {
-          const caixa = await nota.boundingBox();
-          assert.ok(caixa.x >= 0 && caixa.x + caixa.width <= largura + 0.5, `${nome} ${onde}: a explicação cabe na tela`);
-          assert.equal(await nota.evaluate(e => !!e.closest('[aria-hidden="true"], [inert]')), false, 'o leitor de tela alcança a explicação');
+        const notas = await page.evaluate(medirNotas);
+        assert.ok(notas.length >= 1, `${nome} ${onde}: a explicação está à vista`);
+        for (const nota of notas) {
+          assert.ok(nota.x >= 0 && nota.x + nota.largura <= largura + 0.5, `${nome} ${onde}: a explicação cabe na tela (${JSON.stringify(nota)})`);
+          assert.equal(nota.escondida, false, `${nome} ${onde}: o leitor de tela alcança a explicação (${nota.texto})`);
         }
         await page.evaluate(() => { document.getElementById('codex-andamento').open = false; });
         if (args.saida && !en) {
