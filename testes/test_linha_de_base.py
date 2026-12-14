@@ -299,10 +299,10 @@ class RodadaTest(unittest.TestCase):
         import fluxo_codex
         publicar = fluxo_codex.publicar
 
-        def trocada(root, caso, rodada, data):
+        def trocada(root, caso, rodada, data, **kwargs):  # kwargs: recortar=False, that the flow passes (588f9baa)
             if data['revisao'] == 'r3_sintese':
                 data = {**data, 'destinos': [{**d, 'motivo': 'R' + d['motivo'][1:]} for d in data['destinos']]}
-            return publicar(root, caso, rodada, data)
+            return publicar(root, caso, rodada, data, **kwargs)
 
         def finalize_sem_conferir(fluxo):
             """The real finalize would refuse the changed record (it diverges from the flow): this one skips that check and
