@@ -97,6 +97,7 @@
     offline: 'Sem conexão neste aparelho — a execução continua no servidor; reconectando quando a rede voltar…',
     andamento: 'Em andamento — acompanhando a execução.',
     retomavel: 'Interrompida — retomar com o botão abaixo.',
+    incompleta: 'Incompleta — uma etapa não foi aceita; dá para tentar de novo pelo botão abaixo.',   // etapa recusada: nada caiu
     cobranca: 'Parada pelo limite de gasto ou pelo crédito da conta do provedor da IA. Depois que quem administra essa conta aumentar o limite no painel ou regularizar a cobrança (ou o mês virar), use o botão abaixo para retomar; antes disso, a nova tentativa é recusada de novo, sem gasto.'};
   // Limite de gasto ou crédito da conta do provedor: o que destrava acontece fora da Mesa. A frase do servidor diz que tentar não resolve, e a tela oferece tentar:
   // com o botão à vista, a situação diz quando ele serve, e a mensagem do servidor não se repete (QA final, D; resposta da Viga).
@@ -117,7 +118,8 @@
     if (!line) return;
     const running = current && ['em_andamento', 'cancelando'].includes(current.codigo);
     const mode = !current ? '' : reconnecting ? (offline() ? 'offline' : 'rede') : running ? 'andamento'
-      : porCobranca(current) ? 'cobranca' : run?.retomavel === true && current.causa !== 'contexto' ? 'retomavel' : '';
+      : porCobranca(current) ? 'cobranca' : run?.retomavel !== true || current.causa === 'contexto' ? ''
+      : current.codigo === 'incompleto' ? 'incompleta' : 'retomavel';
     if (line.dataset.conexao === mode) return;
     line.dataset.conexao = mode;
     $('codex-execucao').dataset.conexao = mode;

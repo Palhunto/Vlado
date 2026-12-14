@@ -254,3 +254,25 @@ test('pergunta nova na mesma conversa: a recusa de cobrança da anterior não vo
     assert.deepEqual(mesa.erros, []);
   }
 });
+
+// Rodada que terminou «incompleto» (uma etapa recusada depois das tentativas): nada caiu, e a linha de situação não diz «Interrompida».
+const INCOMPLETA = {codigo: 'incompleto', causa: null, mensagem: 'Terminou sem todas as etapas validadas. O que já foi concluído foi preservado.'};
+for (const [idioma, frase] of [['pt', 'Incompleta — uma etapa não foi aceita; dá para tentar de novo pelo botão abaixo.'], ['en', 'Incomplete — one step was not accepted; you can try again with the button below.']])
+  test(`análise incompleta e retomável: a linha de situação diz que ficou incompleta (${idioma})`, async () => {
+    const {mesa} = await abrir({idioma, estado: conversa({estado: 'incompleto', situacao: INCOMPLETA})});
+    mesa.janela.I18N.aplicar(mesa.doc.body);
+    assert.equal(mesa.$('codex-conexao-estado').textContent, frase);
+    assert.equal(mesa.$('codex-conexao-estado').dataset.conexao, 'incompleta');
+    assert.equal(botao(mesa).hidden, false);
+    assert.deepEqual(mesa.erros, []);
+  });
+
+test('a linha troca de frase quando a situação passa de interrompida a incompleta, e some sem retomada', async () => {
+  const {mesa, entregar} = await abrir({estado: conversa({estado: 'executando', retomavel: false, situacao: {codigo: 'em_andamento', mensagem: 'Em execução.', causa: null}})});
+  await entregar({conversa: conversa({estado: 'incompleto', situacao: INCOMPLETA}), eventos: [], cursor: 0, acervos: {}});
+  assert.match(mesa.$('codex-conexao-estado').textContent, /^Incompleta —/);
+  const interrompida = await abrir();
+  assert.equal(interrompida.mesa.$('codex-conexao-estado').textContent, 'Interrompida — retomar com o botão abaixo.');
+  const semBotao = await abrir({estado: conversa({estado: 'incompleto', situacao: INCOMPLETA, retomavel: false})});
+  assert.equal(semBotao.mesa.$('codex-conexao-estado').textContent, '');
+});
