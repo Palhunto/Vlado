@@ -7,10 +7,12 @@ import errno
 import hashlib
 from datetime import datetime, timezone
 import json
+import logging
 import os
 from pathlib import Path
 import bisect
 import re
+import sqlite3
 import sys
 import uuid
 
@@ -18,6 +20,8 @@ from comum import (RodadaAusente, criar_abaixo, dentro, em_pedido, escrever_json
                    pasta_preparacao)
 from indice_sqlite import (_entradas, _adaptar, caminho_rodada, ler_passagem,
                            ID_GERACAO)
+
+log = logging.getLogger('vlado.registros')
 
 RAIZ_MODELOS = (Path(sys._MEIPASS) / 'modelo_dados' if hasattr(sys, '_MEIPASS')
                 else Path(__file__).resolve().parents[1])
@@ -363,19 +367,122 @@ def _fontes(run, caso, rodada):
     return {f"entradas/{s['arquivo']}": s for s in descriptor['fontes']}
 
 
-# The literal excerpt of a textual evidence and the lines it cites are compared with every run of whitespace (spaces, tabs,
-# line breaks, the no-break space an OCR leaves) as one space, on both sides (citacao-recusa, 14/12). Every other character
-# must be the same and in the same order: no paraphrase, no OCR fix, no word joined across a hyphen. Before, the comparison was
-# exact, and a model that quoted two lines with a space where the passage has a line break, or one space where the OCR left
-# two, was refused with nothing to fix in the words.
+# The literal excerpt of a textual evidence and the lines it cites are compared with every run of ESPACOS_DO_TRECHO as one
+# space, on both sides (citacao-recusa, 14/12). Every other character must be the same and in the same order: no paraphrase,
+# no OCR fix, no word joined across a hyphen. Before, the comparison was exact, and a model that quoted two lines with a space
+# where the passage has a line break, or one space where the OCR left two, was refused with nothing to fix in the words.
+# What is recorded is the document's own text (``recortar_trecho``), never the model's spacing.
+# The list (N2 of the Coruja on a5dfb896, widened by her N1 on 364a8666): every space separator of Unicode (category Zs:
+# U+0020, the no-break space U+00A0, U+1680, the en, em, figure, thin, hair and other spaces U+2000-U+200A, the narrow
+# no-break space U+202F, U+205F and the ideographic space U+3000), plus the five ASCII controls that end or space a line
+# (tab, line feed, vertical tab, form feed, carriage return). Not the other characters str.split() takes: the information
+# separators U+001C-U+001F (controls, not spaces) and the line separators U+0085, U+2028 and U+2029, which never reach a
+# line (str.splitlines breaks on them); nor the zero-width space U+200B, which is not a space (Cf). Since the recorded
+# excerpt is cut from the document (``recortar_trecho``), a wider list costs no fidelity: what is recorded is the document's
+# own characters. test_citacao_recusa checks the list against unicodedata.
+ESPACOS_DO_TRECHO = (' \t\n\r\v\f\u00a0\u1680' + ''.join(map(chr, range(0x2000, 0x200b))) + '\u202f\u205f\u3000')
+_ESPACOS = re.compile('[' + re.escape(ESPACOS_DO_TRECHO) + ']+')
+
+
 def _espacos_unicos(texto):
-    return ' '.join(texto.split())
+    return _ESPACOS.sub(' ', texto).strip(' ')
 
 
 def trecho_no_intervalo(trecho, texto):
     """Whether ``trecho`` (not blank) is in ``texto``, every run of whitespace on both sides as one space."""
     alvo = _espacos_unicos(trecho) if isinstance(trecho, str) else ''
     return bool(alvo) and alvo in _espacos_unicos(texto)
+
+
+def recortar_trecho(trecho, texto):
+    """The piece of ``texto`` that ``trecho`` stands for: ``trecho`` itself when it is in ``texto`` as it is; else, when it
+    is there only with every run of whitespace as one space (``trecho_no_intervalo``), the first such piece of ``texto``,
+    with ``texto``'s own line breaks and spaces (R1 of the Coruja on a5dfb896: "12" at the end of a line and "345" at the start
+    of the next one, recorded as the model wrote them, read "12 345", one number); None when it is not there."""
+    if not isinstance(trecho, str):
+        return None
+    if trecho.strip() and trecho in texto:
+        return trecho
+    alvo = _espacos_unicos(trecho)
+    if not alvo:
+        return None
+    junto, origem, fim = [], [], 0  # texto with each run as one space, and where each of its characters came from
+    for run in _ESPACOS.finditer(texto):
+        junto.append(texto[fim:run.start()]); origem.extend(range(fim, run.start()))
+        junto.append(' '); origem.append(run.start())
+        fim = run.end()
+    junto.append(texto[fim:]); origem.extend(range(fim, len(texto)))
+    achado = ''.join(junto).find(alvo)
+    if achado < 0:
+        return None
+    # The target neither starts nor ends with a space: both ends are characters of texto itself.
+    return texto[origem[achado]:origem[achado + len(alvo) - 1] + 1]
+
+
+def _linhas_da_leitura_direta(root, caso, rodada, evidence):
+    """The lines of the unit a direct textual evidence (modo 'direta') cites, read as the check reads them
+    (``_conferir_evidencia``), or None when the check refuses the evidence by itself (another source, no single unit)."""
+    run = caminho_rodada(root, caso, rodada)
+    source = _fontes(run, caso, rodada).get(evidence['fonte_textual'])
+    if (evidence['indice'] is not None or not source or source['documento_id'] != evidence['documento_id']
+            or source['sha256'] != evidence['fonte_sha256']):
+        return None
+    path = _arquivo(run, evidence['fonte_textual'], evidence['fonte_sha256'])
+    _, _, units = _adaptar(path, evidence['documento_id'], evidence['original_sha256'], source['tipo'])
+    matches = [u for u in units if u['pagina_pdf'] == evidence['localizador']['pagina_pdf'] and u['estado'] == 'com_texto']
+    return matches[0]['linhas'] if len(matches) == 1 else None
+
+
+def trecho_do_documento(root, caso, rodada, evidence):
+    """The excerpt to record for a textual evidence about to be published, indexed or of a direct reading (R2 of the Coruja
+    on 588f9baa: the check compares both with the spaces normalized, so both are cut): the model's when it is in the cited
+    lines as it is (nothing changes), the document's own piece of those lines when it is there only with the spaces
+    normalized (``recortar_trecho``), and the model's in any other case, which the check then refuses with its own message.
+    It reads the lines as the check does: the passage of the index without a record, or the unit of the textual source.
+    A visual evidence keeps its excerpt (no lines; the CSV cell is compared as it is).
+
+    Only the failures the check refuses by themselves are passed over (R1 of the Coruja on 364a8666): an evidence out of
+    form (KeyError, TypeError) and a reading the index or the round refuses (ValueError). The second leaves a WARNING line
+    with the evidence's ID and the exception's type, never its text or the document's: when the reading fails only here and
+    works in the check, the excerpt is recorded as the model wrote it, and the line says so. Any other failure (OSError,
+    SQLite) goes up and refuses the delivery or the publication, instead of letting it through uncut."""
+    trecho, modo = evidence.get('trecho'), evidence.get('modo')
+    if modo not in ('indexada', 'direta'):
+        return trecho
+    try:
+        loc = evidence['localizador']
+        inicio, fim = loc['linha_inicio'], loc['linha_fim']
+        if modo == 'indexada':
+            referencia, geracao = evidence['indice']['referencia'], evidence['indice']['geracao']
+    except (KeyError, TypeError):
+        return trecho
+    if type(inicio) is not int or type(fim) is not int:
+        return trecho
+    try:
+        if modo == 'indexada':
+            result = ler_passagem(root, caso, rodada, referencia, geracao=geracao, registrar=False)
+        else:
+            lines = _linhas_da_leitura_direta(root, caso, rodada, evidence)
+    except (KeyError, TypeError):
+        return trecho
+    except ValueError as exc:
+        identificador_da = evidence.get('id')
+        log.warning('Trecho da evidência %s gravado como veio: as linhas citadas não foram lidas para o recorte (%s).',
+                    identificador_da if isinstance(identificador_da, str) and re.fullmatch(r'E[0-9]{3,9}', identificador_da)
+                    else 'sem ID válido', type(exc).__name__)
+        return trecho
+    try:
+        if modo == 'indexada':
+            hit = result['passagem']
+            if not hit['linha_inicio'] <= inicio <= fim <= hit['linha_fim']:
+                return trecho
+            lines = [(x['linha'], x['texto']) for x in result['unidade_completa']]
+        elif not lines or not lines[0][0] <= inicio <= fim <= lines[-1][0]:
+            return trecho
+        selected = '\n'.join(t for n, t in lines if inicio <= n <= fim)
+    except (KeyError, TypeError, ValueError):
+        return trecho
+    return recortar_trecho(trecho, selected) or trecho
 
 
 def localizar_trecho(trecho, linhas):
@@ -854,17 +961,23 @@ def listar(root, caso, rodada):
             'rodada': rodada, 'revisoes': revisions}
 
 
-def publicar(root, caso, rodada, data):
-    """Publish a revision. It is one request (comum.pedido) for the integrity checks: loading the previous revision
+def publicar(root, caso, rodada, data, *, recortar=True):
+    """Publish a revision. ``recortar``: each evidence new in it (an ID the previous revision does not have) gets as its
+    excerpt the document's own text when it matches only with the spaces normalized (``trecho_do_documento``; R2 of the
+    Coruja on 364a8666), so the chat agent's ``achados.py registrar`` records as the Mesa does. The Mesa's flow cuts before
+    it writes its artifacts and passes False: cut twice, a reading that failed the first time and worked the second would
+    publish what the flow does not hold.
+
+    It is one request (comum.pedido) for the integrity checks: loading the previous revision
     validates its whole chain, and the new one is validated twice (before and after it is written), each time against
     every evidence; outside a request each evidence re-hashed the round's inputs, and a round of 440 evidences took
     about 40 min to publish (Maestro, 27/11). Inside the request each file is still hashed (P52), once; the files this
     publication writes are new paths, and a file written less than 2 s ago never has its hash kept."""
     with pedido():
-        return _publicar(root, caso, rodada, data)
+        return _publicar(root, caso, rodada, data, recortar)
 
 
-def _publicar(root, caso, rodada, data):
+def _publicar(root, caso, rodada, data, recortar=True):
     run = caminho_rodada(root, caso, rodada)
     # JSON round trip isolates caller mutations during publication.
     data = json.loads(json.dumps(data, ensure_ascii=False))
@@ -884,6 +997,16 @@ def _publicar(root, caso, rodada, data):
                         raise ValueError('Revisão anterior já possui sucessora; atualizar a base explicitamente.')
             elif existing:
                 raise ValueError('Revisão inicial já publicada; informar anterior.')
+            recortados = []  # the IDs whose excerpt is recorded as the document has it (R1 of the Coruja on 588f9baa)
+            if recortar:
+                antigas = {e['id'] for e in old['evidencias']} if old else set()
+                with pedido(novo=True):  # its own scope, as in the flow: nothing read here counts for the checks below
+                    for evidence in data['evidencias']:
+                        if evidence['id'] not in antigas:
+                            gravado = trecho_do_documento(root, caso, rodada, evidence)
+                            if gravado != evidence['trecho']:
+                                recortados.append(evidence['id'])
+                            evidence['trecho'] = gravado
             validar(root, caso, rodada, data, old)
             destination = dentro(base(run), f"revisoes/{data['revisao']}")
             if destination.exists():
@@ -904,9 +1027,14 @@ def _publicar(root, caso, rodada, data):
                     validar(root, caso, rodada, data, old)
                 criar_abaixo(run, destination.parent)
                 work.rename(destination)
+            # The receipt names the cut excerpts: the published revision, not the candidate, is the base of the next one (a
+            # candidate rebuilt from the old file is refused with 'Histórico alterado/removido: evidencias').
             return recibo(run, 'registrar', estado='publicado_sem_indice', caso_id=caso, rodada=rodada,
-                          revisao=data['revisao'], manifesto=manifest)
-        except (ValueError, OSError, KeyError, TypeError) as exc:
+                          revisao=data['revisao'], manifesto=manifest,
+                          **({'trechos_recortados': recortados} if recortar else {}))
+        # SQLite too (note of the Coruja on 588f9baa): a failure of the index in a check left no failure receipt. Its
+        # message names no path.
+        except (ValueError, OSError, KeyError, TypeError, sqlite3.Error) as exc:
             if isinstance(exc, RodadaAusente):
                 raise
             if not run.is_dir():  # deleted for good meanwhile: no failure receipt, which would need the round

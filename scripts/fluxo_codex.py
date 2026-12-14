@@ -10,7 +10,7 @@ import comum
 from comum import dentro, escrever_json, ler_json, pedido, sha256
 from cadastrar_documentos import _atomico, _bytes
 from registros_achados import (publicar, carregar, validar, COM_BRIEFING, LIMITE_DA_RECUSA, LIMITE_NA_RECUSA,
-                               TITULOS_FORA_DO_BRIEFING, CitacaoRecusada, conferir_evidencia,
+                               TITULOS_FORA_DO_BRIEFING, CitacaoRecusada, conferir_evidencia, trecho_do_documento,
                                citado_na_lista, recibo, rodada_ausente, secao_fora_do_briefing,
                                ENCOLHE_PRIMEIRO, ENCOLHE_POR_ULTIMO, Falta, enumerar, falta, falta_das_marcas_recusadas,
                                faltas_de_marcas, juntar, marca, par, pares_sustentados)
@@ -426,6 +426,19 @@ class Fluxo:
             added.append(evidence)
         return added
 
+    def recortar_trechos(self, data):
+        """R1 of the Coruja on a5dfb896: each evidence of this delivery whose excerpt matches its lines only with the spaces
+        normalized gets, as its excerpt, the document's own piece of those lines, line breaks included
+        (``trecho_do_documento``); one that matches as it is stays as it is. Before any artifact is written, so the model's
+        version stays only in the raw records of the call: its delivery (saidas/codex_tentativa_*) and the tool's output
+        (saidas/codex_ferramenta_N.json, the arguments as limitar_argumentos keeps them). One scope for the whole delivery,
+        of its own (``novo``): the index is checked once, and nothing read here is kept for the publication's check. The
+        publication does not cut again (``publicar(recortar=False)``)."""
+        with pedido(novo=True):
+            for evidence in data['evidencias']:
+                if evidence['id'] in self.origens:
+                    evidence['trecho'] = trecho_do_documento(self.root, self.meta['caso'], self.meta['rodada'], evidence)
+
     def publicar_citando(self, data):
         """``publish``; when it refuses a citation (``CitacaoRecusada``: it stops at the first one), the refusal names every
         evidence of this delivery whose citation fails, where the delivery put it and what to fix, and says the stage is
@@ -466,7 +479,7 @@ class Fluxo:
             if saved != data:
                 raise ValueError('Revisão já publicada com outro conteúdo; sobrescrita recusada.')
             return {'manifesto': manifest}
-        return publicar(self.root, self.meta['caso'], self.meta['rodada'], data)
+        return publicar(self.root, self.meta['caso'], self.meta['rodada'], data, recortar=False)  # cut already
 
     def generation(self, payload):
         candidates = payload.get('achados')
@@ -485,6 +498,7 @@ class Fluxo:
             data['achados'].append({'id': aid, 'subquestao': texto(value.get('subquestao'), 'Subquestão'),
                 'versoes': [{'versao': 1, **{k: texto(value.get(k), k) for k in ('redacao', 'natureza', 'limitacoes')}}]})
             self.attach(data, aid, 1, value.get('evidencias', []), ref_map)
+        self.recortar_trechos(data)
         event = self.provenance('busca')
         self.add_artifact(data, 'evidencias_brutas', 'evidencias', json.dumps(data['evidencias'], ensure_ascii=False, indent=2), event)
         initial = payload['texto'] + '\n\n' + json.dumps({'achados': data['achados'], 'vinculos': data['vinculos']}, ensure_ascii=False, indent=2)
@@ -550,6 +564,7 @@ class Fluxo:
                     'limitacoes': correction['limitacoes'],
                     'acao': 'manter' if correction['suporte'] == 'sustentado' else 'pendencia'})
         if extra:
+            self.recortar_trechos(data)  # the same objects as in extra
             event = self.provenance('busca')
             self.add_artifact(data, 'evidencias_adicionais', 'evidencias', json.dumps(extra, ensure_ascii=False, indent=2), event)
             self.add_artifact(data, 'cruzamentos_adicionais', 'cruzamentos', json.dumps(data['vinculos'][len(self.data['vinculos']):], ensure_ascii=False, indent=2), event)

@@ -6,6 +6,15 @@ intervalo autorizado." e "Intervalo fora da passagem indexada.", sem dizer qual 
   dois lados; o resto continua literal (hífen de OCR, letra trocada e paráfrase continuam recusados);
 - a recusa diz as linhas citadas, as da passagem lida e onde o trecho está, só com números, e o fluxo nomeia cada
   evidência recusada da entrega e diz que a etapa segue aberta no mesmo turno.
+citacao-trecho-original (R1 e N2 da Coruja sobre a5dfb896):
+- quando o trecho só confere com os espaços normalizados, grava-se o texto do próprio documento, recortado das linhas
+  citadas, com as quebras e os espaços dele; o do modelo fica só na entrega bruta;
+- contam como espaço só os de ``ESPACOS_DO_TRECHO``, não os 28 que o Python chama de espaço.
+Por cima (R1, R2, N1 e N2 da Coruja sobre 364a8666): o recorte só passa por cima das falhas que a checagem recusa sozinha
+(a da leitura deixa linha de log); o ``achados.py registrar`` também recorta (``publicar``); a lista é a categoria Zs mais
+os cinco controles de linha.
+citacao-modo-chat (R1, R2 e nota da Coruja sobre 588f9baa): o recibo do ``registrar`` lista os trechos recortados; a
+evidência de leitura direta também é recortada; uma falha do SQLite na publicação deixa recibo de falha.
 Dados sintéticos apenas; provedor simulado (sem API).
 """
 import json
@@ -13,7 +22,9 @@ import logging
 from pathlib import Path
 import sys
 import tempfile
+import unicodedata
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from comum import PARTES, escrever_json, fluxo_esperado, manifesto_prompts  # noqa: E402
@@ -22,10 +33,12 @@ import fidelidade  # noqa: E402
 from indice_sqlite import cobertura, pesquisar  # noqa: E402
 from nova_rodada import criar_rodada  # noqa: E402
 import registros_achados  # noqa: E402
-from registros_achados import CitacaoRecusada, conferir_evidencia, localizar_trecho, trecho_no_intervalo  # noqa: E402
+from registros_achados import (CitacaoRecusada, conferir_evidencia, localizar_trecho, recortar_trecho,  # noqa: E402
+                               trecho_do_documento, trecho_no_intervalo)
 from selecionar_caso import selecionar  # noqa: E402
 
 import test_codex_integracao as fixture  # noqa: E402
+from fixture_achados import Ambiente  # noqa: E402
 from agente_fluxo_fixture import entrega, esperar  # noqa: E402
 
 PALAVRAS_DO_DOCUMENTO = ('Fatura', 'emitida', 'ramento', 'Observação', 'Preenchimento', 'Alfabeto', 'inventado')
@@ -57,6 +70,36 @@ class RegraDoTrechoTest(unittest.TestCase):
                        'O fatu- ramento sintético consta aqui. E mais.', None):
             self.assertFalse(trecho_no_intervalo(trecho, texto), repr(trecho))
         self.assertTrue(trecho_no_intervalo('O fatu- ramento sintético', texto))  # copiado como está, com o hífen
+
+    def test_so_os_espacos_da_lista_contam(self):
+        # N1 sobre 364a8666: a categoria Zs do Unicode mais os cinco controles que acabam ou espaçam uma linha.
+        zs = {chr(c) for c in range(0x110000) if unicodedata.category(chr(c)) == 'Zs'}
+        self.assertEqual(set(registros_achados.ESPACOS_DO_TRECHO), zs | set('\t\n\v\f\r'))
+        self.assertEqual(len(registros_achados.ESPACOS_DO_TRECHO), len(set(registros_achados.ESPACOS_DO_TRECHO)))
+        for espaco in sorted(zs | set('\t\n\v\f\r')) + ['\r\n', ' \u00a0\n', '\u2007\u2003']:
+            self.assertTrue(trecho_no_intervalo('12 345', f'12{espaco}345'), repr(espaco))
+            self.assertTrue(trecho_no_intervalo(f'12{espaco}345', '12 345'), repr(espaco))
+        # Separadores de informação (controle), de linha (nunca ficam numa linha) e o espaço de largura zero: não.
+        for outro in ('\x1c', '\x1d', '\x1e', '\x1f', '\x85', '\u2028', '\u2029', '\u200b'):
+            self.assertFalse(trecho_no_intervalo('12 345', f'12{outro}345'), repr(outro))
+            self.assertFalse(trecho_no_intervalo(f'12{outro}345', '12 345'), repr(outro))
+        self.assertTrue(all(c.isspace() for c in '\x1c\x1d\x1e\x1f\x85\u2028\u2029'))  # o str.split() de antes os tomava
+        # Com o recorte, o gravado é o do documento: o espaço de figura fica como estava.
+        self.assertEqual(recortar_trecho('12 345 unidades', 'Total: 12\u2007345 unidades.'), '12\u2007345 unidades')
+
+    def test_recorte_devolve_o_texto_do_documento(self):
+        documento = 'Lote sintético.\nQuantidade: 12\n345 unidades  entregues.\nFim.'
+        # R1: «12» numa linha e «345» na seguinte não se gravam como «12 345».
+        self.assertEqual(recortar_trecho('Quantidade: 12 345 unidades entregues', documento),
+                         'Quantidade: 12\n345 unidades  entregues')
+        self.assertEqual(recortar_trecho('Quantidade:  12\t345', documento), 'Quantidade: 12\n345')
+        self.assertEqual(recortar_trecho(' sintético. Quantidade: ', documento), 'sintético.\nQuantidade:')
+        self.assertEqual(recortar_trecho('Quantidade: 12', documento), 'Quantidade: 12')  # exato: o mesmo
+        self.assertEqual(recortar_trecho('a  b', 'x a  b a b'), 'a  b')  # exato vence a primeira ocorrência normalizada
+        self.assertEqual(recortar_trecho('a b', 'x a\n b a b'), 'a b')
+        self.assertEqual(recortar_trecho('a  b', 'x a\n b y'), 'a\n b')
+        for ausente in ('Quantidade: 12345', 'Quantidade: 13 345', '', '  ', None):
+            self.assertIsNone(recortar_trecho(ausente, documento), repr(ausente))
 
     def test_localizar_devolve_so_numeros_de_linha(self):
         linhas = [(10, 'primeira  linha'), (11, ''), (12, 'segunda linha'), (13, 'terceira')]
@@ -168,7 +211,54 @@ class ConferenciaDaCitacaoTest(unittest.TestCase):
         # Uma evidência recusada por outro motivo, com o trecho que passa pela regra nova, não se classifica pelo trecho.
         boa = self.evidencia('Fatura n. 0001 emitida em 03/02', 5, 6)
         self.assertEqual(fidelidade.motivo_da_evidencia(boa, ValueError('outra'), ler), 'indice_divergente')
-        self.assertEqual(fidelidade.IMPLEMENTACAO, 'fidelidade-1.5.0')
+        self.assertEqual(fidelidade.IMPLEMENTACAO, 'fidelidade-1.5.2')
+
+    def test_trecho_gravado_e_o_do_documento_e_continua_conferindo(self):
+        modelo = self.evidencia('Fatura n. 0001 emitida em 03/02', 5, 6)
+        gravado = trecho_do_documento(self.root, 'ocr', 'R001', modelo)
+        self.assertEqual(gravado, 'Fatura  n.  0001  emitida\nem 03/02')
+        evidencia = {**modelo, 'trecho': gravado}
+        selecionado = '\n'.join(linhas_do_documento()[4:6])
+        self.assertIn(gravado, selecionado)  # a comparação exata de antes também aceita o gravado
+        self.assertEqual(conferir_evidencia(self.root, 'ocr', 'R001', evidencia)['evidencia']['trecho'], gravado)
+        # «Ver contexto» (indice_achados.evidencia) confere o gravado assim, com registro de leitura da pessoa.
+        contexto = conferir_evidencia(self.root, 'ocr', 'R001', evidencia, registrar=True)
+        self.assertEqual(contexto['evidencia']['trecho'], gravado)
+        ler = lambda nativa: __import__('indice_sqlite').ler_passagem(self.root, 'ocr', 'R001', nativa, registrar=False)
+        self.assertEqual(fidelidade.motivo_da_evidencia(evidencia, ValueError('outra'), ler), 'indice_divergente')
+
+    def test_falha_de_leitura_no_recorte(self):
+        # R1 sobre 364a8666: a recusa do índice (ValueError) fica com o trecho como veio e deixa uma linha de log sem texto;
+        # qualquer outra falha sobe e recusa, em vez de deixar passar sem recorte.
+        evidencia = self.evidencia('Fatura n. 0001 emitida em 03/02', 5, 6)
+        for falha in (OSError('disco sintético'), __import__('sqlite3').OperationalError('banco sintético')):
+            with patch.object(registros_achados, 'ler_passagem', side_effect=falha), \
+                    self.assertRaises(type(falha)):
+                trecho_do_documento(self.root, 'ocr', 'R001', evidencia)
+        with patch.object(registros_achados, 'ler_passagem', side_effect=ValueError('Referencia nao encontrada.')), \
+                self.assertLogs('vlado.registros', 'WARNING') as logs:
+            self.assertEqual(trecho_do_documento(self.root, 'ocr', 'R001', evidencia), evidencia['trecho'])
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn('E001', logs.output[0])
+        self.assertIn('(ValueError)', logs.output[0])
+        for palavra in PALAVRAS_DO_DOCUMENTO + ('03/02', 'Referencia'):
+            self.assertNotIn(palavra, logs.output[0])
+        with self.assertNoLogs('vlado.registros'):  # fora de forma: a checagem recusa sozinha, sem linha
+            self.assertEqual(trecho_do_documento(self.root, 'ocr', 'R001', {**evidencia, 'indice': None}),
+                             evidencia['trecho'])
+            self.assertEqual(trecho_do_documento(self.root, 'ocr', 'R001', {**evidencia, 'localizador': 'x'}),
+                             evidencia['trecho'])
+
+    def test_trecho_que_nao_confere_ou_exato_fica_como_veio(self):
+        for trecho, inicio, fim in (('Fatura  n.  0001', 5, 5), ('Fatura n. 0002', 5, 5),  # exato; ausente
+                                    ('Fatura n. 0001', 50, 50),  # fora da passagem: a checagem recusa
+                                    ('Observação sintética', None, None)):  # na página, fora da passagem
+            evidencia = self.evidencia(trecho, inicio, fim)
+            self.assertEqual(trecho_do_documento(self.root, 'ocr', 'R001', evidencia), trecho)
+        visual = {**self.evidencia('x'), 'modo': 'visual'}
+        self.assertEqual(trecho_do_documento(self.root, 'ocr', 'R001', visual), 'x')
+        quebrada = {**self.evidencia('Fatura n. 0001'), 'indice': None}
+        self.assertEqual(trecho_do_documento(self.root, 'ocr', 'R001', quebrada), 'Fatura n. 0001')
 
 
 class _Logs(logging.Handler):
@@ -283,8 +373,145 @@ class RecusaNoFluxoTest(unittest.TestCase):
         self.ate_a_geracao()
         um, dois = self.refs['hit']['trecho'].splitlines()[:2]
         trecho = '  '.join(um.split(' ')) + ' ' + dois  # espaços dobrados e a quebra de linha virando espaço
-        resposta = self.guardar(self.entrega({'trecho': trecho, 'linha_inicio': 1, 'linha_fim': 2}))
+        resposta = self.guardar(self.entrega({'trecho': trecho, 'linha_inicio': 1, 'linha_fim': 2},
+                                             {'trecho': um}))
         self.assertTrue(resposta['success'], resposta)
+        # R1: grava-se o texto do documento, com a quebra de linha; o exato fica como veio.
+        evidencias = self.ctx['pipeline'].data['evidencias']
+        self.assertEqual([e['trecho'] for e in evidencias], [um + '\n' + dois, um])
+        run = self.ctx['run']
+        publicada, _ = registros_achados.carregar(self.root, 'alpha', run.name, 'r1_busca')
+        self.assertEqual([e['trecho'] for e in publicada['evidencias']], [um + '\n' + dois, um])
+        brutas = next(a for a in publicada['artefatos'] if a['tipo'] == 'evidencias')
+        brutas = json.loads((run / brutas['arquivo']).read_text(encoding='utf-8'))
+        self.assertEqual(brutas[0]['trecho'], um + '\n' + dois)
+        # A versão do modelo fica só na entrega bruta da tentativa (saídas brutas não se reescrevem).
+        tentativas = [json.loads(p.read_text(encoding='utf-8'))['conteudo_recebido']
+                      for p in (run / 'saidas').glob('codex_tentativa_geracao_inicial_*.json')]
+        self.assertTrue(any(trecho in json.loads(t)['achados'][0]['evidencias'][0]['trecho'] for t in tentativas))
+
+    def falhar_uma_vez(self, falha):
+        real, chamadas = registros_achados.ler_passagem, []
+
+        def ler(*args, **kwargs):
+            chamadas.append(1)
+            if len(chamadas) == 1:
+                raise falha
+            return real(*args, **kwargs)
+        return patch.object(registros_achados, 'ler_passagem', side_effect=ler)
+
+    def test_leitura_que_falha_so_no_recorte_nao_passa_sem_recorte(self):
+        # R1 sobre 364a8666: antes, a entrega era aceita com a versão do modelo e sem linha de log.
+        self.ate_a_geracao()
+        um, dois = self.refs['hit']['trecho'].splitlines()[:2]
+        entrega = self.entrega({'trecho': um + ' ' + dois, 'linha_inicio': 1, 'linha_fim': 2})
+        with self.falhar_uma_vez(OSError('disco sintético')):
+            resposta = self.guardar(entrega)
+        self.assertFalse(resposta['success'], resposta)
+        self.assertEqual(registros_achados.listar(self.root, 'alpha', self.ctx['run'].name)['revisoes'], [])
+        resposta = self.guardar(entrega)  # no mesmo turno, com a leitura de volta
+        self.assertTrue(resposta['success'], resposta)
+        self.assertEqual(self.ctx['pipeline'].data['evidencias'][0]['trecho'], um + '\n' + dois)
+
+    def test_recusa_do_indice_so_no_recorte_deixa_linha_de_log(self):
+        self.ate_a_geracao()
+        um, dois = self.refs['hit']['trecho'].splitlines()[:2]
+        with self.falhar_uma_vez(ValueError('Referencia nao encontrada.')):
+            resposta = self.guardar(self.entrega({'trecho': um + ' ' + dois, 'linha_inicio': 1, 'linha_fim': 2}))
+        self.assertTrue(resposta['success'], resposta)
+        self.assertEqual(self.ctx['pipeline'].data['evidencias'][0]['trecho'], um + ' ' + dois)
+        linhas = [linha for linha in self.logs.linhas if 'gravado como veio' in linha]
+        self.assertEqual(len(linhas), 1, self.logs.linhas)
+        self.assertIn('E001', linhas[0])
+        for palavra in PALAVRAS_DO_DOCUMENTO:
+            self.assertNotIn(palavra, linhas[0])
+
+
+class RegistrarDoAgenteDeChatTest(unittest.TestCase):
+    """R2 sobre 364a8666: ``achados.py registrar`` (``registros_achados.publicar``) grava como a Mesa."""
+
+    def setUp(self):
+        self.fx = Ambiente()
+        self.addCleanup(self.fx.cleanup)
+        self.data = self.fx.dados()
+        # E001 cita a linha 1; o modelo junta a linha 2 com espaço e dobra um espaço.
+        self.data['evidencias'][0]['trecho'] = 'A  fonte declara valor 12. Outra versão'
+        self.data['evidencias'][0]['localizador'].update(linha_inicio=1, linha_fim=2)
+
+    def trechos(self, revisao):
+        return [e['trecho'] for e in registros_achados.carregar(self.fx.root, 'alpha', 'R001', revisao)[0]['evidencias']]
+
+    def recibos(self):
+        return [json.loads(p.read_text(encoding='utf-8'))
+                for p in (self.fx.run() / 'saidas/achados/operacoes').glob('*.json')]
+
+    def test_publicar_recorta_as_evidencias_novas(self):
+        recibo = registros_achados.publicar(self.fx.root, 'alpha', 'R001', self.data)
+        self.assertEqual(self.trechos('r1')[:2], ['A fonte declara valor 12.\nOutra versão', 'Outra versão declara valor 14.'])
+        self.assertEqual(recibo['trechos_recortados'], ['E001'])  # R1 sobre 588f9baa: o recibo avisa
+
+    def test_revisao_seguinte_parte_da_publicada_e_nao_do_candidato(self):
+        # O que o prompt 04 e o ACHADOS_IA.md dizem: o candidato antigo leva o trecho do modelo e é recusado.
+        recibo = registros_achados.publicar(self.fx.root, 'alpha', 'R001', self.data)
+        with self.assertRaisesRegex(ValueError, 'Histórico alterado/removido: evidencias'):
+            registros_achados.publicar(self.fx.root, 'alpha', 'R001', self.fx.sucessora(self.data, recibo, 'r2'))
+        publicada, _ = registros_achados.carregar(self.fx.root, 'alpha', 'R001', 'r1')
+        segunda = registros_achados.publicar(self.fx.root, 'alpha', 'R001', self.fx.sucessora(publicada, recibo, 'r2'))
+        self.assertEqual(segunda['trechos_recortados'], [])
+
+    def test_leitura_direta_tambem_recorta(self):
+        # R2 sobre 588f9baa: a checagem compara a leitura direta com os espaços normalizados; grava-se o do documento.
+        data = self.fx.dados(indexed=False)
+        self.assertEqual(data['evidencias'][0]['modo'], 'direta')
+        data['evidencias'][0]['trecho'] = 'valor 12.   Outra versão declara'
+        data['evidencias'][0]['localizador'].update(linha_inicio=1, linha_fim=2)
+        recibo = registros_achados.publicar(self.fx.root, 'alpha', 'R001', data)
+        self.assertEqual(recibo['trechos_recortados'], ['E001'])
+        self.assertEqual(self.trechos('r1')[0], 'valor 12.\nOutra versão declara')
+        # A leitura que a rodada recusa (ValueError) fica com o trecho como veio e uma linha de log sem texto.
+        evidencia = {**data['evidencias'][0], 'trecho': 'valor 12. Outra'}
+        with patch.object(registros_achados, '_arquivo', side_effect=ValueError('Fonte sintética divergente')), \
+                self.assertLogs('vlado.registros', 'WARNING') as logs:
+            self.assertEqual(registros_achados.trecho_do_documento(self.fx.root, 'alpha', 'R001', evidencia),
+                             'valor 12. Outra')
+        self.assertIn('E001', logs.output[0])
+        self.assertNotIn('valor', logs.output[0])
+        self.assertNotIn('sintética', logs.output[0])
+        # Fora de forma, ou com referência de índice numa leitura direta: a checagem recusa sozinha, sem linha.
+        with self.assertNoLogs('vlado.registros'):
+            for errada in ({**evidencia, 'indice': {'referencia': 'x'}}, {**evidencia, 'fonte_textual': 'entradas/outra.txt'}):
+                self.assertEqual(registros_achados.trecho_do_documento(self.fx.root, 'alpha', 'R001', errada),
+                                 'valor 12. Outra')
+        self.assertEqual(registros_achados.trecho_do_documento(self.fx.root, 'alpha', 'R001',
+                                                               {**evidencia, 'trecho': 'valor 12.'}), 'valor 12.')
+
+    def test_falha_do_sqlite_deixa_recibo_de_falha(self):
+        # Nota da Coruja sobre 588f9baa: já era assim (sem recibo); agora o recibo de falha fica, no recorte e na checagem.
+        import sqlite3
+        for recortar in (True, False):
+            with patch.object(registros_achados, 'ler_passagem', side_effect=sqlite3.OperationalError('disk I/O error')), \
+                    self.assertRaises(sqlite3.OperationalError):
+                registros_achados.publicar(self.fx.root, 'alpha', 'R001', self.data, recortar=recortar)
+        self.assertEqual([(r['estado'], r['erro']) for r in self.recibos()], [('falha', 'disk I/O error')] * 2)
+        self.assertEqual(registros_achados.listar(self.fx.root, 'alpha', 'R001')['revisoes'], [])
+
+    def test_sem_recorte_e_so_nas_novas(self):
+        recibo = registros_achados.publicar(self.fx.root, 'alpha', 'R001', self.data, recortar=False)
+        self.assertNotIn('trechos_recortados', recibo)  # a Mesa recorta antes e não pede o aviso
+        self.assertEqual(self.trechos('r1')[0], 'A  fonte declara valor 12. Outra versão')  # como a Mesa a entrega
+        # Na sucessora, E001 já está na revisão anterior: não é nova e fica como foi gravada.
+        segunda = registros_achados.publicar(self.fx.root, 'alpha', 'R001', self.fx.sucessora(self.data, recibo, 'r2'))
+        self.assertEqual(self.trechos('r2')[0], 'A  fonte declara valor 12. Outra versão')
+        self.assertEqual(segunda['trechos_recortados'], [])
+
+    def test_recorte_que_falha_recusa_a_publicacao_com_recibo(self):
+        with patch.object(registros_achados, 'ler_passagem', side_effect=OSError('disco sintético')), \
+                self.assertRaises(OSError):
+            registros_achados.publicar(self.fx.root, 'alpha', 'R001', self.data)
+        self.assertEqual(registros_achados.listar(self.fx.root, 'alpha', 'R001')['revisoes'], [])
+        recibos = [json.loads(p.read_text(encoding='utf-8'))
+                   for p in (self.fx.run() / 'saidas/achados/operacoes').glob('*.json')]
+        self.assertEqual([(r['operacao'], r['estado']) for r in recibos], [('registrar', 'falha')])
 
 
 if __name__ == '__main__':

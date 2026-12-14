@@ -1,4 +1,4 @@
-# Apuracao v1 online - fluxo completo v1.7.0
+# Apuracao v1 online - fluxo completo v1.7.1
 
 Procedimento por estados. Carregar este roteiro nao fornece uma pergunta editorial.
 
@@ -161,7 +161,7 @@ Para corrigir, acrescentar nova versão sequencial em `achados[].versoes`, sem e
 
 Se a revisão encontrar novas evidências ou novos achados, acrescentar relatórios brutos em arquivos novos dos tipos `evidencias`/`cruzamentos`, com seus IDs, hashes e procedência de busca adicional. Não editar os brutos publicados. O conjunto de IDs dos relatórios brutos associados deve corresponder aos registros estruturados preservados.
 
-Publicar pelo comando `achados.py registrar` com o novo candidato e conferir o recibo. Um erro de validação/persistência impede declarar esta etapa publicada. A validação técnica de IDs/localizadores/hashes não decide o suporte semântico, que deve ser examinado nesta revisão pela IA.
+Publicar pelo comando `achados.py registrar` com o novo candidato e conferir o recibo. O recibo lista em `trechos_recortados` as evidências novas cujo trecho foi gravado como o documento o tem, com as quebras de linha e os espaços dele, porque só conferia com os espaços normalizados; a revisão seguinte parte da revisão publicada (`saidas/achados/revisoes/<revisão>/registros.json`), não do candidato, senão a publicação recusa com «Histórico alterado/removido: evidencias». Um erro de validação/persistência impede declarar esta etapa publicada. A validação técnica de IDs/localizadores/hashes não decide o suporte semântico, que deve ser examinado nesta revisão pela IA.
 
 ---
 
