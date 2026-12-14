@@ -363,19 +363,75 @@ def _fontes(run, caso, rodada):
     return {f"entradas/{s['arquivo']}": s for s in descriptor['fontes']}
 
 
-# The literal excerpt of a textual evidence and the lines it cites are compared with every run of whitespace (spaces, tabs,
-# line breaks, the no-break space an OCR leaves) as one space, on both sides (citacao-recusa, 14/12). Every other character
-# must be the same and in the same order: no paraphrase, no OCR fix, no word joined across a hyphen. Before, the comparison was
-# exact, and a model that quoted two lines with a space where the passage has a line break, or one space where the OCR left
-# two, was refused with nothing to fix in the words.
+# The literal excerpt of a textual evidence and the lines it cites are compared with every run of ESPACOS_DO_TRECHO as one
+# space, on both sides (citacao-recusa, 14/12). Every other character must be the same and in the same order: no paraphrase,
+# no OCR fix, no word joined across a hyphen. Before, the comparison was exact, and a model that quoted two lines with a space
+# where the passage has a line break, or one space where the OCR left two, was refused with nothing to fix in the words.
+# What is recorded is the document's own text (``recortar_trecho``), never the model's spacing.
+# The list (N2 of the Coruja on a5dfb896): str.split() took the 28 characters Python calls whitespace, among them the
+# information separators U+001C-U+001F (control characters, not spaces) and the line separators U+0085, U+2028 and U+2029,
+# which never reach a line (str.splitlines breaks on them). Only what the derivatives and the OCR leave between words:
+# space, tab, line feed, carriage return, vertical tab and form feed (the line ends of the derivatives and of a PDF's text),
+# the no-break space U+00A0 (OCR, PDF text and DOCX), and the thin space U+2009 and the narrow no-break space U+202F that a
+# PDF's text puts between a number and its unit or in its thousands.
+ESPACOS_DO_TRECHO = ' \t\n\r\v\f\u00a0\u2009\u202f'
+_ESPACOS = re.compile('[' + ESPACOS_DO_TRECHO + ']+')
+
+
 def _espacos_unicos(texto):
-    return ' '.join(texto.split())
+    return _ESPACOS.sub(' ', texto).strip(' ')
 
 
 def trecho_no_intervalo(trecho, texto):
     """Whether ``trecho`` (not blank) is in ``texto``, every run of whitespace on both sides as one space."""
     alvo = _espacos_unicos(trecho) if isinstance(trecho, str) else ''
     return bool(alvo) and alvo in _espacos_unicos(texto)
+
+
+def recortar_trecho(trecho, texto):
+    """The piece of ``texto`` that ``trecho`` stands for: ``trecho`` itself when it is in ``texto`` as it is; else, when it
+    is there only with every run of whitespace as one space (``trecho_no_intervalo``), the first such piece of ``texto``,
+    with ``texto``'s own line breaks and spaces (R1 of the Coruja on a5dfb896: "12" at the end of a line and "345" at the start
+    of the next one, recorded as the model wrote them, read "12 345", one number); None when it is not there."""
+    if not isinstance(trecho, str):
+        return None
+    if trecho.strip() and trecho in texto:
+        return trecho
+    alvo = _espacos_unicos(trecho)
+    if not alvo:
+        return None
+    junto, origem, fim = [], [], 0  # texto with each run as one space, and where each of its characters came from
+    for run in _ESPACOS.finditer(texto):
+        junto.append(texto[fim:run.start()]); origem.extend(range(fim, run.start()))
+        junto.append(' '); origem.append(run.start())
+        fim = run.end()
+    junto.append(texto[fim:]); origem.extend(range(fim, len(texto)))
+    achado = ''.join(junto).find(alvo)
+    if achado < 0:
+        return None
+    # The target neither starts nor ends with a space: both ends are characters of texto itself.
+    return texto[origem[achado]:origem[achado + len(alvo) - 1] + 1]
+
+
+def trecho_do_documento(root, caso, rodada, evidence):
+    """The excerpt to record for an indexed textual evidence about to be published: the model's when it is in the cited
+    lines as it is (nothing changes), the document's own piece of those lines when it is there only with the spaces
+    normalized (``recortar_trecho``), and the model's in any other case, which the check then refuses with its own message.
+    It reads the passage without a record, like the check."""
+    trecho = evidence.get('trecho')
+    try:
+        if evidence.get('modo') != 'indexada':
+            return trecho
+        index, loc = evidence['indice'], evidence['localizador']
+        inicio, fim = loc['linha_inicio'], loc['linha_fim']
+        result = ler_passagem(root, caso, rodada, index['referencia'], geracao=index['geracao'], registrar=False)
+        hit = result['passagem']
+        if type(inicio) is not int or type(fim) is not int or not hit['linha_inicio'] <= inicio <= fim <= hit['linha_fim']:
+            return trecho
+        selected = '\n'.join(x['texto'] for x in result['unidade_completa'] if inicio <= x['linha'] <= fim)
+    except Exception:  # noqa: BLE001 - the check that follows meets the same failure and refuses with its own message
+        return trecho
+    return recortar_trecho(trecho, selected) or trecho
 
 
 def localizar_trecho(trecho, linhas):

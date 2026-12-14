@@ -6,6 +6,10 @@ intervalo autorizado." e "Intervalo fora da passagem indexada.", sem dizer qual 
   dois lados; o resto continua literal (hífen de OCR, letra trocada e paráfrase continuam recusados);
 - a recusa diz as linhas citadas, as da passagem lida e onde o trecho está, só com números, e o fluxo nomeia cada
   evidência recusada da entrega e diz que a etapa segue aberta no mesmo turno.
+citacao-trecho-original (R1 e N2 da Coruja sobre a5dfb896):
+- quando o trecho só confere com os espaços normalizados, grava-se o texto do próprio documento, recortado das linhas
+  citadas, com as quebras e os espaços dele; o do modelo fica só na entrega bruta;
+- contam como espaço só os de ``ESPACOS_DO_TRECHO``, não os 28 que o Python chama de espaço.
 Dados sintéticos apenas; provedor simulado (sem API).
 """
 import json
@@ -22,7 +26,8 @@ import fidelidade  # noqa: E402
 from indice_sqlite import cobertura, pesquisar  # noqa: E402
 from nova_rodada import criar_rodada  # noqa: E402
 import registros_achados  # noqa: E402
-from registros_achados import CitacaoRecusada, conferir_evidencia, localizar_trecho, trecho_no_intervalo  # noqa: E402
+from registros_achados import (CitacaoRecusada, conferir_evidencia, localizar_trecho, recortar_trecho,  # noqa: E402
+                               trecho_do_documento, trecho_no_intervalo)
 from selecionar_caso import selecionar  # noqa: E402
 
 import test_codex_integracao as fixture  # noqa: E402
@@ -57,6 +62,31 @@ class RegraDoTrechoTest(unittest.TestCase):
                        'O fatu- ramento sintético consta aqui. E mais.', None):
             self.assertFalse(trecho_no_intervalo(trecho, texto), repr(trecho))
         self.assertTrue(trecho_no_intervalo('O fatu- ramento sintético', texto))  # copiado como está, com o hífen
+
+    def test_so_os_espacos_da_lista_contam(self):
+        # N2: os que os derivados e o OCR deixam entre palavras.
+        for espaco in (' ', '\t', '\n', '\r', '\v', '\f', '\u00a0', '\u2009', '\u202f', '\r\n', ' \u00a0\n'):
+            self.assertTrue(trecho_no_intervalo('12 345', f'12{espaco}345'), repr(espaco))
+        self.assertEqual(registros_achados.ESPACOS_DO_TRECHO, ' \t\n\r\v\f\u00a0\u2009\u202f')
+        # Separadores de informação (controle), de linha (nunca ficam numa linha) e outros espaços tipográficos: não.
+        for outro in ('\x1c', '\x1d', '\x1e', '\x1f', '\x85', '\u2028', '\u2029', '\u1680', '\u2000', '\u2007', '\u3000'):
+            self.assertTrue(outro.isspace())  # o str.split() de antes os tomava como espaço
+            self.assertFalse(trecho_no_intervalo('12 345', f'12{outro}345'), repr(outro))
+            self.assertFalse(trecho_no_intervalo(f'12{outro}345', '12 345'), repr(outro))
+
+    def test_recorte_devolve_o_texto_do_documento(self):
+        documento = 'Lote sintético.\nQuantidade: 12\n345 unidades  entregues.\nFim.'
+        # R1: «12» numa linha e «345» na seguinte não se gravam como «12 345».
+        self.assertEqual(recortar_trecho('Quantidade: 12 345 unidades entregues', documento),
+                         'Quantidade: 12\n345 unidades  entregues')
+        self.assertEqual(recortar_trecho('Quantidade:  12\t345', documento), 'Quantidade: 12\n345')
+        self.assertEqual(recortar_trecho(' sintético. Quantidade: ', documento), 'sintético.\nQuantidade:')
+        self.assertEqual(recortar_trecho('Quantidade: 12', documento), 'Quantidade: 12')  # exato: o mesmo
+        self.assertEqual(recortar_trecho('a  b', 'x a  b a b'), 'a  b')  # exato vence a primeira ocorrência normalizada
+        self.assertEqual(recortar_trecho('a b', 'x a\n b a b'), 'a b')
+        self.assertEqual(recortar_trecho('a  b', 'x a\n b y'), 'a\n b')
+        for ausente in ('Quantidade: 12345', 'Quantidade: 13 345', '', '  ', None):
+            self.assertIsNone(recortar_trecho(ausente, documento), repr(ausente))
 
     def test_localizar_devolve_so_numeros_de_linha(self):
         linhas = [(10, 'primeira  linha'), (11, ''), (12, 'segunda linha'), (13, 'terceira')]
@@ -168,7 +198,32 @@ class ConferenciaDaCitacaoTest(unittest.TestCase):
         # Uma evidência recusada por outro motivo, com o trecho que passa pela regra nova, não se classifica pelo trecho.
         boa = self.evidencia('Fatura n. 0001 emitida em 03/02', 5, 6)
         self.assertEqual(fidelidade.motivo_da_evidencia(boa, ValueError('outra'), ler), 'indice_divergente')
-        self.assertEqual(fidelidade.IMPLEMENTACAO, 'fidelidade-1.5.0')
+        self.assertEqual(fidelidade.IMPLEMENTACAO, 'fidelidade-1.5.1')
+
+    def test_trecho_gravado_e_o_do_documento_e_continua_conferindo(self):
+        modelo = self.evidencia('Fatura n. 0001 emitida em 03/02', 5, 6)
+        gravado = trecho_do_documento(self.root, 'ocr', 'R001', modelo)
+        self.assertEqual(gravado, 'Fatura  n.  0001  emitida\nem 03/02')
+        evidencia = {**modelo, 'trecho': gravado}
+        selecionado = '\n'.join(linhas_do_documento()[4:6])
+        self.assertIn(gravado, selecionado)  # a comparação exata de antes também aceita o gravado
+        self.assertEqual(conferir_evidencia(self.root, 'ocr', 'R001', evidencia)['evidencia']['trecho'], gravado)
+        # «Ver contexto» (indice_achados.evidencia) confere o gravado assim, com registro de leitura da pessoa.
+        contexto = conferir_evidencia(self.root, 'ocr', 'R001', evidencia, registrar=True)
+        self.assertEqual(contexto['evidencia']['trecho'], gravado)
+        ler = lambda nativa: __import__('indice_sqlite').ler_passagem(self.root, 'ocr', 'R001', nativa, registrar=False)
+        self.assertEqual(fidelidade.motivo_da_evidencia(evidencia, ValueError('outra'), ler), 'indice_divergente')
+
+    def test_trecho_que_nao_confere_ou_exato_fica_como_veio(self):
+        for trecho, inicio, fim in (('Fatura  n.  0001', 5, 5), ('Fatura n. 0002', 5, 5),  # exato; ausente
+                                    ('Fatura n. 0001', 50, 50),  # fora da passagem: a checagem recusa
+                                    ('Observação sintética', None, None)):  # na página, fora da passagem
+            evidencia = self.evidencia(trecho, inicio, fim)
+            self.assertEqual(trecho_do_documento(self.root, 'ocr', 'R001', evidencia), trecho)
+        visual = {**self.evidencia('x'), 'modo': 'visual'}
+        self.assertEqual(trecho_do_documento(self.root, 'ocr', 'R001', visual), 'x')
+        quebrada = {**self.evidencia('Fatura n. 0001'), 'indice': None}
+        self.assertEqual(trecho_do_documento(self.root, 'ocr', 'R001', quebrada), 'Fatura n. 0001')
 
 
 class _Logs(logging.Handler):
@@ -283,8 +338,22 @@ class RecusaNoFluxoTest(unittest.TestCase):
         self.ate_a_geracao()
         um, dois = self.refs['hit']['trecho'].splitlines()[:2]
         trecho = '  '.join(um.split(' ')) + ' ' + dois  # espaços dobrados e a quebra de linha virando espaço
-        resposta = self.guardar(self.entrega({'trecho': trecho, 'linha_inicio': 1, 'linha_fim': 2}))
+        resposta = self.guardar(self.entrega({'trecho': trecho, 'linha_inicio': 1, 'linha_fim': 2},
+                                             {'trecho': um}))
         self.assertTrue(resposta['success'], resposta)
+        # R1: grava-se o texto do documento, com a quebra de linha; o exato fica como veio.
+        evidencias = self.ctx['pipeline'].data['evidencias']
+        self.assertEqual([e['trecho'] for e in evidencias], [um + '\n' + dois, um])
+        run = self.ctx['run']
+        publicada, _ = registros_achados.carregar(self.root, 'alpha', run.name, 'r1_busca')
+        self.assertEqual([e['trecho'] for e in publicada['evidencias']], [um + '\n' + dois, um])
+        brutas = next(a for a in publicada['artefatos'] if a['tipo'] == 'evidencias')
+        brutas = json.loads((run / brutas['arquivo']).read_text(encoding='utf-8'))
+        self.assertEqual(brutas[0]['trecho'], um + '\n' + dois)
+        # A versão do modelo fica só na entrega bruta da tentativa (saídas brutas não se reescrevem).
+        tentativas = [json.loads(p.read_text(encoding='utf-8'))['conteudo_recebido']
+                      for p in (run / 'saidas').glob('codex_tentativa_geracao_inicial_*.json')]
+        self.assertTrue(any(trecho in json.loads(t)['achados'][0]['evidencias'][0]['trecho'] for t in tentativas))
 
 
 if __name__ == '__main__':

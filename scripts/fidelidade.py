@@ -71,10 +71,11 @@ from registros_achados import (COM_BRIEFING, _fontes, base, citado_na_lista, con
                                listar, secao_fora_do_briefing, trecho_no_intervalo, validar_esquema)
 
 ESQUEMA = 1
-IMPLEMENTACAO = 'fidelidade-1.5.0'  # 1.1.0: cobertura do corpus (0c3); 1.2.0: localizadores para a tela (Lume);
+IMPLEMENTACAO = 'fidelidade-1.5.1'  # 1.1.0: cobertura do corpus (0c3); 1.2.0: localizadores para a tela (Lume);
 # 1.3.0: sem o texto cru das exceções (revisão de segurança da Tranca, A4): texto fixo com referência, detalhe no log
 # 1.4.0: marca [fonte: fora da forma conta como fonte e como inválida (B1 da Coruja sobre c0cab8ed)
 # 1.5.0: o trecho literal se compara com os espaços e as quebras de linha como um espaço, como na publicação (citacao-recusa)
+# 1.5.1: só os espaços de registros_achados.ESPACOS_DO_TRECHO contam como espaço (N2 da Coruja sobre a5dfb896)
 PASTA = 'saidas/fidelidade'
 MAXIMO_ITENS = 200  # itens listados por conferência; as contagens são sempre inteiras
 GERACAO_PADRAO = 'v1'
