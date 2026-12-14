@@ -9,7 +9,8 @@ import re
 import comum
 from comum import dentro, escrever_json, ler_json, pedido, sha256
 from cadastrar_documentos import _atomico, _bytes
-from registros_achados import (publicar, carregar, validar, COM_BRIEFING, LIMITE_NA_RECUSA, TITULOS_FORA_DO_BRIEFING,
+from registros_achados import (publicar, carregar, validar, COM_BRIEFING, LIMITE_DA_RECUSA, LIMITE_NA_RECUSA,
+                               TITULOS_FORA_DO_BRIEFING, CitacaoRecusada, conferir_evidencia,
                                citado_na_lista, recibo, rodada_ausente, secao_fora_do_briefing,
                                ENCOLHE_PRIMEIRO, ENCOLHE_POR_ULTIMO, Falta, enumerar, falta, falta_das_marcas_recusadas,
                                faltas_de_marcas, juntar, marca, par, pares_sustentados)
@@ -164,6 +165,7 @@ class Fluxo:
         self.receipt = None
         self.evidence_refs = {}
         self.ids = {}  # what the backend numbered in the delivery just accepted (recibo_curto)
+        self.origens = {}  # E-ID -> where the delivery being checked put that evidence (_recusa_das_citacoes)
         self.candidatos = None  # the count of the synthesis's candidates (P81 (a))
         self.last_error = ''
         self.attempt = 0
@@ -409,8 +411,10 @@ class Fluxo:
         if not isinstance(evidences, list):
             raise ValueError('evidencias deve ser uma lista.')
         added = []
-        for value in evidences:
+        for numero, value in enumerate(evidences, 1):
             eid = f'E{len(data["evidencias"]) + 1:03}'
+            self.origens[eid] = (f'{claim_id} (item {int(claim_id[1:])} de achados), evidência {numero}'
+                                 if self.stage == 'geracao_inicial' else f'evidência adicional {numero} da revisão de {claim_id}')
             evidence = self.evidence(value, eid)
             role = value.get('papel')
             if role not in ('suporte', 'contradicao', 'contexto'):
@@ -421,6 +425,39 @@ class Fluxo:
             ref_map[eid] = value['referencia']
             added.append(evidence)
         return added
+
+    def publicar_citando(self, data):
+        """``publish``; when it refuses a citation (``CitacaoRecusada``: it stops at the first one), the refusal names every
+        evidence of this delivery whose citation fails, where the delivery put it and what to fix, and says the stage is
+        still open: a refusal costs the model a call, and the one it got before (one sentence, no evidence named) made it
+        repeat the same delivery. Only labels, line numbers and fixed sentences (``CitacaoRecusada``)."""
+        try:
+            return self.publish(data)
+        except CitacaoRecusada as primeira:
+            raise ValueError(self._recusa_das_citacoes(data, primeira)) from None
+
+    def _recusa_das_citacoes(self, data, primeira):
+        por_id = {e['id']: e for e in data['evidencias']}
+        recusadas = []
+        with pedido():  # one scope: the round's inputs and the index are read once for all the evidences
+            for eid, rotulo in self.origens.items():
+                try:
+                    conferir_evidencia(self.root, self.meta['caso'], self.meta['rodada'], por_id[eid])
+                except CitacaoRecusada as exc:
+                    recusadas.append(f'- {rotulo}: {exc}')
+                except (ValueError, OSError, KeyError, TypeError):
+                    pass  # another kind of refusal: the next delivery meets it, with its own message
+        if not recusadas:
+            return str(primeira)
+        for mostrar in range(len(recusadas), 0, -1):
+            resto = len(recusadas) - mostrar
+            mensagem = '\n'.join([f'Citação recusada em {len(recusadas)} evidência(s) desta entrega; nada foi publicado. '
+                                  'Corrija-as e chame guardar de novo com a entrega inteira, ainda neste turno: a etapa não '
+                                  'acabou.'] + recusadas[:mostrar]
+                                 + ([f'E mais {resto} evidência(s) com a citação recusada.'] if resto else []))
+            if len(mensagem) <= LIMITE_DA_RECUSA:
+                break
+        return mensagem
 
     def publish(self, data):
         revisions = self.run / 'saidas/achados/revisoes' / data['revisao']
@@ -440,7 +477,7 @@ class Fluxo:
             'achados': [], 'evidencias': [], 'vinculos': [], 'revisoes_assistidas': [], 'destinos': [],
             'conferencias_humanas': [], 'verificacao_externa': {'estado': 'nao_realizada', 'relato': None,
                 'limitacao': 'Corpus fechado; sem verificação externa.'}, 'procedencia': [], 'artefatos': []}
-        ref_map = {}
+        ref_map, self.origens = {}, {}
         for number, value in enumerate(candidates, 1):
             aid = f'A{number:03}'
             if value.get('natureza') not in NATUREZAS:
@@ -453,13 +490,14 @@ class Fluxo:
         initial = payload['texto'] + '\n\n' + json.dumps({'achados': data['achados'], 'vinculos': data['vinculos']}, ensure_ascii=False, indent=2)
         self.add_artifact(data, 'cruzamentos_brutos', 'cruzamentos', initial, event)
         data['procedencia'].append(event)
-        receipt = self.publish(data)
+        receipt = self.publicar_citando(data)
         self.data, self.receipt, self.evidence_refs = data, receipt, ref_map
         self.ids = {c['id']: {v['evidencia_id']: v['papel'] for v in data['vinculos'] if v['achado_id'] == c['id']}
                     for c in data['achados']}
 
     def review(self, payload):
         data, ref_map = deepcopy(self.data), dict(self.evidence_refs)
+        self.origens = {}
         # L9 (MESA.md 1.3.0 on): structured comparisons between processes; a malformed list refuses the review,
         # a single invalid comparison is refused on its own (comparacao_processos.gravar, before publishing).
         comparisons = payload.get('comparacoes')
@@ -522,7 +560,7 @@ class Fluxo:
         data['procedencia'].append(event)
         if comparisons is not None:  # before publishing (N2 of the Coruja on c06ea1e)
             comparacao_processos.gravar(self.run, data, comparisons, self.instrucoes.get('versao'))
-        receipt = self.publish(data)
+        receipt = self.publicar_citando(data)
         self.data, self.receipt, self.evidence_refs, self.ids = data, receipt, ref_map, ids
 
     def synthesis(self, payload, fontes_desconhecidas=()):
