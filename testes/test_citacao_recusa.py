@@ -1,0 +1,291 @@
+"""citacao-recusa (14/12): o trecho literal de uma evidência e a recusa que volta ao modelo.
+
+Numa rodada de teste, a geração inicial foi recusada em todas as tentativas por "Trecho literal não corresponde ao
+intervalo autorizado." e "Intervalo fora da passagem indexada.", sem dizer qual evidência nem o que corrigir. Aqui:
+- o trecho e as linhas citadas se comparam com qualquer sequência de espaços e quebras de linha como um espaço, dos
+  dois lados; o resto continua literal (hífen de OCR, letra trocada e paráfrase continuam recusados);
+- a recusa diz as linhas citadas, as da passagem lida e onde o trecho está, só com números, e o fluxo nomeia cada
+  evidência recusada da entrega e diz que a etapa segue aberta no mesmo turno.
+Dados sintéticos apenas; provedor simulado (sem API).
+"""
+import json
+import logging
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+from comum import PARTES, escrever_json, fluxo_esperado, manifesto_prompts  # noqa: E402
+from criar_caso import criar_caso  # noqa: E402
+import fidelidade  # noqa: E402
+from indice_sqlite import cobertura, pesquisar  # noqa: E402
+from nova_rodada import criar_rodada  # noqa: E402
+import registros_achados  # noqa: E402
+from registros_achados import CitacaoRecusada, conferir_evidencia, localizar_trecho, trecho_no_intervalo  # noqa: E402
+from selecionar_caso import selecionar  # noqa: E402
+
+import test_codex_integracao as fixture  # noqa: E402
+from agente_fluxo_fixture import entrega, esperar  # noqa: E402
+
+PALAVRAS_DO_DOCUMENTO = ('Fatura', 'emitida', 'ramento', 'Observação', 'Preenchimento', 'Alfabeto', 'inventado')
+
+
+def linhas_do_documento():
+    linhas = [f'Preenchimento sintético {n}.' for n in range(1, 61)]
+    linhas[0] = 'Relatório sintético de faturas (texto de OCR simulado).'
+    linhas[4] = 'Fatura  n.  0001  emitida'  # espaços duplos, como o OCR deixa
+    linhas[5] = 'em 03/02, no valor de R$ 1.234,56.'
+    linhas[9] = 'O fatu-'
+    linhas[10] = 'ramento sintético consta aqui.'
+    linhas[11] = 'Total geral: R$ 9,99'  # espaço sem quebra
+    linhas[49] = 'Observação sintética exclusiva da segunda passagem.'
+    return linhas
+
+
+class RegraDoTrechoTest(unittest.TestCase):
+    def test_espacos_e_quebras_contam_como_um_espaco_dos_dois_lados(self):
+        texto = 'Fatura  n.  0001  emitida\nem 03/02, no valor'
+        for trecho in ('Fatura n. 0001 emitida em 03/02', 'Fatura  n.  0001  emitida\nem 03/02',
+                       'emitida\tem', ' emitida em ', 'Total geral'.replace('Total geral', 'n. 0001')):
+            self.assertTrue(trecho_no_intervalo(trecho, texto), trecho)
+        self.assertTrue(trecho_no_intervalo('Total geral: R$', 'Total geral: R$ 9,99'))
+
+    def test_o_resto_continua_literal(self):
+        texto = 'O fatu-\nramento sintético consta aqui.'
+        for trecho in ('O faturamento sintético', 'O fatu-ramento', 'ramento sintetico', 'ramentosintético', '', '   ',
+                       'O fatu- ramento sintético consta aqui. E mais.', None):
+            self.assertFalse(trecho_no_intervalo(trecho, texto), repr(trecho))
+        self.assertTrue(trecho_no_intervalo('O fatu- ramento sintético', texto))  # copiado como está, com o hífen
+
+    def test_localizar_devolve_so_numeros_de_linha(self):
+        linhas = [(10, 'primeira  linha'), (11, ''), (12, 'segunda linha'), (13, 'terceira')]
+        self.assertEqual(localizar_trecho('linha segunda', linhas), (10, 12))
+        self.assertEqual(localizar_trecho('segunda linha terceira', linhas), (12, 13))
+        self.assertEqual(localizar_trecho('terceira', linhas), (13, 13))
+        self.assertIsNone(localizar_trecho('quarta', linhas))
+        self.assertIsNone(localizar_trecho('  ', linhas))
+
+
+class ConferenciaDaCitacaoTest(unittest.TestCase):
+    """A checagem de ``registros_achados`` contra uma rodada sintética de 60 linhas: duas passagens (1-40 e 37-76)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = tempfile.TemporaryDirectory()
+        root = cls.root = Path(cls.temp.name)
+        (root / 'prompts').mkdir()
+        for name in PARTES:
+            (root / 'prompts' / name).write_text('# Fixture sintética\n', encoding='utf-8')
+        (root / 'prompts/FLUXO_COMPLETO.md').write_bytes(fluxo_esperado(root))
+        escrever_json(root / 'prompts/manifesto_prompts.json', manifesto_prompts(root))
+        (root / 'AGENTS.md').write_text('Fixture técnica.', encoding='utf-8')
+        escrever_json(root / 'configuracao.json', {'caso_ativo': None, 'manifesto_ativo': None,
+                      'maximo_documentos_inicial': 20, 'indice_sqlite': True, 'web_na_apuracao': False})
+        texto = root / 'faturas.txt'
+        texto.write_text('\n'.join(linhas_do_documento()) + '\n', encoding='utf-8')
+        criar_caso(root, 'ocr', 'Caso sintético de OCR', [texto], 'sinteticos')
+        selecionar(root, 'ocr')
+        criar_rodada(root, 'R001', 'Teste técnico sintético, sem pergunta editorial.', indice=True)
+        selecionar(root, None)
+        identidade = cobertura(root, 'ocr', 'R001')
+        cls.indice = {k: identidade[k] for k in ('indice_id', 'banco_sha256')}
+        cls.primeira = next(h for h in pesquisar(root, 'ocr', 'R001', 'Fatura')['resultados'] if h['linha_inicio'] == 1)
+        cls.segunda = next(h for h in pesquisar(root, 'ocr', 'R001', 'Observação')['resultados'])
+        assert (cls.primeira['linha_fim'], cls.segunda['linha_inicio']) == (40, 37), (cls.primeira, cls.segunda)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temp.cleanup()
+
+    def evidencia(self, trecho, inicio=None, fim=None, hit=None):
+        hit = hit or self.primeira
+        return {'id': 'E001', 'documento_id': hit['documento_id'], 'modo': 'indexada', 'original': hit['original'],
+                'original_sha256': hit['original_sha256'], 'fonte_textual': hit['fonte_textual'],
+                'fonte_sha256': hit['fonte_sha256'],
+                'indice': {'geracao': 'v1', 'referencia': hit['referencia'], **self.indice},
+                'localizador': {'tipo': 'linhas', 'pagina_pdf': hit['pagina_pdf'],
+                                'linha_inicio': inicio or hit['linha_inicio'], 'linha_fim': fim or hit['linha_fim'],
+                                'descricao': ''},
+                'trecho': trecho, 'atribuicao': 'Fonte sintética', 'contexto': 'Teste.', 'limitacoes': 'Sintético.'}
+
+    def conferir(self, *args, **kwargs):
+        return conferir_evidencia(self.root, 'ocr', 'R001', self.evidencia(*args, **kwargs))
+
+    def recusa(self, *args, **kwargs):
+        with self.assertRaises(CitacaoRecusada) as caught:
+            self.conferir(*args, **kwargs)
+        mensagem = str(caught.exception)
+        for palavra in PALAVRAS_DO_DOCUMENTO:  # a recusa vai também ao recibo, ao log e ao estado da etapa
+            self.assertNotIn(palavra, mensagem)
+        return caught.exception, mensagem
+
+    def test_duas_linhas_com_espaco_no_lugar_da_quebra_passam(self):
+        trecho = 'Fatura n. 0001 emitida em 03/02, no valor de R$ 1.234,56.'
+        selecionado = '\n'.join(linhas_do_documento()[4:6])
+        self.assertNotIn(trecho, selecionado)  # a comparação exata de antes recusava
+        self.assertEqual(self.conferir(trecho, 5, 6)['evidencia']['trecho'], trecho)
+        self.conferir(trecho)  # sem intervalo: a passagem inteira
+        self.conferir('Total geral: R$ 9,99', 12, 12)
+
+    def test_hifen_juntado_e_letra_trocada_continuam_recusados(self):
+        for trecho in ('O faturamento sintético consta aqui.', 'Fatura n. 0002 emitida'):
+            exc, mensagem = self.recusa(trecho)
+            self.assertTrue(mensagem.startswith('Trecho literal não corresponde ao intervalo autorizado: a evidência cita '
+                                                'as linhas 1 a 40, e a passagem lida vai da linha 1 à 40.'), mensagem)
+            self.assertIn('não está na passagem lida nem na sua página', mensagem)
+            self.assertIn('juntar palavras partidas por hífen', mensagem)
+            self.assertEqual((exc.no_trecho, exc.na_unidade), (None, None))
+        self.conferir('O fatu- ramento sintético consta aqui.', 10, 11)  # como está, com o hífen
+
+    def test_intervalo_errado_por_uma_linha_diz_onde_o_trecho_esta(self):
+        exc, mensagem = self.recusa('Fatura n. 0001 emitida', 6, 6)
+        self.assertIn('a evidência cita as linhas 6 a 6, e a passagem lida vai da linha 1 à 40.', mensagem)
+        self.assertIn('O trecho está nas linhas 5 a 5 da passagem: corrija linha_inicio e linha_fim', mensagem)
+        self.assertEqual(exc.no_trecho, (5, 5))
+        exc, mensagem = self.recusa('Fatura n. 0001 emitida em 03/02', 5, 5)  # atravessa a linha de baixo
+        self.assertEqual(exc.no_trecho, (5, 6))
+
+    def test_linha_da_pagina_fora_da_passagem(self):
+        # O ler devolve a unidade inteira; só o bloco da passagem vale para a referência lida.
+        exc, mensagem = self.recusa('Observação sintética exclusiva')
+        self.assertIn('O trecho está nas linhas 50 a 50 da página, fora desta passagem: busque a passagem', mensagem)
+        self.assertEqual((exc.no_trecho, exc.na_unidade), (None, (50, 50)))
+        exc, mensagem = self.recusa('Observação sintética exclusiva', 50, 50)
+        self.assertTrue(mensagem.startswith('Intervalo fora da passagem indexada: a evidência cita as linhas 50 a 50, e '
+                                            'a passagem lida vai da linha 1 à 40.'), mensagem)
+        self.assertEqual(exc.na_unidade, (50, 50))
+        self.conferir('Observação sintética exclusiva', 50, 50, hit=self.segunda)  # a passagem certa
+
+    def test_fidelidade_classifica_pelo_mesmo_comeco_e_pela_mesma_regra(self):
+        ler = lambda nativa: __import__('indice_sqlite').ler_passagem(self.root, 'ocr', 'R001', nativa, registrar=False)
+        ruim = self.evidencia('Fatura n. 0002 emitida')
+        with self.assertRaises(CitacaoRecusada) as caught:
+            conferir_evidencia(self.root, 'ocr', 'R001', ruim)
+        self.assertEqual(fidelidade.motivo_da_evidencia(ruim, caught.exception, ler), 'trecho_fora_da_passagem')
+        fora = self.evidencia('Fatura n. 0001 emitida', 50, 50)
+        self.assertEqual(fidelidade.motivo_da_evidencia(fora, ValueError('outra'), ler), 'localizador_fora_da_passagem')
+        # Uma evidência recusada por outro motivo, com o trecho que passa pela regra nova, não se classifica pelo trecho.
+        boa = self.evidencia('Fatura n. 0001 emitida em 03/02', 5, 6)
+        self.assertEqual(fidelidade.motivo_da_evidencia(boa, ValueError('outra'), ler), 'indice_divergente')
+        self.assertEqual(fidelidade.IMPLEMENTACAO, 'fidelidade-1.5.0')
+
+
+class _Logs(logging.Handler):
+    def __init__(self):
+        super().__init__(logging.DEBUG)
+        self.linhas = []
+
+    def emit(self, record):
+        self.linhas.append(record.getMessage() + (self.format(record) if record.exc_info else ''))
+
+
+class RecusaNoFluxoTest(unittest.TestCase):
+    """O fluxo pela Mesa simulada: a chamada de ferramenta vai pelo caminho do modelo (item/tool/call)."""
+    start = fixture.CodexIntegrationTest.start
+
+    def setUp(self):
+        fixture.CodexIntegrationTest.setUp(self)
+        self.identifier = self.start()
+        self.ctx = self.manager.contexts[self.identifier]
+        self.refs = {}
+        self.chamada = 900
+        self.logs = _Logs()
+        logging.getLogger().addHandler(self.logs)
+        self.addCleanup(logging.getLogger().removeHandler, self.logs)
+
+    def tool(self, args):
+        return self.manager.ferramenta(self.identifier, args)[0]
+
+    def wait_stage(self, stage, attempt=1):
+        esperar(lambda: self.ctx['meta'].get('etapa') == stage and self.ctx['meta'].get('tentativa_etapa') == attempt
+                and self.ctx['meta'].get('turn_id'))
+
+    def end(self):
+        turn = self.ctx['meta']['turn_id']
+        self.manager.rpc.emit('item/completed', {'item': {'id': 'raw-' + turn, 'type': 'agentMessage',
+                              'phase': 'final_answer', 'text': 'Mensagem provisória da fixture.'}})
+        self.manager.rpc.emit('turn/completed', {'turn': {'id': turn, 'status': 'completed'}})
+
+    def ate_a_geracao(self):
+        for stage in ('inventario', 'plano', 'busca'):
+            self.wait_stage(stage)
+            self.tool({'acao': 'guardar', 'etapa': stage, 'texto': entrega(stage, self.tool, self.refs)})
+            self.end()
+        self.wait_stage('geracao_inicial')
+
+    def pelo_modelo(self, args):
+        """A tool call as the model makes it; the answer the provider gets."""
+        self.chamada += 1
+        self.manager.rpc.emit('item/tool/call', {'tool': 'consultar_acervo', 'arguments': args,
+                                                 'callId': f'c{self.chamada}', 'turnId': self.ctx['meta']['turn_id']},
+                              request=self.chamada)
+        return self.manager.rpc.answer(self.chamada)['result']
+
+    def entrega(self, *evidencias):
+        hit = self.refs['hit']
+        return json.dumps({'texto': 'Geração inicial sintética.', 'achados': [{
+            'subquestao': 'O que declara a fonte sintética?', 'redacao': 'A fonte sintética declara valor 123.',
+            'natureza': 'alegacao_atribuida', 'limitacoes': 'Sintética.',
+            'evidencias': [{'referencia': hit['referencia'], 'papel': 'suporte', 'justificativa': 'Literal.',
+                            'atribuicao': 'Fonte sintética', 'contexto': 'Fixture.', 'limitacoes': 'Sintética.', **e}
+                           for e in evidencias]}]}, ensure_ascii=False)
+
+    def guardar(self, texto):
+        return self.pelo_modelo({'acao': 'guardar', 'etapa': 'geracao_inicial', 'texto': texto})
+
+    def test_recusa_nomeia_as_evidencias_e_a_etapa_aceita_nova_entrega_no_mesmo_turno(self):
+        self.ate_a_geracao()
+        primeira_linha = self.refs['hit']['trecho'].splitlines()[0]
+        resposta = self.guardar(self.entrega({'trecho': primeira_linha},
+                                             {'trecho': 'Valor 124 inventado.'},
+                                             {'trecho': primeira_linha, 'linha_inicio': 2, 'linha_fim': 2}))
+        self.assertFalse(resposta['success'])
+        texto = resposta['contentItems'][0]['text']
+        self.assertTrue(texto.startswith('Citação recusada em 2 evidência(s) desta entrega; nada foi publicado.'), texto)
+        self.assertIn('ainda neste turno: a etapa não acabou.', texto)
+        self.assertNotIn('evidência 1:', texto)
+        self.assertIn('- A001 (item 1 de achados), evidência 2: Trecho literal não corresponde', texto)
+        self.assertIn('- A001 (item 1 de achados), evidência 3: Trecho literal não corresponde', texto)
+        self.assertIn('O trecho está nas linhas 1 a 1 da passagem', texto)
+        self.assertLessEqual(len(texto), registros_achados.LIMITE_DA_RECUSA)
+        # Nada do documento nem do trecho inventado no recibo de operação, no log, nos eventos ou no estado da etapa.
+        run = self.ctx['run']
+        recibos = [p.read_text(encoding='utf-8') for p in (run / 'saidas/achados/operacoes').glob('*.json')]
+        self.assertTrue(any('"falha"' in r and 'Trecho literal' in r for r in recibos))
+        avisos = json.dumps([e for e in self.ctx['events'] if e['tipo'] != 'fonte'], ensure_ascii=False)
+        estado = (run / 'saidas/codex_fluxo_estado.json').read_text(encoding='utf-8')
+        self.assertIn('Citação recusada em 2', estado)  # o estado guarda a recusa (vai à segunda tentativa)
+        self.assertTrue(any('Citação recusada em 2' in linha for linha in self.logs.linhas), self.logs.linhas)
+        self.assertIn('Citação recusada em 2', avisos)
+        for lugar in recibos + self.logs.linhas + [avisos, estado, texto]:
+            for palavra in PALAVRAS_DO_DOCUMENTO:
+                self.assertNotIn(palavra, lugar)
+        self.assertEqual(self.ctx['meta']['tentativa_etapa'], 1)
+        # A mesma etapa, no mesmo turno: a entrega corrigida passa e a etapa acaba sem a segunda tentativa.
+        resposta = self.guardar(self.entrega({'trecho': primeira_linha}, {'trecho': primeira_linha, 'linha_inicio': 1,
+                                                                           'linha_fim': 1}))
+        self.assertTrue(resposta['success'], resposta)
+        self.assertIn('"etapa_validada"', resposta['contentItems'][0]['text'])
+        self.end()
+        self.wait_stage('revisao')
+
+    def test_a_segunda_tentativa_recebe_a_recusa_nomeada(self):
+        self.ate_a_geracao()
+        self.assertFalse(self.guardar(self.entrega({'trecho': 'Valor 124 inventado.'}))['success'])
+        self.end()  # o modelo encerrou o turno sem corrigir
+        self.wait_stage('geracao_inicial', 2)
+        prompt = self.manager.rpc.calls[-1][1]['input'][0]['text']
+        self.assertIn('Corrija a falha anterior: Citação recusada em 1 evidência(s)', prompt)
+        self.assertIn('- A001 (item 1 de achados), evidência 1: Trecho literal não corresponde', prompt)
+
+    def test_trecho_de_duas_linhas_com_espacos_trocados_passa_de_primeira(self):
+        self.ate_a_geracao()
+        um, dois = self.refs['hit']['trecho'].splitlines()[:2]
+        trecho = '  '.join(um.split(' ')) + ' ' + dois  # espaços dobrados e a quebra de linha virando espaço
+        resposta = self.guardar(self.entrega({'trecho': trecho, 'linha_inicio': 1, 'linha_fim': 2}))
+        self.assertTrue(resposta['success'], resposta)
+
+
+if __name__ == '__main__':
+    unittest.main()

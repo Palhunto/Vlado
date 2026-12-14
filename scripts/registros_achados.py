@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import bisect
 import re
 import sys
 import uuid
@@ -362,6 +363,73 @@ def _fontes(run, caso, rodada):
     return {f"entradas/{s['arquivo']}": s for s in descriptor['fontes']}
 
 
+# The literal excerpt of a textual evidence and the lines it cites are compared with every run of whitespace (spaces, tabs,
+# line breaks, the no-break space an OCR leaves) as one space, on both sides (citacao-recusa, 14/12). Every other character
+# must be the same and in the same order: no paraphrase, no OCR fix, no word joined across a hyphen. Before, the comparison was
+# exact, and a model that quoted two lines with a space where the passage has a line break, or one space where the OCR left
+# two, was refused with nothing to fix in the words.
+def _espacos_unicos(texto):
+    return ' '.join(texto.split())
+
+
+def trecho_no_intervalo(trecho, texto):
+    """Whether ``trecho`` (not blank) is in ``texto``, every run of whitespace on both sides as one space."""
+    alvo = _espacos_unicos(trecho) if isinstance(trecho, str) else ''
+    return bool(alvo) and alvo in _espacos_unicos(texto)
+
+
+def localizar_trecho(trecho, linhas):
+    """(first, last) of the numbers of ``linhas`` [(numero, texto)] holding the first occurrence of ``trecho``, compared as
+    ``trecho_no_intervalo`` with the lines joined by a space; None when it is not there. Only numbers come out of it."""
+    alvo = _espacos_unicos(trecho) if isinstance(trecho, str) else ''
+    if not alvo:
+        return None
+    partes, inicios, numeros, posicao = [], [], [], 0
+    for numero, texto in linhas:
+        parte = _espacos_unicos(texto)
+        if parte:
+            partes.append(parte); inicios.append(posicao); numeros.append(numero)
+            posicao += len(parte) + 1
+    achado = ' '.join(partes).find(alvo)
+    if achado < 0:
+        return None
+    # The target neither starts nor ends with a space, so both ends fall inside a line.
+    return (numeros[bisect.bisect_right(inicios, achado) - 1],
+            numeros[bisect.bisect_right(inicios, achado + len(alvo) - 1) - 1])
+
+
+class CitacaoRecusada(ValueError):
+    """A textual evidence whose cited lines are out of the passage read, or do not hold its literal excerpt. The message
+    keeps the sentence these refusals always began with (fidelidade classifies by it) and adds what the model needs to fix
+    the citation: the lines it declared, the lines of the passage it read and, when the excerpt is found elsewhere in the
+    passage or in its page, those lines. Only numbers and fixed sentences: the message goes to the model, and also to the
+    operation receipt, the log and the stage's state, where the document's text never goes."""
+
+    def __init__(self, inicio_da_frase, declarado, passagem, no_trecho, na_unidade):
+        a, b = declarado
+        pi, pf = passagem
+        partes = [f'{inicio_da_frase}: a evidência cita as linhas {a} a {b}, e a passagem lida vai da linha {pi} à {pf}.']
+        if no_trecho is not None:
+            partes.append(f'O trecho está nas linhas {no_trecho[0]} a {no_trecho[1]} da passagem: corrija linha_inicio e '
+                          'linha_fim, ou omita os dois para citar a passagem inteira.')
+        elif na_unidade is not None:
+            partes.append(f'O trecho está nas linhas {na_unidade[0]} a {na_unidade[1]} da página, fora desta passagem: busque '
+                          'a passagem que contém essas linhas, leia-a e cite a referência dela.')
+        else:
+            partes.append('O trecho não está na passagem lida nem na sua página. Copie-o exatamente como o texto devolvido por '
+                          'ler, sem corrigir o OCR, trocar letras, juntar palavras partidas por hífen ou resumir; só espaços '
+                          'repetidos e quebras de linha podem virar um espaço.')
+        super().__init__(' '.join(partes))
+        self.declarado, self.passagem, self.no_trecho, self.na_unidade = declarado, passagem, no_trecho, na_unidade
+
+
+def _recusa_da_citacao(inicio_da_frase, trecho, loc, passagem, lines):
+    dentro_da_passagem = [(n, t) for n, t in lines if passagem[0] <= n <= passagem[1]]
+    no_trecho = localizar_trecho(trecho, dentro_da_passagem)
+    return CitacaoRecusada(inicio_da_frase, (loc['linha_inicio'], loc['linha_fim']), passagem, no_trecho,
+                           None if no_trecho is not None else localizar_trecho(trecho, lines))
+
+
 def conferir_evidencia(root, caso, rodada, evidence, sources=None, *, registrar=False):
     """Technical check of one recorded evidence against the frozen round. ``registrar=True`` only when a person asks
     for the context (``indice_achados.evidencia``: 'Ver contexto' in Conferir): that reading goes to the raw query
@@ -450,9 +518,10 @@ def _conferir_evidencia(root, caso, rodada, run, evidence, sources, registrar):
         for key in ('documento_id', 'original', 'original_sha256', 'fonte_textual', 'fonte_sha256', 'pagina_pdf'):
             if hit[key] != (loc[key] if key == 'pagina_pdf' else evidence[key]):
                 raise ValueError('Passagem pertence a outra fonte/localização.')
-        if not hit['linha_inicio'] <= loc['linha_inicio'] <= loc['linha_fim'] <= hit['linha_fim']:
-            raise ValueError('Intervalo fora da passagem indexada.')
         lines = [(x['linha'], x['texto']) for x in result['unidade_completa']]
+        passagem = (hit['linha_inicio'], hit['linha_fim'])
+        if not hit['linha_inicio'] <= loc['linha_inicio'] <= loc['linha_fim'] <= hit['linha_fim']:
+            raise _recusa_da_citacao('Intervalo fora da passagem indexada', evidence['trecho'], loc, passagem, lines)
     else:
         if evidence['indice'] is not None:
             raise ValueError('Leitura direta não declara referência de índice.')
@@ -461,11 +530,13 @@ def _conferir_evidencia(root, caso, rodada, run, evidence, sources, registrar):
         if len(matches) != 1:
             raise ValueError('Página/unidade textual inválida ou indisponível.')
         lines = matches[0]['linhas']
+        passagem = (lines[0][0], lines[-1][0]) if lines else None
     if not lines or not lines[0][0] <= loc['linha_inicio'] <= loc['linha_fim'] <= lines[-1][0]:
         raise ValueError('Intervalo de linhas inválido.')
     selected = '\n'.join(t for n, t in lines if loc['linha_inicio'] <= n <= loc['linha_fim'])
-    if not evidence['trecho'].strip() or evidence['trecho'] not in selected:
-        raise ValueError('Trecho literal não corresponde ao intervalo autorizado.')
+    if not trecho_no_intervalo(evidence['trecho'], selected):
+        raise _recusa_da_citacao('Trecho literal não corresponde ao intervalo autorizado', evidence['trecho'], loc,
+                                 passagem, lines)
     return {'evidencia': evidence, 'contexto': [{'linha': n, 'texto': t} for n, t in lines],
             'aviso': 'Contexto textual; a validação técnica não avalia suporte semântico nem substitui o original.'}
 

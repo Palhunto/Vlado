@@ -68,12 +68,13 @@ from comum import ROOT, dentro, documentos_e_capturas, ler_json, marcas_de_fonte
 from indice_sqlite import ID_CASO, ID_RODADA, _conexao, _entradas, caminho_rodada, ler_passagem
 import lixeira
 from registros_achados import (COM_BRIEFING, _fontes, base, citado_na_lista, conferir_evidencia, identificador,
-                               listar, secao_fora_do_briefing, validar_esquema)
+                               listar, secao_fora_do_briefing, trecho_no_intervalo, validar_esquema)
 
 ESQUEMA = 1
-IMPLEMENTACAO = 'fidelidade-1.4.0'  # 1.1.0: cobertura do corpus (0c3); 1.2.0: localizadores para a tela (Lume);
+IMPLEMENTACAO = 'fidelidade-1.5.0'  # 1.1.0: cobertura do corpus (0c3); 1.2.0: localizadores para a tela (Lume);
 # 1.3.0: sem o texto cru das exceções (revisão de segurança da Tranca, A4): texto fixo com referência, detalhe no log
 # 1.4.0: marca [fonte: fora da forma conta como fonte e como inválida (B1 da Coruja sobre c0cab8ed)
+# 1.5.0: o trecho literal se compara com os espaços e as quebras de linha como um espaço, como na publicação (citacao-recusa)
 PASTA = 'saidas/fidelidade'
 MAXIMO_ITENS = 200  # itens listados por conferência; as contagens são sempre inteiras
 GERACAO_PADRAO = 'v1'
@@ -440,7 +441,7 @@ def motivo_da_evidencia(evidencia, erro, ler):
         linhas = {x['linha']: x['texto'] for x in resultado['unidade_completa']}
         selecionado = '\n'.join(linhas.get(n, '') for n in range(inicio, fim + 1))
         trecho = evidencia.get('trecho')
-        if not isinstance(trecho, str) or not trecho.strip() or trecho not in selecionado:
+        if not trecho_no_intervalo(trecho, selecionado):
             return 'trecho_fora_da_passagem'
     except (KeyError, TypeError, AttributeError):
         return 'localizador_fora_da_passagem'

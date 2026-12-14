@@ -178,7 +178,8 @@ arquivo). O log tem uma linha por erro distinto, com as evidências que o tivera
   - `localizador_divergente`: a passagem é de outro documento, fonte ou página;
   - `localizador_fora_da_passagem`: as linhas citadas saem da passagem indexada;
   - `localizador_inexistente`: página, unidade ou linhas que não existem na fonte;
-  - `trecho_fora_da_passagem`: o trecho literal não está nas linhas citadas;
+  - `trecho_fora_da_passagem`: o trecho literal não está nas linhas citadas (desde fidelidade-1.5.0, com
+    qualquer sequência de espaços e quebras de linha contada como um espaço, dos dois lados, como na publicação);
   - `indice_divergente`: a passagem confere, mas a identidade do índice gravada na evidência é de outro índice;
   - `localizador_visual_invalido`: página, região ou célula que não existe ou não cabe no formato;
   - `outro`.
