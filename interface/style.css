@@ -2271,7 +2271,7 @@ body[data-ambiente] .sidebar{top:var(--faixa-ambiente);height:calc(100dvh - var(
   background:var(--theme-warning-bg);
   color:var(--theme-warning);
 }
-.run-connection[data-conexao=retomavel],.run-connection[data-conexao=incompleta],.run-connection[data-conexao=cobranca]{border-left-color:var(--theme-notice-line)}
+.run-connection[data-conexao=retomavel],.run-connection[data-conexao=cobranca]{border-left-color:var(--theme-notice-line)}
 .run-connection[data-conexao=cobranca]{font-weight:400}
 @media (prefers-reduced-motion:reduce) {
   .sidebar{transition:none}

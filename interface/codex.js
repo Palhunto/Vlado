@@ -98,6 +98,12 @@
     andamento: 'Em andamento — acompanhando a execução.',
     retomavel: 'Interrompida — retomar com o botão abaixo.',
     incompleta: 'Incompleta — uma etapa não foi aceita; dá para tentar de novo pelo botão abaixo.',   // etapa recusada: nada caiu
+    falhou: 'Falhou — dá para tentar de novo pelo botão abaixo.',
+    cancelada: 'Cancelada — dá para retomar pelo botão abaixo.',
+    limite: 'Parada no limite de uso — antes de retomar pelo botão abaixo, é preciso ajustar o limite ou esperar o novo período.',
+    limite_consulta: 'Parada no limite por pergunta — antes de retomar pelo botão abaixo, é preciso ajustar o limite.',
+    limite_dia: 'Parada no limite diário — antes de retomar pelo botão abaixo, é preciso ajustar o limite ou esperar o dia seguinte (UTC).',
+    limite_api: 'Parada no limite do provedor da IA — espere um pouco antes de retomar pelo botão abaixo.',
     cobranca: 'Parada pelo limite de gasto ou pelo crédito da conta do provedor da IA. Depois que quem administra essa conta aumentar o limite no painel ou regularizar a cobrança (ou o mês virar), use o botão abaixo para retomar; antes disso, a nova tentativa é recusada de novo, sem gasto.'};
   // Limite de gasto ou crédito da conta do provedor: o que destrava acontece fora da Mesa. A frase do servidor diz que tentar não resolve, e a tela oferece tentar:
   // com o botão à vista, a situação diz quando ele serve, e a mensagem do servidor não se repete (QA final, D; resposta da Viga).
@@ -113,20 +119,25 @@
     if (!deCobranca(mostrada)) fail(recusaDeCobranca);
     recusaDeCobranca = '';
   }
+  // «Interrompida» é só da interrompida: cada situação retomável diz o próprio motivo, e a do limite não promete que retomar resolve (QA do dono).
+  function fraseDaRetomada(current) {
+    if (current.codigo === 'sem_cota') return ['limite_consulta', 'limite_dia', 'limite_api'].includes(current.causa) ? current.causa : 'limite';
+    return {incompleto:'incompleta', erro:'falhou', cancelado:'cancelada'}[current.codigo] || 'retomavel';
+  }
   function connection(current) {
     const line = $('codex-conexao-estado');
     if (!line) return;
     const running = current && ['em_andamento', 'cancelando'].includes(current.codigo);
     const mode = !current ? '' : reconnecting ? (offline() ? 'offline' : 'rede') : running ? 'andamento'
-      : porCobranca(current) ? 'cobranca' : run?.retomavel !== true || current.causa === 'contexto' ? ''
-      : current.codigo === 'incompleto' ? 'incompleta' : 'retomavel';
-    if (line.dataset.conexao === mode) return;
-    line.dataset.conexao = mode;
+      : porCobranca(current) ? 'cobranca' : run?.retomavel === true && current.causa !== 'contexto' ? 'retomavel' : '';
+    const frase = mode === 'retomavel' ? fraseDaRetomada(current) : mode;
+    if (line.dataset.conexao === mode && line.dataset.frase === frase) return;
+    line.dataset.conexao = mode; line.dataset.frase = frase;
     $('codex-execucao').dataset.conexao = mode;
     // Always rendered (an empty line has no height) so screen readers announce changes; the
     // routine "in progress" state is shown without being announced again.
     line.setAttribute('aria-live', mode === 'andamento' ? 'off' : 'polite');
-    line.textContent = mode ? connectionTexts[mode] : '';
+    line.textContent = frase ? connectionTexts[frase] : '';
   }
   // Conversations saved before `situacao` existed carry only `estado`.
   function situation(record) {
@@ -145,9 +156,6 @@
     if (current.causa === 'contexto') return t('Abra uma nova conversa para continuar.');
     if (current.causa === 'autenticacao') return guest() ? t('A API recusou a chave. Avise a administração.')
       : t('Confira a chave da API em Conexão e opções antes de tentar de novo.');
-    if (current.codigo === 'sem_cota' && ['limite_consulta', 'limite_dia'].includes(current.causa)) {
-      return t('A nova tentativa pode ser recusada até o limite ser ajustado ou até o dia seguinte (UTC).');
-    }
     return '';
   }
   const stageName = stage => t(stageNames[stage] || stage);
