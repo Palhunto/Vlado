@@ -179,10 +179,14 @@ arquivo). O log tem uma linha por erro distinto, com as evidências que o tivera
   - `localizador_fora_da_passagem`: as linhas citadas saem da passagem indexada;
   - `localizador_inexistente`: página, unidade ou linhas que não existem na fonte;
   - `trecho_fora_da_passagem`: o trecho literal não está nas linhas citadas (desde fidelidade-1.5.0, com
-    qualquer sequência de espaços contada como um espaço, dos dois lados, como na publicação; desde 1.5.1 contam
-    como espaço só espaço, tab, quebra de linha (LF, CR), tab vertical, quebra de página, espaço sem quebra U+00A0,
-    espaço fino U+2009 e espaço estreito sem quebra U+202F: `registros_achados.ESPACOS_DO_TRECHO`). Desde a
-    citacao-trecho-original, o trecho gravado é o texto do próprio documento, recortado das linhas citadas;
+    qualquer sequência de espaços contada como um espaço, dos dois lados, como na publicação; desde 1.5.2 contam
+    como espaço os separadores de espaço do Unicode (categoria Zs: espaço, U+00A0, U+1680, U+2000 a U+200A,
+    U+202F, U+205F, U+3000) e tab, LF, tab vertical, quebra de página e CR; não contam os separadores de
+    informação U+001C a U+001F, os de linha U+0085, U+2028 e U+2029 nem o U+200B:
+    `registros_achados.ESPACOS_DO_TRECHO`). Desde a citacao-trecho-original, o trecho de cada evidência nova
+    gravado na revisão, pela Mesa ou pelo `achados.py registrar`, é o texto do próprio documento, recortado das
+    linhas citadas, quando só conferia com os espaços normalizados; as saídas brutas da chamada (entrega e
+    registro da ferramenta) e os relatórios que o agente de chat escreve guardam o que o modelo escreveu;
   - `indice_divergente`: a passagem confere, mas a identidade do índice gravada na evidência é de outro índice;
   - `localizador_visual_invalido`: página, região ou célula que não existe ou não cabe no formato;
   - `outro`.

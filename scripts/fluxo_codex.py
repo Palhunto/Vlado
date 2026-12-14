@@ -430,8 +430,10 @@ class Fluxo:
         """R1 of the Coruja on a5dfb896: each evidence of this delivery whose excerpt matches its lines only with the spaces
         normalized gets, as its excerpt, the document's own piece of those lines, line breaks included
         (``trecho_do_documento``); one that matches as it is stays as it is. Before any artifact is written, so the model's
-        version stays only in its raw delivery (saidas/codex_tentativa_*). One scope for the whole delivery, of its own
-        (``novo``): the index is checked once, and nothing read here is kept for the publication's check."""
+        version stays only in the raw records of the call: its delivery (saidas/codex_tentativa_*) and the tool's output
+        (saidas/codex_ferramenta_N.json, the arguments as limitar_argumentos keeps them). One scope for the whole delivery,
+        of its own (``novo``): the index is checked once, and nothing read here is kept for the publication's check. The
+        publication does not cut again (``publicar(recortar=False)``)."""
         with pedido(novo=True):
             for evidence in data['evidencias']:
                 if evidence['id'] in self.origens:
@@ -477,7 +479,7 @@ class Fluxo:
             if saved != data:
                 raise ValueError('Revisão já publicada com outro conteúdo; sobrescrita recusada.')
             return {'manifesto': manifest}
-        return publicar(self.root, self.meta['caso'], self.meta['rodada'], data)
+        return publicar(self.root, self.meta['caso'], self.meta['rodada'], data, recortar=False)  # cut already
 
     def generation(self, payload):
         candidates = payload.get('achados')
