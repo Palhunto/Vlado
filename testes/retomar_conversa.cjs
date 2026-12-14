@@ -150,8 +150,9 @@ test('limite diário avisa que a nova tentativa pode ser recusada', async () => 
   const {mesa} = await abrir({estado: conversa({estado: 'erro', situacao: {codigo: 'sem_cota',
     mensagem: 'Limite diário de tokens da instalação atingido (1000). Novas perguntas voltam amanhã (UTC).', causa: 'limite_dia'}})});
   assert.equal(mesa.$('codex-execucao-selo').textContent, 'Limite de uso atingido');
-  assert.equal(mesa.$('codex-execucao-causa').textContent,
-    'A nova tentativa pode ser recusada até o limite ser ajustado ou até o dia seguinte (UTC).');
+  assert.equal(mesa.$('codex-conexao-estado').textContent,
+    'Parada no limite diário — antes de retomar pelo botão abaixo, é preciso ajustar o limite ou esperar o dia seguinte (UTC).');
+  assert.equal(mesa.$('codex-execucao-causa').hidden, true, 'a linha de situação já diz: a dica não repete');
   assert.equal(botao(mesa).hidden, false);
 });
 
@@ -254,3 +255,59 @@ test('pergunta nova na mesma conversa: a recusa de cobrança da anterior não vo
     assert.deepEqual(mesa.erros, []);
   }
 });
+
+// Rodada que terminou «incompleto» (uma etapa recusada depois das tentativas): nada caiu, e a linha de situação não diz «Interrompida».
+const INCOMPLETA = {codigo: 'incompleto', causa: null, mensagem: 'Terminou sem todas as etapas validadas. O que já foi concluído foi preservado.'};
+for (const [idioma, frase] of [['pt', 'Incompleta — uma etapa não foi aceita; dá para tentar de novo pelo botão abaixo.'], ['en', 'Incomplete — one step was not accepted; you can try again with the button below.']])
+  test(`análise incompleta e retomável: a linha de situação diz que ficou incompleta (${idioma})`, async () => {
+    const {mesa} = await abrir({idioma, estado: conversa({estado: 'incompleto', situacao: INCOMPLETA})});
+    mesa.janela.I18N.aplicar(mesa.doc.body);
+    assert.equal(mesa.$('codex-conexao-estado').textContent, frase);
+    assert.equal(mesa.$('codex-conexao-estado').dataset.conexao, 'retomavel');
+    assert.equal(botao(mesa).hidden, false);
+    assert.deepEqual(mesa.erros, []);
+  });
+
+test('a linha troca de frase quando a situação passa de interrompida a incompleta, e some sem retomada', async () => {
+  const {mesa, entregar} = await abrir({estado: conversa({estado: 'executando', retomavel: false, situacao: {codigo: 'em_andamento', mensagem: 'Em execução.', causa: null}})});
+  await entregar({conversa: conversa({estado: 'incompleto', situacao: INCOMPLETA}), eventos: [], cursor: 0, acervos: {}});
+  assert.match(mesa.$('codex-conexao-estado').textContent, /^Incompleta —/);
+  const interrompida = await abrir();
+  assert.equal(interrompida.mesa.$('codex-conexao-estado').textContent, 'Interrompida — retomar com o botão abaixo.');
+  const semBotao = await abrir({estado: conversa({estado: 'incompleto', situacao: INCOMPLETA, retomavel: false})});
+  assert.equal(semBotao.mesa.$('codex-conexao-estado').textContent, '');
+});
+
+// As outras situações retomáveis: «Interrompida» é só da interrompida, e a do limite não diz que basta apertar o botão.
+for (const [codigo, estado, causa, pt, en] of [
+  ['erro', 'erro', 'conexao',
+    'Falhou — dá para tentar de novo pelo botão abaixo.',
+    'Failed — you can try again with the button below.'],
+  ['cancelado', 'cancelado', 'usuario',
+    'Cancelada — dá para retomar pelo botão abaixo.',
+    'Cancelled — you can resume with the button below.'],
+  ['sem_cota', 'erro', 'limite_cota_conta',
+    'Parada no limite de uso — antes de retomar pelo botão abaixo, é preciso ajustar o limite ou esperar o novo período.',
+    'Stopped at the usage limit — before resuming with the button below, the limit has to be adjusted or a new period has to start.'],
+  ['sem_cota', 'erro', null,
+    'Parada no limite de uso — antes de retomar pelo botão abaixo, é preciso ajustar o limite ou esperar o novo período.',
+    'Stopped at the usage limit — before resuming with the button below, the limit has to be adjusted or a new period has to start.'],
+  ['sem_cota', 'erro', 'limite_consulta',
+    'Parada no limite por pergunta — antes de retomar pelo botão abaixo, é preciso ajustar o limite.',
+    'Stopped at the per-question limit — before resuming with the button below, the limit has to be adjusted.'],
+  ['sem_cota', 'erro', 'limite_dia',
+    'Parada no limite diário — antes de retomar pelo botão abaixo, é preciso ajustar o limite ou esperar o dia seguinte (UTC).',
+    'Stopped at the daily limit — before resuming with the button below, the limit has to be adjusted or the next day (UTC) has to arrive.'],
+  ['sem_cota', 'erro', 'limite_api',
+    'Parada no limite do provedor da IA — espere um pouco antes de retomar pelo botão abaixo.',
+    'Stopped at the limit of the AI provider — wait a little before resuming with the button below.'],
+])
+  for (const [idioma, frase] of [['pt', pt], ['en', en]])
+    test(`situação retomável ${codigo}/${causa}: a linha diz o próprio motivo (${idioma})`, async () => {
+      const {mesa} = await abrir({idioma, estado: conversa({estado, situacao: {codigo, causa, mensagem: 'Mensagem sintética do servidor.'}})});
+      mesa.janela.I18N.aplicar(mesa.doc.body);
+      assert.equal(mesa.$('codex-conexao-estado').textContent, frase);
+      assert.equal(mesa.$('codex-conexao-estado').dataset.conexao, 'retomavel');
+      assert.equal(botao(mesa).hidden, false);
+      assert.deepEqual(mesa.erros, []);
+    });

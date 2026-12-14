@@ -118,7 +118,7 @@ O modo local (127.0.0.1, operador único, sem login) permanece como está para u
 
 - Larguras de referência: 320, 360, 390, 768, 1024, 1365 px; sem rolagem horizontal em nenhuma.
 - O botão voltar do Android/navegador volta à área anterior (`history.pushState` por área e por nota/fonte aberta).
-- Operação em andamento × retomável: a interface diferencia "Em andamento" de "Conexão perdida — a execução continua no servidor; reconectando" e de "Interrompida — retomar". Base: `situacao`/`retomavel` de `codex-eventos` e falhas de rede.
+- Operação em andamento × retomável: a interface diferencia "Em andamento" de "Conexão perdida — a execução continua no servidor; reconectando" e de "Interrompida — retomar"; "Interrompida" é só da análise interrompida; a incompleta, a que falhou, a cancelada e a parada por limite dizem o próprio motivo, e a do limite não promete que retomar resolve sem liberar o limite. Base: `situacao`/`retomavel` de `codex-eventos` e falhas de rede.
 - Login, ativação e saída funcionam em 320 px com teclado virtual (`autocomplete="username"`/`current-password`/`new-password`).
 
 ## 5. Android (frente D)
