@@ -1,5 +1,5 @@
 {
-  "versao": "1.7.0",
+  "versao": "1.7.1",
   "modulos": [
     {
       "arquivo": "prompts/00_REGRAS.md",
@@ -32,7 +32,7 @@
   ],
   "fluxo_completo": {
     "arquivo": "prompts/FLUXO_COMPLETO.md",
-    "sha256": "7aafe53874c92ada35d773cf13ed10af1bbe286d89d0a28fc403503d00a71370"
+    "sha256": "cf8be9a70fb8401d369129b1ef6d2956177c6d9b8e58633e7481640a086a28ab"
   },
   "mesa": {
     "arquivo": "prompts/MESA.md",
