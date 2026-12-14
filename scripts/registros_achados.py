@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import bisect
 import re
+import sqlite3
 import sys
 import uuid
 
@@ -418,41 +419,68 @@ def recortar_trecho(trecho, texto):
     return texto[origem[achado]:origem[achado + len(alvo) - 1] + 1]
 
 
+def _linhas_da_leitura_direta(root, caso, rodada, evidence):
+    """The lines of the unit a direct textual evidence (modo 'direta') cites, read as the check reads them
+    (``_conferir_evidencia``), or None when the check refuses the evidence by itself (another source, no single unit)."""
+    run = caminho_rodada(root, caso, rodada)
+    source = _fontes(run, caso, rodada).get(evidence['fonte_textual'])
+    if (evidence['indice'] is not None or not source or source['documento_id'] != evidence['documento_id']
+            or source['sha256'] != evidence['fonte_sha256']):
+        return None
+    path = _arquivo(run, evidence['fonte_textual'], evidence['fonte_sha256'])
+    _, _, units = _adaptar(path, evidence['documento_id'], evidence['original_sha256'], source['tipo'])
+    matches = [u for u in units if u['pagina_pdf'] == evidence['localizador']['pagina_pdf'] and u['estado'] == 'com_texto']
+    return matches[0]['linhas'] if len(matches) == 1 else None
+
+
 def trecho_do_documento(root, caso, rodada, evidence):
-    """The excerpt to record for an indexed textual evidence about to be published: the model's when it is in the cited
+    """The excerpt to record for a textual evidence about to be published, indexed or of a direct reading (R2 of the Coruja
+    on 588f9baa: the check compares both with the spaces normalized, so both are cut): the model's when it is in the cited
     lines as it is (nothing changes), the document's own piece of those lines when it is there only with the spaces
     normalized (``recortar_trecho``), and the model's in any other case, which the check then refuses with its own message.
-    It reads the passage without a record, like the check.
+    It reads the lines as the check does: the passage of the index without a record, or the unit of the textual source.
+    A visual evidence keeps its excerpt (no lines; the CSV cell is compared as it is).
 
     Only the failures the check refuses by themselves are passed over (R1 of the Coruja on 364a8666): an evidence out of
-    form (KeyError, TypeError) and a passage the index refuses to read (ValueError). The second leaves a WARNING line with
-    the evidence's ID and the exception's type, never its text or the document's: when the reading fails only here and
+    form (KeyError, TypeError) and a reading the index or the round refuses (ValueError). The second leaves a WARNING line
+    with the evidence's ID and the exception's type, never its text or the document's: when the reading fails only here and
     works in the check, the excerpt is recorded as the model wrote it, and the line says so. Any other failure (OSError,
     SQLite) goes up and refuses the delivery or the publication, instead of letting it through uncut."""
-    trecho = evidence.get('trecho')
-    if evidence.get('modo') != 'indexada':
+    trecho, modo = evidence.get('trecho'), evidence.get('modo')
+    if modo not in ('indexada', 'direta'):
         return trecho
     try:
-        index, loc = evidence['indice'], evidence['localizador']
-        inicio, fim, referencia, geracao = loc['linha_inicio'], loc['linha_fim'], index['referencia'], index['geracao']
+        loc = evidence['localizador']
+        inicio, fim = loc['linha_inicio'], loc['linha_fim']
+        if modo == 'indexada':
+            referencia, geracao = evidence['indice']['referencia'], evidence['indice']['geracao']
     except (KeyError, TypeError):
         return trecho
     if type(inicio) is not int or type(fim) is not int:
         return trecho
     try:
-        result = ler_passagem(root, caso, rodada, referencia, geracao=geracao, registrar=False)
+        if modo == 'indexada':
+            result = ler_passagem(root, caso, rodada, referencia, geracao=geracao, registrar=False)
+        else:
+            lines = _linhas_da_leitura_direta(root, caso, rodada, evidence)
+    except (KeyError, TypeError):
+        return trecho
     except ValueError as exc:
         identificador_da = evidence.get('id')
-        log.warning('Trecho da evidência %s gravado como veio: a passagem não foi lida para o recorte (%s).',
+        log.warning('Trecho da evidência %s gravado como veio: as linhas citadas não foram lidas para o recorte (%s).',
                     identificador_da if isinstance(identificador_da, str) and re.fullmatch(r'E[0-9]{3,9}', identificador_da)
                     else 'sem ID válido', type(exc).__name__)
         return trecho
     try:
-        hit = result['passagem']
-        if not hit['linha_inicio'] <= inicio <= fim <= hit['linha_fim']:
+        if modo == 'indexada':
+            hit = result['passagem']
+            if not hit['linha_inicio'] <= inicio <= fim <= hit['linha_fim']:
+                return trecho
+            lines = [(x['linha'], x['texto']) for x in result['unidade_completa']]
+        elif not lines or not lines[0][0] <= inicio <= fim <= lines[-1][0]:
             return trecho
-        selected = '\n'.join(x['texto'] for x in result['unidade_completa'] if inicio <= x['linha'] <= fim)
-    except (KeyError, TypeError):
+        selected = '\n'.join(t for n, t in lines if inicio <= n <= fim)
+    except (KeyError, TypeError, ValueError):
         return trecho
     return recortar_trecho(trecho, selected) or trecho
 
@@ -969,12 +997,16 @@ def _publicar(root, caso, rodada, data, recortar=True):
                         raise ValueError('Revisão anterior já possui sucessora; atualizar a base explicitamente.')
             elif existing:
                 raise ValueError('Revisão inicial já publicada; informar anterior.')
+            recortados = []  # the IDs whose excerpt is recorded as the document has it (R1 of the Coruja on 588f9baa)
             if recortar:
                 antigas = {e['id'] for e in old['evidencias']} if old else set()
                 with pedido(novo=True):  # its own scope, as in the flow: nothing read here counts for the checks below
                     for evidence in data['evidencias']:
                         if evidence['id'] not in antigas:
-                            evidence['trecho'] = trecho_do_documento(root, caso, rodada, evidence)
+                            gravado = trecho_do_documento(root, caso, rodada, evidence)
+                            if gravado != evidence['trecho']:
+                                recortados.append(evidence['id'])
+                            evidence['trecho'] = gravado
             validar(root, caso, rodada, data, old)
             destination = dentro(base(run), f"revisoes/{data['revisao']}")
             if destination.exists():
@@ -995,9 +1027,14 @@ def _publicar(root, caso, rodada, data, recortar=True):
                     validar(root, caso, rodada, data, old)
                 criar_abaixo(run, destination.parent)
                 work.rename(destination)
+            # The receipt names the cut excerpts: the published revision, not the candidate, is the base of the next one (a
+            # candidate rebuilt from the old file is refused with 'Histórico alterado/removido: evidencias').
             return recibo(run, 'registrar', estado='publicado_sem_indice', caso_id=caso, rodada=rodada,
-                          revisao=data['revisao'], manifesto=manifest)
-        except (ValueError, OSError, KeyError, TypeError) as exc:
+                          revisao=data['revisao'], manifesto=manifest,
+                          **({'trechos_recortados': recortados} if recortar else {}))
+        # SQLite too (note of the Coruja on 588f9baa): a failure of the index in a check left no failure receipt. Its
+        # message names no path.
+        except (ValueError, OSError, KeyError, TypeError, sqlite3.Error) as exc:
             if isinstance(exc, RodadaAusente):
                 raise
             if not run.is_dir():  # deleted for good meanwhile: no failure receipt, which would need the round

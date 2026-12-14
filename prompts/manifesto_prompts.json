@@ -19,7 +19,7 @@
     },
     {
       "arquivo": "prompts/04_REVISAR_SUPORTE.md",
-      "sha256": "1f6af8bee0bfb11a088db30de85d7c07f17c415b905c342f07034f86e249c63f"
+      "sha256": "3f16ad35b4e0b5690602790c17bc3a135b59a57ebbcbbeed87d6a02f81b5d420"
     },
     {
       "arquivo": "prompts/05_SINTETIZAR.md",
@@ -32,7 +32,7 @@
   ],
   "fluxo_completo": {
     "arquivo": "prompts/FLUXO_COMPLETO.md",
-    "sha256": "e22e224ebb4f3095b87ffb2328da5d1eb83b8529a377a56893ca5d453ec7d487"
+    "sha256": "7aafe53874c92ada35d773cf13ed10af1bbe286d89d0a28fc403503d00a71370"
   },
   "mesa": {
     "arquivo": "prompts/MESA.md",

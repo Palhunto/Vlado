@@ -183,10 +183,12 @@ arquivo). O log tem uma linha por erro distinto, com as evidências que o tivera
     como espaço os separadores de espaço do Unicode (categoria Zs: espaço, U+00A0, U+1680, U+2000 a U+200A,
     U+202F, U+205F, U+3000) e tab, LF, tab vertical, quebra de página e CR; não contam os separadores de
     informação U+001C a U+001F, os de linha U+0085, U+2028 e U+2029 nem o U+200B:
-    `registros_achados.ESPACOS_DO_TRECHO`). Desde a citacao-trecho-original, o trecho de cada evidência nova
-    gravado na revisão, pela Mesa ou pelo `achados.py registrar`, é o texto do próprio documento, recortado das
-    linhas citadas, quando só conferia com os espaços normalizados; as saídas brutas da chamada (entrega e
-    registro da ferramenta) e os relatórios que o agente de chat escreve guardam o que o modelo escreveu;
+    `registros_achados.ESPACOS_DO_TRECHO`). Desde a citacao-trecho-original, o trecho de cada evidência textual
+    nova (indexada ou, desde a citacao-modo-chat, de leitura direta) gravado na revisão, pela Mesa ou pelo
+    `achados.py registrar`, é o texto do próprio documento, recortado das linhas citadas, quando só conferia com
+    os espaços normalizados (o recibo do `registrar` lista esses IDs em `trechos_recortados`); a evidência visual
+    guarda o trecho como veio. As saídas brutas da chamada (entrega e registro da ferramenta) e os relatórios que
+    o agente de chat escreve guardam o que o modelo escreveu;
   - `indice_divergente`: a passagem confere, mas a identidade do índice gravada na evidência é de outro índice;
   - `localizador_visual_invalido`: página, região ou célula que não existe ou não cabe no formato;
   - `outro`.

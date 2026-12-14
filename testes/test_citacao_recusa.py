@@ -13,6 +13,8 @@ citacao-trecho-original (R1 e N2 da Coruja sobre a5dfb896):
 Por cima (R1, R2, N1 e N2 da Coruja sobre 364a8666): o recorte só passa por cima das falhas que a checagem recusa sozinha
 (a da leitura deixa linha de log); o ``achados.py registrar`` também recorta (``publicar``); a lista é a categoria Zs mais
 os cinco controles de linha.
+citacao-modo-chat (R1, R2 e nota da Coruja sobre 588f9baa): o recibo do ``registrar`` lista os trechos recortados; a
+evidência de leitura direta também é recortada; uma falha do SQLite na publicação deixa recibo de falha.
 Dados sintéticos apenas; provedor simulado (sem API).
 """
 import json
@@ -439,16 +441,68 @@ class RegistrarDoAgenteDeChatTest(unittest.TestCase):
     def trechos(self, revisao):
         return [e['trecho'] for e in registros_achados.carregar(self.fx.root, 'alpha', 'R001', revisao)[0]['evidencias']]
 
+    def recibos(self):
+        return [json.loads(p.read_text(encoding='utf-8'))
+                for p in (self.fx.run() / 'saidas/achados/operacoes').glob('*.json')]
+
     def test_publicar_recorta_as_evidencias_novas(self):
-        registros_achados.publicar(self.fx.root, 'alpha', 'R001', self.data)
+        recibo = registros_achados.publicar(self.fx.root, 'alpha', 'R001', self.data)
         self.assertEqual(self.trechos('r1')[:2], ['A fonte declara valor 12.\nOutra versão', 'Outra versão declara valor 14.'])
+        self.assertEqual(recibo['trechos_recortados'], ['E001'])  # R1 sobre 588f9baa: o recibo avisa
+
+    def test_revisao_seguinte_parte_da_publicada_e_nao_do_candidato(self):
+        # O que o prompt 04 e o ACHADOS_IA.md dizem: o candidato antigo leva o trecho do modelo e é recusado.
+        recibo = registros_achados.publicar(self.fx.root, 'alpha', 'R001', self.data)
+        with self.assertRaisesRegex(ValueError, 'Histórico alterado/removido: evidencias'):
+            registros_achados.publicar(self.fx.root, 'alpha', 'R001', self.fx.sucessora(self.data, recibo, 'r2'))
+        publicada, _ = registros_achados.carregar(self.fx.root, 'alpha', 'R001', 'r1')
+        segunda = registros_achados.publicar(self.fx.root, 'alpha', 'R001', self.fx.sucessora(publicada, recibo, 'r2'))
+        self.assertEqual(segunda['trechos_recortados'], [])
+
+    def test_leitura_direta_tambem_recorta(self):
+        # R2 sobre 588f9baa: a checagem compara a leitura direta com os espaços normalizados; grava-se o do documento.
+        data = self.fx.dados(indexed=False)
+        self.assertEqual(data['evidencias'][0]['modo'], 'direta')
+        data['evidencias'][0]['trecho'] = 'valor 12.   Outra versão declara'
+        data['evidencias'][0]['localizador'].update(linha_inicio=1, linha_fim=2)
+        recibo = registros_achados.publicar(self.fx.root, 'alpha', 'R001', data)
+        self.assertEqual(recibo['trechos_recortados'], ['E001'])
+        self.assertEqual(self.trechos('r1')[0], 'valor 12.\nOutra versão declara')
+        # A leitura que a rodada recusa (ValueError) fica com o trecho como veio e uma linha de log sem texto.
+        evidencia = {**data['evidencias'][0], 'trecho': 'valor 12. Outra'}
+        with patch.object(registros_achados, '_arquivo', side_effect=ValueError('Fonte sintética divergente')), \
+                self.assertLogs('vlado.registros', 'WARNING') as logs:
+            self.assertEqual(registros_achados.trecho_do_documento(self.fx.root, 'alpha', 'R001', evidencia),
+                             'valor 12. Outra')
+        self.assertIn('E001', logs.output[0])
+        self.assertNotIn('valor', logs.output[0])
+        self.assertNotIn('sintética', logs.output[0])
+        # Fora de forma, ou com referência de índice numa leitura direta: a checagem recusa sozinha, sem linha.
+        with self.assertNoLogs('vlado.registros'):
+            for errada in ({**evidencia, 'indice': {'referencia': 'x'}}, {**evidencia, 'fonte_textual': 'entradas/outra.txt'}):
+                self.assertEqual(registros_achados.trecho_do_documento(self.fx.root, 'alpha', 'R001', errada),
+                                 'valor 12. Outra')
+        self.assertEqual(registros_achados.trecho_do_documento(self.fx.root, 'alpha', 'R001',
+                                                               {**evidencia, 'trecho': 'valor 12.'}), 'valor 12.')
+
+    def test_falha_do_sqlite_deixa_recibo_de_falha(self):
+        # Nota da Coruja sobre 588f9baa: já era assim (sem recibo); agora o recibo de falha fica, no recorte e na checagem.
+        import sqlite3
+        for recortar in (True, False):
+            with patch.object(registros_achados, 'ler_passagem', side_effect=sqlite3.OperationalError('disk I/O error')), \
+                    self.assertRaises(sqlite3.OperationalError):
+                registros_achados.publicar(self.fx.root, 'alpha', 'R001', self.data, recortar=recortar)
+        self.assertEqual([(r['estado'], r['erro']) for r in self.recibos()], [('falha', 'disk I/O error')] * 2)
+        self.assertEqual(registros_achados.listar(self.fx.root, 'alpha', 'R001')['revisoes'], [])
 
     def test_sem_recorte_e_so_nas_novas(self):
         recibo = registros_achados.publicar(self.fx.root, 'alpha', 'R001', self.data, recortar=False)
+        self.assertNotIn('trechos_recortados', recibo)  # a Mesa recorta antes e não pede o aviso
         self.assertEqual(self.trechos('r1')[0], 'A  fonte declara valor 12. Outra versão')  # como a Mesa a entrega
         # Na sucessora, E001 já está na revisão anterior: não é nova e fica como foi gravada.
-        registros_achados.publicar(self.fx.root, 'alpha', 'R001', self.fx.sucessora(self.data, recibo, 'r2'))
+        segunda = registros_achados.publicar(self.fx.root, 'alpha', 'R001', self.fx.sucessora(self.data, recibo, 'r2'))
         self.assertEqual(self.trechos('r2')[0], 'A  fonte declara valor 12. Outra versão')
+        self.assertEqual(segunda['trechos_recortados'], [])
 
     def test_recorte_que_falha_recusa_a_publicacao_com_recibo(self):
         with patch.object(registros_achados, 'ler_passagem', side_effect=OSError('disco sintético')), \
