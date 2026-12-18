@@ -1562,6 +1562,10 @@ window.VLADO_I18N_EN = {
     "Primeiro envio em leitura: acompanhe em Documentos": "First upload being read: follow it in Documents",
     "Primeiro envio em leitura": "First upload being read",
     "Acompanhar a leitura →": "Follow the reading →",
+    // A Perguntar da apuração cujo primeiro lote ainda está em leitura (codex.js: lendoPrimeiroEnvio)
+    "Esta apuração ainda está sendo criada: o primeiro envio está sendo lido. Você poderá perguntar quando a leitura terminar.": "This investigation is still being created: the first upload is being read. You will be able to ask when the reading finishes.",
+    "Acompanhar a leitura em Documentos": "Follow the reading in Documents",
+    "O primeiro envio ainda está sendo lido: os documentos aparecem aqui quando a leitura terminar.": "The first upload is still being read: the documents appear here when the reading finishes.",
     "Aguarde a leitura do primeiro envio: o recibo aparece em Documentos, e então você pode perguntar à IA.": "Wait for the first upload to be read: the receipt appears in Documents, and then you can ask the AI.",
     "Verificando o que falta…": "Checking what is left…",
     "Não foi possível montar o resumo agora.": "Could not build the summary right now.",

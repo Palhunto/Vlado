@@ -14,6 +14,7 @@
   const groups = new Map(), frozenInventories = new Map();
   const drafts = new Map();
   let draftContext = {caso:'', conversa:''}, trackingFailed = false, trackingPending = false;
+  let lendoPrimeiroEnvio = '';   // a apuração do topo cujo primeiro lote ainda está em leitura (o catálogo só a ganha quando ele é publicado); vazio quando não é o caso (catalogs)
   const draftKey = context => JSON.stringify([context.caso, context.conversa]);
   // Durable copy of the question in preparation (localStorage + server), see continuidade.js.
   let rascunhoPergunta = null;
@@ -35,14 +36,29 @@
     ler: () => ({pergunta: $('codex-pergunta').value}),
     aplicar: conteudo => { $('codex-pergunta').value = typeof conteudo.pergunta === 'string' ? conteudo.pergunta : ''; saveDraft(); }});
   window.addEventListener('custo-mudou', () => controls());
+  const FRASE_EM_LEITURA = 'Esta apuração ainda está sendo criada: o primeiro envio está sendo lido. Você poderá perguntar quando a leitura terminar.';
+  // O mesmo gesto da lista «Pendente» da Início (continuidade.js): o endereço da área, e o clique simples abre a Documentos sem recarregar, onde cada arquivo do primeiro envio aparece sendo lido.
+  function ligacaoParaDocumentos() {
+    const link = element('a', 'Acompanhar a leitura em Documentos');
+    link.href = window.enderecoAreaMesa ? window.enderecoAreaMesa('documentos') : '?area=documentos';
+    link.addEventListener('click', evento => {
+      if (evento.ctrlKey || evento.metaKey || evento.shiftKey || evento.altKey || evento.button) return;
+      evento.preventDefault(); showArea('documentos');
+    });
+    return link;
+  }
   function destination() {
     window.Custo?.atualizar($('codex-caso').value, conversation);   // a estimativa em reais: uma vez ao abrir a área e de novo quando a conversa muda
     const title = $('codex-caso').selectedOptions[0]?.textContent;
     const selected = [...$('codex-conversa').options].find(option => option.value === conversation);
     const chat = conversation ? selected?.dataset.titulo || selected?.textContent || conversation : '';
-    const message = draftContext.caso ? `Destino da pergunta: ${title || draftContext.caso} · ${chat || 'Nova conversa'}` : 'Escolha uma apuração para escrever a pergunta.';
+    // O primeiro lote da apuração do topo ainda está em leitura: ela ainda não recebe pergunta, e a frase diz por quê e onde acompanhar, em vez de «Escolha uma apuração».
+    const emLeitura = !draftContext.caso && !!lendoPrimeiroEnvio && lendoPrimeiroEnvio === window.contextoCaso?.();
+    const message = draftContext.caso ? `Destino da pergunta: ${title || draftContext.caso} · ${chat || 'Nova conversa'}`
+      : emLeitura ? FRASE_EM_LEITURA : 'Escolha uma apuração para escrever a pergunta.';
     if ($('codex-destino').dataset.mensagem === message) return;
     $('codex-destino').dataset.mensagem = message;
+    if (emLeitura) { $('codex-destino').replaceChildren(element('span', message + ' '), ligacaoParaDocumentos()); return; }
     if (!draftContext.caso) { $('codex-destino').textContent = message; return; }
     // Label and "New conversation" are chrome; case and conversation titles are data.
     const data = text => { const span = element('span', text); span.setAttribute('translate', 'no'); return span; };
@@ -369,6 +385,12 @@
       $('codex-conexao-tecnica').replaceChildren(Leitura.tecnicos(`Integração: ${data.versao || 'versão não informada'} · Provedor: ${provider} · Modelo configurado: ${data.modelo || 'não informado'}`));
     } catch (error) { $('codex-conta').textContent = 'API indisponível.'; fail(error.message); }
   }
+  // O inventário da apuração nova com o primeiro lote ainda na leitura responde 200 com `estado: em_cadastro` e sem documentos; qualquer outra resposta, recusa ou falha deixa a tela como estava.
+  async function primeiroEnvioEmLeitura(caso) {
+    if (guest() || (window.Sessao?.pode && !window.Sessao.pode('inventario'))) return false;   // sem acesso ao inventário: não pergunta
+    try { return (await api('inventario', {caso}))?.estado === 'em_cadastro'; } catch { return false; }
+  }
+  const TEXTO_DOCUMENTOS_EM_LEITURA = 'O primeiro envio ainda está sendo lido: os documentos aparecem aqui quando a leitura terminar.';
   async function catalogs() {
     const version = ++catalogVersion;
     try {
@@ -376,13 +398,22 @@
       const data = await response.json();
       if (!response.ok) throw new Error(data.erro || 'Falha ao listar casos.');
       if (version !== catalogVersion) return;
-      const selected = window.contextoCaso?.() ?? $('codex-caso').value;
+      const selected = window.contextoCaso?.() ?? $('codex-caso').value, noCatalogo = data.casos.some(c => c.id === selected);
+      // A apuração escolhida no topo que o catálogo ainda não tem pode ser a nova, com o primeiro lote em leitura: ainda não recebe pergunta, e a tela diz isso (e onde acompanhar)
+      // em vez de «Escolha uma apuração». A pergunta ao servidor vem ANTES de redesenhar, para a frase de «escolha» não piscar.
+      const eraLeitura = !!lendoPrimeiroEnvio && lendoPrimeiroEnvio === selected;
+      const lendo = selected && !noCatalogo && await primeiroEnvioEmLeitura(selected);
+      if (version !== catalogVersion) return;
+      lendoPrimeiroEnvio = lendo ? selected : '';
       $('codex-caso').replaceChildren(new Option('Selecione um caso', ''),
         ...data.casos.map(c => new Option(c.titulo, c.id)));
-      if (data.casos.some(c => c.id === selected)) $('codex-caso').value = selected;
+      if (noCatalogo) $('codex-caso').value = selected;
       else if (selected) clear();
+      if (lendo) $('codex-inventario').textContent = TEXTO_DOCUMENTOS_EM_LEITURA;
       heading();
       controls();
+      // O lote foi publicado e a apuração entrou no catálogo: escolher o valor aqui não dispara o «change» da lista, então a escolha vale como se a pessoa a tivesse feito (destino, conversas e documentos).
+      if (noCatalogo && eraLeitura) { clear(); await conversations(); }
     } catch (error) { if (version === catalogVersion) fail(error.message); }
   }
   // An option holds plain text: the conversation title (data) and its state, written in the interface language.
@@ -404,7 +435,7 @@
     if (!caseId) {
       conversationList = [];
       $('codex-conversa').replaceChildren(new Option('Nova conversa', ''));
-      $('codex-inventario').textContent = 'Escolha uma apuração para conferir seus documentos.';
+      $('codex-inventario').textContent = lendoPrimeiroEnvio && lendoPrimeiroEnvio === window.contextoCaso?.() ? TEXTO_DOCUMENTOS_EM_LEITURA : 'Escolha uma apuração para conferir seus documentos.';
       return;
     }
     try {
@@ -714,6 +745,8 @@
     } catch (error) { fail(error.message); }
   });
   $('codex-atualizar').addEventListener('click', async () => { await catalogs(); await conversations(); });
+  // O primeiro lote foi publicado (o catálogo ganhou a apuração): a Perguntar que dizia «em leitura» passa a aceitar a pergunta, sem a pessoa sair da tela.
+  window.addEventListener('catalogo-carregado', () => { if (lendoPrimeiroEnvio) catalogs(); });
   $('codex-caso').addEventListener('change', async () => { clear(); await conversations(); });
   $('codex-nova').addEventListener('click', () => { clear(); $('codex-conversa').value = ''; });
   $('codex-conversa').addEventListener('change', () => {
