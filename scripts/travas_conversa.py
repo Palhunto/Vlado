@@ -318,6 +318,7 @@ CARACTERES_DOS_NOMES = 700
 # What is read of a name or of the title before it is cleaned (_lido): with 400, a protected name (up to 255 characters) that
 # touches the CARACTERES_POR_NOME that go fits whole in what is read, and is found.
 CARACTERES_LIDOS = 400
+CARACTERES_BRUTOS = 16000  # the raw characters cleaned to find them (_lido): the question's own cap, ~2 ms
 _CASO = re.compile(r'[a-z0-9][a-z0-9_-]{0,63}')
 # The words that put a name before the others (contexto_do_classificador): runs of letters or of digits, without accents or
 # case («form720» gives form and 720), of 3 characters or more; common Portuguese and English words, file extensions and runs
@@ -354,16 +355,28 @@ def _uma_linha(texto) -> str:
     return ' '.join(texto.split())
 
 
-def _lido(texto):
-    """O começo de ``texto`` que se lê (``CARACTERES_LIDOS``): o título não tem teto de tamanho, e passava inteiro pela limpeza e
-    pelo ``FRASES_DA_PORTA`` a cada pergunta (B1 da Lince na 253ce31b: 64 mil caracteres de «ignor» paravam a Mesa 4 s)."""
-    return texto[:CARACTERES_LIDOS] if isinstance(texto, str) else texto
+def _lido(texto) -> str:
+    """Os primeiros ``CARACTERES_LIDOS`` caracteres de ``texto`` já limpo (``_uma_linha``), com trabalho limitado: o título não tem
+    teto de tamanho, e passava inteiro pela limpeza e pelo ``FRASES_DA_PORTA`` a cada pergunta (B1 da Lince na 253ce31b: 64 mil
+    caracteres de «ignor» paravam a Mesa 4 s).
+
+    Limpa e depois corta, nunca o contrário (B1 da Lince na 385962de): cortado antes, um enchimento que a limpeza junta ou tira
+    (espaços, quebras, ``<`` ``>``, largura zero, controle) empurrava o fim de um nome protegido para fora do que se lê, e o
+    começo dele ia ao classificador. Só se limpam os primeiros ``CARACTERES_BRUTOS``; o que sai deles limpo é o começo exato do
+    texto inteiro limpo. Se o texto continua e a janela não deu ``CARACTERES_LIDOS`` limpos, não se sabe o que vem depois do
+    enchimento sem ler tudo: vazio, e nada dele vai (falha fechada)."""
+    if not isinstance(texto, str):
+        return ''
+    limpo = _uma_linha(texto[:CARACTERES_BRUTOS])
+    if len(texto) > CARACTERES_BRUTOS and len(limpo) < CARACTERES_LIDOS:
+        return ''
+    return limpo[:CARACTERES_LIDOS]
 
 
 def _dado_curto(texto) -> str:
     """Um nome ou o título como vão ao classificador: numa linha, com até ``CARACTERES_POR_NOME`` caracteres; vazio se não
     sobra nada ou se traz frase típica de injeção (``FRASES_DA_PORTA``), que não serve de pista e não vai."""
-    texto = _uma_linha(_lido(texto))
+    texto = _lido(texto)
     if not texto or FRASES_DA_PORTA.search(texto):
         return ''
     return texto if len(texto) <= CARACTERES_POR_NOME else texto[:CARACTERES_POR_NOME - 1].rstrip() + '…'
@@ -415,10 +428,13 @@ def contexto_do_classificador(root, caso, pergunta=None):
     def nomes_de(doc):  # the name received and the file's name, as fonte_protegida hides them
         arquivo = str(doc.get('arquivo') or '').replace('\\', '/').rsplit('/', 1)[-1]
         return [n for n in (doc.get('nome_recebido'), arquivo) if isinstance(n, str) and n]
-    proibidos = {_uma_linha(n).casefold() for d in documentos if protegido(d) for n in nomes_de(d)} - {''}
+    # Each protected name by its first CARACTERES_LIDOS - CARACTERES_POR_NOME characters (Lince on 385962de): one that starts in
+    # the characters that go is found whole in what is read, also a name longer than that (only by a manifest written by hand).
+    proibidos = {_uma_linha(n).casefold()[:CARACTERES_LIDOS - CARACTERES_POR_NOME]
+                 for d in documentos if protegido(d) for n in nomes_de(d)} - {''}
 
     def livre(texto):
-        texto = _uma_linha(_lido(texto)).casefold()
+        texto = _lido(texto).casefold()
         return not any(p in texto for p in proibidos)
     nomes = [n for d in documentos if not protegido(d) for n in nomes_de(d)[:1] if livre(n)]
     da_pergunta = _palavras(pergunta)

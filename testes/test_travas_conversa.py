@@ -1573,6 +1573,40 @@ class ContextoDoClassificadorTest(Temporaria):
             contexto = travas.contexto_do_classificador(self.root, caso)
         self.assertEqual((contexto['titulo'], contexto['nomes']), ('', ['publico.pdf']))
 
+    def test_enchimento_antes_ou_dentro_do_nome_protegido_nao_deixa_passar_o_comeco_dele(self):
+        # B1 da Lince na 385962de: cortado em 400 ANTES de juntar os espaços, o nome protegido que começa nos 400 e termina depois
+        # deles não era achado, e o começo dele ia ao classificador. Os casos da tabela dela e os enchimentos que a limpeza tira ou
+        # troca por espaço depois do corte (<, largura zero, controle).
+        import random
+        nome = 'Maria Aparecida Sintetica depoimento.pdf'
+        largo = ' '.join(p + ' ' * 120 for p in nome.split())
+        casos = {'título «Entrevistas» + 370 espaços': ('Entrevistas' + ' ' * 370 + nome, None),
+                 'título com 380 quebras': ('Entrevistas' + '\n' * 380 + nome, None),
+                 'título «Sobre » + nome com espaços largos': ('Sobre ' + largo, None),
+                 'nome «Anexo» + 370 espaços': (None, 'Anexo' + ' ' * 370 + nome),
+                 'nome «Anexo » + nome largo': (None, 'Anexo ' + largo)}
+        for enchimento in ('<', '>', '\u200b', '\x07', '\u2028'):
+            casos[f'título com {enchimento!r} x 370'] = ('Entrevistas' + enchimento * 370 + nome, None)
+            casos[f'nome com {enchimento!r} x 370'] = (None, 'Anexo' + enchimento * 370 + nome)
+        for rotulo, (titulo, outro) in casos.items():
+            with self.subTest(rotulo):
+                documentos = [{'id': 'D001', 'nome_recebido': nome, 'arquivo': 'D001.pdf'},
+                              {'id': 'D002', 'nome_recebido': outro or 'publico.pdf', 'arquivo': 'D002.pdf'}]
+                caso = self.apuracao(documentos, titulo=titulo or 'Entrevistas', caso='enchida')
+                with patch('fonte_protegida.protegidos', return_value={'D001'}):
+                    contexto = travas.contexto_do_classificador(self.root, caso)
+                texto = json.dumps(contexto, ensure_ascii=False).casefold()
+                self.assertNotIn('maria', texto, contexto)
+        # O que se lê é o começo exato do texto inteiro limpo, em textos sorteados com espaços, quebras, < >, largura zero e controle.
+        sorteio = random.Random(18122026)
+        for _ in range(3000):
+            texto = ''.join(sorteio.choice('ab \n\t<>\u200b\x07é') for _ in range(sorteio.randrange(0, 1200)))
+            self.assertEqual(travas._lido(texto), travas._uma_linha(texto)[:travas.CARACTERES_LIDOS], repr(texto[:60]))
+        # Enchimento além da janela bruta: não se sabe o que vem depois sem ler tudo, e nada vai (falha fechada); um título longo de
+        # texto comum segue indo, cortado.
+        self.assertEqual(travas._lido('<' * (travas.CARACTERES_BRUTOS + 1) + nome), '')
+        self.assertEqual(travas._dado_curto('Relatorio anual ' * 5000), ('Relatorio anual ' * 6)[:79] + '…')
+
     def test_o_contexto_que_chega_pela_chamada_e_refeito_com_os_tetos(self):
         bruto = {'titulo': 'x' * 500, 'nomes': ['a' * 300] * 3 + [None, 7, {'n': 1}, ''] + [f'n{i}.pdf' for i in range(500)], 'omitidos': -3}
         linhas = bloco_dos_documentos(travas.texto_do_classificador('P?', False, bruto))[1]
