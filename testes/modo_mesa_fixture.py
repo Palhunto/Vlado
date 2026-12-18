@@ -36,7 +36,8 @@ TROCAS_DA_1_7_0 = (('"acao":"manter|corrigir|retirar|pendencia","evidencias_adic
                    ('em evidencias_adicionais do item do achado (nunca no primeiro nível nem em correcao), no mesmo formato',
                     'em evidencias_adicionais, no mesmo formato'),
                    ('nos trechos do achado (numeros_por_achado, nos dados, traz os de cada achado sustentado ou parcial como estão '
-                    'escritos: copie a grafia); um valor', 'nos trechos do achado; um valor'),
+                    'escritos: copie a grafia; os de em_contradicao e em_contexto são de trechos que contrariam o achado ou só o '
+                    'situam, não o valor dele, e a frase que os usa diz de quem são); um valor', 'nos trechos do achado; um valor'),
                    ('"resultados":[{"n":1,"classe":"relevante|irrelevante|ja_usado"}]}], com um item para cada um dos 20 primeiros '
                     'resultados que essa consulta devolveu, na ordem devolvida (todos, se forem menos), pelo n que a busca deu a '
                     'cada um, sem copiar a referência.',
