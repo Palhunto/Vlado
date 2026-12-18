@@ -90,8 +90,10 @@ def contexto(root, case, rodada=None):
         manifest_path = dentro(run, 'entradas/' + config['manifesto_ativo'])
         snapshot = sha256(run / 'snapshot.json')
     else:
+        from cadastrar_documentos import ler_manifesto  # deferred: only this branch reads the live manifest
         manifest_path = dentro(root, f'casos/{case}/manifesto.json')
-        manifest = ler_json(manifest_path)
+        # The folder of a new case exists a moment before its manifest (publicar): EmCadastro there, not a FileNotFoundError.
+        manifest = ler_manifesto(root, case)
         snapshot = None
     if manifest.get('caso_id') != case or not isinstance(manifest.get('documentos'), list):
         raise ValueError('Manifesto documental inválido para o caderno.')

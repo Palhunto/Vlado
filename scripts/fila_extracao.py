@@ -382,6 +382,14 @@ def pendentes(root, caso=None) -> list:
             if estado.get('estado') in PENDENTES and (caso is None or pedido.get('caso') == caso)]
 
 
+def criacao_pendente(root, caso):
+    """The plan of the batch that creates ``caso`` (the first one, ``novo``) while it is still in the queue, or None. Until it is
+    published the case has no manifest (``cadastrar_documentos.publicar`` writes it, then the batch leaves the queue): the reads of
+    the case answer "em cadastro" meanwhile (``cadastrar_documentos.ler_manifesto``)."""
+    return next((pedido for _, pedido, estado in lotes(root)
+                 if estado.get('estado') in PENDENTES and pedido.get('caso') == caso and pedido.get('novo') is True), None)
+
+
 def estado_publico(pedido, estado) -> dict:
     """The state as the contract above says (no paths of the server)."""
     campos = ('indice', 'nome', 'bytes', 'estado', 'etapa', 'pagina', 'paginas', 'extracao', 'tentativas', 'motivo')
