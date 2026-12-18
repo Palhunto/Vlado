@@ -632,7 +632,8 @@ class MesmoTrechoComoContextoTest(unittest.TestCase):
     """R2 da Agulha: o trecho já vinculado ao achado como contexto, anexado de novo como suporte, passava na conferência do
     papel suporte. A recusa compara a referência lida e o trecho, com os espaços normalizados (ou a região da imagem), dos
     vínculos da mesma versão do mesmo achado; só a evidência de suporte anexada agora (novas) conta. R1 da Agulha sobre
-    e8c7f03c: um pedaço do trecho de contexto (um caractere a menos passava) também é recusado."""
+    e8c7f03c: quase todo o trecho de contexto (um caractere a menos passava) também é recusado; pela decisão do Maestro,
+    a partir de QUASE_TODO_O_CONTEXTO (80%) dele. A frase que sustenta, dentro de uma página de contexto, passa."""
     REFS = {'E001': 'R1', 'E002': 'R1', 'E003': 'R1'}
 
     def dados(self, *evidencias):
@@ -659,18 +660,33 @@ class MesmoTrechoComoContextoTest(unittest.TestCase):
     def test_outro_trecho_contradicao_e_imagem(self):
         mesmo = fluxo_codex.mesmo_trecho_como_contexto
         contexto = 'Valor global: R$ 8.750.000,00.'
-        for pedaco in ('Valor global:', contexto[:-1], contexto[1:], ' R$  8.750.000,00 '):
+        for pedaco in (contexto[:-1], contexto[1:], '  Valor  global: R$ 8.750.000,00. '):
             with self.subTest(pedaco=pedaco):
                 pedacos = self.dados(('contexto', contexto, ''), ('suporte', pedaco, ''))
                 self.assertTrue(mesmo(pedacos, 'A001', 1, self.REFS, {'E002'}))
-        # O trecho que vai além do de contexto (o contém e traz mais) é outro trecho, e o que só cruza com ele também.
-        for outro in (contexto + ' Pago em 2024.', 'Pago em 2024. Valor global:', ''):
+        # O pedaço menor que quase todo, o trecho que vai além do de contexto (o contém e traz mais) e o que só cruza com
+        # ele são outros trechos.
+        for outro in ('Valor global:', 'R$ 8.750.000,00', contexto + ' Pago em 2024.', 'Pago em 2024. Valor global:', ''):
             with self.subTest(outro=outro):
                 outros = self.dados(('contexto', contexto, ''), ('suporte', outro, ''))
                 self.assertFalse(mesmo(outros, 'A001', 1, self.REFS, {'E002'}))
         contradicao = self.dados(('contradicao', 'Valor global: R$ 8.750.000,00.', ''),
                                  ('suporte', 'Valor global: R$ 8.750.000,00.', ''))
         self.assertFalse(mesmo(contradicao, 'A001', 1, self.REFS, {'E001', 'E002'}))  # não é esta recusa
+        # Decisão do Maestro: a página inteira de contexto e uma linha dela como suporte passa; a página menos 1 caractere,
+        # não. O limite é de 80% do tamanho com os espaços normalizados.
+        self.assertEqual(fluxo_codex.QUASE_TODO_O_CONTEXTO, 80)
+        linhas = [f'Linha {n} da ata: o conselho aprovou o item {n} da pauta, com o valor de R$ {n}.000,00.' for n in range(1, 11)]
+        pagina = '\n'.join(linhas)
+        for suporte, recusado in ((linhas[4], False), (pagina[:-1], True), (pagina, True)):
+            with self.subTest(suporte=suporte[:30], tamanho=len(suporte)):
+                dados = self.dados(('contexto', pagina, ''), ('suporte', suporte, ''))
+                self.assertEqual(mesmo(dados, 'A001', 1, self.REFS, {'E002'}), recusado)
+        cem = 'x' * 100
+        for tamanho, recusado in ((80, True), (79, False)):
+            with self.subTest(tamanho=tamanho):
+                self.assertEqual(mesmo(self.dados(('contexto', cem, ''), ('suporte', 'x' * tamanho, '')), 'A001', 1,
+                                       self.REFS, {'E002'}), recusado)
         imagem = self.dados(('contexto', None, 'Tabela da página 3'), ('suporte', None, 'Tabela da página 3'),
                             ('suporte', None, 'Assinatura da página 4'))
         self.assertTrue(mesmo(imagem, 'A001', 1, self.REFS, {'E002'}))
