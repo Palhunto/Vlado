@@ -152,7 +152,10 @@ class TempoDaEtapaTest(unittest.TestCase):
         self.assertTrue([linha for linha in registro.output if 'tentativa 1 da etapa inventario passou do tempo (parado)' in linha])
 
     def test_entrega_aceita_no_turno_cortado_pelo_tempo_segue_sem_segunda_tentativa(self):
-        with patch.object(codex_apuracao, 'PRAZO_ETAPA', 0.6), patch.object(codex_apuracao, 'PRAZO_ETAPA_TOTAL', 60), \
+        # The short clock only once the stage is accepted (intermittent found by the Coruja, 18/12). With 0.6 s from the
+        # start, a busy machine took longer than that between two calls of the delivery (0.09-0.34 s on a quiet one): the
+        # first attempt was cut before the guardar, and the question ended at the second (tempo_etapa).
+        with patch.object(codex_apuracao, 'PRAZO_ETAPA', 60), patch.object(codex_apuracao, 'PRAZO_ETAPA_TOTAL', 60), \
                 self.assertLogs('vlado.conversas', 'WARNING'):
             identifier = self.start()
             ctx = self.manager.contexts[identifier]
@@ -161,8 +164,11 @@ class TempoDaEtapaTest(unittest.TestCase):
             self.tool(identifier, {'acao': 'guardar', 'etapa': 'inventario', 'texto': texto})
             # The turn never ends by itself: the time cuts it, the delivery stands, and the next stage starts at its first
             # attempt, with no word of the time to the model nor to the screen.
-            self.wait_stage(identifier, 'plano')
+            codex_apuracao.PRAZO_ETAPA = 0.6  # the patch restores the value
+            esperar(lambda: self.chamadas('turn/interrupt'), 15)
+            # Back to 60 at the cut, before the next stage's turn starts: a slow wait for it never cuts that turn too.
             codex_apuracao.PRAZO_ETAPA = 60
+            self.wait_stage(identifier, 'plano')
             self.assertEqual([p['turnId'] for p in self.chamadas('turn/interrupt')], ['turn-1'])
             self.assertEqual(ctx['meta']['estado'], 'executando')
             self.assertNotIn(TEMPO_DA_TENTATIVA, self.pedido())
