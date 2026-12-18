@@ -57,7 +57,7 @@ test('a linha de Perguntar diz o provedor e o modelo salvos, e em inglês', asyn
 
 test('a linha da conexão diz de onde vem a chave em uso, e Configurações não mostra «termina em null» para a chave do serviço', async () => {
   const conectado = {autenticado: true, provedor: 'anthropic', modelo: 'claude-sonnet-5-5', versao: '1'};
-  for (const [origem, fim] of [['ambiente', ' · chave do ambiente do servidor'], ['salva', ' · chave salva na Mesa'], ['redacao', ' · chave da redação'],
+  for (const [origem, fim] of [['ambiente', ' · chave do ambiente do servidor'], ['salva', ' · chave salva na Mesa'], ['servidor', ' · chave do servidor'], ['redacao', ' · chave da redação'],
     ['servico', ' · chave do serviço'], [null, ''], [undefined, ''], ['<b>outra</b>', '']]) {
     const mesa = await abrirPerguntar(await abrir('piloto', 'reporter', {capacidades: true, status: {...conectado, origem_chave: origem}}));
     assert.equal(mesa.$('codex-conta').textContent, `Conectado à API · Anthropic · claude-sonnet-5-5${fim}`, String(origem));
@@ -77,6 +77,9 @@ test('a linha da conexão diz de onde vem a chave em uso, e Configurações não
   assert.ok(doServico.$('ia-remover').hidden, 'nada a remover: a chave não é da redação');
   const propria = await abrir('piloto', 'dono', {capacidades: true, ia: chaves('redacao', 'ALFA')});
   assert.equal(propria.$('ia-chave-estado').textContent, 'Chave salva · termina em ALFA');
+  assert.equal(propria.$('ia-remover').hidden, false, 'a chave própria da redação pode ser removida pela Mesa');
+  const doAmbiente = await abrir('local-contas', 'dono', {capacidades: true, ia: chaves('ambiente', 'QRST')});
+  assert.ok(doAmbiente.$('ia-remover').hidden, 'a do ambiente não se remove pela Mesa');
 });
 
 test('modo local: o botão Configurações existe, sem perfil, Sair nem abas; abre a página e fica com aria-pressed', async () => {

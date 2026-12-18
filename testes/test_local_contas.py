@@ -339,6 +339,35 @@ class SessaoLocalTest(LocalContasHttp):
         dados = json.loads(self.request('GET', '/api/catalogo', headers={'Cookie': ana[0].split(';')[0]})[2])
         self.assertEqual([c['id'] for c in dados['casos']], ['alpha'])
 
+    def test_a_linha_da_conexao_so_diz_ao_dono_como_a_chave_e_guardada(self):
+        """R1 of the Coruja on rotulo-chave: saved from the Mesa or from the environment is for the dono, as in
+        `ia-config`; the other accounts read that the key is the server's, and nobody reads anything of the key."""
+        import segredos
+        salva, do_ambiente = 'sk-sintetica-salva-pela-mesa-0000SALV', 'sk-sintetica-do-ambiente-000000AMBI'
+        env = patch.dict(os.environ, {'VLADO_SEGREDOS': '', 'ANTHROPIC_API_KEY': '', 'OPENAI_API_KEY': ''})
+        env.start()
+        self.addCleanup(env.stop)
+        segredos.salvar_chave(self.root, 'anthropic', salva)
+        _, token = acesso.criar_conta(self.root, 'Ana', 'ana', casos=['alpha'], cota_diaria=3)
+        self.assertEqual(self.publico('ativar', {'token': token, 'senha': SENHA})[0], 200)
+        dono, ana = self.entrar(), self.entrar('ana')
+
+        def origem(sessao):
+            cookie, csrf = sessao
+            status, _, bruto = self.request('POST', '/api/codex-status', '{}', {
+                'Content-Type': 'application/json', 'Cookie': cookie.split(';')[0], 'X-Session-Token': csrf, 'Origin': self.origem})
+            self.assertEqual(status, 200, bruto[:200])
+            texto = bruto.decode('utf-8')
+            for parte in (salva, 'SALV', do_ambiente, 'AMBI'):
+                self.assertNotIn(parte, texto)
+            return json.loads(texto)['origem_chave'], texto
+
+        self.assertEqual((origem(dono)[0], origem(ana)[0]), ('salva', 'servidor'))
+        self.assertNotIn('salva', origem(ana)[1])
+        with patch.dict(os.environ, {'ANTHROPIC_API_KEY': do_ambiente}):
+            self.assertEqual((origem(dono)[0], origem(ana)[0]), ('ambiente', 'servidor'))
+            self.assertNotIn('ambiente', origem(ana)[1])
+
     def test_admin_pode_encerrar_o_servico_local(self):
         # The gate decides (contrato de contas, 4.1 and 5.5): in the local mode with accounts the dono may
         # end the service, the guest may not; the hosted service is ended by nobody.

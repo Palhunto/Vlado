@@ -328,6 +328,26 @@ class CelulasTest(cenario.DuasRedacoes):
                 'openai': {'configurada': True, 'origem': 'redacao', 'final': 'wxyz'}}, operacao)
             self.assertEqual(autorizacao.filtrar(self.root, 'local', principal, operacao, resposta), resposta)
 
+    def test_como_a_instalacao_guarda_a_chave_so_o_dono_le(self):
+        # R1 of the Coruja on rotulo-chave: `codex-status` reaches every role, and where the key is kept (environment
+        # or saved from the Mesa) is what `ia-config` tells the dono alone. The others read 'servidor'.
+        for origem in ('ambiente', 'salva'):
+            resposta = {'autenticado': True, 'provedor': 'anthropic', 'origem_chave': origem}
+            for papel in autorizacao.PAPEIS:
+                principal = {'papel': papel, 'casos': []}
+                visto = autorizacao.filtrar(self.root, 'local-contas', principal, 'codex-status', resposta)
+                self.assertEqual(visto, {**resposta, 'origem_chave': origem if papel == 'dono' else 'servidor'}, (origem, papel))
+                # In the hosted service nobody is told, the dono included: the second lock behind the manager's answer.
+                self.assertEqual(autorizacao.filtrar(self.root, 'piloto', principal, 'codex-status', resposta)['origem_chave'],
+                                 'servico', (origem, papel))
+                self.assertEqual(autorizacao.filtrar(self.root, 'local', principal, 'codex-status', resposta), resposta)
+        for origem in ('redacao', 'servico', None):  # nothing of the installation in these: they pass as they are
+            resposta = {'autenticado': origem is not None, 'origem_chave': origem}
+            for papel in autorizacao.PAPEIS:
+                for modo in ('local-contas', 'piloto'):
+                    self.assertEqual(autorizacao.filtrar(self.root, modo, {'papel': papel, 'casos': []}, 'codex-status', resposta),
+                                     resposta, (origem, papel, modo))
+
     def test_remover_o_fator_e_negado_onde_ele_e_obrigatorio_e_so_ali(self):
         antes = self.retrato()
         for papel in autorizacao.PAPEIS:

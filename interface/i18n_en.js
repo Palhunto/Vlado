@@ -2937,6 +2937,7 @@ window.VLADO_I18N_EN = {
     ["^Página do PDF (.+)$", "PDF page $1"],
     ["^Conectado à API · (.+) · (.+) · chave do ambiente do servidor$", "Connected to API · $1 · $2 · key from the server environment"],
     ["^Conectado à API · (.+) · (.+) · chave salva na Mesa$", "Connected to API · $1 · $2 · key saved in the Mesa"],
+    ["^Conectado à API · (.+) · (.+) · chave do servidor$", "Connected to API · $1 · $2 · the server’s key"],
     ["^Conectado à API · (.+) · (.+) · chave da redação$", "Connected to API · $1 · $2 · the newsroom’s key"],
     ["^Conectado à API · (.+) · (.+) · chave do serviço$", "Connected to API · $1 · $2 · the service’s key"],
     ["^Conectado à API · (.+) · (.+)$", "Connected to API · $1 · $2"],

@@ -850,7 +850,8 @@ class Conversas:
         ``origem_chave`` says where that key comes from and nothing of the key: 'redacao' (the newsroom's own),
         'servico' (in piloto, the service's: how the operator keeps it is not told, as in ``ia-config``), 'ambiente' or
         'salva' (elsewhere: the server's environment, or the key saved from the Mesa), None without a key or when the
-        origin cannot be read."""
+        origin cannot be read. Where there are accounts only the dono keeps 'ambiente' and 'salva': the gate hands
+        the other roles 'servidor' (``autorizacao.filtrar``)."""
         estado = self.status(self._redacao_da_chave(conta))
         origem = None
         if estado['autenticado']:

@@ -18,7 +18,8 @@
       // No serviço hospedado, a redação sem chave própria só fica sabendo que o serviço tem uma (origem 'servico', sem o final): antes saía «Chave salva · termina em null».
       : chave.origem === 'servico' ? 'A redação não tem chave própria: as perguntas usam a chave do serviço.'
       : `Chave salva · termina em ${chave.final}`;
-    $('ia-remover').hidden = !(chave.configurada && chave.origem === 'salva');
+    // Remove-se a chave que a Mesa gravou: a salva da instalação ou, no serviço hospedado, a própria da redação (origem 'redacao'; o servidor já aceitava e o botão não aparecia).
+    $('ia-remover').hidden = !(chave.configurada && ['salva', 'redacao'].includes(chave.origem));
   }
   // Em Perguntar > Conexão e opções fica só a linha que diz o que está em uso (o formulário mora em Configurações): provedor e modelo, ou o modelo padrão.
   function resumir() {
