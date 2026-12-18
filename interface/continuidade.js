@@ -485,9 +485,16 @@ window.Rascunhos = (() => {
     }
     // Forget the target without discarding (the next abrir() reads it again).
     function soltar() { despedir(); parar(); fecharOferta(); mostrar(''); aviso.hidden = true; avisou = false; limparNotas(); atual = null; versao = 0; ultimo = null; alheio = false; despedida = null; ++sequencia; }
+    // Would leaving the page lose what is on the screen? Not when this browser's own copy already holds exactly that text: each keystroke writes it there, and leaving the page sends it to the server.
+    // Yes while a choice between two drafts is open (nothing is written meanwhile), for text that looks like a key (never kept), and with no storage or no account known yet.
+    function guardado() {
+      if (!atual || decidir) return false;
+      const local = lerLocal(atual);
+      return !!local && igual(local.conteudo, ler());
+    }
     origem.addEventListener('input', mudou);
     origem.addEventListener('change', mudou);
-    controle = {abrir, concluir, soltar, enviar, despedir, parar, outraAba, fechou, estado: () => ({alvo: atual, versao, pendente: !!timer, semRede, decidir})};
+    controle = {abrir, concluir, soltar, enviar, despedir, parar, outraAba, fechou, guardado, estado: () => ({alvo: atual, versao, pendente: !!timer, semRede, decidir})};
     controles.add(controle);
     return controle;
   }

@@ -17,11 +17,13 @@
   const draftKey = context => JSON.stringify([context.caso, context.conversa]);
   // Durable copy of the question in preparation (localStorage + server), see continuidade.js.
   let rascunhoPergunta = null;
+  // Drafts whose text this browser did NOT keep (a key-like text, a choice between two copies still open, no storage): only these make leaving the page ask first.
+  const semCopia = new Set();
   function saveDraft() {
     if (!draftContext.caso) return;
-    const text = $('codex-pergunta').value;
-    if (text) drafts.set(draftKey(draftContext), text);
-    else drafts.delete(draftKey(draftContext));
+    const text = $('codex-pergunta').value, key = draftKey(draftContext);
+    if (text) { drafts.set(key, text); if (rascunhoPergunta?.guardado?.()) semCopia.delete(key); else semCopia.add(key); }
+    else { drafts.delete(key); semCopia.delete(key); }
   }
   function switchDraft(caso, conversa) {
     saveDraft();
@@ -838,9 +840,13 @@
     finally { submitting = false; conferindo = false; controls(); }
   }
   $('codex-pergunta').addEventListener('input', saveDraft);
+  // O aviso do navegador é para o texto que se perderia. O rascunho que o navegador já guardou volta na próxima abertura da pergunta (com a oferta de restaurá-lo): perguntar
+  // «Sair do site?» por ele só atrapalha, e numa automação (ou num clique distraído) cancela a abertura do endereço de outra apuração ou o recarregar, deixando a página, e a pergunta, na apuração anterior.
+  // Sem o módulo dos rascunhos (continuidade.js) nada é guardado: o aviso fica para qualquer texto.
   window.addEventListener('beforeunload', event => {
     saveDraft();
-    if ([...drafts.values()].some(text => text.trim())) { event.preventDefault(); event.returnValue = ''; }
+    if (![...drafts].some(([key, text]) => text.trim() && (!rascunhoPergunta || semCopia.has(key)))) return;
+    event.preventDefault(); event.returnValue = '';
   });
   window.addEventListener('codex-abrir', async () => { await catalogs(); await status(); });
   // Locator words follow the interface language; rebuild source titles and citations on a switch.

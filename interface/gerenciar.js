@@ -74,8 +74,22 @@
   function trashTitle(item) {
     return item.tipo === 'rodada' ? `Rodada ${parseInt(item.rodada.slice(1), 10)}` : `${labels[item.tipo]} · ${item.titulo}`;
   }
+  // Todas as apurações da conta, à vista: a tela não depende de já haver uma escolhida no topo (sem ela só aparecia o título e a lixeira, como se a conta não tivesse apuração; campanha de testes
+  // reais, 18/12). «Escolher» é o gesto do seletor do topo, com as mesmas recusas (um envio ou uma conversa em andamento); a escolhida abre logo abaixo, com as conversas e as análises dela.
+  function renderCases(current) {
+    const list = $('gerenciar-apuracoes');
+    list.replaceChildren();
+    for (const c of data.casos) {
+      const here = c.id === current;
+      const line = row(c.titulo, Leitura.quantidade((c.rodadas || []).length, 'rodada'), here ? [] : [{text:t('Escolher'), kind:'secondary', run:() => window.definirContextoCaso?.(c.id)}]);
+      if (here) { line.setAttribute('aria-current', 'true'); line.querySelector('h4').append(' ', element('span', t('Em uso agora'), 'support-badge')); }
+      list.append(line);
+    }
+    emptyList('gerenciar-apuracoes', t('Nenhuma apuração nesta conta. Comece uma em «Nova apuração», na Visão geral.'));
+  }
   function render() {
     const selected = data.casos.find(c => c.id === $('gerenciar-caso').value);
+    renderCases(selected ? selected.id : '');
     $('gerenciar-selecao').hidden = !selected;
     $('gerenciar-conversas').replaceChildren(); $('gerenciar-rodadas').replaceChildren();
     if (selected) {
@@ -275,4 +289,9 @@
     load();
   });
   window.addEventListener('gerenciar-abrir', load);
+  // O que a tela escreve por código (a lista das apurações, os avisos) segue o idioma. Só com uma resposta inteira do servidor, e com a recusa da leitura que `load` já dá.
+  window.addEventListener('vlado-idioma', () => {
+    if (!Array.isArray(data?.casos)) return;
+    try { render(); } catch (error) { fail(error.message); }
+  });
 })();

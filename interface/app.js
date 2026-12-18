@@ -818,6 +818,7 @@ window.NovaApuracao = (() => {
         criadaAqui = caso;
         if (saiuComEnvio) { window.dispatchEvent(new Event('catalogo-carregado')); return; }   // quem saiu a encontra depois na Visão geral
         fluxo = null; dados = null; delete document.body.dataset.nova; $('nova-aviso').hidden = true;
+        window.Documentos?.sigilo?.adotar?.(caso);   // o servidor guardou a confirmação do aviso com o primeiro lote: a apuração criada a herda, e o passo 3 não a pede de novo
         window.definirContextoCaso?.(caso, {force: true});
         if (noPasso1) showArea('documentos');   // nasceu com a pessoa no passo 1: leva à Documentos dela, não a um formulário que criaria outra
         areaHeading(); desenharEtapas();

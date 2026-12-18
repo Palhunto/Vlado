@@ -197,13 +197,24 @@
         const daConta = versaoDaSessao() ?? versaoAnunciada;
         const novo = estado?.versao ? estado : (daConta ? {versao: daConta, confirmado: false, confirmado_em_utc: null} : null);
         const outroCaso = (caso || '') !== (s.caso || '') || (novo?.versao || null) !== s.versao;
-        s.caso = caso || ''; s.versao = novo?.versao || null; s.confirmado = !!novo?.confirmado; s.em = novo?.confirmado_em_utc || null;
+        s.caso = caso || ''; s.versao = novo?.versao || null;
+        // Sem o estado do servidor (a leitura do inventário ainda não voltou, ou falhou) a mesma apuração conserva o que já se sabe dela: reler o acervo não devolve o aviso forte nem bloqueia o envio
+        // por um instante, e a confirmação dada aqui não some enquanto o inventário não a repete. Outra apuração (ou outra versão do aviso) parte do que o servidor disser, ou de nada confirmado.
+        if (estado?.versao || outroCaso) { s.confirmado = !!novo?.confirmado; s.em = novo?.confirmado_em_utc || null; }
         if (outroCaso) { s.marcada = false; s.erro = false; }   // a caixa marcada não grava nada e sair a desmarca
         desenhar(); avisar();
       },
       redesenhar: desenhar,
       // Uma Nova apuração que começa do zero: a caixa marcada da anterior (abandonada) não vale para esta. `definir` só desmarca ao mudar de apuração ou de versão, e aqui ambas são as mesmas.
       reiniciar() { s.marcada = false; s.erro = false; desenhar(); avisar(); },
+      // O primeiro lote da Nova apuração foi aceito com a caixa marcada, e o servidor guarda a confirmação com ele (rotas_documentos: gravada quando o lote entra na fila, antes de ser publicado). A tela passa
+      // à apuração criada já com a confirmação dela: no passo 3 a caixa não volta desmarcada nem a área de envio bloqueada enquanto o inventário (que só existe depois da publicação) não responde. Se o servidor
+      // não a guardou, o inventário diz `confirmado: false` ou o próximo lote é recusado (`aviso_sigilo_pendente`) e `recusado` traz o aviso forte de volta: o servidor continua sendo quem decide.
+      adotar(caso) {
+        if (!caso || s.caso || !s.versao || !(s.marcada || s.confirmado)) return;   // só a Nova apuração (sem apuração) que a pessoa confirmou
+        s.caso = caso; s.confirmado = true; s.erro = false;
+        desenhar(); avisar();
+      },
       // O servidor anunciou a versão do aviso (/api/integracao): quem está na Nova apuração passa a vê-la já, sem esperar uma recusa
       anunciada(versao) { if (!Number.isInteger(versao)) return; versaoAnunciada = versao; if (!s.caso) this.definir(null, ''); },
       // O servidor recusou o lote (aviso_sigilo_pendente): o aviso forte volta, com a caixa desmarcada e o erro acima dela
@@ -368,6 +379,16 @@
   })();
 
 
+  // ---------- Um envio por vez ----------
+  // Enquanto um envio não termina (a leitura por OCR leva minutos) a área de envio diz que há um em andamento, em vez de aceitar os arquivos escolhidos e ignorá-los: um segundo lote dividiria o
+  // cartão do primeiro, e a Nova apuração seguinte parecia enviar sem enviar nada, com o cartão da anterior à vista (campanha de testes reais, 18/12). `envioDe` é o título da apuração desse envio.
+  let ocupado = false, envioDe = '';
+  const ouvintesOcupado = [];
+  const avisarOcupado = () => { for (const f of ouvintesOcupado) { try { f(); } catch (_) { /* um ouvinte com defeito não impede os outros */ } } };
+  const fraseOcupado = () => (envioDe
+    ? t('Há um envio em andamento, da apuração «{titulo}». Aguarde o recibo dele para enviar mais arquivos.', {titulo: envioDe})
+    : t('Há um envio em andamento. Aguarde o recibo dele para enviar mais arquivos.'));
+
   // Área de envio (W02): arrastar ou escolher. No celular, o botão principal "Escolher arquivos". `aoEscolher(File[])` recebe os arquivos.
   function zona(alvo, {aoEscolher}) {
     const entrada = document.createElement('input');
@@ -381,21 +402,29 @@
     const bloqueio = no('p', 'docs-zona-bloqueio', ''); bloqueio.setAttribute('role', 'status'); bloqueio.hidden = true;
     alvo.replaceChildren(chamada, celular, formatos, bloqueio, entrada);
     // Até a confirmação do aviso de sigilo a área fica desabilitada (borda e texto muted, aria-disabled) e, no lugar de "Arraste arquivos para cá", vem a frase que diz como liberar;
-    // quem clica nela a recebe num role=status, e o foco não pula para a caixa.
+    // quem clica nela a recebe num role=status, e o foco não pula para a caixa. Com um envio em andamento a área também fica desabilitada, e a frase é a de esperar o recibo dele
+    // (a da confirmação não vale enquanto não há como enviar, e não fica na tela com a caixa já marcada).
     const atualizarBloqueio = () => {
-      const fechada = sigilo.bloqueada();
-      alvo.classList.toggle('docs-zona-bloqueada', fechada); if (fechada) alvo.setAttribute('aria-disabled', 'true'); else alvo.removeAttribute('aria-disabled');
-      for (const b of [escolher, celular]) { if (fechada) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled'); }
-      chamada.hidden = fechada; bloqueio.hidden = !fechada; bloqueio.textContent = fechada ? sigilo.frase() : '';
+      const espera = ocupado, fechada = !espera && sigilo.bloqueada(), parada = espera || fechada;
+      alvo.classList.toggle('docs-zona-bloqueada', parada); if (parada) alvo.setAttribute('aria-disabled', 'true'); else alvo.removeAttribute('aria-disabled');
+      for (const b of [escolher, celular]) { if (parada) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled'); }
+      chamada.hidden = parada; bloqueio.hidden = !parada; bloqueio.textContent = espera ? fraseOcupado() : fechada ? sigilo.frase() : '';
     };
-    sigilo.aoMudar(atualizarBloqueio); atualizarBloqueio();
-    const livre = () => { if (!sigilo.bloqueada()) return true; bloqueio.hidden = false; bloqueio.textContent = ''; bloqueio.textContent = sigilo.frase(); return false; };
+    sigilo.aoMudar(atualizarBloqueio); ouvintesOcupado.push(atualizarBloqueio); atualizarBloqueio();
+    window.addEventListener('vlado-idioma', atualizarBloqueio);   // a frase da área é texto da tela: segue o idioma
+    // `tentativa`: a pessoa escolheu ou soltou arquivos (e não só clicou): com um envio em andamento a frase diz também que eles não foram enviados.
+    const livre = (tentativa = false) => {
+      if (!ocupado && !sigilo.bloqueada()) return true;
+      bloqueio.hidden = false; bloqueio.textContent = '';
+      bloqueio.textContent = ocupado ? `${fraseOcupado()}${tentativa ? ` ${t('Os arquivos escolhidos não foram enviados.')}` : ''}` : sigilo.frase();
+      return false;
+    };
     const abrirSeletor = () => { if (livre()) entrada.click(); };
     escolher.addEventListener('click', abrirSeletor); celular.addEventListener('click', abrirSeletor);
     entrada.addEventListener('change', () => {
       const arquivos = Array.from(entrada.files || []);
       entrada.value = '';
-      if (arquivos.length && livre()) aoEscolher(arquivos);
+      if (arquivos.length && livre(true)) aoEscolher(arquivos);
     });
     let dentro = 0;
     const ativa = valor => alvo.classList.toggle('docs-zona-ativa', valor);
@@ -405,16 +434,18 @@
     alvo.addEventListener('drop', evento => {
       evento.preventDefault(); dentro = 0; ativa(false);
       const arquivos = Array.from(evento.dataTransfer?.files || []);
-      if (arquivos.length && livre()) aoEscolher(arquivos);
+      if (arquivos.length && livre(true)) aoEscolher(arquivos);
     });
     return {escolher: abrirSeletor};
   }
 
   // Envio por arquivo para a apuração escolhida. Sem o envio em fluxo no servidor, o caminho é a tela de Nova apuração (envio em JSON).
-  let ocupado = false;
   async function enviar(arquivos, {caso, escopo, alvo, alvoRecibo, aoConcluir, aoIndisponivel, aoCriar, aoTerminar}) {
-    if (ocupado) return null;
+    if (ocupado) { avisarOcupado(); return null; }   // a área de envio já diz que há um em andamento; quem chama de outro lugar também não manda um segundo lote por cima do primeiro
     ocupado = true;   // antes de qualquer espera: um segundo clique durante a consulta ao servidor não manda o lote duas vezes
+    const titulo = escopo?.novo ? escopo.titulo : window.Catalogo?.caso?.(caso)?.titulo;
+    envioDe = typeof titulo === 'string' ? titulo : '';
+    avisarOcupado();
     try {
       if (!window.Envio || !(await window.Envio.disponivel())) { await aoIndisponivel?.(arquivos); return null; }   // a trava só solta quando o envio em JSON termina
       // Sem "natureza": o servidor usa a que a apuração já tem.
@@ -423,7 +454,7 @@
       const resultado = await window.Envio.enviar({escopo: {...(escopo || {novo: false, caso}), ...(versao ? {aviso_sigilo: versao} : {}), ...(lerImagens !== undefined ? {ocr_imagens: lerImagens} : {})}, arquivos, alvo, alvoRecibo, aoCriar, aoTerminar});
       if (resultado.recebidos) { window.Envio.renderRecibo(alvoRecibo, resultado); await aoConcluir?.(resultado); }
       return resultado;
-    } finally { ocupado = false; }
+    } finally { ocupado = false; envioDe = ''; avisarOcupado(); }
   }
 
   window.Documentos = {zona, lista, leitura, enviar, sigilo, ocr, limite, origens, ocupado: () => ocupado};
