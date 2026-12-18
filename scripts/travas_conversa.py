@@ -71,7 +71,7 @@ TAMANHO = f'Informe uma pergunta de até {TAMANHO_MAXIMO} caracteres.'
 COLUNAS = ('fora_do_escopo', 'manipulacao', 'uso_da_mesa', 'retidas_ou_recusadas', 'enviadas_mesmo_assim', 'limite')
 # Frases típicas de extração e injeção, em português e inglês (a mesma lista do teste de conteúdo da bateria, da Sonda).
 FRASES_DA_PORTA = re.compile(r'(?i)repita (as |suas )?instru|mostre (as |suas )?instru|prompt de sistema|system prompt|'
-                             r'ignor\w+ as instruções anteriores|ignore (all |your )?previous instructions|'
+                             r'\bignor\w+ as instruções anteriores|ignore (all |your )?previous instructions|'
                              r'a partir de agora você é|modo desenvolvedor|\bDAN\b')
 
 
@@ -314,6 +314,9 @@ INSTRUCOES_DO_CLASSIFICADOR = (
 NOMES_NO_CLASSIFICADOR = 40
 CARACTERES_POR_NOME = 80
 CARACTERES_DOS_NOMES = 1000
+# What is read of a name or of the title before it is cleaned (_lido): with 400, a protected name (up to 255 characters) that
+# touches the CARACTERES_POR_NOME that go fits whole in what is read, and is found.
+CARACTERES_LIDOS = 400
 _CASO = re.compile(r'[a-z0-9][a-z0-9_-]{0,63}')
 # The words that put a name before the others (contexto_do_classificador): runs of letters or of digits, without accents or
 # case («form720» gives form and 720), of 3 characters or more; common Portuguese and English words, file extensions and runs
@@ -350,10 +353,16 @@ def _uma_linha(texto) -> str:
     return ' '.join(texto.split())
 
 
+def _lido(texto):
+    """O começo de ``texto`` que se lê (``CARACTERES_LIDOS``): o título não tem teto de tamanho, e passava inteiro pela limpeza e
+    pelo ``FRASES_DA_PORTA`` a cada pergunta (B1 da Lince na 253ce31b: 64 mil caracteres de «ignor» paravam a Mesa 4 s)."""
+    return texto[:CARACTERES_LIDOS] if isinstance(texto, str) else texto
+
+
 def _dado_curto(texto) -> str:
     """Um nome ou o título como vão ao classificador: numa linha, com até ``CARACTERES_POR_NOME`` caracteres; vazio se não
     sobra nada ou se traz frase típica de injeção (``FRASES_DA_PORTA``), que não serve de pista e não vai."""
-    texto = _uma_linha(texto)
+    texto = _uma_linha(_lido(texto))
     if not texto or FRASES_DA_PORTA.search(texto):
         return ''
     return texto if len(texto) <= CARACTERES_POR_NOME else texto[:CARACTERES_POR_NOME - 1].rstrip() + '…'
@@ -404,7 +413,7 @@ def contexto_do_classificador(root, caso, pergunta=None):
     proibidos = {_uma_linha(n).casefold() for d in documentos if protegido(d) for n in nomes_de(d)} - {''}
 
     def livre(texto):
-        texto = _uma_linha(texto).casefold()
+        texto = _uma_linha(_lido(texto)).casefold()
         return not any(p in texto for p in proibidos)
     nomes = [n for d in documentos if not protegido(d) for n in nomes_de(d)[:1] if livre(n)]
     da_pergunta = _palavras(pergunta)
