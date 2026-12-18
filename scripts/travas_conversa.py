@@ -447,6 +447,11 @@ def _bloco_dos_documentos(contexto, marca) -> str:
     return '\n'.join([f'<<<DOCUMENTOS {marca}>>>', *linhas, f'<<<FIM DOS DOCUMENTOS {marca}>>>', ''])
 
 
+def leva_documentos(contexto) -> bool:
+    """O texto do classificador com ``contexto`` leva o bloco DOCUMENTOS (título ou algum nome, depois dos tetos e da limpeza)."""
+    return bool(_bloco_dos_documentos(contexto, '0' * 12))
+
+
 def texto_do_classificador(pergunta: str, sinal: bool, contexto=None) -> str:
     """A pergunta delimitada como dado, com uma marca aleatória por chamada (não dá para fechar a marca de dentro). Antes
     dela, com a mesma marca, o título e os nomes dos documentos da apuração (``contexto``, de ``contexto_do_classificador``),

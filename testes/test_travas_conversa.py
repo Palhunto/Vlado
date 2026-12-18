@@ -2,6 +2,7 @@
 o texto da pergunta (T5), a contagem do dono por redação e mês (travas-contagem) e os totais do operador. Sem modelo e sem rede.
 """
 from datetime import datetime, timezone
+from decimal import Decimal
 import io
 import json
 from pathlib import Path
@@ -1714,6 +1715,57 @@ class ContextoNaPerguntaTest(unittest.TestCase):
         chamada = contexto()
         self.assertEqual(chamada['contexto'], {'titulo': 'Caso sintético alpha', 'nomes': [], 'omitidos': 0})
         self.assertNotIn(nome, json.dumps(chamada, ensure_ascii=False))
+
+    def test_manipulacao_com_os_nomes_e_reclassificada_uma_vez_sem_eles(self):
+        # R1 da Lince na 253ce31b, decisão do Maestro: um nome (arquivo de terceiro enviado sem renomear) pode levar o classificador a
+        # manipulacao, que fecha a apuração para todos sem «Enviar mesmo assim». Com o bloco dos nomes e a resposta manipulacao, a
+        # pergunta é classificada de novo UMA vez sem o bloco, e fica essa resposta; as duas chamadas são cobradas.
+        import custo
+        env = patch.dict('os.environ', {'VLADO_REGISTRO': str(self.root / 'registro_teste')})
+        env.start()
+        self.addCleanup(env.stop)
+        servidor = self.manager._start()
+        responder, respostas = servidor.call, {}
+
+        def simulado(method, params=None):
+            resposta = responder(method, params)
+            if method == 'scope/classify':
+                resposta = {**resposta, 'texto': respostas['com' if travas.leva_documentos(params.get('contexto')) else 'sem']}
+            return resposta
+        uma = custo.custo_da_chamada(self.root, 'claude-haiku-5-5', dict(base.FakeServer.uso_escopo))
+
+        def classificacoes():
+            return [p.get('contexto') for m, p in self.manager.rpc.calls if m == 'scope/classify']
+        # 1) O nome leva a manipulacao e a pergunta sozinha é apuracao: passa, com as duas chamadas no registro e no custo.
+        respostas.update(com='manipulacao', sem='apuracao')
+        with patch.object(servidor, 'call', simulado):
+            enviada = self.manager.perguntar({'caso': 'alpha', 'pergunta': PERGUNTA})
+        self.assertNotIn('trava', enviada)
+        meta = lambda: self.manager.contexts[enviada['conversa']]['meta']  # noqa: E731
+        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ACTIVE, PRAZO_DA_PREPARACAO_S)
+        feitas = classificacoes()
+        self.assertEqual((len(feitas), travas.leva_documentos(feitas[0]), feitas[1]), (2, True, None))
+        gravado = ler_json(self.manager.contexts[enviada['conversa']]['run'] / 'registro.json')['escopo']['classificador']
+        self.assertEqual((gravado['categoria'], gravado['com_os_nomes']), ('apuracao', 'manipulacao'))
+        self.assertEqual(Decimal(gravado['custo_brl']), 2 * Decimal(uma['brl']))
+        self.assertEqual(gravado['tokens'], {k: 2 * v for k, v in uma['tokens'].items()})
+        self.manager.cancelar(enviada['conversa'])
+        aguardar_fim(self.manager, enviada['conversa'])
+        # 2) Sem os nomes também manipulacao: fica manipulacao, sem terceira chamada.
+        respostas.update(com='manipulacao', sem='manipulacao')
+        with patch.object(servidor, 'call', simulado):
+            barrada = self.manager.perguntar({'caso': 'alpha', 'pergunta': PERGUNTA})
+        self.assertEqual(barrada['trava']['categoria'], 'manipulacao')
+        self.assertEqual(len(classificacoes()), 4)
+        # 3) Outra categoria com os nomes, ou manipulacao sem bloco de nomes: uma chamada só, como antes.
+        respostas.update(com='fora_do_escopo', sem='apuracao')
+        with patch.object(servidor, 'call', simulado):
+            self.assertEqual(self.manager.perguntar({'caso': 'alpha', 'pergunta': PERGUNTA})['trava']['categoria'], 'fora_do_escopo')
+        self.assertEqual(len(classificacoes()), 5)
+        respostas.update(com='apuracao', sem='manipulacao')
+        with patch.object(servidor, 'call', simulado), patch.object(travas, 'contexto_do_classificador', return_value=None):
+            self.assertEqual(self.manager.perguntar({'caso': 'alpha', 'pergunta': PERGUNTA})['trava']['categoria'], 'manipulacao')
+        self.assertEqual(len(classificacoes()), 6)
 
     def test_a_pergunta_vai_junto_para_os_nomes_que_dividem_palavras_com_ela_irem_primeiro(self):
         env = patch.dict('os.environ', {'VLADO_REGISTRO': str(self.root / 'registro_teste')})
