@@ -343,6 +343,10 @@ def alcance_da_busca(cobertura):
 # fidelidade). These go to the model in every result and stay in the history up to the end of the question: in each hit,
 # the round's file paths, their hashes and the index's native reference; in the head, the index's identity and the query's log.
 TECNICOS_DA_CONSULTA = ('indice_id', 'banco_sha256', 'arquivo_log', 'executada_em_utc', 'ferramenta', 'sqlite_consulta')
+# ler takes only referencia; inicio and limite (in the tool's schema for texto and buscar) were ignored in silence, and a
+# model asked again for lines 41 on with them (paid round of 18/12). The contract stays (no refusal); the result says it.
+AVISO_LER_SEM_INTERVALO = ('ler devolve a passagem inteira; inicio/limite não valem aqui; para as linhas seguintes use '
+                           'passagens_vizinhas')
 TECNICOS_DA_PASSAGEM = ('caso_id', 'rodada', 'original', 'original_sha256', 'fonte_textual', 'fonte_sha256',
                         'referencia_sqlite')
 
@@ -2951,6 +2955,8 @@ class Conversas:
                 self._da_rodada(ctx, run)
                 for nativa in unidade:
                     ctx['passages'].setdefault(referencia_da_conversa(case, round_id, nativa), nativa)
+            if 'inicio' in args or 'limite' in args:
+                result['aviso_intervalo'] = AVISO_LER_SEM_INTERVALO
             for vizinha in result.get('passagens_vizinhas', []):
                 vizinha.update(referencia=referencia_da_conversa(case, round_id, vizinha['referencia']),
                                referencia_sqlite=vizinha['referencia'])

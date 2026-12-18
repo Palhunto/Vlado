@@ -10,6 +10,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / 'scripts'), str(Path(__file__).resolve().parent)]
 from comum import PARTES, escrever_json, fluxo_esperado, manifesto_prompts  # noqa: E402
@@ -20,7 +21,7 @@ from registros_achados import CitacaoRecusada, conferir_evidencia  # noqa: E402
 from selecionar_caso import selecionar  # noqa: E402
 import cadastrar_documentos as cadastro  # noqa: E402
 from agente_fluxo_fixture import encerrar_gerenciador  # noqa: E402
-from codex_apuracao import Conversas  # noqa: E402
+from codex_apuracao import Conversas, para_o_modelo  # noqa: E402
 from comum import ler_json  # noqa: E402
 import fluxo_codex  # noqa: E402
 import test_codex_integracao as integracao  # noqa: E402
@@ -168,6 +169,15 @@ class NaConversaTest(unittest.TestCase):
         mensagem = fluxo_codex.recusa_para_a_conversa(caught.exception, caso, rodada)
         self.assertIn(f'elas estão na passagem {vizinha["referencia"]} (linhas 37 a 45)', mensagem)
         self.assertNotIn(vizinha['referencia_sqlite'], mensagem)
+        # inicio/limite no ler: o contrato fica (sem recusa), e o resultado diz que não valem (pedido do Maestro, 18/12).
+        self.assertNotIn('aviso_intervalo', lido)
+        for extra in ({'inicio': 41}, {'limite': 1}, {'inicio': 41, 'limite': 5}):
+            with self.subTest(**extra):
+                com = self.tool(identificador, 'ler', referencia=primeira['referencia'], **extra)
+                self.assertEqual(com['aviso_intervalo'], 'ler devolve a passagem inteira; inicio/limite não valem aqui; '
+                                                         'para as linhas seguintes use passagens_vizinhas')
+                self.assertEqual((com['passagem']['linha_inicio'], com['passagem']['linha_fim']), (1, 40))
+                self.assertIn('aviso_intervalo', para_o_modelo(com, 'ler', mock.Mock(enxuto=lambda: True)))
         # Na retomada (outro processo), a vizinha segue legível.
         ctx['busy'] = False
         encerrar_gerenciador(self.manager)
