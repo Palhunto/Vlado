@@ -9,15 +9,24 @@ Só arquivos sintéticos em pasta temporária; sem modelo e sem rede.
 import io
 import json
 from pathlib import Path
+import shutil
 import sys
+import unicodedata
 import unittest
 from unittest.mock import patch
+import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import cadastrar_documentos as cadastro
 import test_registros as fixtures
 from comum import ler_json, sha256
 from selecionar_caso import selecionar
+import caderno
+import fonte_protegida
+import nova_rodada
+import origens
+import test_codex_integracao as integracao
+import test_extrair_office as office
 
 CONTEUDO = 'Edital sintético número 7: prazo de trinta dias para as propostas.'
 
@@ -86,13 +95,76 @@ class NomeDeCopiaTest(unittest.TestCase):
         copias = ['edital (copia).docx', 'edital (cópia).docx', 'edital (Cópia 2).docx', 'edital (1).docx', 'edital(3).pdf',
                   'edital - Copy.docx', 'edital - Cópia.docx', 'edital - Cópia (2).docx', 'edital copy.docx', 'edital copy 2.docx',
                   'edital_copia.docx', 'Cópia de edital.docx', 'Copy of edital.docx', 'edital (copy).docx',
-                  'edital (another copy).docx', 'edital (2nd copy).docx', 'anexo (copy) (1).pdf', 'EDITAL - CÓPIA.PDF']
+                  'edital (another copy).docx', 'edital (2nd copy).docx', 'anexo (copy) (1).pdf', 'EDITAL - CÓPIA.PDF',
+                  # R3 da Coruja: o acento decomposto do macOS, o GNOME em português, hífen e número depois do sublinhado
+                  unicodedata.normalize('NFD', 'edital cópia.docx'), 'edital (outra cópia).docx', 'edital (3ª cópia).docx',
+                  'edital-copia.docx', 'edital_copia_2.docx', 'edital (12).pdf']
         nomes = ['edital.docx', 'cópia do contrato.pdf', 'copia.txt', 'Relatório 2024.pdf', 'ata (versão final).pdf',
-                 'foto 1.jpg', 'escopo.pdf', 'Copacabana.pdf', 'lei 8666 (texto compilado).pdf']
+                 'foto 1.jpg', 'escopo.pdf', 'Copacabana.pdf', 'lei 8666 (texto compilado).pdf',
+                 # R2 da Coruja: número entre parênteses de três ou mais algarismos é ano ou número do documento
+                 'Lei 8666 (1993).pdf', 'Relatório (2023).pdf', 'nota fiscal (001).pdf']
         for nome in copias:
             self.assertTrue(cadastro.parece_copia(nome), nome)
         for nome in nomes:
             self.assertFalse(cadastro.parece_copia(nome), nome)
+
+
+PDF = Path(__file__).resolve().parents[1] / 'modelos/exemplo/campo_verde/documentos/aditivo_01_sintetico.pdf'
+RADICAL = 'Relato_da_fonte_Zefa_Ficticia'  # nome sintético; "zefa" marca qualquer pedaço dele
+OCR_SIMULADO = {'motor': 'tesseract', 'versoes': {'tesseract': '5.x (simulado)'}, 'idiomas': 'por+eng',
+                'texto': 'Placa sintetica\nNumero 42', 'avisos': []}
+
+
+class CopiaDeTrabalhoDoNomeEscolhidoTest(unittest.TestCase):
+    """B1 da Coruja (b6008d42): o original guardado ganha o nome escolhido, e a cópia de trabalho foi extraída da cópia
+    preparada com o nome do PRIMEIRO arquivo. A linha "Original:" tem de dizer o arquivo que existe, e a fonte protegida (P56,
+    troca por par exato) tem de alcançá-lo. Os testes de nome usam .txt, que não tem cópia de trabalho, e não pegavam."""
+    setUp = integracao.CodexIntegrationTest.setUp
+
+    def lote(self, sufixo='.pdf', fazer=None, **opcoes):
+        pasta = self.root / f'recebidos{sufixo.replace(".", "_")}'
+        pasta.mkdir()
+        fontes = [pasta / f'{RADICAL} (1){sufixo}', pasta / f'{RADICAL}{sufixo}']  # a cópia primeiro: a ordem alfabética
+        (fazer or (lambda destino: shutil.copyfile(PDF, destino)))(fontes[0])
+        shutil.copyfile(fontes[0], fontes[1])
+        cadastro.cadastrar(self.root, 'alpha', fontes, natureza='sinteticos', **opcoes)
+        doc = next(d for d in ler_json(self.root / 'casos/alpha/manifesto.json')['documentos']
+                   if d.get('derivados') and d['arquivo'].endswith(sufixo))
+        return doc, (self.root / doc['derivados'][0]['arquivo']).read_text(encoding='utf-8')
+
+    def conferir(self, doc, texto):
+        guardado = Path(doc['arquivo']).name
+        self.assertEqual(doc['nome_recebido'], RADICAL + Path(guardado).suffix)
+        self.assertTrue((self.root / doc['arquivo']).is_file())
+        self.assertIn(f'Original: {guardado}\n', texto)
+        self.assertNotIn('(1)', texto)
+        self.assertNotIn('__1_', texto)
+
+    def test_pdf(self):
+        self.conferir(*self.lote())
+
+    def test_docx(self):
+        self.conferir(*self.lote('.docx', lambda destino: office.docx(destino, office._p('Texto sintético do relato.'))))
+
+    def test_imagem_com_ocr(self):
+        from PIL import Image
+        with patch('ocr.reconhecer_imagem', return_value=OCR_SIMULADO):
+            doc, texto = self.lote('.png', lambda destino: Image.new('RGB', (40, 20), (255, 255, 255)).save(destino, 'PNG'),
+                                   ocr_imagens=True)
+        self.conferir(doc, texto)
+
+    def test_fonte_protegida_nenhum_arquivo_da_rodada_nova_tem_o_nome(self):
+        doc, _ = self.lote()
+        do_caderno = next(d for d in caderno.documentos(self.root, 'alpha')['documentos'] if d.get('documento_id', d.get('id')) == doc['id'])
+        origens.registrar(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'documento_id': doc['id'],
+                                      'documento_sha256': do_caderno['sha256'], 'tipo': 'fonte_protegida'},
+                          {'id': 'conta-ana', 'nome': 'Conta Sintetica'})
+        self.assertIn(doc['id'], fonte_protegida.protegidos(self.root, 'alpha'))
+        run = nova_rodada.criar_rodada(self.root, 'R050', 'Pergunta?', caso='alpha', indice=True,
+                                       mapear=lambda pdf: {'erro': 'sem medida'})
+        com_o_nome = [p.relative_to(run).as_posix() for p in run.rglob('*') if p.is_file()
+                      and (b'zefa' in p.read_bytes().lower() or 'zefa' in p.relative_to(run).as_posix().lower())]
+        self.assertEqual(com_o_nome, [])
 
 
 class OcrDeImagemNaLinhaDeComandoTest(unittest.TestCase):

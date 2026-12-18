@@ -63,7 +63,11 @@ class EnvioComOcrTest(Base):
         doc = self.documentos()['placa.png']
         self.assertEqual((doc['ocr_imagem']['estado'], doc['ocr_imagem']['origem'], doc['ocr_imagem']['motor']), ('extraido', 'ocr', 'tesseract'))
         self.assertEqual((doc['derivados'][0]['tipo'], doc['derivados'][0]['origem']), ('texto_ocr_imagem', 'ocr'))
-        self.assertEqual((recibo['ocr_imagens_resumo']['solicitado'], recibo['ocr_imagens_resumo']['extraido']), (True, 1))
+        resumo = recibo['ocr_imagens_resumo']
+        self.assertEqual((resumo['solicitado'], resumo['extraido'], resumo['decisao']), (True, 1, 'padrao'))
+        # R1 da Coruja: o registro não diz que alguém pediu quando ninguém pediu (manifesto e cópia de trabalho)
+        self.assertNotIn('pedido', doc['ocr_imagem']['metodo'])
+        self.assertNotIn('pedido', (self.root / doc['derivados'][0]['arquivo']).read_text(encoding='utf-8'))
 
     def test_false_desliga_mesmo_com_ocr_neste_computador(self):
         with patch('rotas_documentos.ocr_de_imagens', return_value=COM_OCR), patch('ocr.reconhecer_imagem') as motor:
@@ -71,6 +75,7 @@ class EnvioComOcrTest(Base):
         motor.assert_not_called()
         self.assertNotIn('ocr_imagem', self.documentos()['placa.png'])
         self.assertEqual(recibo['ocr_imagens_resumo']['solicitado'], False)
+        self.assertNotIn('decisao', recibo['ocr_imagens_resumo'])
 
     def test_com_a_marca_o_ocr_roda_marca_a_origem_e_o_recibo_diz_o_resultado_e_o_aviso(self):
         with patch('ocr.reconhecer_imagem', return_value=FALSO) as motor:
@@ -80,7 +85,7 @@ class EnvioComOcrTest(Base):
         self.assertEqual((doc['ocr_imagem']['estado'], doc['ocr_imagem']['origem']), ('extraido', 'ocr'))
         self.assertEqual(doc['derivados'][0]['tipo'], 'texto_ocr_imagem')
         resumo = recibo['ocr_imagens_resumo']
-        self.assertEqual((resumo['solicitado'], resumo['extraido'], resumo['pendente']), (True, 1, 0))
+        self.assertEqual((resumo['solicitado'], resumo['extraido'], resumo['pendente'], resumo['decisao']), (True, 1, 0, 'pedido'))
         self.assertIn('conferir no original', resumo['aviso'])
 
     def test_sem_tesseract_a_imagem_entra_pendente_com_mensagem_e_o_original_fica(self):
@@ -111,6 +116,7 @@ class EnvioComOcrTest(Base):
             with patch('rotas_documentos.ocr_de_imagens', return_value=sonda):
                 rotas_documentos.receber_documentos(self.root, envio(), fila=fila)
             self.assertIs(fila.receber.call_args.kwargs['ocr_imagens'], esperado, 'sem o campo: o OCR roda onde está disponível')
+            self.assertIs(fila.receber.call_args.kwargs['ocr_imagens_por_padrao'], True)
 
     def test_a_marca_vale_tambem_na_linha_de_manifesto_do_envio_em_fluxo(self):
         corpo = envio(ocr_imagens=True)

@@ -616,7 +616,7 @@ class Fila:
 
     # enfileirar ---------------------------------------------------------------------------------
     def receber(self, caso, gravar, *, titulo=None, natureza='nao_informada', novo=False, modo_fontes=None,
-                dominio_permitido=None, ocr_imagens=False) -> str:
+                dominio_permitido=None, ocr_imagens=False, ocr_imagens_por_padrao=False) -> str:
         """Enqueue an upload. ``gravar(pasta)`` writes the received files there and returns their paths.
 
         Every check that refuses a batch at once runs here, before anything is queued (formats,
@@ -629,7 +629,8 @@ class Fila:
             self._reservar(staging, caso, len(sources), sum(s.stat().st_size for s in sources))
             fontes_web = cadastro.validar_pedido(caso, natureza, sources, novo, modo_fontes, dominio_permitido)
             plano = cadastro.planejar(self.root, caso, sources, titulo=titulo, natureza=natureza, novo=novo,
-                                      ocr_imagens=bool(ocr_imagens), fontes_web=fontes_web)
+                                      ocr_imagens=bool(ocr_imagens), fontes_web=fontes_web,
+                                      ocr_imagens_por_padrao=ocr_imagens_por_padrao)
             cadastro.preparar_copias(plano, staging, mover=True)
             _remover(staging / 'recebidos')
             with self._trava_recepcao:  # two uploads of the same file at once: the second one sees the first (C4)

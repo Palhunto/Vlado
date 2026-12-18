@@ -710,7 +710,8 @@ EXTENSOES_IMAGEM = ('.png', '.jpg', '.jpeg')
 
 
 def reconhecer_imagem(imagem: Path) -> dict:
-    """OCR one standalone PNG/JPEG with the local Tesseract CLI; only on explicit request.
+    """OCR one standalone PNG/JPEG with the local Tesseract CLI, when the batch asks for it (by default where OCR is
+    available, or explicitly; the batch's receipt says which, ``ocr_imagens_resumo.decisao``).
 
     The image is read in place and never rewritten. Raises OcrIndisponivel when OCR is
     disabled or Tesseract/its languages are missing (the image stays pending), and
@@ -771,7 +772,7 @@ def ocr_imagem(source: Path, identifier: str, target: Path) -> dict:
     except OcrFalha as exc:
         return {**result, 'mensagem': f'Falha do OCR nesta imagem: {exc} O original esta preservado.'}
     versao = lido['versoes'].get('tesseract') or 'versao nao informada'
-    metodo = (f'OCR local de imagem avulsa, pedido explicitamente: Tesseract {versao}; idiomas {lido["idiomas"]}; '
+    metodo = (f'OCR local de imagem avulsa: Tesseract {versao}; idiomas {lido["idiomas"]}; '
               'sem envio externo, sem modelo e sem correcao editorial.')
     linhas = [line for line in lido['texto'].splitlines() if line.strip()]
     result.update(estado='extraido' if linhas else 'sem_texto', motor=lido['motor'], versoes=lido['versoes'],
