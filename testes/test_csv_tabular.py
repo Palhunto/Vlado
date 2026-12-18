@@ -6,14 +6,17 @@ célula não vazia, ``[L0180 C014 (nome)] valor``, que o índice lê. Só dados 
 """
 import csv
 import io
+import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cadastrar_documentos as cadastro
+from codex_apuracao import para_o_modelo
 from comum import escrever_json, ler_json
 from extrair_office import extrair_office
 from indice_sqlite import _adaptar
@@ -159,6 +162,28 @@ class CsvNoAcervoTest(unittest.TestCase):
         celula = next(i for i in lido['unidade_completa'] if i['texto'].endswith('1583975214.00'))
         self.assertEqual(celula['localizador'], f'L0180 C014 ({ALVO})')
         self.assertTrue(all(i['localizador'].startswith('L0180 ') for i in lido['unidade_completa']))
+        # Ao modelo (rodada da Mesa), sem o que o ler dizia duas vezes (decisão 3 do Maestro): o localizador de cada linha já
+        # é o começo do texto, e o trecho são linhas da unidade que vai junto. O registro e a tela seguem inteiros.
+        mesa = mock.Mock(enxuto=lambda: True)
+        enviado = para_o_modelo(lido, 'ler', mesa)
+        self.assertTrue(all('localizador' not in i for i in enviado['unidade_completa']))
+        self.assertEqual([i['texto'] for i in enviado['unidade_completa']], [i['texto'] for i in lido['unidade_completa']])
+        passagem = enviado['passagem']
+        self.assertNotIn('trecho', passagem)
+        self.assertNotIn('localizadores', passagem)
+        self.assertEqual(passagem['trecho_em'], f'unidade_completa, linhas {passagem["linha_inicio"]} a {passagem["linha_fim"]}')
+        self.assertEqual(passagem['referencia'], hit['referencia'])
+        self.assertEqual(passagem['localizador_inicio'], lido['passagem']['localizador_inicio'])
+        self.assertIn('trecho', lido['passagem'])
+        self.assertIn('localizador', lido['unidade_completa'][0])
+        self.assertLess(len(json.dumps(enviado, ensure_ascii=False)), 0.65 * len(json.dumps(lido, ensure_ascii=False)))
+        # Os outros formatos vão como antes: o arquivo de texto do caso, lido pelo mesmo caminho.
+        outro = self.tool(identificador, 'buscar', consulta='valor')['resultados']
+        texto_simples = next(r for r in outro if r.get('formato') is None)
+        lido_texto = self.tool(identificador, 'ler', referencia=texto_simples['referencia'])
+        enviado_texto = para_o_modelo(lido_texto, 'ler', mesa)
+        self.assertEqual(enviado_texto['passagem']['trecho'], lido_texto['passagem']['trecho'])
+        self.assertEqual(enviado_texto['unidade_completa'], lido_texto['unidade_completa'])
         # A ação texto segue lendo o original, linha por linha do arquivo.
         texto = self.tool(identificador, 'texto', documento=documento['id'], inicio=180, limite=1)
         self.assertIn('1583975214.00', texto['texto'])

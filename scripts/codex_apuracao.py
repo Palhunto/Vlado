@@ -475,6 +475,23 @@ def janela_da_unidade(unidade, passagem, teto=TETO_LEITURA):
     return unidade[a:b + 1], nota
 
 
+def _ler_tabular_enxuto(passagem, unidade):
+    """The reading of a CSV/TSV register (formato csv) without what it said twice (decision 3 of the Maestro, csv-teto):
+    each line's ``localizador`` is already the beginning of its text (``[L0180 C014 (coluna)] valor``), and the passage's
+    ``trecho`` and ``localizadores`` are lines of the unit that goes with it. Returns (passage, unit) as the model receives
+    them. The passage's text leaves only when all its lines are in the unit, and then ``trecho_em`` says where it is. Only
+    the CSV: PDF, DOCX and XLSX go as before."""
+    linhas = [({k: v for k, v in item.items() if k != 'localizador'}
+               if isinstance(item, dict) and isinstance(item.get('texto'), str) and item.get('localizador')
+               and item['texto'].startswith(f'[{item["localizador"]}]') else item) for item in unidade]
+    inicio, fim = passagem.get('linha_inicio'), passagem.get('linha_fim')
+    numeros = {item.get('linha') for item in unidade if isinstance(item, dict)}
+    if isinstance(inicio, int) and isinstance(fim, int) and inicio <= fim and set(range(inicio, fim + 1)) <= numeros:
+        passagem = {k: v for k, v in passagem.items() if k not in ('trecho', 'localizadores')}
+        passagem['trecho_em'] = f'unidade_completa, linhas {inicio} a {fim}'
+    return passagem, linhas
+
+
 def para_o_modelo(resultado, acao, pipeline):
     """What the model receives of a tool's result (P93), in a round frozen with MESA.md 1.5.0 or later; before it, the whole
     result. Only here, on the way to the model: the screen, the index and the checks keep the whole, and the round's record
@@ -498,9 +515,18 @@ def para_o_modelo(resultado, acao, pipeline):
         enviado = {**_sem_tecnicos(resultado, TECNICOS_DA_CONSULTA),
                    'passagem': _sem_tecnicos(resultado['passagem'], TECNICOS_DA_PASSAGEM)}
         if 'unidade_completa' in resultado:
-            linhas, nota = janela_da_unidade(resultado['unidade_completa'], resultado['passagem'])
+            unidade = resultado['unidade_completa']
+            tabular = resultado['passagem'].get('formato') == 'csv' and isinstance(unidade, list)
+            if tabular:  # without the repeated locators first, so that more of the register fits in the window
+                unidade = _ler_tabular_enxuto({}, unidade)[1]
+            linhas, nota = janela_da_unidade(unidade, resultado['passagem'])
             if nota:
                 enviado = {**enviado, 'unidade_completa': linhas, 'unidade_recortada': nota}
+            elif tabular:
+                enviado = {**enviado, 'unidade_completa': linhas}
+            if tabular:
+                passagem, _ = _ler_tabular_enxuto(enviado['passagem'], linhas)
+                enviado = {**enviado, 'passagem': passagem}
         return enviado
     return resultado
 
