@@ -213,6 +213,29 @@ def _inventario_com_divergencias(root, caso) -> dict:
     return resposta
 
 
+def _fila_sem_protegidos(root, resposta):
+    """The queue state (``{'lote': ...}`` or ``{'lotes': [...]}``) with each batch through the protected-source swap of its own
+    case (R1 of the Coruja on 7fc72eb9): a batch keeps the names files arrived with for 24 h, and an account that reaches the
+    case, a guest included, would read the name of a document marked as a protected source and of its resends."""
+    trocas = {}
+
+    def trocar(lote):
+        caso = lote.get('caso') if isinstance(lote, dict) else None
+        if not isinstance(caso, str) or not caso:
+            return lote
+        if caso not in trocas:
+            trocas[caso] = fonte_protegida.Trocador(root, caso)
+        return trocas[caso](lote)
+    if not isinstance(resposta, dict):
+        return resposta
+    resposta = dict(resposta)
+    if isinstance(resposta.get('lote'), dict):
+        resposta['lote'] = trocar(resposta['lote'])
+    if isinstance(resposta.get('lotes'), list):
+        resposta['lotes'] = [trocar(lote) for lote in resposta['lotes']]
+    return resposta
+
+
 def _caso_da_resposta(data, resposta):
     """A apuração de uma resposta: a do pedido ou, nas operações da conversa (que mandam só a conversa), a da própria conversa."""
     caso = data.get('caso') if isinstance(data, dict) else None
@@ -1188,8 +1211,9 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
         try:
             autorizacao.conferir(self.server.root, self.server.modo, principal, 'GET:/api/fila',
                                  {k: v for k, v in (('lote', lote), ('caso', caso)) if v is not None})
-            self._json(200, autorizacao.filtrar(self.server.root, self.server.modo, principal, 'GET:/api/fila',
-                                                self.server.fila.consultar(lote=lote, caso=caso)))
+            resposta = autorizacao.filtrar(self.server.root, self.server.modo, principal, 'GET:/api/fila',
+                                           self.server.fila.consultar(lote=lote, caso=caso))
+            self._json(200, _fila_sem_protegidos(self.server.root, resposta))
         except autorizacao.Recusa as recusa:
             self._recusado(recusa, principal)
         except ValueError as exc:
