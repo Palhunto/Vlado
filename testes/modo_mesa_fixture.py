@@ -38,8 +38,8 @@ TROCAS_DA_1_7_0 = (('"acao":"manter|corrigir|retirar|pendencia","evidencias_adic
                    ('nos trechos do achado (numeros_por_achado, nos dados, traz os de cada achado sustentado ou parcial como estão '
                     'escritos: copie a grafia); um valor', 'nos trechos do achado; um valor'),
                    ('"resultados":[{"n":1,"classe":"relevante|irrelevante|ja_usado"}]}], com um item para cada um dos 20 primeiros '
-                    'resultados que essa consulta devolveu, pelo n que a busca deu a cada um (de 1 a 20, ou até o último, se forem '
-                    'menos), sem copiar a referência.',
+                    'resultados que essa consulta devolveu, na ordem devolvida (todos, se forem menos), pelo n que a busca deu a '
+                    'cada um, sem copiar a referência.',
                     '"resultados":[{"referencia":"...","classe":"relevante|irrelevante|ja_usado"}]}], classificando os 20 primeiros '
                     'resultados que essa consulta devolveu, na ordem devolvida (todos, se forem menos).'))
 
