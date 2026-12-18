@@ -20,14 +20,16 @@ Dados sintéticos apenas; provedor simulado (sem API).
 import json
 import logging
 from pathlib import Path
+import random
 import sys
 import tempfile
+import tracemalloc
 import unicodedata
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from comum import PARTES, escrever_json, fluxo_esperado, manifesto_prompts  # noqa: E402
+from comum import CAMINHO_OMITIDO, PARTES, escrever_json, fluxo_esperado, manifesto_prompts  # noqa: E402
 from criar_caso import criar_caso  # noqa: E402
 import fidelidade  # noqa: E402
 from indice_sqlite import cobertura, pesquisar  # noqa: E402
@@ -108,6 +110,67 @@ class RegraDoTrechoTest(unittest.TestCase):
         self.assertEqual(localizar_trecho('terceira', linhas), (13, 13))
         self.assertIsNone(localizar_trecho('quarta', linhas))
         self.assertIsNone(localizar_trecho('  ', linhas))
+
+    @staticmethod
+    def recorte_por_caractere(trecho, texto):
+        """O recorte como era até a 9070317a, com a posição de origem de cada caractere: a régua do de hoje."""
+        if trecho.strip() and trecho in texto:
+            return trecho
+        alvo = registros_achados._espacos_unicos(trecho)
+        if not alvo:
+            return None
+        junto, origem, fim = [], [], 0
+        for run in registros_achados._ESPACOS.finditer(texto):
+            junto.append(texto[fim:run.start()]); origem.extend(range(fim, run.start()))
+            junto.append(' '); origem.append(run.start())
+            fim = run.end()
+        junto.append(texto[fim:]); origem.extend(range(fim, len(texto)))
+        achado = ''.join(junto).find(alvo)
+        return None if achado < 0 else texto[origem[achado]:origem[achado + len(alvo) - 1] + 1]
+
+    def test_recorte_sem_um_inteiro_por_caractere_devolve_o_mesmo_de_antes(self):
+        # Passada de segurança da Tranca (18/12): o recorte guardava a origem de cada caractere das linhas citadas; uma
+        # linha de 10 MB custava 579 MB por trecho que não conferia exato. Agora guarda dois inteiros por sequência de
+        # espaços. O resultado é o mesmo, caso a caso, em 4000 sorteios (semente fixa) e nas bordas.
+        sorteio = random.Random(1812)
+        espacos, outros = registros_achados.ESPACOS_DO_TRECHO, 'ab12-.\u200b\x1c\x85é'
+
+        def sortear(tamanho, chance):
+            return ''.join(sorteio.choice(espacos if sorteio.random() < chance else outros) for _ in range(tamanho))
+        casos = [('a', ''), ('a', 'a'), ('a b', ' a  b '), ('a b', '\n\na\n\nb\n\n'), ('b', '   b'), ('a', 'a   '),
+                 ('', 'a'), (' ', ' '), ('x y', 'x' + ' ' * 300 + 'y'), ('y z', ' ' * 50 + 'x y' + '\t' * 50 + 'z')]
+        for _ in range(4000):
+            documento = sortear(sorteio.randint(0, 60), sorteio.choice((0.1, 0.3, 0.6, 0.9)))
+            if documento and sorteio.random() < 0.7:  # um pedaço do documento, com os espaços trocados como o modelo troca
+                inicio = sorteio.randrange(len(documento))
+                pedaco = documento[inicio:inicio + sorteio.randint(0, 25)]
+                trecho = registros_achados._ESPACOS.sub(lambda _: sortear(sorteio.randint(1, 3), 1), pedaco)
+                trecho = sortear(sorteio.randint(0, 2), 1) + trecho + sortear(sorteio.randint(0, 2), 1)
+            else:
+                trecho = sortear(sorteio.randint(0, 6), 0.3)
+            casos.append((trecho, documento))
+        achados = 0
+        for trecho, documento in casos:
+            esperado = self.recorte_por_caractere(trecho, documento)
+            self.assertEqual(recortar_trecho(trecho, documento), esperado, (trecho, documento))
+            achados += esperado is not None and esperado != trecho
+        self.assertGreater(achados, 500)  # o sorteio exercita o recorte de verdade, não só o exato e o ausente
+        # A memória: numa linha de 400 mil caracteres com um espaço a cada oito, o pico fica abaixo de 16 bytes por
+        # caractere (medido: 9); com a origem de cada caractere, ficava perto de 50.
+        linha = 'palavra ' * 50_000 + 'fim  da linha'
+        tracemalloc.start()
+        try:
+            self.assertEqual(recortar_trecho('fim da linha', linha), 'fim  da linha')
+            pico = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertLess(pico, 16 * len(linha))
+        tracemalloc.start()  # a régua de antes não passa neste teto: o teste mede o que diz medir
+        try:
+            self.recorte_por_caractere('fim da linha', linha)
+            self.assertGreater(tracemalloc.get_traced_memory()[1], 32 * len(linha))
+        finally:
+            tracemalloc.stop()
 
 
 class ConferenciaDaCitacaoTest(unittest.TestCase):
@@ -412,6 +475,48 @@ class RecusaNoFluxoTest(unittest.TestCase):
         resposta = self.guardar(entrega)  # no mesmo turno, com a leitura de volta
         self.assertTrue(resposta['success'], resposta)
         self.assertEqual(self.ctx['pipeline'].data['evidencias'][0]['trecho'], um + '\n' + dois)
+
+    def test_caminho_da_falha_nao_vai_ao_prompt_da_segunda_tentativa_nem_ao_estado(self):
+        # Passada de segurança da Tranca (18/12): a resposta no turno já saía sem caminho; a segunda tentativa levava ao
+        # provedor «Corrija a falha anterior: [Errno 13] Permission denied: 'C:\\...'», e o estado da etapa guardava o mesmo.
+        self.ate_a_geracao()
+        um, dois = self.refs['hit']['trecho'].splitlines()[:2]
+        arquivo = self.root / 'execucoes' / 'alpha' / 'índice sintético.sqlite'
+        with self.falhar_uma_vez(PermissionError(13, 'Permission denied', str(arquivo))):
+            resposta = self.guardar(self.entrega({'trecho': um + ' ' + dois, 'linha_inicio': 1, 'linha_fim': 2}))
+        self.assertFalse(resposta['success'], resposta)
+        self.assertEqual(resposta['contentItems'][0]['text'], 'PermissionError (EACCES)')
+        inteira = self.ctx['pipeline'].last_error  # o atributo guarda o texto inteiro, para o log do servidor
+        self.assertIn('sintético.sqlite', inteira)
+        sem_caminho = '[Errno 13] Permission denied: ' + CAMINHO_OMITIDO
+        estado = (self.ctx['run'] / 'saidas/codex_fluxo_estado.json').read_text(encoding='utf-8')
+        self.assertEqual(json.loads(estado)['ultima_falha'], sem_caminho)
+        self.end()  # o modelo encerrou o turno sem entregar de novo
+        self.wait_stage('geracao_inicial', 2)
+        prompt = self.manager.rpc.calls[-1][1]['input'][0]['text']
+        self.assertTrue(prompt.endswith('Corrija a falha anterior: ' + sem_caminho), prompt[-200:])
+        for lugar in (estado, prompt):
+            for pedaco in (self.root.name, 'sintético.sqlite', 'execucoes'):
+                self.assertNotIn(pedaco, lugar[lugar.find('ultima_falha'):] if lugar is estado else lugar[-300:])
+        self.assertNotIn(self.root.name, prompt)
+        self.assertTrue(any('sintético.sqlite' in linha for linha in self.logs.linhas))  # o log segue com o texto inteiro
+
+    def test_linhas_nulas_contam_como_omitidas(self):
+        # Passada de segurança da Tranca (18/12): a recusa da citação manda omitir linha_inicio e linha_fim para citar a
+        # passagem inteira; quem respondia com null era recusado de novo («Texto requer intervalo de linhas observáveis»).
+        self.ate_a_geracao()
+        hit = self.refs['hit']
+        um, dois = hit['trecho'].splitlines()[:2]
+        resposta = self.guardar(self.entrega({'trecho': um, 'linha_inicio': None, 'linha_fim': None},
+                                             {'trecho': dois, 'linha_inicio': hit['linha_inicio'] + 1, 'linha_fim': None},
+                                             {'trecho': um, 'linha_inicio': None, 'linha_fim': hit['linha_inicio']},
+                                             {'trecho': um}))
+        self.assertTrue(resposta['success'], resposta)
+        inteira = (hit['linha_inicio'], hit['linha_fim'])
+        self.assertLess(*inteira)
+        self.assertEqual([(e['localizador']['linha_inicio'], e['localizador']['linha_fim'])
+                          for e in self.ctx['pipeline'].data['evidencias']],
+                         [inteira, (inteira[0] + 1, inteira[1]), (inteira[0], inteira[0]), inteira])
 
     def test_recusa_do_indice_so_no_recorte_deixa_linha_de_log(self):
         self.ate_a_geracao()

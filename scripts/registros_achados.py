@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import copy
+from array import array
 import errno
 import hashlib
 from datetime import datetime, timezone
@@ -406,17 +407,22 @@ def recortar_trecho(trecho, texto):
     alvo = _espacos_unicos(trecho)
     if not alvo:
         return None
-    junto, origem, fim = [], [], 0  # texto with each run as one space, and where each of its characters came from
-    for run in _ESPACOS.finditer(texto):
-        junto.append(texto[fim:run.start()]); origem.extend(range(fim, run.start()))
-        junto.append(' '); origem.append(run.start())
-        fim = run.end()
-    junto.append(texto[fim:]); origem.extend(range(fim, len(texto)))
-    achado = ''.join(junto).find(alvo)
+    achado = _ESPACOS.sub(' ', texto).find(alvo)  # in texto with each run as one space
     if achado < 0:
         return None
+    # Where each piece between two runs starts, in that text and in texto: two integers for each run, not one for each
+    # character of texto (security pass of the Tranca, 18/12: a cited line of 10 MB took 579 MB for each excerpt that did not
+    # match as it was; a line has no ceiling and a text file may have a single one).
+    em_junto, em_texto, a_menos = array('q', [0]), array('q', [0]), 0
+    for run in _ESPACOS.finditer(texto):
+        a_menos += run.end() - run.start() - 1
+        em_junto.append(run.end() - a_menos); em_texto.append(run.end())
+
+    def no_texto(posicao):
+        parte = bisect.bisect_right(em_junto, posicao) - 1
+        return em_texto[parte] + posicao - em_junto[parte]
     # The target neither starts nor ends with a space: both ends are characters of texto itself.
-    return texto[origem[achado]:origem[achado + len(alvo) - 1] + 1]
+    return texto[no_texto(achado):no_texto(achado + len(alvo) - 1) + 1]
 
 
 def _linhas_da_leitura_direta(root, caso, rodada, evidence):
