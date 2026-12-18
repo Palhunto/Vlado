@@ -75,6 +75,15 @@ _UNIDADE = '|'.join(re.escape(u).replace(r'\ ', r'\s+') for u in sorted(UNIDADES
 VALOR = re.compile(r'(?P<moeda>R\$|US\$|€)?\s?(?<![\w.,])'
                    r'(?P<num>\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+,\d+|\d+\.\d+|\d+)'
                    r'(?:(?P<pct>\s?%)|\s?(?P<unidade>(?i:' + _UNIDADE + r'))(?![\w²³])|(?!\w))')
+# A round whose question is in English (registro.json, idioma_da_pergunta; idioma.py): comma for thousands and point for
+# decimals, and the dollar written as $. A shape only Portuguese has keeps the Portuguese reading ("1.234.567",
+# "1.234,56", "12,5"); only a single group is read the English way: "1,500" is 1500 and "1.500" is 1.5. Without it,
+# "$1,234,567" is read as 1.234 (the risk the paid round in English showed, 18/12/2026).
+_NUMERO_EN = r'\d{1,3}(?:,\d{3})+(?:\.\d+)?'
+VALOR_EN = re.compile(r'(?P<moeda>R\$|US\$|\$|€)?\s?(?<![\w.,])'
+                      r'(?P<num>\d{1,3}(?:\.\d{3}){2,}(?:,\d+)?|\d{1,3}(?:\.\d{3})+,\d+|' + _NUMERO_EN
+                      + r'|\d+\.\d+|\d+,\d+|\d+)'
+                      r'(?:(?P<pct>\s?%)|\s?(?P<unidade>(?i:' + _UNIDADE + r'))(?![\w²³])|(?!\w))')
 TIPOS_DATA_MARCA = ('data', 'data_invalida')
 LIMITE_TEXTO = 400000
 LIMITE_ALTERACOES = 300
@@ -85,6 +94,18 @@ def _numero(raw):
     """pt-BR: ponto separa milhar e vírgula separa decimal; '12.5' isolado é decimal."""
     if ',' in raw or re.fullmatch(r'\d{1,3}(\.\d{3})+', raw):
         raw = raw.replace('.', '').replace(',', '.')
+    try:
+        return format(Decimal(raw).normalize(), 'f')
+    except InvalidOperation:
+        return raw
+
+
+def _numero_en(raw):
+    """English: comma for thousands and point for decimals; a shape only Portuguese has keeps its reading (_numero)."""
+    if re.fullmatch(_NUMERO_EN, raw):
+        raw = raw.replace(',', '')
+    elif ',' in raw or re.fullmatch(r'\d{1,3}(?:\.\d{3}){2,}', raw):
+        return _numero(raw)
     try:
         return format(Decimal(raw).normalize(), 'f')
     except InvalidOperation:
@@ -114,11 +135,12 @@ def _data(found, m, value, precision, valid):
                   'posicao': m.start(), 'fim': m.end()})
 
 
-def marcas(text):
+def marcas(text, idioma=None):
     """Datas e valores encontrados no texto, normalizados para comparação.
 
     Datas inexistentes (31/02/2024) viram ``data_invalida``, sem normalização. Números
     levam a unidade observada logo depois deles (lista fechada), sem conversão.
+    ``idioma`` 'en': os números pela convenção do inglês (VALOR_EN); as datas, como sempre.
     """
     found, inicios, fins = [], [], []  # os trechos tomados por uma data ou por um número de ato, em ordem
     for pattern, parts in DATAS:
@@ -156,10 +178,11 @@ def marcas(text):
             _data(found, m, value, precision, valid)
             novos.append((m.start(), m.end()))
         _juntar(inicios, fins, novos)
-    for m in VALOR.finditer(text):
+    padrao, ler = (VALOR_EN, _numero_en) if idioma == 'en' else (VALOR, _numero)
+    for m in padrao.finditer(text):
         if not _livre(inicios, fins, m.start('num'), m.end('num')):
             continue
-        number = _numero(m['num'])
+        number = ler(m['num'])
         unit, dimension = UNIDADES[re.sub(r'\s+', ' ', m['unidade']).casefold()] if m['unidade'] else (None, None)
         if m['pct']:
             kind, unit, dimension, normal = 'percentual', '%', 'percentual', number + '%'

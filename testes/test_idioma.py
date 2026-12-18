@@ -13,12 +13,15 @@ import unittest
 
 import linha_de_base
 import test_codex_integracao as fixture
+import test_conferencia_briefing as cbt
 import test_fluxo_codex as fluxo
 import test_fora_do_briefing as fora
 import test_recusas_sintese as recusas
 from agente_fluxo_fixture import decisao_da_rodada, encerrar_gerenciador
 from codex_apuracao import Conversas
 from comum import ler_json
+import comparador
+import conferencia_briefing as cb
 import idioma
 from modelo_pasta import copiar
 from modo_mesa_fixture import ligar_mesa
@@ -220,6 +223,54 @@ class IdiomaNoFluxoTest(unittest.TestCase):
         texto = 'The documents do not support an answer: the evidence is insufficient for the date of the first contract.'
         aceito, resposta = self.pelo_modelo(self.entrega(texto, ('A001', 'pendencia'), ('A002', 'pendencia')))
         self.assertTrue(aceito, resposta)
+
+
+class NumerosEmInglesTest(unittest.TestCase):
+    """O comparador lê o número pela convenção do idioma gravado na rodada: em inglês, vírgula de milhar e ponto decimal;
+    em português e sem idioma, como antes."""
+
+    def valores(self, texto, lingua=None):
+        return [m['valor'] for m in comparador.marcas(texto, lingua) if m['tipo'] not in comparador.TIPOS_DATA_MARCA]
+
+    def tipos(self, texto, lingua=None):
+        return [r['tipo'] for r in cb.conferir(texto, cbt.dados(), cbt.REFS, idioma=lingua)['recusas']]
+
+    def test_os_numeros_pedidos_em_ingles(self):
+        self.assertEqual(self.valores('$1,234,567', 'en'), ['1234567'])
+        self.assertEqual(self.valores('1,500 km', 'en'), ['1500'])
+        self.assertEqual(self.valores('1,840.00', 'en'), ['1840'])
+        self.assertEqual(self.valores('$1,050,000,000', 'en'), ['1050000000'])
+        marca = comparador.marcas('The agency spent $12.5 million.', 'en')[0]
+        self.assertEqual((marca['tipo'], marca['bruto'], marca['valor']), ('valor_monetario', '$12.5', '12.5'))
+
+    def test_sem_idioma_e_em_portugues_como_antes(self):
+        for lingua in (None, 'pt'):
+            self.assertEqual(self.valores('$1,234,567', lingua), ['1.234'])  # the rest of it is lost
+            self.assertEqual(self.valores('1,500 km', lingua), ['1.5'])
+            self.assertEqual(self.valores('R$ 1.234.567,89, 1.500 e 12,5', lingua), ['1234567.89', '1500', '12.5'])
+
+    def test_em_ingles_a_forma_que_so_o_portugues_tem_fica_com_a_leitura_dele(self):
+        self.assertEqual(self.valores('R$ 1.234.567,89, 1.234.567, 1.234,56 and 12,5', 'en'),
+                         ['1234567.89', '1234567', '1234.56', '12.5'])
+        self.assertEqual(self.valores('1.500 and 960.25', 'en'), ['1.5', '960.25'])  # one group: the English way
+
+    def test_briefing_em_portugues_contra_achado_em_portugues_fica_igual(self):
+        for texto in ('[A002@v1] O contrato vale R$ 8.750.000,00 e o aditivo soma R$ 250.000,00. [fonte:R2]',
+                      '[A002@v1] O contrato vale R$ 8,75 milhões, assinado em 3 de março de 2025. [fonte:R2]',
+                      '[A002@v1] O contrato vale R$ 9.750.000,00. [fonte:R2]'):
+            antes = cb.conferir(texto, cbt.dados(), cbt.REFS)
+            self.assertEqual(cb.conferir(texto, cbt.dados(), cbt.REFS, idioma='pt'), antes, texto)
+        self.assertEqual(self.tipos('[A002@v1] O contrato vale R$ 9.750.000,00. [fonte:R2]'), ['numero_fora_do_achado'])
+
+    def test_briefing_em_ingles_contra_achado_e_trecho_na_convencao_brasileira(self):
+        for texto in ('[A002@v1] The contract is worth R$8,750,000.00 and the amendment R$250,000.00. [fonte:R2]',
+                      '[A002@v1] The contract is worth R$8.75 million. [fonte:R2]'):
+            self.assertEqual(self.tipos(texto, 'en'), [], texto)
+        # Without the round's language the English thousands are misread and refused: the risk this closes.
+        self.assertEqual(self.tipos('[A002@v1] The contract is worth R$8,750,000.00. [fonte:R2]'), ['numero_fora_do_achado'])
+        # A number the finding does not have is still refused in English.
+        self.assertEqual(self.tipos('[A002@v1] The contract is worth R$9,750,000.00. [fonte:R2]', 'en'),
+                         ['numero_fora_do_achado'])
 
 
 class PerguntaEmPortuguesTest(unittest.TestCase):

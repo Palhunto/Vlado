@@ -827,7 +827,8 @@ class Fluxo:
             question = self.run / '00_pergunta_original.md'
             checked = conferencia_briefing.conferir(
                 content, data, self.evidence_refs, question.read_text(encoding='utf-8') if question.is_file() else '',
-                payload.get('decisao_colegiada') if instrucoes_mesa.desde(self.instrucoes, (1, 4, 0)) else None)
+                payload.get('decisao_colegiada') if instrucoes_mesa.desde(self.instrucoes, (1, 4, 0)) else None,
+                idioma=self.idioma)  # the numbers as the question's language writes them
             self.artifact('conferencia_briefing', json.dumps({'briefing_sha256': artifact['sha256'], **checked,
                                                               **({'idioma': lingua} if lingua else {})},
                                                              ensure_ascii=False, indent=2), 'json')

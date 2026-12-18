@@ -126,11 +126,12 @@ def _multiplicador(mark, texto):
     return 1
 
 
-def valores(texto):
+def valores(texto, idioma=None):
     """[(chave, bruto, posição)] dos números, datas e valores, comparáveis entre formatos ("8,75 milhões" e
-    "8.750.000,00" têm a mesma chave; "2024" casa com qualquer data de 2024)."""
+    "8.750.000,00" têm a mesma chave; "2024" casa com qualquer data de 2024). ``idioma`` 'en': os números pela
+    convenção do inglês (comparador.VALOR_EN)."""
     result = []
-    for mark in comparador.marcas(texto):
+    for mark in comparador.marcas(texto, idioma):
         if mark['tipo'] == 'data':
             result.append((('data', mark['normalizado']), mark['bruto'], mark['posicao']))
         elif mark['tipo'] in ('numero', 'valor_monetario', 'percentual'):
@@ -141,6 +142,16 @@ def valores(texto):
             kind = 'pct' if mark['tipo'] == 'percentual' else 'qtd'
             result.append(((kind, valor.normalize()), mark['bruto'], mark['posicao']))
     return result
+
+
+def _conhecidos(texto, idioma=None):
+    """As chaves de um texto de origem: a pergunta, a redação de um achado, o trecho de uma evidência. Na rodada em inglês,
+    pelas duas leituras: o documento tem a convenção dele, e o achado pode ter vindo na do documento. Só o briefing, o
+    texto conferido, é lido numa convenção só."""
+    chaves = {k for k, _, _ in valores(texto)}
+    if idioma == 'en':
+        chaves |= {k for k, _, _ in valores(texto, 'en')}
+    return chaves
 
 
 def _coberto(chave, conhecidas):
@@ -228,10 +239,12 @@ def desfechos_sem_sujeito(frase):
     return achados
 
 
-def conferir(texto, data, evidence_refs, pergunta='', decisao_colegiada=None):
+def conferir(texto, data, evidence_refs, pergunta='', decisao_colegiada=None, idioma=None):
     """{'recusas': [...], 'alertas': [...]} do briefing ``texto`` contra os achados de ``data`` (a revisão que a
     síntese vai publicar, já com os destinos); ``evidence_refs`` liga cada E-ID à referência que o modelo cita.
-    ``decisao_colegiada`` é o que a síntese declarou (MESA.md 1.4.0 ou depois; None antes): com "nao_ha", vale a R12."""
+    ``decisao_colegiada`` é o que a síntese declarou (MESA.md 1.4.0 ou depois; None antes): com "nao_ha", vale a R12.
+    ``idioma``: o da pergunta, gravado na rodada (idioma.py). Com 'en', o número do briefing é lido pela convenção do
+    inglês, e o da pergunta, dos achados e dos trechos pelas duas (_conhecidos); com 'pt' ou None, como sempre."""
     from registros_achados import secao_fora_do_briefing
     versoes = {(c['id'], v['versao']): v for c in data['achados'] for v in c['versoes']}
     atuais = {c['id']: c['versoes'][-1]['versao'] for c in data['achados']}
@@ -249,7 +262,7 @@ def conferir(texto, data, evidence_refs, pergunta='', decisao_colegiada=None):
                 result += [e.get('trecho') or '', (e.get('localizador') or {}).get('descricao') or '']
         return [t for t in result if t]
 
-    da_pergunta = {k for k, _, _ in valores(pergunta or '')}
+    da_pergunta = _conhecidos(pergunta or '', idioma)
     recusas, alertas, citadas_com_ressalva, frases_por_achado = [], [], set(), {}
     principal, lista = secao_fora_do_briefing(texto)
     partes = [(False, b) for b in _blocos(principal)] + [(True, b) for b in _blocos(lista or '')]
@@ -272,7 +285,7 @@ def conferir(texto, data, evidence_refs, pergunta='', decisao_colegiada=None):
             frase = item['texto']
             limpa = _sem_marcas(frase)
             plano = _plano(limpa)
-            numeros = [(k, b, p) for k, b, p in valores(limpa)
+            numeros = [(k, b, p) for k, b, p in valores(limpa, idioma)
                        if k not in da_pergunta and not _contagem_pequena(k, b)]
             fortes = [m.group(0) for m in _RE_QUANTIFICADOR.finditer(plano)]
             if _RE_PARCIAL.search(plano):
@@ -299,7 +312,7 @@ def conferir(texto, data, evidence_refs, pergunta='', decisao_colegiada=None):
                 continue
             redacoes = [versoes[k]['redacao'] for k in achados]
             conhecidas_texto = redacoes + [t for k in achados for t in trechos(k)]
-            conhecidas = {k for t in conhecidas_texto for k, _, _ in valores(t)}
+            conhecidas = set().union(*(_conhecidos(t, idioma) for t in conhecidas_texto))
             igual = limpa.find('=')
             nomes = ', '.join(f'{a} v{v}' for a, v in sorted(achados))
             for chave, bruto, posicao in numeros:
