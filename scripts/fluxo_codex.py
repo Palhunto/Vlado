@@ -47,6 +47,12 @@ ACOES_REVISAO = ('manter', 'corrigir', 'retirar', 'pendencia')
 # nor linked). Only these names are refused there, and only with something in them; any other extra field of correcao is
 # still accepted, as before.
 EVIDENCIA_NA_CORRECAO = ('evidencias_adicionais', 'evidencias', 'evidencia')
+# registros_achados.validar refuses a review sustentado or parcial without a link of papel suporte among the sources it
+# reopened, in a sentence that names neither the finding nor the reason: in the real campaign with Haiku (18/12/2026), a
+# finding linked only to contradicao and contexto was kept sustentado or parcial, attempt after attempt. The review
+# reopens every linked source (fontes_reabertas), so that rule is "a link of papel suporte": it is refused before
+# publishing, in the format of the other refusals, and the validation stays as the net.
+SUPORTE_EXIGE_PAPEL_SUPORTE = ('sustentado', 'parcial')
 
 # P93: from MESA.md 1.5.0 on, what goes to the model is said once. Older rounds, their resumption and their complements
 # receive what they always did; the record in saidas/, the screen and the checks have the whole result in every round.
@@ -135,6 +141,15 @@ def campos_recusados(campos) -> str:
     mistake in the three attempts of a real round (Haiku, 18/12/2026: the list of evidences in correcao.suporte)."""
     return '; '.join(f'em {nome}, use {", ".join(aceitos[:-1])} ou {aceitos[-1]}'
                      for nome, valor, aceitos in campos if valor not in aceitos)
+
+
+def sem_papel_suporte(achado_id, vinculos) -> str:
+    """'' when one of ``vinculos`` (those of the version reviewed, the evidences added in this review included) has papel
+    suporte; otherwise what the finding has, in fixed words and the finding's own id (A001...), never a value received."""
+    if any(v['papel'] == 'suporte' for v in vinculos):
+        return ''
+    return (f'{achado_id} só tem evidências de contradição ou contexto' if vinculos
+            else f'{achado_id} não tem evidência vinculada')
 
 
 def texto(value, label):
@@ -595,6 +610,13 @@ class Fluxo:
                 raise ValueError(f'Revisão de {claim["id"]}: {recusa}.' + (
                     ' Evidência nova vai em evidencias_adicionais do item, nunca em suporte.'
                     if item.get('suporte') not in SUPORTES else ''))
+            # After attaching (an evidence of papel suporte added in this review counts), before publishing.
+            falta_suporte = sem_papel_suporte(claim['id'], links)
+            if falta_suporte and item['suporte'] in SUPORTE_EXIGE_PAPEL_SUPORTE:
+                raise ValueError(f'Revisão de {claim["id"]}: suporte sustentado ou parcial exige ao menos uma evidência '
+                                 f'com papel suporte vinculada a {claim["id"]}, e {falta_suporte}. Use suporte '
+                                 'nao_sustentado com acao retirar ou pendencia, ou anexe em evidencias_adicionais uma '
+                                 'evidência com papel suporte, cujo trecho sustente a redação.')
             base = {'achado_id': claim['id'], 'versao': version, 'fontes_reabertas': eids,
                     **{k: texto(item.get(k), k) for k in ('suporte', 'motivo', 'limitacoes', 'acao')}}
             data['revisoes_assistidas'].append(base)
@@ -617,6 +639,13 @@ class Fluxo:
                     raise ValueError(f'Revisão de {claim["id"]}: correcao não leva {" nem ".join(evidencia)}; evidência nova '
                                      f'vai em evidencias_adicionais do item, fora de correcao, e as já vinculadas a '
                                      f'{claim["id"]} passam sozinhas para a versão corrigida.')
+                # The corrected version gets the same links (below), so its suporte needs the same.
+                if falta_suporte and correction['suporte'] in SUPORTE_EXIGE_PAPEL_SUPORTE:
+                    raise ValueError(f'Revisão de {claim["id"]}: correcao.suporte sustentado ou parcial exige ao menos uma '
+                                     f'evidência com papel suporte vinculada a {claim["id"]}, e {falta_suporte}; a versão '
+                                     'corrigida leva as mesmas evidências. Use correcao.suporte nao_sustentado, ou anexe em '
+                                     'evidencias_adicionais do item uma evidência com papel suporte, cujo trecho sustente a '
+                                     'nova redação.')
                 ids.setdefault(claim['id'], {})['versao'] = version + 1
                 claim['versoes'].append({'versao': version + 1,
                     **{k: texto(correction.get(k), k) for k in ('redacao', 'natureza', 'limitacoes')}})

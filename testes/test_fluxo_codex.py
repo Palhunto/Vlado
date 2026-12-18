@@ -307,6 +307,65 @@ class FluxoAutomaticoTest(unittest.TestCase):
         self.assertEqual({v['evidencia_id'] for v in final['vinculos'] if v['achado_id'] == 'A001' and v['versao'] == 2},
                          {'E001', 'E002'})
 
+    # The publication refused a review sustentado or parcial without a link of papel suporte in a sentence that named
+    # neither the finding nor the reason (Maestro, 18/12/2026, the real campaign with Haiku: a documentary declaration
+    # linked only to contradicao and contexto, kept sustentado or parcial attempt after attempt).
+    SEM_PAPEL_SUPORTE = ('Revisão de A001: suporte sustentado ou parcial exige ao menos uma evidência com papel suporte '
+                         'vinculada a A001, e A001 {tem}. Use suporte nao_sustentado com acao retirar ou pendencia, ou '
+                         'anexe em evidencias_adicionais uma evidência com papel suporte, cujo trecho sustente a redação.')
+
+    def ate_a_revisao(self, natureza, papeis):
+        """A001 generated with the fixture's evidence once for each papel (none: no evidence); the review's delivery."""
+        for etapa in ('inventario', 'plano', 'busca'):
+            self.step(etapa)
+        geracao = json.loads(entrega('geracao_inicial', self.tool, self.refs))
+        evidencia = geracao['achados'][0]['evidencias'][0]
+        geracao['achados'][0].update(natureza=natureza, evidencias=[{**evidencia, 'papel': p} for p in papeis])
+        self.step('geracao_inicial', geracao)
+        self.wait_stage('revisao')
+        return evidencia, json.loads(entrega('revisao', self.tool, self.refs))
+
+    def test_suporte_sem_evidencia_de_papel_suporte_e_recusado_antes_de_publicar(self):
+        """Before publishing, naming the finding, what it has and the ways out; the corrected version too. An evidence of
+        papel suporte added in the same review counts, and then the review is published."""
+        evidencia, raw = self.ate_a_revisao('declaracao_documental', ('contexto',))
+        nova = {**evidencia, 'trecho': self.refs['hit']['trecho'].splitlines()[1]}
+        contradicao = {**nova, 'papel': 'contradicao', 'justificativa': 'Contradição sintética.'}
+        item = self.SEM_PAPEL_SUPORTE.format(tem='só tem evidências de contradição ou contexto')
+        for suporte, adicionais in (('sustentado', []), ('parcial', []), ('parcial', [contradicao])):
+            with self.subTest(suporte=suporte, adicionais=len(adicionais)):
+                raw['revisoes'][0].update(suporte=suporte, evidencias_adicionais=adicionais)
+                self.assertEqual(self.recusa(raw), item)
+        raw['revisoes'][0].update(suporte='nao_sustentado', acao='corrigir', evidencias_adicionais=[], correcao={
+            'redacao': 'A fonte sintética traz o valor 123 só como contexto.', 'natureza': 'declaracao_documental',
+            'limitacoes': 'Sintético.', 'suporte': 'parcial', 'motivo': 'Redação mais estreita.'})
+        self.assertEqual(self.recusa(raw), (
+            'Revisão de A001: correcao.suporte sustentado ou parcial exige ao menos uma evidência com papel suporte '
+            'vinculada a A001, e A001 só tem evidências de contradição ou contexto; a versão corrigida leva as mesmas '
+            'evidências. Use correcao.suporte nao_sustentado, ou anexe em evidencias_adicionais do item uma evidência '
+            'com papel suporte, cujo trecho sustente a nova redação.'))
+        self.assertEqual(catalogo(self.root, 'alpha', 'R001')['revisoes'], ['r1_busca'])
+        # An evidence of papel suporte added in this review counts: the review is published and the round concludes.
+        del raw['revisoes'][0]['correcao']
+        raw['revisoes'][0].update(suporte='sustentado', acao='manter', evidencias_adicionais=[
+            {**nova, 'papel': 'suporte', 'justificativa': 'A passagem sustenta a redação.'}])
+        self.tool({'acao': 'guardar', 'etapa': 'revisao', 'texto': json.dumps(raw)})
+        self.end()
+        self.step('sintese')
+        self.terminal()
+        self.assertEqual(self.ctx['meta']['estado'], 'concluido', self.ctx['meta'].get('situacao'))
+        from registros_achados import carregar
+        final, _ = carregar(self.root, 'alpha', 'R001', 'r3_sintese')
+        self.assertEqual({(v['evidencia_id'], v['papel']) for v in final['vinculos']},
+                         {('E001', 'contexto'), ('E002', 'suporte')})
+
+    def test_suporte_de_achado_sem_evidencia_vinculada_e_recusado_antes_de_publicar(self):
+        _, raw = self.ate_a_revisao('pendencia', ())
+        raw['revisoes'][0].update(suporte='parcial', acao='pendencia')
+        self.assertEqual(self.recusa(raw), self.SEM_PAPEL_SUPORTE.format(tem='não tem evidência vinculada'))
+        self.assertEqual(catalogo(self.root, 'alpha', 'R001')['revisoes'], ['r1_busca'])
+        self.manager.cancelar(self.identifier); self.terminal()
+
     def test_evidencia_adicional_preserva_relatorios_iniciais(self):
         self.through('geracao_inicial'); self.wait_stage('revisao')
         from registros_achados import carregar
