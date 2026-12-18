@@ -41,7 +41,7 @@ LOCALIZADOR_DOCX = re.compile(r'^\[((?:(?:CAB|ROD)[0-9]+ |(?:NOTA|NOTAFIM|COMENT
                               r'|T[0-9]{2,} L[0-9]{2,} C[0-9]{2,})\](?: (.*))?$')
 # CSV (csv-teto, item 2): register, column and, when the header has it, the column's name (extrair_csv).
 LOCALIZADOR_CSV = re.compile(r'^\[(L([0-9]{4,}) C[0-9]{3,}(?: \([^\]\n]*\))?)\](?: (.*))?$')
-SECAO_CSV = re.compile(r'^(?:cabecalho|linha ([1-9][0-9]*))$')
+SECAO_CSV = re.compile(r'^(?:cabecalho|linha ([1-9][0-9]*)|linhas ([1-9][0-9]*)-([1-9][0-9]*))$')  # blocks: R7, csv-teto
 LOCALIZADOR_XLSX = re.compile(r"^\[((?:[A-Za-z_][A-Za-z0-9_.]*|'(?:[^']|'')+')![A-Z]{1,3}[1-9][0-9]*)\](?: (.*))?$")
 ID_CASO = r'[a-z0-9][a-z0-9_-]{0,63}'
 ID_RODADA = r'R[0-9]{3,6}'
@@ -299,8 +299,11 @@ def _adaptar_secoes(lines, header, document_id, original_hash, kind):
                 buffer = sections[-1][1]
                 if kind == 'xlsx' and _aba_do_localizador(found[1]) != sections[-1][0].removeprefix('aba '):
                     raise ValueError('Celula citada em aba diferente da secao.')
-                if kind == 'csv' and int(found[2]) != int(SECAO_CSV.fullmatch(sections[-1][0])[1] or 1):
-                    raise ValueError('Celula citada em registro diferente da secao.')
+                if kind == 'csv':
+                    secao = SECAO_CSV.fullmatch(sections[-1][0])
+                    primeiro, ultimo = ((int(secao[2]), int(secao[3])) if secao[2] else (int(secao[1] or 1),) * 2)
+                    if not primeiro <= int(found[2]) <= ultimo:
+                        raise ValueError('Celula citada em registro diferente da secao.')
                 if kind == 'imagem':
                     if int(found[1]) != len(buffer) + 1:
                         raise ValueError('Linhas do OCR fora de sequencia.')

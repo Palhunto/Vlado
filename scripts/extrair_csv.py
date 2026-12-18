@@ -34,6 +34,14 @@ TABULARES = ('.csv',) + TABULADOS
 PREFERIDOS = [';', '\t', '|', ',']
 AMOSTRA = 64 * 1024
 LIMITE_NOME_COLUNA = 120
+# R7 of the Coruja on e146f04e, Maestro's decision: one index unit per register made every question's round re-index
+# 200 thousand units for a 200-thousand-register CSV (26.6 s, a 111 MB .sqlite, a 38 MB index manifest). Up to
+# REGISTROS_SEPARADOS registers, one section per register, as before; above it, one section per block of
+# REGISTROS_POR_BLOCO registers ('## D005 - linhas 20001-20040'), each line keeping its own locator, so a citation is by
+# line as before. Only the absurd is refused: above LIMITE_REGISTROS the extraction stays pending, with the reason.
+REGISTROS_SEPARADOS = 20_000
+REGISTROS_POR_BLOCO = 40
+LIMITE_REGISTROS = 2_000_000
 
 
 def _nome_coluna(texto: str) -> str:
@@ -112,6 +120,8 @@ def ler_csv(source: Path, *, limite_total=None, limite_membro=None) -> dict:
                 celulas += len(linhas)
                 continue
             registros += 1
+            if registros > LIMITE_REGISTROS:
+                raise Recusa('limite', f'CSV com mais de {LIMITE_REGISTROS} registros.')
             linhas = [(localizador(numero, c, nomes[c - 1] if c <= len(nomes) else ''), _valor(v))
                       for c, v in enumerate(campos, 1) if v.strip()]
             if not linhas:
@@ -120,10 +130,20 @@ def ler_csv(source: Path, *, limite_total=None, limite_membro=None) -> dict:
             celulas += len(linhas)
             if celulas > LIMITE_CELULAS:
                 raise Recusa('limite', f'CSV com mais de {LIMITE_CELULAS} células preenchidas.')
-            secoes.append((f'linha {numero}', linhas))
+            secoes.append((numero, linhas))
     except csv.Error as exc:
         raise Recusa('mal_formado', f'CSV mal formado perto da linha {leitor.line_num} do arquivo ({exc}).') from None
     avisos.append('A primeira linha foi tomada como cabeçalho (nomes das colunas).')
+    cabecalho, por_registro = secoes[:1], secoes[1:]
+    if len(por_registro) <= REGISTROS_SEPARADOS:
+        secoes = cabecalho + [(f'linha {numero}', linhas) for numero, linhas in por_registro]
+    else:
+        secoes = cabecalho
+        for i in range(0, len(por_registro), REGISTROS_POR_BLOCO):
+            bloco = por_registro[i:i + REGISTROS_POR_BLOCO]
+            secoes.append((f'linhas {bloco[0][0]}-{bloco[-1][0]}', [linha for _, linhas in bloco for linha in linhas]))
+        avisos.append(f'CSV com mais de {REGISTROS_SEPARADOS} registros: o índice os agrupa em blocos de até '
+                      f'{REGISTROS_POR_BLOCO}; cada célula mantém o seu localizador L C.')
     if multilinha:
         avisos.append('Há valores com quebra de linha dentro de aspas: o número L conta registros do CSV e, a partir do '
                       'primeiro desses valores, deixa de coincidir com a linha do arquivo.')

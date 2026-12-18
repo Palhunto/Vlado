@@ -16,10 +16,12 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cadastrar_documentos as cadastro
+import extrair_csv
 from codex_apuracao import para_o_modelo
 from comum import escrever_json, ler_json
 from extrair_office import extrair_office
-from indice_sqlite import _adaptar
+from indice_sqlite import _adaptar, cobertura
+from registros_achados import conferir_evidencia
 import test_codex_integracao as integracao
 
 ALVO = 'valor_total_atual_sintetico'
@@ -126,6 +128,35 @@ class ExtrairCsvTest(unittest.TestCase):
         self.assertEqual(resultado['contagens']['colunas'], 3)
         so_virgula, texto, _ = self.extrair('a,b,c\n1,2,3\n4,5,6\n')
         self.assertIn("Delimitador: ','", texto)  # arquivo de vírgula segue de vírgula
+
+    def test_acima_do_limite_os_registros_vao_em_blocos(self):
+        # R7 (decisão do Maestro): acima de REGISTROS_SEPARADOS, uma seção por bloco, cada célula com o seu localizador.
+        # Limites reduzidos aqui para não gerar um arquivo de 20 mil registros.
+        with mock.patch.object(extrair_csv, 'REGISTROS_SEPARADOS', 5), mock.patch.object(extrair_csv, 'REGISTROS_POR_BLOCO', 3):
+            resultado, texto, origem = self.extrair('n,valor\n' + ''.join(f'{i},v{i}\n' for i in range(1, 8)))
+        linhas = texto.splitlines()
+        self.assertEqual([l for l in linhas if l.startswith('## ')],
+                         ['## D005 - cabecalho', '## D005 - linhas 2-4', '## D005 - linhas 5-7', '## D005 - linhas 8-8'])
+        self.assertIn('[L0006 C002 (valor)] v5', linhas)
+        self.assertTrue(any('agrupa em blocos de até 3' in a for a in resultado['avisos']))
+        adaptador, _, unidades = _adaptar(self.pasta / 'derivado.md', 'D005', resultado_sha(origem), 'derivado')
+        self.assertEqual((adaptador, [len(u['linhas']) for u in unidades]), ('markdown_csv_v1', [2, 6, 6, 2]))
+        self.assertTrue(all(u['estado'] == 'com_texto' for u in unidades))
+        # Célula de registro fora do bloco: a fonte inteira em erro, como na seção de um registro só.
+        fora = self.pasta / 'fora.md'
+        fora.write_text(texto.replace('[L0006 C002 (valor)]', '[L0009 C002 (valor)]'), encoding='utf-8')
+        self.assertEqual([u['estado'] for u in _adaptar(fora, 'D005', resultado_sha(origem), 'derivado')[2]], ['erro_leitura'])
+        # Até o limite, uma seção por registro, como antes.
+        with mock.patch.object(extrair_csv, 'REGISTROS_SEPARADOS', 7), mock.patch.object(extrair_csv, 'REGISTROS_POR_BLOCO', 3):
+            _, texto, _ = self.extrair('n,valor\n' + ''.join(f'{i},v{i}\n' for i in range(1, 8)))
+        self.assertIn('## D005 - linha 8', texto.splitlines())
+        self.assertNotIn('## D005 - linhas', texto)
+
+    def test_teto_duro_de_registros(self):
+        with mock.patch.object(extrair_csv, 'LIMITE_REGISTROS', 3):
+            resultado, texto, _ = self.extrair('n\n1\n2\n3\n4\n')
+        self.assertEqual((resultado['estado'], resultado['recusa'], texto), ('erro', 'limite', None))
+        self.assertIn('mais de 3 registros', resultado['mensagem'])
 
     def test_teto_de_bytes(self):
         resultado, texto, _ = self.extrair(csv_sintetico(10, 20))
@@ -240,6 +271,36 @@ class CsvNoAcervoTest(unittest.TestCase):
         # O texto comum em UTF-8 segue como antes, sem a chave codificacao.
         comum = self.tool(identificador, 'texto', documento='D001')
         self.assertNotIn('codificacao', comum)
+
+    def test_bloco_pela_conversa_busca_le_e_cita_por_linha(self):
+        pasta = self.root / 'recebidos_blocos'
+        pasta.mkdir()
+        (pasta / 'gastos_longos.csv').write_text('n,valor\n' + ''.join(f'{i},gasto{i:03d}\n' for i in range(1, 101)),
+                                                 encoding='utf-8')
+        with mock.patch.object(extrair_csv, 'REGISTROS_SEPARADOS', 50):
+            cadastro.cadastrar(self.root, 'alpha', [pasta / 'gastos_longos.csv'], natureza='sinteticos')
+        documento = next(d['id'] for d in ler_json(self.root / 'casos/alpha/manifesto.json')['documentos']
+                         if d['arquivo'].endswith('gastos_longos.csv'))
+        identificador = self.start()
+        hit = self.tool(identificador, 'buscar', consulta='gasto077', documentos=[documento])['resultados'][0]
+        self.assertEqual(hit['localizadores_com_termo'], ['L0078 C002 (valor)'])
+        lido = self.tool(identificador, 'ler', referencia=hit['referencia'])
+        locais = [i['localizador'] for i in lido['unidade_completa']]
+        self.assertEqual((locais[0], locais[-1]), ('L0042 C001 (n)', 'L0081 C002 (valor)'))  # registros 42 a 81, um bloco
+        # A citação é por linha, como antes: a linha da célula dentro da passagem.
+        ctx = self.manager.contexts[identificador]
+        linha = next(i['linha'] for i in lido['unidade_completa'] if i['localizador'] == 'L0078 C002 (valor)')
+        identidade = cobertura(self.root, ctx['meta']['caso'], ctx['meta']['rodada'])
+        evidencia = {'id': 'E001', 'documento_id': documento, 'modo': 'indexada', 'original': hit['original'],
+                     'original_sha256': hit['original_sha256'], 'fonte_textual': hit['fonte_textual'],
+                     'fonte_sha256': hit['fonte_sha256'],
+                     'indice': {'geracao': 'v1', 'referencia': hit['referencia_sqlite'], 'indice_id': identidade['indice_id'],
+                                'banco_sha256': identidade['banco_sha256']},
+                     'localizador': {'tipo': 'linhas', 'pagina_pdf': None, 'linha_inicio': linha, 'linha_fim': linha,
+                                     'descricao': ''},
+                     'trecho': 'gasto077', 'atribuicao': 'Fonte sintética', 'contexto': 'Teste.', 'limitacoes': 'Sintético.'}
+        self.assertEqual(conferir_evidencia(self.root, ctx['meta']['caso'], ctx['meta']['rodada'], evidencia)['evidencia']['trecho'],
+                         'gasto077')
 
     def test_csv_cadastrado_antes_ganha_a_copia_so_ao_ser_reenviado(self):
         _, documento = self.cadastrar()
