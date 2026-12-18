@@ -42,7 +42,8 @@ ESPERA_REPETICAO = 0.5  # seconds the repetition waits for the interruption of a
 # The repetition is only for a ceiling below the default: an installation that kept 16000 in its configuracao.json (the
 # Windows installer does not rewrite the user's file). A cut at the default or above is not repeated (R1 and R2 of the
 # Coruja on 7c71101e): writing 64 thousand tokens outlasts the 5 minutes of the prompt cache, so the repetition would pay the
-# whole input again, and the stage's 10 minutes (codex_apuracao.PRAZO_ETAPA) count the cut call and the repetition together.
+# whole input again, and the stage's turn has 30 minutes in all (codex_apuracao.PRAZO_ETAPA_TOTAL) for the cut call and the
+# repetition together, besides 10 minutes without activity (PRAZO_ETAPA).
 # What the person reads of an answer cut at the output ceiling (both providers). How to raise the ceiling goes to the log only.
 RESPOSTA_CORTADA = 'A resposta da IA nesta etapa ficou mais longa do que o limite de tamanho e foi cortada antes do fim.'
 MAX_PASSOS = 60
