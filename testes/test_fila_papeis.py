@@ -14,6 +14,7 @@ from unittest import mock
 
 TESTES = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTES.parent / 'scripts'))
+import cadastrar_documentos as cadastro  # noqa: E402
 from comum import ler_json  # noqa: E402
 import fila_extracao  # noqa: E402
 import fonte_protegida  # noqa: E402
@@ -82,6 +83,48 @@ class FilaPorPapelTest(Http):
                 segurado = next(item for item in lotes if item['lote'] == lote)
                 self.assertEqual([a['nome'] for a in segurado['arquivos']],
                                  [fonte_protegida.rotulo(self.doc['id']), 'anexo publico.txt'])
+
+    def test_lote_que_falha_ao_reler_o_protegido_nao_traz_o_outro_nome(self):
+        # N1 of the Tranca on 1be23aed (P56): the batch that failed named the file in its reason, and the resend of a protected
+        # document under another name is in no receipt, so the swap did not know it. The real path: the first read failed (the
+        # resend is read again), the resend has another name, and its read fails in both attempts.
+        conteudo = b'%PDF-1.4\n% PDF sintetico: as leituras abaixo sao simuladas.\n'
+
+        def leitura_com_erro(tarefa, **kwargs):
+            return {'resultado': cadastro.resultado_sem_extracao('pdf', '.pdf', 'Falha sintética.'), 'derivado': None}
+        with mock.patch.object(cadastro, 'extrair_item', leitura_com_erro):
+            primeiro = self.server.fila.receber('alpha', gravador(('relato da fonte.pdf', conteudo)), natureza='sinteticos')
+            self.server.fila.aguardar(primeiro, 60)
+        doc = next(d for d in ler_json(self.root / 'casos/alpha/manifesto.json')['documentos']
+                   if d.get('nome_recebido') == 'relato da fonte.pdf')
+        self.assertEqual(doc['extracao_pdf']['estado'], 'erro')
+        origens.registrar(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'documento_id': doc['id'],
+                                      'documento_sha256': doc['sha256'], 'tipo': 'fonte_protegida'},
+                          {'id': 'conta-sintetica', 'nome': 'Conta Sintética'})
+        chamadas = []
+
+        def leitura_que_quebra(tarefa, **kwargs):
+            chamadas.append(tarefa['lote'])
+            raise RuntimeError('falha sintética da leitura')
+        with mock.patch.object(cadastro, 'extrair_item', leitura_que_quebra), \
+                self.assertLogs('vlado.fila_extracao', 'WARNING'):
+            lote = self.server.fila.receber('alpha', gravador(('anexo publico.txt', b'Anexo.\n'),
+                                                              ('Zefa reenviado.pdf', conteudo)), natureza='sinteticos')
+            with self.assertRaisesRegex(ValueError, r'falha inesperada ao ler o arquivo 2 de 2\. '):
+                self.server.fila.aguardar(lote, 60)
+        self.assertEqual(chamadas, [lote] * fila_extracao.MAX_TENTATIVAS)  # read again, as the protected document's resend
+        for papel, sessao in self.papeis.items():
+            for consulta in ('lote=' + lote, 'caso=alpha', ''):
+                with self.subTest(papel=papel, consulta=consulta):
+                    status, corpo = self.fila(sessao, consulta)
+                    self.assertEqual(status, 200, corpo)
+                    self.assertNotIn('zefa', json.dumps(corpo, ensure_ascii=False).lower())
+                    lotes = [corpo['lote']] if 'lote' in corpo else corpo['lotes']
+                    nosso = next(item for item in lotes if item['lote'] == lote)
+                    self.assertEqual(nosso['estado'], 'falha')
+                    self.assertEqual([a['nome'] for a in nosso['arquivos']],
+                                     ['anexo publico.txt', fonte_protegida.rotulo(doc['id'])])
+                    self.assertEqual(nosso['arquivos'][1]['repetido']['documento_id'], doc['id'])
 
     def test_apuracao_na_lixeira(self):
         status, corpo = self.post(self.admin, 'excluir', {'tipo': 'caso', 'caso': 'alpha'})
