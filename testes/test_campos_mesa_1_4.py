@@ -119,10 +119,11 @@ class CamposDaMesa14Test(unittest.TestCase):
         recusas = (
             ({}, 'informe buscas'),
             ({'buscas': [{'consulta': 'Inexistente', 'resultados': []}]}, 'não foi feita nesta rodada'),
+            # From MESA.md 1.7.0 on (B1 of the prevention of the refusals), the refusal says the results' numbers.
             ({'buscas': [{'consulta': 'Alfabeto', 'resultados': self.classificadas('ja_usado', len(self.devolvidas) - 1)}]},
-             'classifique os'),
+             'classifique-o com n 1, e só ele. Falta o número 1.'),
             ({'buscas': [{'consulta': 'Alfabeto', 'resultados': self.classificadas() + [
-                {'referencia': 'f' * 64, 'classe': 'irrelevante'}]}]}, 'Não estão entre os primeiros que ela devolveu'),
+                {'referencia': 'f' * 64, 'classe': 'irrelevante'}]}]}, 'Retire 1 item.ns. com n ou referência que ela não devolveu'),
             ({'buscas': [{'consulta': 'Alfabeto', 'resultados': self.classificadas('talvez')}]}, 'cada resultado é'),
             ({'buscas': [{'consulta': 'Alfabeto'}]}, 'cada busca é'),
         )

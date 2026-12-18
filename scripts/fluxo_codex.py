@@ -30,6 +30,10 @@ DECISOES_COLEGIADAS = ('ha', 'nao_ha', 'nao_se_aplica')
 CLASSES_DE_RESULTADO = ('relevante', 'irrelevante', 'ja_usado')
 RESULTADOS_POR_CONSULTA = 20
 MAXIMO_CONSULTAS_POR_PENDENCIA = 10
+# B1 of the prevention of the refusals (MESA.md 1.7.0): each result of buscar carries n, its place among the results its
+# query returned in the round (the order of buscas_da_rodada), and the pendencia classifies by n. Copying 20 references of
+# 64 characters in order, one slip cost the rewriting of the whole review, and the refusal echoed them all back.
+BUSCAS_POR_NUMERO_DESDE = (1, 7, 0)
 # A [fonte:...] mark is read by comum.marcas_de_fonte: linear, and every "[fonte:" that does not open a valid one is an
 # invalid mark, which the synthesis refuses (B1 of the Coruja on c0cab8ed).
 MARCA_DE_FONTE_INVALIDA = ('Síntese contém marca [fonte:...] fora da forma (sem fechar, vazia, cortada por quebra '
@@ -92,14 +96,26 @@ def buscas_da_rodada(run) -> dict:
     return resultado
 
 
-def conferir_buscas_da_pendencia(achado_id, buscas, registro, lidas, usadas=frozenset()):
+def _os_numeros(numeros) -> str:
+    """'o número 4' or 'os números 4, 9 e 17': numbers of results, in order."""
+    lista = [str(n) for n in sorted(numeros)]
+    return f'o número {lista[0]}' if len(lista) == 1 else f'os números {", ".join(lista[:-1])} e {lista[-1]}'
+
+
+def conferir_buscas_da_pendencia(achado_id, buscas, registro, lidas, usadas=frozenset(), por_numero=False):
     """R1: ``buscas`` of a review with acao=pendencia. Each search is one this round ran (the same literal query);
     the first RESULTADOS_POR_CONSULTA results it returned are classified once each, nothing else; a relevant one was
     read in this round (``lidas``); ``ja_usado`` only for a reference read in this round or linked to an evidence
     published in it (``usadas``; B1 of the Coruja on 2af58d5: without it, "already used" waived the reading).
     Known limit of judgement: an ``irrelevante`` result needs no reading, so a model may still dismiss one unread;
-    the rule only makes the dismissal explicit and recorded. ValueError with what to fix, naming the references."""
+    the rule only makes the dismissal explicit and recorded. ValueError with what to fix, naming the references.
+    ``por_numero`` (MESA.md 1.7.0 on, B1): a result may also be {"n": 5, "classe": ...}, n being its place among its query's
+    results in this round (1 for the first), and the refusals say numbers, never the 64 characters; the form with the
+    reference is still accepted. Without ``por_numero``, the forms and the sentences are those of before."""
     prefixo = f'{achado_id} (acao=pendencia): '
+    resultado = ('{"n": 1, "classe": "relevante|irrelevante|ja_usado"}' if por_numero
+                 else '{"referencia": "...", "classe": "relevante|irrelevante|ja_usado"}')
+    formas = ({'referencia', 'classe'}, {'n', 'classe'}) if por_numero else ({'referencia', 'classe'},)
     if not isinstance(buscas, list) or len(buscas) > MAXIMO_CONSULTAS_POR_PENDENCIA:
         raise ValueError(prefixo + 'informe buscas, uma lista de até '
                          f'{MAXIMO_CONSULTAS_POR_PENDENCIA} consultas (buscas=[] só quando a pendência não vem de uma '
@@ -107,26 +123,55 @@ def conferir_buscas_da_pendencia(achado_id, buscas, registro, lidas, usadas=froz
     for busca in buscas:
         if not isinstance(busca, dict) or set(busca) != {'consulta', 'resultados'} or not isinstance(
                 busca['consulta'], str) or not isinstance(busca['resultados'], list):
-            raise ValueError(prefixo + 'cada busca é {"consulta": "...", "resultados": [{"referencia": "...", '
-                             '"classe": "relevante|irrelevante|ja_usado"}]}.')
+            raise ValueError(prefixo + 'cada busca é {"consulta": "...", "resultados": [' + resultado + ']}.')
         consulta = busca['consulta']
         if consulta not in registro:
             raise ValueError(prefixo + f'a consulta "{consulta[:80]}" não foi feita nesta rodada; use a consulta '
                              'literal de uma busca feita (acao=buscar).')
-        esperadas = registro[consulta][:RESULTADOS_POR_CONSULTA]
-        classes = {}
+        todas = registro[consulta]
+        esperadas = todas[:RESULTADOS_POR_CONSULTA]
+        numero = lambda referencia: todas.index(referencia) + 1  # only for a reference this query returned
+        classes, fora = {}, 0
         for item in busca['resultados']:
-            if not isinstance(item, dict) or set(item) != {'referencia', 'classe'} or item['classe'] not in CLASSES_DE_RESULTADO:
-                raise ValueError(prefixo + 'cada resultado é {"referencia": "...", "classe": '
-                                 '"relevante|irrelevante|ja_usado"}.')
-            if item['referencia'] in classes:
-                raise ValueError(prefixo + f'a consulta "{consulta[:80]}" classifica a mesma referência duas vezes.')
-            classes[item['referencia']] = item['classe']
+            forma = set(item) if isinstance(item, dict) else None
+            if (forma not in formas or item['classe'] not in CLASSES_DE_RESULTADO
+                    or ('n' in forma and type(item['n']) is not int)
+                    or ('referencia' in forma and not isinstance(item['referencia'], str))):
+                raise ValueError(prefixo + 'cada resultado é ' + resultado + '.')
+            if 'n' in forma:
+                if not 1 <= item['n'] <= len(todas):
+                    fora += 1  # a number this query never gave
+                    continue
+                referencia = todas[item['n'] - 1]
+            else:
+                referencia = item['referencia']
+            if referencia in classes:
+                raise ValueError(prefixo + f'a consulta "{consulta[:80]}" classifica '
+                                 + (f'{_os_numeros([numero(referencia)])} duas vezes.' if por_numero and referencia in todas
+                                    else 'a mesma referência duas vezes.'))
+            classes[referencia] = item['classe']
         faltam = [r for r in esperadas if r not in classes]
         sobram = [r for r in classes if r not in esperadas]
+        if por_numero and (faltam or sobram or fora):
+            # B1: the numbers only, so the second attempt fixes exactly those without copying a reference.
+            alem = [numero(r) for r in sobram if r in todas]
+            estranhos = len(sobram) - len(alem) + fora
+            k = len(esperadas)
+            if not k:
+                raise ValueError(prefixo + f'a consulta "{consulta[:80]}" não devolveu resultado nesta rodada: deixe '
+                                 'resultados vazio para ela.')
+            raise ValueError(prefixo + f'a consulta "{consulta[:80]}" devolveu {len(todas)} resultado'
+                             + ('; classifique-o com n 1, e só ele' if len(todas) == 1 else
+                                f's; classifique os {k}' + (' primeiros' if len(todas) > k else '')
+                                + f', um item para cada n de 1 a {k}, e só eles')
+                             + (f'. Falta{"m" if len(faltam) > 1 else ""} {_os_numeros(map(numero, faltam))}' if faltam else '')
+                             + (f'. Retire {_os_numeros(alem)}, que passa{"m" if len(alem) > 1 else ""} dos '
+                                f'{len(esperadas)} primeiros' if alem else '')
+                             + (f'. Retire {estranhos} item(ns) com n ou referência que ela não devolveu' if estranhos else '')
+                             + '.')
         if faltam or sobram:
             # R1 of the Coruja on 2af58d5: name them, so the second attempt can fix exactly those.
-            raise ValueError(prefixo + f'a consulta "{consulta[:80]}" devolveu {len(registro[consulta])} resultado(s); '
+            raise ValueError(prefixo + f'a consulta "{consulta[:80]}" devolveu {len(todas)} resultado(s); '
                              f'classifique os {len(esperadas)} primeiros, na ordem devolvida, e só eles'
                              + (f'. Faltam: {_eco(faltam)}' if faltam else '')
                              + (f'. Não estão entre os primeiros que ela devolveu: {_eco(sobram[:RESULTADOS_POR_CONSULTA])}'
@@ -136,12 +181,13 @@ def conferir_buscas_da_pendencia(achado_id, buscas, registro, lidas, usadas=froz
         if sem_uso:
             raise ValueError(prefixo + f'{len(sem_uso)} resultado(s) da consulta "{consulta[:80]}" marcado(s) como '
                              'ja_usado sem leitura nesta rodada nem evidência publicada que o use: '
-                             + _eco(sem_uso) + '. Leia (acao=ler) ou classifique de outro modo.')
+                             + (_os_numeros(map(numero, sem_uso)) if por_numero else _eco(sem_uso))
+                             + '. Leia (acao=ler) ou classifique de outro modo.')
         nao_lidas = [r for r, c in classes.items() if c == 'relevante' and r not in lidas]
         if nao_lidas:
             raise ValueError(prefixo + f'{len(nao_lidas)} resultado(s) relevante(s) da consulta "{consulta[:80]}" sem '
-                             'leitura nesta rodada: leia (acao=ler) antes de manter a pendência; se trouxer o dado, '
-                             'corrija o achado.')
+                             'leitura nesta rodada' + (f' ({_os_numeros(map(numero, nao_lidas))})' if por_numero else '')
+                             + ': leia (acao=ler) antes de manter a pendência; se trouxer o dado, corrija o achado.')
 
 
 def campos_recusados(campos) -> str:
@@ -668,7 +714,8 @@ class Fluxo:
                 if isinstance(item, dict) and item.get('acao') == 'pendencia' and item.get('achado_id') in claims:
                     registro = buscas_da_rodada(self.run) if registro is None else registro
                     conferir_buscas_da_pendencia(item.get('achado_id'), item.get('buscas'), registro,
-                                                 self.references, set(self.evidence_refs.values()))
+                                                 self.references, set(self.evidence_refs.values()),
+                                                 por_numero=instrucoes_mesa.desde(self.instrucoes, BUSCAS_POR_NUMERO_DESDE))
         if (not isinstance(reviews, list) or len(reviews) != len(claims)
                 or {r.get('achado_id') for r in reviews} != set(claims)):
             raise ValueError('Inclua exatamente uma revisão para cada achado publicado.')

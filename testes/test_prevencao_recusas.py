@@ -10,13 +10,18 @@ III. Os números de cada achado: os dados da síntese trazem os valores de cada 
 escritos (4a), e a recusa do número fora do achado diz os da mesma espécie que os achados citados trazem (4b). Só moeda,
 percentual, data e número com unidade: o número solto pode ser pedaço de CPF, de processo ou de folha. O teste de fluxo dele
 roda aqui, no modo mesa da 1.7.0 (o FluxoAutomaticoTest roda no legado).
+IV. A pendência classifica os resultados das buscas pelo n que cada resultado de buscar traz (B1), e a recusa diz
+os números; o n é a posição que a conferência lê dos registros da rodada.
 """
 import json
+from pathlib import Path
 import re
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 from modo_mesa_fixture import PROJETO, replica_da_1_5_0  # põe scripts/ no caminho
+import codex_apuracao
 import comum
 import conferencia_briefing as cb
 import fluxo_codex
@@ -253,6 +258,154 @@ class NumerosNoFluxoTest(unittest.TestCase):
             {'achado_id': 'A001', 'suporte': 'sustentado', 'motivo': 'Literal.', 'limitacoes': 'Sintético.', 'acao': 'manter'}]})
         self.wait_stage('sintese')
         self.assertIn('"numeros_por_achado": {"A001@v1": ["R$ 123,00"', self.pedido())
+        self.manager.cancelar(self.identifier)
+        self.terminal()
+
+
+class BuscasPorNumeroTest(unittest.TestCase):
+    """IV (B1): a pendência classifica os resultados das buscas pelo n que a busca deu a cada um, de 1 a 20. Com a
+    referência, a recusa listava as de 64 caracteres que faltavam e as que sobravam, e o modelo reescrevia a revisão inteira."""
+    REGISTRO = {'q': [f'{n:064x}' for n in range(1, 25)]}  # mais resultados que os 20 classificados
+
+    def conferir(self, resultados, lidas=None, usadas=frozenset(), por_numero=True):
+        fluxo_codex.conferir_buscas_da_pendencia('A004', [{'consulta': 'q', 'resultados': resultados}], self.REGISTRO,
+                                                 {} if lidas is None else lidas, usadas, por_numero=por_numero)
+
+    def recusa(self, resultados, **kw):
+        with self.assertRaises(ValueError) as recusa:
+            self.conferir(resultados, **kw)
+        return str(recusa.exception)
+
+    def classes(self, numeros, classe='irrelevante', outras=None):
+        return [{'n': n, 'classe': (outras or {}).get(n, classe)} for n in numeros]
+
+    def test_classifica_os_20_primeiros_por_numero_ou_pela_referencia(self):
+        self.assertEqual(fluxo_codex.BUSCAS_POR_NUMERO_DESDE, (1, 7, 0))
+        self.conferir(self.classes(range(1, 21)))
+        refs = self.REGISTRO['q']
+        self.conferir([{'referencia': refs[n - 1], 'classe': 'irrelevante'} if n % 2 else {'n': n, 'classe': 'irrelevante'}
+                       for n in range(20, 0, -1)])
+
+    def test_a_recusa_diz_so_os_numeros(self):
+        motivo = self.recusa(self.classes([n for n in range(1, 23) if n not in (3, 7, 12)]))
+        self.assertEqual(motivo, 'A004 (acao=pendencia): a consulta "q" devolveu 24 resultados; classifique os 20 '
+                                 'primeiros, um item para cada n de 1 a 20, e só eles. Faltam os números 3, 7 e 12. Retire os '
+                                 'números 21 e 22, que passam dos 20 primeiros.')
+        self.assertNotRegex(motivo, '[0-9a-f]{64}')
+        self.assertTrue(self.recusa(self.classes([n for n in range(1, 21) if n != 5])).endswith('. Falta o número 5.'))
+        self.assertTrue(self.recusa(self.classes(range(1, 22))).endswith('. Retire o número 21, que passa dos 20 primeiros.'))
+        fora = self.classes((0, -1, 25)) + [{'referencia': 'f' * 64, 'classe': 'irrelevante'}]
+        self.assertTrue(self.recusa(self.classes(range(1, 21)) + fora).endswith(
+            '. Retire 4 item(ns) com n ou referência que ela não devolveu.'))
+        # All wrong at once, the refusal stays short (with references it listed each one of 64 characters).
+        self.assertLess(len(self.recusa(self.classes(range(5, 25)))), 300)
+        # One result, or none.
+        um, nenhum = {'q': ['a' * 64]}, {'q': []}
+        for registro, resultados, motivo in (
+                (um, [], 'devolveu 1 resultado; classifique-o com n 1, e só ele. Falta o número 1.'),
+                (um, self.classes((1, 2)), 'devolveu 1 resultado; classifique-o com n 1, e só ele. Retire 1 item(ns) com n ou '
+                                           'referência que ela não devolveu.'),
+                (nenhum, self.classes([1]), 'não devolveu resultado nesta rodada: deixe resultados vazio para ela.')):
+            with self.subTest(motivo=motivo), self.assertRaises(ValueError) as recusa:
+                fluxo_codex.conferir_buscas_da_pendencia('A004', [{'consulta': 'q', 'resultados': resultados}], registro, {},
+                                                         por_numero=True)
+            self.assertEqual(str(recusa.exception), 'A004 (acao=pendencia): a consulta "q" ' + motivo)
+        fluxo_codex.conferir_buscas_da_pendencia('A004', [{'consulta': 'q', 'resultados': []}], nenhum, {}, por_numero=True)
+
+    def test_numero_repetido_e_forma_errada(self):
+        refs = self.REGISTRO['q']
+        self.assertTrue(self.recusa(self.classes((1, 1))).endswith('classifica o número 1 duas vezes.'))
+        self.assertTrue(self.recusa(self.classes([2]) + [{'referencia': refs[1], 'classe': 'irrelevante'}]).endswith(
+            'classifica o número 2 duas vezes.'))
+        forma = 'A004 (acao=pendencia): cada resultado é {"n": 1, "classe": "relevante|irrelevante|ja_usado"}.'
+        for item in ({'n': True, 'classe': 'irrelevante'}, {'n': 1.0, 'classe': 'irrelevante'}, {'n': '1', 'classe': 'irrelevante'},
+                     {'n': 1, 'referencia': refs[0], 'classe': 'irrelevante'}, {'n': 1, 'classe': 'talvez'},
+                     {'referencia': ['x'], 'classe': 'irrelevante'}, 'n=1'):
+            with self.subTest(item=item):
+                self.assertEqual(self.recusa([item]), forma)
+
+    def test_leitura_e_ja_usado_dizem_os_numeros(self):
+        refs = self.REGISTRO['q']
+        resultados = self.classes(range(1, 21), outras={2: 'ja_usado', 5: 'ja_usado'})
+        self.assertIn('que o use: os números 2 e 5. Leia (acao=ler)', self.recusa(resultados))
+        self.conferir(resultados, lidas={refs[1]: {}}, usadas={refs[4]})
+        resultados = self.classes(range(1, 21), outras={4: 'relevante'})
+        self.assertIn('sem leitura nesta rodada (o número 4): leia (acao=ler)', self.recusa(resultados))
+        self.conferir(resultados, lidas={refs[3]: {}})
+
+    def test_rodada_de_antes_da_1_7_0_segue_com_a_referencia(self):
+        refs = self.REGISTRO['q']
+        self.assertEqual(self.recusa(self.classes([1]), por_numero=False),
+                         'A004 (acao=pendencia): cada resultado é {"referencia": "...", "classe": "relevante|irrelevante|ja_usado"}.')
+        motivo = self.recusa([{'referencia': r, 'classe': 'irrelevante'} for r in refs[1:20]], por_numero=False)
+        self.assertIn('classifique os 20 primeiros, na ordem devolvida, e só eles. Faltam: ' + refs[0] + '.', motivo)
+
+    def test_frase_do_mesa(self):
+        revisao = blocos()['formato:revisao']
+        self.assertIn('"resultados":[{"n":1,"classe":"relevante|irrelevante|ja_usado"}]}], com um item para cada um dos '
+                      f'{fluxo_codex.RESULTADOS_POR_CONSULTA} primeiros resultados', revisao)
+        self.assertIn('sem copiar a referência', revisao)
+        self.assertNotIn('"referencia":"...","classe"', revisao)
+
+
+class BuscasNumeradasNoFluxoTest(unittest.TestCase):
+    """IV no fluxo, no modo mesa da 1.7.0: o n de cada resultado é a posição que a conferência lê dos registros
+    (fluxo_codex.buscas_da_rodada), também com a consulta repetida, depois de retomar e com a busca que o registro corta."""
+    start, setUp, mesa = campos.CamposDaMesa14Test.start, campos.CamposDaMesa14Test.setUp, True
+    tool, wait_stage, end, step, terminal, evidencia, ate_a_revisao, revisao, guardar_revisao = (
+        getattr(campos.CamposDaMesa14Test, n) for n in ('tool', 'wait_stage', 'end', 'step', 'terminal', 'evidencia',
+                                                         'ate_a_revisao', 'revisao', 'guardar_revisao'))
+
+    def buscar(self, consulta, *nativas, **extra):
+        resultado = {'resultados': [{'referencia': n, 'trecho': f'Trecho sintético {n}.'} for n in nativas]}
+        with mock.patch.object(codex_apuracao, 'pesquisar', lambda *a, **k: json.loads(json.dumps(resultado))):
+            return self.tool({'acao': 'buscar', 'consulta': consulta, **extra})['resultados']
+
+    def test_o_n_de_cada_resultado_e_a_posicao_que_a_conferencia_le(self):
+        self.ate_a_revisao()
+        chamadas = [('q', 'a', 'b', 'c'), ('q', 'c', 'd'), ('outra', 'b', 'e'), None, ('q', 'e', 'a'), ('q', 'f')]
+        vistos = []
+        for chamada in chamadas:
+            if chamada is None:
+                self.ctx.pop('ordem_das_buscas')  # a resumption reads the order from the round's records
+                continue
+            if chamada == ('q', 'f'):  # first the same query with arguments the record truncates: not in the order
+                longa = self.buscar('q', 'f', documentos=['D' * 40] * 300)
+                self.assertEqual([h.get('n') for h in longa], [None])
+            vistos += [(chamada[0], h) for h in self.buscar(*chamada)]
+        # A record write that fails with the file already on disk: the next search reads the order from the records again
+        # (with the order kept, h would take the 7 that g has there).
+        escrever = codex_apuracao.escrever_json
+
+        def escreve_e_falha(caminho, *args, **kwargs):
+            escrever(caminho, *args, **kwargs)
+            if Path(caminho).name.startswith('codex_ferramenta_'):
+                raise OSError('falha sintética depois de gravar')
+        with mock.patch.object(codex_apuracao, 'escrever_json', escreve_e_falha), self.assertRaises(Exception):
+            self.buscar('q', 'g')
+        vistos += [('q', h) for h in self.buscar('q', 'h')]
+        self.assertEqual([h['n'] for _, h in vistos], [1, 2, 3, 3, 4, 1, 2, 5, 1, 6, 8])
+        registro = fluxo_codex.buscas_da_rodada(self.ctx['run'])
+        for consulta, hit in vistos:
+            self.assertEqual(registro[consulta].index(hit['referencia']) + 1, hit['n'], consulta)
+        # The pendencia classifies them by n, and the refusal says the numbers.
+        busca = lambda numeros: {'buscas': [{'consulta': 'q', 'resultados': [{'n': n, 'classe': 'irrelevante'} for n in numeros]}]}
+        with self.assertRaisesRegex(ValueError, 'devolveu 8 resultados; classifique os 8, um item para cada n de 1 a 8, e só '
+                                                'eles. Falta o número 4.$'):
+            self.guardar_revisao(self.revisao(**busca((1, 2, 3, 5, 6, 7, 8))))
+        self.guardar_revisao(self.revisao(**busca(range(1, 9))))
+        self.manager.cancelar(self.identifier)
+        self.terminal()
+
+
+class BuscasSemNumeroNoLegadoTest(BuscasNumeradasNoFluxoTest):
+    """Uma rodada congelada antes da 1.7.0 (aqui, a legada) vê os resultados de buscar como sempre."""
+    mesa = False
+    test_o_n_de_cada_resultado_e_a_posicao_que_a_conferencia_le = None
+
+    def test_resultados_sem_n(self):
+        self.assertEqual([sorted(h) for h in self.buscar('q', 'a', 'b')],
+                         [['referencia', 'referencia_sqlite', 'rodada', 'trecho']] * 2)
         self.manager.cancelar(self.identifier)
         self.terminal()
 

@@ -33,7 +33,7 @@ import mapa_paginas
 import nova_rodada
 import travas_conversa
 from nova_rodada import _criar_rodada, mapear_paginas, preparar_pasta_rodada
-from fluxo_codex import Fluxo, ETAPAS
+from fluxo_codex import Fluxo, ETAPAS, BUSCAS_POR_NUMERO_DESDE, buscas_da_rodada
 import instrucoes_mesa
 import lixeira
 import revisao_humana
@@ -2764,6 +2764,23 @@ class Conversas:
         self._interrupt(identifier)
         return {'estado': 'cancelando'}
 
+    @staticmethod
+    def _numera_buscas(ctx):
+        """B1: the results of buscar carry n in a round frozen with MESA.md 1.7.0 or later; the rounds frozen before see
+        them as always."""
+        pipeline = ctx.get('pipeline')
+        return pipeline is not None and instrucoes_mesa.desde(pipeline.instrucoes, BUSCAS_POR_NUMERO_DESDE)
+
+    @staticmethod
+    def _ordem_das_buscas(ctx, run):
+        """B1: {consulta: [references]}, in the order of fluxo_codex.buscas_da_rodada, which the pendencia's check reads:
+        read from the round's records once per round (a resumption goes on numbering where the round was) and added to by
+        each search once its record is written. The conversation's tool calls take turns (tool_lock)."""
+        guardada = ctx.get('ordem_das_buscas')
+        if guardada is None or guardada[0] != run:
+            guardada = ctx['ordem_das_buscas'] = (run, buscas_da_rodada(run))
+        return guardada[1]
+
     def _interrupt(self, identifier):
         ctx = self.contexts[identifier]
         if ctx['meta'].get('turn_id'):
@@ -2915,12 +2932,18 @@ class Conversas:
         manifest, _ = _entradas(run, case, round_id)
         action = args.get('acao')
         images = []
+        numeracao = None  # B1: (query, its order, the round's order) of a search, kept once the search's record is written
         if action == 'cobertura':
             result = cobertura(self.root, case, round_id)
         elif action == 'buscar':
             result = pesquisar(self.root, case, round_id, args.get('consulta'),
                      modo=args.get('modo', 'comum'), documentos=args.get('documentos'),
                      pagina=args.get('pagina'), limite=args.get('limite', 10), deslocamento=args.get('deslocamento', 0))
+            # B1: the key and the order the pendencia's check reads from the records (fluxo_codex.buscas_da_rodada); a
+            # search whose arguments the record truncates is not there, and its results get no n.
+            consulta = limitar_argumentos(args).get('consulta')
+            ordem = (list(self._ordem_das_buscas(ctx, run).get(consulta, []))
+                     if isinstance(consulta, str) and self._numera_buscas(ctx) else None)
             # The existing SQLite passage identity is stable across rounds. Give
             # conversation citations an explicit round identity as well.
             with self.lock:
@@ -2930,6 +2953,13 @@ class Conversas:
                     scoped = hashlib.sha256(f'{case}/{round_id}/sqlite/{native}'.encode()).hexdigest()
                     ctx['passages'][scoped] = native
                     hit.update(referencia=scoped, referencia_sqlite=native, rodada=round_id)
+                    if ordem is not None:  # a reference the query had returned before keeps its number
+                        if scoped not in ordem:
+                            ordem.append(scoped)
+                        hit['n'] = ordem.index(scoped) + 1
+            # Out of the conversation until the record is written: a write that fails, even with the file on disk, leaves the
+            # next search to read the order again from the records.
+            numeracao = (consulta, ordem, ctx.pop('ordem_das_buscas', None)) if ordem is not None else None
         elif action == 'ler':
             reference = args.get('referencia')
             if not isinstance(reference, str) or not re.fullmatch(r'[a-f0-9]{64}', reference):
@@ -3038,6 +3068,9 @@ class Conversas:
             raise
         with self.lock:
             self._da_rodada(ctx, run)  # the round changed while the output was written: no action counted, no event
+            if numeracao is not None and numeracao[2] is not None and numeracao[2][0] == run:
+                numeracao[2][1][numeracao[0]] = numeracao[1]  # B1: as buscas_da_rodada will read it from the record
+                ctx['ordem_das_buscas'] = numeracao[2]
             if action != 'guardar' and result.get('estado') != 'erro_consulta':
                 ctx['pipeline'].observed(action)
             if result.get('estado') == 'erro_consulta':
