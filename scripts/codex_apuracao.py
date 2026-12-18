@@ -335,6 +335,66 @@ def alcance_da_busca(cobertura):
             'aviso': f'{cobertura.get("aviso", "")} A lista por documento e por pagina esta em acao=cobertura.'.strip()}
 
 
+# C2 (contexto enxuto, 18/12/2026): what a search or a reading carries that the model never uses. It cites by
+# ``referencia`` alone (MESA.md, guardar: "referência devolvida por ler"), and the backend takes the rest from the reading
+# it recorded (``_reference``: original, hashes, paths); the checks re-read the index themselves (registros_achados,
+# fidelidade). These go to the model in every result and stay in the history up to the end of the question: in each hit,
+# the round's file paths, their hashes and the index's native reference; in the head, the index's identity and the query's log.
+TECNICOS_DA_CONSULTA = ('indice_id', 'banco_sha256', 'arquivo_log', 'executada_em_utc', 'ferramenta', 'sqlite_consulta')
+TECNICOS_DA_PASSAGEM = ('caso_id', 'rodada', 'original', 'original_sha256', 'fonte_textual', 'fonte_sha256',
+                        'referencia_sqlite')
+
+
+def _sem_tecnicos(dado, chaves):
+    return {k: v for k, v in dado.items() if k not in chaves} if isinstance(dado, dict) else dado
+
+
+def _faixas_das_unidades(unidades):
+    """The units of a source as runs of consecutive pages (or orders, in a unit with no PDF page) of the same state and
+    reason: ``[{'paginas': '1-118', 'estado': 'com_texto'}, {'paginas': '119', 'estado': 'sem_texto', 'motivo': ...}]``.
+    Nothing of the state of a page is lost; the count of passages per unit goes as the source's total, and a unit with no
+    passage in the index is in a run of its own, marked ``sem_trechos``."""
+    faixas = []
+    for unidade in unidades:
+        chave = 'paginas' if unidade.get('pagina_pdf') is not None else 'ordens'
+        numero = unidade.get('pagina_pdf') if chave == 'paginas' else unidade.get('ordem')
+        tipo = (unidade.get('estado'), unidade.get('motivo'), not unidade.get('trechos'))
+        atual = faixas[-1] if faixas else None
+        if (atual and atual['chave'] == chave and type(numero) is int and type(atual['fim']) is int
+                and atual['fim'] == numero - 1 and atual['tipo'] == tipo):
+            atual['fim'] = numero
+        else:
+            faixas.append({'chave': chave, 'inicio': numero, 'fim': numero, 'tipo': tipo})
+    return [{f['chave']: str(f['inicio']) if f['inicio'] == f['fim'] else f'{f["inicio"]}-{f["fim"]}', 'estado': f['tipo'][0],
+             **({'motivo': f['tipo'][1]} if f['tipo'][1] else {}), **({'sem_trechos': True} if f['tipo'][2] else {})}
+            for f in faixas]
+
+
+def cobertura_para_o_modelo(cobertura):
+    """The coverage (acao=cobertura) as the model receives it (C2): each source without the path of the round's file, and
+    its units in runs (``_faixas_das_unidades``) with the total of passages, in place of one entry per page. A document of
+    hundreds of pages went as hundreds of entries, and a corpus of them passed LIMITE_RESULTADO and was cut in the middle of
+    a document; everything else (state, reason, page map, notices) goes as it is."""
+    if not isinstance(cobertura, dict) or not isinstance(cobertura.get('documentos'), list):
+        return cobertura
+    documentos = []
+    for documento in cobertura['documentos']:
+        if not isinstance(documento, dict) or not isinstance(documento.get('fontes'), list):
+            documentos.append(documento)
+            continue
+        fontes = []
+        for fonte in documento['fontes']:
+            if not isinstance(fonte, dict) or not isinstance(fonte.get('unidades'), list):
+                fontes.append(fonte)
+                continue
+            unidades = fonte['unidades']
+            fontes.append({**{k: v for k, v in fonte.items() if k not in ('arquivo', 'unidades')},
+                           'trechos': sum(u.get('trechos') or 0 for u in unidades if isinstance(u, dict)),
+                           'unidades': _faixas_das_unidades([u for u in unidades if isinstance(u, dict)])})
+        documentos.append({**documento, 'fontes': fontes})
+    return {**cobertura, 'documentos': documentos}
+
+
 def para_o_modelo(resultado, acao, pipeline):
     """What the model receives of a tool's result (P93), in a round frozen with MESA.md 1.5.0 or later; before it, the whole
     result. Only here, on the way to the model: the screen, the index and the checks keep the whole, and the round's record
@@ -346,8 +406,16 @@ def para_o_modelo(resultado, acao, pipeline):
     if acao == 'buscar' and isinstance(resultado.get('cobertura'), dict):
         # Before the results: a search cut at LIMITE_RESULTADO still says how far it reached.
         alcance = {'alcance': alcance_da_busca(resultado['cobertura'])}
-        resultados = {'resultados': resultado['resultados']} if 'resultados' in resultado else {}
-        return {**{k: v for k, v in resultado.items() if k not in ('cobertura', 'resultados')}, **alcance, **resultados}
+        resultados = ({'resultados': [_sem_tecnicos(hit, TECNICOS_DA_PASSAGEM) for hit in resultado['resultados']]}
+                      if isinstance(resultado.get('resultados'), list) else {})
+        cabeca = {k: v for k, v in resultado.items() if k not in ('cobertura', 'resultados') + TECNICOS_DA_CONSULTA}
+        return {**cabeca, **alcance, **resultados}
+    if acao == 'cobertura' and isinstance(resultado.get('cobertura'), dict):
+        return {**_sem_tecnicos(resultado, TECNICOS_DA_CONSULTA), 'cobertura': cobertura_para_o_modelo(resultado['cobertura'])}
+    if acao == 'ler' and isinstance(resultado.get('passagem'), dict):
+        # The passage's text (trecho) and the whole unit, line by line, go as they are: they are what the model quotes.
+        return {**_sem_tecnicos(resultado, TECNICOS_DA_CONSULTA),
+                'passagem': _sem_tecnicos(resultado['passagem'], TECNICOS_DA_PASSAGEM)}
     return resultado
 
 
