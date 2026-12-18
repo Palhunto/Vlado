@@ -1793,6 +1793,39 @@ class CopiaDoProtegidoTest(unittest.TestCase):
                 self.assertNotIn('sintetico da fonte', texto, contexto)
         self.assertEqual(self.contexto('Caso sintético')['titulo'], 'Caso sintético', 'o título neutro segue indo')
 
+    def test_recibo_em_zeros_cortado_ou_apagado_com_protegido_nenhum_nome_vai(self):
+        # R1 da Lince na 1c27e79f: com o recibo do segundo lote ilegível, o nome da cópia do protegido ia ao classificador (protegidos
+        # segue com o documento e nada fechava). Havendo protegido e recibo que não confere, nenhum nome vai, como no registro de
+        # origem ilegível. A memória dos nomes por recibo é limpa a cada caso, como depois de um reinício.
+        import uuid
+        import fonte_protegida
+        import origens
+        recibo = self.root / ler_json(self.manifesto)['registros_cadastro'][-1]['arquivo']
+        bruto = recibo.read_bytes()
+        estragos = {'em zeros': lambda: recibo.write_bytes(b'\0' * len(bruto)),
+                    'cortado': lambda: recibo.write_bytes(bruto[:len(bruto) // 2]),
+                    'apagado': recibo.unlink}
+        titulo = 'Apuração do memorando zarcao copia.txt'
+        for nome, estragar in estragos.items():  # sem protegido, o recibo estragado não fecha nada
+            with self.subTest('sem protegido', estrago=nome):
+                estragar()
+                fonte_protegida._NOMES_POR_RECIBO.clear()
+                self.assertEqual(self.contexto(titulo)['titulo'], titulo)
+                recibo.write_bytes(bruto)
+        doc = next(d for d in ler_json(self.manifesto)['documentos'] if d.get('nome_recebido') == 'relato sintetico da fonte.txt')
+        origens.registrar(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'documento_id': doc['id'],
+                                      'documento_sha256': doc['sha256'], 'tipo': 'fonte_protegida'}, {'id': 'conta-sintetica', 'nome': 'Pessoa'})
+        self.assertEqual(self.contexto('Caso sintético')['nomes'], ['anexo publico.txt'], 'recibo inteiro: os nomes livres vão')
+        for nome, estragar in estragos.items():
+            with self.subTest('com protegido', estrago=nome):
+                estragar()
+                fonte_protegida._NOMES_POR_RECIBO.clear()
+                self.assertIsNone(self.contexto(titulo))
+                self.assertIsNone(self.contexto('Caso sintético'), 'nenhum nome, nem os livres')
+                recibo.write_bytes(bruto)
+        fonte_protegida._NOMES_POR_RECIBO.clear()
+        self.assertEqual(self.contexto('Caso sintético')['nomes'], ['anexo publico.txt'], 'recibo de volta: os nomes livres voltam')
+
 
 class ContextoNaPerguntaTest(unittest.TestCase):
     """No caminho de verdade (codex_apuracao.perguntar, com o servidor simulado): a chamada ao classificador leva os nomes da apuração

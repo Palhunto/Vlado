@@ -210,6 +210,32 @@ def _nomes_dos_recibos(root, documentos, ids) -> set:
     return nomes
 
 
+def recibos_conferidos(root, manifesto) -> bool:
+    """Every cadastro receipt the manifest lists is there and is the one it recorded: the SHA-256 the manifest keeps for it, or, in a
+    record without one, a receipt that reads with its list of files. False when one is in zeros, cut, deleted or out of shape: the names
+    under which a protected document arrived again (``_nomes_dos_recibos``) are then not known, and whoever shows names fails closed
+    (R1 of the Lince on 1c27e79f)."""
+    from comum import sha256  # here, not in the imports above: one line less to cross with the other branches
+    registros = manifesto.get('registros_cadastro') if isinstance(manifesto, dict) else None
+    if registros is None:
+        return True
+    if not isinstance(registros, list):
+        return False
+    for registro in registros:
+        if not isinstance(registro, dict) or not isinstance(registro.get('arquivo'), str):
+            return False
+        try:
+            caminho = dentro(root, registro['arquivo'])
+            if isinstance(registro.get('sha256'), str):
+                if sha256(caminho) != registro['sha256']:
+                    return False
+            elif not isinstance((ler_json(caminho) or {}).get('arquivos'), list):
+                return False
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return False
+    return True
+
+
 # R2 of the Coruja on 7fc72eb9: every answer of a case with a protected source read every receipt (~0.8 ms each, no cap on
 # batches). The names of a receipt are kept by the SHA-256 the manifest records for it: a receipt written again is another key.
 _NOMES_POR_RECIBO: dict = {}
