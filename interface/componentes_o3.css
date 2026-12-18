@@ -73,7 +73,7 @@ button[aria-disabled="true"]{cursor:progress}
 .envio-lista{display:flex;flex-direction:column;gap:var(--espaco-3);padding:0;list-style:none}
 /* Nome, barra (ou o texto do erro, quando a linha falhou) e resultado (ou "O que fazer"). */
 .envio-arquivo{display:grid;grid-template-columns:minmax(0,260px) minmax(0,1fr) minmax(0,200px);align-items:center;column-gap:var(--espaco-4);row-gap:var(--espaco-2)}
-.envio-arquivo[data-falha="true"]{grid-template-columns:minmax(0,260px) minmax(0,1fr) auto}
+.envio-arquivo[data-falha="true"],.envio-arquivo[data-sem-medidor="true"]{grid-template-columns:minmax(0,260px) minmax(0,1fr) auto}
 .envio-nome{overflow-wrap:anywhere;font-size:var(--text-base)}
 .envio-resultado{display:flex;align-items:flex-start;gap:var(--espaco-2);font-size:var(--text-base);line-height:1.5;color:var(--theme-muted)}
 .envio-resultado[data-tom="ok"]{color:var(--theme-accent)}
@@ -85,7 +85,7 @@ button[aria-disabled="true"]{cursor:progress}
 .envio-link{margin-left:auto;font-size:var(--text-md);font-weight:600;color:var(--theme-accent);text-decoration:underline}
 .envio-recibo[hidden],.envio-ajuda[hidden],.envio-explicacao[hidden],.envio-arquivo [hidden],.envio-cartao .estado-acoes[hidden]{display:none}
 @media (max-width:719px) {
-  .envio-arquivo,.envio-arquivo[data-falha="true"]{grid-template-columns:minmax(0,1fr)}
+  .envio-arquivo,.envio-arquivo[data-falha="true"],.envio-arquivo[data-sem-medidor="true"]{grid-template-columns:minmax(0,1fr)}
   .envio-ajuda{justify-self:start}
 }
 

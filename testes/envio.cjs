@@ -10,7 +10,7 @@ const MB = 1024 * 1024;
 const arquivo = (name, size = 1000) => ({name, size});
 
 // XMLHttpRequest de teste: guarda o pedido e deixa o teste disparar progresso e resposta.
-function abrir({fila = () => ({})} = {}) {
+function abrir({fila = () => ({}), idioma = 'pt', relogio} = {}) {
   const pedidos = [];
   class XHR {
     constructor() { this.ouvintes = {}; this.upload = {ouvintes: {}, addEventListener: (tipo, f) => { this.upload.ouvintes[tipo] = f; }}; this.cabecalhos = {}; pedidos.push(this); }
@@ -24,10 +24,15 @@ function abrir({fila = () => ({})} = {}) {
     falharRede() { this.ouvintes.error(); }
   }
   const mesa = criarMesa({scripts: ['i18n_en.js', 'i18n.js', 'estados.js', 'envio.js'], html: HTML,
-    api: () => ({}),
+    api: () => ({}), armazenamento: idioma === 'en' ? {'vlado-idioma': 'en'} : {},
     preparar: janela => {
       janela.XMLHttpRequest = XHR; janela.TextEncoder = TextEncoder;
       janela.setTimeout = funcao => setImmediate(funcao);
+      if (relogio) {   // a hora e o relógio de um segundo são do teste: ele anda o tempo e dispara o tique
+        janela.Date = class extends Date { static now() { return relogio.agora; } };
+        janela.setInterval = funcao => { relogio.ticks.push(funcao); return relogio.ticks.length; };
+        janela.clearInterval = id => { relogio.ticks[id - 1] = null; };
+      }
     }});
   const original = mesa.janela.fetch;
   mesa.janela.fetch = async (endereco, opcoes) => {
@@ -533,4 +538,85 @@ test('Envio.disponivel não guarda uma consulta FALHA a /api/integracao: a falha
   modo = 'rede';
   assert.equal(await Envio.disponivel(), true, 'a resposta boa fica guardada: sem nova consulta');
   assert.equal(chamadas, 3);
+});
+
+// O OCR de um PDF digitalizado (um de 28 páginas leva vários minutos): o OCRmyPDF só avisa a fila no começo e no fim do reconhecimento (0 de N e N de N), e a tela
+// mostrava «Lendo por OCR» com a barra em zero até o fim, que o dono leu como travamento. Aqui a linha diz há quanto tempo está em OCR, sem medidor parado.
+const ocr = (etapa, pagina, paginas = 28) => ({lote: 'L1', estado: 'processando', arquivos: [{indice: 0, estado: 'ocr', etapa, pagina, paginas, extracao: null}]});
+const PUBLICADO = {lote: 'L1', estado: 'publicado', recibo: {recebidos: 1, novos: 1, duplicados: 0, corpus_id: 'c1'}, arquivos: [{indice: 0, estado: 'pronto', extracao: 'extraido', paginas: 28}]};
+async function comOcr(inicial, {idioma = 'pt'} = {}) {
+  const relogio = {agora: 1_000_000, ticks: []}, rodada = {estado: inicial};
+  const mesa = abrir({fila: () => rodada.estado, idioma, relogio});
+  const promessa = mesa.janela.Envio.enviar({escopo: {caso: 'alfa'}, arquivos: [arquivo('digitalizado.pdf')], alvo: mesa.$('alvo')});
+  await livre(mesa);
+  mesa.pedidos[0].responder(200, {estado: 'enfileirado', lote: {lote: 'L1', estado: 'enfileirado', arquivos: []}});
+  await livre(mesa);
+  const medidor = () => linhas(mesa)[0].querySelector('[role="progressbar"]');
+  return {mesa, relogio, rodada, promessa, li: () => linhas(mesa)[0], medidor, nota: () => mesa.$('alvo').querySelector('[aria-live="polite"]'),
+    relogios: () => relogio.ticks.filter(Boolean).length,
+    passar: async segundos => { relogio.agora += segundos * 1000; relogio.ticks.filter(Boolean).forEach(tique => tique()); await livre(mesa); }};
+}
+
+test('OCR sem página contada (0 de 28): sem medidor parado, diz há quanto tempo está em OCR e que leva minutos, e o tempo anda sozinho', async () => {
+  const o = await comOcr(ocr('reconhecimento', 0));
+  assert.equal(resultado(o.li()), 'Lendo por OCR há 0 s');
+  assert.doesNotMatch(o.li().textContent, /0 de 28|pág\./, 'nenhuma contagem parada em zero');
+  assert.equal(o.medidor().hidden, true, 'uma barra em zero lê como parada');
+  assert.equal(o.li().dataset.semMedidor, 'true'); assert.equal(o.li().dataset.falha, 'false', 'esperar o OCR não é falha');
+  assert.equal(o.li().querySelector('.envio-resultado').dataset.tom, 'neutro');
+  assert.equal(o.nota().hidden, false);
+  assert.match(o.nota().textContent, /^Arquivo escaneado grande leva minutos no OCR\. A leitura continua mesmo sem mostrar a página em que está\.$/);
+  assert.equal(o.relogios(), 1, 'um relógio só, não um por consulta da fila');
+  await o.passar(7); assert.equal(resultado(o.li()), 'Lendo por OCR há 7 s');
+  await o.passar(185); assert.equal(resultado(o.li()), 'Lendo por OCR há 3 min 12 s');
+  await o.passar(3533); assert.equal(resultado(o.li()), 'Lendo por OCR há 1 h 02 min');
+  o.rodada.estado = PUBLICADO; await o.promessa;
+  assert.match(resultado(o.li()), /Lida por OCR: confira números/);
+  assert.equal(o.nota().hidden, true, 'a nota some quando nenhum arquivo espera o OCR');
+  assert.equal(o.relogios(), 0, 'o relógio para quando o envio acaba');
+});
+
+test('a conferência da orientação conta páginas e a barra anda; o reconhecimento que vem depois não volta a uma barra em zero: o tempo conta desde que o arquivo entrou em OCR', async () => {
+  const o = await comOcr(ocr('orientacao', 12));
+  assert.equal(resultado(o.li()), 'Conferindo a orientação das páginas, pág. 12 de 28');
+  assert.equal(o.medidor().getAttribute('aria-valuenow'), '43'); assert.equal(o.medidor().hidden, false);
+  assert.equal(o.nota().hidden, true, 'há página contada: a nota não aparece'); assert.equal(o.relogios(), 0, 'e o relógio não corre');
+  o.rodada.estado = ocr('orientacao', 28); await o.passar(0);
+  assert.equal(resultado(o.li()), 'Conferindo a orientação das páginas, pág. 28 de 28');
+  o.rodada.estado = ocr('reconhecimento', 0); await o.passar(75);
+  assert.equal(resultado(o.li()), 'Lendo por OCR há 1 min 15 s', 'desde a entrada em OCR, e não desde o começo do reconhecimento');
+  assert.equal(o.medidor().hidden, true); assert.equal(o.nota().hidden, false); assert.equal(o.relogios(), 1);
+  // se a fila passar a contar as páginas do reconhecimento, a tela já mostra a contagem, a barra e deixa o relógio
+  o.rodada.estado = ocr('reconhecimento', 14); await o.passar(0);
+  assert.equal(resultado(o.li()), 'Lendo por OCR, pág. 14 de 28');
+  assert.equal(o.medidor().getAttribute('aria-valuenow'), '50'); assert.equal(o.medidor().hidden, false);
+  assert.equal(o.nota().hidden, true); assert.equal(o.relogios(), 0);
+  o.rodada.estado = PUBLICADO; await o.promessa;
+});
+
+test('imagem avulsa em OCR (uma leitura só): o tempo, sem a nota do arquivo escaneado grande; se o arquivo volta à fila e entra de novo em OCR, o tempo recomeça', async () => {
+  const o = await comOcr(ocr('paginas', 0, 1));
+  assert.equal(resultado(o.li()), 'Lendo por OCR há 0 s'); assert.equal(o.nota().hidden, true);
+  await o.passar(40); assert.equal(resultado(o.li()), 'Lendo por OCR há 40 s');
+  o.rodada.estado = {lote: 'L1', estado: 'processando', arquivos: [{indice: 0, estado: 'enfileirado'}]}; await o.passar(30);
+  assert.equal(resultado(o.li()), 'Na fila para leitura'); assert.equal(o.relogios(), 0);
+  o.rodada.estado = ocr('paginas', 0, 1); await o.passar(0); await o.passar(5);
+  assert.equal(resultado(o.li()), 'Lendo por OCR há 5 s', 'o tempo é desta vez em OCR, não o da primeira');
+  o.rodada.estado = PUBLICADO; await o.promessa;
+});
+
+test('em inglês: a linha, a conferência da orientação e a nota', async () => {
+  const o = await comOcr(ocr('orientacao', 12), {idioma: 'en'});
+  assert.equal(resultado(o.li()), 'Checking page orientation, page 12 of 28');
+  o.rodada.estado = ocr('reconhecimento', 0); await o.passar(192);
+  assert.equal(resultado(o.li()), 'Reading with OCR for 3 min 12 s');
+  assert.equal(o.nota().textContent, 'A large scanned file takes minutes in OCR. Reading continues even though the page it is on is not shown.');
+  o.rodada.estado = PUBLICADO; await o.promessa;
+});
+
+test('o relógio não fica ligado se o envio termina de outro jeito (lote em falha na fila com o arquivo ainda "em OCR")', async () => {
+  const o = await comOcr(ocr('reconhecimento', 0));
+  assert.equal(o.relogios(), 1);
+  o.rodada.estado = {lote: 'L1', estado: 'falha', motivo: 'O lote não foi cadastrado.', arquivos: []}; await o.promessa;
+  assert.equal(o.relogios(), 0);
 });

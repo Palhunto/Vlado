@@ -19,6 +19,18 @@
   let sequencia = 0;
   const sessao = () => document.querySelector('meta[name="session-token"]')?.getAttribute('content') || '';
   const esperar = ms => new Promise(resolver => setTimeout(resolver, ms));
+  // O OCR de um PDF digitalizado só avisa a fila no começo e no fim do reconhecimento (OCRmyPDF; testes/test_ocr_paralelo.py): no meio, minutos sem uma página
+  // contada. Nesse intervalo a linha não tem medidor (uma barra em 0 lê como parada) e diz há quanto tempo o arquivo está em OCR. O tempo é medido por esta tela,
+  // desde que viu o arquivo entrar em OCR: a fila não guarda a hora em que cada arquivo começou.
+  const agora = () => Date.now();
+  function duracao(ms) {
+    const segundos = Math.max(0, Math.floor(ms / 1000)), minutos = Math.floor(segundos / 60), dois = n => String(n).padStart(2, '0');
+    if (minutos < 1) return `${segundos} s`;
+    return minutos < 60 ? `${minutos} min ${dois(segundos % 60)} s` : `${Math.floor(minutos / 60)} h ${dois(minutos % 60)} min`;
+  }
+  const comContagem = linha => linha.pagina > 0 && linha.paginas > 0;
+  const emOcrSemContagem = linha => linha.estado === 'ocr' && !comContagem(linha);
+  const emReconhecimento = linha => emOcrSemContagem(linha) && linha.etapa === 'reconhecimento';
 
   function no(etiqueta, classe, texto) {
     const elemento = document.createElement(etiqueta);
@@ -68,7 +80,12 @@
       case 'enviando': return {tom: 'neutro', texto: t('Enviando… {pct}%', {pct: Math.round(linha.fracao * 100)})};
       case 'enfileirado': return {tom: 'neutro', texto: t('Na fila para leitura')};
       case 'extraindo': return {tom: 'neutro', texto: linha.pagina && linha.paginas ? t('Lendo pág. {n} de {m}', {n: linha.pagina, m: linha.paginas}) : t('Lendo o texto')};
-      case 'ocr': return {tom: 'neutro', texto: linha.pagina && linha.paginas ? t('Lendo por OCR, pág. {n} de {m}', {n: linha.pagina, m: linha.paginas}) : t('Lendo por OCR')};
+      case 'ocr': {
+        // A conferência da orientação conta páginas de verdade, mas é só o começo do OCR: chamá-la de «Lendo por OCR, pág. 28 de 28» e voltar ao zero seria um retrocesso.
+        const paginas = {n: linha.pagina, m: linha.paginas};
+        if (comContagem(linha)) return {tom: 'neutro', texto: linha.etapa === 'orientacao' ? t('Conferindo a orientação das páginas, pág. {n} de {m}', paginas) : t('Lendo por OCR, pág. {n} de {m}', paginas)};
+        return {tom: 'neutro', semMedidor: true, andamento: true, texto: t('Lendo por OCR há {tempo}', {tempo: duracao(agora() - (linha.ocrDesde ?? agora()))})};
+      }
       case 'pronto': return resultadoPronto(linha);
       case 'falha': return {tom: 'erro', sinal: 'sem-suporte', semMedidor: true, texto: linha.motivo ? mensagemDe({erro: linha.motivo}) : t('A leitura parou. O original foi cadastrado e a falha está no recibo.'), ajuda: true};
       case 'recusado': return {tom: 'erro', sinal: 'sem-suporte', semMedidor: true, texto: linha.motivo, ajuda: false};
@@ -91,15 +108,18 @@
     const cabeca = no('div', 'envio-cabeca');
     const titulo = no('p', 'envio-titulo');
     const aviso = no('p', 'estado-nota', t('Você pode continuar trabalhando e sair desta tela.'));
+    const avisoOcr = no('p', 'estado-nota', t('Arquivo escaneado grande leva minutos no OCR. A leitura continua mesmo sem mostrar a página em que está.'));
+    avisoOcr.hidden = true; avisoOcr.setAttribute('aria-live', 'polite');   // sem role=status: o anúncio dos arquivos concluídos é o primeiro [role=status] do cartão
     cabeca.append(titulo, aviso);
     const lista = no('ul', 'envio-lista');
     const recibo = no('div', 'envio-recibo'); recibo.hidden = true;
     const acoes = no('div', 'estado-acoes'); acoes.hidden = true;
     const anuncio = no('p', 'sr-only'); anuncio.setAttribute('role', 'status');
-    raiz.append(cabeca, lista, recibo, acoes, anuncio);
+    raiz.append(cabeca, avisoOcr, lista, recibo, acoes, anuncio);   // a nota do OCR numa linha só dela: o cabeçalho segue com título e aviso
     alvo.replaceChildren(raiz);
     const itens = new Map();
-    let ultimoAnuncio = '';
+    let ultimoAnuncio = '', relogio = null, encerrado = false;
+    const pararRelogio = () => { if (relogio !== null) { clearInterval(relogio); relogio = null; } };
 
     function linhaDe(linha) {
       let item = itens.get(linha);
@@ -129,13 +149,15 @@
       titulo.textContent = ativos ? t('Enviando {n} arquivos', {n: linhas.length}) : t('Envio de {n} arquivos', {n: linhas.length});
       if (linhas.length === 1) titulo.textContent = ativos ? t('Enviando 1 arquivo') : t('Envio de 1 arquivo');
       aviso.hidden = !ativos;
+      avisoOcr.hidden = !linhas.some(emReconhecimento);
       for (const linha of linhas) {
         const item = linhaDe(linha), situacao = descrever(linha);
         const pct = Math.round(fracaoDe(linha) * 100);
         item.barra.style.setProperty('--uso', `${pct}%`); item.barra.setAttribute('aria-valuenow', String(pct));
         item.li.dataset.estado = linha.estado; item.resultado.dataset.tom = situacao.tom;
         // Linha que falhou não tem medidor: o texto do erro ocupa o lugar da barra (a barra cheia leria como sucesso).
-        item.barra.hidden = !!situacao.semMedidor; item.li.dataset.falha = String(!!situacao.semMedidor);
+        item.barra.hidden = !!situacao.semMedidor; item.li.dataset.falha = String(!!situacao.semMedidor && !situacao.andamento);
+        item.li.dataset.semMedidor = String(!!situacao.semMedidor);
         const partes = [];
         if (situacao.sinal) partes.push(window.Estados.sinal(situacao.sinal));
         partes.push(situacao.texto);
@@ -149,6 +171,8 @@
         ultimoAnuncio = resumo;
         anuncio.textContent = t('{feitos} de {total} arquivos concluídos.', {feitos: resumo.split('/')[0], total: linhas.length});
       }
+      // O tempo anda sozinho, a cada segundo, só enquanto algum arquivo espera o OCR sem página contada: é o sinal de que a leitura segue.
+      if (!encerrado && linhas.some(emOcrSemContagem)) relogio ??= setInterval(desenhar, 1000); else pararRelogio();
     }
     function mostrarRecibo(resumo) {
       recibo.hidden = !resumo;
@@ -170,7 +194,7 @@
       }));
       acoes.hidden = !lista_.length;
     }
-    return {desenhar, mostrarRecibo, mostrarAcoes};
+    return {desenhar, mostrarRecibo, mostrarAcoes, encerrar: () => { encerrado = true; pararRelogio(); }};
   }
 
   // Um lote em uma requisição: o progresso de envio sai do próprio XMLHttpRequest, em bytes, e é repartido entre os arquivos na ordem.
@@ -219,7 +243,8 @@
     for (const arquivo of lote.arquivos || []) {
       const linha = linhas[arquivo.indice];
       if (!linha) continue;
-      Object.assign(linha, {estado: arquivo.estado, pagina: arquivo.pagina, paginas: arquivo.paginas, extracao: arquivo.extracao, motivo: arquivo.motivo});
+      Object.assign(linha, {estado: arquivo.estado, etapa: arquivo.etapa, pagina: arquivo.pagina, paginas: arquivo.paginas, extracao: arquivo.extracao, motivo: arquivo.motivo});
+      if (arquivo.estado === 'ocr') linha.ocrDesde ??= agora(); else linha.ocrDesde = null;
       if (arquivo.estado === 'ocr' || ['orientacao', 'reconhecimento'].includes(arquivo.etapa)) linha.passouPorOcr = true;
     }
   }
@@ -316,7 +341,7 @@
         resultado.corpus_id = atual.recibo?.corpus_id ?? resultado.corpus_id;
       }
     };
-    await fazer(lotesPlanejados);
+    try { await fazer(lotesPlanejados); } finally { ui.encerrar(); }
     ui.mostrarAcoes([]);
     resultado.cancelado = ctx.cancelado;
     try { aoTerminar?.(resultado); } catch { /* a tela que quer saber do fim não derruba o envio */ }
