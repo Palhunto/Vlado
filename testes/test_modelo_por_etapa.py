@@ -119,6 +119,10 @@ class TurnoTest(servidor_api.Base):
 
     def test_a_chamada_que_falha_registra_o_uso_no_modelo_do_turno(self):
         """The merge of the P90 with the step 4: a billed call that fails without its model goes to the model of the turn."""
+        # At the default ceiling a cut call is not repeated (inferencia_api._laco repeats only a ceiling below it, since
+        # the saida-padrao): one call per turn, as this test counts.
+        escrever_json(self.root / 'configuracao.json', {'provedor': 'anthropic', 'modelo_preferido': SONNET,
+                                                        'max_tokens_saida': inferencia_api.MAX_TOKENS_PADRAO, **PERMITIDOS})
         self.provedor.roteiro = [ErroIA('Resposta truncada.', codigo='max_tokens', uso={'entrada': 10, 'saida': 4}),
                                  ErroIA('Resposta truncada.', codigo='max_tokens', uso={'entrada': 10, 'saida': 4}, modelo='informado')]
         thread = self.iniciar_thread()
