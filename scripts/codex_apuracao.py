@@ -57,7 +57,37 @@ LIMITE_FALHA_AO_MODELO = registros_achados.CORTE_DO_SEGURO
 # Seconds a question waits for a cadastro in progress before freezing (it holds no other lock
 # meanwhile; cancelling or shutting the Mesa down stops the wait).
 ESPERA_CONGELAMENTO = 600
-PRAZO_ETAPA = 600  # seconds of one stage's turn (CAUSAS_ERRO['tempo_etapa'])
+# The stage's clock (T1 and T2, approved by the Maestro on 18/12/2026). Until then the 10 minutes counted from the turn's
+# start and covered every call, tool and refusal in it: a review that rewrote its whole delivery at each refusal ran out of
+# them with every call answering, and the whole question ended. Now a turn ends after PRAZO_ETAPA seconds without activity
+# (any notice of the provider for the conversation, such as a model's answer, its usage or a tool call, and the end of a
+# tool call), or after PRAZO_ETAPA_TOTAL seconds with activity or not; the turn's steps (inferencia_api.MAX_PASSOS) still
+# hold. Both count per turn, that is, per attempt. The first attempt that runs out of time is interrupted and the stage's
+# second one starts, with what the first read (the history keeps it, and so do the pipeline's reads); the second that runs
+# out ends the question, as before (CAUSAS_ERRO['tempo_etapa']).
+PRAZO_ETAPA = 600
+PRAZO_ETAPA_TOTAL = 1800
+# Seconds a turn interrupted for the time has to end, with the conversation's tool call in course (a guardar that may still
+# accept the stage), before the second attempt; past them, the question ends as before.
+ESPERA_INTERRUPCAO = 120
+TEMPO_ESGOTADO = {'parado': 'A IA ficou 10 minutos sem responder nesta etapa; saídas parciais preservadas.',
+                  'total': 'A etapa passou de 30 minutos; saídas parciais preservadas.'}
+# What the second attempt reads first ("Corrija a falha anterior: "), with the refusal the first one got last, if any.
+TEMPO_DA_TENTATIVA = {
+    'parado': 'A tentativa anterior desta etapa ficou 10 minutos sem atividade e foi interrompida.',
+    'total': 'A tentativa anterior desta etapa passou de 30 minutos e foi interrompida.'}
+ENTREGUE_COM_O_QUE_LEU = (' O que ela leu continua valendo nesta tentativa: entregue com o que já leu, chamando guardar com a '
+                          'entrega inteira.')
+
+
+def tempo_excedido(inicio, atividade, agora):
+    """T1: 'total' when a stage's turn started at ``inicio`` has run PRAZO_ETAPA_TOTAL seconds, 'parado' when it has been
+    PRAZO_ETAPA seconds since its last activity (``atividade``, or the start), None otherwise."""
+    if agora - inicio >= PRAZO_ETAPA_TOTAL:
+        return 'total'
+    if agora - max(inicio, atividade or inicio) >= PRAZO_ETAPA:
+        return 'parado'
+    return None
 # Management holds Conversas.lock while it waits for the cadastro lock: keep that wait short.
 ESPERA_GESTAO = 10
 RETOMAVEIS = ('interrompido', 'erro', 'sem_cota', 'incompleto', 'cancelado')
@@ -1920,26 +1950,42 @@ class Conversas:
                         self._save(identifier)
                 if ctx.get('cancel'):
                     self._interrupt(identifier)
-                deadline = time.monotonic() + PRAZO_ETAPA
+                inicio = ctx['atividade'] = time.monotonic()
+                por_tempo = None
                 while not ctx['turn_done'].wait(0.2):
                     if rpc.closed or self.stopping or not ctx['busy']:
                         return
-                    if time.monotonic() >= deadline:
+                    excedido = tempo_excedido(inicio, ctx.get('atividade'), time.monotonic())
+                    if excedido:
+                        seguir = self._encerrar_por_tempo(identifier, stage, excedido, rpc) if attempt == 1 else None
+                        if seguir == 'fim':
+                            return
+                        if seguir:
+                            por_tempo = excedido
+                            break
                         # N1 (Coruja on b73342c): the stop first; the event after it, never able to stop the stop.
                         self._registrar_causa(ctx, 'tempo_etapa')
                         ctx['cancel'] = True
                         self._interrupt(identifier)
-                        self._evento_ou_aviso(identifier, 'erro', evento_curado(
-                            'Tempo máximo de 10 minutos para esta etapa excedido; saídas parciais preservadas.'))
+                        self._evento_ou_aviso(identifier, 'erro', evento_curado(TEMPO_ESGOTADO[excedido]))
                         self._finish(identifier, 'erro')
                         return
                 turn = ctx.get('turn_result') or {'status': 'interrupted'}
                 ctx['meta']['turn_id'] = None
-                if turn['status'] != 'completed' or ctx.get('cancel') or not ctx['busy']:
+                if (turn['status'] != 'completed' and not por_tempo) or ctx.get('cancel') or not ctx['busy']:
                     self._finish(identifier, 'interrompido' if turn['status'] == 'interrupted' or ctx.get('cancel') else 'erro')
                     return
                 if stage in pipeline.accepted:
-                    break
+                    break  # T2: also when the guardar of the attempt cut by the time had accepted the stage
+                if por_tempo:
+                    # T2: the refusal that kept the model rewriting goes along, so the second attempt can fix it at once.
+                    pipeline.last_error = (TEMPO_DA_TENTATIVA[por_tempo] + ENTREGUE_COM_O_QUE_LEU
+                                           + (f' Última recusa: {pipeline.last_error}' if pipeline.last_error else ''))
+                    self._evento_ou_aviso(identifier, 'aviso', registrar_falha(
+                        pipeline.last_error + ' Nova tentativa automática.',
+                        publica=f'A etapa {stage} passou do tempo sem uma entrega validada. Nova tentativa automática, com '
+                                'o que já foi lido.'))
+                    continue
                 pipeline.last_error = pipeline.last_error or f'A etapa {stage} terminou sem uma entrega validada por guardar.'
                 continuacao = ' Nova tentativa automática.' if attempt == 1 else ' Limite de tentativas atingido.'
                 # last_error é o texto de QUALQUER exceção ao guardar a etapa (caminho, trecho de documento): vai inteiro só para o
@@ -2030,6 +2076,7 @@ class Conversas:
             if 'id' in message:
                 threading.Thread(target=self._reject_unknown, args=(message,), daemon=True).start()
             return
+        ctx['atividade'] = time.monotonic()  # T1: any notice of the provider for the conversation is activity of its turn
         if 'id' in message:
             threading.Thread(target=self._request, args=(identifier, message), daemon=True).start()
         elif method == 'turn/started':
@@ -2571,6 +2618,9 @@ class Conversas:
                     # R2 of the Coruja on 99ca6e9b: the answer goes to the provider and stays in the model's context, which may
                     # repeat it to anyone reading the conversation: never the server's path (an OSError says type and errno).
                     answer = {'success': False, 'contentItems': [{'type': 'inputText', 'text': seguro(comum.texto_da_excecao(exc, LIMITE_FALHA_AO_MODELO))}]}
+            atual = self.contexts.get(identifier)
+            if atual is not None:
+                atual['atividade'] = time.monotonic()  # T1: the end of a tool call is activity too
             try:
                 self.rpc.send({'id': message['id'], 'result': answer})
             except ErroIA:
@@ -2755,6 +2805,30 @@ class Conversas:
             self._event(identifier, 'estado', {'estado': 'cancelando'})
         self._interrupt(identifier)
         return {'estado': 'cancelando'}
+
+    def _encerrar_por_tempo(self, identifier, stage, excedido, rpc):
+        """T2: interrupts the turn of a stage's first attempt that ran out of time, and waits up to ESPERA_INTERRUPCAO
+        seconds for it to end and for the conversation's tool call in course (a guardar may accept the stage meanwhile).
+        'segunda' when both ended: the stage goes on, accepted or to its second attempt. 'fim' when the conversation ended
+        meanwhile (cancelled, the server closing, an interruption that failed). None past the wait: the question ends as
+        before."""
+        ctx = self.contexts[identifier]
+        log.warning('Conversa %s: a tentativa 1 da etapa %s passou do tempo (%s); interrompida para a segunda.',
+                    identifier, stage, excedido)
+        self._interrupt(identifier)
+        limite = time.monotonic() + ESPERA_INTERRUPCAO
+        while not ctx['turn_done'].wait(0.2):
+            if rpc.closed or self.stopping or not ctx['busy']:
+                return 'fim'
+            if time.monotonic() >= limite:
+                return None
+        if not ctx['busy']:
+            return 'fim'
+        trava = ctx['tool_lock']
+        if not trava.acquire(timeout=max(0.01, limite - time.monotonic())):
+            return None
+        trava.release()
+        return 'segunda'
 
     def _interrupt(self, identifier):
         ctx = self.contexts[identifier]
