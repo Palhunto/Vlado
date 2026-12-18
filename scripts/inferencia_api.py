@@ -35,10 +35,14 @@ CHAVES = {'anthropic': 'ANTHROPIC_API_KEY', 'openai': 'OPENAI_API_KEY'}
 MAX_TOKENS_PADRAO = 64000
 # The most each model writes in one answer: 128 thousand on the Claude 5.x models of precos_modelos.json (claude-api skill,
 # models table, read 18/12/2026) and on gpt-6.1-sol (OpenAI's page of the model, read 18/12/2026: "128,000 max output
-# tokens"). A call cut at max_tokens_saida is asked once more at this ceiling (ServidorAPI._laco); a model out of the table is not.
+# tokens"). Only a model of the table, which takes the default, gets the repetition of ServidorAPI._laco.
 SAIDA_MAXIMA = {modelo: 128000 for modelo in ('claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-5-5', 'claude-fable-5-2',
                                                'claude-sonnet-5', 'claude-opus-5', 'gpt-6.1-sol')}
 ESPERA_REPETICAO = 0.5  # seconds the repetition waits for the interruption of a ceiling reached by the cut call's usage
+# The repetition is only for a ceiling below the default: an installation that kept 16000 in its configuracao.json (the
+# Windows installer does not rewrite the user's file). A cut at the default or above is not repeated (R1 and R2 of the
+# Coruja on 7c71101e): writing 64 thousand tokens outlasts the 5 minutes of the prompt cache, so the repetition would pay the
+# whole input again, and the stage's 10 minutes (codex_apuracao.PRAZO_ETAPA) count the cut call and the repetition together.
 # What the person reads of an answer cut at the output ceiling (both providers). How to raise the ceiling goes to the log only.
 RESPOSTA_CORTADA = 'A resposta da IA nesta etapa ficou mais longa do que o limite de tamanho e foi cortada antes do fim.'
 MAX_PASSOS = 60
@@ -746,19 +750,20 @@ class ServidorAPI:
                 self._registrar_uso_do_erro(thread, turno, erro, propria)
                 if erro.codigo != 'max_tokens':
                     raise
-                # C1: cut at the output ceiling. The same call is asked once more at the model's own maximum, after its
-                # usage went through the Mesa's ceilings above (a ceiling reached cancels the turn, and nothing is asked);
-                # only the cut call is repeated, with the same prompt (read from the cache), never the whole stage.
-                maximo = SAIDA_MAXIMA.get(modelo, 0)
-                log.warning('Resposta cortada no teto de saída: modelo %s, max_tokens %d. O teto da primeira tentativa é '
-                            'max_tokens_saida em configuracao.json (padrão %d); a repetição usa o máximo do modelo (%s).',
-                            seguro(modelo)[:100], teto, MAX_TOKENS_PADRAO, maximo or 'desconhecido')
+                # C1: cut at the output ceiling. Below the default (an installation that kept 16000), the same call is
+                # asked once more at the default, after its usage went through the Mesa's ceilings above (a ceiling
+                # reached cancels the turn, and nothing is asked); only the cut call, with the same prompt, never the whole
+                # stage. At the default or above, nothing is repeated: the journalist reads the sentence and may try again.
+                repetir = teto < MAX_TOKENS_PADRAO <= SAIDA_MAXIMA.get(modelo, 0)
+                log.warning('Resposta cortada no teto de saída: modelo %s, max_tokens %d. O teto é max_tokens_saida em '
+                            'configuracao.json (padrão %d)%s.', seguro(modelo)[:100], teto, MAX_TOKENS_PADRAO,
+                            '; a chamada sai de novo uma vez com o padrão' if repetir else '; sem repetição')
                 # A ceiling reached by that usage interrupts the turn from a thread of its own (Conversas._uso): the
                 # repetition waits a moment for it, and a call that still starts is cut at its first event (``cancelado``).
-                if maximo <= teto or thread.cancelar.wait(ESPERA_REPETICAO):
+                if not repetir or thread.cancelar.wait(ESPERA_REPETICAO):
                     raise
                 self._emitir('item/discarded', thread, turnId=turno, itemId=item)  # what of it streamed leaves the screen
-                teto = maximo  # the rest of the turn keeps it: one repetition per turn at most
+                teto = MAX_TOKENS_PADRAO  # the rest of the turn keeps it: one repetition per turn at most
                 continue
             chamadas = [dict(c) for c in resposta.chamadas]
             mensagem = {'papel': 'assistente', 'texto': resposta.texto}

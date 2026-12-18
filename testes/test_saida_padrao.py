@@ -1,5 +1,5 @@
-"""C1 (18/12/2026): o teto de saída que não corta uma etapa com pensamento, a frase do corte dita ao jornalista e a repetição
-automática, uma vez, da chamada cortada no máximo do modelo. Só provedor simulado: sem rede e sem chave."""
+"""C1 (18/12/2026): o teto de saída que não corta uma etapa com pensamento, a frase do corte dita ao jornalista e, só com um
+teto abaixo do padrão, a repetição automática, uma vez, da chamada cortada com o padrão. Só provedor simulado: sem rede e sem chave."""
 import json
 import os
 from pathlib import Path
@@ -72,12 +72,15 @@ class FraseTest(unittest.TestCase):
 
 
 class RepeticaoTest(Base):
-    """A chamada cortada no teto sai de novo, uma vez, no máximo do modelo; o uso de cada uma é registrado antes."""
+    """Só um teto abaixo do padrão (a instalação que guardou 16000) tem a chamada cortada repetida, uma vez, com o padrão; o
+    uso de cada uma é registrado antes. Um corte no padrão ou acima não repete (R1 e R2 da Coruja sobre 7c71101e)."""
 
     def setUp(self):
         super().setUp()
-        escrever_json(self.root / 'configuracao.json', {'provedor': 'anthropic', 'modelo_preferido': HAIKU,
-                                                        'max_tokens_saida': MAX_TOKENS_PADRAO})
+        self.teto(16000)
+
+    def teto(self, valor, modelo=HAIKU):
+        escrever_json(self.root / 'configuracao.json', {'provedor': 'anthropic', 'modelo_preferido': modelo, 'max_tokens_saida': valor})
 
     def rodar(self, roteiro, modelo=HAIKU, servidor=None):
         servidor = servidor or self.servidor
@@ -95,15 +98,36 @@ class RepeticaoTest(Base):
     def metodos(recebidas):
         return [m['method'] for m in recebidas if m['method'] != 'item/agentMessage/delta']
 
-    def test_cortada_no_padrao_sai_de_novo_no_maximo_e_conclui(self):
+    def test_cortada_em_64_mil_nao_repete_e_diz_a_frase(self):
+        self.teto(MAX_TOKENS_PADRAO)
         with self.assertLogs('inferencia_api', 'WARNING') as registro:
-            recebidas = self.rodar([cortada(), Resposta('Etapa pronta.', (), {'entrada': 100, 'saida': 900}, HAIKU)])
-        self.assertEqual([c['max_tokens'] for c in self.provedor.chamadas], [MAX_TOKENS_PADRAO, 128000])
+            recebidas = self.rodar([cortada(), Resposta('nunca pedida', (), {}, HAIKU)])
+        self.assertEqual([c['max_tokens'] for c in self.provedor.chamadas], [MAX_TOKENS_PADRAO])
+        self.assertEqual(self.metodos(recebidas), ['turn/started', 'item/usage', 'turn/completed'])
+        turno = recebidas[-1]['params']['turn']
+        self.assertEqual((turno['status'], turno['error']['message'], turno['error']['codexErrorInfo']),
+                         ('failed', RESPOSTA_CORTADA, 'max_tokens'))
+        texto = '\n'.join(registro.output)
+        for trecho in ('max_tokens_saida em configuracao.json', f'max_tokens {MAX_TOKENS_PADRAO}', HAIKU, 'sem repetição'):
+            self.assertIn(trecho, texto)
+
+    def test_acima_do_padrao_tambem_nao_repete(self):
+        self.teto(128000)
+        with self.assertLogs('inferencia_api', 'WARNING'):
+            recebidas = self.rodar([cortada(128000), Resposta('nunca pedida', (), {}, HAIKU)])
+        self.assertEqual([c['max_tokens'] for c in self.provedor.chamadas], [128000])
+        self.assertEqual(recebidas[-1]['params']['turn']['error']['codexErrorInfo'], 'max_tokens')
+
+    def test_cortada_em_16_mil_sai_de_novo_uma_vez_com_o_padrao_e_conclui(self):
+        """Uma instalação Windows anterior guarda 16000 no arquivo do usuário (o instalador não o reescreve)."""
+        with self.assertLogs('inferencia_api', 'WARNING') as registro:
+            recebidas = self.rodar([cortada(16000), Resposta('Etapa pronta.', (), {'entrada': 100, 'saida': 20000}, HAIKU)])
+        self.assertEqual([c['max_tokens'] for c in self.provedor.chamadas], [16000, MAX_TOKENS_PADRAO])
         self.assertEqual(self.provedor.chamadas[0]['historico'], self.provedor.chamadas[1]['historico'], 'o mesmo pedido')
         self.assertEqual(self.metodos(recebidas), ['turn/started', 'item/usage', 'item/discarded', 'item/completed', 'item/usage',
                                                    'turn/completed'])
         usos = [m['params']['uso'] for m in recebidas if m['method'] == 'item/usage']
-        self.assertEqual(usos, [{'entrada': 100, 'saida': MAX_TOKENS_PADRAO}, {'entrada': 100, 'saida': 900}])
+        self.assertEqual(usos, [{'entrada': 100, 'saida': 16000}, {'entrada': 100, 'saida': 20000}])
         descartado = next(m['params'] for m in recebidas if m['method'] == 'item/discarded')
         concluido = next(m['params']['item']['id'] for m in recebidas if m['method'] == 'item/completed')
         self.assertNotEqual(descartado['itemId'], concluido, 'a repetição tem item próprio na tela')
@@ -111,38 +135,24 @@ class RepeticaoTest(Base):
         self.assertEqual(recebidas[-1]['params']['turn']['status'], 'completed')
         salvo = json.loads((self.workspace.parent / 'api_historico.json').read_text(encoding='utf-8'))
         self.assertEqual([m['papel'] for m in salvo['mensagens']], ['usuario', 'assistente'])
-        texto = '\n'.join(registro.output)
-        for trecho in ('max_tokens_saida em configuracao.json', f'max_tokens {MAX_TOKENS_PADRAO}', HAIKU, '128000'):
-            self.assertIn(trecho, texto)
+        self.assertIn('a chamada sai de novo uma vez com o padrão', '\n'.join(registro.output))
 
-    def test_cortada_de_novo_no_maximo_para_com_a_frase_e_dois_usos(self):
+    def test_cortada_de_novo_no_padrao_para_com_a_frase_e_dois_usos(self):
         with self.assertLogs('inferencia_api', 'WARNING'):
-            recebidas = self.rodar([cortada(), cortada(128000), Resposta('nunca pedida', (), {}, HAIKU)])
-        self.assertEqual([c['max_tokens'] for c in self.provedor.chamadas], [MAX_TOKENS_PADRAO, 128000])
+            recebidas = self.rodar([cortada(16000), cortada(), Resposta('nunca pedida', (), {}, HAIKU)])
+        self.assertEqual([c['max_tokens'] for c in self.provedor.chamadas], [16000, MAX_TOKENS_PADRAO])
         self.assertEqual(sum(m['method'] == 'item/usage' for m in recebidas), 2)
         turno = recebidas[-1]['params']['turn']
         self.assertEqual((turno['status'], turno['error']['message'], turno['error']['codexErrorInfo']),
                          ('failed', RESPOSTA_CORTADA, 'max_tokens'))
 
-    def test_teto_antigo_de_16_mil_tambem_sobe_no_corte(self):
-        """Uma instalação Windows anterior guarda 16000 no arquivo do usuário (o instalador não o reescreve)."""
-        escrever_json(self.root / 'configuracao.json', {'provedor': 'anthropic', 'modelo_preferido': HAIKU, 'max_tokens_saida': 16000})
+    def test_modelo_fora_da_tabela_nao_repete(self):
+        self.teto(16000, 'modelo-sintetico')
         with self.assertLogs('inferencia_api', 'WARNING'):
-            recebidas = self.rodar([cortada(16000), Resposta('Etapa pronta.', (), {'entrada': 1, 'saida': 20000}, HAIKU)])
-        self.assertEqual([c['max_tokens'] for c in self.provedor.chamadas], [16000, 128000])
-        self.assertEqual(recebidas[-1]['params']['turn']['status'], 'completed')
-
-    def test_modelo_fora_da_tabela_ou_ja_no_maximo_nao_repete(self):
-        for modelo, teto in (('modelo-sintetico', MAX_TOKENS_PADRAO), (HAIKU, 128000)):
-            with self.subTest(modelo=modelo, teto=teto):
-                self.setUp()
-                escrever_json(self.root / 'configuracao.json', {'provedor': 'anthropic', 'modelo_preferido': modelo,
-                                                                'max_tokens_saida': teto})
-                with self.assertLogs('inferencia_api', 'WARNING'):
-                    recebidas = self.rodar([cortada(teto), Resposta('nunca pedida', (), {}, modelo)], modelo=modelo)
-                self.assertEqual([c['max_tokens'] for c in self.provedor.chamadas], [teto])
-                self.assertNotIn('item/discarded', self.metodos(recebidas))
-                self.assertEqual(recebidas[-1]['params']['turn']['error']['codexErrorInfo'], 'max_tokens')
+            recebidas = self.rodar([cortada(16000), Resposta('nunca pedida', (), {}, 'modelo-sintetico')], modelo='modelo-sintetico')
+        self.assertEqual([c['max_tokens'] for c in self.provedor.chamadas], [16000])
+        self.assertNotIn('item/discarded', self.metodos(recebidas))
+        self.assertEqual(recebidas[-1]['params']['turn']['error']['codexErrorInfo'], 'max_tokens')
 
     def test_teto_da_mesa_atingido_no_uso_da_cortada_nao_repete(self):
         """O uso da chamada cortada passa pelos tetos antes da repetição: o teto atingido cancela o turno e nada é pedido."""
@@ -153,7 +163,7 @@ class RepeticaoTest(Base):
         servidor = ServidorAPI(self.root, ao_receber, criar_provedor=lambda inf, chave: self.provedor)
         self.addCleanup(servidor.close)
         with self.assertLogs('inferencia_api', 'WARNING'):
-            recebidas = self.rodar([cortada(), Resposta('nunca pedida', (), {}, HAIKU)], servidor=servidor)
+            recebidas = self.rodar([cortada(16000), Resposta('nunca pedida', (), {}, HAIKU)], servidor=servidor)
         self.assertEqual(len(self.provedor.chamadas), 1)
         self.assertNotIn('item/discarded', self.metodos(recebidas))
         self.assertEqual(sum(m['method'] == 'item/usage' for m in recebidas), 1)

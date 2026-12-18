@@ -90,8 +90,8 @@ CAUSAS_ERRO = {
                       'ou o mês virar; avise quem administra a Mesa. O que já foi concluído foi preservado.'),
     'conexao': ('erro', 'conexao', 'Falha de conexão com a API ou prazo esgotado. Verifique a rede e tente novamente.'),
     'servidor': ('erro', 'servidor', 'Erro temporário no servidor do provedor. Tente novamente.'),
-    # C1: said to the journalist, who cannot change configuracao.json; the call was already asked again at the model's
-    # maximum (inferencia_api.ServidorAPI._laco), and how to raise the ceiling is in the server's log.
+    # C1: said to the journalist, who cannot change configuracao.json; how to raise the ceiling is in the server's log. A
+    # ceiling below the default was already asked again at the default (inferencia_api.ServidorAPI._laco).
     'max_tokens': ('erro', 'max_tokens', 'A resposta da IA nesta etapa ficou mais longa do que o limite de tamanho e foi cortada '
                    'antes do fim. O que já foi concluído foi preservado; use «Tentar novamente» para retomar desta etapa.'),
     'contexto': ('erro', 'contexto', 'A conversa excedeu a janela de contexto do modelo. Abra uma nova conversa.'),

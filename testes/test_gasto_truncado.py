@@ -524,9 +524,9 @@ class PontaAPontaTest(unittest.TestCase):
         ambiente.start()
         self.addCleanup(ambiente.stop)
 
-    def mesa(self, falha, vezes=2):
-        # C1 (18/12/2026): a call cut at the output ceiling is asked once more at the model's maximum, with the same history:
-        # ``vezes`` is how many calls of that same step get the failure (2: the cut one and its repetition).
+    def mesa(self, falha, vezes=1):
+        # C1 (18/12/2026): with a ceiling below the default, a call cut at it is asked once more with the default and the same
+        # history: ``vezes`` is how many calls of that same step get the failure (2: the cut one and its repetition).
         agente = AgenteSintetico('anthropic', falhas={('inventario', 0): falha})
         self.agente = agente
         if vezes > 1:
@@ -544,7 +544,7 @@ class PontaAPontaTest(unittest.TestCase):
         self.addCleanup(encerrar_gerenciador, manager)
         return manager
 
-    def perguntar(self, falha, vezes=2):
+    def perguntar(self, falha, vezes=1):
         manager = self.mesa(falha, vezes)
         conversa = manager.perguntar({'caso': 'alpha', 'pergunta': 'Pergunta técnica sintética.'})['conversa']
         return manager, conversa, aguardar_fim(manager, conversa, 60)
@@ -565,22 +565,24 @@ class PontaAPontaTest(unittest.TestCase):
         self.assertEqual((final['estado'], final['situacao']['codigo'], final['situacao']['causa']), ('erro', 'erro', 'max_tokens'))
         self.assertIn('cortada antes do fim', final['situacao']['mensagem'])
         self.assertNotIn('configuracao.json', final['situacao']['mensagem'])
-        # The cut call and its repetition at the model's maximum (C1), each counted once: in the month's quota and the question.
-        self.assertEqual(custo.gasto(self.root, None)['conta'], 2 * micro)
+        self.assertEqual(custo.gasto(self.root, None)['conta'], micro)  # the month's quota counts it
         ctx = manager.contexts[conversa]
-        self.assertEqual(ctx['meta']['custo_micro_brl'], 2 * micro)
-        for numero in (1, 2):
-            registro = ler_json(ctx['run'] / f'saidas/api_uso_{numero:04}.json')
-            self.assertEqual((registro['uso'], registro['custo']['micro_brl'], registro['modelo']), (uso, micro, 'claude-sonnet-5-5'))
-            self.assertNotIn('uso_parcial', registro)
-        self.assertEqual(len(list((ctx['run'] / 'saidas').glob('api_uso_*.json'))), 2)  # once per call, never twice
-        self.assertEqual(self.agente.pedidos.count(('inventario', 0)), 2)
+        self.assertEqual(ctx['meta']['custo_micro_brl'], micro)
+        registro = ler_json(ctx['run'] / 'saidas/api_uso_0001.json')
+        self.assertEqual((registro['uso'], registro['custo']['micro_brl'], registro['modelo']), (uso, micro, 'claude-sonnet-5-5'))
+        self.assertNotIn('uso_parcial', registro)
+        self.assertEqual(len(list((ctx['run'] / 'saidas').glob('api_uso_*.json'))), 1)  # once, never twice
+        # C1: a cut at the default (64000) is not asked again (R1 and R2 of the Coruja on 7c71101e).
+        self.assertEqual(self.agente.pedidos.count(('inventario', 0)), 1)
         historico = ler_json(manager.root / 'conversas' / conversa / 'api_historico.json')
         self.assertNotIn('assistente', [m['papel'] for m in historico['mensagens']])
 
-    def test_cortada_uma_vez_sai_de_novo_e_a_pergunta_conclui_com_o_gasto_da_cortada(self):
-        """C1: the repetition at the model's maximum completes the stage; the cut call stays in the cost, as its first record."""
-        manager, conversa, final = self.perguntar(provedor_com_corpo('anthropic', self.corpo_truncado()), vezes=1)
+    def test_teto_antigo_de_16_mil_cortado_sai_de_novo_e_a_pergunta_conclui_com_o_gasto_da_cortada(self):
+        """C1: an installation that kept 16000 (the Windows installer does not rewrite the user's file): the call cut there is
+        asked once more with the default, which completes the stage; the cut call stays in the cost, as its first record."""
+        config = ler_json(self.root / 'configuracao.json')
+        escrever_json(self.root / 'configuracao.json', {**config, 'max_tokens_saida': 16000})
+        manager, conversa, final = self.perguntar(provedor_com_corpo('anthropic', self.corpo_truncado()))
         uso, micro = self.esperado()
         self.assertEqual((final['estado'], final['situacao']['codigo']), ('concluido', 'concluido'))
         self.assertEqual(self.agente.pedidos.count(('inventario', 0)), 2)
@@ -727,7 +729,7 @@ class PontaAPontaTest(unittest.TestCase):
         manager, conversa, final = self.perguntar(provedor_com_corpo('openai', corpo))
         micro = custo.custo_da_chamada(self.root, 'gpt-6.1-sol', {'entrada_sem_cache': 800, 'cache_leitura': 200, 'saida': 300})['micro_brl']
         self.assertEqual(final['situacao']['causa'], 'max_tokens')
-        self.assertEqual(custo.gasto(self.root, None)['conta'], 2 * micro)  # the cut call and its repetition (C1)
+        self.assertEqual(custo.gasto(self.root, None)['conta'], micro)
 
 
 if __name__ == '__main__':
