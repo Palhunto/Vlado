@@ -27,6 +27,11 @@ from extrair_office import LIMITE_CELULAS, LIMITE_DESCOMPACTADO_MEMBRO, Recusa
 VERSAO_EXTRATOR_CSV = '1'
 DELIMITADORES = ',;\t|'
 TABULADOS = ('.tsv', '.tab')  # tab-separated: the delimiter is the tab, not detected
+TABULARES = ('.csv',) + TABULADOS
+# On a tie (as many commas as semicolons in every sampled line: a decimal comma in each row, or one in the header), the
+# Sniffer takes the first of this list; its default starts with the comma and read a «;» table as comma-separated, cells
+# wrong and «extraído» (R1 of the Coruja on e146f04e). Brazilian open data is «;» with a decimal comma.
+PREFERIDOS = [';', '\t', '|', ',']
 AMOSTRA = 64 * 1024
 LIMITE_NOME_COLUNA = 120
 
@@ -46,9 +51,33 @@ def localizador(registro: int, coluna: int, nome: str = '') -> str:
     return f'{base} ({nome})' if nome else base
 
 
+def decodificar(dados: bytes, *, tabular: bool = True):
+    """(text, encoding) of a file's bytes, the same for the cadastro (``ler_csv``) and the texto action, so that both accept
+    and refuse the same bytes (B1 of the Coruja on e146f04e). A null byte is refused before decoding, whatever the encoding
+    (UTF-16, a binary): cp1252 only refuses five bytes and read a UTF-16 file as «lido», nulls included. UTF-8 (with or
+    without BOM); a table (``tabular``) not valid in UTF-8 is read as Windows-1252, and anything else is refused. Raises
+    ``Recusa`` with a sentence of its own, never the codec's."""
+    if b'\x00' in dados:
+        raise Recusa('mal_formado', 'Arquivo com byte nulo: não parece texto (pode ser UTF-16 ou binário); salve-o em UTF-8 '
+                                    'e envie de novo.')
+    try:
+        return dados.decode('utf-8-sig'), 'utf-8'
+    except UnicodeDecodeError as exc:
+        if not tabular:
+            raise Recusa('codificacao', f'Arquivo fora de UTF-8 (byte {dados[exc.start]:#04x} na posição {exc.start}); '
+                                        'salve-o em UTF-8 e envie de novo.') from None
+    try:
+        return dados.decode('cp1252'), 'windows-1252'
+    except UnicodeDecodeError as exc:
+        raise Recusa('codificacao', f'Arquivo nem em UTF-8 nem em Windows-1252 (byte {dados[exc.start]:#04x} na posição '
+                                    f'{exc.start}); salve-o em UTF-8 e envie de novo.') from None
+
+
 def _dialeto(amostra: str):
     try:
-        dialeto = csv.Sniffer().sniff(amostra, delimiters=DELIMITADORES)
+        detector = csv.Sniffer()
+        detector.preferred = list(PREFERIDOS)
+        dialeto = detector.sniff(amostra, delimiters=DELIMITADORES)
         return dialeto.delimiter, dialeto.quotechar or '"'
     except csv.Error:
         return ',', '"'
@@ -62,18 +91,9 @@ def ler_csv(source: Path, *, limite_total=None, limite_membro=None) -> dict:
     tamanho = Path(source).stat().st_size
     if tamanho > teto:
         raise Recusa('limite', f'CSV com {tamanho} bytes, acima do teto de {teto} bytes.')
-    dados = Path(source).read_bytes()
-    if b'\x00' in dados:
-        raise Recusa('mal_formado', 'CSV com byte nulo; não parece texto.')
+    texto, codificacao = decodificar(Path(source).read_bytes())
     avisos = []
-    try:
-        texto, codificacao = dados.decode('utf-8-sig'), 'utf-8'
-    except UnicodeDecodeError:
-        try:
-            texto, codificacao = dados.decode('cp1252'), 'windows-1252'
-        except UnicodeDecodeError as exc:
-            raise Recusa('codificacao', f'CSV nem em UTF-8 nem em Windows-1252 (byte {dados[exc.start]:#04x} na posição '
-                                        f'{exc.start}); salve o arquivo em UTF-8 e envie de novo.') from None
+    if codificacao == 'windows-1252':
         avisos.append('Arquivo lido como Windows-1252 (não é UTF-8 válido): conferir acentos no original.')
     if Path(source).suffix.lower() in TABULADOS:
         delimitador, aspas = '\t', '"'

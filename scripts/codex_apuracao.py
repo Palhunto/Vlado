@@ -26,6 +26,7 @@ import fila_extracao
 import trava_cadastro
 from inferencia_api import CHAVES, ErroIA, ServidorAPI, entrada_total_do_uso, seguro, uso_da_estimativa
 from fontes_web import documentos_e_capturas
+import extrair_csv
 import registros_achados
 import tetos_extracao
 from indice_sqlite import _entradas, construir_snapshot, cobertura, ler_passagem, pesquisar, registro_da_consulta
@@ -3061,16 +3062,15 @@ class Conversas:
                 limite = args.get('limite', LINHAS_DO_TEXTO)
                 if type(limite) is not int or not 1 <= limite <= LINHAS_DO_TEXTO:
                     raise ValueError(f'Limite de linhas inválido na ação texto: use de 1 a {LINHAS_DO_TEXTO}.')
-                bruto = path.read_bytes()
+                # The cadastro's decoding (extrair_csv.decodificar): a null byte is refused whatever the extension, and a
+                # table not in UTF-8 is read as Windows-1252, as the cadastro reads it (B1 of the Coruja on e146f04e).
                 try:
-                    conteudo, codificacao = bruto.decode('utf-8-sig'), None
-                except UnicodeDecodeError:
-                    if path.suffix.lower() not in ('.csv', '.tsv', '.tab'):
-                        raise
-                    # Open data tables in Brazil come in Windows-1252 (the cadastro reads them so too, extrair_csv).
-                    conteudo, codificacao = bruto.decode('cp1252'), 'windows-1252'
+                    conteudo, codificacao = extrair_csv.decodificar(
+                        path.read_bytes(), tabular=path.suffix.lower() in extrair_csv.TABULARES)
+                except extrair_csv.Recusa as exc:
+                    raise ValueError(f'{exc} A ação texto não lê este arquivo.') from None
                 result = fatiar_linhas(conteudo.splitlines(), start, limite)
-                if codificacao:
+                if codificacao != 'utf-8':
                     result['codificacao'] = codificacao
                 excerpt, locator = result['texto'], result['localizador']
             else:

@@ -114,6 +114,19 @@ class ExtrairCsvTest(unittest.TestCase):
                 self.assertIn("Delimitador: '\\t'", texto)
                 self.assertIn('[L0002 C002 (obs)] um, dois; três', texto)
 
+    def test_ponto_e_virgula_com_virgula_decimal_em_toda_linha(self):
+        # R1 da Coruja (e146f04e): com tantas vírgulas quanto «;» em toda linha, o Sniffer empatava e ficava com a vírgula.
+        sem_cabecalho = 'Cidade 1;1,50;2,75\nCidade 2;3,25;4,00\nCidade 3;5,10;6,90\n'
+        resultado, texto, _ = self.extrair(sem_cabecalho)
+        self.assertIn("Delimitador: ';'", texto)
+        self.assertIn('[L0002 C003 (2,75)] 4,00', texto)
+        com_virgula_no_cabecalho = 'municipio;valor pago (R$ 1,00);valor total (R$ 1,00)\nAlfa;1,50;2,75\nBeta;3,25;4,00\n'
+        resultado, texto, _ = self.extrair(com_virgula_no_cabecalho)
+        self.assertIn('[L0002 C003 (valor total (R$ 1,00))] 2,75', texto)
+        self.assertEqual(resultado['contagens']['colunas'], 3)
+        so_virgula, texto, _ = self.extrair('a,b,c\n1,2,3\n4,5,6\n')
+        self.assertIn("Delimitador: ','", texto)  # arquivo de vírgula segue de vírgula
+
     def test_teto_de_bytes(self):
         resultado, texto, _ = self.extrair(csv_sintetico(10, 20))
         self.assertEqual(resultado['estado'], 'extraido')
@@ -203,6 +216,30 @@ class CsvNoAcervoTest(unittest.TestCase):
         self.assertIn('L0002 C001 (ÓRGÃO)', hit['localizadores_com_termo'])
         texto = self.tool(identificador, 'texto', documento=documento)
         self.assertEqual((texto['codificacao'], texto['texto'].splitlines()[1]), ('windows-1252', 'Ministério Sintético;"1.234,56"'))
+
+    def test_acao_texto_recusa_o_que_o_cadastro_recusa(self):
+        # B1 da Coruja (e146f04e): o UTF-16 (Texto Unicode do Excel) fica pendente no cadastro e a ação texto o devolvia como
+        # Windows-1252 «lido», com os nulos, e o JSON passava do corte. Agora as duas leem com a mesma decodificação.
+        pasta = self.root / 'recebidos_utf16'
+        pasta.mkdir()
+        arquivos = {'planilha_unicode.csv': csv_sintetico(20, 30).encode('utf-16'),
+                    'relato_utf16.txt': 'relato sintético\n'.encode('utf-16'),
+                    'imagem_renomeada.tab': b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR' + bytes(range(1, 40)),
+                    'binario_sem_nulo.csv': bytes([0x81, 0x41, 0x0a])}
+        for nome, conteudo in arquivos.items():
+            (pasta / nome).write_bytes(conteudo)
+        recibo = cadastro.cadastrar(self.root, 'alpha', [pasta / n for n in arquivos], natureza='sinteticos')
+        por_nome = {i['nome_recebido']: i for i in recibo['arquivos']}
+        self.assertEqual(por_nome['planilha_unicode.csv']['extracao_office']['recusa'], 'mal_formado')
+        identificador = self.start()
+        for nome, frase in (('planilha_unicode.csv', 'byte nulo'), ('relato_utf16.txt', 'byte nulo'),
+                            ('imagem_renomeada.tab', 'byte nulo'), ('binario_sem_nulo.csv', 'nem em UTF-8 nem em Windows-1252')):
+            with self.subTest(nome), self.assertRaisesRegex(ValueError, frase) as pego:
+                self.tool(identificador, 'texto', documento=por_nome[nome]['documento_id'])
+            self.assertNotIn('codec', str(pego.exception))
+        # O texto comum em UTF-8 segue como antes, sem a chave codificacao.
+        comum = self.tool(identificador, 'texto', documento='D001')
+        self.assertNotIn('codificacao', comum)
 
     def test_csv_cadastrado_antes_ganha_a_copia_so_ao_ser_reenviado(self):
         _, documento = self.cadastrar()
