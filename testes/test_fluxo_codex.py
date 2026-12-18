@@ -313,7 +313,9 @@ class FluxoAutomaticoTest(unittest.TestCase):
     # linked only to contradicao and contexto, kept sustentado or parcial attempt after attempt).
     SEM_PAPEL_SUPORTE = ('Revisão de A001: suporte sustentado ou parcial exige ao menos uma evidência com papel suporte '
                          'vinculada a A001, e A001 {tem}. Use suporte nao_sustentado com acao retirar ou pendencia, ou '
-                         'anexe em evidencias_adicionais uma evidência com papel suporte, cujo trecho sustente a redação.')
+                         'anexe em evidencias_adicionais uma evidência com papel suporte, cujo trecho sustente a redação.{contexto}')
+    # R1 of the Agulha on e8c7f03c: with a passage as contexto, the first refusal already says it does not count again.
+    CONTEXTO_NAO_VALE = ' Um trecho já vinculado a A001 como contexto, ou um pedaço dele, não vale de novo como suporte.'
 
     def ate_a_revisao(self, natureza, papeis):
         """A001 generated with the fixture's evidence once for each papel (none: no evidence); the review's delivery."""
@@ -332,7 +334,7 @@ class FluxoAutomaticoTest(unittest.TestCase):
         evidencia, raw = self.ate_a_revisao('declaracao_documental', ('contexto',))
         nova = {**evidencia, 'trecho': self.refs['hit']['trecho'].splitlines()[1]}
         contradicao = {**nova, 'papel': 'contradicao', 'justificativa': 'Contradição sintética.'}
-        item = self.SEM_PAPEL_SUPORTE.format(tem='só tem evidências de contradição ou contexto')
+        item = self.SEM_PAPEL_SUPORTE.format(tem='só tem evidências de contradição ou contexto', contexto=self.CONTEXTO_NAO_VALE)
         for suporte, adicionais in (('sustentado', []), ('parcial', []), ('parcial', [contradicao])):
             with self.subTest(suporte=suporte, adicionais=len(adicionais)):
                 raw['revisoes'][0].update(suporte=suporte, evidencias_adicionais=adicionais)
@@ -344,7 +346,7 @@ class FluxoAutomaticoTest(unittest.TestCase):
             'Revisão de A001: correcao.suporte sustentado ou parcial exige ao menos uma evidência com papel suporte '
             'vinculada a A001, e A001 só tem evidências de contradição ou contexto; a versão corrigida leva as mesmas '
             'evidências. Use correcao.suporte nao_sustentado, ou anexe em evidencias_adicionais do item uma evidência '
-            'com papel suporte, cujo trecho sustente a nova redação.'))
+            'com papel suporte, cujo trecho sustente a nova redação.' + self.CONTEXTO_NAO_VALE))
         self.assertEqual(catalogo(self.root, 'alpha', 'R001')['revisoes'], ['r1_busca'])
         # An evidence of papel suporte added in this review counts: the review is published and the round concludes.
         del raw['revisoes'][0]['correcao']
@@ -363,16 +365,22 @@ class FluxoAutomaticoTest(unittest.TestCase):
     # R2 of the Agulha on the prevention (18/12/2026): the passage linked as contexto, attached again as suporte, passed
     # the check above (fluxo_codex.mesmo_trecho_como_contexto). Another passage of the same reading as suporte is
     # published (test_suporte_sem_evidencia_de_papel_suporte_e_recusado_antes_de_publicar).
-    MESMO_TRECHO_NA_REVISAO = ('Revisão de A001: uma evidência adicional com papel suporte repete um trecho que já está '
-                               'vinculado a A001 como contexto. Suporte é o trecho que sustenta a redação; o que só situa '
-                               'fica só como contexto. Se nenhum trecho sustenta a redação, use suporte nao_sustentado com '
-                               'acao retirar ou pendencia.')
+    MESMO_TRECHO_NA_REVISAO = ('Revisão de A001: uma evidência adicional com papel suporte repete um trecho já vinculado a '
+                               'A001 como contexto, ou um pedaço dele. Suporte é o trecho que sustenta a redação; o que só '
+                               'situa fica só como contexto. Se nenhum trecho sustenta a redação, use suporte nao_sustentado '
+                               'com acao retirar ou pendencia.')
 
     def test_trecho_de_contexto_anexado_de_novo_como_suporte_e_recusado(self):
+        """R1 of the Agulha on e8c7f03c: the model that only got the role wrong heard the first refusal, attached the same
+        passage and heard a second one; the first now says it. One character less is a piece of the same passage."""
         evidencia, raw = self.ate_a_revisao('declaracao_documental', ('contexto',))
+        raw['revisoes'][0].update(suporte='sustentado')
+        self.assertTrue(self.recusa(raw).endswith(self.CONTEXTO_NAO_VALE))
         mesma = {**evidencia, 'papel': 'suporte', 'justificativa': 'A passagem sustenta a redação.'}
-        raw['revisoes'][0].update(suporte='sustentado', evidencias_adicionais=[mesma])
-        self.assertEqual(self.recusa(raw), self.MESMO_TRECHO_NA_REVISAO)
+        for trecho in (evidencia['trecho'], evidencia['trecho'][:-1], evidencia['trecho'][1:]):
+            with self.subTest(trecho=len(trecho)):
+                raw['revisoes'][0].update(evidencias_adicionais=[{**mesma, 'trecho': trecho}])
+                self.assertEqual(self.recusa(raw), self.MESMO_TRECHO_NA_REVISAO)
         self.assertEqual(catalogo(self.root, 'alpha', 'R001')['revisoes'], ['r1_busca'])
         self.manager.cancelar(self.identifier); self.terminal()
 
@@ -388,16 +396,16 @@ class FluxoAutomaticoTest(unittest.TestCase):
                 with self.assertRaises(ValueError) as recusa:
                     self.tool({'acao': 'guardar', 'etapa': 'geracao_inicial', 'texto': json.dumps(geracao)})
                 self.assertEqual(str(recusa.exception), (
-                    'A001 (item 1 de achados): o mesmo trecho está como contexto e como suporte. Suporte é o trecho que '
-                    'sustenta a redação; o que só situa fica só como contexto. Se nenhum trecho sustenta a redação, a '
-                    'natureza é pendencia.'))
+                    'A001 (item 1 de achados): o trecho de uma evidência de suporte é o de uma evidência de contexto, ou um '
+                    'pedaço dele. Suporte é o trecho que sustenta a redação; o que só situa fica só como contexto. Se nenhum '
+                    'trecho sustenta a redação, a natureza é pendencia.'))
         self.assertEqual(catalogo(self.root, 'alpha', 'R001')['revisoes'], [])
         self.manager.cancelar(self.identifier); self.terminal()
 
     def test_suporte_de_achado_sem_evidencia_vinculada_e_recusado_antes_de_publicar(self):
         _, raw = self.ate_a_revisao('pendencia', ())
         raw['revisoes'][0].update(suporte='parcial', acao='pendencia')
-        self.assertEqual(self.recusa(raw), self.SEM_PAPEL_SUPORTE.format(tem='não tem evidência vinculada'))
+        self.assertEqual(self.recusa(raw), self.SEM_PAPEL_SUPORTE.format(tem='não tem evidência vinculada', contexto=''))
         self.assertEqual(catalogo(self.root, 'alpha', 'R001')['revisoes'], ['r1_busca'])
         self.manager.cancelar(self.identifier); self.terminal()
 

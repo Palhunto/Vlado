@@ -220,21 +220,34 @@ def sem_papel_suporte(achado_id, vinculos) -> str:
 
 def mesmo_trecho_como_contexto(data, claim_id, version, ref_map, novas) -> bool:
     """R2 of the Agulha on the prevention (18/12/2026): whether an evidence of ``novas`` (attached now) with papel suporte
-    has the passage of one linked to the same version of the finding as contexto: the same reference read and the same
-    excerpt, spaces aside (or the same region of an image). The model attached the passage that only situates the finding
-    again, as support, and the support check took it. In the generation every evidence is new, so the same passage with
-    both roles is refused in either order; in the review, a support passage already linked and attached again as context
-    adds nothing and passes."""
+    has the passage of one linked to the same version of the finding as contexto, or a piece of it: the same reference
+    read and an excerpt inside the context's, spaces aside (R1 of the Agulha on e8c7f03c: one character less passed), or
+    the same region of an image. The model attached the passage that only situates the finding again, as support, and
+    the support check took it. In the generation every evidence is new, so the same passage with both roles is refused in
+    either order; in the review, a support passage already linked and attached again as context adds nothing and passes.
+    A support excerpt that goes beyond the context's (holds it and more) is another passage and passes."""
     evidencias = {e['id']: e for e in data['evidencias']}
-    por_trecho = {}
+    contextos, suportes = [], []
     for v in data['vinculos']:
         if v['achado_id'] == claim_id and v['versao'] == version:
             e = evidencias.get(v['evidencia_id']) or {}
-            chave = (ref_map.get(v['evidencia_id']), ' '.join((e.get('trecho') or '').split()),
-                     (e.get('localizador') or {}).get('descricao') or '')
-            por_trecho.setdefault(chave, []).append((v['papel'], v['evidencia_id'] in novas))
-    return any(any(p == 'contexto' for p, _ in papeis) and any(p == 'suporte' and nova for p, nova in papeis)
-               for papeis in por_trecho.values())
+            item = (ref_map.get(v['evidencia_id']), ' '.join((e.get('trecho') or '').split()),
+                    (e.get('localizador') or {}).get('descricao') or '')
+            if v['papel'] == 'contexto':
+                contextos.append(item)
+            elif v['papel'] == 'suporte' and v['evidencia_id'] in novas:
+                suportes.append(item)
+    return any(ref is not None and ref == ref_c and ((trecho and trecho in trecho_c) or
+                                                     (not trecho and descricao and descricao == descricao_c))
+               for ref, trecho, descricao in suportes for ref_c, trecho_c, descricao_c in contextos)
+
+
+def contexto_nao_vale(achado_id, vinculos) -> str:
+    """R1 of the Agulha on e8c7f03c: the refusal of the support without papel suporte says, when the finding has a passage
+    as contexto, that it does not count again as support. The model that had only got the role wrong attached the same
+    passage and heard a second refusal in a row (mesmo_trecho_como_contexto)."""
+    return (f' Um trecho já vinculado a {achado_id} como contexto, ou um pedaço dele, não vale de novo como suporte.'
+            if any(v['papel'] == 'contexto' for v in vinculos) else '')
 
 
 def campo_de_evidencia(nome) -> bool:
@@ -647,13 +660,13 @@ class Fluxo:
             added.append(evidence)
         if mesmo_trecho_como_contexto(data, claim_id, version, ref_map, {e['id'] for e in added}):
             if revisao:
-                raise ValueError(f'Revisão de {claim_id}: uma evidência adicional com papel suporte repete um trecho que já '
-                                 f'está vinculado a {claim_id} como contexto. Suporte é o trecho que sustenta a redação; o '
-                                 'que só situa fica só como contexto. Se nenhum trecho sustenta a redação, use suporte '
-                                 'nao_sustentado com acao retirar ou pendencia.')
-            raise ValueError(f'{claim_id} (item {int(claim_id[1:])} de achados): o mesmo trecho está como contexto e como '
-                             'suporte. Suporte é o trecho que sustenta a redação; o que só situa fica só como contexto. Se '
-                             'nenhum trecho sustenta a redação, a natureza é pendencia.')
+                raise ValueError(f'Revisão de {claim_id}: uma evidência adicional com papel suporte repete um trecho já '
+                                 f'vinculado a {claim_id} como contexto, ou um pedaço dele. Suporte é o trecho que sustenta a '
+                                 'redação; o que só situa fica só como contexto. Se nenhum trecho sustenta a redação, use '
+                                 'suporte nao_sustentado com acao retirar ou pendencia.')
+            raise ValueError(f'{claim_id} (item {int(claim_id[1:])} de achados): o trecho de uma evidência de suporte é o de '
+                             'uma evidência de contexto, ou um pedaço dele. Suporte é o trecho que sustenta a redação; o que '
+                             'só situa fica só como contexto. Se nenhum trecho sustenta a redação, a natureza é pendencia.')
         return added
 
     def recortar_trechos(self, data):
@@ -801,7 +814,8 @@ class Fluxo:
                 raise ValueError(f'Revisão de {claim["id"]}: suporte sustentado ou parcial exige ao menos uma evidência '
                                  f'com papel suporte vinculada a {claim["id"]}, e {falta_suporte}. Use suporte '
                                  'nao_sustentado com acao retirar ou pendencia, ou anexe em evidencias_adicionais uma '
-                                 'evidência com papel suporte, cujo trecho sustente a redação.')
+                                 'evidência com papel suporte, cujo trecho sustente a redação.'
+                                 + contexto_nao_vale(claim['id'], links))
             base = {'achado_id': claim['id'], 'versao': version, 'fontes_reabertas': eids,
                     **{k: texto(item.get(k), k) for k in ('suporte', 'motivo', 'limitacoes', 'acao')}}
             data['revisoes_assistidas'].append(base)
@@ -834,7 +848,7 @@ class Fluxo:
                                      f'evidência com papel suporte vinculada a {claim["id"]}, e {falta_suporte}; a versão '
                                      'corrigida leva as mesmas evidências. Use correcao.suporte nao_sustentado, ou anexe em '
                                      'evidencias_adicionais do item uma evidência com papel suporte, cujo trecho sustente a '
-                                     'nova redação.')
+                                     'nova redação.' + contexto_nao_vale(claim['id'], links))
                 ids.setdefault(claim['id'], {})['versao'] = version + 1
                 claim['versoes'].append({'versao': version + 1,
                     **{k: texto(correction.get(k), k) for k in ('redacao', 'natureza', 'limitacoes')}})
