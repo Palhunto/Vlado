@@ -219,13 +219,35 @@ def _fila_sem_protegidos(root, resposta):
     case, a guest included, would read the name of a document marked as a protected source and of its resends."""
     trocas = {}
 
+    def se_le(caso):
+        """Whether the swap can know the case's protected documents: its manifest reads, or there is none yet (the batch that
+        creates the case has no document yet)."""
+        try:
+            if not dentro(root, f'casos/{caso}/manifesto.json').exists():
+                return True
+            import caderno
+            caderno.contexto(root, caso)
+            return True
+        except (ValueError, OSError, KeyError, TypeError):
+            return False
+
     def trocar(lote):
+        # Fail closed (R1 of the Coruja on a9aba4c9): without a way to know whether a document is protected (case in the
+        # trash, unreadable manifest) the batch goes without any name and without its receipt; a file of a batch not yet
+        # published that repeats a protected document goes with its label.
         caso = lote.get('caso') if isinstance(lote, dict) else None
         if not isinstance(caso, str) or not caso:
             return lote
         if caso not in trocas:
-            trocas[caso] = fonte_protegida.Trocador(root, caso)
-        return trocas[caso](lote)
+            trocas[caso] = (fonte_protegida.Trocador(root, caso), se_le(caso))
+        troca, legivel = trocas[caso]
+        arquivos = lote.get('arquivos') if isinstance(lote.get('arquivos'), list) else []
+        if not legivel:
+            return {**lote, 'arquivos': [{**a, 'nome': None} if isinstance(a, dict) else a for a in arquivos], 'recibo': None}
+        arquivos = [{**a, 'nome': fonte_protegida.rotulo(a['repetido']['documento_id'])}
+                    if isinstance(a, dict) and isinstance(a.get('repetido'), dict)
+                    and a['repetido'].get('documento_id') in troca.protegidos else a for a in arquivos]
+        return troca({**lote, 'arquivos': arquivos})
     if not isinstance(resposta, dict):
         return resposta
     resposta = dict(resposta)
