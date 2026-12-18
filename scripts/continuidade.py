@@ -10,7 +10,7 @@ import re
 
 import comum
 from comum import dentro, ler_json, sha256
-from cadastrar_documentos import inventario
+from cadastrar_documentos import EmCadastro, inventario
 from indice_sqlite import _entradas
 from indice_achados import resumo
 from registros_achados import carregar, COM_BRIEFING
@@ -255,7 +255,10 @@ def resumo_caso(root, caso, conta=None, conversas=None):
     drafts are those of ``conta`` only and never include their text.
     """
     root = Path(root)
-    docs = inventario(root, caso)  # validates the ID and refuses a case in the trash
+    try:
+        docs = inventario(root, caso)  # validates the ID and refuses a case in the trash
+    except EmCadastro as exc:
+        return _resumo_em_cadastro(caso, exc.pedido, conversas)
     pending_docs = []
     for doc in docs['documentos']:
         reason = _documento_pendente(doc)
@@ -268,10 +271,7 @@ def resumo_caso(root, caso, conta=None, conversas=None):
     pedidos_lai = _lai(root, caso)
     drafts = [{'tela': d['tela'], 'versao': d['versao'], 'atualizado_em_utc': d['atualizado_em_utc'],
                'area': _area_rascunho(d['tela'])} for d in rascunhos.listar(root, caso, conta)['rascunhos']]
-    interrupted = [{'id': c['id'], 'titulo': c.get('titulo'), 'rodada': c.get('rodada'), 'area': AREAS['conversa'],
-                    **{k: v for k, v in ((c.get('custos') or {}).get(c.get('rodada')) or {}).items()
-                       if k in ('custo_brl', 'abaixo_de_um_centavo', 'inclui_estimativa')}}
-                   for c in (conversas or []) if c.get('retomavel')]
+    interrupted = _interrompidas(conversas)
     pendencias = [{'tipo': 'documento', 'id': d['id'], 'motivo': d['motivo'], 'area': AREAS['documento']}
                   for d in pending_docs]
     if rodada and not rodada['concluida']:
@@ -286,8 +286,34 @@ def resumo_caso(root, caso, conta=None, conversas=None):
     return {'esquema': 1, 'caso': caso, 'titulo': docs['titulo'],
             'documentos': {'cadastrados': docs['total_documentos'], 'pendentes': pending_docs},
             'rodada': rodada, 'conversas_interrompidas': interrupted, 'quadros': boards, 'lai': pedidos_lai, 'rascunhos': drafts,
-            'pendencias': pendencias,
-            'aviso': 'Resumo dos registros da apuração; não confere conteúdo nem substitui a leitura dos originais.'}
+            'pendencias': pendencias, 'aviso': AVISO_RESUMO}
+
+
+AVISO_RESUMO = 'Resumo dos registros da apuração; não confere conteúdo nem substitui a leitura dos originais.'
+
+
+def _interrompidas(conversas):
+    return [{'id': c['id'], 'titulo': c.get('titulo'), 'rodada': c.get('rodada'), 'area': AREAS['conversa'],
+             **{k: v for k, v in ((c.get('custos') or {}).get(c.get('rodada')) or {}).items()
+                if k in ('custo_brl', 'abaixo_de_um_centavo', 'inclui_estimativa')}}
+            for c in (conversas or []) if c.get('retomavel')]
+
+
+def _resumo_em_cadastro(caso, pedido, conversas):
+    """The summary of a new case whose first batch is still being read (``EmCadastro``): the same keys, with what can exist
+    before the batch is published. The case folder is born with it (the boards, the LAI requests and the drafts refuse a case
+    without one), so none of them, no document and no round; ``estado`` 'em_cadastro' and the cadastro itself pending, in the
+    documents area, where the upload shows each file being read."""
+    vazio = {'pendentes': 0, 'total': 0, 'erro': None}
+    titulo = pedido.get('titulo')
+    interrupted = _interrompidas(conversas)
+    return {'esquema': 1, 'caso': caso, 'titulo': titulo.strip() if isinstance(titulo, str) else None, 'estado': 'em_cadastro',
+            'documentos': {'cadastrados': 0, 'pendentes': []}, 'rodada': None, 'conversas_interrompidas': interrupted,
+            'quadros': [{'quadro': nome, **vazio, 'area': AREAS[nome]} for nome in ('hipoteses', 'diligencias', 'tabelas')],
+            'lai': {'quadro': 'lai', **vazio, 'vencem': 0, 'vencidos': 0, 'ilegiveis': 0, 'area': AREAS['lai']}, 'rascunhos': [],
+            'pendencias': [{'tipo': 'cadastro', 'id': pedido.get('lote'), 'motivo': 'em_leitura', 'area': AREAS['documento']},
+                           *({'tipo': 'conversa', 'id': c['id'], 'motivo': 'retomavel', 'area': c['area']} for c in interrupted)],
+            'aviso': AVISO_RESUMO}
 
 
 def executar_resumo(root, data, conta=None, listar_conversas=None):

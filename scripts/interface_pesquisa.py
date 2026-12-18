@@ -31,7 +31,7 @@ from urllib.parse import parse_qs, urlsplit
 import webbrowser
 
 from comum import ROOT, conhecer_raiz, dentro, ler_json, pedido, sem_caminho, sha256
-from cadastrar_documentos import inventario, preparar_pdfs
+from cadastrar_documentos import EmCadastro, inventario, inventario_em_cadastro, preparar_pdfs
 from ambiente import diagnostico
 import fidelidade
 import fontes_web
@@ -203,8 +203,12 @@ def executar(root, operation, data, conta=None, originais_abertos=None, casos=No
 
 def _inventario_com_divergencias(root, caso) -> dict:
     """O inventário da apuração e, se algum registro de origem está divergente ou ilegível, a marca para alguém conferir: ``origens_divergentes`` e, em cada
-    documento, ``origem_divergente``. O documento desse registro (ou todos, se não se sabe qual) é tratado como protegido na apresentação enquanto isso."""
-    resposta = inventario(root, caso)
+    documento, ``origem_divergente``. O documento desse registro (ou todos, se não se sabe qual) é tratado como protegido na apresentação enquanto isso.
+    A apuração nova cujo primeiro lote ainda está na fila de leitura (sem manifesto) responde ``estado: em_cadastro``, sem documentos: 200, não falha."""
+    try:
+        resposta = inventario(root, caso)
+    except EmCadastro as exc:  # nenhum documento cadastrado ainda: nenhum registro de origem a conferir
+        return {**inventario_em_cadastro(root, caso, exc.pedido), 'origens_divergentes': [], 'origens_divergentes_sem_documento': False}
     d = fonte_protegida.divergencias(root, caso)
     resposta['origens_divergentes'] = d['registros']
     resposta['origens_divergentes_sem_documento'] = d['todos']

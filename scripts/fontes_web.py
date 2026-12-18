@@ -731,9 +731,10 @@ def _manifesto_web(root, caso, conferir=TODAS):
     always checked. ``conferir``: whose files have their hash recomputed: ``TODAS`` (the new capture and the site list, which write), the id
     of one capture (``abrir``) or None (``listar``). C4 of the second security pass: the reads no longer rehash up to 4 GB of captures."""
     from lixeira import conferir_disponivel
+    from cadastrar_documentos import ler_manifesto  # deferred: cadastrar_documentos imports this module
     conferir_disponivel(root, caso)
     manifest_path = dentro(root, f'casos/{caso}/manifesto.json')
-    before = manifest_path.read_bytes()
+    before = ler_manifesto(root, caso, ler=Path.read_bytes)  # without it: EmCadastro (first batch being read) or not found
     manifest = ler_json(manifest_path)
     if manifest.get('caso_id') != caso:
         raise ValueError('Manifesto pertence a outro caso.')
@@ -1007,9 +1008,15 @@ def estado_dos_sites(manifest, block) -> dict:
 
 def listar(root, caso):
     """The captures and the site list. Only the manifest is checked (C4): opening a capture checks its files, and a new capture or the
-    freezing of a run checks all of them."""
+    freezing of a run checks all of them. A new case whose first batch is still being read (no manifest yet) lists the sites chosen
+    at its creation and no capture: a capture waits for the manifest (``EmCadastro``)."""
+    from cadastrar_documentos import EmCadastro  # deferred: cadastrar_documentos imports this module
     _caso_valido(caso)
-    _, _, manifest, block = _manifesto_web(root, caso, conferir=None)
+    try:
+        _, _, manifest, block = _manifesto_web(root, caso, conferir=None)
+    except EmCadastro as exc:
+        manifest = {'fontes_web': exc.pedido.get('fontes_web') or definir_modo(), 'capturas_web': []}
+        block = modo_do_caso(manifest)
     return {'caso_id': caso, 'modo': block['modo'], 'dominio_permitido': block.get('dominio_permitido'), **estado_dos_sites(manifest, block),
             'capturas': [{k: c.get(k) for k in CAMPOS_LISTA} for c in manifest.get('capturas_web', [])]}
 

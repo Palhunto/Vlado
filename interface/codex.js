@@ -434,7 +434,7 @@
       items.append(entry);
     }
     $('codex-inventario').replaceChildren(element('p', Leitura.quantidade(inventory.total_documentos, 'documento')), items,
-      Leitura.tecnicos(`Corpus: ${inventory.corpus_id} · Apuração: ${inventory.caso_id}`));
+      Leitura.tecnicos(`Corpus: ${inventory.corpus_id ?? '—'} · Apuração: ${inventory.caso_id}`));   // sem corpus: o primeiro lote ainda na leitura (em_cadastro)
   }
   // Marcar um documento como fonte protegida (campo «Origem», dossie_origem.js) tira o nome do arquivo de toda a Mesa: a lista de documentos de Perguntar é relida e redesenhada com o nome público,
   // sem recarregar a página e sem mexer nas conversas. Só a apuração que a tela mostra; só a marca de fonte protegida (as outras origens não mudam o nome).

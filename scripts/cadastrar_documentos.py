@@ -55,11 +55,59 @@ def _limite_de_documentos(root, caso, usados) -> dict:
     return {'usados': usados, 'limite': limite['limite'], 'restante': max(0, limite['limite'] - usados), 'de_onde': limite['de_onde']}
 
 
+# The sentence of the other reads of a case that does not exist (caderno, rascunhos, the boards): code apuracao_inexistente.
+CASO_INEXISTENTE = 'Apuração não encontrada.'
+
+
+class EmCadastro(ValueError):
+    """The case was created by a batch still in the extraction queue (``casos/.fila``) and has no manifest yet: its first
+    cadastro is under way. ``pedido`` is that batch's plan (``fila_extracao.criacao_pendente``): the title and the source mode
+    chosen at creation. The reads that the screen makes on a new case answer with it (``inventario_em_cadastro``)."""
+
+    def __init__(self, pedido):
+        super().__init__('Esta apuração ainda está sendo criada: os arquivos do primeiro envio estão sendo lidos. '
+                         'Tente de novo quando a leitura terminar.')
+        self.pedido = pedido
+
+
+def ler_manifesto(root, caso, ler=ler_json):
+    """``ler`` of the case manifest (``ler_json`` by default). Without the file: ``EmCadastro`` while the batch that creates the
+    case is still in the queue, else ValueError(CASO_INEXISTENTE); never the FileNotFoundError that a route answers as an internal
+    failure (a new case in the Mesa, before its first batch was read, 18/12). The queue is read only when the file is missing."""
+    caminho = dentro(root, f'casos/{caso}/manifesto.json')
+    try:
+        return ler(caminho)
+    except FileNotFoundError:
+        pass
+    import fila_extracao  # deferred: fila_extracao imports this module
+    pedido = fila_extracao.criacao_pendente(root, caso)
+    if pedido is not None:
+        raise EmCadastro(pedido)
+    try:  # published between the two reads: the batch leaves the queue only after its manifest is written
+        return ler(caminho)
+    except FileNotFoundError:
+        raise ValueError(CASO_INEXISTENTE) from None
+
+
+def inventario_em_cadastro(root, caso, pedido) -> dict:
+    """What is known of a case whose first batch is still being read (``EmCadastro``): the title and the source mode chosen at
+    creation, no document yet, and the batches to follow in ``GET /api/fila``. The screen reads the inventory again when the
+    batch is published."""
+    import fila_extracao  # deferred: fila_extracao imports this module
+    titulo = pedido.get('titulo')
+    return {'caso_id': caso, 'titulo': titulo.strip() if isinstance(titulo, str) else None, 'corpus_id': None,
+            'total_documentos': 0, 'limite_de_documentos': _limite_de_documentos(root, caso, 0), 'documentos': [], 'recibos': [],
+            'fontes_web': fontes_web_mod.modo_do_caso({'fontes_web': pedido.get('fontes_web') or fontes_web_mod.definir_modo()}),
+            'capturas_web': 0, 'estado': 'em_cadastro', 'lotes_pendentes': fila_extracao.pendentes(root, caso)}
+
+
 def inventario(root, caso):
+    """The case's registered documents. A case whose first batch is still being read raises ``EmCadastro`` (a ValueError):
+    the route ``inventario`` answers it with ``inventario_em_cadastro``."""
     if not isinstance(caso, str) or not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,63}', caso):
         raise ValueError('Identificador de caso inválido.')
     conferir_disponivel(root, caso)
-    manifest = ler_json(dentro(root, f'casos/{caso}/manifesto.json'))
+    manifest = ler_manifesto(root, caso)
     if manifest['caso_id'] != caso:
         raise ValueError('Manifesto pertence a outro caso.')
     list(arquivos_do_corpus(root, manifest))
@@ -112,7 +160,7 @@ def plano_preparar_pdfs(root, caso):
     if not isinstance(caso, str) or not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,63}', caso):
         raise ValueError('Identificador de caso inválido.')
     conferir_disponivel(root, caso)
-    manifest = ler_json(dentro(root, f'casos/{caso}/manifesto.json'))
+    manifest = ler_manifesto(root, caso)
     sources = [dentro(root, d['arquivo']) for d in manifest['documentos']
                if Path(d['arquivo']).suffix.lower() == '.pdf']
     if not sources:
