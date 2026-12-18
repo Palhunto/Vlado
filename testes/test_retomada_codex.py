@@ -123,6 +123,54 @@ class QuedaEReinicioTest(Base):
         self.assertEqual(len(publicacoes), 1)
         self.assertEqual(publicacoes[0]['dados']['estado'], 'verificado')
 
+    def test_reabrir_depois_da_queda_marca_o_estado_da_rodada_como_interrompido(self):
+        """QA of the Sonda on 96857ca7 (18/12/2026): after a restart the round's flow state said 'executando' for good, and
+        only a retry rewrote it. The conversation is the source of truth: opening it marks the round, and its closing
+        copy, as interrupted by the restart; the list alone does not open it."""
+        identifier = self.fx.start()
+        for stage in ('inventario', 'plano'):
+            self.etapa(self.manager, identifier, stage)
+        self.etapa(self.manager, identifier, 'busca', entregar=False)
+        run = self.manager.contexts[identifier]['run']
+        estado, fecho = run / 'saidas/codex_fluxo_estado.json', run / 'saidas/codex_fluxo_estado.fecho.json'
+        self.travar_como_queda(self.manager, identifier)
+        self.assertEqual((ler_json(estado)['estado'], ler_json(fecho)['estado']), ('executando', 'executando'))
+
+        novo = self.novo_backend()
+        self.assertEqual(novo.listar('alpha')['conversas'][0]['estado'], 'interrompido')
+        self.assertEqual(ler_json(estado)['estado'], 'executando')
+        self.assertEqual(self.estado(novo, identifier)['estado'], 'interrompido')
+        gravado = ler_json(estado)
+        self.assertEqual((gravado['estado'], gravado['causa'], gravado['etapa'], list(gravado['etapas'])),
+                         ('interrompido', 'reinicio', 'busca', ['inventario', 'plano']))
+        esperar(lambda: ler_json(fecho) == gravado, mensagem='a cópia de fecho do estado não chegou a dizer interrompido')
+        conversa = self.root / 'conversas' / identifier / 'conversa.fecho.json'
+        esperar(lambda: ler_json(conversa)['estado'] == 'interrompido', mensagem='nem a da conversa')
+
+        self.assertEqual(novo.retomar(identifier)['retomada_da_etapa'], 'busca')
+        self.completar_de(novo, identifier, 'busca')
+        final = ler_json(estado)
+        self.assertEqual((final['estado'], 'causa' in final), ('concluido', False))
+
+    def test_estado_danificado_da_rodada_fica_para_o_fluxo_ler_do_fecho(self):
+        """A state that a power loss left with zero bytes is not rewritten when the conversation is reopened: the flow reads
+        its closing copy, as before, and the retry goes on from the stage it says."""
+        identifier = self.fx.start()
+        for stage in ('inventario', 'plano'):
+            self.etapa(self.manager, identifier, stage)
+        self.etapa(self.manager, identifier, 'busca', entregar=False)
+        run = self.manager.contexts[identifier]['run']
+        estado = run / 'saidas/codex_fluxo_estado.json'
+        self.travar_como_queda(self.manager, identifier)
+        estado.write_bytes(b'\x00' * 64)
+
+        novo = self.novo_backend()
+        self.assertEqual(self.estado(novo, identifier)['estado'], 'interrompido')
+        self.assertEqual(estado.read_bytes(), b'\x00' * 64)
+        self.assertEqual(novo.retomar(identifier)['retomada_da_etapa'], 'busca')
+        self.completar_de(novo, identifier, 'busca')
+        self.assertEqual(ler_json(estado)['estado'], 'concluido')
+
     def test_dono_e_convite_unico_valem_para_a_retomada(self):
         identifier = self.manager.perguntar(
             {'caso': 'alpha', 'pergunta': 'Pergunta do convite.'}, dono='convite-1')['conversa']

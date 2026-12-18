@@ -934,11 +934,40 @@ class Conversas:
                         self._save(identifier)
                     except OSError as exc:  # opened all the same; the next save carries it (as in N6)
                         log.warning('Conversa %s reaberta, mas não regravada: %s', identifier, seguro(exc))
+                    else:
+                        if interrompida:  # the conversation first: the round never says less than its source of truth
+                            self._fechar(identifier, run=self._interromper_rodada(metadata))
             ctx = self.contexts[identifier]
             ctx['usado_em'], ctx['uso'] = time.monotonic(), next(self._usos)
             self._descartar_ociosos(identifier)
             lixeira.conferir_disponivel(self.root, ctx['meta']['caso'], conversa=identifier)
             return ctx
+
+    def _interromper_rodada(self, meta):
+        """The flow's state of the round a restart interrupted says so, with the cause; the round's folder, or None when
+        nothing was written. Without it the file said 'executando' for good, and only a retry rewrote it (QA of the Sonda on
+        96857ca7, 18/12/2026). The conversation is the source of truth (deploy/MONITORAMENTO.md): only its frozen round, only
+        a state that is legible on its own (a damaged one is the flow's to read from its closing copy) and only while it
+        says the round is running. CORRENTE, as the flow writes it: here under the manager's lock, without fsync; the
+        closing copy goes with the conversation's (_fechar)."""
+        rodada = meta.get('rodada_pergunta')
+        if not rodada or rodada != meta.get('rodada'):
+            return None
+        try:
+            run = dentro(self.root, f'execucoes/{meta["caso"]}/{rodada}')
+            estado = run / 'saidas' / 'codex_fluxo_estado.json'
+            dados, origem = comum.ler_corrente(estado)
+            if origem != 'atual' or dados.get('estado') not in ACTIVE:
+                return None
+            _atomico(estado, _bytes({**dados, 'estado': 'interrompido', 'causa': 'reinicio'}), classe=comum.CORRENTE,
+                     com_trava=True)
+        except FileNotFoundError:  # frozen, but no stage began: nothing says it is running
+            return None
+        except (OSError, ValueError) as exc:  # comum.Danificado is a ValueError; the retry still rewrites the state
+            log.warning('Rodada %s da conversa %s: estado do fluxo não marcado como interrompido: %s', rodada,
+                        meta.get('id'), seguro(exc))
+            return None
+        return run
 
     def _descartavel(self, ctx) -> bool:
         """A context whose reload from disk gives the state a restart gives: nothing in course, not even the
@@ -968,15 +997,16 @@ class Conversas:
             _atomico(self._path(identifier) / 'conversa.json', _bytes(self.contexts[identifier]['meta']),
                      classe=comum.CORRENTE, com_trava=True)  # every conversation waits with it: 1 s at most (comum)
 
-    def _fechar(self, identifier, ctx=None):
+    def _fechar(self, identifier, ctx=None, run=None):
         """A closing point of the conversation (its question frozen, a stage accepted, the end): the round's new files reach
         the disk, then the durable copies of conversa.json, of the flow's state and of the API history. Never with the
         manager's lock held (its fsyncs would hold every conversation): called under it, it runs in a thread of its own.
-        A conversation deleted for good meanwhile has nothing left to close: no failure line for the files that left."""
+        A conversation deleted for good meanwhile has nothing left to close: no failure line for the files that left.
+        ``run``: the round, when the context has none yet (reopened after a restart, ``_interromper_rodada``)."""
         if self.lock._is_owned():
             # The context goes with the thread: dropped from memory while idle before the thread starts, the closing point
             # of the end of the execution was skipped (V1 of the Tranca, 04/12/2026).
-            threading.Thread(target=self._fechar, args=(identifier, self.contexts.get(identifier)), daemon=True).start()
+            threading.Thread(target=self._fechar, args=(identifier, self.contexts.get(identifier), run), daemon=True).start()
             return
         with self.lock:
             ctx = ctx if ctx is not None else self.contexts.get(identifier)
@@ -987,7 +1017,7 @@ class Conversas:
             with self.lock:
                 if ctx.get('apagada'):  # deleted for good while this one waited its turn: nothing left to close
                     return
-                conteudo, run = _bytes(ctx['meta']), ctx.get('run')
+                conteudo, run = _bytes(ctx['meta']), ctx.get('run') or run
             try:
                 comum.sincronizar(self._path(identifier) / 'eventos.jsonl')  # N1: before the copies that rely on it
                 if run:
