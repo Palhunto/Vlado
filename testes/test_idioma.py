@@ -46,6 +46,28 @@ PERGUNTAS_PT_COM_TRECHO_EM_INGLES = {
     'O auditor escreveu: ‘the agency was not able to support the amounts that it reported to the board’. Isso foi '
     'corrigido depois?': 'pt',
 }
+# N1 of the Lince on a2eefeaf: the request without a function word, only its verb or its noun. Her forms.
+PEDIDOS_SEM_PALAVRA_FUNCIONAL = (
+    'Resumo: the company shall not be liable for any damages under this agreement',
+    'Traduzir: in no event shall the contractor be liable to the agency for any indirect damages',
+    'Tradução de: the agency may terminate this agreement at any time for the convenience of the government',
+    'Significado de the contractor shall indemnify the agency against all claims that arise from the work',
+    'Contexto do trecho the board was not informed of the payments that were made to the vendors',
+    'Comente: the auditors could not verify any of the amounts that were reported to the board',
+    'Trecho the board approved the contract before the bid was opened, confere?',
+    'Achei no anexo: the payments were made before the contract was signed. Procede?',
+)
+# R1 of the Lince on a2eefeaf: what English writes with a word of the Portuguese list. Her forms, and an address.
+INGLES_COM_PALAVRA_DA_LISTA = (
+    'What does para. 4 of the agreement say?',
+    'Who signed contracts nos. 14 to 22 of the bridge program?',
+    'Is the bundling of the two contracts illegal per se under the procurement rules?',
+    'Why did the court dismiss the claim of the pro se plaintiff against the agency?',
+    'Did the judge raise the question of standing sua sponte?',
+    'How much did the agency pay to billing.example.com in 2022?',
+    'What does the em dash clause of the contract say about the penalties?',
+    'Who sent the e-mail from compras@example.com about the bid?',
+)
 BRIEFING_PT = ('Resposta sintética.\n[A001@v1] A fonte sintética declara o valor 123, que é o valor registrado no documento '
                'da apuração, segundo o que consta nos autos e sem outra fonte que o contradiga. [fonte:{ref}]\n\n'
                '## Outros achados sustentados\n\n- A002 v1: a fonte sintética traz uma marcação de script, como já foi dito '
@@ -110,9 +132,24 @@ class DetectorTest(unittest.TestCase):
                          "Did the agencies' auditors flag the 'material weakness' before 2021?"):
             self.assertEqual(idioma.da_pergunta(pergunta), 'en', (pergunta, idioma.contagem(pergunta)))
 
+    def test_pedido_sem_palavra_funcional_tambem_e_portugues_a_vista(self):
+        for pergunta in PEDIDOS_SEM_PALAVRA_FUNCIONAL:
+            self.assertIsNone(idioma.da_pergunta(pergunta), (pergunta, idioma.contagem(pergunta)))
+            self.assertEqual(idioma.vencedor(idioma.contagem(pergunta), idioma.MINIMO_PERGUNTA), 'en', pergunta)
+
+    def test_o_ingles_que_escreve_palavra_da_lista_do_portugues_segue_em_ingles(self):
+        # An address, a domain, "para. 4", "nos. 14", the Latin of the law and the "em dash" go out before looking.
+        for pergunta in INGLES_COM_PALAVRA_DA_LISTA:
+            self.assertEqual(idioma.da_pergunta(pergunta), 'en', (pergunta, idioma.contagem(pergunta)))
+            self.assertFalse(idioma.portugues_a_vista(pergunta), pergunta)
+        # Only those forms: "para" without the abbreviation's dot, and "se" alone, are still Portuguese in sight.
+        for texto in ('the money went para 4 vendors', 'the board asked se the agency paid'):
+            self.assertTrue(idioma.portugues_a_vista(texto), texto)
+
     def test_limites_conhecidos_da_regra_da_duvida(self):
-        # A word Portuguese also writes, outside a name, leaves an English question without language, as before the branch.
-        self.assertIsNone(idioma.da_pergunta('What does para. 4 of the agreement say?'))
+        # A Portuguese function word, outside quotes and names, leaves an English question without language, as before
+        # the branch.
+        self.assertIsNone(idioma.da_pergunta('What does the word sobre mean in the contract?'))
         # German and Dutch can be read as English ("was", "in" and "an" are in its list).
         self.assertEqual(idioma.da_pergunta('Was steht in dem Vertrag?'), 'en')
 
