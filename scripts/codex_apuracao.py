@@ -28,7 +28,7 @@ from inferencia_api import CHAVES, ErroIA, ServidorAPI, entrada_total_do_uso, se
 from fontes_web import documentos_e_capturas
 import registros_achados
 import tetos_extracao
-from indice_sqlite import _entradas, construir_snapshot, cobertura, ler_passagem, pesquisar, registro_da_consulta
+from indice_sqlite import _entradas, _normalizar, construir_snapshot, cobertura, ler_passagem, pesquisar, registro_da_consulta
 import mapa_paginas
 import nova_rodada
 import travas_conversa
@@ -354,6 +354,94 @@ def _sem_tecnicos(dado, chaves):
     return {k: v for k, v in dado.items() if k not in chaves} if isinstance(dado, dict) else dado
 
 
+# Front 3, (a'): the stages that share a window of context when the conversation froze janela_por_etapa
+# (inferencia_api._Thread.definir_janela): the plan is written from what the inventory saw, the generation from what the
+# search read. The review reopens its sources (MESA.md, revisão); the synthesis and the comparison work from the data of the
+# stages before them, which every stage prompt carries (fluxo_codex._dados, continuidade.contrato), as it carries the
+# blocks of the journalist (caderno, diligências, retorno). Any other stage is a group of its own; a new question is a new
+# round, and so a new window. The history on the disk stays whole.
+GRUPO_DA_JANELA = {'inventario': 'inventario+plano', 'plano': 'inventario+plano',
+                   'busca': 'busca+geracao', 'geracao_inicial': 'busca+geracao'}
+
+
+def janela_da_etapa(rodada, etapa):
+    """The key of a stage's window of context: its round and its group of stages."""
+    return f'{rodada}:{GRUPO_DA_JANELA.get(etapa, etapa)}'
+
+
+# Front 3, «buscar enxuto» (trecho_da_busca in configuracao.json, frozen by the conversation): each search result reaches
+# the model with its number, reference, document, page, lines and locators, and only that many characters of its passage,
+# around the first term of the query; the whole passage, line by line, comes by «ler», which an evidence needs anyway
+# (MESA.md: the reference of an evidence is one that «ler» returned in the round). The list of every line's locator (Office
+# documents) does not go. The search's record, the screen and the checks keep the whole result.
+AVISO_TRECHO_CURTO = ('Cada trecho traz até {n} caracteres ao redor do primeiro termo da consulta (… marca o corte); o '
+                      'texto inteiro, com as linhas, vem por ler com a referência do resultado.')
+MARGEM_DA_PALAVRA = 40  # how far an edge of a short passage moves to fall between two words
+
+
+def _termos_da_consulta(consulta, modo):
+    """The normalized words and phrases of a query whose first occurrence centers a short passage: the literal query whole;
+    in the other modes its quoted phrases and words, without the operators of fts."""
+    if not isinstance(consulta, str) or not consulta.strip():
+        return []
+    if modo == 'literal':
+        termos = [consulta.strip()]
+    elif modo == 'fts':
+        termos = [t for t in re.findall(r'\w+', consulta) if t not in ('AND', 'OR', 'NOT', 'NEAR')]
+    else:
+        termos = [frase or termo for frase, termo in re.findall(r'"([^"\n]+)"|([^\s"]+)', consulta)]
+    termos = [_normalizar(re.sub(r'^\W+|\W+$', '', t)) for t in termos]
+    return [t for t in termos if any(c.isalnum() for c in t)]
+
+
+def _normalizado_com_posicoes(texto):
+    """``indice_sqlite._normalizar`` of ``texto`` character by character, with the place in ``texto`` of each character it
+    gives (a casefold or a ligature may give two; a combining mark, none)."""
+    if texto.isascii():
+        return texto.lower(), range(len(texto))
+    letras, posicoes = [], []
+    for i, c in enumerate(texto):
+        for d in _normalizar(c):
+            letras.append(d)
+            posicoes.append(i)
+    return ''.join(letras), posicoes
+
+
+def trecho_curto(texto, consulta, modo, tamanho):
+    """``texto`` cut to about ``tamanho`` characters around the first occurrence of a term of the query, between words, with
+    … where it was cut; the start of the passage when no term is found in it. A passage that fits goes whole."""
+    if not isinstance(texto, str) or len(texto) <= tamanho:
+        return texto
+    normalizado, posicoes = _normalizado_com_posicoes(texto)
+    achados = [(normalizado.find(t), len(t)) for t in _termos_da_consulta(consulta, modo)]
+    achados = [a for a in achados if a[0] >= 0]
+    inicio = 0
+    if achados:
+        lugar, extensao = min(achados)
+        comeco, fim_do_termo = posicoes[lugar], posicoes[min(lugar + extensao, len(posicoes)) - 1] + 1
+        inicio = max(0, min((comeco + fim_do_termo - tamanho) // 2, len(texto) - tamanho))
+    fim = inicio + tamanho
+    if inicio > 0 and not texto[inicio - 1].isspace():  # never start in the middle of a word
+        espaco = re.search(r'\s', texto[inicio:inicio + MARGEM_DA_PALAVRA])
+        if espaco:
+            inicio += espaco.end()
+    if fim < len(texto) and not texto[fim].isspace():  # nor end in the middle of one
+        espaco = re.search(r'\s\S*$', texto[max(inicio, fim - MARGEM_DA_PALAVRA):fim])
+        if espaco:
+            fim = max(inicio, fim - MARGEM_DA_PALAVRA) + espaco.start()
+    return ('…' if inicio > 0 else '') + texto[inicio:fim].strip() + ('…' if fim < len(texto) else '')
+
+
+def _resultado_curto(hit, consulta, modo, tamanho):
+    """A search result in the short form of «buscar enxuto»; anything that is not a result goes as it is."""
+    if not isinstance(hit, dict):
+        return hit
+    curto = {k: v for k, v in hit.items() if k != 'localizadores'}
+    if isinstance(hit.get('trecho'), str):
+        curto['trecho'] = trecho_curto(hit['trecho'], consulta, modo, tamanho)
+    return curto
+
+
 def _faixas_das_unidades(unidades):
     """The units of a source as runs of consecutive pages (or orders, in a unit with no PDF page) of the same state and
     reason: ``[{'paginas': '1-118', 'estado': 'com_texto'}, {'paginas': '119', 'estado': 'sem_texto', 'motivo': ...}]``.
@@ -400,10 +488,12 @@ def cobertura_para_o_modelo(cobertura):
     return {**cobertura, 'documentos': documentos}
 
 
-def para_o_modelo(resultado, acao, pipeline):
+def para_o_modelo(resultado, acao, pipeline, trecho=None):
     """What the model receives of a tool's result (P93), in a round frozen with MESA.md 1.5.0 or later; before it, the whole
     result. Only here, on the way to the model: the screen, the index and the checks keep the whole, and the round's record
-    too (a search's coverage by the index's reference: indice_sqlite.registro_da_consulta, resultado_do_registro)."""
+    too (a search's coverage by the index's reference: indice_sqlite.registro_da_consulta, resultado_do_registro).
+    ``trecho`` (front 3, «buscar enxuto»): the characters of each search result's passage, when the conversation froze
+    trecho_da_busca; None, the whole passage."""
     if pipeline is None or not pipeline.enxuto():
         return resultado
     if acao == 'guardar':
@@ -414,6 +504,13 @@ def para_o_modelo(resultado, acao, pipeline):
         resultados = ({'resultados': [_sem_tecnicos(hit, TECNICOS_DA_PASSAGEM) for hit in resultado['resultados']]}
                       if isinstance(resultado.get('resultados'), list) else {})
         cabeca = {k: v for k, v in resultado.items() if k not in ('cobertura', 'resultados') + TECNICOS_DA_CONSULTA}
+        if trecho and resultados.get('resultados'):
+            curtos = [_resultado_curto(hit, resultado.get('consulta_recebida'), resultado.get('modo'), trecho)
+                      for hit in resultados['resultados']]
+            if any(isinstance(hit, dict) and hit.get('trecho') != curto.get('trecho')
+                   for hit, curto in zip(resultados['resultados'], curtos)):
+                cabeca['trechos'] = AVISO_TRECHO_CURTO.format(n=trecho)
+            resultados = {'resultados': curtos}
         return {**cabeca, **alcance, **resultados}
     if acao == 'cobertura' and isinstance(resultado.get('cobertura'), dict):
         return {**_sem_tecnicos(resultado, TECNICOS_DA_CONSULTA), 'cobertura': cobertura_para_o_modelo(resultado['cobertura'])}
@@ -1814,14 +1911,18 @@ class Conversas:
         try:
             rpc = self._start()
             # A conversation keeps its model; new ones use the model configured for the API, and freeze the model of each
-            # stage when the API has one (step 4): a resumed or continued conversation keeps them, an old one has none.
+            # stage when the API has one (step 4), and the choices of context (front 3): a resumed or continued conversation
+            # keeps them, an old one has none.
             modelo = ctx['meta'].get('modelo')
             if not modelo:
                 catalogo = rpc.call('model/list', {})['data'][0]
                 modelo = catalogo['model']
                 ctx['meta'].pop('modelos_por_etapa', None)  # an attempt that failed before the conversation opened froze nothing
+                ctx['meta'].pop('contexto', None)
                 if catalogo.get('modelosPorEtapa'):
                     ctx['meta']['modelos_por_etapa'] = dict(catalogo['modelosPorEtapa'])
+                if isinstance(catalogo.get('contexto'), dict) and catalogo['contexto']:
+                    ctx['meta']['contexto'] = dict(catalogo['contexto'])
             run = ctx['run'] if retomada else self._freeze(identifier, question)
             if ctx.get('cancel'):
                 self._finish(identifier, 'interrompido')
@@ -1847,7 +1948,8 @@ class Conversas:
             self._event(identifier, 'escopo', {**{k: ctx['meta'][k] for k in ('caso', 'rodada', 'corpus_id', 'modelo')},
                                                'instrucoes': ctx['meta'].get('instrucoes'),
                                                **({'modelos_por_etapa': ctx['meta']['modelos_por_etapa']}
-                                                  if ctx['meta'].get('modelos_por_etapa') else {})})
+                                                  if ctx['meta'].get('modelos_por_etapa') else {}),
+                                               **({'contexto': ctx['meta']['contexto']} if ctx['meta'].get('contexto') else {})})
             self._execute_stages(identifier, question, rpc)
         except trava_cadastro.TravaInterrompida as exc:
             # Cancelled, or the Mesa is shutting down, while waiting to freeze: nothing was frozen.
@@ -1865,6 +1967,12 @@ class Conversas:
                     self.rpc.close()
             self._evento_ou_aviso(identifier, 'erro', falha)
             self._finish(identifier, 'erro')
+
+    @staticmethod
+    def _com_janela(ctx, pipeline):
+        """Front 3, (a'): the conversation froze the window of context, and the round's prompts carry the data of the
+        stages before (MESA.md 1.5.0 on): each group of stages sends the provider only its own turns."""
+        return bool((ctx['meta'].get('contexto') or {}).get('janela_por_etapa')) and pipeline is not None and pipeline.enxuto()
 
     def _execute_stages(self, identifier, question, rpc):
         """Runs outside the RPC reader. One frozen question, several internal turns."""
@@ -1921,6 +2029,8 @@ class Conversas:
                     turno['redacao'] = ctx['redacao_da_chave']  # the newsroom's own key, when it has one
                 if (ctx['meta'].get('modelos_por_etapa') or {}).get(stage):
                     turno['model'] = ctx['meta']['modelos_por_etapa'][stage]
+                if self._com_janela(ctx, pipeline):  # front 3, (a'): the provider gets only the turns of the stage's group
+                    turno['janela'] = janela_da_etapa(ctx['meta']['rodada'], stage)
                 result = rpc.call('turn/start', turno)
                 with self.lock:
                     if ctx['busy']:
@@ -2484,6 +2594,8 @@ class Conversas:
                             'nao e geracao experimental limpa' if ctx['meta'].get('retorno_humano_no_contexto')
                             else 'historico analitico anterior fornecido para comparacao; nao e geracao experimental limpa'
                             if ctx['meta'].get('historico_analitico_no_contexto') else
+                            'nao_observavel; janela por grupo de etapas: as perguntas anteriores da conversa fora do contexto'
+                            if self._com_janela(ctx, pipeline) else
                             'nao_observavel; contexto de complementos preservado')}, exclusivo=True, raiz=ctx['run'])
                 if pipeline and ctx['run'].is_dir():
                     pipeline.checkpoint(status)
@@ -2545,7 +2657,8 @@ class Conversas:
                 # the round read above, before the wait, goes with the call, which finds the conversation in another.
                 with ctx['tool_lock']:  # the pipeline's receipt is that of this call, not of another one
                     result, images = self.ferramenta(identifier, params['arguments'], rodada=run)
-                    enviado = para_o_modelo(result, params['arguments'].get('acao'), ctx.get('pipeline'))
+                    enviado = para_o_modelo(result, params['arguments'].get('acao'), ctx.get('pipeline'),
+                                            trecho=(ctx['meta'].get('contexto') or {}).get('trecho_da_busca'))
                 texto = limitar_texto(json.dumps(enviado, ensure_ascii=False))
                 if marcas:  # item 13, camada d: what goes to the model goes between marks, with its origin
                     texto = travas_conversa.delimitar(texto, travas_conversa.origem_do_resultado(result), marcas['marca_dados'])

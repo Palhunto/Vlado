@@ -39,6 +39,8 @@ Em `configuracao.json`:
 | `"provedor"` | `"anthropic"` (padrão do arquivo) ou `"openai"` |
 | `"modelo_preferido"` | `null`, para o padrão do provedor (Anthropic: `claude-sonnet-5-5`; OpenAI: `gpt-6.1-sol`), ou o nome explícito de um modelo |
 | `"max_tokens_saida"` | `64000` (inteiro positivo): o teto de saída de cada chamada, com o pensamento do modelo dentro dele. O provedor cobra os tokens escritos, não o teto. Uma instalação Windows anterior guarda `16000` no arquivo do usuário, porque o instalador não o reescreve. Com um valor abaixo de `64000`, a chamada cortada sai de novo uma vez, sozinha, com `64000`, nos modelos de `inferencia_api.SAIDA_MAXIMA`. Com `64000` ou mais, não há repetição: o jornalista lê que a resposta foi cortada e pode usar «Tentar novamente». Quem administra pode trocar o valor para `64000`. Um modelo da OpenAI fora de `precos_modelos.json` cuja saída máxima seja menor que `64000` tem o pedido recusado pelo provedor; para ele, ponha em `max_tokens_saida` a saída máxima do modelo |
+| `"janela_por_etapa"` | `false` (padrão) ou `true`. Com `true`, cada grupo de etapas manda ao modelo só os próprios turnos, não o histórico inteiro da conversa: inventário e plano; busca e geração inicial; revisão; síntese; comparação. Cada etapa recebe no próprio pedido os dados das anteriores (achados, evidências, referências e vínculos), a revisão reabre as fontes, e o histórico inteiro continua no disco. Uma pergunta nova na mesma conversa começa sem as anteriores. Só nas rodadas com o `prompts/MESA.md` |
+| `"trecho_da_busca"` | `null` (padrão) ou um inteiro de `100` a `2000`. Cada resultado de `buscar` leva ao modelo o número, a referência, o documento e os localizadores, e só esse tanto de caracteres do trecho, ao redor do primeiro termo da consulta; o texto inteiro vem por `ler`. A tela, o registro da rodada e as conferências guardam o resultado inteiro |
 | `"versao"` | versão da release, igual à do instalador e à da imagem Docker nos arquivos do repositório. No Windows, o arquivo do usuário só é criado na primeira instalação e não é reescrito na atualização |
 
 Valores inválidos falham com erro claro antes de qualquer chamada ao modelo.
@@ -46,6 +48,7 @@ Valores inválidos falham com erro claro antes de qualquer chamada ao modelo.
 - A conversa mantém o modelo registrado; os complementos usam esse mesmo modelo.
 - Trocar `"provedor"` exige uma conversa nova. Retomar uma conversa criada com outro provedor falha com mensagem clara.
 - A configuração de cada rodada fica congelada no snapshot.
+- `janela_por_etapa` e `trecho_da_busca` mantêm o prompt abaixo dos 100 mil tokens, a partir dos quais o Claude Haiku 5.5 cobra a faixa alta. Só valem em `configuracao.json` (a escolha da Mesa não as muda), e uma conversa nova congela as duas, como congela o modelo: a conversa já aberta segue como começou. A rodada as registra em `saidas/codex_execucao.json` (`contexto`).
 
 ## Chaves de API
 
