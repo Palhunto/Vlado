@@ -546,7 +546,7 @@ const ocr = (etapa, pagina, paginas = 28) => ({lote: 'L1', estado: 'processando'
 const PUBLICADO = {lote: 'L1', estado: 'publicado', recibo: {recebidos: 1, novos: 1, duplicados: 0, corpus_id: 'c1'}, arquivos: [{indice: 0, estado: 'pronto', extracao: 'extraido', paginas: 28}]};
 async function comOcr(inicial, {idioma = 'pt'} = {}) {
   const relogio = {agora: 1_000_000, ticks: []}, rodada = {estado: inicial};
-  const mesa = abrir({fila: () => rodada.estado, idioma, relogio});
+  const mesa = abrir({fila: () => (typeof rodada.estado === 'function' ? rodada.estado() : rodada.estado), idioma, relogio});   // uma função faz de consulta que responde ou falha
   const promessa = mesa.janela.Envio.enviar({escopo: {caso: 'alfa'}, arquivos: [arquivo('digitalizado.pdf')], alvo: mesa.$('alvo')});
   await livre(mesa);
   mesa.pedidos[0].responder(200, {estado: 'enfileirado', lote: {lote: 'L1', estado: 'enfileirado', arquivos: []}});
@@ -680,4 +680,83 @@ test('sem «repetido» nada muda: pronto com «nao_necessaria» segue «Pronto»
   en.rodada.estado = unico({estado: 'enfileirado', repetido: JA_CADASTRADO({le_de_novo: true})}); await livre(en.mesa);
   assert.equal(resultado(en.li()), 'Already registered as D003, but its earlier reading failed; it will be read again.');
   en.rodada.estado = FIM({estado: 'pronto', extracao: 'extraido', paginas: 2}); await en.promessa;
+});
+
+// R1 da Coruja sobre a 2274900a: com a Mesa caída ou a rede fora, a consulta da fila falha e se repete, e a tela seguia contando «Lendo por OCR há 1 h 10 min» e
+// dizendo que a leitura continua. Depois de algumas consultas seguidas que falham, a linha diz há quanto tempo não há contato, sem a nota; a primeira resposta boa
+// devolve o estado de verdade, que a tela guardou.
+const SEM_REDE = () => { throw new TypeError('Failed to fetch'); };
+
+test('a Mesa cai no meio do OCR: a linha troca o tempo de OCR por «Sem contato com a Mesa há X», sem a nota, e o tempo conta desde a última resposta', async () => {
+  const o = await comOcr(ocr('reconhecimento', 0));
+  await o.passar(40);
+  assert.equal(resultado(o.li()), 'Lendo por OCR há 40 s'); assert.equal(o.nota().hidden, false);
+  o.rodada.estado = SEM_REDE; await livre(o.mesa);
+  assert.equal(resultado(o.li()), 'Sem contato com a Mesa há 0 s');
+  assert.equal(o.li().querySelector('.envio-resultado').dataset.tom, 'aviso'); assert.ok(o.li().querySelector('svg.estado-sinal'), 'o aviso leva sinal, não só cor');
+  assert.equal(o.medidor().hidden, true, 'sem barra'); assert.equal(o.li().dataset.semMedidor, 'true'); assert.equal(o.li().dataset.falha, 'false', 'aviso, não falha');
+  assert.equal(o.nota().hidden, true, 'a nota que diz que a leitura continua some');
+  await o.passar(7); assert.equal(resultado(o.li()), 'Sem contato com a Mesa há 7 s');
+  await o.passar(4193); assert.equal(resultado(o.li()), 'Sem contato com a Mesa há 1 h 10 min');
+  assert.doesNotMatch(resultado(o.li()), /OCR/); assert.equal(o.nota().hidden, true);
+  assert.equal(o.relogios(), 1, 'o tempo segue andando para contar o silêncio, e só um relógio');
+  o.rodada.estado = PUBLICADO; await o.promessa; assert.equal(o.relogios(), 0);
+});
+
+test('uma consulta que falha e logo passa não mexe na linha: só depois de falhas seguidas é que não há contato', async () => {
+  const o = await comOcr(ocr('reconhecimento', 0));
+  await o.passar(10);
+  let consultas = 0;
+  o.rodada.estado = () => { consultas += 1; if (consultas <= 2) throw new TypeError('Failed to fetch'); return ocr('reconhecimento', 0); };
+  await livre(o.mesa);
+  assert.ok(consultas > 2, 'as duas primeiras falharam e a terceira respondeu');
+  assert.equal(resultado(o.li()), 'Lendo por OCR há 10 s'); assert.equal(o.nota().hidden, false);
+  o.rodada.estado = PUBLICADO; await o.promessa;
+});
+
+test('a Mesa volta: a linha mostra o estado da fila de novo (a contagem se houver) e a nota; o fim chega pelos estados de sempre', async () => {
+  const o = await comOcr(ocr('reconhecimento', 0));
+  await o.passar(30);
+  o.rodada.estado = SEM_REDE; await livre(o.mesa);
+  await o.passar(90); assert.match(resultado(o.li()), /^Sem contato com a Mesa há 1 min 30 s$/);
+  o.rodada.estado = ocr('reconhecimento', 14); await livre(o.mesa);
+  assert.equal(resultado(o.li()), 'Lendo por OCR, pág. 14 de 28'); assert.equal(o.medidor().hidden, false); assert.equal(o.nota().hidden, true);
+  assert.equal(o.relogios(), 0);
+  o.rodada.estado = SEM_REDE; await livre(o.mesa);
+  assert.equal(resultado(o.li()), 'Sem contato com a Mesa há 0 s', 'também com a contagem de páginas: a última página vista não vale sem contato');
+  assert.equal(o.medidor().hidden, true);
+  o.rodada.estado = ocr('reconhecimento', 0); await livre(o.mesa);
+  assert.equal(resultado(o.li()), 'Lendo por OCR há 2 min 00 s', 'o tempo de OCR segue contado desde a entrada, e não zera com o silêncio');
+  assert.equal(o.nota().hidden, false);
+  o.rodada.estado = PUBLICADO; await o.promessa;
+  assert.equal(resultado(o.li()), 'Lida por OCR: confira números'); assert.equal(o.relogios(), 0);
+});
+
+test('sem contato vale também para a fila e a leitura do texto, e não mexe no que já terminou; em inglês', async () => {
+  const lote = estados => ({lote: 'L1', estado: 'processando', arquivos: estados.map((a, indice) => ({indice, ...a}))});
+  const rodada = {estado: lote([{estado: 'pronto', extracao: 'extraido', paginas: 2}, {estado: 'extraindo', etapa: 'texto', pagina: 1, paginas: 4}, {estado: 'enfileirado'}])};
+  const mesa = abrir({idioma: 'en', fila: () => (typeof rodada.estado === 'function' ? rodada.estado() : rodada.estado)});
+  const promessa = mesa.janela.Envio.enviar({escopo: {caso: 'alfa'}, arquivos: [arquivo('a.pdf'), arquivo('b.pdf'), arquivo('c.pdf')], alvo: mesa.$('alvo')});
+  await livre(mesa);
+  mesa.pedidos[0].responder(200, {estado: 'enfileirado', lote: {lote: 'L1', estado: 'enfileirado', arquivos: []}});
+  await livre(mesa);
+  const [pronto, lendo, fila] = linhas(mesa);
+  assert.equal(resultado(lendo), 'Reading page 1 of 4'); assert.equal(resultado(fila), 'Queued for reading');
+  rodada.estado = SEM_REDE; await livre(mesa);
+  assert.match(resultado(lendo), /^No contact with the Mesa for \d+ s$/); assert.match(resultado(fila), /^No contact with the Mesa for \d+ s$/);
+  assert.equal(resultado(pronto), '✓ Ready, 2 pp.', 'o arquivo que já terminou segue como estava');
+  rodada.estado = {...lote([{estado: 'pronto', extracao: 'extraido', paginas: 2}, {estado: 'pronto', extracao: 'extraido', paginas: 4}, {estado: 'pronto', extracao: 'extraido', paginas: 1}]),
+    estado: 'publicado', recibo: {recebidos: 3, novos: 3, duplicados: 0, corpus_id: 'c1'}};
+  await promessa;
+  assert.equal(resultado(lendo), '✓ Ready, 4 pp.'); assert.equal(resultado(fila), '✓ Ready, 1 pp.');
+});
+
+test('lote que a fila não conhece mais continua «sem acompanhamento»: a rede caída não encerra o laço, mas a resposta de erro sim', async () => {
+  const o = await comOcr(ocr('reconhecimento', 0));
+  o.rodada.estado = SEM_REDE; await livre(o.mesa);
+  assert.match(resultado(o.li()), /^Sem contato com a Mesa há /);
+  o.mesa.janela.fetch = async () => ({ok: false, status: 404, json: async () => ({erro: 'Lote desconhecido.'})});
+  await o.promessa;
+  assert.equal(resultado(o.li()), 'Recebido. Não foi possível acompanhar a leitura; confira em Documentos.');
+  assert.equal(o.relogios(), 0);
 });
