@@ -316,11 +316,12 @@
   })();
 
   // ---------- OCR das imagens avulsas (PROD-06; contrato do Prumo, CONTRATO_PRODUTO_ONDA4) ----------
-  // A caixa "Ler o texto das imagens (OCR)": desmarcada por padrão, com o aviso do próprio OCR embaixo; o inventário da apuração diz se o OCR existe neste computador (ocr_imagens:
-  // {disponivel, motivo, aviso}). Sem Tesseract a caixa vem DESLIGADA, com o motivo. O envio leva `ocr_imagens` como booleano estrito, e só quando o servidor anunciou o campo (um servidor
-  // sem ele recusaria o campo desconhecido). A caixa marcada não grava nada: sair da apuração a desmarca. O texto lido é reconhecimento automático, sujeito a erros.
+  // A caixa "Ler o texto das imagens (OCR)": MARCADA por padrão quando o OCR existe neste computador (decisão do Maestro, 18/12: um JPG manuscrito sem OCR fica sem fonte citável),
+  // com o aviso do próprio OCR embaixo; o inventário da apuração diz se o OCR existe (ocr_imagens: {disponivel, motivo, aviso}). Sem Tesseract a caixa vem DESLIGADA, com o motivo.
+  // O envio leva `ocr_imagens` como booleano estrito, e só quando o servidor anunciou o campo (um servidor sem ele recusaria o campo desconhecido). Desmarcar não grava nada: sair da
+  // apuração volta ao padrão (marcada). O texto lido é reconhecimento automático, sujeito a erros.
   const ocr = (() => {
-    const s = {presente: false, disponivel: false, motivo: null, codigo: null, ausentes: [], aviso: '', marcada: false, caso: null};
+    const s = {presente: false, disponivel: false, motivo: null, codigo: null, ausentes: [], aviso: '', marcada: true, caso: null};
     // O motivo de o OCR não estar disponível vem com um CÓDIGO (motivo_codigo): a tela o traduz, porque o texto em português do servidor traz o do ambiente e sairia meio traduzido em inglês.
     const IDIOMAS = {por: 'português', eng: 'inglês', spa: 'espanhol', fra: 'francês'};
     const motivoPorCodigo = () => {
@@ -356,7 +357,7 @@
       // `inventario`: a resposta do servidor; sem `ocr_imagens` (servidor mais antigo, ou sem apuração) a caixa não aparece e nada é enviado
       definir(inventario, caso) {
         const o = inventario?.ocr_imagens, presente = !!o && typeof o === 'object' && typeof o.disponivel === 'boolean';
-        if ((caso || '') !== (s.caso || '')) s.marcada = false;
+        if ((caso || '') !== (s.caso || '')) s.marcada = true;
         s.caso = caso || ''; s.presente = presente; s.disponivel = presente && o.disponivel === true; s.motivo = presente ? o.motivo || null : null; s.codigo = presente && !s.disponivel ? o.motivo_codigo || null : null;
         s.ausentes = presente && Array.isArray(o.idiomas_ausentes) ? o.idiomas_ausentes.filter(i => typeof i === 'string') : []; s.aviso = presente ? String(o.aviso || '') : '';
         desenhar();

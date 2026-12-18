@@ -1,8 +1,9 @@
 """Register each explicitly supplied batch before a question; never start a round.
 
 PDFs, DOCX and XLSX get a located working copy (derivative) recorded with hash, origin
-and method in the manifest. Standalone images get OCR only with the explicit
-`--ocr-imagens` option (off by default). No model calls, no network.
+and method in the manifest. Standalone images get local OCR (Tesseract) by default when
+OCR is available on this computer; `--sem-ocr-imagens` turns it off and `--ocr-imagens`
+asks for it anyway (pending without Tesseract). No model calls, no network.
 """
 from __future__ import annotations
 
@@ -96,7 +97,8 @@ def validar_pedido(caso, natureza, sources, novo, modo_fontes, dominio_permitido
 
 def cadastrar(root, caso, sources, *, titulo=None, natureza='nao_informada', novo=False, ocr_imagens=False,
               modo_fontes=None, dominio_permitido=None):
-    """Register a batch. `ocr_imagens=True` explicitly asks for local OCR of standalone images.
+    """Register a batch. `ocr_imagens=True` asks for local OCR of standalone images. The default of this function stays
+    False; the command line and the Mesa pass ``ocr_imagens_padrao()`` when the batch does not say (on where OCR is available).
 
     `modo_fontes`/`dominio_permitido` are accepted only with `novo=True` (source mode is chosen at creation).
     Extraction and OCR run in this process before the cadastro lock is taken; only the publication
@@ -215,6 +217,43 @@ def _tipo(sufixo):
     if sufixo in ocr.EXTENSOES_IMAGEM:
         return 'imagem'
     return 'texto'
+
+
+# Names a system or a person gives to a copy of a file: "edital (copia)", "edital (1)", "edital - Cópia (2)", "edital copy",
+# "Cópia de edital", "Copy of edital", "edital (another copy)". Only these shapes: "cópia do contrato" is a name, not a copy mark.
+_COPIA = re.compile(r'''(?ix)
+    \(\s*(?:c[oó]pia|copy|another\s+copy|\d+(?:st|nd|rd|th)\s+copy)(?:\s*\d+)?\s*\)\s*(?:\(\d+\))?$   # (copia), (copy 2), (another copy)
+  | \(\s*\d+\s*\)$                                                    # (1)
+  | (?:\s+-\s*|\s+|_)(?:c[oó]pia|copy)(?:\s*\(?\d+\)?)?$               # - Cópia, - Copy (2), copy 2, _copia
+  | ^(?:c[oó]pia\s+de|copy\s+of)\s+                                    # Cópia de edital, Copy of edital
+''')
+
+
+def parece_copia(nome):
+    """Whether a received name looks like the name of a copy (``_COPIA``), by its stem."""
+    return bool(_COPIA.search(Path(nome).stem.strip()))
+
+
+def _nomes_preferidos(itens):
+    """For each content (sha256), the item whose name the document takes when the batch brings it more than once: the first
+    one whose name does not look like a copy, among those with the extension of the first; the first one when all do. The
+    receipt keeps one line per file received, with its own name, so no name is lost."""
+    preferido = {}
+    for item in itens:
+        atual = preferido.get(item['sha256'])
+        if atual is None or (item['sufixo'] == atual['sufixo'] and parece_copia(atual['nome']) and not parece_copia(item['nome'])):
+            preferido[item['sha256']] = item
+    return preferido
+
+
+def ocr_imagens_padrao():
+    """Whether standalone images go through OCR when the batch does not say: yes when OCR is available on this computer
+    (``ocr.diagnostico``, the same check as the upload box of the Mesa), no otherwise, so without Tesseract the image is
+    kept with no text, as before. Only looks at the environment."""
+    try:
+        return bool(ocr.diagnostico().get('disponivel'))
+    except Exception:  # noqa: BLE001 - a broken probe never blocks a batch: the image is kept without OCR
+        return False
 
 
 def _radical(stem):
@@ -522,10 +561,13 @@ def publicar(root, plano, trabalho, resultados, *, ligar=False):
     prefix = f'casos/{caso}/cadastros/{batch}'
     incoming, receipts, fontes = [], [], {}
     pdfs, offices, images = {}, {}, {}
+    # The same content twice in the batch ("edital.docx" and "edital (copia).docx"): the document takes the name that does
+    # not look like a copy, whatever the order, and its receipt line is the one "cadastrado"; the other is "duplicado".
+    preferidos, criados = _nomes_preferidos(plano['itens']), {}
     for item in plano['itens']:
         digest = item['sha256']
         if digest in known:
-            doc, status = known[digest], 'duplicado'
+            doc, status = known[digest], 'cadastrado' if criados.get(digest) == item['indice'] else 'duplicado'
         else:
             if not item.get('copia'):
                 raise ValueError('Lote não cadastrado: o acervo mudou durante o processamento; envie os arquivos de novo.')
@@ -534,13 +576,15 @@ def publicar(root, plano, trabalho, resultados, *, ligar=False):
                 number += 1
             identifier = f'D{number:03d}'
             used.add(identifier)
-            doc = {'id': identifier, 'arquivo': f'{prefix}/originais/{identifier}_{item["radical"]}{item["sufixo"]}',
-                   'sha256': digest, 'bytes': item['bytes'], 'nome_recebido': item['nome'],
+            escolhido = preferidos.get(digest, item)
+            criados[digest] = escolhido['indice']
+            doc = {'id': identifier, 'arquivo': f'{prefix}/originais/{identifier}_{escolhido["radical"]}{item["sufixo"]}',
+                   'sha256': digest, 'bytes': item['bytes'], 'nome_recebido': escolhido['nome'],
                    'origem_informada': None, 'natureza_informada': nature, 'paginas_pdf': None, 'derivados': []}
             incoming.append((item, doc))
             manifest['documentos'].append(doc)
             known[digest] = doc
-            status = 'cadastrado'
+            status = 'cadastrado' if escolhido is item else 'duplicado'
         receipts.append({'nome_recebido': doc.get('nome_recebido', item['nome']) if operacao == 'preparacao_pdfs_cadastrados' else item['nome'],
                          'documento_id': doc['id'], 'sha256': digest,
                          'bytes': item['bytes'], 'estado': status})
@@ -704,20 +748,25 @@ def main():
     parser.add_argument('--novo', action='store_true')
     parser.add_argument('--titulo')
     parser.add_argument('--natureza', choices=['publicos', 'sinteticos', 'nao_informada'], default='nao_informada')
-    parser.add_argument('--ocr-imagens', action='store_true',
-                        help='Aplicar OCR local (Tesseract) às imagens avulsas do lote; desligado por padrão. '
-                             'O texto reconhecido precisa ser conferido no original.')
+    imagens = parser.add_mutually_exclusive_group()
+    imagens.add_argument('--ocr-imagens', dest='ocr_imagens', action='store_const', const=True, default=None,
+                         help='Aplicar OCR local (Tesseract) às imagens avulsas do lote mesmo sem o OCR verificado: sem '
+                              'Tesseract, a imagem fica pendente. Por padrão o OCR roda quando está disponível. '
+                              'O texto reconhecido precisa ser conferido no original.')
+    imagens.add_argument('--sem-ocr-imagens', dest='ocr_imagens', action='store_const', const=False,
+                         help='Guardar as imagens avulsas sem OCR.')
     parser.add_argument('--modo-fontes', choices=fontes_web_mod.MODOS, default=None,
                         help='Só com --novo: somente_documental (padrão) ou documentos_web.')
     parser.add_argument('--dominio-permitido', help='Só com --modo-fontes documentos_web: domínio único permitido.')
     args = parser.parse_args()
     if args.preparar_pdfs:
-        if args.novo or args.titulo or args.ocr_imagens:
-            parser.error('--preparar-pdfs é para caso existente, sem --novo, --titulo ou --ocr-imagens.')
+        if args.novo or args.titulo or args.ocr_imagens is not None:
+            parser.error('--preparar-pdfs é para caso existente, sem --novo, --titulo, --ocr-imagens ou --sem-ocr-imagens.')
         result = preparar_pdfs(ROOT, args.caso)
     else:
         result = cadastrar(ROOT, args.caso, [Path(p) for p in args.documentos], titulo=args.titulo,
-                           natureza=args.natureza, novo=args.novo, ocr_imagens=args.ocr_imagens,
+                           natureza=args.natureza, novo=args.novo,
+                           ocr_imagens=ocr_imagens_padrao() if args.ocr_imagens is None else args.ocr_imagens,
                            modo_fontes=args.modo_fontes, dominio_permitido=args.dominio_permitido)
     print(json.dumps(result, ensure_ascii=False, indent=2))
 

@@ -319,8 +319,10 @@ def receber_documentos(root, data, fila=None, fluxo=None, conta=None):
               'novo': data.get('novo', False), 'modo_fontes': data.get('modo_fontes'),
               # the sites of the "documents + web" mode: one domain (old form) or the list `sites` ({dominio, apelido?}); never both
               'dominio_permitido': _sites_do_pedido(data),
-              # OCR das imagens avulsas só a pedido (padrão desligado): roda na extração, no trabalhador isolado (SEG-01), como o do PDF.
-              'ocr_imagens': data.get('ocr_imagens', False)}
+              # OCR das imagens avulsas: ligado por padrão quando o OCR está disponível neste computador (a mesma sonda da caixa do envio,
+              # ``ocr_de_imagens``); sem ele, a imagem só é guardada, como antes. ``false`` explícito desliga. Roda na extração, no trabalhador
+              # isolado (SEG-01), como o do PDF, sem chamada de modelo.
+              'ocr_imagens': data['ocr_imagens'] if 'ocr_imagens' in data else ocr_de_imagens()['disponivel']}
     if fila is None:
         with tempfile.TemporaryDirectory(prefix='envio_documental_') as folder:
             recibo = cadastrar(root, case, gravar(folder), **opcoes)

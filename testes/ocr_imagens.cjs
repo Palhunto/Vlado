@@ -1,6 +1,6 @@
 'use strict';
-// OCR das imagens avulsas no envio (PROD-06; interface/documentos.js, envio.js; contrato do Prumo, CONTRATO_PRODUTO_ONDA4): a caixa "Ler o texto das imagens (OCR)", desmarcada por padrão, com o
-// aviso do próprio OCR embaixo; desligada e com o motivo quando o inventário diz ocr_imagens.disponivel: false; o envio leva `ocr_imagens` como booleano estrito (e só se o servidor anunciou
+// OCR das imagens avulsas no envio (PROD-06; interface/documentos.js, envio.js; contrato do Prumo, CONTRATO_PRODUTO_ONDA4): a caixa "Ler o texto das imagens (OCR)", marcada por padrão quando o OCR
+// existe (decisão do Maestro, 18/12), com o aviso do próprio OCR embaixo; desligada e com o motivo quando o inventário diz ocr_imagens.disponivel: false; o envio leva `ocr_imagens` como booleano estrito (e só se o servidor anunciou
 // o campo); o recibo diz o que o OCR fez ("2 imagens lidas, 1 sem texto, 1 pendente (sem Tesseract)"). Servidor simulado pelo contrato. DOM sintético.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -34,10 +34,10 @@ const caixa = mesa => mesa.$('documentos-ocr-caixa');
 const marcar = (mesa, v) => { caixa(mesa).checked = v; caixa(mesa).dispatchEvent(new Evento('change', {bubbles: true})); };
 const manifesto = p => JSON.parse(Buffer.from(p.corpo.partes[0]).toString('utf8'));
 
-test('a caixa "Ler o texto das imagens (OCR)" vem desmarcada, com o aviso do próprio OCR embaixo e ligada ao texto por aria-describedby', async () => {
+test('a caixa "Ler o texto das imagens (OCR)" vem marcada quando o OCR existe, com o aviso do próprio OCR embaixo e ligada ao texto por aria-describedby', async () => {
   const mesa = abrir(); await mesa.esperar(14);
   const host = mesa.$('documentos-ocr'); assert.equal(host.hidden, false);
-  assert.equal(caixa(mesa).checked, false, 'desmarcada por padrão'); assert.equal(caixa(mesa).disabled, false);
+  assert.equal(caixa(mesa).checked, true, 'marcada por padrão'); assert.equal(caixa(mesa).disabled, false);
   assert.match(texto(host), /^Ler o texto das imagens \(OCR\)/); assert.match(texto(host), /Texto de reconhecimento automatico \(OCR\), sujeito a erros; conferir no original antes de usar como evidencia\./);
   assert.equal(caixa(mesa).getAttribute('aria-describedby'), 'documentos-ocr-nota');
   assert.deepEqual(mesa.erros, []);
@@ -55,18 +55,18 @@ test('sem Tesseract (disponivel: false) a caixa vem desligada e o motivo aparece
 test('o envio leva ocr_imagens como booleano estrito: true com a caixa marcada, false desmarcada; vale na linha de manifesto do envio em fluxo', async () => {
   const mesa = abrir(); await mesa.esperar(14);
   soltar(mesa); await mesa.esperar(10);
-  assert.strictEqual(manifesto(mesa.pedidos[0]).ocr_imagens, false, 'o padrão é false');
-  marcar(mesa, true); mesa.pedidos[0].responder(200, {}); await mesa.esperar(6);
+  assert.strictEqual(manifesto(mesa.pedidos[0]).ocr_imagens, true, 'o padrão, com o OCR disponível, é true');
+  marcar(mesa, false); mesa.pedidos[0].responder(200, {}); await mesa.esperar(6);
   soltar(mesa); await mesa.esperar(12);
-  const ultimo = mesa.pedidos.at(-1); assert.strictEqual(manifesto(ultimo).ocr_imagens, true); assert.equal(manifesto(ultimo).caso, 'alfa');
+  const ultimo = mesa.pedidos.at(-1); assert.strictEqual(manifesto(ultimo).ocr_imagens, false); assert.equal(manifesto(ultimo).caso, 'alfa');
 });
 
 test('o envio em JSON (sem o envio em fluxo) leva o mesmo booleano em cadastrar', async () => {
   const mesa = abrir({fluxo: false}); await mesa.esperar(14); mesa.avaliar('window.encodeFile = async f => ({nome: f.name, base64: "AAAA"});');
-  marcar(mesa, true); soltar(mesa); await mesa.esperar(14);
-  const cad = mesa.chamadas.find(c => c.operacao === 'cadastrar'); assert.ok(cad, 'cadastrar foi chamado'); assert.strictEqual(cad.dados.ocr_imagens, true);
-  const sem = abrir({fluxo: false}); await sem.esperar(14); sem.avaliar('window.encodeFile = async f => ({nome: f.name, base64: "AAAA"});'); soltar(sem); await sem.esperar(14);
-  assert.strictEqual(sem.chamadas.find(c => c.operacao === 'cadastrar').dados.ocr_imagens, false);
+  soltar(mesa); await mesa.esperar(14);
+  const cad = mesa.chamadas.find(c => c.operacao === 'cadastrar'); assert.ok(cad, 'cadastrar foi chamado'); assert.strictEqual(cad.dados.ocr_imagens, true, 'o padrão');
+  const sem = abrir({fluxo: false}); await sem.esperar(14); sem.avaliar('window.encodeFile = async f => ({nome: f.name, base64: "AAAA"});'); marcar(sem, false); soltar(sem); await sem.esperar(14);
+  assert.strictEqual(sem.chamadas.find(c => c.operacao === 'cadastrar').dados.ocr_imagens, false, 'desmarcada');
 });
 
 test('servidor sem o campo (o inventário não traz ocr_imagens): a caixa não aparece e nada é enviado, para um servidor mais antigo não recusar o campo desconhecido', async () => {
@@ -76,11 +76,11 @@ test('servidor sem o campo (o inventário não traz ocr_imagens): a caixa não a
   assert.equal('ocr_imagens' in manifesto(mesa.pedidos[0]), false);
 });
 
-test('a caixa marcada não grava nada: trocar de apuração a desmarca', async () => {
+test('desmarcar não grava nada: trocar de apuração volta ao padrão (marcada)', async () => {
   const mesa = abrir(); await mesa.esperar(14);
-  marcar(mesa, true); assert.equal(mesa.janela.Documentos.ocr.valor(), true);
+  marcar(mesa, false); assert.equal(mesa.janela.Documentos.ocr.valor(), false);
   mesa.janela.Documentos.ocr.definir(inventario({disponivel: true, motivo: null, aviso: AVISO}), 'beta');
-  assert.equal(caixa(mesa).checked, false); assert.equal(mesa.janela.Documentos.ocr.valor(), false);
+  assert.equal(caixa(mesa).checked, true); assert.equal(mesa.janela.Documentos.ocr.valor(), true);
 });
 
 test('o recibo diz o que o OCR fez com as imagens, sem esconder o que ficou sem ler', async () => {
