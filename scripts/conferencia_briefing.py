@@ -128,8 +128,8 @@ def _multiplicador(mark, texto):
 
 def valores(texto, idioma=None):
     """[(chave, bruto, posição)] dos números, datas e valores, comparáveis entre formatos ("8,75 milhões" e
-    "8.750.000,00" têm a mesma chave; "2024" casa com qualquer data de 2024). ``idioma`` 'en': os números pela
-    convenção do inglês (comparador.VALOR_EN)."""
+    "8.750.000,00" têm a mesma chave; "2024" casa com qualquer data de 2024). ``idioma`` 'en': números e datas pela
+    convenção do inglês (comparador.marcas)."""
     result = []
     for mark in comparador.marcas(texto, idioma):
         if mark['tipo'] == 'data':
@@ -243,8 +243,9 @@ def conferir(texto, data, evidence_refs, pergunta='', decisao_colegiada=None, id
     """{'recusas': [...], 'alertas': [...]} do briefing ``texto`` contra os achados de ``data`` (a revisão que a
     síntese vai publicar, já com os destinos); ``evidence_refs`` liga cada E-ID à referência que o modelo cita.
     ``decisao_colegiada`` é o que a síntese declarou (MESA.md 1.4.0 ou depois; None antes): com "nao_ha", vale a R12.
-    ``idioma``: o da pergunta, gravado na rodada (idioma.py). Com 'en', o número do briefing é lido pela convenção do
-    inglês, e o da pergunta, dos achados e dos trechos pelas duas (_conhecidos); com 'pt' ou None, como sempre."""
+    ``idioma``: o da pergunta, gravado na rodada (idioma.py). Com 'en', o número e a data do briefing são lidos pela
+    convenção do inglês, e os da pergunta, dos achados e dos trechos pelas duas (_conhecidos); com 'pt' ou None, como
+    sempre."""
     from registros_achados import secao_fora_do_briefing
     versoes = {(c['id'], v['versao']): v for c in data['achados'] for v in c['versoes']}
     atuais = {c['id']: c['versoes'][-1]['versao'] for c in data['achados']}

@@ -273,6 +273,72 @@ class NumerosEmInglesTest(unittest.TestCase):
                          ['numero_fora_do_achado'])
 
 
+class DatasEmInglesTest(unittest.TestCase):
+    """As datas pela convenção do idioma gravado na rodada: em inglês, M/D/AAAA, M/D/AA e o mês por extenso, e a data
+    ambígua é mês/dia; em português e sem idioma, como antes. As formas são as dos documentos da campanha em inglês: o
+    período impresso «8/1/2022-8/28/2022» e cartas datadas M/D/AA."""
+
+    def datas(self, texto, lingua=None):
+        return [(m['tipo'], m['normalizado']) for m in comparador.marcas(texto, lingua)
+                if m['tipo'] in comparador.TIPOS_DATA_MARCA]
+
+    def tipos(self, texto, redacao, trecho, lingua=None):
+        dados = {'achados': [{'id': 'A001', 'subquestao': '...', 'versoes': [
+                     {'versao': 1, 'redacao': redacao, 'natureza': 'declaracao_documental', 'limitacoes': '...'}]}],
+                 'evidencias': [{'id': 'E001', 'trecho': trecho, 'localizador': {'tipo': 'linhas', 'descricao': ''}}],
+                 'vinculos': [{'achado_id': 'A001', 'versao': 1, 'evidencia_id': 'E001', 'papel': 'suporte'}],
+                 'destinos': []}
+        return [r['tipo'] for r in cb.conferir(texto, dados, {'E001': 'R1'}, idioma=lingua)['recusas']]
+
+    def test_o_periodo_impresso_na_campanha(self):
+        self.assertEqual(self.datas('Period: 8/1/2022-8/28/2022', 'en'), [('data', '2022-08-01'), ('data', '2022-08-28')])
+        for lingua in (None, 'pt'):  # as before: day first, and the second date does not exist
+            self.assertEqual(self.datas('Period: 8/1/2022-8/28/2022', lingua),
+                             [('data', '2022-01-08'), ('data_invalida', '8/28/2022')])
+
+    def test_carta_datada_com_dois_algarismos_no_ano(self):
+        self.assertEqual(self.datas('Letter dated 8/15/22.', 'en'), [('data', '2022-08-15')])
+        self.assertEqual(self.datas('Due 1/5/29.', 'en'), [('data', '2029-01-05')])
+        self.assertEqual(self.datas('Memo of 8/2/56.', 'en'), [('data', '1956-08-02')])  # from 30 on, the 1900s
+        for lingua in (None, 'pt'):
+            self.assertEqual(self.datas('Letter dated 8/15/22.', lingua), [])  # as before: not a date
+
+    def test_mes_por_extenso_e_abreviado(self):
+        for texto in ('March 3, 2025', 'Mar. 3, 2025', '3 March 2025', 'March 3rd, 2025', 'the 3rd of March 2025',
+                      'MARCH 3, 2025'):
+            self.assertEqual(self.datas(texto, 'en'), [('data', '2025-03-03')], texto)
+            self.assertEqual(self.datas(texto), [], texto)
+        self.assertEqual(self.datas('Sept. 30, 2022 and Sep 30, 2022', 'en'), [('data', '2022-09-30')] * 2)
+        self.assertEqual(self.datas('In March 2025 and Mar. 2025.', 'en'), [('data', '2025-03')] * 2)
+        # Known limit: the rule is lexical, and a lowercase "may" before a year is read as the month.
+        self.assertEqual(self.datas('may 2025', 'en'), [('data', '2025-05')])
+
+    def test_a_ambigua_em_ingles_e_mes_dia(self):
+        self.assertEqual(self.datas('03/04/2025', 'en'), [('data', '2025-03-04')])
+        for lingua in (None, 'pt'):
+            self.assertEqual(self.datas('03/04/2025', lingua), [('data', '2025-04-03')])
+
+    def test_formas_iso_e_portuguesas_continuam_valendo_em_ingles(self):
+        for texto, esperada in (('3 de março de 2025', '2025-03-03'), ('2025-03-03', '2025-03-03'),
+                                ('3.4.2025', '2025-04-03'), ('março de 2025', '2025-03'), ('em 03/2025', '2025-03')):
+            self.assertEqual(self.datas(texto, 'en'), [('data', esperada)], texto)
+            self.assertEqual(self.datas(texto, 'en'), self.datas(texto), texto)
+        self.assertEqual(self.datas('Ofício 12/2021', 'en'), [])  # an act's number, not a date
+
+    def test_briefing_em_ingles_contra_as_datas_da_campanha(self):
+        periodo = ('The inspection period was 8/1/2022-8/28/2022.', 'Inspection period: 8/1/2022-8/28/2022')
+        texto = '[A001@v1] The inspection ran from August 1, 2022 to August 28, 2022. [fonte:R1]'
+        self.assertEqual(self.tipos(texto, *periodo, 'en'), [])
+        self.assertEqual(self.tipos(texto, *periodo), ['numero_fora_do_achado'])  # before: "28" read as a loose number
+        carta = ('The letter is dated 8/15/22.', 'Dated 8/15/22')
+        self.assertEqual(self.tipos('[A001@v1] The letter is dated August 15, 2022. [fonte:R1]', *carta, 'en'), [])
+        self.assertEqual(self.tipos('[A001@v1] The letter is dated August 15, 2022. [fonte:R1]', *carta),
+                         ['numero_fora_do_achado'])
+        # A date the finding does not have is still refused in English.
+        self.assertEqual(self.tipos('[A001@v1] The letter is dated August 16, 2022. [fonte:R1]', *carta, 'en'),
+                         ['numero_fora_do_achado'])
+
+
 class PerguntaEmPortuguesTest(unittest.TestCase):
     """A pergunta em português segue como antes: nenhuma linha a mais nos turnos."""
 
