@@ -38,7 +38,7 @@ LIMITE_RAZAO_COMPRESSAO = 200
 LIMITE_CELULAS = 1_000_000
 
 EXTENSOES_MACRO = {'.docm', '.xlsm', '.dotm', '.xltm', '.xlam'}
-EXTENSOES = {'.docx': 'docx', '.xlsx': 'xlsx', '.csv': 'csv'}  # csv: extrair_csv (csv-teto, item 2)
+EXTENSOES = {'.docx': 'docx', '.xlsx': 'xlsx', '.csv': 'csv', '.tsv': 'csv', '.tab': 'csv'}  # csv: extrair_csv (csv-teto)
 ASSINATURA_OLE = b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'
 
 REL_HEADER = 'header'
@@ -777,6 +777,8 @@ def extrair_office(source: Path, identifier: str, target: Path, *,
                       f'T L C = tabela, linha e coluna da grade; paragrafos dentro da celula unidos por "{SEPARADOR_PARAGRAFOS_CELULA.strip()}".')
     elif formato == 'csv':
         header.append(f'Delimitador: {lido["delimitador"]!r}')
+        header.append(f'Codificacao: {lido["codificacao"]}')
+        result['codificacao'] = lido['codificacao']
         header.append('Localizadores: L = registro do CSV contando o cabecalho como L1 (a linha do arquivo, quando nenhum '
                       'valor tem quebra de linha); C = coluna, com o nome do cabecalho entre parenteses. Uma linha por celula '
                       'nao vazia; valores como gravados, sem conversao; quebra de linha dentro de um valor como " ⏎ ".')

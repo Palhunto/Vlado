@@ -3030,12 +3030,22 @@ class Conversas:
             if type(start) is not int or start < 1:
                 raise ValueError('Linha inicial inválida.')
             if action == 'texto':
-                if path.suffix.lower() not in ('.txt', '.md', '.csv', '.tsv'):
+                if path.suffix.lower() not in ('.txt', '.md', '.csv', '.tsv', '.tab'):
                     raise ValueError('Use busca e contexto nos derivados; formato sem leitura textual direta.')
                 limite = args.get('limite', LINHAS_DO_TEXTO)
                 if type(limite) is not int or not 1 <= limite <= LINHAS_DO_TEXTO:
                     raise ValueError(f'Limite de linhas inválido na ação texto: use de 1 a {LINHAS_DO_TEXTO}.')
-                result = fatiar_linhas(path.read_text(encoding='utf-8-sig').splitlines(), start, limite)
+                bruto = path.read_bytes()
+                try:
+                    conteudo, codificacao = bruto.decode('utf-8-sig'), None
+                except UnicodeDecodeError:
+                    if path.suffix.lower() not in ('.csv', '.tsv', '.tab'):
+                        raise
+                    # Open data tables in Brazil come in Windows-1252 (the cadastro reads them so too, extrair_csv).
+                    conteudo, codificacao = bruto.decode('cp1252'), 'windows-1252'
+                result = fatiar_linhas(conteudo.splitlines(), start, limite)
+                if codificacao:
+                    result['codificacao'] = codificacao
                 excerpt, locator = result['texto'], result['localizador']
             else:
                 if path.suffix.lower() == '.pdf':

@@ -12,8 +12,11 @@ da coluna ou pelo valor.
 - Os valores vão como gravados, sem conversão de número, data ou moeda; a quebra de linha dentro de um valor vira « ⏎ ».
 - A primeira linha é sempre tomada como cabeçalho: não há como saber com certeza se é, e a cópia diz isso.
 - Tetos: os do XLSX (LIMITE_CELULAS células preenchidas; LIMITE_DESCOMPACTADO_MEMBRO bytes, o de uma aba do XLSX).
-- Só UTF-8 (com ou sem BOM). Outra codificação, byte nulo, aspas sem fecho ou campo maior que o limite do módulo csv recusam a
-  extração (``Recusa``): o original fica preservado e a extração pendente, como hoje.
+- UTF-8 (com ou sem BOM); se não for UTF-8 válido, Windows-1252 (cp1252, que cobre o Latin-1 imprimível: os dados abertos
+  brasileiros vêm assim, separados por «;»), com a codificação no derivado e no resultado (``codificacao``) e um aviso «lido
+  como Windows-1252». Nenhuma das duas (um byte que o cp1252 não define), byte nulo, aspas sem fecho ou campo maior que o
+  limite do módulo csv recusam a extração (``Recusa``): o original fica preservado e a extração pendente, como hoje.
+- TSV (.tsv e .tab) pelo mesmo caminho, com o delimitador tabulação, sem detecção.
 """
 import csv
 import io
@@ -23,6 +26,7 @@ from extrair_office import LIMITE_CELULAS, LIMITE_DESCOMPACTADO_MEMBRO, Recusa
 
 VERSAO_EXTRATOR_CSV = '1'
 DELIMITADORES = ',;\t|'
+TABULADOS = ('.tsv', '.tab')  # tab-separated: the delimiter is the tab, not detected
 AMOSTRA = 64 * 1024
 LIMITE_NOME_COLUNA = 120
 
@@ -61,12 +65,20 @@ def ler_csv(source: Path, *, limite_total=None, limite_membro=None) -> dict:
     dados = Path(source).read_bytes()
     if b'\x00' in dados:
         raise Recusa('mal_formado', 'CSV com byte nulo; não parece texto.')
+    avisos = []
     try:
-        texto = dados.decode('utf-8-sig')
-    except UnicodeDecodeError as exc:
-        raise Recusa('codificacao', f'CSV fora de UTF-8 (byte inválido na posição {exc.start}); '
-                                    'salve o arquivo em UTF-8 e envie de novo.') from None
-    delimitador, aspas = _dialeto(texto[:AMOSTRA])
+        texto, codificacao = dados.decode('utf-8-sig'), 'utf-8'
+    except UnicodeDecodeError:
+        try:
+            texto, codificacao = dados.decode('cp1252'), 'windows-1252'
+        except UnicodeDecodeError as exc:
+            raise Recusa('codificacao', f'CSV nem em UTF-8 nem em Windows-1252 (byte {dados[exc.start]:#04x} na posição '
+                                        f'{exc.start}); salve o arquivo em UTF-8 e envie de novo.') from None
+        avisos.append('Arquivo lido como Windows-1252 (não é UTF-8 válido): conferir acentos no original.')
+    if Path(source).suffix.lower() in TABULADOS:
+        delimitador, aspas = '\t', '"'
+    else:
+        delimitador, aspas = _dialeto(texto[:AMOSTRA])
     leitor = csv.reader(io.StringIO(texto, newline=''), delimiter=delimitador, quotechar=aspas, strict=True)
     secoes, nomes, celulas, registros, vazios, multilinha = [], [], 0, 0, 0, False
     try:
@@ -91,9 +103,9 @@ def ler_csv(source: Path, *, limite_total=None, limite_membro=None) -> dict:
             secoes.append((f'linha {numero}', linhas))
     except csv.Error as exc:
         raise Recusa('mal_formado', f'CSV mal formado perto da linha {leitor.line_num} do arquivo ({exc}).') from None
-    avisos = ['A primeira linha foi tomada como cabeçalho (nomes das colunas).']
+    avisos.append('A primeira linha foi tomada como cabeçalho (nomes das colunas).')
     if multilinha:
         avisos.append('Há valores com quebra de linha dentro de aspas: o número L conta registros do CSV e, a partir do '
                       'primeiro desses valores, deixa de coincidir com a linha do arquivo.')
-    return {'secoes': secoes, 'delimitador': delimitador, 'avisos': avisos, 'falhas': [],
+    return {'secoes': secoes, 'delimitador': delimitador, 'codificacao': codificacao, 'avisos': avisos, 'falhas': [],
             'contagens': {'registros': registros, 'registros_vazios': vazios, 'colunas': len(nomes), 'celulas': celulas}}

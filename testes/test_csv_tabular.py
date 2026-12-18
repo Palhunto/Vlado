@@ -77,7 +77,7 @@ class ExtrairCsvTest(unittest.TestCase):
 
     def test_mal_formado_fica_pendente_sem_copia(self):
         casos = {'aspas sem fecho': ('a,b\n1,"aberta\n', 'mal_formado'),
-                 'fora de UTF-8': ('nome,cidade\nJoão,São Paulo\n'.encode('latin-1'), 'codificacao'),
+                 'nem UTF-8 nem Windows-1252': (b'nome,cidade\nJo\x81o,S\x8fo Paulo\n', 'codificacao'),
                  'byte nulo': (b'a,b\n1,\x002\n', 'mal_formado')}
         for nome, (conteudo, motivo) in casos.items():
             with self.subTest(nome):
@@ -85,6 +85,31 @@ class ExtrairCsvTest(unittest.TestCase):
                 self.assertEqual((resultado['estado'], resultado['recusa'], texto), ('erro', motivo, None))
                 self.assertIn('original fica preservado', resultado['mensagem'])
                 self.assertTrue(origem.exists())
+
+    def test_windows_1252_com_ponto_e_virgula(self):
+        # Como os dados abertos brasileiros: Windows-1252, «;», vírgula decimal e acentos (dados sintéticos).
+        conteudo = ('ÓRGÃO SUPERIOR;MUNICÍPIO;VALOR LÍQUIDO (R$)\n'
+                    'Ministério Sintético;São João;"1.234,56"\n'
+                    'Secretaria Fictícia;Açaí do Norte;"9,00"\n').encode('cp1252')
+        resultado, texto, _ = self.extrair(conteudo)
+        self.assertEqual((resultado['estado'], resultado['codificacao']), ('extraido', 'windows-1252'))
+        self.assertIn('Codificacao: windows-1252', texto)
+        self.assertIn("Delimitador: ';'", texto)
+        self.assertIn('[L0002 C002 (MUNICÍPIO)] São João', texto)
+        self.assertIn('[L0003 C003 (VALOR LÍQUIDO (R$))] 9,00', texto)
+        self.assertTrue(any('lido como Windows-1252' in a for a in resultado['avisos']))
+        utf8, texto_utf8, _ = self.extrair('a;b\nç;1\n')
+        self.assertEqual(utf8['codificacao'], 'utf-8')
+        self.assertFalse(any('Windows-1252' in a for a in utf8['avisos']))
+
+    def test_tsv_e_tab_com_tabulacao(self):
+        for sufixo in ('.tsv', '.tab'):
+            with self.subTest(sufixo):
+                # Vírgula e ponto e vírgula dentro dos valores: o delimitador é a tabulação, sem detecção.
+                resultado, texto, _ = self.extrair('nome\tobs\nalfa\tum, dois; três\n', 'tabela' + sufixo)
+                self.assertEqual((resultado['estado'], resultado['formato']), ('extraido', 'csv'))
+                self.assertIn("Delimitador: '\\t'", texto)
+                self.assertIn('[L0002 C002 (obs)] um, dois; três', texto)
 
     def test_teto_de_bytes(self):
         resultado, texto, _ = self.extrair(csv_sintetico(10, 20))
@@ -137,6 +162,22 @@ class CsvNoAcervoTest(unittest.TestCase):
         # A ação texto segue lendo o original, linha por linha do arquivo.
         texto = self.tool(identificador, 'texto', documento=documento['id'], inicio=180, limite=1)
         self.assertIn('1583975214.00', texto['texto'])
+
+    def test_windows_1252_pela_conversa(self):
+        pasta = self.root / 'recebidos_cp1252'
+        pasta.mkdir()
+        (pasta / 'despesas.csv').write_bytes('ÓRGÃO;VALOR\nMinistério Sintético;"1.234,56"\n'.encode('cp1252'))
+        (pasta / 'tabela.tab').write_text('nome\tvalor\nbeta\t7\n', encoding='utf-8')
+        recibo = cadastro.cadastrar(self.root, 'alpha', [pasta / 'despesas.csv', pasta / 'tabela.tab'], natureza='sinteticos')
+        por_nome = {i['nome_recebido']: i for i in recibo['arquivos']}
+        self.assertEqual(por_nome['despesas.csv']['extracao_office']['codificacao'], 'windows-1252')
+        self.assertEqual(por_nome['tabela.tab']['extracao_office']['estado'], 'extraido')
+        documento = por_nome['despesas.csv']['documento_id']
+        identificador = self.start()
+        hit = self.tool(identificador, 'buscar', consulta='Ministério', documentos=[documento])['resultados'][0]
+        self.assertIn('L0002 C001 (ÓRGÃO)', hit['localizadores_com_termo'])
+        texto = self.tool(identificador, 'texto', documento=documento)
+        self.assertEqual((texto['codificacao'], texto['texto'].splitlines()[1]), ('windows-1252', 'Ministério Sintético;"1.234,56"'))
 
     def test_csv_cadastrado_antes_ganha_a_copia_so_ao_ser_reenviado(self):
         _, documento = self.cadastrar()
