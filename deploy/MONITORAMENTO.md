@@ -442,6 +442,12 @@ confiáveis que a Mesa recebe **sempre começa por ela**: a rede só tem o Caddy
   a conversa; a lista não a abre, mas já a mostra interrompida. Aberta, o estado passa a `"interrompido"`, com
   `"causa": "reinicio"`. Não edite esse arquivo nem a cópia `.fecho.json` ao lado dele: a retomada o reescreve, e a cópia
   de fecho é o que a Mesa lê depois de uma queda de energia. Depois de um reinício não há nada a limpar.
+- **Chamada no ar na hora da queda (limitação conhecida):** a Mesa só registra o uso de uma chamada à IA quando a
+  resposta chega. Se o processo morre com uma chamada em curso, essa chamada não entra no gasto do mês, no da conta, no da
+  conversa nem num `api_uso_*.json`, e o provedor pode cobrá-la mesmo assim (o painel dele a vê). É no máximo uma
+  chamada por pergunta em andamento na hora da queda, porque as chamadas de uma pergunta vão uma de cada vez. Ao comparar
+  o gasto da Mesa com o painel do provedor, uma diferença pequena depois de um reinício vem daí. Ideia para depois do
+  lançamento: reservar o custo estimado antes da chamada e acertá-lo quando o uso chegar.
 
 ## Teto de gasto no painel do provedor (o terceiro nível)
 
