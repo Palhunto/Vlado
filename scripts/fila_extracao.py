@@ -1309,9 +1309,14 @@ class Fila:
             else:
                 # Same as the command line: an exception (not an extraction outcome) aborts the batch.
                 arquivo.update(estado='falha', motivo=ERRO_EXTRACAO)
-                self._terminar(reg, 'falha', motivo=f'Lote não cadastrado: falha inesperada ao ler {arquivo["nome"]}. '
-                                                    'Nenhum arquivo deste lote foi confirmado; o detalhe está no '
-                                                    'registro do servidor. Envie os arquivos de novo.')
+                # The file by its place in the batch, never by its name (N1 of the Tranca on 1be23aed, P56): the batch keeps
+                # its reason for 24 h, and the protected-source swap of the queue (interface_pesquisa._fila_sem_protegidos)
+                # puts the label only in the file's own entry; the resend of a protected document under another name is
+                # in no receipt, so no other swap knows that name.
+                self._terminar(reg, 'falha', motivo=f'Lote não cadastrado: falha inesperada ao ler o arquivo {indice + 1} '
+                                                    f'de {len(reg["estado"]["arquivos"])}. Nenhum arquivo deste lote foi '
+                                                    'confirmado; o detalhe está no registro do servidor. Envie os '
+                                                    'arquivos de novo.')
 
     def _do_privado(self, reg, indice, privado) -> bool:
         """The working copy a read of the local mode made in its private folder goes into the batch (only while the task

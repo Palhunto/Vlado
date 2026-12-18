@@ -93,7 +93,7 @@ class RepetidoNaFilaTest(Base):
             segundo = self.fila.receber('alpha', gravador(('relatorio.pdf', conteudo)), natureza='sinteticos')
             self.assertEqual(self.publico(segundo)['arquivos'][0]['repetido']['lote'], primeiro)
             liberar.set()
-            with self.assertRaisesRegex(ValueError, 'falha inesperada ao ler relatorio.pdf'):
+            with self.assertRaisesRegex(ValueError, r'falha inesperada ao ler o arquivo 1 de 1\. '):
                 self.fila.aguardar(primeiro, 60)
             r2 = self.fila.aguardar(segundo, 60)
         self.assertEqual(chamadas, [primeiro, primeiro, segundo])  # read only after the first upload failed

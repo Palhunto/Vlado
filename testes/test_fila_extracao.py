@@ -475,7 +475,7 @@ class FilaLocalTest(Base):
             lote = fila.receber('alpha', gravador(('a.pdf', pdf(self.arquivos, 'a.pdf', marca='Texto A')),
                                                   ('b.pdf', pdf(self.arquivos, 'b.pdf', marca='B'))), natureza='sinteticos')
             self.assertTrue(dentro.wait(20))
-            with self.assertRaisesRegex(ValueError, 'falha inesperada ao ler b.pdf'):
+            with self.assertRaisesRegex(ValueError, r'falha inesperada ao ler o arquivo 2 de 2\. '):
                 fila.aguardar(lote, 30)
             pasta = fila_extracao.pasta_fila(self.root) / lote
             # The queue cleans the batch's parts after its final state (_terminar): wait for both, then remove the
