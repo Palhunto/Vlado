@@ -1,5 +1,5 @@
 {
-  "versao": "1.7.1",
+  "versao": "1.7.2",
   "modulos": [
     {
       "arquivo": "prompts/00_REGRAS.md",
@@ -7,7 +7,7 @@
     },
     {
       "arquivo": "prompts/01_DESCREVER_CORPUS.md",
-      "sha256": "4928944f6de033c8fd3b5e924645b6ddabbdf26c78d3cad6b3d14b40cfbe324f"
+      "sha256": "df02754e9cbe7756c9dc003ea4d74abd31b88c828679eaa1f29faa0c53ef40af"
     },
     {
       "arquivo": "prompts/02_PLANEJAR.md",
@@ -32,7 +32,7 @@
   ],
   "fluxo_completo": {
     "arquivo": "prompts/FLUXO_COMPLETO.md",
-    "sha256": "cf8be9a70fb8401d369129b1ef6d2956177c6d9b8e58633e7481640a086a28ab"
+    "sha256": "de4f7b85ac201e57e64f2bf0249d5ed4a4d7d4858589bc2962f6e783197a6207"
   },
   "mesa": {
     "arquivo": "prompts/MESA.md",

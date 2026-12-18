@@ -1,7 +1,7 @@
 """PROD-06: o OCR de imagem avulsa pela Mesa.
 
-A pessoa marca "ler o texto das imagens" no envio (``ocr_imagens``, booleano estrito, no pedido e na linha de manifesto do envio em fluxo); o OCR roda na
-extração, no trabalhador isolado, só a pedido. O inventário traz a sonda "o OCR está disponível neste computador?" para a caixa vir desligada e com
+A caixa "ler o texto das imagens" do envio (``ocr_imagens``, booleano estrito, no pedido e na linha de manifesto do envio em fluxo); o OCR roda na
+extração, no trabalhador isolado. Sem o campo, roda quando o OCR está disponível neste computador (decisão do Maestro, 18/12); ``false`` desliga. O inventário traz a sonda "o OCR está disponível neste computador?" para a caixa vir desligada e com
 explicação onde ele não há. Sem modelo e sem rede (o motor de OCR é simulado).
 """
 import base64
@@ -32,6 +32,8 @@ def envio(**extra):
     return {'caso': 'alpha', 'novo': False, 'arquivos': [arquivo], 'aviso_sigilo': rotas_documentos.VERSAO_AVISO, **extra}
 
 
+SEM_OCR = {'disponivel': False}
+COM_OCR = {'disponivel': True}
 FALSO = {'motor': 'tesseract', 'versoes': {'tesseract': '5.x (simulado)'}, 'idiomas': 'por+eng', 'texto': 'Placa sintetica\nNumero 42', 'avisos': []}
 
 
@@ -47,12 +49,33 @@ class Base(unittest.TestCase):
 
 
 class EnvioComOcrTest(Base):
-    def test_sem_a_marca_a_imagem_entra_sem_ocr(self):
-        with patch('ocr.reconhecer_imagem') as motor:
+    def test_sem_o_campo_e_sem_ocr_neste_computador_a_imagem_entra_sem_ocr_como_antes(self):
+        with patch('rotas_documentos.ocr_de_imagens', return_value=SEM_OCR), patch('ocr.reconhecer_imagem') as motor:
             recibo = rotas_documentos.receber_documentos(self.root, envio())
         motor.assert_not_called()
         self.assertNotIn('ocr_imagem', self.documentos()['placa.png'])
         self.assertEqual((recibo['ocr_imagens_resumo']['solicitado'], recibo['ocr_imagens_resumo']['sem_ocr']), (False, 1))
+
+    def test_sem_o_campo_e_com_ocr_neste_computador_o_ocr_roda_e_marca_a_origem(self):
+        with patch('rotas_documentos.ocr_de_imagens', return_value=COM_OCR), patch('ocr.reconhecer_imagem', return_value=FALSO) as motor:
+            recibo = rotas_documentos.receber_documentos(self.root, envio())
+        motor.assert_called_once()
+        doc = self.documentos()['placa.png']
+        self.assertEqual((doc['ocr_imagem']['estado'], doc['ocr_imagem']['origem'], doc['ocr_imagem']['motor']), ('extraido', 'ocr', 'tesseract'))
+        self.assertEqual((doc['derivados'][0]['tipo'], doc['derivados'][0]['origem']), ('texto_ocr_imagem', 'ocr'))
+        resumo = recibo['ocr_imagens_resumo']
+        self.assertEqual((resumo['solicitado'], resumo['extraido'], resumo['decisao']), (True, 1, 'padrao'))
+        # R1 da Coruja: o registro não diz que alguém pediu quando ninguém pediu (manifesto e cópia de trabalho)
+        self.assertNotIn('pedido', doc['ocr_imagem']['metodo'])
+        self.assertNotIn('pedido', (self.root / doc['derivados'][0]['arquivo']).read_text(encoding='utf-8'))
+
+    def test_false_desliga_mesmo_com_ocr_neste_computador(self):
+        with patch('rotas_documentos.ocr_de_imagens', return_value=COM_OCR), patch('ocr.reconhecer_imagem') as motor:
+            recibo = rotas_documentos.receber_documentos(self.root, envio(ocr_imagens=False))
+        motor.assert_not_called()
+        self.assertNotIn('ocr_imagem', self.documentos()['placa.png'])
+        self.assertEqual(recibo['ocr_imagens_resumo']['solicitado'], False)
+        self.assertNotIn('decisao', recibo['ocr_imagens_resumo'])
 
     def test_com_a_marca_o_ocr_roda_marca_a_origem_e_o_recibo_diz_o_resultado_e_o_aviso(self):
         with patch('ocr.reconhecer_imagem', return_value=FALSO) as motor:
@@ -62,7 +85,7 @@ class EnvioComOcrTest(Base):
         self.assertEqual((doc['ocr_imagem']['estado'], doc['ocr_imagem']['origem']), ('extraido', 'ocr'))
         self.assertEqual(doc['derivados'][0]['tipo'], 'texto_ocr_imagem')
         resumo = recibo['ocr_imagens_resumo']
-        self.assertEqual((resumo['solicitado'], resumo['extraido'], resumo['pendente']), (True, 1, 0))
+        self.assertEqual((resumo['solicitado'], resumo['extraido'], resumo['pendente'], resumo['decisao']), (True, 1, 0, 'pedido'))
         self.assertIn('conferir no original', resumo['aviso'])
 
     def test_sem_tesseract_a_imagem_entra_pendente_com_mensagem_e_o_original_fica(self):
@@ -88,9 +111,12 @@ class EnvioComOcrTest(Base):
         fila.aguardar.return_value = {'estado': 'publicado'}
         rotas_documentos.receber_documentos(self.root, envio(ocr_imagens=True), fila=fila)
         self.assertIs(fila.receber.call_args.kwargs['ocr_imagens'], True)
-        fila.reset_mock()
-        rotas_documentos.receber_documentos(self.root, envio(), fila=fila)
-        self.assertIs(fila.receber.call_args.kwargs['ocr_imagens'], False, 'desligado por padrão')
+        for sonda, esperado in ((SEM_OCR, False), (COM_OCR, True)):
+            fila.reset_mock()
+            with patch('rotas_documentos.ocr_de_imagens', return_value=sonda):
+                rotas_documentos.receber_documentos(self.root, envio(), fila=fila)
+            self.assertIs(fila.receber.call_args.kwargs['ocr_imagens'], esperado, 'sem o campo: o OCR roda onde está disponível')
+            self.assertIs(fila.receber.call_args.kwargs['ocr_imagens_por_padrao'], True)
 
     def test_a_marca_vale_tambem_na_linha_de_manifesto_do_envio_em_fluxo(self):
         corpo = envio(ocr_imagens=True)

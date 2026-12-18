@@ -1,8 +1,9 @@
 """Register each explicitly supplied batch before a question; never start a round.
 
 PDFs, DOCX and XLSX get a located working copy (derivative) recorded with hash, origin
-and method in the manifest. Standalone images get OCR only with the explicit
-`--ocr-imagens` option (off by default). No model calls, no network.
+and method in the manifest. Standalone images get local OCR (Tesseract) by default when
+OCR is available on this computer; `--sem-ocr-imagens` turns it off and `--ocr-imagens`
+asks for it anyway (pending without Tesseract). No model calls, no network.
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ import re
 import shutil
 import sys
 import tempfile
+import unicodedata
 import uuid
 
 from comum import ROOT, arquivos_do_corpus, dentro, escrever_json, ler_json, sem_caminho, sha256, pasta_preparacao
@@ -95,15 +97,16 @@ def validar_pedido(caso, natureza, sources, novo, modo_fontes, dominio_permitido
 
 
 def cadastrar(root, caso, sources, *, titulo=None, natureza='nao_informada', novo=False, ocr_imagens=False,
-              modo_fontes=None, dominio_permitido=None):
-    """Register a batch. `ocr_imagens=True` explicitly asks for local OCR of standalone images.
+              modo_fontes=None, dominio_permitido=None, ocr_imagens_por_padrao=False):
+    """Register a batch. `ocr_imagens=True` asks for local OCR of standalone images. The default of this function stays
+    False; the command line and the Mesa pass ``ocr_imagens_padrao()`` when the batch does not say (on where OCR is available).
 
     `modo_fontes`/`dominio_permitido` are accepted only with `novo=True` (source mode is chosen at creation).
     Extraction and OCR run in this process before the cadastro lock is taken; only the publication
     holds it. The Mesa sends its uploads through ``fila_extracao`` instead (separate processes)."""
     fontes_web = validar_pedido(caso, natureza, sources, novo, modo_fontes, dominio_permitido)
     plano = planejar(root, caso, sources, titulo=titulo, natureza=natureza, novo=novo,
-                     ocr_imagens=bool(ocr_imagens), fontes_web=fontes_web)
+                     ocr_imagens=bool(ocr_imagens), fontes_web=fontes_web, ocr_imagens_por_padrao=ocr_imagens_por_padrao)
     return executar_plano(root, plano)
 
 
@@ -186,12 +189,15 @@ def _resumo_office(offices, processed):
             'falhas': sum(len(i.get('falhas', [])) for i in infos), 'recusados': refused}
 
 
-def _resumo_imagens(images, processed, requested):
+def _resumo_imagens(images, processed, requested, por_padrao=False):
+    """``decisao`` (only when OCR was asked): ``padrao``, the default where OCR is available, or ``pedido``, asked for."""
     infos = [d.get('ocr_imagem') for d in images.values()]
     summary = {'solicitado': requested, 'imagens': len(images), 'processadas_agora': processed,
                **{state: sum(bool(i) and i['estado'] == state for i in infos)
                   for state in ('extraido', 'sem_texto', 'pendente', 'erro')},
                'sem_ocr': sum(not i for i in infos)}
+    if requested:
+        summary['decisao'] = 'padrao' if por_padrao else 'pedido'
     if summary['extraido']:
         summary['aviso'] = ocr.AVISO_OCR_IMAGEM
     return summary
@@ -217,6 +223,45 @@ def _tipo(sufixo):
     return 'texto'
 
 
+# Names a system or a person gives to a copy of a file: "edital (copia)", "edital (1)", "edital - Cópia (2)", "edital copy",
+# "Cópia de edital", "Copy of edital", "edital (another copy)". Only these shapes: "cópia do contrato" is a name, not a copy mark.
+_COPIA = re.compile(r'''(?ix)
+    \(\s*(?:c[oó]pia|copy|another\s+copy|outra\s+c[oó]pia|\d+(?:st|nd|rd|th|ª|a)\s+(?:copy|c[oó]pia))(?:\s*\d+)?\s*\)\s*(?:\(\d{1,2}\))?$
+                                                                         # (copia), (copy 2), (another copy), (outra cópia), (3ª cópia)
+  | \(\s*\d{1,2}\s*\)$                                                   # (1), (12); not (1993) nor (001)
+  | (?:\s+-\s*|\s+|-|_)(?:c[oó]pia|copy)(?:[\s_]*\(?\d{1,2}\)?)?$         # - Cópia, - Copy (2), copy 2, -copia, _copia, _copia_2
+  | ^(?:c[oó]pia\s+de|copy\s+of)\s+                                      # Cópia de edital, Copy of edital
+''')
+
+
+def parece_copia(nome):
+    """Whether a received name looks like the name of a copy (``_COPIA``), by its stem, in NFC (macOS sends accents
+    decomposed)."""
+    return bool(_COPIA.search(unicodedata.normalize('NFC', Path(nome).stem).strip()))
+
+
+def _nomes_preferidos(itens):
+    """For each content (sha256), the item whose name the document takes when the batch brings it more than once: the first
+    one whose name does not look like a copy, among those with the extension of the first; the first one when all do. The
+    receipt keeps one line per file received, with its own name, so no name is lost."""
+    preferido = {}
+    for item in itens:
+        atual = preferido.get(item['sha256'])
+        if atual is None or (item['sufixo'] == atual['sufixo'] and parece_copia(atual['nome']) and not parece_copia(item['nome'])):
+            preferido[item['sha256']] = item
+    return preferido
+
+
+def ocr_imagens_padrao():
+    """Whether standalone images go through OCR when the batch does not say: yes when OCR is available on this computer
+    (``ocr.diagnostico``, the same check as the upload box of the Mesa), no otherwise, so without Tesseract the image is
+    kept with no text, as before. Only looks at the environment."""
+    try:
+        return bool(ocr.diagnostico().get('disponivel'))
+    except Exception:  # noqa: BLE001 - a broken probe never blocks a batch: the image is kept without OCR
+        return False
+
+
 def _radical(stem):
     return ''.join(c if c.isalnum() or c in '-_' else '_' for c in stem)[:80] or 'documento'
 
@@ -234,7 +279,8 @@ def _precisa_extrair(tipo, doc, operacao, ocr_imagens):
         existing = doc.get('extracao_office') if doc else None
         return not (existing and existing['estado'] != 'erro')
     if tipo == 'imagem' and ocr_imagens:
-        # OCR of standalone images only on explicit request; pending/failed attempts may be retried.
+        # OCR of standalone images when the batch asks for it (by default where OCR is available, or explicitly);
+        # pending/failed attempts may be retried.
         existing = doc.get('ocr_imagem') if doc else None
         return not (existing and existing['estado'] not in ('pendente', 'erro'))
     return False
@@ -286,7 +332,7 @@ def _contexto(root, caso, new, title, *, remover_sobra=False):
 
 
 def planejar(root, caso, sources, *, titulo=None, natureza='nao_informada', novo=False,
-             operacao='recepcao_documentos', ocr_imagens=False, fontes_web=None):
+             operacao='recepcao_documentos', ocr_imagens=False, fontes_web=None, ocr_imagens_por_padrao=False):
     """Check a batch and decide what to extract, without the cadastro lock. JSON-serializable.
 
     Same checks and messages as before (formats, limit, case); ``publicar`` repeats them under
@@ -322,6 +368,8 @@ def planejar(root, caso, sources, *, titulo=None, natureza='nao_informada', novo
         raise ValueError(limites.recusa_de_documentos(limite, len(known), novos))
     return {'esquema': 1, 'lote': uuid.uuid4().hex, 'caso': caso, 'novo': bool(novo),
             'titulo': titulo, 'natureza': natureza, 'operacao': operacao, 'ocr_imagens': bool(ocr_imagens),
+            # who decided the OCR of the images: the default where OCR is available, or the person (the receipt says which)
+            'ocr_imagens_por_padrao': bool(ocr_imagens) and bool(ocr_imagens_por_padrao),
             'fontes_web': fontes_web, 'recebido_em_utc': datetime.now(timezone.utc).isoformat(),
             'manifesto_sha256': hashlib.sha256(ctx['manifest_before']).hexdigest() if ctx['manifest_before'] else None,
             'itens': itens}
@@ -446,20 +494,29 @@ def _trazer(origem, destino, ligar):
     shutil.copyfile(origem, destino)
 
 
-def _extracao(item, resultados, trabalho, tipo, sufixo, identifier):
-    """(outcome, derivative text) for a document; the provisional identifier becomes the final one."""
+def _extracao(item, resultados, trabalho, tipo, sufixo, identifier, guardado=None):
+    """(outcome, derivative text) for a document; the provisional identifier becomes the final one, and the name the
+    original was staged with becomes ``guardado``, the name it is stored with: the "Original:" line of the working copy
+    names the file that exists, also when the document takes the name of another file of the batch (and P56 finds it)."""
     if item is None or item['indice'] not in resultados:
         # The manifest changed during the processing (another batch, a reprocessing) in a way
         # the plan did not foresee: register the original and say why its copy is missing.
         return resultado_sem_extracao(tipo, sufixo, 'Extração não executada neste lote: o acervo mudou durante o '
                                       'processamento. O original está preservado; envie o arquivo de novo.'), None
     obtido = resultados[item['indice']]
-    resultado = json.loads(json.dumps(obtido['resultado'], ensure_ascii=False).replace(item['provisorio'], identifier))
+    trocas = [(item['provisorio'], identifier)]
+    if guardado and item.get('copia'):
+        trocas.insert(0, (Path(item['copia']).name, guardado))  # the staged file name first: it contains the provisional id
+    bruto = json.dumps(obtido['resultado'], ensure_ascii=False)
+    for velho, novo in trocas:
+        bruto = bruto.replace(velho, novo)
+    resultado = json.loads(bruto)
     texto = None
     if obtido.get('derivado'):
         # Bytes, not text: the copy keeps exactly the bytes the extractor wrote.
-        texto = (Path(trabalho) / obtido['derivado']).read_bytes().replace(item['provisorio'].encode('ascii'),
-                                                                           identifier.encode('ascii'))
+        texto = (Path(trabalho) / obtido['derivado']).read_bytes()
+        for velho, novo in trocas:
+            texto = texto.replace(velho.encode('utf-8'), novo.encode('utf-8'))
     return resultado, texto
 
 
@@ -522,10 +579,13 @@ def publicar(root, plano, trabalho, resultados, *, ligar=False):
     prefix = f'casos/{caso}/cadastros/{batch}'
     incoming, receipts, fontes = [], [], {}
     pdfs, offices, images = {}, {}, {}
+    # The same content twice in the batch ("edital.docx" and "edital (copia).docx"): the document takes the name that does
+    # not look like a copy, whatever the order, and its receipt line is the one "cadastrado"; the other is "duplicado".
+    preferidos, criados = _nomes_preferidos(plano['itens']), {}
     for item in plano['itens']:
         digest = item['sha256']
         if digest in known:
-            doc, status = known[digest], 'duplicado'
+            doc, status = known[digest], 'cadastrado' if criados.get(digest) == item['indice'] else 'duplicado'
         else:
             if not item.get('copia'):
                 raise ValueError('Lote não cadastrado: o acervo mudou durante o processamento; envie os arquivos de novo.')
@@ -534,13 +594,15 @@ def publicar(root, plano, trabalho, resultados, *, ligar=False):
                 number += 1
             identifier = f'D{number:03d}'
             used.add(identifier)
-            doc = {'id': identifier, 'arquivo': f'{prefix}/originais/{identifier}_{item["radical"]}{item["sufixo"]}',
-                   'sha256': digest, 'bytes': item['bytes'], 'nome_recebido': item['nome'],
+            escolhido = preferidos.get(digest, item)
+            criados[digest] = escolhido['indice']
+            doc = {'id': identifier, 'arquivo': f'{prefix}/originais/{identifier}_{escolhido["radical"]}{item["sufixo"]}',
+                   'sha256': digest, 'bytes': item['bytes'], 'nome_recebido': escolhido['nome'],
                    'origem_informada': None, 'natureza_informada': nature, 'paginas_pdf': None, 'derivados': []}
             incoming.append((item, doc))
             manifest['documentos'].append(doc)
             known[digest] = doc
-            status = 'cadastrado'
+            status = 'cadastrado' if escolhido is item else 'duplicado'
         receipts.append({'nome_recebido': doc.get('nome_recebido', item['nome']) if operacao == 'preparacao_pdfs_cadastrados' else item['nome'],
                          'documento_id': doc['id'], 'sha256': digest,
                          'bytes': item['bytes'], 'estado': status})
@@ -573,7 +635,7 @@ def publicar(root, plano, trabalho, resultados, *, ligar=False):
                 continue
             if reprocess and not _precisa_reprocessar_ocr(existing):
                 por_versao += 1
-            doc['extracao_pdf'], texto = _extracao(fontes.get(identifier), resultados, trabalho, 'pdf', '.pdf', identifier)
+            doc['extracao_pdf'], texto = _extracao(fontes.get(identifier), resultados, trabalho, 'pdf', '.pdf', identifier, Path(doc['arquivo']).name)
             doc['paginas_pdf'] = doc['extracao_pdf']['paginas_pdf']
             if texto is not None:
                 target = work / 'derivados' / f'{identifier}_texto_pdf.md'
@@ -591,7 +653,7 @@ def publicar(root, plano, trabalho, resultados, *, ligar=False):
                 continue
             sufixo = Path(doc['arquivo']).suffix
             kind = formato_office(sufixo)
-            doc['extracao_office'], texto = _extracao(fontes.get(identifier), resultados, trabalho, 'office', sufixo, identifier)
+            doc['extracao_office'], texto = _extracao(fontes.get(identifier), resultados, trabalho, 'office', sufixo, identifier, Path(doc['arquivo']).name)
             if texto is not None:
                 target = work / 'derivados' / f'{identifier}_texto_{kind}.md'
                 _gravar_derivado(target, texto)
@@ -607,7 +669,7 @@ def publicar(root, plano, trabalho, resultados, *, ligar=False):
             existing = doc.get('ocr_imagem')
             if existing and existing['estado'] not in ('pendente', 'erro'):
                 continue
-            doc['ocr_imagem'], texto = _extracao(fontes.get(identifier), resultados, trabalho, 'imagem', '.png', identifier)
+            doc['ocr_imagem'], texto = _extracao(fontes.get(identifier), resultados, trabalho, 'imagem', '.png', identifier, Path(doc['arquivo']).name)
             if texto is not None:
                 target = work / 'derivados' / f'{identifier}_texto_ocr.md'
                 _gravar_derivado(target, texto)
@@ -649,7 +711,7 @@ def publicar(root, plano, trabalho, resultados, *, ligar=False):
                    'duplicados': len(receipts) - len(incoming), 'total_documentos': len(manifest['documentos']),
                    'arquivos': receipts, 'extracao_pdf_resumo': summary,
                    'extracao_office_resumo': _resumo_office(offices, office_processed),
-                   'ocr_imagens_resumo': _resumo_imagens(images, image_processed, ocr_imagens),
+                   'ocr_imagens_resumo': _resumo_imagens(images, image_processed, ocr_imagens, plano.get('ocr_imagens_por_padrao', False)),
                    'estado': 'cadastrado_aguardando_pergunta',
                    **({'aviso_natureza': aviso_natureza} if aviso_natureza else {})}
         escrever_json(work / 'recibo.json', receipt, exclusivo=True)
@@ -704,20 +766,26 @@ def main():
     parser.add_argument('--novo', action='store_true')
     parser.add_argument('--titulo')
     parser.add_argument('--natureza', choices=['publicos', 'sinteticos', 'nao_informada'], default='nao_informada')
-    parser.add_argument('--ocr-imagens', action='store_true',
-                        help='Aplicar OCR local (Tesseract) às imagens avulsas do lote; desligado por padrão. '
-                             'O texto reconhecido precisa ser conferido no original.')
+    imagens = parser.add_mutually_exclusive_group()
+    imagens.add_argument('--ocr-imagens', dest='ocr_imagens', action='store_const', const=True, default=None,
+                         help='Aplicar OCR local (Tesseract) às imagens avulsas do lote mesmo sem o OCR verificado: sem '
+                              'Tesseract, a imagem fica pendente. Por padrão o OCR roda quando está disponível. '
+                              'O texto reconhecido precisa ser conferido no original.')
+    imagens.add_argument('--sem-ocr-imagens', dest='ocr_imagens', action='store_const', const=False,
+                         help='Guardar as imagens avulsas sem OCR.')
     parser.add_argument('--modo-fontes', choices=fontes_web_mod.MODOS, default=None,
                         help='Só com --novo: somente_documental (padrão) ou documentos_web.')
     parser.add_argument('--dominio-permitido', help='Só com --modo-fontes documentos_web: domínio único permitido.')
     args = parser.parse_args()
     if args.preparar_pdfs:
-        if args.novo or args.titulo or args.ocr_imagens:
-            parser.error('--preparar-pdfs é para caso existente, sem --novo, --titulo ou --ocr-imagens.')
+        if args.novo or args.titulo or args.ocr_imagens is not None:
+            parser.error('--preparar-pdfs é para caso existente, sem --novo, --titulo, --ocr-imagens ou --sem-ocr-imagens.')
         result = preparar_pdfs(ROOT, args.caso)
     else:
         result = cadastrar(ROOT, args.caso, [Path(p) for p in args.documentos], titulo=args.titulo,
-                           natureza=args.natureza, novo=args.novo, ocr_imagens=args.ocr_imagens,
+                           natureza=args.natureza, novo=args.novo,
+                           ocr_imagens=ocr_imagens_padrao() if args.ocr_imagens is None else args.ocr_imagens,
+                           ocr_imagens_por_padrao=args.ocr_imagens is None,
                            modo_fontes=args.modo_fontes, dominio_permitido=args.dominio_permitido)
     print(json.dumps(result, ensure_ascii=False, indent=2))
 

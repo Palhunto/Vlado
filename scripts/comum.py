@@ -21,7 +21,7 @@ import weakref
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSAO_PROMPTS = '1.7.1'
+VERSAO_PROMPTS = '1.7.2'
 # prompts/MESA.md: the Mesa's own instruction (T3). Each round chooses it by its frozen manifest
 # (scripts/instrucoes_mesa.py); the chat agent keeps FLUXO_COMPLETO.md, assembled from PARTES only.
 VERSAO_MESA = '1.6.0'
