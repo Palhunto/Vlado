@@ -62,6 +62,21 @@
     return lotes;
   }
 
+  // Arquivo repetido (a fila diz em «repetido» onde ele já estava): «nao_necessaria» é o sinal de que não foi lido de novo. Se o envio anterior não cadastrar o arquivo,
+  // ele é lido pelos estados normais e mostra o resultado normal; antes de qualquer dos dois, o duplicado aparecia como «✓ Pronto», como se tivesse sido lido.
+  function avisoDeRepetido(linha) {
+    const r = linha.repetido;
+    if (!r) return null;
+    const naoLido = linha.estado === 'pronto' && linha.extracao === 'nao_necessaria';
+    let texto = null;
+    if (linha.estado === 'enfileirado' && r.onde === 'fila') texto = t('Já está em outro envio desta apuração; espera ele terminar para não ser lido duas vezes.');
+    else if (linha.estado === 'enfileirado' && r.onde === 'cadastrado' && r.le_de_novo && r.documento_id) {
+      texto = t('Já estava cadastrado como {documento}, com leitura que deu erro; vai ser lido de novo.', {documento: r.documento_id});
+    } else if (naoLido && r.onde === 'fila') texto = t('Já estava em outro envio desta apuração: não foi lido de novo.');
+    else if (naoLido && r.onde === 'cadastrado' && r.documento_id) texto = t('Já estava cadastrado como {documento}: não foi lido de novo.', {documento: r.documento_id});
+    else if ((naoLido || linha.estado === 'enfileirado') && r.mensagem) texto = mensagemDe({erro: r.mensagem});   // um «onde» que esta tela não conhece: a frase do servidor
+    return texto ? {tom: 'aviso', sinal: 'parcial', texto} : null;
+  }
   // O resultado de cada arquivo depois da leitura: sinal e texto, nunca só a cor (W02, regra 5).
   function resultadoPronto(linha) {
     const paginas = linha.paginas ? t('{n} pág.', {n: linha.paginas}) : '';
@@ -78,7 +93,7 @@
     switch (linha.estado) {
       case 'aguardando': return {tom: 'neutro', texto: t('Aguardando a vez')};
       case 'enviando': return {tom: 'neutro', texto: t('Enviando… {pct}%', {pct: Math.round(linha.fracao * 100)})};
-      case 'enfileirado': return {tom: 'neutro', texto: t('Na fila para leitura')};
+      case 'enfileirado': return avisoDeRepetido(linha) || {tom: 'neutro', texto: t('Na fila para leitura')};
       case 'extraindo': return {tom: 'neutro', texto: linha.pagina && linha.paginas ? t('Lendo pág. {n} de {m}', {n: linha.pagina, m: linha.paginas}) : t('Lendo o texto')};
       case 'ocr': {
         // A conferência da orientação conta páginas de verdade, mas é só o começo do OCR: chamá-la de «Lendo por OCR, pág. 28 de 28» e voltar ao zero seria um retrocesso.
@@ -86,7 +101,7 @@
         if (comContagem(linha)) return {tom: 'neutro', texto: linha.etapa === 'orientacao' ? t('Conferindo a orientação das páginas, pág. {n} de {m}', paginas) : t('Lendo por OCR, pág. {n} de {m}', paginas)};
         return {tom: 'neutro', semMedidor: true, andamento: true, texto: t('Lendo por OCR há {tempo}', {tempo: duracao(agora() - (linha.ocrDesde ?? agora()))})};
       }
-      case 'pronto': return resultadoPronto(linha);
+      case 'pronto': return avisoDeRepetido(linha) || resultadoPronto(linha);
       case 'falha': return {tom: 'erro', sinal: 'sem-suporte', semMedidor: true, texto: linha.motivo ? mensagemDe({erro: linha.motivo}) : t('A leitura parou. O original foi cadastrado e a falha está no recibo.'), ajuda: true};
       case 'recusado': return {tom: 'erro', sinal: 'sem-suporte', semMedidor: true, texto: linha.motivo, ajuda: false};
       case 'cancelado': return {tom: 'aviso', sinal: 'parcial', semMedidor: true, texto: t('Envio cancelado. Nada deste arquivo foi cadastrado.')};
@@ -243,7 +258,7 @@
     for (const arquivo of lote.arquivos || []) {
       const linha = linhas[arquivo.indice];
       if (!linha) continue;
-      Object.assign(linha, {estado: arquivo.estado, etapa: arquivo.etapa, pagina: arquivo.pagina, paginas: arquivo.paginas, extracao: arquivo.extracao, motivo: arquivo.motivo});
+      Object.assign(linha, {estado: arquivo.estado, etapa: arquivo.etapa, pagina: arquivo.pagina, paginas: arquivo.paginas, extracao: arquivo.extracao, motivo: arquivo.motivo, repetido: arquivo.repetido ?? null});
       if (arquivo.estado === 'ocr') linha.ocrDesde ??= agora(); else linha.ocrDesde = null;
       if (arquivo.estado === 'ocr' || ['orientacao', 'reconhecimento'].includes(arquivo.etapa)) linha.passouPorOcr = true;
     }

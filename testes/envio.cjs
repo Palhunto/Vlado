@@ -620,3 +620,64 @@ test('o relógio não fica ligado se o envio termina de outro jeito (lote em fal
   o.rodada.estado = {lote: 'L1', estado: 'falha', motivo: 'O lote não foi cadastrado.', arquivos: []}; await o.promessa;
   assert.equal(o.relogios(), 0);
 });
+
+// Arquivo repetido (C4 do Trilho): a fila diz em «repetido» onde ele já estava. «nao_necessaria» é o sinal de que não foi lido de novo; se o envio anterior não
+// cadastrar o arquivo, este é lido pelos estados normais e mostra o resultado normal. Hoje o duplicado aparecia como «✓ Pronto», como se tivesse sido lido.
+const NA_FILA = {onde: 'fila', lote: 'L0', le_de_novo: false, mensagem: 'Este arquivo já está em outro envio desta apuração.'};
+const JA_CADASTRADO = (extra = {}) => ({onde: 'cadastrado', documento_id: 'D003', le_de_novo: false, mensagem: 'Já cadastrado como D003.', ...extra});
+const unico = arquivoDaFila => ({lote: 'L1', estado: 'processando', arquivos: [{indice: 0, ...arquivoDaFila}]});
+const FIM = arquivoDaFila => ({lote: 'L1', estado: 'publicado', recibo: {recebidos: 1, novos: 0, duplicados: 1, corpus_id: 'c1'}, arquivos: [{indice: 0, ...arquivoDaFila}]});
+async function enviarRepetido(inicial, idioma = 'pt') {
+  const rodada = {estado: inicial};
+  const mesa = abrir({fila: () => rodada.estado, idioma});
+  const promessa = mesa.janela.Envio.enviar({escopo: {caso: 'alfa'}, arquivos: [arquivo('repetido.pdf')], alvo: mesa.$('alvo')});
+  await livre(mesa);
+  mesa.pedidos[0].responder(200, {estado: 'enfileirado', lote: {lote: 'L1', estado: 'enfileirado', arquivos: [{indice: 0, estado: 'enfileirado', repetido: NA_FILA}]}});
+  await livre(mesa);
+  return {mesa, rodada, promessa, li: () => linhas(mesa)[0]};
+}
+
+test('repetido na fila: espera o envio anterior com aviso; quando ele cadastra, vira «não foi lido de novo» (não «Pronto»); com sinal e cor de aviso', async () => {
+  const o = await enviarRepetido(unico({estado: 'enfileirado', repetido: NA_FILA}));
+  assert.equal(resultado(o.li()), 'Já está em outro envio desta apuração; espera ele terminar para não ser lido duas vezes.');
+  assert.equal(o.li().querySelector('.envio-resultado').dataset.tom, 'aviso'); assert.ok(o.li().querySelector('svg.estado-sinal'), 'o aviso leva sinal, não só cor');
+  o.rodada.estado = FIM({estado: 'pronto', extracao: 'nao_necessaria', repetido: NA_FILA}); await o.promessa;
+  assert.equal(resultado(o.li()), 'Já estava em outro envio desta apuração: não foi lido de novo.');
+  assert.doesNotMatch(resultado(o.li()), /Pronto/); assert.equal(o.li().querySelector('.envio-resultado').dataset.tom, 'aviso');
+  assert.equal(o.li().querySelector('[role="progressbar"]').getAttribute('aria-valuenow'), '100');
+});
+
+test('repetido já cadastrado: nasce pronto, sem leitura, e diz como qual documento está; com a leitura anterior em erro (le_de_novo) o aviso diz que será lido de novo e o resultado vem normal', async () => {
+  const o = await enviarRepetido(unico({estado: 'pronto', extracao: 'nao_necessaria', repetido: JA_CADASTRADO()}));
+  assert.equal(resultado(o.li()), 'Já estava cadastrado como D003: não foi lido de novo.');
+  o.rodada.estado = FIM({estado: 'pronto', extracao: 'nao_necessaria', repetido: JA_CADASTRADO()}); await o.promessa;
+  const reler = await enviarRepetido(unico({estado: 'enfileirado', repetido: JA_CADASTRADO({le_de_novo: true})}));
+  assert.equal(resultado(reler.li()), 'Já estava cadastrado como D003, com leitura que deu erro; vai ser lido de novo.');
+  reler.rodada.estado = unico({estado: 'extraindo', etapa: 'texto', pagina: 1, paginas: 3, repetido: JA_CADASTRADO({le_de_novo: true})}); await livre(reler.mesa);
+  assert.equal(resultado(reler.li()), 'Lendo pág. 1 de 3', 'lido de novo: os estados normais');
+  reler.rodada.estado = FIM({estado: 'pronto', extracao: 'extraido', paginas: 3, repetido: JA_CADASTRADO({le_de_novo: true})}); await reler.promessa;
+  assert.equal(resultado(reler.li()), '✓ Pronto, 3 pág.'); assert.equal(reler.li().querySelector('.envio-resultado').dataset.tom, 'ok');
+});
+
+test('repetido na fila cujo envio anterior não cadastrou o arquivo: ele é lido de verdade e o resultado é o normal', async () => {
+  const o = await enviarRepetido(unico({estado: 'enfileirado', repetido: NA_FILA}));
+  o.rodada.estado = unico({estado: 'extraindo', etapa: 'texto', pagina: 2, paginas: 5, repetido: NA_FILA}); await livre(o.mesa);
+  assert.equal(resultado(o.li()), 'Lendo pág. 2 de 5');
+  o.rodada.estado = FIM({estado: 'pronto', extracao: 'extraido', paginas: 5, repetido: NA_FILA}); await o.promessa;
+  assert.equal(resultado(o.li()), '✓ Pronto, 5 pág.'); assert.equal(o.li().querySelector('.envio-resultado').dataset.tom, 'ok');
+});
+
+test('sem «repetido» nada muda: pronto com «nao_necessaria» segue «Pronto»; em inglês, os quatro avisos', async () => {
+  const sem = await enviarRepetido(unico({estado: 'pronto', extracao: 'nao_necessaria'}));
+  assert.equal(resultado(sem.li()), '✓ Pronto');
+  sem.rodada.estado = FIM({estado: 'pronto', extracao: 'nao_necessaria'}); await sem.promessa;
+  const en = await enviarRepetido(unico({estado: 'enfileirado', repetido: NA_FILA}), 'en');
+  assert.equal(resultado(en.li()), 'Already in another upload of this investigation; waiting for it to finish so it is not read twice.');
+  en.rodada.estado = unico({estado: 'pronto', extracao: 'nao_necessaria', repetido: NA_FILA}); await livre(en.mesa);
+  assert.equal(resultado(en.li()), 'Already in another upload of this investigation: not read again.');
+  en.rodada.estado = unico({estado: 'pronto', extracao: 'nao_necessaria', repetido: JA_CADASTRADO()}); await livre(en.mesa);
+  assert.equal(resultado(en.li()), 'Already registered as D003: not read again.');
+  en.rodada.estado = unico({estado: 'enfileirado', repetido: JA_CADASTRADO({le_de_novo: true})}); await livre(en.mesa);
+  assert.equal(resultado(en.li()), 'Already registered as D003, but its earlier reading failed; it will be read again.');
+  en.rodada.estado = FIM({estado: 'pronto', extracao: 'extraido', paginas: 2}); await en.promessa;
+});
