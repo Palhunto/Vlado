@@ -127,6 +127,28 @@ class PassagemVizinhaTest(unittest.TestCase):
                       mensagem)
 
 
+class RessalvasDaAgulhaTest(unittest.TestCase):
+    """R2 e R3 da Agulha na f886a0ed (18/12)."""
+
+    def test_recusa_de_dividir_nomeia_no_maximo_quatro_passagens(self):
+        import registros_achados
+        passagens = [(f'{i:064x}', 1 + 36 * i, 40 + 36 * i) for i in range(84)]  # 84 passagens; 82 cobrem as linhas 50 a 2966
+        frase, referencias = registros_achados._onde_citar((50, 2966), (1, 40), passagens)
+        self.assertEqual(referencias, [p[0] for p in passagens[1:5]])
+        self.assertIn(f'{passagens[4][0]} (linhas {passagens[4][1]} a {passagens[4][2]}); e mais 78 passagens adiante: um trecho '
+                      'tão longo pede evidências menores, cada uma dentro de uma passagem.', frase)
+        self.assertNotIn(passagens[5][0], frase)
+        self.assertLess(len(frase), 1000)
+        # Até o teto, a lista inteira, como antes.
+        frase, referencias = registros_achados._onde_citar((35, 41), (1, 40), passagens[:2])
+        self.assertEqual((referencias, 'e mais' in frase), ([passagens[0][0], passagens[1][0]], False))
+
+    def test_a_linha_da_retomada_tem_item_no_monitoramento(self):
+        texto = (Path(__file__).resolve().parents[1] / 'deploy/MONITORAMENTO.md').read_text(encoding='utf-8')
+        self.assertIn('`Retomada sem as passagens\n  vizinhas das leituras: índice ilegível.`', texto)
+        self.assertIn('A retomada não segue com o que a busca deu', texto)
+
+
 class NaConversaTest(unittest.TestCase):
     """O modelo só lê e cita as referências da conversa (hash de caso, rodada e passagem do índice), nunca as do índice: a
     vizinha que o ler diz e a passagem que a recusa nomeia têm de vir nessa forma e ser legíveis sem nova busca."""
@@ -178,6 +200,24 @@ class NaConversaTest(unittest.TestCase):
                                                          'para as linhas seguintes use passagens_vizinhas')
                 self.assertEqual((com['passagem']['linha_inicio'], com['passagem']['linha_fim']), (1, 40))
                 self.assertIn('aviso_intervalo', para_o_modelo(com, 'ler', mock.Mock(enxuto=lambda: True)))
+        # R1 da Agulha: o ler confere o índice uma vez só (um pedido() em volta de ler_passagem e passagens_das_unidades).
+        # Arquivos com mais de 2 s (a folga do hash guardado no pedido), para o hash poder ser guardado.
+        import os
+        import time
+        import comum
+        velho = time.time() - 60
+        for arquivo in (self.root / 'execucoes').rglob('*'):
+            if arquivo.is_file():
+                os.utime(arquivo, (velho, velho))
+        contados, original = [], comum._hash_do_arquivo
+
+        def contar(caminho):
+            if Path(caminho).name == 'apuracao.sqlite':
+                contados.append(caminho)
+            return original(caminho)
+        with mock.patch.object(comum, '_hash_do_arquivo', contar):
+            self.tool(identificador, 'ler', referencia=primeira['referencia'])
+        self.assertEqual(len(contados), 1, 'o banco do índice é conferido uma vez por ler')
         # Na retomada (outro processo), a vizinha segue legível.
         ctx['busy'] = False
         encerrar_gerenciador(self.manager)

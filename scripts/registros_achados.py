@@ -61,6 +61,7 @@ LIMITE_NA_RECUSA = 20  # items named in each list of a refusal; the rest is coun
 # sentence and without saying so (R1 of the Coruja on 5481b2a). A refusal is written to fit below that, measured as the model
 # reads it, after what seguro rewrites (``_lido``): every part whole, its lists naming fewer items when they must.
 LIMITE_DA_RECUSA = 3800
+PASSAGENS_NA_RECUSA = 4  # passages a "divida o trecho" refusal names (R2 of the Agulha on f886a0ed)
 # What seguro keeps of any text; ``_lido`` does not call it on a longer one (B1 of the Coruja on 507c8d7).
 CORTE_DO_SEGURO = 4000
 # The ID and the version of a mark have at most ALGARISMOS_DA_MARCA digits each (N2 and N3 of the Coruja on 507c8d7). A
@@ -556,9 +557,14 @@ def _onde_citar(na_unidade, passagem, passagens):
                 f'{inteira[0]} com as linhas {a} a {b} (o ler dela mostra a passagem).', [inteira[0]])
     cobrem = [p for p in passagens or () if p[1] <= b and a <= p[2]]
     if len(cobrem) > 1:
+        # At most PASSAGENS_NA_RECUSA named (R2 of the Agulha on f886a0ed: ~85 characters each, past the cut of 4,000 near 43
+        # passages, the model got the list cut in the middle); the rest is counted.
+        nomeadas, resto = cobrem[:PASSAGENS_NA_RECUSA], len(cobrem) - PASSAGENS_NA_RECUSA
+        mais = (f'; e mais {resto} passagens adiante: um trecho tão longo pede evidências menores, cada uma dentro de uma '
+                'passagem' if resto > 0 else '')
         return (f'{inicio}, e nenhuma passagem indexada as contém inteiras: divida o trecho em evidências, uma por passagem, '
-                'cada uma com as suas linhas: ' + '; '.join(f'{p[0]} (linhas {p[1]} a {p[2]})' for p in cobrem) + '.',
-                [p[0] for p in cobrem])
+                'cada uma com as suas linhas: ' + '; '.join(f'{p[0]} (linhas {p[1]} a {p[2]})' for p in nomeadas) + mais + '.',
+                [p[0] for p in nomeadas])
     return f'{inicio}: busque a passagem que contém essas linhas, leia-a e cite a referência dela.', []
 
 

@@ -19,7 +19,7 @@ import time
 import uuid
 
 import comum
-from comum import dentro, escrever_json, ler_json, sha256
+from comum import dentro, escrever_json, ler_json, pedido, sha256
 from cadastrar_documentos import _atomico, _bytes, _trava, inventario
 import custo
 import fidelidade
@@ -2649,7 +2649,8 @@ class Conversas:
                         if hit.get('referencia') and hit.get('referencia_sqlite'):
                             passages[hit['referencia']] = hit['referencia_sqlite']
             # The other passages of the units read (ler registers them; passagem-vizinha, 18/12). The index is read once;
-            # unreadable, the resumption goes on with what buscar gave, as before.
+            # unreadable, the line below says why, and the resumption fails right after on the same index, as before it
+            # (Agulha on f886a0ed; item in deploy/MONITORAMENTO.md).
             try:
                 lidas = [passages[r] for r in references if r in passages]
                 for nativa in passagens_das_unidades(self.root, ctx['meta']['caso'], run_id, lidas):
@@ -2947,10 +2948,14 @@ class Conversas:
             native = ctx['passages'].get(reference)
             if native is None:
                 raise ValueError('Busque a passagem nesta rodada antes de ler/citar; referência fora do contexto atual.')
-            result = ler_passagem(self.root, case, round_id, native)
-            # Every passage of the unit becomes readable and citable (passagem-vizinha, 18/12): the neighbours the reading
-            # names, and the one a citation refusal names, are the conversation's references, as buscar's are.
-            unidade = passagens_das_unidades(self.root, case, round_id, [native])
+            # One request scope for both (R1 of the Agulha on f886a0ed): each opening of the index checked it again, hashing
+            # the whole database (+50 ms on 7 MB; ~1.2 s on 184 MB by the account).
+            with pedido():
+                result = ler_passagem(self.root, case, round_id, native)
+                # Every passage of the unit becomes readable (passagem-vizinha, 18/12): the neighbours the reading names, and
+                # the one a citation refusal names, are the conversation's references, as buscar's are. Citable only after
+                # a ler of it (ctx['references'], _reference), as any passage (N1 of the Agulha).
+                unidade = passagens_das_unidades(self.root, case, round_id, [native])
             with self.lock:
                 self._da_rodada(ctx, run)
                 for nativa in unidade:
