@@ -601,15 +601,23 @@ class PortaNaConversaTest(unittest.TestCase):
         self.assertEqual(limites._total(self.root), 2 * 122, 'e nos tokens do dia')
 
     def test_o_reenvio_para_uma_conversa_em_execucao_nao_gasta_a_trava(self):
-        """R1 da Coruja: a trava só é gasta depois de todas as conferências da conversa."""
+        """R1 da Coruja: a trava só é gasta depois de todas as conferências da conversa. A conversa em execução recusa a
+        pergunta antes do classificador, sem chamada paga (test_recusas_antes_do_porteiro): a trava vem com a conversa
+        parada, e a conversa volta a executar antes do «Enviar mesmo assim»."""
         self.ambiente()
         self.escopo('apuracao')
         conversa = self.manager.perguntar({'caso': 'alpha', 'pergunta': PERGUNTA})['conversa']
         meta = lambda: self.manager.contexts[conversa]['meta']
         esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ACTIVE, PRAZO_DA_PREPARACAO_S)
+        self.manager.cancelar(conversa)
+        aguardar_fim(self.manager, conversa)
         self.escopo('fora_do_escopo')
         complemento = {'caso': 'alpha', 'pergunta': 'E a previsão do tempo?', 'conversa': conversa}
         trava = self.manager.perguntar(complemento)['trava']
+        self.escopo('apuracao')
+        self.manager.perguntar({'caso': 'alpha', 'pergunta': PERGUNTA, 'conversa': conversa})  # another complement, running
+        esperar(lambda: meta().get('turn_id') or meta()['estado'] not in ACTIVE, PRAZO_DA_PREPARACAO_S)
+        self.assertEqual(meta()['estado'], 'executando', meta().get('situacao'))
         with self.assertRaisesRegex(ValueError, 'já tem uma execução ativa'):
             self.manager.perguntar({**complemento, 'trava_id': trava['id']})
         self.assertEqual(self.manager.travas.conferir(trava['id'], 'local', complemento['pergunta'], caso='alpha')['id'],

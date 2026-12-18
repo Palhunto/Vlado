@@ -102,22 +102,9 @@ class LoteAntesDoPorteiroTest(unittest.TestCase):
         meta = self.manager.contexts[identifier]['meta']
         rodadas, meta['rodadas'] = meta['rodadas'], []
         self.addCleanup(meta.__setitem__, 'rodadas', rodadas)
-        self.assertFalse(self.manager._primeira_pergunta({'caso': 'beta', 'conversa': identifier}, 'beta', None),
-                         'a conversa de outra apuração: recusada sob a trava, com a frase dela')
         self.recusada({'caso': 'alpha', 'conversa': identifier}, codex_apuracao.EM_PROCESSAMENTO, 'documentos_em_processamento')
         self.assertEqual(len(self.classificadas()), antes + 1)
-        # The conversation that cannot be read here is not refused by the batch: it goes on as before, to the classifier
-        # and to the checks after it.
-        resposta = self.manager.perguntar({'caso': 'alpha', 'conversa': 'f' * 32, 'pergunta': PERGUNTA})
-        self.assertEqual((resposta['trava']['categoria'], len(self.classificadas())), ('fora_do_escopo', antes + 2))
-
-    def test_a_regra_da_primeira_pergunta_e_a_de_sob_a_trava(self):
-        primeira = self.manager._primeira_pergunta
-        self.assertTrue(primeira({'caso': 'alpha'}, 'alpha', None), 'conversa nova: congela o acervo de agora')
-        observacoes = {'rodada': 'R001', 'revisao': 'R001', 'geracao_achados': 'G001', 'selecoes': []}
-        self.assertFalse(primeira({'caso': 'alpha', 'observacoes_humanas': observacoes}, 'alpha', None),
-                         'com observações humanas, a conversa nova parte da rodada de origem (sob a trava, primeira = not feedback)')
-        self.assertFalse(primeira({'caso': 'alpha', 'conversa': 'f' * 32}, 'alpha', None), 'a conversa que não se lê segue adiante')
+        # The other refusals that do not depend on the classifier come before it too: test_recusas_antes_do_porteiro.
 
     def test_pela_rota_a_recusa_e_400_com_o_codigo_e_sem_chamada_paga(self):
         from interface_pesquisa import Servidor
