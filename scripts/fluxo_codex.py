@@ -123,6 +123,15 @@ def conferir_buscas_da_pendencia(achado_id, buscas, registro, lidas, usadas=froz
                              'corrija o achado.')
 
 
+def campos_recusados(campos) -> str:
+    """'' when each field holds one of its values; otherwise each invalid field with the values it accepts. Never the value
+    received: it is the model's text, and the refusal goes back to the model ("Corrija a falha anterior") and, whole, to
+    the server's log (codex_apuracao.registrar_falha). A refusal that named no field made the model repeat the same
+    mistake in the three attempts of a real round (Haiku, 18/12/2026: the list of evidences in correcao.suporte)."""
+    return '; '.join(f'em {nome}, use {", ".join(aceitos[:-1])} ou {aceitos[-1]}'
+                     for nome, valor, aceitos in campos if valor not in aceitos)
+
+
 def texto(value, label):
     if not isinstance(value, str) or not value.strip() or len(value) > 200000:
         raise ValueError(f'{label}: informe texto não vazio, até 200000 caracteres.')
@@ -559,8 +568,13 @@ class Fluxo:
             if bool(correction) != (item['acao'] == 'corrigir'):
                 raise ValueError('Ação corrigir exige correcao explícita; outras ações não a recebem.')
             if correction:
-                if correction.get('natureza') not in NATUREZAS or correction.get('suporte') not in SUPORTES:
-                    raise ValueError('Natureza/suporte da correção inválidos.')
+                recusa = campos_recusados((('correcao.natureza', correction.get('natureza'), NATUREZAS),
+                                           ('correcao.suporte', correction.get('suporte'), SUPORTES)))
+                if recusa:  # the finding's id is the code's own (A001...), checked against the published ones above
+                    raise ValueError(f'Revisão de {claim["id"]}: {recusa}.' + (
+                        f' As evidências já vinculadas a {claim["id"]} passam sozinhas para a versão corrigida; evidência '
+                        'nova vai em evidencias_adicionais do item, nunca em suporte.'
+                        if correction.get('suporte') not in SUPORTES else ''))
                 ids.setdefault(claim['id'], {})['versao'] = version + 1
                 claim['versoes'].append({'versao': version + 1,
                     **{k: texto(correction.get(k), k) for k in ('redacao', 'natureza', 'limitacoes')}})

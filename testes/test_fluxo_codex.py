@@ -181,6 +181,50 @@ class FluxoAutomaticoTest(unittest.TestCase):
         self.assertEqual([(r['versao'], r['suporte']) for r in final['revisoes_assistidas']], [(1, 'parcial'), (2, 'sustentado')])
         self.assertEqual(final['conferencias_humanas'], [])
 
+    # The refusal of a correction (Maestro, 18/12/2026, a real round with Haiku: the list of evidences went into
+    # correcao.suporte in the three attempts, under a refusal that named no finding and no field). It names the finding,
+    # the field and the values it accepts; the value received, the model's text, goes neither back to the model nor to
+    # the server's log.
+    RECEBIDO = 'E001, E002, E003 VALOR-DO-MODELO'
+    SUPORTES = 'sustentado, parcial, nao_sustentado ou ilegivel'
+
+    def recusa(self, raw):
+        with self.assertRaises(ValueError) as recusa:
+            self.tool({'acao': 'guardar', 'etapa': 'revisao', 'texto': json.dumps(raw)})
+        texto = str(recusa.exception)
+        for valor in (self.RECEBIDO, 'VALOR-DO-MODELO', 'E001'):
+            self.assertNotIn(valor, texto)
+        return texto
+
+    def test_recusa_da_correcao_nomeia_achado_campo_e_valores_sem_o_recebido_ate_o_log(self):
+        self.through('geracao_inicial'); self.wait_stage('revisao')
+        raw = json.loads(entrega('revisao', self.tool, self.refs))
+        raw['revisoes'][0].update(suporte='parcial', acao='corrigir', correcao={
+            'redacao': 'A fonte declara, no teste sintético, o valor 123.', 'natureza': 'alegacao_atribuida',
+            'limitacoes': 'Declaração sintética.', 'suporte': self.RECEBIDO, 'motivo': 'Fixture.'})
+        self.assertEqual(self.recusa(raw), f'Revisão de A001: em correcao.suporte, use {self.SUPORTES}. As evidências já '
+                         'vinculadas a A001 passam sozinhas para a versão corrigida; evidência nova vai em '
+                         'evidencias_adicionais do item, nunca em suporte.')
+        raw['revisoes'][0]['correcao'].update(natureza='VALOR-DO-MODELO', suporte='sustentado')
+        self.assertEqual(self.recusa(raw), 'Revisão de A001: em correcao.natureza, use declaracao_documental, '
+                                           'alegacao_atribuida, inferencia ou pendencia.')
+        raw['revisoes'][0]['correcao']['suporte'] = self.RECEBIDO
+        texto = self.recusa(raw)
+        self.assertIn('em correcao.natureza, use declaracao_documental, alegacao_atribuida, inferencia ou pendencia; '
+                      f'em correcao.suporte, use {self.SUPORTES}.', texto)
+        # The next attempt tells the model the same refusal, and the server's log has it, without the value received.
+        with self.assertLogs('vlado.conversas', 'WARNING') as registro:
+            self.end()
+            self.wait_stage('revisao', 2)
+        self.assertIn('Corrija a falha anterior: ' + texto, self.manager.rpc.calls[-1][1]['input'][0]['text'])
+        falha = [linha for linha in registro.output if 'falha da conversa' in linha]
+        self.assertEqual(len(falha), 1)
+        self.assertIn(texto, falha[0])
+        self.assertNotIn('E001', falha[0])
+        self.assertFalse([linha for linha in registro.output if 'VALOR-DO-MODELO' in linha])
+        self.assertEqual(catalogo(self.root, 'alpha', 'R001')['revisoes'], ['r1_busca'])
+        self.manager.cancelar(self.identifier); self.terminal()
+
     def test_evidencia_adicional_preserva_relatorios_iniciais(self):
         self.through('geracao_inicial'); self.wait_stage('revisao')
         from registros_achados import carregar
