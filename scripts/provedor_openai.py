@@ -6,8 +6,8 @@ import json
 import math
 import struct
 
-from inferencia_api import (CODIGOS_COBRANCA, CODIGOS_LIMITE_PAINEL, MENSAGEM_COBRANCA, MENSAGEM_LIMITE_PAINEL, ErroIA,
-                            Resposta, mapear_erro, seguro)
+from inferencia_api import (CODIGOS_COBRANCA, CODIGOS_LIMITE_PAINEL, MENSAGEM_COBRANCA, MENSAGEM_LIMITE_PAINEL, RESPOSTA_CORTADA,
+                            ErroIA, Resposta, mapear_erro, seguro)
 
 NOME = 'openai'
 TIMEOUT = 600
@@ -277,8 +277,7 @@ class ProvedorOpenAI:
             gasto = ({'uso': uso_da_resposta(uso)} if uso is not None else {'uso_desconhecido': True})
             gasto['modelo'] = getattr(final, 'model', None)
             if motivo == 'max_output_tokens':
-                raise ErroIA('Resposta truncada pelo limite max_tokens_saida. Aumente max_tokens_saida em '
-                             'configuracao.json.', codigo='max_tokens', **gasto)
+                raise ErroIA(RESPOSTA_CORTADA, codigo='max_tokens', **gasto)
             if motivo == 'content_filter':
                 raise ErroIA('A resposta foi interrompida pelo filtro de conteúdo do provedor.', codigo='filtro',
                              motivo='content_filter', **gasto)

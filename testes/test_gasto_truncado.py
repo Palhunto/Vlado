@@ -195,7 +195,7 @@ class AnthropicTest(unittest.TestCase):
                 final = mensagem_anthropic([NS(type='tool_use', id='x', name='consultar_acervo', input=entrada)], stop='max_tokens')
                 erro = erro_da(final)
                 self.assertEqual((erro.codigo, erro.uso, erro.modelo), ('max_tokens', USO_ANTHROPIC, 'claude-sintetico'))
-                self.assertIn('truncada', str(erro))
+                self.assertIn('cortada antes do fim', str(erro))  # C1: the sentence said to the journalist
 
     def test_ferramenta_completa_com_entrada_que_nao_e_objeto_leva_o_uso_na_mesma_falha(self):
         final = mensagem_anthropic([NS(type='tool_use', id='x', name='consultar_acervo', input=[1, 2])], stop='tool_use')
@@ -230,8 +230,9 @@ class OpenAITest(unittest.TestCase):
                 self.assertEqual((erro.codigo, erro.uso, erro.modelo, erro.uso_desconhecido), (codigo, USO_OPENAI, 'gpt-sintetico', False))
 
     def test_mensagens_seguem_as_mesmas(self):
-        self.assertEqual(str(self.incompleta('max_output_tokens')), 'Resposta truncada pelo limite max_tokens_saida. Aumente '
-                         'max_tokens_saida em configuracao.json.')
+        # C1 (18/12/2026): the cut answer is said to the journalist, without configuracao.json (how to raise it is in the log).
+        self.assertEqual(str(self.incompleta('max_output_tokens')), 'A resposta da IA nesta etapa ficou mais longa do que o limite '
+                         'de tamanho e foi cortada antes do fim.')
         self.assertEqual(str(self.incompleta('content_filter')), 'A resposta foi interrompida pelo filtro de conteúdo do provedor.')
         self.assertEqual(str(self.incompleta('x')), 'A API devolveu uma resposta incompleta (x).')
 
@@ -523,14 +524,28 @@ class PontaAPontaTest(unittest.TestCase):
         ambiente.start()
         self.addCleanup(ambiente.stop)
 
-    def mesa(self, falha):
+    def mesa(self, falha, vezes=1):
+        # C1 (18/12/2026): with a ceiling below the default, a call cut at it is asked once more with the default and the same
+        # history: ``vezes`` is how many calls of that same step get the failure (2: the cut one and its repetition).
         agente = AgenteSintetico('anthropic', falhas={('inventario', 0): falha})
+        self.agente = agente
+        if vezes > 1:
+            restantes = [vezes - 1]
+
+            class DeNovo:
+                def gerar(this, **kwargs):  # noqa: N805
+                    if restantes[0] > 0:
+                        restantes[0] -= 1
+                        with agente.lock:
+                            agente.falhas[('inventario', 0)] = this
+                    return falha.gerar(**kwargs)
+            agente.falhas[('inventario', 0)] = DeNovo()
         manager = Conversas(self.root, lambda root, callback: ServidorAPI(root, callback, criar_provedor=lambda inf, chave: agente))
         self.addCleanup(encerrar_gerenciador, manager)
         return manager
 
-    def perguntar(self, falha):
-        manager = self.mesa(falha)
+    def perguntar(self, falha, vezes=1):
+        manager = self.mesa(falha, vezes)
         conversa = manager.perguntar({'caso': 'alpha', 'pergunta': 'Pergunta técnica sintética.'})['conversa']
         return manager, conversa, aguardar_fim(manager, conversa, 60)
 
@@ -548,7 +563,8 @@ class PontaAPontaTest(unittest.TestCase):
         uso, micro = self.esperado()
         self.assertGreater(micro, 0)
         self.assertEqual((final['estado'], final['situacao']['codigo'], final['situacao']['causa']), ('erro', 'erro', 'max_tokens'))
-        self.assertIn('truncada pelo limite de tokens', final['situacao']['mensagem'])
+        self.assertIn('cortada antes do fim', final['situacao']['mensagem'])
+        self.assertNotIn('configuracao.json', final['situacao']['mensagem'])
         self.assertEqual(custo.gasto(self.root, None)['conta'], micro)  # the month's quota counts it
         ctx = manager.contexts[conversa]
         self.assertEqual(ctx['meta']['custo_micro_brl'], micro)
@@ -556,8 +572,25 @@ class PontaAPontaTest(unittest.TestCase):
         self.assertEqual((registro['uso'], registro['custo']['micro_brl'], registro['modelo']), (uso, micro, 'claude-sonnet-5-5'))
         self.assertNotIn('uso_parcial', registro)
         self.assertEqual(len(list((ctx['run'] / 'saidas').glob('api_uso_*.json'))), 1)  # once, never twice
+        # C1: a cut at the default (64000) is not asked again (R1 and R2 of the Coruja on 7c71101e).
+        self.assertEqual(self.agente.pedidos.count(('inventario', 0)), 1)
         historico = ler_json(manager.root / 'conversas' / conversa / 'api_historico.json')
         self.assertNotIn('assistente', [m['papel'] for m in historico['mensagens']])
+
+    def test_teto_antigo_de_16_mil_cortado_sai_de_novo_e_a_pergunta_conclui_com_o_gasto_da_cortada(self):
+        """C1: an installation that kept 16000 (the Windows installer does not rewrite the user's file): the call cut there is
+        asked once more with the default, which completes the stage; the cut call stays in the cost, as its first record."""
+        config = ler_json(self.root / 'configuracao.json')
+        escrever_json(self.root / 'configuracao.json', {**config, 'max_tokens_saida': 16000})
+        manager, conversa, final = self.perguntar(provedor_com_corpo('anthropic', self.corpo_truncado()))
+        uso, micro = self.esperado()
+        self.assertEqual((final['estado'], final['situacao']['codigo']), ('concluido', 'concluido'))
+        self.assertEqual(self.agente.pedidos.count(('inventario', 0)), 2)
+        ctx = manager.contexts[conversa]
+        registro = ler_json(ctx['run'] / 'saidas/api_uso_0001.json')
+        self.assertEqual((registro['uso'], registro['custo']['micro_brl']), (uso, micro))
+        self.assertGreater(ctx['meta']['custo_micro_brl'], micro)
+        self.assertEqual(custo.gasto(self.root, None)['conta'], ctx['meta']['custo_micro_brl'])
 
     def test_recusa_tambem_entra_no_custo(self):
         antes, depois = eventos_anthropic('refusal')

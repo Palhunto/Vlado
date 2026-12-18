@@ -38,7 +38,7 @@ Em `configuracao.json`:
 | `"inferência"` | `"api_do_provedor"` |
 | `"provedor"` | `"anthropic"` (padrão do arquivo) ou `"openai"` |
 | `"modelo_preferido"` | `null`, para o padrão do provedor (Anthropic: `claude-sonnet-5-5`; OpenAI: `gpt-6.1-sol`), ou o nome explícito de um modelo |
-| `"max_tokens_saida"` | `16000` (inteiro positivo) |
+| `"max_tokens_saida"` | `64000` (inteiro positivo): o teto de saída de cada chamada, com o pensamento do modelo dentro dele. O provedor cobra os tokens escritos, não o teto. Uma instalação Windows anterior guarda `16000` no arquivo do usuário, porque o instalador não o reescreve. Com um valor abaixo de `64000`, a chamada cortada sai de novo uma vez, sozinha, com `64000`, nos modelos de `inferencia_api.SAIDA_MAXIMA`. Com `64000` ou mais, não há repetição: o jornalista lê que a resposta foi cortada e pode usar «Tentar novamente». Quem administra pode trocar o valor para `64000`. Um modelo da OpenAI fora de `precos_modelos.json` cuja saída máxima seja menor que `64000` tem o pedido recusado pelo provedor; para ele, ponha em `max_tokens_saida` a saída máxima do modelo |
 | `"versao"` | versão da release, igual à do instalador e à da imagem Docker nos arquivos do repositório. No Windows, o arquivo do usuário só é criado na primeira instalação e não é reescrito na atualização |
 
 Valores inválidos falham com erro claro antes de qualquer chamada ao modelo.

@@ -90,7 +90,10 @@ CAUSAS_ERRO = {
                       'ou o mês virar; avise quem administra a Mesa. O que já foi concluído foi preservado.'),
     'conexao': ('erro', 'conexao', 'Falha de conexão com a API ou prazo esgotado. Verifique a rede e tente novamente.'),
     'servidor': ('erro', 'servidor', 'Erro temporário no servidor do provedor. Tente novamente.'),
-    'max_tokens': ('erro', 'max_tokens', 'A resposta foi truncada pelo limite de tokens de saída. Aumente max_tokens_saida em configuracao.json e tente novamente.'),
+    # C1: said to the journalist, who cannot change configuracao.json; how to raise the ceiling is in the server's log. A
+    # ceiling below the default was already asked again at the default (inferencia_api.ServidorAPI._laco).
+    'max_tokens': ('erro', 'max_tokens', 'A resposta da IA nesta etapa ficou mais longa do que o limite de tamanho e foi cortada '
+                   'antes do fim. O que já foi concluído foi preservado; use «Tentar novamente» para retomar desta etapa.'),
     'contexto': ('erro', 'contexto', 'A conversa excedeu a janela de contexto do modelo. Abra uma nova conversa.'),
     # Item 13, camada e: the provider's refusal (or its content filter) is a state of its own, never resumed.
     'recusa': ('recusa_do_provedor', 'recusa', 'O provedor de IA recusou responder nesta etapa. A pergunta e as etapas '
@@ -1966,6 +1969,13 @@ class Conversas:
             self._save(identifier)
         elif method == 'item/agentMessage/delta':
             self._saida_em_fluxo(identifier, params.get('itemId'), params.get('delta', ''))
+        elif method == 'item/discarded':
+            # C1: a call cut at the output ceiling is asked again (inferencia_api.ServidorAPI._laco). What of it already
+            # streamed leaves the screen, as a discarded message does; the new call streams under an item of its own.
+            em_fluxo = (ctx.get('saida_em_fluxo') or {}).pop(params.get('itemId'), None) or {}
+            if em_fluxo.get('enviado') and not em_fluxo.get('descartada'):
+                self._evento_ou_aviso(identifier, 'mensagem_descartada', {'item': params.get('itemId'),
+                                                                          'rodada': ctx['meta'].get('rodada')})
         elif method == 'item/completed' and params.get('item', {}).get('type') == 'agentMessage':
             item = params['item']
             text = item.get('text', '')
