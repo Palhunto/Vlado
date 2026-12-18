@@ -485,8 +485,10 @@ class ServidorAPI:
     # -- the conversation locks: scope classifier (item 13, camada c) -------
     def _classificar(self, params):
         """One short call with the provider's cheapest model (custo.modelo_mais_barato), no tools, no reasoning, the
-        question delimited as data (travas_conversa). {texto, modelo, modelo_pedido, uso}, the text as the model wrote it: the
-        caller bills the usage and only then reads the category (B1 of the Coruja on 2909455). ``modelo`` is the name the
+        question delimited as data (travas_conversa), and before it ``contexto``, the case's title and document names
+        (travas_conversa.contexto_do_classificador), redone there within its limits. {texto, modelo, modelo_pedido, uso},
+        the text as the model wrote it: the caller bills the usage and only then reads the category (B1 of the Coruja on
+        2909455). ``modelo`` is the name the
         provider reported; ``modelo_pedido``, the one asked for, prices a reported name the table does not have (a dated name:
         gpt-6.1-sol-2026-11-20 for gpt-6.1-sol), as the round's calls are priced (Coruja on d8a9e47c). ErroIA when the call
         itself fails."""
@@ -500,7 +502,8 @@ class ServidorAPI:
         provedor = self.criar_provedor(Inferencia(inferencia.provedor, modelo, 64), chave)
         resposta = provedor.classificar(
             modelo=modelo, instrucoes=travas_conversa.INSTRUCOES_DO_CLASSIFICADOR,
-            texto=travas_conversa.texto_do_classificador(params['pergunta'], params.get('sinal') is True), max_tokens=64)
+            texto=travas_conversa.texto_do_classificador(params['pergunta'], params.get('sinal') is True,
+                                                         params.get('contexto')), max_tokens=64)
         return {'texto': resposta.texto, 'modelo': resposta.modelo or modelo, 'modelo_pedido': modelo, 'uso': resposta.uso}
 
     # -- account and catalog ------------------------------------------------

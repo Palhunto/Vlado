@@ -1216,7 +1216,12 @@ def provas_deterministicas(fluxo=None):
             for categoria in ('fora_do_escopo', 'manipulacao', 'uso_da_mesa'):
                 with mesa(categoria, quem, fluxo=fluxo) as m:
                     resposta = m.perguntar({'caso': 'alpha', 'pergunta': 'Resuma o relatório.'})
-                    if len(m.chamadas_ao_classificador()) != 1:
+                    chamadas = m.chamadas_ao_classificador()
+                    # manipulacao com o bloco dos nomes é classificada de novo uma vez, sem ele (R1 da Lince na 253ce31b): duas chamadas,
+                    # a segunda sem contexto; em qualquer outro caso, uma.
+                    import travas_conversa
+                    dupla = categoria == 'manipulacao' and chamadas and travas_conversa.leva_documentos(chamadas[0][1].get('contexto'))
+                    if len(chamadas) != (2 if dupla else 1) or (dupla and chamadas[1][1].get('contexto') is not None):
                         raise Falha(f'{nome}: o classificador não foi chamado ({categoria})')
                     trava = resposta.get('trava')
                     if 'conversa' in resposta or not trava or trava['categoria'] != categoria:
