@@ -74,7 +74,8 @@ def aguardar_fim(manager, identifier, timeout=30):
 
 
 def aguardar_threads(manager, timeout=30):
-    """Wait until every execution thread started by the manager has returned."""
+    """Wait until every thread the manager keeps has returned: its executions and the closing points sent to a thread of
+    their own (Conversas._nova_thread)."""
     esperar(lambda: not any(worker.is_alive() for worker in manager.workers), timeout,
             'Thread de execução ainda ativa.')
 

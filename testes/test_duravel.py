@@ -12,7 +12,9 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import comum  # noqa: E402
+from agente_fluxo_fixture import aguardar_threads  # noqa: E402
 from codex_apuracao import Conversas  # noqa: E402
 from fluxo_codex import Fluxo  # noqa: E402
 
@@ -651,6 +653,7 @@ class ConversaDanificadaTest(unittest.TestCase):
         self.addCleanup(self._pasta.cleanup)
         self.root = Path(self._pasta.name)
         self.manager = Conversas(self.root)
+        self.addCleanup(self.manager.close)  # before the folder goes: it waits for the closing points of the reopened ones
         self.ids = ['a' * 32, 'b' * 32]
         for identificador in self.ids:
             pasta = self.root / 'conversas' / identificador
@@ -735,6 +738,28 @@ class ConversaDanificadaTest(unittest.TestCase):
         self.assertTrue(any('queda de energia' in json.dumps(e['dados'], ensure_ascii=False) for e in ctx['events']))
         guardado, = self.ruim.parent.glob('conversa.ilegivel-*')
         self.assertEqual(guardado.read_bytes(), b'{"id": "corta')
+
+    def test_o_fecho_da_conversa_reaberta_esta_entre_as_threads_que_o_gerenciador_espera(self):
+        """Sonda on 2ad42ecc (the Maestro's decision, 18/12/2026): reopening a conversation a restart interrupted closes it
+        (b3b825d0) in a thread of its own, since the manager's lock is held, and that closing point syncs eventos.jsonl.
+        Nothing waited for it, and this class's cleanup removed the folder while it still had the file open (WinError 32
+        on Windows). It is among the manager's threads now: aguardar_threads and close() wait for it."""
+        sincronizar, sincronizados = comum.sincronizar, []
+
+        def devagar(caminho, *args, **kwargs):  # a slow disk: the closing point keeps the file open a while
+            if Path(caminho).name == 'eventos.jsonl':
+                with open(caminho, 'rb'):
+                    time.sleep(0.5)
+                sincronizados.append(Path(caminho).parent.name)
+            return sincronizar(caminho, *args, **kwargs)
+
+        with mock.patch.object(comum, 'sincronizar', devagar):
+            self.assertEqual(self.manager._get(self.ids[0])['meta']['estado'], 'interrompido')
+            aguardar_threads(self.manager)
+            self.assertEqual(sincronizados, [self.ids[0]])
+            self.assertEqual(self.manager._get(self.ids[1])['meta']['estado'], 'interrompido')
+            self.manager.close()
+            self.assertEqual(sincronizados, [self.ids[0], self.ids[1]])
 
     def test_cauda_zerada_de_eventos_e_descartada_e_o_meio_ruim_nao(self):
         import codex_apuracao
