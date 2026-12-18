@@ -97,6 +97,10 @@ ESPERA_GESTAO = 10
 RETOMAVEIS = ('interrompido', 'erro', 'sem_cota', 'incompleto', 'cancelado')
 # Causes for which resuming the same provider thread would fail again.
 SEM_RETOMADA = ('contexto',)
+# Retries of what a restart of the Mesa interrupted that leave the guest's question of the day alone, in each round: the
+# restart was not the person's doing, but each retry pays its stage again, so from the third on a retry counts like any
+# other (R1 of the Tranca on lancamento/reinicio-orfa; the Maestro's decision, 18/12/2026).
+RETOMADAS_SEM_COTA = 2
 MENSAGENS_SITUACAO = {
     'em_andamento': 'Em execução.',
     'cancelando': 'Cancelando a execução.',
@@ -345,6 +349,14 @@ def retomavel(meta):
     return bool(situacao and situacao['codigo'] in RETOMAVEIS and situacao.get('causa') not in SEM_RETOMADA
                 and meta.get('estado') not in ACTIVE and meta.get('rodada_pergunta')
                 and meta.get('rodada_pergunta') == meta.get('rodada'))
+
+
+def retomada_isenta(meta):
+    """Whether retrying the conversation now leaves the guest's question of the day alone: what a restart of the Mesa
+    interrupted, while its round has had fewer than RETOMADAS_SEM_COTA retries of that kind. The question starts the
+    count again (_perguntar); the retry the Mesa accepts adds to it (_retomar)."""
+    return ((situacao_de(meta) or {}).get('causa') == 'reinicio' and retomavel(meta)
+            and meta.get('retomadas_por_reinicio', 0) < RETOMADAS_SEM_COTA)
 
 
 # Item 1 of the csv-teto task (18/12/2026): the document text one reading (acao=texto, and the unit of acao=ler) sends to the
@@ -1436,8 +1448,9 @@ class Conversas:
             if after == len(ctx['events']) and ctx['meta']['estado'] in ACTIVE and wait:
                 self.condition.wait(timeout=wait)
             batch = ctx['events'][after:after + 100]
+            # retomada_sem_cota: whether the screen's "Tentar novamente" would leave the guest's question of the day alone
             conversa = {**ctx['meta'], 'situacao': situacao_de(ctx['meta']), 'retomavel': retomavel(ctx['meta']),
-                        'progresso': self._progresso(ctx['meta'])}
+                        'retomada_sem_cota': retomada_isenta(ctx['meta']), 'progresso': self._progresso(ctx['meta'])}
             for privado in META_PRIVADA:
                 conversa.pop(privado, None)
             da_rodada = (ctx['meta'].get('custo_por_rodada') or {}).get(ctx['meta'].get('rodada'))
@@ -1792,7 +1805,7 @@ class Conversas:
                 ctx['meta']['retorno_humano_no_contexto'] = True
             ctx['meta']['estado'] = 'preparando'
             ctx['meta'].update(situacao=montar_situacao('em_andamento'), pergunta_atual=question,
-                               rodada_pergunta=None, retomadas=0)
+                               rodada_pergunta=None, retomadas=0, retomadas_por_reinicio=0)
             ctx['causa'] = None
             for chave in ('retida', 'recusa_do_provedor', 'saida_em_fluxo', 'recusas_de_fonte'):  # item 13, camada e: state of one execution
                 ctx.pop(chave, None)
@@ -2943,9 +2956,9 @@ class Conversas:
         """Retry the SAME frozen round from the first stage not yet accepted (no new round, no duplicate findings).
 
         The HTTP layer must count this call like a question (acesso.registrar_consulta) and give it
-        back (acesso.devolver_consulta) when this method refuses; a retry of what a restart interrupted is not counted
-        (``retomada_sem_cota``). It passes the same rate gate as a question (R1 of the Coruja on 649b8d0): a retry spends
-        like one."""
+        back (acesso.devolver_consulta) when this method refuses; the first RETOMADAS_SEM_COTA retries of what a restart
+        interrupted, in each round, are not counted (``retomada_sem_cota``). It passes the same rate gate as a question
+        (R1 of the Coruja on 649b8d0): a retry spends like one."""
         quem = travas_conversa.quem_pergunta(conta, dono)
         vaga = self.ritmo.reservar(self.root, quem, conta=conta or dono, organizacao=custo.redacao_do_gasto(self.root, conta))
         try:
@@ -2957,13 +2970,15 @@ class Conversas:
     def retomada_sem_cota(self, identifier, dono=None, casos=None) -> bool:
         """Whether retrying this conversation leaves the guest's daily question alone: its last execution was interrupted
         by a restart of the Mesa (causa 'reinicio'), which was not the person's doing (the Maestro's decision on the
-        Sonda's QA, 18/12/2026). Asked by the HTTP layer before it counts; a conversation this account does not reach, or
-        cannot retry, is False: counted, and given back when the retry refuses it, as before."""
+        Sonda's QA, 18/12/2026), and its round has had fewer than RETOMADAS_SEM_COTA such retries (``retomada_isenta``:
+        from the third on, it counts). Asked by the HTTP layer before it counts; a conversation this account does not
+        reach, or cannot retry, is False: counted, and given back when the retry refuses it, as before. A retry the Mesa
+        refuses after this answer adds nothing to the round's count."""
         try:
             meta = self._conferir_dono(identifier, dono, casos)['meta']
         except (OSError, ValueError):
             return False
-        return (situacao_de(meta) or {}).get('causa') == 'reinicio' and retomavel(meta)
+        return retomada_isenta(meta)
 
     def _retomar(self, identifier, dono=None, casos=None, conta=None, ve_gasto_da_redacao=False):
         ctx = self._conferir_dono(identifier, dono, casos)  # the account must still have this case released
@@ -3026,6 +3041,8 @@ class Conversas:
                 ctx.pop(chave, None)
             ctx['turn_result'] = None
             meta['retomadas'] = meta.get('retomadas', 0) + 1
+            if situacao.get('causa') == 'reinicio':  # RETOMADAS_SEM_COTA: counted with the retry, saved with it
+                meta['retomadas_por_reinicio'] = meta.get('retomadas_por_reinicio', 0) + 1
             meta['estado'] = 'preparando'
             meta['situacao'] = montar_situacao('em_andamento')
             meta['turn_id'] = None

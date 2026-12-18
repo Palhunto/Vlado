@@ -239,9 +239,10 @@
     button.disabled = retrying;
     button.textContent = retrying ? t('Retomando…') : next === null ? t('Concluir publicação')
       : next ? t('Tentar novamente a partir de «{etapa}»', {etapa:stageName(next)}) : t('Tentar novamente');
-    // O reinício da Mesa não é culpa de quem perguntou: o servidor não conta essa retomada na cota do convidado (Conversas.retomada_sem_cota, 7eaa9a95), então a frase de que ela conta não vale.
-    // A execução cancelada pela pessoa e as demais causas continuam contando.
-    $('codex-retomar-cota').hidden = button.hidden || !guest() || current.causa === 'reinicio';
+    // O reinício da Mesa não é culpa de quem perguntou: o servidor não conta na cota do convidado as DUAS primeiras retomadas por reinício de cada rodada (Conversas.retomada_sem_cota, 7eaa9a95 e o teto da Tranca,
+    // 830514ea), então a frase de que a retomada conta não vale para elas. Quem diz é o servidor, na conversa (retomada_sem_cota, a mesma resposta que decide a cota): da terceira em diante, na execução cancelada pela
+    // pessoa e nas demais causas a retomada conta, e a frase fica. Sem o campo (uma conversa de antes do teto), a tela não presume a isenção.
+    $('codex-retomar-cota').hidden = button.hidden || !guest() || run.retomada_sem_cota === true;
   }
   function fail(message = '') {
     $('codex-erro').textContent = message;

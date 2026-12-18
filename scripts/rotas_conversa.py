@@ -3,7 +3,8 @@
 Separado de ``interface_pesquisa``. Os nomes mantêm o prefixo histórico ``codex-``; a
 inferência passa por ``codex_apuracao.Conversas`` e pelo adaptador da API. O servidor já
 conferiu sessão, CSRF, origem e papel (``rotas_contas._negado``) e já descontou a cota do
-convidado (menos na retomada do que o reinício da Mesa interrompeu: ``Conversas.retomada_sem_cota``);
+convidado (menos nas duas primeiras retomadas, em cada rodada, do que o reinício da Mesa
+interrompeu: ``Conversas.retomada_sem_cota``);
 aqui a cota é devolvida quando a pergunta é recusada, e o convidado nunca recebe o
 dono nem os identificadores internos do provedor. ``codex-documentos-cadastrar`` envia o lote
 pela fila de extração (``fila_extracao``), sem trava presa durante a leitura; ``Conversas.lock``

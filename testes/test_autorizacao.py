@@ -502,8 +502,8 @@ class PapeisTest(Http):
 
     def test_retomar_depois_do_reinicio_nao_gasta_a_cota_diaria(self):
         """The Maestro's decision on the Sonda's QA (18/12/2026): a restart of the Mesa is not the guest's doing, and
-        retrying what it interrupted does not spend a question of the day, even with the day's quota used up. Retrying
-        what the guest cancelled still does."""
+        retrying what it interrupted does not spend a question of the day, even with the day's quota used up (the first
+        two retries of a round: the next test). Retrying what the guest cancelled still does."""
         acesso.atualizar(self.root, self.ana_id, por='cli', cota_diaria=1)
         with patch('acesso.agora', return_value=acesso.agora()):  # one UTC day, as in test_cota_diaria_por_conta
             status, pergunta = self.post(self.ana, 'codex-perguntar', {'caso': 'alpha', 'pergunta': 'Pergunta sintética.'})
@@ -521,6 +521,52 @@ class PapeisTest(Http):
             aguardar_fim(nova, conversa)
             status, erro = self.post(self.ana, 'codex-retomar', {'conversa': conversa})  # cancelled by her: it counts
         self.assertEqual((status, erro['codigo'], erro['parametros']), (400, 'cota_diaria_esgotada', {'cota': 1}))
+
+    def test_so_as_duas_primeiras_retomadas_depois_do_reinicio_ficam_fora_da_cota(self):
+        """R1 of the Tranca on lancamento/reinicio-orfa (the Maestro's decision, 18/12/2026): each retry after a restart
+        pays its stage again, so only the first two of a round (codex_apuracao.RETOMADAS_SEM_COTA) leave the guest's
+        question of the day alone. The third counts like any question: with the day's quota used up, it is refused, and
+        adds nothing to the round's count. A new question of the conversation starts the count again. The guest's screen
+        reads the same answer in the conversation (retomada_sem_cota), to show again the notice that the retry counts."""
+        def cair_e_voltar(mesa):  # the process dies at the first turn, and the Mesa comes back in the same folder
+            # The turn a restart cut stays in the conversation until the next question's first stage begins, and the
+            # fake numbers its turns from 1 in each Mesa: the turn this Mesa started is the one of a stage it began.
+            esperar_primeiro_turno(mesa, conversa, pronto=lambda ctx: ctx.get('turn_done') and ctx['meta'].get('turn_id'))
+            mesa.contexts[conversa]['busy'] = False  # test_retomada_codex.travar_como_queda
+            aguardar_threads(mesa)
+            nova = Conversas(self.root, integracao.FakeServer)
+            self.addCleanup(encerrar_gerenciador, nova)
+            self.server.conversas = nova
+            status, vista = self.post(self.ana, 'codex-eventos', {'conversa': conversa})
+            self.assertEqual(status, 200, vista)
+            isentas.append(vista['conversa'].get('retomada_sem_cota'))
+            return nova
+
+        acesso.atualizar(self.root, self.ana_id, por='cli', cota_diaria=1)
+        isentas = []
+        with patch('acesso.agora', return_value=acesso.agora()):  # one UTC day, as in test_cota_diaria_por_conta
+            status, pergunta = self.post(self.ana, 'codex-perguntar', {'caso': 'alpha', 'pergunta': 'Pergunta sintética.'})
+            self.assertEqual(status, 200, pergunta)  # the day's only question
+            conversa, mesa = pergunta['conversa'], self.manager
+            for vez in (1, 2):
+                mesa = cair_e_voltar(mesa)
+                status, retomada = self.post(self.ana, 'codex-retomar', {'conversa': conversa})
+                self.assertEqual(status, 200, (vez, retomada))  # with the day's quota used up: it did not count
+            mesa = cair_e_voltar(mesa)
+            status, terceira = self.post(self.ana, 'codex-retomar', {'conversa': conversa})
+            self.assertEqual((status, terceira.get('codigo'), terceira.get('parametros')),
+                             (400, 'cota_diaria_esgotada', {'cota': 1}))
+            self.assertEqual(mesa.contexts[conversa]['meta']['retomadas_por_reinicio'], 2)
+            acesso.atualizar(self.root, self.ana_id, por='cli', cota_diaria=2)
+            status, seguinte = self.post(self.ana, 'codex-perguntar', {'caso': 'alpha', 'conversa': conversa,
+                                                                       'pergunta': 'Outra pergunta sintética.'})
+            self.assertEqual(status, 200, seguinte)  # the day's second and last question, a new round
+            mesa = cair_e_voltar(mesa)
+            status, retomada = self.post(self.ana, 'codex-retomar', {'conversa': conversa})
+            self.assertEqual(status, 200, retomada)  # the new round's first: it did not count
+            mesa.cancelar(conversa)
+            aguardar_fim(mesa, conversa)
+        self.assertEqual(isentas, [True, True, False, True])  # what the screen read before each retry
 
     def test_convidado_nao_envia_corpo_grande(self):
         cookie, csrf = self.ana

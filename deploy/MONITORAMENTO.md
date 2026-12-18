@@ -443,7 +443,8 @@ confiáveis que a Mesa recebe **sempre começa por ela**: a rede só tem o Caddy
   reinício do Compose) para as perguntas em andamento onde estavam, e nada se perde. A conversa aparece como
   "Interrompida" ("O backend foi reiniciado durante a execução..."), e "Tentar novamente" retoma a mesma rodada da
   primeira etapa que não chegou a ser aceita. Essa etapa recomeça do primeiro passo: as chamadas dela feitas antes da
-  queda se repetem e se pagam de novo. A nova tentativa não gasta a pergunta do dia do convidado, e a tentativa
+  queda se repetem e se pagam de novo. Por isso só as duas primeiras novas tentativas depois de reinício, em cada
+  rodada, não gastam a pergunta do dia do convidado; da terceira em diante, cada uma conta como pergunta. A tentativa
   interrompida fica registrada na rodada (`saidas/codex_execucao_tentativa_NN.json`, com a causa `reinicio`), como a
   cancelada. **A fonte da verdade é a conversa** (`conversas/<id>/conversa.json`). O estado do fluxo da rodada
   (`execucoes/<caso>/<rodada>/saidas/codex_fluxo_estado.json`) continua dizendo `"estado": "executando"` até alguém abrir
