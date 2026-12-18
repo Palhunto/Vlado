@@ -443,9 +443,10 @@ VARIAVEIS = re.compile(r'"(?:executada_em_utc": "\d{4}-\d\d-\d\dT[\d:.]{8,20}\+0
 # Item 13, camada d (travas_conversa.delimitar): a tool result between the round's data marks, with its origin.
 DELIMITADO = re.compile(r'<<<DADOS ([0-9a-f]{12}) \u00b7 origem: [^\n]*>>>\n(.*)\n<<<FIM DOS DADOS \1>>>', re.S)
 # Drawn anew each time: the round's data mark and marker (in the instructions and around each result), and the mark of the
-# question sent to the classifier (camada c).
+# question sent to the classifier (camada c), which also marks the case's title and document names before it (DOCUMENTOS).
 MARCAS_ALEATORIAS = re.compile(
-    r'(?:(?<=<<<DADOS )|(?<=<<<FIM DOS DADOS )|(?<=Marca dos dados desta rodada: )|(?<=<<<PERGUNTA )|(?<=<<<FIM DA PERGUNTA ))'
+    r'(?:(?<=<<<DADOS )|(?<=<<<FIM DOS DADOS )|(?<=Marca dos dados desta rodada: )|(?<=<<<PERGUNTA )|(?<=<<<FIM DA PERGUNTA )'
+    r'|(?<=<<<DOCUMENTOS )|(?<=<<<FIM DOS DOCUMENTOS ))'
     r'[0-9a-f]{12}(?![0-9a-f])|(?<=VLD-)[0-9a-f]{16}(?![0-9a-f])')
 
 
