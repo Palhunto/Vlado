@@ -1286,6 +1286,9 @@ Pranchas: `aprovacao/documentos/proposta-*`. Uma tela só para acervo, envio e b
 | Ocupado | o cartão de envio, com `aria-busy`, uma barra por arquivo e a etapa por extenso | wireframe W02 e W11, regra 2 |
 | Erro | por arquivo, no cartão de envio, com o que houve, o que foi preservado e "O que fazer" | wireframe W02, regra 6, e W11, regra 4 |
 | Limite | "12 de 60" chega a "60 de 60": a área de envio vira o estado "Limite atingido" ([estados](#estados)) | derivado (W11, regra 7) |
+| Envio em andamento | a área de envio fica desabilitada (`aria-disabled="true"`, borda e texto em `--theme-muted`), sem o convite "Arraste arquivos para cá", e a linha de apoio diz de qual apuração é o envio: "Há um envio em andamento, da apuração «{título}». Aguarde o recibo dele para enviar mais arquivos." / "An upload is in progress, for the investigation “{título}”. Wait for its receipt to upload more files." Quem escolhe ou solta arquivos assim mesmo recebe a mesma frase seguida de "Os arquivos escolhidos não foram enviados." / "The files you chose were not uploaded." (`role="status"`), e nenhum lote vai ao servidor. Esta frase vale antes da do [aviso de sigilo](#aviso-sigilo): com o envio em andamento, «Confirme acima…» não aparece, esteja a caixa marcada ou não. Terminado o envio (recibo ou falha), a área volta sozinha, e o mesmo gesto envia | campanha de testes reais, 18/12 (a escolha ficava sem resposta e nada era enviado) |
+
+**Um envio por vez.** Um envio vai até o recibo (a leitura por OCR de um PDF digitalizado leva minutos). Enquanto isso, a Mesa não aceita um segundo envio, nem o da mesma apuração nem o de uma apuração nova, e **diz isso na tela**: o gesto nunca fica sem resposta. É uma recusa clara, não uma fila: enfileirar os arquivos pede fila visível, cancelamento e regra por apuração, e não está desenhado. A troca de apuração durante o envio segue recusada, com o aviso de sempre.
 
 **Detalhes do envio por arquivo** *(derivado, 22/11/2026)*:
 
@@ -1381,6 +1384,24 @@ Pranchas: `aprovacao/documentos/proposta-*`. Uma tela só para acervo, envio e b
 |---|---|---|
 | Vários sites, até 10, com apelido, "Adicionar site" e "Remover" (regras 1 a 5) | um site só, sem apelido (o manifesto guarda um domínio) | o manifesto aceitar uma lista, mudança que pede alterar o `AGENTS.md` e revisão de segurança (W01). Desenhado em [vários sites](#varios-sites), item 12 |
 | Adicionar ou remover sites depois, em "Fontes" (regra 4) | o site é escolhido só na criação | entrar o cartão "Sites da apuração" em Documentos ([vários sites](#varios-sites), item 12) |
+
+---
+
+<a id="apuracoes-lixeira"></a>
+
+### Apurações e lixeira: a lista das apurações *(derivado, 18/12/2026, campanha de testes reais)*
+
+A tela abria só com o título, «Atualizar lista», o texto de apoio e a lixeira vazia quando nenhuma apuração estava escolhida no seletor do topo, como se a conta não tivesse apuração (o dono viu isso com sete na conta). O servidor sempre respondeu a lista inteira (`gerenciar-listar` traz as mesmas apurações de `/api/catalogo`); a tela é que a escondia, porque o seletor dela fica oculto (o do topo é o que vale) e o detalhe só abre com uma apuração escolhida.
+
+**Suas apurações.** Abaixo do texto de apoio, o bloco «Suas apurações» (`h3`) lista **todas as apurações da conta**, uma por linha, no padrão das listas de gerenciamento (`.manage-list`): o título da apuração (`h4`, 600), a contagem de análises («1 análise», «2 análises»; «rodada» não é palavra da tela, ver o vocabulário) em 14 `--theme-muted` e, à direita, o botão «Escolher» / "Choose" (secundário). Em 375, o botão desce para a linha de baixo, como nas outras listas. A apuração que está em uso leva o selo «Em uso agora» / "In use now" ao lado do título, `aria-current="true"` na linha e nenhum botão. «Escolher» faz o mesmo que o seletor do topo, com as mesmas recusas (um envio ou uma conversa em andamento): o contexto passa a ser a apuração, a lista é relida e o detalhe dela (conversas, análises avulsas, «Baixar a apuração inteira» e «Excluir apuração») abre logo abaixo. Nesse detalhe o resumo da apuração diz «N conversas · N análises» e a linha de cada conversa diz «N análises», com « · Análise em andamento» enquanto uma análise dela está em curso (era «Execução em andamento»: o vocabulário). O inglês é um padrão composto por combinação de singular e plural em `i18n_en.js` («1 conversation · 2 analyses», «2 analyses · Analysis in progress»). Com uma análise em curso em alguma conversa, «Excluir apuração» fica bloqueado e a dica diz «Aguarde o fim das análises em andamento desta apuração.» / "Wait for the analyses in progress in this investigation to finish." (era «Aguarde o encerramento das execuções deste caso.», sem inglês: o vocabulário).
+
+| Estado | Aparência | Origem |
+|---|---|---|
+| Padrão | a lista; sem escolha no topo, o detalhe fica fechado; com escolha, abre abaixo da lista | derivado |
+| Foco | anel em «Escolher»; o rótulo do botão leva o nome da apuração (`aria-label`: "Escolher Caso sintético alpha") | regra geral |
+| Vazio | conta sem apuração: "Nenhuma apuração nesta conta. Comece uma em «Nova apuração», na Visão geral." / "No investigations in this account. Start one with “New investigation”, on the Overview." em `.manage-empty` | derivado (W11, regra 1) |
+| Erro | o de sempre da tela, em `#gerenciar-erro` (`role="alert"`) | W11, regra 4 |
+| Ocupado | os botões ficam desabilitados enquanto uma exclusão ou restauração corre | como hoje |
 
 ---
 
@@ -1726,6 +1747,9 @@ O Vlado não guarda sigilo de fonte no lançamento (D4, opção a). O aviso diz 
 
 - Vale **por pessoa e por apuração**. Quem confirmou numa apuração não confirma de novo nela. Outra pessoa da equipe, ou outra apuração, pede a sua confirmação. Os lotes seguintes não pedem de novo.
 - Marcada a caixa e aceito o primeiro lote, o aviso forte sai e fica só o rodapé. Antes do envio, a caixa marcada não grava nada: na Nova apuração, nada é criado antes do primeiro envio, e sair desmarca.
+- **A caixa marcada continua marcada durante o mesmo envio**, inclusive quando a tela troca de passo e relê o estado da apuração (campanha de testes reais, 18/12: ela desmarcava sozinha e a pessoa tinha de marcar de novo). A tela guarda o que sabe da apuração em que está; a leitura do servidor só a substitui quando traz um estado novo, e a caixa só desmarca ao trocar de apuração, ao começar uma Nova apuração do zero, ao ser recusada pelo servidor ou quando a versão do aviso muda.
+- **A apuração que nasce no primeiro envio herda a confirmação.** O servidor guarda a confirmação com o primeiro lote aceito; quando a Mesa passa à apuração criada (passo 3 da Nova apuração), ela a trata como confirmada e não pede de novo.
+- **Com um envio em andamento, a frase «Confirme acima…» não aparece**, esteja a caixa marcada ou não: a área de envio diz que há um envio em andamento ([Documentos](#documentos), estado "Envio em andamento"). Marcada a caixa e terminado o envio, a área volta liberada, sem pedir a confirmação outra vez.
 - O servidor guarda a confirmação com o primeiro lote da pessoa: conta, data e hora, e a versão do texto do aviso (`aviso_sigilo`, começando em `1`). Se a versão mudar, o aviso forte volta para todos, com o texto novo. A tela não guarda a confirmação no navegador.
 - A natureza do lote ("Documentos públicos" ou "Materiais sintéticos", do passo 1 e do envio) continua como hoje. Ela diz o que o lote é; a confirmação diz que a pessoa leu o aviso.
 
@@ -1739,7 +1763,7 @@ O Vlado não guarda sigilo de fonte no lançamento (D4, opção a). O aviso diz 
 | Foco | anel na caixa de seleção e no `summary` do rodapé | regra geral |
 | Ocupado | não se aplica: a confirmação vai com o lote e segue o envio por arquivo | — |
 | Erro | o servidor recusa o lote sem a confirmação (`aviso_sigilo_pendente`, 400): o aviso forte volta com a caixa desmarcada e, acima dela, "Confirme o aviso para enviar estes documentos. Nada foi cadastrado." / "Confirm the notice to upload these documents. Nothing was registered." em `--theme-danger` | W11, regra 4 |
-| Desabilitado | a área de envio, até a confirmação | derivado |
+| Desabilitado | a área de envio, até a confirmação e enquanto há um envio em andamento (neste caso, com a frase do envio em andamento, não a da confirmação) | derivado |
 | Vazio | não se aplica | — |
 | Sem poder enviar | convidado e quem não cadastra documentos não veem o aviso nem o rodapé, porque não há área de envio | derivado |
 

@@ -449,8 +449,11 @@ window.Rascunhos = (() => {
       alheio = !!(servidor?.conteudo && !servidor.descartado && valido(servidor.conteudo) && !compativel(servidor.conteudo));
       const candidatos = [];
       if (servidor?.conteudo && !servidor.descartado && valido(servidor.conteudo)) candidatos.push({conteudo: servidor.conteudo, em: servidor.atualizado_em_utc || ''});
-      // The local copy counts while unsent, or when the server could not answer.
-      if (local && (local.pendente || !servidor) && !(servidor?.descartado && local.versao < servidor.versao)) candidatos.push({conteudo: local.conteudo, em: local.em});
+      // The local copy counts while unsent, or when the server could not answer. A discard (the question went out) is newer than a copy that knew an older version AND was written before it: that copy is the question
+      // that went out. A copy with no known version (0), or written after the discard, is what was typed since the last question went out (here, with the server not answering, or after another device sent its own) and
+      // it must come back. The two times come from two clocks (the browser's and the server's); with either unreadable the copy is taken as older, as before.
+      const depoisDoDescarte = (Date.parse(local?.em) || 0) > (Date.parse(servidor?.atualizado_em_utc) || Infinity);
+      if (local && (local.pendente || !servidor) && !(servidor?.descartado && local.versao > 0 && local.versao < servidor.versao && !depoisDoDescarte)) candidatos.push({conteudo: local.conteudo, em: local.em});
       // A reload of this tab: its own unsent copy of the previous load (marked closed when the page left) comes first, even if another tab wrote the shared copy after it
       const anterior = ABA_ANTERIOR ? lerPropria(atual, ABA_ANTERIOR) : null;
       if (anterior?.pendente && anterior.fechada && valido(anterior.conteudo) && typeof anterior.em === 'string') {
@@ -485,9 +488,16 @@ window.Rascunhos = (() => {
     }
     // Forget the target without discarding (the next abrir() reads it again).
     function soltar() { despedir(); parar(); fecharOferta(); mostrar(''); aviso.hidden = true; avisou = false; limparNotas(); atual = null; versao = 0; ultimo = null; alheio = false; despedida = null; ++sequencia; }
+    // Would leaving the page lose what is on the screen? Not when this browser's own copy already holds exactly that text: each keystroke writes it there, and leaving the page sends it to the server.
+    // Yes while a choice between two drafts is open (nothing is written meanwhile), for text that looks like a key (never kept), and with no storage or no account known yet.
+    function guardado() {
+      if (!atual || decidir) return false;
+      const local = lerLocal(atual);
+      return !!local && igual(local.conteudo, ler());
+    }
     origem.addEventListener('input', mudou);
     origem.addEventListener('change', mudou);
-    controle = {abrir, concluir, soltar, enviar, despedir, parar, outraAba, fechou, estado: () => ({alvo: atual, versao, pendente: !!timer, semRede, decidir})};
+    controle = {abrir, concluir, soltar, enviar, despedir, parar, outraAba, fechou, guardado, estado: () => ({alvo: atual, versao, pendente: !!timer, semRede, decidir})};
     controles.add(controle);
     return controle;
   }
