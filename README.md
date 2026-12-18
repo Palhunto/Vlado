@@ -17,6 +17,7 @@ Cadastro, índice e registros não fazem chamadas a modelos. A inferência ocorr
 **Cadastro e leitura de documentos**
 - Cópias preservadas de cada original, com ID, hash e recibo por lote, incluindo duplicatas e falhas. O cadastro ocorre antes de qualquer pergunta.
 - Extração textual de PDFs com `pypdf`; OCR local (OCRmyPDF e Tesseract) somente nas páginas sem texto nativo, com origem registrada página a página.
+- Imagens avulsas (PNG/JPG) com OCR local (Tesseract) por padrão quando o OCR está disponível no computador, com origem `ocr` e motor registrados; sem Tesseract, a imagem é guardada sem texto. Desligável na caixa do envio ou com `--sem-ocr-imagens`.
 - DOCX e XLSX lidos com localizador de parágrafo, tabela ou `Aba!A1`. Fórmulas são gravadas como texto, sem avaliação.
 
 **Perguntas e análise**
