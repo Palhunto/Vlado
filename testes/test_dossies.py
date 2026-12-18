@@ -190,6 +190,50 @@ class ConfiancaTest(Gerar):
         self.assertNotIn(doc['nome_recebido'], self.zip_da(nova)[0].read('dossie.json').decode('utf-8'))
         self.assertEqual(self.gerar()['id'], nova['id'], 'a retirada não é devolvida como "igual": a nova é a que vale')
 
+    def _so_o_recibo(self, doc):
+        """Toda evidência disponível passa a ser do recibo do cadastro (comum.RECIBO_ID), com um trecho que nomeia o D001 sem citá-lo
+        (encenação da sonda da Coruja, sonda-569ef3c1/dossie_com_recibo.py)."""
+        evidencia = dossie._evidencia
+        trecho = f'Recebidos neste cadastro: {doc["nome_recebido"]} (sha256 {doc["sha256"]}). Não lidos: nenhum.'
+
+        def do_recibo(root, case, vinculo, contexto, claim_id=None):
+            e = evidencia(root, case, vinculo, contexto, claim_id)
+            if not e.get('disponivel'):
+                return e
+            return {**e, 'documento_id': comum.RECIBO_ID, 'trecho': trecho,
+                    'documento': {**e['documento'], 'id': comum.RECIBO_ID, 'nome': comum.RECIBO_NOME, 'rotulo': None}}
+        return patch.object(dossie, '_evidencia', do_recibo)
+
+    def test_geracao_que_cita_so_o_recibo_e_retirada_quando_um_documento_que_ele_nomeia_vira_fonte_protegida(self):
+        """P56 (Coruja, 18/12): o trecho do recibo nomeia documentos sem citá-los. A geração antiga não se baixa mais (pacote, JSON, PDF)."""
+        doc = caderno.documentos(self.root, 'alpha')['documentos'][0]
+        with self._so_o_recibo(doc):
+            g = self.gerar()
+        todos = [d['documento_id'] for d in caderno.documentos(self.root, 'alpha')['documentos']]
+        self.assertIn('D001', todos)
+        self.assertEqual(g['documentos_expostos'], sorted([*todos, comum.RECIBO_ID]), 'o recibo menciona todos os documentos da apuração')
+        self.assertIn(doc['nome_recebido'], self.zip_da(g)[0].read('dossie.json').decode('utf-8'))
+        origens.registrar(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'documento_id': 'D001',
+                                      'documento_sha256': doc['sha256'], 'tipo': 'fonte_protegida'}, CONTA)
+        for nome in ('pacote', 'json', 'pdf'):
+            with self.subTest(nome=nome), self.assertRaisesRegex(ValueError, 'passou a ser fonte protegida'):
+                dossies.arquivo(self.root, 'alpha', g['id'], nome)
+        visao = dossies.listar(self.root, 'alpha', self.record['id'])['geracoes'][0]
+        self.assertEqual((visao['retirada'], visao['arquivos_para_baixar']), (True, []))
+
+    def test_geracao_que_cita_o_recibo_sem_a_lista_de_documentos_nao_sai(self):
+        """Falha fechada: sem a lista legível dos documentos da apuração, a geração que cita o recibo é recusada, e nada se grava."""
+        doc = caderno.documentos(self.root, 'alpha')['documentos'][0]
+        contexto = caderno.contexto
+        for quebrado in (None, (None, 'x'), ({'manifesto': {'documentos': None}}, 'x')):
+            proxy = type('Caderno', (), {'__getattr__': staticmethod(lambda nome: getattr(caderno, nome)),
+                                         'contexto': staticmethod(lambda root, case, rodada=None, q=quebrado: q)})()
+            with self.subTest(quebrado=quebrado), self._so_o_recibo(doc), patch.object(dossies, 'caderno', proxy), \
+                    self.assertRaisesRegex(ValueError, 'a lista de documentos da apuração não se lê'):
+                self.gerar()
+        self.assertIs(caderno.contexto, contexto)
+        self.assertEqual(dossies.listar(self.root, 'alpha', self.record['id'])['geracoes'], [])
+
     def test_o_servidor_valida_dentro_da_trava_e_le_e_confere_o_hash_fora_dela(self):
         g = self.gerar()
         localizado = dossies.localizar(self.root, 'alpha', g['id'], 'pacote')

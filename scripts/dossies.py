@@ -576,6 +576,15 @@ def _retrato(root, plano, avisar=False) -> dict:
     citados = {e['documento_id'] for a in modelo['afirmacoes'] for e in a['evidencias'] if e.get('disponivel')}
     # Os documentos que a geração cita, com ou sem evidência disponível: se um deles vira fonte protegida depois, a geração é retirada (C1).
     mencionados = citados | {e['documento_id'] for a in modelo['afirmacoes'] for e in a['evidencias'] if isinstance(e.get('documento_id'), str)}
+    if comum.RECIBO_ID in mencionados:
+        # P56 (Coruja, 18/12; as linhas são dela): o trecho do recibo do cadastro nomeia documentos sem citá-los. A geração que cita o
+        # recibo menciona todos os documentos da apuração, e é retirada quando qualquer um vira fonte protegida. Sem a lista legível, a
+        # geração não sai (falha fechada; o montar acima já leu o mesmo manifesto).
+        origem = caderno.contexto(root, case)
+        documentos = origem[0].get('manifesto', {}).get('documentos') if isinstance(origem, tuple) and origem and isinstance(origem[0], dict) else None
+        if not isinstance(documentos, list):
+            raise ValueError('O dossiê não foi gerado: a lista de documentos da apuração não se lê.')
+        mencionados |= {d['id'] for d in documentos if isinstance(d, dict) and isinstance(d.get('id'), str)}
     if versao == 'entrega':
         motivos = dossie_entrega.bloqueios(modelo)
         if motivos:
