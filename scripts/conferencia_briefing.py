@@ -7,13 +7,15 @@ mesmo parágrafo ou item de lista. Coberta a frase, ela é comparada, por regras
 e com os trechos das evidências deles. A síntese é recusada, com o motivo de cada frase, quando:
 
 - ``afirmacao_sem_achado``: a frase traz número, data ou valor (em qualquer seção, também numa frase negativa) ou
-  um quantificador forte, e nenhum achado a cobre;
+  um quantificador forte, e nenhum achado a cobre; com número, o motivo diz qual achado incluído traz o valor (a marca
+  a pôr) ou que nenhum o traz (retirá-lo);
 - ``fonte_sem_achado``: o ``[fonte:...]`` é uma leitura da rodada que não sustenta nenhum achado publicado;
 - ``fonte_fora_da_forma``: um ``[fonte:`` que não abre marca válida (sem fechar, vazia, cortada por quebra de linha ou
   com mais de 200 caracteres), que não aponta para leitura nenhuma (B1 da Coruja sobre c0cab8ed);
 - ``numero_fora_do_achado``: número, data ou valor que não está na redação nem nos trechos dos achados citados
   (o resultado de uma conta escrita por extenso, depois do ``=``, é derivado e não precisa estar);
-- ``quantificador_mais_forte``: "tudo", "todos", "integralmente", "sempre"... sem correspondente no achado;
+- ``quantificador_mais_forte``: "tudo", "todos", "integralmente", "sempre"... sem correspondente no achado; o motivo
+  mostra a redação dos achados citados (até dois, cada uma até 160 caracteres), para a frase dizer o alcance dela;
 - ``ressalva_omitida``: o achado diz que algo é parcial ("parcialmente", "em parte") e nenhuma frase que o cita
   conserva a ressalva. É a falha "o Acórdão X reformou tudo" quando a reforma foi parcial;
 - ``desfecho_sem_sujeito`` (R12 da Lupa, MESA.md 1.4.0 ou depois): a síntese declarou ``decisao_colegiada``
@@ -324,6 +326,18 @@ def conferir(texto, data, evidence_refs, pergunta='', decisao_colegiada=None, id
                 result += [e.get('trecho') or '', (e.get('localizador') or {}).get('descricao') or '']
         return [t for t in result if t]
 
+    # A of the prevention of the refusals: a number in a sentence with no finding's mark hears which included finding
+    # has it (its mark is the fix), or that none has (remove it). The keys of each finding are read once, on demand.
+    destinos = data.get('destinos')
+    incluidos = (sorted(atuais.items()) if destinos is None else
+                 sorted((d['achado_id'], d['versao']) for d in destinos if d.get('destino') == 'incluido'))
+    chaves_do_achado = {}
+
+    def chaves(chave):
+        if chave not in chaves_do_achado:
+            chaves_do_achado[chave] = set().union(*(_conhecidos(t, idioma) for t in [versoes[chave]['redacao']] + trechos(chave)))
+        return chaves_do_achado[chave]
+
     da_pergunta = _conhecidos(pergunta or '', idioma)
     recusas, alertas, citadas_com_ressalva, frases_por_achado = [], [], set(), {}
     principal, lista = secao_fora_do_briefing(texto)
@@ -364,13 +378,22 @@ def conferir(texto, data, evidence_refs, pergunta='', decisao_colegiada=None, id
             if not achados:
                 # A number is always a fact (B2): also in a negative sentence and in the gaps section.
                 forte_livre = livre or _RE_LIMITE.search(plano)
-                if numeros or (fortes and not forte_livre):
+                if numeros:
+                    onde = [k for k in incluidos if k in versoes and _coberto(numeros[0][0], chaves(k))][:3]
+                    marca = f'[{onde[0][0]}@v{onde[0][1]}]' if onde else ''
                     recusas.append({'tipo': 'afirmacao_sem_achado', 'frase': _resumo(frase),
-                                    'motivo': 'a frase afirma ' + (f'"{numeros[0][1]}"' if numeros else f'"{fortes[0]}"')
-                                              + ' sem achado revisado: ponha na frase ou no parágrafo a marca [A…@v…] '
-                                                'do achado incluído que a sustenta, ou retire a frase'
-                                              + (' (número precisa de achado mesmo numa frase negativa ou de lacuna; '
-                                                 'cite a lei pelo nome, sem número).' if numeros else '.')})
+                                    'motivo': f'a frase afirma "{numeros[0][1]}" sem achado revisado'
+                                              + (f'; o valor está em {", ".join(f"{a} v{v}" for a, v in onde)}: ponha '
+                                                 + (marca if len(onde) == 1 else f'a marca de um deles, como {marca},')
+                                                 + ' na frase ou no parágrafo (número precisa de achado mesmo numa frase '
+                                                   'negativa ou de lacuna).' if onde else
+                                                 ', e nenhum achado incluído traz esse valor: retire-o (número precisa de '
+                                                 'achado mesmo numa frase negativa ou de lacuna; cite a lei pelo nome, '
+                                                 'sem número).')})
+                elif fortes and not forte_livre:
+                    recusas.append({'tipo': 'afirmacao_sem_achado', 'frase': _resumo(frase),
+                                    'motivo': f'a frase afirma "{fortes[0]}" sem achado revisado: ponha na frase ou no '
+                                              'parágrafo a marca [A…@v…] do achado incluído que a sustenta, ou retire a frase.'})
                 continue
             redacoes = [versoes[k]['redacao'] for k in achados]
             conhecidas_texto = redacoes + [t for k in achados for t in trechos(k)]
@@ -396,10 +419,13 @@ def conferir(texto, data, evidence_refs, pergunta='', decisao_colegiada=None, id
             for forte in dict.fromkeys(fortes):
                 if not any(re.search(r'\b' + re.escape(forte) + r'\b', s) for s in suporte):
                     parcial = [f'{a} v{v}' for a, v in sorted(achados) if _RE_PARCIAL.search(_plano(versoes[(a, v)]['redacao']))]
+                    # Q2: what the finding says, published text and never the model's new one: "the scope of the
+                    # finding" alone made the model guess it.
+                    dizem = ' '.join(f'{a} v{v} diz: "{_resumo(versoes[(a, v)]["redacao"])}".' for a, v in sorted(achados)[:2])
                     recusas.append({'tipo': 'quantificador_mais_forte', 'frase': _resumo(frase),
                                     'motivo': f'"{forte}" é mais forte que {nomes}'
                                               + (f', que registra alcance parcial ({", ".join(parcial)})' if parcial else '')
-                                              + '. Escreva no alcance do achado.'})
+                                              + '. Escreva no alcance do achado. ' + dizem})
             atribuida = any(versoes[k]['natureza'] == 'alegacao_atribuida' for k in achados)
             for sinal in conferencia_redacao.sinais(limpa, [t for k in achados for t in trechos(k, ('suporte',))],
                                                     atribuida=atribuida):

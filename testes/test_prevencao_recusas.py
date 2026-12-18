@@ -12,6 +12,8 @@ percentual, data e número com unidade: o número solto pode ser pedaço de CPF,
 roda aqui, no modo mesa da 1.7.0 (o FluxoAutomaticoTest roda no legado).
 IV. A pendência classifica os resultados das buscas pelo n que cada resultado de buscar traz (B1), e a recusa diz
 os números; o n é a posição que a conferência lê dos registros da rodada.
+V. Recusas da síntese mais instrutivas, sem token: a do número sem marca diz qual achado incluído traz o valor (A),
+a do quantificador forte mostra a redação do achado (Q2); e uma frase do MESA.md diz quando ele entra (Q1).
 """
 import json
 from pathlib import Path
@@ -408,6 +410,81 @@ class BuscasSemNumeroNoLegadoTest(BuscasNumeradasNoFluxoTest):
                          [['referencia', 'referencia_sqlite', 'rodada', 'trecho']] * 2)
         self.manager.cancelar(self.identifier)
         self.terminal()
+
+
+class RecusasDaSinteseTest(unittest.TestCase):
+    """V: a recusa do número sem marca de achado diz qual achado incluído traz o valor, ou que nenhum traz (A); a do
+    quantificador forte mostra a redação do achado citado (Q2); o MESA.md diz quando o quantificador forte entra (Q1).
+    Eram, depois do número fora do achado, as recusas mais comuns da síntese na rodada paga."""
+    REFS = {'E001': 'R1', 'E002': 'R2', 'E003': 'R3'}
+    REDACOES = {'A001': 'O contrato soma R$ 8.750.000,00.',
+                'A002': 'O aditivo soma R$ 250.000,00 e foi parcialmente pago.',
+                'A003': 'Três de cinco contratos tiveram aditivo.'}
+    TRECHOS = {'A001': 'Valor global: R$ 8.750.000,00.', 'A002': 'Aditivo de R$ 250.000,00 sobre o contrato de R$ 8.750.000,00.',
+               'A003': 'Os contratos 1, 2 e 4 tiveram aditivo; o 3 e o 5 não.'}
+
+    def dados(self, incluidos=('A001', 'A002', 'A003'), redacoes=None):
+        redacoes = {**self.REDACOES, **(redacoes or {})}
+        ids = sorted(redacoes)
+        return {'achados': [{'id': a, 'subquestao': '...', 'versoes': [{'versao': 1, 'redacao': redacoes[a],
+                                                                         'natureza': 'declaracao_documental', 'limitacoes': '...'}]}
+                            for a in ids],
+                'evidencias': [{'id': f'E00{i}', 'trecho': self.TRECHOS[a], 'localizador': {'tipo': 'linhas', 'descricao': ''}}
+                               for i, a in enumerate(ids, 1)],
+                'vinculos': [{'achado_id': a, 'versao': 1, 'evidencia_id': f'E00{i}', 'papel': 'suporte'}
+                             for i, a in enumerate(ids, 1)],
+                'destinos': [{'achado_id': a, 'versao': 1, 'destino': 'incluido' if a in incluidos else 'pendencia',
+                              'motivo': '...'} for a in ids]}
+
+    def motivos(self, briefing, data, tipo):
+        return [r['motivo'] for r in cb.conferir(briefing, data, self.REFS)['recusas'] if r['tipo'] == tipo]
+
+    def test_numero_sem_marca_ouve_qual_achado_incluido_traz_o_valor(self):
+        regra = ' na frase ou no parágrafo (número precisa de achado mesmo numa frase negativa ou de lacuna).'
+        self.assertEqual(self.motivos('O aditivo soma R$ 250.000,00.', self.dados(), 'afirmacao_sem_achado'),
+                         ['a frase afirma "R$ 250.000,00" sem achado revisado; o valor está em A002 v1: ponha [A002@v1]' + regra])
+        # In two included findings (the passage of A002 has it too), in order; of a finding not included, never.
+        self.assertEqual(self.motivos('O contrato soma R$ 8.750.000,00.', self.dados(), 'afirmacao_sem_achado'),
+                         ['a frase afirma "R$ 8.750.000,00" sem achado revisado; o valor está em A001 v1, A002 v1: ponha a '
+                          'marca de um deles, como [A001@v1],' + regra])
+        self.assertEqual(self.motivos('O contrato soma R$ 8.750.000,00.', self.dados(('A002', 'A003')), 'afirmacao_sem_achado'),
+                         ['a frase afirma "R$ 8.750.000,00" sem achado revisado; o valor está em A002 v1: ponha [A002@v1]' + regra])
+
+    def test_numero_que_nenhum_achado_incluido_traz_ouve_que_saia(self):
+        nenhum = (' sem achado revisado, e nenhum achado incluído traz esse valor: retire-o (número precisa de achado mesmo numa '
+                  'frase negativa ou de lacuna; cite a lei pelo nome, sem número).')
+        self.assertEqual(self.motivos('O contrato soma R$ 9 milhões.', self.dados(), 'afirmacao_sem_achado'),
+                         ['a frase afirma "R$ 9 milhões"' + nenhum])
+        self.assertEqual(self.motivos('O contrato soma R$ 8.750.000,00.', self.dados(('A003',)), 'afirmacao_sem_achado'),
+                         ['a frase afirma "R$ 8.750.000,00"' + nenhum])
+        # The strong quantifier without a mark keeps its sentence.
+        self.assertEqual(self.motivos('Todos os contratos tiveram aditivo.', self.dados(), 'afirmacao_sem_achado'),
+                         ['a frase afirma "todos" sem achado revisado: ponha na frase ou no parágrafo a marca [A…@v…] do '
+                          'achado incluído que a sustenta, ou retire a frase.'])
+
+    def test_quantificador_mais_forte_mostra_a_redacao_do_achado(self):
+        self.assertEqual(self.motivos('[A003@v1] Todos os contratos tiveram aditivo. [fonte:R3]', self.dados(),
+                                      'quantificador_mais_forte'),
+                         ['"todos" é mais forte que A003 v1. Escreva no alcance do achado. A003 v1 diz: "Três de cinco '
+                          'contratos tiveram aditivo.".'])
+        self.assertEqual(self.motivos('[A002@v1] O aditivo foi integralmente pago. [fonte:R2]', self.dados(),
+                                      'quantificador_mais_forte'),
+                         ['"integralmente" é mais forte que A002 v1, que registra alcance parcial (A002 v1). Escreva no alcance '
+                          'do achado. A002 v1 diz: "O aditivo soma R$ 250.000,00 e foi parcialmente pago.".'])
+        # Up to two findings, each up to 160 characters (_resumo).
+        longa = 'Os contratos ' + ', '.join(str(n) for n in range(1, 80)) + ' tiveram aditivo.'
+        [motivo] = self.motivos('[A001@v1] [A002@v1] [A003@v1] Sempre houve aditivo. [fonte:R1] [fonte:R2] [fonte:R3]',
+                                self.dados(redacoes={'A001': longa}), 'quantificador_mais_forte')
+        self.assertIn(f'A001 v1 diz: "{longa[:157]}...". A002 v1 diz: "{self.REDACOES["A002"]}".', motivo)
+        self.assertNotIn('A003 v1 diz', motivo)
+
+    def test_frase_do_mesa_sobre_o_quantificador(self):
+        sintese = blocos()['formato:sintese']
+        frase = re.search(r'Um quantificador forte \(([^)]*)\) só entra quando a redação do achado ou o trecho de suporte usa a '
+                          r'mesma palavra; senão, diga o alcance como o achado diz', sintese)
+        self.assertIsNotNone(frase)
+        self.assertTrue(set(frase.group(1).split(', ')) <= set(cb.QUANTIFICADORES), frase.group(1))
+        self.assertLess(frase.start(), sintese.index('Só o quantificador forte fica livre'))
 
 
 if __name__ == '__main__':

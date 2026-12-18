@@ -41,7 +41,10 @@ TROCAS_DA_1_7_0 = (('"acao":"manter|corrigir|retirar|pendencia","evidencias_adic
                     'resultados que essa consulta devolveu, na ordem devolvida (todos, se forem menos), pelo n que a busca deu a '
                     'cada um, sem copiar a referência.',
                     '"resultados":[{"referencia":"...","classe":"relevante|irrelevante|ja_usado"}]}], classificando os 20 primeiros '
-                    'resultados que essa consulta devolveu, na ordem devolvida (todos, se forem menos).'))
+                    'resultados que essa consulta devolveu, na ordem devolvida (todos, se forem menos).'),
+                   ('sem número. Um quantificador forte (todos, tudo, nenhum, nunca, sempre, integralmente) só entra quando a redação '
+                    'do achado ou o trecho de suporte usa a mesma palavra; senão, diga o alcance como o achado diz (por exemplo, 3 de 5 '
+                    'contratos). Só o quantificador', 'sem número. Só o quantificador'))
 
 
 def replica_da_1_5_0() -> str:
