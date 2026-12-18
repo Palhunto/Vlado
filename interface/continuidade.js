@@ -449,8 +449,9 @@ window.Rascunhos = (() => {
       alheio = !!(servidor?.conteudo && !servidor.descartado && valido(servidor.conteudo) && !compativel(servidor.conteudo));
       const candidatos = [];
       if (servidor?.conteudo && !servidor.descartado && valido(servidor.conteudo)) candidatos.push({conteudo: servidor.conteudo, em: servidor.atualizado_em_utc || ''});
-      // The local copy counts while unsent, or when the server could not answer.
-      if (local && (local.pendente || !servidor) && !(servidor?.descartado && local.versao < servidor.versao)) candidatos.push({conteudo: local.conteudo, em: local.em});
+      // The local copy counts while unsent, or when the server could not answer. A discard (the question went out) is newer than a copy that knew an older version; a copy written while the server
+      // was not answering has no version (0) and cannot be older than anything: it is what was typed after the last question went out, and it must come back.
+      if (local && (local.pendente || !servidor) && !(servidor?.descartado && local.versao > 0 && local.versao < servidor.versao)) candidatos.push({conteudo: local.conteudo, em: local.em});
       // A reload of this tab: its own unsent copy of the previous load (marked closed when the page left) comes first, even if another tab wrote the shared copy after it
       const anterior = ABA_ANTERIOR ? lerPropria(atual, ABA_ANTERIOR) : null;
       if (anterior?.pendente && anterior.fechada && valido(anterior.conteudo) && typeof anterior.em === 'string') {

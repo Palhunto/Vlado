@@ -19,21 +19,29 @@ function memoria() {
 // Armazenamento que recusa a gravação (cheio ou bloqueado): o navegador não guarda nada.
 const semArmazenamento = () => ({getItem: () => null, setItem() { throw new Error('cheio'); }, removeItem() {}, key: () => null, length: 0});
 
-// Servidor de rascunhos em memória, com a mesma regra de versão de scripts/rascunhos.py.
+// Servidor de rascunhos em memória, com a mesma regra de scripts/rascunhos.py: salvar exige a versão gravada, e descartar NÃO apaga a linha, deixa a marca (versão + 1, descartado, sem conteúdo),
+// para que uma aba antiga não ressuscite o que já foi enviado.
 function servidor(inicial = {}) {
   const telas = new Map(Object.entries(inicial));
-  const publico = (tela, d) => d ? {caso: 'alfa', tela, versao: d.versao, conteudo: d.conteudo, descartado: false, atualizado_em_utc: d.em, bytes: 1}
+  const publico = (tela, d) => d ? {caso: 'alfa', tela, versao: d.versao, conteudo: d.conteudo ?? null, descartado: !!d.descartado, atualizado_em_utc: d.em, bytes: 1}
     : {caso: 'alfa', tela, versao: 0, conteudo: null, descartado: false, atualizado_em_utc: null, bytes: 0};
-  return {responder(op, dados) {
-    const atual = telas.get(dados.tela);
+  const conflito = (tela, d) => { const erro = new Error('Conflito'); erro.result = {estado: 'erro', codigo: 'rascunho_conflito', erro: 'O rascunho mudou.', atual: publico(tela, d)}; throw erro; };
+  return {telas, responder(op, dados) {
+    const atual = telas.get(dados.tela), gravada = atual ? atual.versao : 0;
     if (op === 'rascunhos-ler') return publico(dados.tela, atual);
-    if (op === 'rascunhos-salvar') { const novo = {versao: (atual ? atual.versao : 0) + 1, conteudo: dados.conteudo, em: '2026-12-18T14:05:00Z'}; telas.set(dados.tela, novo); return publico(dados.tela, novo); }
-    if (op === 'rascunhos-descartar') { telas.delete(dados.tela); return {...publico(dados.tela, null), versao: (atual ? atual.versao : 0) + 1, descartado: true}; }
+    if (op === 'rascunhos-salvar') {
+      if (dados.versao !== gravada) return conflito(dados.tela, atual);
+      const novo = {versao: gravada + 1, conteudo: dados.conteudo, em: '2026-12-18T14:05:00Z'}; telas.set(dados.tela, novo); return publico(dados.tela, novo);
+    }
+    if (op === 'rascunhos-descartar') {
+      if (dados.versao !== gravada) return conflito(dados.tela, atual);
+      const novo = {versao: gravada + 1, conteudo: null, descartado: true, em: '2026-12-18T14:06:00Z'}; telas.set(dados.tela, novo); return publico(dados.tela, novo);
+    }
     return null;
   }};
 }
 
-async function abrir({local = memoria(), rascunhos = servidor()} = {}) {
+async function abrir({local = memoria(), rascunhos = servidor(), semRede = () => false} = {}) {
   const mesa = criarMesa({catalogo: [ALFA], url: 'http://127.0.0.1:8765/?area=codex&caso=alfa', papel: 'admin', modo: 'local', idioma: 'pt',
     api: (op, dados) => {
       if (op === 'sessao') return {};
@@ -55,7 +63,10 @@ async function abrir({local = memoria(), rascunhos = servidor()} = {}) {
       };
       janela.clearTimeout = item => { const i = paradas.indexOf(item); if (i >= 0) paradas.splice(i, 1); else clearTimeout(item); };
       const original = janela.fetch;
-      janela.fetch = async (rota, opcoes = {}) => (String(rota) === '/api/integracao' ? {ok: true, json: async () => ({continuidade_resumo: false})} : original(rota, opcoes));
+      janela.fetch = async (rota, opcoes = {}) => {
+        if (String(rota).startsWith('/api/rascunhos-') && semRede()) throw new TypeError('Failed to fetch');   // a Mesa não responde: rede caída, reinício ou erro
+        return String(rota) === '/api/integracao' ? {ok: true, json: async () => ({continuidade_resumo: false})} : original(rota, opcoes);
+      };
     }});
   await mesa.esperar(16);
   const escrever = async texto => {
@@ -146,4 +157,34 @@ test('o rascunho que o navegador guardou volta ao reabrir a pergunta (sair não 
   depois.botao('Restaurar rascunho').click();
   await depois.mesa.esperar(12);
   assert.equal(depois.mesa.$('codex-pergunta').value, 'Quanto custou a merenda?');
+});
+
+// B1 (Coruja, sobre a 3a0e0946): num destino de onde já saiu uma pergunta o servidor guarda a MARCA do rascunho descartado (versão 2, sem conteúdo). Com a Mesa sem responder, a pergunta seguinte é escrita
+// sem versão conhecida (0) e ficava de fora da reabertura: a cópia parecia mais velha que o descarte. Sair não pedia nada (a cópia do navegador «guardava» o texto) e o texto não voltava.
+const MARCA_DA_PERGUNTA_ENVIADA = {pergunta: {versao: 2, conteudo: null, descartado: true, em: '2026-12-18T13:00:00Z'}};
+
+test('depois de uma pergunta enviada, a seguinte escrita com a Mesa sem responder volta ao reabrir (sair não a perde)', async () => {
+  const local = memoria(), rascunhos = servidor(MARCA_DA_PERGUNTA_ENVIADA);
+  const antes = await abrir({local, rascunhos, semRede: () => true});
+  await antes.escrever('Segunda pergunta, escrita com a Mesa fora do ar');
+  const copia = JSON.parse(local.getItem(PREFIXO + 'pergunta'));
+  assert.deepEqual({pendente: copia.pendente, versao: copia.versao}, {pendente: true, versao: 0}, 'a cópia não conhece a versão do servidor');
+  assert.equal(antes.sair().defaultPrevented, false, 'sem «Sair do site?»: o texto está na cópia do navegador, que volta ao reabrir');
+  // outra carga da página, no mesmo navegador, com a Mesa de volta
+  const depois = await abrir({local, rascunhos});
+  assert.match(depois.oferta().textContent, /Há um rascunho de .* que não foi enviado\. Restaurar\?/);
+  depois.botao('Restaurar rascunho').click();
+  await depois.mesa.esperar(12);
+  assert.equal(depois.mesa.$('codex-pergunta').value, 'Segunda pergunta, escrita com a Mesa fora do ar');
+  assert.deepEqual(depois.mesa.erros, []);
+  assert.equal(rascunhos.telas.get('pergunta').conteudo.pergunta, 'Segunda pergunta, escrita com a Mesa fora do ar', 'restaurado, o texto segue ao servidor por cima da marca');
+});
+
+test('a cópia escrita ANTES do descarte (versão que o servidor já passou) segue sem ressuscitar a pergunta enviada', async () => {
+  // a aba antiga que conhecia a versão 1 do rascunho e ficou com o texto pendente: o servidor já o descartou (versão 2) porque a pergunta saiu por outro lado
+  const local = memoria({[PREFIXO + 'pergunta']: JSON.stringify({conteudo: {pergunta: 'Pergunta que já foi enviada'}, versao: 1, em: '2026-12-18T12:00:00Z', pendente: true})});
+  const t = await abrir({local, rascunhos: servidor(MARCA_DA_PERGUNTA_ENVIADA)});
+  const oferta = t.oferta();
+  assert.equal(!oferta || oferta.hidden, true, 'nenhuma oferta: o descarte vale sobre a cópia mais velha');
+  assert.equal(t.mesa.$('codex-pergunta').value, '');
 });
