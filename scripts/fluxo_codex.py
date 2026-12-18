@@ -42,6 +42,23 @@ def _eco(referencias):
 ETAPAS = ('inventario', 'plano', 'busca', 'geracao_inicial', 'revisao', 'sintese')
 NATUREZAS = ('declaracao_documental', 'alegacao_atribuida', 'inferencia', 'pendencia')
 SUPORTES = ('sustentado', 'parcial', 'nao_sustentado', 'ilegivel')
+ACOES_REVISAO = ('manter', 'corrigir', 'retirar', 'pendencia')
+# R2 of the Coruja on 1c0b6b4b: evidence put inside correcao was accepted and dropped without a word (neither published
+# nor linked). Only these names are refused there, and only with something in them; any other extra field of correcao is
+# still accepted, as before.
+EVIDENCIA_NA_CORRECAO = ('evidencias_adicionais', 'evidencias', 'evidencia')
+# registros_achados.validar refuses a review sustentado or parcial without a link of papel suporte among the sources it
+# reopened, in a sentence that names neither the finding nor the reason: in the real campaign with Haiku (18/12/2026), a
+# finding linked only to contradicao and contexto was kept sustentado or parcial, attempt after attempt. The review
+# reopens every linked source (fontes_reabertas), so that rule is "a link of papel suporte": it is refused before
+# publishing, in the format of the other refusals, and the validation stays as the net.
+SUPORTE_EXIGE_PAPEL_SUPORTE = ('sustentado', 'parcial')
+# V1 of the Coruja on 1e79e965: the refusal of the fields a stage does not take said every top-level key whole, and a
+# long one went to the model, the warning, the log, the state and the second attempt's request. A name in the shape of a
+# field is still said, since it tells the model what to move (evidencias_adicionais at the top of the review, in the
+# real campaign), up to MAXIMO_NOMES_RECUSADOS of them; any other name is only counted.
+NOME_DE_CAMPO = re.compile(r'[a-z][a-z_]{0,39}')
+MAXIMO_NOMES_RECUSADOS = 8
 
 # P93: from MESA.md 1.5.0 on, what goes to the model is said once. Older rounds, their resumption and their complements
 # receive what they always did; the record in saidas/, the screen and the checks have the whole result in every round.
@@ -121,6 +138,39 @@ def conferir_buscas_da_pendencia(achado_id, buscas, registro, lidas, usadas=froz
             raise ValueError(prefixo + f'{len(nao_lidas)} resultado(s) relevante(s) da consulta "{consulta[:80]}" sem '
                              'leitura nesta rodada: leia (acao=ler) antes de manter a pendência; se trouxer o dado, '
                              'corrija o achado.')
+
+
+def campos_recusados(campos) -> str:
+    """'' when each field holds one of its values; otherwise each invalid field with the values it accepts. Never the value
+    received: it is the model's text, and the refusal goes back to the model ("Corrija a falha anterior") and, whole, to
+    the server's log (codex_apuracao.registrar_falha). A refusal that named no field made the model repeat the same
+    mistake in the three attempts of a real round (Haiku, 18/12/2026: the list of evidences in correcao.suporte)."""
+    return '; '.join(f'em {nome}, use {", ".join(aceitos[:-1])} ou {aceitos[-1]}'
+                     for nome, valor, aceitos in campos if valor not in aceitos)
+
+
+def sem_papel_suporte(achado_id, vinculos) -> str:
+    """'' when one of ``vinculos`` (those of the version reviewed, the evidences added in this review included) has papel
+    suporte; otherwise what the finding has, in fixed words and the finding's own id (A001...), never a value received."""
+    if any(v['papel'] == 'suporte' for v in vinculos):
+        return ''
+    return (f'{achado_id} só tem evidências de contradição ou contexto' if vinculos
+            else f'{achado_id} não tem evidência vinculada')
+
+
+def campos_nao_autorizados(campos, aceitos) -> str:
+    """The refusal of the top-level ``campos`` a stage does not take. The names in the shape of a field (NOME_DE_CAMPO)
+    are said, the first MAXIMO_NOMES_RECUSADOS in order; any other (long, or with digits, capitals, accents, spaces or
+    line breaks) and any beyond those is only counted, and then the fields the stage takes (``aceitos``) are listed."""
+    nomes = sorted(c for c in campos if NOME_DE_CAMPO.fullmatch(c))[:MAXIMO_NOMES_RECUSADOS]
+    frase = 'Campos não autorizados na entrega estruturada: ' + ', '.join(nomes)
+    outros = len(campos) - len(nomes)
+    if not outros:
+        return frase  # as before (the ruler's com_recusa measures this one, with the name outro)
+    lista = sorted(aceitos)
+    leva = lista[0] if len(lista) == 1 else f'{", ".join(lista[:-1])} e {lista[-1]}'
+    return (frase + (' e mais ' if nomes else '') + f'{outros} campo{"s" if outros > 1 else ""}; nesta etapa, a entrega '
+            f'leva só {leva}.')
 
 
 def texto(value, label):
@@ -390,7 +440,9 @@ class Fluxo:
 
     def evidence(self, value, identifier):
         reference = value.get('referencia')
-        hit = self.references.get(reference)
+        # A referencia that is a list or an object was refused with the TypeError of an unhashable key (R1 of the Coruja
+        # on 1c0b6b4b, the shape of each evidence): it is refused as any reference not read, with the fixed sentence below.
+        hit = self.references.get(reference) if isinstance(reference, str) else None
         if not hit or hit.get('rodada') != self.meta['rodada']:
             raise ValueError('Evidência exige referência efetivamente lida na rodada atual.')
         common = {'id': identifier, 'documento_id': hit['documento_id'],
@@ -414,10 +466,23 @@ class Fluxo:
                 'linha_fim': hit['linha_fim'] if value.get('linha_fim') is None else value['linha_fim'], 'descricao': ''}}
 
     def attach(self, data, claim_id, version, evidences, ref_map):
+        # R1 of the Coruja on 1c0b6b4b: an evidence that is not an object (the ids of evidences in evidencias_adicionais)
+        # was refused with the text of an AttributeError. Only fixed words, the finding's id and positions: never the value.
+        revisao = self.stage != 'geracao_inicial'
+        ja_vinculadas = f'as já vinculadas a {claim_id} continuam vinculadas e não precisam ser repetidas.'
         if not isinstance(evidences, list):
-            raise ValueError('evidencias deve ser uma lista.')
+            if revisao:
+                raise ValueError(f'Revisão de {claim_id}: evidencias_adicionais é uma lista de evidências novas, cada uma '
+                                 f'um objeto no mesmo formato das evidências da geração inicial; {ja_vinculadas}')
+            raise ValueError('evidencias deve ser uma lista.')  # the ruler's com_recusa measures this one as it is
         added = []
         for numero, value in enumerate(evidences, 1):
+            if not isinstance(value, dict):
+                if revisao:
+                    raise ValueError(f'Revisão de {claim_id}, item {numero} de evidencias_adicionais: cada evidência nova é '
+                                     f'um objeto no mesmo formato das evidências da geração inicial; {ja_vinculadas}')
+                raise ValueError(f'{claim_id} (item {int(claim_id[1:])} de achados), evidência {numero}: cada evidência é '
+                                 'um objeto no formato pedido nesta etapa.')
             eid = f'E{len(data["evidencias"]) + 1:03}'
             self.origens[eid] = (f'{claim_id} (item {int(claim_id[1:])} de achados), evidência {numero}'
                                  if self.stage == 'geracao_inicial' else f'evidência adicional {numero} da revisão de {claim_id}')
@@ -525,11 +590,22 @@ class Fluxo:
             comparacao_processos.estrutura(comparisons)
         reviews = payload.get('revisoes')
         claims = {c['id']: c for c in data['achados']}
+        # R1 of the Coruja on 1c0b6b4b: an item that is not an object, or an achado_id that is not text, was refused with
+        # the text of an AttributeError or a TypeError. Positions and fixed words only.
+        for numero, item in enumerate(reviews if isinstance(reviews, list) else (), 1):
+            if not isinstance(item, dict):
+                raise ValueError(f'Item {numero} de revisoes: cada revisão é um objeto com achado_id, suporte, motivo, '
+                                 'limitacoes e acao.')
+            if not isinstance(item.get('achado_id'), str):
+                raise ValueError(f'Item {numero} de revisoes: achado_id é o id de um achado publicado, como A001.')
         # R1 (MESA.md 1.4.0 on): before anything is published, as the rest of the review's shape.
         if instrucoes_mesa.desde(self.instrucoes, (1, 4, 0)) and isinstance(reviews, list):
             registro = None
             for item in reviews:
-                if isinstance(item, dict) and item.get('acao') == 'pendencia':
+                # Only a published finding's searches are checked: the refusal's sentence begins with the id
+                # (conferir_buscas_da_pendencia), and an id of the model's went whole to the model, the warning and the
+                # log (a neighbour the Coruja measured on c7e43ab8). Any other id is refused below, with a fixed sentence.
+                if isinstance(item, dict) and item.get('acao') == 'pendencia' and item.get('achado_id') in claims:
                     registro = buscas_da_rodada(self.run) if registro is None else registro
                     conferir_buscas_da_pendencia(item.get('achado_id'), item.get('buscas'), registro,
                                                  self.references, set(self.evidence_refs.values()))
@@ -550,8 +626,18 @@ class Fluxo:
             eids = sorted({v['evidencia_id'] for v in links})
             if not {ref_map[eid] for eid in eids} <= self.reads:
                 raise ValueError(f'Reabra nesta etapa todas as fontes vinculadas a {claim["id"]} antes de revisar.')
-            if item.get('suporte') not in SUPORTES or item.get('acao') not in ('manter', 'corrigir', 'retirar', 'pendencia'):
-                raise ValueError('Suporte/ação da revisão inválidos.')
+            recusa = campos_recusados((('suporte', item.get('suporte'), SUPORTES), ('acao', item.get('acao'), ACOES_REVISAO)))
+            if recusa:  # as the correction's below: the finding, the field and the values, never the value received
+                raise ValueError(f'Revisão de {claim["id"]}: {recusa}.' + (
+                    ' Evidência nova vai em evidencias_adicionais do item, nunca em suporte.'
+                    if item.get('suporte') not in SUPORTES else ''))
+            # After attaching (an evidence of papel suporte added in this review counts), before publishing.
+            falta_suporte = sem_papel_suporte(claim['id'], links)
+            if falta_suporte and item['suporte'] in SUPORTE_EXIGE_PAPEL_SUPORTE:
+                raise ValueError(f'Revisão de {claim["id"]}: suporte sustentado ou parcial exige ao menos uma evidência '
+                                 f'com papel suporte vinculada a {claim["id"]}, e {falta_suporte}. Use suporte '
+                                 'nao_sustentado com acao retirar ou pendencia, ou anexe em evidencias_adicionais uma '
+                                 'evidência com papel suporte, cujo trecho sustente a redação.')
             base = {'achado_id': claim['id'], 'versao': version, 'fontes_reabertas': eids,
                     **{k: texto(item.get(k), k) for k in ('suporte', 'motivo', 'limitacoes', 'acao')}}
             data['revisoes_assistidas'].append(base)
@@ -559,8 +645,28 @@ class Fluxo:
             if bool(correction) != (item['acao'] == 'corrigir'):
                 raise ValueError('Ação corrigir exige correcao explícita; outras ações não a recebem.')
             if correction:
-                if correction.get('natureza') not in NATUREZAS or correction.get('suporte') not in SUPORTES:
-                    raise ValueError('Natureza/suporte da correção inválidos.')
+                if not isinstance(correction, dict):  # R1 of the Coruja on 1c0b6b4b, as the item's above
+                    raise ValueError(f'Revisão de {claim["id"]}: correcao é um objeto com redacao, natureza, limitacoes, '
+                                     'suporte e motivo.')
+                recusa = campos_recusados((('correcao.natureza', correction.get('natureza'), NATUREZAS),
+                                           ('correcao.suporte', correction.get('suporte'), SUPORTES)))
+                if recusa:  # the finding's id is the code's own (A001...), checked against the published ones above
+                    raise ValueError(f'Revisão de {claim["id"]}: {recusa}.' + (
+                        f' As evidências já vinculadas a {claim["id"]} passam sozinhas para a versão corrigida; evidência '
+                        'nova vai em evidencias_adicionais do item, nunca em suporte.'
+                        if correction.get('suporte') not in SUPORTES else ''))
+                evidencia = [campo for campo in EVIDENCIA_NA_CORRECAO if correction.get(campo)]  # names of the code's own
+                if evidencia:
+                    raise ValueError(f'Revisão de {claim["id"]}: correcao não leva {" nem ".join(evidencia)}; evidência nova '
+                                     f'vai em evidencias_adicionais do item, fora de correcao, e as já vinculadas a '
+                                     f'{claim["id"]} passam sozinhas para a versão corrigida.')
+                # The corrected version gets the same links (below), so its suporte needs the same.
+                if falta_suporte and correction['suporte'] in SUPORTE_EXIGE_PAPEL_SUPORTE:
+                    raise ValueError(f'Revisão de {claim["id"]}: correcao.suporte sustentado ou parcial exige ao menos uma '
+                                     f'evidência com papel suporte vinculada a {claim["id"]}, e {falta_suporte}; a versão '
+                                     'corrigida leva as mesmas evidências. Use correcao.suporte nao_sustentado, ou anexe em '
+                                     'evidencias_adicionais do item uma evidência com papel suporte, cujo trecho sustente a '
+                                     'nova redação.')
                 ids.setdefault(claim['id'], {})['versao'] = version + 1
                 claim['versoes'].append({'versao': version + 1,
                     **{k: texto(correction.get(k), k) for k in ('redacao', 'natureza', 'limitacoes')}})
@@ -773,7 +879,7 @@ class Fluxo:
                            | ({'decisao_colegiada'} if r12 else set())
                            | ({'sem_candidatos'} if sugestoes_quadros.pedidos(self.instrucoes) else set())}[stage]
                 if payload.keys() - allowed:
-                    raise ValueError('Campos não autorizados na entrega estruturada: ' + ', '.join(sorted(payload.keys() - allowed)))
+                    raise ValueError(campos_nao_autorizados(payload.keys() - allowed, allowed))
                 if 'decisao_colegiada' in payload and payload['decisao_colegiada'] not in DECISOES_COLEGIADAS:
                     raise ValueError('decisao_colegiada: use ha, nao_ha ou nao_se_aplica.')
                 if stage == 'sintese' and r12 and 'decisao_colegiada' not in payload:

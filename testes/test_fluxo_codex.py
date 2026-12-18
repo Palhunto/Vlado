@@ -181,6 +181,238 @@ class FluxoAutomaticoTest(unittest.TestCase):
         self.assertEqual([(r['versao'], r['suporte']) for r in final['revisoes_assistidas']], [(1, 'parcial'), (2, 'sustentado')])
         self.assertEqual(final['conferencias_humanas'], [])
 
+    # The refusals of a review item (Maestro, 18/12/2026, a real round with Haiku: the list of evidences went into
+    # correcao.suporte in the three attempts, under a refusal that named no finding and no field). Each names the
+    # finding, the field and the values it accepts; the value received, the model's text, goes neither back to the model
+    # nor to the server's log.
+    RECEBIDO = 'E001, E002, E003 VALOR-DO-MODELO'
+    SUPORTES = 'sustentado, parcial, nao_sustentado ou ilegivel'
+
+    def recusa(self, raw):
+        with self.assertRaises(ValueError) as recusa:
+            self.tool({'acao': 'guardar', 'etapa': 'revisao', 'texto': json.dumps(raw)})
+        texto = str(recusa.exception)
+        for valor in (self.RECEBIDO, 'VALOR-DO-MODELO', 'E001'):
+            self.assertNotIn(valor, texto)
+        return texto
+
+    def test_recusa_de_suporte_ou_acao_nomeia_achado_campo_e_valores_sem_o_recebido(self):
+        self.through('geracao_inicial'); self.wait_stage('revisao')
+        raw = json.loads(entrega('revisao', self.tool, self.refs))
+        raw['revisoes'][0]['suporte'] = self.RECEBIDO
+        self.assertEqual(self.recusa(raw), f'Revisão de A001: em suporte, use {self.SUPORTES}. Evidência nova vai em '
+                                           'evidencias_adicionais do item, nunca em suporte.')
+        raw['revisoes'][0].update(suporte='sustentado', acao='VALOR-DO-MODELO')
+        self.assertEqual(self.recusa(raw), 'Revisão de A001: em acao, use manter, corrigir, retirar ou pendencia.')
+        raw['revisoes'][0]['suporte'] = ['E001', 'E002']
+        texto = self.recusa(raw)
+        self.assertIn(f'em suporte, use {self.SUPORTES}; em acao, use manter, corrigir, retirar ou pendencia.', texto)
+        self.assertEqual(catalogo(self.root, 'alpha', 'R001')['revisoes'], ['r1_busca'])
+        self.manager.cancelar(self.identifier); self.terminal()
+
+    def test_recusa_da_correcao_nomeia_achado_campo_e_valores_sem_o_recebido_ate_o_log(self):
+        self.through('geracao_inicial'); self.wait_stage('revisao')
+        raw = json.loads(entrega('revisao', self.tool, self.refs))
+        raw['revisoes'][0].update(suporte='parcial', acao='corrigir', correcao={
+            'redacao': 'A fonte declara, no teste sintético, o valor 123.', 'natureza': 'alegacao_atribuida',
+            'limitacoes': 'Declaração sintética.', 'suporte': self.RECEBIDO, 'motivo': 'Fixture.'})
+        self.assertEqual(self.recusa(raw), f'Revisão de A001: em correcao.suporte, use {self.SUPORTES}. As evidências já '
+                         'vinculadas a A001 passam sozinhas para a versão corrigida; evidência nova vai em '
+                         'evidencias_adicionais do item, nunca em suporte.')
+        raw['revisoes'][0]['correcao'].update(natureza='VALOR-DO-MODELO', suporte='sustentado')
+        self.assertEqual(self.recusa(raw), 'Revisão de A001: em correcao.natureza, use declaracao_documental, '
+                                           'alegacao_atribuida, inferencia ou pendencia.')
+        raw['revisoes'][0]['correcao']['suporte'] = self.RECEBIDO
+        texto = self.recusa(raw)
+        self.assertIn('em correcao.natureza, use declaracao_documental, alegacao_atribuida, inferencia ou pendencia; '
+                      f'em correcao.suporte, use {self.SUPORTES}.', texto)
+        # The next attempt tells the model the same refusal, and the server's log has it, without the value received.
+        with self.assertLogs('vlado.conversas', 'WARNING') as registro:
+            self.end()
+            self.wait_stage('revisao', 2)
+        self.assertIn('Corrija a falha anterior: ' + texto, self.manager.rpc.calls[-1][1]['input'][0]['text'])
+        falha = [linha for linha in registro.output if 'falha da conversa' in linha]
+        self.assertEqual(len(falha), 1)
+        self.assertIn(texto, falha[0])
+        self.assertNotIn('E001', falha[0])
+        self.assertFalse([linha for linha in registro.output if 'VALOR-DO-MODELO' in linha])
+        self.assertEqual(catalogo(self.root, 'alpha', 'R001')['revisoes'], ['r1_busca'])
+        self.manager.cancelar(self.identifier); self.terminal()
+
+    def test_forma_errada_do_item_da_correcao_e_da_evidencia_tem_frase_propria_sem_o_recebido(self):
+        """R1 of the Coruja on 1c0b6b4b: what is not an object where an object goes was refused with the text of an
+        AttributeError (or of a TypeError). Each case has its sentence: the place and the form, never the value."""
+        self.through('busca'); self.wait_stage('geracao_inicial')
+        correta = entrega('geracao_inicial', self.tool, self.refs)
+        geracao = json.loads(correta)
+        geracao['achados'][0]['evidencias'] = [self.RECEBIDO]
+        with self.assertRaises(ValueError) as recusa:
+            self.tool({'acao': 'guardar', 'etapa': 'geracao_inicial', 'texto': json.dumps(geracao)})
+        self.assertEqual(str(recusa.exception),
+                         'A001 (item 1 de achados), evidência 1: cada evidência é um objeto no formato pedido nesta etapa.')
+        self.tool({'acao': 'guardar', 'etapa': 'geracao_inicial', 'texto': correta})
+        self.end()
+        self.wait_stage('revisao')
+        raw = json.loads(entrega('revisao', self.tool, self.refs))
+        item = raw['revisoes'][0]
+        formato = 'um objeto no mesmo formato das evidências da geração inicial; as já vinculadas a A001 continuam ' \
+                  'vinculadas e não precisam ser repetidas.'
+        casos = (
+            ([self.RECEBIDO], 'Item 1 de revisoes: cada revisão é um objeto com achado_id, suporte, motivo, limitacoes e acao.'),
+            ([{**item, 'achado_id': ['A001', self.RECEBIDO]}],
+             'Item 1 de revisoes: achado_id é o id de um achado publicado, como A001.'),
+            ([{**item, 'acao': 'corrigir', 'correcao': self.RECEBIDO}],
+             'Revisão de A001: correcao é um objeto com redacao, natureza, limitacoes, suporte e motivo.'),
+            ([{**item, 'evidencias_adicionais': self.RECEBIDO}],
+             'Revisão de A001: evidencias_adicionais é uma lista de evidências novas, cada uma ' + formato),
+            ([{**item, 'evidencias_adicionais': ['E001', self.RECEBIDO]}],
+             'Revisão de A001, item 1 de evidencias_adicionais: cada evidência nova é ' + formato),
+            ([{**item, 'evidencias_adicionais': [{'referencia': [self.RECEBIDO]}]}],
+             'Evidência exige referência efetivamente lida na rodada atual.'))
+        for revisoes, esperada in casos:
+            with self.subTest(esperada=esperada[:45]):
+                self.assertEqual(self.recusa({**raw, 'revisoes': revisoes}), esperada)
+        self.assertEqual(catalogo(self.root, 'alpha', 'R001')['revisoes'], ['r1_busca'])
+        self.manager.cancelar(self.identifier); self.terminal()
+
+    def test_evidencia_dentro_da_correcao_e_recusada_e_campo_extra_inofensivo_passa(self):
+        """R2 of the Coruja on 1c0b6b4b: evidence inside correcao was accepted and dropped without a word. It is refused,
+        pointing to evidencias_adicionais of the item; an empty evidence field and any other extra field still pass, and
+        the evidence moved to the item is published and linked to the corrected version."""
+        self.through('geracao_inicial'); self.wait_stage('revisao')
+        raw = json.loads(entrega('revisao', self.tool, self.refs))
+        extra = json.loads(entrega('geracao_inicial', self.tool, self.refs))['achados'][0]['evidencias'][0]
+        extra.update(trecho=self.refs['hit']['trecho'].splitlines()[1], papel='contexto', justificativa='Contexto sintético.')
+        correcao = {'redacao': 'A fonte declara, no teste sintético, o valor 123.', 'natureza': 'alegacao_atribuida',
+                    'limitacoes': 'Declaração sintética.', 'suporte': 'sustentado', 'motivo': 'A nova redação mantém a atribuição.'}
+        raw['revisoes'][0].update(suporte='parcial', acao='corrigir',
+                                  correcao={**correcao, 'evidencias_adicionais': [extra], 'evidencias': ['E001']})
+        texto = self.recusa(raw)
+        self.assertEqual(texto, 'Revisão de A001: correcao não leva evidencias_adicionais nem evidencias; evidência nova vai '
+                                'em evidencias_adicionais do item, fora de correcao, e as já vinculadas a A001 passam sozinhas '
+                                'para a versão corrigida.')
+        for valor in (extra['trecho'], extra['referencia']):
+            self.assertNotIn(valor, texto)
+        raw['revisoes'][0]['correcao'] = {**correcao, 'evidencias': [], 'observacao': 'Campo extra inofensivo.'}
+        raw['revisoes'][0]['evidencias_adicionais'] = [extra]
+        self.tool({'acao': 'guardar', 'etapa': 'revisao', 'texto': json.dumps(raw)})
+        self.end()
+        self.step('sintese', {'texto': '[A001@v2] A fonte declara o valor 123. [fonte:' + self.refs['hit']['referencia'] + ']',
+            'destinos': [{'achado_id': 'A001', 'destino': 'incluido', 'motivo': 'Versão corrigida revisada.'}]})
+        self.terminal()
+        self.assertEqual(self.ctx['meta']['estado'], 'concluido')
+        from registros_achados import carregar
+        final, _ = carregar(self.root, 'alpha', 'R001', 'r3_sintese')
+        self.assertEqual(len(final['evidencias']), 2)
+        self.assertEqual({v['evidencia_id'] for v in final['vinculos'] if v['achado_id'] == 'A001' and v['versao'] == 2},
+                         {'E001', 'E002'})
+
+    # The publication refused a review sustentado or parcial without a link of papel suporte in a sentence that named
+    # neither the finding nor the reason (Maestro, 18/12/2026, the real campaign with Haiku: a documentary declaration
+    # linked only to contradicao and contexto, kept sustentado or parcial attempt after attempt).
+    SEM_PAPEL_SUPORTE = ('Revisão de A001: suporte sustentado ou parcial exige ao menos uma evidência com papel suporte '
+                         'vinculada a A001, e A001 {tem}. Use suporte nao_sustentado com acao retirar ou pendencia, ou '
+                         'anexe em evidencias_adicionais uma evidência com papel suporte, cujo trecho sustente a redação.')
+
+    def ate_a_revisao(self, natureza, papeis):
+        """A001 generated with the fixture's evidence once for each papel (none: no evidence); the review's delivery."""
+        for etapa in ('inventario', 'plano', 'busca'):
+            self.step(etapa)
+        geracao = json.loads(entrega('geracao_inicial', self.tool, self.refs))
+        evidencia = geracao['achados'][0]['evidencias'][0]
+        geracao['achados'][0].update(natureza=natureza, evidencias=[{**evidencia, 'papel': p} for p in papeis])
+        self.step('geracao_inicial', geracao)
+        self.wait_stage('revisao')
+        return evidencia, json.loads(entrega('revisao', self.tool, self.refs))
+
+    def test_suporte_sem_evidencia_de_papel_suporte_e_recusado_antes_de_publicar(self):
+        """Before publishing, naming the finding, what it has and the ways out; the corrected version too. An evidence of
+        papel suporte added in the same review counts, and then the review is published."""
+        evidencia, raw = self.ate_a_revisao('declaracao_documental', ('contexto',))
+        nova = {**evidencia, 'trecho': self.refs['hit']['trecho'].splitlines()[1]}
+        contradicao = {**nova, 'papel': 'contradicao', 'justificativa': 'Contradição sintética.'}
+        item = self.SEM_PAPEL_SUPORTE.format(tem='só tem evidências de contradição ou contexto')
+        for suporte, adicionais in (('sustentado', []), ('parcial', []), ('parcial', [contradicao])):
+            with self.subTest(suporte=suporte, adicionais=len(adicionais)):
+                raw['revisoes'][0].update(suporte=suporte, evidencias_adicionais=adicionais)
+                self.assertEqual(self.recusa(raw), item)
+        raw['revisoes'][0].update(suporte='nao_sustentado', acao='corrigir', evidencias_adicionais=[], correcao={
+            'redacao': 'A fonte sintética traz o valor 123 só como contexto.', 'natureza': 'declaracao_documental',
+            'limitacoes': 'Sintético.', 'suporte': 'parcial', 'motivo': 'Redação mais estreita.'})
+        self.assertEqual(self.recusa(raw), (
+            'Revisão de A001: correcao.suporte sustentado ou parcial exige ao menos uma evidência com papel suporte '
+            'vinculada a A001, e A001 só tem evidências de contradição ou contexto; a versão corrigida leva as mesmas '
+            'evidências. Use correcao.suporte nao_sustentado, ou anexe em evidencias_adicionais do item uma evidência '
+            'com papel suporte, cujo trecho sustente a nova redação.'))
+        self.assertEqual(catalogo(self.root, 'alpha', 'R001')['revisoes'], ['r1_busca'])
+        # An evidence of papel suporte added in this review counts: the review is published and the round concludes.
+        del raw['revisoes'][0]['correcao']
+        raw['revisoes'][0].update(suporte='sustentado', acao='manter', evidencias_adicionais=[
+            {**nova, 'papel': 'suporte', 'justificativa': 'A passagem sustenta a redação.'}])
+        self.tool({'acao': 'guardar', 'etapa': 'revisao', 'texto': json.dumps(raw)})
+        self.end()
+        self.step('sintese')
+        self.terminal()
+        self.assertEqual(self.ctx['meta']['estado'], 'concluido', self.ctx['meta'].get('situacao'))
+        from registros_achados import carregar
+        final, _ = carregar(self.root, 'alpha', 'R001', 'r3_sintese')
+        self.assertEqual({(v['evidencia_id'], v['papel']) for v in final['vinculos']},
+                         {('E001', 'contexto'), ('E002', 'suporte')})
+
+    def test_suporte_de_achado_sem_evidencia_vinculada_e_recusado_antes_de_publicar(self):
+        _, raw = self.ate_a_revisao('pendencia', ())
+        raw['revisoes'][0].update(suporte='parcial', acao='pendencia')
+        self.assertEqual(self.recusa(raw), self.SEM_PAPEL_SUPORTE.format(tem='não tem evidência vinculada'))
+        self.assertEqual(catalogo(self.root, 'alpha', 'R001')['revisoes'], ['r1_busca'])
+        self.manager.cancelar(self.identifier); self.terminal()
+
+    def test_campo_nao_autorizado_diz_o_nome_util_e_nunca_a_chave_longa(self):
+        """V1 of the Coruja on 1e79e965 (Maestro, 18/12/2026): the refusal of the fields a stage does not take joined the
+        top-level keys the model wrote, and a long one went whole to the state and the second attempt's request (and cut,
+        to the model, the warning and the log). A name in the shape of a field is still said, as evidencias_adicionais at
+        the top of the review in the real campaign; any other is only counted, with the fields the stage takes."""
+        self.through('busca'); self.wait_stage('geracao_inicial')
+        geracao = json.loads(entrega('geracao_inicial', self.tool, self.refs))
+        longa = 'VALOR-DO-MODELO ' + 'trecho do documento\n' * 1000
+        with self.assertRaises(ValueError) as recusa:
+            self.tool({'acao': 'guardar', 'etapa': 'geracao_inicial', 'texto': json.dumps(
+                {**geracao, longa: 1, 'evidencias_adicionais': [], 'Evidencias': [], 'nota_2': ''})})
+        texto = str(recusa.exception)
+        self.assertEqual(texto, 'Campos não autorizados na entrega estruturada: evidencias_adicionais e mais 3 campos; '
+                                'nesta etapa, a entrega leva só achados e texto.')
+        with self.assertLogs('vlado.conversas', 'WARNING') as registro:
+            self.end()
+            self.wait_stage('geracao_inicial', 2)
+        self.assertEqual(len([linha for linha in registro.output if 'falha da conversa' in linha and texto in linha]), 1)
+        self.assertFalse([linha for linha in registro.output if 'VALOR-DO-MODELO' in linha])
+        pedido = self.manager.rpc.calls[-1][1]['input'][0]['text']
+        self.assertIn('Corrija a falha anterior: ' + texto, pedido)
+        self.assertNotIn('VALOR-DO-MODELO', pedido)
+        estado = self.ctx['pipeline'].state_path.read_text(encoding='utf-8')
+        self.assertEqual(json.loads(estado)['ultima_falha'], texto)
+        self.assertNotIn('VALOR-DO-MODELO', estado)
+        # More names in the shape of a field than are said: the first ones in order, then how many more; and only one,
+        # with nothing else in the shape of a field.
+        varios = {f'campo_{letra}': 1 for letra in 'abcdefghij'}
+        with self.assertRaises(ValueError) as recusa:
+            self.tool({'acao': 'guardar', 'etapa': 'geracao_inicial', 'texto': json.dumps({**geracao, **varios})})
+        self.assertEqual(str(recusa.exception), 'Campos não autorizados na entrega estruturada: campo_a, campo_b, campo_c, '
+                         'campo_d, campo_e, campo_f, campo_g, campo_h e mais 2 campos; nesta etapa, a entrega leva só '
+                         'achados e texto.')
+        with self.assertRaises(ValueError) as recusa:
+            self.tool({'acao': 'guardar', 'etapa': 'geracao_inicial', 'texto': json.dumps({**geracao, longa: 1})})
+        self.assertEqual(str(recusa.exception), 'Campos não autorizados na entrega estruturada: 1 campo; nesta etapa, a '
+                                                'entrega leva só achados e texto.')
+        self.tool({'acao': 'guardar', 'etapa': 'geracao_inicial', 'texto': json.dumps(geracao)})
+        self.end()
+        # The review: evidencias_adicionais at the top, as in the real campaign, is still said by name, as before.
+        self.wait_stage('revisao')
+        raw = json.loads(entrega('revisao', self.tool, self.refs))
+        with self.assertRaises(ValueError) as recusa:
+            self.tool({'acao': 'guardar', 'etapa': 'revisao', 'texto': json.dumps({**raw, 'evidencias_adicionais': []})})
+        self.assertEqual(str(recusa.exception), 'Campos não autorizados na entrega estruturada: evidencias_adicionais')
+        self.manager.cancelar(self.identifier); self.terminal()
+
     def test_evidencia_adicional_preserva_relatorios_iniciais(self):
         self.through('geracao_inicial'); self.wait_stage('revisao')
         from registros_achados import carregar

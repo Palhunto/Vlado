@@ -143,7 +143,7 @@ class LinhaDeBaseTest(unittest.TestCase):
             'texto_vazio': 'Texto da etapa: informe texto', 'lista': 'exige a lista achados', 'natureza': 'Natureza do achado',
             'campo_vazio': 'redacao: informe texto', 'evidencias_lista': 'evidencias deve ser uma lista', 'nao_lida': 'efetivamente lida',
             'papel': 'Papel da evidência', 'pista': 'Pista sem evidência', 'trecho': 'Trecho literal', 'intervalo': 'Intervalo fora',
-            'nao_reaberta': 'Reabra nesta etapa', 'falta_revisao': 'uma revisão para cada achado', 'suporte': 'Suporte/ação',
+            'nao_reaberta': 'Reabra nesta etapa', 'falta_revisao': 'uma revisão para cada achado', 'suporte': 'em suporte, use sustentado',
             'correcao': 'exige correcao', 'buscas': 'informe buscas', 'comparacoes': 'Comparações entre processos', 'sem_decisao': 'Informe decisao_colegiada',
             'decisao': 'use ha, nao_ha', 'falta_destino': 'um destino para cada achado', 'destino': 'Destino inválido',
             'fonte': 'referência sem leitura', 'sem_citacao': 'Incluído sem citação', 'numero': 'sem achado revisado',
