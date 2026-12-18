@@ -115,7 +115,7 @@ class LinhaDeBaseTest(unittest.TestCase):
                 estavel, novo = (sum(c['partes'][n].values()) for n in ('estavel', 'novo'))
                 self.assertEqual((estavel + novo, estavel), (c['caracteres'], c['prefixo_estavel']))
                 self.assertEqual((c['modelo'], c['max_tokens']),
-                                 ('claude-haiku-5-5', 64) if c['numero'] in classificador else ('claude-sonnet-5-5', 16000))
+                                 ('claude-haiku-5-5', 64) if c['numero'] in classificador else ('claude-sonnet-5-5', 64000))
 
     def test_o_prefixo_so_quebra_onde_uma_imagem_sai_do_contexto(self):
         for nome in base.PERFIS:

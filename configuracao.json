@@ -7,7 +7,7 @@
   "inferência": "api_do_provedor",
   "provedor": "anthropic",
   "modelo_preferido": null,
-  "max_tokens_saida": 16000,
+  "max_tokens_saida": 64000,
   "limites": {
     "tokens_por_consulta": 3000000,
     "tokens_por_dia": 30000000,

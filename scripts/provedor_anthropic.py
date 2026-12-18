@@ -3,15 +3,14 @@ from __future__ import annotations
 
 import re
 
-from inferencia_api import ErroIA, Resposta, mapear_erro, seguro
+from inferencia_api import RESPOSTA_CORTADA, ErroIA, Resposta, mapear_erro, seguro
 
 NOME = 'anthropic'
 TIMEOUT = 600
 # A truncated or paused stage must not reach the pipeline as if it were complete.
 PARADAS_COM_ERRO = {
     'refusal': ('O modelo recusou a solicitação nesta etapa.', 'recusa'),
-    'max_tokens': ('Resposta truncada pelo limite max_tokens_saida. Aumente max_tokens_saida em '
-                   'configuracao.json.', 'max_tokens'),
+    'max_tokens': (RESPOSTA_CORTADA, 'max_tokens'),  # how to raise the ceiling: in the log (inferencia_api.ServidorAPI._laco)
     'model_context_window_exceeded': ('A conversa excedeu a janela de contexto do modelo. Abra uma nova '
                                       'conversa.', 'contexto'),
     'pause_turn': ('A API pausou a resposta antes do fim; a etapa não foi concluída.', 'incompleta'),
