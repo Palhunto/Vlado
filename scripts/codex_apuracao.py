@@ -933,6 +933,11 @@ class Conversas:
                 interrompida = metadata['estado'] in ACTIVE
                 if interrompida:
                     metadata['estado'] = 'interrompido'
+                    # The turn in course died with the process. Kept, it stayed until the first stage of the next question,
+                    # and a Cancelar before that stage interrupted it in a provider that no longer knows its thread
+                    # ("Thread desconhecida"): the conversation ended as an error while the question was still being
+                    # prepared (observation of the Sonda on 830514ea; the Maestro's decision, 18/12/2026).
+                    metadata['turn_id'] = None
                     metadata['situacao'] = montar_situacao('interrompido', 'O backend foi reiniciado durante a execução. '
                         'O que já foi concluído foi preservado; você pode tentar novamente.', 'reinicio')
                 if recuperada:

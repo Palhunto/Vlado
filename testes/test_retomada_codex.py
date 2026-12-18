@@ -1,7 +1,9 @@
 """Failure states and retry of the same frozen round; fake provider, no model calls or keys."""
 import json
 from pathlib import Path
+import threading
 import unittest
+from unittest.mock import patch
 
 import test_codex_integracao as fixture
 import test_inferencia_api as api
@@ -11,6 +13,24 @@ from comum import escrever_json, ler_json
 from inferencia_api import ErroIA, Resposta, ServidorAPI
 
 ETAPAS = ('inventario', 'plano', 'busca', 'geracao_inicial', 'revisao', 'sintese')
+
+
+class AdaptadorRecemIniciado(fixture.FakeServer):
+    """The adapter of a process that has just started (inferencia_api.ServidorAPI): it knows only the threads started or
+    resumed in it, and refuses to interrupt a turn of any other one (inferencia_api._thread: 'Thread desconhecida')."""
+
+    def __init__(self, root, callback):
+        super().__init__(root, callback)
+        self.threads = set()
+
+    def call(self, method, params=None):
+        if method == 'turn/interrupt' and params['threadId'] not in self.threads:
+            self.calls.append((method, params))
+            raise ErroIA('Thread desconhecida; inicie ou retome a conversa.')
+        result = super().call(method, params)
+        if method in ('thread/start', 'thread/resume'):
+            self.threads.add(result['thread']['id'])
+        return result
 
 
 class Base(unittest.TestCase):
@@ -199,6 +219,39 @@ class QuedaEReinicioTest(Base):
         self.assertEqual(sorted(p.name for p in (run / 'saidas').glob('codex_execucao*.json')),
                          ['codex_execucao.json', 'codex_execucao_tentativa_01.json', 'codex_execucao_tentativa_02.json'])
         self.assertEqual(ler_json(run / 'saidas/codex_execucao.json')['situacao']['codigo'], 'concluido')
+
+    def test_cancelar_a_pergunta_seguinte_antes_da_primeira_etapa_depois_da_queda(self):
+        """Observation of the Sonda on 830514ea (the Maestro's decision, 18/12/2026): the turn a restart cut stayed in the
+        conversation until the first stage of the next question. A Cancelar before that stage, with the round still being
+        frozen, interrupted the dead turn in a provider that no longer knows its thread, and the conversation ended as an
+        error while the question was still being prepared. Reopened, the conversation has no turn in course, and the
+        cancel stops the next question as it stops any other."""
+        identifier = self.fx.start()
+        self.etapa(self.manager, identifier, 'inventario', entregar=False)
+        self.travar_como_queda(self.manager, identifier)
+        novo = Conversas(self.root, AdaptadorRecemIniciado)
+        self.addCleanup(encerrar_gerenciador, novo)
+        reaberta = (self.estado(novo, identifier)['turn_id'],
+                    ler_json(self.root / 'conversas' / identifier / 'conversa.json')['turn_id'])
+        cursor = len(novo.contexts[identifier]['events'])
+        congelando, segue, congelar = threading.Event(), threading.Event(), Conversas._freeze
+
+        def segurar_o_congelamento(manager, *args):  # the next question still being prepared: no stage began
+            congelando.set()
+            segue.wait(30)
+            return congelar(manager, *args)
+
+        with patch.object(Conversas, '_freeze', segurar_o_congelamento):
+            novo.perguntar({'caso': 'alpha', 'pergunta': 'Pergunta seguinte sintética.', 'conversa': identifier})
+            self.assertTrue(congelando.wait(30))
+            novo.cancelar(identifier)
+            segue.set()
+            final = aguardar_fim(novo, identifier)
+        self.assertEqual([chamada for chamada in novo.rpc.calls if chamada[0] == 'turn/interrupt'], [])
+        self.assertEqual([e['dados'] for e in novo.contexts[identifier]['events'][cursor:] if e['tipo'] == 'erro'], [])
+        self.assertEqual((final['estado'], final['situacao']['codigo'], final['situacao']['causa']),
+                         ('interrompido', 'cancelado', 'usuario'))
+        self.assertEqual(reaberta, (None, None))  # no turn in course, in memory or on disk
 
     def test_dono_e_convite_unico_valem_para_a_retomada(self):
         identifier = self.manager.perguntar(
