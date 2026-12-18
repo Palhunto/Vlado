@@ -790,6 +790,76 @@ class ConversaDanificadaTest(unittest.TestCase):
         self.assertEqual(destino.read_bytes(), b'\x00' * 64)
 
 
+class ThreadsDoGerenciadorTest(unittest.TestCase):
+    """R1 of the Tranca on 7b8be9b1 (the Maestro's decision, 18/12/2026): a thread enters the manager's list
+    (Conversas._nova_thread) only once it has started. In the list before its start, a close() that read the list in
+    between raised RuntimeError ("cannot join thread before it is started") and stopped halfway; and a start that failed
+    (no memory for one more thread) left in the list a thread that no close() could join. Only the thread of this test's
+    own target is held or refused: any other thread started meanwhile starts as always."""
+
+    def setUp(self):
+        import codex_apuracao
+        self.codex_apuracao = codex_apuracao
+        pasta = tempfile.TemporaryDirectory()
+        self.addCleanup(pasta.cleanup)
+        self.manager = Conversas(Path(pasta.name))
+        self.addCleanup(self.manager.close)
+
+    def classe(self, alvo, comecar):
+        """A Thread whose start, for ``alvo`` alone, runs ``comecar()`` first."""
+        real = threading.Thread
+
+        class Thread(real):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.da_prova = kwargs.get('target') is alvo  # _nova_thread passes it by name
+
+            def start(self):
+                if self.da_prova:
+                    comecar()
+                super().start()
+        return Thread
+
+    def test_close_no_meio_do_inicio_de_uma_thread_nova_espera_sem_levantar(self):
+        comecando, segue = threading.Event(), threading.Event()
+
+        def alvo():
+            pass
+
+        def segurar():  # the window: the thread is being started, and close() reads the list now
+            comecando.set()
+            segue.wait(10)
+
+        def iniciar():
+            with mock.patch.object(self.codex_apuracao.threading, 'Thread', self.classe(alvo, segurar)):
+                self.manager._nova_thread(alvo)
+
+        quem_inicia = threading.Thread(target=iniciar, daemon=True)
+        quem_inicia.start()
+        self.assertTrue(comecando.wait(10))
+        try:
+            self.manager.close()
+        finally:
+            segue.set()
+            quem_inicia.join(10)
+        self.assertFalse(quem_inicia.is_alive())
+        self.assertTrue(self.manager.workers)
+        self.assertTrue(all(t.ident is not None for t in self.manager.workers))  # every one in the list has started
+
+    def test_a_thread_que_nao_chega_a_comecar_nao_fica_na_lista(self):
+        def alvo():
+            pass
+
+        def sem_memoria():
+            raise RuntimeError("can't start new thread")
+
+        with mock.patch.object(self.codex_apuracao.threading, 'Thread', self.classe(alvo, sem_memoria)):
+            with self.assertRaises(RuntimeError):
+                self.manager._nova_thread(alvo)
+        self.assertEqual(self.manager.workers, [])
+        self.manager.close()  # nothing in the list that it cannot join
+
+
 class TrocaEPermissoesTest(unittest.TestCase):
     """(d) of viga-duravel, and the Prumo's datum: on Windows a reader that holds the destination open blocks the replacement;
     the writer retries until a deadline (the fsync before the loop) and, when it runs out, the old file is whole and the error

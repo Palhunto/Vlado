@@ -832,11 +832,14 @@ class Conversas:
         own) and keep it in ``workers``, which close() and the tests' aguardar_threads wait for. The finished ones leave the
         list here. The list is replaced, never changed in place, and only here: whoever goes through it keeps the one it
         took, and no thread started meanwhile is lost (Sonda on 2ad42ecc: a closing point nobody waited for still had
-        eventos.jsonl open when a test removed its folder, WinError 32 on Windows)."""
+        eventos.jsonl open when a test removed its folder, WinError 32 on Windows). A thread enters the list only after its
+        start (R1 of the Tranca on 7b8be9b1): in it before, a close() that read the list in between raised RuntimeError
+        (no join before the start) and stopped halfway, and a start that failed (no memory for one more thread) left in it
+        a thread nobody could join."""
         thread = threading.Thread(target=alvo, args=args, daemon=True)
         with self.trava_das_threads:
-            self.workers = [t for t in self.workers if t.is_alive()] + [thread]
             thread.start()
+            self.workers = [t for t in self.workers if t.is_alive()] + [thread]
         return thread
 
     def _start(self):
