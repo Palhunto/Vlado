@@ -44,6 +44,9 @@ function abrir({url = 'http://127.0.0.1:8765/', confirmado = true, segurar = fal
 const marcar = (mesa, valor) => { const caixa = mesa.$('docs-sigilo-caixa'); caixa.checked = valor; caixa.dispatchEvent(new Evento('change', {bubbles: true})); };
 const forte = mesa => mesa.$('documentos-aviso').querySelector('.docs-sigilo');
 const bloqueada = mesa => mesa.$('documentos-zona').getAttribute('aria-disabled') === 'true';
+// A área também fica desabilitada enquanto o envio do primeiro lote não termina (um envio por vez): o que o passo 3 mede aqui é o AVISO de sigilo, que fala por `sigilo.bloqueada()` e pela frase da área.
+const bloqueadaPeloAviso = mesa => mesa.avaliar('window.Documentos.sigilo.bloqueada()');
+const fraseDaArea = mesa => mesa.$('documentos-zona').querySelector('.docs-zona-bloqueio').textContent;
 
 // A Nova apuração até o primeiro envio aceito pelo servidor (o lote entrou na fila): a apuração nasceu e a tela passou ao passo 3.
 async function primeiroLoteAceito(opcoes) {
@@ -69,10 +72,11 @@ test('o primeiro lote aceito leva a confirmação à apuração criada: no passo
   assert.ok(mesa.pendentes() > 0, 'o inventário dela ainda não respondeu');
   assert.equal(forte(mesa) === null, true, 'sem o aviso forte: a confirmação dada no passo 2 vale');
   assert.equal(mesa.$('docs-sigilo-caixa') === null, true);
-  assert.equal(bloqueada(mesa), false, 'a área de envio livre: não é preciso marcar de novo');
+  assert.equal(bloqueadaPeloAviso(mesa), false, 'o aviso não bloqueia a área: não é preciso marcar de novo');
+  assert.doesNotMatch(fraseDaArea(mesa), /Confirme acima/, 'se a área diz algo, é do envio em andamento, não da confirmação');
   assert.deepEqual({caso: mesa.avaliar('window.Documentos.sigilo.estado().caso'), confirmado: mesa.avaliar('window.Documentos.sigilo.estado().confirmado')}, {caso: CASO_NOVO, confirmado: true});
   await mesa.liberar();
-  assert.equal(forte(mesa) === null, true); assert.equal(bloqueada(mesa), false, 'o inventário confirma o que a tela já sabia');
+  assert.equal(forte(mesa) === null, true); assert.equal(bloqueadaPeloAviso(mesa), false, 'o inventário confirma o que a tela já sabia');
   assert.deepEqual(mesa.erros, []);
 });
 
