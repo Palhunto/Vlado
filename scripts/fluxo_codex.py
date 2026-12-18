@@ -566,7 +566,10 @@ class Fluxo:
         if instrucoes_mesa.desde(self.instrucoes, (1, 4, 0)) and isinstance(reviews, list):
             registro = None
             for item in reviews:
-                if isinstance(item, dict) and item.get('acao') == 'pendencia':
+                # Only a published finding's searches are checked: the refusal's sentence begins with the id
+                # (conferir_buscas_da_pendencia), and an id of the model's went whole to the model, the warning and the
+                # log (a neighbour the Coruja measured on c7e43ab8). Any other id is refused below, with a fixed sentence.
+                if isinstance(item, dict) and item.get('acao') == 'pendencia' and item.get('achado_id') in claims:
                     registro = buscas_da_rodada(self.run) if registro is None else registro
                     conferir_buscas_da_pendencia(item.get('achado_id'), item.get('buscas'), registro,
                                                  self.references, set(self.evidence_refs.values()))

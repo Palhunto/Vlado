@@ -132,6 +132,33 @@ class CamposDaMesa14Test(unittest.TestCase):
         self.guardar_revisao(self.revisao(buscas=[{'consulta': 'Alfabeto', 'resultados': self.classificadas('relevante')}]))
         self.ate_o_fim()
 
+    def test_id_que_nao_e_de_achado_publicado_nao_chega_a_frase_das_buscas(self):
+        """A neighbour the Coruja measured on c7e43ab8: with acao=pendencia, the model's achado_id went whole into the
+        refusal of the searches (its sentence begins with the id), and so to the model, the warning, the log and the
+        second attempt's request. Only a published finding's searches are checked; any other id gets the fixed sentence."""
+        self.ate_a_revisao()
+        intruso = self.revisao()
+        intruso['revisoes'][1]['achado_id'] = 'A002 ' + 'VALOR-DO-MODELO\n' * 400
+        with self.assertRaises(ValueError) as recusa:
+            self.guardar_revisao(intruso)
+        texto = str(recusa.exception)
+        self.assertEqual(texto, 'Inclua exatamente uma revisão para cada achado publicado.')
+        with self.assertLogs('vlado.conversas', 'WARNING') as registro:
+            self.end()
+            self.wait_stage('revisao', 2)
+        self.assertEqual(len([linha for linha in registro.output if 'falha da conversa' in linha and texto in linha]), 1)
+        self.assertFalse([linha for linha in registro.output if 'VALOR-DO-MODELO' in linha])
+        pedido = self.manager.rpc.calls[-1][1]['input'][0]['text']
+        self.assertIn('Corrija a falha anterior: ' + texto, pedido)
+        self.assertNotIn('VALOR-DO-MODELO', pedido)
+        # A published finding's searches are still checked, with its id in the sentence.
+        self.tool({'acao': 'ler', 'referencia': self.ref})
+        revisao = self.revisao()
+        with self.assertRaisesRegex(ValueError, r'^A002 \(acao=pendencia\): informe buscas'):
+            self.guardar_revisao(revisao)
+        self.guardar_revisao(self.revisao(buscas=[]))
+        self.ate_o_fim()
+
     def test_relevante_sem_leitura_recusa(self):
         self.ate_a_revisao()
         lidas = self.ctx['references']
