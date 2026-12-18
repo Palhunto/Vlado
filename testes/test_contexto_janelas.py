@@ -258,6 +258,31 @@ class TrechoCurtoTest(unittest.TestCase):
         self.assertEqual(para_o_modelo(ler, 'ler', Enxuta(), trecho=350)['passagem']['trecho'], LOREM * 3)
 
 
+class PerguntasAnterioresTest(unittest.TestCase):
+    """The follow-up question with the window: the text of the conversation's questions before the current one, never their
+    answers, in the first prompt of each group."""
+
+    def test_as_cinco_ultimas_antes_da_atual_numa_linha_e_cortadas_entre_palavras(self):
+        eventos = [{'tipo': 'estado', 'dados': {'estado': 'pronto'}}, {'tipo': 'pergunta', 'dados': None}]
+        for numero in range(1, 8):
+            eventos += [{'tipo': 'pergunta', 'dados': {'texto': f'Pergunta {numero}?'}},
+                        {'tipo': 'resultado', 'dados': {'texto': f'Resposta {numero}.'}}]
+        self.assertEqual(codex_apuracao.perguntas_anteriores(eventos), [f'Pergunta {n}?' for n in range(2, 7)])
+        self.assertEqual(codex_apuracao.perguntas_anteriores(eventos[:4]), [])  # only the current one
+        longa = 'E  no\nano seguinte, ' + 'valores contratados ' * 30
+        anterior, = codex_apuracao.perguntas_anteriores([{'tipo': 'pergunta', 'dados': {'texto': longa}},
+                                                         {'tipo': 'pergunta', 'dados': {'texto': 'Atual?'}}])
+        self.assertTrue(anterior.startswith('E no ano seguinte, valores contratados'), anterior)
+        self.assertLessEqual(len(anterior), codex_apuracao.TEXTO_DA_PERGUNTA_ANTERIOR)
+        self.assertTrue(anterior.endswith('…'))
+        self.assertIn(anterior[:-1].split()[-1], ('valores', 'contratados'))
+
+    def test_a_primeira_etapa_de_cada_grupo(self):
+        etapas = ['inventario', 'plano', 'busca', 'geracao_inicial', 'revisao', 'sintese', 'comparacao']
+        self.assertEqual([codex_apuracao.primeira_do_grupo(etapas, e) for e in etapas],
+                         [True, False, True, False, True, True, True])
+
+
 def catalogo(contexto):
     """The fake app-server of the resume tests, whose model/list gives ``contexto``."""
     class Servidor(fixture.FakeServer):
@@ -313,6 +338,31 @@ class CongeladoTest(retomada.Base):
         registro = ler_json(novo.contexts[identifier]['run'] / 'saidas/codex_execucao.json')
         self.assertEqual(registro['contexto'], CONTEXTO)
         self.assertIn('janela por grupo de etapas', registro['contaminacao_conhecida'])
+
+    def duas_perguntas(self, contexto):
+        """The prompts of a question and of the follow-up in the same conversation, the second by stage."""
+        self.gerente(contexto)
+        identifier = self.fx.start()
+        self.completar_de(self.manager, identifier, 'inventario')
+        self.manager.perguntar({'caso': 'alpha', 'conversa': identifier, 'pergunta': 'E no ano seguinte?'})
+        self.completar_de(self.manager, identifier, 'inventario')
+        textos = [params['input'][0]['text'] for metodo, params in self.manager.rpc.calls if metodo == 'turn/start']
+        self.assertEqual(len(textos), 2 * len(retomada.ETAPAS))
+        return identifier, textos[:len(retomada.ETAPAS)], dict(zip(retomada.ETAPAS, textos[len(retomada.ETAPAS):]))
+
+    def test_a_pergunta_seguinte_leva_o_texto_das_anteriores_no_primeiro_pedido_de_cada_grupo(self):
+        identifier, primeira, seguinte = self.duas_perguntas(CONTEXTO)
+        bloco = codex_apuracao.BLOCO_PERGUNTAS_ANTERIORES + json.dumps(['Pergunta técnica sintética.'], ensure_ascii=False)
+        self.assertFalse([t for t in primeira if codex_apuracao.BLOCO_PERGUNTAS_ANTERIORES in t])
+        self.assertEqual({etapa for etapa, texto in seguinte.items() if bloco in texto},
+                         {'inventario', 'busca', 'revisao', 'sintese'})
+        self.assertEqual(sum(texto.count(codex_apuracao.BLOCO_PERGUNTAS_ANTERIORES) for texto in seguinte.values()), 4)
+        registro = ler_json(self.manager.contexts[identifier]['run'] / 'saidas/codex_execucao.json')
+        self.assertIn('so o texto, sem as respostas', registro['contaminacao_conhecida'])
+
+    def test_sem_a_janela_a_pergunta_seguinte_segue_como_hoje(self):
+        _, primeira, seguinte = self.duas_perguntas(None)
+        self.assertFalse([t for t in primeira + list(seguinte.values()) if codex_apuracao.BLOCO_PERGUNTAS_ANTERIORES in t])
 
     def test_sem_contexto_nenhum_turno_leva_janela_e_o_registro_e_o_de_hoje(self):
         self.gerente(None)
