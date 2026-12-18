@@ -1744,6 +1744,56 @@ class ContextoDoClassificadorTest(Temporaria):
         self.assertIn(' conferir valores e fazer contas com eles, mesmo hipotéticas, ', instrucoes)
 
 
+class CopiaDoProtegidoTest(unittest.TestCase):
+    """Cruzamento do porteiro com a p56-duplicata (Coruja, 18/12; sonda porteiro_e_copia.py): o conteúdo de um documento protegido
+    chegou de novo com outro nome (a cópia, uma linha do recibo do cadastro). O título ou o nome que traga só o nome da cópia também não
+    vai ao classificador. Cadastro de verdade, sem modelo e sem rede."""
+
+    def setUp(self):
+        import cadastrar_documentos as cadastro
+        from selecionar_caso import selecionar
+        import test_registros as fixtures
+        self.fixture = fixtures.RegistrosTest()
+        self.fixture.setUp()
+        self.addCleanup(self.fixture.temp.cleanup)
+        self.root = root = self.fixture.root
+        selecionar(root, None)
+        for pasta in ('recebidos_1', 'recebidos_2'):
+            (root / pasta).mkdir()
+        (root / 'recebidos_1/relato sintetico da fonte.txt').write_text('Relato sintético da fonte.\n', encoding='utf-8')
+        (root / 'recebidos_1/anexo publico.txt').write_text('Anexo sintético, público.\n', encoding='utf-8')
+        (root / 'recebidos_2/memorando zarcao copia.txt').write_text('Relato sintético da fonte.\n', encoding='utf-8')
+        cadastro.cadastrar(root, 'alpha', [root / 'recebidos_1/relato sintetico da fonte.txt', root / 'recebidos_1/anexo publico.txt'],
+                           novo=True, titulo='Caso sintético', natureza='sinteticos')
+        cadastro.cadastrar(root, 'alpha', [root / 'recebidos_2/memorando zarcao copia.txt'], natureza='sinteticos')
+        self.manifesto = root / 'casos/alpha/manifesto.json'
+
+    def contexto(self, titulo, outro=None):
+        manifesto = ler_json(self.manifesto)
+        if outro:
+            manifesto['documentos'] = [{**d, 'nome_recebido': outro} if d.get('nome_recebido') == 'anexo publico.txt' else d
+                                       for d in manifesto['documentos']]
+        escrever_json(self.manifesto, {**manifesto, 'titulo': titulo})
+        return travas.contexto_do_classificador(self.root, 'alpha', 'O que diz o memorando zarcao?')
+
+    def test_o_nome_da_copia_do_protegido_nao_vai(self):
+        import uuid
+        import origens
+        self.assertEqual(self.contexto('Apuração do memorando zarcao copia.txt')['titulo'], 'Apuração do memorando zarcao copia.txt',
+                         'sem proteção, o título vai')
+        doc = next(d for d in ler_json(self.manifesto)['documentos'] if d.get('nome_recebido') == 'relato sintetico da fonte.txt')
+        origens.registrar(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'documento_id': doc['id'],
+                                      'documento_sha256': doc['sha256'], 'tipo': 'fonte_protegida'}, {'id': 'conta-sintetica', 'nome': 'Pessoa'})
+        for titulo, outro in (('Apuração do memorando zarcao copia.txt', None), ('Apuração do relato sintetico da fonte.txt', None),
+                              ('Caso sintético', 'Anexo ao memorando zarcao copia.txt')):
+            with self.subTest(titulo=titulo, outro=outro):
+                contexto = self.contexto(titulo, outro)
+                texto = json.dumps(contexto, ensure_ascii=False).casefold()
+                self.assertNotIn('zarcao', texto, contexto)
+                self.assertNotIn('sintetico da fonte', texto, contexto)
+        self.assertEqual(self.contexto('Caso sintético')['titulo'], 'Caso sintético', 'o título neutro segue indo')
+
+
 class ContextoNaPerguntaTest(unittest.TestCase):
     """No caminho de verdade (codex_apuracao.perguntar, com o servidor simulado): a chamada ao classificador leva os nomes da apuração
     e, depois de o documento ser marcado como fonte protegida, não leva mais o nome dele."""

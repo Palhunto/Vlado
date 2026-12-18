@@ -423,6 +423,10 @@ def contexto_do_classificador(root, caso, pergunta=None):
         manifesto = caderno.contexto(root, caso)[0]['manifesto']
         documentos = [d for d in manifesto['documentos'] if isinstance(d, dict)]
         protegidos = fonte_protegida.protegidos(root, caso)
+        # The names under which a protected document's content arrived again (the copy, a line of a cadastro receipt with its
+        # documento_id, protected by the p56-duplicata): a title or a name that brings one does not go either (Coruja, crossing
+        # of the porteiro and the p56-duplicata, 18/12). Inside the try: when it does not read, no name goes.
+        copias = [nome for nome, _ in fonte_protegida._nomes_dos_recibos(root, manifesto, protegidos)]
     except Exception:  # noqa: BLE001 - without the manifest or the protected list no name goes, and the question goes on
         return None
 
@@ -435,7 +439,7 @@ def contexto_do_classificador(root, caso, pergunta=None):
     # Each protected name by its first CARACTERES_LIDOS - CARACTERES_POR_NOME characters (Lince on 385962de): one that starts in
     # the characters that go is found whole in what is read, also a name longer than that (only by a manifest written by hand).
     proibidos = {_uma_linha(n).casefold()[:CARACTERES_LIDOS - CARACTERES_POR_NOME]
-                 for d in documentos if protegido(d) for n in nomes_de(d)} - {''}
+                 for n in [n for d in documentos if protegido(d) for n in nomes_de(d)] + copias} - {''}
 
     def livre(texto):
         texto = _lido(texto).casefold()
