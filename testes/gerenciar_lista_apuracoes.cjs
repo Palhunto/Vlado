@@ -36,7 +36,9 @@ test('sem apuração escolhida no topo a tela lista todas as da conta, cada uma 
   assert.equal(linhas(mesa).every(l => !!escolher(l)), true, 'todas podem ser escolhidas');
   assert.equal(linhas(mesa).some(l => l.getAttribute('aria-current') === 'true'), false);
   assert.equal(mesa.$('gerenciar-selecao').hidden, true, 'sem escolha, não há conversas nem análises a mostrar');
-  assert.match(linhas(mesa)[0].textContent, /2 rodadas/); assert.match(linhas(mesa)[1].textContent, /0 rodadas|Nenhuma rodada|rodada/);
+  // a contagem usa o termo do produto, «análise» (docs/design/componentes.md#vocabulario: «rodada» nunca na tela), com o singular
+  assert.deepEqual(linhas(mesa).map(l => l.querySelector('p').textContent), ['2 análises', '0 análises', '1 análise']);
+  assert.doesNotMatch(mesa.$('gerenciar-apuracoes').textContent, /rodada/i);
   assert.equal(mesa.$('gerenciar-apuracoes-titulo').textContent, 'Suas apurações');
   assert.equal(mesa.$('gerenciar-apuracoes').getAttribute('aria-labelledby'), 'gerenciar-apuracoes-titulo');
 });
@@ -96,6 +98,9 @@ test('em inglês: título, ajuda, «Choose», «In use now» e a conta sem apura
   assert.match(mesa.$('area-gerenciar').textContent, /Choose an investigation to see its conversations and analyses and to delete it\./);
   assert.match(linhas(mesa)[0].querySelector('h4').textContent, /In use now/);
   assert.equal(escolher(linhas(mesa)[1]).textContent, 'Choose');
+  // o que a tela escreve por código (aqui, a contagem) é traduzido pelo observador do navegador; no DOM de teste, à mão
+  mesa.janela.I18N.aplicar(mesa.$('gerenciar-apuracoes'));
+  assert.deepEqual(linhas(mesa).map(l => l.querySelector('p').textContent), ['2 analyses', '0 analyses', '1 analysis']);
   const vazia = abrir({idioma: 'en', casos: []});
   await vazia.mesa.esperar(14);
   assert.equal(linhas(vazia.mesa)[0].textContent, 'No investigations in this account. Start one with “New investigation”, on the Overview.');

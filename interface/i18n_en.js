@@ -2986,6 +2986,8 @@ window.VLADO_I18N_EN = {
     ["^Síntese \\((.+)\\)$", "Synthesis ($1)"],
     ["^1 achado nesta seleção$", "1 finding in this selection"],
     ["^(\\d+) achados nesta seleção$", "$1 findings in this selection"],
+    ["^1 análise$", "1 analysis"],
+    ["^(\\d+) análises$", "$1 analyses"],
     ["^Análise (\\d+) · documentos preservados \\((.+)\\)$", "Analysis $1 · preserved documents ($2)"],
     ["^Versão (\\S+) \\((.+)\\)$", "Version $1 ($2)"],
     ["^Chave salva · termina em (.+)$", "Key saved · ends in $1"],

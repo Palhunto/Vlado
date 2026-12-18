@@ -81,7 +81,7 @@
     list.replaceChildren();
     for (const c of data.casos) {
       const here = c.id === current;
-      const line = row(c.titulo, Leitura.quantidade((c.rodadas || []).length, 'rodada'), here ? [] : [{text:t('Escolher'), kind:'secondary', run:() => window.definirContextoCaso?.(c.id)}]);
+      const line = row(c.titulo, Leitura.quantidade((c.rodadas || []).length, 'análise'), here ? [] : [{text:t('Escolher'), kind:'secondary', run:() => window.definirContextoCaso?.(c.id)}]);
       if (here) { line.setAttribute('aria-current', 'true'); line.querySelector('h4').append(' ', element('span', t('Em uso agora'), 'support-badge')); }
       list.append(line);
     }
