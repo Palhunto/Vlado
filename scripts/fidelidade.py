@@ -946,7 +946,10 @@ def _medir(root, caso, rodada, revisao):
     data, manifesto_revisao = _ler_revisao(run, caso, rodada, revisao)
     manifesto, _ = _entradas(run, caso, rodada)
     fontes = _fontes(run, caso, rodada)
-    documentos = documentos_e_capturas(manifesto)
+    # Os documentos do caso e as capturas: o recibo do cadastro (comum.RECIBO_ID, tipo_fonte registro_do_sistema) é
+    # pseudodocumento, registro do sistema e não documento do caso, e fica fora das contas da cobertura, do plano e dos IDs
+    # citados, como na cobertura do índice (indice_sqlite._cobertura).
+    documentos = [d for d in documentos_e_capturas(manifesto) if d.get('tipo_fonte') != 'registro_do_sistema']
     ids_do_corpus = {d['id'] for d in documentos}
     ferramentas = ferramentas_da_rodada(run)
     estado = _estado_do_fluxo(run, caso, rodada)

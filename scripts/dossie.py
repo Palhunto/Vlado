@@ -22,7 +22,7 @@ import dossie_entrega
 import dossie_tarjas
 import evidencias as ev
 import fonte_protegida
-from comum import dentro, ler_json
+from comum import RECIBO_ID, dentro, ler_json
 import lai_registro
 import ocr_conferido
 import origens
@@ -312,6 +312,9 @@ def montar(root, case, texto_id, *, conferir_hashes=False, agora: datetime | Non
     citados = {e['documento_id'] for a in afirmacoes for e in a['evidencias'] if e.get('disponivel')}
     if conferir_hashes:
         verificar_originais(root, case, citados)
+    # O recibo do cadastro (comum.RECIBO_ID) é registro do sistema, citável e não documento do caso: a evidência dele fica na
+    # afirmação, mas não conta entre os documentos usados. Um documento antigo do manifesto com esse ID segue contando.
+    usados = {i for i in citados if i != RECIBO_ID or i in contexto['documentos']}
     por_estado = {e: sum(1 for a in afirmacoes if a['estado_do_suporte'] == e) for e in ESTADOS}
     exemplo = _caso_de_exemplo(root, case) or any((e.get('conferencia_do_achado') or {}).get('ficticia') for a in afirmacoes for e in a['evidencias'])
     contatos = {c['id']: c for a in afirmacoes for c in a['outro_lado']['contatos']}
@@ -335,7 +338,7 @@ def montar(root, case, texto_id, *, conferir_hashes=False, agora: datetime | Non
         'resumo': {
             'afirmacoes': len(afirmacoes), 'por_estado': por_estado, 'incompletas': sum(1 for a in afirmacoes if not a['completa']),
             'bloqueiam_a_entrega': sum(1 for a in afirmacoes if a['bloqueia_a_entrega']),
-            'documentos_usados': len(citados), 'paginas_citadas': len({p for p in paginas if p[1] is not None}),
+            'documentos_usados': len(usados), 'paginas_citadas': len({p for p in paginas if p[1] is not None}),
             'paginas_conferidas_no_original': len(ocr_conferidos),
             'outro_lado': {'procurados': len({c['contato']['quem'] for c in contatos.values()}), 'responderam': sum(1 for c in contatos.values() if c['situacao'] == 'respondeu')},
             'fora_da_publicacao': len(estado_pub['fora_da_publicacao']) if estado_pub else 0},

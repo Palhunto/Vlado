@@ -156,6 +156,23 @@ class ModeloTest(Base):
         self.assertEqual(r['por_estado'], {'sustentada': 1, 'parcial': 1, 'sem_suporte_documental': 1, 'apoiada_em_fonte_protegida': 0, 'ajuste_pedido': 0})
         self.assertEqual((r['afirmacoes'], r['documentos_usados'], r['outro_lado']), (3, 1, {'procurados': 1, 'responderam': 1}))
 
+    def test_o_recibo_do_cadastro_citado_nao_conta_como_documento_usado(self):
+        # A evidência parcial (E002, em D001) passa a ser do recibo do cadastro (comum.RECIBO_ID), como a de um achado que
+        # o cita: fica na afirmação, mas o resumo não a conta entre os documentos do caso. Um documento antigo do
+        # manifesto chamado RECIBO segue contando.
+        evidencia = dossie._evidencia
+
+        def do_recibo(root, case, vinculo, contexto, claim_id=None):
+            e = evidencia(root, case, vinculo, contexto, claim_id)
+            return {**e, 'documento_id': 'RECIBO'} if e.get('disponivel') and e.get('suporte') == 'parcial' else e
+        with patch.object(dossie, '_evidencia', do_recibo):
+            m = self.modelo()
+            self.assertIn('RECIBO', [e['documento_id'] for a in m['afirmacoes'] for e in a['evidencias']])
+            self.assertEqual(m['resumo']['documentos_usados'], 1)
+            contexto = dossie._contexto
+            with patch.object(dossie, '_contexto', lambda *a, **k: (lambda c: {**c, 'documentos': {**c['documentos'], 'RECIBO': {'id': 'RECIBO'}}})(contexto(*a, **k))):
+                self.assertEqual(self.modelo()['resumo']['documentos_usados'], 2)
+
     def test_as_declaracoes_fixas_sempre_vem(self):
         codigos = [d['codigo'] for d in self.modelo()['declaracoes_fixas']]
         self.assertEqual(codigos, ['hash', 'relogio', 'ocr', 'ia', 'ausencia', 'nao_e_parecer'])
