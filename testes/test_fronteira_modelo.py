@@ -15,7 +15,8 @@ import agente_api_sintetico
 from agente_api_sintetico import AgenteSintetico
 import comum
 from agente_fluxo_fixture import aguardar_fim, decisao_da_rodada, encerrar_gerenciador, entrega, esperar
-from codex_apuracao import Conversas, alcance_da_busca, limitar_texto, para_o_modelo
+from codex_apuracao import (Conversas, TECNICOS_DA_CONSULTA, TECNICOS_DA_PASSAGEM, alcance_da_busca, limitar_texto,
+                            para_o_modelo)
 from comum import escrever_json, ler_json
 from indice_sqlite import cobertura_do_registro, resultado_do_registro
 import inferencia_api
@@ -146,7 +147,9 @@ class ReciboCurtoTest(Base):
     def test_depois_da_entrega_as_outras_acoes_nao_ganham_os_ids_dela(self):
         self.gerar()
         texto, _ = self.chamar(acao='cobertura')
-        self.assertEqual(texto, json.dumps(self.registro()['resultado'], ensure_ascii=False))
+        # The coverage goes in its own shorter form (C2), and nothing of the delivery comes with it.
+        self.assertEqual(json.loads(texto), para_o_modelo(self.registro()['resultado'], 'cobertura', self.ctx['pipeline']))
+        self.assertNotIn('ids', texto)
 
     def test_o_erro_de_consulta_continua_chegando_como_erro(self):
         self.wait_stage('inventario')
@@ -234,12 +237,23 @@ class ReciboCurtoTest(Base):
     def test_as_outras_acoes_vao_como_sempre(self):
         self.passar('inventario', 'plano')
         self.wait_stage('busca')
-        for args in ({'acao': 'cobertura'}, {'acao': 'texto', 'documento': 'D001'}):
-            texto, _ = self.chamar(**args)
-            self.assertEqual(texto, json.dumps(self.registro()['resultado'], ensure_ascii=False))
-        hit = self.registro
+        texto, _ = self.chamar(acao='texto', documento='D001')
+        self.assertEqual(texto, json.dumps(self.registro()['resultado'], ensure_ascii=False))
+
+    def test_a_leitura_vai_sem_os_campos_tecnicos_e_com_o_texto_inteiro(self):
+        """C2: the reading goes without the hashes, the paths and the query's log, and with all it quotes from: the
+        reference, the passage's lines and text, and the whole unit line by line. The record keeps everything."""
+        self.passar('inventario', 'plano')
+        self.wait_stage('busca')
         referencia = json.loads(self.chamar(acao='buscar', consulta='Alfabeto')[0])['resultados'][0]['referencia']
-        self.assertEqual(self.chamar(acao='ler', referencia=referencia)[0], json.dumps(hit()['resultado'], ensure_ascii=False))
+        enviado, gravado = json.loads(self.chamar(acao='ler', referencia=referencia)[0]), self.registro()['resultado']
+        self.assertEqual(enviado, {**{k: v for k, v in gravado.items() if k not in TECNICOS_DA_CONSULTA},
+                                   'passagem': {k: v for k, v in gravado['passagem'].items() if k not in TECNICOS_DA_PASSAGEM}})
+        self.assertEqual((enviado['passagem']['referencia'], enviado['unidade_completa']), (referencia, gravado['unidade_completa']))
+        for chave in ('trecho', 'linha_inicio', 'linha_fim', 'documento_id', 'nome_documento', 'pagina_pdf'):
+            self.assertEqual(enviado['passagem'][chave], gravado['passagem'][chave], chave)
+        self.assertTrue(set(TECNICOS_DA_PASSAGEM) & set(gravado['passagem']) and set(TECNICOS_DA_CONSULTA) & set(gravado))
+        self.assertFalse(set(TECNICOS_DA_PASSAGEM) & set(enviado['passagem']) or set(TECNICOS_DA_CONSULTA) & set(enviado))
 
     def test_a_publicacao_e_a_mesma_e_a_pergunta_conclui(self):
         self.gerar(), self.revisar(), self.sintetizar()
@@ -251,6 +265,17 @@ class ReciboCurtoTest(Base):
         self.assertNotIn('ids', json.dumps(dados))
 
 
+def expandir(faixas):
+    """The runs of a source back to one (page or order, state, reason, without passages) per unit."""
+    unidades = []
+    for faixa in faixas:
+        chave = 'paginas' if 'paginas' in faixa else 'ordens'
+        inicio, _, fim = faixa[chave].partition('-')
+        for numero in range(int(inicio), int(fim or inicio) + 1):
+            unidades.append((numero, faixa['estado'], faixa.get('motivo'), faixa.get('sem_trechos', False)))
+    return unidades
+
+
 class AlcanceDaBuscaTest(Base):
     def test_a_busca_leva_o_alcance_no_lugar_da_cobertura_e_o_resto_igual(self):
         self.wait_stage('inventario')
@@ -260,21 +285,24 @@ class AlcanceDaBuscaTest(Base):
             with self.subTest(consulta=consulta):
                 # The record keeps the index's coverage by reference (indice_sqlite.registro_da_consulta).
                 self.assertNotIn('cobertura', gravado)
+                # C2: without the index's identity and the query's log, and each hit without the paths and hashes.
                 self.assertEqual({k: v for k, v in enviado.items() if k != 'alcance'},
-                                 {k: v for k, v in gravado.items() if k != 'cobertura_no_indice'})
+                                 {**{k: v for k, v in gravado.items() if k not in ('cobertura_no_indice', *TECNICOS_DA_CONSULTA)},
+                                  'resultados': [{k: v for k, v in hit.items() if k not in TECNICOS_DA_PASSAGEM}
+                                                 for hit in gravado['resultados']]})
                 self.assertEqual(enviado['alcance'], alcance_da_busca(cobertura_do_registro(self.ctx['run'], gravado)))
                 self.assertEqual(certo, consulta != ' ')
 
     def test_a_busca_cortada_no_teto_ainda_diz_o_alcance(self):
         self.wait_stage('inventario')
-        with mock.patch('codex_apuracao.limitar_texto', lambda t: limitar_texto(t, 1800)):
+        with mock.patch('codex_apuracao.limitar_texto', lambda t: limitar_texto(t, 900)):
             texto, _ = self.chamar(acao='buscar', consulta='Alfabeto')
         inteiro = json.dumps(para_o_modelo(resultado_do_registro(self.ctx['run'], self.registro()['resultado']), 'buscar',
                                            self.ctx['pipeline']), ensure_ascii=False)
-        self.assertGreater(len(inteiro), 1800)
+        self.assertGreater(len(inteiro), 900)
         self.assertIn('[resultado truncado:', texto)
-        self.assertIn('"documentos_pesquisaveis"', texto[:1800])
-        self.assertIn('nao comprova leitura visual', texto[:1800])
+        self.assertIn('"documentos_pesquisaveis"', texto[:900])
+        self.assertIn('nao comprova leitura visual', texto[:900])
         self.assertEqual(list(json.loads(inteiro))[-2:], ['alcance', 'resultados'])
 
     def test_a_busca_vazia_continua_dizendo_que_nao_prova_ausencia(self):
@@ -284,11 +312,52 @@ class AlcanceDaBuscaTest(Base):
         self.assertIn('nao comprova leitura visual, fidelidade ou ausencia no acervo', alcance['aviso'])
         self.assertIn('acao=cobertura', alcance['aviso'])
 
-    def test_a_cobertura_continua_inteira(self):
+    def test_a_cobertura_continua_com_o_estado_de_cada_pagina(self):
+        """C2: each source goes without the path of the round's file, and its units in runs of the same state; expanded,
+        the runs give back every unit's page (or order), state and reason, and the source's total of passages."""
         self.wait_stage('inventario')
         texto, _ = self.chamar(acao='cobertura')
-        self.assertEqual(json.loads(texto), self.registro()['resultado'])
-        self.assertTrue(json.loads(texto)['cobertura']['documentos'])
+        enviado, gravado = json.loads(texto), self.registro()['resultado']
+        self.assertTrue(enviado['cobertura']['documentos'])
+        self.assertEqual({k: v for k, v in enviado.items() if k != 'cobertura'},
+                         {k: v for k, v in gravado.items() if k not in ('cobertura', *TECNICOS_DA_CONSULTA)})
+        self.assertEqual({k: v for k, v in enviado['cobertura'].items() if k != 'documentos'},
+                         {k: v for k, v in gravado['cobertura'].items() if k != 'documentos'})
+        for doc_enviado, doc_gravado in zip(enviado['cobertura']['documentos'], gravado['cobertura']['documentos'], strict=True):
+            self.assertEqual({k: v for k, v in doc_enviado.items() if k != 'fontes'},
+                             {k: v for k, v in doc_gravado.items() if k != 'fontes'})
+            for fonte_enviada, fonte_gravada in zip(doc_enviado['fontes'], doc_gravado['fontes'], strict=True):
+                self.assertNotIn('arquivo', fonte_enviada)
+                self.assertEqual(fonte_enviada['trechos'], sum(u['trechos'] for u in fonte_gravada['unidades']))
+                self.assertEqual(expandir(fonte_enviada['unidades']), [
+                    (u['pagina_pdf'] if u['pagina_pdf'] is not None else u['ordem'], u['estado'], u['motivo'], not u['trechos'])
+                    for u in fonte_gravada['unidades']])
+
+    def test_as_faixas_juntam_so_o_que_e_igual_e_seguido(self):
+        unidades = [{'ordem': n, 'pagina_pdf': n, 'estado': 'com_texto', 'motivo': None, 'trechos': 2} for n in range(1, 301)]
+        unidades[149].update(estado='sem_texto', motivo='Sem texto nativo.', trechos=0)
+        unidades[200]['trechos'] = 0
+        del unidades[250]  # a page missing from the list breaks the run
+        unidades.append({'ordem': 1, 'pagina_pdf': None, 'estado': 'nao_suportado', 'motivo': 'Formato.', 'trechos': 0})
+        cobertura = {'documentos': [{'documento_id': 'D001', 'fontes': [{'arquivo': 'x', 'tipo': 'derivado', 'unidades': unidades}]}]}
+        antes = json.dumps(cobertura)
+        enviado = para_o_modelo({'cobertura': cobertura}, 'cobertura', mock.Mock(enxuto=lambda: True))['cobertura']
+        faixas = enviado['documentos'][0]['fontes'][0]['unidades']
+        self.assertEqual(faixas, [{'paginas': '1-149', 'estado': 'com_texto'},
+                                  {'paginas': '150', 'estado': 'sem_texto', 'motivo': 'Sem texto nativo.', 'sem_trechos': True},
+                                  {'paginas': '151-200', 'estado': 'com_texto'},
+                                  {'paginas': '201', 'estado': 'com_texto', 'sem_trechos': True},
+                                  {'paginas': '202-250', 'estado': 'com_texto'}, {'paginas': '252-300', 'estado': 'com_texto'},
+                                  {'ordens': '1', 'estado': 'nao_suportado', 'motivo': 'Formato.', 'sem_trechos': True}])
+        self.assertEqual(json.dumps(cobertura), antes)
+        self.assertLess(len(json.dumps(enviado)), len(antes) / 20)
+
+    def test_a_rodada_de_antes_da_1_5_0_recebe_tudo_como_veio(self):
+        for acao, resultado in (('cobertura', {'cobertura': {'documentos': []}, 'indice_id': 'x'}),
+                                ('ler', {'passagem': {'referencia': 'r', 'original': 'o'}, 'arquivo_log': 'l'}),
+                                ('buscar', {'cobertura': {}, 'resultados': [{'original': 'o'}]})):
+            with self.subTest(acao=acao):
+                self.assertIs(para_o_modelo(resultado, acao, mock.Mock(enxuto=lambda: False)), resultado)
 
     def test_as_buscas_gravadas_continuam_servindo_a_pendencia(self):
         from fluxo_codex import buscas_da_rodada
