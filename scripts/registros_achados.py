@@ -560,8 +560,8 @@ def _onde_citar(na_unidade, passagem, passagens):
         # At most PASSAGENS_NA_RECUSA named (R2 of the Agulha on f886a0ed: ~85 characters each, past the cut of 4,000 near 43
         # passages, the model got the list cut in the middle); the rest is counted.
         nomeadas, resto = cobrem[:PASSAGENS_NA_RECUSA], len(cobrem) - PASSAGENS_NA_RECUSA
-        mais = (f'; e mais {resto} passagens adiante: um trecho tão longo pede evidências menores, cada uma dentro de uma '
-                'passagem' if resto > 0 else '')
+        mais = (f'; e mais {resto} passage{"m" if resto == 1 else "ns"} adiante: um trecho tão longo pede evidências menores, '
+                'cada uma dentro de uma passagem' if resto > 0 else '')
         return (f'{inicio}, e nenhuma passagem indexada as contém inteiras: divida o trecho em evidências, uma por passagem, '
                 'cada uma com as suas linhas: ' + '; '.join(f'{p[0]} (linhas {p[1]} a {p[2]})' for p in nomeadas) + mais + '.',
                 [p[0] for p in nomeadas])
