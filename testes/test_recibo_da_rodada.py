@@ -186,6 +186,19 @@ class TextoDoReciboTest(unittest.TestCase):
             ({'arquivo': 'a.jpg', 'ocr_imagem': {'estado': 'pendente', 'mensagem': 'segredo'}},
              'nao_lido', 'imagem JPG não lida: OCR indisponível ou não executado'),
             ({'arquivo': 'a.txt'}, 'lido', 'TXT lido diretamente, sem extração'),
+            # CSV/TSV com o registro da extração (csv-teto): a frase é a da extração, nunca «lido diretamente».
+            ({'arquivo': 'a.csv', 'extracao_office': {'estado': 'erro', 'formato': 'csv', 'recusa': 'mal_formado',
+                                                      'mensagem': 'segredo'}},
+             'nao_lido', 'CSV não lido: mal formado ou não é texto'),
+            ({'arquivo': 'a.csv', 'extracao_office': {'estado': 'erro', 'formato': 'csv', 'recusa': 'codificacao'}},
+             'nao_lido', 'CSV não lido: codificação fora de UTF-8 e de Windows-1252'),
+            ({'arquivo': 'a.tab', 'extracao_office': {'estado': 'extraido', 'formato': 'csv', 'codificacao': 'utf-8'}},
+             'lido', 'TAB lido'),
+            ({'arquivo': 'a.csv', 'extracao_office': {'estado': 'extraido', 'formato': 'csv', 'codificacao': 'windows-1252'}},
+             'lido', 'CSV lido como Windows-1252'),
+            ({'arquivo': 'a.tsv', 'extracao_office': {'estado': 'sem_texto', 'formato': 'csv'}},
+             'sem_texto', 'TSV aberto, sem texto extraído'),
+            ({'arquivo': 'a.csv'}, 'lido', 'CSV lido diretamente, sem extração'),  # cadastrado antes da csv-teto
         ]
         for documento, classe, frase in casos:
             with self.subTest(frase=frase):

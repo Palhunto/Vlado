@@ -20,7 +20,7 @@ import fonte_protegida
 
 ARQUIVO = 'sistema/recibo_do_cadastro.md'  # under casos/<caso>/, only inside a round's entradas/
 REPROCESSAMENTO = 'preparacao_pdfs_cadastrados'  # its receipt lists the PDFs already registered as 'duplicado'
-FORMATOS_DE_TEXTO = ('.txt', '.md', '.csv', '.tsv')
+FORMATOS_DE_TEXTO = ('.txt', '.md', '.csv', '.tsv', '.tab')  # read directly when there is no extraction record
 FORMATOS_DE_IMAGEM = ('.png', '.jpg', '.jpeg')
 SHA256 = re.compile(r'[0-9a-f]{64}')
 _QUEBRAS = re.compile(r'[\x00-\x1f\x7f\x85  ]+')  # a received name with a line break would split its fact
@@ -31,7 +31,10 @@ INTERROMPIDA = 'extração interrompida ou não concluída'
 CORROMPIDO = 'arquivo inválido ou corrompido'
 RECUSAS_OFFICE = {'protegido': 'protegido por senha ou criptografado', 'corrompido': CORROMPIDO,
                   'limite': 'acima dos limites de extração', 'macro': 'contém macros, recusado por segurança',
-                  'formato': 'formato sem extrator'}
+                  'formato': 'formato sem extrator',
+                  # CSV/TSV (extrair_csv, csv-teto)
+                  'mal_formado': 'mal formado ou não é texto (byte nulo, aspas sem fecho ou campo grande demais)',
+                  'codificacao': 'codificação fora de UTF-8 e de Windows-1252'}
 PRESERVADO = '. O original está preservado'
 
 
@@ -80,11 +83,13 @@ def _pdf(info) -> tuple[str, str]:
 
 def _office(info, sufixo) -> tuple[str, str]:
     formato = ((info.get('formato') if isinstance(info, dict) else None) or sufixo.lstrip('.')).upper()
+    if formato == 'CSV':  # the csv family (.csv, .tsv, .tab) is named by its own extension
+        formato = sufixo.lstrip('.').upper() or formato
     if not isinstance(info, dict):
         return 'nao_lido', f'{formato} sem registro de extração no cadastro'
     estado = info.get('estado')
     if estado == 'extraido':
-        return 'lido', f'{formato} lido'
+        return 'lido', f'{formato} lido' + (' como Windows-1252' if info.get('codificacao') == 'windows-1252' else '')
     if estado == 'parcial':
         return 'lido', f'{formato} lido em parte: houve falhas de leitura em partes do arquivo'
     if estado == 'sem_texto':
@@ -120,7 +125,9 @@ def situacao(documento: dict) -> tuple[str, str]:
     sufixo = PurePosixPath(str(documento.get('arquivo') or '')).suffix.lower()
     if sufixo == '.pdf':
         return _pdf(documento.get('extracao_pdf'))
-    if sufixo in ('.docx', '.xlsx'):
+    # A CSV/TSV/TAB registered since the csv-teto has an extraction record: its sentence is the extraction's (read, or not read
+    # and why), never "lido diretamente". One registered before it has none, and is read directly as before.
+    if sufixo in ('.docx', '.xlsx') or isinstance(documento.get('extracao_office'), dict):
         return _office(documento.get('extracao_office'), sufixo)
     if sufixo in FORMATOS_DE_IMAGEM:
         return _imagem(documento.get('ocr_imagem'), sufixo)
