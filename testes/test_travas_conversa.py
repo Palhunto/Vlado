@@ -1595,6 +1595,52 @@ class ContextoDoClassificadorTest(Temporaria):
         self.assertEqual(bloco_dos_documentos(vistos[0]['texto'])[1],
                          ['Título da apuração: Título sintético', '- Lei de acesso.pdf', '(e mais 2 documentos)'])
 
+    def test_os_nomes_que_dividem_palavras_com_a_pergunta_vao_primeiro(self):
+        caso = self.apuracao([{'id': f'D{i:03d}', 'nome_recebido': nome} for i, nome in enumerate((
+            'notas.pdf', 'resposta_pedido.pdf', 'LEI DE ACESSO A INFORMACAO - prazos.pdf', 'qual_ele_pode_ser_para.pdf',
+            'decreto_prazo_recursos.pdf', 'contratos_2023.pdf'), 1)])
+        pergunta = 'Qual é o prazo para um órgão público responder a um pedido de acesso à informação, e ele pode ser prorrogado?'
+        self.assertEqual(travas.contexto_do_classificador(self.root, caso, pergunta)['nomes'],
+                         ['LEI DE ACESSO A INFORMACAO - prazos.pdf', 'resposta_pedido.pdf', 'decreto_prazo_recursos.pdf', 'notas.pdf',
+                          'qual_ele_pode_ser_para.pdf', 'contratos_2023.pdf'],
+                         'mais palavras em comum antes, sem acento e sem caixa; no empate e no resto, a ordem do manifesto; '
+                         'palavra comum não conta')
+        for sem_pergunta in (None, '', 'xyz?', 7):
+            with self.subTest(pergunta=sem_pergunta):
+                self.assertEqual(travas.contexto_do_classificador(self.root, caso, sem_pergunta)['nomes'],
+                                 ['notas.pdf', 'resposta_pedido.pdf', 'LEI DE ACESSO A INFORMACAO - prazos.pdf', 'qual_ele_pode_ser_para.pdf',
+                                  'decreto_prazo_recursos.pdf', 'contratos_2023.pdf'], 'sem palavra em comum, a ordem do manifesto')
+        self.assertEqual(travas._palavras('A tanker delivers 10,000 gallons: Form720, Formulário (rev. 2026-06).PDF'),
+                         {'tanker', 'delivers', 'gallons', 'form', '720', 'formulario', 'rev', '2026'},
+                         'letras e números separados, sem acento e sem caixa, de 3 caracteres ou mais; sem extensão nem zeros')
+
+    def test_a_pergunta_em_ingles_da_campanha_leva_a_lei_e_o_formulario_numa_apuracao_grande(self):
+        # The real campaign of 18/12 (G3), barred as fora_do_escopo: a hypothetical calculation, in English, over the act of
+        # 1956 and the IRS Form 720 of the collection. Their names come last in the manifest of a big collection, and still go.
+        pergunta = ('A tanker delivers 10,000 gallons of gasoline. How much federal gasoline tax would that load carry under the '
+                    '1956 act compared with the rate in the most recent IRS Form 720 materials, and what is the difference?')
+        respondem = ['pl84-627_federal_aid_highway_act_1956_70stat374.pdf', 'irs_form720_rev_2026-06.pdf']
+        # 58 characters each: 17 of them fill the names' 1.000 characters, with no room left for either of the two.
+        outros = [f'relatorio_{i:03d}_auditoria_de_obras_rodoviarias_estaduais.pdf' for i in range(1, 41)]
+        caso = self.apuracao([{'id': f'D{i:03d}', 'nome_recebido': nome} for i, nome in enumerate(outros + respondem, 1)],
+                             titulo='Imposto federal sobre combustível (sintético)')
+        na_ordem = travas.contexto_do_classificador(self.root, caso)
+        self.assertFalse(set(respondem) & set(na_ordem['nomes']), 'na ordem do manifesto, os dois ficariam no «(e mais N)»')
+        contexto = travas.contexto_do_classificador(self.root, caso, pergunta)
+        self.assertEqual(contexto['nomes'][:2], respondem)
+        self.assertEqual(contexto['nomes'][2:], na_ordem['nomes'][:len(contexto['nomes']) - 2], 'o resto na ordem do manifesto')
+        self.assertEqual((len(contexto['nomes']) + contexto['omitidos'], sum(map(len, contexto['nomes'])) <= travas.CARACTERES_DOS_NOMES),
+                         (42, True), 'os mesmos tetos')
+        self.assertFalse(travas.sinal_da_porta(pergunta))
+        texto = travas.texto_do_classificador(pergunta, False, contexto)
+        marca, linhas = bloco_dos_documentos(texto)
+        self.assertEqual(linhas[:3], ['Título da apuração: Imposto federal sobre combustível (sintético)', *(f'- {n}' for n in respondem)])
+        self.assertEqual(linhas[-1], f'(e mais {contexto["omitidos"]} documentos)')
+        self.assertTrue(texto.endswith(f'<<<PERGUNTA {marca}>>>\n{pergunta}\n<<<FIM DA PERGUNTA {marca}>>>'))
+        instrucoes = travas.INSTRUCOES_DO_CLASSIFICADOR
+        self.assertIn('\nA pergunta pode vir em qualquer língua.\n', instrucoes, 'a pergunta em inglês se classifica pelo que pede')
+        self.assertIn(' conferir valores e fazer contas com eles, mesmo hipotéticas, ', instrucoes)
+
 
 class ContextoNaPerguntaTest(unittest.TestCase):
     """No caminho de verdade (codex_apuracao.perguntar, com o servidor simulado): a chamada ao classificador leva os nomes da apuração
@@ -1622,6 +1668,21 @@ class ContextoNaPerguntaTest(unittest.TestCase):
         chamada = contexto()
         self.assertEqual(chamada['contexto'], {'titulo': 'Caso sintético alpha', 'nomes': [], 'omitidos': 0})
         self.assertNotIn(nome, json.dumps(chamada, ensure_ascii=False))
+
+    def test_a_pergunta_vai_junto_para_os_nomes_que_dividem_palavras_com_ela_irem_primeiro(self):
+        env = patch.dict('os.environ', {'VLADO_REGISTRO': str(self.root / 'registro_teste')})
+        env.start()
+        self.addCleanup(env.stop)
+        self.manager._start().escopo = 'fora_do_escopo'
+        original, vistas = travas.contexto_do_classificador, []
+
+        def espiar(root, caso, pergunta=None):
+            vistas.append((caso, pergunta))
+            return original(root, caso, pergunta)
+        pergunta = 'Qual é o prazo para responder a um pedido de acesso?'
+        with patch.object(travas, 'contexto_do_classificador', espiar):
+            self.manager.perguntar({'caso': 'alpha', 'pergunta': pergunta})
+        self.assertEqual(vistas, [('alpha', pergunta)])
 
 
 if __name__ == '__main__':

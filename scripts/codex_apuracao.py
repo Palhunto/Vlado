@@ -1401,8 +1401,9 @@ class Conversas:
         if gasto is not None:
             gasto['classificador'] = True  # from here on the call may be paid: its place in the rate stays
         # The case's title and document names go with the question, as data (false positive of the real campaign of 18/12):
-        # never those of a protected source; None (only the question, as before) when they cannot be read.
-        contexto = travas_conversa.contexto_do_classificador(self.root, caso)
+        # never those of a protected source; None (only the question, as before) when they cannot be read. The names that
+        # share words with the question go first.
+        contexto = travas_conversa.contexto_do_classificador(self.root, caso, question)
         try:
             classificado = self._start().call('scope/classify', {'pergunta': question, 'sinal': sinal, 'contexto': contexto,
                                                                   'redacao': self._redacao_da_chave(conta)})
