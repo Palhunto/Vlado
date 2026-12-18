@@ -14,8 +14,9 @@ from __future__ import annotations
 
 from pathlib import PurePosixPath
 import re
+import threading
 
-from comum import ler_json
+from comum import dentro, ler_json
 
 ROTULO = 'Documento de fonte protegida {}'
 CAMPOS_DE_NOME = ('nome_documento', 'nome_recebido', 'nome')
@@ -186,16 +187,64 @@ def nome_publico(root, case, documento_id, nome=None, *, protegidos_do_caso=None
     return rotulo(documento_id) if documento_id in conjunto else nome
 
 
+def _nomes_dos_recibos(root, documentos, ids) -> set:
+    """``(nome, documento_id)`` de cada linha dos recibos do cadastro cujo documento é protegido. O mesmo conteúdo recebido sob outro nome
+    («relato (1).pdf» e «relato.pdf» no mesmo lote, ou reenviado com outro nome num lote seguinte) é uma linha do recibo com o seu nome e o
+    ``documento_id`` do documento, mas não é o ``nome_recebido`` dele: sem isto a troca por par não o alcança. Um recibo que não se lê fica de
+    fora: quem o exporta também não o lê."""
+    nomes = set()
+    for registro in documentos.get('registros_cadastro') or []:
+        nomes.update(par for par in _nomes_de_um_recibo(root, registro) if par[1] in ids)
+    return nomes
+
+
+# R2 of the Coruja on 7fc72eb9: every answer of a case with a protected source read every receipt (~0.8 ms each, no cap on
+# batches). The names of a receipt are kept by the SHA-256 the manifest records for it: a receipt written again is another key.
+_NOMES_POR_RECIBO: dict = {}
+_NOMES_LIMITE = 4096
+_NOMES_TRAVA = threading.Lock()
+
+
+def _nomes_de_um_recibo(root, registro) -> tuple:
+    """``(nome, documento_id)`` of every line of one receipt of the cadastro; () when it does not read or is out of shape (N2 of the
+    Coruja on 7fc72eb9: a list that is not a list made every answer of the case fail)."""
+    if not isinstance(registro, dict) or not isinstance(registro.get('arquivo'), str):
+        return ()
+    digest = registro.get('sha256') if isinstance(registro.get('sha256'), str) else None
+    chave = (str(root), registro['arquivo'], digest)
+    if digest is not None:
+        with _NOMES_TRAVA:
+            guardado = _NOMES_POR_RECIBO.get(chave)
+        if guardado is not None:
+            return guardado
+    try:
+        recibo = ler_json(dentro(root, registro['arquivo']))
+    except (OSError, ValueError, KeyError, TypeError):
+        return ()  # not kept: a receipt that does not read now may read later
+    linhas = recibo.get('arquivos') if isinstance(recibo, dict) else None
+    nomes = tuple(sorted({(linha['nome_recebido'], linha['documento_id']) for linha in (linhas if isinstance(linhas, list) else [])
+                          if isinstance(linha, dict) and isinstance(linha.get('documento_id'), str)
+                          and isinstance(linha.get('nome_recebido'), str) and linha['nome_recebido']}))
+    if digest is not None:
+        with _NOMES_TRAVA:
+            if len(_NOMES_POR_RECIBO) >= _NOMES_LIMITE:
+                _NOMES_POR_RECIBO.clear()
+            _NOMES_POR_RECIBO[chave] = nomes
+    return nomes
+
+
 def _pares(root, case, ids) -> list[tuple[str, str]]:
-    """Cada texto que identifica um documento protegido (o nome do arquivo na pasta de originais e o nome recebido) e o que o substitui, do maior ao
-    menor, para que o nome do arquivo (que contém o nome recebido) seja trocado antes."""
+    """Cada texto que identifica um documento protegido (o nome do arquivo na pasta de originais, o nome recebido e os outros nomes com que o mesmo
+    conteúdo chegou, dos recibos do cadastro) e o que o substitui, do maior ao menor, para que o nome do arquivo (que contém o nome recebido) seja
+    trocado antes."""
     try:
         import caderno
         origem, _ = caderno.contexto(root, case)
-        documentos = origem['manifesto']['documentos']
+        manifesto = origem['manifesto']
+        documentos = manifesto['documentos']
     except (ValueError, OSError, KeyError, TypeError):
         return []
-    pares = []
+    pares = [(nome, rotulo(documento_id)) for nome, documento_id in _nomes_dos_recibos(root, manifesto, ids)]
     for doc in documentos:
         if doc.get('id') not in ids:
             continue

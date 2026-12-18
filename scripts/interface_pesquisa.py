@@ -217,6 +217,51 @@ def _inventario_com_divergencias(root, caso) -> dict:
     return resposta
 
 
+def _fila_sem_protegidos(root, resposta):
+    """The queue state (``{'lote': ...}`` or ``{'lotes': [...]}``) with each batch through the protected-source swap of its own
+    case (R1 of the Coruja on 7fc72eb9): a batch keeps the names files arrived with for 24 h, and an account that reaches the
+    case, a guest included, would read the name of a document marked as a protected source and of its resends."""
+    trocas = {}
+
+    def se_le(caso):
+        """Whether the swap can know the case's protected documents: its manifest reads, or there is none yet (the batch that
+        creates the case has no document yet)."""
+        try:
+            if not dentro(root, f'casos/{caso}/manifesto.json').exists():
+                return True
+            import caderno
+            caderno.contexto(root, caso)
+            return True
+        except (ValueError, OSError, KeyError, TypeError):
+            return False
+
+    def trocar(lote):
+        # Fail closed (R1 of the Coruja on a9aba4c9): without a way to know whether a document is protected (case in the
+        # trash, unreadable manifest) the batch goes without any name and without its receipt; a file of a batch not yet
+        # published that repeats a protected document goes with its label.
+        caso = lote.get('caso') if isinstance(lote, dict) else None
+        if not isinstance(caso, str) or not caso:
+            return lote
+        if caso not in trocas:
+            trocas[caso] = (fonte_protegida.Trocador(root, caso), se_le(caso))
+        troca, legivel = trocas[caso]
+        arquivos = lote.get('arquivos') if isinstance(lote.get('arquivos'), list) else []
+        if not legivel:
+            return {**lote, 'arquivos': [{**a, 'nome': None} if isinstance(a, dict) else a for a in arquivos], 'recibo': None}
+        arquivos = [{**a, 'nome': fonte_protegida.rotulo(a['repetido']['documento_id'])}
+                    if isinstance(a, dict) and isinstance(a.get('repetido'), dict)
+                    and a['repetido'].get('documento_id') in troca.protegidos else a for a in arquivos]
+        return troca({**lote, 'arquivos': arquivos})
+    if not isinstance(resposta, dict):
+        return resposta
+    resposta = dict(resposta)
+    if isinstance(resposta.get('lote'), dict):
+        resposta['lote'] = trocar(resposta['lote'])
+    if isinstance(resposta.get('lotes'), list):
+        resposta['lotes'] = [trocar(lote) for lote in resposta['lotes']]
+    return resposta
+
+
 def _caso_da_resposta(data, resposta):
     """A apuração de uma resposta: a do pedido ou, nas operações da conversa (que mandam só a conversa), a da própria conversa."""
     caso = data.get('caso') if isinstance(data, dict) else None
@@ -1192,8 +1237,9 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
         try:
             autorizacao.conferir(self.server.root, self.server.modo, principal, 'GET:/api/fila',
                                  {k: v for k, v in (('lote', lote), ('caso', caso)) if v is not None})
-            self._json(200, autorizacao.filtrar(self.server.root, self.server.modo, principal, 'GET:/api/fila',
-                                                self.server.fila.consultar(lote=lote, caso=caso)))
+            resposta = autorizacao.filtrar(self.server.root, self.server.modo, principal, 'GET:/api/fila',
+                                           self.server.fila.consultar(lote=lote, caso=caso))
+            self._json(200, _fila_sem_protegidos(self.server.root, resposta))
         except autorizacao.Recusa as recusa:
             self._recusado(recusa, principal)
         except ValueError as exc:

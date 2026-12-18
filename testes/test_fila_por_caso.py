@@ -52,6 +52,84 @@ class FilaPorCasoTest(Http):
         self.assertEqual((status, corpo['lote']['lote']), (200, self.lote))
         self.assertNotIn('arquivo_recibo', corpo['lote']['recibo'])
 
+    def test_convidado_nao_le_o_nome_de_documento_protegido_nem_dos_reenvios(self):
+        # R1 da Coruja na 7fc72eb9: o estado da fila guarda por 24 h os nomes com que os arquivos chegaram e não passava pela troca
+        # da fonte protegida; o convidado com a apuração liberada lia o nome do documento protegido e os dos reenvios.
+        import origens
+        import uuid
+        import fonte_protegida
+        from comum import ler_json
+        doc = next(d for d in ler_json(self.server.root / 'casos/alpha/manifesto.json')['documentos']
+                   if d.get('nome_recebido') == 'novo.txt')
+        origens.registrar(self.server.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x',
+                                             'documento_id': doc['id'], 'documento_sha256': doc['sha256'],
+                                             'tipo': 'fonte_protegida'}, {'id': 'conta-sintetica', 'nome': 'Conta Sintética'})
+        reenvio = self.server.fila.receber('alpha', gravador(('novo reenviado.txt', b'Documento novo sintetico.\n')),
+                                           natureza='sinteticos')
+        self.server.fila.aguardar(reenvio, 60)
+        for consulta in ('caso=alpha', 'lote=' + self.lote, 'lote=' + reenvio, ''):
+            with self.subTest(consulta=consulta):
+                status, corpo = self.fila(self.ana, consulta)
+                texto = json.dumps(corpo, ensure_ascii=False)
+                self.assertEqual(status, 200, corpo)
+                self.assertNotIn('novo.txt', texto)
+                self.assertNotIn('novo reenviado', texto)
+                self.assertIn(fonte_protegida.rotulo(doc['id']), texto)
+
+    def proteger_o_novo(self):
+        import origens
+        import uuid
+        from comum import ler_json
+        doc = next(d for d in ler_json(self.server.root / 'casos/alpha/manifesto.json')['documentos']
+                   if d.get('nome_recebido') == 'novo.txt')
+        origens.registrar(self.server.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x',
+                                             'documento_id': doc['id'], 'documento_sha256': doc['sha256'],
+                                             'tipo': 'fonte_protegida'}, {'id': 'conta-sintetica', 'nome': 'Conta Sintética'})
+        return doc
+
+    # Falhar fechado (R1 da Coruja na a9aba4c9): três estados em que a troca não conhecia os nomes e a fila os devolvia.
+    def test_lote_lido_e_nao_publicado_que_repete_o_protegido_sai_com_o_rotulo(self):
+        import threading
+        import fonte_protegida
+        doc = self.proteger_o_novo()
+        dentro, soltar, original = threading.Event(), threading.Event(), fila_extracao.publicar_lote
+
+        def segurar(*args, **kwargs):
+            dentro.set()
+            soltar.wait(60)
+            return original(*args, **kwargs)
+        with mock.patch.object(fila_extracao, 'publicar_lote', segurar):
+            try:
+                lote = self.server.fila.receber('alpha', gravador(('novo reenviado.txt', b'Documento novo sintetico.\n'),
+                                                                  ('anexo publico.txt', b'Anexo sintetico.\n')), natureza='sinteticos')
+                self.assertTrue(dentro.wait(60), 'o lote não chegou à publicação')
+                status, corpo = self.fila(self.ana, 'lote=' + lote)
+            finally:
+                soltar.set()
+            self.server.fila.aguardar(lote, 60)
+        self.assertEqual(status, 200, corpo)
+        self.assertEqual([a['nome'] for a in corpo['lote']['arquivos']], [fonte_protegida.rotulo(doc['id']), 'anexo publico.txt'])
+
+    def test_apuracao_na_lixeira_a_fila_nao_devolve_nome(self):
+        self.proteger_o_novo()
+        status, corpo = self.post(self.admin, 'excluir', {'tipo': 'caso', 'caso': 'alpha'})
+        self.assertEqual(status, 200, corpo)
+        for sessao in (self.admin, self.ana):
+            status, corpo = self.fila(sessao, '')
+            self.assertEqual(status, 200, corpo)
+            self.assertNotIn('novo.txt', json.dumps(corpo, ensure_ascii=False))
+            for lote in corpo.get('lotes', []):
+                self.assertEqual(({a['nome'] for a in lote['arquivos']}, lote['recibo']), ({None}, None))
+
+    def test_manifesto_ilegivel_a_fila_nao_devolve_nome(self):
+        self.proteger_o_novo()
+        (self.server.root / 'casos/alpha/manifesto.json').write_text('{"documentos": [', encoding='utf-8')
+        status, corpo = self.fila(self.ana, 'caso=alpha')
+        self.assertEqual(status, 200, corpo)
+        self.assertNotIn('novo.txt', json.dumps(corpo, ensure_ascii=False))
+        lote = next(item for item in corpo['lotes'] if item['lote'] == self.lote)
+        self.assertEqual(([a['nome'] for a in lote['arquivos']], lote['recibo']), ([None], None))
+
     def test_outro_caso_e_proibido_e_lote_de_outro_caso_nao_existe_para_ele(self):
         fora = self.fila(self.bia, 'caso=alpha')
         self.assertEqual((fora[0], fora[1].get('codigo')), (404, 'caso_indisponivel'))
