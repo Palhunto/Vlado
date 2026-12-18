@@ -7,14 +7,16 @@ texto, linhas inteiras enquanto couberem, a primeira linha maior que o teto cort
 """
 import csv
 import io
+import json
 from pathlib import Path
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cadastrar_documentos as cadastro
-from codex_apuracao import LINHAS_DO_TEXTO, TETO_LEITURA, fatiar_linhas
+from codex_apuracao import LINHAS_DO_TEXTO, TETO_LEITURA, fatiar_linhas, janela_da_unidade, para_o_modelo
 from comum import ler_json
 import test_codex_integracao as integracao
 
@@ -64,6 +66,52 @@ class FatiarLinhasTest(unittest.TestCase):
         self.assertEqual(fatiar_linhas(['a'] * 183, 300), {'texto': '', 'localizador': 'linhas 300-183', 'total_linhas': 183})
 
 
+def unidade(n, largura=100):
+    return [{'linha': i, 'texto': f'{i:05d} ' + 'p' * largura} for i in range(1, n + 1)]
+
+
+class JanelaDaUnidadeTest(unittest.TestCase):
+    """O mesmo teto no ler (pedido do Maestro): a unidade que passa do teto vai como janela em torno da passagem."""
+
+    def test_unidade_que_cabe_vai_inteira(self):
+        linhas = unidade(40)
+        self.assertEqual(janela_da_unidade(linhas, {'linha_inicio': 1, 'linha_fim': 40}), (linhas, None))
+
+    def test_unidade_grande_vai_em_janela_com_todas_as_linhas_citaveis(self):
+        linhas = unidade(1000)
+        janela, nota = janela_da_unidade(linhas, {'linha_inicio': 500, 'linha_fim': 539})
+        numeros = [item['linha'] for item in janela]
+        self.assertEqual(numeros, list(range(numeros[0], numeros[-1] + 1)))  # contínua
+        self.assertLessEqual(numeros[0], 500)
+        self.assertGreaterEqual(numeros[-1], 539)
+        self.assertLessEqual(len(json.dumps(janela, ensure_ascii=False)), TETO_LEITURA + 2 * len(janela))
+        self.assertLess(abs((500 - numeros[0]) - (numeros[-1] - 539)), 2)  # o entorno dos dois lados
+        self.assertEqual((nota['total_linhas'], nota['linhas_enviadas']), (1000, f'{numeros[0]}-{numeros[-1]}'))
+        self.assertIn('linhas citáveis 500 a 539', nota['aviso'])
+
+    def test_no_comeco_o_entorno_vai_para_depois(self):
+        janela, _ = janela_da_unidade(unidade(1000), {'linha_inicio': 1, 'linha_fim': 40})
+        self.assertEqual(janela[0]['linha'], 1)
+        self.assertGreater(janela[-1]['linha'], 100)
+
+    def test_passagem_maior_que_o_teto_vem_inteira(self):
+        janela, nota = janela_da_unidade(unidade(100, 1000), {'linha_inicio': 30, 'linha_fim': 69})
+        self.assertEqual([i['linha'] for i in janela], list(range(30, 70)))
+        self.assertEqual(nota['linhas_enviadas'], '30-69')
+
+    def test_no_caminho_do_modelo_e_so_nas_rodadas_enxutas(self):
+        resultado = {'operacao': 'ler', 'passagem': {'referencia': 'r', 'linha_inicio': 500, 'linha_fim': 539, 'trecho': 't'},
+                     'unidade_completa': unidade(1000), 'aviso': 'Contexto textual.'}
+        antes = json.dumps(resultado)
+        enviado = para_o_modelo(resultado, 'ler', mock.Mock(enxuto=lambda: True))
+        self.assertIn('unidade_recortada', enviado)
+        self.assertLess(len(enviado['unidade_completa']), 1000)
+        self.assertEqual(json.dumps(resultado), antes)  # o registro fica inteiro
+        self.assertIs(para_o_modelo(resultado, 'ler', mock.Mock(enxuto=lambda: False)), resultado)
+        pequeno = {**resultado, 'unidade_completa': unidade(30)}
+        self.assertNotIn('unidade_recortada', para_o_modelo(pequeno, 'ler', mock.Mock(enxuto=lambda: True)))
+
+
 class AcaoTextoTest(unittest.TestCase):
     setUp = integracao.CodexIntegrationTest.setUp
     start = integracao.CodexIntegrationTest.start
@@ -87,9 +135,28 @@ class AcaoTextoTest(unittest.TestCase):
         uma = self.tool(identificador, 'texto', documento=documento, inicio=180, limite=1)
         self.assertEqual((uma['localizador'], uma['proximo_inicio']), ('linhas 180-180', 181))
         self.assertTrue(uma['texto'].startswith(',v179x1,'))
-        for limite in (0, LINHAS_DO_TEXTO + 1, '3', 2.0):
+        for limite in (0, LINHAS_DO_TEXTO + 1, '3', 2.0):  # noqa: B007
             with self.subTest(limite=limite), self.assertRaisesRegex(ValueError, 'Limite de linhas inválido'):
                 self.tool(identificador, 'texto', documento=documento, limite=limite)
+
+    def test_ler_de_um_arquivo_de_texto_grande_vai_em_janela(self):
+        pasta = self.root / 'recebidos_txt'
+        pasta.mkdir()
+        linhas = [f'{n:05d} relato sintético longo ' + ('palavra ' * 12) + ('marcadorraro' if n == 700 else '') for n in range(1, 1201)]
+        (pasta / 'relato_longo.txt').write_text('\n'.join(linhas) + '\n', encoding='utf-8')
+        cadastro.cadastrar(self.root, 'alpha', [pasta / 'relato_longo.txt'], natureza='sinteticos')
+        identificador = self.start()
+        hit = self.tool(identificador, 'buscar', consulta='marcadorraro')['resultados'][0]
+        lido = self.tool(identificador, 'ler', referencia=hit['referencia'])
+        self.assertEqual(len(lido['unidade_completa']), 1200)  # o registro e a tela: a unidade inteira
+        # A rodada deste fixture é do modo de antes da Mesa (sem MESA.md): a de uma rodada da Mesa, pelo mesmo caminho.
+        enviado = para_o_modelo(lido, 'ler', mock.Mock(enxuto=lambda: True))
+        numeros = [item['linha'] for item in enviado['unidade_completa']]
+        self.assertLessEqual(numeros[0], lido['passagem']['linha_inicio'])
+        self.assertGreaterEqual(numeros[-1], lido['passagem']['linha_fim'])
+        self.assertLess(len(numeros), 1200)
+        self.assertEqual(enviado['unidade_recortada']['total_linhas'], 1200)
+        self.assertLessEqual(len(json.dumps(enviado['unidade_completa'], ensure_ascii=False)), TETO_LEITURA + 2 * len(numeros))
 
 
 if __name__ == '__main__':

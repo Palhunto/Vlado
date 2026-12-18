@@ -441,6 +441,40 @@ def cobertura_para_o_modelo(cobertura):
     return {**cobertura, 'documentos': documentos}
 
 
+def janela_da_unidade(unidade, passagem, teto=TETO_LEITURA):
+    """The unit of a reading (acao=ler) as the model receives it: whole when its lines fit in ``teto`` characters; otherwise
+    the passage's lines (the citable ones, always all of them) and, around them, the nearest lines while they fit, one before
+    and one after in turn. Returns (lines, note): the note is None when the unit goes whole, else it says how many lines the
+    unit has, which ones came, and how to read the rest."""
+    if not isinstance(unidade, list) or not isinstance(passagem, dict):
+        return unidade, None
+    tamanhos = [len(json.dumps(item, ensure_ascii=False)) + 2 for item in unidade]
+    if sum(tamanhos) <= teto:
+        return unidade, None
+    inicio, fim = passagem.get('linha_inicio'), passagem.get('linha_fim')
+    nucleo = [i for i, item in enumerate(unidade) if isinstance(item, dict) and isinstance(inicio, int) and isinstance(fim, int)
+              and inicio <= item.get('linha', 0) <= fim]
+    if not nucleo:
+        return unidade, None  # no citable line to center on: as it came (LIMITE_RESULTADO still holds)
+    a, b = nucleo[0], nucleo[-1]
+    usado = sum(tamanhos[a:b + 1])
+    while True:
+        cresceu = False
+        if a > 0 and usado + tamanhos[a - 1] <= teto:
+            a, usado, cresceu = a - 1, usado + tamanhos[a - 1], True
+        if b < len(unidade) - 1 and usado + tamanhos[b + 1] <= teto:
+            b, usado, cresceu = b + 1, usado + tamanhos[b + 1], True
+        if not cresceu:
+            break
+    primeira, ultima = unidade[a].get('linha'), unidade[b].get('linha')
+    nota = {'total_linhas': len(unidade), 'linhas_enviadas': f'{primeira}-{ultima}',
+            'aviso': (f'A unidade tem {len(unidade)} linhas e passa de {teto} caracteres: vieram as linhas {primeira} a {ultima}, '
+                      f'em volta da passagem (linhas citáveis {inicio} a {fim}). Para outras linhas, busque termos delas (cada '
+                      'passagem lida traz o seu entorno); num arquivo de texto (.txt, .md, .csv), a ação texto lê a partir de '
+                      'qualquer linha.')}
+    return unidade[a:b + 1], nota
+
+
 def para_o_modelo(resultado, acao, pipeline):
     """What the model receives of a tool's result (P93), in a round frozen with MESA.md 1.5.0 or later; before it, the whole
     result. Only here, on the way to the model: the screen, the index and the checks keep the whole, and the round's record
@@ -459,9 +493,15 @@ def para_o_modelo(resultado, acao, pipeline):
     if acao == 'cobertura' and isinstance(resultado.get('cobertura'), dict):
         return {**_sem_tecnicos(resultado, TECNICOS_DA_CONSULTA), 'cobertura': cobertura_para_o_modelo(resultado['cobertura'])}
     if acao == 'ler' and isinstance(resultado.get('passagem'), dict):
-        # The passage's text (trecho) and the whole unit, line by line, go as they are: they are what the model quotes.
-        return {**_sem_tecnicos(resultado, TECNICOS_DA_CONSULTA),
-                'passagem': _sem_tecnicos(resultado['passagem'], TECNICOS_DA_PASSAGEM)}
+        # The passage's text (trecho) and the unit, line by line, go as they are: they are what the model quotes. A unit past
+        # TETO_LEITURA (a whole text file is one unit) goes as a window around the passage (janela_da_unidade).
+        enviado = {**_sem_tecnicos(resultado, TECNICOS_DA_CONSULTA),
+                   'passagem': _sem_tecnicos(resultado['passagem'], TECNICOS_DA_PASSAGEM)}
+        if 'unidade_completa' in resultado:
+            linhas, nota = janela_da_unidade(resultado['unidade_completa'], resultado['passagem'])
+            if nota:
+                enviado = {**enviado, 'unidade_completa': linhas, 'unidade_recortada': nota}
+        return enviado
     return resultado
 
 
