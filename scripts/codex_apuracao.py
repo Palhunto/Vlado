@@ -1725,33 +1725,58 @@ class Conversas:
             return None, {'sinal_da_porta': sinal, 'enviada_apos_trava': {'id': trava['id'], 'categoria': trava['categoria']}}
         if gasto is not None:
             gasto['classificador'] = True  # from here on the call may be paid: its place in the rate stays
-        try:
-            classificado = self._start().call('scope/classify', {'pergunta': question, 'sinal': sinal,
-                                                                  'redacao': self._redacao_da_chave(conta)})
-        except Exception as exc:  # noqa: BLE001 - any failure of the classifier keeps the question out
-            log.warning('Classificador de escopo falhou: %s', type(exc).__name__)
-            raise travas_conversa.FalhaDoClassificador() from exc
-        uso = classificado.get('uso') or {}
-        # The reported model's price; a name the table does not have (the dated name of the model asked for) goes at the
-        # price of the model asked for, as the round's calls do (modelo_cobrado), and not at the dearest of the table.
-        pedido = classificado.get('modelo_pedido')
-        gasto = custo.custo_da_chamada(self.root, classificado.get('modelo') or 'classificador', uso,
-                                       pedido if isinstance(pedido, str) and pedido else None)
+        # The case's title and document names go with the question, as data (false positive of the real campaign of 18/12):
+        # never those of a protected source; None (only the question, as before) when they cannot be read. The names that
+        # share words with the question go first.
+        contexto = travas_conversa.contexto_do_classificador(self.root, caso, question)
         chave_propria = bool(estado.get('chave_propria'))
-        custo.somar_gasto(self.root, conta, gasto['micro_brl'], custo.chaves_orcamento(conta, self.root),
-                          chave_propria=chave_propria)
-        try:
-            limites.somar_dia(self.root, custo.tokens_totais(uso), custo.organizacao(self.root, conta),
-                              instalacao=not chave_propria)
-        except (ValueError, OSError):
-            log.warning('Tokens do classificador não somados ao dia.')
-        try:  # only now, with the call billed, is the category read (B1 of the Coruja on 2909455)
-            categoria = travas_conversa.ler_categoria(classificado.get('texto'))
-        except ValueError as exc:
-            log.warning('Classificador de escopo respondeu fora das quatro categorias.')
-            raise travas_conversa.FalhaDoClassificador() from exc
+
+        def classificar(com_contexto):
+            """One call of the classifier, billed (cota and the day's tokens) before its category is read: (answer, cost,
+            category)."""
+            try:
+                classificado = self._start().call('scope/classify', {'pergunta': question, 'sinal': sinal,
+                                                                      'contexto': com_contexto,
+                                                                      'redacao': self._redacao_da_chave(conta)})
+            except Exception as exc:  # noqa: BLE001 - any failure of the classifier keeps the question out
+                log.warning('Classificador de escopo falhou: %s', type(exc).__name__)
+                raise travas_conversa.FalhaDoClassificador() from exc
+            uso = classificado.get('uso') or {}
+            # The reported model's price; a name the table does not have (the dated name of the model asked for) goes at
+            # the price of the model asked for, as the round's calls do (modelo_cobrado), and not at the dearest of the table.
+            pedido = classificado.get('modelo_pedido')
+            custou = custo.custo_da_chamada(self.root, classificado.get('modelo') or 'classificador', uso,
+                                            pedido if isinstance(pedido, str) and pedido else None)
+            custo.somar_gasto(self.root, conta, custou['micro_brl'], custo.chaves_orcamento(conta, self.root),
+                              chave_propria=chave_propria)
+            try:
+                limites.somar_dia(self.root, custo.tokens_totais(uso), custo.organizacao(self.root, conta),
+                                  instalacao=not chave_propria)
+            except (ValueError, OSError):
+                log.warning('Tokens do classificador não somados ao dia.')
+            try:  # only now, with the call billed, is the category read (B1 of the Coruja on 2909455)
+                return classificado, custou, travas_conversa.ler_categoria(classificado.get('texto'))
+            except ValueError as exc:
+                log.warning('Classificador de escopo respondeu fora das quatro categorias.')
+                raise travas_conversa.FalhaDoClassificador() from exc
+        classificado, gasto, categoria = classificar(contexto)
+        com_os_nomes = None
+        if categoria == 'manipulacao' and travas_conversa.leva_documentos(contexto):
+            # R1 of the Lince on 253ce31b: a name or the title (a third party's file sent as it came) could lead the classifier
+            # to manipulacao, which closes the case to everyone without "Enviar mesmo assim". Classified once more without
+            # the names, and that answer stays: a name never makes a manipulacao the question alone would not. One more
+            # call, only in this rare case; both are billed, and the record and the cost shown carry the sum.
+            from decimal import Decimal
+            com_os_nomes = gasto
+            classificado, gasto, categoria = classificar(None)
+            gasto = {**gasto, 'micro_brl': com_os_nomes['micro_brl'] + gasto['micro_brl'],
+                     'brl': str(Decimal(com_os_nomes['brl']) + Decimal(gasto['brl'])),
+                     'tokens': {k: com_os_nomes['tokens'].get(k, 0) + gasto['tokens'].get(k, 0)
+                                for k in {**com_os_nomes['tokens'], **gasto['tokens']}}}
         registro = {'sinal_da_porta': sinal, 'classificador': {'modelo': classificado.get('modelo'), 'categoria': categoria,
                                                                'custo_brl': gasto['brl'], 'tokens': gasto['tokens']}}
+        if com_os_nomes is not None:
+            registro['classificador']['com_os_nomes'] = 'manipulacao'  # the first answer, replaced by the one without the names
         if categoria == 'apuracao':
             return None, registro
         trava_id = self.travas.criar(quem, question, categoria, 'c', caso=caso)
