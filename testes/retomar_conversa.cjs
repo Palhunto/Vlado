@@ -22,11 +22,12 @@ function deferido() {
 }
 
 // codex-eventos answers from a queue; an empty queue holds the request (a long poll).
-async function abrir({estado = conversa(), papel = 'admin', modo = 'local', idioma = 'pt', retomar, eventos = []} = {}) {
+async function abrir({estado = conversa(), papel = 'admin', modo = 'local', idioma = 'pt', retomar, eventos = [], falhar = {}} = {}) {
   const fila = [{conversa: estado, eventos, cursor: eventos.length, acervos: {}}];   // os eventos guardados chegam na leitura que abre a conversa
   const espera = [];
   const mesa = criarMesa({papel, modo, idioma, armazenamento: idioma === 'en' ? {'vlado-idioma': 'en'} : {}, catalogo: [ALFA],
     url: 'http://127.0.0.1:8765/?area=codex&caso=alfa', api: (operacao, dados) => {
+      if (falhar[operacao]) throw new Error(falhar[operacao]);
       if (operacao === 'codex-listar') return {conversas: [{id: 'chat1', titulo: 'Merenda', estado: estado.estado, situacao: estado.situacao,
         retomavel: estado.retomavel, pergunta: estado.pergunta_atual, rodada: 'R002', rodadas: ['R002']}]};
       if (operacao === 'codex-status') return {autenticado: true, provedor: 'anthropic', modelo: 'modelo-x'};
@@ -311,3 +312,70 @@ for (const [codigo, estado, causa, pt, en] of [
       assert.equal(botao(mesa).hidden, false);
       assert.deepEqual(mesa.erros, []);
     });
+
+// M1 da Sonda: a conversa que caiu, foi retomada pelo «Tentar novamente a partir de…» e terminou concluída mostrava, ao reabrir (trocar de conversa e voltar, ou
+// recarregar), «Falha na API: …» sob «Execução concluída». Ao vivo o clique em retomar já limpava o alerta; na releitura dos eventos guardados, nem a retomada nem a
+// pergunta nova o limpavam, e o erro da tentativa antiga ficava. O erro que é o estado final continua no alerta.
+const CONCLUIDA = {estado: 'concluido', retomavel: false, situacao: {codigo: 'concluido', mensagem: 'Concluída e publicada.', causa: null}};
+const CAIDA = {estado: 'erro', situacao: {codigo: 'erro', causa: 'conexao', mensagem: 'Falha sintética.'}};
+const QUEDA = {tipo: 'erro', dados: {mensagem: 'Falha na API: queda sintética no meio da etapa.', codigo: 'conexao'}};
+const OUTRA_QUEDA = {tipo: 'erro', dados: {mensagem: 'Falha na API: segunda queda sintética.', codigo: 'conexao'}};
+const PERGUNTA = texto => ({tipo: 'pergunta', dados: {texto}});
+const RETOMADA = {tipo: 'retomada', dados: {etapa: 'busca', rodada: 'R002', numero: 3, total: 6, etapas_aceitas: ['inventario', 'plano'],
+  situacao_anterior: 'erro', tentativa_retomada: 1}};
+const alerta = mesa => [mesa.$('codex-erro').hidden, mesa.$('codex-erro').textContent];
+
+test('conversa relida depois de erro e retomada: concluída não mostra o erro da tentativa antiga', async () => {
+  const {mesa} = await abrir({estado: conversa(CONCLUIDA), eventos: [PERGUNTA('Pergunta sintética?'), QUEDA, RETOMADA]});
+  assert.equal(mesa.$('codex-status').textContent, 'Execução concluída');
+  assert.deepEqual(alerta(mesa), [true, '']);
+  assert.match(mesa.$('codex-atividades').textContent, /Erro: Falha na API: queda sintética/, 'a queda continua no histórico do andamento');
+  assert.deepEqual(mesa.erros, []);
+});
+
+test('pergunta nova na mesma conversa: o erro da anterior não volta ao alerta, e o da nova fica', async () => {
+  const antes = [PERGUNTA('Pergunta sintética antiga?'), QUEDA, PERGUNTA('Pergunta sintética nova?')];
+  for (const [estado, eventos, esperado] of [
+    [CONCLUIDA, antes, [true, '']],
+    [CAIDA, [...antes, OUTRA_QUEDA], [false, OUTRA_QUEDA.dados.mensagem]]]) {
+    const {mesa} = await abrir({estado: conversa(estado), eventos});
+    assert.deepEqual(alerta(mesa), esperado);
+    assert.deepEqual(mesa.erros, []);
+  }
+});
+
+test('o erro que é o estado final continua no alerta: o último da releitura, e só ele', async () => {
+  for (const [eventos, mensagem] of [
+    [[PERGUNTA('Pergunta sintética?'), QUEDA], QUEDA.dados.mensagem],
+    [[PERGUNTA('Pergunta sintética?'), QUEDA, RETOMADA, OUTRA_QUEDA], OUTRA_QUEDA.dados.mensagem]]) {
+    const {mesa} = await abrir({estado: conversa(CAIDA), eventos});
+    assert.deepEqual(alerta(mesa), [false, mensagem]);
+  }
+});
+
+test('conversa concluída com um erro antigo e sem evento de retomada (gravada antes dele): o alerta fica limpo', async () => {
+  const {mesa} = await abrir({estado: conversa(CONCLUIDA), eventos: [PERGUNTA('Pergunta sintética?'), QUEDA]});
+  assert.deepEqual(alerta(mesa), [true, '']);
+});
+
+test('a conclusão só tira o erro da tentativa antiga: o alerta de outra ação continua', async () => {
+  const {mesa, entregar} = await abrir({estado: conversa({estado: 'executando', retomavel: false, situacao: EM_CURSO}),
+    falhar: {'codex-cancelar': 'Falha sintética ao cancelar.'}});
+  mesa.$('codex-cancelar').click();
+  await mesa.esperar(8);
+  assert.deepEqual(alerta(mesa), [false, 'Falha sintética ao cancelar.']);
+  await entregar({conversa: conversa(CONCLUIDA), eventos: [], cursor: 0, acervos: {}});
+  assert.equal(mesa.$('codex-status').textContent, 'Execução concluída');
+  assert.deepEqual(alerta(mesa), [false, 'Falha sintética ao cancelar.']);
+});
+
+test('ao vivo: o clique em retomar limpa o alerta e a conversa que conclui não o traz de volta', async () => {
+  const {mesa, entregar} = await abrir({estado: conversa(CAIDA), eventos: [PERGUNTA('Pergunta sintética?'), QUEDA]});
+  assert.deepEqual(alerta(mesa), [false, QUEDA.dados.mensagem]);
+  botao(mesa).click();
+  await mesa.esperar(12);
+  assert.deepEqual(alerta(mesa), [true, '']);
+  await entregar({conversa: conversa(CONCLUIDA), eventos: [RETOMADA], cursor: 3, acervos: {}});
+  assert.equal(mesa.$('codex-status').textContent, 'Execução concluída');
+  assert.deepEqual(alerta(mesa), [true, '']);
+});

@@ -227,6 +227,15 @@
     $('codex-erro').textContent = message;
     $('codex-erro').hidden = !message;
   }
+  // O erro de uma tentativa passada não fica sob a execução seguinte (M1 da Sonda). Ao vivo, o clique em «Tentar novamente» e o envio da pergunta já limpam o alerta;
+  // na releitura dos eventos guardados (trocar de conversa e voltar, recarregar) o mesmo papel é da retomada e da pergunta nova, e a conversa concluída não guarda
+  // nenhum erro: todo evento «erro» do servidor termina a execução (em erro ou interrompida), e só uma retomada ou uma pergunta nova a leva adiante. Sai só a
+  // mensagem que veio de um evento: o alerta de outra ação (abrir o original, cancelar) segue, e o erro que é o estado final também.
+  let erroDaTentativa = '';
+  function esquecerErroDaTentativa() {
+    if (erroDaTentativa && $('codex-erro').textContent === erroDaTentativa) fail();
+    erroDaTentativa = '';
+  }
   function controls() {
     const blocked = active || submitting || trackingPending || retrying || reconnecting;
     // o limite de cota atingido (o servidor recusaria antes de começar): campo e "Enviar" desabilitados, com o bloco "Limite atingido" acima
@@ -301,6 +310,7 @@
     const parada = value === 'erro' && BARRADAS.has(situation(run)?.codigo) ? badges[situation(run).codigo] : '';
     $('codex-status').textContent = parada ? t(parada) : value === 'executando' && currentStage ? `${t(names[value])} · ${currentStage}` : names[value] || value;
     if (value === 'concluido') {
+      esquecerErroDaTentativa();
       for (const group of new Set(groups.values())) group.updates.open = false;
       $('codex-andamento').open = false;
       $('codex-acervo').open = false;
@@ -316,7 +326,7 @@
     pendingDiligences = null; diligencePreview();
     ++view; conversation = ''; cursor = 0; active = false;
     trackingFailed = false; trackingPending = false; reconnecting = false; wake?.();
-    run = null; resumed = null; retrying = false; recusaDeCobranca = ''; window.Custo?.zerarSoma();
+    run = null; resumed = null; retrying = false; recusaDeCobranca = ''; erroDaTentativa = ''; window.Custo?.zerarSoma();
     switchDraft($('codex-caso').value, '');
     currentStage = '';
     currentGroup = null; currentRound = ''; groups.clear(); frozenInventories.clear();
@@ -561,7 +571,7 @@
   function event(event, chatId) {
     const data = event.dados;
     if (event.tipo === 'pergunta') {
-      window.Custo?.zerarSoma(); group(data.texto); recusaDeCobranca = '';   // pergunta nova: a recusa guardada era da anterior
+      window.Custo?.zerarSoma(); group(data.texto); recusaDeCobranca = ''; esquecerErroDaTentativa();   // pergunta nova: a recusa e o erro guardados eram da anterior
     } else if (event.tipo === 'observacoes_humanas') {
       const owner = currentGroup || group(), details = element('details',undefined,'feedback-history');
       details.append(element('summary', Leitura.quantidade(data.quantidade, 'observação humana anexada', 'observações humanas anexadas') + ' à pergunta'));
@@ -597,7 +607,7 @@
     }
     else if (event.tipo === 'fonte') source(data, chatId);
     else if (event.tipo === 'erro') {
-      if (ERROS_DE_COBRANCA.has(data.codigo)) recusaDeCobranca = data.mensagem; else fail(data.mensagem);
+      if (ERROS_DE_COBRANCA.has(data.codigo)) recusaDeCobranca = data.mensagem; else { fail(data.mensagem); erroDaTentativa = data.mensagem; }
       $('codex-atividades').append(element('li', `Erro: ${data.mensagem}${data.codigo ? ' · ' + data.codigo : ''}`));
     } else if (event.tipo === 'escopo') {
       currentRound = data.rodada;
@@ -626,7 +636,7 @@
       window.Custo?.marcarUso(linhaDoUso, data.estimado);   // a chamada cortada no meio (estimada) nunca se lê como uso real
       $('codex-atividades').append(linhaDoUso);
     } else if (event.tipo === 'retomada') {
-      resumed = data; recusaDeCobranca = '';   // a recusa era da tentativa anterior
+      resumed = data; recusaDeCobranca = ''; esquecerErroDaTentativa();   // a recusa e o erro eram da tentativa anterior
       $('codex-atividades').append(element('li', resumeText(data)));
     } else if (event.tipo === 'aviso') $('codex-atividades').append(element('li', data.mensagem));
   }
