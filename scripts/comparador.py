@@ -75,6 +75,53 @@ _UNIDADE = '|'.join(re.escape(u).replace(r'\ ', r'\s+') for u in sorted(UNIDADES
 VALOR = re.compile(r'(?P<moeda>R\$|US\$|€)?\s?(?<![\w.,])'
                    r'(?P<num>\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+,\d+|\d+\.\d+|\d+)'
                    r'(?:(?P<pct>\s?%)|\s?(?P<unidade>(?i:' + _UNIDADE + r'))(?![\w²³])|(?!\w))')
+# A round whose question is in English (registro.json, idioma_da_pergunta; idioma.py): comma for thousands and point for
+# decimals, and the dollar written as $. A shape only Portuguese has keeps the Portuguese reading ("1.234.567",
+# "1.234,56", "12,5"); only a single group is read the English way: "1,500" is 1500 and "1.500" is 1.5. Without it,
+# "$1,234,567" is read as 1.234 (the risk the paid round in English showed, 18/12/2026).
+_NUMERO_EN = r'\d{1,3}(?:,\d{3})+(?:\.\d+)?'
+VALOR_EN = re.compile(r'(?P<moeda>R\$|US\$|\$|€)?\s?(?<![\w.,])'
+                      r'(?P<num>\d{1,3}(?:\.\d{3}){2,}(?:,\d+)?|\d{1,3}(?:\.\d{3})+,\d+|' + _NUMERO_EN
+                      + r'|\d+\.\d+|\d+,\d+|\d+)'
+                      r'(?:(?P<pct>\s?%)|\s?(?P<unidade>(?i:' + _UNIDADE + r'))(?![\w²³])|(?!\w))')
+# The dates of a round whose question is in English, the same way: M/D/YYYY and M/D/YY with slashes (an ambiguous
+# 03/04/2025 is March 4), "March 3, 2025", "Mar. 3, 2025", "3 March 2025" and "March 2025". The ISO and Portuguese forms
+# still count, and so does the dotted day first (3.4.2025): only the slash changes order. The documents of the paid round
+# in English (18/12/2026) print "8/1/2022-8/28/2022" and date their letters M/D/YY.
+MESES_EN = {'january': 1, 'february': 2, 'march': 3, 'april': 4, 'may': 5, 'june': 6, 'july': 7, 'august': 8,
+            'september': 9, 'october': 10, 'november': 11, 'december': 12, 'jan': 1, 'feb': 2, 'mar': 3, 'apr': 4,
+            'jun': 6, 'jul': 7, 'aug': 8, 'sep': 9, 'sept': 9, 'oct': 10, 'nov': 11, 'dec': 12}
+_MES_EN = '|'.join(sorted(MESES_EN, key=len, reverse=True))
+# M/D/YY: from 00 to 29 it is 2000 to 2029, from 30 to 99 it is 1930 to 1999. A fixed pivot, so the same text always gives
+# the same date; a letter of the 1920s or of the 2030s written with two digits is read in the wrong century.
+PIVO_ANO_EN = 30
+
+
+def _ano_en(yy):
+    return int(yy) + (2000 if int(yy) < PIVO_ANO_EN else 1900)
+
+
+def _mes_en(nome):
+    """The month of an English name or abbreviation; None outside MESES_EN (as "ı", which the case-insensitive pattern
+    takes for "i"): not a date."""
+    return MESES_EN.get(nome.casefold().rstrip('.'))
+
+
+DATAS_EN = [
+    (re.compile(r'\b(\d{1,2})/(\d{1,2})/(\d{4})\b'), lambda m: (m[3], m[1], m[2])),
+    (re.compile(r'\b(\d{1,2})/(\d{1,2})/(\d{2})\b'), lambda m: (_ano_en(m[3]), m[1], m[2])),
+    (re.compile(r'\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b'), lambda m: (m[3], m[2], m[1])),
+    DATAS[1],  # ISO
+    (re.compile(r'\b(' + _MES_EN + r')\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b', re.I),
+     lambda m: (m[3], _mes_en(m[1]), m[2])),
+    (re.compile(r'\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(' + _MES_EN + r')\.?,?\s+(\d{4})\b', re.I),
+     lambda m: (m[3], _mes_en(m[2]), m[1])),
+    DATAS[2],  # "3 de março de 2025"
+]
+DATAS_PARCIAIS_EN = [
+    (re.compile(r'\b(' + _MES_EN + r')\.?,?\s+(\d{4})\b', re.I), lambda m: (m[2], _mes_en(m[1]))),
+    *DATAS_PARCIAIS,  # "março de 2024", and MM/YYYY with the act-number guard (PARCIAL_NUMERICA)
+]
 TIPOS_DATA_MARCA = ('data', 'data_invalida')
 LIMITE_TEXTO = 400000
 LIMITE_ALTERACOES = 300
@@ -85,6 +132,18 @@ def _numero(raw):
     """pt-BR: ponto separa milhar e vírgula separa decimal; '12.5' isolado é decimal."""
     if ',' in raw or re.fullmatch(r'\d{1,3}(\.\d{3})+', raw):
         raw = raw.replace('.', '').replace(',', '.')
+    try:
+        return format(Decimal(raw).normalize(), 'f')
+    except InvalidOperation:
+        return raw
+
+
+def _numero_en(raw):
+    """English: comma for thousands and point for decimals; a shape only Portuguese has keeps its reading (_numero)."""
+    if re.fullmatch(_NUMERO_EN, raw):
+        raw = raw.replace(',', '')
+    elif ',' in raw or re.fullmatch(r'\d{1,3}(?:\.\d{3}){2,}', raw):
+        return _numero(raw)
     try:
         return format(Decimal(raw).normalize(), 'f')
     except InvalidOperation:
@@ -114,14 +173,16 @@ def _data(found, m, value, precision, valid):
                   'posicao': m.start(), 'fim': m.end()})
 
 
-def marcas(text):
+def marcas(text, idioma=None):
     """Datas e valores encontrados no texto, normalizados para comparação.
 
     Datas inexistentes (31/02/2024) viram ``data_invalida``, sem normalização. Números
     levam a unidade observada logo depois deles (lista fechada), sem conversão.
+    ``idioma`` 'en': números e datas pela convenção do inglês (VALOR_EN, DATAS_EN e DATAS_PARCIAIS_EN).
     """
     found, inicios, fins = [], [], []  # os trechos tomados por uma data ou por um número de ato, em ordem
-    for pattern, parts in DATAS:
+    datas, parciais = (DATAS_EN, DATAS_PARCIAIS_EN) if idioma == 'en' else (DATAS, DATAS_PARCIAIS)
+    for pattern, parts in datas:
         novos = []
         for m in pattern.finditer(text):
             if not _livre(inicios, fins, m.start(), m.end()):
@@ -137,7 +198,7 @@ def marcas(text):
             _data(found, m, value, 'dia', valid)
             novos.append((m.start(), m.end()))
         _juntar(inicios, fins, novos)
-    for pattern, parts in DATAS_PARCIAIS:
+    for pattern, parts in parciais:
         novos = []
         for m in pattern.finditer(text):
             if not _livre(inicios, fins, m.start(), m.end()):
@@ -156,10 +217,11 @@ def marcas(text):
             _data(found, m, value, precision, valid)
             novos.append((m.start(), m.end()))
         _juntar(inicios, fins, novos)
-    for m in VALOR.finditer(text):
+    padrao, ler = (VALOR_EN, _numero_en) if idioma == 'en' else (VALOR, _numero)
+    for m in padrao.finditer(text):
         if not _livre(inicios, fins, m.start('num'), m.end('num')):
             continue
-        number = _numero(m['num'])
+        number = ler(m['num'])
         unit, dimension = UNIDADES[re.sub(r'\s+', ' ', m['unidade']).casefold()] if m['unidade'] else (None, None)
         if m['pct']:
             kind, unit, dimension, normal = 'percentual', '%', 'percentual', number + '%'

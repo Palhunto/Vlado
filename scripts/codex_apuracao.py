@@ -45,6 +45,7 @@ import caderno
 import diligencias
 import fonte_protegida
 import recibo_da_rodada
+import idioma
 import limites
 
 ACTIVE = {'preparando', 'executando', 'cancelando', 'publicando'}
@@ -1933,6 +1934,9 @@ class Conversas:
             # Item 13, camada d: the data mark (delimiters) and the instructions' marker of this round, new for each
             # round (a follow-up round copies the older record: they are drawn again here).
             registro_rodada['travas'] = travas_conversa.marcas_da_rodada()
+            # The question's language, 'pt', 'en' or None (paid round in English, 18/12/2026): the flow tells it to the model
+            # and checks the briefing against it. Each question has its own, never the copied record's.
+            registro_rodada['idioma_da_pergunta'] = idioma.da_pergunta(question)
             escrever_json(run / 'registro.json', registro_rodada)
             if (meta.get('escopo') or {}).get('enviada_apos_trava'):  # item 13, T2: the screen marks this round's value
                 meta.setdefault('custo_por_rodada', {}).setdefault(run_id, {'micro': 0})['enviada_apos_trava'] = True
@@ -3412,6 +3416,9 @@ class Conversas:
             if result.get('estado') == 'erro_consulta':
                 falha = registrar_falha('Erro de consulta: ' + str(result.get('erro')), publica=ERRO_DE_CONSULTA)
                 self._event(identifier, 'aviso', falha)
+            aviso_de_idioma = getattr(ctx.get('pipeline'), 'aviso_de_idioma', None) if action == 'guardar' else None
+            if aviso_de_idioma:  # the synthesis was published with its language problem, after one refusal
+                self._event(identifier, 'aviso', {'mensagem': aviso_de_idioma})
             self._event(identifier, 'ferramenta', {'acao': action, 'arquivo': str(path.relative_to(self.root)),
                         'retornados': result.get('retornados'), 'etapa': result.get('etapa'),
                         **({'candidatos': result['candidatos']} if action == 'guardar' and 'candidatos' in result else {})})
