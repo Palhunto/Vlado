@@ -325,6 +325,16 @@ class ReciboNaPerguntaSeguinteTest(unittest.TestCase):
         completar(self.manager, identificador, 'Resposta técnica sintética.')
         self.assertEqual(aguardar_fim(self.manager, identificador)['estado'], 'concluido')
         segredos = (doc['nome_recebido'], 'sintetica', doc['sha256'])
+        # Uma nota do caderno editável com a passagem do recibo como fonte, guardada antes da proteção (B2 da Coruja na 15e9dc59).
+        import apuracao
+        rodada = self.manager.contexts[identificador]['meta']['rodada']
+        trecho = ler_passagem(self.root, 'alpha', rodada, hit['referencia_sqlite'])['passagem']['trecho']
+        estado = apuracao.alterar(self.root, 'apuracao-adicionar', {
+            'caso': 'alpha', 'revisao': apuracao.listar(self.root, 'alpha')['revisao'], 'requisicao_id': uuid.uuid4().hex,
+            'origem': {'tipo': 'pesquisa', 'rodada': rodada, 'referencia': hit['referencia_sqlite'], 'texto': trecho}})
+        fonte = estado['notas'][-1]['fontes'][0]
+        self.assertEqual(fonte['documentos'][0]['documento_id'], RECIBO_ID)
+        abrir = {'caso': 'alpha', 'nota_id': estado['notas'][-1]['id'], 'fonte_id': fonte['id'], 'documento_indice': 0}
         caminho, antes = self.manager.conteudo_da_fonte(identificador, hit['referencia'])
         self.assertTrue(all(s.encode('utf-8') in antes for s in segredos), 'sem proteção, o recibo vai como está')
         congelado = caminho.read_bytes()
@@ -336,6 +346,21 @@ class ReciboNaPerguntaSeguinteTest(unittest.TestCase):
         self.assertIn(f'«{fonte_protegida.rotulo("D001")}»', texto)
         self.assertIn(f'(SHA-256 {fonte_protegida.HASH_OMITIDO})', texto)
         self.assertEqual(caminho.read_bytes(), congelado, 'o arquivo congelado não muda')
+        # A quarta rota do original, a do caderno editável (apuracao-original), pela rota de verdade: manda o mesmo recibo varrido.
+        import threading
+        from types import SimpleNamespace
+        import rotas_downloads
+
+        class Rota(rotas_downloads.RotasDownloads):
+            def __init__(self, root):
+                self.server, self.enviados = SimpleNamespace(cadastro_lock=threading.Lock(), root=root), []
+
+            def _send(self, status, content, content_type='', extra=None):
+                self.enviados.append((status, content))
+        rota = Rota(self.root)
+        rota._baixar('apuracao-original', abrir, {'casos': None})
+        self.assertEqual(rota.enviados, [(200, enviado)])
+        self.assertEqual(apuracao.original(self.root, abrir), caminho, 'o caminho do original segue o do arquivo congelado')
         self.assertEqual(self.manager.fonte(identificador, hit['referencia']), caminho)
         # A rota da passagem e a do achado (rotas_downloads._ler_original) passam pela mesma função; documento do caso vai como está.
         self.assertEqual(recibo_da_rodada.para_entregar(self.root, 'alpha', RECIBO_ID, congelado), enviado)

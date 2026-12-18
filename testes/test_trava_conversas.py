@@ -247,7 +247,7 @@ class FalsoHandler(rotas_downloads.RotasDownloads):
 
 class OriginaisTest(unittest.TestCase):
     def test_originais_do_caderno_diligencias_e_apuracao_lidos_dentro_e_enviados_fora(self):
-        casos = (('apuracao-original', apuracao, 'original', {}),
+        casos = (('apuracao-original', apuracao, '_original', {}),  # the route reads through conteudo_do_original (B2, 15e9dc59)
                  ('diligencias-original', diligencias, 'original_resposta', {}),
                  ('caderno-original', caderno, 'original_registro', {'registro_id': 'N0001'}),
                  ('caderno-original', caderno, 'original_documento', {}))
@@ -255,7 +255,8 @@ class OriginaisTest(unittest.TestCase):
             with self.subTest(operacao=operacao, funcao=funcao):
                 handler, visto = FalsoHandler(), {}
                 original = FalsoOriginal(handler.server.cadastro_lock, visto)
-                with mock.patch.object(modulo, funcao, return_value=original):
+                devolve = (original, 'alpha', {'documento_id': 'D001'}) if funcao == '_original' else original
+                with mock.patch.object(modulo, funcao, return_value=devolve):
                     handler._baixar(operacao, dados, {'casos': None})
                 self.assertTrue(visto['leitura_com_trava'], 'o original foi lido fora da trava')
                 self.assertEqual(handler.enviados, [(200, b'original sintetico', False)])

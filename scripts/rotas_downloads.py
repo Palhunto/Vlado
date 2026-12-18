@@ -79,13 +79,14 @@ class RotasDownloads:
         elif operation in ORIGINAIS:
             with self.server.cadastro_lock:
                 if operation == 'apuracao-original':
-                    path = apuracao.original(self.server.root, data)
-                elif operation == 'diligencias-original':
-                    path = diligencias.original_resposta(self.server.root, data)
+                    path, content = apuracao.conteudo_do_original(self.server.root, data)
                 else:
-                    path = (caderno.original_registro(self.server.root, data) if data.get('registro_id')
-                            else caderno.original_documento(self.server.root, data))
-                content = path.read_bytes()
+                    if operation == 'diligencias-original':
+                        path = diligencias.original_resposta(self.server.root, data)
+                    else:
+                        path = (caderno.original_registro(self.server.root, data) if data.get('registro_id')
+                                else caderno.original_documento(self.server.root, data))
+                    content = path.read_bytes()
             self._send(200, content, 'application/octet-stream',
                        {'Content-Disposition': f'attachment; filename="original{path.suffix}"'})
         elif operation in rotas_dossie.BAIXAR:
