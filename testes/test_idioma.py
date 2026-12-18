@@ -1,0 +1,244 @@
+"""O idioma da resposta: a pergunta em inglês tem a resposta em inglês.
+
+Na rodada paga em inglês de 18/12/2026, de duas perguntas em inglês na mesma Mesa e na mesma versão, uma saiu toda em
+português (com o conteúdo certo) e a outra escreveu dólar como «US$». O idioma da pergunta é detectado sem modelo
+(idioma.py), gravado na rodada, dito ao modelo em cada etapa quando é inglês e conferido no briefing, com uma recusa no
+máximo: a pergunta nunca termina incompleta por causa do idioma.
+
+As perguntas abaixo têm o molde das duas da campanha, com outras palavras; nada da rodada paga. Agente sintético e
+provedor simulado; sem rede e sem modelo.
+"""
+import json
+import unittest
+
+import linha_de_base
+import test_codex_integracao as fixture
+import test_fluxo_codex as fluxo
+import test_fora_do_briefing as fora
+import test_recusas_sintese as recusas
+from agente_fluxo_fixture import decisao_da_rodada, encerrar_gerenciador
+from codex_apuracao import Conversas
+from comum import ler_json
+import idioma
+from modelo_pasta import copiar
+from modo_mesa_fixture import ligar_mesa
+
+# The shapes of the campaign's questions in English: an amount in a fiscal year (F1) and the first contract (G1).
+PERGUNTA_F1 = 'How much did the synthetic agency spend on the bridge program in fiscal year 2019, according to the audit report?'
+PERGUNTA_G1 = 'When was the first contract awarded for the synthetic bridge construction, and to which company?'
+PERGUNTA_PT_COM_CITACAO = ('O que o relatório diz sobre "the first contract was awarded to the lowest bidder in the spring" e '
+                           'quem assinou?')
+BRIEFING_PT = ('Resposta sintética.\n[A001@v1] A fonte sintética declara o valor 123, que é o valor registrado no documento '
+               'da apuração, segundo o que consta nos autos e sem outra fonte que o contradiga. [fonte:{ref}]\n\n'
+               '## Outros achados sustentados\n\n- A002 v1: a fonte sintética traz uma marcação de script, como já foi dito '
+               'na revisão. [fonte:{ref}]\n')
+BRIEFING_EN = ('Synthetic answer.\n[A001@v1] The synthetic source states the value 123, which is the value that was recorded '
+               'in the document of the case, and there is no other source in the record that contradicts it. [fonte:{ref}]\n\n'
+               '## Other supported findings\n\n- A002 v1: the synthetic source carries a script mark, as the review of the case '
+               'said. [fonte:{ref}]\n')
+
+
+def raiz_na_mesa(teste):
+    """The integration fixture's two cases with the current MESA.md frozen (mode mesa): the language goes only there."""
+    def construir(raiz):
+        fixture.CodexIntegrationTest.montar(raiz)
+        ligar_mesa(raiz)
+    temp, teste.root, _ = copiar('IdiomaNaMesa', construir)
+    teste.addCleanup(temp.cleanup)
+    teste.manager = Conversas(teste.root, fixture.FakeServer)
+    teste.addCleanup(encerrar_gerenciador, teste.manager)
+
+
+class DetectorTest(unittest.TestCase):
+
+    def test_as_duas_perguntas_no_molde_da_campanha_sao_em_ingles(self):
+        for pergunta in (PERGUNTA_F1, PERGUNTA_G1):
+            self.assertEqual(idioma.da_pergunta(pergunta), 'en', idioma.contagem(pergunta))
+
+    def test_pergunta_em_portugues_com_citacao_em_ingles_entre_aspas_e_em_portugues(self):
+        self.assertEqual(idioma.da_pergunta(PERGUNTA_PT_COM_CITACAO), 'pt')
+        for aspas in ('“{}”', '«{}»'):
+            pergunta = 'O que o relatório diz sobre ' + aspas.format('the first contract was awarded in the spring') + '?'
+            self.assertEqual(idioma.da_pergunta(pergunta), 'pt', pergunta)
+        # Without the quotes the English words would count: the quote is what keeps it Portuguese.
+        self.assertIsNone(idioma.da_pergunta(PERGUNTA_PT_COM_CITACAO.replace('"', '')))
+
+    def test_as_perguntas_em_portugues_da_regua_e_das_fixtures_seguem_em_portugues(self):
+        for pergunta in (linha_de_base.PERGUNTA, 'Pergunta técnica sintética.', 'Quem assinou o contrato?'):
+            self.assertEqual(idioma.da_pergunta(pergunta), 'pt', pergunta)
+
+    def test_nomes_proprios_em_portugues_nao_puxam_a_pergunta_em_ingles(self):
+        pergunta = 'How much did the Secretaria de Obras Públicas e Saneamento do Município de São Sintético spend in 2020?'
+        self.assertEqual(idioma.da_pergunta(pergunta), 'en', idioma.contagem(pergunta))
+
+    def test_curta_mista_ou_vazia_fica_sem_idioma_e_nada_muda(self):
+        for pergunta in ('Qual o valor do contract signed by the Secretary?', '', '2019?', 'Contrato 12/2021'):
+            self.assertIsNone(idioma.da_pergunta(pergunta), pergunta)
+
+    def test_texto_so_em_maiusculas_e_lido_em_minusculas(self):
+        self.assertEqual(idioma.da_pergunta('WHEN WAS THE FIRST CONTRACT AWARDED?'), 'en')
+        self.assertEqual(idioma.da_pergunta('QUEM ASSINOU O CONTRATO DA OBRA?'), 'pt')
+
+    def test_o_registro_so_vale_com_pt_ou_en(self):
+        self.assertEqual(idioma.do_registro({'idioma_da_pergunta': 'en'}), 'en')
+        self.assertEqual(idioma.do_registro({'idioma_da_pergunta': 'pt'}), 'pt')
+        for registro in ({'idioma_da_pergunta': 'fr'}, {'idioma_da_pergunta': None}, {}, None, ['en']):
+            self.assertIsNone(idioma.do_registro(registro), registro)
+
+
+class ConferenciaDaRespostaTest(unittest.TestCase):
+    REF = 'a' * 64
+
+    def test_briefing_em_portugues_para_pergunta_em_ingles_e_recusado_com_frase_clara(self):
+        resultado = idioma.conferir_resposta(BRIEFING_PT.format(ref=self.REF), 'en')
+        self.assertEqual((resultado['encontrado'], resultado['problemas']), ('pt', ['idioma']), resultado['contagem'])
+        self.assertEqual(resultado['recusas'], [
+            'Idioma da resposta: inglês, o da pergunta, mas o briefing está em português. Reescreva o briefing inteiro em '
+            'inglês, inclusive os títulos das seções; os trechos citados entre aspas ficam no idioma do documento.'])
+
+    def test_briefing_no_idioma_pedido_passa(self):
+        self.assertEqual(idioma.conferir_resposta(BRIEFING_EN.format(ref=self.REF), 'en')['problemas'], [])
+        self.assertEqual(idioma.conferir_resposta(BRIEFING_PT.format(ref=self.REF), 'pt')['problemas'], [])
+
+    def test_vale_nos_dois_sentidos(self):
+        resultado = idioma.conferir_resposta(BRIEFING_EN.format(ref=self.REF), 'pt')
+        self.assertEqual(resultado['problemas'], ['idioma'])
+        self.assertIn('mas o briefing está em inglês', resultado['recusas'][0])
+
+    def test_citacao_longa_em_portugues_entre_aspas_nao_recusa_o_briefing_em_ingles(self):
+        citacao = ('"o contrato foi assinado em março, com a empresa que venceu a licitação, e não houve aditivo até o fim da '
+                   'obra, segundo o que consta nos autos do processo e na ata da comissão"')
+        texto = f'The report says {citacao} and the audit agrees with it. [A001@v1]'
+        self.assertEqual(idioma.conferir_resposta(texto, 'en')['problemas'], [])
+        citada = f'The report says:\n> {citacao[1:-1]}\nThe audit agrees with it.'
+        self.assertEqual(idioma.conferir_resposta(citada, 'en')['problemas'], [])
+
+    def test_briefing_curto_demais_nao_decide(self):
+        resultado = idioma.conferir_resposta('Os documentos não trazem a data do contrato.', 'en')
+        self.assertEqual((resultado['encontrado'], resultado['problemas']), (None, []))
+
+    def test_em_ingles_dolar_e_com_cifrao_e_real_continua_real(self):
+        resultado = idioma.conferir_resposta('The agency spent US$ 12.5 million on the bridge. [A001@v1]', 'en')
+        self.assertEqual(resultado['problemas'], ['moeda'])
+        self.assertEqual(resultado['recusas'], ['Em inglês, escreva dólar com $ (não US$), como em $12.5 million; real '
+                                                'continua R$.'])
+        for texto in ('The agency spent $12.5 million and R$1,250.00. [A001@v1]',
+                      'The memo reads "a obra custou US$ 12,5 milhões" in the original. [A001@v1]'):
+            self.assertEqual(idioma.conferir_resposta(texto, 'en')['problemas'], [], texto)
+        # In Portuguese, US$ is the Brazilian way and is never refused.
+        self.assertEqual(idioma.conferir_resposta('A obra custou US$ 12,5 milhões. [A001@v1]', 'pt')['problemas'], [])
+
+    def test_aviso_ao_jornalista(self):
+        resultado = idioma.conferir_resposta('The agency spent US$ 12.5 million. ' + BRIEFING_PT.format(ref=self.REF), 'en')
+        self.assertEqual(idioma.aviso(resultado),
+                         'A resposta saiu em português, mas a pergunta foi feita em inglês. A resposta em inglês escreve '
+                         'dólar como US$. A Mesa pediu a correção uma vez e publicou a resposta assim, para a pergunta não '
+                         'ficar sem resposta.')
+
+
+class IdiomaNoFluxoTest(unittest.TestCase):
+    """A pergunta em inglês na Mesa, com o agente sintético: o registro, a linha em cada etapa e a recusa única."""
+
+    start = fixture.CodexIntegrationTest.start
+    tool, wait_stage, end, step, terminal = (getattr(fluxo.FluxoAutomaticoTest, n) for n in
+                                             ('tool', 'wait_stage', 'end', 'step', 'terminal'))
+    evidencia, ate_a_sintese = fora.ForaDoBriefingTest.evidencia, fora.ForaDoBriefingTest.ate_a_sintese
+    pelo_modelo, ctx_atual = recusas.RecusaDaSinteseNoFluxoTest.pelo_modelo, recusas.RecusaDaSinteseNoFluxoTest.ctx_atual
+    PERGUNTA = PERGUNTA_G1
+
+    def setUp(self):
+        raiz_na_mesa(self)
+        self.fx = self
+        self.identifier = self.start(pergunta=self.PERGUNTA)
+        self.ctx = self.manager.contexts[self.identifier]
+        self.refs = {}
+
+    def entrega(self, texto, *destinos):
+        return json.dumps({'texto': texto.format(ref=self.refs['hit']['referencia']), 'destinos': [
+            {'achado_id': a, 'destino': d, 'motivo': 'Sintético.'} for a, d in destinos],
+            **decisao_da_rodada(self.ctx['meta'].get('instrucoes'))}, ensure_ascii=False)
+
+    def turnos(self):
+        return [p['input'][0]['text'] for m, p in self.manager.rpc.calls if m == 'turn/start']
+
+    def avisos(self):
+        return [e['dados'].get('mensagem') for e in self.ctx['events'] if e['tipo'] == 'aviso']
+
+    def conferencias(self):
+        """The language record of each briefing check of this round (artifacts are named by their content's hash)."""
+        return [ler_json(p).get('idioma') for p in (self.ctx['run'] / 'saidas').glob('codex_conferencia_briefing_*.json')]
+
+    def test_o_idioma_fica_na_rodada_e_toda_etapa_diz_ingles(self):
+        self.assertEqual(ler_json(self.ctx['run'] / 'registro.json')['idioma_da_pergunta'], 'en')
+        self.ate_a_sintese()
+        turnos = self.turnos()
+        self.assertEqual(len(turnos), 6)  # inventario, plano, busca, geracao_inicial, revisao and sintese
+        for turno in turnos:
+            self.assertEqual(turno.count(idioma.LINHA_INGLES), 1)
+            # Right after the control header, before the stage's format and its data.
+            self.assertLess(turno.index(idioma.LINHA_INGLES), turno.index('DADOS das etapas anteriores'))
+
+    def test_briefing_em_portugues_e_recusado_uma_vez_e_o_seguinte_e_publicado_com_aviso(self):
+        self.ate_a_sintese()
+        destinos = (('A001', 'incluido'), ('A002', 'fora_do_briefing'))
+        aceito, mensagem = self.pelo_modelo(self.entrega(BRIEFING_PT, *destinos))
+        self.assertFalse(aceito)
+        self.assertIn('Idioma da resposta: inglês, o da pergunta, mas o briefing está em português.', mensagem)
+        self.assertEqual([c.get('recusado') for c in self.conferencias()], [True])
+        self.assertFalse(any('A Mesa pediu a correção' in (a or '') for a in self.avisos()))
+        # The same briefing again: published, with the record and the journalist's warning.
+        aceito, resposta = self.pelo_modelo(self.entrega(BRIEFING_PT, *destinos))
+        self.assertTrue(aceito, resposta)
+        registro = next(c for c in self.conferencias() if not c.get('recusado'))
+        self.assertEqual((registro['pedido'], registro['encontrado'], registro['problemas'], registro.get('sem_nova_recusa')),
+                         ('en', 'pt', ['idioma'], True))
+        self.assertEqual(sum('A resposta saiu em português, mas a pergunta foi feita em inglês' in (a or '')
+                             for a in self.avisos()), 1)
+        self.end()
+        self.terminal()
+        self.assertEqual(self.ctx['meta']['estado'], 'concluido', self.ctx['meta'].get('situacao'))
+
+    def test_briefing_em_ingles_passa_de_primeira_sem_aviso(self):
+        self.ate_a_sintese()
+        aceito, resposta = self.pelo_modelo(self.entrega(BRIEFING_EN, ('A001', 'incluido'), ('A002', 'fora_do_briefing')))
+        self.assertTrue(aceito, resposta)
+        self.assertEqual([c['problemas'] for c in self.conferencias()], [[]])
+        self.assertFalse(any('A Mesa pediu a correção' in (a or '') for a in self.avisos()))
+
+    def test_na_segunda_tentativa_o_idioma_nao_recusa_e_a_pergunta_nao_morre_por_ele(self):
+        self.ate_a_sintese()
+        self.end()  # the first attempt ends without a delivery
+        self.wait_stage('sintese', attempt=2)
+        self.assertEqual(self.turnos()[-1].count(idioma.LINHA_INGLES), 1)
+        aceito, resposta = self.pelo_modelo(self.entrega(BRIEFING_PT, ('A001', 'incluido'), ('A002', 'fora_do_briefing')))
+        self.assertTrue(aceito, resposta)
+        self.assertEqual([c.get('sem_nova_recusa') for c in self.conferencias()], [True])
+        self.assertEqual(sum('A Mesa pediu a correção' in (a or '') for a in self.avisos()), 1)
+
+    def test_sem_achado_incluido_a_insuficiencia_em_ingles_vale(self):
+        self.ate_a_sintese()
+        texto = 'The documents do not support an answer: the evidence is insufficient for the date of the first contract.'
+        aceito, resposta = self.pelo_modelo(self.entrega(texto, ('A001', 'pendencia'), ('A002', 'pendencia')))
+        self.assertTrue(aceito, resposta)
+
+
+class PerguntaEmPortuguesTest(unittest.TestCase):
+    """A pergunta em português segue como antes: nenhuma linha a mais nos turnos."""
+
+    start = fixture.CodexIntegrationTest.start
+
+    def setUp(self):
+        raiz_na_mesa(self)
+        self.identifier = self.start()
+
+    def test_nada_muda(self):
+        ctx = self.manager.contexts[self.identifier]
+        self.assertEqual(ctx['meta']['instrucoes']['modo'], 'mesa')
+        self.assertEqual(ler_json(ctx['run'] / 'registro.json')['idioma_da_pergunta'], 'pt')
+        turnos = [p['input'][0]['text'] for m, p in self.manager.rpc.calls if m == 'turn/start']
+        self.assertTrue(turnos)
+        self.assertFalse(any('Idioma da resposta' in t for t in turnos))
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -15,6 +15,7 @@ from registros_achados import (publicar, carregar, validar, COM_BRIEFING, LIMITE
                                ENCOLHE_PRIMEIRO, ENCOLHE_POR_ULTIMO, Falta, enumerar, falta, falta_das_marcas_recusadas,
                                faltas_de_marcas, juntar, marca, par, pares_sustentados)
 import conferencia_briefing
+import idioma
 import indice_achados
 import instrucoes_mesa
 import sugestoes_quadros
@@ -226,6 +227,14 @@ class Fluxo:
         self.comparativo = None
         self.comparativo_recibo = None
         self.state_path = run / 'saidas/codex_fluxo_estado.json'
+        # The question's language, recorded in the round when it was frozen (codex_apuracao); None in an older round, and
+        # then nothing below changes. The briefing is refused for its language at most once (synthesis).
+        try:
+            self.idioma = idioma.do_registro(ler_json(run / 'registro.json'))
+        except (OSError, ValueError):
+            self.idioma = None
+        self.idioma_recusado = False
+        self.aviso_de_idioma = None  # for the conversation's event, when a synthesis is accepted after that refusal
 
     def checkpoint(self, state='executando', fecho=False):
         """The flow's state, a CORRENTE file (comum). ``fecho``: a closing point (a stage accepted, the publication): the
@@ -405,6 +414,8 @@ class Fluxo:
         """T3: the frozen prompts/MESA.md blocks. The previous stages' data, the continuity block and the
         comparison contract stay in code in this first version."""
         head = instrucoes_mesa.controle(self.instrucoes, question, self.stage, self.attempt) + '\n'
+        if self.idioma == 'en':  # every stage: findings in Portuguese pull the briefing (paid round in English, 18/12/2026)
+            head += idioma.LINHA_INGLES + '\n'
         if self.stage == 'comparacao':
             return head + evolucao.contrato(self.continuidade, self.data)
         if self.continuidade:
@@ -714,6 +725,18 @@ class Fluxo:
         # by its start, "[fonte:..."), is never published as text; nothing of what the model wrote is echoed.
         if malformadas or any(c.startswith(comum.ABRE_FONTE) for c in fontes_desconhecidas):
             faltas.append(Falta(lambda: MARCA_DE_FONTE_INVALIDA))
+        # The answer's language (paid round in English, 18/12/2026): the briefing in the question's recorded language and,
+        # in English, the dollar written as $. Refused at most once per synthesis, and only in its first attempt; the next
+        # delivery with the same problem is published, with the check's record in its artifact and a warning in the
+        # conversation's event, so a question never ends incomplete because of its language.
+        lingua = idioma.conferir_resposta(content, self.idioma) if self.idioma and self.instrucoes['modo'] == 'mesa' else None
+        recusa_de_idioma = bool(lingua and lingua['recusas'] and self.attempt == 1 and not self.idioma_recusado)
+        if recusa_de_idioma:
+            lingua['recusado'] = True
+            mensagem_de_idioma = ' '.join(lingua['recusas'])
+            faltas.insert(0, Falta(lambda: mensagem_de_idioma, fixa=True))
+        elif lingua and lingua['recusas']:
+            lingua['sem_nova_recusa'] = True  # already refused once in this synthesis, or its second attempt
         sem_leitura = [c for c in citations if c not in self.references]
         # Item 13, camada e (B1 of the Coruja on f826f90): one the conversation does not know elsewhere in the delivery (a
         # destination, a candidate) is named in the same part, so nothing of this delivery is published. An invalid mark
@@ -805,7 +828,8 @@ class Fluxo:
             checked = conferencia_briefing.conferir(
                 content, data, self.evidence_refs, question.read_text(encoding='utf-8') if question.is_file() else '',
                 payload.get('decisao_colegiada') if instrucoes_mesa.desde(self.instrucoes, (1, 4, 0)) else None)
-            self.artifact('conferencia_briefing', json.dumps({'briefing_sha256': artifact['sha256'], **checked},
+            self.artifact('conferencia_briefing', json.dumps({'briefing_sha256': artifact['sha256'], **checked,
+                                                              **({'idioma': lingua} if lingua else {})},
                                                              ensure_ascii=False, indent=2), 'json')
             # A reference without a reading is already named above: the check's complaint about it would only quote the block.
             ja_ditas = tuple(f'[fonte:{c[:16]}...]' for c in sem_leitura)
@@ -814,9 +838,14 @@ class Fluxo:
             if novas:  # always in the refusal, with fewer sentences if it must (R1 of the Coruja on 5481b2a)
                 faltas.append(Falta(lambda n: conferencia_briefing.mensagem({**checked, 'recusas': novas}, n),
                                     min(len(novas), conferencia_briefing.LIMITE_MOTIVOS), fixa=True, vezes=(ENCOLHE_POR_ULTIMO,)))
-        if not included and not re.search(r'insufici|não (?:foi|há|foram)|sem (?:suporte|evidência|achados)', content, re.I):
+        # In English too: "insufici" does not find "insufficient", and the briefing comes in the question's language.
+        if not included and not re.search(r'insufici|insufficien|não (?:foi|há|foram)|sem (?:suporte|evidência|achados)|'
+                                          r'\bno (?:evidence|support|supported findings?)\b|\bnot (?:found|supported)\b',
+                                          content, re.I):
             faltas.append('Sem achados incluídos, declare explicitamente a insuficiência do suporte.')
         if faltas:
+            if recusa_de_idioma:  # counted only when the refusal goes out with its sentence
+                self.idioma_recusado = True
             if marcas_erradas:  # R3 of the Coruja on 5481b2a: publicar left this receipt when it refused the mark, and who
                 # counts the refusals by the receipts must not count fewer now that the mark is refused before publishing
                 recibo(self.run, 'registrar', estado='falha', caso_id=self.meta['caso'], rodada=self.meta['rodada'],
@@ -832,6 +861,8 @@ class Fluxo:
             sugestoes_quadros.gravar(self.run, data, candidates, self.instrucoes.get('versao'))
         receipt = self.publish(data)
         self.data, self.receipt, self.briefing = data, receipt, content
+        if lingua and lingua.get('sem_nova_recusa'):
+            self.aviso_de_idioma = idioma.aviso(lingua)
 
     def submit(self, stage, raw, fontes_desconhecidas=()):
         """``fontes_desconhecidas``: the [fonte:…] of the delivery that the conversation does not know (item 13, camada e;
@@ -841,6 +872,7 @@ class Fluxo:
         if stage != self.stage or stage in self.accepted:
             raise ValueError(f'Etapa atual: {self.stage}. Não pule nem repita etapas já aceitas.')
         texto(raw, 'Entrega da etapa')
+        self.aviso_de_idioma = None
         # Preserve even invalid candidates; never turn failed prose into fake stages.
         candidate = self.run / 'saidas' / f'codex_tentativa_{stage}_{self.attempt}_{hashlib.sha256(raw.encode()).hexdigest()[:20]}.json'
         if not candidate.exists():
