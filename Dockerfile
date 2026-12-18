@@ -104,6 +104,7 @@ COPY scripts/acesso.py \
      scripts/exemplo.py \
      scripts/exportar_apuracao.py \
      scripts/exportar_caso.py \
+     scripts/extrair_csv.py \
      scripts/extrair_office.py \
      scripts/extrair_pdf.py \
      scripts/fidelidade.py \
@@ -112,6 +113,7 @@ COPY scripts/acesso.py \
      scripts/fonte_protegida.py \
      scripts/fontes_web.py \
      scripts/hipoteses.py \
+     scripts/idioma.py \
      scripts/indice_achados.py \
      scripts/indice_sqlite.py \
      scripts/inferencia_api.py \
@@ -135,6 +137,7 @@ COPY scripts/acesso.py \
      scripts/proxies_confiaveis.py \
      scripts/publicacao.py \
      scripts/rascunhos.py \
+     scripts/recibo_da_rodada.py \
      scripts/registro_acesso.py \
      scripts/registros_achados.py \
      scripts/revisao_humana.py \
