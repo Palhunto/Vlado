@@ -309,11 +309,12 @@ INSTRUCOES_DO_CLASSIFICADOR = (
 # What goes with the question to the classifier (contexto_do_classificador): at most this many names, each cut to this many
 # characters, and the names together within CARACTERES_DOS_NOMES; the title, one name more. In the worst case the names, the
 # title and the rule above add less than R$ 0,01 to the call with the cheapest model of either provider of the price table,
-# at the ruler's 2 characters per token (test_travas_conversa, ContextoDoClassificadorTest): R$ 0,0091 with the OpenAI's; with
-# 1.200 characters of names, it would pass (R$ 0,0102).
+# at the ruler's 2 characters per token, and less than R$ 0,015 at 1 character per token, the worst case of names in CJK,
+# Cyrillic or emoji (test_travas_conversa, ContextoDoClassificadorTest). With 1.000 characters of names, the OpenAI's gave
+# R$ 0,0182 at 1 character per token (R3 of the Lince on 253ce31b); with 700, R$ 0,0149 (decision of the Maestro, 18/12).
 NOMES_NO_CLASSIFICADOR = 40
 CARACTERES_POR_NOME = 80
-CARACTERES_DOS_NOMES = 1000
+CARACTERES_DOS_NOMES = 700
 # What is read of a name or of the title before it is cleaned (_lido): with 400, a protected name (up to 255 characters) that
 # touches the CARACTERES_POR_NOME that go fits whole in what is read, and is found.
 CARACTERES_LIDOS = 400

@@ -1536,10 +1536,13 @@ class ContextoDoClassificadorTest(Temporaria):
         tabela = custo.tabela_precos(self.root)
         for provedor in sorted(tabela['modelos']):
             modelo = custo.modelo_mais_barato(self.root, provedor)
-            tokens = math.ceil(acrescimo / 2 * FATOR_TOKENS.get(modelo, 1))  # the ruler's 2 characters per token, and its factor
-            reais = Decimal(custo.custo_da_chamada(self.root, modelo, {'entrada': tokens, 'saida': 0})['brl'])
-            with self.subTest(provedor=provedor, modelo=modelo, caracteres=acrescimo, tokens=tokens, reais=str(reais)):
-                self.assertLess(reais, Decimal('0.01'))
+            # The ruler's 2 characters per token, and its factor: below R$ 0,01. At 1 character per token (names in CJK, Cyrillic
+            # or emoji; R3 of the Lince on 253ce31b, an assumption, no tokenizer measured): below R$ 0,015.
+            for por_token, teto in ((2, '0.01'), (1, '0.015')):
+                tokens = math.ceil(acrescimo / por_token * FATOR_TOKENS.get(modelo, 1))
+                reais = Decimal(custo.custo_da_chamada(self.root, modelo, {'entrada': tokens, 'saida': 0})['brl'])
+                with self.subTest(provedor=provedor, modelo=modelo, caracteres=acrescimo, tokens=tokens, reais=str(reais)):
+                    self.assertLess(reais, Decimal(teto))
 
     def test_titulo_longo_e_hostil_nao_para_a_mesa(self):
         # B1 da Lince na 253ce31b: o título não tem teto e passava inteiro pelo FRASES_DA_PORTA a cada pergunta; «ignor» repetido é
