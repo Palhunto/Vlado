@@ -139,6 +139,9 @@ class RessalvasDaAgulhaTest(unittest.TestCase):
                       'tão longo pede evidências menores, cada uma dentro de uma passagem.', frase)
         self.assertNotIn(passagens[5][0], frase)
         self.assertLess(len(frase), 1000)
+        # Uma só a mais: no singular (N1 da Agulha na 2c246af2).
+        frase, _ = registros_achados._onde_citar((50, 200), (1, 40), passagens)
+        self.assertIn('; e mais 1 passagem adiante: um trecho', frase)
         # Até o teto, a lista inteira, como antes.
         frase, referencias = registros_achados._onde_citar((35, 41), (1, 40), passagens[:2])
         self.assertEqual((referencias, 'e mais' in frase), ([passagens[0][0], passagens[1][0]], False))
