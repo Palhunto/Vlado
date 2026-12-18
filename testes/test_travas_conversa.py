@@ -1605,6 +1605,19 @@ class ContextoDoClassificadorTest(Temporaria):
         # Enchimento além da janela bruta: não se sabe o que vem depois sem ler tudo, e nada vai (falha fechada); um título longo de
         # texto comum segue indo, cortado.
         self.assertEqual(travas._lido('<' * (travas.CARACTERES_BRUTOS + 1) + nome), '')
+        # O caso que distingue a falha fechada (F3 da Tranca na 2e3c3af1): o nome protegido ATRAVESSA a borda da janela bruta. A janela
+        # limpa dá menos de CARACTERES_LIDOS e acaba no meio do nome; sem a falha fechada, ia «Sobre Maria Apar…».
+        for enchimento in ('<', ' ', '\u200b'):
+            for dentro in (1, 10, 25, len(nome) - 1):
+                titulo = 'Sobre' + enchimento * (travas.CARACTERES_BRUTOS - 5 - dentro) + nome
+                with self.subTest('borda da janela', enchimento=enchimento, dentro=dentro):
+                    self.assertEqual(travas._lido(titulo), '')
+                    caso = self.apuracao([{'id': 'D001', 'nome_recebido': nome, 'arquivo': 'D001.pdf'},
+                                          {'id': 'D002', 'nome_recebido': 'Anexo' + enchimento * (travas.CARACTERES_BRUTOS - 5 - dentro) + nome,
+                                           'arquivo': 'D002.pdf'}], titulo=titulo, caso='borda')
+                    with patch('fonte_protegida.protegidos', return_value={'D001'}):
+                        contexto = travas.contexto_do_classificador(self.root, caso)
+                    self.assertNotIn('maria', json.dumps(contexto, ensure_ascii=False).casefold(), contexto)
         self.assertEqual(travas._dado_curto('Relatorio anual ' * 5000), ('Relatorio anual ' * 6)[:79] + '…')
 
     def test_o_contexto_que_chega_pela_chamada_e_refeito_com_os_tetos(self):
