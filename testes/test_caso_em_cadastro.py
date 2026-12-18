@@ -124,6 +124,34 @@ class RotasDaApuracaoEmCadastroTest(Base):
                 status, corpo = self.pedir(operacao, {'caso': 'apuracao_inexistente'})
                 self.assertEqual((status, corpo['codigo'], corpo['erro']), (400, 'apuracao_inexistente', 'Apuração não encontrada.'), corpo)
 
+    def test_segundo_envio_com_o_primeiro_lote_na_leitura_diz_em_cadastro(self):
+        # R1 of the Coruja on 5b84ae71: after reloading the page, the second upload to the new case got «Caso inexistente», and
+        # the screen said that the first upload had failed, with the reading still under way.
+        primeiro = base64.b64encode(pdf(self.arquivos, 'a.pdf', 2)).decode('ascii')
+        nota = base64.b64encode('Nota sintética do segundo envio.'.encode('utf-8')).decode('ascii')
+        segundo = {'natureza': 'sinteticos', 'aviso_sigilo': 1, 'assincrono': True, 'arquivos': [{'nome': 'nota.txt', 'base64': nota}]}
+        with self.bloqueado() as bloqueio:
+            status, corpo = self.pedir('cadastrar', {'novo': True, 'titulo': TITULO, 'natureza': 'sinteticos', 'aviso_sigilo': 1,
+                                                     'assincrono': True, 'arquivos': [{'nome': 'a.pdf', 'base64': primeiro}]})
+            self.assertEqual(status, 200, corpo)
+            caso = corpo['lote']['caso']
+            self.assertTrue(bloqueio.dentro.wait(10))
+            status, corpo = self.pedir('cadastrar', {'caso': caso, **segundo})
+            self.assertEqual(status, 400, corpo)
+            self.assertTrue(corpo['erro'].startswith(EM_CRIACAO), corpo)
+            self.assertNotIn(corpo['codigo'], ('caso_inexistente', 'falha_interna'))
+            self.assertFalse((self.root / 'casos' / caso).exists(), 'o segundo envio não cria a pasta da apuração')
+            self.assertEqual(len(fila_extracao.pendentes(self.root, caso)), 1, 'o segundo envio não entra na fila')
+            bloqueio.soltar.set()
+            esperar(lambda: not fila_extracao.pendentes(self.root, caso), 60, 'o lote não foi publicado')
+        status, corpo = self.pedir('cadastrar', {'caso': caso, **segundo})
+        self.assertEqual((status, corpo['lote']['caso']), (200, caso), corpo)
+        esperar(lambda: not fila_extracao.pendentes(self.root, caso), 60, 'o segundo lote não foi publicado')
+        status, inv = self.pedir('inventario', {'caso': caso})
+        self.assertEqual((status, inv['total_documentos']), (200, 2), inv)
+        status, corpo = self.pedir('cadastrar', {'caso': 'apuracao_inexistente', **segundo})
+        self.assertEqual((status, corpo['codigo']), (400, 'caso_inexistente'), 'sem lote que a crie, a apuração segue inexistente')
+
 
 class LoteQueCriaTest(Base):
     """``ler_manifesto`` without a manifest, with batches written by hand (this queue never starts: nothing reads them but it)."""
@@ -179,6 +207,41 @@ class LoteQueCriaTest(Base):
             return None
         with mock.patch.object(fila_extracao, 'criacao_pendente', publicado_agora):
             self.assertEqual(cadastro.ler_manifesto(self.root, 'alpha')['caso_id'], 'alpha')
+
+    def test_lote_seguinte_da_apuracao_em_cadastro_diz_em_cadastro(self):
+        # R1 of the Coruja on 5b84ae71: planejar (and publicar, under the lock) read the catalog, where a new case is only after
+        # its first batch is published.
+        fonte = self.arquivos / 'nota.txt'
+        fonte.write_text('Nota sintética.', encoding='utf-8')
+        criador = self.lote('nova', 'publicando')
+        with self.assertRaises(cadastro.EmCadastro) as pego:
+            cadastro.planejar(self.root, 'nova', [fonte])
+        self.assertEqual(pego.exception.pedido['lote'], criador)
+        self.lote('terceira', 'falha')  # the batch that would create it failed: the case does not exist
+        for caso in ('terceira', 'sem-lote'):
+            with self.subTest(caso=caso), self.assertRaises(ValueError) as pego:
+                cadastro.planejar(self.root, caso, [fonte])
+            self.assertNotIsInstance(pego.exception, cadastro.EmCadastro)
+            self.assertEqual(str(pego.exception), 'Caso inexistente; não cadastrar em outro caso automaticamente.')
+        self.assertEqual(cadastro.planejar(self.root, 'alpha', [fonte])['caso'], 'alpha')
+
+    def test_lote_seguinte_publicado_entre_as_duas_leituras_entra_na_apuracao(self):
+        fonte = self.arquivos / 'nota.txt'
+        fonte.write_text('Nota sintética.', encoding='utf-8')
+        catalogo = self.root / 'casos/catalogo.json'
+        guardado = catalogo.read_bytes()
+        sem_alpha = json.loads(guardado)
+        sem_alpha['casos'] = [c for c in sem_alpha['casos'] if c['id'] != 'alpha']
+        escrever_json(catalogo, sem_alpha)
+        lidas = []
+
+        def publicado_agora(root, caso):  # the batch leaves the queue only after writing the manifest and the catalog
+            lidas.append(caso)
+            catalogo.write_bytes(guardado)
+            return None
+        with mock.patch.object(fila_extracao, 'criacao_pendente', publicado_agora):
+            self.assertEqual(cadastro.planejar(self.root, 'alpha', [fonte])['caso'], 'alpha')
+        self.assertEqual(lidas, ['alpha'], 'a fila uma vez; depois, o catálogo de novo')
 
 
 if __name__ == '__main__':

@@ -306,8 +306,10 @@ def _caso_vazio(destination, *, remover=False):
     return sobra
 
 
-def _contexto(root, caso, new, title, *, remover_sobra=False):
-    """Catalog, catalog entry and manifest of the case, with the checks of every batch."""
+def _contexto(root, caso, new, title, *, remover_sobra=False, _de_novo=False):
+    """Catalog, catalog entry and manifest of the case, with the checks of every batch. A batch for a case that is not in the
+    catalog because its first batch is still being read raises ``EmCadastro`` (R1 of the Coruja on 5b84ae71: a second batch
+    sent after reloading the page got «Caso inexistente», and the screen said that the first upload had failed)."""
     conferir_disponivel(root, caso)
     destination = dentro(root, f'casos/{caso}')
     catalog_path = dentro(root, 'casos/catalogo.json')
@@ -323,6 +325,13 @@ def _contexto(root, caso, new, title, *, remover_sobra=False):
             raise ValueError('Informe o título do novo caso.')
     else:
         if not entry or not destination.is_dir():
+            import fila_extracao  # deferred: fila_extracao imports this module
+            pedido = fila_extracao.criacao_pendente(root, caso)
+            if pedido is not None:
+                raise EmCadastro(pedido)
+            if not _de_novo:  # published between the two reads (the batch leaves the queue after the manifest and the catalog
+                # are written): read them again, once
+                return _contexto(root, caso, new, title, remover_sobra=remover_sobra, _de_novo=True)
             raise ValueError('Caso inexistente; não cadastrar em outro caso automaticamente.')
         manifest_before = manifest_path.read_bytes()
         manifest = ler_json(manifest_path)

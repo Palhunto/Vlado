@@ -517,6 +517,22 @@ test('N3: depois de o primeiro lote falhar, o reenvio ao caso responde "inexiste
   assert.equal(final.recebidos, 0); assert.ok(final.erro);
 });
 
+test('R1 da Coruja em 5b84ae71: com o primeiro lote ainda na leitura, o reenvio ao caso diz que a apuração está sendo criada, nunca «recomece a Nova apuração»', async () => {
+  const EM_CADASTRO = 'Esta apuração ainda está sendo criada: os arquivos do primeiro envio estão sendo lidos. Tente de novo quando a leitura terminar.';
+  for (const codigo of ['erro', 'apuracao_em_cadastro']) {   // o código de hoje em erros.py e o que a Lume dá à frase
+    const mesa = abrir();
+    const promessa = mesa.janela.Envio.enviar({escopo: {novo: false, caso: 'apuracao_em_leitura'}, arquivos: [arquivo('a.pdf')], alvo: mesa.$('alvo')});
+    await livre(mesa);
+    mesa.pedidos[0].responder(400, {estado: 'erro', codigo, erro: EM_CADASTRO});
+    const final = await promessa;
+    for (const linha of linhas(mesa)) {
+      assert.ok(resultado(linha).includes(EM_CADASTRO), `${codigo}: ${resultado(linha)}`);
+      assert.doesNotMatch(resultado(linha), /Recomece a Nova apuração/);
+    }
+    assert.equal(final.recebidos, 0); assert.ok(final.erro);
+  }
+});
+
 test('Envio.disponivel não guarda uma consulta FALHA a /api/integracao: a falha vale só para aquele envio, e a próxima consulta tenta de novo (só a resposta boa fica guardada)', async () => {
   const mesa = abrir();
   const original = mesa.janela.fetch;
