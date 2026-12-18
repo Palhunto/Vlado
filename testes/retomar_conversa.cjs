@@ -137,14 +137,15 @@ test('recusa mostra o alerta com a mensagem e mantém o botão', async () => {
   assert.equal(botao(mesa).textContent, 'Tentar novamente a partir de «Busca e leitura das fontes»');
 });
 
-// Só o reinício da Mesa não gasta a cota do convidado (Conversas.retomada_sem_cota, 7eaa9a95): a execução que o próprio convidado cancelou continua contando.
+// Só o reinício da Mesa não gasta a cota do convidado, e só nas DUAS primeiras retomadas de cada rodada (Conversas.retomada_sem_cota, 7eaa9a95 e o teto da Tranca, 830514ea): a execução que o próprio convidado
+// cancelou continua contando, e a terceira retomada por reinício também. Quem decide é o SERVIDOR, que devolve retomada_sem_cota na conversa (a mesma resposta que decide a cota); a tela confia nele e não na causa.
 const CANCELADA_PELO_CONVIDADO = {codigo: 'cancelado', mensagem: 'Cancelada por você. O que já foi concluído foi preservado.', causa: 'usuario',
   em_utc: '2026-11-12T10:00:00+00:00'};
 const FRASE_DA_COTA = 'A nova tentativa conta como uma pergunta da sua cota diária. Se o servidor recusar, a pergunta volta para a cota.';
 const FRASE_DA_COTA_EN = 'Trying again counts as one question from your daily quota. If the server refuses it, the question goes back to your quota.';
 
 test('convidado que cancelou a execução envia só a conversa e é lembrado de que a nova tentativa usa a cota', async () => {
-  const cancelada = () => conversa({situacao: CANCELADA_PELO_CONVIDADO});
+  const cancelada = () => conversa({situacao: CANCELADA_PELO_CONVIDADO, retomada_sem_cota: false});
   const {mesa} = await abrir({papel: 'convidado', modo: 'piloto', estado: cancelada()});
   assert.equal(botao(mesa).hidden, false);
   assert.equal(mesa.$('codex-retomar-cota').hidden, false);
@@ -156,9 +157,9 @@ test('convidado que cancelou a execução envia só a conversa e é lembrado de 
   assert.equal(admin.mesa.$('codex-retomar-cota').hidden, true);
 });
 
-test('depois do reinício do servidor a nova tentativa não gasta a cota do convidado: a frase da cota some e o botão fica', async () => {
+test('depois do reinício do servidor as duas primeiras retomadas não gastam a cota do convidado (retomada_sem_cota): a frase da cota some e o botão fica', async () => {
   const pedido = deferido();
-  const {mesa} = await abrir({papel: 'convidado', modo: 'piloto', retomar: () => pedido.promessa});   // a situação padrão deste arquivo é a do reinício
+  const {mesa} = await abrir({papel: 'convidado', modo: 'piloto', estado: conversa({retomada_sem_cota: true}), retomar: () => pedido.promessa});   // a situação padrão deste arquivo é a do reinício
   assert.equal(mesa.$('codex-execucao-causa').textContent, 'Causa: o servidor foi reiniciado.');
   assert.equal(botao(mesa).hidden, false);
   assert.equal(mesa.$('codex-retomar-cota').hidden, true, 'a retomada depois do reinício não conta: a frase de que conta não vale');
@@ -171,13 +172,52 @@ test('depois do reinício do servidor a nova tentativa não gasta a cota do conv
   await mesa.esperar(12);
 });
 
-test('em inglês a frase da cota some depois do reinício e segue traduzida quando a nova tentativa conta', async () => {
-  const reinicio = await abrir({papel: 'convidado', modo: 'piloto', idioma: 'en'});
+test('a terceira retomada depois do reinício conta na cota: com retomada_sem_cota falso a frase da cota aparece, com o botão', async () => {
+  // a causa continua sendo o reinício, mas o servidor já deu as duas retomadas de graça desta rodada
+  const {mesa} = await abrir({papel: 'convidado', modo: 'piloto', estado: conversa({retomada_sem_cota: false})});
+  assert.equal(mesa.$('codex-execucao-causa').textContent, 'Causa: o servidor foi reiniciado.');
+  assert.equal(botao(mesa).hidden, false);
+  assert.equal(mesa.$('codex-retomar-cota').hidden, false, 'a retomada conta: a frase de que conta vale');
+  assert.equal(mesa.$('codex-retomar-cota').textContent, FRASE_DA_COTA);
+  // uma conversa sem o campo (de antes do teto): a tela não presume a isenção, só o servidor diz que a retomada é de graça
+  const antiga = await abrir({papel: 'convidado', modo: 'piloto'});
+  assert.equal(antiga.mesa.$('codex-retomar-cota').hidden, false);
+  // quem administra não tem cota diária: nunca vê a frase
+  const admin = await abrir({estado: conversa({retomada_sem_cota: false})});
+  assert.equal(admin.mesa.$('codex-retomar-cota').hidden, true);
+  assert.deepEqual(mesa.erros, []);
+});
+
+test('a frase da cota volta quando a nova tentativa cai de novo no reinício e o servidor passa a dizer que a próxima retomada conta', async () => {
+  const {mesa, entregar} = await abrir({papel: 'convidado', modo: 'piloto', estado: conversa({retomada_sem_cota: true}),
+    retomar: () => ({conversa: 'chat1', estado: 'preparando', rodada: 'R002', retomada_da_etapa: 'busca'})});
+  assert.equal(mesa.$('codex-retomar-cota').hidden, true, 'a segunda retomada ainda é de graça');
+  botao(mesa).click();
+  await mesa.esperar(12);
+  // a nova tentativa corre (o servidor não a contou); com a execução em curso não há botão nem frase
+  await entregar({conversa: conversa({estado: 'executando', retomavel: false, situacao: EM_CURSO, retomada_sem_cota: false}), eventos: [], cursor: 0, acervos: {}});
+  assert.equal(botao(mesa).hidden, true);
+  assert.equal(mesa.$('codex-retomar-cota').hidden, true);
+  // a Mesa reiniciou de novo: a conversa volta interrompida pelo reinício, e agora o servidor diz que a próxima retomada conta
+  await entregar({conversa: conversa({retomada_sem_cota: false}), eventos: [], cursor: 0, acervos: {}});
+  assert.equal(mesa.$('codex-execucao-causa').textContent, 'Causa: o servidor foi reiniciado.');
+  assert.equal(botao(mesa).hidden, false);
+  assert.equal(mesa.$('codex-retomar-cota').hidden, false);
+  assert.equal(mesa.$('codex-retomar-cota').textContent, FRASE_DA_COTA);
+  assert.deepEqual(mesa.erros, []);
+});
+
+test('em inglês a frase da cota some nas duas primeiras retomadas depois do reinício e segue traduzida quando a nova tentativa conta', async () => {
+  const reinicio = await abrir({papel: 'convidado', modo: 'piloto', idioma: 'en', estado: conversa({retomada_sem_cota: true})});
   reinicio.mesa.janela.I18N.aplicar(reinicio.mesa.doc.body);
   assert.equal(reinicio.mesa.$('codex-execucao-causa').textContent, 'Cause: the server was restarted.');
   assert.equal(botao(reinicio.mesa).hidden, false);
   assert.equal(reinicio.mesa.$('codex-retomar-cota').hidden, true);
-  const cancelada = await abrir({papel: 'convidado', modo: 'piloto', idioma: 'en', estado: conversa({situacao: CANCELADA_PELO_CONVIDADO})});
+  const terceira = await abrir({papel: 'convidado', modo: 'piloto', idioma: 'en', estado: conversa({retomada_sem_cota: false})});
+  terceira.mesa.janela.I18N.aplicar(terceira.mesa.doc.body);
+  assert.equal(terceira.mesa.$('codex-retomar-cota').hidden, false);
+  assert.equal(terceira.mesa.$('codex-retomar-cota').textContent, FRASE_DA_COTA_EN);
+  const cancelada = await abrir({papel: 'convidado', modo: 'piloto', idioma: 'en', estado: conversa({situacao: CANCELADA_PELO_CONVIDADO, retomada_sem_cota: false})});
   cancelada.mesa.janela.I18N.aplicar(cancelada.mesa.doc.body);
   assert.equal(cancelada.mesa.$('codex-retomar-cota').hidden, false);
   assert.equal(cancelada.mesa.$('codex-retomar-cota').textContent, FRASE_DA_COTA_EN);
