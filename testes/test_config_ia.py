@@ -163,6 +163,20 @@ class HttpConfigTest(Base):
         self.assertEqual(json.loads(body)['chaves']['anthropic']['final'], 'WXYZ')
         status, body = post('codex-status', {})
         self.assertTrue(json.loads(body)['autenticado'])
+        # The screen says where the key in use comes from, and nothing of the key: not even its last four characters.
+        self.assertEqual(json.loads(body)['origem_chave'], 'salva')
+        for parte in (CHAVE_A, CHAVE_A[-4:]):
+            self.assertNotIn(parte, body)
+        do_ambiente = 'sk-ant-do-ambiente-0123456789QRST'
+        with patch.dict(os.environ, {'ANTHROPIC_API_KEY': do_ambiente}):
+            status, body = post('codex-status', {})
+        self.assertEqual((json.loads(body)['autenticado'], json.loads(body)['origem_chave']), (True, 'ambiente'))
+        for parte in (do_ambiente, 'QRST', CHAVE_A, CHAVE_A[-4:]):
+            self.assertNotIn(parte, body)
+        status, body = post('ia-config-salvar', {'provedor': 'anthropic', 'modelo_preferido': None, 'remover_chave': True})
+        self.assertEqual(status, 200, body)
+        status, body = post('codex-status', {})
+        self.assertEqual((json.loads(body)['autenticado'], json.loads(body)['origem_chave']), (False, None))
         status, body = post('ia-config-salvar', {'provedor': 'anthropic', 'chave': 'curta'})
         self.assertEqual(status, 400)
 

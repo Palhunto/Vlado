@@ -55,6 +55,33 @@ test('a linha de Perguntar diz o provedor e o modelo salvos, e em inglês', asyn
   assert.equal(ingles.$('ia-alterar').textContent, 'Change in Settings');
 });
 
+test('a linha da conexão diz de onde vem a chave em uso, e Configurações não mostra «termina em null» para a chave do serviço', async () => {
+  const conectado = {autenticado: true, provedor: 'anthropic', modelo: 'claude-sonnet-5-5', versao: '1'};
+  for (const [origem, fim] of [['ambiente', ' · chave do ambiente do servidor'], ['salva', ' · chave salva na Mesa'], ['servidor', ' · chave do servidor'], ['redacao', ' · chave da redação'],
+    ['servico', ' · chave do serviço'], [null, ''], [undefined, ''], ['<b>outra</b>', '']]) {
+    const mesa = await abrirPerguntar(await abrir('piloto', 'reporter', {capacidades: true, status: {...conectado, origem_chave: origem}}));
+    assert.equal(mesa.$('codex-conta').textContent, `Conectado à API · Anthropic · claude-sonnet-5-5${fim}`, String(origem));
+    assert.ok(mesa.$('codex-conta').classList.contains('connected'));
+  }
+  // Sem chave utilizável a frase é a de sempre, e a origem (que nem deveria vir) não entra nela.
+  const sem = await abrirPerguntar(await abrir('local', 'admin', {status: {autenticado: false, provedor: 'anthropic', modelo: 'claude-sonnet-5-5', origem_chave: 'salva'}}));
+  assert.equal(sem.$('codex-conta').textContent, 'Chave de API ausente no servidor');
+  assert.ok(!sem.$('codex-conta').classList.contains('connected'));
+  const ingles = await abrirPerguntar(await abrir('local', 'admin', {idioma: 'en', status: {...conectado, origem_chave: 'salva'}}));
+  ingles.janela.I18N.aplicar(ingles.$('codex-conta').parentNode);
+  assert.equal(ingles.$('codex-conta').textContent, 'Connected to API · Anthropic · claude-sonnet-5-5 · key saved in the Mesa');
+  // Configurações, serviço hospedado: a redação sem chave própria sabe só que o serviço tem uma, sem o final dela.
+  const chaves = (origem, final) => ({...ESTADO, chaves: {anthropic: {configurada: true, origem, final}, openai: {configurada: false}}});
+  const doServico = await abrir('piloto', 'dono', {capacidades: true, ia: chaves('servico', null)});
+  assert.equal(doServico.$('ia-chave-estado').textContent, 'A redação não tem chave própria: as perguntas usam a chave do serviço.');
+  assert.ok(doServico.$('ia-remover').hidden, 'nada a remover: a chave não é da redação');
+  const propria = await abrir('piloto', 'dono', {capacidades: true, ia: chaves('redacao', 'ALFA')});
+  assert.equal(propria.$('ia-chave-estado').textContent, 'Chave salva · termina em ALFA');
+  assert.equal(propria.$('ia-remover').hidden, false, 'a chave própria da redação pode ser removida pela Mesa');
+  const doAmbiente = await abrir('local-contas', 'dono', {capacidades: true, ia: chaves('ambiente', 'QRST')});
+  assert.ok(doAmbiente.$('ia-remover').hidden, 'a do ambiente não se remove pela Mesa');
+});
+
 test('modo local: o botão Configurações existe, sem perfil, Sair nem abas; abre a página e fica com aria-pressed', async () => {
   const mesa = await abrir('local', 'admin');
   const botao = mesa.$('mesa-configuracoes');

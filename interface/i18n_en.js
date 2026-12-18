@@ -616,6 +616,7 @@ window.VLADO_I18N_EN = {
     "Salvando…": "Saving…",
     "Somente a administração pode alterar provedor e chave.": "Only administrators can change the provider and key.",
     "Nenhuma chave configurada.": "No key configured.",
+    "A redação não tem chave própria: as perguntas usam a chave do serviço.": "The newsroom has no key of its own: questions use the service’s key.",
 
     // Frente A: accounts (hosted mode)
     "Nome": "Name",
@@ -2934,6 +2935,11 @@ window.VLADO_I18N_EN = {
     ["^Página (\\d+) de (\\d+) · página citada\\. O trecho não foi localizado automaticamente; confira na imagem da página\\.$", "Page $1 of $2 · cited page. The excerpt was not found automatically; check it on the page image."],
     ["^Página (\\d+) de (\\d+) do PDF (.+)$", "Page $1 of $2 of PDF $3"],
     ["^Página do PDF (.+)$", "PDF page $1"],
+    ["^Conectado à API · (.+) · (.+) · chave do ambiente do servidor$", "Connected to API · $1 · $2 · key from the server environment"],
+    ["^Conectado à API · (.+) · (.+) · chave salva na Mesa$", "Connected to API · $1 · $2 · key saved in the Mesa"],
+    ["^Conectado à API · (.+) · (.+) · chave do servidor$", "Connected to API · $1 · $2 · the server’s key"],
+    ["^Conectado à API · (.+) · (.+) · chave da redação$", "Connected to API · $1 · $2 · the newsroom’s key"],
+    ["^Conectado à API · (.+) · (.+) · chave do serviço$", "Connected to API · $1 · $2 · the service’s key"],
     ["^Conectado à API · (.+) · (.+)$", "Connected to API · $1 · $2"],
     ["^Integração: (.+) · Provedor: (.+) · Modelo configurado: (.+)$", "Integration: $1 · Provider: $2 · Configured model: $3"],
     ["^(\\d+)/(\\d+) · (.+) · nova tentativa automática$", "$1/$2 · $3 · automatic retry"],

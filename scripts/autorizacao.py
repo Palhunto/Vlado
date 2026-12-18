@@ -634,6 +634,14 @@ def filtrar(root: Path, modo: str, principal: dict, operacao: str, resposta):
                    'origem': 'servico' if chave.get('configurada') else None}
                   for provedor, chave in (resposta.get('chaves') or {}).items() if isinstance(chave, dict)}
         return {**resposta, 'chaves': chaves}
+    if operacao == 'codex-status' and resposta.get('origem_chave') in ('ambiente', 'salva'):
+        # Como a instalação guarda a chave (no ambiente ou salva pela Mesa) é assunto do `ia-config`, que só o dono lê:
+        # aos outros papéis a linha da conexão diz só que a chave é do servidor (R1 da Coruja na rotulo-chave). No
+        # serviço hospedado o gerenciador já responde 'servico' a todos; aqui fica a segunda trava.
+        if modo == 'piloto':
+            return {**resposta, 'origem_chave': 'servico'}
+        if not ve_redacao(principal):
+            return {**resposta, 'origem_chave': 'servidor'}
     if principal.get('papel') == 'leitor' and operacao in ('codex-listar', 'codex-eventos'):
         # O leitor lê todas as conversas da apuração (sem ``dono``), então é aqui que a resposta dele é curada;
         # a do convidado, que só lê as próprias, já sai curada do gerenciador de conversas.

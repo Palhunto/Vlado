@@ -41,6 +41,11 @@ test('padrão do servidor em inglês traduz textos exatos, padrões e variáveis
   assert.equal(document.documentElement.lang, 'en');
   assert.equal(I18N.t('Enviar pergunta'), 'Send question');
   assert.equal(I18N.t('Conectado à API · Anthropic · claude-sonnet-5-5'), 'Connected to API · Anthropic · claude-sonnet-5-5');
+  // A origem da chave no fim da linha: cada uma com a sua frase, e nenhuma cai no padrão geral (que deixaria o fim em português).
+  for (const [pt, en] of [['chave do ambiente do servidor', 'key from the server environment'], ['chave salva na Mesa', 'key saved in the Mesa'],
+    ['chave do servidor', 'the server’s key'], ['chave da redação', 'the newsroom’s key'], ['chave do serviço', 'the service’s key']])
+    assert.equal(I18N.t(`Conectado à API · OpenAI · gpt-6.1-sol · ${pt}`), `Connected to API · OpenAI · gpt-6.1-sol · ${en}`);
+  assert.equal(I18N.t('A redação não tem chave própria: as perguntas usam a chave do serviço.'), 'The newsroom has no key of its own: questions use the service’s key.');
   assert.equal(I18N.t('Padrão: {m}', {m: 'gpt-6.1-sol'}), 'Default: gpt-6.1-sol');
   assert.equal(I18N.t('  Fonte pendente  '), '  Source pending  ');
   assert.equal(I18N.t('Texto que não está no dicionário'), 'Texto que não está no dicionário');

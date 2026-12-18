@@ -9,10 +9,11 @@ const falha = (codigo, erro, estado = 'proibido') => Object.assign(new Error(err
 const ESTADO = {provedor: 'anthropic', modelo_preferido: null, modelos_padrao: {anthropic: 'modelo-a', openai: 'modelo-o'},
   chaves: {anthropic: {configurada: true, origem: 'salva', final: '1234'}, openai: {configurada: false}}};
 
-async function abrir({exigeSenha = true, certa = 'senha-certa', modo = 'piloto'} = {}) {
+// `inicial`: a chave do provedor em uso como o ia-config a devolve; `semEla`: a mesma, depois de removida (no serviço hospedado fica a do serviço).
+async function abrir({exigeSenha = true, certa = 'senha-certa', modo = 'piloto', inicial = ESTADO.chaves.anthropic, semEla = {configurada: false}} = {}) {
   const pedidos = [];
   const mesa = criarMesa({modo, papel: 'admin', api: (operacao, dados) => {
-    if (operacao === 'ia-config') return ESTADO;
+    if (operacao === 'ia-config') return {...ESTADO, chaves: {...ESTADO.chaves, anthropic: inicial}};
     if (operacao === 'ia-config-salvar') {
       pedidos.push({...dados});
       if (exigeSenha) {
@@ -20,7 +21,7 @@ async function abrir({exigeSenha = true, certa = 'senha-certa', modo = 'piloto'}
         if (dados.senha !== certa) throw falha('senha_atual_incorreta', 'Senha incorreta.');
       }
       return {...ESTADO, provedor: dados.provedor, modelo_preferido: dados.modelo_preferido,
-        chaves: {...ESTADO.chaves, anthropic: dados.remover_chave ? {configurada: false} : {configurada: true, origem: 'salva', final: '9999'}}};
+        chaves: {...ESTADO.chaves, anthropic: dados.remover_chave ? semEla : {configurada: true, origem: 'salva', final: '9999'}}};
     }
     return {};
   }});
@@ -77,6 +78,22 @@ test('remover a chave salva pede a senha no diálogo destrutivo e reenvia remove
   assert.deepEqual(pedidos.map(p => [p.remover_chave, p.senha]), [[true, 'senha-certa']]);
   assert.equal(mesa.$('ia-config-mensagem').textContent, 'Chave removida.');
   assert.equal(mesa.$('ia-chave-estado').textContent, 'Nenhuma chave configurada.');
+});
+
+test('serviço hospedado: a chave própria da redação (origem redacao) tem o botão de remover, e sem ela fica a do serviço', async () => {
+  const {mesa, pedidos} = await abrir({inicial: {configurada: true, origem: 'redacao', final: 'ALFA'}, semEla: {configurada: true, origem: 'servico', final: null}});
+  assert.equal(mesa.$('ia-chave-estado').textContent, 'Chave salva · termina em ALFA');
+  assert.equal(mesa.$('ia-remover').hidden, false, 'antes o botão só aparecia com a origem salva, e a redação não tinha como remover a chave');
+  mesa.$('ia-remover').click(); await mesa.esperar(8);
+  assert.equal(dialogo(mesa).dataset.variante, 'destrutivo');
+  digitar(campo(mesa), 'senha-certa'); botoes(mesa)[1].click(); await mesa.esperar(8);
+  assert.deepEqual(pedidos.map(p => [p.remover_chave, p.senha, p.provedor, 'chave' in p]), [[true, 'senha-certa', 'anthropic', false]]);
+  assert.equal(mesa.$('ia-config-mensagem').textContent, 'Chave removida.');
+  assert.equal(mesa.$('ia-chave-estado').textContent, 'A redação não tem chave própria: as perguntas usam a chave do serviço.');
+  assert.ok(mesa.$('ia-remover').hidden, 'a chave do serviço não é da redação: nada a remover');
+  // A chave do serviço e a do ambiente nunca têm o botão.
+  for (const inicial of [{configurada: true, origem: 'servico', final: null}, {configurada: true, origem: 'ambiente', final: 'QRST'}, {configurada: false}])
+    assert.ok((await abrir({inicial})).mesa.$('ia-remover').hidden, JSON.stringify(inicial));
 });
 
 test('sem contas (o servidor não pede senha) o diálogo nem abre e a chave é salva direto', async () => {

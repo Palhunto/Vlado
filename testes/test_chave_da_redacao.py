@@ -236,6 +236,64 @@ class ServidorTest(cenario.DuasRedacoes):
         self.assertEqual((status, corpo['chaves'][self.provedor]), (200, {'configurada': True, 'origem': 'servico', 'final': None}))
         self.assertEqual([segredos.ler_chave(self.root, self.provedor, r) for r in (self.a, self.b)], [DO_SERVICO, DE_BETA])
 
+    def com_a_integracao_de_verdade(self):
+        """The class's manager answers `account/read` with a fixed account; here the real integration reads the keys."""
+        from inferencia_api import ServidorAPI
+        gerenciador = self.manager
+        antes = (gerenciador.factory, gerenciador.rpc)
+        gerenciador.factory, gerenciador.rpc = ServidorAPI, None
+
+        def voltar():
+            if gerenciador.rpc is not None:
+                gerenciador.rpc.close()
+            gerenciador.factory, gerenciador.rpc = antes
+        self.addCleanup(voltar)
+
+    def conexao(self, quem):
+        status, corpo, bruto = self.post(quem, 'codex-status', {})
+        self.assertEqual(status, 200, bruto[:200])
+        return (corpo['autenticado'], corpo['chave_propria'], corpo['origem_chave']), bruto.decode('utf-8')
+
+    def test_a_tela_de_perguntar_ve_a_chave_que_a_pergunta_usaria(self):
+        """The key pasted in the Mesa of the hosted service is the newsroom's own: `codex-status` used to look only at
+        the service's key and said there was none, while the questions ran and were charged."""
+        self.com_a_integracao_de_verdade()
+        self.assertEqual(self.conexao('dono')[0], (False, False, None))
+        self.assertEqual(self.salvar('dono', chave=DE_ALFA)[0], 200)
+        for quem in ('dono', 'editor', 'reporter', 'leitor', 'convidado'):  # everyone of the newsroom that has the key
+            with self.subTest(quem=quem):
+                estado, bruto = self.conexao(quem)
+                self.assertEqual(estado, (True, True, 'redacao'))
+                for parte in (DE_ALFA, 'ALFA'):  # presence and origin only: not even the last four characters
+                    self.assertNotIn(parte, bruto)
+        self.assertEqual(self.conexao('dono_b')[0], (False, False, None))  # the neighbour's key is not this newsroom's
+        segredos.salvar_chave(self.root, self.provedor, DO_SERVICO)  # the operator's doing
+        estado, bruto = self.conexao('dono_b')
+        self.assertEqual(estado, (True, False, 'servico'))
+        for parte in (DO_SERVICO, 'SERV', DE_ALFA, 'ALFA'):
+            self.assertNotIn(parte, bruto)
+        self.assertEqual(self.conexao('dono')[0], (True, True, 'redacao'))  # the own key goes on first
+        # How the operator keeps the key of the service is not told to a newsroom: 'servico', saved or from the environment.
+        segredos.remover_chave(self.root, self.provedor)
+        with patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'sk-sintetica-do-ambiente-000000000AMBI'}):
+            estado, bruto = self.conexao('dono_b')
+        self.assertEqual(estado, (True, False, 'servico'))
+        for parte in ('sk-sintetica-do-ambiente', 'AMBI', 'ambiente', 'salva'):
+            self.assertNotIn(parte, bruto)
+
+    def test_arquivo_das_chaves_das_redacoes_ilegivel_aparece_na_conexao_sem_caminho(self):
+        """The question of this newsroom would be refused: the screen says so, with the fixed sentence and no path."""
+        self.com_a_integracao_de_verdade()
+        segredos.salvar_chave(self.root, self.provedor, DO_SERVICO)
+        arquivo = segredos.caminho_das_redacoes(self.root)
+        arquivo.parent.mkdir(parents=True, exist_ok=True)
+        arquivo.write_text('{ilegível', encoding='utf-8')
+        status, corpo, bruto = self.post('dono', 'codex-status', {})
+        self.assertEqual((status, corpo.get('codigo')), (400, 'chave_redacao_ilegivel'), bruto[:300])
+        texto = bruto.decode('utf-8')
+        for parte in (str(self.root), self.root.name, arquivo.name, DO_SERVICO, 'SERV'):
+            self.assertNotIn(parte, texto)
+
     def test_provedor_e_modelo_do_servico_nao_mudam_pela_mesa(self):
         antes = resumo_inferencia(self.root)
         outro = next(p for p in segredos.CHAVES_AMBIENTE if p != self.provedor)

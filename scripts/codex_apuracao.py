@@ -842,6 +842,31 @@ class Conversas:
                 # The inference server says when the configured model is outside the list (CUS-03).
                 'recusa_modelo': account.get('recusa_modelo')}
 
+    def status_de(self, conta):
+        """`codex-status`, what the screen of ``conta`` shows: the key a question of this account would use (in piloto
+        its newsroom's own, pasted in the Mesa, before the service's), as ``_antes_de_executar`` reads it. Without the
+        newsroom the screen said there was no key while the questions ran and were charged.
+
+        ``origem_chave`` says where that key comes from and nothing of the key: 'redacao' (the newsroom's own),
+        'servico' (in piloto, the service's: how the operator keeps it is not told, as in ``ia-config``), 'ambiente' or
+        'salva' (elsewhere: the server's environment, or the key saved from the Mesa), None without a key or when the
+        origin cannot be read. Where there are accounts only the dono keeps 'ambiente' and 'salva': the gate hands
+        the other roles 'servidor' (``autorizacao.filtrar``)."""
+        estado = self.status(self._redacao_da_chave(conta))
+        origem = None
+        if estado['autenticado']:
+            if estado['chave_propria']:
+                origem = 'redacao'
+            elif self.chave_da_redacao:
+                origem = 'servico'
+            else:
+                import segredos
+                try:
+                    origem = segredos.origem_da_chave(self.root, estado['provedor'])
+                except (ValueError, OSError):  # a label only: the question itself reads the key again and says why
+                    origem = None
+        return {**estado, 'origem_chave': origem if origem in ('redacao', 'servico', 'ambiente', 'salva') else None}
+
     def _antes_de_executar(self, conta, convidado, ve_redacao=False):
         """Checks before a question or a retry spends anything: key, model, daily tokens and the month's
         quota of the person, of the newsroom and of the installation (CUS-01, CUS-03, accounts 8.5).
