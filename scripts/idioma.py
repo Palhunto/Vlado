@@ -11,7 +11,9 @@ A regra conta palavras funcionais (artigos, preposições, pronomes, conjunçõe
 fechadas. Ficam fora das listas as palavras que as duas línguas escrevem igual: "a", "as", "do", "no", "for", "me", "so",
 "era", "some", "num". Também não contam:
 
-- o que está entre aspas (retas, curvas ou angulares) e as linhas citadas com ">": é citação, no idioma do documento;
+- o que está entre aspas (retas, curvas ou angulares, duplas ou simples) e as linhas citadas com ">": é citação, no
+  idioma do documento. A aspa simples reta só abre fora de uma palavra e só fecha antes de outra, para o apóstrofo do
+  inglês ("company's") não virar aspa;
 - links, as marcas entre colchetes ([A001@v1], [fonte:...]) e as abreviaturas "e.g." e "i.e.";
 - nomes próprios: a palavra com maiúscula fora do começo da frase, e o "de", "da", "do", "dos", "das" ou "e" entre duas
   delas ("Secretaria de Obras e Logística", "Município de São Sintético").
@@ -20,9 +22,21 @@ Palavra com acento ou cedilha do português conta para o português. Um texto se
 minúsculas. Um idioma vence com pelo menos um mínimo de palavras e mais que o dobro das do outro; sem vencedor, o
 resultado é None, e quem chama não muda nada: a pergunta segue como antes.
 
+Na pergunta, na dúvida, português (R1 da Lince em 8f3c7c87). O jornalista que pergunta em português cola o trecho do
+documento em inglês, muitas vezes sem aspas, e as palavras do trecho venciam ("Explique o trecho: the company shall not
+be liable..."). A proporção não separa os dois casos: a pergunta em inglês com um termo português ("What did the audit
+find about the licitação?") tem a mesma. Separa o português à vista: uma palavra funcional do português fora das citações
+e dos nomes, que não seja conector de nome ("de", "da"... aparecem nos termos portugueses das perguntas em inglês, como
+"contrato de gestão"), ou um verbo de pedido ("explique", "traduza", "resuma"...). Com português à vista, a pergunta que
+o inglês venceria fica sem idioma, como antes do ramo do idioma: nenhuma linha de inglês nas etapas, e o MESA.md manda
+responder no idioma da pergunta. Ela não vira 'pt' porque o 'pt' liga a conferência do briefing em português, e essa
+recusaria a resposta que cita o documento em inglês sem aspas duplas.
+
 Limites conhecidos, nos testes: a regra é lexical. Uma pergunta curta e mista ("Qual o valor do contract signed by the
-Secretary?") fica sem idioma; um briefing em inglês que traz uma citação longa em português sem aspas pode ser lido como
-português se a citação tiver mais que o dobro das palavras funcionais do resto.
+Secretary?") fica sem idioma; uma pergunta em inglês com uma palavra funcional do português fora de nome ("para. 4",
+"nos. 12") também; alemão e holandês podem ser lidos como inglês ("was", "in" e "an" estão na lista do inglês); um
+briefing em inglês que traz uma citação longa em português sem aspas pode ser lido como português se a citação tiver mais
+que o dobro das palavras funcionais do resto.
 """
 from __future__ import annotations
 
@@ -50,13 +64,18 @@ which what who whom whose when where why how there their they them he she his he
 will would should could can may might must shall any all each every both such also only if then
 '''.split())
 CONECTORES = frozenset(('de', 'da', 'do', 'dos', 'das', 'e'))
+# Verbs a question in Portuguese asks with ("Explique o trecho: ..."): Portuguese in sight in the question (da_pergunta).
+PEDIDOS_PT = frozenset('explique resuma traduza liste mostre indique identifique aponte descreva verifique analise informe '
+                       'diga encontre calcule confira detalhe'.split())
 _ACENTO = re.compile(r'[ãõçáéíóúâêôà]')
 # Quotes first: a straight quote never spans lines (an odd one would swallow the text up to the next); the curly and the
-# angular ones open and close with different marks. The inside of a quote or of a mark never crosses another opening sign
-# of its kind, so an opening sign without its closing one costs only the stretch up to the next one and the check stays
-# linear. B1 of the Lince on 8f3c7c87: crossing them, 200,000 "[" (the delivery's cap) took about 4 minutes, with the
-# whole process stopped, since the re never lets go of the GIL. A nested quote of the same kind leaves the outer one.
-_ASPAS = re.compile(r'"[^"\n]*"|“[^”“]*”|«[^»«]*»')
+# angular ones open and close with different marks. A single quote stays in its line and its closing mark is never
+# followed by a letter, since both closing marks are also the English apostrophe ("company's", "company’s"); the straight
+# one opens only outside a word. The inside of a quote or of a mark never crosses another opening sign of its kind, so an
+# opening sign without its closing one costs only the stretch up to the next one and the check stays linear. B1 of the
+# Lince on 8f3c7c87: crossing them, 200,000 "[" (the delivery's cap) took about 4 minutes, with the whole process
+# stopped, since the re never lets go of the GIL. A nested quote of the same kind leaves the outer one.
+_ASPAS = re.compile(r'''"[^"\n]*"|“[^”“]*”|«[^»«]*»|(?<!\w)'[^'\n]*'(?!\w)|‘[^’‘\n]*’(?!\w)''')
 _FORA = re.compile(r'https?://\S+|www\.\S+|\[[^\]\[\n]*\]|\b(?:e\.g|i\.e)\.', re.I)
 _CITADA = re.compile(r'^[ \t]*>.*$', re.M)
 _PALAVRA = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
@@ -74,14 +93,13 @@ def sem_citacao(texto):
     return _CITADA.sub(' ', _FORA.sub(' ', _ASPAS.sub(' ', texto or '')))
 
 
-def contagem(texto):
-    """{'pt': n, 'en': n}: as palavras funcionais de cada idioma em ``texto``, pelas regras do módulo."""
+def _palavras(texto):
+    """As palavras de ``texto`` que podem contar, em minúsculas e na ordem: fora das citações e dos nomes."""
     texto = sem_citacao(texto)
     if not any(c.islower() for c in texto):
         texto = texto.lower()
     palavras = [(m.group(0), m.start(), m.end()) for m in _PALAVRA.finditer(texto)]
     maiuscula = [p[0][0].isupper() for p in palavras]
-    conta = {'pt': 0, 'en': 0}
     for i, (palavra, inicio, _) in enumerate(palavras):
         comeco = i == 0 or _COMECO.search(texto, palavras[i - 1][2], inicio) is not None
         if maiuscula[i] and not comeco:
@@ -90,11 +108,24 @@ def contagem(texto):
         if (minuscula in CONECTORES and not maiuscula[i] and 0 < i < len(palavras) - 1
                 and maiuscula[i - 1] and maiuscula[i + 1]):
             continue  # inside a name: "Secretaria de Obras"
-        if minuscula in PT or _ACENTO.search(minuscula):
+        yield minuscula
+
+
+def contagem(texto):
+    """{'pt': n, 'en': n}: as palavras funcionais de cada idioma em ``texto``, pelas regras do módulo."""
+    conta = {'pt': 0, 'en': 0}
+    for palavra in _palavras(texto):
+        if palavra in PT or _ACENTO.search(palavra):
             conta['pt'] += 1
-        elif minuscula in EN:
+        elif palavra in EN:
             conta['en'] += 1
     return conta
+
+
+def portugues_a_vista(texto):
+    """Se ``texto`` tem, fora das citações e dos nomes, uma palavra funcional do português que não é conector de nome
+    ("de", "da"...: aparecem nos termos portugueses das perguntas em inglês) ou um verbo de pedido ("explique")."""
+    return any((palavra in PT and palavra not in CONECTORES) or palavra in PEDIDOS_PT for palavra in _palavras(texto))
 
 
 def vencedor(conta, minimo):
@@ -108,8 +139,12 @@ def vencedor(conta, minimo):
 
 
 def da_pergunta(texto):
-    """O idioma da pergunta, 'pt' ou 'en', ou None quando não está claro."""
-    return vencedor(contagem(texto), MINIMO_PERGUNTA)
+    """O idioma da pergunta, 'pt' ou 'en', ou None quando não está claro. Na dúvida, português: o inglês que vence com
+    português à vista (a pergunta em português com um trecho em inglês sem aspas) deixa a pergunta sem idioma."""
+    resultado = vencedor(contagem(texto), MINIMO_PERGUNTA)
+    if resultado == 'en' and portugues_a_vista(texto):
+        return None
+    return resultado
 
 
 def do_registro(registro):

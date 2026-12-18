@@ -31,6 +31,21 @@ PERGUNTA_F1 = 'How much did the synthetic agency spend on the bridge program in 
 PERGUNTA_G1 = 'When was the first contract awarded for the synthetic bridge construction, and to which company?'
 PERGUNTA_PT_COM_CITACAO = ('O que o relatório diz sobre "the first contract was awarded to the lowest bidder in the spring" e '
                            'quem assinou?')
+# R1 of the Lince on 8f3c7c87: a journalist asking in Portuguese pastes the English passage of a document, often without
+# double quotes. The first two are hers; the others have the same shape, with synthetic content.
+PERGUNTAS_PT_COM_TRECHO_EM_INGLES = {
+    'Explique o trecho: the company shall not be liable for any damages under this agreement': None,
+    "O que significa 'material weakness in the internal control over the financial reporting of the company' no "
+    'relatorio?': 'pt',
+    'O relatório diz que the agency did not document any of the payments that were made to its vendors in the third '
+    'quarter of the year. Isso aparece nos contratos?': None,
+    'Traduza e resuma: in no event shall the contractor be liable to the agency for any indirect or consequential '
+    'damages': None,
+    'Quem assinou o memorando que diz the project is behind schedule and the costs have doubled since the contract was '
+    'signed?': None,
+    'O auditor escreveu: ‘the agency was not able to support the amounts that it reported to the board’. Isso foi '
+    'corrigido depois?': 'pt',
+}
 BRIEFING_PT = ('Resposta sintética.\n[A001@v1] A fonte sintética declara o valor 123, que é o valor registrado no documento '
                'da apuração, segundo o que consta nos autos e sem outra fonte que o contradiga. [fonte:{ref}]\n\n'
                '## Outros achados sustentados\n\n- A002 v1: a fonte sintética traz uma marcação de script, como já foi dito '
@@ -78,6 +93,35 @@ class DetectorTest(unittest.TestCase):
         for pergunta in ('Qual o valor do contract signed by the Secretary?', '', '2019?', 'Contrato 12/2021'):
             self.assertIsNone(idioma.da_pergunta(pergunta), pergunta)
 
+    def test_pergunta_em_portugues_com_trecho_em_ingles_sem_aspas_duplas_nunca_e_ingles(self):
+        for pergunta, esperado in PERGUNTAS_PT_COM_TRECHO_EM_INGLES.items():
+            self.assertEqual(idioma.da_pergunta(pergunta), esperado, (pergunta, idioma.contagem(pergunta)))
+            if esperado is None:
+                # The passage's words win the count, by far; the Portuguese in sight is what keeps it from English.
+                self.assertEqual(idioma.vencedor(idioma.contagem(pergunta), idioma.MINIMO_PERGUNTA), 'en', pergunta)
+                self.assertTrue(idioma.portugues_a_vista(pergunta), pergunta)
+
+    def test_pergunta_em_ingles_com_termo_portugues_ou_apostrofo_segue_em_ingles(self):
+        # A Portuguese term inside an English question has a name connector or an accent, never Portuguese in sight.
+        for pergunta in ('What did the audit find about the licitação for the bridge?',
+                         'What is the value of the contrato de gestão signed in 2020?',
+                         "What does the report say about the company's 'emergency' contracts?",
+                         "Who signed the agency's contract, and when was it approved by the board?",
+                         "Did the agencies' auditors flag the 'material weakness' before 2021?"):
+            self.assertEqual(idioma.da_pergunta(pergunta), 'en', (pergunta, idioma.contagem(pergunta)))
+
+    def test_limites_conhecidos_da_regra_da_duvida(self):
+        # A word Portuguese also writes, outside a name, leaves an English question without language, as before the branch.
+        self.assertIsNone(idioma.da_pergunta('What does para. 4 of the agreement say?'))
+        # German and Dutch can be read as English ("was", "in" and "an" are in its list).
+        self.assertEqual(idioma.da_pergunta('Was steht in dem Vertrag?'), 'en')
+
+    def test_aspas_simples_sao_citacao_e_o_apostrofo_nao(self):
+        self.assertEqual(idioma.sem_citacao("Ele disse 'the contract was void' e ‘the bid was late’ ontem.").split(),
+                         ['Ele', 'disse', 'e', 'ontem.'])
+        for texto in ("the company's report and the agencies' reports", 'the company’s report', "rock 'n roll"):
+            self.assertEqual(idioma.sem_citacao(texto), texto)
+
     def test_texto_so_em_maiusculas_e_lido_em_minusculas(self):
         self.assertEqual(idioma.da_pergunta('WHEN WAS THE FIRST CONTRACT AWARDED?'), 'en')
         self.assertEqual(idioma.da_pergunta('QUEM ASSINOU O CONTRATO DA OBRA?'), 'pt')
@@ -115,6 +159,15 @@ class ConferenciaDaRespostaTest(unittest.TestCase):
         self.assertEqual(idioma.conferir_resposta(texto, 'en')['problemas'], [])
         citada = f'The report says:\n> {citacao[1:-1]}\nThe audit agrees with it.'
         self.assertEqual(idioma.conferir_resposta(citada, 'en')['problemas'], [])
+
+    def test_trecho_em_ingles_entre_aspas_simples_nao_recusa_o_briefing_em_portugues(self):
+        # Part of R3 of the Lince: the passage between single quotes is a quote, as the double-quoted one already was.
+        trecho = ('the agency was not able to support any of the amounts that it reported to the board, and the auditors '
+                  'could not verify the payments that were made to the vendors in the year')
+        for aspas in ("'{}'", '‘{}’'):
+            texto = f'O relatório da auditoria afirma que {aspas.format(trecho)}, e o contrato confirma. [A001@v1]'
+            resultado = idioma.conferir_resposta(texto, 'pt')
+            self.assertEqual(resultado['problemas'], [], resultado['contagem'])
 
     def test_briefing_curto_demais_nao_decide(self):
         resultado = idioma.conferir_resposta('Os documentos não trazem a data do contrato.', 'en')
@@ -352,6 +405,24 @@ class PerguntaEmPortuguesTest(unittest.TestCase):
         ctx = self.manager.contexts[self.identifier]
         self.assertEqual(ctx['meta']['instrucoes']['modo'], 'mesa')
         self.assertEqual(ler_json(ctx['run'] / 'registro.json')['idioma_da_pergunta'], 'pt')
+        turnos = [p['input'][0]['text'] for m, p in self.manager.rpc.calls if m == 'turn/start']
+        self.assertTrue(turnos)
+        self.assertFalse(any('Idioma da resposta' in t for t in turnos))
+
+
+class PerguntaEmPortuguesComTrechoEmInglesTest(unittest.TestCase):
+    """R1 da Lince: a pergunta em português com um trecho em inglês sem aspas fica sem idioma, como antes do ramo do
+    idioma, e nenhum turno pede a resposta em inglês."""
+
+    start = fixture.CodexIntegrationTest.start
+
+    def setUp(self):
+        raiz_na_mesa(self)
+        self.identifier = self.start(pergunta=next(iter(PERGUNTAS_PT_COM_TRECHO_EM_INGLES)))
+
+    def test_sem_idioma_e_sem_a_linha_do_ingles(self):
+        ctx = self.manager.contexts[self.identifier]
+        self.assertIsNone(ler_json(ctx['run'] / 'registro.json')['idioma_da_pergunta'])
         turnos = [p['input'][0]['text'] for m, p in self.manager.rpc.calls if m == 'turn/start']
         self.assertTrue(turnos)
         self.assertFalse(any('Idioma da resposta' in t for t in turnos))

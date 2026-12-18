@@ -18,6 +18,9 @@ TETO_DA_ENTREGA = 200000  # fluxo_codex.texto
 FORMAS = {
     'colchete': '[', 'aspa curva': '“', 'aspa angular': '«', 'marca sem fecho': '[A001 ', 'aspa curva e termo': '“termo ',
     'aspa angular e termo': '«termo ', 'aspa reta': '"', 'linha citada': '> x\n', 'sinais misturados': '[“«',
+    # The single quotes (R1 of the Lince): the straight one is also the English apostrophe.
+    'aspa simples': "'", 'aspa simples curva': '‘', 'aspa simples e termo': "'termo ", 'aspa simples curva e termo': '‘termo ',
+    'apóstrofo': "company's ", 'apóstrofo curvo': 'company’s ', 'simples misturadas': "'‘[",
 }
 
 
