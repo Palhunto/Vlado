@@ -101,12 +101,13 @@ class RotasDaApuracaoEmCadastroTest(Base):
 
             # What needs the manifest says why, instead of the internal failure; nothing is fetched.
             for operacao, dados in (('fontes-web-capturar', {'caso': caso, 'url': 'https://example.org/pagina'}),
+                                    ('fontes-web-sites', {'caso': caso, 'acao': 'adicionar', 'dominio': 'example.com', 'apelido': 'Outro', 'anterior_versao': 1}),
                                     ('preparar-pdfs', {'caso': caso})):
                 with self.subTest(operacao=operacao):
                     status, corpo = self.pedir(operacao, dados)
                     self.assertEqual(status, 400, corpo)
                     self.assertTrue(corpo['erro'].startswith(EM_CRIACAO), corpo)
-                    self.assertNotEqual(corpo['codigo'], 'falha_interna')
+                    self.assertEqual(corpo['codigo'], 'apuracao_em_cadastro', corpo)   # a tela traduz pelo código; sem ele cairia no texto genérico
             self.assertFalse(pasta.exists(), 'nenhuma leitura criou a pasta da apuração (com algo dentro, a publicação recusaria o lote)')
             bloqueio.soltar.set()
             esperar(lambda: not fila_extracao.pendentes(self.root, caso), 60, 'o lote não foi publicado')
@@ -139,7 +140,7 @@ class RotasDaApuracaoEmCadastroTest(Base):
             status, corpo = self.pedir('cadastrar', {'caso': caso, **segundo})
             self.assertEqual(status, 400, corpo)
             self.assertTrue(corpo['erro'].startswith(EM_CRIACAO), corpo)
-            self.assertNotIn(corpo['codigo'], ('caso_inexistente', 'falha_interna'))
+            self.assertEqual(corpo['codigo'], 'apuracao_em_cadastro', corpo)   # por este código o envio.js para as partes seguintes (e a tela traduz a frase)
             self.assertFalse((self.root / 'casos' / caso).exists(), 'o segundo envio não cria a pasta da apuração')
             self.assertEqual(len(fila_extracao.pendentes(self.root, caso)), 1, 'o segundo envio não entra na fila')
             bloqueio.soltar.set()

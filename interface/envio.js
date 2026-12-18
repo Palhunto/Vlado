@@ -312,13 +312,17 @@
             && ['caso_inexistente', 'caso_indisponivel'].includes(falha.codigo);
           // N3: o primeiro lote de uma apuração nova foi aceito e depois falhou na fila; a tela já passou à apuração, e o reenvio ao caso responde "inexistente".
           const casoPerdido = !cancelou && !escopo.novo && falha.codigo === 'caso_inexistente';
+          // A apuração cujo primeiro envio ainda está sendo lido (EmCadastro; código `apuracao_em_cadastro`, erros.py): cada parte seguinte seria recusada igual. Para como nos
+          // casos acima, e a frase do servidor, que já diz o que fazer, vai à linha de cada arquivo (a deste lote e as dos lotes que não saíram).
+          const emCadastro = !cancelou && falha.codigo === 'apuracao_em_cadastro';
           const parada = incerto ? t('Não sabemos se a apuração foi criada: a resposta do servidor não chegou. Confira a apuração na Visão geral antes de enviar de novo.')
             : semApuracao ? t('A apuração nova não foi criada: o primeiro envio não terminou. Envie de novo.')
-            : casoPerdido ? t('Esta apuração não chegou a ser criada: o primeiro envio falhou. Recomece a Nova apuração.') : '';
+            : casoPerdido ? t('Esta apuração não chegou a ser criada: o primeiro envio falhou. Recomece a Nova apuração.')
+            : emCadastro ? falha.message : '';
           for (const linha of linhas) { linha.estado = cancelou ? 'cancelado' : 'nao-enviado'; linha.motivo = cancelou ? '' : parada || falha.message; }
           ui.desenhar();
           if (cancelou) { ctx.cancelado = true; break; }
-          if (incerto || semApuracao || casoPerdido) {
+          if (incerto || semApuracao || casoPerdido || emCadastro) {
             resultado.erro = falha; if (incerto) { resultado.incerto = true; resultado.aviso_incerto = parada; }
             for (const resto of lotes.slice(lotes.indexOf(linhas) + 1).flat()) { resto.estado = 'nao-enviado'; resto.motivo = parada; }
             ui.desenhar(); break;

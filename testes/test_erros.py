@@ -141,5 +141,17 @@ class CodigosDaExportacaoTest(unittest.TestCase):
                 self.assertEqual(erros.codigo_de(mensagem), esperado)
 
 
+class CodigoDaApuracaoEmCadastroTest(unittest.TestCase):
+    def test_a_apuracao_ainda_sendo_criada_tem_codigo_e_traducao(self):
+        from cadastrar_documentos import EmCadastro  # a frase do servidor, lida do próprio módulo para não se desencontrar
+        mensagem = str(EmCadastro({'lote': '0' * 32}))
+        self.assertEqual(erros.codigo_de(mensagem, EmCadastro({})), ('apuracao_em_cadastro', {}))
+        # não se confunde com a apuração que não existe, que tem o código e a tradução dela
+        self.assertEqual(erros.codigo_de('Apuração não encontrada.'), ('apuracao_inexistente', {}))
+        traducoes = (Path(__file__).resolve().parents[1] / 'interface' / 'i18n_en.js').read_text(encoding='utf-8')
+        for codigo in ('apuracao_em_cadastro', 'apuracao_inexistente'):
+            self.assertRegex(traducoes, rf'(?m)^    {codigo}: "', codigo)
+
+
 if __name__ == '__main__':
     unittest.main()
