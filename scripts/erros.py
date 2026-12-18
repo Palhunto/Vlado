@@ -50,6 +50,8 @@ PADROES: tuple[tuple[str, str], ...] = (
     ('cursor_posterior', r'^Cursor posterior ao histórico'),
     ('caso_invalido', r'^Identificador de caso inv[aá]lido'),
     ('apuracao_inexistente', r'^Apuração não encontrada'),
+    # A new case whose first batch is still being read (cadastrar_documentos.EmCadastro): the reads that need the manifest say so, and the screen translates by the code.
+    ('apuracao_em_cadastro', r'^Esta apuração ainda está sendo criada'),
     ('chave_formato_invalido', r'^Chave de API em formato inválido'),
     ('revisao_ia_mudou', r'^A revisão da IA mudou'),
     ('marcacao_alterada', r'^A marcação foi alterada em outra janela'),

@@ -489,34 +489,6 @@ test('N3: depois de o primeiro lote falhar, o reenvio ao caso responde "inexiste
   assert.equal(final.recebidos, 0); assert.ok(final.erro);
 });
 
-test('N2: um 500 no pedido do primeiro lote de apuração nova também é incerto (como rede, 502 e 504): para os lotes seguintes e avisa', async () => {
-  for (const status of [500, 504]) {
-    const mesa = abrir();
-    const promessa = mesa.janela.Envio.enviar({escopo: {novo: true, titulo: 'T'}, arquivos: [arquivo('a.pdf', 40 * MB), arquivo('b.pdf', 40 * MB)], alvo: mesa.$('alvo')});
-    await livre(mesa);
-    mesa.pedidos[0].responder(status, {});
-    const final = await promessa;
-    assert.equal(mesa.pedidos.length, 1, `${status}: nenhum lote seguinte`); assert.equal(final.incerto, true, String(status)); assert.equal(final.aviso_incerto, AVISO_INCERTO);
-  }
-  const claro = abrir();   // 400 e 503 seguem sendo recusa clara
-  const envio = claro.janela.Envio.enviar({escopo: {novo: true, titulo: 'T'}, arquivos: [arquivo('a.pdf', 40 * MB), arquivo('b.pdf', 40 * MB)], alvo: claro.$('alvo')});
-  await livre(claro); claro.pedidos[0].responder(400, {estado: 'erro', erro: 'Informe o título do novo caso.'});
-  await livre(claro); await livre(claro);
-  assert.equal(claro.pedidos.length, 2); claro.pedidos[1].responder(400, {estado: 'erro', erro: 'Informe o título do novo caso.'});
-  assert.notEqual((await envio).incerto, true);
-});
-
-test('N3: depois de o primeiro lote falhar, o reenvio ao caso responde "inexistente" e a pessoa lê "recomece a Nova apuração", sem enviar os outros lotes', async () => {
-  const mesa = abrir();
-  const promessa = mesa.janela.Envio.enviar({escopo: {novo: false, caso: 'apuracao_perdida'}, arquivos: [arquivo('a.pdf', 40 * MB), arquivo('b.pdf', 40 * MB), arquivo('c.pdf', 40 * MB)], alvo: mesa.$('alvo')});
-  await livre(mesa);
-  mesa.pedidos[0].responder(400, {estado: 'erro', codigo: 'caso_inexistente', erro: 'Caso inexistente; não cadastrar em outro caso automaticamente.'});
-  const final = await promessa;
-  assert.equal(mesa.pedidos.length, 1, 'os outros lotes não são enviados');
-  for (const linha of linhas(mesa)) assert.match(resultado(linha), /Esta apuração não chegou a ser criada: o primeiro envio falhou\. Recomece a Nova apuração\./);
-  assert.equal(final.recebidos, 0); assert.ok(final.erro);
-});
-
 test('R1 da Coruja em 5b84ae71: com o primeiro lote ainda na leitura, o reenvio ao caso diz que a apuração está sendo criada, nunca «recomece a Nova apuração»', async () => {
   const EM_CADASTRO = 'Esta apuração ainda está sendo criada: os arquivos do primeiro envio estão sendo lidos. Tente de novo quando a leitura terminar.';
   for (const codigo of ['erro', 'apuracao_em_cadastro']) {   // o código de hoje em erros.py e o que a Lume dá à frase
@@ -531,6 +503,55 @@ test('R1 da Coruja em 5b84ae71: com o primeiro lote ainda na leitura, o reenvio 
     }
     assert.equal(final.recebidos, 0); assert.ok(final.erro);
   }
+});
+
+// O Trilho (cab652a3) fez o segundo envio a uma apuração em leitura responder com a frase de EmCadastro; com o código `apuracao_em_cadastro` (erros.py) o envio PARA nela, como no caso
+// inexistente: cada parte seguinte seria recusada igual (um pedido, uma linha de recusa, para cada parte).
+const EM_CADASTRO = 'Esta apuração ainda está sendo criada: os arquivos do primeiro envio estão sendo lidos. Tente de novo quando a leitura terminar.';
+const EM_CADASTRO_EN = 'This investigation is still being created: the files of the first upload are being read. Try again when the reading finishes.';
+
+test('com várias partes, a recusa «ainda está sendo criada» para o envio: as partes seguintes não saem e todo arquivo diz o que fazer', async () => {
+  const mesa = abrir();
+  const promessa = mesa.janela.Envio.enviar({escopo: {novo: false, caso: 'apuracao_em_leitura'}, arquivos: [arquivo('a.pdf', 40 * MB), arquivo('b.pdf', 40 * MB), arquivo('c.pdf', 40 * MB)], alvo: mesa.$('alvo')});
+  await livre(mesa);
+  mesa.pedidos[0].responder(400, {estado: 'erro', codigo: 'apuracao_em_cadastro', erro: EM_CADASTRO});
+  await livre(mesa); await livre(mesa); await livre(mesa);
+  assert.equal(mesa.pedidos.length, 1, 'as outras partes não são enviadas');
+  const final = await promessa;
+  const todas = [...linhas(mesa)];
+  assert.equal(todas.length, 3);
+  for (const linha of todas) {
+    assert.equal(resultado(linha), EM_CADASTRO, 'a linha traz a frase do servidor, a deste lote e as dos que não saíram');
+    assert.equal(linha.dataset.estado, 'nao-enviado');
+    assert.equal(linha.querySelector('.envio-resultado').dataset.tom, 'erro', 'a linha é de erro: o arquivo não foi cadastrado');
+  }
+  assert.equal(final.recebidos, 0); assert.equal(final.pendentes, 3); assert.ok(final.erro, 'o resultado traz o erro');
+  assert.equal(final.incerto, undefined, 'não é a incerteza de rede: a apuração existe e está sendo lida');
+});
+
+test('só essa recusa para o envio: um 400 de outro código com várias partes segue enviando e recusando cada parte', async () => {
+  const mesa = abrir();
+  const promessa = mesa.janela.Envio.enviar({escopo: {novo: false, caso: 'apuracao_existente'}, arquivos: [arquivo('a.pdf', 40 * MB), arquivo('b.pdf', 40 * MB), arquivo('c.pdf', 40 * MB)], alvo: mesa.$('alvo')});
+  await livre(mesa);
+  for (let i = 0; i < 3; i++) {
+    assert.equal(mesa.pedidos.length, i + 1, `a parte ${i + 1} saiu`);
+    mesa.pedidos[i].responder(400, {estado: 'erro', codigo: 'limite_de_documentos', erro: 'O limite de documentos da apuração foi atingido.'});
+    await livre(mesa); await livre(mesa);
+  }
+  const final = await promessa;
+  assert.equal(mesa.pedidos.length, 3, 'as três partes foram enviadas');
+  assert.equal(final.recebidos, 0); assert.ok(final.erro);
+});
+
+test('em inglês, a recusa «ainda está sendo criada» também para o envio, com a frase em inglês em cada arquivo', async () => {
+  const mesa = abrir({idioma: 'en'});
+  const promessa = mesa.janela.Envio.enviar({escopo: {novo: false, caso: 'apuracao_em_leitura'}, arquivos: [arquivo('a.pdf', 40 * MB), arquivo('b.pdf', 40 * MB)], alvo: mesa.$('alvo')});
+  await livre(mesa);
+  mesa.pedidos[0].responder(400, {estado: 'erro', codigo: 'apuracao_em_cadastro', erro: EM_CADASTRO});
+  await livre(mesa); await livre(mesa); await livre(mesa);
+  assert.equal(mesa.pedidos.length, 1, 'a segunda parte não é enviada');
+  await promessa;
+  for (const linha of linhas(mesa)) assert.equal(resultado(linha), EM_CADASTRO_EN);
 });
 
 test('Envio.disponivel não guarda uma consulta FALHA a /api/integracao: a falha vale só para aquele envio, e a próxima consulta tenta de novo (só a resposta boa fica guardada)', async () => {

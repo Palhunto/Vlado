@@ -309,10 +309,13 @@
     if(!caseData){target.append(element('h3','Escolha sua próxima história.'),element('p','Selecione uma apuração no topo da mesa para retomar seu trabalho.'));return;}
     const info=element('div'),next=element('div',undefined,'mesa-resume-next');
     info.append(element('p','APURAÇÃO SELECIONADA','eyebrow'),element('h3',caseData.titulo));
-    const counts=[inventory?Leitura.quantidade(inventory.total_documentos,'documento'):'Documentos aguardando conferência',Leitura.quantidade(caseData.rodadas.length,'análise')];
+    // O primeiro lote ainda na leitura (estado em_cadastro): sem documentos cadastrados nem análises ainda, e «0 documentos» pareceria um fato; a próxima ação é esperar o recibo.
+    const lendo=inventory?.estado==='em_cadastro';
+    const counts=lendo?['Primeiro envio em leitura']:[inventory?Leitura.quantidade(inventory.total_documentos,'documento'):'Documentos aguardando conferência',Leitura.quantidade(caseData.rodadas.length,'análise')];
     info.append(element('p',counts.join(' · '),'small'));
-    next.append(element('p','SUA PRÓXIMA AÇÃO','eyebrow'),element('p',caseData.rodadas.length?'Retome a conversa e confira as fontes antes de avançar.':'Confira o recebimento dos documentos e faça sua primeira pergunta.'));
-    const button=element('button','Retomar trabalho →');button.type='button';button.addEventListener('click',()=>$('inicio-retomar').click());next.append(button);target.append(info,next);
+    next.append(element('p','SUA PRÓXIMA AÇÃO','eyebrow'),element('p',lendo?'Aguarde a leitura do primeiro envio: o recibo aparece em Documentos, e então você pode perguntar à IA.':caseData.rodadas.length?'Retome a conversa e confira as fontes antes de avançar.':'Confira o recebimento dos documentos e faça sua primeira pergunta.'));
+    // O botão acompanha a próxima ação: com o primeiro envio em leitura leva à Documentos, onde cada arquivo aparece sendo lido; sem isso retoma a conversa, como sempre.
+    const button=element('button',lendo?'Acompanhar a leitura →':'Retomar trabalho →');button.type='button';button.addEventListener('click',()=>lendo?showArea('documentos'):$('inicio-retomar').click());next.append(button);target.append(info,next);
     // Resume summary (continuidade.js): done and pending items, each linked to its area. Admin only.
     // Shown only when /api/integracao announces `continuidade_resumo` (Continuidade.disponivel).
     if(window.Continuidade?.disponivel&&window.Sessao.pode('continuidade-resumo')){

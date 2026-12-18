@@ -703,7 +703,11 @@ window.Continuidade = (() => {
   // O valor da análise depois da data ("· R$ 1,32"): só quando o servidor tem o valor gravado; nunca "R$ 0,00" por falta de dado
   const valorDe = item => (item && window.Custo ? window.Custo.valor(item.custo_brl, item.abaixo_de_um_centavo) : '');
   const comValor = (texto, item) => { const v = valorDe(item); return v ? `${texto} · ${window.Custo.comMarca(v, item.inclui_estimativa)}` : texto; };   // P94: com estimativa, a marca vem junto
+  // A apuração nova com o primeiro lote ainda na leitura: o servidor diz `estado: em_cadastro` e a pendência `cadastro` em leitura. Ainda não há o que contar: «0 documentos cadastrados» com «Nada
+  // pendente nesta apuração.» pareceria um fato, quando o primeiro envio está sendo lido (campanha de testes reais, 18/12). Os dois sinais valem; a apuração publicada não os traz.
+  const emLeitura = dados => dados.estado === 'em_cadastro' || (dados.pendencias || []).some(p => p.tipo === 'cadastro' && p.motivo === 'em_leitura');
   function concluidos(dados) {
+    if (emLeitura(dados)) return [];
     const itens = [Leitura.quantidade(dados.documentos.cadastrados, 'documento cadastrado', 'documentos cadastrados')];
     const r = dados.rodada;
     // uma revisão final publicada fora da Mesa (rodada do agente de chat) encerra a análise sem etapas aceitas: diz de onde veio, em vez de «concluída até a etapa …»
@@ -715,6 +719,7 @@ window.Continuidade = (() => {
   }
   function pendentes(dados) {
     const itens = [];
+    if (emLeitura(dados)) itens.push(ligacao(t('Primeiro envio em leitura: acompanhe em Documentos'), (dados.pendencias || []).find(p => p.tipo === 'cadastro')?.area || 'documentos'));
     for (const d of dados.documentos.pendentes) itens.push(ligacao(t(MOTIVOS[d.motivo] || 'Documento com limitação: {nome}', {nome: d.nome}), 'documentos'));
     const r = dados.rodada;
     // a síntese da Mesa saiu (revisão publicada), mas a etapa não foi registrada nem a rodada fechada: a pendência é registrar, não refazer. Só vale para a síntese:
@@ -737,6 +742,7 @@ window.Continuidade = (() => {
     const feito = element('div', undefined, 'mesa-resume-done'), falta = element('div', undefined, 'mesa-resume-pending');
     const listaFeito = element('ul', undefined, 'mesa-resume-list');
     for (const texto of concluidos(dados)) listaFeito.append(element('li', texto));
+    if (!listaFeito.children.length) listaFeito.append(element('li', t('Nada concluído ainda.')));
     const itens = pendentes(dados), listaFalta = element('ul', undefined, 'mesa-resume-list');
     if (itens.length) listaFalta.append(...itens); else listaFalta.append(element('li', 'Nada pendente nesta apuração.'));
     feito.append(element('p', 'CONCLUÍDO', 'eyebrow'), listaFeito);
