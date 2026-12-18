@@ -529,8 +529,7 @@ class PapeisTest(Http):
         adds nothing to the round's count. A new question of the conversation starts the count again. The guest's screen
         reads the same answer in the conversation (retomada_sem_cota), to show again the notice that the retry counts."""
         def cair_e_voltar(mesa):  # the process dies at the first turn, and the Mesa comes back in the same folder
-            # The turn a restart cut stays in the conversation until the next question's first stage begins, and the
-            # fake numbers its turns from 1 in each Mesa: the turn this Mesa started is the one of a stage it began.
+            # The fake numbers its turns from 1 in each Mesa: the turn this Mesa started is the one of a stage it began.
             esperar_primeiro_turno(mesa, conversa, pronto=lambda ctx: ctx.get('turn_done') and ctx['meta'].get('turn_id'))
             mesa.contexts[conversa]['busy'] = False  # test_retomada_codex.travar_como_queda
             aguardar_threads(mesa)
