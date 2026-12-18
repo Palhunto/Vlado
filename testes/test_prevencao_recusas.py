@@ -3,6 +3,9 @@
 As recusas novas funcionaram, e o modelo se corrigia, mas cada recusa custa uma chamada no fim da pergunta, a mais cara.
 I. O MESA.md 1.7.0 diz ao modelo o que o código já conferia, para ele acertar na primeira entrega. Cada frase nova fica
 presa aqui à constante do código que ela anuncia, para as duas não se separarem. Nenhuma conferência muda.
+II. Recusas mais instrutivas, sem token na pergunta que não erra: a evidência no primeiro nível da revisão ouve para onde
+vai (R2-F), a evidência com outro nome no item ou em correcao é recusada com frase fixa (R1 da Coruja sobre c7e43ab8) e a
+referência fora da forma em ler ouve o que é uma referência. Os testes de fluxo delas estão em test_fluxo_codex.
 """
 import json
 import re
@@ -72,6 +75,43 @@ class MesaVersao170Test(unittest.TestCase):
                 self.assertNotIn(frase, replica[nome])
         self.assertIn('"suporte":"...","motivo":"..."}. A redação nova recebe revisão própria, e o suporte anterior',
                       replica['formato:revisao'])
+
+
+
+class RecusasSemTokenTest(unittest.TestCase):
+    DESTINO = (' Evidência nova vai em evidencias_adicionais, dentro do item de cada achado em revisoes, nunca no primeiro '
+               'nível.')
+
+    def test_campo_de_evidencia_e_qualquer_nome_com_evidenc(self):
+        for nome in ('evidencias', 'Evidencias', 'EVIDENCIA', 'novas_evidencias', 'evidencia_adicional', 'evidências',
+                     'Evidências_novas', 'additional_evidence'):
+            self.assertTrue(fluxo_codex.campo_de_evidencia(nome), nome)
+        for nome in ('referencia', 'trecho', 'evidente', 3, None):
+            self.assertFalse(fluxo_codex.campo_de_evidencia(nome), nome)
+
+    def test_outra_evidencia_so_com_conteudo_e_fora_do_aceito(self):
+        self.assertFalse(fluxo_codex.outra_evidencia({'evidencias_adicionais': [{}]}, ('evidencias_adicionais',)))
+        self.assertTrue(fluxo_codex.outra_evidencia({'evidencias': [{}]}, ('evidencias_adicionais',)))
+        self.assertTrue(fluxo_codex.outra_evidencia({'evidencias_adicionais': [{}]}))  # in correcao, no name is taken
+        for vazio in ([], {}, '', None, 0):
+            self.assertFalse(fluxo_codex.outra_evidencia({'evidencias': vazio, 'motivo': 'texto'}), vazio)
+
+    def test_destino_so_na_revisao_e_so_com_campo_de_evidencia(self):
+        revisao, geracao = {'texto', 'revisoes'}, {'texto', 'achados'}
+        recusa = fluxo_codex.campos_nao_autorizados
+        self.assertEqual(recusa({'evidencias_adicionais'}, revisao, 'revisao'),
+                         'Campos não autorizados na entrega estruturada: evidencias_adicionais.' + self.DESTINO)
+        # Out of the review, and without a field of evidence, the sentence is the one before.
+        self.assertEqual(recusa({'evidencias_adicionais'}, geracao, 'geracao_inicial'),
+                         'Campos não autorizados na entrega estruturada: evidencias_adicionais')
+        self.assertEqual(recusa({'outro'}, revisao, 'revisao'), 'Campos não autorizados na entrega estruturada: outro')
+        self.assertEqual(recusa({'outro'}, revisao), 'Campos não autorizados na entrega estruturada: outro')
+        # A name out of the shape of a field is only counted, and the destination still comes, in fixed words.
+        longa = 'Evidencias do modelo ' * 20
+        self.assertEqual(recusa({longa}, revisao, 'revisao'), 'Campos não autorizados na entrega estruturada: 1 campo; '
+                         'nesta etapa, a entrega leva só revisoes e texto.' + self.DESTINO)
+        self.assertEqual(recusa({'evidencias', 'nota'}, revisao, 'revisao'),
+                         'Campos não autorizados na entrega estruturada: evidencias, nota.' + self.DESTINO)
 
 
 if __name__ == '__main__':

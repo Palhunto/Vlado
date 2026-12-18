@@ -5,6 +5,7 @@ from copy import deepcopy
 import hashlib
 import json
 import re
+import unicodedata
 
 import comum
 from comum import dentro, escrever_json, ler_json, pedido, sha256
@@ -159,19 +160,40 @@ def sem_papel_suporte(achado_id, vinculos) -> str:
             else f'{achado_id} não tem evidência vinculada')
 
 
-def campos_nao_autorizados(campos, aceitos) -> str:
+def campo_de_evidencia(nome) -> bool:
+    """Whether a field's name holds "evidenc", in any case and with or without accents ("evidências", "evidence"): a
+    field of evidence, whatever the model called it."""
+    if not isinstance(nome, str):
+        return False
+    plano = ''.join(c for c in unicodedata.normalize('NFKD', nome.casefold()) if not unicodedata.combining(c))
+    return 'evidenc' in plano
+
+
+def outra_evidencia(objeto, aceito=()) -> bool:
+    """R1 of the Coruja on c7e43ab8 (the Maestro's decision, 18/12/2026): whether ``objeto`` (an item of revisoes, or its
+    correcao) has a non-empty field of evidence besides ``aceito``. Such a field was accepted and dropped without a word;
+    with the rule of part E, the model then heard that the finding had no evidence of papel suporte, right after
+    attaching one. An empty one loses nothing and passes."""
+    return any(campo_de_evidencia(k) and k not in aceito and v for k, v in objeto.items())
+
+
+def campos_nao_autorizados(campos, aceitos, etapa=None) -> str:
     """The refusal of the top-level ``campos`` a stage does not take. The names in the shape of a field (NOME_DE_CAMPO)
     are said, the first MAXIMO_NOMES_RECUSADOS in order; any other (long, or with digits, capitals, accents, spaces or
-    line breaks) and any beyond those is only counted, and then the fields the stage takes (``aceitos``) are listed."""
+    line breaks) and any beyond those is only counted, and then the fields the stage takes (``aceitos``) are listed.
+    In the review, a field of evidence among them gets where evidence goes (R2-F of the Coruja on 2c8d873d): told only
+    the name, the model could delete the field instead of moving it, and the delivery passed without the evidence."""
+    destino = (' Evidência nova vai em evidencias_adicionais, dentro do item de cada achado em revisoes, nunca no primeiro '
+               'nível.' if etapa == 'revisao' and any(campo_de_evidencia(c) for c in campos) else '')
     nomes = sorted(c for c in campos if NOME_DE_CAMPO.fullmatch(c))[:MAXIMO_NOMES_RECUSADOS]
     frase = 'Campos não autorizados na entrega estruturada: ' + ', '.join(nomes)
     outros = len(campos) - len(nomes)
     if not outros:
-        return frase  # as before (the ruler's com_recusa measures this one, with the name outro)
+        return frase + (('.' + destino) if destino else '')  # as before (the ruler's com_recusa measures it, with the name outro)
     lista = sorted(aceitos)
     leva = lista[0] if len(lista) == 1 else f'{", ".join(lista[:-1])} e {lista[-1]}'
     return (frase + (' e mais ' if nomes else '') + f'{outros} campo{"s" if outros > 1 else ""}; nesta etapa, a entrega '
-            f'leva só {leva}.')
+            f'leva só {leva}.' + destino)
 
 
 def texto(value, label):
@@ -628,6 +650,10 @@ class Fluxo:
         extra, ids = [], {}
         for item in reviews:
             claim = claims[item['achado_id']]
+            if outra_evidencia(item, ('evidencias_adicionais',)):  # R1: before attaching, so part E does not speak first
+                raise ValueError(f'Revisão de {claim["id"]}: o item só lê evidência nova em evidencias_adicionais, no formato '
+                                 'da geração inicial; um campo de evidência com outro nome ficaria de fora. Mova as '
+                                 'evidências novas para evidencias_adicionais do item.')
             version = claim['versoes'][-1]['versao']
             added = self.attach(data, claim['id'], version, item.get('evidencias_adicionais', []), ref_map)
             extra.extend(added)
@@ -670,6 +696,10 @@ class Fluxo:
                 if evidencia:
                     raise ValueError(f'Revisão de {claim["id"]}: correcao não leva {" nem ".join(evidencia)}; evidência nova '
                                      f'vai em evidencias_adicionais do item, fora de correcao, e as já vinculadas a '
+                                     f'{claim["id"]} passam sozinhas para a versão corrigida.')
+                if outra_evidencia(correction):  # R1: the same, for a field of evidence under another name; fixed words
+                    raise ValueError(f'Revisão de {claim["id"]}: correcao não leva campo de evidência; evidência nova vai '
+                                     f'em evidencias_adicionais do item, fora de correcao, e as já vinculadas a '
                                      f'{claim["id"]} passam sozinhas para a versão corrigida.')
                 # The corrected version gets the same links (below), so its suporte needs the same.
                 if falta_suporte and correction['suporte'] in SUPORTE_EXIGE_PAPEL_SUPORTE:
@@ -912,7 +942,7 @@ class Fluxo:
                            | ({'decisao_colegiada'} if r12 else set())
                            | ({'sem_candidatos'} if sugestoes_quadros.pedidos(self.instrucoes) else set())}[stage]
                 if payload.keys() - allowed:
-                    raise ValueError(campos_nao_autorizados(payload.keys() - allowed, allowed))
+                    raise ValueError(campos_nao_autorizados(payload.keys() - allowed, allowed, stage))
                 if 'decisao_colegiada' in payload and payload['decisao_colegiada'] not in DECISOES_COLEGIADAS:
                     raise ValueError('decisao_colegiada: use ha, nao_ha ou nao_se_aplica.')
                 if stage == 'sintese' and r12 and 'decisao_colegiada' not in payload:

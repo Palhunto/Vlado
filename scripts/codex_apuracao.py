@@ -341,6 +341,10 @@ def alcance_da_busca(cobertura):
 # it recorded (``_reference``: original, hashes, paths); the checks re-read the index themselves (registros_achados,
 # fidelidade). These go to the model in every result and stay in the history up to the end of the question: in each hit,
 # the round's file paths, their hashes and the index's native reference; in the head, the index's identity and the query's log.
+# The refusal of ler with a reference out of its shape, in fixed words and, at most, the length of the one received (never
+# the value: it is the model's). Alone, "Referência inválida." was repeated by the model (a paid round of 18/12/2026).
+REFERENCIA_INVALIDA = ('Referência inválida: em ler, referencia são os 64 caracteres (0-9 e a-f) do campo referencia de um '
+                       'resultado de buscar desta rodada, copiados inteiros; não o E-ID, o nome nem o documento_id.')
 TECNICOS_DA_CONSULTA = ('indice_id', 'banco_sha256', 'arquivo_log', 'executada_em_utc', 'ferramenta', 'sqlite_consulta')
 TECNICOS_DA_PASSAGEM = ('caso_id', 'rodada', 'original', 'original_sha256', 'fonte_textual', 'fonte_sha256',
                         'referencia_sqlite')
@@ -2929,7 +2933,9 @@ class Conversas:
         elif action == 'ler':
             reference = args.get('referencia')
             if not isinstance(reference, str) or not re.fullmatch(r'[a-f0-9]{64}', reference):
-                raise ValueError('Referência inválida.')
+                raise ValueError(REFERENCIA_INVALIDA + (f' A recebida tem {len(reference)} '
+                                                        f'caractere{"" if len(reference) == 1 else "s"}.'
+                                                        if isinstance(reference, str) else ''))
             native = ctx['passages'].get(reference)
             if native is None:
                 raise ValueError('Busque a passagem nesta rodada antes de ler/citar; referência fora do contexto atual.')

@@ -5,6 +5,7 @@ import unittest
 
 import test_codex_integracao as fixture
 from agente_fluxo_fixture import aguardar_fim, entrega, esperar, completar
+from codex_apuracao import REFERENCIA_INVALIDA
 from comum import ler_json, sha256
 from indice_achados import catalogo, consultar, verificar
 
@@ -410,7 +411,67 @@ class FluxoAutomaticoTest(unittest.TestCase):
         raw = json.loads(entrega('revisao', self.tool, self.refs))
         with self.assertRaises(ValueError) as recusa:
             self.tool({'acao': 'guardar', 'etapa': 'revisao', 'texto': json.dumps({**raw, 'evidencias_adicionais': []})})
-        self.assertEqual(str(recusa.exception), 'Campos não autorizados na entrega estruturada: evidencias_adicionais')
+        # R2-F of the Coruja on 2c8d873d: in the review, a field of evidence at the top gets where evidence goes.
+        self.assertEqual(str(recusa.exception), 'Campos não autorizados na entrega estruturada: evidencias_adicionais. '
+                         'Evidência nova vai em evidencias_adicionais, dentro do item de cada achado em revisoes, nunca no '
+                         'primeiro nível.')
+        with self.assertRaises(ValueError) as recusa:
+            self.tool({'acao': 'guardar', 'etapa': 'revisao', 'texto': json.dumps({**raw, 'outro': 1})})
+        self.assertEqual(str(recusa.exception), 'Campos não autorizados na entrega estruturada: outro')
+        self.manager.cancelar(self.identifier); self.terminal()
+
+    def test_evidencia_com_outro_nome_no_item_ou_em_correcao_e_recusada_com_frase_fixa(self):
+        """R1 of the Coruja on c7e43ab8 (Maestro, 18/12/2026): a field of evidence under another name, in the item of the
+        review or in its correcao, was accepted and dropped without a word. Any name with "evidenc", with something in it,
+        is refused in fixed words (never the name nor the value the model wrote), in the item before part E speaks; an
+        empty one loses nothing and passes."""
+        self.through('geracao_inicial'); self.wait_stage('revisao')
+        raw = json.loads(entrega('revisao', self.tool, self.refs))
+        extra = json.loads(entrega('geracao_inicial', self.tool, self.refs))['achados'][0]['evidencias'][0]
+        extra.update(trecho=self.refs['hit']['trecho'].splitlines()[1], papel='suporte', justificativa='Suporte sintético.')
+        item = raw['revisoes'][0]
+        no_item = ('Revisão de A001: o item só lê evidência nova em evidencias_adicionais, no formato da geração inicial; '
+                   'um campo de evidência com outro nome ficaria de fora. Mova as evidências novas para '
+                   'evidencias_adicionais do item.')
+        for nome in ('evidencias', 'Evidencias', 'novas_evidencias', 'evidencia VALOR-DO-MODELO'):
+            with self.subTest(nome=nome):
+                # suporte parcial with no link of papel suporte would be refused by part E: R1 speaks first.
+                texto = self.recusa({**raw, 'revisoes': [{**item, nome: [extra], 'suporte': 'parcial'}]})
+                self.assertEqual(texto, no_item)
+                self.assertNotIn(extra['trecho'], texto)
+        correcao = {'redacao': 'A fonte declara, no teste sintético, o valor 123.', 'natureza': 'alegacao_atribuida',
+                    'limitacoes': 'Declaração sintética.', 'suporte': 'sustentado', 'motivo': 'A nova redação mantém a atribuição.'}
+        em_correcao = ('Revisão de A001: correcao não leva campo de evidência; evidência nova vai em evidencias_adicionais '
+                       'do item, fora de correcao, e as já vinculadas a A001 passam sozinhas para a versão corrigida.')
+        for nome in ('Evidencias', 'evidencia_adicional', 'novas_evidencias', 'evidencias VALOR-DO-MODELO'):
+            with self.subTest(nome=nome):
+                texto = self.recusa({**raw, 'revisoes': [{**item, 'suporte': 'parcial', 'acao': 'corrigir',
+                                                          'correcao': {**correcao, nome: [extra]}}]})
+                self.assertEqual(texto, em_correcao)
+                self.assertNotIn(extra['trecho'], texto)
+        # The names already refused by the R2 of 1c0b6b4b keep their sentence.
+        self.assertIn('correcao não leva evidencias;', self.recusa(
+            {**raw, 'revisoes': [{**item, 'suporte': 'parcial', 'acao': 'corrigir', 'correcao': {**correcao, 'evidencias': [extra]}}]}))
+        # Empty, in the item and in correcao: nothing lost, the delivery passes.
+        raw['revisoes'][0].update(evidencias=[], Evidencias={}, novas_evidencias='', suporte='parcial', acao='corrigir',
+                                  correcao={**correcao, 'evidencia_adicional': [], 'Evidencias': None})
+        self.tool({'acao': 'guardar', 'etapa': 'revisao', 'texto': json.dumps(raw)})
+        self.manager.cancelar(self.identifier); self.terminal()
+
+    def test_referencia_invalida_em_ler_diz_o_que_e_uma_referencia_e_so_o_tamanho_da_recebida(self):
+        """In the paid round with Haiku of 18/12/2026, "Referência inválida." alone was repeated by the model. The refusal
+        says what a reference is, in fixed words, and of the one received only its length (never the value)."""
+        self.through('busca'); self.wait_stage('geracao_inicial')
+        self.assertIn('64 caracteres', REFERENCIA_INVALIDA)
+        for recebida, final in (('E001', ' A recebida tem 4 caracteres.'), ('x', ' A recebida tem 1 caractere.'),
+                                ('', ' A recebida tem 0 caracteres.'), ('A' * 64, ' A recebida tem 64 caracteres.'),
+                                ('VALOR-DO-MODELO ' * 300, ' A recebida tem 4800 caracteres.'), (['E001'], ''), (None, '')):
+            with self.subTest(recebida=str(recebida)[:20]):
+                with self.assertRaises(ValueError) as recusa:
+                    self.tool({'acao': 'ler', 'referencia': recebida})
+                self.assertEqual(str(recusa.exception), REFERENCIA_INVALIDA + final)
+        # A reference in its shape still reads.
+        self.tool({'acao': 'ler', 'referencia': self.refs['hit']['referencia']})
         self.manager.cancelar(self.identifier); self.terminal()
 
     def test_evidencia_adicional_preserva_relatorios_iniciais(self):
