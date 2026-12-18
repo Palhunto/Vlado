@@ -293,12 +293,17 @@ class Trocador:
     da apuração inteira, PROD-08, sob a trava de leitura do cadastro, em que as origens não mudam). Mesma regra e mesmo resultado que ``ocultar`` a
     cada valor. ``protegidos``: o conjunto lido, o mesmo que decide o que fica de fora; ``protegidos_do_caso``: o conjunto já lido por quem chama."""
 
+    hashes = ()  # a Trocador built without __init__ (tests) swaps names only
+
     def __init__(self, root, case, protegidos_do_caso=None):
         self.protegidos = frozenset(protegidos(root, case) if protegidos_do_caso is None else protegidos_do_caso)
         self.pares = tuple(_pares(root, case, self.protegidos)) if self.protegidos else ()
+        # The hash of a protected document written inside a text (_trocar_hashes): in ocultar (B2 of the Coruja on 3869d07a) and in
+        # the whole investigation's export (Maestro, 18/12), never in a field that is the hash and nothing else.
+        self.hashes = _hashes(root, case, self.protegidos) if self.protegidos else ()
 
     def __call__(self, valor):
-        return _trocar(valor, self.pares) if self.protegidos else valor
+        return _trocar_hashes(_trocar(valor, self.pares), self.hashes) if self.protegidos else valor
 
     def restou(self, texto: str) -> bool:
         """Se ``texto`` ainda traz um nome que a troca esconde: o que ela não alcança (a chave de um dicionário, por exemplo). O rótulo que já
@@ -313,11 +318,7 @@ def ocultar(root, case, valor):
     tem apuração, ou não tem documento protegido, volta como está (e sem custo: só lê a lista de origens)."""
     if not isinstance(case, str) or not case:
         return valor
-    trocador = Trocador(root, case)
-    if not trocador.protegidos:
-        return valor
-    # The hash only here, not in Trocador: the whole investigation's export (PROD-08) keeps its files' hashes as they are.
-    return _trocar_hashes(trocador(valor), _hashes(root, case, trocador.protegidos))
+    return Trocador(root, case)(valor)
 
 
 def ocultar_campos_de_nome(root, case, valor):

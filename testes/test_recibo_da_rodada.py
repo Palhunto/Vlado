@@ -343,6 +343,16 @@ class ReciboNaPerguntaSeguinteTest(unittest.TestCase):
         # O hash só sai de dentro de um texto: o campo que é o hash e nada mais identifica o arquivo à máquina e fica.
         self.assertEqual(fonte_protegida.ocultar(self.root, 'alpha', {'original_sha256': doc['sha256'], 'trecho': f'x {doc["sha256"]}'}),
                          {'original_sha256': doc['sha256'], 'trecho': f'x {fonte_protegida.HASH_OMITIDO}'})
+        # Na exportação da apuração inteira (Maestro, 18/12): o mesmo, arquivo a arquivo (exportar_caso._limpar, com o Trocador).
+        import exportar_caso
+        trocar = fonte_protegida.Trocador(self.root, 'alpha')
+        dados = json.dumps({'original_sha256': doc['sha256'], 'trecho': f'Arquivo repetido (SHA-256 {doc["sha256"]})'}).encode('utf-8')
+        novo, mudou = exportar_caso._limpar(dados, 'saidas/achados.json', trocar)
+        self.assertEqual((json.loads(novo), mudou), ({'original_sha256': doc['sha256'],
+                                                      'trecho': f'Arquivo repetido (SHA-256 {fonte_protegida.HASH_OMITIDO})'}, True))
+        novo, mudou = exportar_caso._limpar(congelado, 'recibo_do_cadastro.md', trocar)
+        self.assertTrue(mudou)
+        self.assertFalse([s for s in segredos if s in novo.decode('utf-8')])
 
     def test_a_copia_das_entradas_reescreve_o_recibo_sem_o_nome_protegido(self):
         identificador = self.perguntar()
