@@ -886,6 +886,8 @@ window.VLADO_I18N_EN = {
     "Falha de conexão com a API ou prazo esgotado. Verifique a rede e tente novamente.": "The connection to the API failed or timed out. Check the network and try again.",
     "Erro temporário no servidor do provedor. Tente novamente.": "Temporary error on the provider’s server. Try again.",
     "A resposta foi truncada pelo limite de tokens de saída. Aumente max_tokens_saida em configuracao.json e tente novamente.": "The output token limit cut the answer short. Raise max_tokens_saida in configuracao.json and try again.",
+    "A resposta da IA nesta etapa ficou mais longa do que o limite de tamanho e foi cortada antes do fim. O que já foi concluído foi preservado; use «Tentar novamente» para retomar desta etapa.": "The AI’s answer at this step went past the length limit and was cut before the end. Work already completed was kept; use “Try again” to resume from this step.",
+    "A resposta da IA nesta etapa ficou mais longa do que o limite de tamanho e foi cortada antes do fim.": "The AI’s answer at this step went past the length limit and was cut before the end.",
     "A conversa excedeu a janela de contexto do modelo. Abra uma nova conversa.": "The conversation went past the model’s context window. Open a new conversation.",
     "O modelo recusou a solicitação nesta etapa.": "The model refused the request at this step.",
     "A resposta foi interrompida pelo filtro de conteúdo do provedor.": "The provider’s content filter stopped the answer.",
