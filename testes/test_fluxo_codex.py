@@ -239,6 +239,74 @@ class FluxoAutomaticoTest(unittest.TestCase):
         self.assertEqual(catalogo(self.root, 'alpha', 'R001')['revisoes'], ['r1_busca'])
         self.manager.cancelar(self.identifier); self.terminal()
 
+    def test_forma_errada_do_item_da_correcao_e_da_evidencia_tem_frase_propria_sem_o_recebido(self):
+        """R1 of the Coruja on 1c0b6b4b: what is not an object where an object goes was refused with the text of an
+        AttributeError (or of a TypeError). Each case has its sentence: the place and the form, never the value."""
+        self.through('busca'); self.wait_stage('geracao_inicial')
+        correta = entrega('geracao_inicial', self.tool, self.refs)
+        geracao = json.loads(correta)
+        geracao['achados'][0]['evidencias'] = [self.RECEBIDO]
+        with self.assertRaises(ValueError) as recusa:
+            self.tool({'acao': 'guardar', 'etapa': 'geracao_inicial', 'texto': json.dumps(geracao)})
+        self.assertEqual(str(recusa.exception),
+                         'A001 (item 1 de achados), evidência 1: cada evidência é um objeto no formato pedido nesta etapa.')
+        self.tool({'acao': 'guardar', 'etapa': 'geracao_inicial', 'texto': correta})
+        self.end()
+        self.wait_stage('revisao')
+        raw = json.loads(entrega('revisao', self.tool, self.refs))
+        item = raw['revisoes'][0]
+        formato = 'um objeto no mesmo formato das evidências da geração inicial; as já vinculadas a A001 continuam ' \
+                  'vinculadas e não precisam ser repetidas.'
+        casos = (
+            ([self.RECEBIDO], 'Item 1 de revisoes: cada revisão é um objeto com achado_id, suporte, motivo, limitacoes e acao.'),
+            ([{**item, 'achado_id': ['A001', self.RECEBIDO]}],
+             'Item 1 de revisoes: achado_id é o id de um achado publicado, como A001.'),
+            ([{**item, 'acao': 'corrigir', 'correcao': self.RECEBIDO}],
+             'Revisão de A001: correcao é um objeto com redacao, natureza, limitacoes, suporte e motivo.'),
+            ([{**item, 'evidencias_adicionais': self.RECEBIDO}],
+             'Revisão de A001: evidencias_adicionais é uma lista de evidências novas, cada uma ' + formato),
+            ([{**item, 'evidencias_adicionais': ['E001', self.RECEBIDO]}],
+             'Revisão de A001, item 1 de evidencias_adicionais: cada evidência nova é ' + formato),
+            ([{**item, 'evidencias_adicionais': [{'referencia': [self.RECEBIDO]}]}],
+             'Evidência exige referência efetivamente lida na rodada atual.'))
+        for revisoes, esperada in casos:
+            with self.subTest(esperada=esperada[:45]):
+                self.assertEqual(self.recusa({**raw, 'revisoes': revisoes}), esperada)
+        self.assertEqual(catalogo(self.root, 'alpha', 'R001')['revisoes'], ['r1_busca'])
+        self.manager.cancelar(self.identifier); self.terminal()
+
+    def test_evidencia_dentro_da_correcao_e_recusada_e_campo_extra_inofensivo_passa(self):
+        """R2 of the Coruja on 1c0b6b4b: evidence inside correcao was accepted and dropped without a word. It is refused,
+        pointing to evidencias_adicionais of the item; an empty evidence field and any other extra field still pass, and
+        the evidence moved to the item is published and linked to the corrected version."""
+        self.through('geracao_inicial'); self.wait_stage('revisao')
+        raw = json.loads(entrega('revisao', self.tool, self.refs))
+        extra = json.loads(entrega('geracao_inicial', self.tool, self.refs))['achados'][0]['evidencias'][0]
+        extra.update(trecho=self.refs['hit']['trecho'].splitlines()[1], papel='contexto', justificativa='Contexto sintético.')
+        correcao = {'redacao': 'A fonte declara, no teste sintético, o valor 123.', 'natureza': 'alegacao_atribuida',
+                    'limitacoes': 'Declaração sintética.', 'suporte': 'sustentado', 'motivo': 'A nova redação mantém a atribuição.'}
+        raw['revisoes'][0].update(suporte='parcial', acao='corrigir',
+                                  correcao={**correcao, 'evidencias_adicionais': [extra], 'evidencias': ['E001']})
+        texto = self.recusa(raw)
+        self.assertEqual(texto, 'Revisão de A001: correcao não leva evidencias_adicionais nem evidencias; evidência nova vai '
+                                'em evidencias_adicionais do item, fora de correcao, e as já vinculadas a A001 passam sozinhas '
+                                'para a versão corrigida.')
+        for valor in (extra['trecho'], extra['referencia']):
+            self.assertNotIn(valor, texto)
+        raw['revisoes'][0]['correcao'] = {**correcao, 'evidencias': [], 'observacao': 'Campo extra inofensivo.'}
+        raw['revisoes'][0]['evidencias_adicionais'] = [extra]
+        self.tool({'acao': 'guardar', 'etapa': 'revisao', 'texto': json.dumps(raw)})
+        self.end()
+        self.step('sintese', {'texto': '[A001@v2] A fonte declara o valor 123. [fonte:' + self.refs['hit']['referencia'] + ']',
+            'destinos': [{'achado_id': 'A001', 'destino': 'incluido', 'motivo': 'Versão corrigida revisada.'}]})
+        self.terminal()
+        self.assertEqual(self.ctx['meta']['estado'], 'concluido')
+        from registros_achados import carregar
+        final, _ = carregar(self.root, 'alpha', 'R001', 'r3_sintese')
+        self.assertEqual(len(final['evidencias']), 2)
+        self.assertEqual({v['evidencia_id'] for v in final['vinculos'] if v['achado_id'] == 'A001' and v['versao'] == 2},
+                         {'E001', 'E002'})
+
     def test_evidencia_adicional_preserva_relatorios_iniciais(self):
         self.through('geracao_inicial'); self.wait_stage('revisao')
         from registros_achados import carregar

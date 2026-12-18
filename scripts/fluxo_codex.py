@@ -43,6 +43,10 @@ ETAPAS = ('inventario', 'plano', 'busca', 'geracao_inicial', 'revisao', 'sintese
 NATUREZAS = ('declaracao_documental', 'alegacao_atribuida', 'inferencia', 'pendencia')
 SUPORTES = ('sustentado', 'parcial', 'nao_sustentado', 'ilegivel')
 ACOES_REVISAO = ('manter', 'corrigir', 'retirar', 'pendencia')
+# R2 of the Coruja on 1c0b6b4b: evidence put inside correcao was accepted and dropped without a word (neither published
+# nor linked). Only these names are refused there, and only with something in them; any other extra field of correcao is
+# still accepted, as before.
+EVIDENCIA_NA_CORRECAO = ('evidencias_adicionais', 'evidencias', 'evidencia')
 
 # P93: from MESA.md 1.5.0 on, what goes to the model is said once. Older rounds, their resumption and their complements
 # receive what they always did; the record in saidas/, the screen and the checks have the whole result in every round.
@@ -400,7 +404,9 @@ class Fluxo:
 
     def evidence(self, value, identifier):
         reference = value.get('referencia')
-        hit = self.references.get(reference)
+        # A referencia that is a list or an object was refused with the TypeError of an unhashable key (R1 of the Coruja
+        # on 1c0b6b4b, the shape of each evidence): it is refused as any reference not read, with the fixed sentence below.
+        hit = self.references.get(reference) if isinstance(reference, str) else None
         if not hit or hit.get('rodada') != self.meta['rodada']:
             raise ValueError('Evidência exige referência efetivamente lida na rodada atual.')
         common = {'id': identifier, 'documento_id': hit['documento_id'],
@@ -424,10 +430,23 @@ class Fluxo:
                 'linha_fim': hit['linha_fim'] if value.get('linha_fim') is None else value['linha_fim'], 'descricao': ''}}
 
     def attach(self, data, claim_id, version, evidences, ref_map):
+        # R1 of the Coruja on 1c0b6b4b: an evidence that is not an object (the ids of evidences in evidencias_adicionais)
+        # was refused with the text of an AttributeError. Only fixed words, the finding's id and positions: never the value.
+        revisao = self.stage != 'geracao_inicial'
+        ja_vinculadas = f'as já vinculadas a {claim_id} continuam vinculadas e não precisam ser repetidas.'
         if not isinstance(evidences, list):
-            raise ValueError('evidencias deve ser uma lista.')
+            if revisao:
+                raise ValueError(f'Revisão de {claim_id}: evidencias_adicionais é uma lista de evidências novas, cada uma '
+                                 f'um objeto no mesmo formato das evidências da geração inicial; {ja_vinculadas}')
+            raise ValueError('evidencias deve ser uma lista.')  # the ruler's com_recusa measures this one as it is
         added = []
         for numero, value in enumerate(evidences, 1):
+            if not isinstance(value, dict):
+                if revisao:
+                    raise ValueError(f'Revisão de {claim_id}, item {numero} de evidencias_adicionais: cada evidência nova é '
+                                     f'um objeto no mesmo formato das evidências da geração inicial; {ja_vinculadas}')
+                raise ValueError(f'{claim_id} (item {int(claim_id[1:])} de achados), evidência {numero}: cada evidência é '
+                                 'um objeto no formato pedido nesta etapa.')
             eid = f'E{len(data["evidencias"]) + 1:03}'
             self.origens[eid] = (f'{claim_id} (item {int(claim_id[1:])} de achados), evidência {numero}'
                                  if self.stage == 'geracao_inicial' else f'evidência adicional {numero} da revisão de {claim_id}')
@@ -535,6 +554,14 @@ class Fluxo:
             comparacao_processos.estrutura(comparisons)
         reviews = payload.get('revisoes')
         claims = {c['id']: c for c in data['achados']}
+        # R1 of the Coruja on 1c0b6b4b: an item that is not an object, or an achado_id that is not text, was refused with
+        # the text of an AttributeError or a TypeError. Positions and fixed words only.
+        for numero, item in enumerate(reviews if isinstance(reviews, list) else (), 1):
+            if not isinstance(item, dict):
+                raise ValueError(f'Item {numero} de revisoes: cada revisão é um objeto com achado_id, suporte, motivo, '
+                                 'limitacoes e acao.')
+            if not isinstance(item.get('achado_id'), str):
+                raise ValueError(f'Item {numero} de revisoes: achado_id é o id de um achado publicado, como A001.')
         # R1 (MESA.md 1.4.0 on): before anything is published, as the rest of the review's shape.
         if instrucoes_mesa.desde(self.instrucoes, (1, 4, 0)) and isinstance(reviews, list):
             registro = None
@@ -572,6 +599,9 @@ class Fluxo:
             if bool(correction) != (item['acao'] == 'corrigir'):
                 raise ValueError('Ação corrigir exige correcao explícita; outras ações não a recebem.')
             if correction:
+                if not isinstance(correction, dict):  # R1 of the Coruja on 1c0b6b4b, as the item's above
+                    raise ValueError(f'Revisão de {claim["id"]}: correcao é um objeto com redacao, natureza, limitacoes, '
+                                     'suporte e motivo.')
                 recusa = campos_recusados((('correcao.natureza', correction.get('natureza'), NATUREZAS),
                                            ('correcao.suporte', correction.get('suporte'), SUPORTES)))
                 if recusa:  # the finding's id is the code's own (A001...), checked against the published ones above
@@ -579,6 +609,11 @@ class Fluxo:
                         f' As evidências já vinculadas a {claim["id"]} passam sozinhas para a versão corrigida; evidência '
                         'nova vai em evidencias_adicionais do item, nunca em suporte.'
                         if correction.get('suporte') not in SUPORTES else ''))
+                evidencia = [campo for campo in EVIDENCIA_NA_CORRECAO if correction.get(campo)]  # names of the code's own
+                if evidencia:
+                    raise ValueError(f'Revisão de {claim["id"]}: correcao não leva {" nem ".join(evidencia)}; evidência nova '
+                                     f'vai em evidencias_adicionais do item, fora de correcao, e as já vinculadas a '
+                                     f'{claim["id"]} passam sozinhas para a versão corrigida.')
                 ids.setdefault(claim['id'], {})['versao'] = version + 1
                 claim['versoes'].append({'versao': version + 1,
                     **{k: texto(correction.get(k), k) for k in ('redacao', 'natureza', 'limitacoes')}})
