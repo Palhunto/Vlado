@@ -36,11 +36,14 @@ AMOSTRA = 64 * 1024
 LIMITE_NOME_COLUNA = 120
 # R7 of the Coruja on e146f04e, Maestro's decision: one index unit per register made every question's round re-index
 # 200 thousand units for a 200-thousand-register CSV (26.6 s, a 111 MB .sqlite, a 38 MB index manifest). Up to
-# REGISTROS_SEPARADOS registers, one section per register, as before; above it, one section per block of
-# REGISTROS_POR_BLOCO registers ('## D005 - linhas 20001-20040'), each line keeping its own locator, so a citation is by
-# line as before. Only the absurd is refused: above LIMITE_REGISTROS the extraction stays pending, with the reason.
+# REGISTROS_SEPARADOS registers, one section per register, as before; above it, one section per block of whole
+# registers with up to LINHAS_POR_BLOCO cell lines ('## D005 - linhas 20001-20040'), each line keeping its own locator,
+# so a citation is by line as before. Only the absurd is refused: above LIMITE_REGISTROS the extraction stays pending.
+# Block of lines, not of registers (barra da Coruja on 06f81313): 40 lines is the index passage, so «ler» sends one
+# passage and every line it sends can be cited with the reference read; 40 wide registers made a «ler» of 10 to 21
+# thousand characters with only 40 citable lines. A register longer than 40 lines stays alone in its block.
 REGISTROS_SEPARADOS = 20_000
-REGISTROS_POR_BLOCO = 40
+LINHAS_POR_BLOCO = 40
 LIMITE_REGISTROS = 2_000_000
 
 
@@ -148,12 +151,22 @@ def ler_csv(source: Path, *, limite_total=None, limite_membro=None) -> dict:
     if len(por_registro) <= REGISTROS_SEPARADOS:
         secoes = cabecalho + [(f'linha {numero}', linhas) for numero, linhas in por_registro]
     else:
-        secoes = cabecalho
-        for i in range(0, len(por_registro), REGISTROS_POR_BLOCO):
-            bloco = por_registro[i:i + REGISTROS_POR_BLOCO]
-            secoes.append((f'linhas {bloco[0][0]}-{bloco[-1][0]}', [linha for _, linhas in bloco for linha in linhas]))
-        avisos.append(f'CSV com mais de {REGISTROS_SEPARADOS} registros: o índice os agrupa em blocos de até '
-                      f'{REGISTROS_POR_BLOCO}; cada célula mantém o seu localizador L C.')
+        secoes, bloco = list(cabecalho), []
+
+        def fechar():
+            if bloco:
+                secoes.append((f'linhas {bloco[0][0]}-{bloco[-1][0]}', [linha for _, linhas in bloco for linha in linhas]))
+                bloco.clear()
+        tamanho = 0
+        for numero, linhas in por_registro:
+            if bloco and tamanho + len(linhas) > LINHAS_POR_BLOCO:
+                fechar()
+                tamanho = 0
+            bloco.append((numero, linhas))
+            tamanho += len(linhas)
+        fechar()
+        avisos.append(f'CSV com mais de {REGISTROS_SEPARADOS} registros: o índice os agrupa em blocos de registros inteiros, '
+                      f'com até {LINHAS_POR_BLOCO} linhas cada; cada célula mantém o seu localizador L C.')
     if multilinha:
         avisos.append('Há valores com quebra de linha dentro de aspas: o número L conta registros do CSV e, a partir do '
                       'primeiro desses valores, deixa de coincidir com a linha do arquivo.')

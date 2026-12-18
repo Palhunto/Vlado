@@ -134,23 +134,31 @@ class ExtrairCsvTest(unittest.TestCase):
 
     def test_acima_do_limite_os_registros_vao_em_blocos(self):
         # R7 (decisão do Maestro): acima de REGISTROS_SEPARADOS, uma seção por bloco, cada célula com o seu localizador.
-        # Limites reduzidos aqui para não gerar um arquivo de 20 mil registros.
-        with mock.patch.object(extrair_csv, 'REGISTROS_SEPARADOS', 5), mock.patch.object(extrair_csv, 'REGISTROS_POR_BLOCO', 3):
+        # O bloco é de registros inteiros com até LINHAS_POR_BLOCO linhas (barra da Coruja na 06f81313: o tamanho da
+        # passagem do índice). Limites reduzidos aqui para não gerar um arquivo de 20 mil registros.
+        with mock.patch.object(extrair_csv, 'REGISTROS_SEPARADOS', 5), mock.patch.object(extrair_csv, 'LINHAS_POR_BLOCO', 5):
             resultado, texto, origem = self.extrair('n,valor\n' + ''.join(f'{i},v{i}\n' for i in range(1, 8)))
         linhas = texto.splitlines()
-        self.assertEqual([l for l in linhas if l.startswith('## ')],
-                         ['## D005 - cabecalho', '## D005 - linhas 2-4', '## D005 - linhas 5-7', '## D005 - linhas 8-8'])
+        self.assertEqual([l for l in linhas if l.startswith('## ')],   # 2 linhas por registro: 2 registros (4 linhas) por bloco
+                         ['## D005 - cabecalho', '## D005 - linhas 2-3', '## D005 - linhas 4-5', '## D005 - linhas 6-7',
+                          '## D005 - linhas 8-8'])
         self.assertIn('[L0006 C002 (valor)] v5', linhas)
-        self.assertTrue(any('agrupa em blocos de até 3' in a for a in resultado['avisos']))
+        self.assertTrue(any('com até 5 linhas cada' in a for a in resultado['avisos']))
         adaptador, _, unidades = _adaptar(self.pasta / 'derivado.md', 'D005', resultado_sha(origem), 'derivado')
-        self.assertEqual((adaptador, [len(u['linhas']) for u in unidades]), ('markdown_csv_v1', [2, 6, 6, 2]))
+        self.assertEqual((adaptador, [len(u['linhas']) for u in unidades]), ('markdown_csv_v1', [2, 4, 4, 4, 2]))
         self.assertTrue(all(u['estado'] == 'com_texto' for u in unidades))
         # Célula de registro fora do bloco: a fonte inteira em erro, como na seção de um registro só.
         fora = self.pasta / 'fora.md'
-        fora.write_text(texto.replace('[L0006 C002 (valor)]', '[L0009 C002 (valor)]'), encoding='utf-8')
+        fora.write_text(texto.replace('[L0006 C002 (valor)]', '[L0008 C002 (valor)]'), encoding='utf-8')
         self.assertEqual([u['estado'] for u in _adaptar(fora, 'D005', resultado_sha(origem), 'derivado')[2]], ['erro_leitura'])
+        # Registro com mais linhas que o bloco fica sozinho; os curtos seguintes voltam a se juntar.
+        with mock.patch.object(extrair_csv, 'REGISTROS_SEPARADOS', 2), mock.patch.object(extrair_csv, 'LINHAS_POR_BLOCO', 3):
+            _, texto, _ = self.extrair('a,b,c,d,e\n1,,,,\n2,,,,\n3,3,3,3,3\n4,,,,\n5,,,,\n6,,,,\n7,,,,\n')
+        self.assertEqual([l for l in texto.splitlines() if l.startswith('## ')],
+                         ['## D005 - cabecalho', '## D005 - linhas 2-3', '## D005 - linhas 4-4', '## D005 - linhas 5-7',
+                          '## D005 - linhas 8-8'])
         # Até o limite, uma seção por registro, como antes.
-        with mock.patch.object(extrair_csv, 'REGISTROS_SEPARADOS', 7), mock.patch.object(extrair_csv, 'REGISTROS_POR_BLOCO', 3):
+        with mock.patch.object(extrair_csv, 'REGISTROS_SEPARADOS', 7), mock.patch.object(extrair_csv, 'LINHAS_POR_BLOCO', 3):
             _, texto, _ = self.extrair('n,valor\n' + ''.join(f'{i},v{i}\n' for i in range(1, 8)))
         self.assertIn('## D005 - linha 8', texto.splitlines())
         self.assertNotIn('## D005 - linhas', texto)
@@ -306,7 +314,8 @@ class CsvNoAcervoTest(unittest.TestCase):
         self.assertEqual(hit['localizadores_com_termo'], ['L0078 C002 (valor)'])
         lido = self.tool(identificador, 'ler', referencia=hit['referencia'])
         locais = [i['localizador'] for i in lido['unidade_completa']]
-        self.assertEqual((locais[0], locais[-1]), ('L0042 C001 (n)', 'L0081 C002 (valor)'))  # registros 42 a 81, um bloco
+        # 2 linhas por registro: blocos de 20 registros (40 linhas, uma passagem); o do 78 vai do 62 ao 81
+        self.assertEqual((locais[0], locais[-1], len(locais)), ('L0062 C001 (n)', 'L0081 C002 (valor)', 40))
         # A citação é por linha, como antes: a linha da célula dentro da passagem.
         ctx = self.manager.contexts[identificador]
         linha = next(i['linha'] for i in lido['unidade_completa'] if i['localizador'] == 'L0078 C002 (valor)')
