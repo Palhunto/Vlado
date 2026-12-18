@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from pathlib import PurePosixPath
 import re
+import threading
 
 from comum import dentro, ler_json
 
@@ -193,14 +194,42 @@ def _nomes_dos_recibos(root, documentos, ids) -> set:
     fora: quem o exporta também não o lê."""
     nomes = set()
     for registro in documentos.get('registros_cadastro') or []:
-        try:
-            recibo = ler_json(dentro(root, registro['arquivo']))
-        except (OSError, ValueError, KeyError, TypeError):
-            continue
-        for linha in recibo.get('arquivos') or [] if isinstance(recibo, dict) else []:
-            if isinstance(linha, dict) and linha.get('documento_id') in ids and isinstance(linha.get('nome_recebido'), str) \
-                    and linha['nome_recebido']:
-                nomes.add((linha['nome_recebido'], linha['documento_id']))
+        nomes.update(par for par in _nomes_de_um_recibo(root, registro) if par[1] in ids)
+    return nomes
+
+
+# R2 of the Coruja on 7fc72eb9: every answer of a case with a protected source read every receipt (~0.8 ms each, no cap on
+# batches). The names of a receipt are kept by the SHA-256 the manifest records for it: a receipt written again is another key.
+_NOMES_POR_RECIBO: dict = {}
+_NOMES_LIMITE = 4096
+_NOMES_TRAVA = threading.Lock()
+
+
+def _nomes_de_um_recibo(root, registro) -> tuple:
+    """``(nome, documento_id)`` of every line of one receipt of the cadastro; () when it does not read or is out of shape (N2 of the
+    Coruja on 7fc72eb9: a list that is not a list made every answer of the case fail)."""
+    if not isinstance(registro, dict) or not isinstance(registro.get('arquivo'), str):
+        return ()
+    digest = registro.get('sha256') if isinstance(registro.get('sha256'), str) else None
+    chave = (str(root), registro['arquivo'], digest)
+    if digest is not None:
+        with _NOMES_TRAVA:
+            guardado = _NOMES_POR_RECIBO.get(chave)
+        if guardado is not None:
+            return guardado
+    try:
+        recibo = ler_json(dentro(root, registro['arquivo']))
+    except (OSError, ValueError, KeyError, TypeError):
+        return ()  # not kept: a receipt that does not read now may read later
+    linhas = recibo.get('arquivos') if isinstance(recibo, dict) else None
+    nomes = tuple(sorted({(linha['nome_recebido'], linha['documento_id']) for linha in (linhas if isinstance(linhas, list) else [])
+                          if isinstance(linha, dict) and isinstance(linha.get('documento_id'), str)
+                          and isinstance(linha.get('nome_recebido'), str) and linha['nome_recebido']}))
+    if digest is not None:
+        with _NOMES_TRAVA:
+            if len(_NOMES_POR_RECIBO) >= _NOMES_LIMITE:
+                _NOMES_POR_RECIBO.clear()
+            _NOMES_POR_RECIBO[chave] = nomes
     return nomes
 
 
