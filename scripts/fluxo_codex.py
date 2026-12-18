@@ -250,12 +250,21 @@ def mesmo_trecho_como_contexto(data, claim_id, version, ref_map, novas) -> bool:
                for ref, trecho, descricao in suportes for ref_c, trecho_c, descricao_c in contextos)
 
 
-def contexto_nao_vale(achado_id, vinculos) -> str:
+# R1 of the Agulha on 1505bf0f: when the context's passage is already just the sentence that sustains, "cite só a frase que
+# sustenta" cannot be done (30 of 30 and 29 of 30 characters are refused). The way out: a larger passage that holds the
+# sentence and what comes with it (it goes beyond the context's, so it passes), or the honest exit.
+FRASE_QUE_SUSTENTA = ('cite só a frase que sustenta; se ela é esse mesmo trecho, cite um trecho maior que a traga junto do que vem '
+                      'com ela')
+
+
+def contexto_nao_vale(achado_id, vinculos, campo='suporte') -> str:
     """R1 of the Agulha on e8c7f03c: the refusal of the support without papel suporte says, when the finding has a passage
     as contexto, that it does not count again as support. The model that had only got the role wrong attached the same
-    passage and heard a second refusal in a row (mesmo_trecho_como_contexto)."""
-    return (f' Um trecho já vinculado a {achado_id} como contexto (ou quase todo ele) não vale de novo como suporte; cite '
-            'só a frase que sustenta.' if any(v['papel'] == 'contexto' for v in vinculos) else '')
+    passage and heard a second refusal in a row (mesmo_trecho_como_contexto). ``campo``: where nao_sustentado goes
+    (suporte, or correcao.suporte)."""
+    return (f' Um trecho já vinculado a {achado_id} como contexto (ou quase todo ele) não vale de novo como suporte: '
+            f'{FRASE_QUE_SUSTENTA}, ou use {campo} nao_sustentado.' if any(v['papel'] == 'contexto' for v in vinculos)
+            else '')
 
 
 def campo_de_evidencia(nome) -> bool:
@@ -669,13 +678,14 @@ class Fluxo:
         if mesmo_trecho_como_contexto(data, claim_id, version, ref_map, {e['id'] for e in added}):
             if revisao:
                 raise ValueError(f'Revisão de {claim_id}: uma evidência adicional com papel suporte repete um trecho já '
-                                 f'vinculado a {claim_id} como contexto (ou quase todo ele): cite só a frase que sustenta. '
-                                 'Suporte é o trecho que sustenta a redação; o que só situa fica só como contexto. Se nenhum '
-                                 'trecho sustenta a redação, use suporte nao_sustentado com acao retirar ou pendencia.')
+                                 f'vinculado a {claim_id} como contexto (ou quase todo ele). Suporte é o trecho que sustenta a '
+                                 'redação; o que só situa fica só como contexto. ' + FRASE_QUE_SUSTENTA[0].upper()
+                                 + FRASE_QUE_SUSTENTA[1:] + '; se nenhum trecho sustenta a redação, use suporte '
+                                 'nao_sustentado com acao retirar ou pendencia.')
             raise ValueError(f'{claim_id} (item {int(claim_id[1:])} de achados): o trecho de uma evidência de suporte é o de '
-                             'uma evidência de contexto (ou quase todo ele): cite só a frase que sustenta. Suporte é o trecho '
-                             'que sustenta a redação; o que só situa fica só como contexto. Se nenhum trecho sustenta a '
-                             'redação, a natureza é pendencia.')
+                             'uma evidência de contexto (ou quase todo ele). Suporte é o trecho que sustenta a redação; o que '
+                             'só situa fica só como contexto. ' + FRASE_QUE_SUSTENTA[0].upper() + FRASE_QUE_SUSTENTA[1:]
+                             + '; se nenhum trecho sustenta a redação, a natureza é pendencia.')
         return added
 
     def recortar_trechos(self, data):
@@ -857,7 +867,7 @@ class Fluxo:
                                      f'evidência com papel suporte vinculada a {claim["id"]}, e {falta_suporte}; a versão '
                                      'corrigida leva as mesmas evidências. Use correcao.suporte nao_sustentado, ou anexe em '
                                      'evidencias_adicionais do item uma evidência com papel suporte, cujo trecho sustente a '
-                                     'nova redação.' + contexto_nao_vale(claim['id'], links))
+                                     'nova redação.' + contexto_nao_vale(claim['id'], links, 'correcao.suporte'))
                 ids.setdefault(claim['id'], {})['versao'] = version + 1
                 claim['versoes'].append({'versao': version + 1,
                     **{k: texto(correction.get(k), k) for k in ('redacao', 'natureza', 'limitacoes')}})
