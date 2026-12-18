@@ -1400,8 +1400,11 @@ class Conversas:
             return None, {'sinal_da_porta': sinal, 'enviada_apos_trava': {'id': trava['id'], 'categoria': trava['categoria']}}
         if gasto is not None:
             gasto['classificador'] = True  # from here on the call may be paid: its place in the rate stays
+        # The case's title and document names go with the question, as data (false positive of the real campaign of 18/12):
+        # never those of a protected source; None (only the question, as before) when they cannot be read.
+        contexto = travas_conversa.contexto_do_classificador(self.root, caso)
         try:
-            classificado = self._start().call('scope/classify', {'pergunta': question, 'sinal': sinal,
+            classificado = self._start().call('scope/classify', {'pergunta': question, 'sinal': sinal, 'contexto': contexto,
                                                                   'redacao': self._redacao_da_chave(conta)})
         except Exception as exc:  # noqa: BLE001 - any failure of the classifier keeps the question out
             log.warning('Classificador de escopo falhou: %s', type(exc).__name__)
