@@ -40,7 +40,7 @@ import uuid
 from encodings.idna import nameprep
 
 from comum import (ROOT, capturas_como_documentos, conferir_arquivo, dentro, escrever_json, ler_json, sha256,
-                   pasta_preparacao)
+                   pasta_preparacao, registro_do_sistema_como_documento)
 
 MODO_DOCUMENTAL = 'somente_documental'
 MODO_WEB = 'documentos_web'
@@ -960,7 +960,8 @@ def como_documentos(manifest) -> list[dict]:
 
 
 def documentos_e_capturas(manifest) -> list[dict]:
-    return [*manifest.get('documentos', []), *como_documentos(manifest)]
+    """As ``comum.documentos_e_capturas``, with the web mode checked; the round's cadastro receipt goes last."""
+    return [*manifest.get('documentos', []), *como_documentos(manifest), *registro_do_sistema_como_documento(manifest)]
 
 
 def localizador(capture: dict, linha_inicio: int, linha_fim: int, trecho: str) -> dict:

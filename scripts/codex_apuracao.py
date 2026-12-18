@@ -28,7 +28,7 @@ from inferencia_api import CHAVES, ErroIA, ServidorAPI, entrada_total_do_uso, se
 from fontes_web import documentos_e_capturas
 import registros_achados
 import tetos_extracao
-from indice_sqlite import _entradas, construir_snapshot, cobertura, ler_passagem, pesquisar, registro_da_consulta
+from indice_sqlite import LINHAS_DO_RECIBO, _entradas, construir_snapshot, cobertura, ler_passagem, pesquisar, registro_da_consulta
 import mapa_paginas
 import nova_rodada
 import travas_conversa
@@ -1278,12 +1278,15 @@ class Conversas:
             bundle = revisao_humana.selecionar(self.root, case, run, data.get('revisao'),
                                                data.get('geracao_achados'), data.get('selecoes'))
             manifest, _ = _entradas(dentro(self.root, f'execucoes/{case}/{run}'), case, run)
-            documents = {d['id']: d for d in manifest['documentos']}
+            # Every source an evidence can cite: documents, web captures and the round's cadastro receipt. The documents'
+            # list alone, indexed with [], broke on the evidence of a web capture, and would on the receipt's.
+            documents = {d['id']: d for d in documentos_e_capturas(manifest)}
             protegidos = fonte_protegida.protegidos(self.root, case)
             for item in bundle['observacoes']:
                 for evidence in item['fontes']:
                     evidence['nome_documento'] = fonte_protegida.nome_publico(
-                        self.root, case, evidence['documento_id'], documents[evidence['documento_id']].get('nome_recebido'), protegidos_do_caso=protegidos)
+                        self.root, case, evidence['documento_id'], (documents.get(evidence['documento_id']) or {}).get('nome_recebido'),
+                        protegidos_do_caso=protegidos)
             owners = [m for m in self.listar(case)['conversas'] if run in m.get('rodadas', [])]
             if len(owners) > 1:
                 raise ValueError('Rodada vinculada a mais de uma conversa; verifique os registros.')
@@ -1645,8 +1648,9 @@ class Conversas:
                 with preparar_pasta_rodada(destination) as run:
                     shutil.copytree(source / 'entradas', run / 'entradas')
                     frozen = [x for x in ler_json(source / 'snapshot.json') if x['arquivo'].startswith('entradas/')]
-                    # P56: the older round may carry a protected document's received name; this copy does not.
-                    nova_rodada.ocultar_protegidos(self.root, case, run, frozen, f'casos/{case}/manifesto.json')
+                    # P56: the older round may carry a protected document's received name; this copy does not. The
+                    # cadastro receipt is written again from what P56 left (an older round may have none).
+                    nova_rodada.preparar_entradas(self.root, case, run, frozen, f'casos/{case}/manifesto.json')
                     (run / '00_pergunta_original.md').write_text(question, encoding='utf-8')
                     frozen.append({'arquivo': '00_pergunta_original.md', 'sha256': sha256(run / '00_pergunta_original.md')})
                     escrever_json(run / 'snapshot.json', frozen, exclusivo=True)
@@ -2972,6 +2976,8 @@ class Conversas:
                 result = {'localizador': locator, 'aviso': excerpt}
             ref = hashlib.sha256(f'{case}/{round_id}/{document["id"]}/{action}/{locator}/{document["sha256"]}'.encode()).hexdigest()
             result.update(referencia=ref, documento_id=document['id'], sha256=document['sha256'])
+            if document.get('tipo_fonte') == 'registro_do_sistema':  # the round's cadastro receipt, as a search marks it
+                result['linhas_referem_se_a'] = LINHAS_DO_RECIBO
             self._reference(identifier, run, {'referencia': ref, 'documento_id': document['id'], 'caso_id': case,
                     'rodada': round_id, 'geracao': 'v1', 'original': 'entradas/' + document['arquivo'],
                     'original_sha256': document['sha256'], 'localizador': locator,

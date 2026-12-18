@@ -868,8 +868,36 @@ def capturas_como_documentos(manifest: dict) -> list[dict]:
              'derivados': c.get('derivados', [])} for c in captures]
 
 
+# The round's cadastro receipt (campanha real, 18/12/2026; ``recibo_da_rodada``): a system record, citable, frozen with
+# the inputs. A pseudo-document like the web captures, never a document of the case: the coverage keeps it apart and out
+# of the counts (``indice_sqlite._cobertura``), and only a search filtered by ``documentos=["RECIBO"]`` returns it
+# (``indice_sqlite.pesquisar``). Kept here, as the captures, for the portable banco.py set. A round frozen before it has
+# no key in its manifest: its descriptor, its index identity and its coverage do not change.
+RECIBO_ID = 'RECIBO'
+RECIBO_CHAVE = 'recibo_do_cadastro'
+RECIBO_NOME = 'Recibo do cadastro (registro do sistema)'
+RECIBO_ORIGEM = {'registro_do_sistema': 'recibo_do_cadastro'}
+RECIBO_USO = ('Registro do sistema, não documento do caso: fatos do cadastro (documentos não lidos e o motivo, arquivos '
+              'repetidos). Para citar, busque com documentos=["RECIBO"] e leia a passagem. Não sustenta nada sobre o '
+              'conteúdo dos documentos.')
+
+
+def registro_do_sistema_como_documento(manifest: dict) -> list[dict]:
+    """The round's cadastro receipt shaped like a document, when the frozen manifest declares it; [] otherwise. Only the
+    round's freezing (``recibo_da_rodada.congelar``) writes the key; a key out of shape refuses the round's inputs."""
+    recibo = manifest.get(RECIBO_CHAVE)
+    if recibo is None:
+        return []
+    if (not isinstance(recibo, dict) or not isinstance(recibo.get('arquivo'), str)
+            or not isinstance(recibo.get('sha256'), str)):
+        raise ValueError('Recibo do cadastro inválido no manifesto congelado.')
+    return [{'id': RECIBO_ID, 'arquivo': recibo['arquivo'], 'sha256': recibo['sha256'], 'nome_recebido': RECIBO_NOME,
+             'tipo_fonte': 'registro_do_sistema', 'origem_informada': dict(RECIBO_ORIGEM), 'derivados': []}]
+
+
 def documentos_e_capturas(manifest: dict) -> list[dict]:
-    return [*manifest.get('documentos', []), *capturas_como_documentos(manifest)]
+    return [*manifest.get('documentos', []), *capturas_como_documentos(manifest),
+            *registro_do_sistema_como_documento(manifest)]
 
 
 def fluxo_esperado(root: Path = ROOT) -> bytes:

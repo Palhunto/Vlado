@@ -17,6 +17,7 @@ import unicodedata
 from comum import NOVO, ao_sair, dentro, escrever_json, ler_json, memo, sha256, pasta_preparacao
 from contextlib import contextmanager
 from comum import documentos_e_capturas  # no network code: keeps the portable banco.py copy working
+from comum import RECIBO_ID, RECIBO_ORIGEM, RECIBO_USO  # the round's cadastro receipt (recibo_da_rodada)
 
 # Copies of the working-copy markers, so banco.py + indice_sqlite.py + comum.py stay a
 # portable set; testes/test_extrair_office.py checks they match extrair_office and ocr.
@@ -458,9 +459,15 @@ def _conferir_indice(run: Path, caso, rodada, geracao):
     return db, manifest, expected
 
 
+def _registro_do_sistema(document_id, origin) -> bool:
+    """Whether a row of ``documentos`` is the round's cadastro receipt (``comum.RECIBO_ID``): the reserved ID with the
+    origin the freezing writes, so a legacy document that happens to be called RECIBO stays a document."""
+    return document_id == RECIBO_ID and origin == _json(RECIBO_ORIGEM)
+
+
 def _cobertura(con):
-    documents = []
-    for document_id, name in con.execute('SELECT documento_id,nome FROM documentos ORDER BY documento_id'):
+    documents, system = [], None
+    for document_id, name, origin in con.execute('SELECT documento_id,nome,origem FROM documentos ORDER BY documento_id'):
         sources = []
         for source_id, file, kind, method, adapter in con.execute('''
           SELECT fonte_id,arquivo,tipo,metodo,adaptador FROM fontes WHERE documento_id=? ORDER BY arquivo''', (document_id,)):
@@ -472,11 +479,21 @@ def _cobertura(con):
                        WHERE u.fonte_id=? GROUP BY u.unidade_id ORDER BY u.ordem''', (source_id,))]
             sources.append({'arquivo': file, 'tipo': kind, 'metodo': method,
                             'adaptador': adapter, 'unidades': units})
+        searchable = any(u['trechos'] > 0 for f in sources for u in f['unidades'])
+        if _registro_do_sistema(document_id, origin):
+            # Apart, out of the list and of the counts, with no path of the round's file (C2): what it is and how to
+            # cite it. Rounds frozen before it have no such row, and their coverage is the same as before.
+            system = {'documento_id': document_id, 'nome_documento': name, 'pesquisavel': searchable,
+                      'trechos': sum(u['trechos'] for f in sources for u in f['unidades']), 'uso': RECIBO_USO}
+            continue
         documents.append({'documento_id': document_id, 'nome_documento': name, 'fontes': sources,
-                          'pesquisavel': any(u['trechos'] > 0 for f in sources for u in f['unidades'])})
-    return {'documentos': documents, 'documentos_pesquisaveis': sum(d['pesquisavel'] for d in documents),
-            'total_documentos': len(documents),
-            'aviso': 'Cobertura de texto extraido; nao comprova leitura visual, fidelidade ou ausencia no acervo.'}
+                          'pesquisavel': searchable})
+    result = {'documentos': documents, 'documentos_pesquisaveis': sum(d['pesquisavel'] for d in documents),
+              'total_documentos': len(documents),
+              'aviso': 'Cobertura de texto extraido; nao comprova leitura visual, fidelidade ou ausencia no acervo.'}
+    if system is not None:
+        result['registro_do_sistema'] = system
+    return result
 
 
 # SEG-06: teto do registro bruto das consultas, por rodada. Cada consulta (busca, leitura de contexto, cobertura) grava um JSON
@@ -678,9 +695,10 @@ def _consulta_comum(query):
 
 SELECT_TRECHO = '''SELECT t.referencia,d.documento_id,d.arquivo,d.sha256,
  f.arquivo,f.sha256,f.tipo,f.metodo,u.pagina_pdf,t.linha_inicio,t.linha_fim,t.texto,
- u.linhas_json,u.unidade_id,d.nome,f.adaptador FROM trechos t
+ u.linhas_json,u.unidade_id,d.nome,f.adaptador,d.origem FROM trechos t
  JOIN unidades u USING(unidade_id) JOIN fontes f USING(fonte_id)
  JOIN documentos d USING(documento_id)'''
+LINHAS_DO_RECIBO = 'registro do sistema (recibo do cadastro), nao documento do caso'
 
 
 def _resultado(row, caso, consulta=None, modo=None):
@@ -690,7 +708,8 @@ def _resultado(row, caso, consulta=None, modo=None):
               'fonte_textual': f'entradas/{row[4]}', 'fonte_sha256': row[5],
               'tipo_fonte': row[6], 'metodo': row[7], 'pagina_pdf': row[8],
               'linha_inicio': row[9], 'linha_fim': row[10], 'trecho': row[11],
-              'linhas_referem_se_a': 'copia textual de trabalho' if row[6] == 'derivado' else 'arquivo textual original'}
+              'linhas_referem_se_a': (LINHAS_DO_RECIBO if _registro_do_sistema(row[1], row[16]) else
+                                      'copia textual de trabalho' if row[6] == 'derivado' else 'arquivo textual original')}
     if row[15] == ADAPTADOR_OCR_IMAGEM:
         result.update(origem_texto='ocr', aviso_ocr=AVISO_OCR_IMAGEM)
     located = _localizadores(row[15], json.loads(row[12]), row[9], row[10])
@@ -745,6 +764,11 @@ def pesquisar(root, caso, rodada, consulta, *, modo='comum', documentos=None,
             if documentos:
                 condition += ' AND d.documento_id IN (' + ','.join('?' for _ in documentos) + ')'
                 params.extend(documentos)
+            else:
+                # The round's cadastro receipt answers only a search that names it (documentos=["RECIBO"]): a search on
+                # the case's content neither gets it among the hits nor pays for it. No such row in older rounds.
+                condition += ' AND NOT (d.documento_id=? AND d.origem IS ?)'
+                params.extend([RECIBO_ID, _json(RECIBO_ORIGEM)])
             if pagina is not None:
                 condition += ' AND u.pagina_pdf=?'
                 params.append(pagina)

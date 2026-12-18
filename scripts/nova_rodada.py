@@ -120,6 +120,14 @@ def ocultar_protegidos(root: Path, case_id: str, work: Path, frozen: list, manif
     regravar(manifesto_rel, _json_bytes(manifest))  # the entries of ``frozen`` were changed in place
 
 
+def preparar_entradas(root: Path, case_id: str, work: Path, frozen: list, manifesto_rel: str) -> None:
+    """What the inputs of every round go through once copied, a new round's and the follow-up question's (which copies an
+    older round's, codex_apuracao): P56 first, then the cadastro receipt made from what P56 left (recibo_da_rodada)."""
+    ocultar_protegidos(root, case_id, work, frozen, manifesto_rel)
+    import recibo_da_rodada
+    recibo_da_rodada.congelar(root, case_id, work, frozen, manifesto_rel)
+
+
 def _json_bytes(valor) -> bytes:
     import json
     return (json.dumps(valor, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
@@ -206,7 +214,7 @@ def _criar_rodada(root: Path, identifier: str, question: str, *, tipo='piloto', 
             escrever_json(inputs / 'configuracao.json', config)
             next(x for x in frozen if x['arquivo'] == 'entradas/configuracao.json')['sha256'] = sha256(inputs / 'configuracao.json')
         manifesto_rel = manifest_path.relative_to(root).as_posix()
-        ocultar_protegidos(root, case_id, work, frozen, manifesto_rel)  # P56, before the map and the index
+        preparar_entradas(root, case_id, work, frozen, manifesto_rel)  # P56 and the receipt, before the map and index
         from comum import ler_json as _ler
         manifest = _ler(inputs / manifesto_rel)
         if mapa_paginas._pdfs(manifest):
