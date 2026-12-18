@@ -313,6 +313,52 @@ def retomavel(meta):
                 and meta.get('rodada_pergunta') == meta.get('rodada'))
 
 
+# Item 1 of the csv-teto task (18/12/2026): the document text one reading (acao=texto, and the unit of acao=ler) sends to the
+# model, at most. Before it, texto read 200 lines whatever their length: 200 lines of a wide CSV (~2,500 characters each)
+# came to the model cut by LIMITE_RESULTADO in the middle of a line, as broken JSON, and the model had no way to ask for
+# less. 20,000 characters keep any ordinary reading whole (200 lines of prose are ~12-16 thousand characters; a dense PDF
+# page ~10 thousand), are ~6 thousand tokens instead of the ~25 thousand of the 60,000 cut, and every reading stays in the
+# history up to the end of the question.
+TETO_LEITURA = 20_000
+LINHAS_DO_TEXTO = 200  # lines of one acao=texto, as before; ``limite`` asks for fewer
+
+
+def fatiar_linhas(linhas, inicio, limite=LINHAS_DO_TEXTO, teto=TETO_LEITURA):
+    """The result of acao=texto from ``linhas`` (the document's lines): from line ``inicio``, up to ``limite`` lines and ``teto``
+    characters of text. Whole lines while they fit; a first line longer than the cap comes cut at it (``linha_cortada``).
+    ``proximo_inicio`` says where the next reading starts while there are lines left; ``truncado`` and ``aviso`` say the cap
+    cut the reading before the lines asked for."""
+    fim_pedido = min(inicio - 1 + limite, len(linhas))
+    escolhidas, usados, cortada, i = [], 0, None, inicio - 1
+    while i < fim_pedido:
+        custo = len(linhas[i]) + (1 if escolhidas else 0)
+        if usados + custo > teto:
+            if not escolhidas:  # one line alone passes the cap: its beginning, and the next reading starts at the next line
+                escolhidas.append(linhas[i][:teto])
+                cortada = (i + 1, len(linhas[i]))
+                i += 1
+            break
+        escolhidas.append(linhas[i])
+        usados += custo
+        i += 1
+    # The locator is the one of before for every reading the cap does not cut (it enters the reading's reference).
+    fim = inicio - 1 + len(escolhidas) if escolhidas else fim_pedido
+    resultado = {'texto': '\n'.join(escolhidas), 'localizador': f'linhas {inicio}-{fim}',
+                 'total_linhas': len(linhas)}
+    if i < len(linhas):
+        resultado['proximo_inicio'] = i + 1
+    if i < fim_pedido or cortada:
+        resultado['truncado'] = True
+        partes = [f'Leitura limitada a {teto} caracteres de texto.']
+        if cortada:
+            partes.append(f'A linha {cortada[0]} tem {cortada[1]} caracteres e veio só até o caractere {teto}; o resto dela '
+                          'não se lê por esta ação: use buscar para achar o que procura nela.')
+        if i < len(linhas):
+            partes.append(f'Para continuar, use inicio={i + 1}; para ler menos linhas, use limite (1 a {LINHAS_DO_TEXTO}).')
+        resultado['aviso'] = ' '.join(partes)
+    return resultado
+
+
 def limitar_texto(texto: str, limite: int = LIMITE_RESULTADO) -> str:
     if len(texto) <= limite:
         return texto
@@ -2946,10 +2992,11 @@ class Conversas:
             if action == 'texto':
                 if path.suffix.lower() not in ('.txt', '.md', '.csv', '.tsv'):
                     raise ValueError('Use busca e contexto nos derivados; formato sem leitura textual direta.')
-                lines = path.read_text(encoding='utf-8-sig').splitlines()
-                excerpt = '\n'.join(lines[start - 1:start + 199])
-                locator = f'linhas {start}-{min(start + 199, len(lines))}'
-                result = {'texto': excerpt, 'localizador': locator, 'total_linhas': len(lines)}
+                limite = args.get('limite', LINHAS_DO_TEXTO)
+                if type(limite) is not int or not 1 <= limite <= LINHAS_DO_TEXTO:
+                    raise ValueError(f'Limite de linhas inválido na ação texto: use de 1 a {LINHAS_DO_TEXTO}.')
+                result = fatiar_linhas(path.read_text(encoding='utf-8-sig').splitlines(), start, limite)
+                excerpt, locator = result['texto'], result['localizador']
             else:
                 if path.suffix.lower() == '.pdf':
                     if type(page) is not int or page < 1:
