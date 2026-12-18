@@ -94,7 +94,8 @@
     $('gerenciar-conversas').replaceChildren(); $('gerenciar-rodadas').replaceChildren();
     if (selected) {
       $('gerenciar-nome').textContent = selected.titulo;
-      $('gerenciar-resumo').textContent = `${Leitura.quantidade(data.conversas.length, 'conversa')} · ${Leitura.quantidade(selected.rodadas.length, 'rodada')}`;
+      // «análise» é o termo do produto («rodada» e «execução» nunca na tela, docs/design/componentes.md#vocabulario). O inglês de cada combinação de singular e plural é um padrão composto em i18n_en.js.
+      $('gerenciar-resumo').textContent = `${Leitura.quantidade(data.conversas.length, 'conversa')} · ${Leitura.quantidade(selected.rodadas.length, 'análise')}`;
       $('gerenciar-tecnicos').replaceChildren(Leitura.tecnicos(`Identificador: ${selected.id}`));
       const active = data.conversas.some(c => running.has(c.estado));
       $('gerenciar-excluir-caso').dataset.blocked = String(active);
@@ -102,7 +103,7 @@
       for (const chat of data.conversas) {
         const rounds = chat.rodadas || [], blocked = running.has(chat.estado);
         $('gerenciar-conversas').append(row(chat.titulo,
-          `${Leitura.quantidade(rounds.length, 'rodada')}${blocked ? ' · Execução em andamento' : ''}`,
+          `${Leitura.quantidade(rounds.length, 'análise')}${blocked ? ' · Análise em andamento' : ''}`,
           [{text:'Excluir', kind:'danger', blocked, run:button => window.excluirItem({tipo:'conversa', caso:selected.id, conversa:chat.id}, chat.titulo, button)}], chat));
       }
       const owned = new Set(data.conversas.flatMap(c => c.rodadas || []));

@@ -10,12 +10,12 @@ const ALFA = {id: 'alfa', titulo: 'Pauta Alfa', rodadas: [{id: 'R001', geracoes:
 const BETA = {id: 'beta', titulo: 'Pauta Beta', rodadas: []};
 const GAMA = {id: 'gama', titulo: 'Pauta Gama', rodadas: [{id: 'R001', geracoes: []}]};
 
-function abrir({casos = [ALFA, BETA, GAMA], caso = '', idioma = 'pt', lixeira = []} = {}) {
+function abrir({casos = [ALFA, BETA, GAMA], caso = '', idioma = 'pt', lixeira = [], conversas = []} = {}) {
   const listagens = [];
   const mesa = criarMesa({catalogo: casos, idioma, armazenamento: idioma === 'en' ? {'vlado-idioma': 'en'} : {},
     url: `http://127.0.0.1:8765/?area=gerenciar${caso ? `&caso=${caso}` : ''}`,
     api: (operacao, dados) => {
-      if (operacao === 'gerenciar-listar') { listagens.push(dados); return {casos: structuredClone(casos), conversas: [], lixeira: structuredClone(lixeira)}; }
+      if (operacao === 'gerenciar-listar') { listagens.push(dados); return {casos: structuredClone(casos), conversas: structuredClone(conversas), lixeira: structuredClone(lixeira)}; }
       if (operacao === 'inventario') return {caso_id: dados?.caso, corpus_id: 'c1', documentos: [], total_documentos: 0};
       if (operacao === 'codex-listar') return {conversas: []};
       return {};
@@ -104,4 +104,57 @@ test('em inglês: título, ajuda, «Choose», «In use now» e a conta sem apura
   const vazia = abrir({idioma: 'en', casos: []});
   await vazia.mesa.esperar(14);
   assert.equal(linhas(vazia.mesa)[0].textContent, 'No investigations in this account. Start one with “New investigation”, on the Overview.');
+});
+
+// As duas linhas que ainda diziam «rodadas», sem inglês: o resumo da apuração escolhida («N conversas · N análises») e a linha de cada conversa («N análises · Análise em andamento»).
+// «análise» é o termo do produto (docs/design/componentes.md#vocabulario: «rodada» e «execução» nunca na tela). A tela as escreve por código; o inglês vem de padrões compostos, um por singular e plural.
+const conversa = (id, titulo, rodadas, estado = 'concluida') => ({id, titulo, estado, rodadas});
+const resumoDe = mesa => mesa.$('gerenciar-resumo').textContent;
+const linhasDeConversas = mesa => [...mesa.$('gerenciar-conversas').querySelectorAll('li')].map(l => l.querySelector('p').textContent);
+// cinco análises repartidas entre quatro conversas: uma parada com duas, uma lendo com uma, uma vazia e uma esperando a aprovação com duas
+const DELTA = {id: 'delta', titulo: 'Pauta Delta', rodadas: ['R001', 'R002', 'R003', 'R004', 'R005'].map(id => ({id, geracoes: []}))};
+const CONVERSAS_DELTA = [conversa('C001', 'Conversa parada', ['R001', 'R002']), conversa('C002', 'Conversa lendo', ['R003'], 'executando'),
+  conversa('C003', 'Conversa vazia', []), conversa('C004', 'Conversa esperando', ['R004', 'R005'], 'aguardando_aprovacao')];
+
+test('o resumo da apuração escolhida e a linha de cada conversa dizem «análises» e, com a análise em curso, «Análise em andamento» (nunca «rodada» nem «execução»)', async () => {
+  const {mesa} = abrir({casos: [DELTA], caso: 'delta', conversas: CONVERSAS_DELTA});
+  await mesa.esperar(14);
+  assert.deepEqual(mesa.erros, []);
+  assert.equal(resumoDe(mesa), '4 conversas · 5 análises');
+  assert.deepEqual(linhasDeConversas(mesa), ['2 análises', '1 análise · Análise em andamento', '0 análises', '2 análises · Análise em andamento'],
+    'a contagem de cada conversa, com o singular, e o aviso só nas que estão em curso (executando, aguardando a aprovação…)');
+  assert.doesNotMatch([resumoDe(mesa), ...linhasDeConversas(mesa)].join(' | '), /rodada|execu/i, 'o vocabulário do produto: «análise»');
+});
+
+test('o resumo acerta o singular dos dois lados («1 conversa · 1 análise», «1 conversa · 2 análises», «2 conversas · 1 análise», «0 conversas · 0 análises») em português e em inglês', async () => {
+  const analises = ids => ids.map(id => ({id, geracoes: []}));
+  const combinacoes = [
+    [[], [], '0 conversas · 0 análises', '0 conversations · 0 analyses'],
+    [['R001'], [conversa('C001', 'Única', ['R001'])], '1 conversa · 1 análise', '1 conversation · 1 analysis'],
+    [['R001', 'R002'], [conversa('C001', 'Única', ['R001', 'R002'])], '1 conversa · 2 análises', '1 conversation · 2 analyses'],
+    [['R001'], [conversa('C001', 'Primeira', ['R001']), conversa('C002', 'Segunda', [])], '2 conversas · 1 análise', '2 conversations · 1 analysis'],
+  ];
+  for (const [rodadas, conversas, pt, en] of combinacoes) {
+    const {mesa} = abrir({casos: [{id: 'eps', titulo: 'Pauta Épsilon', rodadas: analises(rodadas)}], caso: 'eps', conversas});
+    await mesa.esperar(14);
+    assert.equal(resumoDe(mesa), pt);
+    await mesa.avaliar("window.I18N.definir('en')"); await mesa.esperar(10);
+    // a troca de idioma redesenha a tela com o texto em português (o que ela escreve por código); o observador do navegador o traduz, e no DOM de teste a tradução é aplicada à mão
+    mesa.janela.I18N.aplicar(mesa.$('gerenciar-selecao'));
+    assert.equal(resumoDe(mesa), en, `«${pt}» em inglês`);
+    await mesa.avaliar("window.I18N.definir('pt')"); await mesa.esperar(10);
+    assert.equal(resumoDe(mesa), pt, 'e volta para o português');
+    assert.deepEqual(mesa.erros, []);
+  }
+});
+
+test('em inglês, a linha de cada conversa traz «analyses» e «Analysis in progress»', async () => {
+  const {mesa} = abrir({casos: [DELTA], caso: 'delta', conversas: CONVERSAS_DELTA, idioma: 'en'});
+  await mesa.esperar(14);
+  // o que a tela escreve por código é traduzido pelo observador do navegador; no DOM de teste, à mão
+  mesa.janela.I18N.aplicar(mesa.$('gerenciar-selecao'));
+  assert.equal(resumoDe(mesa), '4 conversations · 5 analyses');
+  assert.deepEqual(linhasDeConversas(mesa), ['2 analyses', '1 analysis · Analysis in progress', '0 analyses', '2 analyses · Analysis in progress']);
+  assert.doesNotMatch([resumoDe(mesa), ...linhasDeConversas(mesa)].join(' | '), /rodada|execu|análise|conversa\b/i, 'nada ficou em português');
+  assert.deepEqual(mesa.erros, []);
 });
