@@ -67,8 +67,20 @@ class MesaVersao170Test(unittest.TestCase):
         self.assertEqual(fluxo_codex.SUPORTE_EXIGE_PAPEL_SUPORTE, ('sustentado', 'parcial'))
         self.assertIn('- Suporte sustentado ou parcial exige ao menos uma evidência do achado com papel suporte (veja vinculos '
                       'nos dados).', self.revisao)
-        self.assertIn('anexe-o em evidencias_adicionais do item com papel suporte; sem trecho que sustente, use suporte '
-                      'nao_sustentado com acao retirar ou pendencia.', self.revisao)
+        self.assertIn('anexe-o em evidencias_adicionais do item com papel suporte; se está como contexto, ele (ou quase todo '
+                      'ele) não vale de novo como suporte: anexe só a frase que sustenta ou, se ela é esse mesmo trecho, um '
+                      'trecho maior que a traga junto do que vem com ela; sem trecho que sustente, use suporte nao_sustentado '
+                      'com acao retirar ou pendencia.', self.revisao)
+
+    def test_revisao_so_manda_anexar_o_trecho_de_contradicao(self):
+        """R1 da Tranca: a regra mandava anexar com papel suporte o trecho que estava como contexto ou contradição, e o
+        código recusa o de contexto (mesmo_trecho_como_contexto). «Anexe-o» fica só para a contradição; do de contexto, a
+        saída que a recusa diz (FRASE_QUE_SUSTENTA): a frase que sustenta ou um trecho maior que a traga."""
+        self.assertNotIn('está como contexto ou contradicao, anexe-o', self.revisao)
+        self.assertIn('Se o trecho que sustenta a redação está como contradicao, anexe-o em evidencias_adicionais', self.revisao)
+        self.assertIn('um trecho maior que a traga junto do que vem com ela', fluxo_codex.FRASE_QUE_SUSTENTA)
+        self.assertIn('se ela é esse mesmo trecho, um trecho maior que a traga junto do que vem com ela', self.revisao)
+        self.assertGreaterEqual(fluxo_codex.QUASE_TODO_O_CONTEXTO, 50)  # «quase todo ele»
 
     def test_geracao_explica_os_tres_papeis(self):
         """O erro da parte E nasce na geração: a evidência que sustenta entrava como contexto. A geração mostrava os três papéis
