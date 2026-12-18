@@ -422,6 +422,14 @@ confiáveis que a Mesa recebe **sempre começa por ela**: a rede só tem o Caddy
   de fecho anterior. As duas linhas saem em `docker compose logs vlado | grep "Ponto de fecho"`. O que fazer: ver o
   disco do servidor (`INCIDENTE.md` > Disco cheio); se a linha se repetir com espaço livre, é o disco ou o volume que
   pede atenção.
+- **Retomada com o índice ilegível:** quando a Mesa retoma uma conversa (outra partida, ou a conversa que saiu da memória),
+  ela refaz as passagens que o modelo já pode ler, inclusive as vizinhas das leituras. Se o índice da rodada não se lê
+  (banco ou manifesto do índice apagado, estragado ou trocado), o log (`vlado.conversas`) guarda `Retomada sem as passagens
+  vizinhas das leituras: índice ilegível.`, sem caminho nem conteúdo. A retomada não segue com o que a busca deu: logo
+  depois ela falha no mesmo índice, como antes desta linha existir, e a conversa fica parada. A linha só diz o porquê. O
+  que fazer: o índice da rodada é derivado e se preserva como prova; não apague nem refaça por cima. Veja o disco e o
+  volume de dados (`INCIDENTE.md` > Disco cheio) e, se a rodada estiver inteira em `execucoes/`, peça ao jornalista uma
+  pergunta nova na mesma apuração, que cria rodada e índice novos.
 - **Consulta que não termina:** quando uma consulta ao acervo passa de 10 minutos em curso, o log (`vlado.conversas`) guarda
   `Ferramenta em curso na conversa <id> (apuração <caso>) há <n> s`, e repete a linha a cada 10 minutos enquanto ela durar
   (a conferência é de minuto em minuto), sem o texto da consulta. A linha não espera ninguém tentar apagar nada: no serviço

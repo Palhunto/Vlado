@@ -795,6 +795,34 @@ def _conexao(run: Path, caso, rodada, geracao):
     yield con, dict(manifest)
 
 
+def passagens_da_unidade(root, caso, rodada, referencia, *, geracao='v1'):
+    """[(referencia, linha_inicio, linha_fim)] of every passage of the unit of ``referencia``, in order of lines, itself
+    included. Writes nothing (no query record, no ceiling): it serves the refusal of a citation out of its passage
+    (registros_achados.CitacaoRecusada), which names the passage that holds the cited lines."""
+    run = caminho_rodada(root, caso, rodada)
+    with _conexao(run, caso, rodada, geracao) as (con, _):
+        return [tuple(r) for r in con.execute(
+            'SELECT t.referencia, t.linha_inicio, t.linha_fim FROM trechos t JOIN trechos p ON p.unidade_id=t.unidade_id '
+            'WHERE p.referencia=? ORDER BY t.linha_inicio, t.linha_fim', (referencia,)).fetchall()]
+
+
+def passagens_das_unidades(root, caso, rodada, referencias, *, geracao='v1'):
+    """The references of every passage of the units of ``referencias`` (themselves included), as a set. Writes nothing.
+    The conversation lets the model read and cite any of them after reading one (codex_apuracao, ler): the refusal of a
+    citation out of its passage names one of them."""
+    referencias, achadas = list(dict.fromkeys(referencias)), set()
+    if not referencias:
+        return achadas
+    run = caminho_rodada(root, caso, rodada)
+    with _conexao(run, caso, rodada, geracao) as (con, _):
+        for i in range(0, len(referencias), 500):
+            parte = referencias[i:i + 500]
+            achadas.update(r for (r,) in con.execute(
+                'SELECT referencia FROM trechos WHERE unidade_id IN (SELECT unidade_id FROM trechos WHERE referencia IN '
+                f'({",".join("?" * len(parte))}))', parte))
+    return achadas
+
+
 def ler_passagem(root, caso, rodada, referencia, *, geracao='v1', registrar=True):
     """The passage of ``referencia`` and its whole unit. A reading (the person's, ``banco.py``'s or the model's tool)
     goes to the raw query record of the round; ``registrar=False`` is only for the internal re-check of an evidence
@@ -812,5 +840,16 @@ def ler_passagem(root, caso, rodada, referencia, *, geracao='v1', registrar=True
         if located is not None and len(located) == len(linhas):
             for item, (locator, _) in zip(result['unidade_completa'], located):
                 item['localizador'] = locator
+        # The unit goes whole, but only the passage's lines are citable with its reference: a line of the unit past them
+        # (a footnote on line 41 of a page read by its passage 1-40) is cited by the neighbouring passage's reference.
+        # Only the passages right before and after, and only when there are: a unit of one passage reads as before.
+        vizinhas = con.execute('SELECT referencia, linha_inicio, linha_fim FROM trechos WHERE unidade_id=? AND referencia<>? '
+                               'ORDER BY linha_inicio', (row[13], referencia)).fetchall()
+        antes = [v for v in vizinhas if v[1] < row[9]][-1:]
+        depois = [v for v in vizinhas if v[1] > row[9]][:1]
+        if antes or depois:
+            result['passagens_vizinhas'] = [{'referencia': r, 'linha_inicio': a, 'linha_fim': b} for r, a, b in antes + depois]
+            result['aviso_passagens'] = (f'Só as linhas {row[9]} a {row[10]} da unidade se citam com esta referência; uma '
+                                         'linha de fora se cita pela referência da passagem vizinha que a contém.')
         result['aviso'] = 'Contexto textual; conferir original quando houver imagens, tabelas ou erro de extracao.'
     return _salvar_log(run, result) if registrar else result

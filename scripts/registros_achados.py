@@ -19,7 +19,7 @@ import uuid
 
 from comum import (RodadaAusente, criar_abaixo, dentro, em_pedido, escrever_json, ler_json, memo, pedido, sha256,
                    pasta_preparacao)
-from indice_sqlite import (_entradas, _adaptar, caminho_rodada, ler_passagem,
+from indice_sqlite import (_entradas, _adaptar, caminho_rodada, ler_passagem, passagens_da_unidade,
                            ID_GERACAO)
 
 log = logging.getLogger('vlado.registros')
@@ -61,6 +61,7 @@ LIMITE_NA_RECUSA = 20  # items named in each list of a refusal; the rest is coun
 # sentence and without saying so (R1 of the Coruja on 5481b2a). A refusal is written to fit below that, measured as the model
 # reads it, after what seguro rewrites (``_lido``): every part whole, its lists naming fewer items when they must.
 LIMITE_DA_RECUSA = 3800
+PASSAGENS_NA_RECUSA = 4  # passages a "divida o trecho" refusal names (R2 of the Agulha on f886a0ed)
 # What seguro keeps of any text; ``_lido`` does not call it on a longer one (B1 of the Coruja on 507c8d7).
 CORTE_DO_SEGURO = 4000
 # The ID and the version of a mark have at most ALGARISMOS_DA_MARCA digits each (N2 and N3 of the Coruja on 507c8d7). A
@@ -515,32 +516,66 @@ class CitacaoRecusada(ValueError):
     """A textual evidence whose cited lines are out of the passage read, or do not hold its literal excerpt. The message
     keeps the sentence these refusals always began with (fidelidade classifies by it) and adds what the model needs to fix
     the citation: the lines it declared, the lines of the passage it read and, when the excerpt is found elsewhere in the
-    passage or in its page, those lines. Only numbers and fixed sentences: the message goes to the model, and also to the
-    operation receipt, the log and the stage's state, where the document's text never goes."""
+    passage or in its page, those lines, and the reference of the passage that holds them (``_onde_citar``). Only numbers,
+    index references and fixed sentences: the message goes to the model, and also to the operation receipt, the log and the
+    stage's state, where the document's text never goes."""
 
-    def __init__(self, inicio_da_frase, declarado, passagem, no_trecho, na_unidade):
+    def __init__(self, inicio_da_frase, declarado, passagem, no_trecho, na_unidade, passagens=None):
         a, b = declarado
         pi, pf = passagem
         partes = [f'{inicio_da_frase}: a evidência cita as linhas {a} a {b}, e a passagem lida vai da linha {pi} à {pf}.']
+        referencias = []
         if no_trecho is not None:
             partes.append(f'O trecho está nas linhas {no_trecho[0]} a {no_trecho[1]} da passagem: corrija linha_inicio e '
                           'linha_fim, ou omita os dois para citar a passagem inteira.')
         elif na_unidade is not None:
-            partes.append(f'O trecho está nas linhas {na_unidade[0]} a {na_unidade[1]} da página, fora desta passagem: busque '
-                          'a passagem que contém essas linhas, leia-a e cite a referência dela.')
+            frase, referencias = _onde_citar(na_unidade, passagem, passagens)
+            partes.append(frase)
         else:
             partes.append('O trecho não está na passagem lida nem na sua página. Copie-o exatamente como o texto devolvido por '
                           'ler, sem corrigir o OCR, trocar letras, juntar palavras partidas por hífen ou resumir; só espaços '
                           'repetidos e quebras de linha podem virar um espaço.')
         super().__init__(' '.join(partes))
         self.declarado, self.passagem, self.no_trecho, self.na_unidade = declarado, passagem, no_trecho, na_unidade
+        self.referencias = referencias  # index references named in the message (fluxo_codex writes the conversation's)
 
 
-def _recusa_da_citacao(inicio_da_frase, trecho, loc, passagem, lines):
+def _onde_citar(na_unidade, passagem, passagens):
+    """Where the lines ``na_unidade`` of the page are cited. Before (paid round of 18/12), the refusal said only "busque a
+    passagem que contém essas linhas": the model read the same passage again, with inicio and limite that ler ignores, and
+    gave up. Now it names the passage of the same unit that holds the lines and its reference (an index ID, not document
+    text), or, when no passage holds them whole, the passages to divide the excerpt by. Without the unit's passages (a
+    direct reading), the sentence of before."""
+    a, b = na_unidade
+    inicio = f'O trecho está nas linhas {a} a {b} da página, fora desta passagem'
+    # Returns (sentence, the index references it names): the conversation writes them as its own references
+    # (fluxo_codex.referencia_da_conversa) before the sentence goes to the model.
+    outras = [p for p in passagens or () if (p[1], p[2]) != tuple(passagem)]
+    inteira = next((p for p in outras if p[1] <= a and b <= p[2]), None)
+    if inteira:
+        return (f'{inicio}; elas estão na passagem {inteira[0]} (linhas {inteira[1]} a {inteira[2]}): cite a referência '
+                f'{inteira[0]} com as linhas {a} a {b} (o ler dela mostra a passagem).', [inteira[0]])
+    cobrem = [p for p in passagens or () if p[1] <= b and a <= p[2]]
+    if len(cobrem) > 1:
+        # At most PASSAGENS_NA_RECUSA named (R2 of the Agulha on f886a0ed: ~85 characters each, past the cut of 4,000 near 43
+        # passages, the model got the list cut in the middle); the rest is counted.
+        nomeadas, resto = cobrem[:PASSAGENS_NA_RECUSA], len(cobrem) - PASSAGENS_NA_RECUSA
+        mais = (f'; e mais {resto} passagens adiante: um trecho tão longo pede evidências menores, cada uma dentro de uma '
+                'passagem' if resto > 0 else '')
+        return (f'{inicio}, e nenhuma passagem indexada as contém inteiras: divida o trecho em evidências, uma por passagem, '
+                'cada uma com as suas linhas: ' + '; '.join(f'{p[0]} (linhas {p[1]} a {p[2]})' for p in nomeadas) + mais + '.',
+                [p[0] for p in nomeadas])
+    return f'{inicio}: busque a passagem que contém essas linhas, leia-a e cite a referência dela.', []
+
+
+def _recusa_da_citacao(inicio_da_frase, trecho, loc, passagem, lines, passagens=None):
+    """``passagens``: None, or a callable giving the unit's passages (indice_sqlite.passagens_da_unidade), read only here,
+    when the excerpt is on the page outside the passage."""
     dentro_da_passagem = [(n, t) for n, t in lines if passagem[0] <= n <= passagem[1]]
     no_trecho = localizar_trecho(trecho, dentro_da_passagem)
-    return CitacaoRecusada(inicio_da_frase, (loc['linha_inicio'], loc['linha_fim']), passagem, no_trecho,
-                           None if no_trecho is not None else localizar_trecho(trecho, lines))
+    na_unidade = None if no_trecho is not None else localizar_trecho(trecho, lines)
+    return CitacaoRecusada(inicio_da_frase, (loc['linha_inicio'], loc['linha_fim']), passagem, no_trecho, na_unidade,
+                           passagens() if passagens and na_unidade is not None else None)
 
 
 def conferir_evidencia(root, caso, rodada, evidence, sources=None, *, registrar=False):
@@ -633,11 +668,14 @@ def _conferir_evidencia(root, caso, rodada, run, evidence, sources, registrar):
                 raise ValueError('Passagem pertence a outra fonte/localização.')
         lines = [(x['linha'], x['texto']) for x in result['unidade_completa']]
         passagem = (hit['linha_inicio'], hit['linha_fim'])
+        da_unidade = lambda: passagens_da_unidade(root, caso, rodada, index['referencia'], geracao=index['geracao'])
         if not hit['linha_inicio'] <= loc['linha_inicio'] <= loc['linha_fim'] <= hit['linha_fim']:
-            raise _recusa_da_citacao('Intervalo fora da passagem indexada', evidence['trecho'], loc, passagem, lines)
+            raise _recusa_da_citacao('Intervalo fora da passagem indexada', evidence['trecho'], loc, passagem, lines,
+                                     da_unidade)
     else:
         if evidence['indice'] is not None:
             raise ValueError('Leitura direta não declara referência de índice.')
+        da_unidade = None
         _, _, units = _adaptar(path, evidence['documento_id'], evidence['original_sha256'], source['tipo'])
         matches = [u for u in units if u['pagina_pdf'] == loc['pagina_pdf'] and u['estado'] == 'com_texto']
         if len(matches) != 1:
@@ -649,7 +687,7 @@ def _conferir_evidencia(root, caso, rodada, run, evidence, sources, registrar):
     selected = '\n'.join(t for n, t in lines if loc['linha_inicio'] <= n <= loc['linha_fim'])
     if not trecho_no_intervalo(evidence['trecho'], selected):
         raise _recusa_da_citacao('Trecho literal não corresponde ao intervalo autorizado', evidence['trecho'], loc,
-                                 passagem, lines)
+                                 passagem, lines, da_unidade)
     return {'evidencia': evidence, 'contexto': [{'linha': n, 'texto': t} for n, t in lines],
             'aviso': 'Contexto textual; a validação técnica não avalia suporte semântico nem substitui o original.'}
 

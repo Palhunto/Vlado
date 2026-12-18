@@ -40,6 +40,21 @@ def _eco(referencias):
     return ', '.join(str(r)[:ECO_MAXIMO] for r in referencias)
 
 ETAPAS = ('inventario', 'plano', 'busca', 'geracao_inicial', 'revisao', 'sintese')
+
+
+def referencia_da_conversa(caso, rodada, nativa):
+    """The reference the model sees for the index passage ``nativa`` (the conversation scopes every passage by case and
+    round): the one buscar gives it, ler accepts and an evidence cites."""
+    return hashlib.sha256(f'{caso}/{rodada}/sqlite/{nativa}'.encode()).hexdigest()
+
+
+def recusa_para_a_conversa(exc, caso, rodada):
+    """The text of a citation refusal with the index references it names (``CitacaoRecusada.referencias``) written as the
+    conversation's: the model can only read and cite those (passagem-vizinha, 18/12)."""
+    texto = str(exc)
+    for nativa in getattr(exc, 'referencias', None) or ():
+        texto = texto.replace(nativa, referencia_da_conversa(caso, rodada, nativa))
+    return texto
 NATUREZAS = ('declaracao_documental', 'alegacao_atribuida', 'inferencia', 'pendencia')
 SUPORTES = ('sustentado', 'parcial', 'nao_sustentado', 'ilegivel')
 ACOES_REVISAO = ('manter', 'corrigir', 'retirar', 'pendencia')
@@ -520,6 +535,9 @@ class Fluxo:
         except CitacaoRecusada as primeira:
             raise ValueError(self._recusa_das_citacoes(data, primeira)) from None
 
+    def _na_conversa(self, exc):
+        return recusa_para_a_conversa(exc, self.meta['caso'], self.meta['rodada'])
+
     def _recusa_das_citacoes(self, data, primeira):
         por_id = {e['id']: e for e in data['evidencias']}
         recusadas = []
@@ -528,11 +546,11 @@ class Fluxo:
                 try:
                     conferir_evidencia(self.root, self.meta['caso'], self.meta['rodada'], por_id[eid])
                 except CitacaoRecusada as exc:
-                    recusadas.append(f'- {rotulo}: {exc}')
+                    recusadas.append(f'- {rotulo}: {self._na_conversa(exc)}')
                 except (ValueError, OSError, KeyError, TypeError):
                     pass  # another kind of refusal: the next delivery meets it, with its own message
         if not recusadas:
-            return str(primeira)
+            return self._na_conversa(primeira)
         for mostrar in range(len(recusadas), 0, -1):
             resto = len(recusadas) - mostrar
             mensagem = '\n'.join([f'Citação recusada em {len(recusadas)} evidência(s) desta entrega; nada foi publicado. '

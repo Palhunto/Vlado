@@ -255,7 +255,10 @@ class ConferenciaDaCitacaoTest(unittest.TestCase):
     def test_linha_da_pagina_fora_da_passagem(self):
         # O ler devolve a unidade inteira; só o bloco da passagem vale para a referência lida.
         exc, mensagem = self.recusa('Observação sintética exclusiva')
-        self.assertIn('O trecho está nas linhas 50 a 50 da página, fora desta passagem: busque a passagem', mensagem)
+        # Desde a passagem-vizinha (18/12): a recusa nomeia a passagem que contém a linha, em vez de mandar buscá-la.
+        ref = self.segunda['referencia']
+        self.assertIn(f'O trecho está nas linhas 50 a 50 da página, fora desta passagem; elas estão na passagem {ref} '
+                      f'(linhas 37 a 60): cite a referência {ref} com as linhas 50 a 50', mensagem)
         self.assertEqual((exc.no_trecho, exc.na_unidade), (None, (50, 50)))
         exc, mensagem = self.recusa('Observação sintética exclusiva', 50, 50)
         self.assertTrue(mensagem.startswith('Intervalo fora da passagem indexada: a evidência cita as linhas 50 a 50, e '

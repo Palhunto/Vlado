@@ -11,6 +11,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import sqlite3
 import secrets
 import shutil
 import threading
@@ -18,7 +19,7 @@ import time
 import uuid
 
 import comum
-from comum import dentro, escrever_json, ler_json, sha256
+from comum import dentro, escrever_json, ler_json, pedido, sha256
 from cadastrar_documentos import EmCadastro, _atomico, _bytes, _trava, inventario
 import custo
 import fidelidade
@@ -29,12 +30,13 @@ from fontes_web import documentos_e_capturas
 import extrair_csv
 import registros_achados
 import tetos_extracao
-from indice_sqlite import _entradas, construir_snapshot, cobertura, ler_passagem, pesquisar, registro_da_consulta
+from indice_sqlite import (_entradas, construir_snapshot, cobertura, ler_passagem, passagens_das_unidades, pesquisar,
+                           registro_da_consulta)
 import mapa_paginas
 import nova_rodada
 import travas_conversa
 from nova_rodada import _criar_rodada, mapear_paginas, preparar_pasta_rodada
-from fluxo_codex import Fluxo, ETAPAS
+from fluxo_codex import Fluxo, ETAPAS, referencia_da_conversa
 import instrucoes_mesa
 import lixeira
 import revisao_humana
@@ -419,6 +421,10 @@ def alcance_da_busca(cobertura):
 # fidelidade). These go to the model in every result and stay in the history up to the end of the question: in each hit,
 # the round's file paths, their hashes and the index's native reference; in the head, the index's identity and the query's log.
 TECNICOS_DA_CONSULTA = ('indice_id', 'banco_sha256', 'arquivo_log', 'executada_em_utc', 'ferramenta', 'sqlite_consulta')
+# ler takes only referencia; inicio and limite (in the tool's schema for texto and buscar) were ignored in silence, and a
+# model asked again for lines 41 on with them (paid round of 18/12). The contract stays (no refusal); the result says it.
+AVISO_LER_SEM_INTERVALO = ('ler devolve a passagem inteira; inicio/limite não valem aqui; para as linhas seguintes use '
+                           'passagens_vizinhas')
 TECNICOS_DA_PASSAGEM = ('caso_id', 'rodada', 'original', 'original_sha256', 'fonte_textual', 'fonte_sha256',
                         'referencia_sqlite')
 
@@ -546,6 +552,9 @@ def para_o_modelo(resultado, acao, pipeline):
         # TETO_LEITURA (a whole text file is one unit) goes as a window around the passage (janela_da_unidade).
         enviado = {**_sem_tecnicos(resultado, TECNICOS_DA_CONSULTA),
                    'passagem': _sem_tecnicos(resultado['passagem'], TECNICOS_DA_PASSAGEM)}
+        if isinstance(resultado.get('passagens_vizinhas'), list):
+            enviado['passagens_vizinhas'] = [_sem_tecnicos(v, TECNICOS_DA_PASSAGEM) if isinstance(v, dict) else v
+                                             for v in resultado['passagens_vizinhas']]
         if 'unidade_completa' in resultado:
             unidade = resultado['unidade_completa']
             tabular = resultado['passagem'].get('formato') == 'csv' and isinstance(unidade, list)
@@ -2897,6 +2906,15 @@ class Conversas:
                     for hit in (record.get('resultado') or {}).get('resultados', []):
                         if hit.get('referencia') and hit.get('referencia_sqlite'):
                             passages[hit['referencia']] = hit['referencia_sqlite']
+            # The other passages of the units read (ler registers them; passagem-vizinha, 18/12). The index is read once;
+            # unreadable, the line below says why, and the resumption fails right after on the same index, as before it
+            # (Agulha on f886a0ed; item in deploy/MONITORAMENTO.md).
+            try:
+                lidas = [passages[r] for r in references if r in passages]
+                for nativa in passagens_das_unidades(self.root, ctx['meta']['caso'], run_id, lidas):
+                    passages.setdefault(referencia_da_conversa(ctx['meta']['caso'], run_id, nativa), nativa)
+            except (ValueError, OSError, sqlite3.Error):
+                log.warning('Retomada sem as passagens vizinhas das leituras: índice ilegível.')
             ctx['references'], ctx['passages'], ctx['messages'] = references, passages, {}
             ctx['tool_number'] = self._ultimo_numero(saidas, 'codex_ferramenta_N.json')
             ctx['message_number'] = self._ultimo_numero(saidas, 'codex_mensagem_N.md')
@@ -3225,7 +3243,7 @@ class Conversas:
                 self._da_rodada(ctx, run)  # the search ended in another round: its passages are not that round's
                 for hit in result.get('resultados', []):
                     native = hit['referencia']
-                    scoped = hashlib.sha256(f'{case}/{round_id}/sqlite/{native}'.encode()).hexdigest()
+                    scoped = referencia_da_conversa(case, round_id, native)
                     ctx['passages'][scoped] = native
                     hit.update(referencia=scoped, referencia_sqlite=native, rodada=round_id)
         elif action == 'ler':
@@ -3235,7 +3253,23 @@ class Conversas:
             native = ctx['passages'].get(reference)
             if native is None:
                 raise ValueError('Busque a passagem nesta rodada antes de ler/citar; referência fora do contexto atual.')
-            result = ler_passagem(self.root, case, round_id, native)
+            # One request scope for both (R1 of the Agulha on f886a0ed): each opening of the index checked it again, hashing
+            # the whole database (+50 ms on 7 MB; ~1.2 s on 184 MB by the account).
+            with pedido():
+                result = ler_passagem(self.root, case, round_id, native)
+                # Every passage of the unit becomes readable (passagem-vizinha, 18/12): the neighbours the reading names, and
+                # the one a citation refusal names, are the conversation's references, as buscar's are. Citable only after
+                # a ler of it (ctx['references'], _reference), as any passage (N1 of the Agulha).
+                unidade = passagens_das_unidades(self.root, case, round_id, [native])
+            with self.lock:
+                self._da_rodada(ctx, run)
+                for nativa in unidade:
+                    ctx['passages'].setdefault(referencia_da_conversa(case, round_id, nativa), nativa)
+            if 'inicio' in args or 'limite' in args:
+                result['aviso_intervalo'] = AVISO_LER_SEM_INTERVALO
+            for vizinha in result.get('passagens_vizinhas', []):
+                vizinha.update(referencia=referencia_da_conversa(case, round_id, vizinha['referencia']),
+                               referencia_sqlite=vizinha['referencia'])
             hit = result['passagem']
             hit.update(referencia=reference, referencia_sqlite=native, rodada=round_id)
             self._reference(identifier, run, {**hit, 'rodada': round_id, 'geracao': 'v1',
