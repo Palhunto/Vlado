@@ -48,9 +48,12 @@ REL_FOOTER = 'footer'
 class Recusa(Exception):
     """A readable refusal: the original stays registered, the extraction is pending."""
 
-    def __init__(self, motivo: str, mensagem: str):
+    def __init__(self, motivo: str, mensagem: str, *, para_a_tela: bool = False):
         super().__init__(mensagem)
         self.motivo = motivo
+        # para_a_tela: the sentence says what to do and carries no byte of the file, so the upload screen shows it (and
+        # translates it by its code, erros.PADROES) instead of the generic "could not read".
+        self.para_a_tela = para_a_tela
 
 
 # ---------------------------------------------------------------- zip and XML safety
@@ -712,6 +715,8 @@ def extrair_office(source: Path, identifier: str, target: Path, *,
         lido = leitor(source, limite_total=limite_total, limite_membro=limite_membro)
     except Recusa as exc:
         result.update(recusa=exc.motivo, mensagem=f'{exc} O original fica preservado.')
+        if exc.para_a_tela:
+            result['mensagem_para_a_tela'] = result['mensagem']
         return result
     except Exception as exc:  # reading only: an unexpected package shape is a readable pending outcome
         if not source.is_file():

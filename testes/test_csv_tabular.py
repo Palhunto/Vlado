@@ -16,7 +16,10 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cadastrar_documentos as cadastro
+import erros
 import extrair_csv
+import fila_extracao
+import test_fila_extracao as fila_testes
 from codex_apuracao import para_o_modelo
 from comum import escrever_json, ler_json
 from extrair_office import extrair_office
@@ -157,6 +160,23 @@ class ExtrairCsvTest(unittest.TestCase):
             resultado, texto, _ = self.extrair('n\n1\n2\n3\n4\n')
         self.assertEqual((resultado['estado'], resultado['recusa'], texto), ('erro', 'limite', None))
         self.assertIn('mais de 3 registros', resultado['mensagem'])
+
+    def test_acima_do_teto_de_celulas_diz_quantas_e_o_que_fazer(self):
+        # Decisão do Maestro (18/12): o teto continua o do XLSX; o motivo conta as células e diz o que fazer.
+        with mock.patch.object(extrair_csv, 'LIMITE_CELULAS', 5):
+            resultado, texto, _ = self.extrair('n,valor\n1,a\n2,b\n3,\n4,d\n')
+        self.assertEqual((resultado['estado'], resultado['recusa'], texto), ('erro', 'limite', None))
+        frase = ('Tem 9 células preenchidas, acima do limite de 5; envie um recorte com menos colunas ou menos linhas '
+                 '(por exemplo, só as colunas da pergunta). O original fica preservado.')
+        self.assertEqual((resultado['mensagem'], resultado['mensagem_para_a_tela']), (frase, frase))
+        # Com o teto de verdade, a frase tem o código que a tela traduz.
+        self.assertEqual(erros.codigo_de('Tem 1234567 células preenchidas, acima do limite de 1 milhão; envie um recorte '
+                                         'com menos colunas ou menos linhas (por exemplo, só as colunas da pergunta). '
+                                         'O original fica preservado.'), ('csv_celulas', {'celulas': 1234567}))
+        self.assertEqual(extrair_csv.LIMITE_CELULAS, 1_000_000)
+        # As outras recusas não vão à tela como motivo.
+        resultado, _, _ = self.extrair(b'n\x00\n1\n')
+        self.assertNotIn('mensagem_para_a_tela', resultado)
 
     def test_teto_de_bytes(self):
         resultado, texto, _ = self.extrair(csv_sintetico(10, 20))
@@ -320,3 +340,30 @@ class CsvNoAcervoTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class CsvAcimaDoTetoNaFilaTest(fila_testes.Base):
+    def test_o_motivo_chega_a_tela_com_codigo_e_ao_recibo(self):
+        acima = b'n,valor\n' + b''.join(b'%d,v%d\n' % (i, i) for i in range(1, 5))
+        with mock.patch.object(extrair_csv, 'LIMITE_CELULAS', 5):
+            lote = self.fila.receber('alpha', fila_testes.gravador(('gastos.csv', acima), ('torto.csv', b'n\x00\n1\n')),
+                                     natureza='sinteticos')
+            resposta = self.fila.aguardar(lote, 60)
+        frase = ('Tem 10 células preenchidas, acima do limite de 5; envie um recorte com menos colunas ou menos linhas '
+                 '(por exemplo, só as colunas da pergunta). O original fica preservado.')
+        self.assertEqual(resposta['arquivos'][0]['extracao_office']['mensagem'], frase)   # o recibo do cadastro
+        gastos, torto = self.publico(lote)['arquivos']
+        self.assertEqual((gastos['estado'], gastos['extracao'], gastos['motivo']), ('pronto', 'erro', frase))
+        # o teto de teste não é o de 1 milhão: sem código, a tela em inglês cai no genérico com a frase
+        self.assertNotIn('codigo', gastos)
+        self.assertEqual((torto['estado'], torto['extracao'], torto['motivo']), ('pronto', 'erro', None))
+        self.assertNotIn('codigo', torto)
+
+    def test_com_o_teto_de_verdade_vai_o_codigo(self):
+        frase = ('Tem 1000001 células preenchidas, acima do limite de 1 milhão; envie um recorte com menos colunas ou '
+                 'menos linhas (por exemplo, só as colunas da pergunta). O original fica preservado.')
+        estado = {'arquivos': [{'indice': 0, 'estado': 'pronto', 'extracao': 'erro', 'motivo': frase},
+                               {'indice': 1, 'estado': 'falha', 'extracao': 'erro', 'motivo': 'Teto do processo.'}]}
+        um, dois = fila_extracao.estado_publico({'caso': 'alpha'}, estado)['arquivos']
+        self.assertEqual((um['codigo'], um['parametros']), ('csv_celulas', {'celulas': 1000001}))
+        self.assertNotIn('codigo', dois)

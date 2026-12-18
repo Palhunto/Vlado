@@ -502,6 +502,10 @@ error-codes`):
 - A chave da Mesa de cada ambiente pertence ao workspace ou projeto que tem o limite.
 - Nunca teste estourando o limite com gasto real. A reação da Mesa já está coberta pelo teste acima.
 
+## Disco do índice de cada pergunta (limite declarado)
+
+Cada pergunta cria uma rodada com o próprio índice SQLite (`execucoes/<caso>/<rodada>/indice/`), refeito das cópias de trabalho do caso. Uma planilha grande pesa em cada rodada: medido em 18/12, cerca de 184 MB de `.sqlite` por milhão de células preenchidas de CSV, a cada pergunta. Por isso o teto de células do CSV ficou em 1 milhão, o mesmo do XLSX. Acompanhar o espaço em disco do volume de dados junto com o do backup. Reaproveitar o índice entre rodadas do mesmo corpus é item pós-lançamento: muda a regra de rodadas congeladas e pede decisão à parte.
+
 ## Pendências que dependem de pessoa
 
 | | Quem |

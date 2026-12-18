@@ -3005,6 +3005,7 @@ window.VLADO_I18N_EN = {
   // Server errors by stable code (scripts/erros.py). {name} takes `parametros`; {faltam} lists the field of that name.
   erroGenerico: "The server refused the operation.",
   erros: {
+    csv_celulas: "It has {celulas} filled cells, above the limit of 1 million; send a cut with fewer columns or fewer rows (for example, only the columns of the question). The original was kept.",
     endereco_nao_autorizado: "Address not authorised.",
     sessao_expirada: "Your session expired or was ended. Sign in again.",
     credenciais: "Incorrect login or password.",

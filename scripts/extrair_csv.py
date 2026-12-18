@@ -108,7 +108,7 @@ def ler_csv(source: Path, *, limite_total=None, limite_membro=None) -> dict:
     else:
         delimitador, aspas = _dialeto(texto[:AMOSTRA])
     leitor = csv.reader(io.StringIO(texto, newline=''), delimiter=delimitador, quotechar=aspas, strict=True)
-    secoes, nomes, celulas, registros, vazios, multilinha = [], [], 0, 0, 0, False
+    secoes, nomes, celulas, registros, vazios, multilinha, acima = [], [], 0, 0, 0, False, False
     try:
         for numero, campos in enumerate(leitor, 1):
             if leitor.line_num != numero:
@@ -122,6 +122,9 @@ def ler_csv(source: Path, *, limite_total=None, limite_membro=None) -> dict:
             registros += 1
             if registros > LIMITE_REGISTROS:
                 raise Recusa('limite', f'CSV com mais de {LIMITE_REGISTROS} registros.')
+            if acima:  # past the cell cap: only counted, so the refusal says how many there are (Maestro, 18/12)
+                celulas += sum(1 for v in campos if v.strip())
+                continue
             linhas = [(localizador(numero, c, nomes[c - 1] if c <= len(nomes) else ''), _valor(v))
                       for c, v in enumerate(campos, 1) if v.strip()]
             if not linhas:
@@ -129,10 +132,17 @@ def ler_csv(source: Path, *, limite_total=None, limite_membro=None) -> dict:
                 continue
             celulas += len(linhas)
             if celulas > LIMITE_CELULAS:
-                raise Recusa('limite', f'CSV com mais de {LIMITE_CELULAS} células preenchidas.')
+                acima, secoes = True, []
+                continue
             secoes.append((numero, linhas))
     except csv.Error as exc:
         raise Recusa('mal_formado', f'CSV mal formado perto da linha {leitor.line_num} do arquivo ({exc}).') from None
+    if acima:
+        # The cap stays the XLSX's (Maestro's decision, 18/12: each million cells is ~184 MB of index in every question's
+        # round). The sentence says what to do; erros.PADROES gives it a code (csv_celulas) for the screen in English.
+        limite = '1 milhão' if LIMITE_CELULAS == 1_000_000 else str(LIMITE_CELULAS)
+        raise Recusa('limite', f'Tem {celulas} células preenchidas, acima do limite de {limite}; envie um recorte com menos '
+                               'colunas ou menos linhas (por exemplo, só as colunas da pergunta).', para_a_tela=True)
     avisos.append('A primeira linha foi tomada como cabeçalho (nomes das colunas).')
     cabecalho, por_registro = secoes[:1], secoes[1:]
     if len(por_registro) <= REGISTROS_SEPARADOS:
