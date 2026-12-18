@@ -35,6 +35,8 @@ import test_campos_mesa_1_4 as campos  # o módulo, para não rodar os testes de
 import test_fora_do_briefing as fora
 
 MESA = PROJETO / 'prompts' / 'MESA.md'
+# R1 da Lince: o briefing hostil, em segundos de processo (ela mediu 0,8 s com o índice e 9 a 10 s sem ele).
+LIMITE_HOSTIL = 4
 
 
 def blocos(texto=None):
@@ -367,6 +369,16 @@ class BuscasPorNumeroTest(unittest.TestCase):
             '. Retire 4 item(ns) com n ou referência que ela não devolveu.'))
         # All wrong at once, the refusal stays short (with references it listed each one of 64 characters).
         self.assertLess(len(self.recusa(self.classes(range(5, 25)))), 300)
+        # R2 da Lince: com 1.000 resultados classificados, a lista dizia os 980 números a mais (5.004 caracteres).
+        self.assertEqual(fluxo_codex.NUMEROS_NA_RECUSA, 20)
+        mil = {'q': [f'{n:064x}' for n in range(1, 1001)]}
+        with self.assertRaises(ValueError) as recusa:
+            fluxo_codex.conferir_buscas_da_pendencia('A004', [{'consulta': 'q', 'resultados': self.classes(range(1, 1001))}],
+                                                     mil, {}, por_numero=True)
+        motivo = str(recusa.exception)
+        self.assertTrue(motivo.endswith('. Retire os números ' + ', '.join(map(str, range(21, 41))) + ' e mais 960, que '
+                                        'passam dos 20 primeiros.'), motivo)
+        self.assertLess(len(motivo), 400)
         # One result, or none.
         um, nenhum = {'q': ['a' * 64]}, {'q': []}
         for registro, resultados, motivo in (
@@ -505,32 +517,79 @@ class RecusasDaSinteseTest(unittest.TestCase):
     def motivos(self, briefing, data, tipo):
         return [r['motivo'] for r in cb.conferir(briefing, data, self.REFS)['recusas'] if r['tipo'] == tipo]
 
+    SE_NAO = ' na frase ou no parágrafo; senão, retire a frase (número precisa de achado mesmo numa frase negativa ou de lacuna).'
+
     def test_numero_sem_marca_ouve_qual_achado_incluido_traz_o_valor(self):
-        regra = ' na frase ou no parágrafo (número precisa de achado mesmo numa frase negativa ou de lacuna).'
+        """B1 da Lince: a marca vem sob a condição dela, nunca como ordem; senão, a frase sai."""
         self.assertEqual(self.motivos('O aditivo soma R$ 250.000,00.', self.dados(), 'afirmacao_sem_achado'),
-                         ['a frase afirma "R$ 250.000,00" sem achado revisado; o valor está em A002 v1: ponha [A002@v1]' + regra])
+                         ['a frase afirma "R$ 250.000,00" sem achado revisado; o valor está em A002 v1: se a frase diz o que '
+                          'esse achado diz, ponha [A002@v1]' + self.SE_NAO])
         # In two included findings (the passage of A002 has it too), in order; of a finding not included, never.
         self.assertEqual(self.motivos('O contrato soma R$ 8.750.000,00.', self.dados(), 'afirmacao_sem_achado'),
-                         ['a frase afirma "R$ 8.750.000,00" sem achado revisado; o valor está em A001 v1, A002 v1: ponha a '
-                          'marca de um deles, como [A001@v1],' + regra])
+                         ['a frase afirma "R$ 8.750.000,00" sem achado revisado; o valor está em A001 v1, A002 v1: se a frase '
+                          'diz o que um desses achados diz, ponha a marca dele (como [A001@v1])' + self.SE_NAO])
         self.assertEqual(self.motivos('O contrato soma R$ 8.750.000,00.', self.dados(('A002', 'A003')), 'afirmacao_sem_achado'),
-                         ['a frase afirma "R$ 8.750.000,00" sem achado revisado; o valor está em A002 v1: ponha [A002@v1]' + regra])
+                         ['a frase afirma "R$ 8.750.000,00" sem achado revisado; o valor está em A002 v1: se a frase diz o que '
+                          'esse achado diz, ponha [A002@v1]' + self.SE_NAO])
+
+    def test_o_mesmo_valor_nao_faz_do_achado_o_suporte_da_frase(self):
+        """B1 da Lince sobre a V: «O secretário foi afastado em 12 de março de 2021» ouvia «ponha [A001@v1]» e, com a
+        marca, passava, mas A001 fala da assinatura do contrato. O valor igual não diz que o achado sustenta a frase."""
+        data = self.dados(redacoes={'A001': 'O contrato foi assinado em 12 de março de 2021.'})
+        motivo, = self.motivos('O secretário foi afastado em 12 de março de 2021.', data, 'afirmacao_sem_achado')
+        self.assertEqual(motivo, 'a frase afirma "12 de março de 2021" sem achado revisado; o valor está em A001 v1: se a '
+                                 'frase diz o que esse achado diz, ponha [A001@v1]' + self.SE_NAO)
+        self.assertNotIn(': ponha', motivo)  # nunca a marca como ordem
+
+    def test_achados_pelo_valor_como_coberto(self):
+        """R1 da Lince: o índice por valor (_por_valor, _cobrem) acha os mesmos achados que _coberto, valor a valor."""
+        conjuntos = {('A001', 1): {('data', '2025-03-03'), ('qtd', cb.Decimal('8750000'))},
+                     ('A002', 1): {('data', '2021-03'), ('pct', cb.Decimal('4.5'))},
+                     ('A003', 1): {('data', '2025'), ('qtd', cb.Decimal('2025'))}, ('A004', 1): set()}
+        indice = cb._por_valor(conjuntos)
+        for chave in (('data', '2025-03-03'), ('data', '2025-03'), ('data', '2025'), ('data', '2021-03-12'), ('data', '2021'),
+                      ('data', '2'), ('qtd', cb.Decimal('2025')), ('qtd', cb.Decimal('2021')), ('qtd', cb.Decimal('2021.5')),
+                      ('qtd', cb.Decimal('8750000')), ('qtd', cb.Decimal('3000')), ('pct', cb.Decimal('4.5')),
+                      ('pct', cb.Decimal('2025'))):
+            with self.subTest(chave=chave):
+                self.assertEqual(cb._cobrem(chave, indice), {k for k, c in conjuntos.items() if cb._coberto(chave, c)})
+
+    def test_briefing_hostil_em_tempo_linear(self):
+        """R1 da Lince: 200 mil caracteres de frases com número e sem marca, 40 achados incluídos. Ela mediu 0,6 s antes da
+        V, 9 a 10 s com ela e 0,8 s com o índice por valor. Tempo do próprio processo (a máquina ocupada não conta)."""
+        import time
+        ids = [f'A{n:03}' for n in range(1, 41)]
+        data = {'achados': [{'id': a, 'subquestao': '...', 'versoes': [{'versao': 1, 'natureza': 'declaracao_documental',
+                 'limitacoes': '...', 'redacao': f'O contrato {n} soma R$ {n}.000,00 desde {n % 28 + 1} de março de 2020.'}]}
+                 for n, a in enumerate(ids, 1)],
+                'evidencias': [{'id': f'E{n:03}', 'localizador': {'tipo': 'linhas', 'descricao': ''}, 'trecho': ' '.join(
+                    f'Parcela {p} de R$ {n * 100 + p},00 paga em {p % 28 + 1} de abril de 2021.' for p in range(1, 251))}
+                    for n in range(1, 41)],
+                'vinculos': [{'achado_id': a, 'versao': 1, 'evidencia_id': f'E{n:03}', 'papel': 'suporte'}
+                             for n, a in enumerate(ids, 1)],
+                'destinos': [{'achado_id': a, 'versao': 1, 'destino': 'incluido', 'motivo': '...'} for a in ids]}
+        frases = ' '.join(f'O pagamento {n} foi de R$ {n % 50 + 1}.000,00 em {n % 28 + 1} de maio de 2022.'
+                          for n in range(1, 4000))[:200000]
+        inicio = time.process_time()
+        recusas = cb.conferir(frases, data, {})['recusas']
+        segundos = time.process_time() - inicio
+        self.assertTrue(recusas)
+        self.assertLess(segundos, LIMITE_HOSTIL, f'{segundos:.1f} s')
 
     def test_numero_sem_marca_prefere_o_achado_que_tem_o_valor_como_seu(self):
         """R1 da Agulha: o valor que está num trecho de contradição de A001 e no suporte de A002 ouve só A002; o que está só
         num trecho de contradição ou de contexto ouve isso, para a marca não o apresentar como valor do achado."""
-        regra = ' (número precisa de achado mesmo numa frase negativa ou de lacuna).'
         data = self.dados()
         data['evidencias'].append({'id': 'E004', 'trecho': 'A planilha registra R$ 250.000,00 e R$ 7.000.000,00.',
                                    'localizador': {'tipo': 'linhas', 'descricao': ''}})
         data['vinculos'].append({'achado_id': 'A001', 'versao': 1, 'evidencia_id': 'E004', 'papel': 'contradicao'})
         self.assertEqual(self.motivos('O aditivo soma R$ 250.000,00.', data, 'afirmacao_sem_achado'),
-                         ['a frase afirma "R$ 250.000,00" sem achado revisado; o valor está em A002 v1: ponha [A002@v1] na '
-                          'frase ou no parágrafo' + regra])
+                         ['a frase afirma "R$ 250.000,00" sem achado revisado; o valor está em A002 v1: se a frase diz o que '
+                          'esse achado diz, ponha [A002@v1]' + self.SE_NAO])
         self.assertEqual(self.motivos('A planilha registra R$ 7.000.000,00.', data, 'afirmacao_sem_achado'),
                          ['a frase afirma "R$ 7.000.000,00" sem achado revisado; o valor só aparece em trecho de contradição '
-                          'ou de contexto de A001 v1 (não é o valor do achado): ponha [A001@v1] na frase ou no parágrafo e '
-                          'diga de quem é o valor' + regra])
+                          'ou de contexto de A001 v1 (não é o valor do achado): se a frase diz o que esse trecho diz, ponha '
+                          '[A001@v1] na frase ou no parágrafo e diga de quem é o valor' + self.SE_NAO[len(' na frase ou no parágrafo'):]])
 
     def test_numero_que_nenhum_achado_incluido_traz_ouve_que_saia(self):
         nenhum = (' sem achado revisado, e nenhum achado incluído traz esse valor: retire-o (número precisa de achado mesmo numa '

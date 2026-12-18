@@ -98,9 +98,17 @@ def buscas_da_rodada(run) -> dict:
     return resultado
 
 
+# R2 of the Lince on IV (18/12/2026): the list had no cap ("Retire os números 21, 22, ...": 5,004 characters with 1,000
+# results classified). Up to NUMEROS_NA_RECUSA numbers, then how many more.
+NUMEROS_NA_RECUSA = 20
+
+
 def _os_numeros(numeros) -> str:
-    """'o número 4' or 'os números 4, 9 e 17': numbers of results, in order."""
+    """'o número 4' or 'os números 4, 9 e 17': numbers of results, in order; past NUMEROS_NA_RECUSA, the first ones and
+    'e mais N'."""
     lista = [str(n) for n in sorted(numeros)]
+    if len(lista) > NUMEROS_NA_RECUSA:
+        return f'os números {", ".join(lista[:NUMEROS_NA_RECUSA])} e mais {len(lista) - NUMEROS_NA_RECUSA}'
     return f'o número {lista[0]}' if len(lista) == 1 else f'os números {", ".join(lista[:-1])} e {lista[-1]}'
 
 
