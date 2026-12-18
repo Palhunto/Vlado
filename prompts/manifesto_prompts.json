@@ -36,7 +36,7 @@
   },
   "mesa": {
     "arquivo": "prompts/MESA.md",
-    "versao": "1.6.0",
-    "sha256": "fae2b8d3008ac8f52623f1483d7272483e367ed1cb487b00ac82569cd65169c4"
+    "versao": "1.7.0",
+    "sha256": "e1f9f016f6a53b31ba2752ee43ffb744bd0056c80e2fbbf84e810d4465661907"
   }
 }

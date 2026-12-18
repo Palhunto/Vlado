@@ -464,31 +464,47 @@ class RecusaDaSinteseNoFluxoTest(unittest.TestCase):
         self.terminal()
         return mensagem
 
+    # The two lists the long refusal names fewer first (R1 of the Coruja on 6c872e4): what lists them, an item, how many.
+    LISTAS_QUE_ENCOLHEM = ((r'sem destino incluido para este briefing: (.*?)\. Marcas que valem', r'\[A\d+@v\d+\] \(', 42),
+                           (r'sem leitura registrada nesta rodada: (.*?)\. Use só', r'\[fonte:[0-9a-f]{16}\.\.\.\]', 40))
+
     def test_a_recusa_longa_com_negrito_italico_nas_frases_citadas_chega_inteira(self):
         """N1 da Coruja no 6c872e4, caso 5 da sonda dela: com a conferência nomeando mais frases, o ``***`` delas, que o
-        ``seguro`` reescreve mais longo, levava a recusa ao corte de 4000 caracteres, no meio da conferência."""
+        ``seguro`` reescreve mais longo, levava a recusa ao corte de 4000 caracteres, no meio da conferência. Esta é também a
+        recusa que passa do limite com folga (R1 da Coruja no 6c872e4): as duas listas nomeiam um item só antes de a
+        conferência nomear menos frases, e ela ainda nomeia mais de duas."""
         mensagem = self.recusa_longa([f'O ***repasse*** do ***convênio*** sintético ***número*** {n} foi de ***{900 + n}*** mil '
                                       f'***reais*** ao ***município*** de ***Vila*** Sintética em ***{2000 + n}***.'
                                       for n in range(1, 11)])
         self.assertLessEqual(len(mensagem), LIMITE_DA_RECUSA)
         self.assertRegex(mensagem, r'\.\.\. e mais \d+ frase\(s\) com o mesmo problema\.$')
+        for lista, item, total in self.LISTAS_QUE_ENCOLHEM:
+            trecho = re.search(lista, mensagem)[1]
+            self.assertEqual(len(re.findall(item, trecho)), 1, trecho)
+            self.assertTrue(trecho.endswith(f' e mais {total - 1}'), trecho)
+        conferencia = mensagem[mensagem.index('Conferência do briefing contra os achados'):]
+        frases = len(re.findall(r'(?<![0-9])[0-9]+\) "', conferencia))
+        self.assertGreater(frases, 2, conferencia)
+        self.assertLess(frases, conferencia_briefing.LIMITE_MOTIVOS, conferencia)
 
     def test_a_recusa_longa_de_verdade_encolhe_marcas_e_referencias_antes_da_conferencia(self):
         """R1 da Coruja no 6c872e4, sobre a sonda dela, com o limite de verdade: tudo errado de uma vez. As marcas sem destino e
         as referências sem leitura nomeiam menos primeiro (o modelo as conserta sem a lista, porque a recusa diz quais valem);
-        a conferência, por último. Antes, ela nomeava 2 frases de 11, e as duas listas, 19 e 20 itens."""
+        a conferência, por último. Antes, ela nomeava 2 frases de 11, e as duas listas, 19 e 20 itens. Desde a prevenção das
+        recusas (V), o motivo da frase sem marca é mais curto, e esta recusa cabe com as listas encolhidas e a conferência
+        inteira; a que passa do limite com folga, com as listas num item e a conferência cortada, é a do negrito e itálico."""
         mensagem = self.recusa_longa([f'O repasse do convênio sintético número {n} foi de {900 + n} mil reais ao município de '
                                       f'Vila Sintética no exercício de {2000 + n}, segundo a planilha inventada.' for n in range(1, 11)])
         self.assertLessEqual(len(mensagem), LIMITE_DA_RECUSA)
-        for lista, item, total in ((r'sem destino incluido para este briefing: (.*?)\. Marcas que valem', r'\[A\d+@v\d+\] \(', 42),
-                                   (r'sem leitura registrada nesta rodada: (.*?)\. Use só', r'\[fonte:[0-9a-f]{16}\.\.\.\]', 40)):
+        for lista, item, total in self.LISTAS_QUE_ENCOLHEM:
             trecho = re.search(lista, mensagem)[1]
-            self.assertEqual(len(re.findall(item, trecho)), 1, trecho)
-            self.assertTrue(trecho.endswith(f' e mais {total - 1}'), trecho)
+            nomeados = len(re.findall(item, trecho))
+            self.assertLess(nomeados, LIMITE_NA_RECUSA, trecho)  # named fewer, while the check names all it can
+            self.assertTrue(trecho.endswith(f' e mais {total - nomeados}'), trecho)
         for inteira in ('(referencias_por_evidencia).', 'use só o [fonte:...] da evidência dele.', 'aos outros dê pendencia ou retirado.'):
             self.assertIn(inteira, mensagem)
         conferencia = mensagem[mensagem.index('Conferência do briefing contra os achados'):]
-        self.assertGreater(len(re.findall(r'(?<![0-9])[0-9]+\) "', conferencia)), 2, conferencia)
+        self.assertEqual(len(re.findall(r'(?<![0-9])[0-9]+\) "', conferencia)), conferencia_briefing.LIMITE_MOTIVOS, conferencia)
         self.assertRegex(conferencia, r'\.\.\. e mais \d+ frase\(s\) com o mesmo problema\.$')
 
     def test_a_inclusao_recusada_com_a_marca_no_texto_pede_na_primeira_recusa_que_a_marca_saia(self):

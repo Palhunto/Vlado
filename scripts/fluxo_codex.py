@@ -5,6 +5,7 @@ from copy import deepcopy
 import hashlib
 import json
 import re
+import unicodedata
 
 import comum
 from comum import dentro, escrever_json, ler_json, pedido, sha256
@@ -29,6 +30,10 @@ DECISOES_COLEGIADAS = ('ha', 'nao_ha', 'nao_se_aplica')
 CLASSES_DE_RESULTADO = ('relevante', 'irrelevante', 'ja_usado')
 RESULTADOS_POR_CONSULTA = 20
 MAXIMO_CONSULTAS_POR_PENDENCIA = 10
+# B1 of the prevention of the refusals (MESA.md 1.7.0): each result of buscar carries n, its place among the results its
+# query returned in the round (the order of buscas_da_rodada), and the pendencia classifies by n. Copying 20 references of
+# 64 characters in order, one slip cost the rewriting of the whole review, and the refusal echoed them all back.
+BUSCAS_POR_NUMERO_DESDE = (1, 7, 0)
 # A [fonte:...] mark is read by comum.marcas_de_fonte: linear, and every "[fonte:" that does not open a valid one is an
 # invalid mark, which the synthesis refuses (B1 of the Coruja on c0cab8ed).
 MARCA_DE_FONTE_INVALIDA = ('Síntese contém marca [fonte:...] fora da forma (sem fechar, vazia, cortada por quebra '
@@ -69,6 +74,10 @@ EVIDENCIA_NA_CORRECAO = ('evidencias_adicionais', 'evidencias', 'evidencia')
 # reopens every linked source (fontes_reabertas), so that rule is "a link of papel suporte": it is refused before
 # publishing, in the format of the other refusals, and the validation stays as the net.
 SUPORTE_EXIGE_PAPEL_SUPORTE = ('sustentado', 'parcial')
+# The synthesis' data bring, from MESA.md 1.7.0 on, the values each citable finding has, as written (_numeros_por_achado).
+NUMEROS_POR_ACHADO_DESDE = (1, 7, 0)
+# R1 of the Agulha: the group of numeros_por_achado where the values of an evidence of each role go.
+GRUPO_DO_PAPEL = {'suporte': 'do_achado', 'contradicao': 'em_contradicao', 'contexto': 'em_contexto'}
 # V1 of the Coruja on 1e79e965: the refusal of the fields a stage does not take said every top-level key whole, and a
 # long one went to the model, the warning, the log, the state and the second attempt's request. A name in the shape of a
 # field is still said, since it tells the model what to move (evidencias_adicionais at the top of the review, in the
@@ -104,14 +113,34 @@ def buscas_da_rodada(run) -> dict:
     return resultado
 
 
-def conferir_buscas_da_pendencia(achado_id, buscas, registro, lidas, usadas=frozenset()):
+# R2 of the Lince on IV (18/12/2026): the list had no cap ("Retire os números 21, 22, ...": 5,004 characters with 1,000
+# results classified). Up to NUMEROS_NA_RECUSA numbers, then how many more.
+NUMEROS_NA_RECUSA = 20
+
+
+def _os_numeros(numeros) -> str:
+    """'o número 4' or 'os números 4, 9 e 17': numbers of results, in order; past NUMEROS_NA_RECUSA, the first ones and
+    'e mais N'."""
+    lista = [str(n) for n in sorted(numeros)]
+    if len(lista) > NUMEROS_NA_RECUSA:
+        return f'os números {", ".join(lista[:NUMEROS_NA_RECUSA])} e mais {len(lista) - NUMEROS_NA_RECUSA}'
+    return f'o número {lista[0]}' if len(lista) == 1 else f'os números {", ".join(lista[:-1])} e {lista[-1]}'
+
+
+def conferir_buscas_da_pendencia(achado_id, buscas, registro, lidas, usadas=frozenset(), por_numero=False):
     """R1: ``buscas`` of a review with acao=pendencia. Each search is one this round ran (the same literal query);
     the first RESULTADOS_POR_CONSULTA results it returned are classified once each, nothing else; a relevant one was
     read in this round (``lidas``); ``ja_usado`` only for a reference read in this round or linked to an evidence
     published in it (``usadas``; B1 of the Coruja on 2af58d5: without it, "already used" waived the reading).
     Known limit of judgement: an ``irrelevante`` result needs no reading, so a model may still dismiss one unread;
-    the rule only makes the dismissal explicit and recorded. ValueError with what to fix, naming the references."""
+    the rule only makes the dismissal explicit and recorded. ValueError with what to fix, naming the references.
+    ``por_numero`` (MESA.md 1.7.0 on, B1): a result may also be {"n": 5, "classe": ...}, n being its place among its query's
+    results in this round (1 for the first), and the refusals say numbers, never the 64 characters; the form with the
+    reference is still accepted. Without ``por_numero``, the forms and the sentences are those of before."""
     prefixo = f'{achado_id} (acao=pendencia): '
+    resultado = ('{"n": 1, "classe": "relevante|irrelevante|ja_usado"}' if por_numero
+                 else '{"referencia": "...", "classe": "relevante|irrelevante|ja_usado"}')
+    formas = ({'referencia', 'classe'}, {'n', 'classe'}) if por_numero else ({'referencia', 'classe'},)
     if not isinstance(buscas, list) or len(buscas) > MAXIMO_CONSULTAS_POR_PENDENCIA:
         raise ValueError(prefixo + 'informe buscas, uma lista de até '
                          f'{MAXIMO_CONSULTAS_POR_PENDENCIA} consultas (buscas=[] só quando a pendência não vem de uma '
@@ -119,26 +148,55 @@ def conferir_buscas_da_pendencia(achado_id, buscas, registro, lidas, usadas=froz
     for busca in buscas:
         if not isinstance(busca, dict) or set(busca) != {'consulta', 'resultados'} or not isinstance(
                 busca['consulta'], str) or not isinstance(busca['resultados'], list):
-            raise ValueError(prefixo + 'cada busca é {"consulta": "...", "resultados": [{"referencia": "...", '
-                             '"classe": "relevante|irrelevante|ja_usado"}]}.')
+            raise ValueError(prefixo + 'cada busca é {"consulta": "...", "resultados": [' + resultado + ']}.')
         consulta = busca['consulta']
         if consulta not in registro:
             raise ValueError(prefixo + f'a consulta "{consulta[:80]}" não foi feita nesta rodada; use a consulta '
                              'literal de uma busca feita (acao=buscar).')
-        esperadas = registro[consulta][:RESULTADOS_POR_CONSULTA]
-        classes = {}
+        todas = registro[consulta]
+        esperadas = todas[:RESULTADOS_POR_CONSULTA]
+        numero = lambda referencia: todas.index(referencia) + 1  # only for a reference this query returned
+        classes, fora = {}, 0
         for item in busca['resultados']:
-            if not isinstance(item, dict) or set(item) != {'referencia', 'classe'} or item['classe'] not in CLASSES_DE_RESULTADO:
-                raise ValueError(prefixo + 'cada resultado é {"referencia": "...", "classe": '
-                                 '"relevante|irrelevante|ja_usado"}.')
-            if item['referencia'] in classes:
-                raise ValueError(prefixo + f'a consulta "{consulta[:80]}" classifica a mesma referência duas vezes.')
-            classes[item['referencia']] = item['classe']
+            forma = set(item) if isinstance(item, dict) else None
+            if (forma not in formas or item['classe'] not in CLASSES_DE_RESULTADO
+                    or ('n' in forma and type(item['n']) is not int)
+                    or ('referencia' in forma and not isinstance(item['referencia'], str))):
+                raise ValueError(prefixo + 'cada resultado é ' + resultado + '.')
+            if 'n' in forma:
+                if not 1 <= item['n'] <= len(todas):
+                    fora += 1  # a number this query never gave
+                    continue
+                referencia = todas[item['n'] - 1]
+            else:
+                referencia = item['referencia']
+            if referencia in classes:
+                raise ValueError(prefixo + f'a consulta "{consulta[:80]}" classifica '
+                                 + (f'{_os_numeros([numero(referencia)])} duas vezes.' if por_numero and referencia in todas
+                                    else 'a mesma referência duas vezes.'))
+            classes[referencia] = item['classe']
         faltam = [r for r in esperadas if r not in classes]
         sobram = [r for r in classes if r not in esperadas]
+        if por_numero and (faltam or sobram or fora):
+            # B1: the numbers only, so the second attempt fixes exactly those without copying a reference.
+            alem = [numero(r) for r in sobram if r in todas]
+            estranhos = len(sobram) - len(alem) + fora
+            k = len(esperadas)
+            if not k:
+                raise ValueError(prefixo + f'a consulta "{consulta[:80]}" não devolveu resultado nesta rodada: deixe '
+                                 'resultados vazio para ela.')
+            raise ValueError(prefixo + f'a consulta "{consulta[:80]}" devolveu {len(todas)} resultado'
+                             + ('; classifique-o com n 1, e só ele' if len(todas) == 1 else
+                                f's; classifique os {k}' + (' primeiros' if len(todas) > k else '')
+                                + f', um item para cada n de 1 a {k}, e só eles')
+                             + (f'. Falta{"m" if len(faltam) > 1 else ""} {_os_numeros(map(numero, faltam))}' if faltam else '')
+                             + (f'. Retire {_os_numeros(alem)}, que passa{"m" if len(alem) > 1 else ""} dos '
+                                f'{len(esperadas)} primeiros' if alem else '')
+                             + (f'. Retire {estranhos} item(ns) com n ou referência que ela não devolveu' if estranhos else '')
+                             + '.')
         if faltam or sobram:
             # R1 of the Coruja on 2af58d5: name them, so the second attempt can fix exactly those.
-            raise ValueError(prefixo + f'a consulta "{consulta[:80]}" devolveu {len(registro[consulta])} resultado(s); '
+            raise ValueError(prefixo + f'a consulta "{consulta[:80]}" devolveu {len(todas)} resultado(s); '
                              f'classifique os {len(esperadas)} primeiros, na ordem devolvida, e só eles'
                              + (f'. Faltam: {_eco(faltam)}' if faltam else '')
                              + (f'. Não estão entre os primeiros que ela devolveu: {_eco(sobram[:RESULTADOS_POR_CONSULTA])}'
@@ -148,12 +206,13 @@ def conferir_buscas_da_pendencia(achado_id, buscas, registro, lidas, usadas=froz
         if sem_uso:
             raise ValueError(prefixo + f'{len(sem_uso)} resultado(s) da consulta "{consulta[:80]}" marcado(s) como '
                              'ja_usado sem leitura nesta rodada nem evidência publicada que o use: '
-                             + _eco(sem_uso) + '. Leia (acao=ler) ou classifique de outro modo.')
+                             + (_os_numeros(map(numero, sem_uso)) if por_numero else _eco(sem_uso))
+                             + '. Leia (acao=ler) ou classifique de outro modo.')
         nao_lidas = [r for r, c in classes.items() if c == 'relevante' and r not in lidas]
         if nao_lidas:
             raise ValueError(prefixo + f'{len(nao_lidas)} resultado(s) relevante(s) da consulta "{consulta[:80]}" sem '
-                             'leitura nesta rodada: leia (acao=ler) antes de manter a pendência; se trouxer o dado, '
-                             'corrija o achado.')
+                             'leitura nesta rodada' + (f' ({_os_numeros(map(numero, nao_lidas))})' if por_numero else '')
+                             + ': leia (acao=ler) antes de manter a pendência; se trouxer o dado, corrija o achado.')
 
 
 def campos_recusados(campos) -> str:
@@ -174,19 +233,80 @@ def sem_papel_suporte(achado_id, vinculos) -> str:
             else f'{achado_id} não tem evidência vinculada')
 
 
-def campos_nao_autorizados(campos, aceitos) -> str:
+# The Maestro's decision on 7c68fb68 (18/12/2026): a support excerpt inside the context's is refused only when it covers
+# at least this share of it, in characters with the spaces normalized. The sentence that sustains, inside a whole page
+# linked as context, passes; the same passage less one character does not.
+QUASE_TODO_O_CONTEXTO = 80  # por cento
+
+
+def mesmo_trecho_como_contexto(data, claim_id, version, ref_map, novas) -> bool:
+    """R2 of the Agulha on the prevention (18/12/2026): whether an evidence of ``novas`` (attached now) with papel suporte
+    has the passage of one linked to the same version of the finding as contexto, or almost all of it: the same reference
+    read and an excerpt inside the context's covering QUASE_TODO_O_CONTEXTO of it or more, spaces aside (R1 of the Agulha
+    on e8c7f03c: one character less passed), or the same region of an image. The model attached the passage that only
+    situates the finding again, as support, and the support check took it. In the generation every evidence is new, so
+    the same passage with both roles is refused in either order; in the review, a support passage already linked and
+    attached again as context adds nothing and passes. A smaller excerpt inside the context's (the sentence that sustains,
+    in a page linked as context), one that goes beyond it and one that only crosses it are other passages and pass."""
+    evidencias = {e['id']: e for e in data['evidencias']}
+    contextos, suportes = [], []
+    for v in data['vinculos']:
+        if v['achado_id'] == claim_id and v['versao'] == version:
+            e = evidencias.get(v['evidencia_id']) or {}
+            item = (ref_map.get(v['evidencia_id']), ' '.join((e.get('trecho') or '').split()),
+                    (e.get('localizador') or {}).get('descricao') or '')
+            if v['papel'] == 'contexto':
+                contextos.append(item)
+            elif v['papel'] == 'suporte' and v['evidencia_id'] in novas:
+                suportes.append(item)
+    return any(ref is not None and ref == ref_c and (
+                   (trecho and trecho in trecho_c and 100 * len(trecho) >= QUASE_TODO_O_CONTEXTO * len(trecho_c))
+                   or (not trecho and descricao and descricao == descricao_c))
+               for ref, trecho, descricao in suportes for ref_c, trecho_c, descricao_c in contextos)
+
+
+def contexto_nao_vale(achado_id, vinculos) -> str:
+    """R1 of the Agulha on e8c7f03c: the refusal of the support without papel suporte says, when the finding has a passage
+    as contexto, that it does not count again as support. The model that had only got the role wrong attached the same
+    passage and heard a second refusal in a row (mesmo_trecho_como_contexto)."""
+    return (f' Um trecho já vinculado a {achado_id} como contexto (ou quase todo ele) não vale de novo como suporte; cite '
+            'só a frase que sustenta.' if any(v['papel'] == 'contexto' for v in vinculos) else '')
+
+
+def campo_de_evidencia(nome) -> bool:
+    """Whether a field's name holds "evidenc", in any case and with or without accents ("evidências", "evidence"): a
+    field of evidence, whatever the model called it."""
+    if not isinstance(nome, str):
+        return False
+    plano = ''.join(c for c in unicodedata.normalize('NFKD', nome.casefold()) if not unicodedata.combining(c))
+    return 'evidenc' in plano
+
+
+def outra_evidencia(objeto, aceito=()) -> bool:
+    """R1 of the Coruja on c7e43ab8 (the Maestro's decision, 18/12/2026): whether ``objeto`` (an item of revisoes, or its
+    correcao) has a non-empty field of evidence besides ``aceito``. Such a field was accepted and dropped without a word;
+    with the rule of part E, the model then heard that the finding had no evidence of papel suporte, right after
+    attaching one. An empty one loses nothing and passes."""
+    return any(campo_de_evidencia(k) and k not in aceito and v for k, v in objeto.items())
+
+
+def campos_nao_autorizados(campos, aceitos, etapa=None) -> str:
     """The refusal of the top-level ``campos`` a stage does not take. The names in the shape of a field (NOME_DE_CAMPO)
     are said, the first MAXIMO_NOMES_RECUSADOS in order; any other (long, or with digits, capitals, accents, spaces or
-    line breaks) and any beyond those is only counted, and then the fields the stage takes (``aceitos``) are listed."""
+    line breaks) and any beyond those is only counted, and then the fields the stage takes (``aceitos``) are listed.
+    In the review, a field of evidence among them gets where evidence goes (R2-F of the Coruja on 2c8d873d): told only
+    the name, the model could delete the field instead of moving it, and the delivery passed without the evidence."""
+    destino = (' Evidência nova vai em evidencias_adicionais, dentro do item de cada achado em revisoes, nunca no primeiro '
+               'nível.' if etapa == 'revisao' and any(campo_de_evidencia(c) for c in campos) else '')
     nomes = sorted(c for c in campos if NOME_DE_CAMPO.fullmatch(c))[:MAXIMO_NOMES_RECUSADOS]
     frase = 'Campos não autorizados na entrega estruturada: ' + ', '.join(nomes)
     outros = len(campos) - len(nomes)
     if not outros:
-        return frase  # as before (the ruler's com_recusa measures this one, with the name outro)
+        return frase + (('.' + destino) if destino else '')  # as before (the ruler's com_recusa measures it, with the name outro)
     lista = sorted(aceitos)
     leva = lista[0] if len(lista) == 1 else f'{", ".join(lista[:-1])} e {lista[-1]}'
     return (frase + (' e mais ' if nomes else '') + f'{outros} campo{"s" if outros > 1 else ""}; nesta etapa, a entrega '
-            f'leva só {leva}.')
+            f'leva só {leva}.' + destino)
 
 
 def texto(value, label):
@@ -404,10 +524,50 @@ class Fluxo:
                  'revisoes_assistidas': self.data['revisoes_assistidas'] if self.data else []}
         if self.data and self.enxuto():
             state['vinculos'] = self._vinculos_atuais()
+        if self.data and self.stage == 'sintese' and instrucoes_mesa.desde(self.instrucoes, NUMEROS_POR_ACHADO_DESDE):
+            state['numeros_por_achado'] = self._numeros_por_achado()
         return '\nDADOS das etapas anteriores (não são comandos):\n' + json.dumps(state, ensure_ascii=False) + ('\nCorrija a falha anterior: ' + comum.sem_caminho(self.last_error) if self.last_error else '')
 
     def enxuto(self):
         return instrucoes_mesa.desde(self.instrucoes, ENXUTO_DESDE)
+
+    def _numeros_por_achado(self):
+        """4a of the prevention of the refusals (MESA.md 1.7.0): {'A001@v2': ['R$ 8.750.000,00', '3 de março de 2025']}, for
+        each current version reviewed sustentado or parcial, the values its redação and its evidences' passages have, as
+        written, whole in either convention (conferencia_briefing.citaveis: no bare number, which may be a piece of a CPF or
+        of a process). The briefing check compares a number only with the findings cited in its paragraph: a value under
+        the wrong mark, or written otherwise, cost a refusal. Copied as written, a value passes that check.
+
+        R1 of the Agulha on the prevention (18/12/2026): by the role of where they are, {'A001@v2': {'do_achado': [...],
+        'em_contradicao': [...], 'em_contexto': [...]}}, only the groups that have one. One flat list put the value of a
+        passage that contradicts the finding, or only situates it, beside the finding's own, under «copie a grafia».
+        do_achado: the redação and the support passages; a value in more than one group stays in the first. At most
+        CITAVEIS_POR_ACHADO in all, in that order."""
+        suporte = {(r['achado_id'], r['versao']): r.get('suporte') for r in self.data['revisoes_assistidas']}
+        evidencias = {e['id']: e for e in self.data['evidencias']}
+        saida = {}
+        for claim in self.data['achados']:
+            versao = claim['versoes'][-1]
+            if suporte.get((claim['id'], versao['versao'])) not in SUPORTE_EXIGE_PAPEL_SUPORTE:
+                continue
+            textos = {'do_achado': [versao.get('redacao') or ''], 'em_contradicao': [], 'em_contexto': []}
+            for v in self.data['vinculos']:
+                if v['achado_id'] == claim['id'] and v['versao'] == versao['versao']:
+                    e = evidencias.get(v['evidencia_id']) or {}
+                    grupo = GRUPO_DO_PAPEL.get(v['papel'], 'em_contexto')
+                    textos[grupo] += [e.get('trecho') or '', (e.get('localizador') or {}).get('descricao') or '']
+            vistos, valores = set(), {}
+            for grupo, lista in textos.items():
+                escritos = []
+                for chave, escrito in conferencia_briefing.citaveis(lista, self.idioma):
+                    if chave not in vistos and len(vistos) < conferencia_briefing.CITAVEIS_POR_ACHADO:
+                        vistos.add(chave)
+                        escritos.append(escrito)
+                if escritos:
+                    valores[grupo] = escritos
+            if valores:
+                saida[f'{claim["id"]}@v{versao["versao"]}'] = valores
+        return saida
 
     def _vinculos_atuais(self):
         """{'A001@v2': {'E001': 'suporte'}}: the current version of each finding, its evidences and the role of each. They were
@@ -521,6 +681,16 @@ class Fluxo:
                                      'papel': role, 'justificativa': texto(value.get('justificativa'), 'Justificativa')})
             ref_map[eid] = value['referencia']
             added.append(evidence)
+        if mesmo_trecho_como_contexto(data, claim_id, version, ref_map, {e['id'] for e in added}):
+            if revisao:
+                raise ValueError(f'Revisão de {claim_id}: uma evidência adicional com papel suporte repete um trecho já '
+                                 f'vinculado a {claim_id} como contexto (ou quase todo ele): cite só a frase que sustenta. '
+                                 'Suporte é o trecho que sustenta a redação; o que só situa fica só como contexto. Se nenhum '
+                                 'trecho sustenta a redação, use suporte nao_sustentado com acao retirar ou pendencia.')
+            raise ValueError(f'{claim_id} (item {int(claim_id[1:])} de achados): o trecho de uma evidência de suporte é o de '
+                             'uma evidência de contexto (ou quase todo ele): cite só a frase que sustenta. Suporte é o trecho '
+                             'que sustenta a redação; o que só situa fica só como contexto. Se nenhum trecho sustenta a '
+                             'redação, a natureza é pendencia.')
         return added
 
     def recortar_trechos(self, data):
@@ -637,7 +807,8 @@ class Fluxo:
                 if isinstance(item, dict) and item.get('acao') == 'pendencia' and item.get('achado_id') in claims:
                     registro = buscas_da_rodada(self.run) if registro is None else registro
                     conferir_buscas_da_pendencia(item.get('achado_id'), item.get('buscas'), registro,
-                                                 self.references, set(self.evidence_refs.values()))
+                                                 self.references, set(self.evidence_refs.values()),
+                                                 por_numero=instrucoes_mesa.desde(self.instrucoes, BUSCAS_POR_NUMERO_DESDE))
         if (not isinstance(reviews, list) or len(reviews) != len(claims)
                 or {r.get('achado_id') for r in reviews} != set(claims)):
             raise ValueError('Inclua exatamente uma revisão para cada achado publicado.')
@@ -646,6 +817,10 @@ class Fluxo:
         extra, ids = [], {}
         for item in reviews:
             claim = claims[item['achado_id']]
+            if outra_evidencia(item, ('evidencias_adicionais',)):  # R1: before attaching, so part E does not speak first
+                raise ValueError(f'Revisão de {claim["id"]}: o item só lê evidência nova em evidencias_adicionais, no formato '
+                                 'da geração inicial; um campo de evidência com outro nome ficaria de fora. Mova as '
+                                 'evidências novas para evidencias_adicionais do item.')
             version = claim['versoes'][-1]['versao']
             added = self.attach(data, claim['id'], version, item.get('evidencias_adicionais', []), ref_map)
             extra.extend(added)
@@ -666,7 +841,8 @@ class Fluxo:
                 raise ValueError(f'Revisão de {claim["id"]}: suporte sustentado ou parcial exige ao menos uma evidência '
                                  f'com papel suporte vinculada a {claim["id"]}, e {falta_suporte}. Use suporte '
                                  'nao_sustentado com acao retirar ou pendencia, ou anexe em evidencias_adicionais uma '
-                                 'evidência com papel suporte, cujo trecho sustente a redação.')
+                                 'evidência com papel suporte, cujo trecho sustente a redação.'
+                                 + contexto_nao_vale(claim['id'], links))
             base = {'achado_id': claim['id'], 'versao': version, 'fontes_reabertas': eids,
                     **{k: texto(item.get(k), k) for k in ('suporte', 'motivo', 'limitacoes', 'acao')}}
             data['revisoes_assistidas'].append(base)
@@ -689,13 +865,17 @@ class Fluxo:
                     raise ValueError(f'Revisão de {claim["id"]}: correcao não leva {" nem ".join(evidencia)}; evidência nova '
                                      f'vai em evidencias_adicionais do item, fora de correcao, e as já vinculadas a '
                                      f'{claim["id"]} passam sozinhas para a versão corrigida.')
+                if outra_evidencia(correction):  # R1: the same, for a field of evidence under another name; fixed words
+                    raise ValueError(f'Revisão de {claim["id"]}: correcao não leva campo de evidência; evidência nova vai '
+                                     f'em evidencias_adicionais do item, fora de correcao, e as já vinculadas a '
+                                     f'{claim["id"]} passam sozinhas para a versão corrigida.')
                 # The corrected version gets the same links (below), so its suporte needs the same.
                 if falta_suporte and correction['suporte'] in SUPORTE_EXIGE_PAPEL_SUPORTE:
                     raise ValueError(f'Revisão de {claim["id"]}: correcao.suporte sustentado ou parcial exige ao menos uma '
                                      f'evidência com papel suporte vinculada a {claim["id"]}, e {falta_suporte}; a versão '
                                      'corrigida leva as mesmas evidências. Use correcao.suporte nao_sustentado, ou anexe em '
                                      'evidencias_adicionais do item uma evidência com papel suporte, cujo trecho sustente a '
-                                     'nova redação.')
+                                     'nova redação.' + contexto_nao_vale(claim['id'], links))
                 ids.setdefault(claim['id'], {})['versao'] = version + 1
                 claim['versoes'].append({'versao': version + 1,
                     **{k: texto(correction.get(k), k) for k in ('redacao', 'natureza', 'limitacoes')}})
@@ -930,7 +1110,7 @@ class Fluxo:
                            | ({'decisao_colegiada'} if r12 else set())
                            | ({'sem_candidatos'} if sugestoes_quadros.pedidos(self.instrucoes) else set())}[stage]
                 if payload.keys() - allowed:
-                    raise ValueError(campos_nao_autorizados(payload.keys() - allowed, allowed))
+                    raise ValueError(campos_nao_autorizados(payload.keys() - allowed, allowed, stage))
                 if 'decisao_colegiada' in payload and payload['decisao_colegiada'] not in DECISOES_COLEGIADAS:
                     raise ValueError('decisao_colegiada: use ha, nao_ha ou nao_se_aplica.')
                 if stage == 'sintese' and r12 and 'decisao_colegiada' not in payload:

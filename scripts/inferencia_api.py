@@ -51,6 +51,14 @@ ESPERA_FERRAMENTA = 300
 ESPERA_ENCERRAMENTO = 15
 PRAZO_FECHAR = 5.0  # seconds close() waits, in all, for the turns still running (they write the history at their end)
 MAX_IMAGENS_CONTEXTO = 3
+# Front 3, (a'): with the window of context on (janela_por_etapa), the images of a turn stay where they are up to this many,
+# so no earlier message is edited while the turn runs (the provider's cache and the replayed reasoning stay valid); past it,
+# the oldest leave at once, down to MAX_IMAGENS_CONTEXTO: one edit for several images. The end of a turn takes them all, as
+# before (_executar).
+MAX_IMAGENS_JANELA = 6
+# Front 3, «buscar enxuto»: the accepted range of trecho_da_busca, the characters of each search result's passage sent to
+# the model (codex_apuracao.trecho_curto).
+TRECHO_DA_BUSCA_MINIMO, TRECHO_DA_BUSCA_MAXIMO = 100, 2000
 VERSAO = 'api-1'
 HISTORICO = 'api_historico.json'
 
@@ -209,6 +217,15 @@ class Inferencia:
     modelo: str
     max_tokens: int
     modelos_por_etapa: tuple = ()  # ((etapa, modelo), ...): only the stages that do not use ``modelo``; Anthropic only
+    janela_por_etapa: bool = False  # front 3, (a'): each group of stages sends the provider only its own turns
+    trecho_da_busca: int | None = None  # front 3: the characters of each search result's passage that reach the model
+
+
+def contexto_da_inferencia(inferencia) -> dict:
+    """Front 3: the context choices of configuracao.json that differ from today's, as the catalog gives them to a new
+    conversation, which freezes them as it freezes the model; {} when there is none."""
+    return {k: v for k, v in (('janela_por_etapa', inferencia.janela_por_etapa),
+                              ('trecho_da_busca', inferencia.trecho_da_busca)) if v}
 
 
 def modelos_por_etapa(valor, provedor) -> tuple:
@@ -295,7 +312,15 @@ def ler_inferencia(root: Path) -> Inferencia:
         por_etapa = modelos_por_etapa(config.get('modelos_por_etapa'), provedor)
     except ValueError as exc:
         raise ErroIA(f'{exc} Corrija configuracao.json ou salve a configuração de novo na Mesa.') from exc
-    return Inferencia(provedor, modelo.strip(), limite, por_etapa)
+    # Front 3: only in configuracao.json (the Mesa's choices do not touch them); absent, today's context.
+    janela = config.get('janela_por_etapa', False)
+    if type(janela) is not bool:
+        raise ErroIA('janela_por_etapa em configuracao.json deve ser true ou false.')
+    trecho = config.get('trecho_da_busca')
+    if trecho is not None and (type(trecho) is not int or not TRECHO_DA_BUSCA_MINIMO <= trecho <= TRECHO_DA_BUSCA_MAXIMO):
+        raise ErroIA(f'trecho_da_busca em configuracao.json deve ser null ou um inteiro de {TRECHO_DA_BUSCA_MINIMO} '
+                     f'a {TRECHO_DA_BUSCA_MAXIMO}.')
+    return Inferencia(provedor, modelo.strip(), limite, por_etapa, janela, trecho)
 
 
 def resumo_inferencia(root: Path) -> dict:
@@ -370,8 +395,16 @@ def _imagem(url: str) -> dict | None:
     return {'mime': match.group(1), 'dados': match.group(2)} if match else None
 
 
+def _janela_gravada(valor):
+    """The window a history on the disk recorded (front 3); None for one without it, or out of form."""
+    if (isinstance(valor, dict) and set(valor) == {'chave', 'inicio'} and isinstance(valor['chave'], str)
+            and type(valor['inicio']) is int and valor['inicio'] >= 0):
+        return {'chave': valor['chave'], 'inicio': valor['inicio']}
+    return None
+
+
 class _Thread:
-    def __init__(self, identifier, arquivo, ferramentas, mensagens=None, provedor=None):
+    def __init__(self, identifier, arquivo, ferramentas, mensagens=None, provedor=None, janela=None):
         self.id = identifier
         self.provedor = provedor
         self.arquivo = arquivo
@@ -386,11 +419,31 @@ class _Thread:
         self.ocioso = threading.Event()  # set when no worker is running for this thread
         self.ocioso.set()
         self.trabalhador = None  # the worker of the last turn (close() never waits for itself)
+        self.janela = janela  # front 3, (a'): {'chave', 'inicio'}, where the turns sent to the provider start; None: all
+
+    def definir_janela(self, chave):
+        """Front 3, (a'): the window of the turn about to start, before its prompt joins the history. Another key (another
+        group of stages, or another round) opens a new window at this turn's prompt; the same key keeps the open one, so a
+        second attempt or a resumed stage sees the turns of its group before it. Without a key, the whole history, as
+        before. Nothing is cut from the history: the disk keeps all of it, and the turns before the window stay as they were."""
+        if chave is None:
+            self.janela = None
+        elif self.janela is None or self.janela['chave'] != chave:
+            self.janela = {'chave': chave, 'inicio': len(self.mensagens)}
+        else:  # a prompt trimmed after a failure (_aparar_turno_incompleto) may have been the window's first message
+            self.janela = {'chave': chave, 'inicio': min(self.janela['inicio'], len(self.mensagens))}
+
+    def contexto(self):
+        """What the provider receives: the history from the window's start (a turn's prompt), or all of it."""
+        if self.janela is None:
+            return self.mensagens
+        return self.mensagens[min(self.janela['inicio'], len(self.mensagens)):]
 
     def _conteudo(self, mensagens):
         mensagens = [dict(m, imagens=[]) if m.get('imagens') else m for m in mensagens]
-        conteudo = {'versao': 1, 'thread': self.id, 'provedor': self.provedor,
-                    'ferramentas': self.ferramentas, 'mensagens': mensagens}
+        conteudo = {'versao': 1, 'thread': self.id, 'provedor': self.provedor, 'ferramentas': self.ferramentas,
+                    **({'janela': dict(self.janela)} if self.janela is not None else {}),  # a resumed conversation keeps it
+                    'mensagens': mensagens}
         return (json.dumps(conteudo, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
 
     def persistir(self):
@@ -550,9 +603,11 @@ class ServidorAPI:
 
     def _catalogo(self, params):
         inferencia = ler_inferencia(self.root)
-        # modelosPorEtapa only when there is one: a new conversation freezes it, as it freezes the model.
+        contexto = contexto_da_inferencia(inferencia)
+        # modelosPorEtapa and contexto only when there is one: a new conversation freezes them, as it freezes the model.
         return {'data': [{'model': inferencia.modelo, 'isDefault': True,
-                          **({'modelosPorEtapa': dict(inferencia.modelos_por_etapa)} if inferencia.modelos_por_etapa else {})}],
+                          **({'modelosPorEtapa': dict(inferencia.modelos_por_etapa)} if inferencia.modelos_por_etapa else {}),
+                          **({'contexto': contexto} if contexto else {})}],
                 'nextCursor': None}
 
     # -- threads ------------------------------------------------------------
@@ -599,7 +654,7 @@ class ServidorAPI:
             raise ErroIA('O histórico da conversa não corresponde à thread solicitada.')
         atual = self._mesmo_provedor(dados.get('provedor'))
         thread = _Thread(dados['thread'], arquivo, dados.get('ferramentas') or [], dados.get('mensagens') or [],
-                         provedor=atual)
+                         provedor=atual, janela=_janela_gravada(dados.get('janela')))
         self._aparar_turno_incompleto(thread)
         return self._preparar(thread, params)
 
@@ -644,6 +699,9 @@ class ServidorAPI:
                 custo.conferir_modelo(self.root, thread.provedor, modelo)
             except ValueError as exc:
                 raise ErroIA(str(exc), codigo='modelo') from exc
+        janela = params.get('janela')  # front 3, (a'): the key of the turn's window, when the conversation froze one
+        if janela is not None and (not isinstance(janela, str) or not janela.strip() or len(janela) > 200):
+            raise ErroIA('Janela de contexto do turno inválida.')
         with self.lock:
             if thread.turno is not None and not thread.cancelar.is_set():
                 raise ErroIA('Já há um turno em andamento nesta conversa.')
@@ -667,6 +725,7 @@ class ServidorAPI:
             thread.modelo_do_turno = modelo
             thread.ocioso.clear()
             thread.cancelar.clear()
+            thread.definir_janela(janela)
             thread.mensagens.append({'papel': 'usuario', 'texto': texto})
         trabalhador = threading.Thread(target=self._executar, args=(thread, turno), daemon=True)
         thread.trabalhador = trabalhador
@@ -743,7 +802,7 @@ class ServidorAPI:
             modelo = thread.modelo_do_turno or thread.modelo
             try:
                 resposta = provedor.gerar(
-                    modelo=modelo, instrucoes=thread.instrucoes, historico=thread.mensagens,
+                    modelo=modelo, instrucoes=thread.instrucoes, historico=thread.contexto(),
                     ferramentas=thread.ferramentas, max_tokens=teto,
                     ao_texto=lambda delta, item=item: self._emitir('item/agentMessage/delta', thread,
                                                                     itemId=item, delta=delta),
@@ -865,15 +924,17 @@ class ServidorAPI:
 
     @staticmethod
     def _podar_imagens(thread):
-        """Keep only the most recent page images in the context sent to the provider (cost and size cap)."""
-        vistas = 0
-        for mensagem in reversed(thread.mensagens):
-            if mensagem.get('imagens'):
-                vistas += 1
-                if vistas > MAX_IMAGENS_CONTEXTO:
-                    mensagem['imagens'] = []
-                    mensagem['texto'] = (mensagem.get('texto') or '') + \
-                        '\n[imagem retirada do contexto para limitar o tamanho; releia a página se precisar dela]'
+        """Keep only the most recent page images in the context sent to the provider (cost and size cap). With the window
+        of context (front 3), none leaves until the turn holds more than MAX_IMAGENS_JANELA; then the oldest leave at once,
+        down to MAX_IMAGENS_CONTEXTO: an earlier message is edited once for several images, never at each new one. Only
+        the turn running has images: its end takes them all (_executar)."""
+        com_imagem = [m for m in thread.mensagens if m.get('imagens')]
+        if thread.janela is not None and len(com_imagem) <= MAX_IMAGENS_JANELA:
+            return
+        for mensagem in com_imagem[:-MAX_IMAGENS_CONTEXTO]:
+            mensagem['imagens'] = []
+            mensagem['texto'] = (mensagem.get('texto') or '') + \
+                '\n[imagem retirada do contexto para limitar o tamanho; releia a página se precisar dela]'
 
     @staticmethod
     def _fechar_chamadas(thread):

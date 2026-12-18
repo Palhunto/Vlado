@@ -7,13 +7,15 @@ mesmo parágrafo ou item de lista. Coberta a frase, ela é comparada, por regras
 e com os trechos das evidências deles. A síntese é recusada, com o motivo de cada frase, quando:
 
 - ``afirmacao_sem_achado``: a frase traz número, data ou valor (em qualquer seção, também numa frase negativa) ou
-  um quantificador forte, e nenhum achado a cobre;
+  um quantificador forte, e nenhum achado a cobre; com número, o motivo diz qual achado incluído traz o valor (a marca
+  a pôr) ou que nenhum o traz (retirá-lo);
 - ``fonte_sem_achado``: o ``[fonte:...]`` é uma leitura da rodada que não sustenta nenhum achado publicado;
 - ``fonte_fora_da_forma``: um ``[fonte:`` que não abre marca válida (sem fechar, vazia, cortada por quebra de linha ou
   com mais de 200 caracteres), que não aponta para leitura nenhuma (B1 da Coruja sobre c0cab8ed);
 - ``numero_fora_do_achado``: número, data ou valor que não está na redação nem nos trechos dos achados citados
   (o resultado de uma conta escrita por extenso, depois do ``=``, é derivado e não precisa estar);
-- ``quantificador_mais_forte``: "tudo", "todos", "integralmente", "sempre"... sem correspondente no achado;
+- ``quantificador_mais_forte``: "tudo", "todos", "integralmente", "sempre"... sem correspondente no achado; o motivo
+  mostra a redação dos achados citados (até dois, cada uma até 160 caracteres), para a frase dizer o alcance dela;
 - ``ressalva_omitida``: o achado diz que algo é parcial ("parcialmente", "em parte") e nenhuma frase que o cita
   conserva a ressalva. É a falha "o Acórdão X reformou tudo" quando a reforma foi parcial;
 - ``desfecho_sem_sujeito`` (R12 da Lupa, MESA.md 1.4.0 ou depois): a síntese declarou ``decisao_colegiada``
@@ -126,22 +128,83 @@ def _multiplicador(mark, texto):
     return 1
 
 
+def _chave(mark, texto):
+    """A chave comparável de uma marca do comparador em ``texto`` (a de valores), ou None quando ela não é número, data
+    nem valor."""
+    if mark['tipo'] == 'data':
+        return ('data', mark['normalizado'])
+    if mark['tipo'] in ('numero', 'valor_monetario', 'percentual'):
+        try:
+            valor = Decimal(mark['valor']) * _multiplicador(mark, texto)
+        except (InvalidOperation, TypeError):
+            return None
+        return ('pct' if mark['tipo'] == 'percentual' else 'qtd', valor.normalize())
+    return None
+
+
 def valores(texto, idioma=None):
     """[(chave, bruto, posição)] dos números, datas e valores, comparáveis entre formatos ("8,75 milhões" e
     "8.750.000,00" têm a mesma chave; "2024" casa com qualquer data de 2024). ``idioma`` 'en': números e datas pela
     convenção do inglês (comparador.marcas)."""
-    result = []
-    for mark in comparador.marcas(texto, idioma):
-        if mark['tipo'] == 'data':
-            result.append((('data', mark['normalizado']), mark['bruto'], mark['posicao']))
-        elif mark['tipo'] in ('numero', 'valor_monetario', 'percentual'):
-            try:
-                valor = Decimal(mark['valor']) * _multiplicador(mark, texto)
-            except (InvalidOperation, TypeError):
+    return [(chave, mark['bruto'], mark['posicao']) for mark in comparador.marcas(texto, idioma)
+            if (chave := _chave(mark, texto)) is not None]
+
+
+# A prevenção das recusas (18/12/2026, 4a e 4b do plano aprovado pelo Maestro): os valores de um achado que o briefing pode
+# citar, como estão escritos. Vão nos dados da síntese (fluxo_codex, numeros_por_achado, até CITAVEIS_POR_ACHADO por achado)
+# e na recusa do número fora do achado (os da mesma espécie, até CITAVEIS_NA_RECUSA).
+CITAVEIS_POR_ACHADO = 12
+CITAVEIS_NA_RECUSA = 6
+
+
+def _citavel(mark):
+    """Valor em moeda, percentual, data e número com unidade. O número solto fica de fora: o comparador lê como número um
+    pedaço de CPF, CNPJ, processo, artigo ou folha («CPF 123.456.789-09» dá 123.456.789 e 09)."""
+    return mark['tipo'] in ('valor_monetario', 'percentual', 'data') or (mark['tipo'] == 'numero' and bool(mark.get('unidade')))
+
+
+def _escrito(mark, texto):
+    """O valor como ``texto`` o escreve, com a palavra de escala que vem depois dele quando a chave a usa: o comparador
+    deixa "million" fora de "$12.5 million" (o "milhões" de "R$ 8,75 milhões" já fica dentro)."""
+    unidade = _plano(mark.get('unidade') or '')
+    if mark['tipo'] != 'data' and not any(nome in unidade for nome, _ in _MULTIPLICADORES):
+        seguinte = _DEPOIS.match(texto, mark['posicao'] + len(mark['bruto']))
+        if seguinte and _multiplicador(mark, texto) != 1:
+            return texto[mark['posicao']:seguinte.end()]
+    return mark['bruto']
+
+
+def _leitura_inteira(texto, idioma):
+    """As marcas de ``texto`` lidas nas duas convenções, sem sobreposição: em cada posição, a citável, depois a de
+    grafia mais longa e, no empate, a da rodada. Um valor escrito na outra convenção sai inteiro: numa rodada em português,
+    a leitura da rodada corta "US$ 1,234,567.50" em "US$ 1,234" e não lê "8/28/2022" como data. Copiada, a grafia inteira
+    passa na conferência, que lê o briefing e o trecho do mesmo jeito."""
+    candidatas = []
+    for ordem, convencao in enumerate((idioma, None if idioma == 'en' else 'en')):
+        for mark in comparador.marcas(texto, convencao):
+            candidatas.append(((mark['posicao'], not _citavel(mark), -len(mark['bruto']), ordem), mark))
+    escolhidas, fim = [], -1
+    for _, mark in sorted(candidatas, key=lambda c: c[0]):
+        if mark['posicao'] >= fim:
+            escolhidas.append(mark)
+            fim = mark['posicao'] + len(mark['bruto'])
+    return escolhidas
+
+
+def citaveis(textos, idioma=None, limite=CITAVEIS_POR_ACHADO, especie=None):
+    """[(chave, escrito)] dos valores de ``textos`` (a redação de um achado e os trechos das evidências dele) que o
+    briefing pode citar, na ordem do texto, sem repetir a chave, até ``limite``, como estão escritos (_leitura_inteira).
+    ``especie`` ('data', 'pct' ou 'qtd') fica só com a espécie de uma chave."""
+    vistos = {}
+    for texto in textos:
+        for mark in _leitura_inteira(texto or '', idioma):
+            chave = _chave(mark, texto) if _citavel(mark) else None
+            if chave is None or (especie and chave[0] != especie) or chave in vistos:
                 continue
-            kind = 'pct' if mark['tipo'] == 'percentual' else 'qtd'
-            result.append(((kind, valor.normalize()), mark['bruto'], mark['posicao']))
-    return result
+            vistos[chave] = _escrito(mark, texto)
+            if len(vistos) == limite:
+                return list(vistos.items())
+    return list(vistos.items())
 
 
 def _conhecidos(texto, idioma=None):
@@ -164,6 +227,34 @@ def _coberto(chave, conhecidas):
     if kind == 'qtd' and valor == valor.to_integral_value() and 1000 <= valor <= 2999:
         return any(d.startswith(str(int(valor))) for d in datas)  # o ano de uma data citada
     return False
+
+
+def _por_valor(conjuntos):
+    """R1 da Lince sobre a V (18/12/2026): o índice de ``conjuntos`` ({achado: chaves}) para ``_cobrem``, feito uma vez. A
+    recusa do número sem marca lia as chaves de cada achado incluído para cada frase sem marca: num briefing hostil (200 mil
+    caracteres, 40 achados), de 0,6 s antes da V a 9 ou 10 s com ela."""
+    exatos, datas = {}, {}
+    for achado, conjunto in conjuntos.items():
+        for chave in conjunto:
+            exatos.setdefault(chave, set()).add(achado)
+            if chave[0] == 'data':
+                for fim in range(1, len(chave[1]) + 1):
+                    datas.setdefault(chave[1][:fim], set()).add(achado)
+    return exatos, datas
+
+
+def _cobrem(chave, indice):
+    """Os achados de ``indice`` (_por_valor) cujas chaves cobrem ``chave``, pela regra de _coberto: o mesmo valor, a data
+    que começa por ele ("março de 2025" diante de "2025-03-03") ou, para o número de 1000 a 2999 inteiro, o ano de uma
+    data citada."""
+    exatos, datas = indice
+    kind, valor = chave
+    com = exatos.get(chave, set())
+    if kind == 'data':
+        return com | datas.get(valor, set())
+    if kind == 'qtd' and valor == valor.to_integral_value() and 1000 <= valor <= 2999:
+        return com | datas.get(str(int(valor)), set())
+    return com
 
 
 def _contagem_pequena(chave, bruto):
@@ -263,6 +354,30 @@ def conferir(texto, data, evidence_refs, pergunta='', decisao_colegiada=None, id
                 result += [e.get('trecho') or '', (e.get('localizador') or {}).get('descricao') or '']
         return [t for t in result if t]
 
+    # A of the prevention of the refusals: a number in a sentence with no finding's mark hears which included finding
+    # has it (its mark is the fix), or that none has (remove it). The keys of each finding are read once, on demand.
+    destinos = data.get('destinos')
+    incluidos = (sorted(atuais.items()) if destinos is None else
+                 sorted((d['achado_id'], d['versao']) for d in destinos if d.get('destino') == 'incluido'))
+    chaves_do_achado = {}
+
+    def chaves(chave, do_achado=False):
+        """The keys of a finding: of its redação and all its passages; ``do_achado``, of the redação and the support
+        passages only (R1 of the Agulha: a passage of contradição or contexto does not hold the finding's value)."""
+        if (chave, do_achado) not in chaves_do_achado:
+            textos = [versoes[chave]['redacao']] + trechos(chave, ('suporte',) if do_achado else None)
+            chaves_do_achado[(chave, do_achado)] = set().union(*(_conhecidos(t, idioma) for t in textos))
+        return chaves_do_achado[(chave, do_achado)]
+
+    por_valor = {}
+
+    def achados_com(chave, do_achado=False):
+        """Os achados incluídos, na ordem, que têm o valor ``chave`` (R1 da Lince: pelo índice, feito na primeira vez)."""
+        if do_achado not in por_valor:
+            por_valor[do_achado] = _por_valor({k: chaves(k, do_achado) for k in incluidos if k in versoes})
+        com = _cobrem(chave, por_valor[do_achado])
+        return [k for k in incluidos if k in com]
+
     da_pergunta = _conhecidos(pergunta or '', idioma)
     recusas, alertas, citadas_com_ressalva, frases_por_achado = [], [], set(), {}
     principal, lista = secao_fora_do_briefing(texto)
@@ -303,13 +418,38 @@ def conferir(texto, data, evidence_refs, pergunta='', decisao_colegiada=None, id
             if not achados:
                 # A number is always a fact (B2): also in a negative sentence and in the gaps section.
                 forte_livre = livre or _RE_LIMITE.search(plano)
-                if numeros or (fortes and not forte_livre):
+                if numeros:
+                    todos = achados_com(numeros[0][0])
+                    # R1 of the Agulha: the findings whose redação or support has the value come first; a value only in a
+                    # passage of contradição or contexto is named as such, so the mark does not present it as the finding's.
+                    proprios = [k for k in todos if k in achados_com(numeros[0][0], do_achado=True)]
+                    onde = (proprios or todos)[:3]
+                    marca = f'[{onde[0][0]}@v{onde[0][1]}]' if onde else ''
+                    lista = ', '.join(f'{a} v{v}' for a, v in onde)
+                    um = len(onde) == 1
+                    # B1 of the Lince on V (18/12/2026): the same value does not make the finding the support of the
+                    # sentence (the date of a contract's signature is not the date of a removal), and "ponha [A001@v1]"
+                    # made the sentence pass. The mark comes under her condition; otherwise, the sentence goes.
+                    if proprios:
+                        lugar = f'o valor está em {lista}: se a frase diz o que {"esse achado" if um else "um desses achados"} diz'
+                    else:
+                        lugar = (f'o valor só aparece em trecho de contradição ou de contexto de {lista} (não é o valor '
+                                 f'{"do achado" if um else "dos achados"}): se a frase diz o que '
+                                 f'{"esse trecho" if um else "um desses trechos"} diz')
+                    ponha = marca if um else f'a marca {"dele" if proprios else "do achado dele"} (como {marca})'
                     recusas.append({'tipo': 'afirmacao_sem_achado', 'frase': _resumo(frase),
-                                    'motivo': 'a frase afirma ' + (f'"{numeros[0][1]}"' if numeros else f'"{fortes[0]}"')
-                                              + ' sem achado revisado: ponha na frase ou no parágrafo a marca [A…@v…] '
-                                                'do achado incluído que a sustenta, ou retire a frase'
-                                              + (' (número precisa de achado mesmo numa frase negativa ou de lacuna; '
-                                                 'cite a lei pelo nome, sem número).' if numeros else '.')})
+                                    'motivo': f'a frase afirma "{numeros[0][1]}" sem achado revisado'
+                                              + (f'; {lugar}, ponha {ponha} na frase ou no parágrafo'
+                                                 + ('' if proprios else ' e diga de quem é o valor')
+                                                 + '; senão, retire a frase (número precisa de achado mesmo numa frase '
+                                                   'negativa ou de lacuna).' if onde else
+                                                 ', e nenhum achado incluído traz esse valor: retire-o (número precisa de '
+                                                 'achado mesmo numa frase negativa ou de lacuna; cite a lei pelo nome, '
+                                                 'sem número).')})
+                elif fortes and not forte_livre:
+                    recusas.append({'tipo': 'afirmacao_sem_achado', 'frase': _resumo(frase),
+                                    'motivo': f'a frase afirma "{fortes[0]}" sem achado revisado: ponha na frase ou no '
+                                              'parágrafo a marca [A…@v…] do achado incluído que a sustenta, ou retire a frase.'})
                 continue
             redacoes = [versoes[k]['redacao'] for k in achados]
             conhecidas_texto = redacoes + [t for k in achados for t in trechos(k)]
@@ -320,18 +460,41 @@ def conferir(texto, data, evidence_refs, pergunta='', decisao_colegiada=None, id
                 if igual != -1 and posicao > igual:
                     continue  # resultado de conta escrita por extenso
                 if not _coberto(chave, conhecidas):
+                    # 4b: the values of the same kind the cited findings have, as written (documents' and published
+                    # findings' text, never the model's new one), finding by finding in order (``achados`` is a set: its
+                    # order changes between processes): the second refusal in a row was the costly one.
+                    # R1 of the Agulha: by role. The redação and the support passages hold the finding's value; a value
+                    # only in a passage of contradição or contexto is listed apart, as not the finding's. At most
+                    # CITAVEIS_NA_RECUSA in all, the finding's first; a value in two groups stays in the first.
+                    tem, vistos = [], set()
+                    nao_e = f'(não é o valor {"do achado" if len(achados) == 1 else "dos achados"})'
+                    for papel, rotulo in (('suporte', f'{nomes} {"traz" if len(achados) == 1 else "trazem"}'),
+                                          ('contradicao', f'Em trecho de contradição {nao_e}'),
+                                          ('contexto', f'Em trecho de contexto {nao_e}')):
+                        textos = [t for k in sorted(achados)
+                                  for t in ([versoes[k]['redacao']] if papel == 'suporte' else []) + trechos(k, (papel,))]
+                        escritos = []
+                        for c, escrito in citaveis(textos, idioma, CITAVEIS_NA_RECUSA, chave[0]):
+                            if c not in vistos and len(vistos) < CITAVEIS_NA_RECUSA:
+                                vistos.add(c)
+                                escritos.append(escrito)
+                        if escritos:
+                            tem.append(f' {rotulo}: {"; ".join(escritos)}.')
                     recusas.append({'tipo': 'numero_fora_do_achado', 'frase': _resumo(frase),
                                     'motivo': f'"{bruto}" não está na redação nem nos trechos de {nomes}. Use o valor '
                                               'como o achado o registra; um valor recalculado vem com a conta '
-                                              '(operandos = resultado).'})
+                                              '(operandos = resultado).' + ''.join(tem)})
             suporte = [_plano(t) for t in redacoes + [t for k in achados for t in trechos(k, ('suporte',))]]
             for forte in dict.fromkeys(fortes):
                 if not any(re.search(r'\b' + re.escape(forte) + r'\b', s) for s in suporte):
                     parcial = [f'{a} v{v}' for a, v in sorted(achados) if _RE_PARCIAL.search(_plano(versoes[(a, v)]['redacao']))]
+                    # Q2: what the finding says, published text and never the model's new one: "the scope of the
+                    # finding" alone made the model guess it.
+                    dizem = ' '.join(f'{a} v{v} diz: "{_resumo(versoes[(a, v)]["redacao"])}".' for a, v in sorted(achados)[:2])
                     recusas.append({'tipo': 'quantificador_mais_forte', 'frase': _resumo(frase),
                                     'motivo': f'"{forte}" é mais forte que {nomes}'
                                               + (f', que registra alcance parcial ({", ".join(parcial)})' if parcial else '')
-                                              + '. Escreva no alcance do achado.'})
+                                              + '. Escreva no alcance do achado. ' + dizem})
             atribuida = any(versoes[k]['natureza'] == 'alegacao_atribuida' for k in achados)
             for sinal in conferencia_redacao.sinais(limpa, [t for k in achados for t in trechos(k, ('suporte',))],
                                                     atribuida=atribuida):

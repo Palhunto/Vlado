@@ -581,7 +581,7 @@ class ConversaFechoTest(unittest.TestCase):
                   'params': {'tool': 'consultar_acervo', 'arguments': {'acao': 'guardar'}}}
         for estado, esperado in (('etapa_validada', True), ('lido', None)):
             with mock.patch.object(self.manager, 'ferramenta', return_value=({'estado': estado}, [])), \
-                    mock.patch('codex_apuracao.para_o_modelo', lambda resultado, acao, pipeline: resultado):
+                    mock.patch('codex_apuracao.para_o_modelo', lambda resultado, acao, pipeline, **_: resultado):
                 self.manager._request(self.id, pedido)
             self.assertEqual(enviados.pop()['result'].get('fecho'), esperado, estado)
 
