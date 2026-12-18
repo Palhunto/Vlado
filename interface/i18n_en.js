@@ -2387,6 +2387,7 @@ window.VLADO_I18N_EN = {
     "Já estava em outro envio desta apuração: não foi lido de novo.": "Already in another upload of this investigation: not read again.",
     "Lendo o texto": "Reading the text",
     "Lendo por OCR há {tempo}": "Reading with OCR for {tempo}",
+    "Sem contato com a Mesa há {tempo}": "No contact with the Mesa for {tempo}",
     "Lendo por OCR, pág. {n} de {m}": "Reading with OCR, page {n} of {m}",
     "Lendo pág. {n} de {m}": "Reading page {n} of {m}",
     "Lida em parte: confira as páginas sem texto no original.": "Partly read: check the pages without text in the original.",

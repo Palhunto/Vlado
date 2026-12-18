@@ -12,7 +12,7 @@
 // Resolve com {caso_id, lotes, enviados, recebidos, novos, duplicados, pendentes, recusados, cancelado}.
 (() => {
   const t = (pt, vars) => (window.I18N ? window.I18N.t(pt, vars) : String(pt).replace(/\{(\w+)\}/g, (todo, nome) => vars?.[nome] ?? todo));
-  const LIMITE_LOTE = 50 * 1024 * 1024, LIMITE_ARQUIVOS = 100, INTERVALO_FILA = 1500;
+  const LIMITE_LOTE = 50 * 1024 * 1024, LIMITE_ARQUIVOS = 100, INTERVALO_FILA = 1500, FALHAS_SEM_CONTATO = 3;
   const NOME_RUIM = /[\\/:*?"<>|\x00-\x1f]/;
   const RESERVADO = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
   const TIPO_LOTE = 'application/vnd.vlado.lote';
@@ -31,6 +31,11 @@
   const comContagem = linha => linha.pagina > 0 && linha.paginas > 0;
   const emOcrSemContagem = linha => linha.estado === 'ocr' && !comContagem(linha);
   const emReconhecimento = linha => emOcrSemContagem(linha) && linha.etapa === 'reconhecimento';
+  // Com a Mesa caída ou a rede fora, a consulta da fila falha e se repete, e o que a fila disse por último deixa de valer: o tempo de OCR que a tela conta e a nota de que a
+  // leitura continua seriam promessas sem base. Depois de FALHAS_SEM_CONTATO consultas seguidas que falham (uma ou duas são só um solavanco), as linhas ainda em leitura dizem
+  // há quanto tempo a tela não ouve a Mesa, contado desde a última resposta. A última resposta fica guardada nas linhas e o laço segue consultando: a primeira resposta boa
+  // devolve o estado de verdade.
+  const naFila = linha => ['enfileirado', 'extraindo', 'ocr'].includes(linha.estado);
 
   function no(etiqueta, classe, texto) {
     const elemento = document.createElement(etiqueta);
@@ -89,7 +94,9 @@
     if (linha.passouPorOcr) return {tom: 'aviso', sinal: 'parcial', texto: t('Lida por OCR: confira números')};
     return {tom: 'ok', texto: paginas ? `✓ ${t('Pronto, {paginas}', {paginas})}` : `✓ ${t('Pronto')}`};
   }
-  function descrever(linha) {
+  function descrever(linha, semContato = null) {
+    if (semContato && naFila(linha)) return {tom: 'aviso', sinal: 'parcial', semMedidor: true, andamento: true,
+      texto: t('Sem contato com a Mesa há {tempo}', {tempo: duracao(agora() - semContato.desde)})};
     switch (linha.estado) {
       case 'aguardando': return {tom: 'neutro', texto: t('Aguardando a vez')};
       case 'enviando': return {tom: 'neutro', texto: t('Enviando… {pct}%', {pct: Math.round(linha.fracao * 100)})};
@@ -164,9 +171,10 @@
       titulo.textContent = ativos ? t('Enviando {n} arquivos', {n: linhas.length}) : t('Envio de {n} arquivos', {n: linhas.length});
       if (linhas.length === 1) titulo.textContent = ativos ? t('Enviando 1 arquivo') : t('Envio de 1 arquivo');
       aviso.hidden = !ativos;
-      avisoOcr.hidden = !linhas.some(emReconhecimento);
+      const semContato = ctx.falhasSeguidas >= FALHAS_SEM_CONTATO ? {desde: ctx.contatoEm ?? agora()} : null;
+      avisoOcr.hidden = !!semContato || !linhas.some(emReconhecimento);   // sem contato, a nota de que a leitura continua também some
       for (const linha of linhas) {
-        const item = linhaDe(linha), situacao = descrever(linha);
+        const item = linhaDe(linha), situacao = descrever(linha, semContato);
         const pct = Math.round(fracaoDe(linha) * 100);
         item.barra.style.setProperty('--uso', `${pct}%`); item.barra.setAttribute('aria-valuenow', String(pct));
         item.li.dataset.estado = linha.estado; item.resultado.dataset.tom = situacao.tom;
@@ -265,7 +273,7 @@
   }
 
   async function enviar({escopo, arquivos, alvo, alvoRecibo, aoCriar, aoTerminar}) {
-    const ctx = {linhas: [], cancelado: false, cancelarEnvio: null, redesenhar: () => ui.desenhar(), aoVerRecibo: null};
+    const ctx = {linhas: [], cancelado: false, cancelarEnvio: null, redesenhar: () => ui.desenhar(), aoVerRecibo: null, contatoEm: null, falhasSeguidas: 0};
     ctx.linhas = Array.from(arquivos).map(arquivo => ({arquivo, nome: arquivo.name, bytes: arquivo.size, estado: 'aguardando', fracao: 0}));
     for (const linha of ctx.linhas) {
       const motivo = recusa(linha.arquivo);
@@ -323,17 +331,20 @@
         ui.mostrarAcoes([]);
         for (const linha of linhas) linha.fracao = 1;
         const dosArquivos = linhas;   // o índice do lote é a posição no manifesto
+        ctx.contatoEm = agora(); ctx.falhasSeguidas = 0;
         aplicarEstado(dosArquivos, lote); ui.desenhar();
         // Depois do envio, a leitura corre no servidor; a pessoa pode sair da tela, e este laço segue enquanto a página estiver aberta.
         let atual = lote, perdido = false;
         while (!['publicado', 'falha'].includes(atual.estado)) {
           await esperar(INTERVALO_FILA);
           try { atual = await consultarLote(lote.lote); } catch (falha) {
-            if (falha.rede) continue;
+            if (falha.rede) { ctx.falhasSeguidas += 1; ui.desenhar(); continue; }   // a última resposta (atual) fica; depois de algumas falhas seguidas a linha diz que não há contato
             perdido = true; break;   // a fila não conhece mais o lote: não dá para acompanhar, e a pessoa confere em Documentos
           }
+          ctx.contatoEm = agora(); ctx.falhasSeguidas = 0;
           aplicarEstado(dosArquivos, atual); ui.desenhar();
         }
+        ctx.falhasSeguidas = 0;
         if (perdido) {
           for (const linha of dosArquivos) { linha.estado = 'sem-acompanhamento'; }
           ui.desenhar(); continue;
