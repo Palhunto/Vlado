@@ -1606,6 +1606,21 @@ class ContextoDoClassificadorTest(Temporaria):
         with patch('fonte_protegida.protegidos', side_effect=RuntimeError('origens ilegíveis')):
             self.assertIsNone(travas.contexto_do_classificador(self.root, caso), 'sem a lista dos protegidos, nenhum nome vai')
 
+    def test_registro_ilegivel_e_manifesto_que_o_caderno_nao_le_nenhum_nome_vai(self):
+        # R2 da Lince na 253ce31b: com o registro de origem ilegível (todos protegidos) e o manifesto sem corpus_id ou com o caso_id de
+        # outra apuração, fonte_protegida.protegidos não lista os documentos e devolvia vazio: os nomes iam todos, o protegido junto.
+        documentos = [{'id': 'D001', 'nome_recebido': 'Depoimento reservado sintetico.pdf', 'arquivo': 'D001.pdf'},
+                      {'id': 'D002', 'nome_recebido': 'publico.pdf', 'arquivo': 'D002.pdf'}]
+        caso = self.apuracao(documentos)
+        self.assertEqual(travas.contexto_do_classificador(self.root, caso)['nomes'], ['Depoimento reservado sintetico.pdf', 'publico.pdf'])
+        (self.root / f'casos/{caso}/quadros').write_text('', encoding='utf-8')  # a pasta dos registros de origem virou arquivo
+        self.assertEqual(travas.contexto_do_classificador(self.root, caso)['nomes'], [], 'manifesto legível: todos protegidos')
+        for nome, manifesto in (('sem corpus_id', {'caso_id': caso, 'titulo': 'T', 'documentos': documentos}),
+                                ('caso_id de outra', {'caso_id': 'outra', 'titulo': 'T', 'corpus_id': 'outra_v1', 'documentos': documentos})):
+            with self.subTest(nome):
+                escrever_json(self.root / f'casos/{caso}/manifesto.json', manifesto)
+                self.assertIsNone(travas.contexto_do_classificador(self.root, caso), 'sem como saber, nenhum nome vai')
+
     def test_o_servidor_da_api_poe_os_nomes_no_texto_do_classificador(self):
         import shutil
         import inferencia_api

@@ -395,11 +395,15 @@ def contexto_do_classificador(root, caso, pergunta=None):
     Fonte protegida (P56): nenhum documento protegido vai, nem com o rótulo, e sai o nome ou o título que traga o nome
     recebido ou o nome do arquivo de um deles (comparados numa linha, sem caixa). Quais são protegidos diz
     ``fonte_protegida.protegidos``, que falha fechada: registro que não se lê protege todos os documentos."""
+    import caderno  # deferred, as fonte_protegida
     import fonte_protegida  # deferred: fonte_protegida reads the case through caderno
     if not isinstance(caso, str) or _CASO.fullmatch(caso) is None:
         return None
     try:
-        manifesto = ler_json(dentro(root, f'casos/{caso}/manifesto.json'))
+        # The manifest as fonte_protegida reads it (caderno.contexto), never straight from the disk (R2 of the Lince on 253ce31b):
+        # with an unreadable origin record (all protected) and a manifest caderno does not take (no corpus_id, or another
+        # case's caso_id), protegidos gave an empty set and every name went. The same failure now falls here: no name goes.
+        manifesto = caderno.contexto(root, caso)[0]['manifesto']
         documentos = [d for d in manifesto['documentos'] if isinstance(d, dict)]
         protegidos = fonte_protegida.protegidos(root, caso)
     except Exception:  # noqa: BLE001 - without the manifest or the protected list no name goes, and the question goes on
