@@ -997,7 +997,23 @@ class Conversas:
         self._usos = itertools.count(1)  # order of use: the clock ties within 16 ms on Windows
         self.loaded = set()
         self.stopping = False
-        self.workers = []
+        self.workers = []  # _nova_thread: the executions and the closing points sent to a thread of their own
+        self.trava_das_threads = threading.Lock()
+
+    def _nova_thread(self, alvo, *args):
+        """Start a thread of this manager (an execution, or a closing point that the manager's lock sent to a thread of its
+        own) and keep it in ``workers``, which close() and the tests' aguardar_threads wait for. The finished ones leave the
+        list here. The list is replaced, never changed in place, and only here: whoever goes through it keeps the one it
+        took, and no thread started meanwhile is lost (Sonda on 2ad42ecc: a closing point nobody waited for still had
+        eventos.jsonl open when a test removed its folder, WinError 32 on Windows). A thread enters the list only after its
+        start (R1 of the Tranca on 7b8be9b1): in it before, a close() that read the list in between raised RuntimeError
+        (no join before the start) and stopped halfway, and a start that failed (no memory for one more thread) left in it
+        a thread nobody could join."""
+        thread = threading.Thread(target=alvo, args=args, daemon=True)
+        with self.trava_das_threads:
+            thread.start()
+            self.workers = [t for t in self.workers if t.is_alive()] + [thread]
+        return thread
 
     def _start(self):
         with self.lock:
@@ -1220,8 +1236,9 @@ class Conversas:
         ``run``: the round, when the context has none yet (reopened after a restart, ``_interromper_rodada``)."""
         if self.lock._is_owned():
             # The context goes with the thread: dropped from memory while idle before the thread starts, the closing point
-            # of the end of the execution was skipped (V1 of the Tranca, 04/12/2026).
-            threading.Thread(target=self._fechar, args=(identifier, self.contexts.get(identifier), run), daemon=True).start()
+            # of the end of the execution was skipped (V1 of the Tranca, 04/12/2026). Among the manager's threads: close()
+            # waits for it.
+            self._nova_thread(self._fechar, identifier, self.contexts.get(identifier), run)
             return
         with self.lock:
             ctx = ctx if ctx is not None else self.contexts.get(identifier)
@@ -1825,9 +1842,7 @@ class Conversas:
                 self._fechar(identifier)  # registration lock, and a power loss then left a 'danificada' with no way out
             self._event(identifier, 'pergunta', {'texto': question})
             self._event(identifier, 'estado', {'estado': 'preparando'})
-        worker = threading.Thread(target=self._run, args=(identifier, question), daemon=True)
-        self.workers.append(worker)
-        worker.start()
+        self._nova_thread(self._run, identifier, question)
         return {'conversa': identifier, 'estado': 'preparando'}
 
     @contextmanager
@@ -3067,9 +3082,7 @@ class Conversas:
                 'numero': pipeline.etapas.index(pendentes[0]) + 1 if pendentes else len(pipeline.etapas) + 1,
                 'total': len(pipeline.etapas), 'etapas_aceitas': list(pipeline.accepted),
                 'situacao_anterior': codigo, 'tentativa_retomada': meta['retomadas']})
-        worker = threading.Thread(target=self._run, args=(identifier, question, True), daemon=True)
-        self.workers.append(worker)
-        worker.start()
+        self._nova_thread(self._run, identifier, question, True)
         return {'conversa': identifier, 'estado': 'preparando', 'rodada': meta['rodada'],
                 'retomada_da_etapa': pendentes[0] if pendentes else 'publicacao'}
 
@@ -3465,7 +3478,8 @@ class Conversas:
         return path, recibo_da_rodada.para_entregar(self.root, hit['caso_id'], hit.get('documento_id'), path.read_bytes())
 
     def close(self, prazo=None):
-        """Stop every execution and wait for their threads: up to 5 s each, or ``prazo`` in total."""
+        """Stop every execution and wait for the manager's threads (the executions and their closing points): up to 5 s
+        each, or ``prazo`` in total."""
         with self.lock:
             self.stopping = True
             self.fim_da_vigia.set()  # the watcher of the tool calls in course ends now, whatever is still running
@@ -3477,6 +3491,9 @@ class Conversas:
         if self.rpc:
             self.rpc.close()
         limite = None if prazo is None else time.monotonic() + max(0.0, prazo)
-        for worker in self.workers:
-            if worker is not threading.current_thread():
-                worker.join(timeout=5 if limite is None else max(0.0, limite - time.monotonic()))
+        esperadas = set()
+        for _ in range(2):  # the second pass: the closing points that the executions started while they ended
+            for worker in self.workers:
+                if worker is not threading.current_thread() and worker not in esperadas:
+                    esperadas.add(worker)
+                    worker.join(timeout=5 if limite is None else max(0.0, limite - time.monotonic()))
