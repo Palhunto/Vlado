@@ -3066,6 +3066,7 @@ window.VLADO_I18N_EN = {
     conversa_em_execucao: "This conversation is running. Wait for it to finish or cancel it first.",
     execucao_em_andamento: "A run is in progress. Cancel it and wait for it to stop first.",
     leitura_em_andamento: "Files of this investigation are still being read. Wait for the reading to finish before moving the investigation to the trash.",
+    documentos_em_processamento: "Documents of this investigation are still being read. Send the question when the reading finishes.",
     conversa_concluida: "This question was already completed and published; there is nothing to resume.",
     conversa_nao_retomavel: "This conversation cannot be resumed. Send the question again.",
     pergunta_invalida: "Write a question of up to 16,000 characters.",

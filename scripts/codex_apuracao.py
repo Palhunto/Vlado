@@ -19,7 +19,7 @@ import uuid
 
 import comum
 from comum import dentro, escrever_json, ler_json, sha256
-from cadastrar_documentos import _atomico, _bytes, _trava, inventario
+from cadastrar_documentos import EmCadastro, _atomico, _bytes, _trava, inventario
 import custo
 import fidelidade
 import fila_extracao
@@ -770,6 +770,24 @@ class _LoteNaFila(Exception):
     """A batch of the case reached the extraction queue while the freeze took the cadastro lock."""
 
 
+# A first question freezes the corpus as it is now: documents still being read would change it before the freeze (and the
+# round would be refused). Ask once they are in (erros.py: documentos_em_processamento).
+EM_PROCESSAMENTO = 'Há documentos desta apuração em processamento. Envie a pergunta quando o cadastro terminar.'
+
+
+def conferir_lotes_da_primeira(root, case):
+    """The refusal of a first question while a batch of ``case`` is in the extraction queue: ``EmCadastro`` while the batch
+    that creates the case is being read (erros.py: apuracao_em_cadastro), else ``EM_PROCESSAMENTO``. ``Conversas._perguntar``
+    asks it before the scope classifier, a paid call (R1 of the Coruja on 5a57cb50: the classifier was called and the
+    question refused after it), and again under its lock: a batch may come in between."""
+    if not fila_extracao.pendentes(root, case):
+        return
+    pedido = fila_extracao.criacao_pendente(root, case)
+    if pedido is not None:
+        raise EmCadastro(pedido)
+    raise ValueError(EM_PROCESSAMENTO)
+
+
 # What the conversation keeps and no screen receives, in any role. ``escopo`` (item 13) carries the lock's category, the
 # porta's mark and the check's cost of whoever asked: T5 gives the newsroom owner the counts alone, and nobody the rest
 # (R7 of the Coruja on 78eb963; it came in 2909455). ``custo_por_rodada`` and ``usos_contados`` are the bookkeeping of
@@ -1386,6 +1404,19 @@ class Conversas:
                 self.ritmo.devolver(quem, vaga)
             raise
 
+    def _primeira_pergunta(self, data, case, dono):
+        """Whether the question freezes a corpus of its own, as ``primeira`` under the lock in ``_perguntar``: a new
+        conversation without human observations, or one of ``case`` with no round yet. False when the conversation cannot
+        be read here: the checks under the lock refuse it with their own sentence, as before."""
+        identifier = data.get('conversa')
+        if not identifier:
+            return data.get('observacoes_humanas') is None
+        try:
+            meta = self._conferir_dono(identifier, dono)['meta']
+        except Exception:  # noqa: BLE001 - only an early refusal: when in doubt, the question goes on to the checks below
+            return False
+        return meta.get('caso') == case and not meta.get('rodadas') and not meta.get('rodada_base')
+
     def _escopo(self, question, data, conta, dono, redacao, estado, gasto=None, caso=None):
         """Item 13, camada c: the scope classifier before the round freezes, or the "Enviar mesmo assim" (T2) with the
         ``trava_id``. Returns (trava, registro): ``trava`` is the answer in place of the round (None when the question goes
@@ -1441,6 +1472,8 @@ class Conversas:
         lixeira.conferir_disponivel(self.root, case, conversa=data.get('conversa'))
         estado = self._antes_de_executar(conta, dono is not None, ve_gasto_da_redacao)
         chaves = custo.chaves_orcamento(conta, self.root)  # whose budgets, read once for this execution
+        if self._primeira_pergunta(data, case, dono):  # no paid call for a question the batches being read refuse
+            conferir_lotes_da_primeira(self.root, case)
         trava, escopo = self._escopo(question, data, conta, dono, redacao, estado, gasto, caso=case)
         if trava is not None:
             return trava  # the question does not open a conversation nor change the one it complements
@@ -1473,11 +1506,8 @@ class Conversas:
                 primeira = not ctx['meta']['rodadas'] and not ctx['meta'].get('rodada_base')
             else:
                 primeira = not feedback
-            if primeira and fila_extracao.pendentes(self.root, case):
-                # A first question freezes the corpus as it is now; documents still being read would
-                # change it before the freeze (and the round would be refused). Ask once they are in.
-                raise ValueError('Há documentos desta apuração em processamento. Envie a pergunta quando o '
-                                 'cadastro terminar.')
+            if primeira:  # again under the lock: a batch may have come in since the check before the classifier
+                conferir_lotes_da_primeira(self.root, case)
             nova = not identifier
             if not identifier:
                 inventory = {'corpus_id': feedback['corpus_id']} if feedback else inventario(self.root, case)
