@@ -488,11 +488,12 @@ def _cobertura(con):
             continue
         documents.append({'documento_id': document_id, 'nome_documento': name, 'fontes': sources,
                           'pesquisavel': searchable})
-    result = {'documentos': documents, 'documentos_pesquisaveis': sum(d['pesquisavel'] for d in documents),
-              'total_documentos': len(documents),
-              'aviso': 'Cobertura de texto extraido; nao comprova leitura visual, fidelidade ou ausencia no acervo.'}
-    if system is not None:
-        result['registro_do_sistema'] = system
+    # The system record before the documents (R1 of the Coruja on 3869d07a): a coverage over the 60 thousand characters cut
+    # to the model loses its end, and the model would not learn that the receipt exists.
+    result = {'registro_do_sistema': system} if system is not None else {}
+    result.update({'documentos': documents, 'documentos_pesquisaveis': sum(d['pesquisavel'] for d in documents),
+                   'total_documentos': len(documents),
+                   'aviso': 'Cobertura de texto extraido; nao comprova leitura visual, fidelidade ou ausencia no acervo.'})
     return result
 
 

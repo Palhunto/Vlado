@@ -41,6 +41,7 @@ import continuidade
 import caderno
 import diligencias
 import fonte_protegida
+import recibo_da_rodada
 import limites
 
 ACTIVE = {'preparando', 'executando', 'cancelando', 'publicando'}
@@ -3059,6 +3060,10 @@ class Conversas:
             self._event(identifier, 'fonte', hit)
 
     def fonte(self, identifier, reference, dono=None, casos=None):
+        return self._fonte(identifier, reference, dono, casos)[0]
+
+    def _fonte(self, identifier, reference, dono, casos):
+        """(path, the event's hit) of a reference read in this conversation."""
         self._conferir_dono(identifier, dono, casos)
         if not isinstance(reference, str) or not re.fullmatch(r'[a-f0-9]{64}', reference):
             raise ValueError('Referência inválida.')
@@ -3071,7 +3076,14 @@ class Conversas:
         path = dentro(run, hit['original'])
         if sha256(path) != hit['original_sha256']:
             raise ValueError('Hash do original divergente.')
-        return path
+        return path, hit
+
+    def conteudo_da_fonte(self, identifier, reference, dono=None, casos=None) -> tuple:
+        """(path, the bytes the original route sends): the file of ``fonte``; the round's receipt (a system record, not a document of
+        the case) swept by fonte_protegida.ocultar first (B2 of the Coruja on 3869d07a): a document that became a protected
+        source after the round froze leaves no name, copy name or hash through it."""
+        path, hit = self._fonte(identifier, reference, dono, casos)
+        return path, recibo_da_rodada.para_entregar(self.root, hit['caso_id'], hit.get('documento_id'), path.read_bytes())
 
     def close(self, prazo=None):
         """Stop every execution and wait for their threads: up to 5 s each, or ``prazo`` in total."""

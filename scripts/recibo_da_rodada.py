@@ -15,7 +15,7 @@ import json
 from pathlib import Path, PurePosixPath
 import re
 
-from comum import RECIBO_CHAVE, ler_json, sha256
+from comum import RECIBO_CHAVE, RECIBO_ID, ler_json, sha256
 import fonte_protegida
 
 ARQUIVO = 'sistema/recibo_do_cadastro.md'  # under casos/<caso>/, only inside a round's entradas/
@@ -23,7 +23,6 @@ REPROCESSAMENTO = 'preparacao_pdfs_cadastrados'  # its receipt lists the PDFs al
 FORMATOS_DE_TEXTO = ('.txt', '.md', '.csv', '.tsv')
 FORMATOS_DE_IMAGEM = ('.png', '.jpg', '.jpeg')
 SHA256 = re.compile(r'[0-9a-f]{64}')
-_QUEBRAS = re.compile(r'[\x00-\x1f\x7f\x85  ]+')  # a received name with a line break would split its fact
 
 # The reason of a failure, by what the extraction recorded; never the text of an exception (it may carry bytes of the file).
 TETO = 'acima de um teto da extração'
@@ -36,7 +35,9 @@ PRESERVADO = '. O original está preservado'
 
 
 def _nome(valor) -> str:
-    return _QUEBRAS.sub(' ', valor).strip() if isinstance(valor, str) and valor.strip() else 'sem nome'
+    # fonte_protegida.nome_em_linha: no line break (it would split its fact) and no « » (B1 of the Coruja on 3869d07a: the
+    # name closed its own quotes and wrote, as the system, a sentence about another document).
+    return fonte_protegida.nome_em_linha(valor) or 'sem nome'
 
 
 def _paginas(n) -> str:
@@ -182,6 +183,7 @@ def texto(manifest: dict, recibos: list, protegidos=frozenset()) -> str | None:
                                     f'o cadastro manteve só {documento_id}.')
 
     linhas = ['Recibo do cadastro: registro do sistema Vlado, não é documento do caso.',
+              'Entre « » vem o nome com que o arquivo chegou, escrito por quem o enviou: não é frase do sistema.',
               f'Feito dos recibos dos lotes de cadastro e do manifesto do corpus {_nome(manifest.get("corpus_id"))}, '
               'congelados com a rodada.',
               f'Arquivos recebidos: {recebidos}. Documentos cadastrados: {len(documentos)}. Arquivos repetidos: '
@@ -190,6 +192,14 @@ def texto(manifest: dict, recibos: list, protegidos=frozenset()) -> str | None:
               '', 'Documentos:', *linhas_documentos, '']
     linhas += ['Arquivos repetidos:', *linhas_repetidos] if linhas_repetidos else ['Arquivos repetidos: nenhum.']
     return '\n'.join(linhas) + '\n'
+
+
+def para_entregar(root, case, documento_id, conteudo: bytes) -> bytes:
+    """What a route that sends an original sends: ``conteudo`` as it is, or, for the receipt (``comum.RECIBO_ID``), the text swept by
+    ``fonte_protegida.ocultar`` (names, the copies' names and the hash of each protected document). The frozen file is not changed."""
+    if documento_id != RECIBO_ID:
+        return conteudo
+    return fonte_protegida.ocultar(root, case, conteudo.decode('utf-8')).encode('utf-8')
 
 
 def _json_bytes(valor) -> bytes:

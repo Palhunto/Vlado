@@ -67,8 +67,8 @@ class RotasConversa:
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return RESPONDIDO
         if operation == 'codex-original':
-            path = manager.fonte(data.get('conversa'), data.get('referencia'), dono=dono, casos=casos_liberados)
-            self._send(200, path.read_bytes(), 'application/octet-stream',
+            path, conteudo = manager.conteudo_da_fonte(data.get('conversa'), data.get('referencia'), dono=dono, casos=casos_liberados)
+            self._send(200, conteudo, 'application/octet-stream',
                        {'Content-Disposition': f'attachment; filename="original{path.suffix}"'})
             return RESPONDIDO
         if operation == 'codex-status':

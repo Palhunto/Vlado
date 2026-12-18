@@ -33,6 +33,7 @@ import caderno
 import diligencias
 import dossies
 import fonte_protegida
+import recibo_da_rodada
 import exportar_apuracao
 import exportar_caso
 import rotas_dossie
@@ -119,7 +120,10 @@ class RotasDownloads:
         """Bytes of the original of a validated passage; the caller still holds the cadastro lock."""
         # Resolve only the original returned by a validated passage, never a client path.
         run = caminho_rodada(self.server.root, data['caso'], data['rodada'])
-        return dentro(run, result['evidencia' if operation == 'achados-original' else 'passagem']['original']).read_bytes()
+        fonte = result['evidencia' if operation == 'achados-original' else 'passagem']
+        # the round's receipt goes swept, as by the conversation's route (B2 of the Coruja on 3869d07a)
+        return recibo_da_rodada.para_entregar(self.server.root, data['caso'], fonte.get('documento_id'),
+                                              dentro(run, fonte['original']).read_bytes())
 
     def _enviar_original(self, operation, data, content, principal):
         """Send bytes read by ``_ler_original``, outside the cadastro lock."""
