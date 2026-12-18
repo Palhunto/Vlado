@@ -181,10 +181,10 @@ class FluxoAutomaticoTest(unittest.TestCase):
         self.assertEqual([(r['versao'], r['suporte']) for r in final['revisoes_assistidas']], [(1, 'parcial'), (2, 'sustentado')])
         self.assertEqual(final['conferencias_humanas'], [])
 
-    # The refusal of a correction (Maestro, 18/12/2026, a real round with Haiku: the list of evidences went into
-    # correcao.suporte in the three attempts, under a refusal that named no finding and no field). It names the finding,
-    # the field and the values it accepts; the value received, the model's text, goes neither back to the model nor to
-    # the server's log.
+    # The refusals of a review item (Maestro, 18/12/2026, a real round with Haiku: the list of evidences went into
+    # correcao.suporte in the three attempts, under a refusal that named no finding and no field). Each names the
+    # finding, the field and the values it accepts; the value received, the model's text, goes neither back to the model
+    # nor to the server's log.
     RECEBIDO = 'E001, E002, E003 VALOR-DO-MODELO'
     SUPORTES = 'sustentado, parcial, nao_sustentado ou ilegivel'
 
@@ -195,6 +195,20 @@ class FluxoAutomaticoTest(unittest.TestCase):
         for valor in (self.RECEBIDO, 'VALOR-DO-MODELO', 'E001'):
             self.assertNotIn(valor, texto)
         return texto
+
+    def test_recusa_de_suporte_ou_acao_nomeia_achado_campo_e_valores_sem_o_recebido(self):
+        self.through('geracao_inicial'); self.wait_stage('revisao')
+        raw = json.loads(entrega('revisao', self.tool, self.refs))
+        raw['revisoes'][0]['suporte'] = self.RECEBIDO
+        self.assertEqual(self.recusa(raw), f'Revisão de A001: em suporte, use {self.SUPORTES}. Evidência nova vai em '
+                                           'evidencias_adicionais do item, nunca em suporte.')
+        raw['revisoes'][0].update(suporte='sustentado', acao='VALOR-DO-MODELO')
+        self.assertEqual(self.recusa(raw), 'Revisão de A001: em acao, use manter, corrigir, retirar ou pendencia.')
+        raw['revisoes'][0]['suporte'] = ['E001', 'E002']
+        texto = self.recusa(raw)
+        self.assertIn(f'em suporte, use {self.SUPORTES}; em acao, use manter, corrigir, retirar ou pendencia.', texto)
+        self.assertEqual(catalogo(self.root, 'alpha', 'R001')['revisoes'], ['r1_busca'])
+        self.manager.cancelar(self.identifier); self.terminal()
 
     def test_recusa_da_correcao_nomeia_achado_campo_e_valores_sem_o_recebido_ate_o_log(self):
         self.through('geracao_inicial'); self.wait_stage('revisao')

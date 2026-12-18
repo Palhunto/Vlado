@@ -42,6 +42,7 @@ def _eco(referencias):
 ETAPAS = ('inventario', 'plano', 'busca', 'geracao_inicial', 'revisao', 'sintese')
 NATUREZAS = ('declaracao_documental', 'alegacao_atribuida', 'inferencia', 'pendencia')
 SUPORTES = ('sustentado', 'parcial', 'nao_sustentado', 'ilegivel')
+ACOES_REVISAO = ('manter', 'corrigir', 'retirar', 'pendencia')
 
 # P93: from MESA.md 1.5.0 on, what goes to the model is said once. Older rounds, their resumption and their complements
 # receive what they always did; the record in saidas/, the screen and the checks have the whole result in every round.
@@ -559,8 +560,11 @@ class Fluxo:
             eids = sorted({v['evidencia_id'] for v in links})
             if not {ref_map[eid] for eid in eids} <= self.reads:
                 raise ValueError(f'Reabra nesta etapa todas as fontes vinculadas a {claim["id"]} antes de revisar.')
-            if item.get('suporte') not in SUPORTES or item.get('acao') not in ('manter', 'corrigir', 'retirar', 'pendencia'):
-                raise ValueError('Suporte/ação da revisão inválidos.')
+            recusa = campos_recusados((('suporte', item.get('suporte'), SUPORTES), ('acao', item.get('acao'), ACOES_REVISAO)))
+            if recusa:  # as the correction's below: the finding, the field and the values, never the value received
+                raise ValueError(f'Revisão de {claim["id"]}: {recusa}.' + (
+                    ' Evidência nova vai em evidencias_adicionais do item, nunca em suporte.'
+                    if item.get('suporte') not in SUPORTES else ''))
             base = {'achado_id': claim['id'], 'versao': version, 'fontes_reabertas': eids,
                     **{k: texto(item.get(k), k) for k in ('suporte', 'motivo', 'limitacoes', 'acao')}}
             data['revisoes_assistidas'].append(base)
