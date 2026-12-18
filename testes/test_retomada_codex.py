@@ -171,6 +171,35 @@ class QuedaEReinicioTest(Base):
         self.completar_de(novo, identifier, 'busca')
         self.assertEqual(ler_json(estado)['estado'], 'concluido')
 
+    def test_tentativa_interrompida_pelo_reinicio_fica_registrada_como_a_cancelada(self):
+        """c of the Sonda's QA on 96857ca7: a cancelled attempt leaves its final record, kept as codex_execucao_tentativa_NN
+        by the next retry; the one a restart interrupted left none. The retry now writes what the disk kept of it."""
+        identifier = self.fx.start()
+        for stage in ('inventario', 'plano'):
+            self.etapa(self.manager, identifier, stage)
+        self.etapa(self.manager, identifier, 'busca', entregar=False)
+        run = self.manager.contexts[identifier]['run']
+        self.travar_como_queda(self.manager, identifier)
+
+        novo = self.novo_backend()
+        encontrada = self.estado(novo, identifier)['situacao']['em_utc']
+        self.assertEqual(novo.retomar(identifier)['retomada_da_etapa'], 'busca')
+        primeira = ler_json(run / 'saidas/codex_execucao_tentativa_01.json')
+        self.assertEqual((primeira['estado'], primeira['situacao']['causa'], primeira['finalizada_em_utc']),
+                         ('interrompido', 'reinicio', encontrada))
+        self.assertEqual(list(primeira['etapas_validadas']), ['inventario', 'plano'])
+        self.assertTrue(primeira['registrada_na_retomada_em_utc'])
+        self.assertFalse((run / 'saidas/codex_execucao.json').exists())  # the new attempt writes its own at the end
+
+        novo.cancelar(identifier)  # a cancelled attempt: its final record, kept by the next retry as before
+        aguardar_fim(novo, identifier)
+        self.assertEqual(novo.retomar(identifier)['retomada_da_etapa'], 'busca')
+        self.assertEqual(ler_json(run / 'saidas/codex_execucao_tentativa_02.json')['situacao']['codigo'], 'cancelado')
+        self.completar_de(novo, identifier, 'busca')
+        self.assertEqual(sorted(p.name for p in (run / 'saidas').glob('codex_execucao*.json')),
+                         ['codex_execucao.json', 'codex_execucao_tentativa_01.json', 'codex_execucao_tentativa_02.json'])
+        self.assertEqual(ler_json(run / 'saidas/codex_execucao.json')['situacao']['codigo'], 'concluido')
+
     def test_dono_e_convite_unico_valem_para_a_retomada(self):
         identifier = self.manager.perguntar(
             {'caso': 'alpha', 'pergunta': 'Pergunta do convite.'}, dono='convite-1')['conversa']

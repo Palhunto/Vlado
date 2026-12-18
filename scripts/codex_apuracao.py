@@ -2743,11 +2743,22 @@ class Conversas:
             run, question, pipeline = self._reconstruir(identifier)
             pendentes = [e for e in pipeline.etapas if e not in pipeline.accepted]
             record = run / 'saidas/codex_execucao.json'
+            n = 1
+            while (run / f'saidas/codex_execucao_tentativa_{n:02}.json').exists():
+                n += 1
+            tentativa = run / f'saidas/codex_execucao_tentativa_{n:02}.json'
             if record.exists():  # keep the previous attempt's final record; the new one is written at the end
-                n = 1
-                while (run / f'saidas/codex_execucao_tentativa_{n:02}.json').exists():
-                    n += 1
-                record.rename(run / f'saidas/codex_execucao_tentativa_{n:02}.json')
+                record.rename(tentativa)
+            elif situacao.get('causa') == 'reinicio':
+                # The process stopped in the middle of that attempt and left no final record (c of the Sonda's QA on
+                # 96857ca7): what the disk kept of it, so the round lists it as it lists a cancelled one. When it stopped
+                # is not known: its end is when the conversation was found interrupted. NOVO: no fsync with the lock
+                # held; the next closing point of the round takes it to the disk.
+                escrever_json(tentativa, {**meta, 'finalizada_em_utc': situacao.get('em_utc'),
+                                          'registrada_na_retomada_em_utc': agora(),
+                                          'referencias_lidas': list(ctx.get('references', {}).values()),
+                                          'etapas_validadas': pipeline.accepted},
+                              exclusivo=True, classe=comum.NOVO, raiz=run)
             ctx['cancel'] = False
             ctx['cancel_usuario'] = False
             ctx['busy'] = True
