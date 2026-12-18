@@ -795,6 +795,23 @@ def passagens_da_unidade(root, caso, rodada, referencia, *, geracao='v1'):
             'WHERE p.referencia=? ORDER BY t.linha_inicio, t.linha_fim', (referencia,)).fetchall()]
 
 
+def passagens_das_unidades(root, caso, rodada, referencias, *, geracao='v1'):
+    """The references of every passage of the units of ``referencias`` (themselves included), as a set. Writes nothing.
+    The conversation lets the model read and cite any of them after reading one (codex_apuracao, ler): the refusal of a
+    citation out of its passage names one of them."""
+    referencias, achadas = list(dict.fromkeys(referencias)), set()
+    if not referencias:
+        return achadas
+    run = caminho_rodada(root, caso, rodada)
+    with _conexao(run, caso, rodada, geracao) as (con, _):
+        for i in range(0, len(referencias), 500):
+            parte = referencias[i:i + 500]
+            achadas.update(r for (r,) in con.execute(
+                'SELECT referencia FROM trechos WHERE unidade_id IN (SELECT unidade_id FROM trechos WHERE referencia IN '
+                f'({",".join("?" * len(parte))}))', parte))
+    return achadas
+
+
 def ler_passagem(root, caso, rodada, referencia, *, geracao='v1', registrar=True):
     """The passage of ``referencia`` and its whole unit. A reading (the person's, ``banco.py``'s or the model's tool)
     goes to the raw query record of the round; ``registrar=False`` is only for the internal re-check of an evidence

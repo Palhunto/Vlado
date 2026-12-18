@@ -18,6 +18,12 @@ from indice_sqlite import cobertura, ler_passagem, pesquisar  # noqa: E402
 from nova_rodada import criar_rodada  # noqa: E402
 from registros_achados import CitacaoRecusada, conferir_evidencia  # noqa: E402
 from selecionar_caso import selecionar  # noqa: E402
+import cadastrar_documentos as cadastro  # noqa: E402
+from agente_fluxo_fixture import encerrar_gerenciador  # noqa: E402
+from codex_apuracao import Conversas  # noqa: E402
+from comum import ler_json  # noqa: E402
+import fluxo_codex  # noqa: E402
+import test_codex_integracao as integracao  # noqa: E402
 
 NOTA = 'Nota de rodape sintetica numero 39 sobre o prazo inventado.'
 
@@ -118,6 +124,58 @@ class PassagemVizinhaTest(unittest.TestCase):
                       mensagem)
         self.assertIn(f'{self.primeira["referencia"]} (linhas 1 a 40); {self.segunda["referencia"]} (linhas 37 a 45).',
                       mensagem)
+
+
+class NaConversaTest(unittest.TestCase):
+    """O modelo só lê e cita as referências da conversa (hash de caso, rodada e passagem do índice), nunca as do índice: a
+    vizinha que o ler diz e a passagem que a recusa nomeia têm de vir nessa forma e ser legíveis sem nova busca."""
+    setUp = integracao.CodexIntegrationTest.setUp
+    start = integracao.CodexIntegrationTest.start
+    tool = integracao.CodexIntegrationTest.tool
+
+    def test_vizinha_e_recusa_com_a_referencia_da_conversa_e_na_retomada(self):
+        pasta = self.root / 'recebidos_nota'
+        pasta.mkdir()
+        (pasta / 'relatorio_longo.txt').write_text('\n'.join(linha(i) for i in range(1, 46)) + '\n', encoding='utf-8')
+        cadastro.cadastrar(self.root, 'alpha', [pasta / 'relatorio_longo.txt'], natureza='sinteticos')
+        documento = next(d['id'] for d in ler_json(self.root / 'casos/alpha/manifesto.json')['documentos']
+                         if d['arquivo'].endswith('relatorio_longo.txt'))
+        identificador = self.start()
+        ctx = self.manager.contexts[identificador]
+        caso, rodada = ctx['meta']['caso'], ctx['meta']['rodada']
+        primeira = next(h for h in self.tool(identificador, 'buscar', consulta='paragrafo', documentos=[documento])['resultados']
+                        if h['linha_inicio'] == 1)
+        lido = self.tool(identificador, 'ler', referencia=primeira['referencia'])
+        [vizinha] = lido['passagens_vizinhas']
+        self.assertEqual((vizinha['linha_inicio'], vizinha['linha_fim']), (37, 45))
+        self.assertEqual(vizinha['referencia'], fluxo_codex.referencia_da_conversa(caso, rodada, vizinha['referencia_sqlite']))
+        # Lê-se sem buscar de novo (antes: «Busque a passagem nesta rodada antes de ler/citar»).
+        segunda = self.tool(identificador, 'ler', referencia=vizinha['referencia'])
+        self.assertEqual(segunda['passagem']['linha_inicio'], 37)
+        self.assertEqual(segunda['unidade_completa'][40]['texto'], NOTA)
+        # A recusa que vai ao modelo nomeia a mesma referência da conversa, e não a do índice.
+        hit = {**primeira, 'referencia': primeira['referencia_sqlite']}
+        identidade = cobertura(self.root, caso, rodada)
+        evidencia = {'id': 'E001', 'documento_id': hit['documento_id'], 'modo': 'indexada', 'original': hit['original'],
+                     'original_sha256': hit['original_sha256'], 'fonte_textual': hit['fonte_textual'],
+                     'fonte_sha256': hit['fonte_sha256'],
+                     'indice': {'geracao': 'v1', 'referencia': hit['referencia'], 'indice_id': identidade['indice_id'],
+                                'banco_sha256': identidade['banco_sha256']},
+                     'localizador': {'tipo': 'linhas', 'pagina_pdf': None, 'linha_inicio': 41, 'linha_fim': 41, 'descricao': ''},
+                     'trecho': NOTA, 'atribuicao': 'Fonte sintética', 'contexto': 'Teste.', 'limitacoes': 'Sintético.'}
+        with self.assertRaises(CitacaoRecusada) as caught:
+            conferir_evidencia(self.root, caso, rodada, evidencia)
+        mensagem = fluxo_codex.recusa_para_a_conversa(caught.exception, caso, rodada)
+        self.assertIn(f'elas estão na passagem {vizinha["referencia"]} (linhas 37 a 45)', mensagem)
+        self.assertNotIn(vizinha['referencia_sqlite'], mensagem)
+        # Na retomada (outro processo), a vizinha segue legível.
+        ctx['busy'] = False
+        encerrar_gerenciador(self.manager)
+        novo = Conversas(self.root, integracao.FakeServer)
+        self.addCleanup(encerrar_gerenciador, novo)
+        novo.eventos(identificador)
+        novo._reconstruir(identificador)
+        self.assertEqual(novo.contexts[identificador]['passages'].get(vizinha['referencia']), vizinha['referencia_sqlite'])
 
 
 if __name__ == '__main__':

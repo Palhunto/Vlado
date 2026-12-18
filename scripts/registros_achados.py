@@ -523,17 +523,20 @@ class CitacaoRecusada(ValueError):
         a, b = declarado
         pi, pf = passagem
         partes = [f'{inicio_da_frase}: a evidência cita as linhas {a} a {b}, e a passagem lida vai da linha {pi} à {pf}.']
+        referencias = []
         if no_trecho is not None:
             partes.append(f'O trecho está nas linhas {no_trecho[0]} a {no_trecho[1]} da passagem: corrija linha_inicio e '
                           'linha_fim, ou omita os dois para citar a passagem inteira.')
         elif na_unidade is not None:
-            partes.append(_onde_citar(na_unidade, passagem, passagens))
+            frase, referencias = _onde_citar(na_unidade, passagem, passagens)
+            partes.append(frase)
         else:
             partes.append('O trecho não está na passagem lida nem na sua página. Copie-o exatamente como o texto devolvido por '
                           'ler, sem corrigir o OCR, trocar letras, juntar palavras partidas por hífen ou resumir; só espaços '
                           'repetidos e quebras de linha podem virar um espaço.')
         super().__init__(' '.join(partes))
         self.declarado, self.passagem, self.no_trecho, self.na_unidade = declarado, passagem, no_trecho, na_unidade
+        self.referencias = referencias  # index references named in the message (fluxo_codex writes the conversation's)
 
 
 def _onde_citar(na_unidade, passagem, passagens):
@@ -544,16 +547,19 @@ def _onde_citar(na_unidade, passagem, passagens):
     direct reading), the sentence of before."""
     a, b = na_unidade
     inicio = f'O trecho está nas linhas {a} a {b} da página, fora desta passagem'
+    # Returns (sentence, the index references it names): the conversation writes them as its own references
+    # (fluxo_codex.referencia_da_conversa) before the sentence goes to the model.
     outras = [p for p in passagens or () if (p[1], p[2]) != tuple(passagem)]
     inteira = next((p for p in outras if p[1] <= a and b <= p[2]), None)
     if inteira:
         return (f'{inicio}; elas estão na passagem {inteira[0]} (linhas {inteira[1]} a {inteira[2]}): cite a referência '
-                f'{inteira[0]} com as linhas {a} a {b} (o ler dela mostra a passagem).')
+                f'{inteira[0]} com as linhas {a} a {b} (o ler dela mostra a passagem).', [inteira[0]])
     cobrem = [p for p in passagens or () if p[1] <= b and a <= p[2]]
     if len(cobrem) > 1:
         return (f'{inicio}, e nenhuma passagem indexada as contém inteiras: divida o trecho em evidências, uma por passagem, '
-                'cada uma com as suas linhas: ' + '; '.join(f'{p[0]} (linhas {p[1]} a {p[2]})' for p in cobrem) + '.')
-    return f'{inicio}: busque a passagem que contém essas linhas, leia-a e cite a referência dela.'
+                'cada uma com as suas linhas: ' + '; '.join(f'{p[0]} (linhas {p[1]} a {p[2]})' for p in cobrem) + '.',
+                [p[0] for p in cobrem])
+    return f'{inicio}: busque a passagem que contém essas linhas, leia-a e cite a referência dela.', []
 
 
 def _recusa_da_citacao(inicio_da_frase, trecho, loc, passagem, lines, passagens=None):

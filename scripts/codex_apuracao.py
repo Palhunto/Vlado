@@ -11,6 +11,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import sqlite3
 import secrets
 import shutil
 import threading
@@ -28,12 +29,13 @@ from inferencia_api import CHAVES, ErroIA, ServidorAPI, entrada_total_do_uso, se
 from fontes_web import documentos_e_capturas
 import registros_achados
 import tetos_extracao
-from indice_sqlite import _entradas, construir_snapshot, cobertura, ler_passagem, pesquisar, registro_da_consulta
+from indice_sqlite import (_entradas, construir_snapshot, cobertura, ler_passagem, passagens_das_unidades, pesquisar,
+                           registro_da_consulta)
 import mapa_paginas
 import nova_rodada
 import travas_conversa
 from nova_rodada import _criar_rodada, mapear_paginas, preparar_pasta_rodada
-from fluxo_codex import Fluxo, ETAPAS
+from fluxo_codex import Fluxo, ETAPAS, referencia_da_conversa
 import instrucoes_mesa
 import lixeira
 import revisao_humana
@@ -414,8 +416,12 @@ def para_o_modelo(resultado, acao, pipeline):
         return {**_sem_tecnicos(resultado, TECNICOS_DA_CONSULTA), 'cobertura': cobertura_para_o_modelo(resultado['cobertura'])}
     if acao == 'ler' and isinstance(resultado.get('passagem'), dict):
         # The passage's text (trecho) and the whole unit, line by line, go as they are: they are what the model quotes.
-        return {**_sem_tecnicos(resultado, TECNICOS_DA_CONSULTA),
-                'passagem': _sem_tecnicos(resultado['passagem'], TECNICOS_DA_PASSAGEM)}
+        enviado = {**_sem_tecnicos(resultado, TECNICOS_DA_CONSULTA),
+                   'passagem': _sem_tecnicos(resultado['passagem'], TECNICOS_DA_PASSAGEM)}
+        if isinstance(resultado.get('passagens_vizinhas'), list):
+            enviado['passagens_vizinhas'] = [_sem_tecnicos(v, TECNICOS_DA_PASSAGEM) if isinstance(v, dict) else v
+                                             for v in resultado['passagens_vizinhas']]
+        return enviado
     return resultado
 
 
@@ -2638,6 +2644,14 @@ class Conversas:
                     for hit in (record.get('resultado') or {}).get('resultados', []):
                         if hit.get('referencia') and hit.get('referencia_sqlite'):
                             passages[hit['referencia']] = hit['referencia_sqlite']
+            # The other passages of the units read (ler registers them; passagem-vizinha, 18/12). The index is read once;
+            # unreadable, the resumption goes on with what buscar gave, as before.
+            try:
+                lidas = [passages[r] for r in references if r in passages]
+                for nativa in passagens_das_unidades(self.root, ctx['meta']['caso'], run_id, lidas):
+                    passages.setdefault(referencia_da_conversa(ctx['meta']['caso'], run_id, nativa), nativa)
+            except (ValueError, OSError, sqlite3.Error):
+                log.warning('Retomada sem as passagens vizinhas das leituras: índice ilegível.')
             ctx['references'], ctx['passages'], ctx['messages'] = references, passages, {}
             ctx['tool_number'] = self._ultimo_numero(saidas, 'codex_ferramenta_N.json')
             ctx['message_number'] = self._ultimo_numero(saidas, 'codex_mensagem_N.md')
@@ -2919,7 +2933,7 @@ class Conversas:
                 self._da_rodada(ctx, run)  # the search ended in another round: its passages are not that round's
                 for hit in result.get('resultados', []):
                     native = hit['referencia']
-                    scoped = hashlib.sha256(f'{case}/{round_id}/sqlite/{native}'.encode()).hexdigest()
+                    scoped = referencia_da_conversa(case, round_id, native)
                     ctx['passages'][scoped] = native
                     hit.update(referencia=scoped, referencia_sqlite=native, rodada=round_id)
         elif action == 'ler':
@@ -2930,6 +2944,16 @@ class Conversas:
             if native is None:
                 raise ValueError('Busque a passagem nesta rodada antes de ler/citar; referência fora do contexto atual.')
             result = ler_passagem(self.root, case, round_id, native)
+            # Every passage of the unit becomes readable and citable (passagem-vizinha, 18/12): the neighbours the reading
+            # names, and the one a citation refusal names, are the conversation's references, as buscar's are.
+            unidade = passagens_das_unidades(self.root, case, round_id, [native])
+            with self.lock:
+                self._da_rodada(ctx, run)
+                for nativa in unidade:
+                    ctx['passages'].setdefault(referencia_da_conversa(case, round_id, nativa), nativa)
+            for vizinha in result.get('passagens_vizinhas', []):
+                vizinha.update(referencia=referencia_da_conversa(case, round_id, vizinha['referencia']),
+                               referencia_sqlite=vizinha['referencia'])
             hit = result['passagem']
             hit.update(referencia=reference, referencia_sqlite=native, rodada=round_id)
             self._reference(identifier, run, {**hit, 'rodada': round_id, 'geracao': 'v1',
