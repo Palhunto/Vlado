@@ -35,11 +35,14 @@ IMPLEMENTACAO = '1.0.0'
 REGRAS = {'adaptadores': 'texto_utf8_e_markdown_paginado_v1',
           'linhas_por_trecho': 40, 'sobreposicao_linhas': 4,
           'tokenizador': 'unicode61 remove_diacritics 2'}
-ADAPTADORES_OFFICE = {'docx': 'markdown_docx_v1', 'xlsx': 'markdown_xlsx_v1'}
+ADAPTADORES_OFFICE = {'docx': 'markdown_docx_v1', 'xlsx': 'markdown_xlsx_v1', 'csv': 'markdown_csv_v1'}
 ADAPTADOR_OCR_IMAGEM = 'markdown_ocr_imagem_v1'
 SECAO = re.compile(r'^## ([A-Za-z0-9_-]+) - (.+)$')
 LOCALIZADOR_DOCX = re.compile(r'^\[((?:(?:CAB|ROD)[0-9]+ |(?:NOTA|NOTAFIM|COMENT) [^\s\[\]]+ )?P[0-9]{4,}'
                               r'|T[0-9]{2,} L[0-9]{2,} C[0-9]{2,})\](?: (.*))?$')
+# CSV (csv-teto, item 2): register, column and, when the header has it, the column's name (extrair_csv).
+LOCALIZADOR_CSV = re.compile(r'^\[(L([0-9]{4,}) C[0-9]{3,}(?: \([^\]\n]*\))?)\](?: (.*))?$')
+SECAO_CSV = re.compile(r'^(?:cabecalho|linha ([1-9][0-9]*))$')
 LOCALIZADOR_XLSX = re.compile(r"^\[((?:[A-Za-z_][A-Za-z0-9_.]*|'(?:[^']|'')+')![A-Z]{1,3}[1-9][0-9]*)\](?: (.*))?$")
 ID_CASO = r'[a-z0-9][a-z0-9_-]{0,63}'
 ID_RODADA = r'R[0-9]{3,6}'
@@ -267,7 +270,7 @@ def _adaptar_secoes(lines, header, document_id, original_hash, kind):
     method = next((line.removeprefix('Metodo: ') for line in header if line.startswith('Metodo: ')), 'nao_informado')
     declared_hash = next((line.removeprefix('SHA-256 do original: ') for line in header
                           if line.startswith('SHA-256 do original: ')), None)
-    pattern = {'docx': LOCALIZADOR_DOCX, 'xlsx': LOCALIZADOR_XLSX}.get(kind, LINHA)
+    pattern = {'docx': LOCALIZADOR_DOCX, 'xlsx': LOCALIZADOR_XLSX, 'csv': LOCALIZADOR_CSV}.get(kind, LINHA)
     markers = MARCADORES_OFFICE if kind in ADAPTADORES_OFFICE else {SEM_TEXTO_IMAGEM}
     sections = []
     try:
@@ -281,6 +284,8 @@ def _adaptar_secoes(lines, header, document_id, original_hash, kind):
                 title = match[2]
                 if kind == 'xlsx' and not title.startswith('aba '):
                     raise ValueError('Secao de planilha sem aba identificada.')
+                if kind == 'csv' and not SECAO_CSV.fullmatch(title):
+                    raise ValueError('Secao de CSV sem registro identificado.')
                 if kind == 'imagem' and (title != 'imagem' or sections):
                     raise ValueError('Derivado de OCR de imagem com secao inesperada.')
                 sections.append((title, []))
@@ -295,6 +300,8 @@ def _adaptar_secoes(lines, header, document_id, original_hash, kind):
                 buffer = sections[-1][1]
                 if kind == 'xlsx' and _aba_do_localizador(found[1]) != sections[-1][0].removeprefix('aba '):
                     raise ValueError('Celula citada em aba diferente da secao.')
+                if kind == 'csv' and int(found[2]) != int(SECAO_CSV.fullmatch(sections[-1][0])[1] or 1):
+                    raise ValueError('Celula citada em registro diferente da secao.')
                 if kind == 'imagem':
                     if int(found[1]) != len(buffer) + 1:
                         raise ValueError('Linhas do OCR fora de sequencia.')
@@ -310,11 +317,12 @@ def _adaptar_secoes(lines, header, document_id, original_hash, kind):
 
 def _localizadores(adapter, linhas, start, end):
     """(locator, text) of each Office line in a block; None for other adapters."""
-    pattern = {'markdown_docx_v1': LOCALIZADOR_DOCX, 'markdown_xlsx_v1': LOCALIZADOR_XLSX}.get(adapter)
+    pattern = {'markdown_docx_v1': LOCALIZADOR_DOCX, 'markdown_xlsx_v1': LOCALIZADOR_XLSX,
+               'markdown_csv_v1': LOCALIZADOR_CSV}.get(adapter)
     if not pattern:
         return None
     found = [pattern.fullmatch(text) for number, text in linhas if start <= number <= end]
-    return [(m[1], m[2] or '') for m in found if m]
+    return [(m[1], m[m.re.groups] or '') for m in found if m]  # the text is the last group (CSV has one more)
 
 
 def _normalizar(text):
