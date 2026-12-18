@@ -2696,8 +2696,9 @@ class Conversas:
         """Retry the SAME frozen round from the first stage not yet accepted (no new round, no duplicate findings).
 
         The HTTP layer must count this call like a question (acesso.registrar_consulta) and give it
-        back (acesso.devolver_consulta) when this method refuses. It passes the same rate gate as a question (R1 of
-        the Coruja on 649b8d0): a retry spends like one."""
+        back (acesso.devolver_consulta) when this method refuses; a retry of what a restart interrupted is not counted
+        (``retomada_sem_cota``). It passes the same rate gate as a question (R1 of the Coruja on 649b8d0): a retry spends
+        like one."""
         quem = travas_conversa.quem_pergunta(conta, dono)
         vaga = self.ritmo.reservar(self.root, quem, conta=conta or dono, organizacao=custo.redacao_do_gasto(self.root, conta))
         try:
@@ -2705,6 +2706,17 @@ class Conversas:
         except BaseException:
             self.ritmo.devolver(quem, vaga)
             raise
+
+    def retomada_sem_cota(self, identifier, dono=None, casos=None) -> bool:
+        """Whether retrying this conversation leaves the guest's daily question alone: its last execution was interrupted
+        by a restart of the Mesa (causa 'reinicio'), which was not the person's doing (the Maestro's decision on the
+        Sonda's QA, 18/12/2026). Asked by the HTTP layer before it counts; a conversation this account does not reach, or
+        cannot retry, is False: counted, and given back when the retry refuses it, as before."""
+        try:
+            meta = self._conferir_dono(identifier, dono, casos)['meta']
+        except (OSError, ValueError):
+            return False
+        return (situacao_de(meta) or {}).get('causa') == 'reinicio' and retomavel(meta)
 
     def _retomar(self, identifier, dono=None, casos=None, conta=None, ve_gasto_da_redacao=False):
         ctx = self._conferir_dono(identifier, dono, casos)  # the account must still have this case released
