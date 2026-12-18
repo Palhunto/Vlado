@@ -390,11 +390,21 @@ def criacao_pendente(root, caso):
                  if estado.get('estado') in PENDENTES and pedido.get('caso') == caso and pedido.get('novo') is True), None)
 
 
+def _codigo_do_motivo(arquivo) -> dict:
+    """The stable code of a ready file's reason (a refusal for the screen), for the screen in English to translate it
+    (erros.PADROES); nothing for any other file, whose state is as before."""
+    if arquivo.get('estado') != 'pronto' or arquivo.get('extracao') != 'erro' or not arquivo.get('motivo'):
+        return {}
+    import erros  # adiado: só o estado público precisa
+    codigo, parametros = erros.codigo_de(arquivo['motivo'])
+    return {'codigo': codigo, 'parametros': parametros} if codigo != 'erro' else {}
+
+
 def estado_publico(pedido, estado) -> dict:
     """The state as the contract above says (no paths of the server)."""
     campos = ('indice', 'nome', 'bytes', 'estado', 'etapa', 'pagina', 'paginas', 'extracao', 'tentativas', 'motivo')
-    arquivos = [{**{k: a.get(k) for k in campos}, **({'repetido': a['repetido']} if a.get('repetido') else {})}
-                for a in estado.get('arquivos', [])]
+    arquivos = [{**{k: a.get(k) for k in campos}, **({'repetido': a['repetido']} if a.get('repetido') else {}),
+                 **_codigo_do_motivo(a)} for a in estado.get('arquivos', [])]
     return {'lote': estado.get('lote'), 'caso': pedido.get('caso'), 'operacao': pedido.get('operacao'),
             'estado': estado.get('estado'), 'motivo': estado.get('motivo'),
             'recebido_em_utc': pedido.get('recebido_em_utc'), 'atualizado_em_utc': estado.get('atualizado_em_utc'),
@@ -1277,7 +1287,10 @@ class Fila:
             if mensagem.get('teto'):  # over a cap of the whole file: failed, with the reason; no retry
                 arquivo.update(estado='falha', extracao=extracao, etapa=None, motivo=mensagem['teto'], processo=None)
             else:
-                arquivo.update(estado='pronto', extracao=extracao, motivo=None, processo=None)
+                # A refusal whose sentence says what to do (extrair_office.Recusa(para_a_tela=True): a CSV over the cell cap)
+                # goes to the screen as the file's reason; any other stays out, as before.
+                arquivo.update(estado='pronto', extracao=extracao, processo=None,
+                               motivo=(mensagem['resultado'] or {}).get('mensagem_para_a_tela') if extracao == 'erro' else None)
             self._gravar(reg)
         elif tipo == 'limite':  # a cap of the system (CPU, memory): the process ends; no retry
             self._concluir(executor)

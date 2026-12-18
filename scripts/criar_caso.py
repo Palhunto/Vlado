@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 from comum import ROOT, dentro, ler_json, sha256
 
-EXTENSOES = {'.pdf','.png','.jpg','.jpeg','.txt','.md','.csv','.tsv','.xlsx','.docx'}
+EXTENSOES = {'.pdf','.png','.jpg','.jpeg','.txt','.md','.csv','.tsv','.tab','.xlsx','.docx'}
 
 
 def criar_caso(root: Path, case_id: str, title: str, sources: list[Path], natureza='nao_informada',

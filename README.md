@@ -19,6 +19,7 @@ Cadastro, índice e registros não fazem chamadas a modelos. A inferência ocorr
 - Extração textual de PDFs com `pypdf`; OCR local (OCRmyPDF e Tesseract) somente nas páginas sem texto nativo, com origem registrada página a página.
 - Imagens avulsas (PNG/JPG) com OCR local (Tesseract) por padrão quando o OCR está disponível no computador, com origem `ocr` e motor registrados; sem Tesseract, a imagem é guardada sem texto. Desligável na caixa do envio ou com `--sem-ocr-imagens`.
 - DOCX e XLSX lidos com localizador de parágrafo, tabela ou `Aba!A1`. Fórmulas são gravadas como texto, sem avaliação.
+- CSV e TSV (UTF-8 ou Windows-1252, como os dados abertos brasileiros) lidos célula a célula, com o nome da coluna do cabeçalho: `L0180 C014 (nome_da_coluna)`. A busca acha o valor pelo nome da coluna.
 
 **Perguntas e análise**
 - Cada pergunta congela documentos e recibos numa rodada própria, constrói um índice SQLite/FTS5 e executa seis etapas: planejamento, busca, cruzamento assistido, revisão e briefing.

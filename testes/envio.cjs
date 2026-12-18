@@ -797,3 +797,18 @@ test('lote que a fila não conhece mais continua «sem acompanhamento»: a rede 
   assert.equal(resultado(o.li()), 'Recebido. Não foi possível acompanhar a leitura; confira em Documentos.');
   assert.equal(o.relogios(), 0);
 });
+
+test('CSV acima do teto de células: a linha mostra o motivo que diz o que fazer, em português e em inglês pelo código', async () => {
+  const frase = 'Tem 1000001 células preenchidas, acima do limite de 1 milhão; envie um recorte com menos colunas ou menos linhas (por exemplo, só as colunas da pergunta). O original fica preservado.';
+  for (const [idioma, esperado] of [['pt', frase], ['en', 'It has 1000001 filled cells, above the limit of 1 million; send a cut with fewer columns or fewer rows (for example, only the columns of the question). The original was kept.']]) {
+    const mesa = abrir({idioma, fila: () => ({lote: 'L1', estado: 'publicado', recibo: {recebidos: 1, novos: 1, duplicados: 0}, arquivos: [
+      {indice: 0, estado: 'pronto', extracao: 'erro', motivo: frase, codigo: 'csv_celulas', parametros: {celulas: 1000001}}]})});
+    const promessa = mesa.janela.Envio.enviar({escopo: {caso: 'alfa'}, arquivos: [arquivo('gastos.csv')], alvo: mesa.$('alvo')});
+    await livre(mesa);
+    mesa.pedidos[0].responder(200, {estado: 'enfileirado', lote: {lote: 'L1', estado: 'enfileirado', arquivos: []}});
+    await promessa;
+    const [linha] = linhas(mesa);
+    assert.equal(resultado(linha).trim().endsWith(esperado), true, `${idioma}: ${resultado(linha)}`);
+    assert.equal(linha.querySelector('.envio-resultado').dataset.tom, 'erro');
+  }
+});

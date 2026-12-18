@@ -281,6 +281,10 @@ PADROES: tuple[tuple[str, str], ...] = (
     ('apuracao_inteira_campos_invalidos', r'^Campos inválidos no pedido da exportação da apuração'),
     ('apuracao_inteira_sem_vaga', r'^Já há (?P<limite>\d+) exportações da apuração inteira em andamento nesta Mesa'),
 )
+# A CSV/TSV/TAB over the cell cap (extrair_csv; shown on the upload screen, fila_extracao.estado_publico).
+PADROES = PADROES + (
+    ('csv_celulas', r'^Tem (?P<celulas>\d+) células preenchidas, acima do limite de 1 milhão'),
+)
 _COMPILADOS = tuple((codigo, re.compile(padrao)) for codigo, padrao in PADROES)
 
 

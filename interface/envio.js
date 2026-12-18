@@ -88,7 +88,8 @@
     if (linha.extracao === 'parcial') return {tom: 'aviso', sinal: 'parcial', texto: t('Lida em parte: confira as páginas sem texto no original.')};
     if (linha.extracao === 'sem_texto') return {tom: 'aviso', sinal: 'parcial', texto: t('Sem texto lido. O original ficou guardado.')};
     if (linha.extracao === 'erro') return {tom: 'erro', sinal: 'sem-suporte', semMedidor: true, ajuda: true,
-      texto: linha.motivo ? mensagemDe({erro: linha.motivo}) : t('Não foi possível ler este arquivo. O original ficou guardado.')};
+      // the reason that says what to do (a CSV over the cell cap) comes with its code: in English, by the dictionary's message
+      texto: linha.motivo ? mensagemDe({erro: linha.motivo, codigo: linha.codigo, parametros: linha.parametros}) : t('Não foi possível ler este arquivo. O original ficou guardado.')};
     if (linha.extracao === 'pendente') return {tom: 'aviso', sinal: 'parcial', texto: t('Leitura pendente. O original ficou guardado.')};
     // O texto veio do OCR: o reconhecimento automático erra números e nomes (W02, regra 5).
     if (linha.passouPorOcr) return {tom: 'aviso', sinal: 'parcial', texto: t('Lida por OCR: confira números')};
@@ -266,7 +267,7 @@
     for (const arquivo of lote.arquivos || []) {
       const linha = linhas[arquivo.indice];
       if (!linha) continue;
-      Object.assign(linha, {estado: arquivo.estado, etapa: arquivo.etapa, pagina: arquivo.pagina, paginas: arquivo.paginas, extracao: arquivo.extracao, motivo: arquivo.motivo, repetido: arquivo.repetido ?? null});
+      Object.assign(linha, {estado: arquivo.estado, etapa: arquivo.etapa, pagina: arquivo.pagina, paginas: arquivo.paginas, extracao: arquivo.extracao, motivo: arquivo.motivo, codigo: arquivo.codigo ?? null, parametros: arquivo.parametros ?? null, repetido: arquivo.repetido ?? null});
       if (arquivo.estado === 'ocr') linha.ocrDesde ??= agora(); else linha.ocrDesde = null;
       if (arquivo.estado === 'ocr' || ['orientacao', 'reconhecimento'].includes(arquivo.etapa)) linha.passouPorOcr = true;
     }

@@ -26,6 +26,7 @@ import fila_extracao
 import trava_cadastro
 from inferencia_api import CHAVES, ErroIA, ServidorAPI, entrada_total_do_uso, seguro, uso_da_estimativa
 from fontes_web import documentos_e_capturas
+import extrair_csv
 import registros_achados
 import tetos_extracao
 from indice_sqlite import _entradas, construir_snapshot, cobertura, ler_passagem, pesquisar, registro_da_consulta
@@ -313,6 +314,52 @@ def retomavel(meta):
                 and meta.get('rodada_pergunta') == meta.get('rodada'))
 
 
+# Item 1 of the csv-teto task (18/12/2026): the document text one reading (acao=texto, and the unit of acao=ler) sends to the
+# model, at most. Before it, texto read 200 lines whatever their length: 200 lines of a wide CSV (~2,500 characters each)
+# came to the model cut by LIMITE_RESULTADO in the middle of a line, as broken JSON, and the model had no way to ask for
+# less. 20,000 characters keep any ordinary reading whole (200 lines of prose are ~12-16 thousand characters; a dense PDF
+# page ~10 thousand), are ~6 thousand tokens instead of the ~25 thousand of the 60,000 cut, and every reading stays in the
+# history up to the end of the question.
+TETO_LEITURA = 20_000
+LINHAS_DO_TEXTO = 200  # lines of one acao=texto, as before; ``limite`` asks for fewer
+
+
+def fatiar_linhas(linhas, inicio, limite=LINHAS_DO_TEXTO, teto=TETO_LEITURA):
+    """The result of acao=texto from ``linhas`` (the document's lines): from line ``inicio``, up to ``limite`` lines and ``teto``
+    characters of text. Whole lines while they fit; a first line longer than the cap comes cut at it (``linha_cortada``).
+    ``proximo_inicio`` says where the next reading starts while there are lines left; ``truncado`` and ``aviso`` say the cap
+    cut the reading before the lines asked for."""
+    fim_pedido = min(inicio - 1 + limite, len(linhas))
+    escolhidas, usados, cortada, i = [], 0, None, inicio - 1
+    while i < fim_pedido:
+        custo = len(linhas[i]) + (1 if escolhidas else 0)
+        if usados + custo > teto:
+            if not escolhidas:  # one line alone passes the cap: its beginning, and the next reading starts at the next line
+                escolhidas.append(linhas[i][:teto])
+                cortada = (i + 1, len(linhas[i]))
+                i += 1
+            break
+        escolhidas.append(linhas[i])
+        usados += custo
+        i += 1
+    # The locator is the one of before for every reading the cap does not cut (it enters the reading's reference).
+    fim = inicio - 1 + len(escolhidas) if escolhidas else fim_pedido
+    resultado = {'texto': '\n'.join(escolhidas), 'localizador': f'linhas {inicio}-{fim}',
+                 'total_linhas': len(linhas)}
+    if i < len(linhas):
+        resultado['proximo_inicio'] = i + 1
+    if i < fim_pedido or cortada:
+        resultado['truncado'] = True
+        partes = [f'Leitura limitada a {teto} caracteres de texto.']
+        if cortada:
+            partes.append(f'A linha {cortada[0]} tem {cortada[1]} caracteres e veio só até o caractere {teto}; o resto dela '
+                          'não se lê por esta ação: use buscar para achar o que procura nela.')
+        if i < len(linhas):
+            partes.append(f'Para continuar, use inicio={i + 1}; para ler menos linhas, use limite (1 a {LINHAS_DO_TEXTO}).')
+        resultado['aviso'] = ' '.join(partes)
+    return resultado
+
+
 def limitar_texto(texto: str, limite: int = LIMITE_RESULTADO) -> str:
     if len(texto) <= limite:
         return texto
@@ -395,6 +442,57 @@ def cobertura_para_o_modelo(cobertura):
     return {**cobertura, 'documentos': documentos}
 
 
+def janela_da_unidade(unidade, passagem, teto=TETO_LEITURA):
+    """The unit of a reading (acao=ler) as the model receives it: whole when its lines fit in ``teto`` characters; otherwise
+    the passage's lines (the citable ones, always all of them) and, around them, the nearest lines while they fit, one before
+    and one after in turn. Returns (lines, note): the note is None when the unit goes whole, else it says how many lines the
+    unit has, which ones came, and how to read the rest."""
+    if not isinstance(unidade, list) or not isinstance(passagem, dict):
+        return unidade, None
+    tamanhos = [len(json.dumps(item, ensure_ascii=False)) + 2 for item in unidade]
+    if sum(tamanhos) <= teto:
+        return unidade, None
+    inicio, fim = passagem.get('linha_inicio'), passagem.get('linha_fim')
+    nucleo = [i for i, item in enumerate(unidade) if isinstance(item, dict) and isinstance(inicio, int) and isinstance(fim, int)
+              and inicio <= item.get('linha', 0) <= fim]
+    if not nucleo:
+        return unidade, None  # no citable line to center on: as it came (LIMITE_RESULTADO still holds)
+    a, b = nucleo[0], nucleo[-1]
+    usado = sum(tamanhos[a:b + 1])
+    while True:
+        cresceu = False
+        if a > 0 and usado + tamanhos[a - 1] <= teto:
+            a, usado, cresceu = a - 1, usado + tamanhos[a - 1], True
+        if b < len(unidade) - 1 and usado + tamanhos[b + 1] <= teto:
+            b, usado, cresceu = b + 1, usado + tamanhos[b + 1], True
+        if not cresceu:
+            break
+    primeira, ultima = unidade[a].get('linha'), unidade[b].get('linha')
+    nota = {'total_linhas': len(unidade), 'linhas_enviadas': f'{primeira}-{ultima}',
+            'aviso': (f'A unidade tem {len(unidade)} linhas e passa de {teto} caracteres: vieram as linhas {primeira} a {ultima}, '
+                      f'em volta da passagem (linhas citáveis {inicio} a {fim}). Para outras linhas, busque termos delas (cada '
+                      'passagem lida traz o seu entorno); num arquivo de texto (.txt, .md, .csv), a ação texto lê a partir de '
+                      'qualquer linha.')}
+    return unidade[a:b + 1], nota
+
+
+def _ler_tabular_enxuto(passagem, unidade):
+    """The reading of a CSV/TSV register (formato csv) without what it said twice (decision 3 of the Maestro, csv-teto):
+    each line's ``localizador`` is already the beginning of its text (``[L0180 C014 (coluna)] valor``), and the passage's
+    ``trecho`` and ``localizadores`` are lines of the unit that goes with it. Returns (passage, unit) as the model receives
+    them. The passage's text leaves only when all its lines are in the unit, and then ``trecho_em`` says where it is. Only
+    the CSV: PDF, DOCX and XLSX go as before."""
+    linhas = [({k: v for k, v in item.items() if k != 'localizador'}
+               if isinstance(item, dict) and isinstance(item.get('texto'), str) and item.get('localizador')
+               and item['texto'].startswith(f'[{item["localizador"]}]') else item) for item in unidade]
+    inicio, fim = passagem.get('linha_inicio'), passagem.get('linha_fim')
+    numeros = {item.get('linha') for item in unidade if isinstance(item, dict)}
+    if isinstance(inicio, int) and isinstance(fim, int) and inicio <= fim and set(range(inicio, fim + 1)) <= numeros:
+        passagem = {k: v for k, v in passagem.items() if k not in ('trecho', 'localizadores')}
+        passagem['trecho_em'] = f'unidade_completa, linhas {inicio} a {fim}'
+    return passagem, linhas
+
+
 def para_o_modelo(resultado, acao, pipeline):
     """What the model receives of a tool's result (P93), in a round frozen with MESA.md 1.5.0 or later; before it, the whole
     result. Only here, on the way to the model: the screen, the index and the checks keep the whole, and the round's record
@@ -413,9 +511,24 @@ def para_o_modelo(resultado, acao, pipeline):
     if acao == 'cobertura' and isinstance(resultado.get('cobertura'), dict):
         return {**_sem_tecnicos(resultado, TECNICOS_DA_CONSULTA), 'cobertura': cobertura_para_o_modelo(resultado['cobertura'])}
     if acao == 'ler' and isinstance(resultado.get('passagem'), dict):
-        # The passage's text (trecho) and the whole unit, line by line, go as they are: they are what the model quotes.
-        return {**_sem_tecnicos(resultado, TECNICOS_DA_CONSULTA),
-                'passagem': _sem_tecnicos(resultado['passagem'], TECNICOS_DA_PASSAGEM)}
+        # The passage's text (trecho) and the unit, line by line, go as they are: they are what the model quotes. A unit past
+        # TETO_LEITURA (a whole text file is one unit) goes as a window around the passage (janela_da_unidade).
+        enviado = {**_sem_tecnicos(resultado, TECNICOS_DA_CONSULTA),
+                   'passagem': _sem_tecnicos(resultado['passagem'], TECNICOS_DA_PASSAGEM)}
+        if 'unidade_completa' in resultado:
+            unidade = resultado['unidade_completa']
+            tabular = resultado['passagem'].get('formato') == 'csv' and isinstance(unidade, list)
+            if tabular:  # without the repeated locators first, so that more of the register fits in the window
+                unidade = _ler_tabular_enxuto({}, unidade)[1]
+            linhas, nota = janela_da_unidade(unidade, resultado['passagem'])
+            if nota:
+                enviado = {**enviado, 'unidade_completa': linhas, 'unidade_recortada': nota}
+            elif tabular:
+                enviado = {**enviado, 'unidade_completa': linhas}
+            if tabular:
+                passagem, _ = _ler_tabular_enxuto(enviado['passagem'], linhas)
+                enviado = {**enviado, 'passagem': passagem}
+        return enviado
     return resultado
 
 
@@ -2969,12 +3082,22 @@ class Conversas:
             if type(start) is not int or start < 1:
                 raise ValueError('Linha inicial inválida.')
             if action == 'texto':
-                if path.suffix.lower() not in ('.txt', '.md', '.csv', '.tsv'):
+                if path.suffix.lower() not in ('.txt', '.md', '.csv', '.tsv', '.tab'):
                     raise ValueError('Use busca e contexto nos derivados; formato sem leitura textual direta.')
-                lines = path.read_text(encoding='utf-8-sig').splitlines()
-                excerpt = '\n'.join(lines[start - 1:start + 199])
-                locator = f'linhas {start}-{min(start + 199, len(lines))}'
-                result = {'texto': excerpt, 'localizador': locator, 'total_linhas': len(lines)}
+                limite = args.get('limite', LINHAS_DO_TEXTO)
+                if type(limite) is not int or not 1 <= limite <= LINHAS_DO_TEXTO:
+                    raise ValueError(f'Limite de linhas inválido na ação texto: use de 1 a {LINHAS_DO_TEXTO}.')
+                # The cadastro's decoding (extrair_csv.decodificar): a null byte is refused whatever the extension, and a
+                # table not in UTF-8 is read as Windows-1252, as the cadastro reads it (B1 of the Coruja on e146f04e).
+                try:
+                    conteudo, codificacao = extrair_csv.decodificar(
+                        path.read_bytes(), tabular=path.suffix.lower() in extrair_csv.TABULARES)
+                except extrair_csv.Recusa as exc:
+                    raise ValueError(f'{exc} A ação texto não lê este arquivo.') from None
+                result = fatiar_linhas(conteudo.splitlines(), start, limite)
+                if codificacao != 'utf-8':
+                    result['codificacao'] = codificacao
+                excerpt, locator = result['texto'], result['localizador']
             else:
                 if path.suffix.lower() == '.pdf':
                     if type(page) is not int or page < 1:
