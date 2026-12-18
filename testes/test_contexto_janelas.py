@@ -3,9 +3,12 @@ chaves de configuracao.json, com o padrão igual ao de hoje. Sem rede, sem model
 app-server é o falso da integração, e a pergunta inteira passa pelo cliente simulado da régua (linha_de_base)."""
 import copy
 from decimal import Decimal
+import hashlib
 import json
 from pathlib import Path
 import sys
+import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -283,6 +286,44 @@ class PerguntasAnterioresTest(unittest.TestCase):
                          [True, False, True, False, True, True, True])
 
 
+class TextosDaJanelaTest(unittest.TestCase):
+    """What a group's format needs from a stage of another group: the text that stage kept, checked by its hash."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.pasta = Path(temp.name)
+        (self.pasta / 'saidas').mkdir()
+
+    def aceito(self, etapa, texto):
+        arquivo = f'saidas/codex_{etapa}_sintetico.md'
+        (self.pasta / arquivo).write_bytes(texto.encode('utf-8'))
+        return {'arquivo': arquivo, 'sha256': hashlib.sha256(texto.encode('utf-8')).hexdigest()}
+
+    def test_o_plano_vai_a_busca_e_o_relatorio_da_busca_a_revisao_e_a_sintese_com_teto(self):
+        bloco = codex_apuracao.BLOCO_TEXTO_DA_ETAPA.format
+        pipeline = SimpleNamespace(run=self.pasta, accepted={'plano': self.aceito('plano', 'Frente 1: contratos de 2024.'),
+                                                             'busca': self.aceito('busca', 'Cobertura. ' + 'x' * 12000)})
+        self.assertEqual(codex_apuracao.textos_da_janela(pipeline, 'busca'), bloco(etapa='plano') + 'Frente 1: contratos de 2024.')
+        for etapa in ('revisao', 'sintese'):
+            self.assertEqual(codex_apuracao.textos_da_janela(pipeline, etapa),
+                             bloco(etapa='busca') + ('Cobertura. ' + 'x' * 12000)[:12000] + '\n[… cortado em 12000 caracteres]')
+        for etapa in ('inventario', 'plano', 'geracao_inicial', 'comparacao'):
+            self.assertEqual(codex_apuracao.textos_da_janela(pipeline, etapa), '')
+        self.assertEqual(codex_apuracao.textos_da_janela(SimpleNamespace(run=self.pasta, accepted={}), 'busca'), '')
+
+    def test_o_texto_que_nao_e_o_aceito_fica_de_fora_com_aviso(self):
+        pipeline = SimpleNamespace(run=self.pasta, accepted={'plano': self.aceito('plano', 'Plano aceito.')})
+        (self.pasta / pipeline.accepted['plano']['arquivo']).write_bytes(b'Outro plano.')
+        with mock.patch('codex_apuracao.log') as log:
+            self.assertEqual(codex_apuracao.textos_da_janela(pipeline, 'busca'), '')
+        (self.pasta / pipeline.accepted['plano']['arquivo']).unlink()
+        with mock.patch('codex_apuracao.log') as log2:
+            self.assertEqual(codex_apuracao.textos_da_janela(pipeline, 'busca'), '')
+        self.assertEqual([c.args[1:] for c in log.warning.call_args_list + log2.warning.call_args_list],
+                         [('plano', 'busca', 'ValueError'), ('plano', 'busca', 'FileNotFoundError')])
+
+
 def catalogo(contexto):
     """The fake app-server of the resume tests, whose model/list gives ``contexto``."""
     class Servidor(fixture.FakeServer):
@@ -360,9 +401,26 @@ class CongeladoTest(retomada.Base):
         registro = ler_json(self.manager.contexts[identifier]['run'] / 'saidas/codex_execucao.json')
         self.assertIn('so o texto, sem as respostas', registro['contaminacao_conhecida'])
 
+    def test_a_busca_recebe_o_plano_e_a_revisao_e_a_sintese_o_relatorio_da_busca(self):
+        self.gerente(CONTEXTO)
+        identifier = self.fx.start()
+        self.completar_de(self.manager, identifier, 'inventario')
+        textos = [params['input'][0]['text'] for metodo, params in self.manager.rpc.calls if metodo == 'turn/start']
+        self.assertEqual(len(textos), len(retomada.ETAPAS))
+        textos = dict(zip(retomada.ETAPAS, textos))
+        saidas = self.manager.contexts[identifier]['run'] / 'saidas'
+        guardado = lambda etapa: next(saidas.glob(f'codex_{etapa}_*.md')).read_text(encoding='utf-8')  # noqa: E731
+        bloco = lambda etapa: codex_apuracao.BLOCO_TEXTO_DA_ETAPA.format(etapa=etapa) + guardado(etapa)  # noqa: E731
+        self.assertIn(bloco('plano'), textos['busca'])
+        for etapa in ('revisao', 'sintese'):
+            self.assertIn(bloco('busca'), textos[etapa])
+        marca = codex_apuracao.BLOCO_TEXTO_DA_ETAPA.split('{etapa}')[0]
+        self.assertEqual([etapa for etapa, texto in textos.items() if marca in texto], ['busca', 'revisao', 'sintese'])
+
     def test_sem_a_janela_a_pergunta_seguinte_segue_como_hoje(self):
         _, primeira, seguinte = self.duas_perguntas(None)
-        self.assertFalse([t for t in primeira + list(seguinte.values()) if codex_apuracao.BLOCO_PERGUNTAS_ANTERIORES in t])
+        marcas = (codex_apuracao.BLOCO_PERGUNTAS_ANTERIORES, codex_apuracao.BLOCO_TEXTO_DA_ETAPA.split('{etapa}')[0])
+        self.assertFalse([t for t in primeira + list(seguinte.values()) if any(m in t for m in marcas)])
 
     def test_sem_contexto_nenhum_turno_leva_janela_e_o_registro_e_o_de_hoje(self):
         self.gerente(None)
