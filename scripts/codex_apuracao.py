@@ -19,7 +19,7 @@ import uuid
 
 import comum
 from comum import dentro, escrever_json, ler_json, sha256
-from cadastrar_documentos import _atomico, _bytes, _trava, inventario
+from cadastrar_documentos import EmCadastro, _atomico, _bytes, _trava, inventario
 import custo
 import fidelidade
 import fila_extracao
@@ -914,6 +914,24 @@ class _LoteNaFila(Exception):
     """A batch of the case reached the extraction queue while the freeze took the cadastro lock."""
 
 
+# A first question freezes the corpus as it is now: documents still being read would change it before the freeze (and the
+# round would be refused). Ask once they are in (erros.py: documentos_em_processamento).
+EM_PROCESSAMENTO = 'Há documentos desta apuração em processamento. Envie a pergunta quando o cadastro terminar.'
+
+
+def conferir_lotes_da_primeira(root, case):
+    """The refusal of a first question while a batch of ``case`` is in the extraction queue: ``EmCadastro`` while the batch
+    that creates the case is being read (erros.py: apuracao_em_cadastro), else ``EM_PROCESSAMENTO``. One of the checks of
+    ``Conversas._conferir_pedido``, before the scope classifier, a paid call (R1 of the Coruja on 5a57cb50: the classifier
+    was called and the question refused after it), and again under the lock: a batch may come in between."""
+    if not fila_extracao.pendentes(root, case):
+        return
+    pedido = fila_extracao.criacao_pendente(root, case)
+    if pedido is not None:
+        raise EmCadastro(pedido)
+    raise ValueError(EM_PROCESSAMENTO)
+
+
 # What the conversation keeps and no screen receives, in any role. ``escopo`` (item 13) carries the lock's category, the
 # porta's mark and the check's cost of whoever asked: T5 gives the newsroom owner the counts alone, and nobody the rest
 # (R7 of the Coruja on 78eb963; it came in 2909455). ``custo_por_rodada`` and ``usos_contados`` are the bookkeeping of
@@ -1585,6 +1603,65 @@ class Conversas:
                 self.ritmo.devolver(quem, vaga)
             raise
 
+    def _conferir_pedido(self, data, case, dono, conta, redacao):
+        """Every refusal of a question that does not depend on the scope classifier, in the order they always had:
+        - the human observations;
+        - a guest's question in course, and the executions at the same time (CUS-01);
+        - the conversation: its owner and case, the ceiling of complements (item 13, camada b), the batches being read
+          before a first question, an execution or a registration in course;
+        - the corpus update, the notebook records and the follow-ups.
+        ``_perguntar`` asks it before the classifier, a paid call: a question refused anyway makes no paid call (R1 of the
+        Coruja on 5a57cb50, and the Maestro's follow-up). It asks it again under its lock, where it is the check that counts:
+        another question may have come in between. It only reads, and a new conversation is created after it, so a refusal
+        leaves nothing behind. Returns (feedback, ctx, evolution, notebook, followups); ``ctx`` is None for a new
+        conversation. Caller holds ``self.lock``."""
+        identifier = data.get('conversa')
+        feedback = None
+        if data.get('observacoes_humanas') is not None:
+            request = data['observacoes_humanas']
+            if not isinstance(request, dict) or set(request) != {'rodada', 'revisao', 'geracao_achados', 'selecoes'}:
+                raise ValueError('Seleção de observações inválida.')
+            feedback = self.observacoes({**request, 'caso': case})
+            if feedback['conversa'] != identifier:
+                raise ValueError('As observações pertencem a outra conversa. Use Continuar com estas observações.')
+        if dono is not None and any(c['meta'].get('dono') == dono and c.get('busy') for c in self.contexts.values()):
+            raise ValueError('Já há uma pergunta em andamento para este convite. Aguarde a resposta ou cancele.')
+        self._conferir_simultaneas(conta, restrito=dono is not None)
+        ctx = None
+        if identifier:
+            ctx = self._conferir_dono(identifier, dono)
+            if ctx['meta']['caso'] != case:
+                raise ValueError('Conversa pertence a outro caso; abra uma nova conversa.')
+            # Item 13, camada b: o teto de complementos por conversa.
+            travas_conversa.conferir_complementos(self.root, ctx['meta'], conta=conta or dono, organizacao=redacao)
+            primeira = not ctx['meta']['rodadas'] and not ctx['meta'].get('rodada_base')
+        else:
+            primeira = not feedback
+        if primeira:
+            conferir_lotes_da_primeira(self.root, case)
+        if ctx is not None:  # a new conversation is born idle, with no registration in course
+            if ctx['busy'] or ctx['meta']['estado'] in ACTIVE:
+                raise ValueError('Esta conversa já tem uma execução ativa.')
+            self._conferir_sem_cadastro(ctx)
+        evolution = None
+        if data.get('atualizar_corpus') is not None:
+            request = data['atualizar_corpus']
+            if not identifier or not isinstance(request, dict):
+                raise ValueError('Selecione uma conversa e confira a nova versão do corpus.')
+            evolution = continuidade.preparar(self.root, ctx['meta'])
+            if request != evolution['solicitacao']:
+                raise ValueError('O corpus ou a conversa mudou desde a prévia. Confira a versão novamente.')
+        # A new conversation's rounds as it will be created: none, and the one its observations come from.
+        origem = {'rodada_base': feedback['conteudo']['rodada_origem']} if feedback else {}
+        alvo = ctx or {'meta': {'rodadas': [], **origem}}
+        notebook = None
+        if data.get('registros_caderno') is not None:
+            notebook = self._caderno(case, data['registros_caderno'], alvo, evolution)
+        followups = None
+        if data.get('diligencias') is not None:
+            followups = self._caderno(case, data['diligencias'], alvo, evolution, diligencias)
+        return feedback, ctx, evolution, notebook, followups
+
     def _escopo(self, question, data, conta, dono, redacao, estado, gasto=None, caso=None):
         """Item 13, camada c: the scope classifier before the round freezes, or the "Enviar mesmo assim" (T2) with the
         ``trava_id``. Returns (trava, registro): ``trava`` is the answer in place of the round (None when the question goes
@@ -1640,6 +1717,8 @@ class Conversas:
         lixeira.conferir_disponivel(self.root, case, conversa=data.get('conversa'))
         estado = self._antes_de_executar(conta, dono is not None, ve_gasto_da_redacao)
         chaves = custo.chaves_orcamento(conta, self.root)  # whose budgets, read once for this execution
+        with self.lock:  # no paid call for a question these checks refuse; they come again under the lock, below
+            self._conferir_pedido(data, case, dono, conta, redacao)
         trava, escopo = self._escopo(question, data, conta, dono, redacao, estado, gasto, caso=case)
         if trava is not None:
             return trava  # the question does not open a conversation nor change the one it complements
@@ -1651,32 +1730,8 @@ class Conversas:
                 self.travas.conferir(escopo['enviada_apos_trava']['id'], travas_conversa.quem_pergunta(conta, dono),
                                      question, caso=case)
             lixeira.conferir_disponivel(self.root, case, conversa=identifier)
-            feedback = None
-            if data.get('observacoes_humanas') is not None:
-                request = data['observacoes_humanas']
-                if not isinstance(request, dict) or set(request) != {'rodada', 'revisao', 'geracao_achados', 'selecoes'}:
-                    raise ValueError('Seleção de observações inválida.')
-                feedback = self.observacoes({**request, 'caso': case})
-                if feedback['conversa'] != identifier:
-                    raise ValueError('As observações pertencem a outra conversa. Use Continuar com estas observações.')
-            if dono is not None and any(c['meta'].get('dono') == dono and c.get('busy')
-                                        for c in self.contexts.values()):
-                raise ValueError('Já há uma pergunta em andamento para este convite. Aguarde a resposta ou cancele.')
-            self._conferir_simultaneas(conta, restrito=dono is not None)
-            if identifier:
-                ctx = self._conferir_dono(identifier, dono)
-                if ctx['meta']['caso'] != case:
-                    raise ValueError('Conversa pertence a outro caso; abra uma nova conversa.')
-                # Item 13, camada b: o teto de complementos por conversa.
-                travas_conversa.conferir_complementos(self.root, ctx['meta'], conta=conta or dono, organizacao=redacao)
-                primeira = not ctx['meta']['rodadas'] and not ctx['meta'].get('rodada_base')
-            else:
-                primeira = not feedback
-            if primeira and fila_extracao.pendentes(self.root, case):
-                # A first question freezes the corpus as it is now; documents still being read would
-                # change it before the freeze (and the round would be refused). Ask once they are in.
-                raise ValueError('Há documentos desta apuração em processamento. Envie a pergunta quando o '
-                                 'cadastro terminar.')
+            # The checks of before the classifier, again: here they count, as another question may have come in between.
+            feedback, ctx, evolution, notebook, followups = self._conferir_pedido(data, case, dono, conta, redacao)
             nova = not identifier
             if not identifier:
                 inventory = {'corpus_id': feedback['corpus_id']} if feedback else inventario(self.root, case)
@@ -1698,23 +1753,6 @@ class Conversas:
                 self.contexts[identifier] = ctx
                 if feedback:
                     ctx['meta']['rodada_base'] = feedback['conteudo']['rodada_origem']
-            if ctx['busy'] or ctx['meta']['estado'] in ACTIVE:
-                raise ValueError('Esta conversa já tem uma execução ativa.')
-            self._conferir_sem_cadastro(ctx)
-            evolution = None
-            if data.get('atualizar_corpus') is not None:
-                request = data['atualizar_corpus']
-                if not data.get('conversa') or not isinstance(request, dict):
-                    raise ValueError('Selecione uma conversa e confira a nova versão do corpus.')
-                evolution = continuidade.preparar(self.root, ctx['meta'])
-                if request != evolution['solicitacao']:
-                    raise ValueError('O corpus ou a conversa mudou desde a prévia. Confira a versão novamente.')
-            notebook = None
-            if data.get('registros_caderno') is not None:
-                notebook = self._caderno(case, data['registros_caderno'], ctx, evolution)
-            followups = None
-            if data.get('diligencias') is not None:
-                followups = self._caderno(case, data['diligencias'], ctx, evolution, diligencias)
             # A failed new freeze must never checkpoint an earlier completed round.
             ctx['run'] = None
             ctx['pipeline'] = None

@@ -40,6 +40,9 @@ PADROES: tuple[tuple[str, str], ...] = (
                              r'A conversa de origem está em execução)'),
     ('execucao_em_andamento', r'^Há uma execução em andamento'),
     ('leitura_em_andamento', r'^Há arquivos desta apuração ainda sendo lidos'),
+    # A first question with a batch of the case still being read (codex_apuracao.EM_PROCESSAMENTO). The round that waited for
+    # the reading past ESPERA_CONGELAMENTO (codex_apuracao._freeze, with ';') ends in the conversation's events, without a code.
+    ('documentos_em_processamento', r'^Há documentos desta apuração em processamento\.'),
     ('conversa_concluida', r'^Esta pergunta já foi concluída e publicada'),
     ('conversa_nao_retomavel', r'^(Esta conversa não tem uma execução interrompida|A pergunta não chegou a ser congelada|'
                                r'A etapa \w+ publicou a revisão)'),

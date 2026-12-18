@@ -153,5 +153,15 @@ class CodigoDaApuracaoEmCadastroTest(unittest.TestCase):
             self.assertRegex(traducoes, rf'(?m)^    {codigo}: "', codigo)
 
 
+class CodigoDosDocumentosEmProcessamentoTest(unittest.TestCase):
+    def test_a_pergunta_com_documentos_em_leitura_tem_codigo_e_traducao(self):
+        from codex_apuracao import EM_PROCESSAMENTO  # a frase da recusa, lida do próprio módulo para não se desencontrar
+        self.assertEqual(erros.codigo_de(EM_PROCESSAMENTO, ValueError(EM_PROCESSAMENTO)), ('documentos_em_processamento', {}))
+        # não se confunde com a leitura que impede mover a apuração para a lixeira, que tem o código dela
+        self.assertEqual(erros.codigo_de('Há arquivos desta apuração ainda sendo lidos.'), ('leitura_em_andamento', {}))
+        traducoes = (Path(__file__).resolve().parents[1] / 'interface' / 'i18n_en.js').read_text(encoding='utf-8')
+        self.assertRegex(traducoes, r'(?m)^    documentos_em_processamento: "')
+
+
 if __name__ == '__main__':
     unittest.main()
