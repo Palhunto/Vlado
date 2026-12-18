@@ -354,8 +354,10 @@
       const data = await api('codex-status', {});
       const provider = {anthropic:'Anthropic', openai:'OpenAI'}[data.provedor] || data.provedor || 'API';
       if (data.provedor && window.provedorExibido !== provider) { window.provedorExibido = provider; window.dispatchEvent(new Event('provedor-conhecido')); }
+      // De onde vem a chave em uso (codex-status.origem_chave): só a origem, nunca a chave nem o final dela. Sem a origem, a linha fica como era.
+      const origem = {ambiente: 'chave do ambiente do servidor', salva: 'chave salva na Mesa', redacao: 'chave da redação', servico: 'chave do serviço'}[data.origem_chave];
       $('codex-conta').textContent = data.autenticado
-        ? `Conectado à API · ${provider} · ${data.modelo || 'modelo não informado'}`
+        ? `Conectado à API · ${provider} · ${data.modelo || 'modelo não informado'}${origem ? ` · ${origem}` : ''}`
         : 'Chave de API ausente no servidor';
       $('codex-conta').classList.toggle('connected', data.autenticado);
       if (authenticated !== data.autenticado) $('codex-conexao').open = !data.autenticado;

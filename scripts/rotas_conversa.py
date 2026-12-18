@@ -72,7 +72,7 @@ class RotasConversa:
                        {'Content-Disposition': f'attachment; filename="original{path.suffix}"'})
             return RESPONDIDO
         if operation == 'codex-status':
-            result = manager.status()
+            result = manager.status_de(conta)  # the key this account's question would use, never the service's alone
         elif operation == 'codex-listar':
             result = manager.listar(data.get('caso'), dono=dono)
         elif operation == 'codex-estimativa':

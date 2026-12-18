@@ -15,6 +15,8 @@
     const chave = estado.chaves[provedor] || {};
     $('ia-chave-estado').textContent = !chave.configurada ? 'Nenhuma chave configurada.'
       : chave.origem === 'ambiente' ? `Chave do ambiente do servidor · termina em ${chave.final}`
+      // No serviço hospedado, a redação sem chave própria só fica sabendo que o serviço tem uma (origem 'servico', sem o final): antes saía «Chave salva · termina em null».
+      : chave.origem === 'servico' ? 'A redação não tem chave própria: as perguntas usam a chave do serviço.'
       : `Chave salva · termina em ${chave.final}`;
     $('ia-remover').hidden = !(chave.configurada && chave.origem === 'salva');
   }
