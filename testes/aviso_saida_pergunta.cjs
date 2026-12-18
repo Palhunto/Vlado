@@ -11,8 +11,8 @@ const ALFA = {id: 'alfa', titulo: 'Pauta Alfa', rodadas: [{id: 'R002', geracoes:
 const PREFIXO = 'vlado:rascunho-tela:local:alfa:';
 const OUTRA = 'd'.repeat(32);
 
-function memoria() {
-  const dados = new Map();
+function memoria(inicial = {}) {
+  const dados = new Map(Object.entries(inicial));
   return {dados, getItem: k => dados.get(k) ?? null, setItem: (k, v) => dados.set(k, String(v)), removeItem: k => dados.delete(k),
     key: i => [...dados.keys()][i] ?? null, get length() { return dados.size; }};
 }
@@ -187,4 +187,33 @@ test('a cópia escrita ANTES do descarte (versão que o servidor já passou) seg
   const oferta = t.oferta();
   assert.equal(!oferta || oferta.hidden, true, 'nenhuma oferta: o descarte vale sobre a cópia mais velha');
   assert.equal(t.mesa.$('codex-pergunta').value, '');
+});
+
+// Dois casos de fronteira (nota da Coruja sobre a 45323e7a): OUTRO aparelho (ou outra aba) envia uma pergunta do mesmo destino enquanto este navegador está sem resposta do servidor. O que decide é a HORA:
+// a cópia escrita DEPOIS do descarte é a pergunta nova e volta, ainda que conhecesse uma versão antiga (D); a sem versão conhecida volta qualquer que seja a hora (E); a escrita ANTES do descarte, com uma
+// versão que o servidor já passou, é a que já foi enviada e fica de fora (o teste anterior). As horas das cópias são fixas, para o resultado não depender do relógio de quem roda.
+const copiaLocal = (pergunta, versao, em) => ({[PREFIXO + 'pergunta']: JSON.stringify({conteudo: {pergunta}, versao, em, pendente: true})});
+
+test('D: a cópia conhecia a versão 1, a pergunta saiu por outro aparelho e a pergunta nova foi escrita aqui depois do descarte: volta ao reabrir', async () => {
+  // o descarte (versão 2) é das 13:00; a cópia, que conhecia a versão 1, foi escrita às 13:30
+  const local = memoria(copiaLocal('Pergunta nova, escrita aqui depois que a outra saiu', 1, '2026-12-18T13:30:00Z'));
+  const rascunhos = servidor(MARCA_DA_PERGUNTA_ENVIADA);
+  const t = await abrir({local, rascunhos});
+  assert.match(t.oferta().textContent, /Há um rascunho de .* que não foi enviado\. Restaurar\?/);
+  t.botao('Restaurar rascunho').click();
+  await t.mesa.esperar(12);
+  assert.equal(t.mesa.$('codex-pergunta').value, 'Pergunta nova, escrita aqui depois que a outra saiu');
+  assert.deepEqual(t.mesa.erros, []);
+  assert.equal(rascunhos.telas.get('pergunta').conteudo.pergunta, 'Pergunta nova, escrita aqui depois que a outra saiu', 'restaurada, segue ao servidor por cima da marca');
+});
+
+test('E: destino nunca usado, a pergunta foi escrita aqui sem a Mesa responder e DEPOIS outro aparelho enviou outra: a daqui volta ao reabrir', async () => {
+  // a cópia, sem versão conhecida (0), é das 12:30; o descarte da pergunta que o outro aparelho enviou (versão 2) é das 13:00
+  const local = memoria(copiaLocal('Pergunta escrita aqui, que nunca saiu', 0, '2026-12-18T12:30:00Z'));
+  const t = await abrir({local, rascunhos: servidor(MARCA_DA_PERGUNTA_ENVIADA)});
+  assert.match(t.oferta().textContent, /Há um rascunho de .* que não foi enviado\. Restaurar\?/);
+  t.botao('Restaurar rascunho').click();
+  await t.mesa.esperar(12);
+  assert.equal(t.mesa.$('codex-pergunta').value, 'Pergunta escrita aqui, que nunca saiu');
+  assert.deepEqual(t.mesa.erros, []);
 });

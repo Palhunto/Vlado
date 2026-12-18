@@ -449,9 +449,11 @@ window.Rascunhos = (() => {
       alheio = !!(servidor?.conteudo && !servidor.descartado && valido(servidor.conteudo) && !compativel(servidor.conteudo));
       const candidatos = [];
       if (servidor?.conteudo && !servidor.descartado && valido(servidor.conteudo)) candidatos.push({conteudo: servidor.conteudo, em: servidor.atualizado_em_utc || ''});
-      // The local copy counts while unsent, or when the server could not answer. A discard (the question went out) is newer than a copy that knew an older version; a copy written while the server
-      // was not answering has no version (0) and cannot be older than anything: it is what was typed after the last question went out, and it must come back.
-      if (local && (local.pendente || !servidor) && !(servidor?.descartado && local.versao > 0 && local.versao < servidor.versao)) candidatos.push({conteudo: local.conteudo, em: local.em});
+      // The local copy counts while unsent, or when the server could not answer. A discard (the question went out) is newer than a copy that knew an older version AND was written before it: that copy is the question
+      // that went out. A copy with no known version (0), or written after the discard, is what was typed since the last question went out (here, with the server not answering, or after another device sent its own) and
+      // it must come back. The two times come from two clocks (the browser's and the server's); with either unreadable the copy is taken as older, as before.
+      const depoisDoDescarte = (Date.parse(local?.em) || 0) > (Date.parse(servidor?.atualizado_em_utc) || Infinity);
+      if (local && (local.pendente || !servidor) && !(servidor?.descartado && local.versao > 0 && local.versao < servidor.versao && !depoisDoDescarte)) candidatos.push({conteudo: local.conteudo, em: local.em});
       // A reload of this tab: its own unsent copy of the previous load (marked closed when the page left) comes first, even if another tab wrote the shared copy after it
       const anterior = ABA_ANTERIOR ? lerPropria(atual, ABA_ANTERIOR) : null;
       if (anterior?.pendente && anterior.fechada && valido(anterior.conteudo) && typeof anterior.em === 'string') {
