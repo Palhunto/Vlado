@@ -1,0 +1,99 @@
+"""Leitura de um CSV para a cópia de trabalho localizada por célula (tarefa csv-teto, item 2, 18/12).
+
+Antes, o CSV entrava só como texto: o índice não o lia (formato sem adaptador) e a ação texto devolvia linhas inteiras de
+centenas de colunas, sem dizer de que coluna era cada valor. Agora ele ganha, como o XLSX, uma cópia de trabalho com uma linha
+por célula não vazia, ``[L0180 C014 (nome_da_coluna)] valor``, que o índice lê (``markdown_csv_v1``) e a busca acha pelo nome
+da coluna ou pelo valor.
+
+- L é o registro do CSV contando o cabeçalho como L1. Coincide com a linha do arquivo quando nenhum valor tem quebra de linha
+  dentro de aspas; com quebra, o registro segue contando registros, e o aviso do cabeçalho da cópia diz isso.
+- C é a coluna (C001 é a primeira), e o nome entre parênteses é o do cabeçalho, com os espaços e quebras reduzidos a um espaço.
+  Coluna além do cabeçalho vai sem nome.
+- Os valores vão como gravados, sem conversão de número, data ou moeda; a quebra de linha dentro de um valor vira « ⏎ ».
+- A primeira linha é sempre tomada como cabeçalho: não há como saber com certeza se é, e a cópia diz isso.
+- Tetos: os do XLSX (LIMITE_CELULAS células preenchidas; LIMITE_DESCOMPACTADO_MEMBRO bytes, o de uma aba do XLSX).
+- Só UTF-8 (com ou sem BOM). Outra codificação, byte nulo, aspas sem fecho ou campo maior que o limite do módulo csv recusam a
+  extração (``Recusa``): o original fica preservado e a extração pendente, como hoje.
+"""
+import csv
+import io
+from pathlib import Path
+
+from extrair_office import LIMITE_CELULAS, LIMITE_DESCOMPACTADO_MEMBRO, Recusa
+
+VERSAO_EXTRATOR_CSV = '1'
+DELIMITADORES = ',;\t|'
+AMOSTRA = 64 * 1024
+LIMITE_NOME_COLUNA = 120
+
+
+def _nome_coluna(texto: str) -> str:
+    nome = ' '.join(texto.split()).replace('[', '(').replace(']', ')')
+    return nome if len(nome) <= LIMITE_NOME_COLUNA else nome[:LIMITE_NOME_COLUNA - 1] + '…'
+
+
+def _valor(texto: str) -> str:
+    # splitlines covers every separator the index splits on, as in the XLSX copy.
+    return ' ⏎ '.join(texto.splitlines()) if texto else texto
+
+
+def localizador(registro: int, coluna: int, nome: str = '') -> str:
+    base = f'L{registro:04d} C{coluna:03d}'
+    return f'{base} ({nome})' if nome else base
+
+
+def _dialeto(amostra: str):
+    try:
+        dialeto = csv.Sniffer().sniff(amostra, delimiters=DELIMITADORES)
+        return dialeto.delimiter, dialeto.quotechar or '"'
+    except csv.Error:
+        return ',', '"'
+
+
+def ler_csv(source: Path, *, limite_total=None, limite_membro=None) -> dict:
+    """Sections of the located copy: ``cabecalho`` and one ``linha N`` per record with a non-empty cell.
+
+    Raises ``Recusa`` for what the copy cannot represent faithfully; never writes anything."""
+    teto = limite_membro or LIMITE_DESCOMPACTADO_MEMBRO
+    tamanho = Path(source).stat().st_size
+    if tamanho > teto:
+        raise Recusa('limite', f'CSV com {tamanho} bytes, acima do teto de {teto} bytes.')
+    dados = Path(source).read_bytes()
+    if b'\x00' in dados:
+        raise Recusa('mal_formado', 'CSV com byte nulo; não parece texto.')
+    try:
+        texto = dados.decode('utf-8-sig')
+    except UnicodeDecodeError as exc:
+        raise Recusa('codificacao', f'CSV fora de UTF-8 (byte inválido na posição {exc.start}); '
+                                    'salve o arquivo em UTF-8 e envie de novo.') from None
+    delimitador, aspas = _dialeto(texto[:AMOSTRA])
+    leitor = csv.reader(io.StringIO(texto, newline=''), delimiter=delimitador, quotechar=aspas, strict=True)
+    secoes, nomes, celulas, registros, vazios, multilinha = [], [], 0, 0, 0, False
+    try:
+        for numero, campos in enumerate(leitor, 1):
+            if leitor.line_num != numero:
+                multilinha = True
+            if numero == 1:
+                nomes = [_nome_coluna(c) for c in campos]
+                linhas = [(localizador(1, c), _valor(v)) for c, v in enumerate(campos, 1) if v.strip()]
+                secoes.append(('cabecalho', linhas))
+                celulas += len(linhas)
+                continue
+            registros += 1
+            linhas = [(localizador(numero, c, nomes[c - 1] if c <= len(nomes) else ''), _valor(v))
+                      for c, v in enumerate(campos, 1) if v.strip()]
+            if not linhas:
+                vazios += 1
+                continue
+            celulas += len(linhas)
+            if celulas > LIMITE_CELULAS:
+                raise Recusa('limite', f'CSV com mais de {LIMITE_CELULAS} células preenchidas.')
+            secoes.append((f'linha {numero}', linhas))
+    except csv.Error as exc:
+        raise Recusa('mal_formado', f'CSV mal formado perto da linha {leitor.line_num} do arquivo ({exc}).') from None
+    avisos = ['A primeira linha foi tomada como cabeçalho (nomes das colunas).']
+    if multilinha:
+        avisos.append('Há valores com quebra de linha dentro de aspas: o número L conta registros do CSV e, a partir do '
+                      'primeiro desses valores, deixa de coincidir com a linha do arquivo.')
+    return {'secoes': secoes, 'delimitador': delimitador, 'avisos': avisos, 'falhas': [],
+            'contagens': {'registros': registros, 'registros_vazios': vazios, 'colunas': len(nomes), 'celulas': celulas}}

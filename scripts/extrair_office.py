@@ -38,7 +38,7 @@ LIMITE_RAZAO_COMPRESSAO = 200
 LIMITE_CELULAS = 1_000_000
 
 EXTENSOES_MACRO = {'.docm', '.xlsm', '.dotm', '.xltm', '.xlam'}
-EXTENSOES = {'.docx': 'docx', '.xlsx': 'xlsx'}
+EXTENSOES = {'.docx': 'docx', '.xlsx': 'xlsx', '.csv': 'csv'}  # csv: extrair_csv (csv-teto, item 2)
 ASSINATURA_OLE = b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'
 
 REL_HEADER = 'header'
@@ -660,6 +660,10 @@ def _linha_celula(cell) -> str:
 
 
 def _metodo(formato: str) -> str:
+    if formato == 'csv':
+        from extrair_csv import VERSAO_EXTRATOR_CSV
+        return (f'extrair_csv {VERSAO_EXTRATOR_CSV}; modulo csv da biblioteca padrao; uma linha por celula nao vazia, com o '
+                'nome da coluna do cabecalho; valores como gravados, sem conversao; sem correcao editorial.')
     base = f'extrair_office {VERSAO_EXTRATOR}; zipfile + xml.etree da biblioteca padrao'
     if formato == 'docx':
         return f'{base}; paragrafos e celulas de tabela em ordem; sem OCR, sem avaliacao ou correcao editorial.'
@@ -667,7 +671,7 @@ def _metodo(formato: str) -> str:
 
 
 def formato_office(suffix: str) -> str:
-    """`docx` or `xlsx` family of an extension (macro-enabled variants included)."""
+    """`docx`, `xlsx` or `csv` family of an extension (macro-enabled variants included)."""
     suffix = suffix.lower()
     return EXTENSOES.get(suffix) or ('xlsx' if suffix.startswith('.xl') else 'docx')
 
@@ -700,7 +704,12 @@ def extrair_office(source: Path, identifier: str, target: Path, *,
         result.update(recusa='formato', mensagem=f'Formato {suffix or "sem extensão"} sem extrator Office.')
         return result
     try:
-        lido = (ler_docx if formato == 'docx' else ler_xlsx)(source, limite_total=limite_total, limite_membro=limite_membro)
+        if formato == 'csv':
+            from extrair_csv import ler_csv  # adiado: extrair_csv importa este módulo
+            leitor = ler_csv
+        else:
+            leitor = ler_docx if formato == 'docx' else ler_xlsx
+        lido = leitor(source, limite_total=limite_total, limite_membro=limite_membro)
     except Recusa as exc:
         result.update(recusa=exc.motivo, mensagem=f'{exc} O original fica preservado.')
         return result
@@ -730,6 +739,14 @@ def extrair_office(source: Path, identifier: str, target: Path, *,
                 body.append(SEM_TEXTO)
             body.append('')
         tem_texto = unidades > 0
+    elif formato == 'csv':
+        for titulo, linhas in lido['secoes']:
+            body.extend([f'## {identifier} - {titulo}', ''])
+            body.extend(f'[{local}] {valor}' for local, valor in linhas)
+            if not linhas:
+                body.append(SEM_TEXTO)
+            body.append('')
+        tem_texto = lido['contagens']['celulas'] > 0
     else:
         result['abas'] = [{'nome': a['nome'], 'tipo': a['tipo'], 'oculta': a['oculta'],
                            'celulas': len(a['celulas']),
@@ -758,6 +775,11 @@ def extrair_office(source: Path, identifier: str, target: Path, *,
     if formato == 'docx':
         header.append('Localizadores: P = n-esimo paragrafo com texto da secao (vazios nao contam); '
                       f'T L C = tabela, linha e coluna da grade; paragrafos dentro da celula unidos por "{SEPARADOR_PARAGRAFOS_CELULA.strip()}".')
+    elif formato == 'csv':
+        header.append(f'Delimitador: {lido["delimitador"]!r}')
+        header.append('Localizadores: L = registro do CSV contando o cabecalho como L1 (a linha do arquivo, quando nenhum '
+                      'valor tem quebra de linha); C = coluna, com o nome do cabecalho entre parenteses. Uma linha por celula '
+                      'nao vazia; valores como gravados, sem conversao; quebra de linha dentro de um valor como " ⏎ ".')
     else:
         header.append('Localizadores: Aba!A1. Valor = conteudo gravado no arquivo; exibido = formato numerico simples '
                       '(separadores do codigo de formato, nao da localidade); formulas como texto, nao avaliadas.')

@@ -18,6 +18,7 @@ Cadastro, índice e registros não fazem chamadas a modelos. A inferência ocorr
 - Cópias preservadas de cada original, com ID, hash e recibo por lote, incluindo duplicatas e falhas. O cadastro ocorre antes de qualquer pergunta.
 - Extração textual de PDFs com `pypdf`; OCR local (OCRmyPDF e Tesseract) somente nas páginas sem texto nativo, com origem registrada página a página.
 - DOCX e XLSX lidos com localizador de parágrafo, tabela ou `Aba!A1`. Fórmulas são gravadas como texto, sem avaliação.
+- CSV em UTF-8 lido célula a célula, com o nome da coluna do cabeçalho: `L0180 C014 (nome_da_coluna)`. A busca acha o valor pelo nome da coluna.
 
 **Perguntas e análise**
 - Cada pergunta congela documentos e recibos numa rodada própria, constrói um índice SQLite/FTS5 e executa seis etapas: planejamento, busca, cruzamento assistido, revisão e briefing.

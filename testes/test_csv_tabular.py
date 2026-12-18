@@ -1,0 +1,158 @@
+"""CSV com cópia de trabalho localizada por célula (tarefa csv-teto, item 2, 18/12).
+
+Antes, o CSV ficava sem adaptador no índice: buscar o nome de uma coluna não achava nada, e a única leitura era a ação texto,
+linha inteira de centenas de colunas sem dizer de que coluna era cada valor. Agora o cadastro faz, como no XLSX, uma linha por
+célula não vazia, ``[L0180 C014 (nome)] valor``, que o índice lê. Só dados sintéticos; sem modelo e sem rede.
+"""
+import csv
+import io
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import cadastrar_documentos as cadastro
+from comum import escrever_json, ler_json
+from extrair_office import extrair_office
+from indice_sqlite import _adaptar
+import test_codex_integracao as integracao
+
+ALVO = 'valor_total_atual_sintetico'
+
+
+def csv_sintetico(linhas=183, colunas=287, delimitador=','):
+    """Largo como os de compras públicas; a coluna 14 é ALVO, e o valor da linha 180 é único."""
+    saida = io.StringIO()
+    escrita = csv.writer(saida, delimiter=delimitador, lineterminator='\n')
+    nomes = [f'campo_sintetico_{c:03d}' for c in range(1, colunas + 1)]
+    nomes[13] = ALVO
+    escrita.writerow(nomes)
+    for n in range(2, linhas + 1):
+        valores = [f'v{n}x{c}' if c % 3 else '' for c in range(1, colunas + 1)]
+        valores[13] = '1583975214.00' if n == 180 else f'{n}000.00'
+        escrita.writerow(valores)
+    return saida.getvalue()
+
+
+class ExtrairCsvTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.pasta = Path(temp.name)
+
+    def extrair(self, conteudo, nome='tabela.csv'):
+        origem = self.pasta / nome
+        (origem.write_bytes if isinstance(conteudo, bytes) else lambda t: origem.write_text(t, encoding='utf-8'))(conteudo)
+        destino = self.pasta / 'derivado.md'
+        destino.unlink(missing_ok=True)
+        resultado = extrair_office(origem, 'D005', destino)
+        return resultado, (destino.read_text(encoding='utf-8') if destino.exists() else None), origem
+
+    def test_uma_linha_por_celula_com_o_nome_da_coluna(self):
+        resultado, texto, origem = self.extrair(csv_sintetico())
+        self.assertEqual((resultado['estado'], resultado['formato'], resultado['origem']), ('extraido', 'csv', 'extracao_csv'))
+        self.assertEqual((resultado['contagens']['registros'], resultado['contagens']['colunas']), (182, 287))
+        linhas = texto.splitlines()
+        self.assertIn('## D005 - linha 180', linhas)
+        self.assertIn(f'[L0180 C014 ({ALVO})] 1583975214.00', linhas)
+        self.assertIn(f'[L0001 C014] {ALVO}', linhas)
+        self.assertNotIn('[L0180 C003', texto)  # célula vazia não entra
+        self.assertIn('Formato: csv', linhas)
+        # O índice lê a cópia: uma unidade por seção, com o localizador em cada linha.
+        adaptador, _, unidades = _adaptar(self.pasta / 'derivado.md', 'D005', resultado_sha(origem), 'derivado')
+        self.assertEqual(adaptador, 'markdown_csv_v1')
+        self.assertEqual(len(unidades), 183)
+        self.assertTrue(all(u['estado'] == 'com_texto' for u in unidades))
+
+    def test_ponto_e_virgula_e_valor_com_quebra(self):
+        conteudo = 'nome;valor;obs\nalfa;"1.234,56";"linha um\nlinha dois"\nbeta;"9,00";\n'
+        resultado, texto, _ = self.extrair(conteudo)
+        self.assertEqual(resultado['estado'], 'extraido')
+        self.assertIn("Delimitador: ';'", texto)
+        self.assertIn('[L0002 C003 (obs)] linha um ⏎ linha dois', texto)
+        self.assertIn('[L0003 C002 (valor)] 9,00', texto)
+        self.assertTrue(any('quebra de linha dentro de aspas' in a for a in resultado['avisos']))
+
+    def test_mal_formado_fica_pendente_sem_copia(self):
+        casos = {'aspas sem fecho': ('a,b\n1,"aberta\n', 'mal_formado'),
+                 'fora de UTF-8': ('nome,cidade\nJoão,São Paulo\n'.encode('latin-1'), 'codificacao'),
+                 'byte nulo': (b'a,b\n1,\x002\n', 'mal_formado')}
+        for nome, (conteudo, motivo) in casos.items():
+            with self.subTest(nome):
+                resultado, texto, origem = self.extrair(conteudo)
+                self.assertEqual((resultado['estado'], resultado['recusa'], texto), ('erro', motivo, None))
+                self.assertIn('original fica preservado', resultado['mensagem'])
+                self.assertTrue(origem.exists())
+
+    def test_teto_de_bytes(self):
+        resultado, texto, _ = self.extrair(csv_sintetico(10, 20))
+        self.assertEqual(resultado['estado'], 'extraido')
+        origem = self.pasta / 'tabela.csv'
+        destino = self.pasta / 'teto.md'
+        recusado = extrair_office(origem, 'D005', destino, limite_membro=100)
+        self.assertEqual((recusado['estado'], recusado['recusa'], destino.exists()), ('erro', 'limite', False))
+
+    def test_indice_recusa_celula_em_registro_trocado(self):
+        _, texto, origem = self.extrair(csv_sintetico(5, 20))
+        trocado = self.pasta / 'trocado.md'
+        trocado.write_text(texto.replace('[L0004 C001', '[L0003 C001', 1), encoding='utf-8')
+        _, _, unidades = _adaptar(trocado, 'D005', resultado_sha(origem), 'derivado')
+        self.assertEqual([u['estado'] for u in unidades], ['erro_leitura'])
+
+
+def resultado_sha(origem):
+    from comum import sha256
+    return sha256(origem)
+
+
+class CsvNoAcervoTest(unittest.TestCase):
+    setUp = integracao.CodexIntegrationTest.setUp
+    start = integracao.CodexIntegrationTest.start
+    tool = integracao.CodexIntegrationTest.tool
+
+    def cadastrar(self, nome='contratos_sinteticos.csv'):
+        pasta = self.root / 'recebidos_csv'
+        pasta.mkdir(exist_ok=True)
+        (pasta / nome).write_text(csv_sintetico(), encoding='utf-8')
+        recibo = cadastro.cadastrar(self.root, 'alpha', [pasta / nome], natureza='sinteticos')
+        manifesto = ler_json(self.root / 'casos/alpha/manifesto.json')
+        return recibo, next(d for d in manifesto['documentos'] if d['arquivo'].endswith('.csv'))
+
+    def test_busca_pelo_nome_da_coluna_leva_a_celula(self):
+        recibo, documento = self.cadastrar()
+        self.assertEqual(documento['extracao_office']['estado'], 'extraido')
+        self.assertEqual([d['tipo'] for d in documento['derivados']], ['texto_extraido_csv'])
+        self.assertEqual(recibo['extracao_office_resumo']['csv'], 1)
+        identificador = self.start()
+        achado = self.tool(identificador, 'buscar', consulta=f'"{ALVO}" 1583975214.00', documentos=[documento['id']])
+        hit = achado['resultados'][0]
+        self.assertEqual(hit['formato'], 'csv')
+        self.assertIn(f'L0180 C014 ({ALVO})', hit['localizadores_com_termo'])
+        lido = self.tool(identificador, 'ler', referencia=hit['referencia'])
+        celula = next(i for i in lido['unidade_completa'] if i['texto'].endswith('1583975214.00'))
+        self.assertEqual(celula['localizador'], f'L0180 C014 ({ALVO})')
+        self.assertTrue(all(i['localizador'].startswith('L0180 ') for i in lido['unidade_completa']))
+        # A ação texto segue lendo o original, linha por linha do arquivo.
+        texto = self.tool(identificador, 'texto', documento=documento['id'], inicio=180, limite=1)
+        self.assertIn('1583975214.00', texto['texto'])
+
+    def test_csv_cadastrado_antes_ganha_a_copia_so_ao_ser_reenviado(self):
+        _, documento = self.cadastrar()
+        # Como ficava um CSV cadastrado antes desta versão: sem extração e sem cópia.
+        caminho = self.root / 'casos/alpha/manifesto.json'
+        manifesto = ler_json(caminho)
+        antigo = next(d for d in manifesto['documentos'] if d['id'] == documento['id'])
+        antigo.pop('extracao_office')
+        antigo['derivados'] = []
+        escrever_json(caminho, manifesto)
+        self.assertTrue(cadastro._precisa_extrair('office', antigo, 'cadastro', False))
+        _, reenviado = self.cadastrar()
+        self.assertEqual(reenviado['id'], documento['id'])
+        self.assertEqual(reenviado['extracao_office']['estado'], 'extraido')
+        self.assertEqual([d['tipo'] for d in reenviado['derivados']], ['texto_extraido_csv'])
+
+
+if __name__ == '__main__':
+    unittest.main()

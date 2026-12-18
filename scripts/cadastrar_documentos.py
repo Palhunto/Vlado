@@ -180,6 +180,7 @@ def _resumo_office(offices, processed):
             refused[info['recusa']] = refused.get(info['recusa'], 0) + 1
     return {'documentos': len(offices), 'processados_agora': processed,
             'docx': sum(i['formato'] == 'docx' for i in infos), 'xlsx': sum(i['formato'] == 'xlsx' for i in infos),
+            'csv': sum(i['formato'] == 'csv' for i in infos),
             **{state: sum(i['estado'] == state for i in infos) for state in ('extraido', 'parcial', 'sem_texto', 'erro')},
             'paragrafos': total('paragrafos'), 'tabelas': total('tabelas'), 'celulas_tabela': total('celulas_tabela'),
             'abas': total('abas'), 'celulas': total('celulas'), 'formulas': total('formulas'),
