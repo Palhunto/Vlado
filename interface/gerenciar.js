@@ -99,7 +99,7 @@
       $('gerenciar-tecnicos').replaceChildren(Leitura.tecnicos(`Identificador: ${selected.id}`));
       const active = data.conversas.some(c => running.has(c.estado));
       $('gerenciar-excluir-caso').dataset.blocked = String(active);
-      $('gerenciar-excluir-caso').title = active ? 'Aguarde o encerramento das execuções deste caso.' : '';
+      $('gerenciar-excluir-caso').title = active ? 'Aguarde o fim das análises em andamento desta apuração.' : '';
       for (const chat of data.conversas) {
         const rounds = chat.rodadas || [], blocked = running.has(chat.estado);
         $('gerenciar-conversas').append(row(chat.titulo,

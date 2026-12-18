@@ -839,6 +839,7 @@ window.VLADO_I18N_EN = {
     "Digite o nome do item exatamente como mostrado para confirmar.": "Type the item’s name exactly as shown to confirm.",
     "O conteúdo do item mudou desde a conferência. Revise o alcance e confirme novamente.": "The item’s contents changed since you checked. Review the scope and confirm again.",
     "Há uma execução em andamento. Cancele-a e aguarde o encerramento antes de apagar definitivamente.": "A run is in progress. Cancel it and wait for it to stop before deleting permanently.",
+    "Aguarde o fim das análises em andamento desta apuração.": "Wait for the analyses in progress in this investigation to finish.",
     "Nada foi apagado: uma análise desta apuração já parou, mas a última consulta dela aos documentos ainda está terminando. Aguarde alguns instantes e tente de novo. Se continuar, avise quem opera o Vlado.": "Nothing was deleted: an analysis of this investigation has already stopped, but its last query of the documents is still finishing. Wait a moment and try again. If it goes on, tell whoever operates Vlado.",
     "Só é possível apagar definitivamente um item que está na lixeira.": "Only an item that is in the trash can be deleted permanently.",
     "Não foi possível apagar tudo (arquivo em uso ou sem permissão). O item continua na lixeira; feche programas que usem esses arquivos e tente de novo.": "Could not delete everything (a file is in use or access was denied). The item stays in the trash; close any program using those files and try again.",

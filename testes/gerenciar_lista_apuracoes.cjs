@@ -158,3 +158,23 @@ test('em inglês, a linha de cada conversa traz «analyses» e «Analysis in pro
   assert.doesNotMatch([resumoDe(mesa), ...linhasDeConversas(mesa)].join(' | '), /rodada|execu|análise|conversa\b/i, 'nada ficou em português');
   assert.deepEqual(mesa.erros, []);
 });
+
+// A dica do botão «Excluir apuração» bloqueado: dizia «Aguarde o encerramento das execuções deste caso.» («execuções» e «caso» fora do vocabulário) e não tinha inglês.
+test('com uma análise em curso, «Excluir apuração» fica bloqueado e a dica diz «Aguarde o fim das análises em andamento desta apuração.», também em inglês; sem análise em curso, não há dica', async () => {
+  const botao = mesa => mesa.$('gerenciar-excluir-caso');
+  const curso = abrir({casos: [DELTA], caso: 'delta', conversas: CONVERSAS_DELTA}).mesa;   // «Conversa lendo» está executando
+  await curso.esperar(14);
+  assert.equal(botao(curso).dataset.blocked, 'true');
+  assert.equal(botao(curso).title, 'Aguarde o fim das análises em andamento desta apuração.');
+  assert.doesNotMatch(botao(curso).title, /execu|caso/i, 'o vocabulário do produto: «análise» e «apuração»');
+  await curso.avaliar("window.I18N.definir('en')"); await curso.esperar(10);
+  // a troca de idioma redesenha a tela com o texto em português; o observador do navegador traduz o atributo, e no DOM de teste a tradução é aplicada à mão
+  curso.janela.I18N.aplicar(curso.$('gerenciar-selecao'));
+  assert.equal(botao(curso).title, 'Wait for the analyses in progress in this investigation to finish.');
+  assert.deepEqual(curso.erros, []);
+  const parada = abrir({casos: [DELTA], caso: 'delta', conversas: CONVERSAS_DELTA.filter(c => c.estado === 'concluida')}).mesa;
+  await parada.esperar(14);
+  assert.equal(botao(parada).dataset.blocked, 'false', 'sem análise em curso, o botão está livre');
+  assert.equal(botao(parada).title, '', 'e sem dica');
+  assert.deepEqual(parada.erros, []);
+});
