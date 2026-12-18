@@ -360,6 +360,40 @@ class FluxoAutomaticoTest(unittest.TestCase):
         self.assertEqual({(v['evidencia_id'], v['papel']) for v in final['vinculos']},
                          {('E001', 'contexto'), ('E002', 'suporte')})
 
+    # R2 of the Agulha on the prevention (18/12/2026): the passage linked as contexto, attached again as suporte, passed
+    # the check above (fluxo_codex.mesmo_trecho_como_contexto). Another passage of the same reading as suporte is
+    # published (test_suporte_sem_evidencia_de_papel_suporte_e_recusado_antes_de_publicar).
+    MESMO_TRECHO_NA_REVISAO = ('Revisão de A001: uma evidência adicional com papel suporte repete um trecho que já está '
+                               'vinculado a A001 como contexto. Suporte é o trecho que sustenta a redação; o que só situa '
+                               'fica só como contexto. Se nenhum trecho sustenta a redação, use suporte nao_sustentado com '
+                               'acao retirar ou pendencia.')
+
+    def test_trecho_de_contexto_anexado_de_novo_como_suporte_e_recusado(self):
+        evidencia, raw = self.ate_a_revisao('declaracao_documental', ('contexto',))
+        mesma = {**evidencia, 'papel': 'suporte', 'justificativa': 'A passagem sustenta a redação.'}
+        raw['revisoes'][0].update(suporte='sustentado', evidencias_adicionais=[mesma])
+        self.assertEqual(self.recusa(raw), self.MESMO_TRECHO_NA_REVISAO)
+        self.assertEqual(catalogo(self.root, 'alpha', 'R001')['revisoes'], ['r1_busca'])
+        self.manager.cancelar(self.identifier); self.terminal()
+
+    def test_mesmo_trecho_como_contexto_e_suporte_na_geracao_e_recusado(self):
+        for etapa in ('inventario', 'plano', 'busca'):
+            self.step(etapa)
+        self.wait_stage('geracao_inicial')
+        geracao = json.loads(entrega('geracao_inicial', self.tool, self.refs))
+        evidencia = geracao['achados'][0]['evidencias'][0]
+        for papeis in (('contexto', 'suporte'), ('suporte', 'contexto')):
+            with self.subTest(papeis=papeis):
+                geracao['achados'][0]['evidencias'] = [{**evidencia, 'papel': p} for p in papeis]
+                with self.assertRaises(ValueError) as recusa:
+                    self.tool({'acao': 'guardar', 'etapa': 'geracao_inicial', 'texto': json.dumps(geracao)})
+                self.assertEqual(str(recusa.exception), (
+                    'A001 (item 1 de achados): o mesmo trecho está como contexto e como suporte. Suporte é o trecho que '
+                    'sustenta a redação; o que só situa fica só como contexto. Se nenhum trecho sustenta a redação, a '
+                    'natureza é pendencia.'))
+        self.assertEqual(catalogo(self.root, 'alpha', 'R001')['revisoes'], [])
+        self.manager.cancelar(self.identifier); self.terminal()
+
     def test_suporte_de_achado_sem_evidencia_vinculada_e_recusado_antes_de_publicar(self):
         _, raw = self.ate_a_revisao('pendencia', ())
         raw['revisoes'][0].update(suporte='parcial', acao='pendencia')

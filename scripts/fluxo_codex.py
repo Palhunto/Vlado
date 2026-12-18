@@ -61,6 +61,8 @@ EVIDENCIA_NA_CORRECAO = ('evidencias_adicionais', 'evidencias', 'evidencia')
 SUPORTE_EXIGE_PAPEL_SUPORTE = ('sustentado', 'parcial')
 # The synthesis' data bring, from MESA.md 1.7.0 on, the values each citable finding has, as written (_numeros_por_achado).
 NUMEROS_POR_ACHADO_DESDE = (1, 7, 0)
+# R1 of the Agulha: the group of numeros_por_achado where the values of an evidence of each role go.
+GRUPO_DO_PAPEL = {'suporte': 'do_achado', 'contradicao': 'em_contradicao', 'contexto': 'em_contexto'}
 # V1 of the Coruja on 1e79e965: the refusal of the fields a stage does not take said every top-level key whole, and a
 # long one went to the model, the warning, the log, the state and the second attempt's request. A name in the shape of a
 # field is still said, since it tells the model what to move (evidencias_adicionais at the top of the review, in the
@@ -96,9 +98,17 @@ def buscas_da_rodada(run) -> dict:
     return resultado
 
 
+# R2 of the Lince on IV (18/12/2026): the list had no cap ("Retire os números 21, 22, ...": 5,004 characters with 1,000
+# results classified). Up to NUMEROS_NA_RECUSA numbers, then how many more.
+NUMEROS_NA_RECUSA = 20
+
+
 def _os_numeros(numeros) -> str:
-    """'o número 4' or 'os números 4, 9 e 17': numbers of results, in order."""
+    """'o número 4' or 'os números 4, 9 e 17': numbers of results, in order; past NUMEROS_NA_RECUSA, the first ones and
+    'e mais N'."""
     lista = [str(n) for n in sorted(numeros)]
+    if len(lista) > NUMEROS_NA_RECUSA:
+        return f'os números {", ".join(lista[:NUMEROS_NA_RECUSA])} e mais {len(lista) - NUMEROS_NA_RECUSA}'
     return f'o número {lista[0]}' if len(lista) == 1 else f'os números {", ".join(lista[:-1])} e {lista[-1]}'
 
 
@@ -206,6 +216,25 @@ def sem_papel_suporte(achado_id, vinculos) -> str:
         return ''
     return (f'{achado_id} só tem evidências de contradição ou contexto' if vinculos
             else f'{achado_id} não tem evidência vinculada')
+
+
+def mesmo_trecho_como_contexto(data, claim_id, version, ref_map, novas) -> bool:
+    """R2 of the Agulha on the prevention (18/12/2026): whether an evidence of ``novas`` (attached now) with papel suporte
+    has the passage of one linked to the same version of the finding as contexto: the same reference read and the same
+    excerpt, spaces aside (or the same region of an image). The model attached the passage that only situates the finding
+    again, as support, and the support check took it. In the generation every evidence is new, so the same passage with
+    both roles is refused in either order; in the review, a support passage already linked and attached again as context
+    adds nothing and passes."""
+    evidencias = {e['id']: e for e in data['evidencias']}
+    por_trecho = {}
+    for v in data['vinculos']:
+        if v['achado_id'] == claim_id and v['versao'] == version:
+            e = evidencias.get(v['evidencia_id']) or {}
+            chave = (ref_map.get(v['evidencia_id']), ' '.join((e.get('trecho') or '').split()),
+                     (e.get('localizador') or {}).get('descricao') or '')
+            por_trecho.setdefault(chave, []).append((v['papel'], v['evidencia_id'] in novas))
+    return any(any(p == 'contexto' for p, _ in papeis) and any(p == 'suporte' and nova for p, nova in papeis)
+               for papeis in por_trecho.values())
 
 
 def campo_de_evidencia(nome) -> bool:
@@ -471,7 +500,13 @@ class Fluxo:
         each current version reviewed sustentado or parcial, the values its redação and its evidences' passages have, as
         written, whole in either convention (conferencia_briefing.citaveis: no bare number, which may be a piece of a CPF or
         of a process). The briefing check compares a number only with the findings cited in its paragraph: a value under
-        the wrong mark, or written otherwise, cost a refusal. Copied as written, a value passes that check."""
+        the wrong mark, or written otherwise, cost a refusal. Copied as written, a value passes that check.
+
+        R1 of the Agulha on the prevention (18/12/2026): by the role of where they are, {'A001@v2': {'do_achado': [...],
+        'em_contradicao': [...], 'em_contexto': [...]}}, only the groups that have one. One flat list put the value of a
+        passage that contradicts the finding, or only situates it, beside the finding's own, under «copie a grafia».
+        do_achado: the redação and the support passages; a value in more than one group stays in the first. At most
+        CITAVEIS_POR_ACHADO in all, in that order."""
         suporte = {(r['achado_id'], r['versao']): r.get('suporte') for r in self.data['revisoes_assistidas']}
         evidencias = {e['id']: e for e in self.data['evidencias']}
         saida = {}
@@ -479,14 +514,23 @@ class Fluxo:
             versao = claim['versoes'][-1]
             if suporte.get((claim['id'], versao['versao'])) not in SUPORTE_EXIGE_PAPEL_SUPORTE:
                 continue
-            textos = [versao.get('redacao') or '']
+            textos = {'do_achado': [versao.get('redacao') or ''], 'em_contradicao': [], 'em_contexto': []}
             for v in self.data['vinculos']:
                 if v['achado_id'] == claim['id'] and v['versao'] == versao['versao']:
                     e = evidencias.get(v['evidencia_id']) or {}
-                    textos += [e.get('trecho') or '', (e.get('localizador') or {}).get('descricao') or '']
-            escritos = [escrito for _, escrito in conferencia_briefing.citaveis(textos, self.idioma)]
-            if escritos:
-                saida[f'{claim["id"]}@v{versao["versao"]}'] = escritos
+                    grupo = GRUPO_DO_PAPEL.get(v['papel'], 'em_contexto')
+                    textos[grupo] += [e.get('trecho') or '', (e.get('localizador') or {}).get('descricao') or '']
+            vistos, valores = set(), {}
+            for grupo, lista in textos.items():
+                escritos = []
+                for chave, escrito in conferencia_briefing.citaveis(lista, self.idioma):
+                    if chave not in vistos and len(vistos) < conferencia_briefing.CITAVEIS_POR_ACHADO:
+                        vistos.add(chave)
+                        escritos.append(escrito)
+                if escritos:
+                    valores[grupo] = escritos
+            if valores:
+                saida[f'{claim["id"]}@v{versao["versao"]}'] = valores
         return saida
 
     def _vinculos_atuais(self):
@@ -601,6 +645,15 @@ class Fluxo:
                                      'papel': role, 'justificativa': texto(value.get('justificativa'), 'Justificativa')})
             ref_map[eid] = value['referencia']
             added.append(evidence)
+        if mesmo_trecho_como_contexto(data, claim_id, version, ref_map, {e['id'] for e in added}):
+            if revisao:
+                raise ValueError(f'Revisão de {claim_id}: uma evidência adicional com papel suporte repete um trecho que já '
+                                 f'está vinculado a {claim_id} como contexto. Suporte é o trecho que sustenta a redação; o '
+                                 'que só situa fica só como contexto. Se nenhum trecho sustenta a redação, use suporte '
+                                 'nao_sustentado com acao retirar ou pendencia.')
+            raise ValueError(f'{claim_id} (item {int(claim_id[1:])} de achados): o mesmo trecho está como contexto e como '
+                             'suporte. Suporte é o trecho que sustenta a redação; o que só situa fica só como contexto. Se '
+                             'nenhum trecho sustenta a redação, a natureza é pendencia.')
         return added
 
     def recortar_trechos(self, data):

@@ -14,6 +14,9 @@ IV. A pendência classifica os resultados das buscas pelo n que cada resultado d
 os números; o n é a posição que a conferência lê dos registros da rodada.
 V. Recusas da síntese mais instrutivas, sem token: a do número sem marca diz qual achado incluído traz o valor (A),
 a do quantificador forte mostra a redação do achado (Q2); e uma frase do MESA.md diz quando ele entra (Q1).
+R1 e R2 da Agulha sobre I a III: os números de cada achado e as recusas A e 4b separam os valores pelo papel do trecho; a
+geração diz a saída honesta, e o mesmo trecho como contexto e como suporte do mesmo achado é recusado (os testes de fluxo
+dessa recusa estão em test_fluxo_codex).
 """
 import json
 from pathlib import Path
@@ -32,6 +35,8 @@ import test_campos_mesa_1_4 as campos  # o módulo, para não rodar os testes de
 import test_fora_do_briefing as fora
 
 MESA = PROJETO / 'prompts' / 'MESA.md'
+# R1 da Lince: o briefing hostil, em segundos de processo (ela mediu 0,8 s com o índice e 9 a 10 s sem ele).
+LIMITE_HOSTIL = 4
 
 
 def blocos(texto=None):
@@ -73,6 +78,12 @@ class MesaVersao170Test(unittest.TestCase):
         self.assertIn('- papel: suporte é o trecho que sustenta a redação; contradicao, o que a contraria; contexto, o que só '
                       'situa. Todo achado que não é pendencia leva ao menos uma evidência com papel suporte.', self.geracao)
 
+    def test_geracao_diz_a_saida_honesta(self):
+        """R2 da Agulha: a frase dos papéis não dizia o que fazer sem trecho que sustente a redação, e o modelo anexava de novo,
+        como suporte, o trecho que só situa (fluxo_codex.mesmo_trecho_como_contexto passa a recusar)."""
+        self.assertIn('Todo achado que não é pendencia leva ao menos uma evidência com papel suporte. Se nenhum trecho sustenta '
+                      'a redação, a natureza é pendencia; não marque como suporte o trecho que só situa.', self.geracao)
+
     def test_evidencias_adicionais_no_item_do_achado(self):
         """No primeiro nível da entrega, evidencias_adicionais é recusado como campo não autorizado; dentro de correcao, pela
         recusa da parte C. O esquema passa a mostrar o campo dentro do item."""
@@ -86,7 +97,8 @@ class MesaVersao170Test(unittest.TestCase):
         replica = blocos(replica_da_1_5_0())
         for nome in ('formato:revisao', 'formato:geracao_inicial'):
             for frase in ('evidencias_adicionais":[]', 'um desses quatro valores', 'papel: suporte é',
-                          'exige ao menos uma evidência do achado com papel suporte', 'nunca no primeiro nível'):
+                          'exige ao menos uma evidência do achado com papel suporte', 'nunca no primeiro nível',
+                          'Se nenhum trecho sustenta a redação'):
                 self.assertNotIn(frase, replica[nome])
         self.assertIn('"suporte":"...","motivo":"..."}. A redação nova recebe revisão própria, e o suporte anterior',
                       replica['formato:revisao'])
@@ -130,15 +142,17 @@ class RecusasSemTokenTest(unittest.TestCase):
 
 
 
-def dados_com(*trechos, redacao='Achado sintético sobre o documento.', ids=('A001',)):
-    """Achados revisados na versão 1, cada um com as evidências de suporte de ``trechos`` (E001 → R1, ...)."""
+def dados_com(*trechos, redacao='Achado sintético sobre o documento.', ids=('A001',), papeis=None):
+    """Achados revisados na versão 1, cada um com as evidências de ``trechos`` (E001 → R1, ...), de papel suporte ou, com
+    ``papeis``, do papel de cada uma, na mesma ordem."""
+    papeis = papeis or ('suporte',) * len(trechos)
     evidencias = [{'id': f'E{i:03}', 'trecho': t, 'localizador': {'tipo': 'linhas', 'descricao': ''}}
                   for i, t in enumerate(trechos, 1)]
     return {'achados': [{'id': a, 'subquestao': '...', 'versoes': [{'versao': 1, 'redacao': redacao,
                                                                    'natureza': 'declaracao_documental', 'limitacoes': '...'}]}
                         for a in ids],
             'evidencias': evidencias,
-            'vinculos': [{'achado_id': ids[(i - 1) % len(ids)], 'versao': 1, 'evidencia_id': f'E{i:03}', 'papel': 'suporte'}
+            'vinculos': [{'achado_id': ids[(i - 1) % len(ids)], 'versao': 1, 'evidencia_id': f'E{i:03}', 'papel': papeis[i - 1]}
                          for i in range(1, len(trechos) + 1)],
             'destinos': []}
 
@@ -225,15 +239,69 @@ class NumerosPorAchadoTest(unittest.TestCase):
                                     {'achado_id': 'A002', 'versao': 1, 'suporte': 'nao_sustentado'},
                                     {'achado_id': 'A003', 'versao': 1, 'suporte': 'parcial'},
                                     {'achado_id': 'A004', 'versao': 1, 'suporte': 'parcial'}]}
-        esperado = {'A001@v2': ['R$ 8.750.000,00', '3 de março de 2025', '5 de maio de 2024'], 'A004@v1': ['$12.5 million']}
+        esperado = {'A001@v2': {'do_achado': ['R$ 8.750.000,00', '3 de março de 2025', '5 de maio de 2024']},
+                    'A004@v1': {'do_achado': ['$12.5 million']}}
         for idioma in (None, 'en'):
             self.assertEqual(fluxo_codex.Fluxo._numeros_por_achado(SimpleNamespace(data=data, idioma=idioma)), esperado)
+
+    def test_numeros_por_achado_separados_pelo_papel(self):
+        """R1 da Agulha: a lista de cada achado juntava, sem dizer o papel, os valores da redação, do suporte, da contradição e
+        do contexto, e o MESA.md mandava copiar a grafia. Os do achado (redação e suporte) vêm em do_achado; os de um trecho de
+        contradição ou de contexto, marcados como tais, porque a conferência os aceita na frase que diz de quem são. O valor
+        repetido fica no primeiro grupo; até CITAVEIS_POR_ACHADO no todo, os do achado primeiro."""
+        revisado = [{'achado_id': 'A001', 'versao': 1, 'suporte': 'parcial'}]
+        data = dados_com('Valor global: R$ 8.750.000,00.', 'A planilha registra R$ 5.000.000,00 e R$ 8.750.000,00.',
+                         'O orçamento do ano foi de R$ 1.200.000,00.', redacao='O contrato vale R$ 8.750.000,00.',
+                         papeis=('suporte', 'contradicao', 'contexto'))
+        data['revisoes_assistidas'] = revisado
+        self.assertEqual(fluxo_codex.Fluxo._numeros_por_achado(SimpleNamespace(data=data, idioma=None)),
+                         {'A001@v1': {'do_achado': ['R$ 8.750.000,00'], 'em_contradicao': ['R$ 5.000.000,00'],
+                                      'em_contexto': ['R$ 1.200.000,00']}})
+        cheio = dados_com(' '.join(f'Parcela {n}: R$ {n}.000,00.' for n in range(1, 12)),
+                          'Glosas de R$ 20.000,00, de R$ 21.000,00 e de R$ 22.000,00.', papeis=('suporte', 'contradicao'))
+        cheio['revisoes_assistidas'] = revisado
+        valores = fluxo_codex.Fluxo._numeros_por_achado(SimpleNamespace(data=cheio, idioma=None))['A001@v1']
+        self.assertEqual((len(valores['do_achado']), valores['em_contradicao']), (11, ['R$ 20.000,00']))
+        self.assertEqual(set(fluxo_codex.GRUPO_DO_PAPEL), {'suporte', 'contradicao', 'contexto'})
+
+    def test_recusa_do_numero_separa_os_valores_pelo_papel(self):
+        """R1 da Agulha: a recusa juntava os valores dos trechos de contradição e de contexto aos do achado, sob «traz», e
+        mandava usar o valor como o achado o registra. Vêm à parte, como não sendo do achado; até seis no todo, os do
+        achado primeiro. A conferência aceita o valor de um trecho de contradição: a frase que diz de quem é passa."""
+        data = dados_com('Valor global: R$ 8.750.000,00.', 'A planilha registra R$ 5.000.000,00 e R$ 8.750.000,00.',
+                         'O orçamento do ano foi de R$ 1.200.000,00.', papeis=('suporte', 'contradicao', 'contexto'))
+        refs = {'E001': 'R1', 'E002': 'R2', 'E003': 'R3'}
+        regra = ' Use o valor como o achado o registra; um valor recalculado vem com a conta (operandos = resultado).'
+        self.assertEqual(self.motivo('[A001@v1] O contrato vale R$ 9 milhões. [fonte:R1]', data, refs),
+                         '"R$ 9 milhões" não está na redação nem nos trechos de A001 v1.' + regra
+                         + ' A001 v1 traz: R$ 8.750.000,00. Em trecho de contradição (não é o valor do achado): '
+                           'R$ 5.000.000,00. Em trecho de contexto (não é o valor do achado): R$ 1.200.000,00.')
+        resultado = cb.conferir('[A001@v1] A planilha, que contraria o contrato, registra R$ 5.000.000,00. [fonte:R2]',
+                                data, refs)
+        self.assertNotIn('numero_fora_do_achado', [r['tipo'] for r in resultado['recusas']])
+        muitos = dados_com(' '.join(f'Parcela {n}: R$ {n}.000,00.' for n in range(1, 6)),
+                           'Glosas de R$ 6.000,00 e de R$ 7.000,00.', papeis=('suporte', 'contradicao'))
+        motivo = self.motivo('[A001@v1] O total foi de R$ 99 mil. [fonte:R1]', muitos)
+        self.assertTrue(motivo.endswith(' A001 v1 traz: R$ 1.000,00; R$ 2.000,00; R$ 3.000,00; R$ 4.000,00; R$ 5.000,00. '
+                                        'Em trecho de contradição (não é o valor do achado): R$ 6.000,00.'), motivo)
+        # Of two findings, "dos achados".
+        dois = dados_com('Contrato de R$ 8.750.000,00.', 'A planilha registra R$ 5.000.000,00.', ids=('A001', 'A002'),
+                         papeis=('suporte', 'contradicao'))
+        motivo = self.motivo('[A001@v1] [A002@v1] O total foi de R$ 9 milhões. [fonte:R1] [fonte:R2]', dois,
+                             {'E001': 'R1', 'E002': 'R2'})
+        self.assertTrue(motivo.endswith(' A001 v1, A002 v1 trazem: R$ 8.750.000,00. Em trecho de contradição (não é o valor '
+                                        'dos achados): R$ 5.000.000,00.'), motivo)
 
     def test_so_na_sintese_da_1_7_0_e_a_frase_do_mesa(self):
         self.assertEqual(fluxo_codex.NUMEROS_POR_ACHADO_DESDE, (1, 7, 0))
         sintese = blocos()['formato:sintese']
         self.assertIn('numeros_por_achado, nos dados, traz os de cada achado sustentado ou parcial como estão escritos: '
                       'copie a grafia', sintese)
+        # R1 da Agulha: os grupos que não são o valor do achado, pelos nomes que o código dá.
+        self.assertIn('copie a grafia; os de em_contradicao e em_contexto são de trechos que contrariam o achado ou só o '
+                      'situam, não o valor dele, e a frase que os usa diz de quem são)', sintese)
+        self.assertEqual((fluxo_codex.GRUPO_DO_PAPEL['contradicao'], fluxo_codex.GRUPO_DO_PAPEL['contexto']),
+                         ('em_contradicao', 'em_contexto'))
         self.assertEqual(fluxo_codex.SUPORTE_EXIGE_PAPEL_SUPORTE, ('sustentado', 'parcial'))  # "sustentado ou parcial"
 
 
@@ -259,7 +327,7 @@ class NumerosNoFluxoTest(unittest.TestCase):
         self.step('revisao', {'texto': 'Revisão sintética pela mesma IA.', 'revisoes': [
             {'achado_id': 'A001', 'suporte': 'sustentado', 'motivo': 'Literal.', 'limitacoes': 'Sintético.', 'acao': 'manter'}]})
         self.wait_stage('sintese')
-        self.assertIn('"numeros_por_achado": {"A001@v1": ["R$ 123,00"', self.pedido())
+        self.assertIn('"numeros_por_achado": {"A001@v1": {"do_achado": ["R$ 123,00"', self.pedido())
         self.manager.cancelar(self.identifier)
         self.terminal()
 
@@ -301,6 +369,16 @@ class BuscasPorNumeroTest(unittest.TestCase):
             '. Retire 4 item(ns) com n ou referência que ela não devolveu.'))
         # All wrong at once, the refusal stays short (with references it listed each one of 64 characters).
         self.assertLess(len(self.recusa(self.classes(range(5, 25)))), 300)
+        # R2 da Lince: com 1.000 resultados classificados, a lista dizia os 980 números a mais (5.004 caracteres).
+        self.assertEqual(fluxo_codex.NUMEROS_NA_RECUSA, 20)
+        mil = {'q': [f'{n:064x}' for n in range(1, 1001)]}
+        with self.assertRaises(ValueError) as recusa:
+            fluxo_codex.conferir_buscas_da_pendencia('A004', [{'consulta': 'q', 'resultados': self.classes(range(1, 1001))}],
+                                                     mil, {}, por_numero=True)
+        motivo = str(recusa.exception)
+        self.assertTrue(motivo.endswith('. Retire os números ' + ', '.join(map(str, range(21, 41))) + ' e mais 960, que '
+                                        'passam dos 20 primeiros.'), motivo)
+        self.assertLess(len(motivo), 400)
         # One result, or none.
         um, nenhum = {'q': ['a' * 64]}, {'q': []}
         for registro, resultados, motivo in (
@@ -439,16 +517,79 @@ class RecusasDaSinteseTest(unittest.TestCase):
     def motivos(self, briefing, data, tipo):
         return [r['motivo'] for r in cb.conferir(briefing, data, self.REFS)['recusas'] if r['tipo'] == tipo]
 
+    SE_NAO = ' na frase ou no parágrafo; senão, retire a frase (número precisa de achado mesmo numa frase negativa ou de lacuna).'
+
     def test_numero_sem_marca_ouve_qual_achado_incluido_traz_o_valor(self):
-        regra = ' na frase ou no parágrafo (número precisa de achado mesmo numa frase negativa ou de lacuna).'
+        """B1 da Lince: a marca vem sob a condição dela, nunca como ordem; senão, a frase sai."""
         self.assertEqual(self.motivos('O aditivo soma R$ 250.000,00.', self.dados(), 'afirmacao_sem_achado'),
-                         ['a frase afirma "R$ 250.000,00" sem achado revisado; o valor está em A002 v1: ponha [A002@v1]' + regra])
+                         ['a frase afirma "R$ 250.000,00" sem achado revisado; o valor está em A002 v1: se a frase diz o que '
+                          'esse achado diz, ponha [A002@v1]' + self.SE_NAO])
         # In two included findings (the passage of A002 has it too), in order; of a finding not included, never.
         self.assertEqual(self.motivos('O contrato soma R$ 8.750.000,00.', self.dados(), 'afirmacao_sem_achado'),
-                         ['a frase afirma "R$ 8.750.000,00" sem achado revisado; o valor está em A001 v1, A002 v1: ponha a '
-                          'marca de um deles, como [A001@v1],' + regra])
+                         ['a frase afirma "R$ 8.750.000,00" sem achado revisado; o valor está em A001 v1, A002 v1: se a frase '
+                          'diz o que um desses achados diz, ponha a marca dele (como [A001@v1])' + self.SE_NAO])
         self.assertEqual(self.motivos('O contrato soma R$ 8.750.000,00.', self.dados(('A002', 'A003')), 'afirmacao_sem_achado'),
-                         ['a frase afirma "R$ 8.750.000,00" sem achado revisado; o valor está em A002 v1: ponha [A002@v1]' + regra])
+                         ['a frase afirma "R$ 8.750.000,00" sem achado revisado; o valor está em A002 v1: se a frase diz o que '
+                          'esse achado diz, ponha [A002@v1]' + self.SE_NAO])
+
+    def test_o_mesmo_valor_nao_faz_do_achado_o_suporte_da_frase(self):
+        """B1 da Lince sobre a V: «O secretário foi afastado em 12 de março de 2021» ouvia «ponha [A001@v1]» e, com a
+        marca, passava, mas A001 fala da assinatura do contrato. O valor igual não diz que o achado sustenta a frase."""
+        data = self.dados(redacoes={'A001': 'O contrato foi assinado em 12 de março de 2021.'})
+        motivo, = self.motivos('O secretário foi afastado em 12 de março de 2021.', data, 'afirmacao_sem_achado')
+        self.assertEqual(motivo, 'a frase afirma "12 de março de 2021" sem achado revisado; o valor está em A001 v1: se a '
+                                 'frase diz o que esse achado diz, ponha [A001@v1]' + self.SE_NAO)
+        self.assertNotIn(': ponha', motivo)  # nunca a marca como ordem
+
+    def test_achados_pelo_valor_como_coberto(self):
+        """R1 da Lince: o índice por valor (_por_valor, _cobrem) acha os mesmos achados que _coberto, valor a valor."""
+        conjuntos = {('A001', 1): {('data', '2025-03-03'), ('qtd', cb.Decimal('8750000'))},
+                     ('A002', 1): {('data', '2021-03'), ('pct', cb.Decimal('4.5'))},
+                     ('A003', 1): {('data', '2025'), ('qtd', cb.Decimal('2025'))}, ('A004', 1): set()}
+        indice = cb._por_valor(conjuntos)
+        for chave in (('data', '2025-03-03'), ('data', '2025-03'), ('data', '2025'), ('data', '2021-03-12'), ('data', '2021'),
+                      ('data', '2'), ('qtd', cb.Decimal('2025')), ('qtd', cb.Decimal('2021')), ('qtd', cb.Decimal('2021.5')),
+                      ('qtd', cb.Decimal('8750000')), ('qtd', cb.Decimal('3000')), ('pct', cb.Decimal('4.5')),
+                      ('pct', cb.Decimal('2025'))):
+            with self.subTest(chave=chave):
+                self.assertEqual(cb._cobrem(chave, indice), {k for k, c in conjuntos.items() if cb._coberto(chave, c)})
+
+    def test_briefing_hostil_em_tempo_linear(self):
+        """R1 da Lince: 200 mil caracteres de frases com número e sem marca, 40 achados incluídos. Ela mediu 0,6 s antes da
+        V, 9 a 10 s com ela e 0,8 s com o índice por valor. Tempo do próprio processo (a máquina ocupada não conta)."""
+        import time
+        ids = [f'A{n:03}' for n in range(1, 41)]
+        data = {'achados': [{'id': a, 'subquestao': '...', 'versoes': [{'versao': 1, 'natureza': 'declaracao_documental',
+                 'limitacoes': '...', 'redacao': f'O contrato {n} soma R$ {n}.000,00 desde {n % 28 + 1} de março de 2020.'}]}
+                 for n, a in enumerate(ids, 1)],
+                'evidencias': [{'id': f'E{n:03}', 'localizador': {'tipo': 'linhas', 'descricao': ''}, 'trecho': ' '.join(
+                    f'Parcela {p} de R$ {n * 100 + p},00 paga em {p % 28 + 1} de abril de 2021.' for p in range(1, 251))}
+                    for n in range(1, 41)],
+                'vinculos': [{'achado_id': a, 'versao': 1, 'evidencia_id': f'E{n:03}', 'papel': 'suporte'}
+                             for n, a in enumerate(ids, 1)],
+                'destinos': [{'achado_id': a, 'versao': 1, 'destino': 'incluido', 'motivo': '...'} for a in ids]}
+        frases = ' '.join(f'O pagamento {n} foi de R$ {n % 50 + 1}.000,00 em {n % 28 + 1} de maio de 2022.'
+                          for n in range(1, 4000))[:200000]
+        inicio = time.process_time()
+        recusas = cb.conferir(frases, data, {})['recusas']
+        segundos = time.process_time() - inicio
+        self.assertTrue(recusas)
+        self.assertLess(segundos, LIMITE_HOSTIL, f'{segundos:.1f} s')
+
+    def test_numero_sem_marca_prefere_o_achado_que_tem_o_valor_como_seu(self):
+        """R1 da Agulha: o valor que está num trecho de contradição de A001 e no suporte de A002 ouve só A002; o que está só
+        num trecho de contradição ou de contexto ouve isso, para a marca não o apresentar como valor do achado."""
+        data = self.dados()
+        data['evidencias'].append({'id': 'E004', 'trecho': 'A planilha registra R$ 250.000,00 e R$ 7.000.000,00.',
+                                   'localizador': {'tipo': 'linhas', 'descricao': ''}})
+        data['vinculos'].append({'achado_id': 'A001', 'versao': 1, 'evidencia_id': 'E004', 'papel': 'contradicao'})
+        self.assertEqual(self.motivos('O aditivo soma R$ 250.000,00.', data, 'afirmacao_sem_achado'),
+                         ['a frase afirma "R$ 250.000,00" sem achado revisado; o valor está em A002 v1: se a frase diz o que '
+                          'esse achado diz, ponha [A002@v1]' + self.SE_NAO])
+        self.assertEqual(self.motivos('A planilha registra R$ 7.000.000,00.', data, 'afirmacao_sem_achado'),
+                         ['a frase afirma "R$ 7.000.000,00" sem achado revisado; o valor só aparece em trecho de contradição '
+                          'ou de contexto de A001 v1 (não é o valor do achado): se a frase diz o que esse trecho diz, ponha '
+                          '[A001@v1] na frase ou no parágrafo e diga de quem é o valor' + self.SE_NAO[len(' na frase ou no parágrafo'):]])
 
     def test_numero_que_nenhum_achado_incluido_traz_ouve_que_saia(self):
         nenhum = (' sem achado revisado, e nenhum achado incluído traz esse valor: retire-o (número precisa de achado mesmo numa '
@@ -485,6 +626,46 @@ class RecusasDaSinteseTest(unittest.TestCase):
         self.assertIsNotNone(frase)
         self.assertTrue(set(frase.group(1).split(', ')) <= set(cb.QUANTIFICADORES), frase.group(1))
         self.assertLess(frase.start(), sintese.index('Só o quantificador forte fica livre'))
+
+
+class MesmoTrechoComoContextoTest(unittest.TestCase):
+    """R2 da Agulha: o trecho já vinculado ao achado como contexto, anexado de novo como suporte, passava na conferência do
+    papel suporte. A recusa compara a referência lida e o trecho, com os espaços normalizados (ou a região da imagem), dos
+    vínculos da mesma versão do mesmo achado; só a evidência de suporte anexada agora (novas) conta."""
+    REFS = {'E001': 'R1', 'E002': 'R1', 'E003': 'R1'}
+
+    def dados(self, *evidencias):
+        """evidencias: (papel, trecho, descricao), E001 em diante, todas de A001 v1."""
+        return {'evidencias': [{'id': f'E{i:03}', 'trecho': t, 'localizador': {'descricao': d}}
+                               for i, (_, t, d) in enumerate(evidencias, 1)],
+                'vinculos': [{'achado_id': 'A001', 'versao': 1, 'evidencia_id': f'E{i:03}', 'papel': p}
+                             for i, (p, _, _) in enumerate(evidencias, 1)]}
+
+    def test_suporte_novo_com_o_trecho_do_contexto(self):
+        mesmo = fluxo_codex.mesmo_trecho_como_contexto
+        data = self.dados(('contexto', 'Valor global: R$ 8.750.000,00.', ''),
+                          ('suporte', '  Valor  global:\nR$ 8.750.000,00. ', ''))
+        self.assertTrue(mesmo(data, 'A001', 1, self.REFS, {'E002'}))  # na revisão, os espaços à parte
+        self.assertTrue(mesmo(data, 'A001', 1, self.REFS, {'E001', 'E002'}))  # na geração, as duas novas
+        for caso, args in (('nada novo', ('A001', 1, self.REFS, set())),
+                           ('só o contexto é novo: suporte anexado de novo como contexto', ('A001', 1, self.REFS, {'E001'})),
+                           ('outra leitura', ('A001', 1, {'E001': 'R1', 'E002': 'R2'}, {'E002'})),
+                           ('outra versão', ('A001', 2, self.REFS, {'E002'})),
+                           ('outro achado', ('A002', 1, self.REFS, {'E002'}))):
+            with self.subTest(caso):
+                self.assertFalse(mesmo(data, *args))
+
+    def test_outro_trecho_contradicao_e_imagem(self):
+        mesmo = fluxo_codex.mesmo_trecho_como_contexto
+        outro = self.dados(('contexto', 'Valor global: R$ 8.750.000,00.', ''), ('suporte', 'Valor global:', ''))
+        self.assertFalse(mesmo(outro, 'A001', 1, self.REFS, {'E001', 'E002'}))  # um pedaço do contexto é outro trecho
+        contradicao = self.dados(('contradicao', 'Valor global: R$ 8.750.000,00.', ''),
+                                 ('suporte', 'Valor global: R$ 8.750.000,00.', ''))
+        self.assertFalse(mesmo(contradicao, 'A001', 1, self.REFS, {'E001', 'E002'}))  # não é esta recusa
+        imagem = self.dados(('contexto', None, 'Tabela da página 3'), ('suporte', None, 'Tabela da página 3'),
+                            ('suporte', None, 'Assinatura da página 4'))
+        self.assertTrue(mesmo(imagem, 'A001', 1, self.REFS, {'E002'}))
+        self.assertFalse(mesmo(imagem, 'A001', 1, self.REFS, {'E003'}))
 
 
 if __name__ == '__main__':
