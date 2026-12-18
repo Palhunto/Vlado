@@ -126,22 +126,83 @@ def _multiplicador(mark, texto):
     return 1
 
 
+def _chave(mark, texto):
+    """A chave comparável de uma marca do comparador em ``texto`` (a de valores), ou None quando ela não é número, data
+    nem valor."""
+    if mark['tipo'] == 'data':
+        return ('data', mark['normalizado'])
+    if mark['tipo'] in ('numero', 'valor_monetario', 'percentual'):
+        try:
+            valor = Decimal(mark['valor']) * _multiplicador(mark, texto)
+        except (InvalidOperation, TypeError):
+            return None
+        return ('pct' if mark['tipo'] == 'percentual' else 'qtd', valor.normalize())
+    return None
+
+
 def valores(texto, idioma=None):
     """[(chave, bruto, posição)] dos números, datas e valores, comparáveis entre formatos ("8,75 milhões" e
     "8.750.000,00" têm a mesma chave; "2024" casa com qualquer data de 2024). ``idioma`` 'en': números e datas pela
     convenção do inglês (comparador.marcas)."""
-    result = []
-    for mark in comparador.marcas(texto, idioma):
-        if mark['tipo'] == 'data':
-            result.append((('data', mark['normalizado']), mark['bruto'], mark['posicao']))
-        elif mark['tipo'] in ('numero', 'valor_monetario', 'percentual'):
-            try:
-                valor = Decimal(mark['valor']) * _multiplicador(mark, texto)
-            except (InvalidOperation, TypeError):
+    return [(chave, mark['bruto'], mark['posicao']) for mark in comparador.marcas(texto, idioma)
+            if (chave := _chave(mark, texto)) is not None]
+
+
+# A prevenção das recusas (18/12/2026, 4a e 4b do plano aprovado pelo Maestro): os valores de um achado que o briefing pode
+# citar, como estão escritos. Vão nos dados da síntese (fluxo_codex, numeros_por_achado, até CITAVEIS_POR_ACHADO por achado)
+# e na recusa do número fora do achado (os da mesma espécie, até CITAVEIS_NA_RECUSA).
+CITAVEIS_POR_ACHADO = 12
+CITAVEIS_NA_RECUSA = 6
+
+
+def _citavel(mark):
+    """Valor em moeda, percentual, data e número com unidade. O número solto fica de fora: o comparador lê como número um
+    pedaço de CPF, CNPJ, processo, artigo ou folha («CPF 123.456.789-09» dá 123.456.789 e 09)."""
+    return mark['tipo'] in ('valor_monetario', 'percentual', 'data') or (mark['tipo'] == 'numero' and bool(mark.get('unidade')))
+
+
+def _escrito(mark, texto):
+    """O valor como ``texto`` o escreve, com a palavra de escala que vem depois dele quando a chave a usa: o comparador
+    deixa "million" fora de "$12.5 million" (o "milhões" de "R$ 8,75 milhões" já fica dentro)."""
+    unidade = _plano(mark.get('unidade') or '')
+    if mark['tipo'] != 'data' and not any(nome in unidade for nome, _ in _MULTIPLICADORES):
+        seguinte = _DEPOIS.match(texto, mark['posicao'] + len(mark['bruto']))
+        if seguinte and _multiplicador(mark, texto) != 1:
+            return texto[mark['posicao']:seguinte.end()]
+    return mark['bruto']
+
+
+def _leitura_inteira(texto, idioma):
+    """As marcas de ``texto`` lidas nas duas convenções, sem sobreposição: em cada posição, a citável, depois a de
+    grafia mais longa e, no empate, a da rodada. Um valor escrito na outra convenção sai inteiro: numa rodada em português,
+    a leitura da rodada corta "US$ 1,234,567.50" em "US$ 1,234" e não lê "8/28/2022" como data. Copiada, a grafia inteira
+    passa na conferência, que lê o briefing e o trecho do mesmo jeito."""
+    candidatas = []
+    for ordem, convencao in enumerate((idioma, None if idioma == 'en' else 'en')):
+        for mark in comparador.marcas(texto, convencao):
+            candidatas.append(((mark['posicao'], not _citavel(mark), -len(mark['bruto']), ordem), mark))
+    escolhidas, fim = [], -1
+    for _, mark in sorted(candidatas, key=lambda c: c[0]):
+        if mark['posicao'] >= fim:
+            escolhidas.append(mark)
+            fim = mark['posicao'] + len(mark['bruto'])
+    return escolhidas
+
+
+def citaveis(textos, idioma=None, limite=CITAVEIS_POR_ACHADO, especie=None):
+    """[(chave, escrito)] dos valores de ``textos`` (a redação de um achado e os trechos das evidências dele) que o
+    briefing pode citar, na ordem do texto, sem repetir a chave, até ``limite``, como estão escritos (_leitura_inteira).
+    ``especie`` ('data', 'pct' ou 'qtd') fica só com a espécie de uma chave."""
+    vistos = {}
+    for texto in textos:
+        for mark in _leitura_inteira(texto or '', idioma):
+            chave = _chave(mark, texto) if _citavel(mark) else None
+            if chave is None or (especie and chave[0] != especie) or chave in vistos:
                 continue
-            kind = 'pct' if mark['tipo'] == 'percentual' else 'qtd'
-            result.append(((kind, valor.normalize()), mark['bruto'], mark['posicao']))
-    return result
+            vistos[chave] = _escrito(mark, texto)
+            if len(vistos) == limite:
+                return list(vistos.items())
+    return list(vistos.items())
 
 
 def _conhecidos(texto, idioma=None):
@@ -320,10 +381,17 @@ def conferir(texto, data, evidence_refs, pergunta='', decisao_colegiada=None, id
                 if igual != -1 and posicao > igual:
                     continue  # resultado de conta escrita por extenso
                 if not _coberto(chave, conhecidas):
+                    # 4b: the values of the same kind the cited findings have, as written (documents' and published
+                    # findings' text, never the model's new one), finding by finding in order (``achados`` is a set: its
+                    # order changes between processes): the second refusal in a row was the costly one.
+                    tem = [escrito for _, escrito in citaveis([t for k in sorted(achados) for t in [versoes[k]['redacao']]
+                                                               + trechos(k)], idioma, CITAVEIS_NA_RECUSA, chave[0])]
                     recusas.append({'tipo': 'numero_fora_do_achado', 'frase': _resumo(frase),
                                     'motivo': f'"{bruto}" não está na redação nem nos trechos de {nomes}. Use o valor '
                                               'como o achado o registra; um valor recalculado vem com a conta '
-                                              '(operandos = resultado).'})
+                                              '(operandos = resultado).'
+                                              + (f' {nomes} {"traz" if len(achados) == 1 else "trazem"}: {"; ".join(tem)}.'
+                                                 if tem else '')})
             suporte = [_plano(t) for t in redacoes + [t for k in achados for t in trechos(k, ('suporte',))]]
             for forte in dict.fromkeys(fortes):
                 if not any(re.search(r'\b' + re.escape(forte) + r'\b', s) for s in suporte):

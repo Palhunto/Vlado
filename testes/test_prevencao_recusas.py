@@ -6,15 +6,23 @@ presa aqui à constante do código que ela anuncia, para as duas não se separar
 II. Recusas mais instrutivas, sem token na pergunta que não erra: a evidência no primeiro nível da revisão ouve para onde
 vai (R2-F), a evidência com outro nome no item ou em correcao é recusada com frase fixa (R1 da Coruja sobre c7e43ab8) e a
 referência fora da forma em ler ouve o que é uma referência. Os testes de fluxo delas estão em test_fluxo_codex.
+III. Os números de cada achado: os dados da síntese trazem os valores de cada achado sustentado ou parcial como estão
+escritos (4a), e a recusa do número fora do achado diz os da mesma espécie que os achados citados trazem (4b). Só moeda,
+percentual, data e número com unidade: o número solto pode ser pedaço de CPF, de processo ou de folha. O teste de fluxo dele
+roda aqui, no modo mesa da 1.7.0 (o FluxoAutomaticoTest roda no legado).
 """
 import json
 import re
+from types import SimpleNamespace
 import unittest
 
 from modo_mesa_fixture import PROJETO, replica_da_1_5_0  # põe scripts/ no caminho
 import comum
+import conferencia_briefing as cb
 import fluxo_codex
 from instrucoes_mesa import blocos_mesa
+import test_campos_mesa_1_4 as campos  # o módulo, para não rodar os testes dele aqui
+import test_fora_do_briefing as fora
 
 MESA = PROJETO / 'prompts' / 'MESA.md'
 
@@ -112,6 +120,141 @@ class RecusasSemTokenTest(unittest.TestCase):
                          'nesta etapa, a entrega leva só revisoes e texto.' + self.DESTINO)
         self.assertEqual(recusa({'evidencias', 'nota'}, revisao, 'revisao'),
                          'Campos não autorizados na entrega estruturada: evidencias, nota.' + self.DESTINO)
+
+
+
+def dados_com(*trechos, redacao='Achado sintético sobre o documento.', ids=('A001',)):
+    """Achados revisados na versão 1, cada um com as evidências de suporte de ``trechos`` (E001 → R1, ...)."""
+    evidencias = [{'id': f'E{i:03}', 'trecho': t, 'localizador': {'tipo': 'linhas', 'descricao': ''}}
+                  for i, t in enumerate(trechos, 1)]
+    return {'achados': [{'id': a, 'subquestao': '...', 'versoes': [{'versao': 1, 'redacao': redacao,
+                                                                   'natureza': 'declaracao_documental', 'limitacoes': '...'}]}
+                        for a in ids],
+            'evidencias': evidencias,
+            'vinculos': [{'achado_id': ids[(i - 1) % len(ids)], 'versao': 1, 'evidencia_id': f'E{i:03}', 'papel': 'suporte'}
+                         for i in range(1, len(trechos) + 1)],
+            'destinos': []}
+
+
+class NumerosPorAchadoTest(unittest.TestCase):
+    TEXTOS = ['O contrato soma R$ 8.750.000,00 desde 3 de março de 2025.',
+              'The contract totals US$ 1,234,567.50 since March 3, 2025.', 'Paid $12.5 million (8.2%) on 8/28/2022.',
+              'Foram 3 mil contratos e 45 servidores.', 'CPF 123.456.789-09, processo TC 012.345/2023-1, fls. 312, art. 24.',
+              'R$ 8,75 milhões em 2024.']
+
+    def escritos(self, *args, **kwargs):
+        return [escrito for _, escrito in cb.citaveis(*args, **kwargs)]
+
+    def test_so_moeda_percentual_data_e_numero_com_unidade_como_escritos_nas_duas_rodadas(self):
+        # The value in the other convention comes whole ("US$ 1,234,567.50" in Portuguese, read by the round as
+        # "US$ 1,234"; "8/28/2022", not a date there), with the scale word ("$12.5 million"); the same value once
+        # ("March 3, 2025", "R$ 8,75 milhões"); never a bare number, a piece of CPF, process, page or article.
+        esperado = ['R$ 8.750.000,00', '3 de março de 2025', 'US$ 1,234,567.50', '$12.5 million', '8.2%', '8/28/2022', '3 mil']
+        for idioma in (None, 'pt', 'en'):
+            self.assertEqual(self.escritos(self.TEXTOS, idioma), esperado, idioma)
+
+    def test_limite_e_especie(self):
+        self.assertEqual((cb.CITAVEIS_POR_ACHADO, cb.CITAVEIS_NA_RECUSA), (12, 6))
+        self.assertEqual(self.escritos(self.TEXTOS, None, 2), ['R$ 8.750.000,00', '3 de março de 2025'])
+        self.assertEqual(self.escritos(self.TEXTOS, None, especie='pct'), ['8.2%'])
+        self.assertEqual(self.escritos(self.TEXTOS, None, especie='data'), ['3 de março de 2025', '8/28/2022'])
+        self.assertEqual(len(cb.citaveis([f'Pagou R$ {n}.000,00 no lote {n}.' for n in range(1, 30)])), 12)
+        self.assertEqual(cb.citaveis(['', None, 'Sem valor algum.']), [])
+
+    def test_copiado_como_escrito_o_valor_passa_na_conferencia(self):
+        for idioma in (None, 'en'):
+            for texto in self.TEXTOS:
+                for escrito in self.escritos([texto], idioma):
+                    with self.subTest(idioma=idioma, escrito=escrito):
+                        resultado = cb.conferir(f'[A001@v1] O documento registra {escrito}. [fonte:R1]', dados_com(texto),
+                                                {'E001': 'R1'}, idioma=idioma)
+                        self.assertNotIn('numero_fora_do_achado', [r['tipo'] for r in resultado['recusas']])
+
+    def motivo(self, briefing, data, refs=None, idioma=None):
+        recusas = [r for r in cb.conferir(briefing, data, refs or {'E001': 'R1'}, idioma=idioma)['recusas']
+                   if r['tipo'] == 'numero_fora_do_achado']
+        self.assertEqual(len(recusas), 1, recusas)
+        return recusas[0]['motivo']
+
+    def test_recusa_do_numero_diz_os_valores_da_mesma_especie_que_o_achado_traz(self):
+        data = dados_com('Valor global: R$ 8.750.000,00. Assinatura em 3 de março de 2025. Reajuste de 4,5%. '
+                         'CPF 123.456.789-09.')
+        regra = ' Use o valor como o achado o registra; um valor recalculado vem com a conta (operandos = resultado).'
+        self.assertEqual(self.motivo('[A001@v1] O contrato vale R$ 9 milhões. [fonte:R1]', data),
+                         '"R$ 9 milhões" não está na redação nem nos trechos de A001 v1.' + regra
+                         + ' A001 v1 traz: R$ 8.750.000,00.')
+        self.assertTrue(self.motivo('[A001@v1] Foi assinado em 4 de março de 2025. [fonte:R1]', data)
+                        .endswith(regra + ' A001 v1 traz: 3 de março de 2025.'))
+        self.assertTrue(self.motivo('[A001@v1] O reajuste foi de 5%. [fonte:R1]', data).endswith(' A001 v1 traz: 4,5%.'))
+        # Of a kind the finding does not have, the sentence as before.
+        sem_data = dados_com('Valor global: R$ 8.750.000,00.')
+        self.assertTrue(self.motivo('[A001@v1] Foi assinado em 4 de março de 2025. [fonte:R1]', sem_data).endswith(regra))
+
+    def test_dois_achados_trazem_na_ordem_e_ate_seis_valores(self):
+        data = dados_com('Contrato de R$ 8.750.000,00.', 'Aditivo de R$ 250.000,00.', ids=('A002', 'A001'))
+        refs = {'E001': 'R1', 'E002': 'R2'}
+        motivo = self.motivo('[A001@v1] [A002@v1] O total foi de R$ 9 milhões. [fonte:R1] [fonte:R2]', data, refs)
+        self.assertTrue(motivo.endswith(' A001 v1, A002 v1 trazem: R$ 250.000,00; R$ 8.750.000,00.'), motivo)
+        muitos = dados_com(' '.join(f'Parcela {n}: R$ {n}.000,00.' for n in range(1, 10)))
+        motivo = self.motivo('[A001@v1] O total foi de R$ 99 mil. [fonte:R1]', muitos)
+        self.assertTrue(motivo.endswith(' A001 v1 traz: R$ 1.000,00; R$ 2.000,00; R$ 3.000,00; R$ 4.000,00; R$ 5.000,00; '
+                                        'R$ 6.000,00.'), motivo)
+
+    def test_numeros_por_achado_so_da_versao_atual_sustentada_ou_parcial(self):
+        data = {
+            'achados': [
+                {'id': 'A001', 'versoes': [{'versao': 1, 'redacao': 'O contrato vale R$ 1.000,00.'},
+                                           {'versao': 2, 'redacao': 'O contrato vale R$ 8.750.000,00.'}]},
+                {'id': 'A002', 'versoes': [{'versao': 1, 'redacao': 'A multa foi de 12% em 2024.'}]},
+                {'id': 'A003', 'versoes': [{'versao': 1, 'redacao': 'O processo TC 012.345/2023-1 tramita.'}]},
+                {'id': 'A004', 'versoes': [{'versao': 1, 'redacao': 'Pagou $12.5 million.'}]}],
+            'evidencias': [{'id': 'E001', 'trecho': 'Assinado em 3 de março de 2025.',
+                            'localizador': {'descricao': 'Ata de 5 de maio de 2024, fls. 312'}},
+                           {'id': 'E002', 'trecho': 'Valor antigo: R$ 1.000,00.', 'localizador': {}}],
+            'vinculos': [{'achado_id': 'A001', 'versao': 2, 'evidencia_id': 'E001', 'papel': 'suporte'},
+                         {'achado_id': 'A001', 'versao': 1, 'evidencia_id': 'E002', 'papel': 'suporte'}],
+            'revisoes_assistidas': [{'achado_id': 'A001', 'versao': 1, 'suporte': 'parcial'},
+                                    {'achado_id': 'A001', 'versao': 2, 'suporte': 'sustentado'},
+                                    {'achado_id': 'A002', 'versao': 1, 'suporte': 'nao_sustentado'},
+                                    {'achado_id': 'A003', 'versao': 1, 'suporte': 'parcial'},
+                                    {'achado_id': 'A004', 'versao': 1, 'suporte': 'parcial'}]}
+        esperado = {'A001@v2': ['R$ 8.750.000,00', '3 de março de 2025', '5 de maio de 2024'], 'A004@v1': ['$12.5 million']}
+        for idioma in (None, 'en'):
+            self.assertEqual(fluxo_codex.Fluxo._numeros_por_achado(SimpleNamespace(data=data, idioma=idioma)), esperado)
+
+    def test_so_na_sintese_da_1_7_0_e_a_frase_do_mesa(self):
+        self.assertEqual(fluxo_codex.NUMEROS_POR_ACHADO_DESDE, (1, 7, 0))
+        sintese = blocos()['formato:sintese']
+        self.assertIn('numeros_por_achado, nos dados, traz os de cada achado sustentado ou parcial como estão escritos: '
+                      'copie a grafia', sintese)
+        self.assertEqual(fluxo_codex.SUPORTE_EXIGE_PAPEL_SUPORTE, ('sustentado', 'parcial'))  # "sustentado ou parcial"
+
+
+class NumerosNoFluxoTest(unittest.TestCase):
+    """4a no fluxo, no modo mesa da 1.7.0: os dados da síntese trazem os valores de cada achado revisado sustentado ou parcial
+    como estão escritos; os da revisão não."""
+    start, setUp, mesa = campos.CamposDaMesa14Test.start, campos.CamposDaMesa14Test.setUp, True
+    tool, wait_stage, end, step, terminal, evidencia = (getattr(campos.CamposDaMesa14Test, n) for n in
+                                                        ('tool', 'wait_stage', 'end', 'step', 'terminal', 'evidencia'))
+
+    def pedido(self):
+        return [p for m, p in self.manager.rpc.calls if m == 'turn/start'][-1]['input'][0]['text']
+
+    def test_sintese_traz_os_valores_de_cada_achado_como_escritos(self):
+        for etapa in ('inventario', 'plano', 'busca'):
+            self.step(etapa)
+        self.step('geracao_inicial', {'texto': 'Geração inicial sintética.', 'achados': [
+            {'subquestao': 'Qual valor a fonte declara?', 'redacao': 'A fonte sintética declara o valor de R$ 123,00.',
+             'natureza': 'alegacao_atribuida', 'limitacoes': 'Sintético.', 'evidencias': [self.evidencia(fora.LINHA_VALOR)]}]})
+        self.wait_stage('revisao')
+        self.assertNotIn('numeros_por_achado', self.pedido())
+        self.tool({'acao': 'ler', 'referencia': self.refs['hit']['referencia']})
+        self.step('revisao', {'texto': 'Revisão sintética pela mesma IA.', 'revisoes': [
+            {'achado_id': 'A001', 'suporte': 'sustentado', 'motivo': 'Literal.', 'limitacoes': 'Sintético.', 'acao': 'manter'}]})
+        self.wait_stage('sintese')
+        self.assertIn('"numeros_por_achado": {"A001@v1": ["R$ 123,00"', self.pedido())
+        self.manager.cancelar(self.identifier)
+        self.terminal()
 
 
 if __name__ == '__main__':

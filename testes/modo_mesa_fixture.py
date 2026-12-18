@@ -25,7 +25,7 @@ def ligar_mesa(raiz: Path) -> None:
 LINHAS_DA_1_6_0 = ('- O resultado de cada consulta chega entre `<<<DADOS',
                    '- Esta rodada tem um marcador, dado no fim destas instruções.',
                    '- A 1.6.0 (item 13, travas da conversa, camada d)')
-# A prevenção das recusas (18/12): as duas linhas que a 1.7.0 acrescentou, a nota dela, e os três trechos que ela trocou, (de hoje, da 1.6.0).
+# A prevenção das recusas (18/12): as duas linhas que a 1.7.0 acrescentou, a nota dela, e os trechos que ela trocou, (de hoje, da 1.6.0).
 LINHAS_DA_1_7_0 = ('- papel: suporte é o trecho que sustenta a redação;',
                    '- Suporte sustentado ou parcial exige ao menos uma evidência do achado com papel suporte',
                    '- A 1.7.0 (prevenção das recusas')
@@ -34,7 +34,9 @@ TROCAS_DA_1_7_0 = (('"acao":"manter|corrigir|retirar|pendencia","evidencias_adic
                     'correcao.suporte, um desses quatro valores (as evidências não vão ali), e o suporte',
                     '"suporte":"...","motivo":"..."}. A redação nova recebe revisão própria, e o suporte'),
                    ('em evidencias_adicionais do item do achado (nunca no primeiro nível nem em correcao), no mesmo formato',
-                    'em evidencias_adicionais, no mesmo formato'))
+                    'em evidencias_adicionais, no mesmo formato'),
+                   ('nos trechos do achado (numeros_por_achado, nos dados, traz os de cada achado sustentado ou parcial como estão '
+                    'escritos: copie a grafia); um valor', 'nos trechos do achado; um valor'))
 
 
 def replica_da_1_5_0() -> str:
