@@ -21,6 +21,10 @@ FORMAS = {
     # The single quotes (R1 of the Lince): the straight one is also the English apostrophe.
     'aspa simples': "'", 'aspa simples curva': '‘', 'aspa simples e termo': "'termo ", 'aspa simples curva e termo': '‘termo ',
     'apóstrofo': "company's ", 'apóstrofo curvo': 'company’s ', 'simples misturadas': "'‘[",
+    # What English writes with a word of the Portuguese list, out before looking for Portuguese in sight (R1 of the
+    # Lince on a2eefeaf): a long run without "@" or dot, hyphens, dots, at signs and the abbreviations without a number.
+    'palavra longa': 'a', 'hífens': 'a-', 'pontos': 'a.', 'ponto e espaço': 'a. ', 'arrobas': 'a@', 'para.': 'para. ',
+    'per': 'per ',
 }
 
 
@@ -39,6 +43,7 @@ class TempoLinearTest(unittest.TestCase):
                 inicio = time.process_time()  # the process's own time: a busy machine does not count against it
                 idioma.conferir_resposta(texto, 'en')  # the briefing of a question in English: two passes
                 idioma.da_pergunta(texto)
+                idioma.portugues_a_vista(texto)  # da_pergunta looks only when English wins
                 segundos = time.process_time() - inicio
                 # Before: 0.9 s with 10,000 "[", 3.3 s with 20,000, growing with the square of the size.
                 self.assertLess(segundos, 2, f'{nome}: {segundos:.1f} s')

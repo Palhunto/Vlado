@@ -27,16 +27,19 @@ documento em inglês, muitas vezes sem aspas, e as palavras do trecho venciam ("
 be liable..."). A proporção não separa os dois casos: a pergunta em inglês com um termo português ("What did the audit
 find about the licitação?") tem a mesma. Separa o português à vista: uma palavra funcional do português fora das citações
 e dos nomes, que não seja conector de nome ("de", "da"... aparecem nos termos portugueses das perguntas em inglês, como
-"contrato de gestão"), ou um verbo de pedido ("explique", "traduza", "resuma"...). Com português à vista, a pergunta que
-o inglês venceria fica sem idioma, como antes do ramo do idioma: nenhuma linha de inglês nas etapas, e o MESA.md manda
-responder no idioma da pergunta. Ela não vira 'pt' porque o 'pt' liga a conferência do briefing em português, e essa
-recusaria a resposta que cita o documento em inglês sem aspas duplas.
+"contrato de gestão"), ou uma palavra de pedido: o verbo ("explique", "traduzir") ou o nome ("resumo", "tradução"), que
+abrem o pedido sem palavra funcional ("Resumo: the company shall..."). Antes de procurar, saem as formas que o inglês
+escreve com uma palavra da lista do português (R1 da Lince em a2eefeaf): endereço e domínio (o "com" de ".com"), "para. 4",
+"nos. 14", "per se", "pro se", "sua sponte" e "em dash". Com português à vista, a pergunta que o inglês venceria fica sem
+idioma, como antes do ramo do idioma: nenhuma linha de inglês nas etapas, e o MESA.md manda responder no idioma da
+pergunta. Ela não vira 'pt' porque o 'pt' liga a conferência do briefing em português, e essa recusaria a resposta que
+cita o documento em inglês sem aspas duplas.
 
 Limites conhecidos, nos testes: a regra é lexical. Uma pergunta curta e mista ("Qual o valor do contract signed by the
-Secretary?") fica sem idioma; uma pergunta em inglês com uma palavra funcional do português fora de nome ("para. 4",
-"nos. 12") também; alemão e holandês podem ser lidos como inglês ("was", "in" e "an" estão na lista do inglês); um
-briefing em inglês que traz uma citação longa em português sem aspas pode ser lido como português se a citação tiver mais
-que o dobro das palavras funcionais do resto.
+Secretary?") fica sem idioma; uma pergunta em inglês que traz, fora de aspas e de nome, uma palavra funcional do
+português ("What does the word sobre mean in the contract?") também; alemão e holandês podem ser lidos como inglês ("was",
+"in" e "an" estão na lista do inglês); um briefing em inglês que traz uma citação longa em português sem aspas pode ser
+lido como português se a citação tiver mais que o dobro das palavras funcionais do resto.
 """
 from __future__ import annotations
 
@@ -64,9 +67,23 @@ which what who whom whose when where why how there their they them he she his he
 will would should could can may might must shall any all each every both such also only if then
 '''.split())
 CONECTORES = frozenset(('de', 'da', 'do', 'dos', 'das', 'e'))
-# Verbs a question in Portuguese asks with ("Explique o trecho: ..."): Portuguese in sight in the question (da_pergunta).
-PEDIDOS_PT = frozenset('explique resuma traduza liste mostre indique identifique aponte descreva verifique analise informe '
-                       'diga encontre calcule confira detalhe'.split())
+# The words a question in Portuguese asks with, when nothing else in it is Portuguese ("Explique o trecho: ...",
+# "Traduzir: ...", "Resumo: ...", "Tradução de: ..."): the verb, in the imperative or the infinitive, and the request's
+# noun. None of them is written so in English. Portuguese in sight in the question (da_pergunta).
+PEDIDOS_PT = frozenset('''
+explique resuma traduza liste mostre indique identifique aponte descreva verifique analise informe diga encontre calcule
+confira detalhe comente explica traduz mostra
+explicar resumir traduzir listar mostrar indicar identificar apontar descrever verificar analisar informar dizer
+encontrar calcular conferir detalhar comentar
+resumo tradução trecho significado contexto explicação análise comentário descrição procede confere
+'''.split())
+# What English writes with a word of the Portuguese list, out before looking for Portuguese in sight (R1 of the Lince on
+# a2eefeaf): an address or a domain (the "com" of ".com"), the abbreviations of paragraph and number before a number
+# ("para. 4", "nos. 14"), the Latin of the law ("per se", "pro se", "sua sponte") and the "em dash". An address or a
+# domain starts only where its run of letters, digits and dots starts, so each run is read once: linear.
+_INGLES_COM_PORTUGUES = re.compile(
+    r'(?<![\w.+-])[\w.+-]+@[\w.-]+|(?<![\w.-])[\w-]+(?:\.[\w-]+)+|\b(?:paras?|nos)\.\s*\d|\b(?:per|pro)\s+se\b'
+    r'|\bsua\s+sponte\b|\bem\s+dash\b', re.I)
 _ACENTO = re.compile(r'[ãõçáéíóúâêôà]')
 # Quotes first: a straight quote never spans lines (an odd one would swallow the text up to the next); the curly and the
 # angular ones open and close with different marks. A single quote stays in its line and its closing mark is never
@@ -93,9 +110,12 @@ def sem_citacao(texto):
     return _CITADA.sub(' ', _FORA.sub(' ', _ASPAS.sub(' ', texto or '')))
 
 
-def _palavras(texto):
-    """As palavras de ``texto`` que podem contar, em minúsculas e na ordem: fora das citações e dos nomes."""
+def _palavras(texto, sem=None):
+    """As palavras de ``texto`` que podem contar, em minúsculas e na ordem: fora das citações e dos nomes. ``sem``: uma
+    expressão do que também sai, depois das citações."""
     texto = sem_citacao(texto)
+    if sem is not None:
+        texto = sem.sub(' ', texto)
     if not any(c.islower() for c in texto):
         texto = texto.lower()
     palavras = [(m.group(0), m.start(), m.end()) for m in _PALAVRA.finditer(texto)]
@@ -124,8 +144,11 @@ def contagem(texto):
 
 def portugues_a_vista(texto):
     """Se ``texto`` tem, fora das citações e dos nomes, uma palavra funcional do português que não é conector de nome
-    ("de", "da"...: aparecem nos termos portugueses das perguntas em inglês) ou um verbo de pedido ("explique")."""
-    return any((palavra in PT and palavra not in CONECTORES) or palavra in PEDIDOS_PT for palavra in _palavras(texto))
+    ("de", "da"...: aparecem nos termos portugueses das perguntas em inglês) ou uma palavra de pedido ("explique",
+    "traduzir", "resumo"). Antes saem as formas que o inglês escreve com palavra da lista do português ("para. 4", "per
+    se", um domínio ".com")."""
+    return any((palavra in PT and palavra not in CONECTORES) or palavra in PEDIDOS_PT
+               for palavra in _palavras(texto, _INGLES_COM_PORTUGUES))
 
 
 def vencedor(conta, minimo):
