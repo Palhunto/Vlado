@@ -239,7 +239,9 @@
     button.disabled = retrying;
     button.textContent = retrying ? t('Retomando…') : next === null ? t('Concluir publicação')
       : next ? t('Tentar novamente a partir de «{etapa}»', {etapa:stageName(next)}) : t('Tentar novamente');
-    $('codex-retomar-cota').hidden = button.hidden || !guest();
+    // O reinício da Mesa não é culpa de quem perguntou: o servidor não conta essa retomada na cota do convidado (Conversas.retomada_sem_cota, 7eaa9a95), então a frase de que ela conta não vale.
+    // A execução cancelada pela pessoa e as demais causas continuam contando.
+    $('codex-retomar-cota').hidden = button.hidden || !guest() || current.causa === 'reinicio';
   }
   function fail(message = '') {
     $('codex-erro').textContent = message;

@@ -1105,7 +1105,11 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
                 self._sair()
                 return
             consulta_contada = False
-            if operation in OPERACOES_COM_COTA and dono is not None:
+            # A retry of what a restart of the Mesa interrupted is not the guest's doing: it does not spend a question
+            # of the day (the Maestro's decision on the Sonda's QA, 18/12/2026).
+            if operation in OPERACOES_COM_COTA and dono is not None and not (
+                    operation == 'codex-retomar'
+                    and self.server.conversas.retomada_sem_cota(data.get('conversa'), dono, casos_liberados)):
                 acesso.registrar_consulta(self.server.root, dono)
                 consulta_contada = True
             if operation in rotas_downloads.OPERACOES:

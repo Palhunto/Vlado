@@ -431,6 +431,23 @@ confiáveis que a Mesa recebe **sempre começa por ela**: a rede só tem o Caddy
   apagamento definitivo dessa apuração é recusado ("...a última consulta dela aos documentos ainda está terminando...").
   Se a linha se repetir, o provável é que a consulta não termine sozinha: reiniciar a Mesa a encerra (e interrompe as
   análises em andamento, como qualquer reinício).
+- **Análise interrompida pelo reinício:** um reinício da Mesa (queda do processo, `$DC restart vlado`, a política de
+  reinício do Compose) para as perguntas em andamento onde estavam, e nada se perde. A conversa aparece como
+  "Interrompida" ("O backend foi reiniciado durante a execução..."), e "Tentar novamente" retoma a mesma rodada da
+  primeira etapa que não chegou a ser aceita. Essa etapa recomeça do primeiro passo: as chamadas dela feitas antes da
+  queda se repetem e se pagam de novo. A nova tentativa não gasta a pergunta do dia do convidado, e a tentativa
+  interrompida fica registrada na rodada (`saidas/codex_execucao_tentativa_NN.json`, com a causa `reinicio`), como a
+  cancelada. **A fonte da verdade é a conversa** (`conversas/<id>/conversa.json`). O estado do fluxo da rodada
+  (`execucoes/<caso>/<rodada>/saidas/codex_fluxo_estado.json`) continua dizendo `"estado": "executando"` até alguém abrir
+  a conversa; a lista não a abre, mas já a mostra interrompida. Aberta, o estado passa a `"interrompido"`, com
+  `"causa": "reinicio"`. Não edite esse arquivo nem a cópia `.fecho.json` ao lado dele: a retomada o reescreve, e a cópia
+  de fecho é o que a Mesa lê depois de uma queda de energia. Depois de um reinício não há nada a limpar.
+- **Chamada no ar na hora da queda (limitação conhecida):** a Mesa só registra o uso de uma chamada à IA quando a
+  resposta chega. Se o processo morre com uma chamada em curso, essa chamada não entra no gasto do mês, no da conta, no da
+  conversa nem num `api_uso_*.json`, e o provedor pode cobrá-la mesmo assim (o painel dele a vê). É no máximo uma
+  chamada por pergunta em andamento na hora da queda, porque as chamadas de uma pergunta vão uma de cada vez. Ao comparar
+  o gasto da Mesa com o painel do provedor, uma diferença pequena depois de um reinício vem daí. Ideia para depois do
+  lançamento: reservar o custo estimado antes da chamada e acertá-lo quando o uso chegar.
 
 ## Teto de gasto no painel do provedor (o terceiro nível)
 

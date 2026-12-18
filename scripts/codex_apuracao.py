@@ -1103,11 +1103,40 @@ class Conversas:
                         self._save(identifier)
                     except OSError as exc:  # opened all the same; the next save carries it (as in N6)
                         log.warning('Conversa %s reaberta, mas não regravada: %s', identifier, seguro(exc))
+                    else:
+                        if interrompida:  # the conversation first: the round never says less than its source of truth
+                            self._fechar(identifier, run=self._interromper_rodada(metadata))
             ctx = self.contexts[identifier]
             ctx['usado_em'], ctx['uso'] = time.monotonic(), next(self._usos)
             self._descartar_ociosos(identifier)
             lixeira.conferir_disponivel(self.root, ctx['meta']['caso'], conversa=identifier)
             return ctx
+
+    def _interromper_rodada(self, meta):
+        """The flow's state of the round a restart interrupted says so, with the cause; the round's folder, or None when
+        nothing was written. Without it the file said 'executando' for good, and only a retry rewrote it (QA of the Sonda on
+        96857ca7, 18/12/2026). The conversation is the source of truth (deploy/MONITORAMENTO.md): only its frozen round, only
+        a state that is legible on its own (a damaged one is the flow's to read from its closing copy) and only while it
+        says the round is running. CORRENTE, as the flow writes it: here under the manager's lock, without fsync; the
+        closing copy goes with the conversation's (_fechar)."""
+        rodada = meta.get('rodada_pergunta')
+        if not rodada or rodada != meta.get('rodada'):
+            return None
+        try:
+            run = dentro(self.root, f'execucoes/{meta["caso"]}/{rodada}')
+            estado = run / 'saidas' / 'codex_fluxo_estado.json'
+            dados, origem = comum.ler_corrente(estado)
+            if origem != 'atual' or dados.get('estado') not in ACTIVE:
+                return None
+            _atomico(estado, _bytes({**dados, 'estado': 'interrompido', 'causa': 'reinicio'}), classe=comum.CORRENTE,
+                     com_trava=True)
+        except FileNotFoundError:  # frozen, but no stage began: nothing says it is running
+            return None
+        except (OSError, ValueError) as exc:  # comum.Danificado is a ValueError; the retry still rewrites the state
+            log.warning('Rodada %s da conversa %s: estado do fluxo não marcado como interrompido: %s', rodada,
+                        meta.get('id'), seguro(exc))
+            return None
+        return run
 
     def _descartavel(self, ctx) -> bool:
         """A context whose reload from disk gives the state a restart gives: nothing in course, not even the
@@ -1137,15 +1166,16 @@ class Conversas:
             _atomico(self._path(identifier) / 'conversa.json', _bytes(self.contexts[identifier]['meta']),
                      classe=comum.CORRENTE, com_trava=True)  # every conversation waits with it: 1 s at most (comum)
 
-    def _fechar(self, identifier, ctx=None):
+    def _fechar(self, identifier, ctx=None, run=None):
         """A closing point of the conversation (its question frozen, a stage accepted, the end): the round's new files reach
         the disk, then the durable copies of conversa.json, of the flow's state and of the API history. Never with the
         manager's lock held (its fsyncs would hold every conversation): called under it, it runs in a thread of its own.
-        A conversation deleted for good meanwhile has nothing left to close: no failure line for the files that left."""
+        A conversation deleted for good meanwhile has nothing left to close: no failure line for the files that left.
+        ``run``: the round, when the context has none yet (reopened after a restart, ``_interromper_rodada``)."""
         if self.lock._is_owned():
             # The context goes with the thread: dropped from memory while idle before the thread starts, the closing point
             # of the end of the execution was skipped (V1 of the Tranca, 04/12/2026).
-            threading.Thread(target=self._fechar, args=(identifier, self.contexts.get(identifier)), daemon=True).start()
+            threading.Thread(target=self._fechar, args=(identifier, self.contexts.get(identifier), run), daemon=True).start()
             return
         with self.lock:
             ctx = ctx if ctx is not None else self.contexts.get(identifier)
@@ -1156,7 +1186,7 @@ class Conversas:
             with self.lock:
                 if ctx.get('apagada'):  # deleted for good while this one waited its turn: nothing left to close
                     return
-                conteudo, run = _bytes(ctx['meta']), ctx.get('run')
+                conteudo, run = _bytes(ctx['meta']), ctx.get('run') or run
             try:
                 comum.sincronizar(self._path(identifier) / 'eventos.jsonl')  # N1: before the copies that rely on it
                 if run:
@@ -2857,8 +2887,9 @@ class Conversas:
         """Retry the SAME frozen round from the first stage not yet accepted (no new round, no duplicate findings).
 
         The HTTP layer must count this call like a question (acesso.registrar_consulta) and give it
-        back (acesso.devolver_consulta) when this method refuses. It passes the same rate gate as a question (R1 of
-        the Coruja on 649b8d0): a retry spends like one."""
+        back (acesso.devolver_consulta) when this method refuses; a retry of what a restart interrupted is not counted
+        (``retomada_sem_cota``). It passes the same rate gate as a question (R1 of the Coruja on 649b8d0): a retry spends
+        like one."""
         quem = travas_conversa.quem_pergunta(conta, dono)
         vaga = self.ritmo.reservar(self.root, quem, conta=conta or dono, organizacao=custo.redacao_do_gasto(self.root, conta))
         try:
@@ -2866,6 +2897,17 @@ class Conversas:
         except BaseException:
             self.ritmo.devolver(quem, vaga)
             raise
+
+    def retomada_sem_cota(self, identifier, dono=None, casos=None) -> bool:
+        """Whether retrying this conversation leaves the guest's daily question alone: its last execution was interrupted
+        by a restart of the Mesa (causa 'reinicio'), which was not the person's doing (the Maestro's decision on the
+        Sonda's QA, 18/12/2026). Asked by the HTTP layer before it counts; a conversation this account does not reach, or
+        cannot retry, is False: counted, and given back when the retry refuses it, as before."""
+        try:
+            meta = self._conferir_dono(identifier, dono, casos)['meta']
+        except (OSError, ValueError):
+            return False
+        return (situacao_de(meta) or {}).get('causa') == 'reinicio' and retomavel(meta)
 
     def _retomar(self, identifier, dono=None, casos=None, conta=None, ve_gasto_da_redacao=False):
         ctx = self._conferir_dono(identifier, dono, casos)  # the account must still have this case released
@@ -2904,11 +2946,22 @@ class Conversas:
             run, question, pipeline = self._reconstruir(identifier)
             pendentes = [e for e in pipeline.etapas if e not in pipeline.accepted]
             record = run / 'saidas/codex_execucao.json'
+            n = 1
+            while (run / f'saidas/codex_execucao_tentativa_{n:02}.json').exists():
+                n += 1
+            tentativa = run / f'saidas/codex_execucao_tentativa_{n:02}.json'
             if record.exists():  # keep the previous attempt's final record; the new one is written at the end
-                n = 1
-                while (run / f'saidas/codex_execucao_tentativa_{n:02}.json').exists():
-                    n += 1
-                record.rename(run / f'saidas/codex_execucao_tentativa_{n:02}.json')
+                record.rename(tentativa)
+            elif situacao.get('causa') == 'reinicio':
+                # The process stopped in the middle of that attempt and left no final record (c of the Sonda's QA on
+                # 96857ca7): what the disk kept of it, so the round lists it as it lists a cancelled one. When it stopped
+                # is not known: its end is when the conversation was found interrupted. NOVO: no fsync with the lock
+                # held; the next closing point of the round takes it to the disk.
+                escrever_json(tentativa, {**meta, 'finalizada_em_utc': situacao.get('em_utc'),
+                                          'registrada_na_retomada_em_utc': agora(),
+                                          'referencias_lidas': list(ctx.get('references', {}).values()),
+                                          'etapas_validadas': pipeline.accepted},
+                              exclusivo=True, classe=comum.NOVO, raiz=run)
             ctx['cancel'] = False
             ctx['cancel_usuario'] = False
             ctx['busy'] = True

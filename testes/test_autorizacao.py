@@ -19,6 +19,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import acesso
 import rotas_documentos
 import fator_de_teste
+from agente_fluxo_fixture import aguardar_fim, aguardar_threads, encerrar_gerenciador, esperar_primeiro_turno
+from codex_apuracao import Conversas
 import test_codex_integracao as integracao  # module import: its TestCase is not re-collected here
 from test_acesso import SENHA, hasher_rapido
 from interface_pesquisa import Servidor
@@ -497,6 +499,28 @@ class PapeisTest(Http):
             # The quota lets it through again; what refuses it now is yesterday's question, still running.
             status, erro = self.post(ana, 'codex-perguntar', {'caso': 'alpha', 'pergunta': 'Outra.'})
             self.assertEqual((status, erro['codigo']), (400, 'pergunta_em_andamento'))
+
+    def test_retomar_depois_do_reinicio_nao_gasta_a_cota_diaria(self):
+        """The Maestro's decision on the Sonda's QA (18/12/2026): a restart of the Mesa is not the guest's doing, and
+        retrying what it interrupted does not spend a question of the day, even with the day's quota used up. Retrying
+        what the guest cancelled still does."""
+        acesso.atualizar(self.root, self.ana_id, por='cli', cota_diaria=1)
+        with patch('acesso.agora', return_value=acesso.agora()):  # one UTC day, as in test_cota_diaria_por_conta
+            status, pergunta = self.post(self.ana, 'codex-perguntar', {'caso': 'alpha', 'pergunta': 'Pergunta sintética.'})
+            self.assertEqual(status, 200, pergunta)  # the day's only question
+            conversa = pergunta['conversa']
+            esperar_primeiro_turno(self.manager, conversa)
+            self.manager.contexts[conversa]['busy'] = False  # the process died here (test_retomada_codex.travar_como_queda)
+            aguardar_threads(self.manager)
+            nova = Conversas(self.root, integracao.FakeServer)  # the Mesa that came back, in the same folder
+            self.addCleanup(encerrar_gerenciador, nova)
+            self.server.conversas = nova
+            status, retomada = self.post(self.ana, 'codex-retomar', {'conversa': conversa})
+            self.assertEqual(status, 200, retomada)
+            nova.cancelar(conversa)
+            aguardar_fim(nova, conversa)
+            status, erro = self.post(self.ana, 'codex-retomar', {'conversa': conversa})  # cancelled by her: it counts
+        self.assertEqual((status, erro['codigo'], erro['parametros']), (400, 'cota_diaria_esgotada', {'cota': 1}))
 
     def test_convidado_nao_envia_corpo_grande(self):
         cookie, csrf = self.ana
