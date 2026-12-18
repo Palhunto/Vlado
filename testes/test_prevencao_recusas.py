@@ -631,7 +631,8 @@ class RecusasDaSinteseTest(unittest.TestCase):
 class MesmoTrechoComoContextoTest(unittest.TestCase):
     """R2 da Agulha: o trecho já vinculado ao achado como contexto, anexado de novo como suporte, passava na conferência do
     papel suporte. A recusa compara a referência lida e o trecho, com os espaços normalizados (ou a região da imagem), dos
-    vínculos da mesma versão do mesmo achado; só a evidência de suporte anexada agora (novas) conta."""
+    vínculos da mesma versão do mesmo achado; só a evidência de suporte anexada agora (novas) conta. R1 da Agulha sobre
+    e8c7f03c: um pedaço do trecho de contexto (um caractere a menos passava) também é recusado."""
     REFS = {'E001': 'R1', 'E002': 'R1', 'E003': 'R1'}
 
     def dados(self, *evidencias):
@@ -657,8 +658,16 @@ class MesmoTrechoComoContextoTest(unittest.TestCase):
 
     def test_outro_trecho_contradicao_e_imagem(self):
         mesmo = fluxo_codex.mesmo_trecho_como_contexto
-        outro = self.dados(('contexto', 'Valor global: R$ 8.750.000,00.', ''), ('suporte', 'Valor global:', ''))
-        self.assertFalse(mesmo(outro, 'A001', 1, self.REFS, {'E001', 'E002'}))  # um pedaço do contexto é outro trecho
+        contexto = 'Valor global: R$ 8.750.000,00.'
+        for pedaco in ('Valor global:', contexto[:-1], contexto[1:], ' R$  8.750.000,00 '):
+            with self.subTest(pedaco=pedaco):
+                pedacos = self.dados(('contexto', contexto, ''), ('suporte', pedaco, ''))
+                self.assertTrue(mesmo(pedacos, 'A001', 1, self.REFS, {'E002'}))
+        # O trecho que vai além do de contexto (o contém e traz mais) é outro trecho, e o que só cruza com ele também.
+        for outro in (contexto + ' Pago em 2024.', 'Pago em 2024. Valor global:', ''):
+            with self.subTest(outro=outro):
+                outros = self.dados(('contexto', contexto, ''), ('suporte', outro, ''))
+                self.assertFalse(mesmo(outros, 'A001', 1, self.REFS, {'E002'}))
         contradicao = self.dados(('contradicao', 'Valor global: R$ 8.750.000,00.', ''),
                                  ('suporte', 'Valor global: R$ 8.750.000,00.', ''))
         self.assertFalse(mesmo(contradicao, 'A001', 1, self.REFS, {'E001', 'E002'}))  # não é esta recusa
