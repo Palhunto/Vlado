@@ -62,9 +62,11 @@ ESPERA_CONGELAMENTO = 600
 # them with every call answering, and the whole question ended. Now a turn ends after PRAZO_ETAPA seconds without activity
 # (any notice of the provider for the conversation, such as a model's answer, its usage or a tool call, and the end of a
 # tool call), or after PRAZO_ETAPA_TOTAL seconds with activity or not; the turn's steps (inferencia_api.MAX_PASSOS) still
-# hold. Both count per turn, that is, per attempt. The first attempt that runs out of time is interrupted and the stage's
-# second one starts, with what the first read (the history keeps it, and so do the pipeline's reads); the second that runs
-# out ends the question, as before (CAUSAS_ERRO['tempo_etapa']).
+# hold. Both count per turn, that is, per attempt. The first attempt that falls silent for PRAZO_ETAPA is interrupted and
+# the stage's second one starts, with what the first read (the history keeps it, and so do the pipeline's reads). The cap of
+# PRAZO_ETAPA_TOTAL ends the question at once, in either attempt, as before (CAUSAS_ERRO['tempo_etapa']): a turn that keeps
+# answering for 30 minutes is a loop of refusals, and a second attempt would double its cost, up to the ceiling of the
+# tokens (R1 of the Coruja on 3e2c383a, decided by the Maestro). A second attempt that falls silent ends it too.
 PRAZO_ETAPA = 600
 PRAZO_ETAPA_TOTAL = 1800
 # Seconds a turn interrupted for the time has to end, with the conversation's tool call in course (a guardar that may still
@@ -72,10 +74,9 @@ PRAZO_ETAPA_TOTAL = 1800
 ESPERA_INTERRUPCAO = 120
 TEMPO_ESGOTADO = {'parado': 'A IA ficou 10 minutos sem responder nesta etapa; saídas parciais preservadas.',
                   'total': 'A etapa passou de 30 minutos; saídas parciais preservadas.'}
-# What the second attempt reads first ("Corrija a falha anterior: "), with the refusal the first one got last, if any.
-TEMPO_DA_TENTATIVA = {
-    'parado': 'A tentativa anterior desta etapa ficou 10 minutos sem atividade e foi interrompida.',
-    'total': 'A tentativa anterior desta etapa passou de 30 minutos e foi interrompida.'}
+# What the second attempt reads first ("Corrija a falha anterior: "), with the refusal the first one got last, if any. Only
+# the silence of the first attempt gives a second one (R1 of the Coruja on 3e2c383a).
+TEMPO_DA_TENTATIVA = 'A tentativa anterior desta etapa ficou 10 minutos sem atividade e foi interrompida.'
 ENTREGUE_COM_O_QUE_LEU = (' O que ela leu continua valendo nesta tentativa: entregue com o que já leu, chamando guardar com a '
                           'entrega inteira.')
 
@@ -1957,7 +1958,9 @@ class Conversas:
                         return
                     excedido = tempo_excedido(inicio, ctx.get('atividade'), time.monotonic())
                     if excedido:
-                        seguir = self._encerrar_por_tempo(identifier, stage, excedido, rpc) if attempt == 1 else None
+                        # R1 of the Coruja on 3e2c383a: only the silence of a first attempt gives the stage a second one.
+                        seguir = (self._encerrar_por_tempo(identifier, stage, excedido, rpc)
+                                  if attempt == 1 and excedido == 'parado' else None)
                         if seguir == 'fim':
                             return
                         if seguir:
@@ -1979,7 +1982,7 @@ class Conversas:
                     break  # T2: also when the guardar of the attempt cut by the time had accepted the stage
                 if por_tempo:
                     # T2: the refusal that kept the model rewriting goes along, so the second attempt can fix it at once.
-                    pipeline.last_error = (TEMPO_DA_TENTATIVA[por_tempo] + ENTREGUE_COM_O_QUE_LEU
+                    pipeline.last_error = (TEMPO_DA_TENTATIVA + ENTREGUE_COM_O_QUE_LEU
                                            + (f' Última recusa: {pipeline.last_error}' if pipeline.last_error else ''))
                     self._evento_ou_aviso(identifier, 'aviso', registrar_falha(
                         pipeline.last_error + ' Nova tentativa automática.',
@@ -2807,7 +2810,7 @@ class Conversas:
         return {'estado': 'cancelando'}
 
     def _encerrar_por_tempo(self, identifier, stage, excedido, rpc):
-        """T2: interrupts the turn of a stage's first attempt that ran out of time, and waits up to ESPERA_INTERRUPCAO
+        """T2: interrupts the turn of a stage's first attempt that fell silent, and waits up to ESPERA_INTERRUPCAO
         seconds for it to end and for the conversation's tool call in course (a guardar may accept the stage meanwhile).
         'segunda' when both ended: the stage goes on, accepted or to its second attempt. 'fim' when the conversation ended
         meanwhile (cancelled, the server closing, an interruption that failed). None past the wait: the question ends as

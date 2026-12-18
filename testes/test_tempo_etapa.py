@@ -3,8 +3,10 @@
 Até então os 10 minutos contavam do início do turno e cobriam todas as chamadas, ferramentas e recusas dele: uma revisão
 que reescrevia a entrega inteira a cada recusa esgotava o prazo com todas as chamadas respondendo, e a pergunta inteira
 acabava. T1: o turno acaba depois de PRAZO_ETAPA segundos sem atividade (aviso do provedor ou fim de ferramenta), ou de
-PRAZO_ETAPA_TOTAL segundos com atividade ou não. T2: a primeira tentativa que passa do tempo dá lugar à segunda, que lê
-por quê e a última recusa; a segunda que passa encerra a pergunta, como antes. Provedor simulado (test_codex_integracao),
+PRAZO_ETAPA_TOTAL segundos com atividade ou não. T2: a primeira tentativa que fica PRAZO_ETAPA em silêncio dá lugar à
+segunda, que lê por quê e a última recusa. O teto encerra a pergunta já na primeira (R1 da Coruja no 3e2c383a: um turno
+que responde por 30 minutos é laço de recusas, e a segunda tentativa dobraria o custo), e a segunda que passa do tempo
+também a encerra, como antes. Provedor simulado (test_codex_integracao),
 prazos de frações de segundo, dados sintéticos.
 """
 import time
@@ -29,9 +31,9 @@ class TempoExcedidoTest(unittest.TestCase):
 
     def test_textos_dizem_os_prazos_de_producao(self):
         self.assertEqual((codex_apuracao.PRAZO_ETAPA, codex_apuracao.PRAZO_ETAPA_TOTAL), (600, 1800))
-        for textos in (TEMPO_ESGOTADO, TEMPO_DA_TENTATIVA):
-            self.assertIn('10 minutos', textos['parado'])
-            self.assertIn('30 minutos', textos['total'])
+        self.assertIn('10 minutos', TEMPO_ESGOTADO['parado'])
+        self.assertIn('30 minutos', TEMPO_ESGOTADO['total'])
+        self.assertIn('10 minutos', TEMPO_DA_TENTATIVA)  # only the silence gives a second attempt (R1)
 
 
 class TempoDaEtapaTest(unittest.TestCase):
@@ -92,7 +94,7 @@ class TempoDaEtapaTest(unittest.TestCase):
             self.wait_stage(identifier, 'inventario', 2)
             codex_apuracao.PRAZO_ETAPA = 60  # the test delivers now, at its pace (the patch restores the value)
             self.assertEqual([p['turnId'] for p in self.chamadas('turn/interrupt')], ['turn-1'])
-            self.assertIn('Corrija a falha anterior: ' + TEMPO_DA_TENTATIVA['parado'] + ENTREGUE_COM_O_QUE_LEU
+            self.assertIn('Corrija a falha anterior: ' + TEMPO_DA_TENTATIVA + ENTREGUE_COM_O_QUE_LEU
                           + ' Última recusa: ' + ultima, self.pedido())
             self.assertEqual(ctx['meta']['estado'], 'executando')
             self.assertTrue(self.eventos(identifier, 'aviso')[-1]['publica'].startswith(
@@ -109,11 +111,34 @@ class TempoDaEtapaTest(unittest.TestCase):
             aguardar_fim(self.manager, identifier)
         self.assertTrue([linha for linha in registro.output if 'tentativa 1 da etapa inventario passou do tempo (parado)' in linha])
 
-    def test_teto_do_turno_vale_com_atividade_e_a_segunda_tentativa_que_passa_encerra_a_pergunta(self):
-        with patch.object(codex_apuracao, 'PRAZO_ETAPA', 30), patch.object(codex_apuracao, 'PRAZO_ETAPA_TOTAL', 1.0), \
-                self.assertLogs('vlado.conversas', 'WARNING'):
+    def test_teto_do_turno_vale_com_atividade_e_encerra_a_pergunta_sem_segunda_tentativa(self):
+        """R1 da Coruja no 3e2c383a (custo): o turno que responde o tempo todo até o teto é um laço de recusas, e a segunda
+        tentativa o dobraria. O teto encerra a pergunta já na primeira, como antes do T2."""
+        with patch.object(codex_apuracao, 'PRAZO_ETAPA', 30), patch.object(codex_apuracao, 'PRAZO_ETAPA_TOTAL', 1.0):
             identifier = self.start()
             ctx = self.manager.contexts[identifier]
+            fim = time.monotonic() + 20
+            while ctx['meta']['estado'] in ACTIVE and time.monotonic() < fim:  # activity all the time
+                self.chamar({'acao': 'cobertura'})
+                time.sleep(0.1)
+            aguardar_fim(self.manager, identifier)
+        meta = ctx['meta']
+        self.assertEqual((meta['estado'], (meta.get('situacao') or {}).get('causa')), ('erro', 'tempo_etapa'))
+        self.assertEqual([p['turnId'] for p in self.chamadas('turn/interrupt')], ['turn-1'])
+        self.assertEqual(len(self.chamadas('turn/start')), 1)
+        self.assertEqual([e['mensagem'] for e in self.eventos(identifier, 'erro')], [TEMPO_ESGOTADO['total']])
+        self.assertFalse([a for a in self.eventos(identifier, 'aviso') if 'Nova tentativa' in a.get('publica', '')])
+
+    def test_silencio_na_primeira_tentativa_e_teto_na_segunda_encerram_a_pergunta(self):
+        """A segunda tentativa, aberta pelo silêncio da primeira, tem o teto dela: com atividade o tempo todo, ele encerra
+        a pergunta, sem terceira tentativa."""
+        with patch.object(codex_apuracao, 'PRAZO_ETAPA', 1.5), patch.object(codex_apuracao, 'PRAZO_ETAPA_TOTAL', 60), \
+                self.assertLogs('vlado.conversas', 'WARNING') as registro:
+            identifier = self.start()
+            ctx = self.manager.contexts[identifier]
+            self.wait_stage(identifier, 'inventario')
+            self.wait_stage(identifier, 'inventario', 2)  # the silence of the first attempt
+            codex_apuracao.PRAZO_ETAPA, codex_apuracao.PRAZO_ETAPA_TOTAL = 30, 1.0  # the patches restore both
             fim = time.monotonic() + 20
             while ctx['meta']['estado'] in ACTIVE and time.monotonic() < fim:  # activity all the time
                 self.chamar({'acao': 'cobertura'})
@@ -124,6 +149,7 @@ class TempoDaEtapaTest(unittest.TestCase):
         self.assertEqual([p['turnId'] for p in self.chamadas('turn/interrupt')], ['turn-1', 'turn-2'])
         self.assertEqual(len(self.chamadas('turn/start')), 2)
         self.assertEqual([e['mensagem'] for e in self.eventos(identifier, 'erro')], [TEMPO_ESGOTADO['total']])
+        self.assertTrue([linha for linha in registro.output if 'tentativa 1 da etapa inventario passou do tempo (parado)' in linha])
 
     def test_entrega_aceita_no_turno_cortado_pelo_tempo_segue_sem_segunda_tentativa(self):
         with patch.object(codex_apuracao, 'PRAZO_ETAPA', 0.6), patch.object(codex_apuracao, 'PRAZO_ETAPA_TOTAL', 60), \
@@ -139,7 +165,7 @@ class TempoDaEtapaTest(unittest.TestCase):
             codex_apuracao.PRAZO_ETAPA = 60
             self.assertEqual([p['turnId'] for p in self.chamadas('turn/interrupt')], ['turn-1'])
             self.assertEqual(ctx['meta']['estado'], 'executando')
-            self.assertNotIn(TEMPO_DA_TENTATIVA['parado'], self.pedido())
+            self.assertNotIn(TEMPO_DA_TENTATIVA, self.pedido())
             self.assertFalse([a for a in self.eventos(identifier, 'aviso') if 'passou do tempo' in a.get('publica', '')])
             self.manager.cancelar(identifier)
             aguardar_fim(self.manager, identifier)
