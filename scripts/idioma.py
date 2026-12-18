@@ -52,9 +52,12 @@ will would should could can may might must shall any all each every both such al
 CONECTORES = frozenset(('de', 'da', 'do', 'dos', 'das', 'e'))
 _ACENTO = re.compile(r'[ãõçáéíóúâêôà]')
 # Quotes first: a straight quote never spans lines (an odd one would swallow the text up to the next); the curly and the
-# angular ones open and close with different marks.
-_ASPAS = re.compile(r'"[^"\n]*"|“[^”]*”|«[^»]*»')
-_FORA = re.compile(r'https?://\S+|www\.\S+|\[[^\]\n]*\]|\b(?:e\.g|i\.e)\.', re.I)
+# angular ones open and close with different marks. The inside of a quote or of a mark never crosses another opening sign
+# of its kind, so an opening sign without its closing one costs only the stretch up to the next one and the check stays
+# linear. B1 of the Lince on 8f3c7c87: crossing them, 200,000 "[" (the delivery's cap) took about 4 minutes, with the
+# whole process stopped, since the re never lets go of the GIL. A nested quote of the same kind leaves the outer one.
+_ASPAS = re.compile(r'"[^"\n]*"|“[^”“]*”|«[^»«]*»')
+_FORA = re.compile(r'https?://\S+|www\.\S+|\[[^\]\[\n]*\]|\b(?:e\.g|i\.e)\.', re.I)
 _CITADA = re.compile(r'^[ \t]*>.*$', re.M)
 _PALAVRA = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
 # Between the previous word and this one: a sentence or an item starts here.
