@@ -30,8 +30,18 @@ recusado, originais e cópias saem da fila (o lote publicado tem os seus); ``ped
                    "pagina": n | null, "paginas": m | null,   # extraindo: página n de m do texto nativo;
                                                               # ocr: página n de m da etapa
                    "extracao": "extraido" | "parcial" | "sem_texto" | "erro" | "pendente" | "nao_necessaria" | null,
-                   "tentativas": t, "motivo": "<texto>" | null}],
+                   "tentativas": t, "motivo": "<texto>" | null,
+                   "repetido": {...}}],   # só num arquivo repetido (C4), ver abaixo
      "recibo": {"arquivo_recibo", "corpus_id", "recebidos", "novos", "duplicados"} | null}  # publicado
+
+**Arquivo repetido** (C4): o mesmo arquivo (mesmo hash) já cadastrado na apuração, ou num envio
+anterior dela ainda na fila, é dito na hora, já na resposta do envio: ``"repetido": {"onde":
+"cadastrado", "documento_id": "D003", "le_de_novo": bool, "mensagem"}`` ou ``{"onde": "fila",
+"lote": "<envio anterior>", "le_de_novo": false, "mensagem"}``. O cadastrado não é lido de novo
+(salvo leitura anterior com erro: ``le_de_novo``). O da fila fica ``enfileirado``, sem ser lido,
+até aquele envio terminar; então vira ``pronto`` com ``nao_necessaria`` e entra no recibo como
+duplicado, com a leitura do anterior. Só é lido se aquele envio não o cadastrar (ou se a leitura
+dele deu erro, a regra do reenvio). O cadastro registra a duplicata como sempre.
 
 ``pronto`` quer dizer processado: o desfecho da extração está em ``extracao`` (``erro``
 inclusive, como no recibo). ``falha`` num arquivo quer dizer que o processo de extração morreu
@@ -375,7 +385,8 @@ def pendentes(root, caso=None) -> list:
 def estado_publico(pedido, estado) -> dict:
     """The state as the contract above says (no paths of the server)."""
     campos = ('indice', 'nome', 'bytes', 'estado', 'etapa', 'pagina', 'paginas', 'extracao', 'tentativas', 'motivo')
-    arquivos = [{k: a.get(k) for k in campos} for a in estado.get('arquivos', [])]
+    arquivos = [{**{k: a.get(k) for k in campos}, **({'repetido': a['repetido']} if a.get('repetido') else {})}
+                for a in estado.get('arquivos', [])]
     return {'lote': estado.get('lote'), 'caso': pedido.get('caso'), 'operacao': pedido.get('operacao'),
             'estado': estado.get('estado'), 'motivo': estado.get('motivo'),
             'recebido_em_utc': pedido.get('recebido_em_utc'), 'atualizado_em_utc': estado.get('atualizado_em_utc'),
@@ -621,12 +632,59 @@ class Fila:
                                       ocr_imagens=bool(ocr_imagens), fontes_web=fontes_web)
             cadastro.preparar_copias(plano, staging, mover=True)
             _remover(staging / 'recebidos')
-            return self._gravar_lote(staging, plano)
+            with self._trava_recepcao:  # two uploads of the same file at once: the second one sees the first (C4)
+                self._marcar_repetidos(plano)
+                return self._gravar_lote(staging, plano)
         except BaseException:
             _remover(staging)
             raise
         finally:
             self._liberar(staging)
+
+    def _marcar_repetidos(self, plano):
+        """C4: a file of the upload this case already has, or that an earlier upload of it still in the queue brings
+        (same hash), is said so at once: ``repetido`` in its state, on the answer of the upload itself.
+
+        One already registered is not read again (``planejar``'s rule: only one whose read failed is). One in the
+        queue waits for that upload instead of being read a second time (``_espera_o_anterior``) and then goes in the
+        receipt as a duplicate; it is read only when that upload does not register it. Its original stays staged
+        until this batch is published, as any other. A search that fails marks nothing: the upload goes as before
+        (read again), never refused for a warning."""
+        caso, na_fila, documentos = plano['caso'], {}, {}
+        try:
+            for pasta, pedido, estado in lotes(self.root):
+                if pedido.get('caso') != caso or estado.get('estado') not in PENDENTES:
+                    continue
+                for item in pedido.get('itens') or []:
+                    if isinstance(item, dict) and item.get('novo') and isinstance(item.get('sha256'), str):
+                        na_fila.setdefault(item['sha256'], pasta.name)  # the oldest upload that brings it
+            if any(item.get('leitura') for item in plano['itens']):
+                manifesto = _ler(dentro(self.root, f'casos/{caso}/manifesto.json'))
+                documentos = {d.get('sha256'): d.get('id') for d in (manifesto or {}).get('documentos', [])
+                              if isinstance(d, dict)}
+        except Exception as exc:  # noqa: BLE001 - only a warning and a saved read depend on it
+            log.warning('Fila de extração: a busca de arquivos repetidos falhou (%s); o envio segue sem ela.',
+                        _tipo_e_errno(exc))
+            return
+        for item in plano['itens']:
+            if item.get('leitura'):
+                documento = documentos.get(item['sha256'])
+                if not documento:
+                    continue
+                if item['extrair']:
+                    mensagem = (f'Já foi cadastrado nesta apuração como {documento}, mas a leitura anterior falhou: '
+                                'será lido de novo.')
+                else:
+                    mensagem = (f'Já foi cadastrado nesta apuração como {documento}: não será lido de novo e entra no '
+                                'recibo como duplicado.')
+                item['repetido'] = {'onde': 'cadastrado', 'documento_id': documento, 'le_de_novo': bool(item['extrair']),
+                                    'mensagem': mensagem}
+            elif item.get('novo') and item['sha256'] in na_fila:
+                item['repetido'] = {'onde': 'fila', 'lote': na_fila[item['sha256']], 'le_de_novo': False,
+                                    'mensagem': 'Já está sendo lido num envio anterior desta apuração, ainda na fila: '
+                                                'não será lido de novo; espera aquele envio terminar e entra no recibo '
+                                                'como duplicado (se aquele envio não o cadastrar ou não conseguir '
+                                                'lê-lo, este é lido).'}
 
     def preparar_pdfs(self, caso) -> str:
         """Enqueue the OCR/extraction of this case's preserved PDFs (new corpus version at the end)."""
@@ -698,7 +756,8 @@ class Fila:
                   'arquivos': [{'indice': i['indice'], 'nome': i['nome'], 'bytes': i['bytes'],
                                 'estado': 'enfileirado' if i['extrair'] else 'pronto',
                                 'extracao': None if i['extrair'] else 'nao_necessaria',
-                                'etapa': None, 'pagina': None, 'paginas': None, 'tentativas': 0, 'motivo': None}
+                                'etapa': None, 'pagina': None, 'paginas': None, 'tentativas': 0, 'motivo': None,
+                                **({'repetido': i['repetido']} if i.get('repetido') else {})}
                                for i in plano['itens']]}
         _gravar_json(staging / 'pedido.json', plano)
         _gravar_json(staging / 'estado.json', estado)
@@ -1090,7 +1149,7 @@ class Fila:
             if reg['estado']['estado'] not in ('enfileirado', 'processando'):
                 continue
             for arquivo in reg['estado']['arquivos']:
-                if arquivo['estado'] != 'enfileirado':
+                if arquivo['estado'] != 'enfileirado' or self._espera_o_anterior(reg, arquivo):
                     continue
                 try:
                     executor = self._livre()
@@ -1116,6 +1175,42 @@ class Fila:
                 reg['estado']['estado'] = 'processando'
                 self._gravar(reg)
                 executor.iniciar(reg['dir'], tarefa, paralelo)
+
+    def _espera_o_anterior(self, reg, arquivo) -> bool:
+        """C4: a file repeated from an earlier upload still in the queue is not read while that upload is pending.
+
+        Once it ended: when the case has the file, it is done without a read (``nao_necessaria``; the publication
+        takes it as a duplicate, with the earlier upload's read), unless that read failed (the rule of a file sent
+        again, ``_precisa_extrair``); when the case does not have it (that upload failed), it is read now. Decided
+        again after a restart (``_recuperar`` puts a "pronto" without ``resultado.json`` back in the queue)."""
+        item = reg['pedido']['itens'][arquivo['indice']]
+        repetido = item.get('repetido') if isinstance(item.get('repetido'), dict) else {}
+        anterior = repetido.get('lote') if repetido.get('onde') == 'fila' else None
+        if not isinstance(anterior, str) or not ID_LOTE.fullmatch(anterior):
+            return False
+        if anterior in self._lotes:
+            return True
+        if anterior not in self._terminais:
+            # Not adopted yet (a read that failed for a moment): what its own files say. Only one the queue can adopt is
+            # waited for, since the next sweep takes it or refuses it; one whose plan does not read is never adopted (the
+            # queue removes it at a start), and waiting for it would hold this file for ever.
+            pedido, estado = _ler(self.pasta / anterior / 'pedido.json'), _ler(self.pasta / anterior / 'estado.json')
+            if isinstance(pedido, dict) and isinstance(estado, dict) and estado.get('estado') in PENDENTES:
+                return True
+        try:
+            manifesto = _ler(dentro(self.root, f"casos/{reg['pedido']['caso']}/manifesto.json"))
+            documento = next((d for d in (manifesto or {}).get('documentos', [])
+                              if isinstance(d, dict) and d.get('sha256') == item['sha256']), None)
+            if documento is None or cadastro._precisa_extrair(item['tipo'], documento, reg['pedido']['operacao'],
+                                                              reg['pedido'].get('ocr_imagens')):
+                return False
+        except Exception as exc:  # noqa: BLE001 - in doubt it is read, as before C4; the queue never stops on it
+            log.warning('Fila de extração: não deu para conferir o arquivo repetido %s do lote %s (%s); ele é lido.',
+                        arquivo['indice'], reg['estado']['lote'], _tipo_e_errno(exc))
+            return False
+        arquivo.update(estado='pronto', extracao='nao_necessaria', etapa=None, pagina=None, paginas=None, motivo=None)
+        self._gravar(reg)
+        return True
 
     def _prazos(self):
         agora = time.monotonic()
