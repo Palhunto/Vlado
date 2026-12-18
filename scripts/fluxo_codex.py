@@ -53,6 +53,12 @@ EVIDENCIA_NA_CORRECAO = ('evidencias_adicionais', 'evidencias', 'evidencia')
 # reopens every linked source (fontes_reabertas), so that rule is "a link of papel suporte": it is refused before
 # publishing, in the format of the other refusals, and the validation stays as the net.
 SUPORTE_EXIGE_PAPEL_SUPORTE = ('sustentado', 'parcial')
+# V1 of the Coruja on 1e79e965: the refusal of the fields a stage does not take said every top-level key whole, and a
+# long one went to the model, the warning, the log, the state and the second attempt's request. A name in the shape of a
+# field is still said, since it tells the model what to move (evidencias_adicionais at the top of the review, in the
+# real campaign), up to MAXIMO_NOMES_RECUSADOS of them; any other name is only counted.
+NOME_DE_CAMPO = re.compile(r'[a-z][a-z_]{0,39}')
+MAXIMO_NOMES_RECUSADOS = 8
 
 # P93: from MESA.md 1.5.0 on, what goes to the model is said once. Older rounds, their resumption and their complements
 # receive what they always did; the record in saidas/, the screen and the checks have the whole result in every round.
@@ -150,6 +156,21 @@ def sem_papel_suporte(achado_id, vinculos) -> str:
         return ''
     return (f'{achado_id} só tem evidências de contradição ou contexto' if vinculos
             else f'{achado_id} não tem evidência vinculada')
+
+
+def campos_nao_autorizados(campos, aceitos) -> str:
+    """The refusal of the top-level ``campos`` a stage does not take. The names in the shape of a field (NOME_DE_CAMPO)
+    are said, the first MAXIMO_NOMES_RECUSADOS in order; any other (long, or with digits, capitals, accents, spaces or
+    line breaks) and any beyond those is only counted, and then the fields the stage takes (``aceitos``) are listed."""
+    nomes = sorted(c for c in campos if NOME_DE_CAMPO.fullmatch(c))[:MAXIMO_NOMES_RECUSADOS]
+    frase = 'Campos não autorizados na entrega estruturada: ' + ', '.join(nomes)
+    outros = len(campos) - len(nomes)
+    if not outros:
+        return frase  # as before (the ruler's com_recusa measures this one, with the name outro)
+    lista = sorted(aceitos)
+    leva = lista[0] if len(lista) == 1 else f'{", ".join(lista[:-1])} e {lista[-1]}'
+    return (frase + (' e mais ' if nomes else '') + f'{outros} campo{"s" if outros > 1 else ""}; nesta etapa, a entrega '
+            f'leva só {leva}.')
 
 
 def texto(value, label):
@@ -858,7 +879,7 @@ class Fluxo:
                            | ({'decisao_colegiada'} if r12 else set())
                            | ({'sem_candidatos'} if sugestoes_quadros.pedidos(self.instrucoes) else set())}[stage]
                 if payload.keys() - allowed:
-                    raise ValueError('Campos não autorizados na entrega estruturada: ' + ', '.join(sorted(payload.keys() - allowed)))
+                    raise ValueError(campos_nao_autorizados(payload.keys() - allowed, allowed))
                 if 'decisao_colegiada' in payload and payload['decisao_colegiada'] not in DECISOES_COLEGIADAS:
                     raise ValueError('decisao_colegiada: use ha, nao_ha ou nao_se_aplica.')
                 if stage == 'sintese' and r12 and 'decisao_colegiada' not in payload:

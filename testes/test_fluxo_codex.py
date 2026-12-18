@@ -366,6 +366,53 @@ class FluxoAutomaticoTest(unittest.TestCase):
         self.assertEqual(catalogo(self.root, 'alpha', 'R001')['revisoes'], ['r1_busca'])
         self.manager.cancelar(self.identifier); self.terminal()
 
+    def test_campo_nao_autorizado_diz_o_nome_util_e_nunca_a_chave_longa(self):
+        """V1 of the Coruja on 1e79e965 (Maestro, 18/12/2026): the refusal of the fields a stage does not take joined the
+        top-level keys the model wrote, and a long one went whole to the state and the second attempt's request (and cut,
+        to the model, the warning and the log). A name in the shape of a field is still said, as evidencias_adicionais at
+        the top of the review in the real campaign; any other is only counted, with the fields the stage takes."""
+        self.through('busca'); self.wait_stage('geracao_inicial')
+        geracao = json.loads(entrega('geracao_inicial', self.tool, self.refs))
+        longa = 'VALOR-DO-MODELO ' + 'trecho do documento\n' * 1000
+        with self.assertRaises(ValueError) as recusa:
+            self.tool({'acao': 'guardar', 'etapa': 'geracao_inicial', 'texto': json.dumps(
+                {**geracao, longa: 1, 'evidencias_adicionais': [], 'Evidencias': [], 'nota_2': ''})})
+        texto = str(recusa.exception)
+        self.assertEqual(texto, 'Campos não autorizados na entrega estruturada: evidencias_adicionais e mais 3 campos; '
+                                'nesta etapa, a entrega leva só achados e texto.')
+        with self.assertLogs('vlado.conversas', 'WARNING') as registro:
+            self.end()
+            self.wait_stage('geracao_inicial', 2)
+        self.assertEqual(len([linha for linha in registro.output if 'falha da conversa' in linha and texto in linha]), 1)
+        self.assertFalse([linha for linha in registro.output if 'VALOR-DO-MODELO' in linha])
+        pedido = self.manager.rpc.calls[-1][1]['input'][0]['text']
+        self.assertIn('Corrija a falha anterior: ' + texto, pedido)
+        self.assertNotIn('VALOR-DO-MODELO', pedido)
+        estado = self.ctx['pipeline'].state_path.read_text(encoding='utf-8')
+        self.assertEqual(json.loads(estado)['ultima_falha'], texto)
+        self.assertNotIn('VALOR-DO-MODELO', estado)
+        # More names in the shape of a field than are said: the first ones in order, then how many more; and only one,
+        # with nothing else in the shape of a field.
+        varios = {f'campo_{letra}': 1 for letra in 'abcdefghij'}
+        with self.assertRaises(ValueError) as recusa:
+            self.tool({'acao': 'guardar', 'etapa': 'geracao_inicial', 'texto': json.dumps({**geracao, **varios})})
+        self.assertEqual(str(recusa.exception), 'Campos não autorizados na entrega estruturada: campo_a, campo_b, campo_c, '
+                         'campo_d, campo_e, campo_f, campo_g, campo_h e mais 2 campos; nesta etapa, a entrega leva só '
+                         'achados e texto.')
+        with self.assertRaises(ValueError) as recusa:
+            self.tool({'acao': 'guardar', 'etapa': 'geracao_inicial', 'texto': json.dumps({**geracao, longa: 1})})
+        self.assertEqual(str(recusa.exception), 'Campos não autorizados na entrega estruturada: 1 campo; nesta etapa, a '
+                                                'entrega leva só achados e texto.')
+        self.tool({'acao': 'guardar', 'etapa': 'geracao_inicial', 'texto': json.dumps(geracao)})
+        self.end()
+        # The review: evidencias_adicionais at the top, as in the real campaign, is still said by name, as before.
+        self.wait_stage('revisao')
+        raw = json.loads(entrega('revisao', self.tool, self.refs))
+        with self.assertRaises(ValueError) as recusa:
+            self.tool({'acao': 'guardar', 'etapa': 'revisao', 'texto': json.dumps({**raw, 'evidencias_adicionais': []})})
+        self.assertEqual(str(recusa.exception), 'Campos não autorizados na entrega estruturada: evidencias_adicionais')
+        self.manager.cancelar(self.identifier); self.terminal()
+
     def test_evidencia_adicional_preserva_relatorios_iniciais(self):
         self.through('geracao_inicial'); self.wait_stage('revisao')
         from registros_achados import carregar
