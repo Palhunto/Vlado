@@ -1190,9 +1190,12 @@ class Fila:
             return False
         if anterior in self._lotes:
             return True
-        if anterior not in self._terminais:  # not adopted yet: what its own state says
-            estado = _ler(self.pasta / anterior / 'estado.json')
-            if isinstance(estado, dict) and estado.get('estado') in PENDENTES:
+        if anterior not in self._terminais:
+            # Not adopted yet (a read that failed for a moment): what its own files say. Only one the queue can adopt is
+            # waited for, since the next sweep takes it or refuses it; one whose plan does not read is never adopted (the
+            # queue removes it at a start), and waiting for it would hold this file for ever.
+            pedido, estado = _ler(self.pasta / anterior / 'pedido.json'), _ler(self.pasta / anterior / 'estado.json')
+            if isinstance(pedido, dict) and isinstance(estado, dict) and estado.get('estado') in PENDENTES:
                 return True
         try:
             manifesto = _ler(dentro(self.root, f"casos/{reg['pedido']['caso']}/manifesto.json"))

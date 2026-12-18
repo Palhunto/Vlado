@@ -100,6 +100,24 @@ class RepetidoNaFilaTest(Base):
         self.assertEqual((r2['novos'], r2['duplicados'], r2['arquivos'][0]['estado']), (1, 0, 'cadastrado'))
         self.assertEqual(self.documento(r2['arquivos'][0]['documento_id'])['extracao_pdf']['estado'], 'extraido')
 
+    def test_mesa_que_reinicia_com_o_envio_anterior_ilegivel_nao_prende_o_repetido(self):
+        """The Mesa stops while the first upload is read; at the next start its plan no longer reads (disk damage):
+        the queue never adopts it, so the repeated file does not wait for it for ever: it is read and registered."""
+        conteudo = pdf(self.arquivos, 'relatorio.pdf', 1)
+        with self.bloqueado() as bloqueio:
+            primeiro = self.fila.receber('alpha', gravador(('relatorio.pdf', conteudo)), natureza='sinteticos')
+            self.assertTrue(bloqueio.dentro.wait(10))
+            segundo = self.fila.receber('alpha', gravador(('relatorio.pdf', conteudo)), natureza='sinteticos')
+            self.assertEqual(self.publico(segundo)['arquivos'][0]['repetido']['lote'], primeiro)
+            self.fila.encerrar(0)
+            bloqueio.soltar.set()
+            for linha in [t for t in threading.enumerate() if t.name in ('vlado_extracao', 'vlado_fila')]:
+                linha.join(30)
+        (fila_extracao.pasta_fila(self.root) / primeiro / 'pedido.json').write_bytes(b'{')  # no longer reads
+        r2 = self.nova_fila().aguardar(segundo, 60)
+        self.assertEqual((r2['novos'], r2['duplicados'], r2['arquivos'][0]['estado']), (1, 0, 'cadastrado'))
+        self.assertEqual(self.documento(r2['arquivos'][0]['documento_id'])['extracao_pdf']['estado'], 'extraido')
+
     def test_busca_que_falha_nao_recusa_o_envio_e_o_arquivo_e_lido_como_antes(self):
         conteudo = pdf(self.arquivos, 'relatorio.pdf', 1)
         principal, original = threading.current_thread(), fila_extracao.lotes
