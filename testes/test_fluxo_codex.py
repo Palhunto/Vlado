@@ -314,15 +314,20 @@ class FluxoAutomaticoTest(unittest.TestCase):
     SEM_PAPEL_SUPORTE = ('Revisão de A001: suporte sustentado ou parcial exige ao menos uma evidência com papel suporte '
                          'vinculada a A001, e A001 {tem}. Use suporte nao_sustentado com acao retirar ou pendencia, ou '
                          'anexe em evidencias_adicionais uma evidência com papel suporte, cujo trecho sustente a redação.{contexto}')
-    # R1 of the Agulha on e8c7f03c: with a passage as contexto, the first refusal already says it does not count again.
-    CONTEXTO_NAO_VALE = ' Um trecho já vinculado a A001 como contexto, ou um pedaço dele, não vale de novo como suporte.'
+    # R1 of the Agulha on e8c7f03c: with a passage as contexto, the first refusal already says it does not count again
+    # (the Maestro's sentence, with the limit of almost all of it).
+    CONTEXTO_NAO_VALE = (' Um trecho já vinculado a A001 como contexto (ou quase todo ele) não vale de novo como suporte; cite '
+                         'só a frase que sustenta.')
 
-    def ate_a_revisao(self, natureza, papeis):
-        """A001 generated with the fixture's evidence once for each papel (none: no evidence); the review's delivery."""
+    def ate_a_revisao(self, natureza, papeis, pagina=False):
+        """A001 generated with the fixture's evidence once for each papel (none: no evidence); the review's delivery.
+        With ``pagina``, the evidence's excerpt is the whole passage read, not its first line."""
         for etapa in ('inventario', 'plano', 'busca'):
             self.step(etapa)
         geracao = json.loads(entrega('geracao_inicial', self.tool, self.refs))
         evidencia = geracao['achados'][0]['evidencias'][0]
+        if pagina:
+            evidencia['trecho'] = self.refs['hit']['trecho']
         geracao['achados'][0].update(natureza=natureza, evidencias=[{**evidencia, 'papel': p} for p in papeis])
         self.step('geracao_inicial', geracao)
         self.wait_stage('revisao')
@@ -366,9 +371,9 @@ class FluxoAutomaticoTest(unittest.TestCase):
     # the check above (fluxo_codex.mesmo_trecho_como_contexto). Another passage of the same reading as suporte is
     # published (test_suporte_sem_evidencia_de_papel_suporte_e_recusado_antes_de_publicar).
     MESMO_TRECHO_NA_REVISAO = ('Revisão de A001: uma evidência adicional com papel suporte repete um trecho já vinculado a '
-                               'A001 como contexto, ou um pedaço dele. Suporte é o trecho que sustenta a redação; o que só '
-                               'situa fica só como contexto. Se nenhum trecho sustenta a redação, use suporte nao_sustentado '
-                               'com acao retirar ou pendencia.')
+                               'A001 como contexto (ou quase todo ele): cite só a frase que sustenta. Suporte é o trecho que '
+                               'sustenta a redação; o que só situa fica só como contexto. Se nenhum trecho sustenta a redação, '
+                               'use suporte nao_sustentado com acao retirar ou pendencia.')
 
     def test_trecho_de_contexto_anexado_de_novo_como_suporte_e_recusado(self):
         """R1 of the Agulha on e8c7f03c: the model that only got the role wrong heard the first refusal, attached the same
@@ -384,6 +389,22 @@ class FluxoAutomaticoTest(unittest.TestCase):
         self.assertEqual(catalogo(self.root, 'alpha', 'R001')['revisoes'], ['r1_busca'])
         self.manager.cancelar(self.identifier); self.terminal()
 
+    def test_frase_que_sustenta_dentro_da_pagina_de_contexto_passa(self):
+        """The Maestro's decision on 7c68fb68: the passage read whole as contexto, and one of its lines as support, passes;
+        the whole passage less one character does not."""
+        evidencia, raw = self.ate_a_revisao('declaracao_documental', ('contexto',), pagina=True)
+        pagina, linha = evidencia['trecho'], evidencia['trecho'].splitlines()[1]
+        self.assertLess(100 * len(' '.join(linha.split())), 80 * len(' '.join(pagina.split())))
+        apoio = {**evidencia, 'papel': 'suporte', 'justificativa': 'A linha sustenta a redação.'}
+        raw['revisoes'][0].update(suporte='sustentado', evidencias_adicionais=[{**apoio, 'trecho': pagina[:-1]}])
+        self.assertEqual(self.recusa(raw), self.MESMO_TRECHO_NA_REVISAO)
+        raw['revisoes'][0]['evidencias_adicionais'] = [{**apoio, 'trecho': linha}]
+        self.tool({'acao': 'guardar', 'etapa': 'revisao', 'texto': json.dumps(raw)})
+        self.end()
+        self.step('sintese')
+        self.terminal()
+        self.assertEqual(self.ctx['meta']['estado'], 'concluido', self.ctx['meta'].get('situacao'))
+
     def test_mesmo_trecho_como_contexto_e_suporte_na_geracao_e_recusado(self):
         for etapa in ('inventario', 'plano', 'busca'):
             self.step(etapa)
@@ -396,9 +417,9 @@ class FluxoAutomaticoTest(unittest.TestCase):
                 with self.assertRaises(ValueError) as recusa:
                     self.tool({'acao': 'guardar', 'etapa': 'geracao_inicial', 'texto': json.dumps(geracao)})
                 self.assertEqual(str(recusa.exception), (
-                    'A001 (item 1 de achados): o trecho de uma evidência de suporte é o de uma evidência de contexto, ou um '
-                    'pedaço dele. Suporte é o trecho que sustenta a redação; o que só situa fica só como contexto. Se nenhum '
-                    'trecho sustenta a redação, a natureza é pendencia.'))
+                    'A001 (item 1 de achados): o trecho de uma evidência de suporte é o de uma evidência de contexto (ou quase '
+                    'todo ele): cite só a frase que sustenta. Suporte é o trecho que sustenta a redação; o que só situa fica só '
+                    'como contexto. Se nenhum trecho sustenta a redação, a natureza é pendencia.'))
         self.assertEqual(catalogo(self.root, 'alpha', 'R001')['revisoes'], [])
         self.manager.cancelar(self.identifier); self.terminal()
 

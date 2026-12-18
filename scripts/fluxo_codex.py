@@ -218,14 +218,21 @@ def sem_papel_suporte(achado_id, vinculos) -> str:
             else f'{achado_id} não tem evidência vinculada')
 
 
+# The Maestro's decision on 7c68fb68 (18/12/2026): a support excerpt inside the context's is refused only when it covers
+# at least this share of it, in characters with the spaces normalized. The sentence that sustains, inside a whole page
+# linked as context, passes; the same passage less one character does not.
+QUASE_TODO_O_CONTEXTO = 80  # por cento
+
+
 def mesmo_trecho_como_contexto(data, claim_id, version, ref_map, novas) -> bool:
     """R2 of the Agulha on the prevention (18/12/2026): whether an evidence of ``novas`` (attached now) with papel suporte
-    has the passage of one linked to the same version of the finding as contexto, or a piece of it: the same reference
-    read and an excerpt inside the context's, spaces aside (R1 of the Agulha on e8c7f03c: one character less passed), or
-    the same region of an image. The model attached the passage that only situates the finding again, as support, and
-    the support check took it. In the generation every evidence is new, so the same passage with both roles is refused in
-    either order; in the review, a support passage already linked and attached again as context adds nothing and passes.
-    A support excerpt that goes beyond the context's (holds it and more) is another passage and passes."""
+    has the passage of one linked to the same version of the finding as contexto, or almost all of it: the same reference
+    read and an excerpt inside the context's covering QUASE_TODO_O_CONTEXTO of it or more, spaces aside (R1 of the Agulha
+    on e8c7f03c: one character less passed), or the same region of an image. The model attached the passage that only
+    situates the finding again, as support, and the support check took it. In the generation every evidence is new, so
+    the same passage with both roles is refused in either order; in the review, a support passage already linked and
+    attached again as context adds nothing and passes. A smaller excerpt inside the context's (the sentence that sustains,
+    in a page linked as context), one that goes beyond it and one that only crosses it are other passages and pass."""
     evidencias = {e['id']: e for e in data['evidencias']}
     contextos, suportes = [], []
     for v in data['vinculos']:
@@ -237,8 +244,9 @@ def mesmo_trecho_como_contexto(data, claim_id, version, ref_map, novas) -> bool:
                 contextos.append(item)
             elif v['papel'] == 'suporte' and v['evidencia_id'] in novas:
                 suportes.append(item)
-    return any(ref is not None and ref == ref_c and ((trecho and trecho in trecho_c) or
-                                                     (not trecho and descricao and descricao == descricao_c))
+    return any(ref is not None and ref == ref_c and (
+                   (trecho and trecho in trecho_c and 100 * len(trecho) >= QUASE_TODO_O_CONTEXTO * len(trecho_c))
+                   or (not trecho and descricao and descricao == descricao_c))
                for ref, trecho, descricao in suportes for ref_c, trecho_c, descricao_c in contextos)
 
 
@@ -246,8 +254,8 @@ def contexto_nao_vale(achado_id, vinculos) -> str:
     """R1 of the Agulha on e8c7f03c: the refusal of the support without papel suporte says, when the finding has a passage
     as contexto, that it does not count again as support. The model that had only got the role wrong attached the same
     passage and heard a second refusal in a row (mesmo_trecho_como_contexto)."""
-    return (f' Um trecho já vinculado a {achado_id} como contexto, ou um pedaço dele, não vale de novo como suporte.'
-            if any(v['papel'] == 'contexto' for v in vinculos) else '')
+    return (f' Um trecho já vinculado a {achado_id} como contexto (ou quase todo ele) não vale de novo como suporte; cite '
+            'só a frase que sustenta.' if any(v['papel'] == 'contexto' for v in vinculos) else '')
 
 
 def campo_de_evidencia(nome) -> bool:
@@ -661,12 +669,13 @@ class Fluxo:
         if mesmo_trecho_como_contexto(data, claim_id, version, ref_map, {e['id'] for e in added}):
             if revisao:
                 raise ValueError(f'Revisão de {claim_id}: uma evidência adicional com papel suporte repete um trecho já '
-                                 f'vinculado a {claim_id} como contexto, ou um pedaço dele. Suporte é o trecho que sustenta a '
-                                 'redação; o que só situa fica só como contexto. Se nenhum trecho sustenta a redação, use '
-                                 'suporte nao_sustentado com acao retirar ou pendencia.')
+                                 f'vinculado a {claim_id} como contexto (ou quase todo ele): cite só a frase que sustenta. '
+                                 'Suporte é o trecho que sustenta a redação; o que só situa fica só como contexto. Se nenhum '
+                                 'trecho sustenta a redação, use suporte nao_sustentado com acao retirar ou pendencia.')
             raise ValueError(f'{claim_id} (item {int(claim_id[1:])} de achados): o trecho de uma evidência de suporte é o de '
-                             'uma evidência de contexto, ou um pedaço dele. Suporte é o trecho que sustenta a redação; o que '
-                             'só situa fica só como contexto. Se nenhum trecho sustenta a redação, a natureza é pendencia.')
+                             'uma evidência de contexto (ou quase todo ele): cite só a frase que sustenta. Suporte é o trecho '
+                             'que sustenta a redação; o que só situa fica só como contexto. Se nenhum trecho sustenta a '
+                             'redação, a natureza é pendencia.')
         return added
 
     def recortar_trechos(self, data):
