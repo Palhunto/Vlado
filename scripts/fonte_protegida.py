@@ -19,6 +19,18 @@ import threading
 from comum import dentro, ler_json
 
 ROTULO = 'Documento de fonte protegida {}'
+# A received name written inside a line of system text (the round's receipt, recibo_da_rodada): no line break or control
+# character (it would open a line of its own), and no « » (it would close its own quotes and write outside them as if it
+# were the system: B1 of the Coruja on 3869d07a). ‹ › stand for the guillemets.
+_QUEBRAS = re.compile(r'[\x00-\x1f\x7f\x85\u2028\u2029]+')
+_ASPAS = str.maketrans({'«': '‹', '»': '›'})
+HASH_OMITIDO = 'hash omitido'
+_HASH = re.compile(r'[0-9a-f]{64}')
+
+
+def nome_em_linha(valor) -> str:
+    """``valor`` as it is written inside a line of system text: '' when it is not a name."""
+    return _QUEBRAS.sub(' ', valor).translate(_ASPAS).strip() if isinstance(valor, str) else ''
 CAMPOS_DE_NOME = ('nome_documento', 'nome_recebido', 'nome')
 
 
@@ -254,7 +266,40 @@ def _pares(root, case, ids) -> list[tuple[str, str]]:
         nome = doc.get('nome_recebido')
         if isinstance(nome, str) and nome:
             pares.append((nome, rotulo(doc['id'])))
+    # Each name also as a line of system text writes it (nome_em_linha): the receipt of a round frozen before the document
+    # became protected has the name in that form (B2 of the Coruja on 3869d07a).
+    pares += [(nome_em_linha(velho), novo) for velho, novo in pares if nome_em_linha(velho) not in ('', velho)]
     return sorted(set(pares), key=lambda p: -len(p[0]))
+
+
+def _hashes(root, case, ids) -> tuple:
+    """The SHA-256 of each protected document of ``case``."""
+    try:
+        import caderno
+        origem, _ = caderno.contexto(root, case)
+        documentos = origem['manifesto']['documentos']
+    except (ValueError, OSError, KeyError, TypeError):
+        return ()
+    return tuple(sorted({d['sha256'] for d in documentos if d.get('id') in ids and isinstance(d.get('sha256'), str)
+                         and _HASH.fullmatch(d['sha256'])}))
+
+
+def _trocar_hashes(valor, hashes):
+    """A protected document's SHA-256 written inside a text (the round's receipt: «(SHA-256 …)») becomes «hash omitido». A string
+    that is the hash and nothing else stays: it is a field that identifies the file to the machinery (original_sha256), as before."""
+    if isinstance(valor, str):
+        if valor not in hashes:
+            for h in hashes:
+                if h in valor:
+                    valor = valor.replace(h, HASH_OMITIDO)
+        return valor
+    if isinstance(valor, dict):
+        return {k: _trocar_hashes(v, hashes) for k, v in valor.items()}
+    if isinstance(valor, list):
+        return [_trocar_hashes(v, hashes) for v in valor]
+    if isinstance(valor, tuple):
+        return tuple(_trocar_hashes(v, hashes) for v in valor)
+    return valor
 
 
 def _trocar(valor, pares):
@@ -277,12 +322,17 @@ class Trocador:
     da apuração inteira, PROD-08, sob a trava de leitura do cadastro, em que as origens não mudam). Mesma regra e mesmo resultado que ``ocultar`` a
     cada valor. ``protegidos``: o conjunto lido, o mesmo que decide o que fica de fora; ``protegidos_do_caso``: o conjunto já lido por quem chama."""
 
+    hashes = ()  # a Trocador built without __init__ (tests) swaps names only
+
     def __init__(self, root, case, protegidos_do_caso=None):
         self.protegidos = frozenset(protegidos(root, case) if protegidos_do_caso is None else protegidos_do_caso)
         self.pares = tuple(_pares(root, case, self.protegidos)) if self.protegidos else ()
+        # The hash of a protected document written inside a text (_trocar_hashes): in ocultar (B2 of the Coruja on 3869d07a) and in
+        # the whole investigation's export (Maestro, 18/12), never in a field that is the hash and nothing else.
+        self.hashes = _hashes(root, case, self.protegidos) if self.protegidos else ()
 
     def __call__(self, valor):
-        return _trocar(valor, self.pares) if self.protegidos else valor
+        return _trocar_hashes(_trocar(valor, self.pares), self.hashes) if self.protegidos else valor
 
     def restou(self, texto: str) -> bool:
         """Se ``texto`` ainda traz um nome que a troca esconde: o que ela não alcança (a chave de um dicionário, por exemplo). O rótulo que já

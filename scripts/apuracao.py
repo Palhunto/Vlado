@@ -280,6 +280,20 @@ def executar(root, operation, data, conta=None):
 
 
 def original(root, data):
+    """The path of the original of a note's source (the frozen file, as the round kept it)."""
+    return _original(root, data)[0]
+
+
+def conteudo_do_original(root, data):
+    """(path, the bytes the route sends): the round's receipt goes swept (``recibo_da_rodada.para_entregar``), as in the other routes
+    of the original (B2 of the Coruja on 15e9dc59: a note whose source is a passage of the receipt sent the old receipt raw, with
+    the name, the copy's name and the hash of a document protected afterwards). Any other document goes as it is."""
+    import recibo_da_rodada  # deferred, as in rotas_downloads
+    path, case, doc = _original(root, data)
+    return path, recibo_da_rodada.para_entregar(root, case, doc.get('documento_id'), path.read_bytes())
+
+
+def _original(root, data):
     state = listar(root, data.get('caso'))
     note = _nota(state, data.get('nota_id'))
     source = next((s for s in note['fontes'] if s['id'] == data.get('fonte_id')), None)
@@ -293,4 +307,4 @@ def original(root, data):
     path = dentro(caminho_rodada(root, state['caso'], source['rodada']), doc['original'])
     if sha256(path) != doc['original_sha256']:
         raise ValueError('Hash da fonte divergente; a nota foi preservada.')
-    return path
+    return path, state['caso'], doc

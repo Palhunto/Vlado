@@ -30,8 +30,8 @@ from fontes_web import documentos_e_capturas
 import extrair_csv
 import registros_achados
 import tetos_extracao
-from indice_sqlite import (_entradas, construir_snapshot, cobertura, ler_passagem, passagens_das_unidades, pesquisar,
-                           registro_da_consulta)
+from indice_sqlite import (LINHAS_DO_RECIBO, _entradas, construir_snapshot, cobertura, ler_passagem, passagens_das_unidades,
+                           pesquisar, registro_da_consulta)
 import mapa_paginas
 import nova_rodada
 import travas_conversa
@@ -44,6 +44,7 @@ import continuidade
 import caderno
 import diligencias
 import fonte_protegida
+import recibo_da_rodada
 import limites
 
 ACTIVE = {'preparando', 'executando', 'cancelando', 'publicando'}
@@ -1522,12 +1523,15 @@ class Conversas:
             bundle = revisao_humana.selecionar(self.root, case, run, data.get('revisao'),
                                                data.get('geracao_achados'), data.get('selecoes'))
             manifest, _ = _entradas(dentro(self.root, f'execucoes/{case}/{run}'), case, run)
-            documents = {d['id']: d for d in manifest['documentos']}
+            # Every source an evidence can cite: documents, web captures and the round's cadastro receipt. The documents'
+            # list alone, indexed with [], broke on the evidence of a web capture, and would on the receipt's.
+            documents = {d['id']: d for d in documentos_e_capturas(manifest)}
             protegidos = fonte_protegida.protegidos(self.root, case)
             for item in bundle['observacoes']:
                 for evidence in item['fontes']:
                     evidence['nome_documento'] = fonte_protegida.nome_publico(
-                        self.root, case, evidence['documento_id'], documents[evidence['documento_id']].get('nome_recebido'), protegidos_do_caso=protegidos)
+                        self.root, case, evidence['documento_id'], (documents.get(evidence['documento_id']) or {}).get('nome_recebido'),
+                        protegidos_do_caso=protegidos)
             owners = [m for m in self.listar(case)['conversas'] if run in m.get('rodadas', [])]
             if len(owners) > 1:
                 raise ValueError('Rodada vinculada a mais de uma conversa; verifique os registros.')
@@ -1909,8 +1913,9 @@ class Conversas:
                 with preparar_pasta_rodada(destination) as run:
                     shutil.copytree(source / 'entradas', run / 'entradas')
                     frozen = [x for x in ler_json(source / 'snapshot.json') if x['arquivo'].startswith('entradas/')]
-                    # P56: the older round may carry a protected document's received name; this copy does not.
-                    nova_rodada.ocultar_protegidos(self.root, case, run, frozen, f'casos/{case}/manifesto.json')
+                    # P56: the older round may carry a protected document's received name; this copy does not. The
+                    # cadastro receipt is written again from what P56 left (an older round may have none).
+                    nova_rodada.preparar_entradas(self.root, case, run, frozen, f'casos/{case}/manifesto.json')
                     (run / '00_pergunta_original.md').write_text(question, encoding='utf-8')
                     frozen.append({'arquivo': '00_pergunta_original.md', 'sha256': sha256(run / '00_pergunta_original.md')})
                     escrever_json(run / 'snapshot.json', frozen, exclusivo=True)
@@ -3344,6 +3349,8 @@ class Conversas:
                 result = {'localizador': locator, 'aviso': excerpt}
             ref = hashlib.sha256(f'{case}/{round_id}/{document["id"]}/{action}/{locator}/{document["sha256"]}'.encode()).hexdigest()
             result.update(referencia=ref, documento_id=document['id'], sha256=document['sha256'])
+            if document.get('tipo_fonte') == 'registro_do_sistema':  # the round's cadastro receipt, as a search marks it
+                result['linhas_referem_se_a'] = LINHAS_DO_RECIBO
             self._reference(identifier, run, {'referencia': ref, 'documento_id': document['id'], 'caso_id': case,
                     'rodada': round_id, 'geracao': 'v1', 'original': 'entradas/' + document['arquivo'],
                     'original_sha256': document['sha256'], 'localizador': locator,
@@ -3425,6 +3432,10 @@ class Conversas:
             self._event(identifier, 'fonte', hit)
 
     def fonte(self, identifier, reference, dono=None, casos=None):
+        return self._fonte(identifier, reference, dono, casos)[0]
+
+    def _fonte(self, identifier, reference, dono, casos):
+        """(path, the event's hit) of a reference read in this conversation."""
         self._conferir_dono(identifier, dono, casos)
         if not isinstance(reference, str) or not re.fullmatch(r'[a-f0-9]{64}', reference):
             raise ValueError('Referência inválida.')
@@ -3437,7 +3448,14 @@ class Conversas:
         path = dentro(run, hit['original'])
         if sha256(path) != hit['original_sha256']:
             raise ValueError('Hash do original divergente.')
-        return path
+        return path, hit
+
+    def conteudo_da_fonte(self, identifier, reference, dono=None, casos=None) -> tuple:
+        """(path, the bytes the original route sends): the file of ``fonte``; the round's receipt (a system record, not a document of
+        the case) swept by fonte_protegida.ocultar first (B2 of the Coruja on 3869d07a): a document that became a protected
+        source after the round froze leaves no name, copy name or hash through it."""
+        path, hit = self._fonte(identifier, reference, dono, casos)
+        return path, recibo_da_rodada.para_entregar(self.root, hit['caso_id'], hit.get('documento_id'), path.read_bytes())
 
     def close(self, prazo=None):
         """Stop every execution and wait for their threads: up to 5 s each, or ``prazo`` in total."""

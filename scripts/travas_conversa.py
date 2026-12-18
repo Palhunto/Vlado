@@ -98,7 +98,8 @@ class MarcasIlegiveis(ValueError):
 
 
 def origem_do_resultado(resultado) -> str:
-    """De onde vem o conteúdo de uma resposta da ferramenta: documentos e páginas, ou captura web e domínio."""
+    """De onde vem o conteúdo de uma resposta da ferramenta: documentos e páginas, captura web e domínio, ou o recibo do
+    cadastro da rodada (registro do sistema, não documento do caso: recibo_da_rodada)."""
     pedacos = []
     itens = resultado.get('resultados') if isinstance(resultado, dict) and isinstance(resultado.get('resultados'), list) else [resultado]
     for item in itens:
@@ -111,7 +112,10 @@ def origem_do_resultado(resultado) -> str:
         localizador = item.get('localizador') if isinstance(item.get('localizador'), dict) else {}
         pagina = item.get('pagina_pdf') or passagem.get('pagina_pdf') or localizador.get('pagina_pdf')
         dominio = item.get('dominio') or item.get('url_final')
+        # The index marks the receipt's lines (indice_sqlite.LINHAS_DO_RECIBO) only for the receipt the freezing wrote.
+        recibo = str(item.get('linhas_referem_se_a') or passagem.get('linhas_referem_se_a') or '').startswith('registro do sistema')
         rotulo = f'captura web {documento}' + (f' ({dominio})' if dominio else '') if str(documento).startswith('W') else \
+            f'registro do sistema {documento} (recibo do cadastro), não documento do caso' if recibo else \
             f'documento {documento}' + (f', p. {pagina}' if pagina else '')
         if rotulo not in pedacos:
             pedacos.append(rotulo)

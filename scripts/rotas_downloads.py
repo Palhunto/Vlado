@@ -33,6 +33,7 @@ import caderno
 import diligencias
 import dossies
 import fonte_protegida
+import recibo_da_rodada
 import exportar_apuracao
 import exportar_caso
 import rotas_dossie
@@ -78,13 +79,14 @@ class RotasDownloads:
         elif operation in ORIGINAIS:
             with self.server.cadastro_lock:
                 if operation == 'apuracao-original':
-                    path = apuracao.original(self.server.root, data)
-                elif operation == 'diligencias-original':
-                    path = diligencias.original_resposta(self.server.root, data)
+                    path, content = apuracao.conteudo_do_original(self.server.root, data)
                 else:
-                    path = (caderno.original_registro(self.server.root, data) if data.get('registro_id')
-                            else caderno.original_documento(self.server.root, data))
-                content = path.read_bytes()
+                    if operation == 'diligencias-original':
+                        path = diligencias.original_resposta(self.server.root, data)
+                    else:
+                        path = (caderno.original_registro(self.server.root, data) if data.get('registro_id')
+                                else caderno.original_documento(self.server.root, data))
+                    content = path.read_bytes()
             self._send(200, content, 'application/octet-stream',
                        {'Content-Disposition': f'attachment; filename="original{path.suffix}"'})
         elif operation in rotas_dossie.BAIXAR:
@@ -119,7 +121,10 @@ class RotasDownloads:
         """Bytes of the original of a validated passage; the caller still holds the cadastro lock."""
         # Resolve only the original returned by a validated passage, never a client path.
         run = caminho_rodada(self.server.root, data['caso'], data['rodada'])
-        return dentro(run, result['evidencia' if operation == 'achados-original' else 'passagem']['original']).read_bytes()
+        fonte = result['evidencia' if operation == 'achados-original' else 'passagem']
+        # the round's receipt goes swept, as by the conversation's route (B2 of the Coruja on 3869d07a)
+        return recibo_da_rodada.para_entregar(self.server.root, data['caso'], fonte.get('documento_id'),
+                                              dentro(run, fonte['original']).read_bytes())
 
     def _enviar_original(self, operation, data, content, principal):
         """Send bytes read by ``_ler_original``, outside the cadastro lock."""
