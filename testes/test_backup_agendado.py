@@ -64,6 +64,10 @@ def rclone_falso(remoto: Path, falhas: dict | None = None):
     return executar
 
 
+DE_FORA = {'VLADO_AMBIENTE'}
+PREFIXOS_DE_FORA = ('VLADO_BACKUP_', 'VLADO_VIGIA_')
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -84,6 +88,12 @@ class Base(unittest.TestCase):
         self.ferramentas.mkdir()
         (self.ferramentas / 'age_falso.py').write_text(AGE_FALSO, encoding='utf-8')
         self.addCleanup(patch.stopall)
+        # Hermetic: nothing backup.py reads from the environment comes from the machine running the suite (in the
+        # image VLADO_AMBIENTE is set, the backup records it and the restore into 'homologacao' refused it). A test
+        # that needs one of these variables sets it itself.
+        patch.dict(os.environ).start()
+        for nome in [n for n in os.environ if n in DE_FORA or n.startswith(PREFIXOS_DE_FORA)]:
+            del os.environ[nome]
 
         def age(argumentos, **opcoes):
             return subprocess.Popen([sys.executable, str(self.ferramentas / 'age_falso.py'), *argumentos], **opcoes)
@@ -962,6 +972,26 @@ class ComposeDoBackupTest(unittest.TestCase):
             pular_ou_falhar(self, 'VLADO_EXIGIR_GIT', f'git grep falhou aqui (código {saida.returncode}; ex.: cópia por git archive, sem repositório)')
         arquivos = [a for a in saida.stdout.split() if a != 'testes/test_backup_agendado.py']
         self.assertEqual(arquivos, [], 'chave privada do age em arquivo versionado')
+
+
+class AmbienteDeForaTest(unittest.TestCase):
+    """As variáveis de quem roda a suíte (na imagem, VLADO_AMBIENTE=demonstracao) não mudam nenhum teste do Base."""
+
+    def test_as_variaveis_de_fora_nao_mudam_o_resultado(self):
+        hostil = {'VLADO_AMBIENTE': 'demonstracao', 'VLADO_BACKUP_DESTINO': '/nao/existe',
+                  'VLADO_BACKUP_TRABALHO': '/nao/existe', 'VLADO_BACKUP_STDIN_MAX_GB': '0.0000001',
+                  'VLADO_BACKUP_MARCADOR_IDADE_MAX_S': '0', 'VLADO_BACKUP_HORARIO_UTC': '99:99',
+                  'VLADO_BACKUP_INCLUIR_SEGREDOS': '1', 'VLADO_VIGIA_URL': 'http://127.0.0.1:9/saude'}
+        self.assertTrue(all(n in DE_FORA or n.startswith(PREFIXOS_DE_FORA) for n in hostil))
+        classes = [c for c in globals().values() if isinstance(c, type) and issubclass(c, Base) and c is not Base]
+        suite = unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromTestCase(c) for c in classes)
+        resultado = unittest.TestResult()
+        with patch.dict(os.environ, hostil):
+            suite.run(resultado)
+            self.assertEqual(os.environ['VLADO_AMBIENTE'], 'demonstracao', 'o Base devolve o ambiente de fora')
+        self.assertGreater(resultado.testsRun, 50)
+        self.assertEqual([t.id() for t, _ in resultado.errors + resultado.failures], [],
+                         '\n'.join(traco for _, traco in resultado.errors + resultado.failures)[:4000])
 
 
 if __name__ == '__main__':
