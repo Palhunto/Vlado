@@ -314,6 +314,18 @@ class CamposDaEvidenciaTest(unittest.TestCase):
         self.assertTrue(self.geracao_de([self.achado([self.completa()], natureza='outra', redacao='')]).startswith(
             'O achado A001 (item 1 de achados): o campo redacao está vazio.'))
 
+    def test_achado_que_nao_e_objeto_e_recusado_pelo_item(self):
+        # The Maestro's decision of 19/12/2026: an item of achados that is not an object gave the model the text of an
+        # AttributeError. Its item, every one at once, before anything else; never the value (P56).
+        formato = 'cada achado é um objeto com subquestao, redacao, natureza, limitacoes e evidencias.'
+        self.assertEqual(self.geracao_de(['Achado em frase solta.']), f'Item 1 de achados: {formato}')
+        recusa = self.geracao_de([self.achado([self.visual()]), 7, ['Achado em lista.'], None,
+                                  self.achado([self.completa(referencia=NAO_LIDA)], redacao='')])
+        self.assertEqual(recusa, f'Itens 2, 3 e 4 de achados: {formato}')  # before the reading and the fields
+        self.assertNotRegex(recusa, r'attribute|Achado em|\btexto\b')
+        self.assertEqual(self.geracao_de([1] * 25),
+                         'Itens ' + ', '.join(map(str, range(1, 21))) + f' e mais 5 de achados: {formato}')
+
     def test_os_campos_da_revisao_e_da_correcao_vao_na_mesma_recusa_antes_das_evidencias_do_item(self):
         # The Maestro's decision (b): the review item's motivo and limitacoes, and with acao corrigir its correction's
         # redacao, limitacoes and motivo, named by the item; never «Motivo da correção: informe texto».

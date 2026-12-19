@@ -387,8 +387,21 @@ CAMPOS_A_PREENCHER = ('Campos a preencher em {n} pontos desta entrega; nada foi 
 E_MAIS_CAMPOS = 'E mais {resto} ponto(s) com campos a preencher.'
 
 
-def e_lista(nomes):
+def e_lista(nomes, limite=None):
+    """``nomes`` as a sentence lists them («a, b e c»); past ``limite``, the first ones and the rest counted («a, b e
+    mais 3»), for a list as long as the model's delivery."""
+    if limite is not None and len(nomes) > limite:
+        return f'{", ".join(nomes[:limite])} e mais {len(nomes) - limite}'
     return nomes[0] if len(nomes) == 1 else f'{", ".join(nomes[:-1])} e {nomes[-1]}'
+
+
+def itens_que_nao_sao_objetos(lista, nome, formato):
+    """The refusal of the items of ``lista`` (the delivery's list ``nome``) that are not objects, or None: their
+    positions, every one at once, and ``formato``, what each item is; never a value (P56)."""
+    numeros = [str(numero) for numero, item in enumerate(lista, 1) if not isinstance(item, dict)]
+    if numeros:
+        return f'{"Item" if len(numeros) == 1 else "Itens"} {e_lista(numeros, LIMITE_NA_RECUSA)} de {nome}: {formato}.'
+    return None
 
 
 def sem_texto(value):
@@ -1124,13 +1137,20 @@ class Fluxo:
         candidates = payload.get('achados')
         if not isinstance(candidates, list):
             raise ValueError('A geração inicial exige a lista achados, mesmo quando vazia.')
+        # The Maestro's decision of 19/12/2026: an item of achados that is not an object reached value.get, and the model
+        # read the text of an AttributeError («'str' object has no attribute 'get'»), as the review's items did before the
+        # R1 of the Coruja on 1c0b6b4b. Refused by its item, before anything reads it.
+        recusa = itens_que_nao_sao_objetos(candidates, 'achados', 'cada achado é um objeto com subquestao, redacao, '
+                                                                  'natureza, limitacoes e evidencias')
+        if recusa:
+            raise ValueError(recusa)
         data = {'esquema': 1, 'caso_id': self.meta['caso'], 'rodada': self.meta['rodada'],
             'snapshot_sha256': sha256(self.run / 'snapshot.json'), 'revisao': 'r1_busca', 'anterior': None,
             'achados': [], 'evidencias': [], 'vinculos': [], 'revisoes_assistidas': [], 'destinos': [],
             'conferencias_humanas': [], 'verificacao_externa': {'estado': 'nao_realizada', 'relato': None,
                 'limitacao': 'Corpus fechado; sem verificação externa.'}, 'procedencia': [], 'artefatos': []}
         ref_map, self.origens = {}, {}
-        achados = [(f'A{number:03}', value) for number, value in enumerate(candidates, 1) if isinstance(value, dict)]
+        achados = [(f'A{number:03}', value) for number, value in enumerate(candidates, 1)]
         self.sem_leitura([(aid, value.get('evidencias')) for aid, value in achados])
         self.campos_vazios([(frase_dos_campos(f'O achado {aid} (item {int(aid[1:])} de achados)',
                                               [(campo, motivo_do_campo(value.get(campo))) for campo in CAMPOS_DO_ACHADO]),
