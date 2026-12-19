@@ -37,10 +37,6 @@ function mesaEmIngles() {
 // O que sobra de uma frase traduzida pela metade (letras e aspas do português; o inglês do dicionário usa “ ” e ’).
 const PORTUGUES = /[ãõçáàâéêíóôú«»]/i;
 
-// Quatro frases já estavam sem tradução em 7d5de84f, antes da «poda», e seguem: numa tela em inglês elas aparecem em português onde forem mostradas.
-// Ficam aqui à vista, e não escondidas: o teste reprova quando uma delas ganha tradução (tire do rol) e quando outra causa fica sem.
-const JA_SEM_TRADUCAO = ['cobranca', 'limite_painel', 'recusa', 'filtro'];
-
 test('a leitura de scripts/codex_apuracao.py acha todas as causas (sem isso o teste das traduções passaria vazio)', () => {
   const {declaradas, causas} = causasDoServidor();
   assert.ok(declaradas.length >= 20, `só ${declaradas.length} causas declaradas`);
@@ -48,7 +44,7 @@ test('a leitura de scripts/codex_apuracao.py acha todas as causas (sem isso o te
   for (const codigo of ['autenticacao', 'max_tokens', 'tempo_etapa']) assert.equal(typeof causas[codigo], 'string', `${codigo} sem a frase lida`);
 });
 
-test('toda frase de CAUSAS_ERRO tem tradução inteira no i18n_en.js, e só as quatro já conhecidas ficam sem', () => {
+test('toda frase de CAUSAS_ERRO tem tradução inteira no i18n_en.js', () => {
   const {causas} = causasDoServidor();
   const {I18N} = mesaEmIngles().janela;
   const sem = [];
@@ -57,10 +53,7 @@ test('toda frase de CAUSAS_ERRO tem tradução inteira no i18n_en.js, e só as q
     const ingles = I18N.t(frase);
     if (ingles === frase || PORTUGUES.test(ingles)) sem.push(codigo);
   }
-  const esperado = JA_SEM_TRADUCAO.filter(codigo => codigo in causas);
-  assert.deepEqual(sem.sort(), esperado.sort(),
-    `sem tradução inteira no i18n_en.js: ${sem.join(', ') || '(nenhuma)'}; esperado só o rol conhecido: ${esperado.join(', ')}. `
-    + 'Causa nova: ponha a frase, igual à do Python, em `textos`; uma do rol que já tem tradução: tire do JA_SEM_TRADUCAO.');
+  assert.deepEqual(sem, [], `causas sem tradução inteira no i18n_en.js: ${sem.join(', ')}. Ponha a frase, igual à do Python, como chave de \`textos\`.`);
 });
 
 // A causa «poda» (lancamento/poda-aviso, 32486a4d): a API parou a etapa porque o backend não tratou o aviso da poda; a conversa fica retomável. A frase é a
@@ -76,4 +69,49 @@ test('a causa «poda» aparece em inglês, no mesmo molde das outras, e cita o b
   // O botão da retomada: a frase manda usá-lo, então o nome entre aspas tem de ser o do botão.
   assert.ok(ingles.includes(`“${I18N.t('Tentar novamente')}”`), 'o nome do botão na frase difere do botão');
   assert.doesNotMatch(ingles, PORTUGUES);
+});
+
+// As quatro frases que estavam sem tradução em 7d5de84f, antes da «poda» (cobranca, limite_painel, recusa e filtro; decisão do Maestro, 19/12): o inglês de cada uma, e os nomes que ela cita conferidos contra o
+// inglês que a tela já tem, e não contra a memória de quem traduziu:
+//   - «a Mesa» é «Vlado»: a dica da mesma tela de cobrança, «Avise quem administra a Mesa; …», diz «Tell whoever administers Vlado; …» (o dicionário erros diz «the Mesa» na ia_cobranca; a tela é a que vale);
+//   - a metade da cobranca antes do «;» é, palavra por palavra, a da ia_cobranca (o mesmo aviso, em outra camada);
+//   - «recusou responder» e «as etapas concluídas estão guardadas na análise» são as da tela de recusa («declined to answer», «completed stages … saved in the analysis»), e como essa tela fala em «stage N of M»
+//     («Stopped at stage 4 of 6: the provider declined»), a etapa é «stage» nestas duas; as outras causas, da retomada («Resumed at step 3 of 6»), dizem «step».
+const QUATRO = {
+  cobranca: 'The AI provider account is out of credit or has reached its spending cap. Trying again will not help until billing is fixed on the provider’s account; tell whoever administers Vlado. '
+    + 'Work already completed was kept.',
+  limite_painel: 'The spending limit set in the AI provider’s panel was reached. Trying again will not help until whoever administers the provider’s account raises the limit in the panel or the month turns; '
+    + 'tell whoever administers Vlado. Work already completed was kept.',
+  recusa: 'The AI provider declined to answer at this stage. The question and the completed stages are saved in the analysis.',
+  filtro: 'The AI provider’s content filter stopped the answer at this stage. The question and the completed stages are saved in the analysis.',
+};
+
+test('as quatro frases que estavam sem tradução aparecem em inglês, com os nomes que a tela já usa', () => {
+  const {causas} = causasDoServidor();
+  const mesa = mesaEmIngles();
+  const {I18N, VLADO_I18N_EN: dicionario} = mesa.janela;
+  for (const [codigo, esperado] of Object.entries(QUATRO)) assert.equal(I18N.t(causas[codigo]), esperado, codigo);
+
+  // «a Mesa»: o mesmo nome da dica da tela de cobrança.
+  const dica = I18N.t('Avise quem administra a Mesa; o que já foi concluído foi preservado.');
+  assert.match(dica, /whoever administers Vlado/, 'a dica da tela de cobrança mudou o nome da Mesa: acertar as duas frases de cobrança');
+  for (const codigo of ['cobranca', 'limite_painel']) assert.match(I18N.t(causas[codigo]), /whoever administers Vlado/, codigo);
+
+  // A cobranca antes do «;» é a ia_cobranca, palavra por palavra.
+  const antesDoPontoEVirgula = dicionario.erros.ia_cobranca.split('; ')[0] + '; ';
+  assert.ok(I18N.t(causas.cobranca).startsWith(antesDoPontoEVirgula), 'a cobranca e a ia_cobranca divergem antes do «;»');
+
+  // recusa e filtro: o título e a frase da tela de recusa, e a mesma palavra para a etapa que a linha de custo dela.
+  const titulo = I18N.t('O provedor de IA recusou responder');
+  const guardada = I18N.t('A pergunta e as etapas concluídas estão guardadas na análise.');
+  assert.ok(I18N.t(causas.recusa).startsWith(titulo), 'a recusa não começa pelo título da tela de recusa');
+  for (const codigo of ['recusa', 'filtro']) {
+    const ingles = I18N.t(causas[codigo]);
+    assert.ok(ingles.endsWith(guardada), `${codigo}: a segunda frase difere da tela de recusa`);
+    assert.match(ingles, /at this stage/, codigo);
+    assert.doesNotMatch(ingles, /\bsteps?\b/, `${codigo}: a tela de recusa diz «stage», não «step»`);
+  }
+  assert.match(I18N.t('Parou na etapa {n} de {m}: o provedor recusou · {valor} até aqui'), /stage \{n\} of \{m\}/, 'a linha de custo da recusa deixou de dizer «stage»');
+  assert.match(I18N.t('Filtro de conteúdo do provedor'), /content filter/i);
+  assert.match(I18N.t(causas.filtro), /content filter/);
 });
