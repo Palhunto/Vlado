@@ -191,17 +191,32 @@ def _leitura_inteira(texto, idioma):
     return escolhidas
 
 
-def citaveis(textos, idioma=None, limite=CITAVEIS_POR_ACHADO, especie=None):
+def _citaveis_do_texto(texto, idioma, memoria=None):
+    """[(chave, escrito)] de cada valor citável de ``texto``, na ordem, como está escrito (com repetição). ``memoria``: o
+    dicionário de uma chamada de ``conferir``, por (texto, idioma); o texto é o mesmo, a leitura também."""
+    if memoria is not None and (texto, idioma) in memoria:
+        return memoria[(texto, idioma)]
+    lidos = []
+    for mark in _leitura_inteira(texto, idioma):
+        chave = _chave(mark, texto) if _citavel(mark) else None
+        if chave is not None:
+            lidos.append((chave, _escrito(mark, texto)))
+    if memoria is not None:
+        memoria[(texto, idioma)] = lidos
+    return lidos
+
+
+def citaveis(textos, idioma=None, limite=CITAVEIS_POR_ACHADO, especie=None, memoria=None):
     """[(chave, escrito)] dos valores de ``textos`` (a redação de um achado e os trechos das evidências dele) que o
     briefing pode citar, na ordem do texto, sem repetir a chave, até ``limite``, como estão escritos (_leitura_inteira).
-    ``especie`` ('data', 'pct' ou 'qtd') fica só com a espécie de uma chave."""
+    ``especie`` ('data', 'pct' ou 'qtd') fica só com a espécie de uma chave. ``memoria``: a de ``conferir`` (R2 da Tranca na
+    prevenção: a recusa 4b relia os mesmos textos a cada número fora, por papel, e triplicava o tempo da conferência)."""
     vistos = {}
     for texto in textos:
-        for mark in _leitura_inteira(texto or '', idioma):
-            chave = _chave(mark, texto) if _citavel(mark) else None
-            if chave is None or (especie and chave[0] != especie) or chave in vistos:
+        for chave, escrito in _citaveis_do_texto(texto or '', idioma, memoria):
+            if (especie and chave[0] != especie) or chave in vistos:
                 continue
-            vistos[chave] = _escrito(mark, texto)
+            vistos[chave] = escrito
             if len(vistos) == limite:
                 return list(vistos.items())
     return list(vistos.items())
@@ -360,13 +375,28 @@ def conferir(texto, data, evidence_refs, pergunta='', decisao_colegiada=None, id
     incluidos = (sorted(atuais.items()) if destinos is None else
                  sorted((d['achado_id'], d['versao']) for d in destinos if d.get('destino') == 'incluido'))
     chaves_do_achado = {}
+    # R2 da Tranca na prevenção (18/12/2026): a leitura de cada texto (redação, trecho) uma vez por conferência, por (texto,
+    # idioma). A recusa 4b relia os trechos dos achados citados a cada número fora, por papel: num briefing hostil com marca,
+    # 20 mil caracteres iam de 8,2 s a 25,5 s. As chaves de cada texto (_conhecidos) também: cada frase com marca lia de novo
+    # os trechos dos achados dela, e a forma plana de cada um (_plano) para o quantificador.
+    leituras, conhecidos_de, planos = {}, {}, {}
+
+    def plano_de(t):
+        if t not in planos:
+            planos[t] = _plano(t)
+        return planos[t]
+
+    def conhecidos(t):
+        if t not in conhecidos_de:
+            conhecidos_de[t] = _conhecidos(t, idioma)
+        return conhecidos_de[t]
 
     def chaves(chave, do_achado=False):
         """The keys of a finding: of its redação and all its passages; ``do_achado``, of the redação and the support
         passages only (R1 of the Agulha: a passage of contradição or contexto does not hold the finding's value)."""
         if (chave, do_achado) not in chaves_do_achado:
             textos = [versoes[chave]['redacao']] + trechos(chave, ('suporte',) if do_achado else None)
-            chaves_do_achado[(chave, do_achado)] = set().union(*(_conhecidos(t, idioma) for t in textos))
+            chaves_do_achado[(chave, do_achado)] = set().union(*(conhecidos(t) for t in textos))
         return chaves_do_achado[(chave, do_achado)]
 
     por_valor = {}
@@ -453,7 +483,7 @@ def conferir(texto, data, evidence_refs, pergunta='', decisao_colegiada=None, id
                 continue
             redacoes = [versoes[k]['redacao'] for k in achados]
             conhecidas_texto = redacoes + [t for k in achados for t in trechos(k)]
-            conhecidas = set().union(*(_conhecidos(t, idioma) for t in conhecidas_texto))
+            conhecidas = set().union(*(conhecidos(t) for t in conhecidas_texto))
             igual = limpa.find('=')
             nomes = ', '.join(f'{a} v{v}' for a, v in sorted(achados))
             for chave, bruto, posicao in numeros:
@@ -474,7 +504,7 @@ def conferir(texto, data, evidence_refs, pergunta='', decisao_colegiada=None, id
                         textos = [t for k in sorted(achados)
                                   for t in ([versoes[k]['redacao']] if papel == 'suporte' else []) + trechos(k, (papel,))]
                         escritos = []
-                        for c, escrito in citaveis(textos, idioma, CITAVEIS_NA_RECUSA, chave[0]):
+                        for c, escrito in citaveis(textos, idioma, CITAVEIS_NA_RECUSA, chave[0], leituras):
                             if c not in vistos and len(vistos) < CITAVEIS_NA_RECUSA:
                                 vistos.add(c)
                                 escritos.append(escrito)
@@ -484,7 +514,7 @@ def conferir(texto, data, evidence_refs, pergunta='', decisao_colegiada=None, id
                                     'motivo': f'"{bruto}" não está na redação nem nos trechos de {nomes}. Use o valor '
                                               'como o achado o registra; um valor recalculado vem com a conta '
                                               '(operandos = resultado).' + ''.join(tem)})
-            suporte = [_plano(t) for t in redacoes + [t for k in achados for t in trechos(k, ('suporte',))]]
+            suporte = [plano_de(t) for t in redacoes + [t for k in achados for t in trechos(k, ('suporte',))]]
             for forte in dict.fromkeys(fortes):
                 if not any(re.search(r'\b' + re.escape(forte) + r'\b', s) for s in suporte):
                     parcial = [f'{a} v{v}' for a, v in sorted(achados) if _RE_PARCIAL.search(_plano(versoes[(a, v)]['redacao']))]
