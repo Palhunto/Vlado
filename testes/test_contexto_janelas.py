@@ -613,14 +613,29 @@ class PerguntaTest(unittest.TestCase):
     """A whole question through the ruler's simulated client: its model knows only what its own request carries, so a stage
     that the window left without what it needs stops the measure (ForaDoPedido)."""
 
-    def rodar(self, **chaves):
+    def rodar(self, perfil='sem_recusa', **chaves):
         montar = base.montar
 
         def montar_com(root):
             montar(root)
             escrever_json(root / 'configuracao.json', {**ler_json(root / 'configuracao.json'), **chaves})
         with mock.patch.object(base, 'montar', montar_com), mock.patch('codex_apuracao.log'):
-            return base.rodar(base.PERFIS['sem_recusa'])
+            return base.rodar(base.PERFIS[perfil])
+
+    def com_recusa(self, **chaves):
+        """The question of com_recusa, and what the product answered each refusal of the script: {action: text}."""
+        recusadas, conferir = {}, base.Cliente._conferir_resultados
+
+        def anotar(cliente, pedido):
+            for mensagem in pedido['messages']:
+                for bloco in mensagem['content']:
+                    if bloco['type'] == 'tool_result' and bloco['is_error']:
+                        etapa, passo, n = bloco['tool_use_id'].split('-')
+                        acao = cliente._roteiro(etapa)[int(passo)]['acoes'][int(n)]
+                        recusadas[acao] = base.MARCAS_ALEATORIAS.sub('', bloco['content'][0]['text'])
+            return conferir(cliente, pedido)
+        with mock.patch.object(base.Cliente, '_conferir_resultados', anotar):
+            return self.rodar('com_recusa', **chaves), recusadas
 
     def test_com_janela_e_trecho_curto_publica_o_mesmo_com_prompts_menores(self):
         hoje, enxuta = self.rodar(), self.rodar(**CONTEXTO)
@@ -647,6 +662,20 @@ class PerguntaTest(unittest.TestCase):
                 self.assertLess(prompt(primeira[grupo]), prompt(do_dia[grupo]) / 2)
         usd = lambda chamadas: sum(Decimal(str(c['usd'])) for c in chamadas)  # noqa: E731
         self.assertLess(usd(enxuta), usd(hoje))
+
+    def test_com_janela_o_perfil_com_recusa_recusa_e_publica_o_mesmo(self):
+        """R1 of the Agulha on 93a839e5: in its own window the generation starts without the passages the search read,
+        and its refusals from 'campo' on are deliveries that cite them. Its window script reopens them first; without it the
+        question stopped at «O pedido não traz passagem lida para citar»."""
+        (hoje, recusas_de_hoje), (enxuta, recusas_na_janela) = self.com_recusa(), self.com_recusa(**CONTEXTO)
+        self.assertEqual(enxuta['publicado'], hoje['publicado'])
+        previstas = [a for c in base.PERFIS['com_recusa']['etapas'].values() for x in c for a in x['acoes'] if a.startswith('recusa:')]
+        self.assertEqual(sorted(recusas_de_hoje), sorted(previstas))
+        self.assertEqual(recusas_na_janela, recusas_de_hoje)  # each one refused, and for the same reason
+        da_rodada = lambda medida: [c['etapa'] for c in medida['chamadas'] if c['etapa'] != 'classificador']  # noqa: E731
+        etapas = da_rodada(hoje)
+        n = etapas.index('geracao_inicial')
+        self.assertEqual(da_rodada(enxuta), etapas[:n] + ['geracao_inicial'] + etapas[n:])  # the call that reopens them
 
 
 if __name__ == '__main__':
