@@ -94,3 +94,26 @@ test('a falha interna do servidor sai só em inglês, com a referência: pelo c�
   assert.equal(en.t(frase), ingles);
   assert.equal(carregar().I18N.erro(resposta), frase);
 });
+
+// A falha que o convidado lê chega como «frase (ref. 1a2b3c4d)» (codex_apuracao.registrar_falha): a referência muda a cada falha, então nenhuma chave casa a frase inteira. O motor traduz a frase e conserva a
+// referência, só quando a frase inteira não tem tradução própria e a referência é a do servidor (oito hexadecimais minúsculos, depois de um espaço, no fim).
+test('a falha do convidado, «frase (ref. 1a2b3c4d)», traduz a frase e conserva a referência; outra forma de referência não é separada', () => {
+  const ref = '1a2b3c4d';
+  const {I18N} = carregar({padrao: 'en'});
+  assert.equal(I18N.t(`Enviar pergunta (ref. ${ref})`), `Send question (ref. ${ref})`);
+  assert.equal(I18N.traduzir(`Enviar pergunta (ref. ${ref})`), `Send question (ref. ${ref})`);
+  assert.equal(I18N.t(`  Enviar pergunta (ref. ${ref})  `), `  Send question (ref. ${ref})  `, 'o espaço em volta fica');
+  // Sem tradução para a frase, nada muda: a referência não é traduzida sozinha.
+  const desconhecida = `Texto que não está no dicionário (ref. ${ref})`;
+  assert.equal(I18N.traduzir(desconhecida), null);
+  assert.equal(I18N.t(desconhecida), desconhecida);
+  // Só a referência do servidor é separada.
+  for (const outra of ['(ref. 123)', '(ref. 1A2B3C4D)', '(ref. 1a2b3c4d5)', '(ref. 1a2b3c4g)', '(referência 1a2b3c4d)']) {
+    assert.equal(I18N.traduzir(`Enviar pergunta ${outra}`), null, outra);
+  }
+  assert.equal(I18N.traduzir(`Enviar pergunta(ref. ${ref})`), null, 'sem o espaço antes da referência');
+  assert.equal(I18N.traduzir(`(ref. ${ref}) Enviar pergunta`), null, 'a referência fica no fim');
+  assert.equal(I18N.traduzir(`(ref. ${ref})`), null, 'a referência sozinha não é frase');
+  // Em português o texto fica como veio.
+  assert.equal(carregar().I18N.t(`Enviar pergunta (ref. ${ref})`), `Enviar pergunta (ref. ${ref})`);
+});

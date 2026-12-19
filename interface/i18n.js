@@ -74,13 +74,24 @@
   const atributos = new WeakMap();  // Element -> {attr: {orig, en}}
   let lingua = 'pt';
 
+  // A frase inteira: a chave exata de `textos` ou, na falta dela, o primeiro padrão que a casa.
+  function traduzirChave(chave) {
+    const exata = textos[chave];
+    if (exata !== undefined) return exata;
+    const regra = padroes.find(([re]) => re.test(chave));
+    return regra ? chave.replace(regra[0], regra[1]) : undefined;
+  }
+  // O convidado lê a falha como «frase (ref. 1a2b3c4d)» (codex_apuracao.registrar_falha): a referência muda a cada falha e nenhuma chave casa a frase inteira.
+  // Traduz-se a frase e a referência segue como veio, só quando a frase inteira não tem tradução própria (a do 500 da rota continua um padrão).
+  const COM_REFERENCIA = /^([\s\S]*\S) \(ref\. ([0-9a-f]{8})\)$/;
   function traduzir(pt) {
     const chave = String(pt).trim();
     if (!chave) return null;
-    let en = textos[chave];
-    if (en === undefined) {
-      const regra = padroes.find(([re]) => re.test(chave));
-      if (regra) en = chave.replace(regra[0], regra[1]);
+    let en = traduzirChave(chave);
+    if (en === undefined && chave.endsWith(')')) {
+      const falha = COM_REFERENCIA.exec(chave);
+      const frase = falha ? traduzirChave(falha[1]) : undefined;
+      if (frase !== undefined) en = `${frase} (ref. ${falha[2]})`;
     }
     if (en === undefined) return null;
     const inicio = String(pt).match(/^\s*/)[0], fim = String(pt).match(/\s*$/)[0];

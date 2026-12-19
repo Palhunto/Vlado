@@ -8,23 +8,37 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {criarMesa} = require('./dom_minimo.cjs');
 
+function lerPython(arquivo) {
+  return fs.readFileSync(path.join(__dirname, '..', 'scripts', arquivo), 'utf8').replace(/\r\n?/g, '\n');
+}
+
+// Os literais de texto do Python, um ao lado do outro («'a' 'b'»), são um só: o Python os junta, e a leitura também.
+const LITERAL = String.raw`'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"`;
+function juntar(literais, quem) {
+  return [...literais.matchAll(new RegExp(LITERAL, 'g'))].map(literal => {
+    const texto = literal[0].slice(1, -1);
+    if (/\\[^'"\\]/.test(texto)) throw new Error(`a leitura não trata o escape de «${quem}»: ${texto}`);
+    return texto.replace(/\\(['"\\])/g, '$1');
+  }).join('');
+}
+
+// Uma constante de texto do Python («NOME = 'a' 'b'» ou «NOME = ('a'\n 'b')»); null se o arquivo não a tem.
+function constanteDoPython(arquivo, nome) {
+  const achada = new RegExp(String.raw`\n${nome} = \(?\s*((?:(?:${LITERAL})\s*)+)`).exec(lerPython(arquivo));
+  return achada ? juntar(achada[1], nome) : null;
+}
+
 // As frases são lidas do próprio Python: não há uma segunda cópia delas aqui. O que a leitura não entende fica de fora das `causas` e reprova o primeiro teste.
-function causasDoServidor() {
-  const fonte = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'codex_apuracao.py'), 'utf8').replace(/\r\n?/g, '\n');
+// `declaradas` conta toda chave de primeiro nível, seja qual for o código (algarismo, hífen) e a aspa (simples ou dupla): com a regra estreita de `entrada` (só «[a-z_]» entre aspas simples),
+// uma causa «limite_5h» ou «"outra-causa"» ficava fora das duas listas e o teste passava sem vê-la.
+function causasDoServidor(fonte = lerPython('codex_apuracao.py')) {
   const inicio = fonte.indexOf('\nCAUSAS_ERRO = {');
   assert.ok(inicio >= 0, 'CAUSAS_ERRO = { não foi achado em scripts/codex_apuracao.py');
   const bloco = fonte.slice(inicio, fonte.indexOf('\n}\n', inicio)).split('\n').filter(linha => !/^\s*#/.test(linha)).join('\n');
-  const declaradas = [...bloco.matchAll(/^ {4}'([a-z_]+)':/gm)].map(m => m[1]);
+  const declaradas = [...bloco.matchAll(/^ {4}['"]([^'"\n]+)['"]\s*:/gm)].map(m => m[1]);
   const causas = {};
-  const entrada = /'([a-z_]+)':\s*\(\s*'[a-z_]+',\s*'[a-z_]+',\s*((?:(?:'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*")\s*)+|None)\s*\)\s*,/g;
-  for (const m of bloco.matchAll(entrada)) {
-    // Literais vizinhos (a frase cortada em várias linhas): o Python os junta numa só.
-    causas[m[1]] = m[2].trim() === 'None' ? null : [...m[2].matchAll(/'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"/g)].map(literal => {
-      const texto = literal[1] ?? literal[2];
-      if (/\\[^'"\\]/.test(texto)) throw new Error(`a leitura não trata o escape de «${m[1]}»: ${texto}`);
-      return texto.replace(/\\(['"\\])/g, '$1');
-    }).join('');
-  }
+  const entrada = new RegExp(String.raw`['"]([\w-]+)['"]:\s*\(\s*['"][\w-]+['"],\s*['"][\w-]+['"],\s*((?:(?:${LITERAL})\s*)+|None)\s*\)\s*,`, 'g');
+  for (const m of bloco.matchAll(entrada)) causas[m[1]] = m[2].trim() === 'None' ? null : juntar(m[2], m[1]);
   return {declaradas, causas};
 }
 
@@ -114,4 +128,74 @@ test('as quatro frases que estavam sem tradução aparecem em inglês, com os no
   assert.match(I18N.t('Parou na etapa {n} de {m}: o provedor recusou · {valor} até aqui'), /stage \{n\} of \{m\}/, 'a linha de custo da recusa deixou de dizer «stage»');
   assert.match(I18N.t('Filtro de conteúdo do provedor'), /content filter/i);
   assert.match(I18N.t(causas.filtro), /content filter/);
+
+  // O mesmo aviso nas duas camadas: o código da rota (erros.ia_limite_painel, uma das falhas do provedor que o erros_en.cjs cobre) e a frase da conversa dizem a mesma coisa, em inglês.
+  assert.equal(dicionario.erros.ia_limite_painel, I18N.t(causas.limite_painel), 'ia_limite_painel e a frase de limite_painel divergem');
+});
+
+// N1 da Coruja (19/12): a leitura só via código «[a-z_]» entre aspas simples, e `declaradas` tinha a mesma regra estreita, então uma causa «limite_5h» ou «"outra-causa"» não aparecia em lista nenhuma e
+// o teste das traduções passava sem vê-la. Aqui a leitura é provada sobre um bloco escrito à mão, sem depender do Python do momento.
+test('a leitura enxerga a causa com algarismo, hífen ou aspas duplas no código, e a entrada que não entende fica declarada e não lida', () => {
+  const fonte = ['', 'CAUSAS_ERRO = {',
+    "    'limite_5h': ('sem_cota', 'limite_5h', 'Frase de um código com algarismo.'),",
+    '    "outra-causa": ("erro", "outra-causa", "Frase com aspas duplas e hífen."),',
+    "    'em_pedacos': ('erro', 'em_pedacos', 'Primeiro pedaço, '",
+    "                   'segundo pedaço.'),",
+    "    'sem_frase': ('erro', 'sem_frase', None),",
+    "    'ilegivel_2': ('erro', 'ilegivel_2', FRASE_DE_OUTRO_LUGAR),",
+    '}', ''].join('\n');
+  const {declaradas, causas} = causasDoServidor(fonte);
+  assert.deepEqual(declaradas, ['limite_5h', 'outra-causa', 'em_pedacos', 'sem_frase', 'ilegivel_2']);
+  assert.deepEqual(causas, {limite_5h: 'Frase de um código com algarismo.', 'outra-causa': 'Frase com aspas duplas e hífen.', em_pedacos: 'Primeiro pedaço, segundo pedaço.', sem_frase: null});
+  // A última não tem uma frase que a leitura entenda: fica declarada e não lida, e o primeiro teste deste arquivo a acusa.
+  assert.notDeepEqual(Object.keys(causas), declaradas);
+});
+
+// N3 (a): o alerta do topo (codex.js, fail) mostra o texto do evento de erro. Para o convidado, scripts/codex_apuracao.registrar_falha escreve a frase de CAUSAS_ERRO (a FALHA_INTERNA, quando o código não é
+// conhecido) seguida de « (ref. 1a2b3c4d)», e a referência muda a cada falha: nenhuma chave de `textos` casa a frase inteira, e o alerta ficava em português numa tela em inglês. A regra da referência do
+// i18n.js (COM_REFERENCIA) traduz a frase e conserva a referência. As oito causas sem frase fixa (a mensagem é a do módulo de custo, que não é uma frase desta lista) não entram neste teste.
+const REFERENCIA = '1a2b3c4d';
+
+test('o alerta do convidado, «frase (ref. …)», aparece em inglês para cada causa com frase e para a falha interna', () => {
+  const {causas} = causasDoServidor();
+  const mesa = mesaEmIngles();
+  const {I18N} = mesa.janela;
+  const alerta = mesa.$('codex-erro');   // o elemento da página em que codex.js (fail) escreve a mensagem do evento de erro
+  const falhaInterna = constanteDoPython('codex_apuracao.py', 'FALHA_INTERNA');
+  assert.ok(falhaInterna, 'FALHA_INTERNA não foi lida de scripts/codex_apuracao.py');
+  const frases = {...Object.fromEntries(Object.entries(causas).filter(([, frase]) => frase !== null)), falha_interna: falhaInterna};
+  assert.ok(Object.keys(frases).length >= 16, `só ${Object.keys(frases).length} frases lidas`);
+  const sem = [];
+  for (const [codigo, frase] of Object.entries(frases)) {
+    const lida = `${frase} (ref. ${REFERENCIA})`;
+    alerta.textContent = lida;
+    I18N.aplicar(alerta);   // o que o observador do navegador faz com o texto que fail() escreve (o DOM do teste não o tem)
+    if (alerta.textContent === lida || alerta.textContent !== `${I18N.t(frase)} (ref. ${REFERENCIA})` || PORTUGUES.test(alerta.textContent)) sem.push(codigo);
+  }
+  assert.deepEqual(sem, [], `alerta do convidado sem tradução inteira: ${sem.join(', ')}. A frase tem de ter a sua chave em \`textos\`, e a referência segue como veio.`);
+});
+
+test('o servidor ainda escreve a falha do convidado como «frase (ref. 8 hexadecimais)», que é o que a regra da referência do i18n.js separa', () => {
+  const fonte = lerPython('codex_apuracao.py');
+  // Os dois lugares em que o convidado recebe uma referência: a frase da causa (registrar_falha) e a falha interna de um evento sem `publica` (evento_para_convidado).
+  assert.match(fonte, /'publica': f'\{[^}\n]*\} \(ref\. \{ref\}\)'/, 'registrar_falha deixou de pôr « (ref. …)» ao fim da frase do convidado: a regra COM_REFERENCIA do i18n.js tem de acompanhar');
+  assert.match(fonte, /sufixo = f' \(ref\. \{ref\}\)' if .*\[0-9a-f\]\{8\}/, 'evento_para_convidado deixou de pôr « (ref. 8 hexadecimais)» na falha interna: a regra COM_REFERENCIA do i18n.js tem de acompanhar');
+  assert.match(fonte, /ref = secrets\.token_hex\(4\)/, 'a referência deixou de ter 8 hexadecimais: a regra COM_REFERENCIA do i18n.js tem de acompanhar');
+});
+
+// N3 (b): PODA_SEM_AVISO (scripts/inferencia_api.py, lancamento/poda-aviso 32486a4d) é o texto da falha com que a API para a etapa quando o backend não trata o aviso da poda (codexErrorInfo «poda»).
+// Quem não é convidado o lê como veio no alerta do topo (registrar_falha só tira caminho e segredo), sem chave no dicionário; o convidado lê a frase de CAUSAS_ERRO['poda'] e a referência. Copiado aqui
+// para o teste reprovar antes da junção; depois dela o teste lê a constante do Python e confere que a cópia não se afastou.
+const PODA_SEM_AVISO = 'A conta das leituras da etapa não recebeu a poda do contexto; a etapa parou para não aceitar uma fonte que o modelo já não vê.';
+
+test('o texto cru da poda, que quem não é convidado lê no alerta do topo, aparece em inglês', t => {
+  const mesa = mesaEmIngles();
+  const alerta = mesa.$('codex-erro');
+  alerta.textContent = PODA_SEM_AVISO;
+  mesa.janela.I18N.aplicar(alerta);
+  assert.equal(alerta.textContent, 'The step’s tally of readings did not receive the context trimming; the step stopped so as not to accept a source the model no longer sees.');
+  assert.doesNotMatch(alerta.textContent, PORTUGUES);
+  const doPython = constanteDoPython('inferencia_api.py', 'PODA_SEM_AVISO');
+  if (doPython === null) t.diagnostic('PODA_SEM_AVISO ainda não existe em scripts/inferencia_api.py (lancamento/poda-aviso não foi junta): só a cópia deste teste foi conferida');
+  else assert.equal(doPython, PODA_SEM_AVISO, 'a cópia de PODA_SEM_AVISO deste teste difere da de scripts/inferencia_api.py: acertar as duas e a chave do dicionário');
 });

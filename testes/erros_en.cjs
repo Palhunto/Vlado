@@ -36,6 +36,14 @@ test('falha do provedor (ia_*) e a trava do original também têm texto em ingl�
   assert.equal(trava.message, 'To mark “Checked against the original”, first open the original of each cited excerpt (missing: E001, E002).');
 });
 
+test('o limite de gasto do painel do provedor (ia_limite_painel) tem texto em inglês, e não o genérico com o português entre parênteses', async () => {
+  const pt = 'O limite de gasto definido no painel do provedor da IA foi atingido. Detalhe: x';
+  const {message} = await falha('en', {erro: pt, codigo: 'ia_limite_painel'});
+  assert.match(message, /^The spending limit set in the AI provider’s panel was reached\./);
+  assert.doesNotMatch(message, /[ãõçáàâéêíóôú«»]|Detalhe/i);
+  assert.equal((await falha('pt', {erro: pt, codigo: 'ia_limite_painel'})).message, pt, 'em português vale o texto do servidor');
+});
+
 test('código desconhecido ou genérico cai no texto genérico com a mensagem original', async () => {
   const pt = 'Mensagem nova que o dicionário ainda não conhece.';
   assert.equal((await falha('en', {erro: pt, codigo: 'algo_novo'})).message, `The server refused the operation. (${pt})`);
@@ -51,7 +59,7 @@ test('em português a mensagem do servidor aparece como veio', async () => {
 test('o dicionário cobre todos os códigos de scripts/erros.py e as falhas do provedor', () => {
   const fonte = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'erros.py'), 'utf8');
   const codigos = [...fonte.matchAll(/^\s+\('([a-z_]+)', r'/gm)].map(m => m[1]);
-  const ia = ['autenticacao', 'limite', 'cobranca', 'conexao', 'servidor', 'max_tokens', 'contexto', 'recusa', 'filtro', 'incompleta',
+  const ia = ['autenticacao', 'limite', 'cobranca', 'limite_painel', 'conexao', 'servidor', 'max_tokens', 'contexto', 'recusa', 'filtro', 'incompleta',
     'passos', 'ocupado', 'historico', 'tempo_etapa'].map(c => 'ia_' + c);
   // Os erros do dossiê (dossie_en.js) se juntam ao dicionário no i18n.js (b9dc8c6); o dicionário principal vale quando os dois trazem o mesmo código.
   const mesa = criarMesa({scripts: ['i18n_en.js', 'dossie_en.js']});
