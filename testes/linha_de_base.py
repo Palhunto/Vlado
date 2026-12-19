@@ -214,7 +214,11 @@ _ACEITAS = {
 }
 PERFIS['com_recusa'] = {**ENTREGA, 'achados': 4, 'evidencias': 6, 'correcoes': 1, 'candidatos': 6,
                         'candidatos_recusados': 1,
-                        'etapas': {e: _RECUSAS[e] + c for e, c in _ACEITAS.items()}}
+                        'etapas': {e: _RECUSAS[e] + c for e, c in _ACEITAS.items()},
+                        # With the window, the generation first reopens the 2 passages the search read: its refusals from
+                        # 'campo' on are deliveries that cite them (R1 of the Agulha on 93a839e5). Then the same stage.
+                        'janela': {'geracao_inicial': [chamada('ler', 'ler'), *_RECUSAS['geracao_inicial'],
+                                                       *_ACEITAS['geracao_inicial']]}}
 
 # The same question of sem_recusa with many findings: where what is written and repeated weighs the most.
 PERFIS['muitos_achados'] = {**PERFIS['sem_recusa'], 'achados': 18, 'evidencias': 41}
