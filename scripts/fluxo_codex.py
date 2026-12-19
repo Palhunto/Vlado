@@ -395,6 +395,15 @@ def e_lista(nomes, limite=None):
     return nomes[0] if len(nomes) == 1 else f'{", ".join(nomes[:-1])} e {nomes[-1]}'
 
 
+def quais_achados(ids):
+    """How a refusal of the generation names its findings: the backend's ids, and their items in the list achados (the
+    model's findings have no id)."""
+    numeros = [str(int(aid[1:])) for aid in ids]
+    if len(ids) == 1:
+        return f'O achado {ids[0]} (item {numeros[0]} de achados)'
+    return f'Os achados {e_lista(ids, LIMITE_NA_RECUSA)} (itens {e_lista(numeros, LIMITE_NA_RECUSA)} de achados)'
+
+
 def recusa_dos_itens(numeros, nome, frase):
     """A refusal of items of the delivery's list ``nome`` by their positions (``numeros``, as text), every one at once,
     and ``frase``, what each item should be; never a value (P56)."""
@@ -1156,13 +1165,15 @@ class Fluxo:
         ref_map, self.origens = {}, {}
         achados = [(f'A{number:03}', value) for number, value in enumerate(candidates, 1)]
         self.sem_leitura([(aid, value.get('evidencias')) for aid, value in achados])
-        self.campos_vazios([(frase_dos_campos(f'O achado {aid} (item {int(aid[1:])} de achados)',
-                                              [(campo, motivo_do_campo(value.get(campo))) for campo in CAMPOS_DO_ACHADO]),
+        self.campos_vazios([(frase_dos_campos(quais_achados([aid]), [(campo, motivo_do_campo(value.get(campo)))
+                                                                     for campo in CAMPOS_DO_ACHADO]),
                              aid, value.get('evidencias')) for aid, value in achados])
-        for number, value in enumerate(candidates, 1):
-            aid = f'A{number:03}'
-            if value.get('natureza') not in NATUREZAS:
-                raise ValueError('Natureza do achado inválida.')
+        # The Maestro's decision of 19/12/2026: «Natureza do achado inválida.» named neither the finding nor the values.
+        # Every finding with a natureza out of the list, at once, with the values (campos_recusados: never the value).
+        fora_da_lista = [aid for aid, value in achados if value.get('natureza') not in NATUREZAS]
+        if fora_da_lista:  # None stands for any value out of the list: the sentence is the same
+            raise ValueError(f'{quais_achados(fora_da_lista)}: {campos_recusados((("natureza", None, NATUREZAS),))}.')
+        for aid, value in achados:
             data['achados'].append({'id': aid, 'subquestao': value['subquestao'],  # campos_vazios checked the text
                 'versoes': [{'versao': 1, **{k: value[k] for k in ('redacao', 'natureza', 'limitacoes')}}]})
             self.attach(data, aid, 1, value.get('evidencias', []), ref_map)

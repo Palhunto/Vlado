@@ -37,6 +37,7 @@ def com(escreva, *proprios):
 ESCREVA_COM_TRECHO = com(ESCREVA, NO_TRECHO)
 CAMPOS_A_PREENCHER = ('Campos a preencher em {} pontos desta entrega; nada foi publicado. {} Depois chame guardar de '
                       'novo com a entrega inteira, ainda neste turno: a etapa não acabou.')
+NATUREZA = 'em natureza, use declaracao_documental, alegacao_atribuida, inferencia ou pendencia.'
 
 
 class CamposDaEvidenciaTest(unittest.TestCase):
@@ -309,10 +310,22 @@ class CamposDaEvidenciaTest(unittest.TestCase):
             with self.subTest(campo=campo):
                 self.assertEqual(self.geracao_de([self.achado([self.completa()], **{campo: ''})]),
                                  f'O achado A001 (item 1 de achados): o campo {campo} está vazio. {ESCREVA_SEM_EXEMPLO}')
-        # natureza, a value of a list, keeps its refusal, after the fields.
-        self.assertEqual(self.geracao_de([self.achado([self.completa()], natureza='outra')]), 'Natureza do achado inválida.')
+        # natureza, a value of a list, keeps a refusal of its own, after the fields.
+        self.assertEqual(self.geracao_de([self.achado([self.completa()], natureza='outra')]),
+                         f'O achado A001 (item 1 de achados): {NATUREZA}')
         self.assertTrue(self.geracao_de([self.achado([self.completa()], natureza='outra', redacao='')]).startswith(
             'O achado A001 (item 1 de achados): o campo redacao está vazio.'))
+
+    def test_natureza_fora_da_lista_diz_os_achados_e_os_valores(self):
+        # The Maestro's decision of 19/12/2026: «Natureza do achado inválida.» named neither the finding nor the values.
+        # Every finding out of the list at once, by its id and item; never the value (P56).
+        recusa = self.geracao_de([self.achado([self.completa()], natureza='fato'), self.achado([self.completa()]),
+                                  self.achado([self.completa()], natureza=None)])
+        self.assertEqual(recusa, f'Os achados A001 e A003 (itens 1 e 3 de achados): {NATUREZA}')
+        self.assertNotIn('fato', recusa)
+        self.assertEqual(self.geracao_de([self.achado([self.completa()], natureza=7)] * 25),
+                         'Os achados ' + ', '.join(f'A{n:03}' for n in range(1, 21)) + ' e mais 5 (itens '
+                         + ', '.join(map(str, range(1, 21))) + f' e mais 5 de achados): {NATUREZA}')
 
     def test_achado_que_nao_e_objeto_e_recusado_pelo_item(self):
         # The Maestro's decision of 19/12/2026: an item of achados that is not an object gave the model the text of an
