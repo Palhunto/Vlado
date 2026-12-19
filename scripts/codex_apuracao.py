@@ -584,11 +584,6 @@ ETAPAS_COM_PODA = ('busca', 'revisao')
 TOCO_DA_BUSCA = '[resultado retirado do contexto para limitar o tamanho: busque de novo se precisar da lista]'
 TOCO_DA_LEITURA = ('[resultado retirado do contexto para limitar o tamanho: referência {referencia}; antes de citá-la, '
                    'reabra com {reabrir}]')
-# The words of fluxo_codex.TEXTO_DIRETO_SEM_INDICE (bba149e5 of the Trilho, on lancamento/ler-referencias), with which
-# Fluxo.evidence refuses a direct text reading cited. This branch is not on top of that one: at the merge, this line gives
-# way to the import of the constant (the Maestro's decision, 19/12/2026), with the same text.
-TEXTO_DIRETO_SEM_INDICE = ('Para publicar evidência textual, busque e leia a passagem no índice; leitura direta sem índice '
-                           'fica pendente.')
 # R1 of the Lince on ler-referencias (the Maestro's decision, 19/12/2026): the line of a pruned TEXT reading said, as a
 # passage's, «antes de citá-la, reabra com {texto}», and the text reopened that way, cited, had the delivery refused. It
 # says what the reopening is for, with the evidence's sentence, and without the reference (ler refuses it: (c) of the
