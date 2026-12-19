@@ -1,0 +1,119 @@
+"""ler with a reference the conversation knows that is not of a passage of this round (paid test of 19/12/2026, image
+9236a03a: 14 refusals «Busque a passagem nesta rodada antes de ler/citar»). In the generation, with its window, the
+reference of an image read before, taken from the readings list (whose reabrir gives that reading's arguments). Synthetic
+case: the fixture's text, a two-page PDF, a PNG and a JPG; synthetic agent, no model call."""
+import json
+from pathlib import Path
+import re
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from agente_fluxo_fixture import encerrar_gerenciador, esperar  # noqa: E402
+from codex_apuracao import Conversas, leituras_da_janela  # noqa: E402
+from modelo_pasta import copiar  # noqa: E402
+from modo_mesa_fixture import ligar_mesa  # noqa: E402
+import test_codex_integracao as fixture  # noqa: E402
+import test_imagem_revisao as imagens  # noqa: E402
+from travas_conversa import tirar_delimitadores  # noqa: E402
+
+REABRA_COM = re.compile(r'reabra com (\{[^\n]*\})\.$')
+# The refusal of before, for what is not a reading of this round: it does not change.
+FORA_DO_CONTEXTO = 'Busque a passagem nesta rodada antes de ler/citar; referência fora do contexto atual.'
+
+
+class LerReferenciasTest(unittest.TestCase):
+    start = fixture.CodexIntegrationTest.start
+
+    def setUp(self):
+        temp, self.root, _ = copiar('LerReferenciasTest', imagens.montar)
+        self.addCleanup(temp.cleanup)
+        self.manager = Conversas(self.root, fixture.FakeServer)
+        self.addCleanup(encerrar_gerenciador, self.manager)
+        ligar_mesa(self.root)  # the Mesa's mode, as the paid test's
+        self.identifier = self.start()
+        self.ctx = self.manager.contexts[self.identifier]
+        self.docs = {Path(d['arquivo']).suffix.lower(): d['id'] for d in self.ctx['manifest']['documentos']}
+        self.pedidos = 0
+
+    def tool(self, **args):
+        return self.manager.ferramenta(self.identifier, args)
+
+    def chamar(self, **args):
+        """(the text the model receives, success) of a call made as the provider makes it."""
+        self.pedidos += 1
+        self.manager.rpc.emit('item/tool/call', {'tool': 'consultar_acervo', 'arguments': args, 'callId': f'c{self.pedidos}',
+                                                 'turnId': self.ctx['meta']['turn_id']}, request=1000 + self.pedidos)
+        resposta = self.manager.rpc.answer(1000 + self.pedidos)['result']
+        return tirar_delimitadores(resposta['contentItems'][0]['text']), resposta['success']
+
+    def wait_stage(self, stage):
+        esperar(lambda: self.manager.eventos(self.identifier)['conversa'].get('etapa') == stage
+                and self.ctx['meta'].get('tentativa_etapa') == 1 and self.ctx['meta'].get('turn_id'))
+
+    def guardar(self, stage, texto):
+        self.wait_stage(stage)
+        self.tool(acao='guardar', etapa=stage, texto=texto if isinstance(texto, str) else json.dumps(texto, ensure_ascii=False))
+        turn = self.ctx['meta']['turn_id']
+        self.manager.rpc.emit('item/completed', {'item': {'id': 'raw-' + turn, 'type': 'agentMessage',
+                              'phase': 'final_answer', 'text': 'Mensagem provisória da fixture.'}})
+        self.manager.rpc.emit('turn/completed', {'turn': {'id': turn, 'status': 'completed'}})
+
+    def test_ler_com_a_referencia_de_uma_imagem_ou_de_um_texto_diz_a_chamada_que_a_reabre(self):
+        pdf, png, txt = self.docs['.pdf'], self.docs['.png'], self.docs['.txt']
+        pagina = self.tool(acao='imagem', documento=pdf, pagina=2)[0]
+        foto = self.tool(acao='imagem', documento=png)[0]
+        linhas = self.tool(acao='texto', documento=txt, inicio=2)[0]
+        primeira, ultima = map(int, re.fullmatch(r'linhas (\d+)-(\d+)', linhas['localizador']).groups())
+        self.assertEqual(primeira, 2)
+        for lida, reabrir in ((pagina, {'acao': 'imagem', 'documento': pdf, 'pagina': 2}),
+                              (foto, {'acao': 'imagem', 'documento': png}),
+                              (linhas, {'acao': 'texto', 'documento': txt, 'inicio': 2, 'limite': ultima - 1})):
+            with self.subTest(acao=reabrir['acao'], documento=reabrir['documento']):
+                texto, certo = self.chamar(acao='ler', referencia=lida['referencia'])
+                self.assertFalse(certo)
+                self.assertEqual(texto, f'Esta referência é de uma leitura de {reabrir["acao"]}, não de uma passagem do '
+                                        f'índice: reabra com {json.dumps(reabrir, ensure_ascii=False)}.')
+                # The call it names reopens the same reading, with the same reference: the one the evidence cites.
+                self.assertEqual(self.tool(**json.loads(REABRA_COM.search(texto)[1]))[0]['referencia'], lida['referencia'])
+                # The arguments of the readings list in the generation's window.
+                self.assertIn(f'"reabrir": {json.dumps(reabrir, ensure_ascii=False)}', leituras_da_janela(self.ctx['references']))
+
+    def test_o_que_nao_e_leitura_desta_rodada_tem_a_recusa_de_antes(self):
+        self.assertEqual(self.chamar(acao='ler', referencia='f' * 64), (FORA_DO_CONTEXTO, False))
+        # A reading of another round: the conversation keeps only this round's, and the refusal checks the round too.
+        lida = self.tool(acao='imagem', documento=self.docs['.png'])[0]
+        self.ctx['references'][lida['referencia']]['rodada'] = 'R000'
+        self.assertEqual(self.chamar(acao='ler', referencia=lida['referencia']), (FORA_DO_CONTEXTO, False))
+        # A passage found by buscar reads as before.
+        hit = self.tool(acao='buscar', consulta='Total')[0]['resultados'][0]
+        self.assertEqual(self.tool(acao='ler', referencia=hit['referencia'])[0]['passagem']['referencia'], hit['referencia'])
+
+    def test_na_geracao_a_imagem_lida_na_busca_e_reaberta_pela_chamada_da_recusa_e_citada(self):
+        pdf = self.docs['.pdf']
+        self.guardar('inventario', (self.tool(acao='cobertura'), 'Inventário sintético: quatro fontes.')[1])
+        self.guardar('plano', 'Plano sintético: conferir o quadro da página dois.')
+        self.wait_stage('busca')
+        self.tool(acao='buscar', consulta='Total')
+        lida = self.tool(acao='imagem', documento=pdf, pagina=2)[0]
+        self.guardar('busca', 'Busca sintética: Total; quadro aberto na página dois.')
+        self.wait_stage('geracao_inicial')
+        # As in the paid test: ler with the reference of the image, from the list of the round's readings.
+        texto, certo = self.chamar(acao='ler', referencia=lida['referencia'])
+        self.assertEqual((texto, certo), ('Esta referência é de uma leitura de imagem, não de uma passagem do índice: reabra com '
+                                          f'{{"acao": "imagem", "documento": "{pdf}", "pagina": 2}}.', False))
+        reaberta = self.tool(**json.loads(REABRA_COM.search(texto)[1]))[0]
+        self.guardar('geracao_inicial', {'texto': 'Geração inicial sintética.', 'achados': [{
+            'subquestao': 'Qual é o total do quadro?', 'redacao': 'O quadro sintético traz o total 200.',
+            'natureza': 'declaracao_documental', 'limitacoes': 'Leitura visual de documento sintético.',
+            'evidencias': [{'referencia': reaberta['referencia'], 'descricao': 'linha do total no alto da página',
+                            'papel': 'suporte', 'justificativa': 'O total aparece no quadro.', 'atribuicao': 'Quadro sintético',
+                            'contexto': 'Página dois do quadro.', 'limitacoes': 'Sem transcrição validada.'}]}]})
+        self.wait_stage('revisao')
+        evidencia = self.ctx['pipeline'].data['evidencias'][0]
+        self.assertEqual((evidencia['modo'], evidencia['documento_id'], evidencia['localizador']['pagina_pdf']), ('visual', pdf, 2))
+
+
+if __name__ == '__main__':
+    unittest.main()

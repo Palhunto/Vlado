@@ -604,6 +604,27 @@ def reabrir_da_leitura(hit):
     return reabrir
 
 
+# Leva 2, paid test of 19/12/2026, in the generation with its window: the model asked ler six times with the reference of
+# an image read before, from the readings list (whose reabrir gives that reading's arguments), and each was refused as a
+# passage never searched. The refusal of ler with the reference of a reading of imagem or texto of this round says the call
+# that reopens that reading with the same reference, the list's reabrir. It is not run in ler's place: a ler is recorded
+# and read as the reading of a passage (fidelidade, the pruning's stub, the pendência's check), and an image costs more.
+LER_LEITURA_DIRETA = 'Esta referência é de uma leitura de {modo}, não de uma passagem do índice: reabra com {reabrir}.'
+FORA_DO_CONTEXTO = 'Busque a passagem nesta rodada antes de ler/citar; referência fora do contexto atual.'
+
+
+def recusa_do_ler(references, round_id, reference):
+    """The refusal of ler with a reference that is not of a passage in this round's context: the call that reopens a
+    reading of imagem or texto of this round (Conversas._reference); otherwise, to search first. Fixed words and the
+    reading's own document, page and lines: never a value the model sent."""
+    lida = references.get(reference)
+    reabrir = reabrir_da_leitura(lida) if isinstance(lida, dict) and lida.get('rodada') == round_id else None
+    if reabrir and isinstance(reabrir.get('documento'), str) and reabrir['documento']:
+        return LER_LEITURA_DIRETA.format(modo=reabrir['acao'], reabrir=json.dumps(reabrir, ensure_ascii=False)
+                                         .translate(QUEBRAS_QUE_O_JSON_DEIXA))
+    return FORA_DO_CONTEXTO
+
+
 def referencia_da_leitura(acao, argumentos, resultado):
     """The reference a call of ler or texto read (the one Conversas._reference records); None for any other."""
     referencia = argumentos.get('referencia') if acao == 'ler' else resultado.get('referencia') if acao == 'texto' else None
@@ -3724,7 +3745,7 @@ class Conversas:
                                                         if isinstance(reference, str) else ''))
             native = ctx['passages'].get(reference)
             if native is None:
-                raise ValueError('Busque a passagem nesta rodada antes de ler/citar; referência fora do contexto atual.')
+                raise ValueError(recusa_do_ler(ctx['references'], round_id, reference))
             # One request scope for both (R1 of the Agulha on f886a0ed): each opening of the index checked it again, hashing
             # the whole database (+50 ms on 7 MB; ~1.2 s on 184 MB by the account).
             with pedido():
