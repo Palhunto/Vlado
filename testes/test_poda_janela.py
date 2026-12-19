@@ -189,6 +189,53 @@ class PodaTest(servidor_api.Base):
         self.assertIn('RuntimeError', log.output[0])
         self.assertNotIn('falha sintética', log.output[0])  # the type, never the text (it may carry a path)
 
+    def entregas(self, *usos):
+        """One guardar per provider call, each with a whole draft (``RASCUNHO-n``); ``usos``: each call's whole input. The
+        first call also asks for a reading, refused below like any other."""
+        def guardar(n):
+            return {'id': f'g{n}', 'nome': 'consultar_acervo',
+                    'argumentos': {'acao': 'guardar', 'etapa': 'revisao', 'texto': f'RASCUNHO-{n} ' + 'r' * 3000}}
+        self.provedor.roteiro = [Resposta('', (guardar(n),) + ((({'id': 'l0', 'nome': 'consultar_acervo', 'argumentos': {
+            'acao': 'ler', 'referencia': 'f' * 64}}),) if n == 0 else ()), {'entrada_sem_cache': uso}, 'm')
+                                 for n, uso in enumerate(usos)]
+        self.provedor.roteiro.append(Resposta('Fim.', (), {'entrada_sem_cache': 2000}, 'm'))
+
+    def argumentos(self, n):
+        """The arguments of each call in the history the provider's call ``n`` carried, by the call's id."""
+        return {c['id']: c['argumentos'] for m in self.provedor.chamadas[n]['historico'] for c in m.get('chamadas') or ()}
+
+    def test_no_disparo_as_entregas_recusadas_antigas_viram_linha_e_a_mais_recente_fica(self):
+        """G1 (the Maestro's decision on the leva 2's paid test): the refused guardar before the most recent one carry, from
+        the firing on, only their line; the refusal's result stays; the accepted guardar and the refused reading stay whole."""
+        self.entregas(1000, 1000, 50000, 50000)
+        thread = self.iniciar_thread()
+        recusa = {'success': False, 'contentItems': [{'type': 'inputText', 'text': 'Recusada: motivo sintético.'}]}
+        self.turno_na(thread, 'P1', janela='R001:revisao', poda={'gatilho': 10000, 'manter': 3})
+        with self.assertLogs('inferencia_api', 'INFO') as log:
+            self.responder_ferramentas(5, g0=recusa, l0=recusa, g1=recusa, g2=recusa, g3={
+                'success': True, 'contentItems': [{'type': 'inputText', 'text': 'Guardada.'}]})
+            self.assertEqual(self.proxima('turn/completed')['params']['turn']['status'], 'completed')
+        retirada = {'acao': 'guardar', 'etapa': 'revisao', 'retirado': inferencia_api.ENTREGA_RETIRADA}
+        inteira = lambda n: {'acao': 'guardar', 'etapa': 'revisao', 'texto': f'RASCUNHO-{n} ' + 'r' * 3000}  # noqa: E731
+        ler = {'acao': 'ler', 'referencia': 'f' * 64}
+        self.assertEqual(self.argumentos(2), {'g0': inteira(0), 'l0': ler, 'g1': inteira(1)})  # below the trigger
+        self.assertEqual(self.argumentos(3), {'g0': retirada, 'l0': ler, 'g1': retirada, 'g2': inteira(2)})
+        self.assertEqual(self.argumentos(4), {'g0': retirada, 'l0': ler, 'g1': retirada, 'g2': inteira(2), 'g3': inteira(3)})
+        self.assertEqual(self.textos(4).count('Recusada: motivo sintético.'), 4)
+        self.assertEqual({c['id']: c['argumentos'] for m in self.gravado()['mensagens'] for c in m.get('chamadas') or ()},
+                         self.argumentos(4))
+        self.assertEqual(sum('2 entrega(s) recusada(s) antiga(s)' in linha for linha in log.output), 1)
+
+    def test_sem_passar_do_gatilho_as_entregas_recusadas_ficam_inteiras(self):
+        self.entregas(1000, 1000, 50000, 50000)
+        thread = self.iniciar_thread()
+        recusa = {'success': False, 'contentItems': [{'type': 'inputText', 'text': 'Recusada: motivo sintético.'}]}
+        self.turno_na(thread, 'P1', janela='R001:revisao', poda={'gatilho': 1000000, 'manter': 3})
+        self.responder_ferramentas(5, g0=recusa, l0=recusa, g1=recusa, g2=recusa, g3=recusa)
+        self.proxima('turn/completed')
+        self.assertEqual([a.get('texto', '')[:11] for a in self.argumentos(4).values()],
+                         ['RASCUNHO-0 ', '', 'RASCUNHO-1 ', 'RASCUNHO-2 ', 'RASCUNHO-3 '])
+
     def test_imagem_erro_e_resultado_sem_toco_ficam_como_hoje(self):
         imagem = {'success': True, 'toco': 'TOCO-c0', 'contentItems': [
             {'type': 'inputText', 'text': 'IMAGEM'}, {'type': 'inputImage', 'imageUrl': 'data:image/png;base64,QUJD'}]}

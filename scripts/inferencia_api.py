@@ -72,6 +72,13 @@ EVENTO_DA_PODA = 'item/pruned'
 # which the conversation resumes from (codex_apuracao.CAUSAS_ERRO).
 PODA_SEM_AVISO = ('A conta das leituras da etapa não recebeu a poda do contexto; a etapa parou para não aceitar uma fonte que '
                   'o modelo já não vê.')
+# G1 (the Maestro's decision on the leva 2's paid test, 19/12/2026): what takes the place of the arguments of a refused
+# guardar, all but the most recent one, when the window of the busca or of the review is pruned. Each refused delivery
+# carried the stage's whole text again, and no pruning touched it: in a review refused several times the old drafts were
+# the largest part of the prompt. The provider needs the call's arguments as an object; the refusal's reason stays in the
+# call's result, and the most recent draft, the one the model corrects, stays whole.
+ENTREGA_RETIRADA = ('entrega recusada retirada do contexto para limitar o tamanho; o motivo está no resultado desta chamada, '
+                    'e a entrega seguinte vai inteira')
 VERSAO = 'api-1'
 HISTORICO = 'api_historico.json'
 
@@ -542,6 +549,24 @@ class _Thread:
         with comum.trava_de_fecho(self.arquivo):
             _atomico(self.arquivo, conteudo, classe=CORRENTE)
             comum.gravar_fecho(self.arquivo, conteudo)
+
+
+def _retirar_entregas_recusadas(contexto):
+    """G1: in a window being pruned, the arguments of every guardar whose result was a refusal, but the most recent one,
+    give way to ENTREGA_RETIRADA (and the stage the call named). An accepted delivery, and any other action's call, stay as
+    they are. Returns how many left now."""
+    recusadas = {m.get('id') for m in contexto if m.get('papel') == 'ferramenta' and m.get('erro')}
+    entregas = [c for m in contexto if m.get('papel') == 'assistente' for c in m.get('chamadas') or ()
+                if c.get('id') in recusadas and isinstance(c.get('argumentos'), dict) and c['argumentos'].get('acao') == 'guardar']
+    retiradas = 0
+    for chamada in entregas[:-1]:
+        if chamada['argumentos'].get('retirado') == ENTREGA_RETIRADA:
+            continue
+        etapa = chamada['argumentos'].get('etapa')
+        chamada['argumentos'] = {'acao': 'guardar', **({'etapa': etapa} if isinstance(etapa, str) and len(etapa) <= 40 else {}),
+                                 'retirado': ENTREGA_RETIRADA}
+        retiradas += 1
+    return retiradas
 
 
 def _caracteres(thread, contexto=None):
@@ -1084,14 +1109,19 @@ class ServidorAPI:
         line, all of them at once. Nothing else is edited until the prompt passes the trigger again: the prefix stays the
         same from one call to the next (the provider's cache), as with the images. The prompt about to go is the last call's,
         grown by the characters added since, at that call's tokens per character. The results of the last ``manter``
-        calls stay whole, so a result the model has not seen yet, from the last call, never leaves. Returns the ids of the
-        calls whose results left (EVENTO_DA_PODA)."""
+        calls stay whole, so a result the model has not seen yet, from the last call, never leaves. In the same firing, the
+        old refused deliveries give way to their line (_retirar_entregas_recusadas, G1). Returns the ids of the calls whose
+        results left (EVENTO_DA_PODA)."""
         if not thread.poda_do_turno or thread.janela is None or not thread.ultimo_prompt or not thread.caracteres_do_ultimo:
             return []
         gatilho, manter = thread.poda_do_turno
         contexto = thread.contexto()
         if thread.ultimo_prompt * _caracteres(thread, contexto) / thread.caracteres_do_ultimo <= gatilho:
             return []
+        retiradas = _retirar_entregas_recusadas(contexto)
+        if retiradas:
+            log.info('Poda na janela %s: %d entrega(s) recusada(s) antiga(s) fora do contexto.', thread.janela['chave'][:200],
+                     retiradas)
         respostas = [i for i, mensagem in enumerate(contexto) if mensagem.get('papel') == 'assistente']
         if len(respostas) < manter:
             return []
