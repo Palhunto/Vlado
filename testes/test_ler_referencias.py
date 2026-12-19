@@ -10,11 +10,13 @@ from pathlib import Path
 import re
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agente_fluxo_fixture import completar, encerrar_gerenciador, esperar  # noqa: E402
 from codex_apuracao import Conversas, leituras_da_janela  # noqa: E402
+from fluxo_codex import Fluxo, RecusaDoReabrir  # noqa: E402
 from modelo_pasta import copiar  # noqa: E402
 from modo_mesa_fixture import ligar_mesa  # noqa: E402
 import test_codex_integracao as fixture  # noqa: E402
@@ -41,9 +43,10 @@ LER_ANTES = re.compile(r'leia com (\{[^\n]*\}) antes de citar\.$')
 # More than one in a delivery: one refusal with all of them (N2 of the Coruja on bba149e5, cost).
 CABECA = ('Referência não lida nesta rodada em {} evidências desta entrega; nada foi publicado. Faça o que cada linha diz e '
           'chame guardar de novo com a entrega inteira, ainda neste turno: a etapa não acabou.')
-# The review's sources to reopen, of more than one finding: one refusal (the Prumo's measure, the same paid test).
-REABRA_EM = ('Reabra nesta etapa, antes de revisar, as fontes vinculadas a {} achados; nada foi publicado. Faça o que cada '
-             'linha diz e chame guardar de novo com a entrega inteira, ainda neste turno: a etapa não acabou.')
+# The review's sources to reopen, of more than one finding: one refusal (the Prumo's measure, the same paid test), which
+# begins as the one of a finding (fluxo_codex.PREFIXO_DA_RECUSA_DO_REABRIR, the poda-revisao's RECUSA_DO_REABRIR).
+REABRA_EM = ('Reabra nesta etapa todas as fontes vinculadas aos {} achados abaixo antes de revisar; nada foi publicado. Faça o '
+             'que cada linha diz e chame guardar de novo com a entrega inteira, ainda neste turno: a etapa não acabou.')
 
 
 class LerReferenciasTest(unittest.TestCase):
@@ -339,11 +342,24 @@ class LerReferenciasTest(unittest.TestCase):
                 'acao': 'manter'}
         revisao = {'texto': 'Revisão sintética pela mesma IA; sem aprovação humana.',
                    'revisoes': [{**item, 'achado_id': f'A00{n}'} for n in (1, 2, 3)]}
-        texto, certo = self.entregar('revisao', revisao)
+        # What leaves the pipeline is what codex_apuracao's handler gets (only RodadaAusente is caught on the way): the
+        # class and the conversation's references, which the poda-revisao keeps whole in the window of the turn.
+        saidas, submit = [], Fluxo.submit
+
+        def espiar(fluxo, *args, **kwargs):
+            try:
+                return submit(fluxo, *args, **kwargs)
+            except Exception as exc:
+                saidas.append(exc)
+                raise
+        with mock.patch.object(Fluxo, 'submit', espiar):
+            texto, certo = self.entregar('revisao', revisao)
+        self.assertEqual([(type(e), e.referencias_da_conversa) for e in saidas],
+                         [(RecusaDoReabrir, [paginas[2], paginas[1], imagem])])
         self.assertEqual((texto.splitlines(), certo), ([
-            REABRA_EM.format(3), f'- A001: E001 com {{"acao": "ler", "referencia": "{paginas[2]}"}}',
-            f'- A002: E002 com {{"acao": "ler", "referencia": "{paginas[1]}"}}',
-            f'- A003: E003 com {{"acao": "imagem", "referencia": "{imagem}"}}'], False))
+            REABRA_EM.format(3), f'- A001: reabra E001 com {{"acao": "ler", "referencia": "{paginas[2]}"}}',
+            f'- A002: reabra E002 com {{"acao": "ler", "referencia": "{paginas[1]}"}}',
+            f'- A003: reabra E003 com {{"acao": "imagem", "referencia": "{imagem}"}}'], False))
         for linha in texto.splitlines()[1:]:
             self.tool(**json.loads(re.search(r' com (\{[^{}\n]*\})$', linha)[1]))
         self.guardar('revisao', revisao)

@@ -5,9 +5,10 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from fluxo_codex import Fluxo  # noqa: E402
+from fluxo_codex import Fluxo, RecusaDoReabrir  # noqa: E402
 
 IMAGEM, PASSAGEM = 'a' * 64, 'b' * 64
 NAO_LIDA = '1a' * 32  # a passage of this round's searches (or a neighbour list) that ler never opened
@@ -155,10 +156,11 @@ class CamposDaEvidenciaTest(unittest.TestCase):
         self.assertEqual(linhas[1:-1], [f'- A evidência {n} do achado A001 (item 1 de achados) {SEM_LER}'
                                         for n in range(1, mostradas + 1)])
 
-    def reabrir(self, lidas=(), adicionais=(), achados=3):
-        """The refusal of a review after these readings in the stage. Published findings: A001 with E001 (the passage);
+    def excecao_ao_revisar(self, lidas=(), adicionais=(), achados=3, refs=None):
+        """The exception of a review after these readings in the stage. Published findings: A001 with E001 (the passage);
         A002 with E002 (the image) and E003 (the passage); from A003 on, one evidence each, the passage. ``adicionais``:
-        the evidencias_adicionais of each item, in order."""
+        the evidencias_adicionais of each item, in order. ``refs``: the reference of each linked evidence, by its id, in
+        place of those."""
         vinculos = [('A001', 'E001'), ('A002', 'E002'), ('A002', 'E003')] + [
             (f'A{n:03}', f'E{n + 1:03}') for n in range(3, achados + 1)]
         self.fluxo.stage, self.fluxo.reads = 'revisao', set(lidas)
@@ -167,36 +169,64 @@ class CamposDaEvidenciaTest(unittest.TestCase):
                                         for a, e in vinculos], 'evidencias': [],
                            'revisao': 'r1_busca'}
         self.fluxo.receipt = {'manifesto': {'registros_sha256': 'f' * 64}}  # so the check after attaching also speaks
-        self.fluxo.evidence_refs = {e: IMAGEM if e == 'E002' else PASSAGEM for _, e in vinculos}
+        self.fluxo.evidence_refs = {e: refs[e] if refs else IMAGEM if e == 'E002' else PASSAGEM for _, e in vinculos}
         extras = list(adicionais) + [[]] * (achados - len(adicionais))
         revisoes = [{'achado_id': f'A{n:03}', 'suporte': 'sustentado', 'motivo': 'Sintético.', 'limitacoes': 'Sintético.',
                      'acao': 'manter', 'evidencias_adicionais': extra} for n, extra in enumerate(extras, 1)]
         with self.assertRaises(ValueError) as recusa:
             self.fluxo.review({'texto': 'Revisão sintética.', 'revisoes': revisoes})
-        return str(recusa.exception)
+        return recusa.exception
+
+    def reabrir(self, *args, **kwargs):
+        return str(self.excecao_ao_revisar(*args, **kwargs))
 
     def test_fontes_de_varios_achados_sem_reabrir_sao_uma_recusa_so_com_cada_fonte_e_a_chamada(self):
         # The Prumo measured it (paid test of 19/12/2026, with the pruning on): the refusal named one finding, and the
         # three left of the review's loop were three refused deliveries. Now one, with every finding and source.
         ler = '{"acao": "ler", "referencia": "' + PASSAGEM + '"}'
         imagem = '{"acao": "imagem", "referencia": "' + IMAGEM + '"}'
-        cabeca = ('Reabra nesta etapa, antes de revisar, as fontes vinculadas a {} achados; nada foi publicado. Faça o que '
-                  'cada linha diz e chame guardar de novo com a entrega inteira, ainda neste turno: a etapa não acabou.')
-        self.assertEqual(self.reabrir().splitlines(), [cabeca.format(3), f'- A001: E001 com {ler}',
-                                                       f'- A002: E002 com {imagem}; E003 com {ler}', f'- A003: E004 com {ler}'])
+        cabeca = ('Reabra nesta etapa todas as fontes vinculadas aos {} achados abaixo antes de revisar; nada foi publicado. '
+                  'Faça o que cada linha diz e chame guardar de novo com a entrega inteira, ainda neste turno: a etapa não '
+                  'acabou.')
+        self.assertEqual(self.reabrir().splitlines(), [cabeca.format(3), f'- A001: reabra E001 com {ler}',
+                                                       f'- A002: reabra E002 com {imagem}; E003 com {ler}',
+                                                       f'- A003: reabra E004 com {ler}'])
         # A new evidence of the review counts as its finding's source; a source of several names goes once, with all.
         self.assertEqual(self.reabrir([PASSAGEM], [[self.completa(referencia=IMAGEM)], [self.completa(referencia=IMAGEM)]])
-                         .splitlines(), [cabeca.format(2), f'- A001: a evidência adicional 1 com {imagem}',
-                                         f'- A002: E002 e a evidência adicional 1 com {imagem}'])
-        # One finding keeps one sentence.
-        self.assertEqual(self.reabrir([PASSAGEM]), 'Reabra nesta etapa, antes de revisar, estas fontes vinculadas a A002: '
-                                                   f'E002 com {imagem}.')
+                         .splitlines(), [cabeca.format(2), f'- A001: reabra a evidência adicional 1 com {imagem}',
+                                         f'- A002: reabra E002 e a evidência adicional 1 com {imagem}'])
+        # One finding keeps the sentence of always whole, and then its sources.
+        self.assertEqual(self.reabrir([PASSAGEM]), 'Reabra nesta etapa todas as fontes vinculadas a A002 antes de revisar. '
+                                                   f'Falta reabrir: E002 com {imagem}.')
+
+    def test_as_duas_formas_levantam_a_recusa_do_reabrir_com_as_referencias_da_conversa(self):
+        # The poda-revisao keeps exactly these readings whole in the pruned window of the turn, by the class and not by
+        # the sentence (the Maestro's decision of 19/12/2026, the Agulha's suggestion): a new evidence of the review read
+        # again could be pruned again, and the refusal came back. A ValueError: the Mesa refuses it as any other.
+        por_id = {f'E{n:03}': f'{n:064x}' for n in range(1, 62)}  # a reference of its own for each linked evidence
+        varios = self.excecao_ao_revisar(adicionais=[[], [self.completa(referencia=IMAGEM)]], achados=60, refs=por_id)
+        self.assertIn('E mais', str(varios))
+        with mock.patch.object(Fluxo, 'sem_reabrir', lambda *args: None):  # the check after attaching, alone
+            depois_de_anexar = self.excecao_ao_revisar()
+        for forma, recusa, referencias in (
+                ('um achado', self.excecao_ao_revisar([PASSAGEM]), [IMAGEM]),
+                ('vários, os de «E mais» inclusive, e a evidência adicional', varios,
+                 [por_id['E001'], por_id['E002'], por_id['E003'], IMAGEM] + [por_id[f'E{n:03}'] for n in range(4, 62)]),
+                ('cada referência uma vez', self.excecao_ao_revisar(), [PASSAGEM, IMAGEM]),
+                ('a conferência depois de anexar', depois_de_anexar, [PASSAGEM])):
+            with self.subTest(forma):
+                self.assertIs(type(recusa), RecusaDoReabrir)
+                self.assertIsInstance(recusa, ValueError)
+                self.assertEqual(recusa.referencias_da_conversa, referencias)
+        self.assertEqual(str(depois_de_anexar), 'Reabra nesta etapa todas as fontes vinculadas a A001 antes de revisar. '
+                                                'Falta reabrir: E001 com {"acao": "ler", "referencia": "' + PASSAGEM + '"}.')
 
     def test_muitos_achados_sem_reabrir_cabem_no_limite_da_recusa(self):
         texto = self.reabrir(achados=60)
         linhas = texto.splitlines()
         self.assertLessEqual(len(texto), 3800)  # registros_achados.LIMITE_DA_RECUSA, as the citations'
-        self.assertTrue(linhas[0].startswith('Reabra nesta etapa, antes de revisar, as fontes vinculadas a 60 achados;'))
+        self.assertTrue(linhas[0].startswith('Reabra nesta etapa todas as fontes vinculadas aos 60 achados abaixo antes de '
+                                             'revisar;'))
         self.assertEqual(linhas[-1], f'E mais {60 - (len(linhas) - 2)} achado(s) com fontes a reabrir.')
 
 
