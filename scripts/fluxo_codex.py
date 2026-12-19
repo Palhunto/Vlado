@@ -991,14 +991,8 @@ class Fluxo:
         if len(recusas) == 1:
             raise ValueError(recusas[0])
         if recusas:
-            for mostrar in range(len(recusas), 0, -1):
-                resto = len(recusas) - mostrar
-                mensagem = '\n'.join([EVIDENCIAS_SEM_LEITURA.format(n=len(recusas))]
-                                     + [f'- {r}' for r in recusas[:mostrar]]
-                                     + ([E_MAIS_SEM_LEITURA.format(resto=resto)] if resto else []))
-                if len(mensagem) <= LIMITE_DA_RECUSA:
-                    break
-            raise ValueError(mensagem)
+            raise ValueError(recusa_cortada(EVIDENCIAS_SEM_LEITURA.format(n=len(recusas)), [f'- {r}' for r in recusas],
+                                            E_MAIS_SEM_LEITURA))
 
     def campos_vazios(self, itens):
         """Every part of the delivery whose fields lack something (frase_dos_campos) goes in one refusal
@@ -1132,15 +1126,9 @@ class Fluxo:
                     pass  # another kind of refusal: the next delivery meets it, with its own message
         if not recusadas:
             return self._na_conversa(primeira)
-        for mostrar in range(len(recusadas), 0, -1):
-            resto = len(recusadas) - mostrar
-            mensagem = '\n'.join([f'Citação recusada em {len(recusadas)} evidência(s) desta entrega; nada foi publicado. '
-                                  'Corrija-as e chame guardar de novo com a entrega inteira, ainda neste turno: a etapa não '
-                                  'acabou.'] + recusadas[:mostrar]
-                                 + ([f'E mais {resto} evidência(s) com a citação recusada.'] if resto else []))
-            if len(mensagem) <= LIMITE_DA_RECUSA:
-                break
-        return mensagem
+        return recusa_cortada(f'Citação recusada em {len(recusadas)} evidência(s) desta entrega; nada foi publicado. '
+                              'Corrija-as e chame guardar de novo com a entrega inteira, ainda neste turno: a etapa não '
+                              'acabou.', recusadas, 'E mais {resto} evidência(s) com a citação recusada.')
 
     def publish(self, data):
         revisions = self.run / 'saidas/achados/revisoes' / data['revisao']

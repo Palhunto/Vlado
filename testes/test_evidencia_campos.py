@@ -14,7 +14,9 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import fluxo_codex  # noqa: E402
 from fluxo_codex import Fluxo, RecusaDoReabrir, recusa_cortada  # noqa: E402
+from registros_achados import CitacaoRecusada  # noqa: E402
 
 IMAGEM, PASSAGEM = 'a' * 64, 'b' * 64
 NAO_LIDA = '1a' * 32  # a passage of this round's searches (or a neighbour list) that ler never opened
@@ -468,6 +470,40 @@ class CamposDaEvidenciaTest(unittest.TestCase):
         self.assertEqual(linhas[1], '- A00001: reabra E001 com {"acao": "ler", "referencia": "' + PASSAGEM + '"}')
         self.assertEqual(linhas[-1], f'E mais {32000 - (len(linhas) - 2)} achado(s) com fontes a reabrir.')
         self.assertEqual(recusa.referencias_da_conversa, [PASSAGEM])
+
+    def test_trinta_e_duas_mil_evidencias_nao_lidas_sao_recusadas_em_tempo_linear(self):
+        # The same cut of R1 of the Agulha on 12301b44, in sem_leitura's refusal.
+        inicio = time.perf_counter()
+        texto = self.geracao([self.completa(referencia=NAO_LIDA)] * 32000)
+        self.assertLess(time.perf_counter() - inicio, FOLGA)
+        linhas = texto.splitlines()
+        self.assertLessEqual(len(texto), 3800)
+        self.assertTrue(linhas[0].startswith('Referência não lida nesta rodada em 32000 evidências desta entrega;'))
+        self.assertEqual(linhas[1], f'- A evidência 1 do achado A001 (item 1 de achados) {SEM_LER}')
+        self.assertEqual(linhas[-1], f'E mais {32000 - (len(linhas) - 2)} evidência(s) com referência não lida nesta '
+                                     'rodada.')
+
+    def test_trinta_e_duas_mil_citacoes_recusadas_sao_cortadas_em_tempo_linear(self):
+        # The same cut in the citations' refusal; each conferral refuses at once (conferir_evidencia replaced), so only
+        # the cut is timed.
+        self.fluxo.origens = {f'E{n:05}': f'A001 (item 1 de achados), evidência {n}' for n in range(1, 32001)}
+        data = {'evidencias': [{'id': eid} for eid in self.fluxo.origens]}
+
+        def recusar(*_):
+            raise CitacaoRecusada('Trecho literal não corresponde', (1, 1), (4, 4), None, None)
+        try:
+            recusar()
+        except CitacaoRecusada as exc:
+            frase = str(exc)
+        with mock.patch.object(fluxo_codex, 'conferir_evidencia', recusar):
+            inicio = time.perf_counter()
+            texto = self.fluxo._recusa_das_citacoes(data, None)
+            self.assertLess(time.perf_counter() - inicio, FOLGA)
+        linhas = texto.splitlines()
+        self.assertLessEqual(len(texto), 3800)
+        self.assertTrue(linhas[0].startswith('Citação recusada em 32000 evidência(s) desta entrega; nada foi publicado.'))
+        self.assertEqual(linhas[1], f'- A001 (item 1 de achados), evidência 1: {frase}')
+        self.assertEqual(linhas[-1], f'E mais {32000 - (len(linhas) - 2)} evidência(s) com a citação recusada.')
 
     def test_muitos_achados_sem_reabrir_cabem_no_limite_da_recusa(self):
         texto = self.reabrir(achados=60)
