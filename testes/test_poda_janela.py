@@ -1,0 +1,289 @@
+"""Leva 2, (h): a poda dos resultados antigos dentro das janelas da busca e da revisão, atrás de poda_por_etapa (só com a
+janela), com o padrão igual ao de hoje. Sem rede, sem modelo e sem chave: o provedor é roteirizado e o app-server é o falso
+da integração."""
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest import mock
+
+TESTES = Path(__file__).resolve().parent
+sys.path.insert(0, str(TESTES.parent / 'scripts'))
+from comum import escrever_json, ler_json  # noqa: E402
+import codex_apuracao  # noqa: E402
+from codex_apuracao import Conversas, toco_do_resultado  # noqa: E402
+import inferencia_api  # noqa: E402
+from inferencia_api import ErroIA, Resposta, ler_inferencia  # noqa: E402
+import test_inferencia_api as servidor_api  # noqa: E402
+import test_retomada_codex as retomada  # noqa: E402
+import test_contexto_janelas as janelas  # noqa: E402  (the module, not its classes: they run in their own file)
+from agente_fluxo_fixture import encerrar_gerenciador, entrega  # noqa: E402
+from modo_mesa_fixture import ligar_mesa  # noqa: E402
+
+PODA = {'gatilho': 80000, 'manter': 3}
+CONTEXTO = {'janela_por_etapa': True, 'trecho_da_busca': 350}
+REF = 'a' * 64
+DOC = 'b' * 32
+
+
+class ConfiguracaoTest(servidor_api.Base):
+    def configurar(self, **chaves):
+        escrever_json(self.root / 'configuracao.json', {'provedor': 'anthropic', 'modelo_preferido': 'modelo-sintetico',
+                                                        'max_tokens_saida': 2048, **chaves})
+
+    def test_sem_a_chave_o_contexto_e_o_de_hoje(self):
+        self.configurar(janela_por_etapa=True)
+        self.assertEqual(ler_inferencia(self.root).poda_por_etapa, ())
+        self.assertEqual(self.servidor.call('model/list', {})['data'][0]['contexto'], {'janela_por_etapa': True})
+        self.configurar(janela_por_etapa=True, poda_por_etapa=None)
+        self.assertEqual(ler_inferencia(self.root).poda_por_etapa, ())
+
+    def test_com_a_janela_a_chave_vai_ao_catalogo_de_uma_conversa_nova(self):
+        self.configurar(janela_por_etapa=True, poda_por_etapa=PODA)
+        self.assertEqual(ler_inferencia(self.root).poda_por_etapa, (80000, 3))
+        self.assertEqual(self.servidor.call('model/list', {})['data'][0]['contexto'],
+                         {'janela_por_etapa': True, 'poda_por_etapa': PODA})
+
+    def test_sem_a_janela_e_recusada(self):
+        for janela in ({}, {'janela_por_etapa': False}):
+            with self.subTest(janela=janela):
+                self.configurar(poda_por_etapa=PODA, **janela)
+                with self.assertRaises(ErroIA) as erro:
+                    ler_inferencia(self.root)
+                self.assertEqual(str(erro.exception), 'poda_por_etapa exige janela_por_etapa true (a poda só vale dentro '
+                                                      'das janelas da busca e da revisão).')
+
+    def test_valor_fora_da_forma_falha_com_o_nome_da_chave(self):
+        for valor in (80000, [80000, 3], {}, {'gatilho': 80000}, {'gatilho': 80000, 'manter': 3, 'x': 1},
+                      {'gatilho': 9999, 'manter': 3}, {'gatilho': 1_000_001, 'manter': 3}, {'gatilho': '80000', 'manter': 3},
+                      {'gatilho': 80000.0, 'manter': 3}, {'gatilho': True, 'manter': 3}, {'gatilho': 80000, 'manter': 0},
+                      {'gatilho': 80000, 'manter': 21}, {'gatilho': 80000, 'manter': True}, {'gatilho': 80000, 'manter': 3.0}):
+            with self.subTest(valor=valor):
+                self.configurar(janela_por_etapa=True, poda_por_etapa=valor)
+                with self.assertRaisesRegex(ErroIA, 'poda_por_etapa'):
+                    ler_inferencia(self.root)
+
+    def test_os_ajustes_da_mesa_nao_ligam_a_poda(self):
+        self.configurar(janela_por_etapa=True)
+        (self.root / 'ajustes').mkdir(exist_ok=True)
+        escrever_json(self.root / 'ajustes' / 'inferencia.json', {'provedor': 'anthropic', 'poda_por_etapa': PODA})
+        self.assertEqual(ler_inferencia(self.root).poda_por_etapa, ())
+
+
+class PodaTest(servidor_api.Base):
+    """The pruning in the API server: what each call receives, and what the disk keeps."""
+
+    def turno_na(self, thread, texto, janela='R001:busca', poda=None):
+        params = {'threadId': thread, 'input': [{'type': 'text', 'text': texto}], 'janela': janela}
+        if poda is not None:
+            params['poda'] = poda
+        return self.servidor.call('turn/start', params)
+
+    def pedir(self, *grupos, fim_uso=2000):
+        """One call of the provider per group of tool calls (``(id, uso)``: ``uso`` is the call's whole input), then a
+        final answer."""
+        self.provedor.roteiro = [Resposta('', tuple({'id': i, 'nome': 'consultar_acervo', 'argumentos': {'acao': 'ler'}}
+                                                    for i in ids), {'entrada_sem_cache': uso}, 'm') for ids, uso in grupos]
+        self.provedor.roteiro.append(Resposta('Fim.', (), {'entrada_sem_cache': fim_uso}, 'm'))
+
+    def responder_ferramentas(self, n, **por_id):
+        """Answers ``n`` tool calls: each result is long and comes with its line (``toco``), unless ``por_id`` says
+        otherwise."""
+        for _ in range(n):
+            pedido = self.proxima('item/tool/call')
+            chamada = pedido['params']['callId']
+            self.servidor.send({'id': pedido['id'], 'result': por_id.get(chamada, {
+                'success': True, 'contentItems': [{'type': 'inputText', 'text': f'RESULTADO-{chamada} ' + 'x' * 2000}],
+                'toco': f'TOCO-{chamada}'})})
+
+    def textos(self, n):
+        return [m.get('texto') for m in self.provedor.chamadas[n]['historico']]
+
+    def gravado(self):
+        return json.loads((self.workspace.parent / 'api_historico.json').read_text(encoding='utf-8'))
+
+    def test_acima_do_gatilho_os_resultados_antigos_viram_o_toco_de_uma_vez_e_o_prefixo_fica(self):
+        self.pedir((['c0'], 1000), (['c1'], 50000), (['c2'], 50000), (['c3'], 2000))
+        thread = self.iniciar_thread()
+        self.turno_na(thread, 'P1', poda={'gatilho': 10000, 'manter': 2})
+        self.responder_ferramentas(4)
+        self.assertEqual(self.proxima('turn/completed')['params']['turn']['status'], 'completed')
+        inteiro = lambda c: f'RESULTADO-{c} ' + 'x' * 2000  # noqa: E731
+        # Above the trigger only from the third call on, and the results of the last two calls stay whole.
+        self.assertEqual(self.textos(2), ['P1', '', inteiro('c0'), '', inteiro('c1')])
+        self.assertEqual(self.textos(3), ['P1', '', 'TOCO-c0', '', inteiro('c1'), '', inteiro('c2')])
+        # Below the trigger again: nothing else is edited, so the next call's history begins with this one's.
+        quarta, terceira = self.provedor.chamadas[4]['historico'], self.provedor.chamadas[3]['historico']
+        self.assertEqual(quarta[:len(terceira)], terceira)
+        gravado = [m for m in self.gravado()['mensagens'] if m['papel'] == 'ferramenta']
+        self.assertEqual([m['texto'][:13] for m in gravado], ['TOCO-c0', 'RESULTADO-c1 ', 'RESULTADO-c2 ', 'RESULTADO-c3 '])
+        self.assertEqual([m.get('toco') for m in gravado], [None, 'TOCO-c1', 'TOCO-c2', 'TOCO-c3'])
+
+    def test_o_que_o_modelo_ainda_nao_viu_nunca_sai_nem_com_chamadas_em_paralelo(self):
+        self.pedir((['c0a', 'c0b', 'c0c'], 50000), (['c1'], 50000), (['c2'], 50000))
+        thread = self.iniciar_thread()
+        self.turno_na(thread, 'P1', poda={'gatilho': 10000, 'manter': 1})
+        self.responder_ferramentas(5)
+        self.proxima('turn/completed')
+        for n, chamada in enumerate(self.provedor.chamadas):
+            historico = chamada['historico']
+            ultima = max(i for i, m in enumerate(historico) if m['papel'] == 'assistente') if n else 0
+            with self.subTest(chamada=n):  # the results of the last call reach the model whole
+                self.assertTrue(all(m['texto'].startswith('RESULTADO-') for m in historico[ultima:]
+                                    if m['papel'] == 'ferramenta'))
+        self.assertEqual([t[:13] for t in self.textos(1)[2:5]], ['RESULTADO-c0a', 'RESULTADO-c0b', 'RESULTADO-c0c'])
+        self.assertEqual(self.textos(2)[2:5], ['TOCO-c0a', 'TOCO-c0b', 'TOCO-c0c'])
+        self.assertEqual(self.textos(3)[2:5], ['TOCO-c0a', 'TOCO-c0b', 'TOCO-c0c'])
+        self.assertEqual(self.textos(3)[6], 'TOCO-c1')
+
+    def test_imagem_erro_e_resultado_sem_toco_ficam_como_hoje(self):
+        imagem = {'success': True, 'toco': 'TOCO-c0', 'contentItems': [
+            {'type': 'inputText', 'text': 'IMAGEM'}, {'type': 'inputImage', 'imageUrl': 'data:image/png;base64,QUJD'}]}
+        erro = {'success': False, 'toco': 'TOCO-c1', 'contentItems': [{'type': 'inputText', 'text': 'ERRO'}]}
+        sem_toco = {'success': True, 'contentItems': [{'type': 'inputText', 'text': 'SEM-TOCO'}]}
+        self.pedir((['c0', 'c1', 'c2', 'c3'], 50000), (['c4'], 50000), (['c5'], 50000))
+        thread = self.iniciar_thread()
+        self.turno_na(thread, 'P1', poda={'gatilho': 10000, 'manter': 1})
+        self.responder_ferramentas(6, c0=imagem, c1=erro, c2=sem_toco)
+        self.proxima('turn/completed')
+        historico = self.provedor.chamadas[3]['historico']
+        self.assertEqual([m['texto'] for m in historico[2:6]], ['IMAGEM', 'ERRO', 'SEM-TOCO', 'TOCO-c3'])
+        self.assertEqual(len(historico[2]['imagens']), 1)  # the image is still the image pruning's, as today
+        self.assertEqual(historico[7]['texto'], 'TOCO-c4')
+        self.assertNotIn('toco', historico[2])
+        self.assertNotIn('toco', historico[3])
+
+    def test_sem_a_poda_no_turno_nada_sai_e_o_disco_e_o_de_hoje(self):
+        self.pedir((['c0'], 50000), (['c1'], 50000), (['c2'], 50000), (['c3'], 50000))
+        thread = self.iniciar_thread()
+        self.turno_na(thread, 'P1')
+        self.responder_ferramentas(4)
+        self.proxima('turn/completed')
+        for n, chamada in enumerate(self.provedor.chamadas):
+            with self.subTest(chamada=n):
+                self.assertTrue(all(m['texto'].startswith('RESULTADO-') for m in chamada['historico']
+                                    if m['papel'] == 'ferramenta'))
+        self.assertFalse([m for m in self.gravado()['mensagens'] if 'toco' in m])
+
+    def test_poda_sem_janela_ou_fora_da_forma_e_recusada_antes_de_qualquer_chamada(self):
+        thread = self.iniciar_thread()
+        for janela, poda in ((None, {'gatilho': 10000, 'manter': 2}), ('R001:busca', {'gatilho': 10000}),
+                             ('R001:busca', {'gatilho': 10000, 'manter': 0}), ('R001:busca', [10000, 2]),
+                             ('R001:busca', {})):
+            with self.subTest(janela=janela, poda=poda), self.assertRaisesRegex(ErroIA, 'Poda'):
+                params = {'threadId': thread, 'input': [{'type': 'text', 'text': 'P'}], 'poda': poda}
+                if janela:
+                    params['janela'] = janela
+                self.servidor.call('turn/start', params)
+        self.assertEqual(self.provedor.chamadas, [])
+
+
+class TocoTest(unittest.TestCase):
+    def test_a_linha_de_cada_resultado(self):
+        self.assertEqual(toco_do_resultado('buscar', {'acao': 'buscar', 'consulta': 'x'}, {}), codex_apuracao.TOCO_DA_BUSCA)
+        ler = toco_do_resultado('ler', {'acao': 'ler', 'referencia': REF}, {})
+        self.assertEqual(ler, codex_apuracao.TOCO_DA_LEITURA.format(
+            referencia=REF, reabrir=json.dumps({'acao': 'ler', 'referencia': REF})))
+        texto = toco_do_resultado('texto', {'acao': 'texto', 'documento': DOC},
+                                  {'referencia': REF, 'documento_id': DOC, 'localizador': 'linhas 3-12'})
+        self.assertEqual(reaberta(texto), {'acao': 'texto', 'documento': DOC, 'inicio': 3, 'limite': 10})
+        longo = toco_do_resultado('texto', {}, {'referencia': REF, 'documento_id': DOC, 'localizador': 'linhas 1-200'})
+        self.assertEqual(reaberta(longo), {'acao': 'texto', 'documento': DOC, 'inicio': 1})  # past the schema: as before
+        self.assertNotIn('\n', ler + texto + codex_apuracao.TOCO_DA_BUSCA)
+        quebrado = toco_do_resultado('texto', {}, {'referencia': REF, 'documento_id': 'D\n1\u2028', 'localizador': 'linhas 1-5'})
+        self.assertEqual(len(quebrado.splitlines()), 1)  # an id with line breaks still makes one line
+        self.assertEqual(reaberta(quebrado)['documento'], 'D\n1\u2028')
+
+    def test_sem_como_reabrir_a_mesma_leitura_o_resultado_fica_inteiro(self):
+        for acao, argumentos, resultado in (
+                ('ler', {'referencia': 'a' * 63}, {}), ('ler', {'referencia': None}, {}),
+                ('texto', {}, {'referencia': REF, 'documento_id': DOC}),
+                ('texto', {}, {'referencia': REF, 'documento_id': '', 'localizador': 'linhas 1-5'}),
+                ('texto', {}, {'referencia': REF, 'documento_id': None, 'localizador': 'linhas 1-5'}),
+                ('texto', {}, {'referencia': 'x', 'documento_id': DOC, 'localizador': 'linhas 1-5'}),
+                ('imagem', {}, {'referencia': REF, 'documento_id': DOC, 'localizador': 'página física PDF 1'}),
+                ('guardar', {}, {}), ('cobertura', {}, {})):
+            with self.subTest(acao=acao, resultado=resultado):
+                self.assertIsNone(toco_do_resultado(acao, argumentos, resultado))
+
+
+def reaberta(toco):
+    """The arguments a line gives to reopen its reading."""
+    marca = 'reabra com '
+    return json.loads(toco[toco.index(marca) + len(marca):-1])
+
+
+class ConversaTest(retomada.Base):
+    """The conversation freezes the pruning with the window; the busca and the review ask for it, and their answers carry
+    the line that reopens each reading."""
+
+    def gerente(self, contexto):
+        ligar_mesa(self.root)
+        encerrar_gerenciador(self.manager)
+        self.manager = Conversas(self.root, janelas.catalogo(contexto))
+        self.addCleanup(encerrar_gerenciador, self.manager)
+        return self.manager
+
+    def etapa(self, manager, identifier, stage, entregar=True, encerrar=True):
+        da_rodada = lambda *a, **k: entrega(*a, instrucoes=manager.contexts[identifier]['pipeline'].instrucoes, **k)  # noqa: E731
+        with mock.patch.object(retomada, 'entrega', da_rodada):
+            return super().etapa(manager, identifier, stage, entregar, encerrar)
+
+    def chamar(self, n, **argumentos):
+        """A tool call through the transport, as the provider makes it: the answer the model's history gets."""
+        self.manager.rpc.emit('item/tool/call', {'tool': 'consultar_acervo', 'arguments': argumentos, 'callId': f'c{n}',
+                                                 'turnId': 'turn-fixture'}, request=9000 + n)
+        return self.manager.rpc.answer(9000 + n)['result']
+
+    def podas_da_pergunta(self, contexto):
+        """The pruning each turn of a whole question asked for, and the context its record kept."""
+        self.gerente(contexto)
+        identifier = self.fx.start()
+        self.completar_de(self.manager, identifier, 'inventario')
+        registro = ler_json(self.manager.contexts[identifier]['run'] / 'saidas/codex_execucao.json')
+        return [p.get('poda') for m, p in self.manager.rpc.calls if m == 'turn/start'], registro['contexto']
+
+    def test_so_a_busca_e_a_revisao_pedem_a_poda_e_o_registro_guarda_a_escolha(self):
+        contexto = {**CONTEXTO, 'poda_por_etapa': PODA}
+        self.assertEqual(self.podas_da_pergunta(contexto), ([None, None, PODA, None, PODA, None], contexto))
+
+    def test_sem_a_poda_na_conversa_nenhum_turno_a_pede(self):
+        self.assertEqual(self.podas_da_pergunta(CONTEXTO), ([None] * 6, CONTEXTO))
+
+    def test_as_respostas_da_busca_levam_a_linha_e_ela_reabre_a_mesma_leitura(self):
+        self.gerente({**CONTEXTO, 'poda_por_etapa': PODA})
+        identifier = self.fx.start()
+        for stage in ('inventario', 'plano'):
+            self.etapa(self.manager, identifier, stage)
+        self.etapa(self.manager, identifier, 'busca', entregar=False)
+        ctx = self.manager.contexts[identifier]
+        tool = lambda **args: self.manager.ferramenta(identifier, args)[0]  # noqa: E731
+        self.assertEqual(self.chamar(1, acao='buscar', consulta='Alfabeto')['toco'], codex_apuracao.TOCO_DA_BUSCA)
+        referencia = tool(acao='buscar', consulta='Alfabeto')['resultados'][0]['referencia']
+        ler = self.chamar(2, acao='ler', referencia=referencia)['toco']
+        self.assertEqual(reaberta(ler), {'acao': 'ler', 'referencia': referencia})
+        self.assertEqual(tool(**reaberta(ler))['passagem']['referencia'], referencia)
+        documento = codex_apuracao.documentos_e_capturas(ctx['manifest'])[0]['id']
+        for n, argumentos in enumerate(({'documento': documento}, {'documento': documento, 'inicio': 2, 'limite': 3}), 3):
+            with self.subTest(argumentos=argumentos):
+                toco = self.chamar(n, acao='texto', **argumentos)['toco']
+                lida = tool(acao='texto', **argumentos)['referencia']
+                self.assertIn(f'referência {lida};', toco)
+                self.assertEqual(tool(**reaberta(toco))['referencia'], lida)
+        self.assertNotIn('toco', self.chamar(5, acao='ler', referencia='f' * 64))  # a refused call: nothing to keep
+        self.assertNotIn('toco', self.chamar(6, acao='cobertura'))
+        self.etapa(self.manager, identifier, 'busca')
+        self.etapa(self.manager, identifier, 'geracao_inicial', entregar=False)  # the generation's window is not pruned
+        self.assertNotIn('toco', self.chamar(7, acao='buscar', consulta='Alfabeto'))
+
+    def test_sem_a_poda_na_conversa_a_resposta_e_a_de_hoje(self):
+        self.gerente(CONTEXTO)
+        identifier = self.fx.start()
+        for stage in ('inventario', 'plano'):
+            self.etapa(self.manager, identifier, stage)
+        self.etapa(self.manager, identifier, 'busca', entregar=False)
+        self.assertNotIn('toco', self.chamar(1, acao='buscar', consulta='Alfabeto'))
+
+
+if __name__ == '__main__':
+    unittest.main()
