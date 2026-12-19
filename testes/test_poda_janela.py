@@ -287,6 +287,12 @@ class TocoTest(unittest.TestCase):
         texto = toco_do_resultado('texto', {'acao': 'texto', 'documento': DOC},
                                   {'referencia': REF, 'documento_id': DOC, 'localizador': 'linhas 3-12'})
         self.assertEqual(reaberta(texto), {'acao': 'texto', 'documento': DOC, 'inicio': 3, 'limite': 10})
+        # R1 of the Lince on ler-referencias: the text's line says it is not cited, with the evidence's sentence, and
+        # brings no reference (ler refuses it)
+        self.assertEqual(texto, codex_apuracao.TOCO_DO_TEXTO.format(reabrir=json.dumps(reaberta(texto))))
+        self.assertTrue(texto.endswith(codex_apuracao.TEXTO_DIRETO_SEM_INDICE + ']'))
+        self.assertNotIn(REF, texto)
+        self.assertNotIn('citá-la', texto)
         longo = toco_do_resultado('texto', {}, {'referencia': REF, 'documento_id': DOC, 'localizador': 'linhas 1-200'})
         self.assertEqual(reaberta(longo), {'acao': 'texto', 'documento': DOC, 'inicio': 1})  # past the schema: as before
         self.assertNotIn('\n', ler + texto + codex_apuracao.TOCO_DA_BUSCA)
@@ -308,9 +314,14 @@ class TocoTest(unittest.TestCase):
 
 
 def reaberta(toco):
-    """The arguments a line gives to reopen its reading."""
+    """The arguments a line gives to reopen its reading (the text's line goes on after them)."""
     marca = 'reabra com '
-    return json.loads(toco[toco.index(marca) + len(marca):-1])
+    return json.JSONDecoder().raw_decode(toco, toco.index(marca) + len(marca))[0]
+
+
+def lida_no_resultado(resposta):
+    """The reference a reading by texto read, from its result: its line no longer brings it (R1 of the Lince)."""
+    return re.search(r'"referencia": "([a-f0-9]{64})"', resposta['contentItems'][0]['text'])[1]
 
 
 class ConversaTest(retomada.Base):
@@ -368,7 +379,8 @@ class ConversaTest(retomada.Base):
             with self.subTest(argumentos=argumentos):
                 toco = self.chamar(n, acao='texto', **argumentos)['toco']
                 lida = tool(acao='texto', **argumentos)['referencia']
-                self.assertIn(f'referência {lida};', toco)
+                self.assertNotIn(lida, toco)  # R1 of the Lince: the text's line brings no reference to cite or call ler with
+                self.assertTrue(toco.endswith(codex_apuracao.TEXTO_DIRETO_SEM_INDICE + ']'))
                 self.assertEqual(tool(**reaberta(toco))['referencia'], lida)
         self.assertNotIn('toco', self.chamar(5, acao='ler', referencia='f' * 64))  # a refused call: nothing to keep
         self.assertNotIn('toco', self.chamar(6, acao='cobertura'))
@@ -414,12 +426,42 @@ class ConversaTest(retomada.Base):
         self.assertIs(self.guardar(3, texto).get('fecho'), True)
         self.assertIn('revisao', pipeline.accepted)
 
+    def test_a_linha_do_texto_podado_diz_que_ele_so_serve_para_ver_e_segui_la_nao_leva_a_entrega_recusada(self):
+        """R1 of the Lince on ler-referencias (the Maestro's decision, 19/12/2026): the line of a pruned text reading said,
+        as a passage's, «antes de citá-la, reabra com {texto}», and the text reopened that way, cited, had the delivery
+        refused. The line says now that the reading serves to see, with the evidence's sentence and no reference to call ler
+        with. Followed: its call reopens the text; what is cited is the passage the search finds and ler reads; the delivery
+        is accepted. The text reopened, cited, is refused with the very sentence the line gave."""
+        identifier, referencia, texto = self.ate_a_revisao()
+        toco = self.chamar(1, **self.texto_na_revisao(identifier))['toco']
+        self.assertTrue(toco.endswith(codex_apuracao.TEXTO_DIRETO_SEM_INDICE + ']'))
+        self.assertIsNone(re.search('[a-f0-9]{64}', toco))
+        reaberto = self.chamar(2, **reaberta(toco))  # the call the line gives
+        self.assertTrue(reaberto['success'])
+        trecho = self.refs['hit']['trecho'].splitlines()[0]
+
+        def com_evidencia_nova(referencia_citada):
+            dado = json.loads(texto)
+            dado['revisoes'][0]['evidencias_adicionais'] = [{
+                'referencia': referencia_citada, 'trecho': trecho, 'papel': 'suporte',
+                'justificativa': 'A declaração é literal.', 'atribuicao': 'Fonte sintética',
+                'contexto': 'Fixture técnica de integração.', 'limitacoes': 'Não é documento real.'}]
+            return json.dumps(dado, ensure_ascii=False)
+        self.chamar(3, acao='ler', referencia=referencia)  # the linked source, reopened in the review
+        recusa = self.guardar(4, com_evidencia_nova(lida_no_resultado(reaberto)))
+        self.assertFalse(recusa['success'])
+        self.assertIn(codex_apuracao.TEXTO_DIRETO_SEM_INDICE, recusa['contentItems'][0]['text'])
+        busca = self.chamar(5, acao='buscar', consulta='Alfabeto')  # what the sentence says: search and read the passage
+        self.assertIn(referencia, busca['contentItems'][0]['text'])
+        self.chamar(6, acao='ler', referencia=referencia)
+        self.assertIs(self.guardar(7, com_evidencia_nova(referencia)).get('fecho'), True)
+
     def test_na_revisao_a_leitura_podada_que_nao_e_fonte_vinculada_deixa_de_contar(self):
         """(3) of the Tranca on bfe01d82, for the readings the review may still lose (a new evidence's; here one by texto):
         pruned, it stops counting as reopened; read again, it counts; one reading still whole is enough."""
         identifier, _, _ = self.ate_a_revisao()
         pipeline, argumentos = self.manager.contexts[identifier]['pipeline'], self.texto_na_revisao(identifier)
-        lida = re.search(r'referência ([a-f0-9]{64});', self.chamar(1, **argumentos)['toco'])[1]
+        lida = lida_no_resultado(self.chamar(1, **argumentos))
         self.podar('c1')
         self.assertNotIn(lida, pipeline.reads)
         for n in (3, 4):  # read twice: the pruning of the first leaves the second whole
@@ -437,7 +479,7 @@ class ConversaTest(retomada.Base):
         self.assertEqual(self.manager.retomar(identifier)['retomada_da_etapa'], 'revisao')
         self.etapa(self.manager, identifier, 'revisao', entregar=False)
         pipeline = self.manager.contexts[identifier]['pipeline']
-        lida = re.search(r'referência ([a-f0-9]{64});', self.chamar(11, **argumentos)['toco'])[1]
+        lida = lida_no_resultado(self.chamar(11, **argumentos))
         self.podar('c11', 'c1')  # c1: a call of before the restart, which this process never saw
         self.assertNotIn(lida, pipeline.reads)
         self.chamar(13, **argumentos)
@@ -449,7 +491,7 @@ class ConversaTest(retomada.Base):
         identifier, _, _ = self.ate_a_revisao()
         ctx = self.manager.contexts[identifier]
         argumentos = self.texto_na_revisao(identifier)
-        lida = re.search(r'referência ([a-f0-9]{64});', self.chamar(1, **argumentos)['toco'])[1]
+        lida = lida_no_resultado(self.chamar(1, **argumentos))
         self.manager.rpc.emit('turn/completed', {'turn': {'id': ctx['meta']['turn_id'], 'status': 'completed'}})
         esperar(lambda: ctx['meta'].get('tentativa_etapa') == 2 and ctx['meta'].get('turn_id'))
         self.assertIn(lida, ctx['pipeline'].reads)
@@ -463,8 +505,9 @@ class ConversaTest(retomada.Base):
         identifier, _, _ = self.ate_a_revisao()
         ctx = self.manager.contexts[identifier]
         documento = codex_apuracao.documentos_e_capturas(ctx['manifest'])[0]['id']
-        toco = self.chamar(1, acao='texto', documento=documento, inicio=2, limite=3)['toco']
-        lida = re.search(r'referência ([a-f0-9]{64});', toco)[1]
+        resposta = self.chamar(1, acao='texto', documento=documento, inicio=2, limite=3)
+        self.assertIn('toco', resposta)
+        lida = lida_no_resultado(resposta)
         self.assertIn(lida, ctx['pipeline'].reads)
         self.podar('c1')
         self.assertNotIn(lida, ctx['pipeline'].reads)

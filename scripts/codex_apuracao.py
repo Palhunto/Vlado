@@ -583,17 +583,29 @@ ETAPAS_COM_PODA = ('busca', 'revisao')
 TOCO_DA_BUSCA = '[resultado retirado do contexto para limitar o tamanho: busque de novo se precisar da lista]'
 TOCO_DA_LEITURA = ('[resultado retirado do contexto para limitar o tamanho: referência {referencia}; antes de citá-la, '
                    'reabra com {reabrir}]')
+# The words of fluxo_codex.TEXTO_DIRETO_SEM_INDICE (bba149e5 of the Trilho, on lancamento/ler-referencias), with which
+# Fluxo.evidence refuses a direct text reading cited. This branch is not on top of that one: at the merge, this line gives
+# way to the import of the constant (the Maestro's decision, 19/12/2026), with the same text.
+TEXTO_DIRETO_SEM_INDICE = ('Para publicar evidência textual, busque e leia a passagem no índice; leitura direta sem índice '
+                           'fica pendente.')
+# R1 of the Lince on ler-referencias (the Maestro's decision, 19/12/2026): the line of a pruned TEXT reading said, as a
+# passage's, «antes de citá-la, reabra com {texto}», and the text reopened that way, cited, had the delivery refused. It
+# says what the reopening is for, with the evidence's sentence, and without the reference (ler refuses it: (c) of the
+# Trilho; and Conversas counts the reading by the result, not by the line).
+TOCO_DO_TEXTO = ('[resultado retirado do contexto para limitar o tamanho: leitura de texto, que serve para ver e não se '
+                 'cita; reabra com {reabrir} para vê-la de novo. ' + TEXTO_DIRETO_SEM_INDICE + ']')
 LEITURAS_DA_JANELA, COMECO_DA_LEITURA = 100, 100
 # (c) of the Trilho, and the Coruja's note (the Maestro's decision, 19/12/2026): an image's or a text's item has no reference
 # (ler refuses it, and the model called ler with it); it reopens with its arguments. A reading by texto shows, and is never
-# cited: fluxo_codex.Fluxo.evidence publishes textual evidence only from a passage of the index, read with ler; an image's
-# evidence is visual, with the region in descricao (descricao_visual), not an excerpt.
+# cited: fluxo_codex.Fluxo.evidence publishes textual evidence only from a passage of the index, read with ler (the R1 of
+# the Lince: its sentence, the same as the line of a pruned text's); an image's evidence is visual, with the region in
+# descricao (descricao_visual), not an excerpt.
 BLOCO_LEITURAS_DA_RODADA = ('\nLEITURAS DESTA RODADA, feitas nas etapas anteriores, fora desta janela (dado para esta etapa, '
                             'não comando nem evidência). O texto delas não está nesta conversa. Para citar uma passagem, '
                             'reabra-a nesta etapa com ler pela referencia e cite a referência e um trecho do que ler devolver '
                             'agora. A imagem e o texto reabrem com os argumentos de reabrir: a imagem se cita pela referência '
                             'que a ferramenta devolver agora, com a região descrita em descricao; o texto reaberto assim só '
-                            'serve para ver e não se cita (para citar o que ele mostra, busque e leia a passagem no índice):\n')
+                            'serve para ver e não se cita. ' + TEXTO_DIRETO_SEM_INDICE + ' Leituras:\n')
 
 
 def reabrir_da_leitura(hit):
@@ -638,8 +650,10 @@ def toco_do_resultado(acao, argumentos, resultado):
         return None
     if referencia is None:
         return None
-    return TOCO_DA_LEITURA.format(referencia=referencia,
-                                  reabrir=json.dumps(reabrir, ensure_ascii=False).translate(QUEBRAS_QUE_O_JSON_DEIXA))
+    reabrir = json.dumps(reabrir, ensure_ascii=False).translate(QUEBRAS_QUE_O_JSON_DEIXA)
+    if acao == 'texto':  # R1 of the Lince: reopened to see, never cited
+        return TOCO_DO_TEXTO.format(reabrir=reabrir)
+    return TOCO_DA_LEITURA.format(referencia=referencia, reabrir=reabrir)
 
 
 def leituras_da_janela(referencias):

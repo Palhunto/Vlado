@@ -402,7 +402,8 @@ class LeiturasDaJanelaTest(unittest.TestCase):
         evidence only from a passage of the index). Its sentence now says the text reopened shows and is not cited."""
         frase = codex_apuracao.BLOCO_LEITURAS_DA_RODADA
         self.assertIn('Para citar uma passagem, reabra-a nesta etapa com ler pela referencia', frase)
-        self.assertIn('o texto reaberto assim só serve para ver e não se cita', frase)
+        self.assertIn('o texto reaberto assim só serve para ver e não se cita. ' + codex_apuracao.TEXTO_DIRETO_SEM_INDICE,
+                      frase)  # R1 of the Lince: the evidence's sentence, the same as the pruned text's line
         self.assertIn('a imagem se cita pela referência que a ferramenta devolver agora, com a região descrita em descricao',
                       frase)
         self.assertNotIn('a imagem e o texto com os argumentos de reabrir; cite a referência', frase)
