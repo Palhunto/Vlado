@@ -41,6 +41,9 @@ LER_ANTES = re.compile(r'leia com (\{[^\n]*\}) antes de citar\.$')
 # More than one in a delivery: one refusal with all of them (N2 of the Coruja on bba149e5, cost).
 CABECA = ('Referência não lida nesta rodada em {} evidências desta entrega; nada foi publicado. Faça o que cada linha diz e '
           'chame guardar de novo com a entrega inteira, ainda neste turno: a etapa não acabou.')
+# The review's sources to reopen, of more than one finding: one refusal (the Prumo's measure, the same paid test).
+REABRA_EM = ('Reabra nesta etapa, antes de revisar, as fontes vinculadas a {} achados; nada foi publicado. Faça o que cada '
+             'linha diz e chame guardar de novo com a entrega inteira, ainda neste turno: a etapa não acabou.')
 
 
 class LerReferenciasTest(unittest.TestCase):
@@ -320,6 +323,32 @@ class LerReferenciasTest(unittest.TestCase):
         self.wait_stage('sintese')
         self.assertEqual(self.ctx['pipeline'].evidence_refs,
                          {'E001': paginas[2], 'E002': paginas[2], 'E003': paginas[1], 'E004': paginas[1]})
+
+    def test_fontes_de_tres_achados_sem_reabrir_na_revisao_sao_uma_recusa_so_e_as_chamadas_dela_reabrem(self):
+        # The Prumo measured it (paid test of 19/12/2026, with the pruning on): the refusal named one finding, and the
+        # three left of the review's loop were three refused deliveries. Now one; its calls reopen every source.
+        paginas, dois = self.ate_a_geracao()
+        um = self.tool(acao='ler', referencia=paginas[1])[0]['passagem']
+        imagem = self.tool(acao='imagem', documento=self.docs['.pdf'], pagina=2)[0]['referencia']
+        visual = {**self.evidencia(imagem), 'descricao': 'linha do total no alto da página'}
+        del visual['trecho']
+        self.guardar('geracao_inicial', self.achados([self.evidencia(paginas[2], dois['trecho'].splitlines()[0])],
+                                                     [self.evidencia(paginas[1], um['trecho'].splitlines()[0])], [visual]))
+        self.wait_stage('revisao')
+        item = {'suporte': 'sustentado', 'motivo': 'A fonte reaberta traz o valor.', 'limitacoes': 'Documento sintético.',
+                'acao': 'manter'}
+        revisao = {'texto': 'Revisão sintética pela mesma IA; sem aprovação humana.',
+                   'revisoes': [{**item, 'achado_id': f'A00{n}'} for n in (1, 2, 3)]}
+        texto, certo = self.entregar('revisao', revisao)
+        self.assertEqual((texto.splitlines(), certo), ([
+            REABRA_EM.format(3), f'- A001: E001 com {{"acao": "ler", "referencia": "{paginas[2]}"}}',
+            f'- A002: E002 com {{"acao": "ler", "referencia": "{paginas[1]}"}}',
+            f'- A003: E003 com {{"acao": "imagem", "referencia": "{imagem}"}}'], False))
+        for linha in texto.splitlines()[1:]:
+            self.tool(**json.loads(re.search(r' com (\{[^{}\n]*\})$', linha)[1]))
+        self.guardar('revisao', revisao)
+        self.wait_stage('sintese')
+        self.assertEqual([r['achado_id'] for r in self.ctx['pipeline'].data['revisoes_assistidas']], ['A001', 'A002', 'A003'])
 
     def test_na_retomada_a_recusa_da_evidencia_ainda_conhece_as_passagens_da_rodada(self):
         paginas, _ = self.ate_a_geracao()

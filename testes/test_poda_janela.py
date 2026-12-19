@@ -320,17 +320,20 @@ class ConversaTest(retomada.Base):
     def guardar(self, n, texto):
         return self.chamar(n, acao='guardar', etapa='revisao', texto=texto)
 
-    def assertRecusada(self, resposta):
+    def assertRecusada(self, resposta, referencia):
+        """The refusal to reopen names the finding's source and the call that reopens it (Fluxo.sem_reabrir)."""
         self.assertFalse(resposta['success'], resposta)
-        self.assertIn('Reabra nesta etapa todas as fontes vinculadas a A001 antes de revisar.', resposta['contentItems'][0]['text'])
+        self.assertIn('Reabra nesta etapa, antes de revisar, estas fontes vinculadas a A001: E001 com '
+                      f'{{"acao": "ler", "referencia": "{referencia}"}}.', resposta['contentItems'][0]['text'])
 
     def test_na_revisao_a_leitura_podada_deixa_de_contar_como_reaberta(self):
         """(3) of the Tranca on bfe01d82: the review read its source, the pruning took the reading out, and its guardar is
-        refused with the sentence of always; reopened, it is accepted. One reading still whole is enough."""
+        refused with the refusal to reopen, which names that source; reopened, it is accepted. One reading still whole is
+        enough."""
         identifier, referencia, texto = self.ate_a_revisao()
         self.assertIn('toco', self.chamar(1, acao='ler', referencia=referencia))
         self.podar('c1')
-        self.assertRecusada(self.guardar(2, texto))
+        self.assertRecusada(self.guardar(2, texto), referencia)
         for n in (3, 4):  # reopened twice: the pruning of the first leaves the second whole
             self.chamar(n, acao='ler', referencia=referencia)
         self.podar('c3', 'c-de-outra-etapa')
@@ -347,7 +350,7 @@ class ConversaTest(retomada.Base):
         self.etapa(self.manager, identifier, 'revisao', entregar=False)
         self.chamar(11, acao='ler', referencia=referencia)
         self.podar('c11', 'c1')  # c1: a call of before the restart, which this process never saw
-        self.assertRecusada(self.guardar(12, texto))
+        self.assertRecusada(self.guardar(12, texto), referencia)
         self.chamar(13, acao='ler', referencia=referencia)
         self.podar('c1')
         self.assertIs(self.guardar(14, texto).get('fecho'), True)
@@ -360,7 +363,7 @@ class ConversaTest(retomada.Base):
         self.manager.rpc.emit('turn/completed', {'turn': {'id': ctx['meta']['turn_id'], 'status': 'completed'}})
         esperar(lambda: ctx['meta'].get('tentativa_etapa') == 2 and ctx['meta'].get('turn_id'))
         self.podar('c1')
-        self.assertRecusada(self.guardar(2, texto))
+        self.assertRecusada(self.guardar(2, texto), referencia)
         self.chamar(3, acao='ler', referencia=referencia)
         self.assertIs(self.guardar(4, texto).get('fecho'), True)
 
