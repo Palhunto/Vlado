@@ -254,7 +254,8 @@
   // mensagem que veio de um evento: o alerta de outra ação (abrir o original, cancelar) segue, e o erro que é o estado final também.
   let erroDaTentativa = '';
   function esquecerErroDaTentativa() {
-    if (erroDaTentativa && $('codex-erro').textContent === erroDaTentativa) fail();
+    const noAlerta = $('codex-erro').textContent;   // em inglês o i18n.js troca o texto do alerta pela tradução
+    if (erroDaTentativa && (noAlerta === erroDaTentativa || noAlerta === t(erroDaTentativa))) fail();
     erroDaTentativa = '';
   }
   function controls() {

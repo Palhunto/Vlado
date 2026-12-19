@@ -108,11 +108,14 @@ test('a falha do convidado, «frase (ref. 1a2b3c4d)», traduz a frase e conserva
   assert.equal(I18N.traduzir(desconhecida), null);
   assert.equal(I18N.t(desconhecida), desconhecida);
   // Só a referência do servidor é separada.
-  for (const outra of ['(ref. 123)', '(ref. 1A2B3C4D)', '(ref. 1a2b3c4d5)', '(ref. 1a2b3c4g)', '(referência 1a2b3c4d)']) {
+  for (const outra of ['(ref. 123)', '(ref. 1A2B3C4D)', '(ref. 1a2b3c4d5)', '(ref. 1a2b3c4g)', '(referência 1a2b3c4d)', '(ref 1a2b3c4d)']) {
     assert.equal(I18N.traduzir(`Enviar pergunta ${outra}`), null, outra);
   }
   assert.equal(I18N.traduzir(`Enviar pergunta(ref. ${ref})`), null, 'sem o espaço antes da referência');
   assert.equal(I18N.traduzir(`(ref. ${ref}) Enviar pergunta`), null, 'a referência fica no fim');
+  // Texto depois da referência: ela tem de fechar a frase, senão o que vem depois se perderia na tradução.
+  assert.equal(I18N.traduzir(`Enviar pergunta (ref. ${ref}) (nota)`), null, 'outro texto entre parênteses depois da referência');
+  assert.equal(I18N.traduzir(`Enviar pergunta (ref. ${ref}).`), null, 'ponto depois da referência');
   assert.equal(I18N.traduzir(`(ref. ${ref})`), null, 'a referência sozinha não é frase');
   // Em português o texto fica como veio.
   assert.equal(carregar().I18N.t(`Enviar pergunta (ref. ${ref})`), `Enviar pergunta (ref. ${ref})`);

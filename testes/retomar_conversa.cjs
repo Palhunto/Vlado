@@ -455,3 +455,42 @@ test('ao vivo: o clique em retomar limpa o alerta e a conversa que conclui não 
   assert.equal(mesa.$('codex-status').textContent, 'Execução concluída');
   assert.deepEqual(alerta(mesa), [true, '']);
 });
+
+// R1 da Coruja sobre o d6d2be0f: em inglês o i18n.js troca o texto do alerta pela tradução (o observador do navegador; aqui, I18N.aplicar), e o erro que chegou numa leitura
+// tem de sair com a retomada que chega na seguinte (a divisa das páginas de 100 eventos ao reabrir uma conversa retomada; uma retomada pedida em outra aba). Comparar o alerta
+// só com o texto cru do servidor deixava o erro da tentativa antiga sob a execução que seguia. As duas mensagens têm tradução: a do servidor (a poda, do Prumo, por chave
+// exata) e a do convidado, «frase (ref. …)» (a falha interna, pela regra da referência do motor).
+const PODA_CRUA = 'A conta das leituras da etapa não recebeu a poda do contexto; a etapa parou para não aceitar uma fonte que o modelo já não vê.';
+const FALHA_INTERNA_DO_CONVIDADO = 'A execução falhou por um erro interno. O que já foi concluído foi preservado. (ref. 1a2b3c4d)';
+for (const [rotulo, mensagem] of [['mensagem do servidor', PODA_CRUA], ['mensagem do convidado com a referência', FALHA_INTERNA_DO_CONVIDADO]])
+  test(`em inglês, o erro de uma leitura sai com a retomada da seguinte, com o alerta já traduzido (${rotulo})`, async () => {
+    const executando = () => conversa({estado: 'executando', retomavel: false, situacao: EM_CURSO});
+    const {mesa, entregar} = await abrir({idioma: 'en', estado: executando(),
+      eventos: [PERGUNTA('Pergunta sintética?'), {tipo: 'erro', dados: {mensagem, codigo: 'poda'}}]});
+    mesa.janela.I18N.aplicar(mesa.doc.body);   // o observador do navegador faz isto entre uma leitura e a outra
+    const ingles = mesa.janela.I18N.traduzir(mensagem);
+    assert.ok(ingles && ingles !== mensagem, 'a mensagem tem tradução');
+    assert.deepEqual(alerta(mesa), [false, ingles], 'a tela inglesa mostra a tradução, e não o texto cru do servidor');
+    await entregar({conversa: executando(), eventos: [RETOMADA], cursor: 3, acervos: {}});
+    assert.deepEqual(alerta(mesa), [true, ''], 'a retomada tira o erro da tentativa antiga, mesmo traduzido');
+    assert.match(mesa.$('codex-atividades').textContent, /Erro: /, 'o erro continua no histórico do andamento');
+    assert.deepEqual(mesa.erros, []);
+  });
+
+// A comparação tira só o erro que veio de um evento: se outra ação falhou depois dele (cancelar, abrir o original), o alerta é dela e a retomada o deixa, em português ou em inglês.
+// (Sem este caso, uma comparação larga demais, que limpasse qualquer alerta, passava em toda a suíte: os testes do alerta de outra ação nunca tinham um erro de evento guardado.)
+for (const idioma of ['pt', 'en'])
+  test(`a retomada só tira o erro do evento: o alerta de outra ação, que veio depois dele, continua (${idioma})`, async () => {
+    const executando = () => conversa({estado: 'executando', retomavel: false, situacao: EM_CURSO});
+    const {mesa, entregar} = await abrir({idioma, estado: executando(), falhar: {'codex-cancelar': 'Falha sintética ao cancelar.'},
+      eventos: [PERGUNTA('Pergunta sintética?'), {tipo: 'erro', dados: {mensagem: PODA_CRUA, codigo: 'poda'}}]});
+    mesa.$('codex-cancelar').click();
+    await mesa.esperar(8);
+    mesa.janela.I18N.aplicar(mesa.doc.body);
+    const deOutraAcao = alerta(mesa);   // em inglês a falha da rota sai como «The server refused the operation. (…)»
+    assert.equal(deOutraAcao[0], false);
+    assert.match(deOutraAcao[1], /Falha sintética ao cancelar\./, 'o alerta passou a ser o da outra ação');
+    await entregar({conversa: executando(), eventos: [RETOMADA], cursor: 3, acervos: {}});
+    assert.deepEqual(alerta(mesa), deOutraAcao, 'a retomada não tira o alerta de outra ação');
+    assert.deepEqual(mesa.erros, []);
+  });
