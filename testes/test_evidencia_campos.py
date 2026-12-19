@@ -6,13 +6,15 @@ which the model took for the delivery's own texto, filled; the same delivery wen
 descricao and the text fields of the finding, the review's item and its correction go in the same refusal (the Maestro's
 decisions (a) and (b) of 19/12/2026). Synthetic data only."""
 from pathlib import Path
+import random
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from fluxo_codex import Fluxo, RecusaDoReabrir  # noqa: E402
+from fluxo_codex import Fluxo, RecusaDoReabrir, recusa_cortada  # noqa: E402
 
 IMAGEM, PASSAGEM = 'a' * 64, 'b' * 64
 NAO_LIDA = '1a' * 32  # a passage of this round's searches (or a neighbour list) that ler never opened
@@ -37,6 +39,17 @@ def com(escreva, *proprios):
 ESCREVA_COM_TRECHO = com(ESCREVA, NO_TRECHO)
 CAMPOS_A_PREENCHER = ('Campos a preencher em {} pontos desta entrega; nada foi publicado. {} Depois chame guardar de '
                       'novo com a entrega inteira, ainda neste turno: a etapa não acabou.')
+FOLGA = 5  # seconds: the linear cut takes a fraction of one; the quadratic one took 45 s for 32 thousand lines
+
+
+def corte_de_antes(cabeca, linhas, e_mais):
+    """The cut before R1 of the Agulha on 12301b44, quadratic: the reference of what recusa_cortada gives."""
+    for mostrar in range(len(linhas), 0, -1):
+        resto = len(linhas) - mostrar
+        mensagem = '\n'.join([cabeca] + linhas[:mostrar] + ([e_mais.format(resto=resto)] if resto else []))
+        if len(mensagem) <= 3800:  # registros_achados.LIMITE_DA_RECUSA
+            break
+    return mensagem
 NATUREZA = 'em natureza, use declaracao_documental, alegacao_atribuida, inferencia ou pendencia.'
 
 
@@ -416,6 +429,45 @@ class CamposDaEvidenciaTest(unittest.TestCase):
         self.assertEqual(recusa.referencias_da_entrega, [por_id['E001'], por_id['E002'], por_id['E003'], IMAGEM,
                                                          por_id['E004']])
         self.assertEqual([linha[:7] for linha in str(recusa).splitlines()[1:]], ['- A002:', '- A003:'])
+
+    def test_o_corte_soma_os_tamanhos_uma_vez_e_da_o_mesmo_que_o_de_antes(self):
+        # R1 of the Agulha on 12301b44: the same message as the loop of before, which built it whole for each count of
+        # lines, around the limit: a heading alone over it, lines of every size, «E mais» of every size.
+        sorteio = random.Random(19122026)
+        for caso in range(400):
+            cabeca = 'C' * sorteio.choice((0, 50, 2000, 3700, 3799, 3800, 3801, 5000))
+            linhas = [f'- {"x" * sorteio.randrange(0, 500)}' for _ in range(sorteio.randrange(1, 80))]
+            e_mais = ('E mais {resto} ponto(s).', 'E' * sorteio.randrange(0, 300) + ' {resto}', '{resto}')[caso % 3]
+            with self.subTest(caso=caso):
+                self.assertEqual(recusa_cortada(cabeca, linhas, e_mais), corte_de_antes(cabeca, linhas, e_mais))
+        self.assertEqual(recusa_cortada('Cabeça.', [], 'E mais {resto}.'), 'Cabeça.')
+
+    def test_trinta_e_dois_mil_achados_vazios_sao_recusados_em_tempo_linear(self):
+        # R1 of the Agulha on 12301b44: 32 thousand findings {} took 45 s to refuse.
+        inicio = time.perf_counter()
+        texto = self.geracao_de([{}] * 32000)
+        self.assertLess(time.perf_counter() - inicio, FOLGA)
+        linhas = texto.splitlines()
+        self.assertLessEqual(len(texto), 3800)  # registros_achados.LIMITE_DA_RECUSA
+        self.assertEqual(linhas[0], CAMPOS_A_PREENCHER.format(32000, ESCREVA_SEM_EXEMPLO))
+        mostradas = len(linhas) - 2
+        self.assertEqual(linhas[1:-1], [f'- O achado A{n:03} (item {n} de achados) não traz os campos obrigatórios '
+                                        'subquestao, redacao e limitacoes.' for n in range(1, mostradas + 1)])
+        self.assertEqual(linhas[-1], f'E mais {32000 - mostradas} ponto(s) com campos a preencher.')
+
+    def test_trinta_e_dois_mil_achados_sem_reabrir_sao_recusados_em_tempo_linear(self):
+        # The same cut in the reopen's refusal (R1 of the Agulha on 12301b44), called with the findings' sources: a
+        # review of 32 thousand published findings has other scans by finding before it, which this one does not time.
+        faltam = [(f'A{n:05}', [('E001', PASSAGEM)]) for n in range(1, 32001)]
+        inicio = time.perf_counter()
+        recusa = self.fluxo.recusa_de_reabrir(faltam)
+        self.assertLess(time.perf_counter() - inicio, FOLGA)
+        linhas = str(recusa).splitlines()
+        self.assertLessEqual(len(str(recusa)), 3800)
+        self.assertTrue(linhas[0].startswith('Reabra nesta etapa todas as fontes vinculadas aos 32000 achados abaixo'))
+        self.assertEqual(linhas[1], '- A00001: reabra E001 com {"acao": "ler", "referencia": "' + PASSAGEM + '"}')
+        self.assertEqual(linhas[-1], f'E mais {32000 - (len(linhas) - 2)} achado(s) com fontes a reabrir.')
+        self.assertEqual(recusa.referencias_da_conversa, [PASSAGEM])
 
     def test_muitos_achados_sem_reabrir_cabem_no_limite_da_recusa(self):
         texto = self.reabrir(achados=60)

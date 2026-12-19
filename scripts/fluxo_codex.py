@@ -501,6 +501,22 @@ def recusa_dos_campos(linha, campos):
     return f'{linha}.' + (f' {escreva(campos)}' if set(campos) - {'papel'} else '')
 
 
+def recusa_cortada(cabeca, linhas, e_mais):
+    """``cabeca`` and, one per line under it, as many of ``linhas`` as fit in LIMITE_DA_RECUSA, the rest counted by
+    ``e_mais`` (a format with ``resto``); with not even one fitting, the first goes anyway. The sizes are summed once
+    (R1 of the Agulha on 12301b44): building the whole message again for each count of lines made the cut quadratic,
+    and 32 thousand findings {} took 45 s to refuse."""
+    ate = [len(cabeca)]  # ate[k]: the size of the heading and the first k lines, with their line breaks
+    for linha in linhas:
+        ate.append(ate[-1] + 1 + len(linha))
+    mostrar = len(linhas)
+    while mostrar > 1 and ate[mostrar] + (1 + len(e_mais.format(resto=len(linhas) - mostrar))
+                                          if mostrar < len(linhas) else 0) > LIMITE_DA_RECUSA:
+        mostrar -= 1
+    resto = len(linhas) - mostrar
+    return '\n'.join([cabeca] + linhas[:mostrar] + ([e_mais.format(resto=resto)] if resto else []))
+
+
 def recusa_dos_campos_da_entrega(faltas):
     """The refusal of every part of a delivery whose fields lack something (``faltas``: frase_dos_campos's, in the
     delivery's order), or None: one alone keeps its sentence (recusa_dos_campos); more go under a heading, one line each,
@@ -510,13 +526,7 @@ def recusa_dos_campos_da_entrega(faltas):
     if not faltas:
         return None
     cabeca = CAMPOS_A_PREENCHER.format(n=len(faltas), escreva=escreva([c for _, campos in faltas for c in campos]))
-    linhas = [f'- {linha}.' for linha, _ in faltas]
-    for mostrar in range(len(linhas), 0, -1):
-        resto = len(linhas) - mostrar
-        mensagem = '\n'.join([cabeca] + linhas[:mostrar] + ([E_MAIS_CAMPOS.format(resto=resto)] if resto else []))
-        if len(mensagem) <= LIMITE_DA_RECUSA:
-            break
-    return mensagem
+    return recusa_cortada(cabeca, [f'- {linha}.' for linha, _ in faltas], E_MAIS_CAMPOS)
 
 
 def falta_dos_campos(faltas):
@@ -946,13 +956,8 @@ class Fluxo:
             return RecusaDoReabrir(REABRA.format(achado=faltam[0][0], fontes=por_fonte(faltam[0][1])), referencias,
                                    entrega)
         linhas = [f'- {claim_id}: reabra {por_fonte(lista)}' for claim_id, lista in faltam]
-        for mostrar in range(len(linhas), 0, -1):
-            resto = len(linhas) - mostrar
-            mensagem = '\n'.join([REABRA_EM.format(n=len(linhas))] + linhas[:mostrar]
-                                 + ([E_MAIS_REABRA.format(resto=resto)] if resto else []))
-            if len(mensagem) <= LIMITE_DA_RECUSA:
-                break
-        return RecusaDoReabrir(mensagem, referencias, entrega)
+        return RecusaDoReabrir(recusa_cortada(REABRA_EM.format(n=len(linhas)), linhas, E_MAIS_REABRA), referencias,
+                               entrega)
 
     def recusa_da_referencia(self, reference, posicao):
         """The refusal of an evidence whose referencia is not a reading of this round, or None when it is one. A
