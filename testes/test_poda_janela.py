@@ -17,7 +17,7 @@ from inferencia_api import ErroIA, Resposta, ler_inferencia  # noqa: E402
 import test_inferencia_api as servidor_api  # noqa: E402
 import test_retomada_codex as retomada  # noqa: E402
 import test_contexto_janelas as janelas  # noqa: E402  (the module, not its classes: they run in their own file)
-from agente_fluxo_fixture import encerrar_gerenciador, entrega  # noqa: E402
+from agente_fluxo_fixture import encerrar_gerenciador, entrega, esperar  # noqa: E402
 from modo_mesa_fixture import ligar_mesa  # noqa: E402
 
 PODA = {'gatilho': 80000, 'manter': 3}
@@ -102,22 +102,48 @@ class PodaTest(servidor_api.Base):
     def gravado(self):
         return json.loads((self.workspace.parent / 'api_historico.json').read_text(encoding='utf-8'))
 
+    def avisos_da_poda(self):
+        """What the backend hears of the pruning (EVENTO_DA_PODA), and how many provider calls had been made by then."""
+        avisos, callback = [], self.servidor.callback
+
+        def ouvir(mensagem):
+            if mensagem.get('method') == inferencia_api.EVENTO_DA_PODA:
+                avisos.append((mensagem['params'], len(self.provedor.chamadas)))
+            callback(mensagem)
+        self.servidor.callback = ouvir
+        return avisos
+
     def test_acima_do_gatilho_os_resultados_antigos_viram_o_toco_de_uma_vez_e_o_prefixo_fica(self):
         self.pedir((['c0'], 1000), (['c1'], 50000), (['c2'], 50000), (['c3'], 2000))
         thread = self.iniciar_thread()
-        self.turno_na(thread, 'P1', poda={'gatilho': 10000, 'manter': 2})
+        avisos = self.avisos_da_poda()
+        turno = self.turno_na(thread, 'P1', poda={'gatilho': 10000, 'manter': 2})['turn']['id']
         self.responder_ferramentas(4)
         self.assertEqual(self.proxima('turn/completed')['params']['turn']['status'], 'completed')
         inteiro = lambda c: f'RESULTADO-{c} ' + 'x' * 2000  # noqa: E731
         # Above the trigger only from the third call on, and the results of the last two calls stay whole.
         self.assertEqual(self.textos(2), ['P1', '', inteiro('c0'), '', inteiro('c1')])
         self.assertEqual(self.textos(3), ['P1', '', 'TOCO-c0', '', inteiro('c1'), '', inteiro('c2')])
+        # (3) of the Tranca: the backend hears of it once, before that call, with the calls whose results left.
+        self.assertEqual(avisos, [({'threadId': thread, 'turnId': turno, 'callIds': ['c0']}, 3)])
         # Below the trigger again: nothing else is edited, so the next call's history begins with this one's.
         quarta, terceira = self.provedor.chamadas[4]['historico'], self.provedor.chamadas[3]['historico']
         self.assertEqual(quarta[:len(terceira)], terceira)
         gravado = [m for m in self.gravado()['mensagens'] if m['papel'] == 'ferramenta']
         self.assertEqual([m['texto'][:13] for m in gravado], ['TOCO-c0', 'RESULTADO-c1 ', 'RESULTADO-c2 ', 'RESULTADO-c3 '])
         self.assertEqual([m.get('toco') for m in gravado], [None, 'TOCO-c1', 'TOCO-c2', 'TOCO-c3'])
+
+    def test_a_linha_guardada_tem_no_maximo_LIMITE_TOCO_caracteres(self):
+        self.pedir((['c0'], 50000), (['c1'], 50000), (['c2'], 2000))
+        thread = self.iniciar_thread()
+        self.turno_na(thread, 'P1', poda={'gatilho': 10000, 'manter': 1})
+        longa = 'T' * (inferencia_api.LIMITE_TOCO + 100)
+        self.responder_ferramentas(3, c0={'success': True, 'contentItems': [{'type': 'inputText', 'text': 'R ' + 'x' * 2000}],
+                                          'toco': longa})
+        self.assertEqual(self.proxima('turn/completed')['params']['turn']['status'], 'completed')
+        self.assertEqual(self.textos(2)[2], longa[:inferencia_api.LIMITE_TOCO])
+        gravado = [m for m in self.gravado()['mensagens'] if m['papel'] == 'ferramenta']
+        self.assertEqual(gravado[0]['texto'], longa[:inferencia_api.LIMITE_TOCO])
 
     def test_o_que_o_modelo_ainda_nao_viu_nunca_sai_nem_com_chamadas_em_paralelo(self):
         self.pedir((['c0a', 'c0b', 'c0c'], 50000), (['c1'], 50000), (['c2'], 50000))
@@ -275,6 +301,68 @@ class ConversaTest(retomada.Base):
         self.etapa(self.manager, identifier, 'busca')
         self.etapa(self.manager, identifier, 'geracao_inicial', entregar=False)  # the generation's window is not pruned
         self.assertNotIn('toco', self.chamar(7, acao='buscar', consulta='Alfabeto'))
+
+    def ate_a_revisao(self):
+        """A question with the pruning, up to the review's first turn: its id, the reference the review must reopen and
+        the review's delivery."""
+        self.gerente({**CONTEXTO, 'poda_por_etapa': PODA})
+        identifier = self.fx.start()
+        for stage in ('inventario', 'plano', 'busca', 'geracao_inicial'):
+            self.etapa(self.manager, identifier, stage)
+        self.etapa(self.manager, identifier, 'revisao', entregar=False)
+        instrucoes = self.manager.contexts[identifier]['pipeline'].instrucoes
+        return identifier, self.refs['hit']['referencia'], entrega('revisao', lambda args: None, self.refs, instrucoes=instrucoes)
+
+    def podar(self, *chamadas):
+        """The API server took these calls' results out of the review's window, before the provider's next call."""
+        self.manager.rpc.emit(inferencia_api.EVENTO_DA_PODA, {'turnId': 'turn-fixture', 'callIds': list(chamadas)})
+
+    def guardar(self, n, texto):
+        return self.chamar(n, acao='guardar', etapa='revisao', texto=texto)
+
+    def assertRecusada(self, resposta):
+        self.assertFalse(resposta['success'], resposta)
+        self.assertIn('Reabra nesta etapa todas as fontes vinculadas a A001 antes de revisar.', resposta['contentItems'][0]['text'])
+
+    def test_na_revisao_a_leitura_podada_deixa_de_contar_como_reaberta(self):
+        """(3) of the Tranca on bfe01d82: the review read its source, the pruning took the reading out, and its guardar is
+        refused with the sentence of always; reopened, it is accepted. One reading still whole is enough."""
+        identifier, referencia, texto = self.ate_a_revisao()
+        self.assertIn('toco', self.chamar(1, acao='ler', referencia=referencia))
+        self.podar('c1')
+        self.assertRecusada(self.guardar(2, texto))
+        for n in (3, 4):  # reopened twice: the pruning of the first leaves the second whole
+            self.chamar(n, acao='ler', referencia=referencia)
+        self.podar('c3', 'c-de-outra-etapa')
+        self.assertIs(self.guardar(5, texto).get('fecho'), True)
+        self.assertIn('revisao', self.manager.contexts[identifier]['pipeline'].accepted)
+
+    def test_depois_do_reinicio_a_leitura_podada_tambem_deixa_de_contar(self):
+        identifier, referencia, texto = self.ate_a_revisao()
+        self.chamar(1, acao='ler', referencia=referencia)
+        self.travar_como_queda(self.manager, identifier)
+        self.manager = Conversas(self.root, janelas.catalogo({**CONTEXTO, 'poda_por_etapa': PODA}))
+        self.addCleanup(encerrar_gerenciador, self.manager)
+        self.assertEqual(self.manager.retomar(identifier)['retomada_da_etapa'], 'revisao')
+        self.etapa(self.manager, identifier, 'revisao', entregar=False)
+        self.chamar(11, acao='ler', referencia=referencia)
+        self.podar('c11', 'c1')  # c1: a call of before the restart, which this process never saw
+        self.assertRecusada(self.guardar(12, texto))
+        self.chamar(13, acao='ler', referencia=referencia)
+        self.podar('c1')
+        self.assertIs(self.guardar(14, texto).get('fecho'), True)
+
+    def test_na_segunda_tentativa_a_leitura_podada_da_primeira_tambem_sai(self):
+        """The second attempt keeps what the first read; the pruning of that reading, still in the window, takes it out."""
+        identifier, referencia, texto = self.ate_a_revisao()
+        ctx = self.manager.contexts[identifier]
+        self.chamar(1, acao='ler', referencia=referencia)
+        self.manager.rpc.emit('turn/completed', {'turn': {'id': ctx['meta']['turn_id'], 'status': 'completed'}})
+        esperar(lambda: ctx['meta'].get('tentativa_etapa') == 2 and ctx['meta'].get('turn_id'))
+        self.podar('c1')
+        self.assertRecusada(self.guardar(2, texto))
+        self.chamar(3, acao='ler', referencia=referencia)
+        self.assertIs(self.guardar(4, texto).get('fecho'), True)
 
     def test_sem_a_poda_na_conversa_a_resposta_e_a_de_hoje(self):
         self.gerente(CONTEXTO)

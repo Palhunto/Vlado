@@ -374,6 +374,9 @@ class Fluxo:
         self.stage = None
         self.accepted = {}
         self.reads = set()
+        # Leva 2, (h), (3) of the Tranca on bfe01d82: how many readings of each reference of the stage are still whole in the
+        # model's context, and the provider's call of each one the window's pruning may take out (podadas).
+        self.leituras_inteiras, self.leituras_podaveis = {}, {}
         self.actions = []
         self.all_actions = []
         self.data = None
@@ -483,6 +486,8 @@ class Fluxo:
     def begin(self, stage, attempt):
         self.stage, self.attempt = stage, attempt
         self.reads = set() if attempt == 1 else self.reads
+        if attempt == 1:  # the second attempt keeps what the first read, and so what of it was pruned
+            self.leituras_inteiras, self.leituras_podaveis = {}, {}
         self.actions = [] if attempt == 1 else self.actions
         self.checkpoint()
 
@@ -491,6 +496,31 @@ class Fluxo:
         self.all_actions.append(action)
         if reference:
             self.reads.add(reference)
+            self.leituras_inteiras[reference] = self.leituras_inteiras.get(reference, 0) + 1
+
+    def leitura_podavel(self, chamada, reference):
+        """Leva 2, (h): the provider's call ``chamada`` read ``reference`` in this stage, and its answer carries the line
+        that takes its place if the window is pruned (codex_apuracao.toco_do_resultado)."""
+        if isinstance(chamada, str) and chamada and self.leituras_inteiras.get(reference):
+            self.leituras_podaveis[chamada] = reference
+
+    def podadas(self, chamadas):
+        """(3) of the Tranca on bfe01d82: the results of these calls left the model's context (inferencia_api,
+        poda_por_etapa). A reference counts as reopened in the stage while one of its readings is still whole there; a
+        reading the pruning never takes out (an image, one with no line, one with no call) always counts, as before. A call
+        this stage does not know (another stage's, or one of before a restart) changes nothing. Returns the references
+        that stopped counting."""
+        saem = set()
+        for chamada in chamadas:
+            reference = self.leituras_podaveis.pop(chamada, None) if isinstance(chamada, str) else None
+            if reference is None:
+                continue
+            self.leituras_inteiras[reference] -= 1
+            if self.leituras_inteiras[reference] <= 0:
+                del self.leituras_inteiras[reference]
+                self.reads.discard(reference)
+                saem.add(reference)
+        return saem
 
     def prompt(self, question):
         if self.instrucoes['modo'] == 'mesa':

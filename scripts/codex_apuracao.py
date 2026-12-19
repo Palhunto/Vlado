@@ -25,7 +25,7 @@ import custo
 import fidelidade
 import fila_extracao
 import trava_cadastro
-from inferencia_api import CHAVES, ErroIA, ServidorAPI, entrada_total_do_uso, seguro, uso_da_estimativa
+from inferencia_api import CHAVES, EVENTO_DA_PODA, ErroIA, ServidorAPI, entrada_total_do_uso, seguro, uso_da_estimativa
 from fontes_web import documentos_e_capturas
 import extrair_csv
 import registros_achados
@@ -572,24 +572,29 @@ def reabrir_da_leitura(hit):
     return reabrir
 
 
+def referencia_da_leitura(acao, argumentos, resultado):
+    """The reference a call of ler or texto read (the one Conversas._reference records); None for any other."""
+    referencia = argumentos.get('referencia') if acao == 'ler' else resultado.get('referencia') if acao == 'texto' else None
+    return referencia if isinstance(referencia, str) and re.fullmatch(r'[a-f0-9]{64}', referencia) else None
+
+
 def toco_do_resultado(acao, argumentos, resultado):
     """Leva 2, (h): the line that takes the place of a result of buscar, ler or texto when the window of the busca or of
     the review is pruned (inferencia_api._podar_resultados): for a reading, its reference and the arguments that reopen
     it with the same one (as the readings list gives them); for a search, to search again. None for anything else."""
     if acao == 'buscar':
         return TOCO_DA_BUSCA
+    referencia = referencia_da_leitura(acao, argumentos, resultado)
     if acao == 'ler':
-        referencia = argumentos.get('referencia')
         reabrir = {'acao': 'ler', 'referencia': referencia}
     elif acao == 'texto':
-        referencia = resultado.get('referencia')
         reabrir = reabrir_da_leitura({'modo_leitura': 'texto', 'documento_id': resultado.get('documento_id'),
                                       'localizador': resultado.get('localizador')})
         if not isinstance(reabrir.get('documento'), str) or not reabrir['documento'] or 'inicio' not in reabrir:
             return None  # without the document and its lines it would not reopen the same reading: it stays whole
     else:
         return None
-    if not isinstance(referencia, str) or not re.fullmatch(r'[a-f0-9]{64}', referencia):
+    if referencia is None:
         return None
     return TOCO_DA_LEITURA.format(referencia=referencia,
                                   reabrir=json.dumps(reabrir, ensure_ascii=False).translate(QUEBRAS_QUE_O_JSON_DEIXA))
@@ -2721,9 +2726,26 @@ class Conversas:
                 self._finish(identifier, status)
         elif method == 'item/usage':
             self._uso(identifier, params)
+        elif method == EVENTO_DA_PODA:
+            self._podadas(identifier, params.get('callIds'))
         elif method in ('error', 'warning'):
             self._event(identifier, 'aviso', registrar_falha(params.get('message', params.get('reason', method)),
                                                  publica='Aviso do provedor recebido; o detalhe está no registro do servidor.'))
+
+    def _podadas(self, identifier, chamadas):
+        """(3) of the Tranca on bfe01d82: the API server took these calls' results out of the window (poda_por_etapa),
+        before the provider's next call. A reading only they had in the stage stops counting as reopened: the review's
+        guardar asks for it again with the sentence of always, and the line in its place says how to reopen it."""
+        if not isinstance(chamadas, list):
+            return
+        with self.lock:
+            pipeline = (self.contexts.get(identifier) or {}).get('pipeline')
+            if pipeline is None:
+                return
+            saem, etapa = pipeline.podadas([c for c in chamadas if isinstance(c, str)]), pipeline.stage
+        if saem:
+            log.info('Conversa %s: %d leitura(s) da etapa %s fora do contexto do modelo pela poda; contam de novo se '
+                     'reabertas.', identifier, len(saem), etapa)
 
     # --- item 13, camada e: the output checked before the screen ------------------------------------------------------
 
@@ -3188,6 +3210,10 @@ class Conversas:
                     toco = toco_do_resultado(params['arguments'].get('acao'), params['arguments'], result)
                     if toco:  # leva 2, (h): what takes its place if the window of the busca or of the review is pruned
                         answer['toco'] = toco
+                        lida = referencia_da_leitura(params['arguments'].get('acao'), params['arguments'], result)
+                        if lida:  # (3) of the Tranca: the call whose pruning takes this reading out (_podadas)
+                            with self.lock:
+                                ctx['pipeline'].leitura_podavel(params.get('callId'), lida)
                 if result.get('estado') == 'etapa_validada':
                     answer['fecho'] = True  # N4: the API history is copied to the disk with this answer, not at the turn's end
                 # Deleted, or in another round, since the call left the count: what it read does not go to the model.

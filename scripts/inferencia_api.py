@@ -65,6 +65,9 @@ PODA_GATILHO_MINIMO, PODA_GATILHO_MAXIMO = 10_000, 1_000_000
 PODA_MANTER_MAXIMO = 20
 LIMITE_TOCO = 500  # characters of the line that takes a pruned result's place (codex_apuracao.toco_do_resultado)
 PODA_SEM_JANELA = 'poda_por_etapa exige janela_por_etapa true (a poda só vale dentro das janelas da busca e da revisão).'
+# (3) of the Tranca on bfe01d82: the notice of the calls whose results the pruning took out of the window (``callIds``), sent
+# before the provider's next call. The backend stops counting a reading only they had as reopened in the stage (codex_apuracao).
+EVENTO_DA_PODA = 'item/pruned'
 VERSAO = 'api-1'
 HISTORICO = 'api_historico.json'
 
@@ -901,7 +904,10 @@ class ServidorAPI:
             modelo = thread.modelo_do_turno or thread.modelo
             podados = self._podar_resultados(thread)
             if podados:
-                log.info('Poda na janela %s: %d resultado(s) antigo(s) fora do contexto.', thread.janela['chave'][:200], podados)
+                log.info('Poda na janela %s: %d resultado(s) antigo(s) fora do contexto.', thread.janela['chave'][:200],
+                         len(podados))
+                # Before the call: what it answers (a review's guardar) is checked without the readings that left.
+                self._emitir(EVENTO_DA_PODA, thread, turnId=turno, callIds=podados)
             caracteres = _caracteres(thread)
             # Only Anthropic takes it. N1 of the Agulha on e2df2378: the Mesa may switch the provider in the middle of a
             # question whose conversation froze an effort; the provider in use then goes without it, as ler_inferencia
@@ -1059,21 +1065,22 @@ class ServidorAPI:
         line, all of them at once. Nothing else is edited until the prompt passes the trigger again: the prefix stays the
         same from one call to the next (the provider's cache), as with the images. The prompt about to go is the last call's,
         grown by the characters added since, at that call's tokens per character. The results of the last ``manter``
-        calls stay whole, so a result the model has not seen yet, from the last call, never leaves. Returns how many left."""
+        calls stay whole, so a result the model has not seen yet, from the last call, never leaves. Returns the ids of the
+        calls whose results left (EVENTO_DA_PODA)."""
         if not thread.poda_do_turno or thread.janela is None or not thread.ultimo_prompt or not thread.caracteres_do_ultimo:
-            return 0
+            return []
         gatilho, manter = thread.poda_do_turno
         contexto = thread.contexto()
         if thread.ultimo_prompt * _caracteres(thread, contexto) / thread.caracteres_do_ultimo <= gatilho:
-            return 0
+            return []
         respostas = [i for i, mensagem in enumerate(contexto) if mensagem.get('papel') == 'assistente']
         if len(respostas) < manter:
-            return 0
-        podados = 0
+            return []
+        podados = []
         for mensagem in contexto[:respostas[-manter]]:
             if mensagem.get('papel') == 'ferramenta' and mensagem.get('toco') and not mensagem.get('imagens'):
                 mensagem['texto'] = mensagem.pop('toco')
-                podados += 1
+                podados.append(mensagem.get('id'))
         return podados
 
     @staticmethod
