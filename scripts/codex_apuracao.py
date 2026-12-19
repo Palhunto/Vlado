@@ -513,6 +513,15 @@ def janela_da_etapa(rodada, etapa):
 AVISO_TRECHO_CURTO = ('Cada trecho traz até {n} caracteres ao redor do primeiro termo da consulta (… marca o corte); o '
                       'texto inteiro, com as linhas, vem por ler com a referência do resultado.')
 MARGEM_DA_PALAVRA = 40  # how far an edge of a short passage moves to fall between two words
+# (D) of the Maestro (19/12/2026), the minimal version: with the short passages, a search brings at most this many results,
+# so that several searches of many results at once do not take the busca's prompt into the provider's higher price. A
+# request above it, within the schema's range, is served with this many, and the result says so and how to ask for the
+# next ones; out of the range, the index refuses it as before. The index is asked with what is served, so its log, the
+# numbers of the hits and the checks see what the model saw; the call's record keeps the limit asked too.
+LIMITE_DA_BUSCA_CURTA = 20
+AVISO_LIMITE_DA_BUSCA = ('Com os trechos curtos, cada busca traz até {n} resultados: o limite pedido ({pedido}) foi reduzido '
+                         'a {n}.')
+AVISO_PROXIMOS_RESULTADOS = ' Para os seguintes, repita a busca com deslocamento {proximo}.'
 
 # Front 3, the follow-up question (Maestro, 18/12/2026): with the window, a question is a round of its own, and its turns
 # no longer carry those of the questions before it in the conversation. The first prompt of each group carries the text of
@@ -3783,9 +3792,19 @@ class Conversas:
         if action == 'cobertura':
             result = cobertura(self.root, case, round_id)
         elif action == 'buscar':
+            limite = args.get('limite', 10)
+            # (D): with the short passages, a request above LIMITE_DA_BUSCA_CURTA brings that many. Named ``reduzido``: a
+            # local ``pedido`` would hide comum.pedido, which the ler branch below uses, from the whole function.
+            reduzido = (limite if (meta.get('contexto') or {}).get('trecho_da_busca') and type(limite) is int
+                        and LIMITE_DA_BUSCA_CURTA < limite <= TOOLS[0]['inputSchema']['properties']['limite']['maximum']
+                        else None)
             result = pesquisar(self.root, case, round_id, args.get('consulta'),
-                     modo=args.get('modo', 'comum'), documentos=args.get('documentos'),
-                     pagina=args.get('pagina'), limite=args.get('limite', 10), deslocamento=args.get('deslocamento', 0))
+                     modo=args.get('modo', 'comum'), documentos=args.get('documentos'), pagina=args.get('pagina'),
+                     limite=LIMITE_DA_BUSCA_CURTA if reduzido else limite, deslocamento=args.get('deslocamento', 0))
+            if reduzido and result.get('estado') != 'erro_consulta':
+                proximo = result.get('proximo_deslocamento')
+                result['aviso_limite'] = (AVISO_LIMITE_DA_BUSCA.format(n=LIMITE_DA_BUSCA_CURTA, pedido=reduzido)
+                                          + (AVISO_PROXIMOS_RESULTADOS.format(proximo=proximo) if type(proximo) is int else ''))
             # B1: the key and the order the pendencia's check reads from the records (fluxo_codex.buscas_da_rodada); a
             # search whose arguments the record truncates is not there, and its results get no n.
             consulta = limitar_argumentos(args).get('consulta')

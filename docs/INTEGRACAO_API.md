@@ -118,6 +118,8 @@ Ao fechar ou recarregar, a interface só pede a confirmação nativa do navegado
 
 O backend entrega ao modelo apenas o corpus congelado da rodada. A ferramenta `consultar_acervo` oferece cobertura, busca, contexto, leitura textual delimitada, imagem ou página de PDF e salvamento de etapas. Conteúdo de fontes chega como resultado de ferramenta, tratado como dado não confiável.
 
+Com `trecho_da_busca`, cada busca traz no máximo 20 resultados: o pedido de 21 a 50 é atendido com 20, e o resultado diz isso e, quando há mais, o `deslocamento` da página seguinte (fora de 1 a 50, a recusa é a de sempre). O índice é chamado com o que é atendido, e o log da consulta guarda isso; o registro da ferramenta guarda também o limite pedido.
+
 Um complemento precisa buscar e ler a passagem na sua própria rodada antes de citá-la. Os logs SQL originais mantêm a identidade nativa; os registros da ferramenta preservam a referência da rodada e a identidade nativa (`referencia_sqlite`). Complementos retêm o contexto anterior da conversa; isso é registrado como limitação experimental.
 
 Uma queda do servidor preserva os eventos e marca a execução como interrompida ao recuperar. Retomar usa o histórico salvo da conversa vinculada; não usa conversas de outros casos. Se o provedor configurado mudou, a retomada falha com mensagem clara. O uso simultâneo de dois servidores sobre a mesma pasta não é suportado para editar a mesma conversa; use uma única instância.
