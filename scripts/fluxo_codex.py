@@ -381,7 +381,8 @@ ESCREVA = ('Escreva em cada campo nomeado o que o formato pede{proprios}; se nã
            'porquê{exemplo}.')
 DO_CAMPO = {'trecho': 'no trecho, a cópia literal das linhas lidas',
             'descricao': 'na descricao, a descrição da região da imagem, no campo descricao da evidência ou em '
-                         'localizador.descricao'}
+                         'localizador.descricao',
+            'trecho_visual': 'no trecho de uma evidência visual, um texto, ou omita o campo: a região vai na descricao'}
 EXEMPLO = ' (por exemplo, no campo contexto: «sem contexto adicional no documento»)'
 CAMPOS_A_PREENCHER = ('Campos a preencher em {n} pontos desta entrega; nada foi publicado. {escreva} Depois chame '
                       'guardar de novo com a entrega inteira, ainda neste turno: a etapa não acabou.')
@@ -483,12 +484,21 @@ def modo_da_leitura(hit):
 
 def campos_a_preencher(value, posicao, modo):
     """What an evidence's fields lack (frase_dos_campos): trecho or descricao, by the kind of its reading (``modo``,
-    modo_da_leitura), papel when it did not come, and its text fields."""
-    proprio = ([('trecho', motivo_do_campo(value.get('trecho')))] if modo == 'indexada'
-               else [('descricao', descricao_visual(value)[1])] if modo == 'visual' else [])
-    return frase_dos_campos(posicao, proprio + [('papel', 'falta' if value.get('papel') is None else None)]
-                            + [(campo, motivo_do_campo(value.get(campo))) for campo in CAMPOS_DA_EVIDENCIA
-                               if campo != 'papel'])
+    modo_da_leitura), papel when it did not come, and its text fields. A visual evidence's trecho may be left out, or
+    null (the region goes in descricao); one that came as another thing is named (a note of the Agulha on 3ec4e51f: an
+    object reached mesmo_trecho_como_contexto, and the model read the text of an AttributeError), with what goes in it
+    (DO_CAMPO's trecho_visual, in place of the indexed reading's)."""
+    trecho = value.get('trecho')
+    proprio = ([('trecho', motivo_do_campo(trecho))] if modo == 'indexada'
+               else [('descricao', descricao_visual(value)[1]),
+                     ('trecho', 'tipo' if trecho is not None and not isinstance(trecho, str) else None)]
+               if modo == 'visual' else [])
+    falta = frase_dos_campos(posicao, proprio + [('papel', 'falta' if value.get('papel') is None else None)]
+                             + [(campo, motivo_do_campo(value.get(campo))) for campo in CAMPOS_DA_EVIDENCIA
+                                if campo != 'papel'])
+    if falta and modo == 'visual':
+        falta = falta[0], ['trecho_visual' if campo == 'trecho' else campo for campo in falta[1]]
+    return falta
 
 
 def escreva(campos):
@@ -1058,7 +1068,8 @@ class Fluxo:
             if hit.get('modo_leitura') != 'imagem':
                 raise ValueError(TEXTO_DIRETO_SEM_INDICE)
             return {**common, 'modo': 'visual', 'fonte_textual': None, 'fonte_sha256': None, 'indice': None,
-                    'trecho': value.get('trecho', ''), 'localizador': {'tipo': 'regiao',
+                    # null as omitted: the record's trecho is text (another shape was refused with the fields)
+                    'trecho': value.get('trecho') or '', 'localizador': {'tipo': 'regiao',
                     'pagina_pdf': hit.get('pagina_pdf'), 'linha_inicio': None, 'linha_fim': None,
                     'descricao': descricao_visual(value)[0]}}
         return {**common, 'modo': 'indexada', 'fonte_textual': hit['fonte_textual'],

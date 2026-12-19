@@ -31,6 +31,7 @@ ESCREVA_SEM_EXEMPLO = 'Escreva em cada campo nomeado o que o formato pede; se n�
 NO_TRECHO = 'no trecho, a cópia literal das linhas lidas'
 NA_DESCRICAO = ('na descricao, a descrição da região da imagem, no campo descricao da evidência ou em '
                 'localizador.descricao')
+NO_TRECHO_VISUAL = 'no trecho de uma evidência visual, um texto, ou omita o campo: a região vai na descricao'
 
 
 def com(escreva, *proprios):
@@ -306,6 +307,34 @@ class CamposDaEvidenciaTest(unittest.TestCase):
         # The description in the localizador, as a saved evidence shows it in the DATA, still counts.
         self.assertEqual(self.geracao([self.visual(descricao=None, localizador={'descricao': 'Totais.'})]),
                          'A evidência 1 do achado A001 (item 1 de achados): o campo contexto está vazio. ' + ESCREVA)
+
+    def test_o_trecho_da_evidencia_visual_que_nao_e_texto_e_recusado_pelo_ponto(self):
+        # A note of the Agulha on 3ec4e51f: a visual evidence's trecho that came as an object reached
+        # mesmo_trecho_como_contexto, and the model read «'dict' object has no attribute 'split'». It is named in the
+        # fields' refusal, by its point, with what goes in it (not the indexed reading's «cópia literal das linhas lidas»).
+        self.assertEqual(self.geracao([self.visual(contexto='Quadro.', trecho={'texto': 'Total 200'})]),
+                         'A evidência 1 do achado A001 (item 1 de achados): o campo trecho não é uma string. '
+                         + com(ESCREVA_SEM_EXEMPLO, NO_TRECHO_VISUAL))
+        recusa = self.geracao([self.imagem(), self.visual(contexto='Quadro.', trecho=['Total 200']),
+                               self.completa(trecho=7)], [self.visual(trecho=200)])
+        self.assertEqual(recusa.splitlines(), [
+            CAMPOS_A_PREENCHER.format(3, com(ESCREVA, NO_TRECHO, NO_TRECHO_VISUAL)),
+            '- A evidência 2 do achado A001 (item 1 de achados): o campo trecho não é uma string.',
+            '- A evidência 3 do achado A001 (item 1 de achados): o campo trecho não é uma string.',
+            '- A evidência 1 do achado A002 (item 2 de achados): o campo trecho não é uma string; o campo contexto está '
+            'vazio.'])
+        self.assertNotRegex(recusa, r'attribute|split|Total 200')
+        self.assertEqual(str(self.excecao_ao_revisar(adicionais=[[], [self.visual(contexto='Quadro.', trecho={})]])),
+                         'A evidência adicional 1 da revisão de A002: o campo trecho não é uma string. '
+                         + com(ESCREVA_SEM_EXEMPLO, NO_TRECHO_VISUAL))
+        # Left out, null or text, it passes: the record's trecho is text, null as omitted.
+        for trecho, gravado in ((None, ''), ('', ''), ('Total 200', 'Total 200')):
+            with self.subTest(trecho=trecho):
+                self.assertEqual(self.fluxo.evidence(self.visual(contexto='Quadro.', trecho=trecho), 'E001')['trecho'],
+                                 gravado)
+        sem = self.imagem()
+        sem.pop('trecho', None)
+        self.assertEqual(self.fluxo.evidence(sem, 'E001')['trecho'], '')
 
     def test_os_campos_do_achado_vao_na_mesma_recusa_antes_das_suas_evidencias(self):
         # The Maestro's decision (b), 19/12/2026: the finding's text fields as the evidences', in the same refusal, each
