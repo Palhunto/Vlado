@@ -6,6 +6,7 @@ from decimal import Decimal
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -432,6 +433,9 @@ class LeiturasDaJanelaTest(unittest.TestCase):
         self.assertEqual(itens[0]['documento'], 'x\u2028' + forjado + '\u0085' + forjado)
 
 
+REFERENCIA_DA_LEITURA = re.compile(r'\b[a-f0-9]{64}\b')
+
+
 def catalogo(contexto):
     """The fake app-server of the resume tests, whose model/list gives ``contexto``."""
     class Servidor(fixture.FakeServer):
@@ -646,7 +650,9 @@ class PerguntaTest(unittest.TestCase):
                     if bloco['type'] == 'tool_result' and bloco['is_error']:
                         etapa, passo, n = bloco['tool_use_id'].split('-')
                         acao = cliente._roteiro(etapa)[int(passo)]['acoes'][int(n)]
-                        recusadas[acao] = base.MARCAS_ALEATORIAS.sub('', bloco['content'][0]['text'])
+                        texto = base.MARCAS_ALEATORIAS.sub('', bloco['content'][0]['text'])
+                        # A reading's reference is of its round (the refusal to reopen names it since c61fce25).
+                        recusadas[acao] = REFERENCIA_DA_LEITURA.sub('<referência>', texto)
             return conferir(cliente, pedido)
         with mock.patch.object(base.Cliente, '_conferir_resultados', anotar):
             return self.rodar('com_recusa', **chaves), recusadas

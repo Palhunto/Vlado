@@ -20,6 +20,11 @@ import test_retomada_codex as retomada  # noqa: E402
 import test_contexto_janelas as janelas  # noqa: E402  (the module, not its classes: they run in their own file)
 from agente_fluxo_fixture import aguardar_fim, encerrar_gerenciador, entrega, esperar  # noqa: E402
 from modo_mesa_fixture import ligar_mesa  # noqa: E402
+from modelo_pasta import copiar  # noqa: E402
+import test_codex_integracao as fixture  # noqa: E402
+import test_imagem_revisao as imagens  # noqa: E402
+import test_ler_referencias as referencias  # noqa: E402  (the module: its tests run in their own file)
+from travas_conversa import tirar_delimitadores  # noqa: E402
 
 PODA = {'gatilho': 80000, 'manter': 3}
 CONTEXTO = {'janela_por_etapa': True, 'trecho_da_busca': 350}
@@ -265,18 +270,20 @@ class PodaTest(servidor_api.Base):
                          ['RASCUNHO-0 ', '', 'RASCUNHO-1 ', 'RASCUNHO-2 ', 'RASCUNHO-3 '])
 
     def test_com_o_pedido_de_manter_as_fontes_a_leitura_mais_recente_de_cada_fonte_fica_inteira(self):
-        """The loop of the leva 2's paid test (the Maestro's decision, 19/12/2026, codex_apuracao.RECUSA_DO_REABRIR): until a
-        result asks to keep the sources, a reading of a source leaves like any other, even the only one; from the refusal
-        that asks on, the most recent whole reading of each source stays, an older one of a source read again leaves, and
-        so does a result of no source."""
+        """The loop of the leva 2's paid test (the Maestro's decision, 19/12/2026, codex_apuracao._pede_as_fontes): until a
+        result asks to keep sources, a reading of a source leaves like any other, even the only one; from the refusal that
+        names them on, the most recent whole reading of each source named stays, and an older one of a source read again
+        leaves, as do a reading of a source not named (y) and a result of no source (z)."""
         self.pedir((['a0', 'c0'], 1000), (['a1', 'b1'], 50000), (['g2'], 50000), (['a3', 'y3'], 50000), (['z4'], 50000))
         thread = self.iniciar_thread()
         avisos = self.avisos_da_poda()
         turno = self.turno_na(thread, 'P1', janela='R001:revisao', poda={'gatilho': 10000, 'manter': 1})['turn']['id']
         inteiro = lambda c: f'RESULTADO-{c} ' + 'x' * 2000  # noqa: E731
         resultados = {c: {'success': True, 'contentItems': [{'type': 'inputText', 'text': inteiro(c)}], 'toco': f'TOCO-{c}',
-                          'fonte': fonte * 64} for c, fonte in (('a0', 'a'), ('c0', 'c'), ('a1', 'a'), ('b1', 'b'), ('a3', 'a'))}
-        resultados['g2'] = {'success': False, 'contentItems': [{'type': 'inputText', 'text': 'RECUSA-g2'}], 'manter_fontes': True}
+                          'fonte': fonte * 64} for c, fonte in (('a0', 'a'), ('c0', 'c'), ('a1', 'a'), ('b1', 'b'), ('a3', 'a'),
+                                                                 ('y3', 'y'))}
+        resultados['g2'] = {'success': False, 'contentItems': [{'type': 'inputText', 'text': 'RECUSA-g2'}],
+                            'manter_fontes': ['a' * 64, 'b' * 64, 'c' * 64]}
         self.responder_ferramentas(8, **resultados)
         self.assertEqual(self.proxima('turn/completed')['params']['turn']['status'], 'completed')
         # History: P1, (a0, c0), (a1, b1), (g2), (a3, y3), (z4); each answer an empty text before its results.
@@ -289,17 +296,36 @@ class PodaTest(servidor_api.Base):
                                   ({'threadId': thread, 'turnId': turno, 'callIds': ['y3']}, 5)])
         gravado = {m['id']: m for m in self.gravado()['mensagens'] if m['papel'] == 'ferramenta'}
         self.assertEqual({c: m.get('fonte') for c, m in gravado.items() if m.get('fonte')},
-                         {'a0': 'a' * 64, 'c0': 'c' * 64, 'a1': 'a' * 64, 'b1': 'b' * 64, 'a3': 'a' * 64})
-        self.assertEqual([c for c, m in gravado.items() if m.get('manter_fontes')], ['g2'])  # a restart reads it again
+                         {'a0': 'a' * 64, 'c0': 'c' * 64, 'a1': 'a' * 64, 'b1': 'b' * 64, 'a3': 'a' * 64, 'y3': 'y' * 64})
+        self.assertEqual({c: m['manter_fontes'] for c, m in gravado.items() if m.get('manter_fontes')},
+                         {'g2': ['a' * 64, 'b' * 64, 'c' * 64]})  # a restart reads it again
+
+    def test_a_evidencia_nova_relida_depois_do_pedido_fica_inteira_ate_o_fim_do_turno(self):
+        """R1 of the Agulha on b0b803c6: she measured a new evidence's reading, read again after the refusal and with no
+        source, turned into its line four calls after the request. Named, its source stays whole to the turn's end, while
+        the turn's other readings leave."""
+        inteiro = lambda c: f'RESULTADO-{c} ' + 'x' * 2000  # noqa: E731
+        resultados = {c: {'success': True, 'contentItems': [{'type': 'inputText', 'text': inteiro(c)}], 'toco': f'TOCO-{c}',
+                          'fonte': c[0] * 64} for c in ('n0', 'n2', 'x3', 'x4', 'x5', 'x6')}
+        resultados['g1'] = {'success': False, 'contentItems': [{'type': 'inputText', 'text': 'RECUSA-g1'}],
+                            'manter_fontes': ['n' * 64]}
+        self.pedir((['n0'], 1000), (['g1'], 50000), *[([c], 50000) for c in ('n2', 'x3', 'x4', 'x5', 'x6')])
+        thread = self.iniciar_thread()
+        self.turno_na(thread, 'P1', janela='R001:revisao', poda={'gatilho': 10000, 'manter': 1})
+        self.responder_ferramentas(7, **resultados)
+        self.assertEqual(self.proxima('turn/completed')['params']['turn']['status'], 'completed')
+        # History: P1, (n0), (g1), (n2), (x3), (x4), (x5), (x6); the last call sees them all.
+        self.assertEqual(self.textos(7)[2:15], ['TOCO-n0', '', 'RECUSA-g1', '', inteiro('n2'), '', 'TOCO-x3', '', 'TOCO-x4',
+                                                '', 'TOCO-x5', '', inteiro('x6')])
 
     def dois_turnos(self, segundo, reiniciar=False):
-        """Turn 1 reads source a, is refused with the request to keep the sources, and reads a again; turn 2, in the same
+        """Turn 1 reads source a, is refused with the request to keep sources a and b, and reads a again; turn 2, in the same
         window (in the same process, or after the server restarts and resumes the thread from the disk), asks ``segundo``."""
         inteiro = lambda c: f'RESULTADO-{c} ' + 'x' * 2000  # noqa: E731
         resultados = {c: {'success': True, 'contentItems': [{'type': 'inputText', 'text': inteiro(c)}], 'toco': f'TOCO-{c}',
                           'fonte': c[0] * 64} for c in ('a0', 'a2', 'b3', 'b4', 'c4', 'c5')}
         resultados.update({g: {'success': False, 'contentItems': [{'type': 'inputText', 'text': f'RECUSA-{g}'}],
-                               'manter_fontes': True} for g in ('g1', 'g3')})
+                               'manter_fontes': ['a' * 64, 'b' * 64]} for g in ('g1', 'g3')})
         poda = {'gatilho': 10000, 'manter': 1}
         self.pedir((['a0'], 1000), (['g1'], 50000), (['a2'], 50000))
         thread = self.iniciar_thread()
@@ -342,20 +368,25 @@ class PodaTest(servidor_api.Base):
         self.assertEqual(self.textos(7)[12], inteiro('b4'))
 
     def test_a_fonte_so_fica_com_a_linha_e_o_pedido_so_com_a_poda(self):
+        """The source a result read stays only with its line; the sources a refusal names stay only with the pruning, as
+        a list of texts, each once, cut to LIMITE_FONTE; a request of another shape (the True of b0b803c6) names none."""
         fonte = {'success': True, 'contentItems': [{'type': 'inputText', 'text': 'R ' + 'x' * 2000}], 'fonte': 'a' * 64}
-        recusa = {'success': False, 'contentItems': [{'type': 'inputText', 'text': 'RECUSA'}], 'manter_fontes': True}
+        recusa = {'success': False, 'contentItems': [{'type': 'inputText', 'text': 'RECUSA'}], 'manter_fontes': ['a' * 64]}
         for poda in ({'gatilho': 10000, 'manter': 1}, None):
             with self.subTest(poda=poda):
-                self.pedir((['e0', 's0', 'f0', 'g0'], 1000))
+                self.pedir((['e0', 's0', 'f0', 'g0', 'h0'], 1000))
                 thread = self.iniciar_thread()
                 self.turno_na(thread, 'P1', janela='R001:revisao', poda=poda)
-                self.responder_ferramentas(4, e0={**recusa, 'toco': 'TOCO-e0', 'fonte': 'a' * 64}, s0=fonte,
-                                           f0={**fonte, 'toco': 'TOCO-f0'}, g0=recusa)
+                self.responder_ferramentas(5, e0={**recusa, 'toco': 'TOCO-e0', 'fonte': 'a' * 64}, s0=fonte,
+                                           f0={**fonte, 'toco': 'TOCO-f0'},
+                                           g0={**recusa, 'manter_fontes': ['b' * 64, 7, '', '  ', 'z' * 300, 'b' * 64, None]},
+                                           h0={**recusa, 'manter_fontes': True})
                 self.proxima('turn/completed')
                 gravado = {m['id']: m for m in self.gravado()['mensagens'] if m['papel'] == 'ferramenta'}
                 self.assertEqual({c: (m.get('fonte'), m.get('manter_fontes')) for c, m in gravado.items()}, {
-                    'e0': (None, True if poda else None), 's0': (None, None),
-                    'f0': ('a' * 64 if poda else None, None), 'g0': (None, True if poda else None)})
+                    'e0': (None, ['a' * 64] if poda else None), 's0': (None, None),
+                    'f0': ('a' * 64 if poda else None, None),
+                    'g0': (None, ['b' * 64, 'z' * inferencia_api.LIMITE_FONTE] if poda else None), 'h0': (None, None)})
 
     def test_imagem_erro_e_resultado_sem_toco_ficam_como_hoje(self):
         imagem = {'success': True, 'toco': 'TOCO-c0', 'contentItems': [
@@ -402,8 +433,9 @@ class PodaTest(servidor_api.Base):
 class MarcaTest(unittest.TestCase):
     def test_a_marca_e_lida_das_mensagens_a_cada_disparo(self):
         """(b) of the Agulha on 1780a4da: the request to keep the sources is never a state of the process. A thread made
-        from its messages alone (as the disk keeps them) prunes the same way, with and without the request."""
-        def podados(com_o_pedido):
+        from its messages alone (as the disk keeps them) prunes the same way: it keeps a's reading only when a request names
+        a, and a request of another shape (the True of b0b803c6) names none."""
+        def podados(pedido):
             mensagens = [{'papel': 'usuario', 'texto': 'P1'},
                          {'papel': 'assistente', 'texto': '', 'chamadas': [{'id': 'a0', 'nome': 'consultar_acervo',
                                                                             'argumentos': {'acao': 'ler'}}]},
@@ -412,7 +444,7 @@ class MarcaTest(unittest.TestCase):
                          {'papel': 'assistente', 'texto': '', 'chamadas': [{'id': 'g1', 'nome': 'consultar_acervo',
                                                                             'argumentos': {'acao': 'guardar'}}]},
                          {'papel': 'ferramenta', 'id': 'g1', 'texto': 'RECUSA', 'erro': True, 'imagens': [],
-                          **({'manter_fontes': True} if com_o_pedido else {})},
+                          **({'manter_fontes': pedido} if pedido is not None else {})},
                          {'papel': 'assistente', 'texto': '', 'chamadas': [{'id': 'x2', 'nome': 'consultar_acervo',
                                                                             'argumentos': {'acao': 'ler'}}]},
                          {'papel': 'ferramenta', 'id': 'x2', 'texto': 'R', 'erro': False, 'imagens': [], 'toco': 'T'}]
@@ -420,7 +452,7 @@ class MarcaTest(unittest.TestCase):
                                             janela={'chave': 'R001:revisao', 'inicio': 0})
             thread.poda_do_turno, thread.ultimo_prompt, thread.caracteres_do_ultimo = (10000, 1), 50000, 1
             return inferencia_api.ServidorAPI._podar_resultados(thread)
-        self.assertEqual((podados(True), podados(False)), ([], ['a0']))
+        self.assertEqual([podados(pedido) for pedido in (['a' * 64], ['b' * 64], None, True)], [[], ['a0'], ['a0'], ['a0']])
 
 
 class TocoTest(unittest.TestCase):
@@ -557,26 +589,29 @@ class ConversaTest(retomada.Base):
         return {'acao': 'texto', 'documento': documento, 'inicio': 2, 'limite': 3}
 
     def test_na_revisao_a_fonte_vinculada_leva_a_referencia_e_so_a_recusa_do_reabrir_pede_as_fontes(self):
-        """The loop of the leva 2's paid test (the Maestro's decision, 19/12/2026, RECUSA_DO_REABRIR): the review's reading of
-        a linked source comes with its line, as any other, and with the source it read; pruned, it stops counting ((3) of
-        the Tranca), and the guardar refused for it asks the server to keep the sources from then on (PodaTest). Another
-        refusal, a search and a reading of no linked source ask nothing; read again, the source counts and the guardar is
-        accepted."""
+        """The loop of the leva 2's paid test (the Maestro's decision, 19/12/2026; the refusal known by its class,
+        fluxo_codex.RecusaDoReabrir): the review's reading of a linked source comes with its line, as any other, and with
+        the source it read, as does every reading of the review (R1 of the Agulha on b0b803c6); pruned, it stops counting
+        ((3) of the Tranca), and the guardar refused for it asks the server to keep exactly the sources the refusal lists
+        (PodaTest): every source the delivery depends on. Another refusal and a search ask nothing; read again, the source
+        counts and the guardar is accepted."""
         identifier, referencia, texto = self.ate_a_revisao()
         pipeline = self.manager.contexts[identifier]['pipeline']
         ler = self.chamar(1, acao='ler', referencia=referencia)
         self.assertEqual((ler['fonte'], reaberta(ler['toco'])), (referencia, {'acao': 'ler', 'referencia': referencia}))
         self.assertEqual(pipeline.leituras_podaveis.get('c1'), referencia)
         self.assertNotIn('fonte', self.chamar(2, acao='buscar', consulta='Alfabeto'))
-        self.assertNotIn('fonte', self.chamar(3, **self.texto_na_revisao(identifier)))
+        lida = self.chamar(3, **self.texto_na_revisao(identifier))  # a reading of no linked source has its source too
+        self.assertEqual(lida['fonte'], lida_no_resultado(lida))
         self.podar('c1')
         self.assertNotIn(referencia, pipeline.reads)
         formato = self.guardar(4, 'sem JSON')
         self.assertFalse(formato['success'])
         self.assertNotIn('manter_fontes', formato)
         recusa = self.guardar(5, texto)
-        self.assertTrue(recusa['contentItems'][0]['text'].startswith(codex_apuracao.RECUSA_DO_REABRIR))
-        self.assertIs(recusa['manter_fontes'], True)
+        self.assertIn('Reabra nesta etapa todas as fontes vinculadas a A001 antes de revisar.',
+                      recusa['contentItems'][0]['text'])
+        self.assertEqual(recusa['manter_fontes'], [referencia])  # the refusal's referencias_da_entrega, exactly
         self.assertEqual(self.chamar(6, acao='ler', referencia=referencia)['fonte'], referencia)
         self.assertIs(self.guardar(7, texto).get('fecho'), True)
         self.assertIn('revisao', pipeline.accepted)
@@ -584,7 +619,8 @@ class ConversaTest(retomada.Base):
     def test_sem_a_poda_a_recusa_do_reabrir_nao_pede_as_fontes(self):
         identifier, referencia, texto = self.ate_a_revisao(CONTEXTO)
         recusa = self.guardar(1, texto)
-        self.assertTrue(recusa['contentItems'][0]['text'].startswith(codex_apuracao.RECUSA_DO_REABRIR))
+        self.assertIn('Reabra nesta etapa todas as fontes vinculadas a A001 antes de revisar.',
+                      recusa['contentItems'][0]['text'])
         self.assertNotIn('manter_fontes', recusa)
         self.assertNotIn('fonte', self.chamar(2, acao='ler', referencia=referencia))
 
@@ -699,6 +735,59 @@ class ConversaTest(retomada.Base):
             self.etapa(self.manager, identifier, stage)
         self.etapa(self.manager, identifier, 'busca', entregar=False)
         self.assertNotIn('toco', self.chamar(1, acao='buscar', consulta='Alfabeto'))
+
+
+
+class EvidenciaNovaTest(unittest.TestCase):
+    """R1 of the Agulha on b0b803c6: the reading of a NEW evidence (evidencias_adicionais) carries its source too, and the
+    refusal to reopen it (fluxo_codex.RecusaDoReabrir) puts it in the list the server keeps, with the linked source still
+    open then (referencias_da_entrega, the Coruja's note). On the corpus of test_ler_referencias (both pages of a PDF in
+    the search, the second read), with the window and the pruning."""
+    start = fixture.CodexIntegrationTest.start
+    tool, wait_stage = referencias.LerReferenciasTest.tool, referencias.LerReferenciasTest.wait_stage
+    guardar, ate_a_geracao = referencias.LerReferenciasTest.guardar, referencias.LerReferenciasTest.ate_a_geracao
+    evidencia = staticmethod(referencias.LerReferenciasTest.evidencia)  # static there: no self to bind
+    geracao = staticmethod(referencias.LerReferenciasTest.geracao)
+
+    def setUp(self):
+        temp, self.root, _ = copiar('EvidenciaNovaTest', imagens.montar)
+        self.addCleanup(temp.cleanup)
+        self.manager = Conversas(self.root, janelas.catalogo({**CONTEXTO, 'poda_por_etapa': PODA}))
+        self.addCleanup(encerrar_gerenciador, self.manager)
+        ligar_mesa(self.root)
+        self.identifier = self.start()
+        self.ctx = self.manager.contexts[self.identifier]
+        self.docs = {Path(d['arquivo']).suffix.lower(): d['id'] for d in self.ctx['manifest']['documentos']}
+        self.pedidos = 0
+
+    def como_o_provedor(self, **argumentos):
+        """A call made as the provider makes it: the whole answer, with its line, its source and its request."""
+        self.pedidos += 1
+        self.manager.rpc.emit('item/tool/call', {'tool': 'consultar_acervo', 'arguments': argumentos,
+                                                 'callId': f'c{self.pedidos}', 'turnId': self.ctx['meta']['turn_id']},
+                              request=1000 + self.pedidos)
+        return self.manager.rpc.answer(1000 + self.pedidos)['result']
+
+    def test_a_evidencia_nova_relida_depois_da_recusa_leva_a_fonte_e_esta_no_pedido(self):
+        paginas, dois = self.ate_a_geracao()
+        self.guardar('geracao_inicial', self.geracao(self.evidencia(paginas[2], dois['trecho'].splitlines()[0])))
+        self.wait_stage('revisao')
+        ligada = self.como_o_provedor(acao='ler', referencia=paginas[2])  # c1: the finding's source, reopened
+        nova = self.como_o_provedor(acao='ler', referencia=paginas[1])  # c2: the new evidence's
+        self.assertEqual((ligada['fonte'], nova['fonte']), (paginas[2], paginas[1]))
+        trecho = json.loads(tirar_delimitadores(nova['contentItems'][0]['text']))['passagem']['trecho'].splitlines()[0]
+        self.manager.rpc.emit(inferencia_api.EVENTO_DA_PODA, {'turnId': self.ctx['meta']['turn_id'], 'callIds': ['c2']})
+        revisao = json.dumps({'texto': 'Revisão sintética pela mesma IA; sem aprovação humana.', 'revisoes': [{
+            'achado_id': 'A001', 'suporte': 'sustentado', 'motivo': 'A passagem reaberta traz o total.',
+            'limitacoes': 'Documento sintético.', 'acao': 'manter',
+            'evidencias_adicionais': [self.evidencia(paginas[1], trecho)]}]}, ensure_ascii=False)
+        recusa = self.como_o_provedor(acao='guardar', etapa='revisao', texto=revisao)
+        self.assertFalse(recusa['success'])
+        self.assertIn('a evidência adicional 1', recusa['contentItems'][0]['text'])
+        # The linked source, open then (out of referencias_da_conversa, the ones missing), and the new evidence.
+        self.assertEqual(recusa['manter_fontes'], [paginas[2], paginas[1]])
+        self.assertEqual(self.como_o_provedor(acao='ler', referencia=paginas[1])['fonte'], paginas[1])
+        self.assertIs(self.como_o_provedor(acao='guardar', etapa='revisao', texto=revisao).get('fecho'), True)
 
 
 if __name__ == '__main__':

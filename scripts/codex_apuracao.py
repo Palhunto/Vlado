@@ -36,8 +36,8 @@ import mapa_paginas
 import nova_rodada
 import travas_conversa
 from nova_rodada import _criar_rodada, mapear_paginas, preparar_pasta_rodada
-from fluxo_codex import (Fluxo, ETAPAS, BUSCAS_POR_NUMERO_DESDE, TEXTO_DIRETO_SEM_INDICE, buscas_da_rodada,
-                         referencia_da_conversa)
+from fluxo_codex import (Fluxo, ETAPAS, BUSCAS_POR_NUMERO_DESDE, TEXTO_DIRETO_SEM_INDICE, RecusaDoReabrir,
+                         buscas_da_rodada, referencia_da_conversa)
 import instrucoes_mesa
 import lixeira
 import revisao_humana
@@ -595,17 +595,19 @@ TEXTO_DIRETO_SEM_INDICE = ('Para publicar evidência textual, busque e leia a pa
 # Trilho; and Conversas counts the reading by the result, not by the line).
 TOCO_DO_TEXTO = ('[resultado retirado do contexto para limitar o tamanho: leitura de texto, que serve para ver e não se '
                  'cita; reabra com {reabrir} para vê-la de novo. ' + TEXTO_DIRETO_SEM_INDICE + ']')
-# The loop of the leva 2's paid test (the Maestro's decision, 19/12/2026, on the measurement of its three rounds): with the
-# prompt past the trigger at every call, the review's reading of a source linked to a published finding was pruned, stopped
-# counting as reopened ((3) of the Tranca), the review's guardar was refused with this sentence of the flow
-# (fluxo_codex.review), and the model read the sources again and sent the whole review again. The reading of a linked
-# source tells the server which source it read (``fonte``); the guardar refused with this sentence asks the server to keep
-# the sources (``manter_fontes``), and from that answer to the turn's end the window keeps whole the most recent reading of
-# each one (inferencia_api._podar_resultados): one read again after the refusal never leaves, and the refusal never comes
-# back for it. Before the first refusal, those readings are pruned like any other: kept from the start, they took a round
-# with many linked sources into the provider's higher price for the whole review. A turn after it (another attempt, a
-# retry, a resume, whose count this pipeline may start anew) keeps nothing of the turn before ((b) of the Agulha).
-RECUSA_DO_REABRIR = 'Reabra nesta etapa todas as fontes vinculadas'
+# The loop of the leva 2's paid test (the Maestro's decision, 19/12/2026, on the measurement of its three rounds):
+# with the prompt past the trigger at every call, the review's reading of a source was pruned, stopped counting as
+# reopened ((3) of the Tranca), the review's guardar was refused for it (fluxo_codex.RecusaDoReabrir), and the model
+# read the sources again and sent the whole review again. Every reading of the review tells the server which source
+# it read (``fonte``); the guardar refused that way asks the server to keep every source the delivery depends on
+# (``manter_fontes``: the refusal's referencias_da_entrega, open or not, linked sources and the review's new evidences
+# alike: R1 of the Agulha on b0b803c6 and the Coruja's note), and from that answer to the turn's end the window keeps
+# whole the most recent reading of each one (_podar_resultados of inferencia_api): one read again after the refusal
+# never leaves, nor one still open at the refusal, and the refusal never comes back for them. Before the first
+# refusal, those readings are pruned like any other: kept from the start, they took a round with many linked sources
+# into the provider's higher price for the whole review. A turn after it (another attempt, a retry, a resume, whose
+# count this pipeline may start anew) keeps nothing of the turn before ((b) of the Agulha). The refusal is known by
+# its class, not by its sentence (the Agulha's suggestion): _pede_as_fontes.
 LEITURAS_DA_JANELA, COMECO_DA_LEITURA = 100, 100
 # (c) of the Trilho, and the Coruja's note (the Maestro's decision, 19/12/2026): an image's or a text's item has no reference
 # (ler refuses it, and the model called ler with it); it reopens with its arguments. A reading by texto shows, and is never
@@ -3321,8 +3323,8 @@ class Conversas:
                                 pipeline = ctx['pipeline']
                                 # (3) of the Tranca: the call whose pruning takes it out (_podadas)
                                 pipeline.leitura_podavel(params.get('callId'), lida)
-                                if pipeline.stage == 'revisao' and lida in set(pipeline.evidence_refs.values()):
-                                    answer['fonte'] = lida  # a linked source (RECUSA_DO_REABRIR)
+                                if pipeline.stage == 'revisao':  # a new evidence's reading too (_pede_as_fontes)
+                                    answer['fonte'] = lida
                 if result.get('estado') == 'etapa_validada':
                     answer['fecho'] = True  # N4: the API history is copied to the disk with this answer, not at the turn's end
                 # Deleted, or in another round, since the call left the count: what it read does not go to the model.
@@ -3351,8 +3353,9 @@ class Conversas:
                     # R2 of the Coruja on 99ca6e9b: the answer goes to the provider and stays in the model's context, which may
                     # repeat it to anyone reading the conversation: never the server's path (an OSError says type and errno).
                     answer = {'success': False, 'contentItems': [{'type': 'inputText', 'text': seguro(comum.texto_da_excecao(exc, LIMITE_FALHA_AO_MODELO))}]}
-                    if self._pede_as_fontes(ctx, params.get('arguments'), exc):
-                        answer['manter_fontes'] = True
+                    fontes_a_manter = self._pede_as_fontes(ctx, params.get('arguments'), exc)
+                    if fontes_a_manter:
+                        answer['manter_fontes'] = fontes_a_manter
             atual = self.contexts.get(identifier)
             if atual is not None:
                 atual['atividade'] = time.monotonic()  # T1: the end of a tool call is activity too
@@ -3368,13 +3371,18 @@ class Conversas:
         self._reject_unknown(message)
 
     def _pede_as_fontes(self, ctx, argumentos, exc):
-        """The review's guardar refused because a linked source was not reopened in the stage (RECUSA_DO_REABRIR), in a
-        window the server prunes: from this answer on, the server keeps whole the most recent reading of each linked source.
-        Any other refusal, of the review or of another stage, changes nothing."""
+        """Every source the delivery the review's guardar refused for not reopening them depends on (fluxo_codex.
+        RecusaDoReabrir, known by its class: its referencias_da_entrega, open or not, linked sources and new evidences,
+        as the readings' ``fonte`` has them), in a window the server prunes: from this answer to the turn's end, the
+        server keeps whole the most recent reading of each one. Not referencias_da_conversa, the ones missing then: a
+        source still open at the first refusal would be pruned after it, and the refusal would come back for it (the
+        Coruja's note). Any other refusal, of the review or of another stage, asks for none ([])."""
         pipeline = ctx.get('pipeline')
-        return (isinstance(argumentos, dict) and argumentos.get('acao') == 'guardar' and isinstance(exc, ValueError)
-                and str(exc).startswith(RECUSA_DO_REABRIR) and pipeline is not None and pipeline.stage == 'revisao'
-                and bool((ctx['meta'].get('contexto') or {}).get('poda_por_etapa')) and self._com_janela(ctx, pipeline))
+        if not (isinstance(argumentos, dict) and argumentos.get('acao') == 'guardar'
+                and isinstance(exc, RecusaDoReabrir) and pipeline is not None and pipeline.stage == 'revisao'
+                and (ctx['meta'].get('contexto') or {}).get('poda_por_etapa') and self._com_janela(ctx, pipeline)):
+            return []
+        return [referencia for referencia in exc.referencias_da_entrega if isinstance(referencia, str) and referencia]
 
     def _aviso_sem_levantar(self, identifier, dados):
         """A notice of the provider's request thread, which must answer the provider whatever happens: a notice that cannot

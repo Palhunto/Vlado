@@ -64,7 +64,8 @@ TRECHO_DA_BUSCA_MINIMO, TRECHO_DA_BUSCA_MAXIMO = 100, 2000
 PODA_GATILHO_MINIMO, PODA_GATILHO_MAXIMO = 10_000, 1_000_000
 PODA_MANTER_MAXIMO = 20
 LIMITE_TOCO = 500  # characters of the line that takes a pruned result's place (codex_apuracao.toco_do_resultado)
-LIMITE_FONTE = 200  # characters of the source a result read (``fonte``: codex_apuracao.RECUSA_DO_REABRIR)
+LIMITE_FONTE = 200  # characters of the source a result read (``fonte``) and of each one a refusal asks to keep
+LIMITE_FONTES = 1000  # sources one refusal asks to keep (``manter_fontes``: codex_apuracao._pede_as_fontes)
 PODA_SEM_JANELA = 'poda_por_etapa exige janela_por_etapa true (a poda só vale dentro das janelas da busca e da revisão).'
 # (3) of the Tranca on bfe01d82: the notice of the calls whose results the pruning took out of the window (``callIds``), sent
 # before the provider's next call. The backend stops counting a reading only they had as reopened in the stage (codex_apuracao).
@@ -1107,11 +1108,14 @@ class ServidorAPI:
         toco = result.get('toco')  # leva 2, (h): the line that takes its place if its window is pruned; never with an image
         if thread.poda_do_turno and isinstance(toco, str) and toco.strip() and not imagens and not mensagem['erro']:
             mensagem['toco'] = toco[:LIMITE_TOCO]
-            fonte = result.get('fonte')  # the source it read, kept whole once the window asks for it (_podar_resultados)
+            fonte = result.get('fonte')  # the source it read, whole once a refusal of the turn names it
             if isinstance(fonte, str) and fonte.strip():
                 mensagem['fonte'] = fonte[:LIMITE_FONTE]
-        if thread.poda_do_turno and result.get('manter_fontes') is True:
-            mensagem['manter_fontes'] = True
+        pedidas = result.get('manter_fontes')  # the sources a refusal asks to keep (codex_apuracao._pede_as_fontes)
+        if thread.poda_do_turno and isinstance(pedidas, list):
+            fontes = list(dict.fromkeys(f[:LIMITE_FONTE] for f in pedidas if isinstance(f, str) and f.strip()))
+            if fontes:
+                mensagem['manter_fontes'] = fontes[:LIMITE_FONTES]
         return mensagem, result.get('fecho') is True
 
     @staticmethod
@@ -1138,9 +1142,10 @@ class ServidorAPI:
         grown by the characters added since, at that call's tokens per character. The results of the last ``manter``
         calls stay whole, so a result the model has not seen yet, from the last call, never leaves. In the same firing, the
         old refused deliveries give way to their line (_retirar_entregas_recusadas, G1). Once a result of the turn running
-        asks to keep the sources (``manter_fontes``: the review's guardar refused for a linked source not reopened,
-        codex_apuracao.RECUSA_DO_REABRIR), a result of this turn that read a source (``fonte``) stays whole while it is that
-        source's most recent whole reading; an older one of a source read again still leaves. Both are read from the
+        asks to keep sources (``manter_fontes``: every one the delivery the review's guardar refused depends on, linked
+        sources and new evidences, codex_apuracao._pede_as_fontes), a result of this turn that read one of them
+        (``fonte``) stays whole while it is that source's most recent whole reading; an older one of a source read again
+        still leaves, and so does a reading of a source no request of the turn names. Both are read from the
         window's messages, which the disk keeps, at each firing: nothing of it lives only in memory. A request or a reading
         of a turn before (another attempt of the stage, a retry, a resumed stage, whose count of the readings the backend may
         have started anew: (b) of the Agulha on 1780a4da) changes nothing, and that reading leaves as any other. Returns the
@@ -1159,11 +1164,13 @@ class ServidorAPI:
         if len(respostas) < manter:
             return []
         turno = max((i for i, mensagem in enumerate(contexto) if mensagem.get('papel') == 'usuario'), default=0)
-        manter_fontes = any(m.get('manter_fontes') for m in contexto[turno:])  # the turn's prompt is its only user message
+        # The sources the turn's requests name (the turn's prompt is its only user message); another shape names none.
+        guardar = {f for m in contexto[turno:] if isinstance(m.get('manter_fontes'), list)
+                   for f in m['manter_fontes'] if isinstance(f, str)}
         podados = []
         for posicao, mensagem in enumerate(contexto[:respostas[-manter]]):
             if mensagem.get('papel') == 'ferramenta' and mensagem.get('toco') and not mensagem.get('imagens'):
-                if manter_fontes and posicao > turno and _ultima_inteira_da_fonte(contexto, posicao):
+                if posicao > turno and mensagem.get('fonte') in guardar and _ultima_inteira_da_fonte(contexto, posicao):
                     continue
                 mensagem['texto'] = mensagem.pop('toco')
                 podados.append(mensagem.get('id'))
