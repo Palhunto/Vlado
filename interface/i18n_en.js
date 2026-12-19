@@ -903,6 +903,7 @@ window.VLADO_I18N_EN = {
     "O turno anterior ainda estava sendo encerrado pela API. Tente novamente em instantes.": "The API was still closing the previous turn. Try again in a moment.",
     "Não foi possível salvar o histórico da conversa na API.": "Could not save the conversation history in the API.",
     "Tempo máximo de 10 minutos para a etapa excedido.": "The step went over its 10-minute limit.",
+    "A etapa parou por uma falha interna ao enxugar o contexto da IA (leituras antigas retiradas). O que já foi concluído foi preservado; use «Tentar novamente» para retomar desta etapa.": "The step stopped because of an internal failure while trimming the AI’s context (old readings removed). Work already completed was kept; use “Try again” to resume from this step.",
 
     // Notebook: three columns, autosave, sources and authorship
     "Inserir trecho com fonte": "Insert sourced excerpt",
