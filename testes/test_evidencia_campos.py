@@ -10,6 +10,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from fluxo_codex import Fluxo  # noqa: E402
 
 IMAGEM, PASSAGEM = 'a' * 64, 'b' * 64
+NAO_LIDA = '1a' * 32  # a passage of this round's searches (or a neighbour list) that ler never opened
+DESCONHECIDA = ('traz referência não reconhecida nesta rodada: copie a referencia do resultado de ler (numa evidência '
+                'visual, do resultado de imagem).')
 
 
 class CamposDaEvidenciaTest(unittest.TestCase):
@@ -27,7 +30,8 @@ class CamposDaEvidenciaTest(unittest.TestCase):
             PASSAGEM: {**comum, 'referencia': PASSAGEM, 'trecho': 'Total sintético 200.', 'fonte_textual': 'derivados/d.txt',
                        'fonte_sha256': 'd' * 64, 'referencia_sqlite': 'e' * 64, 'indice_id': 'v1', 'banco_sha256': 'f' * 64,
                        'linha_inicio': 4, 'linha_fim': 4}}
-        self.fluxo = Fluxo(Path(pasta.name), run, {'caso': 'caso_a', 'rodada': 'R001'}, referencias, instrucoes={})
+        self.fluxo = Fluxo(Path(pasta.name), run, {'caso': 'caso_a', 'rodada': 'R001'}, referencias, instrucoes={},
+                           passagens={PASSAGEM: 'e' * 64, NAO_LIDA: '2' * 64})
         self.fluxo.stage = 'geracao_inicial'
 
     @staticmethod
@@ -73,11 +77,33 @@ class CamposDaEvidenciaTest(unittest.TestCase):
 
     def test_referencia_nao_lida_ainda_e_dita_primeiro_e_a_completa_passa(self):
         self.assertEqual(self.recusa({'referencia': 'f' * 64, 'papel': 'suporte'}),
-                         'Evidência exige referência efetivamente lida na rodada atual.')
+                         f'A evidência 1 do achado A001 (item 1 de achados) {DESCONHECIDA}')
+        self.assertTrue(self.recusa({'referencia': NAO_LIDA, 'papel': 'suporte'}).endswith(' antes de citar.'))
         data = {'evidencias': [], 'vinculos': []}
         [evidencia] = self.fluxo.attach(data, 'A001', 1, [self.completa()], {})
         self.assertEqual((evidencia['atribuicao'], evidencia['contexto'], evidencia['limitacoes']),
                          ('Quadro sintético', 'Página três.', 'Documento sintético.'))
+
+    def test_passagem_desta_rodada_nao_lida_diz_qual_evidencia_e_ler_com_a_referencia(self):
+        # Paid test of 19/12/2026: a review ended incomplete with evidences citing passages of searches and neighbour lists
+        # that ler never opened.
+        sem_ler = f'cita uma passagem desta rodada que não foi lida: leia com {{"acao": "ler", "referencia": "{NAO_LIDA}"}} antes de citar.'
+        self.assertEqual(self.recusa(self.completa(), self.completa(referencia=NAO_LIDA)),
+                         f'A evidência 2 do achado A001 (item 1 de achados) {sem_ler}')
+        self.fluxo.stage = 'revisao'
+        self.assertEqual(self.recusa(self.completa(referencia=NAO_LIDA), achado='A003'),
+                         f'A evidência adicional 1 da revisão de A003 {sem_ler}')
+
+    def test_referencia_que_a_rodada_nao_conhece_diz_qual_evidencia_e_de_onde_copiar_sem_repetir_o_valor(self):
+        # The same paid test: a reference that no result had given. The index's own reference of a passage read
+        # (referencia_sqlite) is not one of the conversation's either; a value that is not text is never repeated.
+        for valor in ('0' * 64, 'e' * 64, NAO_LIDA.upper(), ['R1'], {'referencia': NAO_LIDA}, None):
+            with self.subTest(valor=str(valor)[:12]):
+                self.assertEqual(self.recusa(self.completa(referencia=valor), achado='A002'),
+                                 f'A evidência 1 do achado A002 (item 2 de achados) {DESCONHECIDA}')
+        self.fluxo.stage = 'revisao'
+        self.assertEqual(self.recusa(self.completa(referencia='0' * 64), achado='A003'),
+                         f'A evidência adicional 1 da revisão de A003 {DESCONHECIDA}')
 
 
 if __name__ == '__main__':

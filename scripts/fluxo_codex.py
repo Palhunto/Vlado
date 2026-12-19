@@ -96,6 +96,14 @@ ECO_DO_GUARDAR = ('achados', 'evidencias', 'referencias_por_evidencia')
 # conversation's reference, and the backend has the rest. Only on the way to the model, from MESA.md 1.5.0 on (enxuto): the
 # round's data, its record and the publication keep the block.
 DA_EVIDENCIA_FORA_DO_MODELO = ('indice',)
+# The same paid test: a review ended incomplete with «Evidência exige referência efetivamente lida na rodada atual.» twice.
+# Its evidences cited passages of the round's searches and neighbour lists that ler never opened, and a reference no result
+# had given. The refusal names the evidence (as campos_que_faltam does) and what to do: a passage of this round not read is
+# read first, by its own reference; any other reference is not one of this round. Fixed words and, at most, the round's own
+# reference of a passage: never a value the model sent.
+EVIDENCIA_SEM_LER = '{posicao} cita uma passagem desta rodada que não foi lida: leia com {ler} antes de citar.'
+EVIDENCIA_DESCONHECIDA = ('{posicao} traz referência não reconhecida nesta rodada: copie a referencia do resultado de ler '
+                          '(numa evidência visual, do resultado de imagem).')
 
 
 def buscas_da_rodada(run) -> dict:
@@ -387,11 +395,15 @@ CONTINUIDADE = ('CONTINUIDADE AUTORIZADA: esta rodada incorpora documentos novos
 
 class Fluxo:
     """One instance per frozen question. No shell, network or user file paths."""
-    def __init__(self, root, run, meta, references, continuidade=None, instrucoes=None):
+    def __init__(self, root, run, meta, references, continuidade=None, instrucoes=None, passagens=None):
         self.root, self.run, self.meta = root, run, meta
         # Chosen by the round's frozen prompt manifest (instrucoes_mesa); refuses tampered inputs.
         self.instrucoes = instrucoes if instrucoes is not None else instrucoes_mesa.modo_da_rodada(run)
         self.references = references
+        # The passages of this round that ler opens (the conversation's ctx['passages']: its reference -> the index's), for
+        # the refusal of an evidence that cites one not read (EVIDENCIA_SEM_LER); without them, every reference not read is
+        # one the round does not know.
+        self.passagens = passagens if passagens is not None else {}
         self.stage = None
         self.accepted = {}
         self.reads = set()
@@ -714,7 +726,10 @@ class Fluxo:
         # on 1c0b6b4b, the shape of each evidence): it is refused as any reference not read, with the fixed sentence below.
         hit = self.references.get(reference) if isinstance(reference, str) else None
         if not hit or hit.get('rodada') != self.meta['rodada']:
-            raise ValueError('Evidência exige referência efetivamente lida na rodada atual.')
+            if isinstance(reference, str) and reference in self.passagens:  # the round's own reference, never another value
+                raise ValueError(EVIDENCIA_SEM_LER.format(posicao=posicao,
+                                                          ler=json.dumps({'acao': 'ler', 'referencia': reference})))
+            raise ValueError(EVIDENCIA_DESCONHECIDA.format(posicao=posicao))
         campos_que_faltam(value, posicao)
         common = {'id': identifier, 'documento_id': hit['documento_id'],
             'original': hit['original'], 'original_sha256': hit['original_sha256'],

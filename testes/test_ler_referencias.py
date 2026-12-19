@@ -1,8 +1,10 @@
 """ler with a reference the conversation knows that is not of a passage of this round (paid test of 19/12/2026, image
 9236a03a: 14 refusals «Busque a passagem nesta rodada antes de ler/citar»). (1) In the generation, with its window, the
 reference of an image read before, taken from the readings list (whose reabrir gives that reading's arguments). (2) In the
-review, the index's own reference of an evidence (indice.referencia in the stage's data). Synthetic case: the fixture's
-text, a two-page PDF, a PNG and a JPG; synthetic agent, no model call."""
+review, the index's own reference of an evidence (indice.referencia in the stage's data). (3) The same paid test, a review
+that ended incomplete: an evidence citing a passage of this round that ler never opened, or a reference that no result had
+given; the refusal names the evidence and what to do. Synthetic case: the fixture's text, a two-page PDF, a PNG and a JPG;
+synthetic agent, no model call."""
 import json
 from pathlib import Path
 import re
@@ -25,6 +27,13 @@ DO_INDICE = ('Esta é a referência do índice (indice.referencia), não a da co
              'de referencias_por_evidencia: leia com {{"acao": "ler", "referencia": "{}"}}.')
 # The refusal of before, for what is not a reading of this round: it does not change.
 FORA_DO_CONTEXTO = 'Busque a passagem nesta rodada antes de ler/citar; referência fora do contexto atual.'
+# The evidence's refusals (the same paid test, a review that ended incomplete): a passage of this round that ler never
+# opened, and a reference no result had given.
+SEM_LER = ('{} cita uma passagem desta rodada que não foi lida: leia com {{"acao": "ler", "referencia": "{}"}} antes de '
+           'citar.')
+DESCONHECIDA = ('{} traz referência não reconhecida nesta rodada: copie a referencia do resultado de ler (numa evidência '
+                'visual, do resultado de imagem).')
+LER_ANTES = re.compile(r'leia com (\{[^\n]*\}) antes de citar\.$')
 
 
 class LerReferenciasTest(unittest.TestCase):
@@ -176,6 +185,89 @@ class LerReferenciasTest(unittest.TestCase):
         texto, certo = self.chamar(acao='ler', referencia=do_indice)
         self.assertEqual((texto, certo), (DO_INDICE.format(da_r002), False))
         self.assertEqual(self.tool(**json.loads(LEIA_COM.search(texto)[1]))[0]['passagem']['referencia'], da_r002)
+
+    def entregar(self, stage, entrega):
+        """(the refusal the model receives, success) of a guardar made as the provider makes it."""
+        return self.chamar(acao='guardar', etapa=stage, texto=json.dumps(entrega, ensure_ascii=False))
+
+    @staticmethod
+    def evidencia(referencia, trecho='Total 200.'):
+        return {'referencia': referencia, 'trecho': trecho, 'papel': 'suporte', 'justificativa': 'O valor é literal.',
+                'atribuicao': 'Quadro sintético', 'contexto': 'Quadro do documento sintético.',
+                'limitacoes': 'Não é documento real.'}
+
+    @staticmethod
+    def geracao(*evidencias):
+        return {'texto': 'Geração inicial sintética.', 'achados': [{
+            'subquestao': 'Quais valores os quadros trazem?', 'redacao': 'Os quadros sintéticos trazem os valores 100 e 200.',
+            'natureza': 'declaracao_documental', 'limitacoes': 'Documento sintético.', 'evidencias': list(evidencias)}]}
+
+    def ate_a_geracao(self):
+        """Up to the generation, with a search that gives both pages of the PDF and a ler of the second only. Returns the
+        conversation's reference of each page and the second page's passage."""
+        pdf = self.docs['.pdf']
+        self.guardar('inventario', (self.tool(acao='cobertura'), 'Inventário sintético: quatro fontes.')[1])
+        self.guardar('plano', 'Plano sintético: conferir os dois quadros.')
+        self.wait_stage('busca')
+        paginas = {r['pagina_pdf']: r['referencia'] for r in self.tool(acao='buscar', consulta='Quadro')[0]['resultados']
+                   if r['documento_id'] == pdf}
+        self.assertEqual(set(paginas), {1, 2})
+        dois = self.tool(acao='ler', referencia=paginas[2])[0]['passagem']
+        self.guardar('busca', 'Busca sintética: Quadro; página dois lida.')
+        self.wait_stage('geracao_inicial')
+        return paginas, dois
+
+    def test_na_geracao_a_evidencia_de_uma_passagem_da_busca_nao_lida_diz_qual_e_a_chamada_que_a_le(self):
+        paginas, dois = self.ate_a_geracao()
+        lida = self.evidencia(paginas[2], dois['trecho'].splitlines()[0])
+        posicao = 'A evidência 2 do achado A001 (item 1 de achados)'
+        # A reference no result gave (the one read, with its last character changed): its value is not repeated.
+        trocada = paginas[2][:-1] + ('0' if paginas[2][-1] != '0' else '1')
+        texto, certo = self.entregar('geracao_inicial', self.geracao(lida, self.evidencia(trocada)))
+        self.assertEqual((texto, certo), (DESCONHECIDA.format(posicao), False))
+        self.assertNotIn(trocada, texto)
+        # A passage of this round's search that ler never opened.
+        texto, certo = self.entregar('geracao_inicial', self.geracao(lida, self.evidencia(paginas[1])))
+        self.assertEqual((texto, certo), (SEM_LER.format(posicao, paginas[1]), False))
+        # The call it names reads that passage, and the same delivery goes through with its text.
+        um = self.tool(**json.loads(LER_ANTES.search(texto)[1]))[0]['passagem']
+        self.assertEqual(um['referencia'], paginas[1])
+        self.guardar('geracao_inicial', self.geracao(lida, self.evidencia(paginas[1], um['trecho'].splitlines()[0])))
+        self.wait_stage('revisao')
+        self.assertEqual(self.ctx['pipeline'].evidence_refs, {'E001': paginas[2], 'E002': paginas[1]})
+
+    def test_na_revisao_a_evidencia_adicional_de_uma_passagem_da_busca_nao_lida_diz_qual_e_a_chamada_que_a_le(self):
+        paginas, dois = self.ate_a_geracao()
+        self.guardar('geracao_inicial', self.geracao(self.evidencia(paginas[2], dois['trecho'].splitlines()[0])))
+        self.wait_stage('revisao')
+        self.tool(acao='ler', referencia=paginas[2])  # the finding's source, reopened in this stage
+        revisao = {'texto': 'Revisão sintética pela mesma IA; sem aprovação humana.', 'revisoes': [{
+            'achado_id': 'A001', 'suporte': 'sustentado', 'motivo': 'A passagem reaberta traz o total.',
+            'limitacoes': 'Documento sintético.', 'acao': 'manter', 'evidencias_adicionais': [self.evidencia(paginas[1])]}]}
+        texto, certo = self.entregar('revisao', revisao)
+        self.assertEqual((texto, certo), (SEM_LER.format('A evidência adicional 1 da revisão de A001', paginas[1]), False))
+        um = self.tool(**json.loads(LER_ANTES.search(texto)[1]))[0]['passagem']
+        revisao['revisoes'][0]['evidencias_adicionais'][0]['trecho'] = um['trecho'].splitlines()[0]
+        self.guardar('revisao', revisao)
+        self.wait_stage('sintese')
+        self.assertEqual(self.ctx['pipeline'].evidence_refs, {'E001': paginas[2], 'E002': paginas[1]})
+
+    def test_na_retomada_a_recusa_da_evidencia_ainda_conhece_as_passagens_da_rodada(self):
+        paginas, _ = self.ate_a_geracao()
+        # Another process resumes the round (as in test_passagem_vizinha): the passages come from the saved searches.
+        self.ctx['busy'] = False
+        encerrar_gerenciador(self.manager)
+        novo = Conversas(self.root, fixture.FakeServer)
+        self.addCleanup(encerrar_gerenciador, novo)
+        novo.eventos(self.identifier)
+        novo._reconstruir(self.identifier)
+        ctx = novo.contexts[self.identifier]
+        self.assertIs(ctx['pipeline'].passagens, ctx['passages'])
+        posicao = 'A evidência 1 do achado A001 (item 1 de achados)'
+        for referencia, recusa in ((paginas[1], SEM_LER.format(posicao, paginas[1])), ('0' * 64, DESCONHECIDA.format(posicao))):
+            with self.subTest(recusa=recusa[50:90]), self.assertRaises(ValueError) as recusou:
+                ctx['pipeline'].evidence(self.evidencia(referencia), 'E001', posicao)
+            self.assertEqual(str(recusou.exception), recusa)
 
 
 if __name__ == '__main__':

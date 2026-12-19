@@ -2380,7 +2380,7 @@ class Conversas:
             meta['uso_tokens'] = {}
             meta.pop('uso_tokens_estimados', None)
             meta['modelos_informados'] = []
-            ctx['pipeline'] = Fluxo(self.root, run, meta, ctx['references'], continuidade=evolution)
+            ctx['pipeline'] = Fluxo(self.root, run, meta, ctx['references'], continuidade=evolution, passagens=ctx['passages'])
             meta['instrucoes'] = instrucoes_mesa.publico(ctx['pipeline'].instrucoes)
             ctx['tool_lock'] = threading.RLock()
             meta['fluxo_automatico'] = 2
@@ -3400,7 +3400,7 @@ class Conversas:
                 ('rodada_destino', 'conversa', 'recebido_em_utc')) if meta.get('caderno_recebido') else None
             ctx['observacoes_humanas'] = self._recibo(run, 'observacoes_humanas_recebidas.json',
                 ('rodada_destino', 'conversa', 'recebidas_em_utc')) if meta.get('observacoes_humanas') else None
-            pipeline = Fluxo(self.root, run, meta, references, continuidade=evolution)
+            pipeline = Fluxo(self.root, run, meta, references, continuidade=evolution, passagens=passages)
             meta['instrucoes'] = instrucoes_mesa.publico(pipeline.instrucoes)
             pipeline.restaurar()
             ctx['pipeline'] = pipeline
