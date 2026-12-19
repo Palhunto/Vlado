@@ -244,6 +244,29 @@ def recibos_conferidos(root, manifesto) -> bool:
 _HASH_POR_RECIBO: dict = {}
 _HASH_LIMITE = 20000
 _HASH_TRAVA = threading.Lock()
+# The window of two threads (Tranca on d1ebb99c, measured with the order forced): question 2 reads the genuine receipt for the
+# hash; the receipt is written in zeros with the same identity; question 1 (names cold) forgets the hash and reads the zeros;
+# question 2 keeps the genuine hash; question 1 confers on it, and the copy's name went in one question. Each forgetting adds
+# one to the receipt's generation (under _HASH_TRAVA), and a hash is kept only when the generation did not change since before
+# its reading. When the table of generations fills it is emptied and the epoch goes up, so a generation that starts again at
+# zero never looks like the one read before.
+_GERACAO_DO_RECIBO: dict = {}
+_EPOCA_DAS_GERACOES = [0]
+
+
+def _geracao(chave):
+    """The receipt's generation, as a value to compare; call under _HASH_TRAVA."""
+    return (_EPOCA_DAS_GERACOES[0], _GERACAO_DO_RECIBO.get(chave, 0))
+
+
+def _esquecer_hash(chave):
+    """Forget the kept hash of the receipt ``chave`` and add one to its generation: a reading already under way is not kept."""
+    with _HASH_TRAVA:
+        _HASH_POR_RECIBO.pop(chave, None)
+        if chave not in _GERACAO_DO_RECIBO and len(_GERACAO_DO_RECIBO) >= _HASH_LIMITE:
+            _GERACAO_DO_RECIBO.clear()
+            _EPOCA_DAS_GERACOES[0] += 1
+        _GERACAO_DO_RECIBO[chave] = _GERACAO_DO_RECIBO.get(chave, 0) + 1
 
 
 def _sha256_do_recibo(root, arquivo) -> str:
@@ -255,6 +278,7 @@ def _sha256_do_recibo(root, arquivo) -> str:
     chave = (os.fspath(root), arquivo)
     with _HASH_TRAVA:
         guardado = _HASH_POR_RECIBO.get(chave)
+        geracao = _geracao(chave)  # before the reading: a forgetting while it runs leaves the hash unkept
     if guardado is not None:
         try:
             if comum._identidade(os.stat(guardado[0])) == guardado[1]:
@@ -267,9 +291,10 @@ def _sha256_do_recibo(root, arquivo) -> str:
     depois = os.stat(caminho)
     if comum._identidade(depois) == antes and time.time_ns() - depois.st_mtime_ns > comum.FOLGA_HASH_NS:
         with _HASH_TRAVA:
-            if len(_HASH_POR_RECIBO) >= _HASH_LIMITE:
-                _HASH_POR_RECIBO.clear()
-            _HASH_POR_RECIBO[chave] = (caminho, antes, digest)
+            if _geracao(chave) == geracao:
+                if len(_HASH_POR_RECIBO) >= _HASH_LIMITE:
+                    _HASH_POR_RECIBO.clear()
+                _HASH_POR_RECIBO[chave] = (caminho, antes, digest)
     else:
         with _HASH_TRAVA:
             _HASH_POR_RECIBO.pop(chave, None)
@@ -301,8 +326,7 @@ def _nomes_de_um_recibo(root, registro) -> tuple:
     # readable JSON and put back no longer leaves the other's names under the right hash).
     if digest is not None:
         import os
-        with _HASH_TRAVA:
-            _HASH_POR_RECIBO.pop((os.fspath(root), registro['arquivo']), None)
+        _esquecer_hash((os.fspath(root), registro['arquivo']))
     try:
         recibo = ler_json(dentro(root, registro['arquivo']))
     except (OSError, ValueError, KeyError, TypeError):
