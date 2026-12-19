@@ -295,7 +295,25 @@ def _pares(root, case, ids) -> list[tuple[str, str]]:
     # Each name also as a line of system text writes it (nome_em_linha): the receipt of a round frozen before the document
     # became protected has the name in that form (B2 of the Coruja on 3869d07a).
     pares += [(nome_em_linha(velho), novo) for velho, novo in pares if nome_em_linha(velho) not in ('', velho)]
+    # And with its spaces joined, as the refusal of the synthesis quotes a sentence or a finding's wording, in one line
+    # (conferencia_briefing._resumo; the Tranca's note, Leva 2, 18/12/2026): «Relato de  Zefa.pdf» is kept as «Relato de Zefa.pdf».
+    pares += [(' '.join(velho.split()), novo) for velho, novo in pares if ' '.join(velho.split()) not in ('', velho)]
     return sorted(set(pares), key=lambda p: -len(p[0]))
+
+
+def nomes_dos_documentos(root, case) -> tuple:
+    """Every text that names a document of ``case`` as the swap would look for it were the document protected (``_pares``
+    of all of them: its file's name, the name received, the other names of the receipts, and their forms in a line).
+    Whoever cuts a text that may carry one (conferencia_briefing._resumo) cuts before it, never inside it: the swap of a
+    document protected later finds the name whole (the Tranca's note, Leva 2, 18/12/2026). () when the manifest does
+    not read or is out of shape: whoever cuts then cuts where it always did."""
+    try:
+        import caderno
+        origem, _ = caderno.contexto(root, case)
+        ids = frozenset(d['id'] for d in origem['manifesto']['documentos'] if isinstance(d, dict) and isinstance(d.get('id'), str))
+        return tuple(velho for velho, _ in _pares(root, case, ids))
+    except (ValueError, OSError, KeyError, TypeError, AttributeError):
+        return ()
 
 
 def _hashes(root, case, ids) -> tuple:

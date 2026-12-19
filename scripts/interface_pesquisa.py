@@ -217,6 +217,11 @@ def _inventario_com_divergencias(root, caso) -> dict:
     return resposta
 
 
+# A stored original as a path cites it (cadastrar_documentos.publicar: .../originais/D001_<the name received, as a file name><suffix>):
+# the id alone, where the queue's swap fails closed.
+_NOME_GUARDADO = re.compile(r'(?<=/originais/)(D\d+)_[^/\s]+')
+
+
 def _fila_sem_protegidos(root, resposta):
     """The queue state (``{'lote': ...}`` or ``{'lotes': [...]}``) with each batch through the protected-source swap of its own
     case (R1 of the Coruja on 7fc72eb9): a batch keeps the names files arrived with for 24 h, and an account that reaches the
@@ -247,7 +252,11 @@ def _fila_sem_protegidos(root, resposta):
         troca, legivel = trocas[caso]
         arquivos = lote.get('arquivos') if isinstance(lote.get('arquivos'), list) else []
         if not legivel:
-            return {**lote, 'arquivos': [{**a, 'nome': None} if isinstance(a, dict) else a for a in arquivos], 'recibo': None}
+            # The reason too (Leva 2, 18/12/2026): a publication that found the corpus changed and an original gone cites the
+            # stored file (comum.conferir_arquivo), and here no swap knows which document is protected: every one by its id.
+            motivo = lote.get('motivo')
+            return {**lote, 'arquivos': [{**a, 'nome': None} if isinstance(a, dict) else a for a in arquivos], 'recibo': None,
+                    **({'motivo': _NOME_GUARDADO.sub(r'\1', motivo)} if isinstance(motivo, str) else {})}
         arquivos = [{**a, 'nome': fonte_protegida.rotulo(a['repetido']['documento_id'])}
                     if isinstance(a, dict) and isinstance(a.get('repetido'), dict)
                     and a['repetido'].get('documento_id') in troca.protegidos else a for a in arquivos]
@@ -1081,6 +1090,7 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
             return
         caso_novo = None  # a case whose ownership this request registered, undone if the creation is refused
         corpo_lido = False  # past the request's own JSON: a decoding error after it comes from a file of the installation
+        caso_do_pedido = None  # the case the gate resolved (of the conversation, of the batch): its swap goes over the error answer
         try:
             data = json.loads(body)
             corpo_lido = True
@@ -1098,6 +1108,7 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
             # `dono`: the account, when it only reaches its own conversations. `casos_liberados`: its reach,
             # re-read on each request (None only in the local mode).
             data, dono, casos_liberados = concedido.dados, concedido.dono, principal['casos']
+            caso_do_pedido = concedido.caso or data.get('caso')  # the local mode resolves nothing: the case the request names
             if concedido.novo:
                 data = autorizacao.registrar_novo(self.server.root, principal, data)
                 caso_novo = data['caso']
@@ -1171,11 +1182,14 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
                     self._auditar_download('ok')  # recorded before answering: the answer is the delivery
                 self._json(estado, result)
         except revisao_humana.OriginalNaoConferido as exc:
-            self._json(400, {'estado': 'erro', 'codigo': 'conferencia_sem_original', 'erro': str(exc), 'faltam': exc.faltam})
+            self._erro_sem_protegidos(400, {'estado': 'erro', 'codigo': 'conferencia_sem_original', 'erro': str(exc),
+                                            'faltam': exc.faltam}, caso_do_pedido, operation, exc)
         except apuracao.ConflitoNota as exc:
-            self._json(409, {'estado': 'erro', 'codigo': 'conflito', 'erro': str(exc), 'atual': exc.atual})
+            self._erro_sem_protegidos(409, {'estado': 'erro', 'codigo': 'conflito', 'erro': str(exc), 'atual': exc.atual},
+                                      caso_do_pedido, operation, exc)
         except rascunhos.ConflitoRascunho as exc:
-            self._json(409, {'estado': 'erro', 'codigo': 'rascunho_conflito', 'erro': str(exc), 'atual': exc.atual})
+            self._erro_sem_protegidos(409, {'estado': 'erro', 'codigo': 'rascunho_conflito', 'erro': str(exc), 'atual': exc.atual},
+                                      caso_do_pedido, operation, exc)
         except acesso.Bloqueado as exc:  # too many wrong passwords, or wrong codes, on a sensitive operation
             avisar_bloqueio_do_fator(self.server.root, exc)
             self._json(429, {'estado': 'bloqueado', 'codigo': 'bloqueado', 'erro': str(exc)})
@@ -1197,7 +1211,21 @@ class Handler(RotasContas, RotasConversa, RotasGestao, RotasDownloads, RotasEsta
             # The damaged conversations of the case the person is deleting from, by id, for the screen to say which to open
             # (apagamento.ConversaIlegivel; only the dono reaches those routes). Ids only: no path, nor how each was told.
             quais = exc.conversas if isinstance(exc, apagamento.ConversaIlegivel) else None
-            self._json(400, {'estado': 'erro', 'erro': mensagem, **({'conversas': quais} if quais else {})}, exc)
+            self._erro_sem_protegidos(400, {'estado': 'erro', 'erro': mensagem, **({'conversas': quais} if quais else {})},
+                                      caso_do_pedido, operation, exc)
+
+    def _erro_sem_protegidos(self, status, corpo, caso, operation, exc):
+        """An error answer through the protected-source swap of the request's case, as every reading's answer (P56). The
+        Tranca's observation, proven by the Sonda (Leva 2, 18/12/2026): an error went out as the route wrote it, and with the
+        original of a protected document gone from the disk, preparar-pdfs (dono and repórter) and the inventory (leitor and
+        editor) answered «Arquivo ausente: casos/.../originais/D002_<stored name>.pdf». The swap puts the id where the stored
+        name was, and the label where the received one was. If the swap itself fails, the fixed sentence goes, which cites
+        no name; the server's log gets why, with its reference."""
+        try:
+            corpo = fonte_protegida.ocultar(self.server.root, caso, corpo)
+        except Exception as falha:  # noqa: BLE001 - never raise inside an error handler
+            corpo = {'estado': 'erro', 'erro': falha_interna(operation, falha)}
+        self._json(status, corpo, exc)
 
     def _recusado(self, recusa, principal, pagina=False):
         """Answer a refusal of the gate. The real reason goes to the audit log only (`acesso_negado`, with

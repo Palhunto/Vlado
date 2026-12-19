@@ -1071,10 +1071,18 @@ class Fluxo:
         # Only for rounds frozen with the 1.5.0 prompts or later (R3): a legacy round, resumed or not, goes without it.
         if conferencia_briefing.aplica(self.instrucoes):
             question = self.run / '00_pergunta_original.md'
+            import fonte_protegida  # here, not in the imports above: one line less to cross with the other branches
+            # The Tranca's note (Leva 2, 18/12/2026): each sentence or wording the refusal quotes goes through the case's
+            # protected-source swap before its cut, and the cut never splits a document's name, nor the label the swap puts
+            # in place of a protected one (conferencia_briefing._resumo).
+            caso = self.meta['caso']
+            trocar = fonte_protegida.Trocador(self.root, caso)
             checked = conferencia_briefing.conferir(
                 content, data, self.evidence_refs, question.read_text(encoding='utf-8') if question.is_file() else '',
                 payload.get('decisao_colegiada') if instrucoes_mesa.desde(self.instrucoes, (1, 4, 0)) else None,
-                idioma=self.idioma)  # the numbers as the question's language writes them
+                idioma=self.idioma,  # the numbers as the question's language writes them
+                trocar=trocar, nomes_dos_documentos=fonte_protegida.nomes_dos_documentos(self.root, caso)
+                + tuple(fonte_protegida.rotulo(i) for i in sorted(trocar.protegidos)))
             self.artifact('conferencia_briefing', json.dumps({'briefing_sha256': artifact['sha256'], **checked,
                                                               **({'idioma': lingua} if lingua else {})},
                                                              ensure_ascii=False, indent=2), 'json')
