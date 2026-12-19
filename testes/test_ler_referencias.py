@@ -21,7 +21,11 @@ import test_codex_integracao as fixture  # noqa: E402
 import test_imagem_revisao as imagens  # noqa: E402
 from travas_conversa import tirar_delimitadores  # noqa: E402
 
-REABRA_COM = re.compile(r'reabra com (\{[^\n]*\})\.$')
+REABRA_COM = re.compile(r'reabra com (\{[^{}\n]*\})\.')
+# A text reading is not cited (fluxo_codex.evidence): ler's refusal for one ends with the evidence's own sentence (the
+# Coruja, in advance on f12a8210: without it, ler, the refusal, texto, guardar and the delivery refused).
+TEXTO_NAO_SE_CITA = ('Para publicar evidência textual, busque e leia a passagem no índice; leitura direta sem índice fica '
+                     'pendente.')
 LEIA_COM = re.compile(r'leia com (\{[^\n]*\})\.$')
 DO_INDICE = ('Esta é a referência do índice (indice.referencia), não a da conversa; ler e as evidências usam a da conversa, a '
              'de referencias_por_evidencia: leia com {{"acao": "ler", "referencia": "{}"}}.')
@@ -86,12 +90,17 @@ class LerReferenciasTest(unittest.TestCase):
             with self.subTest(acao=reabrir['acao'], documento=reabrir['documento']):
                 texto, certo = self.chamar(acao='ler', referencia=lida['referencia'])
                 self.assertFalse(certo)
+                fim = f' {TEXTO_NAO_SE_CITA}' if reabrir['acao'] == 'texto' else ''
                 self.assertEqual(texto, f'Esta referência é de uma leitura de {reabrir["acao"]}, não de uma passagem do '
-                                        f'índice: reabra com {json.dumps(reabrir, ensure_ascii=False)}.')
+                                        f'índice: reabra com {json.dumps(reabrir, ensure_ascii=False)}.{fim}')
                 # The call it names reopens the same reading, with the same reference: the one the evidence cites.
                 self.assertEqual(self.tool(**json.loads(REABRA_COM.search(texto)[1]))[0]['referencia'], lida['referencia'])
                 # The arguments of the readings list in the generation's window.
                 self.assertIn(f'"reabrir": {json.dumps(reabrir, ensure_ascii=False)}', leituras_da_janela(self.ctx['references']))
+        # The text reading reopened is not cited: the evidence's refusal is the sentence that ends ler's.
+        with self.assertRaises(ValueError) as recusa:
+            self.ctx['pipeline'].evidence(self.evidencia(linhas['referencia']), 'E001')
+        self.assertEqual(str(recusa.exception), TEXTO_NAO_SE_CITA)
 
     def test_o_que_nao_e_leitura_desta_rodada_tem_a_recusa_de_antes(self):
         self.assertEqual(self.chamar(acao='ler', referencia='f' * 64), (FORA_DO_CONTEXTO, False))

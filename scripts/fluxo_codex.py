@@ -104,6 +104,10 @@ DA_EVIDENCIA_FORA_DO_MODELO = ('indice',)
 EVIDENCIA_SEM_LER = '{posicao} cita uma passagem desta rodada que não foi lida: leia com {ler} antes de citar.'
 EVIDENCIA_DESCONHECIDA = ('{posicao} traz referência não reconhecida nesta rodada: copie a referencia do resultado de ler '
                           '(numa evidência visual, do resultado de imagem).')
+# A direct text reading (acao=texto) is not cited. The evidence's refusal, and the end of ler's refusal for such a reading
+# (codex_apuracao.recusa_do_ler), so that the reading it reopens is not then cited.
+TEXTO_DIRETO_SEM_INDICE = ('Para publicar evidência textual, busque e leia a passagem no índice; leitura direta sem índice '
+                           'fica pendente.')
 
 
 def buscas_da_rodada(run) -> dict:
@@ -736,7 +740,7 @@ class Fluxo:
             **{k: texto(value.get(k), k) for k in ('atribuicao', 'contexto', 'limitacoes')}}
         if hit.get('direta'):
             if hit.get('modo_leitura') != 'imagem':
-                raise ValueError('Para publicar evidência textual, busque e leia a passagem no índice; leitura direta sem índice fica pendente.')
+                raise ValueError(TEXTO_DIRETO_SEM_INDICE)
             return {**common, 'modo': 'visual', 'fonte_textual': None, 'fonte_sha256': None, 'indice': None,
                     'trecho': value.get('trecho', ''), 'localizador': {'tipo': 'regiao',
                     'pagina_pdf': hit.get('pagina_pdf'), 'linha_inicio': None, 'linha_fim': None,

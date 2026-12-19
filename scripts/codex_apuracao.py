@@ -36,7 +36,8 @@ import mapa_paginas
 import nova_rodada
 import travas_conversa
 from nova_rodada import _criar_rodada, mapear_paginas, preparar_pasta_rodada
-from fluxo_codex import Fluxo, ETAPAS, BUSCAS_POR_NUMERO_DESDE, buscas_da_rodada, referencia_da_conversa
+from fluxo_codex import (Fluxo, ETAPAS, BUSCAS_POR_NUMERO_DESDE, TEXTO_DIRETO_SEM_INDICE, buscas_da_rodada,
+                         referencia_da_conversa)
 import instrucoes_mesa
 import lixeira
 import revisao_humana
@@ -629,8 +630,11 @@ def recusa_do_ler(references, passages, case, round_id, reference):
     lida = references.get(reference)
     reabrir = reabrir_da_leitura(lida) if isinstance(lida, dict) and lida.get('rodada') == round_id else None
     if reabrir and isinstance(reabrir.get('documento'), str) and reabrir['documento']:
-        return LER_LEITURA_DIRETA.format(modo=reabrir['acao'], reabrir=json.dumps(reabrir, ensure_ascii=False)
-                                         .translate(QUEBRAS_QUE_O_JSON_DEIXA))
+        recusa = LER_LEITURA_DIRETA.format(modo=reabrir['acao'], reabrir=json.dumps(reabrir, ensure_ascii=False)
+                                           .translate(QUEBRAS_QUE_O_JSON_DEIXA))
+        # A text reading is reopened, never cited (Fluxo.evidence): its sentence comes after the call. The Coruja, in
+        # advance on f12a8210, measured the loop without it: ler, this refusal, texto, guardar, the delivery refused.
+        return f'{recusa} {TEXTO_DIRETO_SEM_INDICE}' if reabrir['acao'] == 'texto' else recusa
     da_conversa = referencia_da_conversa(case, round_id, reference)
     if passages.get(da_conversa) == reference:
         return LER_REFERENCIA_DO_INDICE.format(ler=json.dumps({'acao': 'ler', 'referencia': da_conversa}))
