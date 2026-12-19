@@ -1875,6 +1875,71 @@ class CopiaDoProtegidoTest(unittest.TestCase):
             self.assertEqual(len(lidos) - antes, 2, 'o recibo escrito agora é lido a cada pergunta')
 
 
+    def _protegido_com_recibos_antigos(self):
+        """O relato marcado como fonte protegida e os recibos com data de um minuto atrás (fora da folga: a memória do hash vale)."""
+        import os
+        import time
+        import uuid
+        import origens
+        doc = next(d for d in ler_json(self.manifesto)['documentos'] if d.get('nome_recebido') == 'relato sintetico da fonte.txt')
+        origens.registrar(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x', 'documento_id': doc['id'],
+                                      'documento_sha256': doc['sha256'], 'tipo': 'fonte_protegida'}, {'id': 'conta-sintetica', 'nome': 'Pessoa'})
+        recibos = [self.root / r['arquivo'] for r in ler_json(self.manifesto)['registros_cadastro']]
+        antigo = time.time() - 60
+        for recibo in recibos:
+            os.utime(recibo, (antigo, antigo))
+        return recibos[-1]
+
+    def _memorias_limpas(self):
+        import fonte_protegida
+        for memoria in (fonte_protegida._NOMES_POR_RECIBO, getattr(fonte_protegida, '_HASH_POR_RECIBO', {})):
+            memoria.clear()
+            self.addCleanup(memoria.clear)
+
+    def test_recibo_em_zeros_com_a_mesma_identidade_e_os_nomes_frios_nenhum_nome_vai(self):
+        # B1 da Lince na b73f752d (P56, medido no Windows): o 2º recibo escrito em zeros no lugar, do mesmo tamanho, com o mtime de
+        # volta ao nanossegundo; a identidade fica igual e o hash guardado dizia que conferia. Com a memória dos nomes fria (ela
+        # esfria sozinha acima de 4.096 recibos), os zeros não davam nome nenhum e o nome da cópia do protegido ia. A base fecha.
+        import os
+        import comum
+        import fonte_protegida
+        self._memorias_limpas()
+        recibo = self._protegido_com_recibos_antigos()
+        titulo = 'Apuração do memorando zarcao copia.txt'
+        for _ in range(3):  # as memórias quentes, os nomes da cópia conhecidos
+            self.assertNotIn('zarcao', json.dumps(self.contexto(titulo), ensure_ascii=False).casefold())
+        bruto, antes = recibo.read_bytes(), os.stat(recibo)
+        with open(recibo, 'r+b') as arquivo:
+            arquivo.write(b'\0' * len(bruto))
+        os.utime(recibo, ns=(antes.st_atime_ns, antes.st_mtime_ns))
+        self.addCleanup(recibo.write_bytes, bruto)
+        if comum._identidade(os.stat(recibo)) != comum._identidade(antes):
+            self.skipTest('a escrita mudou a identidade do arquivo (o ctime, fora do Windows): o caso não se monta aqui')
+        fonte_protegida._NOMES_POR_RECIBO.clear()  # fria, como acima de 4.096 recibos
+        self.assertIsNone(self.contexto(titulo))
+        self.assertIsNone(self.contexto('Caso sintético'), 'nenhum nome, nem os livres')
+
+    def test_recibo_trocado_por_outro_legivel_e_devolvido_os_nomes_da_copia_seguem_fora(self):
+        # N1 da Lince na b73f752d (anterior ao ramo): o recibo trocado por outro JSON que se lê, sem a linha da cópia, e depois
+        # devolvido no mesmo processo. Os nomes do trocado ficavam guardados sob o hash do manifesto, a conferência do devolvido
+        # passava e o nome da cópia do protegido ia. Os nomes só ficam quando o recibo lido é o que o manifesto gravou.
+        import os
+        import time
+        self._memorias_limpas()
+        recibo = self._protegido_com_recibos_antigos()
+        bruto = recibo.read_bytes()
+        self.addCleanup(recibo.write_bytes, bruto)
+        titulo = 'Apuração do memorando zarcao copia.txt'
+        recibo.write_bytes(json.dumps({'arquivos': []}).encode('utf-8'))
+        self.assertIsNone(self.contexto(titulo), 'o recibo trocado não confere: nenhum nome')
+        recibo.write_bytes(bruto)
+        antigo = time.time() - 60
+        os.utime(recibo, (antigo, antigo))
+        for _ in range(2):
+            self.assertNotIn('zarcao', json.dumps(self.contexto(titulo), ensure_ascii=False).casefold())
+        self.assertEqual(self.contexto('Caso sintético')['nomes'], ['anexo publico.txt'], 'o recibo de volta: os nomes livres vão')
+
+
 class ContextoNaPerguntaTest(unittest.TestCase):
     """No caminho de verdade (codex_apuracao.perguntar, com o servidor simulado): a chamada ao classificador leva os nomes da apuração
     e, depois de o documento ser marcado como fonte protegida, não leva mais o nome dele."""

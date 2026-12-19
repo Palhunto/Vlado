@@ -295,6 +295,14 @@ def _nomes_de_um_recibo(root, registro) -> tuple:
             guardado = _NOMES_POR_RECIBO.get(chave)
         if guardado is not None:
             return guardado
+    # B1 and N1 of the Lince on b73f752d (her lines): when the names come from the disk, the hash kept for this receipt is
+    # forgotten and read again in the same question (a receipt in zeros with the same identity no longer passes on the kept
+    # hash), and the names are kept only when the receipt read is the one the manifest recorded (a receipt swapped for another
+    # readable JSON and put back no longer leaves the other's names under the right hash).
+    if digest is not None:
+        import os
+        with _HASH_TRAVA:
+            _HASH_POR_RECIBO.pop((os.fspath(root), registro['arquivo']), None)
     try:
         recibo = ler_json(dentro(root, registro['arquivo']))
     except (OSError, ValueError, KeyError, TypeError):
@@ -303,7 +311,11 @@ def _nomes_de_um_recibo(root, registro) -> tuple:
     nomes = tuple(sorted({(linha['nome_recebido'], linha['documento_id']) for linha in (linhas if isinstance(linhas, list) else [])
                           if isinstance(linha, dict) and isinstance(linha.get('documento_id'), str)
                           and isinstance(linha.get('nome_recebido'), str) and linha['nome_recebido']}))
-    if digest is not None:
+    try:
+        confere = digest is not None and _sha256_do_recibo(root, registro['arquivo']) == digest
+    except (OSError, ValueError, KeyError, TypeError):
+        confere = False
+    if confere:
         with _NOMES_TRAVA:
             if len(_NOMES_POR_RECIBO) >= _NOMES_LIMITE:
                 _NOMES_POR_RECIBO.clear()
