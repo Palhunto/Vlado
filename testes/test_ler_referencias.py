@@ -38,6 +38,9 @@ SEM_LER = ('{} cita uma passagem desta rodada que não foi lida: leia com {{"aca
 DESCONHECIDA = ('{} traz referência não reconhecida nesta rodada: copie a referencia do resultado de ler (numa evidência '
                 'visual, do resultado de imagem).')
 LER_ANTES = re.compile(r'leia com (\{[^\n]*\}) antes de citar\.$')
+# More than one in a delivery: one refusal with all of them (N2 of the Coruja on bba149e5, cost).
+CABECA = ('Referência não lida nesta rodada em {} evidências desta entrega; nada foi publicado. Faça o que cada linha diz e '
+          'chame guardar de novo com a entrega inteira, ainda neste turno: a etapa não acabou.')
 
 
 class LerReferenciasTest(unittest.TestCase):
@@ -260,6 +263,63 @@ class LerReferenciasTest(unittest.TestCase):
         self.guardar('revisao', revisao)
         self.wait_stage('sintese')
         self.assertEqual(self.ctx['pipeline'].evidence_refs, {'E001': paginas[2], 'E002': paginas[1]})
+
+    @staticmethod
+    def achados(*por_achado):
+        return {'texto': 'Geração inicial sintética.', 'achados': [{
+            'subquestao': 'Quais valores os quadros trazem?', 'redacao': f'O quadro sintético {n} traz um valor.',
+            'natureza': 'declaracao_documental', 'limitacoes': 'Documento sintético.', 'evidencias': evidencias}
+            for n, evidencias in enumerate(por_achado, 1)]}
+
+    def test_tres_nao_lidas_na_geracao_sao_uma_recusa_so_e_as_chamadas_dela_fecham_a_entrega(self):
+        # N2 of the Coruja on bba149e5 (cost): the refusal named one evidence, so three not read were three refused
+        # deliveries, each repeating the whole delivery. Now one refusal; what it says closes the next delivery.
+        paginas, dois = self.ate_a_geracao()
+        lida = self.evidencia(paginas[2], dois['trecho'].splitlines()[0])
+        trocada = paginas[2][:-1] + ('0' if paginas[2][-1] != '0' else '1')
+        texto, certo = self.entregar('geracao_inicial', self.achados([lida, self.evidencia(paginas[1])],
+                                                                     [self.evidencia(trocada), self.evidencia(paginas[1])]))
+        self.assertFalse(certo)
+        self.assertEqual(texto.splitlines(), [
+            CABECA.format(3), '- ' + SEM_LER.format('A evidência 2 do achado A001 (item 1 de achados)', paginas[1]),
+            '- ' + DESCONHECIDA.format('A evidência 1 do achado A002 (item 2 de achados)'),
+            '- ' + SEM_LER.format('A evidência 2 do achado A002 (item 2 de achados)', paginas[1])])
+        self.assertNotIn(trocada, texto)
+        # Each call it gives reads its passage; the unknown reference is dropped; the next delivery passes.
+        for linha in texto.splitlines()[1:]:
+            if LER_ANTES.search(linha):
+                um = self.tool(**json.loads(LER_ANTES.search(linha)[1]))[0]['passagem']
+                self.assertEqual(um['referencia'], paginas[1])
+        citada = self.evidencia(paginas[1], um['trecho'].splitlines()[0])
+        self.guardar('geracao_inicial', self.achados([lida, citada], [citada]))
+        self.wait_stage('revisao')
+        self.assertEqual(self.ctx['pipeline'].evidence_refs, {'E001': paginas[2], 'E002': paginas[1], 'E003': paginas[1]})
+
+    def test_nao_lidas_em_dois_itens_da_revisao_sao_uma_recusa_so(self):
+        paginas, dois = self.ate_a_geracao()
+        lida = self.evidencia(paginas[2], dois['trecho'].splitlines()[0])
+        self.guardar('geracao_inicial', self.achados([lida], [lida]))
+        self.wait_stage('revisao')
+        self.tool(acao='ler', referencia=paginas[2])  # both findings' source, reopened in this stage
+        trocada = paginas[2][:-1] + ('0' if paginas[2][-1] != '0' else '1')
+        item = {'suporte': 'sustentado', 'motivo': 'A passagem reaberta traz o valor.', 'limitacoes': 'Documento sintético.',
+                'acao': 'manter'}
+        revisao = {'texto': 'Revisão sintética pela mesma IA; sem aprovação humana.', 'revisoes': [
+            {**item, 'achado_id': 'A001', 'evidencias_adicionais': [self.evidencia(paginas[1])]},
+            {**item, 'achado_id': 'A002', 'evidencias_adicionais': [self.evidencia(trocada), self.evidencia(paginas[1])]}]}
+        texto, certo = self.entregar('revisao', revisao)
+        self.assertEqual((texto.splitlines(), certo), ([
+            CABECA.format(3), '- ' + SEM_LER.format('A evidência adicional 1 da revisão de A001', paginas[1]),
+            '- ' + DESCONHECIDA.format('A evidência adicional 1 da revisão de A002'),
+            '- ' + SEM_LER.format('A evidência adicional 2 da revisão de A002', paginas[1])], False))
+        um = self.tool(**json.loads(LER_ANTES.search(texto.splitlines()[1])[1]))[0]['passagem']
+        citada = self.evidencia(paginas[1], um['trecho'].splitlines()[0])
+        for revisto in revisao['revisoes']:
+            revisto['evidencias_adicionais'] = [citada]
+        self.guardar('revisao', revisao)
+        self.wait_stage('sintese')
+        self.assertEqual(self.ctx['pipeline'].evidence_refs,
+                         {'E001': paginas[2], 'E002': paginas[2], 'E003': paginas[1], 'E004': paginas[1]})
 
     def test_na_retomada_a_recusa_da_evidencia_ainda_conhece_as_passagens_da_rodada(self):
         paginas, _ = self.ate_a_geracao()

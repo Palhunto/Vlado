@@ -104,6 +104,11 @@ DA_EVIDENCIA_FORA_DO_MODELO = ('indice',)
 EVIDENCIA_SEM_LER = '{posicao} cita uma passagem desta rodada que não foi lida: leia com {ler} antes de citar.'
 EVIDENCIA_DESCONHECIDA = ('{posicao} traz referência não reconhecida nesta rodada: copie a referencia do resultado de ler '
                           '(numa evidência visual, do resultado de imagem).')
+# More than one in a delivery: one refusal with all of them (Fluxo.sem_leitura), as the citations'.
+EVIDENCIAS_SEM_LEITURA = ('Referência não lida nesta rodada em {n} evidências desta entrega; nada foi publicado. Faça o '
+                          'que cada linha diz e chame guardar de novo com a entrega inteira, ainda neste turno: a etapa '
+                          'não acabou.')
+E_MAIS_SEM_LEITURA = 'E mais {resto} evidência(s) com referência não lida nesta rodada.'
 # A direct text reading (acao=texto) is not cited. The evidence's refusal, and the end of ler's refusal for such a reading
 # (codex_apuracao.recusa_do_ler), so that the reading it reopens is not then cited.
 TEXTO_DIRETO_SEM_INDICE = ('Para publicar evidência textual, busque e leia a passagem no índice; leitura direta sem índice '
@@ -723,17 +728,55 @@ class Fluxo:
         return {'etapa': stage, 'artefatos': [], 'ferramentas': ['consultar_acervo', 'scripts/fluxo_codex.py'],
                 'modelo_informado_ou_observado': self.meta.get('modelo')}
 
+    def recusa_da_referencia(self, reference, posicao):
+        """The refusal of an evidence whose referencia is not a reading of this round, or None when it is one. A
+        referencia that is a list or an object was refused with the TypeError of an unhashable key (R1 of the Coruja on
+        1c0b6b4b, the shape of each evidence): it is refused as any reference not read, with the fixed sentence."""
+        hit = self.references.get(reference) if isinstance(reference, str) else None
+        if hit and hit.get('rodada') == self.meta['rodada']:
+            return None
+        if isinstance(reference, str) and reference in self.passagens:  # the round's own reference, never another value
+            return EVIDENCIA_SEM_LER.format(posicao=posicao, ler=json.dumps({'acao': 'ler', 'referencia': reference}))
+        return EVIDENCIA_DESCONHECIDA.format(posicao=posicao)
+
+    def posicao(self, claim_id, numero):
+        """How a refusal names an evidence of this delivery: its position and the backend's id of its finding."""
+        if self.stage == 'geracao_inicial':
+            return f'A evidência {numero} do achado {claim_id} (item {int(claim_id[1:])} de achados)'
+        return f'A evidência adicional {numero} da revisão de {claim_id}'
+
+    def sem_leitura(self, por_achado):
+        """N2 of the Coruja on bba149e5 (cost): every evidence of the delivery whose referencia is not a reading of
+        this round goes in one refusal, as the citations' (_recusa_das_citacoes). The refusal named one evidence, so
+        three not read cost three refused deliveries, each repeating the whole delivery. One alone keeps its sentence.
+        ``por_achado``: (the backend's id of the finding, its list of evidences as it came); a list or an item of another
+        shape is left to attach, with its own refusal."""
+        recusas = []
+        for claim_id, evidences in por_achado:
+            for numero, value in enumerate(evidences if isinstance(evidences, list) else (), 1):
+                recusa = self.recusa_da_referencia(value.get('referencia'), self.posicao(claim_id, numero)) \
+                    if isinstance(value, dict) else None
+                if recusa:
+                    recusas.append(recusa)
+        if len(recusas) == 1:
+            raise ValueError(recusas[0])
+        if recusas:
+            for mostrar in range(len(recusas), 0, -1):
+                resto = len(recusas) - mostrar
+                mensagem = '\n'.join([EVIDENCIAS_SEM_LEITURA.format(n=len(recusas))]
+                                     + [f'- {r}' for r in recusas[:mostrar]]
+                                     + ([E_MAIS_SEM_LEITURA.format(resto=resto)] if resto else []))
+                if len(mensagem) <= LIMITE_DA_RECUSA:
+                    break
+            raise ValueError(mensagem)
+
     def evidence(self, value, identifier, posicao='A evidência'):
         """``posicao``: the evidence named in the refusal of a field that did not come (attach)."""
         reference = value.get('referencia')
-        # A referencia that is a list or an object was refused with the TypeError of an unhashable key (R1 of the Coruja
-        # on 1c0b6b4b, the shape of each evidence): it is refused as any reference not read, with the fixed sentence below.
-        hit = self.references.get(reference) if isinstance(reference, str) else None
-        if not hit or hit.get('rodada') != self.meta['rodada']:
-            if isinstance(reference, str) and reference in self.passagens:  # the round's own reference, never another value
-                raise ValueError(EVIDENCIA_SEM_LER.format(posicao=posicao,
-                                                          ler=json.dumps({'acao': 'ler', 'referencia': reference})))
-            raise ValueError(EVIDENCIA_DESCONHECIDA.format(posicao=posicao))
+        recusa = self.recusa_da_referencia(reference, posicao)
+        if recusa:
+            raise ValueError(recusa)
+        hit = self.references[reference]
         campos_que_faltam(value, posicao)
         common = {'id': identifier, 'documento_id': hit['documento_id'],
             'original': hit['original'], 'original_sha256': hit['original_sha256'],
@@ -776,9 +819,7 @@ class Fluxo:
             eid = f'E{len(data["evidencias"]) + 1:03}'
             self.origens[eid] = (f'{claim_id} (item {int(claim_id[1:])} de achados), evidência {numero}'
                                  if self.stage == 'geracao_inicial' else f'evidência adicional {numero} da revisão de {claim_id}')
-            evidence = self.evidence(value, eid, (f'A evidência {numero} do achado {claim_id} (item {int(claim_id[1:])} de '
-                                                  'achados)' if self.stage == 'geracao_inicial'
-                                                  else f'A evidência adicional {numero} da revisão de {claim_id}'))
+            evidence = self.evidence(value, eid, self.posicao(claim_id, numero))
             role = value.get('papel')
             if role not in ('suporte', 'contradicao', 'contexto'):
                 raise ValueError('Papel da evidência inválido.')
@@ -868,6 +909,8 @@ class Fluxo:
             'conferencias_humanas': [], 'verificacao_externa': {'estado': 'nao_realizada', 'relato': None,
                 'limitacao': 'Corpus fechado; sem verificação externa.'}, 'procedencia': [], 'artefatos': []}
         ref_map, self.origens = {}, {}
+        self.sem_leitura([(f'A{number:03}', value.get('evidencias')) for number, value in enumerate(candidates, 1)
+                          if isinstance(value, dict)])
         for number, value in enumerate(candidates, 1):
             aid = f'A{number:03}'
             if value.get('natureza') not in NATUREZAS:
@@ -919,6 +962,8 @@ class Fluxo:
         if (not isinstance(reviews, list) or len(reviews) != len(claims)
                 or {r.get('achado_id') for r in reviews} != set(claims)):
             raise ValueError('Inclua exatamente uma revisão para cada achado publicado.')
+        # Every achado_id is a published finding's from here: the refusal names the finding by the backend's id.
+        self.sem_leitura([(claims[item['achado_id']]['id'], item.get('evidencias_adicionais')) for item in reviews])
         data.update(revisao='r2_revisao', anterior={'revisao': self.data['revisao'],
                     'registros_sha256': self.receipt['manifesto']['registros_sha256']})
         extra, ids = [], {}
