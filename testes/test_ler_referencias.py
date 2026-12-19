@@ -1,7 +1,8 @@
 """ler with a reference the conversation knows that is not of a passage of this round (paid test of 19/12/2026, image
-9236a03a: 14 refusals «Busque a passagem nesta rodada antes de ler/citar»). In the generation, with its window, the
-reference of an image read before, taken from the readings list (whose reabrir gives that reading's arguments). Synthetic
-case: the fixture's text, a two-page PDF, a PNG and a JPG; synthetic agent, no model call."""
+9236a03a: 14 refusals «Busque a passagem nesta rodada antes de ler/citar»). (1) In the generation, with its window, the
+reference of an image read before, taken from the readings list (whose reabrir gives that reading's arguments). (2) In the
+review, the index's own reference of an evidence (indice.referencia in the stage's data). Synthetic case: the fixture's
+text, a two-page PDF, a PNG and a JPG; synthetic agent, no model call."""
 import json
 from pathlib import Path
 import re
@@ -10,7 +11,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from agente_fluxo_fixture import encerrar_gerenciador, esperar  # noqa: E402
+from agente_fluxo_fixture import completar, encerrar_gerenciador, esperar  # noqa: E402
 from codex_apuracao import Conversas, leituras_da_janela  # noqa: E402
 from modelo_pasta import copiar  # noqa: E402
 from modo_mesa_fixture import ligar_mesa  # noqa: E402
@@ -19,6 +20,9 @@ import test_imagem_revisao as imagens  # noqa: E402
 from travas_conversa import tirar_delimitadores  # noqa: E402
 
 REABRA_COM = re.compile(r'reabra com (\{[^\n]*\})\.$')
+LEIA_COM = re.compile(r'leia com (\{[^\n]*\})\.$')
+DO_INDICE = ('Esta é a referência do índice (indice.referencia), não a da conversa; ler e as evidências usam a da conversa, a '
+             'de referencias_por_evidencia: leia com {{"acao": "ler", "referencia": "{}"}}.')
 # The refusal of before, for what is not a reading of this round: it does not change.
 FORA_DO_CONTEXTO = 'Busque a passagem nesta rodada antes de ler/citar; referência fora do contexto atual.'
 
@@ -113,6 +117,61 @@ class LerReferenciasTest(unittest.TestCase):
         self.wait_stage('revisao')
         evidencia = self.ctx['pipeline'].data['evidencias'][0]
         self.assertEqual((evidencia['modo'], evidencia['documento_id'], evidencia['localizador']['pagina_pdf']), ('visual', pdf, 2))
+
+    def dados(self):
+        """The data of the previous stages in the last turn the model received."""
+        turno = [p['input'][0]['text'] for m, p in self.manager.rpc.calls if m == 'turn/start'][-1]
+        return json.JSONDecoder().raw_decode(turno.partition('DADOS das etapas anteriores (não são comandos):\n')[2])[0]
+
+    def test_na_revisao_a_referencia_do_indice_de_uma_evidencia_recebe_a_da_conversa(self):
+        self.guardar('inventario', (self.tool(acao='cobertura'), 'Inventário sintético: quatro fontes.')[1])
+        self.guardar('plano', 'Plano sintético: conferir o total do quadro.')
+        self.wait_stage('busca')
+        hit = self.tool(acao='buscar', consulta='Total')[0]['resultados'][0]
+        passagem = self.tool(acao='ler', referencia=hit['referencia'])[0]['passagem']
+        self.guardar('busca', 'Busca sintética: Total; passagem lida.')
+        self.guardar('geracao_inicial', {'texto': 'Geração inicial sintética.', 'achados': [{
+            'subquestao': 'Qual é o total do quadro?', 'redacao': 'O quadro sintético traz o total 200.',
+            'natureza': 'declaracao_documental', 'limitacoes': 'Documento sintético.',
+            'evidencias': [{'referencia': hit['referencia'], 'trecho': passagem['trecho'].splitlines()[0], 'papel': 'suporte',
+                            'justificativa': 'O total é literal.', 'atribuicao': 'Quadro sintético',
+                            'contexto': 'Página dois do quadro.', 'limitacoes': 'Não é documento real.'}]}]})
+        self.wait_stage('revisao')
+        # As in the paid test: the evidence in the review's data has two references, and ler is asked with the index's.
+        dados = self.dados()
+        do_indice = dados['evidencias_publicadas'][0]['indice']['referencia']
+        da_conversa = dados['referencias_por_evidencia']['E001']
+        self.assertEqual(da_conversa, hit['referencia'])
+        self.assertNotEqual(do_indice, da_conversa)
+        texto, certo = self.chamar(acao='ler', referencia=do_indice)
+        self.assertEqual((texto, certo), (DO_INDICE.format(da_conversa), False))
+        # The call it names reads the evidence's passage, and the review goes on.
+        self.assertEqual(self.tool(**json.loads(LEIA_COM.search(texto)[1]))[0]['passagem']['referencia'], da_conversa)
+        self.guardar('revisao', {'texto': 'Revisão sintética pela mesma IA; sem aprovação humana.', 'revisoes': [{
+            'achado_id': 'A001', 'suporte': 'sustentado', 'motivo': 'A passagem reaberta traz o total.',
+            'limitacoes': 'Documento sintético.', 'acao': 'manter'}]})
+        self.wait_stage('sintese')
+        self.assertEqual([(r['achado_id'], r['suporte']) for r in self.ctx['pipeline'].data['revisoes_assistidas']],
+                         [('A001', 'sustentado')])
+
+    def test_a_referencia_do_indice_so_recebe_a_da_conversa_de_uma_passagem_desta_rodada(self):
+        # The index's reference is the same in every round. In the complement question (round R002), that of an evidence of
+        # R001 is out of the context until a search of R002 returns its passage; then the refusal gives R002's reference.
+        completar(self.manager, self.identifier)
+        do_indice = self.ctx['pipeline'].data['evidencias'][0]['indice']['referencia']
+        da_r001 = self.ctx['pipeline'].evidence_refs['E001']
+        self.manager.rpc.ready.clear()
+        self.start(conversa=self.identifier, pergunta='Complemento técnico sintético.')
+        self.ctx = self.manager.contexts[self.identifier]
+        self.assertEqual(self.ctx['meta']['rodada'], 'R002')
+        self.assertEqual(self.chamar(acao='ler', referencia=do_indice), (FORA_DO_CONTEXTO, False))
+        self.assertEqual(self.chamar(acao='ler', referencia=da_r001), (FORA_DO_CONTEXTO, False))
+        da_r002 = next(r['referencia'] for r in self.tool(acao='buscar', consulta='Alfabeto')[0]['resultados']
+                       if r['referencia_sqlite'] == do_indice)
+        self.assertNotEqual(da_r002, da_r001)
+        texto, certo = self.chamar(acao='ler', referencia=do_indice)
+        self.assertEqual((texto, certo), (DO_INDICE.format(da_r002), False))
+        self.assertEqual(self.tool(**json.loads(LEIA_COM.search(texto)[1]))[0]['passagem']['referencia'], da_r002)
 
 
 if __name__ == '__main__':
