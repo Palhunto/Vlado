@@ -1,6 +1,8 @@
 """An evidence that does not bring a field of its format (paid test of 18/12/2026, image f6ac3ec7). The model sent
 {"documento_id","referencia","localizador","trecho","papel"}, was refused with «atribuicao: informe texto não vazio...» and
-took it for filled. Synthetic data only."""
+took it for filled. And one whose text field came empty (paid test of the leva 3, 19/12/2026, image 51ccd3b6): contexto ""
+in some fifteen evidences of several findings, refused with «contexto: informe texto não vazio, até 200000 caracteres.»,
+which the model took for the delivery's own texto, filled; the same delivery went seven times. Synthetic data only."""
 from pathlib import Path
 import sys
 import tempfile
@@ -16,6 +18,11 @@ SEM_LER = ('cita uma passagem desta rodada que não foi lida: leia com {"acao": 
            + '"} antes de citar.')
 DESCONHECIDA = ('traz referência não reconhecida nesta rodada: copie a referencia do resultado de ler (numa evidência '
                 'visual, do resultado de imagem).')
+ESCREVA = ('Escreva em cada campo nomeado o que o formato pede; se não houver o que dizer, escreva o porquê (por exemplo, no '
+           'campo contexto: «sem contexto adicional no documento»).')
+ESCREVA_COM_TRECHO = ESCREVA.replace('pede;', 'pede (no trecho, a cópia literal das linhas lidas);')
+CAMPOS_A_PREENCHER = ('Campos a preencher em {} evidências desta entrega; nada foi publicado. {} Depois chame guardar de '
+                      'novo com a entrega inteira, ainda neste turno: a etapa não acabou.')
 
 
 class CamposDaEvidenciaTest(unittest.TestCase):
@@ -44,6 +51,13 @@ class CamposDaEvidenciaTest(unittest.TestCase):
                 'justificativa': 'O total está no quadro.', 'atribuicao': 'Quadro sintético', 'contexto': 'Página três.',
                 'limitacoes': 'Documento sintético.', **campos}
 
+    @staticmethod
+    def visual(**campos):
+        """An evidence read on an image as the paid test of the leva 3 sent it: the region in descricao, contexto empty."""
+        return {'referencia': IMAGEM, 'descricao': 'Região sintética de totais.', 'papel': 'suporte',
+                'justificativa': 'A região traz o total.', 'atribuicao': 'Quadro sintético', 'contexto': '',
+                'limitacoes': 'Leitura visual.', **campos}
+
     def recusa(self, *evidencias, achado='A001'):
         with self.assertRaises(ValueError) as recusa:
             self.fluxo.attach({'evidencias': [], 'vinculos': []}, achado, 1, list(evidencias), {})
@@ -52,13 +66,14 @@ class CamposDaEvidenciaTest(unittest.TestCase):
     def test_a_evidencia_do_teste_pago_recebe_os_campos_que_nao_vieram(self):
         do_teste_pago = {'documento_id': 'D002', 'referencia': IMAGEM, 'trecho': 'Total: R$ 1.234,56', 'papel': 'suporte',
                          'localizador': {'tipo': 'imagem', 'pagina_pdf': 3, 'descricao': 'totais'}}
+        # What to write in them, as well: a text field left out for want of something to say came back empty.
         self.assertEqual(self.recusa(self.completa(), do_teste_pago),
                          'A evidência 2 do achado A001 (item 1 de achados) não traz os campos obrigatórios justificativa, '
-                         'atribuicao, contexto e limitacoes.')
+                         f'atribuicao, contexto e limitacoes. {ESCREVA}')
         self.fluxo.stage = 'revisao'
         self.assertEqual(self.recusa(do_teste_pago, achado='A003'),
                          'A evidência adicional 1 da revisão de A003 não traz os campos obrigatórios justificativa, '
-                         'atribuicao, contexto e limitacoes.')
+                         f'atribuicao, contexto e limitacoes. {ESCREVA}')
 
     def test_campo_nulo_falta_e_um_so_campo_e_dito_no_singular(self):
         sem = self.completa()
@@ -67,17 +82,34 @@ class CamposDaEvidenciaTest(unittest.TestCase):
                                            'papel.')
         self.assertEqual(self.recusa(self.completa(contexto=None, limitacoes=None)),
                          'A evidência 1 do achado A001 (item 1 de achados) não traz os campos obrigatórios contexto e '
-                         'limitacoes.')
+                         f'limitacoes. {ESCREVA}')
+        sem = self.completa()
+        del sem['trecho']  # a passage's evidence brings its trecho; one read on an image does not (descricao)
+        self.assertEqual(self.recusa(sem), 'A evidência 1 do achado A001 (item 1 de achados) não traz o campo obrigatório '
+                                           f'trecho. {ESCREVA_COM_TRECHO}')
 
-    def test_campo_que_veio_vazio_continua_com_a_sua_recusa(self):
-        for campo in ('atribuicao', 'contexto', 'limitacoes'):
-            for vazio in ('', '  ', 7):
-                with self.subTest(campo=campo, valor=vazio):
-                    self.assertEqual(self.recusa(self.completa(**{campo: vazio})),
-                                     f'{campo}: informe texto não vazio, até 200000 caracteres.')
-        self.assertEqual(self.recusa(self.completa(justificativa='')),
-                         'Justificativa: informe texto não vazio, até 200000 caracteres.')
+    def test_campo_que_veio_sem_texto_diz_a_evidencia_o_campo_e_o_que_escrever(self):
+        # The refusal of always named neither the evidence nor its finding, and said «texto»: the model took it for the
+        # delivery's own texto. Now the evidence, the field and what goes in it; never «texto», nor the value (P56).
+        longo = 'x' * 200001
+        for campo in ('trecho', 'justificativa', 'atribuicao', 'contexto', 'limitacoes'):
+            for valor, motivo in (('', 'está vazio'), (' \n', 'está vazio'), (7, 'não é uma string'),
+                                  (['Página três.'], 'não é uma string'), (longo, 'passa de 200000 caracteres')):
+                with self.subTest(campo=campo, valor=str(valor)[:12]):
+                    recusa = self.recusa(self.completa(**{campo: valor}))
+                    self.assertEqual(recusa, f'A evidência 1 do achado A001 (item 1 de achados): o campo {campo} {motivo}. '
+                                             + (ESCREVA_COM_TRECHO if campo == 'trecho' else ESCREVA))
+                    self.assertNotRegex(recusa, r'\btexto\b|informe|Página três|xxx')
         self.assertEqual(self.recusa(self.completa(papel='outro')), 'Papel da evidência inválido.')
+        # Each evidence once, with all its fields: the ones that did not come, then the ones without text.
+        mista = self.completa(trecho=' ', atribuicao=7, contexto='', justificativa=None)
+        sentenca = ('A evidência 2 do achado A001 (item 1 de achados) não traz o campo obrigatório justificativa; os campos '
+                    f'trecho e contexto estão vazios; o campo atribuicao não é uma string. {ESCREVA_COM_TRECHO}')
+        self.assertEqual(self.recusa(self.completa(), mista), sentenca)
+        self.assertEqual(self.geracao([self.completa(), mista]), sentenca)  # alone in a delivery: the same sentence
+        # One read on an image brings no trecho (its region is in descricao): the paid test's, with its context, passes.
+        [evidencia] = self.fluxo.attach({'evidencias': [], 'vinculos': []}, 'A001', 1, [self.visual(contexto='Quadro.')], {})
+        self.assertEqual((evidencia['modo'], evidencia['contexto']), ('visual', 'Quadro.'))
 
     def test_referencia_nao_lida_ainda_e_dita_primeiro_e_a_completa_passa(self):
         self.assertEqual(self.recusa({'referencia': 'f' * 64, 'papel': 'suporte'}),
@@ -143,6 +175,42 @@ class CamposDaEvidenciaTest(unittest.TestCase):
         self.assertEqual(recusa.splitlines(), [cabeca, f'- A evidência adicional 1 da revisão de A001 {SEM_LER}',
                                                f'- A evidência adicional 1 da revisão de A002 {DESCONHECIDA}',
                                                f'- A evidência adicional 2 da revisão de A002 {SEM_LER}'])
+
+    def test_a_forma_do_teste_pago_contexto_vazio_em_evidencias_de_varios_achados_e_uma_recusa_so(self):
+        # The leva 3's paid test (19/12/2026, image 51ccd3b6): contexto "" in evidences of several findings, most of them
+        # visual with descricao, some of a passage with trecho. Seven deliveries refused by the same sentence; now one
+        # refusal with every evidence, once, in the delivery's order, and what to write.
+        de_passagem = self.completa(contexto='')
+        recusa = self.geracao([self.visual(), self.visual(), de_passagem],
+                              [self.completa(), self.visual(contexto='Quadro de totais.')],
+                              [self.visual()] * 3 + [de_passagem])
+        self.assertEqual(recusa.splitlines(), [CAMPOS_A_PREENCHER.format(7, ESCREVA)] + [
+            f'- A evidência {n} do achado A00{a} (item {a} de achados): o campo contexto está vazio.'
+            for a, n in ((1, 1), (1, 2), (1, 3), (3, 1), (3, 2), (3, 3), (3, 4))])
+        # Never the delivery's texto, and only ids and the fields' names: no value the model sent (P56).
+        self.assertNotRegex(recusa, r'\btexto\b|informe')
+        for valor in ('Região sintética', 'Total sintético', 'O total está', 'A região traz', 'Quadro', 'Leitura visual',
+                      'Documento sintético', 'Página três'):
+            self.assertNotIn(valor, recusa)
+        # The review's new evidences, the same: each one by its item (every source reopened: nothing else to say).
+        recusa = str(self.excecao_ao_revisar([PASSAGEM, IMAGEM], [[self.visual()], [self.completa(), self.visual(
+            limitacoes=' ')]], achados=2))
+        self.assertEqual(recusa.splitlines(), [
+            CAMPOS_A_PREENCHER.format(2, ESCREVA), '- A evidência adicional 1 da revisão de A001: o campo contexto está vazio.',
+            '- A evidência adicional 2 da revisão de A002: os campos contexto e limitacoes estão vazios.'])
+
+    def test_a_referencia_nao_lida_vem_antes_dos_campos_e_muitas_evidencias_cabem_no_limite_da_recusa(self):
+        # A passage not read is read before its context is written: sem_leitura speaks first.
+        self.assertEqual(self.geracao([self.visual(), self.completa(referencia=NAO_LIDA, contexto='')]),
+                         f'A evidência 2 do achado A001 (item 1 de achados) {SEM_LER}')
+        texto = self.geracao([self.visual()] * 60)
+        linhas = texto.splitlines()
+        self.assertLessEqual(len(texto), 3800)  # registros_achados.LIMITE_DA_RECUSA, as the citations'
+        self.assertEqual(linhas[0], CAMPOS_A_PREENCHER.format(60, ESCREVA))
+        mostradas = len(linhas) - 2
+        self.assertEqual(linhas[-1], f'E mais {60 - mostradas} evidência(s) com campos a preencher.')
+        self.assertEqual(linhas[1:-1], [f'- A evidência {n} do achado A001 (item 1 de achados): o campo contexto está vazio.'
+                                        for n in range(1, mostradas + 1)])
 
     def test_uma_so_nao_lida_fica_com_a_sua_frase_e_muitas_cabem_no_limite_da_recusa(self):
         self.assertEqual(self.geracao([self.completa()], [self.completa(referencia='0' * 64)]),
