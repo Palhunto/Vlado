@@ -206,20 +206,32 @@ class CamposDaEvidenciaTest(unittest.TestCase):
         por_id = {f'E{n:03}': f'{n:064x}' for n in range(1, 62)}  # a reference of its own for each linked evidence
         varios = self.excecao_ao_revisar(adicionais=[[], [self.completa(referencia=IMAGEM)]], achados=60, refs=por_id)
         self.assertIn('E mais', str(varios))
+        todas = [por_id['E001'], por_id['E002'], por_id['E003'], IMAGEM] + [por_id[f'E{n:03}'] for n in range(4, 62)]
         with mock.patch.object(Fluxo, 'sem_reabrir', lambda *args: None):  # the check after attaching, alone
             depois_de_anexar = self.excecao_ao_revisar()
-        for forma, recusa, referencias in (
-                ('um achado', self.excecao_ao_revisar([PASSAGEM]), [IMAGEM]),
-                ('vários, os de «E mais» inclusive, e a evidência adicional', varios,
-                 [por_id['E001'], por_id['E002'], por_id['E003'], IMAGEM] + [por_id[f'E{n:03}'] for n in range(4, 62)]),
-                ('cada referência uma vez', self.excecao_ao_revisar(), [PASSAGEM, IMAGEM]),
-                ('a conferência depois de anexar', depois_de_anexar, [PASSAGEM])):
+        # (form, exception, referencias_da_conversa, referencias_da_entrega)
+        for forma, recusa, referencias, da_entrega in (
+                ('um achado', self.excecao_ao_revisar([PASSAGEM]), [IMAGEM], [PASSAGEM, IMAGEM]),
+                ('vários, os de «E mais» inclusive, e a evidência adicional', varios, todas, todas),
+                ('cada referência uma vez', self.excecao_ao_revisar(), [PASSAGEM, IMAGEM], [PASSAGEM, IMAGEM]),
+                ('a conferência depois de anexar', depois_de_anexar, [PASSAGEM], [PASSAGEM, IMAGEM])):
             with self.subTest(forma):
                 self.assertIs(type(recusa), RecusaDoReabrir)
                 self.assertIsInstance(recusa, ValueError)
-                self.assertEqual(recusa.referencias_da_conversa, referencias)
+                self.assertEqual((recusa.referencias_da_conversa, recusa.referencias_da_entrega), (referencias, da_entrega))
         self.assertEqual(str(depois_de_anexar), 'Reabra nesta etapa todas as fontes vinculadas a A001 antes de revisar. '
                                                 'Falta reabrir: E001 com {"acao": "ler", "referencia": "' + PASSAGEM + '"}.')
+
+    def test_a_fonte_aberta_na_recusa_do_reabrir_vai_nas_referencias_da_entrega(self):
+        # The Coruja's (2) on 57396d60, the Maestro's decision (19/12/2026): referencias_da_conversa has only what is
+        # missing at the refusal; a source of the same delivery open then was pruned while the model read the others
+        # again, and the refusal came back for it. A001's source and A002's new evidence are open; A001 is not named.
+        por_id = {f'E{n:03}': f'{n:064x}' for n in range(1, 5)}
+        recusa = self.excecao_ao_revisar([por_id['E001'], IMAGEM], [[], [self.completa(referencia=IMAGEM)]], refs=por_id)
+        self.assertEqual(recusa.referencias_da_conversa, [por_id['E002'], por_id['E003'], por_id['E004']])
+        self.assertEqual(recusa.referencias_da_entrega, [por_id['E001'], por_id['E002'], por_id['E003'], IMAGEM,
+                                                         por_id['E004']])
+        self.assertEqual([linha[:7] for linha in str(recusa).splitlines()[1:]], ['- A002:', '- A003:'])
 
     def test_muitos_achados_sem_reabrir_cabem_no_limite_da_recusa(self):
         texto = self.reabrir(achados=60)

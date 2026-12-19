@@ -342,20 +342,9 @@ class LerReferenciasTest(unittest.TestCase):
                 'acao': 'manter'}
         revisao = {'texto': 'Revisão sintética pela mesma IA; sem aprovação humana.',
                    'revisoes': [{**item, 'achado_id': f'A00{n}'} for n in (1, 2, 3)]}
-        # What leaves the pipeline is what codex_apuracao's handler gets (only RodadaAusente is caught on the way): the
-        # class and the conversation's references, which the poda-revisao keeps whole in the window of the turn.
-        saidas, submit = [], Fluxo.submit
-
-        def espiar(fluxo, *args, **kwargs):
-            try:
-                return submit(fluxo, *args, **kwargs)
-            except Exception as exc:
-                saidas.append(exc)
-                raise
-        with mock.patch.object(Fluxo, 'submit', espiar):
-            texto, certo = self.entregar('revisao', revisao)
-        self.assertEqual([(type(e), e.referencias_da_conversa) for e in saidas],
-                         [(RecusaDoReabrir, [paginas[2], paginas[1], imagem])])
+        texto, certo, saidas = self.entregar_espiando('revisao', revisao)
+        self.assertEqual([(type(e), e.referencias_da_conversa, e.referencias_da_entrega) for e in saidas],
+                         [(RecusaDoReabrir, [paginas[2], paginas[1], imagem], [paginas[2], paginas[1], imagem])])
         self.assertEqual((texto.splitlines(), certo), ([
             REABRA_EM.format(3), f'- A001: reabra E001 com {{"acao": "ler", "referencia": "{paginas[2]}"}}',
             f'- A002: reabra E002 com {{"acao": "ler", "referencia": "{paginas[1]}"}}',
@@ -365,6 +354,44 @@ class LerReferenciasTest(unittest.TestCase):
         self.guardar('revisao', revisao)
         self.wait_stage('sintese')
         self.assertEqual([r['achado_id'] for r in self.ctx['pipeline'].data['revisoes_assistidas']], ['A001', 'A002', 'A003'])
+
+    def entregar_espiando(self, etapa, entrega):
+        """entregar, and what left Fluxo.submit: what codex_apuracao's handler gets (only RodadaAusente is caught on the
+        way), the class and the lists the poda-revisao keeps whole in the window of the turn."""
+        saidas, submit = [], Fluxo.submit
+
+        def espiar(fluxo, *args, **kwargs):
+            try:
+                return submit(fluxo, *args, **kwargs)
+            except Exception as exc:
+                saidas.append(exc)
+                raise
+        with mock.patch.object(Fluxo, 'submit', espiar):
+            texto, certo = self.entregar(etapa, entrega)
+        return texto, certo, saidas
+
+    def test_a_fonte_reaberta_antes_da_recusa_do_reabrir_vai_nas_referencias_da_entrega(self):
+        # The Coruja's (2) on 57396d60, the Maestro's decision (19/12/2026): A001's source was open at the refusal, so
+        # referencias_da_conversa leaves it out; pruned while the model read A002's, the refusal came back for it.
+        # referencias_da_entrega has it.
+        paginas, dois = self.ate_a_geracao()
+        um = self.tool(acao='ler', referencia=paginas[1])[0]['passagem']
+        self.guardar('geracao_inicial', self.achados([self.evidencia(paginas[2], dois['trecho'].splitlines()[0])],
+                                                     [self.evidencia(paginas[1], um['trecho'].splitlines()[0])]))
+        self.wait_stage('revisao')
+        self.tool(acao='ler', referencia=paginas[2])  # A001's source, reopened before the first guardar of the review
+        item = {'suporte': 'sustentado', 'motivo': 'A fonte reaberta traz o valor.', 'limitacoes': 'Documento sintético.',
+                'acao': 'manter'}
+        revisao = {'texto': 'Revisão sintética pela mesma IA; sem aprovação humana.',
+                   'revisoes': [{**item, 'achado_id': f'A00{n}'} for n in (1, 2)]}
+        texto, certo, saidas = self.entregar_espiando('revisao', revisao)
+        self.assertEqual((texto, certo), ('Reabra nesta etapa todas as fontes vinculadas a A002 antes de revisar. Falta '
+                                          f'reabrir: E002 com {{"acao": "ler", "referencia": "{paginas[1]}"}}.', False))
+        self.assertEqual([(type(e), e.referencias_da_conversa, e.referencias_da_entrega) for e in saidas],
+                         [(RecusaDoReabrir, [paginas[1]], [paginas[2], paginas[1]])])
+        self.tool(acao='ler', referencia=paginas[1])
+        self.guardar('revisao', revisao)
+        self.wait_stage('sintese')
 
     def test_na_retomada_a_recusa_da_evidencia_ainda_conhece_as_passagens_da_rodada(self):
         paginas, _ = self.ate_a_geracao()

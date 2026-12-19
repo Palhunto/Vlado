@@ -413,15 +413,18 @@ CONTINUIDADE = ('CONTINUIDADE AUTORIZADA: esta rodada incorpora documentos novos
 
 class RecusaDoReabrir(ValueError):
     """The review's refusal for sources not reopened in the stage (REABRA, REABRA_EM): a ValueError, the same refusal to
-    the model. ``referencias_da_conversa``: the references it asks to reopen, as the conversation has them (the ones ler
-    and imagem take, the ones of Fluxo.reads), of linked sources and of the review's new evidences, in its order, each
-    once, those under «E mais» included. The poda-revisao keeps exactly those readings whole in the pruned window of the
-    turn, by the class and not by the sentence (the Maestro's decision of 19/12/2026, the Agulha's suggestion): a new
-    evidence read again could be pruned again, and the refusal came back."""
+    the model. The references go as the conversation has them (the ones ler and imagem take, the ones of Fluxo.reads),
+    each once. ``referencias_da_conversa``: the ones it asks to reopen, missing at the refusal, of linked sources and of
+    the review's new evidences, in its order, those under «E mais» included. ``referencias_da_entrega``: every one the
+    delivery depends on (Fluxo.fontes_da_entrega), open in the stage or not, in the delivery's order. The poda-revisao
+    keeps those of the delivery whole in the pruned window of the turn, by the class and not by the sentence (the
+    Maestro's decisions of 19/12/2026, the Agulha's suggestion and the Coruja's (2) on 57396d60): a source open at the
+    refusal was pruned while the model read the others again, and the refusal came back for it."""
 
-    def __init__(self, mensagem, referencias_da_conversa=()):
+    def __init__(self, mensagem, referencias_da_conversa=(), referencias_da_entrega=()):
         super().__init__(mensagem)
         self.referencias_da_conversa = list(referencias_da_conversa)
+        self.referencias_da_entrega = list(referencias_da_entrega)
 
 
 class Fluxo:
@@ -755,34 +758,42 @@ class Fluxo:
         hit = self.references.get(reference) if isinstance(reference, str) else None
         return bool(hit) and hit.get('rodada') == self.meta['rodada']
 
-    def sem_reabrir(self, data, ref_map, reviews, claims):
-        """Every finding of the review whose sources are not all reopened in this stage, in one refusal (REABRA): which
-        sources and the call that reopens each. The linked evidences go by their id; the new ones (evidencias_adicionais,
-        each a reading of this round after sem_leitura) by their position. The same set the check after attaching reads,
-        before anything is attached; ``reviews`` has one item for each published finding (``claims``)."""
-        faltam = []
+    def fontes_da_entrega(self, data, ref_map, reviews, claims):
+        """Every source the review depends on, open in the stage or not: [(the finding's id, [(the source's name, its
+        reference)])], one entry for each item (``reviews`` has one for each published finding, ``claims``). The linked
+        evidences of the finding's last version go by their id; the new ones (evidencias_adicionais, each a reading of
+        this round after sem_leitura) by their position. The set the check after attaching reads."""
+        fontes = []
         for item in reviews:
             claim = claims[item['achado_id']]
             version = claim['versoes'][-1]['versao']
             eids = sorted({v['evidencia_id'] for v in data['vinculos']
                            if v['achado_id'] == claim['id'] and v['versao'] == version})
-            fontes = [(eid, ref_map[eid]) for eid in eids if ref_map[eid] not in self.reads]
+            lista = [(eid, ref_map[eid]) for eid in eids]
             adicionais = item.get('evidencias_adicionais')
             for numero, value in enumerate(adicionais if isinstance(adicionais, list) else (), 1):
                 reference = value.get('referencia') if isinstance(value, dict) else None
-                if self.lida(reference) and reference not in self.reads:
-                    fontes.append((f'a evidência adicional {numero}', reference))
-            if fontes:
-                faltam.append((claim['id'], fontes))
-        if faltam:
-            raise self.recusa_de_reabrir(faltam)
+                if self.lida(reference):
+                    lista.append((f'a evidência adicional {numero}', reference))
+            fontes.append((claim['id'], lista))
+        return fontes
 
-    def recusa_de_reabrir(self, faltam):
+    def sem_reabrir(self, fontes):
+        """Every finding whose sources (``fontes``, of fontes_da_entrega) are not all reopened in this stage, in one
+        refusal (REABRA): which sources and the call that reopens each, before anything is attached."""
+        faltam = [(claim_id, [(nome, reference) for nome, reference in lista if reference not in self.reads])
+                  for claim_id, lista in fontes]
+        faltam = [(claim_id, lista) for claim_id, lista in faltam if lista]
+        if faltam:
+            raise self.recusa_de_reabrir(faltam, fontes)
+
+    def recusa_de_reabrir(self, faltam, fontes=()):
         """The RecusaDoReabrir to raise. ``faltam``: [(the finding's id, [(the source's name, its reference)])], the
-        references as the conversation has them. One finding keeps the sentence of always whole, and then its sources;
-        more, one line each under a heading, as the citations' and sem_leitura's, within LIMITE_DA_RECUSA. A source shared
-        by names goes once, with all of them; the exception has every reference, those under «E mais» included."""
-        def fontes(lista):
+        references as the conversation has them; ``fontes``: the delivery's, of fontes_da_entrega. One finding keeps the
+        sentence of always whole, and then its sources; more, one line each under a heading, as the citations' and
+        sem_leitura's, within LIMITE_DA_RECUSA. A source shared by names goes once, with all of them; the exception has
+        every reference, those under «E mais» included, and every one of the delivery (those missing among them)."""
+        def por_fonte(lista):
             por_referencia = {}
             for nome, reference in lista:
                 por_referencia.setdefault(reference, []).append(nome)
@@ -790,16 +801,18 @@ class Fluxo:
                 'acao': 'imagem' if self.references.get(reference, {}).get('modo_leitura') == 'imagem' else 'ler',
                 'referencia': reference}) for reference, nomes in por_referencia.items())
         referencias = dict.fromkeys(reference for _, lista in faltam for _, reference in lista)
+        entrega = dict.fromkeys([reference for _, lista in fontes for _, reference in lista] + list(referencias))
         if len(faltam) == 1:
-            return RecusaDoReabrir(REABRA.format(achado=faltam[0][0], fontes=fontes(faltam[0][1])), referencias)
-        linhas = [f'- {claim_id}: reabra {fontes(lista)}' for claim_id, lista in faltam]
+            return RecusaDoReabrir(REABRA.format(achado=faltam[0][0], fontes=por_fonte(faltam[0][1])), referencias,
+                                   entrega)
+        linhas = [f'- {claim_id}: reabra {por_fonte(lista)}' for claim_id, lista in faltam]
         for mostrar in range(len(linhas), 0, -1):
             resto = len(linhas) - mostrar
             mensagem = '\n'.join([REABRA_EM.format(n=len(linhas))] + linhas[:mostrar]
                                  + ([E_MAIS_REABRA.format(resto=resto)] if resto else []))
             if len(mensagem) <= LIMITE_DA_RECUSA:
                 break
-        return RecusaDoReabrir(mensagem, referencias)
+        return RecusaDoReabrir(mensagem, referencias, entrega)
 
     def recusa_da_referencia(self, reference, posicao):
         """The refusal of an evidence whose referencia is not a reading of this round, or None when it is one. A
@@ -1036,7 +1049,8 @@ class Fluxo:
             raise ValueError('Inclua exatamente uma revisão para cada achado publicado.')
         # Every achado_id is a published finding's from here: the refusal names the finding by the backend's id.
         self.sem_leitura([(claims[item['achado_id']]['id'], item.get('evidencias_adicionais')) for item in reviews])
-        self.sem_reabrir(data, ref_map, reviews, claims)
+        da_entrega = self.fontes_da_entrega(data, ref_map, reviews, claims)
+        self.sem_reabrir(da_entrega)
         data.update(revisao='r2_revisao', anterior={'revisao': self.data['revisao'],
                     'registros_sha256': self.receipt['manifesto']['registros_sha256']})
         extra, ids = [], {}
@@ -1055,7 +1069,7 @@ class Fluxo:
             eids = sorted({v['evidencia_id'] for v in links})
             if not {ref_map[eid] for eid in eids} <= self.reads:  # sem_reabrir said it before attaching; kept as the rule
                 raise self.recusa_de_reabrir([(claim['id'], [(eid, ref_map[eid]) for eid in eids
-                                                             if ref_map[eid] not in self.reads])])
+                                                             if ref_map[eid] not in self.reads])], da_entrega)
             recusa = campos_recusados((('suporte', item.get('suporte'), SUPORTES), ('acao', item.get('acao'), ACOES_REVISAO)))
             if recusa:  # as the correction's below: the finding, the field and the values, never the value received
                 raise ValueError(f'Revisão de {claim["id"]}: {recusa}.' + (
