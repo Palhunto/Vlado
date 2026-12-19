@@ -433,6 +433,28 @@ class RecusaDaSinteseNoFluxoTest(unittest.TestCase):
         self.terminal()
         self.assertEqual(self.ctx['meta']['estado'], 'concluido', self.ctx['meta'].get('situacao'))
 
+    def test_destino_que_nao_e_objeto_ou_sem_id_em_texto_e_recusado_pelo_item(self):
+        # As achados' (b0f96c09): an item of destinos that is not an object, or whose achado_id is not text, gave the
+        # model the text of an AttributeError or of a TypeError. Its items, every one at once; never the value (P56).
+        self.ate_a_sintese()
+        certa = fora.ForaDoBriefingTest.briefing(self)
+        a001, a002 = certa['destinos']
+        aceito, mensagem = self.pelo_modelo(json.dumps({**certa, 'destinos': ['A001 incluido', a002]}, ensure_ascii=False))
+        self.assertFalse(aceito)
+        self.assertIn('Item 1 de destinos: cada destino é um objeto com achado_id, destino e motivo.', mensagem)
+        aceito, mensagem = self.pelo_modelo(json.dumps({**certa, 'destinos': [{**a001, 'achado_id': ['A001']},
+                                                                              {**a002, 'achado_id': 7}]}))
+        self.assertFalse(aceito)
+        self.assertIn('Itens 1 e 2 de destinos: achado_id é o id de um achado deste conjunto, como A001.', mensagem)
+        aceito, mensagem = self.pelo_modelo(json.dumps({**certa, 'destinos': [a001, {**a002, 'achado_id': None}]}))
+        self.assertIn('Item 2 de destinos: achado_id é o id de um achado deste conjunto, como A001.', mensagem)
+        self.assertNotRegex(mensagem, r'attribute|unhashable|A001 incluido')
+        aceito, resposta = self.pelo_modelo(json.dumps(certa, ensure_ascii=False))
+        self.assertTrue(aceito, resposta)
+        self.end()
+        self.terminal()
+        self.assertEqual(self.ctx['meta']['estado'], 'concluido', self.ctx['meta'].get('situacao'))
+
     def falhas_registradas(self):
         pasta = self.ctx_atual()['run'] / 'saidas/achados/operacoes'
         recibos = [json.loads(p.read_text(encoding='utf-8')) for p in pasta.glob('*.json')] if pasta.is_dir() else []

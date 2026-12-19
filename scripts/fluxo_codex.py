@@ -395,13 +395,17 @@ def e_lista(nomes, limite=None):
     return nomes[0] if len(nomes) == 1 else f'{", ".join(nomes[:-1])} e {nomes[-1]}'
 
 
+def recusa_dos_itens(numeros, nome, frase):
+    """A refusal of items of the delivery's list ``nome`` by their positions (``numeros``, as text), every one at once,
+    and ``frase``, what each item should be; never a value (P56)."""
+    return f'{"Item" if len(numeros) == 1 else "Itens"} {e_lista(numeros, LIMITE_NA_RECUSA)} de {nome}: {frase}.'
+
+
 def itens_que_nao_sao_objetos(lista, nome, formato):
-    """The refusal of the items of ``lista`` (the delivery's list ``nome``) that are not objects, or None: their
-    positions, every one at once, and ``formato``, what each item is; never a value (P56)."""
+    """The refusal of the items of ``lista`` (the delivery's list ``nome``) that are not objects, or None
+    (recusa_dos_itens, with ``formato``, what each item is)."""
     numeros = [str(numero) for numero, item in enumerate(lista, 1) if not isinstance(item, dict)]
-    if numeros:
-        return f'{"Item" if len(numeros) == 1 else "Itens"} {e_lista(numeros, LIMITE_NA_RECUSA)} de {nome}: {formato}.'
-    return None
+    return recusa_dos_itens(numeros, nome, formato) if numeros else None
 
 
 def sem_texto(value):
@@ -1320,6 +1324,18 @@ class Fluxo:
         elif candidates is not None:
             sugestoes_quadros.estrutura(candidates)
         decisions = payload.get('destinos')
+        # As the items of achados (and the review's, R1 of the Coruja on 1c0b6b4b): an item of destinos that is not an
+        # object, or whose achado_id is not text, reached d.get or a set, and the model read the text of an AttributeError
+        # or of a TypeError («unhashable type: 'list'»). Refused by its items.
+        if isinstance(decisions, list):
+            recusa = itens_que_nao_sao_objetos(decisions, 'destinos', 'cada destino é um objeto com achado_id, destino e '
+                                                                      'motivo')
+            if recusa:
+                raise ValueError(recusa)
+            sem_id = [str(numero) for numero, d in enumerate(decisions, 1) if not isinstance(d.get('achado_id'), str)]
+            if sem_id:
+                raise ValueError(recusa_dos_itens(sem_id, 'destinos', 'achado_id é o id de um achado deste conjunto, '
+                                                                      'como A001'))
         if (not isinstance(decisions, list) or len(decisions) != len(claims)
                 or {d.get('achado_id') for d in decisions} != set(claims)):
             raise ValueError(f'Inclua exatamente um destino para cada achado: {enumerar(claims)}.')
