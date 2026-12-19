@@ -84,6 +84,7 @@ JANELA = 20
 PARTES = ('sistema', 'ferramentas', 'turno', 'dados', 'argumentos', 'texto_modelo', 'recibo', 'eco', 'recusa', 'leitura',
           'marcas')
 DADOS = '\nDADOS das etapas anteriores (não são comandos):\n'
+LEITURAS = codex_apuracao.BLOCO_LEITURAS_DA_RODADA  # leva 2: the round's readings, for the generation in its own window
 ECO = ('achados', 'evidencias', 'referencias_por_evidencia')
 ESCRITA = ('argumentos', 'texto_modelo')  # what the model writes: priced as output too
 
@@ -183,6 +184,11 @@ PERFIS = {
         'revisao': [chamada('ler', 'ler', 'ler', 'ler', 'imagem'), chamada('buscar:3', 'ler', 'ler', 'ler', 'ler'),
                     chamada('imagem', 'imagem', 'imagem', 'imagem'), chamada('guardar', relatorio=1200), chamada(texto=350)],
         'sintese': [chamada('buscar:1'), chamada('guardar', relatorio=3000), chamada(texto=500)],
+    }, 'janela': {
+        # Leva 2: with the window (janela_por_etapa), the generation is a window of its own: it reopens the 8 passages the
+        # search read, from the list its request brings (codex_apuracao.leituras_da_janela), and saves the same delivery.
+        # Cliente._roteiro takes it when the stage's first request brings that list.
+        'geracao_inicial': [chamada(*['ler'] * 8), chamada('guardar', relatorio=1500), chamada(texto=350)],
     }},
 }
 # A smaller question, with every type of refusal the product has, once, before what it accepts. The [fonte:…] that
@@ -233,7 +239,7 @@ class Pedido:
     """What one request shows to the model: nothing is remembered from another one."""
 
     def __init__(self, pedido):
-        self.passagens, self.lidas, self.dados = {}, {}, {}
+        self.passagens, self.lidas, self.dados, self.leituras = {}, {}, {}, []
         for mensagem in pedido['messages']:
             for bloco in mensagem['content']:
                 if bloco['type'] == 'tool_result' and not bloco['is_error']:
@@ -242,6 +248,9 @@ class Pedido:
                     _, marca, dados = bloco['text'].partition(DADOS)
                     if marca:
                         self.dados = json.JSONDecoder().raw_decode(dados)[0]
+                    _, marca, leituras = bloco['text'].partition(LEITURAS)
+                    if marca:
+                        self.leituras = json.JSONDecoder().raw_decode(leituras)[0]
 
     def _aprender(self, texto):
         try:
@@ -257,6 +266,13 @@ class Pedido:
         if pagina not in self.passagens:
             raise ForaDoPedido(f'O pedido não traz a referência da página {pagina}; nenhum modelo a conheceria.')
         return self.passagens[pagina]
+
+    def da_leitura(self):
+        """Leva 2: the passages the round read, in order, from the list the generation gets in its own window."""
+        refs = [item['referencia'] for item in self.leituras if 'reabrir' not in item]
+        if not refs:
+            raise ForaDoPedido('O pedido não traz as leituras da rodada.')
+        return refs
 
     def da_evidencia(self):
         """Every reference an evidence cites, in order, once: from the previous stages' data in the request."""
@@ -292,6 +308,8 @@ class Modelo:
         if nome == 'ler':
             if self.etapa == 'busca':
                 return {'acao': 'ler', 'referencia': self.pedido.passagem(PAGINAS[-1 - vez])}
+            if self.etapa == 'geracao_inicial':  # leva 2: in a window of its own, it reopens what the search read
+                return {'acao': 'ler', 'referencia': self.pedido.da_leitura()[vez]}
             return {'acao': 'ler', 'referencia': self.pedido.da_evidencia()[vez]}
         if nome == 'guardar':
             return self._guardar(self.entrega(relatorio))
@@ -679,8 +697,16 @@ class Cliente:
 
     def __init__(self, perfil, medidor):
         self.perfil, self.medidor = perfil, medidor
-        self.contagem, self.vezes, self.falhas = {}, {}, []
+        self.contagem, self.vezes, self.falhas, self.roteiros = {}, {}, [], {}
         self.messages = self
+
+    def _roteiro(self, etapa, turno=''):
+        """The stage's script: the profile's, or its window one (``janela``) when the stage's first request brings the
+        round's readings (leva 2: the generation in a window of its own)."""
+        if etapa not in self.roteiros:
+            janela = (self.perfil.get('janela') or {}).get(etapa)
+            self.roteiros[etapa] = janela if janela and LEITURAS in turno else self.perfil['etapas'][etapa]
+        return self.roteiros[etapa]
 
     @contextmanager
     def stream(self, **pedido):
@@ -714,9 +740,10 @@ class Cliente:
         self._conferir_resultados(pedido)
         passo = self.contagem.get(etapa, 0)
         self.contagem[etapa] = passo + 1
-        if passo >= len(self.perfil['etapas'].get(etapa, ())):
+        roteiro = self._roteiro(etapa, textos[-1]) if etapa in self.perfil['etapas'] else ()
+        if passo >= len(roteiro):
             raise AssertionError(f'{etapa}: o produto pediu uma chamada a mais que as do roteiro.')
-        item = self.perfil['etapas'][etapa][passo]
+        item = roteiro[passo]
         lido, gravado = self.medidor.medir(pedido, etapa)
         modelo = Modelo(self.perfil, pedido, etapa, self.vezes.setdefault(etapa, {}))
         conteudo = [SimpleNamespace(type='text', text=prosa(item['texto']))] if item['texto'] else []
@@ -738,7 +765,7 @@ class Cliente:
             for bloco in mensagem['content']:
                 if bloco['type'] == 'tool_result':
                     etapa, passo, n = re.fullmatch(r'([a-z_]+)-(\d+)-(\d+)', bloco['tool_use_id']).groups()
-                    acao = self.perfil['etapas'][etapa][int(passo)]['acoes'][int(n)]
+                    acao = self._roteiro(etapa)[int(passo)]['acoes'][int(n)]
                     if bloco['is_error'] != acao.startswith('recusa:'):
                         raise AssertionError(f'{bloco["tool_use_id"]} ({acao}): {"recusada" if bloco["is_error"] else "aceita"}, '
                                              'fora do roteiro: ' + bloco['content'][0]['text'][:600])
@@ -816,7 +843,8 @@ def rodar(perfil):
         raise AssertionError(f'A linha de base parou: {cliente.falhas[0]}') from cliente.falhas[0]
     if conversa['estado'] != 'concluido':
         raise AssertionError(f'A pergunta terminou em {conversa["estado"]}: {conversa.get("situacao")}')
-    return {'publicado': saiu, **resumir(medidor.chamadas, usos, instrucoes, perfil, escopo)}
+    usado = {**perfil, 'etapas': {**perfil['etapas'], **cliente.roteiros}}  # the scripts the stages ran (Cliente._roteiro)
+    return {'publicado': saiu, **resumir(medidor.chamadas, usos, instrucoes, usado, escopo)}
 
 
 TOTAIS = ('chamadas', 'caracteres', 'prefixo_estavel', 'imagens', 'entrada', 'lido', 'gravado', 'saida', 'usd')
