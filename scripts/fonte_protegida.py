@@ -210,65 +210,84 @@ def _nomes_dos_recibos(root, documentos, ids) -> set:
     return nomes
 
 
-def recibos_conferidos(root, manifesto) -> bool:
-    """Every cadastro receipt the manifest lists is there and is the one it recorded: the SHA-256 the manifest keeps for it, or, in a
-    record without one, a receipt that reads with its list of files. False when one is in zeros, cut, deleted or out of shape: the names
-    under which a protected document arrived again (``_nomes_dos_recibos``) are then not known, and whoever shows names fails closed
-    (R1 of the Lince on 1c27e79f)."""
-    from comum import sha256  # here, not in the imports above: one line less to cross with the other branches
+def nomes_dos_recibos_conferidos(root, manifesto, ids):
+    """``(nome, documento_id)`` of every line of the cadastro receipts whose document is in ``ids``, as ``_nomes_dos_recibos``, or None
+    when a receipt is not conferred: not there, not readable, out of shape, or with bytes whose SHA-256 is not the one the manifest
+    records for it (in a record without one: a receipt that does not read with its list of files). With None the names under which
+    a protected document arrived again are not known, and whoever shows names fails closed (R1 of the Lince on 1c27e79f).
+
+    One pass per receipt, and the verdict comes from the same bytes as the names (the Tranca's design, after the windows of two
+    threads on d1ebb99c and c3583cac): names in memory (kept under the SHA-256 the manifest records, only from bytes with that
+    hash) are used as they are, without touching the disk; otherwise the bytes are read once, and the hash and the names come from
+    them. No second reading is left for another question to contradict. With the names in memory a receipt damaged on the disk
+    does not close the question: the copy's names are known, and nothing goes."""
     registros = manifesto.get('registros_cadastro') if isinstance(manifesto, dict) else None
     if registros is None:
-        return True
+        return set()
     if not isinstance(registros, list):
-        return False
+        return None
+    nomes = set()
     for registro in registros:
-        if not isinstance(registro, dict) or not isinstance(registro.get('arquivo'), str):
-            return False
-        try:
-            caminho = dentro(root, registro['arquivo'])
-            if isinstance(registro.get('sha256'), str):
-                if sha256(caminho) != registro['sha256']:
-                    return False
-            elif not isinstance((ler_json(caminho) or {}).get('arquivos'), list):
-                return False
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            return False
-    return True
+        lidos, conferido = _um_recibo(root, registro)
+        if not conferido:
+            return None
+        nomes.update(par for par in lidos if par[1] in ids)
+    return nomes
 
 
 # R2 of the Coruja on 7fc72eb9: every answer of a case with a protected source read every receipt (~0.8 ms each, no cap on
 # batches). The names of a receipt are kept by the SHA-256 the manifest records for it: a receipt written again is another key.
+# Only names read from bytes with that SHA-256 are kept (N1 of the Lince on b73f752d: a receipt swapped for another readable JSON
+# and put back left the other's names under the right hash). N1 of the Lince on b0eae919 (1,002 receipts: 1.39 s a question) is
+# answered by this memory: a question whose names are all in it does not read any receipt.
 _NOMES_POR_RECIBO: dict = {}
 _NOMES_LIMITE = 4096
 _NOMES_TRAVA = threading.Lock()
 
 
-def _nomes_de_um_recibo(root, registro) -> tuple:
-    """``(nome, documento_id)`` of every line of one receipt of the cadastro; () when it does not read or is out of shape (N2 of the
-    Coruja on 7fc72eb9: a list that is not a list made every answer of the case fail)."""
+def _um_recibo(root, registro) -> tuple:
+    """``(nomes, conferido)`` of one receipt of the cadastro from one reading of its bytes (or from the memory): ``nomes`` are the
+    ``(nome, documento_id)`` of every line, () when it does not read or is out of shape (N2 of the Coruja on 7fc72eb9: a list that is
+    not a list made every answer of the case fail); ``conferido``, whether those bytes are the receipt the manifest recorded."""
+    import hashlib
+    import json
+    import comum
     if not isinstance(registro, dict) or not isinstance(registro.get('arquivo'), str):
-        return ()
+        return (), False
     digest = registro.get('sha256') if isinstance(registro.get('sha256'), str) else None
     chave = (str(root), registro['arquivo'], digest)
     if digest is not None:
         with _NOMES_TRAVA:
             guardado = _NOMES_POR_RECIBO.get(chave)
         if guardado is not None:
-            return guardado
+            return guardado, True
     try:
-        recibo = ler_json(dentro(root, registro['arquivo']))
+        bruto = comum._ler_bytes(dentro(root, registro['arquivo']))  # the one reading: names and verdict
     except (OSError, ValueError, KeyError, TypeError):
-        return ()  # not kept: a receipt that does not read now may read later
+        return (), False  # not kept: a receipt that does not read now may read later
+    try:
+        recibo = json.loads(bruto.decode('utf-8-sig'))  # as ler_json reads it
+    except ValueError:  # UnicodeDecodeError included: zeros and a cut receipt land here
+        recibo = None
     linhas = recibo.get('arquivos') if isinstance(recibo, dict) else None
     nomes = tuple(sorted({(linha['nome_recebido'], linha['documento_id']) for linha in (linhas if isinstance(linhas, list) else [])
                           if isinstance(linha, dict) and isinstance(linha.get('documento_id'), str)
                           and isinstance(linha.get('nome_recebido'), str) and linha['nome_recebido']}))
-    if digest is not None:
+    if digest is None:
+        return nomes, isinstance(linhas, list)
+    conferido = hashlib.sha256(bruto).hexdigest() == digest
+    if conferido:
         with _NOMES_TRAVA:
             if len(_NOMES_POR_RECIBO) >= _NOMES_LIMITE:
                 _NOMES_POR_RECIBO.clear()
             _NOMES_POR_RECIBO[chave] = nomes
-    return nomes
+    return nomes, conferido
+
+
+def _nomes_de_um_recibo(root, registro) -> tuple:
+    """``(nome, documento_id)`` of every line of one receipt of the cadastro, conferred or not (the replacement hides more, never
+    less); () when it does not read or is out of shape."""
+    return _um_recibo(root, registro)[0]
 
 
 def _pares(root, case, ids) -> list[tuple[str, str]]:
