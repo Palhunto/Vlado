@@ -176,6 +176,41 @@ class ImagemNaRevisaoTest(unittest.TestCase):
         [evidencia] = self.ctx['pipeline'].data['evidencias']
         self.assertEqual((evidencia['modo'], evidencia['localizador']['pagina_pdf']), ('visual', None))
 
+    def test_pagina_reaberta_so_pela_referencia_continua_alcancada_na_fidelidade(self):
+        # F1 of the Coruja on 1b6d929b: the fidelity took the page of an image reading from the call's arguments. Reopened
+        # with only its reference, the reading's new record (same reference) took the place of the first, without pagina,
+        # and the page left the corpus coverage (nunca_alcancadas [] became [[1, 1]]).
+        import fidelidade
+        lida = self.tool(acao='imagem', documento=self.docs['.pdf'], pagina=2)[0]
+        self.assertEqual(fidelidade.ferramentas_da_rodada(self.ctx['run'])['lidas'][lida['referencia']]['pagina_pdf'], 2)
+        self.tool(acao='imagem', referencia=lida['referencia'])
+        lidas = fidelidade.ferramentas_da_rodada(self.ctx['run'])['lidas']
+        self.assertEqual((lidas[lida['referencia']]['acao'], lidas[lida['referencia']]['pagina_pdf']), ('imagem', 2))
+
+    def test_imagem_avulsa_lida_com_pagina_fica_sem_pagina_na_fidelidade(self):
+        import fidelidade
+        foto = self.tool(acao='imagem', documento=self.docs['.jpg'], pagina=3)[0]
+        self.assertIsNone(fidelidade.ferramentas_da_rodada(self.ctx['run'])['lidas'][foto['referencia']]['pagina_pdf'])
+
+    def test_registro_grande_de_imagem_tambem_traz_a_pagina(self):
+        # The short path of the records over REGISTRO_GRANDE reads only the result's keys in _DO_RESULTADO: the page,
+        # now from the localizador, needs it there. No imagem record reaches that size today (arguments cut at 8000).
+        import fidelidade
+        from comum import escrever_json
+        lida = self.tool(acao='imagem', documento=self.docs['.pdf'], pagina=2)[0]
+        caminho = sorted((self.ctx['run'] / 'saidas').glob('codex_ferramenta_*.json'))[-1]
+        registro = json.loads(caminho.read_text(encoding='utf-8'))
+        registro['resultado']['aviso'] += ' ' + 'x' * fidelidade.REGISTRO_GRANDE
+        caminho.unlink()
+        escrever_json(caminho, registro)
+        self.assertGreater(caminho.stat().st_size, fidelidade.REGISTRO_GRANDE)
+        self.assertEqual(fidelidade.ferramentas_da_rodada(self.ctx['run'])['lidas'][lida['referencia']]['pagina_pdf'], 2)
+        # Without pagina in the arguments, as the reopening by reference writes it.
+        del registro['argumentos']['pagina']
+        caminho.unlink()
+        escrever_json(caminho, registro)
+        self.assertEqual(fidelidade.ferramentas_da_rodada(self.ctx['run'])['lidas'][lida['referencia']]['pagina_pdf'], 2)
+
 
 if __name__ == '__main__':
     unittest.main()
