@@ -62,6 +62,7 @@ def recusa_para_a_conversa(exc, caso, rodada):
         texto = texto.replace(nativa, referencia_da_conversa(caso, rodada, nativa))
     return texto
 NATUREZAS = ('declaracao_documental', 'alegacao_atribuida', 'inferencia', 'pendencia')
+PAPEIS_DA_EVIDENCIA = ('suporte', 'contradicao', 'contexto')
 SUPORTES = ('sustentado', 'parcial', 'nao_sustentado', 'ilegivel')
 ACOES_REVISAO = ('manter', 'corrigir', 'retirar', 'pendencia')
 # R2 of the Coruja on 1c0b6b4b: evidence put inside correcao was accepted and dropped without a word (neither published
@@ -385,6 +386,9 @@ EXEMPLO = ' (por exemplo, no campo contexto: «sem contexto adicional no documen
 CAMPOS_A_PREENCHER = ('Campos a preencher em {n} pontos desta entrega; nada foi publicado. {escreva} Depois chame '
                       'guardar de novo com a entrega inteira, ainda neste turno: a etapa não acabou.')
 E_MAIS_CAMPOS = 'E mais {resto} ponto(s) com campos a preencher.'
+PAPEL_FORA_DA_LISTA = ('Papel fora da lista em {n} evidências desta entrega; nada foi publicado. {use}. Depois chame '
+                       'guardar de novo com a entrega inteira, ainda neste turno: a etapa não acabou.')
+E_MAIS_PAPEL = 'E mais {resto} evidência(s) com papel fora da lista.'
 
 
 def e_lista(nomes, limite=None):
@@ -515,6 +519,17 @@ def recusa_cortada(cabeca, linhas, e_mais):
         mostrar -= 1
     resto = len(linhas) - mostrar
     return '\n'.join([cabeca] + linhas[:mostrar] + ([e_mais.format(resto=resto)] if resto else []))
+
+
+def recusa_do_papel(posicoes):
+    """The refusal of the evidences whose papel came out of the list (``posicoes``, as Fluxo.posicao names them): where,
+    and the values (campos_recusados: never the value received). One alone in a sentence, as natureza's; more, one line
+    each under a heading, within LIMITE_DA_RECUSA."""
+    use = campos_recusados((('papel', None, PAPEIS_DA_EVIDENCIA),))  # None: any value out of the list
+    if len(posicoes) == 1:
+        return f'{posicoes[0]}: {use}.'
+    return recusa_cortada(PAPEL_FORA_DA_LISTA.format(n=len(posicoes), use=use[0].upper() + use[1:]),
+                          [f'- {posicao}.' for posicao in posicoes], E_MAIS_PAPEL)
 
 
 def recusa_dos_campos_da_entrega(faltas):
@@ -994,6 +1009,18 @@ class Fluxo:
             raise ValueError(recusa_cortada(EVIDENCIAS_SEM_LEITURA.format(n=len(recusas)), [f'- {r}' for r in recusas],
                                             E_MAIS_SEM_LEITURA))
 
+    def papeis_fora_da_lista(self, por_achado):
+        """The Maestro's decision of 19/12/2026 (a note of the Agulha): «Papel da evidência inválido.» named neither the
+        evidence nor the values. Every evidence of the delivery whose papel came out of the list, at once, before anything
+        is attached (recusa_do_papel). ``por_achado``: as sem_leitura's. A papel that did not come is campos_vazios's; a
+        list or an item of another shape is left to attach, with its own refusal."""
+        fora = [self.posicao(claim_id, numero) for claim_id, evidences in por_achado
+                for numero, value in enumerate(evidences if isinstance(evidences, list) else (), 1)
+                if isinstance(value, dict) and value.get('papel') is not None
+                and value.get('papel') not in PAPEIS_DA_EVIDENCIA]
+        if fora:
+            raise ValueError(recusa_do_papel(fora))
+
     def campos_vazios(self, itens):
         """Every part of the delivery whose fields lack something (frase_dos_campos) goes in one refusal
         (recusa_dos_campos_da_entrega), in the delivery's order: an item (a finding, a review's item) and then its
@@ -1067,8 +1094,8 @@ class Fluxo:
                                  if self.stage == 'geracao_inicial' else f'evidência adicional {numero} da revisão de {claim_id}')
             evidence = self.evidence(value, eid, self.posicao(claim_id, numero))
             role = value.get('papel')
-            if role not in ('suporte', 'contradicao', 'contexto'):
-                raise ValueError('Papel da evidência inválido.')
+            if role not in PAPEIS_DA_EVIDENCIA:  # papeis_fora_da_lista said it before attaching; kept as the rule
+                raise ValueError(recusa_do_papel([self.posicao(claim_id, numero)]))
             data['evidencias'].append(evidence)
             data['vinculos'].append({'achado_id': claim_id, 'versao': version, 'evidencia_id': eid,
                                      'papel': role, 'justificativa': value['justificativa']})  # evidence() checked it
@@ -1166,6 +1193,7 @@ class Fluxo:
         fora_da_lista = [aid for aid, value in achados if value.get('natureza') not in NATUREZAS]
         if fora_da_lista:  # None stands for any value out of the list: the sentence is the same
             raise ValueError(f'{quais_achados(fora_da_lista)}: {campos_recusados((("natureza", None, NATUREZAS),))}.')
+        self.papeis_fora_da_lista([(aid, value.get('evidencias')) for aid, value in achados])
         for aid, value in achados:
             data['achados'].append({'id': aid, 'subquestao': value['subquestao'],  # campos_vazios checked the text
                 'versoes': [{'versao': 1, **{k: value[k] for k in ('redacao', 'natureza', 'limitacoes')}}]})
@@ -1225,6 +1253,7 @@ class Fluxo:
                           item.get('evidencias_adicionais')))
         self.sem_leitura([(claim_id, evidences) for _, claim_id, evidences in itens])
         self.campos_vazios(itens)
+        self.papeis_fora_da_lista([(claim_id, evidences) for _, claim_id, evidences in itens])  # also before reopening
         da_entrega = self.fontes_da_entrega(data, ref_map, reviews, claims)
         self.sem_reabrir(da_entrega)
         data.update(revisao='r2_revisao', anterior={'revisao': self.data['revisao'],

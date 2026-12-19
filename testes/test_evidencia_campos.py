@@ -53,6 +53,7 @@ def corte_de_antes(cabeca, linhas, e_mais):
             break
     return mensagem
 NATUREZA = 'em natureza, use declaracao_documental, alegacao_atribuida, inferencia ou pendencia.'
+PAPEL = 'em papel, use suporte, contradicao ou contexto.'
 
 
 class CamposDaEvidenciaTest(unittest.TestCase):
@@ -135,7 +136,8 @@ class CamposDaEvidenciaTest(unittest.TestCase):
                     self.assertEqual(recusa, f'A evidência 1 do achado A001 (item 1 de achados): o campo {campo} {motivo}. '
                                              + (com(escreva, NO_TRECHO) if campo == 'trecho' else escreva))
                     self.assertNotRegex(recusa, r'\btexto\b|informe|Página três|xxx')
-        self.assertEqual(self.recusa(self.completa(papel='outro')), 'Papel da evidência inválido.')
+        self.assertEqual(self.recusa(self.completa(papel='outro')),
+                         f'A evidência 1 do achado A001 (item 1 de achados): {PAPEL}')
         # Each evidence once, with all its fields: the ones that did not come, then the ones without text.
         mista = self.completa(trecho=' ', atribuicao=7, contexto='', justificativa=None)
         sentenca = ('A evidência 2 do achado A001 (item 1 de achados) não traz o campo obrigatório justificativa; os campos '
@@ -341,6 +343,27 @@ class CamposDaEvidenciaTest(unittest.TestCase):
         self.assertEqual(self.geracao_de([self.achado([self.completa()], natureza=7)] * 25),
                          'Os achados ' + ', '.join(f'A{n:03}' for n in range(1, 21)) + ' e mais 5 (itens '
                          + ', '.join(map(str, range(1, 21))) + f' e mais 5 de achados): {NATUREZA}')
+
+    def test_papel_fora_da_lista_diz_as_evidencias_e_os_valores(self):
+        # The Maestro's decision of 19/12/2026 (a note of the Agulha): «Papel da evidência inválido.» named neither the
+        # evidence nor the values. Every evidence at once, by its position, after the fields; never the value (P56).
+        self.assertEqual(self.geracao([self.completa(), self.completa(papel='fato')]),
+                         f'A evidência 2 do achado A001 (item 1 de achados): {PAPEL}')
+        recusa = self.geracao([self.completa(papel='outro')], [self.completa(), self.completa(papel=['suporte'])])
+        self.assertEqual(recusa.splitlines(), [
+            'Papel fora da lista em 2 evidências desta entrega; nada foi publicado. Em papel, use suporte, contradicao ou '
+            'contexto. Depois chame guardar de novo com a entrega inteira, ainda neste turno: a etapa não acabou.',
+            '- A evidência 1 do achado A001 (item 1 de achados).', '- A evidência 2 do achado A002 (item 2 de achados).'])
+        self.assertNotRegex(recusa, r'outro|\[')
+        # The fields first: a papel that did not come is a field to fill, and a field to fill speaks before.
+        self.assertTrue(self.geracao([self.completa(papel='outro', contexto='')]).startswith(
+            'A evidência 1 do achado A001 (item 1 de achados): o campo contexto está vazio.'))
+        linhas = self.geracao([self.completa(papel='outro')] * 200).splitlines()
+        self.assertEqual(linhas[-1], f'E mais {200 - (len(linhas) - 2)} evidência(s) com papel fora da lista.')
+        # In the review, a new evidence by its position, before the reopen's refusal (no source was reopened).
+        recusa = self.excecao_ao_revisar(adicionais=[[self.imagem()], [self.completa(papel='outro')]])
+        self.assertEqual(str(recusa), f'A evidência adicional 1 da revisão de A002: {PAPEL}')
+        self.assertNotIsInstance(recusa, RecusaDoReabrir)
 
     def test_achado_que_nao_e_objeto_e_recusado_pelo_item(self):
         # The Maestro's decision of 19/12/2026: an item of achados that is not an object gave the model the text of an
