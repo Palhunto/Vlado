@@ -357,28 +357,34 @@ def texto(value, label):
     return value
 
 
-DESCRICAO_VISUAL = ('Evidência visual exige descricao (texto não vazio, até 200000 caracteres): a descrição da região da '
-                    'imagem, no campo descricao da evidência ou em localizador.descricao.')
 # The fields every evidence brings, in the order of the format (MESA.md, formato:geracao_inicial; the review's
 # evidencias_adicionais use the same). One that does not come (absent or null) is refused apart from one that came empty:
 # an evidence with only documento_id, referencia, localizador, trecho and papel got «atribuicao: informe texto não vazio...»
 # and the model took it for filled (paid test of 18/12/2026, image f6ac3ec7).
 CAMPOS_DA_EVIDENCIA = ('papel', 'justificativa', 'atribuicao', 'contexto', 'limitacoes')
-# Its text fields, and trecho in an evidence read from a passage. One that came without text (sem_texto) is refused with
-# the evidence, the field and what to write in it, every evidence of the delivery in one refusal (Fluxo.campos_vazios).
-# The refusal of always, «contexto: informe texto não vazio, até 200000 caracteres.» (texto), named neither the evidence
-# nor the field as a field: the model took it for the delivery's own texto, which was filled, and sent the same delivery
-# seven times (paid test of the leva 3, 19/12/2026, image 51ccd3b6: contexto "" in some fifteen evidences, most of them
-# visual, with descricao). These refusals never say «texto».
-CAMPOS_DE_TEXTO_DA_EVIDENCIA = ('trecho', 'justificativa', 'atribuicao', 'contexto', 'limitacoes')
+# The text fields of a delivery: the evidence's (all of the above but papel, and trecho or descricao by the kind of its
+# reading), the finding's, the review item's, the correction's and the destination's. One that did not come or came
+# without text (sem_texto) is refused with where it is, the field and what to write in it, every one of the delivery in
+# one refusal (Fluxo.campos_vazios; in the synthesis, one part of its refusal). The refusal of always, «contexto: informe
+# texto não vazio, até 200000 caracteres.» (texto), named neither the evidence nor the field as a field: the model took it
+# for the delivery's own texto, which was filled, and sent the same delivery seven times (paid test of the leva 3,
+# 19/12/2026, image 51ccd3b6: contexto "" in some fifteen evidences, most of them visual, with descricao). These refusals
+# never say «texto»; texto() is left for the delivery itself. A field of a list of values (papel, natureza, suporte, acao,
+# destino) keeps its own refusal; papel that did not come is named here, as before.
+CAMPOS_DO_ACHADO = ('subquestao', 'redacao', 'limitacoes')
+CAMPOS_DA_REVISAO = ('motivo', 'limitacoes')
+CAMPOS_DA_CORRECAO = ('redacao', 'limitacoes', 'motivo')
 SEM_TEXTO = {'vazio': ('está vazio', 'estão vazios'), 'tipo': ('não é uma string', 'não são strings'),
              'longo': ('passa de 200000 caracteres', 'passam de 200000 caracteres')}
-ESCREVA = ('Escreva em cada campo nomeado o que o formato pede{trecho}; se não houver o que dizer, escreva o porquê '
-           '(por exemplo, no campo contexto: «sem contexto adicional no documento»).')
-NO_TRECHO = ' (no trecho, a cópia literal das linhas lidas)'
-EVIDENCIAS_SEM_CAMPOS = ('Campos a preencher em {n} evidências desta entrega; nada foi publicado. {escreva} Depois '
-                         'chame guardar de novo com a entrega inteira, ainda neste turno: a etapa não acabou.')
-E_MAIS_SEM_CAMPOS = 'E mais {resto} evidência(s) com campos a preencher.'
+ESCREVA = ('Escreva em cada campo nomeado o que o formato pede{proprios}; se não houver o que dizer, escreva o '
+           'porquê{exemplo}.')
+DO_CAMPO = {'trecho': 'no trecho, a cópia literal das linhas lidas',
+            'descricao': 'na descricao, a descrição da região da imagem, no campo descricao da evidência ou em '
+                         'localizador.descricao'}
+EXEMPLO = ' (por exemplo, no campo contexto: «sem contexto adicional no documento»)'
+CAMPOS_A_PREENCHER = ('Campos a preencher em {n} pontos desta entrega; nada foi publicado. {escreva} Depois chame '
+                      'guardar de novo com a entrega inteira, ainda neste turno: a etapa não acabou.')
+E_MAIS_CAMPOS = 'E mais {resto} ponto(s) com campos a preencher.'
 
 
 def e_lista(nomes):
@@ -395,17 +401,20 @@ def sem_texto(value):
     return 'longo' if len(value) > 200000 else None
 
 
-def campos_a_preencher(value, posicao, com_trecho):
-    """What an evidence's fields lack, as (a sentence that begins with ``posicao``, without its final period; the fields
-    it names), or None. The fields of CAMPOS_DA_EVIDENCIA, and trecho in an evidence read from a passage
-    (``com_trecho``), that did not come (absent or null), with the words of always; then the text ones that came without
-    text (sem_texto). Each field once; only the fields' names, never a value (P56)."""
-    campos = (('trecho',) if com_trecho else ()) + CAMPOS_DA_EVIDENCIA
-    faltam = [campo for campo in campos if value.get(campo) is None]
+def motivo_do_campo(value):
+    """'falta' for a field that did not come (absent or null); sem_texto for one that came."""
+    return 'falta' if value is None else sem_texto(value)
+
+
+def frase_dos_campos(posicao, motivos):
+    """What a part of the delivery lacks: (a sentence that begins with ``posicao``, without its final period; the fields
+    it names), or None. ``motivos``: each field, in the format's order, with 'falta', a key of SEM_TEXTO or None. The
+    ones that did not come first, with the words of always («não traz o campo obrigatório ...»), then the others by why,
+    each field once. Only the fields' names, never a value (P56)."""
+    faltam = [campo for campo, motivo in motivos if motivo == 'falta']
     por_motivo = {}
-    for campo in (c for c in campos if c in CAMPOS_DE_TEXTO_DA_EVIDENCIA and value.get(c) is not None):
-        motivo = sem_texto(value[campo])
-        if motivo:
+    for campo, motivo in motivos:
+        if motivo in SEM_TEXTO:
             por_motivo.setdefault(motivo, []).append(campo)
     partes = ([f'não traz {"o campo obrigatório" if len(faltam) == 1 else "os campos obrigatórios"} {e_lista(faltam)}']
               if faltam else [])
@@ -417,31 +426,83 @@ def campos_a_preencher(value, posicao, com_trecho):
     return posicao + (' ' if faltam else ': ') + '; '.join(partes), nomeados
 
 
+def descricao_visual(value):
+    """The region's description of an evidence read on an image, as (it, None), or (None, why it is refused: 'falta' or
+    a key of SEM_TEXTO). The evidence's own ``descricao``, where MESA.md puts it («descreva a região em descricao, no
+    lugar de trecho e linhas»), or, when that one is missing (absent, null, blank or not text), ``localizador.descricao``.
+    A saved evidence appears to the model in the DATA (evidencias_publicadas) with the description inside its
+    localizador, and a review copied that shape into evidencias_adicionais (paid test of 18/12/2026, image f6ac3ec7: the
+    same review refused four times by a sentence that did not name the field). With both, the evidence's own field is
+    the one kept, and one over the limit is not missing: the localizador's is not taken in its place. With neither, why
+    comes from the evidence's own field when it came, else from the localizador's."""
+    localizador = value.get('localizador')
+    lugares = (value.get('descricao'), localizador.get('descricao') if isinstance(localizador, dict) else None)
+    for descricao in lugares:
+        if isinstance(descricao, str) and descricao.strip():
+            return (None, 'longo') if len(descricao) > 200000 else (descricao, None)
+    return None, motivo_do_campo(next((descricao for descricao in lugares if descricao is not None), None))
+
+
+def modo_da_leitura(hit):
+    """What a reading asks of the evidence that cites it: 'indexada' (a passage read with ler: trecho), 'visual' (an
+    image: descricao) or None (a direct reading of text, refused with TEXTO_DIRETO_SEM_INDICE)."""
+    if not hit.get('direta'):
+        return 'indexada'
+    return 'visual' if hit.get('modo_leitura') == 'imagem' else None
+
+
+def campos_a_preencher(value, posicao, modo):
+    """What an evidence's fields lack (frase_dos_campos): trecho or descricao, by the kind of its reading (``modo``,
+    modo_da_leitura), papel when it did not come, and its text fields."""
+    proprio = ([('trecho', motivo_do_campo(value.get('trecho')))] if modo == 'indexada'
+               else [('descricao', descricao_visual(value)[1])] if modo == 'visual' else [])
+    return frase_dos_campos(posicao, proprio + [('papel', 'falta' if value.get('papel') is None else None)]
+                            + [(campo, motivo_do_campo(value.get(campo))) for campo in CAMPOS_DA_EVIDENCIA
+                               if campo != 'papel'])
+
+
 def escreva(campos):
-    """What the refusal of ``campos`` (fields named by campos_a_preencher) says to write in them."""
-    return ESCREVA.format(trecho=NO_TRECHO if 'trecho' in campos else '')
+    """What the refusal of ``campos`` (the fields frase_dos_campos named) says to write in them: trecho's and descricao's
+    own, and the example of contexto when it is one of them."""
+    proprios = [frase for campo, frase in DO_CAMPO.items() if campo in campos]
+    return ESCREVA.format(proprios=f' ({"; ".join(proprios)})' if proprios else '',
+                          exemplo=EXEMPLO if 'contexto' in campos else '')
 
 
 def recusa_dos_campos(linha, campos):
-    """The refusal of one evidence's fields: campos_a_preencher's sentence and, unless it names only papel (a value of
-    a list), what to write. papel alone keeps the sentence of always."""
+    """The refusal of one part's fields: frase_dos_campos's sentence and, unless it names only papel (a value of a
+    list), what to write. papel alone keeps the sentence of always."""
     return f'{linha}.' + (f' {escreva(campos)}' if set(campos) - {'papel'} else '')
 
 
-def descricao_visual(value):
-    """The region's description of an evidence read on an image: the evidence's own ``descricao``, where MESA.md puts it
-    («descreva a região em descricao, no lugar de trecho e linhas»), or, when that one is missing (absent, null, blank or
-    not text), ``localizador.descricao``. A saved evidence appears to the model in the DATA (evidencias_publicadas) with
-    the description inside its localizador, and a review copied that shape into evidencias_adicionais (paid test of
-    18/12/2026, image f6ac3ec7: the same review refused four times by a sentence that did not name the field). With both,
-    the evidence's own field is the one kept. The refusal names the field and the two places."""
-    localizador = value.get('localizador')
-    for descricao in (value.get('descricao'), localizador.get('descricao') if isinstance(localizador, dict) else None):
-        if isinstance(descricao, str) and descricao.strip():
-            if len(descricao) > 200000:
-                raise ValueError(DESCRICAO_VISUAL)
-            return descricao
-    raise ValueError(DESCRICAO_VISUAL)
+def recusa_dos_campos_da_entrega(faltas):
+    """The refusal of every part of a delivery whose fields lack something (``faltas``: frase_dos_campos's, in the
+    delivery's order), or None: one alone keeps its sentence (recusa_dos_campos); more go under a heading, one line each,
+    as sem_leitura's, within LIMITE_DA_RECUSA, the rest counted."""
+    if len(faltas) == 1:
+        return recusa_dos_campos(*faltas[0])
+    if not faltas:
+        return None
+    cabeca = CAMPOS_A_PREENCHER.format(n=len(faltas), escreva=escreva([c for _, campos in faltas for c in campos]))
+    linhas = [f'- {linha}.' for linha, _ in faltas]
+    for mostrar in range(len(linhas), 0, -1):
+        resto = len(linhas) - mostrar
+        mensagem = '\n'.join([cabeca] + linhas[:mostrar] + ([E_MAIS_CAMPOS.format(resto=resto)] if resto else []))
+        if len(mensagem) <= LIMITE_DA_RECUSA:
+            break
+    return mensagem
+
+
+def falta_dos_campos(faltas):
+    """The same for the synthesis's destinations, as a part of its refusal (juntar): each sentence and what to write;
+    when the refusal does not fit, the part names fewer, the rest counted."""
+    campos = [c for _, nomes in faltas for c in nomes]
+
+    def escrever(mostrar):
+        resto = len(faltas) - mostrar
+        return ' '.join([f'{linha}.' for linha, _ in faltas[:mostrar]]
+                        + ([E_MAIS_CAMPOS.format(resto=resto)] if resto else []) + [escreva(campos)])
+    return Falta(escrever, len(faltas))
 
 
 def falta_sem_leitura(citacoes, etapa):
@@ -908,32 +969,24 @@ class Fluxo:
                     break
             raise ValueError(mensagem)
 
-    def campos_vazios(self, por_achado):
-        """Every evidence of the delivery with a field that did not come or came without text (campos_a_preencher) goes
-        in one refusal, as sem_leitura's, each evidence once with all its fields; one alone keeps its sentence, the one
-        attaching it gives. After sem_leitura: every reference here is a reading of this round, and its kind says
-        whether trecho is due. ``por_achado``: as sem_leitura's."""
+    def campos_vazios(self, itens):
+        """Every part of the delivery whose fields lack something (frase_dos_campos) goes in one refusal
+        (recusa_dos_campos_da_entrega), in the delivery's order: an item (a finding, a review's item) and then its
+        evidences, each once with all its fields. After sem_leitura: every reference here is a reading of this round, and
+        its kind says whether trecho or descricao is due. ``itens``: (the item's own frase_dos_campos, or None; the
+        backend's id of its finding; its list of evidences as it came)."""
         faltas = []
-        for claim_id, evidences in por_achado:
+        for do_item, claim_id, evidences in itens:
+            faltas += [do_item] if do_item else []
             for numero, value in enumerate(evidences if isinstance(evidences, list) else (), 1):
                 if isinstance(value, dict):
                     reference = value.get('referencia')
                     hit = self.references.get(reference, {}) if isinstance(reference, str) else {}
-                    falta = campos_a_preencher(value, self.posicao(claim_id, numero), not hit.get('direta'))
+                    falta = campos_a_preencher(value, self.posicao(claim_id, numero), modo_da_leitura(hit))
                     if falta:
                         faltas.append(falta)
-        if len(faltas) == 1:
-            raise ValueError(recusa_dos_campos(*faltas[0]))
-        if faltas:
-            nomeados = [campo for _, campos in faltas for campo in campos]
-            cabeca = EVIDENCIAS_SEM_CAMPOS.format(n=len(faltas), escreva=escreva(nomeados))
-            linhas = [f'- {linha}.' for linha, _ in faltas]
-            for mostrar in range(len(linhas), 0, -1):
-                resto = len(linhas) - mostrar
-                mensagem = '\n'.join([cabeca] + linhas[:mostrar]
-                                     + ([E_MAIS_SEM_CAMPOS.format(resto=resto)] if resto else []))
-                if len(mensagem) <= LIMITE_DA_RECUSA:
-                    break
+        mensagem = recusa_dos_campos_da_entrega(faltas)
+        if mensagem:
             raise ValueError(mensagem)
 
     def evidence(self, value, identifier, posicao='A evidência'):
@@ -943,7 +996,7 @@ class Fluxo:
         if recusa:
             raise ValueError(recusa)
         hit = self.references[reference]
-        falta = campos_a_preencher(value, posicao, not hit.get('direta'))
+        falta = campos_a_preencher(value, posicao, modo_da_leitura(hit))
         if falta:
             raise ValueError(recusa_dos_campos(*falta))
         common = {'id': identifier, 'documento_id': hit['documento_id'],
@@ -955,7 +1008,7 @@ class Fluxo:
             return {**common, 'modo': 'visual', 'fonte_textual': None, 'fonte_sha256': None, 'indice': None,
                     'trecho': value.get('trecho', ''), 'localizador': {'tipo': 'regiao',
                     'pagina_pdf': hit.get('pagina_pdf'), 'linha_inicio': None, 'linha_fim': None,
-                    'descricao': descricao_visual(value)}}
+                    'descricao': descricao_visual(value)[0]}}
         return {**common, 'modo': 'indexada', 'fonte_textual': hit['fonte_textual'],
             'fonte_sha256': hit['fonte_sha256'], 'trecho': value['trecho'],
             'indice': {'geracao': hit['geracao'], 'referencia': hit['referencia_sqlite'],
@@ -1077,16 +1130,17 @@ class Fluxo:
             'conferencias_humanas': [], 'verificacao_externa': {'estado': 'nao_realizada', 'relato': None,
                 'limitacao': 'Corpus fechado; sem verificação externa.'}, 'procedencia': [], 'artefatos': []}
         ref_map, self.origens = {}, {}
-        por_achado = [(f'A{number:03}', value.get('evidencias')) for number, value in enumerate(candidates, 1)
-                      if isinstance(value, dict)]
-        self.sem_leitura(por_achado)
-        self.campos_vazios(por_achado)
+        achados = [(f'A{number:03}', value) for number, value in enumerate(candidates, 1) if isinstance(value, dict)]
+        self.sem_leitura([(aid, value.get('evidencias')) for aid, value in achados])
+        self.campos_vazios([(frase_dos_campos(f'O achado {aid} (item {int(aid[1:])} de achados)',
+                                              [(campo, motivo_do_campo(value.get(campo))) for campo in CAMPOS_DO_ACHADO]),
+                             aid, value.get('evidencias')) for aid, value in achados])
         for number, value in enumerate(candidates, 1):
             aid = f'A{number:03}'
             if value.get('natureza') not in NATUREZAS:
                 raise ValueError('Natureza do achado inválida.')
-            data['achados'].append({'id': aid, 'subquestao': texto(value.get('subquestao'), 'Subquestão'),
-                'versoes': [{'versao': 1, **{k: texto(value.get(k), k) for k in ('redacao', 'natureza', 'limitacoes')}}]})
+            data['achados'].append({'id': aid, 'subquestao': value['subquestao'],  # campos_vazios checked the text
+                'versoes': [{'versao': 1, **{k: value[k] for k in ('redacao', 'natureza', 'limitacoes')}}]})
             self.attach(data, aid, 1, value.get('evidencias', []), ref_map)
         self.recortar_trechos(data)
         event = self.provenance('busca')
@@ -1133,9 +1187,16 @@ class Fluxo:
                 or {r.get('achado_id') for r in reviews} != set(claims)):
             raise ValueError('Inclua exatamente uma revisão para cada achado publicado.')
         # Every achado_id is a published finding's from here: the refusal names the finding by the backend's id.
-        por_achado = [(claims[item['achado_id']]['id'], item.get('evidencias_adicionais')) for item in reviews]
-        self.sem_leitura(por_achado)
-        self.campos_vazios(por_achado)
+        itens = []
+        for item in reviews:
+            claim_id, correcao = claims[item['achado_id']]['id'], item.get('correcao')
+            motivos = [(campo, motivo_do_campo(item.get(campo))) for campo in CAMPOS_DA_REVISAO]
+            if item.get('acao') == 'corrigir' and correcao and isinstance(correcao, dict):  # the one the loop takes
+                motivos += [(f'correcao.{campo}', motivo_do_campo(correcao.get(campo))) for campo in CAMPOS_DA_CORRECAO]
+            itens.append((frase_dos_campos(f'A revisão de {claim_id}', motivos), claim_id,
+                          item.get('evidencias_adicionais')))
+        self.sem_leitura([(claim_id, evidences) for _, claim_id, evidences in itens])
+        self.campos_vazios(itens)
         da_entrega = self.fontes_da_entrega(data, ref_map, reviews, claims)
         self.sem_reabrir(da_entrega)
         data.update(revisao='r2_revisao', anterior={'revisao': self.data['revisao'],
@@ -1171,7 +1232,7 @@ class Fluxo:
                                  'evidência com papel suporte, cujo trecho sustente a redação.'
                                  + contexto_nao_vale(claim['id'], links))
             base = {'achado_id': claim['id'], 'versao': version, 'fontes_reabertas': eids,
-                    **{k: texto(item.get(k), k) for k in ('suporte', 'motivo', 'limitacoes', 'acao')}}
+                    **{k: item[k] for k in ('suporte', 'motivo', 'limitacoes', 'acao')}}  # all checked above
             data['revisoes_assistidas'].append(base)
             correction = item.get('correcao')
             if bool(correction) != (item['acao'] == 'corrigir'):
@@ -1205,10 +1266,10 @@ class Fluxo:
                                      'nova redação.' + contexto_nao_vale(claim['id'], links, 'correcao.suporte'))
                 ids.setdefault(claim['id'], {})['versao'] = version + 1
                 claim['versoes'].append({'versao': version + 1,
-                    **{k: texto(correction.get(k), k) for k in ('redacao', 'natureza', 'limitacoes')}})
+                    **{k: correction[k] for k in ('redacao', 'natureza', 'limitacoes')}})
                 data['vinculos'].extend([{**v, 'versao': version + 1} for v in links])
                 data['revisoes_assistidas'].append({**base, 'versao': version + 1,
-                    'suporte': correction['suporte'], 'motivo': texto(correction.get('motivo'), 'Motivo da correção'),
+                    'suporte': correction['suporte'], 'motivo': correction['motivo'],
                     'limitacoes': correction['limitacoes'],
                     'acao': 'manter' if correction['suporte'] == 'sustentado' else 'pendencia'})
         if extra:
@@ -1246,6 +1307,10 @@ class Fluxo:
         citations, malformadas = comum.marcas_de_fonte(content)
         # From here on every refusal the model can correct is collected and sent at once: each one costs a call.
         faltas = []
+        sem_motivo = [falta for falta in (frase_dos_campos(f'O destino de {d["achado_id"]}', [
+            ('motivo', motivo_do_campo(d.get('motivo')))]) for d in decisions) if falta]
+        if sem_motivo:
+            faltas.append(falta_dos_campos(sem_motivo))
         # B1 of the Coruja on c0cab8ed: an invalid mark, in the briefing or elsewhere in the delivery (the camada e names it
         # by its start, "[fonte:..."), is never published as text; nothing of what the model wrote is echoed.
         if malformadas or any(c.startswith(comum.ABRE_FONTE) for c in fontes_desconhecidas):
@@ -1311,7 +1376,7 @@ class Fluxo:
                         if not supported.intersection(listed_citations):
                             sem_citacao_na_lista.append(com_suporte)
             data['destinos'].append({'achado_id': claim['id'], 'versao': version,
-                'destino': kind, 'motivo': texto(decision.get('motivo'), 'Motivo do destino'),
+                'destino': kind, 'motivo': decision.get('motivo'),  # a motivo without text is refused above
                 'briefing': artifact['arquivo'] if kind in COM_BRIEFING else None,
                 'revisao_suporte': support[0] if kind in COM_BRIEFING and support else None})
         secao = f'"{TITULOS_FORA_DO_BRIEFING[0]}"'
