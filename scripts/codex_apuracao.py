@@ -590,6 +590,10 @@ ETAPAS_COM_LEITURAS = ('geracao_inicial',)
 # Leva 2, (h): with poda_por_etapa frozen in the conversation (inferencia_api), the windows of these stages prune their old
 # results of buscar, ler and texto, each into a line that says how to have it again (toco_do_resultado).
 ETAPAS_COM_PODA = ('busca', 'revisao')
+# (A), the Maestro's decision of 19/12/2026 (after the Agulha's B1 and B2 on 6d7840be): the pruning's ceiling
+# (inferencia_api.TETO_DA_PODA) only in the search's window. In the review, a reading it took before the guardar brought the
+# reopen refusal and the same reading again; the review's size is the economy's (the data, the reading, the cache).
+ETAPAS_COM_TETO_DA_PODA = ('busca',)
 TOCO_DA_BUSCA = '[resultado retirado do contexto para limitar o tamanho: busque de novo se precisar da lista]'
 TOCO_DA_LEITURA = ('[resultado retirado do contexto para limitar o tamanho: referência {referencia}; antes de citá-la, '
                    'reabra com {reabrir}]')
@@ -2643,6 +2647,8 @@ class Conversas:
                     poda = ctx['meta']['contexto'].get('poda_por_etapa')
                     if poda and stage in ETAPAS_COM_PODA:  # leva 2, (h): the window prunes its old results
                         turno['poda'] = dict(poda)
+                        if stage in ETAPAS_COM_TETO_DA_PODA:  # (A): and the seen ones above the ceiling
+                            turno['teto_da_poda'] = True
                 niveis = (ctx['meta'].get('esforco_por_etapa') or {}).get(stage)
                 if isinstance(niveis, list) and len(niveis) == 2 and niveis[attempt - 1]:
                     turno['esforco'] = niveis[attempt - 1]  # front 2: the output_config.effort of this attempt
