@@ -59,6 +59,15 @@ MAX_IMAGENS_JANELA = 6
 # Front 3, «buscar enxuto»: the accepted range of trecho_da_busca, the characters of each search result's passage sent to
 # the model (codex_apuracao.trecho_curto).
 TRECHO_DA_BUSCA_MINIMO, TRECHO_DA_BUSCA_MAXIMO = 100, 2000
+# Leva 2, (h): the pruning of old results inside the windows of the busca and of the review (poda_por_etapa, only with the
+# window). The accepted ranges: the trigger, in tokens of the prompt about to go; the last calls whose results stay whole.
+PODA_GATILHO_MINIMO, PODA_GATILHO_MAXIMO = 10_000, 1_000_000
+PODA_MANTER_MAXIMO = 20
+LIMITE_TOCO = 500  # characters of the line that takes a pruned result's place (codex_apuracao.toco_do_resultado)
+PODA_SEM_JANELA = 'poda_por_etapa exige janela_por_etapa true (a poda só vale dentro das janelas da busca e da revisão).'
+# (3) of the Tranca on bfe01d82: the notice of the calls whose results the pruning took out of the window (``callIds``), sent
+# before the provider's next call. The backend stops counting a reading only they had as reopened in the stage (codex_apuracao).
+EVENTO_DA_PODA = 'item/pruned'
 VERSAO = 'api-1'
 HISTORICO = 'api_historico.json'
 
@@ -230,13 +239,16 @@ class Inferencia:
     janela_por_etapa: bool = False  # front 3, (a'): each group of stages sends the provider only its own turns
     trecho_da_busca: int | None = None  # front 3: the characters of each search result's passage that reach the model
     esforco_por_etapa: tuple = ()  # ((etapa, (tentativa 1, tentativa 2)), ...): output_config.effort; Anthropic only
+    poda_por_etapa: tuple = ()  # leva 2, (h): (gatilho, manter) for the windows of the busca and of the review; () today
 
 
 def contexto_da_inferencia(inferencia) -> dict:
     """Front 3: the context choices of configuracao.json that differ from today's, as the catalog gives them to a new
     conversation, which freezes them as it freezes the model; {} when there is none."""
+    poda = inferencia.poda_por_etapa
     return {k: v for k, v in (('janela_por_etapa', inferencia.janela_por_etapa),
-                              ('trecho_da_busca', inferencia.trecho_da_busca)) if v}
+                              ('trecho_da_busca', inferencia.trecho_da_busca),
+                              ('poda_por_etapa', {'gatilho': poda[0], 'manter': poda[1]} if poda else None)) if v}
 
 
 def modelos_por_etapa(valor, provedor) -> tuple:
@@ -274,6 +286,19 @@ def esforco_por_etapa(valor) -> tuple:
         if any(niveis):
             escolhidos.append((etapa, niveis))
     return tuple(escolhidos)
+
+
+def poda_por_etapa(valor) -> tuple:
+    """Leva 2, (h): ``{"gatilho": tokens, "manter": chamadas}`` -> (gatilho, manter); () for null or absent (today's
+    context). ValueError for anything else."""
+    if valor is None:
+        return ()
+    if (not isinstance(valor, dict) or set(valor) != {'gatilho', 'manter'}
+            or type(valor['gatilho']) is not int or not PODA_GATILHO_MINIMO <= valor['gatilho'] <= PODA_GATILHO_MAXIMO
+            or type(valor['manter']) is not int or not 1 <= valor['manter'] <= PODA_MANTER_MAXIMO):
+        raise ValueError(f'poda_por_etapa deve ser null ou {{"gatilho": tokens de {PODA_GATILHO_MINIMO} a '
+                         f'{PODA_GATILHO_MAXIMO}, "manter": chamadas de 1 a {PODA_MANTER_MAXIMO}}}.')
+    return (valor['gatilho'], valor['manter'])
 
 
 @dataclass(frozen=True)
@@ -359,9 +384,16 @@ def ler_inferencia(root: Path) -> Inferencia:
         raise ErroIA(f'{exc} Corrija configuracao.json.') from exc
     if esforco and not janela:
         raise ErroIA(ESFORCO_SEM_JANELA)
-    # With a provider other than Anthropic the choice has no effect: the Mesa may switch the provider, and the choice then
-    # stops no question.
-    return Inferencia(provedor, modelo.strip(), limite, por_etapa, janela, trecho, esforco if provedor == 'anthropic' else ())
+    try:  # leva 2, (h): only in configuracao.json too, and only with the window
+        poda = poda_por_etapa(config.get('poda_por_etapa'))
+    except ValueError as exc:
+        raise ErroIA(f'{exc} Corrija configuracao.json.') from exc
+    if poda and not janela:
+        raise ErroIA(PODA_SEM_JANELA)
+    # With a provider other than Anthropic the choice of effort has no effect: the Mesa may switch the provider, and
+    # the choice then stops no question.
+    return Inferencia(provedor, modelo.strip(), limite, por_etapa, janela, trecho,
+                      esforco_por_etapa=esforco if provedor == 'anthropic' else (), poda_por_etapa=poda)
 
 
 def resumo_inferencia(root: Path) -> dict:
@@ -462,6 +494,9 @@ class _Thread:
         self.ocioso.set()
         self.trabalhador = None  # the worker of the last turn (close() never waits for itself)
         self.janela = janela  # front 3, (a'): {'chave', 'inicio'}, where the turns sent to the provider start; None: all
+        self.poda_do_turno = None  # leva 2, (h): (gatilho, manter) when the turn running prunes its window
+        self.ultimo_prompt = None  # (h): the whole input of the last call with a known usage, and the characters it sent
+        self.caracteres_do_ultimo = None
 
     def definir_janela(self, chave):
         """Front 3, (a'): the window of the turn about to start, before its prompt joins the history. Another key (another
@@ -503,6 +538,15 @@ class _Thread:
         with comum.trava_de_fecho(self.arquivo):
             _atomico(self.arquivo, conteudo, classe=CORRENTE)
             comum.gravar_fecho(self.arquivo, conteudo)
+
+
+def _caracteres(thread, contexto=None):
+    """Leva 2, (h): the characters of what a call sends: instructions, tools and the window's messages. Images and
+    replayed reasoning are left out; the tokens per character of the last call take them in."""
+    contexto = thread.contexto() if contexto is None else contexto
+    return (len(thread.instrucoes or '') + len(json.dumps(thread.ferramentas, ensure_ascii=False))
+            + sum(len(m.get('texto') or '') + (len(json.dumps(m['chamadas'], ensure_ascii=False)) if m.get('chamadas') else 0)
+                  for m in contexto))
 
 
 def _com_chamadas_fechadas(mensagens):
@@ -750,6 +794,14 @@ class ServidorAPI:
         esforco = params.get('esforco')  # front 2: the effort of the stage's attempt, frozen in the conversation (Anthropic)
         if esforco is not None and (thread.provedor != 'anthropic' or esforco not in NIVEIS_DE_ESFORCO):
             raise ErroIA('Esforço da etapa inválido para esta conversa.')
+        poda = params.get('poda')  # leva 2, (h): the pruning of the turn's window, when the conversation froze one
+        if poda is not None:
+            try:
+                poda = poda_por_etapa(poda)
+            except ValueError:
+                poda = ()
+            if not poda or janela is None:
+                raise ErroIA('Poda de contexto do turno inválida.')
         with self.lock:
             if thread.turno is not None and not thread.cancelar.is_set():
                 raise ErroIA('Já há um turno em andamento nesta conversa.')
@@ -772,6 +824,7 @@ class ServidorAPI:
             thread.redacao = self._redacao(params)
             thread.modelo_do_turno = modelo
             thread.esforco_do_turno = esforco
+            thread.poda_do_turno = poda or None
             thread.ocioso.clear()
             thread.cancelar.clear()
             thread.definir_janela(janela)
@@ -849,6 +902,13 @@ class ServidorAPI:
                 return 'interrupted'
             item = f'{turno}-{passo}'
             modelo = thread.modelo_do_turno or thread.modelo
+            podados = self._podar_resultados(thread)
+            if podados:
+                log.info('Poda na janela %s: %d resultado(s) antigo(s) fora do contexto.', thread.janela['chave'][:200],
+                         len(podados))
+                # Before the call: what it answers (a review's guardar) is checked without the readings that left.
+                self._emitir(EVENTO_DA_PODA, thread, turnId=turno, callIds=podados)
+            caracteres = _caracteres(thread)
             # Only Anthropic takes it. N1 of the Agulha on e2df2378: the Mesa may switch the provider in the middle of a
             # question whose conversation froze an effort; the provider in use then goes without it, as ler_inferencia
             # leaves it out of any other provider, instead of failing the turn with the argument it does not know.
@@ -882,6 +942,9 @@ class ServidorAPI:
                 self._emitir('item/discarded', thread, turnId=turno, itemId=item)  # what of it streamed leaves the screen
                 teto = MAX_TOKENS_PADRAO  # the rest of the turn keeps it: one repetition per turn at most
                 continue
+            prompt = 0 if resposta.uso_parcial or resposta.uso_desconhecido else entrada_total_do_uso(resposta.uso)
+            if prompt:  # (h): what the next call's prompt is measured from
+                thread.ultimo_prompt, thread.caracteres_do_ultimo = prompt, caracteres
             chamadas = [dict(c) for c in resposta.chamadas]
             mensagem = {'papel': 'assistente', 'texto': resposta.texto}
             if chamadas:
@@ -973,8 +1036,12 @@ class ServidorAPI:
                 textos.append(item.get('text', ''))
             elif item.get('type') == 'inputImage' and (imagem := _imagem(item.get('imageUrl'))):
                 imagens.append(imagem)
-        return {'papel': 'ferramenta', 'id': chamada['id'], 'texto': '\n'.join(textos),
-                'erro': not result.get('success', False), 'imagens': imagens}, result.get('fecho') is True
+        mensagem = {'papel': 'ferramenta', 'id': chamada['id'], 'texto': '\n'.join(textos),
+                    'erro': not result.get('success', False), 'imagens': imagens}
+        toco = result.get('toco')  # leva 2, (h): the line that takes its place if its window is pruned; never with an image
+        if thread.poda_do_turno and isinstance(toco, str) and toco.strip() and not imagens and not mensagem['erro']:
+            mensagem['toco'] = toco[:LIMITE_TOCO]
+        return mensagem, result.get('fecho') is True
 
     @staticmethod
     def _podar_imagens(thread):
@@ -989,6 +1056,32 @@ class ServidorAPI:
             mensagem['imagens'] = []
             mensagem['texto'] = (mensagem.get('texto') or '') + \
                 '\n[imagem retirada do contexto para limitar o tamanho; releia a página se precisar dela]'
+
+    @staticmethod
+    def _podar_resultados(thread):
+        """Leva 2, (h): in the window of a turn that prunes (the busca's and the review's, codex_apuracao), when the prompt
+        about to go passes the trigger, every result asked more than ``manter`` calls ago that came with the line to take
+        its place (``toco``: buscar, ler and texto, never a result with an image, left to _podar_imagens) gives way to that
+        line, all of them at once. Nothing else is edited until the prompt passes the trigger again: the prefix stays the
+        same from one call to the next (the provider's cache), as with the images. The prompt about to go is the last call's,
+        grown by the characters added since, at that call's tokens per character. The results of the last ``manter``
+        calls stay whole, so a result the model has not seen yet, from the last call, never leaves. Returns the ids of the
+        calls whose results left (EVENTO_DA_PODA)."""
+        if not thread.poda_do_turno or thread.janela is None or not thread.ultimo_prompt or not thread.caracteres_do_ultimo:
+            return []
+        gatilho, manter = thread.poda_do_turno
+        contexto = thread.contexto()
+        if thread.ultimo_prompt * _caracteres(thread, contexto) / thread.caracteres_do_ultimo <= gatilho:
+            return []
+        respostas = [i for i, mensagem in enumerate(contexto) if mensagem.get('papel') == 'assistente']
+        if len(respostas) < manter:
+            return []
+        podados = []
+        for mensagem in contexto[:respostas[-manter]]:
+            if mensagem.get('papel') == 'ferramenta' and mensagem.get('toco') and not mensagem.get('imagens'):
+                mensagem['texto'] = mensagem.pop('toco')
+                podados.append(mensagem.get('id'))
+        return podados
 
     @staticmethod
     def _fechar_chamadas(thread):
