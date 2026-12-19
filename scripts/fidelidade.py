@@ -254,7 +254,8 @@ def _ler_revisao(run, caso, rodada, revisao):
 # medida não usa; interpretar centenas de registros assim custava a maior parte do tempo da medida.
 REGISTRO_GRANDE = 256 * 1024
 _DO_RESULTADO = {'buscar': ('consulta_recebida', 'resultados'), 'ler': ('passagem',),
-                 'texto': ('referencia', 'localizador', 'documento_id'), 'imagem': ('referencia', 'documento_id')}
+                 'texto': ('referencia', 'localizador', 'documento_id'),
+                 'imagem': ('referencia', 'localizador', 'documento_id')}
 
 
 def _registro_de_ferramenta(texto):
@@ -328,10 +329,15 @@ def ferramentas_da_rodada(run):
                     'acao': 'ler', 'documento_id': passagem.get('documento_id'),
                     'pagina_pdf': passagem.get('pagina_pdf'), 'referencia_sqlite': passagem.get('referencia_sqlite')}
         elif acao in ('texto', 'imagem') and isinstance(resultado.get('referencia'), str):
-            faixa = re.fullmatch(r'linhas ([0-9]+)-([0-9]+)', str(resultado.get('localizador') or ''))
+            # A página que a ferramenta abriu, do localizador do resultado («página física PDF N»), não do argumento (F1
+            # da Coruja na 1b6d929b): a imagem reaberta só com a referência de uma leitura não traz pagina, e o registro
+            # dela, com a mesma referência, toma o lugar do primeiro; pelo argumento, a página saía da cobertura.
+            localizador = str(resultado.get('localizador') or '')
+            faixa = re.fullmatch(r'linhas ([0-9]+)-([0-9]+)', localizador)
+            pagina = re.fullmatch(r'página física PDF ([0-9]+)', localizador)
             info['lidas'][resultado['referencia']] = {
                 'acao': acao, 'documento_id': resultado.get('documento_id'),
-                'pagina_pdf': argumentos.get('pagina') if acao == 'imagem' else None, 'referencia_sqlite': None,
+                'pagina_pdf': int(pagina[1]) if acao == 'imagem' and pagina else None, 'referencia_sqlite': None,
                 'linhas': [int(faixa[1]), int(faixa[2])] if acao == 'texto' and faixa else None}
     info['sha256'] = resumo.hexdigest()
     return info

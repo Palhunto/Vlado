@@ -443,6 +443,38 @@ TECNICOS_DA_CONSULTA = ('indice_id', 'banco_sha256', 'arquivo_log', 'executada_e
 # model asked again for lines 41 on with them (paid round of 18/12). The contract stays (no refusal); the result says it.
 AVISO_LER_SEM_INTERVALO = ('ler devolve a passagem inteira; inicio/limite não valem aqui; para as linhas seguintes use '
                            'passagens_vizinhas')
+# What texto and imagem need to name their document (paid test of 18/12/2026: with the window by stage, the review had the
+# reference of an image read before, not the call that had named its document, and four imagem calls with only referencia
+# were refused as «Documento fora do corpus.»).
+INFORME_DOCUMENTO = {'imagem': 'informe documento (ex.: D002) e, para PDF, pagina', 'texto': 'informe documento (ex.: D002)'}
+
+
+def documento_da_leitura(documentos, references, round_id, action, args):
+    """(document, page) of a texto or imagem call. ``documento`` names the document; without it, ``referencia`` of a
+    reading registered in this round (ler, texto or imagem: the conversation's ``references``) does, and, for a PDF, also
+    the page that reading saw, when ``pagina`` is not given. With both, they must be of the same document. A reference that
+    is not of a reading of this round is ignored beside a documento, as before; alone, it is refused with what to send.
+    Fixed words and the reading's own document id: never a value the model sent."""
+    nome, referencia, page = args.get('documento'), args.get('referencia'), args.get('pagina')
+    hit = references.get(referencia) if isinstance(referencia, str) else None
+    if hit is not None and hit.get('rodada') == round_id:
+        if nome is not None and nome != hit['documento_id']:
+            outro = INFORME_DOCUMENTO[action].replace('informe documento (ex.: D002)', 'só documento')
+            raise ValueError(f'Documento e referência divergem: a referência é de uma leitura de {hit["documento_id"]}. '
+                             f'Para ler {hit["documento_id"]}, informe só a referência; para outro documento, informe '
+                             f'{outro}, sem referencia.')
+        nome = hit['documento_id']
+        if page is None:
+            page = hit.get('pagina_pdf')
+    elif nome is None:
+        if referencia is None:
+            raise ValueError(INFORME_DOCUMENTO[action][0].upper() + INFORME_DOCUMENTO[action][1:]
+                             + ', ou a referencia de uma leitura desta rodada.')
+        raise ValueError(f'Referência não reconhecida: {INFORME_DOCUMENTO[action]}.')
+    document = next((d for d in documentos if d['id'] == nome), None)
+    if not document:
+        raise ValueError('Documento fora do corpus.')
+    return document, page
 TECNICOS_DA_PASSAGEM = ('caso_id', 'rodada', 'original', 'original_sha256', 'fonte_textual', 'fonte_sha256',
                         'referencia_sqlite')
 
@@ -3589,12 +3621,9 @@ class Conversas:
             self._reference(identifier, run, {**hit, 'rodada': round_id, 'geracao': 'v1',
                             'indice_id': result['indice_id'], 'banco_sha256': result['banco_sha256']})
         elif action in ('texto', 'imagem'):
-            document = next((d for d in documentos_e_capturas(manifest) if d['id'] == args.get('documento')), None)
-            if not document:
-                raise ValueError('Documento fora do corpus.')
+            document, page = documento_da_leitura(documentos_e_capturas(manifest), ctx['references'], round_id, action, args)
             path = dentro(run, 'entradas/' + document['arquivo'])
             start = args.get('inicio', 1)
-            page = args.get('pagina')
             if type(start) is not int or start < 1:
                 raise ValueError('Linha inicial inválida.')
             if action == 'texto':
@@ -3638,10 +3667,12 @@ class Conversas:
             result.update(referencia=ref, documento_id=document['id'], sha256=document['sha256'])
             if document.get('tipo_fonte') == 'registro_do_sistema':  # the round's cadastro receipt, as a search marks it
                 result['linhas_referem_se_a'] = LINHAS_DO_RECIBO
+            # The page only of a PDF (O1 of the Coruja on the paid test of 18/12/2026): an image file opened with pagina
+            # kept it, and the publication refused its evidence («Não inventar página PDF para outro formato.»).
             self._reference(identifier, run, {'referencia': ref, 'documento_id': document['id'], 'caso_id': case,
                     'rodada': round_id, 'geracao': 'v1', 'original': 'entradas/' + document['arquivo'],
                     'original_sha256': document['sha256'], 'localizador': locator,
-                    'pagina_pdf': page if action == 'imagem' else None, 'trecho': excerpt,
+                    'pagina_pdf': page if action == 'imagem' and path.suffix.lower() == '.pdf' else None, 'trecho': excerpt,
                     'direta': True, 'modo_leitura': action})
         elif action == 'guardar':
             # Existing threads retain their original dynamic-tool enum. Reuse its

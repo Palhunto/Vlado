@@ -326,6 +326,20 @@ def texto(value, label):
 
 DESCRICAO_VISUAL = ('Evidência visual exige descricao (texto não vazio, até 200000 caracteres): a descrição da região da '
                     'imagem, no campo descricao da evidência ou em localizador.descricao.')
+# The fields every evidence brings, in the order of the format (MESA.md, formato:geracao_inicial; the review's
+# evidencias_adicionais use the same). One that does not come (absent or null) is refused apart from one that came empty:
+# an evidence with only documento_id, referencia, localizador, trecho and papel got «atribuicao: informe texto não vazio...»
+# and the model took it for filled (paid test of 18/12/2026, image f6ac3ec7).
+CAMPOS_DA_EVIDENCIA = ('papel', 'justificativa', 'atribuicao', 'contexto', 'limitacoes')
+
+
+def campos_que_faltam(value, posicao):
+    """The refusal of an evidence that does not bring a field of CAMPOS_DA_EVIDENCIA, all of them named at once."""
+    faltam = [campo for campo in CAMPOS_DA_EVIDENCIA if value.get(campo) is None]
+    if faltam:
+        lista = faltam[0] if len(faltam) == 1 else f'{", ".join(faltam[:-1])} e {faltam[-1]}'
+        raise ValueError(f'{posicao} não traz {"o campo obrigatório" if len(faltam) == 1 else "os campos obrigatórios"} '
+                         f'{lista}.')
 
 
 def descricao_visual(value):
@@ -653,13 +667,15 @@ class Fluxo:
         return {'etapa': stage, 'artefatos': [], 'ferramentas': ['consultar_acervo', 'scripts/fluxo_codex.py'],
                 'modelo_informado_ou_observado': self.meta.get('modelo')}
 
-    def evidence(self, value, identifier):
+    def evidence(self, value, identifier, posicao='A evidência'):
+        """``posicao``: the evidence named in the refusal of a field that did not come (attach)."""
         reference = value.get('referencia')
         # A referencia that is a list or an object was refused with the TypeError of an unhashable key (R1 of the Coruja
         # on 1c0b6b4b, the shape of each evidence): it is refused as any reference not read, with the fixed sentence below.
         hit = self.references.get(reference) if isinstance(reference, str) else None
         if not hit or hit.get('rodada') != self.meta['rodada']:
             raise ValueError('Evidência exige referência efetivamente lida na rodada atual.')
+        campos_que_faltam(value, posicao)
         common = {'id': identifier, 'documento_id': hit['documento_id'],
             'original': hit['original'], 'original_sha256': hit['original_sha256'],
             **{k: texto(value.get(k), k) for k in ('atribuicao', 'contexto', 'limitacoes')}}
@@ -701,7 +717,9 @@ class Fluxo:
             eid = f'E{len(data["evidencias"]) + 1:03}'
             self.origens[eid] = (f'{claim_id} (item {int(claim_id[1:])} de achados), evidência {numero}'
                                  if self.stage == 'geracao_inicial' else f'evidência adicional {numero} da revisão de {claim_id}')
-            evidence = self.evidence(value, eid)
+            evidence = self.evidence(value, eid, (f'A evidência {numero} do achado {claim_id} (item {int(claim_id[1:])} de '
+                                                  'achados)' if self.stage == 'geracao_inicial'
+                                                  else f'A evidência adicional {numero} da revisão de {claim_id}'))
             role = value.get('papel')
             if role not in ('suporte', 'contradicao', 'contexto'):
                 raise ValueError('Papel da evidência inválido.')
