@@ -295,9 +295,24 @@ def _citacoes(texto, lista):
     return marcas, set(validas), fora_da_forma
 
 
-def _resumo(frase):
-    frase = ' '.join(frase.split())
-    return frase if len(frase) <= 160 else frase[:157] + '...'
+def _resumo(frase, trocar=None, nomes=()):
+    """``frase`` in one line, up to 160 characters. The Tranca's note (Leva 2, 18/12/2026): cut at 157, a document's name
+    could be cut in the middle, and the swap of what the screen reads (fonte_protegida.ocultar) does not find the half
+    of a name. ``trocar``, the protected-source swap of the case, goes over the text before the cut: a protected name
+    goes as its label. ``nomes``: the names of the case's documents (fonte_protegida.nomes_dos_documentos, spaces
+    joined): the cut never splits one, and goes before it, so that the swap of a document protected later finds it
+    whole in what was kept."""
+    frase = ' '.join((trocar(frase) if trocar is not None else frase).split())
+    if len(frase) <= 160:
+        return frase
+    corte, antes = 157, None
+    while corte != antes:  # a name that ends past the cut sends it to where the name begins; another may begin before that
+        antes = corte
+        for nome in nomes:
+            inicio = frase.find(nome, max(0, corte - len(nome) + 1), corte + len(nome) - 1)
+            if inicio != -1:
+                corte = min(corte, inicio)
+    return frase[:corte] + '...'
 
 
 def aplica(instrucoes):
@@ -330,14 +345,20 @@ def desfechos_sem_sujeito(frase):
     return achados
 
 
-def conferir(texto, data, evidence_refs, pergunta='', decisao_colegiada=None, idioma=None):
+def conferir(texto, data, evidence_refs, pergunta='', decisao_colegiada=None, idioma=None, trocar=None,
+             nomes_dos_documentos=()):
     """{'recusas': [...], 'alertas': [...]} do briefing ``texto`` contra os achados de ``data`` (a revisão que a
     síntese vai publicar, já com os destinos); ``evidence_refs`` liga cada E-ID à referência que o modelo cita.
     ``decisao_colegiada`` é o que a síntese declarou (MESA.md 1.4.0 ou depois; None antes): com "nao_ha", vale a R12.
     ``idioma``: o da pergunta, gravado na rodada (idioma.py). Com 'en', o número e a data do briefing são lidos pela
     convenção do inglês, e os da pergunta, dos achados e dos trechos pelas duas (_conhecidos); com 'pt' ou None, como
-    sempre."""
+    sempre. ``trocar`` e ``nomes_dos_documentos``: a troca da fonte protegida da apuração e os nomes dos documentos dela
+    (com os rótulos que a troca põe), para o resumo de cada frase e redação citada (_resumo): sem eles, como antes."""
     from registros_achados import secao_fora_do_briefing
+    inteiros = tuple(dict.fromkeys(' '.join(n.split()) for n in nomes_dos_documentos if isinstance(n, str) and n.strip()))
+
+    def resumo(frase):  # ``inteiros``, never ``nomes``: below, ``nomes`` is the findings a refusal names
+        return _resumo(frase, trocar, inteiros)
     versoes = {(c['id'], v['versao']): v for c in data['achados'] for v in c['versoes']}
     atuais = {c['id']: c['versoes'][-1]['versao'] for c in data['achados']}
     evidencias = {e['id']: e for e in data['evidencias']}
@@ -385,12 +406,12 @@ def conferir(texto, data, evidence_refs, pergunta='', decisao_colegiada=None, id
     for na_lista, (titulo, bloco) in partes:
         marcas, fontes, fora_da_forma = _citacoes(bloco, na_lista)
         if fora_da_forma:
-            recusas.append({'tipo': 'fonte_fora_da_forma', 'frase': _resumo(bloco),
+            recusas.append({'tipo': 'fonte_fora_da_forma', 'frase': resumo(bloco),
                             'motivo': 'Marca [fonte:...] fora da forma (sem fechar, vazia, cortada por quebra de linha ou com '
                                       'mais de 200 caracteres): escreva [fonte:REFERENCIA] com a referência de uma evidência '
                                       'de achado revisado, ou retire a marca.'})
         for ref in sorted(fontes - set(por_referencia)):
-            recusas.append({'tipo': 'fonte_sem_achado', 'frase': _resumo(bloco),
+            recusas.append({'tipo': 'fonte_sem_achado', 'frase': resumo(bloco),
                             'motivo': f'[fonte:{ref[:16]}...] não sustenta nenhum achado revisado desta rodada; a '
                                       'síntese não acrescenta fatos novos: cite o achado ou retire a frase.'})
         achados = {k for k in marcas if k in versoes}
@@ -408,7 +429,7 @@ def conferir(texto, data, evidence_refs, pergunta='', decisao_colegiada=None, id
                 citadas_com_ressalva |= achados
             if decisao_colegiada == 'nao_ha':
                 for palavra in dict.fromkeys(desfechos_sem_sujeito(frase)):
-                    recusas.append({'tipo': 'desfecho_sem_sujeito', 'frase': _resumo(frase),
+                    recusas.append({'tipo': 'desfecho_sem_sujeito', 'frase': resumo(frase),
                                     'motivo': f'"{palavra}" sem sujeito: a síntese declarou que o corpus não traz a '
                                               'decisão do colegiado (decisao_colegiada "nao_ha"), só votos, pareceres '
                                               'ou propostas. Diga na mesma oração quem propõe ou conclui ("o relator '
@@ -437,7 +458,7 @@ def conferir(texto, data, evidence_refs, pergunta='', decisao_colegiada=None, id
                                  f'{"do achado" if um else "dos achados"}): se a frase diz o que '
                                  f'{"esse trecho" if um else "um desses trechos"} diz')
                     ponha = marca if um else f'a marca {"dele" if proprios else "do achado dele"} (como {marca})'
-                    recusas.append({'tipo': 'afirmacao_sem_achado', 'frase': _resumo(frase),
+                    recusas.append({'tipo': 'afirmacao_sem_achado', 'frase': resumo(frase),
                                     'motivo': f'a frase afirma "{numeros[0][1]}" sem achado revisado'
                                               + (f'; {lugar}, ponha {ponha} na frase ou no parágrafo'
                                                  + ('' if proprios else ' e diga de quem é o valor')
@@ -447,7 +468,7 @@ def conferir(texto, data, evidence_refs, pergunta='', decisao_colegiada=None, id
                                                  'achado mesmo numa frase negativa ou de lacuna; cite a lei pelo nome, '
                                                  'sem número).')})
                 elif fortes and not forte_livre:
-                    recusas.append({'tipo': 'afirmacao_sem_achado', 'frase': _resumo(frase),
+                    recusas.append({'tipo': 'afirmacao_sem_achado', 'frase': resumo(frase),
                                     'motivo': f'a frase afirma "{fortes[0]}" sem achado revisado: ponha na frase ou no '
                                               'parágrafo a marca [A…@v…] do achado incluído que a sustenta, ou retire a frase.'})
                 continue
@@ -480,7 +501,7 @@ def conferir(texto, data, evidence_refs, pergunta='', decisao_colegiada=None, id
                                 escritos.append(escrito)
                         if escritos:
                             tem.append(f' {rotulo}: {"; ".join(escritos)}.')
-                    recusas.append({'tipo': 'numero_fora_do_achado', 'frase': _resumo(frase),
+                    recusas.append({'tipo': 'numero_fora_do_achado', 'frase': resumo(frase),
                                     'motivo': f'"{bruto}" não está na redação nem nos trechos de {nomes}. Use o valor '
                                               'como o achado o registra; um valor recalculado vem com a conta '
                                               '(operandos = resultado).' + ''.join(tem)})
@@ -490,8 +511,8 @@ def conferir(texto, data, evidence_refs, pergunta='', decisao_colegiada=None, id
                     parcial = [f'{a} v{v}' for a, v in sorted(achados) if _RE_PARCIAL.search(_plano(versoes[(a, v)]['redacao']))]
                     # Q2: what the finding says, published text and never the model's new one: "the scope of the
                     # finding" alone made the model guess it.
-                    dizem = ' '.join(f'{a} v{v} diz: "{_resumo(versoes[(a, v)]["redacao"])}".' for a, v in sorted(achados)[:2])
-                    recusas.append({'tipo': 'quantificador_mais_forte', 'frase': _resumo(frase),
+                    dizem = ' '.join(f'{a} v{v} diz: "{resumo(versoes[(a, v)]["redacao"])}".' for a, v in sorted(achados)[:2])
+                    recusas.append({'tipo': 'quantificador_mais_forte', 'frase': resumo(frase),
                                     'motivo': f'"{forte}" é mais forte que {nomes}'
                                               + (f', que registra alcance parcial ({", ".join(parcial)})' if parcial else '')
                                               + '. Escreva no alcance do achado. ' + dizem})
@@ -499,12 +520,12 @@ def conferir(texto, data, evidence_refs, pergunta='', decisao_colegiada=None, id
             for sinal in conferencia_redacao.sinais(limpa, [t for k in achados for t in trechos(k, ('suporte',))],
                                                     atribuida=atribuida):
                 if sinal['tipo'] in ('causalidade_sem_suporte', 'certeza_sem_atribuicao'):
-                    alertas.append({'tipo': sinal['tipo'], 'frase': _resumo(frase), 'achados': sorted(achados),
+                    alertas.append({'tipo': sinal['tipo'], 'frase': resumo(frase), 'achados': sorted(achados),
                                     'motivo': sinal['detalhe']})
     for chave, frases in sorted(frases_por_achado.items()):
         redacao = _plano(versoes[chave]['redacao'])
         if _RE_PARCIAL.search(redacao) and chave not in citadas_com_ressalva:
-            recusas.append({'tipo': 'ressalva_omitida', 'frase': _resumo(frases[0]),
+            recusas.append({'tipo': 'ressalva_omitida', 'frase': resumo(frases[0]),
                             'motivo': f'{chave[0]} v{chave[1]} registra alcance parcial '
                                       f'("{_RE_PARCIAL.search(redacao).group(0)}"), e nenhuma frase que o cita '
                                       'conserva a ressalva. Diga o que foi parcial, como o achado diz.'})

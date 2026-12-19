@@ -3,7 +3,13 @@
 (1) e (2), a observação da Tranca: as respostas de ERRO não passavam pela troca da fonte protegida. Com o original de um
 documento protegido fora do disco, o preparar-pdfs (dono e repórter) e o inventário (leitor e editor, que não são donos)
 respondiam «Arquivo ausente: casos/.../originais/D002_<nome guardado>.pdf». Pelo caminho real, em HTTP, no modo piloto com
-contas sintéticas. Sem modelo e sem rede.
+contas sintéticas.
+
+(3), a nota da Tranca: a recusa da síntese mostra a redação do achado cortada em 157 caracteres (conferencia_briefing._resumo),
+e o corte partia o nome de um documento que a troca da tela não acha pela metade. Pelo fluxo da Mesa, com o agente sintético:
+a recusa vai ao modelo e, no fim da tentativa, ao aviso que a tela lê.
+
+Sem modelo e sem rede.
 """
 import importlib.util
 import json
@@ -24,7 +30,11 @@ import fonte_protegida  # noqa: E402
 import interface_pesquisa  # noqa: E402
 import origens  # noqa: E402
 from test_autorizacao import Http  # noqa: E402
+import test_codex_integracao as integracao  # noqa: E402  (módulos, para não recoletar os TestCases deles)
 from test_fila_extracao import gravador  # noqa: E402
+import test_fluxo_codex as fluxo  # noqa: E402
+import test_fora_do_briefing as fora  # noqa: E402
+import test_recusas_sintese as recusas  # noqa: E402
 
 RECEBIDO = 'Relato de Zefa Fonte.pdf'  # o nome com que o arquivo chegou: leva à fonte
 CONTA = {'id': 'conta-sintetica', 'nome': 'Conta Sintética'}
@@ -111,6 +121,100 @@ class ErroSemNomeHttpTest(Http):
         self.assertEqual(status, 400, corpo)
         self.sem_nome(corpo, 'troca que falhou')
         self.assertTrue(corpo['erro'].startswith(interface_pesquisa.FALHA_INTERNA), corpo)
+
+
+class RedacaoCortadaTest(unittest.TestCase):
+    """(3): a redação de A001 cita duas vezes o arquivo de D002, e o corte de 157 cai dentro da segunda. Na 1ª tentativa
+    da síntese, D002 ainda não é protegido (a proteção vem depois, e a troca da tela tem de achar o que ficou guardado);
+    na 2ª, já é (a troca vem antes do corte, e o modelo não lê o nome)."""
+    start = integracao.CodexIntegrationTest.start
+    setUp = fluxo.FluxoAutomaticoTest.setUp
+    tool, wait_stage, end, step, terminal = (getattr(fluxo.FluxoAutomaticoTest, n)
+                                             for n in ('tool', 'wait_stage', 'end', 'step', 'terminal'))
+    evidencia = fora.ForaDoBriefingTest.evidencia
+    entrega, ctx_atual, pelo_modelo = (getattr(recusas.RecusaDaSinteseNoFluxoTest, n)
+                                       for n in ('entrega', 'ctx_atual', 'pelo_modelo'))
+
+    def percorrer(self, nome):
+        """A rodada até o fim da síntese recusada duas vezes; o que o modelo leu em cada tentativa."""
+        envio = self.root / 'envio'
+        envio.mkdir()
+        (envio / nome).write_text('Relato sintetico.\n', encoding='utf-8')
+        cadastro.cadastrar(self.root, 'alpha', [envio / nome], natureza='sinteticos')
+        doc = next(d for d in ler_json(self.root / 'casos/alpha/manifesto.json')['documentos'] if d.get('nome_recebido') == nome)
+        redacao = (f'A fonte sintética declara valor 123 no arquivo {nome}, recebido pela equipe da redação; o mesmo '
+                   f'valor volta no arquivo {nome} na página final.')
+        self.assertEqual(' '.join(redacao.split())[:157].rsplit('arquivo ', 1)[1], 'Relato de Zefa Fonte',
+                         'o corte de 157 cai dentro do segundo nome')
+        for etapa in ('inventario', 'plano', 'busca'):
+            self.step(etapa)
+        self.step('geracao_inicial', {'texto': 'Geração inicial sintética.', 'achados': [
+            {'subquestao': 'Qual valor a fonte declara?', 'redacao': redacao, 'natureza': 'alegacao_atribuida',
+             'limitacoes': 'Sintético.', 'evidencias': [self.evidencia(fora.LINHA_VALOR)]},
+            {'subquestao': 'O que mais a fonte traz?', 'redacao': 'A fonte sintética traz uma marcação de script.',
+             'natureza': 'declaracao_documental', 'limitacoes': 'Sintético.', 'evidencias': [self.evidencia(fora.LINHA_SCRIPT)]}]})
+        self.wait_stage('revisao')
+        self.tool({'acao': 'ler', 'referencia': self.refs['hit']['referencia']})
+        self.step('revisao', {'texto': 'Revisão sintética pela mesma IA.', 'revisoes': [
+            {'achado_id': 'A001', 'suporte': 'sustentado', 'motivo': 'Literal.', 'limitacoes': 'Sintético.', 'acao': 'manter'},
+            {'achado_id': 'A002', 'suporte': 'parcial', 'motivo': 'Literal.', 'limitacoes': 'Sintético.', 'acao': 'pendencia'}]})
+        exagero = self.entrega('Resposta sintética.\n[A001@v1] A fonte sintética sempre declara valor 123. '
+                               f'[fonte:{self.refs["hit"]["referencia"]}]\n', ('A001', 'incluido'), ('A002', 'pendencia'))
+        lidas = []
+        for tentativa in (1, 2):
+            self.wait_stage('sintese', tentativa)
+            if tentativa == 2:
+                origens.registrar(self.root, {'caso': 'alpha', 'requisicao_id': uuid.uuid4().hex, 'autor': 'x',
+                                              'documento_id': doc['id'], 'documento_sha256': doc['sha256'],
+                                              'tipo': 'fonte_protegida'}, CONTA)
+            aceito, lida = self.pelo_modelo(exagero)
+            self.assertFalse(aceito)
+            self.assertIn('"sempre" é mais forte que A001 v1', lida)  # Q2: a recusa mostra a redação de A001
+            lidas.append(lida)
+            self.end()
+        self.terminal()
+        return doc, lidas
+
+    def tela(self):
+        """Os eventos da conversa como a tela os lê (Conversas.eventos, que passa pela troca), todas as páginas."""
+        eventos, cursor = [], 0
+        while True:
+            pagina = self.manager.eventos(self.identifier, after=cursor)
+            if not pagina['eventos']:
+                return eventos
+            eventos += pagina['eventos']
+            cursor = pagina['cursor']
+
+    def conferir(self, nome):
+        doc, (primeira, segunda) = self.percorrer(nome)
+        rotulo = f'Documento de fonte protegida {doc["id"]}'
+
+        def partidos(texto, inteiro):
+            return [inteiro[:k] + '...' for k in range(4, len(inteiro)) if inteiro[:k] + '...' in texto]
+
+        with self.subTest('1ª tentativa, D002 ainda sem proteção: o nome pode ir inteiro ao modelo, nunca partido'):
+            self.assertFalse(partidos(primeira, ' '.join(nome.split())), primeira)
+        with self.subTest('2ª, D002 protegido: o modelo lê o rótulo, nem o nome nem pedaço dele, e o rótulo inteiro'):
+            self.assertNotIn('Zefa', segunda)
+            self.assertIn(rotulo, segunda)
+            self.assertFalse(partidos(segunda, rotulo), segunda)
+        with self.subTest('a tela, depois da proteção: nem o nome nem pedaço dele'):
+            # Dois avisos por tentativa (a falha da ferramenta e o fim da tentativa) trazem a recusa. Os da 1ª foram gravados
+            # antes da proteção: a troca da leitura acha o nome inteiro.
+            avisos = [texto for texto in (json.dumps(e, ensure_ascii=False) for e in self.tela() if e['tipo'] == 'aviso')
+                      if 'é mais forte que A001 v1' in texto]
+            self.assertEqual(len(avisos), 4, avisos)
+            self.assertTrue(any('Nova tentativa automática' in a for a in avisos), avisos)
+            for aviso in avisos:
+                self.assertNotIn('Zefa', aviso)
+                self.assertIn(rotulo, aviso)
+
+    def test_nome_partido_pelo_corte(self):
+        self.conferir('Relato de Zefa Fonte.txt')
+
+    def test_nome_com_espacos_juntados_pelo_resumo(self):
+        # O resumo põe a frase numa linha só e junta os espaços: «Relato de  Zefa» fica «Relato de Zefa».
+        self.conferir('Relato de  Zefa Fonte.txt')
 
 
 if __name__ == '__main__':
