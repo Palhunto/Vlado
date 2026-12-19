@@ -37,6 +37,8 @@ import test_fora_do_briefing as fora
 MESA = PROJETO / 'prompts' / 'MESA.md'
 # R1 da Lince: o briefing hostil, em segundos de processo (ela mediu 0,8 s com o índice e 9 a 10 s sem ele).
 LIMITE_HOSTIL = 4
+# R2 da Tranca: o briefing hostil COM marca, 10 mil caracteres, em segundos de processo (2,1 s com a memória da leitura).
+LIMITE_HOSTIL_COM_MARCA = 6
 
 
 def blocos(texto=None):
@@ -566,12 +568,11 @@ class RecusasDaSinteseTest(unittest.TestCase):
             with self.subTest(chave=chave):
                 self.assertEqual(cb._cobrem(chave, indice), {k for k, c in conjuntos.items() if cb._coberto(chave, c)})
 
-    def test_briefing_hostil_em_tempo_linear(self):
-        """R1 da Lince: 200 mil caracteres de frases com número e sem marca, 40 achados incluídos. Ela mediu 0,6 s antes da
-        V, 9 a 10 s com ela e 0,8 s com o índice por valor. Tempo do próprio processo (a máquina ocupada não conta)."""
-        import time
+    @staticmethod
+    def dados_hostis():
+        """40 achados incluídos, cada um com um trecho de 250 parcelas (o teste hostil da R1 da Lince)."""
         ids = [f'A{n:03}' for n in range(1, 41)]
-        data = {'achados': [{'id': a, 'subquestao': '...', 'versoes': [{'versao': 1, 'natureza': 'declaracao_documental',
+        return {'achados': [{'id': a, 'subquestao': '...', 'versoes': [{'versao': 1, 'natureza': 'declaracao_documental',
                  'limitacoes': '...', 'redacao': f'O contrato {n} soma R$ {n}.000,00 desde {n % 28 + 1} de março de 2020.'}]}
                  for n, a in enumerate(ids, 1)],
                 'evidencias': [{'id': f'E{n:03}', 'localizador': {'tipo': 'linhas', 'descricao': ''}, 'trecho': ' '.join(
@@ -580,13 +581,40 @@ class RecusasDaSinteseTest(unittest.TestCase):
                 'vinculos': [{'achado_id': a, 'versao': 1, 'evidencia_id': f'E{n:03}', 'papel': 'suporte'}
                              for n, a in enumerate(ids, 1)],
                 'destinos': [{'achado_id': a, 'versao': 1, 'destino': 'incluido', 'motivo': '...'} for a in ids]}
-        frases = ' '.join(f'O pagamento {n} foi de R$ {n % 50 + 1}.000,00 em {n % 28 + 1} de maio de 2022.'
-                          for n in range(1, 4000))[:200000]
+
+    @staticmethod
+    def frases_hostis(tamanho, marca=''):
+        return (marca + ' '.join(f'O pagamento {n} foi de R$ {n % 50 + 1}.000,00 em {n % 28 + 1} de maio de 2022.'
+                                 for n in range(1, 4000)))[:tamanho]
+
+    def test_briefing_hostil_em_tempo_linear(self):
+        """R1 da Lince: 200 mil caracteres de frases com número e sem marca, 40 achados incluídos. Ela mediu 0,6 s antes da
+        V, 9 a 10 s com ela e 0,8 s com o índice por valor. Tempo do próprio processo (a máquina ocupada não conta)."""
+        import time
+        data, frases = self.dados_hostis(), self.frases_hostis(200000)
         inicio = time.process_time()
         recusas = cb.conferir(frases, data, {})['recusas']
         segundos = time.process_time() - inicio
         self.assertTrue(recusas)
         self.assertLess(segundos, LIMITE_HOSTIL, f'{segundos:.1f} s')
+
+    def test_briefing_hostil_com_marca_le_cada_texto_uma_vez(self):
+        """R2 da Tranca na prevenção: a recusa 4b (número fora do achado) relia os trechos dos achados citados a cada número
+        fora, uma vez por papel. Ela mediu, num briefing hostil COM marca, 20 mil caracteres: 8,2 s na base e 25,5 s com a
+        4b. Com a memória da conferência, cada texto é lido (_leitura_inteira e valores) uma vez por convenção, e o tempo
+        do processo fica abaixo do da base. 10 mil caracteres aqui: 2,1 s medidos com a memória."""
+        import time
+        data, frases = self.dados_hostis(), self.frases_hostis(10000, '[A001@v1] ')
+        leituras, ler = [], cb._leitura_inteira
+        with mock.patch.object(cb, '_leitura_inteira', lambda texto, idioma: leituras.append((texto, idioma)) or ler(texto, idioma)):
+            inicio = time.process_time()
+            recusas = cb.conferir(frases, data, {})['recusas']
+            segundos = time.process_time() - inicio
+        fora = [r for r in recusas if r['tipo'] == 'numero_fora_do_achado']
+        self.assertGreater(len(fora), 300)
+        self.assertIn('A001 v1 traz: R$ 1.000,00; R$ 101,00; R$ 102,00', fora[0]['motivo'])
+        self.assertEqual(len(leituras), len(set(leituras)), 'cada texto lido uma vez por conferência')
+        self.assertLess(segundos, LIMITE_HOSTIL_COM_MARCA, f'{segundos:.1f} s')
 
     def test_numero_sem_marca_prefere_o_achado_que_tem_o_valor_como_seu(self):
         """R1 da Agulha: o valor que está num trecho de contradição de A001 e no suporte de A002 ouve só A002; o que está só
