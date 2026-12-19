@@ -215,7 +215,6 @@ def recibos_conferidos(root, manifesto) -> bool:
     record without one, a receipt that reads with its list of files. False when one is in zeros, cut, deleted or out of shape: the names
     under which a protected document arrived again (``_nomes_dos_recibos``) are then not known, and whoever shows names fails closed
     (R1 of the Lince on 1c27e79f)."""
-    from comum import sha256  # here, not in the imports above: one line less to cross with the other branches
     registros = manifesto.get('registros_cadastro') if isinstance(manifesto, dict) else None
     if registros is None:
         return True
@@ -225,15 +224,56 @@ def recibos_conferidos(root, manifesto) -> bool:
         if not isinstance(registro, dict) or not isinstance(registro.get('arquivo'), str):
             return False
         try:
-            caminho = dentro(root, registro['arquivo'])
             if isinstance(registro.get('sha256'), str):
-                if sha256(caminho) != registro['sha256']:
+                if _sha256_do_recibo(root, registro['arquivo']) != registro['sha256']:
                     return False
-            elif not isinstance((ler_json(caminho) or {}).get('arquivos'), list):
+            elif not isinstance((ler_json(dentro(root, registro['arquivo'])) or {}).get('arquivos'), list):
                 return False
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return False
     return True
+
+
+# N1 of the Lince on b0eae919: with a protected document every question hashed every receipt (1,002 receipts: 1.39 s a question).
+# The SHA-256 of a receipt is kept between questions with the path ``dentro`` resolved and the file's whole identity (size, mtime,
+# ctime, inode, device, as comum._identidade), and only when the file was last written more than comum.FOLGA_HASH_NS ago (the
+# racy-git rule of comum.sha256). A receipt written in zeros, cut, deleted or swapped for another file changes its identity: it is
+# resolved (``dentro``) and hashed again, and still fails closed. Most of the time went to resolving the paths (``dentro``), not to
+# the hash: a hit costs one stat. P52 keeps the other hashes inside one request; this cache trusts the identity only here, where
+# the names of every receipt are also kept by the SHA-256 the manifest records (_NOMES_POR_RECIBO).
+_HASH_POR_RECIBO: dict = {}
+_HASH_LIMITE = 20000
+_HASH_TRAVA = threading.Lock()
+
+
+def _sha256_do_recibo(root, arquivo) -> str:
+    """The SHA-256 of the receipt ``arquivo`` (relative to ``root``), from _HASH_POR_RECIBO when the file the path resolved to
+    still has the identity it had when it was hashed. Raises as ``dentro`` and the reading do (a deleted receipt: OSError)."""
+    import os
+    import time
+    import comum
+    chave = (os.fspath(root), arquivo)
+    with _HASH_TRAVA:
+        guardado = _HASH_POR_RECIBO.get(chave)
+    if guardado is not None:
+        try:
+            if comum._identidade(os.stat(guardado[0])) == guardado[1]:
+                return guardado[2]
+        except OSError:
+            pass  # deleted or out of reach: resolved and read again below, and that raises
+    caminho = os.fspath(dentro(root, arquivo))
+    antes = comum._identidade(os.stat(caminho))
+    digest = comum._hash_do_arquivo(caminho)
+    depois = os.stat(caminho)
+    if comum._identidade(depois) == antes and time.time_ns() - depois.st_mtime_ns > comum.FOLGA_HASH_NS:
+        with _HASH_TRAVA:
+            if len(_HASH_POR_RECIBO) >= _HASH_LIMITE:
+                _HASH_POR_RECIBO.clear()
+            _HASH_POR_RECIBO[chave] = (caminho, antes, digest)
+    else:
+        with _HASH_TRAVA:
+            _HASH_POR_RECIBO.pop(chave, None)
+    return digest
 
 
 # R2 of the Coruja on 7fc72eb9: every answer of a case with a protected source read every receipt (~0.8 ms each, no cap on

@@ -1827,6 +1827,54 @@ class CopiaDoProtegidoTest(unittest.TestCase):
         self.assertEqual(self.contexto('Caso sintético')['nomes'], ['anexo publico.txt'], 'recibo de volta: os nomes livres voltam')
 
 
+    def test_o_hash_do_recibo_fica_entre_perguntas_e_o_recibo_estragado_ainda_fecha(self):
+        # N1 da Lince na b0eae919: com documento protegido, cada pergunta calculava o SHA-256 de todos os recibos (1.002 recibos:
+        # 1,39 s por pergunta). O hash fica entre as perguntas pela identidade do arquivo (comum._identidade), só para o recibo
+        # escrito há mais de comum.FOLGA_HASH_NS. O recibo em zeros, cortado ou apagado muda de identidade e segue fechando.
+        import os
+        import time
+        import comum
+        import fonte_protegida
+        manifesto = ler_json(self.manifesto)
+        recibos = [self.root / r['arquivo'] for r in manifesto['registros_cadastro']]
+        self.assertEqual(len(recibos), 2)
+        antigo = time.time() - 60
+
+        def envelhecer(caminho, segundos=antigo):
+            os.utime(caminho, (segundos, segundos))
+        for recibo in recibos:
+            envelhecer(recibo)
+        memoria = getattr(fonte_protegida, '_HASH_POR_RECIBO', {})  # sem o conserto não existe, e a contagem abaixo reprova
+        memoria.clear()
+        self.addCleanup(memoria.clear)
+        lidos = []
+        hash_do_arquivo = comum._hash_do_arquivo
+        with patch.object(comum, '_hash_do_arquivo', lambda caminho: lidos.append(caminho) or hash_do_arquivo(caminho)):
+            self.assertTrue(fonte_protegida.recibos_conferidos(self.root, manifesto))
+            self.assertEqual(len(lidos), 2, 'a primeira pergunta lê os dois recibos')
+            for _ in range(3):
+                self.assertTrue(fonte_protegida.recibos_conferidos(self.root, manifesto))
+            self.assertEqual(len(lidos), 2, 'as perguntas seguintes não leem de novo o recibo que não mudou')
+            recibo, bruto = recibos[-1], recibos[-1].read_bytes()
+            estragos = {'em zeros, recém-escrito': lambda: recibo.write_bytes(b'\0' * len(bruto)),
+                        'em zeros, com data antiga': lambda: (recibo.write_bytes(b'\0' * len(bruto)), envelhecer(recibo, antigo - 30)),
+                        'cortado': lambda: (recibo.write_bytes(bruto[:len(bruto) // 2]), envelhecer(recibo, antigo - 30)),
+                        'apagado': recibo.unlink}
+            for nome, estragar in estragos.items():
+                with self.subTest(estrago=nome):
+                    estragar()
+                    self.assertFalse(fonte_protegida.recibos_conferidos(self.root, manifesto), 'o recibo estragado fecha, com a memória quente')
+                    self.assertFalse(fonte_protegida.recibos_conferidos(self.root, manifesto), 'e fecha de novo na pergunta seguinte')
+                    recibo.write_bytes(bruto)
+                    envelhecer(recibo)
+            self.assertTrue(fonte_protegida.recibos_conferidos(self.root, manifesto), 'o recibo de volta confere')
+            antes = len(lidos)
+            recibo.write_bytes(bruto)  # recém-escrito: dentro da folga, não fica na memória
+            fonte_protegida.recibos_conferidos(self.root, manifesto)
+            fonte_protegida.recibos_conferidos(self.root, manifesto)
+            self.assertEqual(len(lidos) - antes, 2, 'o recibo escrito agora é lido a cada pergunta')
+
+
 class ContextoNaPerguntaTest(unittest.TestCase):
     """No caminho de verdade (codex_apuracao.perguntar, com o servidor simulado): a chamada ao classificador leva os nomes da apuração
     e, depois de o documento ser marcado como fonte protegida, não leva mais o nome dele."""
