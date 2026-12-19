@@ -184,8 +184,13 @@ class ReciboCurtoTest(Base):
         self.assertEqual(recibo['ids'], {'A001': {'evidencias_adicionais': ['E004']}, 'A002': {'evidencias_adicionais': ['E005', 'E006']}})
 
     def test_tudo_o_que_o_eco_trazia_esta_nos_dados_do_turno_seguinte(self):
+        # Except the index's block of each evidence (indice), which the record keeps and the model never uses
+        # (fluxo_codex.DA_EVIDENCIA_FORA_DO_MODELO, paid test of 19/12/2026).
+        sem_indice = lambda evidencias: [{k: v for k, v in e.items() if k != 'indice'} for e in evidencias]  # noqa: E731
         self.gerar()
         eco = {k: self.registro()['resultado'][k] for k in ECO}
+        self.assertTrue(all('indice' in e for e in eco['evidencias']))
+        eco['evidencias'] = sem_indice(eco['evidencias'])
         self.end()
         self.wait_stage('revisao')
         dados = self.dados()
@@ -200,10 +205,31 @@ class ReciboCurtoTest(Base):
         self.wait_stage('sintese')
         dados = self.dados()
         self.assertEqual((dados['achados_publicados'], dados['evidencias_publicadas'], dados['referencias_por_evidencia']),
-                         (eco['achados'], eco['evidencias'], eco['referencias_por_evidencia']))
+                         (eco['achados'], sem_indice(eco['evidencias']), eco['referencias_por_evidencia']))
         self.assertEqual(dados['vinculos'], {'A001@v2': {'E001': 'suporte', 'E002': 'contradicao', 'E004': 'contexto'},
                                              'A002@v1': {'E003': 'suporte'}})  # only the current version
         self.assertTrue(dados['revisoes_assistidas'])
+
+    def test_a_identidade_do_indice_nao_vai_ao_modelo_nos_dados_da_revisao_e_da_sintese(self):
+        # Paid test of 19/12/2026: with indice.referencia in the review's data, the model asked ler with it eight times.
+        # The record and the publication keep the block; the turns of the review and of the synthesis have none of its
+        # values, and the evidences are reopened by referencias_por_evidencia.
+        self.gerar()
+        indices = [e['indice'] for e in self.registro()['resultado']['evidencias']]
+        valores = {i[k] for i in indices for k in ('referencia', 'indice_id', 'banco_sha256')}
+        self.assertEqual(len({i['referencia'] for i in indices}), 1)  # the fixture's three evidences are of one passage
+        for etapa in ('revisao', 'sintese'):
+            self.end()
+            self.wait_stage(etapa)
+            turno = self.turno()
+            with self.subTest(etapa=etapa):
+                self.assertEqual([v for v in valores if v in turno], [])
+                self.assertEqual({'indice'} & {k for e in self.dados()['evidencias_publicadas'] for k in e}, set())
+                self.assertEqual(set(self.dados()['referencias_por_evidencia'].values()), {self.refs['hit']['referencia']})
+            if etapa == 'revisao':
+                with mock.patch.object(self, 'end', lambda: None):  # already in the stage
+                    self.revisar()
+        self.assertTrue(all(isinstance(e['indice'], dict) for e in self.ctx['pipeline'].data['evidencias']))
 
     def test_a_segunda_tentativa_recebe_a_falha_e_os_dados(self):
         self.gerar()
@@ -392,6 +418,7 @@ class RodadaDeAntesTest(Base):
         self.end()
         self.wait_stage('revisao')
         self.assertNotIn('vinculos', self.dados())
+        self.assertEqual(self.dados()['evidencias_publicadas'], self.ctx['pipeline'].data['evidencias'])  # with indice
 
     def test_a_busca_vai_com_a_cobertura_inteira(self):
         self.wait_stage('inventario')

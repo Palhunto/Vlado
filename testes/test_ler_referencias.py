@@ -137,12 +137,16 @@ class LerReferenciasTest(unittest.TestCase):
                             'justificativa': 'O total é literal.', 'atribuicao': 'Quadro sintético',
                             'contexto': 'Página dois do quadro.', 'limitacoes': 'Não é documento real.'}]}]})
         self.wait_stage('revisao')
-        # As in the paid test: the evidence in the review's data has two references, and ler is asked with the index's.
+        # In the paid test the evidence in the review's data had two references, and ler was asked with the index's. The
+        # review's data no longer bring the index's block (DA_EVIDENCIA_FORA_DO_MODELO); the round's data keep it, and ler
+        # with it still has the conversation's in its refusal.
         dados = self.dados()
-        do_indice = dados['evidencias_publicadas'][0]['indice']['referencia']
+        do_indice = self.ctx['pipeline'].data['evidencias'][0]['indice']['referencia']
         da_conversa = dados['referencias_por_evidencia']['E001']
         self.assertEqual(da_conversa, hit['referencia'])
         self.assertNotEqual(do_indice, da_conversa)
+        self.assertNotIn('indice', dados['evidencias_publicadas'][0])
+        self.assertNotIn(do_indice, [p['input'][0]['text'] for m, p in self.manager.rpc.calls if m == 'turn/start'][-1])
         texto, certo = self.chamar(acao='ler', referencia=do_indice)
         self.assertEqual((texto, certo), (DO_INDICE.format(da_conversa), False))
         # The call it names reads the evidence's passage, and the review goes on.

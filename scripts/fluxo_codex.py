@@ -89,6 +89,13 @@ MAXIMO_NOMES_RECUSADOS = 8
 # receive what they always did; the record in saidas/, the screen and the checks have the whole result in every round.
 ENXUTO_DESDE = (1, 5, 0)
 ECO_DO_GUARDAR = ('achados', 'evidencias', 'referencias_por_evidencia')
+# Leva 2, paid test of 19/12/2026 (decided by the Maestro): the data of the review and of the synthesis gave each evidence
+# the index's block (indice: geracao, referencia, indice_id, banco_sha256) beside referencias_por_evidencia, and the model
+# asked ler with indice.referencia eight times in a review. As C2 does in the results of buscar and ler (codex_apuracao:
+# TECNICOS_DA_PASSAGEM, TECNICOS_DA_CONSULTA), the index's identity does not go to the model: it reads and cites by the
+# conversation's reference, and the backend has the rest. Only on the way to the model, from MESA.md 1.5.0 on (enxuto): the
+# round's data, its record and the publication keep the block.
+DA_EVIDENCIA_FORA_DO_MODELO = ('indice',)
 
 
 def buscas_da_rodada(run) -> dict:
@@ -591,8 +598,11 @@ class Fluxo:
         return common + contracts[self.stage] + self._dados()
 
     def _dados(self):
+        evidencias = self.data['evidencias'] if self.data else []
+        if self.enxuto():
+            evidencias = [{k: v for k, v in e.items() if k not in DA_EVIDENCIA_FORA_DO_MODELO} for e in evidencias]
         state = {'achados_publicados': self.data['achados'] if self.data else [],
-                 'evidencias_publicadas': self.data['evidencias'] if self.data else [],
+                 'evidencias_publicadas': evidencias,
                  'referencias_por_evidencia': self.evidence_refs,
                  'revisoes_assistidas': self.data['revisoes_assistidas'] if self.data else []}
         if self.data and self.enxuto():
