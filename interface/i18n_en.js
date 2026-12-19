@@ -890,6 +890,8 @@ window.VLADO_I18N_EN = {
     "Limite diário de uso da instalação atingido. Tente novamente amanhã (UTC). O que já foi concluído foi preservado.": "The installation’s daily usage limit was reached. Try again tomorrow (UTC). Work already completed was kept.",
     "A API recusou a chave ou não há chave configurada. Corrija a chave em Conexão e opções e tente novamente.": "The API refused the key, or no key is set. Fix the key under Connection and options and try again.",
     "Limite de uso ou capacidade da API atingido. Aguarde e tente novamente.": "API usage or capacity limit reached. Wait and try again.",
+    "A conta do provedor da IA está sem crédito ou chegou ao teto de gasto dela. Tentar de novo não resolve até a cobrança ser regularizada na conta do provedor; avise quem administra a Mesa. O que já foi concluído foi preservado.": "The AI provider account is out of credit or has reached its spending cap. Trying again will not help until billing is fixed on the provider’s account; tell whoever administers Vlado. Work already completed was kept.",
+    "O limite de gasto definido no painel do provedor da IA foi atingido. Tentar de novo não resolve até quem administra a conta do provedor aumentar o limite no painel ou o mês virar; avise quem administra a Mesa. O que já foi concluído foi preservado.": "The spending limit set in the AI provider’s panel was reached. Trying again will not help until whoever administers the provider’s account raises the limit in the panel or the month turns; tell whoever administers Vlado. Work already completed was kept.",
     "Falha de conexão com a API ou prazo esgotado. Verifique a rede e tente novamente.": "The connection to the API failed or timed out. Check the network and try again.",
     "Erro temporário no servidor do provedor. Tente novamente.": "Temporary error on the provider’s server. Try again.",
     "A resposta foi truncada pelo limite de tokens de saída. Aumente max_tokens_saida em configuracao.json e tente novamente.": "The output token limit cut the answer short. Raise max_tokens_saida in configuracao.json and try again.",
@@ -898,11 +900,14 @@ window.VLADO_I18N_EN = {
     "A conversa excedeu a janela de contexto do modelo. Abra uma nova conversa.": "The conversation went past the model’s context window. Open a new conversation.",
     "O modelo recusou a solicitação nesta etapa.": "The model refused the request at this step.",
     "A resposta foi interrompida pelo filtro de conteúdo do provedor.": "The provider’s content filter stopped the answer.",
+    "O provedor de IA recusou responder nesta etapa. A pergunta e as etapas concluídas estão guardadas na análise.": "The AI provider declined to answer at this stage. The question and the completed stages are saved in the analysis.",
+    "O filtro de conteúdo do provedor de IA interrompeu a resposta nesta etapa. A pergunta e as etapas concluídas estão guardadas na análise.": "The AI provider’s content filter stopped the answer at this stage. The question and the completed stages are saved in the analysis.",
     "A API devolveu uma resposta incompleta; a etapa não foi concluída.": "The API returned an incomplete answer; the step did not finish.",
     "O limite de passos da etapa foi atingido sem resposta final.": "The step reached its turn limit without a final answer.",
     "O turno anterior ainda estava sendo encerrado pela API. Tente novamente em instantes.": "The API was still closing the previous turn. Try again in a moment.",
     "Não foi possível salvar o histórico da conversa na API.": "Could not save the conversation history in the API.",
     "Tempo máximo de 10 minutos para a etapa excedido.": "The step went over its 10-minute limit.",
+    "A etapa parou por uma falha interna ao enxugar o contexto da IA (leituras antigas retiradas). O que já foi concluído foi preservado; use «Tentar novamente» para retomar desta etapa.": "The step stopped because of an internal failure while trimming the AI’s context (old readings removed). Work already completed was kept; use “Try again” to resume from this step.",
 
     // Notebook: three columns, autosave, sources and authorship
     "Inserir trecho com fonte": "Insert sourced excerpt",
