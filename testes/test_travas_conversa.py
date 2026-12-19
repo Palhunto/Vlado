@@ -1827,53 +1827,41 @@ class CopiaDoProtegidoTest(unittest.TestCase):
         self.assertEqual(self.contexto('Caso sintético')['nomes'], ['anexo publico.txt'], 'recibo de volta: os nomes livres voltam')
 
 
-    def test_o_hash_do_recibo_fica_entre_perguntas_e_o_recibo_estragado_ainda_fecha(self):
-        # N1 da Lince na b0eae919: com documento protegido, cada pergunta calculava o SHA-256 de todos os recibos (1.002 recibos:
-        # 1,39 s por pergunta). O hash fica entre as perguntas pela identidade do arquivo (comum._identidade), só para o recibo
-        # escrito há mais de comum.FOLGA_HASH_NS. O recibo em zeros, cortado ou apagado muda de identidade e segue fechando.
-        import os
-        import time
+    def _conferidos(self, manifesto=None):
+        import fonte_protegida
+        manifesto = manifesto or ler_json(self.manifesto)
+        return fonte_protegida.nomes_dos_recibos_conferidos(self.root, manifesto, fonte_protegida.protegidos(self.root, 'alpha'))
+
+    def test_o_recibo_conferido_nao_e_relido_e_o_estragado_fecha_com_a_memoria_fria(self):
+        # N1 da Lince na b0eae919 (1.002 recibos: 1,39 s por pergunta): o recibo conferido fica na memória dos nomes, e a pergunta
+        # seguinte não toca o disco. Com a memória fria (um reinício, ou acima de _NOMES_LIMITE), o recibo em zeros, cortado ou
+        # apagado fecha. Com ela quente, o recibo estragado no disco não fecha: os nomes da cópia são conhecidos e nada vaza (o
+        # desenho da Tranca, uma passada só por recibo).
         import comum
         import fonte_protegida
-        manifesto = ler_json(self.manifesto)
-        recibos = [self.root / r['arquivo'] for r in manifesto['registros_cadastro']]
-        self.assertEqual(len(recibos), 2)
-        antigo = time.time() - 60
-
-        def envelhecer(caminho, segundos=antigo):
-            os.utime(caminho, (segundos, segundos))
-        for recibo in recibos:
-            envelhecer(recibo)
-        memoria = getattr(fonte_protegida, '_HASH_POR_RECIBO', {})  # sem o conserto não existe, e a contagem abaixo reprova
-        memoria.clear()
-        self.addCleanup(memoria.clear)
-        lidos = []
-        hash_do_arquivo = comum._hash_do_arquivo
-        with patch.object(comum, '_hash_do_arquivo', lambda caminho: lidos.append(caminho) or hash_do_arquivo(caminho)):
-            self.assertTrue(fonte_protegida.recibos_conferidos(self.root, manifesto))
-            self.assertEqual(len(lidos), 2, 'a primeira pergunta lê os dois recibos')
+        self._memorias_limpas()
+        recibo = self._protegido_com_recibos_antigos()
+        lidos, ler = [], comum._ler_bytes
+        with patch.object(comum, '_ler_bytes', lambda caminho: lidos.append(caminho) or ler(caminho)):
+            primeira = self._conferidos()
+            self.assertIn('memorando zarcao copia.txt', {nome for nome, _ in primeira})
+            self.assertEqual(len(lidos), 2, 'a primeira pergunta lê os dois recibos, uma vez cada')
             for _ in range(3):
-                self.assertTrue(fonte_protegida.recibos_conferidos(self.root, manifesto))
-            self.assertEqual(len(lidos), 2, 'as perguntas seguintes não leem de novo o recibo que não mudou')
-            recibo, bruto = recibos[-1], recibos[-1].read_bytes()
-            estragos = {'em zeros, recém-escrito': lambda: recibo.write_bytes(b'\0' * len(bruto)),
-                        'em zeros, com data antiga': lambda: (recibo.write_bytes(b'\0' * len(bruto)), envelhecer(recibo, antigo - 30)),
-                        'cortado': lambda: (recibo.write_bytes(bruto[:len(bruto) // 2]), envelhecer(recibo, antigo - 30)),
-                        'apagado': recibo.unlink}
-            for nome, estragar in estragos.items():
-                with self.subTest(estrago=nome):
-                    estragar()
-                    self.assertFalse(fonte_protegida.recibos_conferidos(self.root, manifesto), 'o recibo estragado fecha, com a memória quente')
-                    self.assertFalse(fonte_protegida.recibos_conferidos(self.root, manifesto), 'e fecha de novo na pergunta seguinte')
-                    recibo.write_bytes(bruto)
-                    envelhecer(recibo)
-            self.assertTrue(fonte_protegida.recibos_conferidos(self.root, manifesto), 'o recibo de volta confere')
-            antes = len(lidos)
-            recibo.write_bytes(bruto)  # recém-escrito: dentro da folga, não fica na memória
-            fonte_protegida.recibos_conferidos(self.root, manifesto)
-            fonte_protegida.recibos_conferidos(self.root, manifesto)
-            self.assertEqual(len(lidos) - antes, 2, 'o recibo escrito agora é lido a cada pergunta')
-
+                self.assertEqual(self._conferidos(), primeira)
+            self.assertEqual(len(lidos), 2, 'as perguntas seguintes não leem recibo nenhum')
+        bruto = recibo.read_bytes()
+        self.addCleanup(recibo.write_bytes, bruto)
+        estragos = {'em zeros': lambda: recibo.write_bytes(b'\0' * len(bruto)),
+                    'cortado': lambda: recibo.write_bytes(bruto[:len(bruto) // 2]), 'apagado': recibo.unlink}
+        for nome, estragar in estragos.items():
+            with self.subTest(estrago=nome):
+                estragar()
+                self.assertEqual(self._conferidos(), primeira, 'memória quente: os nomes da cópia são conhecidos')
+                fonte_protegida._NOMES_POR_RECIBO.clear()
+                self.assertIsNone(self._conferidos(), 'memória fria: fecha')
+                self.assertIsNone(self._conferidos(), 'e fecha de novo na pergunta seguinte')
+                recibo.write_bytes(bruto)
+                self.assertEqual(self._conferidos(), primeira, 'o recibo de volta confere')
 
     def _protegido_com_recibos_antigos(self):
         """O relato marcado como fonte protegida e os recibos com data de um minuto atrás (fora da folga: a memória do hash vale)."""
@@ -1940,80 +1928,165 @@ class CopiaDoProtegidoTest(unittest.TestCase):
         self.assertEqual(self.contexto('Caso sintético')['nomes'], ['anexo publico.txt'], 'o recibo de volta: os nomes livres vão')
 
 
-    def test_duas_perguntas_na_ordem_forcada_o_hash_do_genuino_lido_antes_do_esquecimento_nao_fica(self):
-        # A janela de duas threads da Tranca na d1ebb99c, com a ordem forçada: (1) a pergunta 2 lê o recibo genuíno para o hash
-        # e para antes de guardar; (2) o recibo vira zeros no lugar, com a mesma identidade; (3) a pergunta 1, com os nomes frios,
-        # esquece o hash e lê os zeros; (4) a pergunta 2 guarda; (5) a pergunta 1 confere. O hash do genuíno guardado em (4)
-        # fazia a conferência bater, e o contexto de uma pergunta saía com o nome da cópia do protegido.
+    def _corrida(self, montar):
+        """Duas perguntas de verdade (threads «pergunta 1» e «pergunta 2», travas.contexto_do_classificador) com a ordem forçada por
+        um gancho na abertura do 2º recibo (io.open, que o pathlib usa, e builtins.open): ``pausas`` diz em que momento cada uma para
+        («antes de abrir», «depois de ler», «depois de ler em binário»). ``montar(pausas, iniciar, zerar)`` conduz a ordem e devolve
+        o contexto da pergunta 1. O título traz o nome da cópia do protegido."""
+        import builtins
+        import io
         import os
-        import comum
-        import fonte_protegida
         self._memorias_limpas()
         recibo = self._protegido_com_recibos_antigos()
-        manifesto = ler_json(self.manifesto)
-        registro = manifesto['registros_cadastro'][-1]
-        self.assertEqual(self.root / registro['arquivo'], recibo)
+        escrever_json(self.manifesto, {**ler_json(self.manifesto), 'titulo': 'Apuração do memorando zarcao copia.txt'})
+        alvo = os.path.normcase(os.fspath(recibo.resolve()))
         bruto, antes = recibo.read_bytes(), os.stat(recibo)
         self.addCleanup(recibo.write_bytes, bruto)
-        lido, pode_guardar, resultado = threading.Event(), threading.Event(), {}
-        hash_do_arquivo = comum._hash_do_arquivo
+        abrir, pausas, resultados = io.open, {}, {}
 
-        def pergunta_2():
-            try:
-                resultado['hash'] = fonte_protegida._sha256_do_recibo(self.root, registro['arquivo'])
-            except Exception as exc:  # noqa: BLE001 - a falha aparece na asserção abaixo
-                resultado['erro'] = exc
+        def pausar(momento):
+            par = pausas.pop((threading.current_thread().name, momento), None)
+            if par is not None:
+                par[0].set()
+                par[1].wait(30)
 
-        def ler_e_parar(caminho):
-            digest = hash_do_arquivo(caminho)
-            if threading.current_thread() is segunda:
-                lido.set()
-                pode_guardar.wait(30)
-            return digest
-        segunda = threading.Thread(target=pergunta_2)
-        with patch.object(comum, '_hash_do_arquivo', ler_e_parar):
-            segunda.start()
-            self.assertTrue(lido.wait(30), '(1) a pergunta 2 leu o recibo genuíno')
-            with open(recibo, 'r+b') as arquivo:  # (2)
+        class Lido:
+            def __init__(self, arquivo, binario):
+                self._arquivo, self._binario, self._fim = arquivo, binario, False
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *erro):
+                resultado = self._arquivo.__exit__(*erro)
+                self._depois()
+                return resultado
+
+            def close(self):
+                self._arquivo.close()
+                self._depois()
+
+            def _depois(self):
+                if not self._fim:
+                    self._fim = True
+                    pausar('depois de ler')
+                    if self._binario:
+                        pausar('depois de ler em binário')
+
+            def __iter__(self):
+                return iter(self._arquivo)
+
+            def __getattr__(self, nome):
+                return getattr(self._arquivo, nome)
+
+        def aberto(arquivo, *args, **kwargs):
+            if not isinstance(arquivo, (str, os.PathLike)) or os.path.normcase(os.fspath(arquivo)) != alvo:
+                return abrir(arquivo, *args, **kwargs)
+            modo = args[0] if args else kwargs.get('mode', 'r')
+            pausar('antes de abrir')
+            return Lido(abrir(arquivo, *args, **kwargs), 'b' in modo)
+
+        def pergunta(nome):
+            def rodar():
+                try:
+                    resultados[nome] = travas.contexto_do_classificador(self.root, 'alpha', 'O que diz o memorando?')
+                except Exception as exc:  # noqa: BLE001 - aparece na asserção
+                    resultados[nome] = exc
+            return threading.Thread(target=rodar, name=nome)
+
+        def iniciar(nome):
+            fio = pergunta(nome)
+            fio.start()
+            return fio
+
+        def zerar():  # em zeros no lugar, do mesmo tamanho, com o mtime de volta ao nanossegundo (a B1 da Lince)
+            with abrir(recibo, 'r+b') as arquivo:
                 arquivo.write(b'\0' * len(bruto))
             os.utime(recibo, ns=(antes.st_atime_ns, antes.st_mtime_ns))
-            if comum._identidade(os.stat(recibo)) != comum._identidade(antes):
-                pode_guardar.set()
-                segunda.join(30)
-                self.skipTest('a escrita mudou a identidade do arquivo (o ctime, fora do Windows): o caso não se monta aqui')
-            self.assertEqual(fonte_protegida._nomes_de_um_recibo(self.root, registro), (), '(3) os zeros não dão nome')
-            pode_guardar.set()  # (4)
-            segunda.join(30)
-            self.assertFalse(segunda.is_alive())
-            self.assertEqual(resultado, {'hash': registro['sha256']}, 'a pergunta 2 leu o genuíno')
-            self.assertFalse(fonte_protegida.recibos_conferidos(self.root, manifesto), '(5) os zeros não conferem')
-        self.assertIsNone(self.contexto('Apuração do memorando zarcao copia.txt'))
 
-    def test_recibo_que_some_entre_os_nomes_e_o_hash_nao_guarda_os_nomes(self):
-        # R2 da Tranca na d1ebb99c (a mutação que sobreviveu): a conferência que falha ao ler (o recibo apagado entre a leitura
-        # dos nomes e o hash) não conta como conferida. Os nomes lidos voltam nesta pergunta, mas não ficam na memória: a
-        # seguinte lê o disco de novo.
+        with patch.object(io, 'open', aberto), patch.object(builtins, 'open', aberto):
+            montar(pausas, iniciar, zerar)
+        self.assertNotIsInstance(resultados.get('pergunta 2'), Exception, resultados)
+        self.assertNotIn('zarcao', json.dumps(resultados.get('pergunta 2'), ensure_ascii=False).casefold())
+        self.assertIsNone(resultados['pergunta 1'], 'a pergunta 1 leu os zeros: nenhum nome')
+        recibo.write_bytes(bruto)
+        self.assertNotIn('zarcao', json.dumps(self.contexto('Apuração do memorando zarcao copia.txt'), ensure_ascii=False).casefold())
+
+    def test_corrida_ordem_a_a_pergunta_2_le_o_genuino_e_guarda_depois_dos_zeros_lidos_pela_1(self):
+        # A ordem da Tranca na d1ebb99c: (1) a pergunta 2 lê o recibo genuíno (para o hash, na d1ebb99c) e para antes de guardar;
+        # (2) o recibo vira zeros com a mesma identidade; (3) a pergunta 1, com os nomes frios, lê os zeros e para; (4) a pergunta 2
+        # guarda; (5) a pergunta 1 confere. Na d1ebb99c o hash do genuíno guardado em (4) fazia (5) bater, e o título com o nome
+        # da cópia ia. Com uma passada só, o veredito da pergunta 1 vem dos zeros que ela leu.
+        def montar(pausas, iniciar, zerar):
+            leu2, segue2, leu1, segue1 = (threading.Event() for _ in range(4))
+            pausas[('pergunta 2', 'depois de ler em binário')] = (leu2, segue2)
+            pausas[('pergunta 1', 'depois de ler')] = (leu1, segue1)
+            segunda = iniciar('pergunta 2')
+            self.assertTrue(leu2.wait(30), '(1)')
+            zerar()  # (2)
+            primeira = iniciar('pergunta 1')
+            self.assertTrue(leu1.wait(30), '(3)')
+            segue2.set()  # (4)
+            segunda.join(30)
+            segue1.set()  # (5)
+            primeira.join(30)
+            self.assertFalse(segunda.is_alive() or primeira.is_alive())
+        self._corrida(montar)
+
+    def test_corrida_ordem_b_a_pergunta_2_le_e_guarda_inteira_antes_de_a_1_ler(self):
+        # A ordem da Tranca na c3583cac: (1) a pergunta 1, com os nomes frios, começa (na c3583cac já tinha esquecido o hash) e para
+        # antes de abrir o recibo; (2) a pergunta 2 começa, lê o genuíno e guarda; (3) o recibo vira zeros com a mesma identidade;
+        # (4) a pergunta 1 lê os zeros; (5) confere. Na c3583cac o hash guardado em (2) era de depois do esquecimento, a geração não
+        # mudava, e o título com o nome da cópia ia. Com uma passada só, o veredito da pergunta 1 vem dos zeros que ela leu.
+        def montar(pausas, iniciar, zerar):
+            chegou1, segue1 = threading.Event(), threading.Event()
+            pausas[('pergunta 1', 'antes de abrir')] = (chegou1, segue1)
+            primeira = iniciar('pergunta 1')
+            self.assertTrue(chegou1.wait(30), '(1)')
+            segunda = iniciar('pergunta 2')  # (2), inteira
+            segunda.join(30)
+            zerar()  # (3)
+            segue1.set()  # (4) e (5)
+            primeira.join(30)
+            self.assertFalse(segunda.is_alive() or primeira.is_alive())
+        self._corrida(montar)
+
+    def test_recibo_que_nao_se_le_nao_conta_como_conferido_nem_deixa_nomes(self):
+        # R2 da Tranca na d1ebb99c (a mutação que sobreviveu, o except da conferência): o recibo que não se lê não é conferido, a
+        # pergunta fecha e nada fica na memória.
         import fonte_protegida
         self._memorias_limpas()
         recibo = self._protegido_com_recibos_antigos()
         registro = ler_json(self.manifesto)['registros_cadastro'][-1]
         bruto = recibo.read_bytes()
         self.addCleanup(recibo.write_bytes, bruto)
-        ler = fonte_protegida.ler_json
+        recibo.unlink()
+        self.assertEqual(fonte_protegida._um_recibo(self.root, registro), ((), False))
+        self.assertIsNone(self._conferidos())
+        self.assertNotIn(registro['arquivo'], [chave[1] for chave in fonte_protegida._NOMES_POR_RECIBO], 'o que não se lê não fica')
+        self.assertIsNone(self.contexto('Caso sintético'))
 
-        def ler_e_apagar(caminho, *args, **kwargs):
-            dados = ler(caminho, *args, **kwargs)
-            recibo.unlink()
-            return dados
-        with patch.object(fonte_protegida, 'ler_json', ler_e_apagar):
-            nomes = fonte_protegida._nomes_de_um_recibo(self.root, registro)
-        self.assertIn('memorando zarcao copia.txt', [nome for nome, _ in nomes])
-        self.assertEqual(fonte_protegida._NOMES_POR_RECIBO, {}, 'o recibo que não se confere não deixa nomes na memória')
-        recibo.write_bytes(bruto)
-        lidos = []
-        with patch.object(fonte_protegida, 'ler_json', lambda caminho, *a, **k: lidos.append(caminho) or ler(caminho, *a, **k)):
-            self.assertEqual(fonte_protegida._nomes_de_um_recibo(self.root, registro), nomes)
-        self.assertEqual(len(lidos), 1, 'a pergunta seguinte lê o disco de novo')
+    def test_a_memoria_dos_nomes_cheia_esvazia_e_o_veredito_segue_dos_bytes(self):
+        # A memória dos nomes esvazia inteira ao chegar ao teto (_NOMES_LIMITE): o que sai dela volta a ser lido do disco, e o
+        # veredito vem dos bytes lidos. Teto 1 aqui, com dois recibos: a memória nunca passa de 1 e fica com o último lido.
+        import fonte_protegida
+        self._memorias_limpas()
+        self._protegido_com_recibos_antigos()
+        registros = ler_json(self.manifesto)['registros_cadastro']
+        primeiro = self.root / registros[0]['arquivo']
+        bruto = primeiro.read_bytes()
+        self.addCleanup(primeiro.write_bytes, bruto)
+        with patch.object(fonte_protegida, '_NOMES_LIMITE', 1):
+            certos = self._conferidos()
+            self.assertIn('memorando zarcao copia.txt', {nome for nome, _ in certos})
+            for _ in range(3):
+                self.assertEqual(self._conferidos(), certos)
+                self.assertEqual([chave[1] for chave in fonte_protegida._NOMES_POR_RECIBO], [registros[-1]['arquivo']])
+            primeiro.write_bytes(b'\0' * len(bruto))  # o 1º saiu da memória: é lido de novo, e fecha
+            self.assertIsNone(self._conferidos())
+            primeiro.write_bytes(bruto)
+            self.assertEqual(self._conferidos(), certos)
+            self.assertLessEqual(len(fonte_protegida._NOMES_POR_RECIBO), 1)
 
 
 class ContextoNaPerguntaTest(unittest.TestCase):

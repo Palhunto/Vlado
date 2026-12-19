@@ -77,14 +77,17 @@ class DuplicataProtegidaTest(unittest.TestCase):
         self.proteger(doc['id'])
         fonte_protegida._NOMES_POR_RECIBO.clear()
         lidos = []
-        original = fonte_protegida.ler_json
+        # Cada recibo é lido em bytes uma vez só, e deles saem os nomes e o hash (desenho da Tranca na c3583cac): conta-se a
+        # leitura dos bytes (comum._ler_bytes), não mais a do ler_json.
+        import comum
+        original = comum._ler_bytes
 
         def contar(caminho):
             if Path(caminho).name == 'recibo.json':
                 lidos.append(Path(caminho))
             return original(caminho)
         recibos = len(ler_json(self.root / 'casos/alpha/manifesto.json')['registros_cadastro'])
-        with mock.patch.object(fonte_protegida, 'ler_json', contar):
+        with mock.patch.object(comum, '_ler_bytes', contar):
             for _ in range(3):
                 self.assertNotIn(MARCA, json.dumps(fonte_protegida.ocultar(self.root, 'alpha', recibo), ensure_ascii=False).lower())
             self.assertEqual(len(lidos), recibos, 'cada recibo, lido uma vez em três respostas')

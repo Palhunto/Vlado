@@ -426,11 +426,13 @@ def contexto_do_classificador(root, caso, pergunta=None):
         # The names under which a protected document's content arrived again (the copy, a line of a cadastro receipt with its
         # documento_id, protected by the p56-duplicata): a title or a name that brings one does not go either (Coruja, crossing
         # of the porteiro and the p56-duplicata, 18/12). Inside the try: when it does not read, no name goes.
-        copias = [nome for nome, _ in fonte_protegida._nomes_dos_recibos(root, manifesto, protegidos)]
-        if protegidos and not fonte_protegida.recibos_conferidos(root, manifesto):
-            # A receipt in zeros, cut or deleted: the copies' names are not known, and no name goes (R1 of the Lince on 1c27e79f),
-            # as with an unreadable origin record.
+        # A receipt in zeros, cut, deleted or not the one the manifest recorded: the copies' names are not known, and no name goes
+        # (R1 of the Lince on 1c27e79f), as with an unreadable origin record. The names and the verdict come from one reading of
+        # each receipt (the Tranca's design after the windows of two threads on d1ebb99c and c3583cac).
+        copias = fonte_protegida.nomes_dos_recibos_conferidos(root, manifesto, protegidos) if protegidos else set()
+        if copias is None:
             return None
+        copias = [nome for nome, _ in copias]
     except Exception:  # noqa: BLE001 - without the manifest or the protected list no name goes, and the question goes on
         return None
 
