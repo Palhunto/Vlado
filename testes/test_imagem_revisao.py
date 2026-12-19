@@ -103,7 +103,8 @@ class ImagemNaRevisaoTest(unittest.TestCase):
         # A passage only found by buscar, never read, is not a reading.
         achada = self.tool(acao='buscar', consulta='Total')[0]['resultados'][0]
         self.assertTrue(self.recusa(acao='imagem', referencia=achada['referencia']).startswith('Referência não reconhecida'))
-        # The reading of another round: the conversation keeps only this round's, and one of another is not taken.
+        # The function's own check of the reading's round, on top of the conversation's (it keeps only the readings of the
+        # round in course: test_leitura_da_pergunta_anterior_nao_abre_no_complemento, with a complement question).
         lida = self.tool(acao='imagem', documento=self.docs['.png'])[0]
         self.ctx['references'][lida['referencia']]['rodada'] = 'R000'
         self.assertTrue(self.recusa(acao='imagem', referencia=lida['referencia']).startswith('Referência não reconhecida'))
@@ -111,6 +112,33 @@ class ImagemNaRevisaoTest(unittest.TestCase):
         self.assertEqual(self.tool(acao='imagem', documento=self.docs['.png'], referencia=estranha)[0]['documento_id'],
                          self.docs['.png'])
         self.assertEqual(self.recusa(acao='imagem', documento='D999'), 'Documento fora do corpus.')
+
+    def test_leitura_da_pergunta_anterior_nao_abre_no_complemento(self):
+        # N3 of the Coruja on 1b6d929b: the complement question of the same conversation, for real (round R002). A reading
+        # of the question before (image of a PDF page, image file, passage read with ler, lines read with texto) is not
+        # recognised; beside a documento it is ignored, as before; the same page read again in R002 has its own reference.
+        from agente_fluxo_fixture import completar
+        pdf, png, txt = self.docs['.pdf'], self.docs['.png'], self.docs['.txt']
+        antigas = [self.tool(acao='imagem', documento=pdf, pagina=2)[0], self.tool(acao='imagem', documento=png)[0]]
+        hit = self.tool(acao='buscar', consulta='Total')[0]['resultados'][0]
+        self.tool(acao='ler', referencia=hit['referencia'])
+        linhas = self.tool(acao='texto', documento=txt)[0]
+        self.assertEqual(self.tool(acao='imagem', referencia=antigas[0]['referencia'])[0]['documento_id'], pdf)
+        completar(self.manager, self.identifier)
+        self.manager.rpc.ready.clear()
+        self.start(conversa=self.identifier, pergunta='Complemento técnico sintético.')
+        self.ctx = self.manager.contexts[self.identifier]
+        self.assertEqual((self.ctx['meta']['rodadas'], self.ctx['meta']['rodada']), (['R001', 'R002'], 'R002'))
+        for antiga in [*antigas, hit]:
+            with self.subTest(referencia=antiga['referencia'][:12]):
+                self.assertEqual(self.recusa(acao='imagem', referencia=antiga['referencia']),
+                                 'Referência não reconhecida: informe documento (ex.: D002) e, para PDF, pagina.')
+        self.assertEqual(self.recusa(acao='texto', referencia=linhas['referencia']),
+                         'Referência não reconhecida: informe documento (ex.: D002).')
+        self.assertEqual(self.tool(acao='imagem', documento=png, referencia=antigas[0]['referencia'])[0]['documento_id'], png)
+        nova = self.tool(acao='imagem', documento=pdf, pagina=2)[0]
+        self.assertNotEqual(nova['referencia'], antigas[0]['referencia'])
+        self.assertEqual(self.tool(acao='imagem', referencia=nova['referencia'])[0]['localizador'], 'página física PDF 2')
 
     def test_documento_que_nao_e_o_da_referencia_e_recusado(self):
         pdf, png = self.docs['.pdf'], self.docs['.png']
