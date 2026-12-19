@@ -196,6 +196,26 @@ class NumerosPorAchadoTest(unittest.TestCase):
         self.assertEqual(len(cb.citaveis([f'Pagou R$ {n}.000,00 no lote {n}.' for n in range(1, 30)])), 12)
         self.assertEqual(cb.citaveis(['', None, 'Sem valor algum.']), [])
 
+    def test_valor_citavel_tem_teto_de_tamanho(self):
+        """N1 da Tranca na prevenção: «R$» seguido de 5 mil algarismos saía inteiro (5.006 caracteres) nos dados da síntese e
+        na recusa. O valor acima de CARACTERES_POR_VALOR não é oferecido (nem cortado), e não toma a vaga dos outros."""
+        longo = 'R$ ' + '9' * 5000 + ',00'
+        texto = f'O contrato soma {longo}; o aditivo, R$ 8,75 milhões em 12 de setembro de 2025.'
+        self.assertEqual(self.escritos([texto]), ['R$ 8,75 milhões', '12 de setembro de 2025'])
+        self.assertEqual(self.escritos([texto] * 2, limite=1), ['R$ 8,75 milhões'])
+        no_teto = 'R$ ' + '1' * (cb.CARACTERES_POR_VALOR - 6) + ',00'
+        self.assertEqual(len(no_teto), cb.CARACTERES_POR_VALOR)
+        self.assertEqual(self.escritos([f'Pagou {no_teto}.', f'Pagou {no_teto[:-3]}1,00.']), [no_teto])
+        self.assertEqual(self.escritos(['Pagou US$ 1,234,567,890.50 million.'], 'en'), ['US$ 1,234,567,890.50 million'])
+        # Na recusa 4b: o valor longo do achado não vai no motivo.
+        data = {'achados': [{'id': 'A001', 'subquestao': '...', 'versoes': [{'versao': 1, 'natureza': 'declaracao_documental',
+                 'limitacoes': '...', 'redacao': texto}]}],
+                'evidencias': [], 'vinculos': [], 'destinos': [{'achado_id': 'A001', 'versao': 1, 'destino': 'incluido', 'motivo': '...'}]}
+        motivo, = [r['motivo'] for r in cb.conferir('O contrato soma R$ 3,00 [A001@v1].', data, {})['recusas']
+                   if r['tipo'] == 'numero_fora_do_achado']
+        self.assertTrue(motivo.endswith(' A001 v1 traz: R$ 8,75 milhões.'), motivo)
+        self.assertLess(len(motivo), 400)
+
     def test_copiado_como_escrito_o_valor_passa_na_conferencia(self):
         for idioma in (None, 'en'):
             for texto in self.TEXTOS:

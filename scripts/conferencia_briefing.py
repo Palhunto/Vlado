@@ -155,6 +155,11 @@ def valores(texto, idioma=None):
 # e na recusa do número fora do achado (os da mesma espécie, até CITAVEIS_NA_RECUSA).
 CITAVEIS_POR_ACHADO = 12
 CITAVEIS_NA_RECUSA = 6
+# N1 da Tranca na prevenção: o valor citável não tinha teto de tamanho («R$» seguido de 5 mil algarismos saía inteiro, 5.006
+# caracteres, até 12 por achado nos dados da síntese e 6 na recusa). Um valor mais longo que isto não é oferecido: cortado,
+# seria outro valor para o modelo copiar. Os de verdade cabem com folga («US$ 1,234,567,890.50 million» tem 28 caracteres,
+# «12 de setembro de 2025» tem 22); os 60, e não os 40 que a Tranca sugeriu, deixam lugar a uma unidade por extenso.
+CARACTERES_POR_VALOR = 60
 
 
 def _citavel(mark):
@@ -199,8 +204,9 @@ def _citaveis_do_texto(texto, idioma, memoria=None):
     lidos = []
     for mark in _leitura_inteira(texto, idioma):
         chave = _chave(mark, texto) if _citavel(mark) else None
-        if chave is not None:
-            lidos.append((chave, _escrito(mark, texto)))
+        escrito = _escrito(mark, texto) if chave is not None else ''
+        if chave is not None and len(escrito) <= CARACTERES_POR_VALOR:
+            lidos.append((chave, escrito))
     if memoria is not None:
         memoria[(texto, idioma)] = lidos
     return lidos
