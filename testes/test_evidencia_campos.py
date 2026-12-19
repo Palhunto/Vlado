@@ -393,6 +393,10 @@ class CamposDaEvidenciaTest(unittest.TestCase):
         recusa = self.excecao_ao_revisar(adicionais=[[self.imagem()], [self.completa(papel='outro')]])
         self.assertEqual(str(recusa), f'A evidência adicional 1 da revisão de A002: {PAPEL}')
         self.assertNotIsInstance(recusa, RecusaDoReabrir)
+        # And after the fields there too (R1 of the Agulha on 08b2c141: nothing held it, and with the order swapped every
+        # test passed): a new evidence with contexto empty and papel out of the list meets the fields' refusal.
+        self.assertEqual(str(self.excecao_ao_revisar(adicionais=[[], [self.completa(papel='outro', contexto='')]])),
+                         f'A evidência adicional 1 da revisão de A002: o campo contexto está vazio. {ESCREVA}')
 
     def test_achado_que_nao_e_objeto_e_recusado_pelo_item(self):
         # The Maestro's decision of 19/12/2026: an item of achados that is not an object gave the model the text of an
