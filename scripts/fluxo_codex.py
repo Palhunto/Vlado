@@ -324,6 +324,26 @@ def texto(value, label):
     return value
 
 
+DESCRICAO_VISUAL = ('Evidência visual exige descricao (texto não vazio, até 200000 caracteres): a descrição da região da '
+                    'imagem, no campo descricao da evidência ou em localizador.descricao.')
+
+
+def descricao_visual(value):
+    """The region's description of an evidence read on an image: the evidence's own ``descricao``, where MESA.md puts it
+    («descreva a região em descricao, no lugar de trecho e linhas»), or, when that one is missing (absent, null, blank or
+    not text), ``localizador.descricao``. A saved evidence appears to the model in the DATA (evidencias_publicadas) with
+    the description inside its localizador, and a review copied that shape into evidencias_adicionais (paid test of
+    18/12/2026, image f6ac3ec7: the same review refused four times by a sentence that did not name the field). With both,
+    the evidence's own field is the one kept. The refusal names the field and the two places."""
+    localizador = value.get('localizador')
+    for descricao in (value.get('descricao'), localizador.get('descricao') if isinstance(localizador, dict) else None):
+        if isinstance(descricao, str) and descricao.strip():
+            if len(descricao) > 200000:
+                raise ValueError(DESCRICAO_VISUAL)
+            return descricao
+    raise ValueError(DESCRICAO_VISUAL)
+
+
 def falta_sem_leitura(citacoes, etapa):
     """The refusal part for [fonte:…] without a reading registered in this round: the first 16 characters of a reference,
     or that it is out of the form, never the whole of what the model wrote. The synthesis keeps its words (the ruler's
@@ -649,7 +669,7 @@ class Fluxo:
             return {**common, 'modo': 'visual', 'fonte_textual': None, 'fonte_sha256': None, 'indice': None,
                     'trecho': value.get('trecho', ''), 'localizador': {'tipo': 'regiao',
                     'pagina_pdf': hit.get('pagina_pdf'), 'linha_inicio': None, 'linha_fim': None,
-                    'descricao': texto(value.get('descricao'), 'Descrição da região visual')}}
+                    'descricao': descricao_visual(value)}}
         return {**common, 'modo': 'indexada', 'fonte_textual': hit['fonte_textual'],
             'fonte_sha256': hit['fonte_sha256'], 'trecho': texto(value.get('trecho'), 'Trecho literal'),
             'indice': {'geracao': hit['geracao'], 'referencia': hit['referencia_sqlite'],
