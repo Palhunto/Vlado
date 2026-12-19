@@ -68,6 +68,10 @@ PODA_SEM_JANELA = 'poda_por_etapa exige janela_por_etapa true (a poda só vale d
 # (3) of the Tranca on bfe01d82: the notice of the calls whose results the pruning took out of the window (``callIds``), sent
 # before the provider's next call. The backend stops counting a reading only they had as reopened in the stage (codex_apuracao).
 EVENTO_DA_PODA = 'item/pruned'
+# N1 of the Tranca on b7e67331: the turn stops when the backend fails to take that notice (fail-closed), with the code 'poda',
+# which the conversation resumes from (codex_apuracao.CAUSAS_ERRO).
+PODA_SEM_AVISO = ('A conta das leituras da etapa não recebeu a poda do contexto; a etapa parou para não aceitar uma fonte que '
+                  'o modelo já não vê.')
 VERSAO = 'api-1'
 HISTORICO = 'api_historico.json'
 
@@ -857,6 +861,21 @@ class ServidorAPI:
         except Exception:  # noqa: BLE001 - a backend recording failure must not stall the provider turn
             pass
 
+    def _avisar_poda(self, thread, turno, podados):
+        """(3) of the Tranca on bfe01d82: the backend hears of the pruning before the call. N1 of the Tranca on b7e67331:
+        unlike any other notice (_emitir), one the backend fails to take stops the turn, before the call, with an error the
+        conversation resumes from. Swallowed, the readings that left went on counting as reopened, and the question ended
+        with no refusal and no line in the log."""
+        if self.closed:
+            raise ErroIA('Conexão com a API encerrada. Tente novamente.', codigo='conexao')
+        try:
+            self.callback({'method': EVENTO_DA_PODA, 'params': {'threadId': thread.id, 'turnId': turno, 'callIds': podados}})
+        except Exception as exc:  # noqa: BLE001 - whatever the backend raised, the call does not go
+            # The type only: the text of an exception may carry a path (SEG-06).
+            log.error('Aviso da poda não tratado na janela %s (%s): a etapa para, retomável.', thread.janela['chave'][:200],
+                      type(exc).__name__)
+            raise ErroIA(PODA_SEM_AVISO, codigo='poda') from exc
+
     def _executar(self, thread, turno):
         status, erro = 'completed', None
         try:
@@ -907,7 +926,7 @@ class ServidorAPI:
                 log.info('Poda na janela %s: %d resultado(s) antigo(s) fora do contexto.', thread.janela['chave'][:200],
                          len(podados))
                 # Before the call: what it answers (a review's guardar) is checked without the readings that left.
-                self._emitir(EVENTO_DA_PODA, thread, turnId=turno, callIds=podados)
+                self._avisar_poda(thread, turno, podados)
             caracteres = _caracteres(thread)
             # Only Anthropic takes it. N1 of the Agulha on e2df2378: the Mesa may switch the provider in the middle of a
             # question whose conversation froze an effort; the provider in use then goes without it, as ler_inferencia

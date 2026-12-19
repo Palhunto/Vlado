@@ -145,6 +145,10 @@ CAUSAS_ERRO = {
     'ocupado': ('erro', 'ocupado', 'O turno anterior ainda estava sendo encerrado pela API. Tente novamente em instantes.'),
     'historico': ('erro', 'historico', 'Não foi possível salvar o histórico da conversa na API.'),
     'tempo_etapa': ('erro', 'tempo_etapa', 'Tempo máximo de 10 minutos para a etapa excedido.'),
+    # N1 of the Tranca on b7e67331 (inferencia_api.PODA_SEM_AVISO): the stage stops rather than accept a source the model no
+    # longer sees. Resuming starts the stage again, with nothing it read counted.
+    'poda': ('erro', 'poda', 'A etapa parou por uma falha interna ao enxugar o contexto da IA (leituras antigas retiradas). '
+             'O que já foi concluído foi preservado; use «Tentar novamente» para retomar desta etapa.'),
     'limite_consulta': ('sem_cota', 'limite_consulta', None),
     'limite_dia': ('sem_cota', 'limite_dia', None),
     'limite_cota_conta': ('sem_cota', 'limite_cota_conta', None),
