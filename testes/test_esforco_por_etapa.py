@@ -2,10 +2,12 @@
 
 Provedor e cliente simulados; sem rede, sem chave real, sem chamada paga.
 """
+import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 TESTES = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTES.parent / 'scripts'))
@@ -41,7 +43,7 @@ class ConfiguracaoTest(unittest.TestCase):
 
     def test_a_forma_aceita(self):
         self.configurar(esforco_por_etapa={'sintese': 'high', 'revisao': ['low', 'medium'], 'busca': None,
-                                           'plano': [None, None], 'inventario': [None, 'max']})
+                                           'plano': [None, None], 'inventario': [None, 'max']}, janela_por_etapa=True)
         self.assertEqual(ler_inferencia(self.root).esforco_por_etapa,
                          (('inventario', (None, 'max')), ('revisao', ('low', 'medium')), ('sintese', ('high', 'high'))))
 
@@ -53,8 +55,26 @@ class ConfiguracaoTest(unittest.TestCase):
                 with self.assertRaisesRegex(ErroIA, 'esforco_por_etapa'):
                     ler_inferencia(self.root)
 
+    def test_sem_a_janela_e_recusado_com_qualquer_provedor(self):
+        """R1 of the Agulha on e2df2378, decided by the Maestro (19/12/2026): without the window, each change of effort
+        writes the whole conversation in the cache again."""
+        self.assertEqual(inferencia_api.ESFORCO_SEM_JANELA, 'esforco_por_etapa exige janela_por_etapa true (sem a janela, '
+                                                            'trocar o esforço regrava o cache inteiro).')
+        for provedor in ('anthropic', 'openai'):
+            for janela in ({}, {'janela_por_etapa': False}):
+                with self.subTest(provedor=provedor, **janela):
+                    escrever_json(self.root / 'configuracao.json', {'provedor': provedor, 'modelo_preferido': None,
+                                                                    'esforco_por_etapa': AB, **janela})
+                    with self.assertRaises(ErroIA) as recusa:
+                        ler_inferencia(self.root)
+                    self.assertEqual(str(recusa.exception), inferencia_api.ESFORCO_SEM_JANELA)
+        self.configurar(esforco_por_etapa={'revisao': None, 'sintese': [None, None]})  # no level: nothing changes
+        self.assertEqual(ler_inferencia(self.root).esforco_por_etapa, ())
+        self.configurar(esforco_por_etapa=AB, janela_por_etapa=True)
+        self.assertEqual(ler_inferencia(self.root).esforco_por_etapa, (('revisao', ('low', 'medium')),))
+
     def test_com_a_openai_fica_sem_efeito_e_a_mesa_nao_o_muda(self):
-        self.configurar(esforco_por_etapa=AB)
+        self.configurar(esforco_por_etapa=AB, janela_por_etapa=True)
         escrever_json(inferencia_api._ajustes(self.root), {'provedor': 'openai', 'modelo_preferido': None})
         self.assertEqual(ler_inferencia(self.root).esforco_por_etapa, ())
         escrever_json(inferencia_api._ajustes(self.root), {'provedor': 'anthropic', 'esforco_por_etapa': {'sintese': 'max'}})
@@ -82,7 +102,7 @@ class TurnoTest(servidor_api.Base):
     def setUp(self):
         super().setUp()
         self.esforcos = []
-        original = self.provedor.gerar
+        original = self.sem_esforco = self.provedor.gerar  # its arguments are the OpenAI provider's: no esforco
 
         def gerar_com_esforco(**kwargs):
             self.esforcos.append(kwargs.pop('esforco', 'ausente'))
@@ -116,9 +136,23 @@ class TurnoTest(servidor_api.Base):
     def test_o_catalogo_so_traz_o_esforco_quando_ha(self):
         self.assertNotIn('esforcoPorEtapa', self.servidor.call('model/list', {})['data'][0])
         escrever_json(self.root / 'configuracao.json', {'provedor': 'anthropic', 'modelo_preferido': None,
-                                                        'esforco_por_etapa': {**AB, 'sintese': 'high'}})
+                                                        'esforco_por_etapa': {**AB, 'sintese': 'high'},
+                                                        'janela_por_etapa': True})
         self.assertEqual(self.servidor.call('model/list', {})['data'][0]['esforcoPorEtapa'],
                          {'revisao': ['low', 'medium'], 'sintese': ['high', 'high']})
+
+    def test_com_o_provedor_trocado_na_mesa_no_meio_da_pergunta_o_turno_segue_sem_o_esforco(self):
+        """N1 of the Agulha on e2df2378: the conversation froze an effort with Anthropic, and the Mesa switched to OpenAI
+        before the stage's turn. The turn used to fail with a TypeError of gerar(); the provider in use goes without it."""
+        self.responder(1)
+        thread = self.iniciar_thread()
+        escrever_json(inferencia_api._ajustes(self.root), {'provedor': 'openai', 'modelo_preferido': None})
+        self.provedor.gerar = self.sem_esforco
+        with patch.dict(os.environ, {'OPENAI_API_KEY': 'sk-sintetica'}):
+            self.servidor.call('turn/start', {'threadId': thread, 'input': [{'type': 'text', 'text': 'a'}], 'esforco': 'low'})
+            turno = self.proxima('turn/completed')['params']['turn']
+        self.assertEqual(turno['status'], 'completed', turno)
+        self.assertEqual(len(self.provedor.chamadas), 1)
 
 
 def catalogo(esforco):

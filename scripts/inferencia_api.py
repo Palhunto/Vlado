@@ -213,6 +213,12 @@ ETAPAS_COM_MODELO = ('inventario', 'plano', 'busca', 'geracao_inicial', 'revisao
 # current models (claude-api skill: Claude Haiku 5.5, Sonnet 5.5 and Opus 5.5 take low to max); a stage without one keeps
 # the model's default (medium on Claude Haiku 5.5), as today.
 NIVEIS_DE_ESFORCO = ('low', 'medium', 'high', 'xhigh', 'max')
+# R1 of the Agulha on e2df2378, decided by the Maestro (19/12/2026): changing the effort between calls invalidates the cache of
+# the messages, and without the window of the group of stages each change writes the whole conversation in the cache again.
+# Refused whatever the provider: the Mesa may switch it, and the switch must not make configuracao.json wrong in the middle of
+# a question.
+ESFORCO_SEM_JANELA = ('esforco_por_etapa exige janela_por_etapa true (sem a janela, trocar o esforço regrava o cache '
+                      'inteiro).')
 
 
 @dataclass(frozen=True)
@@ -248,11 +254,10 @@ def modelos_por_etapa(valor, provedor) -> tuple:
     return escolhidos
 
 
-def esforco_por_etapa(valor, provedor) -> tuple:
+def esforco_por_etapa(valor) -> tuple:
     """Front 2: ``{etapa: nível | [nível da tentativa 1, nível da tentativa 2] | null}`` -> ((etapa, (n1, n2)), ...) in the
-    order of the stages, a level None where the attempt keeps the model's default; ValueError for anything else. With a
-    provider other than Anthropic, (): the Mesa may switch the provider, and this choice of configuracao.json then has no
-    effect instead of stopping every question."""
+    order of the stages, a level None where the attempt keeps the model's default; ValueError for anything else.
+    ler_inferencia keeps it out of a provider other than Anthropic."""
     if valor is None or valor == {}:
         return ()
     if not isinstance(valor, dict) or set(valor) - set(ETAPAS_COM_MODELO):
@@ -268,7 +273,7 @@ def esforco_por_etapa(valor, provedor) -> tuple:
                              + ', uma lista de dois (tentativa 1 e tentativa 2; null para o padrão do modelo) ou null.')
         if any(niveis):
             escolhidos.append((etapa, niveis))
-    return tuple(escolhidos) if provedor == 'anthropic' else ()
+    return tuple(escolhidos)
 
 
 @dataclass(frozen=True)
@@ -349,10 +354,14 @@ def ler_inferencia(root: Path) -> Inferencia:
         raise ErroIA(f'trecho_da_busca em configuracao.json deve ser null ou um inteiro de {TRECHO_DA_BUSCA_MINIMO} '
                      f'a {TRECHO_DA_BUSCA_MAXIMO}.')
     try:  # front 2: only in configuracao.json (the Mesa's choices do not touch it); absent, each model's default effort
-        esforco = esforco_por_etapa(config.get('esforco_por_etapa'), provedor)
+        esforco = esforco_por_etapa(config.get('esforco_por_etapa'))
     except ValueError as exc:
         raise ErroIA(f'{exc} Corrija configuracao.json.') from exc
-    return Inferencia(provedor, modelo.strip(), limite, por_etapa, janela, trecho, esforco)
+    if esforco and not janela:
+        raise ErroIA(ESFORCO_SEM_JANELA)
+    # With a provider other than Anthropic the choice has no effect: the Mesa may switch the provider, and the choice then
+    # stops no question.
+    return Inferencia(provedor, modelo.strip(), limite, por_etapa, janela, trecho, esforco if provedor == 'anthropic' else ())
 
 
 def resumo_inferencia(root: Path) -> dict:
@@ -840,7 +849,11 @@ class ServidorAPI:
                 return 'interrupted'
             item = f'{turno}-{passo}'
             modelo = thread.modelo_do_turno or thread.modelo
-            esforco = {'esforco': thread.esforco_do_turno} if thread.esforco_do_turno else {}  # only Anthropic takes it
+            # Only Anthropic takes it. N1 of the Agulha on e2df2378: the Mesa may switch the provider in the middle of a
+            # question whose conversation froze an effort; the provider in use then goes without it, as ler_inferencia
+            # leaves it out of any other provider, instead of failing the turn with the argument it does not know.
+            esforco = ({'esforco': thread.esforco_do_turno}
+                       if thread.esforco_do_turno and inferencia.provedor == 'anthropic' else {})
             try:
                 resposta = provedor.gerar(
                     modelo=modelo, instrucoes=thread.instrucoes, historico=thread.contexto(),
