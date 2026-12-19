@@ -23,8 +23,10 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import apuracao  # noqa: E402
 import cadastrar_documentos as cadastro  # noqa: E402
 from comum import ler_json  # noqa: E402
+import conferencia_briefing  # noqa: E402
 import fila_extracao  # noqa: E402
 import fonte_protegida  # noqa: E402
 import interface_pesquisa  # noqa: E402
@@ -121,6 +123,63 @@ class ErroSemNomeHttpTest(Http):
         self.assertEqual(status, 400, corpo)
         self.sem_nome(corpo, 'troca que falhou')
         self.assertTrue(corpo['erro'].startswith(interface_pesquisa.FALHA_INTERNA), corpo)
+
+
+    def test_os_conflitos_de_rascunho_e_de_nota_passam_pela_troca(self):
+        """409 com o que está guardado (lacuna da Tranca no e30ea2be). O rascunho em conflito volta com o texto salvo, que
+        pode citar o nome. A nota volta hoje só com id, revisão e data: o teste forja um atual com o nome e guarda o
+        contrato, que toda resposta de erro passa pela troca."""
+        self.proteger()
+        rotulo = fonte_protegida.rotulo(self.doc['id'])
+        rascunho = {'caso': 'alpha', 'tela': 'pergunta', 'versao': 0, 'conteudo': {'texto': f'Ver o {RECEBIDO}.'}}
+        status, corpo = self.post(self.admin, 'rascunhos-salvar', rascunho)
+        self.assertEqual(status, 200, corpo)
+        status, corpo = self.post(self.admin, 'rascunhos-salvar', {**rascunho, 'conteudo': {'texto': 'Outra aba.'}})
+        self.assertEqual(status, 409, corpo)
+        self.sem_nome(corpo, 'conflito de rascunho')
+        self.assertEqual(corpo['atual']['conteudo']['texto'], f'Ver o {rotulo}.')
+        conflito = apuracao.ConflitoNota({'nota_id': 'E1', 'revisao': 2, 'titulo': f'Sobre o {RECEBIDO}'})
+        with mock.patch.object(apuracao, 'executar', side_effect=conflito):
+            status, corpo = self.post(self.admin, 'apuracao-nota-salvar', {'caso': 'alpha', 'nota_id': 'E1', 'revisao_nota': 1})
+        self.assertEqual(status, 409, corpo)
+        self.sem_nome(corpo, 'conflito de nota')
+        self.assertEqual(corpo['atual']['titulo'], f'Sobre o {rotulo}')
+
+    def test_o_caso_que_o_portao_resolve_pela_conversa_vale_para_a_troca(self):
+        """Pedido só com a conversa (lacuna da Tranca no e30ea2be): a troca usa a apuração que o portão resolveu, porque o
+        pedido não a traz."""
+        (self.root / self.doc['arquivo']).write_bytes(self.bytes_do_original)  # a rodada confere o acervo ao começar
+        conversa = self.perguntar(self.admin)
+        self.proteger()
+        recusa = ValueError(f'Arquivo ausente: {self.doc["arquivo"]}')
+        with mock.patch.object(self.manager, 'cancelar', side_effect=recusa):
+            status, corpo = self.post(self.admin, 'codex-cancelar', {'conversa': conversa})
+        self.assertEqual(status, 400, corpo)
+        self.sem_nome(corpo, 'pedido só com a conversa')
+        self.assertIn(f'/originais/{self.doc["id"]}', corpo['erro'])
+
+
+class ResumoTest(unittest.TestCase):
+    """O resumo da recusa da síntese (conferencia_briefing._resumo), sem rodada."""
+
+    def test_junta_os_espacos_antes_da_troca(self):
+        # N1 da Tranca no 9388de81: trocado antes de juntar, o nome escrito com quebra de linha, tab ou dois espaços no meio
+        # não era achado, e a junção o devolvia inteiro.
+        rotulo = fonte_protegida.rotulo('D002')
+        troca = fonte_protegida.Trocador.__new__(fonte_protegida.Trocador)
+        troca.protegidos, troca.pares = frozenset({'D002'}), (('Relato de Zefa Fonte.txt', rotulo),)
+        for escrito in ('Relato de\nZefa Fonte.txt', 'Relato de\tZefa Fonte.txt', 'Relato de  Zefa Fonte.txt'):
+            with self.subTest(escrito=escrito):
+                resumo = conferencia_briefing._resumo(f'A fonte sintética cita o {escrito} no fim.', troca)
+                self.assertEqual(resumo, f'A fonte sintética cita o {rotulo} no fim.')
+
+    def test_o_corte_volta_ate_nenhum_nome_ficar_partido(self):
+        # O laço do corte (lacuna da Tranca no 9388de81): ao recuar para o começo de um nome, o corte pode cair dentro de
+        # outro que termina depois. Numa passada só, ficaria «Ana Maria», pedaço do nome «Ana Maria Zefa».
+        texto = 'a' * 139 + ' Ana Maria Zefa Fonte no fim.'
+        # 157 cai dentro de «Zefa Fonte» (150 a 160), depois do fim de «Ana Maria Zefa» (140 a 154).
+        self.assertEqual((texto.index('Ana Maria Zefa'), texto.index('Zefa Fonte')), (140, 150))
+        self.assertEqual(conferencia_briefing._resumo(texto, None, ('Ana Maria Zefa', 'Zefa Fonte')), 'a' * 139 + ' ...')
 
 
 class RedacaoCortadaTest(unittest.TestCase):

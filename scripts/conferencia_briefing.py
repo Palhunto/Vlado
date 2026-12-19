@@ -319,11 +319,13 @@ def _citacoes(texto, lista):
 def _resumo(frase, trocar=None, nomes=()):
     """``frase`` in one line, up to 160 characters. The Tranca's note (Leva 2, 18/12/2026): cut at 157, a document's name
     could be cut in the middle, and the swap of what the screen reads (fonte_protegida.ocultar) does not find the half
-    of a name. ``trocar``, the protected-source swap of the case, goes over the text before the cut: a protected name
-    goes as its label. ``nomes``: the names of the case's documents (fonte_protegida.nomes_dos_documentos, spaces
-    joined): the cut never splits one, and goes before it, so that the swap of a document protected later finds it
-    whole in what was kept."""
-    frase = ' '.join((trocar(frase) if trocar is not None else frase).split())
+    of a name. ``trocar``, the protected-source swap of the case, goes over the text joined in one line, before the cut:
+    a protected name goes as its label. ``nomes``: the names of the case's documents (fonte_protegida.nomes_dos_documentos,
+    spaces joined): the cut never splits one, and goes before it, so that the swap of a document protected later finds
+    it whole in what was kept."""
+    # Joined BEFORE the swap (N1 of the Tranca on 9388de81): a name written with a line break, a tab or two spaces is whole only once joined.
+    frase = ' '.join(frase.split())
+    frase = trocar(frase) if trocar is not None else frase
     if len(frase) <= 160:
         return frase
     corte, antes = 157, None
