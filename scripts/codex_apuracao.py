@@ -3659,10 +3659,12 @@ class Conversas:
             result.update(referencia=ref, documento_id=document['id'], sha256=document['sha256'])
             if document.get('tipo_fonte') == 'registro_do_sistema':  # the round's cadastro receipt, as a search marks it
                 result['linhas_referem_se_a'] = LINHAS_DO_RECIBO
+            # The page only of a PDF (O1 of the Coruja on the paid test of 18/12/2026): an image file opened with pagina
+            # kept it, and the publication refused its evidence («Não inventar página PDF para outro formato.»).
             self._reference(identifier, run, {'referencia': ref, 'documento_id': document['id'], 'caso_id': case,
                     'rodada': round_id, 'geracao': 'v1', 'original': 'entradas/' + document['arquivo'],
                     'original_sha256': document['sha256'], 'localizador': locator,
-                    'pagina_pdf': page if action == 'imagem' else None, 'trecho': excerpt,
+                    'pagina_pdf': page if action == 'imagem' and path.suffix.lower() == '.pdf' else None, 'trecho': excerpt,
                     'direta': True, 'modo_leitura': action})
         elif action == 'guardar':
             # Existing threads retain their original dynamic-tool enum. Reuse its

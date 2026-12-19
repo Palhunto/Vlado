@@ -147,6 +147,35 @@ class ImagemNaRevisaoTest(unittest.TestCase):
         self.assertEqual([(r['achado_id'], r['suporte']) for r in self.ctx['pipeline'].data['revisoes_assistidas']],
                          [('A001', 'sustentado')])
 
+    def test_imagem_avulsa_aberta_com_pagina_nao_registra_pagina_de_pdf(self):
+        # O1 of the Coruja: a .jpg or .png opened with pagina kept the page, and its evidence was refused at publication.
+        for sufixo in ('.jpg', '.png'):
+            with self.subTest(arquivo=sufixo):
+                lida = self.tool(acao='imagem', documento=self.docs[sufixo], pagina=3)[0]
+                self.assertIsNone(self.ctx['references'][lida['referencia']]['pagina_pdf'])
+                evento = next(e['dados'] for e in reversed(self.ctx['events'])
+                              if e['tipo'] == 'fonte' and e['dados']['referencia'] == lida['referencia'])
+                self.assertIsNone(evento['pagina_pdf'])
+        pdf = self.tool(acao='imagem', documento=self.docs['.pdf'], pagina=2)[0]
+        self.assertEqual(self.ctx['references'][pdf['referencia']]['pagina_pdf'], 2)
+
+    def test_evidencia_de_imagem_avulsa_lida_com_pagina_e_publicada(self):
+        self.guardar('inventario', (self.tool(acao='cobertura'), 'Inventário sintético: quatro fontes.')[1])
+        self.guardar('plano', 'Plano sintético: conferir a nota.')
+        self.wait_stage('busca')
+        self.tool(acao='buscar', consulta='Total')
+        lida = self.tool(acao='imagem', documento=self.docs['.jpg'], pagina=1)[0]
+        self.guardar('busca', 'Busca sintética: Total; nota aberta.')
+        self.guardar('geracao_inicial', {'texto': 'Geração inicial sintética.', 'achados': [{
+            'subquestao': 'O que mostra a nota?', 'redacao': 'A nota sintética é uma imagem em branco.',
+            'natureza': 'declaracao_documental', 'limitacoes': 'Leitura visual de documento sintético.',
+            'evidencias': [{'referencia': lida['referencia'], 'descricao': 'a imagem inteira, sem texto',
+                            'papel': 'suporte', 'justificativa': 'A imagem não traz texto.', 'atribuicao': 'Nota sintética',
+                            'contexto': 'Imagem avulsa do caso.', 'limitacoes': 'Sem transcrição validada.'}]}]})
+        self.wait_stage('revisao')
+        [evidencia] = self.ctx['pipeline'].data['evidencias']
+        self.assertEqual((evidencia['modo'], evidencia['localizador']['pagina_pdf']), ('visual', None))
+
 
 if __name__ == '__main__':
     unittest.main()
