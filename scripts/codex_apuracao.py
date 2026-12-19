@@ -2401,6 +2401,9 @@ class Conversas:
                     ctx['meta']['modelos_por_etapa'] = dict(catalogo['modelosPorEtapa'])
                 if isinstance(catalogo.get('contexto'), dict) and catalogo['contexto']:
                     ctx['meta']['contexto'] = dict(catalogo['contexto'])
+                ctx['meta'].pop('esforco_por_etapa', None)  # front 2: the effort of each stage's attempts, frozen the same way
+                if isinstance(catalogo.get('esforcoPorEtapa'), dict) and catalogo['esforcoPorEtapa']:
+                    ctx['meta']['esforco_por_etapa'] = dict(catalogo['esforcoPorEtapa'])
             run = ctx['run'] if retomada else self._freeze(identifier, question)
             if ctx.get('cancel'):
                 self._finish(identifier, 'interrompido')
@@ -2427,7 +2430,9 @@ class Conversas:
                                                'instrucoes': ctx['meta'].get('instrucoes'),
                                                **({'modelos_por_etapa': ctx['meta']['modelos_por_etapa']}
                                                   if ctx['meta'].get('modelos_por_etapa') else {}),
-                                               **({'contexto': ctx['meta']['contexto']} if ctx['meta'].get('contexto') else {})})
+                                               **({'contexto': ctx['meta']['contexto']} if ctx['meta'].get('contexto') else {}),
+                                               **({'esforco_por_etapa': ctx['meta']['esforco_por_etapa']}
+                                                  if ctx['meta'].get('esforco_por_etapa') else {})})
             self._execute_stages(identifier, question, rpc)
         except trava_cadastro.TravaInterrompida as exc:
             # Cancelled, or the Mesa is shutting down, while waiting to freeze: nothing was frozen.
@@ -2522,6 +2527,9 @@ class Conversas:
                     poda = ctx['meta']['contexto'].get('poda_por_etapa')
                     if poda and stage in ETAPAS_COM_PODA:  # leva 2, (h): the window prunes its old results
                         turno['poda'] = dict(poda)
+                niveis = (ctx['meta'].get('esforco_por_etapa') or {}).get(stage)
+                if isinstance(niveis, list) and len(niveis) == 2 and niveis[attempt - 1]:
+                    turno['esforco'] = niveis[attempt - 1]  # front 2: the output_config.effort of this attempt
                 result = rpc.call('turn/start', turno)
                 with self.lock:
                     if ctx['busy']:

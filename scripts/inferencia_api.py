@@ -215,6 +215,16 @@ def mapear_erro(exc: Exception, provedor=None) -> ErroIA:
 
 # The stages that may have a model of their own (fluxo_codex.ETAPAS; the comparison keeps the conversation's model).
 ETAPAS_COM_MODELO = ('inventario', 'plano', 'busca', 'geracao_inicial', 'revisao', 'sintese')
+# Front 2, effort per stage (esforco_por_etapa in configuracao.json): output_config.effort, Anthropic only. The levels of the
+# current models (claude-api skill: Claude Haiku 5.5, Sonnet 5.5 and Opus 5.5 take low to max); a stage without one keeps
+# the model's default (medium on Claude Haiku 5.5), as today.
+NIVEIS_DE_ESFORCO = ('low', 'medium', 'high', 'xhigh', 'max')
+# R1 of the Agulha on e2df2378, decided by the Maestro (19/12/2026): changing the effort between calls invalidates the cache of
+# the messages, and without the window of the group of stages each change writes the whole conversation in the cache again.
+# Refused whatever the provider: the Mesa may switch it, and the switch must not make configuracao.json wrong in the middle of
+# a question.
+ESFORCO_SEM_JANELA = ('esforco_por_etapa exige janela_por_etapa true (sem a janela, trocar o esforço regrava o cache '
+                      'inteiro).')
 
 
 @dataclass(frozen=True)
@@ -225,6 +235,7 @@ class Inferencia:
     modelos_por_etapa: tuple = ()  # ((etapa, modelo), ...): only the stages that do not use ``modelo``; Anthropic only
     janela_por_etapa: bool = False  # front 3, (a'): each group of stages sends the provider only its own turns
     trecho_da_busca: int | None = None  # front 3: the characters of each search result's passage that reach the model
+    esforco_por_etapa: tuple = ()  # ((etapa, (tentativa 1, tentativa 2)), ...): output_config.effort; Anthropic only
     poda_por_etapa: tuple = ()  # leva 2, (h): (gatilho, manter) for the windows of the busca and of the review; () today
 
 
@@ -250,6 +261,28 @@ def modelos_por_etapa(valor, provedor) -> tuple:
     if escolhidos and provedor != 'anthropic':
         raise ValueError('Modelo por etapa só com a Anthropic; com a OpenAI a conversa usa um modelo só.')
     return escolhidos
+
+
+def esforco_por_etapa(valor) -> tuple:
+    """Front 2: ``{etapa: nível | [nível da tentativa 1, nível da tentativa 2] | null}`` -> ((etapa, (n1, n2)), ...) in the
+    order of the stages, a level None where the attempt keeps the model's default; ValueError for anything else.
+    ler_inferencia keeps it out of a provider other than Anthropic."""
+    if valor is None or valor == {}:
+        return ()
+    if not isinstance(valor, dict) or set(valor) - set(ETAPAS_COM_MODELO):
+        raise ValueError('esforco_por_etapa: um objeto com etapas de ' + ', '.join(ETAPAS_COM_MODELO) + '.')
+    escolhidos = []
+    for etapa in ETAPAS_COM_MODELO:
+        nivel = valor.get(etapa)
+        if nivel is None:
+            continue
+        niveis = (nivel, nivel) if isinstance(nivel, str) else tuple(nivel) if isinstance(nivel, list) else ()
+        if len(niveis) != 2 or any(n is not None and n not in NIVEIS_DE_ESFORCO for n in niveis):
+            raise ValueError('esforco_por_etapa: o esforço de cada etapa é um de ' + ', '.join(NIVEIS_DE_ESFORCO)
+                             + ', uma lista de dois (tentativa 1 e tentativa 2; null para o padrão do modelo) ou null.')
+        if any(niveis):
+            escolhidos.append((etapa, niveis))
+    return tuple(escolhidos)
 
 
 def poda_por_etapa(valor) -> tuple:
@@ -342,13 +375,22 @@ def ler_inferencia(root: Path) -> Inferencia:
     if trecho is not None and (type(trecho) is not int or not TRECHO_DA_BUSCA_MINIMO <= trecho <= TRECHO_DA_BUSCA_MAXIMO):
         raise ErroIA(f'trecho_da_busca em configuracao.json deve ser null ou um inteiro de {TRECHO_DA_BUSCA_MINIMO} '
                      f'a {TRECHO_DA_BUSCA_MAXIMO}.')
+    try:  # front 2: only in configuracao.json (the Mesa's choices do not touch it); absent, each model's default effort
+        esforco = esforco_por_etapa(config.get('esforco_por_etapa'))
+    except ValueError as exc:
+        raise ErroIA(f'{exc} Corrija configuracao.json.') from exc
+    if esforco and not janela:
+        raise ErroIA(ESFORCO_SEM_JANELA)
     try:  # leva 2, (h): only in configuracao.json too, and only with the window
         poda = poda_por_etapa(config.get('poda_por_etapa'))
     except ValueError as exc:
         raise ErroIA(f'{exc} Corrija configuracao.json.') from exc
     if poda and not janela:
         raise ErroIA(PODA_SEM_JANELA)
-    return Inferencia(provedor, modelo.strip(), limite, por_etapa, janela, trecho, poda)
+    # With a provider other than Anthropic the choice of effort has no effect: the Mesa may switch the provider, and
+    # the choice then stops no question.
+    return Inferencia(provedor, modelo.strip(), limite, por_etapa, janela, trecho,
+                      esforco_por_etapa=esforco if provedor == 'anthropic' else (), poda_por_etapa=poda)
 
 
 def resumo_inferencia(root: Path) -> dict:
@@ -441,6 +483,7 @@ class _Thread:
         self.instrucoes = ''
         self.modelo = None
         self.modelo_do_turno = None  # the model of the stage this turn runs, when the conversation froze one (step 4)
+        self.esforco_do_turno = None  # front 2: the output_config.effort of the stage's attempt, when the conversation froze one
         self.turno = None
         self.redacao = None  # the newsroom of who asks this turn: its own key, when it has one (contract 8.5)
         self.cancelar = threading.Event()
@@ -644,10 +687,13 @@ class ServidorAPI:
     def _catalogo(self, params):
         inferencia = ler_inferencia(self.root)
         contexto = contexto_da_inferencia(inferencia)
-        # modelosPorEtapa and contexto only when there is one: a new conversation freezes them, as it freezes the model.
+        # modelosPorEtapa, contexto and esforcoPorEtapa only when there is one: a new conversation freezes them, as it
+        # freezes the model.
         return {'data': [{'model': inferencia.modelo, 'isDefault': True,
                           **({'modelosPorEtapa': dict(inferencia.modelos_por_etapa)} if inferencia.modelos_por_etapa else {}),
-                          **({'contexto': contexto} if contexto else {})}],
+                          **({'contexto': contexto} if contexto else {}),
+                          **({'esforcoPorEtapa': {e: list(n) for e, n in inferencia.esforco_por_etapa}}
+                             if inferencia.esforco_por_etapa else {})}],
                 'nextCursor': None}
 
     # -- threads ------------------------------------------------------------
@@ -742,6 +788,9 @@ class ServidorAPI:
         janela = params.get('janela')  # front 3, (a'): the key of the turn's window, when the conversation froze one
         if janela is not None and (not isinstance(janela, str) or not janela.strip() or len(janela) > 200):
             raise ErroIA('Janela de contexto do turno inválida.')
+        esforco = params.get('esforco')  # front 2: the effort of the stage's attempt, frozen in the conversation (Anthropic)
+        if esforco is not None and (thread.provedor != 'anthropic' or esforco not in NIVEIS_DE_ESFORCO):
+            raise ErroIA('Esforço da etapa inválido para esta conversa.')
         poda = params.get('poda')  # leva 2, (h): the pruning of the turn's window, when the conversation froze one
         if poda is not None:
             try:
@@ -771,6 +820,7 @@ class ServidorAPI:
             thread.turno = turno
             thread.redacao = self._redacao(params)
             thread.modelo_do_turno = modelo
+            thread.esforco_do_turno = esforco
             thread.poda_do_turno = poda or None
             thread.ocioso.clear()
             thread.cancelar.clear()
@@ -853,13 +903,18 @@ class ServidorAPI:
             if podados:
                 log.info('Poda na janela %s: %d resultado(s) antigo(s) fora do contexto.', thread.janela['chave'][:200], podados)
             caracteres = _caracteres(thread)
+            # Only Anthropic takes it. N1 of the Agulha on e2df2378: the Mesa may switch the provider in the middle of a
+            # question whose conversation froze an effort; the provider in use then goes without it, as ler_inferencia
+            # leaves it out of any other provider, instead of failing the turn with the argument it does not know.
+            esforco = ({'esforco': thread.esforco_do_turno}
+                       if thread.esforco_do_turno and inferencia.provedor == 'anthropic' else {})
             try:
                 resposta = provedor.gerar(
                     modelo=modelo, instrucoes=thread.instrucoes, historico=thread.contexto(),
                     ferramentas=thread.ferramentas, max_tokens=teto,
                     ao_texto=lambda delta, item=item: self._emitir('item/agentMessage/delta', thread,
                                                                     itemId=item, delta=delta),
-                    cancelado=thread.cancelar.is_set)
+                    cancelado=thread.cancelar.is_set, **esforco)
             except ErroIA as erro:
                 # A truncated or refused answer was billed all the same: its usage is recorded once, then the same
                 # error goes up (same message, same code). Nothing is appended to the history.

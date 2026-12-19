@@ -81,13 +81,18 @@ class ProvedorAnthropic:
             cliente = anthropic.Anthropic(api_key=chave, max_retries=2, timeout=TIMEOUT)
         self.cliente = cliente
 
-    def gerar(self, *, modelo, instrucoes, historico, ferramentas, max_tokens, ao_texto, cancelado):
+    def gerar(self, *, modelo, instrucoes, historico, ferramentas, max_tokens, ao_texto, cancelado, esforco=None):
         pedido = {'model': modelo, 'max_tokens': max_tokens, 'messages': converter(historico),
                   'cache_control': {'type': 'ephemeral'},
                   'tools': [{'name': f['name'], 'description': f['description'], 'input_schema': f['parameters']}
                             for f in ferramentas]}
         if instrucoes:
             pedido['system'] = instrucoes
+        if esforco:
+            # Front 2: the stage's effort (inferencia_api.NIVEIS_DE_ESFORCO). Without it, the model's default, as before. A
+            # change of effort between calls invalidates the cache of the messages (claude-api skill, prompt-caching.md,
+            # Invalidation hierarchy): the next call writes them again.
+            pedido['output_config'] = {'effort': esforco}
         interrompido = False
         fluxo = None
         try:
