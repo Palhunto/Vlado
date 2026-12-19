@@ -3245,11 +3245,21 @@ class Conversas:
                         and self._com_janela(ctx, ctx.get('pipeline')) and ctx['pipeline'].stage in ETAPAS_COM_PODA):
                     toco = toco_do_resultado(params['arguments'].get('acao'), params['arguments'], result)
                     if toco:  # leva 2, (h): what takes its place if the window of the busca or of the review is pruned
-                        answer['toco'] = toco
                         lida = referencia_da_leitura(params['arguments'].get('acao'), params['arguments'], result)
-                        if lida:  # (3) of the Tranca: the call whose pruning takes this reading out (_podadas)
-                            with self.lock:
-                                ctx['pipeline'].leitura_podavel(params.get('callId'), lida)
+                        with self.lock:
+                            pipeline = ctx['pipeline']
+                            # The loop of the leva 2's paid test (the Maestro's decision, 19/12/2026): in the review, the
+                            # reading of a source linked to a published finding is never pruned. Pruned, it stopped
+                            # counting as reopened ((3) of the Tranca), the review's guardar was refused, and the model read
+                            # the sources again and sent the whole review again, with the prompt always past the trigger.
+                            # The review's guardar takes every finding at once: in the stage, none is reviewed yet. Any
+                            # other reading (a new evidence's, a search's) is pruned as before.
+                            vinculada = (lida is not None and pipeline.stage == 'revisao'
+                                         and lida in set(pipeline.evidence_refs.values()))
+                            if lida and not vinculada:  # (3) of the Tranca: the call whose pruning takes it out (_podadas)
+                                pipeline.leitura_podavel(params.get('callId'), lida)
+                        if not vinculada:
+                            answer['toco'] = toco
                 if result.get('estado') == 'etapa_validada':
                     answer['fecho'] = True  # N4: the API history is copied to the disk with this answer, not at the turn's end
                 # Deleted, or in another round, since the call left the count: what it read does not go to the model.

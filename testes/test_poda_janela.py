@@ -394,49 +394,69 @@ class ConversaTest(retomada.Base):
     def guardar(self, n, texto):
         return self.chamar(n, acao='guardar', etapa='revisao', texto=texto)
 
-    def assertRecusada(self, resposta):
-        self.assertFalse(resposta['success'], resposta)
-        self.assertIn('Reabra nesta etapa todas as fontes vinculadas a A001 antes de revisar.', resposta['contentItems'][0]['text'])
+    def texto_na_revisao(self, identifier):
+        """The arguments of a reading by texto of the corpus's document: in the review, not linked to any finding."""
+        documento = codex_apuracao.documentos_e_capturas(self.manager.contexts[identifier]['manifest'])[0]['id']
+        return {'acao': 'texto', 'documento': documento, 'inicio': 2, 'limite': 3}
 
-    def test_na_revisao_a_leitura_podada_deixa_de_contar_como_reaberta(self):
-        """(3) of the Tranca on bfe01d82: the review read its source, the pruning took the reading out, and its guardar is
-        refused with the sentence of always; reopened, it is accepted. One reading still whole is enough."""
+    def test_na_revisao_a_leitura_da_fonte_vinculada_nao_e_podada_e_o_laco_nao_volta(self):
+        """The loop of the leva 2's paid test (the Maestro's decision, 19/12/2026): with the prompt always past the trigger,
+        the review's reading of its linked source was pruned, stopped counting as reopened ((3) of the Tranca), and the
+        guardar was refused, again and again. In the review that reading comes without the line, so the server never prunes
+        it: even a notice naming its call leaves it counted, and the guardar is accepted. A search's result keeps its line."""
         identifier, referencia, texto = self.ate_a_revisao()
-        self.assertIn('toco', self.chamar(1, acao='ler', referencia=referencia))
+        pipeline = self.manager.contexts[identifier]['pipeline']
+        self.assertNotIn('toco', self.chamar(1, acao='ler', referencia=referencia))
+        self.assertNotIn('c1', pipeline.leituras_podaveis)
+        self.assertEqual(self.chamar(2, acao='buscar', consulta='Alfabeto')['toco'], codex_apuracao.TOCO_DA_BUSCA)
+        self.podar('c1', 'c2')
+        self.assertIn(referencia, pipeline.reads)
+        self.assertIs(self.guardar(3, texto).get('fecho'), True)
+        self.assertIn('revisao', pipeline.accepted)
+
+    def test_na_revisao_a_leitura_podada_que_nao_e_fonte_vinculada_deixa_de_contar(self):
+        """(3) of the Tranca on bfe01d82, for the readings the review may still lose (a new evidence's; here one by texto):
+        pruned, it stops counting as reopened; read again, it counts; one reading still whole is enough."""
+        identifier, _, _ = self.ate_a_revisao()
+        pipeline, argumentos = self.manager.contexts[identifier]['pipeline'], self.texto_na_revisao(identifier)
+        lida = re.search(r'referência ([a-f0-9]{64});', self.chamar(1, **argumentos)['toco'])[1]
         self.podar('c1')
-        self.assertRecusada(self.guardar(2, texto))
-        for n in (3, 4):  # reopened twice: the pruning of the first leaves the second whole
-            self.chamar(n, acao='ler', referencia=referencia)
+        self.assertNotIn(lida, pipeline.reads)
+        for n in (3, 4):  # read twice: the pruning of the first leaves the second whole
+            self.chamar(n, **argumentos)
         self.podar('c3', 'c-de-outra-etapa')
-        self.assertIs(self.guardar(5, texto).get('fecho'), True)
-        self.assertIn('revisao', self.manager.contexts[identifier]['pipeline'].accepted)
+        self.assertIn(lida, pipeline.reads)
 
     def test_depois_do_reinicio_a_leitura_podada_tambem_deixa_de_contar(self):
-        identifier, referencia, texto = self.ate_a_revisao()
-        self.chamar(1, acao='ler', referencia=referencia)
+        identifier, _, _ = self.ate_a_revisao()
+        argumentos = self.texto_na_revisao(identifier)
+        self.chamar(1, **argumentos)
         self.travar_como_queda(self.manager, identifier)
         self.manager = Conversas(self.root, janelas.catalogo({**CONTEXTO, 'poda_por_etapa': PODA}))
         self.addCleanup(encerrar_gerenciador, self.manager)
         self.assertEqual(self.manager.retomar(identifier)['retomada_da_etapa'], 'revisao')
         self.etapa(self.manager, identifier, 'revisao', entregar=False)
-        self.chamar(11, acao='ler', referencia=referencia)
+        pipeline = self.manager.contexts[identifier]['pipeline']
+        lida = re.search(r'referência ([a-f0-9]{64});', self.chamar(11, **argumentos)['toco'])[1]
         self.podar('c11', 'c1')  # c1: a call of before the restart, which this process never saw
-        self.assertRecusada(self.guardar(12, texto))
-        self.chamar(13, acao='ler', referencia=referencia)
+        self.assertNotIn(lida, pipeline.reads)
+        self.chamar(13, **argumentos)
         self.podar('c1')
-        self.assertIs(self.guardar(14, texto).get('fecho'), True)
+        self.assertIn(lida, pipeline.reads)
 
     def test_na_segunda_tentativa_a_leitura_podada_da_primeira_tambem_sai(self):
         """The second attempt keeps what the first read; the pruning of that reading, still in the window, takes it out."""
-        identifier, referencia, texto = self.ate_a_revisao()
+        identifier, _, _ = self.ate_a_revisao()
         ctx = self.manager.contexts[identifier]
-        self.chamar(1, acao='ler', referencia=referencia)
+        argumentos = self.texto_na_revisao(identifier)
+        lida = re.search(r'referência ([a-f0-9]{64});', self.chamar(1, **argumentos)['toco'])[1]
         self.manager.rpc.emit('turn/completed', {'turn': {'id': ctx['meta']['turn_id'], 'status': 'completed'}})
         esperar(lambda: ctx['meta'].get('tentativa_etapa') == 2 and ctx['meta'].get('turn_id'))
+        self.assertIn(lida, ctx['pipeline'].reads)
         self.podar('c1')
-        self.assertRecusada(self.guardar(2, texto))
-        self.chamar(3, acao='ler', referencia=referencia)
-        self.assertIs(self.guardar(4, texto).get('fecho'), True)
+        self.assertNotIn(lida, ctx['pipeline'].reads)
+        self.chamar(3, **argumentos)
+        self.assertIn(lida, ctx['pipeline'].reads)
 
     def test_a_leitura_por_texto_tambem_e_anotada_e_sai_da_conta(self):
         """N2 of the Tranca on b7e67331: a reading by texto counts as reopened until the pruning takes it out, as one by ler."""
