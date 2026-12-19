@@ -36,7 +36,8 @@ import mapa_paginas
 import nova_rodada
 import travas_conversa
 from nova_rodada import _criar_rodada, mapear_paginas, preparar_pasta_rodada
-from fluxo_codex import Fluxo, ETAPAS, BUSCAS_POR_NUMERO_DESDE, buscas_da_rodada, referencia_da_conversa
+from fluxo_codex import (Fluxo, ETAPAS, BUSCAS_POR_NUMERO_DESDE, TEXTO_DIRETO_SEM_INDICE, buscas_da_rodada,
+                         referencia_da_conversa)
 import instrucoes_mesa
 import lixeira
 import revisao_humana
@@ -635,6 +636,42 @@ def reabrir_da_leitura(hit):
         if 1 <= ultima - primeira + 1 <= TOOLS[0]['inputSchema']['properties']['limite']['maximum']:  # what the schema lets ask
             reabrir['limite'] = ultima - primeira + 1
     return reabrir
+
+
+# Leva 2, paid test of 19/12/2026, in the generation with its window: the model asked ler six times with the reference of
+# an image read before, from the readings list (whose reabrir gives that reading's arguments), and each was refused as a
+# passage never searched. The refusal of ler with the reference of a reading of imagem or texto of this round says the call
+# that reopens that reading with the same reference, the list's reabrir. It is not run in ler's place: a ler is recorded
+# and read as the reading of a passage (fidelidade, the pruning's stub, the pendência's check), and an image costs more.
+LER_LEITURA_DIRETA = 'Esta referência é de uma leitura de {modo}, não de uma passagem do índice: reabra com {reabrir}.'
+# The same paid test, in the review: eight ler calls with the index's own reference of an evidence (indice.referencia, in
+# the stage's data beside referencias_por_evidencia). It is the passage's reference in the index, the same in every round;
+# ler takes the conversation's (referencia_da_conversa: by case and round). For a passage in this round's context, the
+# refusal gives the call with the conversation's reference. ler does not take the index's in its place: the record keeps the
+# reference sent, and the pruning's stub and the pendência's check read it as the reference read.
+LER_REFERENCIA_DO_INDICE = ('Esta é a referência do índice (indice.referencia), não a da conversa; ler e as evidências usam a '
+                            'da conversa, a de referencias_por_evidencia: leia com {ler}.')
+FORA_DO_CONTEXTO = 'Busque a passagem nesta rodada antes de ler/citar; referência fora do contexto atual.'
+
+
+def recusa_do_ler(references, passages, case, round_id, reference):
+    """The refusal of ler with a reference that is not of a passage in this round's context: the call that reopens a
+    reading of imagem or texto of this round (Conversas._reference); for the index's reference of a passage in this
+    round's context (``passages``: the conversation's reference -> the index's), the call with the conversation's;
+    otherwise, to search first. Fixed words, the reading's own document, page and lines, and the conversation's reference
+    of a passage of the round: never a value the model sent."""
+    lida = references.get(reference)
+    reabrir = reabrir_da_leitura(lida) if isinstance(lida, dict) and lida.get('rodada') == round_id else None
+    if reabrir and isinstance(reabrir.get('documento'), str) and reabrir['documento']:
+        recusa = LER_LEITURA_DIRETA.format(modo=reabrir['acao'], reabrir=json.dumps(reabrir, ensure_ascii=False)
+                                           .translate(QUEBRAS_QUE_O_JSON_DEIXA))
+        # A text reading is reopened, never cited (Fluxo.evidence): its sentence comes after the call. The Coruja, in
+        # advance on f12a8210, measured the loop without it: ler, this refusal, texto, guardar, the delivery refused.
+        return f'{recusa} {TEXTO_DIRETO_SEM_INDICE}' if reabrir['acao'] == 'texto' else recusa
+    da_conversa = referencia_da_conversa(case, round_id, reference)
+    if passages.get(da_conversa) == reference:
+        return LER_REFERENCIA_DO_INDICE.format(ler=json.dumps({'acao': 'ler', 'referencia': da_conversa}))
+    return FORA_DO_CONTEXTO
 
 
 def referencia_da_leitura(acao, argumentos, resultado):
@@ -2383,7 +2420,7 @@ class Conversas:
             meta['uso_tokens'] = {}
             meta.pop('uso_tokens_estimados', None)
             meta['modelos_informados'] = []
-            ctx['pipeline'] = Fluxo(self.root, run, meta, ctx['references'], continuidade=evolution)
+            ctx['pipeline'] = Fluxo(self.root, run, meta, ctx['references'], continuidade=evolution, passagens=ctx['passages'])
             meta['instrucoes'] = instrucoes_mesa.publico(ctx['pipeline'].instrucoes)
             ctx['tool_lock'] = threading.RLock()
             meta['fluxo_automatico'] = 2
@@ -3418,7 +3455,7 @@ class Conversas:
                 ('rodada_destino', 'conversa', 'recebido_em_utc')) if meta.get('caderno_recebido') else None
             ctx['observacoes_humanas'] = self._recibo(run, 'observacoes_humanas_recebidas.json',
                 ('rodada_destino', 'conversa', 'recebidas_em_utc')) if meta.get('observacoes_humanas') else None
-            pipeline = Fluxo(self.root, run, meta, references, continuidade=evolution)
+            pipeline = Fluxo(self.root, run, meta, references, continuidade=evolution, passagens=passages)
             meta['instrucoes'] = instrucoes_mesa.publico(pipeline.instrucoes)
             pipeline.restaurar()
             ctx['pipeline'] = pipeline
@@ -3775,7 +3812,7 @@ class Conversas:
                                                         if isinstance(reference, str) else ''))
             native = ctx['passages'].get(reference)
             if native is None:
-                raise ValueError('Busque a passagem nesta rodada antes de ler/citar; referência fora do contexto atual.')
+                raise ValueError(recusa_do_ler(ctx['references'], ctx['passages'], case, round_id, reference))
             # One request scope for both (R1 of the Agulha on f886a0ed): each opening of the index checked it again, hashing
             # the whole database (+50 ms on 7 MB; ~1.2 s on 184 MB by the account).
             with pedido():
