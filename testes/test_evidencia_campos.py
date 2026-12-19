@@ -505,6 +505,18 @@ class CamposDaEvidenciaTest(unittest.TestCase):
         self.assertEqual(linhas[1], f'- A001 (item 1 de achados), evidência 1: {frase}')
         self.assertEqual(linhas[-1], f'E mais {32000 - (len(linhas) - 2)} evidência(s) com a citação recusada.')
 
+    def test_na_revisao_os_campos_falam_antes_do_reabrir(self):
+        # R2 of the Agulha on 12301b44: nothing held the order, and with it swapped every test passed. The delivery's
+        # own fields first, with no source reopened in the stage: an item's motivo empty, then a new evidence's contexto.
+        recusa = self.excecao_ao_revisar(campos={1: {'motivo': ''}})
+        self.assertNotIsInstance(recusa, RecusaDoReabrir)
+        self.assertEqual(str(recusa), f'A revisão de A001: o campo motivo está vazio. {ESCREVA_SEM_EXEMPLO}')
+        recusa = self.excecao_ao_revisar(adicionais=[[], [self.visual()]])
+        self.assertNotIsInstance(recusa, RecusaDoReabrir)
+        self.assertEqual(str(recusa), f'A evidência adicional 1 da revisão de A002: o campo contexto está vazio. {ESCREVA}')
+        # Written, the same review meets the reopen's refusal: no source was reopened.
+        self.assertIsInstance(self.excecao_ao_revisar(adicionais=[[], [self.imagem()]]), RecusaDoReabrir)
+
     def test_muitos_achados_sem_reabrir_cabem_no_limite_da_recusa(self):
         texto = self.reabrir(achados=60)
         linhas = texto.splitlines()
