@@ -3,6 +3,7 @@ janela), com o padrão igual ao de hoje. Sem rede, sem modelo e sem chave: o pro
 da integração."""
 import json
 from pathlib import Path
+import re
 import sys
 import unittest
 from unittest import mock
@@ -17,7 +18,7 @@ from inferencia_api import ErroIA, Resposta, ler_inferencia  # noqa: E402
 import test_inferencia_api as servidor_api  # noqa: E402
 import test_retomada_codex as retomada  # noqa: E402
 import test_contexto_janelas as janelas  # noqa: E402  (the module, not its classes: they run in their own file)
-from agente_fluxo_fixture import encerrar_gerenciador, entrega, esperar  # noqa: E402
+from agente_fluxo_fixture import aguardar_fim, encerrar_gerenciador, entrega, esperar  # noqa: E402
 from modo_mesa_fixture import ligar_mesa  # noqa: E402
 
 PODA = {'gatilho': 80000, 'manter': 3}
@@ -148,9 +149,13 @@ class PodaTest(servidor_api.Base):
     def test_o_que_o_modelo_ainda_nao_viu_nunca_sai_nem_com_chamadas_em_paralelo(self):
         self.pedir((['c0a', 'c0b', 'c0c'], 50000), (['c1'], 50000), (['c2'], 50000))
         thread = self.iniciar_thread()
-        self.turno_na(thread, 'P1', poda={'gatilho': 10000, 'manter': 1})
+        avisos = self.avisos_da_poda()
+        turno = self.turno_na(thread, 'P1', poda={'gatilho': 10000, 'manter': 1})['turn']['id']
         self.responder_ferramentas(5)
         self.proxima('turn/completed')
+        # N2 of the Tranca on b7e67331: the notice names every call whose result left, not only the first one.
+        self.assertEqual(avisos, [({'threadId': thread, 'turnId': turno, 'callIds': ['c0a', 'c0b', 'c0c']}, 2),
+                                  ({'threadId': thread, 'turnId': turno, 'callIds': ['c1']}, 3)])
         for n, chamada in enumerate(self.provedor.chamadas):
             historico = chamada['historico']
             ultima = max(i for i, m in enumerate(historico) if m['papel'] == 'assistente') if n else 0
@@ -161,6 +166,28 @@ class PodaTest(servidor_api.Base):
         self.assertEqual(self.textos(2)[2:5], ['TOCO-c0a', 'TOCO-c0b', 'TOCO-c0c'])
         self.assertEqual(self.textos(3)[2:5], ['TOCO-c0a', 'TOCO-c0b', 'TOCO-c0c'])
         self.assertEqual(self.textos(3)[6], 'TOCO-c1')
+
+    def test_o_aviso_da_poda_que_falha_para_o_turno_antes_da_chamada(self):
+        """N1 of the Tranca on b7e67331 (fail-closed): the backend fails to take the notice, and the call that would go without
+        the readings that left never goes; the turn fails with the code the conversation resumes from."""
+        self.pedir((['c0'], 1000), (['c1'], 50000), (['c2'], 50000), (['c3'], 2000))
+        thread = self.iniciar_thread()
+        callback = self.servidor.callback
+
+        def falhar(mensagem):
+            if mensagem.get('method') == inferencia_api.EVENTO_DA_PODA:
+                raise RuntimeError('falha sintética da Mesa')
+            callback(mensagem)
+        self.servidor.callback = falhar
+        self.turno_na(thread, 'P1', poda={'gatilho': 10000, 'manter': 2})
+        with self.assertLogs('inferencia_api', 'ERROR') as log:
+            self.responder_ferramentas(3)
+            fim = self.proxima('turn/completed')['params']['turn']
+        self.assertEqual((fim['status'], fim['error']['codexErrorInfo'], fim['error']['message']),
+                         ('failed', 'poda', inferencia_api.PODA_SEM_AVISO))
+        self.assertEqual(len(self.provedor.chamadas), 3)
+        self.assertIn('RuntimeError', log.output[0])
+        self.assertNotIn('falha sintética', log.output[0])  # the type, never the text (it may carry a path)
 
     def test_imagem_erro_e_resultado_sem_toco_ficam_como_hoje(self):
         imagem = {'success': True, 'toco': 'TOCO-c0', 'contentItems': [
@@ -363,6 +390,35 @@ class ConversaTest(retomada.Base):
         self.assertRecusada(self.guardar(2, texto))
         self.chamar(3, acao='ler', referencia=referencia)
         self.assertIs(self.guardar(4, texto).get('fecho'), True)
+
+    def test_a_leitura_por_texto_tambem_e_anotada_e_sai_da_conta(self):
+        """N2 of the Tranca on b7e67331: a reading by texto counts as reopened until the pruning takes it out, as one by ler."""
+        identifier, _, _ = self.ate_a_revisao()
+        ctx = self.manager.contexts[identifier]
+        documento = codex_apuracao.documentos_e_capturas(ctx['manifest'])[0]['id']
+        toco = self.chamar(1, acao='texto', documento=documento, inicio=2, limite=3)['toco']
+        lida = re.search(r'referência ([a-f0-9]{64});', toco)[1]
+        self.assertIn(lida, ctx['pipeline'].reads)
+        self.podar('c1')
+        self.assertNotIn(lida, ctx['pipeline'].reads)
+
+    def test_a_falha_ao_tratar_o_aviso_chega_ao_servidor_e_a_conversa_fica_retomavel(self):
+        """N1 of the Tranca on b7e67331: the backend does not swallow its failure with the notice (the API server then stops
+        the turn, PodaTest), and the turn stopped that way ends the conversation as an error it resumes from, with its
+        sentence."""
+        identifier, referencia, _ = self.ate_a_revisao()
+        ctx = self.manager.contexts[identifier]
+        self.chamar(1, acao='ler', referencia=referencia)
+        with mock.patch.object(type(ctx['pipeline']), 'podadas', side_effect=RuntimeError('falha sintética')):
+            with self.assertRaises(RuntimeError):
+                self.podar('c1')
+        self.manager.rpc.emit('turn/completed', {'turn': {'id': ctx['meta']['turn_id'], 'status': 'failed', 'error': {
+            'message': inferencia_api.PODA_SEM_AVISO, 'codexErrorInfo': 'poda'}}})
+        aguardar_fim(self.manager, identifier)
+        conversa = self.estado(self.manager, identifier)
+        self.assertEqual((conversa['situacao']['codigo'], conversa['situacao']['causa']), ('erro', 'poda'))
+        self.assertTrue(conversa['situacao']['mensagem'].startswith(codex_apuracao.CAUSAS_ERRO['poda'][2]))
+        self.assertTrue(conversa['retomavel'])
 
     def test_sem_a_poda_na_conversa_a_resposta_e_a_de_hoje(self):
         self.gerente(CONTEXTO)
