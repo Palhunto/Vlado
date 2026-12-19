@@ -43,8 +43,9 @@ LER_ANTES = re.compile(r'leia com (\{[^\n]*\}) antes de citar\.$')
 # More than one in a delivery: one refusal with all of them (N2 of the Coruja on bba149e5, cost).
 CABECA = ('Referência não lida nesta rodada em {} evidências desta entrega; nada foi publicado. Faça o que cada linha diz e '
           'chame guardar de novo com a entrega inteira, ainda neste turno: a etapa não acabou.')
-# The review's sources to reopen, of more than one finding: one refusal (the Prumo's measure, the same paid test), which
-# begins as the one of a finding (fluxo_codex.PREFIXO_DA_RECUSA_DO_REABRIR, the poda-revisao's RECUSA_DO_REABRIR).
+# The review's sources to reopen, of more than one finding: one refusal (the Prumo's measure, the same paid test), raised
+# as fluxo_codex.RecusaDoReabrir, which the poda-revisao checks by the class: referencias_da_conversa, the missing ones,
+# and referencias_da_entrega, every source of the delivery, which it keeps whole in the window of the turn.
 REABRA_EM = ('Reabra nesta etapa todas as fontes vinculadas aos {} achados abaixo antes de revisar; nada foi publicado. Faça o '
              'que cada linha diz e chame guardar de novo com a entrega inteira, ainda neste turno: a etapa não acabou.')
 
