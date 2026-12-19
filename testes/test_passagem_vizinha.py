@@ -175,6 +175,12 @@ class NaConversaTest(unittest.TestCase):
         [vizinha] = lido['passagens_vizinhas']
         self.assertEqual((vizinha['linha_inicio'], vizinha['linha_fim']), (37, 45))
         self.assertEqual(vizinha['referencia'], fluxo_codex.referencia_da_conversa(caso, rodada, vizinha['referencia_sqlite']))
+        # Citada sem ler, a recusa da evidência dá a chamada que a lê (teste pago de 19/12/2026: uma revisão terminou
+        # incompleta com evidências de passagens vizinhas que nenhum ler abriu).
+        with self.assertRaises(ValueError) as recusa:
+            ctx['pipeline'].evidence({'referencia': vizinha['referencia']}, 'E001', 'A evidência 1 do achado A001')
+        self.assertEqual(str(recusa.exception), 'A evidência 1 do achado A001 cita uma passagem desta rodada que não foi lida: '
+                         f'leia com {{"acao": "ler", "referencia": "{vizinha["referencia"]}"}} antes de citar.')
         # Lê-se sem buscar de novo (antes: «Busque a passagem nesta rodada antes de ler/citar»).
         segunda = self.tool(identificador, 'ler', referencia=vizinha['referencia'])
         self.assertEqual(segunda['passagem']['linha_inicio'], 37)

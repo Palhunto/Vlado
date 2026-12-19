@@ -64,10 +64,23 @@ TRECHO_DA_BUSCA_MINIMO, TRECHO_DA_BUSCA_MAXIMO = 100, 2000
 PODA_GATILHO_MINIMO, PODA_GATILHO_MAXIMO = 10_000, 1_000_000
 PODA_MANTER_MAXIMO = 20
 LIMITE_TOCO = 500  # characters of the line that takes a pruned result's place (codex_apuracao.toco_do_resultado)
+LIMITE_FONTE = 200  # characters of the source a result read (``fonte``) and of each one a refusal asks to keep
+LIMITE_FONTES = 1000  # sources one refusal asks to keep (``manter_fontes``: codex_apuracao._pede_as_fontes)
 PODA_SEM_JANELA = 'poda_por_etapa exige janela_por_etapa true (a poda só vale dentro das janelas da busca e da revisão).'
 # (3) of the Tranca on bfe01d82: the notice of the calls whose results the pruning took out of the window (``callIds``), sent
 # before the provider's next call. The backend stops counting a reading only they had as reopened in the stage (codex_apuracao).
 EVENTO_DA_PODA = 'item/pruned'
+# N1 of the Tranca on b7e67331: the turn stops when the backend fails to take that notice (fail-closed), with the code 'poda',
+# which the conversation resumes from (codex_apuracao.CAUSAS_ERRO).
+PODA_SEM_AVISO = ('A conta das leituras da etapa não recebeu a poda do contexto; a etapa parou para não aceitar uma fonte que '
+                  'o modelo já não vê.')
+# G1 (the Maestro's decision on the leva 2's paid test, 19/12/2026): what takes the place of the arguments of a refused
+# guardar, all but the most recent one, when the window of the busca or of the review is pruned. Each refused delivery
+# carried the stage's whole text again, and no pruning touched it: in a review refused several times the old drafts were
+# the largest part of the prompt. The provider needs the call's arguments as an object; the refusal's reason stays in the
+# call's result, and the most recent draft, the one the model corrects, stays whole.
+ENTREGA_RETIRADA = ('entrega recusada retirada do contexto para limitar o tamanho; o motivo está no resultado desta chamada, '
+                    'e a entrega seguinte vai inteira')
 VERSAO = 'api-1'
 HISTORICO = 'api_historico.json'
 
@@ -540,6 +553,45 @@ class _Thread:
             comum.gravar_fecho(self.arquivo, conteudo)
 
 
+def _ultima_inteira_da_fonte(contexto, posicao):
+    """The result at ``posicao`` read a source (``fonte``), and no later result of the window that read it is still whole
+    (still has its line)."""
+    fonte = contexto[posicao].get('fonte')
+    return bool(fonte) and not any(m.get('fonte') == fonte and m.get('toco') for m in contexto[posicao + 1:])
+
+
+def _etapas_do_esquema(ferramentas, nome):
+    """The values the schema of the tool ``nome`` allows for ``etapa`` (its enum); none when it has no such list."""
+    for ferramenta in ferramentas or ():
+        if isinstance(ferramenta, dict) and ferramenta.get('name') == nome:
+            parametros = ferramenta.get('parameters')
+            propriedades = parametros.get('properties') if isinstance(parametros, dict) else None
+            etapa = propriedades.get('etapa') if isinstance(propriedades, dict) else None
+            valores = etapa.get('enum') if isinstance(etapa, dict) else None
+            if isinstance(valores, list):
+                return frozenset(v for v in valores if isinstance(v, str))
+    return frozenset()
+
+
+def _retirar_entregas_recusadas(contexto, ferramentas=()):
+    """G1: in a window being pruned, the arguments of every guardar whose result was a refusal, but the most recent one,
+    give way to ENTREGA_RETIRADA (and the stage the call named, only as one of the values the tool's schema allows for it:
+    R1 of the Agulha on d8b958f0, never the model's own text). An accepted delivery, and any other action's call, stay as
+    they are. Returns how many left now."""
+    recusadas = {m.get('id') for m in contexto if m.get('papel') == 'ferramenta' and m.get('erro')}
+    entregas = [c for m in contexto if m.get('papel') == 'assistente' for c in m.get('chamadas') or ()
+                if c.get('id') in recusadas and isinstance(c.get('argumentos'), dict) and c['argumentos'].get('acao') == 'guardar']
+    retiradas = 0
+    for chamada in entregas[:-1]:
+        if chamada['argumentos'].get('retirado') == ENTREGA_RETIRADA:
+            continue
+        etapa = chamada['argumentos'].get('etapa')
+        valida = isinstance(etapa, str) and etapa in _etapas_do_esquema(ferramentas, chamada.get('nome'))
+        chamada['argumentos'] = {'acao': 'guardar', **({'etapa': etapa} if valida else {}), 'retirado': ENTREGA_RETIRADA}
+        retiradas += 1
+    return retiradas
+
+
 def _caracteres(thread, contexto=None):
     """Leva 2, (h): the characters of what a call sends: instructions, tools and the window's messages. Images and
     replayed reasoning are left out; the tokens per character of the last call take them in."""
@@ -857,6 +909,21 @@ class ServidorAPI:
         except Exception:  # noqa: BLE001 - a backend recording failure must not stall the provider turn
             pass
 
+    def _avisar_poda(self, thread, turno, podados):
+        """(3) of the Tranca on bfe01d82: the backend hears of the pruning before the call. N1 of the Tranca on b7e67331:
+        unlike any other notice (_emitir), one the backend fails to take stops the turn, before the call, with an error the
+        conversation resumes from. Swallowed, the readings that left went on counting as reopened, and the question ended
+        with no refusal and no line in the log."""
+        if self.closed:
+            raise ErroIA('Conexão com a API encerrada. Tente novamente.', codigo='conexao')
+        try:
+            self.callback({'method': EVENTO_DA_PODA, 'params': {'threadId': thread.id, 'turnId': turno, 'callIds': podados}})
+        except Exception as exc:  # noqa: BLE001 - whatever the backend raised, the call does not go
+            # The type only: the text of an exception may carry a path (SEG-06).
+            log.error('Aviso da poda não tratado na janela %s (%s): a etapa para, retomável.', thread.janela['chave'][:200],
+                      type(exc).__name__)
+            raise ErroIA(PODA_SEM_AVISO, codigo='poda') from exc
+
     def _executar(self, thread, turno):
         status, erro = 'completed', None
         try:
@@ -907,7 +974,7 @@ class ServidorAPI:
                 log.info('Poda na janela %s: %d resultado(s) antigo(s) fora do contexto.', thread.janela['chave'][:200],
                          len(podados))
                 # Before the call: what it answers (a review's guardar) is checked without the readings that left.
-                self._emitir(EVENTO_DA_PODA, thread, turnId=turno, callIds=podados)
+                self._avisar_poda(thread, turno, podados)
             caracteres = _caracteres(thread)
             # Only Anthropic takes it. N1 of the Agulha on e2df2378: the Mesa may switch the provider in the middle of a
             # question whose conversation froze an effort; the provider in use then goes without it, as ler_inferencia
@@ -1041,6 +1108,14 @@ class ServidorAPI:
         toco = result.get('toco')  # leva 2, (h): the line that takes its place if its window is pruned; never with an image
         if thread.poda_do_turno and isinstance(toco, str) and toco.strip() and not imagens and not mensagem['erro']:
             mensagem['toco'] = toco[:LIMITE_TOCO]
+            fonte = result.get('fonte')  # the source it read, whole once a refusal of the turn names it
+            if isinstance(fonte, str) and fonte.strip():
+                mensagem['fonte'] = fonte[:LIMITE_FONTE]
+        pedidas = result.get('manter_fontes')  # the sources a refusal asks to keep (codex_apuracao._pede_as_fontes)
+        if thread.poda_do_turno and isinstance(pedidas, list):
+            fontes = list(dict.fromkeys(f[:LIMITE_FONTE] for f in pedidas if isinstance(f, str) and f.strip()))
+            if fontes:
+                mensagem['manter_fontes'] = fontes[:LIMITE_FONTES]
         return mensagem, result.get('fecho') is True
 
     @staticmethod
@@ -1065,20 +1140,38 @@ class ServidorAPI:
         line, all of them at once. Nothing else is edited until the prompt passes the trigger again: the prefix stays the
         same from one call to the next (the provider's cache), as with the images. The prompt about to go is the last call's,
         grown by the characters added since, at that call's tokens per character. The results of the last ``manter``
-        calls stay whole, so a result the model has not seen yet, from the last call, never leaves. Returns the ids of the
-        calls whose results left (EVENTO_DA_PODA)."""
+        calls stay whole, so a result the model has not seen yet, from the last call, never leaves. In the same firing, the
+        old refused deliveries give way to their line (_retirar_entregas_recusadas, G1). Once a result of the turn running
+        asks to keep sources (``manter_fontes``: every one the delivery the review's guardar refused depends on, linked
+        sources and new evidences, codex_apuracao._pede_as_fontes), a result of this turn that read one of them
+        (``fonte``) stays whole while it is that source's most recent whole reading; an older one of a source read again
+        still leaves, and so does a reading of a source no request of the turn names. Both are read from the
+        window's messages, which the disk keeps, at each firing: nothing of it lives only in memory. A request or a reading
+        of a turn before (another attempt of the stage, a retry, a resumed stage, whose count of the readings the backend may
+        have started anew: (b) of the Agulha on 1780a4da) changes nothing, and that reading leaves as any other. Returns the
+        ids of the calls whose results left (EVENTO_DA_PODA)."""
         if not thread.poda_do_turno or thread.janela is None or not thread.ultimo_prompt or not thread.caracteres_do_ultimo:
             return []
         gatilho, manter = thread.poda_do_turno
         contexto = thread.contexto()
         if thread.ultimo_prompt * _caracteres(thread, contexto) / thread.caracteres_do_ultimo <= gatilho:
             return []
+        retiradas = _retirar_entregas_recusadas(contexto, thread.ferramentas)
+        if retiradas:
+            log.info('Poda na janela %s: %d entrega(s) recusada(s) antiga(s) fora do contexto.', thread.janela['chave'][:200],
+                     retiradas)
         respostas = [i for i, mensagem in enumerate(contexto) if mensagem.get('papel') == 'assistente']
         if len(respostas) < manter:
             return []
+        turno = max((i for i, mensagem in enumerate(contexto) if mensagem.get('papel') == 'usuario'), default=0)
+        # The sources the turn's requests name (the turn's prompt is its only user message); another shape names none.
+        guardar = {f for m in contexto[turno:] if isinstance(m.get('manter_fontes'), list)
+                   for f in m['manter_fontes'] if isinstance(f, str)}
         podados = []
-        for mensagem in contexto[:respostas[-manter]]:
+        for posicao, mensagem in enumerate(contexto[:respostas[-manter]]):
             if mensagem.get('papel') == 'ferramenta' and mensagem.get('toco') and not mensagem.get('imagens'):
+                if posicao > turno and mensagem.get('fonte') in guardar and _ultima_inteira_da_fonte(contexto, posicao):
+                    continue
                 mensagem['texto'] = mensagem.pop('toco')
                 podados.append(mensagem.get('id'))
         return podados

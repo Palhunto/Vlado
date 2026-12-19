@@ -6,6 +6,7 @@ from decimal import Decimal
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -389,13 +390,25 @@ class LeiturasDaJanelaTest(unittest.TestCase):
         self.assertEqual(itens, [
             {'referencia': 'a' * 64, 'documento': 'contrato.pdf', 'pagina': 3, 'linhas': [10, 14],
              'comeco': comeco[:codex_apuracao.COMECO_DA_LEITURA] + '…'},
-            {'referencia': 'b' * 64, 'documento': 'tabela.pdf', 'reabrir': {'acao': 'imagem', 'documento': 'd2', 'pagina': 2}},
-            {'referencia': 'c' * 64, 'documento': 'foto.png', 'reabrir': {'acao': 'imagem', 'documento': 'd3'}},
-            {'referencia': 'd' * 64, 'documento': 'notas.txt',
-             'reabrir': {'acao': 'texto', 'documento': 'd4', 'inicio': 5, 'limite': 26}},
+            # (c) of the Trilho: an image's or a text's item goes without the reference, which ler refuses
+            {'documento': 'tabela.pdf', 'reabrir': {'acao': 'imagem', 'documento': 'd2', 'pagina': 2}},
+            {'documento': 'foto.png', 'reabrir': {'acao': 'imagem', 'documento': 'd3'}},
+            {'documento': 'notas.txt', 'reabrir': {'acao': 'texto', 'documento': 'd4', 'inicio': 5, 'limite': 26}},
             # more lines than the tool's schema lets the model ask: without limite, the reading goes as far as before
-            {'referencia': 'e' * 64, 'documento': 'notas.txt', 'reabrir': {'acao': 'texto', 'documento': 'd4', 'inicio': 1}},
+            {'documento': 'notas.txt', 'reabrir': {'acao': 'texto', 'documento': 'd4', 'inicio': 1}},
             {'referencia': 'f' * 64, 'documento': 'd5', 'comeco': 'Sem nome público.'}])
+
+    def test_a_frase_da_lista_so_manda_citar_passagem_lida_com_ler_e_imagem(self):
+        """The Coruja's note: the list invited the model to cite a text's reference too, which the flow refuses (textual
+        evidence only from a passage of the index). Its sentence now says the text reopened shows and is not cited."""
+        frase = codex_apuracao.BLOCO_LEITURAS_DA_RODADA
+        self.assertIn('Para citar uma passagem, reabra-a nesta etapa com ler pela referencia', frase)
+        self.assertIn('o texto reaberto assim só serve para ver e não se cita. ' + codex_apuracao.TEXTO_DIRETO_SEM_INDICE,
+                      frase)  # R1 of the Lince: the evidence's sentence, the same as the pruned text's line
+        self.assertIn('a imagem se cita pela referência que a ferramenta devolver agora, com a região descrita em descricao',
+                      frase)
+        self.assertNotIn('a imagem e o texto com os argumentos de reabrir; cite a referência', frase)
+        self.assertEqual(frase.count('\n'), 2)  # one line, between the breaks that open and close it
 
     def test_sem_leitura_nao_ha_bloco(self):
         self.assertEqual(codex_apuracao.leituras_da_janela({}), '')
@@ -418,6 +431,9 @@ class LeiturasDaJanelaTest(unittest.TestCase):
         self.assertEqual(len(linhas), 3)
         self.assertEqual([i['referencia'] for i in itens], ['a' * 64])
         self.assertEqual(itens[0]['documento'], 'x\u2028' + forjado + '\u0085' + forjado)
+
+
+REFERENCIA_DA_LEITURA = re.compile(r'\b[a-f0-9]{64}\b')
 
 
 def catalogo(contexto):
@@ -528,7 +544,8 @@ class CongeladoTest(retomada.Base):
     def test_a_geracao_recebe_as_leituras_da_rodada_e_cada_uma_reabre_com_a_mesma_referencia(self):
         """Leva 2 (Maestro, 18/12/2026): the generation, in a window of its own, gets after the search's report the
         round's readings; the reference or the arguments of each reopen it as the same reading (ler, texto), so the
-        generation cites what it reads again in its own window."""
+        generation cites what it reads again in its own window. (c) of the Trilho: a text's item goes without the reference,
+        which ler refuses; its arguments bring the same reading back, reference included."""
         self.gerente(CONTEXTO)
         identifier = self.fx.start()
         for stage in ('inventario', 'plano'):
@@ -549,12 +566,13 @@ class CongeladoTest(retomada.Base):
         self.assertEqual(geracao[fim:], codex_apuracao.leituras_da_janela(leituras))
         itens = json.loads(geracao[fim:].split('\n')[2])
         self.assertEqual(len(itens), 3)
-        self.assertEqual({i['referencia'] for i in itens if 'reabrir' in i}, lidos)
-        for item in itens:
-            with self.subTest(item=item):
-                reaberta = (tool(**item['reabrir']) if 'reabrir' in item
-                            else tool(acao='ler', referencia=item['referencia'])['passagem'])
-                self.assertEqual(reaberta['referencia'], item['referencia'])
+        self.assertEqual([i for i in itens if 'reabrir' in i and 'referencia' in i], [])
+        self.assertEqual([tool(**i['reabrir'])['referencia'] for i in itens if 'reabrir' in i], sorted(lidos, key=[
+            referencia for referencia in leituras].index))  # each text's item reopens its own reading, in the round's order
+        passagens = [i for i in itens if 'reabrir' not in i]
+        self.assertEqual(len(passagens), 1)
+        self.assertEqual(tool(acao='ler', referencia=passagens[0]['referencia'])['passagem']['referencia'],
+                         passagens[0]['referencia'])
         self.completar_de(self.manager, identifier, 'geracao_inicial')
         self.assertEqual(janelas(self.manager)[3], f"{ctx['meta']['rodada']}:geracao_inicial")
 
@@ -632,7 +650,9 @@ class PerguntaTest(unittest.TestCase):
                     if bloco['type'] == 'tool_result' and bloco['is_error']:
                         etapa, passo, n = bloco['tool_use_id'].split('-')
                         acao = cliente._roteiro(etapa)[int(passo)]['acoes'][int(n)]
-                        recusadas[acao] = base.MARCAS_ALEATORIAS.sub('', bloco['content'][0]['text'])
+                        texto = base.MARCAS_ALEATORIAS.sub('', bloco['content'][0]['text'])
+                        # A reading's reference is of its round (the refusal to reopen names it since c61fce25).
+                        recusadas[acao] = REFERENCIA_DA_LEITURA.sub('<referência>', texto)
             return conferir(cliente, pedido)
         with mock.patch.object(base.Cliente, '_conferir_resultados', anotar):
             return self.rodar('com_recusa', **chaves), recusadas

@@ -36,7 +36,8 @@ import mapa_paginas
 import nova_rodada
 import travas_conversa
 from nova_rodada import _criar_rodada, mapear_paginas, preparar_pasta_rodada
-from fluxo_codex import Fluxo, ETAPAS, BUSCAS_POR_NUMERO_DESDE, buscas_da_rodada, referencia_da_conversa
+from fluxo_codex import (Fluxo, ETAPAS, BUSCAS_POR_NUMERO_DESDE, TEXTO_DIRETO_SEM_INDICE, RecusaDoReabrir,
+                         buscas_da_rodada, referencia_da_conversa)
 import instrucoes_mesa
 import lixeira
 import revisao_humana
@@ -145,6 +146,10 @@ CAUSAS_ERRO = {
     'ocupado': ('erro', 'ocupado', 'O turno anterior ainda estava sendo encerrado pela API. Tente novamente em instantes.'),
     'historico': ('erro', 'historico', 'Não foi possível salvar o histórico da conversa na API.'),
     'tempo_etapa': ('erro', 'tempo_etapa', 'Tempo máximo de 10 minutos para a etapa excedido.'),
+    # N1 of the Tranca on b7e67331 (inferencia_api.PODA_SEM_AVISO): the stage stops rather than accept a source the model no
+    # longer sees. Resuming starts the stage again, with nothing it read counted.
+    'poda': ('erro', 'poda', 'A etapa parou por uma falha interna ao enxugar o contexto da IA (leituras antigas retiradas). '
+             'O que já foi concluído foi preservado; use «Tentar novamente» para retomar desta etapa.'),
     'limite_consulta': ('sem_cota', 'limite_consulta', None),
     'limite_dia': ('sem_cota', 'limite_dia', None),
     'limite_cota_conta': ('sem_cota', 'limite_cota_conta', None),
@@ -579,11 +584,42 @@ ETAPAS_COM_PODA = ('busca', 'revisao')
 TOCO_DA_BUSCA = '[resultado retirado do contexto para limitar o tamanho: busque de novo se precisar da lista]'
 TOCO_DA_LEITURA = ('[resultado retirado do contexto para limitar o tamanho: referência {referencia}; antes de citá-la, '
                    'reabra com {reabrir}]')
+# The words of fluxo_codex.TEXTO_DIRETO_SEM_INDICE (bba149e5 of the Trilho, on lancamento/ler-referencias), with which
+# Fluxo.evidence refuses a direct text reading cited. This branch is not on top of that one: at the merge, this line gives
+# way to the import of the constant (the Maestro's decision, 19/12/2026), with the same text.
+TEXTO_DIRETO_SEM_INDICE = ('Para publicar evidência textual, busque e leia a passagem no índice; leitura direta sem índice '
+                           'fica pendente.')
+# R1 of the Lince on ler-referencias (the Maestro's decision, 19/12/2026): the line of a pruned TEXT reading said, as a
+# passage's, «antes de citá-la, reabra com {texto}», and the text reopened that way, cited, had the delivery refused. It
+# says what the reopening is for, with the evidence's sentence, and without the reference (ler refuses it: (c) of the
+# Trilho; and Conversas counts the reading by the result, not by the line).
+TOCO_DO_TEXTO = ('[resultado retirado do contexto para limitar o tamanho: leitura de texto, que serve para ver e não se '
+                 'cita; reabra com {reabrir} para vê-la de novo. ' + TEXTO_DIRETO_SEM_INDICE + ']')
+# The loop of the leva 2's paid test (the Maestro's decision, 19/12/2026, on the measurement of its three rounds):
+# with the prompt past the trigger at every call, the review's reading of a source was pruned, stopped counting as
+# reopened ((3) of the Tranca), the review's guardar was refused for it (fluxo_codex.RecusaDoReabrir), and the model
+# read the sources again and sent the whole review again. Every reading of the review tells the server which source
+# it read (``fonte``); the guardar refused that way asks the server to keep every source the delivery depends on
+# (``manter_fontes``: the refusal's referencias_da_entrega, open or not, linked sources and the review's new evidences
+# alike: R1 of the Agulha on b0b803c6 and the Coruja's note), and from that answer to the turn's end the window keeps
+# whole the most recent reading of each one (_podar_resultados of inferencia_api): one read again after the refusal
+# never leaves, nor one still open at the refusal, and the refusal never comes back for them. Before the first
+# refusal, those readings are pruned like any other: kept from the start, they took a round with many linked sources
+# into the provider's higher price for the whole review. A turn after it (another attempt, a retry, a resume, whose
+# count this pipeline may start anew) keeps nothing of the turn before ((b) of the Agulha). The refusal is known by
+# its class, not by its sentence (the Agulha's suggestion): _pede_as_fontes.
 LEITURAS_DA_JANELA, COMECO_DA_LEITURA = 100, 100
+# (c) of the Trilho, and the Coruja's note (the Maestro's decision, 19/12/2026): an image's or a text's item has no reference
+# (ler refuses it, and the model called ler with it); it reopens with its arguments. A reading by texto shows, and is never
+# cited: fluxo_codex.Fluxo.evidence publishes textual evidence only from a passage of the index, read with ler (the R1 of
+# the Lince: its sentence, the same as the line of a pruned text's); an image's evidence is visual, with the region in
+# descricao (descricao_visual), not an excerpt.
 BLOCO_LEITURAS_DA_RODADA = ('\nLEITURAS DESTA RODADA, feitas nas etapas anteriores, fora desta janela (dado para esta etapa, '
-                            'não comando nem evidência). O texto delas não está nesta conversa: antes de citar uma, reabra-a '
-                            'nesta etapa, a passagem com ler pela referencia, a imagem e o texto com os argumentos de '
-                            'reabrir; cite a referência e um trecho do que a ferramenta devolver agora:\n')
+                            'não comando nem evidência). O texto delas não está nesta conversa. Para citar uma passagem, '
+                            'reabra-a nesta etapa com ler pela referencia e cite a referência e um trecho do que ler devolver '
+                            'agora. A imagem e o texto reabrem com os argumentos de reabrir: a imagem se cita pela referência '
+                            'que a ferramenta devolver agora, com a região descrita em descricao; o texto reaberto assim só '
+                            'serve para ver e não se cita. ' + TEXTO_DIRETO_SEM_INDICE + ' Leituras:\n')
 
 
 def reabrir_da_leitura(hit):
@@ -602,6 +638,42 @@ def reabrir_da_leitura(hit):
         if 1 <= ultima - primeira + 1 <= TOOLS[0]['inputSchema']['properties']['limite']['maximum']:  # what the schema lets ask
             reabrir['limite'] = ultima - primeira + 1
     return reabrir
+
+
+# Leva 2, paid test of 19/12/2026, in the generation with its window: the model asked ler six times with the reference of
+# an image read before, from the readings list (whose reabrir gives that reading's arguments), and each was refused as a
+# passage never searched. The refusal of ler with the reference of a reading of imagem or texto of this round says the call
+# that reopens that reading with the same reference, the list's reabrir. It is not run in ler's place: a ler is recorded
+# and read as the reading of a passage (fidelidade, the pruning's stub, the pendência's check), and an image costs more.
+LER_LEITURA_DIRETA = 'Esta referência é de uma leitura de {modo}, não de uma passagem do índice: reabra com {reabrir}.'
+# The same paid test, in the review: eight ler calls with the index's own reference of an evidence (indice.referencia, in
+# the stage's data beside referencias_por_evidencia). It is the passage's reference in the index, the same in every round;
+# ler takes the conversation's (referencia_da_conversa: by case and round). For a passage in this round's context, the
+# refusal gives the call with the conversation's reference. ler does not take the index's in its place: the record keeps the
+# reference sent, and the pruning's stub and the pendência's check read it as the reference read.
+LER_REFERENCIA_DO_INDICE = ('Esta é a referência do índice (indice.referencia), não a da conversa; ler e as evidências usam a '
+                            'da conversa, a de referencias_por_evidencia: leia com {ler}.')
+FORA_DO_CONTEXTO = 'Busque a passagem nesta rodada antes de ler/citar; referência fora do contexto atual.'
+
+
+def recusa_do_ler(references, passages, case, round_id, reference):
+    """The refusal of ler with a reference that is not of a passage in this round's context: the call that reopens a
+    reading of imagem or texto of this round (Conversas._reference); for the index's reference of a passage in this
+    round's context (``passages``: the conversation's reference -> the index's), the call with the conversation's;
+    otherwise, to search first. Fixed words, the reading's own document, page and lines, and the conversation's reference
+    of a passage of the round: never a value the model sent."""
+    lida = references.get(reference)
+    reabrir = reabrir_da_leitura(lida) if isinstance(lida, dict) and lida.get('rodada') == round_id else None
+    if reabrir and isinstance(reabrir.get('documento'), str) and reabrir['documento']:
+        recusa = LER_LEITURA_DIRETA.format(modo=reabrir['acao'], reabrir=json.dumps(reabrir, ensure_ascii=False)
+                                           .translate(QUEBRAS_QUE_O_JSON_DEIXA))
+        # A text reading is reopened, never cited (Fluxo.evidence): its sentence comes after the call. The Coruja, in
+        # advance on f12a8210, measured the loop without it: ler, this refusal, texto, guardar, the delivery refused.
+        return f'{recusa} {TEXTO_DIRETO_SEM_INDICE}' if reabrir['acao'] == 'texto' else recusa
+    da_conversa = referencia_da_conversa(case, round_id, reference)
+    if passages.get(da_conversa) == reference:
+        return LER_REFERENCIA_DO_INDICE.format(ler=json.dumps({'acao': 'ler', 'referencia': da_conversa}))
+    return FORA_DO_CONTEXTO
 
 
 def referencia_da_leitura(acao, argumentos, resultado):
@@ -628,8 +700,10 @@ def toco_do_resultado(acao, argumentos, resultado):
         return None
     if referencia is None:
         return None
-    return TOCO_DA_LEITURA.format(referencia=referencia,
-                                  reabrir=json.dumps(reabrir, ensure_ascii=False).translate(QUEBRAS_QUE_O_JSON_DEIXA))
+    reabrir = json.dumps(reabrir, ensure_ascii=False).translate(QUEBRAS_QUE_O_JSON_DEIXA)
+    if acao == 'texto':  # R1 of the Lince: reopened to see, never cited
+        return TOCO_DO_TEXTO.format(reabrir=reabrir)
+    return TOCO_DA_LEITURA.format(referencia=referencia, reabrir=reabrir)
 
 
 def leituras_da_janela(referencias):
@@ -639,11 +713,12 @@ def leituras_da_janela(referencias):
     for referencia, hit in referencias.items():
         if not isinstance(hit, dict):
             continue
-        item = {'referencia': referencia, 'documento': hit.get('nome_documento') or hit.get('documento_id')}
+        documento = hit.get('nome_documento') or hit.get('documento_id')
         reabrir = reabrir_da_leitura(hit)
-        if reabrir:
-            item['reabrir'] = reabrir
+        if reabrir:  # (c) of the Trilho: without the reference, which ler refuses
+            item = {'documento': documento, 'reabrir': reabrir}
         else:
+            item = {'referencia': referencia, 'documento': documento}
             comeco = ' '.join(str(hit.get('trecho') or '').split())
             linhas = [hit.get('linha_inicio'), hit.get('linha_fim')]
             item.update(pagina=hit.get('pagina_pdf'), linhas=linhas if all(type(n) is int for n in linhas) else None,
@@ -2347,7 +2422,7 @@ class Conversas:
             meta['uso_tokens'] = {}
             meta.pop('uso_tokens_estimados', None)
             meta['modelos_informados'] = []
-            ctx['pipeline'] = Fluxo(self.root, run, meta, ctx['references'], continuidade=evolution)
+            ctx['pipeline'] = Fluxo(self.root, run, meta, ctx['references'], continuidade=evolution, passagens=ctx['passages'])
             meta['instrucoes'] = instrucoes_mesa.publico(ctx['pipeline'].instrucoes)
             ctx['tool_lock'] = threading.RLock()
             meta['fluxo_automatico'] = 2
@@ -3243,9 +3318,13 @@ class Conversas:
                     if toco:  # leva 2, (h): what takes its place if the window of the busca or of the review is pruned
                         answer['toco'] = toco
                         lida = referencia_da_leitura(params['arguments'].get('acao'), params['arguments'], result)
-                        if lida:  # (3) of the Tranca: the call whose pruning takes this reading out (_podadas)
+                        if lida:
                             with self.lock:
-                                ctx['pipeline'].leitura_podavel(params.get('callId'), lida)
+                                pipeline = ctx['pipeline']
+                                # (3) of the Tranca: the call whose pruning takes it out (_podadas)
+                                pipeline.leitura_podavel(params.get('callId'), lida)
+                                if pipeline.stage == 'revisao':  # a new evidence's reading too (_pede_as_fontes)
+                                    answer['fonte'] = lida
                 if result.get('estado') == 'etapa_validada':
                     answer['fecho'] = True  # N4: the API history is copied to the disk with this answer, not at the turn's end
                 # Deleted, or in another round, since the call left the count: what it read does not go to the model.
@@ -3274,6 +3353,9 @@ class Conversas:
                     # R2 of the Coruja on 99ca6e9b: the answer goes to the provider and stays in the model's context, which may
                     # repeat it to anyone reading the conversation: never the server's path (an OSError says type and errno).
                     answer = {'success': False, 'contentItems': [{'type': 'inputText', 'text': seguro(comum.texto_da_excecao(exc, LIMITE_FALHA_AO_MODELO))}]}
+                    fontes_a_manter = self._pede_as_fontes(ctx, params.get('arguments'), exc)
+                    if fontes_a_manter:
+                        answer['manter_fontes'] = fontes_a_manter
             atual = self.contexts.get(identifier)
             if atual is not None:
                 atual['atividade'] = time.monotonic()  # T1: the end of a tool call is activity too
@@ -3287,6 +3369,20 @@ class Conversas:
             if identifier in self.contexts:  # a conversation that left the manager has no place for the notice
                 self._aviso_sem_levantar(identifier, {'mensagem': f'Solicitação não suportada recusada: {seguro(method)}'})
         self._reject_unknown(message)
+
+    def _pede_as_fontes(self, ctx, argumentos, exc):
+        """Every source the delivery the review's guardar refused for not reopening them depends on (fluxo_codex.
+        RecusaDoReabrir, known by its class: its referencias_da_entrega, open or not, linked sources and new evidences,
+        as the readings' ``fonte`` has them), in a window the server prunes: from this answer to the turn's end, the
+        server keeps whole the most recent reading of each one. Not referencias_da_conversa, the ones missing then: a
+        source still open at the first refusal would be pruned after it, and the refusal would come back for it (the
+        Coruja's note). Any other refusal, of the review or of another stage, asks for none ([])."""
+        pipeline = ctx.get('pipeline')
+        if not (isinstance(argumentos, dict) and argumentos.get('acao') == 'guardar'
+                and isinstance(exc, RecusaDoReabrir) and pipeline is not None and pipeline.stage == 'revisao'
+                and (ctx['meta'].get('contexto') or {}).get('poda_por_etapa') and self._com_janela(ctx, pipeline)):
+            return []
+        return [referencia for referencia in exc.referencias_da_entrega if isinstance(referencia, str) and referencia]
 
     def _aviso_sem_levantar(self, identifier, dados):
         """A notice of the provider's request thread, which must answer the provider whatever happens: a notice that cannot
@@ -3367,7 +3463,7 @@ class Conversas:
                 ('rodada_destino', 'conversa', 'recebido_em_utc')) if meta.get('caderno_recebido') else None
             ctx['observacoes_humanas'] = self._recibo(run, 'observacoes_humanas_recebidas.json',
                 ('rodada_destino', 'conversa', 'recebidas_em_utc')) if meta.get('observacoes_humanas') else None
-            pipeline = Fluxo(self.root, run, meta, references, continuidade=evolution)
+            pipeline = Fluxo(self.root, run, meta, references, continuidade=evolution, passagens=passages)
             meta['instrucoes'] = instrucoes_mesa.publico(pipeline.instrucoes)
             pipeline.restaurar()
             ctx['pipeline'] = pipeline
@@ -3724,7 +3820,7 @@ class Conversas:
                                                         if isinstance(reference, str) else ''))
             native = ctx['passages'].get(reference)
             if native is None:
-                raise ValueError('Busque a passagem nesta rodada antes de ler/citar; referência fora do contexto atual.')
+                raise ValueError(recusa_do_ler(ctx['references'], ctx['passages'], case, round_id, reference))
             # One request scope for both (R1 of the Agulha on f886a0ed): each opening of the index checked it again, hashing
             # the whole database (+50 ms on 7 MB; ~1.2 s on 184 MB by the account).
             with pedido():

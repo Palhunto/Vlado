@@ -269,7 +269,8 @@ class FluxoAutomaticoTest(unittest.TestCase):
             ([{**item, 'evidencias_adicionais': ['E001', self.RECEBIDO]}],
              'Revisão de A001, item 1 de evidencias_adicionais: cada evidência nova é ' + formato),
             ([{**item, 'evidencias_adicionais': [{'referencia': [self.RECEBIDO]}]}],
-             'Evidência exige referência efetivamente lida na rodada atual.'))
+             'A evidência adicional 1 da revisão de A001 traz referência não reconhecida nesta rodada: copie a referencia do '
+             'resultado de ler (numa evidência visual, do resultado de imagem).'))
         for revisoes, esperada in casos:
             with self.subTest(esperada=esperada[:45]):
                 self.assertEqual(self.recusa({**raw, 'revisoes': revisoes}), esperada)
