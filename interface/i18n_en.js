@@ -908,6 +908,8 @@ window.VLADO_I18N_EN = {
     "Não foi possível salvar o histórico da conversa na API.": "Could not save the conversation history in the API.",
     "Tempo máximo de 10 minutos para a etapa excedido.": "The step went over its 10-minute limit.",
     "A etapa parou por uma falha interna ao enxugar o contexto da IA (leituras antigas retiradas). O que já foi concluído foi preservado; use «Tentar novamente» para retomar desta etapa.": "The step stopped because of an internal failure while trimming the AI’s context (old readings removed). Work already completed was kept; use “Try again” to resume from this step.",
+    "A conta das leituras da etapa não recebeu a poda do contexto; a etapa parou para não aceitar uma fonte que o modelo já não vê.": "The step’s tally of readings did not receive the context trimming; the step stopped so as not to accept a source the model no longer sees.",
+    "A execução falhou por um erro interno. O que já foi concluído foi preservado.": "The run failed because of an internal error. Work already completed was kept.",
 
     // Notebook: three columns, autosave, sources and authorship
     "Inserir trecho com fonte": "Insert sourced excerpt",
@@ -3271,6 +3273,7 @@ window.VLADO_I18N_EN = {
     ia_autenticacao: "The API refused the key, or no key is set. Fix the key under Connection and options.",
     ia_limite: "API usage or capacity limit reached. Wait and try again.",
     ia_cobranca: "The AI provider account is out of credit or has reached its spending cap. Trying again will not help until billing is fixed on the provider’s account; tell whoever administers the Mesa. What was already done was kept.",
+    ia_limite_painel: "The spending limit set in the AI provider’s panel was reached. Trying again will not help until whoever administers the provider’s account raises the limit in the panel or the month turns; tell whoever administers Vlado. Work already completed was kept.",
     ia_conexao: "The connection to the API failed or timed out. Check the network and try again.",
     ia_servidor: "Temporary error on the provider’s server. Try again.",
     fila_limite_envios: "Upload limit while files are being processed. {arquivos} file(s) are being read. The files already sent are saved; send the next ones when these finish. Documents, questions and the notebook keep working.",
