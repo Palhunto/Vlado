@@ -79,10 +79,12 @@ class ConfiguracaoTest(servidor_api.Base):
 class PodaTest(servidor_api.Base):
     """The pruning in the API server: what each call receives, and what the disk keeps."""
 
-    def turno_na(self, thread, texto, janela='R001:busca', poda=None):
+    def turno_na(self, thread, texto, janela='R001:busca', poda=None, teto=None):
         params = {'threadId': thread, 'input': [{'type': 'text', 'text': texto}], 'janela': janela}
         if poda is not None:
             params['poda'] = poda
+        if teto is not None:
+            params['teto_da_poda'] = teto
         return self.servidor.call('turn/start', params)
 
     def pedir(self, *grupos, fim_uso=2000):
@@ -171,6 +173,105 @@ class PodaTest(servidor_api.Base):
         self.assertEqual(self.textos(2)[2:5], ['TOCO-c0a', 'TOCO-c0b', 'TOCO-c0c'])
         self.assertEqual(self.textos(3)[2:5], ['TOCO-c0a', 'TOCO-c0b', 'TOCO-c0c'])
         self.assertEqual(self.textos(3)[6], 'TOCO-c1')
+
+    @staticmethod
+    def grande(chamada):
+        return f'RESULTADO-{chamada} ' + 'x' * 20000
+
+    def resultados_grandes(self, *chamadas, **outros):
+        return {**{c: {'success': True, 'contentItems': [{'type': 'inputText', 'text': self.grande(c)}], 'toco': f'TOCO-{c}'}
+                   for c in chamadas}, **outros}
+
+    def test_com_o_teto_no_turno_acima_dele_saem_de_uma_vez_todos_os_resultados_ja_vistos(self):
+        """The ceiling (TETO_DA_PODA, the Maestro's decision of 19/12/2026 on the leva 3's paid test): a burst of results
+        in one answer (b0, b1, b2) took three calls into the provider's higher price, because the last ``manter`` calls
+        never left. In the turn that asks for it (the search's), above the ceiling every result the model has already seen
+        leaves at once: taking them «until it fits» cut the burst in half, and the half that stayed was written to the cache
+        again (B1 of the Agulha on 6d7840be). Below it, or in a turn without it (the review's: B2), the protected calls stay
+        whole as before."""
+        for teto, prompt, podados in ((True, 100000, ['b0', 'b1', 'b2']), (True, 60000, []), (False, 100000, []),
+                                      (None, 100000, [])):
+            with self.subTest(teto=teto, prompt=prompt):
+                inicio = len(self.provedor.chamadas)
+                self.pedir((['b0', 'b1', 'b2'], 1000), (['c1'], prompt))
+                thread = self.iniciar_thread()
+                avisos = self.avisos_da_poda()
+                turno = self.turno_na(thread, 'P1', poda={'gatilho': 10000, 'manter': 3}, teto=teto)['turn']['id']
+                self.responder_ferramentas(4, **self.resultados_grandes('b0', 'b1', 'b2', 'c1'))
+                self.assertEqual(self.proxima('turn/completed')['params']['turn']['status'], 'completed')
+                lidos = [f'TOCO-{c}' if c in podados else self.grande(c) for c in ('b0', 'b1', 'b2')]
+                self.assertEqual(self.textos(inicio + 2), ['P1', '', *lidos, '', self.grande('c1')])
+                self.assertEqual(avisos, [({'threadId': thread, 'turnId': turno, 'callIds': podados}, inicio + 2)]
+                                 if podados else [])
+
+    def test_o_teto_de_um_turno_nao_passa_ao_seguinte_na_mesma_conversa(self):
+        """The search and the review run in one conversation: the search's turn that asked for the ceiling leaves no ceiling
+        to the review's turn after it, which asks for none (B2 of the Agulha on 6d7840be)."""
+        self.pedir()
+        thread = self.iniciar_thread()
+        self.turno_na(thread, 'P1', poda={'gatilho': 10000, 'manter': 3}, teto=True)
+        self.assertEqual(self.proxima('turn/completed')['params']['turn']['status'], 'completed')
+        inicio = len(self.provedor.chamadas)
+        self.pedir((['b0', 'b1', 'b2'], 1000), (['c1'], 100000))
+        self.turno_na(thread, 'P2', janela='R001:revisao', poda={'gatilho': 10000, 'manter': 3})
+        self.responder_ferramentas(4, **self.resultados_grandes('b0', 'b1', 'b2', 'c1'))
+        self.assertEqual(self.proxima('turn/completed')['params']['turn']['status'], 'completed')
+        self.assertEqual(self.textos(inicio + 2), ['P2', '', *[self.grande(c) for c in ('b0', 'b1', 'b2')], '',
+                                                   self.grande('c1')])
+
+    def test_o_teto_nao_tira_a_leitura_que_a_recusa_do_turno_guarda(self):
+        """In a turn that asks for the ceiling (the backend asks only in the search's), it keeps what the loop's rule keeps
+        (poda-revisao): the most recent whole reading of a source the turn's refusal names stays, and the others the model
+        has seen leave."""
+        self.pedir((['b0', 'b1', 'b2', 'g0'], 1000), (['c1'], 100000))
+        thread = self.iniciar_thread()
+        self.turno_na(thread, 'P1', janela='R001:revisao', poda={'gatilho': 10000, 'manter': 3}, teto=True)
+        resultados = self.resultados_grandes('b0', 'b1', 'b2', 'c1', g0={
+            'success': False, 'contentItems': [{'type': 'inputText', 'text': 'RECUSA-g0'}], 'manter_fontes': ['a' * 64]})
+        resultados['b0'] = {**resultados['b0'], 'fonte': 'a' * 64}
+        self.responder_ferramentas(5, **resultados)
+        self.assertEqual(self.proxima('turn/completed')['params']['turn']['status'], 'completed')
+        self.assertEqual(self.textos(2), ['P1', '', self.grande('b0'), 'TOCO-b1', 'TOCO-b2', 'RECUSA-g0', '', self.grande('c1')])
+
+    def test_o_teto_nao_tira_imagem_erro_nem_resultado_sem_toco(self):
+        """What the usual pruning keeps, the ceiling keeps too: a result with an image, an error and a result without its
+        line stay, and the ceiling stops at the last call's results even with the prompt still above it."""
+        imagem = {'success': True, 'toco': 'TOCO-i0', 'contentItems': [
+            {'type': 'inputText', 'text': 'IMAGEM'}, {'type': 'inputImage', 'imageUrl': 'data:image/png;base64,QUJD'}]}
+        erro = {'success': False, 'toco': 'TOCO-e0', 'contentItems': [{'type': 'inputText', 'text': 'ERRO'}]}
+        sem_toco = {'success': True, 'contentItems': [{'type': 'inputText', 'text': 'SEM-TOCO'}]}
+        self.pedir((['b0', 'i0', 'e0', 's0'], 1000), (['c1'], 200000))
+        thread = self.iniciar_thread()
+        self.turno_na(thread, 'P1', poda={'gatilho': 10000, 'manter': 3}, teto=True)
+        self.responder_ferramentas(5, **self.resultados_grandes('b0', 'c1', i0=imagem, e0=erro, s0=sem_toco))
+        self.assertEqual(self.proxima('turn/completed')['params']['turn']['status'], 'completed')
+        historico = self.provedor.chamadas[2]['historico']
+        self.assertEqual([m['texto'] for m in historico], ['P1', '', 'TOCO-b0', 'IMAGEM', 'ERRO', 'SEM-TOCO', '',
+                                                          self.grande('c1')])
+        self.assertEqual(len(historico[3]['imagens']), 1)
+
+    def test_com_o_gatilho_acima_do_teto_o_teto_e_o_gatilho(self):
+        """A trigger configured above TETO_DA_PODA is the ceiling: when the usual pruning brings the prompt about to go
+        under it (but above 90 mil), the seen results of the protected calls stay; with the trigger below, they leave."""
+        for gatilho, b1 in ((200000, self.grande('b1')), (10000, 'TOCO-b1')):
+            with self.subTest(gatilho=gatilho):
+                inicio = len(self.provedor.chamadas)
+                self.pedir((['b0'], 1000), (['b1'], 1000), (['c1'], 150000))
+                thread = self.iniciar_thread()
+                self.turno_na(thread, 'P1', poda={'gatilho': gatilho, 'manter': 2}, teto=True)
+                self.responder_ferramentas(3, **self.resultados_grandes('b0', 'b1', 'c1'))
+                self.assertEqual(self.proxima('turn/completed')['params']['turn']['status'], 'completed')
+                self.assertEqual(self.textos(inicio + 3), ['P1', '', 'TOCO-b0', '', b1, '', self.grande('c1')])
+
+    def test_o_teto_nunca_tira_o_que_o_modelo_ainda_nao_viu(self):
+        """The last call's results reach the model whole even when, without them, the prompt still passes the ceiling."""
+        chamadas = ['c1', 'c2', 'c3', 'c4', 'c5']
+        self.pedir((['b0'], 1000), (chamadas, 100000))
+        thread = self.iniciar_thread()
+        self.turno_na(thread, 'P1', poda={'gatilho': 10000, 'manter': 3}, teto=True)
+        self.responder_ferramentas(6, **self.resultados_grandes('b0', *chamadas))
+        self.assertEqual(self.proxima('turn/completed')['params']['turn']['status'], 'completed')
+        self.assertEqual(self.textos(2), ['P1', '', 'TOCO-b0', '', *[self.grande(c) for c in chamadas]])
 
     def test_o_aviso_da_poda_que_falha_para_o_turno_antes_da_chamada(self):
         """N1 of the Tranca on b7e67331 (fail-closed): the backend fails to take the notice, and the call that would go without
@@ -417,6 +518,18 @@ class PodaTest(servidor_api.Base):
                                     if m['papel'] == 'ferramenta'))
         self.assertFalse([m for m in self.gravado()['mensagens'] if 'toco' in m])
 
+    def test_o_teto_do_turno_so_com_a_poda_e_so_verdadeiro_ou_falso(self):
+        thread = self.iniciar_thread()
+        poda = {'gatilho': 10000, 'manter': 2}
+        for com_poda, teto in ((False, True), (True, 1), (True, 'sim'), (True, None), (True, {})):
+            with self.subTest(com_poda=com_poda, teto=teto), self.assertRaisesRegex(ErroIA, 'Teto da poda do turno inválido'):
+                params = {'threadId': thread, 'input': [{'type': 'text', 'text': 'P'}], 'janela': 'R001:busca',
+                          'teto_da_poda': teto}
+                if com_poda:
+                    params['poda'] = poda
+                self.servidor.call('turn/start', params)
+        self.assertEqual(self.provedor.chamadas, [])
+
     def test_poda_sem_janela_ou_fora_da_forma_e_recusada_antes_de_qualquer_chamada(self):
         thread = self.iniciar_thread()
         for janela, poda in ((None, {'gatilho': 10000, 'manter': 2}), ('R001:busca', {'gatilho': 10000}),
@@ -523,13 +636,13 @@ class ConversaTest(retomada.Base):
                                                  'turnId': 'turn-fixture'}, request=9000 + n)
         return self.manager.rpc.answer(9000 + n)['result']
 
-    def podas_da_pergunta(self, contexto):
-        """The pruning each turn of a whole question asked for, and the context its record kept."""
+    def podas_da_pergunta(self, contexto, chave='poda'):
+        """The pruning (or its ceiling) each turn of a whole question asked for, and the context its record kept."""
         self.gerente(contexto)
         identifier = self.fx.start()
         self.completar_de(self.manager, identifier, 'inventario')
         registro = ler_json(self.manager.contexts[identifier]['run'] / 'saidas/codex_execucao.json')
-        return [p.get('poda') for m, p in self.manager.rpc.calls if m == 'turn/start'], registro['contexto']
+        return [p.get(chave) for m, p in self.manager.rpc.calls if m == 'turn/start'], registro['contexto']
 
     def test_so_a_busca_e_a_revisao_pedem_a_poda_e_o_registro_guarda_a_escolha(self):
         contexto = {**CONTEXTO, 'poda_por_etapa': PODA}
@@ -537,6 +650,14 @@ class ConversaTest(retomada.Base):
 
     def test_sem_a_poda_na_conversa_nenhum_turno_a_pede(self):
         self.assertEqual(self.podas_da_pergunta(CONTEXTO), ([None] * 6, CONTEXTO))
+
+    def test_so_a_busca_pede_o_teto_da_poda(self):
+        """(A), the Maestro's decision of 19/12/2026 after the Agulha's B2 on 6d7840be: the review prunes without it."""
+        self.assertEqual(self.podas_da_pergunta({**CONTEXTO, 'poda_por_etapa': PODA}, 'teto_da_poda')[0],
+                         [None, None, True, None, None, None])
+
+    def test_sem_a_poda_na_conversa_nenhum_turno_pede_o_teto(self):
+        self.assertEqual(self.podas_da_pergunta(CONTEXTO, 'teto_da_poda')[0], [None] * 6)
 
     def test_as_respostas_da_busca_levam_a_linha_e_ela_reabre_a_mesma_leitura(self):
         self.gerente({**CONTEXTO, 'poda_por_etapa': PODA})

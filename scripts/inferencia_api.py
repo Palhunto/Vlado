@@ -63,6 +63,15 @@ TRECHO_DA_BUSCA_MINIMO, TRECHO_DA_BUSCA_MAXIMO = 100, 2000
 # window). The accepted ranges: the trigger, in tokens of the prompt about to go; the last calls whose results stay whole.
 PODA_GATILHO_MINIMO, PODA_GATILHO_MAXIMO = 10_000, 1_000_000
 PODA_MANTER_MAXIMO = 20
+# The pruning's ceiling (the Maestro's decision of 19/12/2026): when, after the usual pruning, the prompt about to go still
+# passes this many tokens (or the trigger, when higher), every result the model has already seen leaves too, so that a burst
+# of results (several searches in one answer) does not take the calls that follow into the provider's higher price (the
+# faixa_alta of precos_modelos.json: above 100 mil tokens of prompt for Claude Haiku 5.5). Only in the turn that asks for it
+# (teto_da_poda in turn/start: the search's, codex_apuracao.ETAPAS_COM_TETO_DA_PODA), and all of them at once. The Agulha on
+# 6d7840be: taking them oldest first «until it fits» cut a burst in half and the half that stayed was written to the cache
+# again (B1); in the review, a protected reading taken before the guardar brought the reopen refusal and the same reading
+# again (B2). The Maestro's decision: the search only, all at once (_podar_resultados).
+TETO_DA_PODA = 90_000
 LIMITE_TOCO = 500  # characters of the line that takes a pruned result's place (codex_apuracao.toco_do_resultado)
 LIMITE_FONTE = 200  # characters of the source a result read (``fonte``) and of each one a refusal asks to keep
 LIMITE_FONTES = 1000  # sources one refusal asks to keep (``manter_fontes``: codex_apuracao._pede_as_fontes)
@@ -508,6 +517,7 @@ class _Thread:
         self.trabalhador = None  # the worker of the last turn (close() never waits for itself)
         self.janela = janela  # front 3, (a'): {'chave', 'inicio'}, where the turns sent to the provider start; None: all
         self.poda_do_turno = None  # leva 2, (h): (gatilho, manter) when the turn running prunes its window
+        self.teto_da_poda = False  # (A): the turn running prunes its window with the ceiling too (TETO_DA_PODA)
         self.ultimo_prompt = None  # (h): the whole input of the last call with a known usage, and the characters it sent
         self.caracteres_do_ultimo = None
 
@@ -854,6 +864,9 @@ class ServidorAPI:
                 poda = ()
             if not poda or janela is None:
                 raise ErroIA('Poda de contexto do turno inválida.')
+        teto_da_poda = params.get('teto_da_poda', False)  # (A): the ceiling, only in the turn that asks for it (the search)
+        if type(teto_da_poda) is not bool or (teto_da_poda and not poda):
+            raise ErroIA('Teto da poda do turno inválido.')
         with self.lock:
             if thread.turno is not None and not thread.cancelar.is_set():
                 raise ErroIA('Já há um turno em andamento nesta conversa.')
@@ -877,6 +890,7 @@ class ServidorAPI:
             thread.modelo_do_turno = modelo
             thread.esforco_do_turno = esforco
             thread.poda_do_turno = poda or None
+            thread.teto_da_poda = teto_da_poda
             thread.ocioso.clear()
             thread.cancelar.clear()
             thread.definir_janela(janela)
@@ -1140,16 +1154,19 @@ class ServidorAPI:
         line, all of them at once. Nothing else is edited until the prompt passes the trigger again: the prefix stays the
         same from one call to the next (the provider's cache), as with the images. The prompt about to go is the last call's,
         grown by the characters added since, at that call's tokens per character. The results of the last ``manter``
-        calls stay whole, so a result the model has not seen yet, from the last call, never leaves. In the same firing, the
+        calls stay whole, so a result the model has not seen yet, from the last call, never leaves. The ceiling, in a turn
+        that asks for it (``teto_da_poda``: the search's): if the prompt about to go still passes TETO_DA_PODA (or the
+        trigger, when higher) after that, every result of those calls the model has already seen leaves too, all of them at
+        once; the last call's never do. In the same firing, the
         old refused deliveries give way to their line (_retirar_entregas_recusadas, G1). Once a result of the turn running
         asks to keep sources (``manter_fontes``: every one the delivery the review's guardar refused depends on, linked
         sources and new evidences, codex_apuracao._pede_as_fontes), a result of this turn that read one of them
-        (``fonte``) stays whole while it is that source's most recent whole reading; an older one of a source read again
-        still leaves, and so does a reading of a source no request of the turn names. Both are read from the
-        window's messages, which the disk keeps, at each firing: nothing of it lives only in memory. A request or a reading
-        of a turn before (another attempt of the stage, a retry, a resumed stage, whose count of the readings the backend may
-        have started anew: (b) of the Agulha on 1780a4da) changes nothing, and that reading leaves as any other. Returns the
-        ids of the calls whose results left (EVENTO_DA_PODA)."""
+        (``fonte``) stays whole while it is that source's most recent whole reading, above the ceiling too; an older one
+        of a source read again still leaves, and so does a reading of a source no request of the turn names. Both are
+        read from the window's messages, which the disk keeps, at each firing: nothing of it lives only in memory. A
+        request or a reading of a turn before (another attempt of the stage, a retry, a resumed stage, whose count of
+        the readings the backend may have started anew: (b) of the Agulha on 1780a4da) changes nothing, and that reading
+        leaves as any other. Returns the ids of the calls whose results left (EVENTO_DA_PODA)."""
         if not thread.poda_do_turno or thread.janela is None or not thread.ultimo_prompt or not thread.caracteres_do_ultimo:
             return []
         gatilho, manter = thread.poda_do_turno
@@ -1161,19 +1178,34 @@ class ServidorAPI:
             log.info('Poda na janela %s: %d entrega(s) recusada(s) antiga(s) fora do contexto.', thread.janela['chave'][:200],
                      retiradas)
         respostas = [i for i, mensagem in enumerate(contexto) if mensagem.get('papel') == 'assistente']
-        if len(respostas) < manter:
+        if not respostas:
             return []
         turno = max((i for i, mensagem in enumerate(contexto) if mensagem.get('papel') == 'usuario'), default=0)
         # The sources the turn's requests name (the turn's prompt is its only user message); another shape names none.
         guardar = {f for m in contexto[turno:] if isinstance(m.get('manter_fontes'), list)
                    for f in m['manter_fontes'] if isinstance(f, str)}
+
+        def podavel(posicao):
+            mensagem = contexto[posicao]
+            return (mensagem.get('papel') == 'ferramenta' and mensagem.get('toco') and not mensagem.get('imagens')
+                    and not (posicao > turno and mensagem.get('fonte') in guardar
+                             and _ultima_inteira_da_fonte(contexto, posicao)))
         podados = []
-        for posicao, mensagem in enumerate(contexto[:respostas[-manter]]):
-            if mensagem.get('papel') == 'ferramenta' and mensagem.get('toco') and not mensagem.get('imagens'):
-                if posicao > turno and mensagem.get('fonte') in guardar and _ultima_inteira_da_fonte(contexto, posicao):
-                    continue
-                mensagem['texto'] = mensagem.pop('toco')
-                podados.append(mensagem.get('id'))
+        protegidas = respostas[-manter] if len(respostas) >= manter else 0
+        for posicao in range(protegidas):
+            if podavel(posicao):
+                contexto[posicao]['texto'] = contexto[posicao].pop('toco')
+                podados.append(contexto[posicao].get('id'))
+        # The ceiling: every seen result of the protected calls at once, when the prompt about to go still passes it.
+        teto = max(TETO_DA_PODA, gatilho)
+        if thread.teto_da_poda and thread.ultimo_prompt * _caracteres(thread, contexto) / thread.caracteres_do_ultimo > teto:
+            pelo_teto = [posicao for posicao in range(protegidas, respostas[-1]) if podavel(posicao)]
+            for posicao in pelo_teto:
+                contexto[posicao]['texto'] = contexto[posicao].pop('toco')
+                podados.append(contexto[posicao].get('id'))
+            if pelo_teto:
+                log.info('Poda na janela %s: %d resultado(s) já visto(s) fora pelo teto de %d tokens.',
+                         thread.janela['chave'][:200], len(pelo_teto), teto)
         return podados
 
     @staticmethod

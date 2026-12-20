@@ -698,5 +698,71 @@ class PerguntaTest(unittest.TestCase):
         self.assertEqual(da_rodada(enxuta), etapas[:n] + ['geracao_inicial'] + etapas[n:])  # the call that reopens them
 
 
+class LimiteDaBuscaTest(retomada.Base):
+    """(D) of the Maestro (19/12/2026), the minimal version: with the short passages, a search brings at most
+    LIMITE_DA_BUSCA_CURTA results; a request above it, within the schema's range, is served with that many, and the result
+    says so and how to ask for the next ones. The index is asked with what is served, so its log, the numbers of the hits
+    and the checks see the same results as the model."""
+
+    def conversa(self, contexto):
+        ligar_mesa(self.root)
+        encerrar_gerenciador(self.manager)
+        self.manager = Conversas(self.root, catalogo(contexto))
+        self.addCleanup(encerrar_gerenciador, self.manager)
+        identifier = self.fx.start()
+        return lambda **args: self.manager.ferramenta(identifier, {'acao': 'buscar', 'consulta': 'Alfabeto', **args})[0]
+
+    def para_o_modelo(self, n, **argumentos):
+        """The text the model's history gets of a call, through the transport."""
+        self.manager.rpc.emit('item/tool/call', {'tool': 'consultar_acervo', 'arguments': argumentos, 'callId': f'c{n}',
+                                                 'turnId': 'turn-fixture'}, request=9000 + n)
+        return self.manager.rpc.answer(9000 + n)['result']['contentItems'][0]['text']
+
+    def test_com_o_trecho_curto_o_pedido_acima_de_20_vem_com_20_e_o_resultado_diz(self):
+        buscar = self.conversa(CONTEXTO)
+        for limite in (21, 50):
+            with self.subTest(limite=limite):
+                resultado = buscar(limite=limite)
+                aviso = codex_apuracao.AVISO_LIMITE_DA_BUSCA.format(n=20, pedido=limite)
+                self.assertEqual((resultado['estado'], resultado['limite'], resultado['aviso_limite']), ('ok', 20, aviso))
+                self.assertEqual(len(resultado['resultados']), 1)  # the fixture's corpus: one passage with the word
+                self.assertIn(aviso, self.para_o_modelo(limite, acao='buscar', consulta='Alfabeto', limite=limite))
+        for argumentos, limite in (({}, 10), ({'limite': 20}, 20), ({'limite': 1}, 1)):
+            with self.subTest(argumentos=argumentos):
+                resultado = buscar(**argumentos)
+                self.assertEqual((resultado['estado'], resultado['limite']), ('ok', limite))
+                self.assertNotIn('aviso_limite', resultado)
+        for limite in (51, 0, '30'):  # out of the schema's range: the index's refusal, as before
+            with self.subTest(limite=limite):
+                resultado = buscar(limite=limite)
+                self.assertEqual((resultado['estado'], resultado['limite']), ('erro_consulta', limite))
+                self.assertNotIn('aviso_limite', resultado)
+        resultado = buscar(limite=30, deslocamento=-1)  # a search the index refuses says nothing of the limit
+        self.assertEqual((resultado['estado'], resultado['limite']), ('erro_consulta', 20))
+        self.assertNotIn('aviso_limite', resultado)
+
+    def test_sem_o_trecho_curto_o_limite_e_o_de_sempre(self):
+        for contexto in ({'janela_por_etapa': True}, None):
+            with self.subTest(contexto=contexto):
+                resultado = self.conversa(contexto)(limite=50)
+                self.assertEqual((resultado['estado'], resultado['limite']), ('ok', 50))
+                self.assertNotIn('aviso_limite', resultado)
+
+    def test_com_mais_resultados_o_aviso_diz_o_deslocamento_da_pagina_seguinte(self):
+        """The fixture's corpus has one passage with the word: the index is asked as it is and only says there are more."""
+        buscar = self.conversa(CONTEXTO)
+        pesquisar, pedidos = codex_apuracao.pesquisar, []
+
+        def com_mais(*args, **chaves):
+            pedidos.append((chaves['limite'], chaves['deslocamento']))
+            return {**pesquisar(*args, **chaves), 'truncado': True,
+                    'proximo_deslocamento': chaves['deslocamento'] + chaves['limite']}
+        with mock.patch.object(codex_apuracao, 'pesquisar', com_mais):
+            resultado = buscar(limite=50, deslocamento=40)
+        self.assertEqual(pedidos, [(20, 40)])
+        self.assertEqual(resultado['aviso_limite'], codex_apuracao.AVISO_LIMITE_DA_BUSCA.format(n=20, pedido=50)
+                         + codex_apuracao.AVISO_PROXIMOS_RESULTADOS.format(proximo=60))
+
+
 if __name__ == '__main__':
     unittest.main()

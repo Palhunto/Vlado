@@ -513,6 +513,15 @@ def janela_da_etapa(rodada, etapa):
 AVISO_TRECHO_CURTO = ('Cada trecho traz até {n} caracteres ao redor do primeiro termo da consulta (… marca o corte); o '
                       'texto inteiro, com as linhas, vem por ler com a referência do resultado.')
 MARGEM_DA_PALAVRA = 40  # how far an edge of a short passage moves to fall between two words
+# (D) of the Maestro (19/12/2026), the minimal version: with the short passages, a search brings at most this many results,
+# so that several searches of many results at once do not take the busca's prompt into the provider's higher price. A
+# request above it, within the schema's range, is served with this many, and the result says so and how to ask for the
+# next ones; out of the range, the index refuses it as before. The index is asked with what is served, so its log, the
+# numbers of the hits and the checks see what the model saw; the call's record keeps the limit asked too.
+LIMITE_DA_BUSCA_CURTA = 20
+AVISO_LIMITE_DA_BUSCA = ('Com os trechos curtos, cada busca traz até {n} resultados: o limite pedido ({pedido}) foi reduzido '
+                         'a {n}.')
+AVISO_PROXIMOS_RESULTADOS = ' Para os seguintes, repita a busca com deslocamento {proximo}.'
 
 # Front 3, the follow-up question (Maestro, 18/12/2026): with the window, a question is a round of its own, and its turns
 # no longer carry those of the questions before it in the conversation. The first prompt of each group carries the text of
@@ -581,6 +590,10 @@ ETAPAS_COM_LEITURAS = ('geracao_inicial',)
 # Leva 2, (h): with poda_por_etapa frozen in the conversation (inferencia_api), the windows of these stages prune their old
 # results of buscar, ler and texto, each into a line that says how to have it again (toco_do_resultado).
 ETAPAS_COM_PODA = ('busca', 'revisao')
+# (A), the Maestro's decision of 19/12/2026 (after the Agulha's B1 and B2 on 6d7840be): the pruning's ceiling
+# (inferencia_api.TETO_DA_PODA) only in the search's window. In the review, a reading it took before the guardar brought the
+# reopen refusal and the same reading again; the review's size is the economy's (the data, the reading, the cache).
+ETAPAS_COM_TETO_DA_PODA = ('busca',)
 TOCO_DA_BUSCA = '[resultado retirado do contexto para limitar o tamanho: busque de novo se precisar da lista]'
 TOCO_DA_LEITURA = ('[resultado retirado do contexto para limitar o tamanho: referência {referencia}; antes de citá-la, '
                    'reabra com {reabrir}]')
@@ -2634,6 +2647,8 @@ class Conversas:
                     poda = ctx['meta']['contexto'].get('poda_por_etapa')
                     if poda and stage in ETAPAS_COM_PODA:  # leva 2, (h): the window prunes its old results
                         turno['poda'] = dict(poda)
+                        if stage in ETAPAS_COM_TETO_DA_PODA:  # (A): and the seen ones above the ceiling
+                            turno['teto_da_poda'] = True
                 niveis = (ctx['meta'].get('esforco_por_etapa') or {}).get(stage)
                 if isinstance(niveis, list) and len(niveis) == 2 and niveis[attempt - 1]:
                     turno['esforco'] = niveis[attempt - 1]  # front 2: the output_config.effort of this attempt
@@ -3783,9 +3798,19 @@ class Conversas:
         if action == 'cobertura':
             result = cobertura(self.root, case, round_id)
         elif action == 'buscar':
+            limite = args.get('limite', 10)
+            # (D): with the short passages, a request above LIMITE_DA_BUSCA_CURTA brings that many. Named ``reduzido``: a
+            # local ``pedido`` would hide comum.pedido, which the ler branch below uses, from the whole function.
+            reduzido = (limite if (meta.get('contexto') or {}).get('trecho_da_busca') and type(limite) is int
+                        and LIMITE_DA_BUSCA_CURTA < limite <= TOOLS[0]['inputSchema']['properties']['limite']['maximum']
+                        else None)
             result = pesquisar(self.root, case, round_id, args.get('consulta'),
-                     modo=args.get('modo', 'comum'), documentos=args.get('documentos'),
-                     pagina=args.get('pagina'), limite=args.get('limite', 10), deslocamento=args.get('deslocamento', 0))
+                     modo=args.get('modo', 'comum'), documentos=args.get('documentos'), pagina=args.get('pagina'),
+                     limite=LIMITE_DA_BUSCA_CURTA if reduzido else limite, deslocamento=args.get('deslocamento', 0))
+            if reduzido and result.get('estado') != 'erro_consulta':
+                proximo = result.get('proximo_deslocamento')
+                result['aviso_limite'] = (AVISO_LIMITE_DA_BUSCA.format(n=LIMITE_DA_BUSCA_CURTA, pedido=reduzido)
+                                          + (AVISO_PROXIMOS_RESULTADOS.format(proximo=proximo) if type(proximo) is int else ''))
             # B1: the key and the order the pendencia's check reads from the records (fluxo_codex.buscas_da_rodada); a
             # search whose arguments the record truncates is not there, and its results get no n.
             consulta = limitar_argumentos(args).get('consulta')
