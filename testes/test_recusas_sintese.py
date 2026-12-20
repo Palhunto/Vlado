@@ -294,6 +294,22 @@ class CorteDaRecusaTest(unittest.TestCase):
                          {('A002', 3), ('A003', 4), ('A123456789', 123456789)})
 
 
+    def test_os_destinos_sem_motivo_sao_uma_parte_que_encolhe_com_o_resto_contado(self):
+        # The Maestro's decision (b), 19/12/2026: each destination by its finding, and what to write, in one part.
+        from fluxo_codex import falta_dos_campos, frase_dos_campos
+        parte = falta_dos_campos([frase_dos_campos(f'O destino de A{n:03}', [('motivo', 'vazio')]) for n in range(1, 31)])
+        self.assertEqual(parte.count('O destino de'), 30)
+        self.assertNotIn('E mais', parte)
+        mensagem = juntar([parte], limite=600)
+        self.assertLessEqual(len(mensagem), 600)
+        mostrados = mensagem.count('O destino de')
+        self.assertGreater(mostrados, 1)
+        self.assertTrue(mensagem.startswith('O destino de A001: o campo motivo está vazio. O destino de A002: '), mensagem)
+        self.assertTrue(mensagem.endswith(f'E mais {30 - mostrados} ponto(s) com campos a preencher. Escreva em cada campo '
+                                          'nomeado o que o formato pede; se não houver o que dizer, escreva o porquê.'),
+                        mensagem)
+
+
 class RecusaDaSinteseNoFluxoTest(unittest.TestCase):
     """O que o modelo recebe ao guardar a síntese na Mesa, e se só com a recusa dá para corrigir na chamada seguinte."""
 
@@ -389,6 +405,55 @@ class RecusaDaSinteseNoFluxoTest(unittest.TestCase):
         self.assertNotIn('Referência do briefing', mensagem)  # the mark of a destination already refused is not refused twice
         self.manager.cancelar(self.identifier)
         self.terminal()
+
+    def test_o_motivo_sem_texto_do_destino_diz_qual_destino_e_sai_com_as_outras_recusas(self):
+        # The Maestro's decision (b), 19/12/2026: the destination's motivo as the evidences' text fields, named by its
+        # finding, one part of the same refusal as the synthesis's others; never «Motivo do destino: informe texto».
+        self.ate_a_sintese()
+        certa = fora.ForaDoBriefingTest.briefing(self)  # A001 incluido; A002 fora_do_briefing, in its list
+        a001, a002 = certa['destinos']
+        sem_motivo = {chave: valor for chave, valor in a002.items() if chave != 'motivo'}
+        errada = {**certa, 'texto': certa['texto'].replace('[A001@v1]', '[A001@v9]'),
+                  'destinos': [{**a001, 'motivo': ' '}, sem_motivo]}
+        aceito, mensagem = self.pelo_modelo(json.dumps(errada, ensure_ascii=False))
+        self.assertFalse(aceito)
+        self.assertIn('O destino de A001: o campo motivo está vazio. O destino de A002 não traz o campo obrigatório motivo. '
+                      'Escreva em cada campo nomeado o que o formato pede; se não houver o que dizer, escreva o porquê.',
+                      mensagem)
+        self.assertIn('[A001@v9] (o destino incluido de A001 é o da v1: escreva [A001@v1])', mensagem)  # with the others
+        self.assertNotRegex(mensagem, r'informe|Motivo do destino')
+        aceito, mensagem = self.pelo_modelo(json.dumps({**certa, 'destinos': [{**a001, 'motivo': 7}, a002]}))
+        self.assertFalse(aceito)
+        self.assertIn('O destino de A001: o campo motivo não é uma string. Escreva', mensagem)
+        self.assertNotIn('A002', mensagem)
+        # Fixed as the refusal says, it publishes.
+        aceito, resposta = self.pelo_modelo(json.dumps(certa, ensure_ascii=False))
+        self.assertTrue(aceito, resposta)
+        self.end()
+        self.terminal()
+        self.assertEqual(self.ctx['meta']['estado'], 'concluido', self.ctx['meta'].get('situacao'))
+
+    def test_destino_que_nao_e_objeto_ou_sem_id_em_texto_e_recusado_pelo_item(self):
+        # As achados' (b0f96c09): an item of destinos that is not an object, or whose achado_id is not text, gave the
+        # model the text of an AttributeError or of a TypeError. Its items, every one at once; never the value (P56).
+        self.ate_a_sintese()
+        certa = fora.ForaDoBriefingTest.briefing(self)
+        a001, a002 = certa['destinos']
+        aceito, mensagem = self.pelo_modelo(json.dumps({**certa, 'destinos': ['A001 incluido', a002]}, ensure_ascii=False))
+        self.assertFalse(aceito)
+        self.assertIn('Item 1 de destinos: cada destino é um objeto com achado_id, destino e motivo.', mensagem)
+        aceito, mensagem = self.pelo_modelo(json.dumps({**certa, 'destinos': [{**a001, 'achado_id': ['A001']},
+                                                                              {**a002, 'achado_id': 7}]}))
+        self.assertFalse(aceito)
+        self.assertIn('Itens 1 e 2 de destinos: achado_id é o id de um achado deste conjunto, como A001.', mensagem)
+        aceito, mensagem = self.pelo_modelo(json.dumps({**certa, 'destinos': [a001, {**a002, 'achado_id': None}]}))
+        self.assertIn('Item 2 de destinos: achado_id é o id de um achado deste conjunto, como A001.', mensagem)
+        self.assertNotRegex(mensagem, r'attribute|unhashable|A001 incluido')
+        aceito, resposta = self.pelo_modelo(json.dumps(certa, ensure_ascii=False))
+        self.assertTrue(aceito, resposta)
+        self.end()
+        self.terminal()
+        self.assertEqual(self.ctx['meta']['estado'], 'concluido', self.ctx['meta'].get('situacao'))
 
     def falhas_registradas(self):
         pasta = self.ctx_atual()['run'] / 'saidas/achados/operacoes'

@@ -1,7 +1,8 @@
 """The region's description of an evidence read on an image (paid test of 18/12/2026, image f6ac3ec7). The review sent
 its new evidence in the shape a saved one has in the DATA, with the description inside localizador, and was refused four
 times by «Descrição da região visual: informe texto não vazio, até 200000 caracteres.», which did not name the field.
-Synthetic data only."""
+Without a description, the refusal of the evidence's fields names it (the Maestro's decision (a) of 19/12/2026). Synthetic
+data only."""
 from pathlib import Path
 import sys
 import tempfile
@@ -11,8 +12,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from fluxo_codex import Fluxo  # noqa: E402
 
 IMAGEM = 'a' * 64
-RECUSA = ('Evidência visual exige descricao (texto não vazio, até 200000 caracteres): a descrição da região da imagem, '
-          'no campo descricao da evidência ou em localizador.descricao.')
+ESCREVA = ('Escreva em cada campo nomeado o que o formato pede (na descricao, a descrição da região da imagem, no campo '
+           'descricao da evidência ou em localizador.descricao); se não houver o que dizer, escreva o porquê.')
+FALTA = f'A evidência não traz o campo obrigatório descricao. {ESCREVA}'
+VAZIA = f'A evidência: o campo descricao está vazio. {ESCREVA}'
+NAO_E_TEXTO = f'A evidência: o campo descricao não é uma string. {ESCREVA}'
+LONGA = f'A evidência: o campo descricao passa de 200000 caracteres. {ESCREVA}'
 
 
 class EvidenciaVisualTest(unittest.TestCase):
@@ -62,13 +67,19 @@ class EvidenciaVisualTest(unittest.TestCase):
                 self.assertEqual(self.fluxo.evidence(dada, 'E001')['localizador']['descricao'], 'totais')
 
     def test_sem_descricao_a_recusa_diz_o_campo_e_os_dois_lugares(self):
-        for campos in ({}, {'descricao': ' '}, {'localizador': {'tipo': 'imagem', 'pagina_pdf': 3}},
-                       {'localizador': {'descricao': ''}}, {'localizador': {'descricao': ['totais']}},
-                       {'localizador': 'totais'}, {'localizador': ['totais']}, {'descricao': None, 'localizador': None}):
+        # Why, from the evidence's own field when it came, else from the localizador's.
+        for campos, esperada in (({}, FALTA), ({'descricao': ' '}, VAZIA),
+                                 ({'localizador': {'tipo': 'imagem', 'pagina_pdf': 3}}, FALTA),
+                                 ({'localizador': {'descricao': ''}}, VAZIA), ({'localizador': {'descricao': ['totais']}},
+                                                                               NAO_E_TEXTO),
+                                 ({'localizador': 'totais'}, FALTA), ({'localizador': ['totais']}, FALTA),
+                                 ({'descricao': None, 'localizador': None}, FALTA),
+                                 ({'descricao': 7, 'localizador': {'descricao': ' '}}, NAO_E_TEXTO)):
             with self.subTest(campos=campos):
                 with self.assertRaises(ValueError) as recusa:
                     self.fluxo.evidence(self.evidencia(**campos), 'E001')
-                self.assertEqual(str(recusa.exception), RECUSA)
+                self.assertEqual(str(recusa.exception), esperada)
+                self.assertNotRegex(str(recusa.exception), r'\btexto\b|informe|totais')
 
     def test_descricao_longa_demais_e_recusada_onde_estiver(self):
         limite = 'x' * 200000
@@ -81,7 +92,7 @@ class EvidenciaVisualTest(unittest.TestCase):
             with self.subTest(campos=sorted(campos)):
                 with self.assertRaises(ValueError) as recusa:
                     self.fluxo.evidence(self.evidencia(**campos), 'E001')
-                self.assertEqual(str(recusa.exception), RECUSA)
+                self.assertEqual(str(recusa.exception), LONGA)
 
 
 if __name__ == '__main__':
